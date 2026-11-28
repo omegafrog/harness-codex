@@ -60,6 +60,21 @@ test('a blocked dependency result must name an earlier owner and the gap', () =>
   assert.equal(check('tactical-data', {}, 'blocked', 'INPUT_MISSING'), null);
 });
 
+test('implementation-stage design gap reopens its owner and revalidates published tickets', async (t) => {
+  const { workspace } = await consumerWorkflow(t, REQUEST);
+  const state = { current_stage: 'tactical-code', stages: {} };
+  for (const stage of ['tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'to-ticket', 'tracker-publish']) state.stages[stage] = { ...done };
+  state.stages['tactical-code'] = { execution_id: 'blocked-code', status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', result_ref: 'runtime/executions/blocked-code/result.json' };
+  const path = join(workspace, '.io/runtime/executions/blocked-code/result.json');
+  await mkdir(join(path, '..'), { recursive: true });
+  await writeFile(path, JSON.stringify({ owner_stage: 'tactical-technology', dependency_gap: 'The vector storage contract is missing.' }));
+  const result = await resolveReopen({ root: workspace, session: join(workspace, '.io'), state, ownerStage: 'tactical-technology', blockedExecutionId: 'blocked-code' });
+  assert.deepEqual(result.mark, ['tactical-ui', 'tactical-api', 'tactical-data', 'to-ticket', 'tracker-publish', 'tactical-code']);
+  assert.deepEqual(result.stale.rerun_order, ['tactical-technology', ...result.mark]);
+  assert.match(result.feedback, /vector storage contract/);
+  assert.equal(dependencyOwnerErrors({ skill: 'tactical-code', raw: { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', result: { owner_stage: 'tactical-technology', dependency_gap: 'missing contract' } } }), null);
+});
+
 test('installed consumer: to-ticket can reopen a prior design owner when decomposition exposes a post-freeze gap', async (t) => {
   const flow = await consumerWorkflow(t, REQUEST);
   const { workspace } = flow;

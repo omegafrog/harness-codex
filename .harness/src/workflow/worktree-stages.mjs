@@ -165,8 +165,8 @@ export function tacticalImplementationOrderViolation(stages, stageId) {
 // canonicalization wiring read. A new stage joins the flow by taking its place in one of the two lists above.
 export const PRE_SPEC_STAGES = Object.freeze([...REQUIREMENTS_STAGES, ...TACTICAL_DESIGN_STAGES]);
 
-// The order a forward rewind walks: the owner of a gap is re-run, then every stage after it up to the blocked one. Only stages
-// that precede the publication of tickets can be rewound; tracker-publish and tactical-code never rewind.
+// Stages that can own a forward-reopened gap. stage-reopen also revalidates publication and implementation when tactical-code
+// discovers a gap after publication; those two stages are consumers, not eligible owners in this list.
 export const REWIND_STAGES = Object.freeze([
   ...PRE_SPEC_STAGES,
   ...TACTICAL_IMPLEMENTATION_STAGES.slice(0, TACTICAL_IMPLEMENTATION_STAGES.indexOf(WORKTREE_STAGE.TO_TICKET) + 1),

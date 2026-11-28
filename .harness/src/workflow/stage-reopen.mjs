@@ -12,8 +12,9 @@ import { isDeepStrictEqual, promisify } from 'node:util';
 // `--restart-requirements` is the separate, destructive rollback.
 
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
-// Stages after to-ticket never rewind: publication and implementation have already used the plan set.
+// Publication and implementation are revalidated only when implementation itself reports a design gap.
 const PUBLICATION_STAGES = TACTICAL_IMPLEMENTATION_STAGES.slice(TACTICAL_IMPLEMENTATION_STAGES.indexOf(WORKTREE_STAGE.TO_TICKET) + 1);
+const REOPEN_FLOW = Object.freeze([...REWIND_STAGES, ...PUBLICATION_STAGES]);
 
 const refusal = (message, why, next, userDecision) => Object.assign(new Error(message), {
   explained: { error: message, code: 'REOPEN_REFUSED', why, ...(next?.length ? { next } : {}), ...(userDecision ? { user_decision: userDecision } : {}) },
@@ -72,7 +73,7 @@ export const staleFeedback = (stage, stale) => `Upstream changed: ${stale.owner_
 // to-ticket may discover a post-freeze gap while splitting (for example, a user decision recorded after tactical-data passed).
 // It can name the earliest prior owner and use the same forward-reopen path; the design-freeze gate still prevents a known
 // incomplete design from entering to-ticket, and ticket review findings remain owned by to-ticket itself.
-export const OWNER_REQUIRED_STAGES = Object.freeze([WORKTREE_STAGE.SUBDOMAIN_CANDIDATES, WORKTREE_STAGE.SUBDOMAIN_CLASSIFICATION, WORKTREE_STAGE.REQUIREMENTS_FIX, WORKTREE_STAGE.BOUNDED_CONTEXT, ...TACTICAL_DESIGN_STAGES, WORKTREE_STAGE.TACTICAL_TECHNOLOGY, WORKTREE_STAGE.TACTICAL_API, WORKTREE_STAGE.TACTICAL_DATA, WORKTREE_STAGE.TO_TICKET]);
+export const OWNER_REQUIRED_STAGES = Object.freeze([WORKTREE_STAGE.SUBDOMAIN_CANDIDATES, WORKTREE_STAGE.SUBDOMAIN_CLASSIFICATION, WORKTREE_STAGE.REQUIREMENTS_FIX, WORKTREE_STAGE.BOUNDED_CONTEXT, ...TACTICAL_DESIGN_STAGES, WORKTREE_STAGE.TACTICAL_TECHNOLOGY, WORKTREE_STAGE.TACTICAL_API, WORKTREE_STAGE.TACTICAL_DATA, WORKTREE_STAGE.TO_TICKET, WORKTREE_STAGE.TACTICAL_CODE]);
 
 export function markRequirementsRevision(state, stage, previousExecutionId, executionId, now) {
   const stages = state.stages;
@@ -91,7 +92,9 @@ export function markRequirementsRevision(state, stage, previousExecutionId, exec
 export function dependencyOwnerErrors({ skill, raw }) {
   if (!OWNER_REQUIRED_STAGES.includes(skill) || raw?.status !== 'blocked' || raw?.code !== 'DEPENDENCY_INCOMPLETE') return null;
   const owner = raw.result?.owner_stage;
-  const earlier = REWIND_STAGES.slice(0, REWIND_STAGES.indexOf(skill));
+  // Implementation can also be blocked by an external dependency or a prior ticket rather than a design-stage gap.
+  if (skill === WORKTREE_STAGE.TACTICAL_CODE && (owner === null || owner === undefined)) return null;
+  const earlier = REOPEN_FLOW.slice(0, REOPEN_FLOW.indexOf(skill)).filter((id) => REWIND_STAGES.includes(id));
   const expected = `an earlier stage id (${earlier.join(', ')}) naming the earliest stage that owns the gap, plus dependency_gap describing what is missing`;
   if (typeof owner === 'string' && earlier.includes(owner)) {
     if (typeof raw.result.dependency_gap === 'string' && raw.result.dependency_gap.trim()) return null;
@@ -109,7 +112,7 @@ export async function resolveReopen({ root, session, state, ownerStage, blockedE
   const found = Object.entries(stages).find(([, entry]) => entry?.execution_id === blockedExecutionId);
   if (!found) throw refusal(`Reopen refused: no stage has execution ${blockedExecutionId} as its latest result`, 'The blocked execution was replaced by a newer one, or the id is mistyped.', ['node .harness/scripts/harness-context.mjs shows the current blocked stage and its execution_id']);
   const [blockedStage, blocked] = found;
-  const blockedIndex = REWIND_STAGES.indexOf(blockedStage);
+  const blockedIndex = REOPEN_FLOW.indexOf(blockedStage);
   if (blockedIndex <= ownerIndex) throw refusal(`Reopen refused: ${blockedStage} does not come after ${ownerStage}`, `A stage is reopened only for a later stage that is blocked on it; ${blockedStage} is ${blockedIndex < 0 ? 'outside the rewindable flow' : 'not later in the flow'}.`, ['node .harness/scripts/harness-context.mjs']);
   // The recheck route: the finished bounded-context awaits approval and its requirements.md fails today's requirements-fix rules.
   const recheck = blocked.status === 'completed' && blockedStage === WORKTREE_STAGE.BOUNDED_CONTEXT && ownerStage === WORKTREE_STAGE.REQUIREMENTS_FIX ? recheckRequirementsBeforeApproval({ root, state }) : null;
@@ -124,7 +127,7 @@ export async function resolveReopen({ root, session, state, ownerStage, blockedE
   // A later stale result already awaits revalidation. Only active downstream results and publication count.
   const counts = (id) => PUBLICATION_STAGES.includes(id) ? Boolean(stages[id])
     : id === WORKTREE_STAGE.TO_TICKET ? isCurrentStage(stages[id]) : Boolean(stages[id] && !stages[id].stale);
-  const started = [...REWIND_STAGES.slice(blockedIndex + 1), ...PUBLICATION_STAGES].find(counts);
+  const started = blockedStage === WORKTREE_STAGE.TACTICAL_CODE ? null : [...REWIND_STAGES.slice(blockedIndex + 1), ...PUBLICATION_STAGES].find(counts);
   if (started) throw refusal(`Reopen refused: ${started} has already started`, `Tickets were published or implemented from the plan set (${started} is ${describe(stages[started])}); a forward rewind cannot change what they were built from.`, [], 'Report the gap to the user: changing the design now needs their instruction (--user-revision) or a restart they request.');
   const resultSession = await resolveSkillSession(root, blocked.result_session_directory || session);
   const result = await readSkillSessionJson({ root, session_directory: resultSession, path: blocked.result_ref });
@@ -134,13 +137,15 @@ export async function resolveReopen({ root, session, state, ownerStage, blockedE
   }
   if (named !== ownerStage) throw refusal(`Reopen refused: ${blockedStage} names ${named} as the owner, not ${ownerStage}`, 'Only the stage that the blocked result names may be reopened for it.', [launchCommand(named, `--reopen-for ${blockedExecutionId}`)]);
   if (!isCurrentStage(stages[ownerStage])) throw refusal(`Reopen refused: ${ownerStage} is ${describe(stages[ownerStage])}`, 'The owner is reopened from a finished, current result. A stage that is stale or unfinished is run through the normal order instead.', [launchCommand(ownerStage)]);
-  const between = REWIND_STAGES.slice(ownerIndex + 1, blockedIndex);
+  const between = REOPEN_FLOW.slice(ownerIndex + 1, blockedIndex);
   const mark = between.filter((id) => stages[id]?.status === 'completed' && stages[id].code === 'OK');
   const rerunOrder = [ownerStage, ...between.filter((id) => stages[id]), blockedStage];
   const gap = recheck ? recheck.reason : (typeof result.dependency_gap === 'string' && result.dependency_gap.trim()) || result.summary;
-  const stale = { owner_stage: ownerStage, blocked_stage: blockedStage, reopened_for: blockedExecutionId, rerun_order: rerunOrder, marked_at: new Date().toISOString() };
+  const blockedInput = blockedStage === WORKTREE_STAGE.TACTICAL_CODE ? await (await import('./execution-input.mjs')).findExecutionInput(root, blockedExecutionId).catch((error) => { if (error.code === 'ENOENT') return null; throw error; }) : null;
+  const blockedPlan = blockedInput?.input?.context?.plan_id;
+  const stale = { owner_stage: ownerStage, blocked_stage: blockedStage, reopened_for: blockedExecutionId, rerun_order: rerunOrder, marked_at: new Date().toISOString(), ...(blockedPlan ? { blocked_plan_id: blockedPlan } : {}) };
   return { owner_stage: ownerStage, blocked_stage: blockedStage, blocked_execution_id: blockedExecutionId, blocked_result_ref: blocked.result_ref, blocked_result_base: resultSession === session ? 'session' : 'control_session', mark: [...mark, blockedStage], stale, feedback: recheck ? recheckFeedback({ reason: gap, rerunOrder }) : reopenFeedback({ ownerStage, blockedStage, blockedExecutionId, gap, rerunOrder }), ...(recheck ? { requirements_recheck: true } : {}) };
 }
 
 // The stale stages of a state, in flow order; empty when nothing is stale.
-export const staleStages = (state) => REWIND_STAGES.filter((id) => state?.stages?.[id]?.stale);
+export const staleStages = (state) => REOPEN_FLOW.filter((id) => state?.stages?.[id]?.stale);

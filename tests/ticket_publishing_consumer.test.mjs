@@ -45,10 +45,10 @@ test('installed and updated ticket guidance and renderer retain relations and ve
   assert.match(freshGuide, /필요한 비테스트 검증을 템플릿의 해당 위치에 옮겨 적는다/);
   assert.match(freshGuide, /GitHub Issue 본문 템플릿/);
   assert.match(await readFile(publisherPath, 'utf8'), /github-issue-template\.md/);
-  assert.match(await readFile(publisherPath, 'utf8'), /It verifies creation before returning/);
+  assert.match(await readFile(publisherPath, 'utf8'), /It verifies each change before returning/);
   assert.match(await readFile(publisherPath, 'utf8'), /harness-publication\.mjs activate --root <workspace_root> --plan-set <plan_set_id>/);
   assert.match(await readFile(publisherPath, 'utf8'), /stable plan markers identify repository Issues/);
-  assert.match(await readFile(publisherPath, 'utf8'), /creates only missing Issues/);
+  assert.match(await readFile(publisherPath, 'utf8'), /creates missing Issues and updates the title and body of existing matching Issues/);
   assert.match(await readFile(implementationPath, 'utf8'), /미변환 draft를 구현 차단 사유로 반환하지 않는다/);
   assert.match(await readFile(implementationSkillPath, 'utf8'), /tracker-publish가 만든 Issue를 확인한다/);
   assert.match(await readFile(templatePath, 'utf8'), /## Parent Issue[\s\S]*## Child Issue/);
@@ -82,7 +82,7 @@ test('installed and updated ticket guidance and renderer retain relations and ve
   assert.match(guide, /필요한 비테스트 검증을 템플릿의 해당 위치에 옮겨 적는다/);
   assert.match(guide, /GitHub Issue 본문 템플릿/);
   assert.match(await readFile(publisherPath, 'utf8'), /github-issue-template\.md/);
-  assert.match(await readFile(publisherPath, 'utf8'), /It verifies creation before returning/);
+  assert.match(await readFile(publisherPath, 'utf8'), /It verifies each change before returning/);
   assert.match(await readFile(publisherPath, 'utf8'), /harness-publication\.mjs activate --root <workspace_root> --plan-set <plan_set_id>/);
   assert.match(await readFile(publisherPath, 'utf8'), /Report returned warnings and continue when activation succeeds/);
   assert.match(await readFile(implementationPath, 'utf8'), /미변환 draft를 구현 차단 사유로 반환하지 않는다/);

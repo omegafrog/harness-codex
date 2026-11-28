@@ -406,7 +406,7 @@ export async function validateSkillReturn({ root, input, envelope, reopening = f
   }
   if (envelope.status === 'completed' && ['to-ticket', 'sync-contracts'].includes(input.skill)) await assertNoRogueReviewer({ root, session, input });
   if (envelope.status === 'completed') {
-    if (input.skill === 'tracker-publish') {
+    if (input.skill === 'tracker-publish' && !reopening) {
       const { assertPublishedIssues, verifyActivatedPublication } = await import('../tracker/publication.mjs');
       await verifyActivatedPublication({ root, planSetId: input.context?.plan_set_id });
       // A result written before published_issues existed has no such field and stays valid.

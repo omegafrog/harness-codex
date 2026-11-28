@@ -81,6 +81,12 @@ test('installed runner owns execution paths despite legacy plans and forged inpu
   const issues = [];
   const run = async (args) => {
     if (args[0] === 'api' && args[1] === '--paginate') return JSON.stringify([issues]);
+    if (args[0] === 'issue' && args[1] === 'edit') {
+      const issue = issues.find((item) => item.number === Number(args[2]));
+      issue.title = args[args.indexOf('--title') + 1];
+      issue.body = await readFile(args[args.indexOf('--body-file') + 1], 'utf8');
+      return '';
+    }
     assert.deepEqual(args.slice(0, 4), ['issue', 'create', '--repo', 'owner/repo']);
     const number = issues.length + 1;
     const html_url = `https://github.com/owner/repo/issues/${number}`;
@@ -95,6 +101,14 @@ test('installed runner owns execution paths despite legacy plans and forged inpu
     assert.equal((await updatePublication(args)).status, 'already_published');
   }
   assert.equal(issues.length, 2);
+  issues[1].body = issues[1].body.replace('slice\n', 'old slice\n');
+  assert.equal((await updatePublication({ root, planSetId: 'example', planId: 'slice', action: 'publish', run })).status, 'updated');
+  assert.equal(issues.length, 2, 'republication updates the same Issue');
+  assert.equal(issues[1].number, 2);
+  await writeFile(join(root, '.io/runtime/to-ticket/example-issues.json'), JSON.stringify({ repository: 'owner/repo', tickets: [{ plan_id: 'slice', ticket_ref: 'owner/repo#2' }] }));
+  issues[1].body = 'Edited body without the marker';
+  assert.equal((await updatePublication({ root, planSetId: 'example', planId: 'slice', action: 'publish', run })).status, 'updated');
+  assert.equal(issues.length, 2, 'the saved mapping prevents duplicate creation even if a marker was removed');
   issues.push({ ...issues[0], number: 3, html_url: 'https://github.com/owner/repo/issues/3' });
   await assert.rejects(inspectPublication({ root, planSetId: 'example', run }), /Duplicate Issues/);
 

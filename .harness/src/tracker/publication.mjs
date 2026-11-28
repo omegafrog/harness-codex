@@ -61,15 +61,32 @@ export async function inspectPublication({ root, planSetId, run = defaultRun }) 
   const pages = JSON.parse(await run(['api', '--paginate', '--slurp', `repos/${repository}/issues?state=all&per_page=100`], root));
   if (!Array.isArray(pages) || !pages.every(Array.isArray)) throw new Error('Incomplete repository Issue response');
   const issues = pages.flat().filter((issue) => !issue.pull_request);
+  const receiptPath = sessionOutputPath(root, `runtime/to-ticket/${planSetId}-issues.json`, { create: false });
+  const receipt = await readFile(receiptPath, 'utf8').then(JSON.parse, (error) => { if (error.code === 'ENOENT') return null; throw error; });
+  if (receipt && receipt.repository !== repository) throw new Error('Published Issue mapping belongs to a different repository');
+  const previous = new Map((receipt?.tickets || []).map((item) => [item.plan_id, item.ticket_ref]));
+  for (const item of receipt?.issues || []) {
+    const prefix = `https://github.com/${repository}/issues/`;
+    if (typeof item.url !== 'string' || !item.url.startsWith(prefix)) throw new Error(`Invalid published Issue mapping: ${item.plan_id}`);
+    const ref = `${repository}#${item.url.slice(prefix.length)}`;
+    if (previous.has(item.plan_id) && previous.get(item.plan_id) !== ref) throw new Error(`Conflicting published Issue mapping: ${item.plan_id}`);
+    previous.set(item.plan_id, ref);
+  }
+  const missingPlans = [...previous.keys()].filter((id) => !drafts.some((draft) => draft.plan_id === id));
+  if (missingPlans.length) throw new Error(`Previously published plans cannot be removed during reconciliation: ${missingPlans.join(', ')}`);
   const items = [];
   for (const draft of drafts) {
     const body = await readFile(sessionOutputPath(root, draft.body_path, { create: false }), 'utf8');
     const identity = marker(planSetId, draft.plan_id);
-    const matches = issues.filter((issue) => issue.body?.includes(identity) || normalizeBody(issue.body || '') === normalizeBody(body));
+    const ref = previous.get(draft.plan_id);
+    const number = ref?.startsWith(`${repository}#`) ? Number(ref.slice(repository.length + 1)) : null;
+    if (ref && !Number.isSafeInteger(number)) throw new Error(`Invalid published Issue mapping: ${draft.plan_id}`);
+    const matches = issues.filter((issue) => issue.number === number || issue.body?.includes(identity) || normalizeBody(issue.body || '') === normalizeBody(body));
     if (matches.length > 1) throw new Error(`Duplicate Issues for plan: ${draft.plan_id}`);
+    if (ref && !matches.length) throw new Error(`Previously published Issue is missing: ${draft.plan_id}`);
     const issue = matches[0];
     if (issue && (!Number.isSafeInteger(issue.number) || issue.number <= 0 || issue.html_url !== `https://github.com/${repository}/issues/${issue.number}`)) throw new Error('Invalid published Issue identity');
-    items.push({ ...draft, item_id: issue?.number ?? null, content: issue ? { __typename: 'Issue', number: issue.number, url: issue.html_url } : null });
+    items.push({ ...draft, item_id: issue?.number ?? null, content: issue ? { __typename: 'Issue', number: issue.number, url: issue.html_url } : null, ...(issue ? { body_matches: normalizeBody(issue.body || '') === normalizeBody(body) } : {}) });
   }
   const numbers = items.flatMap((item) => item.item_id ? [item.item_id] : []);
   if (new Set(numbers).size !== numbers.length) throw new Error('One Issue matches multiple plans');
@@ -86,7 +103,14 @@ export async function updatePublication({ root, planSetId, planId, action, run =
     const state = await inspectPublication({ root, planSetId, run });
     const item = state.items.find((entry) => entry.plan_id === planId);
     if (!item) throw new Error('Plan does not belong to the reviewed plan set');
-    if (item.item_id) return { ...item, status: 'already_published' };
+    if (item.item_id) {
+      if (item.body_matches) return { ...item, status: 'already_published' };
+      const title = await publicationTitle(root, planSetId, planId);
+      await run(['issue', 'edit', String(item.item_id), '--repo', state.repository, '--title', title, '--body-file', sessionOutputPath(root, item.body_path, { create: false })], root);
+      const verified = (await inspectPublication({ root, planSetId, run })).items.find((entry) => entry.plan_id === planId);
+      if (!verified?.body_matches || verified.item_id !== item.item_id) throw new Error('Issue update did not verify; inspect repository Issues before retrying');
+      return { ...verified, status: 'updated' };
+    }
     const title = await publicationTitle(root, planSetId, planId);
     const url = (await run(['issue', 'create', '--repo', state.repository, '--title', title, '--body-file', sessionOutputPath(root, item.body_path, { create: false })], root)).trim();
     const verified = (await inspectPublication({ root, planSetId, run })).items.find((entry) => entry.plan_id === planId);

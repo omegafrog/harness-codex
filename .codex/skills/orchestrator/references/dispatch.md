@@ -31,6 +31,8 @@ hook이 설치되지 않았거나 신뢰되지 않으면 envelope 대신 작업�
 
 ## 작업자 대기와 실행 복구
 
+발행된 ticket을 구현하다 설계 누락으로 `tactical-code`가 `blocked/DEPENDENCY_INCOMPLETE`를 반환하면 결과의 `owner_stage`를 `--reopen-for <blocked execution_id>`로 다시 열고 안내되는 순서대로 설계와 계획을 재검증한다. 수정된 계획의 독립 검토와 발행 승인을 거쳐 기존 tracker ticket을 갱신한 다음 차단된 ticket을 이어간다. 기존 ticket 상태와 구현 이력을 지우거나 새로 만들지 않는다.
+
 계획 독립 검토 횟수가 소진된 뒤 사용자가 재검토를 요청하면 범위 변경을 강요하지 않는다. `to-ticket` 작업자에게 실제 요청을 전달하고 `harness-plan-review.mjs resolve`로 기록한 뒤 새 독립 reviewer를 시작하도록 한다. 승인으로 간주하지 않으며 사용자가 한 번만 요청했다면 추가 검토도 한 번만 한다.
 
 서브에이전트 도구가 실패나 취소를 확인한 경우에만 `node .harness/scripts/harness-native-stage.mjs fail --execution-id <execution_id> --reason <실제 실패>`로 실패를 기록한다. 사용자가 중단을 명시하고 서브에이전트의 종료가 확인된 경우에는 같은 명령의 `cancel`을 사용한다. 도구 반환 없이 에이전트가 종료했다고 추정하지 않는다. 세션 중단으로 agent의 상태가 불명확하면 자동 재실행하지 않는다. 같은 대화에서는 기존 세션의 실제 상태를 확인하고, 다른 Codex 대화가 시작한 stage(`inspect`의 `session`이 `other`이거나 `harness-context`가 `next`로 안내)는 그 대화로 돌아가지 않고 아래 인계를 쓴다.

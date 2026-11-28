@@ -116,7 +116,8 @@ export function resolveApproval(state, text, { root = null } = {}) {
         if (!root) return { error: 'The current workspace is required to find the next ready ticket.' };
         try {
           const context = JSON.parse(execFileSync(process.execPath, [join(root, '.harness/scripts/harness-context.mjs'), '--verbose'], { cwd: root, encoding: 'utf8' }));
-          const ticket = context.ready_tickets?.[0]?.plan_id;
+          const blockedPlan = stages['tactical-code']?.stale?.blocked_plan_id;
+          const ticket = context.ready_tickets?.find((item) => item.plan_id === blockedPlan)?.plan_id || context.ready_tickets?.[0]?.plan_id;
           if (ticket) return { stageId: 'tactical-code', args: ['--stage-id', 'tactical-code', '--plan', ticket], approval: 'stage' };
           return { acknowledged: true, stageId: current, next: 'Approval received. No ready ticket remains; inspect the current workflow context and run its completion gate when every ticket is complete.' };
         } catch (error) { return { error: `Could not determine the next workflow step after approval: ${error.message}` }; }
