@@ -305,6 +305,24 @@ test('plan review abort accounting is unchanged', async () => {
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('an explicit request for another plan review reopens an exhausted cycle without accepting a pass', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'plan-review-user-retry-'));
+  try {
+    const scope = 'plan-set', inputs = { plans: 'revised' };
+    for (let i = 0; i < 3; i++) {
+      const attempt = await updateReviewAttempt({ root, scope, action: 'begin', inputs });
+      await updateReviewAttempt({ root, scope, action: 'abort', attemptId: attempt.attempt_id, reason: 'review did not pass' });
+    }
+    await assert.rejects(updateReviewAttempt({ root, scope, action: 'begin', inputs }), /harness-plan-review.mjs resolve/);
+    await updateReviewAttempt({ root, scope, action: 'resolve', reason: 'User requested one more review of the revised tickets' });
+    const next = await updateReviewAttempt({ root, scope, action: 'begin', inputs });
+    assert.equal(next.round, 1);
+    const history = await inspectReviewHistory({ root, scope });
+    assert.equal(history.recorded_state, 'active');
+    assert.notEqual(history.last_review?.verdict, 'pass');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('review admission supplies the snapshot when reviewer returns only findings', async () => {
   const root = await mkdtemp(join(tmpdir(), 'review-admission-inputs-'));
   try {

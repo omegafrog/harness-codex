@@ -137,7 +137,7 @@ export async function updateReviewAttempt({ root, scope, action, inputs, attempt
       if (scope.startsWith('spec-')) requireValue(trailingPreparationAborts < MAX_PREPARATION_ABORTS, 'Spec review preparation retry limit exhausted; record preparation recovery before retrying');
       const substantive = lastSubstantiveAttempt(history);
       const round = !substantive || substantive.status === 'pass' || resolutionApplied(history, substantive) ? 1 : substantive.round + 1;
-      requireValue(round <= limit, limit === 3 ? 'Review retry budget exhausted (initial review plus two retries); present unresolved findings for a scope or decision resolution' : `Review retry budget exhausted (${limit} rounds); present unresolved findings for a scope or decision resolution`);
+      requireValue(round <= limit, scope.startsWith('plan-') ? 'Plan review retry budget exhausted; present the findings and, if the user requests another review, record that decision with harness-plan-review.mjs resolve before beginning again' : limit === 3 ? 'Review retry budget exhausted (initial review plus two retries); present unresolved findings for a scope or decision resolution' : `Review retry budget exhausted (${limit} rounds); present unresolved findings for a scope or decision resolution`);
       const attempt = { id: randomUUID(), round, status: 'active', inputs };
       history.attempts.push(attempt);
       const previousReview = lastRecordedReview(history);
