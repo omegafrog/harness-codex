@@ -372,6 +372,28 @@ export async function assertStageDocumentWriterCompleted(root, batch) {
   if (start < 0 || !events.slice(start + 1).some(({ event }) => event === 'SubagentStop')) throw new Error('The assigned Claude stage document writer has no native completion evidence');
 }
 
+// A writer can stop without submitting a composition (for example, after editing the proposal instead). Its old assignment
+// can be retired only with native evidence that this exact writer has stopped; a live or unverifiable writer keeps its lease.
+export async function assertUnsubmittedWriterStopped(root, batch) {
+  const assignment = await readWriterAssignment(root, batch.execution_id);
+  if (!assignment) return;
+  if (assignment.batch_id !== batch.batch_id) throw new Error('Stage document writer binding mismatch');
+  if (batch.binding.provider !== 'codex') {
+    await assertStageDocumentWriterCompleted(root, { ...batch, composition: assignment });
+    return;
+  }
+  const log = sessionOutputPath(root, `runtime/executions/${batch.execution_id}/subagents.jsonl`, { create: false });
+  const lines = (await readFile(log, 'utf8').catch((error) => { if (error.code === 'ENOENT') return ''; throw error; })).split('\n').filter(Boolean).map(JSON.parse);
+  const candidates = lines.filter((event) => event.event === 'SubagentStop' && event.agent_type === batch.agent_profile
+    && Date.parse(event.recorded_at) >= Date.parse(batch.prepared_at) && /^[0-9a-f-]{36}$/i.test(event.agent_id || ''));
+  const { verifyCodexDocumentWriter } = await import('./native-context.mjs');
+  for (const event of candidates) {
+    try { await verifyCodexDocumentWriter({ root, assignment, batch, threadId: event.agent_id, completed: true }); return; }
+    catch { /* The stop may belong to another writer, or its transcript may not be complete yet. */ }
+  }
+  throw new Error('The assigned stage document writer has not been verified as stopped; wait for its completion before replacing the batch');
+}
+
 export async function archiveWriterComposition(root, batch) {
   const id = batch.execution_id;
   const backup = batchFile(root, id, `rejected-${batch.batch_id}`);

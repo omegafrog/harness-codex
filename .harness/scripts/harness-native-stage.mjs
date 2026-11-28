@@ -12,7 +12,7 @@ import { executionInputAbsolutePath } from '../../.harness/src/workflow/executio
 import { recordExecutionState } from '../../.harness/src/workflow/execution-state.mjs';
 import { readExecutionInput, readSkillSessionJson, resolveAgentSandbox, resolveSkillBinding, stageAgentProfile, resolveWorkflowStage, validateSkillInput } from '../../.harness/src/workflow/stage-runtime.mjs';
 import { sessionOutputPath, stageExecutionPaths } from '../../.harness/src/workflow/session-output.mjs';
-import { archiveWriterComposition, authorsOwnDocuments, persistAuthoredBatch, assertStageDocumentWriterCompleted, authenticateWriterCommand, bindStageDocumentWriter, finishedWriterBatch, prepareStageDocumentDrafts, prepareWriterBrief, readWriterAssignment, readWriterBatch, receiveWriterComposition, rollbackStageDocumentWrite, stageDocumentBatch, stageDocumentPolicy, writeStageDocumentBatch } from '../../.harness/src/workflow/stage-documents.mjs';
+import { archiveWriterComposition, authorsOwnDocuments, persistAuthoredBatch, assertStageDocumentWriterCompleted, assertUnsubmittedWriterStopped, authenticateWriterCommand, bindStageDocumentWriter, finishedWriterBatch, prepareStageDocumentDrafts, prepareWriterBrief, readWriterAssignment, readWriterBatch, receiveWriterComposition, rollbackStageDocumentWrite, stageDocumentBatch, stageDocumentPolicy, writeStageDocumentBatch } from '../../.harness/src/workflow/stage-documents.mjs';
 import { validateOutputFormat, writeOutputSchema } from '../../.harness/src/workflow/output-schema.mjs';
 import { writeImplementationCheckpoint } from '../../.harness/src/workflow/stage-checkpoint.mjs';
 import { preSpecOrderViolation, tacticalImplementationOrderViolation } from '../../.harness/src/workflow/worktree-stages.mjs';
@@ -382,12 +382,25 @@ try {
         const history = await inspectReviewHistory({ root, scope: reviewScope(input.skill, planSetId) });
         if (history.recorded_state === 'active' || history.last_native_review?.execution_id === id && history.recorded_state === 'pass') throw error;
         const reviewed = await finishedWriterBatch(root, pending);
-        if (!reviewed) throw error;
-        await assertStageDocumentWriterCompleted(root, reviewed);
+        if (reviewed) await assertStageDocumentWriterCompleted(root, reviewed);
+        else await assertUnsubmittedWriterStopped(root, pending);
         await archiveWriterComposition(root, pending);
         batch = await stageDocumentBatch(proposal);
       }
-      const composed = batch ? await finishedWriterBatch(root, batch) : null;
+      let composed = batch ? await finishedWriterBatch(root, batch) : null;
+      if (batch && !composed && await readWriterAssignment(root, id)) {
+        let stopped = false;
+        try { await assertUnsubmittedWriterStopped(root, batch); stopped = true; } catch { /* Do not replace a live or unverifiable writer. */ }
+        if (stopped) {
+          const { inspectReviewHistory } = await import('../../.harness/src/workflow/review-attempts.mjs');
+          const history = await inspectReviewHistory({ root, scope: reviewScope(input.skill, planSetId) });
+          if (history.recorded_state !== 'active' && !(history.last_native_review?.execution_id === id && history.recorded_state === 'pass')) {
+            await archiveWriterComposition(root, batch);
+            batch = await stageDocumentBatch(proposal);
+            composed = batch ? await finishedWriterBatch(root, batch) : null;
+          }
+        }
+      }
       if (batch && !composed) await printWriterPending(root, batch);
       else {
         if (composed) await assertStageDocumentWriterCompleted(root, composed);

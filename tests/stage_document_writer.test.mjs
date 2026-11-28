@@ -1,3 +1,4 @@
+import './support/trusted-codex-home.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -5,7 +6,7 @@ import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/pro
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { consumerWorkflow, stakeholderAnalysisDocument } from './support/consumer-workflow.mjs';
-import { authorsOwnDocuments, assertStageDocumentWriterCompleted, authenticateWriterCommand, bindStageDocumentWriter, finishedWriterBatch, prepareWriterBrief, receiveWriterComposition, rollbackStageDocumentWrite, stageDocumentBatch } from '../.harness/src/workflow/stage-documents.mjs';
+import { authorsOwnDocuments, assertStageDocumentWriterCompleted, assertUnsubmittedWriterStopped, archiveWriterComposition, authenticateWriterCommand, bindStageDocumentWriter, finishedWriterBatch, prepareWriterBrief, receiveWriterComposition, rollbackStageDocumentWrite, stageDocumentBatch } from '../.harness/src/workflow/stage-documents.mjs';
 
 const json = (value) => JSON.stringify(value) + '\n';
 const write = async (path, value) => {
@@ -88,6 +89,29 @@ test('Claude writer requires its own tool admission and native start and stop re
     await appendFile(log, json({ event, agent_type: 'stage_document_writer', agent_id: writer, session_id: bound.parent_session_id, recorded_at: new Date().toISOString() }));
   }
   await assertStageDocumentWriterCompleted(root, composed);
+});
+
+test('changed proposals can replace an unsubmitted batch only after its assigned writer stops', async (t) => {
+  const root = await fixture(t), id = 'ticket-revision', path = 'docs/plans/plan/ticket.md';
+  await write(join(root, '.harness/harness.yaml'), 'agents:\n  claude-code:\n    low_performance_model: haiku\n    low_performance_reasoning_effort: low\n');
+  await mkdir(join(root, '.io'));
+  const draft = join(root, '.io/runtime/executions', id, 'document-drafts/workspace', path);
+  await write(draft, '첫 초안\n');
+  const args = { root, input: { skill: 'to-ticket', execution_id: id }, envelope: {}, planSetId: 'plan', binding: { provider: 'claude-code' }, beforeReview: true };
+  const batch = await stageDocumentBatch(args);
+  const assignment = await bindStageDocumentWriter({ root, id, agentId: 'writer', workerId: 'author', parentSessionId: 'session' });
+  await write(draft, '수정된 초안\n');
+  await assert.rejects(stageDocumentBatch(args), /changed after their writer batch/);
+  await assert.rejects(assertUnsubmittedWriterStopped(root, batch), /no native completion evidence/);
+  const log = join(root, '.io/runtime/executions', id, 'subagents.jsonl');
+  for (const event of ['SubagentStart', 'SubagentStop']) await appendFile(log, json({ event, agent_type: 'stage_document_writer', agent_id: assignment.agent_id, session_id: assignment.parent_session_id, recorded_at: new Date().toISOString() }));
+  await assertUnsubmittedWriterStopped(root, batch);
+  await archiveWriterComposition(root, batch);
+  const fresh = await stageDocumentBatch(args);
+  assert.notEqual(fresh.batch_id, batch.batch_id);
+  assert.equal(Buffer.from(fresh.entries[0].content, 'base64').toString(), '수정된 초안\n');
+  assert.equal(await readFile(draft, 'utf8'), '수정된 초안\n');
+  assert.ok(await readFile(join(root, '.io/runtime/executions', id, 'document-drafts', `rejected-${batch.batch_id}`, 'batch.json')));
 });
 
 test('an interrupted publication restores stage-owned edits without overwriting a later edit', async (t) => {

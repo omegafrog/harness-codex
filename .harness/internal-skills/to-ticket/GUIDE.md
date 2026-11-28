@@ -7,6 +7,8 @@ model_tier: high_performance
 
 정본 계획을 만들기 전에 이 stage의 작업자가 `node .harness/scripts/harness-native-stage.mjs draft-ready --execution-id <execution_id> --agent-id <agent_id>`를 실행한다. `writer_required`이면 반환된 `agent_profile`과 `binding`으로 fresh 작성 에이전트 한 명을 시작한다(Codex `fork_turns: "none"`). `next.bind`에 실제 writer ID를 넣고 `writer_brief_path`와 `write_command`만 전달한다. 본문은 전달하지 않는다. 작성 에이전트가 끝나면 `next.finish`에서 `review_ready`를 확인한다. 같은 stage 작업자가 이어서 `harness-native-command.mjs`로 계획 검사를 호출하고 완성된 실행 초안을 독립 reviewer에게 맡긴다. 검토가 통과하면 보통의 `receive_command`로 결과를 제출한다. 실행기는 리뷰된 바이트를 한 번만 정본에 반영한다. 미검토 변경안을 내는 수정 회차는 같은 절차로 검토한다.
 
+`draft-ready` 전에 계획과 Issue 초안을 모두 완성한다. writer 배정 이후에는 제안 초안을 수정하지 않고 writer가 지정된 출력에 작성해 제출할 때까지 기다린다. writer 종료 후 초안이 바뀌었거나 writer가 제출하지 못했다면 같은 `draft-ready`를 다시 호출한다. 실행기가 종료를 검증하면 이전 배치를 보관하고 현재 초안으로 새 writer를 배정한다. 새 결과는 독립 리뷰를 다시 받아야 한다.
+
 `execution_id`를 받은 호출은 해당 stage 파일에 지정된 작업을 수행하고 결과 파일과 공통 envelope를 반환한다.
 
 ## Plan authoring stage
