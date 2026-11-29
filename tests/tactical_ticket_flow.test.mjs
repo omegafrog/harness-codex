@@ -130,6 +130,46 @@ test('tactical completion blocks an empty ticket set', async (t) => {
   assert.equal((await deriveTacticalOutcome({ root: workspace, planSetId, session: '.io' })).reason, 'tickets_missing');
 });
 
+test('a requirements revision invalidates prior ticket commits and the revision marker persists across tickets', async (t) => {
+  const { workspace, planSetId, treeGit } = await prepareWorkflow(t);
+  const { implementedTickets, latestRequirementsRevision, ticketReadiness } = await import(pathToFileURL(join(workspace, '.harness/src/workflow/tactical-tickets.mjs')).href);
+  const session = JSON.parse(await readFile(join(workspace, '.io/worktree.json'), 'utf8')).session_directory;
+  const writeJson = async (path, value) => { await mkdir(join(workspace, path, '..'), { recursive: true }); await writeFile(join(workspace, path), JSON.stringify(value)); };
+  const commit = (message) => { treeGit('commit', '--allow-empty', '-qm', message); return treeGit('rev-parse', 'HEAD').trim(); };
+  const oldCommit = commit('old implementation');
+  const code1Commit = commit('revised implementation ticket one');
+  const code2Commit = commit('revised implementation ticket two');
+  const revisionId = 'requirements-revision-1';
+  await writeJson(`.io/${planSetId}/requirements-fix/${revisionId}/input.json`, { execution_id: revisionId, skill: 'requirements-fix', context: { user_revision: true } });
+  const statePath = join(workspace, '.io/runtime/orchestrator/state.json');
+  const state = JSON.parse(await readFile(statePath, 'utf8'));
+  assert.equal(state.stages['tactical-code'], undefined, 'revision can precede the first implementation run');
+  state.stages['requirements-fix'] = { execution_id: revisionId, status: 'completed', code: 'OK' };
+  assert.equal(await latestRequirementsRevision({ root: workspace, state }), revisionId, 'the first ticket can inherit a requirements revision without an earlier code marker');
+  const attempts = [
+    { execution_id: 'code-old', plan_id: 'ticket-old-only', revision: null, sha: oldCommit },
+    { execution_id: 'code-new-one', plan_id: 'ticket-one', revision: revisionId, sha: code1Commit },
+    { execution_id: 'code-new-two', plan_id: 'ticket-two', revision: revisionId, sha: code2Commit },
+  ];
+  for (const item of attempts) {
+    await writeJson(`.io/${planSetId}/tactical-code/${item.execution_id}/input.json`, { execution_id: item.execution_id, skill: 'tactical-code', context: { plan_set_id: planSetId, plan_id: item.plan_id, ...(item.revision ? { requirements_revision_id: item.revision } : {}) } });
+    await writeJson(`.io/runtime/executions/${item.execution_id}/result.json`, { commit_sha: item.sha });
+  }
+  state.stages['tactical-code'] = { ...attempts.at(-1), execution_id: attempts.at(-1).execution_id, status: 'completed', code: 'OK', result_ref: `runtime/executions/${attempts.at(-1).execution_id}/result.json`, attempts: attempts.slice(0, -1).map((item) => ({ ...item, status: 'completed', code: 'OK', result_ref: `runtime/executions/${item.execution_id}/result.json` })) };
+  await writeFile(statePath, JSON.stringify(state, null, 2));
+  const planDirectory = join(workspace, 'docs/plans', planSetId);
+  await mkdir(planDirectory, { recursive: true });
+  for (const id of ['ticket-old-only', 'ticket-one', 'ticket-two']) await writeFile(join(planDirectory, `${id}.md`), `---\nstatus: completed\n---\n# ${id}\n`);
+  await writeFile(join(planDirectory, 'plans.md'), '| ticket | summary | 의존성 |\n|---|---|---|\n| ticket-old-only | old | 없음 |\n| ticket-one | one | 없음 |\n| ticket-two | two | 없음 |\n');
+  const implemented = await implementedTickets({ root: workspace, session, planSetId });
+  assert.equal(implemented.has('ticket-one'), true);
+  assert.equal(implemented.has('ticket-two'), true, 'later tickets carry the same revision marker after stale is cleared');
+  assert.equal(implemented.has('ticket-old-only'), false, 'the pre-revision commit does not satisfy a revised ticket');
+  const readiness = await ticketReadiness({ root: workspace, planSetId });
+  assert.equal(readiness.find((ticket) => ticket.plan_id === 'ticket-old-only').status, 'planned', 'old local tracker completion is reset for readiness');
+  assert.equal(readiness.find((ticket) => ticket.plan_id === 'ticket-two').status, 'completed');
+});
+
 test('tactical-to-code runs the decisions, the ticket split, approved publication and the tickets in order, without any Spec', async (t) => {
   const flow = await prepareWorkflow(t);
   const { workspace, planSetId, treeGit, runStage, beginStage, submitStage, finishStage, invoke, statePath } = flow;

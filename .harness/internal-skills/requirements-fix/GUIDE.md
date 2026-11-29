@@ -13,6 +13,8 @@ Step of the requirements flow after `subdomain-classification` and before `bound
 
 `bounded-context`가 컨텍스트 표를 작성하고 `fixed`로 확정한 뒤, orchestrator가 전술 설계에 앞서 사용자 승인을 받는다. 확정된 문서는 사용자의 명시적 수정 지시로만 바꾼다.
 
+사용자가 tactical-code 또는 `implement` 구현이 시작된 뒤 요구사항 수정을 요청해도 거부하지 않는다. 이전 설계·계획·게시·구현 산출물과 commit은 이력으로 보존하고, runner가 downstream 단계를 stale 처리해 요구사항부터 순서대로 다시 검증한다. 수정된 계획의 모든 ticket은 새 요구사항 기준으로 다시 구현되어야 완료로 인정된다.
+
 ## Inputs
 
 - The user request (`scope` of the execution input), read verbatim.

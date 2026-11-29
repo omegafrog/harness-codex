@@ -19,7 +19,7 @@ import { replayJsonlStream } from '../eval/journal.mjs';
 import { PRE_SPEC_STAGES, REQUIREMENTS_REVISION_STAGES, TACTICAL_DESIGN_STAGES, currentTacticalDesignPath, isCurrentStage, preSpecOrderViolation, tacticalImplementationOrderViolation, DESIGN_APPROVAL_CHAIN, designApprovalSource } from './worktree-stages.mjs';
 import { markRequirementsRevision, resolveReopen, staleFeedback } from './stage-reopen.mjs';
 import { migrateLegacyTacticalDesign } from './stage-commit.mjs';
-import { assertTicketStartable } from './tactical-tickets.mjs';
+import { assertTicketStartable, latestRequirementsRevision } from './tactical-tickets.mjs';
 import { approvalRefusal, assertDesignApproval, assertRequirementsApproval, describeReplySearch, inspectUserReply, userSaidAfter } from './user-inputs.mjs';
 
 // 완료된 계획 산출물을 사용자가 고치라고 지시한 경우에만 같은 session으로 다시 연다.
@@ -880,6 +880,12 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   if (staleMark) {
     input.context.revalidation_mark = staleMark.reopened_for;
     if (staleMark.reason === 'user_revision') input_refs.push({ base: 'session', path: `runtime/executions/${staleMark.reopened_for}/feedback.json`, kind: 'upstream_user_revision' });
+  }
+  if (stageId === 'tactical-code') {
+    const codeRevision = staleMark?.reason === 'user_revision'
+      ? staleMark.reopened_for
+      : state.stages?.[stageId]?.requirements_revision_id || await latestRequirementsRevision({ root, state });
+    if (codeRevision) input.context.requirements_revision_id = codeRevision;
   }
   input.input_refs = input.input_refs.filter((item, index, refs) => refs.findIndex((other) => item.base === other.base && item.path === other.path && item.kind === other.kind && item.sha256 === other.sha256) === index);
   const { stageWorkspace } = await import('./stage-workspace.mjs');

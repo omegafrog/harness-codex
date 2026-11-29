@@ -12,9 +12,9 @@ import { isDeepStrictEqual, promisify } from 'node:util';
 // `--restart-requirements` is the separate, destructive rollback.
 
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
-// Publication and implementation are revalidated only when implementation itself reports a design gap.
+// Requirements revisions invalidate the published plan and every implementation result derived from it.
 const PUBLICATION_STAGES = TACTICAL_IMPLEMENTATION_STAGES.slice(TACTICAL_IMPLEMENTATION_STAGES.indexOf(WORKTREE_STAGE.TO_TICKET) + 1);
-const REOPEN_FLOW = Object.freeze([...REWIND_STAGES, ...PUBLICATION_STAGES]);
+const REOPEN_FLOW = Object.freeze([...REWIND_STAGES, ...PUBLICATION_STAGES, WORKTREE_STAGE.IMPLEMENT_WRAPPER, WORKTREE_STAGE.IMPLEMENT]);
 
 const refusal = (message, why, next, userDecision) => Object.assign(new Error(message), {
   explained: { error: message, code: 'REOPEN_REFUSED', why, ...(next?.length ? { next } : {}), ...(userDecision ? { user_decision: userDecision } : {}) },
@@ -79,11 +79,8 @@ export function markRequirementsRevision(state, stage, previousExecutionId, exec
   const stages = state.stages;
   if (stages[stage]?.execution_id !== previousExecutionId) throw new Error('User revision requires the latest execution of its owning stage');
   if (Object.values(stages).some((entry) => entry?.status === 'running')) throw new Error('User revision cannot start while another stage is running');
-  // Code already written (tactical-code and implementation) still blocks a requirements revision. Publication does not: the
-  // published tickets are marked stale with the rest of the flow and tracker-publish runs again in order, updating the
-  // existing tracker issues in place.
-  const external = [WORKTREE_STAGE.TACTICAL_CODE, WORKTREE_STAGE.IMPLEMENT_WRAPPER, WORKTREE_STAGE.IMPLEMENT].find((id) => stages[id]);
-  if (external) throw new Error(`Requirements revision cannot start after ${external} started`);
+  // Keep completed work as history, but stale every consumer of the revised requirements. Publication reruns in order and
+  // updates existing tracker issues; implementation must be repeated against the revised tickets.
   const affected = REOPEN_FLOW.slice(REOPEN_FLOW.indexOf(stage) + 1).filter((id) => stages[id]);
   const rerunOrder = [stage, ...affected];
   for (const id of affected) {

@@ -6,6 +6,8 @@ import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { readPlanSetTicketStatuses } from '../tracker/lifecycle.mjs';
 import { planDependencies as indexDependencies } from '../tracker/publication.mjs';
 import { readExecutionInput, readSkillSessionJson, readStageResult } from './stage-runtime.mjs';
+import { sessionDirectory } from './session-output.mjs';
+import { REQUIREMENTS_REVISION_STAGES } from './worktree-stages.mjs';
 
 const git = async (root, ...args) => (await promisify(execFile)('git', args, { cwd: root, encoding: 'utf8' })).stdout.trim();
 
@@ -34,6 +36,15 @@ export async function ticketDependencies({ root, planSetId, planIds }) {
 export async function ticketReadiness({ root, planSetId, run }) {
   const planIds = await ticketIds({ root, planSetId });
   const statuses = new Map((await readPlanSetTicketStatuses({ workspace_root: root, plan_set_id: planSetId, plan_ids: planIds, ...(run ? { run } : {}) })).map((ticket) => [ticket.plan_id, ticket.status]));
+  // Tracker completion is historical across a requirements revision. A ticket is complete for this plan only if its
+  // implementation commit was produced while revalidating the latest requirements revision.
+  const session = sessionDirectory(root, { create: false });
+  const revisionState = await readSkillSessionJson({ root, session_directory: session, path: 'runtime/orchestrator/state.json' }).catch(() => null);
+  const revisionId = await latestRequirementsRevision({ root, state: revisionState });
+  if (revisionId) {
+    const implemented = await implementedTickets({ root, session, planSetId });
+    for (const id of planIds) if (statuses.get(id) === 'completed' && !implemented.has(id)) statuses.set(id, 'planned');
+  }
   const dependencies = await ticketDependencies({ root, planSetId, planIds });
   return planIds.map((id) => {
     const incomplete = dependencies.get(id).filter((need) => statuses.get(need) !== 'completed');
@@ -57,17 +68,33 @@ export async function assertTicketStartable({ root, planSetId, planId, resume = 
 export async function implementedTickets({ root, session, planSetId }) {
   const state = await readSkillSessionJson({ root, session_directory: session, path: 'runtime/orchestrator/state.json' }).catch((error) => { if (error.code === 'ENOENT') return null; throw error; });
   const entry = state?.stages?.['tactical-code'];
+  const revisionId = await latestRequirementsRevision({ root, state });
   const done = new Map();
   for (const attempt of [...(entry?.attempts || []), ...(entry ? [entry] : [])]) {
     if (attempt.status !== 'completed' || attempt.code !== 'OK' || !attempt.result_ref) continue;
     const input = await readExecutionInput({ root, execution_id: attempt.execution_id });
     const result = await readStageResult({ root, session_directory: session, executionId: attempt.execution_id, resultRef: attempt.result_ref });
-    if ((!planSetId || input.context?.plan_set_id === planSetId) && input.context?.plan_id && /^[0-9a-f]{40}$/.test(result.commit_sha || '')) {
+    if ((!planSetId || input.context?.plan_set_id === planSetId) && input.context?.plan_id
+      && (!revisionId || input.context?.requirements_revision_id === revisionId)
+      && /^[0-9a-f]{40}$/.test(result.commit_sha || '')) {
       const reachable = await git(root, 'merge-base', '--is-ancestor', result.commit_sha, 'HEAD').then(() => true, () => false);
       if (reachable) done.set(input.context.plan_id, result.commit_sha);
     }
   }
   return done;
+}
+
+export async function latestRequirementsRevision({ root, state }) {
+  const revisions = [];
+  for (const stage of REQUIREMENTS_REVISION_STAGES) {
+    const entry = state?.stages?.[stage];
+    for (const attempt of [...(entry?.attempts || []), ...(entry ? [entry] : [])]) {
+      if (!attempt.execution_id) continue;
+      const input = await readExecutionInput({ root, execution_id: attempt.execution_id }).catch(() => null);
+      if (input?.context?.user_revision) revisions.push({ id: attempt.execution_id, at: Date.parse(attempt.started_at || attempt.finished_at || 0) || 0 });
+    }
+  }
+  return revisions.sort((a, b) => a.at - b.at).at(-1)?.id ?? null;
 }
 
 // Final tactical-to-code outcome: every ticket is completed in the tracker and was implemented by a tactical-code run.

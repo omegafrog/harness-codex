@@ -25,12 +25,19 @@ test('a requirements revision after tracker-publish is accepted and marks the pu
   }
 });
 
-test('a requirements revision is refused once tactical-code has started', () => {
+test('a requirements revision after implementation starts preserves history and marks the plan and code stale', () => {
   const state = flow({ [WORKTREE_STAGE.TACTICAL_CODE]: done('code-1') });
-  assert.throws(() => markRequirementsRevision(state, WORKTREE_STAGE.REQUIREMENTS_FIX, 'req-1', 'req-2', 'now'), /Requirements revision cannot start after tactical-code started/);
+  markRequirementsRevision(state, WORKTREE_STAGE.REQUIREMENTS_FIX, 'req-1', 'req-2', 'now');
+  assert.equal(state.stages[WORKTREE_STAGE.TACTICAL_CODE].execution_id, 'code-1');
+  for (const id of [WORKTREE_STAGE.TO_TICKET, WORKTREE_STAGE.TRACKER_PUBLISH, WORKTREE_STAGE.TACTICAL_CODE]) {
+    assert.equal(state.stages[id].stale.reason, 'user_revision');
+    assert.equal(state.stages[id].stale.reopened_for, 'req-2');
+  }
 });
 
-test('a requirements revision is refused once implementation has started', () => {
+test('a requirements revision after legacy implementation starts marks it stale without erasing its result', () => {
   const state = flow({ [WORKTREE_STAGE.IMPLEMENT]: done('impl-1') });
-  assert.throws(() => markRequirementsRevision(state, WORKTREE_STAGE.REQUIREMENTS_FIX, 'req-1', 'req-2', 'now'), /Requirements revision cannot start after implement started/);
+  markRequirementsRevision(state, WORKTREE_STAGE.REQUIREMENTS_FIX, 'req-1', 'req-2', 'now');
+  assert.equal(state.stages[WORKTREE_STAGE.IMPLEMENT].execution_id, 'impl-1');
+  assert.equal(state.stages[WORKTREE_STAGE.IMPLEMENT].stale.reason, 'user_revision');
 });
