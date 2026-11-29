@@ -9,7 +9,7 @@ function validateReviewRecord(review, options) {
   const allowed = new Set(['schema_version', 'attempt_id', 'plan_set_id']);
   if (!review || typeof review !== 'object' || Array.isArray(review)) throw new Error('Review record has an invalid shape');
   const identity = ['reviewer_id', 'author_ids', 'fork_turns', 'verdict', 'findings'].filter((key) => Object.hasOwn(review, key));
-  if (identity.length) throw new Error(`Review record must not supply ${identity.join(', ')}; they are recorded from the native reviewer hook`);
+  if (identity.length) throw new Error(`Review record must not supply ${identity.join(', ')}; they are recorded from the native reviewer hook. Send only {"schema_version":1,"attempt_id":"<attempt>","plan_set_id":"<plan set>"} or omit --reviews.`);
   if (Object.keys(review).some((key) => !allowed.has(key))) throw new Error('Review record has an invalid shape');
   if (review.schema_version !== 1 || review.attempt_id !== options.attempt || review.plan_set_id !== options.planSetId) throw new Error('Review record target does not match the admitted attempt');
 }

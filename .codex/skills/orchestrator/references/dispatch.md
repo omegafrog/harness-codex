@@ -101,6 +101,12 @@ stage가 `blocked` / `DEPENDENCY_INCOMPLETE`를 반환하면 `result.owner_stage
 
 `DEPENDENCY_INCOMPLETE` block 뒤 `PREVIOUS_RESULT_MISSING`·`RESTART_REFUSED`·order guard·user-revision 거부가 나오면 그 오류의 `next`가 이 경로를 가리킨다. `result.owner_stage`가 있으면 `launch --stage-id <owner_stage> --reopen-for <blocked execution_id>`, 없으면(이전 Harness가 기록한 결과) `launch --stage-id <blocked stage> --feedback 'Re-check the blocker and return owner_stage and dependency_gap naming the earlier stage that must change.'`로 block된 stage를 다시 실행해 owner를 반환받는다. 요약 문장에서 owner를 추정하지 않고, `--user-revision`·`--restart-requirements`를 쓰거나 사용자에게 기다리라고 말하지 않는다.
 
+## 출력 크기 제한
+
+- 메인 세션에서 큰 파일이나 로그를 통째로 읽지 않는다. 명령 출력은 `head -c 8000`, `jq` 필터, `--summary` 옵션으로 줄인다.
+- 작업 결과는 compact envelope(`harness-agent-result.mjs`)의 `summary`·artifact 경로로 판단하고, artifact를 다시 펼쳐 읽지 않는다.
+- 상태 확인은 `harness-context.mjs`를 쓰고, 원본 workflow·state 파일을 직접 열지 않는다.
+
 ## Workflow 완료
 
 요청 범위의 마지막 stage가 완료되면 `node .harness/scripts/harness-workflow-complete.mjs --root <workspace_root> --workflow <workflow-id> --worktree-id <worktree.json의 worktree_id> --base-ref <시작 commit SHA> --final-workflow`를 실행한다. `--base-ref`는 workflow를 시작할 때 보존한 `git rev-parse HEAD`다. 계획·발행까지 요청했으면 `to-ticket`, Spec 기반 legacy 구현이면 `implement-wrapper`, 새 전술 설계의 구현까지면 `tactical-to-code`를 지정한다. 중간 완료 gate에는 `--final-workflow`를 붙이지 않는다.

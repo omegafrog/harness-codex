@@ -32,10 +32,12 @@ stages:
   - id: to-ticket
     role: to_ticket
     skill: to-ticket
+    model_tier: implementation
     needs: [tactical-data]
   - id: tracker-publish
     role: tracker_publisher
     skill: tracker-publish
+    model_tier: execution
     needs: [to-ticket]
   - id: tactical-code
     role: tactical_implementation_agent

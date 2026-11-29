@@ -352,7 +352,7 @@ export async function authenticateWriterCommand({ root, id, agentId, env = proce
   }
   const admission = await readJson(batchFile(root, id, 'tool-admission.json', false));
   if (!admission || admission.agent_id !== agentId || admission.batch_id !== batch.batch_id
-      || admission.proof !== env.HARNESS_STAGE_WRITER_PROOF) throw new Error('The Claude write command requires authorization from the assigned writer tool event');
+      || admission.proof !== env.HARNESS_STAGE_WRITER_PROOF) throw new Error('write-documents runs only inside the bound stage_document_writer agent. Start the writer with its assignment, let it bind, and have it run the write command itself; the orchestrator must not run it.');
   return null;
 }
 

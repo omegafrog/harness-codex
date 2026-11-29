@@ -26,7 +26,7 @@ try {
     if (action === 'record' && review && Object.hasOwn(review, 'inputs')) throw new Error('Review inputs are owned by the admission, not the reviewer');
     // Verdict, findings and reviewer identity come from the native reviewer bound by the subagent hook.
     const supplied = action === 'record' && review ? ['reviewer_id', 'author_ids', 'fork_turns', 'verdict', 'findings'].filter((key) => Object.hasOwn(review, key)) : [];
-    if (supplied.length) throw new Error(`Review record must not supply ${supplied.join(', ')}; they are recorded from the native reviewer hook`);
+    if (supplied.length) throw new Error(`Review record must not supply ${supplied.join(', ')}; they are recorded from the native reviewer hook. Send only the axis and ticket identifiers, or omit the verdict and findings fields.`);
     const snapshot = ['abort', 'resolve'].includes(action) ? null : await snapshotSpecReview({ ...options, input_paths: action === 'record' ? [] : inputs });
     if (action === 'begin') await assertSpecReadyForReview(options);
     result = await updateReviewAttempt({ root: options.root, scope: `spec-${options.ticketId}-${options.axis}`, action, inputs: snapshot, attemptId: options.attempt, review: action === 'record' ? { axis: options.axis, ticket_id: options.ticketId } : review, reason: options.reason, requireNative: action === 'record' });

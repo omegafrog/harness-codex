@@ -4,6 +4,12 @@ import { AUTO_COMPACT_WINDOW } from '../workflow/compaction-boundary.mjs';
 // A document stage needs these tools and nothing else. Without an allowlist every worker starts with the skill listing and the
 // deferred and MCP tool listings (about 10K tokens). Other writable profiles may need a project's MCP tools, so they only lose Skill.
 const DOCUMENT_TOOLS = 'Bash, Read, Edit, Write, Agent';
+// Reviewer profiles run on a fixed model instead of inheriting the main session's model, so review cost does not follow the session.
+const CLAUDE_MODELS = {
+  plan_reviewer: 'sonnet',
+  spec_adversarial_reviewer: 'sonnet',
+  contract_reviewer: 'sonnet',
+};
 const CLAUDE_TOOLS = {
   workflow_stage: DOCUMENT_TOOLS,
   // A stage whose GUIDE never delegates: without Agent the worker skips the agent listing (about 8.9K characters).
@@ -35,7 +41,7 @@ export function transformSourceContent(content, transform) {
     return `---
 name: ${fields.name}
 description: ${JSON.stringify(fields.description)}
-model: inherit
+model: ${CLAUDE_MODELS[fields.name] ?? 'inherit'}
 permissionMode: ${permissionMode}
 ${tools}
 autoCompactWindow: ${AUTO_COMPACT_WINDOW}
