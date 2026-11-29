@@ -14,9 +14,9 @@ export async function composeReviewDraft({ root, executionId, skill, planSetId, 
   const agentId = 'fixture-document-writer', parentSessionId = 'fixture-stage-author';
   await bindStageDocumentWriter({ root, id: executionId, agentId, workerId: parentSessionId, parentSessionId });
   const brief = JSON.parse(await readFile(await prepareWriterBrief(root, batch), 'utf8'));
-  for (const { path, proposed_content, output } of brief.files) {
+  for (const { path, proposal_path, output } of brief.files) {
     await mkdir(dirname(output), { recursive: true });
-    await writeFile(output, documents[path] ?? proposed_content);
+    await writeFile(output, documents[path] ?? await readFile(proposal_path, 'utf8'));
   }
   await receiveWriterComposition({ root, id: executionId, agentId });
   const log = join(root, '.io/runtime/executions', executionId, 'subagents.jsonl');

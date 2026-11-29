@@ -78,7 +78,7 @@ test('Claude writer requires its own tool admission and native start and stop re
     return JSON.parse(result.stdout).hookSpecificOutput;
   };
   assert.equal(hook('designer').permissionDecision, 'deny');
-  await assert.rejects(authenticateWriterCommand({ root, id, agentId: writer, env: {} }), /requires authorization/);
+  await assert.rejects(authenticateWriterCommand({ root, id, agentId: writer, env: {} }), /runs only inside the bound stage_document_writer/);
   const proof = /^HARNESS_STAGE_WRITER_PROOF='([^']+)'/.exec(hook(writer).updatedInput.command)[1];
   await authenticateWriterCommand({ root, id, agentId: writer, env: { HARNESS_STAGE_WRITER_PROOF: proof } });
   await receiveWriterComposition({ root, id, agentId: writer });

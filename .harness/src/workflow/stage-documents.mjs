@@ -272,9 +272,14 @@ export async function stageDocumentBatch({ root, input, envelope, planSetId, bin
 export async function prepareWriterBrief(root, batch) {
   const id = batch.execution_id;
   const composition = sessionOutputPath(root, composedRef(id));
-  const files = batch.entries.filter(({ author }) => author).map(({ base, path, content }) => ({
-    path, base, proposed_content: Buffer.from(content, 'base64').toString('utf8'), output: join(composition, base, path),
-  }));
+  // The brief stays small: each proposal is written to its own file, and the brief only points at it with its size and hash.
+  const files = [];
+  for (const { base, path, content } of batch.entries.filter(({ author }) => author)) {
+    const bytes = Buffer.from(content, 'base64');
+    const proposal = sessionOutputPath(root, `${draftRef(id)}/proposals/${base}/${path}`);
+    await writeFile(proposal, bytes);
+    files.push({ path, base, bytes: bytes.length, sha256: digest(bytes), proposal_path: proposal, output: join(composition, base, path) });
+  }
   const brief = batchFile(root, id, 'writer-brief.json');
   try { await writeJson(brief, { execution_id: id, files }); }
   catch (error) { if (error.code !== 'EEXIST') throw error; }
@@ -398,7 +403,7 @@ export async function archiveWriterComposition(root, batch) {
   const id = batch.execution_id;
   const backup = batchFile(root, id, `rejected-${batch.batch_id}`);
   await mkdir(backup);
-  for (const name of ['batch.json', 'writer.json', 'writer-brief.json', 'composition', 'composed.json', 'tool-admission.json', 'generated']) {
+  for (const name of ['batch.json', 'writer.json', 'writer-brief.json', 'proposals', 'composition', 'composed.json', 'tool-admission.json', 'generated']) {
     const source = batchFile(root, id, name, false);
     if (await fileInfo(source)) await rename(source, join(backup, name));
   }
