@@ -55,7 +55,7 @@ Claude Code 작업자는 최종 메시지로 제출하고 hook이 기록한다(�
 
 `launch`가 `document_draft_root`를 반환하면 작업자에게 그 경로를 전달한다. 작업자는 정본의 상대 경로에 완성한 문서를 직접 쓰고, `finish`가 gate를 통과한 전체 묶음을 정본에 한 번 반영한다. 별도 작성 에이전트는 없다.
 
-`to-ticket`과 `sync-contracts`만 독립 리뷰 전에 작성 에이전트가 문서를 만든다(리뷰가 작성된 바이트를 대상으로 하기 때문이다). 다른 stage의 `finish`는 `writer_required`를 반환하지 않는다. `writer_required`이면 `agent_profile`의 독립 작성 에이전트를 한 명 시작한다. Codex는 `fork_turns: "none"`과 `binding.model`, `binding.reasoning_effort`를 지정한다. Claude Code는 반환 모델을 지정한 fresh Agent를 시작한다. `effort`에는 `binding.reasoning_effort`를 넣는다. writer의 실제 ID로 `next.bind`를 실행하고, 반환된 `write_command`와 `writer_brief_path`가 있으면 그 경로만 전달한다. 오케스트레이터는 brief의 본문을 열지 않는다. writer의 실제 완료 후 `next.finish`를 실행한다. `writer_running`이면 이미 bind된 `agent_id`를 기다린다. 저장할 새 문서나 수정이 없으면 writer를 호출하지 않는다.
+`to-ticket`과 `sync-contracts`만 독립 리뷰 전에 작성 에이전트가 문서를 만든다(리뷰가 작성된 바이트를 대상으로 하기 때문이다). 다른 stage의 `finish`는 `writer_required`를 반환하지 않는다. `writer_required`이면 `agent_profile`의 독립 작성 에이전트를 한 명 시작한다. Codex는 `fork_turns: "none"`과 `binding.model`, `binding.reasoning_effort`를 지정한다. Claude Code는 반환 모델을 지정한 fresh Agent를 시작한다. `effort`에는 `binding.reasoning_effort`를 넣는다. writer의 실제 ID로 `next.bind`를 실행하고, 반환된 `writer_command`(writer만 실행하며 오케스트레이터는 실행하지 않는다)와 `writer_brief_path`가 있으면 그 경로만 전달한다. 오케스트레이터는 brief의 본문을 열지 않는다. writer의 실제 완료 후 `next.finish`를 실행한다. `writer_running`이면 이미 bind된 `agent_id`를 기다린다. 저장할 새 문서나 수정이 없으면 writer를 호출하지 않는다.
 
 `to-ticket`과 `sync-contracts`는 아직 실행 중인 stage 작업자가 독립 리뷰 전에 해당 GUIDE의 `draft-ready`를 호출한다. 그 작업자가 위 배정을 사용해 writer를 시작하고 기다린 뒤 `finish`의 `review_ready`를 확인한다. 실행 중인 작업자가 작성된 초안을 리뷰하고 정식 결과를 제출한다. 오케스트레이터는 평소처럼 stage의 실제 완료를 기다렸다가 `finish`를 호출한다.
 

@@ -424,7 +424,7 @@ try {
         }
         const assignment = await bindStageDocumentWriter({ root, id, agentId, workerId: current.native_agent_id, parentSessionId, parentAgentPath });
         const brief = await prepareWriterBrief(root, batch);
-        writerStep = { status: 'writer_bound', ...assignment, ...(brief ? { writer_brief_path: brief } : {}), write_command: nativeCommand('write-documents', id, `--agent-id '${agentId}'`) };
+        writerStep = { status: 'writer_bound', ...assignment, ...(brief ? { writer_brief_path: brief } : {}), writer_command: nativeCommand('write-documents', id, `--agent-id '${agentId}'`), writer_command_run_by: 'stage_document_writer', orchestrator_must_not_run_writer_command: true };
       } else {
         const threadId = await authenticateWriterCommand({ root, id, agentId });
         const composition = await receiveWriterComposition({ root, id, agentId, threadId });
@@ -491,6 +491,8 @@ try {
         verifiedRebind = await verify(agentId);
         if (verifiedRebind.status !== 'verified') throw new Error(`Replacement native binding is not verified: ${verifiedRebind.reason || verifiedRebind.status}`);
       }
+      // A new bound worker supersedes any result an earlier worker of this execution left behind (for example a blocked hook refusal).
+      if (existsSync(paths.files.raw)) await archiveRejectedSubmission(root, paths, id);
       await recordExecutionState({ root, input, binding, status: 'running', nativeAgentId: agentId, nativeAgentRebindVerified: Boolean(verifiedRebind) });
       if (verifiedRebind) {
         const relative = `runtime/executions/${id}/native-binding-repairs.jsonl`;
