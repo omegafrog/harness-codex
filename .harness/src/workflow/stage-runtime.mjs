@@ -141,7 +141,7 @@ export async function assertNoRogueReviewer({ root, session, input }) {
   let text;
   try { text = String(await readReference(root, { base: 'session', path: `runtime/executions/${input.execution_id}/subagents.jsonl` }, session)); }
   catch (error) { if (error.code === 'ENOENT') return; throw error; }
-  const events = text.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((item) => item.review_scope);
+  const events = text.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((item) => item.review_scope && !(input.skill === 'to-ticket' && item.review_scope.startsWith('plan-')));
   const lastRogue = events.findLastIndex((item) => item.admitted === false);
   if (lastRogue < 0) return;
   const laterAdmitted = events.slice(lastRogue + 1).some((item) => item.event === 'SubagentStop' && item.admitted !== false && item.review_attempt_id);

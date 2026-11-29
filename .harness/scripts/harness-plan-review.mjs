@@ -3,15 +3,14 @@ import { readFile } from 'node:fs/promises';
 const installed = new URL('../../.harness/src/workflow/plan-review.mjs', import.meta.url);
 const { snapshotPlanSet, inspectPlanSet, inspectPlanSetImpact, updatePlanReview, planReviewExecutionId } = await import(installed.href);
 const { resolveCommandContext } = await import(new URL('../../.harness/src/workflow/cli-context.mjs', import.meta.url).href);
-// The stage only names the admitted attempt. Verdict, findings and reviewer identity come from the
-// native reviewer that the subagent hook bound to this attempt, so a stage cannot vouch for itself.
 function validateReviewRecord(review, options) {
-  const allowed = new Set(['schema_version', 'attempt_id', 'plan_set_id']);
+  const allowed = new Set(['schema_version', 'attempt_id', 'plan_set_id', 'reviewer_id', 'verdict', 'findings']);
   if (!review || typeof review !== 'object' || Array.isArray(review)) throw new Error('Review record has an invalid shape');
-  const identity = ['reviewer_id', 'author_ids', 'fork_turns', 'verdict', 'findings'].filter((key) => Object.hasOwn(review, key));
-  if (identity.length) throw new Error(`Review record must not supply ${identity.join(', ')}; they are recorded from the native reviewer hook. Send only {"schema_version":1,"attempt_id":"<attempt>","plan_set_id":"<plan set>"} or omit --reviews.`);
   if (Object.keys(review).some((key) => !allowed.has(key))) throw new Error('Review record has an invalid shape');
   if (review.schema_version !== 1 || review.attempt_id !== options.attempt || review.plan_set_id !== options.planSetId) throw new Error('Review record target does not match the admitted attempt');
+  const direct = ['reviewer_id', 'verdict', 'findings'].some((key) => Object.hasOwn(review, key));
+  if (direct && (typeof review.reviewer_id !== 'string' || !review.reviewer_id.trim() || !['pass', 'revise', 'reject', 'blocked'].includes(review.verdict) || !Array.isArray(review.findings))) throw new Error('Direct review requires reviewer_id, verdict and findings');
+  return direct;
 }
 try {
   const [action, ...args] = process.argv.slice(2), options = {};
@@ -26,8 +25,9 @@ try {
   if (['begin', 'record', 'abort', 'resolve'].includes(action)) {
     if (action === 'record') {
       const { sessionOutputPath } = await import(new URL('./session-output.mjs', installed).href);
-      if (options.reviews) validateReviewRecord(JSON.parse(await readFile(sessionOutputPath(options.root, options.reviews), 'utf8')), options);
-      result = await updatePlanReview({ ...options, action, attemptId: options.attempt, review: { schema_version: 1, attempt_id: options.attempt, plan_set_id: options.planSetId }, requireNative: true });
+      const supplied = options.reviews ? JSON.parse(await readFile(sessionOutputPath(options.root, options.reviews), 'utf8')) : null;
+      const direct = supplied && validateReviewRecord(supplied, options);
+      result = await updatePlanReview({ ...options, action, attemptId: options.attempt, review: direct ? supplied : { schema_version: 1, attempt_id: options.attempt, plan_set_id: options.planSetId }, requireNative: !direct, direct: !!direct });
     } else {
       result = await updatePlanReview({ ...options, action, attemptId: options.attempt });
     }

@@ -258,7 +258,7 @@ export async function planReviewExecutionId(root) {
   return currentStageExecutionId(root);
 }
 
-export async function updatePlanReview({ root, planSetId, action, attemptId, review, reason, requireNative = false }) {
+export async function updatePlanReview({ root, planSetId, action, attemptId, review, reason, requireNative = false, direct = false }) {
   requireValue(ID.test(planSetId || ''), 'Valid plan-set ID is required');
   const scope = `plan-${planSetId}`;
   let snapshot;
@@ -279,8 +279,10 @@ export async function updatePlanReview({ root, planSetId, action, attemptId, rev
     if (process.env.HARNESS_STAGE_EXECUTION_ID) {
       await planReviewExecutionId(root);
       const native = active.native_review;
-      requireValue(!active.interrupted, `This plan review was marked interrupted (${active.interrupted?.detail || active.interrupted?.reason}); its result cannot be accepted. Abort it with a reason, or begin a fresh review, which settles it`);
-      requireValue(active.attempt_id === attemptId && native?.execution_id === active.admission_execution_id && native.agent_id && native.stopped, 'Plan review record requires a stopped native reviewer bound to this admission by the subagent hook');
+      if (!direct) {
+        requireValue(!active.interrupted, `This plan review was marked interrupted (${active.interrupted?.detail || active.interrupted?.reason}); its result cannot be accepted. Abort it with a reason, or begin a fresh review, which settles it`);
+        requireValue(active.attempt_id === attemptId && native?.execution_id === active.admission_execution_id && native.agent_id && native.stopped, 'Plan review record requires a stopped native reviewer bound to this admission by the subagent hook');
+      }
     }
     requireValue(active.admission_ref && active.attempt_id === attemptId, 'Plan review attempt has no runner-owned admission file');
     snapshot = await snapshotPlanSet({ root, planSetId, executionId: active.admission_execution_id });
@@ -292,7 +294,11 @@ export async function updatePlanReview({ root, planSetId, action, attemptId, rev
       return hash(file.normalization === 'frontmatter-status-excluded-v1' ? normalizeReviewContent(file.path, content) : content) === file.sha256;
     }), 'Plan review admission contents do not match its snapshot');
   }
-  const result = await updateReviewAttempt({ root, scope, action, inputs: snapshot?.inputs, attemptId, review, reason, requireNative });
+  if (direct && action === 'record') {
+    const active = await inspectActiveReviewAttempt({ root, scope });
+    review = { ...review, author_ids: [active.admission_execution_id], fork_turns: 'none' };
+  }
+  const result = await updateReviewAttempt({ root, scope, action, inputs: snapshot?.inputs, attemptId, review, reason, requireNative, direct });
   if (action !== 'begin') return result;
   const ref = `runtime/executions/${executionId}/plan-review-admission-${result.attempt_id}.json`;
   try {

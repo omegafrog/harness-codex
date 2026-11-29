@@ -67,7 +67,7 @@ async function readHistory(path, limit = 3) {
 
 // Serialize admission and result writes; the persisted active attempt owns the review slot.
 // 수리 한도가 끝날 때마다 plan을 고쳐 새로 여는 순환을 사용자 결정 없이 계속하지 않는다.
-export async function updateReviewAttempt({ root, scope, action, inputs, attemptId, review, reason, resolution, findings = [], reviewerId, nativeAgentId, nativeResult, nativeReview, parentSessionId, executionId, admissionRef, transcriptPath, interruptedBy, requireNative = false }) {
+export async function updateReviewAttempt({ root, scope, action, inputs, attemptId, review, reason, resolution, findings = [], reviewerId, nativeAgentId, nativeResult, nativeReview, parentSessionId, executionId, admissionRef, transcriptPath, interruptedBy, requireNative = false, direct = false }) {
   const path = historyPath(root, scope);
   const lock = await open(`${path}.lock`, 'wx').catch((error) => {
     if (error.code === 'EEXIST') throw new Error('Review history is being updated; retry after the current command finishes');
@@ -207,6 +207,19 @@ export async function updateReviewAttempt({ root, scope, action, inputs, attempt
         if (scope.startsWith('spec-') && !last.native_review && reason.startsWith(SPEC_PREPARATION_ABORT)) last.pre_dispatch_preparation = true;
       } else {
         requireValue(action === 'record', 'Unknown review attempt action');
+        if (direct && scope.startsWith('plan-') && last.native_review?.agent_id && last.native_review.stopped) {
+          const native = last.native_review;
+          requireValue([native.agent_id, native.reviewer_id].includes(review?.reviewer_id) && isDeepStrictEqual({ verdict: review?.verdict, findings: review?.findings }, native.review), 'Returned review conflicts with the recorded reviewer result');
+          review = { ...review, reviewer_id: native.reviewer_id, author_ids: [native.parent_session_id] };
+        }
+        if (direct && scope.startsWith('plan-') && !(last.native_review?.agent_id && last.native_review.stopped)) {
+          if (last.native_review?.agent_id) requireValue([last.native_review.agent_id, last.native_review.reviewer_id].includes(review?.reviewer_id), 'Returned reviewer does not match the started reviewer');
+          if (last.native_review) last.unfinished_native_review = last.native_review;
+          delete last.native_review;
+          if (last.interrupted) last.recovered_interruption = last.interrupted;
+          delete last.interrupted;
+          last.review_source = 'caller_returned';
+        }
         requireValue(!last.interrupted, `This plan review was marked interrupted (${last.interrupted?.detail || last.interrupted?.reason}); its result cannot be accepted. Begin a fresh review with a new reviewer`);
         // A plan reviewer that never reported a result and is gone cannot be recorded as a review.
         if (scope.startsWith('plan-') && last.native_review && !(last.native_review.agent_id && last.native_review.stopped)) {

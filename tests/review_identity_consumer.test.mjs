@@ -28,16 +28,32 @@ test('installed plan review records reviewer identity only from the subagent hoo
     const env = { ...process.env, HARNESS_WORKSPACE_ROOT: root, HARNESS_STAGE_EXECUTION_ID: 'to-ticket-exec-1', HARNESS_SESSION_DIR: join(root, '.io'), HARNESS_REVIEW_TICKET_ID: 'sample', HARNESS_REVIEW_EXECUTION_ID: 'to-ticket-exec-1' };
     const cli = join(root, '.harness/scripts/harness-plan-review.mjs');
     const run = (args) => spawnSync(process.execPath, [cli, ...args, '--root', root, '--plan-set', 'sample'], { cwd: root, encoding: 'utf8', env });
-    const begin = JSON.parse(run(['begin']).stdout);
+    let begin = JSON.parse(run(['begin']).stdout);
 
     await mkdir(join(root, '.io/runtime/reviews'), { recursive: true });
     await writeFile(join(root, '.io/runtime/reviews/self.json'), JSON.stringify({ schema_version: 1, attempt_id: begin.attempt_id, plan_set_id: 'sample', reviewer_id: 'self-declared', author_ids: ['author'], fork_turns: 'none', verdict: 'pass', findings: [] }));
     const selfDeclared = run(['record', '--attempt', begin.attempt_id, '--reviews', 'runtime/reviews/self.json']);
     assert.notEqual(selfDeclared.status, 0);
-    assert.match(selfDeclared.stderr, /must not supply reviewer_id, author_ids, fork_turns, verdict, findings; they are recorded from the native reviewer hook/);
+    assert.match(selfDeclared.stderr, /invalid shape/);
     assert.notEqual(run(['record', '--attempt', begin.attempt_id]).status, 0, 'no hook-bound reviewer yet');
 
     const hook = (event) => execFileSync(process.execPath, [join(root, '.harness/scripts/harness-agent-event.mjs')], { cwd: root, env, input: JSON.stringify({ session_id: 'to-ticket-thread', agent_type: 'plan_reviewer', ...event }) });
+    hook({ hook_event_name: 'SubagentStart', agent_id: 'returned-agent-2' });
+    await writeFile(join(root, '.io/runtime/reviews/direct.json'), JSON.stringify({ schema_version: 1, attempt_id: begin.attempt_id, plan_set_id: 'sample', reviewer_id: 'returned-agent-2', verdict: 'revise', findings: [{ severity: 'major', description: '계획에 저장 계약이 빠졌다', evidence: 'slice.md' }] }));
+    const direct = run(['record', '--attempt', begin.attempt_id, '--reviews', 'runtime/reviews/direct.json']);
+    assert.equal(direct.status, 0, direct.stderr);
+    const recovered = JSON.parse(await readFile(join(root, '.io/runtime/reviews/plan-sample.json'), 'utf8')).attempts.at(-1);
+    assert.equal(recovered.review_source, 'caller_returned');
+    assert.equal(recovered.unfinished_native_review.agent_id, 'returned-agent-2');
+    assert.equal(recovered.review.reviewer_id, 'returned-agent-2');
+    assert.equal(recovered.status, 'revise');
+    begin = JSON.parse(run(['begin']).stdout);
+    await writeFile(join(root, 'docs/plans/sample/slice.md'), '---\nstatus: planned\n---\n# Changed after review began\n');
+    await writeFile(join(root, '.io/runtime/reviews/direct.json'), JSON.stringify({ schema_version: 1, attempt_id: begin.attempt_id, plan_set_id: 'sample', reviewer_id: 'returned-agent-3', verdict: 'pass', findings: [] }));
+    assert.equal(run(['record', '--attempt', begin.attempt_id, '--reviews', 'runtime/reviews/direct.json']).status, 0);
+    assert.equal(JSON.parse(await readFile(join(root, '.io/runtime/reviews/plan-sample.json'), 'utf8')).attempts.at(-1).status, 'stale');
+    begin = JSON.parse(run(['begin']).stdout);
+
     // A forked reviewer (inherits the author's conversation) is logged but never bound.
     const forkedTranscript = join(root, '.io/forked-rollout.jsonl');
     await writeFile(forkedTranscript, `${JSON.stringify({ type: 'session_meta', payload: { id: 'forked-reviewer', forked_from_id: 'to-ticket-thread' } })}\n`);
@@ -53,6 +69,7 @@ test('installed plan review records reviewer identity only from the subagent hoo
     assert.deepEqual({ reviewer_id: review.reviewer_id, author_ids: review.author_ids, fork_turns: review.fork_turns, verdict: review.verdict }, { reviewer_id: 'native-plan-reviewer-1', author_ids: ['to-ticket-thread'], fork_turns: 'none', verdict: 'pass' });
     const events = (await readFile(join(root, '.io/runtime/executions/to-ticket-exec-1/subagents.jsonl'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
     assert.deepEqual(events.map((item) => [item.agent_id, item.event, item.admitted ?? true, item.forked ?? false]), [
+      ['returned-agent-2', 'SubagentStart', true, false],
       ['forked-reviewer', 'SubagentStart', false, true],
       ['native-plan-reviewer-1', 'SubagentStart', true, false],
       ['native-plan-reviewer-1', 'SubagentStop', true, false],
