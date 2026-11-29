@@ -39,6 +39,16 @@ test('declared choices are checked against the open questions and option ids, ne
   assert.match(declaredAnswers(questions, { choices: [pick('q:1', 'a')], answered: ['q:1'] }).clarification, /not an open question/);
 });
 
+test('question number aliases resolve uniquely to canonical IDs without renumbering partial answers', () => {
+  assert.deepEqual(declaredAnswers(questions, { choices: [pick('1', 'b'), pick('2', 'a')] }).answers, [
+    { question_id: 'q:1', answer: '소유자 묶음 (b)' }, { question_id: 'q:2', answer: '핀 하나씩 (a)' },
+  ]);
+  assert.match(declaredAnswers(questions, { choices: [pick('1', 'a')], answered: ['q:1'] }).clarification, /not an open question/);
+  assert.match(declaredAnswers(questions, { choices: [pick('1', 'a'), pick('q:1', 'b')] }).clarification, /declared twice/);
+  assert.match(declaredAnswers([ask('x:1', '첫째'), ask('y:1', '둘째')], { choices: [pick('1', 'a')] }).clarification, /not an open question/);
+  assert.match(declaredAnswers(questions, { choices: [pick('1', 'z')] }).clarification, /not an option/);
+});
+
 test('answer --text finds the waiting stage, records the mapped answers and launches; ambiguity and partial replies record nothing or only the part', async (t) => {
   const flow = await consumerWorkflow(t, REQUEST);
   const { workspace, specPath } = flow;
@@ -67,7 +77,7 @@ test('answer --text finds the waiting stage, records the mapped answers and laun
   assert.equal(existsSync(pending), false, 'no answer was recorded');
 
   // Partial: the answered question is stored, the other keeps waiting and is shown compactly.
-  const partial = native('answer', '--text', '두 번째는 지도로', '--choices', JSON.stringify([pick(second.question_id, 'c')]));
+  const partial = native('answer', '--text', '두 번째는 지도로', '--choices', JSON.stringify([pick('2', 'c')]));
   assert.equal(partial.status, 0, partial.stderr);
   const remaining = JSON.parse(partial.stdout);
   assert.equal(remaining.waiting_for_answers, true);

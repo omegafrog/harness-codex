@@ -41,8 +41,12 @@ export function declaredAnswers(questions, { choices = null, recommended = false
     if (!Array.isArray(list) || !list.length) return refused('The choices must be a non-empty JSON array.');
     answers = [];
     for (const choice of list) {
-      const question = open.find((item) => item.question_id === choice?.question_id);
-      if (!question || answers.some((item) => item.question_id === choice.question_id)) return refused(`${JSON.stringify(choice?.question_id ?? null)} is not an open question or is declared twice.`);
+      const id = choice?.question_id;
+      // Accept the displayed question number only when it uniquely identifies a question in the whole batch.
+      // Resolve against all questions, not just the unanswered ones, so partial answers cannot renumber the batch.
+      const matches = typeof id === 'string' && /^\d+$/.test(id) ? questions.filter((item) => item.question_id.endsWith(`:${id}`)) : [];
+      const question = open.find((item) => item.question_id === id) || (matches.length === 1 ? open.find((item) => item.question_id === matches[0].question_id) : null);
+      if (!question || answers.some((item) => item.question_id === question.question_id)) return refused(`${JSON.stringify(id ?? null)} is not an open question or is declared twice.`);
       const hasOption = choice.option_id !== undefined, hasText = filled(choice.text);
       const option = hasOption ? optionsOf(question).find((item) => item.id === choice.option_id) : null;
       if (hasOption && !option) return refused(`${JSON.stringify(choice.option_id)} is not an option of ${question.question_id}.`);
