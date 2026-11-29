@@ -22,6 +22,13 @@ try {
   const event = JSON.parse(text);
   if (event.hook_event_name !== 'PreToolUse' || event.tool_name !== 'Agent') throw new Error('Invalid Agent admission event');
   const tool = event.tool_input || {};
+  if (typeof tool.prompt === 'string' && /^\s*harness-contract-resume\s*$/.test(tool.prompt)) {
+    const { admitContractReviewResume } = await import('../../../.harness/src/workflow/claude-stage-dispatch.mjs');
+    const resumed = await admitContractReviewResume(event);
+    if (resumed?.deny) deny(resumed.deny);
+    else process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', permissionDecisionReason: 'Resume the reviewed tactical-data worker', updatedInput: resumed.updatedInput } })}\n`);
+    process.exit(0);
+  }
   // A stage dispatch is one Agent call whose prompt starts with `harness-stage:`: launch it here and rewrite the call into its worker.
   if (typeof tool.prompt === 'string' && /^\s*harness-stage:/.test(tool.prompt)) {
     const { admitStageDispatch } = await import('../../../.harness/src/workflow/claude-stage-dispatch.mjs');
@@ -47,8 +54,8 @@ try {
     process.exit(0);
   }
   // A stage worker's code research, persona and gap review run on their configured binding, not on the worker's inherited or passed model.
-  const BOUND_SKILLS = { code_researcher: 'code-research', stakeholder_persona: 'stakeholder-persona', requirements_gap_reviewer: 'requirements-gap-review' };
-  if (Object.hasOwn(BOUND_SKILLS, type) && native && event.agent_id) {
+  const BOUND_SKILLS = { code_researcher: 'code-research', stakeholder_persona: 'stakeholder-persona', requirements_gap_reviewer: 'requirements-gap-review', tactical_contract_reviewer: 'tactical-contract-review' };
+  if (Object.hasOwn(BOUND_SKILLS, type) && native && (event.agent_id || type === 'tactical_contract_reviewer')) {
     const { resolveSkillBinding } = await import('../../../.harness/src/workflow/stage-runtime.mjs');
     const { model, reasoning_effort: effort } = await resolveSkillBinding({ root: native.root, skill: BOUND_SKILLS[type], executionProvider: 'claude-code' });
     process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', permissionDecisionReason: 'Harness bound agent model', updatedInput: { ...tool, model, ...(['low', 'medium', 'high', 'xhigh', 'max'].includes(effort) ? { effort } : {}), run_in_background: false } } })}\n`);

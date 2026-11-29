@@ -59,6 +59,8 @@ Claude Code 작업자는 최종 메시지로 제출하고 hook이 기록한다(�
 
 `to-ticket`과 `sync-contracts`는 아직 실행 중인 stage 작업자가 독립 리뷰 전에 해당 GUIDE의 `draft-ready`를 호출한다. 그 작업자가 위 배정을 사용해 writer를 시작하고 기다린 뒤 `finish`의 `review_ready`를 확인한다. 실행 중인 작업자가 작성된 초안을 리뷰하고 정식 결과를 제출한다. 오케스트레이터는 평소처럼 stage의 실제 완료를 기다렸다가 `finish`를 호출한다.
 
+Claude Code `tactical-data`가 `review_dispatch_required`와 `code: REVIEW_REQUIRED`를 반환하면 출력된 `review.agent_profile`, `review.workspace_root`, `review.plan_set_id`, `review.execution_id`와 `binding`을 사용해 fresh foreground `Agent`를 호출한다. 리뷰어의 실제 반환 뒤 `next`의 `finish`를 실행한다. `tactical_contract_review` gate가 `REVISE`를 반환하면 이전 stage 작업자의 ID를 `resume`으로 주고 prompt를 정확히 `harness-contract-resume`으로 보내 기존 작업자를 이어간다. 실행기가 hook에 기록된 실제 지적과 현재 초안을 확인하고 작업자에게 전달한다. 다른 오류는 출력된 조치를 따른다. 메인이 초안이나 리뷰 결과를 직접 수정·기록하지 않고 별도 사용자 승인을 요구하지 않는다.
+
 `finish` 성공은 형식 검증 후 정본 결과를 기록한다. 보안 경계, workspace·실행 ID, 실제 승인과 결과 참조의 검증은 그대로 적용한다. `completed/OK`이면 `next`에 따라 요약과 모든 artifact 경로를 한국어로 보여 준다. `tactical-data` 완료 후 전술 설계와 기술·UI·API·데이터 결정 전체를 보여 주고 한 번 승인을 기다린다. 중간 전술 단계는 승인 없이 이어간다. 승인 답은 `answer --intent approve`로 연결하며, 반환된 다음 stage만 시작한다. stale stage 재검증도 같은 승인 지점을 따른다. 사용자 질문·리뷰·실패·중단은 해당 status와 code의 절차를 따르고, 질문의 원문과 실제 사용자 답을 보존한다. 사용자 요청으로 중단된 경우 늦게 도착한 결과로 진행을 재개하지 않는다.
 
 실패나 사용자 답변 뒤 새 실행을 예약하면 새 작업자가 이전 결과와 입력을 참조한다. 실행이 유지되는 형식 수정과 컨텍스트 압축은 기존 작업자에게 전달한다. 다른 CLI의 세션 ID를 넘기지 않는다. 단계별 독립 리뷰와 실제 E2E의 별도 승인 및 역할 요구사항은 해당 GUIDE를 따른다.

@@ -420,6 +420,11 @@ export async function validateSkillReturn({ root, input, envelope, reopening = f
       requireValue(reopening || review.status === 'pass', `sync-contracts requires a current passing independent contract review: ${review.reason}${review.details?.problem ? ` (${review.details.problem})` : ''}${review.details?.next ? `; ${review.details.next}` : ''}`);
     }
     if (input.skill === 'to-ticket') {
+      if (!reopening && input.context?.plan_set_id) {
+        const workflow = await readSkillSessionJson({ root, session_directory: controlSession, path: 'runtime/orchestrator/workflow.json' }).catch((error) => { if (error.code === 'ENOENT') return null; throw error; });
+        const state = workflow?.state || (workflow?.stages && !Array.isArray(workflow.stages) ? workflow : null) || await readSkillSessionJson({ root, session_directory: controlSession, path: 'runtime/orchestrator/state.json' }).catch((error) => { if (error.code === 'ENOENT') return null; throw error; });
+        await (await import('./tactical-contract-review.mjs')).assertCurrentTacticalContractReview({ root, state, planSetId: input.context.plan_set_id });
+      }
       const { inspectPlanSet } = await import('./plan-review.mjs');
       const review = await inspectPlanSet({ root, planSetId: input.context?.plan_set_id, phase: 'planning' });
       // A completed plan being reopened (user revision, or a Spec change that requires a plan revision) is replaced by the

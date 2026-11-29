@@ -1,0 +1,97 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { assertCurrentTacticalContractReview, tacticalContractReview, tacticalContractSnapshot } from '../.harness/src/workflow/tactical-contract-review.mjs';
+import { writeExecutionInput } from '../.harness/src/workflow/execution-input.mjs';
+
+test('review binds the effective data draft and source, and rejects stale or forked reviews', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tactical-review-'));
+  try {
+    execFileSync('git', ['init', '-q', root]);
+    await mkdir(join(root, 'docs/implementation/set'), { recursive: true });
+    await mkdir(join(root, '.io/runtime/executions/data/document-drafts/workspace/docs/implementation/set'), { recursive: true });
+    await writeFile(join(root, 'docs/implementation/set/data.md'), 'old');
+    await writeFile(join(root, '.io/runtime/executions/data/document-drafts/workspace/docs/implementation/set/data.md'), 'new');
+    await writeFile(join(root, 'source.js'), 'one');
+    const args = { root, planSetId: 'set', executionId: 'data' };
+    assert.equal((await tacticalContractReview(args)).ok, false);
+    const hash = await tacticalContractSnapshot(args);
+    const path = join(root, '.io/runtime/executions/data/subagents.jsonl');
+    const event = (name, extra = {}) => ({ event: name, agent_id: 'fresh', session_id: 'session', agent_type: 'tactical_contract_reviewer', contract_snapshot: hash, ...(name === 'SubagentStop' ? { provenance_verified: true } : {}), ...extra });
+    const write = (events) => writeFile(path, events.map(JSON.stringify).join('\n') + '\n');
+    await write([event('SubagentStart'), event('SubagentStop', { result: JSON.stringify({ verdict: 'pass', findings: [] }) })]);
+    assert.equal((await tacticalContractReview(args)).ok, true);
+    await write([event('SubagentStart'), event('SubagentStop', { session_id: 'wrong', result: JSON.stringify({ verdict: 'pass', findings: [] }) })]);
+    assert.equal((await tacticalContractReview(args)).reason, 'UNVERIFIED', 'stop from another session cannot vouch for this reviewer');
+    await writeFile(join(root, 'source.js'), 'two');
+    assert.equal((await tacticalContractReview(args)).ok, false, 'source drift invalidates the review');
+    await writeFile(join(root, 'source.js'), 'one');
+    await write([event('SubagentStart', { forked: true }), event('SubagentStop', { result: JSON.stringify({ verdict: 'pass', findings: [] }) })]);
+    assert.equal((await tacticalContractReview(args)).ok, false);
+    await write([event('SubagentStart'), event('SubagentStop', { result: JSON.stringify({ verdict: 'revise', findings: [{ owner_stage: 'tactical-data', dependency_gap: 'missing storage contract' }] }) })]);
+    assert.equal((await tacticalContractReview(args)).ok, false);
+    await write([event('SubagentStart'), event('SubagentStop', { result: JSON.stringify({ verdict: 'pass', findings: [] }) })]);
+    assert.equal((await tacticalContractReview({ ...args, draft: false })).ok, false, 'canonical old data does not match reviewed draft');
+    await writeFile(join(root, 'docs/implementation/set/data.md'), 'new');
+    assert.equal((await tacticalContractReview({ ...args, draft: false })).ok, true);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('implemented source changes do not invalidate a current publication, but reopened designs require fresh review', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tactical-published-review-'));
+  try {
+    execFileSync('git', ['init', '-q', root]);
+    await mkdir(join(root, '.io'), { recursive: true });
+    await writeExecutionInput(root, { execution_id: 'data', skill: 'tactical-data', context: { tactical_contract_review_required: true } }, 'set');
+    const state = { stages: { 'tactical-data': { execution_id: 'data' }, 'tracker-publish': { status: 'completed', code: 'OK' } } };
+    await assertCurrentTacticalContractReview({ root, state, planSetId: 'set' });
+    state.stages['tracker-publish'].stale = { owner_stage: 'tactical-data' };
+    await assert.rejects(assertCurrentTacticalContractReview({ root, state, planSetId: 'set' }), /Run a fresh independent tactical_contract_reviewer/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('workflow state and the owning session bind the frontend brief to the snapshot', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tactical-ui-review-'));
+  try {
+    execFileSync('git', ['init', '-q', root]);
+    execFileSync('git', ['-C', root, 'config', 'user.email', 'test@example.com']);
+    execFileSync('git', ['-C', root, 'config', 'user.name', 'Test']);
+    execFileSync('git', ['-C', root, 'commit', '--allow-empty', '-qm', 'base']);
+    const session = join(root, '.io');
+    await mkdir(join(session, 'runtime/orchestrator'), { recursive: true });
+    await mkdir(join(session, 'runtime/executions/ui'), { recursive: true });
+    await writeFile(join(session, 'runtime/executions/ui/result.json'), JSON.stringify({ artifacts: [{ base: 'session', kind: 'frontend_design_brief', path: 'runtime/executions/ui/brief.md' }] }));
+    const brief = join(session, 'runtime/executions/ui/brief.md');
+    await writeFile(brief, 'original');
+    await writeFile(join(session, 'runtime/orchestrator/workflow.json'), JSON.stringify({ state: { stages: { 'tactical-ui': { result_ref: 'runtime/executions/ui/result.json', result_session_directory: session } } } }));
+    await writeFile(join(session, 'runtime/orchestrator/state.json'), JSON.stringify({ stages: {} }));
+    const args = { root, planSetId: 'set' };
+    const before = await tacticalContractSnapshot(args);
+    await writeFile(brief, 'changed');
+    assert.notEqual(await tacticalContractSnapshot(args), before, 'workflow.json UI brief takes precedence over stale state.json');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('source snapshots include submodule commits and uncommitted source changes', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'tactical-submodule-'));
+  const root = join(dir, 'root'), child = join(dir, 'child');
+  const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { stdio: 'pipe' });
+  try {
+    execFileSync('git', ['init', '-q', child]);
+    git(child, 'config', 'user.email', 'test@example.com'); git(child, 'config', 'user.name', 'Test');
+    await writeFile(join(child, 'child.js'), 'one');
+    git(child, 'add', '.'); git(child, 'commit', '-qm', 'initial');
+    execFileSync('git', ['init', '-q', root]);
+    git(root, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', child, 'sub');
+    const args = { root, planSetId: 'set' };
+    const original = await tacticalContractSnapshot(args);
+    await writeFile(join(root, 'sub/child.js'), 'two');
+    const dirty = await tacticalContractSnapshot(args);
+    assert.notEqual(dirty, original);
+    await writeFile(join(root, 'sub/untracked.js'), 'three');
+    assert.notEqual(await tacticalContractSnapshot(args), dirty);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

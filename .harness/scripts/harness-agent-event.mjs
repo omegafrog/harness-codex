@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { existsSync } from 'node:fs';
-import { appendFile, lstat, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { appendFile, lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { assertWorkspaceTarget } from '../../.harness/src/eval/case-workspace.mjs';
 import { inspectActiveReviewAttempt, updateReviewAttempt } from '../../.harness/src/workflow/review-attempts.mjs';
 import { STAGE_DISPATCH_DIRECTORY } from '../../.harness/src/workflow/claude-stage-dispatch.mjs';
@@ -10,6 +10,22 @@ async function forkedTranscript(path) {
   if (typeof path !== 'string' || !path) return false;
   const first = (await readFile(path, 'utf8').catch(() => '')).split('\n', 1)[0];
   try { return Boolean(JSON.parse(first)?.payload?.forked_from_id); } catch { return false; }
+}
+
+// SubagentStart can fire before Codex flushes session_meta; verify the identity and fresh context at Stop instead.
+async function verifyTacticalReviewerTranscript(event, root) {
+  try {
+    if (!/^[0-9a-f-]{36}$/i.test(event.agent_id || '') || typeof event.agent_transcript_path !== 'string') return false;
+    const sessions = await realpath(join(resolve(process.env.CODEX_HOME || join(process.env.HOME || '', '.codex')), 'sessions'));
+    const path = await realpath(event.agent_transcript_path);
+    if (!path.startsWith(`${sessions}${sep}`) || !basename(path).endsWith(`-${event.agent_id}.jsonl`)) return false;
+    const first = JSON.parse((await readFile(path, 'utf8')).split('\n', 1)[0]);
+    const meta = first?.type === 'session_meta' && first.payload;
+    const spawn = meta?.source?.subagent?.thread_spawn;
+    return meta?.id === event.agent_id && !meta.forked_from_id && meta.cwd === await realpath(root)
+      && spawn?.agent_role === 'tactical_contract_reviewer' && [1, 2].includes(spawn.depth)
+      && typeof meta.parent_thread_id === 'string' && spawn.parent_thread_id === meta.parent_thread_id;
+  } catch { return false; }
 }
 
 // Claude Code can reach this script through both the project settings and a stage's --settings, and runs them
@@ -32,7 +48,7 @@ try {
   // stops (see claude-stage-dispatch.mjs); a format or gate error continues the same worker instead of ending it.
   if (!process.env.HARNESS_STAGE_EXECUTION_ID && typeof event.cwd === 'string' && existsSync(join(event.cwd, '.io', STAGE_DISPATCH_DIRECTORY))) {
     const stage = await import('../../.harness/src/workflow/claude-stage-dispatch.mjs');
-    if (await claimEvent(join(event.cwd, '.io', STAGE_DISPATCH_DIRECTORY), { hook_event_name: stage.claimKey(event), agent_id: 'stage' })) {
+    if (await claimEvent(join(event.cwd, '.io', STAGE_DISPATCH_DIRECTORY), { hook_event_name: stage.claimKey(event, event.cwd), agent_id: 'stage' })) {
       const handled = event.hook_event_name === 'SubagentStart' ? await stage.bindStageWorker(event) : await stage.finishStageWorker(event);
       if (handled) {
         await recordNativeStageObservation(event.cwd, event).catch(() => false);
@@ -46,7 +62,7 @@ try {
     } else process.exit(0);
   }
   if (!process.env.HARNESS_STAGE_EXECUTION_ID) await recordNativeStageObservation(typeof event.cwd === 'string' ? event.cwd : process.cwd(), event);
-  const native = process.env.HARNESS_STAGE_EXECUTION_ID ? null : await nativeHookContext(typeof event.cwd === 'string' ? event.cwd : process.cwd(), [event.parent_agent_id, event.session_id].filter(Boolean), { childId: event.agent_id, agentType: event.agent_type, mainSession: !event.parent_agent_id && ['spec_adversarial_reviewer', 'plan_reviewer', 'contract_reviewer', 'stage_document_writer', 'requirements_gap_reviewer'].includes(event.agent_type) });
+  const native = process.env.HARNESS_STAGE_EXECUTION_ID ? null : await nativeHookContext(typeof event.cwd === 'string' ? event.cwd : process.cwd(), [event.parent_agent_id, event.session_id].filter(Boolean), { childId: event.agent_id, agentType: event.agent_type, mainSession: !event.parent_agent_id && ['spec_adversarial_reviewer', 'plan_reviewer', 'contract_reviewer', 'stage_document_writer', 'requirements_gap_reviewer', 'tactical_contract_reviewer'].includes(event.agent_type) });
   const session = process.env.HARNESS_SESSION_DIR || native?.session, executionId = process.env.HARNESS_STAGE_EXECUTION_ID || native?.executionId;
   if (native && !process.env.HARNESS_REVIEW_TICKET_ID && native.planSetId) process.env.HARNESS_REVIEW_TICKET_ID = native.planSetId;
   if (!executionId) {
@@ -88,6 +104,16 @@ try {
     ...(event.hook_event_name === 'SubagentStop' && typeof event.last_assistant_message === 'string' ? { result: event.last_assistant_message } : {}),
     recorded_at: new Date().toISOString(),
   };
+  if (event.agent_type === 'tactical_contract_reviewer') {
+    const root = typeof event.cwd === 'string' ? event.cwd : process.cwd();
+    const { findExecutionInput } = await import('../../.harness/src/workflow/execution-input.mjs');
+    const { input } = await findExecutionInput(root, executionId);
+    if (input.skill !== 'tactical-data') throw new Error('Tactical contract reviewer belongs only to tactical-data');
+    const { tacticalContractSnapshot } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
+    record.contract_snapshot = await tacticalContractSnapshot({ root, planSetId: input.context.plan_set_id, executionId });
+    if (await forkedTranscript(event.agent_transcript_path)) record.forked = true;
+    if (event.hook_event_name === 'SubagentStop') record.provenance_verified = input.context?.provider === 'claude-code' || await verifyTacticalReviewerTranscript(event, root);
+  }
   // Each reviewer profile that a stage runs inside its own review loop has one review-history scope.
   const reviewScopes = { spec_adversarial_reviewer: (id) => `spec-${id}-architecture`, plan_reviewer: (id) => `plan-${id}`, contract_reviewer: (id) => `contracts-${id}` };
   if (Object.hasOwn(reviewScopes, event.agent_type)) {

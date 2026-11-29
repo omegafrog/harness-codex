@@ -1,0 +1,104 @@
+import { createHash } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { lstat, readFile, readlink, realpath } from 'node:fs/promises';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { readStageDocument } from './stage-documents.mjs';
+import { sessionOutputPath } from './session-output.mjs';
+
+const exec = promisify(execFile);
+const digest = (v) => createHash('sha256').update(v).digest('hex');
+const ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+async function sourceHash(root, path) {
+  const target = join(root, path);
+  try {
+    const info = await lstat(target);
+    if (info.isSymbolicLink()) return digest(`symlink:${await readlink(target)}`);
+    if (info.isDirectory()) {
+      const top = (await exec('git', ['rev-parse', '--show-toplevel'], { cwd: target })).stdout.trim();
+      if (await realpath(top) !== await realpath(target)) throw new Error(`Submodule ${path} is not initialized; initialize it before tactical contract review`);
+      const head = (await exec('git', ['rev-parse', 'HEAD'], { cwd: target })).stdout.trim();
+      const changes = (await exec('git', ['diff', '--binary', 'HEAD', '--'], { cwd: target, encoding: 'buffer', maxBuffer: 32 * 1024 * 1024 })).stdout;
+      const status = (await exec('git', ['status', '--porcelain=v1', '-z', '--untracked-files=all'], { cwd: target, encoding: 'buffer', maxBuffer: 16 * 1024 * 1024 })).stdout;
+      const untracked = (await exec('git', ['ls-files', '-z', '--others', '--exclude-standard'], { cwd: target, encoding: 'buffer', maxBuffer: 16 * 1024 * 1024 })).stdout.toString().split('\0').filter(Boolean).sort();
+      const extra = [];
+      for (const name of untracked) extra.push([name, await sourceHash(target, name)]);
+      const staged = (await exec('git', ['ls-files', '--stage', '-z'], { cwd: target, encoding: 'buffer', maxBuffer: 16 * 1024 * 1024 })).stdout.toString().split('\0');
+      const nested = staged.filter((entry) => entry.startsWith('160000 ')).map((entry) => entry.slice(entry.indexOf('\t') + 1)).sort();
+      for (const name of nested) extra.push([name, await sourceHash(target, name)]);
+      return digest(JSON.stringify([head, digest(changes), digest(status), extra]));
+    }
+    if (!info.isFile()) throw new Error(`Unsupported source file for tactical contract review: ${path}`);
+    return digest(await readFile(target));
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    if (error.code && error.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw error;
+    throw new Error(`Cannot snapshot source ${path} for tactical contract review: ${error.message}`);
+  }
+}
+
+// Bind the review to effective design documents and actual checked-out source bytes, including untracked source.
+// Documentation and Harness runtime are excluded from the source set; design documents are hashed separately.
+export async function tacticalContractSnapshot({ root, planSetId, executionId = null }) {
+  if (!ID.test(planSetId || '')) throw new Error('Invalid plan set for tactical contract review');
+  const docs = [`docs/specs/${planSetId}/requirements.md`, `docs/specs/${planSetId}/tactical-design.md`, `docs/specs/${planSetId}/domain-model.md`, `docs/implementation/${planSetId}/technology.md`, `docs/implementation/${planSetId}/api.md`, `docs/implementation/${planSetId}/data.md`, `docs/implementation/${planSetId}/ui-handoff.md`, 'CONTEXT.md', 'CONTEXT-MAP.md'];
+  const hashes = {};
+  for (const path of docs) {
+    const content = await readStageDocument(root, path, executionId);
+    hashes[path] = content === null ? null : digest(content);
+  }
+  const load = async (name) => readFile(sessionOutputPath(root, `runtime/orchestrator/${name}`, { create: false }), 'utf8').then(JSON.parse, (error) => { if (error.code === 'ENOENT') return null; throw error; });
+  const workflow = await load('workflow.json');
+  const state = workflow?.state || (workflow?.stages && !Array.isArray(workflow.stages) ? workflow : null) || await load('state.json');
+  const ui = state?.stages?.['tactical-ui'];
+  if (ui?.result_ref) {
+    const { readSkillSessionJson, resolveSkillSession } = await import('./stage-runtime.mjs');
+    const { assertWorkspaceTarget } = await import('../eval/case-workspace.mjs');
+    const directory = await resolveSkillSession(root, ui.result_session_directory || null);
+    const result = await readSkillSessionJson({ root, session_directory: directory, path: ui.result_ref });
+    for (const artifact of result.artifacts || []) if (artifact.base === 'session' && artifact.kind === 'frontend_design_brief') {
+      await assertWorkspaceTarget(directory, artifact.path);
+      hashes[`ui:${artifact.path}`] = digest(await readFile(join(directory, artifact.path)));
+    }
+  }
+  const { stdout } = await exec('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root, encoding: 'buffer', maxBuffer: 16 * 1024 * 1024 });
+  const files = [...new Set(stdout.toString().split('\0').filter(Boolean))].filter((path) => (!/^(?:docs|\.harness|\.codex|\.claude|\.io)\//.test(path) || /^docs\/adr\//.test(path)) && !['CONTEXT.md', 'CONTEXT-MAP.md'].includes(path)).sort();
+  for (const path of files) hashes[`source:${path}`] = await sourceHash(root, path);
+  return digest(JSON.stringify(hashes));
+}
+
+// The marker distinguishes executions prepared before this review existed from new reviewed designs.
+export async function assertCurrentTacticalContractReview({ root, state, planSetId }) {
+  const id = state?.stages?.['tactical-data']?.execution_id;
+  if (!id || !planSetId) return;
+  // Once the reviewed plans are published, implementation necessarily changes source. Ordinary plan resumes do not
+  // invalidate that historical design approval. A reopened design marks publication stale, which re-enables the check.
+  const publication = state?.stages?.['tracker-publish'];
+  if (publication?.status === 'completed' && publication.code === 'OK' && !publication.stale) return;
+  const { findExecutionInput } = await import('./execution-input.mjs');
+  const found = await findExecutionInput(root, id).catch((error) => { if (error.code === 'ENOENT') return null; throw error; });
+  if (!found?.input.context?.tactical_contract_review_required) return;
+  const review = await tacticalContractReview({ root, planSetId, executionId: id, draft: false });
+  if (!review.ok) throw new Error(`DESIGN_NOT_FROZEN: ${review.message}`);
+}
+
+export async function tacticalContractReview({ root, planSetId, executionId, draft = true }) {
+  const fail = (message, reason = 'INVALID', findings = []) => ({ ok: false, message, reason, findings });
+  if (!ID.test(executionId || '')) return fail('The tactical contract review execution is missing.');
+  const path = sessionOutputPath(root, `runtime/executions/${executionId}/subagents.jsonl`, { create: false });
+  const log = await readFile(path, 'utf8').catch((e) => { if (e.code === 'ENOENT') return ''; throw e; });
+  const events = log.split('\n').filter(Boolean).map(JSON.parse).filter((e) => e.agent_type === 'tactical_contract_reviewer');
+  const stopIndex = events.findLastIndex((e) => e.event === 'SubagentStop');
+  const stop = events[stopIndex];
+  if (!stop) return fail('Run a fresh independent tactical_contract_reviewer before completing tactical-data.', 'MISSING');
+  const start = events.slice(0, stopIndex).findLast((e) => e.event === 'SubagentStart' && e.agent_id === stop.agent_id);
+  if (!start || !start.agent_id || !start.session_id || start.session_id !== stop.session_id || start.forked || stop.forked || stop.provenance_verified !== true || !start.contract_snapshot || start.contract_snapshot !== stop.contract_snapshot) return fail('The independent reviewer was not fresh or the reviewed design/source changed during review; run it again.', 'UNVERIFIED');
+  let review; try { review = JSON.parse(stop.result); } catch { return fail('The independent reviewer returned invalid JSON; run it again.'); }
+  const owners = new Set(['requirements-fix', 'bounded-context', 'domain-model', 'aggregate-design', 'domain-service', 'application-service', 'integration-design', 'context-boundary', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data']);
+  if (!review || Object.keys(review).sort().join(',') !== 'findings,verdict' || !['pass', 'revise'].includes(review.verdict) || !Array.isArray(review.findings) || (review.verdict === 'pass' ? review.findings.length !== 0 : !review.findings.length || review.findings.some((f) => !f || Object.keys(f).sort().join(',') !== 'dependency_gap,owner_stage' || !owners.has(f.owner_stage) || typeof f.dependency_gap !== 'string' || !f.dependency_gap.trim()))) return fail('The independent reviewer returned an invalid verdict; run it again.');
+  const snapshot = await tacticalContractSnapshot({ root, planSetId, executionId: draft ? executionId : null });
+  if (snapshot !== stop.contract_snapshot) return fail('The design or source changed after the independent review; run it again before approval.', 'STALE');
+  if (review.verdict !== 'pass') return fail(`Independent review found unresolved implementation contracts: ${JSON.stringify(review.findings)}`, 'REVISE', review.findings);
+  return { ok: true, reason: 'PASS' };
+}

@@ -2,6 +2,7 @@ import './support/trusted-codex-home.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -397,6 +398,31 @@ test('installed consumer: tactical-data must complete a binding, and to-ticket o
   assert.deepEqual(found(JSON.parse(missingBinding.stdout)), [['INFRASTRUCTURE_BINDING_MISSING', 'auth / UserRepository', 'tactical-data']]);
   assert.equal((await state()).stages['tactical-data'].status, 'running');
   await submitStage(binding, { files: { [`${impl}/data.md`]: DATA_WITH_BINDING }, summary: '인프라 바인딩 확정' });
+  const unreviewed = finishStage(binding);
+  assert.equal(JSON.parse(unreviewed.stdout).gate, 'tactical_contract_review', 'a complete-looking contract still requires independent review');
+  const reviewers = new Map();
+  const hook = async (event, result, agent = 'independent-reviewer', omitTranscript = false) => {
+    if (!reviewers.has(agent)) {
+      const id = randomUUID(), parent = randomUUID(), sessions = join(process.env.CODEX_HOME, 'sessions');
+      await mkdir(sessions, { recursive: true });
+      const transcript = join(sessions, `rollout-test-${id}.jsonl`);
+      await writeFile(transcript, JSON.stringify({ type: 'session_meta', payload: { id, cwd: workspace, parent_thread_id: parent, source: { subagent: { thread_spawn: { parent_thread_id: parent, depth: 2, agent_role: 'tactical_contract_reviewer' } } } } }) + '\n');
+      reviewers.set(agent, { id, transcript });
+    }
+    const { id, transcript } = reviewers.get(agent);
+    const outcome = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-agent-event.mjs')], { cwd: workspace, encoding: 'utf8', env: { ...process.env, HARNESS_STAGE_EXECUTION_ID: binding.prepared.input.execution_id, HARNESS_SESSION_DIR: join(workspace, '.io') }, input: JSON.stringify({ hook_event_name: event, session_id: 'review-session', agent_id: id, agent_type: 'tactical_contract_reviewer', ...(!omitTranscript ? { agent_transcript_path: transcript } : {}), cwd: workspace, ...(result ? { last_assistant_message: JSON.stringify(result) } : {}) }) });
+    assert.equal(outcome.status, 0, outcome.stderr);
+  };
+  await hook('SubagentStart', null, 'stale-reviewer');
+  await writeFile(join(workspace, 'app.txt'), 'changed during review\n');
+  await hook('SubagentStop', { verdict: 'pass', findings: [] }, 'stale-reviewer');
+  assert.equal(JSON.parse(finishStage(binding).stdout).gate, 'tactical_contract_review', 'a source change during review is rejected');
+  await writeFile(join(workspace, 'app.txt'), 'baseline\n');
+  await hook('SubagentStart', null, 'missing-transcript');
+  await hook('SubagentStop', { verdict: 'pass', findings: [] }, 'missing-transcript', true);
+  assert.equal(JSON.parse(finishStage(binding).stdout).errors[0].reason, 'UNVERIFIED', 'Codex reviewer without a readable transcript is rejected');
+  await hook('SubagentStart');
+  await hook('SubagentStop', { verdict: 'pass', findings: [] });
   assert.equal(invoke(workspace, 'harness-native-stage.mjs', ['finish', ...binding.base]).code, 'OK');
   assert.equal(invoke(workspace, 'harness-design-freeze-check.mjs', ['--workspace-root', workspace]).ok, true, 'the installed command agrees with the runner');
 
@@ -404,7 +430,8 @@ test('installed consumer: tactical-data must complete a binding, and to-ticket o
   await writeFile(join(workspace, api), invented);
   await writeFile(join(workspace, technology), TECHNOLOGY.replace('SETTLED | pg 8', 'PARTIAL | 드라이버 미정'));
   treeGit('add', 'docs'); treeGit('commit', '-qm', 'scope added after the freeze');
-  const refused = prepare('--stage-id', 'to-ticket');
+  const approval = await flow.approveDesign();
+  const refused = prepare('--stage-id', 'to-ticket', ...approval);
   assert.notEqual(refused.status, 0, refused.stdout);
   const explained = JSON.parse(refused.stderr.trim().split('\n').pop());
   assert.equal(explained.code, 'DESIGN_NOT_FROZEN', refused.stderr);
@@ -421,6 +448,11 @@ test('installed consumer: tactical-data must complete a binding, and to-ticket o
   const blockedTicket = invoke(workspace, 'harness-native-stage.mjs', ['finish', ...started.base]);
   assert.equal(blockedTicket.code, 'DEPENDENCY_INCOMPLETE');
   assert.match(blockedTicket.next, new RegExp(`launch --stage-id tactical-api --reopen-for ${started.prepared.input.execution_id}`));
+  await writeFile(join(workspace, 'app.txt'), 'source changed after design review\n');
+  const resumedWithStaleSource = prepare('--stage-id', 'to-ticket', '--feedback', '계획을 이어서 검토한다');
+  assert.notEqual(resumedWithStaleSource.status, 0);
+  assert.match(resumedWithStaleSource.stderr, /design or source changed after the independent review/);
+  await writeFile(join(workspace, 'app.txt'), 'baseline\n');
   const reopenedTicketOwner = await beginStage('tactical-api', { extraArgs: ['--reopen-for', started.prepared.input.execution_id] });
   assert.equal(reopenedTicketOwner.prepared.input.context.reopen.blocked_stage, 'to-ticket');
   const staleState = await state();

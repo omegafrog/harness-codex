@@ -1,0 +1,123 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { tacticalContractSnapshot } from '../.harness/src/workflow/tactical-contract-review.mjs';
+import { admitContractReviewResume, claimKey, finishStageWorker } from '../.harness/src/workflow/claude-stage-dispatch.mjs';
+import { consumerWorkflow } from './support/consumer-workflow.mjs';
+import { TACTICAL_DESIGN_STAGES } from '../.harness/src/workflow/worktree-stages.mjs';
+
+test('Claude contract review resumes only the original worker with current hook-recorded findings', async () => {
+  const parent = join(process.cwd(), '.io/runtime');
+  await mkdir(parent, { recursive: true });
+  const root = await mkdtemp(join(parent, 'claude-contract-handoff-'));
+  const put = async (path, value) => { await mkdir(dirname(path), { recursive: true }); await writeFile(path, JSON.stringify(value)); };
+  try {
+    execFileSync('git', ['init', '-q', root]);
+    const id = 'tactical-data-one', planSetId = 'set', agent = 'worker-1';
+    const execution = { execution_id: id, skill: 'tactical-data', context: { plan_set_id: planSetId } };
+    await put(join(root, '.io/set/tactical-data', id, 'input.json'), execution);
+    await put(join(root, '.io/runtime/orchestrator/state.json'), { current_stage: 'tactical-data', stages: { 'tactical-data': { status: 'running', execution_id: id, native_agent_id: agent } } });
+    await put(join(root, '.io/runtime/claude-dispatch/toolu_first.json'), { tool_use_id: 'toolu_first', session_id: 'session', stage_id: 'tactical-data', execution_id: id, agent_profile: 'workflow_stage', status: 'contract_review_handoff', agent_id: agent });
+    const args = { cwd: root, session_id: 'session', tool_use_id: 'toolu_second', tool_input: { subagent_type: 'workflow_stage', prompt: 'harness-contract-resume', resume: agent } };
+    assert.match((await admitContractReviewResume(args)).deny, /current independent review/);
+    const source = join(root, 'service.js');
+    await writeFile(source, 'original');
+    const hash = await tacticalContractSnapshot({ root, planSetId, executionId: id });
+    const event = (name, result) => ({ event: name, agent_id: 'reviewer', session_id: 'session', agent_type: 'tactical_contract_reviewer', contract_snapshot: hash, ...(result ? { result: JSON.stringify(result), provenance_verified: true } : {}) });
+    const log = join(root, '.io/runtime/executions', id, 'subagents.jsonl');
+    await mkdir(dirname(log), { recursive: true });
+    await writeFile(log, [event('SubagentStart'), event('SubagentStop', { verdict: 'revise', findings: [{ owner_stage: 'tactical-data', dependency_gap: '저장 매핑 누락' }] })].map(JSON.stringify).join('\n') + '\n');
+    assert.match((await admitContractReviewResume({ ...args, tool_input: { ...args.tool_input, resume: 'other' } })).deny, /No matching/);
+    await writeFile(source, 'changed');
+    assert.match((await admitContractReviewResume(args)).deny, /current independent review/);
+    await writeFile(source, 'original');
+    const resumed = await admitContractReviewResume(args);
+    assert.equal(resumed.updatedInput.resume, agent);
+    assert.match(resumed.updatedInput.prompt, /저장 매핑 누락/);
+    assert.equal(JSON.parse(await readFile(join(root, '.io/runtime/claude-dispatch/toolu_first.json'))).status, 'continued');
+    assert.equal(JSON.parse(await readFile(join(root, '.io/runtime/claude-dispatch/toolu_second.json'))).status, 'bound');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('installed Claude hooks hand the existing tactical data draft to review and resume its worker', async (t) => {
+  const flow = await consumerWorkflow(t, '계약을 검토한다', { provider: 'claude-code' });
+  const { workspace, planSetId } = flow;
+  const statePath = join(workspace, '.io/runtime/orchestrator/state.json');
+  const state = JSON.parse(await readFile(statePath, 'utf8'));
+  for (const stage of [...TACTICAL_DESIGN_STAGES, 'tactical-technology', 'tactical-ui', 'tactical-api']) state.stages[stage] = { status: 'completed', code: 'OK', execution_id: `seeded-${stage}` };
+  await writeFile(statePath, JSON.stringify(state));
+  const started = await flow.beginStage('tactical-data');
+  const id = started.prepared.input.execution_id, agent = `${id}-agent`;
+  const session = JSON.parse(await readFile(join(workspace, '.io/worktree.json'), 'utf8')).agent_sessions.orchestrator.session_id;
+  const draft = join(started.started.document_draft_root, 'docs/implementation', planSetId, 'data.md');
+  await mkdir(dirname(draft), { recursive: true });
+  await writeFile(draft, '# 데이터 계약\n');
+  const dispatch = join(workspace, '.io/runtime/claude-dispatch/toolu_data.json');
+  await mkdir(dirname(dispatch), { recursive: true });
+  await writeFile(dispatch, JSON.stringify({ schema_version: 1, tool_use_id: 'toolu_data', session_id: session, stage_id: 'tactical-data', execution_id: id, agent_profile: 'workflow_stage', status: 'bound', agent_id: agent, repairs: 0 }));
+  await flow.submitStage(started, { status: 'completed', code: 'OK', summary: '계약 초안', artifacts: [{ path: `docs/implementation/${planSetId}/data.md`, kind: 'data_design' }] });
+  const result = await readFile(started.started.output_path, 'utf8');
+  await writeFile(started.started.output_path, '');
+  const hook = (script, event) => spawnSync(process.execPath, [join(workspace, script)], { cwd: workspace, encoding: 'utf8', input: JSON.stringify({ session_id: session, cwd: workspace, ...event }) });
+  const stop = hook('.harness/scripts/harness-agent-event.mjs', { hook_event_name: 'SubagentStop', agent_id: agent, agent_type: 'workflow_stage', last_assistant_message: result });
+  assert.equal(stop.status, 0, stop.stderr);
+  const saved = JSON.parse(await readFile(dispatch, 'utf8'));
+  assert.equal(saved.envelope?.status, 'review_dispatch_required', JSON.stringify(saved.envelope));
+  const reviewer = 'independent-reviewer';
+  for (const event of ['SubagentStart', 'SubagentStop']) {
+    const review = hook('.harness/scripts/harness-agent-event.mjs', { hook_event_name: event, agent_id: reviewer, agent_type: 'tactical_contract_reviewer', ...(event === 'SubagentStop' ? { last_assistant_message: JSON.stringify({ verdict: 'revise', findings: [{ owner_stage: 'tactical-data', dependency_gap: '저장 매핑 누락' }] }) } : {}) });
+    assert.equal(review.status, 0, review.stderr);
+  }
+  const admission = hook('.claude/harness/scripts/harness-agent-admission.mjs', { hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: 'toolu_resume', tool_input: { subagent_type: 'workflow_stage', resume: agent, prompt: 'harness-contract-resume' } });
+  assert.equal(admission.status, 0, admission.stderr);
+  const output = JSON.parse(admission.stdout).hookSpecificOutput;
+  assert.equal(output.permissionDecision, 'allow', output.permissionDecisionReason);
+  assert.match(output.updatedInput.prompt, /저장 매핑 누락/);
+  assert.equal(await readFile(draft, 'utf8'), '# 데이터 계약\n');
+  // The resumed worker fixes only its own proposal; the next stop must hand off a fresh review, even if its final JSON is unchanged.
+  await writeFile(draft, '# 데이터 계약\n\n저장 매핑을 확정했다.\n');
+  const resumedStop = hook('.harness/scripts/harness-agent-event.mjs', { hook_event_name: 'SubagentStop', agent_id: agent, agent_type: 'workflow_stage', last_assistant_message: result });
+  assert.equal(resumedStop.status, 0, resumedStop.stderr);
+  const resumedRecord = JSON.parse(await readFile(join(workspace, '.io/runtime/claude-dispatch/toolu_resume.json'), 'utf8'));
+  assert.equal(resumedRecord.envelope?.status, 'review_dispatch_required', JSON.stringify(resumedRecord.envelope));
+  for (const event of ['SubagentStart', 'SubagentStop']) {
+    const review = hook('.harness/scripts/harness-agent-event.mjs', { hook_event_name: event, agent_id: 'independent-reviewer-two', agent_type: 'tactical_contract_reviewer', ...(event === 'SubagentStop' ? { last_assistant_message: JSON.stringify({ verdict: 'pass', findings: [] }) } : {}) });
+    assert.equal(review.status, 0, review.stderr);
+  }
+  const finished = flow.finishStage(started);
+  assert.equal(finished.status, 0, finished.stderr || finished.stdout);
+  assert.equal(JSON.parse(finished.stdout).status, 'completed');
+  assert.equal(await readFile(join(workspace, 'docs/implementation', planSetId, 'data.md'), 'utf8'), '# 데이터 계약\n\n저장 매핑을 확정했다.\n');
+});
+
+test('Claude completion hands an unreviewed tactical data draft to the orchestrator without consuming repair retries', async () => {
+  const parent = join(process.cwd(), '.io/runtime');
+  await mkdir(parent, { recursive: true });
+  const root = await mkdtemp(join(parent, 'claude-contract-dispatch-'));
+  const put = async (path, value) => { await mkdir(dirname(path), { recursive: true }); await writeFile(path, value); };
+  try {
+    const id = 'tactical-data-one';
+    await put(join(root, '.harness/harness.yaml'), 'agents:\n  provider: claude-code\n  claude-code:\n    high_performance_model: opus\n    high_performance_reasoning_effort: high\n');
+    await put(join(root, '.harness/internal-skills/tactical-contract-review/GUIDE.md'), '---\nmodel_tier: high_performance\n---\n# review\n');
+    await put(join(root, '.io/set/tactical-data', id, 'input.json'), JSON.stringify({ execution_id: id, skill: 'tactical-data', context: { plan_set_id: 'set' } }));
+    const record = { tool_use_id: 'toolu_first', session_id: 'session', stage_id: 'tactical-data', execution_id: id, agent_profile: 'workflow_stage', status: 'bound', agent_id: 'worker-1', repairs: 0 };
+    await put(join(root, '.io/runtime/claude-dispatch/toolu_first.json'), JSON.stringify(record));
+    const stub = `const action = process.argv[2];\nif (action === 'receive') console.log(JSON.stringify({status:'received'}));\nelse { console.log(JSON.stringify({status:'gate_error',gate:'tactical_contract_review',errors:[{reason:'MISSING'}]})); process.exitCode = 1; }\n`;
+    await put(join(root, '.harness/scripts/harness-native-stage.mjs'), stub);
+    const event = { hook_event_name: 'SubagentStop', cwd: root, session_id: 'session', agent_id: 'worker-1', last_assistant_message: '{"status":"completed"}' };
+    const before = claimKey(event, root);
+    const result = await finishStageWorker(event);
+    assert.equal(result.recorded.status, 'review_dispatch_required');
+    assert.equal(result.recorded.code, 'REVIEW_REQUIRED');
+    assert.equal(result.recorded.review.execution_id, id);
+    assert.equal(result.recorded.binding.model, 'opus');
+    const saved = JSON.parse(await readFile(join(root, '.io/runtime/claude-dispatch/toolu_first.json')));
+    assert.equal(saved.status, 'contract_review_handoff');
+    assert.equal(saved.repairs, 0);
+    await put(join(root, '.io/runtime/claude-dispatch/toolu_second.json'), JSON.stringify({ ...record, tool_use_id: 'toolu_second' }));
+    assert.notEqual(claimKey(event, root), before, 'same JSON from a resumed worker must not be deduplicated with its prior call');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

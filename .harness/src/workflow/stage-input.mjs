@@ -457,6 +457,11 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   // The user may also revise a completed Spec or plan while a later stage waits on a question: the revision replaces
   // that question (the later stage restarts from the revised plan), so it must not have to be answered first.
   const target = state.stages?.[stageId];
+  let contractRevalidation = false;
+  if (stageId === 'tactical-data' && feedback && !userRevision && target?.status === 'completed' && target.code === 'OK' && !Object.values(state.stages).some((item) => item?.status === 'running')) {
+    try { await (await import('./tactical-contract-review.mjs')).assertCurrentTacticalContractReview({ root, state, planSetId: prepared.context?.plan_set_id }); }
+    catch (error) { if (!error.message.startsWith('DESIGN_NOT_FROZEN:')) throw error; contractRevalidation = true; }
+  }
   const outOfWorkflowStage = await unrelatedCodeReviewBlock({ root, session, state, stageId, userRevision, target, lastStage, last, planSetId: state.stages?.['workflow-compose']?.plan_set_id });
   // A tactical design stage blocked on missing or invalidated earlier work lets the user revise the earlier, completed stage.
   const blockedByEarlierFlowStage = last?.status === 'blocked' && TACTICAL_DESIGN_STAGES.includes(lastStage) && PRE_SPEC_STAGES.indexOf(stageId) >= 0 && PRE_SPEC_STAGES.indexOf(stageId) < PRE_SPEC_STAGES.indexOf(lastStage);
@@ -500,7 +505,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     }
   }
   const requirementsRevision = userRevision && REQUIREMENTS_REVISION_STAGES.includes(stageId);
-  const reopensCompletedWork = userRevision && target?.result_ref
+  const reopensCompletedWork = contractRevalidation || userRevision && target?.result_ref
     && (requirementsRevision && !(last?.code === 'ENVIRONMENT_UNAVAILABLE' || last?.code === 'DEPENDENCY_INCOMPLETE')
       || target.status === 'completed' && target.code === 'OK' && (last?.status === 'completed' && last.code === 'OK' || last?.status === 'waiting' && lastStage !== stageId || blockedByEarlierFlowStage || Boolean(outOfWorkflowStage) || stageId === 'implement-wrapper' && lastStage === 'e2e-test' && ['failed', 'blocked', 'waiting'].includes(last?.status)));
   if (!reopenPlan && !frontendDesignHandoff && !deferredFrontend && !frontendCorrection && !reopensCompletedWork && !standaloneE2eRetry && last && (lastStage !== stageId || Object.hasOwn(REVISION_TARGETS, last.code))) {
@@ -578,6 +583,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     const notFrozen = await designNotFrozen({ root, planSetId: plan_set_id, allowLegacyTechnology: restart && !ticketEntry.stale });
     if (notFrozen) throw new Error(notFrozen);
   }
+  if (stage.skill === 'to-ticket' && plan_set_id) await (await import('./tactical-contract-review.mjs')).assertCurrentTacticalContractReview({ root, state, planSetId: plan_set_id });
   if (restart) {
     const recovered = await existingRestartInput({ root, session: taskSession, planSetId: plan_set_id, previousExecutionId: ticketEntry.execution_id, worktreeRef });
     if (recovered) return recovered;
@@ -643,7 +649,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   let conversation = {};
   let interruptedAnswers;
   // The owner of a gap, or a stage a rewind marked stale, is a finished stage that is edited forward from its own result.
-  const reopenedForward = Boolean(reopenPlan) || Boolean(staleMark && previous?.result_ref && (previous.status === 'completed' && previous.code === 'OK' || previous.status === 'waiting' && previous.code === 'USER_DECISION_REQUIRED'));
+  const reopenedForward = contractRevalidation || Boolean(reopenPlan) || Boolean(staleMark && previous?.result_ref && (previous.status === 'completed' && previous.code === 'OK' || previous.status === 'waiting' && previous.code === 'USER_DECISION_REQUIRED'));
   const crossStageRevision = transition && lastStage !== stageId && REVISION_TARGETS[transition.code] === stageId;
   if (reopenedForward) {
     const prefix = `runtime/executions/${previous.execution_id}`;
@@ -661,7 +667,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       const blockedSession = reopenPlan.blocked_result_base === 'session' ? taskSession : session;
       if (await lstat(join(blockedSession, answers)).then((info) => info.isFile(), (error) => { if (error.code === 'ENOENT') return false; throw error; })) input_refs.push({ base: reopenPlan.blocked_result_base, path: answers, kind: 'dependency_gap_answers' });
     }
-    conversation = {
+    conversation = contractRevalidation ? { previous_result_ref: previous.result_ref, contract_revalidation_from: previous.execution_id } : {
       previous_result_ref: previous.result_ref,
       reopen: reopenPlan
         ? { reason: 'dependency_gap', owner_stage: reopenPlan.owner_stage, blocked_stage: reopenPlan.blocked_stage, blocked_execution_id: reopenPlan.blocked_execution_id, rerun_order: reopenPlan.stale.rerun_order }
@@ -882,6 +888,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       input.context.workspace.persona_binding = { skill: 'stakeholder-persona', provider, model, reasoning_effort };
     } catch { /* the GUIDE falls back to the binding command */ }
   }
+  if (input.skill === 'tactical-data') input.context.tactical_contract_review_required = true;
   // The binding of the independent gap reviewer that requirements-fix starts once; same fallback as the persona.
   if (input.skill === 'requirements-fix') {
     try {

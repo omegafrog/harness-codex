@@ -253,6 +253,35 @@ export async function admitStageDispatch(event) {
   return { updatedInput: { ...kept, description: kept.description || launched.stage_id, subagent_type: launched.agent_profile, ...(launched.binding.model ? { model: launched.binding.model } : {}), ...effort, run_in_background: false, prompt } };
 }
 
+// Continue the same stopped tactical-data worker only after the independent reviewer returned a current revision finding.
+// This preserves its draft directory and native execution; the host still supplies the actual reviewer result via the hook.
+export async function admitContractReviewResume(event) {
+  const tool = event.tool_input || {};
+  if (typeof tool.prompt !== 'string' || !/^\s*harness-contract-resume\s*$/.test(tool.prompt)) return null;
+  const root = typeof event.cwd === 'string' ? event.cwd : process.cwd();
+  if (event.agent_id || tool.fork || tool.fork_context || tool.run_in_background || !SAFE_ID.test(tool.resume || '')) return { deny: 'Only the main orchestrator can resume the original tactical-data worker after a contract review.' };
+  const previous = readRecords(root).find((item) => item.status === 'contract_review_handoff' && item.session_id === event.session_id && item.agent_id === tool.resume);
+  if (!previous) return { deny: 'No matching tactical-data review handoff exists for this worker.' };
+  const statePath = join(sessionOf(root), 'runtime/orchestrator/state.json');
+  const flowPath = join(sessionOf(root), 'runtime/orchestrator/workflow.json');
+  let state;
+  try { const flow = JSON.parse(await readFile(flowPath, 'utf8')); state = flow.state || flow; }
+  catch (error) { if (error.code !== 'ENOENT') throw error; state = JSON.parse(await readFile(statePath, 'utf8')); }
+  const entry = state.stages?.['tactical-data'];
+  if (state.current_stage !== 'tactical-data' || entry?.status !== 'running' || entry.execution_id !== previous.execution_id || entry.native_agent_id !== previous.agent_id) return { deny: 'The tactical-data execution is no longer the active review handoff.' };
+  const { findExecutionInput } = await import('./execution-input.mjs');
+  const { input } = await findExecutionInput(root, previous.execution_id);
+  const { tacticalContractReview } = await import('./tactical-contract-review.mjs');
+  const review = await tacticalContractReview({ root, planSetId: input.context.plan_set_id, executionId: previous.execution_id });
+  if (review.reason !== 'REVISE') return { deny: 'Resume requires a current independent review with actionable findings; if the review passed, finish the existing execution instead.' };
+  const record = { ...previous, tool_use_id: event.tool_use_id, status: 'bound', repairs: 0 };
+  delete record.envelope;
+  await writeRecord(root, { ...previous, status: 'continued' });
+  await writeRecord(root, record);
+  const prompt = `The independent tactical contract reviewer returned these current findings: ${JSON.stringify(review.findings)}. Repair only tactical-data's own document draft and run a fresh independent review through the main orchestrator. For a finding owned by an earlier stage, return blocked / DEPENDENCY_INCOMPLETE with its owner_stage and dependency_gap. Reply with the complete stage result JSON.`;
+  return { updatedInput: { ...tool, subagent_type: previous.agent_profile, resume: previous.agent_id, run_in_background: false, prompt } };
+}
+
 // ---- SubagentStart ------------------------------------------------------------------------------------------------------
 
 // -> null (not a dispatched stage worker) | { additionalContext }
@@ -360,6 +389,16 @@ export async function finishStageWorker(event) {
     return { recorded: envelope };
   }
   const finished = runNative(root, ['finish', '--execution-id', record.execution_id]);
+  if (record.stage_id === 'tactical-data' && finished.out?.status === 'gate_error' && finished.out.gate === 'tactical_contract_review' && ['MISSING', 'STALE', 'INVALID', 'UNVERIFIED'].includes(finished.out.errors?.[0]?.reason)) {
+    const { findExecutionInput } = await import('./execution-input.mjs');
+    const { input } = await findExecutionInput(root, record.execution_id);
+    const { resolveSkillBinding } = await import('./stage-runtime.mjs');
+    const binding = await resolveSkillBinding({ root, skill: 'tactical-contract-review', executionProvider: 'claude-code' });
+    const envelope = { status: 'review_dispatch_required', code: 'REVIEW_REQUIRED', stage_id: record.stage_id, execution_id: record.execution_id, review: { agent_profile: 'tactical_contract_reviewer', workspace_root: root, plan_set_id: input.context.plan_set_id, execution_id: record.execution_id }, binding,
+      next: `Dispatch the fresh tactical_contract_reviewer with the supplied binding and review context. After it stops, run ${NATIVE} finish --execution-id ${record.execution_id}. If it reports REVISE, resume the original worker using Agent resume=${record.agent_id} with prompt harness-contract-resume; do not modify its draft yourself.` };
+    await writeRecord(root, { ...record, status: 'contract_review_handoff', envelope });
+    return { recorded: envelope };
+  }
   if (repairable(finished)) return repair(repairReason(finished));
   const envelope = await envelopeOf(finished, record);
   await writeRecord(root, { ...record, status: finished.status === 0 && envelope.code ? 'finished' : finished.status === 0 ? 'handoff' : 'failed', envelope });
@@ -385,4 +424,7 @@ export async function stageResultOutput(event) {
   return { ...(event.tool_response && typeof event.tool_response === 'object' ? event.tool_response : {}), content: [{ type: 'text', text: JSON.stringify(envelope) }] };
 }
 
-export const claimKey = (event) => `${event.hook_event_name}-${event.agent_id}-${createHash('sha256').update(String(event.last_assistant_message ?? '')).digest('hex').slice(0, 8)}`;
+export const claimKey = (event, root = null) => {
+  const active = root ? readRecords(root).find((item) => item.status === 'bound' && item.agent_id === event.agent_id && item.session_id === event.session_id) : null;
+  return `${event.hook_event_name}-${event.agent_id}-${active?.tool_use_id || 'initial'}-${createHash('sha256').update(String(event.last_assistant_message ?? '')).digest('hex').slice(0, 8)}`;
+};

@@ -388,7 +388,7 @@ test('every error the orchestrator can hit in the stage flow says what happened,
 test('the explanation catalogue covers the errors the stage commands throw and each explanation leaves a next step', async () => {
   const files = ['.harness/src/workflow/stage-input.mjs', '.harness/src/workflow/requirements-restart.mjs', '.harness/src/workflow/stage-takeover.mjs', '.harness/src/workflow/execution-state.mjs', '.harness/src/workflow/worktree-stages.mjs', '.harness/scripts/harness-prepare-input.mjs', '.harness/scripts/harness-native-stage.mjs', '.harness/src/workflow/cli-context.mjs', '.harness/src/workflow/execution-input.mjs', '.harness/src/workflow/tactical-tickets.mjs'];
   // Internal integrity failures name no recovery the orchestrator can run; they fall back to a report-to-user decision.
-  const INTEGRITY = /^(Invalid process identity|Invalid workflow state schema|Workflow reference mismatch|Workflow already active|Current stage is not|Current workflow stage is not completed|Recovery target|Stage execution changed|Invalid terminal transition|Invalid orchestrator session|Unsafe|Invalid, duplicate|Invalid canonical|Invalid restart|Invalid interrupted|Cannot (archive|recover|establish)|Unknown interrupted|Stage workspace must|Planning workspace|Producer|Execution session|Restart input session|Invalid active worktree|Invalid execution input identity|Canonical worktree|Invalid E2E|Invalid test defect|Invalid deferred|Invalid ID|Cannot verify|Blocked implementation result|Legacy SUBTASK_REQUIRED|Multiple restart|Spec approval|Pending answers|Recorded decision|Dependency incomplete|Native output|Native agent|Native subagent (output|binding is)|Reconciliation|Input|Restart archive|Archived restart|Worktree reference does not match workflow|harness-.*printed no result)/;
+  const INTEGRITY = /^(Invalid process identity|Invalid workflow state schema|Workflow reference mismatch|Workflow already active|Current stage is not|Current workflow stage is not completed|Recovery target|Stage execution changed|Invalid terminal transition|Invalid orchestrator session|Unsafe|Invalid, duplicate|Invalid canonical|Invalid restart|Invalid interrupted|Cannot (archive|recover|establish)|Unknown interrupted|Stage workspace must|Planning workspace|Producer|Execution session|Restart input session|Invalid active worktree|Invalid execution input identity|Canonical worktree|Invalid E2E|Invalid test defect|Invalid deferred|Invalid ID|Cannot verify|Blocked implementation result|Legacy SUBTASK_REQUIRED|Multiple restart|Spec approval|Pending answers|Recorded decision|Dependency incomplete|Native output|Native agent|Native subagent (output|binding is)|Tactical contract revalidation|Reconciliation|Input|Restart archive|Archived restart|Worktree reference does not match workflow|harness-.*printed no result)/;
   const messages = new Set();
   for (const file of files) {
     const text = await readFile(join(sourceRoot, file), 'utf8');
@@ -406,6 +406,7 @@ test('the explanation catalogue covers the errors the stage commands throw and e
   // The refusals that cannot be provoked on a clean consumer, each with its own explanation.
   const explain = (message, context = {}) => explainError(new Error(message), { root: join(sourceRoot, 'no-such-workspace'), stageId: 'requirements-fix', executionId: 'x-1', ...context });
   for (const [message, code] of [
+    ['DESIGN_NOT_FROZEN: reviewed design/source changed', 'DESIGN_NOT_FROZEN'],
     ['Revision repeated without changed evidence; inspect and report before retrying', 'REVISION_REPEATED'],
     ['Revision must return to requirements-fix', 'REVISION_TARGET'],
     ['Resolve the previous stage before selecting another: requirements-fix returned waiting/REVIEW_REQUIRED', 'PREVIOUS_UNRESOLVED'],
@@ -435,6 +436,7 @@ test('the explanation catalogue covers the errors the stage commands throw and e
     assert.equal(body.code, code, message);
     assert.equal(body.error, message);
     assertActionable(body);
+    if (code === 'DESIGN_NOT_FROZEN') assert.match(body.next[0], /launch --stage-id tactical-data --feedback/);
   }
   assert.ok(explain('Revision repeated without changed evidence; inspect and report before retrying').user_decision, 'a repeated revision is the user\'s decision');
   assert.ok(explain('PERMISSION_REQUIRED: the Harness subagent hook in /x is missing; run setup with the codex provider').user_decision);

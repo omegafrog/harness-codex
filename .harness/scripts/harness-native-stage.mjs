@@ -714,6 +714,18 @@ try {
     if (freeze && !freeze.ok) {
       await rejectDraft({ gate: 'design_freeze_check', stage: freeze.stage, errors: freeze.errors, instruction: freezeFailureInstruction(freeze) });
     }
+    if (input.skill === 'tactical-data' && raw.status === 'completed' && raw.code === 'OK' && input.context?.tactical_contract_review_required) {
+      const { tacticalContractReview } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
+      const review = await tacticalContractReview({ root, planSetId, executionId: id });
+      if (!review.ok) await rejectDraft({ gate: 'tactical_contract_review', stage: input.skill, errors: [{ code: 'TACTICAL_CONTRACT_REVIEW_REQUIRED', message: review.message, reason: review.reason, findings: review.findings }], instruction: 'Run the fresh tactical_contract_reviewer on the current design draft and source. Repair your own gaps, return an earlier owner as blocked / DEPENDENCY_INCOMPLETE, and obtain a fresh passing review before completion.' });
+    }
+    if (input.skill === 'to-ticket' && raw.status === 'completed' && raw.code === 'OK') {
+      try { await (await import('../../.harness/src/workflow/tactical-contract-review.mjs')).assertCurrentTacticalContractReview({ root, state: state.state || state, planSetId }); }
+      catch (error) {
+        if (!error.message.startsWith('DESIGN_NOT_FROZEN:')) throw error;
+        await rejectDraft({ gate: 'tactical_contract_review', stage: input.skill, errors: [{ code: 'TACTICAL_CONTRACT_REVIEW_STALE', owner_stage: 'tactical-data', message: error.message }], instruction: 'Return blocked / DEPENDENCY_INCOMPLETE with owner_stage tactical-data and dependency_gap explaining that the reviewed design/source changed. Do not edit the design. The orchestrator reopens tactical-data for this blocked execution and revalidates downstream stages.' });
+      }
+    }
     if (!writtenBatch && binding.provider === 'claude-code' && input.context?.plan_set_id && reviewedDocuments(input.skill)) {
       const { assertNoUnrecordedNativeReview } = await import('../../.harness/src/workflow/review-attempts.mjs');
       const prefix = input.skill === 'to-ticket' ? 'plan' : 'contracts';

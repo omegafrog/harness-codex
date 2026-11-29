@@ -91,6 +91,8 @@
         "user_revision": { "const": true, "description": "The stage was reopened from a completed state on an actual user instruction." },
         "requirements_revision_from": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$" },
         "revalidation_mark": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$" },
+        "tactical_contract_review_required": { "const": true },
+        "contract_revalidation_from": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$" },
         "requirements_approval": {
           "type": "object",
           "required": ["execution_id", "answer"],
