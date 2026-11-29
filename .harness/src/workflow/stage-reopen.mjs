@@ -79,9 +79,12 @@ export function markRequirementsRevision(state, stage, previousExecutionId, exec
   const stages = state.stages;
   if (stages[stage]?.execution_id !== previousExecutionId) throw new Error('User revision requires the latest execution of its owning stage');
   if (Object.values(stages).some((entry) => entry?.status === 'running')) throw new Error('User revision cannot start while another stage is running');
-  const external = [...PUBLICATION_STAGES, WORKTREE_STAGE.IMPLEMENT_WRAPPER, WORKTREE_STAGE.IMPLEMENT].find((id) => stages[id]);
+  // Code already written (tactical-code and implementation) still blocks a requirements revision. Publication does not: the
+  // published tickets are marked stale with the rest of the flow and tracker-publish runs again in order, updating the
+  // existing tracker issues in place.
+  const external = [WORKTREE_STAGE.TACTICAL_CODE, WORKTREE_STAGE.IMPLEMENT_WRAPPER, WORKTREE_STAGE.IMPLEMENT].find((id) => stages[id]);
   if (external) throw new Error(`Requirements revision cannot start after ${external} started`);
-  const affected = REWIND_STAGES.slice(REWIND_STAGES.indexOf(stage) + 1).filter((id) => stages[id]);
+  const affected = REOPEN_FLOW.slice(REOPEN_FLOW.indexOf(stage) + 1).filter((id) => stages[id]);
   const rerunOrder = [stage, ...affected];
   for (const id of affected) {
     stages[id] = { ...stages[id], stale: { owner_stage: stage, blocked_stage: affected.at(-1), reopened_for: executionId, rerun_order: rerunOrder, marked_at: now, reason: 'user_revision' } };
