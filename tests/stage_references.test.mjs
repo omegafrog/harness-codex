@@ -47,9 +47,16 @@ test('event-storming and domain-model prompts carry their always-needed referenc
   }
 });
 
+test('tactical-code carries the implementation principle its GUIDE tells it to read first', () => {
+  const blocks = referenceBlocks(repo, 'tactical-code');
+  assert.equal(blocks[0], '<reference path=".harness/internal-skills/implement/references/ponytail.md">');
+  assert.match(blocks[1], /^# Ponytail 구현 원칙/);
+  assert.equal(blocks.length, 3);
+});
+
 test('over the cap keeps only the path, a missing file is skipped, and an unlisted stage has none', async (t) => {
   assert.deepEqual(referenceBlocks(repo, 'event-storming', { limit: 100 }), []);
-  assert.deepEqual(referenceBlocks(repo, 'tactical-code'), []);
+  assert.deepEqual(referenceBlocks(repo, 'to-ticket'), []);
   const root = await mkdtemp(join(tmpdir(), 'refs-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   assert.deepEqual(referenceBlocks(root, 'event-storming'), [], 'no file, no block');

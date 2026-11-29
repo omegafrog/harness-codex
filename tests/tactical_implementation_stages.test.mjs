@@ -517,6 +517,20 @@ test('installed frontend design is dispatched independently and its brief enters
   assert.equal(JSON.parse(await readFile(statePath, 'utf8')).current_stage, 'frontend-visual-review');
   const code = flow.invoke(flow.workspace, 'harness-prepare-input.mjs', ['--verbose', '--stage-id', 'tactical-code', '--plan', 'ui']);
   assert.equal(code.input.context.plan_id, 'ui');
+  assert.ok(code.input.input_refs.some((item) => item.kind === 'frontend_design_brief'), 'a frontend ticket keeps the design brief');
+  // The implementation input carries the counts and the missing paths, not the document and area listings the GUIDE never reads.
+  const workspaceFacts = code.input.context.workspace;
+  assert.equal(workspaceFacts.preflight.valid, true);
+  assert.ok(Array.isArray(workspaceFacts.documents.absent));
+  assert.equal(typeof workspaceFacts.source.tracked_files, 'number');
+  for (const key of ['existing', 'adrs']) assert.equal(workspaceFacts.documents[key], undefined, key);
+  assert.equal(workspaceFacts.source.areas, undefined);
+  // A backend ticket never reads the frontend design brief, though the same plan set holds one.
+  await writeFile(join(plans, 'api.md'), '---\nstatus: planned\n---\n# 서버\n');
+  const backend = flow.invoke(flow.workspace, 'harness-prepare-input.mjs', ['--verbose', '--stage-id', 'tactical-code', '--plan', 'api']);
+  assert.equal(backend.input.context.plan_id, 'api');
+  assert.ok(backend.input.input_refs.some((item) => item.kind === 'ticket'));
+  assert.ok(!backend.input.input_refs.some((item) => item.kind === 'frontend_design_brief'), 'a backend ticket gets no frontend design brief');
   await writeFile(join(flow.workspace, '.io', brief.path), '변경됨\n');
   await assert.rejects(snapshotPlanSet({ root: flow.workspace, planSetId: flow.planSetId }), /brief changed/);
   assert.match(flow.treeGit('status', '--short', '--untracked-files=all'), /docs\/plans/);

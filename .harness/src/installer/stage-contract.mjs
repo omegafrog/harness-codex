@@ -11,5 +11,40 @@ export const STAGE_GATE_RETRY_CONTRACT = "- Gate rejection retry: when a caller 
 
 const STAGE_DOCUMENT_CONTRACT = "- Stage documents: when the caller supplies `document_draft_root`, write each finished document (Korean prose, the GUIDE's required structure and any template) at the matching relative path under it; do not write the canonical path yourself. A document-only stage has no separate writer: the runner publishes your drafts after the gates, so submit complete files. `to-ticket` and `sync-contracts` compose through a writer before review and follow their GUIDE. An empty file in the sibling `deleted` tree marks an owned document deletion. Put canonical workspace paths in result.artifacts. For a new text report, put its findings and format in result.artifact_contents. Source changes, test execution, and runner-managed evidence or state follow the GUIDE.";
 
+// Stage profiles whose stage the Claude Code contract can be cut down for. Their stage writes no documents under a draft
+// root, never asks the user and runs from the assignment prompt, so the rules for those cases are left out of their profile.
+// Codex keeps the full contract for every profile (its worker reads `assignment_path` and submits to a `receive_command`).
+const TICKET_IMPLEMENTATION_PROFILES = new Set(['tactical_implementation_agent']);
+
+const CLAUDE_TICKET_SUBMIT = 'Submit: there is no receive command. Your final message is the one JSON object matching the schema and nothing else (no prose, no tool call that does nothing such as `echo ok` or `true` before it); the host records it when you stop. When Harness answers with a `format_error` or `gate_error`, fix only the named keys and reply again with the whole corrected object. Keep `skill` equal at the top level and in `result`, put the summary in `result.summary`, use `[]` for empty arrays and `null` for an absent `review_request`. Never write the execution ID, `result_ref`, `result.json`, `return.json` or state files.';
+const CLAUDE_TICKET_STATUS = 'Status and code: use only the pairs the schema\'s `status` description lists (the schema holds that rule once). A business decision is `USER_DECISION_REQUIRED`, and a needed Spec change is `action_required/SPEC_REVISION_REQUIRED`, never `blocked`.';
+const CLAUDE_TICKET_QUESTIONS = 'Questions: this stage never asks the user: return `result.questions` as `[]` and never call a user-question tool; a decision the documents leave open is `blocked/DEPENDENCY_INCOMPLETE`.';
+
+// The contract of one Claude Code profile. Every replaced rule is looked up by its label, so a renamed rule fails the install
+// instead of silently keeping the long text.
+function claudeTicketContract() {
+  const parts = STAGE_CONTRACT.split('\n- ');
+  const edit = (label, change) => {
+    const index = parts.findIndex((part) => part.startsWith(label));
+    if (index < 0) throw new Error(`Stage contract has no "${label}" rule to adapt`);
+    const next = change(parts[index]);
+    if (next === parts[index]) throw new Error(`Stage contract rule "${label}" did not change`);
+    parts[index] = next;
+  };
+  edit('Harness stage contract.', (text) => text.replace('gave you a stage GUIDE, an input file, an output schema and a bound result submission command', 'gave you an assignment with the stage GUIDE, the input and the output schema'));
+  edit('Workspace:', (text) => text.replace('`documents` (exact paths, existing or absent, relative to the workspace) and `source` (tracked files per area)', '`documents.absent` (document paths missing from the workspace) and `source.tracked_files` (a count)').replace('Use these paths as they are; do not run a preflight, resolve a path or list directories to find them again', 'Use them as they are; do not run a preflight again'));
+  edit('Code research:', (text) => text.replace('or no listed area can hold the subject, and say so', 'and say so').replace(' A read-only profile or an independent reviewer does its own reading.', ''));
+  edit('Read:', (text) => text.replace(/^Read: .*? Open exact assigned paths directly\./, 'Read: the assignment already includes the stage GUIDE, the input, the output schema and the references the stage always needs; do not read those files again. Read a reference the GUIDE links only when its step begins. Open exact assigned paths directly.'));
+  edit('Submit:', () => CLAUDE_TICKET_SUBMIT);
+  edit('Status and code', () => CLAUDE_TICKET_STATUS);
+  edit('Questions:', () => CLAUDE_TICKET_QUESTIONS);
+  return `${parts.join('\n- ')}\n${STAGE_GATE_RETRY_CONTRACT}`.trimEnd();
+}
+
 // Replace the marker line of an agent profile with the contract; text without the marker is returned unchanged.
-export const injectStageContract = (text) => text.includes(STAGE_CONTRACT_MARKER) ? text.replace(STAGE_CONTRACT_MARKER, `${STAGE_CONTRACT}\n${STAGE_GATE_RETRY_CONTRACT}${STAGE_DOCUMENT_CONTRACT}\n`) : text;
+// `provider` and `profile` select the shorter contract of a Claude Code stage that writes no documents and asks nothing.
+export const injectStageContract = (text, { provider, profile } = {}) => {
+  if (!text.includes(STAGE_CONTRACT_MARKER)) return text;
+  const contract = provider === 'claude-code' && TICKET_IMPLEMENTATION_PROFILES.has(profile) ? claudeTicketContract() : `${STAGE_CONTRACT}\n${STAGE_GATE_RETRY_CONTRACT}${STAGE_DOCUMENT_CONTRACT}`;
+  return text.replace(STAGE_CONTRACT_MARKER, () => `${contract}\n`);
+};

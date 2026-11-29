@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, utimes, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { explainError, finishNext, withDispatchHint } from '../.harness/src/workflow/stage-cli.mjs';
 import { extractSubmission, inlineSchema, parseStageCall, shellSplit } from '../.harness/src/workflow/claude-stage-dispatch.mjs';
 import { parseYaml } from '../.harness/src/eval/yaml.mjs';
@@ -106,8 +106,11 @@ test('one Agent call runs a stage: the hooks launch, bind, record the final mess
   assert.equal(facts.persona_binding.skill, 'stakeholder-persona', 'the persona binding is in the input, so the GUIDE runs no binding command');
   assert.ok(facts.persona_binding.model && facts.persona_binding.reasoning_effort);
   assert.ok([...facts.documents.existing, ...facts.documents.absent].includes(analysis));
+  // The prompt names the workspace once; the guide, input and schema paths are relative to it.
+  assert.match(call.updated.prompt, /\n- guide: \.harness\/internal-skills\/stakeholder-analysis\/GUIDE\.md\n/);
   const schemaPath = /schema_path: (\S+)/.exec(call.updated.prompt)[1];
-  const full = await readFile(schemaPath, 'utf8'), inlined = block('schema');
+  assert.equal(schemaPath.startsWith('/'), false, 'schema_path is relative to workspace_root');
+  const full = await readFile(resolve(workspace, schemaPath), 'utf8'), inlined = block('schema');
   assert.equal(full.trim(), JSON.stringify(JSON.parse(full)), 'the stored schema is compact');
   // stakeholder-analysis asks by design: its question items stay inline so the worker needs no extra read; review_request is stripped.
   const inlinedSchema = JSON.parse(inlined);

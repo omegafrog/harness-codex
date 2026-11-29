@@ -9,7 +9,8 @@ import { transformSourceContent } from '../.harness/src/installer/transforms.mjs
 import { STAGE_CONTRACT } from '../.harness/src/installer/stage-contract.mjs';
 import { FRESH_AGENT_TYPES, freshAgentDecision, helperBinding } from '../.harness/scripts/harness-fresh-agent.mjs';
 import { SOLO_STAGE_SKILLS, stageAgentProfile } from '../.harness/src/workflow/stage-runtime.mjs';
-import { buildAssignment, writeAssignmentFile } from '../.harness/src/workflow/stage-assignment.mjs';
+import { buildAssignment, inlineSchema, writeAssignmentFile } from '../.harness/src/workflow/stage-assignment.mjs';
+import { writeOutputSchema } from '../.harness/src/workflow/output-schema.mjs';
 import { spawnInstruction } from '../.harness/src/workflow/stage-cli.mjs';
 import { consumerWorkflow, sourceRoot } from './support/consumer-workflow.mjs';
 
@@ -58,6 +59,71 @@ test('the stage contract delegates code research only to a worker that has Agent
   assert.match(STAGE_CONTRACT, /Code research: when you have the Agent tool and need facts/);
   assert.match(STAGE_CONTRACT, /Without the Agent tool you cannot delegate:.*`blocked`\/`DEPENDENCY_INCOMPLETE`/);
   assert.match(STAGE_CONTRACT, /when the caller gives an `assignment_path`, read only that file/);
+});
+
+test('the Claude ticket implementation profile drops the Codex-only, document and question rules; every other profile keeps the full contract', async () => {
+  const toml = (name) => read(`.codex/agents/${name}.toml`);
+  const claude = transformSourceContent(Buffer.from(await toml('tactical_implementation_agent')), 'claude-agent-v1');
+  const codex = transformSourceContent(Buffer.from(await toml('tactical_implementation_agent')), 'codex-assets-v2');
+  assert.match(claude, /^tools: Bash, Read, Edit, Write, Grep, Glob, Agent$/m);
+  for (const gone of ['assignment_path', 'receive_command', 'Stage documents', 'document_draft_root', 'a bound result submission command', 'no listed area']) assert.ok(!claude.includes(gone), `Claude profile still says "${gone}"`);
+  assert.match(claude, /- Submit: there is no receive command\. Your final message is the one JSON object/);
+  assert.match(claude, /- Questions: this stage never asks the user: return `result\.questions` as `\[\]`/);
+  assert.match(claude, /Gate rejection retry/);
+  assert.match(claude, /- Gates: the runner runs every completion gate/);
+  // The status and code pairing is stated once, by the schema; the profile only keeps what the schema cannot say.
+  assert.doesNotMatch(claude, /Keep status and code paired/);
+  assert.ok(claude.length < codex.length - 2500, `${claude.length} of ${codex.length}`);
+  // Codex keeps its assignment file, receive command and document rules.
+  for (const kept of ['`assignment_path`', 'receive_command', 'Stage documents']) assert.ok(codex.includes(kept), `Codex profile lost "${kept}"`);
+  assert.ok(codex.includes(STAGE_CONTRACT), 'the Codex profile has the unchanged contract');
+  // A Claude profile that writes documents or asks keeps the full contract, byte for byte.
+  for (const name of ['workflow_stage', 'to_ticket', 'tactical_designer', 'frontend_implementation_agent', 'implementation_agent']) {
+    const text = transformSourceContent(Buffer.from(await toml(name)), 'claude-agent-v1');
+    for (const kept of ['assignment_path', 'Stage documents', 'receive_command']) assert.ok(text.includes(kept), `${name} lost "${kept}"`);
+    assert.ok(text.includes(STAGE_CONTRACT), `${name} has the unchanged contract`);
+  }
+});
+
+test('the prompt copy of the schema keeps the status pairing once and shortens rarely used keys, while the stored schema keeps every rule', async (t) => {
+  const dir = await scratch(t);
+  const input = { execution_id: 'tactical-code-schema', skill: 'tactical-code', scope: '요청', context: { stage_id: 'tactical-code' }, input_refs: [] };
+  const path = join(dir, 'return.schema.json');
+  await writeOutputSchema({ root: sourceRoot, input, prefix: 'runtime/executions/tactical-code-schema', path, provider: 'claude-code' });
+  const stored = JSON.parse(await readFile(path, 'utf8')), prompt = inlineSchema(stored);
+  const count = (value) => (JSON.stringify(value).match(/Keep status and code paired/g) ?? []).length;
+  assert.ok(count(stored) > 1, 'the stored schema states the pairing wherever it is validated');
+  assert.equal(count(prompt), 1, 'the prompt states it once, on the envelope status');
+  assert.match(prompt.properties.status.description, /Keep status and code paired/);
+  const keys = prompt.properties.result.properties, storedKeys = stored.properties.result.properties;
+  assert.ok(keys.owner_stage.description.length < 220 && keys.owner_stage.description.length < storedKeys.owner_stage.description.length);
+  assert.match(keys.owner_stage.description, /schema_path/);
+  assert.equal(keys.artifact_contents.items, undefined, 'the item shape is read from schema_path when needed');
+  assert.match(keys.artifact_contents.description, /schema_path/);
+  assert.ok(storedKeys.artifact_contents.items, 'the stored schema still validates the item shape');
+  assert.deepEqual(storedKeys.status.enum, keys.status.enum, 'the allowed values stay in the prompt copy');
+  assert.deepEqual(stored.required, prompt.required);
+});
+
+test('the tactical-code prompt carries the implementation principle, leaves out the request text and gives the header paths relative to the workspace root', async (t) => {
+  const dir = await scratch(t);
+  const input = { execution_id: 'tactical-code-prompt', skill: 'tactical-code', scope: 'REQUEST-TEXT-MARKER', context: { stage_id: 'tactical-code', plan_id: 'api' }, input_refs: [] };
+  const inputPath = join(dir, 'input.json');
+  await writeFile(inputPath, JSON.stringify(input));
+  await writeOutputSchema({ root: sourceRoot, input, prefix: 'runtime/executions/tactical-code-prompt', path: join(dir, 'return.schema.json'), provider: 'claude-code' });
+  const launched = (stage_id, extra = {}) => ({ stage_id, execution_id: input.execution_id, guide: join(sourceRoot, '.harness/internal-skills/tactical-code/GUIDE.md'), input_path: inputPath, schema_path: join(dir, 'return.schema.json'), ...extra });
+  const code = buildAssignment(sourceRoot, launched('tactical-code'), { provider: 'claude-code' });
+  assert.ok(!code.includes('REQUEST-TEXT-MARKER'), 'a ticket stage works from its ticket, not from the request text');
+  assert.match(code, /<reference path="\.harness\/internal-skills\/implement\/references\/ponytail\.md">/);
+  assert.match(code, /# Ponytail 구현 원칙/);
+  assert.match(code, new RegExp(`- workspace_root: ${sourceRoot.replace(/[$()*+.?[\\\]^{|}]/g, '\\$&')} \\(`));
+  assert.match(code, /\n- guide: \.harness\/internal-skills\/tactical-code\/GUIDE\.md\n/);
+  assert.doesNotMatch(code, /document_draft_root|Write completed documents/, 'a stage without a draft root is not told to write documents');
+  // Another stage keeps the request text, and a draft root still gets the document sentence.
+  const other = buildAssignment(sourceRoot, launched('tactical-technology', { document_draft_root: join(dir, 'drafts') }), { provider: 'claude-code' });
+  assert.ok(other.includes('REQUEST-TEXT-MARKER'));
+  assert.match(other, /Write completed documents under document_draft_root at their canonical relative paths\./);
+  assert.ok(other.includes(`- document_draft_root: ${join(dir, 'drafts')}`), 'paths used with file tools stay absolute');
 });
 
 test('a Codex start writes one 0600 assignment file with the Claude worker content and the Codex submission rules', async (t) => {

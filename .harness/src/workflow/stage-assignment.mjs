@@ -4,7 +4,7 @@
 // runtime/executions/<id>/assignment.md, which `start` writes. The paths stay for links and for the parts left out.
 import { constants, readFileSync } from 'node:fs';
 import { mkdir, open } from 'node:fs/promises';
-import { join } from 'node:path';
+import { isAbsolute, join, relative } from 'node:path';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { stripSkillDeclaration } from './skill-declaration.mjs';
 import { referenceBlocks } from './stage-references.mjs';
@@ -13,6 +13,7 @@ import { referenceBlocks } from './stage-references.mjs';
 // Stages that ask by design keep the question shape inline: the worker would otherwise spend a call reading it.
 const ASKING_STAGES = new Set(['stakeholder-analysis', 'event-storming', 'subdomain-classification', 'requirements-fix', 'tactical-technology', 'tactical-ui']);
 
+// Only this prompt copy is shortened. The runner validates against the stored schema file, which keeps every description.
 export function inlineSchema(schema) {
   const copy = structuredClone(schema), result = copy.properties?.result?.properties;
   const skill = copy.properties?.skill?.const;
@@ -21,8 +22,19 @@ export function inlineSchema(schema) {
     if (!result?.[key] || JSON.stringify(result[key]).length < 600) continue;
     result[key] = { description: key === 'questions' ? 'Use [] when you ask nothing. To ask, first read properties.result.properties.questions in schema_path for the item shape.' : 'Use null when you request no review. To request one, first read properties.result.properties.review_request in schema_path.' };
   }
+  // The status and code pairing is stated four times (envelope and result, status and code); it stays once, on the envelope status.
+  for (const holder of [copy.properties?.code, result?.status, result?.code]) {
+    if (holder && /^Keep status and code paired/.test(holder.description ?? '')) delete holder.description;
+  }
+  // Keys a stage rarely returns are one line each; their full description stays in schema_path.
+  if (result?.owner_stage?.description) result.owner_stage.description = 'Earliest earlier stage whose output is missing, set with blocked/DEPENDENCY_INCOMPLETE; null otherwise. Full rule: properties.result.properties.owner_stage in schema_path.';
+  if (result?.artifact_contents) result.artifact_contents = { type: 'array', description: 'Optional; leave it out unless the GUIDE asks for new text reports. Shape: properties.result.properties.artifact_contents in schema_path.' };
   return copy;
 }
+
+// The user's request text (`scope`) is left out of the prompt copy of these stages' input: they work from the published ticket the
+// input references. The stored input file keeps it, because the input schema requires it and the runner's gates read it.
+const TICKET_DRIVEN_STAGES = new Set(['tactical-code']);
 
 export const ASSIGNMENT_FILE = 'assignment.md';
 
@@ -32,21 +44,24 @@ export function buildAssignment(root, launched, { provider = 'claude-code' } = {
   const codex = provider === 'codex';
   const guide = stripSkillDeclaration(readFileSync(launched.guide, 'utf8')).trim();
   const input = JSON.parse(readFileSync(launched.input_path, 'utf8'));
+  if (TICKET_DRIVEN_STAGES.has(launched.stage_id)) delete input.scope;
   const schema = inlineSchema(JSON.parse(readFileSync(launched.schema_path, 'utf8')));
   const references = referenceBlocks(root, launched.stage_id);
+  // The workspace root is written once; the files the prompt already includes are given relative to it.
+  const inRoot = (path) => { const below = relative(root, path); return below && !below.startsWith('..') && !isAbsolute(below) ? below : path; };
   const lines = [
     `Run the Harness stage \`${launched.stage_id}\`.`,
-    `- workspace_root: ${root}`,
+    `- workspace_root: ${root} (guide, input_path and schema_path below are relative to it)`,
     `- execution_id: ${launched.execution_id}`,
-    `- guide: ${launched.guide}`,
-    `- input_path: ${launched.input_path}`,
-    `- schema_path: ${launched.schema_path}`,
+    `- guide: ${inRoot(launched.guide)}`,
+    `- input_path: ${inRoot(launched.input_path)}`,
+    `- schema_path: ${inRoot(launched.schema_path)}`,
     ...(launched.answers_path ? [`- answers_path: ${launched.answers_path}`] : []),
     ...(launched.feedback_path ? [`- feedback_path: ${launched.feedback_path}`] : []),
     ...(launched.document_draft_root ? [`- document_draft_root: ${launched.document_draft_root}`] : []),
     ...(launched.browser_environment_path ? [`- browser_environment_path: ${launched.browser_environment_path}`] : []),
     '',
-    'The guide, input and schema are included below in full except where the schema says otherwise: do not read those files again.' + (references.length ? ' The `<reference>` blocks below hold the references this stage always needs (only the sections it uses where a file is long): references included below must not be read again.' : '') + ' Relative links in the guide resolve from its directory. `context.workspace` in the input already holds the workspace check, the document paths and the source overview. In your first turn read every document and guide reference you need in parallel, by these paths. Write completed documents under document_draft_root at their canonical relative paths.',
+    'The guide, input and schema are included below in full except where the schema says otherwise: do not read those files again.' + (references.length ? ' The `<reference>` blocks below hold the references this stage always needs (only the sections it uses where a file is long): references included below must not be read again.' : '') + ' Relative links in the guide resolve from its directory. `context.workspace` in the input already holds the workspace check, the document paths and the source overview. In your first turn read every document and guide reference you need in parallel, by these paths.' + (launched.document_draft_root ? ' Write completed documents under document_draft_root at their canonical relative paths.' : ''),
     codex
       ? 'Submission: pipe the one JSON object that matches the schema to the exact `receive_command` the caller gave you, on standard input (a quoted heredoc), and wait for `received` before replying. If Harness answers with format or gate errors, fix only what they name (read the feedback file when one is given) and submit again to the same command. Run any Harness command yourself; never ask the caller to run one.'
       : 'Submission: there is no receive command and you do not bind or finish anything. Your final message must be exactly one JSON object that matches the schema, with no prose around it. Harness records it when you stop and runs the gates itself. If it answers with format or gate errors you continue: fix only what they name (read the feedback file when one is given) and reply again with the whole corrected JSON object. Run any Harness command yourself; never ask the caller to run one.',

@@ -30,6 +30,8 @@ export const STAGE_REFERENCES = {
   'application-service': tactical,
   'integration-design': tactical,
   'context-boundary': tactical,
+  // The GUIDE's first implementation step reads this before any code change; inlined, it costs no call.
+  'tactical-code': [{ path: `${SKILLS}/implement/references/ponytail.md` }],
 };
 
 const headingOf = (line) => { const match = /^(#{1,6})[ \t]+\S/.exec(line); return match ? match[1].length : 0; };

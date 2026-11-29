@@ -66,6 +66,7 @@ test('Claude profiles start without listings they cannot use and declare the win
   const profile = async (name) => transformSourceContent(await readFile(`.codex/agents/${name}.toml`), 'claude-agent-v1');
   assert.match(await profile('workflow_stage'), /^tools: Bash, Read, Edit, Write, Agent$/m);
   assert.match(await profile('tactical_designer'), /^tools: .*WebSearch, WebFetch$/m);
+  assert.match(await profile('tactical_implementation_agent'), /^tools: Bash, Read, Edit, Write, Grep, Glob, Agent$/m, 'a ticket implementation needs product code tools and code research, not web or MCP tools');
   assert.match(await profile('e2e_test_runner'), /^disallowedTools: Skill$/m, 'a profile that may need MCP tools keeps them');
   assert.match(await profile('code_researcher'), /^tools: Read, Grep, Glob, WebSearch, WebFetch$/m);
   for (const name of FRESH_AGENT_TYPES) assert.match(await profile(name), new RegExp(`^autoCompactWindow: ${AUTO_COMPACT_WINDOW}$`, 'm'), name);

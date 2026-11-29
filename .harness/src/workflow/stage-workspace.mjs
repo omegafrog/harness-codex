@@ -10,7 +10,9 @@ const IMPLEMENTATION_DOCUMENTS = ['technology.md', 'ui-handoff.md', 'api.md', 'd
 const PROJECT_DOCUMENTS = ['CONTEXT.md', 'CONTEXT-MAP.md', 'docs/architecture/domain-model.md', '.harness/agents/EXEC.md'];
 const NOT_SOURCE = /^(\.|docs\/|CONTEXT(-MAP)?\.md$|AGENTS\.md$|CLAUDE\.md$|README)/;
 
-export async function stageWorkspace(root, planSetId) {
+// `compact` leaves out the lists a stage that reads only its assigned ticket never uses: the existing document paths, the decision
+// records and the per-area file counts. The workspace check, `head`, the absent document paths and the tracked-file count stay.
+export async function stageWorkspace(root, planSetId, { compact = false } = {}) {
   const git = (...args) => { try { return execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return ''; } };
   const { valid, reason } = await inspectWorkspace({ workspaceRoot: root, cwd: root });
   const paths = [
@@ -27,10 +29,11 @@ export async function stageWorkspace(root, planSetId) {
     areas[area] = (areas[area] || 0) + 1;
   }
   const largest = Object.entries(areas).sort((a, b) => b[1] - a[1]).slice(0, 20);
+  const absent = paths.filter((path) => !existsSync(join(root, path)));
   return {
     preflight: { valid, ...(valid ? {} : { reason }) },
     head: git('rev-parse', 'HEAD').trim() || null,
-    documents: { existing: paths.filter((path) => existsSync(join(root, path))), absent: paths.filter((path) => !existsSync(join(root, path))), adrs },
-    source: { tracked_files: source.length, areas: Object.fromEntries(largest) },
+    documents: compact ? { absent } : { existing: paths.filter((path) => existsSync(join(root, path))), absent, adrs },
+    source: compact ? { tracked_files: source.length } : { tracked_files: source.length, areas: Object.fromEntries(largest) },
   };
 }

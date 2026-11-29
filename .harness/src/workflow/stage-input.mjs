@@ -27,12 +27,13 @@ const USER_REVISION_STAGES = new Set([...REQUIREMENTS_REVISION_STAGES, ...TACTIC
 // The stages that run once per plan of the published plan set.
 const PLAN_STAGES = new Set(['implement-wrapper', 'tactical-code', 'frontend-implementation', 'frontend-visual-review']);
 
+// Returns whether the ticket is a frontend ticket (false for any ticket this check does not apply to).
 export async function assertFrontendTicketOrder({ root, session, state, stageId, planSetId, planId }) {
-  if (!planId || !planSetId || !['tactical-code', 'frontend-implementation', 'frontend-visual-review'].includes(stageId)) return;
+  if (!planId || !planSetId || !['tactical-code', 'frontend-implementation', 'frontend-visual-review'].includes(stageId)) return false;
   const ticket = await readFile(join(root, 'docs/plans', planSetId, `${planId}.md`), 'utf8');
   const frontmatter = /^---\s*\n([\s\S]*?)^---\s*$/m.exec(ticket)?.[1] || '';
   const frontend = /^frontend:\s*true\s*$/m.test(frontmatter);
-  if (!frontend && stageId === 'tactical-code') return;
+  if (!frontend && stageId === 'tactical-code') return false;
   if (!frontend) throw new Error(`Ticket ${planId} is not a frontend ticket`);
   if (state.stages?.['tracker-publish']?.status !== 'completed' || state.stages['tracker-publish'].code !== 'OK') throw new Error('Frontend implementation requires completed tracker publication');
   const required = stageId === 'frontend-implementation' ? 'frontend-design-brief' : stageId === 'frontend-visual-review' ? 'frontend-implementation' : 'frontend-visual-review';
@@ -43,6 +44,7 @@ export async function assertFrontendTicketOrder({ root, session, state, stageId,
     if (input.context?.plan_id !== planId) throw new Error(`Frontend ${required} belongs to a different ticket`);
     if (required === 'frontend-visual-review' && !await visualReviewCoversImplementation({ root, reviewInput: input, planId, implementationRef: state.stages?.['frontend-implementation']?.result_ref })) throw new Error('Frontend visual review does not cover the current implementation');
   }
+  return true;
 }
 
 async function unrelatedCodeReviewBlock({ root, session, state, stageId, userRevision, target, lastStage, last, planSetId }) {
@@ -839,9 +841,10 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     if (['tactical-code', 'frontend-implementation', 'frontend-visual-review'].includes(stageId)) {
       await assertTicketStartable({ root, planSetId: plan_set_id, planId, resume: feedback !== null || answer !== null });
       input_refs.push({ base: 'workspace', path: `docs/plans/${plan_set_id}/${planId}.md`, kind: 'ticket' });
-      await assertFrontendTicketOrder({ root, session: taskSession, state, stageId, planSetId: plan_set_id, planId });
+      const frontendTicket = await assertFrontendTicketOrder({ root, session: taskSession, state, stageId, planSetId: plan_set_id, planId });
+      // A backend ticket's tactical-code never reads the frontend design brief: it only commits the frontend stages' result.
       const ui = state.stages?.['tactical-ui'];
-      if (ui?.status === 'completed' && ui.code === 'OK' && ui.result_ref) {
+      if (ui?.status === 'completed' && ui.code === 'OK' && ui.result_ref && (frontendTicket || stageId !== 'tactical-code')) {
         const result = await readSkillSessionJson({ root, session_directory: taskSession, path: ui.result_ref });
         input_refs.push(...result.artifacts.filter((item) => item.kind === 'frontend_design_brief'));
       }
@@ -880,7 +883,8 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   }
   input.input_refs = input.input_refs.filter((item, index, refs) => refs.findIndex((other) => item.base === other.base && item.path === other.path && item.kind === other.kind && item.sha256 === other.sha256) === index);
   const { stageWorkspace } = await import('./stage-workspace.mjs');
-  input.context.workspace = await stageWorkspace(root, plan_set_id);
+  // tactical-code reads the ticket and the code it names; the GUIDE uses no document, decision record or source-area list.
+  input.context.workspace = await stageWorkspace(root, plan_set_id, { compact: input.skill === 'tactical-code' });
   // The persona binding the GUIDE would otherwise look up with one command; left out when it cannot be resolved.
   if (PERSONA_STAGES.includes(input.skill)) {
     try {

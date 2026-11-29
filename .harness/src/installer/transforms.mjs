@@ -4,6 +4,9 @@ import { AUTO_COMPACT_WINDOW } from '../workflow/compaction-boundary.mjs';
 // A document stage needs these tools and nothing else. Without an allowlist every worker starts with the skill listing and the
 // deferred and MCP tool listings (about 10K tokens). Other writable profiles may need a project's MCP tools, so they only lose Skill.
 const DOCUMENT_TOOLS = 'Bash, Read, Edit, Write, Agent';
+// The ticket implementation GUIDE runs harness commands, the ticket's tests and git (Bash), edits product code and its tests
+// (Read, Edit, Write, Grep, Glob) and delegates read-only code research (Agent). It uses no web or project MCP tool.
+const TICKET_IMPLEMENTATION_TOOLS = 'Bash, Read, Edit, Write, Grep, Glob, Agent';
 // Reviewer profiles run on a fixed model instead of inheriting the main session's model, so review cost does not follow the session.
 const CLAUDE_MODELS = {
   plan_reviewer: 'sonnet',
@@ -16,11 +19,14 @@ const CLAUDE_TOOLS = {
   workflow_stage_solo: 'Bash, Read, Edit, Write',
   to_ticket: DOCUMENT_TOOLS,
   tactical_designer: `${DOCUMENT_TOOLS}, WebSearch, WebFetch`,
+  tactical_implementation_agent: TICKET_IMPLEMENTATION_TOOLS,
 };
 
 export function transformSourceContent(content, transform) {
   // Agent profiles carry the stage contract marker; both provider copies receive the contract text in its place.
-  const text = ['project-local-paths-v1', 'codex-assets-v2', 'claude-agent-v1'].includes(transform) ? injectStageContract(content.toString('utf8')) : content.toString('utf8');
+  // The Claude conversion injects it below, once the profile name is known, so a profile can get its provider-specific variant.
+  const source = content.toString('utf8');
+  const text = ['project-local-paths-v1', 'codex-assets-v2'].includes(transform) ? injectStageContract(source) : source;
   if (transform === 'codex-assets-v2') return text;
   if (transform === 'project-local-paths-v1') return text.replaceAll('.codex/skills/', '.agents/skills/');
   if (transform === 'claude-skills-v1') {
@@ -33,8 +39,9 @@ export function transformSourceContent(content, transform) {
       if (!match) throw new Error(`Claude agent conversion requires ${key}`);
       return [key, JSON.parse(`"${match[1]}"`)];
     }));
-    const prompt = /^developer_instructions = """\r?\n([\s\S]*?)\r?\n"""\s*$/m.exec(text)?.[1];
-    if (!prompt) throw new Error('Claude agent conversion requires developer_instructions');
+    const body = /^developer_instructions = """\r?\n([\s\S]*?)\r?\n"""\s*$/m.exec(text)?.[1];
+    if (!body) throw new Error('Claude agent conversion requires developer_instructions');
+    const prompt = injectStageContract(body, { provider: 'claude-code', profile: fields.name });
     const permissionMode = { 'read-only': 'plan', 'workspace-write': 'acceptEdits', 'danger-full-access': 'bypassPermissions' }[fields.sandbox_mode];
     if (!permissionMode) throw new Error(`Unsupported agent sandbox_mode: ${fields.sandbox_mode}`);
     const tools = fields.sandbox_mode === 'read-only' ? 'tools: Read, Grep, Glob, WebSearch, WebFetch' : CLAUDE_TOOLS[fields.name] ? `tools: ${CLAUDE_TOOLS[fields.name]}` : 'disallowedTools: Skill';
