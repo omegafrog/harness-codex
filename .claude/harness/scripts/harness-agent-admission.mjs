@@ -29,6 +29,13 @@ try {
     else process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', permissionDecisionReason: 'Resume the reviewed tactical-data worker', updatedInput: resumed.updatedInput } })}\n`);
     process.exit(0);
   }
+  if (typeof tool.prompt === 'string' && /^\s*harness-gate-repair-resume\s*$/.test(tool.prompt)) {
+    const { admitGateRepairResume } = await import('../../../.harness/src/workflow/claude-stage-dispatch.mjs');
+    const resumed = await admitGateRepairResume(event);
+    if (resumed?.deny) deny(resumed.deny);
+    else process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', permissionDecisionReason: 'Resume the rejected stage worker with preserved input and draft', updatedInput: resumed.updatedInput } })}\n`);
+    process.exit(0);
+  }
   // A stage dispatch is one Agent call whose prompt starts with `harness-stage:`: launch it here and rewrite the call into its worker.
   if (typeof tool.prompt === 'string' && /^\s*harness-stage:/.test(tool.prompt)) {
     const { admitStageDispatch } = await import('../../../.harness/src/workflow/claude-stage-dispatch.mjs');

@@ -344,6 +344,11 @@ try {
     if (!guide) throw new Error(`Skill instruction is missing: ${input.skill}`);
     const { profile, sandbox } = await resolveAgentSandbox({ root, input, workflow, stage });
     const documentDraft = stageDocumentPolicy(input.skill, planSetId) ? await prepareStageDocumentDrafts(root, id) : null;
+    const takeoverSource = flow?.state?.stages?.[input.context?.stage_id || input.skill]?.taken_over?.execution_id;
+    if (documentDraft && takeoverSource && takeoverSource !== id) {
+      const { carryOverStageDocumentDrafts } = await import('../../.harness/src/workflow/stage-documents.mjs');
+      await carryOverStageDocumentDrafts(root, takeoverSource, id, { skill: input.skill, planSetId });
+    }
     // A browser stage checks its role's network, a Chromium launch and (for real zoom) a headed display before any worker
     // exists; a failure is ENVIRONMENT_UNAVAILABLE with each fix and leaves the prepared execution unstarted.
     const { prepareStageBrowserEnvironment, releaseStageBrowserEnvironment } = await import('../../.harness/src/workflow/browser-environment.mjs');

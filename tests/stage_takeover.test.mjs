@@ -12,6 +12,7 @@ import { TAKEOVER_FEEDBACK, explainError, foreignRunningStage } from '../.harnes
 import { PRE_SPEC_STAGES } from '../.harness/src/workflow/worktree-stages.mjs';
 import { consumerWorkflow, sourceRoot, stakeholderAnalysisDocument } from './support/consumer-workflow.mjs';
 import { withDecisionContext } from './support/decision-question.mjs';
+import { carryOverStageDocumentDrafts, documentDraftRoot } from '../.harness/src/workflow/stage-documents.mjs';
 
 const REQUEST = '게시글 삭제 기능을 추가해줘';
 const STAGE = 'stakeholder-analysis';
@@ -152,7 +153,7 @@ test('installed consumer: a new conversation takes over a stage its closed prede
   assert.deepEqual(own0.next, ['node .harness/scripts/harness-context.mjs']);
   await untouched(entry);
   const unset = spawnSync(process.execPath, [join(workspace, '.harness/scripts', NATIVE), ...takeover], { cwd: workspace, encoding: 'utf8', env: { ...process.env, CODEX_THREAD_ID: '' } });
-  assert.match(refusal(unset).why, /could not identify the calling conversation: no Codex conversation \(CODEX_THREAD_ID is not set\)/);
+  assert.match(refusal(unset).why, /current Codex conversation \(CODEX_THREAD_ID\), which is not set/);
   const codexOnly = spawnSync(process.execPath, [join(workspace, '.harness/scripts', NATIVE), ...takeover], { cwd: workspace, encoding: 'utf8', env: { ...process.env, HARNESS_PROVIDER_ID: 'codex', CODEX_THREAD_ID: '' } });
   assert.match(refusal(codexOnly).why, /id of the current Codex conversation \(CODEX_THREAD_ID\)/);
   assert.match(refusal(run(NATIVE, [...takeover, '--answer', 'no'])).error, /must be requested alone/);
@@ -203,7 +204,7 @@ test('installed consumer: a new conversation takes over a stage its closed prede
   assert.equal(interrupted.code, 'EXECUTION_ERROR');
   assert.equal(interrupted.native_finished, true);
   assert.equal(interrupted.result_ref, null);
-  assert.match(interrupted.reason, /Interrupted: the Codex conversation that started this stage ended/);
+  assert.match(interrupted.reason, /Interrupted: the codex conversation that started this stage ended/i);
   assert.equal(interrupted.taken_over.session_id, fresh);
   assert.equal(interrupted.taken_over.from_session_id, old);
   assert.equal(JSON.parse(await readFile(join(session, 'worktree.json'), 'utf8')).agent_sessions.orchestrator.session_id, fresh);
@@ -474,21 +475,36 @@ test('a Claude Code conversation takes over a stage a closed Codex conversation 
   assert.notEqual(call({ provider: 'codex' }).status, 0);
 });
 
-test('a stage that a Claude Code conversation started is not taken over', async (t) => {
-  const f = await interruptedWorkflow(t, { bind: false });
-  const { workspace, session, stateFile, readState, old, writeParent, entry } = f;
+test('a new Claude Code conversation safely takes over a closed Claude stage', async (t) => {
+  const f = await interruptedWorkflow(t);
+  const { workspace, session, stateFile, readState, old, entry, launched, analysis, planSetId } = f;
+  const oldDraft = join(documentDraftRoot(workspace, launched.execution_id), analysis);
+  await mkdir(join(oldDraft, '..'), { recursive: true });
+  await writeFile(oldDraft, '# interrupted requirements draft\n');
   const state = await readState();
   state.orchestrator_provider = 'claude-code';
   await writeFile(stateFile, `${JSON.stringify(state, null, 2)}\n`);
-  await writeParent();
+  const config = join(workspace, '.io/claude-config');
+  const project = join(config, 'projects', (await realpath(workspace)).replace(/[^A-Za-z0-9]/g, '-'));
+  const parent = join(project, `${old}.jsonl`);
+  const agent = join(project, old, 'subagents', `agent-${entry.native_agent_id}.jsonl`);
+  await mkdir(join(agent, '..'), { recursive: true });
+  await writeFile(parent, `${JSON.stringify({ type: 'session-owner', sessionId: old })}\n${JSON.stringify({ type: 'user', cwd: workspace })}\n`);
+  await writeFile(agent, `${JSON.stringify({ type: 'user', message: { role: 'user', content: 'stage assignment' } })}\n`);
   const script = `import { takeOverInterruptedStage } from ${JSON.stringify(new URL(`../${MODULE}`, import.meta.url).href)};
-    try { await takeOverInterruptedStage({ root: ${JSON.stringify(workspace)}, session: ${JSON.stringify(session)}, stageId: ${JSON.stringify(STAGE)}, provider: 'claude-code', sessionId: ${JSON.stringify(randomUUID())} }); } catch (error) { console.error(error.message); process.exit(1); }`;
-  const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], { cwd: workspace, encoding: 'utf8' });
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /only a stage that a Codex conversation started can be taken over by another conversation \(Codex or Claude Code\)/);
-  assert.equal((await readState()).stages[STAGE].status, 'running');
-  assert.equal((await readState()).orchestrator_session_id, old);
-  assert.equal((await readState()).stages[STAGE].execution_id, entry.execution_id);
+    try { console.log(JSON.stringify(await takeOverInterruptedStage({ root: ${JSON.stringify(workspace)}, session: ${JSON.stringify(session)}, stageId: ${JSON.stringify(STAGE)}, provider: 'claude-code', sessionId: ${JSON.stringify(randomUUID())} }))); } catch (error) { console.error(error.message); process.exit(1); }`;
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], { cwd: workspace, encoding: 'utf8', env: { ...process.env, CLAUDE_CONFIG_DIR: config, CODEX_THREAD_ID: '' } });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).previous_session_id, old);
+  const taken = await readState();
+  assert.equal(taken.stages[STAGE].status, 'failed');
+  assert.equal(taken.orchestrator_provider, 'claude-code');
+  assert.equal(taken.stages[STAGE].taken_over.execution_id, launched.execution_id);
+  assert.equal(taken.stages[STAGE].taken_over.verified, 'the Claude orchestrator transcript and bound worker are closed');
+  assert.equal(existsSync(join(workspace, analysis)), false, 'takeover does not edit project documents');
+  const resumedExecution = `resumed-${randomUUID()}`;
+  await carryOverStageDocumentDrafts(workspace, launched.execution_id, resumedExecution, { skill: STAGE, planSetId });
+  assert.equal(await readFile(join(documentDraftRoot(workspace, resumedExecution), analysis), 'utf8'), '# interrupted requirements draft\n');
 });
 
 test('inspect treats 0-byte execution files as absent instead of failing on JSON', async (t) => {

@@ -151,6 +151,24 @@ export async function prepareStageDocumentDrafts(root, executionId) {
   return documentDraftRoot(root, executionId);
 }
 
+// A verified takeover gets a fresh execution but carries forward the interrupted stage's private document proposal.
+// Only regular stage-owned draft files and empty deletion markers are copied; no project file is changed here.
+export async function carryOverStageDocumentDrafts(root, fromExecutionId, toExecutionId, { skill, planSetId }) {
+  const drafts = await stageDocumentDrafts(root, fromExecutionId);
+  for (const draft of drafts) {
+    if (!isStageDocumentTarget(skill, planSetId, draft.path)) throw new Error(`Interrupted stage draft is outside its document ownership: ${draft.path}`);
+    const area = draft.deletion ? 'deleted' : 'workspace';
+    const source = await regularFile(join(root, '.io'), `${draftRef(fromExecutionId)}/${area}/${draft.path}`);
+    if (!source) continue;
+    if (draft.deletion && (await fileInfo(source)).size !== 0) throw new Error(`Interrupted stage deletion marker is not empty: ${draft.path}`);
+    const targetRef = `${draftRef(toExecutionId)}/${area}/${draft.path}`;
+    const target = sessionOutputPath(root, targetRef);
+    await mkdir(dirname(target), { recursive: true, mode: 0o700 });
+    await writeFile(target, await readFile(source), { flag: 'wx', mode: 0o600 });
+  }
+  return drafts.length;
+}
+
 const currentBuffer = async (base, path) => {
   const file = await regularFile(base, path);
   return file === null ? null : readFile(file);

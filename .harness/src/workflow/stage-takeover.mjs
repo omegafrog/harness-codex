@@ -19,12 +19,30 @@ const stopped = (reason) => new Error(`Running stage cannot be verified stopped:
 const hasContent = (file) => existsSync(file) && statSync(file).size > 0;
 const sessionsDirectory = () => join(resolve(process.env.CODEX_HOME || join(process.env.HOME || '', '.codex')), 'sessions');
 
-// A native stage runs as a subagent inside the Codex conversation that spawned it, so the conversation's death kills the
-// stage and leaves it `running` with no result. Another conversation may continue it only when the old run provably
-// ended: the old orchestrator transcript belongs to this worktree and no process holds it open (a live Codex session keeps
-// its own transcript open), the stage's agent transcript is not held open either, and the agent did not finish with an
-// output that `finish` could still record. Returns what was verified.
+// A native stage runs inside its provider's orchestrator conversation, so host death can leave it `running` with no
+// result. Another conversation may continue it only when provider-specific transcript evidence binds the old run to this
+// worktree and no process holds the parent or worker transcript open. Returns what was verified.
 export async function verifyPreviousRunEnded({ root, session, state, entry }) {
+  if (state.orchestrator_provider === 'claude-code') {
+    if (!UUID.test(state.orchestrator_session_id || '')) throw stopped('the recorded Claude orchestrator conversation has no session id');
+    const { claudeProjectSlug, workerTranscriptPath } = await import('./claude-stage-dispatch.mjs');
+    const projects = join(process.env.CLAUDE_CONFIG_DIR || join(process.env.HOME || '', '.claude'), 'projects');
+    const parentPath = join(projects, claudeProjectSlug(root), `${state.orchestrator_session_id}.jsonl`);
+    let parent;
+    try { parent = await realpath(parentPath); } catch { throw stopped('the Claude orchestrator transcript was not found for this worktree'); }
+    let owner;
+    try { owner = JSON.parse((await readFile(parent, 'utf8')).split('\n', 1)[0]); } catch { throw stopped('the Claude orchestrator transcript could not be read'); }
+    if (owner?.sessionId !== state.orchestrator_session_id) throw stopped('the Claude orchestrator transcript does not match the recorded session');
+    if (await transcriptInUse(parent)) throw stopped('the Claude orchestrator session is still open; close it first');
+    if (entry.native_agent_id) {
+      const worker = workerTranscriptPath({ root, sessionId: state.orchestrator_session_id, agentId: entry.native_agent_id });
+      if (!worker) throw stopped('the bound Claude stage worker transcript was not found');
+      const actualWorker = await realpath(worker);
+      if (!actualWorker.startsWith(`${parent.slice(0, parent.lastIndexOf('/'))}/`)) throw stopped('the bound Claude stage worker transcript is outside the recorded worktree project');
+      if (await transcriptInUse(actualWorker)) throw stopped('the Claude stage worker is still open; let it finish or close its conversation first');
+    }
+    return 'the Claude orchestrator transcript and bound worker are closed';
+  }
   const parent = state.orchestrator_session_id;
   if (!UUID.test(parent || '')) throw stopped('the recorded orchestrator conversation has no Codex session id');
   const { findRollout } = await import('../../../.codex/harness/providers/codex.mjs');
@@ -75,7 +93,7 @@ export async function callerIdentity(root, env = process.env) {
   return { provider: provider || null, sessionId: null };
 }
 
-// Moves a stage that a closed Codex conversation left `running` to `failed` (interrupted, nothing recorded as its result)
+// Moves a stage that a closed native conversation left `running` to `failed` (interrupted, nothing recorded as its result)
 // and makes the calling conversation (Codex or Claude Code) the workflow's orchestrator, so the same stage can be launched again with a fresh
 // execution (`--feedback` resume: the previous input and answers are kept). Project files are never touched, so the
 // project tree must be clean; the old state is archived like a restart. Repeating the command for a stage this
@@ -101,7 +119,7 @@ export async function takeOverInterruptedStage({ root, session, stageId, provide
     if (state.current_stage === stageId && entry.status === 'failed' && entry.taken_over?.session_id === sessionId && (entry.taken_over.provider || 'codex') === provider && entry.taken_over.execution_id === entry.execution_id && entry.native_finished === true) {
       return { status: 'ready', already_taken_over: true, stage_id: stageId, execution_id: entry.execution_id, ...await planOf(root, entry.execution_id), previous_session_id: entry.taken_over.from_session_id, verified: entry.taken_over.verified, backup: entry.taken_over.backup };
     }
-    if (state.orchestrator_provider !== 'codex') throw refuse('only a stage that a Codex conversation started can be taken over by another conversation (Codex or Claude Code)');
+    if (!['codex', 'claude-code'].includes(state.orchestrator_provider)) throw refuse('only a stage started by a native Codex or Claude Code conversation can be taken over');
     if (state.current_stage !== stageId || entry.status !== 'running' || !entry.native_managed || entry.result_ref) throw refuse(`${stageId} must be the current native stage and be running without a result (it is ${entry.status})`);
     if (Object.entries(state.stages).some(([id, item]) => id !== stageId && item?.status === 'running')) throw refuse('another stage is running');
     if (state.orchestrator_session_id === sessionId) throw refuse(`this conversation started ${stageId} itself, so its agent is waited for here, not taken over`);
@@ -121,7 +139,7 @@ export async function takeOverInterruptedStage({ root, session, stageId, provide
     await bindOrchestratorSession({ root, provider, sessionId });
     state.stages = {
       ...state.stages,
-      [stageId]: { ...entry, status: 'failed', code: 'EXECUTION_ERROR', reason: `Interrupted: the Codex conversation that started this stage ended before it recorded a result (${verified}); ${provider} conversation ${sessionId} took it over`, updated_at: now, finished_at: now, native_finished: true, taken_over: { at: now, from_session_id: previousSession, session_id: sessionId, provider, execution_id: entry.execution_id, verified, backup: archive } },
+      [stageId]: { ...entry, status: 'failed', code: 'EXECUTION_ERROR', reason: `Interrupted: the ${state.orchestrator_provider} conversation that started this stage ended before it recorded a result (${verified}); ${provider} conversation ${sessionId} took it over`, updated_at: now, finished_at: now, native_finished: true, taken_over: { at: now, from_session_id: previousSession, session_id: sessionId, provider, execution_id: entry.execution_id, verified, backup: archive } },
     };
     state.status = 'failed';
     state.orchestrator_session_id = sessionId;

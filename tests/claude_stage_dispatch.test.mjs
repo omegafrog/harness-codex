@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, utimes, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { explainError, finishNext, withDispatchHint } from '../.harness/src/workflow/stage-cli.mjs';
-import { extractSubmission, inlineSchema, parseStageCall, shellSplit } from '../.harness/src/workflow/claude-stage-dispatch.mjs';
+import { admitGateRepairResume, extractSubmission, inlineSchema, parseStageCall, shellSplit } from '../.harness/src/workflow/claude-stage-dispatch.mjs';
 import { parseYaml } from '../.harness/src/eval/yaml.mjs';
 import { consumerWorkflow, stakeholderAnalysisDocument } from './support/consumer-workflow.mjs';
 import { PRE_SPEC_STAGES } from '../.harness/src/workflow/worktree-stages.mjs';
@@ -28,6 +28,13 @@ async function claudeFlow(t) {
     admit: (prompt, extra = {}) => {
       const toolUseId = `toolu_${++counter}`;
       const result = run('.claude/harness/scripts/harness-agent-admission.mjs', { hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: toolUseId, tool_input: { subagent_type: 'workflow_stage', description: 'stage', prompt }, ...extra }, { HARNESS_NATIVE_ADMISSION: '1' });
+      assert.equal(result.status, 0, result.stderr);
+      const out = json(result);
+      return { toolUseId, out, decision: out?.hookSpecificOutput?.permissionDecision, reason: out?.hookSpecificOutput?.permissionDecisionReason, updated: out?.hookSpecificOutput?.updatedInput };
+    },
+    resumeGate: (agentId) => {
+      const toolUseId = `toolu_${++counter}`;
+      const result = run('.claude/harness/scripts/harness-agent-admission.mjs', { hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: toolUseId, tool_input: { subagent_type: 'workflow_stage', resume: agentId, run_in_background: false, prompt: 'harness-gate-repair-resume' } }, { HARNESS_NATIVE_ADMISSION: '1' });
       assert.equal(result.status, 0, result.stderr);
       const out = json(result);
       return { toolUseId, out, decision: out?.hookSpecificOutput?.permissionDecision, reason: out?.hookSpecificOutput?.permissionDecisionReason, updated: out?.hookSpecificOutput?.updatedInput };
@@ -229,18 +236,35 @@ test('a format or gate error goes back to the same worker, which answers again; 
   assert.equal(JSON.parse(hooks.result(call.toolUseId).content[0].text).code, 'OK');
 });
 
-test('a worker that keeps failing is stopped after three repairs and the orchestrator gets the way out', async (t) => {
+test('an exhausted gate repair resumes the same worker and execution with its saved input and draft', async (t) => {
   const flow = await claudeFlow(t);
   const { hooks } = flow;
   const call = hooks.admit('harness-stage: stakeholder-analysis');
   const id = executionOf(call.updated.prompt);
   hooks.start('agent-stuck');
-  for (let attempt = 1; attempt <= 3; attempt += 1) assert.equal(JSON.parse(hooks.stop('agent-stuck', `{"attempt":${attempt}}`).stdout).decision, 'block', `repair ${attempt}`);
-  assert.equal(hooks.stop('agent-stuck', '{"attempt":4}').stdout, '', 'the fourth failure lets the worker stop');
+  const draftRoot = /document_draft_root: (\S+)/.exec(call.updated.prompt)?.[1];
+  assert.ok(draftRoot);
+  await mkdir(draftRoot, { recursive: true });
+  for (let attempt = 1; attempt <= 4; attempt += 1) {
+    await writeFile(join(draftRoot, 'progress.md'), `draft revision ${attempt}`);
+    const message = JSON.stringify({ same: 'rejected' }, null, attempt);
+    assert.equal(JSON.parse(hooks.stop('agent-stuck', message).stdout).decision, 'block', `changed draft keeps repair ${attempt} alive`);
+  }
+  const dispatchPath = join(flow.workspace, '.io/runtime/claude-dispatch', `${call.toolUseId}.json`);
+  const dispatch = JSON.parse(await readFile(dispatchPath, 'utf8'));
+  await writeFile(dispatchPath, JSON.stringify({ ...dispatch, status: 'repair_exhausted', envelope: { status: 'repair_exhausted', stage_id: dispatch.stage_id, execution_id: id, error: 'gate rejection persisted', next: 'Use harness-gate-repair-resume' } }));
   const envelope = JSON.parse(hooks.result(call.toolUseId).content[0].text);
   assert.equal(envelope.status, 'repair_exhausted');
-  assert.match(envelope.next, /Report it to the user and stop; do not edit documents or record completion yourself/);
-  assert.match(envelope.next, new RegExp(`fail --execution-id ${id}`));
+  assert.match(envelope.next, /harness-gate-repair-resume/);
+  const resumed = hooks.resumeGate('agent-stuck');
+  assert.equal(resumed.decision, 'allow', resumed.reason);
+  assert.equal(resumed.updated.resume, 'agent-stuck');
+  assert.match(resumed.updated.prompt, /Preserve all already recorded user answers and the existing document draft/);
+  const records = await readdir(join(flow.workspace, '.io/runtime/claude-dispatch'));
+  const nextRecord = JSON.parse(await readFile(join(flow.workspace, '.io/runtime/claude-dispatch', `${resumed.toolUseId}.json`), 'utf8'));
+  assert.equal(nextRecord.execution_id, id, 'resume preserves the original execution and answers');
+  assert.equal(nextRecord.status, 'bound');
+  assert.ok(records.length >= 2, 'original dispatch record remains as audit history');
   assert.equal((await flow.state()).stages['stakeholder-analysis'].status, 'running');
 });
 
@@ -250,8 +274,9 @@ test('a worker that ends without a recorded result is reported with the recovery
   const id = executionOf(call.updated.prompt);
   const envelope = JSON.parse(flow.hooks.result(call.toolUseId).content[0].text);
   assert.equal(envelope.status, 'no_result');
-  assert.match(envelope.next, new RegExp(`inspect --execution-id ${id}`));
-  assert.match(envelope.next, new RegExp(`fail --execution-id ${id} --reason`));
+  assert.match(envelope.next, /--take-over true/);
+  assert.match(envelope.next, /verifies the worker stopped/);
+  assert.match(envelope.next, /saved answers and documents/);
 });
 
 test('questions come back compact in the envelope and a raw reply answers them in one Agent call', async (t) => {

@@ -8,7 +8,7 @@
 // The orchestrator never authors, relays or reads a result; the worker never needs a receive command.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
@@ -16,7 +16,7 @@ import { recordUnitBoundary } from './compaction-boundary.mjs';
 import { buildAssignment, inlineSchema } from './stage-assignment.mjs';
 
 export const STAGE_DISPATCH_DIRECTORY = 'runtime/claude-dispatch';
-export const MAX_WORKER_REPAIRS = 3;
+export const MAX_IDENTICAL_WORKER_REPAIRS = 3;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 // Errors a worker can fix by itself in the same turn. Anything else goes to the orchestrator with its `next`.
 const WORKER_REPAIRABLE = new Set(['DOMAIN_SYNC_MISSING', 'RESULT_REJECTED']);
@@ -244,7 +244,7 @@ export async function admitStageDispatch(event) {
   const failLaunch = (reason) => { runNative(root, ['fail', '--execution-id', launched.execution_id, '--reason', reason]); return { deny: `Nothing was started: ${reason}` }; };
   if (launched.binding?.provider !== 'claude-code' || typeof launched.agent_profile !== 'string') return failLaunch('The stage binding does not belong to Claude Code.');
   try {
-    await writeRecord(root, { schema_version: 1, tool_use_id: event.tool_use_id, session_id: event.session_id, stage_id: launched.stage_id, execution_id: launched.execution_id, agent_profile: launched.agent_profile, status: 'dispatched', repairs: 0 });
+    await writeRecord(root, { schema_version: 1, tool_use_id: event.tool_use_id, session_id: event.session_id, stage_id: launched.stage_id, execution_id: launched.execution_id, agent_profile: launched.agent_profile, document_draft_root: launched.document_draft_root || null, status: 'dispatched', repairs: 0 });
   } catch (error) { return failLaunch(`The stage dispatch could not be recorded: ${error.message}`); }
   const effort = ['low', 'medium', 'high', 'xhigh', 'max'].includes(launched.binding.reasoning_effort) ? { effort: launched.binding.reasoning_effort } : {};
   const { resume, fork, fork_context, ...kept } = tool;
@@ -279,6 +279,28 @@ export async function admitContractReviewResume(event) {
   await writeRecord(root, { ...previous, status: 'continued' });
   await writeRecord(root, record);
   const prompt = `The independent tactical contract reviewer returned these current findings: ${JSON.stringify(review.findings)}. Repair only tactical-data's own document draft and run a fresh independent review through the main orchestrator. For a finding owned by an earlier stage, return blocked / DEPENDENCY_INCOMPLETE with its owner_stage and dependency_gap. Reply with the complete stage result JSON.`;
+  return { updatedInput: { ...tool, subagent_type: previous.agent_profile, resume: previous.agent_id, run_in_background: false, prompt } };
+}
+
+// A bounded repair loop must not strand a running stage after the worker has stopped. Resume only the same
+// worker and execution, and only while the gate rejection is still the active persisted stage result.
+export async function admitGateRepairResume(event) {
+  const tool = event.tool_input || {};
+  if (typeof tool.prompt !== 'string' || !/^\s*harness-gate-repair-resume\s*$/.test(tool.prompt)) return null;
+  const root = typeof event.cwd === 'string' ? event.cwd : process.cwd();
+  if (event.agent_id || tool.fork || tool.fork_context || tool.run_in_background || !SAFE_ID.test(tool.resume || '')) return { deny: 'Only the main orchestrator can resume the original stage worker after a gate rejection.' };
+  const previous = readRecords(root).find((item) => item.status === 'repair_exhausted' && item.session_id === event.session_id && item.agent_id === tool.resume);
+  if (!previous || !previous.envelope?.error) return { deny: 'No matching stopped worker with a persisted gate rejection exists.' };
+  let state;
+  try { const flow = JSON.parse(await readFile(join(sessionOf(root), 'runtime/orchestrator/workflow.json'), 'utf8')); state = flow.state || flow; }
+  catch (error) { if (error.code !== 'ENOENT') throw error; state = JSON.parse(await readFile(join(sessionOf(root), 'runtime/orchestrator/state.json'), 'utf8')); }
+  const entry = state.stages?.[previous.stage_id];
+  if (state.current_stage !== previous.stage_id || entry?.status !== 'running' || entry.execution_id !== previous.execution_id || entry.native_agent_id !== previous.agent_id) return { deny: 'The rejected execution is no longer the active stage.' };
+  const record = { ...previous, tool_use_id: event.tool_use_id, status: 'bound', repairs: 0, resumed_from: previous.tool_use_id };
+  delete record.envelope;
+  await writeRecord(root, { ...previous, status: 'continued', continued_by: event.tool_use_id });
+  await writeRecord(root, record);
+  const prompt = `Resume this exact Harness stage execution after its completion gate rejected the previous submission. Read the saved rejection at the feedback_path and the assigned input before making changes. Preserve all already recorded user answers and the existing document draft; correct only the latest gate findings, then submit the complete stage result JSON again. If a finding belongs to an earlier owner_stage, return blocked / DEPENDENCY_INCOMPLETE with owner_stage and dependency_gap. The latest rejection summary was: ${clipText(previous.envelope.error, 1800)}`;
   return { updatedInput: { ...tool, subagent_type: previous.agent_profile, resume: previous.agent_id, run_in_background: false, prompt } };
 }
 
@@ -349,6 +371,25 @@ function repairReason(run) {
 
 const repairable = (run) => ['format_error', 'gate_error', 'output_missing'].includes(run.out?.status) || (run.status !== 0 && WORKER_REPAIRABLE.has(run.err?.code));
 
+function draftSnapshot(root, directory) {
+  if (typeof directory !== 'string' || !directory) return 'no-draft';
+  const hash = createHash('sha256');
+  const visit = (current, relative = '') => {
+    let entries;
+    try { entries = readdirSync(current).sort(); } catch { hash.update(`unreadable:${relative}`); return; }
+    for (const name of entries) {
+      const path = join(current, name), key = relative ? `${relative}/${name}` : name;
+      let info;
+      try { info = lstatSync(path); } catch { hash.update(`missing:${key}`); continue; }
+      if (info.isDirectory()) visit(path, key);
+      else if (info.isFile()) { hash.update(key); hash.update(readFileSync(path)); }
+      else hash.update(`non-file:${key}`);
+    }
+  };
+  visit(directory);
+  return hash.digest('hex');
+}
+
 async function envelopeOf(run, record) {
   const { stageEnvelope } = await import('./stage-cli.mjs');
   const out = run.out;
@@ -366,13 +407,15 @@ export async function finishStageWorker(event) {
   const root = typeof event.cwd === 'string' ? event.cwd : process.cwd();
   const record = readRecords(root).find((item) => item.agent_id === event.agent_id && item.session_id === event.session_id && item.status === 'bound');
   if (!record) return null;
-  const repair = async (reason) => {
-    if (record.repairs >= MAX_WORKER_REPAIRS) {
-      const envelope = { status: 'repair_exhausted', stage_id: record.stage_id, execution_id: record.execution_id, error: clipText(reason, 600), next: `The worker could not fix this in ${MAX_WORKER_REPAIRS} tries. Report it to the user and stop; do not edit documents or record completion yourself. If the user wants to continue: ${NATIVE} fail --execution-id ${record.execution_id} --reason 'repair exhausted', then dispatch the stage again with --feedback.` };
+  const repair = async (reason, submitted = message) => {
+    const signature = createHash('sha256').update(String(reason)).update(String(submitted ?? '')).update(draftSnapshot(root, record.document_draft_root)).digest('hex');
+    const identicalRepairs = record.last_repair_signature === signature ? (record.identical_repairs || 0) + 1 : 1;
+    if (identicalRepairs >= MAX_IDENTICAL_WORKER_REPAIRS) {
+      const envelope = { status: 'repair_exhausted', stage_id: record.stage_id, execution_id: record.execution_id, error: clipText(reason, 600), next: `The worker submitted the same rejected output ${identicalRepairs} times, so automatic retries stopped without discarding this execution. In this Claude session, resume this same worker with Agent resume=${record.agent_id}, run_in_background=false, and the exact prompt harness-gate-repair-resume; this preserves its execution, saved answers, and document draft. If this conversation has ended, start a new Claude conversation and request harness-stage: ${record.stage_id} --take-over true; the runner verifies the old worker stopped, records the interrupted execution, and starts a fresh execution from saved answers and documents.` };
       await writeRecord(root, { ...record, status: 'repair_exhausted', envelope });
       return { recorded: envelope };
     }
-    await writeRecord(root, { ...record, repairs: record.repairs + 1 });
+    await writeRecord(root, { ...record, repairs: (record.repairs || 0) + 1, last_repair_signature: signature, identical_repairs: identicalRepairs });
     recordUnitBoundary(root, event.agent_id);
     return { block: reason };
   };
@@ -381,7 +424,7 @@ export async function finishStageWorker(event) {
   // An API error (usage limit, overload) ended the worker: it cannot answer a repair request, so the execution is failed here.
   const ended = submission ? null : transcriptApiError(event.agent_transcript_path || workerTranscriptPath({ root, sessionId: record.session_id, agentId: event.agent_id, transcriptPath: event.transcript_path })) ?? (API_ERROR_MESSAGE.test(message) ? { message: message.trim() } : null);
   if (ended) return { recorded: await failWorkerOnApiError(root, record, ended.message) };
-  if (!submission) return repair('Your final message holds no JSON object. Reply with exactly one JSON object that matches your schema (schema_path) as your whole final message.');
+  if (!submission) return repair('Your final message holds no JSON object. Reply with exactly one JSON object that matches your schema (schema_path) as your whole final message.', message);
   const received = runNative(root, ['receive', '--execution-id', record.execution_id, '--agent-id', event.agent_id], { input: submission });
   if (received.status !== 0) {
     const envelope = await envelopeOf(received, record);
@@ -399,7 +442,7 @@ export async function finishStageWorker(event) {
     await writeRecord(root, { ...record, status: 'contract_review_handoff', envelope });
     return { recorded: envelope };
   }
-  if (repairable(finished)) return repair(repairReason(finished));
+  if (repairable(finished)) return repair(repairReason(finished), submission);
   const envelope = await envelopeOf(finished, record);
   await writeRecord(root, { ...record, status: finished.status === 0 && envelope.code ? 'finished' : finished.status === 0 ? 'handoff' : 'failed', envelope });
   return { recorded: envelope };
@@ -420,7 +463,7 @@ export async function stageResultOutput(event) {
     if (ended) record = { ...record, envelope: await failWorkerOnApiError(root, record, ended.message), status: 'failed' };
     else await writeRecord(root, record = { ...record, agent_returned_at: new Date().toISOString() });
   }
-  const envelope = record.envelope || { status: 'no_result', stage_id: record.stage_id, execution_id: record.execution_id, error: record.error || 'The worker ended without a recorded result.', next: `Check ${NATIVE} inspect --execution-id ${record.execution_id}. If the worker is gone and recorded nothing: ${NATIVE} fail --execution-id ${record.execution_id} --reason '<cause>', then dispatch the stage again with --feedback.` };
+  const envelope = record.envelope || { status: 'no_result', stage_id: record.stage_id, execution_id: record.execution_id, error: record.error || 'The worker ended without a recorded result.', next: `If this Claude conversation ended, request harness-stage: ${record.stage_id} --take-over true in a new conversation. The runner verifies the worker stopped, records the interrupted execution, and starts fresh with saved answers and documents; do not fail the execution manually. If the worker still runs, do not start another stage call: let it finish or end the original conversation first.` };
   return { ...(event.tool_response && typeof event.tool_response === 'object' ? event.tool_response : {}), content: [{ type: 'text', text: JSON.stringify(envelope) }] };
 }
 

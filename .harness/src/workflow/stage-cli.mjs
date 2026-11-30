@@ -643,7 +643,7 @@ const RULES = [
     const reason = message.replace(/^Takeover refused: /, '');
     const target = stage || '<stage-id>';
     const retry = takeoverCommand(target);
-    const base = { code: 'TAKEOVER_REFUSED', why: `A stage that a Codex conversation started is taken over by another conversation (Codex or Claude Code) only when that conversation and its agent provably ended, the stage recorded no result and the project tree is clean (${reason}). Nothing was changed.` };
+    const base = { code: 'TAKEOVER_REFUSED', why: `A stage that a native Codex or Claude Code conversation started is taken over by another conversation (Codex or Claude Code) only when that conversation and its agent provably ended, the stage recorded no result and the project tree is clean (${reason}). Nothing was changed.` };
     if (/must be requested alone/.test(message)) return { ...base, why: `${message}. Pass only --stage-id with --take-over true.`, next: [retry] };
     if (/uncommitted changes/.test(reason)) return { ...base, next: ['git status --short (read only) lists the changes'], decision: `The interrupted stage may have left these changes. Show them to the user and ask them to commit or stash what they want to keep (never discard them yourself); then repeat: ${retry}` };
     if (/wrote its output/.test(reason)) {
