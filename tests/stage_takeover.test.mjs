@@ -104,6 +104,20 @@ async function interruptedWorkflow(t, { stage = STAGE, before = null, bind = tru
   return { ...flow, session, stateFile, readState, old, fresh, run, ok, refusal, launched, entry, answers, analysis, writeParent, writeAgent, hold, untouched, agent, thread, parentFile, agentFile, workspaceReal, treeGit };
 }
 
+test('a rejected completed result can be taken over with its gate feedback', async (t) => {
+  const f = await interruptedWorkflow(t, { asked: true });
+  const { run, ok, launched, writeParent, writeAgent } = f;
+  await writeParent();
+  await writeAgent({ type: 'event_msg', payload: { type: 'task_complete', turn_id: 'turn-1', last_agent_message: '{}' } });
+  await writeFile(launched.output_path, '{}');
+  const feedback = join(launched.output_path, '..', 'feedback.json');
+  await writeFile(feedback, JSON.stringify({ gate_rejections: [{ gate: 'requirements', errors: [{ message: 'review again' }] }] }));
+  const taken = ok(run(NATIVE, ['launch', '--stage-id', STAGE, '--take-over', 'true']));
+  assert.equal(taken.status, 'launched');
+  assert.match(taken.taken_over.verified, /rejected by the completion gate/);
+  assert.match(await readFile(taken.feedback_path, 'utf8'), /feedback\.json/);
+});
+
 test('installed consumer: a new conversation takes over a stage its closed predecessor left running, only when that run provably ended', async (t) => {
   const f = await interruptedWorkflow(t, { asked: true });
   const { workspace, treeGit, session, readState, old, fresh, run, ok, refusal, launched, entry, answers, writeParent, writeAgent, hold, untouched, thread, parentFile, agentFile } = f;

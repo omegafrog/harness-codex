@@ -220,7 +220,8 @@ async function launchStage(requestedArgs, verbose) {
     if (!succeeded(takeover) || taken?.status !== 'ready' || taken.stage_id !== takeOverId || !validExecutionId(taken.execution_id)) throw await launchFailure(takeover);
     // The resumed run builds the same ticket: --plan from the caller, else the plan the interrupted run recorded.
     const plan = takeOver.plan || taken.plan_id;
-    args = ['--stage-id', takeOverId, ...(plan ? ['--plan', plan] : []), '--feedback', TAKEOVER_FEEDBACK, ...bindingArgs];
+    const recoveryFeedback = taken.rejected_feedback_path ? `${TAKEOVER_FEEDBACK} The prior completion gate rejected the result. Read the persisted rejection at ${taken.rejected_feedback_path} and repair those findings; preserve the existing draft and answers, and rerun any required independent review.` : TAKEOVER_FEEDBACK;
+    args = ['--stage-id', takeOverId, ...(plan ? ['--plan', plan] : []), '--feedback', recoveryFeedback, ...bindingArgs];
   }
   const prepare = run('harness-prepare-input.mjs', [...args, '--verbose'], 'prepare');
   const prepared = lastJson(prepare.stdout);

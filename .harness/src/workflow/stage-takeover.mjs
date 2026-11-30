@@ -57,7 +57,15 @@ export async function verifyPreviousRunEnded({ root, session, state, entry }) {
   const expectedAgentPath = entry.native_agent_id.startsWith('/') ? entry.native_agent_id : `/root/${entry.native_agent_id}`;
   if (agentMetadata?.id !== thread || agentMetadata.cwd !== workspace || agentMetadata.parent_thread_id !== parent || spawn?.parent_thread_id !== parent || spawn.depth !== 1 || spawn.agent_path !== expectedAgentPath) throw stopped('the bound native agent transcript does not match this stage');
   const outcome = await readNativeCodexOutcome({ root, parentSessionId: parent, stage: entry });
-  if (outcome?.status === 'completed' && hasContent(stageExecutionPaths(root, entry.execution_id, { create: false }).files.raw)) throw refuse(`its native agent already completed and wrote its output; record it with ${nativeCommand('finish', entry.execution_id)}`);
+  const paths = stageExecutionPaths(root, entry.execution_id, { create: false });
+  if (outcome?.status === 'completed' && hasContent(paths.files.raw)) {
+    let feedback;
+    try { feedback = JSON.parse(await readFile(paths.files.feedback, 'utf8')); } catch { /* no valid persisted rejection */ }
+    const rejected = Array.isArray(feedback?.gate_rejections) && feedback.gate_rejections.length > 0 && statSync(paths.files.feedback).mtimeMs >= statSync(paths.files.raw).mtimeMs;
+    if (!rejected) throw refuse(`its native agent already completed and wrote its output; record it with ${nativeCommand('finish', entry.execution_id)}`);
+    if (parentOpen || await transcriptInUse(agentTranscript)) throw stopped('the rejected worker or its orchestrator session is still open');
+    return 'the completed worker stopped and its latest output was rejected by the completion gate';
+  }
   // A terminal worker outcome proves this execution stopped even if the host keeps
   // transcripts open. A completed output must still be finished, never discarded.
   if (outcome?.status === 'interrupted' || outcome?.status === 'failed') return `native agent ${outcome.status}; its terminal outcome was verified`;
@@ -104,7 +112,7 @@ export async function takeOverInterruptedStage({ root, session, stageId, provide
     const entry = state.stages?.[stageId];
     if (!entry) throw refuse(`${stageId} is not recorded in the workflow state`);
     if (state.current_stage === stageId && entry.status === 'failed' && entry.taken_over?.session_id === sessionId && (entry.taken_over.provider || 'codex') === provider && entry.taken_over.execution_id === entry.execution_id && entry.native_finished === true) {
-      return { status: 'ready', already_taken_over: true, stage_id: stageId, execution_id: entry.execution_id, ...await planOf(root, entry.execution_id), previous_session_id: entry.taken_over.from_session_id, verified: entry.taken_over.verified, backup: entry.taken_over.backup };
+      return { status: 'ready', already_taken_over: true, stage_id: stageId, execution_id: entry.execution_id, ...await planOf(root, entry.execution_id), previous_session_id: entry.taken_over.from_session_id, verified: entry.taken_over.verified, backup: entry.taken_over.backup, ...(entry.taken_over.verified.includes('rejected by the completion gate') ? { rejected_feedback_path: stageExecutionPaths(root, entry.execution_id, { create: false }).files.feedback } : {}) };
     }
     if (state.orchestrator_provider !== 'codex') throw refuse('only a stage that a Codex conversation started can be taken over by another conversation (Codex or Claude Code)');
     if (state.current_stage !== stageId || entry.status !== 'running' || !entry.native_managed || entry.result_ref) throw refuse(`${stageId} must be the current native stage and be running without a result (it is ${entry.status})`);
@@ -136,7 +144,7 @@ export async function takeOverInterruptedStage({ root, session, stageId, provide
     await writeFile(temporary, JSON.stringify(state, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
     await rename(temporary, statePath);
     await refreshWorkflowProgress({ matching_workflow_count: 1, matching_workflows: [{ session_directory: session }], issues: [] }, 'StageTakeover');
-    return { status: 'ready', stage_id: stageId, execution_id: entry.execution_id, ...await planOf(root, entry.execution_id), previous_session_id: previousSession, verified, backup: archive };
+    return { status: 'ready', stage_id: stageId, execution_id: entry.execution_id, ...await planOf(root, entry.execution_id), previous_session_id: previousSession, verified, backup: archive, ...(verified.includes('rejected by the completion gate') ? { rejected_feedback_path: stageExecutionPaths(root, entry.execution_id, { create: false }).files.feedback } : {}) };
   } catch (error) {
     if (archive) {
       await writeFile(statePath, original);
