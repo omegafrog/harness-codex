@@ -24,10 +24,19 @@ export const nativeCommand = (action, executionId, extra = '') => `${NATIVE} ${a
 export const nativeReceiveCommand = (executionId, agentId) => nativeCommand('receive', executionId, `--agent-id '${agentId.replaceAll("'", "'\\''")}'`);
 export const contextCommand = () => CONTEXT;
 
+// Codex messaging and waiting rules, shared by every step that sends work back to a worker or waits for one.
+export const CODEX_RESEND = 'On Codex send it with followup_task: send_message does not start a worker whose turn has ended.';
+export const CODEX_WAIT = 'wait once with wait_agent timeout_ms 600000, no short polling; on timeout check list_agents; if the worker is not running, run receive without input or use followup_task instead of waiting again';
+// The task_name `start` chooses for a Codex worker, so its agent id (/root/<task_name>) is known before it is spawned.
+export function codexTaskName(stageId, executionId) {
+  const clean = (value) => String(value).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  return `${clean(stageId) || 'stage'}_${clean(executionId).replaceAll('_', '').slice(-8)}`;
+}
+
 // How the orchestrator starts a stage's worker. A Codex start that omits `fork_turns: "none"` (or forks the parent history)
 // is denied by the Harness fresh-agent hook before anything starts, so the instruction states it in the launch result.
 const CLAUDE_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
-export function spawnInstruction({ agent_profile: profile, binding, assignment_path: assignment } = {}) {
+export function spawnInstruction({ agent_profile: profile, binding, assignment_path: assignment, task_name: taskName } = {}) {
   const name = profile || 'workflow_stage';
   if (binding?.provider === 'claude-code') {
     // Claude Code's Agent tool takes the model and the effort of the binding; without them the worker inherits the session's.
@@ -35,8 +44,10 @@ export function spawnInstruction({ agent_profile: profile, binding, assignment_p
     const model = binding.model ? `, model: "${binding.model}"` : '';
     return `Start a fresh Agent with subagent_type "${name}"${model}${effort} and without the parent conversation, in the foreground (run_in_background: false); do not end your turn until it returns`;
   }
-  const pass = assignment ? '; give the worker only assignment_path (it holds the guide, input, schema and references) with workspace_root, execution_id, agent_id and receive_command' : '';
-  return `spawn_agent {agent_type: "${name}", fork_turns: "none"} with the binding's model and reasoning_effort${pass}; a start without fork_turns: "none" is denied and starts nothing, so repeat it`;
+  const named = assignment && taskName;
+  const args = named ? `, task_name: "${taskName}", message: ${JSON.stringify(assignment)}` : '';
+  const pass = named ? `; the message is only assignment_path (it holds the whole assignment and receive_command), so send nothing else (task_name taken: choose another and follow bind's next)` : '';
+  return `spawn_agent {agent_type: "${name}"${args}, fork_turns: "none"} with the binding's model and reasoning_effort${pass}; a start without fork_turns: "none" is denied and starts nothing, so repeat it. After bind, ${CODEX_WAIT}`;
 }
 
 export function launchAttemptDirectory(attemptId) {
@@ -214,7 +225,7 @@ export function launchResult({ prepared, started }) {
 // hashes, the commit request the runner consumed and empty arrays.
 // Questions are shown from the output itself (compactQuestions), so the orchestrator never opens the result file.
 export function compactResult(result = {}, { session = null } = {}) {
-  const { schema_version, execution_id, skill, status, code, summary, artifacts, questions, review_request, unplanned_additions, commit_request, commit_sha, owner_stage, dependency_gap, ...extra } = result;
+  const { schema_version, execution_id, skill, status, code, summary, artifacts, questions, review_request, unplanned_additions, commit_request, commit_sha, owner_stage, dependency_gap, rule_coverage, ...extra } = result;
   const out = {};
   if (summary !== undefined) out.summary = clip(summary, 4000);
   out.artifacts = (Array.isArray(artifacts) ? artifacts : []).map(({ base, path, kind }) => ({ kind, path, ...(base && base !== 'workspace' ? { base } : {}) }));
@@ -226,6 +237,8 @@ export function compactResult(result = {}, { session = null } = {}) {
   if (commit_sha) out.commit_sha = commit_sha;
   if (owner_stage) out.owner_stage = owner_stage;
   if (dependency_gap) out.dependency_gap = clip(dependency_gap, 2000);
+  // The gate has checked every entry, so the count is all the caller needs.
+  if (Array.isArray(rule_coverage)) out.rule_coverage_count = rule_coverage.length;
   for (const [key, value] of Object.entries(extra)) {
     const size = sizeOf(value);
     out[key] = size <= 1200 ? value : `<omitted ${size} bytes; use --verbose to print it>`;
@@ -360,7 +373,7 @@ export function formatErrorResult({ executionId, agentId, errors, schemaPath, ou
     code: 'FORMAT_ERROR',
     why: 'The stage output does not match its schema; the stage is still running and nothing was recorded.',
     next: [
-      'Send errors (path, rule, expected, value), schema_path and the exact receive_command to the same subagent. Ask it to correct its JSON and submit it for this execution; never compose or move output yourself. For a read-only subagent, relay its corrected final JSON to receive_command unchanged.',
+      'Send errors (path, rule, expected, value), schema_path and the exact receive_command to the same subagent. Ask it to correct its JSON and submit it for this execution; never compose or move output yourself. For a read-only subagent, relay its corrected final JSON to receive_command unchanged. ' + CODEX_RESEND,
       `Then run again: ${nativeCommand('finish', executionId)}`,
       'If the same errors come back after the rewrite, report them to the user and stop.',
     ],
@@ -406,7 +419,7 @@ export function receiveRecoveryError(kind, { executionId, stageId, agentId, deta
       code: 'NATIVE_OUTPUT_EMPTY',
       why: `The bound worker completed its turn, but its final message holds no JSON object and it wrote no output (${detail || 'empty final message'}). Nothing was recorded and the stage is still running.`,
       next: [
-        `Ask the same worker to submit its result: send it ${receive} and tell it to pipe the one JSON object matching its schema to that command on standard input.`,
+        `Ask the same worker to submit its result: send it ${receive} and tell it to pipe the one JSON object matching its schema to that command on standard input. ${CODEX_RESEND}`,
         `Then run: ${finish}`,
         ...FAIL_THEN_RELAUNCH(executionId, stageId, 'Native worker completed without a JSON result', 'Only if the worker cannot be reached or ends without a result again: '),
       ],
@@ -440,7 +453,7 @@ export function gateErrorResult({ gate, executionId, stage, errors, instruction,
     code: 'GATE_ERROR',
     why: 'The finished stage was rejected by its gate; nothing was committed or recorded and the stage is still running.',
     next: [
-      'Use retry_input as the next input to the same subagent. It carries the persisted feedback_path and the exact gate rejection, including errors and instruction. Ask the subagent to read the feedback file and correct only the owned findings. If an error names an earlier owner_stage, the subagent must return blocked / DEPENDENCY_INCOMPLETE with result.owner_stage and result.dependency_gap pointing at that stage instead of editing its section. The orchestrator then reopens that stage itself (finish prints the command); it does not ask the user.',
+      'Use retry_input as the next input to the same subagent. It carries the persisted feedback_path and the exact gate rejection, including errors and instruction. Ask the subagent to read the feedback file and correct only the owned findings. If an error names an earlier owner_stage, the subagent must return blocked / DEPENDENCY_INCOMPLETE with result.owner_stage and result.dependency_gap pointing at that stage instead of editing its section. The orchestrator then reopens that stage itself (finish prints the command); it does not ask the user. ' + CODEX_RESEND,
       `Then run again: ${nativeCommand('finish', executionId)}`,
       'A repeated gate rejection is another correction cycle, not a reason by itself to stop or ask the user. Have the same subagent re-read the current artifact and gate findings, make every clear correction within its owned section, and resubmit; repeat until the gate passes or the subagent identifies a concrete ambiguity, missing upstream decision, or correction it cannot safely make. Only then return the appropriate USER_DECISION_REQUIRED or DEPENDENCY_INCOMPLETE result with the unresolved finding and evidence. The orchestrator must not edit the artifact or record completion on the subagent\'s behalf.',
     ],
@@ -554,7 +567,7 @@ const RULES = [
     code: 'RESULT_REJECTED',
     why: `The output passed the schema, but the runner refused to record it (${message.replace(/^Result rejected: /, '')}). Nothing was committed or recorded and the stage is still running.`,
     next: [
-      'Send this error to the same subagent unchanged and ask it to correct its output file (artifact paths, questions, review request); do not edit the output yourself.',
+      'Send this error to the same subagent unchanged and ask it to correct its output file (artifact paths, questions, review request); do not edit the output yourself. ' + CODEX_RESEND,
       `Then run again: ${nativeCommand('finish', context.executionId || '<execution_id>')}`,
     ],
     decision: 'If the same error returns after the rewrite, report it to the user and stop.',

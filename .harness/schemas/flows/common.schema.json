@@ -434,6 +434,21 @@
       ],
       "description": "Required with owner_stage: what the owner stage must add or change (the missing operation, call, row or decision and the evidence). null otherwise."
     },
+    "rule_coverage": {
+      "type": ["array", "null"],
+      "description": "domain-model only. completed / OK: one entry for every approved INV/EX rule of requirements.md, naming the Context ID, the model and a method that model declares. Otherwise null.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["rule_id", "context", "model", "method"],
+        "properties": {
+          "rule_id": { "type": "string", "minLength": 1 },
+          "context": { "type": "string", "minLength": 1 },
+          "model": { "type": "string", "minLength": 1 },
+          "method": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
     "published_issues": {
       "type": "array",
       "description": "tracker-publish only: every repository Issue the publication created or confirmed, the parent as plan_id @parent. Issue URLs are not file artifacts; never list them in artifacts. [] in local-markdown mode.",

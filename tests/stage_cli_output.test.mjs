@@ -138,7 +138,7 @@ test('the stage commands print only what the next step needs, and --verbose prin
   // start: what spawn_agent needs and the bind command, without the workspace, the sandbox or the binding's skill.
   const startOutput = exec(workspace, NATIVE, ['start', '--execution-id', prepared.execution_id]);
   const started = ok(startOutput);
-  assert.deepEqual(Object.keys(started).sort(), ['agent_profile', 'assignment_path', 'binding', 'document_draft_root', 'guide', 'input_path', 'next', 'output_path', 'schema_path']);
+  assert.deepEqual(Object.keys(started).sort(), ['agent_profile', 'assignment_path', 'binding', 'document_draft_root', 'guide', 'input_path', 'next', 'output_path', 'schema_path', 'task_name']);
   assert.equal(started.agent_profile, 'workflow_stage');
   assert.deepEqual(Object.keys(started.binding).sort(), ['model', 'model_tier', 'provider', 'reasoning_effort']);
   assert.equal(started.document_draft_root, join(workspace, '.io/runtime/executions', prepared.execution_id, 'document-drafts/workspace'));
@@ -146,11 +146,14 @@ test('the stage commands print only what the next step needs, and --verbose prin
   assert.match(started.next, new RegExp(`bind --execution-id ${prepared.execution_id} --agent-id <agent_id>$`));
   // Absolute dispatch paths repeat the fixture checkout prefix, which depends on the session's TMPDIR.
   const startContractBytes = bytes(startOutput.stdout.replaceAll(workspace, '<workspace>'));
-  assert.ok(startContractBytes <= 1500, `start is ${startContractBytes} bytes with the workspace prefix normalized`);
+  assert.ok(startContractBytes <= 1900, `start is ${startContractBytes} bytes with the workspace prefix normalized`);
 
   // bind and finish.
   const bound = ok(exec(workspace, NATIVE, ['bind', '--execution-id', prepared.execution_id, '--agent-id', 'agent-1']));
-  assert.deepEqual(bound, { status: 'running', execution_id: prepared.execution_id, agent_id: 'agent-1', receive_command: `node .harness/scripts/${NATIVE} receive --execution-id ${prepared.execution_id} --agent-id 'agent-1'` });
+  assert.deepEqual(bound, { status: 'running', execution_id: prepared.execution_id, agent_id: 'agent-1', receive_command: `node .harness/scripts/${NATIVE} receive --execution-id ${prepared.execution_id} --agent-id 'agent-1'`, next: bound.next });
+  // An id other than the assignment's /root/<task_name> means the worker has to be told its real command.
+  assert.ok(bound.next[0].includes(bound.receive_command) && /followup_task/.test(bound.next[0]), bound.next[0]);
+  assert.match(bound.next[1], /wait_agent timeout_ms 600000/);
   await submitStage({ stage, started }, { summary: SKIP(analysis) });
   const finishOutput = exec(workspace, NATIVE, ['finish', '--execution-id', prepared.execution_id]);
   const finished = ok(finishOutput);
@@ -212,8 +215,8 @@ test('installed consumer: launch prepares and starts a stage in one call, the pr
   assert.equal(launched.next.bind, `node .harness/scripts/${NATIVE} bind --execution-id ${launched.execution_id} --agent-id <agent_id>`);
   assert.equal(launched.next.finish, `node .harness/scripts/${NATIVE} finish --execution-id ${launched.execution_id}`);
   // The spawn instruction names fork_turns "none": a Codex start without it is denied by the fresh-agent hook.
-  assert.match(launched.next.spawn, /spawn_agent \{agent_type: "workflow_stage", fork_turns: "none"\}/);
-  assert.ok(bytes(output.stdout) <= 2200, `launch is ${bytes(output.stdout)} bytes`);
+  assert.match(launched.next.spawn, /spawn_agent \{agent_type: "workflow_stage", task_name: "[a-z0-9_]+", message: "[^"]+assignment\.md", fork_turns: "none"\}/);
+  assert.ok(bytes(output.stdout) <= 2700, `launch is ${bytes(output.stdout)} bytes`);
   assert.deepEqual(await readdir(join(workspace, '.io/runtime/launch-attempts')), [], 'successful launch removes its temporary receipt');
   const state = JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8'));
   assert.equal(state.stages['stakeholder-analysis'].status, 'running');
@@ -246,9 +249,10 @@ test('installed consumer: launch prepares and starts a stage in one call, the pr
   assert.equal(next.from_stage, 'stakeholder-analysis');
   assert.equal(next.from_code, 'OK');
   refusal(runPrinted(workspace, next.next.bind, '/root/analysis-agent'), 'FRESH_AGENT_REQUIRED');
-  await submitStage({ stage: 'subdomain-candidates', started: next }, { summary: SKIP(analysis) });
   const bound = runPrinted(workspace, next.next.bind);
   assert.equal(bound.status, 0, bound.stderr);
+  // The worker submits after the bind: binding archives any output left before it.
+  await submitStage({ stage: 'subdomain-candidates', started: next }, { summary: SKIP(analysis) });
   assert.equal(ok(runPrinted(workspace, next.next.finish)).status, 'completed');
 
   // A launch that needs the user instead of a new run (a partial answer batch) reports it and starts nothing.
@@ -608,7 +612,7 @@ test('installed consumer: a missing worker or output is explained, and a bare re
   const parentId = JSON.parse(await readFile(tree.worktree_ref, 'utf8')).agent_sessions.orchestrator.session_id;
   const launched = ok(exec(workspace, NATIVE, ['launch', '--stage-id', 'stakeholder-analysis']));
   const id = launched.execution_id;
-  assert.match(launched.next.spawn, /spawn_agent \{agent_type: "workflow_stage", fork_turns: "none"\}/);
+  assert.match(launched.next.spawn, /spawn_agent \{agent_type: "workflow_stage", task_name: "[a-z0-9_]+", message: "[^"]+assignment\.md", fork_turns: "none"\}/);
 
   // finish with no worker at all: the answer says to start the fresh worker (with fork_turns "none") and then bind it.
   const unbound = refusal(runPrinted(workspace, launched.next.finish), 'NOT_BOUND');

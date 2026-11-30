@@ -215,7 +215,11 @@ test('tactical-to-code runs the decisions, the ticket split, approved publicatio
     assert.deepEqual(snapshot.spec_paths, [], 'no Product or Architecture Spec is part of the review basis');
     assert.ok(snapshot.design_paths.includes(`docs/specs/${planSetId}/tactical-design.md`) && snapshot.design_paths.includes(`docs/implementation/${planSetId}/data.md`));
     assert.ok(Object.keys(snapshot.inputs).every((path) => !/product-spec|architecture-spec/.test(path)));
+    await writeFile(join(workspace, plans, 'plans.md'), INDEX.replace('| [post-write]', '\n| [post-write]'));
+    await assert.rejects(planReview.updatePlanReview({ root: workspace, planSetId, action: 'begin' }), /no review round was used[\s\S]*outside any table[\s\S]*post-write\.md is not listed/);
+    await writeFile(join(workspace, plans, 'plans.md'), INDEX);
     const admission = await planReview.updatePlanReview({ root: workspace, planSetId, action: 'begin' });
+    assert.equal(admission.round, 1, 'the rejected draft consumed no round');
     await bindNativeReviewer({ root: workspace, scope: `plan-${planSetId}`, attemptId: admission.attempt_id, executionId: ticketId, reviewerId: 'plan-reviewer', parentSessionId: 'plan-author' });
     assert.equal((await planReview.updatePlanReview({ root: workspace, planSetId, action: 'record', attemptId: admission.attempt_id, review: { schema_version: 1, attempt_id: admission.attempt_id, plan_set_id: planSetId }, requireNative: true })).status, 'pass');
   } finally { for (const [key, value] of Object.entries(saved)) value === undefined ? delete process.env[key] : process.env[key] = value; }

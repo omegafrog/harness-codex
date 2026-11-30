@@ -209,6 +209,7 @@ async function verifyManagedRuntime(projectRoot) {
     ".harness/scripts/harness-code-review.mjs",
     ".harness/scripts/harness-review-status.mjs",
     ".harness/src/workflow/plan-review.mjs",
+    ".harness/src/workflow/plan-set-structure.mjs",
     ".harness/schemas/input.schema.json",
     ".harness/schemas/return.schema.json",
     ".harness/schemas/flows/common.schema.json",

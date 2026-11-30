@@ -40,6 +40,9 @@ export async function writeOutputSchema({ root, input, prefix, path, provider = 
   // Created Issue URLs are tracker references, not files: only tracker-publish reports them, in their own field.
   if (flow === 'tracker-publish') { if (result.published_issues) schema.properties.result.required.push('published_issues'); }
   else delete result.published_issues;
+  // domain-model names one declared method per approved rule; the domain model gate checks it at finish.
+  if (flow === 'domain-model') { if (result.rule_coverage) schema.properties.result.required.push('rule_coverage'); }
+  else delete result.rule_coverage;
   const question = result.questions?.items;
   if (question?.properties?.decision_kind && !question.required.includes('decision_kind')) question.required = [...question.required, 'decision_kind'];
   const option = question?.properties?.options?.items;
@@ -84,6 +87,11 @@ export async function writeOutputSchema({ root, input, prefix, path, provider = 
     const info = await lstat(path);
     if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1) throw new Error('Output schema must be a regular unshared file');
     const existing = JSON.parse(await readFile(path, 'utf8'));
+    // A run prepared before rule_coverage existed keeps its schema, and the domain model gate then asks for no coverage.
+    if (flow === 'domain-model' && !existing.properties?.result?.properties?.rule_coverage) {
+      delete providerSchema.properties.result.properties.rule_coverage;
+      providerSchema.properties.result.required = providerSchema.properties.result.required.filter((key) => key !== 'rule_coverage');
+    }
     if (isDeepStrictEqual(existing, providerSchema)) return;
     const beforeDocumentWriter = structuredClone(providerSchema);
     const priorResult = beforeDocumentWriter.properties.result.properties;

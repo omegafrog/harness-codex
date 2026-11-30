@@ -1,5 +1,6 @@
 // A consumer project with a prepared workflow worktree, driven the way the orchestrator drives each stage:
 // prepare, start, bind, the stage writes its documents, finish. Shared by the tests of the pre-spec flow.
+import { parseRequirements, readContextDesign } from '../../.harness/src/workflow/domain-model-gate.mjs';
 import { designApprovalCovers, designApprovalSource, isCurrentStage } from '../../.harness/src/workflow/worktree-stages.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -124,8 +125,20 @@ export async function consumerWorkflow(t, request, { provider = 'codex' } = {}) 
       await mkdir(join(workspace, path, '..'), { recursive: true });
       await writeFile(join(workspace, path), content);
     }
-    const result = { schema_version: 1, skill: stage, status, code, summary, artifacts: artifacts.map(({ path, kind }) => ({ base: 'workspace', path, kind })), questions, review_request: null, owner_stage: null, dependency_gap: null, ...resultExtra, ...(commit_request ? { commit_request } : stage === 'tactical-code' ? { commit_request: null } : {}) };
+    const coverage = stage !== 'domain-model' ? {} : { rule_coverage: status === 'completed' && code === 'OK' ? await ruleCoverage() : null };
+    const result = { ...coverage, schema_version: 1, skill: stage, status, code, summary, artifacts: artifacts.map(({ path, kind }) => ({ base: 'workspace', path, kind })), questions, review_request: null, owner_stage: null, dependency_gap: null, ...resultExtra, ...(commit_request ? { commit_request } : stage === 'tactical-code' ? { commit_request: null } : {}) };
     await writeFile(started.output_path, JSON.stringify({ schema_version: 1, skill: stage, status, code, result }));
+  }
+
+  // Every approved rule bound to the first declared method of the written design; a design without contexts gets none.
+  async function ruleCoverage() {
+    const text = (name) => readFile(join(workspace, specDirectory, name), 'utf8').catch(() => '');
+    const contexts = readContextDesign(await text('tactical-design.md')) || [];
+    const [owner] = contexts.flatMap(({ id, models }) => models.flatMap((row) => {
+      const method = /([\p{L}_$][\p{L}\p{N}_$]*)\s*\(/u.exec(row['메서드'])?.[1];
+      return method ? [{ context: id, model: row['모델'].replaceAll('`', '').trim(), method }] : [];
+    }));
+    return owner ? parseRequirements(await text('requirements.md')).rules.map((rule_id) => ({ rule_id, ...owner })) : [];
   }
 
   // finish as the runner answers it, without asserting, for the tests that expect a rejection.

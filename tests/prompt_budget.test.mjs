@@ -205,7 +205,7 @@ test('installed orchestrator guidance keeps stage guides, schemas and products o
     assert.match(dispatch, /메인 세션\)는 이 값을 서브에이전트에 전달만 한다/);
     assert.match(dispatch, /`schema_path`의 파일과 stage 산출물\(Spec·plan·코드\) 본문은 읽지 않는다|`guide`·`input_path`·`schema_path`의 파일과 stage 산출물\(Spec·plan·코드\) 본문은 읽지 않는다/);
     assert.match(dispatch, /파일 조회를 시작하기 전에 `launch`부터 실행한다/);
-    assert.match(dispatch, /타임아웃이나 빈 알림이면 다시 기다린다\./);
+    assert.match(dispatch, /타임아웃이면 Codex는 `collaboration\.list_agents`로 확인해 작업자가 실행 중일 때만 다시 기다리고/);
     assert.match(dispatch, /`inspect`에도 확인 근거가 없을 때만 `collaboration\.list_agents` 한 번/);
     assert.match(dispatch, /새 `execution_id`마다 반환된 `agent_profile`의 새 native 작업자/);
     const stakeholder = await readFile(join(root, '.harness/internal-skills/stakeholder-analysis/GUIDE.md'), 'utf8');

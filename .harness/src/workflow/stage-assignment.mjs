@@ -39,8 +39,8 @@ const TICKET_DRIVEN_STAGES = new Set(['tactical-code']);
 export const ASSIGNMENT_FILE = 'assignment.md';
 
 // `launched` carries stage_id, execution_id, guide, input_path, schema_path and the optional answers_path, feedback_path,
-// document_draft_root and browser_environment_path. The Claude text is the original worker prompt, unchanged.
-export function buildAssignment(root, launched, { provider = 'claude-code' } = {}) {
+// document_draft_root and browser_environment_path; Codex also agent_id and receive_command. The Claude text is the original worker prompt, unchanged.
+export function buildAssignment(root, launched, { provider = 'claude-code', helpers = [] } = {}) {
   const codex = provider === 'codex';
   const guide = stripSkillDeclaration(readFileSync(launched.guide, 'utf8')).trim();
   const input = JSON.parse(readFileSync(launched.input_path, 'utf8'));
@@ -53,6 +53,7 @@ export function buildAssignment(root, launched, { provider = 'claude-code' } = {
     `Run the Harness stage \`${launched.stage_id}\`.`,
     `- workspace_root: ${root} (guide, input_path and schema_path below are relative to it)`,
     `- execution_id: ${launched.execution_id}`,
+    ...(codex && launched.receive_command ? [`- agent_id: ${launched.agent_id}`, `- receive_command: ${launched.receive_command}`] : []),
     `- guide: ${inRoot(launched.guide)}`,
     `- input_path: ${inRoot(launched.input_path)}`,
     `- schema_path: ${inRoot(launched.schema_path)}`,
@@ -60,10 +61,11 @@ export function buildAssignment(root, launched, { provider = 'claude-code' } = {
     ...(launched.feedback_path ? [`- feedback_path: ${launched.feedback_path}`] : []),
     ...(launched.document_draft_root ? [`- document_draft_root: ${launched.document_draft_root}`] : []),
     ...(launched.browser_environment_path ? [`- browser_environment_path: ${launched.browser_environment_path}`] : []),
+    ...(codex && helpers.length ? ['Helper agents: pass exactly these values to spawn_agent.', ...helpers.map((helper) => `- agent_type "${helper.agent_type}", fork_turns "${helper.fork_turns}", model "${helper.model}", reasoning_effort "${helper.reasoning_effort}"`)] : []),
     '',
     'The guide, input and schema are included below in full except where the schema says otherwise: do not read those files again.' + (references.length ? ' The `<reference>` blocks below hold the references this stage always needs (only the sections it uses where a file is long): references included below must not be read again.' : '') + ' Relative links in the guide resolve from its directory. `context.workspace` in the input already holds the workspace check, the document paths and the source overview. In your first turn read every document and guide reference you need in parallel, by these paths.' + (launched.document_draft_root ? ' Write completed documents under document_draft_root at their canonical relative paths.' : ''),
     codex
-      ? 'Submission: pipe the one JSON object that matches the schema to the exact `receive_command` the caller gave you, on standard input (a quoted heredoc), and wait for `received` before replying. If Harness answers with format or gate errors, fix only what they name (read the feedback file when one is given) and submit again to the same command. Run any Harness command yourself; never ask the caller to run one.'
+      ? 'Submission: pipe the one JSON object that matches the schema to the exact `receive_command` above (if the caller later sends you another agent_id and receive_command, use those), on standard input (a quoted heredoc), and wait for `received` before replying. If it answers NOT_BOUND, the caller has not bound you yet: run the same command again after a short wait. If Harness answers with format or gate errors, fix only what they name (read the feedback file when one is given) and submit again to the same command. Run any Harness command yourself; never ask the caller to run one.'
       : 'Submission: there is no receive command and you do not bind or finish anything. Your final message must be exactly one JSON object that matches the schema, with no prose around it. Harness records it when you stop and runs the gates itself. If it answers with format or gate errors you continue: fix only what they name (read the feedback file when one is given) and reply again with the whole corrected JSON object. Run any Harness command yourself; never ask the caller to run one.',
     '', '<guide>', guide, '</guide>',
     '', '<input>', JSON.stringify(input), '</input>',

@@ -6,8 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkTacticalDesign, parseRequirements, parseTables } from '../.harness/scripts/harness-domain-model-check.mjs';
+import { writeOutputSchema } from '../.harness/src/workflow/output-schema.mjs';
 import { TACTICAL_DESIGN_STAGES } from '../.harness/src/workflow/worktree-stages.mjs';
-import { FINAL_TACTICAL_STAGE, TacticalGateError, assertTacticalDesignGate, checkWorkspaceTacticalDesign, evaluateTacticalDesignGate, gateFailureInstruction, stakeholderAnalysisSkipped } from '../.harness/src/workflow/domain-model-gate.mjs';
+import { CONTEXT_DESIGN_MARKER, FINAL_TACTICAL_STAGE, TacticalGateError, assertTacticalDesignGate, checkRuleCoverage, checkWorkspaceTacticalDesign, evaluateTacticalDesignGate, gateFailureInstruction, stakeholderAnalysisSkipped } from '../.harness/src/workflow/domain-model-gate.mjs';
 import { READ_ONLY_DOCUMENT, READ_ONLY_REQUIREMENTS, REQUIREMENTS, STATELESS_DOCUMENT, STATELESS_REQUIREMENTS, templateDocument as loadTemplate, upTo } from './support/domain-model-fixture.mjs';
 
 const sourceRoot = fileURLToPath(new URL('../', import.meta.url));
@@ -345,4 +346,82 @@ test('the runner gate refuses a document that is a symlink out of the workspace'
   const outside = await planSetWorkspace(t, { 'tactical-design.md': document });
   await symlink(join(outside, 'docs/specs/set/tactical-design.md'), join(root, 'docs/specs/set/tactical-design.md'));
   await assert.rejects(assertTacticalDesignGate({ root, input: { skill: CONTEXT_BOUNDARY, context: { plan_set_id: 'set' } }, envelope: completed }), /outside case workspace/);
+});
+
+const COVERAGE_REQUIREMENTS = `# 요구사항 명세
+
+- INV-001: 항목은 한 번만 등록한다.
+- INV-002: 닫힌 목록은 바꾸지 않는다.
+- EX-001: 없는 항목은 거절한다.
+`;
+const COVERAGE_CONTEXTS = [{ id: 'catalog', models: [
+  { 모델: '`List`', 메서드: 'add(item: Item) → List<br>close() → List' },
+  { 모델: 'Lookup', 메서드: '<ul><li>find(id: ItemId) → Item</li></ul>' },
+] }];
+const entry = (rule_id, method = 'add', model = 'List', context = 'catalog') => ({ rule_id, context, model, method });
+const COMPLETE_COVERAGE = [entry('INV-001', 'List.add(item)'), entry('INV-002', 'close'), entry('EX-001', 'find', 'Lookup')];
+const coverageCheck = (coverage) => checkRuleCoverage({ requirements: COVERAGE_REQUIREMENTS, contexts: COVERAGE_CONTEXTS, coverage });
+
+test('rule coverage binds every approved rule to one method its model declares', () => {
+  assert.deepEqual(coverageCheck(COMPLETE_COVERAGE), []);
+});
+
+test('rule coverage accepts a model with or without the gloss of its table cell', () => {
+  const contexts = [{ id: 'catalog', models: [{ 모델: 'List (목록)', 메서드: 'add(item: Item) → List<br>close() → List' }, COVERAGE_CONTEXTS[0].models[1]] }];
+  for (const name of ['List', 'List (목록)']) {
+    const coverage = [entry('INV-001', 'add', name), entry('INV-002', 'close', name), COMPLETE_COVERAGE[2]];
+    assert.deepEqual(checkRuleCoverage({ requirements: COVERAGE_REQUIREMENTS, contexts, coverage }), []);
+  }
+});
+
+test('rule coverage reports all rules of a finding together, owned by domain-model', () => {
+  for (const coverage of [null, undefined, []]) {
+    assert.deepEqual(coverageCheck(coverage).map(({ code, id, owner_stage }) => ({ code, id, owner_stage })), [{ code: 'RULE_COVERAGE_MISSING', id: 'INV-001, INV-002, EX-001', owner_stage: DOMAIN_MODEL }]);
+  }
+  const cases = [
+    [[...COMPLETE_COVERAGE, entry('INV-001')], 'RULE_COVERAGE_DUPLICATE', 'INV-001'],
+    [[...COMPLETE_COVERAGE, entry('INV-999')], 'RULE_COVERAGE_RULE_UNKNOWN', 'INV-999'],
+    [[entry('INV-001', 'add', 'List', 'other'), ...COMPLETE_COVERAGE.slice(1)], 'RULE_COVERAGE_CONTEXT_UNKNOWN', 'INV-001'],
+    [[entry('INV-001', 'add', 'Other'), ...COMPLETE_COVERAGE.slice(1)], 'RULE_COVERAGE_MODEL_UNKNOWN', 'INV-001'],
+    [[entry('INV-001', 'find'), entry('INV-002', '없음 — 메서드 없음'), COMPLETE_COVERAGE[2]], 'RULE_COVERAGE_METHOD_UNKNOWN', 'INV-001, INV-002'],
+  ];
+  for (const [coverage, code, id] of cases) assert.deepEqual(coverageCheck(coverage).map((error) => [error.code, error.id]), [[code, id]]);
+});
+
+test('the gate asks for rule coverage only from a domain-model run whose stored output schema declares it', async (t) => {
+  const tacticalDesign = `# 전술 설계\n\n${CONTEXT_DESIGN_MARKER}\n\n## BC catalog\n\n| 모델 | 종류 | 식별자 | 필드·구성 값 | 메서드 | 업무 |\n|---|---|---|---|---|---|\n| List | Entity | id | id: ListId — 식별자 | add(item: Item) → List | BIZ-001 |\n`;
+  const root = await planSetWorkspace(t, { 'requirements.md': COVERAGE_REQUIREMENTS, 'tactical-design.md': tacticalDesign });
+  assert.equal(spawnSync('git', ['init', '-q', root]).status, 0);
+  const evaluate = async (id, properties, skill = DOMAIN_MODEL, coverage = null) => {
+    const directory = join(root, '.io/runtime/executions', id);
+    await mkdir(directory, { recursive: true });
+    await writeFile(join(directory, 'return.schema.json'), JSON.stringify({ properties: { result: { properties } } }));
+    const verdict = await evaluateTacticalDesignGate({ root, input: { skill, execution_id: id, session_directory: join(root, '.io'), context: { plan_set_id: 'set' } }, envelope: { ...completed, result: { rule_coverage: coverage } } });
+    return codes(verdict).filter((code) => code.startsWith('RULE_COVERAGE_'));
+  };
+  assert.deepEqual(await evaluate('current', { rule_coverage: {} }), ['RULE_COVERAGE_MISSING']);
+  assert.deepEqual(await evaluate('covered', { rule_coverage: {} }, DOMAIN_MODEL, ['INV-001', 'INV-002', 'EX-001'].map((rule) => entry(rule))), []);
+  assert.deepEqual(await evaluate('legacy', {}), []);
+  assert.deepEqual(await evaluate('later', { rule_coverage: {} }, AGGREGATE_DESIGN), []);
+});
+
+test('only the domain-model output schema carries rule_coverage, and a schema stored without it stays accepted', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'rule-coverage-schema-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const write = async (skill, path) => {
+    await writeOutputSchema({ root: sourceRoot, input: { skill, context: {} }, prefix: 'x', path });
+    return JSON.parse(await readFile(path, 'utf8'));
+  };
+  const path = join(directory, 'domain-model.json');
+  const current = await write(DOMAIN_MODEL, path);
+  assert.ok(current.properties.result.required.includes('rule_coverage'));
+  for (const skill of [AGGREGATE_DESIGN, 'implement']) {
+    const other = (await write(skill, join(directory, `${skill}.json`))).properties.result;
+    assert.equal('rule_coverage' in other.properties, false, skill);
+    assert.equal(other.required.includes('rule_coverage'), false, skill);
+  }
+  delete current.properties.result.properties.rule_coverage;
+  current.properties.result.required = current.properties.result.required.filter((key) => key !== 'rule_coverage');
+  await writeFile(path, JSON.stringify(current));
+  assert.equal('rule_coverage' in (await write(DOMAIN_MODEL, path)).properties.result.properties, false);
 });

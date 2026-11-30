@@ -49,9 +49,9 @@ test('installed to-ticket completion preserves its owned worktree and visible ar
       await writeFile(join(tree.workspace, path), `# ${path}\n`);
     }
     await mkdir(join(tree.workspace, 'docs/plans/calculator'), { recursive: true });
-    await writeFile(join(tree.workspace, 'docs/plans/calculator/plans.md'), '# Plan set\nTactical design: `docs/specs/calculator/tactical-design.md`\n');
+    await writeFile(join(tree.workspace, 'docs/plans/calculator/plans.md'), '# Plan set\nTactical design: `docs/specs/calculator/tactical-design.md`\n\n| ticket | 의존성 |\n|---|---|\n| [calculator](calculator.md) | 없음 |\n');
     const ticket = 'docs/plans/calculator/calculator.md';
-    await writeFile(join(tree.workspace, ticket), '---\nstatus: planned\n---\n# Calculator\n');
+    await writeFile(join(tree.workspace, ticket), '---\nstatus: planned\n---\n# Calculator\n\n## 의존성\n\n없음\n');
 
     const { recordExecutionState } = await import(new URL(`file://${join(tree.workspace, '.harness/src/workflow/execution-state.mjs')}`));
     const statePath = join(tree.session_directory, 'runtime/orchestrator/state.json');

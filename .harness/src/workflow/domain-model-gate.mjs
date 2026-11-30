@@ -114,6 +114,15 @@ const linesOf = (value) => {
   return text.split(/<br\s*\/?>/i).map(clean);
 };
 const methodName = (value) => clean(value).split('(')[0].split('.').at(-1).trim();
+const declaresMethod = (model, method) => methodName(method) !== '' && linesOf(model['메서드']).some((line) => methodName(line) === methodName(method));
+const RULE_COVERAGE_MESSAGES = {
+  RULE_COVERAGE_MISSING: 'result.rule_coverage needs one entry for each approved rule',
+  RULE_COVERAGE_DUPLICATE: 'result.rule_coverage lists a rule more than once',
+  RULE_COVERAGE_RULE_UNKNOWN: 'result.rule_coverage names a rule that requirements.md does not approve',
+  RULE_COVERAGE_CONTEXT_UNKNOWN: `context must be a Context ID of ${TACTICAL_DESIGN_DOCUMENT}`,
+  RULE_COVERAGE_MODEL_UNKNOWN: 'model must be declared in that Context',
+  RULE_COVERAGE_METHOD_UNKNOWN: 'method must be declared by that model; add the missing method to the model or correct the entry',
+};
 const methodSignature = /\S+\([^)]*\)\s*(?:→|->)\s*\S/;
 const kindOf = (row) => clean(row['종류']);
 const externalModel = (row) => kindOf(row) === EXTERNAL;
@@ -201,7 +210,7 @@ function checkContextDesign(requirements, contexts) {
       if (!model || !clean(row['규칙']).replace(RULE_ID, '').trim().replace(/^[-–—:]+$/, '') || !/requirements\.md|answers\.json/.test(row['근거'])) {
         ruleFailure('RULE_RESPONSIBILITY_INCOMPLETE', `${rule || id} needs a declared local owner, the rule text and its approved source`, rule || id);
       }
-      if (!model || noBehavior(row['담당 메서드']) || !linesOf(model['메서드']).some((method) => methodName(method) === methodName(row['담당 메서드']))) {
+      if (!model || noBehavior(row['담당 메서드']) || !declaresMethod(model, row['담당 메서드'])) {
         ruleFailure('RULE_METHOD_UNKNOWN', `${rule || id} must name a method declared by ${name || 'its model'}`, rule || id);
       }
     }
@@ -401,12 +410,60 @@ export async function checkWorkspaceTacticalDesign({ root, planSetId, stage = FI
   return result(stage === FINAL_TACTICAL_STAGE ? errors : errors.filter((error) => error.owner_stage === stage));
 }
 
+// A model cell may carry a parenthesised gloss that method cells leave out; both spellings name the same model.
+const bareModelName = (value) => clean(value).replace(/\s*[(（][^)）]*[)）]/g, '').trim();
+// domain-model declares the models and methods that aggregate-design assigns rules to, so its result names one declared
+// method for every approved rule. The coverage lives only in the stage result; one finding per code lists every rule.
+export function checkRuleCoverage({ requirements, contexts, coverage }) {
+  const approved = unique(parseRequirements(requirements).rules);
+  const found = new Map();
+  const report = (code, rule, detail = rule) => found.set(code, [...(found.get(code) || []), { rule, detail }]);
+  const seen = new Set();
+  for (const entry of Array.isArray(coverage) ? coverage : []) {
+    const rule = clean(entry?.rule_id);
+    if (!approved.includes(rule)) { report('RULE_COVERAGE_RULE_UNKNOWN', rule || '(empty)'); continue; }
+    if (seen.has(rule)) report('RULE_COVERAGE_DUPLICATE', rule);
+    seen.add(rule);
+    const context = contexts.find((item) => item.id === clean(entry.context));
+    if (!context) { report('RULE_COVERAGE_CONTEXT_UNKNOWN', rule, `${rule} → ${clean(entry.context)}`); continue; }
+    const model = context.models.find((row) => clean(row['모델']) === clean(entry.model))
+      || context.models.find((row) => bareModelName(row['모델']) === bareModelName(entry.model));
+    if (!model) { report('RULE_COVERAGE_MODEL_UNKNOWN', rule, `${rule} → ${context.id}/${clean(entry.model)}`); continue; }
+    if (noBehavior(entry.method) || !declaresMethod(model, entry.method)) {
+      report('RULE_COVERAGE_METHOD_UNKNOWN', rule, `${rule} → ${context.id}/${clean(entry.model)}.${methodName(entry.method)}`);
+    }
+  }
+  for (const rule of approved) if (!seen.has(rule)) report('RULE_COVERAGE_MISSING', rule);
+  return [...found].map(([code, items]) => ({
+    code, id: unique(items.map((item) => item.rule)).join(', '), owner_stage: WORKTREE_STAGE.DOMAIN_MODEL,
+    message: `${RULE_COVERAGE_MESSAGES[code]}: ${unique(items.map((item) => item.detail)).join(', ')}`,
+  }));
+}
+
+// Runs prepared before rule_coverage existed keep a stored output schema without it and finish without coverage.
+async function requiresRuleCoverage(root, input) {
+  if (!input.execution_id) return false;
+  const { readSkillSessionJson } = await import('./stage-runtime.mjs');
+  try {
+    const schema = await readSkillSessionJson({ root, session_directory: input.session_directory, path: `runtime/executions/${input.execution_id}/return.schema.json` });
+    return Boolean(schema?.properties?.result?.properties?.rule_coverage);
+  } catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+}
+
 // Use the stored stage identity and plan set when accepting a successful result.
 export async function evaluateTacticalDesignGate({ root, input, envelope, draftExecutionId }) {
   const stage = input?.skill;
   const planSetId = input?.context?.plan_set_id;
   if (!TACTICAL_DESIGN_STAGES.includes(stage) || envelope?.status !== 'completed' || envelope?.code !== 'OK' || !planSetId) return null;
-  return { stage, ...(await checkWorkspaceTacticalDesign({ root, planSetId, stage, draftExecutionId })) };
+  const verdict = await checkWorkspaceTacticalDesign({ root, planSetId, stage, draftExecutionId });
+  // A caller that records only the status and code has no result to read the coverage from.
+  if (stage !== WORKTREE_STAGE.DOMAIN_MODEL || verdict.skipped || !envelope.result || !(await requiresRuleCoverage(root, input))) return { stage, ...verdict };
+  const requirements = await planSetDocument(root, planSetId, 'requirements.md', draftExecutionId);
+  const tacticalDesign = await planSetDocument(root, planSetId, TACTICAL_DESIGN_DOCUMENT, draftExecutionId);
+  const contexts = requirements.text === null || tacticalDesign.text === null ? null : readContextDesign(tacticalDesign.text);
+  if (!contexts) return { stage, ...verdict };
+  const errors = [...verdict.errors, ...checkRuleCoverage({ requirements: requirements.text, contexts, coverage: envelope.result.rule_coverage })];
+  return { stage, ...verdict, ok: errors.length === 0, errors };
 }
 
 // What the caller does with a rejection. A finding of the returning stage's own section is repaired by that stage; a finding
@@ -415,7 +472,7 @@ export function gateFailureInstruction(verdict) {
   const earlier = unique(verdict.errors.map((error) => error.owner_stage)).filter((stage) => stage !== verdict.stage);
   const scope = verdict.stage === FINAL_TACTICAL_STAGE ? `the whole ${TACTICAL_DESIGN_DOCUMENT}` : `the sections and artifacts owned by ${verdict.stage}`;
   const head = `The runner ran the tactical design gate (harness-domain-model-check.mjs) once on ${scope} for ${verdict.stage} and it failed. Nothing was committed or recorded, and the stage is still running.`;
-  if (!earlier.length) return `${head} Return these errors to the same subagent so it repairs its own section and decision rows of ${TACTICAL_DESIGN_DOCUMENT} (never requirements.md or an earlier section only to make the gate pass) and rewrites its output file if its summary or artifacts change, then run finish again.`;
+  if (!earlier.length) return `${head} Return these errors to the same subagent so it repairs its own section and decision rows of ${TACTICAL_DESIGN_DOCUMENT} (never requirements.md or an earlier section only to make the gate pass) and rewrites its output file if its summary or artifacts change${verdict.errors.some((error) => error.code.startsWith('RULE_COVERAGE_')) ? ' and with a corrected result.rule_coverage' : ''}, then run finish again.`;
   return `${head} Errors whose owner_stage is ${earlier.join(', ')} are in sections of earlier stages, which are settled input and are not repaired by ${verdict.stage}. Return the errors to the same subagent so it returns blocked / DEPENDENCY_INCOMPLETE with result.owner_stage ${earlier[0]} (the earliest stage to reopen) and result.dependency_gap holding these errors as the evidence, without editing any earlier section, restores ${TACTICAL_DESIGN_DOCUMENT} to the content it had when the stage started, which is its committed content (the restart needs a clean tree) and rewrites its output file, then run finish again. The orchestrator then reopens ${earlier[0]} itself with --reopen-for and re-runs the stale stages in order, without asking the user.`;
 }
 

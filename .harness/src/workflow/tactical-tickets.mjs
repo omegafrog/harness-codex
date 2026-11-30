@@ -7,6 +7,7 @@ import { readPlanSetTicketStatuses } from '../tracker/lifecycle.mjs';
 import { planDependencies as indexDependencies } from '../tracker/publication.mjs';
 import { readExecutionInput, readSkillSessionJson, readStageResult } from './stage-runtime.mjs';
 import { sessionDirectory } from './session-output.mjs';
+import { dependencySection } from './plan-set-structure.mjs';
 import { REQUIREMENTS_REVISION_STAGES } from './worktree-stages.mjs';
 
 const git = async (root, ...args) => (await promisify(execFile)('git', args, { cwd: root, encoding: 'utf8' })).stdout.trim();
@@ -25,7 +26,7 @@ export async function ticketDependencies({ root, planSetId, planIds }) {
   const dependencies = new Map([...await indexDependencies(root, planSetId, planIds)].map(([id, needs]) => [id, new Set(needs)]));
   for (const id of planIds) {
     const text = await readFile(join(root, 'docs/plans', planSetId, `${id}.md`), 'utf8');
-    const section = /^##\s+의존성[^\n]*\n([\s\S]*?)(?=^##\s|(?![\s\S]))/m.exec(text)?.[1] ?? '';
+    const section = dependencySection(text) ?? '';
     const prerequisite = section.split(/(?<=[.。])\s+|\n+/).filter((sentence) => sentence.includes('선행')).join(' ');
     for (const [, named] of prerequisite.matchAll(/`([A-Za-z0-9][A-Za-z0-9._-]*)`/g)) if (named !== id && planIds.includes(named)) dependencies.get(id).add(named);
   }

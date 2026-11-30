@@ -99,8 +99,8 @@ async function planSet() {
   await mkdir(join(root, 'docs/specs/set'), { recursive: true });
   await mkdir(join(root, '.io'), { recursive: true });
   await writeFile(join(root, 'docs/specs/set/tactical-design.md'), '# tactical design\n');
-  await writeFile(join(root, 'docs/plans/set/plans.md'), '# Plans\n\n| [first](first.md) | 없음 |\n');
-  await writeFile(join(root, 'docs/plans/set/first.md'), '---\nstatus: planned\n---\n# first\n\n검증: 단위 테스트\n');
+  await writeFile(join(root, 'docs/plans/set/plans.md'), '# Plans\n\n| ticket | 의존성 |\n|---|---|\n| [first](first.md) | 없음 |\n');
+  await writeFile(join(root, 'docs/plans/set/first.md'), '---\nstatus: planned\n---\n# first\n\n## 의존성\n\n없음\n\n## 본문\n\n검증: 단위 테스트\n');
   return root;
 }
 const withStageEnv = async (root, run, executionId = 'to-ticket-author') => {
@@ -127,7 +127,7 @@ test('the plan review snapshot is captured when the reviewer starts, and the rev
     const write = (extra = {}, env = {}) => writeGuardDecision({ hook_event_name: 'PreToolUse', session_id: 'main', cwd: root, tool_name: 'Write', tool_input: { file_path: ticket }, ...extra }, env);
     // Before the reviewer starts, the author may still finish its wording.
     assert.equal(write({}, { HARNESS_STAGE_EXECUTION_ID: 'to-ticket-author' }), null);
-    await writeFile(ticket, '---\nstatus: planned\n---\n# first\n\n검증: 단위 테스트와 경계 검사\n');
+    await writeFile(ticket, '---\nstatus: planned\n---\n# first\n\n## 의존성\n\n없음\n\n## 본문\n\n검증: 단위 테스트와 경계 검사\n');
 
     reviewerEvent(root, { hook_event_name: 'SubagentStart', agent_id: 'reviewer-1' });
     const history = JSON.parse(await readFile(join(root, '.io/runtime/reviews/plan-set.json'), 'utf8'));
@@ -182,8 +182,8 @@ test('plan review uses the composed additions, deletions and revisions under can
     await mkdir(dirname(join(draft, added)), { recursive: true });
     await mkdir(dirname(deletion), { recursive: true });
     await writeFile(deletion, '');
-    await writeFile(join(draft, index), '# Plans\n\n| [replacement](replacement.md) | 없음 |\n');
-    await writeFile(join(draft, added), '---\nstatus: planned\n---\n# Replacement\n\n## Verification\nUnit test.\n');
+    await writeFile(join(draft, index), '# Plans\n\n| ticket | 의존성 |\n|---|---|\n| [replacement](replacement.md) | 없음 |\n');
+    await writeFile(join(draft, added), '---\nstatus: planned\n---\n# Replacement\n\n## 의존성\n\n없음\n\n## Verification\nUnit test.\n');
     for (const path of issueDrafts) {
       const proposal = join(draft, '..', 'session', path);
       await mkdir(dirname(proposal), { recursive: true });
@@ -193,10 +193,15 @@ test('plan review uses the composed additions, deletions and revisions under can
     assert.deepEqual((await snapshotPlanSet({ root, planSetId: 'set' })).plans.map(({ path }) => path), [removed]);
 
     await assert.rejects(withStageEnv(root, () => updatePlanReview({ root, planSetId: 'set', action: 'begin' })), /document writer/);
-    const composedBody = '---\nstatus: planned\n---\n# Replacement\n\n## Verification\nUnit test and boundary check.\n';
-    await composeReviewDraft({ root, executionId, skill: 'to-ticket', planSetId: 'set', documents: { [added]: composedBody }, github: true });
+    const composedBody = '---\nstatus: planned\n---\n# Replacement\n\n## 의존성\n\n없음\n\n## Verification\nUnit test and boundary check.\n';
+    const validIndex = await readFile(join(draft, index), 'utf8');
+    await composeReviewDraft({ root, executionId, skill: 'to-ticket', planSetId: 'set', documents: { [index]: `${validIndex}\n| [ghost](ghost.md) | missing |\n`, [added]: composedBody }, github: true });
+    await assert.rejects(withStageEnv(root, () => updatePlanReview({ root, planSetId: 'set', action: 'begin' })), /no review round was used[\s\S]*ghost/);
+    await rm(join(root, '.io/runtime/executions', executionId, 'document-drafts/composed.json'));
+    await composeReviewDraft({ root, executionId, skill: 'to-ticket', planSetId: 'set', documents: { [index]: validIndex, [added]: composedBody }, github: true });
     const planning = await snapshotPlanSet({ root, planSetId: 'set', executionId });
     const started = await withStageEnv(root, () => updatePlanReview({ root, planSetId: 'set', action: 'begin' }));
+    assert.equal(started.round, 1, 'a rejected plan set consumes no review round');
     assert.deepEqual(started.inputs, planning.inputs);
     assert.equal(await validatePlanReviewAdmission({ root, planSetId: 'set', admission: started, requireActive: false }), started);
     reviewerEvent(root, { hook_event_name: 'SubagentStart', agent_id: 'draft-reviewer' });
@@ -240,7 +245,7 @@ test('the Claude reviewer admission captures the plan snapshot at dispatch, so a
   try {
     const attempt = await withStageEnv(root, () => updatePlanReview({ root, planSetId: 'set', action: 'begin' }));
     const ticket = join(root, 'docs/plans/set/first.md');
-    await writeFile(ticket, '---\nstatus: planned\n---\n# first\n\n검증: 단위 테스트와 경계 검사\n');
+    await writeFile(ticket, '---\nstatus: planned\n---\n# first\n\n## 의존성\n\n없음\n\n## 본문\n\n검증: 단위 테스트와 경계 검사\n');
     const admit = spawnSync(process.execPath, [join(sourceRoot, '.claude/harness/scripts/harness-agent-admission.mjs')], {
       cwd: root, encoding: 'utf8',
       env: { ...process.env, HARNESS_SESSION_DIR: join(root, '.io'), HARNESS_CONTROL_SESSION_DIR: join(root, '.io'), HARNESS_STAGE_EXECUTION_ID: 'to-ticket-author', HARNESS_REVIEW_EXECUTION_ID: 'to-ticket-author', HARNESS_REVIEW_TICKET_ID: 'set', HARNESS_WORKSPACE_ROOT: root, HARNESS_PROVIDER_ID: 'claude-code' },
@@ -305,7 +310,7 @@ test('the lock is released once the reviewer stopped, and an edit afterwards mak
     const interrupted = [];
     assert.equal(lockedWrite(root, interrupted), null, 'the SubagentStop released the files');
     assert.deepEqual(interrupted, [], 'a reviewer that stopped normally is not an interruption');
-    await writeFile(join(root, 'docs/plans/set/first.md'), '---\nstatus: planned\n---\n# first\n\n검증: 단위 테스트 수정\n');
+    await writeFile(join(root, 'docs/plans/set/first.md'), '---\nstatus: planned\n---\n# first\n\n## 의존성\n\n없음\n\n## 본문\n\n검증: 단위 테스트 수정\n');
     const recorded = await recordReview(root, attempt);
     assert.equal(recorded.reason, 'stale', 'the review covers the admitted snapshot, not the edit made after the stop');
     assert.notEqual(recorded.status, 'pass');

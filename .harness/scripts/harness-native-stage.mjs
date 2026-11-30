@@ -16,7 +16,7 @@ import { archiveWriterComposition, authorsOwnDocuments, persistAuthoredBatch, as
 import { validateOutputFormat, writeOutputSchema } from '../../.harness/src/workflow/output-schema.mjs';
 import { writeImplementationCheckpoint } from '../../.harness/src/workflow/stage-checkpoint.mjs';
 import { preSpecOrderViolation, tacticalImplementationOrderViolation } from '../../.harness/src/workflow/worktree-stages.mjs';
-import { TAKEOVER_FEEDBACK, contextCommand, compactFinished, compactStarted, extractVerbose, foreignRunningStage, formatErrorResult, gateErrorResult, launchAttemptDirectory, launchChildError, launchResult, compactPrepared, nativeCommand, nativeReceiveCommand, outputMissingResult, receiveRecoveryError, takeoverStep, writeError } from '../../.harness/src/workflow/stage-cli.mjs';
+import { CODEX_RESEND, CODEX_WAIT, TAKEOVER_FEEDBACK, codexTaskName, contextCommand, compactFinished, compactStarted, extractVerbose, foreignRunningStage, formatErrorResult, gateErrorResult, launchAttemptDirectory, launchChildError, launchResult, compactPrepared, nativeCommand, nativeReceiveCommand, outputMissingResult, receiveRecoveryError, takeoverStep, writeError } from '../../.harness/src/workflow/stage-cli.mjs';
 
 // What the error output needs to know about this call.
 const errorContext = { script: 'native-stage', action: undefined, executionId: undefined, stageId: undefined, root: undefined };
@@ -362,8 +362,13 @@ try {
     if (binding.provider === 'codex') {
       try {
         const { buildAssignment, writeAssignmentFile } = await import('../../.harness/src/workflow/stage-assignment.mjs');
-        const text = buildAssignment(root, { ...started, stage_id: input.context?.stage_id || input.skill }, { provider: 'codex' });
+        const { helperSpawnBindings } = await import('../../.harness/scripts/harness-fresh-agent.mjs');
+        const stageId = input.context?.stage_id || input.skill;
+        const taskName = codexTaskName(stageId, id);
+        const agentId = `/root/${taskName}`;
+        const text = buildAssignment(root, { ...started, stage_id: stageId, agent_id: agentId, receive_command: nativeReceiveCommand(id, agentId) }, { provider: 'codex', helpers: helperSpawnBindings(root) });
         started.assignment_path = await writeAssignmentFile({ session, executionId: id, directory: paths.directory, text });
+        started.task_name = taskName;
       } catch { /* the worker reads the files by their paths */ }
     }
     process.stdout.write(`${JSON.stringify(verbose ? started : compactStarted(started, { executionId: id }))}\n`);
@@ -505,7 +510,14 @@ try {
           await file.writeFile(`${JSON.stringify({ schema_version: 1, execution_id: id, stage_id: input.context?.stage_id || input.skill, parent_session_id: input.context.orchestrator_session_id, previous_agent_id: current.native_agent_id, repaired_agent_id: verifiedRebind.agent_id, child_thread_id: verifiedRebind.thread_id, verified_turns: verifiedRebind.turns.map(({ turn_id, model, reasoning_effort, status }) => ({ turn_id, model, reasoning_effort, status })), verified_at: new Date().toISOString() })}\n`);
         } finally { await file.close(); }
       }
-      process.stdout.write(`${JSON.stringify({ status: 'running', execution_id: id, agent_id: agentId, receive_command: nativeReceiveCommand(id, agentId) })}\n`);
+      const receive = nativeReceiveCommand(id, agentId);
+      // A Codex worker under any other id than the one `start` wrote into its assignment must be told its real command.
+      const unexpected = binding.provider === 'codex' && !(existsSync(join(paths.directory, 'assignment.md')) && agentId === `/root/${codexTaskName(input.context?.stage_id || input.skill, id)}`);
+      const next = unexpected ? [
+        `The worker does not have this receive_command. Send it to agent ${agentId} now, with that agent_id: ${receive} ${CODEX_RESEND}`,
+        `Then ${CODEX_WAIT}.`,
+      ] : null;
+      process.stdout.write(`${JSON.stringify({ status: 'running', execution_id: id, agent_id: agentId, receive_command: receive, ...(next ? { next } : {}) })}\n`);
       process.exit(0);
     }
     if (action === 'recover-interrupted') {

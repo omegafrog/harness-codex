@@ -35,6 +35,8 @@
 
 `worktree.json`에서 받은 `plan_set_id`를 그대로 사용해 각 ticket은 `docs/plans/<plan-set-id>/<plan-id>.md`, index는 `docs/plans/<plan-set-id>/plans.md`에 작성한다. 이 단계에서 `plan_set_id`를 만들거나 바꾸지 않는다. 각 ticket의 안정된 `plan_id`는 계속 정하며 tracker Issue 번호와 독립적으로 유지한다. index는 ticket 링크, 요약, 컨텍스트·BIZ, 의존성을 한 표에 두고 의존성 열의 머리글은 `의존성`으로 쓴다. 의존 ticket은 이 열과 ticket의 `의존성` 절에 같은 ID를 적는다. runner가 두 곳을 읽어 `tactical-code`의 실행 순서를 정한다.
 
+`harness-plan-review.mjs begin`은 구조를 먼저 검사해 어긋나면 round를 쓰지 않고 전부 거부한다: index는 빈 줄 없는 표 하나(`의존성` 열, ticket마다 한 행), 의존 칸은 ticket ID 목록 또는 `없음`, 각 ticket의 `## 의존성`은 같은 목록을 담은 `선행 ticket:` 한 줄(첫 문장), 순환 금지.
+
 ticket은 아래 모양을 따른다. 한국어로 쓰고 ID·경로·명령은 원형을 유지한다. 해당 사항이 없는 절에는 `해당 없음 — 이유`를 적는다.
 
 ````markdown

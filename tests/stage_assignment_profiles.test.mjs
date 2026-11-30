@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { transformSourceContent } from '../.harness/src/installer/transforms.mjs';
 import { STAGE_CONTRACT } from '../.harness/src/installer/stage-contract.mjs';
-import { FRESH_AGENT_TYPES, freshAgentDecision, helperBinding } from '../.harness/scripts/harness-fresh-agent.mjs';
+import { FRESH_AGENT_TYPES, freshAgentDecision, helperBinding, helperSpawnBindings } from '../.harness/scripts/harness-fresh-agent.mjs';
 import { SOLO_STAGE_SKILLS, stageAgentProfile } from '../.harness/src/workflow/stage-runtime.mjs';
 import { buildAssignment, inlineSchema, writeAssignmentFile } from '../.harness/src/workflow/stage-assignment.mjs';
 import { writeOutputSchema } from '../.harness/src/workflow/output-schema.mjs';
@@ -136,12 +136,30 @@ test('a Codex start writes one 0600 assignment file with the Claude worker conte
   const text = await readFile(launched.assignment_path, 'utf8');
   for (const part of ['<guide>', '<input>', '<schema>', '<reference path=']) assert.ok(text.includes(part), part);
   assert.ok(text.includes(`- execution_id: ${launched.execution_id}`));
-  assert.match(text, /exact `receive_command` the caller gave you/);
+  assert.match(launched.task_name, /^stakeholder_analysis_[a-z0-9]+$/);
+  const receive = `node .harness/scripts/harness-native-stage.mjs receive --execution-id ${launched.execution_id} --agent-id '/root/${launched.task_name}'`;
+  assert.ok(text.includes(`- agent_id: /root/${launched.task_name}\n- receive_command: ${receive}\n`));
+  assert.match(text, /exact `receive_command` above/);
   assert.doesNotMatch(text, /there is no receive command/);
   assert.match(launched.next.spawn, /only assignment_path .*receive_command/);
+  assert.ok(launched.next.spawn.includes(`task_name: "${launched.task_name}", message: "${launched.assignment_path}", fork_turns: "none"`), launched.next.spawn);
+  assert.match(launched.next.spawn, /wait_agent timeout_ms 600000, .*list_agents.*followup_task/);
+  // Every configured helper is listed with exactly the values the fresh-agent hook accepts.
+  const listed = [...text.matchAll(/^- agent_type "(\w+)", fork_turns "(\w+)", model "([^"]+)", reasoning_effort "([^"]+)"$/gm)];
+  assert.deepEqual(listed.map(([, type]) => type), ['code_researcher', 'stakeholder_persona', 'requirements_gap_reviewer', 'tactical_contract_reviewer']);
+  assert.deepEqual(listed.map(([, type]) => type), helperSpawnBindings(workspace).map((helper) => helper.agent_type));
+  for (const [, agent_type, fork_turns, model, reasoning_effort] of listed) {
+    assert.equal(freshAgentDecision({ hook_event_name: 'PreToolUse', tool_name: 'spawn_agent', cwd: workspace, tool_input: { agent_type, fork_turns, model, reasoning_effort } }), null, agent_type);
+  }
+  // The expected id binds without a further message to the worker.
+  const bound = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-native-stage.mjs'), 'bind', '--execution-id', launched.execution_id, '--agent-id', `/root/${launched.task_name}`], { cwd: workspace, encoding: 'utf8' });
+  assert.equal(bound.status, 0, bound.stderr || bound.stdout);
+  assert.deepEqual(JSON.parse(bound.stdout), { status: 'running', execution_id: launched.execution_id, agent_id: `/root/${launched.task_name}`, receive_command: receive });
   // The Claude prompt is built from the same content: only the submission paragraphs differ.
   const claude = buildAssignment(workspace, { ...launched, stage_id: 'stakeholder-analysis' }, { provider: 'claude-code' });
   assert.ok(claude.includes('there is no receive command'));
+  assert.doesNotMatch(buildAssignment(workspace, { ...launched, stage_id: 'stakeholder-analysis' }, { provider: 'claude-code', helpers: helperSpawnBindings(workspace) }), /Helper agents|spawn_agent values/);
+  assert.deepEqual(helperSpawnBindings(tmpdir()), [], 'unreadable bindings are omitted');
   const body = (value) => value.slice(value.indexOf('<guide>'), value.lastIndexOf('\n\n'));
   assert.equal(body(claude), body(text));
   // An older execution has no file: the launch fields still carry the paths.

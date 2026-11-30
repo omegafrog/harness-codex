@@ -5,6 +5,7 @@ import { isAbsolute, join, posix } from 'node:path';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { assertActiveReviewAdmission, updateReviewAttempt, inspectActiveReviewAttempt, inspectReviewHistory } from './review-attempts.mjs';
 import { normalizeReviewContent, reviewDelta } from './review-delta.mjs';
+import { planSetStructureFindings } from './plan-set-structure.mjs';
 import { sessionDirectory, sessionOutputPath, stageExecutionPaths } from './session-output.mjs';
 import { assertReviewDraftComposed, resolveStageDocument, resolveStageSessionDocument, stageDocumentDrafts } from './stage-documents.mjs';
 import { readSkillSessionJson } from './stage-runtime.mjs';
@@ -30,6 +31,15 @@ export async function assertPlanIssueDrafts({ root, plans, session = sessionDire
   }
   requireValue(!missing.length, `to-ticket must save a GitHub Issue draft for the plan set and every plan in the session directory before completing; missing or empty: ${missing.join(', ')}`);
 }
+// Mechanical defects of a tactical-flow plan set are rejected together before an attempt exists, so they cost no review round.
+async function assertPlanSetStructure({ root, snapshot, executionId }) {
+  const tactical = [TACTICAL_DESIGN_DOCUMENT, LEGACY_TACTICAL_DESIGN_DOCUMENT].map((name) => `docs/specs/${snapshot.plan_set_id}/${name}`);
+  if (!snapshot.design_paths.some((path) => tactical.includes(path))) return;
+  const index = (await safeFile(root, `${snapshot.base}/plans.md`, executionId)).content.toString('utf8');
+  const findings = planSetStructureFindings({ index, plans: snapshot.plans });
+  requireValue(!findings.length, `Plan set structure check failed; no review round was used. Fix every finding, then begin again:\n- ${findings.join('\n- ')}`);
+}
+
 export function validateCanonicalPlanReference(reference) {
   requireValue(reference?.kind === 'file', 'Canonical plan must be a workspace file');
   requireValue(typeof reference.reference === 'string' && reference.reference, 'Canonical plan reference is required');
@@ -271,6 +281,7 @@ export async function updatePlanReview({ root, planSetId, action, attemptId, rev
     await assertReviewDraftComposed(root, executionId, 'to-ticket');
     snapshot = await snapshotPlanSet({ root, planSetId, executionId });
     await assertPlanIssueDrafts({ root, plans: snapshot.plans, executionId });
+    await assertPlanSetStructure({ root, snapshot, executionId });
     requireValue(EXECUTION_ID.test(executionId || ''), EXECUTION_CONTEXT_REQUIRED);
     reviewerFiles = await captureReviewerFiles(root, snapshot, executionId);
   }

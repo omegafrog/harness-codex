@@ -53,6 +53,14 @@ export function helperBinding(agentType, cwd) {
   } catch { return null; }
 }
 
+// The exact values the hook will accept, for the caller to read before its first start; unreadable bindings are left out.
+export function helperSpawnBindings(cwd) {
+  return Object.keys(HELPER_SKILLS).flatMap((agent_type) => {
+    const binding = helperBinding(agent_type, cwd);
+    return binding ? [{ agent_type, fork_turns: 'none', ...binding }] : [];
+  });
+}
+
 export function freshAgentDecision(event) {
   if (event?.hook_event_name !== 'PreToolUse' || !/spawn_agent$/.test(event.tool_name || '')) return null;
   const input = event.tool_input || {};
