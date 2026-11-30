@@ -139,3 +139,17 @@ test('a revision reopens only the stage the orchestrator names; otherwise the re
   assert.equal(resolveApproval({ stages }, '네').approval, 'requirements');
   assert.match(resolveApproval({ stages: {} }, '승인합니다').error, /No stage is waiting/);
 });
+
+test('a revision can name a finished pre-publication tactical implementation stage, but not publication or code stages', async (t) => {
+  const workspace = await mkdtemp(join(tmpdir(), 'harness-revise-tactical-'));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  await mkdir(join(workspace, '.io/runtime/orchestrator'), { recursive: true });
+  const run = (id) => ({ status: 'completed', code: 'OK', execution_id: `${id}-1` });
+  const ids = ['tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'to-ticket', 'tracker-publish', 'tactical-code'];
+  const stages = Object.fromEntries(ids.map((id) => [id, run(id)]));
+  await writeFile(join(workspace, '.io/runtime/orchestrator/state.json'), JSON.stringify({ stages }));
+  const target = resolveRevision(workspace, '데이터 모델 바꿔 줘', 'tactical-data');
+  assert.deepEqual(target.args, ['--stage-id', 'tactical-data', '--user-revision', 'true', '--feedback', '데이터 모델 바꿔 줘']);
+  for (const stage of ['tactical-technology', 'tactical-ui', 'tactical-api', 'to-ticket']) assert.equal(resolveRevision(workspace, 'x', stage).stageId, stage);
+  for (const stage of ['tracker-publish', 'tactical-code']) assert.equal(resolveRevision(workspace, 'x', stage).args, undefined, stage);
+});

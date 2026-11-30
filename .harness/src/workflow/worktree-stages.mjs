@@ -114,6 +114,9 @@ export const TACTICAL_IMPLEMENTATION_STAGES = Object.freeze([
   WORKTREE_STAGE.TACTICAL_CODE,
 ]);
 
+// Finished pre-publication tactical implementation stages the user may ask to revise (`revise <stage-id>`). Publication and code stages are excluded.
+export const TACTICAL_IMPLEMENTATION_REVISION_STAGES = Object.freeze(TACTICAL_IMPLEMENTATION_STAGES.slice(0, TACTICAL_IMPLEMENTATION_STAGES.indexOf(WORKTREE_STAGE.TO_TICKET) + 1));
+
 // A stage result counts only while it is completed/OK and no upstream rewind marked it stale (`entry.stale`, see stage-reopen.mjs).
 export const isCurrentStage = (entry) => entry?.status === 'completed' && entry.code === 'OK' && !entry.stale;
 

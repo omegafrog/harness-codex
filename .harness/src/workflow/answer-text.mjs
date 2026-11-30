@@ -2,7 +2,7 @@
 // revise) into launch arguments. `answer --text` and `launch --answer-text` call this. The runner never interprets the
 // words: it checks only that a matching gate or open question exists and the declared ids are valid; approval quotes are
 // checked downstream against the user's real messages.
-import { pendingDesignApproval, PRE_SPEC_STAGES, REQUIREMENTS_REVISION_STAGES, REWIND_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES } from './worktree-stages.mjs';
+import { pendingDesignApproval, PRE_SPEC_STAGES, REQUIREMENTS_REVISION_STAGES, REWIND_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_REVISION_STAGES, TACTICAL_IMPLEMENTATION_STAGES } from './worktree-stages.mjs';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
@@ -131,7 +131,7 @@ export function resolveApproval(state, text, { root = null } = {}) {
 }
 
 // Finished work the user may ask to change. implement-wrapper revisions need a plan and receipt, so they use launch.
-const revisableStages = (state) => [...REQUIREMENTS_REVISION_STAGES, ...TACTICAL_DESIGN_STAGES, 'to-ticket'].filter((id) => state?.stages?.[id]?.execution_id);
+const revisableStages = (state) => [...REQUIREMENTS_REVISION_STAGES, ...TACTICAL_DESIGN_STAGES, ...TACTICAL_IMPLEMENTATION_REVISION_STAGES].filter((id) => state?.stages?.[id]?.execution_id);
 
 // `revise <stage-id>`: the orchestrator names the owning stage; a revision never approves anything.
 export function resolveRevision(root, text, stageId = null) {
