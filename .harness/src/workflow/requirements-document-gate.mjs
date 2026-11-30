@@ -452,7 +452,8 @@ export async function gapReviewEvidenceErrors({ root, executionId, requirements 
   const stops = (since === null ? allStops : allStops.filter((item) => !(Date.parse(item.recorded_at ?? '') < since))).map((stop) => ({ stop, review: parseReview(stop.result) }));
   const mains = stops.filter(({ review }) => !isVerifyOutput(review));
   if (!mains.length) return error(allStops.length ? `The only recorded ${GAP_REVIEWER} run is older than the latest reopen or revision of requirements-fix (or is a verify run). Run the independent gap review again (GUIDE step 7).` : `The subagent hook recorded no finished ${GAP_REVIEWER} for this stage. Run the independent gap review (GUIDE step 7) once, with the user request and the BIZ and common sections as its only input, before completing.`);
-  const { stop: lastMain, review } = mains.at(-1);
+  // Execution ids are not chronological. Preserve the last-record tie break, including legacy invalid/missing timestamps.
+  const { stop: lastMain, review } = mains.reduce((latest, item) => timeOf(item.stop) >= timeOf(latest.stop) ? item : latest);
   const answers = await chainAnswers(root, ids);
   const reviewedAt = timeOf(lastMain);
   const gaps = review?.gaps;

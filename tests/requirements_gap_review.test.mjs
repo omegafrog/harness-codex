@@ -114,7 +114,9 @@ test('runner evidence: the hook record shows the reviewer ran and every gap it r
   assert.equal(noInput.ok, false);
   assert.match(noInput.errors.map((error) => error.message).join('\n'), /input "회원 등급" of BIZ-01 as missing, but 6\.5 has no "입력·출처" row/);
   const withInput = doc(NONE, table65(rows('lookup', { extra: [['BIZ-01', '입력·출처', '회원 등급', '확정', 'INV-01'], ['BIZ-01', '실패', '회원 등급', '확정', 'EX-01']] })));
-  assert.equal((await gate(withInput)).ok, true, 'the named input now has both rows');
+  assert.match((await gate(withInput)).errors.map(({ message }) => message).join('\n'), /no matching row/, 'new rows also need an independent review');
+  await record(...reviewer(output({ rows: [...output().rows, ...['입력·출처', '실패'].map((axis) => ({ biz: 'BIZ-01', axis, target: '회원 등급', answered: true, impact: 'low' }))] })));
+  assert.equal((await gate(withInput)).ok, true, 'the named input has both independently reviewed rows');
   // Questions are returned before the review's rows exist: only completion needs the evidence.
   await write(`docs/specs/${plan}/requirements.md`, doc(''));
   await record({ event: 'SubagentStart', agent_id: 'w1', agent_type: 'workflow_stage' });
@@ -143,6 +145,26 @@ test('a review older than the latest reopen of requirements-fix does not count',
   assert.equal((await gate()).ok, true, 'a review after the reopen counts');
 });
 
+test('resumed executions select the latest main review by recorded time, independently of verify runs', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'gap-review-order-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const write = async (path, text) => { await mkdir(join(root, path, '..'), { recursive: true }); await writeFile(join(root, path), text); };
+  await write('.io/runtime/orchestrator/state.json', JSON.stringify({ stages: { 'requirements-fix': { execution_id: 'rf-new', attempts: [{ execution_id: 'rf-old' }] } } }));
+  await write('docs/specs/community/requirements.md', doc(NONE));
+  const stop = (result, recorded_at) => JSON.stringify({ event: 'SubagentStop', agent_type: 'requirements_gap_reviewer', result: JSON.stringify(result), ...(recorded_at === undefined ? {} : { recorded_at }) });
+  const log = (...events) => `${events.join('\n')}\n`;
+  const gate = () => evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements-fix', execution_id: 'rf-new', context: { plan_set_id: 'community' } }, envelope: { status: 'completed', code: 'OK' } });
+  const incomplete = output({ rows: [] });
+  await write('.io/runtime/executions/rf-new/subagents.jsonl', log(stop(output(), '2026-02-02T00:00:00Z'), stop({ unsupported: [], conflicts: [] }, '2026-02-03T00:00:00Z')));
+  await write('.io/runtime/executions/rf-old/subagents.jsonl', log(stop(incomplete, '2026-01-01T00:00:00Z'), stop({ unsupported: [], conflicts: [] }, '2026-02-04T00:00:00Z')));
+  assert.equal((await gate()).ok, true, 'the current execution is read first, but its newer main review wins over the old review and later verify runs');
+  await write('.io/runtime/executions/rf-old/subagents.jsonl', log(stop(incomplete, '2026-03-01T00:00:00Z')));
+  assert.match((await gate()).errors[0].message, /no matching row/, 'timestamps, not execution identity, determine the latest review');
+  await write('.io/runtime/executions/rf-new/subagents.jsonl', log(stop(incomplete, 'invalid')));
+  await write('.io/runtime/executions/rf-old/subagents.jsonl', log(stop(output())));
+  assert.equal((await gate()).ok, true, 'invalid and missing timestamps tie and retain the last-record fallback');
+});
+
 test('the reviewer profile, GUIDE and stage lists', async () => {
   const toml = await read('.codex/agents/requirements_gap_reviewer.toml');
   assert.match(toml, /^name = "requirements_gap_reviewer"$/m);
@@ -162,13 +184,14 @@ test('the reviewer profile, GUIDE and stage lists', async () => {
   assert.match(freshAgentDecision({ hook_event_name: 'PreToolUse', tool_name: 'spawn_agent', cwd: tmpdir(), tool_input: { agent_type: 'requirements_gap_reviewer', fork_turns: 'all' } }), /fresh context/);
 });
 
-test('requirements-fix GUIDE: steps are numbered once and in order, cross references point at the right step, the reviewer is run once and merged into one batch', async () => {
+test('requirements-fix GUIDE: steps are numbered in order and the review and question batch follow the current rules', async () => {
   const guide = await read('.harness/internal-skills/requirements-fix/GUIDE.md');
   const numbers = [...guide.matchAll(/^(\d+)\. /gm)].map((match) => Number(match[1]));
   assert.deepEqual(numbers, numbers.map((_, index) => index + 1), 'no number is used twice');
   const step = (n) => guide.split('\n').find((line) => line.startsWith(`${n}. `));
   assert.match(step(7), /requirements_gap_reviewer/);
-  assert.match(step(7), /once per execution attempt chain/);
+  assert.match(step(7), /earlier review can be reused only if its `rows` has exactly one entry/);
+  assert.match(step(7), /rerun the review so the final rows are independently judged/);
   assert.match(step(7), /verbatim/);
   assert.match(step(7), /gap_reviewer_binding/);
   assert.match(step(8), /every `high` finding of step 7/, 'the gaps join the one question batch');
