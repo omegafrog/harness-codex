@@ -72,8 +72,10 @@ export async function inspectPublication({ root, planSetId, run = defaultRun }) 
     if (previous.has(item.plan_id) && previous.get(item.plan_id) !== ref) throw new Error(`Conflicting published Issue mapping: ${item.plan_id}`);
     previous.set(item.plan_id, ref);
   }
+  // A reviewed plan revision may retire IDs. Keep their Issues in the historical
+  // receipt; never infer retirement from absence alone or silently close tracker work.
   const missingPlans = [...previous.keys()].filter((id) => !drafts.some((draft) => draft.plan_id === id));
-  if (missingPlans.length) throw new Error(`Previously published plans cannot be removed during reconciliation: ${missingPlans.join(', ')}`);
+  if (missingPlans.length) throw new Error(`Previously published plans cannot be removed during reconciliation without an approved retirement record: ${missingPlans.join(', ')}`);
   const items = [];
   for (const draft of drafts) {
     const body = await readFile(sessionOutputPath(root, draft.body_path, { create: false }), 'utf8');

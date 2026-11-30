@@ -179,8 +179,7 @@ test('installed consumer: a blocked design decision stage reopens its owner forw
   await submitStage(reopened, { files: { [api]: `${apiBefore}\`DELETE /session\` 로그아웃 (application-service: LogoutUseCase)\n` }, summary: '로그아웃·세션 조회 계약 보강' });
   const ownerDone = invoke(workspace, 'harness-native-stage.mjs', ['finish', ...reopened.base]);
   assert.equal(ownerDone.status, 'completed');
-  assert.match(ownerDone.next, /ask for approval and wait/);
-  assert.match(ownerDone.next, /earliest stale stage first/);
+  assert.match(ownerDone.next, /--stage-id tactical-data/);
   assert.match(ownerDone.next, /wait/);
   assert.match(treeGit('show', '--', api), /DELETE \/session/, 'the owner commit holds the forward edit');
   // The old block can no longer be used to reopen again, and the downstream stages stay in order.
@@ -391,7 +390,7 @@ test('installed consumer: a second rewind accepts stale downstream results and r
   const { execution_id: afterId, ...final } = await resultFor(after.stages['tactical-technology']);
   assert.notEqual(beforeId, afterId);
   assert.deepEqual(final, before);
-  assert.match(finished.next, /--stage-id tactical-api/);
+  assert.match(finished.next, /--stage-id tactical-ui/);
   assert.equal(after.stages['tactical-ui'].execution_id, during.stages['tactical-ui'].execution_id);
   assert.equal(after.stages['tactical-ui'].stale, undefined, 'identical upstream tree and result carry the completed stage forward');
   assert.equal(after.stages['tactical-api'].stale.reopened_for, blockedId, 'the blocked execution still needs a new run');

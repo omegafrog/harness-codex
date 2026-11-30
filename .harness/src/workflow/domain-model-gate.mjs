@@ -250,7 +250,9 @@ function checkContextDesign(requirements, contexts) {
   }
   for (const id of approvedContexts.keys()) if (!contextIds.has(id)) modelFailure('CONTEXT_MISSING', `${id} needs a BC section`, id);
   for (const id of business) if (!covered.has(id)) serviceFailure('BIZ_WITHOUT_APPLICATION_METHOD', `${id} needs an Application Service method or an exclusively external owner`, id);
-  for (const id of rules) if (!ruleOwners.has(id)) fail(WORKTREE_STAGE.DOMAIN_SERVICE, 'RULE_NO_OWNER', `${id} has no owning model and method after Aggregate and Domain Service responsibilities have been assigned`, id);
+  // Do not guess an owner from the rule's wording. Aggregate design owns the missing
+  // ownership decision; Domain Service may only own rules explicitly assigned there.
+  for (const id of rules) if (!ruleOwners.has(id)) fail(WORKTREE_STAGE.AGGREGATE_DESIGN, 'RULE_OWNER_UNASSIGNED', `${id} has no explicit model and method owner. Decide its owner from the approved domain model before continuing; do not assign it by inference.`, id);
   return errors;
 }
 

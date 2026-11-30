@@ -125,10 +125,13 @@ export async function resolveReopen({ root, session, state, ownerStage, blockedE
   const running = Object.entries(stages).find(([, entry]) => entry?.status === 'running');
   if (running) throw refusal(`Reopen refused: ${running[0]} is still running`, 'A stage cannot be reopened while another stage runs.', [`Wait for its native subagent, then run finish for ${running[1].execution_id}`]);
   // A later stale result already awaits revalidation. Only active downstream results and publication count.
-  const counts = (id) => PUBLICATION_STAGES.includes(id) ? Boolean(stages[id])
-    : id === WORKTREE_STAGE.TO_TICKET ? isCurrentStage(stages[id]) : Boolean(stages[id] && !stages[id].stale);
+  // Publication is a historical baseline. A verified dependency block can reopen its
+  // exact owner and reconcile that baseline after the design has been reviewed again.
+  const counts = (id) => PUBLICATION_STAGES.includes(id) ? Boolean(stages[id] && stages[id].status !== 'completed')
+    : id === WORKTREE_STAGE.TO_TICKET ? isCurrentStage(stages[id])
+    : Boolean(stages[id] && !stages[id].stale);
   const started = blockedStage === WORKTREE_STAGE.TACTICAL_CODE ? null : [...REWIND_STAGES.slice(blockedIndex + 1), ...PUBLICATION_STAGES].find(counts);
-  if (started) throw refusal(`Reopen refused: ${started} has already started`, `Tickets were published or implemented from the plan set (${started} is ${describe(stages[started])}); a forward rewind cannot change what they were built from.`, [], 'Report the gap to the user: changing the design now needs their instruction (--user-revision) or a restart they request.');
+  if (started) throw refusal(`Reopen refused: ${started} has already started`, `A current downstream result (${started}) is still active. Reopen or invalidate it through the recorded dependency chain before changing its inputs.`, [], 'Use the latest blocked execution that names the exact owner; preserve the publication and implementation history for reconciliation.');
   const resultSession = await resolveSkillSession(root, blocked.result_session_directory || session);
   const result = await readSkillSessionJson({ root, session_directory: resultSession, path: blocked.result_ref });
   const named = recheck ? ownerStage : result.owner_stage;
