@@ -2,7 +2,7 @@
 // revise) into launch arguments. `answer --text` and `launch --answer-text` call this. The runner never interprets the
 // words: it checks only that a matching gate or open question exists and the declared ids are valid; approval quotes are
 // checked downstream against the user's real messages.
-import { pendingDesignApproval, PRE_SPEC_STAGES, REQUIREMENTS_REVISION_STAGES, REWIND_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_REVISION_STAGES, TACTICAL_IMPLEMENTATION_STAGES } from './worktree-stages.mjs';
+import { designApprovalSource, designTargetBlocker, pendingDesignApproval, PRE_SPEC_STAGES, REQUIREMENTS_REVISION_STAGES, REWIND_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_REVISION_STAGES, TACTICAL_IMPLEMENTATION_STAGES } from './worktree-stages.mjs';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
@@ -100,7 +100,11 @@ export function resolveApproval(state, text, { root = null } = {}) {
   }
   if (done('to-ticket') && !started('tracker-publish')) return { stageId: 'tracker-publish', args: ['--stage-id', 'tracker-publish', '--publication-approved', 'true', '--approval-answer', quoted], approval: 'publication' };
   const design = pendingDesignApproval(stages);
-  if (design) return { stageId: design, args: ['--stage-id', design, '--design-approved', 'true', '--approval-answer', quoted], approval: 'design' };
+  if (design) {
+    const blocker = designTargetBlocker(stages, designApprovalSource(design));
+    if (blocker) return { error: `Design approval is blocked: ${blocker.stage} waits for a revision (${blocker.code}${blocker.owner ? ` owned by ${blocker.owner}` : ''}). Nothing was started; the approval is not used to start it.` };
+    return { stageId: design, args: ['--stage-id', design, '--design-approved', 'true', '--approval-answer', quoted], approval: 'design' };
+  }
   const current = state.current_stage;
   if (done(current)) {
     const staleNext = REWIND_STAGES.find((id) => stages[id]?.stale);

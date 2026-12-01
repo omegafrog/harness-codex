@@ -147,6 +147,15 @@ export function designApprovalTarget(stages, sourceId) {
 
 export const pendingDesignApproval = (stages) => DESIGN_APPROVAL_PAIRS.map(([id]) => designApprovalTarget(stages, id)).find(Boolean) ?? null;
 
+// The approved design cannot start its target while the target waits for a revision of an earlier stage.
+const REVISION_CODES = ['SPEC_REVISION_REQUIRED', 'PLAN_REVISION_REQUIRED', 'IMPLEMENTATION_REVISION_REQUIRED'];
+export function designTargetBlocker(stages, sourceId) {
+  const target = DESIGN_APPROVAL_PAIRS.find(([source]) => source === sourceId)?.[1];
+  const entry = target ? stages?.[target] : null;
+  if (!entry || entry.status !== 'waiting' || !REVISION_CODES.includes(entry.code)) return null;
+  return { stage: target, code: entry.code, owner: entry.stale?.owner_stage ?? null };
+}
+
 export function tacticalImplementationOrderViolation(stages, stageId) {
   const index = TACTICAL_IMPLEMENTATION_STAGES.indexOf(stageId);
   if (index < 0) return null;
