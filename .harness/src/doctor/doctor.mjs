@@ -112,6 +112,8 @@ async function inspectExecutionAssets(root, diagnostics, sourceCheckout) {
     '.harness/internal-skills/requirements-gap-review/GUIDE.md',
     '.harness/internal-skills/tactical-contract-review/GUIDE.md',
     '.codex/agents/tactical_contract_reviewer.toml',
+    '.harness/internal-skills/design-consistency-review/GUIDE.md',
+    '.codex/agents/design_consistency_reviewer.toml',
     '.codex/agents/requirements_gap_reviewer.toml',
     ...['subdomain-candidates', 'event-storming', 'subdomain-classification', 'bounded-context', 'ubiquitous-language', 'requirements-fix'].map((name) => `.harness/internal-skills/${name}/GUIDE.md`),
     '.harness/internal-skills/requirements-fix/references/template.md',
@@ -139,7 +141,7 @@ async function inspectExecutionAssets(root, diagnostics, sourceCheckout) {
   if (await lstat(join(root, '.harness/src')).catch((error) => { if (error.code === 'ENOENT') return null; throw error; })) {
     paths.push(...['schema', 'repository', 'validation', 'index', 'search', 'context-pack', 'sync', 'merge-check', 'bootstrap', 'benchmark'].map((name) => `.harness/src/domain/${name}.mjs`));
     paths.push(...['composer-workspace', 'native-context', 'output-schema', 'execution-state', 'stage-commit', 'stage-input', 'requirements-restart', 'stage-runtime', 'skill-declaration', 'cli-session', 'cli-context', 'user-inputs', 'approval-search', 'worktree-stages', 'startup-state', 'request-routing', 'stage-checkpoint', 'providers/index', 'contract-review', 'domain-model-gate', 'design-freeze-gate', 'stakeholder-analysis-gate', 'requirements-document-gate', 'stage-cli', 'stage-assignment', 'stage-references', 'stage-takeover', 'stage-reopen', 'tactical-tickets'].map((name) => `.harness/src/workflow/${name}.mjs`));
-    paths.push('.harness/src/tracker/publication.mjs', '.harness/src/workflow/plan-review.mjs', '.harness/src/workflow/plan-set-structure.mjs', '.harness/src/workflow/review-attempts.mjs', '.harness/src/workflow/review-liveness.mjs', '.harness/src/workflow/setup-answers.mjs', '.harness/src/workflow/stage-documents.mjs', '.harness/src/workflow/tactical-contract-review.mjs', '.harness/src/stakeholders/cards.mjs');
+    paths.push('.harness/src/tracker/publication.mjs', '.harness/src/workflow/plan-review.mjs', '.harness/src/workflow/plan-set-structure.mjs', '.harness/src/workflow/review-attempts.mjs', '.harness/src/workflow/review-liveness.mjs', '.harness/src/workflow/setup-answers.mjs', '.harness/src/workflow/stage-documents.mjs', '.harness/src/workflow/tactical-contract-review.mjs', '.harness/src/workflow/design-consistency-sweep.mjs', '.harness/src/stakeholders/cards.mjs');
   }
   if (await marker('.codex/skills/orchestrator/SKILL.md')) paths.push('.codex/harness/providers/codex.mjs', ...['agent-event', 'fresh-agent', 'write-guard'].map((name) => `.codex/scripts/harness-${name}.mjs`));
   if (await marker('.claude/skills/orchestrator/SKILL.md')) paths.push('.claude/harness/scripts/harness-agent-admission.mjs', '.claude/harness/scripts/harness-agent-result.mjs', '.harness/src/workflow/claude-stage-dispatch.mjs', '.harness/src/workflow/compaction-boundary.mjs', '.harness/scripts/harness-compaction.mjs', '.harness/src/workflow/answer-text.mjs');

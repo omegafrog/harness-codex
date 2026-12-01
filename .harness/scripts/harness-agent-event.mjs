@@ -23,7 +23,7 @@ async function verifyTacticalReviewerTranscript(event, root) {
     const meta = first?.type === 'session_meta' && first.payload;
     const spawn = meta?.source?.subagent?.thread_spawn;
     return meta?.id === event.agent_id && !meta.forked_from_id && meta.cwd === await realpath(root)
-      && spawn?.agent_role === 'tactical_contract_reviewer' && [1, 2].includes(spawn.depth)
+      && spawn?.agent_role === event.agent_type && [1, 2].includes(spawn.depth)
       && typeof meta.parent_thread_id === 'string' && spawn.parent_thread_id === meta.parent_thread_id;
   } catch { return false; }
 }
@@ -62,7 +62,7 @@ try {
     } else process.exit(0);
   }
   if (!process.env.HARNESS_STAGE_EXECUTION_ID) await recordNativeStageObservation(typeof event.cwd === 'string' ? event.cwd : process.cwd(), event);
-  const native = process.env.HARNESS_STAGE_EXECUTION_ID ? null : await nativeHookContext(typeof event.cwd === 'string' ? event.cwd : process.cwd(), [event.parent_agent_id, event.session_id].filter(Boolean), { childId: event.agent_id, agentType: event.agent_type, mainSession: !event.parent_agent_id && ['spec_adversarial_reviewer', 'plan_reviewer', 'contract_reviewer', 'stage_document_writer', 'requirements_gap_reviewer', 'tactical_contract_reviewer'].includes(event.agent_type) });
+  const native = process.env.HARNESS_STAGE_EXECUTION_ID ? null : await nativeHookContext(typeof event.cwd === 'string' ? event.cwd : process.cwd(), [event.parent_agent_id, event.session_id].filter(Boolean), { childId: event.agent_id, agentType: event.agent_type, mainSession: !event.parent_agent_id && ['spec_adversarial_reviewer', 'plan_reviewer', 'contract_reviewer', 'stage_document_writer', 'requirements_gap_reviewer', 'tactical_contract_reviewer', 'design_consistency_reviewer'].includes(event.agent_type) });
   const session = process.env.HARNESS_SESSION_DIR || native?.session, executionId = process.env.HARNESS_STAGE_EXECUTION_ID || native?.executionId;
   if (native && !process.env.HARNESS_REVIEW_TICKET_ID && native.planSetId) process.env.HARNESS_REVIEW_TICKET_ID = native.planSetId;
   if (!executionId) {
@@ -104,7 +104,7 @@ try {
     ...(event.hook_event_name === 'SubagentStop' && typeof event.last_assistant_message === 'string' ? { result: event.last_assistant_message } : {}),
     recorded_at: new Date().toISOString(),
   };
-  if (event.agent_type === 'tactical_contract_reviewer') {
+  if (event.agent_type === 'tactical_contract_reviewer' || event.agent_type === 'design_consistency_reviewer') {
     const root = typeof event.cwd === 'string' ? event.cwd : process.cwd();
     const { findExecutionInput } = await import('../../.harness/src/workflow/execution-input.mjs');
     const { input } = await findExecutionInput(root, executionId);

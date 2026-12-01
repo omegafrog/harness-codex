@@ -64,7 +64,7 @@ export const recheckFeedback = ({ reason, rerunOrder }) => [
 ].join('\n');
 
 // The note a stale stage receives when it is re-run because an upstream stage changed.
-export const staleFeedback = (stage, stale) => `Upstream changed: ${stale.owner_stage} was reopened ${stale.reason === 'user_revision' ? 'for the user’s revision' : `for ${stale.blocked_stage}`} and has been completed again, so your previous result is stale. Read the current upstream documents and results, then update your existing output forward: keep every decision that still holds, change only what the upstream change requires, and do not start from scratch. Return completed/OK only when your output matches the current upstream; if it needs a decision the upstream does not settle, return the block or question your guide specifies.`;
+export const staleFeedback = (stage, stale) => `Upstream changed: ${stale.owner_stage} was reopened ${stale.reason === 'user_revision' ? 'for the user’s revision' : `for ${stale.blocked_stage}`} and has been completed again, so your previous result is stale. Read the current upstream documents and results, then update your existing output forward: keep every decision that still holds, change only what the upstream change requires, and do not start from scratch. Return completed/OK only when your output matches the current upstream; if it needs a decision the upstream does not settle, return the block or question your guide specifies.${typeof stale.directives === 'string' && stale.directives.trim() ? `\n\nThe user's instruction for this stage, verbatim:\n${stale.directives}` : ''}`;
 
 // A blocked result that must name its owner: the stages whose DEPENDENCY_INCOMPLETE can mean "an earlier stage's output is
 // missing or insufficient". tactical-ui is excluded: its DEPENDENCY_INCOMPLETE also hands off to frontend-design-brief.
@@ -75,17 +75,41 @@ export const staleFeedback = (stage, stale) => `Upstream changed: ${stale.owner_
 // incomplete design from entering to-ticket, and ticket review findings remain owned by to-ticket itself.
 export const OWNER_REQUIRED_STAGES = Object.freeze([WORKTREE_STAGE.SUBDOMAIN_CANDIDATES, WORKTREE_STAGE.SUBDOMAIN_CLASSIFICATION, WORKTREE_STAGE.REQUIREMENTS_FIX, WORKTREE_STAGE.BOUNDED_CONTEXT, ...TACTICAL_DESIGN_STAGES, WORKTREE_STAGE.TACTICAL_TECHNOLOGY, WORKTREE_STAGE.TACTICAL_API, WORKTREE_STAGE.TACTICAL_DATA, WORKTREE_STAGE.TO_TICKET, WORKTREE_STAGE.TACTICAL_CODE]);
 
-export function markRequirementsRevision(state, stage, previousExecutionId, executionId, now) {
+// `directives` maps each downstream stage the user named to its feedback text (`{stage: feedback}`). `stage` is the earliest
+// named owner: it is the stage that runs first, and every later stage in REOPEN_FLOW is marked stale.
+export function markRequirementsRevision(state, stage, previousExecutionId, executionId, now, directives = {}) {
   const stages = state.stages;
   if (stages[stage]?.execution_id !== previousExecutionId) throw new Error('User revision requires the latest execution of its owning stage');
   if (Object.values(stages).some((entry) => entry?.status === 'running')) throw new Error('User revision cannot start while another stage is running');
+  const earliest = REOPEN_FLOW.indexOf(stage);
+  if (Object.keys(directives).some((id) => REOPEN_FLOW.indexOf(id) < earliest)) throw new Error('사용자 수정의 소유 단계는 지정된 단계 중 가장 앞선 단계여야 합니다');
   // Keep completed work as history, but stale every consumer of the revised requirements. Publication reruns in order and
   // updates existing tracker issues; implementation must be repeated against the revised tickets.
-  const affected = REOPEN_FLOW.slice(REOPEN_FLOW.indexOf(stage) + 1).filter((id) => stages[id]);
+  const affected = REOPEN_FLOW.slice(earliest + 1).filter((id) => stages[id]);
   const rerunOrder = [stage, ...affected];
   for (const id of affected) {
-    stages[id] = { ...stages[id], stale: { owner_stage: stage, blocked_stage: affected.at(-1), reopened_for: executionId, rerun_order: rerunOrder, marked_at: now, reason: 'user_revision' } };
+    const directive = directives[id];
+    stages[id] = { ...stages[id], stale: { owner_stage: stage, blocked_stage: affected.at(-1), reopened_for: executionId, rerun_order: rerunOrder, marked_at: now, reason: 'user_revision', ...(typeof directive === 'string' ? { directives: directive } : {}) } };
   }
+}
+
+// Validates the user's multi-stage revision request `[{stage, feedback}]` and returns it in rerun order. `eligible` lists the
+// stages the user may revise now. Single-stage requests do not use this; they keep the --stage-id / --feedback path.
+export function parseRevisionDirectives(request, eligible) {
+  const fail = (message) => Object.assign(new Error(message), { code: 'USER_REVISION_REFUSED' });
+  if (!Array.isArray(request) || request.length === 0) throw fail('Multi-stage revision needs a non-empty list of {stage, feedback} entries.');
+  const seen = new Set();
+  const entries = request.map((entry) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry) || Object.keys(entry).sort().join(',') !== 'feedback,stage') throw fail('Each revision entry must be exactly {"stage": "<stage-id>", "feedback": "<the user instruction for that stage>"}.');
+    const { stage, feedback } = entry;
+    if (typeof stage !== 'string' || !REOPEN_FLOW.includes(stage)) throw fail(`Unknown revision stage: ${String(stage)}`);
+    if (!eligible.includes(stage)) throw fail(`${stage} cannot be revised now.`);
+    if (typeof feedback !== 'string' || !feedback.trim()) throw fail(`${stage} needs non-empty feedback from the user.`);
+    if (seen.has(stage)) throw fail(`${stage} is named more than once.`);
+    seen.add(stage);
+    return { stage, feedback: feedback.trim() };
+  });
+  return entries.sort((a, b) => REOPEN_FLOW.indexOf(a.stage) - REOPEN_FLOW.indexOf(b.stage));
 }
 
 // Format errors for a finish whose blocked / DEPENDENCY_INCOMPLETE result does not name a valid earlier owner; null otherwise.

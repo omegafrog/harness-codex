@@ -152,13 +152,17 @@ export async function consumerWorkflow(t, request, { provider = 'codex' } = {}) 
     // Most consumers exercise later workflow steps, not the independent reviewer. Emit its native hook events here;
     // tests of the gate itself use beginStage/submitStage/finishStage and explicitly control reviewer events.
     if (stage === 'tactical-data' && status === 'completed' && code === 'OK') {
-      const reviewer = randomUUID(), parent = randomUUID(), sessions = join(process.env.CODEX_HOME, 'sessions');
-      await mkdir(sessions, { recursive: true });
-      const transcript = join(sessions, `rollout-fixture-${reviewer}.jsonl`);
-      await writeFile(transcript, JSON.stringify({ type: 'session_meta', payload: { id: reviewer, cwd: workspace, parent_thread_id: parent, source: { subagent: { thread_spawn: { parent_thread_id: parent, depth: 2, agent_role: 'tactical_contract_reviewer' } } } } }) + '\n');
-      for (const event of ['SubagentStart', 'SubagentStop']) {
-        const hook = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-agent-event.mjs')], { cwd: workspace, encoding: 'utf8', env: { ...process.env, HARNESS_STAGE_EXECUTION_ID: prepared.input.execution_id, HARNESS_SESSION_DIR: join(workspace, '.io') }, input: JSON.stringify({ hook_event_name: event, session_id: 'fixture-review-session', agent_id: reviewer, agent_type: 'tactical_contract_reviewer', agent_transcript_path: transcript, cwd: workspace, ...(event === 'SubagentStop' ? { last_assistant_message: JSON.stringify({ verdict: 'pass', findings: [] }) } : {}) }) });
-        assert.equal(hook.status, 0, hook.stderr);
+      // The contract reviewer runs first; the design consistency sweep then runs on the same snapshot.
+      const reviews = [['tactical_contract_reviewer', { verdict: 'pass', findings: [] }], ['design_consistency_reviewer', { conflicts: [] }]];
+      for (const [agentType, verdict] of reviews) {
+        const reviewer = randomUUID(), parent = randomUUID(), sessions = join(process.env.CODEX_HOME, 'sessions');
+        await mkdir(sessions, { recursive: true });
+        const transcript = join(sessions, `rollout-fixture-${reviewer}.jsonl`);
+        await writeFile(transcript, JSON.stringify({ type: 'session_meta', payload: { id: reviewer, cwd: workspace, parent_thread_id: parent, source: { subagent: { thread_spawn: { parent_thread_id: parent, depth: 2, agent_role: agentType } } } } }) + '\n');
+        for (const event of ['SubagentStart', 'SubagentStop']) {
+          const hook = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-agent-event.mjs')], { cwd: workspace, encoding: 'utf8', env: { ...process.env, HARNESS_STAGE_EXECUTION_ID: prepared.input.execution_id, HARNESS_SESSION_DIR: join(workspace, '.io') }, input: JSON.stringify({ hook_event_name: event, session_id: 'fixture-review-session', agent_id: reviewer, agent_type: agentType, agent_transcript_path: transcript, cwd: workspace, ...(event === 'SubagentStop' ? { last_assistant_message: JSON.stringify(verdict) } : {}) }) });
+          assert.equal(hook.status, 0, hook.stderr);
+        }
       }
     }
     const before = treeGit('rev-parse', 'HEAD').trim();

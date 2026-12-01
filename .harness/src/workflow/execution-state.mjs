@@ -148,7 +148,7 @@ export async function recordExecutionState({ root, input, binding, status, code 
       await assertRequirementsApproval({ root, state, stage, planSetId: input.context?.plan_set_id, approval: input.context?.requirements_approval });
       await assertDesignApproval({ root, state, stage, planSetId: input.context?.plan_set_id, approval: input.context?.design_approval });
       const revision = input.context?.user_revision && REQUIREMENTS_REVISION_STAGES.includes(stage);
-      if (revision) markRequirementsRevision(state, stage, input.context.requirements_revision_from, input.execution_id, now);
+      if (revision) markRequirementsRevision(state, stage, input.context.requirements_revision_from, input.execution_id, now, input.context.revision_directives ?? {});
       if (!revision && previous?.stale && input.context?.revalidation_mark !== previous.stale.reopened_for) throw new Error('Stale execution input: prepare the stage again to revalidate the current upstream result');
       const reopen = input.context?.reopen;
       if (reopen?.reason === 'dependency_gap') {

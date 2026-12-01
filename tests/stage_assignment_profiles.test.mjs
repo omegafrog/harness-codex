@@ -146,7 +146,7 @@ test('a Codex start writes one 0600 assignment file with the Claude worker conte
   assert.match(launched.next.spawn, /wait_agent timeout_ms 600000, .*list_agents.*followup_task/);
   // Every configured helper is listed with exactly the values the fresh-agent hook accepts.
   const listed = [...text.matchAll(/^- agent_type "(\w+)", fork_turns "(\w+)", model "([^"]+)", reasoning_effort "([^"]+)"$/gm)];
-  assert.deepEqual(listed.map(([, type]) => type), ['code_researcher', 'stakeholder_persona', 'requirements_gap_reviewer', 'tactical_contract_reviewer']);
+  assert.deepEqual(listed.map(([, type]) => type), ['code_researcher', 'stakeholder_persona', 'requirements_gap_reviewer', 'tactical_contract_reviewer', 'design_consistency_reviewer']);
   assert.deepEqual(listed.map(([, type]) => type), helperSpawnBindings(workspace).map((helper) => helper.agent_type));
   for (const [, agent_type, fork_turns, model, reasoning_effort] of listed) {
     assert.equal(freshAgentDecision({ hook_event_name: 'PreToolUse', tool_name: 'spawn_agent', cwd: workspace, tool_input: { agent_type, fork_turns, model, reasoning_effort } }), null, agent_type);

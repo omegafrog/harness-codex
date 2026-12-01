@@ -259,6 +259,21 @@ function answerArguments(args) {
 
 // Turns --answer-text into the existing --answer / approval options (or a clarification request), see answer-text.mjs.
 async function withAnswerText(args) {
+  // `--revise-stages '[{"stage":"<id>","feedback":"<text>"}]'`: one revision naming several owner stages (see answer-text.mjs).
+  const stagesIndex = args.findIndex((argument, position) => position % 2 === 0 && argument === '--revise-stages');
+  if (stagesIndex >= 0) {
+    if (args.some((argument, position) => position % 2 === 0 && ['--revise-text', '--revise-stage', '--answer-text', '--text', '--choices', '--intent'].includes(argument))) throw new Error('--revise-stages는 단독으로 써야 합니다. --revise-text, --revise-stage, 답변, --choices와 함께 쓸 수 없습니다');
+    let request;
+    try { request = JSON.parse(args[stagesIndex + 1]); } catch { throw new Error('--revise-stages에는 {"stage", "feedback"} 항목의 JSON 목록이 필요합니다'); }
+    const { root } = resolveCommandContext();
+    const { resolveRevisionDirectives } = await import('../../.harness/src/workflow/answer-text.mjs');
+    const target = resolveRevisionDirectives(root, request);
+    const refuse = (message, next) => Object.assign(new Error(message), { explained: { error: message, code: 'USER_REVISION_REFUSED', why: message, next } });
+    if (target.error) throw refuse(target.error, [contextCommand()]);
+    const rest = args.filter((_, position) => position !== stagesIndex && position !== stagesIndex + 1);
+    if (rest.some((argument, position) => position % 2 === 0 && ['--stage-id', '--feedback', '--user-revision', '--revision-directives'].includes(argument))) throw new Error('--revise-stages는 단계를 직접 지정합니다. 함께 --stage-id, --feedback, --user-revision을 넘기지 마세요');
+    return { args: [...target.args, ...rest] };
+  }
   const revisionIndex = args.findIndex((argument, position) => position % 2 === 0 && argument === '--revise-text');
   const index = revisionIndex >= 0 ? revisionIndex : args.findIndex((argument, position) => position % 2 === 0 && argument === '--answer-text');
   if (index < 0) return { args };
@@ -734,8 +749,23 @@ try {
       const review = await tacticalContractReview({ root, planSetId, executionId: id });
       if (!review.ok) await rejectDraft({ gate: 'tactical_contract_review', stage: input.skill, errors: [{ code: 'TACTICAL_CONTRACT_REVIEW_REQUIRED', message: review.message, reason: review.reason, findings: review.findings }], instruction: 'Run the fresh tactical_contract_reviewer on the current design draft and source. Repair your own gaps, return an earlier owner as blocked / DEPENDENCY_INCOMPLETE, and obtain a fresh passing review before completion.' });
     }
+    // After the independent tactical contract review passes, a read-only design consistency sweep checks the frozen design documents for
+    // contradictions, wrong citations and decisions not carried into other documents. Recorded decisions return as one batched revision;
+    // undecided conflicts and a second round with conflicts return a USER_DECISION_REQUIRED batch (at most two rounds per approval).
+    if (input.skill === 'tactical-data' && raw.status === 'completed' && raw.code === 'OK' && input.context?.tactical_contract_review_required) {
+      const { designConsistencySweep } = await import('../../.harness/src/workflow/design-consistency-sweep.mjs');
+      const sweep = await designConsistencySweep({ root, planSetId, executionId: id });
+      if (!sweep.ok) {
+        const instruction = sweep.reason === 'REVISE'
+          ? 'Do not edit the design. Return blocked / DEPENDENCY_INCOMPLETE with owner_stage set to the earliest owner among the conflicts, and put every recorded decision of the conflicts in one dependency_gap batch for that owner.'
+          : sweep.reason === 'USER_DECISION_REQUIRED'
+            ? 'Return a waiting USER_DECISION_REQUIRED batch with one question per undecided conflict, using its options. Do not choose for the user.'
+            : 'Run the fresh design_consistency_reviewer on the current design draft and source, then finish this stage again.';
+        await rejectDraft({ gate: 'design_consistency_check', stage: input.skill, errors: [{ code: sweep.reason, reason: sweep.reason, message: sweep.message, conflicts: sweep.conflicts, dropped: sweep.dropped }], instruction });
+      }
+    }
     if (input.skill === 'to-ticket' && raw.status === 'completed' && raw.code === 'OK') {
-      try { await (await import('../../.harness/src/workflow/tactical-contract-review.mjs')).assertCurrentTacticalContractReview({ root, state: state.state || state, planSetId }); }
+      try { await (await import('../../.harness/src/workflow/tactical-contract-review.mjs')).assertCurrentTacticalContractReview({ root, state: state.state || state, planSetId });  await (await import('../../.harness/src/workflow/design-consistency-sweep.mjs')).resetDesignSweep(root); }
       catch (error) {
         if (!error.message.startsWith('DESIGN_NOT_FROZEN:')) throw error;
         await rejectDraft({ gate: 'tactical_contract_review', stage: input.skill, errors: [{ code: 'TACTICAL_CONTRACT_REVIEW_STALE', owner_stage: 'tactical-data', message: error.message }], instruction: 'Return blocked / DEPENDENCY_INCOMPLETE with owner_stage tactical-data and dependency_gap explaining that the reviewed design/source changed. Do not edit the design. The orchestrator reopens tactical-data for this blocked execution and revalidates downstream stages.' });

@@ -6,6 +6,7 @@ import { designApprovalSource, designTargetBlocker, pendingDesignApproval, PRE_S
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import { parseRevisionDirectives } from './stage-reopen.mjs';
 import { answerConflictMessage } from './questions.mjs';
 import { recheckRequirementsBeforeApproval } from './requirements-document-gate.mjs';
 
@@ -73,7 +74,7 @@ export function waitingQuestions(root, state, stageId = null) {
 // the requirements, publication or design gate. Returns the launch arguments the existing commands already accept.
 export function resolveReplyTarget(root, text, { intent = null, choices = null } = {}) {
   const state = readWorkflowState(root);
-  if (!state?.stages) return { error: 'No workflow state was found in this worktree.' };
+  if (!state?.stages) return { error: '이 worktree에서 workflow 상태를 찾지 못했습니다.' };
   const waiting = waitingQuestions(root, state) || Object.keys(state.stages).map((id) => waitingQuestions(root, state, id)).find(Boolean);
   if (!waiting && (intent === 'recommended' || choices !== null)) return { error: 'No stage is waiting for an answer to a question. Run harness-context.mjs for the current state.' };
   if (intent === 'approve' && waiting) return { error: `${waiting.stageId} is waiting for answers to its questions, not for an approval. Declare choices or recommended, or ask the user.` };
@@ -102,7 +103,7 @@ export function resolveApproval(state, text, { root = null } = {}) {
   const design = pendingDesignApproval(stages);
   if (design) {
     const blocker = designTargetBlocker(stages, designApprovalSource(design));
-    if (blocker) return { error: `Design approval is blocked: ${blocker.stage} waits for a revision (${blocker.code}${blocker.owner ? ` owned by ${blocker.owner}` : ''}). Nothing was started; the approval is not used to start it.` };
+    if (blocker) return { error: `설계 승인이 막혀 있습니다: ${blocker.stage}가 수정을 기다리는 중입니다(${blocker.code}${blocker.owner ? `, 소유 단계 ${blocker.owner}` : ''}). 아무것도 시작하지 않았고, 이 승인으로 시작하지도 않습니다.` };
     return { stageId: design, args: ['--stage-id', design, '--design-approved', 'true', '--approval-answer', quoted], approval: 'design' };
   }
   const current = state.current_stage;
@@ -140,8 +141,23 @@ const revisableStages = (state) => [...REQUIREMENTS_REVISION_STAGES, ...TACTICAL
 // `revise <stage-id>`: the orchestrator names the owning stage; a revision never approves anything.
 export function resolveRevision(root, text, stageId = null) {
   const state = readWorkflowState(root);
-  if (!state?.stages) return { error: 'No workflow state was found in this worktree.' };
+  if (!state?.stages) return { error: '이 worktree에서 workflow 상태를 찾지 못했습니다.' };
   const stages = revisableStages(state);
   if (!stages.includes(stageId)) return { clarification: `${stageId ? `${stageId} cannot be revised now.` : 'No owning stage was declared.'} Choose the stage that owns the change and declare revise <stage-id>. Stages that can be revised: ${stages.join(', ') || 'none yet'}.`, revisable_stages: stages, revision: true };
   return { stageId, args: ['--stage-id', stageId, '--user-revision', 'true', '--feedback', String(text).trim()], revision: true };
+}
+
+// `--revise-stages '[{"stage":"<id>","feedback":"<text>"}]'`: one user revision naming several owner stages. The earliest stage
+// runs with its own feedback; the others are stored as directives on their stale records (see stage-reopen.mjs).
+// Only requirements revision stages qualify, because the stale marks that carry the directives are written for them.
+export function resolveRevisionDirectives(root, request) {
+  const state = readWorkflowState(root);
+  if (!state?.stages) return { error: '이 worktree에서 workflow 상태를 찾지 못했습니다.' };
+  const eligible = revisableStages(state).filter((id) => REQUIREMENTS_REVISION_STAGES.includes(id));
+  let entries;
+  try { entries = parseRevisionDirectives(request, eligible); }
+  catch (error) { return { error: error.message, revisable_stages: eligible }; }
+  const [owner, ...rest] = entries;
+  const directives = Object.fromEntries(entries.map(({ stage, feedback }) => [stage, feedback]));
+  return { stageId: owner.stage, args: ['--stage-id', owner.stage, '--user-revision', 'true', '--feedback', owner.feedback, '--revision-directives', JSON.stringify(directives)], revision: true, stages: [owner.stage, ...rest.map((entry) => entry.stage)] };
 }

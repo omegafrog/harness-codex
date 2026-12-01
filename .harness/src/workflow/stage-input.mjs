@@ -379,10 +379,14 @@ async function queueRunningAnswers(session, executionId, answer) {
   } finally { await rm(lock, { recursive: true }); }
 }
 
-export async function prepareStageInput({ root, session, worktreeRef = null, workflowRef, stageId, codexSessionId, orchestratorSession = null, answer = null, feedback = null, reviewAdmissionRef = null, publicationApproved = false, requirementsApproved = false, designApproved = false, restart = false, userRevision = false, planId = null, repairReceipt = null, approvalAnswer = null, e2eRequest = null, testDefectFailure = null, reopenFor = null, requestedStageBinding = null }) {
+export async function prepareStageInput({ root, session, worktreeRef = null, workflowRef, stageId, codexSessionId, orchestratorSession = null, answer = null, feedback = null, reviewAdmissionRef = null, publicationApproved = false, requirementsApproved = false, designApproved = false, restart = false, userRevision = false, revisionDirectives = null, planId = null, repairReceipt = null, approvalAnswer = null, e2eRequest = null, testDefectFailure = null, reopenFor = null, requestedStageBinding = null }) {
   if (stageId === 'e2e-test' && !e2eRequest) throw new Error('E2E stage requires an approved request');
   if (stageId !== 'e2e-test' && e2eRequest) throw new Error('E2E request applies only to e2e-test');
   if (userRevision && (feedback === null || !USER_REVISION_STAGES.has(stageId))) throw new Error('User revision requires feedback for a requirements revision stage, a tactical design stage, a pre-publication tactical implementation stage, to-ticket or implement-wrapper');
+  if (revisionDirectives !== null) {
+    const names = typeof revisionDirectives === 'object' && !Array.isArray(revisionDirectives) ? Object.keys(revisionDirectives) : [];
+    if (!userRevision || !REQUIREMENTS_REVISION_STAGES.includes(stageId) || !names.length || names.some((id) => !REQUIREMENTS_REVISION_STAGES.includes(id) || typeof revisionDirectives[id] !== 'string' || !revisionDirectives[id].trim()) || revisionDirectives[stageId] !== feedback) throw new Error('수정 지시에는 사용자 수정이 필요합니다. 가장 앞 단계가 자기 피드백을 가져야 하고, 지정된 모든 단계에 비어 있지 않은 지시가 있어야 합니다');
+  }
   if (userRevision && stageId === 'implement-wrapper' && (!planId || !repairReceipt || !approvalAnswer)) throw new Error('Implementation revision requires a plan, failure receipt and approval answer');
   if (requirementsApproved && stageId !== TACTICAL_DESIGN_STAGES[0]) throw new Error(`Requirements approval is only valid for ${TACTICAL_DESIGN_STAGES[0]}`);
   if (designApproved && !designApprovalSource(stageId)) throw Object.assign(new Error(`Design approval is only valid for ${DESIGN_APPROVAL_CHAIN.slice(1).join(', ')}`), { design_stage: stageId });
@@ -647,7 +651,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   const userRevisionWaiting = userRevision && previous?.result_ref && (previous.status === 'completed' && previous.code === 'OK' || previous.status === 'waiting' && previous.code === 'USER_DECISION_REQUIRED');
   if (userRevision && !userRevisionWaiting) throw new Error('User revision requires a completed stage or one waiting on its question');
   if (userRevision && Object.values(state.stages).some((item) => item?.status === 'running')) throw new Error('User revision cannot start while another stage is running');
-  if (requirementsRevision) markRequirementsRevision(structuredClone(state), stageId, previous.execution_id, null, null);
+  if (requirementsRevision) markRequirementsRevision(structuredClone(state), stageId, previous.execution_id, null, null, revisionDirectives ?? {});
   let conversation = {};
   let interruptedAnswers;
   // The owner of a gap, or a stage a rewind marked stale, is a finished stage that is edited forward from its own result.
@@ -877,6 +881,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     ? { answer: approvalAnswer, source: { stage_id: 'tactical-ui', execution_id: tacticalUiFlowDecision.execution_id, question_id: tacticalUiFlowDecision.question_id } }
     : { answer: approvalAnswer, source: { stage_id: 'orchestrator_transcript' } };
   if (requirementsRevision) input.context.requirements_revision_from = previous.execution_id;
+  if (requirementsRevision && revisionDirectives) input.context.revision_directives = revisionDirectives;
   if (staleMark) {
     input.context.revalidation_mark = staleMark.reopened_for;
     if (staleMark.reason === 'user_revision') input_refs.push({ base: 'session', path: `runtime/executions/${staleMark.reopened_for}/feedback.json`, kind: 'upstream_user_revision' });

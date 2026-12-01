@@ -87,6 +87,11 @@ test('installed Claude hooks hand the existing tactical data draft to review and
     const review = hook('.harness/scripts/harness-agent-event.mjs', { hook_event_name: event, agent_id: 'independent-reviewer-two', agent_type: 'tactical_contract_reviewer', ...(event === 'SubagentStop' ? { last_assistant_message: JSON.stringify({ verdict: 'pass', findings: [] }) } : {}) });
     assert.equal(review.status, 0, review.stderr);
   }
+  // The design consistency sweep runs after the contract review; a clean sweep lets the draft complete.
+  for (const event of ['SubagentStart', 'SubagentStop']) {
+    const sweep = hook('.harness/scripts/harness-agent-event.mjs', { hook_event_name: event, agent_id: 'design-sweep-reviewer', agent_type: 'design_consistency_reviewer', ...(event === 'SubagentStop' ? { last_assistant_message: JSON.stringify({ conflicts: [] }) } : {}) });
+    assert.equal(sweep.status, 0, sweep.stderr);
+  }
   const finished = flow.finishStage(started);
   assert.equal(finished.status, 0, finished.stderr || finished.stdout);
   assert.equal(JSON.parse(finished.stdout).status, 'completed');

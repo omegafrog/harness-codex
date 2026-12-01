@@ -533,6 +533,15 @@ export async function finishStageWorker(event) {
     await writeRecord(root, { ...record, status: 'contract_review_handoff', envelope });
     return { recorded: envelope };
   }
+  if (record.stage_id === 'tactical-data' && finished.out?.status === 'gate_error' && finished.out.gate === 'design_consistency_check' && ['MISSING', 'STALE', 'INVALID', 'UNVERIFIED'].includes(finished.out.errors?.[0]?.reason)) {
+    const { findExecutionInput } = await import('./execution-input.mjs');
+    const { input } = await findExecutionInput(root, record.execution_id);
+    const { resolveSkillBinding } = await import('./stage-runtime.mjs');
+    const binding = await resolveSkillBinding({ root, skill: 'design-consistency-review', executionProvider: 'claude-code' });
+    const envelope = { status: 'review_dispatch_required', code: 'REVIEW_REQUIRED', stage_id: record.stage_id, execution_id: record.execution_id, review: { agent_profile: 'design_consistency_reviewer', workspace_root: root, plan_set_id: input.context.plan_set_id, execution_id: record.execution_id, binding, output_contract: 'Reply with exactly one JSON object as your final message, no prose, no code fence: {"conflicts":[...]} as specified by the design-consistency-review GUIDE.' }, next: `Dispatch the fresh design_consistency_reviewer with the supplied binding and review context. After it stops, run ${NATIVE} finish --execution-id ${record.execution_id}.` };
+    await writeRecord(root, { ...record, status: 'contract_review_handoff', envelope });
+    return { recorded: envelope };
+  }
   if (repairable(finished)) return repair(repairReason(finished));
   const envelope = await envelopeOf(finished, record);
   await writeRecord(root, { ...record, status: finished.status === 0 && envelope.code ? 'finished' : finished.status === 0 ? 'handoff' : 'failed', envelope });
