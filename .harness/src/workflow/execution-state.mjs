@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { resolveSkillSession, readSkillSessionJson } from './stage-runtime.mjs';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
-import { refreshWorkflowProgress } from './startup-state.mjs';
+import { currentClaudeHost, refreshWorkflowProgress } from './startup-state.mjs';
 import { parseWorktreeRecord, recordWorktreeStage } from './worktrees.mjs';
 import { REQUIREMENTS_REVISION_STAGES, WORKTREE_STAGE, preSpecOrderViolation, tacticalImplementationOrderViolation } from './worktree-stages.mjs';
 import { markRequirementsRevision, resolveReopen, retainUnchangedStages, revalidationTree } from './stage-reopen.mjs';
@@ -66,6 +66,7 @@ export async function recordExecutionState({ root, input, binding, status, code 
   const orchestratorSessionId = input.context?.orchestrator_session_id || codexSessionId;
   const orchestratorProvider = input.context?.orchestrator_provider || (codexSessionId ? 'codex' : null);
   const stage = input.context?.stage_id || input.skill;
+  const claudeHost = nativeClaim && orchestratorProvider === 'claude-code' ? await currentClaudeHost(root) : null;
   if ((orchestratorSessionId && !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(orchestratorSessionId)) || (orchestratorProvider && !['codex', 'claude-code'].includes(orchestratorProvider)) || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(stage)) throw new Error('Invalid orchestrator session or stage ID');
   // Every path that records a stage as completed ends here, so the requirements and tactical design gates cannot be
   // accepted without the gate on the whole tactical-design.md. The earlier tactical stages are not gated.
@@ -164,8 +165,9 @@ export async function recordExecutionState({ root, input, binding, status, code 
     if (status === 'running') {
       if (input.skill === 'workflow-compose' && priorWorkflowStatus) entry.prior_workflow_status = priorWorkflowStatus;
       entry.started_at = previous?.execution_id === input.execution_id && previous.status === 'running' ? previous.started_at || now : now;
-      if (previous?.execution_id !== input.execution_id) { delete entry.native_managed; delete entry.native_finished; delete entry.native_agent_id; delete entry.native_agent_session_id; delete entry.finished_at; delete entry.taken_over; delete entry.stale; delete entry.revalidation_tree; }
+      if (previous?.execution_id !== input.execution_id) { delete entry.native_managed; delete entry.native_finished; delete entry.native_agent_id; delete entry.native_agent_session_id; delete entry.claude_host; delete entry.finished_at; delete entry.taken_over; delete entry.stale; delete entry.revalidation_tree; }
       if (nativeClaim) entry.native_managed = true;
+      if (claudeHost && claudeHost.sessionId === orchestratorSessionId) entry.claude_host = claudeHost;
       if (rewindTree) entry.revalidation_tree = rewindTree;
       if (nativeClaim && stage === WORKTREE_STAGE.DOMAIN_MODEL && input.context?.requirements_approval?.execution_id) entry.requirements_approval = input.context.requirements_approval.execution_id;
       if (nativeClaim && input.context?.design_approval?.execution_id) entry.design_approval = input.context.design_approval;

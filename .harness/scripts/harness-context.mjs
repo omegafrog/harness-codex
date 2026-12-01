@@ -82,6 +82,11 @@ try {
   let recoveryNext = null;
   const stageId = state?.current_stage;
   const entry = state?.stages?.[stageId];
+  const callerProvider = routing?.provider || (await import(new URL('../../.harness/src/workflow/agent-config.mjs', import.meta.url))).runtimeAgentProvider() || 'codex';
+  const callerSessionId = routing?.session_id || (callerProvider === 'claude-code'
+    ? await (await import(new URL('../../.harness/src/workflow/startup-state.mjs', import.meta.url))).currentClaudeSession(ctx.root).catch(() => null)
+    : process.env.CODEX_THREAD_ID || null);
+  const foreign = foreignRunningStage(state, { provider: callerProvider, sessionId: callerSessionId });
   if ((!entryMode || (routing.decision_hint === 'resume_candidate' && routing.session_verified))
       && ctx.worktree_ref && state?.orchestrator_provider === 'codex' && state.orchestrator_session_id
       && state.orchestrator_session_id === process.env.CODEX_THREAD_ID
@@ -94,10 +99,10 @@ try {
     }
   }
   // A Claude Code worker that ended on an API error (usage limit, overload) left its stage running: dispatching the stage again is enough.
-  if (!recoveryNext && state?.orchestrator_provider !== 'codex' && stageId && entry?.status === 'running' && entry.native_managed && !entry.result_ref) {
+  if (state?.orchestrator_provider !== 'codex' && stageId && entry?.status === 'running' && entry.native_managed && !entry.result_ref) {
     const dispatch = await import(new URL('../../.harness/src/workflow/claude-stage-dispatch.mjs', import.meta.url).href);
     const currentSession = routing?.session_id ?? await (await import(new URL('../../.harness/src/workflow/startup-state.mjs', import.meta.url))).currentClaudeSession(ctx.root).catch(() => null);
-    if (dispatch.deadWorkerOfStage({ root: ctx.root, state, stage: stageId, currentSessionId: currentSession })) recoveryNext = `${stageId}'s worker ended on an API error and recorded no result. Dispatch the stage again: Agent(subagent_type: "workflow_stage", prompt: "harness-stage: ${stageId}"). The runner records the failure and starts a fresh execution itself; do not inspect or fail anything first.`;
+    if (!recoveryNext && !foreign && dispatch.deadWorkerOfStage({ root: ctx.root, state, stage: stageId, currentSessionId: currentSession })) recoveryNext = `${stageId}'s worker ended on an API error and recorded no result. Dispatch the stage again: Agent(subagent_type: "workflow_stage", prompt: "harness-stage: ${stageId}"). The runner records the failure and starts a fresh execution itself; do not inspect or fail anything first.`;
   }
   const staleOrder = staleStages(state);
   const awaitingApproval = stageId === 'bounded-context' && ctx.plan_set_id && existsSync(join(ctx.root, 'docs/specs', ctx.plan_set_id, 'requirements.md'));
@@ -109,7 +114,6 @@ try {
   const revalidationNext = entry?.status === 'completed' && entry.code === 'OK' && (staleOrder.length || awaitingApproval || awaitingDesign)
     ? finishNext({ status: entry.status, code: entry.code, stageId, executionId: entry.execution_id, staleOrder, requirementsPresent: Boolean(awaitingApproval), requirementsRecheck, requirementsDefaults, designApprovalNeeded: awaitingDesign, designBlocker, provider: state?.orchestrator_provider || 'codex' })
     : null;
-  const foreign = foreignRunningStage(state);
   const next = recoveryNext || (foreign ? takeoverStep(foreign) : revalidationNext);
   if (entryMode) {
     const resuming = routing.decision_hint === 'resume_candidate' && routing.session_verified;
@@ -146,6 +150,6 @@ try {
       plans, implementation_reviews: reviews,
       ...worktrees,
     };
-    output(withDispatchHint(verbose ? context : compactContext(context), state?.orchestrator_provider));
+    output(withDispatchHint(verbose ? context : compactContext(context), callerProvider));
   }
 } catch (error) { process.stderr.write(`${error.message}\n`); process.exitCode = 1; }

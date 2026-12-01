@@ -289,17 +289,24 @@ export async function refreshWorkflowProgress(observed, event) {
   return progress;
 }
 
-// Claude's live registry ties the session to an ancestor process, not to whichever transcript was updated last.
-export async function currentClaudeSession(root) {
+async function localProcessDomain() {
   if (process.platform !== 'linux') return null;
   const { readlink } = await import('node:fs/promises');
+  try {
+    const machine = (await readFile('/etc/machine-id', 'utf8').catch(() => readFile('/var/lib/dbus/machine-id', 'utf8'))).trim();
+    const boot = (await readFile('/proc/sys/kernel/random/boot_id', 'utf8')).trim();
+    const pidNamespace = await readlink('/proc/self/ns/pid');
+    return machine && boot ? { machine, boot, pidNamespace } : null;
+  } catch { return null; }
+}
+
+// Claude's live registry ties the session to an ancestor process, not to whichever transcript was updated last.
+export async function currentClaudeHost(root) {
+  const local = await localProcessDomain();
+  if (!local) return null;
+  const domain = `linux:${local.machine}:${local.pidNamespace}`;
   const base = process.env.CLAUDE_CONFIG_DIR || join(process.env.HOME || '', '.claude');
   const workspace = await realpath(root);
-  let machine, domain;
-  try {
-    machine = (await readFile('/etc/machine-id', 'utf8').catch(() => readFile('/var/lib/dbus/machine-id', 'utf8'))).trim();
-    domain = `linux:${machine}:${await readlink('/proc/self/ns/pid')}`;
-  } catch { return null; }
   let pid = process.ppid;
   const seen = new Set();
   while (pid > 1 && !seen.has(pid)) {
@@ -309,8 +316,24 @@ export async function currentClaudeSession(root) {
     let entry;
     try { entry = JSON.parse(await readFile(join(base, 'sessions', `${pid}.json`), 'utf8')); } catch { entry = null; }
     const comm = await readFile(`/proc/${pid}/comm`, 'utf8').then((value) => value.trim(), () => '');
-    if (comm === 'claude' && entry?.pid === pid && entry.pidDomain === domain && entry.procStart === stat[19] && entry.cwd === workspace && /^[0-9a-f-]{36}$/i.test(entry.sessionId || '')) return entry.sessionId;
+    if (comm === 'claude' && entry?.pid === pid && entry.pidDomain === domain && entry.procStart === stat[19] && entry.cwd === workspace && /^[0-9a-f-]{36}$/i.test(entry.sessionId || '')) return { ...local, pid, start: stat[19], sessionId: entry.sessionId };
     pid = Number(stat[1]);
   }
   return null;
+}
+
+export const currentClaudeSession = async (root) => (await currentClaudeHost(root))?.sessionId ?? null;
+
+export async function claudeHostState(host, sessionId) {
+  if (host?.sessionId !== sessionId || !Number.isSafeInteger(host?.pid) || host.pid <= 1 || !/^\d+$/.test(host.start || '') || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(host.boot || '')) return 'unknown';
+  const local = await localProcessDomain();
+  if (!local || host.machine !== local.machine) return 'unknown';
+  if (host.boot !== local.boot) return 'stopped';
+  if (host.pidNamespace !== local.pidNamespace) return 'unknown';
+  try {
+    const stat = (await readFile(`/proc/${host.pid}/stat`, 'utf8')).split(') ').at(-1).split(' ');
+    return stat[19] !== host.start || ['Z', 'X'].includes(stat[0]) ? 'stopped' : 'running';
+  } catch (error) {
+    return error.code === 'ENOENT' ? 'stopped' : 'unknown';
+  }
 }

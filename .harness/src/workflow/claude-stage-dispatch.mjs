@@ -285,10 +285,11 @@ export function deadWorkerEvidence({ root, record, currentSessionId = null, tran
 const readStateSync = (root) => { try { return JSON.parse(readFileSync(join(sessionOf(root), 'runtime/orchestrator/state.json'), 'utf8')); } catch { return null; } };
 
 // The dead worker (record and evidence) of the stage the workflow state records as running, or null.
-export function deadWorkerOfStage({ root, state = readStateSync(root), stage, currentSessionId = null, transcriptPath = null, now }) {
+export function deadWorkerOfStage({ root, state = readStateSync(root), stage, parentSessionId = state?.orchestrator_session_id, currentSessionId = null, transcriptPath = null, now }) {
   const entry = state?.stages?.[stage];
   if (!entry || entry.status !== 'running' || !entry.native_managed || entry.result_ref || !SAFE_ID.test(entry.execution_id || '')) return null;
-  const record = readRecords(root).find((item) => item.execution_id === entry.execution_id && item.status === 'bound');
+  const record = readRecords(root).find((item) => item.execution_id === entry.execution_id && item.status === 'bound'
+    && (!parentSessionId || item.session_id === parentSessionId) && item.agent_id === entry.native_agent_id);
   const evidence = record && deadWorkerEvidence({ root, record, currentSessionId, transcriptPath, now });
   return evidence ? { record, ...evidence } : null;
 }
@@ -343,7 +344,7 @@ export async function admitStageDispatch(event) {
   if (!isHarnessWorktree(root)) return { deny: `Stage dispatch refused: ${root} is not a Harness workflow worktree with the installed stage runner. Change to the workflow worktree first.` };
   // A worker that ended on an API error left its stage `running`: the runner fails it and launches the stage again in this call.
   let launchArgs = call.args;
-  const dead = call.stage ? deadWorkerOfStage({ root, stage: call.stage, currentSessionId: event.session_id, transcriptPath: event.transcript_path }) : null;
+  const dead = call.stage && !call.args.includes('--take-over') ? deadWorkerOfStage({ root, stage: call.stage, currentSessionId: event.session_id, transcriptPath: event.transcript_path }) : null;
   if (dead) {
     if (await failWorkerOnApiError(root, dead.record, dead.message, { keepOnError: true }) && !launchArgs.includes('--feedback')) launchArgs = [...launchArgs, '--feedback', DEAD_WORKER_FEEDBACK];
   }

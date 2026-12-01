@@ -12,11 +12,13 @@ import { executionInputAbsolutePath } from '../../.harness/src/workflow/executio
 import { recordExecutionState } from '../../.harness/src/workflow/execution-state.mjs';
 import { readExecutionInput, readSkillSessionJson, resolveAgentSandbox, resolveSkillBinding, stageAgentProfile, resolveWorkflowStage, validateSkillInput } from '../../.harness/src/workflow/stage-runtime.mjs';
 import { sessionOutputPath, stageExecutionPaths } from '../../.harness/src/workflow/session-output.mjs';
-import { archiveWriterComposition, authorsOwnDocuments, persistAuthoredBatch, assertStageDocumentWriterCompleted, assertUnsubmittedWriterStopped, authenticateWriterCommand, bindStageDocumentWriter, finishedWriterBatch, prepareStageDocumentDrafts, prepareWriterBrief, readWriterAssignment, readWriterBatch, receiveWriterComposition, rollbackStageDocumentWrite, stageDocumentBatch, stageDocumentPolicy, writeStageDocumentBatch } from '../../.harness/src/workflow/stage-documents.mjs';
+import { archiveWriterComposition, authorsOwnDocuments, persistAuthoredBatch, assertStageDocumentWriterCompleted, assertUnsubmittedWriterStopped, authenticateWriterCommand, bindStageDocumentWriter, finishedWriterBatch, prepareStageDocumentDrafts, prepareWriterBrief, readWriterAssignment, readWriterBatch, receiveWriterComposition, rollbackStageDocumentWrite, stageDocumentBatch, stageDocumentDrafts, stageDocumentPolicy, writeStageDocumentBatch } from '../../.harness/src/workflow/stage-documents.mjs';
 import { validateOutputFormat, writeOutputSchema } from '../../.harness/src/workflow/output-schema.mjs';
 import { writeImplementationCheckpoint } from '../../.harness/src/workflow/stage-checkpoint.mjs';
 import { preSpecOrderViolation, tacticalImplementationOrderViolation } from '../../.harness/src/workflow/worktree-stages.mjs';
 import { isOrchestratorConversation, orchestratorOf, workerEndedOutcome } from '../../.harness/src/workflow/worker-outcome.mjs';
+import { currentClaudeSession } from '../../.harness/src/workflow/startup-state.mjs';
+import { runtimeAgentProvider } from '../../.harness/src/workflow/agent-config.mjs';
 import { CODEX_RESEND, CODEX_WAIT, TAKEOVER_FEEDBACK, codexTaskName, contextCommand, compactFinished, compactStarted, extractVerbose, foreignRunningStage, formatErrorResult, gateErrorResult, launchAttemptDirectory, launchChildError, launchResult, compactPrepared, nativeCommand, nativeReceiveCommand, outputMissingResult, receiveRecoveryError, takeoverStep, writeError } from '../../.harness/src/workflow/stage-cli.mjs';
 
 // What the error output needs to know about this call.
@@ -221,7 +223,12 @@ async function launchStage(requestedArgs, verbose) {
     if (!succeeded(takeover) || taken?.status !== 'ready' || taken.stage_id !== takeOverId || !validExecutionId(taken.execution_id)) throw await launchFailure(takeover);
     // The resumed run builds the same ticket: --plan from the caller, else the plan the interrupted run recorded.
     const plan = takeOver.plan || taken.plan_id;
-    const recoveryFeedback = taken.rejected_feedback_path ? `${TAKEOVER_FEEDBACK} The prior completion gate rejected the result. Read the persisted rejection at ${taken.rejected_feedback_path} and repair those findings; preserve the existing draft and answers, and rerun any required independent review.` : TAKEOVER_FEEDBACK;
+    const takeoverWorkspace = await launchWorkspace();
+    const takeoverRoot = takeoverWorkspace?.root;
+    const priorDrafts = taken.execution_id && takeoverRoot ? await stageDocumentDrafts(takeoverRoot, taken.execution_id).catch(() => []) : [];
+    const priorDraft = priorDrafts.length ? sessionOutputPath(takeoverRoot, `runtime/executions/${taken.execution_id}/document-drafts/workspace`, { create: false }) : null;
+    const draftNote = priorDraft ? ` Reuse the saved document drafts from the interrupted execution at ${priorDraft} as source material; do not overwrite them automatically.` : '';
+    const recoveryFeedback = `${TAKEOVER_FEEDBACK}${draftNote}${taken.rejected_feedback_path ? ` The prior completion gate rejected the result. Read the persisted rejection at ${taken.rejected_feedback_path} and repair those findings; preserve the existing draft and answers, and rerun any required independent review.` : ''}`;
     args = ['--stage-id', takeOverId, ...(plan ? ['--plan', plan] : []), '--feedback', recoveryFeedback, ...bindingArgs];
   }
   const prepare = run('harness-prepare-input.mjs', [...args, '--verbose'], 'prepare');
@@ -493,12 +500,13 @@ try {
       finally { if (file) await file.close(); }
       // Which conversation owns the run, what the agent's own transcript says, and the next step when another (ended)
       // conversation started it: this one cannot wait for or finish an agent it did not spawn, so it takes the stage over.
-      const here = process.env.CODEX_THREAD_ID || null;
+      const provider = runtimeAgentProvider();
+      const here = provider === 'claude-code' ? await currentClaudeSession(root) : process.env.CODEX_THREAD_ID || null;
       const nativeOutcome = codexOutcome?.outcome?.status || null;
-      const foreign = foreignRunningStage(workflowState, here);
+      const foreign = foreignRunningStage(workflowState, { provider, sessionId: here });
       const finishable = foreign && nativeOutcome === 'completed' && existsSync(paths.files.raw) && statSync(paths.files.raw).size > 0;
       const next = finishable ? `Its agent completed and wrote its output; record it: ${nativeCommand('finish', id)}` : foreign ? takeoverStep(foreign) : null;
-      process.stdout.write(`${JSON.stringify({ status: current.status, execution_id: id, agent_id: current.native_agent_id || null, thread_id: threadId, observation, ...(nativeOutcome ? { native_outcome: nativeOutcome } : {}), ...(input.context?.requested_stage_binding ? { requested_binding: input.context.requested_stage_binding, model_attestation: modelAttestation, ...(modelAttestation?.status === 'captured' ? { observed_bindings: modelAttestation.turns.map(({ model, reasoning_effort, turn_id }) => ({ model, reasoning_effort, turn_id })) } : {}) } : {}), ...(here && workflowState.orchestrator_session_id ? { session: workflowState.orchestrator_session_id === here ? 'this' : 'other' } : {}), output_path: paths.files.raw, schema_path: paths.files.schema, ...(current.native_agent_id ? { receive_command: nativeReceiveCommand(id, current.native_agent_id) } : {}), ...(next ? { next } : {}) })}\n`);
+      process.stdout.write(`${JSON.stringify({ status: current.status, execution_id: id, agent_id: current.native_agent_id || null, thread_id: threadId, observation, ...(nativeOutcome ? { native_outcome: nativeOutcome } : {}), ...(input.context?.requested_stage_binding ? { requested_binding: input.context.requested_stage_binding, model_attestation: modelAttestation, ...(modelAttestation?.status === 'captured' ? { observed_bindings: modelAttestation.turns.map(({ model, reasoning_effort, turn_id }) => ({ model, reasoning_effort, turn_id })) } : {}) } : {}), ...(here && workflowState.orchestrator_session_id ? { session: workflowState.orchestrator_session_id === here && workflowState.orchestrator_provider === provider ? 'this' : 'other' } : {}), output_path: paths.files.raw, schema_path: paths.files.schema, ...(current.native_agent_id ? { receive_command: nativeReceiveCommand(id, current.native_agent_id) } : {}), ...(next ? { next } : {}) })}\n`);
       process.exit(0);
     }
     if (action === 'bind') {

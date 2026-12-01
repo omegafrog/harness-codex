@@ -33,7 +33,7 @@ export async function workerEndedOutcome({ root, provider, parentSessionId, stag
     return { status: outcome.status, reason: outcome.error || 'Native agent was interrupted by the host', error: outcome.error || null };
   }
   if (provider === 'claude-code') {
-    const dead = deadWorkerOfStage({ root, state: { stages: { [stageId]: entry } }, stage: stageId, currentSessionId });
+    const dead = deadWorkerOfStage({ root, state: { stages: { [stageId]: entry } }, stage: stageId, parentSessionId, currentSessionId });
     return dead ? { status: 'interrupted', reason: dead.reason, error: dead.message } : null;
   }
   return null;

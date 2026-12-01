@@ -109,6 +109,9 @@ test('a rejected completed result can be taken over with its gate feedback', asy
   const { run, ok, launched, writeParent, writeAgent } = f;
   await writeParent();
   await writeAgent({ type: 'event_msg', payload: { type: 'task_complete', turn_id: 'turn-1', last_agent_message: '{}' } });
+  const draft = join(f.session, 'runtime/executions', launched.execution_id, 'document-drafts/workspace');
+  await mkdir(draft, { recursive: true });
+  await writeFile(join(draft, 'requirements.md'), 'saved draft');
   await writeFile(launched.output_path, '{}');
   const feedback = join(launched.output_path, '..', 'feedback.json');
   await writeFile(feedback, JSON.stringify({ gate_rejections: [{ gate: 'requirements', errors: [{ message: 'review again' }] }] }));
@@ -116,6 +119,8 @@ test('a rejected completed result can be taken over with its gate feedback', asy
   assert.equal(taken.status, 'launched');
   assert.match(taken.taken_over.verified, /rejected by the completion gate/);
   assert.match(await readFile(taken.feedback_path, 'utf8'), /feedback\.json/);
+  assert.match(await readFile(taken.feedback_path, 'utf8'), /saved document draft/);
+  assert.equal(await readFile(join(draft, 'requirements.md'), 'utf8'), 'saved draft', 'takeover leaves the prior draft untouched');
 });
 
 test('installed consumer: a new conversation takes over a stage its closed predecessor left running, only when that run provably ended', async (t) => {
@@ -166,7 +171,7 @@ test('installed consumer: a new conversation takes over a stage its closed prede
   assert.deepEqual(own0.next, ['node .harness/scripts/harness-context.mjs']);
   await untouched(entry);
   const unset = spawnSync(process.execPath, [join(workspace, '.harness/scripts', NATIVE), ...takeover], { cwd: workspace, encoding: 'utf8', env: { ...process.env, CODEX_THREAD_ID: '' } });
-  assert.match(refusal(unset).why, /could not identify the calling conversation: no Codex conversation \(CODEX_THREAD_ID is not set\)/);
+  assert.match(refusal(unset).why, /id of the current Codex conversation \(CODEX_THREAD_ID\), which is not set/);
   const codexOnly = spawnSync(process.execPath, [join(workspace, '.harness/scripts', NATIVE), ...takeover], { cwd: workspace, encoding: 'utf8', env: { ...process.env, HARNESS_PROVIDER_ID: 'codex', CODEX_THREAD_ID: '' } });
   assert.match(refusal(codexOnly).why, /id of the current Codex conversation \(CODEX_THREAD_ID\)/);
   assert.match(refusal(run(NATIVE, [...takeover, '--answer', 'no'])).error, /must be requested alone/);
@@ -224,7 +229,7 @@ test('installed consumer: a new conversation takes over a stage its closed prede
   // The earlier answers and the interrupted run's input travel with the new execution.
   const executions = join(session, 'runtime/executions', taken.execution_id);
   assert.equal(await readFile(join(executions, 'answers.json'), 'utf8'), answers, 'the answers already given are kept');
-  assert.equal(JSON.parse(await readFile(join(executions, 'feedback.json'), 'utf8')).feedback, TAKEOVER_FEEDBACK);
+  assert.match(JSON.parse(await readFile(join(executions, 'feedback.json'), 'utf8')).feedback, new RegExp(`^${TAKEOVER_FEEDBACK.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
   const input = JSON.parse(await readFile(taken.input_path, 'utf8'));
   assert.equal(input.context.orchestrator_session_id, fresh);
   assert.ok(input.input_refs.some((reference) => reference.kind === 'previous_execution_input'));
@@ -304,6 +309,9 @@ test('installed consumer: the two steps and a repeated command are safe, and an 
   await release();
   // With no binding and no post-claim spawn event, the closed parent transcript proves no child is running.
   await writeParent();
+  const savedDraft = join(f.session, 'runtime/executions', launched.execution_id, 'document-drafts/workspace');
+  await mkdir(savedDraft, { recursive: true });
+  await writeFile(join(savedDraft, 'requirements.md'), 'draft from interrupted run');
 
   // The mutation alone prints the exact next command; repeating it changes nothing and still names the same one.
   const first = ok(prepare(['--stage-id', STAGE, '--take-over-interrupted', 'true']));
@@ -311,7 +319,10 @@ test('installed consumer: the two steps and a repeated command are safe, and an 
   assert.equal(first.already_taken_over, undefined);
   assert.equal(first.previous_session_id, old);
   assert.match(first.verified, /no subagent started after the claim/);
-  assert.equal(first.next, `The interrupted run is recorded and this conversation is the orchestrator now. Start the stage again with a fresh execution: node .harness/scripts/${NATIVE} launch --stage-id ${STAGE} --feedback '${TAKEOVER_FEEDBACK}'`);
+  assert.match(first.next, new RegExp(`--feedback '${TAKEOVER_FEEDBACK} Reuse the saved document drafts from the interrupted execution at \.io/runtime/executions/${launched.execution_id}/document-drafts/workspace as source material; do not overwrite them automatically.'`));
+  const printedCommand = first.next.slice(first.next.indexOf(`node .harness/scripts/${NATIVE}`));
+  assert.equal(spawnSync('bash', ['-n', '-c', printedCommand]).status, 0, 'the prep-only next command is valid shell syntax');
+  assert.equal(await readFile(join(savedDraft, 'requirements.md'), 'utf8'), 'draft from interrupted run');
   const failed = (await readState()).stages[STAGE];
   assert.equal(failed.status, 'failed');
   assert.equal(failed.native_finished, true);
@@ -337,17 +348,18 @@ test('installed consumer: the two steps and a repeated command are safe, and an 
   assert.equal(treeGit('status', '--porcelain', '--untracked-files=all').trim(), '');
 });
 
-test('a takeover is offered only for a native stage that a Codex conversation left running, and every refusal explains itself', () => {
+test('a takeover is offered for a foreign native stage across providers, and every refusal explains itself', () => {
   const stage = { status: 'running', native_managed: true, execution_id: 'x-1' };
   const state = (overrides = {}) => ({ current_stage: STAGE, orchestrator_provider: 'codex', orchestrator_session_id: 'old-session', stages: { [STAGE]: { ...stage, ...overrides } } });
-  assert.equal(foreignRunningStage(state(), 'new-session').stage, STAGE);
-  assert.equal(foreignRunningStage(state(), 'old-session'), null, 'the conversation that started it');
-  assert.equal(foreignRunningStage(state(), null), null, 'no conversation id');
+  assert.equal(foreignRunningStage(state(), { provider: 'codex', sessionId: 'new-session' }).stage, STAGE);
+  assert.equal(foreignRunningStage(state(), { provider: 'codex', sessionId: 'old-session' }), null, 'the conversation that started it');
+  assert.equal(foreignRunningStage(state(), { provider: 'claude-code', sessionId: 'new-session' }).stage, STAGE, 'a Claude Code caller can take over a Codex stage');
+  assert.equal(foreignRunningStage(state(), { provider: 'claude-code', sessionId: null }), null, 'unknown Claude session');
   const before = process.env.HARNESS_PROVIDER_ID;
   process.env.HARNESS_PROVIDER_ID = 'claude-code';
-  try { assert.equal(foreignRunningStage(state(), null)?.stage, STAGE, 'a Claude Code conversation never owns a Codex-started stage'); }
+  try { assert.equal(foreignRunningStage({ ...state(), orchestrator_provider: 'claude-code' }, { provider: 'claude-code', sessionId: 'new-session' })?.stage, STAGE, 'a known different Claude session can resume a Claude stage'); }
   finally { if (before === undefined) delete process.env.HARNESS_PROVIDER_ID; else process.env.HARNESS_PROVIDER_ID = before; }
-  assert.equal(foreignRunningStage({ ...state(), orchestrator_provider: 'claude-code' }, 'new-session'), null);
+  assert.equal(foreignRunningStage({ ...state(), orchestrator_provider: 'claude-code' }, { provider: 'codex', sessionId: 'new-session' })?.stage, STAGE, 'Codex caller can take over a foreign Claude stage');
   assert.equal(foreignRunningStage(state({ status: 'waiting' }), 'new-session'), null);
   assert.equal(foreignRunningStage(state({ native_managed: false }), 'new-session'), null);
   assert.equal(foreignRunningStage(state({ result_ref: 'r' }), 'new-session'), null);
@@ -359,7 +371,7 @@ test('a takeover is offered only for a native stage that a Codex conversation le
     'Takeover refused: this conversation started stakeholder-analysis itself, so its agent is waited for here, not taken over',
     'Takeover refused: stakeholder-analysis must be the current native stage and be running without a result (it is completed)',
     'Takeover refused: this command needs the id of the current Codex conversation (CODEX_THREAD_ID), which is not set',
-    'Takeover refused: only a stage that a Codex conversation started can be taken over by another conversation (Codex or Claude Code)',
+    'Takeover refused: only a stage started by a supported conversation can be taken over by another conversation',
     'Takeover refused: this command needs the id of the current Claude Code session, which was not found for this worktree',
     'Takeover refused: another stage is running',
     'Taking over an interrupted stage must be requested alone',
@@ -499,10 +511,57 @@ test('a Claude Code stage whose worker has not ended on an API error is not take
     try { await takeOverInterruptedStage({ root: ${JSON.stringify(workspace)}, session: ${JSON.stringify(session)}, stageId: ${JSON.stringify(STAGE)}, provider: 'claude-code', sessionId: ${JSON.stringify(randomUUID())} }); } catch (error) { console.error(error.message); process.exit(1); }`;
   const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], { cwd: workspace, encoding: 'utf8' });
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /the Claude Code worker of this stage has not ended on an API error; wait until it ends/);
+  assert.match(result.stderr, /no recorded Claude Code process exit or terminal worker API error could be verified/);
   assert.equal((await readState()).stages[STAGE].status, 'running');
   assert.equal((await readState()).orchestrator_session_id, old);
   assert.equal((await readState()).stages[STAGE].execution_id, entry.execution_id);
+});
+
+test('installed consumer verifies Claude owner process identity before takeover', async (t) => {
+  if (process.platform !== 'linux') return t.skip('Linux process identity verification');
+  const f = await interruptedWorkflow(t, { bind: false });
+  const { workspace, stateFile, readState, run, ok, fresh, old, entry } = f;
+  const { readFile } = await import('node:fs/promises');
+  const machine = (await readFile('/etc/machine-id', 'utf8')).trim();
+  const boot = (await readFile('/proc/sys/kernel/random/boot_id', 'utf8')).trim();
+  const pidNamespace = await (await import('node:fs/promises')).readlink('/proc/self/ns/pid');
+  const stat = (await readFile(`/proc/${process.pid}/stat`, 'utf8')).split(') ').at(-1).split(' ');
+  const state = await readState();
+  state.orchestrator_provider = 'claude-code';
+  state.stages[STAGE].claude_host = { machine, boot, pidNamespace, pid: process.pid, start: stat[19], sessionId: old };
+  await writeFile(stateFile, `${JSON.stringify(state, null, 2)}\n`);
+
+  const context = ok(run('harness-context.mjs', [], fresh));
+  assert.match(context.next, /--take-over true/, 'context offers provider-aware takeover');
+  const inspected = ok(run(NATIVE, ['inspect', '--execution-id', entry.execution_id], fresh));
+  assert.match(inspected.next, /--take-over true/, 'inspect offers the same takeover');
+
+  const live = run(PREPARE, ['--stage-id', STAGE, '--take-over-interrupted', 'true'], fresh);
+  assert.notEqual(live.status, 0);
+  assert.match(live.stderr, /Claude Code process that started this stage is still running/);
+  assert.equal((await readState()).stages[STAGE].status, 'running');
+
+  const changedBoot = await readState();
+  changedBoot.stages[STAGE].claude_host.boot = randomUUID();
+  await writeFile(stateFile, `${JSON.stringify(changedBoot, null, 2)}\n`);
+  const taken = ok(run(PREPARE, ['--stage-id', STAGE, '--take-over-interrupted', 'true'], fresh));
+  assert.equal(taken.status, 'ready');
+  assert.match(taken.verified, /host rebooted/);
+  assert.equal((await readState()).stages[STAGE].status, 'failed');
+
+  // A legacy Claude claim without host identity and without terminal API evidence fails closed.
+  const missing = await readState();
+  missing.stages[STAGE].status = 'running';
+  missing.stages[STAGE].native_finished = undefined;
+  delete missing.stages[STAGE].taken_over;
+  missing.stages[STAGE].claude_host = undefined;
+  missing.orchestrator_session_id = old;
+  missing.orchestrator_provider = 'claude-code';
+  await writeFile(stateFile, `${JSON.stringify(missing, null, 2)}\n`);
+  const noEvidence = run(PREPARE, ['--stage-id', STAGE, '--take-over-interrupted', 'true'], fresh);
+  assert.notEqual(noEvidence.status, 0);
+  assert.match(noEvidence.stderr, /no recorded Claude Code process exit or terminal worker API error could be verified/);
+  assert.equal((await readState()).stages[STAGE].status, 'running');
 });
 
 test('inspect treats 0-byte execution files as absent instead of failing on JSON', async (t) => {

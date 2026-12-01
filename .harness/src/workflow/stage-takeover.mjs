@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { parseWorktreeRecord } from './worktrees.mjs';
 import { readNativeCodexOutcome, readRolloutMetadata, readTranscriptEntries, resolveNativeCodexThread } from './native-context.mjs';
 import { transcriptInUse } from './requirements-restart.mjs';
-import { bindOrchestratorSession, currentClaudeSession, refreshWorkflowProgress } from './startup-state.mjs';
+import { bindOrchestratorSession, claudeHostState, currentClaudeSession, refreshWorkflowProgress } from './startup-state.mjs';
 import { runtimeAgentProvider } from './agent-config.mjs';
 import { workerEndedOutcome } from './worker-outcome.mjs';
 import { stageExecutionPaths } from './session-output.mjs';
@@ -19,18 +19,29 @@ const stopped = (reason) => new Error(`Running stage cannot be verified stopped:
 // A 0-byte output.json is what a killed host leaves; it holds nothing `finish` could record.
 const hasContent = (file) => existsSync(file) && statSync(file).size > 0;
 const sessionsDirectory = () => join(resolve(process.env.CODEX_HOME || join(process.env.HOME || '', '.codex')), 'sessions');
+const REJECTED_OUTPUT = 'the completed worker stopped and its latest output was rejected by the completion gate';
 
-// A native stage runs as a subagent inside the Codex conversation that spawned it, so the conversation's death kills the
-// stage and leaves it `running` with no result. Another conversation may continue it only when the old run provably
-// ended: the old orchestrator transcript belongs to this worktree and no process holds it open (a live Codex session keeps
-// its own transcript open), the stage's agent transcript is not held open either, and the agent did not finish with an
-// output that `finish` could still record. Returns what was verified.
+async function checkSubmittedOutput(root, entry) {
+  const paths = stageExecutionPaths(root, entry.execution_id, { create: false });
+  if (!hasContent(paths.files.raw)) return false;
+  let feedback;
+  try { feedback = JSON.parse(await readFile(paths.files.feedback, 'utf8')); } catch { /* no valid persisted rejection */ }
+  if (Array.isArray(feedback?.gate_rejections) && feedback.gate_rejections.length > 0 && statSync(paths.files.feedback).mtimeMs >= statSync(paths.files.raw).mtimeMs) return true;
+  throw refuse(`its native agent already completed and wrote its output; record it with ${nativeCommand('finish', entry.execution_id)}`);
+}
+
+// A native stage runs as a subagent inside its orchestrator. Another conversation may continue it only when the old
+// run provably ended: Codex uses transcript ownership/liveness; Claude uses claimed host identity or a terminal worker
+// API error. In either case no output may remain that `finish` could record. Returns what was verified.
 export async function verifyPreviousRunEnded({ root, session, state, entry, stageId, callerSessionId }) {
   if (state.orchestrator_provider === 'claude-code') {
-    // A Claude Code worker is provably ended only by its own transcript (an API error, quiet for a while).
-    const ended = await workerEndedOutcome({ root, provider: 'claude-code', parentSessionId: state.orchestrator_session_id, stageId, entry, currentSessionId: callerSessionId });
-    if (!ended) throw stopped('the Claude Code worker of this stage has not ended on an API error; wait until it ends');
-    return `the Claude Code worker ended on an API error (${ended.error || ended.reason})`;
+    const parent = state.orchestrator_session_id;
+    const host = await claudeHostState(entry.claude_host, parent);
+    const ended = await workerEndedOutcome({ root, provider: 'claude-code', parentSessionId: parent, stageId, entry, currentSessionId: callerSessionId });
+    if (host === 'running' && !ended) throw stopped('the Claude Code process that started this stage is still running; close it first');
+    if (host !== 'stopped' && !ended) throw stopped('no recorded Claude Code process exit or terminal worker API error could be verified');
+    if (await checkSubmittedOutput(root, entry)) return REJECTED_OUTPUT;
+    return ended ? `the Claude Code worker ended on an API error (${ended.error || ended.reason})` : 'the Claude Code process that started this stage exited or its host rebooted';
   }
   const parent = state.orchestrator_session_id;
   if (!UUID.test(parent || '')) throw stopped('the recorded orchestrator conversation has no Codex session id');
@@ -64,14 +75,9 @@ export async function verifyPreviousRunEnded({ root, session, state, entry, stag
   const expectedAgentPath = entry.native_agent_id.startsWith('/') ? entry.native_agent_id : `/root/${entry.native_agent_id}`;
   if (agentMetadata?.id !== thread || agentMetadata.cwd !== workspace || agentMetadata.parent_thread_id !== parent || spawn?.parent_thread_id !== parent || spawn.depth !== 1 || spawn.agent_path !== expectedAgentPath) throw stopped('the bound native agent transcript does not match this stage');
   const outcome = await readNativeCodexOutcome({ root, parentSessionId: parent, stage: entry });
-  const paths = stageExecutionPaths(root, entry.execution_id, { create: false });
-  if (outcome?.status === 'completed' && hasContent(paths.files.raw)) {
-    let feedback;
-    try { feedback = JSON.parse(await readFile(paths.files.feedback, 'utf8')); } catch { /* no valid persisted rejection */ }
-    const rejected = Array.isArray(feedback?.gate_rejections) && feedback.gate_rejections.length > 0 && statSync(paths.files.feedback).mtimeMs >= statSync(paths.files.raw).mtimeMs;
-    if (!rejected) throw refuse(`its native agent already completed and wrote its output; record it with ${nativeCommand('finish', entry.execution_id)}`);
+  if (outcome?.status === 'completed' && await checkSubmittedOutput(root, entry)) {
     if (parentOpen || await transcriptInUse(agentTranscript)) throw stopped('the rejected worker or its orchestrator session is still open');
-    return 'the completed worker stopped and its latest output was rejected by the completion gate';
+    return REJECTED_OUTPUT;
   }
   // A terminal worker outcome proves this execution stopped even if the host keeps
   // transcripts open. A completed output must still be finished, never discarded.
@@ -95,7 +101,7 @@ export async function callerIdentity(root, env = process.env) {
   return { provider: provider || null, sessionId: null };
 }
 
-// Moves a stage that a closed Codex conversation left `running` to `failed` (interrupted, nothing recorded as its result)
+// Moves a stage that a closed conversation left `running` to `failed` (interrupted, nothing recorded as its result)
 // and makes the calling conversation (Codex or Claude Code) the workflow's orchestrator, so the same stage can be launched again with a fresh
 // execution (`--feedback` resume: the previous input and answers are kept). Project files are never touched, so the
 // project tree must be clean; the old state is archived like a restart. Repeating the command for a stage this

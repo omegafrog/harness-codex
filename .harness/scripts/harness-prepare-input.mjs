@@ -89,7 +89,11 @@ try {
     assertRequestedProvider(await assertCodexHookTrusted(caller.provider || undefined));
     const taken = await takeOverInterruptedStage({ root, session: worktreeSession, stageId: options['stage-id'], ...caller });
     const requestedArgs = requestedStageBinding ? ` --stage-binding '${JSON.stringify(requestedStageBinding)}'` : '';
-    process.stdout.write(`${JSON.stringify({ ...taken, next: `The interrupted run is recorded and this conversation is the orchestrator now. Start the stage again with a fresh execution: ${launchCommand(options['stage-id'], `${taken.plan_id ? `--plan ${taken.plan_id} ` : ''}--feedback '${TAKEOVER_FEEDBACK}'${requestedArgs}`)}` })}\n`);
+    const { stageDocumentDrafts } = await import(new URL('stage-documents.mjs', base));
+    const hasDrafts = taken.execution_id && (await stageDocumentDrafts(root, taken.execution_id).catch(() => [])).length > 0;
+    const draftRef = hasDrafts ? `.io/runtime/executions/${taken.execution_id}/document-drafts/workspace` : null;
+    const feedback = draftRef ? `${TAKEOVER_FEEDBACK} Reuse the saved document drafts from the interrupted execution at ${draftRef} as source material; do not overwrite them automatically.` : TAKEOVER_FEEDBACK;
+    process.stdout.write(`${JSON.stringify({ ...taken, next: `The interrupted run is recorded and this conversation is the orchestrator now. Start the stage again with a fresh execution: ${launchCommand(options['stage-id'], `${taken.plan_id ? `--plan ${taken.plan_id} ` : ''}--feedback '${feedback}'${requestedArgs}`)}` })}\n`);
     process.exit(0);
   }
   await resolveSkillSession(root, session);

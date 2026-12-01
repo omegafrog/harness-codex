@@ -77,16 +77,20 @@ export function launchChildError({ phase, missingResult, command, preparedExecut
 export const TAKEOVER_FEEDBACK = 'The previous run of this stage was interrupted when the conversation that started it ended, and it recorded no result. Continue from the committed documents and the previous input, and keep any answers already given.';
 export const takeoverCommand = (stage) => launchCommand(stage, '--take-over true');
 
-// The current stage is a native run that a Codex conversation started and never finished, and this conversation (Codex
-// or Claude Code) did not spawn. Only that case can be taken over: this conversation cannot wait for, finish or
-// reconcile an agent it did not spawn. A Claude Code caller never owns a Codex-started stage.
-export function foreignRunningStage(state, sessionId = process.env.CODEX_THREAD_ID) {
+// A foreign native stage cannot be waited for or reconciled by this conversation. Provider and session identity
+// together determine ownership; Claude callers need a verified current session before takeover is offered.
+export function foreignRunningStage(state, identity = undefined) {
   const stage = state?.current_stage;
   const entry = stage ? state.stages?.[stage] : null;
-  const claudeCaller = !sessionId && runtimeAgentProvider() === 'claude-code';
-  if ((!sessionId && !claudeCaller) || state?.orchestrator_provider !== 'codex' || !state.orchestrator_session_id || state.orchestrator_session_id === sessionId) return null;
+  const caller = typeof identity === 'object' && identity !== null
+    ? identity
+    : identity !== undefined
+      ? { provider: 'codex', sessionId: identity }
+      : { provider: runtimeAgentProvider(), sessionId: runtimeAgentProvider() === 'codex' ? process.env.CODEX_THREAD_ID || null : null };
+  if (!['codex', 'claude-code'].includes(caller.provider) || !caller.sessionId || !state?.orchestrator_provider || !state.orchestrator_session_id
+      || (state.orchestrator_provider === caller.provider && state.orchestrator_session_id === caller.sessionId)) return null;
   if (!entry || entry.status !== 'running' || !entry.native_managed || entry.result_ref) return null;
-  return { stage, entry, owner: state.orchestrator_session_id };
+  return { stage, entry, owner: state.orchestrator_session_id, ownerProvider: state.orchestrator_provider };
 }
 
 export const takeoverStep = ({ stage, owner }) => `${stage} is still recorded as running by another conversation (${owner}). Do not send the user back to that conversation. If it and its agent have ended, take the stage over with ${takeoverCommand(stage)}; it checks that they ended and, if they may still be running, refuses with the next step.`;
@@ -661,7 +665,7 @@ const RULES = [
     const reason = message.replace(/^Takeover refused: /, '');
     const target = stage || '<stage-id>';
     const retry = takeoverCommand(target);
-    const base = { code: 'TAKEOVER_REFUSED', why: `A stage that a Codex conversation started is taken over by another conversation (Codex or Claude Code) only when that conversation and its agent provably ended, the stage recorded no result and the project tree is clean (${reason}). Nothing was changed.` };
+    const base = { code: 'TAKEOVER_REFUSED', why: `A stage started by another supported conversation can be taken over only when that conversation and its agent provably ended, the stage recorded no result and the project tree is clean (${reason}). Nothing was changed.` };
     if (/must be requested alone/.test(message)) return { ...base, why: `${message}. Pass only --stage-id with --take-over true.`, next: [retry] };
     if (/uncommitted changes/.test(reason)) return { ...base, next: ['git status --short (read only) lists the changes'], decision: `The interrupted stage may have left these changes. Show them to the user and ask them to commit or stash what they want to keep (never discard them yourself); then repeat: ${retry}` };
     if (/wrote its output/.test(reason)) {
@@ -672,7 +676,7 @@ const RULES = [
     if (/must be the current native stage|is not recorded|another stage is running/.test(reason)) return { ...base, next: [CONTEXT], decision: 'The stage is not an interrupted run this conversation can take over; read its state and continue from it, or report the refusal to the user.' };
     if (/CODEX_THREAD_ID/.test(reason)) return { ...base, decision: 'Run the command from the Codex or Claude Code conversation that orchestrates this workflow, inside this worktree (Codex sets CODEX_THREAD_ID there). If the session id cannot be found, ask the user to continue in the conversation that started the stage.' };
     if (/Claude Code session/.test(reason)) return { ...base, decision: 'Run the command from the Claude Code session that orchestrates this workflow, inside this worktree. If its session id cannot be found, ask the user to continue in the conversation that started the stage.' };
-    if (/only a stage that a Codex conversation/.test(reason)) return { ...base, decision: 'Ask the user to continue in the conversation that started this stage; a stage that a Claude Code conversation started cannot be verified as ended.' };
+    if (/only a stage that a Codex conversation/.test(reason)) return { ...base, decision: 'Ask the user to continue in the conversation that started this stage; its provider does not yet support verified takeover.' };
     return { ...base, next: [CONTEXT], decision: 'Report this refusal to the user and wait for their direction; do not edit state files.' };
   } },
   { re: /^Only a stage run by a Codex or Claude Code orchestrator can be verified stopped|requires the original orchestrator conversation$/, explain: ({ message, stage }) => ({
@@ -681,13 +685,13 @@ const RULES = [
     next: [CONTEXT],
     decision: `Ask the user to continue in the conversation that started ${stage || 'this stage'}; do not run this command from another conversation.`,
   }) },
-  { re: /^Running stage cannot be verified stopped/, explain: ({ message, stage, context }) => ({
+  { re: /^Running stage cannot be verified stopped/, explain: ({ message, stage, context, state }) => ({
     code: context.mode === 'takeover' ? 'TAKEOVER_REFUSED' : context.mode === 'discard' ? 'DISCARD_REFUSED' : 'RESTART_REFUSED',
     why: `The runner will not ${context.mode === 'takeover' ? 'take a stage over' : 'rewind state'} while a stage's native agent may still be running (${message.replace(/^Running stage cannot be verified stopped:? ?/, '') || 'no proof that it ended'}).`,
     next: context.mode === 'takeover'
-      ? [`Close the Codex conversation that started the stage (or let its agent end), then repeat the same command: ${takeoverCommand(stage || '<stage-id>')}`]
-      : [`Wait for the native subagent to end, or close the orchestrator Codex session that started it, then repeat the same command.`, ...(/subagent started after the claim/.test(message) ? [`A subagent started after the claim was never bound: bind it with ${nativeCommand('bind', '<execution_id>', '--agent-id <agent_id>')} or inspect it with ${nativeCommand('inspect', '<execution_id>')}.`] : [])],
-    decision: 'If you cannot establish that it ended, ask the user to close the Codex session and tell you.',
+      ? [`Wait for the ${state?.orchestrator_provider === 'claude-code' ? 'Claude Code process' : 'Codex conversation'} that started the stage to end (or let its worker end), then repeat the same command: ${takeoverCommand(stage || '<stage-id>')}`]
+      : [`Wait for the native subagent to end, or close the ${state?.orchestrator_provider === 'claude-code' ? 'Claude Code process' : 'Codex session'} that started it, then repeat the same command.`, ...(/subagent started after the claim/.test(message) ? [`A subagent started after the claim was never bound: bind it with ${nativeCommand('bind', '<execution_id>', '--agent-id <agent_id>')} or inspect it with ${nativeCommand('inspect', '<execution_id>')}.`] : [])],
+    decision: `If you cannot establish that it ended, ask the user to close the ${state?.orchestrator_provider === 'claude-code' ? 'Claude Code process' : 'Codex session'} and tell you.`,
   }) },
   { re: /is not out of order|must be the current native stage|^Another stage is running|^Only a stage run by a Codex orchestrator|^Discarding requires a clean|already committed documents|is not recorded in the workflow state|^No completed stage to return to|^Discarding an out-of-order stage must be requested alone/, explain: ({ message, stage }) => ({
     code: 'DISCARD_REFUSED',
@@ -841,7 +845,7 @@ export function explainError(error, context = {}) {
     ...(decision || !next.length ? { user_decision: decision || `Report this to the user and wait for their direction. ${NO_SOURCE}` } : {}),
     ...(explained.approval_search ? { approval_search: explained.approval_search } : {}),
     ...(context.preparedExecutionId ? { prepared_execution_id: context.preparedExecutionId } : {}),
-  }, state?.orchestrator_provider || undefined);
+  }, context.provider || runtimeAgentProvider() || state?.orchestrator_provider || undefined);
 }
 
 export function writeError(stream, error, context = {}) {
