@@ -205,7 +205,7 @@ test('a format or gate error goes back to the same worker, which answers again; 
   const block = JSON.parse(bad.stdout);
   assert.equal(block.decision, 'block');
   assert.match(block.reason, /format_error/);
-  assert.match(block.reason, /\$\.result: required/);
+  assert.match(block.reason, /\$\.result: missing required key/);
   assert.match(block.reason, /return\.schema\.json/);
   assert.equal((await flow.state()).stages['stakeholder-analysis'].status, 'running', 'nothing was recorded');
   // The same message delivered twice (project and stage settings) is handled once; a different message is a new attempt.

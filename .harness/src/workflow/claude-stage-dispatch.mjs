@@ -90,7 +90,8 @@ function lastJson(text) {
 function runNative(root, args, { input } = {}) {
   const run = spawnSync(process.execPath, [join(root, '.harness/scripts/harness-native-stage.mjs'), ...args], {
     cwd: root, input, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 9 * 60 * 1000,
-    env: { ...process.env, HARNESS_PROVIDER_ID: 'claude-code', HARNESS_NATIVE_ADMISSION: '', HARNESS_STAGE_EXECUTION_ID: '', HARNESS_REVIEW_EXECUTION_ID: '' },
+    // HARNESS_CLAUDE_DISPATCH marks this launch as the admission hook's own, so the runner does not refuse it like a launch typed in a shell.
+    env: { ...process.env, HARNESS_PROVIDER_ID: 'claude-code', HARNESS_CLAUDE_DISPATCH: '1', HARNESS_NATIVE_ADMISSION: '', HARNESS_STAGE_EXECUTION_ID: '', HARNESS_REVIEW_EXECUTION_ID: '' },
   });
   return { status: run.status ?? 1, stdout: run.stdout || '', stderr: run.stderr || '', out: lastJson(run.stdout), err: lastJson(run.stderr), error: run.error };
 }
@@ -119,6 +120,104 @@ function readRecords(root) {
 }
 
 const isHarnessWorktree = (root) => existsSync(join(root, '.harness/scripts/harness-native-stage.mjs')) && existsSync(join(sessionOf(root), 'worktree.json'));
+
+// ---- sub-agents of a stage worker ---------------------------------------------------------------------------------------------
+// The host starts a worker's own Agent calls (code research and the like) without waiting for them, so a worker can end its turn
+// while they still run and the stage then records an error. Their start and stop are noted here, one file per sub-agent (concurrent
+// ones never share a file), so a `completed` submission is refused while one is unfinished. A sub-agent event names the dispatching
+// session, not the worker, so it belongs to the one bound worker of that session; with none or several it is not recorded.
+export const SUBAGENT_PENDING = 'SUBAGENT_PENDING';
+// A sub-agent whose stop was never delivered stops blocking a submission after this long.
+export const OPEN_SUBAGENT_MAX_MS = 60 * 60 * 1000;
+const SUBAGENT_DIRECTORY = `${STAGE_DISPATCH_DIRECTORY}/children`;
+
+function readSubagents(root, executionId) {
+  if (!SAFE_ID.test(executionId || '')) return [];
+  const directory = join(sessionOf(root), SUBAGENT_DIRECTORY, executionId);
+  if (!existsSync(directory)) return [];
+  return readdirSync(directory).filter((name) => name.endsWith('.json') && !name.startsWith('.')).flatMap((name) => {
+    try { return [JSON.parse(readFileSync(join(directory, name), 'utf8'))]; } catch { return []; }
+  });
+}
+
+function findSubagent(root, agentId) {
+  const base = join(sessionOf(root), SUBAGENT_DIRECTORY);
+  if (!existsSync(base)) return null;
+  for (const executionId of readdirSync(base)) {
+    try { return JSON.parse(readFileSync(join(base, executionId, `${agentId}.json`), 'utf8')); } catch { /* not in this execution */ }
+  }
+  return null;
+}
+
+async function writeSubagent(root, marker) {
+  const session = sessionOf(root), directory = `${SUBAGENT_DIRECTORY}/${marker.execution_id}`, ref = `${directory}/${marker.agent_id}.json`;
+  await assertWorkspaceTarget(session, ref);
+  await mkdir(join(session, directory), { recursive: true, mode: 0o700 });
+  const temporary = join(session, `${directory}/.${marker.agent_id}.tmp`);
+  await writeFile(temporary, `${JSON.stringify(marker, null, 2)}\n`, { mode: 0o600 });
+  await rename(temporary, join(session, ref));
+}
+
+// The sub-agents the execution's worker started and that have not stopped.
+export function openSubagents({ root, executionId, now = Date.now() }) {
+  return readSubagents(root, executionId).filter((item) => item.status === 'started' && !(now - Date.parse(item.started_at) >= OPEN_SUBAGENT_MAX_MS));
+}
+
+// The worker's sub-agents at any depth that the transcript directory still lists as running. Sub-agents started by a sub-agent
+// (depth 2 and deeper) get no SubagentStart/SubagentStop hook record, so the markers above miss them; Claude writes each
+// sub-agent's `agent-<id>.meta.json` next to the worker's transcript with its parentAgentId and a `finished` flag.
+export function unfinishedTranscriptSubagents({ transcriptPath, agentId, now = Date.now() }) {
+  if (typeof transcriptPath !== 'string' || !transcriptPath || !SAFE_ID.test(agentId || '')) return [];
+  const directory = dirname(transcriptPath);
+  let names;
+  try { names = readdirSync(directory); } catch { return []; }
+  return names.filter((name) => name.endsWith('.meta.json')).flatMap((name) => {
+    let meta;
+    try { meta = JSON.parse(readFileSync(join(directory, name), 'utf8')); } catch { return []; }
+    if (meta?.parentAgentId !== agentId || meta.finished === true) return [];
+    const id = name.replace(/^agent-/, '').replace(/\.meta\.json$/, '');
+    let modified = now;
+    try { modified = statSync(join(directory, `agent-${id}.jsonl`)).mtimeMs; } catch { /* no transcript yet: counts as just started */ }
+    if (now - modified >= OPEN_SUBAGENT_MAX_MS) return [];
+    return [{ agent_id: id, agent_type: typeof meta.agentType === 'string' ? meta.agentType : 'unknown' }];
+  });
+}
+
+// SubagentStart/SubagentStop of an agent that is not a stage worker. -> null (not noted) | the marker written.
+export async function recordStageSubagent(event) {
+  if (!['SubagentStart', 'SubagentStop'].includes(event.hook_event_name) || !SAFE_ID.test(event.agent_id || '')) return null;
+  const root = typeof event.cwd === 'string' ? event.cwd : process.cwd();
+  const records = readRecords(root);
+  if (records.some((item) => item.agent_id === event.agent_id)) return null;
+  const known = findSubagent(root, event.agent_id), at = new Date().toISOString();
+  if (event.hook_event_name === 'SubagentStop') {
+    if (!known || known.status !== 'started') return null;
+    const marker = { ...known, status: 'stopped', stopped_at: at };
+    await writeSubagent(root, marker);
+    return marker;
+  }
+  if (known) return null;
+  const workers = records.filter((item) => item.status === 'bound' && item.session_id === event.session_id && (!event.parent_agent_id || item.agent_id === event.parent_agent_id));
+  if (workers.length !== 1) return null;
+  const marker = { schema_version: 1, execution_id: workers[0].execution_id, worker_agent_id: workers[0].agent_id, session_id: event.session_id, agent_id: event.agent_id, agent_type: event.agent_type, status: 'started', started_at: at };
+  await writeSubagent(root, marker);
+  return marker;
+}
+
+// PreToolUse(Agent) of a stage worker. -> null (allowed) | { deny: reason }. A worker that starts a sub-agent in the background ends its
+// turn before the result arrives, so the stage records an error; it has to wait for the call in the same turn.
+export const STAGE_BACKGROUND_DENIAL = '단계 작업자는 하위 에이전트 호출을 백그라운드로 실행할 수 없습니다(run_in_background는 호출을 기다리지 않고 바로 넘어가는 실행 옵션입니다). 이 옵션을 끄고, 같은 턴 안에서 호출이 끝날 때까지 기다려 결과를 받은 다음에 단계 결과를 제출하세요.';
+export function denyStageWorkerBackground(event, { env = process.env } = {}) {
+  const background = event?.tool_input?.run_in_background;
+  if (background !== true && background !== 'true') return null;
+  if (event.tool_name && event.tool_name !== 'Agent') return null;
+  let worker = Boolean(env.HARNESS_STAGE_EXECUTION_ID) || event.agent_type === 'workflow_stage';
+  if (!worker && SAFE_ID.test(event.agent_id || '')) {
+    const root = typeof event.cwd === 'string' ? event.cwd : process.cwd();
+    worker = readRecords(root).some((item) => item.agent_id === event.agent_id && item.session_id === event.session_id && item.status === 'bound');
+  }
+  return worker ? { deny: STAGE_BACKGROUND_DENIAL } : null;
+}
 
 // ---- dead worker detection ---------------------------------------------------------------------------------------------------
 
@@ -194,7 +293,18 @@ export function deadWorkerOfStage({ root, state = readStateSync(root), stage, cu
   return evidence ? { record, ...evidence } : null;
 }
 
-export const workerApiErrorEnvelope = (record, message) => ({ status: 'error', code: WORKER_API_ERROR, stage_id: record.stage_id, execution_id: record.execution_id, error: clipText(message, 400), next: DISPATCH_AGAIN });
+// The envelope Harness recorded for the running stage's current execution, or null. When the host ran the stage Agent in the
+// background, its result was only "launched" and the completion notice carries the worker's raw JSON: this is the result to follow.
+export function recordedEnvelopeOfStage({ root, state = readStateSync(root), stage }) {
+  const entry = state?.stages?.[stage];
+  if (!entry || entry.status !== 'running' || !entry.native_managed || !SAFE_ID.test(entry.execution_id || '')) return null;
+  const records = readRecords(root).filter((item) => item.execution_id === entry.execution_id);
+  if (records.some((item) => item.status === 'bound' || item.status === 'dispatched')) return null;
+  const latest = records.filter((item) => item.envelope).sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))[0];
+  return latest ? { ...latest.envelope, agent_id: latest.agent_id } : null;
+}
+
+export const workerApiErrorEnvelope =(record, message) => ({ status: 'error', code: WORKER_API_ERROR, stage_id: record.stage_id, execution_id: record.execution_id, error: clipText(message, 400), next: DISPATCH_AGAIN });
 
 // Fails the worker's execution through the existing fail path and records the dispatch as failed with the envelope.
 // `keepOnError` leaves the record bound when the fail path refused (admission then keeps today's refusal) and returns null.
@@ -253,6 +363,17 @@ export async function admitStageDispatch(event) {
   return { updatedInput: { ...kept, description: kept.description || launched.stage_id, subagent_type: launched.agent_profile, ...(launched.binding.model ? { model: launched.binding.model } : {}), ...effort, run_in_background: false, prompt } };
 }
 
+// True while the workflow still runs the tactical-data execution of this review handoff, with the same worker bound.
+async function isActiveHandoff(root, handoff) {
+  const statePath = join(sessionOf(root), 'runtime/orchestrator/state.json');
+  const flowPath = join(sessionOf(root), 'runtime/orchestrator/workflow.json');
+  let state;
+  try { const flow = JSON.parse(await readFile(flowPath, 'utf8')); state = flow.state || flow; }
+  catch (error) { if (error.code !== 'ENOENT') throw error; state = JSON.parse(await readFile(statePath, 'utf8')); }
+  const entry = state.stages?.['tactical-data'];
+  return state.current_stage === 'tactical-data' && entry?.status === 'running' && entry.execution_id === handoff.execution_id && entry.native_agent_id === handoff.agent_id;
+}
+
 // Continue the same stopped tactical-data worker only after the independent reviewer returned a current revision finding.
 // This preserves its draft directory and native execution; the host still supplies the actual reviewer result via the hook.
 export async function admitContractReviewResume(event) {
@@ -262,13 +383,7 @@ export async function admitContractReviewResume(event) {
   if (event.agent_id || tool.fork || tool.fork_context || tool.run_in_background || !SAFE_ID.test(tool.resume || '')) return { deny: 'Only the main orchestrator can resume the original tactical-data worker after a contract review.' };
   const previous = readRecords(root).find((item) => item.status === 'contract_review_handoff' && item.session_id === event.session_id && item.agent_id === tool.resume);
   if (!previous) return { deny: 'No matching tactical-data review handoff exists for this worker.' };
-  const statePath = join(sessionOf(root), 'runtime/orchestrator/state.json');
-  const flowPath = join(sessionOf(root), 'runtime/orchestrator/workflow.json');
-  let state;
-  try { const flow = JSON.parse(await readFile(flowPath, 'utf8')); state = flow.state || flow; }
-  catch (error) { if (error.code !== 'ENOENT') throw error; state = JSON.parse(await readFile(statePath, 'utf8')); }
-  const entry = state.stages?.['tactical-data'];
-  if (state.current_stage !== 'tactical-data' || entry?.status !== 'running' || entry.execution_id !== previous.execution_id || entry.native_agent_id !== previous.agent_id) return { deny: 'The tactical-data execution is no longer the active review handoff.' };
+  if (!(await isActiveHandoff(root, previous))) return { deny: 'The tactical-data execution is no longer the active review handoff.' };
   const { findExecutionInput } = await import('./execution-input.mjs');
   const { input } = await findExecutionInput(root, previous.execution_id);
   const { tacticalContractReview } = await import('./tactical-contract-review.mjs');
@@ -298,8 +413,12 @@ export async function bindStageWorker(event) {
     throw new Error(`Could not bind ${record.execution_id} to ${event.agent_id}: ${explain(bound)}`);
   }
   await writeRecord(root, { ...record, status: 'bound', agent_id: event.agent_id });
-  return { record, additionalContext: `Harness: you are the bound worker of stage ${record.stage_id} (execution ${record.execution_id}, agent_id ${event.agent_id}). Run Harness commands from ${root} as: node .harness/scripts/harness-native-command.mjs --root ${root} --execution-id ${record.execution_id} --agent-id ${event.agent_id} -- node .harness/scripts/<command> ... Your final message is your submission (one JSON object).` };
+  return { record, additionalContext: `Harness: you are the bound worker of stage ${record.stage_id} (execution ${record.execution_id}, agent_id ${event.agent_id}). Run Harness commands from ${root} as: node .harness/scripts/harness-native-command.mjs --root ${root} --execution-id ${record.execution_id} --agent-id ${event.agent_id} -- node .harness/scripts/<command> ... Your final message is your submission (one JSON object). ${SUBAGENT_ADVISORY}` };
 }
+
+const SUBAGENT_ADVISORY = '하위 에이전트(Agent 호출)는 호출한 같은 턴 안에서 끝날 때까지 기다려 결과를 받으세요. run_in_background(기다리지 않고 넘어가는 실행 옵션)는 켜지 마세요. 끝나지 않은 하위 에이전트가 있는 채로 어떤 상태(completed·blocked·failed)든 결과를 제출하면 Harness가 거부하고, 반복되면 SUBAGENT_PENDING(하위 조사 미완료) 오류로 기록합니다.';
+const pendingSubagentsReason = (open) => `하위 조사 미완료: 끝나지 않은 하위 에이전트 ${open.length}개(${open.map((item) => `${item.agent_type} ${item.agent_id}`).join(', ')})가 있어 단계 결과를 받을 수 없습니다. 하위 에이전트가 끝나 결과가 도착할 때까지 이 턴에서 기다리고, 받은 결과를 현재 소스와 대조해 반영한 뒤 완성된 단계 결과 JSON 한 개를 마지막 메시지로 다시 제출하세요. 끝낼 수 없다면 하위 에이전트를 기다리지 말고 그 사실을 blocked 또는 failed 결과의 사유에 적어 제출하세요.`;
+const submissionStatus = (submission) => { try { const parsed = JSON.parse(submission); return parsed?.status ?? parsed?.result?.status; } catch { return undefined; } };
 
 // ---- SubagentStop -------------------------------------------------------------------------------------------------------
 
@@ -335,7 +454,8 @@ const clipText = (value, length) => String(value ?? '').length > length ? `${Str
 function repairReason(run) {
   const { out, err } = run;
   if (out?.status === 'format_error') {
-    const errors = (out.errors || []).slice(0, 15).map((item) => `${item.path}: ${item.rule}${item.expected !== undefined ? ` (expected ${clipText(JSON.stringify(item.expected), 120)})` : ''}${item.missing ? ' missing' : ''}`).join('; ');
+    // A missing key says so first, then the value it needs; an allowed-value list is kept whole so the worker never guesses past it.
+    const errors = (out.errors || []).slice(0, 15).map((item) => `${item.path}: ${item.missing ? 'missing required key' : item.rule}${item.expected !== undefined && item.expected !== true ? ` (expected ${clipText(typeof item.expected === 'string' ? item.expected : JSON.stringify(item.expected), 600)})` : ''}`).join('; ');
     return `Harness rejected your final message (format_error): ${errors}. Schema: ${out.schema_path}. Fix only these and reply again with the whole corrected JSON object as your final message.`;
   }
   if (out?.status === 'gate_error') {
@@ -364,11 +484,19 @@ async function envelopeOf(run, record) {
 export async function finishStageWorker(event) {
   if (event.hook_event_name !== 'SubagentStop') return null;
   const root = typeof event.cwd === 'string' ? event.cwd : process.cwd();
-  const record = readRecords(root).find((item) => item.agent_id === event.agent_id && item.session_id === event.session_id && item.status === 'bound');
-  if (!record) return null;
-  const repair = async (reason) => {
+  let record = readRecords(root).find((item) => item.agent_id === event.agent_id && item.session_id === event.session_id && item.status === 'bound');
+  if (!record) {
+    // The host may continue the stopped tactical-data worker by message instead of an Agent resume (its Agent tool has no resume).
+    // Its next final message is still the stage's submission: rebind the handoff so the same receive + finish records it.
+    const handoff = readRecords(root).find((item) => item.agent_id === event.agent_id && item.session_id === event.session_id && item.status === 'contract_review_handoff');
+    if (!handoff || !(await isActiveHandoff(root, handoff))) return null;
+    record = { ...handoff, status: 'bound', repairs: 0 };
+    delete record.envelope;
+    await writeRecord(root, record);
+  }
+  const repair = async (reason, code) => {
     if (record.repairs >= MAX_WORKER_REPAIRS) {
-      const envelope = { status: 'repair_exhausted', stage_id: record.stage_id, execution_id: record.execution_id, error: clipText(reason, 600), next: `The worker could not fix this in ${MAX_WORKER_REPAIRS} tries. Report it to the user and stop; do not edit documents or record completion yourself. If the user wants to continue: ${NATIVE} fail --execution-id ${record.execution_id} --reason 'repair exhausted', then dispatch the stage again with --feedback.` };
+      const envelope = { status: 'repair_exhausted', ...(code ? { code } : {}), stage_id: record.stage_id, execution_id: record.execution_id, error: clipText(reason, 600), next: `The worker could not fix this in ${MAX_WORKER_REPAIRS} tries. Report it to the user and stop; do not edit documents or record completion yourself. If the user wants to continue: ${NATIVE} fail --execution-id ${record.execution_id} --reason 'repair exhausted', then dispatch the stage again with --feedback.` };
       await writeRecord(root, { ...record, status: 'repair_exhausted', envelope });
       return { recorded: envelope };
     }
@@ -381,7 +509,12 @@ export async function finishStageWorker(event) {
   // An API error (usage limit, overload) ended the worker: it cannot answer a repair request, so the execution is failed here.
   const ended = submission ? null : transcriptApiError(event.agent_transcript_path || workerTranscriptPath({ root, sessionId: record.session_id, agentId: event.agent_id, transcriptPath: event.transcript_path })) ?? (API_ERROR_MESSAGE.test(message) ? { message: message.trim() } : null);
   if (ended) return { recorded: await failWorkerOnApiError(root, record, ended.message) };
-  if (!submission) return repair('Your final message holds no JSON object. Reply with exactly one JSON object that matches your schema (schema_path) as your whole final message.');
+  const transcriptOpen = unfinishedTranscriptSubagents({ transcriptPath: event.agent_transcript_path || workerTranscriptPath({ root, sessionId: record.session_id, agentId: event.agent_id, transcriptPath: event.transcript_path }), agentId: event.agent_id });
+  const open = [...openSubagents({ root, executionId: record.execution_id }), ...transcriptOpen].filter((item, index, all) => all.findIndex((other) => other.agent_id === item.agent_id) === index);
+  if (!submission) return repair(`Your final message holds no JSON object. Reply with exactly one JSON object that matches your schema (schema_path) as your whole final message.${open.length ? ` ${pendingSubagentsReason(open)}` : ''}`, open.length ? SUBAGENT_PENDING : undefined);
+  // A sub-agent still running will deliver a result nobody reads, so the worker is sent back whatever its status (completed, blocked or failed):
+  // the execution is not finalized while the sub-investigation is incomplete.
+  if (open.length) return repair(pendingSubagentsReason(open), SUBAGENT_PENDING);
   const received = runNative(root, ['receive', '--execution-id', record.execution_id, '--agent-id', event.agent_id], { input: submission });
   if (received.status !== 0) {
     const envelope = await envelopeOf(received, record);
@@ -394,8 +527,9 @@ export async function finishStageWorker(event) {
     const { input } = await findExecutionInput(root, record.execution_id);
     const { resolveSkillBinding } = await import('./stage-runtime.mjs');
     const binding = await resolveSkillBinding({ root, skill: 'tactical-contract-review', executionProvider: 'claude-code' });
-    const envelope = { status: 'review_dispatch_required', code: 'REVIEW_REQUIRED', stage_id: record.stage_id, execution_id: record.execution_id, review: { agent_profile: 'tactical_contract_reviewer', workspace_root: root, plan_set_id: input.context.plan_set_id, execution_id: record.execution_id }, binding,
-      next: `Dispatch the fresh tactical_contract_reviewer with the supplied binding and review context. After it stops, run ${NATIVE} finish --execution-id ${record.execution_id}. If it reports REVISE, resume the original worker using Agent resume=${record.agent_id} with prompt harness-contract-resume; do not modify its draft yourself.` };
+    const outputContract = 'Reply with exactly one JSON object as your final message, no prose, no code fence: {"verdict":"pass"|"revise","findings":[{"owner_stage":"<one of: requirements-fix, bounded-context, domain-model, aggregate-design, domain-service, application-service, integration-design, context-boundary, tactical-technology, tactical-ui, tactical-api, tactical-data>","dependency_gap":"<what is missing, in Korean>"}]}. Use verdict "pass" with an empty findings array only when no contract gap remains. Do not add any other keys.';
+    const envelope = { status: 'review_dispatch_required', code: 'REVIEW_REQUIRED', stage_id: record.stage_id, execution_id: record.execution_id, review: { agent_profile: 'tactical_contract_reviewer', workspace_root: root, plan_set_id: input.context.plan_set_id, execution_id: record.execution_id, output_contract: outputContract }, binding,
+      next: `Dispatch the fresh tactical_contract_reviewer with the supplied binding and review context. After it stops, run ${NATIVE} finish --execution-id ${record.execution_id}. If it reports REVISE, resume the original worker using Agent resume=${record.agent_id} with prompt harness-contract-resume; where the Agent tool has no resume, send the original worker (agent ${record.agent_id}) the message "harness-contract-resume: reply again with your complete stage result JSON as your final message" instead. Harness records that final message and returns the review findings to the worker itself. Do not modify its draft, relay findings, or run receive or finish for it yourself. ${outputContract}` };
     await writeRecord(root, { ...record, status: 'contract_review_handoff', envelope });
     return { recorded: envelope };
   }
