@@ -15,6 +15,11 @@ const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 // Requirements revisions invalidate the published plan and every implementation result derived from it.
 const PUBLICATION_STAGES = TACTICAL_IMPLEMENTATION_STAGES.slice(TACTICAL_IMPLEMENTATION_STAGES.indexOf(WORKTREE_STAGE.TO_TICKET) + 1);
 const REOPEN_FLOW = Object.freeze([...REWIND_STAGES, ...PUBLICATION_STAGES, WORKTREE_STAGE.IMPLEMENT_WRAPPER, WORKTREE_STAGE.IMPLEMENT]);
+// The stage ids a blocked `skill` may name as the owner of its gap: the rewindable stages that run before it.
+export function ownerStageChoices(skill) {
+  const at = REOPEN_FLOW.indexOf(skill);
+  return at < 0 ? [] : REOPEN_FLOW.slice(0, at).filter((id) => REWIND_STAGES.includes(id));
+}
 
 const refusal = (message, why, next, userDecision) => Object.assign(new Error(message), {
   explained: { error: message, code: 'REOPEN_REFUSED', why, ...(next?.length ? { next } : {}), ...(userDecision ? { user_decision: userDecision } : {}) },
