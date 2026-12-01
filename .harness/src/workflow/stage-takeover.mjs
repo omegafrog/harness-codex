@@ -8,6 +8,7 @@ import { readNativeCodexOutcome, readRolloutMetadata, readTranscriptEntries, res
 import { transcriptInUse } from './requirements-restart.mjs';
 import { bindOrchestratorSession, currentClaudeSession, refreshWorkflowProgress } from './startup-state.mjs';
 import { runtimeAgentProvider } from './agent-config.mjs';
+import { workerEndedOutcome } from './worker-outcome.mjs';
 import { stageExecutionPaths } from './session-output.mjs';
 import { nativeCommand } from './stage-cli.mjs';
 import { readExecutionInput } from './stage-runtime.mjs';
@@ -24,7 +25,13 @@ const sessionsDirectory = () => join(resolve(process.env.CODEX_HOME || join(proc
 // ended: the old orchestrator transcript belongs to this worktree and no process holds it open (a live Codex session keeps
 // its own transcript open), the stage's agent transcript is not held open either, and the agent did not finish with an
 // output that `finish` could still record. Returns what was verified.
-export async function verifyPreviousRunEnded({ root, session, state, entry }) {
+export async function verifyPreviousRunEnded({ root, session, state, entry, stageId, callerSessionId }) {
+  if (state.orchestrator_provider === 'claude-code') {
+    // A Claude Code worker is provably ended only by its own transcript (an API error, quiet for a while).
+    const ended = await workerEndedOutcome({ root, provider: 'claude-code', parentSessionId: state.orchestrator_session_id, stageId, entry, currentSessionId: callerSessionId });
+    if (!ended) throw stopped('the Claude Code worker of this stage has not ended on an API error; wait until it ends');
+    return `the Claude Code worker ended on an API error (${ended.error || ended.reason})`;
+  }
   const parent = state.orchestrator_session_id;
   if (!UUID.test(parent || '')) throw stopped('the recorded orchestrator conversation has no Codex session id');
   const { findRollout } = await import('../../../.codex/harness/providers/codex.mjs');
@@ -114,12 +121,12 @@ export async function takeOverInterruptedStage({ root, session, stageId, provide
     if (state.current_stage === stageId && entry.status === 'failed' && entry.taken_over?.session_id === sessionId && (entry.taken_over.provider || 'codex') === provider && entry.taken_over.execution_id === entry.execution_id && entry.native_finished === true) {
       return { status: 'ready', already_taken_over: true, stage_id: stageId, execution_id: entry.execution_id, ...await planOf(root, entry.execution_id), previous_session_id: entry.taken_over.from_session_id, verified: entry.taken_over.verified, backup: entry.taken_over.backup, ...(entry.taken_over.verified.includes('rejected by the completion gate') ? { rejected_feedback_path: stageExecutionPaths(root, entry.execution_id, { create: false }).files.feedback } : {}) };
     }
-    if (state.orchestrator_provider !== 'codex') throw refuse('only a stage that a Codex conversation started can be taken over by another conversation (Codex or Claude Code)');
+    if (!['codex', 'claude-code'].includes(state.orchestrator_provider)) throw refuse('only a stage started by a Codex or Claude Code conversation can be taken over by another conversation');
     if (state.current_stage !== stageId || entry.status !== 'running' || !entry.native_managed || entry.result_ref) throw refuse(`${stageId} must be the current native stage and be running without a result (it is ${entry.status})`);
     if (Object.entries(state.stages).some(([id, item]) => id !== stageId && item?.status === 'running')) throw refuse('another stage is running');
     if (state.orchestrator_session_id === sessionId) throw refuse(`this conversation started ${stageId} itself, so its agent is waited for here, not taken over`);
     const previousSession = state.orchestrator_session_id;
-    const verified = await verifyPreviousRunEnded({ root, session, state, entry });
+    const verified = await verifyPreviousRunEnded({ root, session, state, entry, stageId, callerSessionId: sessionId });
     const dirty = git('status', '--porcelain', '--untracked-files=all').trim();
     if (dirty) {
       const lines = dirty.split('\n');
@@ -134,7 +141,7 @@ export async function takeOverInterruptedStage({ root, session, stageId, provide
     await bindOrchestratorSession({ root, provider, sessionId });
     state.stages = {
       ...state.stages,
-      [stageId]: { ...entry, status: 'failed', code: 'EXECUTION_ERROR', reason: `Interrupted: the Codex conversation that started this stage ended before it recorded a result (${verified}); ${provider} conversation ${sessionId} took it over`, updated_at: now, finished_at: now, native_finished: true, taken_over: { at: now, from_session_id: previousSession, session_id: sessionId, provider, execution_id: entry.execution_id, verified, backup: archive } },
+      [stageId]: { ...entry, status: 'failed', code: 'EXECUTION_ERROR', reason: `Interrupted: the conversation that started this stage ended before it recorded a result (${verified}); ${provider} conversation ${sessionId} took it over`, updated_at: now, finished_at: now, native_finished: true, taken_over: { at: now, from_session_id: previousSession, session_id: sessionId, provider, execution_id: entry.execution_id, verified, backup: archive } },
     };
     state.status = 'failed';
     state.orchestrator_session_id = sessionId;

@@ -675,6 +675,12 @@ const RULES = [
     if (/only a stage that a Codex conversation/.test(reason)) return { ...base, decision: 'Ask the user to continue in the conversation that started this stage; a stage that a Claude Code conversation started cannot be verified as ended.' };
     return { ...base, next: [CONTEXT], decision: 'Report this refusal to the user and wait for their direction; do not edit state files.' };
   } },
+  { re: /^Only a stage run by a Codex or Claude Code orchestrator can be verified stopped|requires the original orchestrator conversation$/, explain: ({ message, stage }) => ({
+    code: 'RECOVERY_REFUSED',
+    why: `This command acts only for the stage that the orchestrator conversation which started it recorded (${message}).`,
+    next: [CONTEXT],
+    decision: `Ask the user to continue in the conversation that started ${stage || 'this stage'}; do not run this command from another conversation.`,
+  }) },
   { re: /^Running stage cannot be verified stopped/, explain: ({ message, stage, context }) => ({
     code: context.mode === 'takeover' ? 'TAKEOVER_REFUSED' : context.mode === 'discard' ? 'DISCARD_REFUSED' : 'RESTART_REFUSED',
     why: `The runner will not ${context.mode === 'takeover' ? 'take a stage over' : 'rewind state'} while a stage's native agent may still be running (${message.replace(/^Running stage cannot be verified stopped:? ?/, '') || 'no proof that it ended'}).`,

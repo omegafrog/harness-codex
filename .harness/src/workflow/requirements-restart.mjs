@@ -8,7 +8,7 @@ import { PRE_SPEC_STAGES, TACTICAL_DESIGN_STAGES, nextRequiredPreSpecStage } fro
 import { isTacticalClassDiagram, restartDocuments } from './stage-commit.mjs';
 import { planSetDocument, readContextDesign } from './domain-model-gate.mjs';
 import { parseWorktreeRecord, recordWorktreeStage } from './worktrees.mjs';
-import { readNativeCodexOutcome } from './native-context.mjs';
+import { workerEndedOutcome } from './worker-outcome.mjs';
 import { assertExecutionStopped } from './execution-state.mjs';
 import { refreshWorkflowProgress } from './startup-state.mjs';
 
@@ -32,9 +32,8 @@ export async function restartRequirements({ root, session, stageId }) {
     for (const [id, entry] of Object.entries(state.stages)) {
       if (!PRE_SPEC_STAGES.includes(id) && !['workflow-compose', 'spec-me'].includes(id)) throw new Error('Later workflow stages prevent requirements restart');
       if (entry.status === 'running') {
-        if (state.orchestrator_provider !== 'codex' || !entry.native_managed) throw new Error('Running stage cannot be verified stopped');
-        const outcome = await readNativeCodexOutcome({ root, parentSessionId: state.orchestrator_session_id, stage: entry });
-        if (outcome?.status !== 'interrupted' && outcome?.status !== 'failed') throw new Error('Running stage cannot be verified stopped');
+        if (!['codex', 'claude-code'].includes(state.orchestrator_provider) || !entry.native_managed) throw new Error('Running stage cannot be verified stopped');
+        if (!await workerEndedOutcome({ root, provider: state.orchestrator_provider, parentSessionId: state.orchestrator_session_id, stageId: id, entry })) throw new Error('Running stage cannot be verified stopped');
       }
     }
     if (git('status', '--porcelain', '--untracked-files=all').trim()) throw new Error('Restart requires a clean project worktree and index');
@@ -161,12 +160,12 @@ export async function discardOutOfOrderStage({ root, session, stageId }) {
     if (!nextRequiredPreSpecStage(state.stages, stageId)) throw new Error(`${stageId} is not out of order: only a stage that started before the flow allowed it and recorded no result can be discarded; resume or restart it instead`);
     if (state.current_stage !== stageId || !['running', 'failed', 'cancelled'].includes(entry.status) || !entry.native_managed) throw new Error(`${stageId} must be the current native stage and be running, failed or cancelled`);
     if (Object.entries(state.stages).some(([id, item]) => id !== stageId && item?.status === 'running')) throw new Error('Another stage is running');
-    if (state.orchestrator_provider !== 'codex') throw new Error('Only a stage run by a Codex orchestrator can be verified stopped');
+    if (!['codex', 'claude-code'].includes(state.orchestrator_provider)) throw new Error('Only a stage run by a Codex or Claude Code orchestrator can be verified stopped');
     let verified;
     if (entry.status === 'running') {
-      if (entry.native_agent_id) {
-        const outcome = await readNativeCodexOutcome({ root, parentSessionId: state.orchestrator_session_id, stage: entry });
-        if (outcome?.status !== 'interrupted' && outcome?.status !== 'failed') throw new Error('Running stage cannot be verified stopped');
+      if (entry.native_agent_id || state.orchestrator_provider === 'claude-code') {
+        const outcome = await workerEndedOutcome({ root, provider: state.orchestrator_provider, parentSessionId: state.orchestrator_session_id, stageId, entry });
+        if (!outcome) throw new Error('Running stage cannot be verified stopped');
         verified = `native agent ${outcome.status}`;
       } else {
         await assertUnboundClaimAbandoned({ root, state, entry });

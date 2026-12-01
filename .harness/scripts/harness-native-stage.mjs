@@ -16,6 +16,7 @@ import { archiveWriterComposition, authorsOwnDocuments, persistAuthoredBatch, as
 import { validateOutputFormat, writeOutputSchema } from '../../.harness/src/workflow/output-schema.mjs';
 import { writeImplementationCheckpoint } from '../../.harness/src/workflow/stage-checkpoint.mjs';
 import { preSpecOrderViolation, tacticalImplementationOrderViolation } from '../../.harness/src/workflow/worktree-stages.mjs';
+import { isOrchestratorConversation, orchestratorOf, workerEndedOutcome } from '../../.harness/src/workflow/worker-outcome.mjs';
 import { CODEX_RESEND, CODEX_WAIT, TAKEOVER_FEEDBACK, codexTaskName, contextCommand, compactFinished, compactStarted, extractVerbose, foreignRunningStage, formatErrorResult, gateErrorResult, launchAttemptDirectory, launchChildError, launchResult, compactPrepared, nativeCommand, nativeReceiveCommand, outputMissingResult, receiveRecoveryError, takeoverStep, writeError } from '../../.harness/src/workflow/stage-cli.mjs';
 
 // What the error output needs to know about this call.
@@ -535,19 +536,30 @@ try {
       process.stdout.write(`${JSON.stringify({ status: 'running', execution_id: id, agent_id: agentId, receive_command: receive, ...(next ? { next } : {}) })}\n`);
       process.exit(0);
     }
+    // Recovery and reconciliation are run by the orchestrator conversation of this workflow, whichever provider it uses.
+    const orchestrator = orchestratorOf(input.context);
+    if ((action === 'recover-interrupted' || action === 'reconcile') && (!orchestrator || orchestrator.provider !== binding.provider || !await isOrchestratorConversation(root, orchestrator))) throw new Error(`${action === 'reconcile' ? 'Reconciliation' : 'Recovery'} requires the original orchestrator conversation`);
+    const stageId = input.context?.stage_id || input.skill;
     if (action === 'recover-interrupted') {
-      if (binding.provider !== 'codex' || !input.context?.orchestrator_session_id || process.env.CODEX_THREAD_ID !== input.context.orchestrator_session_id) throw new Error('Recovery requires the original Codex parent session');
-      const { readNativeCodexOutcome } = await import('../../.harness/src/workflow/native-context.mjs');
-      const outcome = await readNativeCodexOutcome({ root, parentSessionId: input.context.orchestrator_session_id, stage: current });
+      const outcome = await workerEndedOutcome({ root, provider: orchestrator.provider, parentSessionId: orchestrator.sessionId, stageId, entry: current, currentSessionId: orchestrator.sessionId });
       if (outcome?.status !== 'interrupted' || existsSync(paths.files.raw)) {
         process.stdout.write(`${JSON.stringify({ status: 'unchanged', execution_id: id })}\n`);
         process.exit(0);
       }
       action = 'fail';
-      opts.reason = 'Native agent was interrupted by the host';
+      opts.reason = outcome.reason;
+    }
+    if (action === 'reconcile' && orchestrator.provider === 'claude-code') {
+      // Claude Code workers have no host agent list to compare with: a worker is only reported ended when its transcript proves it.
+      const ended = await workerEndedOutcome({ root, provider: orchestrator.provider, parentSessionId: orchestrator.sessionId, stageId, entry: current, currentSessionId: orchestrator.sessionId });
+      if (!ended) {
+        process.stdout.write(`${JSON.stringify({ status: 'running', execution_id: id })}\n`);
+        process.exit(0);
+      }
+      action = 'fail';
+      opts.reason = ended.reason;
     }
     if (action === 'reconcile') {
-      if (binding.provider !== 'codex' || !input.context?.orchestrator_session_id || process.env.CODEX_THREAD_ID !== input.context.orchestrator_session_id) throw new Error('Reconciliation requires the original Codex parent session');
       if (!current.native_agent_id) throw new Error('Native subagent binding is unavailable');
       let text = '';
       for await (const chunk of process.stdin) { text += chunk; if (Buffer.byteLength(text) > 4 * 1024 * 1024) throw new Error('Native agent status exceeds size limit'); }

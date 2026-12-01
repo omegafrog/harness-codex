@@ -217,7 +217,7 @@ test('installed consumer: a new conversation takes over a stage its closed prede
   assert.equal(interrupted.code, 'EXECUTION_ERROR');
   assert.equal(interrupted.native_finished, true);
   assert.equal(interrupted.result_ref, null);
-  assert.match(interrupted.reason, /Interrupted: the Codex conversation that started this stage ended/);
+  assert.match(interrupted.reason, /Interrupted: the conversation that started this stage ended/);
   assert.equal(interrupted.taken_over.session_id, fresh);
   assert.equal(interrupted.taken_over.from_session_id, old);
   assert.equal(JSON.parse(await readFile(join(session, 'worktree.json'), 'utf8')).agent_sessions.orchestrator.session_id, fresh);
@@ -488,7 +488,7 @@ test('a Claude Code conversation takes over a stage a closed Codex conversation 
   assert.notEqual(call({ provider: 'codex' }).status, 0);
 });
 
-test('a stage that a Claude Code conversation started is not taken over', async (t) => {
+test('a Claude Code stage whose worker has not ended on an API error is not taken over', async (t) => {
   const f = await interruptedWorkflow(t, { bind: false });
   const { workspace, session, stateFile, readState, old, writeParent, entry } = f;
   const state = await readState();
@@ -499,7 +499,7 @@ test('a stage that a Claude Code conversation started is not taken over', async 
     try { await takeOverInterruptedStage({ root: ${JSON.stringify(workspace)}, session: ${JSON.stringify(session)}, stageId: ${JSON.stringify(STAGE)}, provider: 'claude-code', sessionId: ${JSON.stringify(randomUUID())} }); } catch (error) { console.error(error.message); process.exit(1); }`;
   const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], { cwd: workspace, encoding: 'utf8' });
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /only a stage that a Codex conversation started can be taken over by another conversation \(Codex or Claude Code\)/);
+  assert.match(result.stderr, /the Claude Code worker of this stage has not ended on an API error; wait until it ends/);
   assert.equal((await readState()).stages[STAGE].status, 'running');
   assert.equal((await readState()).orchestrator_session_id, old);
   assert.equal((await readState()).stages[STAGE].execution_id, entry.execution_id);
