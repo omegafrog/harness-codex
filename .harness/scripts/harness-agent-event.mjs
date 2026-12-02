@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { appendFile, lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
@@ -33,7 +34,10 @@ async function verifyTacticalReviewerTranscript(event, root) {
 let claimedMarker = null;
 async function claimEvent(directory, event) {
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  const marker = join(directory, `.claimed-${event.hook_event_name}-${event.agent_id}`.replace(/[^A-Za-z0-9._-]/g, '_'));
+  // A resumed worker stops once per turn. Key a Stop by its final message too, so a follow-up answer of the same agent is recorded while the
+  // concurrent duplicate calls of one stop (same message) still collapse into one.
+  const turn = event.hook_event_name === 'SubagentStop' && typeof event.last_assistant_message === 'string' ? `-${createHash('sha256').update(event.last_assistant_message).digest('hex').slice(0, 16)}` : '';
+  const marker = join(directory, `.claimed-${event.hook_event_name}-${event.agent_id}${turn}`.replace(/[^A-Za-z0-9._-]/g, '_'));
   try { await writeFile(marker, '', { flag: 'wx', mode: 0o600 }); claimedMarker = marker; return true; } catch (error) { if (error.code === 'EEXIST') return false; throw error; }
 }
 

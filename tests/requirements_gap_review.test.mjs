@@ -334,4 +334,11 @@ test('Claude Code: the gap reviewer child of the running requirements-fix worker
   hook('SubagentStart', 'child-2', 'requirements_gap_reviewer');
   hook('SubagentStop', 'child-2', 'requirements_gap_reviewer', { last_assistant_message: JSON.stringify(output()) });
   assert.equal((await gate()).ok, true, 'the later review found nothing and 6.6 says so');
+  // A resumed reviewer stops again with a new answer: that follow-up is recorded, while a repeated call of the same stop is not.
+  const followUp = JSON.stringify(output({ gaps: [{ biz: 'BIZ-01', gap: '삭제 뒤 댓글', why_it_changes_the_result: '남거나 사라진다', quote: '게시글 삭제' }] }));
+  hook('SubagentStop', 'child-2', 'requirements_gap_reviewer', { last_assistant_message: followUp });
+  hook('SubagentStop', 'child-2', 'requirements_gap_reviewer', { last_assistant_message: followUp });
+  const stops = (await readFile(log, 'utf8')).trim().split('\n').map((line) => JSON.parse(line)).filter((line) => line.event === 'SubagentStop' && line.agent_id === 'child-2');
+  assert.equal(stops.length, 2, 'the follow-up answer is recorded once, the duplicate call is not');
+  assert.equal((await gate()).ok, false, 'the follow-up (latest) answer is the one the gate judges');
 });
