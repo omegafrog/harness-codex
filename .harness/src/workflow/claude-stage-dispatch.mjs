@@ -16,6 +16,7 @@ import { recordUnitBoundary } from './compaction-boundary.mjs';
 import { buildAssignment, inlineSchema } from './stage-assignment.mjs';
 
 export const STAGE_DISPATCH_DIRECTORY = 'runtime/claude-dispatch';
+export const CODEX_STAGE_DISPATCH_DIRECTORY = 'runtime/codex-dispatch';
 export const MAX_WORKER_REPAIRS = 3;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 // Errors a worker can fix by itself in the same turn. Anything else goes to the orchestrator with its `next`.
@@ -87,7 +88,7 @@ function lastJson(text) {
   return null;
 }
 
-function runNative(root, args, { input } = {}) {
+export function runNative(root, args, { input } = {}) {
   const run = spawnSync(process.execPath, [join(root, '.harness/scripts/harness-native-stage.mjs'), ...args], {
     cwd: root, input, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 9 * 60 * 1000,
     // HARNESS_CLAUDE_DISPATCH marks this launch as the admission hook's own, so the runner does not refuse it like a launch typed in a shell.
@@ -99,20 +100,20 @@ function runNative(root, args, { input } = {}) {
 // ---- dispatch records ---------------------------------------------------------------------------------------------------
 
 const sessionOf = (root) => join(root, '.io');
-const recordRef = (toolUseId) => `${STAGE_DISPATCH_DIRECTORY}/${toolUseId}.json`;
+const recordRef = (toolUseId, directory = STAGE_DISPATCH_DIRECTORY) => `${directory}/${toolUseId}.json`;
 
-async function writeRecord(root, record) {
+export async function writeRecord(root, record, directory = STAGE_DISPATCH_DIRECTORY) {
   if (!SAFE_ID.test(record.tool_use_id || '')) throw new Error('Agent tool_use_id is unavailable');
-  const session = sessionOf(root), ref = recordRef(record.tool_use_id);
+  const session = sessionOf(root), ref = recordRef(record.tool_use_id, directory);
   await assertWorkspaceTarget(session, ref);
-  await mkdir(join(session, STAGE_DISPATCH_DIRECTORY), { recursive: true, mode: 0o700 });
-  const temporary = join(session, `${STAGE_DISPATCH_DIRECTORY}/.${record.tool_use_id}.tmp`);
+  await mkdir(join(session, directory), { recursive: true, mode: 0o700 });
+  const temporary = join(session, `${directory}/.${record.tool_use_id}.tmp`);
   await writeFile(temporary, `${JSON.stringify({ ...record, updated_at: new Date().toISOString() }, null, 2)}\n`, { mode: 0o600 });
   await rename(temporary, join(session, ref));
 }
 
-function readRecords(root) {
-  const directory = join(sessionOf(root), STAGE_DISPATCH_DIRECTORY);
+export function readRecords(root, dirName = STAGE_DISPATCH_DIRECTORY) {
+  const directory = join(sessionOf(root), dirName);
   if (!existsSync(directory)) return [];
   return readdirSync(directory).filter((name) => name.endsWith('.json') && !name.startsWith('.')).flatMap((name) => {
     try { return [JSON.parse(readFileSync(join(directory, name), 'utf8'))]; } catch { return []; }
@@ -309,17 +310,17 @@ export const workerApiErrorEnvelope =(record, message) => ({ status: 'error', co
 
 // Fails the worker's execution through the existing fail path and records the dispatch as failed with the envelope.
 // `keepOnError` leaves the record bound when the fail path refused (admission then keeps today's refusal) and returns null.
-async function failWorkerOnApiError(root, record, message, { keepOnError = false } = {}) {
+async function failWorkerOnApiError(root, record, message, { keepOnError = false, directory = STAGE_DISPATCH_DIRECTORY } = {}) {
   const failed = runNative(root, ['fail', '--execution-id', record.execution_id, '--reason', `Worker ended on an API error: ${clipText(message, 300).replace(/\s+/g, ' ')}`]);
   if (failed.status !== 0 && keepOnError) return null;
   const envelope = workerApiErrorEnvelope(record, message);
-  await writeRecord(root, { ...record, status: 'failed', envelope, ...(failed.status === 0 ? {} : { fail_error: explain(failed) }) });
+  await writeRecord(root, { ...record, status: 'failed', envelope, ...(failed.status === 0 ? {} : { fail_error: explain(failed) }) }, directory);
   return envelope;
 }
 
 // ---- compact refusal text -------------------------------------------------------------------------------------------------
 
-function explain(run) {
+export function explain(run) {
   const payload = run.err?.error ? run.err : run.out;
   if (payload?.error && payload.code) return `${payload.error} (${payload.code}). ${payload.why || ''}${payload.next?.length ? ` Next: ${[payload.next].flat().join(' | ')}` : ''}${payload.user_decision ? ` Decision: ${payload.user_decision}` : ''}`.trim();
   if (payload) return JSON.stringify(payload);
@@ -401,20 +402,28 @@ export async function admitContractReviewResume(event) {
 // ---- SubagentStart ------------------------------------------------------------------------------------------------------
 
 // -> null (not a dispatched stage worker) | { additionalContext }
-export async function bindStageWorker(event) {
+export async function bindStageWorker(event, directory = STAGE_DISPATCH_DIRECTORY) {
   if (event.hook_event_name !== 'SubagentStart' || event.parent_agent_id) return null;
   const root = typeof event.cwd === 'string' ? event.cwd : process.cwd();
-  const pending = readRecords(root).filter((record) => record.status === 'dispatched' && record.session_id === event.session_id && record.agent_profile === event.agent_type);
+  // A Codex reservation has no session id until its worker binds, so it matches by profile alone.
+  const pending = readRecords(root, directory).filter((record) => record.status === 'dispatched' && (record.session_id === event.session_id || record.session_id === null) && record.agent_profile === event.agent_type);
   if (!pending.length) return null;
   if (pending.length > 1) throw new Error('More than one stage dispatch is waiting for its worker; dispatch stages one at a time');
   const [record] = pending;
   const bound = runNative(root, ['bind', '--execution-id', record.execution_id, '--agent-id', event.agent_id]);
   if (bound.status !== 0) {
-    await writeRecord(root, { ...record, status: 'bind_failed', error: explain(bound) });
+    await writeRecord(root, { ...record, status: 'bind_failed', error: explain(bound) }, directory);
     throw new Error(`Could not bind ${record.execution_id} to ${event.agent_id}: ${explain(bound)}`);
   }
-  await writeRecord(root, { ...record, status: 'bound', agent_id: event.agent_id });
+  await writeRecord(root, { ...record, status: 'bound', agent_id: event.agent_id, session_id: event.session_id }, directory);
+  
   return { record, additionalContext: `Harness: you are the bound worker of stage ${record.stage_id} (execution ${record.execution_id}, agent_id ${event.agent_id}). Run Harness commands from ${root} as: node .harness/scripts/harness-native-command.mjs --root ${root} --execution-id ${record.execution_id} --agent-id ${event.agent_id} -- node .harness/scripts/<command> ... Your final message is your submission (one JSON object). ${SUBAGENT_ADVISORY}` };
+}
+
+// Called by `launch` for a Codex worker: the orchestrator spawns it next, and its SubagentStart binds it here.
+export async function reserveCodexStageWorker(root, launched) {
+  const agent_profile = launched.agent_profile ?? launched.binding?.agent_profile;
+  await writeRecord(root, { schema_version: 1, tool_use_id: `codex-${launched.execution_id}`, session_id: null, stage_id: launched.stage_id, execution_id: launched.execution_id, agent_profile, status: 'dispatched', repairs: 0 }, CODEX_STAGE_DISPATCH_DIRECTORY);
 }
 
 const SUBAGENT_ADVISORY = '하위 에이전트(Agent 호출)는 호출한 같은 턴 안에서 끝날 때까지 기다려 결과를 받으세요. run_in_background(기다리지 않고 넘어가는 실행 옵션)는 켜지 마세요. 끝나지 않은 하위 에이전트가 있는 채로 어떤 상태(completed·blocked·failed)든 결과를 제출하면 Harness가 거부하고, 반복되면 SUBAGENT_PENDING(하위 조사 미완료) 오류로 기록합니다.';
@@ -460,8 +469,11 @@ function repairReason(run) {
     return `Harness rejected your final message (format_error): ${errors}. Schema: ${out.schema_path}. Fix only these and reply again with the whole corrected JSON object as your final message.`;
   }
   if (out?.status === 'gate_error') {
-    const errors = (out.errors || []).slice(0, 12).map((item) => typeof item === 'string' ? item : clipText(item.message || item.code ? `${item.code ? `${item.code}: ` : ''}${item.message || ''}` : JSON.stringify(item), 300)).join('; ');
-    return `Harness gate ${out.gate} rejected your result: ${errors}. Instruction: ${clipText(out.instruction, 900)} The persisted rejection is in ${out.feedback_path}; read it, correct only what it names (documents under document_draft_root and the result), and reply again with the whole corrected JSON object as your final message. If an error names an earlier owner_stage, return blocked / DEPENDENCY_INCOMPLETE with result.owner_stage and result.dependency_gap instead.`;
+    const gateErrors = (rejection) => (rejection.errors || []).slice(0, 12).map((item) => typeof item === 'string' ? item : clipText(item.message || item.code ? `${item.code ? `${item.code}: ` : ''}${item.message || ''}` : JSON.stringify(item), 500)).join('; ');
+    const errors = gateErrors(out);
+    // Other deterministic gates that failed in the same finish are listed after the first one, within a fixed budget.
+    const others = (out.additional_rejections || []).map((item) => `Also gate ${item.gate} rejected your result: ${gateErrors(item)}. Instruction: ${clipText(item.instruction, 900)}`).join(' ');
+    return `Harness gate ${out.gate} rejected your result: ${errors}. Instruction: ${clipText(out.instruction, 900)}${others ? ` ${clipText(others, 6000)}` : ''} The persisted rejection is in ${out.feedback_path}; read it, correct only what it names (documents under document_draft_root and the result), and reply again with the whole corrected JSON object as your final message. If an error names an earlier owner_stage, return blocked / DEPENDENCY_INCOMPLETE with result.owner_stage and result.dependency_gap instead.`;
   }
   if (out?.status === 'output_missing') return 'Harness found no recorded result. Reply with the one JSON object that matches your schema as your whole final message.';
   const steps = [err?.next].flat().filter(Boolean).filter((step) => !/^Send this|^Then run the same finish|^Then run again|finish --execution-id/.test(step));
@@ -482,26 +494,27 @@ async function envelopeOf(run, record) {
 }
 
 // -> null (not a dispatched stage worker) | { block: reason } | { recorded: envelope }
-export async function finishStageWorker(event) {
+export async function finishStageWorker(event, directory = STAGE_DISPATCH_DIRECTORY) {
   if (event.hook_event_name !== 'SubagentStop') return null;
   const root = typeof event.cwd === 'string' ? event.cwd : process.cwd();
-  let record = readRecords(root).find((item) => item.agent_id === event.agent_id && item.session_id === event.session_id && item.status === 'bound');
+  const save = (record) => writeRecord(root, record, directory), records = () => readRecords(root, directory);
+  let record = records().find((item) => item.agent_id === event.agent_id && item.session_id === event.session_id && item.status === 'bound');
   if (!record) {
     // The host may continue the stopped tactical-data worker by message instead of an Agent resume (its Agent tool has no resume).
     // Its next final message is still the stage's submission: rebind the handoff so the same receive + finish records it.
-    const handoff = readRecords(root).find((item) => item.agent_id === event.agent_id && item.session_id === event.session_id && item.status === 'contract_review_handoff');
+    const handoff = records().find((item) => item.agent_id === event.agent_id && item.session_id === event.session_id && item.status === 'contract_review_handoff');
     if (!handoff || !(await isActiveHandoff(root, handoff))) return null;
     record = { ...handoff, status: 'bound', repairs: 0 };
     delete record.envelope;
-    await writeRecord(root, record);
+    await save(record);
   }
   const repair = async (reason, code) => {
     if (record.repairs >= MAX_WORKER_REPAIRS) {
       const envelope = { status: 'repair_exhausted', ...(code ? { code } : {}), stage_id: record.stage_id, execution_id: record.execution_id, error: clipText(reason, 600), next: `The worker could not fix this in ${MAX_WORKER_REPAIRS} tries. Report it to the user and stop; do not edit documents or record completion yourself. If the user wants to continue: ${NATIVE} fail --execution-id ${record.execution_id} --reason 'repair exhausted', then dispatch the stage again with --feedback.` };
-      await writeRecord(root, { ...record, status: 'repair_exhausted', envelope });
+      await save({ ...record, status: 'repair_exhausted', envelope });
       return { recorded: envelope };
     }
-    await writeRecord(root, { ...record, repairs: record.repairs + 1 });
+    await save({ ...record, repairs: record.repairs + 1 });
     recordUnitBoundary(root, event.agent_id);
     return { block: reason };
   };
@@ -509,7 +522,7 @@ export async function finishStageWorker(event) {
   const submission = extractSubmission(message);
   // An API error (usage limit, overload) ended the worker: it cannot answer a repair request, so the execution is failed here.
   const ended = submission ? null : transcriptApiError(event.agent_transcript_path || workerTranscriptPath({ root, sessionId: record.session_id, agentId: event.agent_id, transcriptPath: event.transcript_path })) ?? (API_ERROR_MESSAGE.test(message) ? { message: message.trim() } : null);
-  if (ended) return { recorded: await failWorkerOnApiError(root, record, ended.message) };
+  if (ended) return { recorded: await failWorkerOnApiError(root, record, ended.message, { directory }) };
   const transcriptOpen = unfinishedTranscriptSubagents({ transcriptPath: event.agent_transcript_path || workerTranscriptPath({ root, sessionId: record.session_id, agentId: event.agent_id, transcriptPath: event.transcript_path }), agentId: event.agent_id });
   const open = [...openSubagents({ root, executionId: record.execution_id }), ...transcriptOpen].filter((item, index, all) => all.findIndex((other) => other.agent_id === item.agent_id) === index);
   if (!submission) return repair(`Your final message holds no JSON object. Reply with exactly one JSON object that matches your schema (schema_path) as your whole final message.${open.length ? ` ${pendingSubagentsReason(open)}` : ''}`, open.length ? SUBAGENT_PENDING : undefined);
@@ -519,33 +532,37 @@ export async function finishStageWorker(event) {
   const received = runNative(root, ['receive', '--execution-id', record.execution_id, '--agent-id', event.agent_id], { input: submission });
   if (received.status !== 0) {
     const envelope = await envelopeOf(received, record);
-    await writeRecord(root, { ...record, status: 'failed', envelope });
+    await save({ ...record, status: 'failed', envelope });
     return { recorded: envelope };
   }
   const finished = runNative(root, ['finish', '--execution-id', record.execution_id]);
-  if (record.stage_id === 'tactical-data' && finished.out?.status === 'gate_error' && finished.out.gate === 'tactical_contract_review' && ['MISSING', 'STALE', 'INVALID', 'UNVERIFIED'].includes(finished.out.errors?.[0]?.reason)) {
+  if (directory === STAGE_DISPATCH_DIRECTORY && record.stage_id === 'tactical-data' && finished.out?.status === 'gate_error' && finished.out.gate === 'tactical_contract_review' && ['MISSING', 'STALE', 'INVALID', 'UNVERIFIED'].includes(finished.out.errors?.[0]?.reason)) {
     const { findExecutionInput } = await import('./execution-input.mjs');
     const { input } = await findExecutionInput(root, record.execution_id);
     const { resolveSkillBinding } = await import('./stage-runtime.mjs');
     const binding = await resolveSkillBinding({ root, skill: 'tactical-contract-review', executionProvider: 'claude-code' });
     const outputContract = 'Reply with exactly one JSON object as your final message, no prose, no code fence: {"verdict":"pass"|"revise","findings":[{"owner_stage":"<one of: requirements-fix, bounded-context, domain-model, aggregate-design, domain-service, application-service, integration-design, context-boundary, tactical-technology, tactical-ui, tactical-api, tactical-data>","dependency_gap":"<what is missing, in Korean>"}]}. Use verdict "pass" with an empty findings array only when no contract gap remains. Do not add any other keys.';
-    const envelope = { status: 'review_dispatch_required', code: 'REVIEW_REQUIRED', stage_id: record.stage_id, execution_id: record.execution_id, review: { agent_profile: 'tactical_contract_reviewer', workspace_root: root, plan_set_id: input.context.plan_set_id, execution_id: record.execution_id, output_contract: outputContract }, binding,
-      next: `Dispatch the fresh tactical_contract_reviewer with the supplied binding and review context. After it stops, run ${NATIVE} finish --execution-id ${record.execution_id}. If it reports REVISE, resume the original worker using Agent resume=${record.agent_id} with prompt harness-contract-resume; where the Agent tool has no resume, send the original worker (agent ${record.agent_id}) the message "harness-contract-resume: reply again with your complete stage result JSON as your final message" instead. Harness records that final message and returns the review findings to the worker itself. Do not modify its draft, relay findings, or run receive or finish for it yourself. ${outputContract}` };
-    await writeRecord(root, { ...record, status: 'contract_review_handoff', envelope });
+    const { tacticalContractReviewDocuments } = await import('./tactical-contract-review.mjs');
+    const documents = await tacticalContractReviewDocuments({ root, planSetId: input.context.plan_set_id, executionId: record.execution_id });
+    const envelope = { status: 'review_dispatch_required', code: 'REVIEW_REQUIRED', stage_id: record.stage_id, execution_id: record.execution_id, review: { agent_profile: 'tactical_contract_reviewer', workspace_root: root, plan_set_id: input.context.plan_set_id, execution_id: record.execution_id, documents, output_contract: outputContract }, binding,
+      next: `Dispatch the fresh tactical_contract_reviewer with the supplied binding and review context. Pass it review.documents (the exact absolute paths of this execution's draft documents) and have it read those files, not the canonical docs/ files. After it stops, run ${NATIVE} finish --execution-id ${record.execution_id}. If it reports REVISE, resume the original worker using Agent resume=${record.agent_id} with prompt harness-contract-resume; where the Agent tool has no resume, send the original worker (agent ${record.agent_id}) the message "harness-contract-resume: reply again with your complete stage result JSON as your final message" instead. Harness records that final message and returns the review findings to the worker itself. Do not modify its draft, relay findings, or run receive or finish for it yourself. ${outputContract}` };
+    await save({ ...record, status: 'contract_review_handoff', envelope });
     return { recorded: envelope };
   }
-  if (record.stage_id === 'tactical-data' && finished.out?.status === 'gate_error' && finished.out.gate === 'design_consistency_check' && ['MISSING', 'STALE', 'INVALID', 'UNVERIFIED'].includes(finished.out.errors?.[0]?.reason)) {
+  if (directory === STAGE_DISPATCH_DIRECTORY && record.stage_id === 'tactical-data' && finished.out?.status === 'gate_error' && finished.out.gate === 'design_consistency_check' && ['MISSING', 'STALE', 'INVALID', 'UNVERIFIED'].includes(finished.out.errors?.[0]?.reason)) {
     const { findExecutionInput } = await import('./execution-input.mjs');
     const { input } = await findExecutionInput(root, record.execution_id);
     const { resolveSkillBinding } = await import('./stage-runtime.mjs');
     const binding = await resolveSkillBinding({ root, skill: 'design-consistency-review', executionProvider: 'claude-code' });
-    const envelope = { status: 'review_dispatch_required', code: 'REVIEW_REQUIRED', stage_id: record.stage_id, execution_id: record.execution_id, review: { agent_profile: 'design_consistency_reviewer', workspace_root: root, plan_set_id: input.context.plan_set_id, execution_id: record.execution_id, binding, output_contract: 'Reply with exactly one JSON object as your final message, no prose, no code fence: {"conflicts":[...]} as specified by the design-consistency-review GUIDE.' }, next: `Dispatch the fresh design_consistency_reviewer with the supplied binding and review context. After it stops, run ${NATIVE} finish --execution-id ${record.execution_id}.` };
-    await writeRecord(root, { ...record, status: 'contract_review_handoff', envelope });
+    const { tacticalContractReviewDocuments } = await import('./tactical-contract-review.mjs');
+    const documents = await tacticalContractReviewDocuments({ root, planSetId: input.context.plan_set_id, executionId: record.execution_id });
+    const envelope = { status: 'review_dispatch_required', code: 'REVIEW_REQUIRED', stage_id: record.stage_id, execution_id: record.execution_id, review: { agent_profile: 'design_consistency_reviewer', workspace_root: root, plan_set_id: input.context.plan_set_id, execution_id: record.execution_id, binding, documents, output_contract: 'Reply with exactly one JSON object as your final message, no prose, no code fence: {"conflicts":[...]} as specified by the design-consistency-review GUIDE.' }, next: `Dispatch the fresh design_consistency_reviewer with the supplied binding and review context. Pass it review.documents (the exact absolute paths of this execution's draft documents) and have it read those files, not the canonical docs/ files. After it stops, run ${NATIVE} finish --execution-id ${record.execution_id}.` };
+    await save({ ...record, status: 'contract_review_handoff', envelope });
     return { recorded: envelope };
   }
   if (repairable(finished)) return repair(repairReason(finished));
   const envelope = await envelopeOf(finished, record);
-  await writeRecord(root, { ...record, status: finished.status === 0 && envelope.code ? 'finished' : finished.status === 0 ? 'handoff' : 'failed', envelope });
+  await save({ ...record, status: finished.status === 0 && envelope.code ? 'finished' : finished.status === 0 ? 'handoff' : 'failed', envelope });
   return { recorded: envelope };
 }
 

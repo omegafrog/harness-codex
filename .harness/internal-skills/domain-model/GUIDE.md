@@ -15,4 +15,6 @@ model_tier: high_performance
 4. 규칙과 업무를 읽어서 필수 모델이 선언됐는지 점검한다. 규칙 조건, 불변식·예외, 관찰 가능한 결과가 근거에 없는 경우 [공통 반환 규칙](references/deepening.md)을 따른다. 모델을 근거 없이 채우거나 별도의 규칙 목록을 쓰지 않는다. 요구사항이 업무 사실(어떤 데이터인지, 누구 소유인지, 규칙)을 말하면 단위·필드·형식·Aggregate 배치는 `domain-model`이 직접 정하고 이를 이유로 `requirements-fix`에 `DEPENDENCY_INCOMPLETE`를 반환하지 않는다. 업무 규칙 자체가 없을 때만 반환한다. 완료 전에 승인된 INV·EX를 하나씩 확인해 각각 담당할 모델의 선언된 메서드를 정한다. 메서드가 없으면 모델에 추가하고(Entity·Value Object가 소유할 수 없으면 `Domain Service` 행에 선언한다), 업무 사실이 불명확하면 위 반환 규칙을 따른다.
 5. 영향을 받는 프로젝트 모델 행과 용어 및 지속되는 결정을 [공통 규칙](references/deepening.md#프로젝트-문서)에 따라 갱신한다. 수정한 각 파일을 workspace artifact에 포함하여 `completed / OK`를 반환한다. 이때 `result.rule_coverage`에 승인된 규칙마다 `{rule_id, context(BC ID), model, method}` 한 항목씩 적고(문서에는 쓰지 않는다), 그 밖의 결과에는 `null`을 적는다.
 
+6. `completed / OK`를 반환하기 전에 [제출 전 검사](references/deepening.md#pre-submit-check)에 따라 `node .harness/scripts/harness-domain-model-check.mjs --workspace-root <absolute workspace root>`를 실행한다. 이 stage가 소유한 finding은 제출 전에 고쳐 다시 검사하고, 앞선 stage의 finding은 `owner_stage`로 반환하며, 뒤 stage의 finding은 무시한다.
+
 사용자가 명시적으로 형식 이동을 요청한 경우에만 [구형 문서 절차](references/template.md#구형-문서)를 적용한다. 기존 번호형 문서의 일반 재개에서는 [기존 템플릿](references/legacy-template.md)의 모델 후보·매핑 및 관련 결정 이력만 갱신한다.

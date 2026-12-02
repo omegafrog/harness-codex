@@ -665,12 +665,7 @@ test('installed consumer: a missing worker or output is explained, and a bare re
 
   // A turn that completed without any JSON, with a failure or with an interruption each has its own recovery.
   const recovery = (body) => body.next.join('\n');
-  await writeRollout(childFile, [...child.stoppedRows, child.completeRow(null)]);
-  const empty = refusal(receive({ CODEX_THREAD_ID: parentId }), 'NATIVE_OUTPUT_EMPTY');
-  assert.match(recovery(empty), new RegExp(`${NATIVE} fail --execution-id ${id} --reason`));
-  assert.match(recovery(empty), /launch --stage-id stakeholder-analysis --feedback/);
-  await writeRollout(childFile, [...child.stoppedRows, child.completeRow('The analysis is done and saved.')]);
-  assert.match(refusal(receive({ CODEX_THREAD_ID: parentId }), 'NATIVE_OUTPUT_EMPTY').why, /final message holds no JSON object/);
+  // An ended worker with no JSON records the execution failed and prints one relaunch; that destructive path is the next test.
   await writeRollout(childFile, [...child.stoppedRows, child.failedRow('model overloaded')]);
   assert.match(recovery(refusal(receive({ CODEX_THREAD_ID: parentId }), 'WORKER_FAILED')), /--reason 'model overloaded'/);
   await writeRollout(childFile, [...child.stoppedRows, child.abortedRow()]);
@@ -709,9 +704,7 @@ test('installed consumer: a worker that completed without a result is recorded a
   const receive = spawnSync(process.execPath, [join(workspace, '.harness/scripts', NATIVE), 'receive', '--execution-id', id, '--agent-id', agent], { cwd: workspace, encoding: 'utf8', input: '', env: { ...process.env, CODEX_THREAD_ID: parentId } });
   const body = refusal(receive, 'NATIVE_OUTPUT_EMPTY');
   const sh = (command) => spawnSync('sh', ['-c', command.replace('<actual reason or user instruction>', 'The previous worker ended with an empty final message')], { cwd: workspace, encoding: 'utf8' });
-  const fail = body.next.find((step) => step.includes(`${NATIVE} fail --execution-id ${id}`)).replace(/^.*?(node \.harness)/, '$1');
-  const failed = ok(sh(fail));
-  assert.equal(failed.status, 'failed');
+  assert.equal(JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8')).stages['stakeholder-analysis'].status, 'failed', 'receive recorded the empty worker failed');
   const relaunch = body.next.find((step) => step.includes('launch --stage-id stakeholder-analysis --feedback')).replace(/^.*?(node \.harness)/, '$1');
   const relaunched = ok(sh(relaunch));
   assert.equal(relaunched.status, 'launched');

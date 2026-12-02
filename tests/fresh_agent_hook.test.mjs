@@ -28,3 +28,65 @@ test('the fresh-agent hook refuses a parent history fork for every installed Har
   assert.equal(JSON.parse(run(spawn({ agent_type: 'spec_reviewer', fork_turns: 'all' })).stdout).hookSpecificOutput.permissionDecision, 'deny');
   assert.equal(run({ hook_event_name: 'PreToolUse', tool_name: 'exec_command', tool_input: { cmd: 'ls' } }).stdout, '');
 });
+
+// While a stage execution runs (its .io state says running), wait_agent must use the full wait and send_message must not reach a worker.
+test('the fresh-agent hook denies short waits and worker messages only while a stage runs', async (t) => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { workerMessageDecision, runningStageWorkers } = await import('../.harness/scripts/harness-fresh-agent.mjs');
+  const root = mkdtempSync(join(tmpdir(), 'fresh-agent-wait-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const wait = (timeout_ms, cwd = root) => ({ hook_event_name: 'PreToolUse', tool_name: 'collaborationwait_agent', tool_input: { timeout_ms }, cwd });
+  const message = (target, cwd = root) => ({ hook_event_name: 'PreToolUse', tool_name: 'collaborationsend_message', tool_input: { target, message: 'hi' }, cwd });
+  // No .io state: nothing is running, so the calls pass through unchanged.
+  assert.equal(workerMessageDecision(wait(50000)), null);
+  assert.equal(workerMessageDecision(message('/root/implement_12345678')), null);
+  mkdirSync(join(root, '.io'));
+  writeFileSync(join(root, '.io/workflow.json'), JSON.stringify({ state: { stages: { implement: { status: 'running', execution_id: 'exec-abcdefgh12345678' }, spec: { status: 'completed' } } } }));
+  const worker = 'implement_12345678';
+  assert.deepEqual(runningStageWorkers(root), [{ stage: 'implement', taskName: worker }]);
+  // A short wait is refused with the full-wait instruction; the full wait and a missing timeout are not touched.
+  const refusal = workerMessageDecision(wait(50000));
+  assert.match(refusal, /timeout_ms 600000/);
+  assert.match(refusal, /Nothing was waited on/);
+  assert.equal(workerMessageDecision(wait(600000)), null);
+  assert.equal(workerMessageDecision(wait(900000)), null);
+  // A message to the running worker is refused and points to followup_task; a message elsewhere is not.
+  const sent = workerMessageDecision(message(`/root/${worker}`));
+  assert.match(sent, /followup_task/);
+  assert.match(sent, /Nothing was sent/);
+  assert.equal(workerMessageDecision(message('/root/other_worker')), null);
+  // The state is read from a subdirectory too, and other tools are never affected.
+  assert.match(workerMessageDecision(wait(50000, join(root, 'nested'))) ?? '', /timeout_ms 600000/, 'a subdirectory cwd finds the workspace state');
+  assert.match(workerMessageDecision(message(`/root/${worker}`, join(root, 'nested'))) ?? '', /followup_task/);
+  assert.equal(workerMessageDecision({ hook_event_name: 'PreToolUse', tool_name: 'followup_task', tool_input: { target: `/root/${worker}` }, cwd: root }), null);
+  assert.equal(workerMessageDecision({ hook_event_name: 'PreToolUse', tool_name: 'exec_command', tool_input: { cmd: 'ls' }, cwd: root }), null);
+  // A finished stage releases the orchestrator again.
+  writeFileSync(join(root, '.io/workflow.json'), JSON.stringify({ state: { stages: { implement: { status: 'completed', execution_id: 'exec-abcdefgh12345678' } } } }));
+  assert.equal(workerMessageDecision(wait(50000)), null);
+  // The installed shell filter reaches the script for wait_agent and send_message calls.
+  const { codexFreshAgentHook } = await import('../.codex/harness/providers/codex.mjs');
+  writeFileSync(join(root, '.io/workflow.json'), JSON.stringify({ state: { stages: { implement: { status: 'running', execution_id: 'exec-abcdefgh12345678' } } } }));
+  const fileRoot = fileURLToPath(new URL('..', import.meta.url));
+  const out = spawnSync('sh', ['-c', codexFreshAgentHook().command], { input: JSON.stringify(wait(50000, root)), encoding: 'utf8', env: { ...process.env, HARNESS_WORKSPACE_ROOT: fileRoot } });
+  assert.equal(JSON.parse(out.stdout).hookSpecificOutput.permissionDecision, 'deny');
+});
+
+// An installed fresh-agent hook from before the wait and message rules is reported as outdated, not as merely untrusted.
+test('Doctor reports an installed fresh-agent hook without the wait and message rules as outdated', async (t) => {
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { inspectCodexHookTrust, codexFreshAgentHook } = await import('../.codex/harness/providers/codex.mjs');
+  const home = mkdtempSync(join(tmpdir(), 'fresh-agent-home-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const hook = (command) => ({ hooks: { PreToolUse: [{ hooks: [{ type: 'command', command, statusMessage: 'Checking Harness fresh agent', timeout: 10 }] }] } });
+  const env = { ...process.env, CODEX_HOME: home };
+  writeFileSync(join(home, 'hooks.json'), JSON.stringify({ hooks: { PreToolUse: [] } }));
+  assert.equal((await inspectCodexHookTrust(env)).fresh_agent_check, 'missing');
+  writeFileSync(join(home, 'hooks.json'), JSON.stringify(hook("sh -c 'old spawn_agent-only filter'")));
+  assert.equal((await inspectCodexHookTrust(env)).fresh_agent_check, 'outdated');
+  writeFileSync(join(home, 'hooks.json'), JSON.stringify(hook(codexFreshAgentHook().command)));
+  assert.equal((await inspectCodexHookTrust(env)).fresh_agent_check, 'untrusted');
+});

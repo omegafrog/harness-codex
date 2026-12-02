@@ -29,6 +29,11 @@
 
 `blocked / DEPENDENCY_INCOMPLETE`의 `result.owner_stage`에 가장 앞선 **이전** 소유 stage를, `result.dependency_gap`에 그 stage가 변경할 요소·누락·근거를 기록한다. 실행기는 `launch --stage-id <owner_stage> --reopen-for <blocked execution_id>`로 해당 stage를 다시 열고 뒤 stage를 순서대로 갱신한다. 수정과 무관한 확정 결정은 유지한다. 반환하는 stage는 소유 stage의 요소를 쓰지 않는다. 이전 문서명 이동은 반환 중에도 실행기가 보존한다.
 
+<a id="pre-submit-check"></a>
+## 제출 전 검사
+
+`node .harness/scripts/harness-domain-model-check.mjs --workspace-root <absolute workspace root>`는 실행기 완료 gate와 같은 `checkWorkspaceTacticalDesign` 코드를 실행한다. 실행 중인 stage의 초안을 읽으며, 결과 JSON의 `errors[].owner_stage`가 소유 stage다. 단계는 `completed / OK`를 반환하기 전에 이 검사를 실행하고, 자기 stage가 소유한 finding을 같은 실행 안에서 고친 뒤 다시 실행한다. 앞선 stage가 소유한 finding은 `blocked / DEPENDENCY_INCOMPLETE`와 `result.owner_stage`로 위 반환 규칙을 따른다. 뒤 stage가 소유한 finding(아직 쓰지 않은 문서 포함)은 이 단계가 고치지 않는다. 검사 명령은 판정을 바꾸지 않으며 실행기 gate가 최종 판정이다.
+
 <a id="relaunch-after-a-block"></a>
 ## 최종 검증과 차단 후 재개
 

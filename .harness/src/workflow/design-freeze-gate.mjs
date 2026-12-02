@@ -124,7 +124,10 @@ function checkBindings(contexts, data, fail) {
     });
     const mismatched = PORT_CONTRACT.filter((field) => !missing.includes(field) && row[field].replaceAll('`', '') !== port.row[field].replaceAll('`', ''));
     if (missing.length) report('INFRASTRUCTURE_BINDING_INCOMPLETE', `data.md must settle ${missing.join(', ')} for this interface`, port.label);
-    if (mismatched.length) report('INFRASTRUCTURE_BINDING_MISMATCH', `data.md must preserve the tactical interface contract for ${mismatched.join(', ')}`, port.label);
+    // The expected cell comes from the tactical design, so the worker can see the value it must copy into data.md.
+    const clip = (value) => { const text = String(value).replaceAll('`', ''); return text.length > 160 ? `${text.slice(0, 160)}…` : text; };
+    const detail = mismatched.map((field) => `${field} (expected: "${clip(port.row[field])}", found: "${clip(row[field])}")`).join('; ');
+    if (mismatched.length) report('INFRASTRUCTURE_BINDING_MISMATCH', `data.md must preserve the tactical interface contract for ${mismatched.join(', ')}: ${detail}`, port.label);
   }
   for (const [id, port] of ports) {
     if (!seen.has(id)) report('INFRASTRUCTURE_BINDING_MISSING', 'data.md must bind this interface under `## 인프라 바인딩`', port.label);

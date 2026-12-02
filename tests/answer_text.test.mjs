@@ -82,6 +82,8 @@ test('answer --text finds the waiting stage, records the mapped answers and laun
   const launched = JSON.parse(rest.stdout);
   assert.equal(launched.status, 'launched');
   assert.equal(launched.answered, true);
+  // The answer that schedules the execution prints the same worker-start payload that launch prints.
+  assert.equal(typeof launched.next.spawn, 'string', 'answer prints next.spawn for the scheduled worker');
   const stored = JSON.parse(await readFile(launched.answers_path, 'utf8'));
   assert.deepEqual(stored.sort((x, y) => x.question_id.localeCompare(y.question_id)), [{ question_id: first.question_id, answer: '핀 하나씩 (a)' }, { question_id: second.question_id, answer: '지도 전체 (c)' }]);
 

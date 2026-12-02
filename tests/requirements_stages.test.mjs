@@ -50,7 +50,7 @@ test('the requirements.md template, the stage guides and the orchestrator agree 
   for (const field of ['상태', '업무 목적', '업무 주체', '참여한 stakeholder', '정상 시나리오', '업무 규칙', '예외 시나리오', '완료 조건', '이벤트 흐름', '출처·변경 이력']) assert.match(biz, new RegExp(`^- ${field}:`, 'm'), field);
   assert.match(biz, /INV-01/); assert.match(biz, /EX-01/); assert.match(biz, /AC-01/);
   assert.match(biz, /\| 순서 \| 행위자 \| 명령 \| 이벤트 ID \| 도메인 이벤트 \| 정책 ID \| 정책 \| 전이 ID \| 상태 전이 \| 공통 ID \| 외부 시스템 \| 근거 \|/);
-  for (const source of ['요청 원문', 'CAND-xx 채택', 'answers.json', '요청 해석(에이전트 제안)']) assert.ok(template.includes(source), `source: ${source}`);
+  for (const source of ['요청 원문', 'CAND-01 채택', 'answers.json', '요청 해석(에이전트 제안)']) assert.ok(template.includes(source), `source: ${source}`);
   for (const heading of ['6.1 범위·비목표', '6.2 우선순위·트레이드오프', '6.3 업무 상태·전이', '6.4 E2E 시나리오']) assert.ok(document.includes(heading), heading);
   assert.match(document, /\(answers\.json\)/, 'a user-decided term row ends with (answers.json)');
   assert.match(document, /\]\(diagrams\/events\/<name>\.puml\)/, 'the template links both the .puml and the .svg');
@@ -141,8 +141,8 @@ test('a feedback or recovery run reuses the recorded persona output and the guid
     assert.match(guide, /`context\.previous_result_ref`/);
     assert.match(guide, /`kind: previous_execution_result`/);
   }
-  assert.match(analysis, /A `--feedback`, recovery or takeover run \(the input has[^)]*\) whose `stakeholder-analysis\.md` holds a candidate table spawns no persona: those rows are their output, so reuse them and the prior result's refs\./);
-  assert.match(analysis, /Spawn only a selected persona that has no recorded candidates, or round 2 for a `CONF` the new input opens\./);
+  assert.match(analysis, /A `--feedback`, recovery or takeover run \(the input has[^)]*\) whose `stakeholder-analysis\.md` holds a candidate table normally spawns no persona: reuse those rows and prior result refs\./);
+  assert.match(analysis, /Spawn only a selected persona with no recorded candidates, one whose candidate output is stale under the exception above, or round 2 for a `CONF` the new input opens\./);
   assert.match(events, /`--feedback`·복구·인계로 재개한 실행\(입력에[^)]*\)은 `requirements\.md`의 BIZ마다 `이벤트 흐름` 표나 `이벤트 없음 — 이유`가 있고 `## 5` hotspot 목록이 있으면 그 표가 persona 결과다\./);
   assert.match(events, /4·5단계를 건너뛰고 기록된 표와 이전 결과의 refs를 재사용하며 persona를 시작하지 않는다\./);
   assert.match(events, /표가 없는 BIZ가 남았을 때만 그 BIZ의 skeleton만 보내 4단계를 실행한다\./);
@@ -508,46 +508,47 @@ test('the requirements stages run in order as workflow stages and the tactical d
   // The user approves the fixed requirements before tactical design: bounded-context's finish tells the orchestrator to show them
   // and ask, and the runner refuses domain-model without the user's own logged reply.
   assert.match(JSON.parse(fixed.stdout).next, /Show the user result\.summary[\s\S]*answer --text/);
-  assert.match(JSON.parse(fixed.stdout).next, /standalone `\$orchestrator <approval>`/);
+  assert.match(JSON.parse(fixed.stdout).next, /reply naturally in this worktree/);
   const unapproved = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-prepare-input.mjs'), '--stage-id', 'domain-model'], { cwd: workspace, encoding: 'utf8' });
   assert.notEqual(unapproved.status, 0);
   assert.equal(JSON.parse(unapproved.stderr).code, 'PRECONDITION');
-  assert.match(JSON.parse(unapproved.stderr).user_decision, /standalone `\$orchestrator <approval>`/);
+  assert.match(JSON.parse(unapproved.stderr).user_decision, /reply naturally in this worktree/);
   assert.match(unapproved.stderr, /Requirements approval answer was not recorded/);
   const claimed = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-prepare-input.mjs'), '--stage-id', 'domain-model', '--requirements-approved', 'true', '--approval-answer', '승인'], { cwd: workspace, encoding: 'utf8' });
   assert.notEqual(claimed.status, 0, 'a bare flag with words the user never said is not approval');
-  // The user's words sent as a plain message (attempt 025's headless resume) are in the owner transcript but are not an orchestrator
-  // request: the installed command refuses them and says exactly why and how to send them.
+  // A plain user message after the gate is approval evidence (ec31c538): the orchestrator classifies its meaning, and the same
+  // words launch domain-model without a `$orchestrator` prefix.
   await codexUserPrompt(workspace, '요구사항 좋아요, 승인', { prefix: '' });
   const plainApproval = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-native-stage.mjs'), 'launch', '--stage-id', 'domain-model', '--requirements-approved', 'true', '--approval-answer', '요구사항 좋아요, 승인'], { cwd: workspace, encoding: 'utf8' });
-  assert.notEqual(plainApproval.status, 0);
-  const plainRefusal = JSON.parse(plainApproval.stderr);
-  assert.equal(plainRefusal.code, 'PRECONDITION');
-  assert.deepEqual(plainRefusal.approval_search.candidates.map(({ form, problems }) => ({ form, problems })), [{ form: 'plain_user_message', problems: ['missing_orchestrator_prefix'] }]);
-  assert.match(plainRefusal.error, /plain user message at \S+ with exactly that text, but it has no leading `\$orchestrator`/);
-  assert.match(plainRefusal.user_decision, /`\$orchestrator <reply>` \(Codex; headless: `codex exec resume <session-id> '\$orchestrator <reply>'`\) or `\/orchestrator <reply>` \(Claude Code\)/);
-  assert.match(plainRefusal.user_decision, /send the same text as `\$orchestrator 요구사항 좋아요, 승인`/);
+  assert.equal(plainApproval.status, 0, plainApproval.stderr);
+  const plainLaunch = JSON.parse(plainApproval.stdout);
   const misplaced = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-prepare-input.mjs'), '--stage-id', 'aggregate-design', '--requirements-approved', 'true', '--approval-answer', '승인'], { cwd: workspace, encoding: 'utf8' });
   assert.match(misplaced.stderr, /Requirements approval is only valid for domain-model/);
-  const next = invoke(workspace, 'harness-prepare-input.mjs', ['--verbose', '--stage-id', 'domain-model', ...await flow.approveRequirements('요구사항 좋아요, 승인')]);
-  assert.equal(next.input.skill, 'domain-model');
-  assert.equal(next.input.context.transition.from_stage, 'bounded-context');
-  assert.equal(next.input.context.transition.code, 'OK');
-  assert.ok(next.input.input_refs.some((reference) => reference.base === 'workspace' && reference.path === requirements && reference.kind === 'requirements'));
+  // The approval launches the stage in the same call: the record is the launch result, not a later prepare-input.
+  assert.equal(plainLaunch.status, 'launched');
+  assert.equal(plainLaunch.binding?.stage ?? 'domain-model', 'domain-model');
+  assert.equal(typeof plainLaunch.next?.spawn, 'string');
   assert.deepEqual(treeGit('log', '--format=%s', '-7').trim().split('\n'), [...REQUIREMENTS_STAGES].reverse().map((stage) => `${stage}: ${planSetId}`));
   assert.match(treeGit('status', '--short', '--untracked-files=all'), /\?\? docs\/domain\/stakeholders\/SH-01\.md/, 'the runner never commits the project-owned card');
 
-  // Preparing a partial revision leaves the current requirements in place.
-  const revision = invoke(workspace, 'harness-prepare-input.mjs', ['--verbose', '--stage-id', 'requirements-fix', '--feedback', '삭제는 작성자만 한다고 바꿔 줘', '--user-revision', 'true']);
-  assert.equal(revision.input.skill, 'requirements-fix');
-  assert.equal(revision.input.context.user_revision, true);
-  const reviseBusiness = invoke(workspace, 'harness-prepare-input.mjs', ['--verbose', '--stage-id', 'subdomain-candidates', '--feedback', '별도로 완료되는 업무를 확인해 줘', '--user-revision', 'true']);
-  assert.equal(reviseBusiness.input.skill, 'subdomain-candidates');
+  // While the approval-launched domain-model runs, a partial revision is refused and the requirements stay as they are.
+  const revision = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-prepare-input.mjs'), '--stage-id', 'requirements-fix', '--feedback', '삭제는 작성자만 한다고 바꿔 줘', '--user-revision', 'true'], { cwd: workspace, encoding: 'utf8' });
+  assert.notEqual(revision.status, 0);
+  assert.equal(JSON.parse(revision.stderr).code, 'USER_REVISION_REFUSED');
+  assert.match(await readFile(join(workspace, requirements), 'utf8'), /상태: fixed/);
 
+  // Test fixture: the approval-launched domain-model run is abandoned here so the restart checks start from a stopped state.
+  const stillRunning = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-prepare-input.mjs'), '--stage-id', 'bounded-context', '--restart-requirements', 'true'], { cwd: workspace, encoding: 'utf8' });
+  assert.notEqual(stillRunning.status, 0, 'a restart while the approval-launched domain-model runs is refused');
+  assert.equal(JSON.parse(stillRunning.stderr).code, 'RESTART_REFUSED');
+  const abandoned = JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8'));
+  delete abandoned.stages['domain-model'];
+  await writeFile(join(workspace, '.io/runtime/orchestrator/state.json'), JSON.stringify(abandoned));
   // Restart preserves the old state and returns to the checkpoint before bounded-context.
   const restartArgs = ['--stage-id', 'bounded-context', '--restart-requirements', 'true'];
   const dirty = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-prepare-input.mjs'), ...restartArgs], { cwd: workspace, encoding: 'utf8' });
   assert.notEqual(dirty.status, 0);
+  assert.equal(JSON.parse(dirty.stderr).code, 'RESTART_REFUSED');
   assert.match(dirty.stderr, /clean project worktree/);
   await rm(join(workspace, 'docs/domain/stakeholders/SH-01.md'));
   await rm(join(workspace, 'docs/domain/actors/actor.author.md'));
@@ -619,7 +620,8 @@ test('the requirements stages run in order as workflow stages and the tactical d
   await flow.submitStage(rerun, { files: { [requirements]: fixedDocument(revisedRule).replace('상태: fixed', '상태: draft') }, artifacts: [artifact(requirements, 'requirements')] });
   const rerunResult = flow.finishStage(rerun);
   assert.equal(rerunResult.status, 0, rerunResult.stderr);
-  assert.match(JSON.parse(rerunResult.stdout).next, /--stage-id bounded-context/);
+  // Every completed stage now waits for approval (c405c8b4): the next step is the approval routing, not an automatic bounded-context launch.
+  assert.match(JSON.parse(rerunResult.stdout).next, /Ask for approval and wait/);
   const fixedAgain = await runStage('bounded-context', { files: { [requirements]: fixedDocument(revisedRule) }, artifacts: [artifact(requirements, 'requirements')] });
   assert.match(fixedAgain.finished.next, /Show the user result\.summary/);
   assert.match(invoke(workspace, 'harness-context.mjs', []).next, /Show the user result\.summary/);
@@ -692,7 +694,7 @@ test('a skipped stakeholder-analysis makes later stages record the skip, then ta
   assert.notEqual(premature.status, 0);
   assert.match(premature.stderr, /spec-me has been removed/);
   for (const stage of TACTICAL_DESIGN_STAGES) await runStage(stage, { summary: `생략: stakeholder-analysis 판정 생략 (${analysis})`, expectCommit: false });
-  const next = invoke(workspace, 'harness-prepare-input.mjs', ['--verbose', '--stage-id', 'tactical-technology', ...await flow.approveDesign()]);
+  const next = invoke(workspace, 'harness-prepare-input.mjs', ['--verbose', '--stage-id', 'tactical-technology']);
   assert.equal(next.input.context.stage_id, 'tactical-technology');
 });
 

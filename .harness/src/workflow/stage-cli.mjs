@@ -10,6 +10,7 @@ import { isAbsolute, join } from 'node:path';
 import { OWNER_REQUIRED_STAGES } from './stage-reopen.mjs';
 import { summarizeReplySearch } from './approval-search.mjs';
 import { runtimeAgentProvider } from './agent-config.mjs';
+import { recordedEnvelopeOfStage } from './claude-stage-dispatch.mjs';
 
 const NATIVE = 'node .harness/scripts/harness-native-stage.mjs';
 const PREPARE = 'node .harness/scripts/harness-prepare-input.mjs';
@@ -447,7 +448,26 @@ export function receiveRecoveryError(kind, { executionId, stageId, agentId, deta
   return { error: `receive had no JSON on standard input and the bound worker's transcript gives no usable final output (${explained.code})`, ...explained };
 }
 
-export function gateErrorResult({ gate, executionId, stage, errors, instruction, outputPath, feedbackPath, retryInput }) {
+export function gateErrorResult({ gate, executionId, stage, errors, instruction, additional_rejections, outputPath, feedbackPath, retryInput, relaunchStageId }) {
+  // The worker has ended and the execution is recorded failed: the only next step is one relaunch carrying the gate error.
+  if (relaunchStageId) {
+    const reason = `${gate}: ${instruction || 'the gate rejected the finished stage'}`.replaceAll("'", "'\\''");
+    return {
+      status: 'gate_error',
+      gate,
+      execution_id: executionId,
+      stage,
+      errors,
+      instruction,
+      ...(additional_rejections?.length ? { additional_rejections } : {}),
+      output_path: outputPath,
+      feedback_path: feedbackPath,
+      retry_input: retryInput,
+      code: 'GATE_ERROR',
+      why: 'The finished stage was rejected by its gate and its worker had already ended, so the execution is recorded failed. Relaunch the stage once with the gate error as feedback.',
+      next: [launchCommand(relaunchStageId, `--feedback '${reason}'`)],
+    };
+  }
   return {
     status: 'gate_error',
     gate,
@@ -455,6 +475,8 @@ export function gateErrorResult({ gate, executionId, stage, errors, instruction,
     stage,
     errors,
     instruction,
+    // Other deterministic gates that failed in the same finish; each entry has gate, stage, errors and instruction.
+    ...(additional_rejections?.length ? { additional_rejections } : {}),
     output_path: outputPath,
     feedback_path: feedbackPath,
     retry_input: retryInput,
@@ -551,6 +573,14 @@ const stageAfter = (previous) => {
 };
 // First match wins. Every explanation returns `why` and either `next` (exact commands or steps) or `decision` (what the
 // user must decide); the fallback keeps that true for errors this table does not know.
+// The next step of a worker's result already recorded for this stage, or [] when there is none or it cannot be read.
+function recordedNextOf(state, stage) {
+  try {
+    const recorded = recordedEnvelopeOfStage({ root: cliContext().root, state, stage });
+    return recorded ? [recorded.next].flat().filter(Boolean) : [];
+  } catch { return []; }
+}
+
 const RULES = [
   { re: /; pass --plan <ticket-id> to resume /, explain: ({ message, stage }) => ({ code: 'EXECUTION_FILE_INVALID', why: `${message.replace(/;.*$/, '')}. The interrupted run's input named the ticket, so the resumed run needs it again.`, next: [launchCommand(stage || '<stage-id>', "--plan <ticket-id> --feedback '<what to continue>'"), CONTEXT] }) },
   { re: /^(\S+) is empty \(0 bytes\)|^(\S+) is not valid JSON/, explain: ({ message, executionId, state, stage }) => {
@@ -714,6 +744,11 @@ const RULES = [
     next: [`${CONTEXT} lists the stage's current questions (stages.${stage || '<stage-id>'}.questions)`, launchCommand(stage || '<stage-id>', ANSWER_ARG)],
     decision: /stale|Conflicting|differ/.test(message) ? 'Ask the user again for the answer to the current question; do not copy an earlier answer to a new question id.' : undefined,
   }) },
+  { re: /scheduled an execution but printed no worker-start instruction/, explain: ({ stage }) => ({
+    code: 'LAUNCH_NO_SPAWN',
+    why: 'The launch scheduled an execution but printed no instruction for starting its worker, so no worker can be spawned from this output.',
+    next: [launchCommand(stage || '<stage-id>')],
+  }) },
   { re: /^Native subagent status is not confirmed|^Stage already running/, explain: ({ message, stage, state }) => {
     const entry = entryOf(state, stage);
     const id = /\(execution (\S+)\)/.exec(message)?.[1] || entry?.execution_id;
@@ -725,10 +760,12 @@ const RULES = [
         next: [takeoverStep(foreign), ...(foreign.entry.execution_id ? [`If you need its state first: ${nativeCommand('inspect', foreign.entry.execution_id)}`] : [])],
       };
     }
+    // A worker Claude Code ran in the background may already have a recorded result: its next step leads the answer.
+    const recordedNext = recordedNextOf(state, stage);
     return {
       code: 'STAGE_RUNNING',
       why: `${stage || 'The stage'} is recorded as running and its native subagent has not reported the end, so the runner will not start a second run of it.`,
-      next: id ? [`Wait for the subagent to end, then: ${nativeCommand('finish', id)}`, `Unsure whether it is alive: ${nativeCommand('inspect', id)}`, `Only after the host reports the agent failed or was cancelled: ${nativeCommand('fail', id, "--reason '<the actual failure>'")}`] : [CONTEXT],
+      next: [...recordedNext, ...(id ? [`Wait for the subagent to end, then: ${nativeCommand('finish', id)}`, `Unsure whether it is alive: ${nativeCommand('inspect', id)}`, `Only after the host reports the agent failed or was cancelled: ${nativeCommand('fail', id, "--reason '<the actual failure>'")}`] : [CONTEXT])],
     };
   } },
   { re: /^Recovery requires the original Codex parent session/, explain: () => ({ code: 'RECOVERY_SESSION_MISMATCH', why: 'Only the original Codex parent can reconcile its bound agent. Inspect the workflow for the supported next action in this conversation.', next: [CONTEXT] }) },

@@ -15,5 +15,6 @@ model_tier: high_performance
 4. Aggregate 사이 동작이 무엇을 읽고 무엇을 바꾸는지 구분한다. 동일 BC에서 하나의 연산이 함께 바꿀 상태가 즉시 일관성을 요구하면 같은 Aggregate로 묶는다. 조회 전용 참조는 ID를 유지한다. 다른 BC의 즉시 확인은 Aggregate 경계를 유지하고 `application-service`에 근거와 동기 확인 요구를 전달한다. 지연이 허용되는 경우 분리와 관찰 가능한 중간 결과를 관련 규칙 및 ADR에 연결한다. 근거로 결정할 수 없는 업무 선택에는 [공통 질문 절차](../domain-model/references/deepening.md#규칙-근거-확인)를 적용한다.
 5. Entity 또는 Value Object가 있는 BC마다 [전술 클래스 다이어그램 지침](../plantuml-diagrams/GUIDE.md#전술-클래스-다이어그램)을 적용해 `diagrams/<bc>.class.puml`과 SVG를 만들고 해당 BC에 상대 링크를 추가한다. Aggregate 경계·Root·Entity·Value Object의 포함과 Aggregate 사이 참조가 표와 일치해야 한다. Aggregate가 없는 BC에서는 값과 그 관계를 표시한다.
 6. 영향을 받는 프로젝트 모델 행과 지속되는 결정을 [공통 규칙](../domain-model/references/deepening.md#프로젝트-문서)에 따라 갱신한다. 전술 설계, 변경한 다이어그램 및 ADR 등 실제 수정한 파일을 workspace artifact에 기록한다.
+7. `completed / OK`를 반환하기 전에 [제출 전 검사](../domain-model/references/deepening.md#pre-submit-check)에 따라 `node .harness/scripts/harness-domain-model-check.mjs --workspace-root <absolute workspace root>`를 실행한다. 이 stage가 소유한 finding은 제출 전에 고쳐 다시 검사하고, 앞선 stage의 finding은 `owner_stage`로 반환하며, 뒤 stage의 finding은 무시한다.
 
 기존 번호형 문서는 [기존 템플릿](../domain-model/references/legacy-template.md)의 Aggregate·일관성 결정 및 관련 결정 이력을 사용한다. 명시적 형식 이동은 `domain-model`부터 진행한다.

@@ -16,4 +16,6 @@ model_tier: implementation
 5. 다른 BC의 동기 호출은 제공자 공개 계약의 입력·결과·정상 시점·실패 행동을 기록한다. 비동기 흐름은 발행과 소비를 송신자·수신자 AS에서 연결하고, 메시지 타입·발행 시점·전달 실패·중복 처리에 대한 근거를 적는다. 외부 BC의 Repository, 데이터 테이블, 내부 타입에 의존하지 않는다. 동기·비동기 선택은 기존 요구와 확정 ADR을 따른다. 업무 결과를 바꾸는 승인 근거가 부족하면 [공통 질문·반환 규칙](../domain-model/references/deepening.md#규칙-근거-확인)을 적용한다.
 6. 모델 자체가 바뀐 경우에만 [공통 규칙](../domain-model/references/deepening.md#프로젝트-문서)에 따라 프로젝트 모델을 갱신하고 지속되는 결정을 기록한다. 전술 설계 및 실제로 변경한 프로젝트 문서를 workspace artifact에 기록한다.
 
+7. `completed / OK`를 반환하기 전에 [제출 전 검사](../domain-model/references/deepening.md#pre-submit-check)에 따라 `node .harness/scripts/harness-domain-model-check.mjs --workspace-root <absolute workspace root>`를 실행한다. 이 stage가 소유한 finding은 제출 전에 고쳐 다시 검사하고, 앞선 stage의 finding은 `owner_stage`로 반환하며, 뒤 stage의 finding은 무시한다.
+
 기존 번호형 문서는 [기존 템플릿](../domain-model/references/legacy-template.md)의 Application Service 및 관련 결정 이력을 사용한다.

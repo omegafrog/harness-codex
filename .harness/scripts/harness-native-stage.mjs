@@ -19,7 +19,7 @@ import { preSpecOrderViolation, tacticalImplementationOrderViolation } from '../
 import { isOrchestratorConversation, orchestratorOf, workerEndedOutcome } from '../../.harness/src/workflow/worker-outcome.mjs';
 import { currentClaudeSession } from '../../.harness/src/workflow/startup-state.mjs';
 import { runtimeAgentProvider } from '../../.harness/src/workflow/agent-config.mjs';
-import { CODEX_RESEND, CODEX_WAIT, TAKEOVER_FEEDBACK, codexTaskName, contextCommand, compactFinished, compactStarted, extractVerbose, foreignRunningStage, formatErrorResult, gateErrorResult, launchAttemptDirectory, launchChildError, launchResult, compactPrepared, nativeCommand, nativeReceiveCommand, outputMissingResult, receiveRecoveryError, takeoverStep, writeError } from '../../.harness/src/workflow/stage-cli.mjs';
+import { CODEX_RESEND, CODEX_WAIT, TAKEOVER_FEEDBACK, codexTaskName, contextCommand, launchCommand, compactFinished, compactStarted, extractVerbose, foreignRunningStage, formatErrorResult, gateErrorResult, launchAttemptDirectory, launchChildError, launchResult, compactPrepared, nativeCommand, nativeReceiveCommand, outputMissingResult, receiveRecoveryError, takeoverStep, writeError } from '../../.harness/src/workflow/stage-cli.mjs';
 
 // What the error output needs to know about this call.
 const errorContext = { script: 'native-stage', action: undefined, executionId: undefined, stageId: undefined, root: undefined };
@@ -107,7 +107,7 @@ async function saveStageCommand(root, directory, run) {
   return metadata;
 }
 
-async function persistGateRejection({ session, paths, gate, stage, executionId, errors, instruction }) {
+async function persistGateRejection({ session, paths, gate, stage, executionId, errors, instruction, additional_rejections }) {
   await assertWorkspaceTarget(session, paths.refs.feedback);
   let previous = {};
   try {
@@ -121,7 +121,7 @@ async function persistGateRejection({ session, paths, gate, stage, executionId, 
     if (error.code !== 'ENOENT') throw error;
   }
   if (!previous || typeof previous !== 'object' || Array.isArray(previous)) throw new Error('Stage feedback must contain a JSON object');
-  const rejection = { gate, stage, execution_id: executionId, errors, instruction, rejected_at: new Date().toISOString() };
+  const rejection = { gate, stage, execution_id: executionId, errors, instruction, ...(additional_rejections ? { additional_rejections } : {}), rejected_at: new Date().toISOString() };
   const feedback = { ...previous, gate_rejections: [...(Array.isArray(previous.gate_rejections) ? previous.gate_rejections : []), rejection] };
   const file = await open(paths.files.feedback, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
   try {
@@ -133,10 +133,10 @@ async function persistGateRejection({ session, paths, gate, stage, executionId, 
   return feedback;
 }
 
-async function printGateError({ session, paths, gate, stage, executionId, errors, instruction }) {
-  const feedback = await persistGateRejection({ session, paths, gate, stage, executionId, errors, instruction });
+async function printGateError({ session, paths, gate, stage, executionId, errors, instruction, additional_rejections, relaunchStageId }) {
+  const feedback = await persistGateRejection({ session, paths, gate, stage, executionId, errors, instruction, additional_rejections });
   const retryInput = { feedback_path: paths.files.feedback, feedback, gate_rejection: feedback.gate_rejections.at(-1) };
-  process.stdout.write(`${JSON.stringify(gateErrorResult({ gate, executionId, stage, errors, instruction, outputPath: paths.files.raw, feedbackPath: paths.files.feedback, retryInput }))}\n`);
+  process.stdout.write(`${JSON.stringify(gateErrorResult({ gate, executionId, stage, errors, instruction, additional_rejections, outputPath: paths.files.raw, feedbackPath: paths.files.feedback, retryInput, relaunchStageId }))}\n`);
 }
 
 // Stage-binding validation is handled separately before taking over the requested stage.
@@ -319,6 +319,9 @@ try {
     const started = requested.result ?? await launchStage(requested.args, verbose);
     // An approval that was turned into the requirements recheck: the one sentence the user hears (Korean).
     const launched = requested.notice ? { ...started, user_notice_ko: requested.notice } : started;
+    // A scheduled execution must tell the orchestrator how to spawn its worker; empty or spawn-less output would strand the stage.
+    if (launched?.status === 'launched' && launched.binding?.provider === 'codex') (await import('../../.harness/src/workflow/claude-stage-dispatch.mjs')).reserveCodexStageWorker(process.cwd(), launched);
+    if (launched === undefined || launched === null || (launched.status === 'launched' && typeof launched.next?.spawn !== 'string')) throw new Error(`${action} scheduled an execution but printed no worker-start instruction (next.spawn); rerun launch for the stage`);
     await new Promise((resolve, reject) => process.stdout.write(`${JSON.stringify(launched)}\n`, (error) => error ? reject(error) : resolve()));
     process.exit(0);
   }
@@ -653,7 +656,14 @@ try {
         else if (submission.status === 'unavailable') throw new Error('Native subagent output is empty');
         else {
           const kind = { running: 'running', failed: 'failed', interrupted: 'interrupted' }[submission.status] || 'empty';
-          throw Object.assign(new Error('Native subagent output is empty'), { explained: receiveRecoveryError(kind, { ...details, detail: submission.error || (submission.reason || '').replaceAll('_', ' ') }) });
+          const explained = receiveRecoveryError(kind, { ...details, detail: submission.error || (submission.reason || '').replaceAll('_', ' ') });
+          if (submission.status === 'completed_without_json') {
+            // The worker ended without output: record the execution failed so one relaunch can start, instead of staying running.
+            const stageId = input.context?.stage_id || input.skill;
+            await recordExecutionState({ root, input, binding, status: 'failed', code: 'EXECUTION_ERROR', reason: 'Native subagent output is empty', nativeTerminalAgentId: current.native_agent_id || null });
+            throw Object.assign(new Error('Native subagent output is empty'), { explained: { ...explained, why: 'The worker ended without output and the execution is recorded failed.', next: [launchCommand(stageId, `--feedback '${'The worker ended without output; rerun the stage and return the required JSON result.'}'`)] } });
+          }
+          throw Object.assign(new Error('Native subagent output is empty'), { explained });
         }
       }
       await assertWorkspaceTarget(session, paths.refs.raw);
@@ -730,6 +740,12 @@ try {
     }
     if (writtenBatch) await assertStageDocumentWriterCompleted(root, writtenBatch);
     const rejectDraft = async (details) => {
+      // A confirmed-ended worker cannot take more input: record the execution failed and relaunch it once with the gate error.
+      const ended = orchestrator ? await workerEndedOutcome({ root, provider: orchestrator.provider, parentSessionId: orchestrator.sessionId, stageId: input.context?.stage_id || input.skill, entry: current, currentSessionId: orchestrator.sessionId }).catch(() => null) : null;
+      if (ended) {
+        await recordExecutionState({ root, input, binding, status: 'failed', code: 'EXECUTION_ERROR', reason: `${details.gate}: ${details.instruction || ''}`, nativeTerminalAgentId: current.native_agent_id || null });
+        details = { ...details, relaunchStageId: input.context?.stage_id || input.skill };
+      }
       if (writtenBatch && writtenBatch.mode !== 'author') {
         // Reviewer staleness requires a new independent attempt against the same composed bytes.
         // Other failed document gates allow the worker to revise its brief.
@@ -741,35 +757,57 @@ try {
     };
     // stakeholder-analysis is accepted (its questions or its completion) only when the requester's features are recorded as settled
     // and no anchored persona candidate was dropped as out of scope. A rejection leaves the stage running for the same subagent.
-    const { evaluateStakeholderAnalysisGate, stakeholderAnalysisFailureInstruction } = await import('../../.harness/src/workflow/stakeholder-analysis-gate.mjs');
-    const analysisGate = await evaluateStakeholderAnalysisGate({ root, input, envelope: raw, draftExecutionId: id });
-    if (analysisGate && !analysisGate.ok) {
-      await rejectDraft({ gate: 'stakeholder_analysis_check', stage: analysisGate.stage, errors: analysisGate.errors, instruction: stakeholderAnalysisFailureInstruction(analysisGate) });
+    // The four deterministic gates read independent inputs (none depends on another gate's output), so their failures are collected
+    // into one rejection. The first failure stays the top-level gate and errors; the others follow in additional_rejections.
+    // A gate that throws after an earlier failure was collected still returns that rejection instead of losing it.
+    const deterministicFailures = [];
+    try {
+      // stakeholder-analysis is accepted (its questions or its completion) only when the requester's features are recorded as settled
+      // and no anchored persona candidate was dropped as out of scope. A rejection leaves the stage running for the same subagent.
+      const { evaluateStakeholderAnalysisGate, stakeholderAnalysisFailureInstruction } = await import('../../.harness/src/workflow/stakeholder-analysis-gate.mjs');
+      const analysisGate = await evaluateStakeholderAnalysisGate({ root, input, envelope: raw, draftExecutionId: id });
+      if (analysisGate && !analysisGate.ok) {
+        deterministicFailures.push({ gate: 'stakeholder_analysis_check', stage: analysisGate.stage, errors: analysisGate.errors, instruction: stakeholderAnalysisFailureInstruction(analysisGate) });
+      }
+      // Check BIZ field shape and, at requirements completion, the rule, exception and acceptance entries.
+      const { evaluateRequirementsDocumentGate, requirementsDocumentFailureInstruction } = await import('../../.harness/src/workflow/requirements-document-gate.mjs');
+      const documentGate = await evaluateRequirementsDocumentGate({ root, input, envelope: raw, draftExecutionId: id });
+      if (documentGate && !documentGate.ok) {
+        deterministicFailures.push({ gate: 'requirements_document_check', stage: documentGate.stage, errors: documentGate.errors, instruction: requirementsDocumentFailureInstruction(documentGate) });
+      }
+      // Check component ownership at each stage and the whole design at context-boundary before committing anything.
+      const { evaluateTacticalDesignGate, gateFailureInstruction } = await import('../../.harness/src/workflow/domain-model-gate.mjs');
+      const gate = await evaluateTacticalDesignGate({ root, input, envelope: raw, draftExecutionId: id });
+      if (gate && !gate.ok) {
+        deterministicFailures.push({ gate: 'domain_model_check', stage: gate.stage, errors: gate.errors, instruction: gateFailureInstruction(gate) });
+      }
+      // The last implementation-design stage (tactical-data) is accepted as completed only when the design freezes: nothing in api.md,
+      // data.md or ui-handoff.md adds scope, and every requirement is covered. A rejection leaves the stage running; an error of an
+      // earlier stage's document makes the stage return blocked / DEPENDENCY_INCOMPLETE naming that owner.
+      const { evaluateDesignFreezeGate, freezeFailureInstruction } = await import('../../.harness/src/workflow/design-freeze-gate.mjs');
+      const freeze = await evaluateDesignFreezeGate({ root, input, envelope: raw, draftExecutionId: id });
+      if (freeze && !freeze.ok) {
+        const freezeInstruction = input.skill === 'tactical-data' && input.context?.tactical_contract_review_required
+          ? `${freezeFailureInstruction(freeze)} 이 gate를 통과하면 fresh \`tactical_contract_reviewer\`가 현재 초안과 소스를 검토한다. 그 뒤 data.md를 고치면 리뷰가 STALE이 되므로, 지금 4개 계약 열뿐 아니라 근거 인용(행 번호, 마이그레이션 번호), \`데이터 매핑\` 열의 타입 이름까지 설계 문서와 대조해 한 번에 고친다.`
+          : freezeFailureInstruction(freeze);
+        deterministicFailures.push({ gate: 'design_freeze_check', stage: freeze.stage, errors: freeze.errors, instruction: freezeInstruction });
+      }
+    } catch (error) {
+      if (!deterministicFailures.length) throw error;
     }
-    // Check BIZ field shape and, at requirements completion, the rule, exception and acceptance entries.
-    const { evaluateRequirementsDocumentGate, requirementsDocumentFailureInstruction } = await import('../../.harness/src/workflow/requirements-document-gate.mjs');
-    const documentGate = await evaluateRequirementsDocumentGate({ root, input, envelope: raw, draftExecutionId: id });
-    if (documentGate && !documentGate.ok) {
-      await rejectDraft({ gate: 'requirements_document_check', stage: documentGate.stage, errors: documentGate.errors, instruction: requirementsDocumentFailureInstruction(documentGate) });
-    }
-    // Check component ownership at each stage and the whole design at context-boundary before committing anything.
-    const { evaluateTacticalDesignGate, gateFailureInstruction } = await import('../../.harness/src/workflow/domain-model-gate.mjs');
-    const gate = await evaluateTacticalDesignGate({ root, input, envelope: raw, draftExecutionId: id });
-    if (gate && !gate.ok) {
-      await rejectDraft({ gate: 'domain_model_check', stage: gate.stage, errors: gate.errors, instruction: gateFailureInstruction(gate) });
-    }
-    // The last implementation-design stage (tactical-data) is accepted as completed only when the design freezes: nothing in api.md,
-    // data.md or ui-handoff.md adds scope, and every requirement is covered. A rejection leaves the stage running; an error of an
-    // earlier stage's document makes the stage return blocked / DEPENDENCY_INCOMPLETE naming that owner.
-    const { evaluateDesignFreezeGate, freezeFailureInstruction } = await import('../../.harness/src/workflow/design-freeze-gate.mjs');
-    const freeze = await evaluateDesignFreezeGate({ root, input, envelope: raw, draftExecutionId: id });
-    if (freeze && !freeze.ok) {
-      await rejectDraft({ gate: 'design_freeze_check', stage: freeze.stage, errors: freeze.errors, instruction: freezeFailureInstruction(freeze) });
+    if (deterministicFailures.length) {
+      const [first, ...rest] = deterministicFailures;
+      await rejectDraft({ ...first, ...(rest.length ? { additional_rejections: rest } : {}) });
     }
     if (input.skill === 'tactical-data' && raw.status === 'completed' && raw.code === 'OK' && input.context?.tactical_contract_review_required) {
       const { tacticalContractReview } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
       const review = await tacticalContractReview({ root, planSetId, executionId: id });
-      if (!review.ok) await rejectDraft({ gate: 'tactical_contract_review', stage: input.skill, errors: [{ code: 'TACTICAL_CONTRACT_REVIEW_REQUIRED', message: review.message, reason: review.reason, findings: review.findings }], instruction: 'Run the fresh tactical_contract_reviewer on the current design draft and source. Repair your own gaps, return an earlier owner as blocked / DEPENDENCY_INCOMPLETE, and obtain a fresh passing review before completion.' });
+      if (!review.ok) {
+        const { tacticalContractDocuments } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
+        const dataPath = tacticalContractDocuments(planSetId).find((path) => path.endsWith('/data.md'));
+        const effectiveData = dataPath ? await (await import('../../.harness/src/workflow/stage-documents.mjs')).resolveStageDocument(root, dataPath, id) : null;
+        await rejectDraft({ gate: 'tactical_contract_review', stage: input.skill, errors: [{ code: 'TACTICAL_CONTRACT_REVIEW_REQUIRED', message: review.message, reason: review.reason, findings: review.findings }], instruction: `Run the fresh tactical_contract_reviewer on the current design draft and source${effectiveData ? ` (the reviewer reads the effective data.md at ${effectiveData})` : ''}. Repair your own gaps, return an earlier owner as blocked / DEPENDENCY_INCOMPLETE, and obtain a fresh passing review before completion.` });
+      }
     }
     // After the independent tactical contract review passes, a read-only design consistency sweep checks the frozen design documents for
     // contradictions, wrong citations and decisions not carried into other documents. Recorded decisions return as one batched revision;

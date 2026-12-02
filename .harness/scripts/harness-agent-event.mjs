@@ -46,10 +46,13 @@ try {
   const { nativeHookContext, recordNativeStageObservation } = await import('../../.harness/src/workflow/native-context.mjs');
   // A stage worker dispatched through `harness-stage:` is bound when it starts and its final message is recorded when it
   // stops (see claude-stage-dispatch.mjs); a format or gate error continues the same worker instead of ending it.
-  if (!process.env.HARNESS_STAGE_EXECUTION_ID && typeof event.cwd === 'string' && existsSync(join(event.cwd, '.io', STAGE_DISPATCH_DIRECTORY))) {
-    const stage = await import('../../.harness/src/workflow/claude-stage-dispatch.mjs');
-    if (await claimEvent(join(event.cwd, '.io', STAGE_DISPATCH_DIRECTORY), { hook_event_name: stage.claimKey(event, event.cwd), agent_id: 'stage' })) {
-      const handled = event.hook_event_name === 'SubagentStart' ? await stage.bindStageWorker(event) : await stage.finishStageWorker(event);
+  // Codex workers reserve their slot in runtime/codex-dispatch at launch; the same hook binds and finishes them.
+  const stageModule = process.env.HARNESS_STAGE_EXECUTION_ID || typeof event.cwd !== 'string' ? null : await import('../../.harness/src/workflow/claude-stage-dispatch.mjs');
+  const stageDirectory = stageModule && [stageModule.STAGE_DISPATCH_DIRECTORY, stageModule.CODEX_STAGE_DISPATCH_DIRECTORY].find((name) => existsSync(join(event.cwd, '.io', name)));
+  if (stageDirectory) {
+    const stage = stageModule;
+    if (await claimEvent(join(event.cwd, '.io', stageDirectory), { hook_event_name: stage.claimKey(event, event.cwd), agent_id: 'stage' })) {
+      const handled = event.hook_event_name === 'SubagentStart' ? await stage.bindStageWorker(event, stageDirectory) : await stage.finishStageWorker(event, stageDirectory);
       if (handled) {
         await recordNativeStageObservation(event.cwd, event).catch(() => false);
         const output = handled.additionalContext ? { hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: handled.additionalContext } } : handled.block ? { decision: 'block', reason: handled.block } : null;

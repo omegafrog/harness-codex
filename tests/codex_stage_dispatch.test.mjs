@@ -1,0 +1,50 @@
+import './support/trusted-codex-home.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  CODEX_STAGE_DISPATCH_DIRECTORY,
+  STAGE_DISPATCH_DIRECTORY,
+  bindStageWorker,
+  readRecords,
+  reserveCodexStageWorker,
+} from '../.harness/src/workflow/claude-stage-dispatch.mjs';
+
+// A Codex launch leaves one reservation in the Codex directory; the Claude directory is never touched.
+test('a Codex launch reserves its worker in the Codex dispatch directory only', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'codex-dispatch-'));
+  await mkdir(join(root, ".io"), { recursive: true });
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await reserveCodexStageWorker(root, { execution_id: 'exec-1', stage_id: 'tactical-code', agent_profile: 'workflow_stage', binding: { provider: 'codex' } });
+  const codex = readRecords(root, CODEX_STAGE_DISPATCH_DIRECTORY);
+  assert.equal(codex.length, 1);
+  assert.equal(codex[0].status, 'dispatched');
+  assert.equal(codex[0].execution_id, 'exec-1');
+  assert.equal(codex[0].agent_profile, 'workflow_stage');
+  assert.equal(codex[0].session_id, null);
+  assert.deepEqual(readRecords(root, STAGE_DISPATCH_DIRECTORY), []);
+});
+
+// A SubagentStart for a Codex worker that cannot be bound is recorded in the Codex directory, not the Claude one.
+test('a failed Codex bind is recorded as bind_failed in the Codex directory', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'codex-bind-'));
+  await mkdir(join(root, ".io"), { recursive: true });
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await reserveCodexStageWorker(root, { execution_id: 'exec-2', stage_id: 'tactical-code', agent_profile: 'workflow_stage', binding: { provider: 'codex' } });
+  await assert.rejects(bindStageWorker({ hook_event_name: 'SubagentStart', session_id: 'parent-session', agent_id: 'worker-1', agent_type: 'workflow_stage', cwd: root }, CODEX_STAGE_DISPATCH_DIRECTORY));
+  const [record] = readRecords(root, CODEX_STAGE_DISPATCH_DIRECTORY);
+  assert.equal(record.status, 'bind_failed');
+  assert.deepEqual(await readdir(join(root, '.io', STAGE_DISPATCH_DIRECTORY)).catch(() => []), []);
+});
+
+// The Codex reservation matches only its agent profile, so a worker of another profile is not bound to it.
+test('a Codex start with another agent profile is not bound', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'codex-profile-'));
+  await mkdir(join(root, ".io"), { recursive: true });
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await reserveCodexStageWorker(root, { execution_id: 'exec-3', stage_id: 'tactical-code', agent_profile: 'workflow_stage', binding: { provider: 'codex' } });
+  assert.equal(await bindStageWorker({ hook_event_name: 'SubagentStart', session_id: 'parent-session', agent_id: 'other', agent_type: 'other_profile', cwd: root }, CODEX_STAGE_DISPATCH_DIRECTORY), null);
+  assert.equal(readRecords(root, CODEX_STAGE_DISPATCH_DIRECTORY)[0].status, 'dispatched');
+});

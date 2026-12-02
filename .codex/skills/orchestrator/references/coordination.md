@@ -22,8 +22,39 @@ Workflow stage execution maps the manifest's stage `role` to `.codex/agents/<rol
 
 현재 단계에서 다음 전환을 결정할 정보가 부족할 때 [workflow 지도](workflow-map.md)의 해당 부분을 확인한다.
 
+## stage 실패와 결과 없는 종료
+
+stage가 실패했거나 작업자가 쓸 수 있는 결과 없이 끝나면(`finish`의 gate 오류, `receive`의 빈 출력, `no_result`) 실행기가 그 실행을 `failed/EXECUTION_ERROR`로 기록하고 결과의 `next`에 `node .harness/scripts/harness-native-stage.mjs launch --stage-id <id> --feedback '<gate error>'` 하나를 준다. orchestrator는 그 `next` 명령을 그대로 실행한다. 재실행 여부를 따로 판단하거나 사용자에게 "폐기하고 계속할지"를 묻지 않는다.
+
+- gate 오류가 다른 소유 stage를 가리키면(`ownerStageChoices`·`owner_stage`) 그 stage로 보낸다. 되돌리기 절차는 [상위 stage 되돌아가기](dispatch.md#상위-stage-되돌아가기)를 따른다.
+- stage 소유 dirty 문서는 실행기가 `runtime/restarts/takeover-*`에 patch를 저장하고 이어 간다. 사용자에게 묻지 않는다.
+- 프로젝트 소유 dirty 파일 충돌로 실행기가 거부할 때만 사용자에게 파일 목록을 보여 주고 commit 또는 stash를 요청한다. 실행기가 거부하지 않은 파일은 임의로 버리거나 되돌리지 않는다.
+
 ## 계획 발행 승인
 
 `to-ticket` 완료 후 orchestrator는 결과의 승인 요약(`result.summary`: 리뷰를 통과한 전체 계획의 ticket 목록·의존 순서·검증)과 plan 경로를 한국어로 사용자에게 보여 주고 plan 문서는 열지 않는다. 발행 여부를 물으면서 [승인 답변 형식](input.md#사용자-승인-답변-전달)을 안내한다. 사용자가 직접 답한 뒤에만 그 답 원문을 `approve` 의도로 넘기며, 실행기가 `harness-native-stage.mjs launch --stage-id tracker-publish --publication-approved true --approval-answer '<사용자 답 원문>'`으로 publisher 입력을 준비한다. 준비기는 `to-ticket` 완료 뒤의 provider 대화 기록에서 실제 사용자 메시지나 질문 도구 답변과 대조한다. 사용자가 계획 수정을 요청하면 `to-ticket`으로 돌아가 다시 리뷰하고 다시 승인받는다.
 
 GitHub tracker를 쓰고 사용자가 계획 PR을 요청하면 발행 뒤 `plan-pr` stage를 `pr_author`로 실행한다. 이미 발행·활성화된 plan set이 변경되면 종전 발행 승인과 Issue 연결을 유지한다. 해당 Issue에 변경 내용 업데이트를 사용자 요청 범위에 따라 `harness-tracker.mjs comment --ticket <issue> --body <변경 요약>`으로 기록한다.
+
+## linked worktree 선택
+
+primary checkout에서 등록된 linked worktree가 있으면 먼저 기존 worktree에서 계속할지 새 workflow를 시작할지 묻는다. 기존을 선택하면 `linked_worktrees`의 절대 경로·branch·요청·상태를 보여 주고, 고른 경로로 이동해 orchestrator를 다시 호출하도록 안내한 뒤 멈춘다. 새 workflow를 선택하면 `primary_workspace_root`에서 compose를 실행한다. 문구 일치를 요구하지 말고 답의 뜻으로 선택을 판단한다.
+
+이미 linked worktree 안에서 현재 workflow를 계속하라는 요청은 그 위치에서 이어간다. 새롭거나 별개의 workflow를 요청하면 `primary_workspace_root`를 사용해 primary checkout에서 새 worktree를 만든다. 새 workflow를 현재 linked worktree에 임의로 붙이지 않는다. 새 worktree를 만들었으면 결과를 검증한 뒤 절대 경로를 안내하고 멈춘다.
+
+## 완료 승인 상세
+
+`SKILL.md`의 완료 승인 항목에서 옮긴 원문이다.
+
+- `completed/OK`인 stage가 끝나면 실행기 `next`를 따른다. 전술 설계와 기술·UI·API·데이터 결정은 중간 승인 없이 진행하고 `tactical-data` 완료 후 전체 설계를 한 번 승인받는다. 다른 흐름에서는 반환된 `result.summary`와 모든 artifact 경로를 한국어로 보여 주고 해당 stage 산출물의 최종 승인을 묻는다. 승인 지점에서는 사용자가 승인할 때까지 다음 stage, 다음 ticket, 완료 gate를 실행하지 않는다. 답의 표현이 어떻든 뜻이 승인이면 `approve`(`--intent approve`)로 원문을 넘긴다. 승인 처리 결과의 다음 단계만 실행한다. 요구사항·전술 설계·계획 발행의 기존 특수 승인 gate도 그대로 따른다. 특히 requirements 승인 전에는 전술 설계를, 전체 계획 승인 전에는 tracker 발행을 시작하지 않는다. 승인이 아닌 수정 요청은 소유 stage를 골라 `revise`로 넘긴다(Codex: `launch --stage-id <stage> --user-revision true --feedback '<원문>'`). E2E 실패 뒤에는 자동으로 재실행하지 않는다.
+
+## 진입 요약에서 옮긴 세부 규칙
+
+- 사용자 revision과 dependency block 재개(`--reopen-for`), requirements rollback(`--restart-requirements`)을 구분하고, runner가 지원하지 않는 단계를 임의 재실행하지 않는다.
+- 실행기는 문구를 해석하지 않고 gate·열린 질문의 존재, 선택지·stage id, 승인의 실제 사용자 발화만 확인한다.
+- 사용자 문서의 문구를 찾으려고 파일을 grep·read하지 않는다.
+- 같은 실행에서 새 답이나 결과를 받으면 기존 실행의 반환으로 이어간다.
+- 고정 명령어·링크 형식·정확한 문구를 요구하지 않는다.
+- 제품 코드·테스트·Spec·계획·계약의 편집과 Git 작업은 소유 stage와 실행기에 맡긴다.
+- 불명확한 Codex 실행을 중복 시작하지 않는다.
+- `--reopen-for`(dependency block 재개)와 `--restart-requirements`(requirements rollback)는 사용자 revision과 구분하고, runner가 지원하지 않는 단계를 임의 재실행하지 않는다.

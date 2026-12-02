@@ -27,7 +27,7 @@ const FRESH_AGENT_STATUS = 'Checking Harness fresh agent';
 export function codexFreshAgentHook() {
   return {
     type: 'command',
-    command: `sh -c 'f="\${HARNESS_WORKSPACE_ROOT:-.}/.codex/scripts/harness-fresh-agent.mjs"; [ -f "$f" ] || exit 0; i=$(cat); case "$i" in *spawn_agent*) printf "%s" "$i" | exec node "$f";; esac; exit 0'`,
+    command: `sh -c 'f="\${HARNESS_WORKSPACE_ROOT:-.}/.codex/scripts/harness-fresh-agent.mjs"; [ -f "$f" ] || exit 0; i=$(cat); case "$i" in *spawn_agent*|*wait_agent*|*send_message*) printf "%s" "$i" | exec node "$f";; esac; exit 0'`,
     statusMessage: FRESH_AGENT_STATUS,
     timeout: 10,
   };
@@ -152,7 +152,7 @@ export async function inspectCodexHookTrust(env = process.env) {
   }
   const freshGroups = Array.isArray(hooks.PreToolUse) ? hooks.PreToolUse : [];
   const freshSlots = freshGroups.flatMap((group, groupIndex) => (group.hooks || []).map((handler, handlerIndex) => ({ handler, key: `${hooksPath}:pre_tool_use:${groupIndex}:${handlerIndex}` }))).filter(({ handler }) => handler?.statusMessage === FRESH_AGENT_STATUS);
-  const freshAgentCheck = !freshSlots.length ? 'missing' : freshSlots.some(({ key, handler }) => trusted.get(key) === codexHookTrustHash('pre_tool_use', handler)) ? 'trusted' : 'untrusted';
+  const freshAgentCheck = !freshSlots.length ? 'missing' : !freshSlots.some(({ handler }) => handler.command === codexFreshAgentHook().command) ? 'outdated' : freshSlots.some(({ key, handler }) => trusted.get(key) === codexHookTrustHash('pre_tool_use', handler)) ? 'trusted' : 'untrusted';
   const slotState = (event, status) => {
     const slots = (Array.isArray(hooks[event]) ? hooks[event] : []).flatMap((group, groupIndex) => (group.hooks || []).map((item, handlerIndex) => ({ item, key: `${hooksPath}:${snake(event)}:${groupIndex}:${handlerIndex}` }))).filter(({ item }) => item?.statusMessage === status);
     return !slots.length ? 'missing' : slots.some(({ key, item }) => trusted.get(key) === codexHookTrustHash(snake(event), item)) ? 'trusted' : 'untrusted';

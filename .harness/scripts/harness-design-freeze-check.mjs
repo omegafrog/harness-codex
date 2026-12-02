@@ -9,13 +9,13 @@ import { checkDesignFreeze, checkWorkspaceDesignFreeze } from '../../.harness/sr
 
 export { checkDesignFreeze } from '../../.harness/src/workflow/design-freeze-gate.mjs';
 
-const USAGE = 'Usage: harness-design-freeze-check.mjs --workspace-root <absolute-workspace-root> | --requirements <path> --tactical-design <path> [--technology <path>] [--api <path>] [--data <path>] [--ui <path>]';
+const USAGE = 'Usage: harness-design-freeze-check.mjs --workspace-root <absolute-workspace-root> [--execution-id <draft execution id>] | --requirements <path> --tactical-design <path> [--technology <path>] [--api <path>] [--data <path>] [--ui <path>]';
 
 async function main() {
   const args = process.argv.slice(2);
   const options = {};
   for (let i = 0; i < args.length; i += 2) {
-    if (!['--workspace-root', '--requirements', '--tactical-design', '--technology', '--api', '--data', '--ui'].includes(args[i]) || args[i + 1] === undefined) throw new Error(USAGE);
+    if (!['--workspace-root', '--execution-id', '--requirements', '--tactical-design', '--technology', '--api', '--data', '--ui'].includes(args[i]) || args[i + 1] === undefined) throw new Error(USAGE);
     options[args[i].slice(2)] = args[i + 1];
   }
   let verdict;
@@ -29,7 +29,7 @@ async function main() {
     const { parseWorktreeRecord } = await import('../../.harness/src/workflow/worktrees.mjs');
     const record = parseWorktreeRecord(await readFile(join(root, '.io/worktree.json'), 'utf8'));
     if (await realpath(root) !== await realpath(record.workspace)) throw new Error('Workspace does not match worktree.json');
-    verdict = await checkWorkspaceDesignFreeze({ root, planSetId: record.plan_set_id, draftExecutionId: process.env.HARNESS_STAGE_EXECUTION_ID });
+    verdict = await checkWorkspaceDesignFreeze({ root, planSetId: record.plan_set_id, draftExecutionId: options['execution-id'] ?? process.env.HARNESS_STAGE_EXECUTION_ID });
   }
   process.stdout.write(`${JSON.stringify(verdict, null, 2)}\n`);
   if (!verdict.ok) process.exitCode = 1;

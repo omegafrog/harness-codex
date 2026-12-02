@@ -73,11 +73,60 @@ export function freshAgentDecision(event) {
   return `Harness: ${input.agent_type} must start with a fresh context. Nothing was started. Call spawn_agent again with fork_turns "none" and pass what it needs in the message; this denial is not a stage failure, so do not call finish or fail because of it.`;
 }
 
+// While a stage execution runs, the orchestrator must wait for its worker with the full wait (no short polling) and must not
+// message the worker (send_message does not start a worker whose turn ended; followup_task does). Task names mirror codexTaskName in stage-cli.mjs.
+export const WAIT_TIMEOUT_MS = 600000;
+const TASK_CLEAN = (value) => String(value).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+const taskName = (stageId, executionId) => `${TASK_CLEAN(stageId) || 'stage'}_${TASK_CLEAN(executionId).replaceAll('_', '').slice(-8)}`;
+
+// The running stages of the workspace whose .io state the event's cwd sits in: [{ stage, taskName }].
+export function runningStageWorkers(cwd) {
+  let directory = typeof cwd === 'string' ? cwd : '';
+  for (let depth = 0; directory && depth < 12; depth += 1) {
+    const io = join(directory, '.io');
+    for (const file of ['workflow.json', 'state.json']) {
+      const path = join(io, file);
+      if (!existsSync(path)) continue;
+      try {
+        const parsed = JSON.parse(readFileSync(path, 'utf8'));
+        const state = file === 'workflow.json' ? parsed.state : parsed;
+        return Object.entries(state?.stages || {})
+          .filter(([, entry]) => entry?.status === 'running' && entry.execution_id)
+          .map(([stage, entry]) => ({ stage, taskName: taskName(stage, entry.execution_id) }));
+      } catch { return []; }
+    }
+    const parent = dirname(directory);
+    if (parent === directory) break;
+    directory = parent;
+  }
+  return [];
+}
+
+export function workerMessageDecision(event) {
+  if (event?.hook_event_name !== 'PreToolUse') return null;
+  const name = event.tool_name || '';
+  const input = event.tool_input || {};
+  if (/wait_agent$/.test(name)) {
+    if (typeof input.timeout_ms !== 'number' || input.timeout_ms >= WAIT_TIMEOUT_MS) return null;
+    if (!runningStageWorkers(event.cwd).length) return null;
+    return `Harness: a stage execution is running, so wait_agent must wait once with timeout_ms ${WAIT_TIMEOUT_MS}, not ${input.timeout_ms}. Nothing was waited on. Call wait_agent again with timeout_ms ${WAIT_TIMEOUT_MS} and do not poll; on timeout check list_agents, and if the worker is not running run receive without input or use followup_task. This denial is not a stage failure, so do not call finish or fail because of it.`;
+  }
+  if (/send_message$/.test(name)) {
+    const workers = runningStageWorkers(event.cwd);
+    const text = JSON.stringify(input);
+    const target = workers.find((worker) => text.includes(worker.taskName));
+    if (!target) return null;
+    return `Harness: ${target.stage} is a running stage worker, and send_message does not start a worker whose turn has ended. Nothing was sent. Use followup_task with the worker's agent id (/root/${target.taskName}) and the message instead, then wait with wait_agent timeout_ms ${WAIT_TIMEOUT_MS}. This denial is not a stage failure, so do not call finish or fail because of it.`;
+  }
+  return null;
+}
+
 export async function runFreshAgentHook() {
   try {
     let text = '';
     for await (const chunk of process.stdin) text += chunk;
-    const reason = freshAgentDecision(JSON.parse(text));
+    const event = JSON.parse(text);
+    const reason = freshAgentDecision(event) ?? workerMessageDecision(event);
     if (reason) process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } })}\n`);
   } catch (error) { process.stderr.write(`${error.message}\n`); }
 }

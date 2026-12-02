@@ -252,6 +252,24 @@ test('the gate command reads the two documents, prints the verdict and fails the
   assert.match(relative.stderr, /absolute path/);
 });
 
+test('the pre-submit check runs the gate command, and the four domain stage GUIDEs run it before they return', async (t) => {
+  const repo = fileURLToPath(new URL('../', import.meta.url));
+  for (const name of ['application-service', 'domain-service', 'domain-model', 'aggregate-design']) {
+    const guide = await readFile(join(repo, '.harness/internal-skills', name, 'GUIDE.md'), 'utf8');
+    assert.match(guide, /harness-domain-model-check\.mjs --workspace-root <absolute workspace root>/, name);
+    assert.match(guide, /#pre-submit-check\)/, name);
+  }
+  const shared = await readFile(join(repo, '.harness/internal-skills/domain-model/references/deepening.md'), 'utf8');
+  assert.match(shared, /<a id="pre-submit-check"><\/a>/);
+  assert.match(shared, /errors\[\]\.owner_stage/);
+  // Without a worktree record the check stops with a failure and prints no verdict.
+  const empty = await mkdtemp(join(tmpdir(), 'domain-model-check-root-'));
+  t.after(() => rm(empty, { recursive: true, force: true }));
+  const unrecorded = spawnSync(process.execPath, [SCRIPT, '--workspace-root', empty], { encoding: 'utf8' });
+  assert.equal(unrecorded.status, 1);
+  assert.equal(unrecorded.stdout, '');
+});
+
 // The runner side of the gate: the documents of a workspace's plan set, and the verdict on a result that claims completion.
 async function planSetWorkspace(t, files) {
   const root = await mkdtemp(join(tmpdir(), 'domain-model-gate-'));

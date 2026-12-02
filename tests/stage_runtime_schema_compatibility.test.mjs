@@ -427,7 +427,7 @@ test('installed to-ticket uses skill binding and records a fresh review against 
     await updateProject({ sourceRoot, targetRoot: root, initialize: true });
     await updateProject({ sourceRoot, targetRoot: root });
     await (await import('node:fs/promises')).mkdir(join(root, '.harness'), { recursive: true });
-    await writeFile(join(root, '.harness/harness.yaml'), 'agents:\n  codex:\n    high_performance_model: gpt-6.1-sol\n    high_performance_reasoning_effort: high\n');
+    await writeFile(join(root, '.harness/harness.yaml'), 'agents:\n  codex:\n    high_performance_model: gpt-6.1-sol\n    high_performance_reasoning_effort: high\n    implementation_model: gpt-6-luna\n    implementation_reasoning_effort: high\n    execution_model: gpt-6-luna\n    execution_reasoning_effort: low\n');
 
     const installedRuntime = `file://${join(root, '.harness/src/workflow')}`;
     const { loadNamedWorkflow } = await import(`${installedRuntime}/loader.mjs`);
@@ -453,9 +453,10 @@ test('installed to-ticket uses skill binding and records a fresh review against 
     const workflow = await loadNamedWorkflow('to-ticket', { root });
     assert.deepEqual(workflow.stages.map(({ id }) => id), ['to-ticket', 'tracker-publish', 'plan-pr']);
     assert.deepEqual(workflow.stages[1].needs, ['to-ticket']);
-    assert.ok(workflow.stages.every((stage) => !Object.hasOwn(stage, 'model_tier')));
-    assert.equal((await resolveSkillBinding({ root, skill: 'to-ticket', workflow: 'to-ticket', stage: 'to-ticket' })).model_tier, 'high_performance');
-    assert.equal((await resolveSkillBinding({ root, skill: 'tracker-publish', workflow: 'to-ticket', stage: 'tracker-publish' })).model_tier, 'high_performance');
+    // Commit 99e21289 moved the ticket stages to the implementation and execution tiers on purpose; other stages stay unpinned.
+    assert.deepEqual(workflow.stages.filter((stage) => Object.hasOwn(stage, 'model_tier')).map(({ id, model_tier }) => [id, model_tier]), [['to-ticket', 'implementation'], ['tracker-publish', 'execution']]);
+    assert.equal((await resolveSkillBinding({ root, skill: 'to-ticket', workflow: 'to-ticket', stage: 'to-ticket' })).model_tier, 'implementation');
+    assert.equal((await resolveSkillBinding({ root, skill: 'tracker-publish', workflow: 'to-ticket', stage: 'tracker-publish' })).model_tier, 'execution');
     const publisherProfile = await readFile(join(root, '.codex/agents/tracker_publisher.toml'), 'utf8');
     assert.match(publisherProfile, /dedicated tracker publisher/);
     assert.match(publisherProfile, /sandbox_mode = "danger-full-access"/);
@@ -467,7 +468,7 @@ test('installed to-ticket uses skill binding and records a fresh review against 
     assert.deepEqual(await resolveWorkflowStage({ root, input: { skill: 'to-ticket', context: { stage_id: 'to-ticket' } } }), { workflow: 'tactical-to-code', stage: 'to-ticket' });
     assert.deepEqual(await resolveAgentSandbox({ root, input: { skill: 'tracker-publish' }, workflow: 'tactical-to-code', stage: 'tracker-publish' }), { profile: 'tracker_publisher', sandbox: 'danger-full-access' });
     await assert.rejects(resolveWorkflowStage({ root, input: { skill: 'tracker-publish', context: { stage_id: 'to-ticket' } }, workflow: 'to-ticket', stage: 'tracker-publish' }), /does not match the execution input/);
-    assert.equal((await resolveSkillBinding({ root, skill: 'tracker-publish', ...inferredStage })).model_tier, 'high_performance');
+    assert.equal((await resolveSkillBinding({ root, skill: 'tracker-publish', ...inferredStage })).model_tier, 'execution');
     assert.deepEqual(await resolveAgentSandbox({ root, input: { skill: 'tracker-publish' }, ...inferredStage }), { profile: 'tracker_publisher', sandbox: 'danger-full-access' });
     await assert.rejects(resolveWorkflowStage({ root, input: { skill: 'tracker-publish', context: { stage_id: 'missing-stage' } } }).then((stage) => resolveAgentSandbox({ root, input: { skill: 'tracker-publish' }, ...stage })), /only as the tracker-publish stage of the to-ticket or tactical-to-code workflow/);
     const workflowDir = join(root, '.harness/workflows');
@@ -475,7 +476,7 @@ test('installed to-ticket uses skill binding and records a fresh review against 
     const toTicketManifest = await readFile(join(workflowDir, 'to-ticket.yaml'), 'utf8');
     await writeFile(duplicateWorkflow, toTicketManifest.replace('id: to-ticket\n', 'id: to-ticket-copy\n'));
     assert.equal((await resolveWorkflowStage({ root, input: { skill: 'tracker-publish', context: { stage_id: 'tracker-publish' } } })).stage, 'tracker-publish', 'an identical declaration is no ambiguity');
-    await writeFile(duplicateWorkflow, toTicketManifest.replace('id: to-ticket\n', 'id: to-ticket-copy\n').replace('    skill: tracker-publish\n', '    skill: tracker-publish\n    model_tier: low_performance\n'));
+    await writeFile(duplicateWorkflow, toTicketManifest.replace('id: to-ticket\n', 'id: to-ticket-copy\n').replace('    model_tier: execution\n', '    model_tier: low_performance\n'));
     await assert.rejects(resolveWorkflowStage({ root, input: { skill: 'tracker-publish', context: { stage_id: 'tracker-publish' } } }), /Workflow stage is ambiguous/);
     await rm(duplicateWorkflow);
     const toTicketInstructions = await readFile(join(root, '.harness/internal-skills/to-ticket/GUIDE.md'), 'utf8');
@@ -493,8 +494,8 @@ test('installed to-ticket uses skill binding and records a fresh review against 
     await mkdir(planRoot, { recursive: true });
     await mkdir(join(specRoot, 'diagrams'), { recursive: true });
     await mkdir(join(root, 'docs/implementation/sample'), { recursive: true });
-    await writeFile(join(planRoot, 'plans.md'), '- Tactical design: `docs/specs/sample/tactical-design.md`\n- [plan](slice.md)\n');
-    await writeFile(join(planRoot, 'slice.md'), '---\nstatus: planned\n---\n# Slice\n');
+    await writeFile(join(planRoot, 'plans.md'), '- Tactical design: `docs/specs/sample/tactical-design.md`\n\n| Ticket | 의존성 |\n| --- | --- |\n| [slice](slice.md) | 없음 |\n');
+    await writeFile(join(planRoot, 'slice.md'), '---\nstatus: planned\n---\n# Slice\n\n## 의존성\n\n선행 ticket: 없음\n');
     await writeFile(join(specRoot, 'requirements.md'), '![diagram](diagrams/flow.svg)\n');
     await writeFile(join(specRoot, 'tactical-design.md'), '# Tactical design\n');
     await writeFile(join(root, 'docs/implementation/sample/data.md'), '# Data\n');
@@ -524,7 +525,7 @@ test('installed to-ticket uses skill binding and records a fresh review against 
     for (const name of ['parent', 'slice']) await writeFile(join(root, '.io/runtime/to-ticket/drafts', `${name}.md`), `# ${name}\n`);
 
     await writeFile(join(specRoot, 'diagrams/flow.svg'), '<svg>changed</svg>\n');
-    await writeFile(join(planRoot, 'slice.md'), '---\nstatus: in-progress\n---\n# Slice\n');
+    await writeFile(join(planRoot, 'slice.md'), '---\nstatus: in-progress\n---\n# Slice\n\n## 의존성\n\n선행 ticket: 없음\n');
     assert.equal(JSON.parse(execFileSync(process.execPath, [cli, 'check', '--root', root, '--plan-set', 'sample', '--phase', 'planning'], { cwd: root, encoding: 'utf8' })).status, 'pass');
     execFileSync('git', ['check-ignore', '-v', '.harness/src/workflow/plan-review.mjs'], { cwd: root });
     const reviewStatus = execFileSync('git', ['status', '--short', '--untracked-files=all'], { cwd: root, encoding: 'utf8' });

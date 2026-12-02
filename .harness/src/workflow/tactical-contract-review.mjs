@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process';
 import { lstat, readFile, readlink, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { readStageDocument } from './stage-documents.mjs';
+import { readStageDocument, resolveStageDocument } from './stage-documents.mjs';
 import { sessionOutputPath } from './session-output.mjs';
 
 const exec = promisify(execFile);
@@ -40,9 +40,21 @@ async function sourceHash(root, path) {
 
 // Bind the review to effective design documents and actual checked-out source bytes, including untracked source.
 // Documentation and Harness runtime are excluded from the source set; design documents are hashed separately.
-export async function tacticalContractSnapshot({ root, planSetId, executionId = null }) {
+export function tacticalContractDocuments(planSetId) {
   if (!ID.test(planSetId || '')) throw new Error('Invalid plan set for tactical contract review');
-  const docs = [`docs/specs/${planSetId}/requirements.md`, `docs/specs/${planSetId}/tactical-design.md`, `docs/specs/${planSetId}/domain-model.md`, `docs/implementation/${planSetId}/technology.md`, `docs/implementation/${planSetId}/api.md`, `docs/implementation/${planSetId}/data.md`, `docs/implementation/${planSetId}/ui-handoff.md`, 'CONTEXT.md', 'CONTEXT-MAP.md'];
+  return [`docs/specs/${planSetId}/requirements.md`, `docs/specs/${planSetId}/tactical-design.md`, `docs/specs/${planSetId}/domain-model.md`, `docs/implementation/${planSetId}/technology.md`, `docs/implementation/${planSetId}/api.md`, `docs/implementation/${planSetId}/data.md`, `docs/implementation/${planSetId}/ui-handoff.md`, 'CONTEXT.md', 'CONTEXT-MAP.md'];
+}
+
+// The absolute file each reviewed document is read from (the draft when the execution has one, else the canonical file), or null when the draft deletes it.
+// A reviewer handed these paths reads the bytes the snapshot hashes.
+export async function tacticalContractReviewDocuments({ root, planSetId, executionId }) {
+  const documents = {};
+  for (const path of tacticalContractDocuments(planSetId)) documents[path] = await resolveStageDocument(root, path, executionId);
+  return documents;
+}
+
+export async function tacticalContractSnapshot({ root, planSetId, executionId = null }) {
+  const docs = tacticalContractDocuments(planSetId);
   const hashes = {};
   for (const path of docs) {
     const content = await readStageDocument(root, path, executionId);

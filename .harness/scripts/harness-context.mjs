@@ -103,6 +103,12 @@ try {
     const dispatch = await import(new URL('../../.harness/src/workflow/claude-stage-dispatch.mjs', import.meta.url).href);
     const currentSession = routing?.session_id ?? await (await import(new URL('../../.harness/src/workflow/startup-state.mjs', import.meta.url))).currentClaudeSession(ctx.root).catch(() => null);
     if (!recoveryNext && !foreign && dispatch.deadWorkerOfStage({ root: ctx.root, state, stage: stageId, currentSessionId: currentSession })) recoveryNext = `${stageId}'s worker ended on an API error and recorded no result. Dispatch the stage again: Agent(subagent_type: "workflow_stage", prompt: "harness-stage: ${stageId}"). The runner records the failure and starts a fresh execution itself; do not inspect or fail anything first.`;
+    // A worker that Claude Code ran in the background already finished: Harness recorded its result, and the completion notice carries only the raw JSON.
+    const recorded = recoveryNext ? null : dispatch.recordedEnvelopeOfStage({ root: ctx.root, state, stage: stageId });
+    if (recorded) {
+      const recordedNext = [recorded.next].flat().filter(Boolean).join(' ');
+      recoveryNext = `${stageId}'s worker already finished and Harness recorded ${recorded.status}${recorded.code ? ` / ${recorded.code}` : ''} for it. Do not dispatch the stage again. ${recordedNext}`;
+    }
   }
   const staleOrder = staleStages(state);
   const awaitingApproval = stageId === 'bounded-context' && ctx.plan_set_id && existsSync(join(ctx.root, 'docs/specs', ctx.plan_set_id, 'requirements.md'));

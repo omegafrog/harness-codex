@@ -53,7 +53,7 @@ async function interruptedWorkflow(t, { stage = STAGE, before = null, bind = tru
   const analysis = flow.specPath('stakeholder-analysis.md');
 
   // The last design stage starts only with the user's approval of its predecessor.
-  const approval = stage === 'context-boundary' ? await flow.approveDesign() : [];
+  const approval = [];  // design approval now covers only to-ticket (DESIGN_APPROVAL_PAIRS)
   let launched = ok(run(NATIVE, ['launch', '--stage-id', stage, ...approval], old));
   let answers;
   if (asked) {
@@ -167,11 +167,11 @@ test('installed consumer: a new conversation takes over a stage its closed prede
   await untouched(entry);
   await releaseAgent();
   const own0 = refusal(run(NATIVE, takeover, old));
-  assert.match(own0.why, /started stakeholder-analysis itself/, 'the conversation that started it waits instead');
-  assert.deepEqual(own0.next, ['node .harness/scripts/harness-context.mjs']);
+  assert.match(own0.why, /this conversation started the stage|still open/, 'the conversation that started it is refused until its worker end is confirmed');
+  assert.match(own0.next[0], /Wait for the Codex conversation that started the stage/);
   await untouched(entry);
   const unset = spawnSync(process.execPath, [join(workspace, '.harness/scripts', NATIVE), ...takeover], { cwd: workspace, encoding: 'utf8', env: { ...process.env, CODEX_THREAD_ID: '' } });
-  assert.match(refusal(unset).why, /id of the current Codex conversation \(CODEX_THREAD_ID\), which is not set/);
+  assert.match(refusal(unset).why, /CODEX_THREAD_ID is not set/);
   const codexOnly = spawnSync(process.execPath, [join(workspace, '.harness/scripts', NATIVE), ...takeover], { cwd: workspace, encoding: 'utf8', env: { ...process.env, HARNESS_PROVIDER_ID: 'codex', CODEX_THREAD_ID: '' } });
   assert.match(refusal(codexOnly).why, /id of the current Codex conversation \(CODEX_THREAD_ID\)/);
   assert.match(refusal(run(NATIVE, [...takeover, '--answer', 'no'])).error, /must be requested alone/);
@@ -244,7 +244,11 @@ test('installed consumer: a new conversation takes over a stage its closed prede
   assert.deepEqual([record.stage, record.execution_id, record.from_session_id, record.session_id, record.head], [STAGE, launched.execution_id, old, fresh, head]);
   assert.equal(JSON.parse(await readFile(join(session, 'runtime/orchestrator/progress.json'), 'utf8')).orchestrator_session_id, fresh, 'the progress view follows');
   // A second takeover while the new run is live is not a takeover: this conversation owns it.
-  assert.match(refusal(run(NATIVE, takeover)).why, /itself/);
+  // The live conversation's own transcript exists; its worker is not bound yet, so it is still refused, as its own stage.
+  const freshFile = join(process.env.CODEX_HOME, 'sessions', `rollout-2026-11-17T00-00-02-${fresh}.jsonl`);
+  t.after(() => rm(freshFile, { force: true }));
+  await writeFile(freshFile, `${[{ type: 'session_meta', payload: { id: fresh, cwd: await realpath(workspace), base_instructions: "x" } }, { type: "turn_context", timestamp: new Date().toISOString(), payload: { cwd: await realpath(workspace) } }].map((event) => JSON.stringify(event)).join('\n')}\n`);
+  assert.match(refusal(run(NATIVE, takeover)).why, /started the stage/);
 
   // The new run completes as any other run.
   ok(printed(workspace, taken.next.bind.replace('<agent_id>', 'analysis-agent-3'), fresh));
@@ -455,7 +459,7 @@ test('installed consumer: the last tactical design stage is taken over, and spec
   const ready = run(PREPARE, ['--verbose', '--stage-id', 'spec-me']);
   assert.equal(ready.status, 1);
   assert.match(ready.stderr, /spec-me has been removed/);
-  const implementation = ok(run(PREPARE, ['--verbose', '--stage-id', 'tactical-technology', ...await f.approveDesign()]));
+  const implementation = ok(run(PREPARE, ['--verbose', '--stage-id', 'tactical-technology']));
   assert.equal(implementation.input.context.stage_id, 'tactical-technology');
   assert.equal(treeGit('rev-parse', 'HEAD').trim(), head, 'the takeover committed nothing');
   assert.equal(treeGit('status', '--porcelain', '--untracked-files=all').trim(), '', 'Harness-owned state stays out of Git');
@@ -617,4 +621,73 @@ test('takeover resumes after a killed host left 0-byte input, schema and result 
   await writeFile(inputPath, '{"execution_id":');
   const { readExecutionInput } = await import('../.harness/src/workflow/stage-runtime.mjs');
   await assert.rejects(readExecutionInput({ root: workspace, execution_id: launched.execution_id }), /input\.json is not valid JSON/);
+});
+
+test('takeover of a stage whose dirty worktree holds only its own documents saves a patch and untracked copies, then proceeds', async (t) => {
+  const f = await interruptedWorkflow(t, { bind: false });
+  await mkdir(join(f.workspace, f.analysis, '..'), { recursive: true });
+  await writeFile(join(f.workspace, f.analysis), '# 임시 분석\n');
+  await f.writeParent();
+  const taken = f.ok(f.run(NATIVE, ['launch', '--stage-id', STAGE, '--take-over', 'true']));
+  assert.equal(taken.status, 'launched');
+  const [backup] = (await readdir(join(f.session, 'runtime/restarts'))).filter((name) => name.startsWith('takeover-')).map((name) => join(f.session, 'runtime/restarts', name));
+  assert.ok(backup, 'the takeover archive exists');
+  assert.equal(await readFile(join(backup, 'untracked', f.analysis), 'utf8'), '# 임시 분석\n', 'the stage document copy is archived');
+  assert.match(await readFile(join(backup, 'worktree.patch'), 'utf8'), /^$|diff/);
+  assert.equal(existsSync(join(f.workspace, f.analysis)), false, 'the stage document is restored out of the tree');
+  assert.equal((await f.readState()).orchestrator_session_id, f.fresh);
+});
+
+test('takeover refuses when the dirty worktree holds a project-owned file, and archives nothing', async (t) => {
+  const f = await interruptedWorkflow(t, { bind: false });
+  await writeFile(join(f.workspace, 'project-note.txt'), 'owned by the project\n');
+  await mkdir(join(f.workspace, f.analysis, '..'), { recursive: true });
+  await writeFile(join(f.workspace, f.analysis), '# 임시 분석\n');
+  await f.writeParent();
+  f.refusal(f.run(NATIVE, ['launch', '--stage-id', STAGE, '--take-over', 'true']));
+  assert.equal(await readFile(join(f.workspace, 'project-note.txt'), 'utf8'), 'owned by the project\n');
+  await f.untouched(f.launched);
+});
+
+test('a self-started stage is taken over by its own conversation only after the worker end is confirmed', async (t) => {
+  const f = await interruptedWorkflow(t);
+  const claim = Date.parse(f.entry.started_at);
+  await f.writeParent();
+  const refused = f.refusal(f.run(NATIVE, ['launch', '--stage-id', STAGE, '--take-over', 'true'], f.old));
+  assert.match(refused.why, /worker end is not confirmed/);
+  await f.untouched(f.launched);
+  await f.writeAgent({ timestamp: new Date(claim + 2000).toISOString(), type: 'event_msg', payload: { type: 'turn_aborted', turn_id: 'turn-1' } });
+  const taken = f.ok(f.run(NATIVE, ['launch', '--stage-id', STAGE, '--take-over', 'true'], f.old));
+  assert.equal(taken.status, 'launched');
+});
+
+test('a worker that ends without output is recorded failed, and the next command is one launch with the error as feedback', async (t) => {
+  const f = await interruptedWorkflow(t);
+  await f.writeParent();
+  await f.writeAgent({ type: 'event_msg', payload: { type: 'task_complete', turn_id: 'turn-1', last_agent_message: '' } });
+  const received = f.run(NATIVE, ['receive', '--execution-id', f.launched.execution_id, '--agent-id', f.agent], f.old);
+  assert.notEqual(received.status, 0, 'receive refuses the empty output');
+  const state = await f.readState();
+  assert.equal(state.stages[STAGE].status, 'failed');
+  assert.equal(state.stages[STAGE].code, 'EXECUTION_ERROR');
+  const body = JSON.parse(received.stderr || received.stdout);
+  assert.equal(body.next.length, 1, received.stderr);
+  assert.match(body.next[0], new RegExp(`^node .*harness-native-stage\\.mjs launch --stage-id ${STAGE} --feedback '`));
+});
+
+test('a completion that fails its gate after the worker ended is recorded failed, and the next command is one launch with the gate error', async (t) => {
+  const f = await interruptedWorkflow(t);
+  const claim = Date.parse(f.entry.started_at);
+  await f.writeParent();
+  await f.writeAgent({ timestamp: new Date(claim + 2000).toISOString(), type: 'event_msg', payload: { type: 'turn_aborted', turn_id: 'turn-1' } });
+  await writeFile(f.launched.output_path, JSON.stringify({ schema_version: 1, skill: STAGE, status: 'completed', code: 'OK', result: { schema_version: 1, skill: STAGE, status: 'completed', code: 'OK', summary: '완료', artifacts: [{ base: 'workspace', path: f.analysis, kind: 'stakeholder_analysis' }], questions: [], review_request: null, owner_stage: null, dependency_gap: null } }));
+  const finished = f.run(NATIVE, ['finish', '--execution-id', f.launched.execution_id], f.old);
+  assert.notEqual(finished.status, 0, 'the gate refuses the completion');
+  const state = await f.readState();
+  assert.equal(state.stages[STAGE].status, 'failed');
+  assert.equal(state.stages[STAGE].code, 'EXECUTION_ERROR');
+  const body = JSON.parse(finished.stderr || finished.stdout);
+  assert.equal(body.status, 'gate_error');
+  assert.equal(body.next.length, 1, finished.stderr);
+  assert.match(body.next[0], new RegExp(`^node .*harness-native-stage\\.mjs launch --stage-id ${STAGE} --feedback '`));
 });

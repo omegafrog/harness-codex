@@ -9,7 +9,7 @@ import { explainError, finishNext, withDispatchHint } from '../.harness/src/work
 import { extractSubmission, inlineSchema, parseStageCall, shellSplit } from '../.harness/src/workflow/claude-stage-dispatch.mjs';
 import { parseYaml } from '../.harness/src/eval/yaml.mjs';
 import { consumerWorkflow, stakeholderAnalysisDocument } from './support/consumer-workflow.mjs';
-import { PRE_SPEC_STAGES } from '../.harness/src/workflow/worktree-stages.mjs';
+import { PRE_SPEC_STAGES, TACTICAL_IMPLEMENTATION_STAGES } from '../.harness/src/workflow/worktree-stages.mjs';
 import { withDecisionContext } from './support/decision-question.mjs';
 
 const REQUEST = '게시글 삭제 기능을 추가해줘';
@@ -181,7 +181,7 @@ test('one Agent call runs a stage: the hooks launch, bind, record the final mess
   assert.ok(envelope.summary.length <= 6, 'the summary is at most six lines');
   assert.deepEqual(envelope.artifacts, [analysis]);
   assert.match(envelope.next, /Show result\.summary and all artifact paths in Korean/);
-  assert.match(envelope.next, /ask for approval and wait/);
+  assert.match(envelope.next, /Ask for approval and wait/);
   assert.match(envelope.next, /harness-stage: approve/);
   for (const key of Object.keys(envelope)) assert.ok(['status', 'code', 'stage_id', 'execution_id', 'summary', 'artifacts', 'next'].includes(key), key);
   assert.equal(output.status, 'completed', 'the rest of the Agent response is kept');
@@ -361,9 +361,9 @@ test('a Claude orchestrator is told once to dispatch launch commands as Agent ca
   assert.deepEqual(withDispatchHint(refusal, 'codex'), refusal, 'Codex keeps its launch commands');
   assert.equal(withDispatchHint({ error: 'x', next: ['wait'] }, 'claude-code').dispatch, undefined, 'only an output that names a launch gets the hint');
   const next = (provider) => finishNext({ status: 'completed', code: 'OK', stageId: 'requirements-fix', executionId: 'e-1', provider });
-  assert.match(next('claude-code'), /ask for approval and wait/);
+  assert.match(next('claude-code'), /Ask for approval and wait/);
   assert.match(next('claude-code'), /harness-stage: approve/);
-  assert.match(next('codex'), /ask for approval and wait/);
+  assert.match(next('codex'), /Ask for approval and wait/);
   assert.match(next('codex'), /harness-native-stage\.mjs answer --text .*--intent approve/);
   const approval = finishNext({ status: 'completed', code: 'OK', stageId: 'bounded-context', executionId: 'e-1', provider: 'claude-code' });
   assert.match(approval, /Show the user result\.summary \(the approval summary\) and the requirements\.md path from artifacts, in Korean\. Open requirements\.md once and list its business rules \(INV-\*\) and exceptions \(EX-\*\) in the approval request under the heading "승인할 규칙"/);
@@ -511,14 +511,14 @@ test('while a design approval waits, resume asks for it and the dispatch hook re
   const analysis = specPath('stakeholder-analysis.md');
   await runStage('stakeholder-analysis', SKIPPED(analysis));
   const skipped = { summary: `생략: stakeholder-analysis 판정 생략 (${analysis})`, expectCommit: false };
-  for (const stage of PRE_SPEC_STAGES.slice(1, PRE_SPEC_STAGES.indexOf('domain-model') + 1)) await runStage(stage, skipped);
+  for (const stage of [...PRE_SPEC_STAGES.slice(1), ...TACTICAL_IMPLEMENTATION_STAGES.slice(0, TACTICAL_IMPLEMENTATION_STAGES.indexOf('to-ticket'))]) await runStage(stage, skipped);
 
   const { next } = invoke(workspace, 'harness-context.mjs', []);
-  assert.match(next, /Do not start aggregate-design yet/);
+  assert.match(next, /Do not start to-ticket yet/);
   assert.match(next, /harness-stage: approve/);
 
-  const call = hooks.admit('harness-stage: aggregate-design');
+  const call = hooks.admit('harness-stage: to-ticket');
   assert.equal(call.decision, 'deny', JSON.stringify(call.out));
   assert.match(call.reason, /Design approval answer was not recorded/);
-  assert.equal((await flow.state()).stages['aggregate-design'], undefined, 'nothing was started');
+  assert.equal((await flow.state()).stages['to-ticket'], undefined, 'nothing was started');
 });
