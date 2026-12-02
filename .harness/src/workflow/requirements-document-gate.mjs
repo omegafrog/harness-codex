@@ -450,7 +450,8 @@ export async function gapReviewEvidenceErrors({ root, executionId, requirements 
   const allStops = records.filter((item) => item.event === 'SubagentStop' && item.agent_type === GAP_REVIEWER && typeof item.result === 'string');
   // A review older than the latest reopen or user revision of requirements-fix does not count (when the state gives its start).
   const stops = (since === null ? allStops : allStops.filter((item) => !(Date.parse(item.recorded_at ?? '') < since))).map((stop) => ({ stop, review: parseReview(stop.result) }));
-  const mains = stops.filter(({ review }) => !isVerifyOutput(review));
+  // Execution ids are listed current-first, so file order is not time order: pick the latest review by recorded_at (stable for ties/missing times).
+  const mains = stops.filter(({ review }) => !isVerifyOutput(review)).sort((x, y) => timeOf(x.stop) - timeOf(y.stop));
   if (!mains.length) return error(allStops.length ? `The only recorded ${GAP_REVIEWER} run is older than the latest reopen or revision of requirements-fix (or is a verify run). Run the independent gap review again (GUIDE step 7).` : `The subagent hook recorded no finished ${GAP_REVIEWER} for this stage. Run the independent gap review (GUIDE step 7) once, with the exact input_path and current requirements_draft_path, before completing.`);
   const { stop: lastMain, review } = mains.at(-1);
   const answers = await chainAnswers(root, ids);

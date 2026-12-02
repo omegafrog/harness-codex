@@ -52,6 +52,22 @@ test('6.6 has the exemptions of 6.5 and bounded-context checks it only when pres
   assert.deepEqual(codes(checkRequirementsDocument({ requirements: doc(''), stage: 'requirements-fix', complete: false })), [], 'only completion checks');
 });
 
+test('runner evidence: the latest review by time wins even when an older execution is listed after the current one', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'gap-review-order-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const plan = 'community';
+  const write = async (path, text) => { await mkdir(join(root, path, '..'), { recursive: true }); await writeFile(join(root, path), text); };
+  const stop = (result, recorded_at) => [{ event: 'SubagentStart', agent_id: 'r', agent_type: 'requirements_gap_reviewer' }, { event: 'SubagentStop', agent_id: 'r', agent_type: 'requirements_gap_reviewer', result: JSON.stringify(result), recorded_at }];
+  const log = (id, events) => write(`.io/runtime/executions/${id}/subagents.jsonl`, `${events.map((event) => JSON.stringify(event)).join('\n')}\n`);
+  await write('.io/runtime/orchestrator/workflow.json', JSON.stringify({ stages: { 'requirements-fix': { execution_id: 'rf-new', attempts: [{ execution_id: 'rf-old' }] } } }));
+  await write(`docs/specs/${plan}/requirements.md`, doc(NONE));
+  // rf-old (listed after the current execution) holds a stale failed review; rf-new holds the current good one.
+  await log('rf-old', stop({ input_error: { mode: 'review', path: '/missing.md', reason: 'ENOENT' } }, '2001-01-01T00:00:00.000Z'));
+  await log('rf-new', stop(output(), '2002-01-01T00:00:00.000Z'));
+  const verdict = await evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements-fix', execution_id: 'rf-new', context: { plan_set_id: plan } }, envelope: { status: 'completed', code: 'OK' } });
+  assert.equal(verdict.ok, true, 'the newer review of the current execution is chosen, not the older failure');
+});
+
 test('runner evidence: the hook record shows the reviewer ran and every gap it returned has a row', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'gap-review-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -125,6 +141,8 @@ test('runner evidence: the hook record shows the reviewer ran and every gap it r
   assert.equal(noInput.ok, false);
   assert.match(noInput.errors.map((error) => error.message).join('\n'), /input "회원 등급" of BIZ-01 as missing, but 6\.5 has no "입력·출처" row/);
   const withInput = doc(NONE, table65(rows('lookup', { extra: [['BIZ-01', '입력·출처', '회원 등급', '확정', 'INV-01'], ['BIZ-01', '실패', '회원 등급', '확정', 'EX-01']] })));
+  // The final 6.5 now has two more rows, so the review must be rerun against it (exact one-to-one coverage).
+  await record(...reviewer(output({ rows: [...reviewed('lookup').rows, ...['입력·출처', '실패'].map((axis) => ({ biz: 'BIZ-01', target: '회원 등급', axis, answered: true, impact: 'low', why: '문장이 답한다' }))] })));
   assert.equal((await gate(withInput)).ok, true, 'the named input now has both rows');
   // Questions are returned before the review's rows exist: only completion needs the evidence.
   await write(`docs/specs/${plan}/requirements.md`, doc(''));
