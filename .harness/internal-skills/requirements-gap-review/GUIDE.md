@@ -12,14 +12,14 @@ Read the drafted requirements as someone who must build and test exactly this, w
 
 ## Inputs
 
-The caller gives you only:
+The caller gives you paths, not a pasted requirements document:
 
-- The user's request, verbatim.
-- The full text of the `BIZ` sections and the common sections of `requirements.md` as drafted, including the provisional `### 6.5 업무 결정 점검` table. The text is copied verbatim from the document: every cited `INV`, `EX`, `AC` and `SC` sentence is in full. Only the `출처:` tails may be dropped; a sentence is never shortened or paraphrased.
-- The `## 7. 출처 기록` rows for IDs referenced in those sections, copied verbatim. These rows establish whether a decision came from a user answer, an agent default, a revision, or external evidence.
-- In verify mode also each question with the chosen answer text and its effect, plus the relevant section 7 source records.
+- `workspace_root`, exact `input_path`, and exact `requirements_draft_path` for the current execution. Read the user's request verbatim from `input.scope`. The draft path must be under this execution's `document_draft_root`; never substitute the canonical `docs/specs/.../requirements.md`.
+- Read the `BIZ` sections and common sections, including provisional `### 6.5 업무 결정 점검`, directly from that draft. Read `## 7. 출처 기록` rows for cited IDs from the same file. Preserve every quotation exactly.
+- `answers_path` when supplied, plus exact answer references in `input.context.upstream[].answers_refs`. Read only those named files; never search a session or `.io` directory.
+- In verify mode, use actual answers from `answers_path` or those exact answer refs. Match their question IDs to the corresponding questions and option effects in the exact referenced result. Do not infer an effect from the answer text or invent one. The caller may include question/effect metadata only if the supplied references do not contain it.
 
-Read this GUIDE and nothing else. Do not read, search or run anything in the repository. You do not see how the author reasoned and you must not guess it.
+Read this GUIDE, the exact input path, the supplied draft path, and the named answer/result references only. Do not search directories, read source or test code, or run repository commands. The supplied requirements draft may be large: search its headings and use targeted/chunked reads until every requested section is covered. If a supplied path is missing or unreadable, return `{"input_error":{"mode":"review|verify","path":"<exact supplied path>","reason":"<brief read failure>"}}`; use the mode from the caller's first line. Do not return empty findings as if they had been reviewed, and do not ask the caller to paste the file inline. The caller must correct the path and rerun the reviewer; this is not an environment blocker. You do not see how the author reasoned and must not guess it.
 
 ## Impact
 
@@ -51,7 +51,7 @@ Only when the caller names `mode: verify`. Compare each chosen answer with the d
 
 ## Output
 
-Review mode: exactly one JSON object, no markdown fence and no prose. In `rows`, return exactly one entry for every non-`미정` row of the current 6.5 and no other entries. The tuple `(biz, axis, target)` must match that row exactly (`전체` as `target` for the whole-BIZ axes). Do not merge rows that share a BIZ or axis but have different targets:
+Review mode: exactly one JSON object, no markdown fence and no prose. If an input path cannot be read, use only the `input_error` object defined above with `mode: review`. Otherwise, in `rows`, return exactly one entry for every non-`미정` row of the current 6.5 and no other entries. The tuple `(biz, axis, target)` must match that row exactly (`전체` as `target` for the whole-BIZ axes). Do not merge rows that share a BIZ or axis but have different targets:
 
 ```json
 {
@@ -61,7 +61,7 @@ Review mode: exactly one JSON object, no markdown fence and no prose. In `rows`,
 }
 ```
 
-Verify mode: exactly one JSON object with only these keys:
+Verify mode: exactly one JSON object with only these keys. If an input path cannot be read, use only the `input_error` object defined above with `mode: verify`:
 
 ```json
 { "unsupported": [{ "id": "INV-02", "quote": "<exact text>", "why": "<one sentence>" }], "conflicts": [{ "ids": ["INV-01", "INV-04"], "quotes": ["<exact text>", "<exact text>"], "why": "<one sentence>" }] }

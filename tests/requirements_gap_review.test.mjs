@@ -74,6 +74,10 @@ test('runner evidence: the hook record shows the reviewer ran and every gap it r
   assert.match(never.errors[0].message, /recorded no finished requirements_gap_reviewer/);
   await record(...reviewer(output()));
   assert.equal((await gate(doc(NONE))).ok, true, 'it ran and found nothing');
+  await record(...reviewer({ input_error: { mode: 'review', path: '/missing/current-requirements.md', reason: 'ENOENT' } }));
+  assert.match((await gate(doc(NONE))).errors[0].message, /could not read its supplied input path \/missing\/current-requirements\.md/);
+  await record(...reviewer(output()));
+  assert.equal((await gate(doc(NONE))).ok, true, 'a later successful review replaces the failed input attempt');
   await record(...reviewer(output({ gaps: [gap()] })));
   const missing = await gate(doc(NONE));
   assert.equal(missing.ok, false);
@@ -87,6 +91,10 @@ test('runner evidence: the hook record shows the reviewer ran and every gap it r
   assert.equal((await gate(doc(NONE))).ok, true, 'a fenced answer is read');
   await record(...reviewer({ gaps: [] }));
   assert.match((await gate(doc(NONE))).errors[0].message, /no "rows" and "missing_inputs"[\s\S]*Run the review again/, 'output of the older GUIDE is refused');
+  await record(...reviewer({ input_error: { path: '/workspace/.io/current-draft/requirements.md', reason: 'ENOENT' } }));
+  const missingInput = await gate(doc(NONE));
+  assert.equal(missingInput.ok, false, 'an unreadable draft cannot look like a successful empty review');
+  assert.match(missingInput.errors[0].message, /could not read its supplied input path \/workspace\/\.io\/current-draft\/requirements\.md/);
 
   // Live miss (a): an input row whose cited sentence does not itself answer the axis, judged high, must be settled by a real answer of this chain.
   const unanswered = output({ rows: reviewed('lookup', { over: { '입력·출처': { answered: false, impact: 'high' } } }).rows });
@@ -102,6 +110,9 @@ test('runner evidence: the hook record shows the reviewer ran and every gap it r
   // With answers in the chain the verify run is required too (recorded after the answer).
   const verifyRun = () => [{ event: 'SubagentStart', agent_id: 'v1', agent_type: 'requirements_gap_reviewer' }, { event: 'SubagentStop', agent_id: 'v1', agent_type: 'requirements_gap_reviewer', result: JSON.stringify({ unsupported: [], conflicts: [] }), recorded_at: '2999-01-01T00:00:00.000Z' }];
   assert.equal((await gate(settleWith('rf-1:4'))).ok, false, 'answers exist but no verify run is recorded');
+  const verifyInputError = [{ event: 'SubagentStart', agent_id: 'v1', agent_type: 'requirements_gap_reviewer' }, { event: 'SubagentStop', agent_id: 'v1', agent_type: 'requirements_gap_reviewer', result: JSON.stringify({ input_error: { mode: 'verify', path: '/wrong/answers.json', reason: 'ENOENT' } }), recorded_at: '2999-01-01T00:00:00.000Z' }];
+  await record(...reviewer(unanswered), ...verifyInputError);
+  assert.match((await gate(settleWith('rf-1:4'))).errors[0].message, /verify run could not read its supplied input path \/wrong\/answers\.json/);
   await record(...reviewer(unanswered), ...verifyRun());
   assert.equal((await gate(settleWith('rf-1:4'))).ok, true, 'a recorded answer of this chain settles it');
   assert.equal((await gate(settleWith('rf-1:5'))).ok, false, 'only the recorded question id counts');
@@ -120,6 +131,43 @@ test('runner evidence: the hook record shows the reviewer ran and every gap it r
   await record({ event: 'SubagentStart', agent_id: 'w1', agent_type: 'workflow_stage' });
   const asking = await evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements-fix', execution_id: 'rf-1', context: { plan_set_id: plan } }, envelope: { status: 'action_required' } });
   assert.equal(asking.ok, true);
+});
+
+test('an unreadable reviewer input is not accepted as an empty review and a corrected run clears it', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'gap-review-input-error-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const write = async (path, text) => { await mkdir(join(root, path, '..'), { recursive: true }); await writeFile(join(root, path), text); };
+  const gate = () => evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements-fix', execution_id: 'rf-input', context: { plan_set_id: 'community' } }, envelope: { status: 'completed', code: 'OK' } });
+  await write('docs/specs/community/requirements.md', doc(NONE));
+  const stop = (result) => write('.io/runtime/executions/rf-input/subagents.jsonl', `${JSON.stringify({ event: 'SubagentStop', agent_id: 'reviewer', agent_type: 'requirements_gap_reviewer', result: JSON.stringify(result) })}\n`);
+  await stop({ input_error: { mode: 'review', path: '/missing/requirements.md', reason: 'ENOENT' } });
+  const unreadable = await gate();
+  assert.equal(unreadable.ok, false);
+  assert.match(unreadable.errors[0].message, /could not read its supplied input path \/missing\/requirements\.md/);
+  await stop(output());
+  assert.equal((await gate()).ok, true, 'the later successful review replaces the unreadable attempt');
+});
+
+test('an unreadable verify input remains a verify failure and a later corrected verify clears it', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'gap-review-verify-input-error-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const write = async (path, text) => { await mkdir(join(root, path, '..'), { recursive: true }); await writeFile(join(root, path), text); };
+  const userText = kindDoc('lookup', {
+    bizText: biz('lookup', 'BIZ-01', { extra: '\n  - INV-05 주문 내역은 주문 시스템이 정한 기록이다 — 출처: answers.json `rf-verify:1`' }),
+    list: rows('lookup', { over: { '입력·출처': [['BIZ-01', '입력·출처', '주문 기록', '확정', 'INV-05']] } }),
+  });
+  await write('docs/specs/community/requirements.md', userText);
+  await write('.io/runtime/executions/rf-verify/answers.json', JSON.stringify([{ question_id: 'rf-verify:1', answer: '주문 시스템 기록 (A)' }]));
+  const stop = (result, recorded_at) => ({ event: 'SubagentStop', agent_id: 'reviewer', agent_type: 'requirements_gap_reviewer', result: JSON.stringify(result), recorded_at });
+  const record = async (...events) => write('.io/runtime/executions/rf-verify/subagents.jsonl', `${events.map((event) => JSON.stringify(event)).join('\n')}\n`);
+  const review = reviewed('lookup', { over: { '입력·출처': { answered: false, impact: 'high' } } });
+  const gate = () => evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements-fix', execution_id: 'rf-verify', context: { plan_set_id: 'community' } }, envelope: { status: 'completed', code: 'OK' } });
+  await record(stop(review, '2026-01-01T00:00:00.000Z'), stop({ input_error: { mode: 'verify', path: '/missing/answers.json', reason: 'ENOENT' } }, '2999-01-01T00:00:00.000Z'));
+  const failed = await gate();
+  assert.equal(failed.ok, false);
+  assert.match(failed.errors[0].message, /verify run could not read its supplied input path \/missing\/answers\.json/);
+  await record(stop(review, '2026-01-01T00:00:00.000Z'), stop({ unsupported: [], conflicts: [] }, '2999-01-01T00:00:00.000Z'));
+  assert.equal((await gate()).ok, true, 'a later valid verify run supersedes the input error');
 });
 
 test('a review older than the latest reopen of requirements-fix does not count', async (t) => {
@@ -169,7 +217,10 @@ test('requirements-fix GUIDE: steps are numbered once and in order, cross refere
   const step = (n) => guide.split('\n').find((line) => line.startsWith(`${n}. `));
   assert.match(step(7), /requirements_gap_reviewer/);
   assert.match(step(7), /once per execution attempt chain/);
-  assert.match(step(7), /verbatim/);
+  assert.match(step(7), /exact current `input_path`/);
+  assert.match(step(7), /current `requirements_draft_path`/);
+  assert.match(step(7), /Never paste the document into the prompt/);
+  assert.match(step(7), /targeted chunks/);
   assert.match(step(7), /gap_reviewer_binding/);
   assert.match(step(8), /every `high` finding of step 7/, 'the gaps join the one question batch');
   assert.match(step(8), /`기본값`, never a question/);

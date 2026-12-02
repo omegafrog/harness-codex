@@ -38,8 +38,8 @@ const TICKET_DRIVEN_STAGES = new Set(['tactical-code']);
 
 export const ASSIGNMENT_FILE = 'assignment.md';
 
-// `launched` carries stage_id, execution_id, guide, input_path, schema_path and the optional answers_path, feedback_path,
-// document_draft_root and browser_environment_path; Codex also agent_id and receive_command. The Claude text is the original worker prompt, unchanged.
+// `launched` carries stage_id, execution_id, guide, input_path, schema_path and optional answers/draft references;
+// Codex also agent_id and receive_command. The Claude text is the original worker prompt, unchanged.
 export function buildAssignment(root, launched, { provider = 'claude-code', helpers = [] } = {}) {
   const codex = provider === 'codex';
   const guide = stripSkillDeclaration(readFileSync(launched.guide, 'utf8')).trim();
@@ -58,6 +58,8 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
     `- input_path: ${inRoot(launched.input_path)}`,
     `- schema_path: ${inRoot(launched.schema_path)}`,
     ...(launched.answers_path ? [`- answers_path: ${launched.answers_path}`] : []),
+    ...(launched.requirements_draft_path ? [`- requirements_draft_path: ${launched.requirements_draft_path}`] : []),
+    ...(launched.previous_document_draft_root ? [`- previous_document_draft_root: ${launched.previous_document_draft_root}`] : []),
     ...(launched.feedback_path ? [`- feedback_path: ${launched.feedback_path}`] : []),
     ...(launched.document_draft_root ? [`- document_draft_root: ${launched.document_draft_root}`] : []),
     ...(launched.browser_environment_path ? [`- browser_environment_path: ${launched.browser_environment_path}`] : []),

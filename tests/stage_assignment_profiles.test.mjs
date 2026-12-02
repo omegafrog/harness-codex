@@ -126,6 +126,29 @@ test('the tactical-code prompt carries the implementation principle, leaves out 
   assert.ok(other.includes(`- document_draft_root: ${join(dir, 'drafts')}`), 'paths used with file tools stay absolute');
 });
 
+test('requirements-fix assignments expose exact current and previous draft paths and answer evidence to both providers', async (t) => {
+  const dir = await scratch(t);
+  const planSetId = 'community';
+  const draftRoot = join(dir, '.io/runtime/executions/rf-current/document-drafts/workspace');
+  const requirementsDraft = join(draftRoot, 'docs/specs', planSetId, 'requirements.md');
+  const previousDraftRoot = join(dir, '.io/runtime/executions/rf-previous/document-drafts/workspace');
+  const inputPath = join(dir, '.io/runtime/executions/rf-current/input.json');
+  const schemaPath = join(dir, '.io/runtime/executions/rf-current/return.schema.json');
+  const guide = join(sourceRoot, '.harness/internal-skills/requirements-fix/GUIDE.md');
+  await mkdir(join(dir, '.io/runtime/executions/rf-current'), { recursive: true });
+  await writeFile(inputPath, JSON.stringify({ execution_id: 'rf-current', skill: 'requirements-fix', scope: 'user request', context: { stage_id: 'requirements-fix', previous_document_draft_root: previousDraftRoot, workspace: { documents: { requirements: 'docs/specs/community/requirements.md' } } }, input_refs: [] }));
+  await writeOutputSchema({ root: sourceRoot, input: JSON.parse(await readFile(inputPath, 'utf8')), prefix: 'runtime/executions/rf-current', path: schemaPath, provider: 'codex' });
+  const launched = { stage_id: 'requirements-fix', execution_id: 'rf-current', guide, input_path: inputPath, schema_path: schemaPath, answers_path: join(dir, '.io/runtime/executions/rf-current/answers.json'), document_draft_root: draftRoot, requirements_draft_path: requirementsDraft, previous_document_draft_root: previousDraftRoot };
+  for (const provider of ['codex', 'claude-code']) {
+    const assignment = buildAssignment(sourceRoot, launched, { provider });
+    assert.ok(assignment.includes(`- input_path: ${inputPath}`));
+    assert.ok(assignment.includes(`- requirements_draft_path: ${requirementsDraft}`));
+    assert.ok(assignment.includes(`- previous_document_draft_root: ${previousDraftRoot}`));
+    assert.ok(assignment.includes(`- answers_path: ${launched.answers_path}`));
+    assert.match(assignment, /Never paste the document into the prompt|path-based prompt/);
+  }
+});
+
 test('a Codex start writes one 0600 assignment file with the Claude worker content and the Codex submission rules', async (t) => {
   const { workspace } = await consumerWorkflow(t, '게시글 삭제 기능을 추가해줘');
   const run = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-native-stage.mjs'), 'launch', '--stage-id', 'stakeholder-analysis'], { cwd: workspace, encoding: 'utf8' });

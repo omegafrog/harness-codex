@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { updateProject } from '../.harness/src/installer/update.mjs';
 import { protectLocalInstallArtifacts } from '../.harness/src/installer/local-exclude.mjs';
@@ -455,6 +455,11 @@ test('the requirements stages run in order as workflow stages and the tactical d
     artifacts: [artifact(requirements, 'requirements')],
   });
   assert.deepEqual(filled.files, [requirements]);
+  assert.equal(filled.started.requirements_draft_path, join(filled.started.document_draft_root, 'docs/specs', planSetId, 'requirements.md'));
+  const assignment = await readFile(filled.started.assignment_path, 'utf8');
+  assert.ok(assignment.includes(`- input_path: ${relative(workspace, filled.started.input_path)}`), 'the installed stage assignment gives the exact request input path');
+  assert.ok(assignment.includes(`- requirements_draft_path: ${filled.started.requirements_draft_path}`), 'the reviewer target is the current execution draft');
+  assert.ok(assignment.includes(`- document_draft_root: ${filled.started.document_draft_root}`), 'the writer receives the active draft root');
   const directory = dirname(filled.started.output_path);
   const raw = JSON.parse(await readFile(filled.started.output_path, 'utf8'));
   const saved = JSON.parse(await readFile(join(directory, 'result.json'), 'utf8'));
@@ -633,6 +638,37 @@ test('the requirements stages run in order as workflow stages and the tactical d
   assert.equal(revisedState.stages['domain-model'].requirements_approval, fixedAgain.finished.execution_id);
   assert.equal(revisedState.stages['domain-model'].attempts[0].execution_id, design.finished.execution_id, 'the previous design execution is still available');
   assert.equal(await readFile(join(workspace, applicationFile), 'utf8'), '# 프로젝트 실행 설정\n');
+});
+
+test('installed requirements-fix ENVIRONMENT_UNAVAILABLE retry carries the real answer batch and prior draft path', async (t) => {
+  const flow = await consumerWorkflow(t, REQUEST);
+  const { workspace, beginStage, submitStage, finishStage, planSetId, specPath } = flow;
+  const statePath = join(workspace, '.io/runtime/orchestrator/state.json');
+  const state = JSON.parse(await readFile(statePath, 'utf8'));
+  for (const stage of REQUIREMENTS_STAGES.slice(0, REQUIREMENTS_STAGES.indexOf('requirements-fix'))) {
+    state.stages[stage] = { status: 'completed', code: 'OK', execution_id: `seeded-${stage}`, finished_at: new Date(0).toISOString() };
+  }
+  state.current_stage = 'requirements-fix';
+  await writeFile(statePath, `${JSON.stringify(state, null, 2)}\n`);
+  await mkdir(join(workspace, specPath('requirements.md'), '..'), { recursive: true });
+  await writeFile(join(workspace, specPath('requirements.md')), '# 요구사항 명세\n\n- 상태: draft\n');
+  await writeFile(join(workspace, specPath('stakeholder-analysis.md')), '# Stakeholder 분석\n\n- 후보: 작성자\n');
+
+  const first = await beginStage('requirements-fix');
+  const answer = [{ question_id: `${first.prepared.input.execution_id}:1`, answer: 'a' }];
+  await writeFile(join(dirname(first.started.output_path), 'answers.json'), `${JSON.stringify(answer)}\n`);
+  const draft = join(first.started.document_draft_root, 'docs/specs', planSetId, 'requirements.md');
+  await mkdir(join(draft, '..'), { recursive: true });
+  await writeFile(draft, '# current draft with answer a\n');
+  await submitStage(first, { status: 'blocked', code: 'ENVIRONMENT_UNAVAILABLE', summary: 'reviewer input unavailable', expectCommit: false });
+  assert.equal(JSON.parse(finishStage(first).stdout).status, 'blocked');
+
+  const retry = await beginStage('requirements-fix', { extraArgs: ['--feedback', 'retry after environment block'] });
+  const answersPath = join(dirname(retry.started.output_path), 'answers.json');
+  assert.deepEqual(JSON.parse(await readFile(answersPath, 'utf8')), answer, 'the blocked execution answer batch is copied into the fresh attempt');
+  assert.equal(retry.prepared.input.context.previous_document_draft_root, first.started.document_draft_root, 'the prior draft path is an exact runner reference');
+  assert.equal(retry.started.requirements_draft_path, join(retry.started.document_draft_root, 'docs/specs', planSetId, 'requirements.md'));
+  assert.equal(await readFile(draft, 'utf8'), '# current draft with answer a\n', 'the earlier draft remains available and unchanged');
 });
 
 test('a skipped stakeholder-analysis makes later stages record the skip, then tactical-to-code follows tactical design', async (t) => {

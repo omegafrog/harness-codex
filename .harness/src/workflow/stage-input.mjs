@@ -732,6 +732,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     }
     const reviewWaiting = previous?.status === 'waiting' && previous.code === 'REVIEW_REQUIRED' && previous.result_ref;
     const revisionWaiting = previous?.status === 'waiting' && previous.result_ref && REVISION_TARGETS[previous.code] === stageId;
+    const retryingRequirementsEnvironmentBlock = stageId === 'requirements-fix' && previous?.status === 'blocked' && previous.code === 'ENVIRONMENT_UNAVAILABLE';
     if (!interrupted && !(reviewWaiting || revisionWaiting || userRevisionWaiting || crossStageRevision || standaloneE2eRetry || frontendCorrection || (previous?.status === 'blocked' && previous.result_ref))) throw new Error('Feedback requires a failed, cancelled, review, matching revision, blocked, or confirmed interrupted stage');
     if (lostInput && !interrupted) throw lostInput;
     if (lostInput && PLAN_STAGES.has(stageId) && planId === null) throw new Error(`${lostInput.message}; pass --plan <ticket-id> to resume ${stageId}`);
@@ -743,13 +744,15 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       await validateSkillReturn({ root, input: previousInput, envelope: previousReturn, reopening: Boolean(userRevisionWaiting || (crossStageRevision && previous.status === 'completed' && previous.code === 'OK')) });
       if (previousReturn.result_ref !== previous.result_ref || previousReturn.code !== previous.code || ((reviewWaiting || revisionWaiting) && previousReturn.status !== 'action_required')) throw new Error('Feedback target does not match stage state');
     }
-    if (interrupted) {
+    if (interrupted || retryingRequirementsEnvironmentBlock) {
       interruptedAnswers = join(taskSession, prefix, 'answers.json');
-      const deferredPath = `${prefix}/deferred-answers.json`;
-      const deferred = await readSkillSessionJson({ root, session_directory: taskSession, path: deferredPath }).catch((error) => { if (error.code === 'ENOENT') return null; throw error; });
-      if (deferred) {
-        if (!Array.isArray(deferred)) throw new Error('Invalid deferred answers');
-        input_refs.push({ base: 'session', path: deferredPath, kind: 'deferred_user_answers_unverified' });
+      if (interrupted) {
+        const deferredPath = `${prefix}/deferred-answers.json`;
+        const deferred = await readSkillSessionJson({ root, session_directory: taskSession, path: deferredPath }).catch((error) => { if (error.code === 'ENOENT') return null; throw error; });
+        if (deferred) {
+          if (!Array.isArray(deferred)) throw new Error('Invalid deferred answers');
+          input_refs.push({ base: 'session', path: deferredPath, kind: 'deferred_user_answers_unverified' });
+        }
       }
     }
     const priorResult = crossStageRevision ? transition.result_ref : previous.result_ref || (interrupted ? previousInput?.context?.previous_result_ref : null);
@@ -758,7 +761,12 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       input_refs.push(...previousInput.input_refs, { base: 'session', path: previousPath.slice('.io/'.length), kind: 'previous_execution_input' });
     }
     if (priorResult) input_refs.push({ base: 'session', path: priorResult, kind: 'previous_execution_result' });
-    conversation = { ...(userRevision ? { user_revision: true } : {}), ...(outOfWorkflowStage ? { out_of_workflow_stage: outOfWorkflowStage } : {}), ...(priorResult && (interrupted || previous?.status === 'blocked') ? { previous_result_note: PREVIOUS_RESULT_NOTE } : {}), ...(repairReceipt ? { e2e_failure_receipt: repairReceipt, e2e_repair_approval: approvalAnswer } : {}), ...(testDefectFailure ? { e2e_test_defect_failure: testDefectFailure } : {}), ...(priorResult ? { previous_result_ref: priorResult } : {}) };
+    const previousDraftRoot = stageId === 'requirements-fix' && previousInput && previous.execution_id
+      ? join(root, '.io', 'runtime', 'executions', previous.execution_id, 'document-drafts', 'workspace')
+      : null;
+    const previousRequirementsPath = plan_set_id ? `docs/specs/${plan_set_id}/requirements.md` : null;
+    const hasPreviousRequirementsDraft = Boolean(previousDraftRoot && previousRequirementsPath && await lstat(join(previousDraftRoot, previousRequirementsPath)).then((info) => info.isFile() && !info.isSymbolicLink(), (error) => error.code === 'ENOENT' ? false : Promise.reject(error)));
+    conversation = { ...(userRevision ? { user_revision: true } : {}), ...(outOfWorkflowStage ? { out_of_workflow_stage: outOfWorkflowStage } : {}), ...(hasPreviousRequirementsDraft ? { previous_document_draft_root: previousDraftRoot } : {}), ...(priorResult && (interrupted || previous?.status === 'blocked') ? { previous_result_note: PREVIOUS_RESULT_NOTE } : {}), ...(repairReceipt ? { e2e_failure_receipt: repairReceipt, e2e_repair_approval: approvalAnswer } : {}), ...(testDefectFailure ? { e2e_test_defect_failure: testDefectFailure } : {}), ...(priorResult ? { previous_result_ref: priorResult } : {}) };
   }
   let deferredAnswers = null;
   if (!userRevision && !staleMark && previous?.status === 'waiting' && previous.code === 'USER_DECISION_REQUIRED') {

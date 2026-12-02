@@ -428,7 +428,7 @@ const userSourced = (block, id, { answers, reviewedAt, revision }) => {
 };
 const parseReview = (text) => { try { return JSON.parse(String(text).trim().replace(/^```(?:json)?\s*|\s*```$/g, '')); } catch { return null; } };
 // The two modes of the reviewer are told apart by their output shape: verify returns unsupported + conflicts and nothing else.
-const isVerifyOutput = (review) => Array.isArray(review?.unsupported) && Array.isArray(review?.conflicts) && !('gaps' in review) && !('rows' in review);
+const isVerifyOutput = (review) => review?.input_error?.mode === 'verify' || Array.isArray(review?.unsupported) && Array.isArray(review?.conflicts) && !('gaps' in review) && !('rows' in review);
 const plain = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
 // Old reviewer records carry no impact: they count as high.
 const impactOf = (entry) => entry?.impact === 'low' ? 'low' : 'high';
@@ -451,11 +451,12 @@ export async function gapReviewEvidenceErrors({ root, executionId, requirements 
   // A review older than the latest reopen or user revision of requirements-fix does not count (when the state gives its start).
   const stops = (since === null ? allStops : allStops.filter((item) => !(Date.parse(item.recorded_at ?? '') < since))).map((stop) => ({ stop, review: parseReview(stop.result) }));
   const mains = stops.filter(({ review }) => !isVerifyOutput(review));
-  if (!mains.length) return error(allStops.length ? `The only recorded ${GAP_REVIEWER} run is older than the latest reopen or revision of requirements-fix (or is a verify run). Run the independent gap review again (GUIDE step 7).` : `The subagent hook recorded no finished ${GAP_REVIEWER} for this stage. Run the independent gap review (GUIDE step 7) once, with the user request and the BIZ and common sections as its only input, before completing.`);
+  if (!mains.length) return error(allStops.length ? `The only recorded ${GAP_REVIEWER} run is older than the latest reopen or revision of requirements-fix (or is a verify run). Run the independent gap review again (GUIDE step 7).` : `The subagent hook recorded no finished ${GAP_REVIEWER} for this stage. Run the independent gap review (GUIDE step 7) once, with the exact input_path and current requirements_draft_path, before completing.`);
   const { stop: lastMain, review } = mains.at(-1);
   const answers = await chainAnswers(root, ids);
   const reviewedAt = timeOf(lastMain);
   const gaps = review?.gaps;
+  if (review?.input_error?.path) return error(`The independent ${GAP_REVIEWER} could not read its supplied input path ${review.input_error.path} (${review.input_error.reason || 'read failed'}). Correct the caller's path and rerun the review; do not substitute inline requirements text or treat this as an empty review.`);
   if (!Array.isArray(gaps)) return error(`The last ${GAP_REVIEWER} answer is not the JSON object {"rows":[...],"gaps":[...],"missing_inputs":[...]} its GUIDE defines, so its findings cannot be matched to the document. Run the review again.`);
   const missingInputs = review.missing_inputs ?? review.missing_resources;
   if (!Array.isArray(review.rows) || !Array.isArray(missingInputs)) return error(`The last ${GAP_REVIEWER} answer has no "rows" and "missing_inputs" (output of an older GUIDE), so the 6.5 rows were never judged. Run the review again.`);
@@ -517,7 +518,8 @@ export async function gapReviewEvidenceErrors({ root, executionId, requirements 
   if (answers.size) {
     const latestAnswer = Math.max(...answers.values());
     const verify = stops.filter(({ stop, review: other }) => isVerifyOutput(other) && !(timeOf(stop) < latestAnswer)).at(-1);
-    if (!verify) return [...errors, ...error(`The user answered questions of this requirements-fix, so the ${GAP_REVIEWER} must verify the result once in mode verify (the request, the BIZ and common text with sources kept, each question with the chosen answer) after the latest answer, and none is recorded. Run it (GUIDE step 9).`)];
+    if (!verify) return [...errors, ...error(`The user answered questions of this requirements-fix, so the ${GAP_REVIEWER} must verify the result once in mode verify using the exact input_path, current requirements_draft_path, and answers_path after the latest answer. None is recorded. Run it (GUIDE step 11).`)];
+    if (verify.review.input_error) return [...errors, ...error(`The ${GAP_REVIEWER} verify run could not read its supplied input path ${verify.review.input_error.path || '(path missing)'} (${verify.review.input_error.reason || 'invalid input_error response'}). Correct the path and rerun verify.`)];
     const text = plain(requirements);
     const present = (quote) => Boolean(plain(quote)) && text.includes(plain(quote));
     for (const item of verify.review.unsupported) if (!plain(item?.quote) || present(item.quote)) errors.push(...error(`The verify run found text attributed to a user answer that the answer does not say (${clean(item?.id)}: "${plain(item?.quote)}") and it is still in the document. Make that part a separate ${AGENT_SOURCE} item (기본값) or remove it, then verify again only if the gate refused.`));

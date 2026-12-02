@@ -377,6 +377,8 @@ try {
     catch (error) { if (browserEnvironment) await releaseStageBrowserEnvironment(paths.directory); throw error; }
     const started = { execution_id: id, workspace: root, input_path: await executionInputAbsolutePath(root, id), guide: join(root, guide), schema_path: paths.files.schema, output_path: paths.files.raw, agent_profile: agentProfile, sandbox, binding,
       ...(documentDraft ? { document_draft_root: documentDraft } : {}),
+      ...(input.skill === 'requirements-fix' && documentDraft && planSetId ? { requirements_draft_path: join(documentDraft, 'docs/specs', planSetId, 'requirements.md') } : {}),
+      ...(input.skill === 'requirements-fix' && input.context?.previous_document_draft_root ? { previous_document_draft_root: input.context.previous_document_draft_root } : {}),
       ...(existsSync(paths.files.answers) ? { answers_path: paths.files.answers } : {}),
       ...(browserEnvironment ? { browser_environment_path: browserEnvironment.path } : {}),
       ...(existsSync(paths.files.feedback) ? { feedback_path: paths.files.feedback } : {}),
