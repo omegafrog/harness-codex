@@ -66,6 +66,11 @@ test('runner evidence: the latest review by time wins even when an older executi
   await log('rf-new', stop(output(), '2002-01-01T00:00:00.000Z'));
   const verdict = await evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements-fix', execution_id: 'rf-new', context: { plan_set_id: plan } }, envelope: { status: 'completed', code: 'OK' } });
   assert.equal(verdict.ok, true, 'the newer review of the current execution is chosen, not the older failure');
+  // Duplicate and extra review rows change no verdict and no longer reject the document.
+  const base = reviewed('lookup');
+  await log('rf-new', stop({ ...base, rows: [...base.rows, base.rows[0], { biz: 'BIZ-09', axis: '실패', target: '없는 대상', answered: true, impact: 'low', why: 'x' }] }, '2003-01-01T00:00:00.000Z'));
+  const loose = await evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements-fix', execution_id: 'rf-new', context: { plan_set_id: plan } }, envelope: { status: 'completed', code: 'OK' } });
+  assert.equal(loose.ok, true, 'a duplicate and an extra review row are tolerated');
 });
 
 test('runner evidence: the hook record shows the reviewer ran and every gap it returned has a row', async (t) => {
@@ -141,7 +146,7 @@ test('runner evidence: the hook record shows the reviewer ran and every gap it r
   assert.equal(noInput.ok, false);
   assert.match(noInput.errors.map((error) => error.message).join('\n'), /input "회원 등급" of BIZ-01 as missing, but 6\.5 has no "입력·출처" row/);
   const withInput = doc(NONE, table65(rows('lookup', { extra: [['BIZ-01', '입력·출처', '회원 등급', '확정', 'INV-01'], ['BIZ-01', '실패', '회원 등급', '확정', 'EX-01']] })));
-  // The final 6.5 now has two more rows, so the review must be rerun against it (exact one-to-one coverage).
+  // The final 6.5 now has two more rows, so the review must be rerun against it (every final 6.5 row must be judged).
   await record(...reviewer(output({ rows: [...reviewed('lookup').rows, ...['입력·출처', '실패'].map((axis) => ({ biz: 'BIZ-01', target: '회원 등급', axis, answered: true, impact: 'low', why: '문장이 답한다' }))] })));
   assert.equal((await gate(withInput)).ok, true, 'the named input now has both rows');
   // Questions are returned before the review's rows exist: only completion needs the evidence.

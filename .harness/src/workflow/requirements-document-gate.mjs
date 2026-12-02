@@ -478,18 +478,12 @@ export async function gapReviewEvidenceErrors({ root, executionId, requirements 
   }
   const reviewed = review.rows.map((row) => ({ biz: clean(row?.biz), axis: axisOf(row?.axis ?? row?.item), target: normalizeResource(row?.target ?? row?.resource), answered: row?.answered, impact: impactOf(row) }));
   const reviewKey = ({ biz, axis, target }) => JSON.stringify([clean(biz), axisOf(axis), normalizeResource(target)]);
-  const expectedReviewKeys = new Set(shown.map((row) => reviewKey(row)));
   const reviewCounts = new Map();
   for (const entry of reviewed) reviewCounts.set(reviewKey(entry), (reviewCounts.get(reviewKey(entry)) ?? 0) + 1);
-  // Completion requires exact one-to-one coverage of the final 6.5 rows. Same-axis findings for another target do not count.
+  // Every final 6.5 row must have been judged by the reviewer. Duplicate or extra review rows change no verdict (duplicates are all
+  // checked below, extras match no final row), so they are not rejected: only an unjudged final row is.
   for (const row of shown) {
-    const key = reviewKey(row), count = reviewCounts.get(key) ?? 0;
-    if (count === 0) errors.push(...error(`6.5 ${row.biz} "${row.axis}" (대상 ${row.target}) has no matching row in the latest ${GAP_REVIEWER} result. Review the final 6.5 row; matching requires the same BIZ, axis and target.`));
-    else if (count > 1) errors.push(...error(`6.5 ${row.biz} "${row.axis}" (대상 ${row.target}) appears ${count} times in the latest ${GAP_REVIEWER} result. Return exactly one review row for each final 6.5 row.`));
-  }
-  for (const entry of reviewed) {
-    const key = reviewKey(entry);
-    if (!expectedReviewKeys.has(key)) errors.push(...error(`The latest ${GAP_REVIEWER} result contains an extra 6.5 review row for ${entry.biz || '(no BIZ)'} "${entry.axis || '(no axis)'}" (대상 ${entry.target || '(none)'}), which does not match any final 6.5 row. Rerun the review against the current table.`));
+    if (!(reviewCounts.get(reviewKey(row)) > 0)) errors.push(...error(`6.5 ${row.biz} "${row.axis}" (대상 ${row.target}) has no matching row in the latest ${GAP_REVIEWER} result. Review the final 6.5 row; matching requires the same BIZ, axis and target.`));
   }
   // A row the reviewer judged unanswered must now be settled by this chain's own answer, by 해당 없음, or (low only) by 기본값.
   const settled = (row, impact) => {
