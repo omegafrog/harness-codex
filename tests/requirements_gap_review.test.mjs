@@ -66,6 +66,12 @@ test('runner evidence: the latest review by time wins even when an older executi
   await log('rf-new', stop(output(), '2002-01-01T00:00:00.000Z'));
   const verdict = await evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements-fix', execution_id: 'rf-new', context: { plan_set_id: plan } }, envelope: { status: 'completed', code: 'OK' } });
   assert.equal(verdict.ok, true, 'the newer review of the current execution is chosen, not the older failure');
+  const typo = reviewed('lookup');
+  await log('rf-new', stop({ ...typo, rows: typo.rows.map((row, index) => index ? row : { 'biz-06': row.biz, target: row.target, axis: row.axis, answered: true, impact: 'low', why: 'x' }) }, '2003-06-01T00:00:00.000Z'));
+  const typoVerdict = await evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements-fix', execution_id: 'rf-new', context: { plan_set_id: plan } }, envelope: { status: 'completed', code: 'OK' } });
+  assert.equal(typoVerdict.ok, false);
+  assert.equal(typoVerdict.errors.length, 1, 'one clear error, not a missing + extra pair');
+  assert.match(typoVerdict.errors[0].message, /no "biz" field \(keys used: biz-06\//);
   // Duplicate and extra review rows change no verdict and no longer reject the document.
   const base = reviewed('lookup');
   await log('rf-new', stop({ ...base, rows: [...base.rows, base.rows[0], { biz: 'BIZ-09', axis: '실패', target: '없는 대상', answered: true, impact: 'low', why: 'x' }] }, '2003-01-01T00:00:00.000Z'));

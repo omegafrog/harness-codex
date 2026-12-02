@@ -476,6 +476,10 @@ export async function gapReviewEvidenceErrors({ root, executionId, requirements 
     const high = returned.filter((gap) => impactOf(gap) === 'high').length;
     if (written.filter((row) => clean(row['영향'] ?? 'high') !== 'low').length < high) errors.push(...error(`${GAP_REVIEWER} judged ${high} gap(s) of ${biz || '(no BIZ)'} high impact but 6.6 lists fewer rows with 영향 high. The reviewer's impact stands; ask the user (a recorded answer of this chain settles it).`));
   }
+  // A review row without its `biz` field (a mistyped key) can match no final row: say so once, with the keys it used, instead of the
+  // misleading pair "row missing" + "extra row".
+  const malformed = review.rows.filter((row) => !clean(row?.biz));
+  if (malformed.length) return error(`${malformed.length} row(s) of the latest ${GAP_REVIEWER} result have no "biz" field (keys used: ${[...new Set(malformed.map((row) => Object.keys(row ?? {}).join('/')))].join('; ')}). Rerun the review and return every row as {"biz","axis","target","answered","impact","why"}.`);
   const reviewed = review.rows.map((row) => ({ biz: clean(row?.biz), axis: axisOf(row?.axis ?? row?.item), target: normalizeResource(row?.target ?? row?.resource), answered: row?.answered, impact: impactOf(row) }));
   const reviewKey = ({ biz, axis, target }) => JSON.stringify([clean(biz), axisOf(axis), normalizeResource(target)]);
   const reviewCounts = new Map();
