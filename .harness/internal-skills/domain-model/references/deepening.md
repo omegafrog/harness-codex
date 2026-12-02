@@ -29,6 +29,8 @@
 
 `blocked / DEPENDENCY_INCOMPLETE`의 `result.owner_stage`에 가장 앞선 **이전** 소유 stage를, `result.dependency_gap`에 그 stage가 변경할 요소·누락·근거를 기록한다. 실행기는 `launch --stage-id <owner_stage> --reopen-for <blocked execution_id>`로 해당 stage를 다시 열고 뒤 stage를 순서대로 갱신한다. 수정과 무관한 확정 결정은 유지한다. 반환하는 stage는 소유 stage의 요소를 쓰지 않는다. 이전 문서명 이동은 반환 중에도 실행기가 보존한다.
 
+반환하기 전에 이 stage의 검토 대상 전체(요구된 모든 호출·Application Service·사용 포트·규칙 행)를 한 번 끝까지 훑는다. 첫 빈틈에서 멈추지 않고, 발견한 모든 빈틈을 `dependency_gap`에 모아 한 번에 반환한다(`owner_stage`는 그중 가장 앞선 소유 stage이고, 빈틈마다 소유 stage를 함께 적는다). 빈틈마다 요소 ID(`AS-xx`·포트·요구 ID)와 필요한 변경을 적는다. 소유 stage가 일부만 고쳐 돌아오면 이전에 반환한 항목이 해소됐는지와 이번 수정이 새로 만든 불일치가 없는지까지 전체를 다시 훑는다. 빈틈을 하나씩 나눠 반환하면 소유 stage와 뒤 stage가 그 횟수만큼 다시 실행된다.
+
 <a id="pre-submit-check"></a>
 ## 제출 전 검사
 
