@@ -62,7 +62,21 @@ const AGENT_SOURCE = '요청 해석(에이전트 제안)';
 const sourceOf = (block, id) => `${block?.sources?.get(id) ?? ''} ${block?.definitions.get(id) ?? ''}`;
 // 확정 cites ids defined in that BIZ; 기본값 (when allowed) cites ids whose definition is sourced as the agent's own interpretation;
 // 해당 없음 gives a business reason. Returns the problem or null.
-function judgmentProblem(block, judgment, basis, prefix, { allowDefault = false } = {}) {
+// 6.1 as a table (ID | 구분 | 내용 | 근거): the 제외 rows carry NG-xx ids. A prose 6.1 has none.
+function scopeRows(lines) {
+  const start = lines.findIndex((line) => /^###[ \t]+6\.1\b/.test(line));
+  if (start < 0) return [];
+  const end = lines.findIndex((line, index) => index > start && /^#{1,3}[ \t]/.test(line));
+  const rows = [];
+  for (const line of lines.slice(start + 1, end < 0 ? lines.length : end)) {
+    const cells = line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim());
+    if (cells.length >= 3 && /^NG-\d+$/.test(cells[0]) && cells[1] === '제외') rows.push({ id: cells[0], text: cells[2] });
+  }
+  return rows;
+}
+const nonGoalIds = (lines) => new Set(scopeRows(lines).map((row) => row.id));
+
+function judgmentProblem(block, judgment, basis, prefix, { allowDefault = false, ng = null } = {}) {
   if (judgment === '확정' || (allowDefault && judgment === '기본값')) {
     const cited = basis.match(/\b(?:SC|INV|EX|AC)-\d+\b/g) ?? [];
     const missing = cited.filter((id) => !block.defined.has(id));
@@ -72,6 +86,11 @@ function judgmentProblem(block, judgment, basis, prefix, { allowDefault = false 
     return null;
   }
   if (judgment === '해당 없음') {
+    const cites = ng ? basis.match(/\bNG-\d+\b/g) ?? [] : [];
+    if (cites.length) {
+      const absent = cites.filter((id) => !ng.has(id));
+      return absent.length ? `${prefix}근거 cites ${absent.join(', ')}, which ${absent.length > 1 ? 'are' : 'is'} not a 제외 row of 6.1 (NG_NOT_IN_SCOPE). Add the row to 6.1 or cite an existing NG id.` : null;
+    }
     const reason = basis.replace(/^해당 없음\s*[—–-]?\s*/, '');
     if (reason.split(/\s+/).filter(Boolean).length < 4 || VAGUE_REASON.test(reason)) return `${prefix}판정 해당 없음 needs a business reason of more than a few words. A missing or open decision ("요청에 없음", 미정, 후속) is asked as a question, not skipped.`;
     return null;
@@ -181,7 +200,7 @@ export function decisionCoverageErrors({ requirements, lines = outsideFences(req
         seen.add(normalizeResource(target));
         const judgment = clean(row['판정']);
         const basis = clean(row['근거']);
-        const problem = judgmentProblem(block, judgment, basis, `${block.id} 6.5 "${axis}"${label}: `, { allowDefault: true });
+        const problem = judgmentProblem(block, judgment, basis, `${block.id} 6.5 "${axis}"${label}: `, { allowDefault: true, ng: nonGoalIds(lines) });
         if (problem) { report(block.id, problem); continue; }
         if (judgment === '해당 없음' && AXIS_NEVER_NA.has(axis)) fail(`the axis ${axis} cannot be 해당 없음; settle it with INV/EX/AC ids, asking the user when it is open.`);
         else if (judgment === '기본값' && AXIS_NEVER_DEFAULT.has(axis)) fail(`the axis ${axis} cannot be a 기본값: it decides ${axis === '입력·출처' ? 'where the data comes from' : 'who may see or use it'}; settle it with a user decision.`);
@@ -240,7 +259,7 @@ export function gapReviewErrors({ requirements, lines = outsideFences(requiremen
     if (!block) { fail('the BIZ is not a BIZ of this document.'); continue; }
     if (!['high', 'low'].includes(clean(row['영향']))) { fail('영향 must be high or low (the reviewer\'s judgement).'); continue; }
     if (!clean(row['추측해야 하는 것'])) { fail('says nothing about what an implementer would have to guess.'); continue; }
-    const problem = judgmentProblem(block, clean(row['처리']), clean(row['근거']), `6.6 ${id} (${biz}): `, { allowDefault: true });
+    const problem = judgmentProblem(block, clean(row['처리']), clean(row['근거']), `6.6 ${id} (${biz}): `, { allowDefault: true, ng: nonGoalIds(lines) });
     if (problem) errors.push(report(id, problem.replace('판정', '처리')));
     else if (clean(row['처리']) === '기본값' && clean(row['영향']) !== 'low') fail('a high-impact gap cannot be a 기본값; settle it with the user\'s decision.');
   }
@@ -432,6 +451,8 @@ const isVerifyOutput = (review) => review?.input_error?.mode === 'verify' || Arr
 const plain = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
 // Old reviewer records carry no impact: they count as high.
 const impactOf = (entry) => entry?.impact === 'low' ? 'low' : 'high';
+// A gap without `scope` (older records) is inside the request.
+const scopeOf = (entry) => entry?.scope === 'extends' ? 'extends' : 'within';
 const timeOf = (stop) => Number.isFinite(Date.parse(stop?.recorded_at ?? '')) ? Date.parse(stop.recorded_at) : 0;
 
 export async function gapReviewEvidenceErrors({ root, executionId, requirements }) {
@@ -472,9 +493,20 @@ export async function gapReviewEvidenceErrors({ root, executionId, requirements 
     const returned = gaps.filter((gap) => clean(gap?.biz) === biz);
     const written = gapRows.filter((row) => clean(row.BIZ) === biz);
     if (written.length < returned.length) errors.push(...error(`${GAP_REVIEWER} returned ${returned.length} gap(s) for ${biz || '(no BIZ)'} but 6.6 has ${written.length} row(s) for it. Give every returned gap a GAP row: 확정 citing the INV, EX or AC that settles it (ask the user when it is open), 기본값 for a low gap, or 해당 없음 with a business reason.`));
-    // The author cannot downgrade a reviewer's high.
-    const high = returned.filter((gap) => impactOf(gap) === 'high').length;
+    // An extends gap is settled by a 해당 없음 row citing an existing NG-xx, or by a 확정 row citing a user answer; never by 기본값 or an agent 확정.
+    const extending = returned.filter((gap) => scopeOf(gap) === 'extends').length;
+    const owner = blocks.find((item) => item.id === biz);
+    const ng = nonGoalIds(lines);
+    const scoped = written.filter((row) => (clean(row['처리']) === '해당 없음' && (clean(row['근거']).match(/\bNG-\d+\b/g) ?? []).some((id) => ng.has(id))) || (clean(row['처리']) === '확정' && (clean(row['근거']).match(NO_ID) ?? []).some((id) => userSourced(owner, id, { answers, reviewedAt, revision })))).length;
+    if (scoped < extending) errors.push(...error(`${GAP_REVIEWER} marked ${extending} gap(s) of ${biz || '(no BIZ)'} scope extends (answering them adds a capability the request does not ask for) but 6.6 settles only ${scoped}. Record a 제외 row NG-xx in 6.1 and answer the GAP row with 해당 없음 citing it, or ask one scope question; do not add rules or 기본값 for it.`));
+    // The author cannot downgrade a reviewer's high. An extends gap settled by an NG row needs no 확정.
+    const high = returned.filter((gap) => impactOf(gap) === 'high' && scopeOf(gap) !== 'extends').length;
     if (written.filter((row) => clean(row['영향'] ?? 'high') !== 'low').length < high) errors.push(...error(`${GAP_REVIEWER} judged ${high} gap(s) of ${biz || '(no BIZ)'} high impact but 6.6 lists fewer rows with 영향 high. The reviewer's impact stands; ask the user (a recorded answer of this chain settles it).`));
+  }
+  // Layer and restatement findings clear when their quote is gone from the document (same pattern as verify's unsupported).
+  const docText = plain(requirements);
+  for (const [key, what] of [['out_of_layer', 'belongs to another layer (status code, error code, endpoint)'], ['restated', 'repeats a rule already stated elsewhere']]) {
+    for (const item of Array.isArray(review[key]) ? review[key] : []) if (plain(item?.quote) && docText.includes(plain(item.quote))) errors.push(...error(`The ${GAP_REVIEWER} found text that ${what} (${clean(item?.id)}: "${plain(item.quote).slice(0, 80)}") and it is still in the document. Remove it.`));
   }
   // A review row without its `biz` field (a mistyped key) can match no final row: say so once, with the keys it used, instead of the
   // misleading pair "row missing" + "extra row".
@@ -559,6 +591,17 @@ export function requirementsDefaults({ root, planSetId }) {
       if (cells.includes(AGENT_SOURCE)) out.push(`${clean(row.SD)} ${clean(row['이름'] ?? '')}: 분류 ${clean(row['분류'] ?? '')} (경계·분류를 묻지 않고 정함)`.replace(/\s+/g, ' '));
     }
   }
+  // Rules the agent added on its own (INV/EX recorded in section 7 as the agent's interpretation) and what 6.1 leaves out; a re-approval is not diffed here.
+  for (const block of blocks) for (const id of block.definitions.keys()) {
+    if (/^(?:INV|EX)-/.test(id) && sourceOf(block, id).includes(AGENT_SOURCE)) out.push(`에이전트가 임의로 정한 규칙: ${text(block, id).slice(0, 60)}`);
+  }
+  const scope = lines.findIndex((line) => /^###[ \t]+6\.1\b/.test(line));
+  const scopeEnd = lines.findIndex((line, index) => index > scope && SECTION_END.test(line));
+  for (const line of scope < 0 ? [] : lines.slice(scope + 1, scopeEnd < 0 ? lines.length : scopeEnd)) {
+    const excluded = /^[ \t]*[-*][ \t]+제외[ \t]*[:：][ \t]*(.*)$/.exec(line);
+    if (excluded?.[1].trim()) out.push(`이번 범위에서 뺀 것: ${excluded[1].trim()}`);
+  }
+  for (const row of scopeRows(lines)) out.push(`이번 범위에서 뺀 것: ${row.id} ${row.text}`);
   return out;
 }
 

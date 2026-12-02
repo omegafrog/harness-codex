@@ -13,7 +13,7 @@ import { withDecisionContext } from './support/decision-question.mjs';
 const REQUEST = '게시글 삭제 기능을 추가해줘';
 const ask = (id, title, recommended = 'a') => withDecisionContext({
   question_id: id, title, recommended_option_id: recommended, rationale: '근거', decision_kind: null,
-  options: [{ id: 'a', label: '핀 하나씩', consequence: '핀마다' }, { id: 'b', label: '소유자 묶음', consequence: '소유자마다' }, { id: 'c', label: '지도 전체', consequence: '전체' }].map((option) => ({ ...option, evidence: [] })),
+  options: [{ id: 'a', label: '핀 하나씩', consequence: '핀마다' }, { id: 'b', label: '소유자 묶음', consequence: '소유자마다' }, { id: 'c', label: '지도 전체', consequence: '전체' }].map((option) => ({ ...option, evidence: [], scope_effect: 'within' })),
 });
 const questions = [ask('q:1', '공개 단위는?', 'a'), ask('q:2', '삭제 권한은?', 'b'), ask('q:3', '복구는?', 'c')];
 const pick = (question_id, option_id) => ({ question_id, option_id });

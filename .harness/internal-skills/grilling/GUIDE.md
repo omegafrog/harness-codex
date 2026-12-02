@@ -22,6 +22,7 @@ One criterion for every stage that may ask; the stage GUIDEs refer to it and nev
 - Decision test, applied per decision: if the user later picked the other option, what must be undone or redone? Only a display or timing setting: `low`. Messages already sent to other people, data kept or deleted, money, who is affected, an external system: `high`.
 - When unsure: `high` only if the decision touches permission or visibility, an external dependency, money, an irreversible action, data retention or deletion, retry or drop of a failed delivery or action, or who or what is affected; for everything else unsure is `low`.
 - One decision is one gap and at most one question; never split it into several.
+- Scope anchor: do not ask for, or add, a capability the request, attachment line, adopted `CAND` or recorded answer does not ask for. When an answer would need one, offer a `scope_effect: "within"` option (keep current behaviour) as the recommended one and the capability only as a `scope_effect: "extends"` option, or record a non-goal and do not ask. Never recommend an `extends` option.
 - Counter-examples. Monthly settlement report: rounding of displayed amounts is `low`, which accounts are included is `high`. Signup confirmation mail: wording and send delay are `low`, whether to send to unverified addresses is `high`.
 
 The recommended option is the smallest option among those that serve the purpose of the request as a user of such a feature would expect, and its rationale names that purpose. The smallest option alone is not a reason.

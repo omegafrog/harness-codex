@@ -51,6 +51,11 @@ export async function writeOutputSchema({ root, input, prefix, path, provider = 
   if (question?.properties?.context && !question.required.includes('context')) question.required = [...question.required, 'context'];
   // excludes names the options of other questions of the batch that cannot hold with this one (questions.mjs questionBatchProblems).
   for (const key of ['effect', 'example', 'excludes']) if (option?.properties?.[key] && !option.required.includes(key)) option.required = [...option.required, key];
+  // scope_effect is declared by the requirements stages that ask content questions (questions.mjs assertQuestionContext); other stages do not carry it.
+  if (option?.properties?.scope_effect) {
+    if (['stakeholder-analysis', 'event-storming', 'subdomain-classification', 'requirements-fix'].includes(flow)) { if (!option.required.includes('scope_effect')) option.required = [...option.required, 'scope_effect']; }
+    else delete option.properties.scope_effect;
+  }
   if (result.review_request) {
     // A review can run any sub-agent skill, that is, any skill whose document declares a setup tier.
     const skills = (await listDeclaredSkills(root)).filter((item) => !item.main_session).map((item) => item.skill);

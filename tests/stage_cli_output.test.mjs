@@ -339,7 +339,7 @@ test('every error the orchestrator can hit in the stage flow says what happened,
   assert.equal(format.code, 'FORMAT_ERROR');
   assertActionable(format);
   assert.ok(format.errors.length && format.next.some((step) => step.endsWith(`finish --execution-id ${id}`)));
-  await submitStage(begun, { ...SKIPPED(analysis), questions: [question] });
+  await submitStage(begun, { ...SKIPPED(analysis), questions: [{ ...question, options: question.options.map((option) => ({ ...option, scope_effect: 'within' })) }] });
   const rejected = finishStage(begun);
   assert.notEqual(rejected.status, 0);
   const rejection = JSON.parse(rejected.stderr);
@@ -600,6 +600,8 @@ test('finish carries the compact questions, so no result file is opened', () => 
   assert.deepEqual(shown.options.map((option) => option.example), ['xa', 'xb'], 'each option shows its one-line example');
   assert.equal(shown.reason, undefined, 'no rationale, no reason');
   assert.equal(compactQuestions([{ ...questions[0], rationale: '이유 한 줄' }])[0].reason, '이유 한 줄');
+  const marked = compactQuestions([{ ...questions[0], options: questions[0].options.map((option, index) => ({ ...option, scope_effect: index ? 'extends' : 'within' })) }])[0].options;
+  assert.deepEqual(marked.map((option) => option.scope), [undefined, '[범위 확장]']);
   assert.match(finished.next, /answer --text/);
   assert.match(compactFinished({ envelope, stageId: 'event-storming', executionId: 'e', provider: 'claude-code' }).next, /harness-stage: answer/);
 });

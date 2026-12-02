@@ -56,10 +56,16 @@ Review mode: exactly one JSON object, no markdown fence and no prose. If an inpu
 ```json
 {
   "rows": [{ "biz": "BIZ-01", "target": "<대상>", "axis": "<축>", "answered": true, "impact": "high|low", "why": "<one sentence>" }],
-  "gaps": [{ "biz": "BIZ-01", "impact": "high|low", "gap": "<decision left to guesswork>", "why_it_changes_the_result": "<different observable results>", "quote": "<exact phrase>" }],
-  "missing_inputs": [{ "biz": "BIZ-01", "target": "<input without rows>", "impact": "high|low", "why": "<one sentence>" }]
+  "gaps": [{ "biz": "BIZ-01", "impact": "high|low", "scope": "within|extends", "gap": "<decision left to guesswork>", "why_it_changes_the_result": "<different observable results>", "quote": "<exact phrase>" }],
+  "missing_inputs": [{ "biz": "BIZ-01", "target": "<input without rows>", "impact": "high|low", "why": "<one sentence>" }],
+  "out_of_layer": [{ "id": "INV-01", "quote": "<exact phrase>" }],
+  "restated": [{ "id": "EX-02", "quote": "<exact phrase>" }]
 }
 ```
+
+- `scope` is required per gap. `within`: the missing decision is inside what the request, attachment or recorded answers ask. `extends`: answering it would require a capability they do not ask for; it is not a reason to add rules. The author records a non-goal `NG-xx` in 6.1 and answers the GAP row with `해당 없음` citing it, or raises ONE scope question (options with `scope_effect`, `within` recommended). A gap without `scope` counts as `within`.
+- Re-review: when this chain already has an earlier completed review, the caller passes `changed_ids` (IDs of BIZ/INV/EX/AC/6.5 rows added or changed since the last reviewed draft, computed by the caller by comparing drafts). Report only gaps whose `quote` lies in those items or rows. The first review of a chain reviews everything. The gate does not diff documents; this rule is judged by the model.
+- Optional `out_of_layer` (HTTP status, error code or endpoint text in an item) and `restated` (the same rule repeated in INV/EX/AC): lists of `{id, quote}`; omit when none. The gate asks the author to remove the quoted text while it is still present.
 
 Verify mode: exactly one JSON object with only these keys. If an input path cannot be read, use only the `input_error` object defined above with `mode: verify`:
 

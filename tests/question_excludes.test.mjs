@@ -18,7 +18,7 @@ const REQUEST = '게시글 삭제 기능을 추가해줘';
 // Options are { id, label, ex?: [[question, option], ...] }; the first option is recommended unless `rec` is given.
 const ask = (title, options, rec = options[0].id) => withDecisionContext({
   title, recommended_option_id: rec, rationale: '근거', decision_kind: null,
-  options: options.map(({ id, label, ex = [], effect }) => ({ id, label, consequence: label, evidence: [], ...(effect ? { effect } : {}), excludes: ex.map(([question, option]) => ({ question, option })) })),
+  options: options.map(({ id, label, ex = [], effect }) => ({ id, label, consequence: label, evidence: [], scope_effect: 'within', ...(effect ? { effect } : {}), excludes: ex.map(([question, option]) => ({ question, option })) })),
 });
 const batchOf = (...questions) => questions.map((question, index) => ({ ...question, question_id: `q:${index + 1}` }));
 
@@ -187,4 +187,14 @@ test('answer --text and launch --answer refuse a conflicting choice and record n
   const viaJson = native('launch', '--stage-id', 'stakeholder-analysis', '--answer', JSON.stringify([{ question_id: first.question_id, answer: '소유자 묶음 (b)' }]));
   assert.equal(JSON.parse(viaJson.stdout).status, 'clarification_needed');
   assert.deepEqual(JSON.parse(await readFile(pending, 'utf8')), stored);
+});
+
+test('scope_effect: required by a schema that has it, an extends recommendation is rejected, an older schema passes', () => {
+  const shape = (options) => ({ properties: { result: { properties: { questions: { items: { properties: { context: {}, options: { items: { properties: options } } } } } } } } });
+  const withScope = (first, second) => [ask('A', [{ id: 'x', label: 'X' }, { id: 'y', label: 'Y' }])].map((question) => ({ ...question, options: [{ ...question.options[0], scope_effect: first }, { ...question.options[1], scope_effect: second }] }));
+  const schema = shape({ excludes: {}, scope_effect: {} });
+  assert.doesNotThrow(() => assertQuestionContext(withScope('within', 'extends'), { schema }));
+  assert.throws(() => assertQuestionContext(withScope('extends', 'within'), { schema }), (error) => error.code === 'SCOPE_EXTENSION_RECOMMENDED' && /within/.test(error.message));
+  assert.throws(() => assertQuestionContext(withScope('within', undefined), { schema }), /needs scope_effect/);
+  assert.doesNotThrow(() => assertQuestionContext(withScope('extends', undefined), { schema: shape({ excludes: {} }) }), 'a stored schema without the field predates the rule');
 });

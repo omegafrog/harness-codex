@@ -61,3 +61,22 @@ test('legacy compat: a complete older 6.5 (with 자료) plus 6.6 passes the appr
   assert.equal(verdict.ok, false);
   assert.deepEqual(verdict.reopen_args, ['--stage-id', 'requirements-fix', '--reopen-for', 'bounded-context-1']);
 });
+
+test('NG-xx 제외 row in a 6.1 table: a cited NG id is accepted, an absent one is refused, 입력·출처 still refuses 해당 없음', () => {
+  const kind = Object.keys(KINDS)[0];
+  const target = KINDS[kind].target;
+  const table = '| ID | 구분 | 내용 | 근거 |\n|---|---|---|---|\n| - | 포함 | 업무 | 요청 1줄 |\n| NG-01 | 제외 | 공개 범위 확장 | 요청 2줄 |\n';
+  const withNg = (text) => text.replace(/- 포함: [^\n]*\n/, table);
+  const perm = (basis) => withNg(doc(kind, { list: rows(kind, { over: { '권한·공개': [['BIZ-01', '권한·공개', '전체', '해당 없음', basis]] } }) }));
+  assert.deepEqual(codes(perm('NG-01')), [], 'NG present');
+  const absent = check(perm('NG-02'));
+  assert.deepEqual(absent.errors.map(({ code }) => code), ['DECISION_COVERAGE_INCOMPLETE']);
+  assert.match(JSON.stringify(absent.errors), /NG-02.*NG_NOT_IN_SCOPE/);
+  assert.deepEqual(codes(perm('NG-01').replace('| NG-01 | 제외 |', '| NG-01 | 포함 |')), ['DECISION_COVERAGE_INCOMPLETE'], 'only 제외 rows count');
+  const input = withNg(doc(kind, { list: rows(kind, { over: { '입력·출처': [['BIZ-01', '입력·출처', target, '해당 없음', 'NG-01']] } }) }));
+  assert.deepEqual(codes(input), ['DECISION_COVERAGE_INCOMPLETE'], '입력·출처 refuses even with NG');
+  const gap = (id) => withNg(doc(kind, { gaps: gapTable(['GAP-01', 'BIZ-01', 'high', '공개 범위', '해당 없음', id]) }));
+  assert.deepEqual(codes(gap('NG-01')), [], 'gap row with NG');
+  assert.deepEqual(codes(gap('NG-09')), ['GAP_REVIEW_INCOMPLETE'], 'gap row with absent NG');
+  assert.deepEqual(codes(doc(kind)), [], 'legacy prose 6.1 still passes');
+});

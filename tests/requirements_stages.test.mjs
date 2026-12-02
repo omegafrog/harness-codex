@@ -390,8 +390,8 @@ test('the requirements stages run in order as workflow stages and the tactical d
 
   // 4. event-storming preserves the confirmed decision while the user asks for clarification about the other hotspot.
   const eventFiles = { [`${specDirectory}/diagrams/events/SD-01.events.puml`]: '@startuml\n@enduml\n', [`${specDirectory}/diagrams/events/SD-01.events.svg`]: '<svg xmlns="http://www.w3.org/2000/svg"/>\n', [`${specDirectory}/diagrams/events/cross-subdomain.events.puml`]: '@startuml\n@enduml\n', [`${specDirectory}/diagrams/events/cross-subdomain.events.svg`]: '<svg xmlns="http://www.w3.org/2000/svg"/>\n' };
-  const recoveryQuestion = withDecisionContext({ question_id: 'hotspot-2', title: '[BIZ-01] HS-02 삭제한 게시글을 복구할 수 있나요?', options: [{ id: 'no', label: '복구할 수 없다', consequence: '삭제는 되돌릴 수 없다', evidence: [] }, { id: 'yes', label: '복구할 수 있다', consequence: '삭제 상태를 보관한다', evidence: [] }], recommended_option_id: 'no', rationale: '요청은 삭제만 말한다', decision_kind: null });
-  const authorQuestion = withDecisionContext({ question_id: 'hotspot-1', title: '[BIZ-01] HS-01 게시글의 삭제 권한은 누구에게 있나요?', options: [{ id: 'author', label: '작성자만 삭제', consequence: '다른 회원은 삭제할 수 없다', evidence: [] }, { id: 'member', label: '모든 회원이 삭제', consequence: '작성자 이외의 회원도 삭제할 수 있다', evidence: [] }], recommended_option_id: 'author', rationale: '작성자가 자신의 게시글을 지운다', decision_kind: null });
+  const recoveryQuestion = withDecisionContext({ question_id: 'hotspot-2', title: '[BIZ-01] HS-02 삭제한 게시글을 복구할 수 있나요?', options: [{ id: 'no', scope_effect: 'within', label: '복구할 수 없다', consequence: '삭제는 되돌릴 수 없다', evidence: [] }, { id: 'yes', scope_effect: 'within', label: '복구할 수 있다', consequence: '삭제 상태를 보관한다', evidence: [] }], recommended_option_id: 'no', rationale: '요청은 삭제만 말한다', decision_kind: null });
+  const authorQuestion = withDecisionContext({ question_id: 'hotspot-1', title: '[BIZ-01] HS-01 게시글의 삭제 권한은 누구에게 있나요?', options: [{ id: 'author', scope_effect: 'within', label: '작성자만 삭제', consequence: '다른 회원은 삭제할 수 없다', evidence: [] }, { id: 'member', scope_effect: 'within', label: '모든 회원이 삭제', consequence: '작성자 이외의 회원도 삭제할 수 있다', evidence: [] }], recommended_option_id: 'author', rationale: '작성자가 자신의 게시글을 지운다', decision_kind: null });
   const eventDraft = '# 요구사항 명세\n\n- 상태: draft\n\n## 5. hotspot\n\n| HS | 질문 | 관련 BIZ | 상태 | 결정 | 출처 |\n|---|---|---|---|---|---|\n| HS-01 | 게시글의 삭제 권한 | BIZ-01 | 대기 | | |\n| HS-02 | 삭제한 글을 복구할 수 있는가 | BIZ-01 | 대기 | | |\n';
   const waiting = await runStage('event-storming', {
     files: { [requirements]: eventDraft },
@@ -428,8 +428,8 @@ test('the requirements stages run in order as workflow stages and the tactical d
   assert.deepEqual(JSON.parse(await readFile(join(waitingDirectory, 'decision-answers.json'), 'utf8')), answers);
 
   // 5. subdomain-classification confirms the set and the classes with the user, then commits the plan set documents only.
-  const classQuestion = withDecisionContext({ question_id: 'draft-classification', title: '[서브도메인 분류] SD-01 게시판의 분류는 무엇인가요?', options: [{ id: 'core', label: 'core', consequence: '이 요청의 차별점이다', evidence: [] }, { id: 'supporting', label: 'supporting', consequence: '필요하지만 차별되지 않는다', evidence: [] }], recommended_option_id: 'core', rationale: '글 삭제가 요청의 핵심이다', decision_kind: null });
-  const boundaryQuestion = withDecisionContext({ question_id: 'draft-boundary', title: '[서브도메인 경계] SD-01 글 삭제를 게시판에 둘까요?', options: [{ id: 'keep', label: '게시판에 유지', consequence: '글 작성과 삭제를 같은 업무 영역이 소유한다', evidence: [] }, { id: 'split', label: '별도 운영 영역으로 분리', consequence: '삭제의 판단을 운영 영역이 소유한다', evidence: [] }], recommended_option_id: 'keep', rationale: '글의 소유권은 작성자에게 있다', decision_kind: null });
+  const classQuestion = withDecisionContext({ question_id: 'draft-classification', title: '[서브도메인 분류] SD-01 게시판의 분류는 무엇인가요?', options: [{ id: 'core', scope_effect: 'within', label: 'core', consequence: '이 요청의 차별점이다', evidence: [] }, { id: 'supporting', scope_effect: 'within', label: 'supporting', consequence: '필요하지만 차별되지 않는다', evidence: [] }], recommended_option_id: 'core', rationale: '글 삭제가 요청의 핵심이다', decision_kind: null });
+  const boundaryQuestion = withDecisionContext({ question_id: 'draft-boundary', title: '[서브도메인 경계] SD-01 글 삭제를 게시판에 둘까요?', options: [{ id: 'keep', scope_effect: 'within', label: '게시판에 유지', consequence: '글 작성과 삭제를 같은 업무 영역이 소유한다', evidence: [] }, { id: 'split', scope_effect: 'within', label: '별도 운영 영역으로 분리', consequence: '삭제의 판단을 운영 영역이 소유한다', evidence: [] }], recommended_option_id: 'keep', rationale: '글의 소유권은 작성자에게 있다', decision_kind: null });
   const classifying = await runStage('subdomain-classification', {
     status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '경계와 분류 질문', questions: [boundaryQuestion, classQuestion], expectCommit: false,
   });
@@ -623,8 +623,12 @@ test('the requirements stages run in order as workflow stages and the tactical d
   // Every completed stage now waits for approval (c405c8b4): the next step is the approval routing, not an automatic bounded-context launch.
   assert.match(JSON.parse(rerunResult.stdout).next, /Ask for approval and wait/);
   const fixedAgain = await runStage('bounded-context', { files: { [requirements]: fixedDocument(revisedRule) }, artifacts: [artifact(requirements, 'requirements')] });
-  assert.match(fixedAgain.finished.next, /Show the user result\.summary/);
-  assert.match(invoke(workspace, 'harness-context.mjs', []).next, /Show the user result\.summary/);
+  // The user approved the first version, so this approval shows only the changed rules (not the whole summary or rule list).
+  for (const next of [fixedAgain.finished.next, invoke(workspace, 'harness-context.mjs', []).next]) {
+    assert.match(next, /re-approval of the changes only/);
+    assert.match(next, /"바뀐 규칙"/);
+    assert.doesNotMatch(next, /Show the user result\.summary/);
+  }
   const command = (file, args) => spawnSync(process.execPath, [join(workspace, '.harness/scripts', file), ...args], { cwd: workspace, encoding: 'utf8' });
   for (const args of [[], firstApprovalArgs]) {
     const refused = command('harness-native-stage.mjs', ['launch', '--stage-id', 'domain-model', ...args]);

@@ -14,3 +14,6 @@ export function withDecisionContext(question) {
     })),
   };
 }
+
+// Requirements-flow stages (stakeholder-analysis, event-storming, subdomain-classification, requirements-fix) also require `scope_effect` on every option; other stages refuse the field.
+export const withScopeEffect = (question) => ({ ...question, options: question.options.map((option) => ({ ...option, scope_effect: option.scope_effect ?? 'within' })) });

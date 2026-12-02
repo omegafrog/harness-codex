@@ -342,3 +342,28 @@ test('Claude Code: the gap reviewer child of the running requirements-fix worker
   assert.equal(stops.length, 2, 'the follow-up answer is recorded once, the duplicate call is not');
   assert.equal((await gate()).ok, false, 'the follow-up (latest) answer is the one the gate judges');
 });
+
+test('runner evidence: scope extends gaps need a 해당 없음 citing an existing NG-xx; old gaps without scope are within; layer findings clear with the quote', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'gap-review-scope-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const write = async (path, text) => { await mkdir(join(root, path, '..'), { recursive: true }); await writeFile(join(root, path), text); };
+  const stop = (result) => [{ event: 'SubagentStart', agent_id: 'r', agent_type: 'requirements_gap_reviewer' }, { event: 'SubagentStop', agent_id: 'r', agent_type: 'requirements_gap_reviewer', result: JSON.stringify(result) }];
+  const gate = async (requirements, result) => {
+    await write('.io/runtime/executions/rf-1/subagents.jsonl', `${stop(result).map((event) => JSON.stringify(event)).join('\n')}\n`);
+    await write('docs/specs/community/requirements.md', requirements);
+    return evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements-fix', execution_id: 'rf-1', context: { plan_set_id: 'community' } }, envelope: { status: 'completed', code: 'OK' } });
+  };
+  const gap = (extra = {}) => ({ biz: 'BIZ-01', impact: 'high', gap: '결과 자동 반영', why_it_changes_the_result: '반영 여부가 갈린다', quote: '게시글 삭제', ...extra });
+  const withNg = (text) => text.replace('- 포함:', '| ID | 구분 | 내용 | 근거 |\n|---|---|---|---|\n| NG-01 | 제외 | 자동 반영 | 요청 1줄 |\n\n- 포함:');
+  const rowFor = (basis, judgment = '해당 없음') => doc(gapTable(['GAP-01', 'BIZ-01', 'high', '결과 자동 반영 여부', judgment, basis]));
+  const extending = output({ gaps: [gap({ scope: 'extends' })] });
+  assert.equal((await gate(withNg(rowFor('NG-01')), extending)).ok, true, 'settled by 해당 없음 citing NG-01');
+  assert.equal((await gate(rowFor('NG-01'), extending)).ok, false, 'NG-01 is not a row of 6.1');
+  assert.equal((await gate(withNg(rowFor('INV-03', '기본값')), extending)).ok, false, '기본값 cannot adopt an extends gap');
+  const old = await gate(withNg(rowFor('NG-01')), output({ gaps: [gap()] }));
+  assert.equal(old.ok, true, 'a gap without scope is within and an NG row settles it as before');
+  assert.equal((await gate(doc(gapTable(['GAP-01', 'BIZ-01', 'high', '추측', '확정', 'INV-01'])), output({ gaps: [gap()] }))).ok, true, 'within behaves as before');
+  const flagged = output({ out_of_layer: [{ id: 'INV-01', quote: '주문 내역 조회' }] });
+  assert.match((await gate(doc(NONE), flagged)).errors[0].message, /another layer/);
+  assert.equal((await gate(doc(NONE).replaceAll('주문 내역 조회', '주문 내역 확인'), flagged)).ok, true, 'the finding clears when the quote is gone');
+});

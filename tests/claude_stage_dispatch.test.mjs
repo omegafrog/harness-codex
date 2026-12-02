@@ -260,7 +260,7 @@ test('questions come back compact in the envelope and a raw reply answers them i
   const analysis = specPath('stakeholder-analysis.md');
   const question = (id, title, recommended) => withDecisionContext({
     question_id: id, title, recommended_option_id: recommended, rationale: '근거', decision_kind: null,
-    options: [{ id: 'a', label: '핀 하나씩', consequence: '핀마다', effect: '핀마다 공개 범위가 있다', example: '핀 두 개 중 하나만 공개' }, { id: 'b', label: '소유자 묶음', consequence: '소유자마다', effect: '소유자 전체가 같은 공개 범위를 갖는다', example: '핀 두 개가 같은 범위' }].map((option) => ({ ...option, evidence: [] })),
+    options: [{ id: 'a', label: '핀 하나씩', consequence: '핀마다', effect: '핀마다 공개 범위가 있다', example: '핀 두 개 중 하나만 공개', scope_effect: 'within' }, { id: 'b', label: '소유자 묶음', consequence: '소유자마다', effect: '소유자 전체가 같은 공개 범위를 갖는다', example: '핀 두 개가 같은 범위', scope_effect: 'within' }].map((option) => ({ ...option, evidence: [] })),
   });
   const call = hooks.admit('harness-stage: stakeholder-analysis');
   const id = executionOf(call.updated.prompt);

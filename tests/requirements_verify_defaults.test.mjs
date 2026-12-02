@@ -92,13 +92,13 @@ test('old reviewer records without impact count as high; low may become a 기본
 test('requirementsDefaults lists 기본값 decisions and the completion output carries defaults_ko', async (t) => {
   const { root, plan, write } = await setup(t);
   await write(`docs/specs/${plan}/requirements.md`, doc());
-  assert.deepEqual(requirementsDefaults({ root, planSetId: plan }), []);
+  assert.deepEqual(requirementsDefaults({ root, planSetId: plan }), ['에이전트가 임의로 정한 규칙: INV-02 마감 뒤에는 수정할 수 없다']);
   assert.deepEqual(requirementsDefaults({ root, planSetId: 'missing' }), []);
 
   const gap = '\n### 6.6 빈틈 검토\n\n| GAP | BIZ | 추측해야 하는 것 | 처리 | 근거 |\n|---|---|---|---|---|\n| GAP-01 | BIZ-01 | 마감 시각 | 기본값 | INV-02 |\n';
   await write(`docs/specs/${plan}/requirements.md`, doc(gap, ['기본값', 'INV-02']));
   const list = requirementsDefaults({ root, planSetId: plan });
-  assert.equal(list.length, 2);
+  assert.equal(list.length, 3);
   assert.ok(list.some((line) => line.includes('BIZ-01') && line.includes(OPEN) && line.includes('마감 뒤에는 수정할 수 없다')), list.join('\n'));
   assert.ok(list.some((line) => line.includes('마감 시각') && line.includes('마감 뒤에는 수정할 수 없다')));
   assert.ok(list.every((line) => !line.includes('출처:')), 'the source tail is stripped');
@@ -117,7 +117,27 @@ test('requirementsDefaults drops an agent hotspot whose target rule was later se
   const { root, plan, write } = await setup(t);
   const hs = (id) => `\n## 5. 핫스팟\n\n| HS | 질문 | 관련 BIZ | 상태 | 결정 | 출처 |\n|---|---|---|---|---|---|\n| HS-01 | 누가 받는가 | BIZ-01 | 해결 | 모두 → ${id} | 요청 해석(에이전트 제안) |\n`;
   await write(`docs/specs/${plan}/requirements.md`, doc(hs('INV-01')));
-  assert.deepEqual(requirementsDefaults({ root, planSetId: plan }), [], 'INV-01 cites answers.json');
+  assert.deepEqual(requirementsDefaults({ root, planSetId: plan }), ['에이전트가 임의로 정한 규칙: INV-02 마감 뒤에는 수정할 수 없다'], 'INV-01 cites answers.json');
   await write(`docs/specs/${plan}/requirements.md`, doc(hs('INV-02')));
-  assert.equal(requirementsDefaults({ root, planSetId: plan }).length, 1, 'INV-02 is a genuine default');
+  assert.equal(requirementsDefaults({ root, planSetId: plan }).length, 2, 'INV-02 is a genuine default');
+});
+
+test('requirementsDefaults also lists agent-proposed rules and 6.1 exclusions as labelled lines', async (t) => {
+  const { root, plan, write } = await setup(t);
+  const body = doc();
+  await write(`docs/specs/${plan}/requirements.md`, body.replace('- 포함:', '- 제외: 실험 결과를 운영 설정에 자동 반영\n- 포함:'));
+  const list = requirementsDefaults({ root, planSetId: plan });
+  assert.ok(list.includes('이번 범위에서 뺀 것: 실험 결과를 운영 설정에 자동 반영'), list.join('\n'));
+  assert.ok(list.some((line) => /^에이전트가 임의로 정한 규칙: (INV|EX)-\d+ /.test(line)), list.join('\n'));
+  const out = compactFinished({ envelope: { status: 'completed', code: 'OK', result: {} }, stageId: 'bounded-context', executionId: 'bc-1', requirementsPresent: true, requirementsDefaults: list });
+  assert.match(out.next, /에이전트가 임의로 정한 규칙/);
+  assert.match(out.next, /이번 범위에서 뺀 것/);
+});
+
+test('requirementsDefaults lists NG rows of a 6.1 table', async (t) => {
+  const { root, plan, write } = await setup(t);
+  const table = '| ID | 구분 | 내용 | 근거 |\n|---|---|---|---|\n| - | 포함 | 업무 | 요청 |\n| NG-01 | 제외 | 자동 반영 | 요청 3줄 |\n';
+  await write(`docs/specs/${plan}/requirements.md`, doc().replace(/- 포함: [^\n]*\n/, table));
+  const list = requirementsDefaults({ root, planSetId: plan });
+  assert.ok(list.includes('이번 범위에서 뺀 것: NG-01 자동 반영'), list.join('\n'));
 });

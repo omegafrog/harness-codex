@@ -67,10 +67,20 @@ export function questionContextProblems(question) {
 export function assertQuestionContext(questions, { schema = null, skill = null, root = null, request = null, planSetId = null, previousExclusions = null } = {}) {
   if (schema && !schema.properties?.result?.properties?.questions?.items?.properties?.context) return;
   const list = Array.isArray(questions) ? questions : [];
+  let scopeProblem = false;
   const problems = list.flatMap((question, index) => [...questionContextProblems(question), ...(skill === 'stakeholder-analysis' ? stakeholderQuestionProblems(question, { root, request, planSetId }) : [])].map((problem) => `question ${index + 1}: ${problem}`));
   // `excludes` is checked only when the execution's schema could carry it; a schema without it is an execution started before the rule.
   const batch = !schema || schema.properties?.result?.properties?.questions?.items?.properties?.options?.items?.properties?.excludes
     ? [...questionBatchProblems(list), ...droppedExclusionProblems(list, previousExclusions)] : [];
+  // `scope_effect` is checked only when the execution's schema could carry it.
+  if (schema?.properties?.result?.properties?.questions?.items?.properties?.options?.items?.properties?.scope_effect) {
+    list.forEach((question, index) => {
+      for (const option of optionList(question)) if (!['within', 'extends'].includes(option?.scope_effect)) batch.push(`question ${index + 1} option ${option?.id} needs scope_effect ("within" or "extends")`);
+      const chosen = optionList(question).find((option) => option?.id === question?.recommended_option_id);
+      if (chosen?.scope_effect === 'extends') scopeProblem = true;
+    });
+  }
+  if (scopeProblem) throw Object.assign(new Error('The recommended option extends the scope (scope_effect "extends"): recommend an option with scope_effect "within" (add one when none exists) and keep "extends" options unrecommended.'), { code: 'SCOPE_EXTENSION_RECOMMENDED' });
   if (!problems.length && !batch.length) return;
   const exclusion = batch.length ? ' `excludes` of an option lists the options of other questions of this batch (question = 1-based position, option = its id) that cannot hold together with it, so the user is never shown recommended answers that contradict each other. Ask a question that only makes sense under one answer of another question after that answer.' : '';
   throw new Error(`Questions must let the user decide without following your work. ${[...problems, ...batch].join('; ')}. Write context.settled_rules (settled rules that apply, quoted from settled documents or answers; none invented), context.why_now, and for each option its effect (what changes on screen or in behavior) and its example (the same concrete situation applied to this option, for example two pins of one owner on a map). Examples illustrate and are never new requirements. An option names concrete values (never 직접 입력/기타) and the recommended option's reason goes in rationale. Keep each effect, example and why_now to one line and context.settled_rules to at most ${QUESTION_RULES_LIMIT} short rules.${exclusion}`);
