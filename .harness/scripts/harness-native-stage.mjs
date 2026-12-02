@@ -19,7 +19,7 @@ import { preSpecOrderViolation, tacticalImplementationOrderViolation } from '../
 import { isOrchestratorConversation, orchestratorOf, workerEndedOutcome } from '../../.harness/src/workflow/worker-outcome.mjs';
 import { currentClaudeSession } from '../../.harness/src/workflow/startup-state.mjs';
 import { runtimeAgentProvider } from '../../.harness/src/workflow/agent-config.mjs';
-import { CODEX_RESEND, CODEX_WAIT, TAKEOVER_FEEDBACK, codexTaskName, contextCommand, launchCommand, compactFinished, compactStarted, extractVerbose, foreignRunningStage, formatErrorResult, gateErrorResult, launchAttemptDirectory, launchChildError, launchResult, compactPrepared, nativeCommand, nativeReceiveCommand, outputMissingResult, receiveRecoveryError, takeoverStep, writeError } from '../../.harness/src/workflow/stage-cli.mjs';
+import { CODEX_RESEND, CODEX_WAIT, TAKEOVER_FEEDBACK, codexTaskName, contextCommand, launchCommand, compactFinished, priorRequirementsApproval, compactStarted, extractVerbose, foreignRunningStage, formatErrorResult, gateErrorResult, launchAttemptDirectory, launchChildError, launchResult, compactPrepared, nativeCommand, nativeReceiveCommand, outputMissingResult, receiveRecoveryError, takeoverStep, writeError } from '../../.harness/src/workflow/stage-cli.mjs';
 
 // What the error output needs to know about this call.
 const errorContext = { script: 'native-stage', action: undefined, executionId: undefined, stageId: undefined, root: undefined };
@@ -901,7 +901,7 @@ try {
     const requirementsDefaults = requirementsPresent && input.skill === 'bounded-context' && envelope.status === 'completed' && envelope.code === 'OK'
       ? (await import('../../.harness/src/workflow/requirements-document-gate.mjs')).requirementsDefaults({ root, planSetId: input.context?.plan_set_id }) : [];
     const designApprovalNeeded = updated ? Boolean((await import('../../.harness/src/workflow/worktree-stages.mjs')).designApprovalTarget((updated.state || updated).stages, errorContext.stageId)) : true;
-    const finished = compactFinished({ envelope, designApprovalNeeded, stageId: errorContext.stageId, executionId: id, staleOrder, requirementsPresent, requirementsRecheck, requirementsDefaults, session, provider: binding.provider });
+    const finished = compactFinished({ envelope, designApprovalNeeded, stageId: errorContext.stageId, executionId: id, staleOrder, requirementsPresent, requirementsRecheck, requirementsDefaults, priorApprovalAt: updated ? priorRequirementsApproval(updated.state || updated) : null, session, provider: binding.provider });
     process.stdout.write(`${JSON.stringify(verbose ? { status: envelope.status, code: envelope.code, result_ref: envelope.result_ref, result: envelope.result, ...(staleOrder?.length ? { stale_stages: staleOrder } : {}) } : finished)}\n`);
   }
 } catch (error) { writeError(process.stderr, error, errorContext); process.exitCode = 2; }

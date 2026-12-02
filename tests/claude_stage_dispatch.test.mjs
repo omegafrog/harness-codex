@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, utimes, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { explainError, finishNext, withDispatchHint } from '../.harness/src/workflow/stage-cli.mjs';
+import { explainError, finishNext, priorRequirementsApproval, withDispatchHint } from '../.harness/src/workflow/stage-cli.mjs';
 import { extractSubmission, inlineSchema, parseStageCall, shellSplit } from '../.harness/src/workflow/claude-stage-dispatch.mjs';
 import { parseYaml } from '../.harness/src/eval/yaml.mjs';
 import { consumerWorkflow, stakeholderAnalysisDocument } from './support/consumer-workflow.mjs';
@@ -367,6 +367,14 @@ test('a Claude orchestrator is told once to dispatch launch commands as Agent ca
   assert.match(next('codex'), /harness-native-stage\.mjs answer --text .*--intent approve/);
   const approval = finishNext({ status: 'completed', code: 'OK', stageId: 'bounded-context', executionId: 'e-1', provider: 'claude-code' });
   assert.match(approval, /Show the user result\.summary \(the approval summary\) and the requirements\.md path from artifacts, in Korean\. Open requirements\.md once and list its business rules \(INV-\*\) and exceptions \(EX-\*\) in the approval request under the heading "승인할 규칙"/);
+  // A re-approval after a revision shows the changes only, not the whole document.
+  const reapproval = finishNext({ status: 'completed', code: 'OK', stageId: 'bounded-context', executionId: 'e-2', provider: 'claude-code', priorApprovalAt: '2026-12-02T08:00:00.000Z' });
+  assert.match(reapproval, /re-approval of the changes only: do not show the whole document/);
+  assert.match(reapproval, /git diff .*--until=2026-12-02T08:00:00\.000Z/);
+  assert.match(reapproval, /"바뀐 규칙"/);
+  assert.doesNotMatch(reapproval, /"승인할 규칙"|Show the user result\.summary/);
+  assert.equal(priorRequirementsApproval({ stages: { 'domain-model': { requirements_approval: 'bc-1', started_at: '2026-12-02T08:00:00.000Z' } } }), '2026-12-02T08:00:00.000Z');
+  assert.equal(priorRequirementsApproval({ stages: { 'domain-model': { status: 'pending' } } }), null);
   assert.match(approval, /Only after the user's own approval, in any wording, pass their reply verbatim as an approval: Agent\(subagent_type: "workflow_stage", prompt: "harness-stage: approve\n/);
   assert.match(finishNext({ status: 'action_required', code: 'USER_DECISION_REQUIRED', stageId: 'event-storming', executionId: 'e-1', provider: 'claude-code' }), /harness-stage: answer\n[\s\S]*"question_id"[\s\S]*<the user's reply verbatim>/);
 });
