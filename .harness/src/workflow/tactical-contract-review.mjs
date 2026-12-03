@@ -114,3 +114,16 @@ export async function tacticalContractReview({ root, planSetId, executionId, dra
   if (review.verdict !== 'pass') return fail(`Independent review found unresolved implementation contracts: ${JSON.stringify(review.findings)}`, 'REVISE', review.findings);
   return { ok: true, reason: 'PASS' };
 }
+
+// The findings of the latest independent review of an execution, without the freshness checks: the runner uses them only to
+// tell a reopened owner which later owners also have a gap. Empty when no reviewer result or no parsable findings exist.
+export async function tacticalContractFindings({ root, executionId }) {
+  if (!ID.test(executionId || '')) return [];
+  const log = await readFile(sessionOutputPath(root, `runtime/executions/${executionId}/subagents.jsonl`, { create: false }), 'utf8').catch((e) => { if (e.code === 'ENOENT') return ''; throw e; });
+  const stop = log.split('\n').filter(Boolean).map((line) => { try { return JSON.parse(line); } catch { return null; } })
+    .filter((e) => e?.agent_type === 'tactical_contract_reviewer' && e.event === 'SubagentStop').at(-1);
+  try {
+    const findings = JSON.parse(stop?.result).findings;
+    return Array.isArray(findings) ? findings.filter((f) => typeof f?.owner_stage === 'string' && typeof f.dependency_gap === 'string' && f.dependency_gap.trim()) : [];
+  } catch { return []; }
+}

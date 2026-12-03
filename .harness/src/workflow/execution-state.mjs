@@ -6,7 +6,7 @@ import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { currentClaudeHost, refreshWorkflowProgress } from './startup-state.mjs';
 import { parseWorktreeRecord, recordWorktreeStage } from './worktrees.mjs';
 import { REQUIREMENTS_REVISION_STAGES, WORKTREE_STAGE, preSpecOrderViolation, tacticalImplementationOrderViolation } from './worktree-stages.mjs';
-import { markRequirementsRevision, resolveReopen, retainUnchangedStages, revalidationTree } from './stage-reopen.mjs';
+import { clearReopenCounts, markRequirementsRevision, recordReopen, resolveReopen, retainUnchangedStages, revalidationTree } from './stage-reopen.mjs';
 import { assertDesignApproval, assertRequirementsApproval } from './user-inputs.mjs';
 import { assertTacticalDesignGate } from './domain-model-gate.mjs';
 import { assertStageDomainSync } from '../domain/sync.mjs';
@@ -153,7 +153,8 @@ export async function recordExecutionState({ root, input, binding, status, code 
       if (!revision && previous?.stale && input.context?.revalidation_mark !== previous.stale.reopened_for) throw new Error('Stale execution input: prepare the stage again to revalidate the current upstream result');
       const reopen = input.context?.reopen;
       if (reopen?.reason === 'dependency_gap') {
-        const plan = await resolveReopen({ root, session, state, ownerStage: stage, blockedExecutionId: reopen.blocked_execution_id });
+        const plan = await resolveReopen({ root, session, state, ownerStage: stage, blockedExecutionId: reopen.blocked_execution_id, allowRepeated: reopen.allow_repeated === true });
+        if (!plan.requirements_recheck) recordReopen(state, plan);
         for (const id of plan.mark) state.stages[id] = { ...state.stages[id], stale: plan.stale };
       }
       if (revision || reopen?.reason === 'dependency_gap') rewindTree = await revalidationTree(root);
@@ -182,6 +183,7 @@ export async function recordExecutionState({ root, input, binding, status, code 
       await retainUnchangedStages({ root, session, state, owner: entry, rewindId: input.context?.reopen?.blocked_execution_id || input.execution_id, resultRef: result_ref, resultSession: input.session_directory });
       delete entry.revalidation_tree;
     }
+    if (status === 'completed' && code === 'OK') clearReopenCounts(state, stage);
     state.stages = { ...state.stages, [stage]: entry };
     state.status = input.skill === 'workflow-compose' && status === 'completed' ? (priorWorkflowStatus || 'created') : status === 'completed' || status === 'action_required' ? 'waiting' : status;
     if (status === 'action_required') entry.status = 'waiting';

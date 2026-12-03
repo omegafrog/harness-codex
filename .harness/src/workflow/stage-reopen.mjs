@@ -24,6 +24,25 @@ export function ownerStageChoices(skill) {
 const refusal = (message, why, next, userDecision) => Object.assign(new Error(message), {
   explained: { error: message, code: 'REOPEN_REFUSED', why, ...(next?.length ? { next } : {}), ...(userDecision ? { user_decision: userDecision } : {}) },
 });
+// Handbacks of the same (blocked stage, owner stage) pair within the plan set are counted in state.reopen_counts. The third is refused
+// until the user decides; --allow-repeated-reopen lets exactly that one through.
+export const REOPEN_LIMIT = 3;
+export const reopenPairKey = (blockedStage, ownerStage) => `${blockedStage}>${ownerStage}`;
+export function recordReopen(state, plan) {
+  const key = reopenPairKey(plan.blocked_stage, plan.owner_stage);
+  state.reopen_counts = { ...state.reopen_counts };
+  const entry = state.reopen_counts[key] = { count: 0, executions: [], gaps: [], ...state.reopen_counts[key] };
+  if (entry.executions.includes(plan.blocked_execution_id)) return;
+  entry.count += 1;
+  entry.executions = [...entry.executions, plan.blocked_execution_id];
+  entry.gaps = [...entry.gaps, plan.gap];
+}
+// The blocked stage finished OK: its handback history no longer applies.
+export function clearReopenCounts(state, blockedStage) {
+  if (!state.reopen_counts) return;
+  for (const key of Object.keys(state.reopen_counts)) if (key.startsWith(`${blockedStage}>`)) delete state.reopen_counts[key];
+  if (!Object.keys(state.reopen_counts).length) delete state.reopen_counts;
+}
 const describe = (entry) => entry ? `${entry.status}${entry.code ? `/${entry.code}` : ''}${entry.stale ? ' (stale)' : ''}` : 'not started';
 const git = promisify(execFile);
 
@@ -50,9 +69,11 @@ export async function retainUnchangedStages({ root, session, state, owner, rewin
 }
 
 // The note a reopened owner receives as its feedback. It is internal agent input, so it is English.
-export const reopenFeedback = ({ ownerStage, blockedStage, blockedExecutionId, gap, rerunOrder }) => [
+const gapLines = (gaps) => gaps.map((item) => `- [${item.owner_stage}] ${item.gap}`).join('\n');
+export const reopenFeedback = ({ ownerStage, blockedStage, blockedExecutionId, gap, rerunOrder, gaps = [] }) => [
   `Upstream rewind: ${blockedStage} (execution ${blockedExecutionId}) returned blocked / DEPENDENCY_INCOMPLETE naming ${ownerStage} as the owner of a gap.`,
   `Gap: ${gap}`,
+  ...(gaps.length ? [`The same review found these gaps, tagged by owner stage. Close the ones tagged ${ownerStage} now; each later owner receives its own gaps when it is re-run in this pass, so do not change another owner's output:\n${gapLines(gaps)}\n`] : []),
   `Its result is listed in the input as dependency_gap_result; read it, but re-check the gap against the current documents before acting on it.`,
   `Your earlier output and every committed document stay in place. Edit your own section, decisions and artifacts forward to close the gap: keep every decision the gap does not touch, do not start from scratch and do not delete earlier work.`,
   `Close only the gap. A business decision that the requirements do not settle is not yours to make: return the question or INPUT_MISSING as your guide says.`,
@@ -69,7 +90,7 @@ export const recheckFeedback = ({ reason, rerunOrder }) => [
 ].join('\n');
 
 // The note a stale stage receives when it is re-run because an upstream stage changed.
-export const staleFeedback = (stage, stale) => `Upstream changed: ${stale.owner_stage} was reopened ${stale.reason === 'user_revision' ? 'for the user’s revision' : `for ${stale.blocked_stage}`} and has been completed again, so your previous result is stale. Read the current upstream documents and results, then update your existing output forward: keep every decision that still holds, change only what the upstream change requires, and do not start from scratch. Return completed/OK only when your output matches the current upstream; if it needs a decision the upstream does not settle, return the block or question your guide specifies.${typeof stale.directives === 'string' && stale.directives.trim() ? `\n\nThe user's instruction for this stage, verbatim:\n${stale.directives}` : ''}`;
+export const staleFeedback = (stage, stale) => `Upstream changed: ${stale.owner_stage} was reopened ${stale.reason === 'user_revision' ? 'for the user’s revision' : `for ${stale.blocked_stage}`} and has been completed again, so your previous result is stale. Read the current upstream documents and results, then update your existing output forward: keep every decision that still holds, change only what the upstream change requires, and do not start from scratch. Return completed/OK only when your output matches the current upstream; if it needs a decision the upstream does not settle, return the block or question your guide specifies.${stale.pending_gaps?.[stage]?.length ? `\n\nGaps recorded for ${stage} when ${stale.owner_stage} was reopened (re-check each against the current documents; close only these):\n${stale.pending_gaps[stage].map((gap) => `- ${gap}`).join('\n')}` : ''}${typeof stale.directives === 'string' && stale.directives.trim() ? `\n\nThe user's instruction for this stage, verbatim:\n${stale.directives}` : ''}`;
 
 // A blocked result that must name its owner: the stages whose DEPENDENCY_INCOMPLETE can mean "an earlier stage's output is
 // missing or insufficient". tactical-ui is excluded: its DEPENDENCY_INCOMPLETE also hands off to frontend-design-brief.
@@ -133,7 +154,7 @@ export function dependencyOwnerErrors({ skill, raw }) {
 }
 
 // Read-only: decide whether `ownerStage` may be reopened for the blocked execution, and what that does.
-export async function resolveReopen({ root, session, state, ownerStage, blockedExecutionId }) {
+export async function resolveReopen({ root, session, state, ownerStage, blockedExecutionId, allowRepeated = false }) {
   const stages = state.stages || {};
   if (!SAFE_ID.test(blockedExecutionId || '')) throw refusal('Reopen refused: invalid blocked execution id', '--reopen-for takes the execution_id of the blocked stage result that names this stage as owner.', ['node .harness/scripts/harness-context.mjs shows the blocked stage and its execution_id']);
   const ownerIndex = REWIND_STAGES.indexOf(ownerStage);
@@ -173,10 +194,19 @@ export async function resolveReopen({ root, session, state, ownerStage, blockedE
   const mark = between.filter((id) => stages[id]?.status === 'completed' && stages[id].code === 'OK');
   const rerunOrder = [ownerStage, ...between.filter((id) => stages[id]), blockedStage];
   const gap = recheck ? recheck.reason : (typeof result.dependency_gap === 'string' && result.dependency_gap.trim()) || result.summary;
+  const prior = state.reopen_counts?.[reopenPairKey(blockedStage, ownerStage)];
+  if (!recheck && !allowRepeated && prior && !prior.executions.includes(blockedExecutionId) && prior.count >= REOPEN_LIMIT - 1) {
+    throw refusal(`Reopen refused: ${blockedStage} was handed back to ${ownerStage} ${prior.count} times already`, `같은 단계 쌍(${blockedStage} → ${ownerStage})이 ${prior.count}번 반복해서 되돌려졌습니다. 이전 dependency_gap:\n${prior.gaps.map((text, at) => `${at + 1}. ${text}`).join('\n')}`, [launchCommand(ownerStage, `--reopen-for ${blockedExecutionId} --allow-repeated-reopen true`)], `사용자에게 묻는다: 같은 단계 쌍(${blockedStage} → ${ownerStage})이 반복해서 되돌려졌습니다. 이전 빈틈을 보여주고 "한 번 더 계속"할지 "중단"할지 선택하게 한다. 계속하면 다음 명령을 한 번 실행하고, 중단하면 멈춘다.`);
+  }
+  // Every gap the same review found, tagged by owner; owners after the reopened one get theirs in their own stale re-run.
+  const reviewed = recheck ? [] : (await (await import('./tactical-contract-review.mjs')).tacticalContractFindings({ root, executionId: blockedExecutionId })).map((item) => ({ owner_stage: item.owner_stage, gap: item.dependency_gap.trim() }));
+  const gaps = reviewed.length && !reviewed.some((item) => item.owner_stage === ownerStage && item.gap === gap) ? [{ owner_stage: ownerStage, gap }, ...reviewed] : reviewed;
+  const pending = {};
+  for (const item of gaps) if (item.owner_stage !== ownerStage && rerunOrder.includes(item.owner_stage) && !pending[item.owner_stage]?.includes(item.gap)) (pending[item.owner_stage] ||= []).push(item.gap);
   const blockedInput = blockedStage === WORKTREE_STAGE.TACTICAL_CODE ? await (await import('./execution-input.mjs')).findExecutionInput(root, blockedExecutionId).catch((error) => { if (error.code === 'ENOENT') return null; throw error; }) : null;
   const blockedPlan = blockedInput?.input?.context?.plan_id;
-  const stale = { owner_stage: ownerStage, blocked_stage: blockedStage, reopened_for: blockedExecutionId, rerun_order: rerunOrder, marked_at: new Date().toISOString(), ...(blockedPlan ? { blocked_plan_id: blockedPlan } : {}) };
-  return { owner_stage: ownerStage, blocked_stage: blockedStage, blocked_execution_id: blockedExecutionId, blocked_result_ref: blocked.result_ref, blocked_result_base: resultSession === session ? 'session' : 'control_session', mark: [...mark, blockedStage], stale, feedback: recheck ? recheckFeedback({ reason: gap, rerunOrder }) : reopenFeedback({ ownerStage, blockedStage, blockedExecutionId, gap, rerunOrder }), ...(recheck ? { requirements_recheck: true } : {}) };
+  const stale = { owner_stage: ownerStage, blocked_stage: blockedStage, reopened_for: blockedExecutionId, rerun_order: rerunOrder, marked_at: new Date().toISOString(), ...(Object.keys(pending).length ? { pending_gaps: pending } : {}), ...(blockedPlan ? { blocked_plan_id: blockedPlan } : {}) };
+  return { owner_stage: ownerStage, blocked_stage: blockedStage, blocked_execution_id: blockedExecutionId, blocked_result_ref: blocked.result_ref, blocked_result_base: resultSession === session ? 'session' : 'control_session', mark: [...mark, blockedStage], stale, gap, feedback: recheck ? recheckFeedback({ reason: gap, rerunOrder }) : reopenFeedback({ ownerStage, blockedStage, blockedExecutionId, gap, rerunOrder, gaps }), ...(recheck ? { requirements_recheck: true } : {}) };
 }
 
 // The stale stages of a state, in flow order; empty when nothing is stale.

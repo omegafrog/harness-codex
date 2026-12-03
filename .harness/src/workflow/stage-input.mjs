@@ -379,7 +379,7 @@ async function queueRunningAnswers(session, executionId, answer) {
   } finally { await rm(lock, { recursive: true }); }
 }
 
-export async function prepareStageInput({ root, session, worktreeRef = null, workflowRef, stageId, codexSessionId, orchestratorSession = null, answer = null, feedback = null, reviewAdmissionRef = null, publicationApproved = false, requirementsApproved = false, designApproved = false, restart = false, userRevision = false, revisionDirectives = null, planId = null, repairReceipt = null, approvalAnswer = null, e2eRequest = null, testDefectFailure = null, reopenFor = null, requestedStageBinding = null }) {
+export async function prepareStageInput({ root, session, worktreeRef = null, workflowRef, stageId, codexSessionId, orchestratorSession = null, answer = null, feedback = null, reviewAdmissionRef = null, publicationApproved = false, requirementsApproved = false, designApproved = false, restart = false, userRevision = false, revisionDirectives = null, planId = null, repairReceipt = null, approvalAnswer = null, e2eRequest = null, testDefectFailure = null, reopenFor = null, allowRepeatedReopen = false, requestedStageBinding = null }) {
   if (stageId === 'e2e-test' && !e2eRequest) throw new Error('E2E stage requires an approved request');
   if (stageId !== 'e2e-test' && e2eRequest) throw new Error('E2E request applies only to e2e-test');
   if (userRevision && (feedback === null || !USER_REVISION_STAGES.has(stageId))) throw new Error('User revision requires feedback for a requirements revision stage, a tactical design stage, a pre-publication tactical implementation stage, to-ticket or implement-wrapper');
@@ -407,9 +407,10 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   // Forward rewind: the owner named by a later stage's blocked / DEPENDENCY_INCOMPLETE result is relaunched with that gap as its
   // feedback. The state claim marks downstream results stale in the same transaction that starts the owner.
   let reopenPlan = null;
+  if (allowRepeatedReopen && reopenFor === null) throw new Error('Reopen refused: --allow-repeated-reopen requires --reopen-for');
   if (reopenFor !== null) {
     if (feedback !== null || answer !== null || restart || userRevision || planId !== null || reviewAdmissionRef || publicationApproved || requirementsApproved || designApproved) throw Object.assign(new Error('Reopen refused: --reopen-for must be requested with --stage-id only'), { explained: { error: 'Reopen refused: --reopen-for must be requested with --stage-id only', code: 'REOPEN_REFUSED', why: 'The gap text comes from the blocked result, so no feedback, answer, restart or user revision can be combined with it.', next: [`node .harness/scripts/harness-native-stage.mjs launch --stage-id ${stageId} --reopen-for ${reopenFor}`] } });
-    reopenPlan = await resolveReopen({ root, session, state, ownerStage: stageId, blockedExecutionId: reopenFor });
+    reopenPlan = await resolveReopen({ root, session, state, ownerStage: stageId, blockedExecutionId: reopenFor, allowRepeated: allowRepeatedReopen });
     feedback = reopenPlan.feedback;
   }
   // A stage marked stale by a rewind is re-run with a note that its upstream changed.
@@ -676,7 +677,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     conversation = contractRevalidation ? { previous_result_ref: previous.result_ref, contract_revalidation_from: previous.execution_id } : {
       previous_result_ref: previous.result_ref,
       reopen: reopenPlan
-        ? { reason: 'dependency_gap', owner_stage: reopenPlan.owner_stage, blocked_stage: reopenPlan.blocked_stage, blocked_execution_id: reopenPlan.blocked_execution_id, rerun_order: reopenPlan.stale.rerun_order }
+        ? { reason: 'dependency_gap', owner_stage: reopenPlan.owner_stage, blocked_stage: reopenPlan.blocked_stage, blocked_execution_id: reopenPlan.blocked_execution_id, rerun_order: reopenPlan.stale.rerun_order, ...(allowRepeatedReopen ? { allow_repeated: true } : {}) }
         : { reason: 'upstream_changed', owner_stage: staleMark.owner_stage, blocked_stage: staleMark.blocked_stage, blocked_execution_id: staleMark.reopened_for, rerun_order: staleMark.rerun_order },
     };
   } else if (feedback !== null && crossStageRevision && !previous) {

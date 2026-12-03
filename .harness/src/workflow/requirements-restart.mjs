@@ -73,6 +73,7 @@ export async function restartRequirements({ root, session, stageId }) {
     await writeFile(join(archive, 'restart.json'), JSON.stringify({ stage: stageId, head: git('rev-parse', 'HEAD').trim(), base, paths: changed }, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
     if (changed.length) git('restore', '--source', base, '--worktree', '--', ...changed);
     for (const id of [...PRE_SPEC_STAGES.slice(index), 'spec-me']) delete state.stages[id];
+    delete state.reopen_counts;
     const previous = index ? PRE_SPEC_STAGES[index - 1] : 'workflow-compose';
     if (state.stages?.[previous]?.status !== 'completed') throw new Error('Previous stage is not completed');
     state.current_stage = previous;
