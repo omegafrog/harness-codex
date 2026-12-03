@@ -2,7 +2,6 @@ import './support/trusted-codex-home.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -189,11 +188,7 @@ test('installed consumers get the tactical design assets, Git ignores them and k
   const diagrams = 'docs/specs/community/diagrams';
   await mkdir(join(root, diagrams));
   const plantUml = '@startuml\nclass Post\nclass PostBody\nPost *-- PostBody\n@enduml\n';
-  const sourceHash = createHash('sha256').update(plantUml).digest('hex');
   await writeFile(join(root, diagrams, 'community.class.puml'), plantUml);
-  await writeFile(join(root, diagrams, 'community.class.svg'), '<svg xmlns="http://www.w3.org/2000/svg"></svg>\n');
-  assert.equal((await workspaceGate()).errors[0].code, 'CLASS_DIAGRAM_ARTIFACT_INVALID');
-  await writeFile(join(root, diagrams, 'community.class.svg'), `<svg xmlns="http://www.w3.org/2000/svg"></svg>\n<!-- harness-source-sha256: ${sourceHash} -->\n`);
   assert.equal((await workspaceGate()).ok, true);
   await mkdir(join(root, 'docs/adr'));
   await writeFile(join(root, 'docs/adr/post.md'), '# 게시글 도메인 판단\n');
@@ -205,7 +200,7 @@ test('installed consumers get the tactical design assets, Git ignores them and k
   assert.match(status, /\?\? docs\/specs\/community\/tactical-design\.md/);
   assert.match(status, /\?\? docs\/specs\/community\/requirements\.md/);
   assert.match(status, /\?\? docs\/adr\/post\.md/);
-  assert.match(status, /\?\? docs\/specs\/community\/diagrams\/community\.class\.svg/);
+  assert.match(status, /\?\? docs\/specs\/community\/diagrams\/community\.class\.puml/);
   assert.match(status, /^ M docs\/architecture\/domain-model\.md$/m, 'the project model document is project-owned');
   assert.match(status, /^ M CONTEXT\.md$/m, 'the glossary is project-owned');
   assert.match(status, /^ M app\.txt$/m, 'application changes stay visible and untouched');

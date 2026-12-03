@@ -157,9 +157,9 @@ test("installed decision gate CLI validates applicable Product and Architecture 
       const directory = join(root, "docs/specs/example/diagrams", axis);
       await mkdir(directory, { recursive: true });
       await mkdir(join(root, "docs/specs/example"), { recursive: true });
-      await writeFile(join(root, "docs/specs/example", specName), `![Diagram](diagrams/${axis}/sample.svg)\n`);
+      await writeFile(join(root, "docs/specs/example", specName), `[Diagram](diagrams/${axis}/sample.puml)\n`);
       await writeFile(join(directory, "sample.puml"), "@startuml\n@enduml\n");
-      await writeFile(join(directory, "sample.svg"), "<svg></svg>\n");
+      if (axis === "architecture") await writeFile(join(directory, "sample.svg"), "<svg></svg>\n"); // a leftover render is tolerated
       const gate = axis === "product" ? "product_diagram_completion" : "architecture_diagram_completion";
       const result = JSON.parse(execFileSync(process.execPath, [join(root, ".harness/scripts/harness-decision-gate.mjs"), gate, "--ticket", "example"], { cwd: root, encoding: "utf8" }));
       assert.equal(result.status, "pass");
@@ -197,10 +197,13 @@ test("installed diagram gates block missing and inconsistent artifacts", async (
     assert.ok(missing.violations.some(({ code }) => code === "missing_diagram_source"));
 
     await writeFile(join(directory, "sample.puml"), "@startuml\n@enduml\n");
-    await writeFile(join(directory, "sample.svg"), "<svg></svg>\n");
     const inconsistent = runGate();
     assert.equal(inconsistent.status, "blocked");
-    assert.ok(inconsistent.violations.some(({ code }) => code === "missing_diagram_link"));
+    assert.deepEqual(inconsistent.violations.map(({ code }) => code), ["missing_diagram_link"], "a missing .svg is not a violation");
+    await writeFile(join(directory, "sample.svg"), "<svg></svg>\n");
+    await writeFile(join(directory, "orphan.svg"), "<svg></svg>\n");
+    await writeFile(join(specRoot, "product-spec.md"), "![render](diagrams/product/sample.svg)\n");
+    assert.deepEqual(runGate().violations.map(({ code }) => code), ["missing_diagram_link"], "an .svg link alone does not satisfy the link check");
   } finally {
     await rm(root, { recursive: true, force: true });
   }

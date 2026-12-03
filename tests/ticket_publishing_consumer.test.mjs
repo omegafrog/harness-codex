@@ -55,8 +55,8 @@ test('installed and updated ticket guidance and renderer retain relations and ve
   assert.match(await readFile(templatePath, 'utf8'), /작성하면서 적용할 규칙/);
   assert.match(freshGuide, /완성된 본문을 다시 대조하는 단계를 두지 않는다/);
   assert.match(await readFile(publisherPath, 'utf8'), /make no GitHub call/);
-  assert.match(await readFile(productTemplatePath, 'utf8'), /`\.puml` 원본과 생성된 `\.svg`를 각각 상대 경로 Markdown 링크/);
-  assert.match(await readFile(diagramGuidePath, 'utf8'), /Product Spec Markdown은 편집 가능한 `\.puml` 원본과 생성된 SVG를 각각 상대 경로 링크/);
+  assert.match(await readFile(productTemplatePath, 'utf8'), /편집 가능한 `\.puml` 원본을 상대 경로 Markdown 링크로 제공한다/);
+  assert.match(await readFile(diagramGuidePath, 'utf8'), /Product Spec Markdown은 편집 가능한 `\.puml` 원본만 상대 경로 링크로 제공한다/);
   await checkArchitectureGuidance();
   await assert.rejects(readFile(join(root, 'AGENTS.md')), { code: 'ENOENT' });
   await checkPlanningGuidance();
@@ -89,8 +89,8 @@ test('installed and updated ticket guidance and renderer retain relations and ve
   assert.match(await readFile(implementationSkillPath, 'utf8'), /tracker-publish가 만든 Issue를 확인한다/);
   assert.match(await readFile(guidePath, 'utf8'), /완성된 본문을 다시 대조하는 단계를 두지 않는다/);
   assert.match(await readFile(publisherPath, 'utf8'), /make no GitHub call/);
-  assert.match(await readFile(productTemplatePath, 'utf8'), /`\.puml` 원본과 생성된 `\.svg`를 각각 상대 경로 Markdown 링크/);
-  assert.match(await readFile(diagramGuidePath, 'utf8'), /Product Spec Markdown은 편집 가능한 `\.puml` 원본과 생성된 SVG를 각각 상대 경로 링크/);
+  assert.match(await readFile(productTemplatePath, 'utf8'), /편집 가능한 `\.puml` 원본을 상대 경로 Markdown 링크로 제공한다/);
+  assert.match(await readFile(diagramGuidePath, 'utf8'), /Product Spec Markdown은 편집 가능한 `\.puml` 원본만 상대 경로 링크로 제공한다/);
   await checkArchitectureGuidance();
   assert.equal(await readFile(join(root, 'CONTEXT.md'), 'utf8'), 'project-owned glossary');
   const { renderSplitPlanIssue } = await import(pathToFileURL(join(root, '.harness/src/tracker/render.mjs')));

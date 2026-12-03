@@ -25,7 +25,7 @@
 - 설계 문서:
   - [경로: requirements.md, tactical-design.md, technology.md, api.md, data.md 등]
 - Diagrams:
-  - [이름]: ![다이어그램 이름](<ticket-scoped SVG URL>)
+  - [이름]: [다이어그램 이름](<ticket-scoped .puml URL>)
 - 적용 가능한 다이어그램이 없으면 `해당 없음 — 이유`를 기록한다.
 
 ## 의존성
@@ -96,7 +96,7 @@ Planned
 
 ## 다이어그램
 
-[사용 가능한 ticket-scoped SVG 링크 또는 `해당 없음 — 이유`]
+[사용 가능한 ticket-scoped .puml 링크 또는 `해당 없음 — 이유`]
 
 <details><summary>실행 정보</summary>
 
@@ -124,6 +124,6 @@ Planned
 - Issue는 사용자가 발행을 승인한 뒤 저장소에 직접 생성한다.
 - 의존성은 canonical plan ID를 사용한다. Issue 번호·URL을 추측하지 않는다.
 - parent의 설계 문서 경로는 실제 존재하는 non-empty 파일이어야 한다.
-- parent에 넣는 모든 SVG는 실제 존재하는 non-empty `.svg` 파일이어야 한다.
+- parent에 넣는 모든 다이어그램 링크는 실제 존재하는 non-empty `.puml` 파일이어야 한다.
 - 다이어그램이 없으면 링크를 생략하고 `해당 없음 — <reason>`을 기록한다.
 - 필수 필드의 실제 값이 아직 없으면 해당 본문 작성을 보류한다. 필드를 채운 뒤 본문 전체를 별도로 다시 검증하지 않는다.

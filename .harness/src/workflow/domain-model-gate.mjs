@@ -4,7 +4,6 @@
 //
 // Current documents group components by approved Context. The numbered format remains readable for existing plan sets.
 // The gate checks structural ownership and references. Business and DDD judgement belongs to the stage GUIDEs and reviews.
-import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDomainSlug } from '../domain/schema.mjs';
@@ -192,8 +191,8 @@ function checkContextDesign(requirements, contexts) {
     for (const [name, row] of localModels) {
       if (kindOf(row) === 'Entity' && entityMembership.get(name) !== 1) aggregateFailure('ENTITY_AGGREGATE_INVALID', `${name} must belong to exactly one Aggregate in ${id}`, name);
     }
-    if (needsClassDiagram(context) && ['puml', 'svg'].some((extension) => !section.includes(`](${classDiagramPath(id, extension)})`))) {
-      aggregateFailure('CLASS_DIAGRAM_MISSING', `${id} must link its class diagram source and rendered SVG`, id);
+    if (needsClassDiagram(context) && !section.includes(`](${classDiagramPath(id, 'puml')})`)) {
+      aggregateFailure('CLASS_DIAGRAM_MISSING', `${id} must link its class diagram source`, id);
     }
 
     for (const row of mappings) {
@@ -401,10 +400,8 @@ export async function checkWorkspaceTacticalDesign({ root, planSetId, stage = FI
   const diagrams = stage === WORKTREE_STAGE.AGGREGATE_DESIGN || stage === FINAL_TACTICAL_STAGE ? (contexts || []).filter(needsClassDiagram) : [];
   for (const context of diagrams) {
     const source = await document(classDiagramPath(context.id, 'puml'));
-    const svg = await document(classDiagramPath(context.id, 'svg'));
-    const sourceHash = source.text === null ? null : createHash('sha256').update(source.text).digest('hex');
-    if (!/^\s*@startuml\b/m.test(source.text ?? '') || !/<svg\b/.test(svg.text ?? '') || !svg.text.includes(`<!-- harness-source-sha256: ${sourceHash} -->`)) errors.push({
-      code: 'CLASS_DIAGRAM_ARTIFACT_INVALID', message: `Render ${source.path} to ${svg.path} with the installed PlantUML renderer`, id: context.id, owner_stage: WORKTREE_STAGE.AGGREGATE_DESIGN,
+    if (!/^\s*@startuml\b/m.test(source.text ?? '')) errors.push({
+      code: 'CLASS_DIAGRAM_ARTIFACT_INVALID', message: `Write ${source.path} as a PlantUML source starting with @startuml`, id: context.id, owner_stage: WORKTREE_STAGE.AGGREGATE_DESIGN,
     });
   }
   return result(stage === FINAL_TACTICAL_STAGE ? errors : errors.filter((error) => error.owner_stage === stage));

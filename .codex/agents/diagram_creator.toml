@@ -1,5 +1,5 @@
 name = "diagram_creator"
-description = "Create and validate ticket-scoped PlantUML diagrams and SVG artifacts"
+description = "Create and validate ticket-scoped PlantUML diagrams (sources only; renders are not committed)"
 sandbox_mode = "workspace-write"
 
 developer_instructions = """

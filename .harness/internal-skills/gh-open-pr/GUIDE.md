@@ -20,7 +20,7 @@ or the implementation workflow has completed its verification gates.
 - The workflow creates exactly one PR per plan set. Both plan PR and implementation PR cover the parent Issue and every child Issue; never create one PR per split plan or a child-scoped implementation PR.
 - Before creating or updating the implementation PR, confirm every split plan in the plan set has completed its verification gates and has terminal tracker status (`Done` in GitHub mode; `completed` in local-markdown mode). Do not create or update an implementation PR after an individual split plan finishes.
 - When implementation follows an existing plan PR on the same head branch, update that draft with `gh pr edit`; do not open a second PR for the implementation.
-- Before creating the draft plan PR, confirm its body includes the exact Product Spec and Architecture Spec paths plus every available non-empty ticket-scoped SVG diagram link. Record `해당 없음 — <reason>` for absent diagrams.
+- Before creating the draft plan PR, confirm its body includes the exact Product Spec and Architecture Spec paths plus every available non-empty ticket-scoped `.puml` diagram link. Record `해당 없음 — <reason>` for absent diagrams.
 - For every implementation PR, resolve the intended Issue number(s) from the selected plan before composing the body. A bare `#123` mention, title reference, or Project item does not establish a linked Issue.
 - Do not create a PR in `local-markdown` tracker mode.
 - If the head branch has no commits beyond the base branch, report that GitHub cannot create the PR yet.
@@ -50,7 +50,7 @@ or the implementation workflow has completed its verification gates.
 
 ## Plan PR Body
 
-For diagram links in a draft plan PR, include only available, non-empty ticket-scoped SVG artifacts. Use a head-branch-qualified URL in the form `../blob/<head-branch>/docs/specs/<plan-set-id>/diagrams/<product-or-architecture>/<diagram>.svg?raw=true`; do not use an unresolved local-relative link. A missing or explicitly `해당 없음` Product/Architecture diagram is valid: record or omit that optional link and continue the plan PR without blocking it.
+For diagram links in a draft plan PR, include only available, non-empty ticket-scoped `.puml` sources (no `.svg` is committed). Use a head-branch-qualified URL in the form `../blob/<head-branch>/docs/specs/<plan-set-id>/diagrams/<product-or-architecture>/<diagram>.puml`; do not use an unresolved local-relative link. A missing or explicitly `해당 없음` Product/Architecture diagram is valid: record or omit that optional link and continue the plan PR without blocking it.
 
 다이어그램이 없으면 링크를 생략하고 `해당 없음 — <reason>`으로 계획 PR 검증 결과에 기록한다. 이는 계획 PR 생성을 차단하지 않는다.
 
@@ -98,9 +98,9 @@ Do not add `Closes`, `Fixes`, or `Resolves` to this body.
 2. Write a title that makes the implementation intent clear.
 3. Add the problem, change flow, and test or verification results.
 4. Read and use the repo-local `.codex/skills/eli5/SKILL.md` as the explanation pass. Put its output first under the canonical `## Summary`: 한 문장, 최대 세 단계의 `Before → After` 흐름 (one sentence and at most three steps). `## Summary` is the structured authoring heading; do not introduce a second `## 한눈에 보기` section.
-5. Put changed PlantUML diagram entries under the canonical `## Plan Set` → `Diagrams` list. Each entry must include the requirement or use-case ID·이름·유형 and a head-branch-qualified rendered SVG URL. Put each SVG on its own bullet and leave a blank line between entries so GitHub renders each diagram on a separate row. `<details>` blocks may wrap long diagram context, but do not create a second canonical diagram section.
-6. Link each diagram with a head-branch-qualified URL in the form `../blob/<head-branch>/docs/specs/<plan-set-id>/diagrams/<product-or-architecture>/<diagram>.svg?raw=true` so GitHub renders the SVG.
-7. Replace the former Mermaid preview rule with the PlantUML SVG preview rule; do not add a Mermaid block for this flow.
+5. Put changed PlantUML diagram entries under the canonical `## Plan Set` → `Diagrams` list. Each entry must include the requirement or use-case ID·이름·유형 and a head-branch-qualified `.puml` URL. Put each link on its own bullet and leave a blank line between entries. `<details>` blocks may wrap long diagram context, but do not create a second canonical diagram section.
+6. Link each diagram with a head-branch-qualified URL in the form `../blob/<head-branch>/docs/specs/<plan-set-id>/diagrams/<product-or-architecture>/<diagram>.puml`; GitHub shows the source, not a rendered image.
+7. Replace the former Mermaid preview rule with the PlantUML source link rule; do not add a Mermaid block for this flow.
 8. Put one closing line at the bottom for the parent Issue and every child Issue. These Issues close only after the implementation PR merges.
 9. Confirm that each closing phrase targets the intended Issue and that the single PR scope matches the complete plan set.
 
@@ -117,10 +117,10 @@ Use `.github/pull_request_template.md` as the managed structure and populate it 
 ## Plan Set
 - Diagrams:
   - UC-001 · 댓글 제출 · Activity:
-    ![UC-001 댓글 제출 Activity](../blob/<head-branch>/docs/specs/<plan-set-id>/diagrams/product/UC-001.activity.svg?raw=true)
+    [UC-001 댓글 제출 Activity](../blob/<head-branch>/docs/specs/<plan-set-id>/diagrams/product/UC-001.activity.puml)
 
   - UC-002 · 직접 가입 · Activity:
-    ![UC-002 직접 가입 Activity](../blob/<head-branch>/docs/specs/<plan-set-id>/diagrams/product/UC-002.activity.svg?raw=true)
+    [UC-002 직접 가입 Activity](../blob/<head-branch>/docs/specs/<plan-set-id>/diagrams/product/UC-002.activity.puml)
 
 ## 검증
 - `Postman`으로 로그인 후 댓글 생성을 확인했습니다.

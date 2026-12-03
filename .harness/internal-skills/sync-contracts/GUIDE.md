@@ -15,7 +15,7 @@ model_tier: implementation
 2. Product 단계는 기능·규칙·수용 조건을, Architecture 단계는 책임·불변식·통신·배포·메서드를 갱신한다. 기존 `implemented` 설명을 지우고 미래 설계로 덮지 않는다. `accepted-target`은 승인 근거와 적용 조건을 따로 적고, 구현 후 확인한 부분만 `implemented`로 전환한다.
 3. 기존 owner 확장을 우선 검토한다. 기능 하나 때문에 Aggregate·VO·서버를 만들지 않는다. 모델의 의미가 바뀌면 사용자가 rename을 요청하지 않아도 언어 불일치를 조사해 현행 용어와 문서·코드·다이어그램을 함께 정리한다. 불명확한 의미는 질문하고 정상 완료하지 않는다.
 4. 바뀐 규칙을 소유한 객체/함수와 실제 호출 경로를 대조한다. Aggregate 외부 규칙 누수·공개 setter 우회·불필요한 추상화·구형 경로 잔존은 작성자가 먼저 확인하고, seal 뒤 [contract-review](../contract-review/GUIDE.md)의 독립 reviewer가 다시 확인한다. 삭제한 기능은 `retired`와 대체 경로를 남기고, 역사 Spec을 현재 계약으로 재사용하지 않는다.
-5. `plantuml-diagrams`의 `diagram_creator`로 전체 DDD 구조·클래스·기능별 sequence·상태 관점을 갱신한다. 원본과 SVG를 함께 보존한다. DDD 구조에는 이름만 두고 모든 이름을 해당 architecture section에 링크한다. 설명·속성·타입·규칙은 문서와 class diagram에 둔다. 적용할 상태/클래스가 없으면 manifest에 구체적 이유를 기록하며 형식적인 모델을 만들지 않는다.
+5. `plantuml-diagrams`의 `diagram_creator`로 전체 DDD 구조·클래스·기능별 sequence·상태 관점을 갱신한다. 원본 `.puml`만 보존한다(SVG는 커밋하지 않는다). DDD 구조에는 이름만 두고 모든 이름을 해당 architecture section에 링크한다. 설명·속성·타입·규칙은 문서와 class diagram에 둔다. 적용할 상태/클래스가 없으면 manifest에 구체적 이유를 기록하며 형식적인 모델을 만들지 않는다.
 6. 기능 ID → 규칙 → 모델/메서드 → source → 검증 근거를 연결한다. 영향 있는 성능 목표는 동일 workload·단위·환경·오류율로 before/after를 비교한다. 실행하지 않은 증거를 통과로 쓰지 않는다. `maintain-verification`은 이 통합 Product 계약을 기준으로 구현 drift를 조사하고, 회귀를 계약 수정으로 숨기지 않는다.
 7. `sync-contracts`는 전체 feature 구현이 완료되고 변경 branch에 모든 plan이 통합된 최종 workflow에서만 실행한다. `to-ticket`, 개별 plan 구현·리뷰, knowledge 작업은 공통 계약을 수정하거나 seal하지 않는다. 최종 구현 workflow는 독립 code review·검증·계약 영향 검토 후 `node .harness/scripts/harness-contracts.mjs seal --root <workspace_root> --summary '<검토한 변경>'`을 실행한다. 실제 구현이 바뀌어도 계약이 그대로인 경우에만 `--no-contract-change '<영향 없음의 근거와 확인 범위>'`를 추가한다. 단순 gate 통과용 사유는 허용하지 않는다. 계약/모델/다이어그램 변경은 `revision`을 증가시키며 Git이 이전 버전을 보존한다. 동일 입력의 seal은 버전을 올리지 않는다.
 8. 최종 구현 workflow 시작 시 `git rev-parse HEAD`로 시작 commit SHA를 보존하고, 아래 공통 완료 명령을 실행한다. 이 명령이 실제 `before_complete` hook을 호출하고 pass/fail receipt를 local journal에 기록한다. `contract_docs`는 최종 `implement-wrapper` 또는 완결된 단일 구현 workflow에만 적용한다. `to-ticket`은 ticket_id와 현행 fresh `spec_reviews`를 포함하되 `contract_docs`를 요구하지 않는다. 계약 seal이 독립 리뷰나 다른 완료 gate를 대체하지 않는다.
@@ -41,9 +41,9 @@ model_tier: implementation
 
 ## 자동 검사와 의미 검토
 
-`contract_docs` hook과 GitHub Actions는 누락·변경 snapshot·버전·날짜·소유 링크·필수 설명 필드·기능별 diagram·SVG 재생성을 검사한다. 자동 검사는 규칙의 정확성이나 완전한 기능 목록을 증명하지 않는다. `contract_review` gate가 sealed revision마다 독립 reviewer의 통과 기록을 요구하고, reviewer는 source diff와 전체 계약의 영향 섹션을 읽고 변경 누락·동작 회귀·잘못된 DDD 경계를 별도로 판단한다.
+`contract_docs` hook과 GitHub Actions는 누락·변경 snapshot·버전·날짜·소유 링크·필수 설명 필드·기능별 diagram을 검사한다. 자동 검사는 규칙의 정확성이나 완전한 기능 목록을 증명하지 않는다. `contract_review` gate가 sealed revision마다 독립 reviewer의 통과 기록을 요구하고, reviewer는 source diff와 전체 계약의 영향 섹션을 읽고 변경 누락·동작 회귀·잘못된 DDD 경계를 별도로 판단한다.
 
-`architecture.html`은 자동 생성한다. 로컬 브라우저에서 DDD 이름을 누르면 같은 페이지의 상세 섹션으로 이동한다. GitHub Markdown에는 SVG와 상세 문서 링크를 함께 둔다. GitHub 이미지 렌더링의 링크 동작을 가정하지 않는다.
+`architecture.html`은 자동 생성한다. 로컬 브라우저에서 DDD 이름을 누르면 같은 페이지의 상세 섹션으로 이동한다. GitHub Markdown에는 `.puml` 원본과 상세 문서 링크를 둔다(렌더된 SVG는 커밋하지 않는다).
 
 프로젝트는 workflow 시작 시 workspace preflight를 실행하고, 종료 공통 명령의 `tracker_sync`도 통과해야 한다. 동기화 검사 실패를 문서 seal로 해결할 수 없다. 공통 sync를 재시도하고 실제 tracker 상태를 재확인한다.
 

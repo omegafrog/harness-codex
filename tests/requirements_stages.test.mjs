@@ -53,8 +53,8 @@ test('the requirements.md template, the stage guides and the orchestrator agree 
   for (const source of ['요청 원문', 'CAND-01 채택', 'answers.json', '요청 해석(에이전트 제안)']) assert.ok(template.includes(source), `source: ${source}`);
   for (const heading of ['6.1 범위·비목표', '6.2 우선순위·트레이드오프', '6.3 업무 상태·전이', '6.4 E2E 시나리오']) assert.ok(document.includes(heading), heading);
   assert.match(document, /\(answers\.json\)/, 'a user-decided term row ends with (answers.json)');
-  assert.match(document, /\]\(diagrams\/events\/<name>\.puml\)/, 'the template links both the .puml and the .svg');
-  assert.match(document, /\]\(diagrams\/events\/<name>\.svg\)/);
+  assert.match(document, /\]\(diagrams\/events\/<name>\.puml\)/, 'the template links the .puml source');
+  assert.doesNotMatch(document, /\]\(diagrams\/events\/<name>\.svg\)/, 'the template no longer links a rendered .svg');
 
   // The persona record keeps only the persona record; the requirements it settles live in requirements.md.
   const analysis = await read('.harness/internal-skills/stakeholder-analysis/references/output-template.md');

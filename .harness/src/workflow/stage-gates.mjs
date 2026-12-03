@@ -95,26 +95,19 @@ async function evaluateDiagramCompletion({ root, ticketId, axis }) {
         const child = join(path, entry.name);
         if (entry.isSymbolicLink()) throw new Error(`Diagram path cannot be a symlink: ${relative(root, child)}`);
         if (entry.isDirectory()) await walk(child);
-        else if (entry.isFile() && /\.(puml|svg)$/i.test(entry.name)) files.push(relative(rootPath, child).split(sep).join("/"));
+        else if (entry.isFile() && /\.puml$/i.test(entry.name)) files.push(relative(rootPath, child).split(sep).join("/"));
       }
     };
     await walk(resolve(root, directory));
     const sources = files.filter((path) => path.endsWith(".puml"));
-    const renders = new Set(files.filter((path) => path.endsWith(".svg")));
     const violations = [];
     if (!sources.length) violations.push({ code: "missing_diagram_source", path: directory, message: "An applicable diagram stage must produce at least one PlantUML source." });
+    // Only the .puml is committed and linked; a rendered .svg is generated on demand, so a missing or leftover one is not judged.
     for (const source of sources) {
-      const render = source.replace(/\.puml$/, ".svg");
-      if (!renders.has(render)) violations.push({ code: "missing_diagram_render", path: render, message: "A rendered SVG with the same basename is required." });
-      else {
-        const svg = await readFile(resolve(rootPath, render), "utf8");
-        if (!/<svg[\s>]/i.test(svg)) violations.push({ code: "invalid_diagram_render", path: render, message: "Rendered file does not contain an SVG root element." });
-      }
-      const markdownLink = source.replace(`docs/specs/${safeTicketId}/`, "").replace(/\.puml$/, ".svg");
+      const markdownLink = source.replace(`docs/specs/${safeTicketId}/`, "");
       if (!spec.includes(markdownLink)) violations.push({ code: "missing_diagram_link", path: specPath, message: `Spec must link to ${markdownLink}.` });
     }
-    for (const render of renders) if (!sources.includes(render.replace(/\.svg$/, ".puml"))) violations.push({ code: "orphan_diagram_render", path: render, message: "SVG has no matching PlantUML source." });
-    return result(violations.length ? "blocked" : "pass", `${axis}_diagram_completion`, violations.length ? "Diagram sources, renders, and Spec links are incomplete." : "Diagram sources, renders, and Spec links are present.", directory, violations);
+    return result(violations.length ? "blocked" : "pass", `${axis}_diagram_completion`, violations.length ? "Diagram sources and Spec links are incomplete." : "Diagram sources and Spec links are present.", directory, violations);
   } catch (error) {
     const missing = error?.code === "ENOENT";
     return result(missing ? "blocked" : "fail", `${axis}_diagram_completion`, missing ? "An applicable diagram artifact is missing." : "Diagram completion could not be verified.", directory, [{ code: missing ? "missing_diagram_artifact" : "invalid_diagram_artifact", path: directory, message: error.message }]);

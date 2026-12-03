@@ -54,7 +54,7 @@ async function e2eReceipts(root) {
 // Pointers for the reviewer, not evidence: it reads the files itself, and the gate trusts only the hook's record.
 export async function contractReviewBrief({ root, planSetId, snapshot, executionId }) {
   const diagrams = (snapshot.manifest.diagrams || []).map((diagram) => diagram.source).filter(Boolean);
-  const contractFiles = ['docs/contracts/product.md', 'docs/contracts/architecture.md', 'docs/contracts/manifest.json', ...diagrams.flatMap((path) => [path, path.replace(/\.puml$/, '.svg')])];
+  const contractFiles = ['docs/contracts/product.md', 'docs/contracts/architecture.md', 'docs/contracts/manifest.json', ...diagrams];
   const sources = await Promise.all(contractFiles.map(async (path) => [path, relative(root, await resolveContractFile(root, path, executionId))]));
   const drafts = sources.filter(([path, source]) => path !== source);
   return {

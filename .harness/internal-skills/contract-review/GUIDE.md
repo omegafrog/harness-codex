@@ -5,7 +5,7 @@ model_tier: high_performance
 
 # Contract Review
 
-`harness-contracts.mjs check`는 통합 계약이 형식에 맞는지만 검사한다. 이 리뷰는 계약이 말하는 **의미**가 실제 구현과 같은지를 작성자와 분리된 reviewer가 확인한다. 형식 항목(링크·필수 필드·SVG 재생성·snapshot hash)은 `check`가 이미 통과했으므로 다시 지적하지 않는다.
+`harness-contracts.mjs check`는 통합 계약이 형식에 맞는지만 검사한다. 이 리뷰는 계약이 말하는 **의미**가 실제 구현과 같은지를 작성자와 분리된 reviewer가 확인한다. 형식 항목(링크·필수 필드·snapshot hash)은 `check`가 이미 통과했으므로 다시 지적하지 않는다.
 
 ## 기준
 

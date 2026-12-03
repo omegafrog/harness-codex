@@ -6,8 +6,8 @@ function issueLink(number, url = null) {
 }
 
 function diagramLines(diagrams) {
-  if (!diagrams.length) return ["해당 없음 — 적용 가능한 ticket-scoped SVG가 없음"];
-  return diagrams.map((diagram) => `- ${diagram.kind}: ${diagram.name} — ${diagram.url ? `![${diagram.name}](${diagram.url})` : diagram.path}`);
+  if (!diagrams.length) return ["해당 없음 — 적용 가능한 ticket-scoped 다이어그램이 없음"];
+  return diagrams.map((diagram) => `- ${diagram.kind}: ${diagram.name} — ${diagram.url ? `[${diagram.name}](${diagram.url})` : diagram.path}`);
 }
 
 export function renderPlanSetIssue(raw) {

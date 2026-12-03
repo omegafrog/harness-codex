@@ -87,7 +87,7 @@ Spec·계획 리뷰의 반복 제한은 `.harness/src/workflow/review-attempts.m
 
 `check`는 형식만 검사하므로 의미 검토를 별도로 강제한다. `sync-contracts` stage는 seal 뒤 `.harness/scripts/harness-contract-review.mjs`로 `contracts-<plan-set-id>` review history에 회차를 열고(`begin`), fresh `contract_reviewer`(`fork_turns: none`; fork 시작은 PreToolUse fresh-agent hook이 거부)의 판정을 기록한다(`record`). reviewer ID와 판정은 `harness-agent-event.mjs`가 stage execution의 `subagents.jsonl`과 history에 남기며 stage가 쓰지 않는다. 회차의 입력은 sealed `revision`과 manifest snapshot hash이므로 계약이나 source가 바뀌면 이전 통과는 stale이다. 반복 제한은 `review-attempts.mjs`가 소유한다: 5회차(`CONTRACT_REVIEW_ROUNDS`)를 넘거나 같은 blocker·major 지적이 연속 두 회차 남으면 `begin`을 거부하고 stage가 사용자에게 묻는다. `implement-wrapper` 완료 gate의 `contract_review`(`implementation-completion.mjs`)와 `sync-contracts` stage 반환 검증이 같은 history와 hook 로그를 다시 읽으며 `--state` 값은 쓰지 않는다. 검증: `tests/contract_review.test.mjs`, `tests/implement_wrapper_completion.test.mjs`.
 
-문서에는 전체 Product 규칙과 DDD 구성요소별 상세를 보존한다. `.puml`의 모든 DDD 이름은 stable section으로 연결하고, renderer가 SVG에 원본 SHA를 붙인다. `seal`은 검토 사유와 변경 snapshot을 기록하고 revision을 올리며 `check`는 base보다 증가했는지 검사한다. source만 바뀌고 계약이 같으면 구체적인 영향 없음 근거를 요구한다. `architecture.html`은 같은 페이지 안에서 SVG 이름→상세 이동을 제공한다.
+문서에는 전체 Product 규칙과 DDD 구성요소별 상세를 보존한다. `.puml`의 모든 DDD 이름은 stable section으로 연결하고, 렌더된 SVG는 커밋하지 않으며, 남은 SVG는 원본 SHA가 일치할 때만 `architecture.html`에 인라인된다. `seal`은 검토 사유와 변경 snapshot을 기록하고 revision을 올리며 `check`는 base보다 증가했는지 검사한다. source만 바뀌고 계약이 같으면 구체적인 영향 없음 근거를 요구한다. `architecture.html`은 같은 페이지 안에서 SVG 이름→상세 이동을 제공한다.
 
 자동 검사가 증명하는 범위는 파일·형식·소유 관계·링크·버전·입력 정합성이다. 전체 기능 목록의 완전성, source_roots 축소의 타당성, DDD 규칙 캡슐화, 통신·분리 배포 결정의 근거와 실제 기능 회귀는 독립 reviewer와 실제 실행 evidence로 검증한다. receipt를 작성했다는 사실을 설계 승인이나 실제 제품 테스트 통과로 해석하지 않는다.
 

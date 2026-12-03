@@ -83,7 +83,7 @@ async function snapshot(root, manifest, executionId) {
     }
   }
   for (const diagram of manifest.diagrams || []) {
-    if (diagram.source) { files.add(diagram.source); files.add(diagram.source.replace(/\.puml$/, ".svg")); }
+    if (diagram.source) files.add(diagram.source);
   }
   const hashes = { "@model": sha(JSON.stringify(model(manifest))) };
   for (const path of [...files].sort()) hashes[path] = sha(await readFile(await resolveContractFile(root, path, executionId)));
@@ -99,7 +99,12 @@ function prose(body) {
 async function viewer(read, manifest) {
   const architecture = sections(await read(`${DIRECTORY}/architecture.md`));
   const overview = manifest.diagrams.find((d) => d.kind === "ddd");
-  let svg = overview?.source ? await read(overview.source.replace(/\.puml$/, ".svg")) : "";
+  let svg = "";
+  // A rendered SVG is optional and untracked; inline a leftover one only when it still matches the current source.
+  if (overview?.source) {
+    const [rendered, source] = await Promise.all([read(overview.source.replace(/\.puml$/, ".svg")).catch(() => ""), read(overview.source).catch(() => "")]);
+    if (rendered.includes(`harness-source-sha256: ${sha(source)}`)) svg = rendered;
+  }
   // Inline only local generated SVG; reject executable markup and remote resource loads.
   if (/<(?:script|foreignObject|image|use)\b|\bon[a-z]+\s*=|(?:javascript|data):/i.test(svg)) throw new Error("Unsafe SVG content");
   svg = svg.replace(/(?:xlink:)?href="[^"#]*architecture\.md#([a-z0-9-]+)"/g, 'href="#$1"').replace(/<\?xml[^>]*>|<!DOCTYPE[^>]*>/g, "");
@@ -169,13 +174,10 @@ async function validate(root, manifest, read) {
     require(["ddd", "class", "sequence", "state"].includes(diagram.kind), `Unknown diagram kind: ${diagram.kind}`);
     if (!diagram.source) { require(diagram.kind !== "sequence" && (diagram.kind !== "ddd" || emptyInventory) && text(diagram.reason), "Diagram omission needs a reason"); continue; }
     require(diagram.source.startsWith(`${DIRECTORY}/diagrams/`) && diagram.source.endsWith(".puml"), `Invalid diagram path: ${diagram.source}`);
-    const source = await read(diagram.source), svg = await read(diagram.source.replace(/\.puml$/, ".svg"));
+    const source = await read(diagram.source);
     require(!/^\s*!include/m.test(source), `Canonical diagrams must be self-contained: ${diagram.source}`);
-    require(svg.includes(`harness-source-sha256: ${sha(source)}`), `Stale/unverified SVG: ${diagram.source}`);
-    require(svg.includes("<svg"), `Invalid SVG: ${diagram.source}`);
     if (diagram.kind === "ddd") for (const component of manifest.components) {
       require(source.includes(`../architecture.md#${component.id}`) && source.includes(component.name), `Missing named DDD node link: ${component.id}`);
-      require(new RegExp(`<a\\s+[^>]*\\b(?:xlink:)?href=["']\\.\\./architecture\\.md#${component.id}["']`).test(svg), `Missing SVG link: ${component.id}`);
     }
   }
   for (const [path, content] of [[`${DIRECTORY}/product.md`, productText], [`${DIRECTORY}/architecture.md`, architectureText]]) {

@@ -7,8 +7,8 @@
 | `product.md` | 전체 Product 계약: 기능 ID·상태·수정일·설명·비즈니스 규칙·수용 조건, 기존 기능과 승인된 변경 구분 |
 | `architecture.md` | 아래 구성요소별 상세, 규칙과 기능 ID·source·검증 연결 |
 | `manifest.json` | stable ID·종류·owner·기능 연결·source 범위·diagram 목록·버전·검토 receipt. 설명 본문은 중복 저장하지 않음 |
-| `diagrams/*.puml`, `*.svg` | 편집 원본과 로컬 렌더 결과 |
-| `architecture.html` | DDD SVG와 architecture 상세를 묶은 생성 보기 |
+| `diagrams/*.puml` | 편집 원본(SVG 렌더는 커밋하지 않는다) |
+| `architecture.html` | architecture 상세(렌더된 SVG가 원본과 일치하면 DDD 그림 포함)를 묶은 생성 보기 |
 
 ## 섹션
 
