@@ -1,6 +1,6 @@
 # 전술 설계 단계 공통 규칙
 
-`domain-model`, `aggregate-design`, `application-service`, `integration-design`, `context-boundary` 순으로 진행한다. 같은 `tactical-design.md`의 BC별 구성 요소를 소유 stage가 채우고 마지막 두 stage가 검토한다. 문서 구조는 [템플릿](template.md)을 따른다.
+`domain-model`, `aggregate-design`, `application-service`, `context-boundary` 순으로 진행한다. 같은 `tactical-design.md`의 BC별 구성 요소를 소유 stage가 채우고 마지막 두 stage가 검토한다. 문서 구조는 [템플릿](template.md)을 따른다.
 
 ## 진입과 재개
 

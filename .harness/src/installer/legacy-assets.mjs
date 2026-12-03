@@ -38,12 +38,14 @@ export const RETIRED_ASSET_PATHS = new Set([
 // Skills that no longer exist in `.codex/internal-skills`. Earlier releases also exposed some of them as public skills
 // (`.agents/skills/<name>`, `.claude/skills/<name>`); an update removes those managed copies, backing up edited ones,
 // and prunes the empty directories they leave behind.
-export const RETIRED_SKILL_NAMES = new Set(['beads', 'domain-service', 'spec-me', 'architecture-spec', 'architecture-review', ['skill', 'execution'].join('-')]);
+export const RETIRED_SKILL_NAMES = new Set(['beads', 'domain-service', 'integration-design', 'spec-me', 'architecture-spec', 'architecture-review', ['skill', 'execution'].join('-')]);
 
 // Identified from released source snapshots; unknown or modified content is never adopted.
 export const LEGACY_ASSETS = [
   // domain-service was merged into aggregate-design.
   { release: '7223d460', path: '.harness/internal-skills/domain-service/GUIDE.md', sha256: 'a06fd539e188ea4219970fb4c0aea8003a4bb3740d45c986089d1014b612d037', action: 'retire' },
+  // integration-design was merged into context-boundary.
+  { release: '19b7d160', path: '.harness/internal-skills/integration-design/GUIDE.md', sha256: '4937dc5809e1e0b9aae3ddc9e44aced501dd193492fec77365c97d0d6b3f871a', action: 'retire' },
   { release: '43e7fa09', path: '.codex/scripts/harness-orchestrator-hook.mjs', sha256: '07fc9ee4e7264573931c75214a877c7dce91c134afefca0b49e64c0e160bfe6e', action: 'retire' },
   { release: '43e7fa09', path: '.claude/harness/scripts/harness-claude-orchestrator-hook.mjs', sha256: '4fba9d37b11b028ff48396bfa7b2075138f2ce8a1aac46f12069d8dd77063f3c', action: 'retire' },
   { release: '3d8e3e60', path: '.codex/scripts/harness-spec-writer.mjs', sha256: '800ea15bfbef0c69adc4effbf2298e5d3a448c3a80eb9ca19441075e672fb58d', action: 'retire' },

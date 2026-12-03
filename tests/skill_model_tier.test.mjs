@@ -53,7 +53,7 @@ const FORMER_REGISTRY = [
 ];
 
 // Skills added after that inventory was recorded; each declares its tier in its own document.
-const DECLARED_SINCE_REGISTRY = ['aggregate-design', 'application-service', 'bounded-context', 'context-boundary', 'contract-review', 'domain-model', 'e2e-telemetry', 'harness-update', 'integration-design', 'requirements-fix', 'requirements-gap-review', 'stakeholder-analysis', 'stakeholder-persona', 'subdomain-candidates', 'subdomain-classification', 'tactical-api', 'tactical-code', 'tactical-data', 'tactical-technology', 'tactical-ui', 'ubiquitous-language'];
+const DECLARED_SINCE_REGISTRY = ['aggregate-design', 'application-service', 'bounded-context', 'context-boundary', 'contract-review', 'domain-model', 'e2e-telemetry', 'harness-update', 'requirements-fix', 'requirements-gap-review', 'stakeholder-analysis', 'stakeholder-persona', 'subdomain-candidates', 'subdomain-classification', 'tactical-api', 'tactical-code', 'tactical-data', 'tactical-technology', 'tactical-ui', 'ubiquitous-language'];
 
 const sha256 = (content) => createHash('sha256').update(content).digest('hex');
 const guide = (tier, body = '# skill\n') => `---\nmodel_tier: ${tier}\n---\n${body}`;
@@ -122,9 +122,9 @@ test('active skills declare their tier in their own document, and the orchestrat
   }
   // The tactical design flow: the stages whose choice later stages cannot undo cheaply run at the high performance tier:
   // domain-model (every later stage builds on its models), aggregate-design (a boundary and a consistency choice the
-  // business observes) and integration-design (a synchronous or later answer). The two that only apply decided rules,
+  // business observes) and context-boundary (a synchronous or later answer). The two that only apply decided rules,
   // application-service, run at the implementation tier.
-  for (const [skill, tier] of Object.entries({ 'domain-model': 'high_performance', 'aggregate-design': 'high_performance', 'application-service': 'implementation', 'integration-design': 'high_performance', 'context-boundary': 'high_performance' })) {
+  for (const [skill, tier] of Object.entries({ 'domain-model': 'high_performance', 'aggregate-design': 'high_performance', 'application-service': 'implementation', 'context-boundary': 'high_performance' })) {
     assert.equal((await readSkillDeclaration({ root: sourceRoot, skill })).model_tier, tier, skill);
   }
   for (const [skill, tier] of Object.entries({ 'tactical-technology': 'low_performance', 'tactical-ui': 'low_performance', 'tactical-api': 'low_performance', 'tactical-data': 'low_performance', 'tactical-code': 'implementation' })) {

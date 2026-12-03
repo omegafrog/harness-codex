@@ -2,6 +2,8 @@ import './support/trusted-codex-home.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { LEGACY_ASSETS } from '../.harness/src/installer/legacy-assets.mjs';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -22,12 +24,12 @@ const DEEPENING = '.harness/internal-skills/domain-model/references/deepening.md
 const GATE = '.harness/scripts/harness-domain-model-check.mjs';
 const GATE_LIBRARY = '.harness/src/workflow/domain-model-gate.mjs';
 const README_PATH = 'README.md';
-const TACTICAL_TIERS = { 'domain-model': 'high_performance', 'aggregate-design': 'high_performance', 'application-service': 'implementation', 'integration-design': 'high_performance', 'context-boundary': 'high_performance' };
+const TACTICAL_TIERS = { 'domain-model': 'high_performance', 'aggregate-design': 'high_performance', 'application-service': 'implementation', 'context-boundary': 'high_performance' };
 const FINAL_STAGE = 'context-boundary';
 const read = (path) => readFile(join(sourceRoot, path), 'utf8');
 
 test('the tactical stages follow the requirements flow in one ordered list, and the orchestrator, the map, the README and every guide agree on it', async () => {
-  assert.deepEqual(TACTICAL_DESIGN_STAGES, ['domain-model', 'aggregate-design', 'application-service', 'integration-design', 'context-boundary']);
+  assert.deepEqual(TACTICAL_DESIGN_STAGES, ['domain-model', 'aggregate-design', 'application-service', 'context-boundary']);
   assert.deepEqual(PRE_SPEC_STAGES, [...REQUIREMENTS_STAGES, ...TACTICAL_DESIGN_STAGES]);
   assert.equal(PRE_SPEC_STAGES.at(REQUIREMENTS_STAGES.length - 1), 'bounded-context');
   for (const stage of TACTICAL_DESIGN_STAGES) assert.ok(Object.values(WORKTREE_STAGE).includes(stage), `${stage} is a worktree stage`);
@@ -212,11 +214,23 @@ test('installed consumers get the tactical design assets, Git ignores them and k
   assert.equal(doctor.diagnostics.some((item) => item.code === 'execution_asset_missing'), false);
   const removed = [TEMPLATE, LEGACY_TEMPLATE, DEEPENING, GATE, GATE_LIBRARY, '.harness/internal-skills/aggregate-design/GUIDE.md'];
   for (const path of removed) await unlink(join(root, path));
-  await writeFile(join(root, '.harness/internal-skills/integration-design/GUIDE.md'), 'outdated guide\n');
+  await writeFile(join(root, '.harness/internal-skills/context-boundary/GUIDE.md'), 'outdated guide\n');
+  // Guides of the merged stages, as the releases shipped them, are retired by the update (skipped when the history is not available).
+  const retiredGuides = LEGACY_ASSETS.filter((asset) => ['domain-service', 'integration-design'].some((name) => asset.path === `.harness/internal-skills/${name}/GUIDE.md`));
+  assert.equal(retiredGuides.length, 2);
+  const shipped = [];
+  for (const asset of retiredGuides) {
+    const shown = spawnSync('git', ['show', `${asset.release}:${asset.path}`], { cwd: sourceRoot });
+    if (shown.status !== 0 || createHash('sha256').update(shown.stdout).digest('hex') !== asset.sha256) continue;
+    await mkdir(join(root, dirname(asset.path)), { recursive: true });
+    await writeFile(join(root, asset.path), shown.stdout);
+    shipped.push(asset.path);
+  }
   doctor = await runDoctor({ root, sourceRoot });
   for (const path of removed) assert.ok(doctor.diagnostics.some((item) => item.code === 'execution_asset_missing' && item.path === join(root, path)), `missing: ${path}`);
   await updateProject({ sourceRoot, targetRoot: root });
-  for (const path of [...removed, '.harness/internal-skills/integration-design/GUIDE.md']) assert.equal(await readFile(join(root, path), 'utf8'), await read(path), `restored: ${path}`);
+  for (const path of shipped) assert.equal(existsSync(join(root, path)), false, `retired: ${path}`);
+  for (const path of [...removed, '.harness/internal-skills/context-boundary/GUIDE.md']) assert.equal(await readFile(join(root, path), 'utf8'), await read(path), `restored: ${path}`);
   // `harness-codex update` replaces a runner from before the gate enforcement, so installed consumers start enforcing it.
   const outdated = [GATE_LIBRARY, '.harness/scripts/harness-native-stage.mjs', '.harness/src/workflow/execution-state.mjs'];
   for (const path of outdated) await writeFile(join(root, path), 'outdated\n');
@@ -287,13 +301,13 @@ test('the tactical stages run after the requirements flow and are accepted secti
   const resumed = await runStage('application-service', { extraArgs: ['--feedback', '요구사항을 확인했다'], files: { [tacticalDesign]: upTo(document, 4) }, artifacts: [art(tacticalDesign, 'tactical_design')] });
   assert.ok(resumed.prepared.input.input_refs.some((reference) => reference.kind === 'previous_execution_result'), 'the blocked stage resumes with its previous result');
 
-  // 5. integration-design asks, and the answer reveals a rule that earlier sections must map: it adds the rule to requirements.md
+  // 5. context-boundary asks, and the answer reveals a rule that earlier sections must map: it adds the rule to requirements.md
   // and stops without touching them; the runner commits only that rule, so the tree is clean and the rule survives the restart.
-  const integrationAsk = await runStage('integration-design', { status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '통합 질문 1건', questions: [question('int-1', '[커뮤니티 → 신고] 삭제 직후 신고가 닫힌 것을 보여 줘야 하나요?')], expectCommit: false });
+  const integrationAsk = await runStage('context-boundary', { status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '통합 질문 1건', questions: [question('int-1', '[커뮤니티 → 신고] 삭제 직후 신고가 닫힌 것을 보여 줘야 하나요?')], expectCommit: false });
   assert.equal(integrationAsk.finished.status, 'action_required');
   const withRule = REQUIREMENTS.replace('  - INV-04 한 회원은 같은 게시글을 한 번만 신고할 수 있다 — 출처: CAND-03 채택\n', (line) => `${line}${NEW_RULE}`);
   assert.notEqual(withRule, REQUIREMENTS);
-  const deepened = await runStage('integration-design', {
+  const deepened = await runStage('context-boundary', {
     extraArgs: ['--answer', 'a'], status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '신고 기한(INV-05)이 새로 생겼다: aggregate-design을 다시 열어야 한다',
     files: { [requirements]: withRule, [tacticalDesign]: `${upTo(document, 4)}\n## 5. 반쯤 쓴 절\n` }, artifacts: [art(requirements, 'requirements')],
     resultExtra: { owner_stage: 'aggregate-design', dependency_gap: '신고 기한(INV-05)의 소유 Aggregate가 없다' },
@@ -313,7 +327,7 @@ test('the tactical stages run after the requirements flow and are accepted secti
   assert.match(await readFile(join(workspace, 'docs/architecture/domain-model.md'), 'utf8'), /\| v1 \|/);
   const state = JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8'));
   assert.equal(state.current_stage, 'domain-model');
-  for (const stage of ['aggregate-design', 'application-service', 'integration-design', 'context-boundary']) assert.equal(state.stages[stage], undefined, `${stage} is reopened`);
+  for (const stage of ['aggregate-design', 'application-service', 'context-boundary']) assert.equal(state.stages[stage], undefined, `${stage} is reopened`);
   assert.equal(state.stages['domain-model'].status, 'completed');
   // Without its mapping the new rule is an unowned rule, found by the one gate that runs when the last stage completes (step 7).
 
@@ -323,10 +337,9 @@ test('the tactical stages run after the requirements flow and are accepted secti
   });
   await rerun('aggregate-design', 3, { files: { 'docs/architecture/domain-model.md': projectModel('v3') }, artifacts: [art('docs/architecture/domain-model.md', 'model_index')] });
   await rerun('application-service', 4);
-  await rerun('integration-design', 5);
   const last = await rerun('context-boundary', 6);
   assert.equal(invoke(workspace, 'harness-domain-model-check.mjs', ['--workspace-root', workspace]).ok, true, 'the installed command agrees with the runner on the finished document');
-  assert.deepEqual(treeGit('log', '--format=%s', '-4').trim().split('\n'), ['context-boundary', 'integration-design', 'application-service', 'aggregate-design'].map((stage) => `${stage}: ${planSetId}`));
+  assert.deepEqual(treeGit('log', '--format=%s', '-3').trim().split('\n'), ['context-boundary', 'application-service', 'aggregate-design'].map((stage) => `${stage}: ${planSetId}`));
   const next = invoke(workspace, 'harness-prepare-input.mjs', ['--verbose', '--stage-id', 'tactical-technology']);
   assert.equal(next.input.context.transition.from_stage, 'context-boundary');
   assert.ok(next.input.input_refs.some((reference) => reference.path === tacticalDesign && reference.kind === 'tactical_design'), 'tactical-technology receives the tactical document as an input reference');
@@ -356,7 +369,7 @@ test('a skipped stakeholder-analysis makes the tactical stages record the skip w
   assert.equal(next.input.context.transition.from_stage, 'context-boundary');
 });
 
-test('the runner accepts the first five tactical stages without a gate and rejects context-boundary while the whole document fails, then recovers through the earlier stage, with Git visibility intact', async (t) => {
+test('the runner accepts the first four tactical stages without a gate and rejects context-boundary while the whole document fails, then recovers through the earlier stage, with Git visibility intact', async (t) => {
   const flow = await consumerWorkflow(t, '게시글 삭제 기능을 추가해줘');
   const { workspace, treeGit, invoke, runStage, beginStage, submitStage, finishStage, tree, planSetId, specPath } = flow;
   const requirements = specPath('requirements.md');
@@ -393,12 +406,11 @@ test('the runner accepts the first five tactical stages without a gate and rejec
   for (const stage of ['domain-model', 'aggregate-design', 'application-service']) assert.equal((await stageState(stage)).status, 'completed', `${stage} was accepted without a gate`);
   assertVisibility([' M app.txt'], 'after the four ungated stages');
 
-  // 2. integration-design completes ungated; context-boundary then triggers the single whole-document check: the finding of aggregate-design and of
+  // 2. context-boundary triggers the single whole-document check: the finding of aggregate-design and of
   // application-service name those stages, the one of its own section names itself, and nothing is committed or recorded.
   const ownError = (text) => text.replace('| 비동기 이벤트 | CON-01 |', '| 비동기 이벤트 | - |');
   const everyone = ownError(multiAggregate(agentSourced(document)));
   assert.notEqual(ownError(document), document);
-  await runStage('integration-design', { files: { [tacticalDesign]: document }, artifacts });
   const boundary = await beginStage('context-boundary');
   await submitStage(boundary, { files: { [tacticalDesign]: everyone }, artifacts });
   const head = treeGit('rev-parse', 'HEAD').trim();
@@ -422,13 +434,13 @@ test('the runner accepts the first five tactical stages without a gate and rejec
   assert.deepEqual(rejection.errors.map((error) => [error.owner_stage, error.code, error.id]), [
     ['aggregate-design', 'DECISION_NO_SOURCE', 'CON-01'],
     ['application-service', 'MULTI_AGGREGATE_TRANSACTION', 'AS-04'],
-    ['integration-design', 'SAGA_WITHOUT_EVENTUAL', 'INT-01'],
+    ['context-boundary', 'SAGA_WITHOUT_EVENTUAL', 'INT-01'],
   ]);
   for (const error of rejection.errors) assert.deepEqual(Object.keys(error), error.id ? ['code', 'message', 'id', 'owner_stage'] : ['code', 'message', 'owner_stage']);
   assert.match(rejection.errors[0].message, /an agent proposal alone is not a source/);
   assert.match(rejection.instruction, /once on the whole tactical-design\.md for context-boundary and it failed/);
   assert.match(rejection.instruction, /Nothing was committed or recorded, and the stage is still running/);
-  assert.match(rejection.instruction, /Errors whose owner_stage is aggregate-design, application-service, integration-design are in sections of earlier stages/);
+  assert.match(rejection.instruction, /Errors whose owner_stage is aggregate-design, application-service are in sections of earlier stages/);
   assert.match(rejection.instruction, /returns blocked \/ DEPENDENCY_INCOMPLETE with result\.owner_stage aggregate-design \(the earliest stage to reopen\)/);
   assert.match(rejection.instruction, /reopens aggregate-design itself with --reopen-for and re-runs the stale stages in order, without asking the user/);
   assert.equal(treeGit('rev-parse', 'HEAD').trim(), head, 'a rejected result is not committed');
@@ -463,13 +475,12 @@ test('the runner accepts the first five tactical stages without a gate and rejec
   const restart = invoke(workspace, 'harness-prepare-input.mjs', ['--verbose', '--stage-id', 'aggregate-design', '--restart-requirements', 'true']);
   assert.equal(restart.previous_stage, 'domain-model');
   const state = JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8'));
-  for (const stage of ['aggregate-design', 'application-service', 'integration-design', 'context-boundary']) assert.equal(state.stages[stage], undefined, `${stage} is reopened`);
+  for (const stage of ['aggregate-design', 'application-service', 'context-boundary']) assert.equal(state.stages[stage], undefined, `${stage} is reopened`);
   treeGit('stash', 'pop');
 
-  // 4. The reopened stages run again. Their sections are right now, and integration-design's own error is repaired by itself.
+  // 4. The reopened stages run again. Their sections are right now, and context-boundary's own error is repaired by itself.
   await runStage('aggregate-design', { files: { [tacticalDesign]: upTo(document, 3) }, artifacts });
   await runStage('application-service', { files: { [tacticalDesign]: upTo(document, 4) }, artifacts });
-  await runStage('integration-design', { files: { [tacticalDesign]: document }, artifacts });
   const second = await beginStage('context-boundary');
   const ownBoundaryError = (text) => text.replace('| 커뮤니티 | 신고 | 관계 패턴은 근거가 말해 주는 경우에만 기록 |', '| 커뮤니티 | 신고 | - |');
   await submitStage(second, { files: { [tacticalDesign]: ownBoundaryError(document) }, artifacts });
@@ -482,13 +493,13 @@ test('the runner accepts the first five tactical stages without a gate and rejec
   assert.doesNotMatch(ownRejection.instruction, /DEPENDENCY_INCOMPLETE/);
   assert.equal((await stageState('context-boundary')).status, 'running');
 
-  // An unrelated integration error still points back to integration-design, which this stage cannot rewrite.
+  // An unrelated integration error still is this stage's own finding.
   const integrationRow = '| 비동기 이벤트 | CON-01 | Outbox: 삭제와 같은 transaction에 이벤트를 기록한다 |';
   const crossing = [['| 게시글, 신고 | - | 최종 |', '| 게시글, 신고 | 신고 | 즉시 |'], ['| T2: 신고 (CON-01) |', '| T2: 신고 |']].reduce((text, [from, to]) => { assert.ok(text.includes(from), from); return text.replace(from, to); }, document);
   await writeFile(join(workspace, tacticalDesign), crossing);
   const unrealised = finishStage(second);
   assert.equal(unrealised.status, 1, unrealised.stdout);
-  assert.deepEqual(JSON.parse(unrealised.stdout).errors.map((error) => [error.owner_stage, error.code, error.id]), [['integration-design', 'SAGA_WITHOUT_EVENTUAL', 'INT-01']], 'no merge is asked of aggregate-design and the finding is this stage own');
+  assert.deepEqual(JSON.parse(unrealised.stdout).errors.map((error) => [error.owner_stage, error.code, error.id]), [['context-boundary', 'SAGA_WITHOUT_EVENTUAL', 'INT-01']], 'no merge is asked of aggregate-design and the finding is this stage own');
   assert.equal((await stageState('context-boundary')).status, 'running');
   assertVisibility([' M app.txt', ` M ${tacticalDesign}`], 'after the cross-context rejection the document is visible and nothing else changed');
   assert.doesNotMatch(unrealised.stdout, /IMMEDIATE_/, 'the merge and cross-context findings are gone');
@@ -503,7 +514,7 @@ test('the runner accepts the first five tactical stages without a gate and rejec
   const result = JSON.parse(accepted.stdout);
   assert.equal(result.status, 'completed');
   assert.equal(result.code, 'OK');
-  assert.equal(treeGit('log', '-1', '--format=%s').trim(), `integration-design: ${planSetId}`);
+  assert.equal(treeGit('log', '-1', '--format=%s').trim(), `context-boundary: ${planSetId}`);
   assert.deepEqual(treeGit('show', '--name-only', '--format=', 'HEAD').trim().split('\n'), [tacticalDesign]);
   assert.equal(existsSync(returned(second)), true);
   assert.equal((await stageState('context-boundary')).status, 'completed');
@@ -532,7 +543,7 @@ test('a stage relaunched after a block gets the previous result labelled as evid
     await runStage(stage, { files, artifacts: [art(requirements, 'requirements')] });
   }
   await writeFile(join(workspace, 'app.txt'), 'ongoing application change\n');
-  for (const [index, stage] of TACTICAL_DESIGN_STAGES.slice(0, 4).entries()) await runStage(stage, { files: { [tacticalDesign]: upTo(document, [1, 3, 4, 5][index]) }, artifacts });
+  for (const [index, stage] of TACTICAL_DESIGN_STAGES.slice(0, 3).entries()) await runStage(stage, { files: { [tacticalDesign]: upTo(document, [1, 3, 4][index]) }, artifacts });
 
   // context-boundary blocked on an earlier-stage gate error that a later Harness no longer reports: the first run has no previous result.
   const staleSummary = 'DECISION_AGGREGATE_MISMATCH (EX-03, owner aggregate-design): 가장 이른 재개 대상은 aggregate-design이다';
@@ -564,7 +575,7 @@ test('a stage relaunched after a block gets the previous result labelled as evid
   assert.equal(revision.prepared.input.context.previous_result_note, undefined, 'a revision of a completed stage is not a retry of an attempt');
 
   // The installed guides tell the stage to re-run the gate before it blocks on an earlier stage, and they stay Harness-owned while the application work stays visible.
-  const owned = [DEEPENING, '.harness/internal-skills/integration-design/GUIDE.md', '.harness/src/workflow/stage-input.mjs'];
+  const owned = [DEEPENING, '.harness/internal-skills/context-boundary/GUIDE.md', '.harness/src/workflow/stage-input.mjs'];
   for (const path of owned) {
     assert.equal(await readFile(join(workspace, path), 'utf8'), await read(path), `installed: ${path}`);
     assert.match(treeGit('check-ignore', '-v', path), /info\/exclude/, `ignored: ${path}`);

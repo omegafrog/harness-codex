@@ -13,7 +13,8 @@ import { READ_ONLY_DOCUMENT, READ_ONLY_REQUIREMENTS, REQUIREMENTS, STATELESS_DOC
 
 const sourceRoot = fileURLToPath(new URL('../', import.meta.url));
 const SCRIPT = join(sourceRoot, '.harness/scripts/harness-domain-model-check.mjs');
-const [DOMAIN_MODEL, AGGREGATE_DESIGN, APPLICATION_SERVICE, INTEGRATION_DESIGN, CONTEXT_BOUNDARY] = TACTICAL_DESIGN_STAGES;
+const [DOMAIN_MODEL, AGGREGATE_DESIGN, APPLICATION_SERVICE, CONTEXT_BOUNDARY] = TACTICAL_DESIGN_STAGES;
+const INTEGRATION_DESIGN = CONTEXT_BOUNDARY;
 
 const templateDocument = () => loadTemplate(sourceRoot);
 
@@ -35,7 +36,7 @@ const passes = (document, requirements, why) => assert.deepEqual(run(document, r
 test('the gate is one check of the whole document, owned by the last tactical stage of the flow', () => {
   assert.equal(FINAL_TACTICAL_STAGE, CONTEXT_BOUNDARY);
   assert.equal(FINAL_TACTICAL_STAGE, TACTICAL_DESIGN_STAGES.at(-1));
-  assert.deepEqual(TACTICAL_DESIGN_STAGES, ['domain-model', 'aggregate-design', 'application-service', 'integration-design', 'context-boundary']);
+  assert.deepEqual(TACTICAL_DESIGN_STAGES, ['domain-model', 'aggregate-design', 'application-service', 'context-boundary']);
 });
 
 test('the requirements parser reads BIZ headings and the INV and EX bullets, not AC lines, and the table parser reads cleaned headers', () => {
@@ -135,7 +136,7 @@ test('application-service section: each transaction boundary changes at most one
   passes(STATELESS_DOCUMENT.replace('| 없음 — 저장하지 않고 Aggregate를 바꾸지 않는다 |', '| T1: 계산 요청, 계산 결과 |'), STATELESS_REQUIREMENTS);
 });
 
-test('integration-design section: Saga and Outbox appear only on a row tied to an eventual-consistency decision', async () => {
+test('context-boundary integration section: Saga and Outbox appear only on a row tied to an eventual-consistency decision', async () => {
   const document = await templateDocument();
   const row = '| 비동기 이벤트 | CON-01 | Outbox: 삭제와 같은 transaction에 이벤트를 기록한다 |';
   const tied = (cited, saga = 'Outbox: 삭제와 같은 transaction에 이벤트를 기록한다') => change(document, row, `| 비동기 이벤트 | ${cited} | ${saga} |`);
@@ -244,7 +245,7 @@ test('the gate command reads the two documents, prints the verdict and fails the
   assert.equal(failed.status, 1);
   assert.deepEqual(JSON.parse(failed.stdout).errors.map((error) => [error.code, error.owner_stage]), [['SECTION_MISSING', APPLICATION_SERVICE], ['SECTION_MISSING', INTEGRATION_DESIGN], ['SECTION_MISSING', CONTEXT_BOUNDARY]]);
   // The stage no longer selects anything: the only input is the documents.
-  const staged = command('--stage', 'integration-design');
+  const staged = command('--stage', 'context-boundary');
   assert.equal(staged.status, 1);
   assert.match(staged.stderr, /^Usage: harness-domain-model-check\.mjs --workspace-root <absolute-workspace-root> \| --requirements <path> --tactical-design <path>/);
   const relative = spawnSync(process.execPath, [SCRIPT, '--workspace-root', 'relative/path'], { encoding: 'utf8' });
@@ -327,11 +328,11 @@ test('a legacy numbered design retains the final whole-document check', async (t
   });
 
   // Legacy partial documents defer the findings until the last stage.
-  for (const stage of [DOMAIN_MODEL, AGGREGATE_DESIGN, APPLICATION_SERVICE, INTEGRATION_DESIGN]) {
+  for (const stage of [DOMAIN_MODEL, AGGREGATE_DESIGN, APPLICATION_SERVICE]) {
     assert.deepEqual(await assertTacticalDesignGate({ root, input: input(stage), envelope: completed }), { stage, ok: true, skipped: true, errors: [] });
   }
   const partial = await planSetWorkspace(t, { 'requirements.md': REQUIREMENTS, 'tactical-design.md': upTo(document, 1) });
-  for (const stage of [DOMAIN_MODEL, AGGREGATE_DESIGN, APPLICATION_SERVICE, INTEGRATION_DESIGN]) assert.equal((await assertTacticalDesignGate({ root: partial, input: input(stage), envelope: completed })).skipped, true, `${stage} with only section 1`);
+  for (const stage of [DOMAIN_MODEL, AGGREGATE_DESIGN, APPLICATION_SERVICE]) assert.equal((await assertTacticalDesignGate({ root: partial, input: input(stage), envelope: completed })).skipped, true, `${stage} with only section 1`);
   for (const envelope of [{ status: 'blocked', code: 'INPUT_MISSING' }, { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE' }, { status: 'action_required', code: 'USER_DECISION_REQUIRED' }, { status: 'failed', code: 'EXECUTION_ERROR' }]) assert.equal(await evaluateTacticalDesignGate({ root, input: input(CONTEXT_BOUNDARY), envelope }), null, envelope.code);
   assert.equal(await evaluateTacticalDesignGate({ root, input: input('requirements-fix'), envelope: completed }), null, 'another stage');
   assert.equal(await evaluateTacticalDesignGate({ root, input: input(CONTEXT_BOUNDARY, null), envelope: completed }), null, 'no plan set');
@@ -341,7 +342,7 @@ test('a legacy numbered design retains the final whole-document check', async (t
   await writeFile(join(root, 'docs/specs/set/tactical-design.md'), document);
   assert.deepEqual(await assertTacticalDesignGate({ root, input: input(CONTEXT_BOUNDARY), envelope: completed }), { stage: CONTEXT_BOUNDARY, ok: true, errors: [] });
   await writeFile(join(root, 'docs/specs/set/tactical-design.md'), upTo(document, 4));
-  assert.deepEqual((await evaluateTacticalDesignGate({ root, input: input(CONTEXT_BOUNDARY), envelope: completed })).errors.map((error) => [error.code, error.owner_stage]), [['SECTION_MISSING', INTEGRATION_DESIGN], ['SECTION_MISSING', CONTEXT_BOUNDARY]]);
+  assert.deepEqual((await evaluateTacticalDesignGate({ root, input: input(CONTEXT_BOUNDARY), envelope: completed })).errors.map((error) => [error.code, error.owner_stage]), [['SECTION_MISSING', CONTEXT_BOUNDARY], ['SECTION_MISSING', CONTEXT_BOUNDARY]]);
 });
 
 test('the rejection tells the stage to repair its own section, or to block and name the earlier stage to reopen', () => {
@@ -351,8 +352,8 @@ test('the rejection tells the stage to repair its own section, or to block and n
   assert.match(own, /Nothing was committed or recorded, and the stage is still running/);
   assert.match(own, /same subagent so it repairs its own section/);
   assert.doesNotMatch(own, /DEPENDENCY_INCOMPLETE/);
-  const earlier = gateFailureInstruction(verdict(DOMAIN_MODEL, AGGREGATE_DESIGN, INTEGRATION_DESIGN));
-  assert.match(earlier, /owner_stage is domain-model, aggregate-design, integration-design are in sections of earlier stages/);
+  const earlier = gateFailureInstruction(verdict(DOMAIN_MODEL, AGGREGATE_DESIGN, APPLICATION_SERVICE));
+  assert.match(earlier, /owner_stage is domain-model, aggregate-design, application-service are in sections of earlier stages/);
   assert.match(earlier, /returns blocked \/ DEPENDENCY_INCOMPLETE with result\.owner_stage domain-model \(the earliest stage to reopen\)/);
   assert.match(earlier, /without editing any earlier section/);
   assert.match(earlier, /reopens domain-model itself with --reopen-for/);

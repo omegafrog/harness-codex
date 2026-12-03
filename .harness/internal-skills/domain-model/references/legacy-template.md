@@ -10,7 +10,7 @@
 | `aggregate-design` | `## 2. Aggregate`를 쓴다. Aggregate, 규칙마다 강제하는 행위, Aggregate에 걸친 규칙의 일관성 결정을 기록한다 |
 | `aggregate-design` | `## 3. Domain Service`를 쓴다. 어떤 Entity·Value Object도 자연스럽게 소유하지 못하는 도메인 판단만 둔다 |
 | `application-service` | `## 4. Application Service`를 쓴다. 업무마다 호출 순서, transaction 경계, Repository, 외부 효과를 기록한다 |
-| `integration-design` | `## 5. 통합 설계`를 쓴다. 컨텍스트 사이의 명령·응답·이벤트와 통신 방식을 기록한다 |
+| `context-boundary` | `## 5. 통합 설계`를 쓴다. 컨텍스트 사이의 명령·응답·이벤트와 통신 방식을 기록한다 |
 | `context-boundary` | `## 6. 컨텍스트 경계`를 쓴다. 각 관계의 모델 보호 패턴, 의존 형태, 경계 강제 방식을 근거와 함께 기록한다 |
 
 모든 stage가 `## 7. 결정 이력`에 자기 결정을 출처와 함께 덧붙인다. 앞 stage가 채우지 않은 절은 문서에 아직 없다. `stakeholder-analysis`가 `판정: 생략`이면 이 문서를 만들지 않는다.

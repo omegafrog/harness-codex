@@ -14,7 +14,6 @@ const STAGE_KINDS = {
   'domain-model': ['actor', 'biz', 'rule', 'exception', 'event'],
   'aggregate-design': ['biz', 'rule', 'exception', 'transition'],
   'application-service': ['actor', 'biz', 'policy', 'rule'],
-  'integration-design': ['event', 'policy'],
   'context-boundary': ['subdomain', 'biz', 'rule', 'event', 'policy'],
   'tactical-technology': ['rule', 'policy'],
   'tactical-ui': ['actor', 'biz', 'exception'],

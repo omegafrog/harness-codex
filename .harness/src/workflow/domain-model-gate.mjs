@@ -1,5 +1,5 @@
 // Deterministic gate of the tactical design flow (domain-model, aggregate-design, application-service,
-// integration-design). Check the sections each stage owns before accepting its result, then check the whole design at
+// context-boundary). Check the sections each stage owns before accepting its result, then check the whole design at
 // context-boundary. Findings identify the stage that owns the failing section.
 //
 // Current documents group components by approved Context. The numbered format remains readable for existing plan sets.
@@ -16,7 +16,7 @@ import { specArtifactPath } from './worktrees.mjs';
 export const FINAL_TACTICAL_STAGE = TACTICAL_DESIGN_STAGES.at(-1);
 const NUMBERED_SECTION_STAGES = Object.freeze([
   WORKTREE_STAGE.DOMAIN_MODEL, WORKTREE_STAGE.AGGREGATE_DESIGN, WORKTREE_STAGE.AGGREGATE_DESIGN,
-  WORKTREE_STAGE.APPLICATION_SERVICE, WORKTREE_STAGE.INTEGRATION_DESIGN, WORKTREE_STAGE.CONTEXT_BOUNDARY,
+  WORKTREE_STAGE.APPLICATION_SERVICE, WORKTREE_STAGE.CONTEXT_BOUNDARY, WORKTREE_STAGE.CONTEXT_BOUNDARY,
 ]);
 const stageOfSection = (number) => NUMBERED_SECTION_STAGES[number - 1];
 export const EXTERNAL = '외부 시스템';

@@ -7,7 +7,7 @@
 | `domain-model` | Entity·Value Object·외부 시스템 선언 및 메서드 계약 |
 | `aggregate-design` | Aggregate 구조, Entity·Value Object·외부 시스템의 규칙 책임, 자연스러운 소유자가 없는 도메인 판단의 Domain Service 모델·규칙 책임, 클래스 다이어그램 |
 | `application-service` | 각 업무의 Application Service 메서드와 호출 순서, 트랜잭션, 사용 인터페이스 |
-| `integration-design`, `context-boundary` | 호출과 포트의 정합성을 검토하고 수정이 필요한 경우 소유 stage로 돌려보낸다 |
+| `context-boundary` | 호출과 포트의 정합성을 검토하고 수정이 필요한 경우 소유 stage로 돌려보낸다 |
 
 ## 문서 모양
 

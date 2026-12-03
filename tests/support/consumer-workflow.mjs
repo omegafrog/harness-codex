@@ -33,7 +33,7 @@ tracker:
 // The tier each requirements, tactical design and tactical implementation stage declares in its own GUIDE.
 export const STAGE_TIERS = {
   'stakeholder-analysis': 'implementation', 'subdomain-candidates': 'implementation', 'event-storming': 'implementation', 'subdomain-classification': 'implementation', 'bounded-context': 'high_performance', 'ubiquitous-language': 'implementation', 'requirements-fix': 'high_performance',
-  'domain-model': 'high_performance', 'aggregate-design': 'high_performance', 'application-service': 'implementation', 'integration-design': 'high_performance', 'context-boundary': 'high_performance',
+  'domain-model': 'high_performance', 'aggregate-design': 'high_performance', 'application-service': 'implementation', 'context-boundary': 'high_performance',
   'tactical-technology': 'low_performance', 'tactical-ui': 'low_performance', 'tactical-api': 'low_performance', 'tactical-data': 'low_performance', 'to-ticket': 'high_performance', 'tracker-publish': 'high_performance', 'tactical-code': 'implementation',
 };
 // The agent profile each tactical implementation stage runs under; every other stage runs as a plain workflow stage.

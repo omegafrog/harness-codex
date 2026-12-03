@@ -155,7 +155,7 @@ test('each requirements stage commits docs/specs of its plan set, bounded-contex
 // The tactical design stages commit the plan set's documents; the project's model rows and glossary only when the stage
 // reports them, so the project's own edits to those files are never swept into a stage commit.
 test('each tactical stage commits its own design, reported project artifacts, and approved rules on a dependency block', async () => {
-  assert.deepEqual(TACTICAL_DESIGN_STAGES, ['domain-model', 'aggregate-design', 'application-service', 'integration-design', 'context-boundary']);
+  assert.deepEqual(TACTICAL_DESIGN_STAGES, ['domain-model', 'aggregate-design', 'application-service', 'context-boundary']);
   assert.deepEqual(PRE_SPEC_STAGES, [...REQUIREMENTS_STAGES, ...TACTICAL_DESIGN_STAGES], 'one ordered list covers the requirements and tactical design flows');
   const root = await mkdtemp(join(tmpdir(), 'tactical-docs-'));
   const git = (...args) => execFileSync('git', ['-C', root, '-c', 'user.name=T', '-c', 'user.email=t@example.test', ...args], { encoding: 'utf8' }).trim();
@@ -215,9 +215,9 @@ test('each tactical stage commits its own design, reported project artifacts, an
     // A tactical stage that stops on an invalidated earlier decision keeps only the rule it added to requirements.md.
     await writeFile(join(root, 'docs/specs/set/requirements.md'), '# 요구사항 명세\n\n- 상태: fixed\n\n  - INV-07 신고는 하루 안에 닫힌다 — 출처: answers.json `q-1`\n');
     await writeFile(join(root, 'docs/specs/set/tactical-design.md'), '# 전술 설계\n\n## 4. 반쯤 쓴 절\n');
-    assert.match(await run('integration-design', 'blocked', [], 'DEPENDENCY_INCOMPLETE'), /^[0-9a-f]{40}$/);
+    assert.match(await run('application-service', 'blocked', [], 'DEPENDENCY_INCOMPLETE'), /^[0-9a-f]{40}$/);
     assert.deepEqual(lastFiles(), ['docs/specs/set/requirements.md']);
-    assert.equal(lastSubject(), 'integration-design: set');
+    assert.equal(lastSubject(), 'application-service: set');
     assert.match(git('status', '--short'), /M docs\/specs\/set\/tactical-design\.md/, 'the half-written section is not committed');
     assert.equal(await run('requirements-fix', 'blocked', [], 'DEPENDENCY_INCOMPLETE'), null, 'only tactical stages keep a rule when they block');
 

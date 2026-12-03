@@ -18,7 +18,7 @@ const done = (id, minute, extra = {}) => ({ status: 'completed', code: 'OK', exe
 test('only the completed design requires approval before tickets', async () => {
   const stages = { 'tactical-data': done('data-1', 10) };
   await assert.rejects(assertDesignApproval({ root: process.cwd(), state: { stages }, stage: 'to-ticket', planSetId: 'set' }), REFUSED);
-  for (const stage of ['aggregate-design', 'application-service', 'integration-design', 'context-boundary', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data']) {
+  for (const stage of ['aggregate-design', 'application-service', 'context-boundary', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data']) {
     await assertDesignApproval({ root: process.cwd(), state: { stages }, stage, planSetId: 'set' });
   }
   assert.equal(pendingDesignApproval(stages), 'to-ticket');
@@ -35,7 +35,7 @@ test('approval points route to the selected next stage', () => {
     assert.equal(routed.approval, 'design');
     assert.match(finishNext({ status: 'completed', code: 'OK', stageId: source, executionId: source }), /Do not start/);
   }
-  for (const [stageId, target] of [['domain-model', 'aggregate-design'], ['aggregate-design', 'application-service'], ['application-service', 'integration-design'], ['integration-design', 'context-boundary'], ['context-boundary', 'tactical-technology'], ['tactical-technology', 'tactical-ui'], ['tactical-ui', 'tactical-api'], ['tactical-api', 'tactical-data']]) {
+  for (const [stageId, target] of [['domain-model', 'aggregate-design'], ['aggregate-design', 'application-service'], ['application-service', 'context-boundary'], ['context-boundary', 'tactical-technology'], ['tactical-technology', 'tactical-ui'], ['tactical-ui', 'tactical-api'], ['tactical-api', 'tactical-data']]) {
     const next = finishNext({ status: 'completed', code: 'OK', stageId, executionId: stageId, designApprovalNeeded: false });
     assert.match(next, /without asking for stage approval/);
     assert.ok(next.includes(target));

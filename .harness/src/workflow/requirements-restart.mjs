@@ -37,7 +37,7 @@ export async function restartRequirements({ root, session, stageId }) {
       }
     }
     if (git('status', '--porcelain', '--untracked-files=all').trim()) throw new Error('Restart requires a clean project worktree and index');
-    const verification = ['integration-design', 'context-boundary'].includes(stageId)
+    const verification = stageId === 'context-boundary'
       && readContextDesign((await planSetDocument(root, record.plan_set_id, 'tactical-design.md')).text) !== null;
     const history = git('log', '--format=%H%x09%s').trim().split('\n').map((line) => line.split('\t'));
     const target = `${stageId}: ${record.plan_set_id}`;

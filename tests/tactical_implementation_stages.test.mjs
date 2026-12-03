@@ -23,7 +23,7 @@ test('tactical implementation is ordered after completed tactical design and rem
   assert.ok(TACTICAL_IMPLEMENTATION_STAGES.every((stage) => Object.values(WORKTREE_STAGE).includes(stage)));
   assert.ok(TACTICAL_IMPLEMENTATION_STAGES.every((stage) => !PRE_SPEC_STAGES.includes(stage)));
   assert.match(tacticalImplementationOrderViolation({}, 'tactical-technology'), /requires completed\/OK tactical design stage domain-model/);
-  const designed = Object.fromEntries(TACTICAL_DESIGN_STAGES.map((stage) => [stage, { status: 'completed', code: 'OK' }]));
+  const designed = Object.fromEntries(TACTICAL_DESIGN_STAGES.map((stage) => [stage, { status: 'completed', code: 'OK', merged_duties: true }]));
   assert.equal(tacticalImplementationOrderViolation(designed, 'tactical-technology'), null);
   assert.match(tacticalImplementationOrderViolation(designed, 'tactical-code'), /cannot start before tactical-technology/);
   const technical = { ...designed, 'tactical-technology': { status: 'completed', code: 'OK' } };
@@ -154,7 +154,7 @@ test('update removes every retired spec-me asset from an installed consumer and 
 
   // What nothing reads any more is neither installed nor required; what a live stage still links stays installed.
   const retiredSkills = [...RETIRED_SKILL_NAMES];
-  assert.deepEqual(retiredSkills.sort(), ['architecture-review', 'architecture-spec', 'beads', 'spec-me', ['skill', 'execution'].join('-')].sort());
+  assert.deepEqual(retiredSkills.sort(), ['architecture-review', 'architecture-spec', 'beads', 'domain-service', 'integration-design', 'spec-me', ['skill', 'execution'].join('-')].sort());
   for (const path of RETIRED_ASSET_PATHS) assert.equal(await readFile(join(root, path), 'utf8').catch(() => null), null, `fresh install excludes ${path}`);
   for (const name of retiredSkills) assert.equal(await readFile(join(sourceRoot, '.harness/internal-skills', name, 'GUIDE.md'), 'utf8').catch(() => null), null, `source no longer has ${name}`);
   const kept = ['product-spec', 'spec-review', 'technology-selection', 'to-ticket', 'plan-review', 'tracker-publish'].map((name) => `.harness/internal-skills/${name}/GUIDE.md`);
@@ -228,7 +228,7 @@ test('installed prepare command enforces the tactical implementation order', asy
   const flow = await consumerWorkflow(t, '요청 기능을 기존 tactical design에 따라 구현한다');
   const statePath = join(flow.workspace, '.io/runtime/orchestrator/state.json');
   const state = JSON.parse(await readFile(statePath, 'utf8'));
-  for (const stage of TACTICAL_DESIGN_STAGES) state.stages[stage] = { status: 'completed', code: 'OK', result_ref: `runtime/executions/${stage}/result.json` };
+  for (const stage of TACTICAL_DESIGN_STAGES) state.stages[stage] = { status: 'completed', code: 'OK', merged_duties: true, result_ref: `runtime/executions/${stage}/result.json` };
   state.current_stage = 'workflow-compose';
   await writeFile(statePath, JSON.stringify(state, null, 2) + '\n');
   const prepare = (stage) => execFileSync(process.execPath, [join(flow.workspace, '.harness/scripts/harness-prepare-input.mjs'), '--verbose', '--stage-id', stage], { cwd: flow.workspace, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
@@ -249,7 +249,7 @@ test('installed decisions are committed alone and the ticket stages wait for the
   const flow = await consumerWorkflow(t, 'server-only maintenance; UI와 API를 제외하고 저장할 상태가 없다');
   const statePath = join(flow.workspace, '.io/runtime/orchestrator/state.json');
   const state = JSON.parse(await readFile(statePath, 'utf8'));
-  for (const stage of TACTICAL_DESIGN_STAGES) state.stages[stage] = { status: 'completed', code: 'OK', result_ref: `runtime/executions/${stage}/result.json` };
+  for (const stage of TACTICAL_DESIGN_STAGES) state.stages[stage] = { status: 'completed', code: 'OK', merged_duties: true, result_ref: `runtime/executions/${stage}/result.json` };
   state.current_stage = 'workflow-compose';
   await writeFile(statePath, JSON.stringify(state, null, 2) + '\n');
 
@@ -316,7 +316,7 @@ test('an installed consumer can defer interrupted UI and prepare API with no fro
   const flow = await consumerWorkflow(t, '게시글 작성 웹 앱을 만든다');
   const statePath = join(flow.workspace, '.io/runtime/orchestrator/state.json');
   const state = JSON.parse(await readFile(statePath, 'utf8'));
-  for (const stage of TACTICAL_DESIGN_STAGES) state.stages[stage] = { status: 'completed', code: 'OK', result_ref: `runtime/executions/${stage}/result.json` };
+  for (const stage of TACTICAL_DESIGN_STAGES) state.stages[stage] = { status: 'completed', code: 'OK', merged_duties: true, result_ref: `runtime/executions/${stage}/result.json` };
   await writeFile(statePath, JSON.stringify(state));
   await flow.runStage('tactical-technology', { files: { [`docs/implementation/${flow.planSetId}/technology.md`]: 'Node\n' } });
   await flow.runStage('tactical-ui', { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '화면 설계 필요', expectCommit: false });
@@ -353,7 +353,7 @@ test('installed frontend design is dispatched independently and its brief enters
   t.after(async () => { if (previousBrowser === undefined) delete process.env.HARNESS_BROWSER_EXECUTABLE; else process.env.HARNESS_BROWSER_EXECUTABLE = previousBrowser; await rm(browserDirectory, { recursive: true, force: true }); });
   const statePath = join(flow.workspace, '.io/runtime/orchestrator/state.json');
   const state = JSON.parse(await readFile(statePath, 'utf8'));
-  for (const stage of TACTICAL_DESIGN_STAGES) state.stages[stage] = { status: 'completed', code: 'OK', result_ref: `runtime/executions/${stage}/result.json` };
+  for (const stage of TACTICAL_DESIGN_STAGES) state.stages[stage] = { status: 'completed', code: 'OK', merged_duties: true, result_ref: `runtime/executions/${stage}/result.json` };
   state.current_stage = 'workflow-compose';
   await writeFile(statePath, JSON.stringify(state));
   await flow.runStage('tactical-technology', { files: { [`docs/implementation/${flow.planSetId}/technology.md`]: 'Node\n' } });

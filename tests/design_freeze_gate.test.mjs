@@ -300,7 +300,7 @@ test('the guidance forbids new scope in every tactical and implementation-design
   const read = (path) => readFile(join(sourceRoot, path), 'utf8');
   const shared = await read('.harness/internal-skills/domain-model/references/deepening.md');
   assert.match(shared, /요구의 범위를 추가하지 않는다\.[\s\S]*범위 추가는 사용자가 요구사항 단계에서 결정한다/);
-  for (const stage of ['domain-model', 'aggregate-design', 'application-service', 'integration-design', 'context-boundary']) assert.match(await read(`.harness/internal-skills/${stage}/GUIDE.md`), /deepening\.md/, stage);
+  for (const stage of ['domain-model', 'aggregate-design', 'application-service', 'context-boundary']) assert.match(await read(`.harness/internal-skills/${stage}/GUIDE.md`), /deepening\.md/, stage);
   for (const stage of ['tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data']) assert.match(await read(`.harness/internal-skills/${stage}/GUIDE.md`), /## 범위 추가 금지[\s\S]*범위 질문/, stage);
   assert.match(await read('.harness/internal-skills/tactical-api/GUIDE.md'), /`근거` 열[\s\S]*UNTRACED_ITEM/);
   const toTicket = await read('.harness/internal-skills/to-ticket/GUIDE.md');
@@ -363,7 +363,7 @@ test('installed consumer: tactical-data must complete a binding, and to-ticket o
   const state = async () => JSON.parse(await readFile(statePath, 'utf8'));
   const prepare = (...args) => spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-prepare-input.mjs'), '--verbose', ...args], { cwd: workspace, encoding: 'utf8' });
   const seeded = await state();
-  for (const stage of TACTICAL_DESIGN_STAGES) seeded.stages[stage] = { status: 'completed', code: 'OK', result_ref: `runtime/executions/${stage}/result.json` };
+  for (const stage of TACTICAL_DESIGN_STAGES) seeded.stages[stage] = { status: 'completed', code: 'OK', result_ref: `runtime/executions/${stage}/result.json`, merged_duties: true };
   await writeFile(statePath, JSON.stringify(seeded, null, 2) + '\n');
   const spec = `docs/specs/${planSetId}`;
   await mkdir(join(workspace, spec), { recursive: true });

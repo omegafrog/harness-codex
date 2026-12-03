@@ -15,7 +15,7 @@ model_tier: high_performance
 - `wrong_citation`: 한 문서가 다른 문서의 결정·식별자·절을 인용하지만 실제 내용과 다르다.
 - `decision_not_propagated`: 문서에 이미 기록된 결정이 이를 적용해야 할 다른 문서에 반영되지 않았다.
 
-각 발견에는 충돌하는 진술을 `statements`에 적는다. `quote`는 해당 문서에서 그대로 복사한 문장이어야 한다(공백 차이는 허용되지만 글자는 같아야 한다). 문서에 없는 문장을 만들거나 바꿔 쓰면 발견 전체가 버려진다. `owner_stage`는 그 진술을 고쳐야 할 가장 앞선 소유 단계다: `requirements-fix`, `bounded-context`, `domain-model`, `aggregate-design`, `application-service`, `integration-design`, `context-boundary`, `tactical-technology`, `tactical-ui`, `tactical-api`, `tactical-data` 중 하나.
+각 발견에는 충돌하는 진술을 `statements`에 적는다. `quote`는 해당 문서에서 그대로 복사한 문장이어야 한다(공백 차이는 허용되지만 글자는 같아야 한다). 문서에 없는 문장을 만들거나 바꿔 쓰면 발견 전체가 버려진다. `owner_stage`는 그 진술을 고쳐야 할 가장 앞선 소유 단계다: `requirements-fix`, `bounded-context`, `domain-model`, `aggregate-design`, `application-service`, `context-boundary`, `tactical-technology`, `tactical-ui`, `tactical-api`, `tactical-data` 중 하나.
 
 이미 결정이 기록된 충돌은 `recorded_decision`에 그 결정을 한 문장으로 적고 `user_decision_needed`를 `false`로 둔다. 기록된 결정이 없어 사용자가 골라야 하는 충돌은 `recorded_decision`을 `null`로 두고 `user_decision_needed`를 `true`로 둔 뒤 `options`에 선택지마다 `label`(짧은 이름)과 `effect`(그 선택이 문서를 어떻게 바꾸는지)를 적는다.
 

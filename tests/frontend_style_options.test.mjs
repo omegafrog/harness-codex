@@ -135,7 +135,7 @@ test('the installed frontend-design-brief stage returns the style question only 
   const statePath = join(flow.workspace, '.io/runtime/orchestrator/state.json');
   const state = JSON.parse(await readFile(statePath, 'utf8'));
   const { TACTICAL_DESIGN_STAGES } = await import('../.harness/src/workflow/worktree-stages.mjs');
-  for (const stage of TACTICAL_DESIGN_STAGES) state.stages[stage] = { status: 'completed', code: 'OK', result_ref: `runtime/executions/${stage}/result.json` };
+  for (const stage of TACTICAL_DESIGN_STAGES) state.stages[stage] = { status: 'completed', code: 'OK', merged_duties: true, result_ref: `runtime/executions/${stage}/result.json` };
   Object.assign(state.stages['context-boundary'], { execution_id: 'boundary-approved', finished_at: '2026-01-01T00:00:00.000Z' });
   state.stages['tactical-technology'] = { status: 'failed', execution_id: 'previous-attempt', design_approval: { stage_id: 'context-boundary', execution_id: 'boundary-approved' } };
   state.current_stage = 'workflow-compose';

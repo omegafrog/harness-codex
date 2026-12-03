@@ -9,7 +9,7 @@ import { PRE_SPEC_STAGES, REQUIREMENTS_STAGES, TACTICAL_DESIGN_STAGES, nextRequi
 import { consumerWorkflow, sourceRoot } from './support/consumer-workflow.mjs';
 
 const read = (path) => readFile(join(sourceRoot, path), 'utf8');
-const done = { status: 'completed', code: 'OK', result_ref: 'runtime/executions/x/result.json' };
+const done = { status: 'completed', code: 'OK', result_ref: 'runtime/executions/x/result.json', merged_duties: true };
 const completed = (ids) => Object.fromEntries(ids.map((id) => [id, { ...done }]));
 const script = (workspace, name, args) => spawnSync(process.execPath, [join(workspace, '.harness/scripts', name), ...args], { cwd: workspace, encoding: 'utf8' });
 const REQUEST = '게시글 삭제 기능을 추가해줘';
@@ -31,7 +31,7 @@ test('the order guard names the first earlier flow stage that is not completed a
   assert.equal(nextRequiredPreSpecStage(gap, 'spec-me'), 'event-storming', 'a stage missing from the middle is the next required one');
   // Only a completed stage with code OK counts.
   for (const entry of [{ status: 'waiting', code: 'USER_DECISION_REQUIRED', result_ref: 'r' }, { status: 'blocked', code: 'INPUT_MISSING', result_ref: 'r' }, { status: 'running' }, { status: 'failed', code: 'EXECUTION_ERROR' }]) {
-    assert.equal(nextRequiredPreSpecStage({ ...completed(PRE_SPEC_STAGES), 'integration-design': entry }, 'spec-me'), 'integration-design', `${entry.status} is not completed`);
+    assert.equal(nextRequiredPreSpecStage({ ...completed(PRE_SPEC_STAGES), 'context-boundary': entry }, 'spec-me'), 'context-boundary', `${entry.status} is not completed`);
   }
   // A stage that already recorded a result is a resume, a user revision or a revision return of started work.
   assert.equal(nextRequiredPreSpecStage({ ...completed(REQUIREMENTS_STAGES), 'spec-me': { status: 'waiting', code: 'USER_DECISION_REQUIRED', result_ref: 'r' } }, 'spec-me'), null);
@@ -73,7 +73,7 @@ test('an installed consumer retires spec-me and requires tactical design before 
   const head = treeGit('rev-parse', 'HEAD').trim();
   retired();
   refused('aggregate-design', 'domain-model');
-  refused('integration-design', 'domain-model');
+  refused('context-boundary', 'domain-model');
   const state = JSON.parse(await readFile(stateFile, 'utf8'));
   assert.equal(state.stages['spec-me'], undefined);
   assert.equal(state.current_stage, 'bounded-context');

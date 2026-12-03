@@ -27,7 +27,6 @@ export const STAGE_REFERENCES = {
   'domain-model': tactical,
   'aggregate-design': tactical,
   'application-service': tactical,
-  'integration-design': tactical,
   'context-boundary': tactical,
   // The GUIDE's first implementation step reads this before any code change; inlined, it costs no call.
   'tactical-code': [{ path: `${SKILLS}/implement/references/ponytail.md` }],

@@ -21,18 +21,17 @@ test('a stale result is not current and the order guards re-run stale stages in 
   assert.equal(isCurrentStage({ status: 'blocked', code: 'DEPENDENCY_INCOMPLETE' }), false);
   assert.deepEqual(REWIND_STAGES.slice(-6), ['context-boundary', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'to-ticket']);
 
-  // Tactical design: aggregate-design was reopened for context-boundary; application-service..integration-design completed before.
-  const mark = stale('aggregate-design', 'context-boundary', ['aggregate-design', 'application-service', 'integration-design', 'context-boundary']);
+  // Tactical design: aggregate-design was reopened for context-boundary; application-service completed before.
+  const mark = stale('aggregate-design', 'context-boundary', ['aggregate-design', 'application-service', 'context-boundary']);
   const stages = Object.fromEntries(PRE_SPEC_STAGES.map((id) => [id, { ...done }]));
-  stages['application-service'] = { ...done, stale: mark }; stages['integration-design'] = { ...done, stale: mark };
+  stages['application-service'] = { ...done, stale: mark };
   stages['context-boundary'] = { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', result_ref: 'r', stale: mark };
   // A stage that already recorded a result normally resumes freely; a stale one does not.
   assert.equal(nextRequiredPreSpecStage(stages, 'application-service'), null, 'the first stale stage follows a current one');
-  assert.equal(nextRequiredPreSpecStage(stages, 'integration-design'), 'application-service');
-  assert.match(preSpecOrderViolation(stages, 'integration-design'), /integration-design cannot start before application-service: application-service is stale, because aggregate-design was reopened for context-boundary\. Re-run the stale stages in order/);
+  assert.match(preSpecOrderViolation(stages, 'context-boundary'), /context-boundary cannot start before application-service: application-service is stale, because aggregate-design was reopened for context-boundary\. Re-run the stale stages in order/);
   assert.equal(nextRequiredPreSpecStage(stages, 'context-boundary'), 'application-service');
   stages['application-service'] = { ...done };
-  assert.equal(nextRequiredPreSpecStage(stages, 'integration-design'), null);
+  assert.equal(nextRequiredPreSpecStage(stages, 'context-boundary'), null);
 
   // Legacy state: a completed domain-service entry loads, is ignored for ordering, and its owner id maps to aggregate-design.
   const legacy = Object.fromEntries(PRE_SPEC_STAGES.map((id) => [id, { status: 'completed', code: 'OK' }]));
@@ -45,6 +44,12 @@ test('a stale result is not current and the order guards re-run stale stages in 
   const before = Object.fromEntries(PRE_SPEC_STAGES.map((id) => [id, { status: 'completed', code: 'OK' }]));
   assert.equal(nextRequiredPreSpecStage(before, 'application-service'), 'aggregate-design');
   assert.equal(legacyMergedStages(before)['aggregate-design'].stale.reopened_for, 'merged-domain-service');
+  // A context-boundary that completed before integration-design was merged into it is stale too, unless integration-design completed.
+  const merged = { ...before, 'aggregate-design': { status: 'completed', code: 'OK', merged_duties: true } };
+  assert.equal(legacyMergedStages(merged)['context-boundary'].stale.reopened_for, 'merged-integration-design');
+  assert.equal(isCurrentStage(legacyMergedStages(merged)['context-boundary']), false);
+  assert.equal(legacyMergedStages({ ...merged, 'integration-design': { status: 'completed', code: 'OK' } })['context-boundary'].stale, undefined);
+  assert.equal(canonicalStageId('integration-design'), 'application-service');
   const withService = { ...before, 'domain-service': { status: 'completed', code: 'OK' } };
   assert.equal(nextRequiredPreSpecStage(withService, 'application-service'), null);
 
@@ -264,7 +269,7 @@ test('installed consumer: every refusal after a blocked DEPENDENCY_INCOMPLETE po
   const attempts = () => [
     prepare('--stage-id', 'application-service', '--user-revision', 'true', '--feedback', 'x'),
     prepare('--stage-id', 'application-service', '--restart-requirements', 'true'),
-    prepare('--stage-id', 'integration-design'),
+    prepare('--stage-id', 'context-boundary'),
   ].map(refused);
   const check = (errors, expected) => {
     for (const error of errors) {
@@ -324,7 +329,7 @@ test('installed consumer: a stage blocked by ENVIRONMENT_UNAVAILABLE is retried 
   const attempts = [
     prepare('--stage-id', 'application-service', '--user-revision', 'true', '--feedback', 'x'),
     prepare('--stage-id', 'application-service', '--restart-requirements', 'true'),
-    prepare('--stage-id', 'integration-design'),
+    prepare('--stage-id', 'context-boundary'),
     prepare('--stage-id', 'to-ticket', '--user-revision', 'true', '--feedback', 'scope narrowed'),
     prepare('--stage-id', 'to-ticket', '--restart', 'true'),
     prepare('--stage-id', 'tactical-api', '--user-revision', 'true', '--feedback', 'scope narrowed'),

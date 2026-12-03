@@ -38,6 +38,7 @@ export const WORKTREE_STAGE = Object.freeze({
   HARNESS_RECOVER: 'harness-recover',
   IMPLEMENT: 'implement',
   IMPLEMENT_WRAPPER: 'implement-wrapper',
+  // Legacy id: the integration-design stage was merged into context-boundary; it stays a valid id, in no flow list.
   INTEGRATION_DESIGN: 'integration-design',
   KNOWLEDGE_HARVEST: 'knowledge-harvest',
   MAINTAIN_VERIFICATION: 'maintain-verification',
@@ -92,7 +93,12 @@ export const currentTacticalDesignPath = (path) => typeof path === 'string'
   : path;
 
 // Retired stage ids that an older record may name, with the stage that took over their duties.
-const LEGACY_STAGE_ALIASES = Object.freeze({ [WORKTREE_STAGE.DOMAIN_SERVICE]: WORKTREE_STAGE.AGGREGATE_DESIGN });
+// integration-design only reviewed and routed work back, so a gap it owned belongs to application-service, the earliest stage that
+// edits the Application Service rows and ports it checked; context-boundary is a review and cannot take handbacks.
+const LEGACY_STAGE_ALIASES = Object.freeze({
+  [WORKTREE_STAGE.DOMAIN_SERVICE]: WORKTREE_STAGE.AGGREGATE_DESIGN,
+  [WORKTREE_STAGE.INTEGRATION_DESIGN]: WORKTREE_STAGE.APPLICATION_SERVICE,
+});
 export const canonicalStageId = (id) => LEGACY_STAGE_ALIASES[id] ?? id;
 
 // The tactical design flow runs after the requirements flow (bounded-context fixes requirements.md), one stage per step. Every stage fills its own
@@ -101,7 +107,6 @@ export const TACTICAL_DESIGN_STAGES = Object.freeze([
   WORKTREE_STAGE.DOMAIN_MODEL,
   WORKTREE_STAGE.AGGREGATE_DESIGN,
   WORKTREE_STAGE.APPLICATION_SERVICE,
-  WORKTREE_STAGE.INTEGRATION_DESIGN,
   WORKTREE_STAGE.CONTEXT_BOUNDARY,
 ]);
 
@@ -161,19 +166,27 @@ export function designTargetBlocker(stages, sourceId) {
   return { stage: target, code: entry.code, owner: entry.stale?.owner_stage ?? null };
 }
 
-// An aggregate-design that completed before it absorbed the domain-service duties has never produced them. Unless the old
-// domain-service stage completed with OK, that result is stale and the stage re-runs in order. Completions of the merged stage
-// carry `merged_duties`. Returns the same object when nothing changes.
+// A stage that completed before it absorbed another stage's duties has never produced them. Unless the old stage completed with OK,
+// that result is stale and the stage re-runs in order. aggregate-design absorbed domain-service and context-boundary absorbed
+// integration-design. Completions of a merged stage carry `merged_duties`. Returns the same object when nothing changes.
 export const MERGED_DUTIES_REOPEN = 'merged-domain-service';
+export const MERGED_INTEGRATION_REOPEN = 'merged-integration-design';
+const MERGES = Object.freeze([
+  { survivor: WORKTREE_STAGE.AGGREGATE_DESIGN, absorbed: WORKTREE_STAGE.DOMAIN_SERVICE, reopened_for: MERGED_DUTIES_REOPEN, reason: 'merged_domain_service' },
+  { survivor: WORKTREE_STAGE.CONTEXT_BOUNDARY, absorbed: WORKTREE_STAGE.INTEGRATION_DESIGN, reopened_for: MERGED_INTEGRATION_REOPEN, reason: 'merged_integration_design' },
+]);
 export function legacyMergedStages(stages, now = new Date().toISOString()) {
-  const entry = stages?.[WORKTREE_STAGE.AGGREGATE_DESIGN];
-  if (!isCurrentStage(entry) || entry.merged_duties === true) return stages;
-  const legacy = stages[WORKTREE_STAGE.DOMAIN_SERVICE];
-  if (legacy?.status === 'completed' && legacy.code === 'OK') return stages;
-  const rerunOrder = TACTICAL_DESIGN_STAGES.slice(TACTICAL_DESIGN_STAGES.indexOf(WORKTREE_STAGE.AGGREGATE_DESIGN)).filter((id, index) => index === 0 || stages[id]);
-  const mark = { owner_stage: WORKTREE_STAGE.AGGREGATE_DESIGN, blocked_stage: rerunOrder.at(-1), reopened_for: MERGED_DUTIES_REOPEN, rerun_order: rerunOrder, marked_at: now, reason: 'merged_domain_service' };
-  const next = { ...stages, [WORKTREE_STAGE.AGGREGATE_DESIGN]: { ...entry, stale: mark } };
-  for (const id of rerunOrder.slice(1)) if (isCurrentStage(stages[id])) next[id] = { ...stages[id], stale: mark };
+  let next = stages;
+  for (const { survivor, absorbed, reopened_for, reason } of MERGES) {
+    const entry = next?.[survivor];
+    if (!isCurrentStage(entry) || entry.merged_duties === true) continue;
+    const legacy = next[absorbed];
+    if (legacy?.status === 'completed' && legacy.code === 'OK') continue;
+    const rerunOrder = TACTICAL_DESIGN_STAGES.slice(TACTICAL_DESIGN_STAGES.indexOf(survivor)).filter((id, index) => index === 0 || next[id]);
+    const mark = { owner_stage: survivor, blocked_stage: rerunOrder.at(-1), reopened_for, rerun_order: rerunOrder, marked_at: now, reason };
+    next = { ...next, [survivor]: { ...entry, stale: mark } };
+    for (const id of rerunOrder.slice(1)) if (isCurrentStage(next[id])) next[id] = { ...next[id], stale: mark };
+  }
   return next;
 }
 
