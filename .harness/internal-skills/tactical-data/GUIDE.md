@@ -44,7 +44,7 @@ model_tier: low_performance
 
 ## 산출물
 
-매번 `docs/implementation/<plan-set-id>/data.md`에 적용 범위와 근거 및 인프라 바인딩을 기록한다. 필요하면 데이터 소유자, 필요한 entity/value shape, 저장·일관성 경계, migration/retention 제약을 포함한다. 적용이 없으면 사용자 요청·전술 설계 또는 관찰한 codebase 근거를 남긴다. 질문은 한 묶음의 `action_required/USER_DECISION_REQUIRED`로 반환한다. 입력 누락은 `blocked/INPUT_MISSING`으로 반환한다. 실행기가 완료 시 이 stage 소유 문서만 자동 commit한다. 업무 규칙이나 Spec 문서를 만들지 않는다.
+문서는 [템플릿](references/template.md)의 절 목록을 그대로 유지해 채운다. 현재 결정만 적고 재검토·재확인 서술, 변경 없음 메모, 변경 이력, 상류 변경 해설, 조사한 저장소의 commit hash는 쓰지 않는다. 새 주제나 AS는 기존 표의 행으로 더하고 새 `##` 절을 만들지 않는다. 재실행은 행을 제자리에서 고치고 더는 해당하지 않는 행을 삭제한다. `docs/implementation/<plan-set-id>/data.md`에 적용 범위와 근거 및 인프라 바인딩을 기록한다. 필요하면 데이터 소유자, 필요한 entity/value shape, 저장·일관성 경계, migration/retention 제약을 포함한다. 적용이 없으면 사용자 요청·전술 설계 또는 관찰한 codebase 근거를 남긴다. 질문은 한 묶음의 `action_required/USER_DECISION_REQUIRED`로 반환한다. 입력 누락은 `blocked/INPUT_MISSING`으로 반환한다. 실행기가 완료 시 이 stage 소유 문서만 자동 commit한다. 업무 규칙이나 Spec 문서를 만들지 않는다.
 
 앞선 전술 설계 stage의 산출물이 부족해 진행할 수 없으면 `blocked/DEPENDENCY_INCOMPLETE`로 반환하고 `result.owner_stage`(빈틈을 소유한 가장 앞 stage)와 `result.dependency_gap`(그 stage가 추가하거나 고쳐야 할 내용과 근거)을 반드시 적는다. 실행기는 둘이 없으면 반려하며, orchestrator가 사용자에게 묻지 않고 그 stage를 다시 열어 이 stage까지 순서대로 다시 진행한다. 업무 결정이 필요하면 이 코드가 아니라 `USER_DECISION_REQUIRED` 질문을 쓴다. `result.dependency_gap`에는 이번 검토 전체에서 찾은 빈틈을 모두 담고, 각 빈틈에 소유 요소 ID를 붙이며 `owner_stage`는 그중 가장 앞 소유 stage로 한다. 한 번에 일부만 돌려보내 하위 stage를 반복 재실행하지 않는다.
 

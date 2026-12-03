@@ -13,7 +13,7 @@ model_tier: low_performance
 
 사용자 요청, `CONTEXT.md`, 완료된 tactical design 산출물을 확인한다. 먼저 현행 저장소의 runtime, framework, dependency, 테스트 명령, 배포·운영 안내를 [code-research](../code-research/GUIDE.md)로 `code_researcher`에게 맡겨 조사한다. 사용 중인 stack은 유효한 후보로 포함한다. 이미 요구를 충족하는 기술 결정은 재사용하고 불필요한 선택은 만들지 않는다.
 
-`.harness/internal-skills/technology-selection/GUIDE.md`의 기준 도출·후보 비교·공신력 있는 근거·불확실성 구분 원칙을 적용한다. 실행 환경이 달라지거나 운영 책임·비용·보안·데이터 제어·성능이 달라지는 중요 선택만 다룬다. 기존 stack을 유지하면 근거와 예외를 기록한다. 자료로 판정할 수 없는 중요한 선택만 한국어 한 묶음의 질문으로 반환한다. 답변을 요구하지 않은 기본값으로 기록하지 않는다.
+`.harness/internal-skills/technology-selection/GUIDE.md`의 기준 도출·후보 비교·공신력 있는 근거·불확실성 구분 원칙을 적용한다. 실행 환경이 달라지거나 운영 책임·비용·보안·데이터 제어·성능이 달라지는 중요 선택만 다룬다. 기존 stack을 유지하면 체크리스트 행에 근거와 예외를 적는다. 자료로 판정할 수 없는 중요한 선택만 한국어 한 묶음의 질문으로 반환한다. 답변을 요구하지 않은 기본값으로 기록하지 않는다.
 
 ## 구현 기술 결정과 면담 완료 조건
 
@@ -39,7 +39,7 @@ model_tier: low_performance
 
 ## 산출물
 
-매번 `docs/implementation/<plan-set-id>/technology.md`에 체크리스트의 적용 판정과 확정된 stack 및 버전 범위, 실제 실행·검증 명령과 전제, 필요한 후보, 요구 기준, 출처/확인일, 선택 근거·결정 주체, 수용한 단점을 한국어로 기록한다. 구현에 필수인 미결정은 면담에서 해소하며, 비차단 불확실성은 명시한다. 계획 ID는 현재 worktree의 canonical `plan_set_id`를 사용한다. 필요하고 확인된 실행 방법 또는 infrastructure 전제가 달라질 때만 project-owned `.harness/agents/EXEC.md`의 관련 지침도 갱신한다. 실행기가 완료 시 이 두 stage-owned 문서 경로만 자동 commit한다. 다른 파일을 수정하지 않는다.
+문서는 [템플릿](references/template.md)의 절 목록을 그대로 유지해 채운다. 현재 결정만 적고 재검토·재확인 서술, 변경 없음 메모, 변경 이력, 상류 변경 해설, 조사한 저장소의 commit hash는 쓰지 않는다. 새 주제나 AS는 기존 표의 행으로 더하고 새 `##` 절을 만들지 않는다. 재실행은 행을 제자리에서 고치고 더는 해당하지 않는 행을 삭제한다. `docs/implementation/<plan-set-id>/technology.md`에 체크리스트의 적용 판정과 확정된 stack 및 버전 범위, 실제 실행·검증 명령과 전제, 필요한 후보, 요구 기준, 출처/확인일, 선택 근거·결정 주체, 수용한 단점을 한국어로 기록한다. 구현에 필수인 미결정은 면담에서 해소하며, 비차단 불확실성은 명시한다. 계획 ID는 현재 worktree의 canonical `plan_set_id`를 사용한다. 필요하고 확인된 실행 방법 또는 infrastructure 전제가 달라질 때만 project-owned `.harness/agents/EXEC.md`의 관련 지침도 갱신한다. 실행기가 완료 시 이 두 stage-owned 문서 경로만 자동 commit한다. 다른 파일을 수정하지 않는다.
 
 Freeze가 읽는 표의 열 이름은 `항목 | 판정 | 결정·근거`다. `runtime`, `language-build`, `server-api`, `ui`, `storage`, `storage-access`, `migration`, `transactions`, `outbound`, `unit-test-tool`, `unit-test-cli`를 각각 한 행에 적는다. `SETTLED` 행에는 구체 결정과 근거를, `NOT_APPLICABLE` 행에는 적용되지 않는 이유를 적는다. 저장소 엔진은 `storage`에, 접근 client/driver/ORM 또는 파일 접근 방식은 `storage-access`에 적는다. 선언한 outbound 포트가 저장소 포트뿐이면 `outbound`에 해당 포트가 재사용할 저장 기술을 기록한다. 테스트 CLI는 모듈·인자까지 실제로 실행할 명령을 적는다. 서버/API 또는 UI를 framework 없이 구현하는 경우에도 구현 방식과 실행 명령을 `SETTLED`로 기록한다.
 

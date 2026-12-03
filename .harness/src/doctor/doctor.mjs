@@ -123,6 +123,7 @@ async function inspectExecutionAssets(root, diagnostics, sourceCheckout) {
     ...['tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'tactical-code', 'to-ticket', 'plan-review'].map((name) => `.harness/internal-skills/${name}/GUIDE.md`),
     ...['split', 'revision', 'execution-evidence', 'github-issue-template'].map((name) => `.harness/internal-skills/to-ticket/references/${name}.md`),
     '.harness/internal-skills/domain-model/references/template.md',
+    ...['tactical-technology', 'tactical-api', 'tactical-data'].map((name) => `.harness/internal-skills/${name}/references/template.md`),
     '.harness/internal-skills/domain-model/references/legacy-template.md',
     '.harness/internal-skills/domain-model/references/deepening.md',
     ...['bootstrap', 'render'].map((name) => `.harness/tools/plantuml-${name}.mjs`),

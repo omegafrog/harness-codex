@@ -28,6 +28,9 @@ export const STAGE_REFERENCES = {
   'aggregate-design': tactical,
   'application-service': tactical,
   'context-boundary': tactical,
+  'tactical-technology': [{ path: `${SKILLS}/tactical-technology/references/template.md` }],
+  'tactical-api': [{ path: `${SKILLS}/tactical-api/references/template.md` }],
+  'tactical-data': [{ path: `${SKILLS}/tactical-data/references/template.md` }],
   // The GUIDE's first implementation step reads this before any code change; inlined, it costs no call.
   'tactical-code': [{ path: `${SKILLS}/implement/references/ponytail.md` }],
 };
