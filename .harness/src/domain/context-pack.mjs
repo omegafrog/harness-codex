@@ -13,7 +13,6 @@ const STAGE_KINDS = {
   'requirements-fix': ['actor', 'biz', 'rule', 'exception', 'event', 'policy', 'transition'],
   'domain-model': ['actor', 'biz', 'rule', 'exception', 'event'],
   'aggregate-design': ['biz', 'rule', 'exception', 'transition'],
-  'domain-service': ['rule', 'policy', 'event'],
   'application-service': ['actor', 'biz', 'policy', 'rule'],
   'integration-design': ['event', 'policy'],
   'context-boundary': ['subdomain', 'biz', 'rule', 'event', 'policy'],

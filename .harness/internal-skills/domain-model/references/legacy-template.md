@@ -8,7 +8,7 @@
 |---|---|
 | `domain-model` | 문서를 만들고 `## 1. 모델 후보`를 쓴다. 기존 모델 조사, 모델링 깊이, Entity·Value Object·외부 시스템 후보, BIZ·INV·EX의 모델 매핑을 기록한다 |
 | `aggregate-design` | `## 2. Aggregate`를 쓴다. Aggregate, 규칙마다 강제하는 행위, Aggregate에 걸친 규칙의 일관성 결정을 기록한다 |
-| `domain-service` | `## 3. Domain Service`를 쓴다. 어떤 Entity·Value Object도 자연스럽게 소유하지 못하는 도메인 판단만 둔다 |
+| `aggregate-design` | `## 3. Domain Service`를 쓴다. 어떤 Entity·Value Object도 자연스럽게 소유하지 못하는 도메인 판단만 둔다 |
 | `application-service` | `## 4. Application Service`를 쓴다. 업무마다 호출 순서, transaction 경계, Repository, 외부 효과를 기록한다 |
 | `integration-design` | `## 5. 통합 설계`를 쓴다. 컨텍스트 사이의 명령·응답·이벤트와 통신 방식을 기록한다 |
 | `context-boundary` | `## 6. 컨텍스트 경계`를 쓴다. 각 관계의 모델 보호 패턴, 의존 형태, 경계 강제 방식을 근거와 함께 기록한다 |
@@ -153,7 +153,7 @@ Domain Service는 `2.2`에서 `Domain Service`로 넘긴 규칙만 맡고 조율
 |---|---|---|---|---|---|
 | DEC-01 | domain-model | 게시글 | 기존 게시글 모델을 확장한다 | 새 게시물 모델 | `src/community/post.ts:12`, BIZ-01 |
 | DEC-02 | aggregate-design | CON-01 | 게시글과 신고를 분리하고 최종 일관성을 쓴다 | 하나로 병합 | answers.json `<question_id>` |
-| DEC-03 | domain-service | DS-01 | 중복 신고 판정을 Domain Service로 둔다 | 신고 Aggregate에 이력 보관 | INV-04 |
+| DEC-03 | aggregate-design | DS-01 | 중복 신고 판정을 Domain Service로 둔다 | 신고 Aggregate에 이력 보관 | INV-04 |
 | DEC-04 | application-service | AS-03 | 신고 닫기를 별도 transaction으로 둔다 | 삭제와 같은 transaction | CON-01 |
 | DEC-05 | integration-design | INT-01 | 이벤트로 전달한다 | 동기 호출 | answers.json `<question_id>`, CONTEXT-MAP.md `## 3` |
 ````

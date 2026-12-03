@@ -743,7 +743,7 @@ test('installed compose uses the setup baseline and preserves workflow transitio
     assert.throws(() => execFileSync(process.execPath, planCommand, { cwd: tree.workspace, stdio: 'pipe' }), /to-ticket requires completed\/OK tactical design stage domain-model/);
     const settledPath = join(tree.session_directory, 'runtime/orchestrator/state.json');
     const settledState = JSON.parse(await readFile(settledPath, 'utf8'));
-    for (const stage of ['domain-model', 'aggregate-design', 'domain-service', 'application-service', 'integration-design', 'context-boundary', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data']) settledState.stages[stage] = { status: 'completed', code: 'OK', result_ref: `runtime/executions/${stage}/result.json` };
+    for (const stage of ['domain-model', 'aggregate-design', 'application-service', 'integration-design', 'context-boundary', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data']) settledState.stages[stage] = { status: 'completed', code: 'OK', result_ref: `runtime/executions/${stage}/result.json` };
     await mkdir(join(tree.session_directory, 'runtime/executions/tactical-ui'), { recursive: true });
     await writeFile(join(tree.session_directory, 'runtime/executions/tactical-ui/result.json'), JSON.stringify({ artifacts: [], summary: 'UI 없음' }));
     await writeFile(settledPath, JSON.stringify(settledState, null, 2) + '\n');

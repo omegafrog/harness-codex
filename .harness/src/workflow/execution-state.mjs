@@ -5,7 +5,7 @@ import { resolveSkillSession, readSkillSessionJson } from './stage-runtime.mjs';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { currentClaudeHost, refreshWorkflowProgress } from './startup-state.mjs';
 import { parseWorktreeRecord, recordWorktreeStage } from './worktrees.mjs';
-import { REQUIREMENTS_REVISION_STAGES, WORKTREE_STAGE, preSpecOrderViolation, tacticalImplementationOrderViolation } from './worktree-stages.mjs';
+import { REQUIREMENTS_REVISION_STAGES, WORKTREE_STAGE, legacyMergedStages, preSpecOrderViolation, tacticalImplementationOrderViolation } from './worktree-stages.mjs';
 import { clearReopenCounts, markRequirementsRevision, recordReopen, resolveReopen, retainUnchangedStages, revalidationTree } from './stage-reopen.mjs';
 import { assertDesignApproval, assertRequirementsApproval } from './user-inputs.mjs';
 import { assertTacticalDesignGate } from './domain-model-gate.mjs';
@@ -95,6 +95,7 @@ export async function recordExecutionState({ root, input, binding, status, code 
     if (state && input.context?.workflow_ref && state.workflow_ref !== input.context.workflow_ref) throw new Error('Workflow reference mismatch');
     if (status === 'running' && input.skill === 'workflow-compose' && state && ACTIVE_WORKFLOW_STATES.has(state.status) && state.stages?.[stage]?.status !== 'running') throw new Error('Workflow already active');
     state ||= { schema_version: 1, workflow_ref: null, stages: {} };
+    state.stages = legacyMergedStages(state.stages);
     const previousParent = state.orchestrator_session_id || null;
     if (input.context?.worktree_ref) delete state.codex_session_id;
     else if (codexSessionId) state.codex_session_id = codexSessionId;
@@ -160,7 +161,7 @@ export async function recordExecutionState({ root, input, binding, status, code 
       if (revision || reopen?.reason === 'dependency_gap') rewindTree = await revalidationTree(root);
     }
     const priorWorkflowStatus = previous?.prior_workflow_status ?? (input.skill === 'workflow-compose' && state.status !== 'running' ? state.status : null);
-    const entry = { ...previous, status, execution_id: input.execution_id, model: binding.model, reasoning_effort: binding.reasoning_effort, code, result_ref, result_session_directory: input.session_directory, reason, updated_at: now };
+    const entry = { ...previous, ...(stage === WORKTREE_STAGE.AGGREGATE_DESIGN && status === 'completed' && code === 'OK' ? { merged_duties: true } : {}), status, execution_id: input.execution_id, model: binding.model, reasoning_effort: binding.reasoning_effort, code, result_ref, result_session_directory: input.session_directory, reason, updated_at: now };
     if (stage === WORKTREE_STAGE.TACTICAL_CODE && input.context?.requirements_revision_id) entry.requirements_revision_id = input.context.requirements_revision_id;
     if (instruction_delivery) { entry.instruction_delivery = instruction_delivery; if (instruction_delivery.phase) entry.phase = instruction_delivery.phase; }
     if (status === 'running') {

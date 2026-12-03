@@ -139,7 +139,7 @@ async function verify(projectRoot, options) {
       await stat(join(projectRoot, ".harness", "internal-skills", name, "GUIDE.md"));
     }
     await stat(join(projectRoot, ".harness", "internal-skills", "requirements-fix", "references", "template.md"));
-    for (const name of ["domain-model", "aggregate-design", "domain-service", "application-service", "integration-design", "context-boundary"]) {
+    for (const name of ["domain-model", "aggregate-design", "application-service", "integration-design", "context-boundary"]) {
       await stat(join(projectRoot, ".harness", "internal-skills", name, "GUIDE.md"));
     }
     for (const name of ["tactical-technology", "tactical-ui", "tactical-api", "tactical-data", "tactical-code"]) {

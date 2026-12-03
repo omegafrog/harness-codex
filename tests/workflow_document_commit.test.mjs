@@ -155,7 +155,7 @@ test('each requirements stage commits docs/specs of its plan set, bounded-contex
 // The tactical design stages commit the plan set's documents; the project's model rows and glossary only when the stage
 // reports them, so the project's own edits to those files are never swept into a stage commit.
 test('each tactical stage commits its own design, reported project artifacts, and approved rules on a dependency block', async () => {
-  assert.deepEqual(TACTICAL_DESIGN_STAGES, ['domain-model', 'aggregate-design', 'domain-service', 'application-service', 'integration-design', 'context-boundary']);
+  assert.deepEqual(TACTICAL_DESIGN_STAGES, ['domain-model', 'aggregate-design', 'application-service', 'integration-design', 'context-boundary']);
   assert.deepEqual(PRE_SPEC_STAGES, [...REQUIREMENTS_STAGES, ...TACTICAL_DESIGN_STAGES], 'one ordered list covers the requirements and tactical design flows');
   const root = await mkdtemp(join(tmpdir(), 'tactical-docs-'));
   const git = (...args) => execFileSync('git', ['-C', root, '-c', 'user.name=T', '-c', 'user.email=t@example.test', ...args], { encoding: 'utf8' }).trim();
@@ -204,7 +204,7 @@ test('each tactical stage commits its own design, reported project artifacts, an
     // Only context-boundary may commit the context map.
     await writeFile(join(root, 'CONTEXT-MAP.md'), '# Context map\n\n| 바뀐 관계 |\n');
     await writeFile(join(root, 'docs/specs/set/tactical-design.md'), '# 전술 설계\n\n## 3. Domain Service\n');
-    assert.match(await run('domain-service', 'completed', listed('CONTEXT-MAP.md', 'docs/specs/set/diagrams/audit.class.svg')), /^[0-9a-f]{40}$/);
+    assert.match(await run('aggregate-design', 'completed', listed('CONTEXT-MAP.md')), /^[0-9a-f]{40}$/);
     assert.deepEqual(lastFiles(), ['docs/specs/set/tactical-design.md']);
     assert.match(git('status', '--short'), /M CONTEXT-MAP\.md/);
 

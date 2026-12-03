@@ -12,7 +12,7 @@
 
 ## 전술 설계
 
-`domain-model` → `aggregate-design` → `domain-service` → `application-service` → `integration-design` → `context-boundary` 순서로 `docs/specs/<plan-set-id>/tactical-design.md`의 BC별 모델·Aggregate·업무 규칙·Application Service 메서드·트랜잭션·인터페이스를 채운다. 중요한 결정은 해당 구성요소에서 `docs/adr/`로 연결한다. stage 이름은 문서 이름이 아니다. 현재 양식은 각 stage가 소유한 부분을 완료 전에 검사하고 마지막 `context-boundary` 완료 때 `harness-domain-model-check.mjs`가 문서 전체를 검사한다. `gate_error`의 `owner_stage`는 문제 섹션을 소유한 단계다. [결과 처리](dispatch.md#결과-처리)를 적용한다. 신규 기능 흐름은 Product·Architecture Spec을 거치지 않는다.
+`domain-model` → `aggregate-design` → `application-service` → `integration-design` → `context-boundary` 순서로 `docs/specs/<plan-set-id>/tactical-design.md`의 BC별 모델·Aggregate·업무 규칙·Application Service 메서드·트랜잭션·인터페이스를 채운다. 중요한 결정은 해당 구성요소에서 `docs/adr/`로 연결한다. stage 이름은 문서 이름이 아니다. 현재 양식은 각 stage가 소유한 부분을 완료 전에 검사하고 마지막 `context-boundary` 완료 때 `harness-domain-model-check.mjs`가 문서 전체를 검사한다. `gate_error`의 `owner_stage`는 문제 섹션을 소유한 단계다. [결과 처리](dispatch.md#결과-처리)를 적용한다. 신규 기능 흐름은 Product·Architecture Spec을 거치지 않는다.
 
 전술 설계의 중간 단계는 승인 없이 이어간다. 기술·UI·API·데이터 결정까지 끝난 후 전체 설계와 관련 문서 경로를 보여 주고 한 번 승인받는다. 승인 답 원문을 `approve` 의도로 넘기면 실행기가 `to-ticket`을 시작한다. 수정으로 설계가 바뀌면 완료된 전체 설계를 다시 승인받는다.
 

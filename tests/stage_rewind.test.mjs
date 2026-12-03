@@ -5,14 +5,14 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { PRE_SPEC_STAGES, REWIND_STAGES, TACTICAL_DESIGN_STAGES, isCurrentStage, nextRequiredPreSpecStage, preSpecOrderViolation, tacticalImplementationOrderViolation } from '../.harness/src/workflow/worktree-stages.mjs';
+import { PRE_SPEC_STAGES, canonicalStageId, legacyMergedStages, REWIND_STAGES, TACTICAL_DESIGN_STAGES, isCurrentStage, nextRequiredPreSpecStage, preSpecOrderViolation, tacticalImplementationOrderViolation } from '../.harness/src/workflow/worktree-stages.mjs';
 import { dependencyOwnerErrors, resolveReopen } from '../.harness/src/workflow/stage-reopen.mjs';
 import { consumerWorkflow, SETUP, sourceRoot } from './support/consumer-workflow.mjs';
 import { updateProject } from '../.harness/src/installer/update.mjs';
 import { runDoctor } from '../.harness/src/doctor/doctor.mjs';
 
 const REQUEST = '커뮤니티 로그아웃과 현재 세션 조회 기능을 구현한다';
-const done = { status: 'completed', code: 'OK', result_ref: 'runtime/executions/x/result.json' };
+const done = { status: 'completed', code: 'OK', merged_duties: true, result_ref: 'runtime/executions/x/result.json' };
 const stale = (owner, blocked, order) => ({ owner_stage: owner, blocked_stage: blocked, reopened_for: 'blocked-1', rerun_order: order, marked_at: '2026-01-01T00:00:00.000Z' });
 
 test('a stale result is not current and the order guards re-run stale stages in order', () => {
@@ -21,19 +21,32 @@ test('a stale result is not current and the order guards re-run stale stages in 
   assert.equal(isCurrentStage({ status: 'blocked', code: 'DEPENDENCY_INCOMPLETE' }), false);
   assert.deepEqual(REWIND_STAGES.slice(-6), ['context-boundary', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'to-ticket']);
 
-  // Tactical design: aggregate-design was reopened for context-boundary; domain-service..integration-design completed before.
-  const mark = stale('aggregate-design', 'context-boundary', ['aggregate-design', 'domain-service', 'application-service', 'integration-design', 'context-boundary']);
+  // Tactical design: aggregate-design was reopened for context-boundary; application-service..integration-design completed before.
+  const mark = stale('aggregate-design', 'context-boundary', ['aggregate-design', 'application-service', 'integration-design', 'context-boundary']);
   const stages = Object.fromEntries(PRE_SPEC_STAGES.map((id) => [id, { ...done }]));
-  stages['domain-service'] = { ...done, stale: mark }; stages['application-service'] = { ...done, stale: mark }; stages['integration-design'] = { ...done, stale: mark };
+  stages['application-service'] = { ...done, stale: mark }; stages['integration-design'] = { ...done, stale: mark };
   stages['context-boundary'] = { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', result_ref: 'r', stale: mark };
   // A stage that already recorded a result normally resumes freely; a stale one does not.
-  assert.equal(nextRequiredPreSpecStage(stages, 'domain-service'), null, 'the first stale stage follows a current one');
-  assert.equal(nextRequiredPreSpecStage(stages, 'application-service'), 'domain-service');
-  assert.match(preSpecOrderViolation(stages, 'application-service'), /application-service cannot start before domain-service: domain-service is stale, because aggregate-design was reopened for context-boundary\. Re-run the stale stages in order/);
-  assert.equal(nextRequiredPreSpecStage(stages, 'context-boundary'), 'domain-service');
-  stages['domain-service'] = { ...done };
-  assert.equal(nextRequiredPreSpecStage(stages, 'application-service'), null);
+  assert.equal(nextRequiredPreSpecStage(stages, 'application-service'), null, 'the first stale stage follows a current one');
   assert.equal(nextRequiredPreSpecStage(stages, 'integration-design'), 'application-service');
+  assert.match(preSpecOrderViolation(stages, 'integration-design'), /integration-design cannot start before application-service: application-service is stale, because aggregate-design was reopened for context-boundary\. Re-run the stale stages in order/);
+  assert.equal(nextRequiredPreSpecStage(stages, 'context-boundary'), 'application-service');
+  stages['application-service'] = { ...done };
+  assert.equal(nextRequiredPreSpecStage(stages, 'integration-design'), null);
+
+  // Legacy state: a completed domain-service entry loads, is ignored for ordering, and its owner id maps to aggregate-design.
+  const legacy = Object.fromEntries(PRE_SPEC_STAGES.map((id) => [id, { status: 'completed', code: 'OK' }]));
+  legacy['domain-service'] = { status: 'completed', code: 'OK' };
+  assert.equal(nextRequiredPreSpecStage(legacy, 'context-boundary'), null);
+  assert.equal(preSpecOrderViolation(legacy, 'context-boundary'), null);
+  assert.equal(canonicalStageId('domain-service'), 'aggregate-design');
+  assert.equal(canonicalStageId('application-service'), 'application-service');
+  // An aggregate-design that completed before the merge, with no completed domain-service, must be re-run (with later current stages).
+  const before = Object.fromEntries(PRE_SPEC_STAGES.map((id) => [id, { status: 'completed', code: 'OK' }]));
+  assert.equal(nextRequiredPreSpecStage(before, 'application-service'), 'aggregate-design');
+  assert.equal(legacyMergedStages(before)['aggregate-design'].stale.reopened_for, 'merged-domain-service');
+  const withService = { ...before, 'domain-service': { status: 'completed', code: 'OK' } };
+  assert.equal(nextRequiredPreSpecStage(withService, 'application-service'), null);
 
   // Tactical implementation: tickets cannot start on a stale upstream.
   const flow = { ...Object.fromEntries(PRE_SPEC_STAGES.map((id) => [id, { ...done }])), 'tactical-technology': { ...done }, 'tactical-ui': { ...done }, 'tactical-api': { ...done }, 'tactical-data': { ...done, stale: stale('tactical-api', 'to-ticket', ['tactical-api', 'tactical-data', 'to-ticket']) } };
@@ -82,7 +95,7 @@ test('installed consumer: to-ticket can reopen a prior design owner when decompo
   const statePath = join(workspace, '.io/runtime/orchestrator/state.json');
   const state = JSON.parse(await readFile(statePath, 'utf8'));
   for (const stage of REWIND_STAGES.slice(0, REWIND_STAGES.indexOf('to-ticket'))) {
-    state.stages[stage] = { status: 'completed', code: 'OK', result_ref: `runtime/executions/${stage}/result.json` };
+    state.stages[stage] = { status: 'completed', code: 'OK', merged_duties: true, result_ref: `runtime/executions/${stage}/result.json` };
   }
   const executionId = 'ticket-design-gap';
   const resultPath = join(workspace, `.io/runtime/executions/${executionId}/result.json`);
@@ -113,7 +126,7 @@ test('installed consumer: a blocked design decision stage reopens its owner forw
   const refused = (result, pattern) => { assert.notEqual(result.status, 0, result.stdout); assert.match(result.stderr, pattern, result.stderr); return JSON.parse(result.stderr.trim().split('\n').pop()); };
   // The tactical design flow is already done (the fixture stands in for its six stages); the decisions run for real.
   const seeded = await state();
-  for (const stage of TACTICAL_DESIGN_STAGES) seeded.stages[stage] = { status: 'completed', code: 'OK', execution_id: `seeded-${stage}`, finished_at: new Date(0).toISOString(), result_ref: `runtime/executions/${stage}/result.json` };
+  for (const stage of TACTICAL_DESIGN_STAGES) seeded.stages[stage] = { status: 'completed', code: 'OK', merged_duties: true, execution_id: `seeded-${stage}`, finished_at: new Date(0).toISOString(), result_ref: `runtime/executions/${stage}/result.json` };
   await writeFile(statePath, JSON.stringify(seeded, null, 2) + '\n');
   const designPath = `docs/specs/${planSetId}/tactical-design.md`;
   await mkdir(join(workspace, designPath, '..'), { recursive: true });
@@ -231,7 +244,7 @@ test('installed consumer: every refusal after a blocked DEPENDENCY_INCOMPLETE po
   const prepare = (...args) => spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-prepare-input.mjs'), '--verbose', ...args], { cwd: workspace, encoding: 'utf8' });
   const refused = (result) => { assert.notEqual(result.status, 0, result.stdout); return JSON.parse(result.stderr.trim().split('\n').pop()); };
   const seeded = await state();
-  for (const stage of TACTICAL_DESIGN_STAGES) seeded.stages[stage] = { status: 'completed', code: 'OK', execution_id: `seeded-${stage}`, finished_at: new Date(0).toISOString(), result_ref: `runtime/executions/${stage}/result.json` };
+  for (const stage of TACTICAL_DESIGN_STAGES) seeded.stages[stage] = { status: 'completed', code: 'OK', merged_duties: true, execution_id: `seeded-${stage}`, finished_at: new Date(0).toISOString(), result_ref: `runtime/executions/${stage}/result.json` };
   await writeFile(statePath, JSON.stringify(seeded, null, 2) + '\n');
   const designPath = `docs/specs/${planSetId}/tactical-design.md`;
   await mkdir(join(workspace, designPath, '..'), { recursive: true });
@@ -251,7 +264,7 @@ test('installed consumer: every refusal after a blocked DEPENDENCY_INCOMPLETE po
   const attempts = () => [
     prepare('--stage-id', 'application-service', '--user-revision', 'true', '--feedback', 'x'),
     prepare('--stage-id', 'application-service', '--restart-requirements', 'true'),
-    prepare('--stage-id', 'domain-service'),
+    prepare('--stage-id', 'integration-design'),
   ].map(refused);
   const check = (errors, expected) => {
     for (const error of errors) {
@@ -296,7 +309,7 @@ test('installed consumer: a stage blocked by ENVIRONMENT_UNAVAILABLE is retried 
   const prepare = (...args) => spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-prepare-input.mjs'), '--verbose', ...args], { cwd: workspace, encoding: 'utf8' });
   const refused = (result) => { assert.notEqual(result.status, 0, result.stdout); return JSON.parse(result.stderr.trim().split('\n').pop()); };
   const seeded = await state();
-  for (const stage of [...PRE_SPEC_STAGES.slice(0, PRE_SPEC_STAGES.indexOf('application-service'))]) seeded.stages[stage] = { status: 'completed', code: 'OK', execution_id: `seeded-${stage}`, finished_at: new Date(0).toISOString(), result_ref: `runtime/executions/${stage}/result.json` };
+  for (const stage of [...PRE_SPEC_STAGES.slice(0, PRE_SPEC_STAGES.indexOf('application-service'))]) seeded.stages[stage] = { status: 'completed', code: 'OK', merged_duties: true, execution_id: `seeded-${stage}`, finished_at: new Date(0).toISOString(), result_ref: `runtime/executions/${stage}/result.json` };
   await writeFile(statePath, JSON.stringify(seeded, null, 2) + '\n');
 
   const first = await beginStage('application-service');
@@ -341,7 +354,7 @@ test('installed consumer: a second rewind accepts stale downstream results and r
   const state = async () => JSON.parse(await readFile(statePath, 'utf8'));
   const prepare = (...args) => spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-prepare-input.mjs'), '--verbose', ...args], { cwd: workspace, encoding: 'utf8' });
   const seeded = await state();
-  for (const stage of TACTICAL_DESIGN_STAGES) seeded.stages[stage] = { status: 'completed', code: 'OK', execution_id: `seeded-${stage}`, finished_at: new Date(0).toISOString(), result_ref: `runtime/executions/${stage}/result.json` };
+  for (const stage of TACTICAL_DESIGN_STAGES) seeded.stages[stage] = { status: 'completed', code: 'OK', merged_duties: true, execution_id: `seeded-${stage}`, finished_at: new Date(0).toISOString(), result_ref: `runtime/executions/${stage}/result.json` };
   await writeFile(statePath, JSON.stringify(seeded, null, 2) + '\n');
   const designPath = `docs/specs/${planSetId}/tactical-design.md`;
   await mkdir(join(workspace, designPath, '..'), { recursive: true });
@@ -395,4 +408,13 @@ test('installed consumer: a second rewind accepts stale downstream results and r
   assert.equal(after.stages['tactical-ui'].stale, undefined, 'identical upstream tree and result carry the completed stage forward');
   assert.equal(after.stages['tactical-api'].stale.reopened_for, blockedId, 'the blocked execution still needs a new run');
   assert.deepEqual(after.stages['tactical-data'].stale, stale, 'stale marks from another rewind stay intact');
+});
+
+test('the merged domain-service stage is retired by the installer and its owner id maps to aggregate-design', async () => {
+  const { RETIRED_SKILL_NAMES, LEGACY_ASSETS } = await import('../.harness/src/installer/legacy-assets.mjs');
+  assert.ok(RETIRED_SKILL_NAMES.has('domain-service'));
+  assert.ok(LEGACY_ASSETS.some((asset) => asset.path === '.harness/internal-skills/domain-service/GUIDE.md' && asset.action === 'retire'));
+  assert.equal(existsSync(join(sourceRoot, '.harness/internal-skills/domain-service/GUIDE.md')), false);
+  assert.equal(canonicalStageId('domain-service'), 'aggregate-design');
+  assert.equal(TACTICAL_DESIGN_STAGES.includes('domain-service'), false);
 });

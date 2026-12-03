@@ -300,7 +300,7 @@ test('the guidance forbids new scope in every tactical and implementation-design
   const read = (path) => readFile(join(sourceRoot, path), 'utf8');
   const shared = await read('.harness/internal-skills/domain-model/references/deepening.md');
   assert.match(shared, /요구의 범위를 추가하지 않는다\.[\s\S]*범위 추가는 사용자가 요구사항 단계에서 결정한다/);
-  for (const stage of ['domain-model', 'aggregate-design', 'domain-service', 'application-service', 'integration-design', 'context-boundary']) assert.match(await read(`.harness/internal-skills/${stage}/GUIDE.md`), /deepening\.md/, stage);
+  for (const stage of ['domain-model', 'aggregate-design', 'application-service', 'integration-design', 'context-boundary']) assert.match(await read(`.harness/internal-skills/${stage}/GUIDE.md`), /deepening\.md/, stage);
   for (const stage of ['tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data']) assert.match(await read(`.harness/internal-skills/${stage}/GUIDE.md`), /## 범위 추가 금지[\s\S]*범위 질문/, stage);
   assert.match(await read('.harness/internal-skills/tactical-api/GUIDE.md'), /`근거` 열[\s\S]*UNTRACED_ITEM/);
   const toTicket = await read('.harness/internal-skills/to-ticket/GUIDE.md');

@@ -1,5 +1,5 @@
 import { readSkillSessionJson, resolveSkillSession } from './stage-runtime.mjs';
-import { REWIND_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES, WORKTREE_STAGE, isCurrentStage } from './worktree-stages.mjs';
+import { canonicalStageId, REWIND_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES, WORKTREE_STAGE, isCurrentStage } from './worktree-stages.mjs';
 import { launchCommand } from './stage-cli.mjs';
 import { recheckRequirementsBeforeApproval } from './requirements-document-gate.mjs';
 import { execFile } from 'node:child_process';
@@ -184,7 +184,7 @@ export async function resolveReopen({ root, session, state, ownerStage, blockedE
   if (started) throw refusal(`Reopen refused: ${started} has already started`, `A current downstream result (${started}) is still active. Reopen or invalidate it through the recorded dependency chain before changing its inputs.`, [], 'Use the latest blocked execution that names the exact owner; preserve the publication and implementation history for reconciliation.');
   const resultSession = await resolveSkillSession(root, blocked.result_session_directory || session);
   const result = await readSkillSessionJson({ root, session_directory: resultSession, path: blocked.result_ref });
-  const named = recheck ? ownerStage : result.owner_stage;
+  const named = recheck ? ownerStage : canonicalStageId(result.owner_stage);
   if (typeof named !== 'string' || !REWIND_STAGES.includes(named)) {
     throw refusal(`Reopen refused: the ${blockedStage} result names no owner_stage`, `A blocked / DEPENDENCY_INCOMPLETE result must name the earliest stage that owns the gap in result.owner_stage; ${blockedStage} (execution ${blockedExecutionId}) did not.`, [launchCommand(blockedStage, "--feedback 'Return blocked / DEPENDENCY_INCOMPLETE again, naming the earliest upstream stage that owns the gap in result.owner_stage and the gap in result.dependency_gap.'")], 'If the stage still names no owner, report the block to the user.');
   }

@@ -7,7 +7,7 @@ import { tacticalContractSnapshot } from './tactical-contract-review.mjs';
 // wrong place, or fail to carry a recorded decision. The runner accepts a conflict only when every quoted sentence appears
 // verbatim (whitespace-normalized) in the named document, so a reviewer cannot invent a finding.
 
-export const DESIGN_OWNER_STAGES = Object.freeze(['requirements-fix', 'bounded-context', 'domain-model', 'aggregate-design', 'domain-service', 'application-service', 'integration-design', 'context-boundary', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data']);
+export const DESIGN_OWNER_STAGES = Object.freeze(['requirements-fix', 'bounded-context', 'domain-model', 'aggregate-design', 'application-service', 'integration-design', 'context-boundary', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data']);
 export const CONFLICT_KINDS = Object.freeze(['contradiction', 'wrong_citation', 'decision_not_propagated']);
 export const MAX_SWEEP_ROUNDS = 2;
 const CONFLICT_KEYS = ['id', 'kind', 'statements', 'recorded_decision', 'user_decision_needed', 'options'];

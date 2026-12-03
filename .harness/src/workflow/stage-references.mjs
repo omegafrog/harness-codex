@@ -26,7 +26,6 @@ export const STAGE_REFERENCES = {
   'bounded-context': [requirements('^### 1\\.1 바운디드 컨텍스트'), { path: COVERAGE }],
   'domain-model': tactical,
   'aggregate-design': tactical,
-  'domain-service': tactical,
   'application-service': tactical,
   'integration-design': tactical,
   'context-boundary': tactical,

@@ -13,7 +13,7 @@ import { READ_ONLY_DOCUMENT, READ_ONLY_REQUIREMENTS, REQUIREMENTS, STATELESS_DOC
 
 const sourceRoot = fileURLToPath(new URL('../', import.meta.url));
 const SCRIPT = join(sourceRoot, '.harness/scripts/harness-domain-model-check.mjs');
-const [DOMAIN_MODEL, AGGREGATE_DESIGN, DOMAIN_SERVICE, APPLICATION_SERVICE, INTEGRATION_DESIGN, CONTEXT_BOUNDARY] = TACTICAL_DESIGN_STAGES;
+const [DOMAIN_MODEL, AGGREGATE_DESIGN, APPLICATION_SERVICE, INTEGRATION_DESIGN, CONTEXT_BOUNDARY] = TACTICAL_DESIGN_STAGES;
 
 const templateDocument = () => loadTemplate(sourceRoot);
 
@@ -35,7 +35,7 @@ const passes = (document, requirements, why) => assert.deepEqual(run(document, r
 test('the gate is one check of the whole document, owned by the last tactical stage of the flow', () => {
   assert.equal(FINAL_TACTICAL_STAGE, CONTEXT_BOUNDARY);
   assert.equal(FINAL_TACTICAL_STAGE, TACTICAL_DESIGN_STAGES.at(-1));
-  assert.deepEqual(TACTICAL_DESIGN_STAGES, ['domain-model', 'aggregate-design', 'domain-service', 'application-service', 'integration-design', 'context-boundary']);
+  assert.deepEqual(TACTICAL_DESIGN_STAGES, ['domain-model', 'aggregate-design', 'application-service', 'integration-design', 'context-boundary']);
 });
 
 test('the requirements parser reads BIZ headings and the INV and EX bullets, not AC lines, and the table parser reads cleaned headers', () => {
@@ -51,9 +51,9 @@ test('the template example, the stateless-calculator document and a read-only-ag
 
 test('documents: a missing document is reported against the stage that owes it, and each missing section against the stage that fills it', async () => {
   const document = await templateDocument();
-  assert.deepEqual(run('# 전술 설계\n').errors.map((error) => [error.code, error.owner_stage]), TACTICAL_DESIGN_STAGES.map((stage) => ['SECTION_MISSING', stage]));
+  assert.deepEqual(run('# 전술 설계\n').errors.map((error) => [error.code, error.owner_stage]), [DOMAIN_MODEL, AGGREGATE_DESIGN, AGGREGATE_DESIGN, APPLICATION_SERVICE, INTEGRATION_DESIGN, CONTEXT_BOUNDARY].map((stage) => ['SECTION_MISSING', stage]));
   assert.deepEqual(run(upTo(document, 3)).errors.map((error) => [error.code, error.owner_stage]), [['SECTION_MISSING', APPLICATION_SERVICE], ['SECTION_MISSING', INTEGRATION_DESIGN], ['SECTION_MISSING', CONTEXT_BOUNDARY]]);
-  assert.deepEqual(run(upTo(document, 2)).errors.map((error) => error.owner_stage), [DOMAIN_SERVICE, APPLICATION_SERVICE, INTEGRATION_DESIGN, CONTEXT_BOUNDARY]);
+  assert.deepEqual(run(upTo(document, 2)).errors.map((error) => error.owner_stage), [AGGREGATE_DESIGN, APPLICATION_SERVICE, INTEGRATION_DESIGN, CONTEXT_BOUNDARY]);
   // Decision history (section 7) is not gated, and headings are read the way people write them.
   passes(document.split('## 7.')[0]);
   passes(document.replace('## 5. 통합 설계', '## 5 통합 설계'));
@@ -178,7 +178,7 @@ test('contextual DDD judgement is no gate finding: it stays with the stage guide
     'a section 3 that says nothing': document.replace(/\| DS \| 이름 \|[\s\S]*?(?=\n\nDomain Service는)/, ''),
     'a business activity with no Application Service': change(document, '| 신고 | BIZ-03 |', '| 신고 | BIZ-09 |'),
     'a missing transaction boundary or an unknown consistency in it': [change(document, '| T1: 게시글 | 게시글 | 없음 |\n| AS-02', '| | 게시글 | 없음 |\n| AS-02'), change(document, '| T2: 신고 (CON-01) |', '| T2: 신고 (CON-09) |')],
-    'a decision history that is missing a stage or a source': [change(document, '| DEC-01 | domain-model |', '| DEC-01 | domain-service |'), change(document, '| 새 게시물 모델 | `src/community/post.ts:12`, BIZ-01 |', '| 새 게시물 모델 | - |')],
+    'a decision history that is missing a stage or a source': [change(document, '| DEC-01 | domain-model |', '| DEC-01 | integration-design |'), change(document, '| 새 게시물 모델 | `src/community/post.ts:12`, BIZ-01 |', '| 새 게시물 모델 | - |')],
     'an incomplete integration row, or a cross-context decision with none': [change(document, '| 커뮤니티 | 신고 | 없음 | 없음 | 게시글이 삭제됨 | 비동기 이벤트 |', '| 커뮤니티 | 신고 | 없음 | 없음 | 게시글이 삭제됨 | |'), document.replace(/^\| INT-01 .*\n/m, '')],
     'an eventual decision that spans one Aggregate, or a repeated decision': [change(document, '| 게시글, 신고 | - | 최종 |', '| 게시글 | - | 최종 |'), change(document, '\n\n`일관성`은', '\n| CON-01 | INV-03 | 게시글, 신고 | - | 최종 | 한 번 더 | answers.json `<question_id>` |\n\n`일관성`은')],
     'an eventual Saga choice that is left blank': change(document, '| CON-01 | Outbox: 삭제와 같은 transaction에 이벤트를 기록한다 |', '| CON-01 | |'),
@@ -244,7 +244,7 @@ test('the gate command reads the two documents, prints the verdict and fails the
   assert.equal(failed.status, 1);
   assert.deepEqual(JSON.parse(failed.stdout).errors.map((error) => [error.code, error.owner_stage]), [['SECTION_MISSING', APPLICATION_SERVICE], ['SECTION_MISSING', INTEGRATION_DESIGN], ['SECTION_MISSING', CONTEXT_BOUNDARY]]);
   // The stage no longer selects anything: the only input is the documents.
-  const staged = command('--stage', 'domain-service');
+  const staged = command('--stage', 'integration-design');
   assert.equal(staged.status, 1);
   assert.match(staged.stderr, /^Usage: harness-domain-model-check\.mjs --workspace-root <absolute-workspace-root> \| --requirements <path> --tactical-design <path>/);
   const relative = spawnSync(process.execPath, [SCRIPT, '--workspace-root', 'relative/path'], { encoding: 'utf8' });
@@ -252,9 +252,9 @@ test('the gate command reads the two documents, prints the verdict and fails the
   assert.match(relative.stderr, /absolute path/);
 });
 
-test('the pre-submit check runs the gate command, and the four domain stage GUIDEs run it before they return', async (t) => {
+test('the pre-submit check runs the gate command, and the three domain stage GUIDEs run it before they return', async (t) => {
   const repo = fileURLToPath(new URL('../', import.meta.url));
-  for (const name of ['application-service', 'domain-service', 'domain-model', 'aggregate-design']) {
+  for (const name of ['application-service', 'domain-model', 'aggregate-design']) {
     const guide = await readFile(join(repo, '.harness/internal-skills', name, 'GUIDE.md'), 'utf8');
     assert.match(guide, /harness-domain-model-check\.mjs --workspace-root <absolute workspace root>/, name);
     assert.match(guide, /#pre-submit-check\)/, name);
@@ -327,11 +327,11 @@ test('a legacy numbered design retains the final whole-document check', async (t
   });
 
   // Legacy partial documents defer the findings until the last stage.
-  for (const stage of [DOMAIN_MODEL, AGGREGATE_DESIGN, DOMAIN_SERVICE, APPLICATION_SERVICE, INTEGRATION_DESIGN]) {
+  for (const stage of [DOMAIN_MODEL, AGGREGATE_DESIGN, APPLICATION_SERVICE, INTEGRATION_DESIGN]) {
     assert.deepEqual(await assertTacticalDesignGate({ root, input: input(stage), envelope: completed }), { stage, ok: true, skipped: true, errors: [] });
   }
   const partial = await planSetWorkspace(t, { 'requirements.md': REQUIREMENTS, 'tactical-design.md': upTo(document, 1) });
-  for (const stage of [DOMAIN_MODEL, AGGREGATE_DESIGN, DOMAIN_SERVICE, APPLICATION_SERVICE, INTEGRATION_DESIGN]) assert.equal((await assertTacticalDesignGate({ root: partial, input: input(stage), envelope: completed })).skipped, true, `${stage} with only section 1`);
+  for (const stage of [DOMAIN_MODEL, AGGREGATE_DESIGN, APPLICATION_SERVICE, INTEGRATION_DESIGN]) assert.equal((await assertTacticalDesignGate({ root: partial, input: input(stage), envelope: completed })).skipped, true, `${stage} with only section 1`);
   for (const envelope of [{ status: 'blocked', code: 'INPUT_MISSING' }, { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE' }, { status: 'action_required', code: 'USER_DECISION_REQUIRED' }, { status: 'failed', code: 'EXECUTION_ERROR' }]) assert.equal(await evaluateTacticalDesignGate({ root, input: input(CONTEXT_BOUNDARY), envelope }), null, envelope.code);
   assert.equal(await evaluateTacticalDesignGate({ root, input: input('requirements-fix'), envelope: completed }), null, 'another stage');
   assert.equal(await evaluateTacticalDesignGate({ root, input: input(CONTEXT_BOUNDARY, null), envelope: completed }), null, 'no plan set');

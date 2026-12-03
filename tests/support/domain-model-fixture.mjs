@@ -179,7 +179,7 @@ export const STATELESS_DOCUMENT = `# 전술 설계
 |---|---|---|---|---|---|
 | DEC-01 | domain-model | 계산 요청 | Value Object로 둔다 | Entity | BIZ-01, INV-01 |
 | DEC-02 | aggregate-design | 계산기 | Aggregate를 만들지 않고 Value Object가 규칙을 강제한다 | 계산 Aggregate | INV-01, EX-02 |
-| DEC-03 | domain-service | - | 해당 없음으로 둔다 | - | INV-01, EX-02 |
+| DEC-03 | aggregate-design | - | 해당 없음으로 둔다 | - | INV-01, EX-02 |
 | DEC-04 | application-service | AS-01 | 저장 없는 사용 사례로 둔다 | 계산 기록 저장 | BIZ-01 |
 | DEC-05 | integration-design | - | 컨텍스트가 하나라 통합이 없다 | - | BIZ-01 |
 `;

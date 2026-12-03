@@ -1,4 +1,4 @@
-// Deterministic gate of the tactical design flow (domain-model, aggregate-design, domain-service, application-service,
+// Deterministic gate of the tactical design flow (domain-model, aggregate-design, application-service,
 // integration-design). Check the sections each stage owns before accepting its result, then check the whole design at
 // context-boundary. Findings identify the stage that owns the failing section.
 //
@@ -11,9 +11,14 @@ import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { LEGACY_TACTICAL_DESIGN_DOCUMENT, TACTICAL_DESIGN_DOCUMENT, TACTICAL_DESIGN_STAGES, WORKTREE_STAGE } from './worktree-stages.mjs';
 import { specArtifactPath } from './worktrees.mjs';
 
-// Section N of tactical-design.md is filled by the Nth stage of the flow; section 7 is decision history.
+// Section N of an older numbered tactical-design.md was filled by the Nth stage of the flow that then ran; section 7 is decision
+// history. The former `## 3. Domain Service` section now belongs to aggregate-design, which absorbed the domain-service stage.
 export const FINAL_TACTICAL_STAGE = TACTICAL_DESIGN_STAGES.at(-1);
-const stageOfSection = (number) => TACTICAL_DESIGN_STAGES[number - 1];
+const NUMBERED_SECTION_STAGES = Object.freeze([
+  WORKTREE_STAGE.DOMAIN_MODEL, WORKTREE_STAGE.AGGREGATE_DESIGN, WORKTREE_STAGE.AGGREGATE_DESIGN,
+  WORKTREE_STAGE.APPLICATION_SERVICE, WORKTREE_STAGE.INTEGRATION_DESIGN, WORKTREE_STAGE.CONTEXT_BOUNDARY,
+]);
+const stageOfSection = (number) => NUMBERED_SECTION_STAGES[number - 1];
 export const EXTERNAL = '외부 시스템';
 const RULE_ID = /\b(?:INV|EX)-\d+\b/g;
 const CON_ID = /\bCON-\d+\b/g;
@@ -174,7 +179,7 @@ function checkContextDesign(requirements, contexts) {
       }
       const methods = linesOf(row['메서드']);
       if ((entity || kindOf(row) === 'Domain Service' || externalModel(row)) && (!methods.length || !methods.every((method) => methodSignature.test(method)))) {
-        fail(kindOf(row) === 'Domain Service' ? WORKTREE_STAGE.DOMAIN_SERVICE : WORKTREE_STAGE.DOMAIN_MODEL, 'MODEL_METHOD_MISSING', `${name} must declare method signatures with inputs and results`, name);
+        fail(kindOf(row) === 'Domain Service' ? WORKTREE_STAGE.AGGREGATE_DESIGN : WORKTREE_STAGE.DOMAIN_MODEL, 'MODEL_METHOD_MISSING', `${name} must declare method signatures with inputs and results`, name);
       }
     }
 
@@ -200,9 +205,7 @@ function checkContextDesign(requirements, contexts) {
       const model = localModels.get(name);
       const ruleIds = ids(row['규칙'], RULE_ID);
       const [rule] = ruleIds;
-      const ruleFailure = model && kindOf(model) === 'Domain Service'
-        ? (...args) => fail(WORKTREE_STAGE.DOMAIN_SERVICE, ...args)
-        : aggregateFailure;
+      const ruleFailure = aggregateFailure;
       if (ruleIds.length !== 1 || !rules.includes(rule)) ruleFailure('RULE_UNKNOWN', `${id} needs one approved rule ID per responsibility row`, rule || id);
       if (ruleOwners.has(rule)) ruleFailure('RULE_OWNER_DUPLICATE', `${rule} has more than one responsibility row`, rule);
       if (rule) ruleOwners.add(rule);
@@ -272,7 +275,7 @@ export function checkTacticalDesign({ requirements, tacticalDesign }) {
   const fail = (code, message, id) => errors.push({ code, message, ...(id ? { id } : {}), owner_stage: owner });
   const { business, rules } = parseRequirements(requirements);
   const parts = sections(tacticalDesign);
-  TACTICAL_DESIGN_STAGES.forEach((stage, index) => { if (!parts[index + 1]) errors.push({ code: 'SECTION_MISSING', message: `${TACTICAL_DESIGN_DOCUMENT} has no \`## ${index + 1}.\` section; ${stage} must have filled it`, owner_stage: stage }); });
+  NUMBERED_SECTION_STAGES.forEach((stage, index) => { if (!parts[index + 1]) errors.push({ code: 'SECTION_MISSING', message: `${TACTICAL_DESIGN_DOCUMENT} has no \`## ${index + 1}.\` section; ${stage} must have filled it`, owner_stage: stage }); });
   if (errors.length) return result(errors);
 
   // 1. Every BIZ maps to a model or an external-system marker, and every INV and EX to an owning model.
