@@ -27,6 +27,8 @@ const refusal = (message, why, next, userDecision) => Object.assign(new Error(me
 // Handbacks of the same (blocked stage, owner stage) pair within the plan set are counted in state.reopen_counts. The third is refused
 // until the user decides; --allow-repeated-reopen lets exactly that one through.
 export const REOPEN_LIMIT = 3;
+// Total handbacks of one blocked stage, whatever the owner: the fifth is refused until the user decides.
+export const REOPEN_TOTAL_LIMIT = 4;
 export const reopenPairKey = (blockedStage, ownerStage) => `${blockedStage}>${ownerStage}`;
 export function recordReopen(state, plan) {
   const key = reopenPairKey(plan.blocked_stage, plan.owner_stage);
@@ -197,6 +199,13 @@ export async function resolveReopen({ root, session, state, ownerStage, blockedE
   const prior = state.reopen_counts?.[reopenPairKey(blockedStage, ownerStage)];
   if (!recheck && !allowRepeated && prior && !prior.executions.includes(blockedExecutionId) && prior.count >= REOPEN_LIMIT - 1) {
     throw refusal(`Reopen refused: ${blockedStage} was handed back to ${ownerStage} ${prior.count} times already`, `같은 단계 쌍(${blockedStage} → ${ownerStage})이 ${prior.count}번 반복해서 되돌려졌습니다. 이전 dependency_gap:\n${prior.gaps.map((text, at) => `${at + 1}. ${text}`).join('\n')}`, [launchCommand(ownerStage, `--reopen-for ${blockedExecutionId} --allow-repeated-reopen true`)], `사용자에게 묻는다: 같은 단계 쌍(${blockedStage} → ${ownerStage})이 반복해서 되돌려졌습니다. 이전 빈틈을 보여주고 "한 번 더 계속"할지 "중단"할지 선택하게 한다. 계속하면 다음 명령을 한 번 실행하고, 중단하면 멈춘다.`);
+  }
+  const history = Object.entries(state.reopen_counts || {}).filter(([key]) => key.startsWith(`${blockedStage}>`));
+  const total = history.reduce((sum, [, item]) => sum + (item.count || 0), 0);
+  if (!recheck && !allowRepeated && total >= REOPEN_TOTAL_LIMIT && !history.some(([, item]) => item.executions?.includes(blockedExecutionId))) {
+    const clip = (text) => { const one = String(text ?? '').replace(/\s+/g, ' ').trim(); return one.length > 200 ? `${one.slice(0, 200)}…` : one; };
+    const rounds = history.flatMap(([key, item]) => (item.gaps || []).map((gap) => `${key.slice(blockedStage.length + 1)}: ${clip(gap)}`)).map((text, at) => `${at + 1}. ${text}`).join('\n');
+    throw refusal(`Reopen refused: ${blockedStage} was handed back ${total} times already`, `${blockedStage}가 소유 단계를 바꿔 가며 ${total}번 되돌려졌습니다. 매번 이전 빈틈을 닫은 것이 아니라 새 빈틈이 발견되었습니다. 이전 소유 단계와 빈틈:\n${rounds}`, [launchCommand(ownerStage, `--reopen-for ${blockedExecutionId} --allow-repeated-reopen true`)], `사용자에게 묻는다: ${blockedStage}가 ${total}번 되돌려졌고 매번 새 빈틈이 나왔습니다. 이전 빈틈을 보여주고 (1) 한 번 더 계속(다음 명령을 한 번 실행하며, 그 뒤 다시 되돌리면 또 거절됨), (2) 범위 축소(사용자가 뺄 것을 말하면 orchestrator가 소유 요구사항/설계 단계에 묻는다), (3) 중단 중 하나를 고르게 한다.`);
   }
   // Every gap the same review found, tagged by owner; owners after the reopened one get theirs in their own stale re-run.
   const reviewed = recheck ? [] : (await (await import('./tactical-contract-review.mjs')).tacticalContractFindings({ root, executionId: blockedExecutionId })).map((item) => ({ owner_stage: item.owner_stage, gap: item.dependency_gap.trim() }));

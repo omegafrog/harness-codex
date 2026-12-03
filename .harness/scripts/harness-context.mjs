@@ -127,7 +127,7 @@ try {
   } else {
     const stages = Object.fromEntries(Object.entries(state?.stages || {}).map(([id, stage]) => {
       const result = stage.result_ref ? read(join(ctx.root, '.io', stage.result_ref)) : null;
-      return [id, { status: stage.status, code: stage.code || null, execution_id: stage.execution_id, attempts: (stage.attempts || []).length, ...(stage.stale ? { stale: stage.stale } : {}), ...(result ? { summary: (result.summary || '').slice(0, 400), questions: stage.stale ? [] : (result.questions || []).map((q) => ({ question_id: q.question_id, title: q.title })), commit_sha: result.commit_sha || undefined } : {}) }];
+      return [id, { status: stage.status, code: stage.code || null, execution_id: stage.execution_id, attempts: (stage.attempts || []).length, ...(stage.stale ? { stale: stage.stale } : {}), ...(result ? { summary: (result.summary || '').slice(0, stage.status === 'action_required' && /_REVISION_REQUIRED$/.test(stage.code || '') ? 1500 : 400), ...(stage.result_ref ? { result_ref: stage.result_ref } : {}), questions: stage.stale ? [] : (result.questions || []).map((q) => ({ question_id: q.question_id, title: q.title })), commit_sha: result.commit_sha || undefined } : {}) }];
     }));
     let planTickets = [];
     try { planTickets = await (await import(new URL('../../.harness/src/tracker/lifecycle.mjs', import.meta.url).href)).listPlanTickets({ workspace_root: ctx.root, plan_set_id: ctx.plan_set_id }); } catch { planTickets = []; }

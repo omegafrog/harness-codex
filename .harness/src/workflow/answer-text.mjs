@@ -87,12 +87,20 @@ export function resolveReplyTarget(root, text, { intent = null, choices = null }
   return { clarification: `No question is waiting and no intent was declared. Declare approve for an approval, or revise <stage-id> for a change request. Stages that can be revised: ${revisableStages(state).join(', ') || 'none yet'}.` };
 }
 
+const timeOf = (value) => Date.parse(value) || 0;
+// The one check for "is this result current": a stale mark older than the stage's latest result does not outdate it.
+export const isCurrentResult = (entry) => !entry?.stale || timeOf(entry.finished_at || entry.updated_at) > timeOf(entry.stale.marked_at);
 export function resolveApproval(state, text, { root = null } = {}) {
   const stages = state.stages;
   const done = (id) => stages[id]?.status === 'completed' && stages[id].code === 'OK' && !stages[id].stale;
   // A result an upstream rewind marked stale is waiting to run again, so its earlier start does not use up the approval.
   const started = (id) => Boolean(stages[id]?.execution_id) && !stages[id].stale && !(stages[id].status === 'failed' || stages[id].status === 'cancelled');
   const quoted = String(text).trim();
+  // A stage that returned a revision code waits for the user to settle a conflict, not for an approval of its result.
+  // A stale mark older than the stage's latest result does not make that result stale; a result older than its mark will be re-run.
+  const pendingId = Object.keys(stages).find((id) => ['action_required', 'waiting'].includes(stages[id]?.status) && /_REVISION_REQUIRED$/.test(stages[id].code || '') && isCurrentResult(stages[id]));
+  const pending = pendingId && stages[pendingId];
+  if (pending) return { error: `${pendingId} 단계가 ${pending.code}로 수정을 기다리는 중이라 승인 요청이 아닙니다. 이 답변을 승인으로 처리하지 않았고 아무것도 시작하지 않았습니다. 먼저 그 단계의 result.summary(harness-context.mjs의 stages.${pendingId}.summary, 전체는 ${pending.result_ref || 'result_ref'})를 사용자에게 보여 주고, 무엇이 충돌하는지 사용자가 직접 정한 답을 받은 뒤 소유 단계를 다시 시작하세요.` };
   if (done('bounded-context') && !started('domain-model')) {
     // An approval of requirements that today's rules would refuse is never recorded: it reopens requirements-fix instead.
     const recheck = root ? recheckRequirementsBeforeApproval({ root, state }) : null;

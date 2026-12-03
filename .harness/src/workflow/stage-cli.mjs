@@ -260,7 +260,9 @@ export function compactContext(context) {
     const settled = entry.status === 'completed' && entry.code === 'OK' && id !== current && !entry.stale;
     if (settled) return [id, { status: entry.status, code: entry.code }];
     const { attempts, summary, questions, ...rest } = entry;
-    return [id, { ...rest, ...(attempts > 1 ? { attempts } : {}), ...(summary ? { summary: clip(summary, 300) } : {}), ...(questions?.length ? { questions } : {}) }];
+    const revisionEntry = REVISION_OWNERS[entry.code] && ['action_required', 'waiting'].includes(entry.status);
+    const live = revisionEntry && isCurrentResult(entry), staleRev = revisionEntry && !live;
+    return [id, { ...rest, ...(attempts > 1 ? { attempts } : {}), ...(summary ? { summary: clip(summary, live ? REVISION_SUMMARY_WIDTH : 300) } : {}), ...(staleRev ? { stale_revision: true, next: staleRevisionStep(entry.code, id, launchCommand(id)) } : {}), ...(live ? { ...(summary ? {} : { summary_missing: 'The stage returned no reason; show its artifacts and result_ref.' }), result_ref: entry.result_ref ?? null } : {}), ...(questions?.length ? { questions } : {}) }];
   }));
   const turn = context.orchestrator_last_turn;
   const kept = {
@@ -293,7 +295,13 @@ const approvalRefusalAction = (search) => {
 };
 // The user's earlier approval of this plan set's requirements (design started then): its presence makes a new approval a diff-only one.
 export const priorRequirementsApproval = (state) => { const design = state?.stages?.['domain-model']; return design?.requirements_approval ? (design.started_at ?? null) : null; };
-export function finishNext({ status, code, stageId, executionId, ownerStage = null, staleOrder = null, requirementsPresent = true, requirementsRecheck = null, requirementsDefaults = [], priorApprovalAt = null, designApprovalNeeded = true, designBlocker = null, provider = 'codex' }) {
+const REVISION_OWNERS = { SPEC_REVISION_REQUIRED: 'requirements-fix', PLAN_REVISION_REQUIRED: 'to-ticket', IMPLEMENTATION_REVISION_REQUIRED: 'implement-wrapper' };
+const REVISION_SUMMARY_WIDTH = 1500;
+import { isCurrentResult } from './answer-text.mjs';
+const staleRevisionStep = (code, stageId, command) => `${stageId || 'The stage'}'s ${code} result is outdated because upstream stages changed after it (stale_revision). Do not treat its summary as a current conflict and do not ask the user about it. Re-run the stage with its normal launch command so it re-evaluates against the current documents: ${command}`;
+// A revision result is not an approval request: the user has to settle what conflicts, and the reason lives only in result.summary.
+const revisionShowStep = (code, stageId) => `${stageId ? `${stageId} returned` : 'The stage returned'} ${code}, a revision the user must settle (this is not an approval request; do not ask the user to approve and do not treat a plain "yes" as a decision). First show result.summary to the user verbatim in Korean: what conflicts and in which documents. If the summary names a business decision, ask it as a question and wait for the real answer before launching the owner stage with that answer as feedback. If result.summary is empty, say that the stage returned no reason and show result.artifacts and the result path (result_ref) instead of guessing.`;
+export function finishNext({ status, code, stageId, executionId, ownerStage = null, staleOrder = null, requirementsPresent = true, requirementsRecheck = null, requirementsDefaults = [], priorApprovalAt = null, designApprovalNeeded = true, designBlocker = null, provider = 'codex', staleResult = false }) {
   const call = (stage, extra = '') => stageCall(provider, stage, extra);
   const approvalReply = `Only after the user's own approval, in any wording, pass their reply verbatim as an approval: ${answerCall(provider, 'approve')}. ${REPLY_INTENT_NOTE}`;
   if (status === 'blocked' && code === 'DEPENDENCY_INCOMPLETE' && stageId === 'frontend-visual-review' && (!ownerStage || ownerStage === 'frontend-implementation')) return `The visual review found implementation defects. Run the frontend correction for the same ticket: ${call('frontend-implementation', "--plan <ticket-id> --feedback '<visual review findings>'")}. The correction receives the persisted review result; after it completes, rerun frontend-visual-review. Do not ask the user or use --reopen-for.`;
@@ -321,7 +329,8 @@ export function finishNext({ status, code, stageId, executionId, ownerStage = nu
   if (code === 'USER_DECISION_REQUIRED') return `Show result.questions to the user in Korean (title, context lines, every option's label and effect, mark the recommended one; show an option's scope marker \`[범위 확장]\` verbatim before its label) without opening any file; wait for the reply, then pass it: ${answerCall(provider)} with one declared choice per answered question (option_id, or text for their own words), ${answerCall(provider, 'recommended')} when the user takes the recommended option for every open question. ${REPLY_INTENT_NOTE}`;
   if (code === 'REVIEW_REQUIRED') return `Run the independent review named in result.review_request, then ${call(stageId, "--feedback '<review result>'")}`;
   const revision = { SPEC_REVISION_REQUIRED: 'requirements-fix', PLAN_REVISION_REQUIRED: 'to-ticket', IMPLEMENTATION_REVISION_REQUIRED: 'implement-wrapper' }[code];
-  if (revision) return `Return to its owner: ${call(revision, revision === 'implement-wrapper' ? '--plan <plan-id>' : '')}`.trim();
+  if (revision && staleResult) return staleRevisionStep(code, stageId, call(stageId));
+  if (revision) return `${revisionShowStep(code, stageId)} Then return to its owner: ${call(revision, revision === 'implement-wrapper' ? '--plan <plan-id>' : "--feedback '<the user's answer or the settled revision>'")}`.trim();
   if (status === 'blocked' && ENVIRONMENT_BLOCK_CODES.has(code)) return `${environmentRetry(stageId, { status, code }).steps[0]} (the stage re-runs its preflight; report to the user only if it is blocked again by the same cause)`;
   if (status === 'blocked') return `Report the unblock condition in result.summary to the user; once resolved: ${call(stageId, "--feedback '<how it was resolved>'")}`;
   if (status === 'failed' || status === 'cancelled') return `Report the cause; do not rerun automatically. If the user wants to continue: ${call(stageId, FEEDBACK_ARG)}`;
@@ -556,7 +565,7 @@ function resumeStage(stage, entry, state) {
   if (code === 'USER_DECISION_REQUIRED') return { steps: [launchCommand(stage, ANSWER_ARG)], decision: `${stage} waits for the user's answer to its question (${CONTEXT} lists stages.${stage}.questions). Show it verbatim and wait for the real answer.` };
   if (code === 'REVIEW_REQUIRED') return { steps: [`Run the independent review ${stage} asked for, then: ${launchCommand(stage, "--feedback '<review result>'")}`] };
   const revision = { SPEC_REVISION_REQUIRED: 'requirements-fix', PLAN_REVISION_REQUIRED: 'to-ticket', IMPLEMENTATION_REVISION_REQUIRED: 'implement-wrapper' }[code];
-  if (revision) return { steps: [launchCommand(revision, revision === 'implement-wrapper' ? '--plan <plan-id>' : '')] };
+  if (revision) return { steps: [launchCommand(revision, revision === 'implement-wrapper' ? '--plan <plan-id>' : '')], decision: isCurrentResult(entry) ? revisionShowStep(code, stage) : staleRevisionStep(code, stage, launchCommand(stage)) };
   if (status === 'blocked') return { steps: [launchCommand(stage, "--feedback '<how the blocker was resolved>'")], decision: `${stage} is blocked (${code}). Tell the user the unblock condition from its summary (${CONTEXT}) and wait until it is resolved.` };
   if (status === 'failed' || status === 'cancelled') return { steps: [`After its native subagent has ended: ${launchCommand(stage, FEEDBACK_ARG)}`] };
   if (status === 'completed' && code === 'OK' && stage === 'tactical-code') return { steps: [`The last ticket is completed; take the next one from ready_tickets in ${CONTEXT}: ${launchCommand(stage, '--plan <ticket-id>')}`] };

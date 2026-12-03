@@ -69,3 +69,32 @@ test('the counter is cleared when the blocked stage completes OK', () => {
   clearReopenCounts(state, 'to-ticket');
   assert.equal(state.reopen_counts, undefined);
 });
+
+const seed = (state, owners) => owners.forEach((owner, i) => recordReopen(state, { blocked_stage: 'tactical-data', owner_stage: owner, blocked_execution_id: `old-${i}`, gap: `${owner} 빈틈 ${i}` }));
+
+test('rotating owners hit the total cap at the fifth reopen; the flag allows exactly one more', async (t) => {
+  const { state, block, reopen } = await blockedFixture(t, 'blocked-5', '다섯째 빈틈');
+  seed(state, ['tactical-ui', 'tactical-api', 'tactical-ui', 'tactical-api']);
+  const refused = await reopen('blocked-5').then(() => null, (error) => error);
+  assert.equal(refused.explained.code, 'REOPEN_REFUSED');
+  assert.match(refused.explained.why, /tactical-ui/);
+  assert.match(refused.explained.why, /tactical-api 빈틈 3/);
+  assert.match(refused.explained.user_decision, /1.*2.*3/s);
+  assert.match(refused.explained.next[0], /--allow-repeated-reopen true/);
+  recordReopen(state, await reopen('blocked-5', { allowRepeated: true }));
+  await block('blocked-6', '여섯째 빈틈');
+  assert.equal((await reopen('blocked-6').catch((error) => error)).explained?.code, 'REOPEN_REFUSED', 'the allowance covers one reopen');
+});
+
+test('fewer than four rounds pass, the pair cap still applies, and clearing resets the total', async (t) => {
+  const { state, block, reopen } = await blockedFixture(t, 'blocked-1', '첫 빈틈');
+  seed(state, ['tactical-ui', 'tactical-api', 'tactical-ui']);
+  assert.ok(await reopen('blocked-1'), 'the fourth round is allowed');
+  clearReopenCounts(state, 'tactical-data');
+  assert.equal(state.reopen_counts, undefined);
+  recordReopen(state, await reopen('blocked-1'));
+  await block('blocked-2', '둘째 빈틈');
+  recordReopen(state, await reopen('blocked-2'));
+  await block('blocked-3', '셋째 빈틈');
+  assert.equal((await reopen('blocked-3').catch((error) => error)).explained?.code, 'REOPEN_REFUSED', 'the pair cap holds');
+});

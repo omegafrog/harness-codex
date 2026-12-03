@@ -713,3 +713,49 @@ test('installed consumer: a worker that completed without a result is recorded a
   assert.notEqual(relaunched.execution_id, id);
   assert.equal(JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8')).stages['stakeholder-analysis'].execution_id, relaunched.execution_id);
 });
+
+test('revision codes tell the orchestrator to show the summary and not to ask for approval', async () => {
+  const { finishNext, compactContext } = await import('../.harness/src/workflow/stage-cli.mjs');
+  const { resolveApproval } = await import('../.harness/src/workflow/answer-text.mjs');
+  for (const code of ['SPEC_REVISION_REQUIRED', 'PLAN_REVISION_REQUIRED', 'IMPLEMENTATION_REVISION_REQUIRED']) {
+    const next = finishNext({ status: 'action_required', code, stageId: 'to-ticket', executionId: 'e1' });
+    assert.match(next, /show result\.summary to the user verbatim in Korean/);
+    assert.match(next, /not an approval request/);
+    assert.match(next, /no reason/);
+    assert.doesNotMatch(next, /Only after the user's own approval/);
+  }
+  const long = 'x'.repeat(2000);
+  const ctx = compactContext({ current_stage: 'to-ticket', stages: { 'to-ticket': { status: 'action_required', code: 'SPEC_REVISION_REQUIRED', summary: long, result_ref: 'r/result.json' }, other: { status: 'action_required', code: 'REVIEW_REQUIRED', summary: long }, empty: { status: 'action_required', code: 'PLAN_REVISION_REQUIRED' } } });
+  assert.equal(ctx.stages['to-ticket'].summary.length < 1600 && ctx.stages['to-ticket'].summary.length > 1000, true);
+  assert.equal(ctx.stages['to-ticket'].result_ref, 'r/result.json');
+  assert.equal(ctx.stages.other.summary.length < 400, true);
+  assert.match(ctx.stages.empty.summary_missing, /no reason/);
+  const revision = { current_stage: 'to-ticket', stages: { 'to-ticket': { status: 'action_required', code: 'SPEC_REVISION_REQUIRED', result_ref: 'r/result.json' } } };
+  assert.match(resolveApproval(revision, 'ㅇㅇ').error, /SPEC_REVISION_REQUIRED/);
+  const done = { current_stage: 'to-ticket', stages: { 'to-ticket': { status: 'completed', code: 'OK' } } };
+  assert.equal(resolveApproval(done, 'ㅇㅇ').error, undefined);
+});
+
+test('approval is refused for a current revision result on any stage, not only the current stage', async () => {
+  const { resolveApproval } = await import('../.harness/src/workflow/answer-text.mjs');
+  const stale = { owner_stage: 'tactical-data', blocked_stage: 'tactical-code', reason: 'contract_revalidation', marked_at: '2026-12-02T09:20:36.709Z' };
+  const shape = (updated_at) => ({ current_stage: 'tactical-data', stages: { 'tactical-data': { status: 'waiting', updated_at: '2026-12-02T09:00:00Z' }, 'to-ticket': { status: 'waiting', code: 'SPEC_REVISION_REQUIRED', result_ref: 'r.json', updated_at, finished_at: updated_at, stale } } });
+  const refused = resolveApproval(shape('2026-12-02T10:00:00Z'), 'ㅇㅇ');
+  assert.match(refused.error, /to-ticket.*SPEC_REVISION_REQUIRED/);
+  assert.equal(resolveApproval(shape('2026-11-29T10:13:16Z'), 'ㅇㅇ').error?.includes('SPEC_REVISION_REQUIRED') ?? false, false);
+  const done = { current_stage: 'to-ticket', stages: { 'to-ticket': { status: 'completed', code: 'OK' } } };
+  assert.equal(resolveApproval(done, 'ㅇㅇ').error, undefined);
+});
+
+test('a revision result older than its stale mark is reported stale, not as a live block', async () => {
+  const { finishNext, compactContext } = await import('../.harness/src/workflow/stage-cli.mjs');
+  const stale = { status: 'action_required', code: 'PLAN_REVISION_REQUIRED', summary: '계획 수정 필요', finished_at: '2026-11-29T00:00:00Z', stale: { marked_at: '2026-12-02T00:00:00Z' } };
+  const current = { ...stale, finished_at: '2026-12-03T00:00:00Z' };
+  const ctx = compactContext({ current_stage: 'to-ticket', stages: { 'to-ticket': stale, other: current } });
+  assert.equal(ctx.stages['to-ticket'].stale_revision, true);
+  assert.match(ctx.stages['to-ticket'].next, /to-ticket/);
+  assert.equal(ctx.stages.other.stale_revision, undefined);
+  const next = finishNext({ status: 'action_required', code: 'PLAN_REVISION_REQUIRED', stageId: 'to-ticket', executionId: 'e1', staleResult: true });
+  assert.doesNotMatch(next, /show result\.summary/);
+  assert.match(finishNext({ status: 'action_required', code: 'PLAN_REVISION_REQUIRED', stageId: 'to-ticket', executionId: 'e1' }), /show result\.summary/);
+});
