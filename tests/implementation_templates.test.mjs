@@ -26,3 +26,11 @@ test('design-granularity reference exists, is linked from the reviewer and desig
     assert.match(readFileSync(`${SKILLS}/${name}/GUIDE.md`, 'utf8'), /design-granularity\.md/, name);
   }
 });
+
+test('the existing-entry-point table is in the template and referenced by the application-service, reviewer and data GUIDEs', () => {
+  const template = readFileSync(`${SKILLS}/domain-model/references/template.md`, 'utf8');
+  assert.match(template, /^\| 요구사항 \| 기존 진입점 \| 이번 요구가 바꾸는 점 \| 담당 AS \|$/m);
+  for (const name of ['application-service', 'tactical-contract-review', 'tactical-data']) {
+    assert.match(readFileSync(`${SKILLS}/${name}/GUIDE.md`, 'utf8'), /기존 진입점/, name);
+  }
+});
