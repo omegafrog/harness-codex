@@ -9,10 +9,12 @@ model_tier: high_performance
 
 호출자가 전달한 `workspace_root`, `plan_set_id`, `execution_id`를 사용한다. `docs/specs/<plan_set_id>/requirements.md`와 `tactical-design.md`, `docs/implementation/<plan_set_id>/technology.md`, 적용되는 `api.md`와 UI 결정을 읽는다. 호출자가 `review.documents`로 전달한 경로가 있으면 그 파일만 읽는다(실행의 초안이며, 초안이 없는 문서는 정본 경로다). 전달되지 않았다면 `.io/runtime/executions/<execution_id>/document-drafts/workspace/docs/implementation/<plan_set_id>/data.md`가 있는지 먼저 확인하고, 있으면 그 초안을, 없으면 `docs/implementation/<plan_set_id>/data.md`를 읽는다. 정본 `data.md`를 읽는 것은 초안이 없을 때만 허용한다. 요구된 동작과 관련된 기존 코드·의존성 선언을 직접 확인한다. 문서의 재사용 주장이나 작성자의 통과 주장만으로 현재 코드가 계약을 충족한다고 가정하지 않는다.
 
+발견은 [설계 해상도](references/design-granularity.md)의 MUST 목록에 해당하는 것으로 한정한다. DEFERRED 목록(필드 이름·타입, id·버전 형식, 수치 한도, 오류 코드 문자열·HTTP 세부, DTO 모양, 매개변수 순서, 이름, 색인·migration 방식, 필드별 검증 규칙)은 절대 보고하지 않는다. 각 후보 발견에 판정 질문을 적용한다. 구현자가 아무에게도 묻지 않고, 세부를 스스로 골라 업무 결과를 바꾸거나 다른 문서와 모순되지 않게 진행할 수 있으면 발견이 아니다. 업무 규칙을 추측해야 하거나 두 문서가 결과에서 어긋날 때만 발견이다.
+
 각 Application Service의 해당 기능에 대해 다음을 대조한다.
 
 - 실행에 필요한 구체 기술과 연결: 공통 runtime이나 process의 존재를 넘어 각 처리에 사용할 구체 엔진·라이브러리·API와 실행 방식이 정해졌는가. 기존 것을 쓴다면 관련 코드와 의존성이 실제로 존재하고 필요한 동작을 지원하는가.
-- 데이터 경로: 필수 값의 생성, 변환, 다음 호출, 저장과 후속 사용이 인터페이스의 입출력·저장 필드·버전·조립을 통해 이어지는가. 저장·게시 범위와 실패 시 기존 상태 보존, transaction은 해당하는 경우 일관되는가.
+- 데이터 경로: 필수 값(이름 붙은 개념)의 생성, 변환, 다음 호출, 저장과 후속 사용이 호출·결과·저장·조립을 통해 끊기지 않고 이어지는가. 필드 이름·타입·형식은 보지 않는다. 저장·게시 범위와 실패 시 기존 상태 보존, transaction은 해당하는 경우 일관되는가.
 - 기존 구현의 적합성: 시그니처, 입력·출력, 매핑, 저장과 조립이 설계와 맞는가. 현재 구현이 부족하면 신규 구현이나 확장이 구체적으로 정해졌는가.
 - 문서 형식: `technology.md`·`api.md`·`data.md`는 현재 결정만 적는 문서다. 재검토·재확인 서술, 변경 없음 메모, 변경 이력을 요구하지 않는다. 이런 서술이 없다는 이유로 발견을 만들지 않고 결정과 계약이 구현에 충분한지만 본다.
 - 경계와 범위: 설계가 요구한 사항만 확인하고 선택적인 개선, 무관한 결함, 새 기능, 일반적인 모범 사례를 필수 계약으로 요구하지 않는다.
@@ -21,10 +23,10 @@ model_tier: high_performance
 
 구현을 막는 각 발견은 가장 앞선 소유 단계를 `owner_stage`로 지정하고, `dependency_gap`에 누락된 구체 계약, 영향을 받는 AS·인터페이스와 확인한 근거를 간결하게 적는다. 기술 선택은 `tactical-technology`, 저장 매핑·조립은 `tactical-data`, 전술 모델·인터페이스 누락은 해당 전술 설계 소유 stage다. 요구사항에서 정해야 할 업무 결정은 `requirements-fix`로 지정한다. 사용자에게 질문하거나 대신 결정하지 않는다.
 
-최종 답변은 코드 블록이나 설명 없이 아래 JSON 객체 하나다. 통과는 발견이 없을 때만 가능하다. 적용되는 각 요구사항→호출자→제공자→저장/게시 경로를 따라 입력·출력 필드, 식별 정보와 버전, 기능·런타임 의존성 및 실패 의미가 경계마다 보존되는지 확인한다. 실제 경로에 필요한 계약만 적용하고, 검토한 요구사항/경계의 목록과 근거를 내부적으로 대조해 누락된 연결을 findings에 반환한다. `해당 없음` 판단은 문서 근거가 있을 때만 인정한다.
+최종 답변은 코드 블록이나 설명 없이 아래 JSON 객체 하나다. 통과는 발견이 없을 때만 가능하다. 적용되는 각 요구사항→호출자→제공자→저장/게시 경로를 따라 필요한 데이터 개념, 기능·런타임 의존성 및 업무 결과를 바꾸는 실패 의미가 경계마다 보존되는지 확인한다. 실제 경로에 필요한 계약만 적용하고, 검토한 요구사항/경계의 목록과 근거를 내부적으로 대조해 누락된 연결을 findings에 반환한다. `해당 없음` 판단은 문서 근거가 있을 때만 인정한다.
 
 ```json
 {"verdict":"pass","findings":[]}
 ```
 
-문제가 있으면 `{"verdict":"revise","findings":[{"owner_stage":"tactical-data","dependency_gap":"..."}]}` 형식으로 반환한다. 반환 전에 모든 AS·port·rule 행을 한 번에 끝까지 검토하고 첫 빈틈에서 멈추지 않는다. 발견은 `owner_stage`별로 묶고, 같은 문서의 여러 필드에 걸친 빈틈은 그 소유 stage의 발견 하나에 담으며 필드마다 나누지 않는다. 동일한 문제를 중복하지 않는다. 호출자가 앞서 반환한 빈틈을 알려 주면 먼저 각각 해결됐는지, 그 수정이 api.md·data.md·technology.md·domain-model 사이의 필드명·타입·한도 불일치를 새로 만들지 않았는지 확인한다. 유효한 `owner_stage`는 `requirements-fix`, `bounded-context`, `domain-model`, `aggregate-design`, `application-service`, `context-boundary`, `tactical-technology`, `tactical-ui`, `tactical-api`, `tactical-data`뿐이며 `tactical-design`은 쓰지 않는다. 호출자가 기록·수정·재검토를 맡으며, 리뷰어는 다른 에이전트를 호출하지 않는다.
+문제가 있으면 `{"verdict":"revise","findings":[{"owner_stage":"tactical-data","dependency_gap":"..."}]}` 형식으로 반환한다. 반환 전에 모든 AS·port·rule 행을 한 번에 끝까지 검토하고 첫 빈틈에서 멈추지 않는다. 발견은 `owner_stage`별로 묶고, 같은 문서의 여러 필드에 걸친 빈틈은 그 소유 stage의 발견 하나에 담으며 필드마다 나누지 않는다. 동일한 문제를 중복하지 않는다. 호출자가 앞서 반환한 빈틈을 알려 주면 먼저 각각 해결됐는지, 그 수정이 api.md·data.md·technology.md·domain-model 사이의 업무 결과 모순를 새로 만들지 않았는지 확인한다. 유효한 `owner_stage`는 `requirements-fix`, `bounded-context`, `domain-model`, `aggregate-design`, `application-service`, `context-boundary`, `tactical-technology`, `tactical-ui`, `tactical-api`, `tactical-data`뿐이며 `tactical-design`은 쓰지 않는다. 호출자가 기록·수정·재검토를 맡으며, 리뷰어는 다른 에이전트를 호출하지 않는다.

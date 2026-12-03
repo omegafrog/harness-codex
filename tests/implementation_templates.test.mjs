@@ -17,3 +17,12 @@ for (const [name, needles] of Object.entries(REQUIRED)) {
     for (const needle of needles) assert.ok(template.includes(needle), `${name}: ${needle}`);
   });
 }
+
+test('design-granularity reference exists, is linked from the reviewer and design GUIDEs, and has both sections', () => {
+  const ref = readFileSync(`${SKILLS}/tactical-contract-review/references/design-granularity.md`, 'utf8');
+  assert.match(ref, /^## MUST/m);
+  assert.match(ref, /^## DEFERRED/m);
+  for (const name of ['tactical-contract-review', 'tactical-data', 'tactical-api', 'tactical-technology', 'application-service', 'domain-model', 'context-boundary']) {
+    assert.match(readFileSync(`${SKILLS}/${name}/GUIDE.md`, 'utf8'), /design-granularity\.md/, name);
+  }
+});

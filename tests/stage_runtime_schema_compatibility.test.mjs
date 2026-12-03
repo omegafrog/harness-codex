@@ -441,7 +441,7 @@ test('installed to-ticket uses skill binding and records a fresh review against 
     const { prepareStageInput } = await import(`${installedRuntime}/stage-input.mjs`);
     await mkdir(join(session, 'runtime/orchestrator'), { recursive: true });
     const statePath = join(session, 'runtime/orchestrator/state.json');
-    const settled = Object.fromEntries([...TACTICAL_DESIGN_STAGES, 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data'].map((stage) => [stage, { status: 'completed', code: 'OK' }]));
+    const settled = Object.fromEntries([...TACTICAL_DESIGN_STAGES, 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data'].map((stage) => [stage, { status: 'completed', code: 'OK', merged_duties: true }]));
     await writeFile(statePath, JSON.stringify({ schema_version: 1, stages: { 'workflow-compose': { status: 'completed' }, ...settled, 'to-ticket': { status: 'running' } } }));
     // The flow order comes first; once to-ticket completed, the user's own approval is what publishing needs.
     await assert.rejects(prepareStageInput({ root, session, stageId: 'tracker-publish' }), /tracker-publish cannot start before to-ticket/);

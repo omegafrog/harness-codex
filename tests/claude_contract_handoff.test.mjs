@@ -47,7 +47,7 @@ test('installed Claude hooks hand the existing tactical data draft to review and
   const { workspace, planSetId } = flow;
   const statePath = join(workspace, '.io/runtime/orchestrator/state.json');
   const state = JSON.parse(await readFile(statePath, 'utf8'));
-  for (const stage of [...TACTICAL_DESIGN_STAGES, 'tactical-technology', 'tactical-ui', 'tactical-api']) state.stages[stage] = { status: 'completed', code: 'OK', execution_id: `seeded-${stage}` };
+  for (const stage of [...TACTICAL_DESIGN_STAGES, 'tactical-technology', 'tactical-ui', 'tactical-api']) state.stages[stage] = { status: 'completed', code: 'OK', merged_duties: true, execution_id: `seeded-${stage}` };
   await writeFile(statePath, JSON.stringify(state));
   const started = await flow.beginStage('tactical-data');
   const id = started.prepared.input.execution_id, agent = `${id}-agent`;

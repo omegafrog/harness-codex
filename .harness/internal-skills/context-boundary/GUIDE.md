@@ -16,3 +16,5 @@ model_tier: high_performance
 - 확인한 근거를 결과 요약에 기록하고 `completed / OK`를 반환한다. 실행기가 [최종 gate](../domain-model/references/deepening.md#relaunch-after-a-block)를 수행한다.
 
 기존 번호형 문서는 통합 절(`## 5.`)도 이 단계가 완성한다.  [기존 템플릿](../domain-model/references/legacy-template.md)의 경계 및 결정 이력을 사용한다. 구형 `## 6. 결정 이력`은 결정과 ID를 보존하며 7절로 옮긴 뒤 6절을 완성한다.
+
+이 단계는 [설계 해상도](../tactical-contract-review/references/design-granularity.md)에 머물고 나머지 세부는 구현으로 넘긴다.

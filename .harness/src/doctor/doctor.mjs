@@ -111,6 +111,7 @@ async function inspectExecutionAssets(root, diagnostics, sourceCheckout) {
     '.codex/agents/stakeholder_persona.toml',
     '.harness/internal-skills/requirements-gap-review/GUIDE.md',
     '.harness/internal-skills/tactical-contract-review/GUIDE.md',
+    '.harness/internal-skills/tactical-contract-review/references/design-granularity.md',
     '.codex/agents/tactical_contract_reviewer.toml',
     '.harness/internal-skills/design-consistency-review/GUIDE.md',
     '.codex/agents/design_consistency_reviewer.toml',
