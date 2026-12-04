@@ -17,6 +17,7 @@ import { stageExecutionPaths } from './session-output.mjs';
 import { loadNamedWorkflow } from './loader.mjs';
 import { replayJsonlStream } from '../eval/journal.mjs';
 import { legacyMergedStages, PRE_SPEC_STAGES, REQUIREMENTS_REVISION_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_REVISION_STAGES, currentTacticalDesignPath, isCurrentStage, preSpecOrderViolation, tacticalImplementationOrderViolation, DESIGN_APPROVAL_CHAIN, designApprovalSource } from './worktree-stages.mjs';
+import { readRequirementIdDiff } from './requirements-id-diff.mjs';
 import { changedIdsOf, markRequirementsRevision, resolveReopen, staleFeedback } from './stage-reopen.mjs';
 import { migrateLegacyTacticalDesign } from './stage-commit.mjs';
 import { assertTicketStartable, latestRequirementsRevision } from './tactical-tickets.mjs';
@@ -420,7 +421,11 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   if (staleMark && feedback === null && answer === null) {
     const ownerEntry = state.stages?.[staleMark.owner_stage];
     const ownerResult = ownerEntry?.result_ref ? await readSkillSessionJson({ root, session_directory: ownerEntry.result_session_directory || session, path: ownerEntry.result_ref }).catch(() => null) : null;
-    feedback = staleFeedback(stageId, { ...staleMark, ...changedIdsOf(ownerResult) });
+    const reported = changedIdsOf(ownerResult);
+    // The plan set id lives in the worktree record (the orchestrator state does not carry it).
+    const recordedPlanSet = staleMark.owner_stage === 'requirements-fix' ? await readFile(join(session, 'worktree.json'), 'utf8').then((text) => parseWorktreeRecord(text).plan_set_id).catch(() => null) : null;
+    const recorded = recordedPlanSet ? await readRequirementIdDiff({ root, planSetId: recordedPlanSet }) : null;
+    feedback = staleFeedback(stageId, { ...staleMark, ...reported, ...(recorded ? { removed_ids: [...new Set([...reported.removed_ids, ...recorded.removed_ids])], changed_ids: recorded.changed_ids, added_ids: recorded.added_ids } : {}) });
   }
   // The requirements and tactical design flow runs in order. This is the one place that decides it, so a stale orchestrator cannot skip a stage.
   const orderViolation = preSpecOrderViolation(state.stages, stageId);

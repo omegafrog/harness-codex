@@ -82,9 +82,19 @@ export const changedIdsOf = (result) => {
   const pick = (value) => [...new Set((Array.isArray(value) ? value : []).map((id) => String(id).trim()).filter((id) => ID_PATTERN.test(id)))];
   return { removed_ids: pick(result?.removed_ids), narrowed_ids: pick(result?.narrowed_ids) };
 };
+const NOTE_CAP = 40;
+const idList = (ids) => ids.length > NOTE_CAP ? `${ids.slice(0, NOTE_CAP).join(', ')} +${ids.length - NOTE_CAP} more` : ids.join(', ');
 const changedIdsNote = (stale) => {
-  const { removed_ids: removed = [], narrowed_ids: narrowed = [] } = stale ?? {};
-  return `${removed.length ? `\n\nIDs removed from requirements: ${removed.join(', ')}. Delete every reference to them in your documents in this run.` : ''}${narrowed.length ? `\n\nIDs narrowed in requirements: ${narrowed.join(', ')}. Re-check your references to them against the current requirements.` : ''}`;
+  const { removed_ids: removed = [], narrowed_ids: narrowed = [], changed_ids: changed = [], added_ids: added = [] } = stale ?? {};
+  const notes = [
+    removed.length ? `IDs removed from requirements: ${idList(removed)}. Delete every reference to them in your documents in this run.` : '',
+    changed.length ? `IDs changed in requirements: ${idList(changed)}.` : '',
+    narrowed.length ? `IDs narrowed in requirements: ${idList(narrowed)}. Re-check your references to them against the current requirements.` : '',
+    added.length ? `IDs added: ${idList(added)}.` : '',
+  ].filter(Boolean);
+  if (!notes.length) return '';
+  const diffed = removed.length + changed.length + added.length > 0;
+  return `\n\n${notes.join('\n\n')}${diffed ? '\n\nRule coverage and design entries for ids not listed above are unchanged: update only the listed ids.' : ''}`;
 };
 
 // The note a reopened owner receives as its feedback. It is internal agent input, so it is English.

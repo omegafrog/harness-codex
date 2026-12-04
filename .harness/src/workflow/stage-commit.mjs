@@ -141,6 +141,10 @@ export async function commitWorkflowDocuments({ root, input, rawPath, domainPath
   const deepening = tactical && envelope.status === 'blocked' && envelope.code === 'DEPENDENCY_INCOMPLETE';
   if (envelope.status !== 'completed' && !deepening) return null;
   // The rename the runner made before this stage ran is part of the same clean-tree guarantee: the restart needs it committed.
+  if (input.skill === 'requirements-fix' && envelope.status === 'completed') {
+    const { recordRequirementIds } = await import('./requirements-id-diff.mjs');
+    await recordRequirementIds({ root, planSetId, text: await readFile(join(root, `docs/specs/${planSetId}/requirements.md`), 'utf8').catch(() => null) }).catch(() => {});
+  }
   const renamed = deepening && await legacyRenamePending(root, planSetId) ? tacticalDesignDocuments(planSetId) : [];
   const requirements = `docs/specs/${planSetId}/requirements.md`;
   const artifacts = new Set((envelope.result?.artifacts || []).filter((item) => item.base === 'workspace' && typeof item.path === 'string').map((item) => item.path));
