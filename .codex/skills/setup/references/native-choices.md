@@ -2,7 +2,7 @@
 
 setup은 worktree 위치를 묻거나 설정하지 않는다. 사용자가 workflow를 시작하면 orchestrator가 primary checkout을 찾아 그 옆 `<프로젝트명>-worktrees`에 새 workspace를 만든다. setup은 현재 checkout을 유지한다.
 
-1. 같은 cwd에서 `node .harness/scripts/harness-setup.mjs --root <absolute-project-root> --start`를 실행하고 프로세스 종료를 기다린다. CLI가 새 setup 세션을 만들고 반환한 `answers_path`에 답변을 저장한다. 이전 실행의 파일이나 공유 경로 포인터를 만들거나 사용하지 않는다.
+1. 같은 cwd에서 `node .harness/scripts/harness-setup.mjs --root <absolute-project-root> --start`를 실행하고 프로세스 종료를 기다린다. 이 CLI는 어떤 모드에서도 입력을 기다리는 화면을 띄우지 않으며 stdin을 읽지 않는다. 출력이 일부만 보이면 실행 중이므로 같은 세션을 빈 입력으로 다시 조회해 종료와 stdout JSON을 기다리고, Ctrl-C로 끝내지 않는다. CLI가 새 setup 세션을 만들고 반환한 `answers_path`에 답변을 저장한다. 이전 실행의 파일이나 공유 경로 포인터를 만들거나 사용하지 않는다.
 2. 같은 setup의 질문을 이어갈 때는 반환된 `answers_path`로 `node .harness/scripts/harness-setup.mjs --root <absolute-project-root> --answers <answers_path>`를 실행한다. 기존 설정이 있으면 CLI가 현재 설정을 재사용할지 새로 설정할지 먼저 묻는다. 재사용을 선택하면 유효한 값은 유지하고 누락·오류 항목만 확인한다. `status: configured`만 적용 완료다.
 3. `status: needs_input`이면 CLI가 세션에 저장한 `setup_id`, `batch_id`, `questions`, `ui_questions`를 확인한다. `questions`는 현재 조건이 확정된 질문의 `id/prompt/type/options/current/context`다. `pending`은 호환용 첫 질문이므로 쓰지 않는다. **`request_user_input_async({"questions": <반환된 ui_questions 그대로>})`를 한 번 호출한다.** 제목·순서·선택지를 고치거나 질문을 추가하지 않는다. `ui_questions`는 prompt·현재 text 값·context와 선택지 label을 이미 포함한다. 현재 값이 있는 자유 입력은 `현재 값 사용: ...` 선택지를 제공하며, 다른 값은 직접 입력한다. 도구가 없으면 사유를 답하고 중단하며 PTY나 별도 창으로 우회하지 않는다.
 4. 선행 선택에 따라 존재하거나 달라지는 질문은 해당 선택이 답변된 뒤의 `needs_input` 배치에만 나타난다. 예를 들어 GitHub를 선택하면 로컬 계획 디렉터리는 나오지 않고, 로컬 관측성을 끄면 해당 포트·보존 기간·프로젝트·서비스·Actuator 질문은 나오지 않는다. 마지막 확인 질문(`이 설정으로 계속할까요?`)은 현재 설정 답변을 적용한다는 뜻이며, 모든 질문을 마친 배치에서만 최종 요약을 보여 준다.

@@ -117,7 +117,9 @@ if (native) {
     process.stdout.write(`${JSON.stringify(document.batch && !document.batch.call_id && !document.status ? publishSetupBatch(document, document.batch.questions) : setupAnswerStatus(document))}\n`);
     process.exit(0);
   }
-  console.log = (...values) => process.stderr.write(values.join(' ') + '\n');
+  // Native mode never reads stdin. The human prompt text (model lists, section titles) is dropped so an agent cannot mistake
+  // partial output for an interactive screen; the JSON result on stdout is the only output.
+  console.log = () => {};
 } else if (!stdin.isTTY || !stdout.isTTY) throw new Error('Setup requires an interactive terminal; Codex native choices use --answers SESSION_JSON.');
 class PendingQuestion extends Error {
   constructor(batch) { super('needs_input'); this.batch = batch; }
