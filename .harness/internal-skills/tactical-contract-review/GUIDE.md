@@ -11,6 +11,12 @@ model_tier: high_performance
 
 발견은 [설계 해상도](references/design-granularity.md)의 MUST 목록에 해당하는 것으로 한정한다. DEFERRED 목록(필드 이름·타입, id·버전 형식, 수치 한도, 오류 코드 문자열·HTTP 세부, DTO 모양, 매개변수 순서, 이름, 색인·migration 방식, 필드별 검증 규칙)은 절대 보고하지 않는다. 각 후보 발견에 판정 질문을 적용한다. 구현자가 아무에게도 묻지 않고, 세부를 스스로 골라 업무 결과를 바꾸거나 다른 문서와 모순되지 않게 진행할 수 있으면 발견이 아니다. 업무 규칙을 추측해야 하거나 두 문서가 결과에서 어긋날 때만 발견이다.
 
+호출자가 `review.scope`를 전달한다. 긴 문서는 전체를 한 번에 읽지 말고 제목 검색이나 offset/limit로 섹션 단위로 읽는다.
+
+- `mode: full`(또는 `review.scope`가 없음): 위 절차를 문서 전체에 대해 그대로 수행한다.
+- `mode: incremental`: `changed_sections`(`<문서>: <## 제목>`)는 직전 검토 이후 바뀐 섹션이고 `previous_findings`는 직전 검토의 발견이다. (a) 이전 발견을 각각 다시 확인한다. (b) 바뀐 섹션을 끝까지 읽고 아래 대조를 모두 적용한다. (c) 바뀐 섹션마다 그 섹션의 id(AS-xx, port 이름, BC id 등)를 다른 문서에서 검색해 그것을 참조하는 섹션(dependents)을 읽고 상호 참조를 대조한다. (d) 바뀌지 않았고 참조하지도 않는 섹션은 다시 읽지 않으며 이미 통과한 검사를 다시 유도하지 않는다. 그런 섹션은 같은 바이트에 대한 이전 검토가 확인했다는 전제 위에서, 최종 verdict는 설계 전체에 대한 판정이다. requirements.md·technology.md가 바뀌었거나 변경이 절반을 넘으면 호출자가 `full`로 준다.
+- `review.scope`는 입력일 뿐이며 결과 JSON의 키는 바뀌지 않는다.
+
 각 Application Service의 해당 기능에 대해 다음을 대조한다.
 
 - 기존 진입점: 먼저 tactical-design.md의 `기존 진입점` 표를 확인한다. 기존 동작에 붙는 요구사항마다 행이 있는지, 데이터·API 문서가 표의 `이번 요구가 바꾸는 점`과 일치하는지 본다. 행이 빠진 요구사항은 모든 ID를 모아 `application-service` 소유 발견 하나로 낸다(호출 경로·업무 결과이므로 MUST 범위다).

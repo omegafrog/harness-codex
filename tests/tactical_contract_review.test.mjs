@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { assertCurrentTacticalContractReview, tacticalContractReview, tacticalContractSnapshot } from '../.harness/src/workflow/tactical-contract-review.mjs';
+import { assertCurrentTacticalContractReview, sectionDigests, tacticalContractReview, tacticalContractReviewScope, tacticalContractSnapshot } from '../.harness/src/workflow/tactical-contract-review.mjs';
 import { writeExecutionInput } from '../.harness/src/workflow/execution-input.mjs';
 
 test('review binds the effective data draft and source, and rejects stale or forked reviews', async () => {
@@ -94,4 +94,47 @@ test('source snapshots include submodule commits and uncommitted source changes'
     await writeFile(join(root, 'sub/untracked.js'), 'three');
     assert.notEqual(await tacticalContractSnapshot(args), dirty);
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('review scope is incremental only when a previous record exists and the change is small', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tactical-scope-'));
+  try {
+    execFileSync('git', ['init', '-q', root]);
+    await mkdir(join(root, 'docs/specs/set'), { recursive: true });
+    await mkdir(join(root, 'docs/implementation/set'), { recursive: true });
+    const bcs = (n) => ['# D', ...['A', 'B', 'C', 'D', 'E'].map((b) => `## BC ${b}\nbody ${b} ${n[b] || ''}`)].join('\n');
+    const put = async (design, extra = {}) => {
+      await writeFile(join(root, 'docs/specs/set/requirements.md'), extra.req || 'req');
+      await writeFile(join(root, 'docs/specs/set/tactical-design.md'), design);
+      await writeFile(join(root, 'docs/implementation/set/technology.md'), extra.tech || '## T1\nx\n## T2\ny');
+      await writeFile(join(root, 'docs/implementation/set/data.md'), '## D1\nz');
+    };
+    const args = { root, planSetId: 'set', executionId: 'data' };
+    assert.deepEqual(sectionDigests('## a\n```\n## no\n```\n## b'), sectionDigests('## a\n```\n## no\n```\n## b'));
+    const one = sectionDigests(bcs({})), two = sectionDigests(bcs({ B: 'changed' }));
+    assert.deepEqual(Object.keys(one).filter((k) => one[k] !== two[k]), ['BC B']);
+    await put(bcs({}));
+    assert.equal((await tacticalContractReviewScope(args)).mode, 'full', 'no previous record');
+    const hash = await tacticalContractSnapshot(args);
+    const path = join(root, '.io/runtime/executions/data/subagents.jsonl');
+    const ev = (name, extra = {}) => ({ event: name, agent_id: 'f', session_id: 's', agent_type: 'tactical_contract_reviewer', contract_snapshot: hash, ...(name === 'SubagentStop' ? { provenance_verified: true } : {}), ...extra });
+    const review = async (result) => { await mkdir(join(root, '.io/runtime/executions/data'), { recursive: true }); await writeFile(path, [ev('SubagentStart'), ev('SubagentStop', { result: JSON.stringify(result) })].map(JSON.stringify).join('\n') + '\n'); return tacticalContractReview(args); };
+    assert.equal((await review({ verdict: 'revise', findings: [{ owner_stage: 'tactical-data', dependency_gap: 'gap one' }] })).reason, 'REVISE');
+    assert.deepEqual(await tacticalContractReviewScope(args), { mode: 'incremental', changed_sections: [], previous_findings: [{ owner_stage: 'tactical-data', gap: 'gap one' }], previous_review_at: (await tacticalContractReviewScope(args)).previous_review_at });
+    await put(bcs({ B: 'x' }));
+    const inc = await tacticalContractReviewScope(args);
+    assert.equal(inc.mode, 'incremental');
+    assert.deepEqual(inc.changed_sections, ['tactical-design.md: BC B']);
+    assert.equal(inc.previous_findings.length, 1);
+    await put(bcs({ B: 'x' }), { req: 'req2' });
+    assert.equal((await tacticalContractReviewScope(args)).mode, 'full', 'requirements changed');
+    await put(bcs({ B: 'x' }), { tech: '## T1\nx\n## T2\nchanged' });
+    assert.equal((await tacticalContractReviewScope(args)).mode, 'full', 'technology changed');
+    await put(bcs({ A: '1', B: '1', C: '1', D: '1', E: '1' }));
+    assert.equal((await tacticalContractReviewScope(args)).mode, 'full', 'majority changed');
+    await put(bcs({}));
+    const { sessionOutputPath } = await import('../.harness/src/workflow/session-output.mjs');
+    await writeFile(sessionOutputPath(root, 'runtime/tactical-contract-review/set.json'), '{broken');
+    assert.equal((await tacticalContractReviewScope(args)).mode, 'full', 'unreadable record');
+  } finally { await rm(root, { recursive: true, force: true }); }
 });

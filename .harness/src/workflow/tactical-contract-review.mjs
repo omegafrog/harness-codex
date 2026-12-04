@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { lstat, readFile, readlink, realpath } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, writeFile, lstat, readFile, readlink, realpath } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { readStageDocument, resolveStageDocument } from './stage-documents.mjs';
 import { sessionOutputPath } from './session-output.mjs';
@@ -112,6 +112,8 @@ export async function tacticalContractReview({ root, planSetId, executionId, dra
   if (!review || Object.keys(review).sort().join(',') !== 'findings,verdict' || !['pass', 'revise'].includes(review.verdict) || !Array.isArray(review.findings) || (review.verdict === 'pass' ? review.findings.length !== 0 : !review.findings.length || review.findings.some((f) => !f || Object.keys(f).sort().join(',') !== 'dependency_gap,owner_stage' || !owners.has(canonicalStageId(f.owner_stage)) || typeof f.dependency_gap !== 'string' || !f.dependency_gap.trim()))) return fail('The independent reviewer returned an invalid verdict; run it again.');
   const snapshot = await tacticalContractSnapshot({ root, planSetId, executionId: draft ? executionId : null });
   if (snapshot !== stop.contract_snapshot) return fail('The design or source changed after the independent review; run it again before approval.', 'STALE');
+  // Advisory only: the base for the next review's scope. A failure to record never changes the verdict.
+  await recordTacticalReviewSections({ root, planSetId, executionId: draft ? executionId : null, verdict: review.verdict, findings: review.findings, at: stop.timestamp || new Date().toISOString() }).catch(() => {});
   if (review.verdict !== 'pass') return fail(`Independent review found unresolved implementation contracts: ${JSON.stringify(review.findings)}`, 'REVISE', review.findings);
   return { ok: true, reason: 'PASS' };
 }
@@ -127,4 +129,69 @@ export async function tacticalContractFindings({ root, executionId }) {
     const findings = JSON.parse(stop?.result).findings;
     return Array.isArray(findings) ? findings.filter((f) => typeof f?.owner_stage === 'string' && typeof f.dependency_gap === 'string' && f.dependency_gap.trim()) : [];
   } catch { return []; }
+}
+
+// ---- Incremental review scope (advisory; the snapshot freshness check above is the only gate) ----
+
+const SECTION_DOCUMENTS = (planSetId) => ({ tactical_design: `docs/specs/${planSetId}/tactical-design.md`, domain_model: `docs/specs/${planSetId}/domain-model.md`, api: `docs/implementation/${planSetId}/api.md`, data: `docs/implementation/${planSetId}/data.md`, ui_handoff: `docs/implementation/${planSetId}/ui-handoff.md` });
+const TECHNOLOGY = (planSetId) => `docs/implementation/${planSetId}/technology.md`;
+const REQUIREMENTS = (planSetId) => `docs/specs/${planSetId}/requirements.md`;
+const recordPath = (root, planSetId) => sessionOutputPath(root, `runtime/tactical-contract-review/${planSetId}.json`);
+
+// Digest per top-level `## ` section (a `## BC <name>` heading is one section); text before the first heading is `(preamble)`. Fenced lines are not headings.
+export function sectionDigests(text) {
+  const sections = new Map();
+  let name = '(preamble)', lines = [], fence = false;
+  const flush = () => { let key = name, n = 1; while (sections.has(key)) key = `${name} #${++n}`; sections.set(key, digest(lines.join('\n'))); };
+  for (const line of String(text ?? '').split('\n')) {
+    if (/^\s*(```|~~~)/.test(line)) fence = !fence;
+    if (!fence && /^## /.test(line)) { flush(); name = line.slice(3).trim(); lines = [line]; } else lines.push(line);
+  }
+  flush();
+  if (sections.get('(preamble)') === digest('')) sections.delete('(preamble)');
+  return Object.fromEntries(sections);
+}
+
+async function currentSections({ root, planSetId, executionId }) {
+  const docs = {};
+  for (const [key, path] of Object.entries(SECTION_DOCUMENTS(planSetId))) { const text = await readStageDocument(root, path, executionId); docs[key] = text === null ? {} : sectionDigests(text); }
+  const technology = await readStageDocument(root, TECHNOLOGY(planSetId), executionId);
+  const requirements = await readStageDocument(root, REQUIREMENTS(planSetId), executionId);
+  return { requirements: requirements === null ? null : digest(requirements), technology: technology === null ? {} : sectionDigests(technology), documents: docs };
+}
+
+export async function recordTacticalReviewSections({ root, planSetId, executionId = null, verdict, findings = [], at }) {
+  const sections = await currentSections({ root, planSetId, executionId });
+  const path = recordPath(root, planSetId);
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, JSON.stringify({ plan_set_id: planSetId, reviewed_at: at, verdict, findings: findings.map((f) => ({ owner_stage: f.owner_stage, dependency_gap: f.dependency_gap })), ...sections }));
+}
+
+const FINDING_LIMIT = 400;
+
+// The scope handed to the reviewer in its assignment. Any doubt (no record, unreadable record, other plan set, changed requirements,
+// changed technology, more than half of the sections changed) is `full`.
+export async function tacticalContractReviewScope({ root, planSetId, executionId = null }) {
+  const full = { mode: 'full', changed_sections: [], previous_findings: [], previous_review_at: null };
+  let previous;
+  try { previous = JSON.parse(await readFile(recordPath(root, planSetId), 'utf8')); } catch { return full; }
+  const shape = previous && previous.plan_set_id === planSetId && typeof previous.reviewed_at === 'string' && Array.isArray(previous.findings) && previous.documents && typeof previous.documents === 'object' && previous.technology && typeof previous.technology === 'object' && 'requirements' in previous;
+  if (!shape) return full;
+  const current = await currentSections({ root, planSetId, executionId });
+  const base = { previous_findings: previous.findings.filter((f) => typeof f?.owner_stage === 'string' && typeof f.dependency_gap === 'string').map((f) => ({ owner_stage: f.owner_stage, gap: f.dependency_gap.trim().slice(0, FINDING_LIMIT) })), previous_review_at: previous.reviewed_at };
+  const changed = [];
+  let total = 0;
+  const compare = (label, before, after) => {
+    if (!before || typeof before !== 'object') throw new Error('unreadable');
+    for (const name of new Set([...Object.keys(before), ...Object.keys(after)])) { total += 1; if (before[name] !== after[name]) changed.push(`${label}: ${name}`); }
+  };
+  try {
+    if (previous.requirements !== current.requirements) return { ...full, ...base };
+    const technologyChanged = changed.length;
+    compare('technology.md', previous.technology, current.technology);
+    if (changed.length > technologyChanged) return { ...full, ...base };
+    for (const [key, path] of Object.entries(SECTION_DOCUMENTS(planSetId))) compare(path.split('/').at(-1), previous.documents[key], current.documents[key]);
+  } catch { return full; }
+  if (changed.length * 2 > total) return { ...full, ...base };
+  return { mode: 'incremental', changed_sections: changed, ...base };
 }
