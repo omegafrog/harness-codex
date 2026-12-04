@@ -70,6 +70,12 @@ export async function retainUnchangedStages({ root, session, state, owner, rewin
   }
 }
 
+// Structural id extraction only: ids and BC names that already appear in the gap text, no meaning or phrase matching.
+export const scopeHint = (...texts) => {
+  const ids = [...new Set(texts.flatMap((text) => String(text ?? '').match(/\b(?:AS|INV|BIZ|EX|AC)-\d+\b|\bBC [A-Za-z][\w-]*/g) ?? []))];
+  return ids.length ? `\n\nScope (ids named in the gaps; read these sections and their references first, see scoped-reading.md): ${ids.join(', ')}` : '';
+};
+
 // The note a reopened owner receives as its feedback. It is internal agent input, so it is English.
 const gapLines = (gaps) => gaps.map((item) => `- [${item.owner_stage}] ${item.gap}`).join('\n');
 export const reopenFeedback = ({ ownerStage, blockedStage, blockedExecutionId, gap, rerunOrder, gaps = [] }) => [
@@ -80,7 +86,7 @@ export const reopenFeedback = ({ ownerStage, blockedStage, blockedExecutionId, g
   `Your earlier output and every committed document stay in place. Edit your own section, decisions and artifacts forward to close the gap: keep every decision the gap does not touch, do not start from scratch and do not delete earlier work.`,
   `Close only the gap. A business decision that the requirements do not settle is not yours to make: return the question or INPUT_MISSING as your guide says.`,
   `After you complete, the remaining stale stages from ${rerunOrder.slice(1).join(' → ')} are re-run in order.`,
-].join(' ');
+].join(' ') + scopeHint(gap, ...gaps.filter((item) => item.owner_stage === ownerStage).map((item) => item.gap));
 
 // The note the requirements owner receives when the runner's recheck found the fixed requirements.md below the current rules.
 export const recheckFeedback = ({ reason, rerunOrder }) => [
@@ -92,7 +98,7 @@ export const recheckFeedback = ({ reason, rerunOrder }) => [
 ].join('\n');
 
 // The note a stale stage receives when it is re-run because an upstream stage changed.
-export const staleFeedback = (stage, stale) => `Upstream changed: ${stale.owner_stage} was reopened ${stale.reason === 'user_revision' ? 'for the user’s revision' : `for ${stale.blocked_stage}`} and has been completed again, so your previous result is stale. Read the current upstream documents and results, then update your existing output forward: keep every decision that still holds, change only what the upstream change requires, and do not start from scratch. Return completed/OK only when your output matches the current upstream; if it needs a decision the upstream does not settle, return the block or question your guide specifies.${stale.pending_gaps?.[stage]?.length ? `\n\nGaps recorded for ${stage} when ${stale.owner_stage} was reopened (re-check each against the current documents; close only these):\n${stale.pending_gaps[stage].map((gap) => `- ${gap}`).join('\n')}` : ''}${typeof stale.directives === 'string' && stale.directives.trim() ? `\n\nThe user's instruction for this stage, verbatim:\n${stale.directives}` : ''}`;
+export const staleFeedback = (stage, stale) => `Upstream changed: ${stale.owner_stage} was reopened ${stale.reason === 'user_revision' ? 'for the user’s revision' : `for ${stale.blocked_stage}`} and has been completed again, so your previous result is stale. Read the current upstream documents and results, then update your existing output forward: keep every decision that still holds, change only what the upstream change requires, and do not start from scratch. Return completed/OK only when your output matches the current upstream; if it needs a decision the upstream does not settle, return the block or question your guide specifies.${stale.pending_gaps?.[stage]?.length ? `\n\nGaps recorded for ${stage} when ${stale.owner_stage} was reopened (re-check each against the current documents; close only these):\n${stale.pending_gaps[stage].map((gap) => `- ${gap}`).join('\n')}${scopeHint(...stale.pending_gaps[stage])}` : ''}${typeof stale.directives === 'string' && stale.directives.trim() ? `\n\nThe user's instruction for this stage, verbatim:\n${stale.directives}` : ''}`;
 
 // A blocked result that must name its owner: the stages whose DEPENDENCY_INCOMPLETE can mean "an earlier stage's output is
 // missing or insufficient". tactical-ui is excluded: its DEPENDENCY_INCOMPLETE also hands off to frontend-design-brief.

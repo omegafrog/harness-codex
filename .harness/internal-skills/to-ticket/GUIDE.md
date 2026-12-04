@@ -41,3 +41,5 @@ The following publisher is a separate workflow stage, not a nested subagent or a
 
 The orchestrator presents real user questions and preserves actual answers. A user answer resolves only the asked decision; it does not make a review pass. Standalone use follows the same split → internal independent review → revision when needed and completion gate.
 - `completed/OK`의 `result.summary`는 사용자 발행 승인 요약으로 쓴다(12줄 이하: ticket마다 한 줄에 제목·의존, 마지막 줄에 plan 문서 경로). 오케스트레이터는 plan 문서를 읽지 않고 이 요약을 그대로 보여 준다.
+
+plan 문서는 ticket별로 [섹션 단위 읽기](../domain-model/references/scoped-reading.md)로 해당 ticket이 가리키는 섹션만 읽는다.

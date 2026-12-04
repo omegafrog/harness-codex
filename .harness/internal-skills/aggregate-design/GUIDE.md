@@ -26,3 +26,5 @@ model_tier: high_performance
 - Domain Service의 메서드·규칙 finding도 이 stage가 소유하므로 제출 전 검사에서 함께 고친다. 이전 `owner_stage: domain-service` 값은 `aggregate-design`으로 읽는다.
 
 기존 번호형 문서는 [기존 템플릿](../domain-model/references/legacy-template.md)의 Aggregate·일관성 결정, Domain Service 및 관련 결정 이력을 사용한다. 명시적 형식 이동은 `domain-model`부터 진행한다.
+
+큰 계획 문서는 처음부터 끝까지 읽지 말고 [섹션 단위 읽기](../domain-model/references/scoped-reading.md)로 배정 범위만 읽는다.

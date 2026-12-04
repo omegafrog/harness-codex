@@ -62,3 +62,5 @@ Step of the requirements flow after `subdomain-classification` and before `bound
 입력의 `domain_context_pack`이 있으면 필요한 후보부터 확인한다. 상세는 `node .harness/scripts/harness-domain.mjs get <ID>...`로 일괄 조회하고 후보가 부족하면 `discover` 또는 `search`로 범위를 넓힌다. 기존 정의와 신규 정의의 충돌·누락을 비교하고, 범위가 달라지는 판단은 기존 사용자 결정 절차를 따른다.
 
 공통 정의 동기화(`domain-sync.json`)는 소유 Context가 정해진 뒤 `bounded-context`가 한다. 이 stage는 proposal을 쓰지 않는다.
+
+재실행(reopen/stale/gap)이면 requirements.md를 [섹션 단위 읽기](../domain-model/references/scoped-reading.md)로 gap이 가리키는 BIZ/INV/EX/AC 블록만 읽는다.
