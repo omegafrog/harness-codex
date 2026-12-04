@@ -47,8 +47,9 @@ export function spawnInstruction({ agent_profile: profile, binding, assignment_p
   }
   const named = assignment && taskName;
   const args = named ? `, task_name: "${taskName}", message: ${JSON.stringify(assignment)}` : '';
-  const pass = named ? `; the message is only assignment_path (it holds the whole assignment and receive_command), so send nothing else (task_name taken: choose another and follow bind's next)` : '';
-  return `spawn_agent {agent_type: "${name}"${args}, fork_turns: "none"} with the binding's model and reasoning_effort${pass}; a start without fork_turns: "none" is denied and starts nothing, so repeat it. After bind, ${CODEX_WAIT}`;
+  const pass = named ? `; send only that path` : '';
+  // The SubagentStart hook binds the worker itself, so the next step is the wait and then finish; bind is only the fallback.
+  return `spawn_agent {agent_type: "${name}"${args}, fork_turns: "none"} with the binding's model and reasoning_effort${pass}. Then ${CODEX_WAIT}, then finish; run bind only if finish says the worker is unbound`;
 }
 
 export function launchAttemptDirectory(attemptId) {
@@ -199,7 +200,7 @@ export function compactStarted(started, { executionId }) {
   return {
     ...rest,
     binding: modelBinding,
-    next: `${spawnInstruction({ ...started, binding })}. Then bind its real id: ${nativeCommand('bind', executionId, '--agent-id <agent_id>')}`,
+    next: `${spawnInstruction({ ...started, binding })}. Then run finish; the SubagentStart hook binds the worker, and bind is only the fallback: ${nativeCommand('bind', executionId, '--agent-id <agent_id>')}`,
   };
 }
 
@@ -208,7 +209,10 @@ export function launchResult({ prepared, started }) {
   const executionId = input.execution_id;
   const stageId = input.context?.stage_id || input.skill;
   const transition = input.context?.transition;
-  const { execution_id, next, ...rest } = started;
+  const { execution_id, next, ...full } = started;
+  // assignment.md holds the guide, input, schema, output and draft paths and the agent id, so a Codex launch repeats none of them.
+  const { input_path, guide, schema_path, output_path, document_draft_root, task_name, ...slim } = full;
+  const rest = started.assignment_path && started.binding?.provider === 'codex' ? slim : full;
   return {
     status: 'launched',
     execution_id: executionId,
@@ -324,7 +328,7 @@ export function finishNext({ status, code, stageId, executionId, ownerStage = nu
   if (status === 'completed' && stageId === 'to-ticket') return `Show the user result.summary (the plan set summary) and the plan paths from artifacts, in Korean, and ask whether to publish it. ${APPROVAL_REPLY_INSTRUCTION} ${approvalReply} (it starts tracker-publish with --publication-approved true --approval-answer).`;
   if (status === 'completed' && ['tracker-publish', 'tactical-code'].includes(stageId)) return `Show result.summary and all artifact paths in Korean, including the ticket outcome when available. Ask for approval and wait; do not take another ticket or run completion before approval. Route approval with ${answerCall(provider, 'approve')}, which selects the next ticket or completion step.`;
   if (status === 'completed') {
-    return `Show result.summary and all artifact paths in Korean. Ask for approval and wait; do not start another stage before approval. Route approval with ${answerCall(provider, 'approve')}.${staleOrder?.length ? ' It routes to the earliest stale stage first.' : ''} A change request is not approval; route it to the owning stage with the user's exact words.`;
+    return `Show result.summary and artifact paths in Korean, ask for approval and start no stage before it. Approve with ${answerCall(provider, 'approve')}.${staleOrder?.length ? ' It routes to the earliest stale stage first.' : ''} A change request is not approval; route it to the owning stage with the user's exact words.`;
   }
   if (code === 'USER_DECISION_REQUIRED') return `Show result.questions to the user in Korean (title, context lines, every option's label and effect, mark the recommended one; show an option's scope marker \`[범위 확장]\` verbatim before its label) without opening any file; wait for the reply, then pass it: ${answerCall(provider)} with one declared choice per answered question (option_id, or text for their own words), ${answerCall(provider, 'recommended')} when the user takes the recommended option for every open question. ${REPLY_INTENT_NOTE}`;
   if (code === 'REVIEW_REQUIRED') return `Run the independent review named in result.review_request, then ${call(stageId, "--feedback '<review result>'")}`;
@@ -342,7 +346,6 @@ export function compactFinished({ envelope, stageId, executionId, staleOrder = n
     status: envelope.status,
     code: envelope.code,
     execution_id: executionId,
-    stage_id: stageId,
     result_ref: envelope.result_ref,
     result: compactResult(envelope.result, { session }),
     next: finishNext({ status: envelope.status, code: envelope.code, stageId, executionId, ownerStage: envelope.result?.owner_stage || null, staleOrder, requirementsPresent, requirementsRecheck, requirementsDefaults, priorApprovalAt, designApprovalNeeded, provider }),

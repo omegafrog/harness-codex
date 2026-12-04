@@ -78,9 +78,8 @@ test('installed workflow commands require cwd inside the target worktree', async
     assert.equal(context.candidates, undefined, 'a local entry does not list other worktrees');
     assert.ok(Buffer.byteLength(JSON.stringify(context)) <= 1500);
     const started = ok(b.workspace, 'harness-native-stage.mjs', ['launch', '--stage-id', 'stakeholder-analysis']);
-    assert.equal(started.guide, join(b.workspace, '.harness/internal-skills/stakeholder-analysis/GUIDE.md'));
-    assert.ok(existsSync(started.input_path));
-    assert.ok(existsSync(started.schema_path));
+    assert.ok(existsSync(started.assignment_path), 'the assignment carries the guide, input and schema');
+    assert.ok(existsSync(join(b.workspace, '.harness/internal-skills/stakeholder-analysis/GUIDE.md')));
     assert.equal(await readFile(join(b.workspace, '.harness/agents/implementation-guidance.md'), 'utf8'), 'migrated implementation guidance\n');
     assert.equal(await readFile(join(b.workspace, '.harness/agents/testing-guidance.md'), 'utf8'), 'tracked test guidance\n');
     const resume = entry(b.workspace);

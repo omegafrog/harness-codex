@@ -54,7 +54,8 @@ async function interruptedWorkflow(t, { stage = STAGE, before = null, bind = tru
 
   // The last design stage starts only with the user's approval of its predecessor.
   const approval = [];  // design approval now covers only to-ticket (DESIGN_APPROVAL_PAIRS)
-  let launched = ok(run(NATIVE, ['launch', '--stage-id', stage, ...approval], old));
+  const withOutput = (value) => ({ ...value, output_path: join(session, 'runtime/executions', value.execution_id, 'output.json') });
+  let launched = withOutput(ok(run(NATIVE, ['launch', '--stage-id', stage, ...approval], old)));
   let answers;
   if (asked) {
     ok(printed(workspace, launched.next.bind.replace('<agent_id>', 'analysis-agent-1'), old));
@@ -63,7 +64,7 @@ async function interruptedWorkflow(t, { stage = STAGE, before = null, bind = tru
     // The runner checked the waiting document. This fixture is about the takeover of the resumed run, which requires a clean
     // project tree, so the uncommitted question-time document is removed here.
     await rm(join(workspace, analysis));
-    launched = ok(run(NATIVE, ['launch', '--stage-id', stage, '--answer', 'no'], old));
+    launched = withOutput(ok(run(NATIVE, ['launch', '--stage-id', stage, '--answer', 'no'], old)));
     answers = await readFile(join(session, 'runtime/executions', launched.execution_id, 'answers.json'), 'utf8');
   }
   const agent = 'analysis-agent-2';

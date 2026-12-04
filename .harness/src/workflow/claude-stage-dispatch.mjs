@@ -424,6 +424,8 @@ export async function bindStageWorker(event, directory = STAGE_DISPATCH_DIRECTOR
 export async function reserveCodexStageWorker(root, launched) {
   const agent_profile = launched.agent_profile ?? launched.binding?.agent_profile;
   await writeRecord(root, { schema_version: 1, tool_use_id: `codex-${launched.execution_id}`, session_id: null, stage_id: launched.stage_id, execution_id: launched.execution_id, agent_profile, status: 'dispatched', repairs: 0 }, CODEX_STAGE_DISPATCH_DIRECTORY);
+  // Two waiting reservations of one profile cannot be told apart by the hook, so the orchestrator must bind this one itself.
+  return { ambiguous: readRecords(root, CODEX_STAGE_DISPATCH_DIRECTORY).filter((record) => record.status === 'dispatched' && record.agent_profile === agent_profile).length > 1 };
 }
 
 const SUBAGENT_ADVISORY = '하위 에이전트(Agent 호출)는 호출한 같은 턴 안에서 끝날 때까지 기다려 결과를 받으세요. run_in_background(기다리지 않고 넘어가는 실행 옵션)는 켜지 마세요. 끝나지 않은 하위 에이전트가 있는 채로 어떤 상태(completed·blocked·failed)든 결과를 제출하면 Harness가 거부하고, 반복되면 SUBAGENT_PENDING(하위 조사 미완료) 오류로 기록합니다.';
@@ -485,7 +487,7 @@ const repairable = (run) => ['format_error', 'gate_error', 'output_missing'].inc
 async function envelopeOf(run, record) {
   const { stageEnvelope } = await import('./stage-cli.mjs');
   const out = run.out;
-  if (run.status === 0 && out?.code && out.status) return stageEnvelope(out);
+  if (run.status === 0 && out?.code && out.status) return stageEnvelope({ ...out, stage_id: out.stage_id || record.stage_id });
   if (run.status === 0 && out?.status) {
     return { status: out.status, stage_id: record.stage_id, execution_id: record.execution_id, ...(out.review ? { review: out.review } : {}), ...(out.agent_profile ? { agent_profile: out.agent_profile, binding: out.binding } : {}), next: `${out.status} is a hand-off the orchestrator completes: follow Harness's dispatch.md section "결과 처리" (writer or independent review), then run ${NATIVE} finish --execution-id ${record.execution_id}.` };
   }

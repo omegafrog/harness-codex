@@ -28,7 +28,7 @@ primary checkout에 등록된 linked worktree가 있으면 기존 worktree 계�
    - 완료된 결과에 대한 사용자 수정 요청: `harness-stage: revise <소유 stage-id>` + 아래 줄에 원문. 소유 stage가 없거나 맞지 않으면 실행기가 수정 가능한 stage 목록을 돌려준다. 사용자가 고칠 문구를 파일에서 찾아 옵션으로 만들지 않는다.
 
    hook이 launch·bind·결과 기록을 하고 작업자가 `format_error`·`gate_error`를 고친 뒤 Agent가 compact envelope를 돌려준다. launch·bind·finish는 직접 실행하지 않고 envelope의 `next`를 따른다. hook 거부는 시작된 것이 없으며 사유의 `next`·되묻는 요청을 따른다.
-2. (Codex 전용) `node .harness/scripts/harness-native-stage.mjs launch --stage-id <stage>`에 필요한 준비 옵션만 전달한다. 모델·effort 지정은 `--stage-binding`을 먼저 적용한다. 새 `execution_id`마다 `next.spawn`대로 fresh native 서브에이전트를 시작한다. `launch`가 `assignment_path`를 반환하면 그 경로 하나와 `receive_command`만 전달하고(없을 때만 `guide`·`input_path`·`schema_path`와 제공된 답변·피드백 경로), `next.bind`를 실행한다. 실제 에이전트 결과를 기다리고 `next.finish`로 검증한다. `format_error`나 `gate_error`는 같은 작업자에게 돌려준다(`gate_error`는 `retry_input`·`feedback_path` 포함).
+2. (Codex 전용) `node .harness/scripts/harness-native-stage.mjs launch --stage-id <stage>`에 필요한 준비 옵션만 전달한다. 모델·effort 지정은 `--stage-binding`을 먼저 적용한다. 새 `execution_id`마다 `next.spawn`대로 fresh native 서브에이전트를 시작한다. `launch`가 `assignment_path`를 반환하면 그 경로 하나와 `receive_command`만 전달하고(없을 때만 `guide`·`input_path`·`schema_path`와 제공된 답변·피드백 경로), `bind`는 실행하지 않는다(SubagentStart hook이 bind한다). 바로 `wait_agent`로 결과를 기다리고 `next.finish`로 검증하며, `finish`가 worker 미bind(`NOT_BOUND`)를 알리거나 `launch`가 `bind_required`를 반환할 때만 `next.bind`를 실행한다. `format_error`나 `gate_error`는 같은 작업자에게 돌려준다(`gate_error`는 `retry_input`·`feedback_path` 포함).
 3. `owner_stage`가 앞 단계면 오류·envelope의 `next`(`--reopen-for`)를 따른다. 오류의 `why`·`next`·`user_decision`을 사용하고 Harness 소스·state 파일은 읽지 않는다.
 
 ## 사용자 결정과 완료

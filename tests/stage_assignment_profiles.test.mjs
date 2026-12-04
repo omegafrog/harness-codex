@@ -159,13 +159,16 @@ test('a Codex start writes one 0600 assignment file with the Claude worker conte
   const text = await readFile(launched.assignment_path, 'utf8');
   for (const part of ['<guide>', '<input>', '<schema>', '<reference path=']) assert.ok(text.includes(part), part);
   assert.ok(text.includes(`- execution_id: ${launched.execution_id}`));
-  assert.match(launched.task_name, /^stakeholder_analysis_[a-z0-9]+$/);
-  const receive = `node .harness/scripts/harness-native-stage.mjs receive --execution-id ${launched.execution_id} --agent-id '/root/${launched.task_name}'`;
-  assert.ok(text.includes(`- agent_id: /root/${launched.task_name}\n- receive_command: ${receive}\n`));
+  const taskName = launched.next.spawn.match(/task_name: "([a-z0-9_]+)"/)[1];
+  assert.match(taskName, /^stakeholder_analysis_[a-z0-9]+$/);
+  assert.equal(launched.task_name, undefined, 'the task name is only in next.spawn');
+  const receive = `node .harness/scripts/harness-native-stage.mjs receive --execution-id ${launched.execution_id} --agent-id '/root/${taskName}'`;
+  assert.ok(text.includes(`- agent_id: /root/${taskName}\n- receive_command: ${receive}\n`));
   assert.match(text, /exact `receive_command` above/);
   assert.doesNotMatch(text, /there is no receive command/);
-  assert.match(launched.next.spawn, /only assignment_path .*receive_command/);
-  assert.ok(launched.next.spawn.includes(`task_name: "${launched.task_name}", message: "${launched.assignment_path}", fork_turns: "none"`), launched.next.spawn);
+  assert.match(launched.next.spawn, /send only that path/);
+  assert.doesNotMatch(launched.next.spawn, /After bind/);
+  assert.ok(launched.next.spawn.includes(`task_name: "${taskName}", message: "${launched.assignment_path}", fork_turns: "none"`), launched.next.spawn);
   assert.match(launched.next.spawn, /wait_agent timeout_ms 600000, .*list_agents.*followup_task/);
   // Every configured helper is listed with exactly the values the fresh-agent hook accepts.
   const listed = [...text.matchAll(/^- agent_type "(\w+)", fork_turns "(\w+)", model "([^"]+)", reasoning_effort "([^"]+)"$/gm)];
@@ -175,18 +178,19 @@ test('a Codex start writes one 0600 assignment file with the Claude worker conte
     assert.equal(freshAgentDecision({ hook_event_name: 'PreToolUse', tool_name: 'spawn_agent', cwd: workspace, tool_input: { agent_type, fork_turns, model, reasoning_effort } }), null, agent_type);
   }
   // The expected id binds without a further message to the worker.
-  const bound = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-native-stage.mjs'), 'bind', '--execution-id', launched.execution_id, '--agent-id', `/root/${launched.task_name}`], { cwd: workspace, encoding: 'utf8' });
+  const bound = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-native-stage.mjs'), 'bind', '--execution-id', launched.execution_id, '--agent-id', `/root/${taskName}`], { cwd: workspace, encoding: 'utf8' });
   assert.equal(bound.status, 0, bound.stderr || bound.stdout);
-  assert.deepEqual(JSON.parse(bound.stdout), { status: 'running', execution_id: launched.execution_id, agent_id: `/root/${launched.task_name}`, receive_command: receive });
+  assert.deepEqual(JSON.parse(bound.stdout), { status: 'running', execution_id: launched.execution_id, agent_id: `/root/${taskName}`, receive_command: receive });
   // The Claude prompt is built from the same content: only the submission paragraphs differ.
-  const claude = buildAssignment(workspace, { ...launched, stage_id: 'stakeholder-analysis' }, { provider: 'claude-code' });
+  const full = { stage_id: 'stakeholder-analysis', execution_id: launched.execution_id, ...Object.fromEntries(['guide', 'input_path', 'schema_path', 'output_path', 'document_draft_root', 'answers_path'].map((k) => [k, (text.match(new RegExp(`- ${k}: (.+)`)) || [])[1]]).filter(([, v]) => v).map(([k, v]) => [k, join(workspace, v)])) };
+  const claude = buildAssignment(workspace, full, { provider: 'claude-code' });
   assert.ok(claude.includes('there is no receive command'));
-  assert.doesNotMatch(buildAssignment(workspace, { ...launched, stage_id: 'stakeholder-analysis' }, { provider: 'claude-code', helpers: helperSpawnBindings(workspace) }), /Helper agents|spawn_agent values/);
+  assert.doesNotMatch(buildAssignment(workspace, full, { provider: 'claude-code', helpers: helperSpawnBindings(workspace) }), /Helper agents|spawn_agent values/);
   assert.deepEqual(helperSpawnBindings(tmpdir()), [], 'unreadable bindings are omitted');
   const body = (value) => value.slice(value.indexOf('<guide>'), value.lastIndexOf('\n\n'));
   assert.equal(body(claude), body(text));
-  // An older execution has no file: the launch fields still carry the paths.
-  assert.ok(launched.guide && launched.input_path && launched.schema_path);
+  // The launch repeats none of the assignment's paths.
+  assert.equal(launched.guide, undefined);
   assert.doesNotMatch(spawnInstruction({ agent_profile: 'workflow_stage', binding: { provider: 'codex' } }), /assignment_path/);
 });
 

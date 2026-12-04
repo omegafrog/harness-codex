@@ -318,9 +318,14 @@ try {
     const requested = await withAnswerText(action === 'answer' ? answerArguments(args) : args);
     const started = requested.result ?? await launchStage(requested.args, verbose);
     // An approval that was turned into the requirements recheck: the one sentence the user hears (Korean).
-    const launched = requested.notice ? { ...started, user_notice_ko: requested.notice } : started;
+    const launchedBase = requested.notice ? { ...started, user_notice_ko: requested.notice } : started;
     // A scheduled execution must tell the orchestrator how to spawn its worker; empty or spawn-less output would strand the stage.
-    if (launched?.status === 'launched' && launched.binding?.provider === 'codex') (await import('../../.harness/src/workflow/claude-stage-dispatch.mjs')).reserveCodexStageWorker(process.cwd(), launched);
+    let launched = launchedBase;
+    if (launched?.status === 'launched' && launched.binding?.provider === 'codex') {
+      const { ambiguous } = await (await import('../../.harness/src/workflow/claude-stage-dispatch.mjs')).reserveCodexStageWorker(process.cwd(), launched);
+      // The SubagentStart hook cannot tell two waiting workers of one profile apart, so this launch says bind is required.
+      if (ambiguous && typeof launched.next?.spawn === 'string') launched = { ...launched, bind_required: true, next: { ...launched.next, spawn: `${launched.next.spawn}. Another stage worker of this profile is waiting, so the hook cannot tell them apart: bind is required, run next.bind with the real agent id right after spawn_agent` } };
+    }
     if (launched === undefined || launched === null || (launched.status === 'launched' && typeof launched.next?.spawn !== 'string')) throw new Error(`${action} scheduled an execution but printed no worker-start instruction (next.spawn); rerun launch for the stage`);
     await new Promise((resolve, reject) => process.stdout.write(`${JSON.stringify(launched)}\n`, (error) => error ? reject(error) : resolve()));
     process.exit(0);

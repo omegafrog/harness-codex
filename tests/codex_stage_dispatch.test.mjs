@@ -48,3 +48,23 @@ test('a Codex start with another agent profile is not bound', async (t) => {
   assert.equal(await bindStageWorker({ hook_event_name: 'SubagentStart', session_id: 'parent-session', agent_id: 'other', agent_type: 'other_profile', cwd: root }, CODEX_STAGE_DISPATCH_DIRECTORY), null);
   assert.equal(readRecords(root, CODEX_STAGE_DISPATCH_DIRECTORY)[0].status, 'dispatched');
 });
+
+// The SubagentStart hook binds the single pending reservation itself; a second same-profile reservation is ambiguous.
+test('a Codex reservation reports ambiguity only when a same-profile worker is already pending', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'codex-ambiguous-'));
+  await mkdir(join(root, '.io'), { recursive: true });
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const first = await reserveCodexStageWorker(root, { execution_id: 'exec-a', stage_id: 'tactical-code', agent_profile: 'workflow_stage', binding: { provider: 'codex' } });
+  const second = await reserveCodexStageWorker(root, { execution_id: 'exec-b', stage_id: 'tactical-code', agent_profile: 'workflow_stage', binding: { provider: 'codex' } });
+  assert.notEqual(first?.ambiguous, true);
+  assert.equal(second?.ambiguous, true);
+});
+
+test('the SubagentStart hook targets the single pending Codex reservation without an explicit bind', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'codex-autobind-'));
+  await mkdir(join(root, '.io'), { recursive: true });
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await reserveCodexStageWorker(root, { execution_id: 'exec-c', stage_id: 'tactical-code', agent_profile: 'workflow_stage', binding: { provider: 'codex' } });
+  // Without a real execution the bind itself fails, but the single reservation is chosen with no ambiguity error.
+  await assert.rejects(bindStageWorker({ hook_event_name: 'SubagentStart', session_id: 'parent', agent_id: 'worker-9', agent_type: 'workflow_stage', cwd: root }, CODEX_STAGE_DISPATCH_DIRECTORY), (error) => /exec-c/.test(error.message) && !/more than one|ambiguous/i.test(error.message));
+});

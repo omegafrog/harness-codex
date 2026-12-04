@@ -157,12 +157,12 @@ test('the stage commands print only what the next step needs, and --verbose prin
   await submitStage({ stage, started }, { summary: SKIP(analysis) });
   const finishOutput = exec(workspace, NATIVE, ['finish', '--execution-id', prepared.execution_id]);
   const finished = ok(finishOutput);
-  assert.deepEqual(Object.keys(finished), ['status', 'code', 'execution_id', 'stage_id', 'result_ref', 'result', 'next']);
+  assert.deepEqual(Object.keys(finished), ['status', 'code', 'execution_id', 'result_ref', 'result', 'next']);
   assert.deepEqual(Object.keys(finished.result), ['summary', 'artifacts']);
   assert.equal(finished.result.summary, SKIP(analysis));
   assert.ok(bytes(finishOutput.stdout) <= 700, `finish is ${bytes(finishOutput.stdout)} bytes`);
-  assert.match(finished.next, /Show result\.summary and all artifact paths in Korean/);
-  assert.match(finished.next, /ask for approval and wait/);
+  assert.match(finished.next, /Show result\.summary and artifact paths in Korean/);
+  assert.match(finished.next, /ask for approval and start no stage before it/);
   assert.match(finished.next, /harness-native-stage\.mjs answer --text .*--intent approve/);
 
   // The legacy start output stays available: the workspace, the sandbox and the whole binding.
@@ -211,7 +211,9 @@ test('installed consumer: launch prepares and starts a stage in one call, the pr
   assert.equal(launched.agent_profile, 'workflow_stage');
   assert.equal(launched.binding.model, 'codex-implementation');
   assert.equal(launched.binding.reasoning_effort, 'medium');
-  for (const path of [launched.guide, launched.input_path, launched.schema_path]) assert.ok(existsSync(path), path);
+  assert.ok(existsSync(launched.assignment_path), 'the assignment file carries the guide, input and schema');
+  for (const noisy of ['guide', 'input_path', 'schema_path', 'output_path', 'document_draft_root', 'task_name']) assert.equal(launched[noisy], undefined, `${noisy} is only in assignment.md`);
+  assert.ok(bytes(output.stdout) <= 1700, `launch is ${bytes(output.stdout)} bytes`);
   assert.equal(launched.next.bind, `node .harness/scripts/${NATIVE} bind --execution-id ${launched.execution_id} --agent-id <agent_id>`);
   assert.equal(launched.next.finish, `node .harness/scripts/${NATIVE} finish --execution-id ${launched.execution_id}`);
   // The spawn instruction names fork_turns "none": a Codex start without it is denied by the fresh-agent hook.
@@ -317,7 +319,8 @@ test('every error the orchestrator can hit in the stage flow says what happened,
 
   // A prepared execution that was never started is not running; a started one is not bound until the agent ID is recorded.
   const prepared = ok(exec(workspace, PREPARE, ['--stage-id', 'stakeholder-analysis']));
-  const launched = ok(exec(workspace, NATIVE, ['launch', '--stage-id', 'stakeholder-analysis']));
+  const launched0 = ok(exec(workspace, NATIVE, ['launch', '--stage-id', 'stakeholder-analysis']));
+  const launched = { ...launched0, output_path: join(workspace, '.io/runtime/executions', launched0.execution_id, 'output.json') };
   const id = launched.execution_id;
   const begun = { stage: 'stakeholder-analysis', started: launched, base: ['--root', workspace, '--worktree-ref', tree.worktree_ref, '--execution-id', id] };
   const notStarted = refusal(exec(workspace, NATIVE, ['finish', '--execution-id', prepared.execution_id]), 'NOT_RUNNING');
@@ -612,7 +615,8 @@ test('installed consumer: a missing worker or output is explained, and a bare re
   const { workspace, tree, treeGit, specPath, submitStage } = await consumerWorkflow(t, REQUEST);
   const analysis = specPath('stakeholder-analysis.md');
   const parentId = JSON.parse(await readFile(tree.worktree_ref, 'utf8')).agent_sessions.orchestrator.session_id;
-  const launched = ok(exec(workspace, NATIVE, ['launch', '--stage-id', 'stakeholder-analysis']));
+  const launched0 = ok(exec(workspace, NATIVE, ['launch', '--stage-id', 'stakeholder-analysis']));
+  const launched = { ...launched0, output_path: join(workspace, '.io/runtime/executions', launched0.execution_id, 'output.json') };
   const id = launched.execution_id;
   assert.match(launched.next.spawn, /spawn_agent \{agent_type: "workflow_stage", task_name: "[a-z0-9_]+", message: "[^"]+assignment\.md", fork_turns: "none"\}/);
 
@@ -694,7 +698,8 @@ test('installed consumer: a missing worker or output is explained, and a bare re
 test('installed consumer: a worker that completed without a result is recorded as failed and the same stage is relaunched with the printed commands', async (t) => {
   const { workspace, tree } = await consumerWorkflow(t, REQUEST);
   const parentId = JSON.parse(await readFile(tree.worktree_ref, 'utf8')).agent_sessions.orchestrator.session_id;
-  const launched = ok(exec(workspace, NATIVE, ['launch', '--stage-id', 'stakeholder-analysis']));
+  const launched0 = ok(exec(workspace, NATIVE, ['launch', '--stage-id', 'stakeholder-analysis']));
+  const launched = { ...launched0, output_path: join(workspace, '.io/runtime/executions', launched0.execution_id, 'output.json') };
   const id = launched.execution_id;
   const agent = '/root/analysis_worker';
   ok(runPrinted(workspace, launched.next.bind, agent));
