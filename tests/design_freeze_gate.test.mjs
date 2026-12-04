@@ -459,3 +459,56 @@ test('installed consumer: tactical-data must complete a binding, and to-ticket o
   assert.ok(staleState.stages['tactical-data'].stale);
   assert.ok(staleState.stages['to-ticket'].stale);
 });
+
+test('installed consumer: approving the design relaunches a to-ticket whose revision wait the upstream re-run superseded', async (t) => {
+  const flow = await consumerWorkflow(t, '커뮤니티 로그인을 구현한다');
+  const { workspace, planSetId, treeGit, runStage } = flow;
+  await writeFile(join(workspace, '.harness/harness.yaml'), SETUP);
+  const statePath = join(workspace, '.io/runtime/orchestrator/state.json');
+  const impl = `docs/implementation/${planSetId}`;
+  await mkdir(join(workspace, impl), { recursive: true });
+  await mkdir(join(workspace, `docs/specs/${planSetId}`), { recursive: true });
+  await writeFile(join(workspace, `docs/specs/${planSetId}/requirements.md`), REQUIREMENTS);
+  await writeFile(join(workspace, `docs/specs/${planSetId}/tactical-design.md`), CONTEXT_DESIGN);
+  await writeFile(join(workspace, impl, 'api.md'), API(GOOD_ROWS));
+  await writeFile(join(workspace, impl, 'data.md'), DATA_WITH_BINDING);
+  treeGit('add', 'docs'); treeGit('commit', '-qm', 'frozen design');
+  const seeded = JSON.parse(await readFile(statePath, 'utf8'));
+  for (const stage of TACTICAL_DESIGN_STAGES) seeded.stages[stage] = { status: 'completed', code: 'OK', result_ref: `runtime/executions/${stage}/result.json`, merged_duties: true };
+  await writeFile(statePath, JSON.stringify(seeded, null, 2) + '\n');
+  await runStage('tactical-technology', { files: { [`${impl}/technology.md`]: TECHNOLOGY } });
+  await runStage('tactical-ui', { expectCommit: false });
+  const mark = { owner_stage: 'tactical-data', blocked_stage: 'tactical-code', reopened_for: 'tactical-data-9190', rerun_order: ['tactical-data', 'to-ticket', 'tracker-publish', 'tactical-code'], marked_at: '2026-12-02T09:20:36Z', reason: 'contract_revalidation' };
+  const seed = async (ticket, extra = {}) => {
+    const state = JSON.parse(await readFile(statePath, 'utf8'));
+    state.stages['tactical-api'] = { status: 'completed', code: 'OK', result_ref: 'runtime/executions/ta/result.json' };
+    state.stages['tactical-data'] = { status: 'completed', code: 'OK', result_ref: 'runtime/executions/td/result.json', execution_id: 'tactical-data-9190', finished_at: '2026-12-04T10:00:00Z', updated_at: '2026-12-04T10:00:00Z' };
+    state.stages['to-ticket'] = ticket;
+    state.stages['tracker-publish'] = { status: 'completed', code: 'OK', finished_at: '2026-11-29T10:20:00Z', stale: mark, result_ref: 'runtime/executions/tp/result.json', execution_id: 'tracker-publish-1' };
+    state.current_stage = 'tactical-ui';
+    Object.assign(state, extra);
+    await writeFile(statePath, JSON.stringify(state, null, 2) + '\n');
+  };
+  const waiting = { status: 'waiting', code: 'SPEC_REVISION_REQUIRED', execution_id: 'to-ticket-old', finished_at: '2026-11-29T10:13:16Z', updated_at: '2026-11-29T10:13:16Z', result_ref: 'runtime/executions/to-ticket-old/result.json', stale: mark };
+  const prepare = (...args) => spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-prepare-input.mjs'), '--verbose', ...args], { cwd: workspace, encoding: 'utf8' });
+  const approval = await flow.approveDesign();
+  // Genuine user feedback on a waiting stage that is not a matching revision wait is still refused.
+  await seed({ ...waiting, code: 'USER_DECISION_REQUIRED', stale: undefined });
+  const refused = prepare('--stage-id', 'to-ticket', '--feedback', '이렇게 바꿔라');
+  assert.notEqual(refused.status, 0);
+  // A revision wait that is not stale keeps blocking the approval; a stale one is superseded by the upstream re-run.
+  const { designTargetBlocker } = await import('../.harness/src/workflow/worktree-stages.mjs');
+  assert.deepEqual(designTargetBlocker({ 'to-ticket': { ...waiting, stale: undefined } }, 'tactical-data'), { stage: 'to-ticket', code: 'SPEC_REVISION_REQUIRED', owner: null });
+  assert.equal(designTargetBlocker({ 'to-ticket': { ...waiting, finished_at: '2026-11-29T10:13:16Z' } }, 'tactical-data'), null);
+  // A stale revision wait is a fresh run for the upstream change.
+  await seed(waiting);
+  const launched = prepare('--stage-id', 'to-ticket', ...approval);
+  assert.equal(launched.status, 0, launched.stderr.slice(-300));
+  const { input } = JSON.parse(launched.stdout);
+  assert.equal(input.skill, 'to-ticket');
+  assert.equal(input.context.revalidation_mark, 'tactical-data-9190');
+  assert.equal(input.context.reopen, undefined, 'not an edit forward from the superseded wait');
+  assert.equal(input.input_refs.some((ref) => ref.kind === 'previous_execution_result'), false);
+  const genuine = prepare('--stage-id', 'to-ticket', '--feedback', '직접 고쳐라');
+  assert.notEqual(genuine.status, 0, 'user feedback on the superseded wait is still refused');
+});

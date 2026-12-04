@@ -418,7 +418,12 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   // A stage marked stale by a rewind is re-run with a note that its upstream changed.
   const staleMark = reopenPlan || restart || userRevision ? null : state.stages?.[stageId]?.stale ?? null;
   if (staleMark && answer !== null) throw new Error('Invalid, duplicate, or stale answer: relaunch the stage to revalidate its previous questions');
-  if (staleMark && feedback === null && answer === null) {
+  // A revision wait (`*_REVISION_REQUIRED`) that finished before the upstream re-run marked this stage stale was superseded by
+  // that re-run: the stage starts over from the current upstream instead of being fed the runner's own stale note as user feedback.
+  const priorEntry = state.stages?.[stageId];
+  const supersededRevisionWait = Boolean(staleMark && feedback === null && answer === null && priorEntry?.status === 'waiting'
+    && Object.hasOwn(REVISION_TARGETS, priorEntry.code) && !(Date.parse(priorEntry.finished_at || priorEntry.updated_at || 0) > Date.parse(staleMark.marked_at || 0)));
+  if (staleMark && feedback === null && answer === null && !supersededRevisionWait) {
     const ownerEntry = state.stages?.[staleMark.owner_stage];
     const ownerResult = ownerEntry?.result_ref ? await readSkillSessionJson({ root, session_directory: ownerEntry.result_session_directory || session, path: ownerEntry.result_ref }).catch(() => null) : null;
     const reported = changedIdsOf(ownerResult);
@@ -656,7 +661,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     .some((id) => Date.parse(state.stages?.[id]?.finished_at || 0) > Date.parse(entry?.updated_at || 0));
   const supersededQuestion = !restart && answer === null && feedback === null && state.stages?.[stageId]?.status === 'waiting'
     && state.stages[stageId].code === 'USER_DECISION_REQUIRED' && upstreamRevisedAfter(state.stages[stageId]);
-  const previous = restart || supersededQuestion ? null : state.stages?.[stageId];
+  const previous = restart || supersededQuestion || supersededRevisionWait ? null : state.stages?.[stageId];
   // The user may also redirect a stage that is waiting on its own question: the instruction replaces that question,
   // and the stage resumes in the same conversation with it instead of an answer.
   const userRevisionWaiting = userRevision && previous?.result_ref && (previous.status === 'completed' && previous.code === 'OK' || previous.status === 'waiting' && previous.code === 'USER_DECISION_REQUIRED');
