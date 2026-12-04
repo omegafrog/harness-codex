@@ -28,3 +28,5 @@ model_tier: high_performance
 기존 번호형 문서는 [기존 템플릿](../domain-model/references/legacy-template.md)의 Aggregate·일관성 결정, Domain Service 및 관련 결정 이력을 사용한다. 명시적 형식 이동은 `domain-model`부터 진행한다.
 
 큰 계획 문서는 처음부터 끝까지 읽지 말고 [섹션 단위 읽기](../domain-model/references/scoped-reading.md)로 배정 범위만 읽는다.
+
+작성을 마치기 직전 [하류 질문](../tactical-contract-review/references/downstream-needs.md)의 질문에 이 문서만 읽고 답할 수 있는지 확인하고, 소유한 결정이 비어 있으면 채운다.

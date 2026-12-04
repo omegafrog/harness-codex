@@ -27,6 +27,17 @@ test('design-granularity reference exists, is linked from the reviewer and desig
   }
 });
 
+test('downstream-needs reference is a closed list linked from the stage GUIDEs', () => {
+  const ref = readFileSync(`${SKILLS}/tactical-contract-review/references/downstream-needs.md`, 'utf8');
+  assert.match(ref, /^## 질문/m);
+  assert.match(ref, /^## 경계/m);
+  assert.equal((ref.match(/^\d+\. \*\*/gm) || []).length, 6);
+  assert.ok(Buffer.byteLength(ref) <= 2600);
+  for (const name of ['tactical-contract-review', 'tactical-data', 'tactical-api', 'application-service', 'domain-model', 'aggregate-design', 'context-boundary']) {
+    assert.match(readFileSync(`${SKILLS}/${name}/GUIDE.md`, 'utf8'), /downstream-needs\.md/, name);
+  }
+});
+
 test('scoped-reading reference exists, is linked from the nine stage GUIDEs, and has both headings', () => {
   const ref = readFileSync(`${SKILLS}/domain-model/references/scoped-reading.md`, 'utf8');
   assert.match(ref, /^## full read/m);

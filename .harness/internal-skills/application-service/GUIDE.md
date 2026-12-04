@@ -25,6 +25,8 @@ model_tier: implementation
 
 이 단계는 [설계 해상도](../tactical-contract-review/references/design-granularity.md)에 머물고 나머지 세부는 구현으로 넘긴다.
 
+완료 반환 전 단계: 설계를 읽으며 [하류 질문](../tactical-contract-review/references/downstream-needs.md)의 질문마다 답을 찾아 본다. 새 섹션이나 표는 더하지 않고, 빈 곳은 해당 AS 행·호출 순서에서 고치거나 소유 stage로 반환한다.
+
 큰 계획 문서는 처음부터 끝까지 읽지 말고 [섹션 단위 읽기](../domain-model/references/scoped-reading.md)로 배정 범위만 읽는다.
 
 요구사항의 동작이 `CONTEXT*.md`나 기존 코드와 충돌해 서비스 설계로 충족할 수 없으면 흐름을 우회하지 말고 충돌 원문을 인용해 `owner_stage: requirements-fix` 빈틈 하나를 보고한다.

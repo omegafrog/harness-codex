@@ -22,6 +22,8 @@ model_tier: high_performance
 
 이 단계는 [설계 해상도](../tactical-contract-review/references/design-granularity.md)에 머물고 나머지 세부는 구현으로 넘긴다.
 
+끝내기 전에 [하류 질문](../tactical-contract-review/references/downstream-needs.md)을 읽어 뒤 단계가 이 모델에서 물을 경로 질문에 스스로 답해 둔다.
+
 큰 계획 문서는 처음부터 끝까지 읽지 말고 [섹션 단위 읽기](../domain-model/references/scoped-reading.md)로 배정 범위만 읽는다.
 
 요구사항의 규칙이 `CONTEXT*.md`의 용어·제외 선언이나 기존 코드와 충돌하면 모델을 비틀어 맞추지 말고 충돌 문장 둘을 인용해 `owner_stage: requirements-fix` 빈틈 하나를 보고한다.

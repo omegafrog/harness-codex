@@ -35,6 +35,8 @@ endpoint 표에는 반드시 `근거` 열을 둔다. 각 행은 그 endpoint가 
 
 이 단계는 [설계 해상도](../tactical-contract-review/references/design-granularity.md)에 머물고 나머지 세부는 구현으로 넘긴다.
 
+이 단계가 뒤늦게 묻는 경로 질문은 [하류 질문](../tactical-contract-review/references/downstream-needs.md)에 한정되므로, 앞 단계로 돌려 보낼 때도 그 항목에 맞춰 근거를 댄다.
+
 API 계약의 빈틈을 보고할 때는 결과가 모호해지는 요구 id와 그 업무 결과를 짚을 수 있는 것만 남기고, 짚지 못하는 것은 버린다. 이전 검토에서 같은 요구 id로 이미 나온 지적은 달라진 점이 있을 때만 다시 낸다.
 
 큰 계획 문서는 처음부터 끝까지 읽지 말고 [섹션 단위 읽기](../domain-model/references/scoped-reading.md)로 배정 범위만 읽는다.
