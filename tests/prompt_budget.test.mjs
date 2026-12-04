@@ -241,3 +241,8 @@ test('installed guidance has the caller pass spec-items to the shell-less Claude
     execFileSync('git', ['check-ignore', '-q', '.harness/internal-skills/code-review/GUIDE.md'], { cwd: root });
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test('the stage contract names control_session_directory as the base when the stored input has no session_directory', () => {
+  assert.match(STAGE_CONTRACT, /otherwise to `context\.control_session_directory`/);
+  assert.match(STAGE_CONTRACT, /A missing `session_directory` is not a missing input/);
+});
