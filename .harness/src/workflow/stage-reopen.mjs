@@ -76,6 +76,17 @@ export const scopeHint = (...texts) => {
   return ids.length ? `\n\nScope (ids named in the gaps; read these sections and their references first, see scoped-reading.md): ${ids.join(', ')}` : '';
 };
 
+// Structural only: the ids a requirements result lists in `removed_ids` / `narrowed_ids`; entries that are not ids are dropped.
+const ID_PATTERN = /^(?:AS|INV|BIZ|EX|AC|SC|HS|EVT|NG|CAND)-\d+$/;
+export const changedIdsOf = (result) => {
+  const pick = (value) => [...new Set((Array.isArray(value) ? value : []).map((id) => String(id).trim()).filter((id) => ID_PATTERN.test(id)))];
+  return { removed_ids: pick(result?.removed_ids), narrowed_ids: pick(result?.narrowed_ids) };
+};
+const changedIdsNote = (stale) => {
+  const { removed_ids: removed = [], narrowed_ids: narrowed = [] } = stale ?? {};
+  return `${removed.length ? `\n\nIDs removed from requirements: ${removed.join(', ')}. Delete every reference to them in your documents in this run.` : ''}${narrowed.length ? `\n\nIDs narrowed in requirements: ${narrowed.join(', ')}. Re-check your references to them against the current requirements.` : ''}`;
+};
+
 // The note a reopened owner receives as its feedback. It is internal agent input, so it is English.
 const gapLines = (gaps) => gaps.map((item) => `- [${item.owner_stage}] ${item.gap}`).join('\n');
 export const reopenFeedback = ({ ownerStage, blockedStage, blockedExecutionId, gap, rerunOrder, gaps = [] }) => [
@@ -98,7 +109,7 @@ export const recheckFeedback = ({ reason, rerunOrder }) => [
 ].join('\n');
 
 // The note a stale stage receives when it is re-run because an upstream stage changed.
-export const staleFeedback = (stage, stale) => `Upstream changed: ${stale.owner_stage} was reopened ${stale.reason === 'user_revision' ? 'for the user’s revision' : `for ${stale.blocked_stage}`} and has been completed again, so your previous result is stale. Read the current upstream documents and results, then update your existing output forward: keep every decision that still holds, change only what the upstream change requires, and do not start from scratch. Return completed/OK only when your output matches the current upstream; if it needs a decision the upstream does not settle, return the block or question your guide specifies.${stale.pending_gaps?.[stage]?.length ? `\n\nGaps recorded for ${stage} when ${stale.owner_stage} was reopened (re-check each against the current documents; close only these):\n${stale.pending_gaps[stage].map((gap) => `- ${gap}`).join('\n')}${scopeHint(...stale.pending_gaps[stage])}` : ''}${typeof stale.directives === 'string' && stale.directives.trim() ? `\n\nThe user's instruction for this stage, verbatim:\n${stale.directives}` : ''}`;
+export const staleFeedback = (stage, stale) => `Upstream changed: ${stale.owner_stage} was reopened ${stale.reason === 'user_revision' ? 'for the user’s revision' : `for ${stale.blocked_stage}`} and has been completed again, so your previous result is stale. Read the current upstream documents and results, then update your existing output forward: keep every decision that still holds, change only what the upstream change requires, and do not start from scratch. Return completed/OK only when your output matches the current upstream; if it needs a decision the upstream does not settle, return the block or question your guide specifies.${stale.pending_gaps?.[stage]?.length ? `\n\nGaps recorded for ${stage} when ${stale.owner_stage} was reopened (re-check each against the current documents; close only these):\n${stale.pending_gaps[stage].map((gap) => `- ${gap}`).join('\n')}${scopeHint(...stale.pending_gaps[stage])}` : ''}${changedIdsNote(stale)}${typeof stale.directives === 'string' && stale.directives.trim() ? `\n\nThe user's instruction for this stage, verbatim:\n${stale.directives}` : ''}`;
 
 // A blocked result that must name its owner: the stages whose DEPENDENCY_INCOMPLETE can mean "an earlier stage's output is
 // missing or insufficient". tactical-ui is excluded: its DEPENDENCY_INCOMPLETE also hands off to frontend-design-brief.

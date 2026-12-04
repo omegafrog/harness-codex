@@ -17,7 +17,7 @@ import { stageExecutionPaths } from './session-output.mjs';
 import { loadNamedWorkflow } from './loader.mjs';
 import { replayJsonlStream } from '../eval/journal.mjs';
 import { legacyMergedStages, PRE_SPEC_STAGES, REQUIREMENTS_REVISION_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_REVISION_STAGES, currentTacticalDesignPath, isCurrentStage, preSpecOrderViolation, tacticalImplementationOrderViolation, DESIGN_APPROVAL_CHAIN, designApprovalSource } from './worktree-stages.mjs';
-import { markRequirementsRevision, resolveReopen, staleFeedback } from './stage-reopen.mjs';
+import { changedIdsOf, markRequirementsRevision, resolveReopen, staleFeedback } from './stage-reopen.mjs';
 import { migrateLegacyTacticalDesign } from './stage-commit.mjs';
 import { assertTicketStartable, latestRequirementsRevision } from './tactical-tickets.mjs';
 import { approvalRefusal, assertDesignApproval, assertRequirementsApproval, describeReplySearch, inspectUserReply, userSaidAfter } from './user-inputs.mjs';
@@ -417,7 +417,11 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   // A stage marked stale by a rewind is re-run with a note that its upstream changed.
   const staleMark = reopenPlan || restart || userRevision ? null : state.stages?.[stageId]?.stale ?? null;
   if (staleMark && answer !== null) throw new Error('Invalid, duplicate, or stale answer: relaunch the stage to revalidate its previous questions');
-  if (staleMark && feedback === null && answer === null) feedback = staleFeedback(stageId, staleMark);
+  if (staleMark && feedback === null && answer === null) {
+    const ownerEntry = state.stages?.[staleMark.owner_stage];
+    const ownerResult = ownerEntry?.result_ref ? await readSkillSessionJson({ root, session_directory: ownerEntry.result_session_directory || session, path: ownerEntry.result_ref }).catch(() => null) : null;
+    feedback = staleFeedback(stageId, { ...staleMark, ...changedIdsOf(ownerResult) });
+  }
   // The requirements and tactical design flow runs in order. This is the one place that decides it, so a stale orchestrator cannot skip a stage.
   const orderViolation = preSpecOrderViolation(state.stages, stageId);
   if (orderViolation) throw new Error(orderViolation);

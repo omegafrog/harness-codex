@@ -112,3 +112,20 @@ test('a tactical-data handback naming requirements-fix is accepted and counted',
   recordReopen(state, { blocked_stage: 'tactical-data', owner_stage: 'requirements-fix', blocked_execution_id: id, gap: 'g' });
   assert.equal(state.reopen_counts['tactical-data>requirements-fix'].count, 1);
 });
+
+test('stale feedback names requirement ids the requirements result removed or narrowed', async () => {
+  const { changedIdsOf } = await import('../.harness/src/workflow/stage-reopen.mjs');
+  const stale = { owner_stage: 'requirements-fix', blocked_stage: 'tactical-api', reason: 'user_revision', ...changedIdsOf({ removed_ids: ['INV-41', 'AC-11', 'free text'], narrowed_ids: ['INV-57'] }) };
+  assert.match(staleFeedback('tactical-api', stale), /IDs removed from requirements: INV-41, AC-11\./);
+  assert.match(staleFeedback('tactical-api', stale), /IDs narrowed in requirements: INV-57\./);
+  assert.doesNotMatch(staleFeedback('tactical-api', { ...stale, removed_ids: [], narrowed_ids: [] }), /IDs removed/);
+});
+
+test('requirements-fix and gap-review guides carry the scope-cut rules', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const fix = await readFile(new URL('../.harness/internal-skills/requirements-fix/GUIDE.md', import.meta.url), 'utf8');
+  const gap = await readFile(new URL('../.harness/internal-skills/requirements-gap-review/GUIDE.md', import.meta.url), 'utf8');
+  assert.match(fix, /removed_ids/);
+  assert.match(fix, /범위 축소 일괄 반영/);
+  assert.match(gap, /Excluded dependency/);
+});
