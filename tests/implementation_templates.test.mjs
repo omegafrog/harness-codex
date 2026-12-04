@@ -61,3 +61,16 @@ test('design-granularity binds every finding to a requirement id and a MUST item
   assert.match(readFileSync(`${SKILLS}/context-boundary/GUIDE.md`, 'utf8'), /pending_gaps/);
   assert.match(readFileSync(`${SKILLS}/tactical-api/GUIDE.md`, 'utf8'), /요구 id/);
 });
+
+test('tactical templates do not ask for types, source paths or migration mechanics', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const skills = new URL('../.harness/internal-skills/', import.meta.url);
+  const model = await readFile(new URL('domain-model/references/template.md', skills), 'utf8');
+  const data = await readFile(new URL('tactical-data/references/template.md', skills), 'utf8');
+  const granularity = await readFile(new URL('tactical-contract-review/references/design-granularity.md', skills), 'utf8');
+  for (const column of ['필드·구성 값', '메서드', '시그니처', '소유 위치', '사용 메서드', '실패 계약', '호출 순서', '트랜잭션 경계']) assert.ok(model.includes(column), column);
+  assert.doesNotMatch(model, /필드: 타입|입력·결과 타입|String|UUID|Optional</);
+  assert.match(model, /1\.5KB/);
+  assert.match(data, /컬럼 타입.*구현에 넘긴다/);
+  assert.match(granularity, /domain-model\/references\/template\.md/);
+});

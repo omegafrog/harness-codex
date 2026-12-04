@@ -25,8 +25,8 @@
 
 | 모델 | 종류 | 업무 | 식별자 | 필드·구성 값 | 메서드 |
 |---|---|---|---|---|---|
-| Post | Entity | BIZ-01 | postId | <ul><li><code>postId: PostId</code> — 게시글 식별자</li><li><code>body: PostBody</code> — 글 본문</li></ul> | <ul><li><code>create(postId: PostId, body: PostBody) → Post</code> — 게시글을 만든다</li></ul> |
-| PostBody | Value Object | BIZ-01 | 해당 없음 — 값으로 비교 | <ul><li><code>text: String</code> — 본문. 비어 있을 수 없음(INV-01)</li></ul> | <ul><li><code>from(text: String) → PostBody</code> — 빈 본문을 거절한다(INV-01)</li></ul> |
+| Post | Entity | BIZ-01 | postId | <ul><li><code>postId: 게시글 식별</code> — 게시글 하나를 구별한다</li><li><code>body: PostBody</code> — 글 본문</li></ul> | <ul><li><code>create(postId, body) → Post</code> — 게시글을 만든다</li></ul> |
+| PostBody | Value Object | BIZ-01 | 해당 없음 — 값으로 비교 | <ul><li><code>text: 본문 내용</code> — 비어 있을 수 없음(INV-01)</li></ul> | <ul><li><code>from(text) → PostBody</code> — 빈 본문을 거절한다(INV-01)</li></ul> |
 
 ### Aggregate
 
@@ -50,13 +50,13 @@
 
 | AS | 메서드 | 업무 | 호출 순서 | 트랜잭션 경계 | 사용 인터페이스 |
 |---|---|---|---|---|---|
-| AS-01 | PostApplicationService.create(input: CreatePost) → PostId | BIZ-01 | 1. PostBody.from(input.text). INV-01이면 거절 결과 반환<br>2. Post.create(input.postId, body)<br>3. PostRepository.save(post). 저장 실패는 저장 실패 결과로 반환<br>4. post.postId를 반환 | T1: Post — 시작 3단계 저장 직전 / 커밋 저장 성공 직후·4단계 전 / 롤백 저장 오류 시 | PostRepository |
+| AS-01 | PostApplicationService.create(CreatePost) → 게시글 식별 · 거절 · 저장 실패 | BIZ-01 | 1. PostBody.from. INV-01이면 거절 결과 반환<br>2. Post.create<br>3. PostRepository.save. 저장 실패는 저장 실패 결과로 반환<br>4. 게시글 식별 반환 | T1: Post — 시작 3단계 저장 직전 / 커밋 저장 성공 직후·4단계 전 / 롤백 저장 오류 시 | PostRepository |
 
 ### 사용 인터페이스
 
 | 인터페이스 | 시그니처 | 소유 위치 | 사용 메서드 | 실패 계약 |
 |---|---|---|---|---|
-| PostRepository | save(post: Post) → void | community 도메인 Repository 포트 | AS-01 PostApplicationService.create | 저장 오류가 발생하면 T1 롤백 후 저장 실패를 반환한다 |
+| PostRepository | 게시글을 저장한다. 결과 저장 완료 · 저장 실패 | community 도메인 Repository 포트 | AS-01 PostApplicationService.create | 저장 오류가 발생하면 T1 롤백 후 저장 실패를 반환한다 |
 ```
 
 ## 작성 기준
@@ -68,13 +68,13 @@
 - 기존 코드 조사는 설계 결정에 필요한 사실을 확인하는 입력이다. 본문에는 확인한 파일·줄·commit, 검색 과정이나 도구 상태를 보고하지 않는다. 구현과 목표 설계의 차이가 계약을 이해하는 데 영향을 줄 때만 차이를 한 문장으로 적고, 상세 추적은 별도 증거 문서가 이미 있는 경우 그 문서로 연결한다.
 - 확정된 각 BC를 `## BC <context-id>`로 한 번만 쓴다. 식별자는 확정된 소문자 slug를 사용한다. 제목 아래 구성은 실제 설계에 필요한 것만 둔다. 해당 구성이나 클래스 모델이 없으면 이유를 적는다.
 - 새로 정하는 코드 식별자와 타입은 영어로 작성한다. 모델·클래스·타입·열거형은 PascalCase, 필드·매개변수·메서드는 camelCase를 사용한다. 기존 코드에 실제로 존재하는 이름은 그대로 보존한다. 한국어 업무 용어와 의미는 설명에 적고 영어 이름과 연결한다. 표와 클래스 다이어그램에는 같은 식별자를 쓴다.
-- Entity는 식별자 이름과 타입, 정체성과 생애주기, 업무 상태를 표현하는 필드를 둔다. `식별자`는 필드 목록에 선언한 이름이다. 필드·구성 값과 메서드는 도메인 모델 표의 각 셀 안에 HTML `<ul><li>` bullet list로 적는다. 필드는 `필드: 타입 — 뜻`, 메서드는 `이름(타입이 있는 입력) → 결과 타입 — 상태 변화·실패 효과` 형식으로 쓴다. 셀 안에서 `<br>`로 항목을 나열하지 않는다.
-- Value Object는 ID 대신 값의 의미, 구성 속성·타입·제약, 포함하는 Entity 또는 다른 Value Object를 식별한다. 제약을 강제하는 생성·변환 메서드를 명시한다. Domain Service는 모델 표에 `Domain Service`로 기입하고 상태가 없을 때만 필드 사유를 표시한다. 외부 소유 규칙은 모델 종류를 `외부 시스템`으로 쓰고 실제 공개 메서드나 계약을 선언한다. `업무`는 모델이 책임지는 BIZ를 적는다. BIZ 전체를 외부 시스템이 담당할 때만 그 외부 모델의 BIZ 행으로 Application Service를 대신한다.
-- Aggregate는 Root, Entity·Value Object 멤버, 다른 Aggregate의 식별자 참조를 적는다. 클래스 다이어그램에서 Aggregate 경계와 내부 구성, 멤버의 타입과 메서드, 다른 Aggregate를 참조하는 ID와 방향을 나타낸다. 실제 Aggregate 구조가 없는 BC는 이유 한 줄로 설명한다.
+- Entity는 식별자 이름, 정체성과 생애주기, 업무 상태를 표현하는 개념을 둔다. `식별자`는 필드 목록에 선언한 이름이다. 필드·구성 값과 메서드는 도메인 모델 표의 각 셀 안에 HTML `<ul><li>` bullet list로 적는다. 필드는 `이름: 보유하는 개념 이름 — 한 구절 뜻`, 메서드는 `이름(입력 개념 이름) → 결과 종류 — 상태 변화·실패 효과` 형식으로 쓴다. 콜론 뒤에는 모델이 보유하는 개념 이름만 두고 원시 타입, null 가능 여부, id·버전 형식은 적지 않는다([설계 해상도](../../tactical-contract-review/references/design-granularity.md)). 셀 안에서 `<br>`로 항목을 나열하지 않는다.
+- Value Object는 ID 대신 값의 의미, 구성 개념·제약, 포함하는 Entity 또는 다른 Value Object를 식별한다. 제약을 강제하는 생성·변환 메서드를 명시한다. Domain Service는 모델 표에 `Domain Service`로 기입하고 상태가 없을 때만 필드 사유를 표시한다. 외부 소유 규칙은 모델 종류를 `외부 시스템`으로 쓰고 실제 공개 메서드나 계약을 선언한다. `업무`는 모델이 책임지는 BIZ를 적는다. BIZ 전체를 외부 시스템이 담당할 때만 그 외부 모델의 BIZ 행으로 Application Service를 대신한다.
+- Aggregate는 Root, Entity·Value Object 멤버, 다른 Aggregate의 식별자 참조를 적는다. 클래스 다이어그램에서 Aggregate 경계와 내부 구성, 멤버와 메서드, 다른 Aggregate를 참조하는 ID와 방향을 나타낸다. 실제 Aggregate 구조가 없는 BC는 이유 한 줄로 설명한다.
 - 규칙 책임 표의 각 INV·EX에는 간결한 판정, 요구사항 또는 승인 답변 링크 하나, 소유자 하나와 그 모델에 선언된 담당 메서드 하나를 연결한다. 규칙 전문을 복사하지 말고 설계에 영향 주는 조건·불변식·예외·결과만 요약한다. 필요한 정보가 없거나 상충하면 [소유 stage 반환 규칙](deepening.md)을 따른다.
 - 크기: `규칙 책임` 행은 규칙 ID, 소유 모델, 근거 링크 하나, 담당 메서드만 싣고 `규칙` 칸의 판정은 짧은 구절 하나를 넘기지 않는다. 규칙 문장을 다시 쓰거나 행마다 해설을 붙이지 않는다(상세는 링크된 요구사항). 이미 다른 BC 절에 적은 Application Service·사용 인터페이스는 다시 설명하지 않고 AS ID·인터페이스 이름으로만 참조한다.
-- Application Service 행마다 업무 ID, 입력·결과 타입과 구현에 필요한 호출 순서를 기록한다. 분기·실패 처리는 호출 순서나 인터페이스 실패 계약 중 한 곳에서만 정의하고 다른 곳은 이를 참조한다. 트랜잭션마다 수정하는 Aggregate 하나와 시작·커밋·롤백 시점을 실행 단계에 연결한다. 트랜잭션이 여러 개면 각 `T<number>: <Aggregate> — 시작 … / 커밋 … / 롤백 …`을 `<br>`로 나눈다. 트랜잭션이 없다면 `없음 — <이유>`를 기록한다. Application Service는 모델의 업무 판단을 호출하고 호출 결과와 외부 효과를 조율한다.
-- 필요한 포트는 `사용 인터페이스`에서 쉼표로 구분한 이름으로 참조한다. 인터페이스 표 각 행에는 동일한 이름, 시그니처, 실제 소유 위치, 사용하는 AS ID, 실패 계약을 둔다. 같은 BC의 모델 직접 호출은 호출 순서에 적는다. 사용 인터페이스가 없다면 `없음 — <이유>`를 적는다.
+- Application Service 행마다 업무 ID, 입력 개념·결과 종류와 이름 붙은 호출 순서를 기록한다. 입력은 이름 붙은 개념이고 타입 있는 필드가 아니며, 결과는 이름 붙은 결과 종류이고, 호출 순서는 업무 수준의 이름 붙은 모델·포트 호출 사슬로 저장소 호출과 매개변수를 하나씩 풀어 쓰지 않는다. 한 행이 약 1.5KB를 넘으면 결과 둘 이상을 담았거나 세부를 나열한 것이므로 줄인다. 분기·실패 처리는 호출 순서나 인터페이스 실패 계약 중 한 곳에서만 정의하고 다른 곳은 이를 참조한다. 트랜잭션마다 수정하는 Aggregate 하나와 시작·커밋·롤백 시점을 실행 단계에 연결한다. 트랜잭션이 여러 개면 각 `T<number>: <Aggregate> — 시작 … / 커밋 … / 롤백 …`을 `<br>`로 나눈다. 트랜잭션이 없다면 `없음 — <이유>`를 기록한다. Application Service는 모델의 업무 판단을 호출하고 호출 결과와 외부 효과를 조율한다.
+- 필요한 포트는 `사용 인터페이스`에서 쉼표로 구분한 이름으로 참조한다. 인터페이스 표 각 행에는 동일한 이름, 시그니처(포트의 목적과 이름 붙은 결과·실패 종류이며 제네릭 타입식과 소스 파일 경로는 쓰지 않는다), 실제 소유 위치, 사용하는 AS ID, 실패 계약을 둔다. 같은 BC의 모델 직접 호출은 호출 순서에 적는다. 사용 인터페이스가 없다면 `없음 — <이유>`를 적는다.
 - Cross-BC 호출의 실제 구현 계약은 관련 AS 행과 사용 포트에 작성한다. 경계·관계 자체의 이유와 방향은 `CONTEXT-MAP.md`를 참조하며 중복 설명하지 않는다. 통신 방식에 따라 필요한 요청·응답 또는 메시지 계약과 실패 의미를 한 번 명시한다. 데이터와 내부 타입은 소유 BC 안에 둔다.
 - 업무의 일관성이나 경계 선택이 후속 변경에도 적용되는 결정이면 `docs/adr/<decision>.md`에 근거와 결과를 쓰고 해당 BC 요소에서 링크한다. 영향받는 모델 행을 갱신할 때는 [공통 규칙](deepening.md)의 프로젝트 문서 소유권을 따른다.
 

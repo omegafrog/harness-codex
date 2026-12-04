@@ -161,13 +161,13 @@ test('installed consumers get the tactical design assets, Git ignores them and k
   await writeFile(join(root, 'docs/specs/community/requirements.md'), currentRequirements);
   await writeFile(join(root, currentPath), current);
   assert.equal(gate().status, 0, gate().stdout);
-  await writeFile(join(root, currentPath), current.replace('<li><code>text: String</code>', '<li>포함 위치 — 게시글 본문</li><li><code>text: String</code>'));
+  await writeFile(join(root, currentPath), current.replace('<li><code>text: 본문 내용</code>', '<li>포함 위치 — 게시글 본문</li><li><code>text: 본문 내용</code>'));
   assert.equal(gate().status, 0, 'Value Object inclusion metadata is not a field');
-  await writeFile(join(root, currentPath), current.replace('<li><code>text: String</code> — 본문. 비어 있을 수 없음(INV-01)</li>', '<li>포함 위치 — 게시글 본문</li>'));
+  await writeFile(join(root, currentPath), current.replace('<li><code>text: 본문 내용</code> — 비어 있을 수 없음(INV-01)</li>', '<li>포함 위치 — 게시글 본문</li>'));
   assert.ok(JSON.parse(gate().stdout).errors.some(({ code }) => code === 'MODEL_FIELDS_INCOMPLETE'), 'inclusion metadata cannot replace typed fields');
   await writeFile(join(root, currentPath), current.replace('| PostBody.from |', '| PostBody.missing |'));
   assert.equal(JSON.parse(gate().stdout).errors[0].code, 'RULE_METHOD_UNKNOWN');
-  await writeFile(join(root, currentPath), current.replace('<li><code>postId: PostId</code> — 게시글 식별자</li>', ''));
+  await writeFile(join(root, currentPath), current.replace('<li><code>postId: 게시글 식별</code> — 게시글 하나를 구별한다</li>', ''));
   assert.equal(JSON.parse(gate().stdout).errors[0].code, 'MODEL_FIELDS_INCOMPLETE');
   await writeFile(join(root, currentPath), current.replace(/^\| AS-01.*\n/m, ''));
   assert.ok(JSON.parse(gate().stdout).errors.some(({ code }) => code === 'BIZ_WITHOUT_APPLICATION_METHOD'));
@@ -177,7 +177,7 @@ test('installed consumers get the tactical design assets, Git ignores them and k
   const installedGate = await import(pathToFileURL(join(root, GATE_LIBRARY)));
   const workspaceGate = () => installedGate.checkWorkspaceTacticalDesign({ root, planSetId: 'community' });
   const stageGate = (skill) => installedGate.evaluateTacticalDesignGate({ root, input: { skill, context: { plan_set_id: 'community' } }, envelope: { status: 'completed', code: 'OK' } });
-  await writeFile(join(root, currentPath), current.replace('<li><code>postId: PostId</code> — 게시글 식별자</li>', ''));
+  await writeFile(join(root, currentPath), current.replace('<li><code>postId: 게시글 식별</code> — 게시글 하나를 구별한다</li>', ''));
   assert.deepEqual((await stageGate('domain-model')).errors.map(({ code }) => code), ['MODEL_FIELDS_INCOMPLETE']);
   await writeFile(join(root, currentPath), current.replace('| PostBody.from |', '| PostBody.missing |'));
   assert.ok((await stageGate('aggregate-design')).errors.some(({ code }) => code === 'RULE_METHOD_UNKNOWN'));
