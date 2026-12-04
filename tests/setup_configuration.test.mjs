@@ -604,12 +604,13 @@ test('installed setup collects all individual form replies directly from its con
     await appendFile(transcript, '\n' + message(reversed[0]));
     assert.equal(command('--receive-rollout', transcript).missing_question_ids.length, replies.length - 1);
     await appendFile(transcript, '\n' + reversed.slice(1).map(message).join('\n'));
-    const received = command('--receive-rollout', transcript);
-    assert.equal(received.can_continue, true);
-    assert.deepEqual(received.missing_question_ids, []);
-    assert.equal(command('--receive-rollout', transcript).can_continue, true);
+    const next = command('--receive-rollout', transcript);
+    assert.equal(next.status, 'needs_input', 'a completed batch continues into the next batch in the same call');
+    assert.equal(next.received.can_continue, true);
+    assert.deepEqual(next.received.missing_question_ids, []);
+    assert.notEqual(next.batch_id, batch.batch_id);
     assert.equal(await exists(join(root, '.harness/harness.yaml')), false);
-    assert.equal(command().status, 'needs_input');
+    assert.equal(command().batch_id, next.batch_id);
     command('--cancel');
     const snapshot = await readFile(answers, 'utf8');
     assert.equal(command('--receive-rollout', transcript).status, 'cancelled');
@@ -641,9 +642,11 @@ test('setup finds its conversation and accepts a direct answer to one displayed 
     await appendFile(rollout, message('설명해 주세요'));
     assert.equal(call().can_continue, false);
     await appendFile(rollout, message('새로 설정하겠다는 뜻으로 이해했습니다.'));
-    assert.equal(call().can_continue, true);
+    const next = call();
+    assert.equal(next.status, 'needs_input');
+    assert.equal(next.received.can_continue, true);
     assert.equal(JSON.parse(await readFile(answers, 'utf8')).answers[batch.questions[0].id], 'reconfigure');
-    assert.equal(command().status, 'needs_input');
+    assert.equal(command().batch_id, next.batch_id);
     assert.match(await readFile(join(root, '.harness/harness.yaml'), 'utf8'), /mode: github/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
@@ -651,6 +654,30 @@ test('setup finds its conversation and accepts a direct answer to one displayed 
 // Installed Claude Code consumer: setup answers arrive through --reply (there is no Codex rollout to bind to), the
 // shared configuration lands at .harness/harness.yaml, Doctor passes for a Claude-only installation, and git status
 // shows only application-owned files plus the intentionally visible contract runner.
+test('resolve-answer completing a batch returns the next batch in one call and a partial one does not continue', async () => {
+  const project = await freshProject();
+  const { root, run, command } = project;
+  try {
+    const batch = await run({});
+    await showBatch(project, batch);
+    const [first, ...rest] = batch.questions;
+    const resolve = (question) => command('--resolve-answer', JSON.stringify({ question_id: question.id, value: firstOption(question) }));
+    if (rest.length) {
+      for (const question of rest) {
+        const partial = resolve(question);
+        assert.equal(partial.status, 'waiting');
+        assert.equal(partial.received, undefined);
+      }
+    }
+    const next = resolve(first);
+    assert.notEqual(next.status, 'ready');
+    assert.notEqual(next.status, 'waiting');
+    assert.equal(next.received.can_continue, true);
+    assert.deepEqual(next.received.missing_question_ids, []);
+    assert.equal(command().status, next.status);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('installed Claude Code consumer completes setup through --reply and passes Doctor', async () => {
   const { spawnSync } = await import('node:child_process');
   const { parseYaml } = await import('../.harness/src/eval/yaml.mjs');

@@ -54,7 +54,7 @@ if (options['--start']) {
   await writeFile(options['--answers'], '{"answers":{}}\n', { flag: 'wx', mode: 0o600 });
 }
 const native = Boolean(options['--answers']);
-let document, answerPath;
+let document, answerPath, received = null;
 const saveAnswers = async () => {
   const temporary = `${answerPath}.tmp`;
   const { sessionOutputPath } = await import('../../.harness/src/workflow/session-output.mjs');
@@ -110,8 +110,12 @@ if (native) {
       result = recordSetupReplies(document, await readFile(output.sessionOutputPath(root, replyRef, { create: false }), 'utf8'));
     } else result = setupAnswerStatus(document);
     if (!options['--status']) await saveAnswers();
-    process.stdout.write(`${JSON.stringify(result)}\n`);
-    process.exit(0);
+    // A receive/resolve that completes the batch continues into the normal --answers run so the caller needs no extra call.
+    if ((options['--receive-rollout'] || options['--resolve-answer']) && result.status === 'ready' && result.can_continue === true && !result.missing_question_ids?.length) received = result;
+    else {
+      process.stdout.write(`${JSON.stringify(result)}\n`);
+      process.exit(0);
+    }
   }
   if (['cancelled', 'configured'].includes(document.status) || (document.batch && !setupAnswerStatus(document).can_continue)) {
     process.stdout.write(`${JSON.stringify(document.batch && !document.batch.call_id && !document.status ? publishSetupBatch(document, document.batch.questions) : setupAnswerStatus(document))}\n`);
@@ -577,14 +581,14 @@ main().then(async () => {
   if (native) {
     document.status = 'configured';
     await saveAnswers();
-    process.stdout.write(JSON.stringify({ status: 'configured', root, ...(options['--start'] ? { answers_path: answerPath } : {}) }) + '\n');
+    process.stdout.write(JSON.stringify({ status: 'configured', root, ...(received ? { received } : {}), ...(options['--start'] ? { answers_path: answerPath } : {}) }) + '\n');
   }
 }).catch(async (error) => {
   // `pending` stays the first question for callers that still ask one at a time; `questions` is the whole batch.
   const needsInput = async () => {
     const result = publishSetupBatch(document, batch);
     await saveAnswers();
-    process.stdout.write(`${JSON.stringify({ ...result, ...(options['--start'] ? { answers_path: answerPath } : {}) })}\n`);
+    process.stdout.write(`${JSON.stringify({ ...result, ...(received ? { received } : {}), ...(options['--start'] ? { answers_path: answerPath } : {}) })}\n`);
   };
   if (error instanceof PendingQuestion) await needsInput();
   // An error reached only through provisional answers ends the discovery; it is raised for real once they are answered.
