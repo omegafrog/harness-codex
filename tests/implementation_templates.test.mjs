@@ -52,3 +52,12 @@ test('requirements-fix keeps unsaid derived behavior out of confirmed requiremen
   assert.match(read('tactical-contract-review/GUIDE.md'), /requirements-fix/);
   for (const d of ['tactical-data', 'tactical-api', 'application-service', 'domain-model', 'context-boundary']) assert.match(read(`${d}/GUIDE.md`), /owner_stage: requirements-fix/, d);
 });
+
+test('design-granularity binds every finding to a requirement id and a MUST item, and reviewers link it with convergence rules', () => {
+  const ref = readFileSync(`${SKILLS}/tactical-contract-review/references/design-granularity.md`, 'utf8');
+  assert.match(ref, /^## 발견 단위/m);
+  for (const n of ['요구 id', 'MUST 목록', '발견이 아니다']) assert.ok(ref.includes(n), n);
+  assert.match(readFileSync(`${SKILLS}/tactical-contract-review/GUIDE.md`, 'utf8'), /previous_findings.*다른지|발견-단위/s);
+  assert.match(readFileSync(`${SKILLS}/context-boundary/GUIDE.md`, 'utf8'), /pending_gaps/);
+  assert.match(readFileSync(`${SKILLS}/tactical-api/GUIDE.md`, 'utf8'), /요구 id/);
+});

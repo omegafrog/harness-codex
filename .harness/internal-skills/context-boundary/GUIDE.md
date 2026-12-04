@@ -15,6 +15,7 @@ model_tier: high_performance
 - 기존 동작에 붙는 호출은 Application Service의 `기존 진입점` 표([템플릿](../domain-model/references/template.md))가 가리키는 진입점과 호출 위치가 맞는지 함께 확인한다.
 - 관계 또는 판단 소유자는 `bounded-context`, Aggregate나 그림은 `aggregate-design`, 포트와 호출은 `application-service`로 돌려보낸다. 가장 앞선 실제 소유자를 [반환 계약](../domain-model/references/deepening.md#automatic-rewind-to-the-owner)으로 지정한다.
 - 확인한 근거를 결과 요약에 기록하고 `completed / OK`를 반환한다. 실행기가 [최종 gate](../domain-model/references/deepening.md#relaunch-after-a-block)를 수행한다.
+- 통합 검토의 각 빈틈은 어느 요구 id의 어떤 업무 결과가 갈리는지 말할 수 있을 때만 낸다. 말할 수 없으면 버린다. `context.reopen`·`pending_gaps`에 이미 있는 요구 id의 빈틈은 이전과 무엇이 다른지 한 문장으로 적고, 그럴 수 없으면 다시 내지 않는다.
 
 기존 번호형 문서는 통합 절(`## 5.`)도 이 단계가 완성한다.  [기존 템플릿](../domain-model/references/legacy-template.md)의 경계 및 결정 이력을 사용한다. 구형 `## 6. 결정 이력`은 결정과 ID를 보존하며 7절로 옮긴 뒤 6절을 완성한다.
 
