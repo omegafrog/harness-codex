@@ -2,7 +2,7 @@
 // revise) into launch arguments. `answer --text` and `launch --answer-text` call this. The runner never interprets the
 // words: it checks only that a matching gate or open question exists and the declared ids are valid; approval quotes are
 // checked downstream against the user's real messages.
-import { designApprovalSource, designTargetBlocker, pendingDesignApproval, PRE_SPEC_STAGES, REQUIREMENTS_REVISION_STAGES, REWIND_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_REVISION_STAGES, TACTICAL_IMPLEMENTATION_STAGES } from './worktree-stages.mjs';
+import { designApprovalSource, designTargetBlocker, isCurrentResult, pendingDesignApproval, PRE_SPEC_STAGES, REQUIREMENTS_REVISION_STAGES, REWIND_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_REVISION_STAGES, TACTICAL_IMPLEMENTATION_STAGES } from './worktree-stages.mjs';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
@@ -87,9 +87,7 @@ export function resolveReplyTarget(root, text, { intent = null, choices = null }
   return { clarification: `No question is waiting and no intent was declared. Declare approve for an approval, or revise <stage-id> for a change request. Stages that can be revised: ${revisableStages(state).join(', ') || 'none yet'}.` };
 }
 
-const timeOf = (value) => Date.parse(value) || 0;
-// The one check for "is this result current": a stale mark older than the stage's latest result does not outdate it.
-export const isCurrentResult = (entry) => !entry?.stale || timeOf(entry.finished_at || entry.updated_at) > timeOf(entry.stale.marked_at);
+export { isCurrentResult };
 export function resolveApproval(state, text, { root = null } = {}) {
   const stages = state.stages;
   const done = (id) => stages[id]?.status === 'completed' && stages[id].code === 'OK' && !stages[id].stale;

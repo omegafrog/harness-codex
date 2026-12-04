@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { declaredAnswers, resolveApproval, resolveRevision } from '../.harness/src/workflow/answer-text.mjs';
 import { consumerWorkflow, stakeholderAnalysisDocument } from './support/consumer-workflow.mjs';
 import { withDecisionContext } from './support/decision-question.mjs';
+import { designTargetBlocker } from '../.harness/src/workflow/worktree-stages.mjs';
 
 const REQUEST = '게시글 삭제 기능을 추가해줘';
 const ask = (id, title, recommended = 'a') => withDecisionContext({
@@ -154,4 +155,14 @@ test('a revision can name a finished pre-publication tactical implementation sta
   assert.deepEqual(target.args, ['--stage-id', 'tactical-data', '--user-revision', 'true', '--feedback', '데이터 모델 바꿔 줘']);
   for (const stage of ['tactical-technology', 'tactical-ui', 'tactical-api', 'to-ticket']) assert.equal(resolveRevision(workspace, 'x', stage).stageId, stage);
   for (const stage of ['tracker-publish', 'tactical-code']) assert.equal(resolveRevision(workspace, 'x', stage).args, undefined, stage);
+});
+
+test('a design approval is blocked only by a revision wait that is not older than its own stale mark', () => {
+  const waiting = { status: 'waiting', code: 'SPEC_REVISION_REQUIRED', owner_stage: 'tactical-data' };
+  const marked = (finished_at) => ({ ...waiting, finished_at, updated_at: finished_at, stale: { owner_stage: 'tactical-data', marked_at: '2026-12-02T09:20:36.709Z' } });
+  // The wait predates the mark, so it will run again and must not block the approval.
+  assert.equal(designTargetBlocker({ 'to-ticket': marked('2026-11-29T10:13:16.666Z') }, 'tactical-data'), null);
+  // A wait newer than the mark, or with no mark, still blocks.
+  assert.equal(designTargetBlocker({ 'to-ticket': marked('2026-12-03T00:00:00.000Z') }, 'tactical-data')?.stage, 'to-ticket');
+  assert.equal(designTargetBlocker({ 'to-ticket': waiting }, 'tactical-data')?.stage, 'to-ticket');
 });

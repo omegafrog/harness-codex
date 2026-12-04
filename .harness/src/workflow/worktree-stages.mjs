@@ -159,10 +159,14 @@ export const pendingDesignApproval = (stages) => DESIGN_APPROVAL_PAIRS.map(([id]
 
 // The approved design cannot start its target while the target waits for a revision of an earlier stage.
 const REVISION_CODES = ['SPEC_REVISION_REQUIRED', 'PLAN_REVISION_REQUIRED', 'IMPLEMENTATION_REVISION_REQUIRED'];
+const timeOf = (value) => Date.parse(value) || 0;
+// The one check for "is this result current": a stale mark older than the stage's latest result does not outdate it,
+// and a result older than its stale mark is waiting to run again, so it blocks nothing.
+export const isCurrentResult = (entry) => !entry?.stale || timeOf(entry.finished_at || entry.updated_at) > timeOf(entry.stale.marked_at);
 export function designTargetBlocker(stages, sourceId) {
   const target = DESIGN_APPROVAL_PAIRS.find(([source]) => source === sourceId)?.[1];
   const entry = target ? stages?.[target] : null;
-  if (!entry || entry.status !== 'waiting' || !REVISION_CODES.includes(entry.code)) return null;
+  if (!entry || entry.status !== 'waiting' || !REVISION_CODES.includes(entry.code) || !isCurrentResult(entry)) return null;
   return { stage: target, code: entry.code, owner: entry.stale?.owner_stage ?? null };
 }
 
