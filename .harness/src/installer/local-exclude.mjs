@@ -24,6 +24,12 @@ const LOCAL_GENERATED_EXCLUDES = [
   "/.github/workflows/harness-contracts.yml",
   "/skills-lock.json",
 ];
+const PROJECT_GITIGNORE_EXCLUDES = [
+  "/.harness/agents/execution.json",
+  "/.harness/agents/implementation-guidance.md",
+  "/.harness/agents/testing-guidance.md",
+  "/docs/observability/victorialogs/",
+];
 const PREVIOUS_BROAD_EXCLUDES = new Set([".agents/", ".codex/", ".harness/", ".harness/src/", "skills-lock.json"]);
 const execFileAsync = promisify(execFile);
 
@@ -41,6 +47,17 @@ export async function protectLocalInstallArtifacts(projectRoot, sourceRoot) {
     ...LOCAL_GENERATED_EXCLUDES.filter((entry) => !sourceCheckout || !sourceOwnedPaths.has(entry)),
     ...(sourceCheckout ? [] : managedPaths.map((path) => `/${path}`)),
   ];
+  // .git/info/exclude has lower precedence than project .gitignore. Repeat
+  // these generated paths at the end of .gitignore so stale negation rules
+  // such as `!.harness/agents/**` cannot expose installed Harness artifacts.
+  const gitignorePath = resolve(projectRoot, ".gitignore");
+  const gitignore = await readFile(gitignorePath, "utf8").catch((error) => error.code === "ENOENT" ? "" : Promise.reject(error));
+  const blockStart = "# BEGIN Harness-generated project artifacts";
+  const blockEnd = "# END Harness-generated project artifacts";
+  const withoutManagedBlock = gitignore.replace(new RegExp(`(?:^|\\n)${blockStart}\\n[\\s\\S]*?${blockEnd}(?:\\n|$)`, "g"), "\n").replace(/\n+$/, "");
+  const managedBlock = `${blockStart}\n${PROJECT_GITIGNORE_EXCLUDES.join("\n")}\n${blockEnd}\n`;
+  const nextGitignore = `${withoutManagedBlock}${withoutManagedBlock ? "\n\n" : ""}${managedBlock}`;
+  if (nextGitignore !== gitignore) await writeFile(gitignorePath, nextGitignore, "utf8");
   let result;
   try { result = await execFileAsync("git", ["-C", projectRoot, "rev-parse", "--git-path", "info/exclude"], { encoding: "utf8" }); }
   catch { return; }
