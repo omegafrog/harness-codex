@@ -32,7 +32,7 @@ async function printWriterPending(root, batch) {
   const id = batch.execution_id;
   const assigned = await readWriterAssignment(root, id);
   const brief = assigned ? await prepareWriterBrief(root, batch) : null;
-  const outputRoot = sessionOutputPath(root, `runtime/executions/${id}/document-drafts/composition/workspace`);
+  const outputRoot = sessionOutputPath(root, `runtime/executions/${id}/document-drafts/composition`);
   process.stdout.write(`${JSON.stringify({
     status: assigned ? 'writer_running' : 'writer_required',
     execution_id: id,
