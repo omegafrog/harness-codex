@@ -86,11 +86,28 @@ export async function verifyCodexDocumentWriter({ root, assignment, batch, threa
   const metadata = entries[0]?.type === 'session_meta' ? entries[0].payload : null;
   const spawn = metadata?.source?.subagent?.thread_spawn;
   const expected = assignment.agent_id.startsWith('/') ? assignment.agent_id : `${assignment.parent_agent_path || '/root'}/${assignment.agent_id}`;
+  let parentMatches = metadata?.parent_thread_id === assignment.parent_session_id
+    && spawn?.parent_thread_id === assignment.parent_session_id;
+  if (!parentMatches && assignment.parent_agent_path && typeof metadata?.parent_thread_id === 'string') {
+    const sessions = join(resolve(process.env.CODEX_HOME || join(process.env.HOME || '', '.codex')), 'sessions');
+    const parentPath = await findRollout(sessions, metadata.parent_thread_id);
+    const assignedParentPath = await findRollout(sessions, assignment.parent_session_id);
+    const parent = parentPath && await readRolloutMetadata(parentPath);
+    const assignedParent = assignedParentPath && await readRolloutMetadata(assignedParentPath);
+    const parentSpawn = parent?.source?.subagent?.thread_spawn;
+    const assignedParentSpawn = assignedParent?.source?.subagent?.thread_spawn;
+    parentMatches = parent?.id === metadata.parent_thread_id && parent.cwd === await realpath(root)
+      && parent.agent_path === assignment.parent_agent_path && parentSpawn?.depth === 1
+      && parentSpawn?.agent_path === assignment.parent_agent_path
+      && assignedParent?.id === assignment.parent_session_id && assignedParent.cwd === await realpath(root)
+      && assignedParent.agent_path === assignment.parent_agent_path && assignedParentSpawn?.depth === 1
+      && parentSpawn?.parent_thread_id === assignedParentSpawn?.parent_thread_id
+      && Date.parse(parent.timestamp) >= Date.parse(batch.prepared_at);
+  }
   // Codex can record a configured named agent as role "default" in nested thread metadata.
   // The exact assigned agent_path, parent thread, depth, workspace, and bound model establish identity.
   if (metadata?.id !== threadId || metadata.cwd !== await realpath(root) || metadata.forked_from_id
-      || metadata.parent_thread_id !== assignment.parent_session_id || spawn?.parent_thread_id !== assignment.parent_session_id
-      || spawn.depth !== (assignment.parent_agent_path ? 2 : 1)
+      || !parentMatches || spawn.depth !== (assignment.parent_agent_path ? 2 : 1) || spawn.agent_role !== batch.agent_profile
       || assignment.agent_id !== threadId && spawn.agent_path !== expected
       || !Number.isFinite(Date.parse(metadata.timestamp)) || Date.parse(metadata.timestamp) < Date.parse(batch.prepared_at)) {
     throw new Error('The command does not belong to the assigned fresh Codex stage document writer');
