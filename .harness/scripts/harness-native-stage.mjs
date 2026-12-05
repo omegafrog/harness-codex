@@ -31,7 +31,24 @@ const validExecutionId = (id) => typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0
 async function printWriterPending(root, batch) {
   const id = batch.execution_id;
   const assigned = await readWriterAssignment(root, id);
-  process.stdout.write(`${JSON.stringify({ status: assigned ? 'writer_running' : 'writer_required', execution_id: id, agent_profile: batch.agent_profile, binding: batch.binding, dispatch_owner: batch.binding.provider === 'claude-code' || batch.phase !== 'review' ? 'orchestrator' : 'stage_worker', ...(assigned ? { agent_id: assigned.agent_id } : {}), next: { ...(assigned ? {} : { bind: nativeCommand('bind-writer', id, '--agent-id <writer_agent_id>') }), finish: nativeCommand('finish', id) } })}\n`);
+  const brief = assigned ? await prepareWriterBrief(root, batch) : null;
+  const outputRoot = sessionOutputPath(root, `runtime/executions/${id}/document-drafts/composition/workspace`);
+  process.stdout.write(`${JSON.stringify({
+    status: assigned ? 'writer_running' : 'writer_required',
+    execution_id: id,
+    agent_profile: batch.agent_profile,
+    binding: batch.binding,
+    dispatch_owner: batch.binding.provider === 'claude-code' || batch.phase !== 'review' ? 'orchestrator' : 'stage_worker',
+    ...(assigned ? {
+      agent_id: assigned.agent_id,
+      ...(brief ? { writer_brief_path: brief } : {}),
+      writer_output_paths: batch.entries.filter(({ author }) => author).map(({ base, path }) => join(outputRoot, base, path)),
+      writer_command: nativeCommand('write-documents', id, `--agent-id '${assigned.agent_id}'`),
+      writer_command_run_by: 'stage_document_writer',
+      orchestrator_must_not_run_writer_command: true,
+    } : {}),
+    next: { ...(assigned ? {} : { bind: nativeCommand('bind-writer', id, '--agent-id <writer_agent_id>') }), finish: nativeCommand('finish', id) },
+  })}\n`);
 }
 
 const reviewedDocuments = (skill) => ['to-ticket', 'sync-contracts'].includes(skill);
