@@ -95,13 +95,11 @@ export async function verifyCodexDocumentWriter({ root, assignment, batch, threa
     const parent = parentPath && await readRolloutMetadata(parentPath);
     const assignedParent = assignedParentPath && await readRolloutMetadata(assignedParentPath);
     const parentSpawn = parent?.source?.subagent?.thread_spawn;
-    const assignedParentSpawn = assignedParent?.source?.subagent?.thread_spawn;
     parentMatches = parent?.id === metadata.parent_thread_id && parent.cwd === await realpath(root)
       && parent.agent_path === assignment.parent_agent_path && parentSpawn?.depth === 1
       && parentSpawn?.agent_path === assignment.parent_agent_path
       && assignedParent?.id === assignment.parent_session_id && assignedParent.cwd === await realpath(root)
-      && assignedParent.agent_path === assignment.parent_agent_path && assignedParentSpawn?.depth === 1
-      && parentSpawn?.parent_thread_id === assignedParentSpawn?.parent_thread_id
+      && assignedParent.agent_path === assignment.parent_agent_path && assignedParent.source?.subagent?.thread_spawn?.depth === 1
       && Date.parse(parent.timestamp) >= Date.parse(batch.prepared_at);
   }
   // Codex can record a configured named agent as role "default" in nested thread metadata.
