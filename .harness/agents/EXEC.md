@@ -29,7 +29,7 @@
 ## Harness 원본 저장소의 설치 동작
 
 - Harness 변경은 discovery/transform, fresh install, update, Doctor, exclusions, consumer behavior/status까지 확인한다. 사용자 소유 설정은 안전한 template인 경우에만 설치한다. 폐기 managed assets는 backup 후 제거하고 수정·불명확·사용자-owned 파일은 보존한다.
-- Consumer 반영 전 configured upstream에 push하고 commit을 조회한다. Update/Doctor 후 source commit, consumer 결과, `git status`를 확인한다. 정리할 때는 tracked/untracked 변경을 모두 backup/verify하고 제거 대상을 명시한다. `git check-ignore -v`를 확인하되 EXEC, `execution.json`, `docs/contracts/**`는 Git-visible로 둔다.
+- Consumer 반영 전 configured upstream에 push하고 commit을 조회한다. Update/Doctor 후 source commit, consumer 결과, `git status`를 확인한다. 정리할 때는 tracked/untracked 변경을 모두 backup/verify하고 제거 대상을 명시한다. `git check-ignore -v`를 확인한다. 설치된 Harness 설정·지침(`execution.json`, `implementation-guidance.md`, `testing-guidance.md`)과 `docs/observability/victorialogs/**` 생성물은 `.git/info/exclude`로 제외하고, EXEC와 `docs/contracts/**`는 Git-visible로 둔다.
 - Portable public entrypoints는 `.codex/skills/`·`.claude/skills/`; provider-neutral GUIDE/workflow/runtime은 `.harness/`; Codex agents는 `.codex/agents/`, Claude agents는 `.claude/agents/`에 둔다. Loader/runner는 `.harness/internal-skills/*/GUIDE.md`를 읽는다. Source checkout은 원본 `.codex` 자산을 사용하고 install/update를 건너뛴다.
 - Installer lock은 public SKILL, internal GUIDE/reference/assets/scripts를 관리한다. 교체 전 `session/runtime/installer-backups/<id>/`에 backup하고 사용자-owned unmanaged 파일은 보존한다. 기본 update는 agents/runtime/CI 변경을 보존하며 `--force`는 선택된 관리 자산만 바꾼다. `.harness/harness.yaml`은 항상 보존하고 lock을 수동 재생성하지 않는다.
 - Worktree 지침은 `session-worktree/references/{sequential,parallel,worktree-cli}.md`가 정본이다. 실행 위치는 정적 실행기가 Git/worktree 기록에서 정하며 agent-authored plan 경로를 쓰지 않는다.
