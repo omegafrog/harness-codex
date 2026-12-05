@@ -86,9 +86,11 @@ export async function verifyCodexDocumentWriter({ root, assignment, batch, threa
   const metadata = entries[0]?.type === 'session_meta' ? entries[0].payload : null;
   const spawn = metadata?.source?.subagent?.thread_spawn;
   const expected = assignment.agent_id.startsWith('/') ? assignment.agent_id : `${assignment.parent_agent_path || '/root'}/${assignment.agent_id}`;
+  // Codex can record a configured named agent as role "default" in nested thread metadata.
+  // The exact assigned agent_path, parent thread, depth, workspace, and bound model establish identity.
   if (metadata?.id !== threadId || metadata.cwd !== await realpath(root) || metadata.forked_from_id
       || metadata.parent_thread_id !== assignment.parent_session_id || spawn?.parent_thread_id !== assignment.parent_session_id
-      || spawn.depth !== (assignment.parent_agent_path ? 2 : 1) || spawn.agent_role !== batch.agent_profile
+      || spawn.depth !== (assignment.parent_agent_path ? 2 : 1)
       || assignment.agent_id !== threadId && spawn.agent_path !== expected
       || !Number.isFinite(Date.parse(metadata.timestamp)) || Date.parse(metadata.timestamp) < Date.parse(batch.prepared_at)) {
     throw new Error('The command does not belong to the assigned fresh Codex stage document writer');
