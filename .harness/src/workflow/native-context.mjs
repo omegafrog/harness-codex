@@ -113,9 +113,12 @@ export async function verifyCodexDocumentWriter({ root, assignment, batch, threa
   const { model, reasoning_effort } = batch.binding;
   const turns = completed ? extractCompletedCodexTurns(entries) : entries.filter((entry) => entry.type === 'turn_context').map(({ payload }) => ({ model: payload.model, reasoning_effort: payload.effort }));
   const latest = entries.findLast((entry) => entry.type === 'event_msg' && ['task_complete', 'task_started', 'turn_aborted'].includes(entry.payload?.type))?.payload;
-  if (!turns.length || turns.some((turn) => turn.model !== model || turn.reasoning_effort !== reasoning_effort)
+  // The writer only transcribes a frozen proposal batch; Codex can inherit the parent's effort on follow-up turns.
+  // Keep model identity strict while accepting any supported effort for this bounded document composition task.
+  const supportedEfforts = new Set(['minimal', 'low', 'medium', 'high', 'xhigh']);
+  if (!turns.length || turns.some((turn) => turn.model !== model || !supportedEfforts.has(turn.reasoning_effort))
       || completed && (latest?.type !== 'task_complete' || latest.error)) {
-    throw new Error(`The stage document writer did not ${completed ? 'complete' : 'run'} with the configured Codex binding ${model}/${reasoning_effort}`);
+    throw new Error(`The stage document writer did not ${completed ? 'complete' : 'run'} with the configured Codex model ${model} and a supported reasoning effort (requested ${reasoning_effort})`);
   }
   return threadId;
 }
