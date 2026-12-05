@@ -771,7 +771,19 @@ try {
     const batch = await stageDocumentBatch({ root, input, envelope: raw, planSetId, binding, workerId: current.native_agent_id, allowInline: Boolean(schema.properties.result.properties.artifact_contents) });
     const writtenBatch = batch ? await finishedWriterBatch(root, batch) : null;
     if (batch && !writtenBatch) {
-      await printWriterPending(root, batch);
+      let pending = batch;
+      if (await readWriterAssignment(root, id)) {
+        try {
+          await assertUnsubmittedWriterStopped(root, pending);
+          const { inspectReviewHistory } = await import('../../.harness/src/workflow/review-attempts.mjs');
+          const history = await inspectReviewHistory({ root, scope: reviewScope(input.skill, planSetId) });
+          if (history.recorded_state !== 'active' && !(history.last_native_review?.execution_id === id && history.recorded_state === 'pass')) {
+            await archiveWriterComposition(root, pending);
+            pending = await stageDocumentBatch({ root, input, envelope: raw, planSetId, binding, workerId: current.native_agent_id, allowInline: Boolean(schema.properties.result.properties.artifact_contents) });
+          }
+        } catch { /* Preserve a live or unverifiable writer and its batch. */ }
+      }
+      await printWriterPending(root, pending);
       process.exit(0);
     }
     if (writtenBatch) await assertStageDocumentWriterCompleted(root, writtenBatch);
