@@ -703,8 +703,22 @@ try {
     if (preparingReview && binding.provider === 'claude-code' && await printClaudeReviewHandoff({ root, input, planSetId, current })) process.exit(0);
     const reviewWriter = preparingReview ? await readWriterBatch(root, id, { required: false }) : null;
     if (reviewWriter?.phase === 'review') {
-      const written = await finishedWriterBatch(root, reviewWriter);
-      if (!written) await printWriterPending(root, reviewWriter);
+      let activeWriter = reviewWriter;
+      let written = await finishedWriterBatch(root, activeWriter);
+      if (!written && await readWriterAssignment(root, id)) {
+        let stopped = false;
+        try { await assertUnsubmittedWriterStopped(root, activeWriter); stopped = true; } catch { /* Keep a live or unverifiable writer bound. */ }
+        if (stopped) {
+          const { inspectReviewHistory } = await import('../../.harness/src/workflow/review-attempts.mjs');
+          const history = await inspectReviewHistory({ root, scope: reviewScope(input.skill, planSetId) });
+          if (history.recorded_state !== 'active' && !(history.last_native_review?.execution_id === id && history.recorded_state === 'pass')) {
+            await archiveWriterComposition(root, activeWriter);
+            activeWriter = await stageDocumentBatch({ root, input, envelope: {}, planSetId, binding, beforeReview: true });
+            written = activeWriter ? await finishedWriterBatch(root, activeWriter) : null;
+          }
+        }
+      }
+      if (!written) await printWriterPending(root, activeWriter);
       else {
         await assertStageDocumentWriterCompleted(root, written);
         process.stdout.write(`${JSON.stringify({ status: 'review_ready', execution_id: id, agent_id: current.native_agent_id, document_composition_root: join(paths.directory, 'document-drafts/composition/workspace'), next: nativeCommand('finish', id) })}\n`);
