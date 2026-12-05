@@ -13,6 +13,7 @@ import { assertStageDomainSync } from '../domain/sync.mjs';
 import { assertDesignFreezeGate } from './design-freeze-gate.mjs';
 import { assertStakeholderAnalysisGate } from './stakeholder-analysis-gate.mjs';
 import { assertRequirementsDocumentGate } from './requirements-document-gate.mjs';
+import { retainUnchangedRequirementStages } from './requirements-id-diff.mjs';
 
 const ACTIVE_WORKFLOW_STATES = new Set(['created', 'running', 'waiting', 'blocked']);
 
@@ -186,6 +187,9 @@ export async function recordExecutionState({ root, input, binding, status, code 
     }
     if (status === 'completed' && code === 'OK') clearReopenCounts(state, stage);
     state.stages = { ...state.stages, [stage]: entry };
+    if (stage === WORKTREE_STAGE.REQUIREMENTS_FIX && status === 'completed' && code === 'OK' && input.context?.plan_set_id) {
+      await retainUnchangedRequirementStages({ root, state, planSetId: input.context.plan_set_id, revisionExecutionId: input.execution_id, now });
+    }
     state.status = input.skill === 'workflow-compose' && status === 'completed' ? (priorWorkflowStatus || 'created') : status === 'completed' || status === 'action_required' ? 'waiting' : status;
     if (status === 'action_required') entry.status = 'waiting';
     if (input.skill === 'workflow-compose' && status === 'completed') {

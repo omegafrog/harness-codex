@@ -1,13 +1,37 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { sessionOutputPath } from './session-output.mjs';
+import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
+import { findExecutionInput } from './execution-input.mjs';
 
 // The runner, not the requirements model, records which requirement ids a requirements-fix completion removed, changed or added.
 // Structural only: an item is a list line or heading that starts with an id, through the next item or heading.
 const ITEM = /^\s*(?:[-*+]\s+|\d+[.)]\s+|#{1,6}\s+)?[*_`\[]*((?:BIZ|INV|EX|AC|NG|HS|EVT)-\d+)\b/;
 const HEADING = /^\s{0,3}#{1,6}\s/;
 const digest = (value) => createHash('sha256').update(value).digest('hex');
+const REQUIREMENT_ID = /\b(?:BIZ|INV|EX|AC)-\d+\b/g;
+
+// Capture the requirement IDs and exact workspace inputs a downstream run actually saw.
+// The living requirements document is excluded: it is the source of the diff, not proof
+// that a particular downstream stage consumed a changed item.
+export async function captureRequirementInputScope({ root, planSetId, inputRefs }) {
+  const requirementsPath = `docs/specs/${planSetId}/requirements.md`;
+  const files = [];
+  const ids = new Set();
+  for (const reference of inputRefs || []) {
+    if (reference?.base !== 'workspace' || typeof reference.path !== 'string' || reference.path === requirementsPath) continue;
+    await assertWorkspaceTarget(root, reference.path);
+    const content = await readFile(join(root, reference.path), 'utf8').catch((error) => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    });
+    if (content === null) continue;
+    files.push({ path: reference.path, sha256: createHash('sha256').update(content).digest('hex') });
+    for (const id of content.match(REQUIREMENT_ID) || []) ids.add(id);
+  }
+  return { ids: [...ids].sort(), files };
+}
 
 export function requirementIdDigests(text) {
   const items = new Map();
@@ -58,4 +82,44 @@ export async function readRequirementIdDiff({ root, planSetId }) {
     const list = (value) => (Array.isArray(value) ? value.filter((id) => typeof id === 'string' && /^[A-Z]+-\d+$/.test(id)) : []);
     return { removed_ids: list(diff.removed_ids), changed_ids: list(diff.changed_ids), added_ids: list(diff.added_ids) };
   } catch { return null; }
+}
+
+// Release only downstream results whose recorded workspace inputs are byte-for-byte
+// unchanged and whose declared requirement IDs do not overlap a changed/removed ID.
+// Additions fail closed: a prior input cannot prove that a newly introduced ID is irrelevant.
+export async function retainUnchangedRequirementStages({ root, state, planSetId, revisionExecutionId, now = new Date().toISOString() }) {
+  const diff = await readRequirementIdDiff({ root, planSetId });
+  const record = (retained, reason) => {
+    const audit = { revision_execution_id: revisionExecutionId, at: now, ...(diff || {}), retained_stages: retained, reason };
+    state.requirement_revision_reuse = [...(state.requirement_revision_reuse || []), audit].slice(-20);
+    return { retained, reason };
+  };
+  if (!diff) return record([], 'missing_id_diff');
+  if (diff.added_ids.length) return record([], 'added_requirement_ids');
+  const changed = new Set([...diff.changed_ids, ...diff.removed_ids]);
+  const retained = [];
+  for (const [stage, entry] of Object.entries(state.stages || {})) {
+    const stale = entry?.stale;
+    if (stale?.reason !== 'user_revision' || stale.owner_stage !== 'requirements-fix' || stale.reopened_for !== revisionExecutionId
+      || entry.status !== 'completed' || entry.code !== 'OK') continue;
+    let previousInput;
+    try { previousInput = (await findExecutionInput(root, entry.execution_id)).input; }
+    catch { continue; }
+    const scope = previousInput.context?.requirement_input_scope;
+    if (!scope || !Array.isArray(scope.ids) || !Array.isArray(scope.files) || !scope.files.length) continue;
+    if (scope.ids.some((id) => changed.has(id))) continue;
+    let unchanged = true;
+    for (const file of scope.files) {
+      if (!file || typeof file.path !== 'string' || typeof file.sha256 !== 'string') { unchanged = false; break; }
+      try {
+        await assertWorkspaceTarget(root, file.path);
+        const content = await readFile(join(root, file.path), 'utf8');
+        if (createHash('sha256').update(content).digest('hex') !== file.sha256) { unchanged = false; break; }
+      } catch { unchanged = false; break; }
+    }
+    if (!unchanged) continue;
+    delete entry.stale;
+    retained.push(stage);
+  }
+  return record(retained, retained.length ? 'unchanged_inputs_no_id_overlap' : 'no_proven_unaffected_stages');
 }

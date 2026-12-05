@@ -91,6 +91,16 @@
         "user_revision": { "const": true, "description": "The stage was reopened from a completed state on an actual user instruction." },
         "requirements_revision_from": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$" },
         "revalidation_mark": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$" },
+        "requirement_input_scope": {
+          "description": "Runner-captured requirement IDs and exact workspace inputs used to prove a downstream result is unaffected by a later requirement revision.",
+          "type": "object",
+          "required": ["ids", "files"],
+          "additionalProperties": false,
+          "properties": {
+            "ids": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^(BIZ|INV|EX|AC)-[0-9]+$" } },
+            "files": { "type": "array", "items": { "type": "object", "required": ["path", "sha256"], "additionalProperties": false, "properties": { "path": { "type": "string", "minLength": 1 }, "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" } } } }
+          }
+        },
         "tactical_contract_review_required": { "const": true },
         "contract_revalidation_from": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$" },
         "requirements_approval": {

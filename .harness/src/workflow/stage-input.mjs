@@ -17,7 +17,7 @@ import { stageExecutionPaths } from './session-output.mjs';
 import { loadNamedWorkflow } from './loader.mjs';
 import { replayJsonlStream } from '../eval/journal.mjs';
 import { legacyMergedStages, PRE_SPEC_STAGES, REQUIREMENTS_REVISION_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_REVISION_STAGES, currentTacticalDesignPath, isCurrentStage, preSpecOrderViolation, tacticalImplementationOrderViolation, DESIGN_APPROVAL_CHAIN, designApprovalSource } from './worktree-stages.mjs';
-import { readRequirementIdDiff } from './requirements-id-diff.mjs';
+import { captureRequirementInputScope, readRequirementIdDiff } from './requirements-id-diff.mjs';
 import { changedIdsOf, markRequirementsRevision, resolveReopen, staleFeedback } from './stage-reopen.mjs';
 import { migrateLegacyTacticalDesign } from './stage-commit.mjs';
 import { assertTicketStartable, latestRequirementsRevision } from './tactical-tickets.mjs';
@@ -917,6 +917,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     if (codeRevision) input.context.requirements_revision_id = codeRevision;
   }
   input.input_refs = input.input_refs.filter((item, index, refs) => refs.findIndex((other) => item.base === other.base && item.path === other.path && item.kind === other.kind && item.sha256 === other.sha256) === index);
+  if (plan_set_id) input.context.requirement_input_scope = await captureRequirementInputScope({ root, planSetId: plan_set_id, inputRefs: input.input_refs });
   const { stageWorkspace } = await import('./stage-workspace.mjs');
   // tactical-code reads the ticket and the code it names; the GUIDE uses no document, decision record or source-area list.
   input.context.workspace = await stageWorkspace(root, plan_set_id, { compact: input.skill === 'tactical-code' });
