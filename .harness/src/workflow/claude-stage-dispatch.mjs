@@ -13,6 +13,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { recordUnitBoundary } from './compaction-boundary.mjs';
+import { additionalRejectionsText, clipText, gateErrorsText } from './gate-rejection-clip.mjs';
 import { buildAssignment, inlineSchema } from './stage-assignment.mjs';
 
 export const STAGE_DISPATCH_DIRECTORY = 'runtime/claude-dispatch';
@@ -461,7 +462,6 @@ export function extractSubmission(message) {
   return null;
 }
 
-const clipText = (value, length) => String(value ?? '').length > length ? `${String(value).slice(0, length)}…` : String(value ?? '');
 
 function repairReason(run) {
   const { out, err } = run;
@@ -471,11 +471,9 @@ function repairReason(run) {
     return `Harness rejected your final message (format_error): ${errors}. Schema: ${out.schema_path}. Fix only these and reply again with the whole corrected JSON object as your final message.`;
   }
   if (out?.status === 'gate_error') {
-    const gateErrors = (rejection) => (rejection.errors || []).slice(0, 12).map((item) => typeof item === 'string' ? item : clipText(item.message || item.code ? `${item.code ? `${item.code}: ` : ''}${item.message || ''}` : JSON.stringify(item), 500)).join('; ');
-    const errors = gateErrors(out);
-    // Other deterministic gates that failed in the same finish are listed after the first one, within a fixed budget.
-    const others = (out.additional_rejections || []).map((item) => `Also gate ${item.gate} rejected your result: ${gateErrors(item)}. Instruction: ${clipText(item.instruction, 900)}`).join(' ');
-    return `Harness gate ${out.gate} rejected your result: ${errors}. Instruction: ${clipText(out.instruction, 900)}${others ? ` ${clipText(others, 6000)}` : ''} The persisted rejection is in ${out.feedback_path}; read it, correct only what it names (documents under document_draft_root and the result), and reply again with the whole corrected JSON object as your final message. If an error names an earlier owner_stage, return blocked / DEPENDENCY_INCOMPLETE with result.owner_stage and result.dependency_gap instead.`;
+    const errors = gateErrorsText(out);
+    const others = additionalRejectionsText(out);
+    return `Harness gate ${out.gate} rejected your result: ${errors}. Instruction: ${clipText(out.instruction, 900)}${others ? ` ${others}` : ''} The persisted rejection is in ${out.feedback_path}; read it, correct only what it names (documents under document_draft_root and the result), and reply again with the whole corrected JSON object as your final message. If an error names an earlier owner_stage, return blocked / DEPENDENCY_INCOMPLETE with result.owner_stage and result.dependency_gap instead.`;
   }
   if (out?.status === 'output_missing') return 'Harness found no recorded result. Reply with the one JSON object that matches your schema as your whole final message.';
   const steps = [err?.next].flat().filter(Boolean).filter((step) => !/^Send this|^Then run the same finish|^Then run again|finish --execution-id/.test(step));

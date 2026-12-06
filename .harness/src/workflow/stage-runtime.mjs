@@ -190,13 +190,13 @@ export async function resolveAgentSandbox({ root, input, workflow = null, stage 
   return { profile, sandbox: mode };
 }
 
-// Claude Code stages whose GUIDE never delegates (no code_researcher, diagram_creator, persona, gap reviewer or reviewer) run on the
-// profile without the Agent tool: every worker with Agent starts with the agent listing in its context. Codex keeps
-// `workflow_stage`, and a project without the solo profile file (an older install) keeps it too.
+// Stages whose GUIDE never delegates (no code_researcher, diagram_creator, persona, gap reviewer or reviewer) run on the
+// profile without the Agent tool: every worker with Agent starts with the agent listing in its context. The choice is provider-neutral (Codex and Claude Code);
+// a project without the solo profile file (an older install) keeps `workflow_stage`.
 export const SOLO_STAGE_SKILLS = Object.freeze(['subdomain-candidates', 'ubiquitous-language', 'subdomain-classification', 'bounded-context', 'aggregate-design', 'application-service', 'context-boundary']);
 export async function stageAgentProfile({ root, profile, skill, provider }) {
   if (profile) return profile;
-  if (provider === 'claude-code' && SOLO_STAGE_SKILLS.includes(skill) && existsSync(join(root, '.codex/agents/workflow_stage_solo.toml'))) return 'workflow_stage_solo';
+  if (SOLO_STAGE_SKILLS.includes(skill) && existsSync(join(root, '.codex/agents/workflow_stage_solo.toml'))) return 'workflow_stage_solo';
   return 'workflow_stage';
 }
 

@@ -17,13 +17,14 @@ import { consumerWorkflow, sourceRoot } from './support/consumer-workflow.mjs';
 const read = (path) => readFile(join(sourceRoot, path), 'utf8');
 const scratch = async (t) => { const dir = await mkdtemp(join(tmpdir(), 'harness-assign-')); t.after(() => rm(dir, { recursive: true, force: true })); return dir; };
 
-test('solo stages run on the profile without Agent, only for Claude Code, and only with the profile installed', async (t) => {
+test('solo stages run on the profile without Agent, for every provider, and only with the profile installed', async (t) => {
   const root = await scratch(t);
   assert.equal(await stageAgentProfile({ root, profile: null, skill: 'bounded-context', provider: 'claude-code' }), 'workflow_stage', 'an install without the solo profile keeps workflow_stage');
+  assert.equal(await stageAgentProfile({ root, profile: null, skill: 'bounded-context', provider: 'codex' }), 'workflow_stage', 'Codex without the solo profile keeps workflow_stage');
   await mkdir(join(root, '.codex/agents'), { recursive: true });
   await writeFile(join(root, '.codex/agents/workflow_stage_solo.toml'), 'name = "workflow_stage_solo"\n');
   for (const skill of SOLO_STAGE_SKILLS) assert.equal(await stageAgentProfile({ root, profile: null, skill, provider: 'claude-code' }), 'workflow_stage_solo', skill);
-  for (const skill of SOLO_STAGE_SKILLS) assert.equal(await stageAgentProfile({ root, profile: null, skill, provider: 'codex' }), 'workflow_stage', `${skill} on Codex`);
+  for (const skill of SOLO_STAGE_SKILLS) assert.equal(await stageAgentProfile({ root, profile: null, skill, provider: 'codex' }), 'workflow_stage_solo', `${skill} on Codex`);
   for (const skill of ['stakeholder-analysis', 'event-storming', 'requirements-fix', 'domain-model', 'tactical-technology']) assert.equal(await stageAgentProfile({ root, profile: null, skill, provider: 'claude-code' }), 'workflow_stage', skill);
   assert.equal(await stageAgentProfile({ root, profile: 'to_ticket', skill: 'bounded-context', provider: 'claude-code' }), 'to_ticket', 'a declared role is kept');
 });

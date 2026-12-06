@@ -1,0 +1,32 @@
+// One clipping rule for gate rejections, shared by the Claude repair loop and the Codex gate_error envelope.
+export const clipText = (value, length) => String(value ?? '').length > length ? `${String(value).slice(0, length)}…` : String(value ?? '');
+
+const clipError = (item) => typeof item === 'string' ? item : clipText(item.message || item.code ? `${item.code ? `${item.code}: ` : ''}${item.message || ''}` : JSON.stringify(item), 500);
+
+// Joined error text of one rejection: at most 12 errors, 500 characters each.
+export const gateErrorsText = (rejection) => (rejection.errors || []).slice(0, 12).map(clipError).join('; ');
+
+// Other gates rejected in the same finish, listed within one 6000-character budget.
+export const additionalRejectionsText = (rejection) => clipText((rejection.additional_rejections || []).map((item) => `Also gate ${item.gate} rejected your result: ${gateErrorsText(item)}. Instruction: ${clipText(item.instruction, 900)}`).join(' '), 6000);
+
+// Structured copy of a rejection with the same limits, for a JSON envelope.
+export function clipRejection(rejection) {
+  if (!rejection || typeof rejection !== 'object') return rejection;
+  const out = { ...rejection };
+  if (Array.isArray(rejection.errors)) out.errors = rejection.errors.slice(0, 12).map(clipError);
+  if (rejection.instruction !== undefined) out.instruction = clipText(rejection.instruction, 900);
+  if (Array.isArray(rejection.additional_rejections)) {
+    let budget = 6000;
+    out.additional_rejections = [];
+    for (const item of rejection.additional_rejections) {
+      const clipped = { ...clipRejection({ ...item, additional_rejections: undefined }) };
+      delete clipped.additional_rejections;
+      const size = JSON.stringify(clipped).length;
+      if (size > budget) break;
+      budget -= size;
+      out.additional_rejections.push(clipped);
+    }
+    if (!out.additional_rejections.length) delete out.additional_rejections;
+  }
+  return out;
+}

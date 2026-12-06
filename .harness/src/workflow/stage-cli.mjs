@@ -10,7 +10,8 @@ import { isAbsolute, join } from 'node:path';
 import { OWNER_REQUIRED_STAGES } from './stage-reopen.mjs';
 import { summarizeReplySearch } from './approval-search.mjs';
 import { runtimeAgentProvider } from './agent-config.mjs';
-import { recordedEnvelopeOfStage } from './claude-stage-dispatch.mjs';
+import { MAX_WORKER_REPAIRS, recordedEnvelopeOfStage } from './claude-stage-dispatch.mjs';
+import { clipRejection } from './gate-rejection-clip.mjs';
 
 const NATIVE = 'node .harness/scripts/harness-native-stage.mjs';
 const PREPARE = 'node .harness/scripts/harness-prepare-input.mjs';
@@ -463,7 +464,20 @@ export function receiveRecoveryError(kind, { executionId, stageId, agentId, deta
   return { error: `receive had no JSON on standard input and the bound worker's transcript gives no usable final output (${explained.code})`, ...explained };
 }
 
-export function gateErrorResult({ gate, executionId, stage, errors, instruction, additional_rejections, outputPath, feedbackPath, retryInput, relaunchStageId }) {
+export function gateErrorResult({ gate, executionId, stage, errors, instruction, additional_rejections, outputPath, feedbackPath, retryInput, relaunchStageId, rejectionCount }) {
+  ({ errors, instruction, additional_rejections } = clipRejection({ errors, instruction, additional_rejections }));
+  // Same cap as the Claude repair loop: the persisted history keeps every rejection, the envelope stops asking for another retry.
+  if (rejectionCount > MAX_WORKER_REPAIRS) {
+    return {
+      status: 'repair_exhausted',
+      code: 'GATE_ERROR',
+      stage_id: stage,
+      execution_id: executionId,
+      error: `Gate ${gate} rejected the result ${rejectionCount} times: ${(errors || []).slice(0, 3).map((item) => typeof item === 'string' ? item : item.message || JSON.stringify(item)).join('; ').slice(0, 500)}`,
+      feedback_path: feedbackPath,
+      next: `The worker could not fix this in ${MAX_WORKER_REPAIRS} tries. Report it to the user and stop; do not edit documents or record completion yourself. If the user wants to continue: ${nativeCommand('fail', executionId)} --reason 'repair exhausted', then dispatch the stage again with --feedback ${feedbackPath}.`,
+    };
+  }
   // The worker has ended and the execution is recorded failed: the only next step is one relaunch carrying the gate error.
   if (relaunchStageId) {
     const reason = `${gate}: ${instruction || 'the gate rejected the finished stage'}`.replaceAll("'", "'\\''");
