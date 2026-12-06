@@ -444,3 +444,11 @@ test('only the domain-model output schema carries rule_coverage, and a schema st
   await writeFile(path, JSON.stringify(current));
   assert.equal('rule_coverage' in (await write(DOMAIN_MODEL, path)).properties.result.properties, false);
 });
+
+test('the runner gate reports a relative link of tactical-design.md whose target file does not exist', async (t) => {
+  const document = await templateDocument();
+  const root = await planSetWorkspace(t, { 'requirements.md': REQUIREMENTS, 'tactical-design.md': `${document}\n[map](../../../../CONTEXT-MAP.md) [ok](../../../CONTEXT-MAP.md) [web](https://x.y/z) [a](#top)\n\`[c](../nope.md)\`\n` });
+  await writeFile(join(root, 'CONTEXT-MAP.md'), '# map\n');
+  const verdict = await checkWorkspaceTacticalDesign({ root, planSetId: 'set' });
+  assert.deepEqual(verdict.errors.filter((e) => e.code === 'RELATIVE_LINK_BROKEN').map((e) => [e.owner_stage, e.message.includes('../../../../CONTEXT-MAP.md')]), [[FINAL_TACTICAL_STAGE, true]]);
+});

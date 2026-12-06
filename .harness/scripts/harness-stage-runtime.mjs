@@ -14,7 +14,11 @@ try {
   }
   if (!isAbsolute(options.root || '')) throw new Error('Absolute --root is required');
   let result;
-  if (action === 'binding') result = await resolveSkillBinding(options);
+  if (action === 'binding') {
+    // A helper agent's binding is its own tier (what the fresh-agent hook enforces), never the calling stage worker's.
+    const { HELPER_SKILLS } = await import('./harness-fresh-agent.mjs');
+    result = await resolveSkillBinding({ ...options, helper: Object.values(HELPER_SKILLS).includes(options.skill) });
+  }
   else if (action === 'budget') result = await assessContextBudget({ root: options.root, estimatedTokens: options.estimate?.trim() ? Number(options.estimate) : NaN, usedTokens: options.used === undefined ? null : options.used.trim() ? Number(options.used) : NaN });
   else {
     const session = await resolveSkillSession(options.root, options['session-directory']);

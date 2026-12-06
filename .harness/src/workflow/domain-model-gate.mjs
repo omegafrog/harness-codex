@@ -4,8 +4,8 @@
 //
 // Current documents group components by approved Context. The numbered format remains readable for existing plan sets.
 // The gate checks structural ownership and references. Business and DDD judgement belongs to the stage GUIDEs and reviews.
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readFile, access } from 'node:fs/promises';
+import { dirname, join, resolve, relative, isAbsolute } from 'node:path';
 import { isDomainSlug } from '../domain/schema.mjs';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { LEGACY_TACTICAL_DESIGN_DOCUMENT, TACTICAL_DESIGN_DOCUMENT, TACTICAL_DESIGN_STAGES, WORKTREE_STAGE } from './worktree-stages.mjs';
@@ -407,7 +407,25 @@ export async function checkWorkspaceTacticalDesign({ root, planSetId, stage = FI
       code: 'CLASS_DIAGRAM_ARTIFACT_INVALID', message: `Write ${source.path} as a PlantUML source starting with @startuml`, id: context.id, owner_stage: WORKTREE_STAGE.AGGREGATE_DESIGN,
     });
   }
+  if (stage === FINAL_TACTICAL_STAGE) errors.push(...await brokenRelativeLinks({ root, path: tacticalDesign.path, text: tacticalDesign.text }));
   return result(stage === FINAL_TACTICAL_STAGE ? errors : errors.filter((error) => error.owner_stage === stage));
+}
+
+// A relative markdown link `[text](path)` of the design document must name an existing file. URLs, anchors and code are ignored,
+// and so are links into the plan set itself (sibling drafts may not be published yet).
+export async function brokenRelativeLinks({ root, path, text, owner_stage = FINAL_TACTICAL_STAGE }) {
+  const prose = String(text).replace(/^(```|~~~)[^\n]*\n[\s\S]*?^\1[^\n]*$/gm, '').replace(/`[^`\n]*`/g, '');
+  const found = [];
+  for (const [, target] of prose.matchAll(/\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g)) {
+    const file = decodeURI(target.split('#')[0].split('?')[0]);
+    if (!file || /^[a-z][a-z0-9+.-]*:/i.test(file) || file.startsWith('/')) continue;
+    const absolute = resolve(root, dirname(path), file);
+    const inside = relative(resolve(root), absolute);
+    if (inside.startsWith('..') || isAbsolute(inside)) { found.push({ code: 'RELATIVE_LINK_BROKEN', message: `${path} links to ${target}, which leaves the workspace; fix the relative path`, owner_stage }); continue; }
+    if (inside.startsWith(dirname(path) + '/')) continue;
+    try { await access(absolute); } catch { found.push({ code: 'RELATIVE_LINK_BROKEN', message: `${path} links to ${target}, which resolves to ${inside} and does not exist; fix the relative path from ${dirname(path)}`, owner_stage }); }
+  }
+  return found;
 }
 
 // A model cell may carry a parenthesised gloss that method cells leave out; both spellings name the same model.

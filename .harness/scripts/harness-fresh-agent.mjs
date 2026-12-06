@@ -15,7 +15,7 @@ export const FRESH_AGENT_TYPES = [
 // Helper agents run on the configured low-performance model of the consumer, not on the parent's. An agent profile file
 // cannot carry that value without making every installed copy differ from its source (lock hashes, Doctor drift, setup
 // changes), so the start itself is checked here against agents.codex in .harness/harness.yaml.
-const HELPER_SKILLS = { code_researcher: 'code-research', stakeholder_persona: 'stakeholder-persona', requirements_gap_reviewer: 'requirements-gap-review', tactical_contract_reviewer: 'tactical-contract-review', design_consistency_reviewer: 'design-consistency-review' };
+export const HELPER_SKILLS = { code_researcher: 'code-research', stakeholder_persona: 'stakeholder-persona', requirements_gap_reviewer: 'requirements-gap-review', tactical_contract_reviewer: 'tactical-contract-review', design_consistency_reviewer: 'design-consistency-review' };
 
 function workflowWorktreeRoot(start) {
   let directory = typeof start === 'string' ? start : '';
@@ -68,7 +68,7 @@ export function freshAgentDecision(event) {
   if (input.fork_turns === 'none') {
     const binding = helperBinding(input.agent_type, event.cwd);
     if (!binding || (input.model === binding.model && input.reasoning_effort === binding.reasoning_effort)) return null;
-    return `Harness: ${input.agent_type} runs on the configured low-performance binding. Nothing was started. Call spawn_agent again with fork_turns "none", model "${binding.model}" and reasoning_effort "${binding.reasoning_effort}" (it received model ${input.model ?? 'unset'} and reasoning_effort ${input.reasoning_effort ?? 'unset'}); this denial is not a stage failure, so do not call finish or fail because of it.`;
+    return `Harness: ${input.agent_type} runs on the binding configured for its own tier, not the caller's. Nothing was started. Call spawn_agent again with fork_turns "none", model "${binding.model}" and reasoning_effort "${binding.reasoning_effort}" (it received model ${input.model ?? 'unset'} and reasoning_effort ${input.reasoning_effort ?? 'unset'}); this denial is not a stage failure, so do not call finish or fail because of it.`;
   }
   return `Harness: ${input.agent_type} must start with a fresh context. Nothing was started. Call spawn_agent again with fork_turns "none" and pass what it needs in the message; this denial is not a stage failure, so do not call finish or fail because of it.`;
 }

@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { transformSourceContent } from '../.harness/src/installer/transforms.mjs';
 import { STAGE_CONTRACT } from '../.harness/src/installer/stage-contract.mjs';
-import { FRESH_AGENT_TYPES, freshAgentDecision, helperBinding, helperSpawnBindings } from '../.harness/scripts/harness-fresh-agent.mjs';
+import { FRESH_AGENT_TYPES, HELPER_SKILLS, freshAgentDecision, helperBinding, helperSpawnBindings } from '../.harness/scripts/harness-fresh-agent.mjs';
 import { SOLO_STAGE_SKILLS, resolveSkillBinding, stageAgentProfile } from '../.harness/src/workflow/stage-runtime.mjs';
 import { CODEX_ASSIGNMENT_BUDGET_CHARS, buildAssignment, inlineSchema, writeAssignmentFile } from '../.harness/src/workflow/stage-assignment.mjs';
 import { writeOutputSchema } from '../.harness/src/workflow/output-schema.mjs';
@@ -271,4 +271,28 @@ test('a helper binding is the helper tier the hook enforces, not the stage worke
   assert.equal((await resolveSkillBinding({ root, skill, executionProvider: 'codex', requestedStageBinding: stage })).reasoning_effort, 'medium');
   const helper = await resolveSkillBinding({ root, skill, executionProvider: 'codex', requestedStageBinding: stage, helper: true });
   assert.deepEqual({ model: helper.model, reasoning_effort: helper.reasoning_effort }, { model: 'gpt-6-luna', reasoning_effort: 'low' });
+});
+
+test('every role the fresh-agent hook binds gets the hook binding from the helper binding command, not the stage worker binding', async (t) => {
+  // Same files twice: the hook only reads a directory marked as a workflow worktree, the binding command refuses an unreadable record.
+  const root = await scratch(t), plain = await scratch(t);
+  await mkdir(join(root, '.io'), { recursive: true });
+  await writeFile(join(root, '.io/worktree.json'), '{}');
+  for (const dir of [root, plain]) for (const [skill, tier] of Object.entries({ 'code-research': 'low', 'stakeholder-persona': 'low', 'requirements-gap-review': 'low', 'tactical-contract-review': 'high', 'design-consistency-review': 'high' })) {
+    await mkdir(join(dir, `.harness/internal-skills/${skill}`), { recursive: true });
+    await writeFile(join(dir, `.harness/internal-skills/${skill}/GUIDE.md`), `---\nmodel_tier: ${tier}_performance\n---\n# x\n`);
+  }
+  const config = 'agents:\n  provider: codex\n  codex:\n    low_performance_model: low-m\n    low_performance_reasoning_effort: low\n    implementation_model: impl-m\n    implementation_reasoning_effort: medium\n    high_performance_model: high-m\n    high_performance_reasoning_effort: high\n';
+  for (const dir of [root, plain]) await writeFile(join(dir, '.harness/harness.yaml'), config);
+  const worker = { provider: 'codex', model: 'worker-m', reasoning_effort: 'xhigh' };
+  const roles = Object.entries(HELPER_SKILLS);
+  assert.equal(roles.length, 5);
+  for (const [agent_type, skill] of roles) {
+    const hook = helperBinding(agent_type, root);
+    const own = await resolveSkillBinding({ root: plain, skill, executionProvider: 'codex', workflowBinding: worker, helper: true });
+    assert.deepEqual({ model: own.model, reasoning_effort: own.reasoning_effort }, hook, agent_type);
+    const cli = spawnSync(process.execPath, [join(sourceRoot, '.harness/scripts/harness-stage-runtime.mjs'), 'binding', '--root', plain, '--skill', skill], { encoding: 'utf8' });
+    const printed = JSON.parse(cli.stdout || '{}');
+    assert.deepEqual({ model: printed.model, reasoning_effort: printed.reasoning_effort }, hook, `${agent_type}: ${cli.stderr}`);
+  }
 });
