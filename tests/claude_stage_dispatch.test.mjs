@@ -17,6 +17,16 @@ const REQUEST = '게시글 삭제 기능을 추가해줘';
 const SKIPPED = (analysis) => ({ files: { [analysis]: '# Stakeholder 분석\n\n- 판정: 생략\n- 근거: 기존 승인 Spec의 업무 하나 안의 변경\n' }, artifacts: [{ path: analysis, kind: 'stakeholder_analysis' }], summary: `생략: stakeholder-analysis 판정 생략 (${analysis})\n둘째 줄\n셋째 줄\n넷째 줄` });
 
 // The orchestrator's Agent call, and the Claude Code hook events around it, as the hooks receive them on stdin.
+// The user's own chat message in the orchestrator's Claude Code transcript, which the answer check reads.
+async function claudeUserSays(flow, text) {
+  const { realpath } = await import('node:fs/promises');
+  const { session_id: sessionId } = JSON.parse(await readFile(join(flow.workspace, '.io/worktree.json'), 'utf8')).agent_sessions.orchestrator;
+  const config = join(flow.workspace, '..', 'claude-config');
+  process.env.CLAUDE_CONFIG_DIR = config;
+  await mkdir(join(config, 'projects/p'), { recursive: true });
+  await writeFile(join(config, 'projects/p', `${sessionId}.jsonl`), JSON.stringify({ type: 'user', sessionId, cwd: await realpath(flow.workspace), timestamp: new Date().toISOString(), message: { role: 'user', content: text } }) + '\n', { flag: 'a' });
+}
+
 async function claudeFlow(t) {
   const flow = await consumerWorkflow(t, REQUEST, { provider: 'claude-code' });
   const { workspace } = flow;
@@ -287,6 +297,7 @@ test('questions come back compact in the envelope and a raw reply answers them i
   assert.match(unclear.reason, /Declare which question/);
   // A choice for one question is stored, the other is shown again compactly.
   const second = envelope.questions[1].question_id;
+  await claudeUserSays(flow, '두 번째는 b');
   const partial = hooks.admit(`harness-stage: answer\n${JSON.stringify([{ question_id: second, option_id: 'b' }])}\n두 번째는 b`);
   assert.equal(partial.decision, 'deny');
   assert.match(partial.reason, /waiting_for_answers/);
@@ -294,6 +305,7 @@ test('questions come back compact in the envelope and a raw reply answers them i
   // An approval does not answer a question.
   assert.match(hooks.admit('harness-stage: approve\n좋아 가자').reason, /waiting for answers/);
   // The declared intent answers the rest in any wording and the stage is dispatched again with its answers.
+  await claudeUserSays(flow, '다 추천대로 해');
   const answered = hooks.admit('harness-stage: recommended\n다 추천대로 해');
   assert.equal(answered.decision, 'allow', answered.reason);
   assert.equal(answered.updated.subagent_type, 'workflow_stage');

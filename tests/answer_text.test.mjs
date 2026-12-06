@@ -7,6 +7,7 @@ import { existsSync } from 'node:fs';
 import { readFile, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { declaredAnswers, resolveApproval, resolveRevision } from '../.harness/src/workflow/answer-text.mjs';
+import { codexUserPrompt } from './support/codex-user-prompt.mjs';
 import { consumerWorkflow, stakeholderAnalysisDocument } from './support/consumer-workflow.mjs';
 import { withDecisionContext } from './support/decision-question.mjs';
 import { designTargetBlocker } from '../.harness/src/workflow/worktree-stages.mjs';
@@ -67,6 +68,16 @@ test('answer --text finds the waiting stage, records the mapped answers and laun
   assert.ok(clarification.message.includes(first.question_id) && clarification.message.includes(second.question_id), clarification.message);
   assert.equal(existsSync(pending), false, 'no answer was recorded');
 
+  // A reply that exists only before the question was shown is never accepted; the same words after it are.
+  const choicesJson = JSON.stringify([pick(second.question_id, 'c')]);
+  await codexUserPrompt(workspace, '두 번째는 지도로', { at: '2000-01-01T00:00:00.000Z', prefix: '' });
+  const stale = native('answer', '--text', '두 번째는 지도로', '--choices', choicesJson);
+  assert.notEqual(stale.status, 0);
+  assert.equal(JSON.parse(stale.stderr).code, 'ANSWER_REFUSED');
+  assert.match(stale.stderr, /not recorded/);
+  assert.equal(existsSync(pending), false, 'a refused reply records nothing');
+  await codexUserPrompt(workspace, '두 번째는 지도로', { prefix: '' });
+
   // Partial: the answered question is stored, the other keeps waiting and is shown compactly.
   const partial = native('answer', '--text', '두 번째는 지도로', '--choices', JSON.stringify([pick(second.question_id, 'c')]));
   assert.equal(partial.status, 0, partial.stderr);
@@ -78,6 +89,7 @@ test('answer --text finds the waiting stage, records the mapped answers and laun
   assert.deepEqual(JSON.parse(await readFile(pending, 'utf8')), [{ question_id: second.question_id, answer: '지도 전체 (c)' }]);
 
   // The rest as recommended: the stage launches again with both answers.
+  await codexUserPrompt(workspace, '나머지는 알아서', { prefix: '' });
   const rest = native('answer', '--text', '나머지는 알아서', '--intent', 'recommended');
   assert.equal(rest.status, 0, rest.stderr);
   const launched = JSON.parse(rest.stdout);

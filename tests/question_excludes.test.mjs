@@ -7,6 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { answerConflictMessage, assertQuestionContext, declaredExclusions, droppedExclusionProblems, questionBatchProblems } from '../.harness/src/workflow/questions.mjs';
+import { codexUserPrompt } from './support/codex-user-prompt.mjs';
 import { declaredAnswers } from '../.harness/src/workflow/answer-text.mjs';
 import { validateOutputFormat } from '../.harness/src/workflow/output-schema.mjs';
 import { checkStakeholderAnalysis } from '../.harness/src/workflow/stakeholder-analysis-gate.mjs';
@@ -176,11 +177,13 @@ test('answer --text and launch --answer refuse a conflicting choice and record n
   assert.equal(JSON.parse(direct.stdout).status, 'clarification_needed');
   assert.equal(existsSync(pending), false, 'launch --answer recorded nothing either');
 
+  await codexUserPrompt(workspace, '2번 B', { prefix: '' });
   const partial = reply('2번 B', pick(second, 'b'));
   assert.equal(partial.status, 0, partial.stderr);
   assert.equal(JSON.parse(partial.stdout).waiting_for_answers, true);
   const stored = JSON.parse(await readFile(pending, 'utf8'));
   // The stored answer now conflicts with the choice a later reply makes.
+  await codexUserPrompt(workspace, '1번 B', { prefix: '' });
   const later = reply('1번 B', pick(first, 'b'));
   assert.equal(JSON.parse(later.stdout).status, 'clarification_needed');
   assert.deepEqual(JSON.parse(await readFile(pending, 'utf8')), stored, 'the stored answers are unchanged');

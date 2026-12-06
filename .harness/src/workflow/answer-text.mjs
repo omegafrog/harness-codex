@@ -81,7 +81,7 @@ export function resolveReplyTarget(root, text, { intent = null, choices = null }
   if (waiting) {
     const mapped = declaredAnswers(waiting.questions, { choices, recommended: intent === 'recommended', answered: waiting.answered, stored: waiting.storedAnswers });
     if (mapped.clarification) return { stageId: waiting.stageId, clarification: mapped.clarification };
-    return { stageId: waiting.stageId, args: ['--stage-id', waiting.stageId, '--answer', JSON.stringify(mapped.answers)] };
+    return { stageId: waiting.stageId, since: waiting.entry.finished_at || waiting.entry.started_at, executionId: waiting.entry.execution_id, args: ['--stage-id', waiting.stageId, '--answer', JSON.stringify(mapped.answers)] };
   }
   if (intent === 'approve') return resolveApproval(state, text, { root });
   return { clarification: `No question is waiting and no intent was declared. Declare approve for an approval, or revise <stage-id> for a change request. Stages that can be revised: ${revisableStages(state).join(', ') || 'none yet'}.` };
