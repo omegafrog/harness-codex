@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join, posix, sep } from 'node:path';
 import { sessionOutputPath } from './session-output.mjs';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { findExecutionInput } from './execution-input.mjs';
@@ -12,6 +12,26 @@ const HEADING = /^\s{0,3}#{1,6}\s/;
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 const REQUIREMENT_ID = /\b(?:BIZ|INV|EX|AC)-\d+\b/g;
 
+// A directory reference expands to its regular files, recursively and sorted; symlinks and non-files are skipped.
+async function expandWorkspaceFiles(root, path) {
+  const info = await lstat(join(root, path)).catch((error) => {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  });
+  if (!info) return [];
+  if (!info.isDirectory()) return [path];
+  const out = [];
+  const names = (await readdir(join(root, path))).sort();
+  for (const name of names) {
+    const child = posix.join(path.split(sep).join('/'), name);
+    const childInfo = await lstat(join(root, child));
+    if (childInfo.isSymbolicLink()) continue;
+    if (childInfo.isDirectory()) out.push(...await expandWorkspaceFiles(root, child));
+    else if (childInfo.isFile()) { await assertWorkspaceTarget(root, child); out.push(child); }
+  }
+  return out;
+}
+
 // Capture the requirement IDs and exact workspace inputs a downstream run actually saw.
 // The living requirements document is excluded: it is the source of the diff, not proof
 // that a particular downstream stage consumed a changed item.
@@ -22,13 +42,15 @@ export async function captureRequirementInputScope({ root, planSetId, inputRefs 
   for (const reference of inputRefs || []) {
     if (reference?.base !== 'workspace' || typeof reference.path !== 'string' || reference.path === requirementsPath) continue;
     await assertWorkspaceTarget(root, reference.path);
-    const content = await readFile(join(root, reference.path), 'utf8').catch((error) => {
-      if (error.code === 'ENOENT') return null;
-      throw error;
-    });
-    if (content === null) continue;
-    files.push({ path: reference.path, sha256: createHash('sha256').update(content).digest('hex') });
-    for (const id of content.match(REQUIREMENT_ID) || []) ids.add(id);
+    for (const path of await expandWorkspaceFiles(root, reference.path)) {
+      const content = await readFile(join(root, path), 'utf8').catch((error) => {
+        if (error.code === 'ENOENT') return null;
+        throw error;
+      });
+      if (content === null) continue;
+      files.push({ path, sha256: createHash('sha256').update(content).digest('hex') });
+      for (const id of content.match(REQUIREMENT_ID) || []) ids.add(id);
+    }
   }
   return { ids: [...ids].sort(), files };
 }

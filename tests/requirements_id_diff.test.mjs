@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { requirementIdDigests, diffRequirementIds, recordRequirementIds, readRequirementIdDiff } from '../.harness/src/workflow/requirements-id-diff.mjs';
+import { requirementIdDigests, diffRequirementIds, recordRequirementIds, readRequirementIdDiff, captureRequirementInputScope } from '../.harness/src/workflow/requirements-id-diff.mjs';
 import { staleFeedback } from '../.harness/src/workflow/stage-reopen.mjs';
 
 const doc = (extra = '') => `# Req\n\n## Rules\n- BIZ-1: Users pay.\n  continued line\n- INV-2: Total >= 0.\n### EX-3 Refund\nBody.\n- AC-4: ok\n${extra}`;
@@ -36,4 +36,20 @@ test('feedback lists, caps and unlisted-id sentence', () => {
   assert.match(text, /IDs added: BIZ-99/);
   assert.match(text, /update only the listed ids/);
   assert.doesNotMatch(staleFeedback('domain-model', { owner_stage: 'requirements-fix' }), /update only the listed ids/);
+});
+
+test('input scope expands a directory ref into sorted files and still reads a plain file', async () => {
+  const root = await workspace();
+  await mkdir(join(root, 'docs/specs/p/diagrams/events/sub'), { recursive: true });
+  await writeFile(join(root, 'docs/specs/p/diagrams/events/b.md'), 'covers AC-2');
+  await writeFile(join(root, 'docs/specs/p/diagrams/events/sub/a.md'), 'covers BIZ-1');
+  await writeFile(join(root, 'docs/specs/p/note.md'), 'INV-3');
+  const inputRefs = [
+    { base: 'workspace', path: 'docs/specs/p/diagrams/events', kind: 'event-diagrams', sha256: null },
+    { base: 'workspace', path: 'docs/specs/p/note.md' },
+  ];
+  const scope = await captureRequirementInputScope({ root, planSetId: 'p', inputRefs });
+  assert.deepEqual(scope.files.map((f) => f.path), ['docs/specs/p/diagrams/events/b.md', 'docs/specs/p/diagrams/events/sub/a.md', 'docs/specs/p/note.md']);
+  assert.equal(scope.files[0].sha256, (await import('node:crypto')).createHash('sha256').update('covers AC-2').digest('hex'));
+  assert.deepEqual(scope.ids, ['AC-2', 'BIZ-1', 'INV-3']);
 });
