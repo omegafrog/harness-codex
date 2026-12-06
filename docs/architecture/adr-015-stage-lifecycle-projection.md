@@ -26,6 +26,8 @@
 
 ### 2. provider 중립 복구 이벤트 로그 (`.io/runtime/orchestrator/events.jsonl`)
 
+상태: 2a 기록·재생 구현됨, 복구 코드 전환은 미구현.
+
 - 러너가 기존 전이 지점(`execution-state.mjs`)에서 append-only 이벤트(`stage_started`, `worker_bound`, `worker_ended`, `result_received`, `gate_passed`, `gate_failed`, `taken_over`, `reopened`, `released`)를 기록한다. 이벤트는 러너가 아는 사실만 담는다. transcript 내용은 담지 않는다.
 - `replayStage(events)`가 같은 entry 투영을 재현한다. 테스트가 "기록된 state == 로그 재생 결과"를 강제한다.
 - 복구 코드는 이후 transcript 대신 로그 재생을 먼저 쓰도록 이전한다. transcript는 worker 종료 증명 같은 외부 사실 확인에만 남긴다.

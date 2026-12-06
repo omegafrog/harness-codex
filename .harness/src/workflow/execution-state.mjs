@@ -14,6 +14,7 @@ import { assertDesignFreezeGate } from './design-freeze-gate.mjs';
 import { assertStakeholderAnalysisGate } from './stakeholder-analysis-gate.mjs';
 import { assertRequirementsDocumentGate } from './requirements-document-gate.mjs';
 import { retainUnchangedRequirementStages } from './requirements-id-diff.mjs';
+import { appendStageEventsBestEffort, staleSnapshot, transitionEvents } from './stage-events.mjs';
 
 const ACTIVE_WORKFLOW_STATES = new Set(['created', 'running', 'waiting', 'blocked']);
 
@@ -132,6 +133,7 @@ export async function recordExecutionState({ root, input, binding, status, code 
       if (status === 'running' || typeof beforeTransition !== 'function') throw new Error('Invalid terminal transition preparation');
       await beforeTransition();
     }
+    const staleBefore = staleSnapshot(state.stages);
     const now = new Date().toISOString();
     let rewindTree;
     if (nativeClaim) {
@@ -205,6 +207,7 @@ export async function recordExecutionState({ root, input, binding, status, code 
     const stateOnly = !input.context?.workflow_ref;
     try { await writeFile(temporary, JSON.stringify(stateOnly ? state : workflow, null, 2) + '\n', { flag: 'wx', mode: 0o600 }); await rename(temporary, join(session, directory, stateOnly ? 'state.json' : 'workflow.json')); }
     finally { await unlink(temporary).catch((error) => { if (error.code !== 'ENOENT') throw error; }); }
+    await appendStageEventsBestEffort(session, transitionEvents({ stage, entry, state, before: staleBefore, nativeAgentBound: nativeAgentId !== null, blockedExecutionId: input.context?.reopen?.blocked_execution_id ?? null }));
     if (input.context?.worktree_ref && state.current_stage) {
       const reference = input.context.worktree_ref;
       const record = parseWorktreeRecord(await readFile(reference, 'utf8'));
