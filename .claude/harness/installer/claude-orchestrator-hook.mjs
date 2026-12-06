@@ -41,6 +41,8 @@ export function claudeWriteGuardHook() {
 
 // Every call re-reads the whole context and between stages nothing is lost, so the orchestrator compacts early (shared with Codex).
 export const ORCHESTRATOR_COMPACT_WINDOW = ORCHESTRATOR_COMPACT_TOKENS;
+// The window earlier Harness releases wrote; it is Harness-owned, so it moves to the current one.
+const PREVIOUS_ORCHESTRATOR_WINDOWS = [150000];
 
 // The handlers Harness owns under each event: [matcher, hook] pairs.
 const expectedHandlers = (event) => SUBAGENT_EVENTS.includes(event) ? [{ matcher: undefined, hook: claudeSubagentHook() }]
@@ -80,7 +82,7 @@ export async function syncClaudeOrchestratorHook(root, { noBackup = false } = {}
   const { path, text, config } = await readSettings(root);
   const { valid, retired_startup } = await inspectClaudeOrchestratorHook(root);
   // A workflow worktree's main session is the orchestrator. A window the user chose is kept; other checkouts are not changed.
-  const orchestratorWindow = config.autoCompactWindow === undefined && await lstat(join(root, '.io/worktree.json')).then(() => true, () => false);
+  const orchestratorWindow = (config.autoCompactWindow === undefined || PREVIOUS_ORCHESTRATOR_WINDOWS.includes(config.autoCompactWindow)) && await lstat(join(root, '.io/worktree.json')).then(() => true, () => false);
   if (valid && !retired_startup && !orchestratorWindow) return;
   if (orchestratorWindow) config.autoCompactWindow = ORCHESTRATOR_COMPACT_WINDOW;
   for (const event of RETIRED_EVENTS) {

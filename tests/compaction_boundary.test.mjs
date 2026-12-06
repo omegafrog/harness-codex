@@ -82,6 +82,9 @@ test('only a workflow worktree gets an orchestrator window, and a user value is 
   await writeFile(join(root, '.claude/settings.local.json'), JSON.stringify({ ...await settings(), autoCompactWindow: 400000 }));
   await syncClaudeOrchestratorHook(root, { noBackup: true });
   assert.equal((await settings()).autoCompactWindow, 400000);
+  await writeFile(join(root, '.claude/settings.local.json'), JSON.stringify({ ...await settings(), autoCompactWindow: 150000 }));
+  await syncClaudeOrchestratorHook(root, { noBackup: true });
+  assert.equal((await settings()).autoCompactWindow, 100000, 'the window an earlier release wrote moves to the current one');
   await rm(join(root, '.io'), { recursive: true });
   await rm(join(root, '.claude/settings.local.json'));
   await syncClaudeOrchestratorHook(root, { noBackup: true });
