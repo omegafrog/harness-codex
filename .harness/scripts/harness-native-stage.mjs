@@ -20,7 +20,7 @@ import { isOrchestratorConversation, orchestratorOf, workerEndedOutcome } from '
 import { currentClaudeSession } from '../../.harness/src/workflow/startup-state.mjs';
 import { runtimeAgentProvider } from '../../.harness/src/workflow/agent-config.mjs';
 import { receiveAgentMatches, CODEX_RESEND, CODEX_WAIT, TAKEOVER_FEEDBACK, codexTaskName, contextCommand, launchCommand, compactFinished, priorRequirementsApproval, compactStarted, extractVerbose, foreignRunningStage, formatErrorResult, gateErrorResult, launchAttemptDirectory, launchChildError, launchResult, compactPrepared, nativeCommand, nativeReceiveCommand, outputMissingResult, receiveRecoveryError, takeoverStep, writeError } from '../../.harness/src/workflow/stage-cli.mjs';
-import { clipRejection } from '../src/workflow/gate-rejection-clip.mjs';
+import { clipRejection, executionRejectionCount } from '../src/workflow/gate-rejection-clip.mjs';
 
 // What the error output needs to know about this call.
 const errorContext = { script: 'native-stage', action: undefined, executionId: undefined, stageId: undefined, root: undefined };
@@ -155,7 +155,7 @@ async function printGateError({ session, paths, gate, stage, executionId, errors
   const feedback = await persistGateRejection({ session, paths, gate, stage, executionId, errors, instruction, additional_rejections });
   // The file keeps the whole history; the envelope carries only the path and the latest rejection.
   const retryInput = { feedback_path: paths.files.feedback, gate_rejection: clipRejection(feedback.gate_rejections.at(-1)) };
-  process.stdout.write(`${JSON.stringify(gateErrorResult({ gate, executionId, stage, errors, instruction, additional_rejections, outputPath: paths.files.raw, feedbackPath: paths.files.feedback, retryInput, relaunchStageId, rejectionCount: feedback.gate_rejections.length }))}\n`);
+  process.stdout.write(`${JSON.stringify(gateErrorResult({ gate, executionId, stage, errors, instruction, additional_rejections, outputPath: paths.files.raw, feedbackPath: paths.files.feedback, retryInput, relaunchStageId, rejectionCount: executionRejectionCount(feedback.gate_rejections, executionId) }))}\n`);
 }
 
 // Stage-binding validation is handled separately before taking over the requested stage.

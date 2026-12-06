@@ -6,6 +6,11 @@ const clipError = (item) => typeof item === 'string' ? item : clipText(item.mess
 // Joined error text of one rejection: at most 12 errors, 500 characters each.
 export const gateErrorsText = (rejection) => (rejection.errors || []).slice(0, 12).map(clipError).join('; ');
 
+// Joined schema-error text of a format_error: at most 15 errors, each `expected` clipped to 600 characters.
+export const FORMAT_ERROR_LIMIT = 15;
+export const FORMAT_EXPECTED_LIMIT = 600;
+export const formatErrorsText = (errors) => (errors || []).slice(0, FORMAT_ERROR_LIMIT).map((item) => `${item.path}: ${item.missing ? 'missing required key' : item.rule}${item.expected !== undefined && item.expected !== true ? ` (expected ${clipText(typeof item.expected === 'string' ? item.expected : JSON.stringify(item.expected), FORMAT_EXPECTED_LIMIT)})` : ''}`).join('; ');
+
 // Other gates rejected in the same finish, listed within one 6000-character budget.
 export const additionalRejectionsText = (rejection) => clipText((rejection.additional_rejections || []).map((item) => `Also gate ${item.gate} rejected your result: ${gateErrorsText(item)}. Instruction: ${clipText(item.instruction, 900)}`).join(' '), 6000);
 
@@ -30,3 +35,6 @@ export function clipRejection(rejection) {
   }
   return out;
 }
+
+// Rejections of one execution: the repair cap counts per dispatch, while the feedback file keeps every relaunch's history.
+export const executionRejectionCount = (rejections, executionId) => (rejections || []).filter((item) => item.execution_id === executionId).length;

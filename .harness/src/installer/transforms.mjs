@@ -26,7 +26,7 @@ export function transformSourceContent(content, transform) {
   // Agent profiles carry the stage contract marker; both provider copies receive the contract text in its place.
   // The Claude conversion injects it below, once the profile name is known, so a profile can get its provider-specific variant.
   const source = content.toString('utf8');
-  const text = ['project-local-paths-v1', 'codex-assets-v2'].includes(transform) ? injectStageContract(source) : source;
+  const text = ['project-local-paths-v1', 'codex-assets-v2'].includes(transform) ? injectStageContract(source, { provider: 'codex', profile: /^name = "([^"]*)"$/m.exec(source)?.[1] }) : source;
   if (transform === 'codex-assets-v2') return text;
   if (transform === 'project-local-paths-v1') return text.replaceAll('.codex/skills/', '.agents/skills/');
   if (transform === 'claude-skills-v1') {

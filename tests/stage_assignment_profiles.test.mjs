@@ -74,10 +74,10 @@ test('the Claude ticket implementation profile drops the Codex-only, document an
   assert.match(claude, /- Gates: the runner runs every completion gate/);
   // The status and code pairing is stated once, by the schema; the profile only keeps what the schema cannot say.
   assert.doesNotMatch(claude, /Keep status and code paired/);
-  assert.ok(claude.length < codex.length - 2500, `${claude.length} of ${codex.length}`);
-  // Codex keeps its assignment file, receive command and document rules.
-  for (const kept of ['`assignment_path`', 'receive_command', 'Stage documents']) assert.ok(codex.includes(kept), `Codex profile lost "${kept}"`);
-  assert.ok(codex.includes(STAGE_CONTRACT), 'the Codex profile has the unchanged contract');
+  assert.ok(claude.length < codex.length - 1000, `${claude.length} of ${codex.length}`);
+  // Codex keeps its assignment file and receive command, and drops only the document and question rules.
+  for (const kept of ['`assignment_path`', 'receive_command']) assert.ok(codex.includes(kept), `Codex profile lost "${kept}"`);
+  for (const gone of ['Stage documents', '\n- Questions:']) assert.ok(!codex.includes(gone), `Codex profile still says "${gone}"`);
   // A Claude profile that writes documents or asks keeps the full contract, byte for byte.
   for (const name of ['workflow_stage', 'to_ticket', 'tactical_designer', 'frontend_implementation_agent', 'implementation_agent']) {
     const text = transformSourceContent(Buffer.from(await toml(name)), 'claude-agent-v1');

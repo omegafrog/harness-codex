@@ -13,7 +13,7 @@ const STAGE_DOCUMENT_CONTRACT = "- Stage documents: when the caller supplies `do
 
 // Stage profiles whose stage the Claude Code contract can be cut down for. Their stage writes no documents under a draft
 // root, never asks the user and runs from the assignment prompt, so the rules for those cases are left out of their profile.
-// Codex keeps the full contract for every profile (its worker reads `assignment_path` and submits to a `receive_command`).
+// Codex gets the same profile set without the Questions and Stage documents rules but keeps its `receive_command` submission rule.
 const TICKET_IMPLEMENTATION_PROFILES = new Set(['tactical_implementation_agent']);
 
 const CLAUDE_TICKET_SUBMIT = 'Submit: there is no receive command. Your final message is the one JSON object matching the schema and nothing else (no prose, no tool call that does nothing such as `echo ok` or `true` before it); the host records it when you stop. When Harness answers with a `format_error` or `gate_error`, fix only the named keys and reply again with the whole corrected object. Keep `skill` equal at the top level and in `result`, put the summary in `result.summary`, use `[]` for empty arrays and `null` for an absent `review_request`. Never write the execution ID, `result_ref`, `result.json`, `return.json` or state files.';
@@ -41,10 +41,21 @@ function claudeTicketContract() {
   return `${parts.join('\n- ')}\n${STAGE_GATE_RETRY_CONTRACT}`.trimEnd();
 }
 
+// The contract of the same Codex profile set: only the rules that cannot apply there are removed (the Questions rule and the
+// Stage documents text). The labelled lookup fails the install when the rule was renamed.
+function codexTicketContract() {
+  const parts = STAGE_CONTRACT.split('\n- ');
+  const index = parts.findIndex((part) => part.startsWith('Questions:'));
+  if (index < 0) throw new Error('Stage contract has no "Questions:" rule to remove');
+  parts.splice(index, 1);
+  return `${parts.join('\n- ')}\n${STAGE_GATE_RETRY_CONTRACT}`.trimEnd();
+}
+
 // Replace the marker line of an agent profile with the contract; text without the marker is returned unchanged.
 // `provider` and `profile` select the shorter contract of a Claude Code stage that writes no documents and asks nothing.
 export const injectStageContract = (text, { provider, profile } = {}) => {
   if (!text.includes(STAGE_CONTRACT_MARKER)) return text;
-  const contract = provider === 'claude-code' && TICKET_IMPLEMENTATION_PROFILES.has(profile) ? claudeTicketContract() : `${STAGE_CONTRACT}\n${STAGE_GATE_RETRY_CONTRACT}${STAGE_DOCUMENT_CONTRACT}`;
+  const ticket = TICKET_IMPLEMENTATION_PROFILES.has(profile);
+  const contract = ticket && provider === 'claude-code' ? claudeTicketContract() : ticket && provider === 'codex' ? codexTicketContract() : `${STAGE_CONTRACT}\n${STAGE_GATE_RETRY_CONTRACT}${STAGE_DOCUMENT_CONTRACT}`;
   return text.replace(STAGE_CONTRACT_MARKER, () => `${contract}\n`);
 };

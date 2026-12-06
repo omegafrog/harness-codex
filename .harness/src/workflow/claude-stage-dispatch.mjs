@@ -13,7 +13,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { recordUnitBoundary } from './compaction-boundary.mjs';
-import { additionalRejectionsText, clipText, gateErrorsText } from './gate-rejection-clip.mjs';
+import { additionalRejectionsText, clipText, formatErrorsText, gateErrorsText } from './gate-rejection-clip.mjs';
 import { buildAssignment, inlineSchema } from './stage-assignment.mjs';
 
 export const STAGE_DISPATCH_DIRECTORY = 'runtime/claude-dispatch';
@@ -467,7 +467,7 @@ function repairReason(run) {
   const { out, err } = run;
   if (out?.status === 'format_error') {
     // A missing key says so first, then the value it needs; an allowed-value list is kept whole so the worker never guesses past it.
-    const errors = (out.errors || []).slice(0, 15).map((item) => `${item.path}: ${item.missing ? 'missing required key' : item.rule}${item.expected !== undefined && item.expected !== true ? ` (expected ${clipText(typeof item.expected === 'string' ? item.expected : JSON.stringify(item.expected), 600)})` : ''}`).join('; ');
+    const errors = formatErrorsText(out.errors);
     return `Harness rejected your final message (format_error): ${errors}. Schema: ${out.schema_path}. Fix only these and reply again with the whole corrected JSON object as your final message.`;
   }
   if (out?.status === 'gate_error') {

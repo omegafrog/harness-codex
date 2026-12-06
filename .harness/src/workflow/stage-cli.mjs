@@ -11,7 +11,7 @@ import { OWNER_REQUIRED_STAGES } from './stage-reopen.mjs';
 import { summarizeReplySearch } from './approval-search.mjs';
 import { runtimeAgentProvider } from './agent-config.mjs';
 import { MAX_WORKER_REPAIRS, recordedEnvelopeOfStage } from './claude-stage-dispatch.mjs';
-import { clipRejection } from './gate-rejection-clip.mjs';
+import { FORMAT_ERROR_LIMIT, FORMAT_EXPECTED_LIMIT, clipRejection, formatErrorsText } from './gate-rejection-clip.mjs';
 
 const NATIVE = 'node .harness/scripts/harness-native-stage.mjs';
 const PREPARE = 'node .harness/scripts/harness-prepare-input.mjs';
@@ -398,8 +398,9 @@ export function formatErrorResult({ executionId, agentId, errors, schemaPath, ou
   return {
     status: 'format_error',
     execution_id: executionId,
-    errors: verbose ? errors : errors.slice(0, 20).map((item) => ({ ...item, value: clip(item.value, 300), expected: clip(item.expected, 300) })),
-    ...(!verbose && errors.length > 20 ? { errors_omitted: errors.length - 20 } : {}),
+    errors: verbose ? errors : errors.slice(0, FORMAT_ERROR_LIMIT).map((item) => ({ ...item, value: clip(item.value, 300), expected: clip(item.expected, FORMAT_EXPECTED_LIMIT) })),
+    ...(!verbose ? { errors_text: formatErrorsText(errors) } : {}),
+    ...(!verbose && errors.length > FORMAT_ERROR_LIMIT ? { errors_omitted: errors.length - FORMAT_ERROR_LIMIT } : {}),
     schema_path: schemaPath,
     output_path: outputPath,
     receive_command: nativeReceiveCommand(executionId, agentId),
