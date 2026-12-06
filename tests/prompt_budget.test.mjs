@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { statusWithoutManagedGitignore } from './support/git-status.mjs';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -60,8 +61,7 @@ test('skill guides and agent profiles do not reintroduce copied boilerplate', as
 });
 
 test('installed skill guides and agent profiles reference files that exist', async () => {
-  await mkdir('.io', { recursive: true });
-  const root = await mkdtemp(resolve('.io/prompt-links-'));
+  const root = await mkdtemp(resolve(tmpdir(), 'harness-prompt-links-'));
   try {
     execFileSync('git', ['init', '-q', root]);
     await protectLocalInstallArtifacts(root, sourceRoot);
@@ -115,8 +115,7 @@ test('every stage agent profile carries the shared stage contract marker, and an
     for (const [, role] of (await readFile(join(sourceRoot, '.harness/workflows', file), 'utf8')).matchAll(/role:\s*\[?\s*([a-z_]+)/g)) roles.add(role);
   }
   for (const role of roles) assert.match(await readFile(join(sourceRoot, '.codex/agents', `${role}.toml`), 'utf8'), new RegExp(STAGE_CONTRACT_MARKER.replace(/[{}]/g, '\\$&')), `${role} carries the marker`);
-  await mkdir('.io', { recursive: true });
-  const root = await mkdtemp(resolve('.io/stage-contract-'));
+  const root = await mkdtemp(resolve(tmpdir(), 'harness-stage-contract-'));
   try {
     execFileSync('git', ['init', '-q', root]);
     await protectLocalInstallArtifacts(root, sourceRoot);
@@ -134,13 +133,12 @@ test('every stage agent profile carries the shared stage contract marker, and an
       execFileSync('git', ['check-ignore', '-q', path], { cwd: root });
     }
     assert.doesNotMatch(await readFile(join(root, '.claude/agents/workflow_stage.md'), 'utf8'), /include_instructions/);
-    assert.equal(execFileSync('git', ['status', '--short', '--untracked-files=all'], { cwd: root, encoding: 'utf8' }), '');
+    assert.equal(statusWithoutManagedGitignore(root), '');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 test('consumer update omits the Codex skill catalog and preserves project-owned files', async (t) => {
-  await mkdir('.io', { recursive: true });
-  const fixture = await mkdtemp(resolve('.io/stage-skills-'));
+  const fixture = await mkdtemp(resolve(tmpdir(), 'harness-stage-skills-'));
   t.after(() => rm(fixture, { recursive: true, force: true }));
   const root = join(fixture, 'consumer');
   const legacy = join(fixture, 'legacy');
@@ -170,7 +168,7 @@ test('consumer update omits the Codex skill catalog and preserves project-owned 
   for (const [path, contents] of Object.entries(files)) assert.equal(await readFile(join(root, path), 'utf8'), contents);
   const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
   for (const path of [profile, PONYTAIL_REFERENCE]) assert.match(git('check-ignore', '-v', path), /\.git\/info\/exclude:/);
-  assert.deepEqual(git('status', '--short', '-uall').trimEnd().split('\n'), Object.keys(files).sort().map((path) => `?? ${path}`));
+  assert.deepEqual(statusWithoutManagedGitignore(root, '-uall').trimEnd().split('\n'), Object.keys(files).sort().map((path) => `?? ${path}`));
   await rm(join(root, PONYTAIL_REFERENCE));
   assert.ok((await runDoctor({ root })).diagnostics.some(({ code, path }) => code === 'execution_asset_missing' && path === join(root, PONYTAIL_REFERENCE)));
 });
@@ -223,7 +221,7 @@ test('installed orchestrator guidance keeps stage guides, schemas and products o
     await rm(requiredReference);
     assert.ok((await runDoctor({ root, sourceRoot })).diagnostics.some(({ code, path }) => code === 'execution_asset_missing' && path === requiredReference));
     execFileSync('git', ['check-ignore', '-q', '.codex/skills/orchestrator/references/dispatch.md'], { cwd: root });
-    assert.equal(execFileSync('git', ['status', '--short', '--untracked-files=all'], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean).length, 0);
+    assert.equal(statusWithoutManagedGitignore(root).split('\n').filter(Boolean).length, 0);
     assert.match(execFileSync('git', ['check-ignore', '-v', '.harness/contracts.mjs'], { cwd: root, encoding: 'utf8' }), /\.git\/info\/exclude:\d+:\/\.harness\/contracts\.mjs\t\.harness\/contracts\.mjs/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

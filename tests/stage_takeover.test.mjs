@@ -231,7 +231,9 @@ test('installed consumer: a new conversation takes over a stage its closed prede
   const executions = join(session, 'runtime/executions', taken.execution_id);
   assert.equal(await readFile(join(executions, 'answers.json'), 'utf8'), answers, 'the answers already given are kept');
   assert.match(JSON.parse(await readFile(join(executions, 'feedback.json'), 'utf8')).feedback, new RegExp(`^${TAKEOVER_FEEDBACK.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
-  const input = JSON.parse(await readFile(taken.input_path, 'utf8'));
+  // A Codex launch leaves the input path to assignment.md (6a68fe10); resolve it the way the product does.
+  const { executionInputAbsolutePath } = await import('../.harness/src/workflow/execution-input.mjs');
+  const input = JSON.parse(await readFile(await executionInputAbsolutePath(workspace, taken.execution_id), 'utf8'));
   assert.equal(input.context.orchestrator_session_id, fresh);
   assert.ok(input.input_refs.some((reference) => reference.kind === 'previous_execution_input'));
   // The archive keeps the state as the dead conversation left it.

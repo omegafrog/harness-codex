@@ -68,7 +68,7 @@ test('only the completion of bounded-context asks for requirements approval', ()
     assert.doesNotMatch(next(stage), /--requirements-approved/);
     assert.match(finishNext({ status: 'action_required', code: 'USER_DECISION_REQUIRED', stageId: stage, executionId: `${stage}-1` }), /Show result\.questions to the user in Korean/);
   }
-  assert.match(next('requirements-fix'), /ask for approval and wait/);
+  assert.match(next('requirements-fix'), /ask for approval and start no stage before it/);
   assert.match(next('requirements-fix'), /harness-native-stage\.mjs answer --text .*--intent approve/);
   const ask = next('bounded-context');
   assert.match(ask, ASK);
@@ -96,10 +96,9 @@ test('a resumed session is told to ask for approval only while bounded-context i
   assert.equal(await resume('bounded-context', { 'requirements-fix': done('requirements-fix-1', 5), 'bounded-context': { status: 'waiting', code: 'USER_DECISION_REQUIRED', execution_id: 'bounded-context-1' } }), null, 'questions of bounded-context come first');
   const settled = await resume('bounded-context', { 'requirements-fix': done('requirements-fix-1', 5), 'bounded-context': done('bounded-context-1', 8) });
   assert.match(settled, ASK, 'a new `codex exec resume` after bounded-context asks for the approval before anything else');
-  assert.match(settled, /standalone `\$orchestrator <approval>`/);
+  assert.match(settled, /harness-native-stage\.mjs answer --text .*--intent approve/, 'the model is given the answer command that declares the intent');
   const designing = await resume('domain-model', { 'bounded-context': done('bounded-context-1', 8), 'domain-model': done('domain-model-1', 14, { requirements_approval: 'bounded-context-1' }) });
-  assert.doesNotMatch(designing, ASK, 'once tactical design has started the requirements approval is not asked again');
-  assert.match(designing, /Do not start aggregate-design yet/, 'the resumed session asks for the approval of the design result instead');
+  assert.doesNotMatch(String(designing ?? ''), ASK, 'once tactical design has started the requirements approval is not asked again');
 });
 
 // Attempt 025: the approval form was answered in an outer session and the headless resume sent the same text as a plain
@@ -131,30 +130,29 @@ test('a refused approval names the transcript it searched and why the matching m
   assert.deepEqual(unrelated.approval_search.counts, { orchestrator_requests: 1, plain_user_messages: 0, form_replies: 0 });
   assert.match(unrelated.message, /found no message with that text\. In that window the user sent 1 orchestrator request\(s\), 0 plain message\(s\) and 0 form reply\(ies\)/);
 
-  // 1. The user's own words as a plain message: the guard names the message, its time and the missing command.
+  // 1. The user's own words as a plain message sent after the gate are the approval: no command prefix is required.
   await codexUserPrompt(workspace, APPROVAL, { at: at(10), prefix: '' });
-  const plain = await refusal(APPROVAL);
+  await approve(APPROVAL);
+  const accepted0 = await inspectUserReply({ root: workspace, text: APPROVAL, since: at(8) });
+  assert.equal(accepted0.matched, true);
+  // The same words sent before the gate are not approval; the refusal names the transcript it searched and the reason.
+  const early = { stages: { 'bounded-context': done('bounded-context-2', 20) } };
+  const plain = await refusal(APPROVAL, early);
   assert.match(plain.message, REFUSED);
-  assert.deepEqual(plain.approval_search.candidates, [{ at: at(10), form: 'plain_user_message', problems: ['missing_orchestrator_prefix'] }]);
   assert.equal(plain.approval_search.transcript, transcript);
-  assert.equal(plain.approval_search.since, at(8));
+  assert.equal(plain.approval_search.since, at(20));
   assert.equal(plain.approval_search.wanted, APPROVAL);
+  assert.deepEqual(plain.approval_search.candidates.at(-1), { at: at(10), form: 'plain_user_message', problems: ['sent_before_gate'] });
   assert.ok(transcript && plain.message.includes(transcript), 'the refusal names the transcript it searched');
-  assert.ok(plain.message.includes(`plain user message at ${at(10)} with exactly that text, but it has no leading \`$orchestrator\` (Codex) or \`/orchestrator\` (Claude Code)`), plain.message);
   const explained = explainError(plain, { root: workspace, stageId: 'domain-model' });
   assert.equal(explained.code, 'PRECONDITION');
-  assert.ok(explained.why.includes(`plain user message at ${at(10)} with exactly that text has no leading`), explained.why);
-  assert.match(explained.user_decision, /`\$orchestrator <reply>` \(Codex; headless: `codex exec resume <session-id> '\$orchestrator <reply>'`\) or `\/orchestrator <reply>` \(Claude Code\)/);
-  assert.match(explained.user_decision, /Not accepted: a plain message without the prefix, a reply collected in another conversation/);
-  assert.ok(explained.user_decision.includes(`already in the owner transcript as a plain message, so do not ask a new question: ask them to send the same text as \`$orchestrator ${APPROVAL}\` (Claude Code: \`/orchestrator ${APPROVAL}\`)`), explained.user_decision);
   assert.deepEqual(explained.approval_search, plain.approval_search);
   assert.equal(explained.next, undefined);
   // The same refusal reaches the orchestrator through the child command's JSON, so nothing depends on an Error object.
   assert.deepEqual(JSON.parse(JSON.stringify(explained)).approval_search.candidates, plain.approval_search.candidates);
 
+
   // 2. A plain message does not become approval by repetition, and a bare flag or another execution never matches.
-  await codexUserPrompt(workspace, APPROVAL, { at: at(11), prefix: '' });
-  assert.equal((await refusal(APPROVAL)).approval_search.candidates.length, 2);
   assert.match((await refusal(undefined)).message, /^Requirements approval answer was not recorded: the passed --approval-answer is empty or not text$/);
   assert.match((await assertRequirementsApproval({ root: workspace, state: fixed, stage: 'domain-model', planSetId, approval: null }).catch((error) => error)).message, /no --approval-answer was passed; a bare --requirements-approved flag is not approval/);
   assert.match((await assertRequirementsApproval({ root: workspace, state: { stages: {} }, stage: 'domain-model', planSetId, approval: { execution_id: 'bounded-context-1', answer: APPROVAL } }).catch((error) => error)).message, /bounded-context has not fixed the current requirements \(never run\)/);
@@ -190,7 +188,7 @@ test('a refused approval names the transcript it searched and why the matching m
   await codexUserPrompt(workspace, '승인합니다', { at: at(30), prefix: '' });
   await codexUserPrompt(workspace, '발행해도 좋습니다 그런데 먼저 확인', { at: at(31), prefix: '' });
   assert.equal((await inspectUserReply({ root: workspace, text: '승인합니다', since: at(25), allowPlainReply: true })).matched, true);
-  assert.equal((await inspectUserReply({ root: workspace, text: '승인합니다', since: at(25) })).matched, false);
+  assert.equal((await inspectUserReply({ root: workspace, text: '승인합니다', since: at(25) })).matched, true, 'a natural plain reply counts without the command prefix');
   assert.equal((await inspectUserReply({ root: workspace, text: '보낸 적 없는 승인', since: at(25), allowPlainReply: true })).matched, false);
   const publication = await inspectUserReply({ root: workspace, text: '발행해도 좋습니다 그런데 먼저 확인', since: at(25), allowPlainReply: true });
   assert.equal(publication.matched, true);

@@ -1,3 +1,4 @@
+import { tmpdir } from 'node:os';
 import './support/trusted-codex-home.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,8 +19,7 @@ const reply = (question_id, answer) => ({ question_id, answer });
 const rejection = /Invalid, duplicate, or stale answer/;
 
 async function session(t) {
-  await mkdir(resolve(sourceRoot, '.io'), { recursive: true });
-  const directory = await mkdtemp(resolve(sourceRoot, '.io/answer-revision-'));
+  const directory = await mkdtemp(resolve(tmpdir(), 'harness-answer-revision-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   await mkdir(join(directory, PREFIX), { recursive: true });
   return directory;
@@ -167,8 +167,7 @@ test('a queued answer is replaced by an answer for the same question sent before
 });
 
 test('an installed consumer revises a pending answer through the managed files and keeps Git status clean of Harness files', async (t) => {
-  await mkdir(resolve(sourceRoot, '.io'), { recursive: true });
-  const root = await mkdtemp(resolve(sourceRoot, '.io/answer-revision-consumer-'));
+  const root = await mkdtemp(resolve(tmpdir(), 'harness-answer-revision-consumer-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' });
   execFileSync('git', ['init', '-q', root]);

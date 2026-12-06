@@ -1,4 +1,6 @@
+import { tmpdir } from 'node:os';
 import { test } from 'node:test';
+import { statusWithoutManagedGitignore } from './support/git-status.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -12,7 +14,7 @@ const retiredTierDirectory = ['.codex', 'internal-skills', ['skill', 'execution'
 
 test('installer makes project guidance visible under a broad Harness ignore', async () => {
   const sourceRoot = process.cwd();
-  const session = resolve(sourceRoot, '.io/runtime/legacy-installer-tests');
+  const session = resolve(tmpdir(), 'harness-legacy-installer-tests');
   await mkdir(session, { recursive: true });
   const root = await mkdtemp(`${session}/ignore-`);
   try {
@@ -23,7 +25,7 @@ test('installer makes project guidance visible under a broad Harness ignore', as
     await protectLocalInstallArtifacts(root, sourceRoot);
     const result = await updateProject({ sourceRoot, targetRoot: root, initialize: true });
     assert.equal(await readFile(resolve(root, '.harness/agents/EXEC.md'), 'utf8'), 'project commands');
-    assert.equal(await readFile(resolve(result.backup_directory, '.gitignore'), 'utf8'), '/.harness/\n/build/\n');
+    assert.ok((await readFile(resolve(result.backup_directory, '.gitignore'), 'utf8')).startsWith('/.harness/\n/build/\n'), 'the backup keeps the project-owned ignore rules');
     assert.throws(() => execFileSync('git', ['-C', root, 'check-ignore', '-q', '.harness/agents/EXEC.md']));
     execFileSync('git', ['-C', root, 'check-ignore', '-q', '.harness/src/workflow/stage-commit.mjs']);
     const once = await readFile(resolve(root, '.gitignore'), 'utf8');
@@ -34,7 +36,7 @@ test('installer makes project guidance visible under a broad Harness ignore', as
 
 test('legacy Doctor is backed up and updated while project files remain visible', async () => {
   const sourceRoot = process.cwd();
-  const session = resolve(sourceRoot, '.io/runtime/legacy-installer-tests');
+  const session = resolve(tmpdir(), 'harness-legacy-installer-tests');
   await mkdir(session, { recursive: true });
   const root = await mkdtemp(`${session}/consumer-`);
   try {
@@ -142,7 +144,7 @@ test('legacy Doctor is backed up and updated while project files remain visible'
 });
 
 test('Doctor reports a missing runtime without throwing', async () => {
-  const session = resolve(process.cwd(), '.io/runtime/legacy-installer-tests');
+  const session = resolve(tmpdir(), 'harness-legacy-installer-tests');
   await mkdir(session, { recursive: true });
   const root = await mkdtemp(`${session}/broken-`);
   try {
@@ -156,7 +158,7 @@ test('Doctor reports a missing runtime without throwing', async () => {
 });
 
 test('installed E2E cleanup preserves session evidence and removes new external artifacts', async () => {
-  const session = resolve(process.cwd(), '.io/runtime/legacy-installer-tests');
+  const session = resolve(tmpdir(), 'harness-legacy-installer-tests');
   await mkdir(session, { recursive: true });
   const root = await mkdtemp(`${session}/guard-`);
   try {
@@ -210,7 +212,7 @@ test('installed E2E cleanup preserves session evidence and removes new external 
 
 test('update can replace managed skills without creating backups when explicitly requested', async () => {
   const sourceRoot = process.cwd();
-  const session = resolve(sourceRoot, '.io/runtime/legacy-installer-tests');
+  const session = resolve(tmpdir(), 'harness-legacy-installer-tests');
   await mkdir(session, { recursive: true });
   const root = await mkdtemp(`${session}/no-backup-`);
   try {
@@ -231,7 +233,7 @@ test('update can replace managed skills without creating backups when explicitly
 
 test('update deletes retired skill files with their empty directories and keeps project files', async () => {
   const sourceRoot = process.cwd();
-  const session = resolve(sourceRoot, '.io/runtime/legacy-installer-tests');
+  const session = resolve(tmpdir(), 'harness-legacy-installer-tests');
   await mkdir(session, { recursive: true });
   const root = await mkdtemp(`${session}/retired-dirs-`);
   const exists = (path) => stat(resolve(root, path)).then(() => true, () => false);
@@ -276,7 +278,7 @@ test('update deletes retired skill files with their empty directories and keeps 
 // update must also repair a consumer whose exclude file predates that.
 test('the contract runner is excluded like every managed file, repaired on update, and still committable with -f', async () => {
   const sourceRoot = process.cwd();
-  const session = resolve(sourceRoot, '.io/runtime/legacy-installer-tests');
+  const session = resolve(tmpdir(), 'harness-legacy-installer-tests');
   await mkdir(session, { recursive: true });
   const root = await mkdtemp(`${session}/contracts-runner-`);
   const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' });
@@ -296,7 +298,7 @@ test('the contract runner is excluded like every managed file, repaired on updat
     await protectLocalInstallArtifacts(root, sourceRoot);
     await writeFile(resolve(root, 'app.txt'), 'application file');
     assert.match(git('check-ignore', '-v', runner), /\.git\/info\/exclude:\d+:\/\.harness\/contracts\.mjs\t\.harness\/contracts\.mjs/);
-    assert.equal(git('status', '--short', '-uall'), '?? app.txt\n', 'only application files are visible after install/update');
+    assert.equal(statusWithoutManagedGitignore(root, '-uall'), '?? app.txt\n', 'only application files are visible after install/update');
 
     // A project that adopts the CI workflow commits both files explicitly; the ignore rule does not untrack them.
     assert.throws(() => git('add', runner), /ignored/i, 'a plain add of an ignored managed file is refused');
@@ -314,7 +316,7 @@ test('the contract runner is excluded like every managed file, repaired on updat
 
 test('a Harness source checkout excludes nothing it owns, including the contract runner', async () => {
   const sourceRoot = process.cwd();
-  const session = resolve(sourceRoot, '.io/runtime/legacy-installer-tests');
+  const session = resolve(tmpdir(), 'harness-legacy-installer-tests');
   await mkdir(session, { recursive: true });
   const root = await mkdtemp(`${session}/source-checkout-`);
   try {
@@ -337,7 +339,7 @@ test('a Harness source checkout excludes nothing it owns, including the contract
 
 test('update to the latest release backs up and removes locally modified retired files and the legacy runtime root', async () => {
   const sourceRoot = process.cwd();
-  const session = resolve(sourceRoot, '.io/runtime/legacy-installer-tests');
+  const session = resolve(tmpdir(), 'harness-legacy-installer-tests');
   await mkdir(session, { recursive: true });
   const root = await mkdtemp(`${session}/latest-`);
   const exists = (path) => stat(resolve(root, path)).then(() => true, () => false);

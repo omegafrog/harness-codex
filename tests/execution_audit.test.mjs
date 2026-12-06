@@ -1,4 +1,5 @@
 import './support/trusted-codex-home.mjs';
+import { statusWithoutManagedGitignore } from './support/git-status.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -281,7 +282,7 @@ test('the installed audit command is read-only, runs from the consumer, and upda
   assert.equal(JSON.parse(run('read-scope').stdout).status, 'no_implementation_workers');
   assert.notEqual(run('bogus').status, 0);
   assert.equal(await readFile(join(root, '.io/runtime/orchestrator/state.json'), 'utf8'), stateBefore, 'the audit writes nothing');
-  assert.equal(git('status', '--short', '--untracked-files=all').trim(), '');
+  assert.equal(statusWithoutManagedGitignore(root).trim(), '');
 
   for (const path of [script, '.harness/src/workflow/execution-audit.mjs']) await unlink(join(root, path));
   const diagnostics = (await runDoctor({ root, sourceRoot })).diagnostics;
@@ -290,6 +291,6 @@ test('the installed audit command is read-only, runs from the consumer, and upda
   await updateProject({ sourceRoot, targetRoot: root });
   assert.equal(run('executions').status, 0, 'update restores the command');
   git('check-ignore', '-v', script);
-  assert.equal(git('status', '--short', '--untracked-files=all').trim(), '?? app.txt');
+  assert.equal(statusWithoutManagedGitignore(root).trim(), '?? app.txt');
   assert.equal(await readFile(join(root, 'app.txt'), 'utf8'), 'project change\n');
 });

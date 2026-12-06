@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { statusWithoutManagedGitignore } from './support/git-status.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -97,7 +98,7 @@ test('installed consumers retire the old startup scripts and registrations while
   }
   const doctor = await runDoctor({ root, sourceRoot });
   assert.deepEqual(doctor.diagnostics.filter(({ code }) => ['execution_asset_missing', 'retired_orchestrator_hook', 'orchestrator_hook_missing', 'claude_orchestrator_hook_missing'].includes(code)), []);
-  assert.equal(git('status', '--short', '--untracked-files=all'), '?? .harness/agents/EXEC.md\n?? app.txt\n');
+  assert.equal(statusWithoutManagedGitignore(root), '?? .harness/agents/EXEC.md\n?? app.txt\n');
   assert.equal(await readFile(join(root, '.harness/agents/EXEC.md'), 'utf8'), 'project owned\n');
   for (const path of [runtime, '.codex/hooks.json', '.claude/settings.local.json', '.io/runtime/orchestrator/state.json']) git('check-ignore', '-v', path);
 });

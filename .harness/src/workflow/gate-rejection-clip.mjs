@@ -18,7 +18,8 @@ export const additionalRejectionsText = (rejection) => clipText((rejection.addit
 export function clipRejection(rejection) {
   if (!rejection || typeof rejection !== 'object') return rejection;
   const out = { ...rejection };
-  if (Array.isArray(rejection.errors)) out.errors = rejection.errors.slice(0, 12).map(clipError);
+  // A structured error keeps every field (code, id, owner_stage, reason, ...); only its message is clipped. Flattening it to text would drop the fields consumers branch on.
+  if (Array.isArray(rejection.errors)) out.errors = rejection.errors.slice(0, 12).map((item) => item && typeof item === 'object' ? { ...item, message: clipText(item.message ?? '', 500) } : clipError(item));
   if (rejection.instruction !== undefined) out.instruction = clipText(rejection.instruction, 900);
   if (Array.isArray(rejection.additional_rejections)) {
     let budget = 6000;

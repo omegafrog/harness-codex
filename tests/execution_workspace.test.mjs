@@ -1,3 +1,5 @@
+import { tempDir } from './support/temp-dir.mjs';
+import { tmpdir } from 'node:os';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -11,8 +13,7 @@ import { runDoctor } from '../.harness/src/doctor/doctor.mjs';
 
 test('installed runner owns execution paths despite legacy plans and forged input metadata', async () => {
   const sourceRoot = resolve('.');
-  await mkdir('.io/runtime', { recursive: true });
-  const directory = await mkdtemp(resolve('.io/runtime/execution-workspace-'));
+  const directory = await tempDir('harness-execution-workspace-');
   const primary = join(directory, 'primary');
   const root = join(directory, 'linked workspace');
   execFileSync('git', ['init', '-q', '-b', 'main', primary]);

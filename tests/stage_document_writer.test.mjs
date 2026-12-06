@@ -1,3 +1,4 @@
+import { tmpdir } from 'node:os';
 import './support/trusted-codex-home.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -16,7 +17,7 @@ const write = async (path, value) => {
 const sourceHook = new URL('../.harness/scripts/harness-write-guard.mjs', import.meta.url);
 
 async function fixture(t) {
-  const parent = join(process.cwd(), '.io/runtime/stage-document-writer-tests');
+  const parent = join(tmpdir(), 'harness-stage-document-writer-tests');
   await mkdir(parent, { recursive: true });
   const root = await mkdtemp(join(parent, 'consumer-'));
   t.after(() => rm(root, { recursive: true, force: true }));

@@ -202,8 +202,7 @@ test('a BIZ field is written once: a second field of the same name is rejected, 
 });
 
 test('installed consumers get the requirements stages and diagram tooling, Git ignores them and keeps the plan set documents visible', async (t) => {
-  await mkdir(resolve(sourceRoot, '.io'), { recursive: true });
-  const root = await mkdtemp(resolve(sourceRoot, '.io/requirements-consumer-'));
+  const root = await mkdtemp(resolve(tmpdir(), 'harness-requirements-consumer-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const git = gitIn(root);
   execFileSync('git', ['init', '-q', root]);
@@ -268,7 +267,9 @@ test('installed consumers get the requirements stages and diagram tooling, Git i
 
   // The tiers resolve from the installed documents, and the installed commit wiring is the source wiring.
   const binding = (skill) => JSON.parse(execFileSync(process.execPath, [join(root, '.harness/scripts/harness-stage-runtime.mjs'), 'binding', '--root', root, '--skill', skill], { cwd: root, encoding: 'utf8' }));
-  for (const [stage, tier] of Object.entries(STAGE_TIERS)) assert.deepEqual(binding(stage), { skill: stage, provider: 'codex', model_tier: tier, model: MODELS[tier], reasoning_effort: tier === 'high_performance' ? 'high' : tier === 'low_performance' ? 'minimal' : 'medium' }, stage);
+  // `binding --skill` without --workflow resolves the skill default; to-ticket's `implementation` tier is declared per workflow (to-ticket.yaml, tactical-to-code.yaml).
+  const WORKFLOW_DECLARED_TIER = new Set(['to-ticket']);
+  for (const [stage, workflowTier] of Object.entries(STAGE_TIERS)) { const tier = WORKFLOW_DECLARED_TIER.has(stage) ? 'high_performance' : workflowTier; assert.deepEqual(binding(stage), { skill: stage, provider: 'codex', model_tier: tier, model: MODELS[tier], reasoning_effort: tier === 'high_performance' ? 'high' : tier === 'low_performance' ? 'minimal' : 'medium' }, stage); }
   const installedStages = await import(pathToFileURL(join(root, '.harness/src/workflow/worktree-stages.mjs')));
   assert.deepEqual([...installedStages.REQUIREMENTS_STAGES], REQUIREMENTS_STAGES);
   const { commitWorkflowDocuments } = await import(pathToFileURL(join(root, '.harness/src/workflow/stage-commit.mjs')));

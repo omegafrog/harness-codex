@@ -1,3 +1,5 @@
+import { tempDir } from './support/temp-dir.mjs';
+import { tmpdir } from 'node:os';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -11,8 +13,7 @@ import { runDoctor } from '../.harness/src/doctor/doctor.mjs';
 
 test('installed and updated ticket guidance and renderer retain relations and verification', async () => {
   const sourceRoot = resolve('.');
-  await mkdir('.io', { recursive: true });
-  const root = await mkdtemp(resolve('.io/ticket-consumer-'));
+  const root = await tempDir('harness-ticket-consumer-');
   execFileSync('git', ['init', '-q', root]);
   await protectLocalInstallArtifacts(root, sourceRoot);
   await updateProject({ sourceRoot, targetRoot: root, initialize: true });

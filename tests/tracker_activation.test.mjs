@@ -1,3 +1,4 @@
+import { tmpdir } from 'node:os';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -12,8 +13,7 @@ import { protectLocalInstallArtifacts } from '../.harness/src/installer/local-ex
 // completes what is missing, and the result passes the same tracker check implementation uses.
 test('installed tracker activation links directly published Issues despite Project failure', async () => {
   const sourceRoot = resolve('.');
-  await mkdir('.io/runtime', { recursive: true });
-  const directory = await mkdtemp(resolve('.io/runtime/tracker-activation-'));
+  const directory = await mkdtemp(resolve(tmpdir(), 'harness-tracker-activation-'));
   const primary = join(directory, 'primary');
   const root = join(directory, 'workspace');
   try {

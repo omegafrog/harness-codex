@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { statusWithoutManagedGitignore } from './support/git-status.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
@@ -123,6 +124,6 @@ test('installed E2E telemetry switches off cleanly and counts observed roots and
   assert.equal(run('1', 'updated', ['--thread', main]).status, 'complete');
   assert.match(await readFile(join(root, '.harness/internal-skills/e2e-test/GUIDE.md'), 'utf8'), /HARNESS_E2E_TELEMETRY=1/);
   for (const path of [guide, script, '.io/runtime/e2e/updated/telemetry.json', '.io/runtime/e2e/updated/telemetry.md']) git('check-ignore', '-v', path);
-  assert.equal(git('status', '--short', '--untracked-files=all').trim(), '?? app.txt');
+  assert.equal(statusWithoutManagedGitignore(root).trim(), '?? app.txt');
   assert.equal(await readFile(join(root, 'app.txt'), 'utf8'), 'project change\n');
 });

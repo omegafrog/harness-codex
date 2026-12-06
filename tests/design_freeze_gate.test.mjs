@@ -357,7 +357,7 @@ test('update restores the design-freeze gate of an installed consumer, Doctor re
 
 test('installed consumer: tactical-data must complete a binding, and to-ticket only starts on a frozen context component design', async (t) => {
   const flow = await consumerWorkflow(t, '커뮤니티 로그인을 구현한다');
-  const { workspace, planSetId, treeGit, runStage, beginStage, submitStage, finishStage, invoke } = flow;
+  const { workspace, planSetId, treeGit, runStage, passDesignReviews, beginStage, submitStage, finishStage, invoke } = flow;
   await writeFile(join(workspace, '.harness/harness.yaml'), SETUP);
   const statePath = join(workspace, '.io/runtime/orchestrator/state.json');
   const state = async () => JSON.parse(await readFile(statePath, 'utf8'));
@@ -420,9 +420,14 @@ test('installed consumer: tactical-data must complete a binding, and to-ticket o
   await writeFile(join(workspace, 'app.txt'), 'baseline\n');
   await hook('SubagentStart', null, 'missing-transcript');
   await hook('SubagentStop', { verdict: 'pass', findings: [] }, 'missing-transcript', true);
-  assert.equal(JSON.parse(finishStage(binding).stdout).errors[0].reason, 'UNVERIFIED', 'Codex reviewer without a readable transcript is rejected');
+  // This is the fourth rejection of the execution, past the repair cap: the envelope stops asking for a retry, while the persisted feedback keeps the structured reason.
+  const exhausted = JSON.parse(finishStage(binding).stdout);
+  assert.equal(exhausted.status, 'repair_exhausted');
+  const persisted = JSON.parse(await readFile(exhausted.feedback_path, 'utf8'));
+  assert.equal(persisted.gate_rejections.at(-1).errors[0].reason, 'UNVERIFIED', 'Codex reviewer without a readable transcript is rejected');
   await hook('SubagentStart');
   await hook('SubagentStop', { verdict: 'pass', findings: [] });
+  await passDesignReviews(binding.prepared.input.execution_id); // the design consistency sweep runs on the same snapshot
   assert.equal(invoke(workspace, 'harness-native-stage.mjs', ['finish', ...binding.base]).code, 'OK');
   assert.equal(invoke(workspace, 'harness-design-freeze-check.mjs', ['--workspace-root', workspace]).ok, true, 'the installed command agrees with the runner');
 

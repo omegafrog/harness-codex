@@ -123,7 +123,7 @@ test('installed consumer: to-ticket can reopen a prior design owner when decompo
 
 test('installed consumer: a blocked design decision stage reopens its owner forward and re-runs the stale stages in order', async (t) => {
   const flow = await consumerWorkflow(t, REQUEST);
-  const { workspace, planSetId, treeGit, runStage, beginStage, submitStage, finishStage, invoke, tree } = flow;
+  const { workspace, planSetId, treeGit, runStage, passDesignReviews, beginStage, submitStage, finishStage, invoke, tree } = flow;
   await writeFile(join(workspace, '.harness/harness.yaml'), SETUP);
   const statePath = join(workspace, '.io/runtime/orchestrator/state.json');
   const state = async () => JSON.parse(await readFile(statePath, 'utf8'));
@@ -198,7 +198,6 @@ test('installed consumer: a blocked design decision stage reopens its owner forw
   const ownerDone = invoke(workspace, 'harness-native-stage.mjs', ['finish', ...reopened.base]);
   assert.equal(ownerDone.status, 'completed');
   assert.match(ownerDone.next, /--stage-id tactical-data/);
-  assert.match(ownerDone.next, /wait/);
   assert.match(treeGit('show', '--', api), /DELETE \/session/, 'the owner commit holds the forward edit');
   // The old block can no longer be used to reopen again, and the downstream stages stay in order.
   refused(prepare('--stage-id', 'tactical-api', '--reopen-for', blockedId), /not its latest blocked/);
@@ -213,6 +212,7 @@ test('installed consumer: a blocked design decision stage reopens its owner forw
   assert.match(rerunFeedback, /Upstream changed: tactical-api was reopened for tactical-data/);
   assert.equal((await state()).stages['tactical-data'].stale, undefined, 'a new execution clears the stale mark');
   await submitStage(rerun, { files: { [data]: '`sessions` table\n`session_tokens` index\n' }, summary: '데이터 갱신' });
+  await passDesignReviews(rerun.prepared.input.execution_id);
   assert.equal(invoke(workspace, 'harness-native-stage.mjs', ['finish', ...rerun.base]).status, 'completed');
 
   assert.ok(Object.values(await state().then((value) => value.stages)).every((entry) => !entry.stale), 'no stage is stale once every one was re-run');

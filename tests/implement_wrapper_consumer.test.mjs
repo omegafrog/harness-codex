@@ -1,3 +1,5 @@
+import { tempDir } from './support/temp-dir.mjs';
+import { tmpdir } from 'node:os';
 import './support/trusted-codex-home.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,8 +13,7 @@ import { runDoctor } from '../.harness/src/doctor/doctor.mjs';
 
 test('existing implement-wrapper distributes sequential review and E2E approval through install and update', async () => {
   const sourceRoot = resolve('.');
-  await mkdir('.io/runtime', { recursive: true });
-  const root = await mkdtemp(resolve('.io/runtime/implement-consumer-'));
+  const root = await tempDir('harness-implement-consumer-');
   const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' });
   git('init', '-q');
   await protectLocalInstallArtifacts(root, sourceRoot);
@@ -154,7 +155,9 @@ test('existing implement-wrapper distributes sequential review and E2E approval 
   await checkGuidance();
   const status = git('status', '--short', '--untracked-files=all');
   for (const [path, content] of Object.entries(owned)) {
-    assert.ok(status.includes(path), path);
+    // execution.json is project-owned but Git-ignored by the managed .gitignore block (EXEC.md install section); the rest stays visible.
+    if (path === '.harness/agents/execution.json') git('check-ignore', '-q', path);
+    else assert.ok(status.includes(path), path);
     assert.equal(await read(path), content);
   }
   for (const path of stalePaths) {

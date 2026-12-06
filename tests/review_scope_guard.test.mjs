@@ -1,3 +1,5 @@
+import { tempDir } from './support/temp-dir.mjs';
+import { tmpdir } from 'node:os';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -176,8 +178,7 @@ test('the Spec gate blocks completion on a missing rule intent', async () => {
 });
 
 async function consumer() {
-  await mkdir('.io/runtime', { recursive: true });
-  const root = await mkdtemp(resolve('.io/runtime/scope-guard-'));
+  const root = await tempDir('harness-scope-guard-');
   execFileSync('git', ['-C', root, 'init', '-q']);
   await mkdir(resolve(root, 'docs/specs/p'), { recursive: true });
   await writeFile(resolve(root, 'docs/specs/p/product-spec.md'), `# Spec\n\n- BR-12: ${PRODUCT_RULE}\n`);
@@ -224,8 +225,7 @@ test('an exhausted budget asks about remaining findings instead of escalating th
 
 test('the runner commits only requested paths in a linked worktree', async () => {
   const { commitStageRequest } = await import('../.harness/src/workflow/stage-commit.mjs');
-  await mkdir('.io/runtime', { recursive: true });
-  const base = await mkdtemp(resolve('.io/runtime/stage-commit-'));
+  const base = await tempDir('harness-stage-commit-');
   const main = resolve(base, 'main'), root = resolve(base, 'wt');
   const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim();
   execFileSync('git', ['init', '-q', main]);

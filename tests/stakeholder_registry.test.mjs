@@ -124,8 +124,7 @@ test('the card CLI adds, edits, lists, validates and removes project-owned cards
 });
 
 test('installed consumers get the stakeholder tools and stage guides, and Git keeps cards visible while Harness files stay ignored', async (t) => {
-  await mkdir(resolve(sourceRoot, '.io'), { recursive: true });
-  const root = await mkdtemp(resolve(sourceRoot, '.io/stakeholder-consumer-'));
+  const root = await mkdtemp(resolve(tmpdir(), 'harness-stakeholder-consumer-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const git = gitIn(root);
   execFileSync('git', ['init', '-q', root]);
@@ -241,7 +240,7 @@ test('stakeholder-analysis runs as a workflow stage that the next flow stage acc
     await mkdir(join(primary, path, '..'), { recursive: true }); await writeFile(join(primary, path), '');
   }
   await writeFile(join(primary, 'app.txt'), 'baseline\n');
-  git('add', 'app.txt', 'docs', '.harness/agents', 'CONTEXT.md', 'CONTEXT-MAP.md');
+  git('add', 'app.txt', '.gitignore', 'docs', '.harness/agents', 'CONTEXT.md', 'CONTEXT-MAP.md');
   git('commit', '-qm', 'baseline');
 
   const invoke = (cwd, script, args = [], input) => {

@@ -1,6 +1,7 @@
 // A consumer project with a prepared workflow worktree, driven the way the orchestrator drives each stage:
 // prepare, start, bind, the stage writes its documents, finish. Shared by the tests of the pre-spec flow.
 import { parseRequirements, readContextDesign } from '../../.harness/src/workflow/domain-model-gate.mjs';
+import { SOLO_STAGE_SKILLS } from '../../.harness/src/workflow/stage-runtime.mjs';
 import { designApprovalCovers, designApprovalSource, isCurrentStage } from '../../.harness/src/workflow/worktree-stages.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -34,7 +35,7 @@ tracker:
 export const STAGE_TIERS = {
   'stakeholder-analysis': 'implementation', 'subdomain-candidates': 'implementation', 'event-storming': 'implementation', 'subdomain-classification': 'implementation', 'bounded-context': 'high_performance', 'ubiquitous-language': 'implementation', 'requirements-fix': 'high_performance',
   'domain-model': 'high_performance', 'aggregate-design': 'high_performance', 'application-service': 'implementation', 'context-boundary': 'high_performance',
-  'tactical-technology': 'low_performance', 'tactical-ui': 'low_performance', 'tactical-api': 'low_performance', 'tactical-data': 'low_performance', 'to-ticket': 'high_performance', 'tracker-publish': 'high_performance', 'tactical-code': 'implementation',
+  'tactical-technology': 'low_performance', 'tactical-ui': 'low_performance', 'tactical-api': 'low_performance', 'tactical-data': 'low_performance', 'to-ticket': 'implementation', 'tracker-publish': 'high_performance', 'tactical-code': 'implementation',
 };
 // The agent profile each tactical implementation stage runs under; every other stage runs as a plain workflow stage.
 const STAGE_PROFILES = { 'to-ticket': 'to_ticket', 'tracker-publish': 'tracker_publisher', 'tactical-code': 'tactical_implementation_agent' };
@@ -63,7 +64,7 @@ export async function consumerWorkflow(t, request, { provider = 'codex' } = {}) 
     await mkdir(join(primary, path, '..'), { recursive: true }); await writeFile(join(primary, path), '');
   }
   await writeFile(join(primary, 'app.txt'), 'baseline\n');
-  git('add', 'app.txt', 'docs', '.harness/agents', 'CONTEXT.md', 'CONTEXT-MAP.md');
+  git('add', 'app.txt', '.gitignore', 'docs', '.harness/agents', 'CONTEXT.md', 'CONTEXT-MAP.md');
   git('commit', '-qm', 'baseline');
   const invoke = (cwd, script, args = [], input) => {
     const result = spawnSync(process.execPath, [join(cwd, '.harness/scripts', script), ...args], { cwd, encoding: 'utf8', input });
@@ -108,7 +109,7 @@ export async function consumerWorkflow(t, request, { provider = 'codex' } = {}) 
     assert.equal(prepared.input.context.plan_set_id, stage.startsWith('tactical-') ? planSetId : undefined, 'only tactical implementation stages receive their canonical plan-set identity');
     const base = ['--root', workspace, '--worktree-ref', tree.worktree_ref, '--execution-id', prepared.input.execution_id];
     const started = invoke(workspace, 'harness-native-stage.mjs', ['start', ...base]);
-    if (provider === 'codex') assert.equal(started.agent_profile, STAGE_PROFILES[stage] || (stage.startsWith('tactical-') ? 'tactical_designer' : 'workflow_stage'));
+    if (provider === 'codex') assert.equal(started.agent_profile, STAGE_PROFILES[stage] || (stage.startsWith('tactical-') ? 'tactical_designer' : SOLO_STAGE_SKILLS.includes(stage) ? 'workflow_stage_solo' : 'workflow_stage'));
     assert.equal(started.guide, join(workspace, `.harness/internal-skills/${stage}/GUIDE.md`));
     assert.equal(started.binding.model_tier, STAGE_TIERS[stage]);
     // STAGE_PROFILES and MODELS name the Codex bindings; the Claude bindings are asserted by claude_stage_dispatch.
@@ -146,6 +147,20 @@ export async function consumerWorkflow(t, request, { provider = 'codex' } = {}) 
   // finish as the runner answers it, without asserting, for the tests that expect a rejection.
   const finishStage = ({ base }) => spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-native-stage.mjs'), 'finish', ...base], { cwd: workspace, encoding: 'utf8' });
 
+  // The independent reviewers of tactical-data, as native hook events: the contract reviewer first, then the design consistency sweep on the same snapshot.
+  async function passDesignReviews(executionId) {
+    const reviews = [['tactical_contract_reviewer', { verdict: 'pass', findings: [] }], ['design_consistency_reviewer', { conflicts: [] }]];
+    for (const [agentType, verdict] of reviews) {
+      const reviewer = randomUUID(), parent = randomUUID(), sessions = join(process.env.CODEX_HOME, 'sessions');
+      await mkdir(sessions, { recursive: true });
+      const transcript = join(sessions, `rollout-fixture-${reviewer}.jsonl`);
+      await writeFile(transcript, JSON.stringify({ type: 'session_meta', payload: { id: reviewer, cwd: workspace, parent_thread_id: parent, source: { subagent: { thread_spawn: { parent_thread_id: parent, depth: 2, agent_role: agentType } } } } }) + '\n');
+      for (const event of ['SubagentStart', 'SubagentStop']) {
+        const hook = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-agent-event.mjs')], { cwd: workspace, encoding: 'utf8', env: { ...process.env, HARNESS_STAGE_EXECUTION_ID: executionId, HARNESS_SESSION_DIR: join(workspace, '.io') }, input: JSON.stringify({ hook_event_name: event, session_id: 'fixture-review-session', agent_id: reviewer, agent_type: agentType, agent_transcript_path: transcript, cwd: workspace, ...(event === 'SubagentStop' ? { last_assistant_message: JSON.stringify(verdict) } : {}) }) });
+        assert.equal(hook.status, 0, hook.stderr);
+      }
+    }
+  }
   // One stage the way the orchestrator drives it: prepare, start, bind, the stage writes its documents, finish.
   async function runStage(stage, { files = {}, status = 'completed', code = 'OK', summary = '완료', artifacts = [], questions = [], extraArgs = [], expectCommit = true, commit_request = null, resultExtra = {} }) {
     const begun = await beginStage(stage, { extraArgs });
@@ -154,18 +169,7 @@ export async function consumerWorkflow(t, request, { provider = 'codex' } = {}) 
     // Most consumers exercise later workflow steps, not the independent reviewer. Emit its native hook events here;
     // tests of the gate itself use beginStage/submitStage/finishStage and explicitly control reviewer events.
     if (stage === 'tactical-data' && status === 'completed' && code === 'OK') {
-      // The contract reviewer runs first; the design consistency sweep then runs on the same snapshot.
-      const reviews = [['tactical_contract_reviewer', { verdict: 'pass', findings: [] }], ['design_consistency_reviewer', { conflicts: [] }]];
-      for (const [agentType, verdict] of reviews) {
-        const reviewer = randomUUID(), parent = randomUUID(), sessions = join(process.env.CODEX_HOME, 'sessions');
-        await mkdir(sessions, { recursive: true });
-        const transcript = join(sessions, `rollout-fixture-${reviewer}.jsonl`);
-        await writeFile(transcript, JSON.stringify({ type: 'session_meta', payload: { id: reviewer, cwd: workspace, parent_thread_id: parent, source: { subagent: { thread_spawn: { parent_thread_id: parent, depth: 2, agent_role: agentType } } } } }) + '\n');
-        for (const event of ['SubagentStart', 'SubagentStop']) {
-          const hook = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-agent-event.mjs')], { cwd: workspace, encoding: 'utf8', env: { ...process.env, HARNESS_STAGE_EXECUTION_ID: prepared.input.execution_id, HARNESS_SESSION_DIR: join(workspace, '.io') }, input: JSON.stringify({ hook_event_name: event, session_id: 'fixture-review-session', agent_id: reviewer, agent_type: agentType, agent_transcript_path: transcript, cwd: workspace, ...(event === 'SubagentStop' ? { last_assistant_message: JSON.stringify(verdict) } : {}) }) });
-          assert.equal(hook.status, 0, hook.stderr);
-        }
-      }
+      await passDesignReviews(prepared.input.execution_id);
     }
     const before = treeGit('rev-parse', 'HEAD').trim();
     const finished = invoke(workspace, 'harness-native-stage.mjs', ['finish', ...base]);
@@ -178,5 +182,5 @@ export async function consumerWorkflow(t, request, { provider = 'codex' } = {}) 
     } else assert.equal(head, before, `${stage} committed nothing`);
     return { prepared, started, finished, files: expectCommit ? treeGit('show', '--name-only', '--format=', 'HEAD').trim().split('\n').sort() : [] };
   }
-  return { primary, workspace, tree, treeGit, invoke, runStage, beginStage, submitStage, finishStage, approveRequirements, approveDesign, planSetId, specDirectory, specPath, request };
+  return { primary, workspace, tree, treeGit, invoke, runStage, passDesignReviews, beginStage, submitStage, finishStage, approveRequirements, approveDesign, planSetId, specDirectory, specPath, request };
 }

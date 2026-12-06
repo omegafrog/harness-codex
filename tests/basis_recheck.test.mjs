@@ -1,3 +1,5 @@
+import { tempDir } from './support/temp-dir.mjs';
+import { tmpdir } from 'node:os';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -12,7 +14,7 @@ import { inspectReviewHistory } from '../.harness/src/workflow/review-attempts.m
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 
 async function fixture() {
-  const root = await mkdtemp(resolve('.io/runtime/basis-recheck-'));
+  const root = await tempDir('harness-basis-recheck-');
   const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' });
   git('init', '-q');
   await writeFile(join(root, 'README.md'), 'base\n');
@@ -104,7 +106,7 @@ test('basis recheck refuses missing historical admissions and unsupported child 
 });
 
 async function cliWorkspace() {
-  const root = await mkdtemp(resolve('.io/runtime/basis-recheck-cli-'));
+  const root = await tempDir('harness-basis-recheck-cli-');
   const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' });
   const put = async (path, content) => { await mkdir(join(root, path, '..'), { recursive: true }); await writeFile(join(root, path), content); };
   git('init', '-q');

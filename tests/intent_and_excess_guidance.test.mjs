@@ -1,3 +1,5 @@
+import { tempDir } from './support/temp-dir.mjs';
+import { tmpdir } from 'node:os';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, unlink, writeFile } from 'node:fs/promises';
@@ -50,15 +52,14 @@ test('every stage requires necessary work to meet completion conditions without 
 
 test('fresh and updated consumers receive scope guidance and the gate while project changes stay visible', async () => {
   const sourceRoot = fileURLToPath(new URL('../', import.meta.url));
-  const parent = resolve(sessionDirectory(sourceRoot), 'runtime/intent-scope-tests');
-  await mkdir(parent, { recursive: true });
-  const root = await mkdtemp(`${parent}/consumer-`);
+  const root = await tempDir("harness-intent-scope-consumer-");
   const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' });
   git('init', '-q');
   await writeFile(resolve(root, 'app.txt'), 'original application\n');
   git('add', 'app.txt');
   git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-qm', 'fixture');
   await writeFile(resolve(root, 'app.txt'), 'ongoing application change\n');
+  const PROJECT_IGNORED = new Set(['.harness/agents/execution.json', '.harness/agents/implementation-guidance.md', '.harness/agents/testing-guidance.md']);
   const projectFiles = {
     '.harness/agents/EXEC.md': 'project execution instructions\n',
     '.harness/agents/execution.json': '{"profiles":{}}\n',
@@ -133,7 +134,9 @@ test('fresh and updated consumers receive scope guidance and the gate while proj
     else await writeFile(configPath, originalConfig);
     for (const [path, content] of Object.entries(projectFiles)) {
       assert.equal(await readFile(resolve(root, path), 'utf8'), content);
-      assert.equal(execFileSync('git', ['-C', root, 'status', '--short', '--', path], { encoding: 'utf8' }).startsWith('??'), true, path);
+      // EXEC.md and docs/contracts/** stay Git-visible; the installed Harness settings and guidance are ignored by the managed .gitignore block (EXEC.md install section).
+      if (PROJECT_IGNORED.has(path)) git('check-ignore', '-q', path);
+      else assert.equal(execFileSync('git', ['-C', root, 'status', '--short', '--', path], { encoding: 'utf8' }).startsWith('??'), true, path);
     }
     assert.equal(await readFile(resolve(root, 'app.txt'), 'utf8'), 'ongoing application change\n');
     const status = git('status', '--short', '--untracked-files=all');

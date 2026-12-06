@@ -1,4 +1,6 @@
+import { tmpdir } from 'node:os';
 import test from 'node:test';
+import { statusWithoutManagedGitignore } from './support/git-status.mjs';
 import assert from 'node:assert/strict';
 import { migrateAgentsText, providerAgents, legacyAgentKeys } from '../.harness/src/workflow/agent-config.mjs';
 import { parseYaml } from '../.harness/src/eval/yaml.mjs';
@@ -47,7 +49,7 @@ test('update migrates flat model keys in an installed project and keeps harness.
   const { updateProject } = await import('../.harness/src/installer/update.mjs');
   const { protectLocalInstallArtifacts } = await import('../.harness/src/installer/local-exclude.mjs');
   const sourceRoot = process.cwd();
-  const session = resolve(sourceRoot, '.io/runtime/agent-config-tests');
+  const session = resolve(tmpdir(), 'harness-agent-config-tests');
   await mkdir(session, { recursive: true });
   const root = await mkdtemp(`${session}/consumer-`);
   try {
@@ -89,7 +91,7 @@ test('install moves a legacy .codex/harness.yaml to the shared location and keep
   const { access, mkdir, mkdtemp, readFile, rm, writeFile } = await import('node:fs/promises');
   const { resolve } = await import('node:path');
   const sourceRoot = process.cwd();
-  const session = resolve(sourceRoot, '.io/runtime/agent-config-tests');
+  const session = resolve(tmpdir(), 'harness-agent-config-tests');
   await mkdir(session, { recursive: true });
   const root = await mkdtemp(`${session}/legacy-`);
   try {
@@ -102,7 +104,7 @@ test('install moves a legacy .codex/harness.yaml to the shared location and keep
     await assert.rejects(access(resolve(root, '.codex/harness.yaml')));
     assert.equal(parseYaml(await readFile(resolve(root, '.harness/harness.yaml'), 'utf8')).agents.provider, 'claude-code');
     assert.equal(spawnSync('git', ['-C', root, 'check-ignore', '-q', '.harness/harness.yaml']).status, 0, 'shared config stays out of commits');
-    assert.equal(execFileSync('git', ['-C', root, 'status', '--short', '--untracked-files=all'], { encoding: 'utf8' }).split('\n').filter(Boolean).sort().join('|'), '?? app.txt', 'only the application file is visible; Harness-managed files, including the contract runner, stay out of git status');
+    assert.equal(statusWithoutManagedGitignore(root).split('\n').filter(Boolean).sort().join('|'), '?? app.txt', 'only the application file is visible; Harness-managed files, including the contract runner, stay out of git status');
     assert.match(execFileSync('git', ['-C', root, 'check-ignore', '-v', '.harness/contracts.mjs'], { encoding: 'utf8' }), /\.git\/info\/exclude:\d+:\/\.harness\/contracts\.mjs\t\.harness\/contracts\.mjs/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

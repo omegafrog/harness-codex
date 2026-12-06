@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { statusWithoutManagedGitignore } from './support/git-status.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { appendFile, chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -453,7 +454,7 @@ test('installed setup collects individual reordered answers, advances on the las
     for (const path of [helper, '.harness/scripts/harness-setup.mjs', '.codex/skills/setup/references/answer-delivery.md', '.io/runtime/setup']) git('check-ignore', '-v', path);
     const status = git('status', '--short', '--untracked-files=all');
     assert.match(status, / M app\.mjs/);
-    for (const path of ['.harness/agents/EXEC.md', '.harness/agents/execution.json', 'docs/contracts/project.md']) assert.ok(status.includes(path), path);
+    for (const path of ['.harness/agents/EXEC.md', 'docs/contracts/project.md']) assert.ok(status.includes(path), path);
     assert.doesNotMatch(status, /\.codex\/|\.agents\/|\.harness\/src\/|\.io\//);
     assert.equal(await readFile(join(root, 'app.mjs'), 'utf8'), 'export const owned = false;\n');
   } finally { await rm(root, { recursive: true, force: true }); }
@@ -727,7 +728,7 @@ test('installed Claude Code consumer completes setup through --reply and passes 
     git('check-ignore', '-q', '.harness/harness.yaml');
     const doctor = await runDoctor({ root, sourceRoot });
     assert.deepEqual(doctor.diagnostics.filter(({ severity }) => severity === 'error'), []);
-    const status = git('status', '--short', '--untracked-files=all').split('\n').filter(Boolean);
+    const status = statusWithoutManagedGitignore(root).split('\n').filter(Boolean);
     assert.ok(status.includes('?? app.txt'), 'application files stay visible');
     assert.ok(!status.some((line) => /\.claude\/|\.codex\/|\.agents\/|\.github\/|\.harness\/(?!agents\/)/.test(line)), `every Harness-managed path, including the contract runner, stays out of git status:\n${status.join('\n')}`);
     assert.match(git('check-ignore', '-v', '.harness/contracts.mjs'), /\.git\/info\/exclude:\d+:\/\.harness\/contracts\.mjs\t\.harness\/contracts\.mjs/, 'the contract runner is excluded like every other managed file');

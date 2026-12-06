@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { gitignoreIsOnlyManagedBlock, statusWithoutManagedGitignore } from './support/git-status.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -60,7 +61,7 @@ test('install --provider codex carries no Claude Code files and the Claude provi
     // A plain update keeps what is installed instead of adding the other provider.
     await updateProject({ sourceRoot, targetRoot: root });
     assert.deepEqual(present(root, CLAUDE), []);
-    assert.equal(execFileSync('git', ['-C', root, 'status', '--short', '-uall'], { encoding: 'utf8' }), '', 'no Harness-managed path, including the contract runner, shows up in git status');
+    assert.equal(statusWithoutManagedGitignore(root, '-uall'), '', 'no Harness-managed path, including the contract runner, shows up in git status');
     assert.match(execFileSync('git', ['-C', root, 'check-ignore', '-v', '.harness/contracts.mjs'], { encoding: 'utf8' }), /\.git\/info\/exclude:\d+:\/\.harness\/contracts\.mjs\t\.harness\/contracts\.mjs/, 'the contract runner is excluded like every other managed file');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
@@ -93,7 +94,8 @@ test('install --provider claude-code carries no Codex skill root and registers t
     assert.ok((await runDoctor({ root, sourceRoot })).diagnostics.some((item) => item.code === 'execution_asset_missing' && item.path.endsWith('harness-agent-admission.mjs')));
     await updateProject({ sourceRoot, targetRoot: root });
     assert.deepEqual(present(root, ['.codex/skills/orchestrator/SKILL.md']), []);
-    assert.equal(execFileSync('git', ['-C', root, 'status', '--short', '-uall'], { encoding: 'utf8' }), '?? app.txt\n');
+    assert.equal(statusWithoutManagedGitignore(root, '-uall'), '?? app.txt\n');
+    assert.ok(gitignoreIsOnlyManagedBlock(root), 'with no prior .gitignore the installer writes only the managed block');
     assert.equal(await readFile(join(root, 'app.txt'), 'utf8'), 'application change\n');
     assert.match(await readFile(join(root, '.claude/skills/orchestrator/references/dispatch.md'), 'utf8'), /새 native 작업자/);
     assert.equal(JSON.parse(agent({ subagent_type: 'workflow_stage', resume: 'old-agent' }).stdout).hookSpecificOutput.permissionDecision, 'deny');

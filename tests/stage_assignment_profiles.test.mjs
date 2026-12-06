@@ -189,7 +189,12 @@ test('a Codex start writes one 0600 assignment file with the Claude worker conte
   assert.doesNotMatch(buildAssignment(workspace, full, { provider: 'claude-code', helpers: helperSpawnBindings(workspace) }), /Helper agents|spawn_agent values/);
   assert.deepEqual(helperSpawnBindings(tmpdir()), [], 'unreadable bindings are omitted');
   const body = (value) => value.slice(value.indexOf('<guide>'), value.lastIndexOf('\n\n'));
-  assert.equal(body(claude), body(text));
+  // Codex sizes the assignment for one read and may leave references as path-only `not-inlined` entries; guide, input and schema are shared.
+  const shared = (value) => body(value).slice(0, body(value).indexOf('<reference path='));
+  assert.ok(shared(text).includes('<schema>'));
+  assert.equal(shared(claude), shared(text));
+  const refPaths = (value) => [...value.matchAll(/<reference path="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(refPaths(claude), refPaths(text), 'both providers list the same references');
   // The launch repeats none of the assignment's paths.
   assert.equal(launched.guide, undefined);
   assert.doesNotMatch(spawnInstruction({ agent_profile: 'workflow_stage', binding: { provider: 'codex' } }), /assignment_path/);

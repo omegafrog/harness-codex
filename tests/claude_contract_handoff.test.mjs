@@ -1,3 +1,4 @@
+import { tmpdir } from 'node:os';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -10,7 +11,7 @@ import { consumerWorkflow } from './support/consumer-workflow.mjs';
 import { TACTICAL_DESIGN_STAGES } from '../.harness/src/workflow/worktree-stages.mjs';
 
 test('Claude contract review resumes only the original worker with current hook-recorded findings', async () => {
-  const parent = join(process.cwd(), '.io/runtime');
+  const parent = join(tmpdir(), 'harness-claude-contract');
   await mkdir(parent, { recursive: true });
   const root = await mkdtemp(join(parent, 'claude-contract-handoff-'));
   const put = async (path, value) => { await mkdir(dirname(path), { recursive: true }); await writeFile(path, JSON.stringify(value)); };
@@ -99,7 +100,7 @@ test('installed Claude hooks hand the existing tactical data draft to review and
 });
 
 test('Claude completion hands an unreviewed tactical data draft to the orchestrator without consuming repair retries', async () => {
-  const parent = join(process.cwd(), '.io/runtime');
+  const parent = join(tmpdir(), 'harness-claude-contract');
   await mkdir(parent, { recursive: true });
   const root = await mkdtemp(join(parent, 'claude-contract-dispatch-'));
   const put = async (path, value) => { await mkdir(dirname(path), { recursive: true }); await writeFile(path, value); };
