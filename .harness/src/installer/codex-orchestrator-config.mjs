@@ -1,0 +1,46 @@
+import { execFile } from 'node:child_process';
+import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import { promisify } from 'node:util';
+import { ORCHESTRATOR_COMPACT_TOKENS } from '../workflow/compaction-boundary.mjs';
+
+const execFileAsync = promisify(execFile);
+const KEY = 'model_auto_compact_token_limit';
+const CONFIG = '.codex/config.toml';
+
+// The key must sit before the first table header, or TOML would read it as part of that table.
+const firstTable = (text) => { const match = /^[ \t]*\[/m.exec(text); return match ? match.index : text.length; };
+export const hasCompactLimit = (text) => new RegExp(`^[ \\t]*${KEY}[ \\t]*=`, 'm').test(text.slice(0, firstTable(text)));
+export function withCompactLimit(text, tokens = ORCHESTRATOR_COMPACT_TOKENS) {
+  const at = firstTable(text);
+  const head = text.slice(0, at), rest = text.slice(at);
+  const lead = head.length && !head.endsWith('\n') ? '\n' : '';
+  return `${head}${lead}${KEY} = ${tokens}\n${rest ? '\n' : ''}${rest}`;
+}
+
+const git = (root, args) => execFileAsync('git', ['-C', root, ...args], { encoding: 'utf8' });
+
+// A workflow worktree's main session is the orchestrator. Codex reads the key from a trusted project's .codex/config.toml.
+// A limit the user wrote is kept; a config.toml the project tracks is project-owned and is never edited (that would dirty its
+// worktree); a file this creates is excluded locally so `git status` stays clean. Other checkouts are not changed.
+export async function syncCodexOrchestratorConfig(root) {
+  if (!await lstat(join(root, '.io/worktree.json')).then(() => true, () => false)) return 'not_worktree';
+  const path = join(root, CONFIG);
+  const info = await lstat(path).catch((error) => error.code === 'ENOENT' ? null : Promise.reject(error));
+  if (info && (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1)) return 'unsafe';
+  const tracked = await git(root, ['ls-files', '--error-unmatch', '--', CONFIG]).then(() => true, () => false);
+  if (tracked) return 'tracked';
+  const text = info ? await readFile(path, 'utf8') : '';
+  if (hasCompactLimit(text)) return 'user_value';
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, withCompactLimit(text));
+  if (!info) {
+    const found = await git(root, ['rev-parse', '--git-path', 'info/exclude']).catch(() => null);
+    if (found) {
+      const exclude = resolve(root, found.stdout.trim());
+      const existing = await readFile(exclude, 'utf8').catch((error) => error.code === 'ENOENT' ? '' : Promise.reject(error));
+      if (!existing.split(/\r?\n/).includes(`/${CONFIG}`)) await writeFile(exclude, `${existing}${existing && !existing.endsWith('\n') ? '\n' : ''}/${CONFIG}\n`);
+    }
+  }
+  return info ? 'updated' : 'created';
+}

@@ -10,6 +10,9 @@ import { join } from 'node:path';
 
 // The agent profiles' autoCompactWindow: the smallest value Claude Code accepts. It only decides when Claude Code starts asking.
 export const AUTO_COMPACT_WINDOW = 100000;
+// Where the workflow orchestrator (the main session of a worktree) auto-compacts, for Claude Code (autoCompactWindow) and Codex
+// (model_auto_compact_token_limit) alike. 100000 is also the smallest window Claude Code accepts.
+export const ORCHESTRATOR_COMPACT_TOKENS = 100000;
 // Haiku 5.5 bills a whole request 5x once its prompt is over 100K tokens. Opus and Sonnet have no step: their cost grows with
 // every cached token re-read on every call, so their limit is a cost choice and the hard limit only bounds one very long unit.
 const LIMITS = [[/haiku/i, { soft: 60000, hard: 92000 }], [/./, { soft: 110000, hard: 180000 }]];

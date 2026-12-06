@@ -77,7 +77,7 @@ test('only a workflow worktree gets an orchestrator window, and a user value is 
   await mkdir(join(root, '.claude'));
   const settings = async () => JSON.parse(await readFile(join(root, '.claude/settings.local.json'), 'utf8'));
   await syncClaudeOrchestratorHook(root, { noBackup: true });
-  assert.equal((await settings()).autoCompactWindow, 150000);
+  assert.equal((await settings()).autoCompactWindow, 100000);
   assert.equal((await settings()).hooks.PreCompact[0].matcher, 'auto');
   await writeFile(join(root, '.claude/settings.local.json'), JSON.stringify({ ...await settings(), autoCompactWindow: 400000 }));
   await syncClaudeOrchestratorHook(root, { noBackup: true });

@@ -518,6 +518,7 @@ async function removeEmptyTree(root, directory) {
 export async function syncInstalledClaudeHook(targetRoot, options = {}) {
   const module = await import("../../../.claude/harness/installer/claude-orchestrator-hook.mjs").catch((error) => error.code === "ERR_MODULE_NOT_FOUND" ? null : Promise.reject(error));
   if (module && await lstat(resolve(targetRoot, ".claude/harness/installer/claude-orchestrator-hook.mjs")).then(() => true, () => false)) await module.syncClaudeOrchestratorHook(targetRoot, options);
+  await (await import("./codex-orchestrator-config.mjs")).syncCodexOrchestratorConfig(targetRoot);
 }
 
 async function removeEmptyLegacyRuntimeDirectories(root, directory) {

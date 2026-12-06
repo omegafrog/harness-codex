@@ -247,7 +247,7 @@ mkdir -p "$TMPDIR"
 node -e 'const p=require("node:path"),e=process.env,b=JSON.parse(e.HARNESS_WORKFLOW_BINDING); if(b.provider!=="codex"||b.model!=="gpt-6-luna"||b.reasoning_effort!=="medium"||!p.isAbsolute(e.HARNESS_SESSION_DIR)||[e.TMPDIR,e.TMP,e.TEMP].some(x=>x!==p.join(e.HARNESS_SESSION_DIR,"tmp"))) process.exit(1)' || exit 1
 ```
 
-첫 두 호출은 아래의 정확한 prompt와 `--json --model gpt-6-luna`, reasoning `medium`, `approval_policy="never"`, auto-compact 140000, `features.subagent_default_context_limits=false`, `--sandbox danger-full-access`, `-C <workspace>`를 사용한다. stdin은 `</dev/null`로 닫는다. Hook 신뢰를 검토한 경우에만 hook bypass를 추가한다.
+첫 두 호출은 아래의 정확한 prompt와 `--json --model gpt-6-luna`, reasoning `medium`, `approval_policy="never"`, auto-compact 140000(CLI `-c`가 worktree 기본값 100000보다 우선하는 비교 설정), `features.subagent_default_context_limits=false`, `--sandbox danger-full-access`, `-C <workspace>`를 사용한다. stdin은 `</dev/null`로 닫는다. Hook 신뢰를 검토한 경우에만 hook bypass를 추가한다.
 
 `codex exec resume`은 `--sandbox`, `--add-dir`, `-C`를 받지 않는다. resume은 대상 worktree를 cwd로 실행하고 아래 override를 항상 포함한다. 질문이나 승인에 대한 실제 사용자 답변을 그대로 넘겨 스킬을 호출한다. [orchestrator 스킬](../../.codex/skills/orchestrator/SKILL.md)
 

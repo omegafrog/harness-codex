@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { ORCHESTRATOR_COMPACT_TOKENS } from '../../../.harness/src/workflow/compaction-boundary.mjs';
 import { assertWorkspaceTarget } from '../../../.harness/src/eval/case-workspace.mjs';
 
 // The subagent hooks record the reviewers the main orchestrator spawns. The stage runner can also pass
@@ -38,8 +39,8 @@ export function claudeWriteGuardHook() {
   return { type: 'command', command: `node "\${CLAUDE_PROJECT_DIR}/.harness/scripts/${GUARD_SCRIPT}"`, timeout: 10 };
 }
 
-// Opus and Sonnet have no long-context price step; every call re-reads the whole context, and between stages nothing is lost.
-export const ORCHESTRATOR_COMPACT_WINDOW = 150000;
+// Every call re-reads the whole context and between stages nothing is lost, so the orchestrator compacts early (shared with Codex).
+export const ORCHESTRATOR_COMPACT_WINDOW = ORCHESTRATOR_COMPACT_TOKENS;
 
 // The handlers Harness owns under each event: [matcher, hook] pairs.
 const expectedHandlers = (event) => SUBAGENT_EVENTS.includes(event) ? [{ matcher: undefined, hook: claudeSubagentHook() }]
