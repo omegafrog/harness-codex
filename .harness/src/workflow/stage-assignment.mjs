@@ -40,6 +40,10 @@ export const ASSIGNMENT_FILE = 'assignment.md';
 
 // `launched` carries stage_id, execution_id, guide, input_path, schema_path and optional answers/draft references;
 // Codex also agent_id and receive_command. The Claude text is the original worker prompt, unchanged.
+// A Codex worker reads the file through an exec tool that cuts long output, so the file is sized to be read whole by one `cat`.
+export const CODEX_ASSIGNMENT_BUDGET_CHARS = 24000;
+const NOT_INLINED = 'read it when the GUIDE step that needs it begins';
+
 export function buildAssignment(root, launched, { provider = 'claude-code', helpers = [] } = {}) {
   const codex = provider === 'codex';
   const guide = stripSkillDeclaration(readFileSync(launched.guide, 'utf8')).trim();
@@ -65,7 +69,7 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
     ...(launched.browser_environment_path ? [`- browser_environment_path: ${launched.browser_environment_path}`] : []),
     ...(codex && helpers.length ? ['Helper agents: pass exactly these values to spawn_agent.', ...helpers.map((helper) => `- agent_type "${helper.agent_type}", fork_turns "${helper.fork_turns}", model "${helper.model}", reasoning_effort "${helper.reasoning_effort}"`)] : []),
     '',
-    'The guide, input and schema are included below in full except where the schema says otherwise: do not read those files again.' + (references.length ? ' The `<reference>` blocks below hold the references this stage always needs (only the sections it uses where a file is long): references included below must not be read again.' : '') + ' Relative links in the guide resolve from its directory. `context.workspace` in the input already holds the workspace check, the document paths and the source overview. In your first turn read every document and guide reference you need in parallel, by these paths.' + (launched.document_draft_root ? ' Write completed documents under document_draft_root at their canonical relative paths.' : ''),
+    'The guide, input and schema are included below in full except where the schema says otherwise: do not read those files again.' + (codex ? ' This file is sized to be read once, whole, with a single `cat`: never re-read it in line ranges.' : '') + (references.length ? ' The `<reference>` blocks below hold the references this stage always needs (only the sections it uses where a file is long): references included below must not be read again' + (codex ? ', except a `not-inlined` reference, which you read by its path when the GUIDE step that needs it begins.' : '.') : '') + ' Relative links in the guide resolve from its directory. `context.workspace` in the input already holds the workspace check, the document paths and the source overview. In your first turn read every document and guide reference you need in parallel, by these paths.' + (launched.document_draft_root ? ' Write completed documents under document_draft_root at their canonical relative paths.' : ''),
     codex
       ? 'Submission: pipe the one JSON object that matches the schema to the exact `receive_command` above (if the caller later sends you another agent_id and receive_command, use those), on standard input (a quoted heredoc), and wait for `received` before replying. If it answers NOT_BOUND, the caller has not bound you yet: run the same command again after a short wait. If Harness answers with format or gate errors, fix only what they name (read the feedback file when one is given) and submit again to the same command. Run any Harness command yourself; never ask the caller to run one.'
       : 'Submission: there is no receive command and you do not bind or finish anything. Your final message must be exactly one JSON object that matches the schema, with no prose around it. Harness records it when you stop and runs the gates itself. If it answers with format or gate errors you continue: fix only what they name (read the feedback file when one is given) and reply again with the whole corrected JSON object. Run any Harness command yourself; never ask the caller to run one.',
@@ -77,7 +81,20 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
       ? 'After your last document write, submit with the receive_command; make no tool call that does nothing (no `echo`, `true` or other no-op command) before it.'
       : 'After your last document write, your next output is the final JSON text itself, with no tool call in between (no `echo`, `true` or other no-op command); an empty Bash result means the write succeeded.',
   ];
-  return lines.join('\n');
+  if (!codex || !references.length) return lines.join('\n');
+  // Over budget: the largest inlined reference becomes a path pointer, until the file fits or none is left to demote.
+  const entries = [];
+  for (let i = 0; i < references.length; i += 3) entries.push({ open: references[i], body: references[i + 1], inlined: true });
+  const render = () => entries.flatMap((e) => (e.inlined ? [e.open, e.body, '</reference>'] : [e.open.replace(/>$/, ` not-inlined="${NOT_INLINED}"/>`)]));
+  const compose = () => { const at = lines.indexOf(references[0]); return [...lines.slice(0, at), ...render(), ...lines.slice(at + references.length)].join('\n'); };
+  let text = compose();
+  while (text.length > CODEX_ASSIGNMENT_BUDGET_CHARS) {
+    const largest = entries.filter((e) => e.inlined).sort((x, y) => y.body.length - x.body.length)[0];
+    if (!largest) break;
+    largest.inlined = false;
+    text = compose();
+  }
+  return text;
 }
 
 // Writes the assignment next to the execution's other files (owner-only, never through a link) and returns its absolute path.

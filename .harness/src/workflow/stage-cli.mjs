@@ -48,7 +48,7 @@ export function spawnInstruction({ agent_profile: profile, binding, assignment_p
   }
   const named = assignment && taskName;
   const args = named ? `, task_name: "${taskName}", message: ${JSON.stringify(assignment)}` : '';
-  const pass = named ? `; send only that path` : '';
+  const pass = named ? `; send only that path, and tell the worker to read assignment_path once with a single cat, not again in line ranges` : '';
   // The SubagentStart hook binds the worker itself, so the next step is the wait and then finish; bind is only the fallback.
   return `spawn_agent {agent_type: "${name}"${args}, fork_turns: "none"} with the binding's model and reasoning_effort${pass}. Then ${CODEX_WAIT}, then finish; run bind only if finish says the worker is unbound`;
 }

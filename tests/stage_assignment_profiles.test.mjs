@@ -9,7 +9,7 @@ import { transformSourceContent } from '../.harness/src/installer/transforms.mjs
 import { STAGE_CONTRACT } from '../.harness/src/installer/stage-contract.mjs';
 import { FRESH_AGENT_TYPES, freshAgentDecision, helperBinding, helperSpawnBindings } from '../.harness/scripts/harness-fresh-agent.mjs';
 import { SOLO_STAGE_SKILLS, stageAgentProfile } from '../.harness/src/workflow/stage-runtime.mjs';
-import { buildAssignment, inlineSchema, writeAssignmentFile } from '../.harness/src/workflow/stage-assignment.mjs';
+import { CODEX_ASSIGNMENT_BUDGET_CHARS, buildAssignment, inlineSchema, writeAssignmentFile } from '../.harness/src/workflow/stage-assignment.mjs';
 import { writeOutputSchema } from '../.harness/src/workflow/output-schema.mjs';
 import { spawnInstruction } from '../.harness/src/workflow/stage-cli.mjs';
 import { consumerWorkflow, sourceRoot } from './support/consumer-workflow.mjs';
@@ -236,4 +236,27 @@ test('a helper agent of a workflow worktree must start with the configured low-t
   assert.equal(spawn('code_researcher'), null, 'config missing');
   await writeFile(join(root, '.harness/harness.yaml'), yaml('changed-model'));
   assert.match(spawn('code_researcher', { model: 'gpt-6-luna', reasoning_effort: 'low' }), /changed-model/, 'a later setup change applies at once');
+});
+
+test('a Codex assignment over the budget demotes the largest references to path pointers; the Claude text is unchanged', async (t) => {
+  const dir = await scratch(t);
+  const root = join(dir, 'root');
+  const refs = { big: 'B'.repeat(13000), mid: 'M'.repeat(9000), small: 'S'.repeat(2000) };
+  for (const name of Object.keys(refs)) { await mkdir(join(root, 'refs'), { recursive: true }); await writeFile(join(root, 'refs', `${name}.md`), refs[name]); }
+  const { STAGE_REFERENCES } = await import('../.harness/src/workflow/stage-references.mjs');
+  STAGE_REFERENCES['budget-probe'] = Object.keys(refs).map((name) => ({ path: `refs/${name}.md` }));
+  t.after(() => { delete STAGE_REFERENCES['budget-probe']; });
+  await writeFile(join(dir, 'GUIDE.md'), 'GUIDE-BODY');
+  await writeFile(join(dir, 'input.json'), JSON.stringify({ marker: 'INPUT-BODY' }));
+  await writeFile(join(dir, 'schema.json'), JSON.stringify({ type: 'object', marker: 'SCHEMA-BODY' }));
+  const launched = { stage_id: 'budget-probe', execution_id: 'e1', guide: join(dir, 'GUIDE.md'), input_path: join(dir, 'input.json'), schema_path: join(dir, 'schema.json') };
+  const claude = buildAssignment(root, launched, { provider: 'claude-code' });
+  assert.ok(claude.includes('B'.repeat(13000)) && !claude.includes('not-inlined'), 'Claude keeps every reference inline');
+  const codex = buildAssignment(root, launched, { provider: 'codex' });
+  assert.ok(codex.length <= CODEX_ASSIGNMENT_BUDGET_CHARS, `${codex.length}`);
+  for (const marker of ['GUIDE-BODY', 'INPUT-BODY', 'SCHEMA-BODY']) assert.ok(codex.includes(marker));
+  assert.match(codex, /<reference path="refs\/big\.md" not-inlined="[^"]+"\/>/);
+  assert.ok(codex.includes('M'.repeat(9000)) && codex.includes('S'.repeat(2000)), 'only as many as needed are demoted, largest first');
+  assert.match(codex, /single `cat`/);
+  assert.ok(!claude.includes('single `cat`'));
 });
