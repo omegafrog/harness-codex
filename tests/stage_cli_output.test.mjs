@@ -777,3 +777,17 @@ test('a completed stage that is stale only through legacy merged duties is re-ru
   const current = { status: 'completed', code: 'OK', merged_duties: true };
   assert.match(resumeStage(stage, current, { stages: { [stage]: current } }).steps[0], /already completed/);
 });
+
+test('receiveAgentMatches binds the assigned /root name to the bound worker thread only', async () => {
+  const { receiveAgentMatches, codexTaskName } = await import('../.harness/src/workflow/stage-cli.mjs');
+  const exec = 'subdomain-candidates-683be968-bebd-4d88-897c-a0de40548968';
+  const thread = '01a24950-455e-7cb1-b9e8-f8d545997e7b';
+  const name = `/root/${codexTaskName('subdomain-candidates', exec)}`;
+  const base = { bound: thread, provider: 'codex', stageId: 'subdomain-candidates', executionId: exec };
+  assert.equal(receiveAgentMatches({ ...base, given: thread, threadId: undefined }), true);
+  assert.equal(receiveAgentMatches({ ...base, given: name, threadId: thread }), true);
+  assert.equal(receiveAgentMatches({ ...base, given: name, threadId: 'other-thread' }), false);
+  assert.equal(receiveAgentMatches({ ...base, given: name, threadId: undefined }), false);
+  assert.equal(receiveAgentMatches({ ...base, given: '/root/other_12345678', threadId: thread }), false);
+  assert.equal(receiveAgentMatches({ ...base, provider: 'claude', given: name, threadId: thread }), false);
+});

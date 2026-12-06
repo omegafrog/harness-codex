@@ -30,6 +30,14 @@ export const contextCommand = () => CONTEXT;
 export const CODEX_RESEND = 'On Codex send it with followup_task: send_message does not start a worker whose turn has ended.';
 export const CODEX_WAIT = 'wait once with wait_agent timeout_ms 600000, no short polling; on timeout check list_agents; if the worker is not running, run receive without input or use followup_task instead of waiting again';
 // The task_name `start` chooses for a Codex worker, so its agent id (/root/<task_name>) is known before it is spawned.
+// The orchestrator binds the worker's thread id while its assignment names it /root/<task_name>. Inside the worker, its own
+// thread id (CODEX_THREAD_ID) proves which agent submits, so the assigned name is accepted only when that thread is the bound one.
+export function receiveAgentMatches({ bound, given, provider, stageId, executionId, threadId = process.env.CODEX_THREAD_ID }) {
+  if (!bound || !given) return false;
+  if (bound === given) return true;
+  return provider === 'codex' && Boolean(threadId) && bound === threadId && given === `/root/${codexTaskName(stageId, executionId)}`;
+}
+
 export function codexTaskName(stageId, executionId) {
   const clean = (value) => String(value).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
   return `${clean(stageId) || 'stage'}_${clean(executionId).replaceAll('_', '').slice(-8)}`;

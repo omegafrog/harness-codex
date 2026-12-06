@@ -19,7 +19,7 @@ import { preSpecOrderViolation, tacticalImplementationOrderViolation } from '../
 import { isOrchestratorConversation, orchestratorOf, workerEndedOutcome } from '../../.harness/src/workflow/worker-outcome.mjs';
 import { currentClaudeSession } from '../../.harness/src/workflow/startup-state.mjs';
 import { runtimeAgentProvider } from '../../.harness/src/workflow/agent-config.mjs';
-import { CODEX_RESEND, CODEX_WAIT, TAKEOVER_FEEDBACK, codexTaskName, contextCommand, launchCommand, compactFinished, priorRequirementsApproval, compactStarted, extractVerbose, foreignRunningStage, formatErrorResult, gateErrorResult, launchAttemptDirectory, launchChildError, launchResult, compactPrepared, nativeCommand, nativeReceiveCommand, outputMissingResult, receiveRecoveryError, takeoverStep, writeError } from '../../.harness/src/workflow/stage-cli.mjs';
+import { receiveAgentMatches, CODEX_RESEND, CODEX_WAIT, TAKEOVER_FEEDBACK, codexTaskName, contextCommand, launchCommand, compactFinished, priorRequirementsApproval, compactStarted, extractVerbose, foreignRunningStage, formatErrorResult, gateErrorResult, launchAttemptDirectory, launchChildError, launchResult, compactPrepared, nativeCommand, nativeReceiveCommand, outputMissingResult, receiveRecoveryError, takeoverStep, writeError } from '../../.harness/src/workflow/stage-cli.mjs';
 import { clipRejection } from '../src/workflow/gate-rejection-clip.mjs';
 
 // What the error output needs to know about this call.
@@ -427,6 +427,20 @@ try {
   } else {
     const state = await readSkillSessionJson({ root, session_directory: input.context?.control_session_directory || session, path: input.context?.workflow_ref ? 'runtime/orchestrator/workflow.json' : 'runtime/orchestrator/state.json' });
     const current = (state.state || state).stages?.[input.context?.stage_id || input.skill];
+    if (action === 'finish' && current?.execution_id === id && current.native_managed && current.native_finished && ['completed', 'waiting'].includes(current.status)) {
+      // The SubagentStop hook already recorded this execution; replay its compact result without re-running gates or recording anything.
+      const envelope = await readSkillSessionJson({ root, session_directory: session, path: paths.refs.returned });
+      const stale = envelope.status === 'completed' ? (await import('../../.harness/src/workflow/stage-reopen.mjs')).staleStages(state.state || state) : null;
+      const requirementsPresent = input.skill !== 'bounded-context' || Boolean(input.context?.plan_set_id && (await (await import('../../.harness/src/workflow/domain-model-gate.mjs')).planSetDocument(root, input.context.plan_set_id, 'requirements.md')).text !== null);
+      const stageId = input.context?.stage_id || input.skill;
+      const okRequirements = requirementsPresent && input.skill === 'bounded-context' && envelope.status === 'completed' && envelope.code === 'OK';
+      const requirementsRecheck = okRequirements ? (await import('../../.harness/src/workflow/requirements-document-gate.mjs')).recheckRequirementsBeforeApproval({ root, state: state.state || state }) : null;
+      const requirementsDefaults = okRequirements ? (await import('../../.harness/src/workflow/requirements-document-gate.mjs')).requirementsDefaults({ root, planSetId: input.context?.plan_set_id }) : [];
+      const designApprovalNeeded = Boolean((await import('../../.harness/src/workflow/worktree-stages.mjs')).designApprovalTarget((state.state || state).stages, stageId));
+      const replay = compactFinished({ envelope, designApprovalNeeded, stageId, executionId: id, staleOrder: stale, requirementsPresent, requirementsRecheck, requirementsDefaults, priorApprovalAt: priorRequirementsApproval(state.state || state), session, provider: binding.provider });
+      process.stdout.write(`${JSON.stringify(verbose ? { status: envelope.status, code: envelope.code, result_ref: envelope.result_ref, result: envelope.result, ...(stale?.length ? { stale_stages: stale } : {}) } : replay)}\n`);
+      process.exit(0);
+    }
     if (current?.status !== 'running' || current.execution_id !== id || !current.native_managed) throw new Error('Native stage is not running for this execution');
     if (action === 'draft-ready') {
       if (!reviewedDocuments(input.skill) || opts['agent-id'] !== current.native_agent_id || existsSync(paths.files.raw)) throw new Error('Only the bound plan or contract stage worker can request a writer before submitting its result');
@@ -659,7 +673,7 @@ try {
     }
     if (!current.native_agent_id) throw new Error('Native stage must be bound to the actual subagent ID');
     if (action === 'receive') {
-      if (current.native_agent_id !== opts['agent-id']) throw new Error('Native subagent binding mismatch');
+      if (!receiveAgentMatches({ bound: current.native_agent_id, given: opts['agent-id'], provider: binding.provider, stageId: input.context?.stage_id || input.skill, executionId: id })) throw new Error('Native subagent binding mismatch');
       let text = '';
       for await (const chunk of process.stdin) { text += chunk; if (Buffer.byteLength(text) > 4 * 1024 * 1024) throw new Error('Native output exceeds size limit'); }
       let source = null;
