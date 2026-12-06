@@ -62,7 +62,7 @@ test('the requirements.md template, the stage guides and the orchestrator agree 
   assert.match(analysis, /## 4\. 후보 요구사항/);
   assert.match(analysis, /## 5\. 충돌/);
   assert.match(analysis, /요청 범위 밖 관찰/);
-  assert.match(await read('.harness/internal-skills/stakeholder-analysis/GUIDE.md'), /create `requirements\.md`/);
+  assert.match((await read('.harness/internal-skills/stakeholder-analysis/GUIDE.md')) + await read('.harness/internal-skills/stakeholder-analysis/references/ask-and-record.md'), /create `requirements\.md`/);
 
   // Each stage guide links the template, keeps its own boundary and returns through the common contract.
   for (const stage of REQUIREMENTS_STAGES.slice(1)) {
@@ -105,7 +105,7 @@ test('the requirements.md template, the stage guides and the orchestrator agree 
   assert.match(context, /mark unspecified details as undecided/);
   assert.match(context, /pattern only when supported by evidence/);
   // The user sees which stakeholder each candidate question came from, by role and participant ID.
-  const analysisGuide = await read('.harness/internal-skills/stakeholder-analysis/GUIDE.md');
+  const analysisGuide = (await read('.harness/internal-skills/stakeholder-analysis/GUIDE.md')) + await read('.harness/internal-skills/stakeholder-analysis/references/ask-and-record.md');
   assert.match(analysisGuide, /Start each question title with the stakeholders it came from, each by the role and ID of the participant table/);
   assert.match(analysisGuide, /`\[제안: 도메인 전문가\(LENS-DOMAIN\), 결제 담당자\(SH-01\)\]`/);
   const events = await read('.harness/internal-skills/event-storming/GUIDE.md');
@@ -172,7 +172,7 @@ test('the requester is a stakeholder: requested features are settled, and a pers
   const candidates = await read('.harness/internal-skills/subdomain-candidates/GUIDE.md');
   assert.match(candidates, /다른 활동의 규칙·예외·정책·상태 전이에 묻힌 동작도 확인한다/);
   assert.match(candidates, /`result\.owner_stage: stakeholder-analysis`/);
-  const analysisGuide = await read('.harness/internal-skills/stakeholder-analysis/GUIDE.md');
+  const analysisGuide = (await read('.harness/internal-skills/stakeholder-analysis/GUIDE.md')) + await read('.harness/internal-skills/stakeholder-analysis/references/ask-and-record.md');
   assert.match(analysisGuide, /This is the only reason a candidate leaves the candidate table/);
   assert.match(analysisGuide, /`\[제안: 요청자\(REQUESTER\) · 요청 기능: <기능>\]`/);
   assert.match(analysisGuide, /split it into distinct, observable capabilities or user outcomes/);
@@ -230,6 +230,7 @@ test('installed consumers get the requirements stages and diagram tooling, Git i
     '.harness/src/workflow/requirements-document-gate.mjs',
     '.harness/internal-skills/stakeholder-analysis/GUIDE.md',
     '.harness/internal-skills/stakeholder-analysis/references/output-template.md',
+    '.harness/internal-skills/stakeholder-analysis/references/ask-and-record.md',
     '.harness/scripts/harness-fresh-agent.mjs',
     '.harness/scripts/harness-setup.mjs',
     TEMPLATE,
