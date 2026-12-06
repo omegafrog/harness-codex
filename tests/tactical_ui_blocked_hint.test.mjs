@@ -14,3 +14,17 @@ test('tactical-ui DEPENDENCY_INCOMPLETE without owner names both ways forward', 
 test('tactical-ui block with an owner stage still reopens the owner', () => {
   assert.match(finishNext({ status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', stageId: 'tactical-ui', executionId: 'x-1', ownerStage: 'tactical-technology' }), /--reopen-for/);
 });
+
+import { awaitsFrontendDesign, frontendDesignCompleted, frontendDesignHandoffNext } from '../.harness/src/workflow/frontend-design-handoff.mjs';
+
+test('the entry summary and finish share one handoff text that forbids relaunch and hand-written briefs', () => {
+  const call = (stage, extra = '') => `X ${stage} ${extra}`;
+  assert.equal(finishNext({ status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', stageId: 'tactical-ui', executionId: 'u-1', provider: 'claude-code' }).includes('Do not launch tactical-ui again'), true);
+  assert.match(frontendDesignHandoffNext(call), /do not spawn a frontend_designer agent yourself and do not write the design brief by hand/);
+  const blocked = { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', result_ref: 'r.json' };
+  assert.equal(awaitsFrontendDesign({ entry: blocked, result: { status: 'blocked' } }), true);
+  assert.equal(awaitsFrontendDesign({ entry: blocked, result: { owner_stage: 'tactical-technology' } }), false);
+  assert.equal(awaitsFrontendDesign({ entry: { ...blocked, stale: true }, result: {} }), false);
+  assert.equal(frontendDesignCompleted({ stages: { 'frontend-design-brief': { status: 'completed', code: 'OK', result_ref: 'b.json' } } }), true);
+  assert.equal(frontendDesignCompleted({ stages: {} }), false);
+});

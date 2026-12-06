@@ -120,7 +120,17 @@ try {
   const revalidationNext = entry?.status === 'completed' && entry.code === 'OK' && (staleOrder.length || awaitingApproval || awaitingDesign)
     ? finishNext({ status: entry.status, code: entry.code, stageId, executionId: entry.execution_id, staleOrder, requirementsPresent: Boolean(awaitingApproval), requirementsRecheck, requirementsDefaults, priorApprovalAt: priorRequirementsApproval(state), designApprovalNeeded: awaitingDesign, designBlocker, provider: state?.orchestrator_provider || 'codex' })
     : null;
-  const next = recoveryNext || (foreign ? takeoverStep(foreign) : revalidationNext);
+  // A tactical-ui already blocked on the frontend-design handoff is resumed from the entry summary: say what to run, not just that it can resume.
+  let handoffNext = null;
+  if (stageId === 'tactical-ui' && entry?.status === 'blocked' && entry.result_ref) {
+    const handoff = await import(new URL('../../.harness/src/workflow/frontend-design-handoff.mjs', import.meta.url).href);
+    const result = read(join(ctx.root, '.io', entry.result_ref));
+    if (handoff.awaitsFrontendDesign({ entry, result }) && !handoff.frontendDesignCompleted(state)) {
+      const { stageCall } = await import(new URL('../../.harness/src/workflow/stage-cli.mjs', import.meta.url).href);
+      handoffNext = handoff.frontendDesignHandoffNext((stage, extra) => stageCall(state?.orchestrator_provider === 'claude-code' ? 'claude-code' : 'codex', stage, extra));
+    }
+  }
+  const next = recoveryNext || (foreign ? takeoverStep(foreign) : handoffNext || revalidationNext);
   if (entryMode) {
     const resuming = routing.decision_hint === 'resume_candidate' && routing.session_verified;
     output({ ...routing, next: (resuming && next) || routing.next, ...(resuming && next && requirementsDefaults.length ? { defaults_ko: requirementsDefaults } : {}) });

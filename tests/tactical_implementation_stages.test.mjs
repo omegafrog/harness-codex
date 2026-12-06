@@ -343,6 +343,21 @@ test('an installed consumer can defer interrupted UI and prepare API with no fro
   assert.equal(flow.treeGit('status', '--porcelain', '--untracked-files=all').trim(), '');
 });
 
+test('relaunching a blocked tactical-ui before the frontend-design workflow is refused with the handoff guidance', async (t) => {
+  const flow = await consumerWorkflow(t, '게시글 작성 웹 앱을 만든다');
+  const statePath = join(flow.workspace, '.io/runtime/orchestrator/state.json');
+  const state = JSON.parse(await readFile(statePath, 'utf8'));
+  for (const stage of TACTICAL_DESIGN_STAGES) state.stages[stage] = { status: 'completed', code: 'OK', merged_duties: true, result_ref: `runtime/executions/${stage}/result.json` };
+  await writeFile(statePath, JSON.stringify(state));
+  await flow.runStage('tactical-technology', { files: { [`docs/implementation/${flow.planSetId}/technology.md`]: 'Node\n' } });
+  await flow.runStage('tactical-ui', { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '화면 설계 필요', expectCommit: false });
+  const refused = spawnSync(process.execPath, [join(flow.workspace, '.harness/scripts/harness-prepare-input.mjs'), '--verbose', '--stage-id', 'tactical-ui', '--feedback', '다시'], { cwd: flow.workspace, encoding: 'utf8' });
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stderr + refused.stdout, /FRONTEND_DESIGN_REQUIRED/);
+  assert.match(refused.stderr + refused.stdout, /do not spawn a frontend_designer/);
+  assert.match(refused.stderr + refused.stdout, /launch --stage-id frontend-design-brief/);
+});
+
 test('installed frontend design is dispatched independently and its brief enters plan review', async (t) => {
   const flow = await consumerWorkflow(t, '게시글 작성 화면을 만든다');
   // The visual review's start launches a browser in its preflight; a stand-in Chromium keeps the test independent of the host.
