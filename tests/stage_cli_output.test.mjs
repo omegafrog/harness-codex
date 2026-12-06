@@ -764,3 +764,16 @@ test('a revision result older than its stale mark is reported stale, not as a li
   assert.doesNotMatch(next, /show result\.summary/);
   assert.match(finishNext({ status: 'action_required', code: 'PLAN_REVISION_REQUIRED', stageId: 'to-ticket', executionId: 'e1' }), /show result\.summary/);
 });
+
+test('a completed stage that is stale only through legacy merged duties is re-run, not skipped', async () => {
+  const { resumeStage } = await import('../.harness/src/workflow/stage-cli.mjs');
+  const { WORKTREE_STAGE } = await import('../.harness/src/workflow/worktree-stages.mjs');
+  const stage = WORKTREE_STAGE.AGGREGATE_DESIGN;
+  const entry = { status: 'completed', code: 'OK' };
+  const state = { stages: { [stage]: entry } };
+  const { steps } = resumeStage(stage, entry, state);
+  assert.doesNotMatch(steps.join('\n'), /already completed/);
+  assert.match(steps[0], new RegExp(stage));
+  const current = { status: 'completed', code: 'OK', merged_duties: true };
+  assert.match(resumeStage(stage, current, { stages: { [stage]: current } }).steps[0], /already completed/);
+});

@@ -3,7 +3,7 @@
 // sends it reading Harness source. So the default output holds only what the next step needs (ids, paths, status, the
 // next command, and the payloads that must be relayed), `--verbose` prints the full detail, and every error names what
 // happened, why, and the exact next command or the decision the user must make.
-import { DESIGN_APPROVAL_PAIRS, canonicalStageId, PRE_SPEC_STAGES, REQUIREMENTS_REVISION_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES } from './worktree-stages.mjs';
+import { DESIGN_APPROVAL_PAIRS, legacyMergedStages, canonicalStageId, PRE_SPEC_STAGES, REQUIREMENTS_REVISION_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES } from './worktree-stages.mjs';
 import { cliContext, orchestratorState } from './cli-context.mjs';
 import { readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
@@ -566,8 +566,10 @@ export function environmentRetry(stage, entry) {
 const REWIND_REFUSAL_CODES = new Set(['STAGE_ORDER', 'PREVIOUS_RESULT_MISSING', 'PREVIOUS_UNRESOLVED', 'DEPENDENCY_INCOMPLETE', 'RESTART_REFUSED', 'USER_REVISION_REFUSED', 'REVISION_TARGET', 'REVISION_REPEATED', 'REOPEN_REFUSED', 'DISCARD_REFUSED', 'FEEDBACK_REFUSED']);
 
 // What moves `stage`, as recorded in `entry`, forward.
-function resumeStage(stage, entry, state) {
+export function resumeStage(stage, entry, state) {
   if (!entry) return { steps: [launchCommand(stage)] };
+  // A legacy merged-duties stage is stale only in memory; see it the way the order checks do.
+  if (!entry.stale && state?.stages?.[stage] === entry) entry = legacyMergedStages(state.stages)[stage] ?? entry;
   const rewind = !entry.stale && (dependencyRewind(stage, entry) || environmentRetry(stage, entry));
   if (rewind) return { steps: rewind.steps };
   const { status, code } = entry;
