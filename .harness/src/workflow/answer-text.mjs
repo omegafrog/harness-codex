@@ -150,7 +150,7 @@ export function resolveRevision(root, text, stageId = null) {
   if (!state?.stages) return { error: '이 worktree에서 workflow 상태를 찾지 못했습니다.' };
   const stages = revisableStages(state);
   if (!stages.includes(stageId)) return { clarification: `${stageId ? `${stageId} cannot be revised now.` : 'No owning stage was declared.'} Choose the stage that owns the change and declare revise <stage-id>. Stages that can be revised: ${stages.join(', ') || 'none yet'}.`, revisable_stages: stages, revision: true };
-  return { stageId, args: ['--stage-id', stageId, '--user-revision', 'true', '--feedback', String(text).trim()], revision: true };
+  return { stageId, since: state.stages[stageId].finished_at || state.stages[stageId].started_at, args: ['--stage-id', stageId, '--user-revision', 'true', '--feedback', String(text).trim()], revision: true };
 }
 
 // `--revise-stages '[{"stage":"<id>","feedback":"<text>"}]'`: one user revision naming several owner stages. The earliest stage

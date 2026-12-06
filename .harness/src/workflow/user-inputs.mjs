@@ -15,7 +15,9 @@ export { approvalRefusal, describeReplySearch, summarizeReplySearch } from './ap
 export async function userSaidAfter(options) { return (await inspectUserReply(options)).matched; }
 
 export async function inspectUserReply({ root, text, since = '1970-01-01T00:00:00Z', until = null, sessionId = null, provider = null, allowHistoricalOwner = false, allowPlainReply = false }) {
-  const wanted = String(text || '').trim();
+  // The reply is the user's words; the `$orchestrator ` / `/orchestrator ` invocation prefix is routing, not part of them.
+  const given = String(text || '').trim();
+  const wanted = orchestratorRequest(given) ?? given;
   const search = { wanted: clip(wanted), since, ...(until ? { until } : {}), provider: provider || null, session_id: sessionId || null, transcript: null, workspace: null, counts: { orchestrator_requests: 0, plain_user_messages: 0, form_replies: 0 }, candidates: [], outcome: 'no_matching_message' };
   const refuse = (outcome, extra = {}) => ({ matched: false, search: { ...search, ...extra, outcome } });
   if (!wanted) return refuse('empty_answer');

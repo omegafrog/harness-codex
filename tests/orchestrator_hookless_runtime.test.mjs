@@ -174,3 +174,18 @@ process.stdout.write(cp.execFileSync(process.execPath, [process.env.ENTRY_CLI, '
   assert.equal(run('wrong').session_id, null);
   assert.equal(run('wrong-domain').session_id, null);
 });
+
+test('an orchestrator-request message proves the same reply whether --text carries the invocation prefix or not', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-prefix-reply-'));
+  const id = '22222222-2222-4222-8222-222222222222';
+  process.env.CLAUDE_CONFIG_DIR = join(root, 'claude');
+  await mkdir(join(root, '.io'), { recursive: true });
+  await mkdir(join(process.env.CLAUDE_CONFIG_DIR, 'projects', 'project'), { recursive: true });
+  await writeFile(join(root, '.io/worktree.json'), JSON.stringify({ agent_sessions: { orchestrator: { session_id: id, provider: 'claude-code' } } }));
+  const row = { sessionId: id, cwd: root, isSidechain: false, timestamp: '2026-01-02T00:00:01.000Z', type: 'user', message: { role: 'user', content: '/orchestrator 승인' } };
+  await writeFile(join(process.env.CLAUDE_CONFIG_DIR, 'projects', 'project', `${id}.jsonl`), JSON.stringify(row) + '\n');
+  const { inspectUserReply } = await import('../.harness/src/workflow/user-inputs.mjs');
+  for (const text of ['승인', '/orchestrator 승인', '$orchestrator 승인']) assert.equal((await inspectUserReply({ root, text, since: '2026-01-01T00:00:00Z' })).matched, true, text);
+  assert.equal((await inspectUserReply({ root, text: '$orchestrator 거절', since: '2026-01-01T00:00:00Z' })).matched, false);
+  assert.equal((await inspectUserReply({ root, text: '승인', since: '2026-01-03T00:00:00Z' })).matched, false);
+});

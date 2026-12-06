@@ -924,7 +924,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   // The persona binding the GUIDE would otherwise look up with one command; left out when it cannot be resolved.
   if (PERSONA_STAGES.includes(input.skill)) {
     try {
-      const { model, reasoning_effort } = await resolveSkillBinding({ root, skill: 'stakeholder-persona', executionProvider: provider });
+      const { model, reasoning_effort } = await resolveSkillBinding({ root, skill: 'stakeholder-persona', executionProvider: provider, helper: true });
       input.context.workspace.persona_binding = { skill: 'stakeholder-persona', provider, model, reasoning_effort };
     } catch { /* the GUIDE falls back to the binding command */ }
   }
@@ -932,7 +932,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   // The binding of the independent gap reviewer that requirements-fix starts once; same fallback as the persona.
   if (input.skill === 'requirements-fix') {
     try {
-      const { model, reasoning_effort } = await resolveSkillBinding({ root, skill: 'requirements-gap-review', executionProvider: provider });
+      const { model, reasoning_effort } = await resolveSkillBinding({ root, skill: 'requirements-gap-review', executionProvider: provider, helper: true });
       input.context.workspace.gap_reviewer_binding = { skill: 'requirements-gap-review', provider, model, reasoning_effort };
     } catch { /* the GUIDE falls back to the binding command */ }
   }

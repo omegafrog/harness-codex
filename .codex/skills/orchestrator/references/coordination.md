@@ -58,3 +58,4 @@ primary checkout에서 등록된 linked worktree가 있으면 먼저 기존 work
 - 제품 코드·테스트·Spec·계획·계약의 편집과 Git 작업은 소유 stage와 실행기에 맡긴다.
 - 불명확한 Codex 실행을 중복 시작하지 않는다.
 - `--reopen-for`(dependency block 재개)와 `--restart-requirements`(requirements rollback)는 사용자 revision과 구분하고, runner가 지원하지 않는 단계를 임의 재실행하지 않는다.
+- 이미 저장된 답을 바꾸거나 끝난 stage에 사용자의 실제 답을 적용할 때는 blocked stage를 다시 launch하지 말고 `answer --revise-text '<사용자 답 원문>' --revise-stage <stage-id>`를 쓴다. 실행기가 transcript로 사용자 원문임을 확인한다.

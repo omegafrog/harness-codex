@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { transformSourceContent } from '../.harness/src/installer/transforms.mjs';
 import { STAGE_CONTRACT } from '../.harness/src/installer/stage-contract.mjs';
 import { FRESH_AGENT_TYPES, freshAgentDecision, helperBinding, helperSpawnBindings } from '../.harness/scripts/harness-fresh-agent.mjs';
-import { SOLO_STAGE_SKILLS, stageAgentProfile } from '../.harness/src/workflow/stage-runtime.mjs';
+import { SOLO_STAGE_SKILLS, resolveSkillBinding, stageAgentProfile } from '../.harness/src/workflow/stage-runtime.mjs';
 import { CODEX_ASSIGNMENT_BUDGET_CHARS, buildAssignment, inlineSchema, writeAssignmentFile } from '../.harness/src/workflow/stage-assignment.mjs';
 import { writeOutputSchema } from '../.harness/src/workflow/output-schema.mjs';
 import { spawnInstruction } from '../.harness/src/workflow/stage-cli.mjs';
@@ -259,4 +259,16 @@ test('a Codex assignment over the budget demotes the largest references to path 
   assert.ok(codex.includes('M'.repeat(9000)) && codex.includes('S'.repeat(2000)), 'only as many as needed are demoted, largest first');
   assert.match(codex, /single `cat`/);
   assert.ok(!claude.includes('single `cat`'));
+});
+
+test('a helper binding is the helper tier the hook enforces, not the stage worker binding', async (t) => {
+  const root = await scratch(t);
+  await mkdir(join(root, '.harness/internal-skills/requirements-gap-review'), { recursive: true });
+  await writeFile(join(root, '.harness/internal-skills/requirements-gap-review/GUIDE.md'), '---\nmodel_tier: low_performance\n---\n# x\n');
+  await writeFile(join(root, '.harness/harness.yaml'), 'agents:\n  provider: codex\n  codex:\n    low_performance_model: gpt-6-luna\n    low_performance_reasoning_effort: low\n');
+  const stage = JSON.stringify({ provider: 'codex', model: 'gpt-6-luna', reasoning_effort: 'medium' });
+  const skill = 'requirements-gap-review';
+  assert.equal((await resolveSkillBinding({ root, skill, executionProvider: 'codex', requestedStageBinding: stage })).reasoning_effort, 'medium');
+  const helper = await resolveSkillBinding({ root, skill, executionProvider: 'codex', requestedStageBinding: stage, helper: true });
+  assert.deepEqual({ model: helper.model, reasoning_effort: helper.reasoning_effort }, { model: 'gpt-6-luna', reasoning_effort: 'low' });
 });

@@ -178,3 +178,30 @@ test('a design approval is blocked only by a revision wait that is not older tha
   assert.equal(designTargetBlocker({ 'to-ticket': marked('2026-12-03T00:00:00.000Z') }, 'tactical-data')?.stage, 'to-ticket');
   assert.equal(designTargetBlocker({ 'to-ticket': waiting }, 'tactical-data')?.stage, 'to-ticket');
 });
+
+test('a stored answer of a finished question stage is replaced by the user reply through revise, with transcript evidence; refusals name that command', async (t) => {
+  const flow = await consumerWorkflow(t, REQUEST);
+  const { workspace } = flow;
+  const native = (...args) => spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-native-stage.mjs'), ...args], { cwd: workspace, encoding: 'utf8' });
+  const statePath = join(workspace, '.io/runtime/orchestrator/state.json');
+  await mkdir(join(workspace, '.io/runtime/orchestrator'), { recursive: true });
+  const finishedAt = new Date(Date.now() - 60_000).toISOString();
+  const stages = {
+    'tactical-technology': { status: 'completed', code: 'OK', execution_id: 'tactical-technology-1', started_at: finishedAt, finished_at: finishedAt },
+    'tactical-ui': { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', execution_id: 'tactical-ui-1' },
+  };
+  await writeFile(statePath, JSON.stringify({ ...(JSON.parse(await readFile(statePath, 'utf8').catch(() => '{}'))), stages }));
+  // No stage waits: the refusal names the revise command.
+  const none = native('answer', '--text', '이 기술로', '--intent', 'recommended');
+  assert.notEqual(none.status, 0);
+  assert.match(none.stderr, /--revise-text/);
+  // Without a user message after the stage finished, the revision is refused and nothing starts.
+  const unproven = native('answer', '--revise-text', '기술은 SQLite로 해 줘', '--revise-stage', 'tactical-technology');
+  assert.notEqual(unproven.status, 0);
+  assert.equal(JSON.parse(unproven.stderr).code, 'ANSWER_REFUSED');
+  assert.match(unproven.stderr, /--revise-text/);
+  // The real user reply after the gate passes the evidence check and reaches the revision launch for the finished stage.
+  await codexUserPrompt(workspace, '기술은 SQLite로 해 줘', { prefix: '' });
+  const proven = native('answer', '--revise-text', '기술은 SQLite로 해 줘', '--revise-stage', 'tactical-technology');
+  assert.doesNotMatch(proven.stderr, /not recorded|cannot be revised/, proven.stderr);
+});
