@@ -124,49 +124,14 @@ export function readRecords(root, dirName = STAGE_DISPATCH_DIRECTORY) {
 const isHarnessWorktree = (root) => existsSync(join(root, '.harness/scripts/harness-native-stage.mjs')) && existsSync(join(sessionOf(root), 'worktree.json'));
 
 // ---- sub-agents of a stage worker ---------------------------------------------------------------------------------------------
-// The host starts a worker's own Agent calls (code research and the like) without waiting for them, so a worker can end its turn
-// while they still run and the stage then records an error. Their start and stop are noted here, one file per sub-agent (concurrent
-// ones never share a file), so a `completed` submission is refused while one is unfinished. A sub-agent event names the dispatching
-// session, not the worker, so it belongs to the one bound worker of that session; with none or several it is not recorded.
+// The host starts a worker's own Agent calls without waiting for them, so a worker can end its turn while they still run. A
+// submission is refused while the worker transcript directory lists one as unfinished (unfinishedTranscriptSubagents).
+// Admission denies run_in_background for stage workers itself (harness-agent-admission.mjs).
 export const SUBAGENT_PENDING = 'SUBAGENT_PENDING';
 // A sub-agent whose stop was never delivered stops blocking a submission after this long.
 export const OPEN_SUBAGENT_MAX_MS = 60 * 60 * 1000;
-const SUBAGENT_DIRECTORY = `${STAGE_DISPATCH_DIRECTORY}/children`;
-
-function readSubagents(root, executionId) {
-  if (!SAFE_ID.test(executionId || '')) return [];
-  const directory = join(sessionOf(root), SUBAGENT_DIRECTORY, executionId);
-  if (!existsSync(directory)) return [];
-  return readdirSync(directory).filter((name) => name.endsWith('.json') && !name.startsWith('.')).flatMap((name) => {
-    try { return [JSON.parse(readFileSync(join(directory, name), 'utf8'))]; } catch { return []; }
-  });
-}
-
-function findSubagent(root, agentId) {
-  const base = join(sessionOf(root), SUBAGENT_DIRECTORY);
-  if (!existsSync(base)) return null;
-  for (const executionId of readdirSync(base)) {
-    try { return JSON.parse(readFileSync(join(base, executionId, `${agentId}.json`), 'utf8')); } catch { /* not in this execution */ }
-  }
-  return null;
-}
-
-async function writeSubagent(root, marker) {
-  const session = sessionOf(root), directory = `${SUBAGENT_DIRECTORY}/${marker.execution_id}`, ref = `${directory}/${marker.agent_id}.json`;
-  await assertWorkspaceTarget(session, ref);
-  await mkdir(join(session, directory), { recursive: true, mode: 0o700 });
-  const temporary = join(session, `${directory}/.${marker.agent_id}.tmp`);
-  await writeFile(temporary, `${JSON.stringify(marker, null, 2)}\n`, { mode: 0o600 });
-  await rename(temporary, join(session, ref));
-}
-
-// The sub-agents the execution's worker started and that have not stopped.
-export function openSubagents({ root, executionId, now = Date.now() }) {
-  return readSubagents(root, executionId).filter((item) => item.status === 'started' && !(now - Date.parse(item.started_at) >= OPEN_SUBAGENT_MAX_MS));
-}
-
 // The worker's sub-agents at any depth that the transcript directory still lists as running. Sub-agents started by a sub-agent
-// (depth 2 and deeper) get no SubagentStart/SubagentStop hook record, so the markers above miss them; Claude writes each
+// (depth 2 and deeper) get no SubagentStart/SubagentStop hook record, so only the transcript directory shows them; Claude writes each
 // sub-agent's `agent-<id>.meta.json` next to the worker's transcript with its parentAgentId and a `finished` flag.
 export function unfinishedTranscriptSubagents({ transcriptPath, agentId, now = Date.now() }) {
   if (typeof transcriptPath !== 'string' || !transcriptPath || !SAFE_ID.test(agentId || '')) return [];
@@ -183,42 +148,6 @@ export function unfinishedTranscriptSubagents({ transcriptPath, agentId, now = D
     if (now - modified >= OPEN_SUBAGENT_MAX_MS) return [];
     return [{ agent_id: id, agent_type: typeof meta.agentType === 'string' ? meta.agentType : 'unknown' }];
   });
-}
-
-// SubagentStart/SubagentStop of an agent that is not a stage worker. -> null (not noted) | the marker written.
-export async function recordStageSubagent(event) {
-  if (!['SubagentStart', 'SubagentStop'].includes(event.hook_event_name) || !SAFE_ID.test(event.agent_id || '')) return null;
-  const root = typeof event.cwd === 'string' ? event.cwd : process.cwd();
-  const records = readRecords(root);
-  if (records.some((item) => item.agent_id === event.agent_id)) return null;
-  const known = findSubagent(root, event.agent_id), at = new Date().toISOString();
-  if (event.hook_event_name === 'SubagentStop') {
-    if (!known || known.status !== 'started') return null;
-    const marker = { ...known, status: 'stopped', stopped_at: at };
-    await writeSubagent(root, marker);
-    return marker;
-  }
-  if (known) return null;
-  const workers = records.filter((item) => item.status === 'bound' && item.session_id === event.session_id && (!event.parent_agent_id || item.agent_id === event.parent_agent_id));
-  if (workers.length !== 1) return null;
-  const marker = { schema_version: 1, execution_id: workers[0].execution_id, worker_agent_id: workers[0].agent_id, session_id: event.session_id, agent_id: event.agent_id, agent_type: event.agent_type, status: 'started', started_at: at };
-  await writeSubagent(root, marker);
-  return marker;
-}
-
-// PreToolUse(Agent) of a stage worker. -> null (allowed) | { deny: reason }. A worker that starts a sub-agent in the background ends its
-// turn before the result arrives, so the stage records an error; it has to wait for the call in the same turn.
-export const STAGE_BACKGROUND_DENIAL = '단계 작업자는 하위 에이전트 호출을 백그라운드로 실행할 수 없습니다(run_in_background는 호출을 기다리지 않고 바로 넘어가는 실행 옵션입니다). 이 옵션을 끄고, 같은 턴 안에서 호출이 끝날 때까지 기다려 결과를 받은 다음에 단계 결과를 제출하세요.';
-export function denyStageWorkerBackground(event, { env = process.env } = {}) {
-  const background = event?.tool_input?.run_in_background;
-  if (background !== true && background !== 'true') return null;
-  if (event.tool_name && event.tool_name !== 'Agent') return null;
-  let worker = Boolean(env.HARNESS_STAGE_EXECUTION_ID) || event.agent_type === 'workflow_stage';
-  if (!worker && SAFE_ID.test(event.agent_id || '')) {
-    const root = typeof event.cwd === 'string' ? event.cwd : process.cwd();
-    worker = readRecords(root).some((item) => item.agent_id === event.agent_id && item.session_id === event.session_id && item.status === 'bound');
-  }
-  return worker ? { deny: STAGE_BACKGROUND_DENIAL } : null;
 }
 
 // ---- dead worker detection ---------------------------------------------------------------------------------------------------
@@ -524,7 +453,7 @@ export async function finishStageWorker(event, directory = STAGE_DISPATCH_DIRECT
   const ended = submission ? null : transcriptApiError(event.agent_transcript_path || workerTranscriptPath({ root, sessionId: record.session_id, agentId: event.agent_id, transcriptPath: event.transcript_path })) ?? (API_ERROR_MESSAGE.test(message) ? { message: message.trim() } : null);
   if (ended) return { recorded: await failWorkerOnApiError(root, record, ended.message, { directory }) };
   const transcriptOpen = unfinishedTranscriptSubagents({ transcriptPath: event.agent_transcript_path || workerTranscriptPath({ root, sessionId: record.session_id, agentId: event.agent_id, transcriptPath: event.transcript_path }), agentId: event.agent_id });
-  const open = [...openSubagents({ root, executionId: record.execution_id }), ...transcriptOpen].filter((item, index, all) => all.findIndex((other) => other.agent_id === item.agent_id) === index);
+  const open = [...transcriptOpen];
   if (!submission) return repair(`Your final message holds no JSON object. Reply with exactly one JSON object that matches your schema (schema_path) as your whole final message.${open.length ? ` ${pendingSubagentsReason(open)}` : ''}`, open.length ? SUBAGENT_PENDING : undefined);
   // A sub-agent still running will deliver a result nobody reads, so the worker is sent back whatever its status (completed, blocked or failed):
   // the execution is not finalized while the sub-investigation is incomplete.

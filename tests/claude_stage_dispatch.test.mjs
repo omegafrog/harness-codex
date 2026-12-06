@@ -3,10 +3,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, readdir, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, utimes, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { explainError, finishNext, priorRequirementsApproval, withDispatchHint } from '../.harness/src/workflow/stage-cli.mjs';
-import { extractSubmission, inlineSchema, parseStageCall, shellSplit } from '../.harness/src/workflow/claude-stage-dispatch.mjs';
+import { extractSubmission, inlineSchema, parseStageCall, shellSplit, unfinishedTranscriptSubagents } from '../.harness/src/workflow/claude-stage-dispatch.mjs';
 import { parseYaml } from '../.harness/src/eval/yaml.mjs';
 import { consumerWorkflow, stakeholderAnalysisDocument } from './support/consumer-workflow.mjs';
 import { PRE_SPEC_STAGES, TACTICAL_IMPLEMENTATION_STAGES } from '../.harness/src/workflow/worktree-stages.mjs';
@@ -529,4 +530,16 @@ test('while a design approval waits, resume asks for it and the dispatch hook re
   assert.equal(call.decision, 'deny', JSON.stringify(call.out));
   assert.match(call.reason, /Design approval answer was not recorded/);
   assert.equal((await flow.state()).stages['to-ticket'], undefined, 'nothing was started');
+});
+
+test('the worker transcript directory lists only the worker\'s unfinished sub-agents, which is what keeps SUBAGENT_PENDING', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'subagent-scan-'));
+  const meta = (id, body) => writeFile(join(dir, `agent-${id}.meta.json`), JSON.stringify(body));
+  await meta('child-run', { parentAgentId: 'worker1', agentType: 'code_researcher' });
+  await meta('child-done', { parentAgentId: 'worker1', agentType: 'code_researcher', finished: true });
+  await meta('other-run', { parentAgentId: 'worker2', agentType: 'code_researcher' });
+  const transcriptPath = join(dir, 'agent-worker1.jsonl');
+  assert.deepEqual(unfinishedTranscriptSubagents({ transcriptPath, agentId: 'worker1' }), [{ agent_id: 'child-run', agent_type: 'code_researcher' }]);
+  await meta('child-run', { parentAgentId: 'worker1', agentType: 'code_researcher', finished: true });
+  assert.deepEqual(unfinishedTranscriptSubagents({ transcriptPath, agentId: 'worker1' }), []);
 });
