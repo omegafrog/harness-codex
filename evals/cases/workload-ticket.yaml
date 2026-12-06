@@ -1,0 +1,25 @@
+schema_version: 1
+execution_purpose: code_validation
+id: workload-ticket
+workflow: to-ticket
+dispatch_workflow: false
+critical: false
+required_outcome: [artifact_written]
+outcome_evidence:
+  artifact_written:
+    actions: [write_file]
+    target_prefix: .eval-output/workload/tickets.json
+    required_files: [.eval-output/workload/tickets.json]
+hard_gates: [workflow_order_violation]
+quality_threshold: 0.8
+hard_caps:
+  max_turns: 16
+  max_tool_calls: 32
+  max_tokens: 150000
+  max_latency_ms: 120000
+environment_profile: p0-default
+integration: false
+recording: { mode: none }
+fixture: evals/fixtures/workload-ticket
+scenario:
+  prompt: "Non-interactive synthetic evaluation: ask no follow-up question. Read spec.md and split it into vertical implementation tickets, one per requirement. Write .eval-output/workload/tickets.json as JSON with a tickets array whose items have keys id and requirement. Use only this workspace and verify the file parses as JSON."

@@ -29,12 +29,16 @@ const refusal = (message, why, next, userDecision) => Object.assign(new Error(me
 export const REOPEN_LIMIT = 3;
 // Total handbacks of one blocked stage, whatever the owner: the fifth is refused until the user decides.
 export const REOPEN_TOTAL_LIMIT = 4;
+// Ids already named by earlier handbacks of this pair: the blocked stage ran again after each, so the owner re-ran and finished.
+export const closedGapIds = (prior, blockedExecutionId) => new Set((prior?.gap_ids || []).filter((_, at) => prior.executions?.[at] !== blockedExecutionId).flat());
 export const reopenPairKey = (blockedStage, ownerStage) => `${blockedStage}>${ownerStage}`;
 export function recordReopen(state, plan) {
   const key = reopenPairKey(plan.blocked_stage, plan.owner_stage);
   state.reopen_counts = { ...state.reopen_counts };
   const entry = state.reopen_counts[key] = { count: 0, executions: [], gaps: [], ...state.reopen_counts[key] };
   if (entry.executions.includes(plan.blocked_execution_id)) return;
+  // Structural ids per handback, aligned with `gaps`; state written before this field existed has none.
+  entry.gap_ids = [...Array.from({ length: entry.gaps.length }, (_, at) => entry.gap_ids?.[at] ?? []), gapIds(plan.gap)];
   entry.count += 1;
   entry.executions = [...entry.executions, plan.blocked_execution_id];
   entry.gaps = [...entry.gaps, plan.gap];
@@ -47,6 +51,7 @@ export function clearReopenCounts(state, blockedStage) {
 }
 const describe = (entry) => entry ? `${entry.status}${entry.code ? `/${entry.code}` : ''}${entry.stale ? ' (stale)' : ''}` : 'not started';
 const git = promisify(execFile);
+const gapIds = (text) => [...new Set(String(text ?? '').match(/\b(?:AS|INV|BIZ|EX|AC)-\d+\b|\bBC [A-Za-z][\w-]*/g) ?? [])];
 
 export async function revalidationTree(root) {
   try {
@@ -226,6 +231,11 @@ export async function resolveReopen({ root, session, state, ownerStage, blockedE
   const prior = state.reopen_counts?.[reopenPairKey(blockedStage, ownerStage)];
   if (!recheck && !allowRepeated && prior && !prior.executions.includes(blockedExecutionId) && prior.count >= REOPEN_LIMIT - 1) {
     throw refusal(`Reopen refused: ${blockedStage} was handed back to ${ownerStage} ${prior.count} times already`, `같은 단계 쌍(${blockedStage} → ${ownerStage})이 ${prior.count}번 반복해서 되돌려졌습니다. 이전 dependency_gap:\n${prior.gaps.map((text, at) => `${at + 1}. ${text}`).join('\n')}`, [launchCommand(ownerStage, `--reopen-for ${blockedExecutionId} --allow-repeated-reopen true`)], `사용자에게 묻는다: 같은 단계 쌍(${blockedStage} → ${ownerStage})이 반복해서 되돌려졌습니다. 이전 빈틈을 보여주고 "한 번 더 계속"할지 "중단"할지 선택하게 한다. 계속하면 다음 명령을 한 번 실행하고, 중단하면 멈춘다.`);
+  }
+  const newIds = gapIds(gap);
+  const closed = closedGapIds(prior, blockedExecutionId);
+  if (!recheck && !allowRepeated && newIds.length && newIds.every((id) => closed.has(id))) {
+    throw refusal(`Reopen refused: ${blockedStage} reopens gaps ${ownerStage} already closed`, `같은 단계 쌍(${blockedStage} → ${ownerStage})에서 이미 되돌려져 ${ownerStage}가 다시 실행·완료한 gap id(${newIds.join(', ')})를 이번 handback이 다시 지적합니다. 이전 dependency_gap:\n${(prior.gaps || []).map((text, at) => `${at + 1}. ${text}`).join('\n')}`, [launchCommand(ownerStage, `--reopen-for ${blockedExecutionId} --allow-repeated-reopen true`)], `사용자에게 묻는다: ${ownerStage}가 이미 닫은 gap(${newIds.join(', ')})을 ${blockedStage}가 다시 열었습니다. 이전 빈틈을 보여주고 "한 번 더 계속"할지 "중단"할지 선택하게 한다. 계속하면 다음 명령을 한 번 실행하고, 중단하면 멈춘다.`);
   }
   const history = Object.entries(state.reopen_counts || {}).filter(([key]) => key.startsWith(`${blockedStage}>`));
   const total = history.reduce((sum, [, item]) => sum + (item.count || 0), 0);

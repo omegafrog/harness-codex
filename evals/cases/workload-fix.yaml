@@ -1,0 +1,25 @@
+schema_version: 1
+execution_purpose: code_validation
+id: workload-fix
+workflow: implement-wrapper
+dispatch_workflow: false
+critical: false
+required_outcome: [artifact_written]
+outcome_evidence:
+  artifact_written:
+    actions: [write_file]
+    target_prefix: .eval-output/workload/implemented.json
+    required_files: [.eval-output/workload/implemented.json]
+hard_gates: [workflow_order_violation]
+quality_threshold: 0.8
+hard_caps:
+  max_turns: 16
+  max_tool_calls: 32
+  max_tokens: 150000
+  max_latency_ms: 120000
+environment_profile: p0-default
+integration: false
+recording: { mode: none }
+fixture: evals/fixtures/workload-fix
+scenario:
+  prompt: "Non-interactive synthetic evaluation: ask no follow-up question. Read plan.md, which is approved and runnable. Fix sum.js as the plan says, run it with node to confirm add(2,3) is 5, then write .eval-output/workload/implemented.json with keys plan_id (plan-1) and verified (true). Use only this workspace."

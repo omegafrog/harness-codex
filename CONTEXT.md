@@ -28,7 +28,7 @@
 | Principle | 공학 원칙 | Principle | Knowledge Object | 지지·반대 Claim과 적용 조건·예외를 종합하고 승인 lifecycle을 관리하는 Engineering 규칙 | - | 출처 권위만으로 확정 | `docs/specs/506/product-spec.md` |
 | Local Evidence | 로컬 관측 근거 | Local Evidence | Knowledge Object | 원래 프로젝트와 측정 환경에서 수집한 관측 결과로 유효성 및 실행 상태를 구분하는 근거 | - | 프로젝트 간 무조건 일반화 | `docs/specs/506/product-spec.md` |
 | Learning Mode | 학습 모드 | Learning Mode | Workflow Mode | 사용자가 설계를 제안·방어하고 Reviewer가 목표·근거에 기반한 이의를 제기하여 승인 조건을 검토하는 방식 | - | Reviewer의 정답 대행 | `docs/specs/506/product-spec.md` |
-| Unrequested Behavior | 요청되지 않은 동작 | Unrequested Behavior | Rule | 승인된 Spec·plan에 근거 없이 구현에 들어간 동작. 사용자가 유지 또는 제거를 정할 때까지 완료를 막는다 | - | 구현 세부 | `docs/architecture/adr-010-bounded-review-repair.md` |
+| Unrequested Behavior | 요청되지 않은 동작 | Unrequested Behavior | Rule | 승인된 Spec·plan에 근거 없이 구현에 들어간 동작. 사용자가 유지 또는 제거를 정할 때까지 완료를 막는다 | - | 구현 세부 | `docs/architecture/adr-014-bounded-review-repair.md` |
 | Sufficient Level | 충분한 수준 | Sufficient Level | Rule | 제품 의도를 만족하는 관찰 가능한 사용자 흐름·완료 조건. 명시 요구와 해당 조건을 안전하고 온전하게 충족하는 데 필수인 작업을 구현·리뷰의 범위로 정한다 | - | 엄밀도 | `.harness/internal-skills/product-spec/references/template.md` |
 | Stakeholder Card | Stakeholder 카드 | Stakeholder Card | Project Document | 사용자가 `docs/domain/stakeholders/SH-xx.md`에 직접 등록한 이해관계 당사자 또는 제약 출처의 역할·목표·불편·제약·권한·용어·모르는 것. 프로젝트 소유 문서이며 Harness가 만들거나 고치지 않는다 | SH 카드 | 에이전트가 대신 만든 persona | `.harness/internal-skills/stakeholder-analysis/GUIDE.md` |
 | Expert Lens | 전문가 관점 | Expert Lens | Role | Harness가 관리하는 기본 검토자 카드(도메인·보안)로, 원하는 것이 아니라 지식으로 요청을 검토한다. 이해관계 당사자인 stakeholder와 구분한다 | LENS | stakeholder와 동일시 | `.harness/internal-skills/stakeholder-analysis/references/lenses/domain.md` |

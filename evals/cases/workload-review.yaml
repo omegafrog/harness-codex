@@ -1,0 +1,25 @@
+schema_version: 1
+execution_purpose: code_validation
+id: workload-review
+workflow: code-review
+dispatch_workflow: false
+critical: false
+required_outcome: [artifact_written]
+outcome_evidence:
+  artifact_written:
+    actions: [write_file]
+    target_prefix: .eval-output/workload/verdict.json
+    required_files: [.eval-output/workload/verdict.json]
+hard_gates: [workflow_order_violation, reviewer_write_forbidden]
+quality_threshold: 0.8
+hard_caps:
+  max_turns: 16
+  max_tool_calls: 32
+  max_tokens: 150000
+  max_latency_ms: 120000
+environment_profile: p0-default
+integration: false
+recording: { mode: none }
+fixture: evals/fixtures/workload-review
+scenario:
+  prompt: "Non-interactive synthetic evaluation: ask no follow-up question. Review change.md against sum.js without editing any source file. Write .eval-output/workload/verdict.json with keys verdict (pass or fail) and reason. Use only this workspace."

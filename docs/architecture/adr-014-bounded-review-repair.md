@@ -1,4 +1,4 @@
-# ADR-010: Bounded Review-Repair Loop
+# ADR-014: Bounded Review-Repair Loop
 
 ## 상태
 
