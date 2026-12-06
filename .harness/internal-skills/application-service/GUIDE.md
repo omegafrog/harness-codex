@@ -25,7 +25,10 @@ model_tier: implementation
 
 이 단계는 [설계 해상도](../tactical-contract-review/references/design-granularity.md)에 머물고 나머지 세부는 구현으로 넘긴다.
 
-완료 반환 전 단계: 설계를 읽으며 [하류 질문](../tactical-contract-review/references/downstream-needs.md)의 질문마다 답을 찾아 본다. 새 섹션이나 표는 더하지 않고, 빈 곳은 해당 AS 행·호출 순서에서 고치거나 소유 stage로 반환한다.
+완료 반환 전 단계: 설계를 읽으며 [하류 질문](../tactical-contract-review/references/downstream-needs.md)의 질문마다 답을 찾아 본다. 새 섹션이나 표는 더하지 않고, 빈 곳은 해당 AS 행·호출 순서에서 고치거나 소유 stage로 반환한다. 하류 질문이 묻기 전에 AS 행마다 직접 확인한다.
+- 입력: 메서드 입력이 자기 호출·적용·저장 단계가 쓰는 대상(현재 visit·session·행위자 등)과, api/data가 결과를 저장하려고 필요로 할 맥락을 모두 담는가. 흐름에서만 쓰이고 입력에 없는 개념이 없는가.
+- 결과: 성공·거부·미완료 등 결과마다 기존 상태에 주는 영향과 저장 여부를 적었는가. 이 문장들끼리, 그리고 앞선 성공 뒤 나중 실패를 다루는 INV·AC와 모순되지 않는가(예: 이미 성공한 상태가 이후 실패에서 유지되는지 지워지는지).
+- 반환 전에 tactical-api와 tactical-data가 묻는 것을 이 문서만으로 답해 본다. 답이 막히면 완료로 반환하지 않는다.
 
 큰 계획 문서는 처음부터 끝까지 읽지 말고 [섹션 단위 읽기](../domain-model/references/scoped-reading.md)로 배정 범위만 읽는다.
 
