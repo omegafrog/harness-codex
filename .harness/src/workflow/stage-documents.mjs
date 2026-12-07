@@ -18,6 +18,12 @@ const maxFiles = 128;
 const reviewSkills = new Set(['to-ticket', 'sync-contracts']);
 const generatedContractPath = (path) => ['docs/contracts/manifest.json', 'docs/contracts/architecture.html'].includes(path);
 const issueDraftPath = /^runtime\/to-ticket\/drafts\/[A-Za-z0-9][A-Za-z0-9._-]*\.md$/;
+// A refusal of what a worker or writer submitted (drafts, inline artifacts, composition): the submitter can repair it.
+// `submission.code` lets finish return it to the same worker as a gate rejection and lets explainError name the worker's step.
+export class StageSubmissionError extends Error {
+  constructor(message, code = 'INVALID_STAGE_DOCUMENT_SUBMISSION') { super(message); this.submission = { code }; }
+}
+const invalidSubmission = (message) => new StageSubmissionError(message);
 
 function draftRef(executionId) {
   if (!executionPattern.test(executionId || '')) throw new Error('Invalid document draft execution ID');
@@ -36,7 +42,7 @@ const composedRef = (executionId) => `${draftRef(executionId)}/composition`;
 
 function safeRelative(path) {
   if (typeof path !== 'string' || !path || path.includes('\\') || /[\u0000-\u001f]/.test(path)
-      || path.split('/').some((part) => part === '' || part === '.' || part === '..')) throw new Error(`Invalid stage document path: ${path}`);
+      || path.split('/').some((part) => part === '' || part === '.' || part === '..')) throw invalidSubmission(`Invalid stage document path: ${path}`);
   return path;
 }
 
@@ -52,9 +58,9 @@ async function regularFile(base, path) {
     const info = await fileInfo(target);
     if (!info) return null;
     if (index < parts.length - 1) {
-      if (!info.isDirectory() || info.isSymbolicLink()) throw new Error(`Unsafe stage document directory: ${target}`);
+      if (!info.isDirectory() || info.isSymbolicLink()) throw invalidSubmission(`Unsafe stage document directory: ${target}`);
     } else if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || info.size > maxFileBytes) {
-      throw new Error(`Stage document must be a regular unshared file of at most ${maxFileBytes} bytes: ${target}`);
+      throw invalidSubmission(`Stage document must be a regular unshared file of at most ${maxFileBytes} bytes: ${target}`);
     }
   }
   return target;
@@ -70,9 +76,9 @@ export async function resolveStageDocument(root, path, executionId) {
     const composed = await regularFile(session, `${composedRef(executionId)}/workspace/${path}`);
     const deleted = await regularFile(session, `${ref}/deleted/${path}`);
     const draft = await regularFile(session, `${ref}/workspace/${path}`);
-    if (deleted && draft) throw new Error(`Stage document has both a draft and a deletion: ${path}`);
+    if (deleted && draft) throw invalidSubmission(`Stage document has both a draft and a deletion: ${path}`);
     if (deleted) {
-      if ((await fileInfo(deleted)).size) throw new Error(`Stage document deletion marker must be empty: ${path}`);
+      if ((await fileInfo(deleted)).size) throw invalidSubmission(`Stage document deletion marker must be empty: ${path}`);
       return null;
     }
     if (generated) return generated;
@@ -103,7 +109,7 @@ async function draftFiles(root, executionId, area) {
       const path = safeRelative(posix.join(prefix, item.name));
       if (item.isDirectory()) await walk(join(directory, item.name), path);
       else {
-        if (!item.isFile() || files.length >= maxFiles) throw new Error(`Invalid or excessive stage document drafts: ${path}`);
+        if (!item.isFile() || files.length >= maxFiles) throw invalidSubmission(`Invalid or excessive stage document drafts: ${path}`);
         files.push(path);
       }
     }
@@ -182,30 +188,30 @@ async function plannedDocuments({ root, input, envelope, planSetId, allowInline 
   const workspaceDrafts = await stageDocumentDrafts(root, id);
   const entries = [];
   for (const { path, deletion } of workspaceDrafts) {
-    if (!isStageDocumentTarget(input.skill, planSetId, path)) throw new Error(`Stage ${input.skill} does not own draft document ${path}`);
-    if (deletion && generatedContractPath(path)) throw new Error(`The contract sealer owns this generated document: ${path}`);
+    if (!isStageDocumentTarget(input.skill, planSetId, path)) throw invalidSubmission(`Stage ${input.skill} does not own draft document ${path}`);
+    if (deletion && generatedContractPath(path)) throw invalidSubmission(`The contract sealer owns this generated document: ${path}`);
     const source = deletion ? `deleted/${path}` : `workspace/${path}`;
     const bytes = await currentBuffer(join(root, '.io'), `${draftRef(id)}/${source}`);
-    if (!bytes || deletion && bytes.length !== 0) throw new Error(`Invalid staged document deletion or draft: ${path}`);
+    if (!bytes || deletion && bytes.length !== 0) throw invalidSubmission(`Invalid staged document deletion or draft: ${path}`);
     const frozen = path === 'docs/contracts/architecture.html' || /\.(?:svg|puml)$/i.test(path);
     entries.push({ base: 'workspace', path, content: deletion ? null : bytes.toString('base64'), author: !deletion && !frozen });
   }
   for (const path of await draftFiles(root, id, 'session')) {
-    if (input.skill !== 'to-ticket' || !issueDraftPath.test(path)) throw new Error(`Stage ${input.skill} does not own draft session document ${path}`);
+    if (input.skill !== 'to-ticket' || !issueDraftPath.test(path)) throw invalidSubmission(`Stage ${input.skill} does not own draft session document ${path}`);
     const content = (await currentBuffer(join(root, '.io'), `${draftRef(id)}/session/${path}`))?.toString('base64');
-    if (!content) throw new Error(`Empty session document proposal: ${path}`);
+    if (!content) throw invalidSubmission(`Empty session document proposal: ${path}`);
     entries.push({ base: 'session', path, content, author: true });
   }
   const inline = envelope.result?.artifact_contents || [];
-  if (!Array.isArray(inline) || inline.length > 32 || inline.length && !allowInline) throw new Error('Invalid inline stage documents');
+  if (!Array.isArray(inline) || inline.length > 32 || inline.length && !allowInline) throw invalidSubmission('Invalid inline stage documents');
   for (const item of inline) {
     if (!item || Object.keys(item).sort().join(',') !== 'content,kind,name' || !inlineName.test(item.name || '')
-        || typeof item.kind !== 'string' || !item.kind.trim() || typeof item.content !== 'string' || Buffer.byteLength(item.content) > 1024 * 1024) throw new Error('Invalid inline artifact');
+        || typeof item.kind !== 'string' || !item.kind.trim() || typeof item.content !== 'string' || Buffer.byteLength(item.content) > 1024 * 1024) throw invalidSubmission('Invalid inline artifact');
     entries.push({ base: 'session', path: `runtime/executions/${id}/artifacts/${item.name}`, content: Buffer.from(item.content).toString('base64'), author: true });
   }
   const targets = new Set(entries.map(({ base, path }) => `${base}:${path}`));
   if (targets.size !== entries.length || entries.length > maxFiles || entries.reduce((size, item) => size + (item.content?.length || 0), 0) > maxBatchBytes) {
-    throw new Error('Stage document batch has duplicate targets or exceeds size limits');
+    throw invalidSubmission('Stage document batch has duplicate targets or exceeds size limits');
   }
   return entries;
 }
@@ -232,7 +238,7 @@ async function changedDocuments(root, proposed) {
     const original = await currentBuffer(base, item.path);
     const content = item.content === null ? null : Buffer.from(item.content, 'base64');
     if (checksum(original) === checksum(content)) continue;
-    if (item.base === 'session' && original !== null && !issueDraftPath.test(item.path)) throw new Error(`Session artifact already exists: ${item.path}`);
+    if (item.base === 'session' && original !== null && !issueDraftPath.test(item.path)) throw invalidSubmission(`Session artifact already exists: ${item.path}`);
     entries.push({ ...item, before_sha256: checksum(original), after_sha256: checksum(content) });
   }
   return entries;
@@ -273,7 +279,7 @@ export async function stageDocumentBatch({ root, input, envelope, planSetId, bin
     if (existing.proposal_sha256 !== proposalHash) throw new Error('Stage documents changed after their writer batch was prepared');
     return late.length ? { ...existing, late_entries: await changedDocuments(root, late) } : existing;
   }
-  if (!beforeReview && reviewSkills.has(input.skill) && proposed.some(({ author }) => author)) throw new Error(`${input.skill} must prepare its document writer before independent review`);
+  if (!beforeReview && reviewSkills.has(input.skill) && proposed.some(({ author }) => author)) throw new StageSubmissionError(`${input.skill} must prepare its document writer before independent review`, 'STAGE_DOCUMENT_WRITER_NOT_PREPARED');
   const writerBinding = await loadWriterBinding(root, binding.provider);
   const entries = await changedDocuments(root, beforeReview ? proposed : [...proposed, ...late]);
   if (!entries.length && !late.length && !beforeReview) return null;
@@ -478,7 +484,7 @@ export async function receiveWriterComposition({ root, id, agentId, threadId }) 
     const message = `These stage document outputs were never composed: ${missing.join(', ')}. Write each with apply_patch (${missing.map((output) => `*** Add File: ${output}`).join('; ')}) and then run the same command again. The batch and writer assignment are kept for the retry.`;
     throw Object.assign(new Error(message), { explained: { error: message, code: 'STAGE_DOCUMENTS_NOT_COMPOSED', why: 'write-documents ran before the writer composed every brief output', next } });
   }
-  if (entries.reduce((size, item) => size + (item.content?.length || 0), 0) > maxBatchBytes) throw new Error('Composed stage documents exceed size limit');
+  if (entries.reduce((size, item) => size + (item.content?.length || 0), 0) > maxBatchBytes) throw new StageSubmissionError('Composed stage documents exceed size limit', 'INVALID_WRITER_COMPOSITION');
   const result = { ...assignment, thread_id: threadId || null, proposal_sha256: batch.proposal_sha256, entries };
   try { await writeJson(batchFile(root, id, 'composed.json'), result); }
   catch (error) {

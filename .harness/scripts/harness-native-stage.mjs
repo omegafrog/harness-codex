@@ -816,9 +816,15 @@ try {
       process.exit(1);
     };
     // A draft outside the stage's own documents is a worker mistake: return it to the same worker as one gate rejection.
-    const unowned = await unownedStageDrafts(root, input.skill, planSetId, id);
+    // Any other refusal of the worker's drafts, inline artifacts or missing writer is also returned to it as one gate rejection.
+    const rejectSubmission = (error) => rejectDraft({ gate: 'stage_document_submission_check', stage: input.skill, errors: [{ code: error.submission.code, message: error.message }],
+      instruction: error.submission.code === 'STAGE_DOCUMENT_WRITER_NOT_PREPARED'
+        ? `${error.message}. Its previous writer batch was rejected or archived. Run ${nativeCommand('draft-ready', id, `--agent-id ${current.native_agent_id}`)} to prepare a new document writer, let that writer compose, then submit again.`
+        : `${error.message}. Fix this in your draft root or result, then submit again.` });
+    const unowned = await unownedStageDrafts(root, input.skill, planSetId, id).catch((error) => { if (!error.submission) throw error; return rejectSubmission(error); });
     if (unowned.length) await rejectDraft({ gate: 'stage_document_ownership_check', stage: input.skill, errors: unowned.map((item) => ({ code: 'UNOWNED_STAGE_DOCUMENT', ...item })), instruction: unownedDraftInstruction(input.skill, unowned) });
-    const batch = await stageDocumentBatch({ root, input, envelope: raw, planSetId, binding, workerId: current.native_agent_id, allowInline: Boolean(schema.properties.result.properties.artifact_contents) });
+    const batch = await stageDocumentBatch({ root, input, envelope: raw, planSetId, binding, workerId: current.native_agent_id, allowInline: Boolean(schema.properties.result.properties.artifact_contents) })
+      .catch((error) => { if (!error.submission) throw error; return rejectSubmission(error); });
     writtenBatch = batch ? await finishedWriterBatch(root, batch) : null;
     if (batch && !writtenBatch) {
       let pending = batch;

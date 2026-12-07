@@ -406,7 +406,7 @@ test('the explanation catalogue covers the errors the stage commands throw and e
   for (const message of messages) {
     const body = explainError(new Error(message), { root: join(sourceRoot, 'no-such-workspace'), stageId: 'requirements-fix', executionId: 'x-1' });
     assertActionable(body);
-    if (body.code === 'HARNESS_ERROR' && !INTEGRITY.test(message)) generic.push(message);
+    if (['HARNESS_ERROR', 'UNCLASSIFIED_HARNESS_ERROR'].includes(body.code) && !INTEGRITY.test(message)) generic.push(message);
   }
   assert.deepEqual(generic, [], 'every error the orchestrator can act on has an explanation; add a rule (or list an integrity failure)');
 

@@ -68,6 +68,8 @@ Claude Code `tactical-data`가 `review_dispatch_required`와 `code: REVIEW_REQUI
 
 `finish` 성공은 형식 검증 후 정본 결과를 기록한다. 보안 경계, workspace·실행 ID, 실제 승인과 결과 참조의 검증은 그대로 적용한다. `completed/OK`이면 `next`에 따라 요약과 모든 artifact 경로를 한국어로 보여 준다. `tactical-data` 완료 후 전술 설계와 기술·UI·API·데이터 결정 전체를 보여 주고 한 번 승인을 기다린다. 중간 전술 단계는 승인 없이 이어간다. 승인 답은 `answer --intent approve`로 연결하며, 반환된 다음 stage만 시작한다. stale stage 재검증도 같은 승인 지점을 따른다. 사용자 질문·리뷰·실패·중단은 해당 status와 code의 절차를 따르고, 질문의 원문과 실제 사용자 답을 보존한다. 사용자 요청으로 중단된 경우 늦게 도착한 결과로 진행을 재개하지 않는다.
 
+stage 명령의 구조화된 오류(`code`, `why`, `next`)는 사용자에게 올리지 않고 `next`의 명령을 그대로 실행하며, 작업자 제출 오류(`gate_error`)는 같은 작업자에게 돌려준다. `user_decision`만 있고 실행할 `next`가 없는 code(예: `DOCUMENT_RESTORE_CONFLICT`, `ENVIRONMENT_UNSAFE`, `UNCLASSIFIED_HARNESS_ERROR`)만 사용자에게 묻는다.
+
 실패나 사용자 답변 뒤 새 실행을 예약하면 새 작업자가 이전 결과와 입력을 참조한다. 실행이 유지되는 형식 수정과 컨텍스트 압축은 기존 작업자에게 전달한다. 다른 CLI의 세션 ID를 넘기지 않는다. 단계별 독립 리뷰와 실제 E2E의 별도 승인 및 역할 요구사항은 해당 GUIDE를 따른다.
 
 사용자가 완료된 `to-ticket` 산출물이나 요구사항·전술 설계 stage의 문서를 고치라고 지시하면 `harness-prepare-input.mjs --feedback <사용자 지시 원문> --user-revision true`로 준비한다. 뒤 stage의 대기 질문은 그 지시로 대체되며 사용자 지시를 agent 판단으로 만들어 내지 않는다. 요구사항 수정은 가장 앞선 소유 stage에서 시작한다. 업무 발굴·범위 누락은 `subdomain-candidates`, 업무 묶음·서브도메인 분류는 `subdomain-classification`, 규칙·예외·완료 조건은 `requirements-fix`, Context 책임·관계는 `bounded-context`가 맡는다. 시작과 함께 뒤 단계의 영향받는 결과를 `stale`로 기록한다. 기존 문서와 실행 결과를 읽어 보완하고 `bounded-context`가 완료되면 현재 요구사항을 사용자에게 다시 보여 주고 승인받는다.
