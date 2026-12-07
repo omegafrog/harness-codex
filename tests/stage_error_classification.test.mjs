@@ -7,7 +7,6 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { consumerWorkflow, stakeholderAnalysisDocument } from './support/consumer-workflow.mjs';
-import { stageDocumentBatch } from '../.harness/src/workflow/stage-documents.mjs';
 import { explainError } from '../.harness/src/workflow/stage-cli.mjs';
 
 const write = async (path, value) => {
@@ -42,23 +41,23 @@ test('an unknown error is reported with the explicit UNCLASSIFIED_HARNESS_ERROR 
   assert.ok(explained.next.length);
 });
 
-test('an invalid draft submission is a gate rejection to the same worker, not a raw error', async (t) => {
+// ADR-016 D2: the worker writes directly, so a change to a document another stage owns is the refused submission.
+test('a direct write to a document another stage owns is a gate rejection to the same worker, not a raw error', async (t) => {
   const flow = await consumerWorkflow(t, '지도를 확인합니다');
   const { started, base } = await flow.beginStage('stakeholder-analysis');
   const stage = flow.specDirectory + '/stakeholder-analysis.md';
+  const foreign = `docs/implementation/${flow.planSetId}/technology.md`;
   const run = (action, args = []) => spawnSync(process.execPath, [join(flow.workspace, '.harness/scripts/harness-native-stage.mjs'), action, ...base, ...args], { cwd: flow.workspace, encoding: 'utf8' });
-  await write(join(started.document_draft_root, stage), stakeholderAnalysisDocument(flow.request));
-  // A draft and a deletion marker for the same document are a refused submission.
-  await write(join(dirname(started.document_draft_root), 'deleted', stage), '');
+  await write(join(flow.workspace, stage), stakeholderAnalysisDocument(flow.request));
+  await write(join(flow.workspace, foreign), '# technology\n');
   await flow.submitStage({ stage: 'stakeholder-analysis', started }, { artifacts: [{ path: stage, kind: 'stakeholder_analysis' }] });
   const rejected = run('finish');
   assert.equal(rejected.status, 1, rejected.stderr);
   const out = JSON.parse(rejected.stdout);
   assert.equal(out.status, 'gate_error');
-  assert.equal(out.gate, 'stage_document_submission_check');
-  assert.equal(out.errors[0].code, 'INVALID_STAGE_DOCUMENT_SUBMISSION');
-  assert.match(out.instruction, /Fix this in your draft root or result, then submit again/);
-  await rm(join(dirname(started.document_draft_root), 'deleted'), { recursive: true });
+  assert.equal(out.gate, 'stage_document_ownership_check');
+  assert.equal(out.errors[0].code, 'UNOWNED_STAGE_DOCUMENT');
+  await rm(join(flow.workspace, foreign));
   const finished = run('finish');
   assert.equal(finished.status, 0, finished.stderr || finished.stdout);
 });
