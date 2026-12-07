@@ -151,11 +151,11 @@ async function persistGateRejection({ session, paths, gate, stage, executionId, 
   return feedback;
 }
 
-async function printGateError({ session, paths, gate, stage, executionId, errors, instruction, additional_rejections, relaunchStageId }) {
+async function printGateError({ session, paths, gate, stage, executionId, errors, instruction, additional_rejections, relaunchStageId, recovery }) {
   const feedback = await persistGateRejection({ session, paths, gate, stage, executionId, errors, instruction, additional_rejections });
   // The file keeps the whole history; the envelope carries only the path and the latest rejection.
   const retryInput = { feedback_path: paths.files.feedback, gate_rejection: clipRejection(feedback.gate_rejections.at(-1)) };
-  process.stdout.write(`${JSON.stringify(gateErrorResult({ gate, executionId, stage, errors, instruction, additional_rejections, outputPath: paths.files.raw, feedbackPath: paths.files.feedback, retryInput, relaunchStageId, rejectionCount: executionRejectionCount(feedback.gate_rejections, executionId) }))}\n`);
+  process.stdout.write(`${JSON.stringify(gateErrorResult({ gate, executionId, stage, errors, instruction, additional_rejections, outputPath: paths.files.raw, feedbackPath: paths.files.feedback, retryInput, relaunchStageId, recovery, rejectionCount: executionRejectionCount(feedback.gate_rejections, executionId) }))}\n`);
 }
 
 // Stage-binding validation is handled separately before taking over the requested stage.
@@ -811,6 +811,9 @@ try {
         // Other failed document gates allow the worker to revise its brief.
         if (details.gate !== 'document_review_check') await archiveWriterComposition(root, writtenBatch);
         await archiveRejectedSubmission(root, paths, id);
+      } else if (details.recovery?.code === 'STAGE_DOCUMENT_WRITER_NOT_PREPARED') {
+        // draft-ready accepts only a worker whose result is still pending, so the refused result must not stay as raw output.
+        await archiveRejectedSubmission(root, paths, id);
       }
       await printGateError({ session, paths, executionId: id, ...details });
       process.exit(1);
@@ -820,7 +823,12 @@ try {
     const rejectSubmission = (error) => rejectDraft({ gate: 'stage_document_submission_check', stage: input.skill, errors: [{ code: error.submission.code, message: error.message }],
       instruction: error.submission.code === 'STAGE_DOCUMENT_WRITER_NOT_PREPARED'
         ? `${error.message}. Its previous writer batch was rejected or archived. Run ${nativeCommand('draft-ready', id, `--agent-id ${current.native_agent_id}`)} to prepare a new document writer, let that writer compose, then submit again.`
-        : `${error.message}. Fix this in your draft root or result, then submit again.` });
+        : `${error.message}. Fix this in your draft root or result, then submit again.`,
+      ...(error.submission.code === 'STAGE_DOCUMENT_WRITER_NOT_PREPARED' ? { recovery: {
+        code: 'STAGE_DOCUMENT_WRITER_NOT_PREPARED',
+        why: `${error.message}. No document writer batch is prepared for this submission, so a plain retry cannot pass this gate.`,
+        next: [nativeCommand('draft-ready', id, `--agent-id ${current.native_agent_id}`), 'Have the stage worker dispatch the document writer the draft-ready result names, let it compose, then submit again', `Then run again: ${nativeCommand('finish', id)}`],
+      } } : {}) });
     const unowned = await unownedStageDrafts(root, input.skill, planSetId, id).catch((error) => { if (!error.submission) throw error; return rejectSubmission(error); });
     if (unowned.length) await rejectDraft({ gate: 'stage_document_ownership_check', stage: input.skill, errors: unowned.map((item) => ({ code: 'UNOWNED_STAGE_DOCUMENT', ...item })), instruction: unownedDraftInstruction(input.skill, unowned) });
     const batch = await stageDocumentBatch({ root, input, envelope: raw, planSetId, binding, workerId: current.native_agent_id, allowInline: Boolean(schema.properties.result.properties.artifact_contents) })

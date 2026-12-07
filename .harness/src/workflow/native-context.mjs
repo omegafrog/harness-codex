@@ -441,7 +441,8 @@ export async function nativeHookContext(root, parentIds, { childId = null, agent
       // A Claude Code child of a stage worker carries the orchestrator's session and no parent_agent_id, so it resolves like the
       // main session's reviewers. The gap reviewer belongs to the running requirements-fix stage and to no other stage.
       // A stage handed back with REVIEW_REQUIRED waits for the reviewer the orchestrator dispatches for this same execution.
-      const reviewHandoff = current?.status === 'waiting' && current.code === 'REVIEW_REQUIRED' && Boolean(current.execution_id);
+      // Only the reviewer profile(s) that this execution's handoff names are admitted.
+      const reviewHandoff = current?.status === 'waiting' && current.code === 'REVIEW_REQUIRED' && Boolean(current.execution_id) && (await expectedReviewers(workspace, current)).has(agentType);
       const wrongStage = (agentType === 'requirements_gap_reviewer' && (state.current_stage !== 'requirements-fix' || current?.status !== 'running')) || ((agentType === 'tactical_contract_reviewer' || agentType === 'design_consistency_reviewer') && (state.current_stage !== 'tactical-data' || !(current?.status === 'running' || reviewHandoff)));
       if (current && !wrongStage && (current.status === 'running' || (current.status === 'waiting' && reviewHandoff && (agentType === 'tactical_contract_reviewer' || agentType === 'design_consistency_reviewer'))) && current.execution_id) matches = [current];
     } else {
@@ -501,4 +502,30 @@ export async function currentStageExecutionId(root) {
     if (input.session_directory !== session || input.context?.worktree_ref !== join(session, 'worktree.json')) return null;
     return input.execution_id;
   } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+}
+
+// The reviewer profiles a waiting REVIEW_REQUIRED stage's handoff names for its own execution: the review envelope a stage
+// dispatch recorded (Claude Code: runtime/claude-dispatch contract_review_handoff, review.agent_profile) and the stage
+// result's review_request.agent_profile (Codex records no dispatch handoff; its REVIEW_REQUIRED lives only in result.json).
+async function expectedReviewers(workspace, stage) {
+  const names = new Set();
+  const { readdir } = await import('node:fs/promises');
+  for (const directory of ['runtime/claude-dispatch', 'runtime/codex-dispatch']) {
+    let entries = [];
+    try { entries = await readdir(join(workspace, '.io', directory)); } catch { continue; }
+    for (const name of entries.filter((item) => item.endsWith('.json') && !item.startsWith('.'))) {
+      let record;
+      try { record = JSON.parse(await readFile(join(workspace, '.io', directory, name), 'utf8')); } catch { continue; }
+      if (record?.execution_id === stage.execution_id && record.envelope?.code === 'REVIEW_REQUIRED' && typeof record.envelope.review?.agent_profile === 'string') names.add(record.envelope.review.agent_profile);
+    }
+  }
+  if (typeof stage.result_ref === 'string' && !stage.result_ref.split('/').includes('..')) {
+    try {
+      const result = JSON.parse(await readFile(join(workspace, '.io', stage.result_ref), 'utf8'));
+      const request = result?.review_request || result?.result?.review_request;
+      const profile = request?.agent_profile; // harness-result.mjs rejects a review_request without agent_profile
+      if (typeof profile === 'string') names.add(profile);
+    } catch { /* no recorded result */ }
+  }
+  return names;
 }

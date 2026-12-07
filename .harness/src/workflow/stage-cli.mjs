@@ -486,7 +486,7 @@ export function receiveRecoveryError(kind, { executionId, stageId, agentId, deta
   return { error: `receive had no JSON on standard input and the bound worker's transcript gives no usable final output (${explained.code})`, ...explained };
 }
 
-export function gateErrorResult({ gate, executionId, stage, errors, instruction, additional_rejections, outputPath, feedbackPath, retryInput, relaunchStageId, rejectionCount }) {
+export function gateErrorResult({ gate, executionId, stage, errors, instruction, additional_rejections, outputPath, feedbackPath, retryInput, relaunchStageId, rejectionCount, recovery }) {
   ({ errors, instruction, additional_rejections } = clipRejection({ errors, instruction, additional_rejections }));
   // Same cap as the Claude repair loop: the persisted history keeps every rejection, the envelope stops asking for another retry.
   if (rejectionCount > MAX_WORKER_REPAIRS) {
@@ -538,6 +538,9 @@ export function gateErrorResult({ gate, executionId, stage, errors, instruction,
       `Then run again: ${nativeCommand('finish', executionId)}`,
       'A repeated gate rejection is another correction cycle, not a reason by itself to stop or ask the user. Have the same subagent re-read the current artifact and gate findings, make every clear correction within its owned section, and resubmit; repeat until the gate passes or the subagent identifies a concrete ambiguity, missing upstream decision, or correction it cannot safely make. Only then return the appropriate USER_DECISION_REQUIRED or DEPENDENCY_INCOMPLETE result with the unresolved finding and evidence. The orchestrator must not edit the artifact or record completion on the subagent\'s behalf.',
     ],
+    // A rejection with one exact recovery command names it at the top level (recovery: { code, why, next }); status,
+    // gate, errors, instruction and retry_input stay as above, so callers that read the gate rejection are unaffected.
+    ...(recovery ? { code: recovery.code, why: recovery.why, next: recovery.next } : {}),
   };
 }
 
