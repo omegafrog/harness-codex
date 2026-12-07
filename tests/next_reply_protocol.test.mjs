@@ -168,3 +168,65 @@ test('the legacy harness-stage prompt still launches through admission', async (
   assert.ok(admitted?.updatedInput, JSON.stringify(admitted));
   assert.equal((await state(workspace)).stages['stakeholder-analysis'].status, 'running');
 });
+
+// ADR-016 D10: the runner owns worker retries. A dead Claude worker is the bound dispatch whose transcript is quiet.
+const API_ERROR_ROW = { type: 'assistant', error: 'rate_limit', isApiErrorMessage: true, message: { model: '<synthetic>', role: 'assistant', content: [{ type: 'text', text: "You've hit your limit" }] } };
+const NORMAL_ROW = { type: 'assistant', message: { model: 'claude-sonnet-5-5', role: 'assistant', content: [{ type: 'text', text: '문서를 쓰는 중입니다.' }] } };
+
+async function startClaudeWorker(workspace, step, agentId, rows, configDir) {
+  const dispatch = await import(join(workspace, '.harness/src/workflow/claude-stage-dispatch.mjs'));
+  const session = (await state(workspace)).orchestrator_session_id;
+  const admitted = await dispatch.admitStageDispatch({ hook_event_name: 'PreToolUse', tool_name: 'Agent', cwd: workspace, session_id: session, tool_use_id: `tool-${agentId}`, tool_input: { subagent_type: step.subagent_type, prompt: step.prompt } });
+  assert.ok(admitted?.updatedInput, JSON.stringify(admitted));
+  await dispatch.bindStageWorker({ hook_event_name: 'SubagentStart', cwd: workspace, session_id: session, agent_type: step.subagent_type, agent_id: agentId });
+  const { mkdir, utimes } = await import('node:fs/promises');
+  const { realpathSync } = await import('node:fs');
+  const file = join(configDir, 'projects', dispatch.claudeProjectSlug(realpathSync(workspace)), session, 'subagents', `agent-${agentId}.jsonl`);
+  await mkdir(join(file, '..'), { recursive: true });
+  await writeFile(file, rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
+  const at = new Date(Date.now() - 5 * 60 * 1000);
+  await utimes(file, at, at);
+}
+
+async function claudeConfig(t) {
+  const { mkdtemp, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const dir = await mkdtemp(join(tmpdir(), 'next-claude-config-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+for (const [name, rows] of [['ended on an API error', [NORMAL_ROW, API_ERROR_ROW]], ['went silent', [NORMAL_ROW]]]) {
+  test(`a Claude worker that ${name} makes next spawn the same stage with a fresh execution and no failure codes`, async (t) => {
+    const { workspace } = await consumerWorkflow(t, REQUEST, { provider: 'claude-code' });
+    const configDir = await claudeConfig(t);
+    const env = { CLAUDE_CONFIG_DIR: configDir };
+    const first = harness(workspace, ['next'], env);
+    await startClaudeWorker(workspace, first, 'agent-dead', rows, configDir);
+    const run = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness.mjs'), 'next'], { cwd: workspace, encoding: 'utf8', env: { ...process.env, ...env } });
+    assert.doesNotMatch(run.stdout, /WORKER_API_ERROR|DISPATCH_AGAIN|Dispatch the same stage again/);
+    const step = JSON.parse(run.stdout);
+    assert.equal(step.kind, 'spawn', run.stdout);
+    assert.equal(step.stage_id, first.stage_id);
+    assert.notEqual(step.execution_id, first.execution_id);
+    assert.equal(step.prompt, `harness-execution: ${step.execution_id}`);
+  });
+}
+
+test('after MAX_WORKER_REPAIRS dead workers in a row, next returns recover', async (t) => {
+  const { MAX_WORKER_REPAIRS } = await import('../.harness/src/workflow/claude-stage-dispatch.mjs');
+  const { workspace } = await consumerWorkflow(t, REQUEST, { provider: 'claude-code' });
+  const configDir = await claudeConfig(t);
+  const env = { CLAUDE_CONFIG_DIR: configDir };
+  let step = harness(workspace, ['next'], env);
+  for (let attempt = 0; attempt < MAX_WORKER_REPAIRS; attempt += 1) {
+    await startClaudeWorker(workspace, step, `agent-dead-${attempt}`, [NORMAL_ROW, API_ERROR_ROW], configDir);
+    step = harness(workspace, ['next'], env);
+    assert.equal(step.kind, 'spawn', JSON.stringify(step));
+  }
+  await startClaudeWorker(workspace, step, 'agent-dead-last', [NORMAL_ROW, API_ERROR_ROW], configDir);
+  const last = harness(workspace, ['next'], env);
+  assert.equal(last.kind, 'recover', JSON.stringify(last));
+  assert.ok(last.code && last.why && last.next);
+  assert.doesNotMatch(JSON.stringify(last), /WORKER_API_ERROR|DISPATCH_AGAIN/);
+});

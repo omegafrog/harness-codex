@@ -5,12 +5,12 @@
 // Each prints one JSON object of kind spawn | ask | wait | recover | done. It composes the existing stage runner
 // (launch, answer, bind, finish) and never reads the meaning of the user's words.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PRE_SPEC_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES, isCurrentStage } from '../src/workflow/worktree-stages.mjs';
 import { continuesWithoutApproval } from '../src/workflow/stage-cli.mjs';
-import { nextLaunchPath } from '../src/workflow/claude-stage-dispatch.mjs';
+import { DEAD_WORKER_FEEDBACK, DEAD_WORKER_QUIET_MS, MAX_WORKER_REPAIRS, nextLaunchPath, readRecords, transcriptApiError, workerTranscriptPath, writeRecord } from '../src/workflow/claude-stage-dispatch.mjs';
 
 const USAGE = "Usage: node .harness/scripts/harness.mjs next | reply --text '<verbatim>' (--intent approve|recommended | --choices '<JSON>') | reply --revise-text '<verbatim>' --revise-stage <stage-id>";
 const NATIVE = join(dirname(fileURLToPath(import.meta.url)), 'harness-native-stage.mjs');
@@ -18,6 +18,7 @@ const root = process.cwd();
 const io = join(root, '.io');
 const statePath = join(io, 'runtime/orchestrator/state.json');
 const pendingPath = join(io, 'runtime/orchestrator/next-pending.json');
+const repairsPath = join(io, 'runtime/orchestrator/next-repairs.json');
 const SEQUENCE = [...PRE_SPEC_STAGES, ...TACTICAL_DESIGN_STAGES.filter((id) => !PRE_SPEC_STAGES.includes(id)), ...TACTICAL_IMPLEMENTATION_STAGES];
 
 const readJson = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
@@ -43,8 +44,8 @@ function launched(result) {
   return spawnOf(result);
 }
 
-function launch(stageId) {
-  const run = native(['launch', '--stage-id', stageId]);
+function launch(stageId, extra = []) {
+  const run = native(['launch', '--stage-id', stageId, ...extra]);
   if (!run.ok) return recover('LAUNCH_FAILED', run.out?.message || run.error || `${stageId} could not be launched.`);
   if (run.out.status === 'launched') return launched(run.out);
   return ask({ stage_id: stageId, summary: run.out.message || run.out.summary || '', instruction: run.out.next || null, result: run.out });
@@ -61,7 +62,48 @@ async function codexThreadOf(state, entry) {
   return findCodexChildByToken({ root, parentSessionId: state.orchestrator_session_id, since: entry.started_at, token: `harness-execution: ${entry.execution_id}` });
 }
 
+// Whether the bound worker of a running stage ended without a result: an API error, a quiet transcript, or a finished run.
+// Returns a short reason or null while the worker may still be working. The orchestrator never sees the details.
+async function failedWorker(state, stageId, entry) {
+  const now = Date.now();
+  const quiet = (path) => { try { return now - statSync(path).mtimeMs > DEAD_WORKER_QUIET_MS; } catch { return false; } };
+  if ((state.orchestrator_provider || 'codex') === 'claude-code') {
+    const record = readRecords(root).find((item) => item.execution_id === entry.execution_id && item.status === 'bound' && item.agent_id === entry.native_agent_id);
+    if (!record) return null;
+    const path = workerTranscriptPath({ root, sessionId: record.session_id, agentId: record.agent_id });
+    const error = path && transcriptApiError(path);
+    if (error && quiet(path)) return { reason: `Worker ended on an API error: ${String(error.message).slice(0, 300)}`, record };
+    if (path && quiet(path)) return { reason: 'Worker went silent without recording a result', record };
+    if (record.agent_returned_at) return { reason: 'Worker ended without recording a result', record };
+    return null;
+  }
+  const { readNativeCodexOutcome, resolveNativeCodexThread } = await import('../src/workflow/native-context.mjs');
+  const target = { root, parentSessionId: state.orchestrator_session_id, stage: entry };
+  const outcome = await readNativeCodexOutcome(target).catch(() => null);
+  if (outcome?.status === 'failed' || outcome?.status === 'interrupted') return { reason: `Worker ${outcome.status}: ${outcome.error || 'no result'}` };
+  if (outcome?.status === 'completed') return { reason: 'Worker ended without recording a result' };
+  const thread = await resolveNativeCodexThread(target).catch(() => null);
+  if (!thread) return null;
+  const { findRollout } = await import('../../.codex/harness/providers/codex.mjs');
+  const path = await findRollout(join(resolve(process.env.CODEX_HOME || join(process.env.HOME || '', '.codex')), 'sessions'), thread).catch(() => null);
+  return path && quiet(path) ? { reason: 'Worker went silent without recording a result' } : null;
+}
+
+// The runner owns worker retries (ADR-016 D10): fail the dead execution and spawn the same stage again, up to MAX_WORKER_REPAIRS.
+async function repairWorker(stageId, entry, failure) {
+  const repairs = readJson(repairsPath) || {};
+  const count = (repairs[stageId] || 0) + 1;
+  if (count > MAX_WORKER_REPAIRS) return recover('WORKER_FAILED', `${stageId}'s worker failed ${MAX_WORKER_REPAIRS} times in a row without a result. Last: ${failure.reason}`, 'Tell the user the stage could not finish and ask whether to try again later; when they agree, run `node .harness/scripts/harness.mjs next`.');
+  const failed = native(['fail', '--execution-id', entry.execution_id, '--reason', failure.reason.replace(/\s+/g, ' ')]);
+  if (!failed.ok && readState()?.stages?.[stageId]?.status === 'running') return recover('WORKER_FAILED', `${stageId}'s worker ended without a result and its execution could not be closed: ${failed.out?.message || failed.error}`);
+  if (failure.record) await writeRecord(root, { ...failure.record, status: 'failed' }).catch(() => {});
+  writeJson(repairsPath, { ...repairs, [stageId]: count });
+  return launch(stageId, ['--feedback', DEAD_WORKER_FEEDBACK]);
+}
+
 function afterFinish(stageId, finished) {
+  const repairs = readJson(repairsPath);
+  if (repairs?.[stageId]) { delete repairs[stageId]; writeJson(repairsPath, repairs); }
   const state = readState();
   const entry = state?.stages?.[stageId];
   if (isCurrentStage(entry) && continuesWithoutApproval(stageId)) {
@@ -94,7 +136,12 @@ async function next() {
       if (!finished.ok) return recover('FINISH_FAILED', finished.out?.message || finished.error);
       return afterFinish(stageId, finished.out);
     }
-    if (readState()?.stages?.[stageId]?.native_agent_id) return { kind: 'wait', execution_id: executionId, stage_id: stageId };
+    const current = readState();
+    const bound = current?.stages?.[stageId];
+    if (bound?.native_agent_id) {
+      const failure = await failedWorker(current, stageId, bound);
+      return failure ? repairWorker(stageId, bound, failure) : { kind: 'wait', execution_id: executionId, stage_id: stageId };
+    }
     const saved = readJson(nextLaunchPath(root, executionId));
     return saved ? spawnOf(saved) : recover('NO_WORKER', `${stageId} is running without a worker and was not launched by harness.mjs.`);
   }
