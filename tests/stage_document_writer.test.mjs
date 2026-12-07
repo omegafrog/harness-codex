@@ -7,7 +7,7 @@ import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/pro
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { consumerWorkflow, stakeholderAnalysisDocument } from './support/consumer-workflow.mjs';
-import { authorsOwnDocuments, assertStageDocumentWriterCompleted, assertUnsubmittedWriterStopped, archiveWriterComposition, authenticateWriterCommand, bindStageDocumentWriter, finishedWriterBatch, prepareWriterBrief, receiveWriterComposition, rollbackStageDocumentWrite, stageDocumentBatch } from '../.harness/src/workflow/stage-documents.mjs';
+import { isStageDocumentTarget, authorsOwnDocuments, assertStageDocumentWriterCompleted, assertUnsubmittedWriterStopped, archiveWriterComposition, authenticateWriterCommand, bindStageDocumentWriter, finishedWriterBatch, prepareWriterBrief, receiveWriterComposition, rollbackStageDocumentWrite, stageDocumentBatch } from '../.harness/src/workflow/stage-documents.mjs';
 
 const json = (value) => JSON.stringify(value) + '\n';
 const write = async (path, value) => {
@@ -255,4 +255,10 @@ test('write-documents before composing lists each missing output and keeps the b
   const drafts = join(root, '.io/runtime/executions', id, 'document-drafts');
   assert.equal(JSON.parse(await readFile(join(drafts, 'writer.json'), 'utf8')).agent_id, '/root/ticket_writer');
   assert.equal(JSON.parse(await readFile(join(drafts, 'batch.json'), 'utf8')).batch_id, batch.batch_id);
+});
+
+test('tactical-ui owns ui.md while tactical-api does not and nobody owns ui-handoff.md', () => {
+  assert.equal(isStageDocumentTarget('tactical-ui', 'plan', 'docs/implementation/plan/ui.md'), true);
+  assert.equal(isStageDocumentTarget('tactical-api', 'plan', 'docs/implementation/plan/ui.md'), false);
+  assert.equal(isStageDocumentTarget('tactical-ui', 'plan', 'docs/implementation/plan/ui-handoff.md'), false);
 });

@@ -7,7 +7,7 @@ model_tier: high_performance
 
 ## 기준
 
-최초 독립 리뷰는 admission의 `files`에 담긴 계획 index와 모든 canonical ticket의 내용을 읽고, 요구사항의 BIZ·INV·EX·AC 전체와 양방향으로 대조한다. `files[].path`는 인용할 정본 경로다. 이번 실행에서 writer가 작성한 문서는 `files[].content`에 포함된다. 전술 설계에서는 각 BIZ와 ticket이 의존하는 모델·Aggregate·Application Service·통합·컨텍스트 경계의 절·표만 읽는다. 기술·API·데이터 결정도 같은 방식으로 연결된 근거를 확인한다. frontend design과 과거 `ui-handoff.md`는 admission에 포함된 경우에 읽는다. 문서 경로를 재검색하지 않는다. 각 ticket의 `max_plan_tokens`, ticket 간 의존·인계, 업무 규칙 단위 테스트와 경계 강제 검사도 검토한다.
+최초 독립 리뷰는 admission의 `files`에 담긴 계획 index와 모든 canonical ticket의 내용을 읽고, 요구사항의 BIZ·INV·EX·AC 전체와 양방향으로 대조한다. `files[].path`는 인용할 정본 경로다. 이번 실행에서 writer가 작성한 문서는 `files[].content`에 포함된다. 전술 설계에서는 각 BIZ와 ticket이 의존하는 모델·Aggregate·Application Service·통합·컨텍스트 경계의 절·표만 읽는다. 기술·API·데이터 결정도 같은 방식으로 연결된 근거를 확인한다. `ui.md`, frontend design과 과거 `ui-handoff.md`는 admission에 포함된 경우에 읽는다. 문서 경로를 재검색하지 않는다. 각 ticket의 `max_plan_tokens`, ticket 간 의존·인계, 업무 규칙 단위 테스트와 경계 강제 검사도 검토한다.
 
 양방향으로 대조한다. 요구사항의 모든 BIZ·INV·EX·AC가 정확히 한 ticket에 소유되고 검증 테스트를 갖는지, 반대로 ticket의 모든 규칙·제한·동작·테스트 기대값이 `requirements.md`나 전술 설계에 근거가 있는지 확인한다. 사용자 승인 기록이 있어도 근거 없는 규칙을 더하거나 규칙을 더 엄격하게 만든 ticket은 major로 지적한다. 그 변경은 `SPEC_REVISION_REQUIRED`로 요구사항에 먼저 반영한다.
 

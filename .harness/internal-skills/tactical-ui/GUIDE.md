@@ -13,7 +13,7 @@ model_tier: low_performance
 
 ## 범위 추가 금지
 
-이 stage는 화면·흐름을 추가하지 않는다. 화면과 흐름은 `requirements.md`의 BIZ/INV/EX/AC와 `tactical-design.md`의 Application Service 메서드(`AS-xx`)에 추적되어야 하며, 추적되지 않는 화면(요구에 없는 로그아웃·설정·관리 화면 등)은 handoff하지 않는다. "이 화면을 범위에 포함할까요?" 같은 범위 질문도 하지 않는다. `ui-handoff.md`나 결과에 화면 표를 적는다면 `화면`·`근거` 열을 두고 행마다 `AS-xx`나 요구 ID를 적는다. 요구를 덮을 use case가 없으면 `application-service`를 owner로 `blocked/DEPENDENCY_INCOMPLETE`를 반환한다.
+이 stage는 화면·흐름을 추가하지 않는다. 화면과 흐름은 `requirements.md`의 BIZ/INV/EX/AC와 `tactical-design.md`의 Application Service 메서드(`AS-xx`)에 추적되어야 하며, 추적되지 않는 화면(요구에 없는 로그아웃·설정·관리 화면 등)은 handoff하지 않는다. "이 화면을 범위에 포함할까요?" 같은 범위 질문도 하지 않는다. UI가 적용되면 이 stage 소유 문서 `docs/implementation/<plan-set-id>/ui.md`에 [템플릿](references/template.md)의 `| 화면 | AS | 필요 응답 필드 | 근거 |` 표를 쓰고 행마다 `AS-xx`나 요구 ID를 근거로 적는다. 실행기가 완료 시 이 stage 소유 문서만 자동 commit한다. UI가 적용되지 않으면 `ui.md`를 쓰지 않는다. 요구를 덮을 use case가 없으면 `application-service`를 owner로 `blocked/DEPENDENCY_INCOMPLETE`를 반환한다.
 
 사용자가 기기 범위를 지정하지 않았다면 데스크톱 웹을 대상으로 한다. 모바일·태블릿은 명시된 요구가 있을 때만 포함한다. 기존 제품의 스타일 목록을 사용자에게 보여 주고 선택받아 같은 영역의 디자인에 재사용하도록 handoff한다.
 
@@ -25,7 +25,7 @@ model_tier: low_performance
 
 ## 산출물
 
-결과의 `summary`에 적용 여부와 근거를 한국어로 기록한다. UI가 있으면 확인한 `frontend_design_brief` artifact를 결과의 `artifacts`에 그대로 참조한다. 구현과 visual review가 아직 완료됐다고 적지 않는다. 기존 `ui-handoff.md`는 사용자 문서이므로 수정하거나 삭제하지 않는다. 이 stage는 frontend 코드를 수정하지 않고 Product/Architecture Spec이나 `docs/contracts/`도 쓰지 않는다.
+결과의 `summary`에 적용 여부와 근거를 한국어로 기록한다. UI가 있으면 확인한 `frontend_design_brief` artifact를 결과의 `artifacts`에 그대로 참조한다. 구현과 visual review가 아직 완료됐다고 적지 않는다. 기존 `ui-handoff.md`는 사용자 문서이므로 수정하거나 삭제하지 않으며, 화면 표는 `ui.md`에만 쓴다. 이 stage는 frontend 코드를 수정하지 않고 Product/Architecture Spec이나 `docs/contracts/`도 쓰지 않는다.
 
 ## 공통 도메인 조회
 

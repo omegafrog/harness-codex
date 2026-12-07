@@ -8,7 +8,7 @@
 // - technology.md settles the applicable implementation stack in its coverage table;
 // - api.md: every endpoint row (a table with a `Method / path` column) cites, in its `근거` column, an `AS-xx` use case that
 //   tactical-design.md declares; any BIZ/INV/EX/AC it cites exists in requirements.md;
-// - data.md (rows with a `저장 상태` column) and ui-handoff.md (rows with a `화면` column): the `근거` column cites an existing
+// - data.md (rows with a `저장 상태` column) and ui.md (or a legacy ui-handoff.md; rows with a `화면` column): the `근거` column cites an existing
 //   `AS-xx` or requirement ID;
 // - data.md binds each outbound interface of a context component design to its concrete implementation and wiring.
 // - every BIZ that an external system does not own alone has an `AS-xx` use case, and, when the BIZ has a user actor and the
@@ -17,6 +17,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
+import { checkContextDelivery, readContextMap } from './domain-model-gate.mjs';
 import { EXTERNAL, clean, ids, isBlank, names, outsideFences, parseTables, planSetDocument, readContextDesign, rowsOf, sections, stakeholderAnalysisSkipped, unique } from './domain-model-gate.mjs';
 import { sessionOutputPath } from './session-output.mjs';
 import { TACTICAL_DESIGN_DOCUMENT, WORKTREE_STAGE } from './worktree-stages.mjs';
@@ -41,7 +42,7 @@ const STACK_COLUMNS = ['항목', '판정', '결정·근거'];
 const DOCUMENTS = Object.freeze({
   api: { name: 'api.md', owner: WORKTREE_STAGE.TACTICAL_API, key: (header) => header.some((name) => /method/i.test(name) && /path/i.test(name)), item: (row, header) => clean(row[header.find((name) => /method/i.test(name) && /path/i.test(name))]), kind: 'API endpoint', needsUseCase: true },
   data: { name: 'data.md', owner: WORKTREE_STAGE.TACTICAL_DATA, key: (header) => header.includes('저장 상태'), item: (row) => `${clean(row['소유 컨텍스트'] || '')} ${clean(row['저장 상태'])}`.trim(), kind: 'stored entity', skip: (row) => /^(?:없음|해당 없음)(?:\s|$|[—–-])/.test(clean(row['저장 상태'])) || isBlank(row['저장 상태']) },
-  ui: { name: 'ui-handoff.md', owner: WORKTREE_STAGE.TACTICAL_UI, key: (header) => header.includes('화면'), item: (row) => clean(row['화면']), kind: 'screen' },
+  ui: { name: 'ui.md', legacy: 'ui-handoff.md', owner: WORKTREE_STAGE.TACTICAL_UI, key: (header) => header.includes('화면'), item: (row) => clean(row['화면']), kind: 'screen' },
 });
 
 function checkTechnology(technology, required, fail) {
@@ -100,6 +101,40 @@ function checkCallers(api, requirements, useCases, report) {
       if (!allowed.length || allowed.some((label) => !label)) continue;
       const stray = actorLabels(row[CALLER_COLUMN]).filter((label) => !allowed.includes(label));
       if (stray.length) report(`api.md endpoint \`${DOCUMENTS.api.item(row, table.header)}\` names caller ${stray.join(', ')}, which is not an \`업무 주체\` actor of ${business.join(', ')} (${unique(allowed).join(', ')}). Copy the caller label exactly from the traced BIZ, or return DEPENDENCY_INCOMPLETE if the requirements name the wrong actor`, DOCUMENTS.api.item(row, table.header));
+    }
+  }
+}
+
+// ui.md `화면 | AS | 필요 응답 필드` rows name identifier fields each AS's screen needs; every one must appear in the
+// `응답 필드` cell of an api.md endpoint that traces the same AS. Skipped unless both columns exist.
+const UI_FIELDS = '필요 응답 필드';
+const RESPONSE_FIELDS = '응답 필드';
+const FIELD = /[A-Za-z_][\w.]*/g;
+const fields = (cell) => (clean(cell).match(FIELD) || []);
+function checkUiFields(ui, api, useCases, fail) {
+  const uiTables = parseTables(ui || '').filter(({ header }) => DOCUMENTS.ui.key(header) && header.includes('AS') && header.includes(UI_FIELDS));
+  const apiTables = parseTables(api || '').filter(({ header }) => DOCUMENTS.api.key(header) && header.includes(RESPONSE_FIELDS));
+  if (!uiTables.length || !apiTables.length) return;
+  const provided = new Map();
+  for (const table of apiTables) {
+    const trace = table.header.find((name) => TRACE.test(name));
+    if (trace === undefined) continue;
+    for (const row of table.rows) {
+      if (DOCUMENTS.api.skip?.(row)) continue;
+      for (const as of ids(row[trace], AS_ID)) provided.set(as, new Set([...(provided.get(as) || []), ...fields(row[RESPONSE_FIELDS])]));
+    }
+  }
+  for (const table of uiTables) {
+    for (const row of table.rows) {
+      const screen = clean(row['화면']);
+      for (const as of ids(row['AS'], AS_ID)) {
+        if (!useCases.has(as)) {
+          fail('UI_FIELD_UNKNOWN_AS', `ui.md screen \`${screen}\` cites ${as}, which is not an Application Service method`, WORKTREE_STAGE.TACTICAL_UI, `${screen} / ${as}`);
+          continue;
+        }
+        const missing = fields(row[UI_FIELDS]).filter((field) => !provided.get(as)?.has(field));
+        if (missing.length) fail('UI_FIELD_NOT_IN_RESPONSE', `ui.md screen \`${screen}\` needs ${missing.join(', ')} from ${as}, but no api.md endpoint tracing ${as} lists it under \`${RESPONSE_FIELDS}\``, WORKTREE_STAGE.TACTICAL_API, `${screen} / ${as}`);
+      }
     }
   }
 }
@@ -217,8 +252,9 @@ export function checkDesignFreeze({ requirements, tacticalDesign, documents = {}
   }
   // 3. An endpoint's declared callers (optional `호출 주체` column) are actors that the BIZ it traces to names in `업무 주체`.
   checkCallers(documents.api, requirements, useCases, (message, id) => fail('CALLER_NOT_BIZ_ACTOR', message, owner('api'), id));
+  checkUiFields(documents.ui, documents.api, useCases, fail);
   if (contexts) checkBindings(contexts, documents.data, fail);
-  const order = [WORKTREE_STAGE.APPLICATION_SERVICE, WORKTREE_STAGE.TACTICAL_TECHNOLOGY, WORKTREE_STAGE.TACTICAL_UI, WORKTREE_STAGE.TACTICAL_API, WORKTREE_STAGE.TACTICAL_DATA];
+  const order = [WORKTREE_STAGE.CONTEXT_BOUNDARY, WORKTREE_STAGE.APPLICATION_SERVICE, WORKTREE_STAGE.TACTICAL_TECHNOLOGY, WORKTREE_STAGE.TACTICAL_UI, WORKTREE_STAGE.TACTICAL_API, WORKTREE_STAGE.TACTICAL_DATA];
   return { ok: errors.length === 0, errors: errors.sort((a, b) => order.indexOf(a.owner_stage) - order.indexOf(b.owner_stage)) };
 }
 
@@ -251,7 +287,8 @@ export async function checkWorkspaceDesignFreeze({ root, planSetId, requireTechn
   const tacticalDesign = await document(TACTICAL_DESIGN_DOCUMENT);
   if (requirements.text === null || tacticalDesign.text === null) return { ok: true, skipped: true, errors: [] };
   const documents = {};
-  for (const [kind, spec] of Object.entries(DOCUMENTS)) documents[kind] = await implementationDocument(root, planSetId, spec.name, draftExecutionId);
+  // A plan set from before tactical-ui owned ui.md keeps its screen trace check on the user's ui-handoff.md.
+  for (const [kind, spec] of Object.entries(DOCUMENTS)) documents[kind] = await implementationDocument(root, planSetId, spec.name, draftExecutionId) ?? (spec.legacy ? await implementationDocument(root, planSetId, spec.legacy, draftExecutionId) : null);
   const technology = await implementationDocument(root, planSetId, 'technology.md', draftExecutionId);
   const readSession = (ref) => readFile(sessionOutputPath(root, ref, { create: false }), 'utf8')
     .then(JSON.parse, (error) => { if (error.code === 'ENOENT') return null; throw error; });
@@ -261,13 +298,16 @@ export async function checkWorkspaceDesignFreeze({ root, planSetId, requireTechn
   const ui = state?.stages?.[WORKTREE_STAGE.TACTICAL_UI];
   const handoff = ui?.status === 'completed' && ui.code === 'OK' && !ui.stale && ui.result_ref ? await readSession(ui.result_ref) : null;
   const frontendApproved = handoff?.artifacts?.some((item) => item.kind === 'frontend_design_brief') === true;
+  const delivery = checkContextDelivery(await readContextMap(root, draftExecutionId), readContextDesign(tacticalDesign.text));
   if (only) {
     const { data, technology: ignored, ...rest } = documents;
     const verdict = checkDesignFreeze({ requirements: requirements.text, tacticalDesign: tacticalDesign.text, documents: rest, frontendApproved });
-    const errors = [...verdict.errors.filter((error) => error.owner_stage !== WORKTREE_STAGE.TACTICAL_DATA), ...(only === API_FREEZE_STAGE ? checkApiPlaceholders(documents.api) : [])];
+    const errors = [...verdict.errors.filter((error) => error.owner_stage !== WORKTREE_STAGE.TACTICAL_DATA), ...(only === API_FREEZE_STAGE ? checkApiPlaceholders(documents.api) : []), ...delivery];
     return { ok: errors.length === 0, errors };
   }
-  return checkDesignFreeze({ requirements: requirements.text, tacticalDesign: tacticalDesign.text, documents, frontendApproved });
+  const verdict = checkDesignFreeze({ requirements: requirements.text, tacticalDesign: tacticalDesign.text, documents, frontendApproved });
+  const errors = [...delivery, ...verdict.errors];
+  return { ok: errors.length === 0, errors };
 }
 
 export async function evaluateDesignFreezeGate({ root, input, envelope, draftExecutionId }) {

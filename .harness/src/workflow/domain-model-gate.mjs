@@ -410,6 +410,54 @@ export async function planSetDocument(root, planSetId, name, draftExecutionId) {
   catch (error) { if (error.code === 'ENOENT') return { path, text: null }; throw error; }
 }
 
+// CONTEXT-MAP.md relations carry a `전달 방식` token; a bounded context's `사용 인터페이스` row may name its `제공 컨텍스트`
+// and `전달 방식`. A relation is wrong when it stays `미정` or omits the token a contract for the same context pair declares.
+// Only declared cells holding fixed tokens are read; documents without the columns are skipped.
+export const DELIVERY_TOKENS = ['동기 조회', '비동기 이벤트', '없음', '미정'];
+const DELIVERY = '전달 방식';
+const PROVIDER = '제공 컨텍스트';
+const contextSlug = (cell) => clean(cell).split(/[\s(]/)[0];
+const pairKey = (a, b) => [a, b].sort().join(' ↔ ');
+const deliveryTokens = (cell) => clean(cell).split(/\s*[,，]\s*/).filter((token) => DELIVERY_TOKENS.includes(token));
+export function checkContextDelivery(contextMap, contexts) {
+  const contracts = new Map();
+  for (const context of contexts || []) {
+    for (const row of context.interfaces) {
+      const provider = contextSlug(row[PROVIDER]);
+      const token = deliveryTokens(row[DELIVERY]).find((item) => item !== '미정');
+      if (!provider || provider === context.id || !token) continue;
+      const key = pairKey(context.id, provider);
+      contracts.set(key, new Set([...(contracts.get(key) || []), token]));
+    }
+  }
+  const errors = [];
+  for (const table of parseTables(contextMap || '')) {
+    if (!['Upstream', 'Downstream', DELIVERY].every((name) => table.header.includes(name))) continue;
+    for (const row of table.rows) {
+      const key = pairKey(contextSlug(row['Upstream']), contextSlug(row['Downstream']));
+      const declared = contracts.get(key);
+      if (!declared) continue;
+      const tokens = deliveryTokens(row[DELIVERY]);
+      const missing = [...declared].filter((token) => !tokens.includes(token));
+      if (tokens.includes('미정') || missing.length) errors.push({
+        code: 'CONTEXT_MAP_DELIVERY_MISMATCH', id: key, owner_stage: FINAL_TACTICAL_STAGE,
+        message: `CONTEXT-MAP.md relation ${key} has \`${DELIVERY}\` ${clean(row[DELIVERY]) || '(empty)'}, but the bounded context contracts declare ${[...declared].join(', ')}; write one of ${DELIVERY_TOKENS.join(', ')} per contract (comma separated) without 미정`,
+      });
+    }
+  }
+  return errors;
+}
+
+export async function readContextMap(root, draftExecutionId) {
+  if (draftExecutionId) {
+    const { readStageDocument } = await import('./stage-documents.mjs');
+    const draft = await readStageDocument(root, 'CONTEXT-MAP.md', draftExecutionId);
+    if (draft) return draft.toString('utf8');
+  }
+  try { return await readFile(join(root, 'CONTEXT-MAP.md'), 'utf8'); }
+  catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+}
+
 // The gate on the plan set's documents of a workspace: what the command and the runner both run.
 export async function checkWorkspaceTacticalDesign({ root, planSetId, stage = FINAL_TACTICAL_STAGE, draftExecutionId }) {
   const document = (name) => planSetDocument(root, planSetId, name, draftExecutionId);
@@ -438,6 +486,7 @@ export async function checkWorkspaceTacticalDesign({ root, planSetId, stage = FI
     });
   }
   if (stage === FINAL_TACTICAL_STAGE) errors.push(...await brokenRelativeLinks({ root, path: tacticalDesign.path, text: tacticalDesign.text }));
+  if (stage === FINAL_TACTICAL_STAGE) errors.push(...checkContextDelivery(await readContextMap(root, draftExecutionId), contexts));
   return result(stage === FINAL_TACTICAL_STAGE ? errors : errors.filter((error) => error.owner_stage === stage));
 }
 

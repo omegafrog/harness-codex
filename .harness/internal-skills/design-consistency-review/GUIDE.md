@@ -7,7 +7,7 @@ model_tier: high_performance
 
 확정 전 전술 설계 문서들 사이의 불일치를 찾는 읽기 전용 검토다. 새 설계를 제안하거나 문서·코드를 수정하지 않고, 문서가 서로 모순되거나, 잘못된 곳을 인용하거나, 이미 기록된 결정이 관련 문서에 반영되지 않은 지점만 보고한다.
 
-호출자가 전달한 `workspace_root`, `plan_set_id`, `execution_id`를 사용한다. `docs/specs/<plan_set_id>/requirements.md`, `tactical-design.md`, `domain-model.md`, `docs/implementation/<plan_set_id>/technology.md`, `api.md`, `data.md`, `ui-handoff.md`와 `CONTEXT.md`, `CONTEXT-MAP.md`를 읽는다. 문서 초안은 `.io/runtime/executions/<execution_id>/document-drafts/workspace/` 아래에 있으면 그 내용을 우선한다.
+호출자가 전달한 `workspace_root`, `plan_set_id`, `execution_id`를 사용한다. `docs/specs/<plan_set_id>/requirements.md`, `tactical-design.md`, `domain-model.md`, `docs/implementation/<plan_set_id>/technology.md`, `api.md`, `data.md`, `ui.md`, `ui-handoff.md`와 `CONTEXT.md`, `CONTEXT-MAP.md`를 읽는다. 문서 초안은 `.io/runtime/executions/<execution_id>/document-drafts/workspace/` 아래에 있으면 그 내용을 우선한다.
 
 발견 종류는 다음 세 가지뿐이다.
 

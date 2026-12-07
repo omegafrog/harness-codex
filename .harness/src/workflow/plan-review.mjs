@@ -63,7 +63,7 @@ async function safeFile(root, path, executionId) {
 // (`tactical-design.md`, or the legacy name an earlier Harness gave it), the project glossary and context map, and the
 // technology, UI handoff, API and data decisions. Whichever of them exist are the review basis; nothing here needs a
 // Product or Architecture Spec.
-const DECISION_DOCUMENTS = ['technology', 'ui-handoff', 'api', 'data'];
+const DECISION_DOCUMENTS = ['technology', 'ui', 'ui-handoff', 'api', 'data'];
 export const planDesignCandidates = (planSetId) => [
   `docs/specs/${planSetId}/requirements.md`,
   `docs/specs/${planSetId}/${TACTICAL_DESIGN_DOCUMENT}`,

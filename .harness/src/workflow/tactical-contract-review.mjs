@@ -43,7 +43,7 @@ async function sourceHash(root, path) {
 // Documentation and Harness runtime are excluded from the source set; design documents are hashed separately.
 export function tacticalContractDocuments(planSetId) {
   if (!ID.test(planSetId || '')) throw new Error('Invalid plan set for tactical contract review');
-  return [`docs/specs/${planSetId}/requirements.md`, `docs/specs/${planSetId}/tactical-design.md`, `docs/specs/${planSetId}/domain-model.md`, `docs/implementation/${planSetId}/technology.md`, `docs/implementation/${planSetId}/api.md`, `docs/implementation/${planSetId}/data.md`, `docs/implementation/${planSetId}/ui-handoff.md`, 'CONTEXT.md', 'CONTEXT-MAP.md'];
+  return [`docs/specs/${planSetId}/requirements.md`, `docs/specs/${planSetId}/tactical-design.md`, `docs/specs/${planSetId}/domain-model.md`, `docs/implementation/${planSetId}/technology.md`, `docs/implementation/${planSetId}/api.md`, `docs/implementation/${planSetId}/data.md`, `docs/implementation/${planSetId}/ui.md`, `docs/implementation/${planSetId}/ui-handoff.md`, 'CONTEXT.md', 'CONTEXT-MAP.md'];
 }
 
 // The absolute file each reviewed document is read from (the draft when the execution has one, else the canonical file), or null when the draft deletes it.
@@ -133,7 +133,7 @@ export async function tacticalContractFindings({ root, executionId }) {
 
 // ---- Incremental review scope (advisory; the snapshot freshness check above is the only gate) ----
 
-const SECTION_DOCUMENTS = (planSetId) => ({ tactical_design: `docs/specs/${planSetId}/tactical-design.md`, domain_model: `docs/specs/${planSetId}/domain-model.md`, api: `docs/implementation/${planSetId}/api.md`, data: `docs/implementation/${planSetId}/data.md`, ui_handoff: `docs/implementation/${planSetId}/ui-handoff.md` });
+const SECTION_DOCUMENTS = (planSetId) => ({ tactical_design: `docs/specs/${planSetId}/tactical-design.md`, domain_model: `docs/specs/${planSetId}/domain-model.md`, api: `docs/implementation/${planSetId}/api.md`, data: `docs/implementation/${planSetId}/data.md`, ui: `docs/implementation/${planSetId}/ui.md`, ui_handoff: `docs/implementation/${planSetId}/ui-handoff.md` });
 const TECHNOLOGY = (planSetId) => `docs/implementation/${planSetId}/technology.md`;
 const REQUIREMENTS = (planSetId) => `docs/specs/${planSetId}/requirements.md`;
 const recordPath = (root, planSetId) => sessionOutputPath(root, `runtime/tactical-contract-review/${planSetId}.json`);

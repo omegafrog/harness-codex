@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { inspectWorkspace } from '../../scripts/workspace-preflight-core.mjs';
 
 const SPEC_DOCUMENTS = ['stakeholder-analysis.md', 'requirements.md', 'domain-links.json', 'tactical-design.md'];
-const IMPLEMENTATION_DOCUMENTS = ['technology.md', 'ui-handoff.md', 'api.md', 'data.md'];
+const IMPLEMENTATION_DOCUMENTS = ['technology.md', 'ui.md', 'ui-handoff.md', 'api.md', 'data.md'];
 const PROJECT_DOCUMENTS = ['CONTEXT.md', 'CONTEXT-MAP.md', 'docs/architecture/domain-model.md', '.harness/agents/EXEC.md'];
 const NOT_SOURCE = /^(\.|docs\/|CONTEXT(-MAP)?\.md$|AGENTS\.md$|CLAUDE\.md$|README)/;
 

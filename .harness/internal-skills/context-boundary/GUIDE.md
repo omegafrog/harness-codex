@@ -12,6 +12,7 @@ model_tier: high_performance
 - 실제 사용 관계의 방향과 판단 소유자가 Context Map에 맞는지 확인한다. 다른 BC의 데이터·Repository·내부 타입 접근이나 순환 의존이 있는지 계약과 호출을 읽어 점검한다.
 - Aggregate 참조가 ID를 사용하고 클래스 다이어그램이 해당 BC 모델·관계와 일치하는지 확인한다. 다른 BC에 대한 통신은 공개 계약을 통해 이루어지는지 검토한다. 지속되는 결정 링크가 실제 ADR의 근거와 일치하는지도 확인한다.
 - 요구된 동기 호출에 실제 메서드·포트·요청·응답·오류 처리가 있고 호출자가 필요한 시점에 결과를 받는지 확인한다. 비동기 흐름의 발행·수신 메서드가 같은 메시지 계약을 따르고 transaction·발행 순서·실패 결과가 요구와 일치하는지 확인한다. 관계 그래프의 기술 선택은 구현 설계에서 한다.
+- `CONTEXT-MAP.md` 관계 표에 `전달 방식` 열이 있으면, BC 인터페이스 표의 `제공 컨텍스트`·`전달 방식`이 확정한 값을 같은 컨텍스트 쌍의 관계 행에 적고 `미정`을 남기지 않는다. 다르면 게이트가 `CONTEXT_MAP_DELIVERY_MISMATCH`로 거절한다.
 - 기존 동작에 붙는 호출은 Application Service의 `기존 진입점` 표([템플릿](../domain-model/references/template.md))가 가리키는 진입점과 호출 위치가 맞는지 함께 확인한다.
 - 관계 또는 판단 소유자는 `bounded-context`, Aggregate나 그림은 `aggregate-design`, 포트와 호출은 `application-service`로 돌려보낸다. 가장 앞선 실제 소유자를 [반환 계약](../domain-model/references/deepening.md#automatic-rewind-to-the-owner)으로 지정한다.
 - 확인한 근거를 결과 요약에 기록하고 `completed / OK`를 반환한다. 실행기가 [최종 gate](../domain-model/references/deepening.md#relaunch-after-a-block)를 수행한다.
