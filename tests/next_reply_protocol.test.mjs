@@ -2,7 +2,8 @@
 import './support/trusted-codex-home.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import test from 'node:test';
 import { codexUserPrompt } from './support/codex-user-prompt.mjs';
@@ -71,27 +72,64 @@ test('Codex binds only the orchestrator\'s own child rollout that carries the to
 });
 
 test('a stage that waits for approval makes next ask with its summary and artifacts; approve spawns the following stage', async (t) => {
-  const { workspace } = await consumerWorkflow(t, REQUEST);
-  const statePath = join(workspace, '.io/runtime/orchestrator/state.json');
-  const raw = JSON.parse(await readFile(statePath, 'utf8'));
-  const current = raw.state || raw;
-  const resultRef = 'runtime/executions/bounded-context-1/result.json';
-  await mkdir(join(workspace, '.io/runtime/executions/bounded-context-1'), { recursive: true });
-  await writeFile(join(workspace, '.io', resultRef), JSON.stringify({ status: 'completed', code: 'OK', summary: '요구사항을 확정했습니다.', artifacts: ['.io/spec/requirements.md'], questions: [] }));
-  for (const id of ['stakeholder-analysis', 'subdomain-candidates', 'ubiquitous-language', 'event-storming', 'subdomain-classification', 'requirements-fix']) current.stages[id] = { status: 'completed', code: 'OK', execution_id: `${id}-1` };
-  current.stages['bounded-context'] = { status: 'completed', code: 'OK', execution_id: 'bounded-context-1', result_ref: resultRef, result_session_directory: join(workspace, '.io'), started_at: new Date().toISOString(), finished_at: new Date().toISOString() };
-  current.current_stage = 'bounded-context';
-  await writeFile(statePath, JSON.stringify(raw));
+  const flow = await consumerWorkflow(t, REQUEST);
+  const { workspace, runStage, planSetId, specDirectory, specPath } = flow;
+  const requirements = specPath('requirements.md');
+  const analysis = specPath('stakeholder-analysis.md');
+  const artifact = (path, kind) => ({ path, kind });
+  await runStage('stakeholder-analysis', {
+    files: { [analysis]: stakeholderAnalysisDocument(REQUEST), [requirements]: '# 요구사항 명세\n\n- 상태: draft\n\n## 2. 업무\n\n### 요구사항 초안\n\n- 업무 목적: 게시글 삭제\n' },
+    artifacts: [artifact(analysis, 'stakeholder_analysis'), artifact(requirements, 'requirements')],
+  });
+  await runStage('subdomain-candidates', {
+    files: { [requirements]: '# 요구사항 명세\n\n- 상태: draft\n\n## 1. 서브도메인 후보\n\n| SD | 이름 | 업무 범위 | 포함 업무 | 핵심 용어 후보 | 분리 이유(가설) | 상태 |\n|---|---|---|---|---|---|---|\n| SD-01 | 게시판 | 글 삭제 | BIZ-01 | 게시글 | 기존 영역 확장: 커뮤니티 | draft |\n\n## 2. 업무\n\n### BIZ-01 게시글 삭제 (SD-01)\n' },
+    artifacts: [artifact(requirements, 'requirements')],
+  });
+  await runStage('ubiquitous-language', {
+    files: { [requirements]: '# 요구사항 명세\n\n- 상태: draft\n\n## 3. 용어\n\n| 용어 | 뜻 | 쓰지 않을 말 |\n|---|---|---|\n| 게시글 | 회원이 올린 글 하나 | 포스트 |\n', 'CONTEXT.md': '# 프로젝트 컨텍스트\n\n| Canonical Term | Korean |\n|---|---|\n| Post | 게시글 |\n' },
+    artifacts: [artifact(requirements, 'requirements'), artifact('CONTEXT.md', 'glossary')],
+  });
+  const eventFiles = { [`${specDirectory}/diagrams/events/SD-01.events.puml`]: '@startuml\n@enduml\n', [`${specDirectory}/diagrams/events/SD-01.events.svg`]: '<svg xmlns="http://www.w3.org/2000/svg"/>\n', [`${specDirectory}/diagrams/events/cross-subdomain.events.puml`]: '@startuml\n@enduml\n', [`${specDirectory}/diagrams/events/cross-subdomain.events.svg`]: '<svg xmlns="http://www.w3.org/2000/svg"/>\n' };
+  await runStage('event-storming', {
+    files: { [requirements]: '# 요구사항 명세\n\n- 상태: draft\n\n## 4. 서브도메인 간 이벤트\n\n## 5. hotspot\n\n| HS | 질문 | 관련 BIZ | 상태 | 결정 | 출처 |\n|---|---|---|---|---|---|\n', ...eventFiles },
+    artifacts: [artifact(requirements, 'requirements'), artifact(`${specDirectory}/diagrams/events`, 'event_diagrams')],
+  });
+  await runStage('subdomain-classification', {
+    files: { [requirements]: '# 요구사항 명세\n\n- 상태: draft\n\n## 1. 서브도메인 후보\n\n| SD | 이름 | 업무 범위 | 포함 업무 | 핵심 용어 후보 | 분리 이유(가설) | 분류 | 근거 | 상태 |\n|---|---|---|---|---|---|---|---|---|\n| SD-01 | 게시판 | 글 삭제 | BIZ-01 | 게시글 | 기존 영역 확장: 커뮤니티 | core | 요청의 핵심이다 | confirmed |\n' },
+    artifacts: [artifact(requirements, 'requirements')],
+  });
+  await runStage('requirements-fix', {
+    files: { [requirements]: '# 요구사항 명세\n\n- 상태: draft\n\n- INV-01 작성자가 글을 삭제한다.\n' },
+    artifacts: [artifact(requirements, 'requirements')],
+  });
+  const fixing = await flow.beginStage('bounded-context');
+  await flow.submitStage(fixing, {
+    summary: '요구사항을 확정했습니다.',
+    files: { 'CONTEXT.md': '# 프로젝트 컨텍스트\n\n| Post | 게시글 (커뮤니티) |\n', [requirements]: '# 요구사항 명세\n\n- 상태: fixed\n\n### 1.1 바운디드 컨텍스트\n\n| BC | 포함 SD·BIZ | 책임 | 소유 규칙·데이터 | 근거 | 비교한 대안 |\n|---|---|---|---|---|---|\n| 커뮤니티 | SD-01(BIZ-01) | 글 삭제 | INV-01 | 기존 컨텍스트 확장 | 분리 안 |\n\n- INV-01 작성자가 글을 삭제한다.\n- 이벤트 흐름:\n\n  | 순서 | 이벤트 ID | 도메인 이벤트 | 공통 ID |\n  |---|---|---|---|\n  | 1 | EVT-01 | 글이 삭제됨 | - |\n', 'CONTEXT-MAP.md': '# 컨텍스트 맵\n\n| Bounded Context | Context ID | 책임 | 주 입력 | 주 출력 | 비고 |\n|---|---|---|---|---|---|\n| 커뮤니티 | community | 글 삭제 | 삭제 요청 | 게시글이 삭제됨 | accepted-target, SD-01 core |\n' },
+    artifacts: [artifact(requirements, 'requirements'), artifact('CONTEXT-MAP.md', 'context_map'), artifact('CONTEXT.md', 'glossary')],
+  });
+  const { planDomainSync } = await import(pathToFileURL(join(workspace, '.harness/src/domain/sync.mjs')));
+  const id = 'community.rule.delete-own-post';
+  const domainPlan = await planDomainSync(workspace, planSetId, {
+    schema_version: 1, links: { 'INV-01': id }, changes: [{ operation: 'create', id, reason: '확정된 작성자 제한',
+      document: { metadata: { schema_version: 1, id, owner_context: 'community', kind: 'rule', name: '게시글 삭제 권한',
+        status: 'accepted-target', aliases: [], source_refs: [`${requirements}#INV-01`], references: [],
+        statement: '작성자만 삭제한다', condition: '삭제 요청', violation_result: '삭제 거절' }, body: '# 게시글 삭제 권한\n' } }],
+  });
+  await writeFile(join(fixing.prepared.execution_directory, 'domain-sync.json'), JSON.stringify(domainPlan));
+  const fixed = flow.finishStage(fixing);
+  assert.equal(fixed.status, 0, fixed.stderr);
+  assert.equal((await state(workspace)).stages['bounded-context'].status, 'completed');
+
   const asked = harness(workspace, ['next']);
   assert.equal(asked.kind, 'ask', JSON.stringify(asked));
   assert.equal(asked.summary, '요구사항을 확정했습니다.');
-  assert.deepEqual(asked.artifacts, ['.io/spec/requirements.md']);
-  await codexUserPrompt(workspace, '요구사항 승인합니다', { prefix: '' });
-  const approved = harness(workspace, ['reply', '--text', '요구사항 승인합니다', '--intent', 'approve']);
-  // The approval is recorded and routed to the domain-model launch; this seeded state has no prepared inputs for the earlier
-  // stages, so the launch itself stops at input preparation (a full requirements run is covered by requirements_stages).
-  assert.doesNotMatch(JSON.stringify(approved), /ANSWER_REFUSED|not recorded|No stage is waiting/, JSON.stringify(approved));
-  assert.equal(harness(workspace, ['next']).kind === 'ask' && (await state(workspace)).stages['domain-model'] === undefined ? 'still-asking' : 'moved', 'still-asking');
+  assert.ok(asked.artifacts.some((path) => String(path?.path ?? path).endsWith(requirements)), JSON.stringify(asked.artifacts));
+  await codexUserPrompt(workspace, '승인', { prefix: '' });
+  const approved = harness(workspace, ['reply', '--text', '승인', '--intent', 'approve']);
+  assert.equal(approved.kind, 'spawn', JSON.stringify(approved));
+  assert.equal(approved.stage_id, 'domain-model');
+  assert.equal(approved.prompt, `harness-execution: ${approved.execution_id}`);
 });
 
 test('after the worker returns, next finishes it and spawns the next stage', async (t) => {
