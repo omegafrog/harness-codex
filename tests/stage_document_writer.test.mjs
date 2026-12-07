@@ -181,3 +181,78 @@ test('a Codex writer is told to write outputs with apply_patch', async (t) => {
   assert.match(profile, /apply_patch/);
   assert.match(profile, /\*\*\* Add File:/);
 });
+
+async function codexWriterFixture(t) {
+  const root = await fixture(t), id = 'to-ticket-codex', path = 'docs/plans/plan/ticket.md';
+  await write(join(root, '.harness/harness.yaml'), 'agents:\n  codex:\n    low_performance_model: gpt-6-luna\n    low_performance_reasoning_effort: low\n');
+  await mkdir(join(root, '.io'));
+  await write(join(root, '.io/runtime/executions', id, 'document-drafts/workspace', path), '초안\n');
+  const batch = await stageDocumentBatch({ root, input: { skill: 'to-ticket', execution_id: id }, envelope: {}, planSetId: 'plan', binding: { provider: 'codex', model: 'gpt-6-luna' }, beforeReview: true });
+  const home = await mkdtemp(join(tmpdir(), 'harness-writer-codex-home-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const { realpath } = await import('node:fs/promises');
+  const cwd = await realpath(root), parent = randomUUID();
+  const transcript = async (thread, agentPath, { done = false } = {}) => {
+    const meta = { id: thread, cwd, timestamp: new Date().toISOString(), parent_thread_id: parent, source: { subagent: { thread_spawn: { parent_thread_id: parent, depth: 1, agent_role: 'stage_document_writer', agent_path: agentPath } } } };
+    const lines = [{ type: 'session_meta', payload: meta }, { type: 'event_msg', payload: { type: 'task_started', turn_id: 't1' } }, { type: 'turn_context', payload: { turn_id: 't1', model: 'gpt-6-luna', effort: 'low' } }];
+    if (done) lines.push({ type: 'event_msg', payload: { type: 'task_complete', turn_id: 't1' } });
+    await write(join(home, 'sessions/2026/12/07', `rollout-2026-12-07T00-00-00-${thread}.jsonl`), lines.map(json).join(''));
+  };
+  return { root, id, path, batch, home, parent, transcript };
+}
+
+test('a Codex writer may read several proposals at once and apply_patch Add File its brief output', async (t) => {
+  const { root, id, batch, home, parent, transcript } = await codexWriterFixture(t);
+  const thread = randomUUID();
+  await transcript(thread, '/root/ticket_writer');
+  await bindStageDocumentWriter({ root, id, agentId: '/root/ticket_writer', workerId: 'to_ticket', parentSessionId: parent });
+  const [file] = JSON.parse(await readFile(await prepareWriterBrief(root, batch), 'utf8')).files;
+  const hook = (tool_name, tool_input) => {
+    const event = { hook_event_name: 'PreToolUse', tool_name, tool_input, cwd: root, agent_id: thread, agent_type: 'stage_document_writer', session_id: thread };
+    const result = spawnSync(process.execPath, [sourceHook.pathname], { cwd: root, input: json(event), encoding: 'utf8', env: { ...process.env, CODEX_HOME: home, CODEX_THREAD_ID: thread } });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim() ? JSON.parse(result.stdout).hookSpecificOutput : {};
+  };
+  assert.notEqual(hook('Bash', { command: `cat ${file.proposal_path} ${file.proposal_path}` }).permissionDecision, 'deny');
+  const patch = `*** Begin Patch\n*** Add File: ${file.output}\n+작성된 티켓\n*** End Patch\n`;
+  const admitted = hook('apply_patch', { command: patch });
+  assert.notEqual(admitted.permissionDecision, 'deny', admitted.permissionDecisionReason);
+  assert.equal(hook('apply_patch', { command: patch.replace(file.output, join(root, 'docs/plans/plan/ticket.md')) }).permissionDecision, 'deny');
+});
+
+test('a new writer replaces an assignment only after the previous writer stopped without submitting', async (t) => {
+  const { root, id, batch, home, parent, transcript } = await codexWriterFixture(t);
+  const first = randomUUID();
+  await transcript(first, '/root/ticket_writer');
+  await bindStageDocumentWriter({ root, id, agentId: '/root/ticket_writer', workerId: 'to_ticket', parentSessionId: parent });
+  const previous = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = home;
+  t.after(() => { process.env.CODEX_HOME = previous; });
+  const retry = { root, id, agentId: '/root/ticket_writer_retry', workerId: 'to_ticket', parentSessionId: parent };
+  const refused = await bindStageDocumentWriter(retry).then(() => null, (error) => error);
+  assert.ok(refused && refused.code !== 'EEXIST', String(refused));
+  assert.equal(refused.explained?.code, 'STAGE_DOCUMENT_WRITER_ACTIVE');
+  assert.ok(refused.explained.next.length);
+  const log = join(root, '.io/runtime/executions', id, 'subagents.jsonl');
+  await appendFile(log, json({ event: 'SubagentStop', agent_type: 'stage_document_writer', agent_id: first, session_id: parent, recorded_at: new Date().toISOString() }));
+  await assert.rejects(bindStageDocumentWriter(retry), (error) => error.explained?.code === 'STAGE_DOCUMENT_WRITER_ACTIVE');
+  await transcript(first, '/root/ticket_writer', { done: true });
+  const rebound = await bindStageDocumentWriter(retry);
+  assert.equal(rebound.agent_id, '/root/ticket_writer_retry');
+  assert.equal(JSON.parse(await readFile(join(root, '.io/runtime/executions', id, 'document-drafts/writer.json'), 'utf8')).agent_id, '/root/ticket_writer_retry');
+  assert.equal(batch.batch_id, rebound.batch_id);
+});
+
+test('write-documents before composing lists each missing output and keeps the batch for a retry', async (t) => {
+  const { root, id, batch, parent, transcript } = await codexWriterFixture(t);
+  await transcript(randomUUID(), '/root/ticket_writer');
+  await bindStageDocumentWriter({ root, id, agentId: '/root/ticket_writer', workerId: 'to_ticket', parentSessionId: parent });
+  const [file] = JSON.parse(await readFile(await prepareWriterBrief(root, batch), 'utf8')).files;
+  const error = await receiveWriterComposition({ root, id, agentId: '/root/ticket_writer' }).then(() => null, (caught) => caught);
+  assert.equal(error?.explained?.code, 'STAGE_DOCUMENTS_NOT_COMPOSED');
+  assert.match(error.message, new RegExp(`\\*\\*\\* Add File: ${file.output.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+  assert.match(error.message, /run the same command again/);
+  const drafts = join(root, '.io/runtime/executions', id, 'document-drafts');
+  assert.equal(JSON.parse(await readFile(join(drafts, 'writer.json'), 'utf8')).agent_id, '/root/ticket_writer');
+  assert.equal(JSON.parse(await readFile(join(drafts, 'batch.json'), 'utf8')).batch_id, batch.batch_id);
+});

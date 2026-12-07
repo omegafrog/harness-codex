@@ -335,11 +335,40 @@ export async function bindStageDocumentWriter({ root, id, agentId, workerId, par
   const normalized = (id) => String(id || '').replace(/^\/root\//, '');
   if (!/^[A-Za-z0-9_/-]{1,200}$/.test(agentId) || normalized(agentId) === normalized(workerId)) throw new Error('Stage document writer must be a different native subagent');
   const assignment = { execution_id: id, batch_id: batch.batch_id, agent_id: agentId, parent_session_id: parentSessionId, ...(parentAgentPath ? { parent_agent_path: parentAgentPath } : {}) };
-  try { await writeJson(batchFile(root, id, 'writer.json'), assignment); }
+  const writerPath = batchFile(root, id, 'writer.json');
+  try { await writeJson(writerPath, assignment); }
   catch (error) {
-    if (error.code !== 'EEXIST' || JSON.stringify(await readWriterAssignment(root, id)) !== JSON.stringify(assignment)) throw error;
+    if (error.code !== 'EEXIST') throw error;
+    const previous = await readWriterAssignment(root, id);
+    if (JSON.stringify(previous) === JSON.stringify(assignment)) return assignment;
+    await retireStoppedWriter(root, id, batch, previous);
+    await writeJson(writerPath, assignment);
   }
   return assignment;
+}
+
+async function retireStoppedWriter(root, id, batch, previous) {
+  const active = (why) => Object.assign(new Error(`A stage document writer is still bound to batch ${batch.batch_id}: ${why}`), {
+    explained: {
+      error: 'A stage document writer is already bound to this document batch',
+      code: 'STAGE_DOCUMENT_WRITER_ACTIVE',
+      why,
+      next: [
+        `Wait for the bound writer ${previous?.agent_id ?? '(unknown)'} to stop or let it finish write-documents`,
+        'After its native stop is recorded, rerun bind-writer for the new writer',
+      ],
+    },
+  });
+  if (previous?.execution_id !== id || previous?.batch_id !== batch.batch_id) throw active('writer.json names a different execution or batch');
+  if (await fileInfo(batchFile(root, id, 'composed.json', false))) throw active('the bound writer already submitted its composition');
+  try { await assertUnsubmittedWriterStopped(root, batch); }
+  catch (error) { throw active(error.message); }
+  const retired = batchFile(root, id, `retired-writer-${randomUUID()}`);
+  await mkdir(retired, { recursive: true });
+  for (const name of ['writer.json', 'tool-admission.json', 'composition']) {
+    const from = batchFile(root, id, name, false);
+    if (await fileInfo(from)) await rename(from, join(retired, name));
+  }
 }
 
 export async function readWriterComposition(root, id) {
@@ -434,12 +463,20 @@ export async function receiveWriterComposition({ root, id, agentId, threadId }) 
   if (!assignment || assignment.batch_id !== batch.batch_id || assignment.agent_id !== agentId) throw new Error('Stage document writer binding mismatch');
   const session = join(root, '.io');
   const entries = [];
+  const missing = [];
   for (const entry of batch.entries) {
     if (!entry.author) { entries.push(entry); continue; }
     const { base, path } = entry;
+    const output = join(sessionOutputPath(root, composedRef(id), { create: false }), base, path);
     const bytes = await currentBuffer(session, `${composedRef(id)}/${base}/${path}`);
-    if (bytes === null || !bytes.toString('utf8').trim()) throw new Error(`The stage document writer did not compose ${path}`);
+    if (bytes === null) { missing.push(output); continue; }
+    if (!bytes.toString('utf8').trim()) throw new Error(`The stage document writer did not compose ${path}`);
     entries.push({ ...entry, content: bytes.toString('base64'), after_sha256: digest(bytes) });
+  }
+  if (missing.length) {
+    const next = [...missing.map((output) => `Write ${output} with apply_patch \`*** Add File: ${output}\``), 'Then run the same write-documents command again'];
+    const message = `These stage document outputs were never composed: ${missing.join(', ')}. Write each with apply_patch (${missing.map((output) => `*** Add File: ${output}`).join('; ')}) and then run the same command again. The batch and writer assignment are kept for the retry.`;
+    throw Object.assign(new Error(message), { explained: { error: message, code: 'STAGE_DOCUMENTS_NOT_COMPOSED', why: 'write-documents ran before the writer composed every brief output', next } });
   }
   if (entries.reduce((size, item) => size + (item.content?.length || 0), 0) > maxBatchBytes) throw new Error('Composed stage documents exceed size limit');
   const result = { ...assignment, thread_id: threadId || null, proposal_sha256: batch.proposal_sha256, entries };

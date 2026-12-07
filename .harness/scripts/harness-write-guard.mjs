@@ -67,7 +67,7 @@ const workflowWorktreeOf = (cwd) => {
 const WRITER_COMMAND = /^node \.harness\/scripts\/harness-native-stage\.mjs write-documents --execution-id ([A-Za-z0-9][A-Za-z0-9_-]*) --agent-id '([A-Za-z0-9_/-]+)'$/;
 const COMPOSITION_PATH = /^([A-Za-z0-9][A-Za-z0-9_-]*)\/document-drafts\/composition\/(workspace|session)\/(.+)$/;
 const WRITER_OWNED_PATH = /\/\.io\/runtime\/executions\/[A-Za-z0-9][A-Za-z0-9_-]*\/document-drafts\/(?:composition(?:\/|$)|(?:batch|writer|writer-brief|composed|tool-admission|written|rollback)\.json$)/;
-const WRITER_SHELL_READ = /^[ \t]*cat[ \t]+(?:--[ \t]+)?(?:[A-Za-z0-9_./-]+|'[^'\r\n]+'|"[A-Za-z0-9_./ -]+")[ \t]*$/;
+const WRITER_SHELL_READ = /^[ \t]*cat[ \t]+(?:--[ \t]+)?(?:(?:[A-Za-z0-9_./-]+|'[^'\r\n]+'|"[A-Za-z0-9_./ -]+")(?:[ \t]+|$))+$/;
 // Project documents the orchestrator records itself: user guidance, the execution contract and E2E lessons.
 export const ORCHESTRATOR_DOCUMENTS = ['.harness/agents/implementation-guidance.md', '.harness/agents/testing-guidance.md', '.harness/agents/EXEC.md', '.harness/agents/execution.json', 'docs/verification/e2e-lessons.md'];
 
