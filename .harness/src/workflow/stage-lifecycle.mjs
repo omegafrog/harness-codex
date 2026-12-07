@@ -1,7 +1,7 @@
 // Stage lifecycle projection and transition table (ADR-015 section 1). Pure: no I/O, no state writes.
 // Read-only diagnostics: it documents the existing runner behaviour; no guard reads it yet.
 
-export const EXECUTION = ['idle', 'running', 'finished_ok', 'finished_blocked', 'failed', 'taken_over'];
+export const EXECUTION = ['idle', 'running', 'finished_ok', 'finished_blocked', 'failed', 'cancelled', 'taken_over'];
 export const REVISION = ['current', 'stale', 'waiting_owner', 'superseded'];
 export const APPROVAL = ['not_required', 'pending', 'granted', 'invalidated'];
 
@@ -15,6 +15,7 @@ const unmapped = (reason) => ({ unmapped: true, reason });
 //   review_dispatch_required                  -> finished_blocked
 //   failed + taken_over (stage-takeover.mjs)  -> taken_over
 //   failed                                    -> failed
+//   cancelled (harness-native-stage cancel; terminal like failed: answer-text.mjs, review-liveness.mjs) -> cancelled
 //   anything else                             -> unmapped
 export const projectExecution = (entry) => {
   if (!entry) return 'idle';
@@ -24,6 +25,7 @@ export const projectExecution = (entry) => {
   if (status === 'completed' || status === 'waiting') return code === undefined || code === 'OK' ? 'finished_ok' : 'finished_blocked';
   if (status === 'blocked' || status === 'review_dispatch_required') return 'finished_blocked';
   if (status === 'failed') return entry.taken_over ? 'taken_over' : 'failed';
+  if (status === 'cancelled') return 'cancelled';
   return unmapped(`unknown entry status ${status}`);
 };
 
@@ -97,8 +99,8 @@ export const TRANSITIONS = [
   { execution: ['finished_blocked'], revision: ['current', 'stale', 'superseded'], approval: any, command: 'reopen' },
   { execution: ['finished_blocked'], revision: ['stale', 'superseded'], approval: any, command: 'launch' },
   { execution: ['finished_blocked'], revision: ['waiting_owner'], approval: any, command: 'run-owner' },
-  { execution: ['failed'], revision: ['current', 'stale', 'superseded'], approval: any, command: 'launch' },
-  { execution: ['failed'], revision: ['waiting_owner'], approval: any, command: 'run-owner' },
+  { execution: ['failed', 'cancelled'], revision: ['current', 'stale', 'superseded'], approval: any, command: 'launch' },
+  { execution: ['failed', 'cancelled'], revision: ['waiting_owner'], approval: any, command: 'run-owner' },
   { execution: ['taken_over'], revision: ['current', 'stale', 'superseded'], approval: any, command: 'launch' },
   { execution: ['taken_over'], revision: ['waiting_owner'], approval: any, command: 'run-owner' },
 ];
@@ -108,7 +110,7 @@ export const IMPOSSIBLE = [
   { when: { execution: 'idle', revision: ['stale', 'waiting_owner', 'superseded'] }, why: 'a stale/superseded mark lives on a stored entry; idle means no entry exists' },
   { when: { execution: 'idle', approval: ['granted', 'invalidated'] }, why: 'approval is recorded on the entry the stage ran under; no entry, no recorded approval' },
   { when: { execution: 'running', approval: ['pending'] }, why: 'a pending approval gates a finished result; a running stage is not awaiting approval' },
-  { when: { execution: ['failed', 'taken_over'], approval: ['pending'] }, why: 'a failed result has nothing to approve' },
+  { when: { execution: ['failed', 'cancelled', 'taken_over'], approval: ['pending'] }, why: 'a failed or cancelled result has nothing to approve' },
   { when: { execution: 'finished_blocked', approval: ['pending'] }, why: 'a blocked result is answered, not approved' },
   { when: { execution: 'finished_ok', revision: ['waiting_owner', 'stale', 'superseded'], approval: ['pending'] }, why: 'approval is requested only for the current result' },
 ];

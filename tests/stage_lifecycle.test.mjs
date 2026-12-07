@@ -14,6 +14,8 @@ test('golden mappings from stored entry shapes', () => {
   assert.equal(projectStage({ status: 'review_dispatch_required', code: 'REVIEW_REQUIRED' }).execution, 'finished_blocked');
   assert.equal(projectStage({ status: 'failed', code: 'EXECUTION_ERROR' }).execution, 'failed');
   assert.equal(projectStage({ status: 'failed', code: 'EXECUTION_ERROR', taken_over: { session_id: 's' } }).execution, 'taken_over');
+  // Seen in an installed consumer: a stage stopped with harness-native-stage cancel.
+  assert.equal(projectStage({ status: 'cancelled', code: 'CANCELLED' }).execution, 'cancelled');
 });
 
 test('revision and approval mappings', () => {
