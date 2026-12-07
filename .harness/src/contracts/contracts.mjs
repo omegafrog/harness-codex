@@ -243,6 +243,7 @@ export async function sealContracts({ workspace_root, change_summary, no_contrac
   const errors = await validate(workspace_root, manifest, read);
   if (errors.length) throw new Error(errors.join("\n"));
   const html = await viewer(read, manifest);
+  const stage = executionId ? await import("../workflow/stage-documents.mjs") : null;
   if (stage) {
     const { sessionDirectory, sessionOutputPath } = await import("../workflow/session-output.mjs");
     const session = sessionDirectory(workspace_root, { create: false });

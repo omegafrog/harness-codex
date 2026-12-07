@@ -42,21 +42,6 @@ test('an unknown error is reported with the explicit UNCLASSIFIED_HARNESS_ERROR 
   assert.ok(explained.next.length);
 });
 
-test('a reviewed stage whose writer batches were all rejected gets the draft-ready command, not a dead end', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'harness-stage-error-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const id = 'exec-ticket-1';
-  await write(join(root, '.io/runtime/executions', id, 'document-drafts/session/runtime/to-ticket/drafts/T-1.md'), '# 티켓\n');
-  const input = { execution_id: id, skill: 'to-ticket', context: {} };
-  const error = await stageDocumentBatch({ root, input, envelope: {}, planSetId: 'plan-1', binding: { provider: 'codex' }, workerId: 'agent-1' }).then(() => null, (e) => e);
-  assert.ok(error, 'expected a refusal');
-  assert.equal(error.submission?.code, 'STAGE_DOCUMENT_WRITER_NOT_PREPARED');
-  const explained = explainError(error, { executionId: id });
-  assert.equal(explained.code, 'STAGE_DOCUMENT_WRITER_NOT_PREPARED');
-  assert.ok(explained.next.some((step) => step.includes(`draft-ready --execution-id ${id}`)), JSON.stringify(explained));
-  assert.equal(explained.user_decision, undefined);
-});
-
 test('an invalid draft submission is a gate rejection to the same worker, not a raw error', async (t) => {
   const flow = await consumerWorkflow(t, '지도를 확인합니다');
   const { started, base } = await flow.beginStage('stakeholder-analysis');

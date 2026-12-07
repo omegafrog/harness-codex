@@ -11,7 +11,6 @@ const planSetPattern = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const maxFileBytes = 4 * 1024 * 1024;
 const maxBatchBytes = 16 * 1024 * 1024;
 const maxFiles = 128;
-const reviewSkills = new Set(['to-ticket', 'sync-contracts']);
 const generatedContractPath = (path) => ['docs/contracts/manifest.json', 'docs/contracts/architecture.html'].includes(path);
 const issueDraftPath = /^runtime\/to-ticket\/drafts\/[A-Za-z0-9][A-Za-z0-9._-]*\.md$/;
 // A refusal of what a worker submitted (drafts, inline artifacts): the submitter can repair it.

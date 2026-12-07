@@ -6,8 +6,8 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { consumerWorkflow } from './support/consumer-workflow.mjs';
 import { parentRollout, childRollout, writeRollout, rolloutPath } from './support/codex-subagent-rollout.mjs';
-import { readWriterBatch } from '../.harness/src/workflow/stage-documents.mjs';
 import { TACTICAL_DESIGN_STAGES } from '../.harness/src/workflow/worktree-stages.mjs';
+import { documentDraftRoot } from '../.harness/src/workflow/stage-documents.mjs';
 
 const WORKER = '11111111-1111-4111-8111-111111111111';
 const NESTED = '22222222-2222-4222-8222-222222222222';
@@ -85,9 +85,7 @@ for (const provider of ['claude-code', 'codex']) {
   });
 }
 
-// A Codex to-ticket stage driven through the native-stage commands and the real write guard, with its document writer.
-const WRITER = '55555555-5555-4555-8555-555555555555';
-const RETRY_WRITER = '66666666-6666-4666-8666-666666666666';
+// A Codex to-ticket stage driven through the native-stage commands and the real write guard, written directly by the worker (ADR-016 D2).
 
 async function ticketStage(t) {
   const flow = await consumerWorkflow(t, '티켓을 나눈다', { provider: 'codex' });
@@ -111,121 +109,61 @@ async function ticketStage(t) {
   const orchestrator = JSON.parse(await readFile(statePath, 'utf8')).orchestrator_session_id;
   await writeRollout(rolloutPath(sessions(), orchestrator), parentRollout({ parentId: orchestrator, cwd: workspace, childId: WORKER, agentPath: '/root/worker' }));
   await writeRollout(rolloutPath(sessions(), WORKER), childRollout({ parentId: orchestrator, childId: WORKER, cwd: workspace, agentPath: '/root/worker' }).stoppedRows);
-  const drafts = join(workspace, '.io/runtime/executions', id, 'document-drafts');
   const ticket = `docs/plans/${flow.planSetId}/T-1.md`;
-  await mkdir(dirname(join(begun.started.document_draft_root, ticket)), { recursive: true });
-  await writeFile(join(begun.started.document_draft_root, ticket), '# T-1 티켓\n\n초안\n');
   const run = (action, args = [], thread = WORKER) => {
     const result = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-native-stage.mjs'), action, ...begun.base, ...args], { cwd: workspace, encoding: 'utf8', env: { ...process.env, CODEX_THREAD_ID: thread } });
     let out = null;
     for (const line of `${result.stdout}\n${result.stderr}`.trim().split('\n').reverse()) { try { out = JSON.parse(line); break; } catch { /* not JSON */ } }
     return { ...result, out };
   };
-  const writerRollout = (thread, agentPath, { done = false } = {}) => {
-    const rows = childRollout({ parentId: WORKER, childId: thread, cwd: workspace, agentPath, agentRole: 'stage_document_writer', model: 'codex-light', effort: 'minimal', depth: 2, startedAt: new Date().toISOString() });
-    return writeRollout(rolloutPath(sessions(), thread), [...rows.stoppedRows, ...(done ? [rows.completeRow(null)] : [])]);
-  };
-  const guard = (thread, tool_name, tool_input) => {
-    const event = { hook_event_name: 'PreToolUse', tool_name, tool_input, cwd: workspace, agent_id: thread, agent_type: 'stage_document_writer', session_id: thread };
-    const result = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-write-guard.mjs')], { cwd: workspace, input: JSON.stringify(event), encoding: 'utf8', env: { ...process.env, CODEX_THREAD_ID: thread } });
+  // The real write guard, driven with the PreToolUse event Codex sends for the stage worker.
+  const guard = (tool_name, tool_input) => {
+    const event = { hook_event_name: 'PreToolUse', tool_name, tool_input, cwd: workspace, agent_id: WORKER, agent_type: 'workflow_stage', session_id: WORKER };
+    const result = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-write-guard.mjs')], { cwd: workspace, input: JSON.stringify(event), encoding: 'utf8', env: { ...process.env, CODEX_THREAD_ID: WORKER } });
     assert.equal(result.status, 0, result.stderr);
     return result.stdout.trim() ? JSON.parse(result.stdout).hookSpecificOutput || {} : {};
   };
-  // The writer composes every output of its brief through apply_patch Add File, admitted by the guard.
-  const compose = async (thread, brief) => {
-    for (const file of JSON.parse(await readFile(brief, 'utf8')).files) {
-      const patch = `*** Begin Patch\n*** Add File: ${file.output}\n+# T-1 티켓\n+\n+작성됨\n*** End Patch\n`;
-      const decision = guard(thread, 'apply_patch', { command: patch });
-      assert.notEqual(decision.permissionDecision, 'deny', decision.permissionDecisionReason);
-      await mkdir(dirname(file.output), { recursive: true });
-      await writeFile(file.output, '# T-1 티켓\n\n작성됨\n');
-    }
-  };
-  const bindWriter = async (thread, agentPath) => {
-    await writerRollout(thread, agentPath);
-    return run('bind-writer', ['--agent-id', agentPath]);
-  };
+  const addFile = (path, lines) => guard('Write', { file_path: join(workspace, path), content: `${lines.join('\n')}\n` });
   const submit = () => flow.submitStage(begun, { artifacts: [{ path: ticket, kind: 'ticket' }] });
-  // Codex runs the SubagentStop hook for the writer when it stops; that record is what bind-writer checks before replacing it.
-  const stopHook = (thread) => {
-    const result = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-agent-event.mjs')], { cwd: workspace, encoding: 'utf8', env: { ...process.env, HARNESS_STAGE_EXECUTION_ID: '' }, input: JSON.stringify({ cwd: workspace, session_id: orchestrator, hook_event_name: 'SubagentStop', agent_id: thread, agent_type: 'stage_document_writer', last_assistant_message: 'done' }) });
-    assert.equal(result.status, 0, result.stderr);
-  };
-  return { flow, workspace, id, begun, drafts, ticket, run, guard, compose, bindWriter, writerRollout, submit, statePath, stopHook };
+  return { flow, workspace, id, begun, ticket, run, guard, addFile, submit, statePath };
 }
 
-test('codex to-ticket: draft-ready, bind-writer, an admitted Add File, write-documents and finish', async (t) => {
-  const { run, compose, bindWriter, submit, writerRollout } = await ticketStage(t);
-  const ready = run('draft-ready', ['--agent-id', WORKER]);
-  assert.equal(ready.status, 0, ready.stderr || ready.stdout);
-  const bound = await bindWriter(WRITER, '/root/worker/ticket_writer');
-  assert.equal(bound.status, 0, bound.stderr || bound.stdout);
-  assert.equal(bound.out.status, 'writer_bound');
-  await compose(WRITER, bound.out.writer_brief_path);
-  const written = run('write-documents', ['--agent-id', '/root/worker/ticket_writer'], WRITER);
-  assert.equal(written.status, 0, written.stderr || written.stdout);
-  assert.equal(written.out.status, 'documents_composed');
-  await submit();
-  await writerRollout(WRITER, '/root/worker/ticket_writer', { done: true });
-  // The writer composition passes stage_document_submission_check; the next gate is the independent document review.
-  const finished = run('finish');
-  assert.equal(finished.out?.gate, 'document_review_check', finished.stdout + finished.stderr);
+test('codex to-ticket worker: the real guard admits an owned write and refuses unowned and malformed ones', async (t) => {
+  const { flow, addFile, ticket } = await ticketStage(t);
+  const owned = addFile(ticket, ['# T-1 티켓', '', '작성됨']);
+  assert.notEqual(owned.permissionDecision, 'deny', owned.permissionDecisionReason);
+  const unowned = addFile(`docs/specs/${flow.planSetId}/requirements.md`, ['# 요구사항']);
+  assert.equal(unowned.permissionDecision, 'deny', JSON.stringify(unowned));
+  const malformed = addFile(`docs/plans/${flow.planSetId}/plan.json`, ['{bad']);
+  assert.equal(malformed.permissionDecision, 'deny', JSON.stringify(malformed));
 });
 
-test('codex to-ticket: write-documents before composing is refused and keeps the batch', async (t) => {
-  const { run, compose, bindWriter, submit, writerRollout } = await ticketStage(t);
-  assert.equal(run('draft-ready', ['--agent-id', WORKER]).status, 0);
-  const bound = await bindWriter(WRITER, '/root/worker/ticket_writer');
-  assert.equal(bound.status, 0, bound.stderr || bound.stdout);
-  const early = run('write-documents', ['--agent-id', '/root/worker/ticket_writer'], WRITER);
-  assert.notEqual(early.status, 0);
-  assert.equal(early.out?.code, 'STAGE_DOCUMENTS_NOT_COMPOSED', early.stdout + early.stderr);
-  await compose(WRITER, bound.out.writer_brief_path);
-  const written = run('write-documents', ['--agent-id', '/root/worker/ticket_writer'], WRITER);
-  assert.equal(written.status, 0, written.stderr || written.stdout);
+test('codex to-ticket worker: a direct write finishes with no writer and reaches the document review', async (t) => {
+  const { workspace, ticket, run, submit } = await ticketStage(t);
+  await mkdir(dirname(join(workspace, ticket)), { recursive: true });
+  await writeFile(join(workspace, ticket), '# T-1 티켓\n\n작성됨\n');
   await submit();
-  await writerRollout(WRITER, '/root/worker/ticket_writer', { done: true });
-  assert.equal(run('finish').out?.gate, 'document_review_check');
+  const finished = run('finish');
+  // The document passes the submission and ownership checks; the next refusal is the missing independent plan review.
+  assert.match(finished.stdout + finished.stderr, /independent plan review/);
+  assert.doesNotMatch(finished.stdout + finished.stderr, /stage_document_writer|draft-ready|bind-writer|write-documents/);
 });
 
-test('codex to-ticket: a stopped writer is replaced and a live writer is refused', async (t) => {
-  const { run, compose, bindWriter, submit, writerRollout, stopHook } = await ticketStage(t);
-  assert.equal(run('draft-ready', ['--agent-id', WORKER]).status, 0);
-  assert.equal((await bindWriter(WRITER, '/root/worker/ticket_writer')).status, 0);
-  const live = await bindWriter(RETRY_WRITER, '/root/worker/ticket_writer_2');
-  assert.notEqual(live.status, 0);
-  assert.equal(live.out?.code, 'STAGE_DOCUMENT_WRITER_ACTIVE', live.stdout + live.stderr);
-  await writerRollout(WRITER, '/root/worker/ticket_writer', { done: true });
-  stopHook(WRITER);
-  const replaced = await bindWriter(RETRY_WRITER, '/root/worker/ticket_writer_2');
-  assert.equal(replaced.status, 0, replaced.stderr || replaced.stdout);
-  await compose(RETRY_WRITER, replaced.out.writer_brief_path);
-  assert.equal(run('write-documents', ['--agent-id', '/root/worker/ticket_writer_2'], RETRY_WRITER).status, 0);
+test('codex to-ticket worker: a pre-D2 draft reaches the review gate without a writer', async (t) => {
+  const { workspace, id, ticket, run, submit } = await ticketStage(t);
+  const draft = join(documentDraftRoot(workspace, id), ticket);
+  await mkdir(dirname(draft), { recursive: true });
+  await writeFile(draft, '# T-1 티켓\n\n초안\n');
   await submit();
-  await writerRollout(RETRY_WRITER, '/root/worker/ticket_writer_2', { done: true });
   const finished = run('finish');
   assert.equal(finished.out?.gate, 'document_review_check', finished.stdout + finished.stderr);
+  assert.doesNotMatch(finished.stdout + finished.stderr, /STAGE_DOCUMENT_WRITER|draft-ready/);
 });
 
-test('codex to-ticket: finish without a prepared writer names draft-ready, which recovers', async (t) => {
-  const { run, compose, bindWriter, submit, writerRollout, workspace, id } = await ticketStage(t);
-  await submit();
-  const refused = run('finish');
-  assert.notEqual(refused.status, 0);
-  assert.equal(refused.out?.code, 'STAGE_DOCUMENT_WRITER_NOT_PREPARED', refused.stdout + refused.stderr);
-  assert.equal(refused.out.gate, 'stage_document_submission_check');
-  const command = refused.out.next.find((step) => step.includes(`draft-ready --execution-id ${id} --agent-id ${WORKER}`));
-  assert.ok(command, JSON.stringify(refused.out.next));
-  const ready = run('draft-ready', ['--agent-id', WORKER]);
-  assert.equal(ready.status, 0, ready.stderr || ready.stdout);
-  const batch = await readWriterBatch(workspace, id);
-  assert.equal(batch.execution_id, id);
-  const bound = await bindWriter(WRITER, '/root/worker/ticket_writer');
-  assert.equal(bound.status, 0, bound.stderr || bound.stdout);
-  await compose(WRITER, bound.out.writer_brief_path);
-  assert.equal(run('write-documents', ['--agent-id', '/root/worker/ticket_writer'], WRITER).status, 0);
-  await submit();
-  await writerRollout(WRITER, '/root/worker/ticket_writer', { done: true });
-  const finished = run('finish');
-  assert.equal(finished.out?.gate, 'document_review_check', finished.stdout + finished.stderr);
+test('the removed writer commands fail and point at next', async (t) => {
+  const { run } = await ticketStage(t);
+  for (const action of ['draft-ready', 'bind-writer', 'write-documents']) {
+    const result = run(action, ['--agent-id', WORKER]);
+    assert.notEqual(result.status, 0, action);
+  }
 });
