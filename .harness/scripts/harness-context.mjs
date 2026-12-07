@@ -117,7 +117,7 @@ try {
   // A fixed document that today's rules would refuse is reopened, not offered for approval.
   const requirementsRecheck = awaitingApproval && entry?.status === 'completed' ? recheckRequirementsBeforeApproval({ root: ctx.root, state }) : null;
   const requirementsDefaults = awaitingApproval && entry?.status === 'completed' ? requirementsDefaultsOf({ root: ctx.root, planSetId: ctx.plan_set_id }) : [];
-  const revalidationNext = entry?.status === 'completed' && entry.code === 'OK' && (staleOrder.length || awaitingApproval || awaitingDesign || !continuesWithoutApproval(stageId))
+  const revalidationNext = entry?.status === 'completed' && entry.code === 'OK' && (staleOrder.length || awaitingApproval || awaitingDesign || (state?.status === 'waiting' && !continuesWithoutApproval(stageId)))
     ? finishNext({ status: entry.status, code: entry.code, stageId, executionId: entry.execution_id, staleOrder, requirementsPresent: Boolean(awaitingApproval), requirementsRecheck, requirementsDefaults, priorApprovalAt: priorRequirementsApproval(state), requirementsApprovalCarried: carriedRequirementsApproval(state), designApprovalNeeded: awaitingDesign, designBlocker, provider: state?.orchestrator_provider || 'codex' })
     : null;
   // A tactical-ui already blocked on the frontend-design handoff is resumed from the entry summary: say what to run, not just that it can resume.
