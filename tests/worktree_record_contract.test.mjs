@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 import { runDoctor } from '../.harness/src/doctor/doctor.mjs';
 import { parseWorkflowBinding } from '../.harness/src/workflow/providers/index.mjs';
-import { withDecisionContext } from './support/decision-question.mjs';
+import { withDecisionContext, withScopeEffect } from './support/decision-question.mjs';
 
 const record = {
   schema_version: 1,
@@ -40,8 +40,8 @@ test('skill exposure migration retires old public copies for Codex and Claude sa
     execFileSync('git', ['init', '-q', root]);
     await protectLocalInstallArtifacts(root, sourceRoot);
     await updateProject({ sourceRoot, targetRoot: root, initialize: true });
-    assert.deepEqual((await readdir(join(root, '.codex/skills'))).sort(), ['eli5', 'harness-update', 'orchestrator', 'setup']);
-    assert.deepEqual((await readdir(join(root, '.claude/skills'))).sort(), ['eli5', 'harness-update', 'orchestrator', 'setup']);
+    assert.deepEqual((await readdir(join(root, '.codex/skills'))).sort(), ['eli5', 'harness-update', 'orchestrator', 'setup', 'workflow-rewind']);
+    assert.deepEqual((await readdir(join(root, '.claude/skills'))).sort(), ['eli5', 'harness-update', 'orchestrator', 'setup', 'workflow-rewind']);
     const policyPath = '.codex/skills/orchestrator/agents/openai.yaml';
     const policy = await readFile(join(root, policyPath), 'utf8');
     assert.match(policy, /policy:\s*\n\s+allow_implicit_invocation:\s*false/);
@@ -276,7 +276,8 @@ test('installed readiness checks required files without validating their content
     await writeFile(join(root, '.harness/harness.yaml'), 'agents:\n  codex:\n    low_performance_model: example\ntracker:\n  mode: local-markdown\n  local_markdown:\n    directory: docs/plans\n');
     const doctorRun = spawnSync(process.execPath, [join(root, '.harness/scripts/harness-doctor.mjs'), '--project', root, '--json'], { cwd: root, encoding: 'utf8' });
     const installedDoctor = JSON.parse(doctorRun.stdout);
-    assert.equal(doctorRun.status, 1);
+    assert.deepEqual(installedDoctor.diagnostics.filter((item) => item.severity === 'error'), []);
+    assert.equal(doctorRun.status, 0);
     assert.equal(installedDoctor.diagnostics.some((item) => item.code === 'project_preparation_required'), false, 'Doctor does not gate Harness updates on workflow preparation documents');
     assert.equal(installedDoctor.diagnostics.some((item) => item.code === 'installer_unlocked_file' && item.path.endsWith('/.harness/harness.yaml')), false);
     const { runDoctor } = await import('../.harness/src/doctor/doctor.mjs');
@@ -400,11 +401,11 @@ test('compose enters requirements workflow when project preparation documents ar
     await rm(join(root, '.harness/agents/EXEC.md'));
     await mkdir(join(root, 'docs/agents'), { recursive: true });
     await writeFile(join(root, 'docs/agents/EXEC.md'), 'legacy execution instructions');
-    git('add', 'CONTEXT.md', 'CONTEXT-MAP.md', 'docs', '.harness/agents');
+    git('add', '.gitignore', 'CONTEXT.md', 'CONTEXT-MAP.md', 'docs', '.harness/agents');
     git('-c', 'user.name=Contract', '-c', 'user.email=contract@example.test', 'commit', '-m', 'Incomplete setup');
     assert.equal((await runDoctor({ root, sourceRoot })).diagnostics.some(({ code }) => code === 'project_preparation_required'), false);
     const composed = JSON.parse(execFileSync(process.execPath, [join(root, '.harness/scripts/harness-compose-workspace.mjs'), '--root', root, '--plan-set-id', 'calculator', '--request', '계산기', '--execution-id', 'compose-1'], { cwd: root, encoding: 'utf8' }));
-    assert.equal(composed.plan_set_id, 'calculator');
+    assert.match(composed.plan_set_id, /^calculator-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
     const worktrees = git('worktree', 'list', '--porcelain').split('\n').filter((line) => line.startsWith('worktree ')).map((line) => line.slice(9));
     assert.equal(worktrees.length, 2);
     const active = JSON.parse(await readFile(join(worktrees[1], '.io/worktree.json'), 'utf8'));
@@ -434,7 +435,7 @@ test('installed compose uses the setup baseline and preserves workflow transitio
     await mkdir(legacyWorktrees);
     await (await import('node:fs/promises')).mkdir(join(root, '.harness'), { recursive: true });
     await writeFile(join(root, '.harness/harness.yaml'), `${await readFile(join(root, '.harness/harness.yaml'), 'utf8')}\nworktrees:\n  directory: ${JSON.stringify(legacyWorktrees)}\n`);
-    git('add', 'CONTEXT.md', 'CONTEXT-MAP.md', 'docs', '.harness/agents');
+    git('add', '.gitignore', 'CONTEXT.md', 'CONTEXT-MAP.md', 'docs', '.harness/agents');
     git('commit', '-m', 'setup baseline');
     const workflowBinding = { provider: 'codex', model: 'gpt-6-luna', reasoning_effort: 'medium' };
     const compose = (executionId) => JSON.parse(execFileSync(process.execPath, [join(root, '.harness/scripts/harness-compose-workspace.mjs'), '--root', root, '--plan-set-id', 'calculator', '--request', '계산기', '--execution-id', executionId], { cwd: root, encoding: 'utf8', env: { ...process.env, HARNESS_WORKFLOW_BINDING: JSON.stringify(workflowBinding) } }));
@@ -499,8 +500,8 @@ test('installed compose uses the setup baseline and preserves workflow transitio
     const sourceOrchestrator = await readFile(join(sourceRoot, '.codex/skills/orchestrator/SKILL.md'), 'utf8');
     const installedOrchestrator = await readFile(join(root, '.codex/skills/orchestrator/SKILL.md'), 'utf8');
     assert.equal(installedOrchestrator, sourceOrchestrator);
-    assert.match(installedOrchestrator, /primary checkout에서 등록된 linked worktree가 있으면 먼저 기존 worktree에서 계속할지 새 workflow를 시작할지 묻는다/);
-    assert.match(installedOrchestrator, /고른 경로로 이동해 orchestrator를 다시 호출하도록 안내한 뒤 멈춘다/);
+    assert.match(installedOrchestrator, /references\/coordination\.md/);
+    assert.match(await readFile(join(root, '.codex/skills/orchestrator/references/coordination.md'), 'utf8'), /^## linked worktree 선택$/m);
     assert.match(installedOrchestrator, /primary_workspace_root/);
     const sourceComposerGuide = await readFile(join(sourceRoot, '.harness/internal-skills/workflow-compose/GUIDE.md'), 'utf8');
     const installedComposerGuide = await readFile(join(root, '.harness/internal-skills/workflow-compose/GUIDE.md'), 'utf8');
@@ -567,7 +568,7 @@ test('installed compose uses the setup baseline and preserves workflow transitio
     const canonicalSpecDir = `docs/specs/${tree.plan_set_id}`;
     await mkdir(join(tree.workspace, canonicalSpecDir, 'architecture-reviews'), { recursive: true });
     await writeFile(join(tree.workspace, canonicalSpecDir, 'architecture-reviews/review.yaml'), 'review');
-    const questionResult = { schema_version: 1, execution_id: next.input.execution_id, skill: 'requirements-fix', status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '파일 정본', artifacts: [{ base: 'workspace', path: `${canonicalSpecDir}/architecture-reviews/review.yaml`, kind: 'architecture-decision-review', sha256: 'a'.repeat(64) }], questions: [withDecisionContext({ question_id: 'scope', title: '범위는?', options: [{ id: 'basic', label: '기본', consequence: '기본 계산' }, { id: 'scientific', label: '공학', consequence: '추가 계산' }], recommended_option_id: 'basic', rationale: '작은 범위' })], review_request: null, owner_stage: null, dependency_gap: null };
+    const questionResult = { schema_version: 1, execution_id: next.input.execution_id, skill: 'requirements-fix', status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '파일 정본', artifacts: [{ base: 'workspace', path: `${canonicalSpecDir}/architecture-reviews/review.yaml`, kind: 'architecture-decision-review', sha256: 'a'.repeat(64) }], questions: [withScopeEffect(withDecisionContext({ question_id: 'scope', title: '범위는?', options: [{ id: 'basic', label: '기본', consequence: '기본 계산' }, { id: 'scientific', label: '공학', consequence: '추가 계산' }], recommended_option_id: 'basic', rationale: '작은 범위' }))], review_request: null, owner_stage: null, dependency_gap: null };
     const { review_request: omittedReview, ...questionWithoutReview } = questionResult;
     await writeFile(join(resultDir, 'result.json'), JSON.stringify(questionWithoutReview));
     const answerEnvelope = { schema_version: 1, execution_id: next.input.execution_id, skill: 'requirements-fix', status: 'action_required', code: 'USER_DECISION_REQUIRED', result_ref: resultRefForQuestion, result: { ...questionResult, summary: '다르게 표현된 응답' } };
@@ -743,7 +744,7 @@ test('installed compose uses the setup baseline and preserves workflow transitio
     assert.throws(() => execFileSync(process.execPath, planCommand, { cwd: tree.workspace, stdio: 'pipe' }), /to-ticket requires completed\/OK tactical design stage domain-model/);
     const settledPath = join(tree.session_directory, 'runtime/orchestrator/state.json');
     const settledState = JSON.parse(await readFile(settledPath, 'utf8'));
-    for (const stage of ['domain-model', 'aggregate-design', 'application-service', 'context-boundary', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data']) settledState.stages[stage] = { status: 'completed', code: 'OK', result_ref: `runtime/executions/${stage}/result.json` };
+    for (const stage of ['domain-model', 'aggregate-design', 'application-service', 'context-boundary', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data']) settledState.stages[stage] = { status: 'completed', code: 'OK', execution_id: `seeded-${stage}`, finished_at: new Date(0).toISOString(), result_ref: `runtime/executions/${stage}/result.json`, ...(['aggregate-design', 'context-boundary'].includes(stage) ? { merged_duties: true } : {}) };
     await mkdir(join(tree.session_directory, 'runtime/executions/tactical-ui'), { recursive: true });
     await writeFile(join(tree.session_directory, 'runtime/executions/tactical-ui/result.json'), JSON.stringify({ artifacts: [], summary: 'UI 없음' }));
     await writeFile(settledPath, JSON.stringify(settledState, null, 2) + '\n');
@@ -767,8 +768,12 @@ test('installed compose uses the setup baseline and preserves workflow transitio
     const { validateSkillReturn } = await import(`file://${join(tree.workspace, '.harness/src/workflow/stage-runtime.mjs')}`);
     const specEnvelope = { schema_version: 1, execution_id: next.input.execution_id, skill: 'requirements-fix', status: 'completed', code: 'OK', result_ref: specRef, result: specResult };
     await validateSkillReturn({ root: tree.workspace, input: stageInput.input, envelope: specEnvelope });
-    assert.throws(() => execFileSync(process.execPath, [...planCommand, '--feedback', '허용되지 않는 전환 피드백'], { cwd: tree.workspace, stdio: 'pipe' }), /Feedback requires/);
-    const plan = JSON.parse(execFileSync(process.execPath, [join(tree.workspace, '.harness/scripts/harness-prepare-input.mjs'), '--verbose', '--worktree-ref', join(tree.session_directory, 'worktree.json'), '--stage-id', 'to-ticket'], { cwd: tree.workspace, encoding: 'utf8' }));
+    // The user approves tactical-data's current result in the owner conversation; to-ticket starts carry that reply verbatim.
+    const designApproval = '데이터 설계 확인했습니다. 이대로 ticket 분할을 진행해 주세요';
+    await codexUserPrompt(tree.workspace, designApproval, { prefix: '' });
+    const approvedPlan = ['--design-approved', 'true', '--approval-answer', designApproval];
+    assert.throws(() => execFileSync(process.execPath, [...planCommand, ...approvedPlan, '--feedback', '허용되지 않는 전환 피드백'], { cwd: tree.workspace, stdio: 'pipe' }), /Feedback requires/);
+    const plan = JSON.parse(execFileSync(process.execPath, [join(tree.workspace, '.harness/scripts/harness-prepare-input.mjs'), '--verbose', '--worktree-ref', join(tree.session_directory, 'worktree.json'), '--stage-id', 'to-ticket', ...approvedPlan], { cwd: tree.workspace, encoding: 'utf8' }));
     assert.equal(plan.input.context.transition.from_stage, 'requirements-fix');
     assert.equal(plan.input.context.transition.result_ref, specRef);
     const planInput = await findExecutionInput(tree.workspace, plan.input.execution_id);
@@ -1058,7 +1063,7 @@ test('compose creates input only in the worktree and leaves main without .io', a
     await writeFile(join(root, 'application.txt'), 'Application-owned content');
     await (await import('node:fs/promises')).mkdir(join(root, '.harness'), { recursive: true });
     await writeFile(join(root, '.harness/harness.yaml'), 'agents:\n  provider: codex\n  codex:\n    high_performance_model: gpt-6-luna\n    high_performance_reasoning_effort: medium\n    low_performance_model: gpt-6-luna-mini\n    low_performance_reasoning_effort: medium\n');
-    git('add', 'application.txt', 'CONTEXT.md', 'CONTEXT-MAP.md', 'docs', '.harness/agents');
+    git('add', '.gitignore', 'application.txt', 'CONTEXT.md', 'CONTEXT-MAP.md', 'docs', '.harness/agents');
     git('-c', 'user.name=Contract', '-c', 'user.email=contract@example.test', 'commit', '-m', 'Application');
     const workflowBinding = { provider: 'codex', model: 'gpt-6-luna', reasoning_effort: 'medium' };
     // A binding for a different provider than the current orchestrator is refused before creating a worktree.
@@ -1208,7 +1213,7 @@ test('installed compose starts in an existing linked worktree without replacing 
     await protectLocalInstallArtifacts(root, sourceRoot);
     await updateProject({ sourceRoot, targetRoot: root, initialize: true });
     await seedSetup(root);
-    git(root, 'add', 'CONTEXT.md', 'CONTEXT-MAP.md', 'docs', '.harness/agents');
+    git(root, 'add', '.gitignore', 'CONTEXT.md', 'CONTEXT-MAP.md', 'docs', '.harness/agents');
     git(root, 'commit', '-qm', 'setup baseline');
     git(root, 'worktree', 'add', '-qb', 'existing', workspace);
     await updateProject({ sourceRoot, targetRoot: workspace, initialize: true });
@@ -1291,7 +1296,8 @@ test('installed compose starts in an existing linked worktree without replacing 
     assert.equal(JSON.parse(active.stdout).status, 'running');
     const wrongParent = reconcile(nativeArgs, [{ agent_name: '/root/agent-1', agent_status: { failed: 'error' } }], { ...hostEnv, CODEX_THREAD_ID: 'ffffffff-ffff-4fff-8fff-ffffffffffff' });
     assert.notEqual(wrongParent.status, 0);
-    assert.match(wrongParent.stderr, /original Codex parent session/);
+    assert.equal(JSON.parse(wrongParent.stderr).code, 'RECOVERY_REFUSED');
+    assert.match(JSON.parse(wrongParent.stderr).error, /original orchestrator conversation/);
     const commandRunner = join(workspace, '.harness/scripts/harness-native-command.mjs');
     const environment = JSON.parse(execFileSync(process.execPath, [commandRunner, '--root', workspace, '--execution-id', next.input.execution_id, '--agent-id', 'agent-1', '--', process.execPath, '-e', 'process.stdout.write(JSON.stringify({ id: process.env.HARNESS_STAGE_EXECUTION_ID, root: process.env.HARNESS_WORKSPACE_ROOT, session: process.env.HARNESS_SESSION_DIR }))'], { cwd: workspace, encoding: 'utf8' }));
     assert.deepEqual(environment, { id: next.input.execution_id, root: workspace, session: result.session_directory });

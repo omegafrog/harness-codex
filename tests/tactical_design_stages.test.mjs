@@ -12,6 +12,7 @@ import { pathToFileURL } from 'node:url';
 import { updateProject } from '../.harness/src/installer/update.mjs';
 import { protectLocalInstallArtifacts } from '../.harness/src/installer/local-exclude.mjs';
 import { runDoctor } from '../.harness/src/doctor/doctor.mjs';
+import { clipRejection } from '../.harness/src/workflow/gate-rejection-clip.mjs';
 import { checkTacticalDesign } from '../.harness/src/workflow/domain-model-gate.mjs';
 import { PRE_SPEC_STAGES, REQUIREMENTS_STAGES, TACTICAL_DESIGN_STAGES, WORKTREE_STAGE } from '../.harness/src/workflow/worktree-stages.mjs';
 import { MODELS, SETUP, STAGE_TIERS, consumerWorkflow, gitIn, sourceRoot, stakeholderAnalysisDocument } from './support/consumer-workflow.mjs';
@@ -429,7 +430,10 @@ test('the runner accepts the first four tactical stages without a gate and rejec
   assert.equal(rejection.retry_input.feedback_path, rejection.feedback_path);
   assert.deepEqual(rejection.retry_input.gate_rejection.errors, rejection.errors, 'the next-input payload carries the exact rejection');
   const gateFeedback = JSON.parse(await readFile(rejection.feedback_path, 'utf8'));
-  assert.deepEqual(gateFeedback.gate_rejections, [rejection.retry_input.gate_rejection], 'the exact rejection is persisted for the same stage worker');
+  // The feedback file keeps the whole rejection; the retry input carries its clipped view (8ec1985a).
+  assert.equal(gateFeedback.gate_rejections.length, 1, 'one rejection is persisted for the same stage worker');
+  assert.deepEqual(rejection.retry_input.gate_rejection, clipRejection(gateFeedback.gate_rejections[0]), 'the retry input is the clipped persisted rejection');
+  assert.deepEqual(gateFeedback.gate_rejections[0].errors, rejection.errors, 'the persisted rejection keeps the structured errors');
   assert.ok(rejection.next.some((step) => /retry_input as the next input/.test(step)));
   assert.deepEqual(rejection.errors.map((error) => [error.owner_stage, error.code, error.id]), [
     ['aggregate-design', 'DECISION_NO_SOURCE', 'CON-01'],
@@ -442,7 +446,7 @@ test('the runner accepts the first four tactical stages without a gate and rejec
   assert.match(rejection.instruction, /Nothing was committed or recorded, and the stage is still running/);
   assert.match(rejection.instruction, /Errors whose owner_stage is aggregate-design, application-service are in sections of earlier stages/);
   assert.match(rejection.instruction, /returns blocked \/ DEPENDENCY_INCOMPLETE with result\.owner_stage aggregate-design \(the earliest stage to reopen\)/);
-  assert.match(rejection.instruction, /reopens aggregate-design itself with --reopen-for and re-runs the stale stages in order, without asking the user/);
+  assert.match(gateFeedback.gate_rejections[0].instruction, /reopens aggregate-design itself with --reopen-for and re-runs the stale stages in order, without asking the user/);
   assert.equal(treeGit('rev-parse', 'HEAD').trim(), head, 'a rejected result is not committed');
   assert.equal(existsSync(returned(boundary)), false, 'no canonical return is written');
   const running = await stageState('context-boundary');

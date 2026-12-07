@@ -139,7 +139,7 @@ test('the stage commands print only what the next step needs, and --verbose prin
   const startOutput = exec(workspace, NATIVE, ['start', '--execution-id', prepared.execution_id]);
   const started = ok(startOutput);
   assert.deepEqual(Object.keys(started).sort(), ['agent_profile', 'assignment_path', 'binding', 'document_draft_root', 'guide', 'input_path', 'next', 'output_path', 'schema_path', 'task_name']);
-  assert.equal(started.agent_profile, 'workflow_stage');
+  assert.equal(started.agent_profile, 'workflow_stage_solo', 'subdomain-candidates is a solo stage');
   assert.deepEqual(Object.keys(started.binding).sort(), ['model', 'model_tier', 'provider', 'reasoning_effort']);
   assert.equal(started.document_draft_root, join(workspace, '.io/runtime/executions', prepared.execution_id, 'document-drafts/workspace'));
   for (const path of [started.guide, started.input_path, started.schema_path, started.document_draft_root]) assert.ok(existsSync(path), path);
@@ -349,12 +349,12 @@ test('every error the orchestrator can hit in the stage flow says what happened,
   assert.equal(rejection.code, 'RESULT_REJECTED', rejected.stderr);
   assertActionable(rejection);
   await submitStage(begun, SKIPPED(analysis));
-  assert.equal(ok(finishStage(begun)).status, 'completed');
+  const finished = ok(finishStage(begun));
+  assert.equal(finished.status, 'completed');
 
-  // Finishing the same execution again is not a failure to retry: the refusal says the result is recorded.
-  const repeated = refusal(finishStage(begun), 'NOT_RUNNING');
-  assert.match(repeated.why, /already completed\/OK/);
-  assert.match(ids(repeated), /Do not run it again/);
+  // Finishing the same execution again replays the recorded compact result without recording anything again.
+  const replayed = ok(finishStage(begun));
+  assert.deepEqual(replayed, finished, 'a repeated finish replays the recorded result');
 
   // Answers, feedback and revisions that no stage state allows.
   refusal(exec(workspace, PREPARE, ['--stage-id', 'subdomain-candidates', '--answer', 'yes']), 'ANSWER_REFUSED');

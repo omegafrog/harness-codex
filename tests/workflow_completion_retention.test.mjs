@@ -1,5 +1,6 @@
 import './support/trusted-codex-home.mjs';
 import { bindNativeReviewer } from './support/native-reviewer.mjs';
+import { codexUserPrompt } from './support/codex-user-prompt.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -39,7 +40,7 @@ test('installed to-ticket completion preserves its owned worktree and visible ar
     await protectLocalInstallArtifacts(root, sourceRoot);
     await updateProject({ sourceRoot, targetRoot: root, initialize: true });
     await updateProject({ sourceRoot, targetRoot: root });
-    execFileSync('git', ['add', 'CONTEXT.md', 'CONTEXT-MAP.md', 'docs', '.harness/agents'], { cwd: root });
+    execFileSync('git', ['add', 'CONTEXT.md', 'CONTEXT-MAP.md', 'docs', '.harness/agents', '.gitignore'], { cwd: root });
     execFileSync('git', ['commit', '-m', 'Consumer setup baseline'], { cwd: root });
     tree = await createWorkflowWorktree({ workspace_root: root, plan_set_id: 'calculator' });
 
@@ -78,7 +79,7 @@ test('installed to-ticket completion preserves its owned worktree and visible ar
     assert.equal(JSON.parse(await readFile(statePath, 'utf8')).status, 'waiting');
     // The ticket stages belong to the tactical flow: the settled design and decisions precede them.
     const settledState = JSON.parse(await readFile(statePath, 'utf8'));
-    for (const stage of [...TACTICAL_DESIGN_STAGES, 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data']) settledState.stages[stage] = { status: 'completed', code: 'OK', result_ref: `runtime/executions/${stage}/result.json` };
+    for (const stage of [...TACTICAL_DESIGN_STAGES, 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data']) settledState.stages[stage] = { status: 'completed', code: 'OK', execution_id: `seeded-${stage}`, finished_at: new Date(0).toISOString(), result_ref: `runtime/executions/${stage}/result.json`, ...(stage === 'aggregate-design' || stage === 'context-boundary' ? { merged_duties: true } : {}) };
     await mkdir(join(tree.session_directory, 'runtime/executions/tactical-ui'), { recursive: true });
     await writeFile(join(tree.session_directory, 'runtime/executions/tactical-ui/result.json'), JSON.stringify({ artifacts: [], summary: 'UI 없음' }));
     await writeFile(statePath, JSON.stringify(settledState, null, 2));
@@ -109,7 +110,7 @@ test('installed to-ticket completion preserves its owned worktree and visible ar
     assert.equal(JSON.parse(await readFile(statePath, 'utf8')).current_stage, 'tracker-publish');
     const progress = JSON.parse(await readFile(join(tree.session_directory, 'runtime/orchestrator/progress.json'), 'utf8'));
     assert.equal(progress.status, 'completed');
-    assert.equal(progress.counts.completed, 14, 'four recorded stages and the ten settled design and decision stages');
+    assert.equal(progress.counts.completed, 12, 'four recorded stages and the eight settled design and decision stages');
     execFileSync(process.execPath, [...args, '--final-workflow'], { cwd: tree.workspace });
     assert.equal(JSON.parse(await readFile(statePath, 'utf8')).status, 'completed');
     assert.deepEqual(completed.worktree_retained, { state: 'preserved', workspace_root: tree.workspace });
@@ -162,7 +163,12 @@ test('installed to-ticket completion preserves its owned worktree and visible ar
       'docs/plans/calculator/replacement.md': '# Replacement plan\n',
     })) await writeFile(join(tree.workspace, path), content);
     restartState.stages['to-ticket'] = { ...restartState.stages['to-ticket'], status: 'failed', execution_id: 'failed-to-ticket', code: 'EXECUTION_ERROR', result_ref: undefined, native_managed: true, native_finished: true };
-    const prepareTicket = (...extra) => spawnSync(process.execPath, [join(tree.workspace, '.harness/scripts/harness-prepare-input.mjs'), '--verbose', '--worktree-ref', join(tree.session_directory, 'worktree.json'), '--stage-id', 'to-ticket', ...extra], { cwd: tree.workspace, encoding: 'utf8' });
+    // The user approves tactical-data's current result in the owner conversation; every to-ticket start below passes that reply verbatim.
+    const designApproval = '데이터 설계 확인했습니다. 이대로 ticket 분할을 진행해 주세요';
+    const { bindOrchestratorSession } = await import(`file://${join(tree.workspace, '.harness/src/workflow/startup-state.mjs')}`);
+    await bindOrchestratorSession({ root: tree.workspace, provider: 'codex', sessionId: tree.worktree_id });
+    await codexUserPrompt(tree.workspace, designApproval, { prefix: '' });
+    const prepareTicket = (...extra) => spawnSync(process.execPath, [join(tree.workspace, '.harness/scripts/harness-prepare-input.mjs'), '--verbose', '--worktree-ref', join(tree.session_directory, 'worktree.json'), '--stage-id', 'to-ticket', '--design-approved', 'true', '--approval-answer', designApproval, ...extra], { cwd: tree.workspace, encoding: 'utf8' });
     const freshState = structuredClone(restartState);
     delete freshState.stages['to-ticket'];
     freshState.current_stage = 'workflow-compose';
