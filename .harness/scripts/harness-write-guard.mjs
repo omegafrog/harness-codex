@@ -34,12 +34,12 @@ import { orchestratorToolLockDecision } from '../src/workflow/orchestrator-tool-
 // Without the liveness module (a partial install) every claimed reviewer counts as live, which keeps the lock as it was.
 const liveness = await import('../src/workflow/review-liveness.mjs').catch(() => null);
 const documents = await import('../src/workflow/stage-documents.mjs').catch(() => null);
+const structure = await import('../src/workflow/write-structure.mjs').catch(() => null);
 // Without the fresh-agent list (a partial install) the no-op check does not apply.
 const FRESH_AGENT_TYPES = (await import('./harness-fresh-agent.mjs').catch(() => null))?.FRESH_AGENT_TYPES ?? [];
 
 export const FILE_TOOLS = ['apply_patch', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
 const SHELL_TOOLS = ['Bash', 'exec_command', 'shell_command'];
-const DOCUMENT_WRITER = 'stage_document_writer';
 // A Claude stage worker that runs a command doing nothing (`true`, `:`, plain `echo`, a heredoc to /dev/null) spends a whole model
 // call between its last document write and its final JSON. Plain words only: no expansion, redirection, pipe or `;`/`&&`.
 const PLAIN_WORD = String.raw`(?:[^\s;&|<>$\`()\\'"]+|'[^'$\`]*'|"[^"$\`\\]*")`;
@@ -65,10 +65,6 @@ const workflowWorktreeOf = (cwd) => {
     if (dirname(root) === root) return null;
   }
 };
-const WRITER_COMMAND = /^node \.harness\/scripts\/harness-native-stage\.mjs write-documents --execution-id ([A-Za-z0-9][A-Za-z0-9_-]*) --agent-id '([A-Za-z0-9_/-]+)'$/;
-const COMPOSITION_PATH = /^([A-Za-z0-9][A-Za-z0-9_-]*)\/document-drafts\/composition\/(workspace|session)\/(.+)$/;
-const WRITER_OWNED_PATH = /\/\.io\/runtime\/executions\/[A-Za-z0-9][A-Za-z0-9_-]*\/document-drafts\/(?:composition(?:\/|$)|(?:batch|writer|writer-brief|composed|tool-admission|written|rollback)\.json$)/;
-const WRITER_SHELL_READ = /^[ \t]*cat[ \t]+(?:--[ \t]+)?(?:(?:[A-Za-z0-9_./-]+|'[^'\r\n]+'|"[A-Za-z0-9_./ -]+")(?:[ \t]+|$))+$/;
 // Project documents the orchestrator records itself: user guidance, the execution contract and E2E lessons.
 export const ORCHESTRATOR_DOCUMENTS = ['.harness/agents/implementation-guidance.md', '.harness/agents/testing-guidance.md', '.harness/agents/EXEC.md', '.harness/agents/execution.json', 'docs/verification/e2e-lessons.md'];
 
@@ -344,7 +340,10 @@ function message(path, root, how) {
   return `Harness: the orchestrator main session does not write ${relative(root, path) || path} (${how}). Product code, tests, plans, Specs and docs/contracts are written by the stage that owns them. Dispatch that stage with harness-native-stage.mjs launch --stage-id <stage>, then invoke a native subagent instead: implement-wrapper (add --feedback for a fix, including E2E test files), tactical-code for new-feature code, sync-contracts for docs/contracts, requirements-fix or the tactical design stage that owns the document for Specs, to-ticket for plans. Only files under .io/ and the project guidance documents (.harness/agents/implementation-guidance.md, .harness/agents/testing-guidance.md, .harness/agents/EXEC.md, .harness/agents/execution.json, docs/verification/e2e-lessons.md) are written from this session.`;
 }
 
-function documentDraftDecision(root, targets, executionId) {
+// ADR-016 D2: a running stage worker writes its owned documents directly. A document another stage owns is refused; an
+// owned .json or .md is checked for structure first (D6). The finish diff repeats the ownership check for writes the
+// guard cannot see.
+function stageDocumentDecision(root, targets, executionId, contentFor) {
   if (!root || !documents) return null;
   let record, state;
   try {
@@ -354,22 +353,35 @@ function documentDraftDecision(root, targets, executionId) {
     const document = JSON.parse(readFileSync(existsSync(manifest) ? manifest : join(root, '.io/runtime/orchestrator/state.json'), 'utf8'));
     state = document.state || document;
   } catch { return null; }
-  for (const [stageId, stage] of Object.entries(state.stages || {})) {
-    if (stage.status !== 'running' || !stage.native_managed || !stage.execution_id || executionId && stage.execution_id !== executionId) continue;
-    const draft = documents.documentDraftRoot(root, stage.execution_id);
-    if (!existsSync(draft)) continue;
-    for (const { path } of targets) {
-      if (!inside(root, path)) continue;
-      const logical = relative(root, path);
-      if (stageId === 'to-ticket' && /^\.io\/runtime\/to-ticket\/drafts\/[^/]+\.md$/.test(logical)) {
-        return `Harness: save the Issue brief at ${join(draft, '../session', logical.slice('.io/'.length))}. The assigned document writer will publish the batch after review.`;
-      }
-      if (inside(join(root, '.io'), path)) continue;
-      if (!documents.isStageDocumentTarget(stage.skill || stageId, record.plan_set_id, logical)) continue;
-      return `Harness: save this stage's document draft at ${join(draft, logical)}. The bound stage document writer will publish the whole batch at finish.`;
+  const running = Object.entries(state.stages || {})
+    .filter(([, stage]) => stage.status === 'running' && stage.native_managed && stage.execution_id && (!executionId || stage.execution_id === executionId))
+    .map(([stageId, stage]) => stage.skill || stageId);
+  if (!running.length) return null;
+  const planSetId = record.plan_set_id;
+  for (const target of targets) {
+    const { path } = target;
+    if (!inside(root, path) || inside(join(root, '.io'), path)) continue;
+    const logical = relative(root, path);
+    if (running.some((skill) => documents.isStageDocumentTarget(skill, planSetId, logical))) {
+      const error = structure?.writeStructureError(logical, contentFor(target));
+      if (error) return structure.writeStructureReason(error);
+      continue;
     }
+    const owners = (documents.DOCUMENT_STAGES || []).filter((stage) => documents.isStageDocumentTarget(stage, planSetId, logical));
+    if (!owners.length) continue;
+    return `Harness: ${JSON.stringify({ code: 'UNOWNED_STAGE_DOCUMENT', why: `${logical} is owned by stage ${owners.join(', ')}, not by stage ${running.join(', ')}`, fix: `Keep the change inside the documents your stage owns, or return blocked / DEPENDENCY_INCOMPLETE naming owner stage ${owners[0]}` })}`;
   }
   return null;
+}
+
+
+// The file text a Write or Edit leaves behind, or undefined when the guard cannot know it (shell, patch): those are checked at finish.
+function writtenContent(tool, input, { path }) {
+  if (tool === 'Write') return typeof input.content === 'string' ? input.content : undefined;
+  if (tool !== 'Edit' || typeof input.old_string !== 'string' || typeof input.new_string !== 'string') return undefined;
+  let current;
+  try { current = readFileSync(path, 'utf8'); } catch { return undefined; }
+  return input.replace_all ? current.split(input.old_string).join(input.new_string) : current.replace(input.old_string, () => input.new_string);
 }
 
 function toolContext(event) {
@@ -386,97 +398,6 @@ function directWritePaths(tool, input) {
   return [input.file_path, input.notebook_path].filter((path) => typeof path === 'string' && path);
 }
 
-function writerWorkspace(cwd, workspace) {
-  for (let root = canonical(workspace || cwd); ; root = dirname(root)) {
-    if (existsSync(join(root, '.io/runtime/executions'))) return root;
-    if (dirname(root) === root) throw new Error('No workspace for the stage document writer');
-  }
-}
-
-async function writerAssignment(root, id, event, env) {
-  const batch = await documents.readWriterBatch(root, id);
-  const assignment = await documents.readWriterAssignment(root, id);
-  if (!assignment || assignment.execution_id !== id || assignment.batch_id !== batch.batch_id
-      || typeof assignment.agent_id !== 'string' || event.agent_type !== DOCUMENT_WRITER) {
-    throw new Error('This tool call belongs to the bound stage document writer');
-  }
-  if (batch.binding.provider === 'claude-code') {
-    if (event.agent_id !== assignment.agent_id || event.session_id !== assignment.parent_session_id) {
-      throw new Error('This tool call belongs to the bound Claude stage document writer');
-    }
-  } else if (batch.binding.provider === 'codex') {
-    const { verifyCodexDocumentWriter } = await import('../src/workflow/native-context.mjs');
-    const threadIds = [...new Set([event.agent_id, event.session_id, env.CODEX_THREAD_ID])]
-      .filter((id) => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id) && id !== assignment.parent_session_id);
-    const expectedPath = assignment.agent_id.startsWith('/') ? assignment.agent_id : `${assignment.parent_agent_path || '/root'}/${assignment.agent_id}`;
-    if (![assignment.agent_id, expectedPath, ...threadIds].includes(event.agent_id)) {
-      throw new Error('This tool call belongs to the bound Codex stage document writer');
-    }
-    for (const threadId of threadIds) {
-      try {
-        await verifyCodexDocumentWriter({ root, assignment, batch, threadId });
-        return { batch, assignment };
-      } catch { /* The payload can carry a parent session ID as well as a child identity. */ }
-    }
-    throw new Error('Could not verify the bound Codex stage document writer transcript');
-  } else throw new Error('Unsupported stage document writer provider');
-  return { batch, assignment };
-}
-
-async function writerToolDecision(event, env, options) {
-  const tool = event.tool_name;
-  const { cwd, executionCwd, command, input } = toolContext(event);
-  try {
-    if (SHELL_TOOLS.includes(tool)) {
-      if (typeof command === 'string' && WRITER_SHELL_READ.test(command)) return {};
-      const match = typeof command === 'string' && WRITER_COMMAND.exec(command);
-      if (!match || match[0] !== command) throw new Error('Write each brief output with a direct file tool (Codex: apply_patch with \x27*** Add File: <output>\x27 per output path), then run the exact supplied write-documents command');
-      const [, id, agentId] = match;
-      const root = writerWorkspace(cwd, env.HARNESS_WORKSPACE_ROOT);
-      if (canonical(executionCwd) !== root) throw new Error('Run the bound write-documents command from its workspace');
-      const { batch, assignment } = await writerAssignment(root, id, event, env);
-      if (assignment.agent_id !== agentId) throw new Error('The write-documents command must name the bound writer');
-      if (batch.binding.provider === 'claude-code') {
-        if (tool !== 'Bash' || input.command !== command) throw new Error('Run the bound Claude write-documents command with Bash');
-        const proof = await documents.admitClaudeDocumentWriterTool({ root, id, agentId, event });
-        return { updatedInput: { ...input, command: `HARNESS_STAGE_WRITER_PROOF='${proof}' ${command}` } };
-      }
-      return {};
-    }
-
-    const root = writerWorkspace(cwd, env.HARNESS_WORKSPACE_ROOT);
-    const executionRoot = join(root, '.io/runtime/executions');
-    const paths = directWritePaths(tool, input);
-    const targets = paths.map((raw) => {
-      const path = resolve(cwd, raw);
-      const match = COMPOSITION_PATH.exec(relative(executionRoot, path));
-      if (!match || raw.split('/').includes('..')) throw new Error(`Only assigned document composition outputs are writable: ${raw}`);
-      const [, id, base, logical] = match;
-      return { id, base, logical, path, how: tool };
-    });
-    const id = targets[0]?.id;
-    if (!id || targets.some((target) => target.id !== id)) throw new Error('A write must target the assigned document composition batch');
-    const { batch } = await writerAssignment(root, id, event, env);
-    const { sessionOutputPath } = await import('../src/workflow/session-output.mjs');
-    const ref = `runtime/executions/${id}/document-drafts`;
-    const outputPath = (name) => sessionOutputPath(root, `${ref}/${name}`, { create: false });
-    if (existsSync(outputPath('composed.json'))) throw new Error('The stage document writer batch has already been submitted');
-    const brief = JSON.parse(readFileSync(outputPath('writer-brief.json'), 'utf8'));
-    if (brief.execution_id !== id || !Array.isArray(brief.files)) throw new Error('Invalid stage document writer brief');
-    for (const { base, logical, path } of targets) {
-      if (!batch.entries.some((entry) => entry.author === true && entry.base === base && entry.path === logical)
-          || !brief.files.some((file) => file.base === base && file.path === logical && file.output === path)
-          || outputPath(`composition/${base}/${logical}`) !== path || canonical(path) !== path
-          || (existsSync(path) && !lstatSync(path).isFile())) {
-        throw new Error(`Only assigned document composition outputs are writable: ${path}`);
-      }
-    }
-    return { reason: reviewLockDecision(targets, options) };
-  } catch (error) {
-    return { reason: `Harness stage document writer: ${error.message}` };
-  }
-}
-
 // Returns the deny reason, or null when the call is allowed. `options.now` fixes the clock for the reviewer liveness check and
 // `options.interrupted` receives the plan reviews whose lock was released because their reviewer vanished.
 export const ORCHESTRATOR_ONLY_REASON = 'Harness: only the main orchestrator runs harness-native-stage.mjs launch and answer; nothing was run. A subagent must not start stages: finish your own work and return your result as your final message.';
@@ -488,7 +409,6 @@ export function writeGuardDecision(event, env = process.env, options = {}) {
   const tool = event.tool_name;
   const isFileTool = FILE_TOOLS.includes(tool);
   if (!isFileTool && !SHELL_TOOLS.includes(tool)) return null;
-  if (event.agent_type === DOCUMENT_WRITER) return 'Harness: stage document writer calls require provider authorization';
   const { cwd, executionCwd, command, input } = toolContext(event);
   if (tool === 'Bash' && event.agent_id && FRESH_AGENT_TYPES.includes(event.agent_type) && isNoOpCommand(command) && workflowWorktreeOf(cwd)) return NOOP_REASON;
   // launch and answer start stage workers, which only the main orchestrator can do; a subagent returns its result instead.
@@ -508,9 +428,6 @@ export function writeGuardDecision(event, env = process.env, options = {}) {
   if (!targets.length) return null;
   const locked = reviewLockDecision(targets, options);
   if (locked) return locked;
-  if (targets.some(({ path, resolved }) => WRITER_OWNED_PATH.test(path) || WRITER_OWNED_PATH.test(resolved))) {
-    return 'Harness: stage document composition and its metadata are owned by the bound writer and native runner';
-  }
   if (env.HARNESS_STAGE_EXECUTION_ID || event.agent_id) {
     let root = canonical(env.HARNESS_WORKSPACE_ROOT || cwd);
     while (!existsSync(join(root, '.io/worktree.json'))) {
@@ -518,7 +435,7 @@ export function writeGuardDecision(event, env = process.env, options = {}) {
       if (parent === root) return null;
       root = parent;
     }
-    return documentDraftDecision(root, targets, env.HARNESS_STAGE_EXECUTION_ID);
+    return stageDocumentDecision(root, targets, env.HARNESS_STAGE_EXECUTION_ID, (target) => writtenContent(tool, input, target));
   }
   const workflows = activeWorkflows(cwd, event.session_id);
   if (!workflows.length) return null;
@@ -547,11 +464,8 @@ export async function runWriteGuardHook() {
     for await (const chunk of process.stdin) text += chunk;
     const interrupted = [];
     const event = JSON.parse(text);
-    const guardedWriter = event?.hook_event_name === 'PreToolUse' && event.agent_type === DOCUMENT_WRITER
-      && (FILE_TOOLS.includes(event.tool_name) || SHELL_TOOLS.includes(event.tool_name));
-    const { reason, updatedInput } = guardedWriter
-      ? await writerToolDecision(event, process.env, { interrupted })
-      : { reason: writeGuardDecision(event, process.env, { interrupted }) };
+    const reason = writeGuardDecision(event, process.env, { interrupted });
+    const updatedInput = null;
     if (reason || updatedInput) process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...(reason ? { permissionDecision: 'deny', permissionDecisionReason: reason } : { updatedInput }) } })}\n`);
     if (!reason && !updatedInput && event?.agent_id) {
       const notice = await import('../../.harness/src/workflow/compaction-boundary.mjs').then((module) => module.pendingCompactionNotice(event), () => null);

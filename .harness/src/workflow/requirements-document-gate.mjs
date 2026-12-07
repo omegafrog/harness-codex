@@ -229,7 +229,7 @@ export function coverage65Errors({ requirements, lines, stage, allowLegacy = fal
 // `### 6.6 빈틈 검토`: one row per gap the independent requirements_gap_reviewer returned (GAP | BIZ | 영향 | 추측해야 하는 것 | 처리 | 근거),
 // judged like 6.5: 확정 cites ids defined in that BIZ, 기본값 (only for 영향 low) an agent-sourced id, 해당 없음 a business reason. When it returned none the
 // section is one line `없음 — <reason>`. A table without the 영향 column is the older shape (accepted by allowLegacy and at bounded-context).
-const GAP_COLUMNS = ['GAP', 'BIZ', '추측해야 하는 것', '처리', '근거'];
+export const GAP_COLUMNS = ['GAP', 'BIZ', '추측해야 하는 것', '처리', '근거'];
 const isGapTable = (table) => [...GAP_COLUMNS, '영향'].every((column) => table.header.includes(column));
 const isLegacyGapTable = (table) => GAP_COLUMNS.every((column) => table.header.includes(column)) && !table.header.includes('영향');
 const GAP_HEADING = /^###[ \t]+6\.6\b/;

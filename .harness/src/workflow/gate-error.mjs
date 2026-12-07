@@ -30,6 +30,8 @@ export const GATE_ERROR_CODES = Object.freeze({
   ...codes(TECH, ['TECHNOLOGY_COVERAGE_INCOMPLETE', 'TECHNOLOGY_COVERAGE_MISSING']),
   ...codes(DATA, ['INFRASTRUCTURE_BINDING_DUPLICATE', 'INFRASTRUCTURE_BINDING_INCOMPLETE', 'INFRASTRUCTURE_BINDING_MISMATCH', 'INFRASTRUCTURE_BINDING_MISSING', 'INFRASTRUCTURE_BINDING_UNDECLARED']),
   // stage-gates (violations carry their own path)
+  // write guard and finish ownership check (ADR-016 D2, D6; the error carries its own path)
+  ...codes(null, ['UNOWNED_STAGE_DOCUMENT', 'WRITE_JSON_INVALID', 'WRITE_TABLE_COLUMNS_MISSING']),
   ...codes(null, ['missing_artifact', 'invalid_artifact', 'missing_diagram_source', 'missing_diagram_link', 'missing_diagram_artifact', 'invalid_diagram_artifact', 'decision_review_required']),
 });
 

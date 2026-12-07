@@ -37,7 +37,7 @@ const BINDING_FIELDS = ['인터페이스 경로', '구현체', '구현체 경로
 const NOT_APPLICABLE = /^해당 없음\s*[—–-]\s*\S/;
 const UNDECIDED = /^(?:미정|미확정|해당 없음|TBD|TODO|unknown|pending|n\/a)(?:[\s:—–-]|$)/i;
 const STACK_AREAS = ['runtime', 'language-build', 'server-api', 'ui', 'storage', 'storage-access', 'migration', 'transactions', 'outbound', 'unit-test-tool', 'unit-test-cli'];
-const STACK_COLUMNS = ['항목', '판정', '결정·근거'];
+export const STACK_COLUMNS = ['항목', '판정', '결정·근거'];
 
 const DOCUMENTS = Object.freeze({
   api: { name: 'api.md', owner: WORKTREE_STAGE.TACTICAL_API, key: (header) => header.some((name) => /method/i.test(name) && /path/i.test(name)), item: (row, header) => clean(row[header.find((name) => /method/i.test(name) && /path/i.test(name))]), kind: 'API endpoint', needsUseCase: true },

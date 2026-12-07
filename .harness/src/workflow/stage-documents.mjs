@@ -151,7 +151,7 @@ export function stageDocumentPolicy(skill, planSetId) {
     || ['tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'to-ticket', 'sync-contracts'].includes(skill);
 }
 
-const DOCUMENT_STAGES = [...new Set([...REQUIREMENTS_STAGES, ...TACTICAL_DESIGN_STAGES, ...TACTICAL_IMPLEMENTATION_STAGES, 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'to-ticket', 'sync-contracts'])];
+export const DOCUMENT_STAGES = [...new Set([...REQUIREMENTS_STAGES, ...TACTICAL_DESIGN_STAGES, ...TACTICAL_IMPLEMENTATION_STAGES, 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'to-ticket', 'sync-contracts'])];
 
 // Drafts the stage may not publish, each with the stages that own its path (finish turns these into one gate rejection).
 export async function unownedStageDrafts(root, skill, planSetId, executionId) {

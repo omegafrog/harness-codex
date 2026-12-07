@@ -13,7 +13,8 @@ import { executionInputAbsolutePath } from '../../.harness/src/workflow/executio
 import { recordExecutionState } from '../../.harness/src/workflow/execution-state.mjs';
 import { readExecutionInput, readSkillSessionJson, resolveAgentSandbox, resolveSkillBinding, stageAgentProfile, resolveWorkflowStage, validateSkillInput } from '../../.harness/src/workflow/stage-runtime.mjs';
 import { sessionOutputPath, stageExecutionPaths } from '../../.harness/src/workflow/session-output.mjs';
-import { archiveWriterComposition, authorsOwnDocuments, persistAuthoredBatch, assertStageDocumentWriterCompleted, assertUnsubmittedWriterStopped, authenticateWriterCommand, bindStageDocumentWriter, finishedWriterBatch, prepareStageDocumentDrafts, prepareWriterBrief, readWriterAssignment, readWriterBatch, receiveWriterComposition, rollbackStageDocumentWrite, stageDocumentBatch, stageDocumentDrafts, stageDocumentPolicy, unownedDraftInstruction, unownedStageDrafts, writeStageDocumentBatch } from '../../.harness/src/workflow/stage-documents.mjs';
+import { archiveWriterComposition, authorsOwnDocuments, persistAuthoredBatch, assertStageDocumentWriterCompleted, assertUnsubmittedWriterStopped, finishedWriterBatch, prepareWriterBrief, readWriterAssignment, readWriterBatch, rollbackStageDocumentWrite, stageDocumentBatch, stageDocumentDrafts, unownedDraftInstruction, unownedStageDrafts, writeStageDocumentBatch } from '../../.harness/src/workflow/stage-documents.mjs';
+import { snapshotStageDocuments, unownedStageChanges } from '../../.harness/src/workflow/stage-document-ownership.mjs';
 import { validateOutputFormat, writeOutputSchema } from '../../.harness/src/workflow/output-schema.mjs';
 import { writeImplementationCheckpoint } from '../../.harness/src/workflow/stage-checkpoint.mjs';
 import { preSpecOrderViolation, tacticalImplementationOrderViolation } from '../../.harness/src/workflow/worktree-stages.mjs';
@@ -371,6 +372,8 @@ try {
   }
   if (!['start', 'inspect', 'reconcile', 'recover-interrupted', 'bind', 'receive', 'draft-ready', 'bind-writer', 'write-documents', 'finish', 'fail', 'cancel'].includes(action) || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(opts['execution-id'] || '')) throw new Error('Usage: harness-native-stage.mjs launch --stage-id STAGE [prepare options] | start|inspect|reconcile|recover-interrupted|bind|receive|draft-ready|bind-writer|write-documents|finish|fail|cancel --execution-id ID [--agent-id ID] [--reason TEXT] (run inside the workflow worktree; --root and --worktree-ref are found automatically)');
   errorContext.executionId = opts['execution-id'];
+  // ADR-016 D2: stage workers write their owned documents directly; the document writer and its actions are gone.
+  if (['draft-ready', 'bind-writer', 'write-documents'].includes(action)) throw new Error(`${action} was removed: stage workers write their own documents directly and no document writer exists. Run node .harness/scripts/harness.mjs next for the next step.`);
   // --root and --worktree-ref are optional: the current worktree supplies them, and an explicit value must match it.
   const commandContext = resolveCommandContext({ root: opts.root, worktreeRef: opts['worktree-ref'] });
   if (!commandContext.worktree_ref) throw new Error(`Workflow commands require a registered linked worktree; change directory to the target worktree: no workflow worktree was found at ${commandContext.root}`);
@@ -409,7 +412,8 @@ try {
     const guide = [`.harness/internal-skills/${input.skill}/GUIDE.md`, `.codex/skills/${input.skill}/SKILL.md`, `.claude/skills/${input.skill}/SKILL.md`].find((path) => existsSync(join(root, path)));
     if (!guide) throw new Error(`Skill instruction is missing: ${input.skill}`);
     const { profile, sandbox } = await resolveAgentSandbox({ root, input, workflow, stage });
-    const documentDraft = stageDocumentPolicy(input.skill, planSetId) ? await prepareStageDocumentDrafts(root, id) : null;
+    // The finish ownership check compares the working tree against this baseline.
+    snapshotStageDocuments(root, join(paths.directory, 'document-baseline.json'));
     // A browser stage checks its role's network, a Chromium launch and (for real zoom) a headed display before any worker
     // exists; a failure is ENVIRONMENT_UNAVAILABLE with each fix and leaves the prepared execution unstarted.
     const { prepareStageBrowserEnvironment, releaseStageBrowserEnvironment } = await import('../../.harness/src/workflow/browser-environment.mjs');
@@ -418,8 +422,6 @@ try {
     try { await recordExecutionState({ root, input, binding, status: 'running', nativeClaim: true }); }
     catch (error) { if (browserEnvironment) await releaseStageBrowserEnvironment(paths.directory); throw error; }
     const started = { execution_id: id, workspace: root, input_path: await executionInputAbsolutePath(root, id), guide: join(root, guide), schema_path: paths.files.schema, output_path: paths.files.raw, agent_profile: agentProfile, sandbox, binding,
-      ...(documentDraft ? { document_draft_root: documentDraft } : {}),
-      ...(input.skill === 'requirements-fix' && documentDraft && planSetId ? { requirements_draft_path: join(documentDraft, 'docs/specs', planSetId, 'requirements.md') } : {}),
       ...(input.skill === 'requirements-fix' && input.context?.previous_document_draft_root ? { previous_document_draft_root: input.context.previous_document_draft_root } : {}),
       ...(existsSync(paths.files.answers) ? { answers_path: paths.files.answers } : {}),
       ...(browserEnvironment ? { browser_environment_path: browserEnvironment.path } : {}),
@@ -457,69 +459,6 @@ try {
       process.exit(0);
     }
     if (current?.status !== 'running' || current.execution_id !== id || !current.native_managed) throw new Error('Native stage is not running for this execution');
-    if (action === 'draft-ready') {
-      if (!reviewedDocuments(input.skill) || opts['agent-id'] !== current.native_agent_id || existsSync(paths.files.raw)) throw new Error('Only the bound plan or contract stage worker can request a writer before submitting its result');
-      const proposal = { root, input, envelope: {}, planSetId, binding, beforeReview: true };
-      let batch;
-      try { batch = await stageDocumentBatch(proposal); }
-      catch (error) {
-        if (!/changed after their writer batch/.test(error.message)) throw error;
-        const pending = await readWriterBatch(root, id);
-        const { inspectReviewHistory } = await import('../../.harness/src/workflow/review-attempts.mjs');
-        const history = await inspectReviewHistory({ root, scope: reviewScope(input.skill, planSetId) });
-        if (history.recorded_state === 'active' || history.last_native_review?.execution_id === id && history.recorded_state === 'pass') throw error;
-        const reviewed = await finishedWriterBatch(root, pending);
-        if (reviewed) await assertStageDocumentWriterCompleted(root, reviewed);
-        else await assertUnsubmittedWriterStopped(root, pending);
-        await archiveWriterComposition(root, pending);
-        batch = await stageDocumentBatch(proposal);
-      }
-      let composed = batch ? await finishedWriterBatch(root, batch) : null;
-      if (batch && !composed && await readWriterAssignment(root, id)) {
-        let stopped = false;
-        try { await assertUnsubmittedWriterStopped(root, batch); stopped = true; } catch { /* Do not replace a live or unverifiable writer. */ }
-        if (stopped) {
-          const { inspectReviewHistory } = await import('../../.harness/src/workflow/review-attempts.mjs');
-          const history = await inspectReviewHistory({ root, scope: reviewScope(input.skill, planSetId) });
-          if (history.recorded_state !== 'active' && !(history.last_native_review?.execution_id === id && history.recorded_state === 'pass')) {
-            await archiveWriterComposition(root, batch);
-            batch = await stageDocumentBatch(proposal);
-            composed = batch ? await finishedWriterBatch(root, batch) : null;
-          }
-        }
-      }
-      if (batch && !composed) await printWriterPending(root, batch);
-      else {
-        if (composed) await assertStageDocumentWriterCompleted(root, composed);
-        process.stdout.write(`${JSON.stringify({ status: 'review_ready', execution_id: id })}\n`);
-      }
-      process.exit(0);
-    }
-    if (['bind-writer', 'write-documents'].includes(action)) {
-      if (!current.native_agent_id) throw new Error('Native stage must have a bound worker before assigning a writer');
-      const agentId = opts['agent-id'];
-      let writerStep;
-      if (action === 'bind-writer') {
-        const batch = await readWriterBatch(root, id);
-        let parentSessionId = (state.state || state).orchestrator_session_id;
-        let parentAgentPath;
-        if (batch.phase === 'review' && binding.provider === 'codex') {
-          const { codexDocumentWriterParent } = await import('../../.harness/src/workflow/native-context.mjs');
-          const owner = await codexDocumentWriterParent({ root, sessionId: parentSessionId, stageAgentId: current.native_agent_id });
-          parentSessionId = owner.sessionId;
-          parentAgentPath = owner.agentPath;
-        }
-        const assignment = await bindStageDocumentWriter({ root, id, agentId, workerId: current.native_agent_id, parentSessionId, parentAgentPath });
-        const brief = await prepareWriterBrief(root, batch);
-        writerStep = { status: 'writer_bound', ...assignment, ...(brief ? { writer_brief_path: brief } : {}), writer_command: nativeCommand('write-documents', id, `--agent-id '${agentId}'`), writer_command_run_by: 'stage_document_writer', orchestrator_must_not_run_writer_command: true };
-      } else {
-        const threadId = await authenticateWriterCommand({ root, id, agentId });
-        const composition = await receiveWriterComposition({ root, id, agentId, threadId });
-        writerStep = { status: 'documents_composed', execution_id: id, documents: composition.entries.length };
-      }
-      process.stdout.write(`${JSON.stringify(writerStep)}\n`);
-      process.exit(0);
-    }
     if (action === 'inspect') {
       let observation = null;
       let codexOutcome = null;
@@ -831,7 +770,14 @@ try {
         next: [nativeCommand('draft-ready', id, `--agent-id ${current.native_agent_id}`), 'Have the stage worker dispatch the document writer the draft-ready result names, let it compose, then submit again', `Then run again: ${nativeCommand('finish', id)}`],
       } } : {}) });
     const unowned = await unownedStageDrafts(root, input.skill, planSetId, id).catch((error) => { if (!error.submission) throw error; return rejectSubmission(error); });
-    if (unowned.length) await rejectDraft({ gate: 'stage_document_ownership_check', stage: input.skill, errors: unowned.map((item) => ({ code: 'UNOWNED_STAGE_DOCUMENT', ...item })), instruction: unownedDraftInstruction(input.skill, unowned) });
+    if (unowned.length) await rejectDraft({ gate: 'stage_document_ownership_check', stage: input.skill, errors: unowned.map((item) => withFix({ code: 'UNOWNED_STAGE_DOCUMENT', why: `${item.path} is owned by stage ${item.owner_stages.join(', ') || 'none'}`, fix: `Delete ${item.path} from your draft root`, ...item })), instruction: unownedDraftInstruction(input.skill, unowned) });
+    // ADR-016 D2: documents written directly since start must be this stage's own.
+    const changedElsewhere = unownedStageChanges(root, input.skill, planSetId, join(paths.directory, 'document-baseline.json'));
+    if (changedElsewhere.length) await rejectDraft({ gate: 'stage_document_ownership_check', stage: input.skill,
+      errors: changedElsewhere.map((item) => withFix({ code: 'UNOWNED_STAGE_DOCUMENT', why: `${item.path} changed during this stage but is owned by stage ${item.owner_stages.join(', ')}`, fix: `Restore ${item.path} to its state before this stage, keep the change inside the documents stage ${input.skill} owns, or return blocked / DEPENDENCY_INCOMPLETE with owner_stage ${item.owner_stages[0]}`, ...item })),
+      instruction: `Stage ${input.skill} changed documents owned by other stages: ${changedElsewhere.map((item) => item.path).join(', ')}. Restore them, then submit again.` });
+    // Compat: an execution started before ADR-016 D2 may still hold a draft batch or draft root; the batch pipeline below applies
+    // those drafts once. With direct writes there are no drafts and stageDocumentBatch returns null.
     const batch = await stageDocumentBatch({ root, input, envelope: raw, planSetId, binding, workerId: current.native_agent_id, allowInline: Boolean(schema.properties.result.properties.artifact_contents) })
       .catch((error) => { if (!error.submission) throw error; return rejectSubmission(error); });
     writtenBatch = batch ? await finishedWriterBatch(root, batch) : null;
