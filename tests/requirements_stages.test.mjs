@@ -620,7 +620,8 @@ test('the requirements stages run in order as workflow stages and the tactical d
   const rerunResult = flow.finishStage(rerun);
   assert.equal(rerunResult.status, 0, rerunResult.stderr);
   // Requirements stages before bounded-context continue without a per-stage approval (user decision 2026-12-07).
-  assert.match(JSON.parse(rerunResult.stdout).next, /--stage-id bounded-context/);
+  // ADR-016 D1: the hint points to the next/reply loop; the runner, not the hint, picks bounded-context.
+  assert.match(JSON.parse(rerunResult.stdout).next, /Continue without asking for stage approval: `node \.harness\/scripts\/harness\.mjs next`/);
   assert.doesNotMatch(JSON.parse(rerunResult.stdout).next, /--intent approve/);
   const fixedAgain = await runStage('bounded-context', { files: { [requirements]: fixedDocument(revisedRule) }, artifacts: [artifact(requirements, 'requirements')] });
   // The user approved the first version, so this approval shows only the changed rules (not the whole summary or rule list).
