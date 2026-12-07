@@ -129,6 +129,12 @@ test('a stage that waits for approval makes next ask with its summary and artifa
   const approved = harness(workspace, ['reply', '--text', '승인', '--intent', 'approve']);
   assert.equal(approved.kind, 'spawn', JSON.stringify(approved));
   assert.equal(approved.stage_id, 'domain-model');
+  // ADR-016 D7: a fresh orchestrator session learns the last exchange from runner records only.
+  assert.equal(approved.conversation.last_reply.text, '승인');
+  assert.equal(approved.conversation.last_reply.intent, 'approve');
+  assert.equal(approved.conversation.last_ask.summary, '요구사항을 확정했습니다.');
+  assert.ok(approved.conversation.handled_as?.status, JSON.stringify(approved.conversation));
+  assert.equal(harness(workspace, ['next']).conversation.last_reply.text, '승인');
   assert.equal(approved.prompt, `harness-execution: ${approved.execution_id}`);
 });
 

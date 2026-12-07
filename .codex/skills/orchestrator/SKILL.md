@@ -21,6 +21,7 @@ primary checkout에 등록된 linked worktree가 있으면 기존 worktree 계�
 ## next/reply 루프
 
 workflow가 준비되면 `node .harness/scripts/harness.mjs next`를 실행하고 반환된 `kind`만 따른다. stage의 GUIDE·schema·산출물 본문과 Harness 소스·state 파일은 읽지 않는다.
+오케스트레이터는 턴 사이 기억이 없다고 보고, 사용자 턴마다 새 세션이어도 `next` 출력(`conversation`의 직전 질문·답 포함)에만 의존한다.
 
 - `spawn`: 주어진 `subagent_type`·`model`·`effort`와 `prompt`를 그대로 써서 서브에이전트 하나를 띄우고 끝날 때까지 기다린 뒤 다시 `next`를 실행한다.
 - `ask`: 내용을 한국어로 그대로 사용자에게 보여 주고 멈춘다. 사용자 대신 답하지 않는다. 사용자가 답하면 `node .harness/scripts/harness.mjs reply --text '<사용자 답 원문>'`에 판단한 의도를 붙인다. 실제 승인일 때만 `--intent approve`, 추천안 수용은 `--intent recommended`, 선택지 답은 `--choices '<JSON>'`이다. 수정 요청은 `--revise-text '<사용자 답 원문>' --revise-stage <stage-id>`로 넘긴다.

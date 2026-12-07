@@ -19,6 +19,7 @@ const io = join(root, '.io');
 const statePath = join(io, 'runtime/orchestrator/state.json');
 const pendingPath = join(io, 'runtime/orchestrator/next-pending.json');
 const repairsPath = join(io, 'runtime/orchestrator/next-repairs.json');
+const lastReplyPath = join(io, 'runtime/orchestrator/last-reply.json');
 const SEQUENCE = [...PRE_SPEC_STAGES, ...TACTICAL_DESIGN_STAGES.filter((id) => !PRE_SPEC_STAGES.includes(id)), ...TACTICAL_IMPLEMENTATION_STAGES];
 
 const readJson = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
@@ -57,9 +58,43 @@ function ask(pending) {
 }
 
 // Codex: the worker's thread is the orchestrator's direct child rollout whose first user message carries the execution token.
+// A rebound orchestrator (ADR-016 D7) may find a worker its previous session spawned, so earlier parents are searched too.
 async function codexThreadOf(state, entry) {
   const { findCodexChildByToken } = await import('../src/workflow/native-context.mjs');
-  return findCodexChildByToken({ root, parentSessionId: state.orchestrator_session_id, since: entry.started_at, token: `harness-execution: ${entry.execution_id}` });
+  for (const parent of [state.orchestrator_session_id, ...(state.previous_orchestrator_session_ids || []).slice().reverse()]) {
+    const thread = parent && await findCodexChildByToken({ root, parentSessionId: parent, since: entry.started_at, token: `harness-execution: ${entry.execution_id}` });
+    if (thread) return thread;
+  }
+  return null;
+}
+
+// ADR-016 D7: each user turn may start a fresh orchestrator session. The session running next/reply inside this worktree
+// becomes the recorded orchestrator (state, .io/worktree.json) and the change is logged as `orchestrator_session_rebound`.
+async function rebindOrchestrator() {
+  if (process.env.HARNESS_STAGE_EXECUTION_ID) return;
+  const raw = readJson(statePath);
+  const state = raw?.state || raw;
+  if (!state || state.status === 'completed') return;
+  const { callerConversation } = await import('../src/workflow/worker-outcome.mjs');
+  const caller = await callerConversation(root).catch(() => null);
+  const provider = state.orchestrator_provider || 'codex';
+  if (!caller?.sessionId || caller.provider !== provider || caller.sessionId === state.orchestrator_session_id) return;
+  const previous = state.orchestrator_session_id || null;
+  const next = { ...state, orchestrator_session_id: caller.sessionId, ...(provider === 'codex' ? { codex_session_id: caller.sessionId } : {}), previous_orchestrator_session_ids: [...(state.previous_orchestrator_session_ids || []), ...(previous ? [previous] : [])] };
+  writeJson(statePath, raw?.state ? { ...raw, state: next } : next);
+  try {
+    const { recordWorkflowSession } = await import('../src/workflow/worktrees.mjs');
+    await recordWorkflowSession({ workspace_root: root, key: 'orchestrator', session_id: caller.sessionId, execution_id: state.stages?.[state.current_stage]?.execution_id || 'orchestrator-rebind', provider });
+  } catch { /* the state rebinding stands; the worktree record is refreshed on the next entry */ }
+  const { appendStageEventsBestEffort } = await import('../src/workflow/stage-events.mjs');
+  await appendStageEventsBestEffort(io, [{ kind: 'orchestrator_session_rebound', provider, previous_session_id: previous, session_id: caller.sessionId }]);
+}
+
+// What the user was last asked and answered, from runner records only (ADR-016 D7). No wording is interpreted.
+function conversation() {
+  const last = readJson(lastReplyPath);
+  const pending = readJson(pendingPath);
+  return { last_ask: pending || last?.asked || null, last_reply: last?.reply || null, handled_as: last?.handled_as || null };
 }
 
 // Whether the bound worker of a running stage ended without a result: an API error, a quiet transcript, or a finished run.
@@ -155,8 +190,17 @@ async function next() {
   return following ? launch(following) : { kind: 'done' };
 }
 
+function replyOf(args) {
+  const value = (flag) => { const at = args.indexOf(flag); return at >= 0 ? args[at + 1] ?? null : null; };
+  let choices = value('--choices');
+  try { choices = choices === null ? null : JSON.parse(choices); } catch { /* kept verbatim */ }
+  return { text: value('--text') ?? value('--revise-text'), intent: value('--intent') ?? (choices !== null ? 'choices' : value('--revise-stage') ? 'revise' : null), choices, revise_stage: value('--revise-stage') };
+}
+
 async function reply(args) {
+  const asked = readJson(pendingPath);
   const run = native(['answer', ...args]);
+  writeJson(lastReplyPath, { at: new Date().toISOString(), asked, reply: replyOf(args), handled_as: run.ok ? { status: run.out.status ?? null, stage_id: run.out.stage_id ?? asked?.stage_id ?? null } : { status: 'rejected', reason: String(run.out?.message || run.error).slice(0, 500) } });
   if (!run.ok) return recover('ANSWER_FAILED', run.out?.message || run.error, 'Ask the user again or run `node .harness/scripts/harness.mjs next`.');
   try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ }
   if (run.out.status === 'launched') return launched(run.out);
@@ -166,9 +210,10 @@ async function reply(args) {
 try {
   const [command, ...args] = process.argv.slice(2);
   let result;
-  if (command === 'next' && args.length === 0) result = await next();
-  else if (command === 'reply' && (args.includes('--text') || args.includes('--revise-text'))) result = await reply(args);
+  if (command === 'next' && args.length === 0) { await rebindOrchestrator(); result = await next(); }
+  else if (command === 'reply' && (args.includes('--text') || args.includes('--revise-text'))) { await rebindOrchestrator(); result = await reply(args); }
   else { process.stderr.write(`${USAGE}\n`); process.exit(2); }
+  result = { ...result, conversation: conversation() };
   process.stdout.write(`${JSON.stringify(result)}\n`);
 } catch (error) {
   process.stdout.write(`${JSON.stringify(recover('INTERNAL', error.message))}\n`);

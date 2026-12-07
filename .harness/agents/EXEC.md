@@ -205,7 +205,7 @@ E2E caller/runner는 `.harness/internal-skills/e2e-test/references/failure-learn
 
 ### 소비자 테스트 저장소의 workflow 재실행
 
-Claude Code 비대화식 실행/재개는 대상 저장소를 cwd로 `node .claude/harness/scripts/harness-claude-orchestrator.mjs '/orchestrator <요청>'` 또는 `... --resume '<session-id>' '/orchestrator <요청>'`을 사용한다. 이 wrapper는 메인 Claude에 `bypassPermissions`를 지정하므로 명시적으로 승인된 작업에만 쓴다. Stage 권한은 별도 실행 계약을 따른다. `session_verified: false`면 세션 확인을 요구하는 workflow를 대기한다.
+Claude Code 비대화식 실행/재개는 대상 저장소를 cwd로 `node .claude/harness/scripts/harness-claude-orchestrator.mjs '/orchestrator <요청>'` 또는 `... --resume '<session-id>' '/orchestrator <요청>'`을 사용한다. wrapper는 `--resume`/`--continue`를 넘길 때만 이어 쓰고 기본은 새 세션이다. 이 wrapper는 메인 Claude에 `bypassPermissions`를 지정하므로 명시적으로 승인된 작업에만 쓴다. Stage 권한은 별도 실행 계약을 따른다. `session_verified: false`면 세션 확인을 요구하는 workflow를 대기한다.
 
 사용자가 소비자 workflow 재실행을 요청하면 `/home/jiwoo/workspace/harness-test`가 Git `main`의 clean 상태인지, 설치된 Harness 버전과 Doctor 결과가 적절한지 먼저 확인한다. 기존 linked worktree 정리는 명시적으로 요청된 경우에만 수행한다. 삭제 전 각 worktree의 tracked·untracked 변경과 `.io`를 포함한 전체 내용을 백업하고 백업을 검증한다. 다른 저장소의 worktree는 건드리지 않는다.
 
@@ -249,7 +249,7 @@ node -e 'const p=require("node:path"),e=process.env,b=JSON.parse(e.HARNESS_WORKF
 
 첫 두 호출은 아래의 정확한 prompt와 `--json --model gpt-6-luna`, reasoning `medium`, `approval_policy="never"`, auto-compact 140000(CLI `-c`가 worktree 기본값 100000보다 우선하는 비교 설정), `features.subagent_default_context_limits=false`, `--sandbox danger-full-access`, `-C <workspace>`를 사용한다. stdin은 `</dev/null`로 닫는다. Hook 신뢰를 검토한 경우에만 hook bypass를 추가한다.
 
-`codex exec resume`은 `--sandbox`, `--add-dir`, `-C`를 받지 않는다. resume은 대상 worktree를 cwd로 실행하고 아래 override를 항상 포함한다. 질문이나 승인에 대한 실제 사용자 답변을 그대로 넘겨 스킬을 호출한다. [orchestrator 스킬](../../.codex/skills/orchestrator/SKILL.md)
+사용자 턴마다 새 `codex exec` 세션을 시작해도 되며, worktree 안의 `next`/`reply`가 orchestrator 세션을 다시 기록한다. `codex exec resume`은 `--sandbox`, `--add-dir`, `-C`를 받지 않는다. resume은 대상 worktree를 cwd로 실행하고 아래 override를 항상 포함한다. 질문이나 승인에 대한 실제 사용자 답변을 그대로 넘겨 스킬을 호출한다. [orchestrator 스킬](../../.codex/skills/orchestrator/SKILL.md)
 
 ```bash
 codex exec resume --json --model gpt-6-luna \
