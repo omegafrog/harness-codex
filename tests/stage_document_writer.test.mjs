@@ -140,3 +140,30 @@ test('only the stages whose documents are reviewed before they finish keep an in
   for (const skill of ['to-ticket', 'sync-contracts']) assert.equal(authorsOwnDocuments(skill), false, skill);
   for (const skill of ['stakeholder-analysis', 'event-storming', 'domain-model', 'tactical-api', 'tactical-data']) assert.equal(authorsOwnDocuments(skill), true, skill);
 });
+
+test('a draft the stage does not own is a gate rejection naming each path and its owner stages, not a raw error', async (t) => {
+  const flow = await consumerWorkflow(t, '지도를 확인합니다');
+  const { started, base } = await flow.beginStage('stakeholder-analysis');
+  const stage = flow.specDirectory + '/stakeholder-analysis.md';
+  const run = (action, args = []) => spawnSync(process.execPath, [join(flow.workspace, '.harness/scripts/harness-native-stage.mjs'), action, ...base, ...args], { cwd: flow.workspace, encoding: 'utf8' });
+  await write(join(started.document_draft_root, stage), stakeholderAnalysisDocument(flow.request));
+  await write(join(started.document_draft_root, 'CONTEXT-MAP.md'), '# map\n');
+  await write(join(started.document_draft_root, 'docs/contracts/x.md'), '# x\n');
+  await flow.submitStage({ stage: 'stakeholder-analysis', started }, { artifacts: [{ path: stage, kind: 'stakeholder_analysis' }] });
+  const head = flow.treeGit('rev-parse', 'HEAD');
+  const rejected = run('finish');
+  assert.equal(rejected.status, 1, rejected.stderr);
+  const out = JSON.parse(rejected.stdout);
+  assert.equal(out.status, 'gate_error');
+  assert.equal(out.code, 'GATE_ERROR');
+  assert.equal(out.gate, 'stage_document_ownership_check');
+  assert.deepEqual(out.errors.map((e) => [e.code, e.path]), [['UNOWNED_STAGE_DOCUMENT', 'CONTEXT-MAP.md'], ['UNOWNED_STAGE_DOCUMENT', 'docs/contracts/x.md']]);
+  assert.deepEqual(out.errors[0].owner_stages, ['bounded-context', 'context-boundary']);
+  assert.deepEqual(out.errors[1].owner_stages, ['sync-contracts']);
+  assert.match(out.instruction, /CONTEXT-MAP\.md \(owned by bounded-context, context-boundary\)/);
+  assert.equal(flow.treeGit('rev-parse', 'HEAD'), head);
+  await rm(join(started.document_draft_root, 'CONTEXT-MAP.md'));
+  await rm(join(started.document_draft_root, 'docs/contracts/x.md'));
+  const finished = run('finish');
+  assert.equal(finished.status, 0, finished.stderr || finished.stdout);
+});

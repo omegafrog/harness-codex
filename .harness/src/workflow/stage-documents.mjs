@@ -6,7 +6,7 @@ import { parseYaml } from '../eval/yaml.mjs';
 import { providerAgents } from './agent-config.mjs';
 import { modelBelongsToProvider } from './providers/index.mjs';
 import { sessionOutputPath } from './session-output.mjs';
-import { REQUIREMENTS_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_DESIGN_DOCUMENT, LEGACY_TACTICAL_DESIGN_DOCUMENT } from './worktree-stages.mjs';
+import { REQUIREMENTS_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES, TACTICAL_DESIGN_DOCUMENT, LEGACY_TACTICAL_DESIGN_DOCUMENT } from './worktree-stages.mjs';
 
 const digest = (content) => createHash('sha256').update(content).digest('hex');
 const executionPattern = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
@@ -143,6 +143,25 @@ export function stageDocumentPolicy(skill, planSetId) {
   return isStageDocumentTarget(skill, planSetId, `docs/specs/${planSetId}/requirements.md`)
     || TACTICAL_DESIGN_STAGES.includes(skill)
     || ['tactical-technology', 'tactical-api', 'tactical-data', 'to-ticket', 'sync-contracts'].includes(skill);
+}
+
+const DOCUMENT_STAGES = [...new Set([...REQUIREMENTS_STAGES, ...TACTICAL_DESIGN_STAGES, ...TACTICAL_IMPLEMENTATION_STAGES, 'tactical-technology', 'tactical-api', 'tactical-data', 'to-ticket', 'sync-contracts'])];
+
+// Drafts the stage may not publish, each with the stages that own its path (finish turns these into one gate rejection).
+export async function unownedStageDrafts(root, skill, planSetId, executionId) {
+  const unowned = [];
+  for (const { path } of await stageDocumentDrafts(root, executionId)) {
+    if (!isStageDocumentTarget(skill, planSetId, path)) unowned.push({ path, owner_stages: DOCUMENT_STAGES.filter((stage) => stage !== skill && isStageDocumentTarget(stage, planSetId, path)) });
+  }
+  for (const path of await draftFiles(root, executionId, 'session')) {
+    if (skill !== 'to-ticket' || !issueDraftPath.test(path)) unowned.push({ path: `session/${path}`, owner_stages: skill !== 'to-ticket' && issueDraftPath.test(path) ? ['to-ticket'] : [] });
+  }
+  return unowned;
+}
+
+export function unownedDraftInstruction(skill, unowned) {
+  const list = unowned.map(({ path, owner_stages: owners }) => `${path} (owned by ${owners.length ? owners.join(', ') : 'no workflow stage'})`).join('; ');
+  return `Stage ${skill} may publish only its own documents, but its draft root holds: ${list}. Delete each of these drafts from your draft root. Keep the change inside the documents your stage owns, or, if the change belongs to an owner stage, return blocked / DEPENDENCY_INCOMPLETE naming that owner stage and the dependency gap instead of drafting its document. Then submit again.`;
 }
 
 export async function prepareStageDocumentDrafts(root, executionId) {

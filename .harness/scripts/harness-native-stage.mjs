@@ -12,7 +12,7 @@ import { executionInputAbsolutePath } from '../../.harness/src/workflow/executio
 import { recordExecutionState } from '../../.harness/src/workflow/execution-state.mjs';
 import { readExecutionInput, readSkillSessionJson, resolveAgentSandbox, resolveSkillBinding, stageAgentProfile, resolveWorkflowStage, validateSkillInput } from '../../.harness/src/workflow/stage-runtime.mjs';
 import { sessionOutputPath, stageExecutionPaths } from '../../.harness/src/workflow/session-output.mjs';
-import { archiveWriterComposition, authorsOwnDocuments, persistAuthoredBatch, assertStageDocumentWriterCompleted, assertUnsubmittedWriterStopped, authenticateWriterCommand, bindStageDocumentWriter, finishedWriterBatch, prepareStageDocumentDrafts, prepareWriterBrief, readWriterAssignment, readWriterBatch, receiveWriterComposition, rollbackStageDocumentWrite, stageDocumentBatch, stageDocumentDrafts, stageDocumentPolicy, writeStageDocumentBatch } from '../../.harness/src/workflow/stage-documents.mjs';
+import { archiveWriterComposition, authorsOwnDocuments, persistAuthoredBatch, assertStageDocumentWriterCompleted, assertUnsubmittedWriterStopped, authenticateWriterCommand, bindStageDocumentWriter, finishedWriterBatch, prepareStageDocumentDrafts, prepareWriterBrief, readWriterAssignment, readWriterBatch, receiveWriterComposition, rollbackStageDocumentWrite, stageDocumentBatch, stageDocumentDrafts, stageDocumentPolicy, unownedDraftInstruction, unownedStageDrafts, writeStageDocumentBatch } from '../../.harness/src/workflow/stage-documents.mjs';
 import { validateOutputFormat, writeOutputSchema } from '../../.harness/src/workflow/output-schema.mjs';
 import { writeImplementationCheckpoint } from '../../.harness/src/workflow/stage-checkpoint.mjs';
 import { preSpecOrderViolation, tacticalImplementationOrderViolation } from '../../.harness/src/workflow/worktree-stages.mjs';
@@ -798,8 +798,28 @@ try {
     await assertTacticalRequirementsReadOnly(root, input);
     // A worker that authored its own documents has no writer receipt: undo an interrupted publication before re-planning it.
     if (authorsOwnDocuments(input.skill)) await rollbackStageDocumentWrite(root, id);
+    let writtenBatch = null;
+    const rejectDraft = async (details) => {
+      // A confirmed-ended worker cannot take more input: record the execution failed and relaunch it once with the gate error.
+      const ended = orchestrator ? await workerEndedOutcome({ root, provider: orchestrator.provider, parentSessionId: orchestrator.sessionId, stageId: input.context?.stage_id || input.skill, entry: current, currentSessionId: orchestrator.sessionId }).catch(() => null) : null;
+      if (ended) {
+        await recordExecutionState({ root, input, binding, status: 'failed', code: 'EXECUTION_ERROR', reason: `${details.gate}: ${details.instruction || ''}`, nativeTerminalAgentId: current.native_agent_id || null });
+        details = { ...details, relaunchStageId: input.context?.stage_id || input.skill };
+      }
+      if (writtenBatch && writtenBatch.mode !== 'author') {
+        // Reviewer staleness requires a new independent attempt against the same composed bytes.
+        // Other failed document gates allow the worker to revise its brief.
+        if (details.gate !== 'document_review_check') await archiveWriterComposition(root, writtenBatch);
+        await archiveRejectedSubmission(root, paths, id);
+      }
+      await printGateError({ session, paths, executionId: id, ...details });
+      process.exit(1);
+    };
+    // A draft outside the stage's own documents is a worker mistake: return it to the same worker as one gate rejection.
+    const unowned = await unownedStageDrafts(root, input.skill, planSetId, id);
+    if (unowned.length) await rejectDraft({ gate: 'stage_document_ownership_check', stage: input.skill, errors: unowned.map((item) => ({ code: 'UNOWNED_STAGE_DOCUMENT', ...item })), instruction: unownedDraftInstruction(input.skill, unowned) });
     const batch = await stageDocumentBatch({ root, input, envelope: raw, planSetId, binding, workerId: current.native_agent_id, allowInline: Boolean(schema.properties.result.properties.artifact_contents) });
-    const writtenBatch = batch ? await finishedWriterBatch(root, batch) : null;
+    writtenBatch = batch ? await finishedWriterBatch(root, batch) : null;
     if (batch && !writtenBatch) {
       let pending = batch;
       if (await readWriterAssignment(root, id)) {
@@ -817,22 +837,6 @@ try {
       process.exit(0);
     }
     if (writtenBatch) await assertStageDocumentWriterCompleted(root, writtenBatch);
-    const rejectDraft = async (details) => {
-      // A confirmed-ended worker cannot take more input: record the execution failed and relaunch it once with the gate error.
-      const ended = orchestrator ? await workerEndedOutcome({ root, provider: orchestrator.provider, parentSessionId: orchestrator.sessionId, stageId: input.context?.stage_id || input.skill, entry: current, currentSessionId: orchestrator.sessionId }).catch(() => null) : null;
-      if (ended) {
-        await recordExecutionState({ root, input, binding, status: 'failed', code: 'EXECUTION_ERROR', reason: `${details.gate}: ${details.instruction || ''}`, nativeTerminalAgentId: current.native_agent_id || null });
-        details = { ...details, relaunchStageId: input.context?.stage_id || input.skill };
-      }
-      if (writtenBatch && writtenBatch.mode !== 'author') {
-        // Reviewer staleness requires a new independent attempt against the same composed bytes.
-        // Other failed document gates allow the worker to revise its brief.
-        if (details.gate !== 'document_review_check') await archiveWriterComposition(root, writtenBatch);
-        await archiveRejectedSubmission(root, paths, id);
-      }
-      await printGateError({ session, paths, executionId: id, ...details });
-      process.exit(1);
-    };
     // stakeholder-analysis is accepted (its questions or its completion) only when the requester's features are recorded as settled
     // and no anchored persona candidate was dropped as out of scope. A rejection leaves the stage running for the same subagent.
     // The four deterministic gates read independent inputs (none depends on another gate's output), so their failures are collected
