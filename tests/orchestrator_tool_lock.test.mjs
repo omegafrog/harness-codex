@@ -47,7 +47,9 @@ test('the orchestrator may spawn exactly what next issued', async () => {
 test('other orchestrator tools are refused with one line', async () => {
   const root = await worktree();
   try {
-    for (const command of ['ls', 'cat docs/model.md', 'node .harness/scripts/harness-context.mjs']) assert.equal(decide(root, 'Bash', bash(command)), TOOL_LOCK_REASON, command);
+    for (const command of ['ls', 'cat docs/model.md', 'node .harness/scripts/harness-context.mjs', 'node .harness/scripts/harness-context.mjs --entry; ls']) assert.equal(decide(root, 'Bash', bash(command)), TOOL_LOCK_REASON, command);
+    // The skill's read-only entry step stays allowed so a fresh session can orient (E2E 2026-12-07 claude-2).
+    assert.equal(decide(root, 'Bash', bash('node .harness/scripts/harness-context.mjs --entry')), null);
     assert.equal(decide(root, 'Grep', { pattern: 'x' }), TOOL_LOCK_REASON);
     assert.equal(decide(root, 'Read', { file_path: 'src/app.js' }), TOOL_LOCK_REASON);
     assert.equal(decide(root, 'Read', { file_path: join(root, 'docs/model.md') }), null, 'artifact listed by the pending ask');
