@@ -167,3 +167,17 @@ test('a draft the stage does not own is a gate rejection naming each path and it
   const finished = run('finish');
   assert.equal(finished.status, 0, finished.stderr || finished.stdout);
 });
+
+test('a Codex writer is told to write outputs with apply_patch', async (t) => {
+  const root = await fixture(t);
+  const event = { hook_event_name: 'PreToolUse', tool_name: 'exec_command', tool_input: { cmd: 'cat a.md b.md > out.md' }, cwd: root, agent_type: 'stage_document_writer', session_id: '00000000-0000-0000-0000-000000000000' };
+  const result = spawnSync(process.execPath, [sourceHook.pathname], { cwd: root, input: json(event), encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  const output = JSON.parse(result.stdout).hookSpecificOutput;
+  assert.equal(output.permissionDecision, 'deny');
+  assert.match(output.permissionDecisionReason, /apply_patch/);
+  assert.match(output.permissionDecisionReason, /\*\*\* Add File: <output>/);
+  const profile = await readFile(new URL('../.codex/agents/stage_document_writer.toml', import.meta.url), 'utf8');
+  assert.match(profile, /apply_patch/);
+  assert.match(profile, /\*\*\* Add File:/);
+});

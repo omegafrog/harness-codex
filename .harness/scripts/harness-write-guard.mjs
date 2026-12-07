@@ -429,7 +429,7 @@ async function writerToolDecision(event, env, options) {
     if (SHELL_TOOLS.includes(tool)) {
       if (typeof command === 'string' && WRITER_SHELL_READ.test(command)) return {};
       const match = typeof command === 'string' && WRITER_COMMAND.exec(command);
-      if (!match || match[0] !== command) throw new Error('Use a direct file tool for the assigned outputs and run the exact supplied write-documents command');
+      if (!match || match[0] !== command) throw new Error('Write each brief output with a direct file tool (Codex: apply_patch with \x27*** Add File: <output>\x27 per output path), then run the exact supplied write-documents command');
       const [, id, agentId] = match;
       const root = writerWorkspace(cwd, env.HARNESS_WORKSPACE_ROOT);
       if (canonical(executionCwd) !== root) throw new Error('Run the bound write-documents command from its workspace');
