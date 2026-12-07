@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { withFix } from '../src/workflow/gate-error.mjs';
 import { constants, existsSync, statSync } from 'node:fs';
 import { open, rename, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
@@ -139,7 +140,7 @@ async function persistGateRejection({ session, paths, gate, stage, executionId, 
     if (error.code !== 'ENOENT') throw error;
   }
   if (!previous || typeof previous !== 'object' || Array.isArray(previous)) throw new Error('Stage feedback must contain a JSON object');
-  const rejection = { gate, stage, execution_id: executionId, errors, instruction, ...(additional_rejections ? { additional_rejections } : {}), rejected_at: new Date().toISOString() };
+  const rejection = { gate, stage, execution_id: executionId, errors: Array.isArray(errors) ? errors.map((item) => withFix(item)) : errors, instruction, ...(additional_rejections ? { additional_rejections } : {}), rejected_at: new Date().toISOString() };
   const feedback = { ...previous, gate_rejections: [...(Array.isArray(previous.gate_rejections) ? previous.gate_rejections : []), rejection] };
   const file = await open(paths.files.feedback, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
   try {

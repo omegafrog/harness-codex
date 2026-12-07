@@ -418,7 +418,7 @@ test('the runner accepts the first four tactical stages without a gate and rejec
   const rejected = finishStage(boundary);
   assert.equal(rejected.status, 1, rejected.stdout);
   const rejection = JSON.parse(rejected.stdout);
-  assert.deepEqual(Object.keys(rejection), ['status', 'gate', 'execution_id', 'stage', 'errors', 'instruction', 'output_path', 'feedback_path', 'retry_input', 'code', 'why', 'next']);
+  assert.deepEqual(Object.keys(rejection), ['status', 'gate', 'execution_id', 'stage', 'errors', 'instruction', 'output_path', 'feedback_path', 'retry_input', 'code', 'fix', 'why', 'next']);
   assert.equal(rejection.code, 'GATE_ERROR');
   assert.ok(rejection.next.some((step) => /finish --execution-id /.test(step)), 'the rejection names the finish command to run again');
   assert.equal(rejection.status, 'gate_error');
@@ -440,7 +440,7 @@ test('the runner accepts the first four tactical stages without a gate and rejec
     ['application-service', 'MULTI_AGGREGATE_TRANSACTION', 'AS-04'],
     ['context-boundary', 'SAGA_WITHOUT_EVENTUAL', 'INT-01'],
   ]);
-  for (const error of rejection.errors) assert.deepEqual(Object.keys(error), error.id ? ['code', 'message', 'id', 'owner_stage'] : ['code', 'message', 'owner_stage']);
+  for (const error of rejection.errors) assert.deepEqual(Object.keys(error), error.id ? ['code', 'why', 'fix', 'message', 'id', 'owner_stage'] : ['code', 'why', 'fix', 'message', 'owner_stage']);
   assert.match(rejection.errors[0].message, /an agent proposal alone is not a source/);
   assert.match(rejection.instruction, /once on the whole tactical-design\.md for context-boundary and it failed/);
   assert.match(rejection.instruction, /Nothing was committed or recorded, and the stage is still running/);

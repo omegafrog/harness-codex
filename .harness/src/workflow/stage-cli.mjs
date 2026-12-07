@@ -12,6 +12,7 @@ import { FRONTEND_DESIGN_OWNER, frontendDesignHandoffNext } from './frontend-des
 import { summarizeReplySearch } from './approval-search.mjs';
 import { runtimeAgentProvider } from './agent-config.mjs';
 import { MAX_WORKER_REPAIRS, recordedEnvelopeOfStage } from './claude-stage-dispatch.mjs';
+import { withFix } from './gate-error.mjs';
 import { FORMAT_ERROR_LIMIT, FORMAT_EXPECTED_LIMIT, clipRejection, formatErrorsText } from './gate-rejection-clip.mjs';
 
 const NATIVE = 'node .harness/scripts/harness-native-stage.mjs';
@@ -488,6 +489,10 @@ export function receiveRecoveryError(kind, { executionId, stageId, agentId, deta
 
 export function gateErrorResult({ gate, executionId, stage, errors, instruction, additional_rejections, outputPath, feedbackPath, retryInput, relaunchStageId, rejectionCount, recovery }) {
   ({ errors, instruction, additional_rejections } = clipRejection({ errors, instruction, additional_rejections }));
+  // ADR-016 D11: every error the worker receives carries { code, why, fix }.
+  errors = Array.isArray(errors) ? errors.map((item) => withFix(item)) : errors;
+  if (additional_rejections?.length) additional_rejections = additional_rejections.map((rejection) => (Array.isArray(rejection?.errors) ? { ...rejection, errors: rejection.errors.map((item) => withFix(item)) } : rejection));
+  const fix = Array.isArray(errors) && errors.length ? errors.map((item) => item.fix).join('\n') : null;
   // Same cap as the Claude repair loop: the persisted history keeps every rejection, the envelope stops asking for another retry.
   if (rejectionCount > MAX_WORKER_REPAIRS) {
     return {
@@ -515,6 +520,7 @@ export function gateErrorResult({ gate, executionId, stage, errors, instruction,
       feedback_path: feedbackPath,
       retry_input: retryInput,
       code: 'GATE_ERROR',
+      ...(fix ? { fix } : {}),
       why: 'The finished stage was rejected by its gate and its worker had already ended, so the execution is recorded failed. Relaunch the stage once with the gate error as feedback.',
       next: [launchCommand(relaunchStageId, `--feedback '${reason}'`)],
     };
@@ -532,15 +538,16 @@ export function gateErrorResult({ gate, executionId, stage, errors, instruction,
     feedback_path: feedbackPath,
     retry_input: retryInput,
     code: 'GATE_ERROR',
+    fix: fix || nativeCommand('finish', executionId),
     why: 'The finished stage was rejected by its gate; nothing was committed or recorded and the stage is still running.',
     next: [
       'Use retry_input as the next input to the same subagent. It carries the persisted feedback_path and the exact gate rejection, including errors and instruction. Ask the subagent to read the feedback file and correct only the owned findings. If an error names an earlier owner_stage, the subagent must return blocked / DEPENDENCY_INCOMPLETE with result.owner_stage and result.dependency_gap pointing at that stage instead of editing its section. The orchestrator then reopens that stage itself (finish prints the command); it does not ask the user. ' + CODEX_RESEND,
       `Then run again: ${nativeCommand('finish', executionId)}`,
       'A repeated gate rejection is another correction cycle, not a reason by itself to stop or ask the user. Have the same subagent re-read the current artifact and gate findings, make every clear correction within its owned section, and resubmit; repeat until the gate passes or the subagent identifies a concrete ambiguity, missing upstream decision, or correction it cannot safely make. Only then return the appropriate USER_DECISION_REQUIRED or DEPENDENCY_INCOMPLETE result with the unresolved finding and evidence. The orchestrator must not edit the artifact or record completion on the subagent\'s behalf.',
     ],
-    // A rejection with one exact recovery command names it at the top level (recovery: { code, why, next }); status,
-    // gate, errors, instruction and retry_input stay as above, so callers that read the gate rejection are unaffected.
-    ...(recovery ? { code: recovery.code, why: recovery.why, next: recovery.next } : {}),
+    // A rejection with one exact recovery command names it at the top level (recovery: { code, why, fix }; `next` is
+    // kept as an alias of fix); status, gate, errors, instruction and retry_input stay as above.
+    ...(recovery ? { code: recovery.code, why: recovery.why, fix: recovery.fix ?? recovery.next, next: recovery.next ?? recovery.fix } : {}),
   };
 }
 
