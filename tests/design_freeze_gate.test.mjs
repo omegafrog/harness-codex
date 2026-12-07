@@ -269,6 +269,36 @@ test('tactical-api fails its own stage on placeholders and missing requirement t
   assert.equal(await run({ status: 'blocked', code: 'DEPENDENCY_INCOMPLETE' }), null);
 });
 
+// Finding 12: an endpoint's caller was a role ("가입한 이용자") that no traced BIZ names as its actor ("비회원 이용자").
+const CALLER_REQUIREMENTS = `${REQUIREMENTS.replace('- 업무 주체: 사용자: 가입과 로그인을 한다', '- 업무 주체: 비회원 이용자: 계정을 만들 수 있다.')}`;
+const CALLER_API = (rows) => `# API\n\n| Method / path | 요청 | 성공 응답 | 호출 주체 | 근거 |\n|---|---|---|---|---|\n${rows.join('\n')}\n`;
+
+test('tactical-api fails an endpoint whose caller is not an actor of the BIZ it traces to, and skips when the column is absent', () => {
+  const verdict = (api, requirements = CALLER_REQUIREMENTS) => found(checkDesignFreeze({ requirements, tacticalDesign: DESIGN, documents: { api } }));
+  const rows = (signupCaller) => ['| `POST /calculations` | 입력 | `200` | 사용자 | AS-01 (BIZ-01) |', `| \`POST /auth/signup\` | 입력 | \`201\` | ${signupCaller} | AS-02 (BIZ-02, INV-03) |`, '| `POST /auth/login` | 입력 | `200` | 비회원 이용자 | AS-03 |'];
+  assert.deepEqual(verdict(CALLER_API(rows('비회원 이용자 (로그인 불필요)'))), []);
+  assert.deepEqual(verdict(CALLER_API(rows('가입한 이용자 (로그인 전)'))), [['CALLER_NOT_BIZ_ACTOR', 'POST /auth/signup', 'tactical-api']]);
+  assert.deepEqual(verdict(CALLER_API(rows('비회원 이용자, 관리자'))), [['CALLER_NOT_BIZ_ACTOR', 'POST /auth/signup', 'tactical-api']]);
+  // No `호출 주체` column, an empty cell, or a traced BIZ without an actor line: nothing to compare.
+  assert.deepEqual(verdict(API(GOOD_ROWS)), []);
+  assert.deepEqual(verdict(CALLER_API(rows('-'))), []);
+  assert.deepEqual(verdict(CALLER_API(rows('가입한 이용자')), CALLER_REQUIREMENTS.replace('- 업무 주체: 비회원 이용자: 계정을 만들 수 있다.\n', '')), []);
+});
+
+test('tactical-api finish surfaces a gap owned by an earlier stage, but not one owned by tactical-data', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'design-freeze-api-owner-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, 'docs/specs/set'), { recursive: true });
+  await mkdir(join(root, 'docs/implementation/set'), { recursive: true });
+  await writeFile(join(root, 'docs/specs/set/requirements.md'), `${REQUIREMENTS.replace('\n## 3. 용어', '### BIZ-07 기록 보관 (SD-05)\n\n- 업무 주체: 사용자: 보관한다\n\n## 3. 용어')}`);
+  await writeFile(join(root, 'docs/specs/set/tactical-design.md'), DESIGN);
+  await writeFile(join(root, 'docs/implementation/set/api.md'), API(GOOD_ROWS));
+  await writeFile(join(root, 'docs/implementation/set/data.md'), '# 데이터\n\n| 소유 컨텍스트 | 저장 상태 | 최소 값 | 근거 |\n|---|---|---|---|\n| 기록 | 기록 | 값 | AS-99 |\n');
+  const verdict = await evaluateDesignFreezeGate({ root, input: { skill: 'tactical-api', context: { plan_set_id: 'set' } }, envelope: { status: 'completed', code: 'OK' } });
+  assert.deepEqual(found(verdict), [['REQUIREMENT_UNCOVERED', 'BIZ-07', 'application-service']]);
+  assert.match(freezeFailureInstruction(verdict), /DEPENDENCY_INCOMPLETE/);
+});
+
 test('the command prints the verdict and fails the process on a failing design', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'design-freeze-cli-'));
   t.after(() => rm(directory, { recursive: true, force: true }));

@@ -22,7 +22,7 @@ import { sessionOutputPath } from './session-output.mjs';
 import { TACTICAL_DESIGN_DOCUMENT, WORKTREE_STAGE } from './worktree-stages.mjs';
 
 export const FREEZE_STAGE = WORKTREE_STAGE.TACTICAL_DATA;
-// tactical-api runs the subset that judges only its own api.md (placeholders and requirement trace) when it completes.
+// tactical-api runs every applicable rule except tactical-data's when it completes; a gap owned by an earlier stage comes back with that owner_stage.
 export const API_FREEZE_STAGE = WORKTREE_STAGE.TACTICAL_API;
 // `unknown` counts only in a type or value slot (`region: unknown`, a `| unknown |` cell), not as a literal enum value in quotes.
 const PLACEHOLDER = /(?<![\w-])(?:TBD|TODO)(?![\w-])|(?:[:|]\s*)unknown(?![\w"'-])|미정|미확정/i;
@@ -84,6 +84,25 @@ const bizSections = (requirements) => {
   const starts = [...text.matchAll(/^#{2,3}[ \t]+(?:(BIZ-\d+)\b)?/gm)];
   return starts.filter((match) => match[1]).map((match) => ({ id: match[1], text: text.slice(match.index, starts.find((next) => next.index > match.index)?.index ?? text.length) }));
 };
+
+// The actor label of a BIZ is the `업무 주체` text before its first colon (`- 업무 주체: 비회원 이용자: 계정을 만든다`).
+const CALLER_COLUMN = '호출 주체';
+const actorLabels = (cell) => clean(cell).replace(/\([^)]*\)/g, '').split(/[,，、·]/).map((label) => label.trim()).filter((label) => label && !/^[-—–]$|^없음$/.test(label));
+function checkCallers(api, requirements, useCases, report) {
+  const actors = new Map(bizSections(requirements).map(({ id, text }) => [id, ACTOR_LINE.exec(text)?.[1]?.split(':')[0].trim() || '']));
+  for (const table of parseTables(api || '')) {
+    if (!DOCUMENTS.api.key(table.header) || !table.header.includes(CALLER_COLUMN)) continue;
+    const trace = table.header.find((name) => TRACE.test(name));
+    for (const row of table.rows) {
+      if (DOCUMENTS.api.skip?.(row) || trace === undefined) continue;
+      const business = unique([...ids(row[trace], BIZ_ID), ...ids(row[trace], AS_ID).flatMap((as) => useCases.get(as) || [])]);
+      const allowed = business.map((id) => actors.get(id));
+      if (!allowed.length || allowed.some((label) => !label)) continue;
+      const stray = actorLabels(row[CALLER_COLUMN]).filter((label) => !allowed.includes(label));
+      if (stray.length) report(`api.md endpoint \`${DOCUMENTS.api.item(row, table.header)}\` names caller ${stray.join(', ')}, which is not an \`업무 주체\` actor of ${business.join(', ')} (${unique(allowed).join(', ')}). Copy the caller label exactly from the traced BIZ, or return DEPENDENCY_INCOMPLETE if the requirements name the wrong actor`, DOCUMENTS.api.item(row, table.header));
+    }
+  }
+}
 
 function checkBindings(contexts, data, fail) {
   const report = (code, message, id) => fail(code, message, WORKTREE_STAGE.TACTICAL_DATA, id);
@@ -196,6 +215,8 @@ export function checkDesignFreeze({ requirements, tacticalDesign, documents = {}
     if (!surfaces.length || !USER_ACTOR.test(ACTOR_LINE.exec(text)?.[1] || '')) continue;
     if (!surfaces.some((row) => row.requirements.includes(id) || row.useCases.some((as) => mine.includes(as)))) fail('REQUIREMENT_UNCOVERED', `${id} has a user actor and use cases (${mine.join(', ')}) but no endpoint or screen cites it or one of them`, traced.api.length ? owner('api') : owner('ui'), id);
   }
+  // 3. An endpoint's declared callers (optional `호출 주체` column) are actors that the BIZ it traces to names in `업무 주체`.
+  checkCallers(documents.api, requirements, useCases, (message, id) => fail('CALLER_NOT_BIZ_ACTOR', message, owner('api'), id));
   if (contexts) checkBindings(contexts, documents.data, fail);
   const order = [WORKTREE_STAGE.APPLICATION_SERVICE, WORKTREE_STAGE.TACTICAL_TECHNOLOGY, WORKTREE_STAGE.TACTICAL_UI, WORKTREE_STAGE.TACTICAL_API, WORKTREE_STAGE.TACTICAL_DATA];
   return { ok: errors.length === 0, errors: errors.sort((a, b) => order.indexOf(a.owner_stage) - order.indexOf(b.owner_stage)) };
@@ -243,7 +264,7 @@ export async function checkWorkspaceDesignFreeze({ root, planSetId, requireTechn
   if (only) {
     const { data, technology: ignored, ...rest } = documents;
     const verdict = checkDesignFreeze({ requirements: requirements.text, tacticalDesign: tacticalDesign.text, documents: rest, frontendApproved });
-    const errors = [...verdict.errors.filter((error) => error.owner_stage === only), ...(only === API_FREEZE_STAGE ? checkApiPlaceholders(documents.api) : [])];
+    const errors = [...verdict.errors.filter((error) => error.owner_stage !== WORKTREE_STAGE.TACTICAL_DATA), ...(only === API_FREEZE_STAGE ? checkApiPlaceholders(documents.api) : [])];
     return { ok: errors.length === 0, errors };
   }
   return checkDesignFreeze({ requirements: requirements.text, tacticalDesign: tacticalDesign.text, documents, frontendApproved });
