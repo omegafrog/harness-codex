@@ -704,6 +704,12 @@ const RULES = [
     return { code: 'PREVIOUS_UNRESOLVED', why: `${last || 'The previous stage'} returned ${m[2] ? `${m[2]}/${m[3]}` : 'a result'} that must be handled before ${stage || 'another stage'} can start (a question to answer, a review to run, or a blocker).`, next: resume.steps, decision: resume.decision };
   } },
   { re: /^Revision must return to (\S+)/, explain: ({ m }) => ({ code: 'REVISION_TARGET', why: `The previous result asked for a revision owned by ${m[1]}, so no other stage may be prepared in between.`, next: [launchCommand(m[1], m[1] === 'implement-wrapper' ? '--plan <plan-id>' : '')] }) },
+  { re: /^Question round \d+ after answers/, explain: ({ context }) => ({
+    code: 'LATE_QUESTIONS',
+    why: 'A second question round after answers still asks questions that do not follow from an answer (no `follows_from`). The stage is still running and the submitted result was not recorded.',
+    next: [],
+    decision: `Ask the user in Korean: settle the remaining late questions as agent defaults (run ${nativeCommand('finish', context.executionId || '<execution-id>', '--late-questions-as-defaults true')}) or keep asking (run ${nativeCommand('finish', context.executionId || '<execution-id>', '--allow-late-questions true')}). Run the command only after the user's reply.`,
+  }) },
   { re: /^Revision repeated without changed evidence/, explain: ({ stage }) => ({
     code: 'REVISION_REPEATED',
     why: `${stage || 'The stage'} has already been reopened twice for the same revision request and returned an identical result both times; a third identical run would repeat the loop.`,

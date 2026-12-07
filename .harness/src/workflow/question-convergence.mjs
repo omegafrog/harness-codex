@@ -1,0 +1,130 @@
+// Convergence of question rounds after answers (ADR-015 §3). A continuation that returns USER_DECISION_REQUIRED again may ask
+// follow-on questions freely: each lists in `follows_from` the ids `<execution-id>:<n>` of answered questions of this chain. Any other
+// question is late. One round with late questions is allowed per chain; a second one is refused unless the caller passes
+// `--allow-late-questions true`. The rule reads structural ids only, never question wording.
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import { sessionOutputPath } from './session-output.mjs';
+import { findExecutionInput } from './execution-input.mjs';
+
+export const LATE_QUESTION_LIMIT = 1;
+const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+const readJson = async (path) => { try { return JSON.parse(await readFile(typeof path === 'function' ? path() : path, 'utf8')); } catch { return null; } };
+const counterPath = (root, stageId, create = false) => sessionOutputPath(root, `runtime/question-convergence/${stageId}.json`, { create });
+
+export const stageIdOf = (input) => input?.context?.stage_id || input?.skill;
+const opensChain = (input) => Boolean(input?.context?.reopen || input?.context?.user_revision || input?.context?.revalidation_mark || input?.conversation?.reopen);
+
+// Pure: a question is follow-on when follows_from is non-empty and every id names an answered question of this chain.
+export function classifyQuestions(questions, answeredIds) {
+  const answered = answeredIds instanceof Set ? answeredIds : new Set(answeredIds);
+  const late = [], followOn = [];
+  for (const question of Array.isArray(questions) ? questions : []) {
+    const from = Array.isArray(question?.follows_from) ? question.follows_from : [];
+    (from.length && from.every((id) => typeof id === 'string' && answered.has(id)) ? followOn : late).push(question);
+  }
+  return { late, followOn };
+}
+
+// Pure: decide a continuation's question round. `lateRounds` counts earlier accepted late rounds of this chain.
+export function evaluateQuestionConvergence({ questions, answeredIds, lateRounds = 0, allowLate = false }) {
+  const { late, followOn } = classifyQuestions(questions, answeredIds);
+  if (!late.length) return { ok: true, late, followOn, lateRounds };
+  const round = lateRounds + 1;
+  if (round <= LATE_QUESTION_LIMIT || allowLate) return { ok: true, late, followOn, lateRounds: round, overridden: round > LATE_QUESTION_LIMIT };
+  const titles = late.map((question) => question.title);
+  return {
+    ok: false, late, followOn, lateRounds,
+    error: {
+      code: 'LATE_QUESTIONS',
+      message: `Question round ${round} after answers still has ${late.length} question(s) that do not follow from an answer of this chain (no \`follows_from\` naming answered question ids). Only ${LATE_QUESTION_LIMIT} such round is allowed.`,
+      why: { round, late_count: late.length, late_titles: titles },
+      user_decision: {
+        question: `답변 이후 ${round}번째 질문 라운드에 답변에서 이어지지 않은 질문 ${late.length}개가 다시 나왔습니다. 어떻게 진행할까요?`,
+        choices: [
+          { id: 'decide_as_agent_defaults', label: '남은 질문은 에이전트 제안으로 정하고 계속', effect: 'Return the late items to the worker: rerun finish with `--late-questions-as-defaults true`; the worker records each as `요청 해석(에이전트 제안)` and resubmits.', flag: '--late-questions-as-defaults true' },
+          { id: 'keep_asking', label: '계속 질문 받기', effect: 'Accept this round anyway: rerun finish with `--allow-late-questions true`.', flag: '--allow-late-questions true' },
+        ],
+      },
+    },
+  };
+}
+
+// Only after the user chose decide_as_agent_defaults: the late items go back to the worker as repair feedback.
+export const questionConvergenceInstruction = (verdict) => `The user chose to settle the remaining late questions as agent defaults: this USER_DECISION_REQUIRED result is a second question round after answers with ${verdict.late.length} late question(s) (${verdict.late.map((q) => q.title).join('; ')}). Do not ask them again. Decide each late item yourself, record it as \`요청 해석(에이전트 제안)\`, and return the result again; a question that follows from an answer may still be asked and lists that answer's question id in \`follows_from\`. Nothing was recorded and the stage is still running.`;
+
+// The refusal the orchestrator receives (finish exits non-zero, nothing recorded, the submitted output stays in place):
+// the user picks one choice and the orchestrator runs that choice's command.
+export function lateQuestionsRefusal(verdict, finishCommand) {
+  const { message, why, user_decision } = verdict.error;
+  return {
+    error: message,
+    code: 'LATE_QUESTIONS',
+    why: `${message} Late questions: ${why.late_titles.join('; ')}. The stage is still running and the submitted result was not recorded or consumed; the user decides how to continue.`,
+    late_questions: why,
+    user_decision: { ...user_decision, choices: user_decision.choices.map((choice) => ({ ...choice, next: `${finishCommand} ${choice.flag}` })) },
+  };
+}
+
+async function chainOf(root, input, stageId) {
+  const ids = new Map([[input.execution_id, null]]);
+  for (const name of ['workflow.json', 'state.json']) {
+    const parsed = await readJson(() => sessionOutputPath(root, `runtime/orchestrator/${name}`, { create: false }));
+    if (!parsed) continue;
+    const entry = (parsed.state || parsed).stages?.[stageId];
+    for (const item of [...(entry?.attempts || []), entry]) if (typeof item?.execution_id === 'string' && SAFE_ID.test(item.execution_id)) ids.set(item.execution_id, item.started_at ?? ids.get(item.execution_id) ?? null);
+    break;
+  }
+  const previous = input?.conversation?.previous_execution_id;
+  if (typeof previous === 'string' && SAFE_ID.test(previous) && !ids.has(previous)) ids.set(previous, null);
+  // The latest reopen or revision starts a new chain: only it and later executions count.
+  let start = null, startAt = -Infinity;
+  for (const [id, at] of ids) {
+    const own = id === input.execution_id ? input : (await findExecutionInput(root, id).catch(() => null))?.input;
+    const time = Date.parse(at ?? '');
+    if (opensChain(own) && (id === input.execution_id || (Number.isFinite(time) && time > startAt))) { start = id; startAt = id === input.execution_id ? Infinity : time; }
+  }
+  const members = [...ids].filter(([id, at]) => start === null || id === input.execution_id || id === start || (Number.isFinite(Date.parse(at ?? '')) && Date.parse(at) >= startAt)).map(([id]) => id);
+  return { ids: members, start };
+}
+
+async function answeredIn(root, ids) {
+  const answered = new Set();
+  for (const id of ids) for (const name of ['decision-answers.json', 'answers.json']) {
+    const list = await readJson(() => sessionOutputPath(root, `runtime/executions/${id}/${name}`, { create: false }));
+    for (const item of Array.isArray(list) ? list : []) {
+      if (typeof item?.question_id === 'string' && typeof item.answer === 'string' && item.answer.trim() && ids.includes(item.question_id.slice(0, item.question_id.lastIndexOf(':')))) answered.add(item.question_id);
+    }
+  }
+  return answered;
+}
+
+const isContinuation = async (root, input) => Array.isArray(input?.answers) && input.answers.length > 0
+  || Array.isArray(await readJson(() => sessionOutputPath(root, `runtime/executions/${input.execution_id}/answers.json`, { create: false })));
+
+// Finish gate. Returns null when the rule does not apply (not a USER_DECISION_REQUIRED continuation), else the verdict.
+// An accepted late round is counted on the stage's counter file; it is keyed by the chain start, so a reopen or revision resets it.
+export async function evaluateQuestionConvergenceGate({ root, input, envelope, allowLate = false }) {
+  const stageId = stageIdOf(input);
+  if (!stageId || envelope?.code !== 'USER_DECISION_REQUIRED') return null;
+  const questions = envelope?.result?.questions;
+  if (!Array.isArray(questions) || !questions.length || !await isContinuation(root, input)) return null;
+  const chain = await chainOf(root, input, stageId);
+  const stored = await readJson(() => counterPath(root, stageId));
+  const lateRounds = stored && stored.chain_start === chain.start && Number.isInteger(stored.late) ? stored.late : 0;
+  const verdict = evaluateQuestionConvergence({ questions, answeredIds: await answeredIn(root, chain.ids), lateRounds, allowLate });
+  if (verdict.ok && verdict.late.length) {
+    const path = counterPath(root, stageId, true);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, JSON.stringify({ stage_id: stageId, chain_start: chain.start, late: verdict.lateRounds }, null, 2) + '\n');
+  }
+  return { ...verdict, stage: stageId };
+}
+
+// Clear the stage's counter when it completes OK.
+export async function clearQuestionRounds(root, stageId) {
+  if (!stageId) return;
+  try { await rm(counterPath(root, stageId), { force: true }); } catch { /* no counter */ }
+}
+
+export const readQuestionRounds = async (root, stageId) => (await readJson(() => counterPath(root, stageId)))?.late ?? 0;

@@ -38,6 +38,7 @@
 - 기존 `REOPEN_LIMIT`/`REOPEN_TOTAL_LIMIT`은 유지한다.
 - handback의 gap에서 구조적으로 추출한 id 집합(`scopeHint`와 같은 패턴)을 저장하고, 같은 (blocked stage, owner stage) 쌍이 **이전에 닫힌 gap id를 다시 열면** 사용자 결정을 요구한다. 의미 판단이나 문구 목록은 쓰지 않는다.
 - 설계 리뷰 라운드는 같은 stage에서 finding id가 단조 감소하지 않으면(새 id만 계속 증가하는 경우 포함) 설정 상한 뒤에 멈추고 사용자에게 `user_decision`을 반환한다.
+- 답변 뒤 이어 실행이 다시 `USER_DECISION_REQUIRED`를 반환하면, `follows_from`이 비어 있지 않고 모든 id가 이 chain에서 답이 기록된 질문 id(`<execution-id>:<n>`)인 질문만 후속 질문이다. 그 밖의 질문(늦은 질문)이 있는 라운드는 chain당 한 번만 통과하고, 두 번째는 worker에게 돌려보내지 않고 `finish`가 orchestrator에게 `LATE_QUESTIONS` 오류와 `user_decision`을 낸다(stage는 running, 제출 결과는 그대로). 사용자가 고른 대로 `--late-questions-as-defaults true`(늦은 항목을 `요청 해석(에이전트 제안)`으로 정하라는 repair feedback을 worker에게 전달) 또는 `--allow-late-questions true`(이 라운드를 그대로 기록해 질문을 사용자에게 전달)로 `finish`를 다시 실행한다. 문구가 아닌 구조 id만 읽는다.
 
 ## 변경 동결
 

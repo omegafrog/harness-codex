@@ -17,6 +17,15 @@
       "type": "string",
       "minLength": 1
     },
+    "follows_from": {
+      "type": "array",
+      "description": "Question ids `<execution-id>:<n>` of earlier answered questions this question follows from. Omit for a question not raised by an answer.",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*:[0-9]+$"
+      },
+      "uniqueItems": true
+    },
     "context": {
       "type": "object",
       "description": "What the user needs to decide without following the agent's work. Required of every new question; earlier stored questions may omit it.",
@@ -78,7 +87,10 @@
           },
           "scope_effect": {
             "type": "string",
-            "enum": ["within", "extends"],
+            "enum": [
+              "within",
+              "extends"
+            ],
             "description": "within = stays inside the request, attachments and recorded answers; extends = adds a capability they do not ask for (a new actor operation, automation, history, revert). Never recommend an extends option. Required of every option of a new requirements question."
           },
           "excludes": {

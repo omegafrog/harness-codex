@@ -365,7 +365,7 @@ try {
   }
   for (let i = 0; i < args.length; i += 2) {
     const key = args[i]?.replace(/^--/, '');
-    if (!args[i]?.startsWith('--') || !['root', 'worktree-ref', 'execution-id', 'reason', 'agent-id', 'repair-binding'].includes(key) || !args[i + 1] || Object.hasOwn(opts, key)) throw new Error('Invalid native stage arguments');
+    if (!args[i]?.startsWith('--') || !['root', 'worktree-ref', 'execution-id', 'reason', 'agent-id', 'repair-binding', 'allow-late-questions', 'late-questions-as-defaults'].includes(key) || !args[i + 1] || Object.hasOwn(opts, key)) throw new Error('Invalid native stage arguments');
     opts[key] = args[i + 1];
   }
   if (!['start', 'inspect', 'reconcile', 'recover-interrupted', 'bind', 'receive', 'draft-ready', 'bind-writer', 'write-documents', 'finish', 'fail', 'cancel'].includes(action) || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(opts['execution-id'] || '')) throw new Error('Usage: harness-native-stage.mjs launch --stage-id STAGE [prepare options] | start|inspect|reconcile|recover-interrupted|bind|receive|draft-ready|bind-writer|write-documents|finish|fail|cancel --execution-id ID [--agent-id ID] [--reason TEXT] (run inside the workflow worktree; --root and --worktree-ref are found automatically)');
@@ -873,6 +873,21 @@ try {
     } catch (error) {
       if (!deterministicFailures.length) throw error;
     }
+    // A continuation that asks again may ask follow-on questions freely; only one round of late questions per chain passes (ADR-015 §3).
+    if (!deterministicFailures.length) {
+      const allowLate = opts['allow-late-questions'], asDefaults = opts['late-questions-as-defaults'];
+      if ([allowLate, asDefaults].some((value) => value !== undefined && value !== 'true') || (allowLate && asDefaults)) throw new Error('Invalid native stage arguments');
+      const { evaluateQuestionConvergenceGate, lateQuestionsRefusal, questionConvergenceInstruction } = await import('../../.harness/src/workflow/question-convergence.mjs');
+      const convergence = await evaluateQuestionConvergenceGate({ root, input, envelope: raw, allowLate: allowLate === 'true' });
+      if (convergence && !convergence.ok) {
+        // The user, not the worker, decides: without their choice finish stops for the orchestrator and keeps the output in place.
+        if (asDefaults !== 'true') {
+          const explained = lateQuestionsRefusal(convergence, nativeCommand('finish', id));
+          throw Object.assign(new Error(explained.error), { explained });
+        }
+        deterministicFailures.push({ gate: 'question_convergence_check', stage: convergence.stage, errors: [convergence.error], instruction: questionConvergenceInstruction(convergence) });
+      }
+    }
     if (deterministicFailures.length) {
       const [first, ...rest] = deterministicFailures;
       await rejectDraft({ ...first, ...(rest.length ? { additional_rejections: rest } : {}) });
@@ -961,6 +976,7 @@ try {
       if (raw.status === 'completed' && raw.code === 'OK') await assertStageDomainSync(root, input);
       await commitWorkflowDocuments({ root, input, rawPath: paths.files.raw });
     }
+    if (raw.status === 'completed' && raw.code === 'OK') await (await import('../../.harness/src/workflow/question-convergence.mjs')).clearQuestionRounds(root, input.context?.stage_id || input.skill);
     const envelope = await readSkillSessionJson({ root, session_directory: session, path: paths.refs.returned });
     const beforeTransition = input.skill === 'implement-wrapper' && input.context?.plan_id
       ? () => writeImplementationCheckpoint({ input, status: envelope.status, code: envelope.code, envelope, verified: true }) : null;

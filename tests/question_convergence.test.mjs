@@ -1,0 +1,156 @@
+import './support/trusted-codex-home.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { tempDir } from './support/temp-dir.mjs';
+import { consumerWorkflow, stakeholderAnalysisDocument } from './support/consumer-workflow.mjs';
+import { STAGE_CONTRACT } from '../.harness/src/installer/stage-contract.mjs';
+import { classifyQuestions, clearQuestionRounds, evaluateQuestionConvergenceGate, readQuestionRounds } from '../.harness/src/workflow/question-convergence.mjs';
+
+const STAGE = 'requirements-fix';
+const q = (title, follows_from) => ({ question_id: title, title, ...(follows_from ? { follows_from } : {}) });
+
+async function workspace() {
+  const root = await tempDir('harness-question-convergence-');
+  await mkdir(join(root, '.io/runtime/orchestrator'), { recursive: true });
+  return root;
+}
+async function chain(root, executions) {
+  await writeFile(join(root, '.io/runtime/orchestrator/state.json'), JSON.stringify({ stages: { [STAGE]: { execution_id: executions.at(-1), attempts: executions.slice(0, -1).map((execution_id) => ({ execution_id })) } } }));
+}
+async function answered(root, executionId, questionIds) {
+  await mkdir(join(root, '.io/runtime/executions', executionId), { recursive: true });
+  await writeFile(join(root, '.io/runtime/executions', executionId, 'answers.json'), JSON.stringify(questionIds.map((question_id) => ({ question_id, answer: 'yes' }))));
+}
+const waiting = (questions) => ({ status: 'waiting', code: 'USER_DECISION_REQUIRED', result: { questions } });
+const input = (execution_id, context = {}) => ({ execution_id, skill: STAGE, context: { stage_id: STAGE, ...context } });
+
+test('the stage contract and question schema carry follows_from', async () => {
+  assert.match(STAGE_CONTRACT, /follows from an answer lists that answer's question id in `follows_from`/);
+  const schema = JSON.parse(await readFile(new URL('../.harness/schemas/question.schema.json', import.meta.url), 'utf8'));
+  assert.equal(schema.properties.follows_from.type, 'array');
+});
+
+test('classification reads structural ids only', () => {
+  const { late, followOn } = classifyQuestions([q('a', ['e1:1']), q('b', ['e1:1', 'e1:9']), q('c', []), q('d')], new Set(['e1:1']));
+  assert.deepEqual(followOn.map((x) => x.title), ['a']);
+  assert.deepEqual(late.map((x) => x.title), ['b', 'c', 'd']);
+});
+
+test('a first-pass result is not affected', async () => {
+  const root = await workspace();
+  await chain(root, ['e1']);
+  assert.equal(await evaluateQuestionConvergenceGate({ root, input: input('e1'), envelope: waiting([q('x'), q('y')]) }), null);
+  assert.equal(await readQuestionRounds(root, STAGE), 0);
+});
+
+test('follow-on-only continuations pass repeatedly without counting', async () => {
+  const root = await workspace();
+  await chain(root, ['e1', 'e2', 'e3', 'e4']);
+  await answered(root, 'e2', ['e1:1']);
+  await answered(root, 'e3', ['e2:1']);
+  await answered(root, 'e4', ['e3:1']);
+  for (const [id, from] of [['e2', 'e1:1'], ['e3', 'e2:1'], ['e4', 'e3:1']]) {
+    const verdict = await evaluateQuestionConvergenceGate({ root, input: input(id), envelope: waiting([q(`f-${id}`, [from])]) });
+    assert.equal(verdict.ok, true);
+    assert.equal(verdict.late.length, 0);
+  }
+  assert.equal(await readQuestionRounds(root, STAGE), 0);
+});
+
+test('a first late round passes and is counted; a second is refused with a two-choice user_decision; the override passes once; OK clears', async () => {
+  const root = await workspace();
+  await chain(root, ['e1', 'e2', 'e3', 'e4']);
+  await answered(root, 'e2', ['e1:1']);
+  await answered(root, 'e3', ['e2:1']);
+  await answered(root, 'e4', ['e3:1']);
+  const first = await evaluateQuestionConvergenceGate({ root, input: input('e2'), envelope: waiting([q('late one'), q('follow', ['e1:1'])]) });
+  assert.equal(first.ok, true);
+  assert.equal(await readQuestionRounds(root, STAGE), 1);
+
+  const second = await evaluateQuestionConvergenceGate({ root, input: input('e3'), envelope: waiting([q('late two'), q('late three', ['e9:1'])]) });
+  assert.equal(second.ok, false);
+  assert.equal(second.error.code, 'LATE_QUESTIONS');
+  assert.deepEqual(second.error.why, { round: 2, late_count: 2, late_titles: ['late two', 'late three'] });
+  assert.deepEqual(second.error.user_decision.choices.map((choice) => choice.id), ['decide_as_agent_defaults', 'keep_asking']);
+  assert.match(second.error.user_decision.choices[0].effect, /요청 해석\(에이전트 제안\)/);
+  assert.equal(second.error.user_decision.choices[1].flag, '--allow-late-questions true');
+  assert.equal(await readQuestionRounds(root, STAGE), 1);
+
+  const overridden = await evaluateQuestionConvergenceGate({ root, input: input('e3'), envelope: waiting([q('late two')]), allowLate: true });
+  assert.equal(overridden.ok, true);
+  assert.equal(overridden.overridden, true);
+  assert.equal(await readQuestionRounds(root, STAGE), 2);
+  const again = await evaluateQuestionConvergenceGate({ root, input: input('e4'), envelope: waiting([q('late four')]) });
+  assert.equal(again.ok, false);
+
+  await clearQuestionRounds(root, STAGE);
+  assert.equal(await readQuestionRounds(root, STAGE), 0);
+  const fresh = await evaluateQuestionConvergenceGate({ root, input: input('e4'), envelope: waiting([q('late four')]) });
+  assert.equal(fresh.ok, true);
+});
+
+test('a reopen starts a new chain with a fresh counter', async () => {
+  const root = await workspace();
+  await chain(root, ['e1', 'e2', 'r1']);
+  await answered(root, 'e2', ['e1:1']);
+  await answered(root, 'r1', ['e1:1']);
+  assert.equal((await evaluateQuestionConvergenceGate({ root, input: input('e2'), envelope: waiting([q('late')]) })).ok, true);
+  const reopened = await evaluateQuestionConvergenceGate({ root, input: input('r1', { reopen: { owner: STAGE } }), envelope: waiting([q('late again')]) });
+  assert.equal(reopened.ok, true);
+  assert.equal(await readQuestionRounds(root, STAGE), 1);
+});
+
+test('finish stops a second late round for the orchestrator with both choices, and each choice flag runs its path', async (t) => {
+  const request = '게시글 삭제 기능을 추가해줘';
+  const flow = await consumerWorkflow(t, request);
+  const stage = 'stakeholder-analysis';
+  const begun = await flow.beginStage(stage);
+  const id = begun.prepared.input.execution_id;
+  const io = (...parts) => join(flow.workspace, '.io/runtime', ...parts);
+  // This execution continues after answers, and the chain already used its one late round.
+  await mkdir(io('executions', id), { recursive: true });
+  await writeFile(io('executions', id, 'answers.json'), JSON.stringify([{ question_id: 'earlier:1', answer: 'yes' }]));
+  await mkdir(io('question-convergence'), { recursive: true });
+  await writeFile(io('question-convergence', `${stage}.json`), JSON.stringify({ stage_id: stage, chain_start: null, late: 1 }));
+  const question = {
+    question_id: 'late', title: '[BIZ-02] 공개 범위는 어떤 단위로 정하나요?',
+    context: { settled_rules: ['소유자가 공개 범위를 정한다'], why_now: '데이터 모델을 정하려면 단위가 필요하다' },
+    options: [
+      { id: 'per_item', label: '하나씩', consequence: '항목마다 범위', effect: '항목마다 따로 바꾼다', example: '두 항목 중 하나만 공개한다', evidence: [], excludes: [], scope_effect: 'within' },
+      { id: 'per_owner', label: '묶음', consequence: '소유자 하나의 범위', effect: '한 번 바꾸면 모두 바뀐다', example: '두 항목은 늘 같은 범위다', evidence: [], excludes: [], scope_effect: 'within' },
+    ],
+    recommended_option_id: 'per_item', rationale: '요구사항은 항목 단위만 말한다', decision_kind: null,
+  };
+  const waitingResult = { status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '질문', files: { [flow.specPath('stakeholder-analysis.md')]: stakeholderAnalysisDocument(request) }, questions: [question] };
+  const finish = (...flags) => spawnSync(process.execPath, [join(flow.workspace, '.harness/scripts/harness-native-stage.mjs'), 'finish', ...begun.base, ...flags], { cwd: flow.workspace, encoding: 'utf8' });
+  const stageState = async () => JSON.parse(await readFile(io('orchestrator/state.json'), 'utf8')).stages[stage];
+
+  await flow.submitStage(begun, waitingResult);
+  const outputPath = begun.started.output_path ?? io('executions', id, 'output.json');
+  const output = await readFile(outputPath, 'utf8');
+  const refused = finish();
+  assert.notEqual(refused.status, 0);
+  const body = JSON.parse(refused.stderr.trim().split('\n').at(-1));
+  assert.equal(body.code, 'LATE_QUESTIONS', refused.stderr);
+  assert.deepEqual(body.user_decision.choices.map(({ id: choice }) => choice), ['decide_as_agent_defaults', 'keep_asking']);
+  assert.match(body.user_decision.choices[0].next, new RegExp(`finish --execution-id ${id} --late-questions-as-defaults true$`));
+  assert.match(body.user_decision.choices[1].next, new RegExp(`finish --execution-id ${id} --allow-late-questions true$`));
+  assert.equal((await stageState()).status, 'running', 'the stage keeps running');
+  assert.equal(await readFile(outputPath, 'utf8'), output, 'the submitted output stays in place');
+
+  // Choice (a): the late items go back to the worker as repair feedback.
+  const defaults = finish('--late-questions-as-defaults', 'true');
+  assert.notEqual(defaults.status, 0);
+  assert.match(defaults.stdout, /question_convergence_check/);
+  assert.match(defaults.stdout, /요청 해석\(에이전트 제안\)/);
+  assert.equal((await stageState()).status, 'running');
+
+  // Choice (b): the round is recorded and the questions go to the user.
+  await flow.submitStage(begun, waitingResult);
+  const kept = finish('--allow-late-questions', 'true');
+  assert.equal(kept.status, 0, kept.stderr || kept.stdout);
+  assert.equal(JSON.parse(kept.stdout).code, 'USER_DECISION_REQUIRED');
+});
