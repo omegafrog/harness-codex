@@ -173,14 +173,13 @@ test('consumer update omits the Codex skill catalog and preserves project-owned 
   assert.ok((await runDoctor({ root })).diagnostics.some(({ code, path }) => code === 'execution_asset_missing' && path === join(root, PONYTAIL_REFERENCE)));
 });
 
-test('the orchestrator dispatches stages to native subagents and returns format errors', async () => {
+test('the orchestrator spawns stages through the next/reply loop', async () => {
   const skill = await readFile(join(sourceRoot, '.codex/skills/orchestrator/SKILL.md'), 'utf8');
   assert.ok(Buffer.byteLength(skill) <= 6 * 1024, 'the explicitly invoked entry point fits the prompt budget');
-  assert.match(skill, /fresh native 서브에이전트를 시작한다/);
-  assert.match(skill, /`format_error`나 `gate_error`는 같은 작업자에게 돌려준다/);
+  assert.match(skill, /서브에이전트 하나를 띄우고 끝날 때까지 기다린 뒤 다시 `next`를 실행한다/);
+  assert.match(skill, /`format_error`·`gate_error`/);
   assert.doesNotMatch(skill, /harness-agent-run\.mjs/);
   assert.doesNotMatch(skill, /백그라운드 실행 뒤 반복 상태 조회 없이 턴을 끝내고|listener 경로/);
-  assert.match(skill, /실제 에이전트 결과를 기다리고 `next\.finish`로 검증한다/);
 });
 
 test('the code-review caller procedure assembles review evidence with the CLI instead of by hand', async () => {
@@ -200,18 +199,14 @@ test('installed orchestrator guidance keeps stage guides, schemas and products o
     await protectLocalInstallArtifacts(root, sourceRoot);
     await updateProject({ sourceRoot, targetRoot: root, initialize: true });
     const dispatch = await readFile(join(root, '.codex/skills/orchestrator/references/dispatch.md'), 'utf8');
-    assert.match(dispatch, /메인 세션\)는 이 값을 서브에이전트에 전달만 한다/);
-    assert.match(dispatch, /`schema_path`의 파일과 stage 산출물\(Spec·plan·코드\) 본문은 읽지 않는다|`guide`·`input_path`·`schema_path`의 파일과 stage 산출물\(Spec·plan·코드\) 본문은 읽지 않는다/);
-    assert.match(dispatch, /파일 조회를 시작하기 전에 `launch`부터 실행한다/);
-    assert.match(dispatch, /타임아웃이면 Codex는 `collaboration\.list_agents`로 확인해 작업자가 실행 중일 때만 다시 기다리고/);
-    assert.match(dispatch, /`inspect`에도 확인 근거가 없을 때만 `collaboration\.list_agents` 한 번/);
-    assert.match(dispatch, /새 `execution_id`마다 반환된 `agent_profile`의 새 native 작업자/);
+    assert.match(dispatch, /`prompt`를 바꾸지 않고 서브에이전트 하나를 띄운다/);
+    assert.doesNotMatch(dispatch, /harness-native-stage\.mjs/);
     const stakeholder = await readFile(join(root, '.harness/internal-skills/stakeholder-analysis/GUIDE.md'), 'utf8');
     assert.match(stakeholder, /Use those exact paths to check, read or write either file/);
     for (const skill of ['.codex/skills/orchestrator/SKILL.md', '.claude/skills/orchestrator/SKILL.md']) {
       const text = await readFile(join(root, skill), 'utf8');
       assert.ok(Buffer.byteLength(text) <= 6 * 1024, skill);
-      assert.match(text, /GUIDE·schema·산출물 본문을 읽지 않고/);
+      assert.match(text, /GUIDE·schema·산출물 본문과 Harness 소스·state 파일은 읽지 않는다/);
       for (const [, path, anchor] of text.matchAll(/\]\((references\/[^)#]+\.md)(?:#([^)]+))?\)/g)) {
         const reference = await readFile(join(root, dirname(skill), path), 'utf8');
         if (anchor) assert.ok([...reference.matchAll(/^#+ (.+)$/gm)].some(([, title]) => title.toLowerCase().replaceAll(' ', '-') === anchor), `${path}#${anchor}`);

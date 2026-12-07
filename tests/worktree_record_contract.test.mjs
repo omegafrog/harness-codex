@@ -362,7 +362,7 @@ test('installed local tracker progresses split plans without Beads', async () =>
     await updateProject({ sourceRoot, targetRoot: root, initialize: true });
     await updateProject({ sourceRoot, targetRoot: root });
     const answerGuide = await readFile(join(root, '.codex/skills/orchestrator/references/input.md'), 'utf8');
-    assert.match(answerGuide, /\{"question_id":"<현재-질문-ID>","answer":/);
+    assert.match(answerGuide, /harness\.mjs reply --text/);
     assert.match(answerGuide, /“모두 추천” 같은 일괄 답변은 사용자에게 제시된 질문 묶음에만 적용한다/);
     const installedOrchestrator = await readFile(join(root, '.codex/skills/orchestrator/SKILL.md'), 'utf8');
     assert.doesNotMatch(installedOrchestrator, /\]\(references\//);

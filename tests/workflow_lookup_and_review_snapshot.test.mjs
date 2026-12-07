@@ -50,8 +50,6 @@ test('installed workflow CLIs print usage for --help without side effects, and t
     const guide = await readFile(join(root, '.harness/internal-skills/workflow-compose/GUIDE.md'), 'utf8');
     assert.match(guide, /node \.harness\/scripts\/harness-compose-workspace\.mjs --root "\$PWD" --execution-id <execution-id> --plan-set-id <feature-slug> --request '<사용자 요청 원문>' --orchestrator-provider <provider> --orchestrator-session-id <session-id>/);
     assert.match(guide, /`\.harness`를 검색하거나 CLI 소스를 읽지 않는다/);
-    const input = await readFile(join(root, '.codex/skills/orchestrator/references/input.md'), 'utf8');
-    assert.match(input, /--request '<사용자 요청 원문>' --orchestrator-provider <provider> --orchestrator-session-id <session_id>/);
     // A root document listed next to plan-set documents is named as the repository-root file.
     for (const skill of ['requirements-fix', 'event-storming', 'ubiquitous-language']) {
       const text = await readFile(join(root, `.harness/internal-skills/${skill}/GUIDE.md`), 'utf8');

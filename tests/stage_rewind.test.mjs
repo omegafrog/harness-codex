@@ -239,7 +239,7 @@ test('update restores the rewind module of an installed consumer, Doctor require
   assert.match(git('check-ignore', '-v', module), /info\/exclude/);
   assert.equal(git('status', '--short', '--untracked-files=all').trim(), '', 'Harness-owned files stay out of Git status');
   const installed = await readFile(join(primary, '.codex/skills/orchestrator/references/dispatch.md'), 'utf8');
-  assert.match(installed, /--reopen-for/, 'the installed orchestrator guidance carries the rewind rule');
+  assert.match(installed, /workflow-rewind/, 'the installed orchestrator guidance carries the rewind rule');
 });
 
 test('installed consumer: every refusal after a blocked DEPENDENCY_INCOMPLETE points to the rewind, legacy results relaunch the blocked stage', async (t) => {

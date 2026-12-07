@@ -129,8 +129,8 @@ test('the orchestrator and the E2E guide point at the test-defect fast path', as
 test('the orchestrator waits for native stage agents including E2E', async () => {
   const { readFile } = await import('node:fs/promises');
   const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
-  assert.match(await read('.codex/skills/orchestrator/references/implementation.md'), /--stage-id e2e-test --e2e-request/);
-  assert.match(await read('.codex/skills/orchestrator/SKILL.md'), /실제 에이전트 결과를 기다리고/);
+  assert.match(await read('.codex/skills/orchestrator/references/implementation.md'), /`e2e_test_runner` spawn을 그대로 실행/);
+  assert.match(await read('.codex/skills/orchestrator/SKILL.md'), /끝날 때까지 기다린 뒤 다시 `next`를 실행한다/);
 });
 
 // The stage reads prerequisite completion from Harness, so it cannot take its own ticket for a prerequisite.

@@ -56,8 +56,8 @@ test('the tactical stages follow the requirements flow in one ordered list, and 
   for (const path of ['.codex/skills/orchestrator/references/dispatch.md', '.codex/skills/orchestrator/references/state.md', '.codex/skills/orchestrator/SKILL.md', README_PATH]) assert.match(await read(path), /`gate_error`/, `${path} tells what the runner returns for a failing tactical gate`);
   assert.match(await read(DEEPENING), /`gate_error`[\s\S]*`owner_stage`/);
   for (const path of ['.codex/skills/orchestrator/references/dispatch.md', '.codex/skills/orchestrator/references/state.md', '.codex/skills/orchestrator/SKILL.md', README_PATH]) assert.match(await read(path), /`owner_stage`/, `${path} tells the orchestrator which stage owns a failing section`);
-  assert.match(await read('.codex/skills/orchestrator/references/dispatch.md'), /요구사항·전술 설계 stage의 문서를 고치라고 지시하면/);
-  assert.match(await read('.codex/skills/orchestrator/references/input.md'), /요구사항 또는 전술 설계 stage부터 다시 시작/);
+  assert.match(await read('.codex/skills/orchestrator/references/dispatch.md'), /workflow-rewind/);
+  assert.match(await read('.codex/skills/orchestrator/references/input.md'), /--revise-stage <stage-id>/);
 
   const template = await read(TEMPLATE);
   assert.match(template, /<!-- tactical-design: context-components-v1 -->/);

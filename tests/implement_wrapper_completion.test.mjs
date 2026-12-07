@@ -530,9 +530,8 @@ test('installed consumer: the derived gate ships through install and update, sta
     // The orchestrator guidance no longer hands the gate a state file for implementation completion.
     for (const path of ['.codex/skills/orchestrator/references/dispatch.md', '.claude/skills/orchestrator/references/dispatch.md']) {
       const guide = await readFile(join(f.root, path), 'utf8');
-      assert.match(guide, /--base-ref <시작 commit SHA> --final-workflow`/);
       assert.doesNotMatch(guide, /--final-workflow \[--state/);
-      assert.match(guide, /상태 파일을 만들거나 넘기지 않는다/);
+      assert.match(guide, /harness\.mjs next/);
     }
     // Doctor reports a deleted runtime module of the installed lock.
     const present = await runDoctor({ root: f.root, sourceRoot });

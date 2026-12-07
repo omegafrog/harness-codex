@@ -553,19 +553,15 @@ test('launch preserves the child refusal when writing evidence is unsafe', async
 
 test('the orchestrator and the dispatch guide name launch, the compact output and the rule against reading Harness source', async () => {
   const skill = await readFile(join(sourceRoot, '.codex/skills/orchestrator/SKILL.md'), 'utf8');
-  assert.match(skill, /harness-native-stage\.mjs launch --stage-id <stage>/);
-  assert.match(skill, /`next\.bind`/);
-  assert.match(skill, /`harness-stage: <stage> \[launch 옵션\]`/);
-  assert.match(skill, /stage마다 `Agent` 한 번만 호출한다/);
-  assert.match(skill, /reference와 result 파일은 열지 않고/);
+  assert.match(skill, /node \.harness\/scripts\/harness\.mjs next/);
+  assert.match(skill, /harness\.mjs reply --text/);
+  assert.match(skill, /--revise-text '<사용자 답 원문>' --revise-stage <stage-id>/);
   assert.doesNotMatch(skill, /\]\(references\//);
-  assert.match(skill, /harness-stage: revise/);
-  assert.match(skill, /harness-native-stage\.mjs answer --text/);
+  assert.doesNotMatch(skill, /harness-stage:|harness-native-stage\.mjs/);
   assert.match(skill, /Harness 소스·state 파일은 읽지 않는다/);
   const dispatch = await readFile(join(sourceRoot, '.codex/skills/orchestrator/references/dispatch.md'), 'utf8');
-  assert.match(dispatch, /harness-native-stage\.mjs launch --stage-id <stage>/);
-  assert.match(dispatch, /`--verbose`/);
-  assert.match(dispatch, /`why`/);
+  assert.match(dispatch, /harness\.mjs next/);
+  assert.doesNotMatch(dispatch, /harness-native-stage\.mjs/);
   const enforcement = await readFile(join(sourceRoot, 'docs/architecture/enforcement.md'), 'utf8');
   assert.match(enforcement, /stage-cli\.mjs/);
 });

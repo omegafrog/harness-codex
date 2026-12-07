@@ -417,9 +417,7 @@ test('update installs the takeover module in a consumer, Doctor requires it, Git
   const skill = await read('.codex/skills/orchestrator/SKILL.md');
   assert.doesNotMatch(skill, /\]\(references\//);
   const dispatch = await read('.codex/skills/orchestrator/references/dispatch.md');
-  assert.match(dispatch, /launch --stage-id <stage> --take-over true/);
-  assert.match(dispatch, /다른 Codex 대화[^\n]*그 대화로 돌아가지 않고 아래 인계를 쓴다/);
-  assert.match(await read('.codex/skills/orchestrator/references/input.md'), /--take-over-interrupted true/);
+  assert.match(dispatch, /harness\.mjs next/);
   assert.match(await read('docs/architecture/enforcement.md'), /stage-takeover\.mjs[\s\S]*takeOverInterruptedStage/);
 });
 

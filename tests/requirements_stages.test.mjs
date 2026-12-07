@@ -26,11 +26,9 @@ test('the requirements.md template, the stage guides and the orchestrator agree 
   for (const stage of REQUIREMENTS_STAGES) assert.ok(Object.values(WORKTREE_STAGE).includes(stage), `${stage} is a worktree stage`);
   const orchestrator = await read('.codex/skills/orchestrator/SKILL.md');
   assert.doesNotMatch(orchestrator, /\]\(references\//);
-  assert.match(await read('.codex/skills/orchestrator/references/dispatch.md'), /업무 묶음·서브도메인 분류는 `subdomain-classification`/);
   assert.doesNotMatch(orchestrator, /먼저 `bounded-context`부터 `--restart-requirements true`/);
   const map = await read('.codex/skills/orchestrator/references/workflow-map.md');
   assert.ok(map.includes(REQUIREMENTS_STAGES.map((stage) => `\`${stage}\``).join(' → ')), 'the workflow map names the flow in order');
-  assert.match(map, /launch --stage-id domain-model --requirements-approved true --approval-answer/);
   const positions = REQUIREMENTS_STAGES.map((stage) => map.indexOf(`\`${stage}\``));
   assert.ok(positions.every((position) => position >= 0) && positions.every((position, index) => index === 0 || position > positions[index - 1]), 'the workflow map names the stages in order');
 
@@ -89,8 +87,7 @@ test('the requirements.md template, the stage guides and the orchestrator agree 
   assert.match(context, /Assign provisional BIZ-scoped glossary entries/);
   assert.match(context, /material meaning conflict/);
   const dispatch = await read('.codex/skills/orchestrator/references/dispatch.md');
-  assert.match(dispatch, /fork_turns: "none"/);
-  assert.match(dispatch, /부모 이력이나 산출물 본문을 붙여 넣지 않는다/);
+  assert.match(dispatch, /`prompt`를 바꾸지 않고 서브에이전트 하나를 띄운다/);
   const languageGuide = await read('.harness/internal-skills/ubiquitous-language/GUIDE.md');
   assert.match(languageGuide, /after `subdomain-candidates` and before `event-storming`/);
   assert.match(languageGuide, /Do not rewrite every sentence/);
@@ -321,8 +318,8 @@ test('installed consumers get the requirements stages and diagram tooling, Git i
   await updateProject({ sourceRoot, targetRoot: root });
   for (const path of [TEMPLATE, '.harness/tools/plantuml-render.mjs', '.harness/internal-skills/requirements-fix/references/coverage.md', '.harness/internal-skills/bounded-context/GUIDE.md', '.harness/scripts/harness-fresh-agent.mjs', '.harness/src/workflow/requirements-restart.mjs', '.harness/src/workflow/output-schema.mjs']) assert.equal(await readFile(join(root, path), 'utf8'), await read(path), `restored: ${path}`);
   assert.ok(existsSync(gapGuide) && existsSync(gapProfile), 'update restores the gap reviewer GUIDE and profile without a harness.yaml edit');
-  assert.match(await readFile(dispatchGuide, 'utf8'), /fork_turns: "none"/, 'update restores the orchestrator dispatch reference');
-  assert.match(await readFile(inputGuide, 'utf8'), /"clarification"/, 'update restores the orchestrator answer protocol');
+  assert.match(await readFile(dispatchGuide, 'utf8'), /harness\.mjs next/, 'update restores the orchestrator dispatch reference');
+  assert.match(await readFile(inputGuide, 'utf8'), /harness\.mjs reply --text/, 'update restores the orchestrator answer protocol');
   for (const path of managed) assert.match(git('check-ignore', '-v', path), /info\/exclude/, `still ignored after update: ${path}`);
   assert.equal((await runDoctor({ root, sourceRoot })).diagnostics.some((item) => item.code === 'execution_asset_missing'), false);
   assert.equal(await readFile(join(root, 'docs/specs/community/requirements.md'), 'utf8'), '# 요구사항 명세\n');
