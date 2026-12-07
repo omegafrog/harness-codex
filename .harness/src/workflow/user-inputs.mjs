@@ -199,6 +199,8 @@ export async function assertRequirementsApproval({ root, state, stage, planSetId
     if (recheck.applies && !recheck.ok) throw Object.assign(new Error(`Requirements recheck required before approval: bounded-context ${recheck.blocked_execution_id} fixed a requirements.md that no longer passes the current requirements-fix rules (${recheck.errors.length} error(s)), so the approval was not recorded and domain-model did not start. Reopen requirements-fix first: --stage-id requirements-fix --reopen-for ${recheck.blocked_execution_id}. ${recheck.reason}`), { requirements_recheck: recheck });
   }
   const current = isCurrentStage(fixed) && fixed.execution_id && fixed.finished_at;
+  const carried = state.requirements_approval_carried;
+  if (current && !approval && design?.requirements_approval && carried?.basis === 'content_unchanged' && carried.to_execution === fixed.execution_id && carried.from_execution === design.requirements_approval) return;
   if (current && !design?.stale && !approval) {
     if (design?.requirements_approval === fixed.execution_id) return;
     // Older versions did not record the approval receipt. Their first domain-model launch enforced the user reply.

@@ -8,7 +8,8 @@ import { parseWorktreeRecord, recordWorktreeStage } from './worktrees.mjs';
 import { REQUIREMENTS_REVISION_STAGES, WORKTREE_STAGE, legacyMergedStages, preSpecOrderViolation, tacticalImplementationOrderViolation } from './worktree-stages.mjs';
 import { clearReopenCounts, markRequirementsRevision, recordReopen, resolveReopen, retainUnchangedStages, revalidationTree } from './stage-reopen.mjs';
 import { assertDesignApproval, assertRequirementsApproval } from './user-inputs.mjs';
-import { assertTacticalDesignGate } from './domain-model-gate.mjs';
+import { assertTacticalDesignGate, planSetDocument } from './domain-model-gate.mjs';
+import { carryRequirementsApproval } from './requirements-approval-carry.mjs';
 import { assertStageDomainSync } from '../domain/sync.mjs';
 import { assertDesignFreezeGate } from './design-freeze-gate.mjs';
 import { assertStakeholderAnalysisGate } from './stakeholder-analysis-gate.mjs';
@@ -61,7 +62,7 @@ export async function completeExecutionState({ root, session_directory }) {
   } finally { await rm(lock, { recursive: true }); }
 }
 
-export async function recordExecutionState({ root, input, binding, status, code = null, result_ref = null, reason = null, nativeClaim = false, nativeAgentId = null, nativeAgentRebindVerified = false, nativeTerminalAgentId = null, instruction_delivery = null, recoverFromExecutionId = null, beforeTransition = null }) {
+export async function recordExecutionState({ root, input, binding, status, code = null, result_ref = null, reason = null, nativeClaim = false, nativeAgentId = null, nativeAgentRebindVerified = false, nativeTerminalAgentId = null, instruction_delivery = null, recoverFromExecutionId = null, beforeTransition = null, documentCommit = null }) {
   if (nativeAgentId !== null && (typeof nativeAgentId !== 'string' || !/^(?:\/root\/)?[A-Za-z0-9][A-Za-z0-9._:\/-]{0,248}$/.test(nativeAgentId))) throw new Error('Invalid native subagent ID');
   const session = await resolveSkillSession(root, input.context?.control_session_directory || input.session_directory);
   const codexSessionId = input.context?.codex_session_id || (input.context?.orchestrator_provider === 'claude-code' ? null : process.env.CODEX_THREAD_ID || null);
@@ -175,6 +176,8 @@ export async function recordExecutionState({ root, input, binding, status, code 
       if (claudeHost && claudeHost.sessionId === orchestratorSessionId) entry.claude_host = claudeHost;
       if (rewindTree) entry.revalidation_tree = rewindTree;
       if (nativeClaim && stage === WORKTREE_STAGE.DOMAIN_MODEL && input.context?.requirements_approval?.execution_id) entry.requirements_approval = input.context.requirements_approval.execution_id;
+      const carried = state.requirements_approval_carried;
+      if (stage === WORKTREE_STAGE.DOMAIN_MODEL && !input.context?.requirements_approval?.execution_id && carried?.to_execution && carried.to_execution === state.stages?.[WORKTREE_STAGE.BOUNDED_CONTEXT]?.execution_id && carried.from_execution === previous?.requirements_approval) entry.requirements_approval = carried.to_execution;
       if (nativeClaim && input.context?.design_approval?.execution_id) entry.design_approval = input.context.design_approval;
       if (nativeAgentId !== null) {
         entry.native_agent_id = nativeAgentId;
@@ -182,12 +185,17 @@ export async function recordExecutionState({ root, input, binding, status, code 
       }
       if (previous && previous.execution_id !== input.execution_id) entry.attempts = [...(previous.attempts || []), Object.fromEntries(Object.entries(previous).filter(([key]) => key !== 'attempts'))];
     }
-    else { entry.finished_at = now; if (entry.native_managed) entry.native_finished = true; }
+    else { entry.finished_at = now; if (entry.native_managed) entry.native_finished = true; if (/^[0-9a-f]{40}$/.test(documentCommit || '')) entry.document_commit_sha = documentCommit; }
     if (status === 'completed' && code === 'OK' && entry.revalidation_tree) {
       await retainUnchangedStages({ root, session, state, owner: entry, rewindId: input.context?.reopen?.blocked_execution_id || input.execution_id, resultRef: result_ref, resultSession: input.session_directory });
       delete entry.revalidation_tree;
     }
     if (status === 'completed' && code === 'OK') clearReopenCounts(state, stage);
+    if (stage === WORKTREE_STAGE.BOUNDED_CONTEXT && status === 'completed' && code === 'OK' && input.context?.plan_set_id) {
+      // The user's approval stays valid when the rerun's requirements.md normalizes to the approved content (ids, allocation, SD).
+      const { text } = await planSetDocument(root, input.context.plan_set_id, 'requirements.md').catch(() => ({ text: null }));
+      await carryRequirementsApproval({ root, state, entry, text, executionId: input.execution_id, planSetId: input.context.plan_set_id, now });
+    }
     state.stages = { ...state.stages, [stage]: entry };
     if (stage === WORKTREE_STAGE.REQUIREMENTS_FIX && status === 'completed' && code === 'OK' && input.context?.plan_set_id) {
       await retainUnchangedRequirementStages({ root, state, planSetId: input.context.plan_set_id, revisionExecutionId: input.execution_id, now });

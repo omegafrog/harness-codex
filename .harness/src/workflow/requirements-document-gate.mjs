@@ -4,7 +4,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { sessionOutputPath } from './session-output.mjs';
 import { findExecutionInput } from './execution-input.mjs';
 import { join } from 'node:path';
-import { clean, outsideFences, parseTables, planSetDocument, stakeholderAnalysisSkipped } from './domain-model-gate.mjs';
+import { clean, outsideFences, parseTables, planSetDocument, readContextAllocation, stakeholderAnalysisSkipped } from './domain-model-gate.mjs';
 import { ACCESS_KIND, openFactRows } from './stakeholder-analysis-gate.mjs';
 import { REQUIREMENTS_STAGES, WORKTREE_STAGE, isCurrentStage } from './worktree-stages.mjs';
 import { specArtifactPath } from './worktrees.mjs';
@@ -349,6 +349,11 @@ export function checkRequirementsDocument({ requirements, stage, complete = fals
       errors.push({ code: 'OPEN_FACT_UNRESOLVED', id, message: `stakeholder-analysis.md ${id} (${clean(row['사실'])}) is still 미정. In requirements-fix return action_required / USER_DECISION_REQUIRED asking it (recommended option and reason), then record the answer in the 미확정 사실 table and as a rule of the affected BIZ in requirements.md. Any other stage returns blocked / DEPENDENCY_INCOMPLETE with owner_stage requirements-fix.`, owner_stage: WORKTREE_STAGE.REQUIREMENTS_FIX });
     } else if (clean(row['처리']) === '확정' && clean(row['구분']) === ACCESS_KIND && !lines.join('\n').includes(id)) {
       errors.push({ code: 'OPEN_FACT_NOT_REFLECTED', id, message: `${id} (${clean(row['사실'])}) is 확정 but requirements.md never cites ${id}. Reflect it as an INV, EX, AC or 업무 주체 entry of the affected BIZ that cites ${id}.`, owner_stage: WORKTREE_STAGE.REQUIREMENTS_FIX });
+    }
+  }
+  if (complete && stage === WORKTREE_STAGE.BOUNDED_CONTEXT) {
+    for (const { context, cell } of readContextAllocation(requirements).errors) {
+      errors.push({ code: 'BIZ_ALLOCATION_MALFORMED', id: context, message: `${context} allocates \`${cell}\`, which is not an ascending BIZ range with one prefix and the same zero-padding. List the ids or write BIZ-04~06.`, owner_stage: WORKTREE_STAGE.BOUNDED_CONTEXT });
     }
   }
   return { ok: errors.length === 0, errors };

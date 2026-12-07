@@ -107,6 +107,39 @@ export function parseRequirements(text) {
   };
 }
 
+// The one parser of a BIZ id list cell (BC allocation `포함 SD·BIZ`, SD `포함 업무`), shared by the producing stage's gate
+// (bounded-context) and every consumer (domain-model). Explicit ids and ranges `BIZ-04~06`, `BIZ-04~BIZ-06`, `BIZ-04–06`
+// expand to the listed ids. A range must keep the prefix and zero-padding and ascend; otherwise it is reported as malformed.
+const BIZ_RANGE = /\b(BIZ)-(\d+)[ \t]*[~～–—][ \t]*(?:([A-Z]+)-)?(\d+)\b/g;
+export function parseBizList(value) {
+  const text = clean(value);
+  const items = [];
+  const errors = [];
+  const rest = text.replace(BIZ_RANGE, (whole, prefix, from, otherPrefix, to) => {
+    const start = Number(from);
+    const end = Number(to);
+    if ((otherPrefix && otherPrefix !== prefix) || from.length !== to.length || end <= start) { errors.push(whole); return ' '; }
+    for (let n = start; n <= end; n += 1) items.push(`${prefix}-${String(n).padStart(from.length, '0')}`);
+    return ' ';
+  });
+  items.push(...(rest.match(BIZ_ID) || []));
+  return { ids: unique(items), errors };
+}
+
+// BC slug → allocated BIZ ids from the bounded-context table of requirements.md, with malformed range cells.
+export function readContextAllocation(requirements) {
+  const contexts = new Map();
+  const errors = [];
+  for (const row of rowsOf(requirements, 'BC', '포함 SD·BIZ', '소유 규칙·데이터')) {
+    const slug = clean(row.BC).split(/[\s(]/)[0];
+    if (!isDomainSlug(slug)) continue;
+    const parsed = parseBizList(row['포함 SD·BIZ']);
+    contexts.set(slug, unique([...(contexts.get(slug) || []), ...parsed.ids]));
+    for (const cell of parsed.errors) errors.push({ context: slug, cell });
+  }
+  return { contexts, errors };
+}
+
 // A behaviour cell that names nothing: blank, `-` or `없음 — <reason>`. Any other form (Aggregate or Entity method, Value Object
 // rule, Domain Service, 외부 시스템) enforces the rule.
 const noBehavior = (value) => isBlank(value) || /^(해당 )?없음(\s*[—–-].*)?$/.test(clean(value));
@@ -141,10 +174,7 @@ function checkContextDesign(requirements, contexts) {
   const aggregateFailure = (...args) => fail(WORKTREE_STAGE.AGGREGATE_DESIGN, ...args);
   const serviceFailure = (...args) => fail(WORKTREE_STAGE.APPLICATION_SERVICE, ...args);
   const { business, rules } = parseRequirements(requirements);
-  const approvedContexts = new Map(rowsOf(requirements, 'BC', '포함 SD·BIZ', '소유 규칙·데이터').flatMap((row) => {
-    const slug = clean(row.BC).split(/[\s(]/)[0];
-    return isDomainSlug(slug) ? [[slug, ids(row['포함 SD·BIZ'], BIZ_ID)]] : [];
-  }));
+  const approvedContexts = readContextAllocation(requirements).contexts;
   const covered = new Set();
   const appIds = new Set();
   const ruleOwners = new Set();
@@ -222,18 +252,18 @@ function checkContextDesign(requirements, contexts) {
       if (ports.has(name) || ['인터페이스', '시그니처', '소유 위치', '사용 메서드', '실패 계약'].some((column) => noBehavior(row[column]))) serviceFailure('INTERFACE_INCOMPLETE', `${id} needs a distinct interface with signature, ownership, consumers and a failure contract`, name || id);
       ports.set(name, row);
     }
-    const localBusiness = new Set(models.flatMap((row) => ids(row['업무'], BIZ_ID)));
+    const localBusiness = new Set(models.flatMap((row) => parseBizList(row['업무']).ids));
     for (const item of localBusiness) {
       if (!business.includes(item) || (approvedContexts.has(id) && !approvedContexts.get(id).includes(item))) modelFailure('BIZ_WRONG_CONTEXT', `${item} is not assigned to ${id} in the approved requirements`, item);
     }
     for (const row of models.filter(externalModel)) {
-      for (const item of ids(row['업무'], BIZ_ID)) {
-        if (!models.some((model) => !externalModel(model) && ids(model['업무'], BIZ_ID).includes(item))) covered.add(item);
+      for (const item of parseBizList(row['업무']).ids) {
+        if (!models.some((model) => !externalModel(model) && parseBizList(model['업무']).ids.includes(item))) covered.add(item);
       }
     }
     for (const row of application) {
       const [as] = ids(row.AS, AS_ID);
-      const items = ids(row['업무'], BIZ_ID);
+      const items = parseBizList(row['업무']).ids;
       if (clean(row.AS) !== as || appIds.has(as) || !methodSignature.test(clean(row['메서드'])) || noBehavior(row['호출 순서']) || !items.length) {
         serviceFailure('APPLICATION_METHOD_INCOMPLETE', `${id} needs a unique AS ID, method, BIZ and composed calls`, as || id);
       }
