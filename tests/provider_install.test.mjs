@@ -90,6 +90,9 @@ test('install --provider claude-code carries no Codex skill root and registers t
     const { loadProvider } = await import(`file://${join(root, '.harness/src/workflow/providers/index.mjs')}`);
     assert.equal((await loadProvider('claude-code')).id, 'claude-code');
     await writeFile(join(root, 'app.txt'), 'application change\n');
+    assert.ok(existsSync(join(root, '.harness/scripts/harness.mjs')), 'the next/reply orchestrator script reaches the consumer');
+    await rm(join(root, '.harness/scripts/harness.mjs'));
+    assert.ok((await runDoctor({ root, sourceRoot })).diagnostics.some((item) => item.severity === 'error' && item.path?.endsWith('.harness/scripts/harness.mjs')), 'Doctor reports the missing orchestrator script');
     await rm(join(root, '.claude/harness/scripts/harness-agent-admission.mjs'));
     assert.ok((await runDoctor({ root, sourceRoot })).diagnostics.some((item) => item.code === 'execution_asset_missing' && item.path.endsWith('harness-agent-admission.mjs')));
     await updateProject({ sourceRoot, targetRoot: root });
