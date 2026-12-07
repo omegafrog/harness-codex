@@ -31,6 +31,8 @@ export async function createComposerWorkspace({ root, plan_set_id, request, exec
     const input = await readExecutionInput({ root: record.workspace, execution_id });
     await validateSkillInput({ root: record.workspace, input });
     await prepareComposerWorkspace({ root: record.workspace, session: record.session_directory, input, inputPath: input_path });
+    // Compose starts and finishes like every stage, so the event log carries stage_started before stage_finished (ADR-015).
+    await recordExecutionState({ root: record.workspace, input, binding: { model: null, reasoning_effort: null }, status: 'running' });
     const orchestrator = orchestrator_session_id ? await recordWorkflowSession({ workspace_root: record.workspace, repository_root: root, key: 'orchestrator', session_id: orchestrator_session_id, execution_id, provider: orchestrator_provider }) : null;
     const result_ref = `runtime/executions/${execution_id}/result.json`;
     const result = { schema_version: 1, execution_id, skill: 'workflow-compose', status: 'completed', code: 'OK', summary: '작업 workspace 준비 완료', artifacts: [], worktree_ref: storedInput.context.worktree_ref, questions: [] };

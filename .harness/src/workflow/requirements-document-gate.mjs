@@ -575,19 +575,23 @@ export function requirementsDefaults({ root, planSetId }) {
   if (requirements === null) return [];
   const lines = outsideFences(requirements);
   const blocks = bizBlocks(lines);
-  const text = (block, basis) => (basis.match(NO_ID) ?? []).map((id) => (block?.definitions.get(id) ?? '').replace(/^[ \t]*(?:[-*][ \t]+)?/, '').replace(/\s*[—–-]+\s*출처:.*$/, '').trim()).filter(Boolean).join(' / ');
+  // Each rule is shown once, at the first decision that cites it: a rule cited by a 6.5 axis, a 6.6 gap and its own agent source is one decision.
+  const shown = new Set();
+  const fresh = (basis) => (basis.match(NO_ID) ?? []).filter((id) => !shown.has(id) && shown.add(id));
+  const text = (block, ids) => ids.map((id) => (block?.definitions.get(id) ?? '').replace(/^[ \t]*(?:[-*][ \t]+)?/, '').replace(/\s*[—–-]+\s*출처:.*$/, '').trim()).filter(Boolean).join(' / ');
   // A decision whose target rule was later rewritten from a real user answer is stale text, not a default.
   const userAnswered = (id) => blocks.some((block) => /answers\.json|사용자 답변|사용자 수정 지시/.test(sourceOf(block, id)));
   const out = [];
-  for (const row of decisionRows(requirements).filter((item) => item.judgment === '기본값')) out.push(`${row.biz} · ${row.axis}${row.target && row.target !== WHOLE ? ` (${row.target})` : ''}: ${text(blocks.find((b) => b.id === row.biz), row.basis)}`);
+  const push = (line) => { if (!/:\s*$/.test(line)) out.push(line); };
+  for (const row of decisionRows(requirements).filter((item) => item.judgment === '기본값')) push(`${row.biz} · ${row.axis}${row.target && row.target !== WHOLE ? ` (${row.target})` : ''}: ${text(blocks.find((b) => b.id === row.biz), fresh(row.basis))}`);
   const start = lines.findIndex((line) => GAP_HEADING.test(line));
   const end = lines.findIndex((line, index) => index > start && SECTION_END.test(line));
   for (const row of start < 0 ? [] : parseTables(lines.slice(start + 1, end < 0 ? lines.length : end).join('\n')).flatMap((table) => table.rows)) {
-    if (clean(row['처리']) === '기본값') out.push(`${clean(row.BIZ)} · ${clean(row['추측해야 하는 것'])}: ${text(blocks.find((b) => b.id === clean(row.BIZ)), clean(row['근거']))}`);
+    if (clean(row['처리']) === '기본값') push(`${clean(row.BIZ)} · ${clean(row['추측해야 하는 것'])}: ${text(blocks.find((b) => b.id === clean(row.BIZ)), fresh(clean(row['근거'])))}`);
   }
   // Hotspots of low impact decided without asking (## 5 rows sourced as the agent's interpretation).
   for (const table of parseTables(requirements).filter((item) => item.header.includes('HS') && item.header.includes('결정'))) {
-    for (const row of table.rows) if ((clean(row['출처']).includes(AGENT_SOURCE) || sourceOf(blocks.find((block) => block.id === clean(row['관련 BIZ'])), clean(row.HS)).includes(AGENT_SOURCE)) && !(clean(row['결정']).match(NO_ID) ?? []).some(userAnswered)) out.push(`${clean(row['관련 BIZ'])} · ${clean(row['질문'])}: ${clean(row['결정'])}`);
+    for (const row of table.rows) if ((clean(row['출처']).includes(AGENT_SOURCE) || sourceOf(blocks.find((block) => block.id === clean(row['관련 BIZ'])), clean(row.HS)).includes(AGENT_SOURCE)) && !(clean(row['결정']).match(NO_ID) ?? []).some(userAnswered) && (!(clean(row['결정']).match(NO_ID) ?? []).length || fresh(clean(row['결정'])).length)) out.push(`${clean(row['관련 BIZ'])} · ${clean(row['질문'])}: ${clean(row['결정'])}`);
   }
   // Subdomain table rows whose boundary or class was not asked (source 요청 해석(에이전트 제안)).
   for (const table of parseTables(requirements).filter((item) => item.header.includes('SD') && item.header.includes('상태'))) {
@@ -598,7 +602,7 @@ export function requirementsDefaults({ root, planSetId }) {
   }
   // Rules the agent added on its own (INV/EX recorded in section 7 as the agent's interpretation) and what 6.1 leaves out; a re-approval is not diffed here.
   for (const block of blocks) for (const id of block.definitions.keys()) {
-    if (/^(?:INV|EX)-/.test(id) && sourceOf(block, id).includes(AGENT_SOURCE)) out.push(`에이전트가 임의로 정한 규칙: ${text(block, id).slice(0, 60)}`);
+    if (/^(?:INV|EX)-/.test(id) && sourceOf(block, id).includes(AGENT_SOURCE) && !shown.has(id)) out.push(`에이전트가 임의로 정한 규칙: ${text(block, fresh(id)).slice(0, 60)}`);
   }
   const scope = lines.findIndex((line) => /^###[ \t]+6\.1\b/.test(line));
   const scopeEnd = lines.findIndex((line, index) => index > scope && SECTION_END.test(line));

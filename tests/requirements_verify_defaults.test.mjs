@@ -98,9 +98,8 @@ test('requirementsDefaults lists 기본값 decisions and the completion output c
   const gap = '\n### 6.6 빈틈 검토\n\n| GAP | BIZ | 추측해야 하는 것 | 처리 | 근거 |\n|---|---|---|---|---|\n| GAP-01 | BIZ-01 | 마감 시각 | 기본값 | INV-02 |\n';
   await write(`docs/specs/${plan}/requirements.md`, doc(gap, ['기본값', 'INV-02']));
   const list = requirementsDefaults({ root, planSetId: plan });
-  assert.equal(list.length, 3);
-  assert.ok(list.some((line) => line.includes('BIZ-01') && line.includes(OPEN) && line.includes('마감 뒤에는 수정할 수 없다')), list.join('\n'));
-  assert.ok(list.some((line) => line.includes('마감 시각') && line.includes('마감 뒤에는 수정할 수 없다')));
+  // INV-02 is cited by the 6.5 decision, the 6.6 gap and its own agent source: it is shown once, at its first decision.
+  assert.deepEqual(list, ['BIZ-01 · 대상 없음: INV-02 마감 뒤에는 수정할 수 없다'], list.join('\n'));
   assert.ok(list.every((line) => !line.includes('출처:')), 'the source tail is stripped');
 
   const envelope = { status: 'completed', code: 'OK', result: {} };
@@ -119,7 +118,7 @@ test('requirementsDefaults drops an agent hotspot whose target rule was later se
   await write(`docs/specs/${plan}/requirements.md`, doc(hs('INV-01')));
   assert.deepEqual(requirementsDefaults({ root, planSetId: plan }), ['에이전트가 임의로 정한 규칙: INV-02 마감 뒤에는 수정할 수 없다'], 'INV-01 cites answers.json');
   await write(`docs/specs/${plan}/requirements.md`, doc(hs('INV-02')));
-  assert.equal(requirementsDefaults({ root, planSetId: plan }).length, 2, 'INV-02 is a genuine default');
+  assert.deepEqual(requirementsDefaults({ root, planSetId: plan }), ['BIZ-01 · 누가 받는가: 모두 → INV-02'], 'INV-02 is a genuine default, shown once');
 });
 
 test('requirementsDefaults also lists agent-proposed rules and 6.1 exclusions as labelled lines', async (t) => {
@@ -140,4 +139,13 @@ test('requirementsDefaults lists NG rows of a 6.1 table', async (t) => {
   await write(`docs/specs/${plan}/requirements.md`, doc().replace(/- 포함: [^\n]*\n/, table));
   const list = requirementsDefaults({ root, planSetId: plan });
   assert.ok(list.includes('이번 범위에서 뺀 것: NG-01 자동 반영'), list.join('\n'));
+});
+
+test('requirementsDefaults shows each rule once across decisions, gaps, hotspots and agent rules', async (t) => {
+  const { root, plan, write } = await setup(t);
+  const gap = '\n### 6.6 빈틈 검토\n\n| GAP | BIZ | 추측해야 하는 것 | 처리 | 근거 |\n|---|---|---|---|---|\n| GAP-01 | BIZ-01 | 마감 시각 | 기본값 | INV-02 |\n| GAP-02 | BIZ-01 | 마감 뒤 처리 | 기본값 | INV-02 |\n';
+  await write(`docs/specs/${plan}/requirements.md`, doc(gap, ['기본값', 'INV-02']));
+  const list = requirementsDefaults({ root, planSetId: plan });
+  const shown = list.flatMap((line) => line.match(/\b(?:INV|EX)-\d+\b/g) ?? []);
+  assert.deepEqual(shown, ['INV-02'], list.join('\n'));
 });

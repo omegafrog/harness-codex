@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseWorktreeRecord, specArtifactPath } from '../.harness/src/workflow/worktrees.mjs';
 import { recordExecutionState } from '../.harness/src/workflow/execution-state.mjs';
+import { readStageEvents, replayStages, stageEventsPath } from '../.harness/src/workflow/stage-events.mjs';
 import { WORKTREE_STAGE } from '../.harness/src/workflow/worktree-stages.mjs';
 import { findExecutionInput, writeExecutionInput } from '../.harness/src/workflow/execution-input.mjs';
 import { readExecutionInput } from '../.harness/src/workflow/stage-runtime.mjs';
@@ -1086,6 +1087,13 @@ test('compose creates input only in the worktree and leaves main without .io', a
     assert.deepEqual(tree.refs.return_path, { base: 'session_directory', path: 'runtime/executions/compose-1/return.json', absolute: join(tree.session_directory, 'runtime/executions/compose-1/return.json') });
     assert.deepEqual(tree.refs.worktree_ref, { base: 'absolute', path: tree.worktree_ref, absolute: tree.worktree_ref });
     for (const name of ['input_path', 'result_ref', 'return_path']) assert.equal(JSON.parse(await readFile(tree.refs[name].absolute, 'utf8')).execution_id, 'compose-1', `${name} reads the compose record`);
+    // Compose records its start like every other stage, and replaying the log reproduces the stored compose entry (ADR-015).
+    const composeLog = await readStageEvents(stageEventsPath(tree.session_directory));
+    assert.deepEqual(composeLog.events.filter((event) => event.stage === 'workflow-compose').map((event) => [event.kind, event.execution_id, event.status]), [['stage_started', 'compose-1', 'running'], ['stage_finished', 'compose-1', 'completed']]);
+    const composeEntry = JSON.parse(await readFile(join(tree.session_directory, 'runtime/orchestrator/state.json'), 'utf8')).stages['workflow-compose'];
+    const composeReplay = replayStages(composeLog.events);
+    assert.equal(composeReplay.complete, true);
+    assert.deepEqual(composeReplay.stages['workflow-compose'], { status: composeEntry.status, code: composeEntry.code ?? null, execution_id: composeEntry.execution_id, native_agent_id: composeEntry.native_agent_id ?? null, attempts_count: composeEntry.attempts?.length ?? 0, stale_reopened_for: composeEntry.stale?.reopened_for ?? null });
     // The lookups the orchestrator got wrong: the checkout that ran compose, and the worktree root for a session-relative ref.
     await assert.rejects(readFile(join(root, tree.input_path)), { code: 'ENOENT' });
     await assert.rejects(readFile(join(tree.workspace, tree.result_ref)), { code: 'ENOENT' });
