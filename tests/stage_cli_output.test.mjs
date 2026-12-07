@@ -162,7 +162,7 @@ test('the stage commands print only what the next step needs, and --verbose prin
   assert.equal(finished.result.summary, SKIP(analysis));
   assert.ok(bytes(finishOutput.stdout) <= 700, `finish is ${bytes(finishOutput.stdout)} bytes`);
   // A requirements stage before bounded-context continues to the next stage without a per-stage approval.
-  assert.match(finished.next, /--stage-id ubiquitous-language\b/);
+  assert.match(finished.next, /harness\.mjs next/);
   assert.doesNotMatch(finished.next, /--intent approve/);
 
   // The legacy start output stays available: the workspace, the sandbox and the whole binding.
@@ -264,7 +264,7 @@ test('installed consumer: launch prepares and starts a stage in one call, the pr
   const waiting = ok(runPrinted(workspace, asked.next.finish));
   assert.equal(waiting.code, 'USER_DECISION_REQUIRED');
   assert.equal(waiting.result.questions[0].title, question.title, 'the question is relayed whole');
-  assert.match(waiting.next, /answer --text '<the user's reply verbatim>'/);
+  assert.match(waiting.next, /harness\.mjs reply --text '<the user's reply verbatim>'/);
   assert.match(waiting.next, /without opening any file/);
   const resumed = ok(exec(workspace, NATIVE, ['launch', '--stage-id', 'ubiquitous-language', '--answer', 'no']));
   assert.equal(resumed.status, 'launched');
@@ -605,8 +605,8 @@ test('finish carries the compact questions, so no result file is opened', () => 
   assert.equal(compactQuestions([{ ...questions[0], rationale: '이유 한 줄' }])[0].reason, '이유 한 줄');
   const marked = compactQuestions([{ ...questions[0], options: questions[0].options.map((option, index) => ({ ...option, scope_effect: index ? 'extends' : 'within' })) }])[0].options;
   assert.deepEqual(marked.map((option) => option.scope), [undefined, '[범위 확장]']);
-  assert.match(finished.next, /answer --text/);
-  assert.match(compactFinished({ envelope, stageId: 'event-storming', executionId: 'e', provider: 'claude-code' }).next, /harness-stage: answer/);
+  assert.match(finished.next, /harness\.mjs reply --text/);
+  assert.match(compactFinished({ envelope, stageId: 'event-storming', executionId: 'e', provider: 'claude-code' }).next, /harness\.mjs reply --text/);
 });
 
 // The orchestrator of a real Codex run ran `receive` with nothing on standard input twice (tactical-data worker, final message

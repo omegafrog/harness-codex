@@ -69,7 +69,7 @@ test('only the completion of bounded-context asks for requirements approval', ()
     assert.match(finishNext({ status: 'action_required', code: 'USER_DECISION_REQUIRED', stageId: stage, executionId: `${stage}-1` }), /Show result\.questions to the user in Korean/);
   }
   for (const [stage, following] of [['stakeholder-analysis', 'subdomain-candidates'], ['subdomain-candidates', 'ubiquitous-language'], ['requirements-fix', 'bounded-context']]) {
-    assert.match(next(stage), new RegExp(`--stage-id ${following}\\b`), `${stage} continues to ${following}`);
+    assert.match(next(stage), /harness\.mjs next/, `${stage} continues to ${following}`);
     assert.doesNotMatch(next(stage), /--intent approve/, `${stage} asks for no stage approval`);
   }
   const ask = next('bounded-context');
@@ -98,7 +98,7 @@ test('a resumed session is told to ask for approval only while bounded-context i
   assert.equal(await resume('bounded-context', { 'requirements-fix': done('requirements-fix-1', 5), 'bounded-context': { status: 'waiting', code: 'USER_DECISION_REQUIRED', execution_id: 'bounded-context-1' } }), null, 'questions of bounded-context come first');
   const settled = await resume('bounded-context', { 'requirements-fix': done('requirements-fix-1', 5), 'bounded-context': done('bounded-context-1', 8) });
   assert.match(settled, ASK, 'a new `codex exec resume` after bounded-context asks for the approval before anything else');
-  assert.match(settled, /harness-native-stage\.mjs answer --text .*--intent approve/, 'the model is given the answer command that declares the intent');
+  assert.match(settled, /harness\.mjs reply --text .*--intent approve/, 'the model is given the answer command that declares the intent');
   const designing = await resume('domain-model', { 'bounded-context': done('bounded-context-1', 8), 'domain-model': done('domain-model-1', 14, { requirements_approval: 'bounded-context-1' }) });
   assert.doesNotMatch(String(designing ?? ''), ASK, 'once tactical design has started the requirements approval is not asked again');
 });

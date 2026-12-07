@@ -171,6 +171,28 @@ async function nativeCodexThreadEvidence({ root, parentSessionId, stage }) {
   return { threadId: [...candidates][0] };
 }
 
+// The Codex thread the orchestrator spawned (depth 1, after `since`) whose first user message is the line `token`.
+// Only direct children of the orchestrator thread are read, so a token in any other rollout never binds.
+export async function findCodexChildByToken({ root, parentSessionId, since, token }) {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(parentSessionId || '')) return null;
+  const { readdir } = await import('node:fs/promises');
+  const workspace = await realpath(root);
+  const cutoff = Date.parse(since || '');
+  const walk = async (dir) => { try { const items = await readdir(dir, { withFileTypes: true }); return (await Promise.all(items.map((e) => e.isDirectory() ? walk(join(dir, e.name)) : e.name.endsWith('.jsonl') ? [join(dir, e.name)] : []))).flat(); } catch { return []; } };
+  const found = new Set();
+  for (const path of await walk(join(resolve(process.env.CODEX_HOME || join(process.env.HOME || '', '.codex')), 'sessions'))) {
+    let metadata; try { metadata = await readRolloutMetadata(path); } catch { continue; }
+    const spawn = metadata?.source?.subagent?.thread_spawn;
+    if (!metadata?.id || metadata.cwd !== workspace || metadata.parent_thread_id !== parentSessionId || spawn?.parent_thread_id !== parentSessionId || spawn.depth !== 1) continue;
+    if (Number.isFinite(cutoff) && !(Date.parse(metadata.timestamp || '') >= cutoff)) continue;
+    const { entries } = await readTranscriptEntries(path);
+    const first = entries.find((entry) => entry.type === 'response_item' && entry.payload?.role === 'user');
+    const text = (first?.payload?.content || []).map((part) => part?.text || '').join('\n');
+    if (text.split('\n').some((line) => line.trim() === token)) found.add(metadata.id);
+  }
+  return found.size === 1 ? [...found][0] : null;
+}
+
 export async function resolveNativeCodexThread(target) {
   return (await nativeCodexThreadEvidence(target)).threadId || null;
 }

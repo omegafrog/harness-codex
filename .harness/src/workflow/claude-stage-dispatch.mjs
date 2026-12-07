@@ -272,8 +272,38 @@ export { inlineSchema };
 const workerPrompt = (root, launched) => buildAssignment(root, launched, { provider: 'claude-code' });
 
 // -> null (not a stage dispatch) | { deny: reason } | { updatedInput }
+// `harness-execution: <id>` names an execution `harness.mjs next` already launched: bind this Agent call to it, never launch.
+export const EXECUTION_TOKEN = /^\s*harness-execution:[ \t]*([A-Za-z0-9][A-Za-z0-9._-]*)\s*$/;
+export const nextLaunchPath = (root, executionId) => join(sessionOf(root), 'runtime/next-launch', `${executionId}.json`);
+
+async function admitExecutionToken(event, executionId) {
+  const tool = event.tool_input || {};
+  if (event.agent_id) return { deny: 'Only the main orchestrator starts stage workers.' };
+  const root = typeof event.cwd === 'string' ? event.cwd : process.cwd();
+  if (!isHarnessWorktree(root)) return { deny: `Nothing was started: ${root} is not a Harness workflow worktree. Change to the workflow worktree first.` };
+  let launched;
+  try { launched = JSON.parse(readFileSync(nextLaunchPath(root, executionId), 'utf8')); }
+  catch { return { deny: `Nothing was started: execution ${executionId} was not launched by \`node .harness/scripts/harness.mjs next\`. Run it and spawn what it returns.` }; }
+  let state;
+  try { state = JSON.parse(readFileSync(join(sessionOf(root), 'runtime/orchestrator/state.json'), 'utf8')); } catch { state = null; }
+  const entry = state?.stages?.[launched.stage_id];
+  if (entry?.execution_id !== executionId || entry.status !== 'running') return { deny: `Nothing was started: execution ${executionId} is no longer running. Run \`node .harness/scripts/harness.mjs next\`.` };
+  if (entry.native_agent_id) return { deny: `Nothing was started: execution ${executionId} already has its worker. Run \`node .harness/scripts/harness.mjs next\`.` };
+  if (launched.binding?.provider !== 'claude-code' || typeof launched.agent_profile !== 'string') return { deny: 'Nothing was started: the stage binding does not belong to Claude Code.' };
+  try {
+    await writeRecord(root, { schema_version: 1, tool_use_id: event.tool_use_id, session_id: event.session_id, stage_id: launched.stage_id, execution_id: executionId, agent_profile: launched.agent_profile, status: 'dispatched', repairs: 0 });
+  } catch (error) { return { deny: `Nothing was started: the dispatch could not be recorded: ${error.message}` }; }
+  const effort = ['low', 'medium', 'high', 'xhigh', 'max'].includes(launched.binding.reasoning_effort) ? { effort: launched.binding.reasoning_effort } : {};
+  const { resume, fork, fork_context, ...kept } = tool;
+  let prompt;
+  try { prompt = workerPrompt(root, launched); } catch (error) { return { deny: `Nothing was started: the worker assignment could not be read: ${error.message}` }; }
+  return { updatedInput: { ...kept, description: kept.description || launched.stage_id, subagent_type: launched.agent_profile, ...(launched.binding.model ? { model: launched.binding.model } : {}), ...effort, run_in_background: false, prompt } };
+}
+
 export async function admitStageDispatch(event) {
   const tool = event.tool_input || {};
+  const token = typeof tool.prompt === 'string' ? EXECUTION_TOKEN.exec(tool.prompt) : null;
+  if (token) return admitExecutionToken(event, token[1]);
   let call;
   try { call = parseStageCall(tool.prompt); } catch (error) { return { deny: `Stage dispatch refused: ${error.message}` }; }
   if (!call) return null;

@@ -30,13 +30,13 @@ try {
     process.exit(0);
   }
   // In a workflow worktree a workflow_stage call is always a stage dispatch: without `harness-stage:` as its first line it would start a worker no stage owns.
-  if (['workflow_stage', 'workflow_stage_solo'].includes(tool.subagent_type) && !(typeof tool.prompt === 'string' && /^\s*harness-stage:/.test(tool.prompt))
+  if (['workflow_stage', 'workflow_stage_solo'].includes(tool.subagent_type) && !(typeof tool.prompt === 'string' && /^\s*harness-(?:stage|execution):/.test(tool.prompt))
     && (await import('../../../.harness/src/workflow/claude-stage-dispatch.mjs')).isHarnessWorktree(typeof event.cwd === 'string' ? event.cwd : process.cwd())) {
     deny('Nothing was started: a workflow_stage Agent call must start its prompt with the line `harness-stage: <stage-id>` (or `harness-stage: answer` for a reply), with nothing before it. Send the call again with that line first.');
     process.exit(0);
   }
   // A stage dispatch is one Agent call whose prompt starts with `harness-stage:`: launch it here and rewrite the call into its worker.
-  if (typeof tool.prompt === 'string' && /^\s*harness-stage:/.test(tool.prompt)) {
+  if (typeof tool.prompt === 'string' && /^\s*harness-(?:stage|execution):/.test(tool.prompt)) {
     const { admitStageDispatch } = await import('../../../.harness/src/workflow/claude-stage-dispatch.mjs');
     const stage = await admitStageDispatch(event);
     if (stage?.deny) deny(stage.deny);

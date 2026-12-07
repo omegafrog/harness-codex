@@ -154,19 +154,19 @@ export function compactQuestions(questions, { session = null } = {}) {
 }
 
 // Commands below are written as Codex `launch` commands. A Claude Code orchestrator runs each as one Agent call instead.
-export const CLAUDE_DISPATCH_HINT = 'On Claude Code do not run a launch command: dispatch it as one Agent call (subagent_type "workflow_stage") whose prompt first line is "harness-stage: <stage> <the launch options>"; a long --feedback or the user\'s reply goes on the lines below with @body (judge the reply yourself and declare it: "harness-stage: approve" only when the user meant approval, "harness-stage: recommended" when they take the recommended option for every open question, "harness-stage: answer" with the JSON choices [{question_id, option_id or text}] on the first line below, "harness-stage: revise <owning stage-id>" for a change to finished work; if unsure ask).';
+// Commands below are written as the next/reply loop. A Claude Code orchestrator makes one Agent call per `spawn` it prints.
+export const CLAUDE_DISPATCH_HINT = 'Run `node .harness/scripts/harness.mjs next` and follow its kind: on spawn make one Agent call with its subagent_type and prompt exactly; on ask show it in Korean and pass the user\'s reply verbatim with `node .harness/scripts/harness.mjs reply --text \'<verbatim>\' (--intent approve|recommended | --choices \'<JSON>\')`, judging the intent yourself and asking when unsure.';
 export const withDispatchHint = (payload, provider = runtimeAgentProvider()) => provider === 'claude-code' && /launch --stage-id|prepare-input\.mjs --stage-id/.test(JSON.stringify(payload)) ? { ...payload, dispatch: CLAUDE_DISPATCH_HINT } : payload;
 
-// The orchestrator's next dispatch, in the form its provider uses: a Claude Code Agent call whose prompt the admission
-// hook turns into the stage worker, or the Codex launch command.
-export const stageCall = (provider, stage, extra = '') => provider === 'claude-code'
-  ? `Agent(subagent_type: "workflow_stage", prompt: "harness-stage: ${stage}${extra ? ` ${extra}` : ''}")`
+const NEXT = 'node .harness/scripts/harness.mjs next';
+// The orchestrator's next step: the plain continuation is always `next`; a launch with options (feedback, reopen) keeps
+// its provider form, which the runner still accepts.
+export const stageCall = (provider, stage, extra = '') => !extra ? `\`${NEXT}\`` : provider === 'claude-code'
+  ? `Agent(subagent_type: "workflow_stage", prompt: "harness-stage: ${stage} ${extra}")`
   : launchCommand(stage, extra);
 export const answerCall = (provider, intent = null) => {
   const choices = '[{"question_id":"<id>","option_id":"<id>"}]';
-  return provider === 'claude-code'
-    ? `Agent(subagent_type: "workflow_stage", prompt: "harness-stage: ${intent || `answer\n${choices}`}\n<the user\'s reply verbatim>")`
-    : `${NATIVE} answer --text '<the user\'s reply verbatim>'${intent ? ` --intent ${intent}` : ` --choices '${choices}'`}`;
+  return `node .harness/scripts/harness.mjs reply --text '<the user\'s reply verbatim>'${intent ? ` --intent ${intent}` : ` --choices '${choices}'`}`;
 };
 // The orchestrator judges what a reply means; the runner never interprets the words.
 const REPLY_INTENT_NOTE = 'Judge the meaning yourself, declare an approval only when the user meant it, always pass their words verbatim, tell the user in Korean what you processed them as, and ask when unsure.';

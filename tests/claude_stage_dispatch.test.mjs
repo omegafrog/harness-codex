@@ -286,7 +286,7 @@ test('questions come back compact in the envelope and a raw reply answers them i
   assert.equal(JSON.stringify(envelope).includes('questions_path'), false);
   assert.ok(envelope.questions[0].options.every((option) => option.example && option.effect), 'each option shows its effect and example');
   assert.equal(JSON.stringify(envelope).includes('consequence'), false, 'consequence stays in the result file');
-  assert.match(envelope.next, /harness-stage: answer/);
+  assert.match(envelope.next, /harness\.mjs reply --text/);
   assert.match(envelope.next, /without opening any file/);
 
   // An undeclared reply starts nothing and lists what can be declared.
@@ -373,14 +373,14 @@ test('domain sync is the stage worker\'s own step: the refusal is addressed to t
 
 test('a Claude orchestrator is told once to dispatch launch commands as Agent calls, and finish names its next step in that form', () => {
   const refusal = { error: 'x', code: 'STAGE_ORDER', why: 'y', next: ["node .harness/scripts/harness-native-stage.mjs launch --stage-id requirements-fix --feedback '<why>'"] };
-  assert.match(withDispatchHint(refusal, 'claude-code').dispatch, /one Agent call \(subagent_type "workflow_stage"\).*"harness-stage: <stage> <the launch options>"/);
+  assert.match(withDispatchHint(refusal, 'claude-code').dispatch, /harness\.mjs next.*one Agent call/);
   assert.deepEqual(withDispatchHint(refusal, 'codex'), refusal, 'Codex keeps its launch commands');
   assert.equal(withDispatchHint({ error: 'x', next: ['wait'] }, 'claude-code').dispatch, undefined, 'only an output that names a launch gets the hint');
   const next = (provider) => finishNext({ status: 'completed', code: 'OK', stageId: 'requirements-fix', executionId: 'e-1', provider });
   assert.match(next('claude-code'), /[Aa]sk for approval and (wait|start no stage)/);
-  assert.match(next('claude-code'), /harness-stage: approve/);
+  assert.match(next('claude-code'), /harness\.mjs reply --text .*--intent approve/);
   assert.match(next('codex'), /[Aa]sk for approval and (wait|start no stage)/);
-  assert.match(next('codex'), /harness-native-stage\.mjs answer --text .*--intent approve/);
+  assert.match(next('codex'), /harness\.mjs reply --text .*--intent approve/);
   const approval = finishNext({ status: 'completed', code: 'OK', stageId: 'bounded-context', executionId: 'e-1', provider: 'claude-code' });
   assert.match(approval, /Show the user result\.summary \(the approval summary\) and the requirements\.md path from artifacts, in Korean\. Open requirements\.md once and list its business rules \(INV-\*\) and exceptions \(EX-\*\) in the approval request under the heading "승인할 규칙"/);
   // A re-approval after a revision shows the changes only, not the whole document.
@@ -391,8 +391,8 @@ test('a Claude orchestrator is told once to dispatch launch commands as Agent ca
   assert.doesNotMatch(reapproval, /"승인할 규칙"|Show the user result\.summary/);
   assert.equal(priorRequirementsApproval({ stages: { 'domain-model': { requirements_approval: 'bc-1', started_at: '2026-12-02T08:00:00.000Z' } } }), '2026-12-02T08:00:00.000Z');
   assert.equal(priorRequirementsApproval({ stages: { 'domain-model': { status: 'pending' } } }), null);
-  assert.match(approval, /Only after the user's own approval, in any wording, pass their reply verbatim as an approval: Agent\(subagent_type: "workflow_stage", prompt: "harness-stage: approve\n/);
-  assert.match(finishNext({ status: 'action_required', code: 'USER_DECISION_REQUIRED', stageId: 'event-storming', executionId: 'e-1', provider: 'claude-code' }), /harness-stage: answer\n[\s\S]*"question_id"[\s\S]*<the user's reply verbatim>/);
+  assert.match(approval, /Only after the user's own approval[\s\S]*harness\.mjs reply --text .*--intent approve/);
+  assert.match(finishNext({ status: 'action_required', code: 'USER_DECISION_REQUIRED', stageId: 'event-storming', executionId: 'e-1', provider: 'claude-code' }), /harness\.mjs reply --text '<the user's reply verbatim>'/);
 });
 
 // ---- a worker that ended on an API error ------------------------------------------------------------------------------------
@@ -539,7 +539,7 @@ test('while a design approval waits, resume asks for it and the dispatch hook re
 
   const { next } = invoke(workspace, 'harness-context.mjs', []);
   assert.match(next, /Do not start to-ticket yet/);
-  assert.match(next, /harness-stage: approve/);
+  assert.match(next, /harness\.mjs reply --text .*--intent approve/);
 
   const call = hooks.admit('harness-stage: to-ticket');
   assert.equal(call.decision, 'deny', JSON.stringify(call.out));

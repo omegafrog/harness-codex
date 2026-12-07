@@ -85,7 +85,7 @@ test('answer --text finds the waiting stage, records the mapped answers and laun
   assert.equal(remaining.waiting_for_answers, true);
   assert.deepEqual(remaining.questions.map(({ question_id }) => question_id), [first.question_id]);
   assert.ok(remaining.questions[0].options[0].label, 'the remaining question is shown compactly');
-  assert.match(remaining.next, /answer --text/);
+  assert.match(remaining.next, /harness\.mjs reply --text/);
   assert.deepEqual(JSON.parse(await readFile(pending, 'utf8')), [{ question_id: second.question_id, answer: '지도 전체 (c)' }]);
 
   // The rest as recommended: the stage launches again with both answers.
