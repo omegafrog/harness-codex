@@ -1,6 +1,7 @@
 import { readSkillSessionJson, resolveSkillSession } from './stage-runtime.mjs';
 import { canonicalStageId, REWIND_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES, WORKTREE_STAGE, isCurrentStage } from './worktree-stages.mjs';
 import { launchCommand } from './stage-cli.mjs';
+import { FRONTEND_DESIGN_OWNER } from './frontend-design-handoff.mjs';
 import { recheckRequirementsBeforeApproval } from './requirements-document-gate.mjs';
 import { execFile } from 'node:child_process';
 import { isDeepStrictEqual, promisify } from 'node:util';
@@ -127,13 +128,13 @@ export const recheckFeedback = ({ reason, rerunOrder }) => [
 export const staleFeedback = (stage, stale) => `Upstream changed: ${stale.owner_stage} was reopened ${stale.reason === 'user_revision' ? 'for the user’s revision' : `for ${stale.blocked_stage}`} and has been completed again, so your previous result is stale. Read the current upstream documents and results, then update your existing output forward: keep every decision that still holds, change only what the upstream change requires, and do not start from scratch. Return completed/OK only when your output matches the current upstream; if it needs a decision the upstream does not settle, return the block or question your guide specifies.${stale.pending_gaps?.[stage]?.length ? `\n\nGaps recorded for ${stage} when ${stale.owner_stage} was reopened (re-check each against the current documents; close only these):\n${stale.pending_gaps[stage].map((gap) => `- ${gap}`).join('\n')}${scopeHint(...stale.pending_gaps[stage])}` : ''}${changedIdsNote(stale)}${typeof stale.directives === 'string' && stale.directives.trim() ? `\n\nThe user's instruction for this stage, verbatim:\n${stale.directives}` : ''}`;
 
 // A blocked result that must name its owner: the stages whose DEPENDENCY_INCOMPLETE can mean "an earlier stage's output is
-// missing or insufficient". tactical-ui is excluded: its DEPENDENCY_INCOMPLETE also hands off to frontend-design-brief.
+// missing or insufficient". tactical-ui also names frontend-design-brief when it hands off to the independent frontend-design workflow.
 // subdomain-candidates is included: a requested feature without content to cut a BIZ from names stakeholder-analysis.
 // bounded-context is included: a boundary that needs a requirement the document lacks names requirements-fix as its owner.
 // to-ticket may discover a post-freeze gap while splitting (for example, a user decision recorded after tactical-data passed).
 // It can name the earliest prior owner and use the same forward-reopen path; the design-freeze gate still prevents a known
 // incomplete design from entering to-ticket, and ticket review findings remain owned by to-ticket itself.
-export const OWNER_REQUIRED_STAGES = Object.freeze([WORKTREE_STAGE.SUBDOMAIN_CANDIDATES, WORKTREE_STAGE.SUBDOMAIN_CLASSIFICATION, WORKTREE_STAGE.REQUIREMENTS_FIX, WORKTREE_STAGE.BOUNDED_CONTEXT, ...TACTICAL_DESIGN_STAGES, WORKTREE_STAGE.TACTICAL_TECHNOLOGY, WORKTREE_STAGE.TACTICAL_API, WORKTREE_STAGE.TACTICAL_DATA, WORKTREE_STAGE.TO_TICKET, WORKTREE_STAGE.TACTICAL_CODE]);
+export const OWNER_REQUIRED_STAGES = Object.freeze([WORKTREE_STAGE.SUBDOMAIN_CANDIDATES, WORKTREE_STAGE.SUBDOMAIN_CLASSIFICATION, WORKTREE_STAGE.REQUIREMENTS_FIX, WORKTREE_STAGE.BOUNDED_CONTEXT, ...TACTICAL_DESIGN_STAGES, WORKTREE_STAGE.TACTICAL_TECHNOLOGY, WORKTREE_STAGE.TACTICAL_API, WORKTREE_STAGE.TACTICAL_DATA, WORKTREE_STAGE.TO_TICKET, WORKTREE_STAGE.TACTICAL_UI, WORKTREE_STAGE.TACTICAL_CODE]);
 
 // `directives` maps each downstream stage the user named to its feedback text (`{stage: feedback}`). `stage` is the earliest
 // named owner: it is the stage that runs first, and every later stage in REOPEN_FLOW is marked stale.
@@ -178,7 +179,7 @@ export function dependencyOwnerErrors({ skill, raw }) {
   const owner = raw.result?.owner_stage;
   // Implementation can also be blocked by an external dependency or a prior ticket rather than a design-stage gap.
   if (skill === WORKTREE_STAGE.TACTICAL_CODE && (owner === null || owner === undefined)) return null;
-  const earlier = REOPEN_FLOW.slice(0, REOPEN_FLOW.indexOf(skill)).filter((id) => REWIND_STAGES.includes(id));
+  const earlier = [...REOPEN_FLOW.slice(0, REOPEN_FLOW.indexOf(skill)).filter((id) => REWIND_STAGES.includes(id)), ...(skill === WORKTREE_STAGE.TACTICAL_UI ? [FRONTEND_DESIGN_OWNER] : [])];
   const expected = `an earlier stage id (${earlier.join(', ')}) naming the earliest stage that owns the gap, plus dependency_gap describing what is missing`;
   if (typeof owner === 'string' && earlier.includes(owner)) {
     if (typeof raw.result.dependency_gap === 'string' && raw.result.dependency_gap.trim()) return null;

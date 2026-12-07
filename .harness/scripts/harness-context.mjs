@@ -9,7 +9,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 const { resolveCommandContext, orchestratorState, lastOrchestratorTurn } = await import(new URL('../../.harness/src/workflow/cli-context.mjs', import.meta.url).href);
 const { recheckRequirementsBeforeApproval, requirementsDefaults: requirementsDefaultsOf } = await import(new URL('../../.harness/src/workflow/requirements-document-gate.mjs', import.meta.url).href);
-const { compactContext, extractVerbose, finishNext, foreignRunningStage, priorRequirementsApproval, carriedRequirementsApproval, launchCommand, takeoverStep, withDispatchHint } = await import(new URL('../../.harness/src/workflow/stage-cli.mjs', import.meta.url).href);
+const { compactContext, continuesWithoutApproval, extractVerbose, finishNext, foreignRunningStage, priorRequirementsApproval, carriedRequirementsApproval, launchCommand, takeoverStep, withDispatchHint } = await import(new URL('../../.harness/src/workflow/stage-cli.mjs', import.meta.url).href);
 const { designApprovalTarget, designTargetBlocker } = await import(new URL('../../.harness/src/workflow/worktree-stages.mjs', import.meta.url).href);
 const { staleStages } = await import(new URL('../../.harness/src/workflow/stage-reopen.mjs', import.meta.url).href);
 const read = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
@@ -117,7 +117,7 @@ try {
   // A fixed document that today's rules would refuse is reopened, not offered for approval.
   const requirementsRecheck = awaitingApproval && entry?.status === 'completed' ? recheckRequirementsBeforeApproval({ root: ctx.root, state }) : null;
   const requirementsDefaults = awaitingApproval && entry?.status === 'completed' ? requirementsDefaultsOf({ root: ctx.root, planSetId: ctx.plan_set_id }) : [];
-  const revalidationNext = entry?.status === 'completed' && entry.code === 'OK' && (staleOrder.length || awaitingApproval || awaitingDesign)
+  const revalidationNext = entry?.status === 'completed' && entry.code === 'OK' && (staleOrder.length || awaitingApproval || awaitingDesign || !continuesWithoutApproval(stageId))
     ? finishNext({ status: entry.status, code: entry.code, stageId, executionId: entry.execution_id, staleOrder, requirementsPresent: Boolean(awaitingApproval), requirementsRecheck, requirementsDefaults, priorApprovalAt: priorRequirementsApproval(state), requirementsApprovalCarried: carriedRequirementsApproval(state), designApprovalNeeded: awaitingDesign, designBlocker, provider: state?.orchestrator_provider || 'codex' })
     : null;
   // A tactical-ui already blocked on the frontend-design handoff is resumed from the entry summary: say what to run, not just that it can resume.
@@ -137,7 +137,7 @@ try {
   } else {
     const stages = Object.fromEntries(Object.entries(state?.stages || {}).map(([id, stage]) => {
       const result = stage.result_ref ? read(join(ctx.root, '.io', stage.result_ref)) : null;
-      return [id, { status: stage.status, code: stage.code || null, execution_id: stage.execution_id, attempts: (stage.attempts || []).length, ...(stage.stale ? { stale: stage.stale } : {}), ...(result ? { summary: (result.summary || '').slice(0, stage.status === 'action_required' && /_REVISION_REQUIRED$/.test(stage.code || '') ? 1500 : 400), ...(stage.result_ref ? { result_ref: stage.result_ref } : {}), questions: stage.stale ? [] : (result.questions || []).map((q) => ({ question_id: q.question_id, title: q.title })), commit_sha: result.commit_sha || undefined } : {}) }];
+      return [id, { status: stage.status, code: stage.code || null, execution_id: stage.execution_id, attempts: (stage.attempts || []).length, ...(stage.stale ? { stale: stage.stale } : {}), ...(result ? { summary: (result.summary || '').slice(0, stage.status === 'action_required' && /_REVISION_REQUIRED$/.test(stage.code || '') ? 1500 : 400), ...(stage.result_ref ? { result_ref: stage.result_ref } : {}), questions: stage.stale ? [] : (result.questions || []).map((q) => ({ question_id: q.question_id, title: q.title })), commit_sha: result.commit_sha || undefined, ...(id === stageId && stage.status === 'completed' && result.artifacts?.length ? { artifacts: result.artifacts.map(({ path }) => path) } : {}) } : {}) }];
     }));
     let planTickets = [];
     try { planTickets = await (await import(new URL('../../.harness/src/tracker/lifecycle.mjs', import.meta.url).href)).listPlanTickets({ workspace_root: ctx.root, plan_set_id: ctx.plan_set_id }); } catch { planTickets = []; }

@@ -319,7 +319,7 @@ test('an installed consumer can defer interrupted UI and prepare API with no fro
   for (const stage of TACTICAL_DESIGN_STAGES) state.stages[stage] = { status: 'completed', code: 'OK', merged_duties: true, result_ref: `runtime/executions/${stage}/result.json` };
   await writeFile(statePath, JSON.stringify(state));
   await flow.runStage('tactical-technology', { files: { [`docs/implementation/${flow.planSetId}/technology.md`]: 'Node\n' } });
-  await flow.runStage('tactical-ui', { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '화면 설계 필요', expectCommit: false });
+  await flow.runStage('tactical-ui', { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '화면 설계 필요', resultExtra: { owner_stage: 'frontend-design-brief', dependency_gap: '화면 설계 brief가 없다' }, expectCommit: false });
   const direction = '게시글 입력과 등록 흐름 승인';
   const deferral = 'ui는 넘어가 지금';
   const transcript = await codexUserPrompt(flow.workspace, direction);
@@ -350,7 +350,7 @@ test('relaunching a blocked tactical-ui before the frontend-design workflow is r
   for (const stage of TACTICAL_DESIGN_STAGES) state.stages[stage] = { status: 'completed', code: 'OK', merged_duties: true, result_ref: `runtime/executions/${stage}/result.json` };
   await writeFile(statePath, JSON.stringify(state));
   await flow.runStage('tactical-technology', { files: { [`docs/implementation/${flow.planSetId}/technology.md`]: 'Node\n' } });
-  await flow.runStage('tactical-ui', { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '화면 설계 필요', expectCommit: false });
+  await flow.runStage('tactical-ui', { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '화면 설계 필요', resultExtra: { owner_stage: 'frontend-design-brief', dependency_gap: '화면 설계 brief가 없다' }, expectCommit: false });
   const refused = spawnSync(process.execPath, [join(flow.workspace, '.harness/scripts/harness-prepare-input.mjs'), '--verbose', '--stage-id', 'tactical-ui', '--feedback', '다시'], { cwd: flow.workspace, encoding: 'utf8' });
   assert.notEqual(refused.status, 0);
   assert.match(refused.stderr + refused.stdout, /FRONTEND_DESIGN_REQUIRED/);
@@ -372,7 +372,7 @@ test('installed frontend design is dispatched independently and its brief enters
   state.current_stage = 'workflow-compose';
   await writeFile(statePath, JSON.stringify(state));
   await flow.runStage('tactical-technology', { files: { [`docs/implementation/${flow.planSetId}/technology.md`]: 'Node\n' } });
-  await flow.runStage('tactical-ui', { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '화면 설계 필요', expectCommit: false });
+  await flow.runStage('tactical-ui', { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '화면 설계 필요', resultExtra: { owner_stage: 'frontend-design-brief', dependency_gap: '화면 설계 brief가 없다' }, expectCommit: false });
   const briefArgs = ['--verbose', '--stage-id', 'frontend-design-brief'];
   const direction = '게시글 작성 화면의 입력·오류·등록 흐름 승인';
   assert.throws(() => flow.invoke(flow.workspace, 'harness-prepare-input.mjs', [...briefArgs, '--approval-answer', direction]), /Frontend direction answer was not recorded/);

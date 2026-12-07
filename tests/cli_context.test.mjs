@@ -51,6 +51,14 @@ test('Harness commands infer the workspace and plan set from the worktree they r
     await new Promise((resolve) => setTimeout(resolve, 20));
     await writeFile(join(root, '.io/runtime/orchestrator/last-turn.txt'), '지원할까요?');
     assert.equal(JSON.parse(run(root, 'harness-context.mjs').stdout).orchestrator_last_turn.message, '지원할까요?');
+    // A completed stage that waits for a generic approval (frontend-design-brief) resumes with its summary, artifact paths and the approval step.
+    await mkdir(join(root, '.io/runtime/executions/fdb-1'), { recursive: true });
+    await writeFile(join(root, '.io/runtime/executions/fdb-1/result.json'), JSON.stringify({ status: 'completed', code: 'OK', summary: '화면 구조와 시각 방향을 정했다.', artifacts: [{ path: 'docs/specs/set/frontend-design.md' }] }));
+    await writeFile(join(root, '.io/runtime/orchestrator/state.json'), JSON.stringify({ schema_version: 1, workflow_ref: null, status: 'running', current_stage: 'frontend-design-brief', stages: { 'frontend-design-brief': { status: 'completed', code: 'OK', execution_id: 'fdb-1', result_ref: 'runtime/executions/fdb-1/result.json' } } }));
+    const brief = JSON.parse(run(root, 'harness-context.mjs').stdout);
+    assert.match(brief.stages['frontend-design-brief'].summary, /화면 구조/);
+    assert.deepEqual(brief.stages['frontend-design-brief'].artifacts, ['docs/specs/set/frontend-design.md']);
+    assert.match(brief.next, /result\.summary and artifact paths in Korean, ask for approval/);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 

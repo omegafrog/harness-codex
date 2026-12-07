@@ -21,7 +21,7 @@ model_tier: low_performance
 
 사용자 요청에 UI가 포함되면 새 page/view/app shell 또는 큰 UX 재설계는 `.harness/workflows/frontend-design.yaml`의 독립 workflow가 소유한다. design 단계는 ticket 분할 전에, implementation과 visual review는 ticket 발행 뒤에 수행한다. 신규 화면·흐름의 방향이 요청이나 승인된 계획에 구체적으로 정해져 있으면 그 결정을 재사용한다. 미정이면 먼저 사용자와 기존 요구사항이 다루는 핵심 화면과 흐름을 합의한다. 제품이 웹 앱이라는 사실만으로 화면·흐름이 합의됐다고 판단하지 않는다.
 
-이 stage는 `frontend-design`을 child stage로 실행하지 않으며, 그 결과를 만들거나 완료 상태를 대신 기록하지 않는다. 설계가 없으면 `blocked/DEPENDENCY_INCOMPLETE`를 반환한다. 이 인계 block은 `result.owner_stage`·`result.dependency_gap`을 `null`로 둔다. 앞선 전술 설계가 부족해 막힐 때는 `owner_stage`와 `dependency_gap`을 적어 orchestrator가 그 stage를 다시 열게 한다. orchestrator는 핵심 화면·흐름을 합의한 실제 사용자 답을 `--approval-answer`로 넘겨 독립 workflow의 `frontend-design-brief`를 실행하고 완료된 결과로 이 stage를 feedback 재개한다. 브리프가 끝나기 전에 UI가 보류되면 해당 실행의 종료를 확인하고, 사용자의 보류 원문을 `--feedback`으로 넘겨 이 stage에서 이번 실행의 UI 미적용을 기록한다. 재개 시 같은 workspace의 `completed/OK` design 결과와 `frontend_design_brief` artifact를 확인한다. 실패·미완료·다른 workspace의 결과는 받지 않는다.
+이 stage는 `frontend-design`을 child stage로 실행하지 않으며, 그 결과를 만들거나 완료 상태를 대신 기록하지 않는다. 설계가 없으면 `blocked/DEPENDENCY_INCOMPLETE`를 반환한다. 이 인계 block은 `result.owner_stage`를 `frontend-design-brief`로, `result.dependency_gap`에 없는 `frontend_design_brief` artifact와 합의할 핵심 화면·흐름을 적는다. `null`로 두지 않는다. 앞선 전술 설계가 부족해 막힐 때는 `owner_stage`와 `dependency_gap`을 적어 orchestrator가 그 stage를 다시 열게 한다. orchestrator는 핵심 화면·흐름을 합의한 실제 사용자 답을 `--approval-answer`로 넘겨 독립 workflow의 `frontend-design-brief`를 실행하고 완료된 결과로 이 stage를 feedback 재개한다. 브리프가 끝나기 전에 UI가 보류되면 해당 실행의 종료를 확인하고, 사용자의 보류 원문을 `--feedback`으로 넘겨 이 stage에서 이번 실행의 UI 미적용을 기록한다. 재개 시 같은 workspace의 `completed/OK` design 결과와 `frontend_design_brief` artifact를 확인한다. 실패·미완료·다른 workspace의 결과는 받지 않는다.
 
 ## 산출물
 

@@ -71,7 +71,9 @@ test('a blocked dependency result must name an earlier owner and the gap', () =>
   assert.deepEqual(check('to-ticket', { owner_stage: 'tactical-api', dependency_gap: 'The user decision is not recorded in api.md.' }), null, 'to-ticket can return a design gap to its earlier owner');
   assert.equal(check('to-ticket', { owner_stage: 'to-ticket', dependency_gap: 'x' })[0].path, '$.result.owner_stage', 'to-ticket cannot own an upstream dependency gap');
   assert.equal(check('application-service', { owner_stage: 'aggregate-design', dependency_gap: '' })[0].path, '$.result.dependency_gap');
-  assert.equal(check('tactical-ui', { owner_stage: null, dependency_gap: null }), null, 'tactical-ui hands off to the frontend design brief');
+  assert.equal(check('tactical-ui', { owner_stage: 'frontend-design-brief', dependency_gap: 'frontend_design_brief artifact is missing' }), null, 'tactical-ui hands off to the frontend design brief by name');
+  assert.equal(check('tactical-ui', { owner_stage: null, dependency_gap: null })[0].path, '$.result.owner_stage', 'the handoff never leaves owner_stage null');
+  assert.match(check('tactical-ui', { owner_stage: null })[0].expected, /frontend-design-brief/);
   assert.equal(check('implement-wrapper', { owner_stage: null }), null);
   assert.equal(check('to-ticket', {}, 'completed', 'OK'), null);
   assert.equal(check('to-ticket', {}, 'blocked', 'INPUT_MISSING'), null);
