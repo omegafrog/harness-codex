@@ -220,22 +220,8 @@ export function startupProcedure({ observed, progress, orchestrator, composer, p
       return 'Report the observed record mismatch or follow its recovery procedure.';
     case 'compose_candidate':
       return `For a new workflow, read ${composer} and compose with a fresh execution ID. Pass the current provider and session ID. If workspace_root is primary, compose from it. If invoked inside a linked worktree for a distinct new workflow, compose with --root primary_workspace_root so a new worktree is created from the main checkout. Verify the invocation result and binding. From the primary checkout, verify against the pre-creation Git list and stop after giving the new absolute workspace path.`;
-    case 'resume_candidate': {
-      const dispatch = join(dirname(orchestrator), 'references/dispatch.md');
-      const firstStage = observed.input_routing === 'local' && progress && progress.worktree_ref === observed.input_worktree_ref
-        && !progress.workflow_id && progress.current_stage === WORKTREE_STAGE.WORKFLOW_COMPOSE
-        && progress.stages.length === 1 && progress.stages[0].id === WORKTREE_STAGE.WORKFLOW_COMPOSE
-        && progress.stages[0].status === 'completed';
-      if (provider === 'claude-code') {
-        return firstStage
-          ? `For a plain continuation of the composed workflow, dispatch Agent(subagent_type: "workflow_stage", prompt: "harness-stage: ${WORKTREE_STAGE.STAKEHOLDER_ANALYSIS}") in the current worktree. Do not open references. A different user request follows the orchestrator skill.`
-          : "For workflow resumption, run the current worktree's harness-context.mjs and dispatch the stage its next names as one Agent call (\"harness-stage: <stage>\"). Do not open references.";
-      }
-      if (firstStage) {
-        return `For a plain continuation of the composed workflow, read ${dispatch}, then run node .harness/scripts/harness-native-stage.mjs launch --stage-id ${WORKTREE_STAGE.STAKEHOLDER_ANALYSIS} in the current worktree. Use the returned guide, input and schema paths only to brief the stage worker. A different user request follows the relevant route in the orchestrator skill.`;
-      }
-      return `For workflow resumption, read ${dispatch} and use the current worktree's harness-context.mjs when the next action needs confirmation.`;
-    }
+    case 'resume_candidate':
+      return 'For workflow resumption, run node .harness/scripts/harness.mjs next in the current worktree and follow its kind: spawn the given subagent exactly as given and wait for it, ask the user in Korean and pass their verbatim words with harness.mjs reply, follow a recover next, report done. A different user request follows the orchestrator skill.';
     default:
       return '';
   }

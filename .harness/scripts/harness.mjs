@@ -12,7 +12,7 @@ import { PRE_SPEC_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES
 import { continuesWithoutApproval } from '../src/workflow/stage-cli.mjs';
 import { nextLaunchPath } from '../src/workflow/claude-stage-dispatch.mjs';
 
-const USAGE = "Usage: node .harness/scripts/harness.mjs next | reply --text '<verbatim>' (--intent approve|recommended | --choices '<JSON>')";
+const USAGE = "Usage: node .harness/scripts/harness.mjs next | reply --text '<verbatim>' (--intent approve|recommended | --choices '<JSON>') | reply --revise-text '<verbatim>' --revise-stage <stage-id>";
 const NATIVE = join(dirname(fileURLToPath(import.meta.url)), 'harness-native-stage.mjs');
 const root = process.cwd();
 const io = join(root, '.io');
@@ -120,7 +120,7 @@ try {
   const [command, ...args] = process.argv.slice(2);
   let result;
   if (command === 'next' && args.length === 0) result = await next();
-  else if (command === 'reply' && args.includes('--text')) result = await reply(args);
+  else if (command === 'reply' && (args.includes('--text') || args.includes('--revise-text'))) result = await reply(args);
   else { process.stderr.write(`${USAGE}\n`); process.exit(2); }
   process.stdout.write(`${JSON.stringify(result)}\n`);
 } catch (error) {

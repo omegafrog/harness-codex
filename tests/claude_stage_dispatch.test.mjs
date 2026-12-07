@@ -376,7 +376,9 @@ test('a Claude orchestrator is told once to dispatch launch commands as Agent ca
   assert.match(withDispatchHint(refusal, 'claude-code').dispatch, /harness\.mjs next.*one Agent call/);
   assert.deepEqual(withDispatchHint(refusal, 'codex'), refusal, 'Codex keeps its launch commands');
   assert.equal(withDispatchHint({ error: 'x', next: ['wait'] }, 'claude-code').dispatch, undefined, 'only an output that names a launch gets the hint');
-  const next = (provider) => finishNext({ status: 'completed', code: 'OK', stageId: 'requirements-fix', executionId: 'e-1', provider });
+  // Requirements middle stages continue without approval (continuesWithoutApproval); a stage that asks names the reply call.
+  assert.match(finishNext({ status: 'completed', code: 'OK', stageId: 'requirements-fix', executionId: 'e-1', provider: 'claude-code' }), /^Continue without asking for stage approval: `node \.harness\/scripts\/harness\.mjs next`/);
+  const next = (provider) => finishNext({ status: 'completed', code: 'OK', stageId: 'implement', executionId: 'e-1', provider });
   assert.match(next('claude-code'), /[Aa]sk for approval and (wait|start no stage)/);
   assert.match(next('claude-code'), /harness\.mjs reply --text .*--intent approve/);
   assert.match(next('codex'), /[Aa]sk for approval and (wait|start no stage)/);

@@ -1,6 +1,8 @@
 # ADR-016: Workflow 간소화 — 단일 호출, writer 제거, stage·문서 통합, 구조화 요구사항, 경계 검사
 
-다른 하네스 조사(spec-kit, Kiro, BMAD, LangGraph, OpenHands, SWE-agent, MetaGPT, Anthropic 하네스 글 두 편)에서 가져온 구조를 D3~D8에 반영했다.
+다른 하네스 조사에서 가져온 구조를 D3~D15에 반영했다.
+- 1차 조사(D3~D8): spec-kit, Kiro, BMAD, LangGraph, OpenHands, SWE-agent, MetaGPT, Anthropic 하네스 글 두 편
+- 2차 조사(D9~D15): OpenAI Harness engineering, Martin Fowler, Cognition, 12-Factor Agents, Roo Code, Temporal, Task Master, Aider, Agentless
 
 상태: 승인(사용자 2026-12-07), 단계별 구현
 
@@ -95,6 +97,61 @@ ADR-015의 "새 stage·상태 값 추가 금지"는 유지한다. 이 ADR은 sta
 - 리뷰어, reopen 상한, 승인 지점은 하나씩 끄고 측정해 본다. 효과가 없으면 제거한다.
 - 새 모델이 기본 바인딩이 되면 이 측정을 다시 한다. 근거: Anthropic 3-에이전트 하네스는 한 번에 크게 줄인 시도가 원래 성능을 못 냈고, 구성요소를 하나씩 빼서 꼭 필요한 것을 찾았다.
 
+### D9. 오케스트레이터 도구 잠금
+
+- 근거: Roo Code Orchestrator는 파일을 읽고 쓰거나 명령을 실행하지 못한다. 12-Factor Agents의 "제어 흐름은 애플리케이션이 소유한다"도 같은 방향이다.
+- 오케스트레이터 세션에서 PreToolUse 가드는 세 가지만 허용한다: `harness.mjs next`, `harness.mjs reply`, 직전 `next`가 지정한 spawn(같은 subagent_type과 prompt).
+- 그 밖의 도구 호출은 "run `node .harness/scripts/harness.mjs next`" 한 줄과 함께 거부한다.
+- 사용자에게 질문하는 도구는 막지 않는다.
+
+### D10. 작업자 재시도는 러너 소유
+
+- 근거: Temporal에서는 activity 재시도를 플랫폼이 처리하고, workflow는 최종 결과만 본다.
+- API 오류, 작업자 무응답, 결과 없는 종료가 나면 `next`는 같은 stage의 재spawn만 돌려준다.
+- 재시도 상한(`MAX_WORKER_REPAIRS`)을 넘었을 때만 `recover`를 낸다.
+- `WORKER_API_ERROR`, `DISPATCH_AGAIN` 같은 세부 코드는 오케스트레이터에게 보이지 않는다.
+
+### D11. 모든 검사 오류는 고치는 방법을 담는다
+
+- 근거: OpenAI는 lint 오류 메시지에 고치는 방법을 넣는다. Martin Fowler는 이를 "positive kind of prompt injection"이라고 부른다.
+- 모든 gate와 D6 쓰기 검사의 오류는 `{ code, why, fix }`를 갖는다. `fix`는 실행할 명령이나 고칠 위치(파일·표·id)다.
+- 테스트가 오류 생성 지점을 모두 훑어 `fix`가 비어 있지 않은지 강제한다.
+
+### D12. 규칙 문서는 지도
+
+- 근거: OpenAI는 거대한 AGENTS.md가 실패했다고 보고한다. 컨텍스트를 밀어내고, 낡고, 검증하기 어려웠다. 대안은 "map, not a manual"이다.
+- `enforcement.md`(현재 100KB)를 100줄 이하 색인으로 줄인다.
+- 규칙 → 검사 코드 → 테스트 이름 표는 테스트 메타데이터에서 생성한다. CI 검사가 색인과 실제 테스트가 맞는지 확인한다.
+
+### D13. 통제 장치 분류와 결정적 검사 우선
+
+- 근거: Martin Fowler는 guide와 sensor를 나누고, 각각을 computational과 inferential로 다시 나눈다. 결정적 검사는 싸고 일정하다.
+- 모든 리뷰어와 gate를 이 2×2 표로 분류한다.
+- D5·D6의 구조 검사로 대체할 수 있는 LLM 리뷰 항목은 결정적 검사로 옮긴다.
+- LLM 리뷰에는 구조 검사가 잡지 못하는 의도 오해, 과잉 설계, 누락 기능만 남긴다. 효과는 D8로 측정한다.
+
+### D14. 티켓은 `tickets.json` 의존성 그래프
+
+- 근거: Claude Task Master는 `tasks.json`의 의존성으로 다음 작업을 고른다. Anthropic 장기 실행 하네스는 세션당 기능 하나만 처리한다.
+- to-ticket은 `tickets.json`을 쓴다. 필드는 `id`, `biz_ids[]`, `depends_on[]`, `done_when[]`이다.
+- tracker 이슈는 `tickets.json`에서 생성한다.
+- tactical-code는 `next`가 고른 티켓 하나씩 실행한다. 티켓 완료는 D5의 `passes`로 판정한다.
+
+### D15. stage별 모델 등급
+
+- 근거: Aider의 architect/editor 결과(강한 계획 모델 + 싼 편집 모델이 더 싸고 강했다)와 Anthropic 3-에이전트 하네스의 planner 의존 결과다.
+- D3의 새 stage에 `model_tier`를 정한다.
+  - `discover`, `requirements`, `tactical-design`은 강한 등급이다.
+  - `interface`, `to-ticket`은 중간 등급이다.
+  - `tactical-code` 편집은 싼 등급이다.
+- 전부 같은 작은 모델로 돌리는 E2E는 하한선 측정용으로만 쓴다.
+
+### 원칙: 쓰기는 한 흐름
+
+- 근거: Cognition의 "Don't build multi-agents"와 그 후속 글은 여러 에이전트가 기여하더라도 쓰기는 한 흐름에서 해야 한다고 본다.
+- 문서 묶음 하나를 쓰는 작업자는 하나다. 리뷰어는 읽기만 한다.
+- D2(별도 writer 제거)와 D3(stage 통합)은 이 원칙을 따른다. 12-Factor의 "작은 에이전트"는 쓰기 범위 하나를 단위로 해석한다.
+
 ## 가져오지 않는 것
 
 - 역할 페르소나 늘리기(BMAD, MetaGPT): 역할이 늘면 handoff도 는다. 지금까지의 결함은 handoff 경계에서 났다.
@@ -102,7 +159,7 @@ ADR-015의 "새 stage·상태 값 추가 금지"는 유지한다. 이 ADR은 sta
 
 ## 구현 순서
 
-D1 → D7 → D2+D6 → D5 → D3 → D4. 이 중 D8은 매 단계 끝에서 한다. 각 단계마다 다음을 지킨다.
+D1 → D9+D10+D11 → D7 → D2+D6 → D5 → D14 → D3+D15 → D4+D12+D13. 이 중 D8은 매 단계 끝에서 한다. 각 단계마다 다음을 지킨다.
 
 - 실패하는 테스트를 먼저 쓴다.
 - 영향받는 테스트 파일만 실행한다.
