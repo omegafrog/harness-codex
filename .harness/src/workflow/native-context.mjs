@@ -440,8 +440,10 @@ export async function nativeHookContext(root, parentIds, { childId = null, agent
       const current = state.stages?.[state.current_stage];
       // A Claude Code child of a stage worker carries the orchestrator's session and no parent_agent_id, so it resolves like the
       // main session's reviewers. The gap reviewer belongs to the running requirements-fix stage and to no other stage.
-      const wrongStage = (agentType === 'requirements_gap_reviewer' && (state.current_stage !== 'requirements-fix' || current?.status !== 'running')) || ((agentType === 'tactical_contract_reviewer' || agentType === 'design_consistency_reviewer') && (state.current_stage !== 'tactical-data' || current?.status !== 'running'));
-      if (current && !wrongStage && ['running', 'waiting'].includes(current.status) && current.execution_id) matches = [current];
+      // A stage handed back with REVIEW_REQUIRED waits for the reviewer the orchestrator dispatches for this same execution.
+      const reviewHandoff = current?.status === 'waiting' && current.code === 'REVIEW_REQUIRED' && Boolean(current.execution_id);
+      const wrongStage = (agentType === 'requirements_gap_reviewer' && (state.current_stage !== 'requirements-fix' || current?.status !== 'running')) || ((agentType === 'tactical_contract_reviewer' || agentType === 'design_consistency_reviewer') && (state.current_stage !== 'tactical-data' || !(current?.status === 'running' || reviewHandoff)));
+      if (current && !wrongStage && (current.status === 'running' || (current.status === 'waiting' && reviewHandoff && (agentType === 'tactical_contract_reviewer' || agentType === 'design_consistency_reviewer'))) && current.execution_id) matches = [current];
     } else {
       const identities = new Set(parentIds);
       const stageEntries = Object.values(state.stages || {}).filter((stage) => stage.status === 'running' && stage.native_managed && stage.native_agent_id);
