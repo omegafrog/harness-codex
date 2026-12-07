@@ -29,6 +29,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSyn
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { orchestratorToolLockDecision } from '../src/workflow/orchestrator-tool-lock.mjs';
 
 // Without the liveness module (a partial install) every claimed reviewer counts as live, which keeps the lock as it was.
 const liveness = await import('../src/workflow/review-liveness.mjs').catch(() => null);
@@ -482,6 +483,8 @@ export const ORCHESTRATOR_ONLY_REASON = 'Harness: only the main orchestrator run
 
 export function writeGuardDecision(event, env = process.env, options = {}) {
   if (event?.hook_event_name !== 'PreToolUse') return null;
+  const toolLock = orchestratorToolLockDecision(event, env);
+  if (toolLock) return toolLock;
   const tool = event.tool_name;
   const isFileTool = FILE_TOOLS.includes(tool);
   if (!isFileTool && !SHELL_TOOLS.includes(tool)) return null;

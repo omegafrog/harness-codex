@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { writeGuardDecision } from '../.harness/scripts/harness-write-guard.mjs';
+import { TOOL_LOCK_REASON } from '../.harness/src/workflow/orchestrator-tool-lock.mjs';
+
+const env = { ...process.env };
+delete env.HARNESS_STAGE_EXECUTION_ID;
+
+async function worktree({ harness = true } = {}) {
+  const root = await mkdtemp(join(tmpdir(), 'tool-lock-'));
+  await mkdir(join(root, '.io/runtime/next-launch'), { recursive: true });
+  await mkdir(join(root, '.io/runtime/orchestrator'), { recursive: true });
+  await writeFile(join(root, '.io/worktree.json'), JSON.stringify({ schema_version: 1, state: 'active', workspace: root }));
+  if (harness) {
+    await mkdir(join(root, '.harness/scripts'), { recursive: true });
+    await writeFile(join(root, '.harness/scripts/harness-native-stage.mjs'), '');
+  }
+  await writeFile(join(root, '.io/runtime/next-launch/exec-1.json'), JSON.stringify({ execution_id: 'exec-1', stage_id: 'domain-model', agent_profile: 'workflow_stage' }));
+  await writeFile(join(root, '.io/runtime/orchestrator/next-pending.json'), JSON.stringify({ kind: 'ask', artifacts: ['docs/model.md'] }));
+  return root;
+}
+const decide = (root, tool, input, extra = {}) => writeGuardDecision({ hook_event_name: 'PreToolUse', session_id: 's', cwd: root, tool_name: tool, tool_use_id: 'c', tool_input: input, ...extra }, env);
+const bash = (command) => ({ command });
+
+test('the orchestrator may run next and reply', async () => {
+  const root = await worktree();
+  try {
+    assert.equal(decide(root, 'Bash', bash('node .harness/scripts/harness.mjs next')), null);
+    assert.equal(decide(root, 'Bash', bash("node .harness/scripts/harness.mjs reply --text 'ok; fine' --intent approve")), null);
+    assert.equal(decide(root, 'Bash', bash('node .harness/scripts/harness.mjs next && ls')), TOOL_LOCK_REASON);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('the orchestrator may spawn exactly what next issued', async () => {
+  const root = await worktree();
+  try {
+    assert.equal(decide(root, 'Agent', { subagent_type: 'workflow_stage', prompt: 'harness-execution: exec-1' }), null);
+    assert.equal(decide(root, 'Agent', { subagent_type: 'general-purpose', prompt: 'harness-execution: exec-1' }), TOOL_LOCK_REASON);
+    assert.equal(decide(root, 'Agent', { subagent_type: 'workflow_stage', prompt: 'harness-execution: exec-2' }), TOOL_LOCK_REASON);
+    assert.equal(decide(root, 'Agent', { subagent_type: 'workflow_stage', prompt: 'harness-stage: domain-model' }), null, 'legacy dispatch');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('other orchestrator tools are refused with one line', async () => {
+  const root = await worktree();
+  try {
+    for (const command of ['ls', 'cat docs/model.md', 'node .harness/scripts/harness-context.mjs']) assert.equal(decide(root, 'Bash', bash(command)), TOOL_LOCK_REASON, command);
+    assert.equal(decide(root, 'Grep', { pattern: 'x' }), TOOL_LOCK_REASON);
+    assert.equal(decide(root, 'Read', { file_path: 'src/app.js' }), TOOL_LOCK_REASON);
+    assert.equal(decide(root, 'Read', { file_path: join(root, 'docs/model.md') }), null, 'artifact listed by the pending ask');
+    assert.equal(decide(root, 'AskUserQuestion', { questions: [] }), null);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('subagents and sessions outside a workflow worktree are unaffected', async () => {
+  const root = await worktree();
+  const plain = await worktree({ harness: false });
+  try {
+    assert.equal(decide(root, 'Bash', bash('ls'), { agent_id: 'a-1', agent_type: 'workflow_stage' }), null);
+    assert.equal(decide(root, 'Grep', { pattern: 'x' }, { agent_id: 'a-1' }), null);
+    assert.equal(decide(plain, 'Bash', bash('ls')), null);
+    assert.equal(decide(plain, 'Agent', { subagent_type: 'x', prompt: 'y' }), null);
+  } finally { await rm(root, { recursive: true, force: true }); await rm(plain, { recursive: true, force: true }); }
+});

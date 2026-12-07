@@ -173,6 +173,7 @@ test('the Codex user hook runs the script only for the main session of an active
     for (const workspace of [root, plain]) {
       await mkdir(join(workspace, '.harness/scripts'), { recursive: true });
       await copyFile(guardScript, join(workspace, '.harness/scripts/harness-write-guard.mjs'));
+      await symlink(join(sourceRoot, '.harness/src'), join(workspace, '.harness/src'));
       await mkdir(join(workspace, '.codex/scripts'), { recursive: true });
       await copyFile(join(sourceRoot, '.codex/scripts/harness-write-guard.mjs'), join(workspace, '.codex/scripts/harness-write-guard.mjs'));
     }
@@ -207,7 +208,7 @@ test('installed Claude consumer registers the guard, Doctor sees a missing or st
   try {
     const settingsPath = join(root, '.claude/settings.local.json');
     const settings = JSON.parse(await readFile(settingsPath, 'utf8'));
-    assert.deepEqual(settings.hooks.PreToolUse, [{ matcher: 'Edit|Write|MultiEdit|NotebookEdit|Bash', hooks: [{ type: 'command', command: 'node "${CLAUDE_PROJECT_DIR}/.harness/scripts/harness-write-guard.mjs"', timeout: 10 }] }, { matcher: 'Agent', hooks: [{ type: 'command', command: 'HARNESS_NATIVE_ADMISSION=1 node "${CLAUDE_PROJECT_DIR}/.claude/harness/scripts/harness-agent-admission.mjs"', timeout: 600 }] }]);
+    assert.deepEqual(settings.hooks.PreToolUse, [{ matcher: '*', hooks: [{ type: 'command', command: 'node "${CLAUDE_PROJECT_DIR}/.harness/scripts/harness-write-guard.mjs"', timeout: 10 }] }, { matcher: 'Agent', hooks: [{ type: 'command', command: 'HARNESS_NATIVE_ADMISSION=1 node "${CLAUDE_PROJECT_DIR}/.claude/harness/scripts/harness-agent-admission.mjs"', timeout: 600 }] }]);
     assert.deepEqual(settings.hooks.PostToolUse, [{ matcher: 'Agent', hooks: [{ type: 'command', command: 'node "${CLAUDE_PROJECT_DIR}/.claude/harness/scripts/harness-agent-result.mjs"', timeout: 30 }] }], 'the stage result hook registers beside the guard');
     for (const event of ['SubagentStart', 'SubagentStop']) assert.equal(settings.hooks[event][0].hooks[0].timeout, 600, `${event} waits for finish`);
     assert.equal((await inspectClaudeOrchestratorHook(root)).valid, true);
@@ -220,7 +221,7 @@ test('installed Claude consumer registers the guard, Doctor sees a missing or st
     assert.equal((await inspectClaudeOrchestratorHook(root)).valid, false);
     assert.equal((await codes()).includes('claude_orchestrator_hook_missing'), true, 'Doctor reports the missing guard');
     await updateProject({ sourceRoot, targetRoot: root });
-    assert.equal(JSON.parse(await readFile(settingsPath, 'utf8')).hooks.PreToolUse[0].matcher, 'Edit|Write|MultiEdit|NotebookEdit|Bash', 'update restores it');
+    assert.equal(JSON.parse(await readFile(settingsPath, 'utf8')).hooks.PreToolUse[0].matcher, '*', 'update restores it');
     assert.equal((await codes()).includes('claude_orchestrator_hook_missing'), false);
 
     // A guard registered for the wrong tools is stale, and sync repairs it while keeping other PreToolUse hooks.
@@ -232,14 +233,15 @@ test('installed Claude consumer registers the guard, Doctor sees a missing or st
     await syncClaudeOrchestratorHook(root, { noBackup: true });
     const repaired = JSON.parse(await readFile(settingsPath, 'utf8')).hooks.PreToolUse;
     assert.equal((await inspectClaudeOrchestratorHook(root)).valid, true);
-    assert.deepEqual(repaired.map((group) => group.matcher), ['Read', 'Edit|Write|MultiEdit|NotebookEdit|Bash', 'Agent'], 'the user hook is preserved');
+    assert.deepEqual(repaired.map((group) => group.matcher), ['Read', '*', 'Agent'], 'the user hook is preserved');
 
     // The installed script blocks the orchestrator session of an active worktree, and nothing Harness owns shows in git status.
     await writeFile(join(root, '.io/worktree.json'), JSON.stringify({ schema_version: 1, state: 'active', workspace: root, session_directory: join(root, '.io') }));
     const installed = join(root, '.harness/scripts/harness-write-guard.mjs');
     const run = (event, env = noStage) => spawnSync(process.execPath, [installed], { cwd: root, input: JSON.stringify(event), encoding: 'utf8', env });
     assert.equal(JSON.parse(run(pre(root, 'Write', { file_path: `${root}/src/app.js`, content: 'x' })).stdout).hookSpecificOutput.permissionDecision, 'deny');
-    assert.equal(run(pre(root, 'Write', { file_path: `${root}/.io/note.md`, content: 'x' })).stdout, '');
+    // ADR-016 D9: in a workflow worktree the orchestrator itself only runs next/reply, so even a session write is refused.
+    assert.equal(JSON.parse(run(pre(root, 'Write', { file_path: `${root}/.io/note.md`, content: 'x' })).stdout).hookSpecificOutput.permissionDecisionReason, 'Run `node .harness/scripts/harness.mjs next`.');
     assert.equal(run(pre(root, 'Write', { file_path: `${root}/src/app.js`, content: 'x' }), { ...noStage, HARNESS_STAGE_EXECUTION_ID: 'stage-1' }).stdout, '');
     await mkdir(join(root, 'src'), { recursive: true });
     await writeFile(join(root, 'src/app.js'), 'export const app = true;\n');

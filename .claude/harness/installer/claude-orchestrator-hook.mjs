@@ -23,7 +23,7 @@ const GUARD_SCRIPT = 'harness-write-guard.mjs';
 const ADMISSION_SCRIPT = 'harness-agent-admission.mjs';
 const RESULT_SCRIPT = 'harness-agent-result.mjs';
 const COMPACT_SCRIPT = 'harness-compaction.mjs';
-export const WRITE_GUARD_MATCHER = 'Edit|Write|MultiEdit|NotebookEdit|Bash';
+export const WRITE_GUARD_MATCHER = '*';
 const owned = (hook) => hook?.type === 'command' && typeof hook.command === 'string' && [SUBAGENT_SCRIPT, GUARD_SCRIPT, ADMISSION_SCRIPT, RESULT_SCRIPT, COMPACT_SCRIPT].some((script) => hook.command.includes(script));
 // The admission hook launches a dispatched stage (prepare + start), the subagent hook records its result (receive + finish: gates,
 // documents, commit), so both wait far longer than a guard.
