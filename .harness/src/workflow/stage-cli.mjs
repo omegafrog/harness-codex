@@ -847,29 +847,6 @@ const RULES = [
       'Record the previous review in its owning execution if its reviewer finished. If the review was interrupted, abort that attempt with the owning review command and the actual reason. Then ask the current stage worker to admit a new review.',
     ],
   }) },
-  { re: /^Only the bound plan or contract stage worker can request a writer before submitting its result$/, explain: ({ context }) => {
-    const id = context.executionId || '<execution_id>';
-    return {
-      code: 'DRAFT_HANDOFF_REFUSED',
-      why: 'Only the assigned to-ticket or sync-contracts worker can prepare a writer for independent review. Its final result must still be pending.',
-      next: [
-        nativeCommand('inspect', id),
-        `If the owning worker already submitted a result, run ${nativeCommand('finish', id)}. Otherwise, only for to-ticket or sync-contracts, have the bound worker run ${nativeCommand('draft-ready', id, '--agent-id <bound_stage_agent_id>')}.`,
-      ],
-    };
-  } },
-  { re: /^Native stage must have a bound worker before assigning a writer$/, explain: ({ context }) => {
-    const id = context.executionId || '<execution_id>';
-    return {
-      code: 'NOT_BOUND',
-      why: 'The writer must receive a document batch from a bound stage worker. No worker is bound to this execution yet.',
-      next: [
-        nativeCommand('inspect', id),
-        `Start the fresh stage worker using the launch assignment and bind its actual ID: ${nativeCommand('bind', id, '--agent-id <agent_id>')}`,
-        'Wait for the bound worker’s handoff before assigning a writer.',
-      ],
-    };
-  } },
   { re: /^Native stage must be bound to the actual subagent ID/, explain: ({ context }) => ({
     code: 'NOT_BOUND',
     why: 'finish and receive only act on the subagent that was bound to this execution, and none is bound yet: its worker was never started (a spawn the fresh-agent hook denied or that failed starts nothing) or its real agent id was not recorded. The stage is still running and nothing was recorded.',
@@ -918,13 +895,9 @@ const RULES = [
   { re: /^Requested stage binding mismatch/, explain: ({ message, context }) => ({ code: 'MODEL_BINDING_MISMATCH', why: message, next: [nativeCommand('inspect', context.executionId)], decision: 'Report the model or effort mismatch to the user. Do not accept this stage result or silently substitute another model.' }) },
   { re: /^Skill instruction is missing|^Execution provider must match|^Invalid native stage workspace or input|^Workflow stage is ambiguous|^Missing configured low_performance model/, explain: ({ message }) => ({ code: 'INSTALL_OR_BINDING', why: `The stage cannot start with this installation or provider binding (${message}).`, next: [], decision: 'Report this to the user: the Harness installation is incomplete or was run by a different provider than the one that composed the workflow. Run Harness maintenance (update/doctor) from the orchestrator skill; do not edit files.' }) },
   // Stage document runner recovery: each names the exact command; none waits for the user.
-  { re: /^Stage documents changed after their writer batch|^Review drafts changed after|^Composed stage document changed after|^Written stage document changed before finish|^Stage document changed after handoff/, explain: ({ message, context }) => ({ code: 'STAGE_DOCUMENTS_CHANGED', why: `${message}. The drafts no longer match what the writer composed, so the batch must be prepared again.`, next: [nativeCommand('draft-ready', context.executionId || '<execution_id>', '--agent-id <worker_agent_id>'), `State: ${nativeCommand('inspect', context.executionId || '<execution_id>')}`] }) },
+  { re: /^Stage documents changed after their writer batch|^Review drafts changed after|^Composed stage document changed after|^Written stage document changed before finish|^Stage document changed after handoff/, explain: ({ message, context }) => ({ code: 'STAGE_DOCUMENTS_CHANGED', why: `${message}. The drafts changed while the batch was being applied, so finish must run again.`, next: [nativeCommand('finish', context.executionId || '<execution_id>'), `State: ${nativeCommand('inspect', context.executionId || '<execution_id>')}`] }) },
   { re: /^Concurrent document batches disagree|^The stage document batch is being published/, explain: ({ message, context }) => ({ code: 'STAGE_DOCUMENT_BATCH_BUSY', why: `${message}. Another command is handling the same batch.`, next: [`Wait for the other command, then repeat the same command; state: ${nativeCommand('inspect', context.executionId || '<execution_id>')}`] }) },
-  { re: /^No pending stage document writer batch|^Invalid authored stage document batch|^Stage document composition does not match its assignment|^Stage document writer receipt does not match|^Review writer plan set does not match|^Claude writer tool admission does not match|^Unowned stage document target|^Corrupt stage document draft|^Unexpected contract seal document|^Empty contract seal document|^The stage document writer did not compose/, explain: ({ message, context }) => ({ code: 'STAGE_DOCUMENT_BATCH_INVALID', why: `${message}. The writer batch cannot be used; the stage must be run again.`, next: [nativeCommand('fail', context.executionId || '<execution_id>', `--reason '${message.replace(/'/g, '')}'`), `Then relaunch: ${launchCommand(context.stageId || '<stage-id>')}`] }) },
-  { re: /^Stage document writer must be a different native subagent/, explain: ({ context }) => ({ code: 'STAGE_DOCUMENT_WRITER_NOT_INDEPENDENT', why: 'The document writer must be a separate subagent from the stage worker.', next: ['Spawn a new stage_document_writer agent from its assignment.', nativeCommand('bind-writer', context.executionId || '<execution_id>', '--agent-id <new_writer_agent_id>')] }) },
-  { re: /^A stage document writer is still bound/, explain: ({ message, context }) => ({ code: 'STAGE_DOCUMENT_WRITER_ACTIVE', why: `${message}. The bound writer has to finish before another batch starts.`, next: [`Wait for the bound writer to complete, then repeat the same command; state: ${nativeCommand('inspect', context.executionId || '<execution_id>')}`] }) },
-  { re: /^This command belongs to the bound Claude stage document writer|^Stage document writer binding mismatch|^write-documents runs only inside the bound/, explain: ({ message, context }) => ({ code: 'STAGE_DOCUMENT_WRITER_BINDING_MISMATCH', why: `${message}. Only the bound writer agent may run write-documents.`, next: ['Run write-documents only inside the agent started with the writer assignment.', nativeCommand('bind-writer', context.executionId || '<execution_id>', '--agent-id <writer_agent_id>')] }) },
-  { re: /^The assigned Claude stage document writer has no native completion|^The assigned stage document writer has not been verified as stopped|^Independent review requires the assigned stage document writer|^Independent review must wait for the assigned/, explain: ({ message, context }) => ({ code: 'STAGE_DOCUMENT_WRITER_PENDING', why: `${message}.`, next: [`Wait for the assigned writer to complete, then repeat the same command; state: ${nativeCommand('inspect', context.executionId || '<execution_id>')}`] }) },
+  { re: /^No pending stage document writer batch|^Invalid authored stage document batch|^Stage document composition does not match its assignment|^Stage document receipt does not match|^Review writer plan set does not match|^Claude writer tool admission does not match|^Unowned stage document target|^Corrupt stage document draft|^Unexpected contract seal document|^Empty contract seal document|^The stage document writer did not compose/, explain: ({ message, context }) => ({ code: 'STAGE_DOCUMENT_BATCH_INVALID', why: `${message}. The document batch cannot be used; the stage must be run again.`, next: [nativeCommand('fail', context.executionId || '<execution_id>', `--reason '${message.replace(/'/g, '')}'`), `Then relaunch: ${launchCommand(context.stageId || '<stage-id>')}`] }) },
   { re: /^Invalid document draft execution ID|^Invalid native launch attempt ID/, explain: ({ message }) => ({ code: 'INVALID_ARGUMENT', why: `${message}. Use the execution id the runner printed.`, next: [CONTEXT] }) },
   { re: /^Native output exceeds size limit|^Native output must be a regular unshared file/, explain: ({ message, context }) => ({ code: 'NATIVE_OUTPUT_INVALID', why: `${message}. The worker's output file cannot be read safely.`, next: [nativeCommand('fail', context.executionId || '<execution_id>', "--reason 'invalid native output'"), `Then relaunch: ${launchCommand(context.stageId || '<stage-id>')}`] }) },
   { re: /^The document workspace HEAD changed after publication|^Cannot restore interrupted stage document/, explain: ({ message }) => ({ code: 'DOCUMENT_RESTORE_CONFLICT', why: `${message}. Restoring would overwrite another change.`, next: ['git status --short (read only)'], decision: 'Report the conflicting document change to the user and ask whether to keep it; do not overwrite it.' }) },
@@ -949,7 +922,7 @@ export function explainError(error, context = {}) {
     if (m) { explained = rule.explain({ m, message, state, stage, context, error }); break; }
   }
     // A refused worker submission names the worker's own fix; it is never a user decision.
-  if (!explained && error?.submission) explained = { code: error.submission.code, why: `${message}. The worker's submission was refused.`, next: error.submission.code === 'STAGE_DOCUMENT_WRITER_NOT_PREPARED' ? [nativeCommand('draft-ready', context.executionId || '<execution_id>', '--agent-id <worker_agent_id>'), 'Let the new writer compose, then finish again.'] : ['Return this to the same worker to fix its drafts, then finish again.'] };
+  if (!explained && error?.submission) explained = { code: error.submission.code, why: `${message}. The worker's submission was refused.`, next: ['Return this to the same worker to fix its drafts, then finish again.'] };
   explained ??= FALLBACK(message, context);
   const current = state?.current_stage;
   const currentEntry = state?.stages?.[current];

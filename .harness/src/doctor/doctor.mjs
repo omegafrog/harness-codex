@@ -92,7 +92,6 @@ async function inspectExecutionAssets(root, diagnostics, sourceCheckout) {
     '.harness/internal-skills/e2e-telemetry/scripts/report.mjs',
     '.codex/agents/workflow_stage.toml',
     '.codex/agents/workflow_stage_solo.toml',
-    '.codex/agents/stage_document_writer.toml',
     '.codex/agents/tracker_publisher.toml',
     '.codex/agents/pr_author.toml',
     '.harness/workflows/tactical-to-code.yaml',

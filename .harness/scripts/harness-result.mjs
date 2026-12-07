@@ -69,18 +69,17 @@ try {
   }
   if (Object.hasOwn(envelope.result, 'artifact_contents')) {
     const profile = input.context?.agent_profile || input.context?.role;
-    const { finishedWriterBatch, readAuthoredBatch, readDocumentWriterReceipt, readWriterBatch } = await import(new URL('stage-documents.mjs', installed));
-    const batch = await readWriterBatch(opts.root, input.execution_id, { required: false }) ?? await readAuthoredBatch(opts.root, input.execution_id);
+    const { readAuthoredBatch, readDocumentWriterReceipt } = await import(new URL('stage-documents.mjs', installed));
+    const batch = await readAuthoredBatch(opts.root, input.execution_id);
     const items = envelope.result.artifact_contents;
     if (!Array.isArray(items) || items.length > 32) throw new Error('Invalid inline artifacts');
-    if (items.length && !batch && (!profile || !/^sandbox_mode\s*=\s*"read-only"\s*$/m.test(await readFile(join(opts.root, '.codex/agents', `${profile}.toml`), 'utf8')))) throw new Error('Inline artifacts require a stage writer receipt');
+    if (items.length && !batch && (!profile || !/^sandbox_mode\s*=\s*"read-only"\s*$/m.test(await readFile(join(opts.root, '.codex/agents', `${profile}.toml`), 'utf8')))) throw new Error('Inline artifacts require a stage document receipt');
     const names = new Set();
     for (const item of items) {
       if (!item || Object.keys(item).sort().join(',') !== 'content,kind,name' || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(item.name || '') || item.name === '.' || item.name === '..' || names.has(item.name) || typeof item.kind !== 'string' || !item.kind.trim() || typeof item.content !== 'string' || Buffer.byteLength(item.content) > 1024 * 1024) throw new Error('Invalid inline artifact');
       names.add(item.name);
     }
-    const written = batch ? await finishedWriterBatch(opts.root, batch) : null;
-    if (batch && (!written || !await readDocumentWriterReceipt(opts.root, written))) throw new Error('Inline artifacts are waiting for the stage document writer');
+    if (batch && !await readDocumentWriterReceipt(opts.root, batch)) throw new Error('Inline artifacts are waiting for their stage document receipt');
     for (const item of items) {
       const relative = `${prefix}/artifacts/${item.name}`;
       await assertWorkspaceTarget(session, relative);

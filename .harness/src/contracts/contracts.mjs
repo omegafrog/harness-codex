@@ -221,8 +221,6 @@ export async function inspectContracts({ workspace_root, base_ref = null, execut
 export async function sealContracts({ workspace_root, change_summary, no_contract_change = null, executionId } = {}) {
   if (!isAbsolute(workspace_root || "")) throw new Error("Absolute workspace_root is required");
   if (!text(change_summary)) throw new Error("A review change summary is required");
-  const stage = executionId ? await import("../workflow/stage-documents.mjs") : null;
-  if (stage) await stage.assertReviewDraftComposed(workspace_root, executionId, "sync-contracts");
   const read = contractReader(workspace_root, executionId);
   const manifest = JSON.parse(await read(MANIFEST));
   const hashes = await snapshot(workspace_root, manifest, executionId);

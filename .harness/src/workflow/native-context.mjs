@@ -77,66 +77,6 @@ function extractCompletedCodexTurns(entries) {
   return [...turns.values()].filter((turn) => turn.status === 'completed');
 }
 
-export async function verifyCodexDocumentWriter({ root, assignment, batch, threadId, completed = false }) {
-  if (!/^[0-9a-f-]{36}$/i.test(threadId || '')) throw new Error('The stage document writer has no Codex thread identity');
-  const { findRollout } = await import('../../../.codex/harness/providers/codex.mjs');
-  const path = await findRollout(join(resolve(process.env.CODEX_HOME || join(process.env.HOME || '', '.codex')), 'sessions'), threadId);
-  if (!path) throw new Error('The bound stage document writer transcript is unavailable');
-  const { entries } = await readTranscriptEntries(path);
-  const metadata = entries[0]?.type === 'session_meta' ? entries[0].payload : null;
-  const spawn = metadata?.source?.subagent?.thread_spawn;
-  const expected = assignment.agent_id.startsWith('/') ? assignment.agent_id : `${assignment.parent_agent_path || '/root'}/${assignment.agent_id}`;
-  let parentMatches = metadata?.parent_thread_id === assignment.parent_session_id
-    && spawn?.parent_thread_id === assignment.parent_session_id;
-  if (!parentMatches && assignment.parent_agent_path && typeof metadata?.parent_thread_id === 'string') {
-    const sessions = join(resolve(process.env.CODEX_HOME || join(process.env.HOME || '', '.codex')), 'sessions');
-    const parentPath = await findRollout(sessions, metadata.parent_thread_id);
-    const assignedParentPath = await findRollout(sessions, assignment.parent_session_id);
-    const parent = parentPath && await readRolloutMetadata(parentPath);
-    const assignedParent = assignedParentPath && await readRolloutMetadata(assignedParentPath);
-    const parentSpawn = parent?.source?.subagent?.thread_spawn;
-    parentMatches = parent?.id === metadata.parent_thread_id && parent.cwd === await realpath(root)
-      && parent.agent_path === assignment.parent_agent_path && parentSpawn?.depth === 1
-      && parentSpawn?.agent_path === assignment.parent_agent_path
-      && assignedParent?.id === assignment.parent_session_id && assignedParent.cwd === await realpath(root)
-      && assignedParent.agent_path === assignment.parent_agent_path && assignedParent.source?.subagent?.thread_spawn?.depth === 1
-      && Date.parse(parent.timestamp) >= Date.parse(batch.prepared_at);
-  }
-  // Codex can record a configured named agent as role "default" in nested thread metadata.
-  // The exact assigned agent_path, parent thread, depth, workspace, and bound model establish identity.
-  if (metadata?.id !== threadId || metadata.cwd !== await realpath(root) || metadata.forked_from_id
-      || !parentMatches || spawn.depth !== (assignment.parent_agent_path ? 2 : 1) || spawn.agent_role !== batch.agent_profile
-      || assignment.agent_id !== threadId && spawn.agent_path !== expected
-      || !Number.isFinite(Date.parse(metadata.timestamp)) || Date.parse(metadata.timestamp) < Date.parse(batch.prepared_at)) {
-    throw new Error('The command does not belong to the assigned fresh Codex stage document writer');
-  }
-  const { model, reasoning_effort } = batch.binding;
-  const turns = completed ? extractCompletedCodexTurns(entries) : entries.filter((entry) => entry.type === 'turn_context').map(({ payload }) => ({ model: payload.model, reasoning_effort: payload.effort }));
-  const latest = entries.findLast((entry) => entry.type === 'event_msg' && ['task_complete', 'task_started', 'turn_aborted'].includes(entry.payload?.type))?.payload;
-  // The writer only transcribes a frozen proposal batch; Codex can inherit the parent's effort on follow-up turns.
-  // Keep model identity strict while accepting any supported effort for this bounded document composition task.
-  const supportedEfforts = new Set(['minimal', 'low', 'medium', 'high', 'xhigh']);
-  if (!turns.length || turns.some((turn) => turn.model !== model || !supportedEfforts.has(turn.reasoning_effort))
-      || completed && (latest?.type !== 'task_complete' || latest.error)) {
-    throw new Error(`The stage document writer did not ${completed ? 'complete' : 'run'} with the configured Codex model ${model} and a supported reasoning effort (requested ${reasoning_effort})`);
-  }
-  return threadId;
-}
-
-export async function codexDocumentWriterParent({ root, sessionId, stageAgentId, threadId = process.env.CODEX_THREAD_ID }) {
-  if (!/^[0-9a-f-]{36}$/i.test(threadId || '')) throw new Error('The stage document writer must be dispatched by its bound stage worker');
-  const { findRollout } = await import('../../../.codex/harness/providers/codex.mjs');
-  const path = await findRollout(join(resolve(process.env.CODEX_HOME || join(process.env.HOME || '', '.codex')), 'sessions'), threadId);
-  const metadata = path && await readRolloutMetadata(path);
-  const spawn = metadata?.source?.subagent?.thread_spawn;
-  const expected = stageAgentId.startsWith('/') ? stageAgentId : `/root/${stageAgentId}`;
-  if (metadata?.id !== threadId || metadata.cwd !== await realpath(root) || metadata.parent_thread_id !== sessionId
-      || spawn?.parent_thread_id !== sessionId || spawn.depth !== 1 || stageAgentId !== threadId && spawn.agent_path !== expected) {
-    throw new Error('The stage document writer must be dispatched by its bound stage worker');
-  }
-  return { sessionId: threadId, agentPath: spawn.agent_path };
-}
-
 async function nativeCodexThreadEvidence({ root, parentSessionId, stage }) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(parentSessionId || '') || !stage?.native_agent_id) return { invalid: 'native_binding_identity_invalid' };
   const { findRollout } = await import('../../../.codex/harness/providers/codex.mjs');

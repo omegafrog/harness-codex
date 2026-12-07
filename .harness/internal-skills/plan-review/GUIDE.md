@@ -33,7 +33,7 @@ Reviewer는 `verdict` (`pass` 또는 `revise`), `findings` (각각 `severity`, `
 
 ## to-ticket review loop
 
-[to-ticket](../to-ticket/GUIDE.md)의 writer 배정 절차에 따라 계획이 작성되면 같은 stage 작업자가 `review_ready`를 확인하고 `begin`을 실행한다. reviewer의 finding을 반영해 문서 변경안을 바꿨으면 `draft-ready`부터 다시 진행한다.
+[to-ticket](../to-ticket/GUIDE.md)의 stage 작업자가 계획을 직접 작성하면 같은 작업자가 `begin`을 실행한다. reviewer의 finding을 반영해 문서를 바꿨으면 새 `begin`으로 재검토한다.
 
 1. 매 최초·재검토 전에 `node .harness/scripts/harness-plan-review.mjs begin --root <workspace_root> --plan-set <plan-set-id>`를 실행한다. begin 결과 전체를 session의 JSON으로 저장한다. 실행기가 반환한 `reviewer_input_ref`를 reviewer에게 전달한다. Reviewer는 이 runner-owned JSON의 `execution_id`, `attempt_id`, `plan_set_id`, `inputs`, `files`, `previous_inputs`, `previous_findings`를 현재 admission으로 사용한다. JSON에 `workspace_root`, `session_directory`, `review_delta`를 요구하거나 `.io`를 검색하지 않는다. 설계 문서, 계획 index, canonical ticket은 admission의 `files`에서 대조한다. 재리뷰는 현재·이전 hash를 비교하고 변경된 파일 전체와 직전 지적·직접 영향 관계를 검토한다.
    이전 Codex 실행이 종료됐지만 reviewer 결과가 없는 경우 begin은 종료 증거를 확인해 이전 시도를 aborted로 보존하고 새 리뷰를 연다. 종료를 확인할 수 없으면 오류에 표시된 attempt와 execution을 진단하고 무작정 중단하거나 재시도하지 않는다. 명시적으로 중단할 때는 표시된 attempt ID를 `abort --attempt <attempt_id> --reason <reason>`으로 전달한다.

@@ -66,7 +66,7 @@ export const projectStage = (entry, context = {}) => {
 };
 
 // Commands are the real CLI verbs: harness-native-stage.mjs (launch answer start inspect reconcile recover-interrupted bind
-// receive draft-ready bind-writer write-documents finish fail cancel), harness-prepare-input.mjs (--take-over-interrupted,
+// receive finish fail cancel), harness-prepare-input.mjs (--take-over-interrupted,
 // --reopen-for, --revise-*) and harness-context.mjs (read-only). `readonly` commands never count as an exit.
 export const COMMANDS = {
   launch: { readonly: false }, answer: { readonly: false }, start: { readonly: false }, bind: { readonly: false },

@@ -4,7 +4,6 @@ import { relative } from 'node:path';
 import { inspectContracts, resolveContractFile } from '../contracts/contracts.mjs';
 import { inspectActiveReviewAttempt, inspectReviewHistory, updateReviewAttempt } from './review-attempts.mjs';
 import { sessionOutputPath } from './session-output.mjs';
-import { assertReviewDraftComposed } from './stage-documents.mjs';
 
 // The semantic review of the integrated contract. `harness-contracts.mjs check` proves the contract is well formed;
 // this review is where an independent reviewer compares what it says (rules owned by the right objects, call paths,
@@ -71,7 +70,6 @@ export async function contractReviewBrief({ root, planSetId, snapshot, execution
 export async function updateContractReview({ root, planSetId, action, attemptId, reason, executionId }) {
   const scope = contractReviewScope(planSetId);
   if (action === 'begin') {
-    await assertReviewDraftComposed(root, executionId, 'sync-contracts');
     const snapshot = await snapshotContractReview({ root, executionId });
     const brief = await contractReviewBrief({ root, planSetId, snapshot, executionId });
     const result = await updateReviewAttempt({ root, scope, action: 'begin', inputs: snapshot.inputs });

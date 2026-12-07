@@ -33,6 +33,8 @@ export const RETIRED_ASSET_PATHS = new Set([
   '.claude/agents/spec_document_writer.md',
   '.codex/agents/architecture_review_lead.toml',
   '.claude/agents/architecture_review_lead.md',
+  '.codex/agents/stage_document_writer.toml',
+  '.claude/agents/stage_document_writer.md',
 ]);
 
 // Skills that no longer exist in `.codex/internal-skills`. Earlier releases also exposed some of them as public skills

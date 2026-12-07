@@ -2,8 +2,8 @@
 // finish compares against it, and any document another stage owns that changed in between is returned to the worker.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { DOCUMENT_STAGES, isStageDocumentTarget } from './stage-documents.mjs';
 
 function changedFiles(root) {
@@ -25,6 +25,7 @@ function changedFiles(root) {
 }
 
 export function snapshotStageDocuments(root, baselinePath) {
+  mkdirSync(dirname(baselinePath), { recursive: true });
   writeFileSync(baselinePath, `${JSON.stringify({ files: changedFiles(root) })}\n`);
 }
 

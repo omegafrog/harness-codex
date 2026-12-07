@@ -28,9 +28,9 @@ Reviewer는 `verdict`(`pass` 또는 `revise`)와 `findings`(각각 `severity`, `
 
 ## Stage의 리뷰 루프
 
-1. `review_ready` 뒤 writer가 작성한 문서를 seal하고 `check`가 통과하면 `node .harness/scripts/harness-contract-review.mjs begin --root <workspace_root> --plan-set <plan-set-id>`를 실행한다. 결과(`attempt_id`, `inputs`, `contract_revision`, `brief`, `previous_findings`)를 reviewer 프롬프트에 그대로 전달한다. 리뷰 대상은 sealed revision이며, begin 뒤 계약이나 source를 바꾸면 그 회차는 stale이 된다.
+1. stage 작업자가 작성한 계약 문서를 seal하고 `check`가 통과하면 `node .harness/scripts/harness-contract-review.mjs begin --root <workspace_root> --plan-set <plan-set-id>`를 실행한다. 결과(`attempt_id`, `inputs`, `contract_revision`, `brief`, `previous_findings`)를 reviewer 프롬프트에 그대로 전달한다. 리뷰 대상은 sealed revision이며, begin 뒤 계약이나 source를 바꾸면 그 회차는 stale이 된다.
 2. reviewer가 끝나면 `record --root <workspace_root> --plan-set <plan-set-id> --attempt <attempt_id>`로 기록한다. 판정 파일을 직접 만들어 넘기지 않는다.
-3. `revise`이면 모든 `blocker`·`major` finding을 계약 초안에 한 번에 반영한다. `draft-ready`부터 다시 진행하고 writer가 작성한 문서의 `check`·`seal`을 마친다. 그다음 새 `begin`과 **새** reviewer로 재검토한다.
+3. `revise`이면 모든 `blocker`·`major` finding을 계약 문서에 한 번에 반영하고 `check`·`seal`을 다시 마친다. 그다음 새 `begin`과 **새** reviewer로 재검토한다.
 4. 코드를 고쳐야 하는 finding은 계약을 억지로 맞추지 않고 `IMPLEMENTATION_REVISION_REQUIRED`로 근거와 함께 반환한다. 열린 attempt가 있으면 `abort --reason`으로 닫는다.
 5. 다음 중 하나이면 더 반복하지 않고 `USER_DECISION_REQUIRED`로 남은 finding과 시도한 수정을 사용자에게 묻는다. 질문은 [질문 형식](../grilling/GUIDE.md#ask-questions-the-user-can-answer)을 따른다: 확정된 계약 범위와 지금 정해야 하는 이유, 선택지마다 `effect`와 `example`. `begin`이 거부하며 CLI 오류 메시지가 이유를 말한다.
    - 같은 blocker·major finding이 두 회차 연속 남았다(고쳐도 같은 지적이면 고치는 방향이 문제가 아니다).

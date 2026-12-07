@@ -7,7 +7,7 @@ import { assertActiveReviewAdmission, updateReviewAttempt, inspectActiveReviewAt
 import { normalizeReviewContent, reviewDelta } from './review-delta.mjs';
 import { planSetStructureFindings } from './plan-set-structure.mjs';
 import { sessionDirectory, sessionOutputPath, stageExecutionPaths } from './session-output.mjs';
-import { assertReviewDraftComposed, resolveStageDocument, resolveStageSessionDocument, stageDocumentDrafts } from './stage-documents.mjs';
+import { resolveStageDocument, resolveStageSessionDocument, stageDocumentDrafts } from './stage-documents.mjs';
 import { readSkillSessionJson } from './stage-runtime.mjs';
 import { parseWorktreeRecord, resolveExecutionWorkspace } from './worktrees.mjs';
 import { parseYaml } from '../eval/yaml.mjs';
@@ -241,7 +241,6 @@ export async function captureReviewSnapshotAtLaunch({ root, planSetId }) {
   const active = await inspectActiveReviewAttempt({ root, scope });
   if (!active.admission_ref || active.native_review?.agent_id) return { refreshed: false, attempt_id: active.attempt_id };
   const executionId = active.admission_execution_id;
-  await assertReviewDraftComposed(root, executionId, 'to-ticket');
   const snapshot = await snapshotPlanSet({ root, planSetId, executionId });
   if (sameInputs(snapshot.inputs, active.inputs)) return { refreshed: false, attempt_id: active.attempt_id };
   const files = await captureReviewerFiles(root, snapshot, executionId);
@@ -278,7 +277,6 @@ export async function updatePlanReview({ root, planSetId, action, attemptId, rev
     // When the stage cannot start the reviewer, its caller (the main session) opens the admission for the current stage
     // execution: the stage returned REVIEW_REQUIRED and is waiting for this review.
     executionId = await planReviewExecutionId(root);
-    await assertReviewDraftComposed(root, executionId, 'to-ticket');
     snapshot = await snapshotPlanSet({ root, planSetId, executionId });
     await assertPlanIssueDrafts({ root, plans: snapshot.plans, executionId });
     await assertPlanSetStructure({ root, snapshot, executionId });
