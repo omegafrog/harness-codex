@@ -151,6 +151,14 @@ async function nativeCodexThreadEvidence({ root, parentSessionId, stage }) {
   const previousEnd = [...(stage.attempts || [])].reverse().find((item) => item.finished_at)?.finished_at;
   const cutoff = Date.parse(previousEnd || stage.started_at || '');
   if (!Number.isFinite(cutoff)) return { invalid: 'native_binding_identity_invalid' };
+  // A stage worker bound by its Codex thread id is that thread when the orchestrator spawned it directly.
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(stage.native_agent_id)) {
+    const childPath = await findRollout(join(resolve(process.env.CODEX_HOME || join(process.env.HOME || '', '.codex')), 'sessions'), stage.native_agent_id);
+    const child = childPath ? await readRolloutMetadata(childPath) : null;
+    const spawn = child?.source?.subagent?.thread_spawn;
+    if (child?.id !== stage.native_agent_id || child.cwd !== workspace || spawn?.depth !== 1 || spawn.parent_thread_id !== parentSessionId) return { invalid: 'parent_child_binding_mismatch' };
+    return { threadId: stage.native_agent_id };
+  }
   const expectedPath = stage.native_agent_id.startsWith('/') ? stage.native_agent_id : `/root/${stage.native_agent_id}`;
   const candidates = new Set();
   for (const entry of entries.slice(1)) {

@@ -1454,6 +1454,27 @@ test('installed compose starts in an existing linked worktree without replacing 
       assert.equal(bound?.executionId, questionNext.input.execution_id);
       assert.equal(await nativeHookContext(workspace, [originalSession], { childId: foreignId, agentType: 'spec_adversarial_reviewer', mainSession: true }), null);
       assert.equal(await nativeHookContext(workspace, [originalSession], { childId: mainDispatchedId, agentType: 'plan_reviewer', mainSession: true }), null);
+      // Codex may bind the stage worker by its thread UUID; its depth-2 reviewer, reported under the orchestrator
+      // session, must still resolve to that stage.
+      const orchestratorDir = join(result.session_directory, 'runtime/orchestrator');
+      const stateFiles = [];
+      for (const name of ['workflow.json', 'state.json']) {
+        try { stateFiles.push([join(orchestratorDir, name), await readFile(join(orchestratorDir, name), 'utf8')]); } catch {}
+      }
+      try {
+        for (const [path, text] of stateFiles) {
+          const value = JSON.parse(text);
+          const state = value.state || value;
+          for (const stage of Object.values(state.stages || {})) if (stage.native_agent_id === 'question-agent') stage.native_agent_id = parentThread;
+          await writeFile(path, JSON.stringify(value));
+        }
+        const nestedId = 'abababab-abab-4bab-8bab-abababababab';
+        const nestedMeta = structuredClone(reviewerMeta);
+        nestedMeta.payload.id = nestedId;
+        await writeFile(join(fakeHome, 'sessions', `rollout-review-${nestedId}.jsonl`), `${JSON.stringify(nestedMeta)}\n`);
+        const nested = await nativeHookContext(workspace, [originalSession], { childId: nestedId, agentType: 'code_researcher' });
+        assert.equal(nested?.executionId, questionNext.input.execution_id, 'a UUID-bound stage worker must own its depth-2 reviewer');
+      } finally { for (const [path, text] of stateFiles) await writeFile(path, text); }
     } finally { if (previousCodexHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = previousCodexHome; }
     execFileSync(process.execPath, [eventHook], { cwd: workspace, env: hookEnv, input: JSON.stringify({ ...specReviewEvent, hook_event_name: 'SubagentStart' }), encoding: 'utf8' });
     execFileSync(process.execPath, [eventHook], { cwd: workspace, env: hookEnv, input: JSON.stringify({ ...specReviewEvent, hook_event_name: 'SubagentStop', last_assistant_message: JSON.stringify({ verdict: 'pass', findings: [] }) }), encoding: 'utf8' });

@@ -104,7 +104,7 @@ export async function tacticalContractReview({ root, planSetId, executionId, dra
   const events = log.split('\n').filter(Boolean).map(JSON.parse).filter((e) => e.agent_type === 'tactical_contract_reviewer');
   const stopIndex = events.findLastIndex((e) => e.event === 'SubagentStop');
   const stop = events[stopIndex];
-  if (!stop) return fail('Run a fresh independent tactical_contract_reviewer before completing tactical-data.', 'MISSING');
+  if (!stop) return fail('Run a fresh independent tactical_contract_reviewer before completing tactical-data. harness-contract-review.mjs is not the tactical review path.', 'MISSING');
   const start = events.slice(0, stopIndex).findLast((e) => e.event === 'SubagentStart' && e.agent_id === stop.agent_id);
   if (!start || !start.agent_id || !start.session_id || start.session_id !== stop.session_id || start.forked || stop.forked || stop.provenance_verified !== true || !start.contract_snapshot || start.contract_snapshot !== stop.contract_snapshot) return fail('The independent reviewer was not fresh or the reviewed design/source changed during review; run it again.', 'UNVERIFIED');
   let review; try { review = JSON.parse(stop.result); } catch { return fail('The independent reviewer returned invalid JSON; run it again.'); }
