@@ -121,7 +121,7 @@ export function readRecords(root, dirName = STAGE_DISPATCH_DIRECTORY) {
   });
 }
 
-const isHarnessWorktree = (root) => existsSync(join(root, '.harness/scripts/harness-native-stage.mjs')) && existsSync(join(sessionOf(root), 'worktree.json'));
+export const isHarnessWorktree = (root) => existsSync(join(root, '.harness/scripts/harness-native-stage.mjs')) && existsSync(join(sessionOf(root), 'worktree.json'));
 
 // ---- sub-agents of a stage worker ---------------------------------------------------------------------------------------------
 // The host starts a worker's own Agent calls without waiting for them, so a worker can end its turn while they still run. A
@@ -216,6 +216,13 @@ export function deadWorkerEvidence({ root, record, currentSessionId = null, tran
 const readStateSync = (root) => { try { return JSON.parse(readFileSync(join(sessionOf(root), 'runtime/orchestrator/state.json'), 'utf8')); } catch { return null; } };
 
 // The dead worker (record and evidence) of the stage the workflow state records as running, or null.
+// The execution id of a stage left `running` by a launch whose worker never started: no agent bound and no dispatch record names it.
+export function unboundExecutionOfStage({ root, state = readStateSync(root), stage }) {
+  const entry = state?.stages?.[stage];
+  if (!entry || entry.status !== 'running' || !entry.native_managed || entry.native_agent_id || entry.result_ref || !SAFE_ID.test(entry.execution_id || '')) return null;
+  return readRecords(root).some((item) => item.execution_id === entry.execution_id) ? null : entry.execution_id;
+}
+
 export function deadWorkerOfStage({ root, state = readStateSync(root), stage, parentSessionId = state?.orchestrator_session_id, currentSessionId = null, transcriptPath = null, now }) {
   const entry = state?.stages?.[stage];
   if (!entry || entry.status !== 'running' || !entry.native_managed || entry.result_ref || !SAFE_ID.test(entry.execution_id || '')) return null;
@@ -278,6 +285,13 @@ export async function admitStageDispatch(event) {
   const dead = call.stage && !call.args.includes('--take-over') ? deadWorkerOfStage({ root, stage: call.stage, currentSessionId: event.session_id, transcriptPath: event.transcript_path }) : null;
   if (dead) {
     if (await failWorkerOnApiError(root, dead.record, dead.message, { keepOnError: true }) && !launchArgs.includes('--feedback')) launchArgs = [...launchArgs, '--feedback', DEAD_WORKER_FEEDBACK];
+  }
+  // A launch that never got its worker (no agent bound, no dispatch record) left the stage `running` with nobody on it:
+  // the runner fails that empty execution and launches the stage again in this call, so this Agent call becomes its worker.
+  const orphan = call.stage && !dead ? unboundExecutionOfStage({ root, stage: call.stage }) : null;
+  if (orphan) {
+    const failed = runNative(root, ['fail', '--execution-id', orphan, '--reason', 'The stage was launched but no worker was ever started for it']);
+    if (failed.status !== 0) return { deny: `Nothing was started: execution ${orphan} of ${call.stage} is running with no worker and could not be failed (${explain(failed)}). Run \`node .harness/scripts/harness-native-stage.mjs fail --execution-id ${orphan} --reason 'no worker was started'\` in the workflow worktree, then dispatch \`harness-stage: ${call.stage}\` again.` };
   }
   const launch = runNative(root, ['launch', ...launchArgs]);
   if (launch.status !== 0 || !launch.out) return { deny: `Nothing was started. ${explain(launch)}` };

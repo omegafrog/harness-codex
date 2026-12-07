@@ -478,6 +478,8 @@ async function writerToolDecision(event, env, options) {
 
 // Returns the deny reason, or null when the call is allowed. `options.now` fixes the clock for the reviewer liveness check and
 // `options.interrupted` receives the plan reviews whose lock was released because their reviewer vanished.
+export const ORCHESTRATOR_ONLY_REASON = 'Harness: only the main orchestrator runs harness-native-stage.mjs launch and answer; nothing was run. A subagent must not start stages: finish your own work and return your result as your final message.';
+
 export function writeGuardDecision(event, env = process.env, options = {}) {
   if (event?.hook_event_name !== 'PreToolUse') return null;
   const tool = event.tool_name;
@@ -486,6 +488,8 @@ export function writeGuardDecision(event, env = process.env, options = {}) {
   if (event.agent_type === DOCUMENT_WRITER) return 'Harness: stage document writer calls require provider authorization';
   const { cwd, executionCwd, command, input } = toolContext(event);
   if (tool === 'Bash' && event.agent_id && FRESH_AGENT_TYPES.includes(event.agent_type) && isNoOpCommand(command) && workflowWorktreeOf(cwd)) return NOOP_REASON;
+  // launch and answer start stage workers, which only the main orchestrator can do; a subagent returns its result instead.
+  if (event.agent_id && SHELL_TOOLS.includes(tool) && typeof command === 'string' && /harness-native-stage\.mjs['"]?\s+(?:launch|answer)\b/.test(command)) return ORCHESTRATOR_ONLY_REASON;
   const writes = [];
   if (isFileTool) {
     for (const raw of directWritePaths(tool, input)) writes.push({ raw, cwd, how: tool });

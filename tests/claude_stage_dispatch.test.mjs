@@ -345,9 +345,12 @@ test('the admission hook refuses what it cannot launch and leaves other Agent ca
   const again = hooks.admit('harness-stage: stakeholder-analysis');
   assert.equal(again.decision, 'deny');
   assert.match(again.reason, /Nothing was started/);
-  // An Agent call that is not a stage dispatch goes through the existing admission rules untouched.
+  // A workflow_stage call without the stage line first would start a worker no stage owns: it is refused with the line to send.
   const other = hooks.admit('Summarize the README');
-  assert.equal(other.out, null);
+  assert.equal(other.decision, 'deny');
+  assert.match(other.reason, /`harness-stage: <stage-id>`/);
+  // An Agent call of another type that is not a stage dispatch goes through the existing admission rules untouched.
+  assert.equal(hooks.admit('Summarize the README', { tool_input: { subagent_type: 'general-purpose', prompt: 'Summarize the README' } }).out, null);
   // Directory without a workflow: no launch is attempted.
   const outside = spawnSync(process.execPath, [join(flow.workspace, '.claude/harness/scripts/harness-agent-admission.mjs')], { cwd: flow.workspace, encoding: 'utf8', input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Agent', session_id: flow.session, cwd: join(flow.workspace, '.io'), tool_use_id: 'toolu_x', tool_input: { subagent_type: 'workflow_stage', prompt: 'harness-stage: stakeholder-analysis' } }) });
   assert.match(JSON.parse(outside.stdout).hookSpecificOutput.permissionDecisionReason, /not a Harness workflow worktree/);
