@@ -3,7 +3,7 @@
 // sends it reading Harness source. So the default output holds only what the next step needs (ids, paths, status, the
 // next command, and the payloads that must be relayed), `--verbose` prints the full detail, and every error names what
 // happened, why, and the exact next command or the decision the user must make.
-import { DESIGN_APPROVAL_PAIRS, legacyMergedStages, canonicalStageId, PRE_SPEC_STAGES, REQUIREMENTS_REVISION_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES } from './worktree-stages.mjs';
+import { DESIGN_APPROVAL_PAIRS, legacyMergedStages, canonicalStageId, PRE_SPEC_STAGES, REQUIREMENTS_REVISION_STAGES, REQUIREMENTS_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES } from './worktree-stages.mjs';
 import { cliContext, orchestratorState } from './cli-context.mjs';
 import { readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
@@ -336,6 +336,10 @@ export function finishNext({ status, code, stageId, executionId, ownerStage = nu
   if (status === 'completed' && code === 'OK' && (TACTICAL_DESIGN_STAGES.includes(stageId) || ['tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data'].includes(stageId))) {
     const sequence = [...TACTICAL_DESIGN_STAGES, ...TACTICAL_IMPLEMENTATION_STAGES];
     return `Continue without asking for stage approval: ${call(sequence[sequence.indexOf(stageId) + 1])}. Show the result summary and artifact paths in Korean.`;
+  }
+  // Requirements stages before bounded-context run on without a per-stage approval (user decision 2026-12-07); the single requirements approval follows bounded-context.
+  if (status === 'completed' && code === 'OK' && REQUIREMENTS_STAGES.includes(stageId) && stageId !== 'bounded-context') {
+    return `Continue without asking for stage approval: ${call(staleOrder?.[0] ?? REQUIREMENTS_STAGES[REQUIREMENTS_STAGES.indexOf(stageId) + 1])}. Show the result summary and artifact paths in Korean.`;
   }
   if (status === 'completed' && stageId === 'to-ticket') return `Show the user result.summary (the plan set summary) and the plan paths from artifacts, in Korean, and ask whether to publish it. ${APPROVAL_REPLY_INSTRUCTION} ${approvalReply} (it starts tracker-publish with --publication-approved true --approval-answer).`;
   if (status === 'completed' && ['tracker-publish', 'tactical-code'].includes(stageId)) return `Show result.summary and all artifact paths in Korean, including the ticket outcome when available. Ask for approval and wait; do not take another ticket or run completion before approval. Route approval with ${answerCall(provider, 'approve')}, which selects the next ticket or completion step.`;

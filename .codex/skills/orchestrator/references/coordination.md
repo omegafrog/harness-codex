@@ -46,7 +46,7 @@ primary checkout에서 등록된 linked worktree가 있으면 먼저 기존 work
 
 `SKILL.md`의 완료 승인 항목에서 옮긴 원문이다.
 
-- `completed/OK`인 stage가 끝나면 실행기 `next`를 따른다. 전술 설계와 기술·UI·API·데이터 결정은 중간 승인 없이 진행하고 `tactical-data` 완료 후 전체 설계를 한 번 승인받는다. 다른 흐름에서는 반환된 `result.summary`와 모든 artifact 경로를 한국어로 보여 주고 해당 stage 산출물의 최종 승인을 묻는다. 승인 지점에서는 사용자가 승인할 때까지 다음 stage, 다음 ticket, 완료 gate를 실행하지 않는다. 답의 표현이 어떻든 뜻이 승인이면 `approve`(`--intent approve`)로 원문을 넘긴다. 승인 처리 결과의 다음 단계만 실행한다. 요구사항·전술 설계·계획 발행의 기존 특수 승인 gate도 그대로 따른다. 특히 requirements 승인 전에는 전술 설계를, 전체 계획 승인 전에는 tracker 발행을 시작하지 않는다. 승인이 아닌 수정 요청은 소유 stage를 골라 `revise`로 넘긴다(Codex: `launch --stage-id <stage> --user-revision true --feedback '<원문>'`). E2E 실패 뒤에는 자동으로 재실행하지 않는다.
+- `completed/OK`인 stage가 끝나면 실행기 `next`를 따른다. `bounded-context` 앞의 요구사항 stage(stakeholder-analysis~requirements-fix)는 stage별 승인 없이 진행하고(stage 안의 질문은 그대로 답을 받는다) `bounded-context` 완료 후 요구사항을 한 번 승인받는다. 전술 설계와 기술·UI·API·데이터 결정은 중간 승인 없이 진행하고 `tactical-data` 완료 후 전체 설계를 한 번 승인받는다. 다른 흐름에서는 반환된 `result.summary`와 모든 artifact 경로를 한국어로 보여 주고 해당 stage 산출물의 최종 승인을 묻는다. 승인 지점에서는 사용자가 승인할 때까지 다음 stage, 다음 ticket, 완료 gate를 실행하지 않는다. 답의 표현이 어떻든 뜻이 승인이면 `approve`(`--intent approve`)로 원문을 넘긴다. 승인 처리 결과의 다음 단계만 실행한다. 요구사항·전술 설계·계획 발행의 기존 특수 승인 gate도 그대로 따른다. 특히 requirements 승인 전에는 전술 설계를, 전체 계획 승인 전에는 tracker 발행을 시작하지 않는다. 승인이 아닌 수정 요청은 소유 stage를 골라 `revise`로 넘긴다(Codex: `launch --stage-id <stage> --user-revision true --feedback '<원문>'`). E2E 실패 뒤에는 자동으로 재실행하지 않는다.
 
 ## 진입 요약에서 옮긴 세부 규칙
 

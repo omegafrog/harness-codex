@@ -622,8 +622,9 @@ test('the requirements stages run in order as workflow stages and the tactical d
   await flow.submitStage(rerun, { files: { [requirements]: fixedDocument(revisedRule).replace('상태: fixed', '상태: draft') }, artifacts: [artifact(requirements, 'requirements')] });
   const rerunResult = flow.finishStage(rerun);
   assert.equal(rerunResult.status, 0, rerunResult.stderr);
-  // Every completed stage now waits for approval (c405c8b4): the next step is the approval routing, not an automatic bounded-context launch.
-  assert.match(JSON.parse(rerunResult.stdout).next, /[Aa]sk for approval and (wait|start no stage)/);
+  // Requirements stages before bounded-context continue without a per-stage approval (user decision 2026-12-07).
+  assert.match(JSON.parse(rerunResult.stdout).next, /--stage-id bounded-context/);
+  assert.doesNotMatch(JSON.parse(rerunResult.stdout).next, /--intent approve/);
   const fixedAgain = await runStage('bounded-context', { files: { [requirements]: fixedDocument(revisedRule) }, artifacts: [artifact(requirements, 'requirements')] });
   // The user approved the first version, so this approval shows only the changed rules (not the whole summary or rule list).
   for (const next of [fixedAgain.finished.next, invoke(workspace, 'harness-context.mjs', []).next]) {

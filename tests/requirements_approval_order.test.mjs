@@ -68,8 +68,10 @@ test('only the completion of bounded-context asks for requirements approval', ()
     assert.doesNotMatch(next(stage), /--requirements-approved/);
     assert.match(finishNext({ status: 'action_required', code: 'USER_DECISION_REQUIRED', stageId: stage, executionId: `${stage}-1` }), /Show result\.questions to the user in Korean/);
   }
-  assert.match(next('requirements-fix'), /ask for approval and start no stage before it/);
-  assert.match(next('requirements-fix'), /harness-native-stage\.mjs answer --text .*--intent approve/);
+  for (const [stage, following] of [['stakeholder-analysis', 'subdomain-candidates'], ['subdomain-candidates', 'ubiquitous-language'], ['requirements-fix', 'bounded-context']]) {
+    assert.match(next(stage), new RegExp(`--stage-id ${following}\\b`), `${stage} continues to ${following}`);
+    assert.doesNotMatch(next(stage), /--intent approve/, `${stage} asks for no stage approval`);
+  }
   const ask = next('bounded-context');
   assert.match(ask, ASK);
   assert.match(ask, /--requirements-approved true --approval-answer/);

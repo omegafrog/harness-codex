@@ -161,9 +161,9 @@ test('the stage commands print only what the next step needs, and --verbose prin
   assert.deepEqual(Object.keys(finished.result), ['summary', 'artifacts']);
   assert.equal(finished.result.summary, SKIP(analysis));
   assert.ok(bytes(finishOutput.stdout) <= 700, `finish is ${bytes(finishOutput.stdout)} bytes`);
-  assert.match(finished.next, /Show result\.summary and artifact paths in Korean/);
-  assert.match(finished.next, /ask for approval and start no stage before it/);
-  assert.match(finished.next, /harness-native-stage\.mjs answer --text .*--intent approve/);
+  // A requirements stage before bounded-context continues to the next stage without a per-stage approval.
+  assert.match(finished.next, /--stage-id ubiquitous-language\b/);
+  assert.doesNotMatch(finished.next, /--intent approve/);
 
   // The legacy start output stays available: the workspace, the sandbox and the whole binding.
   const second = await beginStage('ubiquitous-language');
