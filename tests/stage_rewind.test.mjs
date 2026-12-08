@@ -48,7 +48,7 @@ test('a stale result is not current and the order guards re-run stale stages in 
   // Tactical implementation: tickets cannot start on a stale upstream.
   const flow = { ...Object.fromEntries(PRE_SPEC_STAGES.map((id) => [id, { ...done }])), 'tactical-technology': { ...done }, 'tactical-ui': { ...done }, 'tactical-api': { ...done }, 'tactical-data': { ...done, stale: stale('tactical-api', 'to-ticket', ['tactical-api', 'tactical-data', 'to-ticket']) } };
   assert.match(tacticalImplementationOrderViolation(flow, 'to-ticket'), /to-ticket cannot start before tactical-data: its result is stale because tactical-api was reopened for to-ticket/);
-  assert.match(tacticalImplementationOrderViolation({ ...flow, 'to-ticket': { ...done } }, 'tracker-publish'), /tracker-publish cannot start before tactical-data/);
+  assert.match(tacticalImplementationOrderViolation({ ...flow, 'to-ticket': { ...done } }, 'tactical-code'), /tactical-code cannot start before tactical-data/);
   flow['tactical-data'] = { ...done };
   assert.equal(tacticalImplementationOrderViolation(flow, 'to-ticket'), null);
 });
@@ -75,13 +75,15 @@ test('a blocked dependency result must name an earlier owner and the gap', () =>
 test('implementation-stage design gap reopens its owner and revalidates published tickets', async (t) => {
   const { workspace } = await consumerWorkflow(t, REQUEST);
   const state = { current_stage: 'tactical-code', stages: {} };
-  for (const stage of ['tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'to-ticket', 'tracker-publish']) state.stages[stage] = { ...done };
+  for (const stage of ['tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'to-ticket']) state.stages[stage] = { ...done };
+  // ADR-016 D3c: the published plan set is recorded on to-ticket; marking it stale makes publication redo after the rerun.
+  state.stages['to-ticket'].publication = { status: 'completed', to_ticket_execution_id: done.execution_id, published_issues: [] };
   state.stages['tactical-code'] = { execution_id: 'blocked-code', status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', result_ref: 'runtime/executions/blocked-code/result.json' };
   const path = join(workspace, '.io/runtime/executions/blocked-code/result.json');
   await mkdir(join(path, '..'), { recursive: true });
   await writeFile(path, JSON.stringify({ owner_stage: 'tactical-technology', dependency_gap: 'The vector storage contract is missing.' }));
   const result = await resolveReopen({ root: workspace, session: join(workspace, '.io'), state, ownerStage: 'tactical-technology', blockedExecutionId: 'blocked-code' });
-  assert.deepEqual(result.mark, ['tactical-ui', 'tactical-api', 'tactical-data', 'to-ticket', 'tracker-publish', 'tactical-code']);
+  assert.deepEqual(result.mark, ['tactical-ui', 'tactical-api', 'tactical-data', 'to-ticket', 'tactical-code']);
   assert.deepEqual(result.stale.rerun_order, ['tactical-technology', ...result.mark]);
   assert.match(result.feedback, /vector storage contract/);
   assert.equal(dependencyOwnerErrors({ skill: 'tactical-code', raw: { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', result: { owner_stage: 'tactical-technology', dependency_gap: 'missing contract' } } }), null);
@@ -159,7 +161,7 @@ test('installed consumer: a blocked design decision stage reopens its owner forw
   refused(prepare('--stage-id', 'tactical-api', '--reopen-for', blockedId, '--feedback', 'x'), /must be requested with --stage-id only/);
   refused(prepare('--stage-id', 'tactical-api', '--reopen-for', 'no-such-execution'), /no stage has execution no-such-execution/);
   refused(prepare('--stage-id', 'tactical-data', '--reopen-for', blockedId), /does not come after tactical-data/);
-  refused(prepare('--stage-id', 'tracker-publish', '--reopen-for', blockedId), /cannot be reopened/);
+  refused(prepare('--stage-id', 'tactical-code', '--reopen-for', blockedId), /cannot be reopened/);
   assert.equal(refused(prepare('--stage-id', 'tactical-api', '--reopen-for', 'bad id'), /invalid blocked execution id/).code, 'REOPEN_REFUSED');
   refused(prepare('--stage-id', 'tactical-api', '--restart-requirements', 'true'), /Restart target must be a requirements or tactical design stage/);
   assert.ok(Object.values((await state()).stages).every((entry) => !entry.stale), 'refusals mark nothing');
@@ -196,7 +198,7 @@ test('installed consumer: a blocked design decision stage reopens its owner forw
   // The old block can no longer be used to reopen again, and the downstream stages stay in order.
   refused(prepare('--stage-id', 'tactical-api', '--reopen-for', blockedId), /not its latest blocked/);
   refused(prepare('--stage-id', 'to-ticket'), /to-ticket cannot start before tactical-data/);
-  refused(prepare('--stage-id', 'tracker-publish', '--publication-approved', 'true', '--approval-answer', 'ok'), /tracker-publish cannot start before tactical-data/);
+  refused(prepare('--stage-id', 'tactical-code', '--plan', 'any-ticket'), /tactical-code cannot start before tactical-data/);
   assert.ok((await state()).stages['tactical-data'].stale, 'the downstream result stays stale until it is re-run');
 
   // tactical-data, the blocked stage, is re-run last with a note that its upstream changed, from its own blocked result.
@@ -374,13 +376,11 @@ test('installed consumer: a second rewind accepts stale downstream results and r
     await writeFile(statePath, JSON.stringify(current, null, 2) + '\n');
   };
   const stale = { owner_stage: 'tactical-design', blocked_stage: 'tactical-data', reopened_for: 'old', rerun_order: [], marked_at: '2026-01-01T00:00:00.000Z' };
-  const refusedStarted = (result) => { assert.notEqual(result.status, 0, result.stdout); assert.match(result.stderr, /to-ticket has already started|tracker-publish has already started/); };
+  const refusedStarted = (result) => { assert.notEqual(result.status, 0, result.stdout); assert.match(result.stderr, /to-ticket has already started/); };
   const reopen = () => prepare('--stage-id', 'tactical-technology', '--reopen-for', blockedId);
 
-  // A current completed to-ticket, and any started tracker-publish, still refuse.
+  // A current completed to-ticket still refuses.
   await seed({ 'to-ticket': { status: 'completed', code: 'OK', result_ref: 'runtime/executions/to-ticket/result.json' } });
-  refusedStarted(reopen());
-  await seed({ 'tracker-publish': { status: 'blocked', code: 'INPUT_MISSING' }, 'to-ticket': { status: 'blocked', code: 'INPUT_MISSING', stale } });
   refusedStarted(reopen());
 
   await seed({
