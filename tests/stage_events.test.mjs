@@ -71,23 +71,23 @@ test('a native agent bind is recorded', async () => {
 test('reopen marks stale stages and a rerun releases them', async () => {
   const ws = await workspace();
   const done = (id) => ({ status: 'completed', code: 'OK', execution_id: id, result_ref: 'r.json', model: 'm', skill: id });
-  const stages = { 'stakeholder-analysis': done('sa1'), 'subdomain-candidates': done('sc1'), 'subdomain-classification': done('cl1'), 'ubiquitous-language': done('ul1') };
-  await writeFile(ws.statePath, JSON.stringify({ schema_version: 1, workflow_ref: null, stages, current_stage: 'subdomain-classification', status: 'waiting' }));
-  await record(ws, 'subdomain-candidates', 'sc2', 'running', { nativeClaim: true, context: { user_revision: true, requirements_revision_from: 'sc1', revision_directives: {} } });
+  const stages = { discover: done('sa1'), requirements: done('rq1'), 'tactical-design': done('td1') };
+  await writeFile(ws.statePath, JSON.stringify({ schema_version: 1, workflow_ref: null, stages, current_stage: 'tactical-design', status: 'waiting' }));
+  await record(ws, 'discover', 'sa2', 'running', { nativeClaim: true, context: { user_revision: true, requirements_revision_from: 'sa1', revision_directives: {} } });
   let events = (await readStageEvents(stageEventsPath(ws.session))).events;
   const reopened = events.find((event) => event.kind === 'stage_reopened');
-  assert.deepEqual([reopened.owner_stage, reopened.reopened_for, reopened.stage_ids], ['subdomain-candidates', 'sc2', ['subdomain-classification', 'ubiquitous-language']]);
-  assert.equal(replayStages(events).stages['subdomain-classification'].stale_reopened_for, 'sc2');
-  await record(ws, 'subdomain-candidates', 'sc2', 'completed', { code: 'OK' });
-  await record(ws, 'ubiquitous-language', 'ul2', 'running', { nativeClaim: true, context: { revalidation_mark: 'sc2' } });
-  await record(ws, 'ubiquitous-language', 'ul2', 'completed', { code: 'OK' });
+  assert.deepEqual([reopened.owner_stage, reopened.reopened_for, reopened.stage_ids], ['discover', 'sa2', ['requirements', 'tactical-design']]);
+  assert.equal(replayStages(events).stages['tactical-design'].stale_reopened_for, 'sa2');
+  await record(ws, 'discover', 'sa2', 'completed', { code: 'OK' });
+  await record(ws, 'requirements', 'rq2', 'running', { nativeClaim: true, context: { revalidation_mark: 'sa2' } });
+  await record(ws, 'requirements', 'rq2', 'completed', { code: 'OK' });
   events = (await readStageEvents(stageEventsPath(ws.session))).events;
-  assert.ok(events.some((event) => event.kind === 'stage_released' && event.stage_ids.includes('ubiquitous-language')));
+  assert.ok(events.some((event) => event.kind === 'stage_released' && event.stage_ids.includes('requirements')));
   const state = await readState(ws);
   const replay = replayStages(events);
-  assert.equal(replay.stages['ubiquitous-language'].stale_reopened_for, null);
-  assert.equal(replay.stages['subdomain-classification'].stale_reopened_for, 'sc2');
-  for (const id of ['subdomain-candidates', 'ubiquitous-language']) assert.deepEqual({ ...replay.stages[id], attempts_count: 0 }, { ...project(state.stages[id]), attempts_count: 0 }, id); // seeded history predates the log
+  assert.equal(replay.stages['requirements'].stale_reopened_for, null);
+  assert.equal(replay.stages['tactical-design'].stale_reopened_for, 'sa2');
+  for (const id of ['discover', 'requirements']) assert.deepEqual({ ...replay.stages[id], attempts_count: 0 }, { ...project(state.stages[id]), attempts_count: 0 }, id); // seeded history predates the log
 });
 
 test('a truncated final line is skipped and reported, and the next append stays parseable', async () => {
