@@ -42,7 +42,7 @@ test('the stored and flow schemas carry excludes as optional, integer-typed and 
 
 test('the installed stage output schema requires excludes on every option and finish refuses a batch without it', async (t) => {
   const flow = await consumerWorkflow(t, REQUEST);
-  const begun = await flow.beginStage('stakeholder-analysis');
+  const begun = await flow.beginStage('discover');
   const schema = JSON.parse(await readFile(begun.started.schema_path, 'utf8'));
   const option = schema.properties.result.properties.questions.items.properties.options.items;
   assert.ok(option.required.includes('excludes'));
@@ -151,7 +151,7 @@ test('answer --text and launch --answer refuse a conflicting choice and record n
   const flow = await consumerWorkflow(t, REQUEST);
   const { workspace } = flow;
   const native = (...args) => spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-native-stage.mjs'), ...args], { cwd: workspace, encoding: 'utf8' });
-  const begun = await flow.beginStage('stakeholder-analysis');
+  const begun = await flow.beginStage('discover');
   const questions = [
     ask('공개 단위는?', [{ id: 'a', label: '핀 하나씩' }, { id: 'b', label: '소유자 묶음', ex: [[2, 'b']] }]),
     ask('복구는?', [{ id: 'a', label: '복구 없음' }, { id: 'b', label: '7일 복구' }]),
@@ -172,7 +172,7 @@ test('answer --text and launch --answer refuse a conflicting choice and record n
   assert.match(clarification.message, /함께 성립할 수 없습니다/);
   assert.equal(existsSync(pending), false, 'nothing was recorded');
 
-  const direct = native('launch', '--stage-id', 'stakeholder-analysis', '--answer', JSON.stringify([{ question_id: first.question_id, answer: '소유자 묶음 (b)' }, { question_id: second.question_id, answer: '7일 복구 (b)' }]));
+  const direct = native('launch', '--stage-id', 'discover', '--answer', JSON.stringify([{ question_id: first.question_id, answer: '소유자 묶음 (b)' }, { question_id: second.question_id, answer: '7일 복구 (b)' }]));
   assert.equal(direct.status, 0, direct.stderr);
   assert.equal(JSON.parse(direct.stdout).status, 'clarification_needed');
   assert.equal(existsSync(pending), false, 'launch --answer recorded nothing either');
@@ -187,7 +187,7 @@ test('answer --text and launch --answer refuse a conflicting choice and record n
   const later = reply('1번 B', pick(first, 'b'));
   assert.equal(JSON.parse(later.stdout).status, 'clarification_needed');
   assert.deepEqual(JSON.parse(await readFile(pending, 'utf8')), stored, 'the stored answers are unchanged');
-  const viaJson = native('launch', '--stage-id', 'stakeholder-analysis', '--answer', JSON.stringify([{ question_id: first.question_id, answer: '소유자 묶음 (b)' }]));
+  const viaJson = native('launch', '--stage-id', 'discover', '--answer', JSON.stringify([{ question_id: first.question_id, answer: '소유자 묶음 (b)' }]));
   assert.equal(JSON.parse(viaJson.stdout).status, 'clarification_needed');
   assert.deepEqual(JSON.parse(await readFile(pending, 'utf8')), stored);
 });
