@@ -1,0 +1,51 @@
+#!/usr/bin/env node
+// ADR-016 D3a self-check: `node .harness/scripts/harness-check.mjs --section <old-stage-id> [--plan-set-id <id>]`.
+// Runs the document checks the old stage's finish ran, reusing the gate functions, and prints a JSON list of
+// { code, why, fix }. Exits 1 when the list is not empty. `--section <merged-id>` runs every part's checks.
+import { readFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { checkRequirementsDocument } from '../src/workflow/requirements-document-gate.mjs';
+import { checkStakeholderAnalysis } from '../src/workflow/stakeholder-analysis-gate.mjs';
+import { withFix } from '../src/workflow/gate-error.mjs';
+import { WORKTREE_STAGE, stagePartsOf } from '../src/workflow/worktree-stages.mjs';
+
+const read = async (path) => { try { return await readFile(path, 'utf8'); } catch (error) { if (error.code === 'ENOENT') return null; throw error; } };
+
+export async function sectionErrors({ root, section, planSetId }) {
+  const dir = join(root, 'docs/specs', planSetId);
+  const requirements = await read(join(dir, 'requirements.md'));
+  const analysis = await read(join(dir, 'stakeholder-analysis.md'));
+  const errors = [];
+  for (const part of stagePartsOf(section)) {
+    if (part === WORKTREE_STAGE.STAKEHOLDER_ANALYSIS) {
+      if (analysis === null) { errors.push({ code: 'DOCUMENT_MISSING', why: 'stakeholder-analysis.md is missing', fix: `Write docs/specs/${planSetId}/stakeholder-analysis.md` }); continue; }
+      const verdict = checkStakeholderAnalysis({ request: '', analysis, status: 'completed', requirements, root });
+      errors.push(...(verdict.errors ?? []).map((error) => withFix(error, { document: 'stakeholder-analysis.md' })));
+      continue;
+    }
+    if (requirements === null) { errors.push({ code: 'DOCUMENT_MISSING', why: 'requirements.md is missing', fix: `Write docs/specs/${planSetId}/requirements.md` }); continue; }
+    const verdict = checkRequirementsDocument({ requirements, stage: part, complete: true, analysis });
+    errors.push(...verdict.errors.map((error) => withFix(error, { document: 'requirements.md' })));
+  }
+  return errors.map(({ code, why, fix }) => ({ code, why, fix }));
+}
+
+async function main(argv) {
+  const arg = (name) => { const index = argv.indexOf(name); return index >= 0 ? argv[index + 1] : null; };
+  const section = arg('--section');
+  const root = resolve(arg('--root') ?? process.cwd());
+  let planSetId = arg('--plan-set-id');
+  if (!planSetId) {
+    const state = JSON.parse(await read(join(root, '.io/runtime/orchestrator/state.json')) ?? '{}');
+    planSetId = state?.stages?.['workflow-compose']?.plan_set_id ?? null;
+  }
+  if (!section || !planSetId) {
+    process.stderr.write('Usage: harness-check.mjs --section <stage-id> [--plan-set-id <id>] [--root <dir>]\n');
+    return 2;
+  }
+  const errors = await sectionErrors({ root, section, planSetId });
+  process.stdout.write(`${JSON.stringify(errors, null, 2)}\n`);
+  return errors.length ? 1 : 0;
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) process.exitCode = await main(process.argv.slice(2));

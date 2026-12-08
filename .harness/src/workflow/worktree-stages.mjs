@@ -15,6 +15,7 @@ export const WORKTREE_STAGE = Object.freeze({
   CONTEXT_BOUNDARY: 'context-boundary',
   CORRECT: 'correct',
   DDD_DESIGN: 'ddd-design',
+  DISCOVER: 'discover',
   DIAGNOSING_BUGS: 'diagnosing-bugs',
   DOMAIN_MODEL: 'domain-model',
   DOMAIN_MODELING: 'domain-modeling',
@@ -45,6 +46,7 @@ export const WORKTREE_STAGE = Object.freeze({
   PLAN_REVIEW: 'plan-review',
   PLANTUML_DIAGRAMS: 'plantuml-diagrams',
   PRODUCT_SPEC: 'product-spec',
+  REQUIREMENTS: 'requirements',
   REQUIREMENTS_FIX: 'requirements-fix',
   SESSION_WORKTREE: 'session-worktree',
   SETUP: 'setup',
@@ -78,6 +80,38 @@ export const REQUIREMENTS_STAGES = Object.freeze([
   WORKTREE_STAGE.REQUIREMENTS_FIX,
   WORKTREE_STAGE.BOUNDED_CONTEXT,
 ]);
+// ADR-016 D3a: the merged requirements stages and the old stages they replace, in order. A merged stage owns the union of
+// its parts' documents and runs their checks (harness-check --section <part>). The old ids stay readable as aliases.
+export const MERGED_STAGE_PARTS = Object.freeze({
+  [WORKTREE_STAGE.DISCOVER]: Object.freeze([
+    WORKTREE_STAGE.STAKEHOLDER_ANALYSIS,
+    WORKTREE_STAGE.SUBDOMAIN_CANDIDATES,
+    WORKTREE_STAGE.UBIQUITOUS_LANGUAGE,
+    WORKTREE_STAGE.EVENT_STORMING,
+    WORKTREE_STAGE.SUBDOMAIN_CLASSIFICATION,
+  ]),
+  [WORKTREE_STAGE.REQUIREMENTS]: Object.freeze([WORKTREE_STAGE.REQUIREMENTS_FIX, WORKTREE_STAGE.BOUNDED_CONTEXT]),
+});
+export const MERGED_REQUIREMENTS_STAGES = Object.freeze(Object.keys(MERGED_STAGE_PARTS));
+// The parts of a merged stage, or the id alone.
+export const stagePartsOf = (id) => MERGED_STAGE_PARTS[id] ?? [id];
+// The merged stage an old requirements stage id belongs to, or the id itself.
+export const mergedStageId = (id) => Object.entries(MERGED_STAGE_PARTS).find(([, parts]) => parts.includes(id))?.[0] ?? id;
+
+// Reads a stage map written with the old requirements ids under the merged ids. A merged stage is completed only when
+// every part is current; then it carries the last part's execution (so requirements approval records, which name the
+// bounded-context execution, stay valid). Otherwise it has no entry and runs from the start with the existing documents
+// as input. Old entries stay as they are. Returns the same object when nothing changes.
+export function migrateMergedRequirementsStages(stages) {
+  let next = stages;
+  for (const [merged, parts] of Object.entries(MERGED_STAGE_PARTS)) {
+    if (!next || next[merged] || !parts.some((id) => next[id])) continue;
+    if (!parts.every((id) => isCurrentStage(next[id]))) continue;
+    const last = next[parts.at(-1)];
+    next = { ...next, [merged]: { ...last, migrated_from: [...parts] } };
+  }
+  return next;
+}
 export const REQUIREMENTS_REVISION_STAGES = Object.freeze(REQUIREMENTS_STAGES.filter((id) => ![WORKTREE_STAGE.UBIQUITOUS_LANGUAGE, WORKTREE_STAGE.EVENT_STORMING].includes(id)));
 
 // The plan set document that the tactical design stages fill, one section each. It is named for the flow, not for the first
