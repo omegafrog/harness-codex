@@ -50,7 +50,7 @@ test('install --provider codex carries no Claude Code files and the Claude provi
       assert.deepEqual(await resolveAgentSandbox({ root, input, ...binding }), { profile: 'pr_author', sandbox: 'workspace-write' });
       assert.equal((await resolveSkillBinding({ root, skill: input.skill, ...binding })).model_tier, 'low_performance');
     }
-    assert.equal((await resolveStageSkill({ root, stageId: 'tracker-publish' })).skill, 'tracker-publish');
+    await assert.rejects(resolveStageSkill({ root, stageId: 'tracker-publish' }), /tracker-publish has been removed/, 'a retired stage id names its replacement');
     const duplicateManifest = join(root, '.harness/workflows/implement-wrapper-copy.yaml');
     const originalManifest = await readFile(join(root, '.harness/workflows/implement-wrapper.yaml'), 'utf8');
     await writeFile(duplicateManifest, originalManifest.replace('id: implement-wrapper\n', 'id: implement-wrapper-copy\n'));
