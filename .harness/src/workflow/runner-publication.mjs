@@ -6,7 +6,7 @@ const LEGACY = 'tracker-publish';
 
 export function publicationDone(stages) {
   const legacy = stages?.[LEGACY];
-  if (legacy?.status === 'completed' && legacy.code === 'OK') return true;
+  if (legacy?.status === 'completed' && legacy.code === 'OK' && !legacy.stale) return true;
   const entry = stages?.[TO_TICKET];
   const publication = entry?.publication;
   return Boolean(entry && !entry.stale && publication?.status === 'completed'

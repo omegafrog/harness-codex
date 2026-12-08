@@ -88,7 +88,7 @@ export async function assertCurrentTacticalContractReview({ root, state, planSet
   if (!id || !planSetId) return;
   // Once the reviewed plans are published, implementation necessarily changes source. Ordinary plan resumes do not
   // invalidate that historical design approval. A reopened design marks publication stale, which re-enables the check.
-  if (publicationDone(state?.stages) && !state.stages['tracker-publish']?.stale) return;
+  if (publicationDone(state?.stages)) return;
   const { findExecutionInput } = await import('./execution-input.mjs');
   const found = await findExecutionInput(root, id).catch((error) => { if (error.code === 'ENOENT') return null; throw error; });
   if (!found?.input.context?.tactical_contract_review_required) return;

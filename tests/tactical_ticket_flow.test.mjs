@@ -177,7 +177,7 @@ test('tactical-to-code runs the decisions, the ticket split, approved publicatio
   const refused = (result, pattern) => { assert.notEqual(result.status, 0, result.stdout); assert.match(result.stderr, pattern, result.stderr); return result; };
   const state = async () => JSON.parse(await readFile(statePath, 'utf8'));
 
-  assert.deepEqual(TACTICAL_IMPLEMENTATION_STAGES, ['tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'to-ticket', 'tracker-publish', 'tactical-code']);
+  assert.deepEqual(TACTICAL_IMPLEMENTATION_STAGES, ['tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'to-ticket', 'tactical-code']);
   // The order guard: no ticket stage before the decisions, and no later stage before its predecessor completed.
   refused(prepare('--stage-id', 'to-ticket'), /to-ticket cannot start before tactical-technology/);
   refused(prepare('--stage-id', 'tactical-code', '--plan', 'post-write'), /tactical-code cannot start before tactical-technology/);
