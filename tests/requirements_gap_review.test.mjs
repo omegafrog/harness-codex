@@ -383,3 +383,29 @@ test('a requirements stage that returns blocked PERMISSION_REQUIRED without the 
   await log({ event: 'SubagentStart', agent_id: 'r1', agent_type: 'requirements_gap_reviewer' }, { event: 'SubagentStop', agent_id: 'r1', agent_type: 'requirements_gap_reviewer', result: JSON.stringify(output()) });
   assert.equal(await gate({ status: 'blocked', code: 'PERMISSION_REQUIRED' }), null, 'once the reviewer ran, a permission block is a real block');
 });
+
+test('a requirements stage that returns blocked INPUT_MISSING without the recorded verify run is sent back with the runner-owned paths (E2E finding 13)', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'gap-review-input-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const write = async (path, text) => { await mkdir(join(root, path, '..'), { recursive: true }); await writeFile(join(root, path), text); };
+  const log = (...events) => write('.io/runtime/executions/rf-m/subagents.jsonl', `${events.map((event) => JSON.stringify(event)).join('\n')}\n`);
+  const input = { skill: 'requirements', execution_id: 'rf-m', context: { plan_set_id: 'community' } };
+  await write('.io/community/requirements/rf-m/input.json', JSON.stringify(input));
+  await write('docs/specs/community/requirements.md', doc(NONE));
+  await write('.io/runtime/executions/rf-m/document-drafts/workspace/docs/specs/community/requirements.md', doc(NONE));
+  const reviewer = (id, result) => [{ event: 'SubagentStart', agent_id: id, agent_type: 'requirements_gap_reviewer' }, { event: 'SubagentStop', agent_id: id, agent_type: 'requirements_gap_reviewer', recorded_at: new Date(Date.now() + 60000).toISOString(), result: JSON.stringify(result) }];
+  await log({ event: 'SubagentStart', agent_id: 'w1', agent_type: 'workflow_stage' }, ...reviewer('r1', output()));
+  await write('.io/runtime/executions/rf-m/answers.json', JSON.stringify([{ question_id: 'rf-m:1', answer: '예' }]));
+  const gate = (envelope) => evaluateRequirementsDocumentGate({ root, input, envelope, draftExecutionId: 'rf-m' });
+  const refused = await gate({ status: 'blocked', code: 'INPUT_MISSING' });
+  assert.equal(refused.ok, false);
+  assert.deepEqual(refused.errors.map(({ code }) => code), ['GAP_REVIEW_INCOMPLETE']);
+  const message = refused.errors[0].message;
+  assert.match(message, /owned by the runner/);
+  assert.ok(message.includes(`input_path ${join(root, '.io/community/requirements/rf-m/input.json')}`), message);
+  assert.ok(message.includes(`requirements_draft_path ${join(root, '.io/runtime/executions/rf-m/document-drafts/workspace/docs/specs/community/requirements.md')}`), message);
+  assert.ok(message.includes(`answers_path ${join(root, '.io/runtime/executions/rf-m/answers.json')}`), message);
+  assert.equal(await gate({ status: 'blocked', code: 'TOOL_UNAVAILABLE' }), null, 'other blocks pass through');
+  await log({ event: 'SubagentStart', agent_id: 'w1', agent_type: 'workflow_stage' }, ...reviewer('r1', output()), ...reviewer('r2', { unsupported: [], conflicts: [] }));
+  assert.equal(await gate({ status: 'blocked', code: 'INPUT_MISSING' }), null, 'with complete reviewer evidence an INPUT_MISSING block is a real block');
+});
