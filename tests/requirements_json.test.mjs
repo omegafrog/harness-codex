@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { validate, render, passesWriteError } from '../.harness/src/workflow/requirements-json.mjs';
+import { validate, render, passesWriteError, parseBizMarkdown, syncBizMarkdown, bizItems, bizMarkdownMismatch, migrateRequirementsJson, renderRequirementsMarkdown } from '../.harness/src/workflow/requirements-json.mjs';
+import { checkDesignFreeze } from '../.harness/src/workflow/design-freeze-gate.mjs';
+import { readFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 import { bizBlocks, checkRequirementsDocument } from '../.harness/src/workflow/requirements-document-gate.mjs';
 import { GATE_ERROR_CODES } from '../.harness/src/workflow/gate-error.mjs';
 import { writeStructureError } from '../.harness/src/workflow/write-structure.mjs';
@@ -91,4 +94,58 @@ test('the write guard refuses a running stage worker that sets passes it does no
   await state('tactical-code');
   assert.equal(decide('tactical-code', flip), null);
   assert.match(decide('tactical-code', JSON.stringify(doc([item(1)]))) ?? '', /REQUIREMENTS_ITEM_REMOVED/);
+});
+
+// ---- D5b ----
+const LEGACY_MD = ['# 요구사항 명세', '', '## 2. 업무', '', '### BIZ-01 게시글 작성 (SD-01)', '', '- 업무 목적: 회원이 글을 남긴다', '- 업무 주체: 회원: 글을 쓸 수 있다', '- 예외 시나리오:', '  - EX-01 제목이 비면 거절된다', '- 완료 조건:', '  - AC-01 저장된 글이 목록에 보인다', '- 출처: 인터뷰', '', '## 3. 용어', ''].join('\n');
+
+test('syncBizMarkdown replaces only the owned BIZ fields, keeps hand-written fields and is idempotent', () => {
+  const json = doc([item(1), item(2)]);
+  const synced = syncBizMarkdown(LEGACY_MD, json);
+  assert.match(synced, /### BIZ-01 게시글 작성 \(SD-01\)\n\n- 컨텍스트: 게시판\n/);
+  assert.match(synced, /- 업무 목적: 회원이 글을 남긴다/);
+  assert.match(synced, /- 출처: 인터뷰/);
+  assert.match(synced, /### BIZ-02\n/);
+  assert.ok(synced.indexOf('### BIZ-02') < synced.indexOf('## 3. 용어'));
+  assert.equal(syncBizMarkdown(synced, json), synced);
+  assert.deepEqual(parseBizMarkdown(synced), json.items);
+});
+
+test('bizMarkdownMismatch rejects a hand-edited BIZ field with REQUIREMENTS_MD_STALE and the render command', () => {
+  const json = doc([item(1)]);
+  const synced = syncBizMarkdown(LEGACY_MD, json);
+  assert.equal(bizMarkdownMismatch({ markdown: synced, json, planSetId: 'ps-1' }), null);
+  const error = bizMarkdownMismatch({ markdown: synced.replace('- 응답: 글이 저장된다', '- 응답: 손으로 고침'), json, planSetId: 'ps-1' });
+  assert.equal(error.code, 'REQUIREMENTS_MD_STALE');
+  assert.equal(error.id, 'BIZ-01');
+  assert.ok(error.why && error.fix.includes('harness-requirements.mjs render --plan-set-id ps-1'));
+  assert.ok(GATE_ERROR_CODES.REQUIREMENTS_MD_STALE);
+});
+
+test('migration creates requirements.json once with passes false; bizItems and the gates read JSON and legacy md alike', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'req-json-d5b-'));
+  try {
+    await mkdir(join(root, 'docs/specs/ps-1'), { recursive: true });
+    await writeFile(join(root, 'docs/specs/ps-1/requirements.md'), LEGACY_MD);
+    const legacy = bizItems(root, 'ps-1');
+    assert.equal(legacy[0].actor, '회원: 글을 쓸 수 있다');
+    const migrated = migrateRequirementsJson(root, 'ps-1');
+    assert.deepEqual(migrated, { path: PATH, items: 1, invalid: 0 });
+    assert.equal(migrateRequirementsJson(root, 'ps-1'), null);
+    const json = JSON.parse(await readFile(join(root, PATH), 'utf8'));
+    assert.equal(json.items[0].passes, false);
+    const md = await readFile(join(root, 'docs/specs/ps-1/requirements.md'), 'utf8');
+    assert.equal(bizMarkdownMismatch({ markdown: md, json, planSetId: 'ps-1' }), null);
+    // Parity: the accessor gives the same items from requirements.json as the parser gave from the legacy md.
+    assert.deepEqual(bizItems(root, 'ps-1'), legacy);
+    const api = ['| 엔드포인트 | 요구 | 호출 주체 |', '|---|---|---|', '| POST /posts | BIZ-01 | 관리자 |'].join('\n');
+    const run = (items) => checkDesignFreeze({ requirements: LEGACY_MD, tacticalDesign: '', documents: { api }, bizItems: items }).errors.filter((e) => e.code === 'CALLER_NOT_BIZ_ACTOR');
+    assert.deepEqual(run(bizItems(root, 'ps-1')), run(null));
+    // The render command regenerates the md from an edited requirements.json.
+    json.items[0].response = '글이 저장되고 알림이 간다';
+    await writeFile(join(root, PATH), JSON.stringify(json));
+    execFileSync(process.execPath, [join(process.cwd(), '.harness/scripts/harness-requirements.mjs'), 'render', '--plan-set-id', 'ps-1', '--root', root]);
+    assert.match(await readFile(join(root, 'docs/specs/ps-1/requirements.md'), 'utf8'), /- 응답: 글이 저장되고 알림이 간다/);
+    assert.equal(renderRequirementsMarkdown(root, 'ps-1').changed, false);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });

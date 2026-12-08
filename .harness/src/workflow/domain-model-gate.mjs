@@ -10,6 +10,7 @@ import { isDomainSlug } from '../domain/schema.mjs';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { LEGACY_TACTICAL_DESIGN_DOCUMENT, TACTICAL_DESIGN_DOCUMENT, TACTICAL_DESIGN_STAGES, WORKTREE_STAGE } from './worktree-stages.mjs';
 import { specArtifactPath } from './worktrees.mjs';
+import { bizItems as readBizItems } from './requirements-json.mjs';
 
 // Section N of an older numbered tactical-design.md was filled by the Nth stage of the flow that then ran; section 7 is decision
 // history. The former `## 3. Domain Service` section now belongs to aggregate-design, which absorbed the domain-service stage.
@@ -99,10 +100,11 @@ export function readContextDesign(text) {
   });
 }
 
-export function parseRequirements(text) {
+// `items` (from bizItems(): requirements.json, else the requirements.md parser) gives the BIZ ids when the caller has them.
+export function parseRequirements(text, items = null) {
   const body = outsideFences(text).join('\n');
   return {
-    business: unique([...body.matchAll(/^#{3}\s+(BIZ-\d+)\b/gm)].map((match) => match[1])),
+    business: items ? unique(items.map((item) => item.id)) : unique([...body.matchAll(/^#{3}\s+(BIZ-\d+)\b/gm)].map((match) => match[1])),
     rules: unique([...body.matchAll(/^[ \t]*[-*][ \t]+(?:(?:업무 규칙|예외 시나리오)[ \t]*[:：][ \t]+)?(INV-\d+|EX-\d+)\b/gm)].map((match) => match[1])),
   };
 }
@@ -167,13 +169,13 @@ const domainModel = (row) => /^(?:Entity|VO|Value Object|Domain Service)$/.test(
 const needsClassDiagram = (context) => context.models.some((row) => /^(?:Entity|VO|Value Object)$/.test(kindOf(row)));
 const classDiagramPath = (id, extension) => `diagrams/${id}.class.${extension}`;
 
-function checkContextDesign(requirements, contexts) {
+function checkContextDesign(requirements, contexts, items = null) {
   const errors = [];
   const fail = (owner, code, message, id) => errors.push({ code, message, ...(id ? { id } : {}), owner_stage: owner });
   const modelFailure = (...args) => fail(WORKTREE_STAGE.DOMAIN_MODEL, ...args);
   const aggregateFailure = (...args) => fail(WORKTREE_STAGE.AGGREGATE_DESIGN, ...args);
   const serviceFailure = (...args) => fail(WORKTREE_STAGE.APPLICATION_SERVICE, ...args);
-  const { business, rules } = parseRequirements(requirements);
+  const { business, rules } = parseRequirements(requirements, items);
   const approvedContexts = readContextAllocation(requirements).contexts;
   const covered = new Set();
   const appIds = new Set();
@@ -297,13 +299,13 @@ function checkContextDesign(requirements, contexts) {
   return errors;
 }
 
-export function checkTacticalDesign({ requirements, tacticalDesign }) {
+export function checkTacticalDesign({ requirements, tacticalDesign, bizItems = null }) {
   const contexts = readContextDesign(tacticalDesign);
-  if (contexts) return result(checkContextDesign(requirements, contexts));
+  if (contexts) return result(checkContextDesign(requirements, contexts, bizItems));
   const errors = [];
   let owner = stageOfSection(1);
   const fail = (code, message, id) => errors.push({ code, message, ...(id ? { id } : {}), owner_stage: owner });
-  const { business, rules } = parseRequirements(requirements);
+  const { business, rules } = parseRequirements(requirements, bizItems);
   const parts = sections(tacticalDesign);
   NUMBERED_SECTION_STAGES.forEach((stage, index) => { if (!parts[index + 1]) errors.push({ code: 'SECTION_MISSING', message: `${TACTICAL_DESIGN_DOCUMENT} has no \`## ${index + 1}.\` section; ${stage} must have filled it`, owner_stage: stage }); });
   if (errors.length) return result(errors);
@@ -477,7 +479,7 @@ export async function checkWorkspaceTacticalDesign({ root, planSetId, stage = FI
     if (Object.keys(sections(tacticalDesign.text)).length || !/^## 2\. 업무\s*$/m.test(requirements.text)) return { ok: true, skipped: true, errors: [] };
     return result([{ code: 'CONTEXT_DESIGN_FORMAT_MISSING', message: `${TACTICAL_DESIGN_DOCUMENT} must use the Context component template and its marker`, owner_stage: WORKTREE_STAGE.DOMAIN_MODEL }]);
   }
-  const { errors } = checkTacticalDesign({ requirements: requirements.text, tacticalDesign: tacticalDesign.text });
+  const { errors } = checkTacticalDesign({ requirements: requirements.text, tacticalDesign: tacticalDesign.text, bizItems: readBizItems(root, planSetId, { markdown: requirements.text }) });
   const diagrams = stage === WORKTREE_STAGE.AGGREGATE_DESIGN || stage === FINAL_TACTICAL_STAGE ? (contexts || []).filter(needsClassDiagram) : [];
   for (const context of diagrams) {
     const source = await document(classDiagramPath(context.id, 'puml'));

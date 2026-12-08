@@ -8,6 +8,7 @@ import { clean, outsideFences, parseTables, planSetDocument, readContextAllocati
 import { ACCESS_KIND, openFactRows } from './stakeholder-analysis-gate.mjs';
 import { REQUIREMENTS_STAGES, WORKTREE_STAGE, isCurrentStage } from './worktree-stages.mjs';
 import { specArtifactPath } from './worktrees.mjs';
+import { bizMarkdownMismatch } from './requirements-json.mjs';
 
 const BIZ_HEADING = /^###[ \t]+(BIZ-\d+)\b/;
 const FIELD = /^- ([^:：\n]+?)\s*[:：]/;
@@ -627,7 +628,13 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
   // Evidence of the independent gap review, for the documents whose 6.6 the gate requires.
   const reviewed = complete && stage === WORKTREE_STAGE.REQUIREMENTS_FIX && verdict.ok && !gapReviewExempt(requirements.text, analysis.text);
   const evidence = reviewed ? await gapReviewEvidenceErrors({ root, executionId: input.execution_id, requirements: requirements.text }) : [];
-  return { stage, ok: verdict.ok && !evidence.length, errors: [...verdict.errors, ...evidence] };
+  // ADR-016 D5: once requirements.json exists, the BIZ fields of requirements.md are its render.
+  const jsonDocument = await planSetDocument(root, planSetId, 'requirements.json', draftExecutionId);
+  let json = null;
+  try { json = jsonDocument.text === null ? null : JSON.parse(jsonDocument.text); } catch { json = null; }
+  const stale = bizMarkdownMismatch({ markdown: requirements.text, json, planSetId });
+  const drift = stale ? [{ ...stale, message: stale.message ?? `${stale.why}. Fix: ${stale.fix}` }] : [];
+  return { stage, ok: verdict.ok && !evidence.length && !drift.length, errors: [...drift, ...verdict.errors, ...evidence] };
 }
 
 export const requirementsDocumentFailureInstruction = (verdict) => `The runner checked requirements.md for ${verdict.stage}. Nothing was committed or recorded, and the stage is still running. Return the errors to the same subagent. Merge duplicate fields into the first occurrence in place and anchor each patch on the named BIZ heading. Correct owned fields, ask the user for any open business decision in scope, or return blocked / DEPENDENCY_INCOMPLETE for an earlier owner named in the errors. Resubmit using the same execution and run finish again.`;

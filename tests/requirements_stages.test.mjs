@@ -384,7 +384,8 @@ test('the requirements stages run in order as workflow stages and the tactical d
     files: { [requirements]: '# 요구사항 명세\n\n- 상태: draft\n\n## 3. 용어\n\n| 용어 | 뜻 | 쓰지 않을 말 |\n|---|---|---|\n| 게시글 | 회원이 올린 글 하나 (answers.json) | 포스트 |\n', 'CONTEXT.md': '# 프로젝트 컨텍스트\n\n| Canonical Term | Korean |\n|---|---|\n| Post | 게시글 |\n' },
     artifacts: [artifact(requirements, 'requirements'), artifact('CONTEXT.md', 'glossary')],
   });
-  assert.deepEqual(language.files, ['CONTEXT.md', requirements]);
+  // ADR-016 D5b: the first stage start after BIZ items appear migrates them into requirements.json, committed with the stage.
+  assert.deepEqual(language.files, ['CONTEXT.md', specPath('requirements.json'), requirements]);
   assert.deepEqual(language.prepared.input.context.upstream.map(({ stage_id, result_ref }) => [stage_id, result_ref]), [['stakeholder-analysis', first.finished.result_ref], ['subdomain-candidates', second.finished.result_ref]]);
 
   // 4. event-storming preserves the confirmed decision while the user asks for clarification about the other hotspot.
@@ -410,7 +411,7 @@ test('the requirements stages run in order as workflow stages and the tactical d
   assert.match(mixed.next, /Address the user’s clarifications in chat/);
   const waitingDirectory = dirname(waiting.started.output_path);
   assert.equal(existsSync(join(waitingDirectory, 'decision-answers.json')), false);
-  assert.equal(await readFile(join(workspace, requirements), 'utf8'), eventDraft);
+  assert.ok((await readFile(join(workspace, requirements), 'utf8')).startsWith(eventDraft), 'the draft is kept; render only appends the BIZ fields');
 
   const recovery = { question_id: recoveryId, answer: '댓글이 달린 글도 삭제한 뒤 복구할 수 없게 한다.' };
   const resumed = await runStage('event-storming', {
@@ -602,12 +603,14 @@ test('the requirements stages run in order as workflow stages and the tactical d
   await writeFile(join(workspace, applicationFile), '# 프로젝트 실행 설정\n');
   const headBeforeRevision = treeGit('rev-parse', 'HEAD');
   const designBeforeRevision = await readFile(join(workspace, tacticalDesign), 'utf8');
+  const requirementsBeforeRevision = await readFile(join(workspace, requirements), 'utf8');
+  assert.ok(requirementsBeforeRevision.includes(`- 업무 규칙: INV-01 ${initialRule}`));
   const gitBeforeRevision = treeGit('status', '--short', '--untracked-files=all');
   assert.match(gitBeforeRevision, / M \.harness\/agents\/EXEC\.md/);
   const revise = '작성자와 운영자가 각자 권한에 따라 지울 수 있게 고쳐 줘';
   const rerun = await flow.beginStage('requirements-fix', { extraArgs: ['--user-revision', 'true', '--feedback', revise] });
   assert.equal(treeGit('rev-parse', 'HEAD'), headBeforeRevision);
-  assert.equal(await readFile(join(workspace, requirements), 'utf8'), fixedDocument(initialRule));
+  assert.equal(await readFile(join(workspace, requirements), 'utf8'), requirementsBeforeRevision);
   assert.equal(await readFile(join(workspace, tacticalDesign), 'utf8'), designBeforeRevision);
   assert.equal(treeGit('status', '--short', '--untracked-files=all'), gitBeforeRevision);
   const duringRevision = invoke(workspace, 'harness-context.mjs', []);

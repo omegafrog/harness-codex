@@ -36,6 +36,7 @@ export const GATE_ERROR_CODES = Object.freeze({
   ...codes('requirements.json', ['REQUIREMENTS_JSON_INVALID', 'REQUIREMENTS_PASSES_FORBIDDEN', 'REQUIREMENTS_ITEM_REMOVED', 'REQUIREMENTS_FIELD_LOCKED']),
   // tickets.json schema (ADR-016 D14)
   ...codes('tickets.json', ['TICKETS_JSON_INVALID', 'TICKETS_DEPENDENCY_UNKNOWN', 'TICKETS_DEPENDENCY_CYCLE', 'TICKETS_BIZ_UNKNOWN', 'TICKETS_BIZ_UNCOVERED']),
+  ...codes('requirements.md', ['REQUIREMENTS_MD_STALE']),
   ...codes(null, ['missing_artifact', 'invalid_artifact', 'missing_diagram_source', 'missing_diagram_link', 'missing_diagram_artifact', 'invalid_diagram_artifact', 'decision_review_required']),
 });
 

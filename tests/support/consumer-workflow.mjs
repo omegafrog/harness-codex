@@ -6,6 +6,7 @@ import { designApprovalCovers, designApprovalSource, isCurrentStage } from '../.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -125,6 +126,11 @@ export async function consumerWorkflow(t, request, { provider = 'codex' } = {}) 
     for (const [path, content] of Object.entries(files)) {
       await mkdir(join(workspace, path, '..'), { recursive: true });
       await writeFile(join(workspace, path), content);
+    }
+    // ADR-016 D5b: like the stage GUIDE, a worker that writes requirements.md re-renders its BIZ fields from requirements.json.
+    for (const path of Object.keys(files).filter((path) => path.endsWith('/requirements.md'))) {
+      const planSetId = path.split('/').at(-2);
+      if (existsSync(join(workspace, path, '../requirements.json'))) spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-requirements.mjs'), 'render', '--plan-set-id', planSetId], { cwd: workspace, encoding: 'utf8' });
     }
     const coverage = stage !== 'domain-model' ? {} : { rule_coverage: status === 'completed' && code === 'OK' ? await ruleCoverage() : null };
     const result = { ...coverage, schema_version: 1, skill: stage, status, code, summary, artifacts: artifacts.map(({ path, kind }) => ({ base: 'workspace', path, kind })), questions, review_request: null, owner_stage: null, dependency_gap: null, ...resultExtra, ...(commit_request ? { commit_request } : stage === 'tactical-code' ? { commit_request: null } : {}) };

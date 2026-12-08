@@ -19,6 +19,7 @@ import { join } from 'node:path';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { checkContextDelivery, readContextMap } from './domain-model-gate.mjs';
 import { EXTERNAL, clean, ids, isBlank, names, outsideFences, parseTables, planSetDocument, readContextDesign, rowsOf, sections, stakeholderAnalysisSkipped, unique } from './domain-model-gate.mjs';
+import { bizItems as readBizItems, parseBizMarkdown } from './requirements-json.mjs';
 import { sessionOutputPath } from './session-output.mjs';
 import { TACTICAL_DESIGN_DOCUMENT, WORKTREE_STAGE } from './worktree-stages.mjs';
 
@@ -79,18 +80,14 @@ function tracedRows(kind, text) {
   return rows;
 }
 
-const ACTOR_LINE = /^\s*[-*]\s*업무 주체\s*:\s*(.*)$/m;
-const bizSections = (requirements) => {
-  const text = String(requirements);
-  const starts = [...text.matchAll(/^#{2,3}[ \t]+(?:(BIZ-\d+)\b)?/gm)];
-  return starts.filter((match) => match[1]).map((match) => ({ id: match[1], text: text.slice(match.index, starts.find((next) => next.index > match.index)?.index ?? text.length) }));
-};
+// BIZ items come from the one accessor (requirements.json, else the requirements.md parser); `업무 주체` is item.actor.
+const actorOf = (item) => String(item?.actor ?? '');
 
 // The actor label of a BIZ is the `업무 주체` text before its first colon (`- 업무 주체: 비회원 이용자: 계정을 만든다`).
 const CALLER_COLUMN = '호출 주체';
 const actorLabels = (cell) => clean(cell).replace(/\([^)]*\)/g, '').split(/[,，、·]/).map((label) => label.trim()).filter((label) => label && !/^[-—–]$|^없음$/.test(label));
-function checkCallers(api, requirements, useCases, report) {
-  const actors = new Map(bizSections(requirements).map(({ id, text }) => [id, ACTOR_LINE.exec(text)?.[1]?.split(':')[0].trim() || '']));
+function checkCallers(api, items, useCases, report) {
+  const actors = new Map(items.map((item) => [item.id, actorOf(item).split(':')[0].trim()]));
   for (const table of parseTables(api || '')) {
     if (!DOCUMENTS.api.key(table.header) || !table.header.includes(CALLER_COLUMN)) continue;
     const trace = table.header.find((name) => TRACE.test(name));
@@ -188,10 +185,12 @@ function checkBindings(contexts, data, fail) {
   }
 }
 
-export function checkDesignFreeze({ requirements, tacticalDesign, documents = {}, frontendApproved = false }) {
+export function checkDesignFreeze({ requirements, tacticalDesign, documents = {}, frontendApproved = false, bizItems = null }) {
+  const items = bizItems ?? parseBizMarkdown(requirements);
   const errors = [];
   const fail = (code, message, owner_stage, id) => errors.push({ code, message, ...(id ? { id } : {}), owner_stage });
   const known = new Set([...String(requirements).matchAll(/^\s*(?:[-*]\s+|#{3}\s+)((?:BIZ|INV|EX|AC)-\d+)\b/gm)].map((match) => match[1]));
+  for (const item of items) for (const id of [item.id, ...[...item.exceptions ?? [], ...item.done_when ?? []].map((entry) => /^(?:EX|AC)-\d+/.exec(entry)?.[0])]) if (id) known.add(id);
   const contexts = readContextDesign(tacticalDesign);
   const parts = contexts ? {} : sections(tacticalDesign);
   const designLocation = contexts ? 'bounded context Application Service methods' : 'section 4';
@@ -243,15 +242,16 @@ export function checkDesignFreeze({ requirements, tacticalDesign, documents = {}
     return rows.length > 0 && rows.every((row) => clean(row['소유 모델']).includes(EXTERNAL) && !names(row['소유 모델']).some((name) => name !== EXTERNAL));
   };
   const surfaces = [...traced.api, ...traced.ui];
-  for (const { id, text } of bizSections(requirements)) {
+  for (const item of items) {
+    const { id } = item;
     if (externalOnly(id)) continue;
     const mine = [...useCases].filter(([, business]) => business.includes(id)).map(([as]) => as);
     if (!mine.length) { fail('REQUIREMENT_UNCOVERED', `${id} has no application-service use case in ${designLocation} of ${TACTICAL_DESIGN_DOCUMENT}`, WORKTREE_STAGE.APPLICATION_SERVICE, id); continue; }
-    if (!surfaces.length || !USER_ACTOR.test(ACTOR_LINE.exec(text)?.[1] || '')) continue;
+    if (!surfaces.length || !USER_ACTOR.test(actorOf(item))) continue;
     if (!surfaces.some((row) => row.requirements.includes(id) || row.useCases.some((as) => mine.includes(as)))) fail('REQUIREMENT_UNCOVERED', `${id} has a user actor and use cases (${mine.join(', ')}) but no endpoint or screen cites it or one of them`, traced.api.length ? owner('api') : owner('ui'), id);
   }
   // 3. An endpoint's declared callers (optional `호출 주체` column) are actors that the BIZ it traces to names in `업무 주체`.
-  checkCallers(documents.api, requirements, useCases, (message, id) => fail('CALLER_NOT_BIZ_ACTOR', message, owner('api'), id));
+  checkCallers(documents.api, items, useCases, (message, id) => fail('CALLER_NOT_BIZ_ACTOR', message, owner('api'), id));
   checkUiFields(documents.ui, documents.api, useCases, fail);
   if (contexts) checkBindings(contexts, documents.data, fail);
   const order = [WORKTREE_STAGE.CONTEXT_BOUNDARY, WORKTREE_STAGE.APPLICATION_SERVICE, WORKTREE_STAGE.TACTICAL_TECHNOLOGY, WORKTREE_STAGE.TACTICAL_UI, WORKTREE_STAGE.TACTICAL_API, WORKTREE_STAGE.TACTICAL_DATA];
@@ -286,6 +286,7 @@ export async function checkWorkspaceDesignFreeze({ root, planSetId, requireTechn
   const requirements = await document('requirements.md');
   const tacticalDesign = await document(TACTICAL_DESIGN_DOCUMENT);
   if (requirements.text === null || tacticalDesign.text === null) return { ok: true, skipped: true, errors: [] };
+  const biz = readBizItems(root, planSetId, { markdown: requirements.text });
   const documents = {};
   // A plan set from before tactical-ui owned ui.md keeps its screen trace check on the user's ui-handoff.md.
   for (const [kind, spec] of Object.entries(DOCUMENTS)) documents[kind] = await implementationDocument(root, planSetId, spec.name, draftExecutionId) ?? (spec.legacy ? await implementationDocument(root, planSetId, spec.legacy, draftExecutionId) : null);
@@ -301,11 +302,11 @@ export async function checkWorkspaceDesignFreeze({ root, planSetId, requireTechn
   const delivery = checkContextDelivery(await readContextMap(root, draftExecutionId), readContextDesign(tacticalDesign.text));
   if (only) {
     const { data, technology: ignored, ...rest } = documents;
-    const verdict = checkDesignFreeze({ requirements: requirements.text, tacticalDesign: tacticalDesign.text, documents: rest, frontendApproved });
+    const verdict = checkDesignFreeze({ requirements: requirements.text, tacticalDesign: tacticalDesign.text, documents: rest, frontendApproved, bizItems: biz });
     const errors = [...verdict.errors.filter((error) => error.owner_stage !== WORKTREE_STAGE.TACTICAL_DATA), ...(only === API_FREEZE_STAGE ? checkApiPlaceholders(documents.api) : []), ...delivery];
     return { ok: errors.length === 0, errors };
   }
-  const verdict = checkDesignFreeze({ requirements: requirements.text, tacticalDesign: tacticalDesign.text, documents, frontendApproved });
+  const verdict = checkDesignFreeze({ requirements: requirements.text, tacticalDesign: tacticalDesign.text, documents, frontendApproved, bizItems: biz });
   const errors = [...delivery, ...verdict.errors];
   return { ok: errors.length === 0, errors };
 }

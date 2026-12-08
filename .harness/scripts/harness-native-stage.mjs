@@ -389,6 +389,10 @@ try {
     const guide = [`.harness/internal-skills/${input.skill}/GUIDE.md`, `.codex/skills/${input.skill}/SKILL.md`, `.claude/skills/${input.skill}/SKILL.md`].find((path) => existsSync(join(root, path)));
     if (!guide) throw new Error(`Skill instruction is missing: ${input.skill}`);
     const { profile, sandbox } = await resolveAgentSandbox({ root, input, workflow, stage });
+    // ADR-016 D5: a plan set whose requirements.md has BIZ items and no requirements.json migrates once, before the baseline.
+    const { REQUIREMENTS_STAGES } = await import('../../.harness/src/workflow/worktree-stages.mjs');
+    const requirementsMigrated = REQUIREMENTS_STAGES.includes(input.skill) && planSetId
+      ? (await import('../../.harness/src/workflow/requirements-json.mjs')).migrateRequirementsJson(root, planSetId) : null;
     // The finish ownership check compares the working tree against this baseline.
     snapshotStageDocuments(root, join(paths.directory, 'document-baseline.json'));
     // A browser stage checks its role's network, a Chromium launch and (for real zoom) a headed display before any worker
@@ -403,6 +407,7 @@ try {
       ...(existsSync(paths.files.answers) ? { answers_path: paths.files.answers } : {}),
       ...(browserEnvironment ? { browser_environment_path: browserEnvironment.path } : {}),
       ...(existsSync(paths.files.feedback) ? { feedback_path: paths.files.feedback } : {}),
+      ...(requirementsMigrated ? { requirements_migrated: requirementsMigrated } : {}),
     };
     // A Codex worker would read the GUIDE, input, schema and references one call at a time; one assignment file holds them.
     if (binding.provider === 'codex') {
