@@ -396,7 +396,7 @@ export async function readContextMap(root, draftExecutionId) {
 }
 
 // The gate on the plan set's documents of a workspace: what the command and the runner both run.
-export async function checkWorkspaceTacticalDesign({ root, planSetId, stage = FINAL_TACTICAL_STAGE, draftExecutionId }) {
+export async function checkWorkspaceTacticalDesign({ root, planSetId, stage = FINAL_TACTICAL_STAGE, draftExecutionId, crossDocument = true }) {
   const document = (name) => planSetDocument(root, planSetId, name, draftExecutionId);
   const analysis = await document('stakeholder-analysis.md');
   if (analysis.text !== null && stakeholderAnalysisSkipped(analysis.text)) return { ok: true, skipped: true, errors: [] };
@@ -423,7 +423,8 @@ export async function checkWorkspaceTacticalDesign({ root, planSetId, stage = FI
     });
   }
   if (stage === FINAL_TACTICAL_STAGE) errors.push(...await brokenRelativeLinks({ root, path: tacticalDesign.path, text: tacticalDesign.text }));
-  if (stage === FINAL_TACTICAL_STAGE) errors.push(...checkContextDelivery(await readContextMap(root, draftExecutionId), contexts));
+  // Cross-document traceability rules run at stage finish only; a section self-check (crossDocument: false) is per-document.
+  if (stage === FINAL_TACTICAL_STAGE && crossDocument) errors.push(...checkContextDelivery(await readContextMap(root, draftExecutionId), contexts));
   return result(stage === FINAL_TACTICAL_STAGE ? errors : errors.filter((error) => error.owner_stage === stage));
 }
 

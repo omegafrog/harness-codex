@@ -20,9 +20,10 @@ export async function sectionErrors({ root, section, planSetId, request = null }
   const errors = [];
   for (const part of stagePartsOf(section)) {
     // ADR-016 D3b: a tactical section runs the old stage's gate; context-boundary was the final stage and checks the whole document.
+    // Section checks are per-document: cross-document traceability rules (context-map delivery) run at stage finish.
     if (TACTICAL_DESIGN_PARTS.includes(part)) {
       const stage = part === WORKTREE_STAGE.CONTEXT_BOUNDARY ? FINAL_TACTICAL_STAGE : part;
-      const verdict = await checkWorkspaceTacticalDesign({ root, planSetId, stage });
+      const verdict = await checkWorkspaceTacticalDesign({ root, planSetId, stage, crossDocument: false });
       errors.push(...(verdict.errors ?? []).map((error) => withFix(error, { document: 'tactical-design.md' })));
       continue;
     }

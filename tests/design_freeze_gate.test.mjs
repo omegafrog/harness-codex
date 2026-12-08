@@ -581,6 +581,9 @@ test('a CONTEXT-MAP relation left 미정 or differing from the context contract 
   await writeFile(join(root, 'CONTEXT-MAP.md'), DELIVERY_MAP('미정'));
   const boundary = await checkWorkspaceTacticalDesign({ root, planSetId: 'set' });
   assert.ok(boundary.errors.some((error) => error.code === 'CONTEXT_MAP_DELIVERY_MISMATCH'), 'context-boundary finish');
+  const { sectionErrors } = await import('../.harness/scripts/harness-check.mjs');
+  const section = await sectionErrors({ root, section: 'context-boundary', planSetId: 'set' });
+  assert.ok(!section.some((error) => error.code === 'CONTEXT_MAP_DELIVERY_MISMATCH'), 'a section self-check is per-document: cross-document rules run at stage finish');
   const freeze = await checkWorkspaceDesignFreeze({ root, planSetId: 'set', only: 'tactical-api' });
   assert.deepEqual(freeze.errors.filter((error) => error.code === 'CONTEXT_MAP_DELIVERY_MISMATCH').map((error) => error.owner_stage), ['tactical-design'], 'freeze check');
 });
