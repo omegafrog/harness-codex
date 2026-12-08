@@ -2,6 +2,10 @@
 // or lost their lock entry, because no setting in them can take effect after the change that retired them.
 const retiredTierDirectory = ['.codex', 'internal-skills', ['skill', 'execution'].join('-')].join('/');
 export const RETIRED_ASSET_PATHS = new Set([
+  '.codex/agents/tracker_publisher.toml',
+  '.claude/agents/tracker_publisher.md',
+  '.harness/internal-skills/tracker-publish/GUIDE.md',
+  '.codex/internal-skills/tracker-publish/GUIDE.md',
   '.codex/internal-skills/beads/GUIDE.md',
   '.codex/internal-skills/to-ticket/references/beads.md',
   '.agents/skills/to-ticket/references/beads.md',
@@ -40,7 +44,7 @@ export const RETIRED_ASSET_PATHS = new Set([
 // Skills that no longer exist in `.codex/internal-skills`. Earlier releases also exposed some of them as public skills
 // (`.agents/skills/<name>`, `.claude/skills/<name>`); an update removes those managed copies, backing up edited ones,
 // and prunes the empty directories they leave behind.
-export const RETIRED_SKILL_NAMES = new Set(['beads', 'domain-service', 'integration-design', 'spec-me', 'architecture-spec', 'architecture-review', ['skill', 'execution'].join('-')]);
+export const RETIRED_SKILL_NAMES = new Set(['beads', 'domain-service', 'integration-design', 'spec-me', 'architecture-spec', 'architecture-review', 'tracker-publish', ['skill', 'execution'].join('-')]);
 
 // Identified from released source snapshots; unknown or modified content is never adopted.
 export const LEGACY_ASSETS = [

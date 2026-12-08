@@ -1,8 +1,8 @@
 schema_version: 1
 id: to-ticket
 orchestrator: orchestrator
-roles: [to_ticket, tracker_publisher, pr_author]
-skills: [orchestrator, worktree-create, to-ticket, plan-review, tracker-publish, gh-open-pr]
+roles: [to_ticket, pr_author]
+skills: [orchestrator, worktree-create, to-ticket, plan-review, gh-open-pr]
 hooks:
   before_dispatch: [dependency, resource_conflict, workspace, permission_preflight]
   before_handoff: [checkpoint_completeness]
@@ -14,12 +14,7 @@ stages:
     skill: to-ticket
     model_tier: implementation
     needs: []
-  - id: tracker-publish
-    role: tracker_publisher
-    skill: tracker-publish
-    model_tier: implementation
-    needs: [to-ticket]
   - id: plan-pr
     role: pr_author
     skill: gh-open-pr
-    needs: [tracker-publish]
+    needs: [to-ticket]

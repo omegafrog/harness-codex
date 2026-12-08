@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { execFileSync } from 'node:child_process';
 import { readSkillSessionJson, readStageResult, resolveSkillBinding, readExecutionInput, resolveSkillSession, validateSkillInput, validateSkillReturn } from './stage-runtime.mjs';
 import { parseWorktreeRecord, resolveExecutionWorkspace } from './worktrees.mjs';
-import { preparePublicationDrafts } from '../tracker/publication.mjs';
+import { publicationDone } from './runner-publication.mjs';
 import { answerConflictMessage, isQuestionResponse, mergeAnswers } from './questions.mjs';
 import { findExecutionInput, writeExecutionInput } from './execution-input.mjs';
 import { assertExecutionStopped, processIdentity, recordExecutionState } from './execution-state.mjs';
@@ -23,7 +23,7 @@ import { captureRequirementInputScope, readRequirementIdDiff } from './requireme
 import { changedIdsOf, markRequirementsRevision, resolveReopen, staleFeedback } from './stage-reopen.mjs';
 import { migrateLegacyTacticalDesign } from './stage-commit.mjs';
 import { assertTicketStartable, latestRequirementsRevision } from './tactical-tickets.mjs';
-import { approvalRefusal, assertDesignApproval, assertRequirementsApproval, describeReplySearch, inspectUserReply, userSaidAfter } from './user-inputs.mjs';
+import { assertDesignApproval, assertRequirementsApproval, userSaidAfter } from './user-inputs.mjs';
 
 // 완료된 계획 산출물을 사용자가 고치라고 지시한 경우에만 같은 session으로 다시 연다.
 const USER_REVISION_STAGES = new Set([...REQUIREMENTS_REVISION_STAGES, ...TACTICAL_DESIGN_STAGES, ...TACTICAL_IMPLEMENTATION_REVISION_STAGES, 'implement-wrapper']);
@@ -38,7 +38,7 @@ export async function assertFrontendTicketOrder({ root, session, state, stageId,
   const frontend = /^frontend:\s*true\s*$/m.test(frontmatter);
   if (!frontend && stageId === 'tactical-code') return false;
   if (!frontend) throw new Error(`Ticket ${planId} is not a frontend ticket`);
-  if (state.stages?.['tracker-publish']?.status !== 'completed' || state.stages['tracker-publish'].code !== 'OK') throw new Error('Frontend implementation requires completed tracker publication');
+  if (!publicationDone(state.stages)) throw new Error('Frontend implementation requires completed tracker publication');
   const required = stageId === 'frontend-implementation' ? 'frontend-design-brief' : stageId === 'frontend-visual-review' ? 'frontend-implementation' : 'frontend-visual-review';
   const previous = state.stages?.[required];
   if (previous?.status !== 'completed' || previous.code !== 'OK' || !previous.result_ref) throw new Error(`Frontend ticket requires completed/OK ${required} before ${stageId}`);
@@ -53,7 +53,7 @@ export async function assertFrontendTicketOrder({ root, session, state, stageId,
 async function unrelatedCodeReviewBlock({ root, session, state, stageId, userRevision, target, lastStage, last, planSetId }) {
   if (!userRevision || stageId !== 'to-ticket' || target?.status !== 'completed' || target.code !== 'OK'
     || lastStage !== 'code-review' || last?.status !== 'blocked' || last.code !== 'INPUT_MISSING'
-    || state.stages?.['tracker-publish']?.status !== 'completed' || state.stages?.['tracker-publish']?.code !== 'OK'
+    || !publicationDone(state.stages)
     || state.stages?.['tactical-code']?.status !== 'completed' || state.stages?.['tactical-code']?.code !== 'OK') return null;
   const planSet = planSetId || parseWorktreeRecord(await readFile(join(session, 'worktree.json'), 'utf8')).plan_set_id;
   if (!planSet) return null;
@@ -166,7 +166,7 @@ export async function assertPrStageReadiness({ root, state, stageId }) {
   if (!['plan-pr', 'integration-pr'].includes(stageId)) return;
   const trackerMode = parseYaml(await readFile(join(root, '.harness/harness.yaml'), 'utf8')).tracker?.mode;
   if (trackerMode !== 'github') throw new Error('Pull request authoring requires GitHub tracker mode');
-  if (stageId === 'plan-pr' && (state.stages?.['tracker-publish']?.status !== 'completed' || state.stages?.['tracker-publish']?.code !== 'OK')) throw new Error('Plan PR requires completed approved tracker publication');
+  if (stageId === 'plan-pr' && !publicationDone(state.stages)) throw new Error('Plan PR requires completed approved tracker publication');
   if (stageId === 'integration-pr' && (state.stages?.['implement-wrapper']?.status !== 'completed' || state.stages?.['implement-wrapper']?.code !== 'OK' || state.stages?.['sync-contracts']?.status !== 'completed' || state.stages?.['sync-contracts']?.code !== 'OK' || !(await hasPassingImplementationGate(root)))) throw new Error('Integration PR requires passing non-final implementation and contract completion gates');
 }
 
@@ -264,7 +264,7 @@ async function existingRestartInput({ root, session, planSetId, previousExecutio
 const PERSONA_STAGES = ['discover'];
 
 function storedStageInput(input) {
-  if (!input.context?.worktree_ref || ![...PRE_SPEC_STAGES, 'to-ticket', 'tracker-publish'].includes(input.skill)) return input;
+  if (!input.context?.worktree_ref || ![...PRE_SPEC_STAGES, 'to-ticket'].includes(input.skill)) return input;
   const { workspace_root, shared_guidance_root, session_directory, ...rest } = input;
   const { plan_set_id, ...context } = rest.context;
   return { ...rest, context };
@@ -393,7 +393,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   if (userRevision && stageId === 'implement-wrapper' && (!planId || !repairReceipt || !approvalAnswer)) throw new Error('Implementation revision requires a plan, failure receipt and approval answer');
   if (requirementsApproved && stageId !== TACTICAL_DESIGN_STAGES[0]) throw new Error(`Requirements approval is only valid for ${TACTICAL_DESIGN_STAGES[0]}`);
   if (designApproved && !designApprovalSource(stageId)) throw Object.assign(new Error(`Design approval is only valid for ${DESIGN_APPROVAL_CHAIN.slice(1).join(', ')}`), { design_stage: stageId });
-  if ((repairReceipt || (approvalAnswer && !['tracker-publish', 'frontend-design-brief'].includes(stageId) && !requirementsApproved && !designApproved)) && !(userRevision && stageId === 'implement-wrapper' && repairReceipt && approvalAnswer)) throw new Error('Repair receipt and approval answer require an implementation user revision');
+  if ((repairReceipt || (approvalAnswer && stageId !== 'frontend-design-brief' && !requirementsApproved && !designApproved)) && !(userRevision && stageId === 'implement-wrapper' && repairReceipt && approvalAnswer)) throw new Error('Repair receipt and approval answer require an implementation user revision');
   if (testDefectFailure && !(userRevision && stageId === 'implement-wrapper' && repairReceipt && approvalAnswer)) throw new Error('Test defect evidence requires an implementation revision');
   // implement-wrapper builds one plan and tactical-code one ticket, which the orchestrator assigns; neither chooses it itself.
   if (planId !== null && !PLAN_STAGES.has(stageId)) throw new Error('--plan applies only to implementation and frontend ticket stages');
@@ -440,14 +440,8 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   const tacticalImplementationViolation = tacticalImplementationOrderViolation(state.stages, stageId);
   if (tacticalImplementationViolation) throw new Error(tacticalImplementationViolation);
   if (stageId === 'tactical-code' && planId === null && feedback === null && answer === null) throw new Error('tactical-code needs --plan <ticket-id>: the orchestrator assigns the next ready ticket (ready_tickets in harness-context.mjs)');
-  if (stageId === 'tracker-publish' && (!publicationApproved || !isCurrentStage(state.stages?.['to-ticket']))) throw new Error('Completed to-ticket and user publication approval are required');
-  // The provider transcript must contain the user's reply after the reviewed plan set finished.
-  if (stageId === 'tracker-publish') {
-    const publication = await inspectUserReply({ root, text: typeof approvalAnswer === 'string' ? approvalAnswer : '', since: state.stages['to-ticket'].finished_at ?? '1970-01-01T00:00:00.000Z', allowPlainReply: true });
-    if (!publication.matched) throw approvalRefusal('Publication approval answer was not recorded', describeReplySearch(publication.search, { gate: 'the reviewed plan set finished' }), publication.search);
-  }
   await assertPrStageReadiness({ root, state, stageId });
-  if (publicationApproved && stageId !== 'tracker-publish') throw new Error('Publication approval is only valid for tracker-publish');
+  if (publicationApproved) throw new Error('Publication approval is only valid as a harness answer on the completed to-ticket stage');
   // The shared contract describes the integrated result, so it is written only after every plan is implemented.
   if (stageId === 'sync-contracts' && (state.stages?.['implement-wrapper']?.status !== 'completed' || state.stages?.['implement-wrapper']?.code !== 'OK')) throw new Error('sync-contracts starts only after implement-wrapper completed every plan and the final E2E passed');
   if (restart && (stageId !== 'to-ticket' || answer !== null || feedback !== null)) throw new Error('Restart applies only to to-ticket without an answer or feedback');
@@ -467,7 +461,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   let lastStage = state.current_stage;
   let last = lastStage && lastStage !== 'workflow-compose' ? state.stages?.[lastStage] : null;
   // A premature implementation dispatch can only be unblocked by publishing the reviewed plan.
-  if (((stageId === 'tracker-publish' && publicationApproved) || (stageId === 'to-ticket' && userRevision)) && lastStage === 'implement-wrapper' && last?.status === 'blocked' && last.code === 'DEPENDENCY_INCOMPLETE' && !state.stages?.['tracker-publish']) {
+  if (stageId === 'to-ticket' && userRevision && lastStage === 'implement-wrapper' && last?.status === 'blocked' && last.code === 'DEPENDENCY_INCOMPLETE' && !publicationDone(state.stages)) {
     const blockedInput = await readExecutionInput({ root, execution_id: last.execution_id });
     const blockedReturn = await readSkillSessionJson({ root, session_directory: session, path: `runtime/executions/${last.execution_id}/return.json` });
     await validateSkillReturn({ root, input: blockedInput, envelope: blockedReturn });
@@ -574,7 +568,6 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   if (worktreeRef && worktree_ref !== worktreeRef) throw new Error('Worktree reference does not match workflow');
   let taskSession = session;
   let executionWorkspace;
-  let publicationDrafts;
   let plan_set_id;
   const requirementsApproval = requirementsApproved ? { execution_id: state.stages?.requirements?.execution_id, answer: approvalAnswer } : null;
   const designApproval = designApproved ? { stage_id: designApprovalSource(stageId), execution_id: state.stages?.[designApprovalSource(stageId)]?.execution_id, answer: approvalAnswer } : null;
@@ -600,7 +593,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   if (restart) {
     if (!worktree_ref || state.current_stage !== 'to-ticket' || !['waiting', 'failed'].includes(state.stages?.['to-ticket']?.status)) throw new Error('Restart requires a waiting or failed to-ticket stage in its active worktree');
     await assertExecutionStopped(state.stages['to-ticket']);
-    if (state.stages?.['tracker-publish']?.execution_id) throw new Error('Cannot restart after tracker-publish has started');
+    if (state.stages?.['to-ticket']?.publication) throw new Error('Cannot restart after the to-ticket publication was approved');
     const historyPath = join(taskSession, `runtime/reviews/plan-${plan_set_id}.json`);
     try {
       const history = JSON.parse(await readFile(historyPath, 'utf8'));
@@ -665,9 +658,9 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     if (matches[0].base === 'session' && producerSession !== taskSession) throw new Error('Producer session artifact differs from the current worktree session');
     input_refs.push(matches[0]);
   }
-  // A question a stage asked before an upstream stage (to-ticket, tracker-publish) was completed again is
+  // A question a stage asked before an upstream stage (to-ticket) was completed again is
   // superseded by that revision: the stage starts over from the new plan instead of waiting for the old answer.
-  const upstreamRevisedAfter = (entry) => ['to-ticket', 'tracker-publish'].filter((id) => id !== stageId)
+  const upstreamRevisedAfter = (entry) => ['to-ticket'].filter((id) => id !== stageId)
     .some((id) => Date.parse(state.stages?.[id]?.finished_at || 0) > Date.parse(entry?.updated_at || 0));
   const supersededQuestion = !restart && answer === null && feedback === null && state.stages?.[stageId]?.status === 'waiting'
     && state.stages[stageId].code === 'USER_DECISION_REQUIRED' && upstreamRevisedAfter(state.stages[stageId]);
@@ -861,7 +854,6 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   }
   const execution_id = `${stage.id}-${randomUUID()}`;
   if (review_admission || plan_review_admission) input_refs.push({ base: 'control_session', path: reviewAdmissionRef });
-  if (stage.skill === 'tracker-publish') publicationDrafts = await preparePublicationDrafts({ root, planSetId: plan_set_id });
   if (stageId === 'to-ticket' && plan_set_id) {
     const { planDesignPaths } = await import('./plan-review.mjs');
     for (const path of await planDesignPaths({ root, planSetId: plan_set_id })) {
@@ -908,7 +900,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   const domainPack = await prepareDomainContextPack({ root, stage: stageId, request: prepared.scope, feedback, answers: Array.isArray(answer) ? answer : [] });
   if (domainPack) input_refs.push(domainPack);
   const upstream = await upstreamStageRefs({ root, session: taskSession, state, stageId });
-  const input = { schema_version: 1, execution_id, skill: stage.skill, workspace_root: root, session_directory: taskSession, scope: stage.scope, input_refs, context: { ...(codexSessionId ? { codex_session_id: codexSessionId } : {}), ...(orchestratorSession ? { orchestrator_session_id: orchestratorSession.session_id, orchestrator_provider: orchestratorSession.provider } : {}), provider, ...(executionWorkspace ? { execution_workspace: executionWorkspace } : {}), ...(publicationDrafts ? { publication_drafts: publicationDrafts } : {}), ...(workflowBinding ? { workflow_binding: workflowBinding } : {}), ...(requestedStageBinding ? { requested_stage_binding: requestedStageBinding } : {}), stage_id: stage.id, control_session_directory: session, workflow_ref: workflowRef, ...conversation, ...(transition ? { transition } : {}), ...(upstream.length ? { upstream } : {}), ...(Object.keys(producer_result_refs).length ? { producer_result_refs } : {}), ...(worktree_ref ? { worktree_ref } : {}), ...(planId ? { plan_id: planId } : {}), ...(plan_set_id ? { plan_set_id } : {}), ...(checkpointPath ? { checkpoint_path: checkpointPath } : {}), ...(publicationApproved ? { publication_approved: true } : {}), ...(review_admission ? { review_admission } : {}), ...(plan_review_admission ? { plan_review_admission } : {}), conditions: stage.conditions, gates: stage.gates, outputs: stage.outputs } };
+  const input = { schema_version: 1, execution_id, skill: stage.skill, workspace_root: root, session_directory: taskSession, scope: stage.scope, input_refs, context: { ...(codexSessionId ? { codex_session_id: codexSessionId } : {}), ...(orchestratorSession ? { orchestrator_session_id: orchestratorSession.session_id, orchestrator_provider: orchestratorSession.provider } : {}), provider, ...(executionWorkspace ? { execution_workspace: executionWorkspace } : {}), ...(workflowBinding ? { workflow_binding: workflowBinding } : {}), ...(requestedStageBinding ? { requested_stage_binding: requestedStageBinding } : {}), stage_id: stage.id, control_session_directory: session, workflow_ref: workflowRef, ...conversation, ...(transition ? { transition } : {}), ...(upstream.length ? { upstream } : {}), ...(Object.keys(producer_result_refs).length ? { producer_result_refs } : {}), ...(worktree_ref ? { worktree_ref } : {}), ...(planId ? { plan_id: planId } : {}), ...(plan_set_id ? { plan_set_id } : {}), ...(checkpointPath ? { checkpoint_path: checkpointPath } : {}), ...(review_admission ? { review_admission } : {}), ...(plan_review_admission ? { plan_review_admission } : {}), conditions: stage.conditions, gates: stage.gates, outputs: stage.outputs } };
   if (e2eRequest) input.context.agent_profile = 'e2e_test_runner';
   else if (['frontend-design-brief', 'frontend-implementation', 'frontend-visual-review'].includes(stageId)) input.context.agent_profile = stage.role;
   if (requirementsApproval?.execution_id && requirementsApproval.answer) input.context.requirements_approval = requirementsApproval;

@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { readStageDocument, resolveStageDocument } from './stage-documents.mjs';
 import { sessionOutputPath } from './session-output.mjs';
 import { canonicalStageId } from './worktree-stages.mjs';
+import { publicationDone } from './runner-publication.mjs';
 
 const exec = promisify(execFile);
 const digest = (v) => createHash('sha256').update(v).digest('hex');
@@ -87,8 +88,7 @@ export async function assertCurrentTacticalContractReview({ root, state, planSet
   if (!id || !planSetId) return;
   // Once the reviewed plans are published, implementation necessarily changes source. Ordinary plan resumes do not
   // invalidate that historical design approval. A reopened design marks publication stale, which re-enables the check.
-  const publication = state?.stages?.['tracker-publish'];
-  if (publication?.status === 'completed' && publication.code === 'OK' && !publication.stale) return;
+  if (publicationDone(state?.stages) && !state.stages['tracker-publish']?.stale) return;
   const { findExecutionInput } = await import('./execution-input.mjs');
   const found = await findExecutionInput(root, id).catch((error) => { if (error.code === 'ENOENT') return null; throw error; });
   if (!found?.input.context?.tactical_contract_review_required) return;

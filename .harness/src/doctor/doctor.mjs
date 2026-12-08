@@ -12,7 +12,7 @@ import { buildHarnessLock, discoverManagedAssetPaths } from "../installer/update
 import { LEGACY_ASSETS } from '../installer/legacy-assets.mjs';
 import { PUBLIC_SKILLS } from '../installer/public-skills.mjs';
 import { isHarnessSourceCheckout } from '../installer/source-checkout.mjs';
-import { TRACKER_PUBLISH_WORKFLOWS, validateContextBudget } from "../workflow/stage-runtime.mjs";
+import { validateContextBudget } from "../workflow/stage-runtime.mjs";
 import { HARNESS_LOCK_PATH, LEGACY_HARNESS_LOCK_PATH } from '../installer/config-location.mjs';
 import { inspectRetiredProjectHooks } from '../installer/orchestrator-hook.mjs';
 import { harnessWorktrees, lockDifference, readInstalledLock } from '../installer/linked-worktrees.mjs';
@@ -93,7 +93,6 @@ async function inspectExecutionAssets(root, diagnostics, sourceCheckout) {
     '.harness/internal-skills/e2e-telemetry/scripts/report.mjs',
     '.codex/agents/workflow_stage.toml',
     '.codex/agents/workflow_stage_solo.toml',
-    '.codex/agents/tracker_publisher.toml',
     '.codex/agents/pr_author.toml',
     '.harness/workflows/tactical-to-code.yaml',
     '.harness/workflows/frontend-design.yaml',
@@ -258,21 +257,12 @@ async function inspectWorkflows(root, diagnostics, stageSkills) {
     const path = join(directory, name);
     try {
       const workflow = await loadWorkflowFile(path, { root });
-      if (TRACKER_PUBLISH_WORKFLOWS.includes(workflow.id)) {
-        const publisher = workflow.stages.find((stage) => stage.id === "tracker-publish");
-        if (!publisher || publisher.skill !== "tracker-publish" || publisher.role !== "tracker_publisher") {
-          diagnostics.push(diagnostic("tracker_publisher_stage_missing", "error", `${workflow.id} must declare its dedicated tracker-publish stage and role`, path));
-        }
-      }
       for (const stage of workflow.stages) {
         const profilePath = workflow.references.roles[stage.role];
         const profile = await readContainedRegularFile(root, profilePath, `Agent profile ${stage.role}`);
         const mode = /^sandbox_mode\s*=\s*"([^"]+)"\s*$/m.exec(profile)?.[1];
-        if (mode === "danger-full-access" && !(TRACKER_PUBLISH_WORKFLOWS.includes(workflow.id) && stage.id === "tracker-publish" && stage.skill === "tracker-publish" && stage.role === "tracker_publisher")) {
+        if (mode === "danger-full-access") {
           diagnostics.push(diagnostic("dangerous_sandbox_scope", "error", `danger-full-access is not allowed for ${workflow.id}/${stage.id}`, profilePath));
-        }
-        if (TRACKER_PUBLISH_WORKFLOWS.includes(workflow.id) && stage.id === "tracker-publish" && mode !== "danger-full-access") {
-          diagnostics.push(diagnostic("tracker_publisher_sandbox", "error", "tracker-publish requires its declared network access", profilePath));
         }
       }
       if (workflow.hooks.before_complete.includes("contract_docs") && completionKindForWorkflow(workflow.id) !== "feature_implemented") {

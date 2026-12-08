@@ -456,7 +456,7 @@
     },
     "published_issues": {
       "type": "array",
-      "description": "tracker-publish only: every repository Issue the publication created or confirmed, the parent as plan_id @parent. Issue URLs are not file artifacts; never list them in artifacts. [] in local-markdown mode.",
+      "description": "Legacy tracker-publish results only: every repository Issue the publication created or confirmed, the parent as plan_id @parent. Issue URLs are not file artifacts; never list them in artifacts. [] in local-markdown mode.",
       "items": {
         "type": "object",
         "additionalProperties": false,

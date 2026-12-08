@@ -127,3 +127,5 @@ Planned
 - parent에 넣는 모든 다이어그램 링크는 실제 존재하는 non-empty `.puml` 파일이어야 한다.
 - 다이어그램이 없으면 링크를 생략하고 `해당 없음 — <reason>`을 기록한다.
 - 필수 필드의 실제 값이 아직 없으면 해당 본문 작성을 보류한다. 필드를 채운 뒤 본문 전체를 별도로 다시 검증하지 않는다.
+
+Generated titles use `[Harness Plan Set]` for the parent and `[Harness Plan]` for each child. The runner publishes them after the user approves the reviewed plan set; the n8n human-intake workflow applies `harness:intake` when it creates an Issue.

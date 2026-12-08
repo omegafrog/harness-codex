@@ -144,7 +144,7 @@ export async function recordExecutionState({ root, input, binding, status, code 
         try { await (await import('./tactical-contract-review.mjs')).assertCurrentTacticalContractReview({ root, state, planSetId: input.context.plan_set_id }); }
         catch (error) { if (!error.message.startsWith('DESIGN_NOT_FROZEN:')) throw error; stale = true; }
         if (!stale) throw new Error('Tactical contract revalidation requires a stale review');
-        const downstream = [WORKTREE_STAGE.TO_TICKET, WORKTREE_STAGE.TRACKER_PUBLISH, WORKTREE_STAGE.TACTICAL_CODE].filter((id) => state.stages?.[id]);
+        const downstream = [WORKTREE_STAGE.TO_TICKET, WORKTREE_STAGE.TACTICAL_CODE].filter((id) => state.stages?.[id]);
         const mark = { owner_stage: stage, blocked_stage: downstream.at(-1) || stage, reopened_for: input.execution_id, rerun_order: [stage, ...downstream], marked_at: new Date().toISOString(), reason: 'contract_revalidation' };
         for (const id of downstream) state.stages[id] = { ...state.stages[id], stale: mark };
       }

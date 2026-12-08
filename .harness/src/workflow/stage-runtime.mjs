@@ -150,9 +150,6 @@ export async function assertNoRogueReviewer({ root, session, input }) {
   requireValue(laterAdmitted, `Reviewer ${rogue.agent_id} ran ${rogue.forked ? 'forked from the author conversation' : 'outside an admitted review attempt'} after the last admitted review; begin a new review with a fresh reviewer before completing`);
 }
 
-// Workflows that declare the dedicated `tracker-publish` stage. It alone may run with network and shared tracker access.
-export const TRACKER_PUBLISH_WORKFLOWS = Object.freeze(['to-ticket', 'tactical-to-code']);
-
 export async function resolveWorkflowStage({ root, input, workflow = null, stage = null }) {
   requireValue(Boolean(workflow) === Boolean(stage), 'workflow and stage must be supplied together');
   if (workflow) {
@@ -183,11 +180,11 @@ export async function resolveAgentSandbox({ root, input, workflow = null, stage 
     if (profile) requireValue(profile === selected.role, 'Execution profile does not match the workflow role');
     profile = selected.role;
   } else requireValue(!stage, 'workflow and stage must be supplied together');
-  if (input.skill === 'tracker-publish') requireValue(TRACKER_PUBLISH_WORKFLOWS.includes(workflow) && stage === 'tracker-publish' && profile === 'tracker_publisher', 'Tracker publishing is available only as the tracker-publish stage of the to-ticket or tactical-to-code workflow');
   if (input.skill === 'gh-open-pr') requireValue(profile === 'pr_author' && (workflow === 'to-ticket' && stage === 'plan-pr' || workflow === 'implement-wrapper' && stage === 'integration-pr'), 'PR authoring is available only at its gated to-ticket or implement-wrapper workflow stage');
   const mode = profile ? /^sandbox_mode\s*=\s*"([^"]+)"\s*$/m.exec(await readFile(join(root, '.codex/agents', `${profile}.toml`), 'utf8'))?.[1] : 'workspace-write';
   requireValue(['read-only', 'workspace-write', 'danger-full-access'].includes(mode), 'Agent profile requires a supported sandbox_mode');
-  if (mode === 'danger-full-access') requireValue(TRACKER_PUBLISH_WORKFLOWS.includes(workflow) && stage === 'tracker-publish' && profile === 'tracker_publisher', 'danger-full-access is reserved for the tracker-publish stage');
+  // ADR-016 D3c: tracker publication runs in the runner, so no workflow stage holds network access.
+  requireValue(mode !== 'danger-full-access', 'danger-full-access is not granted to any workflow stage');
   return { profile, sandbox: mode };
 }
 
@@ -289,13 +286,6 @@ async function resolveInputWorktree(root, input) {
 export async function validateSkillInput({ root, input }) {
   input = await resolveInputWorktree(root, input);
   validate(input, await json(join(root, SCHEMAS, 'input.schema.json')));
-  if (input.skill === 'tracker-publish') requireValue(input.context?.publication_approved === true, 'User publication approval is required');
-  if (input.skill === 'tracker-publish' && input.context?.worktree_ref) {
-    const { preparePublicationDrafts } = await import('../tracker/publication.mjs');
-    const expected = await preparePublicationDrafts({ root, planSetId: input.context.plan_set_id });
-    const supplied = input.context.publication_drafts;
-    requireValue(Array.isArray(supplied) && supplied.length === expected.length && expected.every((item) => supplied.some((candidate) => candidate.plan_id === item.plan_id && candidate.body_path === item.body_path && candidate.body_sha256 === item.body_sha256)), 'Publication body references must match static runner output');
-  }
   if (input.skill === 'workflow-compose') {
     validate(input, await json(join(root, SCHEMAS, 'workflow-compose-input.schema.json')));
     requireValue(isAbsolute(input.context?.worktree_ref || '') && basename(input.context.worktree_ref) === 'worktree.json', 'Compose requires a canonical worktree reference');
@@ -407,12 +397,6 @@ export async function validateSkillReturn({ root, input, envelope, reopening = f
   }
   if (envelope.status === 'completed' && ['to-ticket', 'sync-contracts'].includes(input.skill)) await assertNoRogueReviewer({ root, session, input });
   if (envelope.status === 'completed') {
-    if (input.skill === 'tracker-publish' && !reopening) {
-      const { assertPublishedIssues, verifyActivatedPublication } = await import('../tracker/publication.mjs');
-      await verifyActivatedPublication({ root, planSetId: input.context?.plan_set_id });
-      // A result written before published_issues existed has no such field and stays valid.
-      await assertPublishedIssues({ root, planSetId: input.context?.plan_set_id, result });
-    }
     // The sync-contracts stage seals the contract and has it independently reviewed; it cannot finish on a revision that no
     // hook-recorded fresh reviewer passed. A stage being reopened is replaced by the new run, which needs its own review.
     if (input.skill === 'sync-contracts' && input.context?.worktree_ref && input.context?.plan_set_id) {

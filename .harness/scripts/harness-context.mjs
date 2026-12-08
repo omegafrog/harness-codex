@@ -142,7 +142,7 @@ try {
     try { planTickets = await (await import(new URL('../../.harness/src/tracker/lifecycle.mjs', import.meta.url).href)).listPlanTickets({ workspace_root: ctx.root, plan_set_id: ctx.plan_set_id }); } catch { planTickets = []; }
     // The tickets tactical-code can take next: not completed, every prerequisite completed.
     let readyTickets = [];
-    if (ctx.plan_set_id && state?.stages?.['tracker-publish']?.status === 'completed') {
+    if (ctx.plan_set_id && (await import(new URL('../../.harness/src/workflow/runner-publication.mjs', import.meta.url).href)).publicationDone(state?.stages)) {
       try { readyTickets = (await (await import(new URL('../../.harness/src/workflow/tactical-tickets.mjs', import.meta.url).href)).ticketReadiness({ root: ctx.root, planSetId: ctx.plan_set_id })).filter((ticket) => ticket.ready).map(({ plan_id, depends_on }) => ({ plan_id, depends_on })); } catch { readyTickets = []; }
     }
     const plansDir = ctx.plan_set_id ? join(ctx.root, 'docs/plans', ctx.plan_set_id) : null;

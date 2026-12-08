@@ -120,11 +120,6 @@ try {
     envelope.result.questions = identifyQuestions(input.execution_id, questions);
   }
   if (envelope.result.review_request && (!Object.hasOwn(envelope.result.review_request, 'agent_profile') || Object.hasOwn(envelope.result.review_request, 'role'))) throw new Error('Review requests require agent_profile');
-  // Issue URLs are tracker references: tracker-publish reports them in published_issues, never as files to look up.
-  if (input.skill === 'tracker-publish' && input.context?.plan_set_id) {
-    const { normalizePublishedIssues } = await import(new URL('../tracker/publication.mjs', installed));
-    await normalizePublishedIssues({ root: opts.root, planSetId: input.context.plan_set_id, result: envelope.result });
-  }
   // The runner, not the model, fingerprints returned artifacts; a model-typed hash can be wrong.
   for (const artifact of Array.isArray(envelope.result.artifacts) ? envelope.result.artifacts : []) {
     if (!artifact || typeof artifact.path !== 'string' || isAbsolute(artifact.path)) continue;

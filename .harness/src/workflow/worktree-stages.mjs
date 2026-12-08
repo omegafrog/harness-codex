@@ -59,7 +59,6 @@ export const WORKTREE_STAGE = Object.freeze({
   SUBDOMAIN_CLASSIFICATION: 'subdomain-classification',
   SYNC_CONTRACTS: 'sync-contracts',
   TO_TICKET: 'to-ticket',
-  TRACKER_PUBLISH: 'tracker-publish',
   TACTICAL_CODE: 'tactical-code',
   TACTICAL_API: 'tactical-api',
   TACTICAL_DATA: 'tactical-data',
@@ -165,7 +164,7 @@ export const TACTICAL_DESIGN_STAGES = Object.freeze([WORKTREE_STAGE.TACTICAL_DES
 
 // This independent flow follows completed tactical design. It is deliberately not part of PRE_SPEC_STAGES:
 // restarting requirements must never restore or remove application code. The settled decisions (technology, UI handoff,
-// API, data) feed the ticket split (`to-ticket`), the user approves the plan set before `tracker-publish` publishes it,
+// API, data) feed the ticket split (`to-ticket`), the user approves the plan set before the runner publishes it,
 // and `tactical-code` then implements the published tickets one by one.
 export const TACTICAL_IMPLEMENTATION_STAGES = Object.freeze([
   WORKTREE_STAGE.TACTICAL_TECHNOLOGY,
@@ -173,7 +172,6 @@ export const TACTICAL_IMPLEMENTATION_STAGES = Object.freeze([
   WORKTREE_STAGE.TACTICAL_API,
   WORKTREE_STAGE.TACTICAL_DATA,
   WORKTREE_STAGE.TO_TICKET,
-  WORKTREE_STAGE.TRACKER_PUBLISH,
   WORKTREE_STAGE.TACTICAL_CODE,
 ]);
 
