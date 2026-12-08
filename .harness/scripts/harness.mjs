@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PRE_SPEC_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES, isCurrentStage } from '../src/workflow/worktree-stages.mjs';
+import { PRE_SPEC_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES, isCurrentStage, mergedStageId, migrateMergedRequirementsStages } from '../src/workflow/worktree-stages.mjs';
 import { continuesWithoutApproval } from '../src/workflow/stage-cli.mjs';
 import { nextReadyTicket } from '../src/workflow/tickets-json.mjs';
 import { DEAD_WORKER_FEEDBACK, DEAD_WORKER_QUIET_MS, MAX_WORKER_REPAIRS, nextLaunchPath, readRecords, transcriptApiError, workerTranscriptPath, writeRecord } from '../src/workflow/claude-stage-dispatch.mjs';
@@ -26,7 +26,12 @@ const SEQUENCE = [...PRE_SPEC_STAGES, ...TACTICAL_DESIGN_STAGES.filter((id) => !
 
 const readJson = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 const writeJson = (path, value) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`); };
-const readState = () => { const raw = readJson(statePath); return raw?.state || raw; };
+// ADR-016 D3a: a state written with the old requirements ids is read under the merged ids.
+const readState = () => {
+  const raw = readJson(statePath); const state = raw?.state || raw;
+  if (!state?.stages) return state;
+  return { ...state, stages: migrateMergedRequirementsStages(state.stages), ...(state.current_stage ? { current_stage: mergedStageId(state.current_stage) } : {}) };
+};
 
 function native(args) {
   const run = spawnSync(process.execPath, [NATIVE, ...args], { cwd: root, encoding: 'utf8', env: process.env });

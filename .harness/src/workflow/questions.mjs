@@ -1,3 +1,4 @@
+import { stageCovers } from './worktree-stages.mjs';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
 import { extname, isAbsolute, relative, resolve } from 'node:path';
@@ -68,7 +69,7 @@ export function assertQuestionContext(questions, { schema = null, skill = null, 
   if (schema && !schema.properties?.result?.properties?.questions?.items?.properties?.context) return;
   const list = Array.isArray(questions) ? questions : [];
   let scopeProblem = false;
-  const problems = list.flatMap((question, index) => [...questionContextProblems(question), ...(skill === 'stakeholder-analysis' ? stakeholderQuestionProblems(question, { root, request, planSetId }) : [])].map((problem) => `question ${index + 1}: ${problem}`));
+  const problems = list.flatMap((question, index) => [...questionContextProblems(question), ...(stageCovers(skill, 'stakeholder-analysis') ? stakeholderQuestionProblems(question, { root, request, planSetId }) : [])].map((problem) => `question ${index + 1}: ${problem}`));
   // `excludes` is checked only when the execution's schema could carry it; a schema without it is an execution started before the rule.
   const batch = !schema || schema.properties?.result?.properties?.questions?.items?.properties?.options?.items?.properties?.excludes
     ? [...questionBatchProblems(list), ...droppedExclusionProblems(list, previousExclusions)] : [];

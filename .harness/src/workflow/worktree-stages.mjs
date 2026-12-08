@@ -71,15 +71,9 @@ export const WORKTREE_STAGE = Object.freeze({
 
 // The requirements flow runs first, in order. Every stage fills the plan set's living requirements.md, so
 // the runner commits, stores and canonicalizes them alike. A new stage joins the flow by taking its place in this list.
-export const REQUIREMENTS_STAGES = Object.freeze([
-  WORKTREE_STAGE.STAKEHOLDER_ANALYSIS,
-  WORKTREE_STAGE.SUBDOMAIN_CANDIDATES,
-  WORKTREE_STAGE.UBIQUITOUS_LANGUAGE,
-  WORKTREE_STAGE.EVENT_STORMING,
-  WORKTREE_STAGE.SUBDOMAIN_CLASSIFICATION,
-  WORKTREE_STAGE.REQUIREMENTS_FIX,
-  WORKTREE_STAGE.BOUNDED_CONTEXT,
-]);
+// ADR-016 D3a: the requirements flow runs the merged stages; the old ids are parts (MERGED_STAGE_PARTS).
+export const REQUIREMENTS_STAGES = Object.freeze([WORKTREE_STAGE.DISCOVER, WORKTREE_STAGE.REQUIREMENTS]);
+
 // ADR-016 D3a: the merged requirements stages and the old stages they replace, in order. A merged stage owns the union of
 // its parts' documents and runs their checks (harness-check --section <part>). The old ids stay readable as aliases.
 export const MERGED_STAGE_PARTS = Object.freeze({
@@ -96,6 +90,8 @@ export const MERGED_REQUIREMENTS_STAGES = Object.freeze(Object.keys(MERGED_STAGE
 // The parts of a merged stage, or the id alone.
 export const stagePartsOf = (id) => MERGED_STAGE_PARTS[id] ?? [id];
 // The merged stage an old requirements stage id belongs to, or the id itself.
+// True when `stage` is one of `ids` or a merged stage with a part in `ids`: one place for skill-keyed checks.
+export const stageCovers = (stage, ids) => stagePartsOf(stage).some((id) => (typeof ids === 'string' ? [ids] : [...ids]).includes(id)) || (typeof ids === 'string' ? ids === stage : [...ids].includes(stage));
 export const mergedStageId = (id) => Object.entries(MERGED_STAGE_PARTS).find(([, parts]) => parts.includes(id))?.[0] ?? id;
 
 // Reads a stage map written with the old requirements ids under the merged ids. A merged stage is completed only when
@@ -109,6 +105,13 @@ export function migrateMergedRequirementsStages(stages) {
     if (!parts.every((id) => isCurrentStage(next[id]))) continue;
     const last = next[parts.at(-1)];
     next = { ...next, [merged]: { ...last, migrated_from: [...parts] } };
+  }
+  // Reopen marks written with old owner ids point at the merged stage that now runs.
+  const mapMark = (mark) => mark && typeof mark === 'object' && (mergedStageId(mark.owner_stage) !== mark.owner_stage || mark.rerun_order?.some((id) => mergedStageId(id) !== id))
+    ? { ...mark, owner_stage: mergedStageId(mark.owner_stage), ...(Array.isArray(mark.rerun_order) ? { rerun_order: [...new Set(mark.rerun_order.map(mergedStageId))] } : {}) } : mark;
+  for (const [id, entry] of Object.entries(next ?? {})) {
+    const stale = mapMark(entry?.stale);
+    if (stale !== entry?.stale) next = { ...next, [id]: { ...entry, stale } };
   }
   return next;
 }
@@ -133,7 +136,7 @@ const LEGACY_STAGE_ALIASES = Object.freeze({
   [WORKTREE_STAGE.DOMAIN_SERVICE]: WORKTREE_STAGE.AGGREGATE_DESIGN,
   [WORKTREE_STAGE.INTEGRATION_DESIGN]: WORKTREE_STAGE.APPLICATION_SERVICE,
 });
-export const canonicalStageId = (id) => LEGACY_STAGE_ALIASES[id] ?? id;
+export const canonicalStageId = (id) => mergedStageId(LEGACY_STAGE_ALIASES[id] ?? id);
 
 // The tactical design flow runs after the requirements flow (bounded-context fixes requirements.md), one stage per step. Every stage fills its own
 // section of the plan set's tactical-design.md, so the runner commits and stores them alike.
@@ -214,7 +217,7 @@ const MERGES = Object.freeze([
   { survivor: WORKTREE_STAGE.CONTEXT_BOUNDARY, absorbed: WORKTREE_STAGE.INTEGRATION_DESIGN, reopened_for: MERGED_INTEGRATION_REOPEN, reason: 'merged_integration_design' },
 ]);
 export function legacyMergedStages(stages, now = new Date().toISOString()) {
-  let next = stages;
+  let next = migrateMergedRequirementsStages(stages);
   for (const { survivor, absorbed, reopened_for, reason } of MERGES) {
     const entry = next?.[survivor];
     if (!isCurrentStage(entry) || entry.merged_duties === true) continue;

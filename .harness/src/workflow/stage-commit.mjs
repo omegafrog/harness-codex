@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { readContextDesign, sections } from './domain-model-gate.mjs';
-import { LEGACY_TACTICAL_DESIGN_DOCUMENT, PRE_SPEC_STAGES, TACTICAL_DESIGN_DOCUMENT, TACTICAL_DESIGN_STAGES } from './worktree-stages.mjs';
+import { LEGACY_TACTICAL_DESIGN_DOCUMENT, PRE_SPEC_STAGES, TACTICAL_DESIGN_DOCUMENT, TACTICAL_DESIGN_STAGES, stageCovers } from './worktree-stages.mjs';
 
 const git = async (root, ...args) => (await promisify(execFile)('git', args, { cwd: root, encoding: 'utf8' })).stdout.trim();
 const PROTECTED_PATH = /^(?:\.git|\.io)(?:\/|$)/;
@@ -44,12 +44,15 @@ const TACTICAL_PROJECT_DOCUMENTS = ['docs/architecture/domain-model.md', 'CONTEX
 const PROJECT_DOCUMENTS = {
   'bounded-context': ['CONTEXT-MAP.md', 'CONTEXT.md'],
   'ubiquitous-language': ['CONTEXT.md'],
+  discover: ['CONTEXT.md'],
+  requirements: ['CONTEXT-MAP.md', 'CONTEXT.md'],
   ...Object.fromEntries(TACTICAL_DESIGN_STAGES.map((skill) => [skill, [...TACTICAL_PROJECT_DOCUMENTS, ...(skill === 'context-boundary' ? ['CONTEXT-MAP.md'] : [])]])),
 };
 // Project documents a stage commits only when it names them as artifacts of its result. The project edits them for its
 // own reasons too, so a stage that did not report touching one never sweeps its changes into a commit.
 const LISTED_PROJECT_DOCUMENTS = {
   'bounded-context': ['CONTEXT.md'],
+  requirements: ['CONTEXT.md'],
   ...Object.fromEntries(TACTICAL_DESIGN_STAGES.map((skill) => [skill, [...TACTICAL_PROJECT_DOCUMENTS, ...(skill === 'context-boundary' ? ['CONTEXT-MAP.md'] : [])]])),
 };
 const TACTICAL_IMPLEMENTATION_DOCUMENTS = {
@@ -142,7 +145,7 @@ export async function commitWorkflowDocuments({ root, input, rawPath, domainPath
   const deepening = tactical && envelope.status === 'blocked' && envelope.code === 'DEPENDENCY_INCOMPLETE';
   if (envelope.status !== 'completed' && !deepening) return null;
   // The rename the runner made before this stage ran is part of the same clean-tree guarantee: the restart needs it committed.
-  if (input.skill === 'requirements-fix' && envelope.status === 'completed') {
+  if (stageCovers(input.skill, 'requirements-fix') && envelope.status === 'completed') {
     const { recordRequirementIds } = await import('./requirements-id-diff.mjs');
     await recordRequirementIds({ root, planSetId, text: await readFile(join(root, `docs/specs/${planSetId}/requirements.md`), 'utf8').catch(() => null) }).catch(() => {});
   }

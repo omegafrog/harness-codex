@@ -17,7 +17,7 @@ import { persistAuthoredBatch, rollbackStageDocumentWrite, stageDocumentBatch, s
 import { snapshotStageDocuments, unownedStageChanges } from '../../.harness/src/workflow/stage-document-ownership.mjs';
 import { validateOutputFormat, writeOutputSchema } from '../../.harness/src/workflow/output-schema.mjs';
 import { writeImplementationCheckpoint } from '../../.harness/src/workflow/stage-checkpoint.mjs';
-import { preSpecOrderViolation, tacticalImplementationOrderViolation } from '../../.harness/src/workflow/worktree-stages.mjs';
+import { preSpecOrderViolation, tacticalImplementationOrderViolation, stageCovers } from '../../.harness/src/workflow/worktree-stages.mjs';
 import { isOrchestratorConversation, orchestratorOf, workerEndedOutcome } from '../../.harness/src/workflow/worker-outcome.mjs';
 import { currentClaudeSession } from '../../.harness/src/workflow/startup-state.mjs';
 import { runtimeAgentProvider } from '../../.harness/src/workflow/agent-config.mjs';
@@ -403,7 +403,7 @@ try {
     try { await recordExecutionState({ root, input, binding, status: 'running', nativeClaim: true }); }
     catch (error) { if (browserEnvironment) await releaseStageBrowserEnvironment(paths.directory); throw error; }
     const started = { execution_id: id, workspace: root, input_path: await executionInputAbsolutePath(root, id), guide: join(root, guide), schema_path: paths.files.schema, output_path: paths.files.raw, agent_profile: agentProfile, sandbox, binding,
-      ...(input.skill === 'requirements-fix' && input.context?.previous_document_draft_root ? { previous_document_draft_root: input.context.previous_document_draft_root } : {}),
+      ...(stageCovers(input.skill, 'requirements-fix') && input.context?.previous_document_draft_root ? { previous_document_draft_root: input.context.previous_document_draft_root } : {}),
       ...(existsSync(paths.files.answers) ? { answers_path: paths.files.answers } : {}),
       ...(browserEnvironment ? { browser_environment_path: browserEnvironment.path } : {}),
       ...(existsSync(paths.files.feedback) ? { feedback_path: paths.files.feedback } : {}),
@@ -430,9 +430,9 @@ try {
       // The SubagentStop hook already recorded this execution; replay its compact result without re-running gates or recording anything.
       const envelope = await readSkillSessionJson({ root, session_directory: session, path: paths.refs.returned });
       const stale = envelope.status === 'completed' ? (await import('../../.harness/src/workflow/stage-reopen.mjs')).staleStages(state.state || state) : null;
-      const requirementsPresent = input.skill !== 'bounded-context' || Boolean(input.context?.plan_set_id && (await (await import('../../.harness/src/workflow/domain-model-gate.mjs')).planSetDocument(root, input.context.plan_set_id, 'requirements.md')).text !== null);
+      const requirementsPresent = input.skill !== 'requirements' || Boolean(input.context?.plan_set_id && (await (await import('../../.harness/src/workflow/domain-model-gate.mjs')).planSetDocument(root, input.context.plan_set_id, 'requirements.md')).text !== null);
       const stageId = input.context?.stage_id || input.skill;
-      const okRequirements = requirementsPresent && input.skill === 'bounded-context' && envelope.status === 'completed' && envelope.code === 'OK';
+      const okRequirements = requirementsPresent && input.skill === 'requirements' && envelope.status === 'completed' && envelope.code === 'OK';
       const requirementsRecheck = okRequirements ? (await import('../../.harness/src/workflow/requirements-document-gate.mjs')).recheckRequirementsBeforeApproval({ root, state: state.state || state }) : null;
       const requirementsDefaults = okRequirements ? (await import('../../.harness/src/workflow/requirements-document-gate.mjs')).requirementsDefaults({ root, planSetId: input.context?.plan_set_id }) : [];
       const designApprovalNeeded = Boolean((await import('../../.harness/src/workflow/worktree-stages.mjs')).designApprovalTarget((state.state || state).stages, stageId));
@@ -876,11 +876,11 @@ try {
     }
     const updated = envelope.status === 'completed' ? await readSkillSessionJson({ root, session_directory: input.context?.control_session_directory || session, path: input.context?.workflow_ref ? 'runtime/orchestrator/workflow.json' : 'runtime/orchestrator/state.json' }).catch(() => null) : null;
     const staleOrder = updated ? staleStages(updated.state || updated) : null;
-    const requirementsPresent = input.skill !== 'bounded-context' || Boolean(input.context?.plan_set_id && (await (await import('../../.harness/src/workflow/domain-model-gate.mjs')).planSetDocument(root, input.context.plan_set_id, 'requirements.md')).text !== null);
+    const requirementsPresent = input.skill !== 'requirements' || Boolean(input.context?.plan_set_id && (await (await import('../../.harness/src/workflow/domain-model-gate.mjs')).planSetDocument(root, input.context.plan_set_id, 'requirements.md')).text !== null);
     await (await import('../../.harness/src/workflow/browser-environment.mjs')).releaseStageBrowserEnvironment(paths.directory);
-    const requirementsRecheck = requirementsPresent && updated && input.skill === 'bounded-context' && envelope.status === 'completed' && envelope.code === 'OK'
+    const requirementsRecheck = requirementsPresent && updated && input.skill === 'requirements' && envelope.status === 'completed' && envelope.code === 'OK'
       ? (await import('../../.harness/src/workflow/requirements-document-gate.mjs')).recheckRequirementsBeforeApproval({ root, state: updated.state || updated }) : null;
-    const requirementsDefaults = requirementsPresent && input.skill === 'bounded-context' && envelope.status === 'completed' && envelope.code === 'OK'
+    const requirementsDefaults = requirementsPresent && input.skill === 'requirements' && envelope.status === 'completed' && envelope.code === 'OK'
       ? (await import('../../.harness/src/workflow/requirements-document-gate.mjs')).requirementsDefaults({ root, planSetId: input.context?.plan_set_id }) : [];
     const designApprovalNeeded = updated ? Boolean((await import('../../.harness/src/workflow/worktree-stages.mjs')).designApprovalTarget((updated.state || updated).stages, errorContext.stageId)) : true;
     const finished = compactFinished({ envelope, designApprovalNeeded, stageId: errorContext.stageId, executionId: id, staleOrder, requirementsPresent, requirementsRecheck, requirementsDefaults, priorApprovalAt: updated ? priorRequirementsApproval(updated.state || updated) : null, requirementsApprovalCarried: updated ? carriedRequirementsApproval(updated.state || updated) : null, session, provider: binding.provider });

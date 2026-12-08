@@ -73,7 +73,7 @@ test('a discover question asks, and the reply relaunches discover', async (t) =>
   assert.equal(bindAs(workspace, first.execution_id).status, 0);
   const question = withScopeEffect(withDecisionContext({ question_id: 'q1', title: '삭제 범위는 어디까지인가요?', options: [{ id: 'a', label: '전체', consequence: '전체 결과', evidence: [] }, { id: 'b', label: '일부', consequence: '일부 결과', evidence: [] }], recommended_option_id: 'a', rationale: '요구가 그렇게 말한다', decision_kind: null }));
   await submitStage({ stage: first.stage_id, started: first }, { status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '질문 1건', files: { [specPath('stakeholder-analysis.md')]: stakeholderAnalysisDocument(REQUEST) }, questions: [question] });
-  assert.equal(harness(workspace, ['next']).kind, 'ask');
+  const asked = harness(workspace, ['next']); assert.equal(asked.kind, 'ask', JSON.stringify(asked));
   await codexUserPrompt(workspace, '추천대로', { prefix: '' });
   const again = harness(workspace, ['reply', '--text', '추천대로', '--intent', 'recommended']);
   assert.equal(again.kind, 'spawn', JSON.stringify(again));

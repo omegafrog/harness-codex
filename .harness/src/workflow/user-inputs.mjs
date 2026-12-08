@@ -189,7 +189,7 @@ export async function assertDesignApproval({ root, state, stage, planSetId, appr
 
 export async function assertRequirementsApproval({ root, state, stage, planSetId, approval = null }) {
   if (!planSetId || !TACTICAL_DESIGN_STAGES.includes(stage)) return;
-  const fixed = state.stages?.['bounded-context'];
+  const fixed = state.stages?.requirements;
   const design = state.stages?.['domain-model'];
   const { text } = await planSetDocument(root, planSetId, 'requirements.md');
   if (text === null) return; // stakeholder-analysis skipped the requirements flow.

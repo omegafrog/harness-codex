@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, posix } from 'node:path';
 import { sessionOutputPath } from './session-output.mjs';
-import { REQUIREMENTS_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES, TACTICAL_DESIGN_DOCUMENT, LEGACY_TACTICAL_DESIGN_DOCUMENT } from './worktree-stages.mjs';
+import { REQUIREMENTS_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES, TACTICAL_DESIGN_DOCUMENT, LEGACY_TACTICAL_DESIGN_DOCUMENT, stageCovers } from './worktree-stages.mjs';
 
 const digest = (content) => createHash('sha256').update(content).digest('hex');
 const executionPattern = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
@@ -124,8 +124,8 @@ export function isStageDocumentTarget(skill, planSetId, path) {
   }
   const implementation = `docs/implementation/${planSetId}/`;
   if (REQUIREMENTS_STAGES.includes(skill)) {
-    return path.startsWith(spec) || ['bounded-context', 'ubiquitous-language'].includes(skill) && path === 'CONTEXT.md'
-      || skill === 'bounded-context' && path === 'CONTEXT-MAP.md';
+    return path.startsWith(spec) || stageCovers(skill, ['bounded-context', 'ubiquitous-language']) && path === 'CONTEXT.md'
+      || stageCovers(skill, 'bounded-context') && path === 'CONTEXT-MAP.md';
   }
   if (TACTICAL_DESIGN_STAGES.includes(skill)) {
     return [`${spec}${TACTICAL_DESIGN_DOCUMENT}`, `${spec}${LEGACY_TACTICAL_DESIGN_DOCUMENT}`, 'CONTEXT.md', 'docs/architecture/domain-model.md'].includes(path)

@@ -1,3 +1,4 @@
+import { stageCovers } from './worktree-stages.mjs';
 // The worker assignment both providers give a stage worker in one piece: its GUIDE, input, schema and the references the
 // stage always needs are fixed by the launch, so reading them one by one would cost a turn each and the file tool's line
 // numbers. Claude Code receives it as the Agent prompt (claude-stage-dispatch.mjs); Codex reads it from
@@ -18,7 +19,7 @@ export function inlineSchema(schema) {
   const copy = structuredClone(schema), result = copy.properties?.result?.properties;
   const skill = copy.properties?.skill?.const;
   for (const key of ['questions', 'review_request']) {
-    if (key === 'questions' && ASKING_STAGES.has(skill)) continue;
+    if (key === 'questions' && stageCovers(skill, ASKING_STAGES)) continue;
     if (!result?.[key] || JSON.stringify(result[key]).length < 600) continue;
     result[key] = { description: key === 'questions' ? 'Use [] when you ask nothing. To ask, first read properties.result.properties.questions in schema_path for the item shape.' : 'Use null when you request no review. To request one, first read properties.result.properties.review_request in schema_path.' };
   }
