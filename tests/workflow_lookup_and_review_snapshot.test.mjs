@@ -65,22 +65,23 @@ test('installed workflow CLIs print usage for --help without side effects, and t
 test('a requirements stage input lists every current earlier stage with its canonical result and confirmed answer records', async () => {
   const session = await mkdtemp(join(tmpdir(), 'harness-upstream-'));
   try {
-    const answered = 'runtime/executions/stakeholder-analysis-a/decision-answers.json';
-    await mkdir(join(session, 'runtime/executions/stakeholder-analysis-a'), { recursive: true });
+    const answered = 'runtime/executions/discover-a/decision-answers.json';
+    await mkdir(join(session, 'runtime/executions/discover-a'), { recursive: true });
     await writeFile(join(session, answered), '[{"question_id":"q","answer":"a"}]\n');
     const state = { stages: {
       'workflow-compose': { status: 'completed', code: 'OK', execution_id: 'compose-1', result_ref: 'runtime/executions/compose-1/result.json' },
-      'stakeholder-analysis': { status: 'completed', code: 'OK', execution_id: 'stakeholder-analysis-b', result_ref: 'runtime/executions/stakeholder-analysis-b/result.json',
-        attempts: [{ status: 'waiting', code: 'USER_DECISION_REQUIRED', execution_id: 'stakeholder-analysis-a', result_ref: 'runtime/executions/stakeholder-analysis-a/result.json' }] },
-      'subdomain-candidates': { status: 'completed', code: 'OK', execution_id: 'subdomain-candidates-c', result_ref: 'runtime/executions/subdomain-candidates-c/result.json' },
-      // A stale result is not current evidence; the rerun order brings it back.
-      'ubiquitous-language': { status: 'completed', code: 'OK', execution_id: 'ubiquitous-language-d', result_ref: 'runtime/executions/ubiquitous-language-d/result.json', stale: { owner_stage: 'subdomain-candidates' } },
+      discover: { status: 'completed', code: 'OK', execution_id: 'discover-b', result_ref: 'runtime/executions/discover-b/result.json',
+        attempts: [{ status: 'waiting', code: 'USER_DECISION_REQUIRED', execution_id: 'discover-a', result_ref: 'runtime/executions/discover-a/result.json' }] },
+      requirements: { status: 'completed', code: 'OK', execution_id: 'requirements-c', result_ref: 'runtime/executions/requirements-c/result.json' },
     } };
-    assert.deepEqual(await upstreamStageRefs({ root: session, session, state, stageId: 'event-storming' }), [
-      { stage_id: 'stakeholder-analysis', execution_id: 'stakeholder-analysis-b', result_ref: 'runtime/executions/stakeholder-analysis-b/result.json', answers_refs: [answered] },
-      { stage_id: 'subdomain-candidates', execution_id: 'subdomain-candidates-c', result_ref: 'runtime/executions/subdomain-candidates-c/result.json' },
-    ]);
-    assert.deepEqual(await upstreamStageRefs({ root: session, session, state, stageId: 'stakeholder-analysis' }), []);
+    const discoverRef = { stage_id: 'discover', execution_id: 'discover-b', result_ref: 'runtime/executions/discover-b/result.json', answers_refs: [answered] };
+    const requirementsRef = { stage_id: 'requirements', execution_id: 'requirements-c', result_ref: 'runtime/executions/requirements-c/result.json' };
+    assert.deepEqual(await upstreamStageRefs({ root: session, session, state, stageId: 'tactical-design' }), [discoverRef, requirementsRef]);
+    assert.deepEqual(await upstreamStageRefs({ root: session, session, state, stageId: 'requirements' }), [discoverRef]);
+    // A stale result is not current evidence; the rerun order brings it back.
+    state.stages.requirements.stale = { owner_stage: 'discover' };
+    assert.deepEqual(await upstreamStageRefs({ root: session, session, state, stageId: 'tactical-design' }), [discoverRef]);
+    assert.deepEqual(await upstreamStageRefs({ root: session, session, state, stageId: 'discover' }), []);
     assert.deepEqual(await upstreamStageRefs({ root: session, session, state, stageId: 'tracker-publish' }), [], 'only the ordered requirements and tactical design flow');
     // The input schema accepts the field and existing inputs without it stay valid.
     const schema = JSON.parse(await readFile(join(sourceRoot, '.harness/schemas/input.schema.json'), 'utf8'));
