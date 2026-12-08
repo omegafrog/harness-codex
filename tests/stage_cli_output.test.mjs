@@ -371,7 +371,7 @@ test('every error the orchestrator can hit in the stage flow says what happened,
 
   // A previous stage that is still running, or that asked the user something, blocks the stage chosen after it.
   const flowRun = ok(exec(workspace, NATIVE, ['launch', '--stage-id', 'requirements']));
-  const guarded = refusal(exec(workspace, PREPARE, ['--stage-id', 'domain-model']), 'STAGE_ORDER');
+  const guarded = refusal(exec(workspace, PREPARE, ['--stage-id', 'tactical-design']), 'STAGE_ORDER');
   assert.match(ids(guarded), new RegExp(`finish --execution-id ${flowRun.execution_id}`), 'the order guard names the running stage to finish');
   const unusable = refusal(exec(workspace, PREPARE, ['--stage-id', 'implement-wrapper', '--plan', 'any-plan']), 'PREVIOUS_RESULT_MISSING');
   assert.match(unusable.error, /requirements is running/);
@@ -382,7 +382,7 @@ test('every error the orchestrator can hit in the stage flow says what happened,
   const unresolved = refusal(exec(workspace, PREPARE, ['--stage-id', 'implement-wrapper', '--plan', 'any-plan']), 'PREVIOUS_UNRESOLVED');
   assert.ok(unresolved.user_decision, 'the question is the user\'s');
   assert.match(ids(unresolved), /launch --stage-id requirements --answer/);
-  const waitingOrder = refusal(exec(workspace, PREPARE, ['--stage-id', 'domain-model']), 'STAGE_ORDER');
+  const waitingOrder = refusal(exec(workspace, PREPARE, ['--stage-id', 'tactical-design']), 'STAGE_ORDER');
   assert.ok(waitingOrder.user_decision, 'a waiting stage in the way is answered, not skipped');
 });
 
