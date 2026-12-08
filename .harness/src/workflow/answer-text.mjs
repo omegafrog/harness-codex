@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { parseRevisionDirectives } from './stage-reopen.mjs';
 import { answerConflictMessage } from './questions.mjs';
-import { recheckRequirementsBeforeApproval } from './requirements-document-gate.mjs';
+import { recheckRequirementsBeforeApproval, requirementsRecheckFeedback } from './requirements-document-gate.mjs';
 
 const readJson = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 
@@ -102,7 +102,7 @@ export function resolveApproval(state, text, { root = null } = {}) {
   if (done('requirements') && !started('domain-model')) {
     // An approval of requirements that today's rules would refuse is never recorded: it reopens requirements-fix instead.
     const recheck = root ? recheckRequirementsBeforeApproval({ root, state }) : null;
-    if (recheck?.applies && !recheck.ok) return { stageId: recheck.owner_stage, args: recheck.reopen_args, reopen: 'requirements', notice: recheck.notice_ko, errors: recheck.errors };
+    if (recheck?.applies && !recheck.ok) return { stageId: recheck.owner_stage, args: ['--stage-id', recheck.owner_stage, '--feedback', requirementsRecheckFeedback(recheck)], reopen: 'requirements', notice: recheck.notice_ko, errors: recheck.errors };
     return { stageId: 'domain-model', args: ['--stage-id', 'domain-model', '--requirements-approved', 'true', '--approval-answer', quoted], approval: 'requirements' };
   }
   if (done('to-ticket') && !started('tracker-publish')) return { stageId: 'tracker-publish', args: ['--stage-id', 'tracker-publish', '--publication-approved', 'true', '--approval-answer', quoted], approval: 'publication' };

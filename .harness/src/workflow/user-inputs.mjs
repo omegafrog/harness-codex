@@ -196,7 +196,7 @@ export async function assertRequirementsApproval({ root, state, stage, planSetId
   // A fixed document that today's requirements-fix rules would refuse is reopened before it is approved; the approval is not recorded.
   if (stage === 'domain-model' && (!design?.execution_id || design.stale)) {
     const recheck = recheckRequirementsBeforeApproval({ root, state, planSetId });
-    if (recheck.applies && !recheck.ok) throw Object.assign(new Error(`Requirements recheck required before approval: requirements ${recheck.blocked_execution_id} fixed a requirements.md that no longer passes the current requirements-fix rules (${recheck.errors.length} error(s)), so the approval was not recorded and domain-model did not start. Reopen requirements-fix first: --stage-id requirements-fix --reopen-for ${recheck.blocked_execution_id}. ${recheck.reason}`), { requirements_recheck: recheck });
+    if (recheck.applies && !recheck.ok) throw Object.assign(new Error(`Requirements recheck required before approval: requirements ${recheck.blocked_execution_id} fixed a requirements.md that no longer passes the current requirements rules (${recheck.errors.length} error(s)), so the approval was not recorded and domain-model did not start. Run \`node .harness/scripts/harness.mjs next\`: the runner relaunches requirements with these errors as feedback. ${recheck.reason}`), { requirements_recheck: recheck });
   }
   const current = isCurrentStage(fixed) && fixed.execution_id && fixed.finished_at;
   const carried = state.requirements_approval_carried;

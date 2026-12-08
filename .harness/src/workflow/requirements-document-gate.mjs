@@ -385,12 +385,20 @@ export function recheckRequirementsBeforeApproval({ root, state, planSetId: give
   const listed = errors.slice(0, MAX_LISTED_ERRORS).map((error) => `- [${error.code}${error.id ? ` ${error.id}` : ''}] ${error.message}`);
   return {
     applies: true, ok: false, errors, plan_set_id: planSetId, owner_stage: WORKTREE_STAGE.REQUIREMENTS, blocked_execution_id: fixed.execution_id,
-    // English: the reason handed to the requirements-fix worker, verbatim gate output.
-    reason: `The fixed requirements.md no longer passes the current requirements-fix completion rules. Runner errors, verbatim:\n${listed.join('\n')}${errors.length > listed.length ? `\n- (+${errors.length - listed.length} more)` : ''}`,
+    // English: the reason handed to the relaunched requirements worker, verbatim gate output.
+    reason: `The completed requirements.md no longer passes the current requirements completion rules. Runner errors, verbatim:\n${listed.join('\n')}${errors.length > listed.length ? `\n- (+${errors.length - listed.length} more)` : ''}`,
     // Korean: the one sentence the user hears.
     notice_ko: '요구사항 문서가 현재 검증 기준(업무 결정 점검, 빈틈 검토, 예외 시나리오)을 충족하지 못해, 승인을 묻기 전에 요구사항 작성 단계를 먼저 다시 엽니다.',
-    reopen_args: ['--stage-id', WORKTREE_STAGE.REQUIREMENTS, '--reopen-for', fixed.execution_id],
   };
+}
+// The feedback the runner relaunches requirements with (harness.mjs next) when the recheck fails.
+export function requirementsRecheckFeedback(recheck) {
+  return [
+    'Requirements recheck: before asking the user to approve, the runner checked your completed requirements.md against the current completion rules and it fails.',
+    recheck.reason,
+    'Your earlier output and every committed document stay in place. Edit the document forward until the rules pass: keep every decision the errors do not touch and do not start from scratch.',
+    'A business decision that the requirements do not settle is not yours to make: return the question batch as your guide says.',
+  ].join('\n');
 }
 // The same exemptions as 6.5: a skipped analysis and a document without the numbered business format.
 const gapReviewExempt = (requirements, analysis) => !outsideFences(requirements).some((line) => /^## 2\. 업무\s*$/.test(line)) || !outsideFences(requirements).some((line) => BIZ_HEADING.test(line))

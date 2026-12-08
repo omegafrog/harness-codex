@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PRE_SPEC_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES, isCurrentStage, mergedStageId, migrateMergedRequirementsStages } from '../src/workflow/worktree-stages.mjs';
+import { recheckRequirementsBeforeApproval, requirementsRecheckFeedback } from '../src/workflow/requirements-document-gate.mjs';
 import { continuesWithoutApproval } from '../src/workflow/stage-cli.mjs';
 import { nextReadyTicket } from '../src/workflow/tickets-json.mjs';
 import { DEAD_WORKER_FEEDBACK, DEAD_WORKER_QUIET_MS, MAX_WORKER_REPAIRS, nextLaunchPath, readRecords, transcriptApiError, workerTranscriptPath, writeRecord } from '../src/workflow/claude-stage-dispatch.mjs';
@@ -20,6 +21,7 @@ const io = join(root, '.io');
 const statePath = join(io, 'runtime/orchestrator/state.json');
 const pendingPath = join(io, 'runtime/orchestrator/next-pending.json');
 const repairsPath = join(io, 'runtime/orchestrator/next-repairs.json');
+const RECHECK_KEY = 'requirements-recheck';
 const gateRepairsPath = join(io, 'runtime/orchestrator/next-gate-repairs.json');
 const lastReplyPath = join(io, 'runtime/orchestrator/last-reply.json');
 const SEQUENCE = [...PRE_SPEC_STAGES, ...TACTICAL_DESIGN_STAGES.filter((id) => !PRE_SPEC_STAGES.includes(id)), ...TACTICAL_IMPLEMENTATION_STAGES];
@@ -177,6 +179,7 @@ function afterFinish(stageId, finished) {
   for (const path of [repairsPath, gateRepairsPath]) {
     const repairs = readJson(path);
     if (repairs?.[stageId]) { delete repairs[stageId]; writeJson(path, repairs); }
+    if (stageId !== 'requirements' && repairs?.[RECHECK_KEY]) { delete repairs[RECHECK_KEY]; writeJson(path, repairs); }
   }
   const state = readState();
   const entry = state?.stages?.[stageId];
@@ -185,6 +188,18 @@ function afterFinish(stageId, finished) {
   if (isCurrentStage(entry) && continuesWithoutApproval(stageId)) {
     const following = SEQUENCE[SEQUENCE.indexOf(stageId) + 1];
     if (following) return launch(following);
+  }
+  // Before the requirements approval is asked, the runner rechecks the completed document against today's rules and, when
+  // it fails, relaunches requirements with the errors as feedback (counted apart from gate repairs, same cap).
+  if (mergedStageId(stageId) === 'requirements' && isCurrentStage(entry)) {
+    const recheck = recheckRequirementsBeforeApproval({ root, state });
+    if (recheck.applies && !recheck.ok) {
+      const repairs = readJson(gateRepairsPath) || {};
+      const count = (repairs[RECHECK_KEY] || 0) + 1;
+      if (count > MAX_WORKER_REPAIRS) return relaunchAfterGate(stageId, entry.execution_id, { gate: 'REQUIREMENTS_RECHECK', errors: recheck.errors });
+      writeJson(gateRepairsPath, { ...repairs, [RECHECK_KEY]: count });
+      return launch(stageId, ['--feedback', requirementsRecheckFeedback(recheck)]);
+    }
   }
   const stored = readJson(entry?.result_ref ? resolve(entry.result_session_directory || io, entry.result_ref) : '');
   const result = stored?.result || stored || finished.result || {};
