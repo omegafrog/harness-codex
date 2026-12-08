@@ -33,7 +33,7 @@ export const REOPEN_TOTAL_LIMIT = 4;
 export const closedGapIds = (prior, blockedExecutionId) => new Set((prior?.gap_ids || []).filter((_, at) => prior.executions?.[at] !== blockedExecutionId).flat());
 export const reopenPairKey = (blockedStage, ownerStage) => `${blockedStage}>${ownerStage}`;
 export function recordReopen(state, plan) {
-  const key = reopenPairKey(plan.blocked_stage, plan.owner_stage);
+  const key = reopenPairKey(plan.blocked_stage, canonicalStageId(plan.owner_stage));
   state.reopen_counts = { ...state.reopen_counts };
   const entry = state.reopen_counts[key] = { count: 0, executions: [], gaps: [], ...state.reopen_counts[key] };
   if (entry.executions.includes(plan.blocked_execution_id)) return;
@@ -179,7 +179,9 @@ export function dependencyOwnerErrors({ skill, raw }) {
 }
 
 // Read-only: decide whether `ownerStage` may be reopened for the blocked execution, and what that does.
-export async function resolveReopen({ root, session, state, ownerStage, blockedExecutionId, allowRepeated = false }) {
+export async function resolveReopen({ root, session, state, ownerStage: namedOwner, blockedExecutionId, allowRepeated = false }) {
+  // A handback naming a merged-away stage (e.g. requirements-fix) reopens the stage that now covers it.
+  const ownerStage = typeof namedOwner === 'string' ? canonicalStageId(namedOwner) : namedOwner;
   const stages = state.stages || {};
   if (!SAFE_ID.test(blockedExecutionId || '')) throw refusal('Reopen refused: invalid blocked execution id', '--reopen-for takes the execution_id of the blocked stage result that names this stage as owner.', ['node .harness/scripts/harness-context.mjs shows the blocked stage and its execution_id']);
   const ownerIndex = REWIND_STAGES.indexOf(ownerStage);

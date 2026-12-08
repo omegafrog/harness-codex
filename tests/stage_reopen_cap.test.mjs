@@ -99,18 +99,18 @@ test('fewer than four rounds pass, the pair cap still applies, and clearing rese
   assert.equal((await reopen('blocked-3').catch((error) => error)).explained?.code, 'REOPEN_REFUSED', 'the pair cap holds');
 });
 
-test('a tactical-data handback naming requirements-fix is accepted and counted', async (t) => {
+test('a tactical-data handback naming requirements-fix is accepted and counted as requirements', async (t) => {
   const { workspace } = await consumerWorkflow(t, '커뮤니티 로그아웃과 현재 세션 조회 기능을 구현한다');
   const id = 'blocked-req';
-  const state = { current_stage: 'tactical-data', stages: { 'requirements-fix': { ...done }, 'tactical-data': { execution_id: id, status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', result_ref: `runtime/executions/${id}/result.json` } } };
+  const state = { current_stage: 'tactical-data', stages: { requirements: { ...done }, 'tactical-data': { execution_id: id, status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', result_ref: `runtime/executions/${id}/result.json` } } };
   const path = join(workspace, '.io/runtime/executions', id, 'result.json');
   await mkdir(join(path, '..'), { recursive: true });
   await writeFile(path, JSON.stringify({ owner_stage: 'requirements-fix', dependency_gap: 'AC-14는 CONTEXT.md의 "end-user upload unsupported"와 충돌한다' }));
   const plan = await resolveReopen({ root: workspace, session: join(workspace, '.io'), state, ownerStage: 'requirements-fix', blockedExecutionId: id });
-  assert.equal(plan.owner_stage, 'requirements-fix');
+  assert.equal(plan.owner_stage, 'requirements');
   assert.match(plan.feedback, /end-user upload unsupported/);
   recordReopen(state, { blocked_stage: 'tactical-data', owner_stage: 'requirements-fix', blocked_execution_id: id, gap: 'g' });
-  assert.equal(state.reopen_counts['tactical-data>requirements-fix'].count, 1);
+  assert.equal(state.reopen_counts['tactical-data>requirements'].count, 1);
 });
 
 test('stale feedback names requirement ids the requirements result removed or narrowed', async () => {
