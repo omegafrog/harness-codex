@@ -44,13 +44,13 @@ test('an unknown error is reported with the explicit UNCLASSIFIED_HARNESS_ERROR 
 // ADR-016 D2: the worker writes directly, so a change to a document another stage owns is the refused submission.
 test('a direct write to a document another stage owns is a gate rejection to the same worker, not a raw error', async (t) => {
   const flow = await consumerWorkflow(t, '지도를 확인합니다');
-  const { started, base } = await flow.beginStage('stakeholder-analysis');
+  const { started, base } = await flow.beginStage('discover');
   const stage = flow.specDirectory + '/stakeholder-analysis.md';
   const foreign = `docs/implementation/${flow.planSetId}/technology.md`;
   const run = (action, args = []) => spawnSync(process.execPath, [join(flow.workspace, '.harness/scripts/harness-native-stage.mjs'), action, ...base, ...args], { cwd: flow.workspace, encoding: 'utf8' });
   await write(join(flow.workspace, stage), stakeholderAnalysisDocument(flow.request));
   await write(join(flow.workspace, foreign), '# technology\n');
-  await flow.submitStage({ stage: 'stakeholder-analysis', started }, { artifacts: [{ path: stage, kind: 'stakeholder_analysis' }] });
+  await flow.submitStage({ stage: 'discover', started }, { artifacts: [{ path: stage, kind: 'stakeholder_analysis' }] });
   const rejected = run('finish');
   assert.equal(rejected.status, 1, rejected.stderr);
   const out = JSON.parse(rejected.stdout);
