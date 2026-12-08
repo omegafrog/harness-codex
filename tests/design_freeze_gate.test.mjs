@@ -175,7 +175,7 @@ test('a table without the 근거 column leaves every endpoint and stored entity 
   const api = '| Method / path | 요청 | 성공 응답 |\n|---|---|---|\n| `POST /calculations` | x | `200` |\n';
   const data = '| 소유 컨텍스트 | 저장 상태 |\n|---|---|\n| 사용자 인증 | 사용자 |\n| 계산 | 없음 — 저장 안 함 |\n';
   const verdict = check({ api, data });
-  assert.deepEqual(found(verdict).filter(([code]) => code === 'UNTRACED_ITEM').map(([, id, owner]) => [id, owner]), [['POST /calculations', 'tactical-api'], ['사용자 인증 사용자', 'tactical-data']], 'the 없음 row is not an entity');
+  assert.deepEqual(found(verdict).filter(([code]) => code === 'UNTRACED_ITEM').map(([, id, owner]) => [id, owner]), [['POST /calculations', 'interface'], ['사용자 인증 사용자', 'interface']], 'the 없음 row is not an entity');
   assert.match(check({ api }).errors[0].message, /no `근거` column/);
 });
 
@@ -198,7 +198,7 @@ test('a user-facing BIZ with use cases but no endpoint or screen is REQUIREMENT_
   assert.deepEqual(found(onlyCalculation), [['REQUIREMENT_UNCOVERED', 'BIZ-02', 'interface']]);
 });
 
-test('the gate is run only by the runner on the completed result of tactical-data, and to-ticket does not start while it fails', async (t) => {
+test('the gate is run only by the runner on the completed result of interface, and to-ticket does not start while it fails', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'design-freeze-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'docs/specs/set'), { recursive: true });
@@ -212,22 +212,24 @@ test('the gate is run only by the runner on the completed result of tactical-dat
   const completed = { status: 'completed', code: 'OK' };
 
   await writeFile(api, API([...GOOD_ROWS, '| `POST /auth/logout` | 인증 정보 | `204` | BIZ-02 |']));
-  assert.equal(await designNotFrozen({ root, planSetId: 'set' }).then((message) => /^DESIGN_NOT_FROZEN: .*UNTRACED_ITEM POST \/auth\/logout \[tactical-api\]/.test(message)), true);
-  const verdict = await evaluateDesignFreezeGate({ root, input: input('tactical-data'), envelope: completed });
+  assert.equal(await designNotFrozen({ root, planSetId: 'set' }).then((message) => /^DESIGN_NOT_FROZEN: .*UNTRACED_ITEM POST \/auth\/logout \[interface\]/.test(message)), true);
+  const verdict = await evaluateDesignFreezeGate({ root, input: input('interface'), envelope: completed });
   assert.deepEqual(found(verdict), [['UNTRACED_ITEM', 'POST /auth/logout', 'interface']]);
-  await assert.rejects(assertDesignFreezeGate({ root, input: input('tactical-data'), envelope: completed }), (error) => error instanceof DesignFreezeError && /^Design-freeze gate failed for tactical-data: UNTRACED_ITEM \(POST \/auth\/logout\) \[tactical-api\]/.test(error.message));
-  assert.match(freezeFailureInstruction(verdict), /blocked \/ DEPENDENCY_INCOMPLETE with result\.owner_stage tactical-api/);
-  assert.match(freezeFailureInstruction(verdict), /Never ask the user whether to include the item in scope/);
-  assert.match(freezeFailureInstruction({ stage: 'tactical-data', errors: [{ owner_stage: 'tactical-data' }] }), /Repair your own document/);
+  await assert.rejects(assertDesignFreezeGate({ root, input: input('interface'), envelope: completed }), (error) => error instanceof DesignFreezeError && /^Design-freeze gate failed for interface: UNTRACED_ITEM \(POST \/auth\/logout\) \[interface\]/.test(error.message));
+  // ADR-016 D3c: interface owns technology, API and data, so its own findings are repaired in place.
+  assert.match(freezeFailureInstruction(verdict), /Repair your own document \(technology\.md, api\.md and data\.md\)/);
+  assert.match(freezeFailureInstruction({ stage: 'interface', errors: [{ owner_stage: 'tactical-design' }] }), /blocked \/ DEPENDENCY_INCOMPLETE with result\.owner_stage tactical-design/);
+  assert.match(freezeFailureInstruction({ stage: 'interface', errors: [{ owner_stage: 'tactical-design' }] }), /Never ask the user whether to include the item in scope/);
+  assert.match(freezeFailureInstruction({ stage: 'interface', errors: [{ owner_stage: 'interface' }] }), /Repair your own document/);
 
   // Other stages, other statuses and a missing plan set never reach the gate.
   for (const stage of ['tactical-ui', 'context-boundary', 'to-ticket']) assert.equal(await evaluateDesignFreezeGate({ root, input: input(stage), envelope: completed }), null, stage);
-  for (const envelope of [{ status: 'blocked', code: 'DEPENDENCY_INCOMPLETE' }, { status: 'action_required', code: 'USER_DECISION_REQUIRED' }]) assert.equal(await evaluateDesignFreezeGate({ root, input: input('tactical-data'), envelope }), null);
-  assert.equal(await evaluateDesignFreezeGate({ root, input: input('tactical-data', null), envelope: completed }), null);
+  for (const envelope of [{ status: 'blocked', code: 'DEPENDENCY_INCOMPLETE' }, { status: 'action_required', code: 'USER_DECISION_REQUIRED' }]) assert.equal(await evaluateDesignFreezeGate({ root, input: input('interface'), envelope }), null);
+  assert.equal(await evaluateDesignFreezeGate({ root, input: input('interface', null), envelope: completed }), null);
 
   await writeFile(api, API(GOOD_ROWS));
   assert.equal(await designNotFrozen({ root, planSetId: 'set' }), null);
-  assert.deepEqual(await assertDesignFreezeGate({ root, input: input('tactical-data'), envelope: completed }), { stage: 'tactical-data', ok: true, errors: [] });
+  assert.deepEqual(await assertDesignFreezeGate({ root, input: input('interface'), envelope: completed }), { stage: 'interface', ok: true, errors: [] });
 
   // A plan set that skipped the requirements flow, or has no tactical design to trace to, has nothing to check.
   await rm(join(root, 'docs/specs/set/tactical-design.md'));
@@ -385,7 +387,7 @@ test('update restores the design-freeze gate of an installed consumer, Doctor re
   assert.deepEqual(JSON.parse(complete.stdout), { ok: true, errors: [] });
 });
 
-test('installed consumer: tactical-data must complete a binding, and to-ticket only starts on a frozen context component design', async (t) => {
+test('installed consumer: interface must complete a binding, and to-ticket only starts on a frozen context component design', async (t) => {
   const flow = await consumerWorkflow(t, '커뮤니티 로그인을 구현한다');
   const { workspace, planSetId, treeGit, runStage, passDesignReviews, beginStage, submitStage, finishStage, invoke } = flow;
   await writeFile(join(workspace, '.harness/harness.yaml'), SETUP);
@@ -404,30 +406,18 @@ test('installed consumer: tactical-data must complete a binding, and to-ticket o
   const api = `${impl}/api.md`;
   const invented = API([...GOOD_ROWS, '| `POST /auth/logout` | 인증 정보 | `204` | BIZ-02 |']);
   const technology = `${impl}/technology.md`;
-  await runStage('tactical-technology', { files: { [technology]: TECHNOLOGY } });
-  await runStage('tactical-ui', { expectCommit: false });
-  // tactical-api is rejected on its own stage for an untraced endpoint, and nothing is recorded.
-  const apiStage = await beginStage('tactical-api');
-  await submitStage(apiStage, { files: { [api]: invented }, summary: 'API 계약' });
-  const apiRejected = finishStage(apiStage);
-  assert.equal(apiRejected.status, 1, apiRejected.stdout);
-  const apiVerdict = JSON.parse(apiRejected.stdout);
-  assert.equal(apiVerdict.gate, 'design_freeze_check');
-  assert.equal(apiVerdict.stage, 'tactical-api');
-  assert.deepEqual(found(apiVerdict), [['UNTRACED_ITEM', 'POST /auth/logout', 'interface']]);
-  assert.equal((await state()).stages['tactical-api'].status, 'running', 'nothing was recorded');
-  await submitStage(apiStage, { files: { [api]: `${API(GOOD_ROWS)}\n- 지역: 미정\n` }, summary: 'API 계약' });
-  assert.deepEqual(found(JSON.parse(finishStage(apiStage).stdout)).map((item) => item[0]), ['PLACEHOLDER_REMAINS']);
-  await submitStage(apiStage, { files: { [api]: API(GOOD_ROWS) }, summary: 'API 계약' });
-  assert.equal(invoke(workspace, 'harness-native-stage.mjs', ['finish', ...apiStage.base]).code, 'OK');
-
-  const binding = await beginStage('tactical-data');
-  await submitStage(binding, { files: { [`${impl}/data.md`]: DATA }, summary: '데이터' });
-  const missingBinding = finishStage(binding);
-  assert.equal(missingBinding.status, 1, missingBinding.stdout);
-  assert.deepEqual(found(JSON.parse(missingBinding.stdout)), [['INFRASTRUCTURE_BINDING_MISSING', 'auth / UserRepository', 'interface']]);
-  assert.equal((await state()).stages['tactical-data'].status, 'running');
-  await submitStage(binding, { files: { [`${impl}/data.md`]: DATA_WITH_BINDING }, summary: '인프라 바인딩 확정' });
+  // ADR-016 D3c: interface writes technology, API and data in one stage; the freeze gate rejects an untraced endpoint and a
+  // missing infrastructure binding in the same finish, and nothing is recorded.
+  const binding = await beginStage('interface');
+  await submitStage(binding, { files: { [technology]: TECHNOLOGY, [api]: invented, [`${impl}/data.md`]: DATA }, summary: '인터페이스' });
+  const rejected = finishStage(binding);
+  assert.equal(rejected.status, 1, rejected.stdout);
+  const verdict = JSON.parse(rejected.stdout);
+  assert.equal(verdict.gate, 'design_freeze_check');
+  assert.equal(verdict.stage, 'interface');
+  assert.deepEqual(found(verdict).sort(), [['INFRASTRUCTURE_BINDING_MISSING', 'auth / UserRepository', 'interface'], ['UNTRACED_ITEM', 'POST /auth/logout', 'interface']]);
+  assert.equal((await state()).stages['interface'].status, 'running', 'nothing was recorded');
+  await submitStage(binding, { files: { [technology]: TECHNOLOGY, [api]: API(GOOD_ROWS), [`${impl}/data.md`]: DATA_WITH_BINDING }, summary: '인프라 바인딩 확정' });
   const unreviewed = finishStage(binding);
   assert.equal(JSON.parse(unreviewed.stdout).gate, 'tactical_contract_review', 'a complete-looking contract still requires independent review');
   const reviewers = new Map();
@@ -470,28 +460,27 @@ test('installed consumer: tactical-data must complete a binding, and to-ticket o
   assert.notEqual(refused.status, 0, refused.stdout);
   const explained = JSON.parse(refused.stderr.trim().split('\n').pop());
   assert.equal(explained.code, 'DESIGN_NOT_FROZEN', refused.stderr);
-  assert.match(explained.why, /TECHNOLOGY_COVERAGE_INCOMPLETE storage-access \[tactical-technology\]/);
-  assert.match(explained.why, /UNTRACED_ITEM POST \/auth\/logout \[tactical-api\]/);
+  assert.match(explained.why, /TECHNOLOGY_COVERAGE_INCOMPLETE storage-access \[interface\]/);
+  assert.match(explained.why, /UNTRACED_ITEM POST \/auth\/logout \[interface\]/);
   await writeFile(join(workspace, api), API(GOOD_ROWS));
   await writeFile(join(workspace, technology), TECHNOLOGY);
   treeGit('add', 'docs'); treeGit('commit', '-qm', 'scope removed');
   const started = await beginStage('to-ticket');
   assert.equal(started.prepared.input.skill, 'to-ticket');
 
-  // A post-freeze decision gap found during decomposition returns to its API owner and revalidates tactical-data and to-ticket.
+  // A post-freeze decision gap found during decomposition returns to its owner; an old part id (tactical-api) names interface.
   await submitStage(started, { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '사용자가 정한 조회 API가 설계에 없다', resultExtra: { owner_stage: 'tactical-api', dependency_gap: 'api.md에 사용자가 정한 GET /data-bundles와 GeoJSON 사각형 교차 규칙이 없다' } });
   const blockedTicket = invoke(workspace, 'harness-native-stage.mjs', ['finish', ...started.base]);
   assert.equal(blockedTicket.code, 'DEPENDENCY_INCOMPLETE');
-  assert.match(blockedTicket.next, new RegExp(`launch --stage-id tactical-api --reopen-for ${started.prepared.input.execution_id}`));
+  assert.match(blockedTicket.next, new RegExp(`launch --stage-id interface --reopen-for ${started.prepared.input.execution_id}`));
   await writeFile(join(workspace, 'app.txt'), 'source changed after design review\n');
   const resumedWithStaleSource = prepare('--stage-id', 'to-ticket', '--feedback', '계획을 이어서 검토한다');
   assert.notEqual(resumedWithStaleSource.status, 0);
   assert.match(resumedWithStaleSource.stderr, /design or source changed after the independent review/);
   await writeFile(join(workspace, 'app.txt'), 'baseline\n');
-  const reopenedTicketOwner = await beginStage('tactical-api', { extraArgs: ['--reopen-for', started.prepared.input.execution_id] });
+  const reopenedTicketOwner = await beginStage('interface', { extraArgs: ['--reopen-for', started.prepared.input.execution_id] });
   assert.equal(reopenedTicketOwner.prepared.input.context.reopen.blocked_stage, 'to-ticket');
   const staleState = await state();
-  assert.ok(staleState.stages['tactical-data'].stale);
   assert.ok(staleState.stages['to-ticket'].stale);
 });
 
@@ -511,16 +500,15 @@ test('installed consumer: approving the design relaunches a to-ticket whose revi
   const seeded = JSON.parse(await readFile(statePath, 'utf8'));
   for (const stage of TACTICAL_DESIGN_STAGES) seeded.stages[stage] = { status: 'completed', code: 'OK', result_ref: `runtime/executions/${stage}/result.json`, merged_duties: true };
   await writeFile(statePath, JSON.stringify(seeded, null, 2) + '\n');
-  await runStage('tactical-technology', { files: { [`${impl}/technology.md`]: TECHNOLOGY } });
-  await runStage('tactical-ui', { expectCommit: false });
-  const mark = { owner_stage: 'tactical-data', blocked_stage: 'tactical-code', reopened_for: 'tactical-data-9190', rerun_order: ['tactical-data', 'to-ticket', 'tracker-publish', 'tactical-code'], marked_at: '2026-12-02T09:20:36Z', reason: 'contract_revalidation' };
+  await runStage('interface', { files: { [`${impl}/technology.md`]: TECHNOLOGY } });
+  const ran = JSON.parse(await readFile(statePath, 'utf8')).stages.interface;
+  const mark = { owner_stage: 'interface', blocked_stage: 'tactical-code', reopened_for: ran.execution_id, rerun_order: ['interface', 'to-ticket', 'tracker-publish', 'tactical-code'], marked_at: '2026-12-02T09:20:36Z', reason: 'contract_revalidation' };
   const seed = async (ticket, extra = {}) => {
     const state = JSON.parse(await readFile(statePath, 'utf8'));
-    state.stages['tactical-api'] = { status: 'completed', code: 'OK', result_ref: 'runtime/executions/ta/result.json' };
-    state.stages['tactical-data'] = { status: 'completed', code: 'OK', result_ref: 'runtime/executions/td/result.json', execution_id: 'tactical-data-9190', finished_at: '2026-12-04T10:00:00Z', updated_at: '2026-12-04T10:00:00Z' };
+    state.stages['interface'] = { ...ran, status: 'completed', code: 'OK', finished_at: '2026-12-04T10:00:00Z', updated_at: '2026-12-04T10:00:00Z' };
     state.stages['to-ticket'] = ticket;
     state.stages['tracker-publish'] = { status: 'completed', code: 'OK', finished_at: '2026-11-29T10:20:00Z', stale: mark, result_ref: 'runtime/executions/tp/result.json', execution_id: 'tracker-publish-1' };
-    state.current_stage = 'tactical-ui';
+    state.current_stage = 'interface';
     Object.assign(state, extra);
     await writeFile(statePath, JSON.stringify(state, null, 2) + '\n');
   };
@@ -533,15 +521,15 @@ test('installed consumer: approving the design relaunches a to-ticket whose revi
   assert.notEqual(refused.status, 0);
   // A revision wait that is not stale keeps blocking the approval; a stale one is superseded by the upstream re-run.
   const { designTargetBlocker } = await import('../.harness/src/workflow/worktree-stages.mjs');
-  assert.deepEqual(designTargetBlocker({ 'to-ticket': { ...waiting, stale: undefined } }, 'tactical-data'), { stage: 'to-ticket', code: 'SPEC_REVISION_REQUIRED', owner: null });
-  assert.equal(designTargetBlocker({ 'to-ticket': { ...waiting, finished_at: '2026-11-29T10:13:16Z' } }, 'tactical-data'), null);
+  assert.deepEqual(designTargetBlocker({ 'to-ticket': { ...waiting, stale: undefined } }, 'interface'), { stage: 'to-ticket', code: 'SPEC_REVISION_REQUIRED', owner: null });
+  assert.equal(designTargetBlocker({ 'to-ticket': { ...waiting, finished_at: '2026-11-29T10:13:16Z' } }, 'interface'), null);
   // A stale revision wait is a fresh run for the upstream change.
   await seed(waiting);
   const launched = prepare('--stage-id', 'to-ticket', ...approval);
   assert.equal(launched.status, 0, launched.stderr.slice(-300));
   const { input } = JSON.parse(launched.stdout);
   assert.equal(input.skill, 'to-ticket');
-  assert.equal(input.context.revalidation_mark, 'tactical-data-9190');
+  assert.equal(input.context.revalidation_mark, ran.execution_id);
   assert.equal(input.context.reopen, undefined, 'not an edit forward from the superseded wait');
   assert.equal(input.input_refs.some((ref) => ref.kind === 'previous_execution_result'), false);
   const genuine = prepare('--stage-id', 'to-ticket', '--feedback', '직접 고쳐라');

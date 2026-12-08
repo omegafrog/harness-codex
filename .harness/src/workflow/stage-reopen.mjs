@@ -171,7 +171,8 @@ export function dependencyOwnerErrors({ skill, raw }) {
   if (skill === WORKTREE_STAGE.TACTICAL_CODE && (owner === null || owner === undefined)) return null;
   const earlier = [...REOPEN_FLOW.slice(0, REOPEN_FLOW.indexOf(skill)).filter((id) => REWIND_STAGES.includes(id)), ...(stageCovers(skill, WORKTREE_STAGE.TACTICAL_UI) ? [FRONTEND_DESIGN_OWNER] : [])];
   const expected = `an earlier stage id (${earlier.join(', ')}) naming the earliest stage that owns the gap, plus dependency_gap describing what is missing`;
-  if (typeof owner === 'string' && earlier.includes(owner)) {
+  // An owner named with a merged stage's old part id (e.g. tactical-api) means the merged stage (interface).
+  if (typeof owner === 'string' && earlier.includes(canonicalStageId(owner))) {
     if (typeof raw.result.dependency_gap === 'string' && raw.result.dependency_gap.trim()) return null;
     return [{ path: '$.result.dependency_gap', rule: 'required', expected: 'a non-empty description of the gap: what the owner stage must add or change', value: raw.result.dependency_gap ?? null, ...(raw.result.dependency_gap === undefined ? { missing: true } : {}) }];
   }

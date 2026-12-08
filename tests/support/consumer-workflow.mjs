@@ -36,9 +36,11 @@ tracker:
 export const STAGE_TIERS = {
   discover: 'high_performance', requirements: 'high_performance',
   'tactical-design': 'high_performance',
-  'tactical-technology': 'low_performance', 'tactical-ui': 'low_performance', 'tactical-api': 'low_performance', 'tactical-data': 'low_performance', 'to-ticket': 'implementation', 'tactical-code': 'execution',
+  'tactical-technology': 'low_performance', 'tactical-ui': 'low_performance', 'tactical-api': 'low_performance', 'tactical-data': 'low_performance', interface: 'implementation', 'to-ticket': 'implementation', 'tactical-code': 'execution',
 };
 // The agent profile each tactical implementation stage runs under; every other stage runs as a plain workflow stage.
+// Tactical implementation design stages (ADR-016 D3c: the merged `interface` stage) get the plan-set identity and the designer profile.
+const implementationDesignStage = (stage) => stage === 'interface' || (stage.startsWith('tactical-') && stage !== 'tactical-design');
 const STAGE_PROFILES = { 'to-ticket': 'to_ticket', 'tactical-code': 'tactical_implementation_agent' };
 export const MODELS = { implementation: 'codex-implementation', execution: 'codex-execution', high_performance: 'codex-high', low_performance: 'codex-light' };
 // A stakeholder-analysis.md that passes the runner's check: the requester is a participant and the requested feature is
@@ -107,10 +109,10 @@ export async function consumerWorkflow(t, request, { provider = 'codex' } = {}) 
     assert.equal(prepared.input.skill, stage);
     assert.equal(prepared.input.scope, request);
     assert.equal(prepared.input.context.stage_id, stage);
-    assert.equal(prepared.input.context.plan_set_id, stage.startsWith('tactical-') && stage !== 'tactical-design' ? planSetId : undefined, 'only tactical implementation stages receive their canonical plan-set identity');
+    assert.equal(prepared.input.context.plan_set_id, implementationDesignStage(stage) ? planSetId : undefined, 'only tactical implementation stages receive their canonical plan-set identity');
     const base = ['--root', workspace, '--worktree-ref', tree.worktree_ref, '--execution-id', prepared.input.execution_id];
     const started = invoke(workspace, 'harness-native-stage.mjs', ['start', ...base]);
-    if (provider === 'codex') assert.equal(started.agent_profile, STAGE_PROFILES[stage] || (stage.startsWith('tactical-') && stage !== 'tactical-design' ? 'tactical_designer' : SOLO_STAGE_SKILLS.includes(stage) ? 'workflow_stage_solo' : 'workflow_stage'));
+    if (provider === 'codex') assert.equal(started.agent_profile, STAGE_PROFILES[stage] || (implementationDesignStage(stage) ? 'tactical_designer' : SOLO_STAGE_SKILLS.includes(stage) ? 'workflow_stage_solo' : 'workflow_stage'));
     assert.equal(started.guide, join(workspace, `.harness/internal-skills/${stage}/GUIDE.md`));
     assert.equal(started.binding.model_tier, STAGE_TIERS[stage]);
     // STAGE_PROFILES and MODELS name the Codex bindings; the Claude bindings are asserted by claude_stage_dispatch.
@@ -174,7 +176,7 @@ export async function consumerWorkflow(t, request, { provider = 'codex' } = {}) 
     await submitStage(begun, { files, status, code, summary, artifacts, questions, commit_request, resultExtra });
     // Most consumers exercise later workflow steps, not the independent reviewer. Emit its native hook events here;
     // tests of the gate itself use beginStage/submitStage/finishStage and explicitly control reviewer events.
-    if (stage === 'tactical-data' && status === 'completed' && code === 'OK') {
+    if (['tactical-data', 'interface'].includes(stage) && status === 'completed' && code === 'OK') {
       await passDesignReviews(prepared.input.execution_id);
     }
     const before = treeGit('rev-parse', 'HEAD').trim();
