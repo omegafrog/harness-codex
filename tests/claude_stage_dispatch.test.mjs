@@ -336,7 +336,7 @@ test('the admission hook refuses what it cannot launch and leaves other Agent ca
   const flow = await claudeFlow(t);
   const { hooks } = flow;
   // Out of order: nothing starts and the reason names the stage that has to come first.
-  const early = hooks.admit('harness-stage: aggregate-design');
+  const early = hooks.admit('harness-stage: tactical-design');
   assert.equal(early.decision, 'deny');
   assert.match(early.reason, /Nothing was started\. .*STAGE_ORDER/);
   assert.match(early.reason, /Next: /);
@@ -396,8 +396,8 @@ test('a Claude orchestrator is told once to dispatch launch commands as Agent ca
   assert.match(reapproval, /git diff .*--until=2026-12-02T08:00:00\.000Z/);
   assert.match(reapproval, /"바뀐 규칙"/);
   assert.doesNotMatch(reapproval, /"승인할 규칙"|Show the user result\.summary/);
-  assert.equal(priorRequirementsApproval({ stages: { 'domain-model': { requirements_approval: 'bc-1', started_at: '2026-12-02T08:00:00.000Z' } } }), '2026-12-02T08:00:00.000Z');
-  assert.equal(priorRequirementsApproval({ stages: { 'domain-model': { status: 'pending' } } }), null);
+  assert.equal(priorRequirementsApproval({ stages: { 'tactical-design': { requirements_approval: 'bc-1', started_at: '2026-12-02T08:00:00.000Z' } } }), '2026-12-02T08:00:00.000Z');
+  assert.equal(priorRequirementsApproval({ stages: { 'tactical-design': { status: 'pending' } } }), null);
   assert.match(approval, /Only after the user's own approval[\s\S]*harness\.mjs reply --text .*--intent approve/);
   assert.match(finishNext({ status: 'action_required', code: 'USER_DECISION_REQUIRED', stageId: 'discover', executionId: 'e-1', provider: 'claude-code' }), /harness\.mjs reply --text '<the user's reply verbatim>'/);
 });
