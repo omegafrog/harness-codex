@@ -9,7 +9,7 @@ Read the matching internal GUIDE and follow its scope. For work that belongs to 
 | Maintain or recover a Harness installation (a plain update is the public `harness-update` skill) | `.harness/internal-skills/harness-maintenance/GUIDE.md` or `.harness/internal-skills/harness-recover/GUIDE.md` |
 | Collect engineering sources or assess Harness evaluations | `.harness/internal-skills/knowledge-harvest/GUIDE.md` or `.harness/internal-skills/evaluate-harness/GUIDE.md` |
 | Design or implement frontend work | `.harness/internal-skills/frontend-design/GUIDE.md` |
-| Implement from an already completed tactical design | `.harness/workflows/tactical-to-code.yaml` and its stage GUIDE files: decisions, then `to-ticket`, user-approved `tracker-publish`, then `tactical-code` per ticket; UI remains a separate `frontend-design` workflow |
+| Implement from an already completed tactical design | `.harness/workflows/tactical-to-code.yaml` and its stage GUIDE files: decisions, then `to-ticket`, user-approved runner publication, then `tactical-code` per ticket; UI remains a separate `frontend-design` workflow |
 | Review a change or manage its integration pull request | `.harness/internal-skills/code-review/references/repair.md` or `.harness/internal-skills/gh-open-pr/GUIDE.md` |
 | Reconcile user-facing verification documentation | `.harness/internal-skills/maintain-verification/GUIDE.md` |
 | Run explicit user-journey E2E verification | `.harness/internal-skills/e2e-test/GUIDE.md` |

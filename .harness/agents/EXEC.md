@@ -227,7 +227,7 @@ Codex 테스트 전에 `/hooks`에서 서브에이전트 식별 훅의 신뢰 �
 
    - 요구사항 흐름은 `stakeholder-analysis` → `subdomain-candidates` → `ubiquitous-language` → `event-storming` → `subdomain-classification` → `requirements-fix` → `bounded-context` 순서다.
    - 전술 설계는 단일 `tactical-design` stage이며 `domain-model`→`aggregate-design`→`application-service`→`context-boundary` 섹션 순서로 작성한다.
-   - `tactical-to-code`는 `tactical-technology` → `tactical-ui` → `tactical-api` → `tactical-data` → `to-ticket` → 사용자 발행 승인 후 `tracker-publish` → ticket별 `tactical-code` 순서다.
+   - `tactical-to-code`는 `tactical-technology` → `tactical-ui` → `tactical-api` → `tactical-data` → `to-ticket` → 사용자 발행 승인 후 runner 발행 → ticket별 `tactical-code` 순서다.
 
 6. Do not answer, delegate, edit, recover, or relaunch on a question, approval wait, failure, or interruption. Preserve raw response, time, stage, session, and evidence. Only actual user input may continue the workflow.
 7. Verify requirements/approval/diagram/context artifacts, scoped revision behavior, tactical model/service/integration/ADR and domain gate, and code decisions/assembly/design gate/code/tests/completion. File presence or agent success text alone does not prove completion.

@@ -1,6 +1,6 @@
 # GitHub Issue 본문 템플릿
 
-`to-ticket`이 준비하고 `tracker-publish`가 승인 후 발행하는 GitHub Issue 본문은 아래 두 형식으로 작성한다. 대괄호 placeholder는 계획 단계에서 확인 가능한 실제 값으로 치환한다.
+`to-ticket`이 준비하고 `to-ticket` 뒤 runner 발행 단계가 승인 후 발행하는 GitHub Issue 본문은 아래 두 형식으로 작성한다. 대괄호 placeholder는 계획 단계에서 확인 가능한 실제 값으로 치환한다.
 
 제목과 목적은 사람이 작업 결과와 이유를 바로 이해할 수 있도록 쓴다. 수용 기준은 사용자 행동과 관찰 결과를 먼저 쓰고 INV/EX/AC 식별자는 문장 끝에 둔다. 실행 위치와 토큰 예산은 본문 뒤의 접이식 실행 정보에 보존한다. 원본 ticket의 모든 필수 테스트와 비테스트 검증을 보존한다. 상위·선행 ticket은 canonical plan ID로 연결하며 미게시 설계 문서를 접근 가능한 링크처럼 표시하지 않는다.
 

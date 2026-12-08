@@ -9,7 +9,7 @@ flowchart TD
   C --> D[전술 설계 흐름: domain-model부터 context-boundary]
   D --> E1[tactical-to-code: technology, UI, API, data]
   E1 --> F[to-ticket: 컨텍스트·BIZ별 ticket 분할과 독립 리뷰]
-  F --> G[사용자 발행 승인과 tracker-publish]
+  F --> G[사용자 발행 승인과 runner 발행]
   G --> H[tactical-code: ready ticket을 하나씩 구현]
   H --> M[최종 완료 gate]
   B -. Spec 기반 legacy 작업 .-> K[implement-wrapper: 계획별 구현과 독립 코드 리뷰]

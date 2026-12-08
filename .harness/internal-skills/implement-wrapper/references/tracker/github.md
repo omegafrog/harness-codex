@@ -4,7 +4,7 @@
 
 ## 구현 시작 전 확인
 
-`tracker-publish`가 `harness-publication.mjs activate`로 계획을 저장소 Issue로 바꾸고, parent/child sub-issue 관계와 의존성까지 만든 뒤 완료한다. 구현 시작 전에는 `node .harness/scripts/harness-tracker.mjs check --root <workspace_root>`로 Issue를 확인만 한다. Project에 아직 draft가 남아 있으면(이전 Harness로 발행된 계획) 같은 `activate`를 한 번 실행한 뒤 다시 확인한다. 이 변환·연결을 직접 API로 수행하지 않으며, 미변환 draft를 구현 차단 사유로 반환하지 않는다. `check`가 통과한 뒤에만 선택한 child를 `In Progress`로 바꾸고 구현을 dispatch한다.
+`to-ticket` 뒤 runner 발행 단계가 `harness-publication.mjs activate`로 계획을 저장소 Issue로 바꾸고, parent/child sub-issue 관계와 의존성까지 만든 뒤 완료한다. 구현 시작 전에는 `node .harness/scripts/harness-tracker.mjs check --root <workspace_root>`로 Issue를 확인만 한다. Project에 아직 draft가 남아 있으면(이전 Harness로 발행된 계획) 같은 `activate`를 한 번 실행한 뒤 다시 확인한다. 이 변환·연결을 직접 API로 수행하지 않으며, 미변환 draft를 구현 차단 사유로 반환하지 않는다. `check`가 통과한 뒤에만 선택한 child를 `In Progress`로 바꾸고 구현을 dispatch한다.
 
 - split plan별 child Issue와 parent Issue 연결은 `node .harness/scripts/harness-context.mjs`가 돌려주는 `plan_tickets`(plan ID → ticket 참조)와 `docs/plans/<plan-set-id>/plans.md`로 확인한다. 티켓 번호를 plan 순서나 이름에서 짐작하지 않는다. Issue 번호는 plan 순서를 따르지 않으며, `harness-tracker.mjs check|sync`는 이 stage가 구현하는 plan이 아닌 티켓을 거부한다. 아직 draft인 plan은 Issue 부재 오류가 아니며, 구현 시작 전에 변환한다. 조회 실패는 부재로 간주하지 않는다.
 - 실행 후보는 configured Project의 `Workflow Status: Planned`인 child Issue다. Project membership 또는 Planned 상태만으로 planning approval을 대신하지 않는다. 현재 입력에 대한 planning review gate도 통과해야 dispatch한다.

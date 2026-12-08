@@ -10,7 +10,7 @@
 - 최초 작업 요청은 `UserPromptSubmit` hook이 메인 orchestrator에 전달하며, `workflow-compose` subagent가 요청별 workflow를 생성한 뒤 작업 skill을 실행한다.
 - 요구사항 흐름 — 새 기능이면 `stakeholder-analysis` → `subdomain-candidates` → `ubiquitous-language` → `event-storming` → `subdomain-classification` → `requirements-fix` → `bounded-context`가 하나의 `requirements.md`를 단계별로 채워 확정
 - 전술 설계 흐름 — 확정된 요구사항 뒤 `tactical-design` 한 stage가 `tactical-design.md`의 모델·Aggregate·Application Service·컨텍스트 경계를 차례로 채우고 완료 때 문서 전체를 검사
-- 구현 흐름 — 완료된 tactical design 뒤 `tactical-technology` → `tactical-ui` → `tactical-api` → `tactical-data` → `to-ticket` → (사용자 발행 승인) `tracker-publish` → `tactical-code` 순서로 결정·ticket 분할·발행·ticket별 구현과 테스트; 실제 UI는 별도 `frontend-design` workflow가 소유
+- 구현 흐름 — 완료된 tactical design 뒤 `tactical-technology` → `tactical-ui` → `tactical-api` → `tactical-data` → `to-ticket` → (사용자 발행 승인 후 runner 발행) → `tactical-code` 순서로 결정·ticket 분할·발행·ticket별 구현과 테스트; 실제 UI는 별도 `frontend-design` workflow가 소유
 - `to-ticket` — 완료된 tactical design과 구현 결정을 바운디드 컨텍스트·업무별 vertical ticket(의존 순서, 소유 규칙과 검증 테스트, 컨텍스트 경계 포함)으로 분할하고 독립 리뷰
 - `implement-wrapper` — Spec 기반 legacy 계획에서 orchestrator가 선택한 승인 Plan 하나를 구현하고 단위 테스트·실행 근거를 반환
 - `implement` + `code-review` — test-first 구현 후 Product / Architecture 두 축으로 독립 검증
@@ -29,7 +29,7 @@ stakeholder-analysis → subdomain-candidates → ubiquitous-language
 tactical-design → tactical-design.md
   ↓
 tactical-to-code: tactical-technology → tactical-ui → tactical-api → tactical-data
-  → to-ticket → (사용자 승인) tracker-publish → tactical-code (ticket별)
+  → to-ticket → (사용자 승인 후 runner 발행) → tactical-code (ticket별)
   ↓
 gh-open-pr → 사용자 Merge
 ```
