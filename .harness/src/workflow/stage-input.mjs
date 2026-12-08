@@ -767,7 +767,9 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       await validateSkillReturn({ root, input: previousInput, envelope: previousReturn, reopening: Boolean(requirementsRecheck || userRevisionWaiting || (crossStageRevision && previous.status === 'completed' && previous.code === 'OK')) });
       if (previousReturn.result_ref !== previous.result_ref || previousReturn.code !== previous.code || ((reviewWaiting || revisionWaiting) && previousReturn.status !== 'action_required')) throw new Error('Feedback target does not match stage state');
     }
-    if (interrupted || retryingRequirementsEnvironmentBlock) {
+    // E2E 2026-12-08 finding 12: every same-stage relaunch of a failed, cancelled or blocked execution (gate repair, unblock,
+    // environment retry) carries the chain's recorded answers, so the fresh worker input names answers_path.
+    if (interrupted || retryingRequirementsEnvironmentBlock || previous?.status === 'blocked') {
       interruptedAnswers = join(taskSession, prefix, 'answers.json');
       if (interrupted) {
         const deferredPath = `${prefix}/deferred-answers.json`;

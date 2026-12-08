@@ -330,7 +330,8 @@ test('a gate-rejected returned worker is relaunched fresh with the gate feedback
     await submitStage({ stage: current.stage_id, started: current }, { files: { [analysisPath]: '# 빈 문서\n' } });
     return harness(workspace, ['next']);
   };
-  for (let attempt = 0; attempt < MAX_WORKER_REPAIRS; attempt += 1) {
+  let attemptNo = 0;
+  for (let attempt = 0; attempt < MAX_WORKER_REPAIRS; attempt += 1, attemptNo += 1) {
     const previous = step;
     step = await reject(step);
     assert.equal(step.kind, 'spawn', JSON.stringify(step));
@@ -500,15 +501,18 @@ test('a runner finish refused for late questions relaunches the stage with concr
   };
   const lateRound = async (current) => {
     // The execution continues after answers and the chain already used its one late round.
+    // Only the first execution gets its answers by hand; every gate relaunch must carry them itself (finding 12).
     await mkdir(io('executions', current.execution_id), { recursive: true });
-    await writeFile(io('executions', current.execution_id, 'answers.json'), JSON.stringify([{ question_id: 'earlier:1', answer: 'yes' }]));
+    if (current === step && attemptNo === 0) await writeFile(io('executions', current.execution_id, 'answers.json'), JSON.stringify([{ question_id: 'earlier:1', answer: 'yes' }]));
+    else assert.deepEqual(JSON.parse(await readFile(io('executions', current.execution_id, 'answers.json'), 'utf8')), [{ question_id: 'earlier:1', answer: 'yes' }]);
     await mkdir(io('question-convergence'), { recursive: true });
     await writeFile(io('question-convergence', `${stageId}.json`), JSON.stringify({ stage_id: stageId, chain_start: null, late: 1 }));
     assert.equal(bindAs(workspace, current.execution_id).status, 0);
     await submitStage({ stage: current.stage_id, started: current }, { status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '질문', files: { [specPath('stakeholder-analysis.md')]: stakeholderAnalysisDocument(REQUEST) }, questions: [question] });
     return harness(workspace, ['next']);
   };
-  for (let attempt = 0; attempt < MAX_WORKER_REPAIRS; attempt += 1) {
+  let attemptNo = 0;
+  for (let attempt = 0; attempt < MAX_WORKER_REPAIRS; attempt += 1, attemptNo += 1) {
     const previous = step;
     step = await lateRound(step);
     assert.equal(step.kind, 'spawn', JSON.stringify(step));
@@ -568,4 +572,28 @@ test('a blocked ask saved with the old approve instruction is re-returned with t
   assert.match(asked.instruction, /--intent unblock/);
   assert.doesNotMatch(asked.instruction, /--intent approve/);
   assert.equal(harness(workspace, ['reply', '--text', '허락', '--intent', 'unblock']).kind, 'spawn');
+});
+
+// E2E 2026-12-08 finding 12: the unblock relaunch carries the stage's recorded answers, so the worker input names answers_path.
+test('reply --intent unblock after an answered chain relaunches with the earlier answers in answers.json', async (t) => {
+  const { workspace, submitStage, specPath } = await consumerWorkflow(t, REQUEST);
+  const analysisPath = specPath('stakeholder-analysis.md');
+  const first = harness(workspace, ['next']);
+  assert.equal(bindAs(workspace, first.execution_id).status, 0);
+  const question = withScopeEffect(withDecisionContext({ question_id: 'q1', title: '삭제 범위는 어디까지인가요?', options: [{ id: 'a', label: '전체', consequence: '전체 결과', evidence: [] }, { id: 'b', label: '일부', consequence: '일부 결과', evidence: [] }], recommended_option_id: 'a', rationale: '요구가 그렇게 말한다', decision_kind: null }));
+  await submitStage({ stage: first.stage_id, started: first }, { status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '질문 1건', files: { [analysisPath]: stakeholderAnalysisDocument(REQUEST) }, questions: [question] });
+  assert.equal(harness(workspace, ['next']).kind, 'ask');
+  await codexUserPrompt(workspace, '추천대로', { prefix: '' });
+  const answered = harness(workspace, ['reply', '--text', '추천대로', '--intent', 'recommended']);
+  assert.equal(answered.kind, 'spawn', JSON.stringify(answered));
+  const exec = (id, name) => join(workspace, '.io/runtime/executions', id, name);
+  const earlier = JSON.parse(await readFile(exec(answered.execution_id, 'answers.json'), 'utf8'));
+  assert.ok(earlier.length > 0 && earlier[0].question_id.startsWith(first.execution_id), JSON.stringify(earlier));
+  assert.equal(bindAs(workspace, answered.execution_id).status, 0);
+  await submitStage({ stage: answered.stage_id, started: answered }, { status: 'blocked', code: 'PERMISSION_REQUIRED', summary: '권한이 필요합니다', files: { [analysisPath]: stakeholderAnalysisDocument(REQUEST) } });
+  assert.equal(harness(workspace, ['next']).kind, 'ask');
+  const again = harness(workspace, ['reply', '--text', '허락', '--intent', 'unblock']);
+  assert.equal(again.kind, 'spawn', JSON.stringify(again));
+  assert.deepEqual(JSON.parse(await readFile(exec(again.execution_id, 'answers.json'), 'utf8')), earlier);
+  assert.match(await readFile(exec(again.execution_id, 'feedback.json'), 'utf8'), /허락/);
 });
