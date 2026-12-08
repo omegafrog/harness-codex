@@ -1,10 +1,10 @@
-import { mkdir, rename, rm, writeFile, unlink, readFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { mkdir, rm, unlink, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { resolveSkillSession, readSkillSessionJson } from './stage-runtime.mjs';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { currentClaudeHost, refreshWorkflowProgress } from './startup-state.mjs';
 import { parseWorktreeRecord, recordWorktreeStage } from './worktrees.mjs';
+import { writeProjectedState } from './state-projection.mjs';
 import { REQUIREMENTS_REVISION_STAGES, WORKTREE_STAGE, legacyMergedStages, preSpecOrderViolation, tacticalImplementationOrderViolation } from './worktree-stages.mjs';
 import { clearReopenCounts, markRequirementsRevision, recordReopen, resolveReopen, retainUnchangedStages, revalidationTree } from './stage-reopen.mjs';
 import { assertDesignApproval, assertRequirementsApproval } from './user-inputs.mjs';
@@ -53,11 +53,7 @@ export async function completeExecutionState({ root, session_directory }) {
     if (stale.length) throw new Error(`Workflow cannot complete: ${stale.join(', ')} ${stale.length > 1 ? 'are' : 'is'} stale after an upstream stage was reopened; re-run the stale stages in order`);
     state.status = 'completed';
     state.updated_at = new Date().toISOString();
-    const temporary = join(session, directory, `.workflow-${randomUUID()}.json`);
-    try {
-      await writeFile(temporary, JSON.stringify(workflow?.state ? workflow : state, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
-      await rename(temporary, join(session, directory, workflow?.state ? 'workflow.json' : 'state.json'));
-    } finally { await unlink(temporary).catch((error) => { if (error.code !== 'ENOENT') throw error; }); }
+    await writeProjectedState(join(session, directory, workflow?.state ? 'workflow.json' : 'state.json'), workflow?.state ? workflow : state, { reason: 'workflow_completed' });
     await refreshWorkflowProgress({ matching_workflow_count: 1, matching_workflows: [{ session_directory: session }], issues: [] }, 'WorkflowCompletion');
   } finally { await rm(lock, { recursive: true }); }
 }
@@ -210,11 +206,9 @@ export async function recordExecutionState({ root, input, binding, status, code 
     state.updated_at = now;
     if (input.skill === 'workflow-compose' && status === 'completed') state.workflow_ref = null;
     workflow.state = state;
-    const temporary = join(session, directory, `.workflow-${randomUUID()}.json`);
     entry.skill = input.skill;
     const stateOnly = !input.context?.workflow_ref;
-    try { await writeFile(temporary, JSON.stringify(stateOnly ? state : workflow, null, 2) + '\n', { flag: 'wx', mode: 0o600 }); await rename(temporary, join(session, directory, stateOnly ? 'state.json' : 'workflow.json')); }
-    finally { await unlink(temporary).catch((error) => { if (error.code !== 'ENOENT') throw error; }); }
+    await writeProjectedState(join(session, directory, stateOnly ? 'state.json' : 'workflow.json'), stateOnly ? state : workflow, { reason: `${stage}:${status}` });
     await appendStageEventsBestEffort(session, transitionEvents({ stage, entry, state, before: staleBefore, nativeAgentBound: nativeAgentId !== null, blockedExecutionId: input.context?.reopen?.blocked_execution_id ?? null }));
     if (input.context?.worktree_ref && state.current_stage) {
       const reference = input.context.worktree_ref;

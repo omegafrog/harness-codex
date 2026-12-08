@@ -37,13 +37,17 @@ async function assertReplayMatchesState(ws) {
   return { state, events, replay };
 }
 
+const isStageEvent = (event) => !event.kind.startsWith('state_');
+
 test('start then finish reproduces the stored entry and records the log with mode 0600', async () => {
   const ws = await workspace();
   await record(ws, 'workflow-compose', 'e1', 'running');
   await assertReplayMatchesState(ws);
   await record(ws, 'workflow-compose', 'e1', 'completed', { code: 'OK' });
   const { events } = await assertReplayMatchesState(ws);
-  assert.deepEqual(events.map((event) => [event.seq, event.kind, event.schema_version]), [[1, 'stage_started', 1], [2, 'stage_finished', 1]]);
+  // ADR-016 D4: state events share the log; the stage audit events keep their order and schema.
+  assert.deepEqual(events.filter(isStageEvent).map((event) => [event.kind, event.schema_version]), [['stage_started', 1], ['stage_finished', 1]]);
+  assert.deepEqual(events.map((event) => event.seq), events.map((_, index) => index + 1));
   assert.match(events[0].at, /^\d{4}-\d\d-\d\dT/);
   assert.equal((await import('node:fs')).statSync(stageEventsPath(ws.session)).mode & 0o777, 0o600);
 });
@@ -56,7 +60,7 @@ test('failure then a new execution counts an attempt', async () => {
   const { state, replay, events } = await assertReplayMatchesState(ws);
   assert.equal(state.stages['workflow-compose'].attempts.length, 1);
   assert.equal(replay.stages['workflow-compose'].attempts_count, 1);
-  assert.ok(!JSON.stringify(events).includes('boom prose'));
+  assert.ok(!JSON.stringify(events.filter(isStageEvent)).includes('boom prose'));
 });
 
 test('a native agent bind is recorded', async () => {
@@ -65,7 +69,7 @@ test('a native agent bind is recorded', async () => {
   await record(ws, 'workflow-compose', 'e1', 'running', { nativeAgentId: 'agent-1' });
   const { replay, events } = await assertReplayMatchesState(ws);
   assert.equal(replay.stages['workflow-compose'].native_agent_id, 'agent-1');
-  assert.deepEqual(events.map((event) => event.kind), ['stage_started', 'worker_bound']);
+  assert.deepEqual(events.filter(isStageEvent).map((event) => event.kind), ['stage_started', 'worker_bound']);
 });
 
 test('reopen marks stale stages and a rerun releases them', async () => {
@@ -108,20 +112,19 @@ test('a seq discontinuity or log_gap makes the replay incomplete', () => {
   assert.equal(replayStages([{ seq: 1, kind: 'log_gap', missed: 2 }]).complete, false);
 });
 
-test('a failing append does not fail the transition and the miss is reported on the next append', async () => {
+test('a failing append fails the transition because state is the log replay (ADR-016 D4)', async () => {
   const ws = await workspace();
   await record(ws, 'workflow-compose', 'e1', 'running');
   const path = stageEventsPath(ws.session);
+  const saved = await readFile(path, 'utf8');
   await rm(path);
-  await mkdir(path); // appending to a directory fails
-  await record(ws, 'workflow-compose', 'e1', 'failed', { code: 'EXECUTION_ERROR' });
-  assert.equal((await readState(ws)).stages['workflow-compose'].status, 'failed');
+  await mkdir(path); // reading or appending to a directory fails
+  await assert.rejects(record(ws, 'workflow-compose', 'e1', 'failed', { code: 'EXECUTION_ERROR' }));
   await rm(path, { recursive: true });
-  await record(ws, 'workflow-compose', 'e2', 'running');
-  const { events } = await readStageEvents(path);
-  assert.deepEqual(events.map((event) => event.kind), ['log_gap', 'stage_started']);
-  assert.equal(events[0].missed, 1);
-  assert.equal(replayStages(events).complete, false);
+  await writeFile(path, saved, { mode: 0o600 });
+  assert.equal((await readState(ws)).stages['workflow-compose'].status, 'running');
+  await record(ws, 'workflow-compose', 'e1', 'failed', { code: 'EXECUTION_ERROR' });
+  await assertReplayMatchesState(ws);
 });
 
 test('a workspace without a log keeps working and nothing requires the file', async () => {

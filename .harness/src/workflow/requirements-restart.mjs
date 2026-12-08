@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, readdir, readFile, readlink, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, readlink, realpath, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { restoreProjectedState, writeProjectedState } from './state-projection.mjs';
 import { createInterface } from 'node:readline';
 import { PRE_SPEC_STAGES, TACTICAL_DESIGN_STAGES, nextRequiredPreSpecStage, stageCovers } from './worktree-stages.mjs';
 import { isTacticalClassDiagram, restartDocuments } from './stage-commit.mjs';
@@ -79,9 +80,7 @@ export async function restartRequirements({ root, session, stageId }) {
     state.current_stage = previous;
     state.status = 'waiting';
     state.updated_at = new Date().toISOString();
-    const temporary = `${statePath}.${randomUUID()}.tmp`;
-    await writeFile(temporary, JSON.stringify(state, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
-    await rename(temporary, statePath);
+    await writeProjectedState(statePath, state, { reason: 'stage_restart' });
     await recordWorktreeStage({ workspace_root: root, repository_root: record.return_root, current_stage: previous });
     return { status: 'ready', stage_id: stageId, previous_stage: previous, backup: archive, base_commit: base };
   } catch (error) {
@@ -91,7 +90,7 @@ export async function restartRequirements({ root, session, stageId }) {
       const inHead = changed.filter((path) => git('ls-tree', '--name-only', 'HEAD', '--', path).trim());
       if (inHead.length) git('restore', '--source', 'HEAD', '--worktree', '--', ...inHead);
       for (const path of changed.filter((item) => !inHead.includes(item))) await rm(join(root, path), { force: true });
-      await writeFile(statePath, original);
+      await restoreProjectedState(statePath, original, { reason: 'rollback' });
       await writeFile(join(session, 'worktree.json'), originalRecord);
     }
     throw error;
@@ -191,15 +190,13 @@ export async function discardOutOfOrderStage({ root, session, stageId }) {
     state.current_stage = previous;
     state.status = 'waiting';
     state.updated_at = new Date().toISOString();
-    const temporary = `${statePath}.${randomUUID()}.tmp`;
-    await writeFile(temporary, JSON.stringify(state, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
-    await rename(temporary, statePath);
+    await writeProjectedState(statePath, state, { reason: 'stage_discard' });
     await recordWorktreeStage({ workspace_root: root, repository_root: record.return_root, current_stage: state.stages[previous].skill || previous });
     await refreshWorkflowProgress({ matching_workflow_count: 1, matching_workflows: [{ session_directory: session }], issues: [] }, 'StageDiscard');
     return { status: 'ready', stage_id: stageId, execution_id: entry.execution_id, previous_stage: previous, verified, backup: archive };
   } catch (error) {
     if (archive) {
-      await writeFile(statePath, original);
+      await restoreProjectedState(statePath, original, { reason: 'rollback' });
       await writeFile(join(session, 'worktree.json'), originalRecord);
     }
     throw error;

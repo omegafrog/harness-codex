@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
-import { cp, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
+import { restoreProjectedState, writeProjectedState } from './state-projection.mjs';
 import { parseWorktreeRecord } from './worktrees.mjs';
 import { readNativeCodexOutcome, readRolloutMetadata, readTranscriptEntries, resolveNativeCodexThread } from './native-context.mjs';
 import { transcriptInUse } from './requirements-restart.mjs';
@@ -174,14 +175,12 @@ export async function takeOverInterruptedStage({ root, session, stageId, provide
     state.orchestrator_session_id = sessionId;
     state.orchestrator_provider = provider;
     state.updated_at = now;
-    const temporary = `${statePath}.${randomUUID()}.tmp`;
-    await writeFile(temporary, JSON.stringify(state, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
-    await rename(temporary, statePath);
+    await writeProjectedState(statePath, state, { reason: 'stage_takeover' });
     await refreshWorkflowProgress({ matching_workflow_count: 1, matching_workflows: [{ session_directory: session }], issues: [] }, 'StageTakeover');
     return { status: 'ready', stage_id: stageId, execution_id: entry.execution_id, ...await planOf(root, entry.execution_id), previous_session_id: previousSession, verified, backup: archive, ...(verified.includes('rejected by the completion gate') ? { rejected_feedback_path: stageExecutionPaths(root, entry.execution_id, { create: false }).files.feedback } : {}) };
   } catch (error) {
     if (archive) {
-      await writeFile(statePath, original);
+      await restoreProjectedState(statePath, original, { reason: 'rollback' });
       await writeFile(join(session, 'worktree.json'), originalRecord);
     }
     throw error;

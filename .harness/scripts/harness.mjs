@@ -103,7 +103,8 @@ async function rebindOrchestrator() {
   if (!caller?.sessionId || caller.provider !== provider || caller.sessionId === state.orchestrator_session_id) return;
   const previous = state.orchestrator_session_id || null;
   const next = { ...state, orchestrator_session_id: caller.sessionId, ...(provider === 'codex' ? { codex_session_id: caller.sessionId } : {}), previous_orchestrator_session_ids: [...(state.previous_orchestrator_session_ids || []), ...(previous ? [previous] : [])] };
-  writeJson(statePath, raw?.state ? { ...raw, state: next } : next);
+  const { writeProjectedState } = await import('../src/workflow/state-projection.mjs');
+  await writeProjectedState(statePath, raw?.state ? { ...raw, state: next } : next, { reason: 'orchestrator_rebound' });
   try {
     const { recordWorkflowSession } = await import('../src/workflow/worktrees.mjs');
     await recordWorkflowSession({ workspace_root: root, key: 'orchestrator', session_id: caller.sessionId, execution_id: state.stages?.[state.current_stage]?.execution_id || 'orchestrator-rebind', provider });
