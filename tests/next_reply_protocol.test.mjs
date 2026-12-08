@@ -236,3 +236,53 @@ test('after MAX_WORKER_REPAIRS dead workers in a row, next returns recover', asy
   assert.ok(last.code && last.why && last.next);
   assert.doesNotMatch(JSON.stringify(last), /WORKER_API_ERROR|DISPATCH_AGAIN/);
 });
+
+test('a gate-rejected returned worker is relaunched fresh with the gate feedback; past the cap next asks retry or stop', async (t) => {
+  const { MAX_WORKER_REPAIRS } = await import('../.harness/src/workflow/claude-stage-dispatch.mjs');
+  const { workspace, submitStage, specPath } = await consumerWorkflow(t, REQUEST);
+  const analysisPath = specPath('stakeholder-analysis.md');
+  let step = harness(workspace, ['next']);
+  const stageId = step.stage_id;
+  const reject = async (current) => {
+    assert.equal(bindAs(workspace, current.execution_id).status, 0);
+    await submitStage({ stage: current.stage_id, started: current }, { files: { [analysisPath]: '# 빈 문서\n' } });
+    return harness(workspace, ['next']);
+  };
+  for (let attempt = 0; attempt < MAX_WORKER_REPAIRS; attempt += 1) {
+    const previous = step;
+    step = await reject(step);
+    assert.equal(step.kind, 'spawn', JSON.stringify(step));
+    assert.equal(step.stage_id, stageId);
+    assert.notEqual(step.execution_id, previous.execution_id);
+    assert.equal(step.prompt, `harness-execution: ${step.execution_id}`);
+    const { readdir } = await import('node:fs/promises');
+    const dir = join(workspace, '.io/runtime/executions', step.execution_id);
+    const names = await readdir(dir, { recursive: true }).catch(() => []);
+    const texts = await Promise.all(names.map((name) => readFile(join(dir, name), 'utf8').catch(() => '')));
+    assert.match(texts.join('\n'), /rejected by the Harness gate/, `gate feedback reaches the fresh execution input (${names.join(', ')})`);
+  }
+  const asked = await reject(step);
+  assert.equal(asked.kind, 'ask', JSON.stringify(asked));
+  assert.equal(asked.code, 'GATE_REPAIR_EXHAUSTED');
+  assert.deepEqual(asked.questions[0].options.map((option) => option.id), ['retry', 'stop']);
+  const retried = harness(workspace, ['reply', '--text', '다시 시도', '--intent', 'retry']);
+  assert.equal(retried.kind, 'spawn', JSON.stringify(retried));
+  assert.equal(retried.stage_id, stageId);
+});
+
+test('every recover from next names only harness.mjs next or reply as its next step', async (t) => {
+  const { workspace } = await consumerWorkflow(t, REQUEST);
+  harness(workspace, ['next']);
+  await writeFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), JSON.stringify({ stage_id: 'x', code: 'GATE_REPAIR_EXHAUSTED', execution_id: 'none' }));
+  const reply = harness(workspace, ['reply', '--text', '음', '--intent', 'approve']);
+  const st = await state(workspace);
+  st.stages[st.current_stage] = { ...st.stages[st.current_stage], status: 'running', execution_id: 'missing-exec', native_agent_id: null };
+  await writeFile(join(workspace, '.io/runtime/orchestrator/state.json'), JSON.stringify(st));
+  await writeFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), 'null\n');
+  const stuck = harness(workspace, ['next']);
+  for (const result of [reply, stuck]) {
+    assert.equal(result.kind, 'recover', JSON.stringify(result));
+    assert.match(result.next, /harness\.mjs (next|reply)/);
+    assert.doesNotMatch(result.next, /SendMessage|harness-native-stage|--feedback/);
+  }
+});

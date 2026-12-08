@@ -19,6 +19,7 @@ const io = join(root, '.io');
 const statePath = join(io, 'runtime/orchestrator/state.json');
 const pendingPath = join(io, 'runtime/orchestrator/next-pending.json');
 const repairsPath = join(io, 'runtime/orchestrator/next-repairs.json');
+const gateRepairsPath = join(io, 'runtime/orchestrator/next-gate-repairs.json');
 const lastReplyPath = join(io, 'runtime/orchestrator/last-reply.json');
 const SEQUENCE = [...PRE_SPEC_STAGES, ...TACTICAL_DESIGN_STAGES.filter((id) => !PRE_SPEC_STAGES.includes(id)), ...TACTICAL_IMPLEMENTATION_STAGES];
 
@@ -136,9 +137,32 @@ async function repairWorker(stageId, entry, failure) {
   return launch(stageId, ['--feedback', DEAD_WORKER_FEEDBACK]);
 }
 
+// A returned worker whose result the gate rejected is the runner's to repair (ADR-016 D10): close the execution and launch
+// the stage fresh with the gate feedback, counted per stage apart from dead workers. Past the cap the user decides.
+function gateSummary(out) {
+  const errors = (Array.isArray(out.errors) ? out.errors : []).slice(0, 3).map((item) => typeof item === 'string' ? item : item?.message || JSON.stringify(item)).join('; ');
+  return String(out.error || [out.gate, errors, out.instruction].filter(Boolean).join(': ') || 'the gate rejected the result').replace(/\s+/g, ' ').slice(0, 900);
+}
+
+function relaunchAfterGate(stageId, executionId, out) {
+  const repairs = readJson(gateRepairsPath) || {};
+  const count = (repairs[stageId] || 0) + 1;
+  const summary = gateSummary(out);
+  if (count > MAX_WORKER_REPAIRS) {
+    return ask({ stage_id: stageId, code: 'GATE_REPAIR_EXHAUSTED', execution_id: executionId, summary: `${stageId} 단계의 결과가 게이트 검사를 통과하지 못했습니다(새 실행으로 ${MAX_WORKER_REPAIRS}회 재시도). 마지막 거절 사유: ${summary}`, questions: [{ question_id: 'gate-repair', title: '이 단계를 어떻게 할까요?', options: [{ id: 'retry', label: '피드백을 반영해 다시 시도' }, { id: 'stop', label: '중단' }] }], instruction: 'Show the summary and both options in Korean, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent retry` or `node .harness/scripts/harness.mjs reply --text <verbatim> --intent stop`.' });
+  }
+  const failed = native(['fail', '--execution-id', executionId, '--reason', `gate rejected: ${summary}`]);
+  if (!failed.ok && readState()?.stages?.[stageId]?.status === 'running') return recover('GATE_RELAUNCH_FAILED', `${stageId}'s rejected execution could not be closed: ${failed.out?.message || failed.error}`);
+  writeJson(gateRepairsPath, { ...repairs, [stageId]: count });
+  const feedback = `The previous attempt of this stage was rejected by the Harness gate: ${summary}${out.feedback_path ? ` The persisted rejection is in ${out.feedback_path}; read it and correct every finding before returning.` : ''}`;
+  return launch(stageId, ['--feedback', feedback]);
+}
+
 function afterFinish(stageId, finished) {
-  const repairs = readJson(repairsPath);
-  if (repairs?.[stageId]) { delete repairs[stageId]; writeJson(repairsPath, repairs); }
+  for (const path of [repairsPath, gateRepairsPath]) {
+    const repairs = readJson(path);
+    if (repairs?.[stageId]) { delete repairs[stageId]; writeJson(path, repairs); }
+  }
   const state = readState();
   const entry = state?.stages?.[stageId];
   if (isCurrentStage(entry) && continuesWithoutApproval(stageId)) {
@@ -168,6 +192,7 @@ async function next() {
     }
     if (existsSync(join(io, 'runtime/executions', executionId, 'output.json'))) {
       const finished = native(['finish', '--execution-id', executionId]);
+      if (!finished.ok && ['gate_error', 'repair_exhausted'].includes(finished.out?.status)) return relaunchAfterGate(stageId, executionId, finished.out);
       if (!finished.ok) return recover('FINISH_FAILED', finished.out?.message || finished.error);
       return afterFinish(stageId, finished.out);
     }
@@ -199,6 +224,16 @@ function replyOf(args) {
 
 async function reply(args) {
   const asked = readJson(pendingPath);
+  if (asked?.code === 'GATE_REPAIR_EXHAUSTED') {
+    const intent = replyOf(args).intent;
+    if (intent !== 'retry' && intent !== 'stop') return recover('REPLY_INTENT_REQUIRED', 'This decision takes --intent retry or --intent stop.', 'Ask the user again, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent retry|stop`.');
+    writeJson(lastReplyPath, { at: new Date().toISOString(), asked, reply: replyOf(args), handled_as: { status: intent, stage_id: asked.stage_id } });
+    try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ }
+    const repairs = readJson(gateRepairsPath) || {};
+    if (intent === 'retry') { writeJson(gateRepairsPath, { ...repairs, [asked.stage_id]: 0 }); return next(); }
+    if (readState()?.stages?.[asked.stage_id]?.status === 'running') native(['fail', '--execution-id', asked.execution_id, '--reason', 'user stopped after gate repair exhausted']);
+    return recover('STOPPED_BY_USER', `${asked.stage_id} was stopped by the user after repeated gate rejections.`, 'Tell the user the workflow is paused; when they want to continue, run `node .harness/scripts/harness.mjs next`.');
+  }
   const run = native(['answer', ...args]);
   writeJson(lastReplyPath, { at: new Date().toISOString(), asked, reply: replyOf(args), handled_as: run.ok ? { status: run.out.status ?? null, stage_id: run.out.stage_id ?? asked?.stage_id ?? null } : { status: 'rejected', reason: String(run.out?.message || run.error).slice(0, 500) } });
   if (!run.ok) return recover('ANSWER_FAILED', run.out?.message || run.error, 'Ask the user again or run `node .harness/scripts/harness.mjs next`.');
@@ -207,13 +242,20 @@ async function reply(args) {
   return next();
 }
 
+// A recover never asks the orchestrator for a tool its lock forbids (ADR-016 D9): its next is harness.mjs next|reply only.
+function guardRecover(result) {
+  if (result?.kind !== 'recover' || result.code === 'NO_WORKFLOW') return result;
+  const allowed = /harness\.mjs (next|reply)\b/.test(String(result.next)) && !/SendMessage|harness-native-stage|feedback_path|--feedback/.test(String(result.next));
+  return allowed ? result : { ...result, next: 'Tell the user what went wrong in Korean; when they want to continue, run `node .harness/scripts/harness.mjs next`.' };
+}
+
 try {
   const [command, ...args] = process.argv.slice(2);
   let result;
   if (command === 'next' && args.length === 0) { await rebindOrchestrator(); result = await next(); }
   else if (command === 'reply' && (args.includes('--text') || args.includes('--revise-text'))) { await rebindOrchestrator(); result = await reply(args); }
   else { process.stderr.write(`${USAGE}\n`); process.exit(2); }
-  result = { ...result, conversation: conversation() };
+  result = { ...guardRecover(result), conversation: conversation() };
   process.stdout.write(`${JSON.stringify(result)}\n`);
 } catch (error) {
   process.stdout.write(`${JSON.stringify(recover('INTERNAL', error.message))}\n`);
