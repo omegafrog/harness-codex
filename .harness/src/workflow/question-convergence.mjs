@@ -7,8 +7,11 @@ import { dirname } from 'node:path';
 import { sessionOutputPath } from './session-output.mjs';
 import { findExecutionInput } from './execution-input.mjs';
 import { gateError } from './gate-error.mjs';
+import { gapRefKey, highGapRefs } from './requirements-document-gate.mjs';
 
 export const LATE_QUESTION_LIMIT = 1;
+// A late question whose `gap_ref` names a HIGH, within-request gap of the chain's latest gap review is not late, at most once per chain.
+export const GAP_ROUND_LIMIT = 1;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 const readJson = async (path) => { try { return JSON.parse(await readFile(typeof path === 'function' ? path() : path, 'utf8')); } catch { return null; } };
 const counterPath = (root, stageId, create = false) => sessionOutputPath(root, `runtime/question-convergence/${stageId}.json`, { create });
@@ -28,7 +31,7 @@ export function classifyQuestions(questions, answeredIds) {
 }
 
 // Pure: decide a continuation's question round. `lateRounds` counts earlier accepted late rounds of this chain.
-export function evaluateQuestionConvergence({ questions, answeredIds, lateRounds = 0, allowLate = false }) {
+export function evaluateQuestionConvergence({ questions, answeredIds, lateRounds = 0, allowLate = false, gapRefs = new Set(), gapRounds = 0 }) {
   // A question that names, by its own question_id, a question already answered in this chain re-asks it: refused by id, never by wording.
   const answeredSet = answeredIds instanceof Set ? answeredIds : new Set(answeredIds);
   const reasked = (Array.isArray(questions) ? questions : []).map((question) => question?.question_id).filter((id) => typeof id === 'string' && answeredSet.has(id));
@@ -43,13 +46,20 @@ export function evaluateQuestionConvergence({ questions, answeredIds, lateRounds
       }),
     };
   }
-  const { late, followOn } = classifyQuestions(questions, answeredIds);
-  if (!late.length) return { ok: true, late, followOn, lateRounds };
+  const classified = classifyQuestions(questions, answeredIds);
+  const { followOn } = classified;
+  let late = classified.late, gapCited = [];
+  if (gapRounds < GAP_ROUND_LIMIT) {
+    gapCited = late.filter((question) => gapRefs.has(gapRefKey(question?.gap_ref)));
+    late = late.filter((question) => !gapCited.includes(question));
+  }
+  const nextGapRounds = gapRounds + (gapCited.length ? 1 : 0);
+  if (!late.length) return { ok: true, late, followOn, gapCited, lateRounds, gapRounds: nextGapRounds };
   const round = lateRounds + 1;
-  if (round <= LATE_QUESTION_LIMIT || allowLate) return { ok: true, late, followOn, lateRounds: round, overridden: round > LATE_QUESTION_LIMIT };
+  if (round <= LATE_QUESTION_LIMIT || allowLate) return { ok: true, late, followOn, gapCited, lateRounds: round, gapRounds: nextGapRounds, overridden: round > LATE_QUESTION_LIMIT };
   const titles = late.map((question) => question.title);
   return {
-    ok: false, late, followOn, lateRounds,
+    ok: false, late, followOn, gapCited: [], lateRounds, gapRounds,
     error: {
       code: 'LATE_QUESTIONS',
       message: `Question round ${round} after answers still has ${late.length} question(s) that do not follow from an answer of this chain (no \`follows_from\` naming answered question ids). Only ${LATE_QUESTION_LIMIT} such round is allowed.`,
@@ -74,8 +84,18 @@ export const lateQuestionsWorkerFeedback = (titles = []) => `LATE_QUESTIONS: the
 
 // The refusal the orchestrator receives (finish exits non-zero, nothing recorded, the submitted output stays in place):
 // the user picks one choice and the orchestrator runs that choice's command.
-export function lateQuestionsRefusal(verdict, finishCommand) {
+// A runner-owned execution (E2E finding 14) is not the user's to decide: the runner relaunches the worker with the refusal as
+// feedback, so the orchestrator is told to run `harness.mjs next` and gets no user_decision.
+export function lateQuestionsRefusal(verdict, finishCommand, { runnerOwned = false } = {}) {
   const { message, why, user_decision } = verdict.error;
+  if (runnerOwned) return {
+    error: message,
+    code: 'LATE_QUESTIONS',
+    why: `${message} Late questions: ${why.late_titles.join('; ')}. This execution is runner-owned: the runner returns the late questions to a relaunched worker.`,
+    late_questions: why,
+    runner_owned: true,
+    next: 'node .harness/scripts/harness.mjs next',
+  };
   return {
     error: message,
     code: 'LATE_QUESTIONS',
@@ -130,12 +150,15 @@ export async function evaluateQuestionConvergenceGate({ root, input, envelope, a
   if (!Array.isArray(questions) || !questions.length || !await isContinuation(root, input)) return null;
   const chain = await chainOf(root, input, stageId);
   const stored = await readJson(() => counterPath(root, stageId));
-  const lateRounds = stored && stored.chain_start === chain.start && Number.isInteger(stored.late) ? stored.late : 0;
-  const verdict = evaluateQuestionConvergence({ questions, answeredIds: await answeredIn(root, chain.ids), lateRounds, allowLate });
-  if (verdict.ok && verdict.late.length) {
+  const sameChain = stored && stored.chain_start === chain.start;
+  const lateRounds = sameChain && Number.isInteger(stored.late) ? stored.late : 0;
+  const gapRounds = sameChain && Number.isInteger(stored.gap) ? stored.gap : 0;
+  const gapRefs = questions.some((question) => gapRefKey(question?.gap_ref)) ? await highGapRefs({ root, executionId: input.execution_id }).catch(() => new Set()) : new Set();
+  const verdict = evaluateQuestionConvergence({ questions, answeredIds: await answeredIn(root, chain.ids), lateRounds, allowLate, gapRefs, gapRounds });
+  if (verdict.ok && (verdict.late.length || verdict.gapCited.length)) {
     const path = counterPath(root, stageId, true);
     await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, JSON.stringify({ stage_id: stageId, chain_start: chain.start, late: verdict.lateRounds }, null, 2) + '\n');
+    await writeFile(path, JSON.stringify({ stage_id: stageId, chain_start: chain.start, late: verdict.lateRounds, gap: verdict.gapRounds }, null, 2) + '\n');
   }
   return { ...verdict, stage: stageId };
 }

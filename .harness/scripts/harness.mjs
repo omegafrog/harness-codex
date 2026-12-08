@@ -197,7 +197,7 @@ function relaunchAfterGate(stageId, executionId, out) {
   const summary = gateSummary(out);
   if (count > MAX_WORKER_REPAIRS) {
     logFailureDetail(root, { code: 'GATE_REPAIR_EXHAUSTED', stage_id: stageId, summary });
-    return ask({ stage_id: stageId, code: 'GATE_REPAIR_EXHAUSTED', execution_id: executionId, failure_class: FAILURE_CLASS.USER_DECISION, summary: `${stageId} 단계의 결과가 게이트 검사를 통과하지 못했습니다(새 실행으로 ${MAX_WORKER_REPAIRS}회 재시도). 거절 상세는 실행 로그에 있습니다.`, questions: [{ question_id: 'gate-repair', title: '이 단계를 어떻게 할까요?', options: [{ id: 'retry', label: '피드백을 반영해 다시 시도' }, { id: 'stop', label: '중단' }] }], instruction: 'Show the summary and both options in Korean, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent retry` or `node .harness/scripts/harness.mjs reply --text <verbatim> --intent stop`.' });
+    return ask({ stage_id: stageId, code: 'GATE_REPAIR_EXHAUSTED', execution_id: executionId, failure_class: FAILURE_CLASS.USER_DECISION, summary: `${stageId} 단계의 결과가 게이트 검사를 통과하지 못했습니다(새 실행으로 ${MAX_WORKER_REPAIRS}회 재시도). 거절 상세는 실행 로그에 있습니다.${Array.isArray(out.late_titles) && out.late_titles.length ? ` 마지막으로 거절된 질문: ${out.late_titles.join('; ')}` : ''}`, questions: [{ question_id: 'gate-repair', title: '이 단계를 어떻게 할까요?', options: [{ id: 'retry', label: '피드백을 반영해 다시 시도' }, { id: 'stop', label: '중단' }] }], instruction: 'Show the summary and both options in Korean, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent retry` or `node .harness/scripts/harness.mjs reply --text <verbatim> --intent stop`.' });
   }
   const failed = native(['fail', '--execution-id', executionId, '--reason', `gate rejected: ${summary}`]);
   if (!failed.ok && readState()?.stages?.[stageId]?.status === 'running') return recover('GATE_RELAUNCH_FAILED', `${stageId}'s rejected execution could not be closed: ${failed.out?.message || failed.error}`);
@@ -344,7 +344,7 @@ async function next() {
       const finished = native(['finish', '--execution-id', executionId]);
       if (!finished.ok && ['gate_error', 'repair_exhausted'].includes(finished.out?.status)) return relaunchAfterGate(stageId, executionId, finished.out);
       const refusal = finishRefusalOf(finished);
-      if (!finished.ok && refusal?.code === 'LATE_QUESTIONS') return relaunchAfterGate(stageId, executionId, { error: lateQuestionsWorkerFeedback(refusal.late_questions?.late_titles) });
+      if (!finished.ok && refusal?.code === 'LATE_QUESTIONS') return relaunchAfterGate(stageId, executionId, { error: lateQuestionsWorkerFeedback(refusal.late_questions?.late_titles), late_titles: refusal.late_questions?.late_titles });
       if (!finished.ok) return recover('FINISH_FAILED', finished.out?.message || finished.error);
       return afterFinish(stageId, finished.out);
     }

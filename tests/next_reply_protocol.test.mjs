@@ -385,6 +385,7 @@ test('orchestrator failures carry only a class and a next step, never a gate cod
     [{ status: 'gate_error', code, error: `${code}: rejected` }, 'worker_return'],
     [{ code, error: `${code}: internal` }, 'runner_recover'],
     [{ code, error: `${code}: decide`, user_decision: 'Ask the user' }, 'user_decision'],
+    [{ code: 'LATE_QUESTIONS', error: 'late', runner_owned: true }, 'worker_return'],
   ];
   for (const [payload, expected] of cases) {
     const envelope = orchestratorFailure(failureClassOf(payload), { status: 'error', stage_id: 's', execution_id: 'e' });

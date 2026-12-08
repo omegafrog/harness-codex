@@ -26,6 +26,16 @@
       },
       "uniqueItems": true
     },
+    "gap_ref": {
+      "type": "object",
+      "description": "The requirements_gap_reviewer gap this question asks about: `biz` and the 1-based position `gap` of that gap in the `gaps` of the latest gap review of this stage. A question citing a HIGH, within-request gap is not a late question (once per chain).",
+      "additionalProperties": false,
+      "required": ["biz", "gap"],
+      "properties": {
+        "biz": { "type": "string", "minLength": 1 },
+        "gap": { "type": "integer", "minimum": 1 }
+      }
+    },
     "context": {
       "type": "object",
       "description": "What the user needs to decide without following the agent's work. Required of every new question; earlier stored questions may omit it.",

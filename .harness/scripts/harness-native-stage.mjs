@@ -791,7 +791,7 @@ try {
       if (convergence && !convergence.ok) {
         // The user, not the worker, decides: without their choice finish stops for the orchestrator and keeps the output in place.
         if (asDefaults !== 'true') {
-          const explained = lateQuestionsRefusal(convergence, nativeCommand('finish', id));
+          const explained = lateQuestionsRefusal(convergence, nativeCommand('finish', id), { runnerOwned: Boolean(process.env.HARNESS_RUNNER_FINISH) || existsSync(nextLaunchPath(root, id)) });
           throw Object.assign(new Error(explained.error), { explained });
         }
         deterministicFailures.push({ gate: 'question_convergence_check', stage: convergence.stage, errors: [convergence.error], instruction: questionConvergenceInstruction(convergence) });

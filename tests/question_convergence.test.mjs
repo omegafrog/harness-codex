@@ -141,6 +141,16 @@ test('finish stops a second late round for the orchestrator with both choices, a
   assert.equal((await stageState()).status, 'running', 'the stage keeps running');
   assert.equal(await readFile(outputPath, 'utf8'), output, 'the submitted output stays in place');
 
+  // A runner-owned finish is not the user's decision: no user_decision, the orchestrator runs harness.mjs next.
+  const runner = spawnSync(process.execPath, [join(flow.workspace, '.harness/scripts/harness-native-stage.mjs'), 'finish', ...begun.base], { cwd: flow.workspace, encoding: 'utf8', env: { ...process.env, HARNESS_RUNNER_FINISH: '1' } });
+  assert.notEqual(runner.status, 0);
+  const owned = JSON.parse(runner.stderr.trim().split('\n').at(-1));
+  assert.equal(owned.code, 'LATE_QUESTIONS', runner.stderr);
+  assert.equal(owned.runner_owned, true);
+  assert.equal(owned.user_decision, undefined);
+  assert.equal(owned.next, 'node .harness/scripts/harness.mjs next');
+  assert.deepEqual(owned.late_questions.late_titles, [question.title]);
+
   // Choice (a): the late items go back to the worker as repair feedback.
   const defaults = finish('--late-questions-as-defaults', 'true');
   assert.notEqual(defaults.status, 0);
@@ -163,4 +173,42 @@ test('a question carrying an already answered question_id is refused by id with 
   assert.ok(verdict.error.why && verdict.error.fix);
   assert.deepEqual(verdict.error.question_ids, ['exec-1:2']);
   assert.equal(evaluate({ questions: [{ question_id: 'exec-1:3', title: 'any wording' }], answeredIds: ['exec-1:2'] }).error?.code, undefined);
+});
+
+async function gapReview(root, executionId, gaps) {
+  await mkdir(join(root, '.io/runtime/executions', executionId), { recursive: true });
+  await writeFile(join(root, '.io/runtime/executions', executionId, 'subagents.jsonl'), `${JSON.stringify({ event: 'SubagentStop', agent_type: 'requirements_gap_reviewer', recorded_at: '2026-01-01T00:00:00Z', result: JSON.stringify({ gaps }) })}\n`);
+}
+const gq = (title, biz, gap) => ({ ...q(title), gap_ref: { biz, gap } });
+
+test('a question citing a HIGH within-request reviewer gap by gap_ref passes once beyond the late limit; the next gap round is late again', async () => {
+  const root = await workspace();
+  await chain(root, ['e1', 'e2', 'e3', 'e4']);
+  await answered(root, 'e2', ['e1:1']);
+  await answered(root, 'e3', ['e2:1']);
+  await answered(root, 'e4', ['e3:1']);
+  await gapReview(root, 'e1', [
+    { biz: 'BIZ-01', impact: 'high', scope: 'within', gap: 'a' },
+    { biz: 'BIZ-01', impact: 'low', scope: 'within', gap: 'b' },
+    { biz: 'BIZ-02', impact: 'high', scope: 'extends', gap: 'c' },
+  ]);
+  assert.equal((await evaluateQuestionConvergenceGate({ root, input: input('e2'), envelope: waiting([q('late one')]) })).ok, true);
+  for (const [biz, gap] of [['BIZ-01', 2], ['BIZ-02', 3], ['BIZ-02', 1]]) {
+    const refused = await evaluateQuestionConvergenceGate({ root, input: input('e3'), envelope: waiting([gq('not high', biz, gap)]) });
+    assert.equal(refused.ok, false, `${biz}#${gap}`);
+    assert.equal(refused.error.code, 'LATE_QUESTIONS');
+  }
+  const cited = await evaluateQuestionConvergenceGate({ root, input: input('e3'), envelope: waiting([gq('high gap', 'BIZ-01', 1)]) });
+  assert.equal(cited.ok, true);
+  assert.deepEqual(cited.gapCited.map((item) => item.title), ['high gap']);
+  assert.equal(await readQuestionRounds(root, STAGE), 1);
+  const again = await evaluateQuestionConvergenceGate({ root, input: input('e4'), envelope: waiting([gq('high gap again', 'BIZ-01', 1)]) });
+  assert.equal(again.ok, false);
+  assert.equal(again.error.code, 'LATE_QUESTIONS');
+});
+
+test('the question schema and the stage contract carry gap_ref', async () => {
+  const schema = JSON.parse(await readFile(new URL('../.harness/schemas/question.schema.json', import.meta.url), 'utf8'));
+  assert.deepEqual(Object.keys(schema.properties.gap_ref.properties).sort(), ['biz', 'gap']);
+  assert.match(STAGE_CONTRACT, /gap_ref/);
 });

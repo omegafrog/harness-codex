@@ -15,7 +15,7 @@ export const FAILURE_NEXT = Object.freeze({
 const WORKER_STATUSES = new Set(['gate_error', 'format_error', 'output_missing', 'submission']);
 
 export function failureClassOf(payload = {}, { workerRepairable = new Set() } = {}) {
-  if (WORKER_STATUSES.has(payload.status) || workerRepairable.has(payload.code)) return FAILURE_CLASS.WORKER_RETURN;
+  if (WORKER_STATUSES.has(payload.status) || workerRepairable.has(payload.code) || payload.runner_owned === true) return FAILURE_CLASS.WORKER_RETURN;
   if (payload.user_decision) return FAILURE_CLASS.USER_DECISION;
   return FAILURE_CLASS.RUNNER_RECOVER;
 }

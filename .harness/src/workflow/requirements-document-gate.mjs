@@ -489,6 +489,28 @@ async function reviewerPaths({ root, executionId, ids, planSetId, draftExecution
   return parts.length ? ` The runner owns these paths: ${parts.join('; ')}.` : '';
 }
 
+// The HIGH, within-request gaps of the latest main gap review of this stage's chain (E2E finding 14), as references
+// `${biz}#${n}`: n is the gap's 1-based position in that review's `gaps`. A question carrying `gap_ref: {biz, gap: n}` that
+// matches one asks about a gap the reviewer recorded, not a new late question.
+export async function highGapRefs({ root, executionId }) {
+  const refs = new Set();
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(executionId || '')) return refs;
+  const { ids, since } = await stageExecutionIds(root, executionId);
+  const records = [];
+  for (const id of ids) records.push(...(await readJsonLines(sessionOutputPath(root, `runtime/executions/${id}/subagents.jsonl`, { create: false })) ?? []));
+  const mains = records
+    .filter((item) => item.event === 'SubagentStop' && item.agent_type === GAP_REVIEWER && typeof item.result === 'string' && !(since !== null && Date.parse(item.recorded_at ?? '') < since))
+    .map((stop) => ({ stop, review: parseReview(stop.result) }))
+    .filter(({ review }) => review && !isVerifyOutput(review))
+    .sort((x, y) => timeOf(x.stop) - timeOf(y.stop));
+  const gaps = mains.at(-1)?.review?.gaps;
+  (Array.isArray(gaps) ? gaps : []).forEach((gap, index) => {
+    if (typeof gap?.biz === 'string' && impactOf(gap) === 'high' && scopeOf(gap) === 'within') refs.add(`${gap.biz}#${index + 1}`);
+  });
+  return refs;
+}
+export const gapRefKey = (ref) => (typeof ref?.biz === 'string' && Number.isInteger(ref?.gap) ? `${ref.biz}#${ref.gap}` : null);
+
 export async function gapReviewEvidenceErrors({ root, executionId, requirements, planSetId = null, draftExecutionId = null }) {
   const error = (message) => [{ code: 'GAP_REVIEW_INCOMPLETE', message, owner_stage: WORKTREE_STAGE.REQUIREMENTS }];
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(executionId || '')) return [];
