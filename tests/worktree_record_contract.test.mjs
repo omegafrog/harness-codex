@@ -872,7 +872,7 @@ test('installed compose uses the setup baseline and preserves workflow transitio
     await recordExecutionState({ root: tree.workspace, input: implementation.input, binding: { model: 'example', reasoning_effort: 'low' }, status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', result_ref: blockedRef });
     const { validateSkillReturn: validateImplementationReturn } = await import(`file://${join(tree.workspace, '.harness/src/workflow/stage-runtime.mjs')}`);
     await validateImplementationReturn({ root: tree.workspace, input: implementation.input, envelope: blockedEnvelope });
-    assert.throws(() => execFileSync(process.execPath, [join(tree.workspace, '.harness/scripts/harness-prepare-input.mjs'), '--verbose', '--worktree-ref', tree.worktree_ref, '--stage-id', 'tracker-publish'], { cwd: tree.workspace, encoding: 'utf8' }), /user publication approval are required/);
+    assert.throws(() => execFileSync(process.execPath, [join(tree.workspace, '.harness/scripts/harness-prepare-input.mjs'), '--verbose', '--worktree-ref', tree.worktree_ref, '--stage-id', 'tracker-publish'], { cwd: tree.workspace, encoding: 'utf8' }), /tracker-publish has been removed/);
     const blockedStatePath = join(tree.session_directory, 'runtime/orchestrator/state.json');
     const blockedState = JSON.parse(await readFile(blockedStatePath, 'utf8'));
     blockedState.stages['implement-wrapper'].code = 'ENVIRONMENT_UNAVAILABLE';
@@ -885,29 +885,13 @@ test('installed compose uses the setup baseline and preserves workflow transitio
     assert.equal(planRevision.input.context.user_revision, true);
     assert.equal(planRevision.input.context.previous_result_ref, reviewRef);
     assert.equal(JSON.parse(await readFile(blockedStatePath, 'utf8')).stages['to-ticket'].status, 'completed');
-    // Publishing needs the user's own reply to the reviewed plan set, found in the log of the user's inputs after to-ticket finished.
-    const approvalReply = '네, 검토한 계획 그대로 발행하세요';
-    assert.throws(() => execFileSync(process.execPath, [join(tree.workspace, '.harness/scripts/harness-prepare-input.mjs'), '--verbose', '--worktree-ref', tree.worktree_ref, '--stage-id', 'tracker-publish', '--publication-approved', 'true', '--approval-answer', approvalReply], { cwd: tree.workspace, encoding: 'utf8', stdio: 'pipe' }), /Publication approval answer was not recorded/);
-    await mkdir(join(tree.session_directory, 'runtime/orchestrator'), { recursive: true });
-    await codexUserPrompt(tree.workspace, approvalReply);
-    const publisher = JSON.parse(execFileSync(process.execPath, [join(tree.workspace, '.harness/scripts/harness-prepare-input.mjs'), '--verbose', '--worktree-ref', tree.worktree_ref, '--stage-id', 'tracker-publish', '--publication-approved', 'true', '--approval-answer', approvalReply], { cwd: tree.workspace, encoding: 'utf8' }));
-    assert.equal(publisher.input.context.transition.from_stage, 'to-ticket');
-    assert.deepEqual(publisher.input.context.execution_workspace, { workspace_root: tree.workspace, workspace_branch: worktreeRecord.branch });
-    // This workspace is configured for local-markdown, where a plan file is its own ticket and no Issue drafts are prepared.
-    assert.equal(publisher.input.context.publication_drafts.length, 0);
-    const publisherInput = await readExecutionInput({ root: tree.workspace, execution_id: publisher.input.execution_id });
-    await recordExecutionState({ root: tree.workspace, input: publisherInput, binding: { model: 'example', reasoning_effort: 'low' }, status: 'running' });
+    // ADR-016 D3c: after the user approves the completed to-ticket the runner publishes and records it on that entry.
     const publishingState = JSON.parse(await readFile(blockedStatePath, 'utf8'));
+    const toTicketEntry = publishingState.stages['to-ticket'];
+    toTicketEntry.publication = { status: 'completed', to_ticket_execution_id: toTicketEntry.execution_id, published_issues: [] };
     publishingState.current_stage = 'implement-wrapper';
     await writeFile(blockedStatePath, JSON.stringify(publishingState));
     assert.throws(() => execFileSync(process.execPath, [join(tree.workspace, '.harness/scripts/harness-prepare-input.mjs'), '--verbose', '--worktree-ref', tree.worktree_ref, '--stage-id', 'to-ticket', '--feedback', 'draft 누락을 복구하세요.', '--user-revision', 'true'], { cwd: tree.workspace, encoding: 'utf8' }));
-    publishingState.current_stage = 'tracker-publish';
-    await writeFile(blockedStatePath, JSON.stringify(publishingState));
-    const publisherRef = `runtime/executions/${publisherInput.execution_id}/result.json`;
-    const publisherResult = { schema_version: 1, execution_id: publisherInput.execution_id, skill: 'tracker-publish', status: 'completed', code: 'OK', summary: '발행 완료', artifacts: [], questions: [], review_request: null, owner_stage: null, dependency_gap: null };
-    await writeFile(join(tree.session_directory, publisherRef), JSON.stringify(publisherResult));
-    await writeFile(join(tree.session_directory, `runtime/executions/${publisherInput.execution_id}/return.json`), JSON.stringify({ schema_version: 1, execution_id: publisherInput.execution_id, skill: 'tracker-publish', status: 'completed', code: 'OK', result_ref: publisherRef, result: publisherResult }));
-    await recordExecutionState({ root: tree.workspace, input: publisherInput, binding: { model: 'example', reasoning_effort: 'low' }, status: 'completed', code: 'OK', result_ref: publisherRef });
     specResult.artifacts = await Promise.all(['product', 'architecture'].map(async (axis) => ({ base: 'workspace', path: `docs/specs/${ticketId}/${axis}-spec.md`, kind: `${axis}-spec`, sha256: createHash('sha256').update(await readFile(join(specDir, `${axis}-spec.md`))).digest('hex') })));
     await writeFile(join(tree.session_directory, specRef), JSON.stringify(specResult));
     await writeFile(join(tree.session_directory, `runtime/executions/${next.input.execution_id}/return.json`), JSON.stringify(specEnvelope));
