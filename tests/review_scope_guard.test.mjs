@@ -283,7 +283,7 @@ test('validated basis rechecks dismiss without budget, resume implementation rep
   assert.equal(implementation.round, 1);
   const spec = planRepairRound({ reviews, unverifiedBasis, basisRechecks: [{ reviewer_role: 'standards', finding_index: 0, route: 'requirements-fix' }] });
   assert.equal(spec.action, 'block');
-  assert.equal(spec.next_action, 'requirements-fix');
+  assert.equal(spec.next_action, 'requirements', 'a legacy route names the merged stage');
   assert.equal(spec.reason, 'basis_recheck_routed');
 });
 

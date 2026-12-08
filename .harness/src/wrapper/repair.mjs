@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { resolve } from 'node:path';
 import { inspectPlanSet } from '../workflow/plan-review.mjs';
 import { sessionOutputPath } from '../workflow/session-output.mjs';
+import { canonicalStageId } from '../workflow/worktree-stages.mjs';
 
 const REPAIRABLE_KINDS = new Set([
   "implementation_defect",
@@ -445,7 +446,7 @@ export function planRepairRound({ reviews = [], round = 0, maxRounds = Infinity,
   if (!classification.has_findings) return { action: "complete", state: "passed", round, classification };
   if (classification.basis_routes.length) {
     const { basis_recheck: recheck } = classification.basis_routes[0];
-    return { action: 'block', state: 'blocked', reason: 'basis_recheck_routed', round, classification, next_action: recheck.route, basis_recheck: recheck };
+    return { action: 'block', state: 'blocked', reason: 'basis_recheck_routed', round, classification, next_action: canonicalStageId(recheck.route), basis_recheck: recheck };
   }
   if (classification.basis_unverified.length) return {
     action: "block", state: "blocked", reason: "basis_unverified", round, classification,
@@ -464,7 +465,7 @@ export function planRepairRound({ reviews = [], round = 0, maxRounds = Infinity,
         next_action: "user-decision",
         resume_condition: "Ask the user to keep or reject each listed scope item, record the answers, then resume with scope_decisions",
         user_questions: buildScopeDecisionQuestions(pendingScope),
-      } : classification.blockers.some((finding) => BLOCKER_KINDS.has(finding.kind)) ? { next_action: "requirements", resume_condition: "Approve the changed requirements through requirements-fix and refresh the affected plans before implementation resumes" } : {}),
+      } : classification.blockers.some((finding) => BLOCKER_KINDS.has(finding.kind)) ? { next_action: "requirements", resume_condition: "Approve the changed requirements through the requirements stage and refresh the affected plans before implementation resumes" } : {}),
     };
   }
   const removals = classification.repairable.filter((finding) => finding.repair_directive === REMOVE_DIRECTIVE);
