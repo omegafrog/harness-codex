@@ -113,8 +113,11 @@ export function migrateMergedRequirementsStages(stages) {
   for (const [merged, parts] of Object.entries(MERGED_STAGE_PARTS)) {
     if (!next || next[merged] || !parts.some((id) => next[id])) continue;
     // Partly done: the merged stage gets a pending entry so `next` reruns it and never skips past it.
+    // It keeps the requirements approval receipt and a reopen mark of any part, so a started design is not asked or rechecked again.
     if (!parts.every((id) => isCurrentStage(next[id]))) {
-      next = { ...next, [merged]: { status: 'pending', migrated_from: [...parts] } };
+      const approval = parts.map((id) => next[id]?.requirements_approval).find(Boolean);
+      const stale = parts.map((id) => next[id]?.stale).find(Boolean);
+      next = { ...next, [merged]: { status: 'pending', ...(approval ? { requirements_approval: approval } : {}), ...(stale ? { stale } : {}), migrated_from: [...parts] } };
       continue;
     }
     const last = next[parts.at(-1)];

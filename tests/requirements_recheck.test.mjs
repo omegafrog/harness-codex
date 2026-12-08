@@ -87,14 +87,14 @@ test('a deficient fixed document: the approval is not recorded and every route p
   assert.equal(resolveRevision(workspace, '신고 규칙 문구를 바꿔 주세요', 'requirements').args.includes('--user-revision'), true);
 
   // The direct route: the approval launch is refused, nothing is recorded, and the next step is harness.mjs next only.
-  const refusal = await assertRequirementsApproval({ root: workspace, state, stage: 'domain-model', planSetId: flow.planSetId, approval: { execution_id: state.stages.requirements.execution_id, answer: '승인합니다' } }).catch((error) => error);
+  const refusal = await assertRequirementsApproval({ root: workspace, state, stage: 'tactical-design', planSetId: flow.planSetId, approval: { execution_id: state.stages.requirements.execution_id, answer: '승인합니다' } }).catch((error) => error);
   assert.match(refusal.message, /Requirements recheck required before approval: requirements requirements-[0-9a-f-]+/);
   assert.match(refusal.message, /node \.harness\/scripts\/harness\.mjs next/);
   assert.doesNotMatch(refusal.message, /--reopen-for|--stage-id/);
   assert.match(refusal.message, /DECISION_COVERAGE_INCOMPLETE/);
   assert.equal(refusal.approval_search, undefined, 'the reply search never ran: nothing about the approval was recorded');
   const after = JSON.parse(await readFile(flow.statePath, 'utf8'));
-  assert.equal(after.stages['domain-model'], undefined, 'domain-model did not start');
+  assert.equal(after.stages['tactical-design'], undefined, 'tactical-design did not start');
 
   // The resume path offers harness.mjs next, not an approval question or a reopen command.
   const context = JSON.parse(run(workspace, 'harness-context.mjs', []).stdout);
@@ -129,7 +129,7 @@ test('a compliant document: the approval is accepted as before, and the recheck 
   await flow.write(document());
   const again = recheckRequirementsBeforeApproval({ root: workspace, state });
   assert.deepEqual({ applies: again.applies, ok: again.ok }, { applies: true, ok: true });
-  assert.deepEqual(resolveReplyTarget(workspace, '승인합니다', { intent: 'approve' }).args, ['--stage-id', 'domain-model', '--requirements-approved', 'true', '--approval-answer', '승인합니다']);
+  assert.deepEqual(resolveReplyTarget(workspace, '승인합니다', { intent: 'approve' }).args, ['--stage-id', 'tactical-design', '--requirements-approved', 'true', '--approval-answer', '승인합니다']);
   const context = JSON.parse(run(workspace, 'harness-context.mjs', []).stdout);
   assert.match(context.next, /Ask whether to approve/);
   const out = JSON.parse(run(workspace, 'harness.mjs', ['next']).stdout);
