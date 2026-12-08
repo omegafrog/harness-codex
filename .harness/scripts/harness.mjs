@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The orchestrator's whole loop: `next` says what to do now, `reply` records the user's answer.
 //   node .harness/scripts/harness.mjs next
-//   node .harness/scripts/harness.mjs reply --text '<verbatim>' (--intent approve|recommended | --choices '<JSON>')
+//   node .harness/scripts/harness.mjs reply --text '<verbatim>' (--intent approve|recommended | --choices '[{"question_id":"<id>","option_id":"<id>"}]')
 // Each prints one JSON object of kind spawn | ask | wait | recover | done. It composes the existing stage runner
 // (launch, answer, bind, finish) and never reads the meaning of the user's words.
 import { spawnSync } from 'node:child_process';
@@ -18,7 +18,7 @@ import { waitingQuestions } from '../src/workflow/answer-text.mjs';
 import { nextReadyTicket } from '../src/workflow/tickets-json.mjs';
 import { DEAD_WORKER_FEEDBACK, DEAD_WORKER_QUIET_MS, MAX_WORKER_REPAIRS, nextLaunchPath, readRecords, transcriptApiError, workerTranscriptPath, writeRecord } from '../src/workflow/claude-stage-dispatch.mjs';
 
-const USAGE = "Usage: node .harness/scripts/harness.mjs next [--request '<verbatim>' [--plan-set-id <slug>]] | reply --text '<verbatim>' (--intent approve|recommended | --choices '<JSON>') | reply --revise-text '<verbatim>' --revise-stage <stage-id>";
+const USAGE = `Usage: node .harness/scripts/harness.mjs next [--request '<verbatim>' [--plan-set-id <slug>]] | reply --text '<verbatim>' (--intent approve|recommended | --choices '[{"question_id":"<id>","option_id":"<id>"}]') | reply --revise-text '<verbatim>' --revise-stage <stage-id>`;
 const NATIVE = join(dirname(fileURLToPath(import.meta.url)), 'harness-native-stage.mjs');
 const root = process.cwd();
 const io = join(root, '.io');
@@ -239,7 +239,7 @@ function questionBatch(stageId, state, questions) {
   return {
     questions: compactQuestions(batch),
     batch: { index, total },
-    instruction: `Show these questions in Korean (batch ${index} of ${total}; one AskUserQuestion call), then run \`node .harness/scripts/harness.mjs reply --text <verbatim> (--intent recommended | --choices <JSON>)\` for this batch only.`,
+    instruction: `Show these questions in Korean (batch ${index} of ${total}; one AskUserQuestion call), then run \`node .harness/scripts/harness.mjs reply --text <verbatim> (--intent recommended | --choices '[{"question_id":"<id>","option_id":"<id>"}]')\` for this batch only.`,
   };
 }
 
@@ -363,8 +363,34 @@ function batchAnswerArgs(asked, args) {
   return ['--text', declared.text, '--choices', JSON.stringify(choices)];
 }
 
-async function reply(args) {
+// E2E 2026-12-08 finding 5: --choices is an array [{question_id, option_id}] or an object map {question_id: option_id};
+// anything else, or an id outside the pending ask, is a format error that leaves the pending ask untouched.
+function checkedChoices(asked, args) {
+  const at = args.indexOf('--choices');
+  if (at < 0 || !Array.isArray(asked?.questions) || !asked.questions.length) return { args };
+  const valid = asked.questions.map((q) => ({ question_id: q.question_id, option_ids: (q.options || []).map((o) => o?.id) }));
+  const fail = (problem) => ({ error: { kind: 'format_error', code: 'CHOICES_INVALID', message: `--choices ${problem}. Expected a JSON array [{"question_id":"<id>","option_id":"<id>"}] (or an object {"<question_id>":"<option_id>"}) using only the question ids and option ids of the pending ask below. The pending ask is unchanged; rerun \`node .harness/scripts/harness.mjs reply --text <verbatim> --choices '[{"question_id":"<id>","option_id":"<id>"}]'\`.`, expected: '[{"question_id":"<id>","option_id":"<id>"}]', valid } });
+  let parsed;
+  try { parsed = JSON.parse(args[at + 1] ?? ''); } catch { return fail('is not valid JSON'); }
+  const list = Array.isArray(parsed) ? parsed
+    : parsed && typeof parsed === 'object' && Object.values(parsed).every((v) => typeof v === 'string') ? Object.entries(parsed).map(([question_id, option_id]) => ({ question_id, option_id }))
+    : null;
+  if (!list || !list.length || list.some((c) => !c || typeof c.question_id !== 'string' || typeof c.option_id !== 'string')) return fail('has the wrong shape');
+  for (const c of list) {
+    const q = valid.find((v) => v.question_id === c.question_id);
+    if (!q) return fail(`names unknown question_id ${JSON.stringify(c.question_id)}`);
+    if (!q.option_ids.includes(c.option_id)) return fail(`names unknown option_id ${JSON.stringify(c.option_id)} for question_id ${JSON.stringify(c.question_id)}`);
+  }
+  const out = [...args];
+  out[at + 1] = JSON.stringify(list.map(({ question_id, option_id }) => ({ question_id, option_id })));
+  return { args: out };
+}
+
+async function reply(rawArgs) {
   const asked = readJson(pendingPath);
+  const checked = asked?.code === WORKTREE_CHOICE ? { args: rawArgs } : checkedChoices(asked, rawArgs);
+  if (checked.error) return checked.error;
+  const args = checked.args;
   if (asked?.code === WORKTREE_CHOICE) return replyWorktreeChoice(asked, args);
   if (asked?.code === 'GATE_REPAIR_EXHAUSTED') {
     const intent = replyOf(args).intent;
@@ -395,7 +421,7 @@ async function pendingRequest(text) {
   const questions = asked.questions || [];
   const option = questions.length === 1 ? (questions[0].options || []).filter((item) => item?.id === said || String(item?.label ?? '').trim() === said) : [];
   if (option.length === 1) return reply(['--text', text, '--choices', JSON.stringify([{ question_id: questions[0].question_id, option_id: option[0].id }])]);
-  return { kind: 'ask', ...asked, user_message: text, reply_required: true, instruction: `This turn's text is the user's reply to this pending ask: do not ask it again. Map user_message to the options and run \`node .harness/scripts/harness.mjs reply --text <user_message verbatim> (--intent <option id|approve|recommended> | --choices <JSON>)\`, or \`reply --revise-text <user_message verbatim> --revise-stage <stage-id>\` for free text that revises.` };
+  return { kind: 'ask', ...asked, user_message: text, reply_required: true, instruction: `This turn's text is the user's reply to this pending ask: do not ask it again. Map user_message to the options and run \`node .harness/scripts/harness.mjs reply --text <user_message verbatim> (--intent <option id|approve|recommended> | --choices '[{"question_id":"<id>","option_id":"<id>"}]')\`, or \`reply --revise-text <user_message verbatim> --revise-stage <stage-id>\` for free text that revises.` };
 }
 
 // A recover never asks the orchestrator for a tool its lock forbids (ADR-016 D9): its next is harness.mjs next|reply only.

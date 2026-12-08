@@ -209,6 +209,45 @@ test('13 questions are asked in batches of 4, 4, 4, 1 and only the last reply re
   assert.match(input.find((a) => a.question_id.endsWith(':13')).answer, /저장하지 않고/);
 });
 
+// E2E 2026-12-08 finding 5: an object map of choices was silently ignored and the same ask came back as clarification_needed.
+async function batchedAsk(t) {
+  const { workspace, submitStage, specPath } = await consumerWorkflow(t, REQUEST);
+  const first = harness(workspace, ['next']);
+  assert.equal(bindAs(workspace, first.execution_id).status, 0);
+  await submitStage({ stage: first.stage_id, started: first }, { status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '질문 13건', files: { [specPath('stakeholder-analysis.md')]: stakeholderAnalysisDocument(REQUEST) }, questions: thirteen() });
+  return { workspace, step: harness(workspace, ['next']) };
+}
+
+test('reply accepts --choices as an object map of question_id to option_id and advances to the next batch', async (t) => {
+  const { workspace, step } = await batchedAsk(t);
+  assert.deepEqual(step.batch, { index: 1, total: 4 });
+  const map = Object.fromEntries(step.questions.map((q) => [q.question_id, 'keep_input']));
+  const text = '모두 입력 유지';
+  await codexUserPrompt(workspace, text, { prefix: '' });
+  const after = harness(workspace, ['reply', '--text', text, '--choices', JSON.stringify(map)]);
+  assert.equal(after.kind, 'ask', JSON.stringify(after).slice(0, 800));
+  assert.deepEqual(after.batch, { index: 2, total: 4 });
+});
+
+test('reply with an unknown option id returns a choices format error listing valid ids and keeps the pending ask', async (t) => {
+  const { workspace, step } = await batchedAsk(t);
+  const pendingFile = join(workspace, '.io/runtime/orchestrator/next-pending.json');
+  const before = await readFile(pendingFile, 'utf8').catch(() => null);
+  const text = '1번은 아무거나';
+  await codexUserPrompt(workspace, text, { prefix: '' });
+  const bad = harness(workspace, ['reply', '--text', text, '--choices', JSON.stringify({ [step.questions[0].question_id]: 'nope' })]);
+  assert.equal(bad.kind, 'format_error', JSON.stringify(bad).slice(0, 800));
+  assert.equal(bad.code, 'CHOICES_INVALID');
+  const message = JSON.stringify(bad);
+  assert.match(message, /question_id/);
+  for (const q of step.questions) assert.ok(message.includes(q.question_id), q.question_id);
+  assert.match(message, /keep_input/);
+  if (before !== null) assert.equal(await readFile(pendingFile, 'utf8'), before);
+  const again = harness(workspace, ['next']);
+  assert.deepEqual(again.batch, { index: 1, total: 4 });
+  assert.deepEqual(again.questions.map((q) => q.question_id), step.questions.map((q) => q.question_id));
+});
+
 test('the legacy harness-stage prompt still launches through admission', async (t) => {
   const { workspace } = await consumerWorkflow(t, REQUEST, { provider: 'claude-code' });
   const { admitStageDispatch } = await import(join(workspace, '.harness/src/workflow/claude-stage-dispatch.mjs'));
