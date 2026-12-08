@@ -81,9 +81,9 @@ test('installed to-ticket completion preserves its owned worktree and visible ar
     const settledState = JSON.parse(await readFile(statePath, 'utf8'));
     // ADR-016 D3c: the runner publishes after the approved to-ticket and records it on that entry.
     settledState.stages['to-ticket'].publication = { status: 'completed', to_ticket_execution_id: settledState.stages['to-ticket'].execution_id, published_issues: [] };
-    for (const stage of [...TACTICAL_DESIGN_STAGES, 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data']) settledState.stages[stage] = { status: 'completed', code: 'OK', execution_id: `seeded-${stage}`, finished_at: new Date(0).toISOString(), result_ref: `runtime/executions/${stage}/result.json`, ...(stage === 'aggregate-design' || stage === 'context-boundary' ? { merged_duties: true } : {}) };
-    await mkdir(join(tree.session_directory, 'runtime/executions/tactical-ui'), { recursive: true });
-    await writeFile(join(tree.session_directory, 'runtime/executions/tactical-ui/result.json'), JSON.stringify({ artifacts: [], summary: 'UI 없음' }));
+    for (const stage of [...TACTICAL_DESIGN_STAGES, 'interface']) settledState.stages[stage] = { status: 'completed', code: 'OK', execution_id: `seeded-${stage}`, finished_at: new Date(0).toISOString(), result_ref: `runtime/executions/${stage}/result.json`, ...(stage === 'aggregate-design' || stage === 'context-boundary' ? { merged_duties: true } : {}) };
+    await mkdir(join(tree.session_directory, 'runtime/executions/interface'), { recursive: true });
+    await writeFile(join(tree.session_directory, 'runtime/executions/interface/result.json'), JSON.stringify({ artifacts: [], summary: 'UI 없음' }));
     await writeFile(statePath, JSON.stringify(settledState, null, 2));
 
     const completionPath = execFileSync(process.execPath, [join(tree.workspace, '.harness/scripts/harness-session-output.mjs'), '--root', tree.workspace, '--path', 'runtime/to-ticket/completion-state.json'], { cwd: tree.workspace, encoding: 'utf8' }).trim();
@@ -112,7 +112,7 @@ test('installed to-ticket completion preserves its owned worktree and visible ar
     assert.equal(JSON.parse(await readFile(statePath, 'utf8')).current_stage, 'to-ticket');
     const progress = JSON.parse(await readFile(join(tree.session_directory, 'runtime/orchestrator/progress.json'), 'utf8'));
     assert.equal(progress.status, 'completed');
-    assert.equal(progress.counts.completed, 3 + TACTICAL_DESIGN_STAGES.length + 4, 'three recorded stages and the settled design and decision stages');
+    assert.equal(progress.counts.completed, 3 + TACTICAL_DESIGN_STAGES.length + 1, 'three recorded stages, the settled design stages and the interface decision stage');
     execFileSync(process.execPath, [...args, '--final-workflow'], { cwd: tree.workspace });
     assert.equal(JSON.parse(await readFile(statePath, 'utf8')).status, 'completed');
     assert.deepEqual(completed.worktree_retained, { state: 'preserved', workspace_root: tree.workspace });
@@ -165,7 +165,7 @@ test('installed to-ticket completion preserves its owned worktree and visible ar
       'docs/plans/calculator/replacement.md': '# Replacement plan\n',
     })) await writeFile(join(tree.workspace, path), content);
     restartState.stages['to-ticket'] = { ...restartState.stages['to-ticket'], status: 'failed', execution_id: 'failed-to-ticket', code: 'EXECUTION_ERROR', result_ref: undefined, native_managed: true, native_finished: true };
-    // The user approves tactical-data's current result in the owner conversation; every to-ticket start below passes that reply verbatim.
+    // The user approves interface's current result in the owner conversation; every to-ticket start below passes that reply verbatim.
     const designApproval = '데이터 설계 확인했습니다. 이대로 ticket 분할을 진행해 주세요';
     const { bindOrchestratorSession } = await import(`file://${join(tree.workspace, '.harness/src/workflow/startup-state.mjs')}`);
     await bindOrchestratorSession({ root: tree.workspace, provider: 'codex', sessionId: tree.worktree_id });
@@ -178,7 +178,7 @@ test('installed to-ticket completion preserves its owned worktree and visible ar
     assert.match(prepareTicket().stderr, /TECHNOLOGY_COVERAGE_MISSING/);
     assert.match(prepareTicket('--restart', 'true').stderr, /Restart requires a waiting or failed to-ticket stage/);
     const staleState = structuredClone(restartState);
-    staleState.stages['to-ticket'].stale = { owner_stage: 'tactical-technology', blocked_stage: 'tactical-data', rerun_order: ['tactical-technology', 'tactical-data', 'to-ticket'] };
+    staleState.stages['to-ticket'].stale = { owner_stage: 'interface', blocked_stage: 'to-ticket', rerun_order: ['interface', 'to-ticket'] };
     await writeFile(statePath, JSON.stringify(staleState));
     assert.match(prepareTicket('--restart', 'true').stderr, /TECHNOLOGY_COVERAGE_MISSING/);
     await writeFile(statePath, JSON.stringify(restartState, null, 2));
