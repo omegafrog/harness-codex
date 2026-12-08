@@ -239,8 +239,22 @@ function questionBatch(stageId, state, questions) {
   return {
     questions: compactQuestions(batch),
     batch: { index, total },
-    instruction: `Show these questions in Korean (batch ${index} of ${total}; one AskUserQuestion call), then run \`node .harness/scripts/harness.mjs reply --text <verbatim> (--intent recommended | --choices '[{"question_id":"<id>","option_id":"<id>"}]')\` for this batch only.`,
+    instruction: batchInstruction(stageId, index, total, batch, false),
   };
+}
+
+// E2E 2026-12-08 finding 6: a fresh session that re-runs `next` with the user's answer as its turn text must pass that answer
+// via reply instead of asking again; whether the turn answers the questions is the orchestrator's call, never the runner's.
+const REPLY_CMD = `\`node .harness/scripts/harness.mjs reply --text <verbatim> (--intent recommended | --choices '[{"question_id":"<id>","option_id":"<id>"}]')\``;
+function batchInstruction(stageId, index, total, batch, shown) {
+  const ids = batch.map((question) => question.question_id).join('\n');
+  const same = (asked) => asked?.stage_id === stageId && asked?.batch?.index === index && (asked.questions || []).map((question) => question.question_id).join('\n') === ids;
+  const last = readJson(lastReplyPath);
+  const undeclared = last?.handled_as?.reason === 'no_choices_declared' && same(last.asked)
+    ? ' The previous reply was not recorded because it declared no choices; the runner did not judge the user\'s words. Declare one choice per question with --choices.'
+    : '';
+  if (!shown) return `Show these questions in Korean (batch ${index} of ${total}; one AskUserQuestion call), then run ${REPLY_CMD} for this batch only.${undeclared}`;
+  return `These questions (batch ${index} of ${total}) were already shown. If this turn's user message answers them, pass it now verbatim: run ${REPLY_CMD} for this batch only, declaring the option id of each question. Show the questions in Korean (one AskUserQuestion call) only when the user has not answered them.${undeclared}`;
 }
 
 // E2E 2026-12-08 finding 1 (ADR-016 D1/D7): before any workflow exists the runner owns the worktree choice. `next --request`
@@ -325,6 +339,7 @@ async function next() {
     return saved ? spawnOf(saved) : recover('NO_WORKER', `${stageId} is running without a worker and was not launched by harness.mjs.`);
   }
   const pending = readJson(pendingPath);
+  if (pending?.batch && pending.stage_id === stageId) return { kind: 'ask', ...pending, instruction: batchInstruction(stageId, pending.batch.index, pending.batch.total, pending.questions || [], true) };
   if (pending) return { kind: 'ask', ...pending };
   if (stageId === 'workflow-compose' || !stageId) return launch(PRE_SPEC_STAGES.find((id) => !isCurrentStage(state.stages?.[id])));
   // ADR-016 D3c: tracker publication runs in-process after the user's recorded approval; the plan set id is the
@@ -401,6 +416,11 @@ async function reply(rawArgs) {
     if (intent === 'retry') { writeJson(gateRepairsPath, { ...repairs, [asked.stage_id]: 0 }); return next(); }
     if (readState()?.stages?.[asked.stage_id]?.status === 'running') native(['fail', '--execution-id', asked.execution_id, '--reason', 'user stopped after gate repair exhausted']);
     return recover('STOPPED_BY_USER', `${asked.stage_id} was stopped by the user after repeated gate rejections.`, 'Tell the user the workflow is paused; when they want to continue, run `node .harness/scripts/harness.mjs next`.');
+  }
+  const declared = replyOf(args);
+  if (asked?.batch && (asked.questions || []).length > 1 && declared.choices === null && !declared.revise_stage && declared.intent !== 'recommended') {
+    writeJson(lastReplyPath, { at: new Date().toISOString(), asked, reply: declared, handled_as: { status: 'not_recorded', reason: 'no_choices_declared', stage_id: asked.stage_id ?? null } });
+    return recover('CHOICES_REQUIRED', 'The reply was not recorded: this batch has several questions and no --choices were declared. The runner did not judge the user\'s words.', `Declare one choice per question of the pending ask: run ${REPLY_CMD} with the same verbatim text.`);
   }
   const run = native(['answer', ...batchAnswerArgs(asked, args)]);
   writeJson(lastReplyPath, { at: new Date().toISOString(), asked, reply: replyOf(args), handled_as: run.ok ? { status: run.out.status ?? null, stage_id: run.out.stage_id ?? asked?.stage_id ?? null } : { status: 'rejected', reason: String(run.out?.message || run.error).slice(0, 500) } });

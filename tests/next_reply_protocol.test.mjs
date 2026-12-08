@@ -440,3 +440,32 @@ test('a runner-spawned worker finish carries no questions and next asks them in 
   assert.ok(asked.questions.length <= 4);
   assert.deepEqual(asked.batch, { index: 1, total: 2 });
 });
+
+// E2E 2026-12-08 finding 6: a fresh session re-ran `next` with the user's answer as its turn text, read a stale
+// clarification_needed as the runner judging that answer, and asked again. A re-shown ask says to pass this turn's
+// answer via reply with the exact choices shape. A reply without declared choices is not recorded; its handled_as is
+// kept in `conversation` with a reason (the simpler consistent option), so it never reads as a judgment of a new answer.
+test('a re-returned ask tells a fresh session to pass this turn answer via reply with the exact choices shape', async (t) => {
+  const { workspace, step } = await batchedAsk(t);
+  assert.doesNotMatch(step.instruction, /this turn/i);
+  const again = harness(workspace, ['next']);
+  assert.deepEqual(again.batch, step.batch);
+  assert.match(again.instruction, /this turn/i);
+  assert.match(again.instruction, /reply --text/);
+  assert.ok(again.instruction.includes('[{"question_id":"<id>","option_id":"<id>"}]'), again.instruction);
+  assert.ok(!again.instruction.includes('<JSON>'));
+  assert.ok(JSON.stringify(again).length < 8192);
+});
+
+test('a text-only reply on a multi-question batch is not recorded and handled_as says choices were not declared', async (t) => {
+  const { workspace, step } = await batchedAsk(t);
+  const text = '1. 입력 유지\n2. 입력 유지';
+  await codexUserPrompt(workspace, text, { prefix: '' });
+  const out = harness(workspace, ['reply', '--text', text]);
+  assert.match(JSON.stringify(out), /declare/i, JSON.stringify(out).slice(0, 800));
+  const again = harness(workspace, ['next']);
+  assert.deepEqual(again.batch, step.batch);
+  assert.equal(again.conversation.handled_as.reason, 'no_choices_declared', JSON.stringify(again.conversation));
+  assert.match(again.instruction, /did not judge/);
+  assert.match(again.instruction, /declare/i);
+});
