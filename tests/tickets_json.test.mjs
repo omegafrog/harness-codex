@@ -70,3 +70,20 @@ test('nextReadyTicket reads both files and planDependencies prefers tickets.json
   assert.equal(nextReadyTicket(root, 'set-a'), null);
   assert.deepEqual([...await planDependencies(root, 'set-a', ['t1', 't2'])], [['t1', []], ['t2', ['t1']]]);
 });
+
+test('a completed to-ticket finish without a valid tickets.json is refused with a gate-error', async () => {
+  const { evaluateTicketsJsonGate } = await import('../.harness/src/workflow/tickets-json.mjs');
+  const root = await mkdtemp(join(tmpdir(), 'tickets-gate-'));
+  const args = { root, input: { skill: 'to-ticket' }, envelope: { status: 'completed' }, planSetId: 'set-a' };
+  const shape = (gate) => { assert.equal(gate.ok, false); for (const error of gate.errors) { assert.ok(GATE_ERROR_CODES[error.code]); assert.ok(error.why && error.fix); } return gate.errors.map((error) => error.code); };
+  assert.deepEqual(shape(await evaluateTicketsJsonGate(args)), ['TICKETS_JSON_INVALID']);
+  await mkdir(join(root, 'docs/plans/set-a'), { recursive: true });
+  await writeFile(join(root, 'docs/plans/set-a/tickets.json'), '{ not json');
+  assert.deepEqual(shape(await evaluateTicketsJsonGate(args)), ['TICKETS_JSON_INVALID']);
+  await writeFile(join(root, 'docs/plans/set-a/tickets.json'), JSON.stringify(doc([ticket('t1', ['BIZ-01'], ['t9'])])));
+  assert.ok(shape(await evaluateTicketsJsonGate(args)).includes('TICKETS_DEPENDENCY_UNKNOWN'));
+  await writeFile(join(root, 'docs/plans/set-a/tickets.json'), JSON.stringify(doc([ticket('t1', ['BIZ-01'])])));
+  assert.deepEqual(await evaluateTicketsJsonGate(args), { ok: true });
+  assert.equal(await evaluateTicketsJsonGate({ ...args, envelope: { status: 'blocked' } }), null);
+  assert.equal(await evaluateTicketsJsonGate({ ...args, input: { skill: 'requirements' } }), null);
+});

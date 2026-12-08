@@ -757,6 +757,12 @@ try {
           : freezeFailureInstruction(freeze);
         deterministicFailures.push({ gate: 'design_freeze_check', stage: freeze.stage, errors: freeze.errors, instruction: freezeInstruction });
       }
+      // ADR-016 D14: to-ticket completes only with a valid tickets.json.
+      const { evaluateTicketsJsonGate } = await import('../../.harness/src/workflow/tickets-json.mjs');
+      const ticketsGate = await evaluateTicketsJsonGate({ root, input, envelope: raw, planSetId });
+      if (ticketsGate && !ticketsGate.ok) {
+        deterministicFailures.push({ gate: 'tickets_json_check', stage: ticketsGate.stage, errors: ticketsGate.errors, instruction: `Stage to-ticket must leave a valid docs/plans/${planSetId}/tickets.json. Fix every finding, then submit again.` });
+      }
     } catch (error) {
       if (!deterministicFailures.length) throw error;
     }

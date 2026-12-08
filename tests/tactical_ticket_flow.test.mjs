@@ -202,7 +202,7 @@ test('tactical-to-code runs the decisions, the ticket split, approved publicatio
   assert.match(treeGit('status', '--porcelain', '--untracked-files=all'), /\?\? docs\/specs\/other-plan\/tactical-design\.md/);
   await rm(join(workspace, otherPlan));
   const plans = join('docs/plans', planSetId);
-  for (const [name, content] of [['plans.md', INDEX], ['auth-visitor-check.md', TICKET('방문자 확인', '인증', 'BIZ-01', 'INV-01')], ['post-write.md', TICKET('게시글 작성', '커뮤니티', 'BIZ-02', 'INV-02', 'auth-visitor-check')]]) {
+  for (const [name, content] of [['plans.md', INDEX], ['auth-visitor-check.md', TICKET('방문자 확인', '인증', 'BIZ-01', 'INV-01')], ['post-write.md', TICKET('게시글 작성', '커뮤니티', 'BIZ-02', 'INV-02', 'auth-visitor-check')], ['tickets.json', JSON.stringify({ schema_version: 1, plan_set_id: planSetId, tickets: [{ id: 'auth-visitor-check', title: '방문자 확인', biz_ids: ['BIZ-01'], depends_on: [], done_when: ['방문자를 확인한다'] }, { id: 'post-write', title: '게시글 작성', biz_ids: ['BIZ-02'], depends_on: ['auth-visitor-check'], done_when: ['게시글을 작성한다'] }] })]]) {
     await mkdir(join(workspace, plans), { recursive: true });
     await writeFile(join(workspace, plans, name), content);
   }
@@ -228,7 +228,7 @@ test('tactical-to-code runs the decisions, the ticket split, approved publicatio
   const finished = JSON.parse(finishStage(ticketStage).stdout);
   assert.equal(finished.status, 'completed', JSON.stringify(finished));
   assert.notEqual(treeGit('rev-parse', 'HEAD').trim(), before);
-  assert.deepEqual(treeGit('show', '--name-only', '--format=', 'HEAD').trim().split('\n').sort(), [`${plans}/auth-visitor-check.md`, `${plans}/plans.md`, `${plans}/post-write.md`], 'only the ticket documents are committed');
+  assert.deepEqual(treeGit('show', '--name-only', '--format=', 'HEAD').trim().split('\n').sort(), [`${plans}/auth-visitor-check.md`, `${plans}/plans.md`, `${plans}/post-write.md`, `${plans}/tickets.json`], 'only the ticket documents are committed');
   assert.equal(treeGit('status', '--porcelain', '--untracked-files=all').trim(), '', 'the ticket documents are project-owned and visible to Git once committed');
 
   // Publication needs the user's own reply to the reviewed plan set.

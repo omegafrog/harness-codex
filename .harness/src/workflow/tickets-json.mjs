@@ -101,3 +101,18 @@ export function nextReadyTicket(root, planSetId) {
   const done = new Map(tickets.tickets.map((ticket) => [ticket.id, ticketDone(ticket, requirements)]));
   return readyTickets(tickets.tickets, done)[0] ?? null;
 }
+
+// ADR-016 D14: a completed to-ticket finish needs a valid tickets.json; a missing or invalid file is a gate rejection.
+export async function evaluateTicketsJsonGate({ root, input, envelope, planSetId }) {
+  if (input?.skill !== 'to-ticket' || envelope?.status !== 'completed' || !planSetId) return null;
+  const path = ticketsJsonPath(planSetId);
+  const reject = (why, fix) => ({ ok: false, stage: 'to-ticket', errors: [gateError({ code: 'TICKETS_JSON_INVALID', path, why, fix })] });
+  let tickets;
+  try { tickets = await readTicketsJson(root, planSetId); } catch (error) {
+    return reject(`${path} is not valid JSON (${error.message})`, `Write ${path} again as one valid JSON document`);
+  }
+  if (!tickets) return reject(`${path} is missing`, `Write ${path} as { schema_version: ${TICKETS_JSON_SCHEMA_VERSION}, plan_set_id, tickets: [{ id, title, biz_ids, depends_on, done_when }] } with one entry per ticket`);
+  const requirements = await readRequirementsJson(root, planSetId).catch(() => null);
+  const errors = validate(tickets, { path, requirements });
+  return errors.length ? { ok: false, stage: 'to-ticket', errors } : { ok: true };
+}
