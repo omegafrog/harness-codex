@@ -15,6 +15,7 @@ import { WORKTREE_STAGE, MERGED_STAGE_PARTS, REQUIREMENTS_STAGES, TACTICAL_DESIG
 import { MODELS, SETUP, STAGE_TIERS, consumerWorkflow, gitIn, sourceRoot, stakeholderAnalysisDocument } from './support/consumer-workflow.mjs';
 import { withDecisionContext } from './support/decision-question.mjs';
 import { codexUserPrompt } from './support/codex-user-prompt.mjs';
+import { tacticalDesignFixture } from './support/domain-model-fixture.mjs';
 
 const TEMPLATE = '.harness/internal-skills/requirements-fix/references/template.md';
 // ADR-016 D3a: the guides and the workflow map still describe the parts the merged stages run in order.
@@ -526,7 +527,8 @@ test('the requirements stages run in order as workflow stages and the tactical d
   const fresh = invoke(workspace, 'harness-prepare-input.mjs', ['--verbose', '--stage-id', 'requirements']);
   assert.equal(fresh.input.context.transition.from_stage, 'discover');
 
-  const fixedDocument = (rule) => `# 요구사항 명세\n\n- 상태: fixed\n\n### BIZ-01 게시글 삭제 (SD-01)\n\n- 업무 규칙: INV-01 ${rule}\n`;
+  // Without the `## 2. 업무` heading the document predates the requirements recheck, so approval needs no recheck rows.
+  const fixedDocument = (rule) => tacticalDesignFixture({ rule }).requirements.replace('## 2. 업무\n\n', '');
   const initialRule = '작성자만 자기 글을 삭제한다.';
   await runStage('requirements', { files: { [requirements]: fixedDocument(initialRule) }, artifacts: [artifact(requirements, 'requirements')] });
   const firstApprovalArgs = await flow.approveRequirements('첫 번째 요구사항을 승인합니다');
@@ -534,7 +536,7 @@ test('the requirements stages run in order as workflow stages and the tactical d
   const tacticalDesign = specPath('tactical-design.md');
   const design = await runStage('tactical-design', {
     extraArgs: firstApprovalArgs,
-    files: { [tacticalDesign]: '# 전술 설계\n\n## 1. Domain Model\n\nBIZ-01 / INV-01 게시글 삭제\n' },
+    files: { [tacticalDesign]: tacticalDesignFixture().document },
     artifacts: [artifact(tacticalDesign, 'tactical_design')],
   });
   const applicationFile = '.harness/agents/EXEC.md';
@@ -542,7 +544,7 @@ test('the requirements stages run in order as workflow stages and the tactical d
   const headBeforeRevision = treeGit('rev-parse', 'HEAD');
   const designBeforeRevision = await readFile(join(workspace, tacticalDesign), 'utf8');
   const requirementsBeforeRevision = await readFile(join(workspace, requirements), 'utf8');
-  assert.ok(requirementsBeforeRevision.includes(`- 업무 규칙: INV-01 ${initialRule}`));
+  assert.ok(requirementsBeforeRevision.includes(`INV-01 ${initialRule}`));
   const gitBeforeRevision = treeGit('status', '--short', '--untracked-files=all');
   assert.match(gitBeforeRevision, / M \.harness\/agents\/EXEC\.md/);
   const revise = '작성자와 운영자가 각자 권한에 따라 지울 수 있게 고쳐 줘';
