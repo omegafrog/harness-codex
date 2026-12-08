@@ -28,7 +28,7 @@ test('6.6 is required at requirements-fix completion: a table of judged rows or 
   assert.deepEqual(codes(check(doc(gapTable(['GAP-01', 'BIZ-01', 'low', '목록 정렬이 어떤지', '기본값', 'INV-03'])))), []);
   assert.deepEqual(codes(check(doc(gapTable(['GAP-01', 'BIZ-01', 'high', '주문을 누르면 무엇이 보이는지', '해당 없음', '이 업무는 목록만 보이고 주문을 누르는 동작을 다루지 않는다'])))), []);
   assert.deepEqual(codes(check(doc(''))), ['GAP_REVIEW_INCOMPLETE'], 'the section is required');
-  assert.equal(check(doc('')).errors[0].owner_stage, 'requirements-fix');
+  assert.equal(check(doc('')).errors[0].owner_stage, 'requirements', 'gate findings name the merged stage');
   const bad = (...row) => check(doc(gapTable(row)));
   assert.deepEqual(codes(bad('GAP-01', 'BIZ-01', 'low', '추측', '확정', '요청 원문')), ['GAP_REVIEW_INCOMPLETE'], 'no id cited');
   assert.deepEqual(codes(bad('GAP-01', 'BIZ-01', 'low', '추측', '확정', 'INV-09')), ['GAP_REVIEW_INCOMPLETE'], 'an id of nowhere');

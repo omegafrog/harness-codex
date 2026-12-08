@@ -188,7 +188,7 @@ test('a BIZ field is written once: a second field of the same name is rejected, 
   // The E2E defect: event-storming appended a second 업무 규칙 and 예외 시나리오 to BIZ-03 instead of filling them in place.
   const appended = biz('- 업무 규칙:\n  - INV-01 규칙 — 출처: answers.json `q:1`\n- 예외 시나리오:\n  - EX-02 로그인 실패를 알린다\n');
   const failed = checkRequirementsDocument({ requirements: `# 요구사항 명세\n\n${appended}\n${other}`, stage: 'event-storming' });
-  assert.deepEqual(failed.errors.map(({ code, id, owner_stage }) => [code, id, owner_stage]), [['DUPLICATE_FIELD', 'BIZ-03', 'event-storming'], ['DUPLICATE_FIELD', 'BIZ-03', 'event-storming']]);
+  assert.deepEqual(failed.errors.map(({ code, id, owner_stage }) => [code, id, owner_stage]), [['DUPLICATE_FIELD', 'BIZ-03', 'discover'], ['DUPLICATE_FIELD', 'BIZ-03', 'discover']]);
   assert.match(failed.errors[0].message, /업무 규칙" 2 times/);
   assert.match(failed.errors[0].message, /@@ ### BIZ-03/);
   const na = (axis) => `| BIZ-03 | ${axis} | 전체 | 해당 없음 | 로그인은 이 항목을 따로 정하지 않는 업무다 |`;

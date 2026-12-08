@@ -6,7 +6,7 @@ import { findExecutionInput } from './execution-input.mjs';
 import { join } from 'node:path';
 import { clean, outsideFences, parseTables, planSetDocument, readContextAllocation, stakeholderAnalysisSkipped } from './domain-model-gate.mjs';
 import { ACCESS_KIND, openFactRows } from './stakeholder-analysis-gate.mjs';
-import { REQUIREMENTS_STAGES, WORKTREE_STAGE, isCurrentStage, mergedStageId, stageCovers, migrateMergedRequirementsStages } from './worktree-stages.mjs';
+import { REQUIREMENTS_STAGES, WORKTREE_STAGE, isCurrentStage, canonicalStageId, mergedStageId, stageCovers, migrateMergedRequirementsStages } from './worktree-stages.mjs';
 import { specArtifactPath } from './worktrees.mjs';
 import { bizMarkdownMismatch } from './requirements-json.mjs';
 
@@ -109,11 +109,11 @@ const OLD_SHAPE = 'The `### 6.5 조회·표시 점검` table has no 자료 colum
 // Legacy shape only (kept for allowLegacy and for bounded-context, which checks a table that exists).
 export function displayCoverageErrors({ requirements, lines = outsideFences(requirements), required = true }) {
   const tables = parseTables(requirements).filter(isDisplayTable);
-  if (!tables.length) return required ? [{ code: 'DECISION_COVERAGE_INCOMPLETE', message: 'requirements.md has no `### 6.5 조회·표시 점검` table (BIZ | 자료 | 항목 | 판정 | 근거). Add one row per BIZ for each of: ' + DISPLAY_ITEMS.join(', ') + ' (데이터 출처 and 불러오기 실패 once per resource the BIZ needs). Ask every unresolved row as a concrete question in one USER_DECISION_REQUIRED batch; ask only the high-impact ones (grilling GUIDE, Decide whether to ask).', owner_stage: WORKTREE_STAGE.REQUIREMENTS_FIX }] : [];
+  if (!tables.length) return required ? [{ code: 'DECISION_COVERAGE_INCOMPLETE', message: 'requirements.md has no `### 6.5 조회·표시 점검` table (BIZ | 자료 | 항목 | 판정 | 근거). Add one row per BIZ for each of: ' + DISPLAY_ITEMS.join(', ') + ' (데이터 출처 and 불러오기 실패 once per resource the BIZ needs). Ask every unresolved row as a concrete question in one USER_DECISION_REQUIRED batch; ask only the high-impact ones (grilling GUIDE, Decide whether to ask).', owner_stage: WORKTREE_STAGE.REQUIREMENTS }] : [];
   const errors = [];
-  const report = (id, message) => errors.push({ code: 'DECISION_COVERAGE_INCOMPLETE', id, message, owner_stage: WORKTREE_STAGE.REQUIREMENTS_FIX });
+  const report = (id, message) => errors.push({ code: 'DECISION_COVERAGE_INCOMPLETE', id, message, owner_stage: WORKTREE_STAGE.REQUIREMENTS });
   // A table of the old shape is refused at requirements-fix completion and exempt at bounded-context completion like the other 6.5 rules.
-  if (tables.some((table) => !table.header.includes('자료'))) return required ? [{ code: 'DECISION_COVERAGE_INCOMPLETE', message: OLD_SHAPE, owner_stage: WORKTREE_STAGE.REQUIREMENTS_FIX }] : [];
+  if (tables.some((table) => !table.header.includes('자료'))) return required ? [{ code: 'DECISION_COVERAGE_INCOMPLETE', message: OLD_SHAPE, owner_stage: WORKTREE_STAGE.REQUIREMENTS }] : [];
   const rows = tables.flatMap((table) => table.rows);
   const blocks = bizBlocks(lines);
   for (const row of rows) {
@@ -176,8 +176,8 @@ const NEW_65 = 'requirements.md has no `### 6.5 업무 결정 점검` table (BIZ
 export function decisionCoverageErrors({ requirements, lines = outsideFences(requirements), required = true }) {
   const tables = parseTables(requirements).filter(isDecisionTable);
   const errors = [];
-  const report = (id, message) => errors.push({ code: 'DECISION_COVERAGE_INCOMPLETE', id, message, owner_stage: WORKTREE_STAGE.REQUIREMENTS_FIX });
-  if (!tables.length) return required ? [{ code: 'DECISION_COVERAGE_INCOMPLETE', message: NEW_65, owner_stage: WORKTREE_STAGE.REQUIREMENTS_FIX }] : [];
+  const report = (id, message) => errors.push({ code: 'DECISION_COVERAGE_INCOMPLETE', id, message, owner_stage: WORKTREE_STAGE.REQUIREMENTS });
+  if (!tables.length) return required ? [{ code: 'DECISION_COVERAGE_INCOMPLETE', message: NEW_65, owner_stage: WORKTREE_STAGE.REQUIREMENTS }] : [];
   const rows = tables.flatMap((table) => table.rows);
   const blocks = bizBlocks(lines);
   for (const row of rows) {
@@ -224,7 +224,7 @@ export function coverage65Errors({ requirements, lines, stage, allowLegacy = fal
   if (shape === 'new') return decisionCoverageErrors({ requirements, lines, required: true });
   if (shape === 'legacy' && (allowLegacy || !fixing)) return displayCoverageErrors({ requirements, lines, required: true });
   if (!fixing) return [];
-  return [{ code: 'DECISION_COVERAGE_INCOMPLETE', message: shape === 'none' ? NEW_65 : `The \`### 6.5\` table is of an older shape (${shape === 'legacy' ? 'BIZ | 자료 | 항목' : 'BIZ | 항목'}). ${NEW_65}`, owner_stage: WORKTREE_STAGE.REQUIREMENTS_FIX }];
+  return [{ code: 'DECISION_COVERAGE_INCOMPLETE', message: shape === 'none' ? NEW_65 : `The \`### 6.5\` table is of an older shape (${shape === 'legacy' ? 'BIZ | 자료 | 항목' : 'BIZ | 항목'}). ${NEW_65}`, owner_stage: WORKTREE_STAGE.REQUIREMENTS }];
 }
 
 // `### 6.6 빈틈 검토`: one row per gap the independent requirements_gap_reviewer returned (GAP | BIZ | 영향 | 추측해야 하는 것 | 처리 | 근거),
@@ -236,7 +236,7 @@ const isLegacyGapTable = (table) => GAP_COLUMNS.every((column) => table.header.i
 const GAP_HEADING = /^###[ \t]+6\.6\b/;
 export function gapReviewErrors({ requirements, lines = outsideFences(requirements), required = true, allowLegacy = false }) {
   const start = lines.findIndex((line) => GAP_HEADING.test(line));
-  const report = (id, message) => ({ code: 'GAP_REVIEW_INCOMPLETE', ...(id ? { id } : {}), message, owner_stage: WORKTREE_STAGE.REQUIREMENTS_FIX });
+  const report = (id, message) => ({ code: 'GAP_REVIEW_INCOMPLETE', ...(id ? { id } : {}), message, owner_stage: WORKTREE_STAGE.REQUIREMENTS });
   if (start < 0) return required ? [report(null, 'requirements.md has no `### 6.6 빈틈 검토` section. Run the independent requirements_gap_reviewer, then add one row per gap it returned (GAP | BIZ | 영향 | 추측해야 하는 것 | 처리 | 근거; 영향 is the reviewer\'s high or low; 처리 확정 citing ids defined in that BIZ, 기본값 for a low gap only, or 해당 없음 with a business reason), or the single line `없음 — <the reviewer ran and no guess is left>`. Ask each high gap in the one USER_DECISION_REQUIRED batch (grilling GUIDE, Decide whether to ask).')] : [];
   const end = lines.findIndex((line, index) => index > start && SECTION_END.test(line));
   const body = lines.slice(start + 1, end < 0 ? lines.length : end).join('\n');
@@ -272,13 +272,13 @@ function legacyGapErrors({ older, lines }) {
   const seen = new Set();
   for (const row of older) {
     const id = clean(row.GAP), biz = clean(row.BIZ), block = blocks.find((item) => item.id === biz);
-    const fail = (message) => errors.push({ code: 'GAP_REVIEW_INCOMPLETE', id: id || biz, message: `6.6 ${id || '(no GAP id)'} (${biz || 'no BIZ'}): ${message}`, owner_stage: WORKTREE_STAGE.REQUIREMENTS_FIX });
+    const fail = (message) => errors.push({ code: 'GAP_REVIEW_INCOMPLETE', id: id || biz, message: `6.6 ${id || '(no GAP id)'} (${biz || 'no BIZ'}): ${message}`, owner_stage: WORKTREE_STAGE.REQUIREMENTS });
     if (!/^GAP-\d+$/.test(id) || seen.has(id)) { fail(seen.has(id) ? 'the GAP id is used twice.' : 'the GAP id must look like GAP-01.'); continue; }
     seen.add(id);
     if (!block) { fail('the BIZ is not a BIZ of this document.'); continue; }
     if (!clean(row['추측해야 하는 것'])) { fail('says nothing about what an implementer would have to guess.'); continue; }
     const problem = judgmentProblem(block, clean(row['처리']), clean(row['근거']), `6.6 ${id} (${biz}): `);
-    if (problem) errors.push({ code: 'GAP_REVIEW_INCOMPLETE', id, message: problem.replace('판정', '처리'), owner_stage: WORKTREE_STAGE.REQUIREMENTS_FIX });
+    if (problem) errors.push({ code: 'GAP_REVIEW_INCOMPLETE', id, message: problem.replace('판정', '처리'), owner_stage: WORKTREE_STAGE.REQUIREMENTS });
   }
   return errors;
 }
@@ -289,7 +289,7 @@ export function checkRequirementsDocument({ requirements, stage, complete = fals
   const coverage = complete && (stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) || stage === WORKTREE_STAGE.BOUNDED_CONTEXT)
     && lines.some((line) => /^## 2\. 업무\s*$/.test(line));
   const identifiers = new Set();
-  const report = (code, message) => errors.push({ code, id: biz, message, owner_stage: code === 'DUPLICATE_FIELD' ? stage : WORKTREE_STAGE.REQUIREMENTS_FIX });
+  const report = (code, message) => errors.push({ code, id: biz, message, owner_stage: code === 'DUPLICATE_FIELD' ? canonicalStageId(stage) : WORKTREE_STAGE.REQUIREMENTS_FIX });
   let biz = null;
   let hasBusiness = false;
   let fields = new Map();
@@ -347,9 +347,9 @@ export function checkRequirementsDocument({ requirements, stage, complete = fals
   for (const row of facts ?? []) {
     const id = clean(row.ID);
     if (clean(row['처리']) === '미정') {
-      errors.push({ code: 'OPEN_FACT_UNRESOLVED', id, message: `stakeholder-analysis.md ${id} (${clean(row['사실'])}) is still 미정. In requirements-fix return action_required / USER_DECISION_REQUIRED asking it (recommended option and reason), then record the answer in the 미확정 사실 table and as a rule of the affected BIZ in requirements.md. Any other stage returns blocked / DEPENDENCY_INCOMPLETE with owner_stage requirements-fix.`, owner_stage: WORKTREE_STAGE.REQUIREMENTS_FIX });
+      errors.push({ code: 'OPEN_FACT_UNRESOLVED', id, message: `stakeholder-analysis.md ${id} (${clean(row['사실'])}) is still 미정. In the requirements stage return action_required / USER_DECISION_REQUIRED asking it (recommended option and reason), then record the answer in the 미확정 사실 table and as a rule of the affected BIZ in requirements.md. Any other stage returns blocked / DEPENDENCY_INCOMPLETE with owner_stage requirements.`, owner_stage: WORKTREE_STAGE.REQUIREMENTS });
     } else if (clean(row['처리']) === '확정' && clean(row['구분']) === ACCESS_KIND && !lines.join('\n').includes(id)) {
-      errors.push({ code: 'OPEN_FACT_NOT_REFLECTED', id, message: `${id} (${clean(row['사실'])}) is 확정 but requirements.md never cites ${id}. Reflect it as an INV, EX, AC or 업무 주체 entry of the affected BIZ that cites ${id}.`, owner_stage: WORKTREE_STAGE.REQUIREMENTS_FIX });
+      errors.push({ code: 'OPEN_FACT_NOT_REFLECTED', id, message: `${id} (${clean(row['사실'])}) is 확정 but requirements.md never cites ${id}. Reflect it as an INV, EX, AC or 업무 주체 entry of the affected BIZ that cites ${id}.`, owner_stage: WORKTREE_STAGE.REQUIREMENTS });
     }
   }
   if (complete && (stage === WORKTREE_STAGE.REQUIREMENTS || stage === WORKTREE_STAGE.BOUNDED_CONTEXT)) {
@@ -471,7 +471,7 @@ const scopeOf = (entry) => entry?.scope === 'extends' ? 'extends' : 'within';
 const timeOf = (stop) => Number.isFinite(Date.parse(stop?.recorded_at ?? '')) ? Date.parse(stop.recorded_at) : 0;
 
 export async function gapReviewEvidenceErrors({ root, executionId, requirements }) {
-  const error = (message) => [{ code: 'GAP_REVIEW_INCOMPLETE', message, owner_stage: WORKTREE_STAGE.REQUIREMENTS_FIX }];
+  const error = (message) => [{ code: 'GAP_REVIEW_INCOMPLETE', message, owner_stage: WORKTREE_STAGE.REQUIREMENTS }];
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(executionId || '')) return [];
   let records = null;
   const { ids, provider, since, revision } = await stageExecutionIds(root, executionId);

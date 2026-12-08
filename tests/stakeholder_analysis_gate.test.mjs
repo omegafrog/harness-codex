@@ -89,7 +89,7 @@ test('requirements-fix and bounded-context cannot complete while an open fact is
   const run = (analysis, req = requirements('OPEN-01'), stage = 'requirements') => checkRequirementsDocument({ requirements: req, stage, complete: true, analysis });
   assert.equal(run(doc(access)).ok, true);
   const unresolved = run(doc(access, row('OPEN-02', '권한', '미정')), requirements('OPEN-01'), 'requirements');
-  assert.deepEqual(unresolved.errors.map(({ code, owner_stage }) => [code, owner_stage]), [['OPEN_FACT_UNRESOLVED', 'requirements-fix']]);
+  assert.deepEqual(unresolved.errors.map(({ code, owner_stage }) => [code, owner_stage]), [['OPEN_FACT_UNRESOLVED', 'requirements']]);
   assert.match(unresolved.errors[0].message, /USER_DECISION_REQUIRED/);
   assert.deepEqual(run(doc(access), requirements()).errors.map(({ code }) => code), ['OPEN_FACT_NOT_REFLECTED']);
   assert.equal(run(base).ok, true, 'no table, no check');
