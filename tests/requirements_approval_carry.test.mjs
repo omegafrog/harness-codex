@@ -42,33 +42,33 @@ test('one BIZ list parser expands ranges and rejects malformed ones for both gat
   for (const [kind, allocation] of Object.entries(cells)) {
     const text = document({ allocation });
     const consumer = readContextAllocation(text); // the domain-model gate's allocation path
-    const producer = checkRequirementsDocument({ requirements: text, stage: 'bounded-context', complete: true }).errors.filter((error) => error.code === 'BIZ_ALLOCATION_MALFORMED');
+    const producer = checkRequirementsDocument({ requirements: text, stage: 'requirements', complete: true }).errors.filter((error) => error.code === 'BIZ_ALLOCATION_MALFORMED');
     assert.deepEqual(producer.map((error) => error.id), consumer.errors.map((error) => error.context), kind);
-    assert.ok(producer.every((error) => error.owner_stage === 'bounded-context'));
+    assert.ok(producer.every((error) => error.owner_stage === 'requirements'));
     if (kind === 'good') assert.deepEqual([...consumer.contexts], [['posting', ['BIZ-01', 'BIZ-02', 'BIZ-03']], ['moderation', ['BIZ-04', 'BIZ-05', 'BIZ-06']]]);
     else assert.equal(producer.length, 2);
   }
 });
 
 const rerun = async (approvedText, text) => {
-  const state = { stages: { 'domain-model': { status: 'completed', code: 'OK', execution_id: 'domain-model-1', requirements_approval: 'bounded-context-1', stale: { owner_stage: 'requirements-fix' } } } };
-  const entry = { status: 'completed', code: 'OK', execution_id: 'bounded-context-2', finished_at: '2026-12-01T10:00:00.000Z', attempts: [{ execution_id: 'bounded-context-1', requirements_fingerprint: requirementsFingerprint(approvedText) }] };
-  await carryRequirementsApproval({ state, entry, text, executionId: 'bounded-context-2', now: entry.finished_at });
-  state.stages['bounded-context'] = entry;
+  const state = { stages: { 'tactical-design': { status: 'completed', code: 'OK', execution_id: 'tactical-design-1', requirements_approval: 'requirements-1', stale: { owner_stage: 'requirements-fix' } } } };
+  const entry = { status: 'completed', code: 'OK', execution_id: 'requirements-2', finished_at: '2026-12-01T10:00:00.000Z', attempts: [{ execution_id: 'requirements-1', requirements_fingerprint: requirementsFingerprint(approvedText) }] };
+  await carryRequirementsApproval({ state, entry, text, executionId: 'requirements-2', now: entry.finished_at });
+  state.stages['requirements'] = entry;
   return state;
 };
 
-test('a notation-only rerun carries the approval and continues to domain-model', async (t) => {
+test('a notation-only rerun carries the approval and continues to tactical-design', async (t) => {
   const { workspace, planSetId, specPath } = await consumerWorkflow(t, '게시글 삭제');
   await mkdir(join(workspace, specPath('requirements.md'), '..'), { recursive: true });
   const text = document({ allocation: ['BIZ-01~03', 'BIZ-04~BIZ-06'] });
   await writeFile(join(workspace, specPath('requirements.md')), text);
   const state = await rerun(document(), text);
-  assert.deepEqual({ ...state.requirements_approval_carried, at: undefined }, { from_execution: 'bounded-context-1', to_execution: 'bounded-context-2', basis: 'content_unchanged', at: undefined });
-  await assert.doesNotReject(assertRequirementsApproval({ root: workspace, state, stage: 'domain-model', planSetId }));
-  const next = finishNext({ status: 'completed', code: 'OK', stageId: 'bounded-context', executionId: 'bounded-context-2', staleOrder: ['domain-model'], requirementsApprovalCarried: carriedRequirementsApproval(state) });
+  assert.deepEqual({ ...state.requirements_approval_carried, at: undefined }, { from_execution: 'requirements-1', to_execution: 'requirements-2', basis: 'content_unchanged', at: undefined });
+  await assert.doesNotReject(assertRequirementsApproval({ root: workspace, state, stage: 'tactical-design', planSetId }));
+  const next = finishNext({ status: 'completed', code: 'OK', stageId: 'requirements', executionId: 'requirements-2', staleOrder: ['tactical-design'], requirementsApprovalCarried: carriedRequirementsApproval(state) });
   assert.match(next, /^Continue without asking/);
-  assert.match(next, /--stage-id domain-model\b/);
+  assert.match(next, /harness\.mjs next/);
   assert.doesNotMatch(next, /--requirements-approved/);
 });
 
@@ -80,8 +80,8 @@ test('a changed INV or a BIZ moved between contexts asks for re-approval', async
     const state = await rerun(document(), text);
     assert.equal(state.requirements_approval_carried, undefined);
     assert.equal(carriedRequirementsApproval(state), null);
-    await assert.rejects(assertRequirementsApproval({ root: workspace, state, stage: 'domain-model', planSetId }), /Requirements approval answer was not recorded/);
-    assert.match(finishNext({ status: 'completed', code: 'OK', stageId: 'bounded-context', executionId: 'bounded-context-2', staleOrder: ['domain-model'], priorApprovalAt: '2026-12-01T09:00:00.000Z' }), /re-approval/);
+    await assert.rejects(assertRequirementsApproval({ root: workspace, state, stage: 'tactical-design', planSetId }), /Requirements approval answer was not recorded/);
+    assert.match(finishNext({ status: 'completed', code: 'OK', stageId: 'requirements', executionId: 'requirements-2', staleOrder: ['tactical-design'], priorApprovalAt: '2026-12-01T09:00:00.000Z' }), /re-approval/);
   }
 });
 
@@ -97,15 +97,15 @@ async function legacyRerun(t, { approvedText, text, commitApproved }) {
   await writeFile(join(root, 'README.md'), 'x');
   g('add', '.'); g('commit', '-qm', 'unrelated');
   if (commitApproved) { await writeFile(join(root, path), approvedText); g('add', '.'); g('commit', '-qm', 'any message'); }
-  const state = { stages: { 'domain-model': { status: 'completed', code: 'OK', execution_id: 'domain-model-1', requirements_approval: 'bounded-context-1' } } };
-  const entry = { status: 'completed', code: 'OK', execution_id: 'bounded-context-2', attempts: [{ execution_id: 'bounded-context-1', started_at: '2026-12-01T09:00:00.000Z', finished_at: '2026-12-01T09:01:00.000Z' }] };
-  await carryRequirementsApproval({ root, state, entry, text, executionId: 'bounded-context-2', planSetId: 'plan-1', now: '2026-12-01T10:00:00.000Z' });
+  const state = { stages: { 'tactical-design': { status: 'completed', code: 'OK', execution_id: 'tactical-design-1', requirements_approval: 'requirements-1' } } };
+  const entry = { status: 'completed', code: 'OK', execution_id: 'requirements-2', attempts: [{ execution_id: 'requirements-1', started_at: '2026-12-01T09:00:00.000Z', finished_at: '2026-12-01T09:01:00.000Z' }] };
+  await carryRequirementsApproval({ root, state, entry, text, executionId: 'requirements-2', planSetId: 'plan-1', now: '2026-12-01T10:00:00.000Z' });
   return state;
 }
 
 test('an approval without a stored fingerprint carries when its committed document normalizes to the same content', async (t) => {
   const state = await legacyRerun(t, { approvedText: document(), text: document({ allocation: ['BIZ-01~03', 'BIZ-04~BIZ-06'] }), commitApproved: true });
-  assert.equal(state.requirements_approval_carried?.from_execution, 'bounded-context-1');
+  assert.equal(state.requirements_approval_carried?.from_execution, 'requirements-1');
   assert.equal(state.requirements_approval_carried?.basis, 'content_unchanged');
 });
 
@@ -115,9 +115,9 @@ test('an approval without a stored fingerprint and without a resolvable commit a
 });
 
 test('the carry wins over the approval request that harness-context also signals (requirementsPresent)', () => {
-  const carried = { from_execution: 'bounded-context-1', to_execution: 'bounded-context-2', basis: 'content_unchanged' };
-  const next = finishNext({ status: 'completed', code: 'OK', stageId: 'bounded-context', executionId: 'bounded-context-2', staleOrder: ['domain-model'], requirementsPresent: true, requirementsRecheck: { applies: true, ok: true }, priorApprovalAt: '2026-12-01T09:00:00.000Z', requirementsApprovalCarried: carried });
+  const carried = { from_execution: 'requirements-1', to_execution: 'requirements-2', basis: 'content_unchanged' };
+  const next = finishNext({ status: 'completed', code: 'OK', stageId: 'requirements', executionId: 'requirements-2', staleOrder: ['tactical-design'], requirementsPresent: true, requirementsRecheck: { applies: true, ok: true }, priorApprovalAt: '2026-12-01T09:00:00.000Z', requirementsApprovalCarried: carried });
   assert.match(next, /^Continue without asking/);
-  const failing = finishNext({ status: 'completed', code: 'OK', stageId: 'bounded-context', executionId: 'bounded-context-2', requirementsPresent: true, requirementsRecheck: { applies: true, ok: false, errors: [{}], notice_ko: 'x' }, requirementsApprovalCarried: carried });
+  const failing = finishNext({ status: 'completed', code: 'OK', stageId: 'requirements', executionId: 'requirements-2', requirementsPresent: true, requirementsRecheck: { applies: true, ok: false, errors: [{}], notice_ko: 'x' }, requirementsApprovalCarried: carried });
   assert.match(failing, /^Do not ask for the requirements approval yet/);
 });

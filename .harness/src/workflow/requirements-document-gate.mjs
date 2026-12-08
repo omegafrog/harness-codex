@@ -352,9 +352,9 @@ export function checkRequirementsDocument({ requirements, stage, complete = fals
       errors.push({ code: 'OPEN_FACT_NOT_REFLECTED', id, message: `${id} (${clean(row['사실'])}) is 확정 but requirements.md never cites ${id}. Reflect it as an INV, EX, AC or 업무 주체 entry of the affected BIZ that cites ${id}.`, owner_stage: WORKTREE_STAGE.REQUIREMENTS_FIX });
     }
   }
-  if (complete && stage === WORKTREE_STAGE.BOUNDED_CONTEXT) {
+  if (complete && (stage === WORKTREE_STAGE.REQUIREMENTS || stage === WORKTREE_STAGE.BOUNDED_CONTEXT)) {
     for (const { context, cell } of readContextAllocation(requirements).errors) {
-      errors.push({ code: 'BIZ_ALLOCATION_MALFORMED', id: context, message: `${context} allocates \`${cell}\`, which is not an ascending BIZ range with one prefix and the same zero-padding. List the ids or write BIZ-04~06.`, owner_stage: WORKTREE_STAGE.BOUNDED_CONTEXT });
+      errors.push({ code: 'BIZ_ALLOCATION_MALFORMED', id: context, message: `${context} allocates \`${cell}\`, which is not an ascending BIZ range with one prefix and the same zero-padding. List the ids or write BIZ-04~06.`, owner_stage: WORKTREE_STAGE.REQUIREMENTS });
     }
   }
   return { ok: errors.length === 0, errors };
