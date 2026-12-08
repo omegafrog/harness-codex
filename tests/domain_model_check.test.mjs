@@ -13,7 +13,8 @@ import { READ_ONLY_DOCUMENT, READ_ONLY_REQUIREMENTS, REQUIREMENTS, STATELESS_DOC
 
 const sourceRoot = fileURLToPath(new URL('../', import.meta.url));
 const SCRIPT = join(sourceRoot, '.harness/scripts/harness-domain-model-check.mjs');
-const [DOMAIN_MODEL, AGGREGATE_DESIGN, APPLICATION_SERVICE, CONTEXT_BOUNDARY] = TACTICAL_DESIGN_STAGES;
+// ADR-016 D3b: every finding names the merged stage, whichever former section owner it came from.
+const [DOMAIN_MODEL, AGGREGATE_DESIGN, APPLICATION_SERVICE, CONTEXT_BOUNDARY] = Array(4).fill('tactical-design');
 const INTEGRATION_DESIGN = CONTEXT_BOUNDARY;
 
 const templateDocument = () => loadTemplate(sourceRoot);
@@ -36,7 +37,7 @@ const passes = (document, requirements, why) => assert.deepEqual(run(document, r
 test('the gate is one check of the whole document, owned by the last tactical stage of the flow', () => {
   assert.equal(FINAL_TACTICAL_STAGE, CONTEXT_BOUNDARY);
   assert.equal(FINAL_TACTICAL_STAGE, TACTICAL_DESIGN_STAGES.at(-1));
-  assert.deepEqual(TACTICAL_DESIGN_STAGES, ['domain-model', 'aggregate-design', 'application-service', 'context-boundary']);
+  assert.deepEqual(TACTICAL_DESIGN_STAGES, ['tactical-design']);
 });
 
 test('the requirements parser reads BIZ headings and the INV and EX bullets, not AC lines, and the table parser reads cleaned headers', () => {
@@ -293,7 +294,7 @@ test('the runner gate checks the plan set documents of a workspace and reports a
   const empty = await planSetWorkspace(t, {});
   const missing = await checkWorkspaceTacticalDesign({ root: empty, planSetId: 'set' });
   assert.equal(missing.ok, false);
-  assert.deepEqual(missing.errors.map((error) => [error.code, error.owner_stage]), [['DOCUMENT_MISSING', 'requirements-fix'], ['DOCUMENT_MISSING', DOMAIN_MODEL]]);
+  assert.deepEqual(missing.errors.map((error) => [error.code, error.owner_stage]), [['DOCUMENT_MISSING', 'requirements'], ['DOCUMENT_MISSING', DOMAIN_MODEL]]);
   assert.match(missing.errors[0].message, /docs\/specs\/set\/requirements\.md does not exist/);
   assert.match(missing.errors[1].message, /docs\/specs\/set\/tactical-design\.md does not exist/);
 });
@@ -323,16 +324,10 @@ test('a legacy numbered design retains the final whole-document check', async (t
   await assert.rejects(assertTacticalDesignGate({ root, input: input(CONTEXT_BOUNDARY), envelope: completed }), (error) => {
     assert.ok(error instanceof TacticalGateError);
     assert.deepEqual(error.verdict, verdict);
-    assert.match(error.message, /^Tactical design gate failed for context-boundary: DECISION_NO_SOURCE \(CON-01\) \[aggregate-design\] CON-01 has no source/);
+    assert.match(error.message, /^Tactical design gate failed for tactical-design: DECISION_NO_SOURCE \(CON-01\) \[tactical-design\] CON-01 has no source/);
     return true;
   });
 
-  // Legacy partial documents defer the findings until the last stage.
-  for (const stage of [DOMAIN_MODEL, AGGREGATE_DESIGN, APPLICATION_SERVICE]) {
-    assert.deepEqual(await assertTacticalDesignGate({ root, input: input(stage), envelope: completed }), { stage, ok: true, skipped: true, errors: [] });
-  }
-  const partial = await planSetWorkspace(t, { 'requirements.md': REQUIREMENTS, 'tactical-design.md': upTo(document, 1) });
-  for (const stage of [DOMAIN_MODEL, AGGREGATE_DESIGN, APPLICATION_SERVICE]) assert.equal((await assertTacticalDesignGate({ root: partial, input: input(stage), envelope: completed })).skipped, true, `${stage} with only section 1`);
   for (const envelope of [{ status: 'blocked', code: 'INPUT_MISSING' }, { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE' }, { status: 'action_required', code: 'USER_DECISION_REQUIRED' }, { status: 'failed', code: 'EXECUTION_ERROR' }]) assert.equal(await evaluateTacticalDesignGate({ root, input: input(CONTEXT_BOUNDARY), envelope }), null, envelope.code);
   assert.equal(await evaluateTacticalDesignGate({ root, input: input('requirements-fix'), envelope: completed }), null, 'another stage');
   assert.equal(await evaluateTacticalDesignGate({ root, input: input(CONTEXT_BOUNDARY, null), envelope: completed }), null, 'no plan set');
@@ -348,15 +343,16 @@ test('a legacy numbered design retains the final whole-document check', async (t
 test('the rejection tells the stage to repair its own section, or to block and name the earlier stage to reopen', () => {
   const verdict = (...owners) => ({ stage: CONTEXT_BOUNDARY, ok: false, errors: owners.map((owner_stage, index) => ({ code: 'X', message: 'm', id: `ID-${index}`, owner_stage })) });
   const own = gateFailureInstruction(verdict(CONTEXT_BOUNDARY));
-  assert.match(own, /once on the whole tactical-design\.md for context-boundary and it failed/);
+  assert.match(own, /once on the whole tactical-design\.md for tactical-design and it failed/);
   assert.match(own, /Nothing was committed or recorded, and the stage is still running/);
   assert.match(own, /same subagent so it repairs its own section/);
   assert.doesNotMatch(own, /DEPENDENCY_INCOMPLETE/);
-  const earlier = gateFailureInstruction(verdict(DOMAIN_MODEL, AGGREGATE_DESIGN, APPLICATION_SERVICE));
-  assert.match(earlier, /owner_stage is domain-model, aggregate-design, application-service are in sections of earlier stages/);
-  assert.match(earlier, /returns blocked \/ DEPENDENCY_INCOMPLETE with result\.owner_stage domain-model \(the earliest stage to reopen\)/);
+  // ADR-016 D3b: the only earlier stage a tactical-design finding can name is requirements.
+  const earlier = gateFailureInstruction(verdict('requirements', DOMAIN_MODEL));
+  assert.match(earlier, /owner_stage is requirements are in sections of earlier stages/);
+  assert.match(earlier, /returns blocked \/ DEPENDENCY_INCOMPLETE with result\.owner_stage requirements \(the earliest stage to reopen\)/);
   assert.match(earlier, /without editing any earlier section/);
-  assert.match(earlier, /reopens domain-model itself with --reopen-for/);
+  assert.match(earlier, /reopens requirements itself with --reopen-for/);
 });
 
 test('the runner gate refuses a document that is a symlink out of the workspace', async (t) => {
@@ -421,7 +417,6 @@ test('the gate asks for rule coverage only from a domain-model run whose stored 
   assert.deepEqual(await evaluate('current', { rule_coverage: {} }), ['RULE_COVERAGE_MISSING']);
   assert.deepEqual(await evaluate('covered', { rule_coverage: {} }, DOMAIN_MODEL, ['INV-001', 'INV-002', 'EX-001'].map((rule) => entry(rule))), []);
   assert.deepEqual(await evaluate('legacy', {}), []);
-  assert.deepEqual(await evaluate('later', { rule_coverage: {} }, AGGREGATE_DESIGN), []);
 });
 
 test('only the domain-model output schema carries rule_coverage, and a schema stored without it stays accepted', async (t) => {
@@ -434,7 +429,7 @@ test('only the domain-model output schema carries rule_coverage, and a schema st
   const path = join(directory, 'domain-model.json');
   const current = await write(DOMAIN_MODEL, path);
   assert.ok(current.properties.result.required.includes('rule_coverage'));
-  for (const skill of [AGGREGATE_DESIGN, 'implement']) {
+  for (const skill of ['implement']) {
     const other = (await write(skill, join(directory, `${skill}.json`))).properties.result;
     assert.equal('rule_coverage' in other.properties, false, skill);
     assert.equal(other.required.includes('rule_coverage'), false, skill);

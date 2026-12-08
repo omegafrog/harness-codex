@@ -480,7 +480,7 @@ export async function checkWorkspaceTacticalDesign({ root, planSetId, stage = FI
   // Older numbered plan sets have their original completion gate and no component-table ownership contract.
   if (!contexts && stage !== FINAL_TACTICAL_STAGE) {
     if (Object.keys(sections(tacticalDesign.text)).length || !/^## 2\. 업무\s*$/m.test(requirements.text)) return { ok: true, skipped: true, errors: [] };
-    return result([{ code: 'CONTEXT_DESIGN_FORMAT_MISSING', message: `${TACTICAL_DESIGN_DOCUMENT} must use the Context component template and its marker`, owner_stage: WORKTREE_STAGE.DOMAIN_MODEL }]);
+    return result([{ code: 'CONTEXT_DESIGN_FORMAT_MISSING', message: `${TACTICAL_DESIGN_DOCUMENT} must use the Context component template and its marker`, owner_stage: canonicalStageId(WORKTREE_STAGE.DOMAIN_MODEL) }]);
   }
   const { errors } = checkTacticalDesign({ requirements: requirements.text, tacticalDesign: tacticalDesign.text, bizItems: readBizItems(root, planSetId, { markdown: requirements.text }) });
   const diagrams = stage === WORKTREE_STAGE.AGGREGATE_DESIGN || stage === FINAL_TACTICAL_STAGE ? (contexts || []).filter(needsClassDiagram) : [];
@@ -537,7 +537,7 @@ export function checkRuleCoverage({ requirements, contexts, coverage }) {
   }
   for (const rule of approved) if (!seen.has(rule)) report('RULE_COVERAGE_MISSING', rule);
   return [...found].map(([code, items]) => ({
-    code, id: unique(items.map((item) => item.rule)).join(', '), owner_stage: WORKTREE_STAGE.DOMAIN_MODEL,
+    code, id: unique(items.map((item) => item.rule)).join(', '), owner_stage: canonicalStageId(WORKTREE_STAGE.DOMAIN_MODEL),
     message: `${RULE_COVERAGE_MESSAGES[code]}: ${unique(items.map((item) => item.detail)).join(', ')}`,
   }));
 }
