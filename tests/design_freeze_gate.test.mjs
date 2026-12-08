@@ -132,42 +132,42 @@ test('freeze requires concrete applicable stack decisions and a reason for omitt
     .replace('SETTLED | node:http, node src/server.mjs', 'NOT_APPLICABLE | 아직 framework를 선택하지 않았다')
     .replace('SETTLED | pg 8', 'SETTLED | 미정')
     .replace('SETTLED | node --test', 'SETTLED | -');
-  assert.deepEqual(found(check({ ...documents, technology: incomplete })), ['runtime', 'server-api', 'storage-access', 'unit-test-cli'].map((area) => ['TECHNOLOGY_COVERAGE_INCOMPLETE', area, 'tactical-technology']));
-  assert.deepEqual(found(check({ ...documents, technology: '# 미정\n' })), [['TECHNOLOGY_COVERAGE_MISSING', undefined, 'tactical-technology']]);
+  assert.deepEqual(found(check({ ...documents, technology: incomplete })), ['runtime', 'server-api', 'storage-access', 'unit-test-cli'].map((area) => ['TECHNOLOGY_COVERAGE_INCOMPLETE', area, 'interface']));
+  assert.deepEqual(found(check({ ...documents, technology: '# 미정\n' })), [['TECHNOLOGY_COVERAGE_MISSING', undefined, 'interface']]);
   assert.deepEqual(check({ ...documents, technology: TECHNOLOGY }), { ok: true, errors: [] });
   const frontendApproved = checkDesignFreeze({ requirements: REQUIREMENTS, tacticalDesign: DESIGN, documents: { ...documents, technology: TECHNOLOGY }, frontendApproved: true });
-  assert.deepEqual(found(frontendApproved), [['TECHNOLOGY_COVERAGE_INCOMPLETE', 'ui', 'tactical-technology']]);
+  assert.deepEqual(found(frontendApproved), [['TECHNOLOGY_COVERAGE_INCOMPLETE', 'ui', 'interface']]);
   const contextTechnology = TECHNOLOGY.replace('SETTLED | pg PoolClient 단일 트랜잭션', 'NOT_APPLICABLE | 트랜잭션이 없다')
     .replace('SETTLED | pg 8로 인증 Repository를 연결한다', 'NOT_APPLICABLE | 인터페이스가 없다');
   const components = checkDesignFreeze({ requirements: REQUIREMENTS, tacticalDesign: CONTEXT_DESIGN, documents: { api: API(GOOD_ROWS), data: DATA_WITH_BINDING, technology: contextTechnology } });
-  assert.deepEqual(found(components), ['transactions', 'outbound'].map((area) => ['TECHNOLOGY_COVERAGE_INCOMPLETE', area, 'tactical-technology']));
+  assert.deepEqual(found(components), ['transactions', 'outbound'].map((area) => ['TECHNOLOGY_COVERAGE_INCOMPLETE', area, 'interface']));
 });
 
 test('context component design freezes with bindings for its actual outbound interfaces', () => {
   const checkComponents = (data, tacticalDesign = CONTEXT_DESIGN) => checkDesignFreeze({ requirements: REQUIREMENTS, tacticalDesign, documents: { api: API(GOOD_ROWS), data } });
   const bindingId = 'auth / UserRepository';
   assert.deepEqual(checkComponents(DATA_WITH_BINDING), { ok: true, errors: [] });
-  assert.deepEqual(found(checkComponents(DATA)), [['INFRASTRUCTURE_BINDING_MISSING', bindingId, 'tactical-data']]);
+  assert.deepEqual(found(checkComponents(DATA)), [['INFRASTRUCTURE_BINDING_MISSING', bindingId, 'interface']]);
   const incomplete = checkComponents(DATA_WITH_BINDING.replace('src/server.ts의 wireAuth', '미정'));
-  assert.deepEqual(found(incomplete), [['INFRASTRUCTURE_BINDING_INCOMPLETE', bindingId, 'tactical-data']]);
+  assert.deepEqual(found(incomplete), [['INFRASTRUCTURE_BINDING_INCOMPLETE', bindingId, 'interface']]);
   assert.match(incomplete.errors[0].message, /조립 위치/);
   assert.match(checkComponents(DATA_WITH_BINDING.replace('src/auth/infra/sql-user-repository.ts', '../infra/repository.ts')).errors[0].message, /구현체 경로/);
-  assert.deepEqual(found(checkComponents(DATA_WITH_BINDING.replace('AS-02 Auth.signup', 'AS-03 Auth.login'))), [['INFRASTRUCTURE_BINDING_MISMATCH', bindingId, 'tactical-data']]);
+  assert.deepEqual(found(checkComponents(DATA_WITH_BINDING.replace('AS-02 Auth.signup', 'AS-03 Auth.login'))), [['INFRASTRUCTURE_BINDING_MISMATCH', bindingId, 'interface']]);
   assert.match(checkComponents(DATA_WITH_BINDING.replace('save(user: User)', 'save(user: *User)')).errors[0].message, /시그니처/);
   const duplicate = DATA_WITH_BINDING.trim().split('\n').at(-1);
-  assert.deepEqual(found(checkComponents(`${DATA_WITH_BINDING}${duplicate}\n`)), [['INFRASTRUCTURE_BINDING_DUPLICATE', bindingId, 'tactical-data']]);
-  assert.deepEqual(found(checkComponents(`${DATA_WITH_BINDING}${duplicate.replace('UserRepository', 'NewPort')}\n`)), [['INFRASTRUCTURE_BINDING_UNDECLARED', 'auth / NewPort', 'tactical-data']]);
+  assert.deepEqual(found(checkComponents(`${DATA_WITH_BINDING}${duplicate}\n`)), [['INFRASTRUCTURE_BINDING_DUPLICATE', bindingId, 'interface']]);
+  assert.deepEqual(found(checkComponents(`${DATA_WITH_BINDING}${duplicate.replace('UserRepository', 'NewPort')}\n`)), [['INFRASTRUCTURE_BINDING_UNDECLARED', 'auth / NewPort', 'interface']]);
   const noPort = CONTEXT_DESIGN.replace(/^\| UserRepository .*\n/m, '').replace('UserRepository.save(user) | T1: User — 저장 직전에 시작 | UserRepository', '입력을 검증한다 | 없음 — 조회만 수행 | 없음 — 외부 호출 없음');
   assert.deepEqual(checkComponents('## 인프라 바인딩\n\n- 판정: 해당 없음 — 외부 호출 없이 계산한다.\n', noPort), { ok: true, errors: [] });
-  assert.deepEqual(found(checkComponents('', noPort)), [['INFRASTRUCTURE_BINDING_MISSING', undefined, 'tactical-data']]);
-  assert.deepEqual(found(checkComponents('\x60\x60\x60md\n## 인프라 바인딩\n\n- 판정: 해당 없음 — 예시\n\x60\x60\x60\n', noPort)), [['INFRASTRUCTURE_BINDING_MISSING', undefined, 'tactical-data']]);
+  assert.deepEqual(found(checkComponents('', noPort)), [['INFRASTRUCTURE_BINDING_MISSING', undefined, 'interface']]);
+  assert.deepEqual(found(checkComponents('\x60\x60\x60md\n## 인프라 바인딩\n\n- 판정: 해당 없음 — 예시\n\x60\x60\x60\n', noPort)), [['INFRASTRUCTURE_BINDING_MISSING', undefined, 'interface']]);
 });
 
 test('an endpoint that no use case serves is UNTRACED_ITEM owned by tactical-api', () => {
   const invented = [...GOOD_ROWS, '| `POST /auth/logout` | 인증 정보 | `204` | BIZ-02 |', '| `GET /auth/session` | 인증 정보 | `200` | AS-09 |', '| `GET /admin` | - | `200` | INV-77 |'];
   const verdict = check({ api: API(invented), data: DATA });
   assert.equal(verdict.ok, false);
-  assert.deepEqual(found(verdict), [['UNTRACED_ITEM', 'POST /auth/logout', 'tactical-api'], ['UNTRACED_ITEM', 'GET /auth/session', 'tactical-api'], ['UNTRACED_ITEM', 'GET /admin', 'tactical-api']]);
+  assert.deepEqual(found(verdict), [['UNTRACED_ITEM', 'POST /auth/logout', 'interface'], ['UNTRACED_ITEM', 'GET /auth/session', 'interface'], ['UNTRACED_ITEM', 'GET /admin', 'interface']]);
   assert.match(verdict.errors[1].message, /AS-09/);
 });
 
@@ -182,7 +182,7 @@ test('a table without the 근거 column leaves every endpoint and stored entity 
 test('a stored entity and a screen must cite a use case or a requirement that exists', () => {
   const data = DATA.replace('AS-02, INV-03', 'AS-42');
   const ui = '| 화면 | 근거 |\n|---|---|\n| 로그인 | AS-03 |\n| 설정 | - |\n';
-  assert.deepEqual(found(check({ data, ui })), [['UNTRACED_ITEM', '설정', 'tactical-ui'], ['REQUIREMENT_UNCOVERED', 'BIZ-01', 'tactical-ui'], ['UNTRACED_ITEM', '사용자 인증 사용자', 'tactical-data']]);
+  assert.deepEqual(found(check({ data, ui })), [['UNTRACED_ITEM', '설정', 'interface'], ['REQUIREMENT_UNCOVERED', 'BIZ-01', 'interface'], ['UNTRACED_ITEM', '사용자 인증 사용자', 'interface']]);
 });
 
 test('a BIZ without a use case is REQUIREMENT_UNCOVERED owned by tactical-design, unless an external system owns it alone', () => {
@@ -195,7 +195,7 @@ test('a user-facing BIZ with use cases but no endpoint or screen is REQUIREMENT_
   const verdict = check({ api: API(GOOD_ROWS.slice(0, 2)) });
   assert.deepEqual(found(verdict), []);
   const onlyCalculation = check({ api: API(GOOD_ROWS.slice(0, 1)) });
-  assert.deepEqual(found(onlyCalculation), [['REQUIREMENT_UNCOVERED', 'BIZ-02', 'tactical-api']]);
+  assert.deepEqual(found(onlyCalculation), [['REQUIREMENT_UNCOVERED', 'BIZ-02', 'interface']]);
 });
 
 test('the gate is run only by the runner on the completed result of tactical-data, and to-ticket does not start while it fails', async (t) => {
@@ -214,7 +214,7 @@ test('the gate is run only by the runner on the completed result of tactical-dat
   await writeFile(api, API([...GOOD_ROWS, '| `POST /auth/logout` | 인증 정보 | `204` | BIZ-02 |']));
   assert.equal(await designNotFrozen({ root, planSetId: 'set' }).then((message) => /^DESIGN_NOT_FROZEN: .*UNTRACED_ITEM POST \/auth\/logout \[tactical-api\]/.test(message)), true);
   const verdict = await evaluateDesignFreezeGate({ root, input: input('tactical-data'), envelope: completed });
-  assert.deepEqual(found(verdict), [['UNTRACED_ITEM', 'POST /auth/logout', 'tactical-api']]);
+  assert.deepEqual(found(verdict), [['UNTRACED_ITEM', 'POST /auth/logout', 'interface']]);
   await assert.rejects(assertDesignFreezeGate({ root, input: input('tactical-data'), envelope: completed }), (error) => error instanceof DesignFreezeError && /^Design-freeze gate failed for tactical-data: UNTRACED_ITEM \(POST \/auth\/logout\) \[tactical-api\]/.test(error.message));
   assert.match(freezeFailureInstruction(verdict), /blocked \/ DEPENDENCY_INCOMPLETE with result\.owner_stage tactical-api/);
   assert.match(freezeFailureInstruction(verdict), /Never ask the user whether to include the item in scope/);
@@ -260,9 +260,9 @@ test('tactical-api fails its own stage on placeholders and missing requirement t
   assert.deepEqual((await run()).errors.map((error) => error.code), ['PLACEHOLDER_REMAINS', 'PLACEHOLDER_REMAINS']);
 
   await writeFile(api, API([...GOOD_ROWS, '| `POST /auth/logout` | 인증 정보 | `204` | BIZ-02 |']));
-  assert.deepEqual(found(await run()), [['UNTRACED_ITEM', 'POST /auth/logout', 'tactical-api']]);
+  assert.deepEqual(found(await run()), [['UNTRACED_ITEM', 'POST /auth/logout', 'interface']]);
   await writeFile(api, API(GOOD_ROWS.slice(0, 1)));
-  assert.deepEqual(found(await run()), [['REQUIREMENT_UNCOVERED', 'BIZ-02', 'tactical-api']]);
+  assert.deepEqual(found(await run()), [['REQUIREMENT_UNCOVERED', 'BIZ-02', 'interface']]);
 
   await writeFile(api, API(GOOD_ROWS));
   assert.deepEqual(await run(), { stage: 'tactical-api', ok: true, errors: [] });
@@ -277,8 +277,8 @@ test('tactical-api fails an endpoint whose caller is not an actor of the BIZ it 
   const verdict = (api, requirements = CALLER_REQUIREMENTS) => found(checkDesignFreeze({ requirements, tacticalDesign: DESIGN, documents: { api } }));
   const rows = (signupCaller) => ['| `POST /calculations` | 입력 | `200` | 사용자 | AS-01 (BIZ-01) |', `| \`POST /auth/signup\` | 입력 | \`201\` | ${signupCaller} | AS-02 (BIZ-02, INV-03) |`, '| `POST /auth/login` | 입력 | `200` | 비회원 이용자 | AS-03 |'];
   assert.deepEqual(verdict(CALLER_API(rows('비회원 이용자 (로그인 불필요)'))), []);
-  assert.deepEqual(verdict(CALLER_API(rows('가입한 이용자 (로그인 전)'))), [['CALLER_NOT_BIZ_ACTOR', 'POST /auth/signup', 'tactical-api']]);
-  assert.deepEqual(verdict(CALLER_API(rows('비회원 이용자, 관리자'))), [['CALLER_NOT_BIZ_ACTOR', 'POST /auth/signup', 'tactical-api']]);
+  assert.deepEqual(verdict(CALLER_API(rows('가입한 이용자 (로그인 전)'))), [['CALLER_NOT_BIZ_ACTOR', 'POST /auth/signup', 'interface']]);
+  assert.deepEqual(verdict(CALLER_API(rows('비회원 이용자, 관리자'))), [['CALLER_NOT_BIZ_ACTOR', 'POST /auth/signup', 'interface']]);
   // No `호출 주체` column, an empty cell, or a traced BIZ without an actor line: nothing to compare.
   assert.deepEqual(verdict(API(GOOD_ROWS)), []);
   assert.deepEqual(verdict(CALLER_API(rows('-'))), []);
@@ -311,7 +311,7 @@ test('the command prints the verdict and fails the process on a failing design',
   await writeFile(files.api, API([...GOOD_ROWS, '| `GET /auth/session` | 인증 정보 | `200` | BIZ-02 |']));
   const failed = run();
   assert.equal(failed.status, 1);
-  assert.deepEqual(JSON.parse(failed.stdout).errors.map((error) => [error.code, error.owner_stage]), [['UNTRACED_ITEM', 'tactical-api']]);
+  assert.deepEqual(JSON.parse(failed.stdout).errors.map((error) => [error.code, error.owner_stage]), [['UNTRACED_ITEM', 'interface']]);
   const relative = spawnSync(process.execPath, [SCRIPT, '--workspace-root', 'relative'], { encoding: 'utf8' });
   assert.equal(relative.status, 1);
   assert.match(relative.stderr, /absolute path/);
@@ -378,7 +378,7 @@ test('update restores the design-freeze gate of an installed consumer, Doctor re
   }
   const incomplete = cli(...fixture);
   assert.equal(incomplete.status, 1, incomplete.stderr);
-  assert.deepEqual(found(JSON.parse(incomplete.stdout)), [['INFRASTRUCTURE_BINDING_INCOMPLETE', 'auth / UserRepository', 'tactical-data']]);
+  assert.deepEqual(found(JSON.parse(incomplete.stdout)), [['INFRASTRUCTURE_BINDING_INCOMPLETE', 'auth / UserRepository', 'interface']]);
   await writeFile(join(primary, 'data.md'), DATA_WITH_BINDING);
   const complete = cli(...fixture);
   assert.equal(complete.status, 0, complete.stderr);
@@ -414,7 +414,7 @@ test('installed consumer: tactical-data must complete a binding, and to-ticket o
   const apiVerdict = JSON.parse(apiRejected.stdout);
   assert.equal(apiVerdict.gate, 'design_freeze_check');
   assert.equal(apiVerdict.stage, 'tactical-api');
-  assert.deepEqual(found(apiVerdict), [['UNTRACED_ITEM', 'POST /auth/logout', 'tactical-api']]);
+  assert.deepEqual(found(apiVerdict), [['UNTRACED_ITEM', 'POST /auth/logout', 'interface']]);
   assert.equal((await state()).stages['tactical-api'].status, 'running', 'nothing was recorded');
   await submitStage(apiStage, { files: { [api]: `${API(GOOD_ROWS)}\n- 지역: 미정\n` }, summary: 'API 계약' });
   assert.deepEqual(found(JSON.parse(finishStage(apiStage).stdout)).map((item) => item[0]), ['PLACEHOLDER_REMAINS']);
@@ -425,7 +425,7 @@ test('installed consumer: tactical-data must complete a binding, and to-ticket o
   await submitStage(binding, { files: { [`${impl}/data.md`]: DATA }, summary: '데이터' });
   const missingBinding = finishStage(binding);
   assert.equal(missingBinding.status, 1, missingBinding.stdout);
-  assert.deepEqual(found(JSON.parse(missingBinding.stdout)), [['INFRASTRUCTURE_BINDING_MISSING', 'auth / UserRepository', 'tactical-data']]);
+  assert.deepEqual(found(JSON.parse(missingBinding.stdout)), [['INFRASTRUCTURE_BINDING_MISSING', 'auth / UserRepository', 'interface']]);
   assert.equal((await state()).stages['tactical-data'].status, 'running');
   await submitStage(binding, { files: { [`${impl}/data.md`]: DATA_WITH_BINDING }, summary: '인프라 바인딩 확정' });
   const unreviewed = finishStage(binding);
@@ -554,8 +554,8 @@ const FIELD_UI = (as = 'AS-03') => `# UI\n\n| 화면 | AS | 필요 응답 필드
 test('tactical-api fails a UI field no endpoint of the same AS returns, tactical-ui owns an unknown AS, and either missing column skips', () => {
   const verdict = (api, ui) => found(checkDesignFreeze({ requirements: REQUIREMENTS, tacticalDesign: DESIGN, documents: { api, ui } }));
   assert.deepEqual(verdict(FIELD_API('`token`, `user.name`'), FIELD_UI()), []);
-  assert.deepEqual(verdict(FIELD_API('`token`'), FIELD_UI()), [['UI_FIELD_NOT_IN_RESPONSE', '로그인 / AS-03', 'tactical-api']]);
-  assert.deepEqual(verdict(FIELD_API('`token`, `user.name`'), FIELD_UI('AS-09')), [['UI_FIELD_UNKNOWN_AS', '로그인 / AS-09', 'tactical-ui']]);
+  assert.deepEqual(verdict(FIELD_API('`token`'), FIELD_UI()), [['UI_FIELD_NOT_IN_RESPONSE', '로그인 / AS-03', 'interface']]);
+  assert.deepEqual(verdict(FIELD_API('`token`, `user.name`'), FIELD_UI('AS-09')), [['UI_FIELD_UNKNOWN_AS', '로그인 / AS-09', 'interface']]);
   assert.deepEqual(verdict(API(GOOD_ROWS), FIELD_UI()), [], 'legacy api.md without 응답 필드');
   assert.deepEqual(verdict(FIELD_API('`token`'), '| 화면 | 근거 |\n|---|---|\n| 로그인 | AS-03 |\n'), [], 'legacy ui-handoff.md without the field table');
 });

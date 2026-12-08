@@ -189,7 +189,8 @@ function checkBindings(contexts, data, fail) {
 export function checkDesignFreeze({ requirements, tacticalDesign, documents = {}, frontendApproved = false, bizItems = null }) {
   const items = bizItems ?? parseBizMarkdown(requirements);
   const errors = [];
-  const fail = (code, message, owner_stage, id) => errors.push({ code, message, ...(id ? { id } : {}), owner_stage: canonicalStageId(owner_stage) });
+  // The part owner stays as a hidden sort key, so findings keep the section order inside a merged stage.
+  const fail = (code, message, owner_stage, id) => { const error = { code, message, ...(id ? { id } : {}), owner_stage: canonicalStageId(owner_stage) }; Object.defineProperty(error, 'part', { value: owner_stage }); errors.push(error); };
   const known = new Set([...String(requirements).matchAll(/^\s*(?:[-*]\s+|#{3}\s+)((?:BIZ|INV|EX|AC)-\d+)\b/gm)].map((match) => match[1]));
   for (const item of items) for (const id of [item.id, ...[...item.exceptions ?? [], ...item.done_when ?? []].map((entry) => /^(?:EX|AC)-\d+/.exec(entry)?.[0])]) if (id) known.add(id);
   const contexts = readContextDesign(tacticalDesign);
@@ -256,7 +257,7 @@ export function checkDesignFreeze({ requirements, tacticalDesign, documents = {}
   checkUiFields(documents.ui, documents.api, useCases, fail);
   if (contexts) checkBindings(contexts, documents.data, fail);
   const order = [WORKTREE_STAGE.TACTICAL_DESIGN, WORKTREE_STAGE.INTERFACE, WORKTREE_STAGE.TACTICAL_TECHNOLOGY, WORKTREE_STAGE.TACTICAL_UI, WORKTREE_STAGE.TACTICAL_API, WORKTREE_STAGE.TACTICAL_DATA];
-  return { ok: errors.length === 0, errors: errors.sort((a, b) => order.indexOf(a.owner_stage) - order.indexOf(b.owner_stage)) };
+  return { ok: errors.length === 0, errors: errors.sort((a, b) => order.indexOf(a.part ?? a.owner_stage) - order.indexOf(b.part ?? b.owner_stage)) };
 }
 
 async function implementationDocument(root, planSetId, name, draftExecutionId) {
@@ -304,7 +305,7 @@ export async function checkWorkspaceDesignFreeze({ root, planSetId, requireTechn
   if (only) {
     const { data, technology: ignored, ...rest } = documents;
     const verdict = checkDesignFreeze({ requirements: requirements.text, tacticalDesign: tacticalDesign.text, documents: rest, frontendApproved, bizItems: biz });
-    const errors = [...verdict.errors.filter((error) => error.owner_stage !== WORKTREE_STAGE.TACTICAL_DATA && error.owner_stage !== WORKTREE_STAGE.INTERFACE), ...(only === API_FREEZE_STAGE ? checkApiPlaceholders(documents.api) : []), ...delivery];
+    const errors = [...verdict.errors.filter((error) => (error.part ?? error.owner_stage) !== WORKTREE_STAGE.TACTICAL_DATA), ...(only === API_FREEZE_STAGE ? checkApiPlaceholders(documents.api) : []), ...delivery];
     return { ok: errors.length === 0, errors };
   }
   const verdict = checkDesignFreeze({ requirements: requirements.text, tacticalDesign: tacticalDesign.text, documents, frontendApproved, bizItems: biz });
