@@ -4,7 +4,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-export const MAX_INLINED_REFERENCE_BYTES = 24 * 1024;
+export const MAX_INLINED_REFERENCE_BYTES = 32 * 1024;
 const SKILLS = '.harness/internal-skills';
 const REQUIREMENTS_TEMPLATE = `${SKILLS}/requirements-fix/references/template.md`;
 const COVERAGE = `${SKILLS}/requirements-fix/references/coverage.md`;
