@@ -152,6 +152,23 @@ test('a question makes next ask, and a recommended reply spawns the same stage a
   assert.notEqual(again.execution_id, first.execution_id);
 });
 
+// E2E 2026-12-08 finding 2: a fresh session hands the user's answer to `next --request`; an exact option label is the reply.
+test('next --request with an exact option label of a single-question ask records that reply', async (t) => {
+  const { workspace, submitStage, specPath } = await consumerWorkflow(t, REQUEST);
+  const first = harness(workspace, ['next']);
+  assert.equal(bindAs(workspace, first.execution_id).status, 0);
+  const question = withScopeEffect(withDecisionContext({ question_id: 'q1', title: '삭제 범위는 어디까지인가요?', options: [{ id: 'a', label: '전체', consequence: '전체 결과', evidence: [] }, { id: 'b', label: '일부', consequence: '일부 결과', evidence: [] }], recommended_option_id: 'a', rationale: '요구가 그렇게 말한다', decision_kind: null }));
+  await submitStage({ stage: first.stage_id, started: first }, { status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '질문 1건', files: { [specPath('stakeholder-analysis.md')]: stakeholderAnalysisDocument(REQUEST) }, questions: [question] });
+  assert.equal(harness(workspace, ['next']).kind, 'ask');
+  await codexUserPrompt(workspace, '일부', { prefix: '' });
+  const again = harness(workspace, ['next', '--request', '일부']);
+  assert.equal(again.kind, 'spawn', JSON.stringify(again));
+  assert.equal(again.stage_id, 'discover');
+  assert.equal(again.conversation.last_reply.choices[0].option_id, 'b');
+  const other = harness(workspace, ['next', '--request', '아무거나']);
+  assert.notEqual(other.reply_required, true);
+});
+
 // E2E defect #9: 13 questions in one ask (~20KB) did not fit the orchestrator's tool output; next asks in batches of 4.
 const SNAPSHOT_OPTIONS = (n) => [
   { id: 'discard_with_message', label: `저장하지 않고 실패 문구만 보여 준다 ${n}`, consequence: '실패한 글은 목록에 남지 않고 입력한 내용도 화면에 남지 않는다', evidence: [], effect: '실패 문구가 나오고 입력한 내용은 지워진다', example: '긴 글을 쓰던 회원이 저장에 실패하면 실패 문구만 보고 처음부터 다시 쓴다', excludes: [], scope_effect: 'within' },

@@ -384,6 +384,20 @@ async function reply(args) {
   return next();
 }
 
+// E2E 2026-12-08 finding 2 (ADR-016 D7): a fresh session receives the user's answer as its turn text and passes it to
+// `next --request`. Text equal (trimmed) to the id or label of an option the runner itself issued in a single-question
+// pending ask is that reply; any other text returns the pending ask with the text so the orchestrator maps it to `reply`
+// instead of asking the same question again.
+async function pendingRequest(text) {
+  const asked = readJson(pendingPath);
+  if (!asked) return null;
+  const said = String(text).trim();
+  const questions = asked.questions || [];
+  const option = questions.length === 1 ? (questions[0].options || []).filter((item) => item?.id === said || String(item?.label ?? '').trim() === said) : [];
+  if (option.length === 1) return reply(['--text', text, '--choices', JSON.stringify([{ question_id: questions[0].question_id, option_id: option[0].id }])]);
+  return { kind: 'ask', ...asked, user_message: text, reply_required: true, instruction: `This turn's text is the user's reply to this pending ask: do not ask it again. Map user_message to the options and run \`node .harness/scripts/harness.mjs reply --text <user_message verbatim> (--intent <option id|approve|recommended> | --choices <JSON>)\`, or \`reply --revise-text <user_message verbatim> --revise-stage <stage-id>\` for free text that revises.` };
+}
+
 // A recover never asks the orchestrator for a tool its lock forbids (ADR-016 D9): its next is harness.mjs next|reply only.
 function guardRecover(result) {
   if (result?.kind !== 'recover') return result;
@@ -396,7 +410,7 @@ try {
   let result;
   const flag = (name) => { const at = args.indexOf(name); return at >= 0 ? args[at + 1] ?? null : null; };
   if (command === 'next' && args.length === 0) { await rebindOrchestrator(); result = await next(); }
-  else if (command === 'next' && flag('--request')) { await rebindOrchestrator(); result = readState() ? await next() : await startRequest(flag('--request'), flag('--plan-set-id')); }
+  else if (command === 'next' && flag('--request')) { await rebindOrchestrator(); result = (await pendingRequest(flag('--request'))) ?? (readState() ? await next() : await startRequest(flag('--request'), flag('--plan-set-id'))); }
   else if (command === 'reply' && (args.includes('--text') || args.includes('--revise-text'))) { await rebindOrchestrator(); result = await reply(args); }
   else { process.stderr.write(`${USAGE}\n`); process.exit(2); }
   result = { ...guardRecover(result), conversation: conversation() };

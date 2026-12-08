@@ -56,3 +56,26 @@ test('without a matching worktree the request is composed directly', async (t) =
   assert.equal(done.kind, 'done', JSON.stringify(done));
   assert.ok(done.workspace && done.workspace !== workspace);
 });
+
+// E2E 2026-12-08 finding 2: a fresh session gets the user's answer as its turn text and passes it to `next --request`.
+test('a fresh session passing the exact option label to next --request resolves the pending choice', async (t) => {
+  const { primary, workspace } = await consumerWorkflow(t, REQUEST);
+  assert.equal(harness(primary, ['next', '--request', REQUEST, '--plan-set-id', 'calculator']).kind, 'ask');
+  const done = harness(primary, ['next', '--request', '새 workflow 시작']);
+  assert.equal(done.kind, 'done', JSON.stringify(done));
+  assert.ok(done.workspace && done.workspace !== workspace);
+  assert.match(JSON.stringify(await composedRequest(done.workspace)), /calculator/);
+  assert.equal(done.conversation.last_reply.text, '새 workflow 시작');
+});
+
+test('a fresh session passing other text gets the pending ask back marked as the user reply', async (t) => {
+  const { primary } = await consumerWorkflow(t, REQUEST);
+  harness(primary, ['next', '--request', REQUEST]);
+  const asked = harness(primary, ['next', '--request', '음 새로 해줘']);
+  assert.equal(asked.kind, 'ask', JSON.stringify(asked));
+  assert.equal(asked.code, 'WORKTREE_CHOICE');
+  assert.equal(asked.reply_required, true);
+  assert.equal(asked.user_message, '음 새로 해줘');
+  assert.equal(asked.conversation.last_ask.request, REQUEST);
+  assert.match(asked.instruction, /reply/);
+});
