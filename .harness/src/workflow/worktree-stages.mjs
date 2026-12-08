@@ -1,3 +1,4 @@
+import { migrateTrackerPublishStage } from './runner-publication.mjs';
 // Stage ids that a worktree record or an execution state may name. `spec-me`, `architecture-spec` and `architecture-review`
 // are retired: no workflow runs them and their guides are removed. Their ids stay valid only so that the record of a
 // worktree created by an older Harness still parses; nothing can start them (`spec-me` is refused by name, the others have no
@@ -245,7 +246,7 @@ export function legacyMergedStages(stages, now = new Date().toISOString()) {
     next = { ...next, [survivor]: { ...entry, stale: mark } };
     for (const id of rerunOrder.slice(1)) if (isCurrentStage(next[id])) next[id] = { ...next[id], stale: mark };
   }
-  return migrateMergedRequirementsStages(next);
+  return migrateTrackerPublishStage(migrateMergedRequirementsStages(next), now);
 }
 
 export function tacticalImplementationOrderViolation(stages, stageId) {
