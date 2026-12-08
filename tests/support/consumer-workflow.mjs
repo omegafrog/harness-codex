@@ -35,7 +35,7 @@ tracker:
 // The tier each requirements, tactical design and tactical implementation stage declares in its own GUIDE.
 export const STAGE_TIERS = {
   discover: 'implementation', requirements: 'high_performance',
-  'domain-model': 'high_performance', 'aggregate-design': 'high_performance', 'application-service': 'implementation', 'context-boundary': 'high_performance',
+  'tactical-design': 'high_performance', 'domain-model': 'high_performance', 'aggregate-design': 'high_performance', 'application-service': 'implementation', 'context-boundary': 'high_performance',
   'tactical-technology': 'low_performance', 'tactical-ui': 'low_performance', 'tactical-api': 'low_performance', 'tactical-data': 'low_performance', 'to-ticket': 'implementation', 'tracker-publish': 'high_performance', 'tactical-code': 'implementation',
 };
 // The agent profile each tactical implementation stage runs under; every other stage runs as a plain workflow stage.
@@ -107,10 +107,10 @@ export async function consumerWorkflow(t, request, { provider = 'codex' } = {}) 
     assert.equal(prepared.input.skill, stage);
     assert.equal(prepared.input.scope, request);
     assert.equal(prepared.input.context.stage_id, stage);
-    assert.equal(prepared.input.context.plan_set_id, stage.startsWith('tactical-') ? planSetId : undefined, 'only tactical implementation stages receive their canonical plan-set identity');
+    assert.equal(prepared.input.context.plan_set_id, stage.startsWith('tactical-') && stage !== 'tactical-design' ? planSetId : undefined, 'only tactical implementation stages receive their canonical plan-set identity');
     const base = ['--root', workspace, '--worktree-ref', tree.worktree_ref, '--execution-id', prepared.input.execution_id];
     const started = invoke(workspace, 'harness-native-stage.mjs', ['start', ...base]);
-    if (provider === 'codex') assert.equal(started.agent_profile, STAGE_PROFILES[stage] || (stage.startsWith('tactical-') ? 'tactical_designer' : SOLO_STAGE_SKILLS.includes(stage) ? 'workflow_stage_solo' : 'workflow_stage'));
+    if (provider === 'codex') assert.equal(started.agent_profile, STAGE_PROFILES[stage] || (stage.startsWith('tactical-') && stage !== 'tactical-design' ? 'tactical_designer' : SOLO_STAGE_SKILLS.includes(stage) ? 'workflow_stage_solo' : 'workflow_stage'));
     assert.equal(started.guide, join(workspace, `.harness/internal-skills/${stage}/GUIDE.md`));
     assert.equal(started.binding.model_tier, STAGE_TIERS[stage]);
     // STAGE_PROFILES and MODELS name the Codex bindings; the Claude bindings are asserted by claude_stage_dispatch.
@@ -132,7 +132,7 @@ export async function consumerWorkflow(t, request, { provider = 'codex' } = {}) 
       const planSetId = path.split('/').at(-2);
       if (existsSync(join(workspace, path, '../requirements.json'))) spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-requirements.mjs'), 'render', '--plan-set-id', planSetId], { cwd: workspace, encoding: 'utf8' });
     }
-    const coverage = stage !== 'domain-model' ? {} : { rule_coverage: status === 'completed' && code === 'OK' ? await ruleCoverage() : null };
+    const coverage = stage !== 'tactical-design' ? {} : { rule_coverage: status === 'completed' && code === 'OK' ? await ruleCoverage() : null };
     const result = { ...coverage, schema_version: 1, skill: stage, status, code, summary, artifacts: artifacts.map(({ path, kind }) => ({ base: 'workspace', path, kind })), questions, review_request: null, owner_stage: null, dependency_gap: null, ...resultExtra, ...(commit_request ? { commit_request } : stage === 'tactical-code' ? { commit_request: null } : {}) };
     // A Codex launch leaves the output path to assignment.md; it is always runtime/executions/<id>/output.json.
     const outputPath = started.output_path ?? join(workspace, '.io/runtime/executions', started.execution_id, 'output.json');

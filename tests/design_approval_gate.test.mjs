@@ -18,7 +18,7 @@ const done = (id, minute, extra = {}) => ({ status: 'completed', code: 'OK', exe
 test('only the completed design requires approval before tickets', async () => {
   const stages = { 'tactical-data': done('data-1', 10) };
   await assert.rejects(assertDesignApproval({ root: process.cwd(), state: { stages }, stage: 'to-ticket', planSetId: 'set' }), REFUSED);
-  for (const stage of ['aggregate-design', 'application-service', 'context-boundary', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data']) {
+  for (const stage of ['tactical-design', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data']) {
     await assertDesignApproval({ root: process.cwd(), state: { stages }, stage, planSetId: 'set' });
   }
   assert.equal(pendingDesignApproval(stages), 'to-ticket');
@@ -35,33 +35,32 @@ test('approval points route to the selected next stage', () => {
     assert.equal(routed.approval, 'design');
     assert.match(finishNext({ status: 'completed', code: 'OK', stageId: source, executionId: source }), /Do not start/);
   }
-  for (const [stageId, target] of [['domain-model', 'aggregate-design'], ['aggregate-design', 'application-service'], ['application-service', 'context-boundary'], ['context-boundary', 'tactical-technology'], ['tactical-technology', 'tactical-ui'], ['tactical-ui', 'tactical-api'], ['tactical-api', 'tactical-data']]) {
+  for (const [stageId, target] of [['tactical-design', 'tactical-technology'], ['tactical-technology', 'tactical-ui'], ['tactical-ui', 'tactical-api'], ['tactical-api', 'tactical-data']]) {
     const next = finishNext({ status: 'completed', code: 'OK', stageId, executionId: stageId, designApprovalNeeded: false });
     assert.match(next, /without asking for stage approval/);
-    assert.ok(next.includes(target));
+    assert.match(next, /harness\.mjs next/, target);
   }
 });
 
 test('a generic stage approval routes to its next stage', () => {
-  const stages = { 'stakeholder-analysis': done('stakeholder-analysis-1', 10) };
-  const routed = resolveApproval({ current_stage: 'stakeholder-analysis', stages }, '그 결과로 진행해');
-  assert.deepEqual(routed, { stageId: 'subdomain-candidates', args: ['--stage-id', 'subdomain-candidates'], approval: 'stage' });
-  const stale = { ...stages, 'ubiquitous-language': done('ubiquitous-language-1', 11, { stale: { owner_stage: 'stakeholder-analysis', blocked_stage: 'bounded-context' } }) };
-  assert.equal(resolveApproval({ current_stage: 'stakeholder-analysis', stages: stale }, '승인').stageId, 'ubiquitous-language');
+  const stages = { discover: done('discover-1', 10) };
+  const routed = resolveApproval({ current_stage: 'discover', stages }, '그 결과로 진행해');
+  assert.deepEqual(routed, { stageId: 'requirements', args: ['--stage-id', 'requirements'], approval: 'stage' });
+  const stale = { ...stages, requirements: done('requirements-1', 11, { stale: { owner_stage: 'discover', blocked_stage: 'tactical-design' } }) };
+  assert.equal(resolveApproval({ current_stage: 'discover', stages: stale }, '승인').stageId, 'requirements');
 });
 
 test('after a requirements reopen design stages resume without intermediate approvals', async (t) => {
   const flow = await consumerWorkflow(t, '게시글 삭제 기능을 추가해줘');
   const { workspace, runStage, specPath } = flow;
   const analysis = specPath('stakeholder-analysis.md');
-  await runStage('stakeholder-analysis', { files: { [analysis]: '# Stakeholder 분석\n\n- 판정: 생략\n- 근거: 기존 승인 Spec의 업무 하나 안의 변경\n' }, artifacts: [{ path: analysis, kind: 'stakeholder_analysis' }], summary: '생략 판정' });
+  await runStage('discover', { files: { [analysis]: '# Stakeholder 분석\n\n- 판정: 생략\n- 근거: 기존 승인 Spec의 업무 하나 안의 변경\n' }, artifacts: [{ path: analysis, kind: 'stakeholder_analysis' }], summary: '생략 판정' });
   const skipped = { summary: `생략: stakeholder-analysis 판정 생략 (${analysis})`, expectCommit: false };
-  const design = ['domain-model', 'aggregate-design', 'application-service'];
-  for (const stage of [...PRE_SPEC_STAGES.slice(1, PRE_SPEC_STAGES.indexOf('domain-model') + 1), 'aggregate-design']) await runStage(stage, skipped);
-  const blocked = await runStage('application-service', { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '요구사항 누락', resultExtra: { owner_stage: 'requirements-fix', dependency_gap: '삭제 권한 규칙이 없다' }, expectCommit: false });
+  const design = ['tactical-design', 'tactical-technology'];
+  for (const stage of PRE_SPEC_STAGES.slice(1)) await runStage(stage, skipped);
+  const blocked = await runStage('tactical-technology', { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '요구사항 누락', resultExtra: { owner_stage: 'requirements', dependency_gap: '삭제 권한 규칙이 없다' }, expectCommit: false });
   // A changed result keeps the downstream results stale; an identical one would retain them.
-  await runStage('requirements-fix', { ...skipped, summary: `${skipped.summary} - 삭제 권한 보완`, extraArgs: ['--reopen-for', blocked.prepared.input.execution_id] });
-  await runStage('bounded-context', skipped);
+  await runStage('requirements', { ...skipped, summary: `${skipped.summary} - 삭제 권한 보완`, extraArgs: ['--reopen-for', blocked.prepared.input.execution_id] });
 
   const read = async () => JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8'));
   for (const id of design) assert.ok((await read()).stages[id].stale, id);
@@ -73,7 +72,7 @@ test('after a requirements reopen design stages resume without intermediate appr
       continue;
     }
     const reply = '승인하고 계속 해봐';
-    const revised = resolveRevision(workspace, '삭제 규칙을 바꿔 줘', 'requirements-fix');
+    const revised = resolveRevision(workspace, '삭제 규칙을 바꿔 줘', 'requirements');
     assert.equal(revised.revision, true, target);
     await codexUserPrompt(workspace, reply, { at: new Date(Date.now() + 1000 * ++minute).toISOString() });
     const routed = resolveReplyTarget(workspace, reply, { intent: 'approve' });
@@ -83,6 +82,6 @@ test('after a requirements reopen design stages resume without intermediate appr
     const { stages } = await read();
     assert.equal(stages[target].stale, undefined, target);
     if (index) assert.equal(stages[target].design_approval.execution_id, stages[design[index - 1]].execution_id, target);
-    else assert.equal(stages[target].requirements_approval, stages['bounded-context'].execution_id);
+    else assert.equal(stages[target].requirements_approval, stages.requirements.execution_id);
   }
 });
