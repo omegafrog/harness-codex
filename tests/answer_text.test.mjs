@@ -44,7 +44,7 @@ test('declared choices are checked against the open questions and option ids, ne
 test('answer --text finds the waiting stage, records the mapped answers and launches; ambiguity and partial replies record nothing or only the part', async (t) => {
   const flow = await consumerWorkflow(t, REQUEST);
   const { workspace, specPath } = flow;
-  const stage = 'stakeholder-analysis';
+  const stage = 'discover';
   const native = (...args) => spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-native-stage.mjs'), ...args], { cwd: workspace, encoding: 'utf8' });
   const analysis = specPath('stakeholder-analysis.md');
   const begun = await flow.beginStage(stage);
@@ -114,23 +114,23 @@ test('a declared approve routes to the waiting gate whatever the wording; withou
   const answer = (text) => spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-native-stage.mjs'), 'answer', '--text', text, '--intent', 'approve'], { cwd: workspace, encoding: 'utf8' });
   // Nothing has completed, so no gate waits for an approval.
   assert.equal(JSON.parse(answer('승인합니다').stderr).code, 'ANSWER_REFUSED');
-  // With bounded-context completed the reply is the approval: the existing check still refuses an unrecorded reply.
+  // With requirements completed the reply is the approval: the existing check still refuses an unrecorded reply.
   const { resolveReplyTarget } = await import('../.harness/src/workflow/answer-text.mjs');
   const { writeFile, readFile: read } = await import('node:fs/promises');
   const statePath = join(workspace, '.io/runtime/orchestrator/state.json');
   const state = JSON.parse(await read(statePath, 'utf8'));
-  state.stages['bounded-context'] = { status: 'completed', code: 'OK', execution_id: 'bounded-context-1', result_ref: 'runtime/executions/bounded-context-1/result.json', result_session_directory: join(workspace, '.io') };
+  state.stages['requirements'] = { status: 'completed', code: 'OK', execution_id: 'requirements-1', result_ref: 'runtime/executions/requirements-1/result.json', result_session_directory: join(workspace, '.io') };
   await writeFile(statePath, JSON.stringify(state));
   const undeclared = resolveReplyTarget(workspace, '승인합니다');
   assert.equal(undeclared.args, undefined);
   assert.match(undeclared.clarification, /no intent was declared/);
   const target = resolveReplyTarget(workspace, '요구사항 승인합니다', { intent: 'approve' });
-  assert.deepEqual(target.args, ['--stage-id', 'domain-model', '--requirements-approved', 'true', '--approval-answer', '요구사항 승인합니다']);
+  assert.deepEqual(target.args, ['--stage-id', 'tactical-design', '--requirements-approved', 'true', '--approval-answer', '요구사항 승인합니다']);
   assert.equal(target.approval, 'requirements');
   const paced = resolveReplyTarget(workspace, '승인하고 한단계만 진행해봐', { intent: 'approve' });
-  assert.deepEqual(paced.args, ['--stage-id', 'domain-model', '--requirements-approved', 'true', '--approval-answer', '승인하고 한단계만 진행해봐']);
+  assert.deepEqual(paced.args, ['--stage-id', 'tactical-design', '--requirements-approved', 'true', '--approval-answer', '승인하고 한단계만 진행해봐']);
   state.stages['to-ticket'] = { status: 'completed', code: 'OK', execution_id: 'to-ticket-1', result_ref: 'x', result_session_directory: join(workspace, '.io') };
-  state.stages['domain-model'] = { status: 'completed', code: 'OK', execution_id: 'domain-model-1', result_ref: 'x', result_session_directory: join(workspace, '.io') };
+  state.stages['tactical-design'] = { status: 'completed', code: 'OK', execution_id: 'tactical-design-1', result_ref: 'x', result_session_directory: join(workspace, '.io') };
   await writeFile(statePath, JSON.stringify(state));
   assert.deepEqual(resolveReplyTarget(workspace, '발행 승인', { intent: 'approve' }).args.slice(0, 5), ['--stage-id', 'tracker-publish', '--publication-approved', 'true', '--approval-answer']);
 });
@@ -140,16 +140,16 @@ test('a revision reopens only the stage the orchestrator names; otherwise the re
   t.after(() => rm(workspace, { recursive: true, force: true }));
   await mkdir(join(workspace, '.io/runtime/orchestrator'), { recursive: true });
   const run = (id) => ({ status: 'completed', code: 'OK', execution_id: `${id}-1` });
-  const stages = Object.fromEntries(['subdomain-candidates', 'requirements-fix', 'bounded-context'].map((id) => [id, run(id)]));
+  const stages = Object.fromEntries(['discover', 'requirements'].map((id) => [id, run(id)]));
   await writeFile(join(workspace, '.io/runtime/orchestrator/state.json'), JSON.stringify({ stages }));
-  const target = resolveRevision(workspace, ' 승인합니다 ', 'requirements-fix');
-  assert.deepEqual(target.args, ['--stage-id', 'requirements-fix', '--user-revision', 'true', '--feedback', '승인합니다']);
+  const target = resolveRevision(workspace, ' 승인합니다 ', 'requirements');
+  assert.deepEqual(target.args, ['--stage-id', 'requirements', '--user-revision', 'true', '--feedback', '승인합니다']);
   assert.equal(target.approval, undefined);
-  for (const stage of [null, 'domain-model', 'nope']) {
+  for (const stage of [null, 'tactical-design', 'nope']) {
     const refused = resolveRevision(workspace, '문구를 바꿔 줘', stage);
     assert.equal(refused.args, undefined, String(stage));
-    assert.deepEqual(refused.revisable_stages, ['subdomain-candidates', 'requirements-fix', 'bounded-context']);
-    assert.match(refused.clarification, /requirements-fix/);
+    assert.deepEqual(refused.revisable_stages, ['discover', 'requirements']);
+    assert.match(refused.clarification, /requirements/);
   }
   assert.equal(resolveApproval({ stages }, '네').approval, 'requirements');
   assert.match(resolveApproval({ stages: {} }, '승인합니다').error, /No stage is waiting/);
