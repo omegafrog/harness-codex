@@ -4,7 +4,8 @@ import { readFile, stat } from 'node:fs/promises';
 import { sessionOutputPath } from './session-output.mjs';
 import { findExecutionInput } from './execution-input.mjs';
 import { join } from 'node:path';
-import { clean, outsideFences, parseTables, planSetDocument, readContextAllocation, stakeholderAnalysisSkipped } from './domain-model-gate.mjs';
+import { clean, outsideFences, parseTables, rowCells } from './structure-model.mjs';
+import { planSetDocument, readContextAllocation, stakeholderAnalysisSkipped } from './domain-model-gate.mjs';
 import { ACCESS_KIND, openFactRows } from './stakeholder-analysis-gate.mjs';
 import { REQUIREMENTS_STAGES, WORKTREE_STAGE, isCurrentStage, canonicalStageId, mergedStageId, stageCovers, migrateMergedRequirementsStages } from './worktree-stages.mjs';
 import { specArtifactPath } from './worktrees.mjs';
@@ -70,7 +71,7 @@ function scopeRows(lines) {
   const end = lines.findIndex((line, index) => index > start && /^#{1,3}[ \t]/.test(line));
   const rows = [];
   for (const line of lines.slice(start + 1, end < 0 ? lines.length : end)) {
-    const cells = line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim());
+    const cells = rowCells(line);
     if (cells.length >= 3 && /^NG-\d+$/.test(cells[0]) && cells[1] === '제외') rows.push({ id: cells[0], text: cells[2] });
   }
   return rows;

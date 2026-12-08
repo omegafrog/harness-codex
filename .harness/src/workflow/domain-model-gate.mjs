@@ -28,54 +28,12 @@ const CON_ID = /\bCON-\d+\b/g;
 const DECISION_SOURCE = /answers\.json|\b(?:INV|EX|AC|BIZ)-\d+\b|요청 원문|CAND-\d+ 채택|사용자 수정 지시/;
 
 export const unique = (items) => [...new Set(items)];
-export const clean = (value) => String(value ?? '').replace(/<br\s*\/?>/gi, ' ').replace(/[`*]/g, '').replace(/\s+/g, ' ').trim();
-export const isBlank = (value) => !clean(value) || /^[-–—]$/.test(clean(value));
+// ADR-016 D4: tables are read through the one structure-model parser; re-exported for the existing importers.
+export { clean, isBlank, ids, outsideFences, parseTables, sections, rowsOf } from './structure-model.mjs';
+import { clean, isBlank, ids, outsideFences, parseTables, rowsOf, sections } from './structure-model.mjs';
 export const names = (value) => clean(value).replace(/[(（][^)）]*[)）]/g, '').split(/[,，、]|\s및\s/).map((item) => item.trim()).filter((item) => item && !isBlank(item));
-export const ids = (value, pattern) => unique(clean(value).match(pattern) || []);
-const cells = (line) => line.trim().replace(/^\|/, '').replace(/(?<!\\)\|\s*$/, '').split(/(?<!\\)\|/).map((cell) => cell.trim().replaceAll('\\|', '|'));
 // A column found by a pattern on its header, for the optional columns whose exact wording may vary.
 const field = (row, pattern) => { const key = Object.keys(row).find((name) => pattern.test(name)); return key === undefined ? '' : row[key]; };
-
-// The text with fenced code blocks blanked, so an example inside one is never read as the document.
-export const outsideFences = (text) => {
-  let fenced = false;
-  return String(text).split(/\r?\n/).map((line) => {
-    if (/^\s*```/.test(line)) { fenced = !fenced; return ''; }
-    return fenced ? '' : line;
-  });
-};
-
-// Tables outside fenced code blocks, keyed by their header cells.
-export function parseTables(text) {
-  const lines = outsideFences(text);
-  const tables = [];
-  for (let i = 0; i < lines.length; i += 1) {
-    if (!/^\s*\|/.test(lines[i]) || !/^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1] || '')) continue;
-    const header = cells(lines[i]).map(clean);
-    const rows = [];
-    i += 2;
-    while (i < lines.length && /^\s*\|/.test(lines[i])) {
-      const row = cells(lines[i]);
-      if (row.some((cell) => !isBlank(cell))) rows.push(Object.fromEntries(header.map((name, index) => [name, row[index] ?? ''])));
-      i += 1;
-    }
-    i -= 1;
-    tables.push({ header, rows });
-  }
-  return tables;
-}
-
-// tactical-design.md by its numbered top-level sections; a section is "filled" once its heading is present.
-export function sections(text) {
-  const body = outsideFences(text).join('\n');
-  const parts = {};
-  const matches = [...body.matchAll(/^##[ \t]+(\d+)(?!\d)/gm)];
-  matches.forEach((match, index) => { parts[Number(match[1])] = body.slice(match.index, matches[index + 1]?.index ?? body.length); });
-  return parts;
-}
-
-// The rows of every table of the section that has all the key columns.
-export const rowsOf = (section, ...required) => parseTables(section || '').filter((table) => required.every((name) => table.header.includes(name))).flatMap((table) => table.rows);
 
 export const CONTEXT_DESIGN_MARKER = '<!-- tactical-design: context-components-v1 -->';
 const BIZ_ID = /\bBIZ-\d+\b/g;

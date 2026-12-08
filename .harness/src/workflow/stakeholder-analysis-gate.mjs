@@ -22,7 +22,8 @@
 import { existsSync } from 'node:fs';
 import { lstat, readFile } from 'node:fs/promises';
 import { isAbsolute, join, normalize, resolve } from 'node:path';
-import { clean, parseTables, planSetDocument, stakeholderAnalysisSkipped } from './domain-model-gate.mjs';
+import { clean, parseTables } from './structure-model.mjs';
+import { planSetDocument, stakeholderAnalysisSkipped } from './domain-model-gate.mjs';
 import { stageCovers, WORKTREE_STAGE } from './worktree-stages.mjs';
 
 export const REQUESTER_ID = 'REQUESTER';

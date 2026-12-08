@@ -1,7 +1,7 @@
 // ADR-016 D6: the structure a stage document must keep, checked when the worker writes it.
 // Only cheap shape checks run here (JSON syntax, required table header columns); traceability stays at finish.
 import { gateError } from './gate-error.mjs';
-import { parseTables } from './domain-model-gate.mjs';
+import { parseTables } from './structure-model.mjs';
 import { STACK_COLUMNS } from './design-freeze-gate.mjs';
 import { GAP_COLUMNS } from './requirements-document-gate.mjs';
 import { isRequirementsJsonPath, validate } from './requirements-json.mjs';
