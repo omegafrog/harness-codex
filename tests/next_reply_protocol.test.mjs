@@ -271,3 +271,17 @@ test('every recover from next names only harness.mjs next or reply as its next s
     assert.doesNotMatch(result.next, /SendMessage|harness-native-stage|--feedback/);
   }
 });
+
+test('next reads a state left on an old tactical stage as the merged tactical-design stage (ADR-016 D3b)', async (t) => {
+  const { workspace } = await consumerWorkflow(t, REQUEST);
+  harness(workspace, ['next']);
+  const st = await state(workspace);
+  st.current_stage = 'aggregate-design';
+  st.stages['tactical-design'] = { status: 'running', execution_id: 'td-1', native_agent_id: null };
+  await writeFile(join(workspace, '.io/runtime/orchestrator/state.json'), JSON.stringify(st));
+  await writeFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), 'null\n');
+  const step = harness(workspace, ['next']);
+  // Read as aggregate-design the entry would be missing; read as tactical-design the running entry is found.
+  assert.equal(step.code, 'NO_WORKER', JSON.stringify(step));
+  assert.match(step.why, /^tactical-design is running/);
+});
