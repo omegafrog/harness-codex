@@ -234,7 +234,7 @@ test('the reviewer profile, GUIDE and stage lists', async () => {
   assert.match(await read('.harness/src/workflow/execution-audit.mjs'), /'requirements_gap_reviewer'/);
   assert.match(await read('.claude/harness/scripts/harness-agent-admission.mjs'), /requirements_gap_reviewer: 'requirements-gap-review'/);
   assert.ok(!SOLO_STAGE_SKILLS.includes('requirements'), 'the merged requirements stage spawns the reviewer, so it keeps the profile with the Agent tool');
-  assert.ok(SOLO_STAGE_SKILLS.includes('tactical-design'));
+  assert.ok(!SOLO_STAGE_SKILLS.includes('tactical-design'), 'the merged tactical-design stage can delegate to code_researcher, so it keeps the profile with the Agent tool');
   // A forked start is denied like the other fresh agents.
   assert.match(freshAgentDecision({ hook_event_name: 'PreToolUse', tool_name: 'spawn_agent', cwd: tmpdir(), tool_input: { agent_type: 'requirements_gap_reviewer', fork_turns: 'all' } }), /fresh context/);
 });

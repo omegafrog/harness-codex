@@ -53,7 +53,7 @@ const FORMER_REGISTRY = [
 ];
 
 // Skills added after that inventory was recorded; each declares its tier in its own document.
-const DECLARED_SINCE_REGISTRY = ['aggregate-design', 'application-service', 'bounded-context', 'context-boundary', 'contract-review', 'domain-model', 'e2e-telemetry', 'harness-update', 'requirements-fix', 'requirements-gap-review', 'stakeholder-analysis', 'stakeholder-persona', 'subdomain-candidates', 'subdomain-classification', 'tactical-api', 'tactical-code', 'tactical-data', 'tactical-technology', 'tactical-ui', 'ubiquitous-language'];
+const DECLARED_SINCE_REGISTRY = ['aggregate-design', 'application-service', 'bounded-context', 'context-boundary', 'contract-review', 'design-consistency-review', 'discover', 'domain-model', 'e2e-telemetry', 'harness-update', 'requirements', 'requirements-fix', 'requirements-gap-review', 'stakeholder-analysis', 'stakeholder-persona', 'subdomain-candidates', 'subdomain-classification', 'tactical-api', 'tactical-code', 'tactical-contract-review', 'tactical-data', 'tactical-design', 'tactical-technology', 'tactical-ui', 'ubiquitous-language'];
 
 const sha256 = (content) => createHash('sha256').update(content).digest('hex');
 const guide = (tier, body = '# skill\n') => `---\nmodel_tier: ${tier}\n---\n${body}`;
