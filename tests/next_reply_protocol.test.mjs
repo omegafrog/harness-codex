@@ -465,7 +465,19 @@ test('a text-only reply on a multi-question batch is not recorded and handled_as
   assert.match(JSON.stringify(out), /declare/i, JSON.stringify(out).slice(0, 800));
   const again = harness(workspace, ['next']);
   assert.deepEqual(again.batch, step.batch);
-  assert.equal(again.conversation.handled_as.reason, 'no_choices_declared', JSON.stringify(again.conversation));
+  // E2E 2026-12-08 finding 7: an unrecorded reply carries no state, so `next` omits last_reply and handled_as.
+  assert.ok(again.conversation.last_ask, JSON.stringify(again.conversation));
+  assert.ok(!('last_reply' in again.conversation) && !('handled_as' in again.conversation), JSON.stringify(again.conversation));
   assert.match(again.instruction, /did not judge/);
   assert.match(again.instruction, /declare/i);
+});
+
+test('a legacy unrecorded clarification_needed reply without a reason is omitted from a re-returned ask conversation', async (t) => {
+  const { workspace, step } = await batchedAsk(t);
+  const pending = JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), 'utf8'));
+  await writeFile(join(workspace, '.io/runtime/orchestrator/last-reply.json'), JSON.stringify({ at: new Date().toISOString(), asked: pending, reply: { text: '1. 입력 유지', choices: [] }, handled_as: { status: 'clarification_needed', stage_id: pending.stage_id ?? null } }));
+  const again = harness(workspace, ['next']);
+  assert.deepEqual(again.batch, step.batch);
+  assert.ok(again.conversation.last_ask, JSON.stringify(again.conversation));
+  assert.ok(!('last_reply' in again.conversation) && !('handled_as' in again.conversation), JSON.stringify(again.conversation));
 });

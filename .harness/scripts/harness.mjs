@@ -122,12 +122,15 @@ async function rebindOrchestrator() {
 }
 
 // What the user was last asked and answered, from runner records only (ADR-016 D7). No wording is interpreted.
-function conversation() {
+function conversation({ forNext = false } = {}) {
   const last = readJson(lastReplyPath);
   const pending = readJson(pendingPath);
   const asked = pending || last?.asked || null;
   // Only what identifies the ask: the full questions are in the ask itself, and repeating them doubled the output.
   const last_ask = asked && { stage_id: asked.stage_id ?? null, ...(asked.summary ? { summary: asked.summary } : {}), ...(asked.code ? { code: asked.code } : {}), ...(asked.request ? { request: asked.request } : {}), ...(asked.batch ? { batch: asked.batch } : {}), questions: (asked.questions || []).map((question) => question.title ?? question.question_id) };
+  // A reply that changed nothing (not recorded) carries no state; while its ask is pending again, showing it read as a
+  // judgment of the user's answer (E2E 2026-12-08 finding 7). The instruction says how to pass this turn's answer.
+  if (forNext && pending && ['clarification_needed', 'not_recorded'].includes(last?.handled_as?.status)) return { last_ask };
   return { last_ask, last_reply: last?.reply || null, handled_as: last?.handled_as || null };
 }
 
@@ -459,7 +462,7 @@ try {
   else if (command === 'next' && flag('--request')) { await rebindOrchestrator(); result = (await pendingRequest(flag('--request'))) ?? (readState() ? await next() : await startRequest(flag('--request'), flag('--plan-set-id'))); }
   else if (command === 'reply' && (args.includes('--text') || args.includes('--revise-text'))) { await rebindOrchestrator(); result = await reply(args); }
   else { process.stderr.write(`${USAGE}\n`); process.exit(2); }
-  result = { ...guardRecover(result), conversation: conversation() };
+  result = { ...guardRecover(result), conversation: conversation({ forNext: command === 'next' }) };
   process.stdout.write(`${JSON.stringify(result)}\n`);
 } catch (error) {
   process.stdout.write(`${JSON.stringify(recover('INTERNAL', error.message))}\n`);
