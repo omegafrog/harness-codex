@@ -7,13 +7,13 @@ const done = (executionId) => ({ execution_id: executionId, status: 'completed',
 const flow = () => ({
   stages: {
     [WORKTREE_STAGE.REQUIREMENTS]: done('req-1'),
-    [WORKTREE_STAGE.DOMAIN_MODEL]: done('bc-1'),
+    [WORKTREE_STAGE.TACTICAL_DESIGN]: done('bc-1'),
     [WORKTREE_STAGE.TO_TICKET]: done('ticket-1'),
   },
 });
 const owner = WORKTREE_STAGE.REQUIREMENTS;
-const later = WORKTREE_STAGE.DOMAIN_MODEL;
-const eligible = [WORKTREE_STAGE.REQUIREMENTS, WORKTREE_STAGE.DOMAIN_MODEL];
+const later = WORKTREE_STAGE.TACTICAL_DESIGN;
+const eligible = [WORKTREE_STAGE.REQUIREMENTS, WORKTREE_STAGE.TACTICAL_DESIGN];
 
 test('a multi-owner revision request is validated and returned in rerun order', () => {
   const entries = parseRevisionDirectives([{ stage: later, feedback: ' second ' }, { stage: owner, feedback: 'first' }], eligible);
