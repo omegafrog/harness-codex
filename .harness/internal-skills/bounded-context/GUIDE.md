@@ -54,3 +54,8 @@ Last step of the requirements flow, after `requirements-fix`. Decide the bounded
 공통 정의를 소유할 Context는 `CONTEXT-MAP.md`의 Bounded Context 표에서 `Context ID`를 사용한다. 기존 ID를 우선하고, 새 Context의 ID는 소문자 slug로 정한다. 이름 변경 시 ID는 유지한다.
 
 확정할 공통 정의와 기존 ID 재사용 결정을 사용자 답변 및 coverage와 대조한다. 실행 폴더의 `domain-sync-proposal.json`에 `{schema_version:1, links:{<로컬 ID>:<공통 ID>}, changes:[{operation,id,reason,document:{metadata,body}}]}`를 적고, 각 정의의 소유 Context는 이 stage가 정한 `Context ID`로 둔다. 기존 정의는 `reuse`와 ID만 지정할 수 있다. 작성 에이전트가 문서를 완성한 뒤 실행기가 계획을 계산해 적용하고 stage 문서와 함께 커밋한다. 관련 정의가 이미 맵에 있으면 기존 연결을 보존한다.
+
+## requirements.json과 BIZ 렌더링
+
+- BIZ 항목의 소유 필드는 `requirements.json`에 작성한다. `requirements.md`의 BIZ 블록 소유 줄은 직접 고치지 않는다.
+- `requirements.json`을 고친 뒤 `node .harness/scripts/harness-requirements.mjs render --plan-set-id <id>`를 실행해 `requirements.md`를 갱신한다. 두 파일이 어긋나면 finish가 `REQUIREMENTS_MD_STALE`로 거부한다.

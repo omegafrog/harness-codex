@@ -53,3 +53,8 @@ Reuse established context ownership where evidence exists. Otherwise mark each n
 ## 공통 도메인 조회
 
 입력의 `domain_context_pack`이 있으면 필요한 후보부터 확인한다. 상세는 `node .harness/scripts/harness-domain.mjs get <ID>...`로 일괄 조회하고 후보가 부족하면 `discover` 또는 `search`로 범위를 넓힌다. Pack에 표시된 용어는 CONTEXT.md의 현행 표로 확인한다. 폐기 용어를 현행 Alias로 되살리지 않는다.
+
+## requirements.json과 BIZ 렌더링
+
+- BIZ 항목의 소유 필드는 `requirements.json`에 작성한다. `requirements.md`의 BIZ 블록 소유 줄은 직접 고치지 않는다.
+- `requirements.json`을 고친 뒤 `node .harness/scripts/harness-requirements.mjs render --plan-set-id <id>`를 실행해 `requirements.md`를 갱신한다. 두 파일이 어긋나면 finish가 `REQUIREMENTS_MD_STALE`로 거부한다.

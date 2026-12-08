@@ -68,3 +68,8 @@ Step of the requirements flow after `subdomain-classification` and before `bound
 공통 정의 동기화(`domain-sync.json`)는 소유 Context가 정해진 뒤 `bounded-context`가 한다. 이 stage는 proposal을 쓰지 않는다.
 
 재실행(reopen/stale/gap)이면 requirements.md를 [섹션 단위 읽기](../domain-model/references/scoped-reading.md)로 gap이 가리키는 BIZ/INV/EX/AC 블록만 읽는다.
+
+## requirements.json과 BIZ 렌더링
+
+- BIZ 항목의 소유 필드는 `requirements.json`에 작성한다. `requirements.md`의 BIZ 블록 소유 줄은 직접 고치지 않는다.
+- `requirements.json`을 고친 뒤 `node .harness/scripts/harness-requirements.mjs render --plan-set-id <id>`를 실행해 `requirements.md`를 갱신한다. 두 파일이 어긋나면 finish가 `REQUIREMENTS_MD_STALE`로 거부한다.
