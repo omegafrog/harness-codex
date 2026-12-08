@@ -165,23 +165,23 @@ test('a revision can name a finished pre-publication tactical implementation sta
   t.after(() => rm(workspace, { recursive: true, force: true }));
   await mkdir(join(workspace, '.io/runtime/orchestrator'), { recursive: true });
   const run = (id) => ({ status: 'completed', code: 'OK', execution_id: `${id}-1` });
-  const ids = ['tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'to-ticket', 'tracker-publish', 'tactical-code'];
+  const ids = ['interface', 'to-ticket', 'tracker-publish', 'tactical-code'];
   const stages = Object.fromEntries(ids.map((id) => [id, run(id)]));
   await writeFile(join(workspace, '.io/runtime/orchestrator/state.json'), JSON.stringify({ stages }));
-  const target = resolveRevision(workspace, '데이터 모델 바꿔 줘', 'tactical-data');
-  assert.deepEqual(target.args, ['--stage-id', 'tactical-data', '--user-revision', 'true', '--feedback', '데이터 모델 바꿔 줘']);
-  for (const stage of ['tactical-technology', 'tactical-ui', 'tactical-api', 'to-ticket']) assert.equal(resolveRevision(workspace, 'x', stage).stageId, stage);
+  const target = resolveRevision(workspace, '데이터 모델 바꿔 줘', 'interface');
+  assert.deepEqual(target.args, ['--stage-id', 'interface', '--user-revision', 'true', '--feedback', '데이터 모델 바꿔 줘']);
+  for (const stage of ['interface', 'to-ticket']) assert.equal(resolveRevision(workspace, 'x', stage).stageId, stage);
   for (const stage of ['tracker-publish', 'tactical-code']) assert.equal(resolveRevision(workspace, 'x', stage).args, undefined, stage);
 });
 
 test('a design approval is blocked only by a revision wait that is not older than its own stale mark', () => {
-  const waiting = { status: 'waiting', code: 'SPEC_REVISION_REQUIRED', owner_stage: 'tactical-data' };
-  const marked = (finished_at) => ({ ...waiting, finished_at, updated_at: finished_at, stale: { owner_stage: 'tactical-data', marked_at: '2026-12-02T09:20:36.709Z' } });
+  const waiting = { status: 'waiting', code: 'SPEC_REVISION_REQUIRED', owner_stage: 'interface' };
+  const marked = (finished_at) => ({ ...waiting, finished_at, updated_at: finished_at, stale: { owner_stage: 'interface', marked_at: '2026-12-02T09:20:36.709Z' } });
   // The wait predates the mark, so it will run again and must not block the approval.
-  assert.equal(designTargetBlocker({ 'to-ticket': marked('2026-11-29T10:13:16.666Z') }, 'tactical-data'), null);
+  assert.equal(designTargetBlocker({ 'to-ticket': marked('2026-11-29T10:13:16.666Z') }, 'interface'), null);
   // A wait newer than the mark, or with no mark, still blocks.
-  assert.equal(designTargetBlocker({ 'to-ticket': marked('2026-12-03T00:00:00.000Z') }, 'tactical-data')?.stage, 'to-ticket');
-  assert.equal(designTargetBlocker({ 'to-ticket': waiting }, 'tactical-data')?.stage, 'to-ticket');
+  assert.equal(designTargetBlocker({ 'to-ticket': marked('2026-12-03T00:00:00.000Z') }, 'interface')?.stage, 'to-ticket');
+  assert.equal(designTargetBlocker({ 'to-ticket': waiting }, 'interface')?.stage, 'to-ticket');
 });
 
 test('a stored answer of a finished question stage is replaced by the user reply through revise, with transcript evidence; refusals name that command', async (t) => {
@@ -192,8 +192,8 @@ test('a stored answer of a finished question stage is replaced by the user reply
   await mkdir(join(workspace, '.io/runtime/orchestrator'), { recursive: true });
   const finishedAt = new Date(Date.now() - 60_000).toISOString();
   const stages = {
-    'tactical-technology': { status: 'completed', code: 'OK', execution_id: 'tactical-technology-1', started_at: finishedAt, finished_at: finishedAt },
-    'tactical-ui': { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', execution_id: 'tactical-ui-1' },
+    'interface': { status: 'completed', code: 'OK', execution_id: 'interface-1', started_at: finishedAt, finished_at: finishedAt },
+    'to-ticket': { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', execution_id: 'to-ticket-1' },
   };
   await writeFile(statePath, JSON.stringify({ ...(JSON.parse(await readFile(statePath, 'utf8').catch(() => '{}'))), stages }));
   // No stage waits: the refusal names the revise command.
@@ -201,12 +201,12 @@ test('a stored answer of a finished question stage is replaced by the user reply
   assert.notEqual(none.status, 0);
   assert.match(none.stderr, /--revise-text/);
   // Without a user message after the stage finished, the revision is refused and nothing starts.
-  const unproven = native('answer', '--revise-text', '기술은 SQLite로 해 줘', '--revise-stage', 'tactical-technology');
+  const unproven = native('answer', '--revise-text', '기술은 SQLite로 해 줘', '--revise-stage', 'interface');
   assert.notEqual(unproven.status, 0);
   assert.equal(JSON.parse(unproven.stderr).code, 'ANSWER_REFUSED');
   assert.match(unproven.stderr, /--revise-text/);
   // The real user reply after the gate passes the evidence check and reaches the revision launch for the finished stage.
   await codexUserPrompt(workspace, '기술은 SQLite로 해 줘', { prefix: '' });
-  const proven = native('answer', '--revise-text', '기술은 SQLite로 해 줘', '--revise-stage', 'tactical-technology');
+  const proven = native('answer', '--revise-text', '기술은 SQLite로 해 줘', '--revise-stage', 'interface');
   assert.doesNotMatch(proven.stderr, /not recorded|cannot be revised/, proven.stderr);
 });
