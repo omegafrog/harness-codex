@@ -6,6 +6,7 @@ import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { assertActiveReviewAdmission, updateReviewAttempt, inspectActiveReviewAttempt, inspectReviewHistory } from './review-attempts.mjs';
 import { normalizeReviewContent, reviewDelta } from './review-delta.mjs';
 import { planSetStructureFindings } from './plan-set-structure.mjs';
+import { readRequirementsJson, readTicketsJson, ticketsJsonPath, validate as validateTickets } from './tickets-json.mjs';
 import { sessionDirectory, sessionOutputPath, stageExecutionPaths } from './session-output.mjs';
 import { resolveStageDocument, resolveStageSessionDocument, stageDocumentDrafts } from './stage-documents.mjs';
 import { readSkillSessionJson } from './stage-runtime.mjs';
@@ -37,6 +38,14 @@ async function assertPlanSetStructure({ root, snapshot, executionId }) {
   if (!snapshot.design_paths.some((path) => tactical.includes(path))) return;
   const index = (await safeFile(root, `${snapshot.base}/plans.md`, executionId)).content.toString('utf8');
   const findings = planSetStructureFindings({ index, plans: snapshot.plans });
+  // ADR-016 D14: tickets.json, when present, must validate against requirements.json and name only written plan files.
+  const tickets = await readTicketsJson(root, snapshot.plan_set_id);
+  if (tickets) {
+    const requirements = await readRequirementsJson(root, snapshot.plan_set_id);
+    findings.push(...validateTickets(tickets, { path: ticketsJsonPath(snapshot.plan_set_id), requirements }).map((error) => `${error.code}: ${error.why} — ${error.fix}`));
+    const planIds = new Set(snapshot.plans.map((plan) => plan.id));
+    for (const ticket of tickets.tickets ?? []) if (ticket?.id && !planIds.has(ticket.id)) findings.push(`tickets.json ticket ${ticket.id} has no ${snapshot.base}/${ticket.id}.md`);
+  }
   requireValue(!findings.length, `Plan set structure check failed; no review round was used. Fix every finding, then begin again:\n- ${findings.join('\n- ')}`);
 }
 

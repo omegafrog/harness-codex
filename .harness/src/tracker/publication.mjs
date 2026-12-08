@@ -134,6 +134,9 @@ const defaultCommand = async (command, args, cwd) => (await exec(command, args, 
 // Plan dependencies come from the reviewed index: each table row starts with the plan link, and plan IDs named in
 // its dependency column are what that plan waits for.
 export async function planDependencies(root, planSetId, planIds) {
+  // ADR-016 D14: tickets.json, when present, is the dependency source.
+  const tickets = await readFile(join(root, 'docs/plans', planSetId, 'tickets.json'), 'utf8').then(JSON.parse, () => null);
+  if (Array.isArray(tickets?.tickets)) return new Map(planIds.map((id) => [id, (tickets.tickets.find((ticket) => ticket.id === id)?.depends_on ?? []).filter((need) => planIds.includes(need))]));
   const index = await readFile(join(root, 'docs/plans', planSetId, 'plans.md'), 'utf8');
   const dependencies = new Map(planIds.map((id) => [id, []]));
   const pattern = (id) => new RegExp(`(^|[^\\w-])${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\w-]|$)`);

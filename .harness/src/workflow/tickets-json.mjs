@@ -1,0 +1,103 @@
+// ADR-016 D14: to-ticket writes docs/plans/<plan-set-id>/tickets.json; ticket ids and dependencies come from it, and a
+// ticket is done when every BIZ item it covers has `passes: true` in requirements.json.
+import { readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { gateError } from './gate-error.mjs';
+import { requirementsJsonPath } from './requirements-json.mjs';
+
+export const TICKETS_JSON_SCHEMA_VERSION = 1;
+export const TICKETS_JSON = 'tickets.json';
+const TICKET_FIELDS = ['id', 'title', 'biz_ids', 'depends_on', 'done_when'];
+const TICKET_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const nonEmpty = (value) => typeof value === 'string' && value.trim() !== '';
+
+export const ticketsJsonPath = (planSetId) => `docs/plans/${planSetId}/${TICKETS_JSON}`;
+export const isTicketsJsonPath = (path) => typeof path === 'string' && /^docs\/plans\/[A-Za-z0-9][A-Za-z0-9._-]*\/tickets\.json$/.test(path);
+
+// `requirements` (a parsed requirements.json) is optional; without it the BIZ checks are skipped.
+export function validate(json, { path = TICKETS_JSON, requirements = null } = {}) {
+  const errors = [];
+  const add = (code, where, why, fix) => errors.push(gateError({ code, path, id: where || undefined, why: `${path}${where ? ` ${where}` : ''}: ${why}`, fix: `Edit ${path}${where ? ` at ${where}` : ''}: ${fix}` }));
+  const invalid = (where, why, fix) => add('TICKETS_JSON_INVALID', where, why, fix);
+  if (!json || typeof json !== 'object' || Array.isArray(json)) { invalid('', 'the document is not a JSON object', 'write { schema_version, plan_set_id, tickets: [...] }'); return errors; }
+  if (json.schema_version !== TICKETS_JSON_SCHEMA_VERSION) invalid('schema_version', `schema_version is ${JSON.stringify(json.schema_version)}`, `set schema_version to ${TICKETS_JSON_SCHEMA_VERSION}`);
+  if (!nonEmpty(json.plan_set_id)) invalid('plan_set_id', 'plan_set_id is missing', 'set plan_set_id to the plan set id of this docs/plans directory');
+  if (!Array.isArray(json.tickets) || !json.tickets.length) { invalid('tickets', 'tickets is not a non-empty array', 'give tickets as an array of ticket objects'); return errors; }
+  const ids = new Set();
+  const stringList = (value) => Array.isArray(value) && value.every(nonEmpty);
+  for (const [index, ticket] of json.tickets.entries()) {
+    const where = nonEmpty(ticket?.id) ? ticket.id : `tickets[${index}]`;
+    if (!ticket || typeof ticket !== 'object' || Array.isArray(ticket)) { invalid(where, 'the ticket is not an object', `give the ticket the fields ${TICKET_FIELDS.join(', ')}`); continue; }
+    const extra = Object.keys(ticket).filter((key) => !TICKET_FIELDS.includes(key));
+    if (extra.length) invalid(where, `the ticket has unknown field(s) ${extra.join(', ')}`, `keep only ${TICKET_FIELDS.join(', ')}`);
+    if (!TICKET_ID.test(ticket.id ?? '')) invalid(where, `id ${JSON.stringify(ticket.id)} is not a ticket id`, 'use letters, digits, ".", "_" or "-"');
+    else if (ids.has(ticket.id)) invalid(where, `id ${ticket.id} is used twice`, 'give each ticket its own id');
+    ids.add(ticket.id);
+    if (!nonEmpty(ticket.title)) invalid(where, 'title is missing', 'write a one-line title');
+    if (!stringList(ticket.biz_ids) || !ticket.biz_ids.length) invalid(where, 'biz_ids is not a non-empty list of BIZ ids', 'list the BIZ ids this ticket implements');
+    if (!stringList(ticket.depends_on)) invalid(where, 'depends_on is not a list of ticket ids', 'give depends_on as a list (empty when none)');
+    if (!stringList(ticket.done_when) || !ticket.done_when.length) invalid(where, 'done_when is not a non-empty list', 'list the observable completion conditions');
+  }
+  if (errors.length) return errors;
+  for (const ticket of json.tickets) for (const need of ticket.depends_on) {
+    if (!ids.has(need) || need === ticket.id) add('TICKETS_DEPENDENCY_UNKNOWN', ticket.id, `depends_on names ${need}, which is not another ticket`, 'name only other ticket ids of this file');
+  }
+  const cycle = findCycle(json.tickets);
+  if (cycle) add('TICKETS_DEPENDENCY_CYCLE', cycle[0], `depends_on forms a cycle ${cycle.join(' -> ')}`, 'remove one dependency of the cycle');
+  if (requirements && Array.isArray(requirements.items)) {
+    const biz = requirements.items.map((item) => item?.id).filter(nonEmpty);
+    const covered = new Set();
+    for (const ticket of json.tickets) for (const id of ticket.biz_ids) {
+      covered.add(id);
+      if (!biz.includes(id)) add('TICKETS_BIZ_UNKNOWN', ticket.id, `biz_ids names ${id}, which requirements.json does not define`, 'name only BIZ ids of requirements.json');
+    }
+    for (const id of biz) if (!covered.has(id)) add('TICKETS_BIZ_UNCOVERED', '', `${id} of requirements.json is covered by no ticket`, `add ${id} to the biz_ids of the ticket that implements it`);
+  }
+  return errors;
+}
+
+function findCycle(tickets) {
+  const needs = new Map(tickets.map((ticket) => [ticket.id, ticket.depends_on.filter((id) => id !== ticket.id)]));
+  const state = new Map();
+  const stack = [];
+  const visit = (id) => {
+    state.set(id, 1); stack.push(id);
+    for (const next of needs.get(id) ?? []) {
+      if (state.get(next) === 1) return [...stack.slice(stack.indexOf(next)), next];
+      if (!state.has(next) && needs.has(next)) { const found = visit(next); if (found) return found; }
+    }
+    state.set(id, 2); stack.pop();
+    return null;
+  };
+  for (const id of needs.keys()) if (!state.has(id)) { const found = visit(id); if (found) return found; }
+  return null;
+}
+
+const readJson = async (path) => { try { return JSON.parse(await readFile(path, 'utf8')); } catch (error) { if (error.code === 'ENOENT') return null; throw error; } };
+export const readTicketsJson = (root, planSetId) => readJson(join(root, ticketsJsonPath(planSetId)));
+export const readRequirementsJson = (root, planSetId) => readJson(join(root, requirementsJsonPath(planSetId)));
+
+// Done: every biz_id has passes:true. Returns null when requirements.json is absent (the caller keeps its own rule).
+export function ticketDone(ticket, requirements) {
+  if (!requirements || !Array.isArray(requirements.items)) return null;
+  const passes = new Map(requirements.items.map((item) => [item.id, item.passes === true]));
+  return ticket.biz_ids.every((id) => passes.get(id) === true);
+}
+
+// Tickets in file order that are not done and whose depends_on are all done. `done` maps ticket id -> boolean.
+export function readyTickets(tickets, done) {
+  return tickets.filter((ticket) => !done.get(ticket.id) && ticket.depends_on.every((need) => done.get(need))).map((ticket) => ticket.id);
+}
+
+// The first ready ticket of a plan set, read synchronously for harness.mjs next. Null unless both tickets.json and
+// requirements.json exist (without requirements.json the caller keeps today's rule) or when no ticket is ready.
+export function nextReadyTicket(root, planSetId) {
+  if (!planSetId) return null;
+  const read = (path) => { try { return JSON.parse(readFileSync(join(root, path), 'utf8')); } catch { return null; } };
+  const tickets = read(ticketsJsonPath(planSetId));
+  const requirements = read(requirementsJsonPath(planSetId));
+  if (!Array.isArray(tickets?.tickets) || !requirements) return null;
+  const done = new Map(tickets.tickets.map((ticket) => [ticket.id, ticketDone(ticket, requirements)]));
+  return readyTickets(tickets.tickets, done)[0] ?? null;
+}

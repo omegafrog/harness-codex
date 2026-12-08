@@ -9,12 +9,16 @@ import { readExecutionInput, readSkillSessionJson, readStageResult } from './sta
 import { sessionDirectory } from './session-output.mjs';
 import { dependencySection } from './plan-set-structure.mjs';
 import { REQUIREMENTS_REVISION_STAGES } from './worktree-stages.mjs';
+import { readRequirementsJson, readTicketsJson, ticketDone } from './tickets-json.mjs';
 
 const git = async (root, ...args) => (await promisify(execFile)('git', args, { cwd: root, encoding: 'utf8' })).stdout.trim();
 
 // The published plan set's tickets, one `docs/plans/<plan-set-id>/<ticket>.md` per ticket next to the `plans.md` index.
+// When tickets.json exists (ADR-016 D14) it is the source of ids, in file order.
 export async function ticketIds({ root, planSetId }) {
   await assertWorkspaceTarget(root, `docs/plans/${planSetId}`);
+  const tickets = await readTicketsJson(root, planSetId);
+  if (Array.isArray(tickets?.tickets)) return tickets.tickets.map((ticket) => ticket.id);
   return (await readdir(join(root, 'docs/plans', planSetId), { withFileTypes: true }))
     .filter((entry) => entry.isFile() && entry.name.endsWith('.md') && entry.name !== 'plans.md')
     .map((entry) => entry.name.slice(0, -3)).sort();
@@ -23,6 +27,8 @@ export async function ticketIds({ root, planSetId }) {
 // A ticket's prerequisites: the dependency column of the plan index and the prerequisite sentences ("선행 ...") of the
 // ticket's own `## 의존성` section, as backticked ticket IDs of the same plan set.
 export async function ticketDependencies({ root, planSetId, planIds }) {
+  const tickets = await readTicketsJson(root, planSetId);
+  if (Array.isArray(tickets?.tickets)) return new Map(tickets.tickets.filter((ticket) => planIds.includes(ticket.id)).map((ticket) => [ticket.id, [...ticket.depends_on].sort()]));
   const dependencies = new Map([...await indexDependencies(root, planSetId, planIds)].map(([id, needs]) => [id, new Set(needs)]));
   for (const id of planIds) {
     const text = await readFile(join(root, 'docs/plans', planSetId, `${id}.md`), 'utf8');
@@ -45,6 +51,12 @@ export async function ticketReadiness({ root, planSetId, run }) {
   if (revisionId) {
     const implemented = await implementedTickets({ root, session, planSetId });
     for (const id of planIds) if (statuses.get(id) === 'completed' && !implemented.has(id)) statuses.set(id, 'planned');
+  }
+  // ADR-016 D14: with tickets.json and requirements.json, a ticket is completed when all its BIZ items pass.
+  const tickets = await readTicketsJson(root, planSetId);
+  const requirements = tickets ? await readRequirementsJson(root, planSetId) : null;
+  if (Array.isArray(tickets?.tickets) && requirements) {
+    for (const ticket of tickets.tickets) statuses.set(ticket.id, ticketDone(ticket, requirements) ? 'completed' : (statuses.get(ticket.id) === 'completed' ? 'planned' : statuses.get(ticket.id)));
   }
   const dependencies = await ticketDependencies({ root, planSetId, planIds });
   return planIds.map((id) => {

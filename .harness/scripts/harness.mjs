@@ -10,6 +10,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PRE_SPEC_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES, isCurrentStage } from '../src/workflow/worktree-stages.mjs';
 import { continuesWithoutApproval } from '../src/workflow/stage-cli.mjs';
+import { nextReadyTicket } from '../src/workflow/tickets-json.mjs';
 import { DEAD_WORKER_FEEDBACK, DEAD_WORKER_QUIET_MS, MAX_WORKER_REPAIRS, nextLaunchPath, readRecords, transcriptApiError, workerTranscriptPath, writeRecord } from '../src/workflow/claude-stage-dispatch.mjs';
 
 const USAGE = "Usage: node .harness/scripts/harness.mjs next | reply --text '<verbatim>' (--intent approve|recommended | --choices '<JSON>') | reply --revise-text '<verbatim>' --revise-stage <stage-id>";
@@ -46,7 +47,16 @@ function launched(result) {
   return spawnOf(result);
 }
 
+// ADR-016 D14: tactical-code without --plan/--feedback takes the first ready ticket of tickets.json.
+function readyTicketOf(state) {
+  return nextReadyTicket(root, state?.stages?.['workflow-compose']?.plan_set_id);
+}
+
 function launch(stageId, extra = []) {
+  if (stageId === 'tactical-code' && !extra.some((arg) => ['--plan', '--feedback', '--answer'].includes(arg))) {
+    const ticket = readyTicketOf(readState());
+    if (ticket) extra = [...extra, '--plan', ticket];
+  }
   const run = native(['launch', '--stage-id', stageId, ...extra]);
   if (!run.ok) return recover('LAUNCH_FAILED', run.out?.message || run.error || `${stageId} could not be launched.`);
   if (run.out.status === 'launched') return launched(run.out);
@@ -165,6 +175,8 @@ function afterFinish(stageId, finished) {
   }
   const state = readState();
   const entry = state?.stages?.[stageId];
+  // Another ready ticket keeps tactical-code going before the following stage starts.
+  if (stageId === 'tactical-code' && isCurrentStage(entry) && readyTicketOf(state)) return launch('tactical-code');
   if (isCurrentStage(entry) && continuesWithoutApproval(stageId)) {
     const following = SEQUENCE[SEQUENCE.indexOf(stageId) + 1];
     if (following) return launch(following);
