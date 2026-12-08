@@ -127,7 +127,12 @@ test('active skills declare their tier in their own document, and the orchestrat
   for (const [skill, tier] of Object.entries({ 'domain-model': 'high_performance', 'aggregate-design': 'high_performance', 'application-service': 'implementation', 'context-boundary': 'high_performance' })) {
     assert.equal((await readSkillDeclaration({ root: sourceRoot, skill })).model_tier, tier, skill);
   }
-  for (const [skill, tier] of Object.entries({ 'tactical-technology': 'low_performance', 'tactical-ui': 'low_performance', 'tactical-api': 'low_performance', 'tactical-data': 'low_performance', 'tactical-code': 'implementation' })) {
+  for (const [skill, tier] of Object.entries({ 'tactical-technology': 'low_performance', 'tactical-ui': 'low_performance', 'tactical-api': 'low_performance', 'tactical-data': 'low_performance', 'tactical-code': 'execution' })) {
+    assert.equal((await readSkillDeclaration({ root: sourceRoot, skill })).model_tier, tier, skill);
+  }
+  // ADR-016 D15: discover, requirements and tactical-design plan at the strong tier; the ticket split and its publication
+  // run at the middle tier; tactical-code edits at the cheap execution tier.
+  for (const [skill, tier] of Object.entries({ discover: 'high_performance', requirements: 'high_performance', 'tactical-design': 'high_performance', 'to-ticket': 'implementation', 'tracker-publish': 'implementation' })) {
     assert.equal((await readSkillDeclaration({ root: sourceRoot, skill })).model_tier, tier, skill);
   }
   await assert.rejects(readdir(join(sourceRoot, legacyTierDirectory)), { code: 'ENOENT' }, 'the obsolete registry directory is absent');
