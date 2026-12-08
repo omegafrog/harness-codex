@@ -375,6 +375,13 @@ export function compactFinished({ envelope, stageId, executionId, staleOrder = n
   };
 }
 
+// E2E 2026-12-08 finding 4 (ADR-016 D1): a worker spawned by `harness.mjs next` hands back only this line. The questions
+// stay in the recorded result, and `harness.mjs next` asks them in batches and owns the reply.
+export const WORKER_HANDBACK_NEXT = 'Stage result recorded. End your turn and report only this line; the orchestrator continues with `node .harness/scripts/harness.mjs next`.';
+export function workerHandBack(finished) {
+  return { status: finished.status, code: finished.code, execution_id: finished.execution_id, next: WORKER_HANDBACK_NEXT };
+}
+
 // The approval gates keep a longer summary: it is what the user approves, so the orchestrator never opens the document.
 const APPROVAL_GATES = new Set(['requirements', 'to-ticket', ...DESIGN_APPROVAL_PAIRS.map(([source]) => source)]);
 // Other stages' worker summaries are one line of 500-600 characters; the orchestrator must see what the stage decided.

@@ -381,3 +381,23 @@ test('next reads a state left on an old tactical stage as the merged tactical-de
   assert.equal(detail.code, 'NO_WORKER');
   assert.match(detail.why, /^tactical-design is running/);
 });
+
+// E2E 2026-12-08 finding 4: a runner-spawned worker's own finish returns only a hand-back line; next owns the batched ask.
+test('a runner-spawned worker finish carries no questions and next asks them in batches', async (t) => {
+  const { workspace, submitStage, specPath } = await consumerWorkflow(t, REQUEST);
+  const first = harness(workspace, ['next']);
+  assert.equal(bindAs(workspace, first.execution_id).status, 0);
+  await submitStage({ stage: first.stage_id, started: first }, { status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '질문 7건', files: { [specPath('stakeholder-analysis.md')]: stakeholderAnalysisDocument(REQUEST) }, questions: thirteen().slice(0, 7) });
+  const run = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-native-stage.mjs'), 'finish', '--root', workspace, '--execution-id', first.execution_id], { cwd: workspace, encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  const out = JSON.parse(run.stdout.trim().split('\n').pop());
+  assert.equal(out.code, 'USER_DECISION_REQUIRED');
+  assert.equal(out.execution_id, first.execution_id);
+  assert.equal(out.result, undefined, run.stdout);
+  assert.doesNotMatch(run.stdout, /questions/);
+  assert.match(out.next, /harness\.mjs next/);
+  const asked = harness(workspace, ['next']);
+  assert.equal(asked.kind, 'ask', JSON.stringify(asked).slice(0, 1500));
+  assert.ok(asked.questions.length <= 4);
+  assert.deepEqual(asked.batch, { index: 1, total: 2 });
+});

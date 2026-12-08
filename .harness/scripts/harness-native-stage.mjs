@@ -21,7 +21,10 @@ import { legacyMergedStages, mergedStageId, preSpecOrderViolation, tacticalImple
 import { isOrchestratorConversation, orchestratorOf, workerEndedOutcome } from '../../.harness/src/workflow/worker-outcome.mjs';
 import { currentClaudeSession } from '../../.harness/src/workflow/startup-state.mjs';
 import { runtimeAgentProvider } from '../../.harness/src/workflow/agent-config.mjs';
-import { receiveAgentMatches, CODEX_RESEND, CODEX_WAIT, TAKEOVER_FEEDBACK, codexTaskName, contextCommand, launchCommand, compactFinished, priorRequirementsApproval, carriedRequirementsApproval, compactStarted, extractVerbose, foreignRunningStage, formatErrorResult, gateErrorResult, launchAttemptDirectory, launchChildError, launchResult, compactPrepared, nativeCommand, nativeReceiveCommand, outputMissingResult, receiveRecoveryError, takeoverStep, writeError } from '../../.harness/src/workflow/stage-cli.mjs';
+import { receiveAgentMatches, CODEX_RESEND, CODEX_WAIT, TAKEOVER_FEEDBACK, codexTaskName, contextCommand, launchCommand, compactFinished, workerHandBack, priorRequirementsApproval, carriedRequirementsApproval, compactStarted, extractVerbose, foreignRunningStage, formatErrorResult, gateErrorResult, launchAttemptDirectory, launchChildError, launchResult, compactPrepared, nativeCommand, nativeReceiveCommand, outputMissingResult, receiveRecoveryError, takeoverStep, writeError } from '../../.harness/src/workflow/stage-cli.mjs';
+// A runner-launched execution finished by its own worker returns only the hand-back; harness.mjs sets HARNESS_RUNNER_FINISH.
+const handBack = (root, finished) => (!process.env.HARNESS_RUNNER_FINISH && existsSync(nextLaunchPath(root, finished.execution_id)) ? workerHandBack(finished) : finished);
+import { nextLaunchPath } from '../src/workflow/claude-stage-dispatch.mjs';
 import { clipRejection, executionRejectionCount } from '../src/workflow/gate-rejection-clip.mjs';
 
 // What the error output needs to know about this call.
@@ -450,7 +453,7 @@ try {
       const requirementsDefaults = okRequirements ? (await import('../../.harness/src/workflow/requirements-document-gate.mjs')).requirementsDefaults({ root, planSetId: input.context?.plan_set_id }) : [];
       const designApprovalNeeded = Boolean((await import('../../.harness/src/workflow/worktree-stages.mjs')).designApprovalTarget((state.state || state).stages, stageId));
       const replay = compactFinished({ envelope, designApprovalNeeded, stageId, executionId: id, staleOrder: stale, requirementsPresent, requirementsRecheck, requirementsDefaults, priorApprovalAt: priorRequirementsApproval(state.state || state), requirementsApprovalCarried: carriedRequirementsApproval(state.state || state), session, provider: binding.provider });
-      process.stdout.write(`${JSON.stringify(verbose ? { status: envelope.status, code: envelope.code, result_ref: envelope.result_ref, result: envelope.result, ...(stale?.length ? { stale_stages: stale } : {}) } : replay)}\n`);
+      process.stdout.write(`${JSON.stringify(verbose ? { status: envelope.status, code: envelope.code, result_ref: envelope.result_ref, result: envelope.result, ...(stale?.length ? { stale_stages: stale } : {}) } : handBack(root, replay))}\n`);
       process.exit(0);
     }
     if (current?.status !== 'running' || current.execution_id !== id || !current.native_managed) throw new Error('Native stage is not running for this execution');
@@ -903,6 +906,6 @@ try {
       ? (await import('../../.harness/src/workflow/requirements-document-gate.mjs')).requirementsDefaults({ root, planSetId: input.context?.plan_set_id }) : [];
     const designApprovalNeeded = updated ? Boolean((await import('../../.harness/src/workflow/worktree-stages.mjs')).designApprovalTarget((updated.state || updated).stages, errorContext.stageId)) : true;
     const finished = compactFinished({ envelope, designApprovalNeeded, stageId: errorContext.stageId, executionId: id, staleOrder, requirementsPresent, requirementsRecheck, requirementsDefaults, priorApprovalAt: updated ? priorRequirementsApproval(updated.state || updated) : null, requirementsApprovalCarried: updated ? carriedRequirementsApproval(updated.state || updated) : null, session, provider: binding.provider });
-    process.stdout.write(`${JSON.stringify(verbose ? { status: envelope.status, code: envelope.code, result_ref: envelope.result_ref, result: envelope.result, ...(staleOrder?.length ? { stale_stages: staleOrder } : {}) } : finished)}\n`);
+    process.stdout.write(`${JSON.stringify(verbose ? { status: envelope.status, code: envelope.code, result_ref: envelope.result_ref, result: envelope.result, ...(staleOrder?.length ? { stale_stages: staleOrder } : {}) } : handBack(root, finished))}\n`);
   }
 } catch (error) { writeError(process.stderr, error, errorContext); process.exitCode = 2; }
