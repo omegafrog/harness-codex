@@ -175,19 +175,22 @@ test('installed to-ticket completion preserves its owned worktree and visible ar
     delete freshState.stages['to-ticket'];
     freshState.current_stage = 'workflow-compose';
     await writeFile(statePath, JSON.stringify(freshState));
-    assert.match(prepareTicket().stderr, /TECHNOLOGY_COVERAGE_MISSING/);
+    assert.match(prepareTicket().stderr, /DESIGN_NOT_FROZEN: .*1 finding\(s\) owned by interface\)\. Re-run interface /);
     assert.match(prepareTicket('--restart', 'true').stderr, /Restart requires a waiting or failed to-ticket stage/);
     const staleState = structuredClone(restartState);
     staleState.stages['to-ticket'].stale = { owner_stage: 'interface', blocked_stage: 'to-ticket', rerun_order: ['interface', 'to-ticket'] };
     await writeFile(statePath, JSON.stringify(staleState));
-    assert.match(prepareTicket('--restart', 'true').stderr, /TECHNOLOGY_COVERAGE_MISSING/);
+    assert.match(prepareTicket('--restart', 'true').stderr, /DESIGN_NOT_FROZEN: .*1 finding\(s\) owned by interface\)\. Re-run interface /);
     await writeFile(statePath, JSON.stringify(restartState, null, 2));
     await mkdir(join(tree.session_directory, 'runtime/executions/failed-to-ticket'), { recursive: true });
     const technology = join(tree.workspace, 'docs/implementation/calculator/technology.md');
     await writeFile(technology, '| 항목 | 판정 | 결정·근거 |\n|---|---|---|\n| runtime | PARTIAL | 미정 |\n');
     const invalidRestart = prepareTicket('--restart', 'true');
     assert.notEqual(invalidRestart.status, 0);
-    assert.match(invalidRestart.stderr, /TECHNOLOGY_COVERAGE_INCOMPLETE runtime/);
+    // ADR-016 D4: the refusal names the owner and no gate code; the codes go to the failure-detail log.
+    assert.match(invalidRestart.stderr, /DESIGN_NOT_FROZEN: .*owned by interface\)\. Re-run interface /);
+    assert.doesNotMatch(invalidRestart.stderr, /TECHNOLOGY_COVERAGE_INCOMPLETE|tactical-data/);
+    assert.match(await readFile(join(tree.workspace, '.io/runtime/orchestrator/failure-detail.jsonl'), 'utf8'), /"code":"TECHNOLOGY_COVERAGE_INCOMPLETE","id":"runtime"/);
     await rm(technology);
     const restarted = prepareTicket('--restart', 'true');
     assert.equal(restarted.status, 0, restarted.stderr);

@@ -436,7 +436,7 @@ test('the explanation catalogue covers the errors the stage commands throw and e
     assert.equal(body.code, code, message);
     assert.equal(body.error, message);
     assertActionable(body);
-    if (code === 'DESIGN_NOT_FROZEN') assert.match(body.next[0], /launch --stage-id tactical-data --feedback/);
+    if (code === 'DESIGN_NOT_FROZEN') { assert.match(body.next[0], /launch --stage-id interface --feedback/); assert.doesNotMatch(JSON.stringify(body), /tactical-data/); }
   }
   assert.ok(explain('Revision repeated without changed evidence; inspect and report before retrying').user_decision, 'a repeated revision is the user\'s decision');
   assert.ok(explain('PERMISSION_REQUIRED: the Harness subagent hook in /x is missing; run setup with the codex provider').user_decision);
