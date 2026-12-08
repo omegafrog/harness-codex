@@ -110,7 +110,7 @@ test('installed to-ticket completion preserves its owned worktree and visible ar
     assert.equal(JSON.parse(await readFile(statePath, 'utf8')).current_stage, 'tracker-publish');
     const progress = JSON.parse(await readFile(join(tree.session_directory, 'runtime/orchestrator/progress.json'), 'utf8'));
     assert.equal(progress.status, 'completed');
-    assert.equal(progress.counts.completed, 12, 'four recorded stages and the eight settled design and decision stages');
+    assert.equal(progress.counts.completed, 4 + TACTICAL_DESIGN_STAGES.length + 4, 'four recorded stages and the settled design and decision stages');
     execFileSync(process.execPath, [...args, '--final-workflow'], { cwd: tree.workspace });
     assert.equal(JSON.parse(await readFile(statePath, 'utf8')).status, 'completed');
     assert.deepEqual(completed.worktree_retained, { state: 'preserved', workspace_root: tree.workspace });
