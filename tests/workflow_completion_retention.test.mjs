@@ -56,7 +56,7 @@ test('installed to-ticket completion preserves its owned worktree and visible ar
 
     const { recordExecutionState } = await import(new URL(`file://${join(tree.workspace, '.harness/src/workflow/execution-state.mjs')}`));
     const statePath = join(tree.session_directory, 'runtime/orchestrator/state.json');
-    for (const skill of ['workflow-compose', 'requirements-fix', 'to-ticket', 'tracker-publish']) {
+    for (const skill of ['workflow-compose', 'requirements-fix', 'to-ticket']) {
       const input = { skill, execution_id: skill, session_directory: tree.session_directory, context: { worktree_ref: join(tree.session_directory, 'worktree.json') } };
       const binding = { model: 'example', reasoning_effort: 'low' };
       await recordExecutionState({ root: tree.workspace, input, binding, status: 'running' });
@@ -79,6 +79,8 @@ test('installed to-ticket completion preserves its owned worktree and visible ar
     assert.equal(JSON.parse(await readFile(statePath, 'utf8')).status, 'waiting');
     // The ticket stages belong to the tactical flow: the settled design and decisions precede them.
     const settledState = JSON.parse(await readFile(statePath, 'utf8'));
+    // ADR-016 D3c: the runner publishes after the approved to-ticket and records it on that entry.
+    settledState.stages['to-ticket'].publication = { status: 'completed', to_ticket_execution_id: settledState.stages['to-ticket'].execution_id, published_issues: [] };
     for (const stage of [...TACTICAL_DESIGN_STAGES, 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data']) settledState.stages[stage] = { status: 'completed', code: 'OK', execution_id: `seeded-${stage}`, finished_at: new Date(0).toISOString(), result_ref: `runtime/executions/${stage}/result.json`, ...(stage === 'aggregate-design' || stage === 'context-boundary' ? { merged_duties: true } : {}) };
     await mkdir(join(tree.session_directory, 'runtime/executions/tactical-ui'), { recursive: true });
     await writeFile(join(tree.session_directory, 'runtime/executions/tactical-ui/result.json'), JSON.stringify({ artifacts: [], summary: 'UI 없음' }));
@@ -107,10 +109,10 @@ test('installed to-ticket completion preserves its owned worktree and visible ar
     assert.equal(completed.state, 'completed', JSON.stringify(completed.verdict));
     assert.equal(completed.final_workflow, true);
     assert.equal(JSON.parse(await readFile(statePath, 'utf8')).status, 'completed');
-    assert.equal(JSON.parse(await readFile(statePath, 'utf8')).current_stage, 'tracker-publish');
+    assert.equal(JSON.parse(await readFile(statePath, 'utf8')).current_stage, 'to-ticket');
     const progress = JSON.parse(await readFile(join(tree.session_directory, 'runtime/orchestrator/progress.json'), 'utf8'));
     assert.equal(progress.status, 'completed');
-    assert.equal(progress.counts.completed, 4 + TACTICAL_DESIGN_STAGES.length + 4, 'four recorded stages and the settled design and decision stages');
+    assert.equal(progress.counts.completed, 3 + TACTICAL_DESIGN_STAGES.length + 4, 'three recorded stages and the settled design and decision stages');
     execFileSync(process.execPath, [...args, '--final-workflow'], { cwd: tree.workspace });
     assert.equal(JSON.parse(await readFile(statePath, 'utf8')).status, 'completed');
     assert.deepEqual(completed.worktree_retained, { state: 'preserved', workspace_root: tree.workspace });
@@ -126,7 +128,7 @@ test('installed to-ticket completion preserves its owned worktree and visible ar
     const specBeforeRestart = await readFile(join(tree.workspace, 'docs/specs/calculator/tactical-design.md'));
     await writeFile(join(tree.workspace, 'application-owned.txt'), 'keep visible');
     const restartState = JSON.parse(await readFile(statePath, 'utf8'));
-    delete restartState.stages['tracker-publish'];
+    delete restartState.stages['to-ticket'].publication;
     restartState.status = 'waiting';
     restartState.current_stage = 'to-ticket';
     restartState.stages['to-ticket'].status = 'waiting';
