@@ -18,9 +18,9 @@ test('Claude contract review resumes only the original worker with current hook-
   try {
     execFileSync('git', ['init', '-q', root]);
     const id = 'tactical-data-one', planSetId = 'set', agent = 'worker-1';
-    const execution = { execution_id: id, skill: 'tactical-data', context: { plan_set_id: planSetId } };
-    await put(join(root, '.io/set/tactical-data', id, 'input.json'), execution);
-    await put(join(root, '.io/runtime/orchestrator/state.json'), { current_stage: 'tactical-data', stages: { 'tactical-data': { status: 'running', execution_id: id, native_agent_id: agent } } });
+    const execution = { execution_id: id, skill: 'interface', context: { plan_set_id: planSetId } };
+    await put(join(root, '.io/set/interface', id, 'input.json'), execution);
+    await put(join(root, '.io/runtime/orchestrator/state.json'), { current_stage: 'interface', stages: { 'interface': { status: 'running', execution_id: id, native_agent_id: agent } } });
     await put(join(root, '.io/runtime/claude-dispatch/toolu_first.json'), { tool_use_id: 'toolu_first', session_id: 'session', stage_id: 'tactical-data', execution_id: id, agent_profile: 'workflow_stage', status: 'contract_review_handoff', agent_id: agent });
     const args = { cwd: root, session_id: 'session', tool_use_id: 'toolu_second', tool_input: { subagent_type: 'workflow_stage', prompt: 'harness-contract-resume', resume: agent } };
     assert.match((await admitContractReviewResume(args)).deny, /current independent review/);
@@ -50,7 +50,7 @@ test('installed Claude hooks hand the existing tactical data draft to review and
   const state = JSON.parse(await readFile(statePath, 'utf8'));
   for (const stage of [...TACTICAL_DESIGN_STAGES, 'tactical-technology', 'tactical-ui', 'tactical-api']) state.stages[stage] = { status: 'completed', code: 'OK', merged_duties: true, execution_id: `seeded-${stage}` };
   await writeFile(statePath, JSON.stringify(state));
-  const started = await flow.beginStage('tactical-data');
+  const started = await flow.beginStage('interface');
   const id = started.prepared.input.execution_id, agent = `${id}-agent`;
   const session = JSON.parse(await readFile(join(workspace, '.io/worktree.json'), 'utf8')).agent_sessions.orchestrator.session_id;
   const draft = join(started.started.document_draft_root, 'docs/implementation', planSetId, 'data.md');
@@ -58,7 +58,7 @@ test('installed Claude hooks hand the existing tactical data draft to review and
   await writeFile(draft, '# 데이터 계약\n');
   const dispatch = join(workspace, '.io/runtime/claude-dispatch/toolu_data.json');
   await mkdir(dirname(dispatch), { recursive: true });
-  await writeFile(dispatch, JSON.stringify({ schema_version: 1, tool_use_id: 'toolu_data', session_id: session, stage_id: 'tactical-data', execution_id: id, agent_profile: 'workflow_stage', status: 'bound', agent_id: agent, repairs: 0 }));
+  await writeFile(dispatch, JSON.stringify({ schema_version: 1, tool_use_id: 'toolu_data', session_id: session, stage_id: 'interface', execution_id: id, agent_profile: 'workflow_stage', status: 'bound', agent_id: agent, repairs: 0 }));
   await flow.submitStage(started, { status: 'completed', code: 'OK', summary: '계약 초안', artifacts: [{ path: `docs/implementation/${planSetId}/data.md`, kind: 'data_design' }] });
   const result = await readFile(started.started.output_path, 'utf8');
   await writeFile(started.started.output_path, '');
@@ -108,8 +108,8 @@ test('Claude completion hands an unreviewed tactical data draft to the orchestra
     const id = 'tactical-data-one';
     await put(join(root, '.harness/harness.yaml'), 'agents:\n  provider: claude-code\n  claude-code:\n    high_performance_model: opus\n    high_performance_reasoning_effort: high\n');
     await put(join(root, '.harness/internal-skills/tactical-contract-review/GUIDE.md'), '---\nmodel_tier: high_performance\n---\n# review\n');
-    await put(join(root, '.io/set/tactical-data', id, 'input.json'), JSON.stringify({ execution_id: id, skill: 'tactical-data', context: { plan_set_id: 'set' } }));
-    const record = { tool_use_id: 'toolu_first', session_id: 'session', stage_id: 'tactical-data', execution_id: id, agent_profile: 'workflow_stage', status: 'bound', agent_id: 'worker-1', repairs: 0 };
+    await put(join(root, '.io/set/interface', id, 'input.json'), JSON.stringify({ execution_id: id, skill: 'interface', context: { plan_set_id: 'set' } }));
+    const record = { tool_use_id: 'toolu_first', session_id: 'session', stage_id: 'interface', execution_id: id, agent_profile: 'workflow_stage', status: 'bound', agent_id: 'worker-1', repairs: 0 };
     await put(join(root, '.io/runtime/claude-dispatch/toolu_first.json'), JSON.stringify(record));
     const stub = `const action = process.argv[2];\nif (action === 'receive') console.log(JSON.stringify({status:'received'}));\nelse { console.log(JSON.stringify({status:'gate_error',gate:'tactical_contract_review',errors:[{reason:'MISSING'}]})); process.exitCode = 1; }\n`;
     await put(join(root, '.harness/scripts/harness-native-stage.mjs'), stub);

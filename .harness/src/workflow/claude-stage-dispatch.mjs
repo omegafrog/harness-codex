@@ -15,6 +15,7 @@ import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { recordUnitBoundary } from './compaction-boundary.mjs';
 import { additionalRejectionsText, clipText, formatErrorsText, gateErrorsText } from './gate-rejection-clip.mjs';
 import { buildAssignment, inlineSchema } from './stage-assignment.mjs';
+import { canonicalStageId } from './worktree-stages.mjs';
 
 export const STAGE_DISPATCH_DIRECTORY = 'runtime/claude-dispatch';
 export const CODEX_STAGE_DISPATCH_DIRECTORY = 'runtime/codex-dispatch';
@@ -509,7 +510,7 @@ export async function finishStageWorker(event, directory = STAGE_DISPATCH_DIRECT
     return { recorded: envelope };
   }
   const finished = runNative(root, ['finish', '--execution-id', record.execution_id]);
-  if (directory === STAGE_DISPATCH_DIRECTORY && record.stage_id === 'interface' && finished.out?.status === 'gate_error' && finished.out.gate === 'tactical_contract_review' && ['MISSING', 'STALE', 'INVALID', 'UNVERIFIED'].includes(finished.out.errors?.[0]?.reason)) {
+  if (directory === STAGE_DISPATCH_DIRECTORY && canonicalStageId(record.stage_id) === 'interface' && finished.out?.status === 'gate_error' && finished.out.gate === 'tactical_contract_review' && ['MISSING', 'STALE', 'INVALID', 'UNVERIFIED'].includes(finished.out.errors?.[0]?.reason)) {
     const { findExecutionInput } = await import('./execution-input.mjs');
     const { input } = await findExecutionInput(root, record.execution_id);
     const { resolveSkillBinding } = await import('./stage-runtime.mjs');
@@ -523,7 +524,7 @@ export async function finishStageWorker(event, directory = STAGE_DISPATCH_DIRECT
     await save({ ...record, status: 'contract_review_handoff', envelope });
     return { recorded: envelope };
   }
-  if (directory === STAGE_DISPATCH_DIRECTORY && record.stage_id === 'interface' && finished.out?.status === 'gate_error' && finished.out.gate === 'design_consistency_check' && ['MISSING', 'STALE', 'INVALID', 'UNVERIFIED'].includes(finished.out.errors?.[0]?.reason)) {
+  if (directory === STAGE_DISPATCH_DIRECTORY && canonicalStageId(record.stage_id) === 'interface' && finished.out?.status === 'gate_error' && finished.out.gate === 'design_consistency_check' && ['MISSING', 'STALE', 'INVALID', 'UNVERIFIED'].includes(finished.out.errors?.[0]?.reason)) {
     const { findExecutionInput } = await import('./execution-input.mjs');
     const { input } = await findExecutionInput(root, record.execution_id);
     const { resolveSkillBinding } = await import('./stage-runtime.mjs');
