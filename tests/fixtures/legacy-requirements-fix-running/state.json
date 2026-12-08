@@ -1,0 +1,126 @@
+{
+ "note": "Trimmed from an E2E consumer paused before ADR-016 D3 (requirements-fix running).",
+ "state": {
+  "schema_version": 1,
+  "status": "running",
+  "current_stage": "requirements-fix",
+  "stages": {
+   "workflow-compose": {
+    "status": "completed",
+    "execution_id": "compose-20261207T101331Z",
+    "code": "OK",
+    "result_ref": "runtime/executions/compose-20261207T101331Z/result.json",
+    "skill": "workflow-compose",
+    "started_at": "2026-12-07T10:13:32.528Z",
+    "finished_at": "2026-12-07T10:13:32.625Z"
+   },
+   "stakeholder-analysis": {
+    "status": "completed",
+    "execution_id": "stakeholder-analysis-34cb47c7-9b31-4fa3-9cb3-b2c01846827b",
+    "code": "OK",
+    "result_ref": "runtime/executions/stakeholder-analysis-34cb47c7-9b31-4fa3-9cb3-b2c01846827b/result.json",
+    "skill": "stakeholder-analysis",
+    "started_at": "2026-12-07T13:46:30.081Z",
+    "finished_at": "2026-12-07T13:48:55.126Z"
+   },
+   "subdomain-candidates": {
+    "status": "completed",
+    "execution_id": "subdomain-candidates-0ec462e1-0f2c-4703-8003-506cbe4d6d8d",
+    "code": "OK",
+    "result_ref": "runtime/executions/subdomain-candidates-0ec462e1-0f2c-4703-8003-506cbe4d6d8d/result.json",
+    "skill": "subdomain-candidates",
+    "started_at": "2026-12-07T13:48:58.593Z",
+    "finished_at": "2026-12-07T13:50:11.710Z"
+   },
+   "ubiquitous-language": {
+    "status": "completed",
+    "execution_id": "ubiquitous-language-28b951b0-a16b-4d04-9cfb-e5591cfc234f",
+    "code": "OK",
+    "result_ref": "runtime/executions/ubiquitous-language-28b951b0-a16b-4d04-9cfb-e5591cfc234f/result.json",
+    "skill": "ubiquitous-language",
+    "started_at": "2026-12-07T13:55:16.053Z",
+    "finished_at": "2026-12-07T13:56:56.860Z"
+   },
+   "event-storming": {
+    "status": "completed",
+    "execution_id": "event-storming-a596a9ea-4195-4210-874a-a8999cd2568f",
+    "code": "OK",
+    "result_ref": "runtime/executions/event-storming-a596a9ea-4195-4210-874a-a8999cd2568f/result.json",
+    "skill": "event-storming",
+    "started_at": "2026-12-07T23:47:58.905Z",
+    "finished_at": "2026-12-07T23:49:59.585Z"
+   },
+   "subdomain-classification": {
+    "status": "completed",
+    "execution_id": "subdomain-classification-377dd5f5-af5f-4bd7-9ec7-41fc25eeb761",
+    "code": "OK",
+    "result_ref": "runtime/executions/subdomain-classification-377dd5f5-af5f-4bd7-9ec7-41fc25eeb761/result.json",
+    "skill": "subdomain-classification",
+    "started_at": "2026-12-07T23:50:01.900Z",
+    "finished_at": "2026-12-07T23:50:58.674Z"
+   },
+   "requirements-fix": {
+    "status": "running",
+    "execution_id": "requirements-fix-2842f032-364e-4c28-ba45-941af4a4a428",
+    "code": null,
+    "result_ref": null,
+    "skill": "requirements-fix",
+    "started_at": "2026-12-08T00:41:40.573Z"
+   }
+  }
+ },
+ "questions": [
+  {
+   "question_id": "requirements-fix-0a866c0d-8b5b-4c7e-9977-11ff0e2571e5:1",
+   "title": "글 저장이 서버 오류 등으로 실패하면 어떻게 하는가"
+  },
+  {
+   "question_id": "requirements-fix-0a866c0d-8b5b-4c7e-9977-11ff0e2571e5:2",
+   "title": "로그인 상태는 언제 끝나는가"
+  },
+  {
+   "question_id": "requirements-fix-0a866c0d-8b5b-4c7e-9977-11ff0e2571e5:3",
+   "title": "같은 글을 짧은 시간에 두 번 저장하면 글이 몇 개 생기는가"
+  },
+  {
+   "question_id": "requirements-fix-0a866c0d-8b5b-4c7e-9977-11ff0e2571e5:4",
+   "title": "커뮤니티 글 목록과 글 내용에 작성자의 무엇을 보여 주는가"
+  },
+  {
+   "question_id": "requirements-fix-0a866c0d-8b5b-4c7e-9977-11ff0e2571e5:5",
+   "title": "가입 저장이 실패하면 어떻게 하는가"
+  },
+  {
+   "question_id": "requirements-fix-0a866c0d-8b5b-4c7e-9977-11ff0e2571e5:6",
+   "title": "로그인 처리나 로그인 상태 확인이 실패하면 어떻게 하는가"
+  },
+  {
+   "question_id": "requirements-fix-0a866c0d-8b5b-4c7e-9977-11ff0e2571e5:7",
+   "title": "커뮤니티 글 목록에는 어떤 글이 나타나는가"
+  },
+  {
+   "question_id": "requirements-fix-0a866c0d-8b5b-4c7e-9977-11ff0e2571e5:8",
+   "title": "커뮤니티 글 목록은 어떤 순서로 나타나는가"
+  },
+  {
+   "question_id": "requirements-fix-0a866c0d-8b5b-4c7e-9977-11ff0e2571e5:9",
+   "title": "삭제된 글을 고치려 하면 어떻게 보이는가"
+  },
+  {
+   "question_id": "requirements-fix-0a866c0d-8b5b-4c7e-9977-11ff0e2571e5:10",
+   "title": "글 수정 저장이 실패하면 어떻게 하는가"
+  },
+  {
+   "question_id": "requirements-fix-0a866c0d-8b5b-4c7e-9977-11ff0e2571e5:11",
+   "title": "글 삭제 실행이 실패하면 어떻게 하는가"
+  },
+  {
+   "question_id": "requirements-fix-0a866c0d-8b5b-4c7e-9977-11ff0e2571e5:12",
+   "title": "수정 전 글 내용을 남겨 이전 판으로 되돌릴 수 있게 하는가"
+  },
+  {
+   "question_id": "requirements-fix-0a866c0d-8b5b-4c7e-9977-11ff0e2571e5:13",
+   "title": "비밀번호를 잊은 회원에게 비밀번호를 다시 정하는 기능을 주는가"
+  }
+ ]
+}

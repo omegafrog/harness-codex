@@ -267,6 +267,9 @@ async function next() {
   // For to-ticket, awaiting approval means its publication is not done.
   const awaitsApproval = isCurrentStage(entry) && !continuesWithoutApproval(stageId) && (stageId === 'to-ticket' ? !publicationDone(state.stages) : !state.stages?.[following]?.status);
   if (entry?.result_ref && (!isCurrentStage(entry) || awaitsApproval)) return afterFinish(stageId, entry);
+  // The following stage starts only after the current one is completed/OK: an unfinished stage without a result (such as a
+  // migrated pending merged stage) runs again instead of being skipped.
+  if (entry && !isCurrentStage(entry)) return launch(stageId);
   return following ? launch(following) : { kind: 'done' };
 }
 

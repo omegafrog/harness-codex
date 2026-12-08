@@ -5,7 +5,7 @@ import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { currentClaudeHost, refreshWorkflowProgress } from './startup-state.mjs';
 import { parseWorktreeRecord, recordWorktreeStage } from './worktrees.mjs';
 import { writeProjectedState } from './state-projection.mjs';
-import { REQUIREMENTS_REVISION_STAGES, WORKTREE_STAGE, legacyMergedStages, preSpecOrderViolation, tacticalImplementationOrderViolation } from './worktree-stages.mjs';
+import { REQUIREMENTS_REVISION_STAGES, WORKTREE_STAGE, legacyMergedStages, mergedStageId, preSpecOrderViolation, tacticalImplementationOrderViolation } from './worktree-stages.mjs';
 import { clearReopenCounts, markRequirementsRevision, recordReopen, resolveReopen, retainUnchangedStages, revalidationTree } from './stage-reopen.mjs';
 import { assertDesignApproval, assertRequirementsApproval } from './user-inputs.mjs';
 import { assertTacticalDesignGate, planSetDocument } from './domain-model-gate.mjs';
@@ -64,7 +64,7 @@ export async function recordExecutionState({ root, input, binding, status, code 
   const codexSessionId = input.context?.codex_session_id || (input.context?.orchestrator_provider === 'claude-code' ? null : process.env.CODEX_THREAD_ID || null);
   const orchestratorSessionId = input.context?.orchestrator_session_id || codexSessionId;
   const orchestratorProvider = input.context?.orchestrator_provider || (codexSessionId ? 'codex' : null);
-  const stage = input.context?.stage_id || input.skill;
+  let stage = input.context?.stage_id || input.skill;
   const claudeHost = nativeClaim && orchestratorProvider === 'claude-code' ? await currentClaudeHost(root) : null;
   if ((orchestratorSessionId && !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(orchestratorSessionId)) || (orchestratorProvider && !['codex', 'claude-code'].includes(orchestratorProvider)) || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(stage)) throw new Error('Invalid orchestrator session or stage ID');
   // Every path that records a stage as completed ends here, so the requirements and tactical design gates cannot be
@@ -95,6 +95,7 @@ export async function recordExecutionState({ root, input, binding, status, code 
     if (status === 'running' && input.skill === 'workflow-compose' && state && ACTIVE_WORKFLOW_STATES.has(state.status) && state.stages?.[stage]?.status !== 'running') throw new Error('Workflow already active');
     state ||= { schema_version: 1, workflow_ref: null, stages: {} };
     state.stages = legacyMergedStages(state.stages);
+    if (state.stages?.[stage]?.execution_id !== input.execution_id && state.stages?.[mergedStageId(stage)]?.execution_id === input.execution_id) stage = mergedStageId(stage);
     const previousParent = state.orchestrator_session_id || null;
     if (input.context?.worktree_ref) delete state.codex_session_id;
     else if (codexSessionId) state.codex_session_id = codexSessionId;

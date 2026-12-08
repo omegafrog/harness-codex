@@ -17,7 +17,7 @@ import { persistAuthoredBatch, rollbackStageDocumentWrite, stageDocumentBatch, s
 import { snapshotStageDocuments, unownedStageChanges } from '../../.harness/src/workflow/stage-document-ownership.mjs';
 import { validateOutputFormat, writeOutputSchema } from '../../.harness/src/workflow/output-schema.mjs';
 import { writeImplementationCheckpoint } from '../../.harness/src/workflow/stage-checkpoint.mjs';
-import { preSpecOrderViolation, tacticalImplementationOrderViolation, stageCovers } from '../../.harness/src/workflow/worktree-stages.mjs';
+import { legacyMergedStages, mergedStageId, preSpecOrderViolation, tacticalImplementationOrderViolation, stageCovers } from '../../.harness/src/workflow/worktree-stages.mjs';
 import { isOrchestratorConversation, orchestratorOf, workerEndedOutcome } from '../../.harness/src/workflow/worker-outcome.mjs';
 import { currentClaudeSession } from '../../.harness/src/workflow/startup-state.mjs';
 import { runtimeAgentProvider } from '../../.harness/src/workflow/agent-config.mjs';
@@ -435,7 +435,10 @@ try {
     process.stdout.write(`${JSON.stringify(verbose ? started : compactStarted(started, { executionId: id }))}\n`);
   } else {
     const state = await readSkillSessionJson({ root, session_directory: input.context?.control_session_directory || session, path: input.context?.workflow_ref ? 'runtime/orchestrator/workflow.json' : 'runtime/orchestrator/state.json' });
-    const current = (state.state || state).stages?.[input.context?.stage_id || input.skill];
+    // A pre-ADR-016 D3 stage id still names the merged stage that now holds its running execution.
+    const nativeStages = legacyMergedStages((state.state || state).stages || {});
+    const nativeStageId = input.context?.stage_id || input.skill;
+    const current = nativeStages[nativeStageId]?.execution_id === id ? nativeStages[nativeStageId] : nativeStages[mergedStageId(nativeStageId)]?.execution_id === id ? nativeStages[mergedStageId(nativeStageId)] : nativeStages[nativeStageId];
     if (action === 'finish' && current?.execution_id === id && current.native_managed && current.native_finished && ['completed', 'waiting'].includes(current.status)) {
       // The SubagentStop hook already recorded this execution; replay its compact result without re-running gates or recording anything.
       const envelope = await readSkillSessionJson({ root, session_directory: session, path: paths.refs.returned });
