@@ -315,6 +315,16 @@ async function withAnswerText(args) {
       throw refuse(message, ['Show the questions to the user and wait for their reply; then pass that reply verbatim as --text. Never answer on the user\'s behalf or reuse an earlier reply.']);
     }
   }
+  // ADR-016 D3c: the publication approval is checked against the transcript like any approval, recorded on to-ticket,
+  // and launches nothing; `harness.mjs next` then publishes in-process.
+  if (target.publication) {
+    const { inspectUserReply, describeReplySearch, approvalRefusal } = await import('../../.harness/src/workflow/user-inputs.mjs');
+    const publication = await inspectUserReply({ root, text, since: target.since, allowPlainReply: true });
+    if (!publication.matched) throw approvalRefusal('Publication approval answer was not recorded', describeReplySearch(publication.search, { gate: 'the reviewed plan set finished' }), publication.search);
+    const { recordPublicationApproval } = await import('../../.harness/src/workflow/runner-publication.mjs');
+    await recordPublicationApproval(root, { answer: text });
+    return { result: { status: 'approved', stage_id: 'to-ticket', approval: 'publication', next: 'Publication approval recorded. Run `node .harness/scripts/harness.mjs next` to publish and continue.' } };
+  }
   if (target.acknowledged) return { result: { status: 'approved', stage_id: target.stageId, next: target.next } };
   return { args: [...target.args, ...(stageIndex < 0 ? rest : rest.filter((_, position) => position !== stageIndex && position !== stageIndex + 1))], ...(target.notice ? { notice: target.notice } : {}) };
 }

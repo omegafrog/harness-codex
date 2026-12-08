@@ -56,3 +56,63 @@ test('runPublication failure returns a gate error', async () => {
   assert.match(out.gate_error.why, /gh auth/);
   assert.ok(out.gate_error.fix);
 });
+
+import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { resolveApproval } from '../.harness/src/workflow/answer-text.mjs';
+import { legacyMergedStages } from '../.harness/src/workflow/worktree-stages.mjs';
+import { recordPublicationApproval, publishAfterApproval } from '../.harness/src/workflow/runner-publication.mjs';
+
+const doneTicket = { ...toTicket, finished_at: '2026-01-01T00:00:00.000Z' };
+async function fixture(stages) {
+  const root = await mkdtemp(join(tmpdir(), 'runner-pub-'));
+  await mkdir(join(root, '.io/runtime/orchestrator'), { recursive: true });
+  await writeFile(join(root, '.io/runtime/orchestrator/state.json'), JSON.stringify({ current_stage: 'to-ticket', stages }));
+  return root;
+}
+const stored = async (root) => JSON.parse(await readFile(join(root, '.io/runtime/orchestrator/state.json'), 'utf8'));
+const ok = { preparePublicationDrafts: async () => [{ plan_id: 'p1' }], updatePublication: async () => ({ status: 'published' }), activatePublication: async () => ({ published_issues: ['i1'] }) };
+
+test('approval of a completed to-ticket targets publication, not a tracker-publish launch', () => {
+  const target = resolveApproval({ current_stage: 'to-ticket', stages: { 'to-ticket': doneTicket } }, '승인');
+  assert.equal(target.approval, 'publication');
+  assert.equal(target.publication, true);
+  assert.equal(target.stageId, 'to-ticket');
+  assert.equal(target.since, doneTicket.finished_at);
+  assert.equal(target.args, undefined);
+});
+
+test('approval reply then next publishes, then next continues', async () => {
+  const root = await fixture({ 'to-ticket': doneTicket });
+  await recordPublicationApproval(root, { answer: '승인', now: 'T' });
+  let state = await stored(root);
+  assert.equal(publicationApproved(state.stages), true);
+  const first = await publishAfterApproval({ root, state, planSetId: 'ps', deps: ok });
+  assert.equal(first.published, true);
+  state = await stored(root);
+  assert.equal(publicationDone(state.stages), true);
+  assert.ok(state.stages['to-ticket'].publication.events.length);
+  assert.equal(await publishAfterApproval({ root, state, planSetId: 'ps', deps: ok }), null);
+});
+
+test('publication failure becomes an ask carrying PUBLICATION_FAILED', async () => {
+  const root = await fixture({ 'to-ticket': { ...doneTicket, publication: { status: 'approved', to_ticket_execution_id: 'tt-1' } } });
+  const out = await publishAfterApproval({ root, state: await stored(root), planSetId: 'ps', deps: { ...ok, updatePublication: async () => { throw new Error('gh auth'); } } });
+  assert.equal(out.kind, 'ask');
+  assert.equal(out.code, 'PUBLICATION_FAILED');
+  assert.equal(publicationDone((await stored(root)).stages), false);
+});
+
+test('local-markdown publication completes with no drafts', async () => {
+  const root = await fixture({ 'to-ticket': { ...doneTicket, publication: { status: 'approved', to_ticket_execution_id: 'tt-1' } } });
+  const out = await publishAfterApproval({ root, state: await stored(root), planSetId: 'ps', deps: { ...ok, preparePublicationDrafts: async () => [] } });
+  assert.equal(out.published, true);
+  assert.equal(publicationDone((await stored(root)).stages), true);
+});
+
+test('legacyMergedStages migrates a legacy tracker-publish entry', () => {
+  const stages = legacyMergedStages({ 'to-ticket': toTicket, 'tracker-publish': { status: 'completed', code: 'OK' } });
+  assert.equal(stages['tracker-publish'], undefined);
+  assert.equal(publicationDone(stages), true);
+});

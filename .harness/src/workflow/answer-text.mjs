@@ -6,6 +6,7 @@ import { designApprovalSource, designTargetBlocker, isCurrentResult, pendingDesi
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import { publicationApproved, publicationDone } from './runner-publication.mjs';
 import { parseRevisionDirectives } from './stage-reopen.mjs';
 import { answerConflictMessage } from './questions.mjs';
 import { recheckRequirementsBeforeApproval, requirementsRecheckFeedback } from './requirements-document-gate.mjs';
@@ -105,7 +106,8 @@ export function resolveApproval(state, text, { root = null } = {}) {
     if (recheck?.applies && !recheck.ok) return { stageId: recheck.owner_stage, args: ['--stage-id', recheck.owner_stage, '--feedback', requirementsRecheckFeedback(recheck)], reopen: 'requirements', notice: recheck.notice_ko, errors: recheck.errors };
     return { stageId: 'tactical-design', args: ['--stage-id', 'tactical-design', '--requirements-approved', 'true', '--approval-answer', quoted], approval: 'requirements' };
   }
-  if (done('to-ticket') && !started('tracker-publish')) return { stageId: 'tracker-publish', args: ['--stage-id', 'tracker-publish', '--publication-approved', 'true', '--approval-answer', quoted], approval: 'publication' };
+  // ADR-016 D3c: publication is a runner step of to-ticket; the approval is recorded and `next` publishes.
+  if (done('to-ticket') && !started('tracker-publish') && !publicationDone(stages) && !publicationApproved(stages)) return { stageId: 'to-ticket', publication: true, since: stages['to-ticket'].finished_at ?? '1970-01-01T00:00:00.000Z', executionId: stages['to-ticket'].execution_id, approval: 'publication' };
   const design = pendingDesignApproval(stages);
   if (design) {
     const blocker = designTargetBlocker(stages, designApprovalSource(design));
