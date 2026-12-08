@@ -18,10 +18,10 @@
 
 ## 전술 설계에서 구현까지
 
-전술 설계가 모두 `completed/OK`이면 중간 승인 없이 별도 `tactical-to-code` workflow를 시작한다. 순서는 `tactical-technology` → `tactical-ui` → `tactical-api` → `tactical-data` → `to-ticket` → runner 발행 → `tactical-code`다. 실행기는 전술 설계와 앞 단계 완료를 확인한다. 이 흐름은 요구사항 롤백에 포함되지 않으므로 그 롤백은 애플리케이션 코드를 복원하거나 삭제하지 않는다.
+전술 설계가 모두 `completed/OK`이면 중간 승인 없이 별도 `tactical-to-code` workflow를 시작한다. 순서는 `interface`(기술·UI·API·데이터 절) → `to-ticket` → runner 발행 → `tactical-code`다. 실행기는 전술 설계와 앞 단계 완료를 확인한다. 이 흐름은 요구사항 롤백에 포함되지 않으므로 그 롤백은 애플리케이션 코드를 복원하거나 삭제하지 않는다.
 
 - `tactical-technology`는 기존 기술을 먼저 평가하고 필요한 선택에 근거를 붙인다. `tactical-ui`에서 화면 설계가 필요하면 독립 `frontend-design` workflow의 `frontend-design-brief` stage로 [인계](dispatch.md#ui-적용과-보류)한다. 계획에 UI 변경이 없거나 사용자가 보류하면 UI 스킬 없이 API·데이터 설계를 진행한다. `tactical-api`는 application entry와 API, `tactical-data`는 저장·데이터 소유·인프라 바인딩을 정한다.
-- 전술 설계와 구현 결정은 기존 BIZ·INV·EX·AC를 근거로 한다. `tactical-data` 완료 때 `harness-design-freeze-check.mjs`가 API·데이터·UI 설계의 추적과 요구 적용 범위를 검증한다. `UNTRACED_ITEM`·`REQUIREMENT_UNCOVERED`가 나면 실행기가 소유 stage를 알려 준다. 통과한 뒤 `to-ticket`은 확정된 설계를 컨텍스트와 업무별 vertical ticket으로 나누고 fresh `plan_reviewer`의 독립 리뷰를 받는다.
+- 전술 설계와 구현 결정은 기존 BIZ·INV·EX·AC를 근거로 한다. `interface` 완료 때 `harness-design-freeze-check.mjs`가 API·데이터·UI 설계의 추적과 요구 적용 범위를 검증한다. `UNTRACED_ITEM`·`REQUIREMENT_UNCOVERED`가 나면 실행기가 소유 stage를 알려 준다. 통과한 뒤 `to-ticket`은 확정된 설계를 컨텍스트와 업무별 vertical ticket으로 나누고 fresh `plan_reviewer`의 독립 리뷰를 받는다.
 - runner 발행 전에 [계획 발행 승인](coordination.md#계획-발행-승인)을 받는다. 계획·발행까지가 요청이면 그 범위에서 완료 gate를 실행한다. 구현이 요청됐으면 `harness-context.mjs`의 `ready_tickets` 순서대로 `harness.mjs next`를 따른다. 미완료 선행 티켓이 있거나 이미 완료된 티켓은 실행기가 거부한다. 각 티켓은 자체 테스트와 commit을 남긴다. 모든 티켓이 끝나면 [완료 gate](dispatch.md#workflow-완료)를 실행한다.
 - 발행 뒤 `frontend: true`인 티켓은 독립 `frontend-implementation --plan <ticket-id>`과 `frontend-visual-review --plan <ticket-id>` 뒤 `tactical-code`로 완료한다. visual review에 지적이 있으면 같은 티켓의 frontend 구현을 수정해 다시 검토한다. 별도 엔드유저 E2E는 사용자가 요청할 때 [e2e-test](../../../../.harness/internal-skills/e2e-test/GUIDE.md)를 따른다.
 

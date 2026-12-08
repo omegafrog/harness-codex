@@ -10,7 +10,7 @@
 - 최초 작업 요청은 `UserPromptSubmit` hook이 메인 orchestrator에 전달하며, `workflow-compose` subagent가 요청별 workflow를 생성한 뒤 작업 skill을 실행한다.
 - 요구사항 흐름 — 새 기능이면 `stakeholder-analysis` → `subdomain-candidates` → `ubiquitous-language` → `event-storming` → `subdomain-classification` → `requirements-fix` → `bounded-context`가 하나의 `requirements.md`를 단계별로 채워 확정
 - 전술 설계 흐름 — 확정된 요구사항 뒤 `tactical-design` 한 stage가 `tactical-design.md`의 모델·Aggregate·Application Service·컨텍스트 경계를 차례로 채우고 완료 때 문서 전체를 검사
-- 구현 흐름 — 완료된 tactical design 뒤 `tactical-technology` → `tactical-ui` → `tactical-api` → `tactical-data` → `to-ticket` → (사용자 발행 승인 후 runner 발행) → `tactical-code` 순서로 결정·ticket 분할·발행·ticket별 구현과 테스트; 실제 UI는 별도 `frontend-design` workflow가 소유
+- 구현 흐름 — 완료된 tactical design 뒤 `interface`(기술·UI·API·데이터 절) → `to-ticket` → (사용자 발행 승인 후 runner 발행) → `tactical-code` 순서로 결정·ticket 분할·발행·ticket별 구현과 테스트; 실제 UI는 별도 `frontend-design` workflow가 소유
 - `to-ticket` — 완료된 tactical design과 구현 결정을 바운디드 컨텍스트·업무별 vertical ticket(의존 순서, 소유 규칙과 검증 테스트, 컨텍스트 경계 포함)으로 분할하고 독립 리뷰
 - `implement-wrapper` — Spec 기반 legacy 계획에서 orchestrator가 선택한 승인 Plan 하나를 구현하고 단위 테스트·실행 근거를 반환
 - `implement` + `code-review` — test-first 구현 후 Product / Architecture 두 축으로 독립 검증
@@ -28,7 +28,7 @@ stakeholder-analysis → subdomain-candidates → ubiquitous-language
   ↓
 tactical-design → tactical-design.md
   ↓
-tactical-to-code: tactical-technology → tactical-ui → tactical-api → tactical-data
+tactical-to-code: interface (tactical-technology · tactical-ui · tactical-api · tactical-data sections)
   → to-ticket → (사용자 승인 후 runner 발행) → tactical-code (ticket별)
   ↓
 gh-open-pr → 사용자 Merge
@@ -126,7 +126,7 @@ node .harness/scripts/harness-stakeholder.mjs remove SH-01
 - 장기 보관할 결정은 프로젝트의 `docs/adr/`를 사용한다. 관련 모델·메서드에서 ADR의 근거로 이동할 수 있다. 클래스 다이어그램과 ADR, 프로젝트 모델 문서는 Git으로 추적한다.
 - `tactical-design`이 `completed/OK`를 반환하면 실행기가 `harness-domain-model-check.mjs`로 설계 전체를 검사한다. 검사에 실패하면 소유 stage를 `owner_stage`로 알려 주는 `gate_error`를 반환한다. 업무 규칙의 의미와 모델 선택 근거는 각 stage와 리뷰에서 확인한다.
 - 요구사항 변경은 가장 이른 소유 stage에서 재개한다. 기존 파일과 유효한 결정은 보존하고 영향받는 산출물을 갱신한다. 사용자가 변경된 확정 요구사항을 승인한 뒤 전술 설계를 재개하며, 다시 실행한 설계 stage의 결과도 새로 승인한다.
-- `tactical-to-code`의 구현 설계는 포트별 인터페이스·구현체 경로, 기술과 조립 지점을 정한다. 마지막 `tactical-data`의 `harness-design-freeze-check.mjs`가 업무 연결과 인프라 구현 연결을 확인하면 `to-ticket`이 시작할 수 있다. 설계 결함은 `DESIGN_NOT_FROZEN`으로 보고한다.
+- `tactical-to-code`의 구현 설계는 포트별 인터페이스·구현체 경로, 기술과 조립 지점을 정한다. `interface` 완료 때의 `harness-design-freeze-check.mjs`가 업무 연결과 인프라 구현 연결을 확인하면 `to-ticket`이 시작할 수 있다. 설계 결함은 `DESIGN_NOT_FROZEN`으로 보고한다.
 
 ### 3. `to-ticket`
 

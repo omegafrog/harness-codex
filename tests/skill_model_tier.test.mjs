@@ -54,7 +54,7 @@ const FORMER_REGISTRY = [
 ];
 
 // Skills added after that inventory was recorded; each declares its tier in its own document.
-const DECLARED_SINCE_REGISTRY = ['aggregate-design', 'application-service', 'bounded-context', 'context-boundary', 'contract-review', 'design-consistency-review', 'discover', 'domain-model', 'e2e-telemetry', 'harness-update', 'requirements', 'requirements-fix', 'requirements-gap-review', 'stakeholder-analysis', 'stakeholder-persona', 'subdomain-candidates', 'subdomain-classification', 'tactical-api', 'tactical-code', 'tactical-contract-review', 'tactical-data', 'tactical-design', 'tactical-technology', 'tactical-ui', 'ubiquitous-language'];
+const DECLARED_SINCE_REGISTRY = ['aggregate-design', 'application-service', 'bounded-context', 'context-boundary', 'contract-review', 'design-consistency-review', 'discover', 'domain-model', 'e2e-telemetry', 'harness-update', 'interface', 'requirements', 'requirements-fix', 'requirements-gap-review', 'stakeholder-analysis', 'stakeholder-persona', 'subdomain-candidates', 'subdomain-classification', 'tactical-api', 'tactical-code', 'tactical-contract-review', 'tactical-data', 'tactical-design', 'tactical-technology', 'tactical-ui', 'ubiquitous-language'];
 
 const sha256 = (content) => createHash('sha256').update(content).digest('hex');
 const guide = (tier, body = '# skill\n') => `---\nmodel_tier: ${tier}\n---\n${body}`;
@@ -131,7 +131,7 @@ test('active skills declare their tier in their own document, and the orchestrat
   for (const [skill, tier] of Object.entries({ 'domain-model': 'high_performance', 'aggregate-design': 'high_performance', 'application-service': 'implementation', 'context-boundary': 'high_performance' })) {
     assert.equal((await readSkillDeclaration({ root: sourceRoot, skill })).model_tier, tier, skill);
   }
-  for (const [skill, tier] of Object.entries({ 'tactical-technology': 'low_performance', 'tactical-ui': 'low_performance', 'tactical-api': 'low_performance', 'tactical-data': 'low_performance', 'tactical-code': 'execution' })) {
+  for (const [skill, tier] of Object.entries({ interface: 'implementation', 'tactical-technology': 'low_performance', 'tactical-ui': 'low_performance', 'tactical-api': 'low_performance', 'tactical-data': 'low_performance', 'tactical-code': 'execution' })) {
     assert.equal((await readSkillDeclaration({ root: sourceRoot, skill })).model_tier, tier, skill);
   }
   // ADR-016 D15: discover, requirements and tactical-design plan at the strong tier; the ticket split and its publication
