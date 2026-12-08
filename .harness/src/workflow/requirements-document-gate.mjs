@@ -36,7 +36,7 @@ function decisionSources(lines) {
   return new Map(records.map((row) => [clean(row.ID), `${clean(row['출처'])} ${clean(row['참조'])}`.trim()]).filter(([id]) => id));
 }
 
-function bizBlocks(lines) {
+export function bizBlocks(lines) {
   const blocks = [];
   const sources = decisionSources(lines);
   let current = null;
