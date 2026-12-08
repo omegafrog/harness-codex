@@ -498,13 +498,13 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     && target?.status === 'blocked' && !target.stale && target.code === 'DEPENDENCY_INCOMPLETE' && target.result_ref
     && feedback !== null && await userSaidAfter({ root, text: feedback, since: target.finished_at });
   if (deferredFrontend) await assertExecutionStopped(last);
-  // A relaunch of tactical-ui before the frontend-design workflow produced its brief only creates another blocked execution.
+  // A relaunch of interface before the frontend-design workflow produced its brief only creates another blocked execution.
   if (stageId === 'interface' && lastStage === 'interface' && target?.status === 'blocked' && target.result_ref && !frontendDesignCompleted(state)
       && awaitsFrontendDesign({ entry: target, result: await readSkillSessionJson({ root, session_directory: session, path: target.result_ref }).catch(() => null) })) {
-    const error = 'tactical-ui is waiting for the frontend-design workflow';
+    const error = 'interface is waiting for the frontend-design workflow';
     const provider = state.orchestrator_provider === 'claude-code' ? 'claude-code' : 'codex';
     const call = (stage, extra = '') => provider === 'claude-code' ? `Agent(subagent_type: "workflow_stage", prompt: "harness-stage: ${stage}${extra ? ` ${extra}` : ''}")` : `node .harness/scripts/harness-native-stage.mjs launch --stage-id ${stage}${extra ? ` ${extra}` : ''}`;
-    throw Object.assign(new Error(error), { explained: { error, code: 'FRONTEND_DESIGN_REQUIRED', why: 'tactical-ui is blocked until the independent frontend-design workflow completes (or the user holds UI); launching it again creates a doomed execution.', next: [frontendDesignHandoffNext(call)] } });
+    throw Object.assign(new Error(error), { explained: { error, code: 'FRONTEND_DESIGN_REQUIRED', why: 'interface is blocked until the independent frontend-design workflow completes (or the user holds UI); launching it again creates a doomed execution.', next: [frontendDesignHandoffNext(call)] } });
   }
   const frontendCorrection = stageId === 'frontend-implementation' && lastStage === 'frontend-visual-review' && last?.status === 'blocked' && last.code === 'DEPENDENCY_INCOMPLETE' && last.result_ref;
   if (frontendCorrection) {
