@@ -138,11 +138,10 @@ test('the stage commands print only what the next step needs, and --verbose prin
   // start: what spawn_agent needs and the bind command, without the workspace, the sandbox or the binding's skill.
   const startOutput = exec(workspace, NATIVE, ['start', '--execution-id', prepared.execution_id]);
   const started = ok(startOutput);
-  assert.deepEqual(Object.keys(started).sort(), ['agent_profile', 'assignment_path', 'binding', 'document_draft_root', 'guide', 'input_path', 'next', 'output_path', 'schema_path', 'task_name']);
+  assert.deepEqual(Object.keys(started).sort(), ['agent_profile', 'assignment_path', 'binding', 'guide', 'input_path', 'next', 'output_path', 'schema_path', 'task_name']);
   assert.equal(started.agent_profile, 'workflow_stage_solo', 'subdomain-candidates is a solo stage');
   assert.deepEqual(Object.keys(started.binding).sort(), ['model', 'model_tier', 'provider', 'reasoning_effort']);
-  assert.equal(started.document_draft_root, join(workspace, '.io/runtime/executions', prepared.execution_id, 'document-drafts/workspace'));
-  for (const path of [started.guide, started.input_path, started.schema_path, started.document_draft_root]) assert.ok(existsSync(path), path);
+  for (const path of [started.guide, started.input_path, started.schema_path]) assert.ok(existsSync(path), path);
   assert.match(started.next, new RegExp(`bind --execution-id ${prepared.execution_id} --agent-id <agent_id>$`));
   // Absolute dispatch paths repeat the fixture checkout prefix, which depends on the session's TMPDIR.
   const startContractBytes = bytes(startOutput.stdout.replaceAll(workspace, '<workspace>'));
@@ -212,7 +211,7 @@ test('installed consumer: launch prepares and starts a stage in one call, the pr
   assert.equal(launched.binding.model, 'codex-implementation');
   assert.equal(launched.binding.reasoning_effort, 'medium');
   assert.ok(existsSync(launched.assignment_path), 'the assignment file carries the guide, input and schema');
-  for (const noisy of ['guide', 'input_path', 'schema_path', 'output_path', 'document_draft_root', 'task_name']) assert.equal(launched[noisy], undefined, `${noisy} is only in assignment.md`);
+  for (const noisy of ['guide', 'input_path', 'schema_path', 'output_path', 'task_name']) assert.equal(launched[noisy], undefined, `${noisy} is only in assignment.md`);
   assert.ok(bytes(output.stdout) <= 1700, `launch is ${bytes(output.stdout)} bytes`);
   assert.equal(launched.next.bind, `node .harness/scripts/${NATIVE} bind --execution-id ${launched.execution_id} --agent-id <agent_id>`);
   assert.equal(launched.next.finish, `node .harness/scripts/${NATIVE} finish --execution-id ${launched.execution_id}`);
@@ -423,8 +422,6 @@ test('the explanation catalogue covers the errors the stage commands throw and e
     ['User revision requires a completed stage or one waiting on its question', 'USER_REVISION_REFUSED'],
     ['Native stage must be bound to the actual subagent ID', 'NOT_BOUND'],
     ['The active independent review belongs to a different stage execution', 'REVIEW_EXECUTION_MISMATCH'],
-    ['Only the bound plan or contract stage worker can request a writer before submitting its result', 'DRAFT_HANDOFF_REFUSED'],
-    ['Native stage must have a bound worker before assigning a writer', 'NOT_BOUND'],
     ['Native subagent binding mismatch', 'BIND_MISMATCH'],
     ['Stage already running; check the native subagent before retrying', 'STAGE_RUNNING'],
     ['aggregate-design cannot start before domain-model: the flow runs a in order, and domain-model is failed/EXECUTION_ERROR, not completed/OK. Complete domain-model next.', 'STAGE_ORDER'],
