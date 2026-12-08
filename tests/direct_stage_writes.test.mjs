@@ -21,7 +21,7 @@ function repo(t) {
 }
 
 test('an owned write is allowed and an unowned one is not', () => {
-  assert.equal(isStageDocumentTarget('requirements-fix', plan, reqPath), true);
+  assert.equal(isStageDocumentTarget('requirements', plan, reqPath), true);
   assert.equal(isStageDocumentTarget('to-ticket', plan, reqPath), false);
 });
 
@@ -35,7 +35,7 @@ test('finish rejects a change to a document another stage owns, with owner stage
   const item = unowned.find((entry) => entry.path === reqPath);
   assert.ok(item, JSON.stringify(unowned));
   assert.ok(item.owner_stages.length > 0);
-  assert.deepEqual(unownedStageChanges(root, 'requirements-fix', plan, baseline).filter((e) => e.path === reqPath), []);
+  assert.deepEqual(unownedStageChanges(root, 'requirements', plan, baseline).filter((e) => e.path === reqPath), []);
 });
 
 test('finish wraps the ownership rejection with code, why and fix', () => {
