@@ -16,15 +16,15 @@ const flags = (answer) => ['--design-approved', 'true', '--approval-answer', ans
 const done = (id, minute, extra = {}) => ({ status: 'completed', code: 'OK', execution_id: id, started_at: `2026-11-26T09:${minute}:00.000Z`, finished_at: `2026-11-26T09:${minute}:30.000Z`, ...extra });
 
 test('only the completed design requires approval before tickets', async () => {
-  const stages = { 'tactical-data': done('data-1', 10) };
+  const stages = { 'interface': done('interface-1', 10) };
   await assert.rejects(assertDesignApproval({ root: process.cwd(), state: { stages }, stage: 'to-ticket', planSetId: 'set' }), REFUSED);
-  for (const stage of ['tactical-design', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data']) {
+  for (const stage of ['tactical-design', 'interface']) {
     await assertDesignApproval({ root: process.cwd(), state: { stages }, stage, planSetId: 'set' });
   }
   assert.equal(pendingDesignApproval(stages), 'to-ticket');
-  const covered = { ...stages, 'to-ticket': { ...done('ticket-1', 11), design_approval: { stage_id: 'tactical-data', execution_id: 'data-1' } } };
+  const covered = { ...stages, 'to-ticket': { ...done('ticket-1', 11), design_approval: { stage_id: 'interface', execution_id: 'interface-1' } } };
   assert.equal(pendingDesignApproval(covered), null);
-  await assert.rejects(assertDesignApproval({ root: process.cwd(), state: { stages: { ...covered, 'tactical-data': done('data-2', 12) } }, stage: 'to-ticket', planSetId: 'set' }), REFUSED);
+  await assert.rejects(assertDesignApproval({ root: process.cwd(), state: { stages: { ...covered, 'interface': done('interface-2', 12) } }, stage: 'to-ticket', planSetId: 'set' }), REFUSED);
 });
 
 test('approval points route to the selected next stage', () => {
@@ -56,9 +56,9 @@ test('after a requirements reopen design stages resume without intermediate appr
   const analysis = specPath('stakeholder-analysis.md');
   await runStage('discover', { files: { [analysis]: '# Stakeholder 분석\n\n- 판정: 생략\n- 근거: 기존 승인 Spec의 업무 하나 안의 변경\n' }, artifacts: [{ path: analysis, kind: 'stakeholder_analysis' }], summary: '생략 판정' });
   const skipped = { summary: `생략: stakeholder-analysis 판정 생략 (${analysis})`, expectCommit: false };
-  const design = ['tactical-design', 'tactical-technology'];
+  const design = ['tactical-design', 'interface'];
   for (const stage of PRE_SPEC_STAGES.slice(1)) await runStage(stage, skipped);
-  const blocked = await runStage('tactical-technology', { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '요구사항 누락', resultExtra: { owner_stage: 'requirements', dependency_gap: '삭제 권한 규칙이 없다' }, expectCommit: false });
+  const blocked = await runStage('interface', { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '요구사항 누락', resultExtra: { owner_stage: 'requirements', dependency_gap: '삭제 권한 규칙이 없다' }, expectCommit: false });
   // A changed result keeps the downstream results stale; an identical one would retain them.
   await runStage('requirements', { ...skipped, summary: `${skipped.summary} - 삭제 권한 보완`, extraArgs: ['--reopen-for', blocked.prepared.input.execution_id] });
 
