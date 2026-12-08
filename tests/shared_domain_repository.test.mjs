@@ -70,7 +70,7 @@ test('installed repository round trips definitions, validates references and pre
   assert.equal(domain('index').paths.length, 2);
   assert.deepEqual(domain('index', '--check').paths, domain('index').paths);
   const { prepareDomainContextPack } = await import(`file://${join(root, '.harness/src/domain/context-pack.mjs')}`);
-  const request = { root, stage: 'requirements-fix', request: '주문 취소' };
+  const request = { root, stage: 'requirements', request: '주문 취소' };
   const firstPack = await prepareDomainContextPack(request);
   assert.deepEqual(await prepareDomainContextPack(request), firstPack);
   await writeDomainDocument(root, { metadata: { ...metadata, statement: '결제 완료 전에 주문을 취소한다' }, body });
