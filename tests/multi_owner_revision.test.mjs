@@ -6,14 +6,14 @@ import { WORKTREE_STAGE } from '../.harness/src/workflow/worktree-stages.mjs';
 const done = (executionId) => ({ execution_id: executionId, status: 'completed', code: 'OK' });
 const flow = () => ({
   stages: {
-    [WORKTREE_STAGE.REQUIREMENTS_FIX]: done('req-1'),
-    [WORKTREE_STAGE.BOUNDED_CONTEXT]: done('bc-1'),
+    [WORKTREE_STAGE.REQUIREMENTS]: done('req-1'),
+    [WORKTREE_STAGE.DOMAIN_MODEL]: done('bc-1'),
     [WORKTREE_STAGE.TO_TICKET]: done('ticket-1'),
   },
 });
-const owner = WORKTREE_STAGE.REQUIREMENTS_FIX;
-const later = WORKTREE_STAGE.BOUNDED_CONTEXT;
-const eligible = [WORKTREE_STAGE.REQUIREMENTS_FIX, WORKTREE_STAGE.BOUNDED_CONTEXT];
+const owner = WORKTREE_STAGE.REQUIREMENTS;
+const later = WORKTREE_STAGE.DOMAIN_MODEL;
+const eligible = [WORKTREE_STAGE.REQUIREMENTS, WORKTREE_STAGE.DOMAIN_MODEL];
 
 test('a multi-owner revision request is validated and returned in rerun order', () => {
   const entries = parseRevisionDirectives([{ stage: later, feedback: ' second ' }, { stage: owner, feedback: 'first' }], eligible);
