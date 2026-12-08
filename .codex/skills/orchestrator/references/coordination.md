@@ -15,7 +15,7 @@ stage가 실패했거나 결과 없이 끝나면 실행기가 기록하고 `next
 
 ## linked worktree 선택
 
-primary checkout에서 등록된 linked worktree가 있으면 먼저 기존 worktree에서 계속할지 새 workflow를 시작할지 묻는다. 기존을 선택하면 `linked_worktrees`의 절대 경로·branch·요청·상태를 보여 주고, 고른 경로로 이동해 orchestrator를 다시 호출하도록 안내한 뒤 멈춘다. 새 workflow를 선택하면 `primary_workspace_root`에서 compose를 실행한다. 문구 일치를 요구하지 말고 답의 뜻으로 선택을 판단한다.
+workflow가 없는 primary checkout에서는 사용자 요청 원문을 `node .harness/scripts/harness.mjs next --request '<verbatim>'`로 넘긴다. 같은 요청의 linked worktree가 있으면 runner가 `ask`(code `WORKTREE_CHOICE`, 최대 4개 선택지)를 돌려주고 요청과 함께 기록한다. 선택지를 보여 준 뒤 `reply --text <verbatim> --intent <option id>`를 실행한다. 다음 새 session은 `next`의 `conversation`에서 이 질문과 요청을 받는다. `new`면 runner가 기록된 요청으로 compose하고, 기존 worktree면 그 경로를 돌려준다. 어느 쪽이든 `done`의 절대 경로를 안내하고 멈춘다. 일치하는 worktree가 없으면 runner가 바로 compose한다.
 
 이미 linked worktree 안에서 현재 workflow를 계속하라는 요청은 그 위치에서 이어간다. 새롭거나 별개의 workflow는 `primary_workspace_root`에서 새 worktree를 만든다. 새 workflow를 현재 linked worktree에 임의로 붙이지 않는다. 새 worktree를 만들었으면 절대 경로를 안내하고 멈춘다.
 

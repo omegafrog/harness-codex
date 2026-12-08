@@ -18,7 +18,7 @@ import { waitingQuestions } from '../src/workflow/answer-text.mjs';
 import { nextReadyTicket } from '../src/workflow/tickets-json.mjs';
 import { DEAD_WORKER_FEEDBACK, DEAD_WORKER_QUIET_MS, MAX_WORKER_REPAIRS, nextLaunchPath, readRecords, transcriptApiError, workerTranscriptPath, writeRecord } from '../src/workflow/claude-stage-dispatch.mjs';
 
-const USAGE = "Usage: node .harness/scripts/harness.mjs next | reply --text '<verbatim>' (--intent approve|recommended | --choices '<JSON>') | reply --revise-text '<verbatim>' --revise-stage <stage-id>";
+const USAGE = "Usage: node .harness/scripts/harness.mjs next [--request '<verbatim>' [--plan-set-id <slug>]] | reply --text '<verbatim>' (--intent approve|recommended | --choices '<JSON>') | reply --revise-text '<verbatim>' --revise-stage <stage-id>";
 const NATIVE = join(dirname(fileURLToPath(import.meta.url)), 'harness-native-stage.mjs');
 const root = process.cwd();
 const io = join(root, '.io');
@@ -127,7 +127,7 @@ function conversation() {
   const pending = readJson(pendingPath);
   const asked = pending || last?.asked || null;
   // Only what identifies the ask: the full questions are in the ask itself, and repeating them doubled the output.
-  const last_ask = asked && { stage_id: asked.stage_id ?? null, ...(asked.summary ? { summary: asked.summary } : {}), ...(asked.code ? { code: asked.code } : {}), ...(asked.batch ? { batch: asked.batch } : {}), questions: (asked.questions || []).map((question) => question.title ?? question.question_id) };
+  const last_ask = asked && { stage_id: asked.stage_id ?? null, ...(asked.summary ? { summary: asked.summary } : {}), ...(asked.code ? { code: asked.code } : {}), ...(asked.request ? { request: asked.request } : {}), ...(asked.batch ? { batch: asked.batch } : {}), questions: (asked.questions || []).map((question) => question.title ?? question.question_id) };
   return { last_ask, last_reply: last?.reply || null, handled_as: last?.handled_as || null };
 }
 
@@ -243,9 +243,59 @@ function questionBatch(stageId, state, questions) {
   };
 }
 
+// E2E 2026-12-08 finding 1 (ADR-016 D1/D7): before any workflow exists the runner owns the worktree choice. `next --request`
+// asks it when linked worktrees carry the same request, recording the request with the ask so a fresh session's `reply`
+// resolves it by option id; otherwise it composes directly. The orchestrator never composes or reads the answer's words.
+const WORKTREE_CHOICE = 'WORKTREE_CHOICE';
+const MAX_WORKTREE_OPTIONS = 3;
+
+async function compose(request, planSetId) {
+  const { callerConversation } = await import('../src/workflow/worker-outcome.mjs');
+  const caller = await callerConversation(root).catch(() => null);
+  if (!caller?.sessionId) return recover('NO_WORKFLOW', 'The orchestrator session id is unknown, so the workflow cannot be composed.', 'Tell the user the workflow could not start; when they want to retry, run `node .harness/scripts/harness.mjs next`.');
+  const script = join(dirname(fileURLToPath(import.meta.url)), 'harness-compose-workspace.mjs');
+  const run = spawnSync(process.execPath, [script, '--root', root, '--execution-id', `compose-${Date.now()}`, '--plan-set-id', planSetId || 'workflow', '--request', request, '--orchestrator-provider', caller.provider || 'codex', '--orchestrator-session-id', caller.sessionId], { cwd: root, encoding: 'utf8', env: process.env });
+  let out = null;
+  try { out = JSON.parse(run.stdout.trim().split('\n').pop()); } catch { /* not JSON */ }
+  if (run.status !== 0 || !out?.workspace) return recover('COMPOSE_FAILED', (run.stderr || run.stdout || '').trim().slice(-2000));
+  return workspaceDone(out.workspace, out.plan_set_id ?? planSetId ?? null);
+}
+
+const workspaceDone = (workspace, planSetId = null) => ({ kind: 'done', workspace, ...(planSetId ? { plan_set_id: planSetId } : {}), instruction: `Tell the user in Korean that the workflow is at ${workspace}; they continue it by starting the orchestrator with that directory as cwd (cd ${workspace}). Stop here.` });
+
+async function startRequest(request, planSetId) {
+  const pending = readJson(pendingPath);
+  if (pending?.code === WORKTREE_CHOICE) return { kind: 'ask', ...pending };
+  const { inspectStartupState } = await import('../src/workflow/startup-state.mjs');
+  const observed = await inspectStartupState({ workspaceRoot: root }).catch(() => null);
+  const same = (observed?.linked_worktrees || []).filter((item) => !item.current && String(item.request ?? '').trim() === request.trim()).slice(0, MAX_WORKTREE_OPTIONS);
+  if (!same.length) return compose(request, planSetId);
+  const worktrees = Object.fromEntries(same.map((item, index) => [`worktree-${index + 1}`, item.workspace_root]));
+  return ask({
+    stage_id: null, code: WORKTREE_CHOICE, request, plan_set_id: planSetId || null,
+    summary: '같은 요청으로 만든 workflow worktree가 이미 있습니다.',
+    questions: [{ question_id: 'worktree-choice', title: '새 workflow를 시작할까요, 기존 worktree에서 이어갈까요?', options: [{ id: 'new', label: '새 workflow 시작' }, ...same.map((item, index) => ({ id: `worktree-${index + 1}`, label: `기존 worktree 이어가기: ${item.workspace_root}${item.current_stage ? ` (${item.current_stage})` : ''}` }))] }],
+    worktrees,
+    instruction: 'Show the question and options in Korean (one AskUserQuestion call), then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent <option id>`.',
+  });
+}
+
+async function replyWorktreeChoice(asked, args) {
+  const declared = replyOf(args);
+  const choice = Array.isArray(declared.choices) ? declared.choices.find((item) => item?.question_id === 'worktree-choice')?.option_id : declared.intent;
+  if (choice !== 'new' && !asked.worktrees?.[choice]) return recover('REPLY_INTENT_REQUIRED', `The worktree choice takes --intent new or one of ${Object.keys(asked.worktrees || {}).join(', ')}.`, 'Ask the user again, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent <option id>`.');
+  writeJson(lastReplyPath, { at: new Date().toISOString(), asked, reply: declared, handled_as: { status: choice === 'new' ? 'compose' : 'existing_worktree', stage_id: null } });
+  try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ }
+  return choice === 'new' ? compose(asked.request, asked.plan_set_id) : workspaceDone(asked.worktrees[choice]);
+}
+
 async function next() {
   const state = readState();
-  if (!state) return recover('NO_WORKFLOW', `${statePath} does not exist.`, 'Compose the workflow first.');
+  if (!state) {
+    const pending = readJson(pendingPath);
+    if (pending?.code === WORKTREE_CHOICE) return { kind: 'ask', ...pending };
+    return recover('NO_WORKFLOW', `${statePath} does not exist.`, 'Run `node .harness/scripts/harness.mjs next --request <the user\'s verbatim request>`.');
+  }
   if (state.status === 'completed') return { kind: 'done' };
   const stageId = state.current_stage;
   const entry = state.stages?.[stageId];
@@ -315,6 +365,7 @@ function batchAnswerArgs(asked, args) {
 
 async function reply(args) {
   const asked = readJson(pendingPath);
+  if (asked?.code === WORKTREE_CHOICE) return replyWorktreeChoice(asked, args);
   if (asked?.code === 'GATE_REPAIR_EXHAUSTED') {
     const intent = replyOf(args).intent;
     if (intent !== 'retry' && intent !== 'stop') return recover('REPLY_INTENT_REQUIRED', 'This decision takes --intent retry or --intent stop.', 'Ask the user again, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent retry|stop`.');
@@ -343,7 +394,9 @@ function guardRecover(result) {
 try {
   const [command, ...args] = process.argv.slice(2);
   let result;
+  const flag = (name) => { const at = args.indexOf(name); return at >= 0 ? args[at + 1] ?? null : null; };
   if (command === 'next' && args.length === 0) { await rebindOrchestrator(); result = await next(); }
+  else if (command === 'next' && flag('--request')) { await rebindOrchestrator(); result = readState() ? await next() : await startRequest(flag('--request'), flag('--plan-set-id')); }
   else if (command === 'reply' && (args.includes('--text') || args.includes('--revise-text'))) { await rebindOrchestrator(); result = await reply(args); }
   else { process.stderr.write(`${USAGE}\n`); process.exit(2); }
   result = { ...guardRecover(result), conversation: conversation() };

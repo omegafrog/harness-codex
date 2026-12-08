@@ -486,11 +486,10 @@ test('installed compose uses the setup baseline and preserves workflow transitio
     for (const provider of ['codex', 'claude-code']) {
       const context = JSON.parse(execFileSync(process.execPath, [join(root, '.harness/scripts/harness-context.mjs'), '--entry'], { cwd: root, env: { ...process.env, HARNESS_PROVIDER_ID: provider }, encoding: 'utf8' }));
       assert.equal(context.decision_hint, 'worktree_choice_required');
-      assert.match(context.next, /continue in an existing linked worktree, or start a new workflow/);
-      assert.match(context.next, /change directory to that exact path/);
-      assert.match(context.next, /compose from primary_workspace_root/);
+      // E2E 2026-12-08 finding 1: the runner owns the worktree choice; the orchestrator passes the request verbatim.
+      assert.match(context.next, /harness\.mjs next --request/);
+      assert.match(context.next, /--intent <option id>/);
       assert.doesNotMatch(context.next, /references\/(?:coordination|dispatch)\.md/);
-      assert.match(context.next, /Never select by newest record/);
       assert.ok(context.candidates.some((item) => item.worktree_ref === tree.worktree_ref && item.request === '계산기'));
       assert.ok(context.linked_worktrees.some((item) => item.workspace_root === tree.workspace));
     }
