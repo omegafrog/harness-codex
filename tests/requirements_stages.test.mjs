@@ -454,16 +454,16 @@ test('the requirements stages run in order as workflow stages and the tactical d
   assert.equal(JSON.parse(unapproved.stderr).code, 'PRECONDITION');
   assert.match(JSON.parse(unapproved.stderr).user_decision, /reply naturally in this worktree/);
   assert.match(unapproved.stderr, /Requirements approval answer was not recorded/);
-  const claimed = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-prepare-input.mjs'), '--stage-id', 'domain-model', '--requirements-approved', 'true', '--approval-answer', '승인'], { cwd: workspace, encoding: 'utf8' });
+  const claimed = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-prepare-input.mjs'), '--stage-id', 'tactical-design', '--requirements-approved', 'true', '--approval-answer', '승인'], { cwd: workspace, encoding: 'utf8' });
   assert.notEqual(claimed.status, 0, 'a bare flag with words the user never said is not approval');
   await codexUserPrompt(workspace, '요구사항 좋아요, 승인', { prefix: '' });
-  const plainApproval = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-native-stage.mjs'), 'launch', '--stage-id', 'domain-model', '--requirements-approved', 'true', '--approval-answer', '요구사항 좋아요, 승인'], { cwd: workspace, encoding: 'utf8' });
+  const plainApproval = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-native-stage.mjs'), 'launch', '--stage-id', 'tactical-design', '--requirements-approved', 'true', '--approval-answer', '요구사항 좋아요, 승인'], { cwd: workspace, encoding: 'utf8' });
   assert.equal(plainApproval.status, 0, plainApproval.stderr);
   const plainLaunch = JSON.parse(plainApproval.stdout);
-  const misplaced = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-prepare-input.mjs'), '--stage-id', 'aggregate-design', '--requirements-approved', 'true', '--approval-answer', '승인'], { cwd: workspace, encoding: 'utf8' });
-  assert.match(misplaced.stderr, /Requirements approval is only valid for domain-model/);
+  const misplaced = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-prepare-input.mjs'), '--stage-id', 'tactical-technology', '--requirements-approved', 'true', '--approval-answer', '승인'], { cwd: workspace, encoding: 'utf8' });
+  assert.match(misplaced.stderr, /Requirements approval is only valid for tactical-design/);
   assert.equal(plainLaunch.status, 'launched');
-  assert.equal(plainLaunch.binding?.stage ?? 'domain-model', 'domain-model');
+  assert.equal(plainLaunch.binding?.stage ?? 'tactical-design', 'tactical-design');
   assert.equal(typeof plainLaunch.next?.spawn, 'string');
   assert.deepEqual(treeGit('log', '--format=%s', '-2').trim().split('\n'), [...REQUIREMENTS_STAGES].reverse().map((stage) => `${stage}: ${planSetId}`));
   assert.match(treeGit('status', '--short', '--untracked-files=all'), /\?\? docs\/domain\/stakeholders\/SH-01\.md/, 'the runner never commits the project-owned card');
@@ -480,7 +480,7 @@ test('the requirements stages run in order as workflow stages and the tactical d
   assert.equal(JSON.parse(stillRunning.stderr).code, 'RESTART_REFUSED');
   // Test fixture: the approval-launched domain-model run is abandoned here so the restart checks start from a stopped state.
   const abandoned = JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8'));
-  delete abandoned.stages['domain-model'];
+  delete abandoned.stages['tactical-design'];
   await writeFile(join(workspace, '.io/runtime/orchestrator/state.json'), JSON.stringify(abandoned));
   // Restart preserves the old state and returns to the checkpoint before requirements.
   const dirty = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-prepare-input.mjs'), ...restartArgs], { cwd: workspace, encoding: 'utf8' });
@@ -530,9 +530,9 @@ test('the requirements stages run in order as workflow stages and the tactical d
   const initialRule = '작성자만 자기 글을 삭제한다.';
   await runStage('requirements', { files: { [requirements]: fixedDocument(initialRule) }, artifacts: [artifact(requirements, 'requirements')] });
   const firstApprovalArgs = await flow.approveRequirements('첫 번째 요구사항을 승인합니다');
-  const staleStart = invoke(workspace, 'harness-prepare-input.mjs', ['--verbose', '--stage-id', 'domain-model', ...firstApprovalArgs]);
+  const staleStart = invoke(workspace, 'harness-prepare-input.mjs', ['--verbose', '--stage-id', 'tactical-design', ...firstApprovalArgs]);
   const tacticalDesign = specPath('tactical-design.md');
-  const design = await runStage('domain-model', {
+  const design = await runStage('tactical-design', {
     extraArgs: firstApprovalArgs,
     files: { [tacticalDesign]: '# 전술 설계\n\n## 1. Domain Model\n\nBIZ-01 / INV-01 게시글 삭제\n' },
     artifacts: [artifact(tacticalDesign, 'tactical_design')],
@@ -552,7 +552,7 @@ test('the requirements stages run in order as workflow stages and the tactical d
   assert.equal(await readFile(join(workspace, tacticalDesign), 'utf8'), designBeforeRevision);
   assert.equal(treeGit('status', '--short', '--untracked-files=all'), gitBeforeRevision);
   const duringRevision = invoke(workspace, 'harness-context.mjs', []);
-  assert.equal(duringRevision.stages['domain-model'].stale.owner_stage, 'requirements');
+  assert.equal(duringRevision.stages['tactical-design'].stale.owner_stage, 'requirements');
   assert.equal(duringRevision.stages.discover.stale, undefined);
   const revisedRule = '작성자와 운영자가 각자 권한에 따라 지운다.';
   await flow.submitStage(rerun, { files: { [requirements]: fixedDocument(revisedRule) }, artifacts: [artifact(requirements, 'requirements')] });
@@ -566,18 +566,18 @@ test('the requirements stages run in order as workflow stages and the tactical d
   }
   const command = (file, args) => spawnSync(process.execPath, [join(workspace, '.harness/scripts', file), ...args], { cwd: workspace, encoding: 'utf8' });
   for (const args of [[], firstApprovalArgs]) {
-    const refused = command('harness-native-stage.mjs', ['launch', '--stage-id', 'domain-model', ...args]);
+    const refused = command('harness-native-stage.mjs', ['launch', '--stage-id', 'tactical-design', ...args]);
     assert.notEqual(refused.status, 0, refused.stdout);
     assert.match(refused.stderr, /Requirements approval answer was not recorded/);
   }
   const oldPrepared = command('harness-native-stage.mjs', ['start', '--execution-id', staleStart.input.execution_id]);
   assert.notEqual(oldPrepared.status, 0, oldPrepared.stdout);
   assert.match(oldPrepared.stderr, /Requirements approval answer was not recorded/);
-  const reapproved = await flow.beginStage('domain-model', { extraArgs: await flow.approveRequirements('수정된 요구사항을 승인합니다') });
+  const reapproved = await flow.beginStage('tactical-design', { extraArgs: await flow.approveRequirements('수정된 요구사항을 승인합니다') });
   assert.ok(reapproved.prepared.input.input_refs.some((reference) => reference.kind === 'upstream_user_revision'));
   const revisedState = JSON.parse(await readFile(statePath, 'utf8'));
-  assert.equal(revisedState.stages['domain-model'].requirements_approval, rerun.prepared.input.execution_id);
-  assert.equal(revisedState.stages['domain-model'].attempts[0].execution_id, design.finished.execution_id, 'the previous design execution is still available');
+  assert.equal(revisedState.stages['tactical-design'].requirements_approval, rerun.prepared.input.execution_id);
+  assert.equal(revisedState.stages['tactical-design'].attempts[0].execution_id, design.finished.execution_id, 'the previous design execution is still available');
   assert.equal(await readFile(join(workspace, applicationFile), 'utf8'), '# 프로젝트 실행 설정\n');
 });
 
