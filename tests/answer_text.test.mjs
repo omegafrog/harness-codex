@@ -172,6 +172,10 @@ test('a revision can name a finished pre-publication tactical implementation sta
   assert.deepEqual(target.args, ['--stage-id', 'interface', '--user-revision', 'true', '--feedback', '데이터 모델 바꿔 줘']);
   for (const stage of ['interface', 'to-ticket']) assert.equal(resolveRevision(workspace, 'x', stage).stageId, stage);
   for (const stage of ['tracker-publish', 'tactical-code']) assert.equal(resolveRevision(workspace, 'x', stage).args, undefined, stage);
+  // A revision naming an old part id of the merged interface stage targets interface.
+  const legacy = resolveRevision(workspace, '데이터 모델 바꿔 줘', 'tactical-data');
+  assert.equal(legacy.stageId, 'interface');
+  assert.deepEqual(legacy.args.slice(0, 2), ['--stage-id', 'interface']);
 });
 
 test('a design approval is blocked only by a revision wait that is not older than its own stale mark', () => {

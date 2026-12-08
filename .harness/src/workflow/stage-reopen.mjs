@@ -152,7 +152,8 @@ export function parseRevisionDirectives(request, eligible) {
   const seen = new Set();
   const entries = request.map((entry) => {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry) || Object.keys(entry).sort().join(',') !== 'feedback,stage') throw fail('Each revision entry must be exactly {"stage": "<stage-id>", "feedback": "<the user instruction for that stage>"}.');
-    const { stage, feedback } = entry;
+    const { feedback } = entry;
+    const stage = typeof entry.stage === 'string' ? canonicalStageId(entry.stage) : entry.stage;
     if (typeof stage !== 'string' || !REOPEN_FLOW.includes(stage)) throw fail(`Unknown revision stage: ${String(stage)}`);
     if (!eligible.includes(stage)) throw fail(`${stage} cannot be revised now.`);
     if (typeof feedback !== 'string' || !feedback.trim()) throw fail(`${stage} needs non-empty feedback from the user.`);

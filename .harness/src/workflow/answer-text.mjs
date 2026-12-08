@@ -2,7 +2,7 @@
 // revise) into launch arguments. `answer --text` and `launch --answer-text` call this. The runner never interprets the
 // words: it checks only that a matching gate or open question exists and the declared ids are valid; approval quotes are
 // checked downstream against the user's real messages.
-import { designApprovalSource, designTargetBlocker, isCurrentResult, pendingDesignApproval, PRE_SPEC_STAGES, REQUIREMENTS_REVISION_STAGES, REWIND_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_REVISION_STAGES, TACTICAL_IMPLEMENTATION_STAGES } from './worktree-stages.mjs';
+import { designApprovalSource, designTargetBlocker, isCurrentResult, pendingDesignApproval, PRE_SPEC_STAGES, REQUIREMENTS_REVISION_STAGES, REWIND_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_REVISION_STAGES, TACTICAL_IMPLEMENTATION_STAGES, canonicalStageId } from './worktree-stages.mjs';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
@@ -151,6 +151,8 @@ export function resolveRevision(root, text, stageId = null) {
   const state = readWorkflowState(root);
   if (!state?.stages) return { error: '이 worktree에서 workflow 상태를 찾지 못했습니다.' };
   const stages = revisableStages(state);
+  // A revision naming a merged stage's old part id (e.g. tactical-data) targets the merged stage (interface).
+  if (typeof stageId === 'string') stageId = canonicalStageId(stageId);
   if (!stages.includes(stageId)) return { clarification: `${stageId ? `${stageId} cannot be revised now.` : 'No owning stage was declared.'} Choose the stage that owns the change and declare revise <stage-id>. Stages that can be revised: ${stages.join(', ') || 'none yet'}.`, revisable_stages: stages, revision: true };
   return { stageId, since: state.stages[stageId].finished_at || state.stages[stageId].started_at, args: ['--stage-id', stageId, '--user-revision', 'true', '--feedback', String(text).trim()], revision: true };
 }
