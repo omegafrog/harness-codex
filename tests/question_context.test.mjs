@@ -115,7 +115,7 @@ test('the stored question schemas accept questions stored before the rule and ch
 
 test('the installed stage output schema requires the context, effect and example, and finish enforces them', async (t) => {
   const flow = await consumerWorkflow(t, REQUEST);
-  const stage = 'stakeholder-analysis';
+  const stage = 'discover';
   const analysis = flow.specPath('stakeholder-analysis.md');
   const files = { [analysis]: stakeholderAnalysisDocument(REQUEST) };
   const waiting = { status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '질문', files };
@@ -178,7 +178,7 @@ test('the installed stage output schema requires the context, effect and example
 
 test('an execution started before the rule keeps its schema, accepts its old questions, and its stored questions resume', async (t) => {
   const flow = await consumerWorkflow(t, REQUEST);
-  const stage = 'stakeholder-analysis';
+  const stage = 'discover';
   const analysis = flow.specPath('stakeholder-analysis.md');
   const begun = await flow.beginStage(stage);
   // The output schema this worker was given is the one from before the update.
