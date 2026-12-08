@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DOCUMENT_STAGES, isStageDocumentTarget } from './stage-documents.mjs';
+import { TACTICAL_DESIGN_STAGES } from './worktree-stages.mjs';
 
 function changedFiles(root) {
   const result = spawnSync('git', ['status', '--porcelain=v1', '-z', '--untracked-files=all'], { cwd: root, encoding: 'utf8' });
@@ -36,7 +37,8 @@ export function unownedStageChanges(root, skill, planSetId, baselinePath) {
   try { baseline = JSON.parse(readFileSync(baselinePath, 'utf8')).files || {}; } catch { return []; }
   const unowned = [];
   for (const [path, hash] of Object.entries(changedFiles(root))) {
-    if (baseline[path] === hash || isStageDocumentTarget(skill, planSetId, path)) continue;
+    if (baseline[path] === hash || isStageDocumentTarget(skill, planSetId, path)
+      || (TACTICAL_DESIGN_STAGES.includes(skill) && path === `docs/specs/${planSetId}/requirements.md`)) continue;
     const owners = DOCUMENT_STAGES.filter((stage) => stage !== skill && isStageDocumentTarget(stage, planSetId, path));
     if (owners.length) unowned.push({ path, owner_stages: owners });
   }
