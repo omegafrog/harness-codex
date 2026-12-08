@@ -16,7 +16,7 @@ import { clipRejection } from '../.harness/src/workflow/gate-rejection-clip.mjs'
 import { checkTacticalDesign } from '../.harness/src/workflow/domain-model-gate.mjs';
 import { PRE_SPEC_STAGES, REQUIREMENTS_STAGES, TACTICAL_DESIGN_STAGES, WORKTREE_STAGE } from '../.harness/src/workflow/worktree-stages.mjs';
 import { MODELS, SETUP, STAGE_TIERS, consumerWorkflow, gitIn, sourceRoot, stakeholderAnalysisDocument } from './support/consumer-workflow.mjs';
-import { READ_ONLY_REQUIREMENTS, READ_ONLY_DOCUMENT, REQUIREMENTS, STATELESS_DOCUMENT, STATELESS_REQUIREMENTS, templateDocument, upTo } from './support/domain-model-fixture.mjs';
+import { READ_ONLY_REQUIREMENTS, READ_ONLY_DOCUMENT, REQUIREMENTS, STATELESS_DOCUMENT, STATELESS_REQUIREMENTS, tacticalDesignFixture, templateDocument, upTo } from './support/domain-model-fixture.mjs';
 import { withDecisionContext } from './support/decision-question.mjs';
 
 const TEMPLATE = '.harness/internal-skills/domain-model/references/template.md';
@@ -255,103 +255,44 @@ const withNewRule = (document) => document
   .replace('| EX-01 | 인증 | 인증 시스템 | 방문자 판별은 외부 시스템이 한다 |\n', (row) => `${row}| INV-05 | 신고 | 신고 | 닫는 기한은 신고의 규칙이다 |\n`)
   .replace('| INV-04 | 신고 | Domain Service | Aggregate 안 |\n', (row) => `${row}| INV-05 | 신고 | \`신고.닫기()\` | Aggregate 안 |\n`);
 
-test('the tactical stages run after the requirements flow and are accepted section by section, deepen the requirements and restart without losing the added rule, and the last one passes the whole gate', async (t) => {
-  const flow = await consumerWorkflow(t, '게시글 삭제 기능을 추가해줘');
-  const { workspace, treeGit, invoke, runStage, planSetId, specDirectory, specPath } = flow;
+// ADR-016 D3: discover and requirements run as single stages, then the merged tactical-design. Without the `## 2. 업무`
+// heading the fixed requirements predate the requirements recheck, so approval needs no recheck rows.
+const fixedRequirements = () => tacticalDesignFixture().requirements.replace('## 2. 업무\n\n', '');
+async function throughRequirements(flow) {
+  const { runStage, specPath } = flow;
   const requirements = specPath('requirements.md');
   const analysis = specPath('stakeholder-analysis.md');
+  await runStage('discover', { files: { [analysis]: stakeholderAnalysisDocument('게시글 삭제 기능을 추가해줘'), [requirements]: draft('discover') }, artifacts: [{ path: analysis, kind: 'stakeholder_analysis' }, { path: requirements, kind: 'requirements' }] });
+  await runStage('requirements', { files: { [requirements]: fixedRequirements() }, artifacts: [{ path: requirements, kind: 'requirements' }] });
+  return { requirements, approval: await flow.approveRequirements() };
+}
+
+test('tactical-design runs after the requirements flow, asks its decision in one batch, passes the whole gate and hands over to tactical-technology', async (t) => {
+  const flow = await consumerWorkflow(t, '게시글 삭제 기능을 추가해줘');
+  const { workspace, treeGit, invoke, runStage, planSetId, specPath } = flow;
+  const { requirements, approval } = await throughRequirements(flow);
   const tacticalDesign = specPath('tactical-design.md');
   const art = (path, kind) => ({ path, kind });
-  const document = await templateDocument(sourceRoot);
+  const { document } = tacticalDesignFixture();
+  assert.deepEqual(treeGit('log', '--format=%s', '-2').trim().split('\n'), [...REQUIREMENTS_STAGES].reverse().map((stage) => `${stage}: ${planSetId}`));
 
-  // The requirements flow ends with a fixed requirements.md that carries the rules the design maps.
-  const markers = { 'stakeholder-analysis': { [analysis]: stakeholderAnalysisDocument('게시글 삭제 기능을 추가해줘'), [requirements]: draft('stakeholder-analysis') } };
-  for (const stage of REQUIREMENTS_STAGES) {
-    const files = stage === 'stakeholder-analysis' ? markers[stage] : { [requirements]: stage === 'bounded-context' ? REQUIREMENTS : draft(stage) };
-    await runStage(stage, { files, artifacts: [art(requirements, 'requirements')] });
-  }
-  assert.deepEqual(treeGit('log', '--format=%s', '-7').trim().split('\n'), [...REQUIREMENTS_STAGES].reverse().map((stage) => `${stage}: ${planSetId}`));
-
-  // 1. domain-model follows the last requirements stage (bounded-context), writes section 1 and the project rows, and the runner commits them with the reported glossary.
-  const first = await runStage('domain-model', {
-    files: { [tacticalDesign]: upTo(document, 1), 'docs/architecture/domain-model.md': projectModel('v1'), 'CONTEXT.md': '# 프로젝트 컨텍스트\n\n| Post | 게시글 |\n' },
-    artifacts: [art(tacticalDesign, 'tactical_design'), art('docs/architecture/domain-model.md', 'model_index'), art('CONTEXT.md', 'glossary')],
-  });
-  assert.equal(first.prepared.input.context.transition.from_stage, 'bounded-context');
-  assert.ok(first.prepared.input.input_refs.some((reference) => reference.path === requirements && reference.kind === 'requirements'));
-  assert.deepEqual(first.files, ['CONTEXT.md', 'docs/architecture/domain-model.md', tacticalDesign].sort(), 'a section 1 alone is accepted: no gate runs before the last stage');
-
-  // 2. aggregate-design asks its consistency decision in one batch, then records the answer with its source.
-  const asked = await runStage('aggregate-design', { status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '일관성 질문 1건', questions: [question('con-1', '[INV-03] 게시글을 지우면 신고는 언제 닫혀야 하나요?')], expectCommit: false });
-  assert.equal(asked.finished.result.questions.length, 1);
-  const aggregated = await runStage('aggregate-design', {
+  const asked = await runStage('tactical-design', { extraArgs: approval, status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '일관성 질문 1건', questions: [question('con-1', '[INV-01] 언제 닫혀야 하나요?')], expectCommit: false });
+  assert.equal(asked.prepared.input.context.transition.from_stage, 'requirements');
+  assert.ok(asked.prepared.input.input_refs.some((reference) => reference.path === requirements && reference.kind === 'requirements'));
+  const designed = await runStage('tactical-design', {
     extraArgs: ['--answer', 'b'],
-    files: { [tacticalDesign]: upTo(document, 3), 'docs/architecture/domain-model.md': projectModel('v2') },
+    files: { [tacticalDesign]: document, 'docs/architecture/domain-model.md': projectModel('v1') },
     artifacts: [art(tacticalDesign, 'tactical_design'), art('docs/architecture/domain-model.md', 'model_index')],
   });
-  assert.deepEqual(aggregated.files, ['docs/architecture/domain-model.md', tacticalDesign].sort(), 'the glossary stays out of a stage that did not report it');
-  assert.deepEqual(JSON.parse(await readFile(join(dirname(aggregated.started.output_path), 'answers.json'), 'utf8')).map((entry) => entry.answer), ['b']);
-
-  // 3. application-service blocks for missing evidence without writing; the user may revise the fixed requirements while it is blocked, and it resumes.
-  const blocked = await runStage('application-service', { status: 'blocked', code: 'INPUT_MISSING', summary: 'INV-04의 중복 기준이 요구사항에 없다: requirements-fix 수정이 필요하다', expectCommit: false });
-  assert.equal(blocked.finished.status, 'blocked');
-  const revision = invoke(workspace, 'harness-prepare-input.mjs', ['--verbose', '--stage-id', 'requirements-fix', '--feedback', '같은 회원이 같은 글을 하루에 한 번만 신고할 수 있다', '--user-revision', 'true']);
-  assert.equal(revision.input.skill, 'requirements-fix');
-  assert.equal(revision.input.context.user_revision, true);
-  const resumed = await runStage('application-service', { extraArgs: ['--feedback', '요구사항을 확인했다'], files: { [tacticalDesign]: upTo(document, 4) }, artifacts: [art(tacticalDesign, 'tactical_design')] });
-  assert.ok(resumed.prepared.input.input_refs.some((reference) => reference.kind === 'previous_execution_result'), 'the blocked stage resumes with its previous result');
-
-  // 5. context-boundary asks, and the answer reveals a rule that earlier sections must map: it adds the rule to requirements.md
-  // and stops without touching them; the runner commits only that rule, so the tree is clean and the rule survives the restart.
-  const integrationAsk = await runStage('context-boundary', { status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '통합 질문 1건', questions: [question('int-1', '[커뮤니티 → 신고] 삭제 직후 신고가 닫힌 것을 보여 줘야 하나요?')], expectCommit: false });
-  assert.equal(integrationAsk.finished.status, 'action_required');
-  const withRule = REQUIREMENTS.replace('  - INV-04 한 회원은 같은 게시글을 한 번만 신고할 수 있다 — 출처: CAND-03 채택\n', (line) => `${line}${NEW_RULE}`);
-  assert.notEqual(withRule, REQUIREMENTS);
-  const deepened = await runStage('context-boundary', {
-    extraArgs: ['--answer', 'a'], status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '신고 기한(INV-05)이 새로 생겼다: aggregate-design을 다시 열어야 한다',
-    files: { [requirements]: withRule, [tacticalDesign]: `${upTo(document, 4)}\n## 5. 반쯤 쓴 절\n` }, artifacts: [art(requirements, 'requirements')],
-    resultExtra: { owner_stage: 'aggregate-design', dependency_gap: '신고 기한(INV-05)의 소유 Aggregate가 없다' },
-  });
-  assert.deepEqual(deepened.files, [requirements], 'a block keeps only the rule it added to the requirements');
-  assert.match(treeGit('status', '--short', '--untracked-files=all'), /M docs\/specs\/.*tactical-design\.md/, 'the half-written section stays uncommitted');
-  await writeFile(join(workspace, tacticalDesign), upTo(document, 4));
-  assert.equal(treeGit('status', '--porcelain', '--untracked-files=all').trim(), '', 'the tree is clean once the half-written section is dropped');
-
-  // 6. The restart reopens aggregate-design: tactical documents are restored, the rule stays, and the later stages are dropped from the state.
-  const restartArgs = ['--stage-id', 'aggregate-design', '--restart-requirements', 'true'];
-  const restart = invoke(workspace, 'harness-prepare-input.mjs', restartArgs);
-  assert.equal(restart.previous_stage, 'domain-model');
-  assert.ok(existsSync(join(restart.backup, 'state.json')));
-  assert.match(await readFile(join(workspace, requirements), 'utf8'), /INV-05/, 'the rule added by the blocked stage survives');
-  assert.doesNotMatch(await readFile(join(workspace, tacticalDesign), 'utf8'), /^## 2\./m, 'the tactical document is back at the end of domain-model');
-  assert.match(await readFile(join(workspace, 'docs/architecture/domain-model.md'), 'utf8'), /\| v1 \|/);
-  const state = JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8'));
-  assert.equal(state.current_stage, 'domain-model');
-  for (const stage of ['aggregate-design', 'application-service', 'context-boundary']) assert.equal(state.stages[stage], undefined, `${stage} is reopened`);
-  assert.equal(state.stages['domain-model'].status, 'completed');
-  // Without its mapping the new rule is an unowned rule, found by the one gate that runs when the last stage completes (step 7).
-
-  // 7. The reopened stages run again with the rule mapped, and tactical-technology follows the last one once the whole document passes the gate.
-  const rerun = async (stage, level, extra = {}) => runStage(stage, {
-    files: { [tacticalDesign]: withNewRule(upTo(document, level)), ...extra.files }, artifacts: [art(tacticalDesign, 'tactical_design'), ...(extra.artifacts || [])],
-  });
-  await rerun('aggregate-design', 3, { files: { 'docs/architecture/domain-model.md': projectModel('v3') }, artifacts: [art('docs/architecture/domain-model.md', 'model_index')] });
-  await rerun('application-service', 4);
-  const last = await rerun('context-boundary', 6);
+  assert.deepEqual(designed.files, ['docs/architecture/domain-model.md', tacticalDesign].sort());
+  assert.deepEqual(JSON.parse(await readFile(join(dirname(designed.started.output_path), 'answers.json'), 'utf8')).map((entry) => entry.answer), ['b']);
+  assert.equal(designed.finished.status, 'completed');
   assert.equal(invoke(workspace, 'harness-domain-model-check.mjs', ['--workspace-root', workspace]).ok, true, 'the installed command agrees with the runner on the finished document');
-  assert.deepEqual(treeGit('log', '--format=%s', '-3').trim().split('\n'), ['context-boundary', 'application-service', 'aggregate-design'].map((stage) => `${stage}: ${planSetId}`));
   const next = invoke(workspace, 'harness-prepare-input.mjs', ['--verbose', '--stage-id', 'tactical-technology']);
   assert.equal(next.input.context.transition.from_stage, 'tactical-design');
-  assert.ok(next.input.input_refs.some((reference) => reference.path === tacticalDesign && reference.kind === 'tactical_design'), 'tactical-technology receives the tactical document as an input reference');
-  assert.equal(last.finished.status, 'completed');
-
-  // A completed stage can be reopened for a forward user revision at the stage that owns the change.
-  const tacticalRevision = invoke(workspace, 'harness-prepare-input.mjs', ['--verbose', '--stage-id', 'aggregate-design', '--feedback', '중복 판정 기준을 하루로 바꿔 줘', '--user-revision', 'true']);
-  assert.equal(tacticalRevision.input.skill, 'aggregate-design');
-  assert.equal(tacticalRevision.input.context.user_revision, true);
-  const requirementsRevision = invoke(workspace, 'harness-prepare-input.mjs', ['--verbose', '--stage-id', 'subdomain-candidates', '--feedback', '댓글 업무의 경계를 검토해 줘', '--user-revision', 'true']);
-  assert.equal(requirementsRevision.input.context.user_revision, true);
+  assert.ok(next.input.input_refs.some((reference) => reference.path === tacticalDesign && reference.kind === 'tactical_design'));
 });
+
 
 test('a skipped stakeholder-analysis makes the tactical stages record the skip without writing, and tactical-technology follows context-boundary', async (t) => {
   const flow = await consumerWorkflow(t, '게시글 삭제 기능을 추가해줘');
@@ -369,331 +310,117 @@ test('a skipped stakeholder-analysis makes the tactical stages record the skip w
   assert.equal(next.input.context.transition.from_stage, 'tactical-design');
 });
 
-test('the runner accepts the first four tactical stages without a gate and rejects context-boundary while the whole document fails, then recovers through the earlier stage, with Git visibility intact', async (t) => {
+test('the runner rejects tactical-design while the whole document fails the gate, keeps it running with Git visibility intact, and accepts the repaired document', async (t) => {
   const flow = await consumerWorkflow(t, '게시글 삭제 기능을 추가해줘');
-  const { workspace, treeGit, invoke, runStage, beginStage, submitStage, finishStage, tree, planSetId, specPath } = flow;
-  const requirements = specPath('requirements.md');
+  const { workspace, treeGit, beginStage, submitStage, finishStage, planSetId, specPath } = flow;
+  const { approval } = await throughRequirements(flow);
   const tacticalDesign = specPath('tactical-design.md');
-  const art = (path, kind) => ({ path, kind });
-  const document = await templateDocument(sourceRoot);
-  const artifacts = [art(tacticalDesign, 'tactical_design')];
+  const artifacts = [{ path: tacticalDesign, kind: 'tactical_design' }];
+  const { document } = tacticalDesignFixture();
   const stageState = async (stage) => JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8')).stages[stage];
-  const returned = (begun) => join(dirname(begun.started.output_path), 'return.json');
-  // The status of the tree as the user sees it: application changes and plan set documents, never Harness-owned files.
   const visible = () => treeGit('status', '--short', '--untracked-files=all').split('\n').filter(Boolean).sort();
-  const assertVisibility = (expected, label) => {
-    assert.deepEqual(visible(), expected.sort(), label);
-    assert.doesNotMatch(visible().join('\n'), /\.codex\/|\.harness\/|\.claude\/|\.agents\/|\.io\//, `${label}: Harness-managed files stay out of the status`);
-  };
-
-  for (const stage of REQUIREMENTS_STAGES) {
-    const files = stage === 'stakeholder-analysis' ? { [specPath('stakeholder-analysis.md')]: stakeholderAnalysisDocument('게시글 삭제 기능을 추가해줘'), [requirements]: draft(stage) } : { [requirements]: stage === 'bounded-context' ? REQUIREMENTS : draft(stage) };
-    await runStage(stage, { files, artifacts: [art(requirements, 'requirements')] });
-  }
-  // Work of the application that the stages never touch.
   await writeFile(join(workspace, 'app.txt'), 'ongoing application change\n');
 
-  // 1. The first four stages are accepted with sections that the whole gate would refuse: the consistency decision of
-  // aggregate-design cites only an agent proposal, and application-service changes two Aggregates in one transaction.
-  const agentSourced = (text) => text.replace(/^(\| CON-01 \|.*\| )answers\.json `<question_id>` \|$/m, '$1에이전트 제안 |');
-  const multiAggregate = (text) => text.replace('| T1: 신고 | 신고 |', '| T1: 신고, 게시글 | 신고 |');
-  assert.notEqual(agentSourced(upTo(document, 2)), upTo(document, 2));
-  assert.notEqual(multiAggregate(upTo(document, 4)), upTo(document, 4));
-  await runStage('domain-model', { files: { [tacticalDesign]: upTo(document, 1) }, artifacts });
-  await runStage('aggregate-design', { files: { [tacticalDesign]: agentSourced(upTo(document, 3)) }, artifacts });
-  await runStage('application-service', { files: { [tacticalDesign]: multiAggregate(agentSourced(upTo(document, 4))) }, artifacts });
-  assert.deepEqual(treeGit('log', '--format=%s', '-3').trim().split('\n'), ['application-service', 'aggregate-design', 'domain-model'].map((stage) => `${stage}: ${planSetId}`));
-  for (const stage of ['domain-model', 'aggregate-design', 'application-service']) assert.equal((await stageState(stage)).status, 'completed', `${stage} was accepted without a gate`);
-  assertVisibility([' M app.txt'], 'after the four ungated stages');
-
-  // 2. context-boundary triggers the single whole-document check: the finding of aggregate-design and of
-  // application-service name those stages, the one of its own section names itself, and nothing is committed or recorded.
-  const ownError = (text) => text.replace('| 비동기 이벤트 | CON-01 |', '| 비동기 이벤트 | - |');
-  const everyone = ownError(multiAggregate(agentSourced(document)));
-  assert.notEqual(ownError(document), document);
-  const boundary = await beginStage('context-boundary');
-  await submitStage(boundary, { files: { [tacticalDesign]: everyone }, artifacts });
+  const design = await beginStage('tactical-design', { extraArgs: approval });
+  const broken = '# 전술 설계\n\n- 상태: draft\n';
+  await submitStage(design, { files: { [tacticalDesign]: broken }, artifacts });
   const head = treeGit('rev-parse', 'HEAD').trim();
-  const rejected = finishStage(boundary);
+  const rejected = finishStage(design);
   assert.equal(rejected.status, 1, rejected.stdout);
   const rejection = JSON.parse(rejected.stdout);
-  assert.deepEqual(Object.keys(rejection), ['status', 'gate', 'execution_id', 'stage', 'errors', 'instruction', 'output_path', 'feedback_path', 'retry_input', 'code', 'fix', 'why', 'next']);
   assert.equal(rejection.code, 'GATE_ERROR');
-  assert.ok(rejection.next.some((step) => /finish --execution-id /.test(step)), 'the rejection names the finish command to run again');
   assert.equal(rejection.status, 'gate_error');
   assert.equal(rejection.gate, 'domain_model_check');
-  assert.equal(rejection.stage, 'context-boundary');
-  assert.equal(rejection.execution_id, boundary.prepared.input.execution_id);
-  assert.equal(rejection.output_path, boundary.started.output_path);
-  assert.equal(rejection.feedback_path, join(dirname(boundary.started.output_path), 'feedback.json'));
-  assert.equal(rejection.retry_input.feedback_path, rejection.feedback_path);
-  assert.deepEqual(rejection.retry_input.gate_rejection.errors, rejection.errors, 'the next-input payload carries the exact rejection');
+  assert.equal(rejection.stage, 'tactical-design');
+  assert.ok(rejection.errors.length > 0);
   const gateFeedback = JSON.parse(await readFile(rejection.feedback_path, 'utf8'));
-  // The feedback file keeps the whole rejection; the retry input carries its clipped view (8ec1985a).
-  assert.equal(gateFeedback.gate_rejections.length, 1, 'one rejection is persisted for the same stage worker');
-  assert.deepEqual(rejection.retry_input.gate_rejection, clipRejection(gateFeedback.gate_rejections[0]), 'the retry input is the clipped persisted rejection');
-  assert.deepEqual(gateFeedback.gate_rejections[0].errors, rejection.errors, 'the persisted rejection keeps the structured errors');
-  assert.ok(rejection.next.some((step) => /retry_input as the next input/.test(step)));
-  assert.deepEqual(rejection.errors.map((error) => [error.owner_stage, error.code, error.id]), [
-    ['aggregate-design', 'DECISION_NO_SOURCE', 'CON-01'],
-    ['application-service', 'MULTI_AGGREGATE_TRANSACTION', 'AS-04'],
-    ['context-boundary', 'SAGA_WITHOUT_EVENTUAL', 'INT-01'],
-  ]);
-  for (const error of rejection.errors) assert.deepEqual(Object.keys(error), error.id ? ['code', 'why', 'fix', 'message', 'id', 'owner_stage'] : ['code', 'why', 'fix', 'message', 'owner_stage']);
-  assert.match(rejection.errors[0].message, /an agent proposal alone is not a source/);
-  assert.match(rejection.instruction, /once on the whole tactical-design\.md for context-boundary and it failed/);
-  assert.match(rejection.instruction, /Nothing was committed or recorded, and the stage is still running/);
-  assert.match(rejection.instruction, /Errors whose owner_stage is aggregate-design, application-service are in sections of earlier stages/);
-  assert.match(rejection.instruction, /returns blocked \/ DEPENDENCY_INCOMPLETE with result\.owner_stage aggregate-design \(the earliest stage to reopen\)/);
-  assert.match(gateFeedback.gate_rejections[0].instruction, /reopens aggregate-design itself with --reopen-for and re-runs the stale stages in order, without asking the user/);
+  assert.deepEqual(rejection.retry_input.gate_rejection, clipRejection(gateFeedback.gate_rejections[0]));
   assert.equal(treeGit('rev-parse', 'HEAD').trim(), head, 'a rejected result is not committed');
-  assert.equal(existsSync(returned(boundary)), false, 'no canonical return is written');
-  const running = await stageState('context-boundary');
-  assert.equal(running.status, 'running', 'the stage stays running so the same subagent can answer the rejection');
-  assert.equal(running.execution_id, boundary.prepared.input.execution_id);
-  assertVisibility([' M app.txt', ` M ${tacticalDesign}`], 'after the rejection the document is visible and nothing else changed');
-  assert.equal(await readFile(join(workspace, 'app.txt'), 'utf8'), 'ongoing application change\n', 'application changes stay untouched');
-  assert.equal(await readFile(join(workspace, tacticalDesign), 'utf8'), everyone, 'the gate does not edit the stage documents');
-  const repeated = finishStage(boundary);
-  assert.equal(repeated.status, 1, 'the same finish rejects again until the output changes');
-  assert.equal(JSON.parse(await readFile(rejection.feedback_path, 'utf8')).gate_rejections.length, 2, 'repeated rejection details accumulate instead of replacing the first correction input');
-
-  // The state command cannot record the stage as completed around the gate either.
-  const recorded = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-execution-state.mjs'), '--root', workspace, '--worktree-ref', tree.worktree_ref, '--execution-id', boundary.prepared.input.execution_id, '--status', 'completed', '--code', 'OK'], { cwd: workspace, encoding: 'utf8' });
-  assert.equal(recorded.status, 1);
-  assert.match(JSON.parse(recorded.stderr).error, /^Tactical design gate failed for context-boundary: DECISION_NO_SOURCE \(CON-01\) \[aggregate-design\] /);
-  assert.equal((await stageState('context-boundary')).status, 'running', 'the state command left the stage running');
-
-  // 3. The subagent follows the instruction: an earlier section is settled input, so it restores its working tree and blocks
-  // naming the earliest stage. The block is never gated, and the user reopens that stage through the existing restart.
-  treeGit('restore', tacticalDesign);
-  await submitStage(boundary, { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: 'CON-01의 출처가 에이전트 제안뿐이다: aggregate-design을 다시 열어야 한다', files: {}, artifacts: [], resultExtra: { owner_stage: 'aggregate-design', dependency_gap: 'CON-01의 출처가 없다' } });
-  const blocked = finishStage(boundary);
-  assert.equal(blocked.status, 0, blocked.stdout || blocked.stderr);
-  assert.equal(JSON.parse(blocked.stdout).status, 'blocked');
-  assert.equal((await stageState('context-boundary')).status, 'blocked');
-  assertVisibility([' M app.txt'], 'after the block');
-  // The restart needs a clean project tree, as it always did: the application work is set aside for it and comes back after.
-  treeGit('stash', 'push', '--', 'app.txt');
-  const restart = invoke(workspace, 'harness-prepare-input.mjs', ['--verbose', '--stage-id', 'aggregate-design', '--restart-requirements', 'true']);
-  assert.equal(restart.previous_stage, 'domain-model');
-  const state = JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8'));
-  for (const stage of ['aggregate-design', 'application-service', 'context-boundary']) assert.equal(state.stages[stage], undefined, `${stage} is reopened`);
-  treeGit('stash', 'pop');
-
-  // 4. The reopened stages run again. Their sections are right now, and context-boundary's own error is repaired by itself.
-  await runStage('aggregate-design', { files: { [tacticalDesign]: upTo(document, 3) }, artifacts });
-  await runStage('application-service', { files: { [tacticalDesign]: upTo(document, 4) }, artifacts });
-  const second = await beginStage('context-boundary');
-  const ownBoundaryError = (text) => text.replace('| 커뮤니티 | 신고 | 관계 패턴은 근거가 말해 주는 경우에만 기록 |', '| 커뮤니티 | 신고 | - |');
-  await submitStage(second, { files: { [tacticalDesign]: ownBoundaryError(document) }, artifacts });
-  const ownRejected = finishStage(second);
-  assert.equal(ownRejected.status, 1, ownRejected.stdout);
-  const ownRejection = JSON.parse(ownRejected.stdout);
-  assert.equal(ownRejection.status, 'gate_error');
-  assert.deepEqual(ownRejection.errors.map((error) => [error.owner_stage, error.code]), [['context-boundary', 'BOUNDARY_DECISION_INCOMPLETE']]);
-  assert.match(ownRejection.instruction, /same subagent so it repairs its own section/);
-  assert.doesNotMatch(ownRejection.instruction, /DEPENDENCY_INCOMPLETE/);
-  assert.equal((await stageState('context-boundary')).status, 'running');
-
-  // An unrelated integration error still is this stage's own finding.
-  const integrationRow = '| 비동기 이벤트 | CON-01 | Outbox: 삭제와 같은 transaction에 이벤트를 기록한다 |';
-  const crossing = [['| 게시글, 신고 | - | 최종 |', '| 게시글, 신고 | 신고 | 즉시 |'], ['| T2: 신고 (CON-01) |', '| T2: 신고 |']].reduce((text, [from, to]) => { assert.ok(text.includes(from), from); return text.replace(from, to); }, document);
-  await writeFile(join(workspace, tacticalDesign), crossing);
-  const unrealised = finishStage(second);
-  assert.equal(unrealised.status, 1, unrealised.stdout);
-  assert.deepEqual(JSON.parse(unrealised.stdout).errors.map((error) => [error.owner_stage, error.code, error.id]), [['context-boundary', 'SAGA_WITHOUT_EVENTUAL', 'INT-01']], 'no merge is asked of aggregate-design and the finding is this stage own');
-  assert.equal((await stageState('context-boundary')).status, 'running');
-  assertVisibility([' M app.txt', ` M ${tacticalDesign}`], 'after the cross-context rejection the document is visible and nothing else changed');
-  assert.doesNotMatch(unrealised.stdout, /IMMEDIATE_/, 'the merge and cross-context findings are gone');
-  await writeFile(join(workspace, tacticalDesign), crossing.replace(integrationRow, '| 동기 확인 | CON-01 | 없음 — 호출한 쪽이 응답을 기다린다 |'));
-  assert.equal(invoke(workspace, 'harness-domain-model-check.mjs', ['--workspace-root', workspace]).ok, true, 'the installed command accepts the synchronous row');
-  await writeFile(join(workspace, tacticalDesign), crossing.replace(integrationRow, '| 비동기 이벤트 | CON-01 | 없음 — 이벤트를 곧바로 발행한다 |'));
-  assert.equal(invoke(workspace, 'harness-domain-model-check.mjs', ['--workspace-root', workspace]).ok, true, 'and leaves the style of the integration to the stage');
+  assert.equal((await stageState('tactical-design')).status, 'running');
+  assert.deepEqual(visible(), [' M app.txt', `?? ${tacticalDesign}`].sort());
+  assert.equal(await readFile(join(workspace, tacticalDesign), 'utf8'), broken, 'the gate does not edit the stage document');
 
   await writeFile(join(workspace, tacticalDesign), document);
-  const accepted = finishStage(second);
+  const accepted = finishStage(design);
   assert.equal(accepted.status, 0, accepted.stdout || accepted.stderr);
-  const result = JSON.parse(accepted.stdout);
-  assert.equal(result.status, 'completed');
-  assert.equal(result.code, 'OK');
-  assert.equal(treeGit('log', '-1', '--format=%s').trim(), `context-boundary: ${planSetId}`);
+  assert.equal(JSON.parse(accepted.stdout).status, 'completed');
+  assert.equal(treeGit('log', '-1', '--format=%s').trim(), `tactical-design: ${planSetId}`);
   assert.deepEqual(treeGit('show', '--name-only', '--format=', 'HEAD').trim().split('\n'), [tacticalDesign]);
-  assert.equal(existsSync(returned(second)), true);
-  assert.equal((await stageState('context-boundary')).status, 'completed');
-  assertVisibility([' M app.txt'], 'after the accepted stage');
+  assert.deepEqual(visible(), [' M app.txt']);
   assert.equal(await readFile(join(workspace, 'app.txt'), 'utf8'), 'ongoing application change\n');
-
-  // 5. A user revision of an earlier stage is not gated either; the stage lists what it affects and the flow reruns from it.
-  const revisionArgs = ['--feedback', '중복 판정 기준을 하루로 바꿔 줘', '--user-revision', 'true'];
-  const revision = await beginStage('aggregate-design', { extraArgs: revisionArgs });
-  assert.equal(revision.prepared.input.context.user_revision, true);
-  await submitStage(revision, { files: { [tacticalDesign]: multiAggregate(document) }, artifacts });
-  assert.equal(finishStage(revision).status, 0, 'the revision is accepted without a gate even with an incomplete section');
-  assert.equal(treeGit('log', '-1', '--format=%s').trim(), `aggregate-design: ${planSetId}`);
 });
 
 test('a stage relaunched after a block gets the previous result labelled as evidence of an earlier attempt, and the installed guides make it re-run the gate before it blocks again', async (t) => {
   const flow = await consumerWorkflow(t, '게시글 삭제 기능을 추가해줘');
   const { workspace, treeGit, runStage, specPath } = flow;
-  const requirements = specPath('requirements.md');
+  const { approval } = await throughRequirements(flow);
   const tacticalDesign = specPath('tactical-design.md');
-  const art = (path, kind) => ({ path, kind });
-  const artifacts = [art(tacticalDesign, 'tactical_design')];
-  const document = await templateDocument(sourceRoot);
-  for (const stage of REQUIREMENTS_STAGES) {
-    const files = stage === 'stakeholder-analysis' ? { [specPath('stakeholder-analysis.md')]: stakeholderAnalysisDocument('게시글 삭제 기능을 추가해줘'), [requirements]: draft(stage) } : { [requirements]: stage === 'bounded-context' ? REQUIREMENTS : draft(stage) };
-    await runStage(stage, { files, artifacts: [art(requirements, 'requirements')] });
-  }
+  const artifacts = [{ path: tacticalDesign, kind: 'tactical_design' }];
+  const { document } = tacticalDesignFixture();
   await writeFile(join(workspace, 'app.txt'), 'ongoing application change\n');
-  for (const [index, stage] of TACTICAL_DESIGN_STAGES.slice(0, 3).entries()) await runStage(stage, { files: { [tacticalDesign]: upTo(document, [1, 3, 4][index]) }, artifacts });
 
-  // context-boundary blocked on an earlier-stage gate error that a later Harness no longer reports: the first run has no previous result.
-  const staleSummary = 'DECISION_AGGREGATE_MISMATCH (EX-03, owner aggregate-design): 가장 이른 재개 대상은 aggregate-design이다';
-  const blocked = await runStage('context-boundary', { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: staleSummary, expectCommit: false, resultExtra: { owner_stage: 'aggregate-design', dependency_gap: staleSummary } });
+  const staleSummary = 'DECISION_AGGREGATE_MISMATCH (EX-03): 요구사항을 다시 확인해야 한다';
+  const blocked = await runStage('tactical-design', { extraArgs: approval, status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: staleSummary, expectCommit: false, resultExtra: { owner_stage: 'requirements', dependency_gap: staleSummary } });
   assert.equal(blocked.prepared.input.context.previous_result_note, undefined, 'a first run has no previous attempt');
   assert.equal(blocked.prepared.input.context.previous_result_ref, undefined);
 
-  // The current gate reports only what is missing now: the sections of the earlier stages are fine and the unwritten section 6 is context-boundary's own.
-  const check = spawnSync(process.execPath, [join(workspace, GATE), '--workspace-root', workspace], { cwd: workspace, encoding: 'utf8' });
-  assert.equal(check.status, 1, 'the installed gate reads the current documents and refuses the missing section 6');
-  const verdict = JSON.parse(check.stdout);
-  assert.ok(verdict.errors.length > 0 && verdict.errors.every((error) => error.owner_stage === 'context-boundary'), `no earlier stage owns an error now: ${check.stdout}`);
-
-  // The relaunch hands the blocked result over as evidence of the earlier attempt, next to the user's instruction, and completes: the block does not carry over.
-  const feedback = 'Harness가 업데이트되어 aggregate-design 오류를 내던 gate 검사는 제거되었습니다. context-boundary를 재실행하세요.';
-  const relaunched = await runStage('context-boundary', { extraArgs: ['--feedback', feedback], files: { [tacticalDesign]: document }, artifacts });
+  const feedback = 'Harness가 업데이트되어 그 gate 검사는 제거되었습니다. tactical-design을 재실행하세요.';
+  const relaunched = await runStage('tactical-design', { extraArgs: ['--feedback', feedback], files: { [tacticalDesign]: document }, artifacts });
   const { context, input_refs: refs } = relaunched.prepared.input;
   assert.match(context.previous_result_note, /evidence of an earlier attempt/);
   assert.match(context.previous_result_note, /Re-run the check on the current files before relying on any of them/);
   assert.equal(context.previous_result_ref, `runtime/executions/${blocked.prepared.input.execution_id}/result.json`);
-  assert.ok(refs.some((reference) => reference.kind === 'previous_execution_result' && reference.path === context.previous_result_ref), 'the previous result is listed under its own kind');
+  assert.ok(refs.some((reference) => reference.kind === 'previous_execution_result' && reference.path === context.previous_result_ref));
   assert.equal(JSON.parse(await readFile(join(dirname(relaunched.started.output_path), 'feedback.json'), 'utf8')).feedback, feedback);
   assert.equal(relaunched.finished.status, 'completed');
-  assert.equal(JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8')).stages['context-boundary'].status, 'completed');
 
-  // A resume that is not after a block (an answer, a user revision of a completed stage) carries no such note.
-  const revision = await runStage('aggregate-design', { extraArgs: ['--feedback', '중복 판정 기준을 하루로 바꿔 줘', '--user-revision', 'true'], files: { [tacticalDesign]: `${document}\n<!-- 사용자 수정 -->\n` }, artifacts });
+  const revision = await runStage('tactical-design', { extraArgs: ['--feedback', '중복 판정 기준을 하루로 바꿔 줘', '--user-revision', 'true'], files: { [tacticalDesign]: `${document}\n<!-- 사용자 수정 -->\n` }, artifacts });
   assert.equal(revision.prepared.input.context.user_revision, true);
   assert.equal(revision.prepared.input.context.previous_result_note, undefined, 'a revision of a completed stage is not a retry of an attempt');
 
-  // The installed guides tell the stage to re-run the gate before it blocks on an earlier stage, and they stay Harness-owned while the application work stays visible.
-  const owned = [DEEPENING, '.harness/internal-skills/context-boundary/GUIDE.md', '.harness/src/workflow/stage-input.mjs'];
+  const owned = [DEEPENING, '.harness/src/workflow/stage-input.mjs'];
   for (const path of owned) {
     assert.equal(await readFile(join(workspace, path), 'utf8'), await read(path), `installed: ${path}`);
     assert.match(treeGit('check-ignore', '-v', path), /info\/exclude/, `ignored: ${path}`);
   }
-  const rules = await readFile(join(workspace, DEEPENING), 'utf8');
-  assert.match(rules, /## 최종 검증과 차단 후 재개[\s\S]*현재 문서[\s\S]*harness-domain-model-check\.mjs --workspace-root <absolute workspace root>/);
-  assert.match(await readFile(join(workspace, '.harness/internal-skills/context-boundary/GUIDE.md'), 'utf8'), /deepening\.md#relaunch-after-a-block/);
-  // The stage contract the installer writes into the stage profile carries the same rule.
+  assert.match(await readFile(join(workspace, DEEPENING), 'utf8'), /## 최종 검증과 차단 후 재개[\s\S]*현재 문서[\s\S]*harness-domain-model-check\.mjs --workspace-root <absolute workspace root>/);
   assert.match(await readFile(join(workspace, '.codex/agents/workflow_stage.toml'), 'utf8'), /`context\.previous_result_note`\): re-run the check on the current files/);
-  assert.match(treeGit('check-ignore', '-v', '.codex/agents/workflow_stage.toml'), /info\/exclude/);
   const status = treeGit('status', '--short', '--untracked-files=all');
-  assert.match(status, /^ M app\.txt$/m, 'application changes stay visible and untouched');
-  assert.doesNotMatch(status, /\.codex\/|\.harness\/|\.claude\/|\.agents\/|\.io\//, 'Harness-managed files stay out of commits');
-  assert.equal(await readFile(join(workspace, 'app.txt'), 'utf8'), 'ongoing application change\n');
+  assert.match(status, /^ M app\.txt$/m);
+  assert.doesNotMatch(status, /\.codex\/|\.harness\/|\.claude\/|\.agents\/|\.io\//);
 });
 
-test('a plan set that an earlier Harness started is renamed to tactical-design.md when the next tactical stage is prepared, keeps its history, restarts across the rename and keeps Git visibility', async (t) => {
+test('a plan set that an earlier Harness started is renamed to tactical-design.md when tactical-design is prepared, keeps its history and keeps Git visibility', async (t) => {
   const flow = await consumerWorkflow(t, '게시글 삭제 기능을 추가해줘');
-  const { workspace, treeGit, invoke, runStage, beginStage, submitStage, finishStage, planSetId, specPath } = flow;
-  const requirements = specPath('requirements.md');
+  const { workspace, treeGit, beginStage, submitStage, finishStage, planSetId, specPath } = flow;
+  const { requirements, approval } = await throughRequirements(flow);
   const legacy = specPath('domain-model.md');
   const current = specPath('tactical-design.md');
   const projectIndex = 'docs/architecture/domain-model.md';
-  const art = (path, kind) => ({ path, kind });
-  const document = await templateDocument(sourceRoot);
-  const statePath = join(workspace, '.io/runtime/orchestrator/state.json');
+  const { document } = tacticalDesignFixture();
   const visible = () => treeGit('status', '--short', '--untracked-files=all').split('\n').filter(Boolean).sort();
-  const assertVisibility = (expected, label) => {
-    assert.deepEqual(visible(), expected.sort(), label);
-    assert.doesNotMatch(visible().join('\n'), /\.codex\/|\.harness\/|\.claude\/|\.agents\/|\.io\//, `${label}: Harness-managed files stay out of the status`);
-  };
-  const restartArgs = (stage) => ['--stage-id', stage, '--restart-requirements', 'true'];
-
-  for (const stage of REQUIREMENTS_STAGES) {
-    const files = stage === 'stakeholder-analysis' ? { [specPath('stakeholder-analysis.md')]: stakeholderAnalysisDocument('게시글 삭제 기능을 추가해줘'), [requirements]: draft(stage) } : { [requirements]: stage === 'bounded-context' ? REQUIREMENTS : draft(stage) };
-    await runStage(stage, { files, artifacts: [art(requirements, 'requirements')] });
-  }
   // The earlier Harness wrote and committed the document as domain-model.md, next to the project's own model index.
-  await runStage('domain-model', { files: { [legacy]: upTo(document, 1), [projectIndex]: projectModel('v1') }, artifacts: [art(legacy, 'tactical_design'), art(projectIndex, 'model_index')] });
-  assert.deepEqual(treeGit('show', '--name-only', '--format=', 'HEAD').trim().split('\n').sort(), [projectIndex, legacy].sort());
+  await mkdir(join(workspace, dirname(projectIndex)), { recursive: true });
+  await writeFile(join(workspace, legacy), `${document}\n<!-- 이전 Harness -->\n`);
+  await writeFile(join(workspace, projectIndex), projectModel('v1'));
+  treeGit('add', legacy, projectIndex);
+  treeGit('commit', '-qm', `domain-model: ${planSetId}`);
   await writeFile(join(workspace, 'app.txt'), 'ongoing application change\n');
-  assertVisibility([' M app.txt'], 'before the migration');
 
-  // 1. Preparing the next tactical stage renames the document before the stage runs; only that document moves.
-  const aggregate = await beginStage('aggregate-design');
+  const design = await beginStage('tactical-design', { extraArgs: approval });
   assert.equal(existsSync(join(workspace, legacy)), false, 'the legacy name is gone before the stage runs');
-  assert.equal(await readFile(join(workspace, current), 'utf8'), upTo(document, 1), 'the stage finds the document under its current name with its content');
+  assert.match(await readFile(join(workspace, current), 'utf8'), /이전 Harness/);
   assert.equal(await readFile(join(workspace, projectIndex), 'utf8'), projectModel('v1'), 'the project model index is never renamed');
-  assertVisibility([' M app.txt', `R  ${legacy} -> ${current}`], 'the rename is staged and application changes stay visible and untouched');
+  assert.deepEqual(visible(), [' M app.txt', `R  ${legacy} -> ${current}`].sort());
 
-  // 2. The stage writes its own section under the current name; the stage commit carries the rename, so history follows the file.
-  await submitStage(aggregate, { files: { [current]: upTo(document, 2) }, artifacts: [art(current, 'tactical_design')] });
-  const accepted = finishStage(aggregate);
+  await submitStage(design, { files: { [current]: document }, artifacts: [{ path: current, kind: 'tactical_design' }] });
+  const accepted = finishStage(design);
   assert.equal(accepted.status, 0, accepted.stdout || accepted.stderr);
-  assert.equal(treeGit('log', '-1', '--format=%s').trim(), `aggregate-design: ${planSetId}`);
-  const [kind, from, to] = treeGit('show', '--name-status', '-M', '--format=', 'HEAD').trim().split('\t');
-  assert.match(kind, /^R\d+$/, 'the commit records a rename');
-  assert.deepEqual([from, to], [legacy, current]);
-  assert.deepEqual(treeGit('log', '--follow', '--format=%s', '--', current).trim().split('\n'), [`aggregate-design: ${planSetId}`, `domain-model: ${planSetId}`], 'history follows the file across the rename');
+  assert.equal(treeGit('log', '-1', '--format=%s').trim(), `tactical-design: ${planSetId}`);
   assert.equal(treeGit('ls-tree', '--name-only', 'HEAD', '--', legacy).trim(), '');
-  assertVisibility([' M app.txt'], 'after the stage commit');
-  // The finished domain-model stage still records its artifact under the legacy name; reopening it by a user revision follows the rename.
-  const revised = invoke(workspace, 'harness-prepare-input.mjs', ['--verbose', '--stage-id', 'domain-model', '--feedback', '모델 이름을 바꿔 줘', '--user-revision', 'true']);
-  assert.equal(revised.input.skill, 'domain-model');
-  assert.equal(revised.input.context.user_revision, true);
-  assert.ok(existsSync(join(workspace, current)) && !existsSync(join(workspace, legacy)), 'preparing a revision keeps the current name');
+  assert.deepEqual(treeGit('log', '--follow', '--format=%s', '--', current).trim().split('\n'), [`tactical-design: ${planSetId}`, `domain-model: ${planSetId}`], 'history follows the file across the rename');
+  assert.deepEqual(visible(), [' M app.txt']);
 
-  // 3. A restart that cannot finish puts the working tree back: the legacy document restored from the checkpoint is not left behind.
-  treeGit('stash', 'push', '--', 'app.txt');
-  const original = await readFile(statePath, 'utf8');
-  const tampered = JSON.parse(original);
-  tampered.stages['domain-model'].status = 'failed';
-  await writeFile(statePath, JSON.stringify(tampered, null, 2) + '\n');
-  const failed = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-prepare-input.mjs'), ...restartArgs('aggregate-design')], { cwd: workspace, encoding: 'utf8' });
-  await writeFile(statePath, original);
-  assert.notEqual(failed.status, 0);
-  assert.match(failed.stderr, /Previous stage is not completed/);
-  assert.equal(treeGit('status', '--porcelain', '--untracked-files=all').trim(), '', 'a failed restart leaves the committed tree as it was');
-  assert.equal(existsSync(join(workspace, legacy)), false);
-  assert.equal(await readFile(join(workspace, current), 'utf8'), upTo(document, 2));
-
-  // 4. A restart to the checkpoint before the rename restores the document under the name it had then.
-  const restart = invoke(workspace, 'harness-prepare-input.mjs', restartArgs('aggregate-design'));
-  assert.equal(restart.previous_stage, 'domain-model');
-  assert.equal(await readFile(join(workspace, legacy), 'utf8'), upTo(document, 1), 'the checkpoint document is back under its legacy name');
-  assert.equal(existsSync(join(workspace, current)), false);
-  assert.deepEqual(visible(), [` D ${current}`, `?? ${legacy}`].sort(), 'the restored document is project-owned and visible');
-  assert.deepEqual(JSON.parse(await readFile(join(restart.backup, 'restart.json'), 'utf8')).paths.sort(), [current, legacy].sort());
-  treeGit('stash', 'pop');
-  const state = JSON.parse(await readFile(statePath, 'utf8'));
-  assert.equal(state.current_stage, 'domain-model');
-  assert.equal(state.stages['aggregate-design'], undefined);
-
-  // 5. The reopened stage is prepared again: the runner renames the restored document once more and the stage commits it.
-  const reopened = await beginStage('aggregate-design');
-  assert.equal(existsSync(join(workspace, legacy)), false);
-  assertVisibility([' M app.txt', ` M ${current}`], 'the restored document is a modification of the committed one');
-  await submitStage(reopened, { files: { [current]: `${upTo(document, 2)}\n<!-- restart 뒤 다시 쓴 절 -->\n` }, artifacts: [art(current, 'tactical_design')] });
-  const again = finishStage(reopened);
-  assert.equal(again.status, 0, again.stdout || again.stderr);
-  assert.equal(treeGit('log', '-1', '--format=%s').trim(), `aggregate-design: ${planSetId}`);
-  assert.equal(treeGit('ls-tree', '--name-only', 'HEAD', '--', legacy).trim(), '', 'the legacy name never returns to the history');
-  assert.match(treeGit('show', `HEAD:${current}`), /restart 뒤 다시 쓴 절/);
-  assertVisibility([' M app.txt'], 'after the reopened stage');
-
-  // 6. A restart to the first tactical stage, whose checkpoint predates the document, removes it under both names.
-  treeGit('stash', 'push', '--', 'app.txt');
-  const first = invoke(workspace, 'harness-prepare-input.mjs', restartArgs('domain-model'));
-  assert.equal(first.previous_stage, 'bounded-context');
-  assert.equal(existsSync(join(workspace, current)), false);
-  assert.equal(existsSync(join(workspace, legacy)), false);
-  assert.deepEqual(visible(), [` D ${current}`, ` D ${projectIndex}`].sort());
-  treeGit('stash', 'pop');
-
-  // Harness-owned files stay ignored, and the plan set documents and the project model index stay visible to Git.
-  for (const path of ['.harness/scripts/harness-prepare-input.mjs', '.harness/src/workflow/stage-commit.mjs', '.harness/internal-skills/domain-model/references/template.md']) assert.match(treeGit('check-ignore', '-v', path), /info\/exclude/, `ignored: ${path}`);
+  for (const path of ['.harness/scripts/harness-prepare-input.mjs', '.harness/src/workflow/stage-commit.mjs']) assert.match(treeGit('check-ignore', '-v', path), /info\/exclude/, `ignored: ${path}`);
   for (const path of [current, legacy, projectIndex, requirements]) assert.throws(() => treeGit('check-ignore', '-q', path), `not ignored: ${path}`);
 });
