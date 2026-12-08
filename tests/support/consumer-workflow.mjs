@@ -190,3 +190,13 @@ export async function consumerWorkflow(t, request, { provider = 'codex' } = {}) 
   }
   return { primary, workspace, tree, treeGit, invoke, runStage, passDesignReviews, beginStage, submitStage, finishStage, approveRequirements, approveDesign, planSetId, specDirectory, specPath, request };
 }
+
+// ADR-016 D14: to-ticket finishes only with a valid docs/plans/<plan-set-id>/tickets.json covering every BIZ item.
+export async function writeTicketsJson(workspace, planSetId, ids = ['T-1']) {
+  let biz = ['BIZ-01'];
+  try { biz = JSON.parse(await readFile(join(workspace, 'docs/specs', planSetId, 'requirements.json'), 'utf8')).items.map((item) => item.id); } catch { /* no requirements.json */ }
+  const tickets = ids.map((id, index) => ({ id, title: id, biz_ids: index === 0 ? biz : [biz[0]], depends_on: [], done_when: [`${id} is done`] }));
+  const path = join(workspace, 'docs/plans', planSetId, 'tickets.json');
+  await mkdir(join(workspace, 'docs/plans', planSetId), { recursive: true });
+  await writeFile(path, `${JSON.stringify({ schema_version: 1, plan_set_id: planSetId, tickets }, null, 2)}\n`);
+}

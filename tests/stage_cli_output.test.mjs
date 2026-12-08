@@ -207,8 +207,8 @@ test('installed consumer: launch prepares and starts a stage in one call, the pr
   assert.equal(launched.status, 'launched');
   assert.equal(launched.stage_id, 'discover');
   assert.equal(launched.agent_profile, 'workflow_stage');
-  assert.equal(launched.binding.model, 'codex-implementation');
-  assert.equal(launched.binding.reasoning_effort, 'medium');
+  assert.equal(launched.binding.model, 'codex-high');
+  assert.equal(launched.binding.reasoning_effort, 'high');
   assert.ok(existsSync(launched.assignment_path), 'the assignment file carries the guide, input and schema');
   for (const noisy of ['guide', 'input_path', 'schema_path', 'output_path', 'task_name']) assert.equal(launched[noisy], undefined, `${noisy} is only in assignment.md`);
   assert.ok(bytes(output.stdout) <= 1700, `launch is ${bytes(output.stdout)} bytes`);

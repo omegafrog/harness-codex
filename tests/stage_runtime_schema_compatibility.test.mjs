@@ -453,10 +453,10 @@ test('installed to-ticket uses skill binding and records a fresh review against 
     const workflow = await loadNamedWorkflow('to-ticket', { root });
     assert.deepEqual(workflow.stages.map(({ id }) => id), ['to-ticket', 'tracker-publish', 'plan-pr']);
     assert.deepEqual(workflow.stages[1].needs, ['to-ticket']);
-    // Commit 99e21289 moved the ticket stages to the implementation and execution tiers on purpose; other stages stay unpinned.
-    assert.deepEqual(workflow.stages.filter((stage) => Object.hasOwn(stage, 'model_tier')).map(({ id, model_tier }) => [id, model_tier]), [['to-ticket', 'implementation'], ['tracker-publish', 'execution']]);
+    // Commit 99e21289 moved the ticket stages to the implementation tier (ADR-016 D15); other stages stay unpinned.
+    assert.deepEqual(workflow.stages.filter((stage) => Object.hasOwn(stage, 'model_tier')).map(({ id, model_tier }) => [id, model_tier]), [['to-ticket', 'implementation'], ['tracker-publish', 'implementation']]);
     assert.equal((await resolveSkillBinding({ root, skill: 'to-ticket', workflow: 'to-ticket', stage: 'to-ticket' })).model_tier, 'implementation');
-    assert.equal((await resolveSkillBinding({ root, skill: 'tracker-publish', workflow: 'to-ticket', stage: 'tracker-publish' })).model_tier, 'execution');
+    assert.equal((await resolveSkillBinding({ root, skill: 'tracker-publish', workflow: 'to-ticket', stage: 'tracker-publish' })).model_tier, 'implementation');
     const publisherProfile = await readFile(join(root, '.codex/agents/tracker_publisher.toml'), 'utf8');
     assert.match(publisherProfile, /dedicated tracker publisher/);
     assert.match(publisherProfile, /sandbox_mode = "danger-full-access"/);
@@ -468,7 +468,7 @@ test('installed to-ticket uses skill binding and records a fresh review against 
     assert.deepEqual(await resolveWorkflowStage({ root, input: { skill: 'to-ticket', context: { stage_id: 'to-ticket' } } }), { workflow: 'tactical-to-code', stage: 'to-ticket' });
     assert.deepEqual(await resolveAgentSandbox({ root, input: { skill: 'tracker-publish' }, workflow: 'tactical-to-code', stage: 'tracker-publish' }), { profile: 'tracker_publisher', sandbox: 'danger-full-access' });
     await assert.rejects(resolveWorkflowStage({ root, input: { skill: 'tracker-publish', context: { stage_id: 'to-ticket' } }, workflow: 'to-ticket', stage: 'tracker-publish' }), /does not match the execution input/);
-    assert.equal((await resolveSkillBinding({ root, skill: 'tracker-publish', ...inferredStage })).model_tier, 'execution');
+    assert.equal((await resolveSkillBinding({ root, skill: 'tracker-publish', ...inferredStage })).model_tier, 'implementation');
     assert.deepEqual(await resolveAgentSandbox({ root, input: { skill: 'tracker-publish' }, ...inferredStage }), { profile: 'tracker_publisher', sandbox: 'danger-full-access' });
     await assert.rejects(resolveWorkflowStage({ root, input: { skill: 'tracker-publish', context: { stage_id: 'missing-stage' } } }).then((stage) => resolveAgentSandbox({ root, input: { skill: 'tracker-publish' }, ...stage })), /only as the tracker-publish stage of the to-ticket or tactical-to-code workflow/);
     const workflowDir = join(root, '.harness/workflows');
@@ -476,7 +476,7 @@ test('installed to-ticket uses skill binding and records a fresh review against 
     const toTicketManifest = await readFile(join(workflowDir, 'to-ticket.yaml'), 'utf8');
     await writeFile(duplicateWorkflow, toTicketManifest.replace('id: to-ticket\n', 'id: to-ticket-copy\n'));
     assert.equal((await resolveWorkflowStage({ root, input: { skill: 'tracker-publish', context: { stage_id: 'tracker-publish' } } })).stage, 'tracker-publish', 'an identical declaration is no ambiguity');
-    await writeFile(duplicateWorkflow, toTicketManifest.replace('id: to-ticket\n', 'id: to-ticket-copy\n').replace('    model_tier: execution\n', '    model_tier: low_performance\n'));
+    await writeFile(duplicateWorkflow, toTicketManifest.replace('id: to-ticket\n', 'id: to-ticket-copy\n').replace('skill: tracker-publish\n    model_tier: implementation\n', 'skill: tracker-publish\n    model_tier: low_performance\n'));
     await assert.rejects(resolveWorkflowStage({ root, input: { skill: 'tracker-publish', context: { stage_id: 'tracker-publish' } } }), /Workflow stage is ambiguous/);
     await rm(duplicateWorkflow);
     const toTicketInstructions = await readFile(join(root, '.harness/internal-skills/to-ticket/GUIDE.md'), 'utf8');

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { consumerWorkflow } from './support/consumer-workflow.mjs';
+import { consumerWorkflow, writeTicketsJson } from './support/consumer-workflow.mjs';
 import { parentRollout, childRollout, writeRollout, rolloutPath } from './support/codex-subagent-rollout.mjs';
 import { TACTICAL_DESIGN_STAGES } from '../.harness/src/workflow/worktree-stages.mjs';
 import { documentDraftRoot } from '../.harness/src/workflow/stage-documents.mjs';
@@ -110,6 +110,7 @@ async function ticketStage(t) {
   await writeRollout(rolloutPath(sessions(), orchestrator), parentRollout({ parentId: orchestrator, cwd: workspace, childId: WORKER, agentPath: '/root/worker' }));
   await writeRollout(rolloutPath(sessions(), WORKER), childRollout({ parentId: orchestrator, childId: WORKER, cwd: workspace, agentPath: '/root/worker' }).stoppedRows);
   const ticket = `docs/plans/${flow.planSetId}/T-1.md`;
+  await writeTicketsJson(workspace, flow.planSetId, ['T-1']);
   const run = (action, args = [], thread = WORKER) => {
     const result = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-native-stage.mjs'), action, ...begun.base, ...args], { cwd: workspace, encoding: 'utf8', env: { ...process.env, CODEX_THREAD_ID: thread } });
     let out = null;
