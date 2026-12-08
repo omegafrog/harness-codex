@@ -21,6 +21,7 @@ import { checkContextDelivery, readContextMap } from './domain-model-gate.mjs';
 import { clean, ids, isBlank, outsideFences, parseTables, rowsOf, sections } from './structure-model.mjs';
 import { EXTERNAL, names, planSetDocument, readContextDesign, stakeholderAnalysisSkipped, unique } from './domain-model-gate.mjs';
 import { bizItems as readBizItems, parseBizMarkdown } from './requirements-json.mjs';
+import { DOCUMENTS, actorOf, checkTraceability } from './traceability.mjs';
 import { sessionOutputPath } from './session-output.mjs';
 import { TACTICAL_DESIGN_DOCUMENT, WORKTREE_STAGE, canonicalStageId } from './worktree-stages.mjs';
 
@@ -31,9 +32,7 @@ export const API_FREEZE_STAGE = WORKTREE_STAGE.TACTICAL_API;
 // `unknown` counts only in a type or value slot (`region: unknown`, a `| unknown |` cell), not as a literal enum value in quotes.
 const PLACEHOLDER = /(?<![\w-])(?:TBD|TODO)(?![\w-])|(?:[:|]\s*)unknown(?![\w"'-])|미정|미확정/i;
 const AS_ID = /\bAS-\d+\b/g;
-const REQUIREMENT_ID = /\b(?:BIZ|INV|EX|AC)-\d+\b/g;
 const USER_ACTOR = /사용자|이용자|회원|고객|방문자|작성자|관리자/;
-const TRACE = /^(?:근거|추적|trace)/i;
 const BIZ_ID = /\bBIZ-\d+\b/g;
 const PORT_CONTRACT = ['시그니처', '소유 위치', '사용 메서드', '실패 계약'];
 const BINDING_FIELDS = ['인터페이스 경로', '구현체', '구현체 경로', '기술·구현 선언', '조립 위치', '데이터 매핑', '트랜잭션 공유'];
@@ -41,12 +40,6 @@ const NOT_APPLICABLE = /^해당 없음\s*[—–-]\s*\S/;
 const UNDECIDED = /^(?:미정|미확정|해당 없음|TBD|TODO|unknown|pending|n\/a)(?:[\s:—–-]|$)/i;
 const STACK_AREAS = ['runtime', 'language-build', 'server-api', 'ui', 'storage', 'storage-access', 'migration', 'transactions', 'outbound', 'unit-test-tool', 'unit-test-cli'];
 export const STACK_COLUMNS = ['항목', '판정', '결정·근거'];
-
-const DOCUMENTS = Object.freeze({
-  api: { name: 'api.md', owner: WORKTREE_STAGE.TACTICAL_API, key: (header) => header.some((name) => /method/i.test(name) && /path/i.test(name)), item: (row, header) => clean(row[header.find((name) => /method/i.test(name) && /path/i.test(name))]), kind: 'API endpoint', needsUseCase: true },
-  data: { name: 'data.md', owner: WORKTREE_STAGE.TACTICAL_DATA, key: (header) => header.includes('저장 상태'), item: (row) => `${clean(row['소유 컨텍스트'] || '')} ${clean(row['저장 상태'])}`.trim(), kind: 'stored entity', skip: (row) => /^(?:없음|해당 없음)(?:\s|$|[—–-])/.test(clean(row['저장 상태'])) || isBlank(row['저장 상태']) },
-  ui: { name: 'ui.md', legacy: 'ui-handoff.md', owner: WORKTREE_STAGE.TACTICAL_UI, key: (header) => header.includes('화면'), item: (row) => clean(row['화면']), kind: 'screen' },
-});
 
 function checkTechnology(technology, required, fail) {
   const report = (code, message, area) => fail(code, message, WORKTREE_STAGE.TACTICAL_TECHNOLOGY, area);
@@ -66,77 +59,6 @@ function checkTechnology(technology, required, fail) {
   }
 }
 
-// The traced rows of a document: every row of a table that has the document's key column, with what each row cites.
-function tracedRows(kind, text) {
-  const spec = DOCUMENTS[kind];
-  const rows = [];
-  for (const table of parseTables(text || '')) {
-    if (!spec.key(table.header)) continue;
-    const trace = table.header.find((name) => TRACE.test(name));
-    for (const row of table.rows) {
-      if (spec.skip?.(row)) continue;
-      const cell = trace === undefined ? '' : row[trace];
-      rows.push({ item: spec.item(row, table.header), hasColumn: trace !== undefined, useCases: ids(cell, AS_ID), requirements: ids(cell, REQUIREMENT_ID) });
-    }
-  }
-  return rows;
-}
-
-// BIZ items come from the one accessor (requirements.json, else the requirements.md parser); `업무 주체` is item.actor.
-const actorOf = (item) => String(item?.actor ?? '');
-
-// The actor label of a BIZ is the `업무 주체` text before its first colon (`- 업무 주체: 비회원 이용자: 계정을 만든다`).
-const CALLER_COLUMN = '호출 주체';
-const actorLabels = (cell) => clean(cell).replace(/\([^)]*\)/g, '').split(/[,，、·]/).map((label) => label.trim()).filter((label) => label && !/^[-—–]$|^없음$/.test(label));
-function checkCallers(api, items, useCases, report) {
-  const actors = new Map(items.map((item) => [item.id, actorOf(item).split(':')[0].trim()]));
-  for (const table of parseTables(api || '')) {
-    if (!DOCUMENTS.api.key(table.header) || !table.header.includes(CALLER_COLUMN)) continue;
-    const trace = table.header.find((name) => TRACE.test(name));
-    for (const row of table.rows) {
-      if (DOCUMENTS.api.skip?.(row) || trace === undefined) continue;
-      const business = unique([...ids(row[trace], BIZ_ID), ...ids(row[trace], AS_ID).flatMap((as) => useCases.get(as) || [])]);
-      const allowed = business.map((id) => actors.get(id));
-      if (!allowed.length || allowed.some((label) => !label)) continue;
-      const stray = actorLabels(row[CALLER_COLUMN]).filter((label) => !allowed.includes(label));
-      if (stray.length) report(`api.md endpoint \`${DOCUMENTS.api.item(row, table.header)}\` names caller ${stray.join(', ')}, which is not an \`업무 주체\` actor of ${business.join(', ')} (${unique(allowed).join(', ')}). Copy the caller label exactly from the traced BIZ, or return DEPENDENCY_INCOMPLETE if the requirements name the wrong actor`, DOCUMENTS.api.item(row, table.header));
-    }
-  }
-}
-
-// ui.md `화면 | AS | 필요 응답 필드` rows name identifier fields each AS's screen needs; every one must appear in the
-// `응답 필드` cell of an api.md endpoint that traces the same AS. Skipped unless both columns exist.
-const UI_FIELDS = '필요 응답 필드';
-const RESPONSE_FIELDS = '응답 필드';
-const FIELD = /[A-Za-z_][\w.]*/g;
-const fields = (cell) => (clean(cell).match(FIELD) || []);
-function checkUiFields(ui, api, useCases, fail) {
-  const uiTables = parseTables(ui || '').filter(({ header }) => DOCUMENTS.ui.key(header) && header.includes('AS') && header.includes(UI_FIELDS));
-  const apiTables = parseTables(api || '').filter(({ header }) => DOCUMENTS.api.key(header) && header.includes(RESPONSE_FIELDS));
-  if (!uiTables.length || !apiTables.length) return;
-  const provided = new Map();
-  for (const table of apiTables) {
-    const trace = table.header.find((name) => TRACE.test(name));
-    if (trace === undefined) continue;
-    for (const row of table.rows) {
-      if (DOCUMENTS.api.skip?.(row)) continue;
-      for (const as of ids(row[trace], AS_ID)) provided.set(as, new Set([...(provided.get(as) || []), ...fields(row[RESPONSE_FIELDS])]));
-    }
-  }
-  for (const table of uiTables) {
-    for (const row of table.rows) {
-      const screen = clean(row['화면']);
-      for (const as of ids(row['AS'], AS_ID)) {
-        if (!useCases.has(as)) {
-          fail('UI_FIELD_UNKNOWN_AS', `ui.md screen \`${screen}\` cites ${as}, which is not an Application Service method`, WORKTREE_STAGE.TACTICAL_UI, `${screen} / ${as}`);
-          continue;
-        }
-        const missing = fields(row[UI_FIELDS]).filter((field) => !provided.get(as)?.has(field));
-        if (missing.length) fail('UI_FIELD_NOT_IN_RESPONSE', `ui.md screen \`${screen}\` needs ${missing.join(', ')} from ${as}, but no api.md endpoint tracing ${as} lists it under \`${RESPONSE_FIELDS}\``, WORKTREE_STAGE.TACTICAL_API, `${screen} / ${as}`);
-      }
-    }
-  }
-}
 
 function checkBindings(contexts, data, fail) {
   const report = (code, message, id) => fail(code, message, WORKTREE_STAGE.TACTICAL_DATA, id);
@@ -205,19 +127,8 @@ export function checkDesignFreeze({ requirements, tacticalDesign, documents = {}
   const owner = (kind) => DOCUMENTS[kind].owner;
 
   // 1. Every item of an implementation-design document traces to an existing use case and requirement.
-  const traced = {};
-  for (const kind of Object.keys(DOCUMENTS)) {
-    const spec = DOCUMENTS[kind];
-    traced[kind] = tracedRows(kind, documents[kind]);
-    for (const row of traced[kind]) {
-      const label = `${spec.kind} \`${row.item}\` of ${spec.name}`;
-      const how = row.hasColumn ? 'its `근거` cites' : `the table has no \`근거\` column, so it cites`;
-      const unknownUseCases = row.useCases.filter((id) => !useCases.has(id));
-      const unknownRequirements = row.requirements.filter((id) => !known.has(id));
-      if (unknownUseCases.length || unknownRequirements.length) fail('UNTRACED_ITEM', `${label} cites ${[...unknownUseCases, ...unknownRequirements].join(', ')}, which ${TACTICAL_DESIGN_DOCUMENT} ${designLocation} / requirements.md does not declare. No scope is added after the requirements: remove the item`, owner(kind), row.item);
-      else if (spec.needsUseCase ? !row.useCases.length : !row.useCases.length && !row.requirements.length) fail('UNTRACED_ITEM', `${label}: ${how} no ${spec.needsUseCase ? `application-service use case (AS-xx of ${designLocation})` : 'use case (AS-xx) or requirement ID'}. Cite the use case that serves it, or remove the item: scope is never added after the requirements`, owner(kind), row.item);
-    }
-  }
+  const ctx = { documents, items, useCases, known, designLocation, fail };
+  const traced = checkTraceability(ctx, ['design-item-cites']);
   if (documents.technology !== undefined) {
     const uiApplicable = frontendApproved || traced.ui.length > 0;
     const required = new Set();
@@ -253,9 +164,8 @@ export function checkDesignFreeze({ requirements, tacticalDesign, documents = {}
     if (!surfaces.length || !USER_ACTOR.test(actorOf(item))) continue;
     if (!surfaces.some((row) => row.requirements.includes(id) || row.useCases.some((as) => mine.includes(as)))) fail('REQUIREMENT_UNCOVERED', `${id} has a user actor and use cases (${mine.join(', ')}) but no endpoint or screen cites it or one of them`, traced.api.length ? owner('api') : owner('ui'), id);
   }
-  // 3. An endpoint's declared callers (optional `호출 주체` column) are actors that the BIZ it traces to names in `업무 주체`.
-  checkCallers(documents.api, items, useCases, (message, id) => fail('CALLER_NOT_BIZ_ACTOR', message, owner('api'), id));
-  checkUiFields(documents.ui, documents.api, useCases, fail);
+  // 3. Cross-document links: endpoint callers are BIZ actors, screen fields appear in endpoint responses.
+  checkTraceability(ctx, ['api-caller-actor', 'ui-response-fields']);
   if (contexts) checkBindings(contexts, documents.data, fail);
   const order = [WORKTREE_STAGE.TACTICAL_DESIGN, WORKTREE_STAGE.INTERFACE, WORKTREE_STAGE.TACTICAL_TECHNOLOGY, WORKTREE_STAGE.TACTICAL_UI, WORKTREE_STAGE.TACTICAL_API, WORKTREE_STAGE.TACTICAL_DATA];
   return { ok: errors.length === 0, errors: errors.sort((a, b) => order.indexOf(a.part ?? a.owner_stage) - order.indexOf(b.part ?? b.owner_stage)) };
