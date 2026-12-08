@@ -1,6 +1,5 @@
-// Deterministic gate of the tactical design flow (domain-model, aggregate-design, application-service,
-// context-boundary). Check the sections each stage owns before accepting its result, then check the whole design at
-// context-boundary. Findings identify the stage that owns the failing section.
+// Deterministic gate of the merged tactical-design stage (ADR-016 D3b). It checks every section of the design when the
+// stage finishes. Findings name the canonical stage that owns the failing section (tactical-design or requirements).
 //
 // Current documents group components by approved Context. The numbered format remains readable for existing plan sets.
 // The gate checks structural ownership and references. Business and DDD judgement belongs to the stage GUIDEs and reviews.
@@ -8,14 +7,14 @@ import { readFile, access } from 'node:fs/promises';
 import { dirname, join, resolve, relative, isAbsolute } from 'node:path';
 import { isDomainSlug } from '../domain/schema.mjs';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
-import { LEGACY_TACTICAL_DESIGN_DOCUMENT, TACTICAL_DESIGN_DOCUMENT, TACTICAL_DESIGN_STAGES, WORKTREE_STAGE, mergedStageId, stageCovers } from './worktree-stages.mjs';
+import { LEGACY_TACTICAL_DESIGN_DOCUMENT, TACTICAL_DESIGN_DOCUMENT, TACTICAL_DESIGN_STAGES, WORKTREE_STAGE, canonicalStageId, mergedStageId, stageCovers } from './worktree-stages.mjs';
 import { specArtifactPath } from './worktrees.mjs';
 import { bizItems as readBizItems } from './requirements-json.mjs';
 
 // Section N of an older numbered tactical-design.md was filled by the Nth stage of the flow that then ran; section 7 is decision
 // history. The former `## 3. Domain Service` section now belongs to aggregate-design, which absorbed the domain-service stage.
-// ADR-016 D3b: findings name the former stage (a section of tactical-design) as owner_stage; the final stage is the merged
-// tactical-design stage, whose finish runs every section's checks on the whole document.
+// ADR-016 D3b: checks attribute each finding to the former section owner for ordering, and every emitted owner_stage is the
+// canonical merged stage id; the final stage is the merged tactical-design stage, whose finish runs every section's checks.
 export const FINAL_TACTICAL_STAGE = TACTICAL_DESIGN_STAGES.at(-1);
 const NUMBERED_SECTION_STAGES = Object.freeze([
   WORKTREE_STAGE.DOMAIN_MODEL, WORKTREE_STAGE.AGGREGATE_DESIGN, WORKTREE_STAGE.AGGREGATE_DESIGN,
@@ -394,8 +393,10 @@ export function checkTacticalDesign({ requirements, tacticalDesign, bizItems = n
 }
 
 // The earliest stage comes first: the stage to reopen is the first one a finding names.
-const stageOrder = (stage) => TACTICAL_DESIGN_STAGES.indexOf(stage);
-const result = (errors) => ({ ok: errors.length === 0, errors: [...errors].sort((a, b) => stageOrder(a.owner_stage) - stageOrder(b.owner_stage)) });
+const SECTION_ORDER = [WORKTREE_STAGE.REQUIREMENTS_FIX, WORKTREE_STAGE.DOMAIN_MODEL, WORKTREE_STAGE.AGGREGATE_DESIGN, WORKTREE_STAGE.APPLICATION_SERVICE, WORKTREE_STAGE.CONTEXT_BOUNDARY, ...TACTICAL_DESIGN_STAGES];
+const stageOrder = (stage) => SECTION_ORDER.indexOf(stage);
+const canonicalOwners = (errors) => errors.map((error) => (error.owner_stage ? { ...error, owner_stage: canonicalStageId(error.owner_stage) } : error));
+const result = (errors) => ({ ok: errors.length === 0, errors: canonicalOwners([...errors].sort((a, b) => stageOrder(a.owner_stage) - stageOrder(b.owner_stage))) });
 
 // A stakeholder-analysis that decided to skip the requirements flow lets every later stage of the flow record the skip and
 // write nothing, so there is no tactical-design.md to check. The template's own `판정: 실행 | 생략` line is not a skip.
@@ -563,7 +564,7 @@ export async function evaluateTacticalDesignGate({ root, input, envelope, draftE
   const tacticalDesign = await planSetDocument(root, planSetId, TACTICAL_DESIGN_DOCUMENT, draftExecutionId);
   const contexts = requirements.text === null || tacticalDesign.text === null ? null : readContextDesign(tacticalDesign.text);
   if (!contexts) return { stage, ...verdict };
-  const errors = [...verdict.errors, ...checkRuleCoverage({ requirements: requirements.text, contexts, coverage: envelope.result.rule_coverage })];
+  const errors = canonicalOwners([...verdict.errors, ...checkRuleCoverage({ requirements: requirements.text, contexts, coverage: envelope.result.rule_coverage })]);
   return { stage, ...verdict, ok: errors.length === 0, errors };
 }
 

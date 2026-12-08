@@ -21,7 +21,7 @@ import { checkContextDelivery, readContextMap } from './domain-model-gate.mjs';
 import { EXTERNAL, clean, ids, isBlank, names, outsideFences, parseTables, planSetDocument, readContextDesign, rowsOf, sections, stakeholderAnalysisSkipped, unique } from './domain-model-gate.mjs';
 import { bizItems as readBizItems, parseBizMarkdown } from './requirements-json.mjs';
 import { sessionOutputPath } from './session-output.mjs';
-import { TACTICAL_DESIGN_DOCUMENT, WORKTREE_STAGE } from './worktree-stages.mjs';
+import { TACTICAL_DESIGN_DOCUMENT, WORKTREE_STAGE, canonicalStageId } from './worktree-stages.mjs';
 
 export const FREEZE_STAGE = WORKTREE_STAGE.TACTICAL_DATA;
 // tactical-api runs every applicable rule except tactical-data's when it completes; a gap owned by an earlier stage comes back with that owner_stage.
@@ -188,7 +188,7 @@ function checkBindings(contexts, data, fail) {
 export function checkDesignFreeze({ requirements, tacticalDesign, documents = {}, frontendApproved = false, bizItems = null }) {
   const items = bizItems ?? parseBizMarkdown(requirements);
   const errors = [];
-  const fail = (code, message, owner_stage, id) => errors.push({ code, message, ...(id ? { id } : {}), owner_stage });
+  const fail = (code, message, owner_stage, id) => errors.push({ code, message, ...(id ? { id } : {}), owner_stage: canonicalStageId(owner_stage) });
   const known = new Set([...String(requirements).matchAll(/^\s*(?:[-*]\s+|#{3}\s+)((?:BIZ|INV|EX|AC)-\d+)\b/gm)].map((match) => match[1]));
   for (const item of items) for (const id of [item.id, ...[...item.exceptions ?? [], ...item.done_when ?? []].map((entry) => /^(?:EX|AC)-\d+/.exec(entry)?.[0])]) if (id) known.add(id);
   const contexts = readContextDesign(tacticalDesign);
@@ -254,7 +254,7 @@ export function checkDesignFreeze({ requirements, tacticalDesign, documents = {}
   checkCallers(documents.api, items, useCases, (message, id) => fail('CALLER_NOT_BIZ_ACTOR', message, owner('api'), id));
   checkUiFields(documents.ui, documents.api, useCases, fail);
   if (contexts) checkBindings(contexts, documents.data, fail);
-  const order = [WORKTREE_STAGE.CONTEXT_BOUNDARY, WORKTREE_STAGE.APPLICATION_SERVICE, WORKTREE_STAGE.TACTICAL_TECHNOLOGY, WORKTREE_STAGE.TACTICAL_UI, WORKTREE_STAGE.TACTICAL_API, WORKTREE_STAGE.TACTICAL_DATA];
+  const order = [WORKTREE_STAGE.TACTICAL_DESIGN, WORKTREE_STAGE.TACTICAL_TECHNOLOGY, WORKTREE_STAGE.TACTICAL_UI, WORKTREE_STAGE.TACTICAL_API, WORKTREE_STAGE.TACTICAL_DATA];
   return { ok: errors.length === 0, errors: errors.sort((a, b) => order.indexOf(a.owner_stage) - order.indexOf(b.owner_stage)) };
 }
 

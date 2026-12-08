@@ -164,7 +164,7 @@ export async function recordTacticalReviewSections({ root, planSetId, executionI
   const sections = await currentSections({ root, planSetId, executionId });
   const path = recordPath(root, planSetId);
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, JSON.stringify({ plan_set_id: planSetId, reviewed_at: at, verdict, findings: findings.map((f) => ({ owner_stage: f.owner_stage, dependency_gap: f.dependency_gap })), ...sections }));
+  await writeFile(path, JSON.stringify({ plan_set_id: planSetId, reviewed_at: at, verdict, findings: findings.map((f) => ({ owner_stage: canonicalStageId(f.owner_stage), dependency_gap: f.dependency_gap })), ...sections }));
 }
 
 const FINDING_LIMIT = 400;

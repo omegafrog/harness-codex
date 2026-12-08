@@ -171,7 +171,7 @@ export async function assertPrStageReadiness({ root, state, stageId }) {
 }
 
 export async function resolveStageSkill({ root, stageId }) {
-  if (stageId === 'spec-me') throw new Error('spec-me has been removed; continue from context-boundary with tactical-to-code');
+  if (stageId === 'spec-me') throw new Error('spec-me has been removed; continue from tactical-design with tactical-to-code');
   const workflows = await readdir(join(root, '.harness/workflows'), { withFileTypes: true });
   const matches = [];
   for (const file of workflows) {
@@ -407,7 +407,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   let state = await readSkillSessionJson({ root, session_directory: session, path: 'runtime/orchestrator/state.json' });
   if (state.schema_version !== 1 || state.stages?.['workflow-compose']?.status !== 'completed') throw new Error('Worktree preparation is incomplete');
   state.stages = legacyMergedStages(state.stages);
-  if (stageId === 'spec-me') throw new Error('spec-me has been removed; continue from context-boundary with tactical-to-code');
+  if (stageId === 'spec-me') throw new Error('spec-me has been removed; continue from tactical-design with tactical-to-code');
   // Forward rewind: the owner named by a later stage's blocked / DEPENDENCY_INCOMPLETE result is relaunched with that gap as its
   // feedback. The state claim marks downstream results stale in the same transaction that starts the owner.
   let reopenPlan = null;

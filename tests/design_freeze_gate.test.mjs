@@ -185,10 +185,10 @@ test('a stored entity and a screen must cite a use case or a requirement that ex
   assert.deepEqual(found(check({ data, ui })), [['UNTRACED_ITEM', '설정', 'tactical-ui'], ['REQUIREMENT_UNCOVERED', 'BIZ-01', 'tactical-ui'], ['UNTRACED_ITEM', '사용자 인증 사용자', 'tactical-data']]);
 });
 
-test('a BIZ without a use case is REQUIREMENT_UNCOVERED owned by application-service, unless an external system owns it alone', () => {
+test('a BIZ without a use case is REQUIREMENT_UNCOVERED owned by tactical-design, unless an external system owns it alone', () => {
   const without = DESIGN.replace(/^\| AS-0[23] .*\n/gm, '');
   const verdict = checkDesignFreeze({ requirements: REQUIREMENTS, tacticalDesign: without, documents: {} });
-  assert.deepEqual(found(verdict), [['REQUIREMENT_UNCOVERED', 'BIZ-02', 'application-service']]);
+  assert.deepEqual(found(verdict), [['REQUIREMENT_UNCOVERED', 'BIZ-02', 'tactical-design']]);
 });
 
 test('a user-facing BIZ with use cases but no endpoint or screen is REQUIREMENT_UNCOVERED owned by tactical-api', () => {
@@ -295,7 +295,7 @@ test('tactical-api finish surfaces a gap owned by an earlier stage, but not one 
   await writeFile(join(root, 'docs/implementation/set/api.md'), API(GOOD_ROWS));
   await writeFile(join(root, 'docs/implementation/set/data.md'), '# 데이터\n\n| 소유 컨텍스트 | 저장 상태 | 최소 값 | 근거 |\n|---|---|---|---|\n| 기록 | 기록 | 값 | AS-99 |\n');
   const verdict = await evaluateDesignFreezeGate({ root, input: { skill: 'tactical-api', context: { plan_set_id: 'set' } }, envelope: { status: 'completed', code: 'OK' } });
-  assert.deepEqual(found(verdict), [['REQUIREMENT_UNCOVERED', 'BIZ-07', 'application-service']]);
+  assert.deepEqual(found(verdict), [['REQUIREMENT_UNCOVERED', 'BIZ-07', 'tactical-design']]);
   assert.match(freezeFailureInstruction(verdict), /DEPENDENCY_INCOMPLETE/);
 });
 
@@ -563,13 +563,13 @@ test('tactical-api fails a UI field no endpoint of the same AS returns, tactical
 const DELIVERY_DESIGN = `# 전술 설계\n\n<!-- tactical-design: context-components-v1 -->\n\n## BC calculator\n\n| AS | 메서드 | 업무 | 호출 순서 | 트랜잭션 경계 | 사용 인터페이스 |\n|---|---|---|---|---|---|\n| AS-01 | Calculator.calculate(input: Calculation) → Result | BIZ-01 | AuthLookup.find(id) | 없음 — 읽기 | AuthLookup |\n\n| 인터페이스 | 시그니처 | 소유 위치 | 사용 메서드 | 실패 계약 | 제공 컨텍스트 | 전달 방식 |\n|---|---|---|---|---|---|---|\n| AuthLookup | find(id: UserId) → User | calculator | AS-01 | 없으면 거절 | auth | 동기 조회 |\n`;
 const DELIVERY_MAP = (token) => `# 컨텍스트 지도\n\n| Upstream | Downstream | 책임 | 전달 방식 | 상태 |\n|---|---|---|---|---|\n| auth (인증) | calculator (계산) | 사용자 확인 | ${token} | 확정 |\n`;
 
-test('a CONTEXT-MAP relation left 미정 or differing from the context contract fails context-boundary, and a map without the column is skipped', async (t) => {
+test('a CONTEXT-MAP relation left 미정 or differing from the context contract fails tactical-design, and a map without the column is skipped', async (t) => {
   const { checkContextDelivery, readContextDesign, checkWorkspaceTacticalDesign } = await import('../.harness/src/workflow/domain-model-gate.mjs');
   const contexts = readContextDesign(DELIVERY_DESIGN);
   const codes = (map) => checkContextDelivery(map, contexts).map((error) => [error.code, error.id, error.owner_stage]);
   assert.deepEqual(codes(DELIVERY_MAP('동기 조회')), []);
-  assert.deepEqual(codes(DELIVERY_MAP('미정')), [['CONTEXT_MAP_DELIVERY_MISMATCH', 'auth ↔ calculator', 'context-boundary']]);
-  assert.deepEqual(codes(DELIVERY_MAP('비동기 이벤트')), [['CONTEXT_MAP_DELIVERY_MISMATCH', 'auth ↔ calculator', 'context-boundary']]);
+  assert.deepEqual(codes(DELIVERY_MAP('미정')), [['CONTEXT_MAP_DELIVERY_MISMATCH', 'auth ↔ calculator', 'tactical-design']]);
+  assert.deepEqual(codes(DELIVERY_MAP('비동기 이벤트')), [['CONTEXT_MAP_DELIVERY_MISMATCH', 'auth ↔ calculator', 'tactical-design']]);
   assert.deepEqual(codes('| Upstream | Downstream | 책임 |\n|---|---|---|\n| auth | calculator | 확인 |\n'), [], 'legacy map without 전달 방식');
   assert.deepEqual(checkContextDelivery(DELIVERY_MAP('미정'), readContextDesign(CONTEXT_DESIGN)), [], 'legacy interface table without 제공 컨텍스트');
 
@@ -583,5 +583,5 @@ test('a CONTEXT-MAP relation left 미정 or differing from the context contract 
   const boundary = await checkWorkspaceTacticalDesign({ root, planSetId: 'set' });
   assert.ok(boundary.errors.some((error) => error.code === 'CONTEXT_MAP_DELIVERY_MISMATCH'), 'context-boundary finish');
   const freeze = await checkWorkspaceDesignFreeze({ root, planSetId: 'set', only: 'tactical-api' });
-  assert.deepEqual(freeze.errors.filter((error) => error.code === 'CONTEXT_MAP_DELIVERY_MISMATCH').map((error) => error.owner_stage), ['context-boundary'], 'freeze check');
+  assert.deepEqual(freeze.errors.filter((error) => error.code === 'CONTEXT_MAP_DELIVERY_MISMATCH').map((error) => error.owner_stage), ['tactical-design'], 'freeze check');
 });

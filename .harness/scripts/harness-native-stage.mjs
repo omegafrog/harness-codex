@@ -366,7 +366,7 @@ try {
   const session = await cliSession(root, opts['worktree-ref']);
   const input = await readExecutionInput({ root, execution_id: id });
   await validateSkillInput({ root, input });
-  if (input.skill === 'spec-me' || input.context?.stage_id === 'spec-me') throw new Error('spec-me has been removed; continue from context-boundary with tactical-to-code');
+  if (input.skill === 'spec-me' || input.context?.stage_id === 'spec-me') throw new Error('spec-me has been removed; continue from tactical-design with tactical-to-code');
   if (input.session_directory !== session || input.context?.worktree_ref !== opts['worktree-ref'] || input.context?.parent_execution_id || input.skill === 'workflow-compose') throw new Error('Invalid native stage workspace or input');
   errorContext.stageId = input.context?.stage_id || input.skill;
   const { workflow, stage } = await resolveWorkflowStage({ root, input });
@@ -740,7 +740,7 @@ try {
       if (documentGate && !documentGate.ok) {
         deterministicFailures.push({ gate: 'requirements_document_check', stage: documentGate.stage, errors: documentGate.errors, instruction: requirementsDocumentFailureInstruction(documentGate) });
       }
-      // Check component ownership at each stage and the whole design at context-boundary before committing anything.
+      // Check the whole design when tactical-design finishes, before committing anything.
       const { evaluateTacticalDesignGate, gateFailureInstruction } = await import('../../.harness/src/workflow/domain-model-gate.mjs');
       const gate = await evaluateTacticalDesignGate({ root, input, envelope: raw, draftExecutionId: id });
       if (gate && !gate.ok) {
