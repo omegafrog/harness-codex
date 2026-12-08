@@ -526,3 +526,27 @@ test('a runner finish refused for late questions relaunches the stage with concr
   assert.equal(asked.failure_class, 'user_decision');
   assert.deepEqual(asked.questions[0].options.map((option) => option.id), ['retry', 'stop']);
 });
+
+// E2E 2026-12-08 finding 11: a non-environment blocked stage is an ask that `reply --intent unblock` accepts; the runner
+// relaunches the same stage fresh with the user's verbatim text as its feedback.
+test('a blocked stage asks with reply --intent unblock, and that reply relaunches the stage with the verbatim feedback', async (t) => {
+  const { workspace, submitStage, specPath } = await consumerWorkflow(t, REQUEST);
+  const analysisPath = specPath('stakeholder-analysis.md');
+  const first = harness(workspace, ['next']);
+  assert.equal(bindAs(workspace, first.execution_id).status, 0);
+  await submitStage({ stage: first.stage_id, started: first }, { status: 'blocked', code: 'PERMISSION_REQUIRED', summary: '권한이 필요합니다', files: { [analysisPath]: stakeholderAnalysisDocument(REQUEST) } });
+  const asked = harness(workspace, ['next']);
+  assert.equal(asked.kind, 'ask', JSON.stringify(asked));
+  assert.equal(asked.status, 'blocked');
+  assert.match(asked.instruction, /reply --text <verbatim> --intent unblock/);
+  assert.doesNotMatch(asked.instruction, /--intent approve/);
+  const again = harness(workspace, ['reply', '--text', '허락', '--intent', 'unblock']);
+  assert.equal(again.kind, 'spawn', JSON.stringify(again));
+  assert.equal(again.stage_id, first.stage_id);
+  assert.notEqual(again.execution_id, first.execution_id);
+  const { readdir } = await import('node:fs/promises');
+  const dir = join(workspace, '.io/runtime/executions', again.execution_id);
+  const names = await readdir(dir, { recursive: true }).catch(() => []);
+  const texts = await Promise.all(names.map((name) => readFile(join(dir, name), 'utf8').catch(() => '')));
+  assert.match(texts.join('\n'), /허락/, `feedback reaches the fresh execution input (${names.join(', ')})`);
+});

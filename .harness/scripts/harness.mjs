@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The orchestrator's whole loop: `next` says what to do now, `reply` records the user's answer.
 //   node .harness/scripts/harness.mjs next
-//   node .harness/scripts/harness.mjs reply --text '<verbatim>' (--intent approve|recommended | --choices '[{"question_id":"<id>","option_id":"<id>"}]')
+//   node .harness/scripts/harness.mjs reply --text '<verbatim>' (--intent approve|recommended|unblock | --choices '[{"question_id":"<id>","option_id":"<id>"}]')
 // Each prints one JSON object of kind spawn | ask | wait | recover | done. It composes the existing stage runner
 // (launch, answer, bind, finish) and never reads the meaning of the user's words.
 import { spawnSync } from 'node:child_process';
@@ -13,13 +13,13 @@ import { PRE_SPEC_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES
 import { publicationDone, publishAfterApproval } from '../src/workflow/runner-publication.mjs';
 import { resolveCommandContext } from '../src/workflow/cli-context.mjs';
 import { recheckRequirementsBeforeApproval, requirementsRecheckFeedback } from '../src/workflow/requirements-document-gate.mjs';
-import { compactQuestions, continuesWithoutApproval } from '../src/workflow/stage-cli.mjs';
+import { ENVIRONMENT_BLOCK_CODES, compactQuestions, continuesWithoutApproval } from '../src/workflow/stage-cli.mjs';
 import { waitingQuestions } from '../src/workflow/answer-text.mjs';
 import { lateQuestionsWorkerFeedback } from '../src/workflow/question-convergence.mjs';
 import { nextReadyTicket } from '../src/workflow/tickets-json.mjs';
 import { DEAD_WORKER_FEEDBACK, DEAD_WORKER_QUIET_MS, MAX_WORKER_REPAIRS, nextLaunchPath, readRecords, transcriptApiError, workerTranscriptPath, writeRecord } from '../src/workflow/claude-stage-dispatch.mjs';
 
-const USAGE = `Usage: node .harness/scripts/harness.mjs next [--request '<verbatim>' [--plan-set-id <slug>]] | reply --text '<verbatim>' (--intent approve|recommended | --choices '[{"question_id":"<id>","option_id":"<id>"}]') | reply --revise-text '<verbatim>' --revise-stage <stage-id>`;
+const USAGE = `Usage: node .harness/scripts/harness.mjs next [--request '<verbatim>' [--plan-set-id <slug>]] | reply --text '<verbatim>' (--intent approve|recommended|unblock | --choices '[{"question_id":"<id>","option_id":"<id>"}]') | reply --revise-text '<verbatim>' --revise-stage <stage-id>`;
 const NATIVE = join(dirname(fileURLToPath(import.meta.url)), 'harness-native-stage.mjs');
 const root = process.cwd();
 const io = join(root, '.io');
@@ -236,6 +236,9 @@ function afterFinish(stageId, finished) {
   const result = stored?.result || stored || finished.result || {};
   const questions = result.questions ?? finished.result?.questions ?? [];
   const base = { stage_id: stageId, status: entry?.status ?? finished.status, code: entry?.code ?? finished.code, summary: result.summary ?? finished.result?.summary ?? finished.summary ?? '', artifacts: result.artifacts ?? finished.artifacts ?? [] };
+  // E2E 2026-12-08 finding 11: a non-environment block waits for the user to say how it was resolved; `reply --intent unblock`
+  // relaunches the stage fresh with that verbatim text as feedback.
+  if (!questions.length && base.status === 'blocked' && !ENVIRONMENT_BLOCK_CODES.has(base.code)) return ask({ ...base, questions: [], unblock: true, instruction: 'Show the summary (the unblock condition) in Korean and wait for the user; then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent unblock` with the user\'s words on how it was resolved, or `node .harness/scripts/harness.mjs reply --text <verbatim> --intent stop` to pause.' });
   if (!questions.length) return ask({ ...base, questions: [], instruction: 'Show the summary in Korean, then run `node .harness/scripts/harness.mjs reply --text <verbatim> (--intent approve | --revise-text <verbatim> --revise-stage <stage-id>)`.' });
   return ask({ ...base, ...questionBatch(stageId, state, questions) });
 }
@@ -432,6 +435,15 @@ async function reply(rawArgs) {
     if (intent === 'retry') { writeJson(gateRepairsPath, { ...repairs, [asked.stage_id]: 0 }); return next(); }
     if (readState()?.stages?.[asked.stage_id]?.status === 'running') native(['fail', '--execution-id', asked.execution_id, '--reason', 'user stopped after gate repair exhausted']);
     return recover('STOPPED_BY_USER', `${asked.stage_id} was stopped by the user after repeated gate rejections.`, 'Tell the user the workflow is paused; when they want to continue, run `node .harness/scripts/harness.mjs next`.');
+  }
+  // An ask written before finding 11 has no unblock flag; a questionless non-environment block is the same ask.
+  if (asked?.unblock || (asked?.status === 'blocked' && !ENVIRONMENT_BLOCK_CODES.has(asked.code) && !(asked.questions || []).length)) {
+    const declared = replyOf(args);
+    if (declared.intent !== 'unblock' && declared.intent !== 'stop') return recover('REPLY_INTENT_REQUIRED', 'This blocked stage takes --intent unblock or --intent stop.', 'Ask the user again, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent unblock|stop`.');
+    writeJson(lastReplyPath, { at: new Date().toISOString(), asked, reply: declared, handled_as: { status: declared.intent, stage_id: asked.stage_id } });
+    try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ }
+    if (declared.intent === 'stop') return recover('STOPPED_BY_USER', `${asked.stage_id} stays blocked; the user paused the workflow.`, 'Tell the user the workflow is paused; when they want to continue, run `node .harness/scripts/harness.mjs next`.');
+    return launch(asked.stage_id, ['--feedback', `The user resolved the block (${asked.code}): ${declared.text ?? ''}`]);
   }
   const declared = replyOf(args);
   if (asked?.batch && (asked.questions || []).length > 1 && declared.choices === null && !declared.revise_stage && declared.intent !== 'recommended') {
