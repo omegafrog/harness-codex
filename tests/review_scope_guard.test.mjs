@@ -68,7 +68,7 @@ test('keeping unrequested behavior returns to Spec approval', () => {
   const { reviews } = evidence({ findings: [{ id: 'UB-1', kind: 'unrequested_behavior', severity: 'major', summary: 'NFC', evidence: 'domain.ts:29' }] });
   const decision = planRepairRound({ reviews, scopeDecisions: [{ finding_id: 'UB-1', choice: 'adopt' }] });
   assert.equal(decision.reason, 'scope_expansion');
-  assert.equal(decision.next_action, 'requirements-fix');
+  assert.equal(decision.next_action, 'requirements');
 });
 
 test('a dismissed unbacked finding completes without repair and passes the review gate', async () => {
@@ -118,7 +118,7 @@ test('keeping a change without Spec work is offered only without rule impact', (
   assert.deepEqual(options(unmarked), ['reject', 'adopt']);
   const escalated = planRepairRound({ reviews: rule.reviews, scopeDecisions: [{ finding_id: 'U-2', choice: 'accept' }] });
   assert.equal(escalated.reason, 'scope_expansion');
-  assert.equal(escalated.next_action, 'requirements-fix');
+  assert.equal(escalated.next_action, 'requirements');
 });
 
 test('accepted findings let the review gate pass without repair', async () => {
@@ -200,7 +200,7 @@ test('incident findings are judged against intent, not against how strict they s
   assert.equal(reports.action, 'repair');
 });
 
-test('a design decision reaches requirements-fix only after the user adopts it', () => {
+test('a design decision reaches requirements only after the user adopts it', () => {
   for (const kind of ['requirement_ambiguity', 'architecture_decision', 'scope_expansion', 'spec_conflict']) {
     const { reviews } = evidence({ findings: [{ id: 'D-1', kind, severity: 'major', summary: '숨김 뒤 재시도 결과 저장', evidence: 'x.ts:1', failure_scenario: '드문 경우', plain_explanation: '영수증 테이블이 필요하다' }] });
     const asked = planRepairRound({ reviews });
@@ -210,7 +210,7 @@ test('a design decision reaches requirements-fix only after the user adopts it',
     assert.equal(question.recommended_option_id, 'reject');
     assert.match(question.rationale, /영수증 테이블이 필요하다/);
     assert.equal(planRepairRound({ reviews, scopeDecisions: [{ finding_id: 'D-1', choice: 'reject' }] }).action, 'complete');
-    assert.equal(planRepairRound({ reviews, scopeDecisions: [{ finding_id: 'D-1', choice: 'adopt' }] }).next_action, 'requirements-fix');
+    assert.equal(planRepairRound({ reviews, scopeDecisions: [{ finding_id: 'D-1', choice: 'adopt' }] }).next_action, 'requirements');
   }
 });
 
