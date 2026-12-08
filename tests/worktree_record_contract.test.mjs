@@ -745,9 +745,9 @@ test('installed compose uses the setup baseline and preserves workflow transitio
     assert.throws(() => execFileSync(process.execPath, planCommand, { cwd: tree.workspace, stdio: 'pipe' }), /to-ticket requires completed\/OK tactical design stage tactical-design/);
     const settledPath = join(tree.session_directory, 'runtime/orchestrator/state.json');
     const settledState = JSON.parse(await readFile(settledPath, 'utf8'));
-    for (const stage of ['tactical-design', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data']) settledState.stages[stage] = { status: 'completed', code: 'OK', execution_id: `seeded-${stage}`, finished_at: new Date(0).toISOString(), result_ref: `runtime/executions/${stage}/result.json`, ...(['aggregate-design', 'context-boundary'].includes(stage) ? { merged_duties: true } : {}) };
-    await mkdir(join(tree.session_directory, 'runtime/executions/tactical-ui'), { recursive: true });
-    await writeFile(join(tree.session_directory, 'runtime/executions/tactical-ui/result.json'), JSON.stringify({ artifacts: [], summary: 'UI 없음' }));
+    for (const stage of ['tactical-design', 'interface']) settledState.stages[stage] = { status: 'completed', code: 'OK', execution_id: `seeded-${stage}`, finished_at: new Date(0).toISOString(), result_ref: `runtime/executions/${stage}/result.json`, ...(['aggregate-design', 'context-boundary'].includes(stage) ? { merged_duties: true } : {}) };
+    await mkdir(join(tree.session_directory, 'runtime/executions/interface'), { recursive: true });
+    await writeFile(join(tree.session_directory, 'runtime/executions/interface/result.json'), JSON.stringify({ artifacts: [], summary: 'UI 없음' }));
     await writeFile(settledPath, JSON.stringify(settledState, null, 2) + '\n');
     const ticketId = JSON.parse(await readFile(tree.worktree_ref, 'utf8')).plan_set_id;
     const specDir = join(tree.workspace, 'docs/specs', ticketId);
@@ -769,7 +769,7 @@ test('installed compose uses the setup baseline and preserves workflow transitio
     const { validateSkillReturn } = await import(`file://${join(tree.workspace, '.harness/src/workflow/stage-runtime.mjs')}`);
     const specEnvelope = { schema_version: 1, execution_id: next.input.execution_id, skill: 'requirements', status: 'completed', code: 'OK', result_ref: specRef, result: specResult };
     await validateSkillReturn({ root: tree.workspace, input: stageInput.input, envelope: specEnvelope });
-    // The user approves tactical-data's current result in the owner conversation; to-ticket starts carry that reply verbatim.
+    // The user approves interface's current result in the owner conversation; to-ticket starts carry that reply verbatim.
     const designApproval = '데이터 설계 확인했습니다. 이대로 ticket 분할을 진행해 주세요';
     await codexUserPrompt(tree.workspace, designApproval, { prefix: '' });
     const approvedPlan = ['--design-approved', 'true', '--approval-answer', designApproval];
