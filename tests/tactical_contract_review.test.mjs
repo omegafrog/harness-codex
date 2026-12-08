@@ -45,10 +45,10 @@ test('implemented source changes do not invalidate a current publication, but re
   try {
     execFileSync('git', ['init', '-q', root]);
     await mkdir(join(root, '.io'), { recursive: true });
-    await writeExecutionInput(root, { execution_id: 'data', skill: 'tactical-data', context: { tactical_contract_review_required: true } }, 'set');
-    const state = { stages: { 'tactical-data': { execution_id: 'data' }, 'tracker-publish': { status: 'completed', code: 'OK' } } };
+    await writeExecutionInput(root, { execution_id: 'data', skill: 'interface', context: { tactical_contract_review_required: true } }, 'set');
+    const state = { stages: { 'interface': { execution_id: 'data' }, 'tracker-publish': { status: 'completed', code: 'OK' } } };
     await assertCurrentTacticalContractReview({ root, state, planSetId: 'set' });
-    state.stages['tracker-publish'].stale = { owner_stage: 'tactical-data' };
+    state.stages['tracker-publish'].stale = { owner_stage: 'interface' };
     await assert.rejects(assertCurrentTacticalContractReview({ root, state, planSetId: 'set' }), /Run a fresh independent tactical_contract_reviewer/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
@@ -66,7 +66,7 @@ test('workflow state and the owning session bind the frontend brief to the snaps
     await writeFile(join(session, 'runtime/executions/ui/result.json'), JSON.stringify({ artifacts: [{ base: 'session', kind: 'frontend_design_brief', path: 'runtime/executions/ui/brief.md' }] }));
     const brief = join(session, 'runtime/executions/ui/brief.md');
     await writeFile(brief, 'original');
-    await writeFile(join(session, 'runtime/orchestrator/workflow.json'), JSON.stringify({ state: { stages: { 'tactical-ui': { result_ref: 'runtime/executions/ui/result.json', result_session_directory: session } } } }));
+    await writeFile(join(session, 'runtime/orchestrator/workflow.json'), JSON.stringify({ state: { stages: { 'interface': { result_ref: 'runtime/executions/ui/result.json', result_session_directory: session } } } }));
     await writeFile(join(session, 'runtime/orchestrator/state.json'), JSON.stringify({ stages: {} }));
     const args = { root, planSetId: 'set' };
     const before = await tacticalContractSnapshot(args);
@@ -120,7 +120,7 @@ test('review scope is incremental only when a previous record exists and the cha
     const ev = (name, extra = {}) => ({ event: name, agent_id: 'f', session_id: 's', agent_type: 'tactical_contract_reviewer', contract_snapshot: hash, ...(name === 'SubagentStop' ? { provenance_verified: true } : {}), ...extra });
     const review = async (result) => { await mkdir(join(root, '.io/runtime/executions/data'), { recursive: true }); await writeFile(path, [ev('SubagentStart'), ev('SubagentStop', { result: JSON.stringify(result) })].map(JSON.stringify).join('\n') + '\n'); return tacticalContractReview(args); };
     assert.equal((await review({ verdict: 'revise', findings: [{ owner_stage: 'tactical-data', dependency_gap: 'gap one' }] })).reason, 'REVISE');
-    assert.deepEqual(await tacticalContractReviewScope(args), { mode: 'incremental', changed_sections: [], previous_findings: [{ owner_stage: 'tactical-data', gap: 'gap one' }], previous_review_at: (await tacticalContractReviewScope(args)).previous_review_at });
+    assert.deepEqual(await tacticalContractReviewScope(args), { mode: 'incremental', changed_sections: [], previous_findings: [{ owner_stage: 'interface', gap: 'gap one' }], previous_review_at: (await tacticalContractReviewScope(args)).previous_review_at });
     await put(bcs({ B: 'x' }));
     const inc = await tacticalContractReviewScope(args);
     assert.equal(inc.mode, 'incremental');
