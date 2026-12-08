@@ -10,7 +10,6 @@ import { recheckRequirementsBeforeApproval, checkRequirementsDocument } from '..
 import { resolveRevision, resolveReplyTarget } from '../.harness/src/workflow/answer-text.mjs';
 import { assertRequirementsApproval } from '../.harness/src/workflow/user-inputs.mjs';
 import { resolveReopen } from '../.harness/src/workflow/stage-reopen.mjs';
-import { findExecutionInput } from '../.harness/src/workflow/execution-input.mjs';
 import { PRE_SPEC_STAGES } from '../.harness/src/workflow/worktree-stages.mjs';
 
 const REQUEST = '커뮤니티 로그아웃과 현재 세션 조회 기능을 구현한다';
@@ -115,7 +114,7 @@ test('harness.mjs next marks requirements stale and relaunches it with the reche
   const entry = (after.state || after).stages.requirements;
   assert.equal(entry.status, 'running');
   assert.equal(entry.execution_id, out.execution_id);
-  const input = await readFile(join(workspace, (await findExecutionInput(workspace, out.execution_id)).path), 'utf8');
+  const input = await readFile(join(workspace, '.io/runtime/executions', out.execution_id, 'feedback.json'), 'utf8');
   const { errors } = checkRequirementsDocument({ requirements: OLD, stage: 'requirements-fix', complete: true });
   for (const error of errors) assert.ok(input.includes(JSON.stringify(error.message).slice(1, -1)), error.code);
   assert.match(input, /Requirements recheck/);

@@ -159,7 +159,7 @@ export async function recordExecutionState({ root, input, binding, status, code 
       const reopen = input.context?.reopen;
       if (reopen?.reason === 'dependency_gap') {
         const plan = await resolveReopen({ root, session, state, ownerStage: stage, blockedExecutionId: reopen.blocked_execution_id, allowRepeated: reopen.allow_repeated === true });
-        if (!plan.requirements_recheck) recordReopen(state, plan);
+        recordReopen(state, plan);
         for (const id of plan.mark) state.stages[id] = { ...state.stages[id], stale: plan.stale };
       }
       if (revision || reopen?.reason === 'dependency_gap') rewindTree = await revalidationTree(root);

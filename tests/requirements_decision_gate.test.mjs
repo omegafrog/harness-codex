@@ -61,7 +61,8 @@ test('legacy compat: a complete older 6.5 (with 자료) plus 6.6 passes the appr
   const none = await waiting(t, doc('lookup', { display: '', gaps: '' }));
   const verdict = recheckRequirementsBeforeApproval({ root: none.workspace, state: none.state });
   assert.equal(verdict.ok, false);
-  assert.deepEqual(verdict.reopen_args, ['--stage-id', 'requirements', '--reopen-for', 'bounded-context-1']);
+  assert.equal(verdict.reopen_args, undefined);
+  assert.ok(verdict.errors?.length > 0, 'the failed recheck carries errors the runner relaunches requirements with');
 });
 
 test('NG-xx 제외 row in a 6.1 table: a cited NG id is accepted, an absent one is refused, 입력·출처 still refuses 해당 없음', () => {
