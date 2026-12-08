@@ -117,6 +117,11 @@ export async function stageDocumentDrafts(root, executionId) {
 export function isStageDocumentTarget(skill, planSetId, path) {
   if (!planSetPattern.test(planSetId || '') || typeof path !== 'string') return false;
   const spec = `docs/specs/${planSetId}/`;
+  // ADR-016 D5: requirements.json belongs with requirements.md; tactical-code and e2e-test may write it for `passes` only
+  // (the write guard's passesWriteError holds them to that field).
+  if (path === `${spec}requirements.json`) {
+    return ['tactical-code', 'e2e-test'].includes(skill) || isStageDocumentTarget(skill, planSetId, `${spec}requirements.md`);
+  }
   const implementation = `docs/implementation/${planSetId}/`;
   if (REQUIREMENTS_STAGES.includes(skill)) {
     return path.startsWith(spec) || ['bounded-context', 'ubiquitous-language'].includes(skill) && path === 'CONTEXT.md'

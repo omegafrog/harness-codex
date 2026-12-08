@@ -35,6 +35,7 @@ import { orchestratorToolLockDecision } from '../src/workflow/orchestrator-tool-
 const liveness = await import('../src/workflow/review-liveness.mjs').catch(() => null);
 const documents = await import('../src/workflow/stage-documents.mjs').catch(() => null);
 const structure = await import('../src/workflow/write-structure.mjs').catch(() => null);
+const requirementsJson = await import('../src/workflow/requirements-json.mjs').catch(() => null);
 // Without the fresh-agent list (a partial install) the no-op check does not apply.
 const FRESH_AGENT_TYPES = (await import('./harness-fresh-agent.mjs').catch(() => null))?.FRESH_AGENT_TYPES ?? [];
 
@@ -365,6 +366,13 @@ function stageDocumentDecision(root, targets, executionId, contentFor) {
     if (running.some((skill) => documents.isStageDocumentTarget(skill, planSetId, logical))) {
       const error = structure?.writeStructureError(logical, contentFor(target));
       if (error) return structure.writeStructureReason(error);
+      if (requirementsJson?.isRequirementsJsonPath(logical)) {
+        const skills = running.filter((skill) => documents.isStageDocumentTarget(skill, planSetId, logical));
+        let before;
+        try { before = existsSync(path) ? readFileSync(path, 'utf8') : undefined; } catch { before = undefined; }
+        const passes = requirementsJson.passesWriteError({ skills, before, after: contentFor(target), path: logical });
+        if (passes) return `Harness: ${JSON.stringify({ code: passes.code, why: passes.why, fix: passes.fix })}`;
+      }
       continue;
     }
     const owners = (documents.DOCUMENT_STAGES || []).filter((stage) => documents.isStageDocumentTarget(stage, planSetId, logical));

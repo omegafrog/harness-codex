@@ -4,6 +4,7 @@ import { gateError } from './gate-error.mjs';
 import { parseTables } from './domain-model-gate.mjs';
 import { STACK_COLUMNS } from './design-freeze-gate.mjs';
 import { GAP_COLUMNS } from './requirements-document-gate.mjs';
+import { isRequirementsJsonPath, validate } from './requirements-json.mjs';
 
 // The gates' own column definitions: a table whose header carries the key (first) column must carry all of them.
 const TABLE_DEFINITIONS = [STACK_COLUMNS, GAP_COLUMNS];
@@ -11,9 +12,11 @@ const TABLE_DEFINITIONS = [STACK_COLUMNS, GAP_COLUMNS];
 export function writeStructureError(path, content) {
   if (typeof content !== 'string') return null;
   if (path.endsWith('.json')) {
-    try { JSON.parse(content); return null; } catch (error) {
+    let json;
+    try { json = JSON.parse(content); } catch (error) {
       return gateError({ code: 'WRITE_JSON_INVALID', path, why: `${path} is not valid JSON (${error.message})`, fix: `Write ${path} again as one valid JSON document` });
     }
+    return isRequirementsJsonPath(path) ? validate(json, { path })[0] ?? null : null;
   }
   if (!path.endsWith('.md')) return null;
   for (const { header } of parseTables(content)) {
