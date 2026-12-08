@@ -25,14 +25,14 @@ const DEEPENING = '.harness/internal-skills/domain-model/references/deepening.md
 const GATE = '.harness/scripts/harness-domain-model-check.mjs';
 const GATE_LIBRARY = '.harness/src/workflow/domain-model-gate.mjs';
 const README_PATH = 'README.md';
-const TACTICAL_TIERS = { 'domain-model': 'high_performance', 'aggregate-design': 'high_performance', 'application-service': 'implementation', 'context-boundary': 'high_performance' };
-const FINAL_STAGE = 'context-boundary';
+const TACTICAL_TIERS = { 'tactical-design': 'high_performance' };
+const FINAL_STAGE = 'tactical-design';
 const read = (path) => readFile(join(sourceRoot, path), 'utf8');
 
 test('the tactical stages follow the requirements flow in one ordered list, and the orchestrator, the map, the README and every guide agree on it', async () => {
-  assert.deepEqual(TACTICAL_DESIGN_STAGES, ['domain-model', 'aggregate-design', 'application-service', 'context-boundary']);
+  assert.deepEqual(TACTICAL_DESIGN_STAGES, ['tactical-design']);
   assert.deepEqual(PRE_SPEC_STAGES, [...REQUIREMENTS_STAGES, ...TACTICAL_DESIGN_STAGES]);
-  assert.equal(PRE_SPEC_STAGES.at(REQUIREMENTS_STAGES.length - 1), 'bounded-context');
+  assert.equal(PRE_SPEC_STAGES.at(REQUIREMENTS_STAGES.length - 1), 'requirements');
   for (const stage of TACTICAL_DESIGN_STAGES) assert.ok(Object.values(WORKTREE_STAGE).includes(stage), `${stage} is a worktree stage`);
   assert.deepEqual(Object.keys(STAGE_TIERS).sort(), [...PRE_SPEC_STAGES, 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'to-ticket', 'tracker-publish', 'tactical-code'].sort(), 'every stage in the pre-spec and tactical implementation flows has a declared tier in the shared fixture');
 
@@ -124,7 +124,7 @@ test('installed consumers get the tactical design assets, Git ignores them and k
   const installedStages = await import(pathToFileURL(join(root, '.harness/src/workflow/worktree-stages.mjs')));
   assert.deepEqual([...installedStages.PRE_SPEC_STAGES], PRE_SPEC_STAGES);
   const installedCommit = await import(pathToFileURL(join(root, '.harness/src/workflow/stage-commit.mjs')));
-  assert.deepEqual(installedCommit.restartDocuments('domain-model', 'x'), ['docs/specs/x/tactical-design.md', 'docs/specs/x/domain-model.md', 'docs/architecture/domain-model.md', 'CONTEXT.md', 'CONTEXT-MAP.md'], 'a restart restores the document under its current and its legacy name');
+  assert.deepEqual(installedCommit.restartDocuments('tactical-design', 'x'), ['docs/specs/x/tactical-design.md', 'docs/specs/x/domain-model.md', 'docs/architecture/domain-model.md', 'CONTEXT.md', 'CONTEXT-MAP.md'], 'a restart restores the document under its current and its legacy name');
   assert.equal(typeof installedCommit.migrateLegacyTacticalDesign, 'function', 'the installed runner carries the legacy rename');
   assert.deepEqual(installedCommit.restartDocuments('bounded-context', 'x'), ['docs/specs/x', 'CONTEXT.md', 'CONTEXT-MAP.md', 'docs/architecture/domain-model.md']);
 
@@ -138,7 +138,7 @@ test('installed consumers get the tactical design assets, Git ignores them and k
   await writeFile(join(root, 'docs/specs/community/tactical-design.md'), document.replace('| BIZ-03 | 신고 | 신고 | 신고를 접수한다 |\n', ''));
   assert.equal(gate().status, 1);
   assert.match(JSON.parse(gate().stdout).errors[0].message, /BIZ-03 maps to no model/);
-  assert.equal(JSON.parse(gate().stdout).errors[0].owner_stage, 'domain-model');
+  assert.equal(JSON.parse(gate().stdout).errors[0].owner_stage, 'tactical-design');
   assert.equal(gate('--stage', 'domain-model').status, 1, 'the installed gate has no stage to select');
   assert.match(gate('--stage', 'domain-model').stderr, /^Usage: harness-domain-model-check\.mjs/);
   await writeFile(join(root, 'docs/specs/community/requirements.md'), STATELESS_REQUIREMENTS);
@@ -179,14 +179,13 @@ test('installed consumers get the tactical design assets, Git ignores them and k
   const workspaceGate = () => installedGate.checkWorkspaceTacticalDesign({ root, planSetId: 'community' });
   const stageGate = (skill) => installedGate.evaluateTacticalDesignGate({ root, input: { skill, context: { plan_set_id: 'community' } }, envelope: { status: 'completed', code: 'OK' } });
   await writeFile(join(root, currentPath), current.replace('<li><code>postId: 게시글 식별</code> — 게시글 하나를 구별한다</li>', ''));
-  assert.deepEqual((await stageGate('domain-model')).errors.map(({ code }) => code), ['MODEL_FIELDS_INCOMPLETE']);
+  assert.ok((await stageGate('tactical-design')).errors.some(({ code }) => code === 'MODEL_FIELDS_INCOMPLETE'));
   await writeFile(join(root, currentPath), current.replace('| PostBody.from |', '| PostBody.missing |'));
-  assert.ok((await stageGate('aggregate-design')).errors.some(({ code }) => code === 'RULE_METHOD_UNKNOWN'));
-  assert.equal((await stageGate('domain-model')).ok, true, 'a later stage owns rule bindings');
+  assert.ok((await stageGate('tactical-design')).errors.some(({ code }) => code === 'RULE_METHOD_UNKNOWN'));
   await writeFile(join(root, currentPath), current.replace('/ 롤백 저장 오류 시', ''));
-  assert.equal((await stageGate('application-service')).errors[0].code, 'TRANSACTION_INCOMPLETE');
+  assert.ok((await stageGate('tactical-design')).errors.some(({ code }) => code === 'TRANSACTION_INCOMPLETE'));
   await writeFile(join(root, currentPath), current);
-  assert.equal((await stageGate('aggregate-design')).errors[0].code, 'CLASS_DIAGRAM_ARTIFACT_INVALID');
+  assert.ok((await stageGate('tactical-design')).errors.some(({ code }) => code === 'CLASS_DIAGRAM_ARTIFACT_INVALID'));
   assert.equal((await workspaceGate()).errors[0].code, 'CLASS_DIAGRAM_ARTIFACT_INVALID');
   const diagrams = 'docs/specs/community/diagrams';
   await mkdir(join(root, diagrams));
@@ -342,7 +341,7 @@ test('the tactical stages run after the requirements flow and are accepted secti
   assert.equal(invoke(workspace, 'harness-domain-model-check.mjs', ['--workspace-root', workspace]).ok, true, 'the installed command agrees with the runner on the finished document');
   assert.deepEqual(treeGit('log', '--format=%s', '-3').trim().split('\n'), ['context-boundary', 'application-service', 'aggregate-design'].map((stage) => `${stage}: ${planSetId}`));
   const next = invoke(workspace, 'harness-prepare-input.mjs', ['--verbose', '--stage-id', 'tactical-technology']);
-  assert.equal(next.input.context.transition.from_stage, 'context-boundary');
+  assert.equal(next.input.context.transition.from_stage, 'tactical-design');
   assert.ok(next.input.input_refs.some((reference) => reference.path === tacticalDesign && reference.kind === 'tactical_design'), 'tactical-technology receives the tactical document as an input reference');
   assert.equal(last.finished.status, 'completed');
 
@@ -358,7 +357,7 @@ test('a skipped stakeholder-analysis makes the tactical stages record the skip w
   const flow = await consumerWorkflow(t, '게시글 삭제 기능을 추가해줘');
   const { workspace, treeGit, invoke, runStage, planSetId, specPath } = flow;
   const analysis = specPath('stakeholder-analysis.md');
-  await runStage('stakeholder-analysis', { files: { [analysis]: '# Stakeholder 분석\n\n- 판정: 생략\n- 근거: 기존 승인 Spec의 업무 하나 안의 변경\n' }, artifacts: [{ path: analysis, kind: 'stakeholder_analysis' }], summary: '생략 판정' });
+  await runStage('discover', { files: { [analysis]: '# Stakeholder 분석\n\n- 판정: 생략\n- 근거: 기존 승인 Spec의 업무 하나 안의 변경\n' }, artifacts: [{ path: analysis, kind: 'stakeholder_analysis' }], summary: '생략 판정' });
   const head = treeGit('rev-parse', 'HEAD').trim();
   for (const stage of PRE_SPEC_STAGES.slice(1)) {
     const result = await runStage(stage, { summary: `생략: stakeholder-analysis 판정 생략 (${analysis})`, expectCommit: false });
@@ -367,7 +366,7 @@ test('a skipped stakeholder-analysis makes the tactical stages record the skip w
   assert.equal(treeGit('rev-parse', 'HEAD').trim(), head);
   assert.equal(existsSync(join(workspace, specPath('tactical-design.md'))), false, 'a skipped analysis leaves no tactical-design.md');
   const next = invoke(workspace, 'harness-prepare-input.mjs', ['--verbose', '--stage-id', 'tactical-technology']);
-  assert.equal(next.input.context.transition.from_stage, 'context-boundary');
+  assert.equal(next.input.context.transition.from_stage, 'tactical-design');
 });
 
 test('the runner accepts the first four tactical stages without a gate and rejects context-boundary while the whole document fails, then recovers through the earlier stage, with Git visibility intact', async (t) => {
