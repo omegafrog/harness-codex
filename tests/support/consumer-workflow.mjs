@@ -36,10 +36,10 @@ tracker:
 export const STAGE_TIERS = {
   discover: 'high_performance', requirements: 'high_performance',
   'tactical-design': 'high_performance',
-  'tactical-technology': 'low_performance', 'tactical-ui': 'low_performance', 'tactical-api': 'low_performance', 'tactical-data': 'low_performance', 'to-ticket': 'implementation', 'tracker-publish': 'implementation', 'tactical-code': 'execution',
+  'tactical-technology': 'low_performance', 'tactical-ui': 'low_performance', 'tactical-api': 'low_performance', 'tactical-data': 'low_performance', 'to-ticket': 'implementation', 'tactical-code': 'execution',
 };
 // The agent profile each tactical implementation stage runs under; every other stage runs as a plain workflow stage.
-const STAGE_PROFILES = { 'to-ticket': 'to_ticket', 'tracker-publish': 'tracker_publisher', 'tactical-code': 'tactical_implementation_agent' };
+const STAGE_PROFILES = { 'to-ticket': 'to_ticket', 'tactical-code': 'tactical_implementation_agent' };
 export const MODELS = { implementation: 'codex-implementation', execution: 'codex-execution', high_performance: 'codex-high', low_performance: 'codex-light' };
 // A stakeholder-analysis.md that passes the runner's check: the requester is a participant and the requested feature is
 // recorded as the requester's settled requirement, quoted from the request.

@@ -19,7 +19,7 @@ import { consumerWorkflow, SETUP, sourceRoot } from './support/consumer-workflow
 import { fakeBrowser } from './support/fake-browser.mjs';
 
 test('tactical implementation is ordered after completed tactical design and remains outside pre-spec restarts', async () => {
-  assert.deepEqual(TACTICAL_IMPLEMENTATION_STAGES, ['tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'to-ticket', 'tracker-publish', 'tactical-code']);
+  assert.deepEqual(TACTICAL_IMPLEMENTATION_STAGES, ['tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'to-ticket', 'tactical-code']);
   assert.ok(TACTICAL_IMPLEMENTATION_STAGES.every((stage) => Object.values(WORKTREE_STAGE).includes(stage)));
   assert.ok(TACTICAL_IMPLEMENTATION_STAGES.every((stage) => !PRE_SPEC_STAGES.includes(stage)));
   assert.match(tacticalImplementationOrderViolation({}, 'tactical-technology'), /requires completed\/OK tactical design stage tactical-design/);
@@ -34,12 +34,13 @@ test('tactical implementation is ordered after completed tactical design and rem
   assert.match(tacticalImplementationOrderViolation(api, 'to-ticket'), /cannot start before tactical-data/);
   const data = { ...api, 'tactical-data': { status: 'completed', code: 'OK' } };
   assert.equal(tacticalImplementationOrderViolation(data, 'to-ticket'), null, 'the ticket split follows the settled decisions');
-  assert.match(tacticalImplementationOrderViolation(data, 'tracker-publish'), /cannot start before to-ticket/);
   assert.match(tacticalImplementationOrderViolation(data, 'tactical-code'), /cannot start before to-ticket/);
-  const split = { ...data, 'to-ticket': { status: 'completed', code: 'OK' } };
-  assert.equal(tacticalImplementationOrderViolation(split, 'tracker-publish'), null);
-  assert.match(tacticalImplementationOrderViolation(split, 'tactical-code'), /cannot start before tracker-publish/, 'no code before the plan set is published');
-  assert.match(tacticalImplementationOrderViolation({ ...split, 'tracker-publish': { status: 'waiting', code: 'USER_DECISION_REQUIRED' } }, 'tactical-code'), /cannot start before tracker-publish/);
+  const split = { ...data, 'to-ticket': { execution_id: 't-1', status: 'completed', code: 'OK' } };
+  assert.match(tacticalImplementationOrderViolation(split, 'tactical-code'), /before the plan set is published/, 'no code before the plan set is published');
+  const approved = { ...split, 'to-ticket': { ...split['to-ticket'], publication: { status: 'approved', to_ticket_execution_id: 't-1' } } };
+  assert.match(tacticalImplementationOrderViolation(approved, 'tactical-code'), /before the plan set is published/);
+  assert.equal(tacticalImplementationOrderViolation({ ...split, 'to-ticket': { ...split['to-ticket'], publication: { status: 'completed', to_ticket_execution_id: 't-1' } } }, 'tactical-code'), null);
+  // A legacy completed tracker-publish entry migrates to to-ticket.publication and still opens tactical-code.
   assert.equal(tacticalImplementationOrderViolation({ ...split, 'tracker-publish': { status: 'completed', code: 'OK' } }, 'tactical-code'), null);
   assert.ok((await import('../.harness/src/workflow/stage-commit.mjs')).restartDocuments('tactical-code', 'demo').every((path) => !/^(src|test|app)\//.test(path)));
 
@@ -50,7 +51,7 @@ test('tactical implementation is ordered after completed tactical design and rem
   // The ticket stages are the existing ones: the plan-and-publish scope declares the same roles and tiers, and neither
   // workflow asks for a Spec review.
   const planning = await loadNamedWorkflow('to-ticket', { root: sourceRoot });
-  for (const id of ['to-ticket', 'tracker-publish']) {
+  for (const id of ['to-ticket']) {
     const [a, b] = [workflow, planning].map((item) => item.stages.find((stage) => stage.id === id));
     assert.deepEqual([a.skill, a.role, a.model_tier], [b.skill, b.role, b.model_tier], `${id} is declared identically`);
   }
@@ -81,12 +82,11 @@ test('fresh install and update distribute the flow, Doctor inventories it, and i
     '.harness/workflows/frontend-design.yaml',
     ...['frontend-design', 'frontend-implement', 'frontend-visual-review'].map((name) => `.harness/internal-skills/${name}/GUIDE.md`),
     ...['frontend_designer', 'frontend_implementation_agent', 'frontend_visual_reviewer'].map((name) => `.codex/agents/${name}.toml`),
-    ...['tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'to-ticket', 'plan-review', 'tracker-publish', 'tactical-code'].map((name) => `.harness/internal-skills/${name}/GUIDE.md`),
+    ...['tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'to-ticket', 'plan-review', 'tactical-code'].map((name) => `.harness/internal-skills/${name}/GUIDE.md`),
     '.harness/internal-skills/to-ticket/references/split.md',
     '.codex/agents/tactical_designer.toml',
     '.codex/agents/tactical_implementation_agent.toml',
     '.codex/agents/to_ticket.toml',
-    '.codex/agents/tracker_publisher.toml',
     '.codex/agents/plan_reviewer.toml',
     '.harness/src/workflow/worktree-stages.mjs',
     '.harness/src/workflow/stage-input.mjs',
@@ -110,11 +110,11 @@ test('fresh install and update distribute the flow, Doctor inventories it, and i
   assert.ok((await runDoctor({ root, sourceRoot })).diagnostics.some(({ code, path }) => code === 'execution_asset_missing' && path?.endsWith('frontend-design/GUIDE.md')));
   await writeFile(frontendGuide, savedGuide);
   assert.equal(doctor.diagnostics.some(({ path }) => path?.endsWith('/spec-me.yaml')), false, 'Doctor no longer sees spec-me as an installed workflow');
-  assert.deepEqual(doctor.diagnostics.filter(({ severity, code }) => severity === 'error' && ['tracker_publisher_stage_missing', 'tracker_publisher_sandbox', 'dangerous_sandbox_scope'].includes(code)), [], 'both workflows declare the dedicated publisher stage');
+  assert.deepEqual(doctor.diagnostics.filter(({ severity, code }) => severity === 'error' && ['tracker_publisher_stage_missing', 'tracker_publisher_sandbox', 'dangerous_sandbox_scope'].includes(code)), [], 'no publisher-stage diagnostic errors');
   const installedStages = await import(pathToFileURL(join(root, '.harness/src/workflow/worktree-stages.mjs')));
   assert.deepEqual([...installedStages.TACTICAL_IMPLEMENTATION_STAGES], [...TACTICAL_IMPLEMENTATION_STAGES]);
   assert.match(installedStages.tacticalImplementationOrderViolation({}, 'tactical-code'), /requires completed\/OK tactical design stage/);
-  assert.match(installedStages.tacticalImplementationOrderViolation({}, 'tracker-publish'), /requires completed\/OK tactical design stage/);
+  assert.match(installedStages.tacticalImplementationOrderViolation({}, 'tactical-code'), /requires completed\/OK tactical design stage/);
 
   await mkdir(join(root, 'docs/implementation/demo'), { recursive: true });
   await writeFile(join(root, 'docs/implementation/demo/technology.md'), 'confirmed project decision\n');
@@ -154,10 +154,10 @@ test('update removes every retired spec-me asset from an installed consumer and 
 
   // What nothing reads any more is neither installed nor required; what a live stage still links stays installed.
   const retiredSkills = [...RETIRED_SKILL_NAMES];
-  assert.deepEqual(retiredSkills.sort(), ['architecture-review', 'architecture-spec', 'beads', 'domain-service', 'integration-design', 'spec-me', ['skill', 'execution'].join('-')].sort());
+  assert.deepEqual(retiredSkills.sort(), ['architecture-review', 'architecture-spec', 'beads', 'domain-service', 'integration-design', 'spec-me', 'tracker-publish', ['skill', 'execution'].join('-')].sort());
   for (const path of RETIRED_ASSET_PATHS) assert.equal(await readFile(join(root, path), 'utf8').catch(() => null), null, `fresh install excludes ${path}`);
   for (const name of retiredSkills) assert.equal(await readFile(join(sourceRoot, '.harness/internal-skills', name, 'GUIDE.md'), 'utf8').catch(() => null), null, `source no longer has ${name}`);
-  const kept = ['product-spec', 'spec-review', 'technology-selection', 'to-ticket', 'plan-review', 'tracker-publish'].map((name) => `.harness/internal-skills/${name}/GUIDE.md`);
+  const kept = ['product-spec', 'spec-review', 'technology-selection', 'to-ticket', 'plan-review'].map((name) => `.harness/internal-skills/${name}/GUIDE.md`);
   for (const path of kept) assert.ok((await readFile(join(root, path), 'utf8')).length > 0, `${path} stays installed`);
   assert.equal((await readFile(join(root, '.harness/internal-skills/requirements-fix/GUIDE.md'), 'utf8')).includes('spec-me/GUIDE.md'), false, 'a live stage guide links no retired guide');
   assert.equal((await runDoctor({ root, sourceRoot })).diagnostics.some(({ severity, code }) => severity === 'error' && ['execution_asset_missing', 'workflow_invalid', 'broken_reference'].includes(code)), false);
@@ -306,7 +306,7 @@ test('installed decisions are committed alone and the ticket stages wait for the
   // run of tactical-code (profile, binding, one commit per ticket) is covered by tactical_ticket_flow.test.mjs.
   const prepare = (...args) => spawnSync(process.execPath, [join(flow.workspace, '.harness/scripts/harness-prepare-input.mjs'), '--verbose', ...args], { cwd: flow.workspace, encoding: 'utf8' });
   assert.match(prepare('--stage-id', 'tactical-code', '--plan', 'any-ticket').stderr, /tactical-code cannot start before to-ticket/);
-  assert.match(prepare('--stage-id', 'tracker-publish', '--publication-approved', 'true', '--approval-answer', '발행하세요').stderr, /tracker-publish cannot start before to-ticket/);
+  assert.match(prepare('--stage-id', 'tracker-publish', '--publication-approved', 'true', '--approval-answer', '발행하세요').stderr, /tracker-publish has been removed/);
   const finalState = JSON.parse(await readFile(statePath, 'utf8'));
   for (const stage of ['frontend-design-brief', 'frontend-implementation', 'frontend-visual-review']) assert.equal(finalState.stages[stage], undefined);
   assert.equal(flow.treeGit('status', '--porcelain', '--untracked-files=all').trim(), '');
@@ -433,7 +433,7 @@ test('installed frontend design is dispatched independently and its brief enters
   const ticketState = { stages: {} };
   const check = (stageId) => assertFrontendTicketOrder({ root: flow.workspace, session: join(flow.workspace, '.io'), state: ticketState, stageId, planSetId: flow.planSetId, planId: 'ui' });
   await assert.rejects(check('frontend-implementation'), /tracker publication/);
-  ticketState.stages['tracker-publish'] = { status: 'completed', code: 'OK' };
+  ticketState.stages['to-ticket'] = { execution_id: 'ticket-1', status: 'completed', code: 'OK', publication: { status: 'completed', to_ticket_execution_id: 'ticket-1' } };
   await assert.rejects(check('frontend-implementation'), /frontend-design-brief/);
   ticketState.stages['frontend-design-brief'] = { status: 'completed', code: 'OK', result_ref: 'brief' };
   await check('frontend-implementation');
@@ -461,7 +461,8 @@ test('installed frontend design is dispatched independently and its brief enters
   ticketState.stages['frontend-visual-review'].execution_id = 'ui-review';
   await check('tactical-code');
   const dispatchState = JSON.parse(await readFile(statePath, 'utf8'));
-  for (const stage of ['tactical-api', 'tactical-data', 'to-ticket', 'tracker-publish']) dispatchState.stages[stage] = { status: 'completed', code: 'OK' };
+  for (const stage of ['tactical-api', 'tactical-data']) dispatchState.stages[stage] = { status: 'completed', code: 'OK' };
+  dispatchState.stages['to-ticket'] = { execution_id: 'ticket-1', status: 'completed', code: 'OK', publication: { status: 'completed', to_ticket_execution_id: 'ticket-1' } };
   await writeFile(statePath, JSON.stringify(dispatchState));
   const dispatch = async (stage, skill, profile, { status = 'completed', code = 'OK', owner_stage = null, dependency_gap = null, extraArgs = [] } = {}) => {
     const prepared = flow.invoke(flow.workspace, 'harness-prepare-input.mjs', ['--verbose', '--stage-id', stage, '--plan', 'ui', ...extraArgs]);

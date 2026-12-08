@@ -1,4 +1,4 @@
-import { migrateTrackerPublishStage } from './runner-publication.mjs';
+import { migrateTrackerPublishStage, publicationDone } from './runner-publication.mjs';
 // Stage ids that a worktree record or an execution state may name. `spec-me`, `architecture-spec` and `architecture-review`
 // are retired: no workflow runs them and their guides are removed. Their ids stay valid only so that the record of a
 // worktree created by an older Harness still parses; nothing can start them (`spec-me` is refused by name, the others have no
@@ -257,7 +257,13 @@ export function tacticalImplementationOrderViolation(stages, stageId) {
     return null;
   }
   const required = TACTICAL_IMPLEMENTATION_STAGES.slice(0, index).find((id) => !isCurrentStage(stages?.[id]));
-  if (!required) return null;
+  if (!required) {
+    // ADR-016 D3c: the runner publishes after the user approves the completed to-ticket; no code before that.
+    if (index > TACTICAL_IMPLEMENTATION_STAGES.indexOf('to-ticket') && !publicationDone(stages)) {
+      return `${stageId} cannot start before the plan set is published: approve the completed to-ticket, then run harness.mjs next`;
+    }
+    return null;
+  }
   const stale = stages?.[required]?.stale;
   return stale
     ? `${stageId} cannot start before ${required}: its result is stale because ${stale.owner_stage} was reopened for ${stale.blocked_stage}. Re-run the stale stages in order: ${stale.rerun_order.join(' → ')}`
