@@ -454,11 +454,9 @@ test('the requirements stages run in order as workflow stages and the tactical d
     artifacts: [artifact(requirements, 'requirements')],
   });
   assert.deepEqual(filled.files, [requirements]);
-  assert.equal(filled.started.requirements_draft_path, join(filled.started.document_draft_root, 'docs/specs', planSetId, 'requirements.md'));
   const assignment = await readFile(filled.started.assignment_path, 'utf8');
   assert.ok(assignment.includes(`- input_path: ${relative(workspace, filled.started.input_path)}`), 'the installed stage assignment gives the exact request input path');
-  assert.ok(assignment.includes(`- requirements_draft_path: ${filled.started.requirements_draft_path}`), 'the reviewer target is the current execution draft');
-  assert.ok(assignment.includes(`- document_draft_root: ${filled.started.document_draft_root}`), 'the writer receives the active draft root');
+  assert.ok(!assignment.includes('- requirements_draft_path:') && !assignment.includes('- document_draft_root:'), 'ADR-016 D2: the worker writes the canonical requirements directly');
   const directory = dirname(filled.started.output_path);
   const raw = JSON.parse(await readFile(filled.started.output_path, 'utf8'));
   const saved = JSON.parse(await readFile(join(directory, 'result.json'), 'utf8'));
@@ -647,7 +645,7 @@ test('the requirements stages run in order as workflow stages and the tactical d
   assert.equal(await readFile(join(workspace, applicationFile), 'utf8'), '# 프로젝트 실행 설정\n');
 });
 
-test('installed requirements-fix ENVIRONMENT_UNAVAILABLE retry carries the real answer batch and prior draft path', async (t) => {
+test('installed requirements-fix ENVIRONMENT_UNAVAILABLE retry carries the real answer batch and keeps the directly written requirements', async (t) => {
   const flow = await consumerWorkflow(t, REQUEST);
   const { workspace, beginStage, submitStage, finishStage, planSetId, specPath } = flow;
   const statePath = join(workspace, '.io/runtime/orchestrator/state.json');
@@ -664,8 +662,7 @@ test('installed requirements-fix ENVIRONMENT_UNAVAILABLE retry carries the real 
   const first = await beginStage('requirements-fix');
   const answer = [{ question_id: `${first.prepared.input.execution_id}:1`, answer: 'a' }];
   await writeFile(join(dirname(first.started.output_path), 'answers.json'), `${JSON.stringify(answer)}\n`);
-  const draft = join(first.started.document_draft_root, 'docs/specs', planSetId, 'requirements.md');
-  await mkdir(join(draft, '..'), { recursive: true });
+  const draft = join(workspace, specPath('requirements.md'));
   await writeFile(draft, '# current draft with answer a\n');
   await submitStage(first, { status: 'blocked', code: 'ENVIRONMENT_UNAVAILABLE', summary: 'reviewer input unavailable', expectCommit: false });
   assert.equal(JSON.parse(finishStage(first).stdout).status, 'blocked');
@@ -673,9 +670,8 @@ test('installed requirements-fix ENVIRONMENT_UNAVAILABLE retry carries the real 
   const retry = await beginStage('requirements-fix', { extraArgs: ['--feedback', 'retry after environment block'] });
   const answersPath = join(dirname(retry.started.output_path), 'answers.json');
   assert.deepEqual(JSON.parse(await readFile(answersPath, 'utf8')), answer, 'the blocked execution answer batch is copied into the fresh attempt');
-  assert.equal(retry.prepared.input.context.previous_document_draft_root, first.started.document_draft_root, 'the prior draft path is an exact runner reference');
-  assert.equal(retry.started.requirements_draft_path, join(retry.started.document_draft_root, 'docs/specs', planSetId, 'requirements.md'));
-  assert.equal(await readFile(draft, 'utf8'), '# current draft with answer a\n', 'the earlier draft remains available and unchanged');
+  assert.equal(retry.prepared.input.context.previous_document_draft_root, undefined, 'ADR-016 D2: no draft root is carried');
+  assert.equal(await readFile(draft, 'utf8'), '# current draft with answer a\n', 'the directly written requirements remain unchanged');
 });
 
 test('a skipped stakeholder-analysis makes later stages record the skip, then tactical-to-code follows tactical design', async (t) => {
