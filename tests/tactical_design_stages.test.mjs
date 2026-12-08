@@ -16,7 +16,7 @@ import { clipRejection } from '../.harness/src/workflow/gate-rejection-clip.mjs'
 import { checkTacticalDesign } from '../.harness/src/workflow/domain-model-gate.mjs';
 import { PRE_SPEC_STAGES, REQUIREMENTS_STAGES, TACTICAL_DESIGN_STAGES, WORKTREE_STAGE } from '../.harness/src/workflow/worktree-stages.mjs';
 import { MODELS, SETUP, STAGE_TIERS, consumerWorkflow, gitIn, sourceRoot, stakeholderAnalysisDocument } from './support/consumer-workflow.mjs';
-import { READ_ONLY_REQUIREMENTS, READ_ONLY_DOCUMENT, REQUIREMENTS, STATELESS_DOCUMENT, STATELESS_REQUIREMENTS, tacticalDesignFixture, templateDocument, upTo } from './support/domain-model-fixture.mjs';
+import { READ_ONLY_REQUIREMENTS, READ_ONLY_DOCUMENT, REQUIREMENTS, STATELESS_DOCUMENT, STATELESS_REQUIREMENTS, tacticalDesignFixture, templateDocument, upTo, draft, fixedRequirements, throughRequirements } from './support/domain-model-fixture.mjs';
 import { withDecisionContext } from './support/decision-question.mjs';
 
 const TEMPLATE = '.harness/internal-skills/domain-model/references/template.md';
@@ -246,7 +246,6 @@ test('installed consumers get the tactical design assets, Git ignores them and k
   assert.match(git('status', '--short', '--untracked-files=all'), /\?\? docs\/specs\/community\/tactical-design\.md/);
 });
 
-const draft = (marker) => `# 요구사항 명세\n\n- 상태: draft\n\n<!-- ${marker} -->\n`;
 const projectModel = (version) => `# 모델 색인\n\n| Context / 모델 ID | 상태 | Root / 소유 코드 | 규칙 ID → enforcement | 데이터 / transaction | 공개 계약 / 통신 | deployment / extraction trigger | 근거 |\n|---|---|---|---|---|---|---|---|\n| 커뮤니티 / 게시글 | accepted-target | ${version} | - | - | - | - | docs/specs |\n`;
 const question = (id, title) => withDecisionContext({ question_id: id, title, options: [{ id: 'a', label: '첫째', consequence: '첫째 결과', evidence: [] }, { id: 'b', label: '둘째', consequence: '둘째 결과', evidence: [] }], recommended_option_id: 'a', rationale: '요구사항이 그렇게 말한다', decision_kind: null });
 // The rule a design answer adds to the owning BIZ, and the rows that map it.
@@ -254,18 +253,6 @@ const NEW_RULE = '  - INV-05 신고는 접수한 뒤 하루 안에 닫힌다 —
 const withNewRule = (document) => document
   .replace('| EX-01 | 인증 | 인증 시스템 | 방문자 판별은 외부 시스템이 한다 |\n', (row) => `${row}| INV-05 | 신고 | 신고 | 닫는 기한은 신고의 규칙이다 |\n`)
   .replace('| INV-04 | 신고 | Domain Service | Aggregate 안 |\n', (row) => `${row}| INV-05 | 신고 | \`신고.닫기()\` | Aggregate 안 |\n`);
-
-// ADR-016 D3: discover and requirements run as single stages, then the merged tactical-design. Without the `## 2. 업무`
-// heading the fixed requirements predate the requirements recheck, so approval needs no recheck rows.
-const fixedRequirements = () => tacticalDesignFixture().requirements.replace('## 2. 업무\n\n', '');
-async function throughRequirements(flow) {
-  const { runStage, specPath } = flow;
-  const requirements = specPath('requirements.md');
-  const analysis = specPath('stakeholder-analysis.md');
-  await runStage('discover', { files: { [analysis]: stakeholderAnalysisDocument('게시글 삭제 기능을 추가해줘'), [requirements]: draft('discover') }, artifacts: [{ path: analysis, kind: 'stakeholder_analysis' }, { path: requirements, kind: 'requirements' }] });
-  await runStage('requirements', { files: { [requirements]: fixedRequirements() }, artifacts: [{ path: requirements, kind: 'requirements' }] });
-  return { requirements, approval: await flow.approveRequirements() };
-}
 
 test('tactical-design runs after the requirements flow, asks its decision in one batch, passes the whole gate and hands over to tactical-technology', async (t) => {
   const flow = await consumerWorkflow(t, '게시글 삭제 기능을 추가해줘');

@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { PRE_SPEC_STAGES, canonicalStageId, legacyMergedStages, REWIND_STAGES, TACTICAL_DESIGN_STAGES, isCurrentStage, nextRequiredPreSpecStage, preSpecOrderViolation, tacticalImplementationOrderViolation } from '../.harness/src/workflow/worktree-stages.mjs';
 import { dependencyOwnerErrors, resolveReopen } from '../.harness/src/workflow/stage-reopen.mjs';
 import { consumerWorkflow, SETUP, sourceRoot } from './support/consumer-workflow.mjs';
+import { tacticalDesignFixture, throughRequirements } from './support/domain-model-fixture.mjs';
 import { updateProject } from '../.harness/src/installer/update.mjs';
 import { runDoctor } from '../.harness/src/doctor/doctor.mjs';
 
@@ -318,22 +319,17 @@ test('installed consumer: a stage blocked by ENVIRONMENT_UNAVAILABLE is retried 
   assert.equal((await state()).stages['tactical-design'].status, 'running');
 });
 
-// TODO(ADR-016 D3c): the reopened owner must have a real prior execution. After the merge the only real-run owner before
-// to-ticket is interface, which is also the blocked stage here, so this fixture needs a new shape (owner interface, blocked to-ticket).
-test.skip('installed consumer: a second rewind accepts stale downstream results and refuses a current ticket plan or publication', async (t) => {
+test('installed consumer: a second rewind accepts stale downstream results and refuses a current ticket plan or publication', async (t) => {
   const flow = await consumerWorkflow(t, REQUEST);
   const { workspace, planSetId, treeGit, runStage, beginStage, submitStage, invoke } = flow;
   await writeFile(join(workspace, '.harness/harness.yaml'), SETUP);
   const statePath = join(workspace, '.io/runtime/orchestrator/state.json');
   const state = async () => JSON.parse(await readFile(statePath, 'utf8'));
   const prepare = (...args) => spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-prepare-input.mjs'), '--verbose', ...args], { cwd: workspace, encoding: 'utf8' });
-  const seeded = await state();
-  for (const stage of TACTICAL_DESIGN_STAGES) seeded.stages[stage] = { status: 'completed', code: 'OK', merged_duties: true, execution_id: `seeded-${stage}`, finished_at: new Date(0).toISOString(), result_ref: `runtime/executions/${stage}/result.json` };
-  await writeFile(statePath, JSON.stringify(seeded, null, 2) + '\n');
-  const designPath = `docs/specs/${planSetId}/tactical-design.md`;
-  await mkdir(join(workspace, designPath, '..'), { recursive: true });
-  await writeFile(join(workspace, designPath), '# 전술 설계\n');
-  treeGit('add', 'docs'); treeGit('commit', '-qm', 'tactical design fixture');
+  // A real discover → requirements → tactical-design run gives the reopened owner a prior execution.
+  const { approval } = await throughRequirements(flow, REQUEST);
+  const designPath = flow.specPath('tactical-design.md');
+  await runStage('tactical-design', { extraArgs: approval, files: { [designPath]: tacticalDesignFixture().document }, artifacts: [{ path: designPath, kind: 'tactical_design' }] });
   const impl = `docs/implementation/${planSetId}`;
   const ticket = await beginStage('interface');
   const blockedId = ticket.prepared.input.execution_id;
@@ -363,7 +359,8 @@ test.skip('installed consumer: a second rewind accepts stale downstream results 
   assert.deepEqual(during.stages['to-ticket'].stale, stale);
   assert.ok(accepted.started.feedback_path);
   assert.equal(during.stages['tactical-design'].revalidation_tree, treeGit('rev-parse', 'HEAD^{tree}').trim(), treeGit('status', '--short'));
-  await submitStage(accepted, {});
+  // The revalidation finds nothing to change and declares the same unchanged design.
+  await submitStage(accepted, { artifacts: [{ path: designPath, kind: 'tactical_design' }] });
   const finished = invoke(workspace, 'harness-native-stage.mjs', ['finish', ...accepted.base]);
   const after = await state();
   const resultFor = async (entry) => JSON.parse(await readFile(join(workspace, '.io', entry.result_ref), 'utf8'));

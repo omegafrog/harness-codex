@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { stakeholderAnalysisDocument } from './consumer-workflow.mjs';
 import { TACTICAL_DESIGN_STAGES } from '../../.harness/src/workflow/worktree-stages.mjs';
 
 // The requirements the template's example document answers to.
@@ -319,4 +320,17 @@ export function tacticalDesignFixture({ rule } = {}) {
   const requirements = rule === undefined ? STATELESS_REQUIREMENTS
     : STATELESS_REQUIREMENTS.replace(/^(  - INV-01 ).*$/m, `$1${rule} — 출처: 요청 원문`);
   return { requirements, document: STATELESS_DOCUMENT };
+}
+
+export const draft = (marker) => `# 요구사항 명세\n\n- 상태: draft\n\n<!-- ${marker} -->\n`;
+// ADR-016 D3: discover and requirements run as single stages, then the merged tactical-design. Without the `## 2. 업무`
+// heading the fixed requirements predate the requirements recheck, so approval needs no recheck rows.
+export const fixedRequirements = () => tacticalDesignFixture().requirements.replace('## 2. 업무\n\n', '');
+export async function throughRequirements(flow, request = '게시글 삭제 기능을 추가해줘') {
+  const { runStage, specPath } = flow;
+  const requirements = specPath('requirements.md');
+  const analysis = specPath('stakeholder-analysis.md');
+  await runStage('discover', { files: { [analysis]: stakeholderAnalysisDocument(request), [requirements]: draft('discover') }, artifacts: [{ path: analysis, kind: 'stakeholder_analysis' }, { path: requirements, kind: 'requirements' }] });
+  await runStage('requirements', { files: { [requirements]: fixedRequirements() }, artifacts: [{ path: requirements, kind: 'requirements' }] });
+  return { requirements, approval: await flow.approveRequirements() };
 }
