@@ -15,7 +15,7 @@ The tactical design flow (ADR-016 D3b), after the user approves the requirements
 
 Run the sections below in order in one execution: `domain-model`, `aggregate-design`, `application-service`, `context-boundary`. Each section names the old stage whose work it does; read "this stage" in a section as that section and "the next stage" as the next section. Documents already written (also by an earlier execution of this stage) are input: continue from them, never start over.
 
-After each section, run `node .harness/scripts/harness-check.mjs --section <section-id>` and fix every `{code, why, fix}` it prints before going on. A finding whose `owner_stage` names an earlier section of this stage is yours to fix now; one naming `requirements-fix` or `bounded-context` is returned as `owner_stage: requirements`. The finish runs every section's checks again on the whole document.
+After each section, follow the [section self-check rule](../discover/GUIDE.md#how-this-stage-runs). A finding whose `owner_stage` names an earlier section of this stage is yours to fix now; one naming `requirements-fix` or `bounded-context` is returned as `owner_stage: requirements`. The finish runs every section's checks again on the whole document.
 
 `result.rule_coverage` is filled as the `domain-model` section says; the other sections' results go in the same single result.
 
