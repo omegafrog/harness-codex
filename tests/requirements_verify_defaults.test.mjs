@@ -38,7 +38,7 @@ async function setup(t) {
   const answer = () => write('.io/runtime/executions/rf-1/decision-answers.json', JSON.stringify([{ question_id: 'rf-1:1', answer: '확정된 거래만 센다' }]));
   const gate = async (requirements) => {
     await write(`docs/specs/${plan}/requirements.md`, requirements);
-    return evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements-fix', execution_id: 'rf-1', context: { plan_set_id: plan } }, envelope: { status: 'completed', code: 'OK' } });
+    return evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements', execution_id: 'rf-1', context: { plan_set_id: plan } }, envelope: { status: 'completed', code: 'OK' } });
   };
   return { root, plan, write, stops, answer, gate };
 }
@@ -103,11 +103,11 @@ test('requirementsDefaults lists 기본값 decisions and the completion output c
   assert.ok(list.every((line) => !line.includes('출처:')), 'the source tail is stripped');
 
   const envelope = { status: 'completed', code: 'OK', result: {} };
-  const out = compactFinished({ envelope, stageId: 'bounded-context', executionId: 'bc-1', requirementsPresent: true, requirementsDefaults: list });
+  const out = compactFinished({ envelope, stageId: 'requirements', executionId: 'bc-1', requirementsPresent: true, requirementsDefaults: list });
   assert.deepEqual(out.defaults_ko, list);
   assert.match(out.next, /묻지 않고 정한 것/);
   assert.match(out.next, /defaults_ko/);
-  const empty = compactFinished({ envelope, stageId: 'bounded-context', executionId: 'bc-1', requirementsPresent: true, requirementsDefaults: [] });
+  const empty = compactFinished({ envelope, stageId: 'requirements', executionId: 'bc-1', requirementsPresent: true, requirementsDefaults: [] });
   assert.equal('defaults_ko' in empty, false);
   assert.doesNotMatch(empty.next, /묻지 않고 정한 것/);
 });
@@ -128,7 +128,7 @@ test('requirementsDefaults also lists agent-proposed rules and 6.1 exclusions as
   const list = requirementsDefaults({ root, planSetId: plan });
   assert.ok(list.includes('이번 범위에서 뺀 것: 실험 결과를 운영 설정에 자동 반영'), list.join('\n'));
   assert.ok(list.some((line) => /^에이전트가 임의로 정한 규칙: (INV|EX)-\d+ /.test(line)), list.join('\n'));
-  const out = compactFinished({ envelope: { status: 'completed', code: 'OK', result: {} }, stageId: 'bounded-context', executionId: 'bc-1', requirementsPresent: true, requirementsDefaults: list });
+  const out = compactFinished({ envelope: { status: 'completed', code: 'OK', result: {} }, stageId: 'requirements', executionId: 'bc-1', requirementsPresent: true, requirementsDefaults: list });
   assert.match(out.next, /에이전트가 임의로 정한 규칙/);
   assert.match(out.next, /이번 범위에서 뺀 것/);
 });
