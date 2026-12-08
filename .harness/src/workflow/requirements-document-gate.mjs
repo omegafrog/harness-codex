@@ -6,7 +6,7 @@ import { findExecutionInput } from './execution-input.mjs';
 import { join } from 'node:path';
 import { clean, outsideFences, parseTables, planSetDocument, readContextAllocation, stakeholderAnalysisSkipped } from './domain-model-gate.mjs';
 import { ACCESS_KIND, openFactRows } from './stakeholder-analysis-gate.mjs';
-import { REQUIREMENTS_STAGES, WORKTREE_STAGE, isCurrentStage, mergedStageId, migrateMergedRequirementsStages } from './worktree-stages.mjs';
+import { REQUIREMENTS_STAGES, WORKTREE_STAGE, isCurrentStage, mergedStageId, stageCovers, migrateMergedRequirementsStages } from './worktree-stages.mjs';
 import { specArtifactPath } from './worktrees.mjs';
 import { bizMarkdownMismatch } from './requirements-json.mjs';
 
@@ -220,7 +220,7 @@ export function decisionCoverageErrors({ requirements, lines = outsideFences(req
 // checks a table that exists and exempts one that is missing or of the oldest shape.
 export function coverage65Errors({ requirements, lines, stage, allowLegacy = false }) {
   const shape = has65Shape(requirements);
-  const fixing = stage === WORKTREE_STAGE.REQUIREMENTS_FIX;
+  const fixing = stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX);
   if (shape === 'new') return decisionCoverageErrors({ requirements, lines, required: true });
   if (shape === 'legacy' && (allowLegacy || !fixing)) return displayCoverageErrors({ requirements, lines, required: true });
   if (!fixing) return [];
@@ -314,7 +314,7 @@ export function checkRequirementsDocument({ requirements, stage, complete = fals
         const match = itemPattern.exec(line);
         if (!match) continue;
         const [, id, description] = match;
-        if (prefix === 'EX' && stage === WORKTREE_STAGE.REQUIREMENTS_FIX && notFailureException(description)) report('EXCEPTION_NOT_FAILURE', `${biz} ${id} is not an exception: it is NOT_APPLICABLE or only says the action is not offered. Write a real exception (the condition and the observable result such as a notice, a refusal or an item that is not shown), or write the field as \`없음 — <business reason>\`.`);
+        if (prefix === 'EX' && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) && notFailureException(description)) report('EXCEPTION_NOT_FAILURE', `${biz} ${id} is not an exception: it is NOT_APPLICABLE or only says the action is not offered. Write a real exception (the condition and the observable result such as a notice, a refusal or an item that is not shown), or write the field as \`없음 — <business reason>\`.`);
         if (identifiers.has(id)) report('BIZ_REQUIREMENT_DUPLICATE_ID', `${biz} reuses ${id}; use one distinct ID per entry across requirements.md.`);
         identifiers.add(id);
         if (/^(?:[-–—_]+|TBD|TODO|미정|없음(?:\s*—\s*후속.*)?)(?:\s*—\s*출처:.*)?$/i.test(description.trim())) report('BIZ_REQUIREMENT_INCOMPLETE', `${biz} ${id} still has a placeholder in ${label}.`);
@@ -340,7 +340,7 @@ export function checkRequirementsDocument({ requirements, stage, complete = fals
   // A skipped analysis (판정: 생략) and a document without the numbered `## 2. 업무` format are exempt.
   if (coverage && hasBusiness && !(analysis !== null && stakeholderAnalysisSkipped(analysis)) && !stakeholderAnalysisSkipped(requirements)) {
     errors.push(...coverage65Errors({ requirements, lines, stage, allowLegacy }));
-    errors.push(...gapReviewErrors({ requirements, lines, required: stage === WORKTREE_STAGE.REQUIREMENTS_FIX, allowLegacy }));
+    errors.push(...gapReviewErrors({ requirements, lines, required: stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX), allowLegacy }));
   }
   // An open fact of stakeholder-analysis must be settled and reflected before the requirements are fixed (no table: no check).
   const facts = complete && analysis !== null && !stakeholderAnalysisSkipped(analysis) ? openFactRows(analysis) : null;
@@ -635,7 +635,7 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
   const analysis = complete && [WORKTREE_STAGE.REQUIREMENTS_FIX, WORKTREE_STAGE.BOUNDED_CONTEXT].includes(stage) ? await planSetDocument(root, planSetId, 'stakeholder-analysis.md', draftExecutionId) : { text: null };
   const verdict = checkRequirementsDocument({ requirements: requirements.text, stage, complete, analysis: analysis.text });
   // Evidence of the independent gap review, for the documents whose 6.6 the gate requires.
-  const reviewed = complete && stage === WORKTREE_STAGE.REQUIREMENTS_FIX && verdict.ok && !gapReviewExempt(requirements.text, analysis.text);
+  const reviewed = complete && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) && verdict.ok && !gapReviewExempt(requirements.text, analysis.text);
   const evidence = reviewed ? await gapReviewEvidenceErrors({ root, executionId: input.execution_id, requirements: requirements.text }) : [];
   // ADR-016 D5: once requirements.json exists, the BIZ fields of requirements.md are its render.
   const jsonDocument = await planSetDocument(root, planSetId, 'requirements.json', draftExecutionId);
