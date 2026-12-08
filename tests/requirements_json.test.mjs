@@ -53,7 +53,7 @@ test('a requirements.json write is checked against the schema, other JSON only f
 });
 
 test('requirements.json is owned by the requirements.md owners and by tactical-code and e2e-test', () => {
-  assert.equal(isStageDocumentTarget('requirements-fix', 'ps-1', PATH), true);
+  assert.equal(isStageDocumentTarget('requirements', 'ps-1', PATH), true);
   assert.equal(isStageDocumentTarget('tactical-code', 'ps-1', PATH), true);
   assert.equal(isStageDocumentTarget('e2e-test', 'ps-1', PATH), true);
   assert.equal(isStageDocumentTarget('tactical-code', 'ps-1', 'docs/specs/ps-1/requirements.md'), false);
@@ -86,8 +86,8 @@ test('the write guard refuses a running stage worker that sets passes it does no
   const decide = (skill, content) => writeGuardDecision({ hook_event_name: 'PreToolUse', session_id: 's', cwd: root, tool_name: 'Write', agent_id: 'agent-1', agent_type: 'workflow_stage', tool_input: { file_path: join(root, PATH), content } }, {});
   const state = (skill) => writeFile(join(root, '.io/runtime/orchestrator/state.json'), JSON.stringify({ stages: { s: { status: 'running', native_managed: true, execution_id: 'e1', skill } } }));
   const flip = JSON.stringify(doc([item(1, { passes: true }), item(2)]));
-  await state('requirements-fix');
-  const refusal = decide('requirements-fix', flip) ?? '';
+  await state('requirements');
+  const refusal = decide('requirements', flip) ?? '';
   assert.match(refusal, /REQUIREMENTS_PASSES_FORBIDDEN/);
   const reason = JSON.parse(refusal.replace(/^Harness: /, ''));
   assert.ok(reason.why && reason.fix);
