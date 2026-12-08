@@ -138,7 +138,7 @@ export async function recordExecutionState({ root, input, binding, status, code 
     const now = new Date().toISOString();
     let rewindTree;
     if (nativeClaim) {
-      if (stage === WORKTREE_STAGE.TACTICAL_DATA && input.context?.contract_revalidation_from) {
+      if (stage === WORKTREE_STAGE.INTERFACE && input.context?.contract_revalidation_from) {
         if (state.stages?.[stage]?.execution_id !== input.context.contract_revalidation_from || state.stages[stage].status !== 'completed' || state.stages[stage].code !== 'OK' || Object.values(state.stages).some((entry) => entry?.status === 'running')) throw new Error('Tactical contract revalidation requires the latest completed data stage and no running stage');
         let stale = false;
         try { await (await import('./tactical-contract-review.mjs')).assertCurrentTacticalContractReview({ root, state, planSetId: input.context.plan_set_id }); }

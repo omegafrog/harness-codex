@@ -23,7 +23,8 @@ import { bizItems as readBizItems, parseBizMarkdown } from './requirements-json.
 import { sessionOutputPath } from './session-output.mjs';
 import { TACTICAL_DESIGN_DOCUMENT, WORKTREE_STAGE, canonicalStageId } from './worktree-stages.mjs';
 
-export const FREEZE_STAGE = WORKTREE_STAGE.TACTICAL_DATA;
+// ADR-016 D3c: the interface stage writes all four documents in one execution, so the full gate runs when it completes.
+export const FREEZE_STAGE = WORKTREE_STAGE.INTERFACE;
 // tactical-api runs every applicable rule except tactical-data's when it completes; a gap owned by an earlier stage comes back with that owner_stage.
 export const API_FREEZE_STAGE = WORKTREE_STAGE.TACTICAL_API;
 // `unknown` counts only in a type or value slot (`region: unknown`, a `| unknown |` cell), not as a literal enum value in quotes.
@@ -254,7 +255,7 @@ export function checkDesignFreeze({ requirements, tacticalDesign, documents = {}
   checkCallers(documents.api, items, useCases, (message, id) => fail('CALLER_NOT_BIZ_ACTOR', message, owner('api'), id));
   checkUiFields(documents.ui, documents.api, useCases, fail);
   if (contexts) checkBindings(contexts, documents.data, fail);
-  const order = [WORKTREE_STAGE.TACTICAL_DESIGN, WORKTREE_STAGE.TACTICAL_TECHNOLOGY, WORKTREE_STAGE.TACTICAL_UI, WORKTREE_STAGE.TACTICAL_API, WORKTREE_STAGE.TACTICAL_DATA];
+  const order = [WORKTREE_STAGE.TACTICAL_DESIGN, WORKTREE_STAGE.INTERFACE, WORKTREE_STAGE.TACTICAL_TECHNOLOGY, WORKTREE_STAGE.TACTICAL_UI, WORKTREE_STAGE.TACTICAL_API, WORKTREE_STAGE.TACTICAL_DATA];
   return { ok: errors.length === 0, errors: errors.sort((a, b) => order.indexOf(a.owner_stage) - order.indexOf(b.owner_stage)) };
 }
 
@@ -295,19 +296,19 @@ export async function checkWorkspaceDesignFreeze({ root, planSetId, requireTechn
     .then(JSON.parse, (error) => { if (error.code === 'ENOENT') return null; throw error; });
   const state = await readSession('runtime/orchestrator/state.json');
   const legacyTechnology = allowLegacyTechnology && !parseTables(technology || '').some(({ header }) => STACK_COLUMNS.every((column) => header.includes(column)));
-  if (!legacyTechnology && (technology !== null || requireTechnology || state?.stages?.[WORKTREE_STAGE.TACTICAL_TECHNOLOGY])) documents.technology = technology;
-  const ui = state?.stages?.[WORKTREE_STAGE.TACTICAL_UI];
+  if (!legacyTechnology && (technology !== null || requireTechnology || state?.stages?.[WORKTREE_STAGE.INTERFACE] || state?.stages?.[WORKTREE_STAGE.TACTICAL_TECHNOLOGY])) documents.technology = technology;
+  const ui = state?.stages?.[WORKTREE_STAGE.INTERFACE] ?? state?.stages?.[WORKTREE_STAGE.TACTICAL_UI];
   const handoff = ui?.status === 'completed' && ui.code === 'OK' && !ui.stale && ui.result_ref ? await readSession(ui.result_ref) : null;
   const frontendApproved = handoff?.artifacts?.some((item) => item.kind === 'frontend_design_brief') === true;
   const delivery = checkContextDelivery(await readContextMap(root, draftExecutionId), readContextDesign(tacticalDesign.text));
   if (only) {
     const { data, technology: ignored, ...rest } = documents;
     const verdict = checkDesignFreeze({ requirements: requirements.text, tacticalDesign: tacticalDesign.text, documents: rest, frontendApproved, bizItems: biz });
-    const errors = [...verdict.errors.filter((error) => error.owner_stage !== WORKTREE_STAGE.TACTICAL_DATA), ...(only === API_FREEZE_STAGE ? checkApiPlaceholders(documents.api) : []), ...delivery];
+    const errors = [...verdict.errors.filter((error) => error.owner_stage !== WORKTREE_STAGE.TACTICAL_DATA && error.owner_stage !== WORKTREE_STAGE.INTERFACE), ...(only === API_FREEZE_STAGE ? checkApiPlaceholders(documents.api) : []), ...delivery];
     return { ok: errors.length === 0, errors };
   }
   const verdict = checkDesignFreeze({ requirements: requirements.text, tacticalDesign: tacticalDesign.text, documents, frontendApproved, bizItems: biz });
-  const errors = [...delivery, ...verdict.errors];
+  const errors = [...delivery, ...verdict.errors, ...(requireTechnology ? checkApiPlaceholders(documents.api) : [])];
   return { ok: errors.length === 0, errors };
 }
 

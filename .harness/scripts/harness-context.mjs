@@ -121,7 +121,7 @@ try {
     : null;
   // A tactical-ui already blocked on the frontend-design handoff is resumed from the entry summary: say what to run, not just that it can resume.
   let handoffNext = null;
-  if (stageId === 'tactical-ui' && entry?.status === 'blocked' && entry.result_ref) {
+  if (stageId === 'interface' && entry?.status === 'blocked' && entry.result_ref) {
     const handoff = await import(new URL('../../.harness/src/workflow/frontend-design-handoff.mjs', import.meta.url).href);
     const result = read(join(ctx.root, '.io', entry.result_ref));
     if (handoff.awaitsFrontendDesign({ entry, result }) && !handoff.frontendDesignCompleted(state)) {

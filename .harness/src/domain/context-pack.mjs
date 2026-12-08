@@ -15,6 +15,7 @@ const STAGE_KINDS = {
   'tactical-ui': ['actor', 'biz', 'exception'],
   'tactical-api': ['actor', 'biz', 'rule', 'exception'],
   'tactical-data': ['rule', 'event', 'transition'],
+  interface: ['actor', 'biz', 'rule', 'exception', 'policy', 'event', 'transition'],
 };
 
 export async function cachedDomainSearchIndex(root, snapshot) {

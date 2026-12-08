@@ -2,38 +2,23 @@ schema_version: 1
 id: tactical-to-code
 orchestrator: orchestrator
 roles: [tactical_designer, to_ticket, tactical_implementation_agent]
-skills: [orchestrator, tactical-technology, tactical-ui, tactical-api, tactical-data, to-ticket, plan-review, tactical-code]
+skills: [orchestrator, interface, to-ticket, plan-review, tactical-code]
 hooks:
   before_dispatch: [dependency, resource_conflict, workspace, permission_preflight]
   before_handoff: [checkpoint_completeness, evidence_flush]
   before_complete: [plans_index, plan_review, required_outcome]
   after_merge: []
 stages:
-  - id: tactical-technology
+  - id: interface
     role: tactical_designer
-    skill: tactical-technology
-    model_tier: low_performance
+    skill: interface
+    model_tier: implementation
     needs: []
-  - id: tactical-ui
-    role: tactical_designer
-    skill: tactical-ui
-    model_tier: low_performance
-    needs: [tactical-technology]
-  - id: tactical-api
-    role: tactical_designer
-    skill: tactical-api
-    model_tier: low_performance
-    needs: [tactical-ui]
-  - id: tactical-data
-    role: tactical_designer
-    skill: tactical-data
-    model_tier: low_performance
-    needs: [tactical-api]
   - id: to-ticket
     role: to_ticket
     skill: to-ticket
     model_tier: implementation
-    needs: [tactical-data]
+    needs: [interface]
   - id: tactical-code
     role: tactical_implementation_agent
     skill: tactical-code

@@ -138,7 +138,7 @@ export async function snapshotPlanSet({ root, planSetId, executionId } = {}) {
   const statePath = join(session, 'runtime/orchestrator/state.json');
   const hasState = await lstat(statePath).then(() => true, (error) => { if (error.code === 'ENOENT') return false; throw error; });
   const state = hasState ? await readSkillSessionJson({ root, session_directory: session, path: 'runtime/orchestrator/state.json' }) : null;
-  const ui = state?.stages?.['tactical-ui'];
+  const ui = state?.stages?.['interface'];
   if (ui?.status === 'completed' && ui.code === 'OK' && ui.result_ref) {
     const result = await readSkillSessionJson({ root, session_directory: session, path: ui.result_ref });
     for (const artifact of result.artifacts.filter((item) => item.base === 'session' && item.kind === 'frontend_design_brief')) {

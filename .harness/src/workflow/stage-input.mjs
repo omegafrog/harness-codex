@@ -478,14 +478,14 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   // that question (the later stage restarts from the revised plan), so it must not have to be answered first.
   const target = state.stages?.[stageId];
   let contractRevalidation = false;
-  if (stageId === 'tactical-data' && feedback && !userRevision && target?.status === 'completed' && target.code === 'OK' && !Object.values(state.stages).some((item) => item?.status === 'running')) {
+  if (stageId === 'interface' && feedback && !userRevision && target?.status === 'completed' && target.code === 'OK' && !Object.values(state.stages).some((item) => item?.status === 'running')) {
     try { await (await import('./tactical-contract-review.mjs')).assertCurrentTacticalContractReview({ root, state, planSetId: prepared.context?.plan_set_id }); }
     catch (error) { if (!error.message.startsWith('DESIGN_NOT_FROZEN:')) throw error; contractRevalidation = true; }
   }
   const outOfWorkflowStage = await unrelatedCodeReviewBlock({ root, session, state, stageId, userRevision, target, lastStage, last, planSetId: state.stages?.['workflow-compose']?.plan_set_id });
   // A tactical design stage blocked on missing or invalidated earlier work lets the user revise the earlier, completed stage.
   const blockedByEarlierFlowStage = last?.status === 'blocked' && TACTICAL_DESIGN_STAGES.includes(lastStage) && PRE_SPEC_STAGES.indexOf(stageId) >= 0 && PRE_SPEC_STAGES.indexOf(stageId) < PRE_SPEC_STAGES.indexOf(lastStage);
-  const frontendDesignHandoff = stageId === 'frontend-design-brief' && lastStage === 'tactical-ui' && last?.status === 'blocked' && last.code === 'DEPENDENCY_INCOMPLETE' && last.result_ref;
+  const frontendDesignHandoff = stageId === 'frontend-design-brief' && lastStage === 'interface' && last?.status === 'blocked' && last.code === 'DEPENDENCY_INCOMPLETE' && last.result_ref;
   const tacticalUiFlowDecision = frontendDesignHandoff ? await recordedTacticalUiFlowDecision({ root, session, entry: last }) : null;
   const transcriptDirectionRecorded = frontendDesignHandoff && await userSaidAfter({ root, text: approvalAnswer, since: state.stages['workflow-compose'].started_at || state.stages['workflow-compose'].finished_at });
   const tacticalUiDirectionRecorded = tacticalUiFlowDecision && approvalAnswer === tacticalUiFlowDecision.answer;
@@ -493,13 +493,13 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     const error = 'Frontend direction answer was not recorded';
     throw Object.assign(new Error(error), { explained: { error, code: 'USER_DECISION_REQUIRED', why: 'A UI handoff needs the user’s recorded decision on the screens and flow.', user_decision: 'Agree on the screens and flow with the user, then pass the actual reply via --approval-answer. If UI is deferred, resume tactical-ui with the user’s reply via --feedback.' } });
   }
-  const deferredFrontend = stageId === 'tactical-ui' && lastStage === 'frontend-design-brief'
+  const deferredFrontend = stageId === 'interface' && lastStage === 'frontend-design-brief'
     && ['failed', 'cancelled', 'completed'].includes(last?.status)
     && target?.status === 'blocked' && !target.stale && target.code === 'DEPENDENCY_INCOMPLETE' && target.result_ref
     && feedback !== null && await userSaidAfter({ root, text: feedback, since: target.finished_at });
   if (deferredFrontend) await assertExecutionStopped(last);
   // A relaunch of tactical-ui before the frontend-design workflow produced its brief only creates another blocked execution.
-  if (stageId === 'tactical-ui' && lastStage === 'tactical-ui' && target?.status === 'blocked' && target.result_ref && !frontendDesignCompleted(state)
+  if (stageId === 'interface' && lastStage === 'interface' && target?.status === 'blocked' && target.result_ref && !frontendDesignCompleted(state)
       && awaitsFrontendDesign({ entry: target, result: await readSkillSessionJson({ root, session_directory: session, path: target.result_ref }).catch(() => null) })) {
     const error = 'tactical-ui is waiting for the frontend-design workflow';
     const provider = state.orchestrator_provider === 'claude-code' ? 'claude-code' : 'codex';
@@ -861,13 +861,13 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     for (const path of await planDesignPaths({ root, planSetId: plan_set_id })) {
       if (!input_refs.some((reference) => reference.base === 'workspace' && reference.path === path)) input_refs.push({ base: 'workspace', path });
     }
-    const ui = state.stages?.['tactical-ui'];
+    const ui = state.stages?.['interface'];
     if (ui?.status === 'completed' && ui.code === 'OK' && ui.result_ref) {
       const result = await readSkillSessionJson({ root, session_directory: taskSession, path: ui.result_ref });
       input_refs.push(...result.artifacts.filter((item) => item.kind === 'frontend_design_brief'));
     }
   }
-  if (PLAN_STAGES.has(stageId) && !planId && (!stageId.startsWith('frontend-') || state.stages?.['tactical-ui'])) throw new Error(`${stageId} needs the assigned ticket or plan`);
+  if (PLAN_STAGES.has(stageId) && !planId && (!stageId.startsWith('frontend-') || state.stages?.['interface'])) throw new Error(`${stageId} needs the assigned ticket or plan`);
   if (planId !== null) {
     if (!plan_set_id) throw new Error('--plan needs a worktree plan set');
     await readFile(join(root, 'docs/plans', plan_set_id, `${planId}.md`)).catch(() => { throw new Error(`Plan ${planId} is not part of plan set ${plan_set_id}`); });
@@ -877,7 +877,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       input_refs.push({ base: 'workspace', path: `docs/plans/${plan_set_id}/${planId}.md`, kind: 'ticket' });
       const frontendTicket = await assertFrontendTicketOrder({ root, session: taskSession, state, stageId, planSetId: plan_set_id, planId });
       // A backend ticket's tactical-code never reads the frontend design brief: it only commits the frontend stages' result.
-      const ui = state.stages?.['tactical-ui'];
+      const ui = state.stages?.['interface'];
       if (ui?.status === 'completed' && ui.code === 'OK' && ui.result_ref && (frontendTicket || stageId !== 'tactical-code')) {
         const result = await readSkillSessionJson({ root, session_directory: taskSession, path: ui.result_ref });
         input_refs.push(...result.artifacts.filter((item) => item.kind === 'frontend_design_brief'));
@@ -908,7 +908,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   if (requirementsApproval?.execution_id && requirementsApproval.answer) input.context.requirements_approval = requirementsApproval;
   if (designApproval?.execution_id && designApproval.answer) input.context.design_approval = designApproval;
   if (frontendDesignHandoff) input.context.frontend_direction_approval = tacticalUiDirectionRecorded
-    ? { answer: approvalAnswer, source: { stage_id: 'tactical-ui', execution_id: tacticalUiFlowDecision.execution_id, question_id: tacticalUiFlowDecision.question_id } }
+    ? { answer: approvalAnswer, source: { stage_id: 'interface', execution_id: tacticalUiFlowDecision.execution_id, question_id: tacticalUiFlowDecision.question_id } }
     : { answer: approvalAnswer, source: { stage_id: 'orchestrator_transcript' } };
   if (requirementsRevision) input.context.requirements_revision_from = previous.execution_id;
   if (requirementsRevision && revisionDirectives) input.context.revision_directives = revisionDirectives;
@@ -934,7 +934,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       input.context.workspace.persona_binding = { skill: 'stakeholder-persona', provider, model, reasoning_effort };
     } catch { /* the GUIDE falls back to the binding command */ }
   }
-  if (input.skill === 'tactical-data') input.context.tactical_contract_review_required = true;
+  if (input.skill === 'interface') input.context.tactical_contract_review_required = true;
   // The binding of the independent gap reviewer that requirements-fix starts once; same fallback as the persona.
   if (input.skill === 'requirements') {
     try {

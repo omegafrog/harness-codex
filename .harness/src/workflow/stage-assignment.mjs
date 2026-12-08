@@ -12,7 +12,7 @@ import { referenceBlocks } from './stage-references.mjs';
 
 // The result schema a worker needs while it asks nothing: the two large shapes it rarely uses are named and left in the file.
 // Stages that ask by design keep the question shape inline: the worker would otherwise spend a call reading it.
-const ASKING_STAGES = new Set(['discover', 'requirements', 'tactical-technology', 'tactical-ui']);
+const ASKING_STAGES = new Set(['discover', 'requirements', 'interface', 'tactical-technology', 'tactical-ui']);
 
 // Only this prompt copy is shortened. The runner validates against the stored schema file, which keeps every description.
 export function inlineSchema(schema) {

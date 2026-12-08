@@ -31,6 +31,7 @@ export const STAGE_REFERENCES = {
   'tactical-technology': [{ path: `${SKILLS}/tactical-technology/references/template.md` }],
   'tactical-api': [{ path: `${SKILLS}/tactical-api/references/template.md` }],
   'tactical-data': [{ path: `${SKILLS}/tactical-data/references/template.md` }],
+  interface: ['tactical-technology', 'tactical-api', 'tactical-data'].map((name) => ({ path: `${SKILLS}/${name}/references/template.md` })),
   // The GUIDE's first implementation step reads this before any code change; inlined, it costs no call.
   'tactical-code': [{ path: `${SKILLS}/implement/references/ponytail.md` }],
 };

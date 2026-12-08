@@ -7,7 +7,7 @@ import { tacticalContractSnapshot } from './tactical-contract-review.mjs';
 // wrong place, or fail to carry a recorded decision. The runner accepts a conflict only when every quoted sentence appears
 // verbatim (whitespace-normalized) in the named document, so a reviewer cannot invent a finding.
 
-export const DESIGN_OWNER_STAGES = Object.freeze(['requirements', 'domain-model', 'aggregate-design', 'application-service', 'context-boundary', 'tactical-design', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data']);
+export const DESIGN_OWNER_STAGES = Object.freeze(['requirements', 'domain-model', 'aggregate-design', 'application-service', 'context-boundary', 'tactical-design', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'interface']);
 export const CONFLICT_KINDS = Object.freeze(['contradiction', 'wrong_citation', 'decision_not_propagated']);
 export const MAX_SWEEP_ROUNDS = 2;
 const CONFLICT_KEYS = ['id', 'kind', 'statements', 'recorded_decision', 'user_decision_needed', 'options'];
@@ -100,7 +100,7 @@ async function freshReviewerOutput({ root, planSetId, executionId, draft }) {
   const events = log.split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((e) => e.agent_type === 'design_consistency_reviewer');
   const stopIndex = events.findLastIndex((e) => e.event === 'SubagentStop');
   const stop = events[stopIndex];
-  if (!stop) return fail('Run a fresh independent design_consistency_reviewer before completing tactical-data.', 'MISSING');
+  if (!stop) return fail('Run a fresh independent design_consistency_reviewer before completing interface.', 'MISSING');
   const start = events.slice(0, stopIndex).findLast((e) => e.event === 'SubagentStart' && e.agent_id === stop.agent_id);
   if (!start || !start.agent_id || !start.session_id || start.session_id !== stop.session_id || start.forked || stop.forked || stop.provenance_verified !== true || !start.contract_snapshot || start.contract_snapshot !== stop.contract_snapshot) return fail('The design consistency reviewer was not fresh or the design changed during review; run it again.', 'UNVERIFIED');
   const snapshot = await tacticalContractSnapshot({ root, planSetId, executionId: draft ? executionId : null });

@@ -133,8 +133,9 @@ export function isStageDocumentTarget(skill, planSetId, path) {
       || path.startsWith(`${spec}diagrams/`)
       || /^docs\/adr\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9][A-Za-z0-9._-]*\.md$/.test(path);
   }
-  if (skill === 'tactical-technology') return path === `${implementation}technology.md` || path === '.harness/agents/EXEC.md';
-  if (skill === 'tactical-ui' || skill === 'tactical-api' || skill === 'tactical-data') return path === `${implementation}${skill.slice(9)}.md`;
+  // interface (ADR-016 D3c) owns the union of its parts' documents.
+  if (stageCovers(skill, 'tactical-technology') && (path === `${implementation}technology.md` || path === '.harness/agents/EXEC.md')) return true;
+  if (['ui', 'api', 'data'].some((name) => stageCovers(skill, `tactical-${name}`) && path === `${implementation}${name}.md`)) return true;
   if (skill === 'to-ticket') return path.startsWith(`docs/plans/${planSetId}/`);
   if (skill === 'sync-contracts') return path.startsWith('docs/contracts/');
   return false;
@@ -143,7 +144,7 @@ export function isStageDocumentTarget(skill, planSetId, path) {
 export function stageDocumentPolicy(skill, planSetId) {
   return isStageDocumentTarget(skill, planSetId, `docs/specs/${planSetId}/requirements.md`)
     || TACTICAL_DESIGN_STAGES.includes(skill)
-    || ['tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'to-ticket', 'sync-contracts'].includes(skill);
+    || ['interface', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'to-ticket', 'sync-contracts'].includes(skill);
 }
 
 export const DOCUMENT_STAGES = [...new Set([...REQUIREMENTS_STAGES, ...TACTICAL_DESIGN_STAGES, ...TACTICAL_IMPLEMENTATION_STAGES, 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'to-ticket', 'sync-contracts'])];

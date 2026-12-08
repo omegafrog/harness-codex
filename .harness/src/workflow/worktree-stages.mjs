@@ -64,6 +64,7 @@ export const WORKTREE_STAGE = Object.freeze({
   TACTICAL_DATA: 'tactical-data',
   TACTICAL_UI: 'tactical-ui',
   TACTICAL_TECHNOLOGY: 'tactical-technology',
+  INTERFACE: 'interface',
   UBIQUITOUS_LANGUAGE: 'ubiquitous-language',
   VICTORIALOGS_LOCAL_SETUP: 'victorialogs-local-setup',
   WORKFLOW_COMPOSE: 'workflow-compose',
@@ -92,6 +93,13 @@ export const MERGED_STAGE_PARTS = Object.freeze({
     WORKTREE_STAGE.AGGREGATE_DESIGN,
     WORKTREE_STAGE.APPLICATION_SERVICE,
     WORKTREE_STAGE.CONTEXT_BOUNDARY,
+  ]),
+  // ADR-016 D3c: one interface stage does the four former tactical implementation decision stages' sections in order.
+  [WORKTREE_STAGE.INTERFACE]: Object.freeze([
+    WORKTREE_STAGE.TACTICAL_TECHNOLOGY,
+    WORKTREE_STAGE.TACTICAL_UI,
+    WORKTREE_STAGE.TACTICAL_API,
+    WORKTREE_STAGE.TACTICAL_DATA,
   ]),
 });
 export const MERGED_REQUIREMENTS_STAGES = Object.freeze([WORKTREE_STAGE.DISCOVER, WORKTREE_STAGE.REQUIREMENTS]);
@@ -167,10 +175,8 @@ export const TACTICAL_DESIGN_STAGES = Object.freeze([WORKTREE_STAGE.TACTICAL_DES
 // API, data) feed the ticket split (`to-ticket`), the user approves the plan set before the runner publishes it,
 // and `tactical-code` then implements the published tickets one by one.
 export const TACTICAL_IMPLEMENTATION_STAGES = Object.freeze([
-  WORKTREE_STAGE.TACTICAL_TECHNOLOGY,
-  WORKTREE_STAGE.TACTICAL_UI,
-  WORKTREE_STAGE.TACTICAL_API,
-  WORKTREE_STAGE.TACTICAL_DATA,
+  // ADR-016 D3c: technology, UI handoff, API and data run as the parts of `interface`.
+  WORKTREE_STAGE.INTERFACE,
   WORKTREE_STAGE.TO_TICKET,
   WORKTREE_STAGE.TACTICAL_CODE,
 ]);
@@ -183,7 +189,7 @@ export const isCurrentStage = (entry) => entry?.status === 'completed' && entry.
 
 // Starting the stage after a tactical design stage needs the user's approval of that stage's current result.
 export const DESIGN_APPROVAL_PAIRS = Object.freeze([
-  ['tactical-data', 'to-ticket'],
+  [WORKTREE_STAGE.INTERFACE, WORKTREE_STAGE.TO_TICKET],
 ]);
 export const DESIGN_APPROVAL_CHAIN = Object.freeze(DESIGN_APPROVAL_PAIRS.flat());
 

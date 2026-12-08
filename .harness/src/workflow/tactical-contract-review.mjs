@@ -65,7 +65,7 @@ export async function tacticalContractSnapshot({ root, planSetId, executionId = 
   const load = async (name) => readFile(sessionOutputPath(root, `runtime/orchestrator/${name}`, { create: false }), 'utf8').then(JSON.parse, (error) => { if (error.code === 'ENOENT') return null; throw error; });
   const workflow = await load('workflow.json');
   const state = workflow?.state || (workflow?.stages && !Array.isArray(workflow.stages) ? workflow : null) || await load('state.json');
-  const ui = state?.stages?.['tactical-ui'];
+  const ui = state?.stages?.['interface'];
   if (ui?.result_ref) {
     const { readSkillSessionJson, resolveSkillSession } = await import('./stage-runtime.mjs');
     const { assertWorkspaceTarget } = await import('../eval/case-workspace.mjs');
@@ -84,7 +84,7 @@ export async function tacticalContractSnapshot({ root, planSetId, executionId = 
 
 // The marker distinguishes executions prepared before this review existed from new reviewed designs.
 export async function assertCurrentTacticalContractReview({ root, state, planSetId }) {
-  const id = state?.stages?.['tactical-data']?.execution_id;
+  const id = state?.stages?.['interface']?.execution_id;
   if (!id || !planSetId) return;
   // Once the reviewed plans are published, implementation necessarily changes source. Ordinary plan resumes do not
   // invalidate that historical design approval. A reopened design marks publication stale, which re-enables the check.
@@ -104,11 +104,11 @@ export async function tacticalContractReview({ root, planSetId, executionId, dra
   const events = log.split('\n').filter(Boolean).map(JSON.parse).filter((e) => e.agent_type === 'tactical_contract_reviewer');
   const stopIndex = events.findLastIndex((e) => e.event === 'SubagentStop');
   const stop = events[stopIndex];
-  if (!stop) return fail('Run a fresh independent tactical_contract_reviewer before completing tactical-data. harness-contract-review.mjs is not the tactical review path.', 'MISSING');
+  if (!stop) return fail('Run a fresh independent tactical_contract_reviewer before completing interface. harness-contract-review.mjs is not the tactical review path.', 'MISSING');
   const start = events.slice(0, stopIndex).findLast((e) => e.event === 'SubagentStart' && e.agent_id === stop.agent_id);
   if (!start || !start.agent_id || !start.session_id || start.session_id !== stop.session_id || start.forked || stop.forked || stop.provenance_verified !== true || !start.contract_snapshot || start.contract_snapshot !== stop.contract_snapshot) return fail('The independent reviewer was not fresh or the reviewed design/source changed during review; run it again.', 'UNVERIFIED');
   let review; try { review = JSON.parse(stop.result); } catch { return fail('The independent reviewer returned invalid JSON; run it again.'); }
-  const owners = new Set(['requirements', 'domain-model', 'aggregate-design', 'application-service', 'context-boundary', 'tactical-design', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data']);
+  const owners = new Set(['requirements', 'domain-model', 'aggregate-design', 'application-service', 'context-boundary', 'tactical-design', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'interface']);
   if (!review || Object.keys(review).sort().join(',') !== 'findings,verdict' || !['pass', 'revise'].includes(review.verdict) || !Array.isArray(review.findings) || (review.verdict === 'pass' ? review.findings.length !== 0 : !review.findings.length || review.findings.some((f) => !f || Object.keys(f).sort().join(',') !== 'dependency_gap,owner_stage' || !owners.has(canonicalStageId(f.owner_stage)) || typeof f.dependency_gap !== 'string' || !f.dependency_gap.trim()))) return fail('The independent reviewer returned an invalid verdict; run it again.');
   const snapshot = await tacticalContractSnapshot({ root, planSetId, executionId: draft ? executionId : null });
   if (snapshot !== stop.contract_snapshot) return fail('The design or source changed after the independent review; run it again before approval.', 'STALE');

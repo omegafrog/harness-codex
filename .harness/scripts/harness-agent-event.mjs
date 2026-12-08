@@ -115,7 +115,7 @@ try {
     const root = typeof event.cwd === 'string' ? event.cwd : process.cwd();
     const { findExecutionInput } = await import('../../.harness/src/workflow/execution-input.mjs');
     const { input } = await findExecutionInput(root, executionId);
-    if (input.skill !== 'tactical-data') throw new Error('Tactical contract reviewer belongs only to tactical-data');
+    if (input.skill !== 'interface') throw new Error('Tactical contract reviewer belongs only to tactical-data');
     const { tacticalContractSnapshot } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
     record.contract_snapshot = await tacticalContractSnapshot({ root, planSetId: input.context.plan_set_id, executionId });
     if (await forkedTranscript(event.agent_transcript_path)) record.forked = true;

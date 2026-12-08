@@ -346,8 +346,8 @@ async function isActiveHandoff(root, handoff) {
   let state;
   try { const flow = JSON.parse(await readFile(flowPath, 'utf8')); state = flow.state || flow; }
   catch (error) { if (error.code !== 'ENOENT') throw error; state = JSON.parse(await readFile(statePath, 'utf8')); }
-  const entry = state.stages?.['tactical-data'];
-  return state.current_stage === 'tactical-data' && entry?.status === 'running' && entry.execution_id === handoff.execution_id && entry.native_agent_id === handoff.agent_id;
+  const entry = state.stages?.['interface'];
+  return state.current_stage === 'interface' && entry?.status === 'running' && entry.execution_id === handoff.execution_id && entry.native_agent_id === handoff.agent_id;
 }
 
 // Continue the same stopped tactical-data worker only after the independent reviewer returned a current revision finding.
@@ -509,7 +509,7 @@ export async function finishStageWorker(event, directory = STAGE_DISPATCH_DIRECT
     return { recorded: envelope };
   }
   const finished = runNative(root, ['finish', '--execution-id', record.execution_id]);
-  if (directory === STAGE_DISPATCH_DIRECTORY && record.stage_id === 'tactical-data' && finished.out?.status === 'gate_error' && finished.out.gate === 'tactical_contract_review' && ['MISSING', 'STALE', 'INVALID', 'UNVERIFIED'].includes(finished.out.errors?.[0]?.reason)) {
+  if (directory === STAGE_DISPATCH_DIRECTORY && record.stage_id === 'interface' && finished.out?.status === 'gate_error' && finished.out.gate === 'tactical_contract_review' && ['MISSING', 'STALE', 'INVALID', 'UNVERIFIED'].includes(finished.out.errors?.[0]?.reason)) {
     const { findExecutionInput } = await import('./execution-input.mjs');
     const { input } = await findExecutionInput(root, record.execution_id);
     const { resolveSkillBinding } = await import('./stage-runtime.mjs');
@@ -523,7 +523,7 @@ export async function finishStageWorker(event, directory = STAGE_DISPATCH_DIRECT
     await save({ ...record, status: 'contract_review_handoff', envelope });
     return { recorded: envelope };
   }
-  if (directory === STAGE_DISPATCH_DIRECTORY && record.stage_id === 'tactical-data' && finished.out?.status === 'gate_error' && finished.out.gate === 'design_consistency_check' && ['MISSING', 'STALE', 'INVALID', 'UNVERIFIED'].includes(finished.out.errors?.[0]?.reason)) {
+  if (directory === STAGE_DISPATCH_DIRECTORY && record.stage_id === 'interface' && finished.out?.status === 'gate_error' && finished.out.gate === 'design_consistency_check' && ['MISSING', 'STALE', 'INVALID', 'UNVERIFIED'].includes(finished.out.errors?.[0]?.reason)) {
     const { findExecutionInput } = await import('./execution-input.mjs');
     const { input } = await findExecutionInput(root, record.execution_id);
     const { resolveSkillBinding } = await import('./stage-runtime.mjs');

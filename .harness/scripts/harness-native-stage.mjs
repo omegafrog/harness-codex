@@ -762,7 +762,7 @@ try {
       const { evaluateDesignFreezeGate, freezeFailureInstruction } = await import('../../.harness/src/workflow/design-freeze-gate.mjs');
       const freeze = await evaluateDesignFreezeGate({ root, input, envelope: raw, draftExecutionId: id });
       if (freeze && !freeze.ok) {
-        const freezeInstruction = input.skill === 'tactical-data' && input.context?.tactical_contract_review_required
+        const freezeInstruction = input.skill === 'interface' && input.context?.tactical_contract_review_required
           ? `${freezeFailureInstruction(freeze)} 이 gate를 통과하면 fresh \`tactical_contract_reviewer\`가 현재 초안과 소스를 검토한다. 그 뒤 data.md를 고치면 리뷰가 STALE이 되므로, 지금 4개 계약 열뿐 아니라 근거 인용(행 번호, 마이그레이션 번호), \`데이터 매핑\` 열의 타입 이름까지 설계 문서와 대조해 한 번에 고친다.`
           : freezeFailureInstruction(freeze);
         deterministicFailures.push({ gate: 'design_freeze_check', stage: freeze.stage, errors: freeze.errors, instruction: freezeInstruction });
@@ -795,7 +795,7 @@ try {
       const [first, ...rest] = deterministicFailures;
       await rejectDraft({ ...first, ...(rest.length ? { additional_rejections: rest } : {}) });
     }
-    if (input.skill === 'tactical-data' && raw.status === 'completed' && raw.code === 'OK' && input.context?.tactical_contract_review_required) {
+    if (input.skill === 'interface' && raw.status === 'completed' && raw.code === 'OK' && input.context?.tactical_contract_review_required) {
       const { tacticalContractReview } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
       const review = await tacticalContractReview({ root, planSetId, executionId: id });
       if (!review.ok) {
@@ -808,7 +808,7 @@ try {
     // After the independent tactical contract review passes, a read-only design consistency sweep checks the frozen design documents for
     // contradictions, wrong citations and decisions not carried into other documents. Recorded decisions return as one batched revision;
     // undecided conflicts and a second round with conflicts return a USER_DECISION_REQUIRED batch (at most two rounds per approval).
-    if (input.skill === 'tactical-data' && raw.status === 'completed' && raw.code === 'OK' && input.context?.tactical_contract_review_required) {
+    if (input.skill === 'interface' && raw.status === 'completed' && raw.code === 'OK' && input.context?.tactical_contract_review_required) {
       const { designConsistencySweep } = await import('../../.harness/src/workflow/design-consistency-sweep.mjs');
       const sweep = await designConsistencySweep({ root, planSetId, executionId: id });
       if (!sweep.ok) {
@@ -824,7 +824,7 @@ try {
       try { await (await import('../../.harness/src/workflow/tactical-contract-review.mjs')).assertCurrentTacticalContractReview({ root, state: state.state || state, planSetId });  await (await import('../../.harness/src/workflow/design-consistency-sweep.mjs')).resetDesignSweep(root); }
       catch (error) {
         if (!error.message.startsWith('DESIGN_NOT_FROZEN:')) throw error;
-        await rejectDraft({ gate: 'tactical_contract_review', stage: input.skill, errors: [{ code: 'TACTICAL_CONTRACT_REVIEW_STALE', owner_stage: 'tactical-data', message: error.message }], instruction: 'Return blocked / DEPENDENCY_INCOMPLETE with owner_stage tactical-data and dependency_gap explaining that the reviewed design/source changed. Do not edit the design. The orchestrator reopens tactical-data for this blocked execution and revalidates downstream stages.' });
+        await rejectDraft({ gate: 'tactical_contract_review', stage: input.skill, errors: [{ code: 'TACTICAL_CONTRACT_REVIEW_STALE', owner_stage: 'interface', message: error.message }], instruction: 'Return blocked / DEPENDENCY_INCOMPLETE with owner_stage tactical-data and dependency_gap explaining that the reviewed design/source changed. Do not edit the design. The orchestrator reopens tactical-data for this blocked execution and revalidates downstream stages.' });
       }
     }
     if (!writtenBatch && binding.provider === 'claude-code' && input.context?.plan_set_id && reviewedDocuments(input.skill)) {

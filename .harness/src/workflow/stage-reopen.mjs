@@ -1,5 +1,5 @@
 import { readSkillSessionJson, resolveSkillSession } from './stage-runtime.mjs';
-import { canonicalStageId, REWIND_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES, WORKTREE_STAGE, isCurrentStage } from './worktree-stages.mjs';
+import { canonicalStageId, stageCovers, REWIND_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES, WORKTREE_STAGE, isCurrentStage } from './worktree-stages.mjs';
 import { launchCommand } from './stage-cli.mjs';
 import { FRONTEND_DESIGN_OWNER } from './frontend-design-handoff.mjs';
 import { execFile } from 'node:child_process';
@@ -169,7 +169,7 @@ export function dependencyOwnerErrors({ skill, raw }) {
   const owner = raw.result?.owner_stage;
   // Implementation can also be blocked by an external dependency or a prior ticket rather than a design-stage gap.
   if (skill === WORKTREE_STAGE.TACTICAL_CODE && (owner === null || owner === undefined)) return null;
-  const earlier = [...REOPEN_FLOW.slice(0, REOPEN_FLOW.indexOf(skill)).filter((id) => REWIND_STAGES.includes(id)), ...(skill === WORKTREE_STAGE.TACTICAL_UI ? [FRONTEND_DESIGN_OWNER] : [])];
+  const earlier = [...REOPEN_FLOW.slice(0, REOPEN_FLOW.indexOf(skill)).filter((id) => REWIND_STAGES.includes(id)), ...(stageCovers(skill, WORKTREE_STAGE.TACTICAL_UI) ? [FRONTEND_DESIGN_OWNER] : [])];
   const expected = `an earlier stage id (${earlier.join(', ')}) naming the earliest stage that owns the gap, plus dependency_gap describing what is missing`;
   if (typeof owner === 'string' && earlier.includes(owner)) {
     if (typeof raw.result.dependency_gap === 'string' && raw.result.dependency_gap.trim()) return null;
