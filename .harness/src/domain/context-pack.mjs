@@ -4,13 +4,8 @@ import { readDomainFile, writeDomainFile } from './repository.mjs';
 import { buildSearchIndex, discoverDomain, loadDomainSnapshot, searchDomain, glossaryTerms } from './search.mjs';
 
 const STAGE_KINDS = {
-  'stakeholder-analysis': ['stakeholder', 'actor', 'rule'],
-  'subdomain-candidates': ['subdomain', 'biz'],
-  'ubiquitous-language': [],
-  'event-storming': ['event', 'policy', 'transition', 'rule'],
-  'subdomain-classification': ['subdomain'],
-  'bounded-context': ['subdomain', 'biz', 'rule', 'event', 'policy'],
-  'requirements-fix': ['actor', 'biz', 'rule', 'exception', 'event', 'policy', 'transition'],
+  discover: ['stakeholder', 'actor', 'rule', 'subdomain', 'biz', 'event', 'policy', 'transition'],
+  requirements: ['actor', 'biz', 'rule', 'exception', 'event', 'policy', 'transition', 'subdomain'],
   'domain-model': ['actor', 'biz', 'rule', 'exception', 'event'],
   'aggregate-design': ['biz', 'rule', 'exception', 'transition'],
   'application-service': ['actor', 'biz', 'policy', 'rule'],
@@ -58,7 +53,7 @@ export async function prepareDomainContextPack({ root, stage, request, feedback,
     contexts: discovery.contexts,
     subdomains: discovery.subdomains.map(({ id }) => id),
     candidates: selected,
-    ...(stage === 'ubiquitous-language' ? { terms: domainTerms(snapshot.glossary, query) } : {}),
+    ...(stage === 'discover' ? { terms: domainTerms(snapshot.glossary, query) } : {}),
     needs_expanded_search: !selected.length,
   };
   await writeDomainFile(root, `.io/${path}`, JSON.stringify(pack, null, 2) + '\n');

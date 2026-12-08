@@ -17,13 +17,12 @@ const requirements = (...sections) => ({ path: REQUIREMENTS_TEMPLATE, sections: 
 const tactical = [{ path: DEEPENING }, { path: TACTICAL_TEMPLATE, omit: ['^## 구형 문서'] }];
 
 export const STAGE_REFERENCES = {
-  'stakeholder-analysis': [{ path: `${SKILLS}/stakeholder-analysis/references/output-template.md` }, requirements(header, '^### 요구사항 초안')],
-  'subdomain-candidates': [requirements('^## 1\\. 서브도메인', '^### 요구사항 초안', '^### BIZ-01')],
-  'ubiquitous-language': [requirements('^## 3\\. 용어')],
-  'event-storming': [requirements('^### BIZ-01', '^## 4\\.', '^## 5\\.'), { path: `${SKILLS}/event-storming/references/diagrams.md` }],
-  'subdomain-classification': [requirements('^## 1\\. 서브도메인')],
-  'requirements-fix': [requirements('^## 2\\. 업무', '^## 6\\. 공통'), { path: COVERAGE }],
-  'bounded-context': [requirements('^### 1\\.1 바운디드 컨텍스트'), { path: COVERAGE }],
+  // discover: stakeholder analysis, subdomain candidates, terms, event storming and classification in one run.
+  discover: [{ path: `${SKILLS}/stakeholder-analysis/references/output-template.md` },
+    requirements(header, '^### 요구사항 초안', '^## 1\\. 서브도메인', '^### BIZ-01', '^## 3\\. 용어', '^## 4\\.', '^## 5\\.'),
+    { path: `${SKILLS}/event-storming/references/diagrams.md` }],
+  // requirements: fixes requirements.md and the bounded contexts in one run.
+  requirements: [requirements('^## 2\\. 업무', '^## 6\\. 공통', '^### 1\\.1 바운디드 컨텍스트'), { path: COVERAGE }],
   'domain-model': tactical,
   'aggregate-design': tactical,
   'application-service': tactical,

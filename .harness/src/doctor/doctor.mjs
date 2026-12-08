@@ -118,7 +118,7 @@ async function inspectExecutionAssets(root, diagnostics, sourceCheckout) {
     '.harness/internal-skills/design-consistency-review/GUIDE.md',
     '.codex/agents/design_consistency_reviewer.toml',
     '.codex/agents/requirements_gap_reviewer.toml',
-    ...['subdomain-candidates', 'event-storming', 'subdomain-classification', 'bounded-context', 'ubiquitous-language', 'requirements-fix'].map((name) => `.harness/internal-skills/${name}/GUIDE.md`),
+    ...['discover', 'requirements'].map((name) => `.harness/internal-skills/${name}/GUIDE.md`),
     '.harness/internal-skills/requirements-fix/references/template.md',
     '.harness/internal-skills/requirements-fix/references/coverage.md',
     '.harness/internal-skills/event-storming/references/diagrams.md',

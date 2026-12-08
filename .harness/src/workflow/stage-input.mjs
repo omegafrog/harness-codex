@@ -16,7 +16,7 @@ import { planRuntimePaths } from '../eval/plan-journal.mjs';
 import { stageExecutionPaths } from './session-output.mjs';
 import { loadNamedWorkflow } from './loader.mjs';
 import { replayJsonlStream } from '../eval/journal.mjs';
-import { legacyMergedStages, PRE_SPEC_STAGES, REQUIREMENTS_REVISION_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_REVISION_STAGES, currentTacticalDesignPath, isCurrentStage, preSpecOrderViolation, tacticalImplementationOrderViolation, DESIGN_APPROVAL_CHAIN, designApprovalSource, stageCovers } from './worktree-stages.mjs';
+import { legacyMergedStages, PRE_SPEC_STAGES, REQUIREMENTS_REVISION_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_REVISION_STAGES, currentTacticalDesignPath, isCurrentStage, preSpecOrderViolation, tacticalImplementationOrderViolation, DESIGN_APPROVAL_CHAIN, designApprovalSource, stageCovers, mergedStageId } from './worktree-stages.mjs';
 import { awaitsFrontendDesign, frontendDesignCompleted, frontendDesignHandoffNext } from './frontend-design-handoff.mjs';
 import { captureRequirementInputScope, readRequirementIdDiff } from './requirements-id-diff.mjs';
 import { changedIdsOf, markRequirementsRevision, resolveReopen, staleFeedback } from './stage-reopen.mjs';
@@ -260,7 +260,7 @@ async function existingRestartInput({ root, session, planSetId, previousExecutio
   return { input, path: found.path, session_directory: session, execution_directory: paths.directory };
 }
 
-const PERSONA_STAGES = ['stakeholder-analysis', 'event-storming'];
+const PERSONA_STAGES = ['discover'];
 
 function storedStageInput(input) {
   if (!input.context?.worktree_ref || ![...PRE_SPEC_STAGES, 'to-ticket', 'tracker-publish'].includes(input.skill)) return input;
@@ -429,7 +429,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     const ownerResult = ownerEntry?.result_ref ? await readSkillSessionJson({ root, session_directory: ownerEntry.result_session_directory || session, path: ownerEntry.result_ref }).catch(() => null) : null;
     const reported = changedIdsOf(ownerResult);
     // The plan set id lives in the worktree record (the orchestrator state does not carry it).
-    const recordedPlanSet = stageCovers(staleMark.owner_stage, 'requirements-fix') ? await readFile(join(session, 'worktree.json'), 'utf8').then((text) => parseWorktreeRecord(text).plan_set_id).catch(() => null) : null;
+    const recordedPlanSet = mergedStageId(staleMark.owner_stage) === 'requirements' ? await readFile(join(session, 'worktree.json'), 'utf8').then((text) => parseWorktreeRecord(text).plan_set_id).catch(() => null) : null;
     const recorded = recordedPlanSet ? await readRequirementIdDiff({ root, planSetId: recordedPlanSet }) : null;
     feedback = staleFeedback(stageId, { ...staleMark, ...reported, ...(recorded ? { removed_ids: [...new Set([...reported.removed_ids, ...recorded.removed_ids])], changed_ids: recorded.changed_ids, added_ids: recorded.added_ids } : {}) });
   }
@@ -757,7 +757,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     }
     const reviewWaiting = previous?.status === 'waiting' && previous.code === 'REVIEW_REQUIRED' && previous.result_ref;
     const revisionWaiting = previous?.status === 'waiting' && previous.result_ref && REVISION_TARGETS[previous.code] === stageId;
-    const retryingRequirementsEnvironmentBlock = stageCovers(stageId, 'requirements-fix') && previous?.status === 'blocked' && previous.code === 'ENVIRONMENT_UNAVAILABLE';
+    const retryingRequirementsEnvironmentBlock = stageId === 'requirements' && previous?.status === 'blocked' && previous.code === 'ENVIRONMENT_UNAVAILABLE';
     if (!interrupted && !(reviewWaiting || revisionWaiting || userRevisionWaiting || crossStageRevision || standaloneE2eRetry || frontendCorrection || (previous?.status === 'blocked' && previous.result_ref))) throw new Error('Feedback requires a failed, cancelled, review, matching revision, blocked, or confirmed interrupted stage');
     if (lostInput && !interrupted) throw lostInput;
     if (lostInput && PLAN_STAGES.has(stageId) && planId === null) throw new Error(`${lostInput.message}; pass --plan <ticket-id> to resume ${stageId}`);
@@ -786,7 +786,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       input_refs.push(...previousInput.input_refs, { base: 'session', path: previousPath.slice('.io/'.length), kind: 'previous_execution_input' });
     }
     if (priorResult) input_refs.push({ base: 'session', path: priorResult, kind: 'previous_execution_result' });
-    const previousDraftRoot = stageCovers(stageId, 'requirements-fix') && previousInput && previous.execution_id
+    const previousDraftRoot = stageId === 'requirements' && previousInput && previous.execution_id
       ? join(root, '.io', 'runtime', 'executions', previous.execution_id, 'document-drafts', 'workspace')
       : null;
     const previousRequirementsPath = plan_set_id ? `docs/specs/${plan_set_id}/requirements.md` : null;
@@ -939,7 +939,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   }
   if (input.skill === 'tactical-data') input.context.tactical_contract_review_required = true;
   // The binding of the independent gap reviewer that requirements-fix starts once; same fallback as the persona.
-  if (stageCovers(input.skill, 'requirements-fix')) {
+  if (input.skill === 'requirements') {
     try {
       const { model, reasoning_effort } = await resolveSkillBinding({ root, skill: 'requirements-gap-review', executionProvider: provider, helper: true });
       input.context.workspace.gap_reviewer_binding = { skill: 'requirements-gap-review', provider, model, reasoning_effort };

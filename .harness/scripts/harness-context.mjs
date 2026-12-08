@@ -110,7 +110,7 @@ try {
     }
   }
   const staleOrder = staleStages(state);
-  const awaitingApproval = stageId === 'bounded-context' && ctx.plan_set_id && existsSync(join(ctx.root, 'docs/specs', ctx.plan_set_id, 'requirements.md'));
+  const awaitingApproval = stageId === 'requirements' && ctx.plan_set_id && existsSync(join(ctx.root, 'docs/specs', ctx.plan_set_id, 'requirements.md'));
   const awaitingDesign = Boolean(ctx.plan_set_id && designApprovalTarget(state?.stages, stageId));
   const designBlocker = awaitingDesign ? designTargetBlocker(state?.stages, stageId) : null;
   // A fixed document that today's rules would refuse is reopened, not offered for approval.

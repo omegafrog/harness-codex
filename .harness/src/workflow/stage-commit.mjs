@@ -42,8 +42,6 @@ export async function commitStageRequest({ root, rawPath }) {
 // (docs/architecture/domain-model.md) and may add terms to the glossary. These documents belong to the project.
 const TACTICAL_PROJECT_DOCUMENTS = ['docs/architecture/domain-model.md', 'CONTEXT.md'];
 const PROJECT_DOCUMENTS = {
-  'bounded-context': ['CONTEXT-MAP.md', 'CONTEXT.md'],
-  'ubiquitous-language': ['CONTEXT.md'],
   discover: ['CONTEXT.md'],
   requirements: ['CONTEXT-MAP.md', 'CONTEXT.md'],
   ...Object.fromEntries(TACTICAL_DESIGN_STAGES.map((skill) => [skill, [...TACTICAL_PROJECT_DOCUMENTS, ...(skill === 'context-boundary' ? ['CONTEXT-MAP.md'] : [])]])),
@@ -51,7 +49,6 @@ const PROJECT_DOCUMENTS = {
 // Project documents a stage commits only when it names them as artifacts of its result. The project edits them for its
 // own reasons too, so a stage that did not report touching one never sweeps its changes into a commit.
 const LISTED_PROJECT_DOCUMENTS = {
-  'bounded-context': ['CONTEXT.md'],
   requirements: ['CONTEXT.md'],
   ...Object.fromEntries(TACTICAL_DESIGN_STAGES.map((skill) => [skill, [...TACTICAL_PROJECT_DOCUMENTS, ...(skill === 'context-boundary' ? ['CONTEXT-MAP.md'] : [])]])),
 };
@@ -90,7 +87,7 @@ export async function assertTacticalRequirementsReadOnly(root, input) {
   }
   // An already-started numbered design keeps the deepening behavior of its original workflow.
   if (!documents.some((text) => readContextDesign(text) !== null) && documents.some((text) => Object.keys(sections(text)).length)) return;
-  throw new Error(`Tactical design reads ${requirements} as fixed input. Return the requirement change to requirements-fix; workspace changes were preserved.`);
+  throw new Error(`Tactical design reads ${requirements} as fixed input. Return the requirement change to requirements; workspace changes were preserved.`);
 }
 
 // What a restart of the stage restores. Requirement stages own the whole plan set. A tactical stage owns only the tactical

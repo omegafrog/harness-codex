@@ -4,6 +4,7 @@ import { dirname, join, posix, sep } from 'node:path';
 import { sessionOutputPath } from './session-output.mjs';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { findExecutionInput } from './execution-input.mjs';
+import { mergedStageId } from './worktree-stages.mjs';
 
 // The runner, not the requirements model, records which requirement ids a requirements-fix completion removed, changed or added.
 // Structural only: an item is a list line or heading that starts with an id, through the next item or heading.
@@ -122,7 +123,7 @@ export async function retainUnchangedRequirementStages({ root, state, planSetId,
   const retained = [];
   for (const [stage, entry] of Object.entries(state.stages || {})) {
     const stale = entry?.stale;
-    if (stale?.reason !== 'user_revision' || stale.owner_stage !== 'requirements-fix' || stale.reopened_for !== revisionExecutionId
+    if (stale?.reason !== 'user_revision' || mergedStageId(stale.owner_stage) !== 'requirements' || stale.reopened_for !== revisionExecutionId
       || entry.status !== 'completed' || entry.code !== 'OK') continue;
     let previousInput;
     try { previousInput = (await findExecutionInput(root, entry.execution_id)).input; }

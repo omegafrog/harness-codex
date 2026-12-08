@@ -6,6 +6,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { sessionOutputPath } from './session-output.mjs';
 import { findExecutionInput } from './execution-input.mjs';
+import { gateError } from './gate-error.mjs';
 
 export const LATE_QUESTION_LIMIT = 1;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
@@ -28,6 +29,20 @@ export function classifyQuestions(questions, answeredIds) {
 
 // Pure: decide a continuation's question round. `lateRounds` counts earlier accepted late rounds of this chain.
 export function evaluateQuestionConvergence({ questions, answeredIds, lateRounds = 0, allowLate = false }) {
+  // A question that names, by its own question_id, a question already answered in this chain re-asks it: refused by id, never by wording.
+  const answeredSet = answeredIds instanceof Set ? answeredIds : new Set(answeredIds);
+  const reasked = (Array.isArray(questions) ? questions : []).map((question) => question?.question_id).filter((id) => typeof id === 'string' && answeredSet.has(id));
+  if (reasked.length) {
+    return {
+      ok: false, late: [], followOn: [], lateRounds,
+      error: gateError({
+        code: 'QUESTION_ALREADY_ANSWERED',
+        why: `Question(s) ${reasked.join(', ')} were already answered in this workflow and are asked again.`,
+        fix: `Remove ${reasked.join(', ')} from result.questions and apply the stored answer; ask only a new question, listing the answered ids it builds on in follows_from.`,
+        id: reasked[0], question_ids: reasked,
+      }),
+    };
+  }
   const { late, followOn } = classifyQuestions(questions, answeredIds);
   if (!late.length) return { ok: true, late, followOn, lateRounds };
   const round = lateRounds + 1;

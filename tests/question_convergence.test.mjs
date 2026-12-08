@@ -9,7 +9,7 @@ import { consumerWorkflow, stakeholderAnalysisDocument } from './support/consume
 import { STAGE_CONTRACT } from '../.harness/src/installer/stage-contract.mjs';
 import { classifyQuestions, clearQuestionRounds, evaluateQuestionConvergenceGate, readQuestionRounds } from '../.harness/src/workflow/question-convergence.mjs';
 
-const STAGE = 'requirements-fix';
+const STAGE = 'requirements';
 const q = (title, follows_from) => ({ question_id: title, title, ...(follows_from ? { follows_from } : {}) });
 
 async function workspace() {
@@ -106,7 +106,7 @@ test('a reopen starts a new chain with a fresh counter', async () => {
 test('finish stops a second late round for the orchestrator with both choices, and each choice flag runs its path', async (t) => {
   const request = '게시글 삭제 기능을 추가해줘';
   const flow = await consumerWorkflow(t, request);
-  const stage = 'stakeholder-analysis';
+  const stage = 'discover';
   const begun = await flow.beginStage(stage);
   const id = begun.prepared.input.execution_id;
   const io = (...parts) => join(flow.workspace, '.io/runtime', ...parts);
@@ -153,4 +153,14 @@ test('finish stops a second late round for the orchestrator with both choices, a
   const kept = finish('--allow-late-questions', 'true');
   assert.equal(kept.status, 0, kept.stderr || kept.stdout);
   assert.equal(JSON.parse(kept.stdout).code, 'USER_DECISION_REQUIRED');
+});
+
+test('a question carrying an already answered question_id is refused by id with QUESTION_ALREADY_ANSWERED', async () => {
+  const { evaluateQuestionConvergence: evaluate } = await import('../.harness/src/workflow/question-convergence.mjs');
+  const verdict = evaluate({ questions: [{ question_id: 'exec-1:2', title: 'any wording' }, { title: 'new', follows_from: ['exec-1:2'] }], answeredIds: ['exec-1:2'] });
+  assert.equal(verdict.ok, false);
+  assert.equal(verdict.error.code, 'QUESTION_ALREADY_ANSWERED');
+  assert.ok(verdict.error.why && verdict.error.fix);
+  assert.deepEqual(verdict.error.question_ids, ['exec-1:2']);
+  assert.equal(evaluate({ questions: [{ question_id: 'exec-1:3', title: 'any wording' }], answeredIds: ['exec-1:2'] }).error?.code, undefined);
 });

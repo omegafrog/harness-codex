@@ -6,12 +6,13 @@ import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { checkRequirementsDocument } from '../src/workflow/requirements-document-gate.mjs';
 import { checkStakeholderAnalysis } from '../src/workflow/stakeholder-analysis-gate.mjs';
+import { findExecutionInput } from '../src/workflow/execution-input.mjs';
 import { withFix } from '../src/workflow/gate-error.mjs';
 import { WORKTREE_STAGE, stagePartsOf } from '../src/workflow/worktree-stages.mjs';
 
 const read = async (path) => { try { return await readFile(path, 'utf8'); } catch (error) { if (error.code === 'ENOENT') return null; throw error; } };
 
-export async function sectionErrors({ root, section, planSetId }) {
+export async function sectionErrors({ root, section, planSetId, request = null }) {
   const dir = join(root, 'docs/specs', planSetId);
   const requirements = await read(join(dir, 'requirements.md'));
   const analysis = await read(join(dir, 'stakeholder-analysis.md'));
@@ -19,7 +20,8 @@ export async function sectionErrors({ root, section, planSetId }) {
   for (const part of stagePartsOf(section)) {
     if (part === WORKTREE_STAGE.STAKEHOLDER_ANALYSIS) {
       if (analysis === null) { errors.push({ code: 'DOCUMENT_MISSING', why: 'stakeholder-analysis.md is missing', fix: `Write docs/specs/${planSetId}/stakeholder-analysis.md` }); continue; }
-      const verdict = checkStakeholderAnalysis({ request: '', analysis, status: 'completed', requirements, root });
+      if (typeof request !== 'string' || !request.trim()) { errors.push({ code: 'REQUEST_MISSING', why: 'The workflow request (the workflow-compose input scope) could not be read, so the analysis cannot be checked against it', fix: 'Run harness-check from the workflow root after workflow-compose has run' }); continue; }
+      const verdict = checkStakeholderAnalysis({ request, analysis, status: 'completed', requirements, root });
       errors.push(...(verdict.errors ?? []).map((error) => withFix(error, { document: 'stakeholder-analysis.md' })));
       continue;
     }
@@ -34,16 +36,16 @@ async function main(argv) {
   const arg = (name) => { const index = argv.indexOf(name); return index >= 0 ? argv[index + 1] : null; };
   const section = arg('--section');
   const root = resolve(arg('--root') ?? process.cwd());
-  let planSetId = arg('--plan-set-id');
-  if (!planSetId) {
-    const state = JSON.parse(await read(join(root, '.io/runtime/orchestrator/state.json')) ?? '{}');
-    planSetId = state?.stages?.['workflow-compose']?.plan_set_id ?? null;
-  }
+  const state = JSON.parse(await read(join(root, '.io/runtime/orchestrator/state.json')) ?? '{}');
+  const compose = state?.stages?.['workflow-compose'];
+  const planSetId = arg('--plan-set-id') ?? compose?.plan_set_id ?? null;
+  // The request the stakeholder analysis answers: the workflow input that workflow-compose recorded.
+  const request = compose?.execution_id ? await findExecutionInput(root, compose.execution_id).then(({ input }) => input.scope ?? null, () => null) : null;
   if (!section || !planSetId) {
     process.stderr.write('Usage: harness-check.mjs --section <stage-id> [--plan-set-id <id>] [--root <dir>]\n');
     return 2;
   }
-  const errors = await sectionErrors({ root, section, planSetId });
+  const errors = await sectionErrors({ root, section, planSetId, request });
   process.stdout.write(`${JSON.stringify(errors, null, 2)}\n`);
   return errors.length ? 1 : 0;
 }

@@ -196,7 +196,7 @@ export async function assertRequirementsApproval({ root, state, stage, planSetId
   // A fixed document that today's requirements-fix rules would refuse is reopened before it is approved; the approval is not recorded.
   if (stage === 'domain-model' && (!design?.execution_id || design.stale)) {
     const recheck = recheckRequirementsBeforeApproval({ root, state, planSetId });
-    if (recheck.applies && !recheck.ok) throw Object.assign(new Error(`Requirements recheck required before approval: bounded-context ${recheck.blocked_execution_id} fixed a requirements.md that no longer passes the current requirements-fix rules (${recheck.errors.length} error(s)), so the approval was not recorded and domain-model did not start. Reopen requirements-fix first: --stage-id requirements-fix --reopen-for ${recheck.blocked_execution_id}. ${recheck.reason}`), { requirements_recheck: recheck });
+    if (recheck.applies && !recheck.ok) throw Object.assign(new Error(`Requirements recheck required before approval: requirements ${recheck.blocked_execution_id} fixed a requirements.md that no longer passes the current requirements-fix rules (${recheck.errors.length} error(s)), so the approval was not recorded and domain-model did not start. Reopen requirements-fix first: --stage-id requirements-fix --reopen-for ${recheck.blocked_execution_id}. ${recheck.reason}`), { requirements_recheck: recheck });
   }
   const current = isCurrentStage(fixed) && fixed.execution_id && fixed.finished_at;
   const carried = state.requirements_approval_carried;
@@ -209,12 +209,12 @@ export async function assertRequirementsApproval({ root, state, stage, planSetId
   if (current && stage === 'domain-model' && approval?.execution_id === fixed.execution_id && typeof approval.answer === 'string') {
     const { matched, search } = await inspectUserReply({ root, text: approval.answer, since: fixed.finished_at });
     if (matched) return;
-    throw approvalRefusal(REQUIREMENTS_REFUSAL, describeReplySearch(search, { gate: `bounded-context ${fixed.execution_id} finished` }), search);
+    throw approvalRefusal(REQUIREMENTS_REFUSAL, describeReplySearch(search, { gate: `requirements ${fixed.execution_id} finished` }), search);
   }
   const fixedState = fixed ? `${fixed.status}${fixed.code ? `/${fixed.code}` : ''}${fixed.stale ? ', stale' : ''}` : 'never run';
-  if (!current) throw approvalRefusal(REQUIREMENTS_REFUSAL, `bounded-context has not fixed the current requirements (${fixedState}), so there is nothing to approve yet`);
+  if (!current) throw approvalRefusal(REQUIREMENTS_REFUSAL, `requirements has not fixed the current requirements (${fixedState}), so there is nothing to approve yet`);
   if (!approval) throw approvalRefusal(REQUIREMENTS_REFUSAL, design?.stale ? 'domain-model is stale after an upstream change and needs a new user approval of the fixed requirements; no --approval-answer was passed' : stage === 'domain-model' ? 'no --approval-answer was passed; a bare --requirements-approved flag is not approval' : `domain-model records no approval receipt for bounded-context ${fixed.execution_id}; start domain-model with the user's approval first`);
   if (stage !== 'domain-model') throw approvalRefusal(REQUIREMENTS_REFUSAL, `${stage} cannot carry the approval; only the domain-model launch records it`);
-  if (approval.execution_id !== fixed.execution_id) throw approvalRefusal(REQUIREMENTS_REFUSAL, `the approval names bounded-context ${approval.execution_id ?? 'none'} but the current fixed requirements come from ${fixed.execution_id}; ask the user to approve the current requirements`);
+  if (approval.execution_id !== fixed.execution_id) throw approvalRefusal(REQUIREMENTS_REFUSAL, `the approval names requirements ${approval.execution_id ?? 'none'} but the current fixed requirements come from ${fixed.execution_id}; ask the user to approve the current requirements`);
   throw approvalRefusal(REQUIREMENTS_REFUSAL, 'the passed --approval-answer is empty or not text');
 }
