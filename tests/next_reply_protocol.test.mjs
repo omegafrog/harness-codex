@@ -152,6 +152,46 @@ test('a question makes next ask, and a recommended reply spawns the same stage a
   assert.notEqual(again.execution_id, first.execution_id);
 });
 
+// E2E defect #9: 13 questions in one ask (~20KB) did not fit the orchestrator's tool output; next asks in batches of 4.
+const SNAPSHOT_OPTIONS = (n) => [
+  { id: 'discard_with_message', label: `저장하지 않고 실패 문구만 보여 준다 ${n}`, consequence: '실패한 글은 목록에 남지 않고 입력한 내용도 화면에 남지 않는다', evidence: [], effect: '실패 문구가 나오고 입력한 내용은 지워진다', example: '긴 글을 쓰던 회원이 저장에 실패하면 실패 문구만 보고 처음부터 다시 쓴다', excludes: [], scope_effect: 'within' },
+  { id: 'keep_input', label: `입력한 내용을 화면에 남기고 다시 저장을 누르게 한다 ${n}`, consequence: '실패한 글은 저장되지 않고 회원이 같은 내용으로 다시 저장할 수 있다', evidence: [], effect: '실패 문구와 함께 입력 칸의 내용이 그대로 남는다', example: '긴 글을 쓰던 회원이 저장에 실패하면 같은 글을 두고 저장을 다시 누른다', excludes: [], scope_effect: 'within' },
+];
+const thirteen = () => Array.from({ length: 13 }, (_, i) => ({ question_id: `q${i + 1}`, title: `글 저장이 서버 오류 등으로 실패하면 어떻게 하는가 ${i + 1}`, context: { settled_rules: ['EX-03 로그인하지 않은 방문자가 글을 쓰려 하면 글이 저장되지 않고 쓰기가 거절된다', 'EX-08 내용이 비어 있는 글을 쓰면 글이 저장되지 않고 쓰기가 거절된다'], why_now: '저장 실패 결과가 정해져야 BIZ-04 실패 축과 AC-04를 확정할 수 있다' }, options: SNAPSHOT_OPTIONS(i + 1), recommended_option_id: 'discard_with_message', rationale: '요청에 없는 재시도 흐름을 만들지 않고 실패 결과만 정하는 기본값이다', decision_kind: null }));
+
+test('13 questions are asked in batches of 4, 4, 4, 1 and only the last reply relaunches with all 13 answers', async (t) => {
+  const { workspace, submitStage, specPath } = await consumerWorkflow(t, REQUEST);
+  const first = harness(workspace, ['next']);
+  assert.equal(bindAs(workspace, first.execution_id).status, 0);
+  await submitStage({ stage: first.stage_id, started: first }, { status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '질문 13건', files: { [specPath('stakeholder-analysis.md')]: stakeholderAnalysisDocument(REQUEST) }, questions: thirteen() });
+  const sizes = [];
+  let step = harness(workspace, ['next']);
+  const seen = [];
+  for (const [index, size] of [[1, 4], [2, 4], [3, 4], [4, 1]]) {
+    assert.equal(step.kind, 'ask', JSON.stringify({ ...step, conversation: undefined }).slice(0, 1500));
+    assert.deepEqual(step.batch, { index, total: 4 });
+    assert.equal(step.questions.length, size);
+    const raw = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness.mjs'), 'next'], { cwd: workspace, encoding: 'utf8' }).stdout;
+    sizes.push(Buffer.byteLength(raw));
+    assert.ok(Buffer.byteLength(raw) < 8 * 1024, `next ask output is ${Buffer.byteLength(raw)} bytes`);
+    seen.push(...step.questions.map((q) => q.question_id));
+    const text = `${index}번째 묶음은 추천대로`;
+    await codexUserPrompt(workspace, text, { prefix: '' });
+    if (index === 2) step = harness(workspace, ['reply', '--text', text, '--choices', JSON.stringify(step.questions.map((q) => ({ question_id: q.question_id, option_id: 'keep_input' })))]);
+    else step = harness(workspace, ['reply', '--text', text, '--intent', 'recommended']);
+    if (index < 4) assert.equal((await state(workspace)).stages.discover.execution_id, first.execution_id, 'a partial reply does not relaunch the worker');
+  }
+  assert.deepEqual(seen.map((id) => id.split(':').pop()), thirteen().map((q, i) => String(i + 1)), 'every question is asked once, in order');
+  assert.equal(step.kind, 'spawn', JSON.stringify(step).slice(0, 500));
+  assert.equal(step.stage_id, 'discover');
+  assert.notEqual(step.execution_id, first.execution_id);
+  const input = JSON.parse(await readFile(join(workspace, '.io/runtime/executions', step.execution_id, 'decision-answers.json'), 'utf8').catch(() => 'null'))
+    ?? JSON.parse(await readFile(join(workspace, '.io/runtime/executions', first.execution_id, 'decision-answers.json'), 'utf8'));
+  assert.equal(input.length, 13, JSON.stringify(input).slice(0, 500));
+  assert.match(input.find((a) => a.question_id.endsWith(':5')).answer, /입력한 내용을 화면에 남기고/);
+  assert.match(input.find((a) => a.question_id.endsWith(':13')).answer, /저장하지 않고/);
+});
+
 test('the legacy harness-stage prompt still launches through admission', async (t) => {
   const { workspace } = await consumerWorkflow(t, REQUEST, { provider: 'claude-code' });
   const { admitStageDispatch } = await import(join(workspace, '.harness/src/workflow/claude-stage-dispatch.mjs'));

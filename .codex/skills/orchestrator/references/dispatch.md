@@ -8,7 +8,7 @@ stage 실행은 `node .harness/scripts/harness.mjs next`가 정한다. orchestra
 
 ## 결과 처리
 
-결과 판정·기록·후속 stage 선택은 실행기가 한다. orchestrator는 다음 `next`의 `kind`만 따른다. `ask`는 한국어로 그대로 보여 주고 사용자 답을 `harness.mjs reply`로 넘긴다. `recover`는 반환된 `next`를 따른다.
+결과 판정·기록·후속 stage 선택은 실행기가 한다. orchestrator는 다음 `next`의 `kind`만 따른다. `ask`는 한국어로 그대로 보여 주고 사용자 답을 `harness.mjs reply`로 넘긴다. 묶음(`batch`)으로 나뉜 질문은 묶음마다 `ask`/`reply`를 반복한다. `recover`는 반환된 `next`를 따른다.
 
 ## UI 적용과 보류
 

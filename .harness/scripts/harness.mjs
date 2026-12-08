@@ -13,7 +13,8 @@ import { PRE_SPEC_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES
 import { publicationDone, publishAfterApproval } from '../src/workflow/runner-publication.mjs';
 import { resolveCommandContext } from '../src/workflow/cli-context.mjs';
 import { recheckRequirementsBeforeApproval, requirementsRecheckFeedback } from '../src/workflow/requirements-document-gate.mjs';
-import { continuesWithoutApproval } from '../src/workflow/stage-cli.mjs';
+import { compactQuestions, continuesWithoutApproval } from '../src/workflow/stage-cli.mjs';
+import { waitingQuestions } from '../src/workflow/answer-text.mjs';
 import { nextReadyTicket } from '../src/workflow/tickets-json.mjs';
 import { DEAD_WORKER_FEEDBACK, DEAD_WORKER_QUIET_MS, MAX_WORKER_REPAIRS, nextLaunchPath, readRecords, transcriptApiError, workerTranscriptPath, writeRecord } from '../src/workflow/claude-stage-dispatch.mjs';
 
@@ -124,7 +125,10 @@ async function rebindOrchestrator() {
 function conversation() {
   const last = readJson(lastReplyPath);
   const pending = readJson(pendingPath);
-  return { last_ask: pending || last?.asked || null, last_reply: last?.reply || null, handled_as: last?.handled_as || null };
+  const asked = pending || last?.asked || null;
+  // Only what identifies the ask: the full questions are in the ask itself, and repeating them doubled the output.
+  const last_ask = asked && { stage_id: asked.stage_id ?? null, ...(asked.summary ? { summary: asked.summary } : {}), ...(asked.code ? { code: asked.code } : {}), ...(asked.batch ? { batch: asked.batch } : {}), questions: (asked.questions || []).map((question) => question.title ?? question.question_id) };
+  return { last_ask, last_reply: last?.reply || null, handled_as: last?.handled_as || null };
 }
 
 // Whether the bound worker of a running stage ended without a result: an API error, a quiet transcript, or a finished run.
@@ -216,7 +220,27 @@ function afterFinish(stageId, finished) {
   }
   const stored = readJson(entry?.result_ref ? resolve(entry.result_session_directory || io, entry.result_ref) : '');
   const result = stored?.result || stored || finished.result || {};
-  return ask({ stage_id: stageId, status: entry?.status ?? finished.status, code: entry?.code ?? finished.code, summary: result.summary ?? finished.result?.summary ?? finished.summary ?? '', questions: result.questions ?? finished.result?.questions ?? [], artifacts: result.artifacts ?? finished.artifacts ?? [], instruction: 'Show the questions in Korean, then run `node .harness/scripts/harness.mjs reply --text <verbatim> (--intent approve|recommended | --choices <JSON>)`.' });
+  const questions = result.questions ?? finished.result?.questions ?? [];
+  const base = { stage_id: stageId, status: entry?.status ?? finished.status, code: entry?.code ?? finished.code, summary: result.summary ?? finished.result?.summary ?? finished.summary ?? '', artifacts: result.artifacts ?? finished.artifacts ?? [] };
+  if (!questions.length) return ask({ ...base, questions: [], instruction: 'Show the summary in Korean, then run `node .harness/scripts/harness.mjs reply --text <verbatim> (--intent approve | --revise-text <verbatim> --revise-stage <stage-id>)`.' });
+  return ask({ ...base, ...questionBatch(stageId, state, questions) });
+}
+
+// E2E defect #9: the questions go out at most QUESTION_BATCH at a time, so one ask fits one AskUserQuestion call and stays
+// small enough to read inline. Answers of a batch are stored as pending answers; the worker is relaunched with all of them
+// only after the last batch is answered (the existing answer path).
+const QUESTION_BATCH = 4;
+function questionBatch(stageId, state, questions) {
+  const answered = new Set(waitingQuestions(root, state, stageId)?.answered || []);
+  const open = questions.filter((question) => !answered.has(question.question_id));
+  const batch = open.slice(0, QUESTION_BATCH);
+  const total = Math.ceil(questions.length / QUESTION_BATCH);
+  const index = Math.min(total, Math.floor((questions.length - open.length) / QUESTION_BATCH) + 1);
+  return {
+    questions: compactQuestions(batch),
+    batch: { index, total },
+    instruction: `Show these questions in Korean (batch ${index} of ${total}; one AskUserQuestion call), then run \`node .harness/scripts/harness.mjs reply --text <verbatim> (--intent recommended | --choices <JSON>)\` for this batch only.`,
+  };
 }
 
 async function next() {
@@ -280,6 +304,15 @@ function replyOf(args) {
   return { text: value('--text') ?? value('--revise-text'), intent: value('--intent') ?? (choices !== null ? 'choices' : value('--revise-stage') ? 'revise' : null), choices, revise_stage: value('--revise-stage') };
 }
 
+// `recommended` on a question batch means the recommended option of each question in that batch, not of every open question.
+function batchAnswerArgs(asked, args) {
+  const declared = replyOf(args);
+  if (!asked?.batch || declared.intent !== 'recommended' || declared.revise_stage) return args;
+  const choices = (asked.questions || []).map((question) => ({ question_id: question.question_id, option_id: (question.options || []).find((option) => option.recommended)?.id }));
+  if (choices.some((choice) => !choice.option_id)) return args;
+  return ['--text', declared.text, '--choices', JSON.stringify(choices)];
+}
+
 async function reply(args) {
   const asked = readJson(pendingPath);
   if (asked?.code === 'GATE_REPAIR_EXHAUSTED') {
@@ -292,7 +325,7 @@ async function reply(args) {
     if (readState()?.stages?.[asked.stage_id]?.status === 'running') native(['fail', '--execution-id', asked.execution_id, '--reason', 'user stopped after gate repair exhausted']);
     return recover('STOPPED_BY_USER', `${asked.stage_id} was stopped by the user after repeated gate rejections.`, 'Tell the user the workflow is paused; when they want to continue, run `node .harness/scripts/harness.mjs next`.');
   }
-  const run = native(['answer', ...args]);
+  const run = native(['answer', ...batchAnswerArgs(asked, args)]);
   writeJson(lastReplyPath, { at: new Date().toISOString(), asked, reply: replyOf(args), handled_as: run.ok ? { status: run.out.status ?? null, stage_id: run.out.stage_id ?? asked?.stage_id ?? null } : { status: 'rejected', reason: String(run.out?.message || run.error).slice(0, 500) } });
   if (!run.ok) return recover('ANSWER_FAILED', run.out?.message || run.error, 'Ask the user again or run `node .harness/scripts/harness.mjs next`.');
   try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ }

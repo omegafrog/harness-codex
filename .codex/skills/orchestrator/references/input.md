@@ -4,7 +4,7 @@
 
 ## 사용자 답변으로 재개
 
-`kind: ask`의 질문·선택지·추천안을 한국어로 그대로 보여 주고 멈춘다. 사용자 대신 답하지 않는다. 사용자가 답하면 원문을 `node .harness/scripts/harness.mjs reply --text '<사용자 답 원문>'`으로 넘긴다. 선택지 답은 `--choices '<JSON>'`, 추천안 수용은 `--intent recommended`를 붙인다. 끝난 stage에 대한 수정 요청은 `--revise-text '<사용자 답 원문>' --revise-stage <stage-id>`로 넘긴다. “모두 추천” 같은 일괄 답변은 사용자에게 제시된 질문 묶음에만 적용한다.
+`kind: ask`의 질문·선택지·추천안을 한국어로 그대로 보여 주고 멈춘다. 사용자 대신 답하지 않는다. 사용자가 답하면 원문을 `node .harness/scripts/harness.mjs reply --text '<사용자 답 원문>'`으로 넘긴다. 선택지 답은 `--choices '<JSON>'`, 추천안 수용은 `--intent recommended`를 붙인다. 끝난 stage에 대한 수정 요청은 `--revise-text '<사용자 답 원문>' --revise-stage <stage-id>`로 넘긴다. “모두 추천” 같은 일괄 답변은 사용자에게 제시된 질문 묶음에만 적용한다. 질문이 많으면 실행기가 최대 4개씩 묶어 `batch: {index, total}`과 함께 묻는다. `reply`는 현재 묶음의 답만 기록하고, 남은 묶음은 다음 `ask`로 이어진다. 마지막 묶음까지 답해야 worker가 모든 답을 받아 다시 실행된다.
 
 ## 사용자 승인 답변 전달
 
