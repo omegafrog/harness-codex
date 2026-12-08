@@ -22,7 +22,7 @@ test('tactical implementation is ordered after completed tactical design and rem
   assert.deepEqual(TACTICAL_IMPLEMENTATION_STAGES, ['tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'to-ticket', 'tracker-publish', 'tactical-code']);
   assert.ok(TACTICAL_IMPLEMENTATION_STAGES.every((stage) => Object.values(WORKTREE_STAGE).includes(stage)));
   assert.ok(TACTICAL_IMPLEMENTATION_STAGES.every((stage) => !PRE_SPEC_STAGES.includes(stage)));
-  assert.match(tacticalImplementationOrderViolation({}, 'tactical-technology'), /requires completed\/OK tactical design stage domain-model/);
+  assert.match(tacticalImplementationOrderViolation({}, 'tactical-technology'), /requires completed\/OK tactical design stage tactical-design/);
   const designed = Object.fromEntries(TACTICAL_DESIGN_STAGES.map((stage) => [stage, { status: 'completed', code: 'OK', merged_duties: true }]));
   assert.equal(tacticalImplementationOrderViolation(designed, 'tactical-technology'), null);
   assert.match(tacticalImplementationOrderViolation(designed, 'tactical-code'), /cannot start before tactical-technology/);
@@ -238,10 +238,10 @@ test('installed prepare command enforces the tactical implementation order', asy
   const first = JSON.parse(prepare('tactical-technology'));
   assert.equal(first.input.context.stage_id, 'tactical-technology');
   const staleState = JSON.parse(await readFile(statePath, 'utf8'));
-  staleState.stages['context-boundary'].status = 'blocked';
-  staleState.stages['context-boundary'].code = 'DEPENDENCY_INCOMPLETE';
+  staleState.stages['tactical-design'].status = 'blocked';
+  staleState.stages['tactical-design'].code = 'DEPENDENCY_INCOMPLETE';
   await writeFile(statePath, JSON.stringify(staleState, null, 2) + '\n');
-  assert.throws(() => execFileSync(process.execPath, [join(flow.workspace, '.harness/scripts/harness-native-stage.mjs'), 'start', '--root', flow.workspace, '--worktree-ref', flow.tree.worktree_ref, '--execution-id', first.input.execution_id], { cwd: flow.workspace, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }), (error) => /tactical-technology requires completed\/OK tactical design stage context-boundary/.test(error.stderr));
+  assert.throws(() => execFileSync(process.execPath, [join(flow.workspace, '.harness/scripts/harness-native-stage.mjs'), 'start', '--root', flow.workspace, '--worktree-ref', flow.tree.worktree_ref, '--execution-id', first.input.execution_id], { cwd: flow.workspace, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }), (error) => /tactical-technology requires completed\/OK tactical design stage tactical-design/.test(error.stderr));
   assert.notEqual(JSON.parse(await readFile(statePath, 'utf8')).stages['tactical-technology']?.status, 'running', 'start rechecks tactical design and claims nothing after an upstream revision');
 });
 
