@@ -5,6 +5,10 @@
       "section": "공통",
       "rule": "setup의 질문·수신·완료 판정은 `.harness/src/workflow/setup-answers.mjs`와 `harness-setup.mjs`가 소유한다.",
       "enforcement": "setup의 질문·수신·완료 판정은 `.harness/src/workflow/setup-answers.mjs`와 `harness-setup.mjs`가 소유한다. 현재 배치 생성 후 실제 접수된 rollout 호출의 인자를 대조해 호출 ID와 항목 대응을 고정하고, 해당 폼에서 표시한 질문의 답만 누적한다. 다른 호출·중단 후 응답은 진행 근거로 쓰지 않으며 `can_continue`가 참일 때만 다음 CLI 실행을 허용한다. 설치·갱신은 기존 managed asset 탐색으로 helper·스킬 참조를 배포하고 Doctor는 helper/CLI 누락을 진단한다. `tests/setup_configuration.test.mjs`가 실제 관측한 UI 형식의 fixture로 부분·역순·중복·마지막 답·조건부 생략·최종 확인·중단·Git 가시성을 검증한다. 사용자 설명 요청에 먼저 답하기와 실제 응답을 CLI로 전달하기는 스킬의 수동 실행 규칙이며 hook 자동 수신이나 live UI 정상 진행을 이 회귀만으로 증명하지 않는다.",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "checks": [
         ".harness/scripts/harness-setup.mjs",
         ".harness/src/workflow/setup-answers.mjs"
@@ -18,6 +22,10 @@
       "section": "공통",
       "rule": "stage 완료는 서브에이전트 도구가 알리며 정상 실행 중 폴링 금지와 중단 요청 유지는 orchestrator와 `orchestrator/references/dispatch.md`의 의미적 실행 규칙이다.",
       "enforcement": "stage 완료는 서브에이전트 도구가 알리며 정상 실행 중 폴링 금지와 중단 요청 유지는 orchestrator와 `orchestrator/references/dispatch.md`의 의미적 실행 규칙이다. 작업자 제출은 `receive_command`의 표준 입력으로 받는다. 입력 없이 실행한 Codex orchestrator 대화에는 `harness-native-stage.mjs receive`가 완료된 작업자 자신의 transcript에서 최종 JSON 하나를 읽고(`readNativeCodexSubmission`), 작업자가 실행 중이거나 JSON 없이 끝났거나 실패·중단됐으면 `WORKER_NOT_FINISHED`·`NATIVE_OUTPUT_EMPTY`·`WORKER_FAILED`·`WORKER_INTERRUPTED`와 지원되는 복구(`fail --reason` 뒤 `--feedback` 재`launch`)를 안내한다. SubagentStop hook이 이미 기록한 completed·waiting 실행에 `finish`를 다시 실행하면 gate·기록 없이 같은 compact 결과를 읽기 전용으로 반환하고(`NOT_RUNNING` 아님), 작업자 `receive`는 바인딩된 thread id와 `CODEX_THREAD_ID`가 같을 때 할당된 `/root/<task_name>`도 같은 작업자로 받는다(`receiveAgentMatches`). 작업자가 없으면 `finish`는 `NOT_BOUND`(작업자 시작과 `fork_turns: \"none\"` 안내), 출력이 없으면 `WORKER_OUTPUT_MISSING`을 반환하며 FORMAT_ERROR로 취급하지 않는다. Codex 설정의 폐기된 `[features].multi_agent`는 Doctor가 `codex_multi_agent_feature_deprecated` 경고로 보고하며 Harness는 이 키를 쓰거나 사용자 설정을 수정하지 않는다. `tests/stage_cli_output.test.mjs`·`tests/native_context_attestation.test.mjs`·`tests/codex_multi_agent_deprecation.test.mjs`가 실제 rollout 형식의 fixture로 검사한다. Spec `begin`은 확정 상태·intent 필드·위임 근거를, GitHub plan `begin`과 planning check는 필수 Issue 초안을 검사한다. 독립 리뷰와 최종 결과 검증은 계속 필요하다. 회귀 근거는 `tests/intent_and_excess_guidance.test.mjs`, `tests/plan_review_spec_paths.test.mjs`다.",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "checks": [
         ".harness/scripts/harness-native-stage.mjs"
       ],
@@ -34,6 +42,10 @@
       "section": "공통",
       "rule": "stage 작업자는 자신이 소유한 문서를 정본 경로에 직접 쓴다(ADR-016 D2). `harness-write-guard.mjs`의 PreToolUse 검사가 stage 소유가 아닌 경로를 거부하고 `write-structure.mjs`가 쓰는 시점에 구조를 검사한다(D6). `start`가 변경 파일 baseline을 기록하고, `finish`가 `unownedStageChanges`로 시작 이후 바뀐 문서 중 다른 stage 소유인 것을 `stage_document_ownership_check`로 거부한다.",
       "enforcement": "stage 작업자는 자신이 소유한 문서를 정본 경로에 직접 쓴다(ADR-016 D2). `harness-write-guard.mjs`의 PreToolUse 검사가 stage 소유가 아닌 경로를 거부하고 `write-structure.mjs`가 쓰는 시점에 구조를 검사한다(D6). `start`가 변경 파일 baseline을 기록하고, `finish`가 `unownedStageChanges`로 시작 이후 바뀐 문서 중 다른 stage 소유인 것을 `stage_document_ownership_check`로 거부한다. 별도 작성 에이전트(`stage_document_writer`)와 그 명령은 없고, 폐기된 명령은 `next`를 가리키는 오류를 낸다. D2 이전에 시작한 실행의 draft는 `finish`가 `stageDocumentBatch`·`writeStageDocumentBatch`로 한 번 반영한다. `tests/direct_stage_writes.test.mjs`가 검사한다. 작성된 문장의 품질은 리뷰와 사용자가 판단한다.",
+      "control": {
+        "kind": "guide",
+        "method": "computational"
+      },
       "checks": [
         ".harness/src/workflow/write-structure.mjs"
       ],
@@ -46,6 +58,10 @@
       "section": "공통",
       "rule": "workflow 호출은 target worktree의 cwd 안에서만 허용한다",
       "enforcement": "primary checkout의 workflow-compose는 새 worktree를 만들고 경로를 반환한 뒤 멈춘다. `.harness/src/workflow/cli-context.mjs`는 다른 worktree를 지정하는 `--root`·`--worktree-ref`를 거부하고, 진입 명령은 현재 워크트리에 속한 대화만 연결하고 승인 검증은 연결된 provider 대화의 사용자 입력을 확인한다. `tests/worktree_cwd_enforcement.test.mjs`는 installed consumer의 main 차단·local prepare/runner·update·Doctor·Git 가시성을 검사한다",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "실제 Codex 대화의 cwd 변경과 자동 결과 알림 후 사용자 동작은 fixture만으로 증명하지 않음",
       "checks": [
         ".harness/src/workflow/cli-context.mjs"
@@ -59,6 +75,10 @@
       "section": "공통",
       "rule": "stage 전이는 provider 중립 append-only 이벤트 로그에 기록된다",
       "enforcement": "`recordExecutionState`가 전이마다 `.io/runtime/orchestrator/events.jsonl`에 러너가 아는 사실(`stage_started`·`worker_bound`·`stage_finished`·`stage_reopened`·`stage_released`)만 `seq`와 함께 추가한다. `replayStages`가 state.json 투영(status·code·execution_id·native_agent_id·attempts 수)을 재현하고 `tests/stage_events.test.mjs`가 일치를 강제한다. 복구 코드는 아직 로그를 읽지 않는다",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "기록은 best-effort다. 쓰기 실패는 전이를 막지 않고 다음 성공 append에 `log_gap`으로 보고되며, 재생은 gap·seq 불연속에서 `complete:false`를 반환한다. 마지막 줄이 잘리면 건너뛰고 손상으로 표시한다. 로그가 없는 기존 workspace는 그대로 동작한다",
       "checks": [],
       "tests": [
@@ -70,6 +90,10 @@
       "section": "공통",
       "rule": "실행 경로와 발행 본문의 실행 정보는 agent가 선택하지 않고 정적 실행기가 생성한다",
       "enforcement": "`resolveExecutionWorkspace`가 정본 worktree.json과 Git root/common/등록/branch를 검증하고 stage 입력·plan-review에 주입한다. 발행 입력 준비기와 publication publish가 본문 파일을 생성하며 최종 Project body를 비교한다. `tests/execution_workspace.test.mjs`는 설치 consumer에서 main 유도·입력 변조·본문 변조·branch 불일치·업무 파일 보존과 Git 가시성을 검사한다",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "구형 승인 plan의 경로 문자열은 표시 이력만 보존하며 실행 입력으로 쓰지 않음. 본문 업무 의미는 독립 리뷰가 판단",
       "checks": [],
       "tests": [
@@ -81,6 +105,10 @@
       "section": "공통",
       "rule": "Spec 밖 동작은 자동 수정·확대되지 않고 사용자 유지/제거 결정을 받는다",
       "enforcement": "`.harness/src/wrapper/repair.mjs`의 `classifyReviewFindings`·`reserveImplementationRepair`가 `unplanned_additions` 신고, `basis` 인용 대조, 답변 기록을 강제하고 `tests/review_scope_guard.test.mjs`가 검사한다",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "인용이 실제로 그 수정을 요구하는지, diff의 숨은 추가를 찾았는지는 reviewer의 의미 판단이다. 실제 문서에 있는 관련 문장을 인용하면 기계 검사는 통과한다. `rule_impact`의 정직성은 reviewer가 검토하며 기계 검사는 표시값만 본다. `failure_scenario`는 존재와 ID만 검사하며 시나리오의 타당성은 reviewer와 사용자가 판단한다. 규칙의 `의도`·`충분한 수준`은 Spec·plan 리뷰가 확인한다",
       "checks": [
         ".harness/src/wrapper/repair.mjs"
@@ -94,6 +122,10 @@
       "section": "공통",
       "rule": "Codex linked worktree의 worker가 `.git`에 쓸 수 없어도 구현 commit이 끊기지 않는다",
       "enforcement": "`.harness/src/workflow/stage-commit.mjs`가 `commit_request`의 경로만 sandbox 밖에서 commit하고 `tests/review_scope_guard.test.mjs`가 검사한다",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "worker가 파일 목록을 정확히 쓰는지는 리뷰가 확인한다",
       "checks": [
         ".harness/src/workflow/stage-commit.mjs"
@@ -107,6 +139,10 @@
       "section": "공통",
       "rule": "구현 폭이 넓은 규칙과 기능은 의도·충분한 수준·출처를 기록하고, 위임 결정은 실제 사용자 답변을 근거로 한다",
       "enforcement": "`.harness/src/workflow/spec-review.mjs`의 `intentIssues`·`decisionsWithoutDelegation`이 `inspectSpecReviews`를 통해 Spec 완료와 계획 인계를 막고 `tests/review_scope_guard.test.mjs`가 검사한다",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "규칙 판별은 키워드 기반이며 필드 존재만 검사한다. 요청 해석·추정이라는 출처만으로 사용자 질문을 강제하지 않는다. 해석의 근거·승인 오기재, 충분한 수준의 관찰 가능성, 작업 없이는 실패하는 UC/BR/AC·공통 기본선의 타당성은 Spec·plan·구현 reviewer가 판단한다. 위임 검사는 `answers.json` 언급만 확인하며 그 답변의 의미는 검증하지 않는다",
       "checks": [
         ".harness/src/workflow/spec-review.mjs"
@@ -120,6 +156,10 @@
       "section": "공통",
       "rule": "질문 답변은 승인과 같은 소유자 transcript 증거를 요구한다",
       "enforcement": "`harness-native-stage.mjs answer`(Claude `harness-stage: answer`·`recommended`도 같은 경로)가 `resolveReplyTarget`의 대기 stage `since`(질문 제시 시각) 이후 사용자 메시지 중 `--text`와 정확히 같은 것을 `inspectUserReply`로 확인하고 없으면 `ANSWER_REFUSED`로 기록하지 않는다. `tests/answer_text.test.mjs`가 검사한다",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "증거는 작성자·시각·workspace만 증명하며 답변의 의미(intent·choices)는 orchestrator가 선언한다",
       "checks": [
         ".harness/scripts/harness-native-stage.mjs"
@@ -133,6 +173,10 @@
       "section": "공통",
       "rule": "기존 implement-wrapper는 split plan을 하나씩 구현하고 통합 Spec 리뷰 뒤 최종 E2E 시나리오의 사용자 승인을 받으며 실패 시 자동 수정·재실행을 멈춘다",
       "enforcement": "orchestrator의 implementation reference·implement-wrapper·e2e-test·runner 지침; `tests/implement_wrapper_consumer.test.mjs`의 신규/갱신 consumer 배포·링크·Doctor·Git 가시성 검사",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "순서·실제 승인·실패 후 조치는 agent가 준수하는 의미적 계약이며 범용 runtime 자동 gate는 아니다. 설치 검사는 실제 모델 실행의 준수 여부를 증명하지 않음",
       "checks": [],
       "tests": [
@@ -144,6 +188,10 @@
       "section": "공통",
       "rule": "workflow 입력 참조와 결과 artifact는 workspace 내부 파일 또는 디렉터리를 가리킨다",
       "enforcement": "`.harness/src/workflow/stage-runtime.mjs`의 경로·workspace 경계 검사, `tests/stage_runtime_schema_compatibility.test.mjs`의 설치 소비자 회귀",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "파일 내용을 실제로 읽는 참조는 regular file만 허용하며, 디렉터리 내용의 완전성은 artifact 작성 스킬과 리뷰어가 판단",
       "checks": [
         ".harness/src/workflow/stage-runtime.mjs"
@@ -157,6 +205,10 @@
       "section": "공통",
       "rule": "전달 workspace와 실제 Git worktree가 일치해야 한다",
       "enforcement": "`.harness/scripts/harness-workspace-preflight.mjs`, `tests/workspace_preflight.test.mjs`, dispatch의 before_dispatch hook",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "작업별로 hook/명령을 실제 실행했는지 확인 필요",
       "checks": [
         ".harness/scripts/harness-workspace-preflight.mjs"
@@ -168,6 +220,10 @@
       "section": "공통",
       "rule": "승인된 decision과 review만 인계한다",
       "enforcement": "`.harness/src/workflow/stage-gates.mjs`, `tests/decision_gate_cli.test.mjs`, `tests/workflow_system_targets.test.mjs`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "선택이 없는 경우 decision metadata는 필요하지 않으며 실제 선택·근거의 의미는 작성자와 reviewer가 판단",
       "checks": [
         ".harness/src/workflow/stage-gates.mjs"
@@ -179,6 +235,10 @@
       "section": "공통",
       "rule": "tracker 구조 입력을 검증 후 렌더한다",
       "enforcement": "`.harness/src/tracker/contracts.mjs`, `.harness/src/tracker/render.mjs`, `tests/tracker_contract.test.mjs`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "acceptance/test-contract 문자열의 의미적 요구사항 완전성은 reviewer 판단",
       "checks": [
         ".harness/src/tracker/contracts.mjs",
@@ -191,6 +251,10 @@
       "section": "공통",
       "rule": "원본 workflow가 오래된 설치 스킬을 선택하지 않는다",
       "enforcement": "`.harness/src/workflow/loader.mjs`, `tests/workflow_loader.test.mjs`의 source/consumer 우선순위 검사",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "consumer의 설치 사본 최신화는 installer update가 담당",
       "checks": [
         ".harness/src/workflow/loader.mjs"
@@ -202,6 +266,10 @@
       "section": "공통",
       "rule": "현재 저장소의 진행 중 workflow는 Codex session ID 변경과 무관하게 재개하고, 중복 stage 실행은 막는다",
       "enforcement": "`.harness/src/workflow/startup-state.mjs`, `.harness/src/workflow/stage-input.mjs`, `.harness/src/workflow/execution-state.mjs`; `tests/orchestrator_hookless_runtime.test.mjs`, `tests/stage_runtime.test.mjs`, installed-consumer case in `tests/installer_update.test.mjs`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "같은 저장소에 여러 활성 workflow가 있으면 orchestrator가 정확한 대상을 판단해야 함; 다른 Git common directory나 검증되지 않은 worktree는 계속 차단",
       "checks": [
         ".harness/src/workflow/execution-state.mjs",
@@ -217,6 +285,10 @@
       "section": "공통",
       "rule": "stage 결과는 실제 native 서브에이전트에 연결하고 형식을 검증해 terminal 상태로 기록한다. 명령 출력은 다음 단계에 필요한 값만 담고(`--verbose`가 전체), 모든 오류는 `why`와 `next`(명령) 또는 `user_decision`을 가진 JSON 하나다",
       "enforcement": "`.harness/scripts/harness-native-stage.mjs`, `.harness/src/workflow/output-schema.mjs`, `.harness/src/workflow/stage-checkpoint.mjs`, `.harness/src/workflow/stage-cli.mjs`; `tests/worktree_record_contract.test.mjs`, `tests/stage_cli_output.test.mjs`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "실제 CLI별 서브에이전트 도구의 실행 및 메시지 전달은 별도 검증이 필요하다",
       "checks": [
         ".harness/scripts/harness-native-stage.mjs",
@@ -234,6 +306,10 @@
       "section": "공통",
       "rule": "workflow completion은 소유 linked worktree를 제거하지 않고 완료 산출물과 등록을 보존한다",
       "enforcement": "`.harness/src/workflow/completion.mjs`의 canonical worktree identity 검사와 `worktree_retained` receipt; `tests/workflow_completion_retention.test.mjs`의 installed consumer gate·worktree 등록·Git 가시성 검사",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "`finish`에 의한 명시적 삭제는 사용자의 별도 요청이며 이 완료 gate의 일부가 아님",
       "checks": [
         ".harness/src/workflow/completion.mjs"
@@ -247,6 +323,10 @@
       "section": "공통",
       "rule": "스킬의 supporting reference도 갱신된다",
       "enforcement": "`.harness/src/installer/update.mjs`, `tests/installer_update.test.mjs`의 reference 배포·변경·충돌 보존 검사",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "로컬 수정 충돌은 자동 덮어쓰지 않음",
       "checks": [
         ".harness/src/installer/update.mjs"
@@ -258,6 +338,10 @@
       "section": "공통",
       "rule": "checkpoint가 손상된 journal을 완료 증거로 사용하지 않고 status-only handoff에서 측정·추적 증거를 보존한다",
       "enforcement": "`.harness/src/wrapper/checkpoint.mjs`, `tests/wrapper_checkpoint.test.mjs`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "measurements 값의 사실성·조건 동등성은 별도 검증 필요; 명시적 evidence 필드 교체는 허용",
       "checks": [
         ".harness/src/wrapper/checkpoint.mjs"
@@ -269,6 +353,10 @@
       "section": "공통",
       "rule": "업무 규칙은 선언된 owner에서 보호한다",
       "enforcement": "`ddd-design/references/model-continuity.md`, Spec reviewer의 실제 source/caller/우회 경로 검토와 프로젝트별 domain/dependency 검사",
+      "control": {
+        "kind": "sensor",
+        "method": "inferential"
+      },
       "limit": "범용 JavaScript 구조 검사로 DDD 의미를 자동 판정하지 않음",
       "checks": [],
       "tests": []
@@ -278,6 +366,10 @@
       "section": "공통",
       "rule": "승인된 구형 경로 제거를 실제 파일로 확인한다",
       "enforcement": "`.harness/src/gates/lifecycle.mjs`의 `retirement`, wrapper completion의 실제 workspace 검사, `tests/lifecycle_gates.test.mjs`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "제거 목록은 승인된 canonical plan의 `## 제거 대상` 절에서 읽으며 자동 추론하지 않음(`implement-wrapper` 최종 gate는 `.harness/src/workflow/implementation-completion.mjs`, `tests/implement_wrapper_completion.test.mjs`); 용어의 의미와 호환 예외는 독립 리뷰가 판단; 옵션 없는 legacy 직접 API는 기존 동작",
       "checks": [
         ".harness/src/gates/lifecycle.mjs",
@@ -292,6 +384,10 @@
       "section": "공통",
       "rule": "성능 개선은 실제 작업·오류·조건·편차로 뒷받침한다",
       "enforcement": "`evaluate-harness/references/measurement.md`, plan의 실행 증거 계약, Standards/Spec review",
+      "control": {
+        "kind": "sensor",
+        "method": "inferential"
+      },
       "limit": "측정 계약은 자동 통계 gate가 아니며 raw 결과 확인 필요",
       "checks": [],
       "tests": []
@@ -301,6 +397,10 @@
       "section": "공통",
       "rule": "blind 실험은 신원과 rubric 누출을 확인한다",
       "enforcement": "`evaluate-harness/references/blinded-comparison.md`",
+      "control": {
+        "kind": "guide",
+        "method": "inferential"
+      },
       "limit": "기존 suite 실행이 자동 blind가 되지 않으며 coordinator의 사전 확인 필요",
       "checks": [],
       "tests": []
@@ -310,6 +410,10 @@
       "section": "공통",
       "rule": "E2E 선택과 dynamic agent oracle은 필요한 경로에만 둔다",
       "enforcement": "`.harness/internal-skills/e2e-test/references/verification-policy.md`, to-ticket/implement/runner 지침",
+      "control": {
+        "kind": "guide",
+        "method": "inferential"
+      },
       "limit": "의미적 수동 정책이다. 자동 runtime 판정/집행은 없다. Plan·Spec·oracle·budget을 사전 검토하고 결과 증거를 대조한다",
       "checks": [],
       "tests": []
@@ -319,6 +423,10 @@
       "section": "공통",
       "rule": "Harness 갱신 후 정리는 설치 산출물과 프로젝트 변경을 구분하고 미커밋 준비 문서를 보존한다",
       "enforcement": "`AGENTS.md`, `setup/SKILL.md`, `implement/GUIDE.md`의 정리 절차; 설치형 Harness 경로는 `git check-ignore -v`로 확인",
+      "control": {
+        "kind": "guide",
+        "method": "inferential"
+      },
       "limit": "`.gitignore`/`.git/info/exclude`는 tracked modifications를 보호하지 않으므로 변경·미추적 파일 백업과 소유권 분류는 정리 주체가 확인한다",
       "checks": [],
       "tests": []
@@ -328,6 +436,10 @@
       "section": "공통",
       "rule": "요구사항 흐름은 stage별로 `requirements.md`를 이어서 채우고, 사용자가 정한 항목만 담으며 coverage gate를 통과해야 `fixed`가 된다(`requirements-fix`가 컨텍스트 소속을 뺀 행을, 마지막 `bounded-context`가 전체를 확인하고 확정). stage 순서·commit 대상·다이어그램 렌더는 실행기와 도구가 확인한다",
       "enforcement": "`.harness/src/workflow/worktree-stages.mjs`의 `REQUIREMENTS_STAGES`가 순서의 단일 정본, `stage-commit.mjs`가 stage별 문서(`docs/specs/<plan-set-id>`, `bounded-context`는 `CONTEXT-MAP.md`, `ubiquitous-language`는 `CONTEXT.md`)만 commit, `stage-input.mjs`가 `fixed` 문서의 재개를 사용자 수정 지시(`requirements-fix`)로 한정, `.harness/tools/plantuml-render.mjs`의 비정상 종료가 렌더 실패를 막음, `requirements-fix/references/template.md`·`coverage.md`와 stage GUIDE의 절차, `requirements-document-gate.mjs`의 BIZ 필드 중복·INV/EX/AC 형식 검사, Doctor `execution_asset_missing`, `tests/requirements_stages.test.mjs`·`tests/workflow_document_commit.test.mjs`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "항목이 사용자 결정에서 나왔는지, hotspot·분류·경계 질문이 빠짐없이 모였는지, 용어가 표대로 쓰였는지, 경계 비교가 공정했는지는 stage 서브에이전트의 수행에 맡기며 자동 판정이 없다. 리뷰와 사용자 판단이 확인한다. 결과가 \"속하는\"·\"적절한\" 같은 정의되지 않은 한정어에 달린 AC에 경계 조건이 있는지, 대상 데이터·소유자·사용자에게 보이는 정보·조회 행위·선택·판정 조건이 coverage 행대로 정해졌는지는 문서 어디에 경계가 적혔는지 문장 의미로 판단해야 하므로 오탐 없는 결정론적 검사가 없고 `requirements-fix`의 `coverage.md`와 리뷰가 확인한다. `domain-model`은 요구가 업무 사실을 말하면 단위·필드를 스스로 정하는 것이 GUIDE 규칙이다",
       "checks": [
         ".harness/src/workflow/requirements-document-gate.mjs",
@@ -346,6 +458,10 @@
       "section": "공통",
       "rule": "전술 설계는 승인된 BC별로 모델·규칙 책임·Aggregate·Application Service 및 사용 포트를 기록한다. 현재 양식은 소유 stage가 완료될 때 검사하고 `context-boundary` 완료 때 전체를 검사한다",
       "enforcement": "`TACTICAL_DESIGN_STAGES`가 순서를 정의한다. `domain-model-gate.mjs`의 `FINAL_TACTICAL_STAGE`에서 `harness-domain-model-check.mjs`와 같은 검사로 모델 필드와 메서드, 규칙 출처·소유 모델·담당 메서드, Aggregate 구성과 클래스 다이어그램, 업무별 Application Service 및 트랜잭션·인터페이스 참조를 확인한다. `harness-native-stage.mjs finish`는 실패 시 `gate_error`와 `owner_stage`를 반환한다. `execution-state.mjs`의 `recordExecutionState`도 완료 전에 검사한다. 구형 번호형 문서는 기존 판정 규칙으로 읽는다. 설치기는 GUIDE·템플릿·실행기를 관리하며 Doctor의 `execution_asset_missing`이 누락을 진단한다. `tests/domain_model_check.test.mjs`·`tests/tactical_design_stages.test.mjs`가 구형 호환과 설치본의 새 형식·Git 가시성을 확인한다",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "정체성이 업무상 필요한지, 규칙 내용이 승인된 원문과 정확히 맞는지, 트랜잭션과 외부 호출이 업무 결과를 충족하는지는 단계별 원문 대조와 리뷰에서 검토한다",
       "checks": [
         ".harness/scripts/harness-domain-model-check.mjs",
@@ -363,6 +479,10 @@
       "section": "공통",
       "rule": "전술 설계 문서는 흐름 이름의 `tactical-design.md`이며, stage 이름(`domain-model`)과 파일 이름을 혼동할 수 없다. 예전 Harness가 `domain-model.md`로 만든 진행 중 plan set은 실행기가 전술 stage를 준비할 때 이름을 바꾼다",
       "enforcement": "`.harness/src/workflow/stage-commit.mjs`의 `migrateLegacyTacticalDesign`이 `git mv`와 같은 rename을 하고(`tactical-design.md`가 이미 있거나 예전 문서가 없으면 아무것도 하지 않으며 `docs/architecture/domain-model.md`는 건드리지 않는다) `stage-input.mjs`가 전술 stage 입력을 쓰기 전에 호출한다. 다음 전술 stage commit(`commitWorkflowDocuments`, `DEPENDENCY_INCOMPLETE` 차단 commit 포함)이 rename을 commit하고 `restartDocuments`가 두 이름을 모두 되돌리며 `requirements-restart.mjs`가 rename 이전 checkpoint로의 restart와 롤백을 처리한다(`git diff --no-renames`로 옛 이름도 되돌리고, HEAD에 없는 옛 이름은 롤백 때 지운다). 이미 끝난 stage의 기록은 고치지 않고 `worktree-stages.mjs`의 `currentTacticalDesignPath`가 옛 이름의 artifact 경로를 따라가게 한다(`stage-runtime.mjs`의 `readReference`가 읽을 때, `stage-input.mjs`가 새 입력의 `input_refs`를 만들 때). 여섯 stage GUIDE와 `domain-model/references/deepening.md`가 stage는 자기 절만 쓰고 stage 이름은 stage를 가리킨다고 명시한다. 파일 이름이 그대로라 설치·갱신은 기존 managed asset 탐색으로 배포하고 Doctor 목록은 바뀌지 않으며, `tests/tactical_design_stages.test.mjs`가 설치된 consumer에서 rename·restart·`git status`·`git check-ignore -v`를 검사한다",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "사용자 지시가 stage를 가리키는지 파일을 가리키는지의 해석은 stage 서브에이전트가 GUIDE에 따라 하며 자동 판정이 없다. 두 이름이 동시에 있는 plan set은 자동으로 합치지 않는다",
       "checks": [
         ".harness/src/workflow/requirements-restart.mjs",
@@ -380,6 +500,10 @@
       "section": "공통",
       "rule": "요구사항·전술 설계 stage는 `PRE_SPEC_STAGES` 순서로 시작하고, `spec-me` stage는 폐기되어 준비와 native start에서 거부한다. 오래된 orchestrator 지침이 stage를 건너뛰거나 순서를 어기고 시작된 stage가 남아도 흐름이 복구 가능하다",
       "enforcement": "`.harness/src/workflow/worktree-stages.mjs`의 `nextRequiredPreSpecStage`·`preSpecOrderViolation`이 앞 stage의 `completed/OK`를 확인하는 단일 판정이며 `stage-input.mjs`(준비)와 `harness-native-stage.mjs start`(예약)가 같은 판정으로 거부한다. 요구사항 흐름 밖의 legacy 상태도 새 `spec-me` 실행에 사용할 수 없다. 순서를 어기고 결과 없이 남은 `running`·`failed`·`cancelled` stage는 `requirements-restart.mjs`의 `discardOutOfOrderStage`(`harness-prepare-input.mjs --discard-out-of-order true`)가 bind된 agent의 interrupted·failed 결과 또는 bind 전 claim의 transcript(그 뒤 subagent 없음, session을 연 process 없음)·native runner의 종료 기록을 확인하고 깨끗한 project worktree와 stage commit 부재를 검사한 뒤 state를 `runtime/restarts/out-of-order-*`에 보존하고 직전 완료 stage로 되돌린다. 설치·갱신은 기존 managed asset 탐색으로 배포하고 Doctor의 `worktree-stages`·`requirements-restart` 목록이 누락을 진단한다. `tests/stage_order_guard.test.mjs`는 installed consumer의 거부 메시지·`start` 우회·복구·Git 가시성을 검사한다",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "종료 증거가 Linux `/proc`의 열린 transcript와 Codex transcript 형식에 의존하며 그 외 환경은 복구를 거부한다. 결과가 이미 기록된 out-of-order stage는 자동으로 되돌리지 않고 사용자가 `--restart-requirements`나 `--user-revision`을 선택한다. 이미 결과가 기록된 legacy `spec-me` stage는 재개하지 않으며, 사용자 소유 Spec artifact는 보존한다",
       "checks": [
         ".harness/scripts/harness-native-stage.mjs",
@@ -397,6 +521,10 @@
       "section": "공통",
       "rule": "앞 stage 산출물이 부족해 `blocked` / `DEPENDENCY_INCOMPLETE`가 되면 owner를 되돌리지 않고 다시 열어 앞으로 진행하며, owner 뒤의 stale 표시가 모두 해소되기 전에는 ticket 발행·완료가 불가능하다",
       "enforcement": "`.harness/src/workflow/stage-reopen.mjs`의 `dependencyOwnerErrors`가 `harness-native-stage.mjs finish`에서 `owner_stage`·`dependency_gap` 없는 block을 반려하고, `resolveReopen`이 최신 block 결과가 그 owner를 가리킬 때만 `--reopen-for`를 허용하며 `execution-state.mjs`가 시작을 예약할 때 owner 뒤 stage 항목에 `stale`을 기록한다. `isCurrentStage`(`worktree-stages.mjs`)가 stale 결과를 `completed/OK`로 인정하지 않아 순서 guard·`tracker-publish` 승인·workflow 완료가 거부하고, 새 실행에서 처리하거나, 작업 트리와 정본 결과가 동일할 때 완료 결과에 한해 표시를 해제한다. `tests/stage_rewind.test.mjs`가 단위·설치 consumer·Doctor 조건을 확인한다. tracker-publish 이후에는 되돌아가기를 거부한다",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "checks": [
         ".harness/scripts/harness-native-stage.mjs",
         ".harness/src/workflow/execution-state.mjs",
@@ -412,6 +540,10 @@
       "section": "공통",
       "rule": "같은 (blocked stage, owner stage) 쌍의 handback이 owner가 이미 다시 실행·완료한 gap id만 다시 지적하면 사용자 결정 없이 owner를 다시 열 수 없다",
       "enforcement": "`stage-reopen.mjs`의 `recordReopen`이 handback마다 gap의 구조 id(AS·INV·BIZ·EX·AC-n, `BC 이름`)를 `reopen_counts[쌍].gap_ids`에 저장하고, `resolveReopen`이 새 id 집합이 이전 handback의 id 합집합에 모두 포함되면 `REOPEN_REFUSED`와 `user_decision`을 반환한다. `--allow-repeated-reopen true`가 한 번만 통과시키고 blocked stage가 OK로 끝나면 `clearReopenCounts`가 함께 지운다. `tests/reopen_convergence.test.mjs`가 확인한다. 한계: id는 구조 추출이라 id 없는 서술형 gap은 이 규칙이 다루지 않고 `REOPEN_LIMIT`·`REOPEN_TOTAL_LIMIT`만 적용된다",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "checks": [
         ".harness/src/workflow/stage-reopen.mjs"
       ],
@@ -424,6 +556,10 @@
       "section": "공통",
       "rule": "답변 뒤 이어 실행의 질문 중 `follows_from`으로 이 chain의 답변된 질문 id를 모두 가리키지 않는 늦은 질문 라운드는 chain당 한 번만 통과한다",
       "enforcement": "`.harness/src/workflow/question-convergence.mjs`의 `evaluateQuestionConvergenceGate`를 `harness-native-stage.mjs finish`가 `question_convergence_check` gate로 실행한다. 두 번째 늦은 라운드는 worker가 아닌 orchestrator에게 `LATE_QUESTIONS` 오류와 두 선택지의 `user_decision`으로 거절되고(stage running, 출력 보존), 사용자 선택에 따라 `--allow-late-questions true`(기록)나 `--late-questions-as-defaults true`(worker repair feedback)로 다시 `finish`한다. 카운터는 chain 시작(reopen·revision) 기준이며 completed/OK에서 지운다. `tests/question_convergence.test.mjs`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "checks": [
         ".harness/scripts/harness-native-stage.mjs",
         ".harness/src/workflow/question-convergence.mjs"
@@ -437,6 +573,10 @@
       "section": "공통",
       "rule": "전술 설계 뒤 구현 flow는 별도 `tactical-to-code` workflow에서 technology → UI 적용 여부·설계 → API → data → `to-ticket` → `tracker-publish` → code 순서로 진행하고, 전술 설계 전체와 앞선 해당 flow stage의 `completed/OK` 없이 시작하지 않는다. `tactical-code`는 게시된 ticket 하나를 한 실행으로 구현하고(`--plan <ticket-id>`, 선행 ticket이 완료되지 않았거나 이미 완료된 ticket은 거부) commit 하나를 남기며, 모든 ticket이 tracker에서 완료되고 ticket별 실행 commit이 기록돼야 완료 gate가 통과한다. 이 flow는 `PRE_SPEC_STAGES`와 요구사항 재시작 범위 밖에 있어 전술 요구사항 재시작이 application code를 되돌리지 않는다",
       "enforcement": "`.harness/src/workflow/worktree-stages.mjs`의 `TACTICAL_IMPLEMENTATION_STAGES`·`tacticalImplementationOrderViolation`이 순서를 정하고, `stage-input.mjs`와 `harness-native-stage.mjs start`가 각각 prepare와 reservation에서 판정한다. `tactical-ui`는 적용 여부와 독립 `frontend-design` design artifact를 확인하며 하위 workflow나 자동 완료로 취급하지 않는다. `stage-input.mjs`와 `harness-native-stage.mjs start`는 `frontend: true` ticket에 대해 발행 후 같은 ticket의 frontend 구현과 visual review 순서를 확인하고, `plan-review.mjs`는 design artifact의 hash를 리뷰 입력에 포함한다. `stage-commit.mjs`가 decision document별 경로와 code stage의 exact `commit_request`를 한정하고 `output-schema.mjs`가 이를 검증한다. `tactical-tickets.mjs`가 ticket 의존 순서와 완료 상태를 읽고 `completion.mjs`가 `required_outcome`을 그 기록에서 도출한다(state 파일 값은 무시). installer managed asset discovery가 설치·갱신하며 Doctor 목록이 workflow·guide·profile 누락을 진단한다. `tests/tactical_implementation_stages.test.mjs`와 `tests/tactical_ticket_flow.test.mjs`는 installed consumer에서 순서·ticket 분할 발행·ticket별 구현·문서/code commit·ignore 및 project Git 가시성을 검사한다",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "UI 적용 여부와 frontend-design 완료 결과는 실제 사용자 요청과 별도 flow evidence로 판단한다. stage 순서 guard는 산출물의 설계 적합성이나 code quality를 판정하지 않는다.",
       "checks": [
         ".harness/scripts/harness-native-stage.mjs",
@@ -458,6 +598,10 @@
       "section": "공통",
       "rule": "요청자는 stakeholder다: 요청이 이름을 말한 기능은 확정 요구사항이고, 요청 원문에 앵커가 있는 persona 후보는 범위 밖으로 빼지 않고 묻는다",
       "enforcement": "`stakeholder-analysis-gate.mjs`가 `stakeholder-analysis`의 질문 반환·완료 때 참여자 표의 `REQUESTER`, `요청 기능` 표(요청 원문 인용, `확정`), 범위 밖 관찰의 `요청 앵커`가 요청에 없음을 검사(`harness-native-stage.mjs finish`의 `gate_error`, `recordExecutionState`). 어떤 문구가 기능인지와 후보 판단은 GUIDE 리뷰 범위",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "checks": [
         ".harness/scripts/harness-native-stage.mjs",
         ".harness/src/workflow/stakeholder-analysis-gate.mjs"
@@ -469,6 +613,10 @@
       "section": "공통",
       "rule": "행동을 바꾸는 미확정 사실(이용 조건·권한·데이터·화면 동작·외부 연동)은 요구사항 승인 전에 사용자에게 묻고 요구사항에 반영한다",
       "enforcement": "`stakeholder-analysis-gate.mjs`가 `미확정 사실` 표의 존재·`이용 조건` 행·처리와 근거 형식·완료 때 `미정` 없음·완료 때 `확정` `이용 조건` 행의 ID를 `requirements.md` 초안이 인용함(`OPEN_FACT_NOT_REFLECTED`, 인용 없이 완료한 분석의 재개는 면제)·관찰 표에 섞인 접근 불명(`OPEN_FACT_*`)을, `requirements-document-gate.mjs`가 `requirements-fix`·`bounded-context` 완료 때 `미정` 행과 반영되지 않은 `이용 조건` `확정` 행을 검사(둘 다 `harness-native-stage.mjs finish`의 `gate_error`), `stage-cli.mjs`의 승인 안내가 조건부 답변 확인을 지시, `tests/stakeholder_analysis_gate.test.mjs`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "어떤 불명이 행동을 바꾸는지와 `확정` 행의 반영 내용의 정확성은 GUIDE 리뷰 범위. 표가 없는 이전 분석은 이어받아도 검사하지 않는다",
       "checks": [
         ".harness/scripts/harness-native-stage.mjs",
@@ -485,6 +633,10 @@
       "section": "공통",
       "rule": "stakeholder-analysis의 후보는 관찰 가능한 결과를 담은 완결 규칙이거나 구체 선택지 2~3개의 열린 선택이다. \"~를 정한다\"처럼 결정을 미루는 문장은 후보로 묻지 않고, 질문의 선택지는 결과를 구현자나 후속 질문에 맡기지 않으며 추천 이유(`rationale`)를 한 줄로 낸다",
       "enforcement": "`stakeholder-analysis-gate.mjs`가 새 분석의 후보 표에서 결정을 미루는 문장(`CANDIDATE_DEFERS_DECISION`, `보류(후속)`·병합 행과 이전에 이미 있던 후보는 제외)을, `questions.mjs`의 `stakeholderQuestionProblems`가 `harness-result.mjs`에서 새 스키마의 stakeholder-analysis 질문의 `임의로`·`나중에 정`·`후속에서 묻` 선택지(`보류` 선택지의 재질문 제외), CAND 여러 개를 채택/기각만으로 묻는 질문, 한 줄 추천 이유 누락을 거부, `tests/stakeholder_decision_checks.test.mjs`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "선택지가 구체 값인지, 같은 사실을 묻는 질문을 하나로 합쳤는지, 접근 질문의 추천 근거가 맞는지는 GUIDE 리뷰 범위. 스키마에 `context`가 없는 이전 실행은 검사하지 않는다",
       "checks": [
         ".harness/scripts/harness-result.mjs",
@@ -500,6 +652,10 @@
       "section": "공통",
       "rule": "질문의 선택지는 `직접 입력`·`기타`·`other`·`수정이 필요함`이 아니라 구체 값을 정한 규칙이고, 로그인이 필요한 추천은 요청 원문 인용이나 기존 파일 근거가 있어야 한다",
       "enforcement": "`questions.mjs`의 `questionContextProblems`가 새 스키마의 질문에서 그런 label과 답변 문구가 결과인 effect를 거부, `stakeholderQuestionProblems`가 근거 없는 로그인 추천을 거부(`harness-result.mjs`), `tests/stakeholder_decision_checks.test.mjs`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "구체 값의 충분함은 GUIDE 리뷰 범위",
       "checks": [
         ".harness/scripts/harness-result.mjs",
@@ -514,6 +670,10 @@
       "section": "공통",
       "rule": "`requirements.md`의 BIZ 필드는 BIZ마다 한 번만 두고 그 자리에서 채운다",
       "enforcement": "`requirements-document-gate.mjs`가 요구사항 stage의 질문 반환·완료 때 BIZ 절의 같은 필드 중복을 `DUPLICATE_FIELD`로 거부(`harness-native-stage.mjs finish`의 `gate_error`, `recordExecutionState`). 패치 방식(BIZ 제목 문맥, 다시 읽기)은 템플릿 작성 규칙",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "checks": [
         ".harness/scripts/harness-native-stage.mjs",
         ".harness/src/workflow/requirements-document-gate.mjs"
@@ -525,6 +685,10 @@
       "section": "공통",
       "rule": "모든 BIZ는 업무 종류와 무관하게 `### 6.5 업무 결정 점검`(BIZ·축·대상·판정·근거)에서 여덟 축(입력·출처, 결과, 대상 판정, 대상 없음, 실패, 중복·재실행, 권한·공개, 보존·되돌림)을 판정하고, `### 6.6 빈틈 검토`는 영향(high/low)을 싣는다",
       "enforcement": "`requirements-document-gate.mjs`의 `decisionCoverageErrors`·`coverage65Errors`·`gapReviewErrors`가 `requirements-fix` 완료 때 축별 행(입력·출처·실패는 대상마다, 두 축은 같은 대상 집합, 나머지는 `전체`), `확정`의 근거 ID가 그 BIZ에 정의됐는지, `기본값`이 `요청 해석(에이전트 제안)` 출처 ID이고 입력·출처·권한·공개가 아닌지(6.6은 영향 low만), `실패`의 EX 인용, `해당 없음`의 업무 이유(입력·출처·결과 불가)를 `DECISION_COVERAGE_INCOMPLETE`·`GAP_REVIEW_INCOMPLETE`로 거부한다. `gapReviewEvidenceErrors`는 독립 reviewer의 high 영향을 작성자가 낮출 수 없게 하고(영향 없는 이전 기록은 high), 답변이 있으면 답변 뒤에 기록된 `mode: verify` 실행의 unsupported·conflicts가 문서에서 고쳐졌는지 확인한다. `harness-native-stage.mjs start`는 requirements-fix 작업자에게 정확한 `requirements_draft_path`를 전달하고, `requirements-fix`는 reviewer에게 `input_path`·현재 draft path·필요한 answer refs만 전달해 큰 문서를 inline하지 않는다. `stage-input.mjs`는 ENVIRONMENT_UNAVAILABLE로 막힌 requirements-fix 재시도에서 실제 이전 draft root와 recorded answers를 이어 보존한다. reviewer는 누락/읽기 실패 경로를 명시해 반환하고 gate는 빈 검토로 오인하지 않는다. 승인 전 재검사는 `자료` 열의 완결된 이전 6.5와 6.6을 받아들이고 새 형식은 새 `requirements-fix` 완료에만 요구하며, 6.5/6.6이 없는 문서는 다시 연다. `notFailureException`은 `requirements-fix` 완료 때 `NOT_APPLICABLE`이거나 제공하지 않는다는 말뿐인 `EX`를 `EXCEPTION_NOT_FAILURE`로 거부하고 `없음 — 이유` 형식은 허용한다. `tests/display_coverage.test.mjs`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "판정의 업무적 타당성, 대상 목록의 완전성, 질문 한 묶음의 완결성은 GUIDE 리뷰와 reviewer 몫이다. verify 인용 대조는 문구 단위이며 의미를 판단하지 않는다",
       "checks": [
         ".harness/scripts/harness-native-stage.mjs",
@@ -540,6 +704,10 @@
       "section": "공통",
       "rule": "`해당 없음` 근거가 인용한 `NG-xx`는 같은 문서 6.1의 `제외` 행으로 존재해야 한다(`입력·출처`·`결과`는 계속 거부).",
       "enforcement": "gate가 NG id의 존재만 검사한다. 그 비목표가 옳은지는 모델·사용자 판단이다.",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "checks": [],
       "tests": []
     },
@@ -548,6 +716,10 @@
       "section": "공통",
       "rule": "`requirements-fix`는 독립 `requirements_gap_reviewer`(읽기 전용, 요청 원문과 BIZ·공통 절 초안만 받는다)를 한 번 돌려 사용자 관찰 동작이 갈리는 빈틈을 질문 한 묶음에 합치고, `### 6.6 빈틈 검토` 표(`GAP \\| BIZ \\| 추측해야 하는 것 \\| 처리 \\| 근거`) 또는 `없음 — <이유>` 한 줄을 남긴다",
       "enforcement": "`requirements-document-gate.mjs`의 `gapReviewErrors`가 `requirements-fix` 완료 때 절과 행을 요구하고(`bounded-context` 완료는 절이 있을 때만) 6.5와 같은 판정 규칙(`확정`의 근거 ID가 그 BIZ에 정의됨, `해당 없음`의 업무 이유)·GAP ID 형식과 중복을 `GAP_REVIEW_INCOMPLETE`로 거부하며 번호형 구형 문서와 `판정: 생략`은 면제한다. `gapReviewEvidenceErrors`는 검토자가 6.5의 `확정`·`해당 없음` 행마다 인용 문장이 항목에 스스로 답하는지(`rows[].answered`)와 빠진 자료(`missing_resources`)를 판정한 출력을 요구하고(`rows`가 없는 이전 출력은 다시 실행시킨다), `answered: false` 행은 정의 줄이 이 requirements-fix 체인의 질문 id(`<execution-id>:<n>`, 그 실행의 `decision-answers.json`·다음 실행의 `answers.json`에 답이 있고 검토 이후에 기록된 것) 또는 사용자 수정 reopen의 `사용자 수정 지시`를 인용하는 id로 `확정`하거나 `해당 없음`이 되기 전에는, 검토자가 보지 않은 행은 그렇게 정해지기 전에는, 빠진 자료는 `데이터 출처`와 `불러오기 실패` 행이 생기기 전에는 거부한다(자료 이름은 정규화한 포함 비교, 너무 자유로우면 BIZ별 개수 비교). 가장 최근 requirements-fix reopen·사용자 수정 실행(`context.reopen`·`user_revision`·`revalidation_mark`)의 `started_at`보다 오래된 검토는 세지 않는다(상태에 시작 시각이 없으면 적용하지 않는다). 검토 결과는 subagent hook이 stage 실행(재개 실행 포함)의 `runtime/executions/<id>/subagents.jsonl`에 남긴 `requirements_gap_reviewer`의 SubagentStop 결과이며, 검토자가 실행됐는지와 돌려준 gap이 BIZ별로 6.6 행 수 이상인지도 확인한다. 프로필·모델 고정은 `stakeholder_persona`와 같다(`harness-fresh-agent.mjs`, `harness-agent-admission.mjs`, GUIDE의 `model_tier: low_performance`; Claude Code만 `claude_code_model_tier: implementation`의 `agents.claude-code.implementation_*`, workflow stage가 `model_tier`를 지정하면 그 값이 우선). `tests/requirements_gap_review.test.mjs`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "hook 기록이 없는 실행(기록 파일 없음)은 증거를 검증할 수 없어 문서 검사만 적용한다. 기록은 검토자가 실행됐다는 것과 돌려준 gap 개수만 보이고 프롬프트가 요청 원문과 초안만 담았는지는 보이지 않으며, gap 행이 그 gap을 실제로 다루는지는 GUIDE 리뷰 범위다",
       "checks": [
         ".harness/src/workflow/requirements-document-gate.mjs"
@@ -561,6 +733,10 @@
       "section": "공통",
       "rule": "리뷰어 gap의 `scope: extends`는 규칙 추가 사유가 아니다. 게이트는 BIZ별로 extends gap 수만큼 6.6 행이 `해당 없음`(6.1에 있는 `NG-xx` 인용) 또는 사용자 답변 id를 인용한 `확정`인지 확인하고 `기본값`은 받지 않는다(`scope` 없는 기록은 `within`). `out_of_layer`·`restated`의 quote가 문서에 남아 있으면 `GAP_REVIEW_INCOMPLETE`. 재검토의 `changed_ids` 범위 제한은 게이트가 문서를 diff하지 않으므로 GUIDE·모델 판단이다.",
       "enforcement": "`requirements-document-gate.mjs`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "모델 판단: extends/within 분류, 변경 범위",
       "checks": [
         ".harness/src/workflow/requirements-document-gate.mjs"
@@ -572,6 +748,10 @@
       "section": "공통",
       "rule": "승인 대기 중인 `requirements.md`가 현재 `requirements-fix` 완료 규칙을 통과하지 못하면 승인을 묻거나 받지 않고 `requirements-fix`를 다시 연다",
       "enforcement": "`requirements-document-gate.mjs`의 `recheckRequirementsBeforeApproval` 한 함수가 정본 문서에 `checkRequirementsDocument({stage: requirements-fix, complete: true})`를 돌려 `{applies, ok, errors, reopen_args}`를 낸다(`domain-model`을 시작·승인한 적이 없고 `bounded-context`가 현재 결과일 때만 적용). 승인 답은 `answer-text.mjs`가 `--stage-id requirements-fix --reopen-for <bounded-context execution_id>`로 바꾸고(`answer`의 `user_notice_ko`가 사용자에게 한 문장을 알린다), `assertRequirementsApproval`은 직접 `--requirements-approved` 호출을 `Requirements recheck required before approval`로 거부해 승인을 기록하지 않으며, `harness-context.mjs`의 재개 안내와 `finishNext`(bounded-context 완료 안내)는 승인 질문 대신 같은 reopen 명령을 준다. `resolveReopen`은 완료된 bounded-context를 blocked 결과처럼 `stale`로 표시하고 오류를 그대로 담은 피드백(`recheckFeedback`, 사용자 수정이 아님)을 `context.reopen`(`dependency_gap`)과 함께 `requirements-fix`에 준다. `requirements-fix`가 현재 규칙으로 다시 완료하면 같은 검사를 통과하므로 반복하지 않는다. `tests/requirements_recheck.test.mjs`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "문서의 업무적 타당성은 검사하지 않는다. `domain-model`이 이미 시작됐거나 승인된 workflow는 대상이 아니다",
       "checks": [
         ".harness/scripts/harness-context.mjs",
@@ -587,6 +767,10 @@
       "section": "공통",
       "rule": "stakeholder-analysis에서 뒤로 미룬(`보류(후속)`) 질문은 사라지지 않는다",
       "enforcement": "`stakeholder-analysis-gate.mjs`가 `보류(후속)` 행의 대상 명시(`DEFERRED_TARGET_MISSING`)와 완료 때 잔존(`DEFERRED_QUESTION_PENDING`)을, 이전 실행이 게시한 분석에서 `보류(후속)`였던 행이 사라지거나 그 행을 다룬 새 질문의 기록된 답(`decision-answers.json`의 `<execution-id>:<n>`, 직전 실행의 질문 제외)·`불필요 — <question id>: <고른 선택지> 때문에` 없이 정해지면 `DEFERRED_QUESTION_DROPPED`로 거부한다. 대상이 없는 이전 `보류(후속)`은 대상 규칙을 면제한다. `tests/deferred_questions.test.mjs`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "질문이 실제로 그 행의 쟁점을 묻는지는 질문 제목의 ID 인용으로만 확인한다. `answers.json`만 적고 ID가 없는 출처는 검증하지 못한다",
       "checks": [
         ".harness/src/workflow/stakeholder-analysis-gate.mjs"
@@ -600,6 +784,10 @@
       "section": "공통",
       "rule": "stage 작업자 규칙(읽을 것, 결과 작성·반환, status·code 조합, 질문 반환, 실행 산출물 위치, 작업 경계)은 공통 skill 문서가 아니라 각 agent profile에 들어 있다",
       "enforcement": "원본은 `.harness/src/installer/stage-contract.mjs` 하나다. stage를 실행하는 profile(`workflow_stage`, workflow `role`, `execution_runner`, `e2e_test_runner`)은 `{{harness-stage-contract}}` 한 줄만 두고, 설치·업데이트의 `transformSourceContent`가 Codex profile과 Claude agent 사본 모두에 본문을 넣는다. orchestrator 전용 조율 문서(`coordination`·`dispatch`·`input`·`state`·`workflow-map`)는 `.codex/skills/orchestrator/references/`, 실행기 schema는 `.harness/schemas/`에 있다. `tests/prompt_budget.test.mjs`가 marker와 설치본의 본문을, `tests/stage_runtime_schema_compatibility.test.mjs`가 이전 `stage-runtime` 파일의 retire·Doctor·`git status`를 검사한다",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "profile 지시문이 실제로 모델에 들어가는지는 provider가 정한다. stage GUIDE에 같은 규칙을 다시 쓰지 않는다. 이전 입력·결과·답변은 입력이 준 ref(`input_refs`의 `base`별 경로, `context.upstream`, `context.previous_result_ref`)로만 읽고 이웃 경로를 추론하거나 `.io`를 검색하지 않는다는 규칙도 이 계약 한 곳에 있으며 `tests/question_context.test.mjs`가 설치 profile의 본문을 확인한다. 작업자가 실제로 ref만 따르는지는 자동 검사가 없고 관찰자가 rollout에서 확인한다",
       "checks": [
         ".harness/src/installer/stage-contract.mjs"
@@ -615,6 +803,10 @@
       "section": "공통",
       "rule": "사용자 결정 질문은 이미 정해진 규칙, 지금 정해야 하는 이유, 선택지마다 화면·동작이 달라지는 점과 같은 상황에 적용한 예시를 담는다. 예시는 설명용이며 요구사항이 아니다",
       "enforcement": "`.harness/schemas/question.schema.json`과 `flows/*.schema.json`이 질문의 `context`(`settled_rules`·`why_now`)와 선택지의 `effect`·`example`을 선택 필드로 정의해 이전에 저장된 질문도 그대로 읽힌다. `output-schema.mjs`는 새 실행의 출력 schema에서 이 필드를 필수로 만들어 `finish`가 빠진 키를 `format_error`로 돌려보내고, `questions.mjs`의 `assertQuestionContext`가 `harness-result.mjs`에서 새 질문 묶음의 빈 값, 선택지 사이에 같은 `effect`·`example`, 같은 문장의 `effect`·`example`, 160자를 넘는 `effect`·`example`·`why_now`, 3개를 넘거나 160자를 넘는 `settled_rules`를 거부한다. `finish`와 Claude envelope의 기본 출력은 `stage-cli.mjs`의 `compactQuestions`가 만든 compact 질문(`title`, 최대 2줄 `context`, 선택지별 `label`·한 줄 `effect`·`recommended`, technology는 `evidence` 최대 3줄, visual_direction은 `previews` 경로)을 담아 orchestrator가 result 파일을 열지 않는다. 면제하는 stage 질문 종류는 없다: `technology`는 `evidence`, `visual_direction`은 `previews`를 그대로 요구하고 `effect`·`example`도 요구한다(질문 UI가 이미지를 못 보여 줄 수 있다). 요구사항·계획 발행·E2E 실행 승인은 stage 질문이 아니라 orchestrator가 묻고, 코드 리뷰 repair의 범위 질문(`buildScopeDecisionQuestions`)은 실행기가 만들어 이 검사를 거치지 않는다. 출력 schema에 `context`가 없던 이전 실행의 묶음은 검사하지 않는다. 공통 규칙 원문은 `stage-contract.mjs`의 Questions, 작성 요령의 owner는 `grilling/GUIDE.md`, 전달 규칙은 orchestrator의 `input.md`·`coordination.md`다. `tests/question_context.test.mjs`, `tests/prompt_budget.test.mjs`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "규칙이 실제 확정 문서·답변에서 왔는지, 예시가 같은 상황을 공정하게 적용했는지, 예시가 요구사항으로 기록되지 않는지는 리뷰와 사용자가 판단한다. 비어 있지 않은 문자열·길이·선택지 사이의 중복만 검사한다. orchestrator가 `context`·예시를 실제로 전달하고 설명 요청을 답변으로 쓰지 않는 것은 의미적 실행 규칙이다",
       "checks": [
         ".harness/scripts/harness-result.mjs",
@@ -633,6 +825,10 @@
       "section": "공통",
       "rule": "한 묶음의 질문은 서로 모순되는 추천을 보여 주지 않는다. 함께 성립할 수 없는 선택지는 `excludes`(`{question: 묶음 안 1-based 위치, option: 선택지 id}`)로 선언하고, 다른 질문의 답에만 의미가 있는 질문은 그 답 뒤로 미룬다(stakeholder-analysis는 `보류(후속)`)",
       "enforcement": "`question.schema.json`·`flows/*.schema.json`이 선택지의 `excludes`를 선택 필드로 정의하고 `output-schema.mjs`가 새 실행의 출력 schema에서 필수로 만든다(`integer` 타입은 두 검증기가 지원한다). `questions.mjs`의 `questionBatchProblems`가 `assertQuestionContext`에서 존재하지 않거나 자기 질문을 가리키는 참조, 추천 선택지끼리의 배제 쌍, 다른 질문의 모든 선택지가 배제하는 죽은 선택지, 거부된 제출이 선언한 쌍을 다음 제출에서 지운 경우(두 선택지가 그대로면 복원, 바뀌었으면 선택지를 제거·이름 변경; 쌍은 실행 디렉터리의 `question-excludes-declared.json`에 보존)를 거부한다(관계는 대칭이며 한쪽 선언으로 충분하다). `stakeholderExclusionProblems`는 stakeholder-analysis에서 본인·자기·내로 보는 범위를 제한하는 선택지와 `로그인 없이`·`누구나` 선택지, 사용자가 등록·수정하는 선택지와 `보기만`·`표시만`·`조회만` 선택지가 선언 없이 서로 다른 질문에 있으면 거부한다. 답변은 `answer-text.mjs`의 `declaredAnswers`(`answer --text`의 선언 선택, `recommended` 포함, 이미 저장된 답 포함)와 `stage-input.mjs`의 `collectAnswers`(`launch --answer`)가 `answerConflictMessage`로 함께 성립할 수 없는 두 선택지를 고르면 아무것도 기록하지 않고 `clarification_needed`를 돌려준다. stakeholder-analysis gate는 질문이 둘 이상인 `action_required`에서 `- 추천 조합 시나리오:` 줄의 비어 있지 않은 값을 요구한다. 출력 schema에 `excludes`가 없던 실행과 `previous_result_ref`가 있는 이전 분석의 재개는 검사하지 않는다. `tests/question_excludes.test.mjs`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "선택지 두 개가 실제로 함께 성립하지 못하는지, 추천 조합 시나리오가 실제로 모든 추천을 같은 상황에 적용했는지는 리뷰와 사용자가 판단한다. 휴리스틱은 위 단어만 보고, 선택지 문구 밖의 의미나 사용자가 직접 쓴 자유 문장은 검사하지 않는다",
       "checks": [
         ".harness/src/workflow/answer-text.mjs",
@@ -649,6 +845,10 @@
       "section": "공통",
       "rule": "확정된 요구사항은 사용자가 승인해야 전술 설계를 시작하거나 재개할 수 있다",
       "enforcement": "요구사항 stage를 `--user-revision`으로 다시 열면 `stage-reopen.mjs`와 `execution-state.mjs`가 기존 문서와 시도를 보존하고 영향받는 하위 결과를 `stale`로 기록한다. `user-inputs.mjs`는 `bounded-context`를 완료한 실행 ID와 그 뒤에 기록된 사용자 답변을 확인한다. `stage-input.mjs`와 native 실행 예약이 같은 검사를 적용하며 `domain-model` 예약에 승인한 확정 실행을 기록한다. `stage-cli.mjs`는 stale stage 안내보다 재승인 안내를 먼저 반환한다. `tests/requirements_stages.test.mjs`는 실제 설치본의 재승인, 이전 입력 거부, 기존 문서와 애플리케이션 변경 보존을 확인한다",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "경계 대안의 업무 의미와 사용자가 선택한 범위는 해당 요구사항 stage에서 확인한다",
       "checks": [
         ".harness/src/workflow/execution-state.mjs",
@@ -666,6 +866,10 @@
       "section": "공통",
       "rule": "전술 설계·구현 설계 stage는 범위를 추가하지 않는다: `api.md` endpoint 표(`Method / path`·`근거`)와 `data.md` 저장 상태 표(`저장 상태`·`근거`), 선택적 화면 표(`화면`·`근거`)의 모든 행은 `tactical-design.md` 4절의 `AS-xx`나 `requirements.md`의 요구 ID에 추적되어야 하고(`UNTRACED_ITEM`, owner는 문서 소유 stage), 외부 시스템 단독 소유가 아닌 모든 BIZ는 use case(`REQUIREMENT_UNCOVERED`, owner `application-service`)와 사용자 행위자가 있으면 endpoint·화면(owner `tactical-api`)을 가진다. 범위 질문은 GUIDE가 금지하며 범위 변경은 사용자가 다시 시작하는 요구사항 흐름의 일이다. 이 design-freeze gate는 `tactical-api`가 `completed`를 반환할 때 `api.md`만 먼저 검사해(`checkWorkspaceDesignFreeze`의 `only`: `api.md`의 `unknown`·`TBD`·`미정` placeholder `PLACEHOLDER_REMAINS`(`범위 밖`·`비목표`·`out of scope`로 표시한 줄은 제외), `UNTRACED_ITEM`, owner `tactical-api`의 `REQUIREMENT_UNCOVERED`) 그 stage에서 반려하고, `tactical-data`가 `completed`를 반환할 때 전체를 한 번 더 돌며 `to-ticket`은 gate가 통과해야 시작하며 되돌아가지 않고 `DESIGN_NOT_FROZEN`으로 보고한다",
       "enforcement": "`.harness/src/workflow/design-freeze-gate.mjs`(`checkDesignFreeze`·`evaluateDesignFreezeGate`·`designNotFrozen`), `harness-native-stage.mjs finish`의 `gate_error`(`design_freeze_check`), `recordExecutionState`, `stage-input.mjs`의 to-ticket 시작 검사, `harness-design-freeze-check.mjs`; `tests/design_freeze_gate.test.mjs`; 검증: gate 자동",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "contextual한 범위 판단(요구 해석의 적절성)은 stage GUIDE와 리뷰가 맡는다. gate는 표의 `근거` 인용과 요구 덮임, `api.md` placeholder 문구만 결정론적으로 본다.",
       "checks": [
         ".harness/scripts/harness-design-freeze-check.mjs",
@@ -682,6 +886,10 @@
       "section": "공통",
       "rule": "ticket 계획은 사용자의 직접 답이 있어야만 발행된다. orchestrator의 주장이나 플래그만으로는 `tracker-publish`가 준비되지 않는다",
       "enforcement": "`stage-input.mjs`가 `--publication-approved true`와 함께 `--approval-answer`를 받아 `user-inputs.mjs`의 `userSaidAfter`로 to-ticket 완료 뒤 사용자 입력 기록에 그 답이 있는지 확인한다. `tracker-publish` GUIDE가 승인 없이는 `blocked`로 멈추고 `tests/tactical_ticket_flow.test.mjs`가 플래그만·답 없음·이전 답으로 거부되는 경로를 검사한다",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "답이 발행해도 되는지 묻는 질문에 대한 것인지는 orchestrator가 사용자에게 보여 준 계획과의 의미 대응이며 자동 검사는 기록된 문장의 존재와 시점만 증명한다",
       "checks": [
         ".harness/src/workflow/stage-input.mjs",
@@ -696,6 +904,10 @@
       "section": "공통",
       "rule": "대화 종료 또는 provider 오류로 `running`에 멈춘 native stage는 현재 대화 ID가 확인되는 다른 Codex/Claude Code 대화가 이어받을 수 있으며, 이전 실행이 끝났는지 증명되지 않으면 이어받지 못한다. 새 orchestrator가 원래 대화로 돌아가라는 안내를 받지 않는다",
       "enforcement": "`.harness/src/workflow/stage-takeover.mjs`의 `takeOverInterruptedStage`(`harness-prepare-input.mjs --take-over-interrupted true`, `harness-native-stage.mjs launch --stage-id <stage> --take-over true`)가 현재 대화 ID(Codex는 `CODEX_THREAD_ID`, Claude Code는 `currentClaudeSession`)와 provider를 기록된 owner와 비교하고, Codex는 transcript/worktree 소속·열린 process 여부를 확인한다. Claude Code는 claim 당시 기록한 process identity(host, machine, boot, PID namespace, PID/start identity)를 확인해 살아 있는 owner를 거부하며, 같은 host process 종료 또는 host 재부팅을 검증한다. transcript에서 terminal API 오류(usage limit 등)가 확인된 경우에는 stage worker의 종료를 증명하므로 부모 대화가 열려 있어도 결과/output이 없을 때 인계할 수 있다. 모두 확인되고 project worktree가 깨끗하면 state를 `runtime/restarts/takeover-*`에 보존하고 실행을 `failed/EXECUTION_ERROR`로 기록해 owner를 호출자로 옮긴다(반복 실행은 변경 없음). `harness-native-stage.mjs launch`는 이전 입력·답을 보존한 새 실행을 예약한다. `stage-cli.mjs`의 provider-aware `foreignRunningStage`·`takeoverStep`이 `harness-context`의 `next`, `inspect`의 `session`·`next`, `STAGE_RUNNING`·`TAKEOVER_REFUSED` 오류에 같은 명령을 싣는다. 설치·갱신은 기존 managed asset 탐색으로 배포하고 Doctor의 `stage-takeover` 목록이 누락을 진단한다. `tests/stage_takeover.test.mjs`는 installed consumer의 provider별 인계·거부·답 보존·`git status`를 검사한다",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "Claude process identity가 없거나 불완전한 기존 claim은 transcript API 오류의 검증이 없으면 인계할 수 없다. 열린 Codex transcript가 없다는 것은 process 종료의 증거이며 agent 작업이 끝났다는 증거가 아니므로, 중단된 stage가 남긴 project 변경은 사용자가 commit 또는 stash해야 한다. 이전 대화가 같은 provider/session ID로 다시 열리면 인계하지 않는다",
       "checks": [
         ".harness/scripts/harness-native-stage.mjs",
@@ -712,6 +924,10 @@
       "section": "공통",
       "rule": "사용자 답의 뜻(질문별 선택·`recommended`·`approve`·`revise <stage-id>`)은 orchestrator만 판단해 선언하고, 실행기는 자연어를 해석하지 않는다. 대응하는 gate·열린 질문이 없거나 선택지·stage id가 틀리면 아무것도 시작하지 않는다",
       "enforcement": "`answer-text.mjs`의 `resolveReplyTarget`·`resolveRevision`. 승인 원문이 gate 완료 뒤의 실제 사용자 메시지인지는 `user-inputs.mjs`가 확인한다. 질문 답에는 transcript 대조가 없다. 의도 판단의 정확성은 리뷰 대상이다",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "`tests/answer_text.test.mjs`, `tests/design_approval_gate.test.mjs`, `tests/claude_stage_dispatch.test.mjs`",
       "checks": [
         ".harness/src/workflow/answer-text.mjs",
@@ -728,6 +944,10 @@
       "section": "공통",
       "rule": "한도·과부하 같은 API 오류로 끝난 Claude 작업자는 orchestrator의 탐정 작업 없이 복구된다",
       "enforcement": "`claude-stage-dispatch.mjs`: SubagentStop이 최종 메시지에 JSON이 없고 transcript 끝이 API 오류(`isApiErrorMessage`·`<synthetic>`)이면 repair 없이 실행을 `fail`로 기록하고 `WORKER_API_ERROR` envelope(`next`: 한도가 풀린 뒤 같은 stage 재dispatch)을 낸다. PostToolUse는 envelope 없는 bound 기록의 transcript 끝이 API 오류면 같은 envelope로 `failed` 처리한다. 다음 admission은 같은 stage가 `running`이고 작업자 transcript(`<claude projects>/<경로 slug>/<session_id>/subagents/agent-<agent_id>.jsonl`)의 마지막 assistant 항목이 API 오류, 60초 넘게 변경 없음, 기록한 session이 현재 session이 아니거나 Agent 호출이 이미 반환했을 때만 `fail` 후 표준 feedback으로 같은 호출에서 다시 `launch`한다. transcript가 없거나 정상 메시지로 끝났거나 최근에 변했으면 기존 거부를 유지한다. `harness-context.mjs`는 그 stage의 `next`로 다시 dispatch를 안내한다. `tests/claude_stage_dispatch.test.mjs`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "살아 있는 작업자를 failed로 만들지 않는 근거는 transcript 끝·정지 시간·session 조건이며, 이 조건을 만족하지 않는 정지는 기존 안내를 따른다",
       "checks": [
         ".harness/scripts/harness-context.mjs",
@@ -742,6 +962,10 @@
       "section": "공통",
       "rule": "위임하지 않는 stage 작업자(`requirements-fix`는 독립 검토자를 시작하므로 제외)는 `Agent` 도구가 없는 `workflow_stage_solo`로 실행하고(agent 목록 컨텍스트 절약, Claude·Codex 공통). 작업자는 stage 입력·GUIDE·schema·항상 필요한 reference를 한 번에 받는다(Claude는 prompt, Codex는 `launch`가 반환하는 `assignment_path`의 `runtime/executions/<id>/assignment.md`). 티켓 구현 작업자(`tactical_implementation_agent`)의 Claude profile은 코드·테스트 도구와 `Agent`만 허용하고(MCP·웹·Skill 도구 제외), 문서를 쓰지도 질문하지도 않는 stage라서 `assignment_path`·`receive_command`·문서 규칙을 뺀 계약을 받는다. Codex profile 계약은 그대로다",
       "enforcement": "`stage-runtime.mjs`의 `SOLO_STAGE_SKILLS`·`stageAgentProfile`이 solo profile 설치 시에만(provider 무관) 고르고, `stage-assignment.mjs`가 두 provider의 내용을 만들고(Codex 파일은 exec 도구의 출력 절단 때문에 `CODEX_ASSIGNMENT_BUDGET_CHARS`=24000자를 넘으면 가장 큰 inline reference부터 `not-inlined` 경로 포인터로 바꾼다. guide·input·schema는 줄이지 않고 reference가 모두 경로뿐이어도 넘으면 그대로 둔다. Claude 본문은 불변이고 작업자는 `cat` 한 번으로 한 번만 읽는다) Codex는 `harness-native-stage.mjs start`가 0600으로 쓴다(없는 이전 실행은 경로 전달). `transforms.mjs`의 `CLAUDE_TOOLS`, `stage-contract.mjs`의 `injectStageContract`(provider·profile 인자), `tests/stage_assignment_profiles.test.mjs`, `tests/compaction_boundary.test.mjs`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "어느 stage가 위임하지 않는지는 GUIDE 리뷰 범위(테스트는 solo GUIDE의 helper 언급만 거부)",
       "checks": [
         ".harness/scripts/harness-native-stage.mjs",
@@ -760,6 +984,10 @@
       "section": "공통",
       "rule": "Codex의 `code_researcher`·`stakeholder_persona`·`requirements_gap_reviewer`는 workflow worktree에서 `.harness/harness.yaml`의 `agents.codex` low-tier 모델·effort로 시작한다",
       "enforcement": "profile 파일에 값을 쓰면 lock hash·Doctor가 설정 변경을 수정으로 보므로 `harness-fresh-agent.mjs`의 PreToolUse hook이 `spawn_agent`의 model·reasoning_effort가 없거나 다르면 정확한 값을 알려 주며 거부한다(설정을 읽을 수 없으면 허용), `tests/stage_assignment_profiles.test.mjs`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "Claude는 `Agent`의 model·effort로 적용",
       "checks": [],
       "tests": [
@@ -771,6 +999,10 @@
       "section": "공통",
       "rule": "Claude Code의 Harness 하위 에이전트는 작업 단위 중간에 자동 compact하지 않는다",
       "enforcement": "`.harness/src/workflow/compaction-boundary.mjs`·`.harness/scripts/harness-compaction.mjs`(PreCompact hook), `harness-write-guard.mjs`의 1회 안내, `autoCompactWindow`(profile, workflow worktree 설정), `tests/compaction_boundary.test.mjs`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "작업자가 남긴 경계가 실제 단위의 끝인지 확인한다. hard 한도를 넘으면 중간에도 compact한다. Codex에는 적용되지 않는다",
       "checks": [
         ".harness/scripts/harness-compaction.mjs",
@@ -785,6 +1017,10 @@
       "section": "공통",
       "rule": "workflow worktree의 orchestrator(메인 세션)는 Claude Code `autoCompactWindow`와 Codex `model_auto_compact_token_limit` 모두 `ORCHESTRATOR_COMPACT_TOKENS`(100000, Claude 최솟값)에서 compact한다. 사용자가 정한 값은 유지한다",
       "enforcement": "`.harness/src/workflow/compaction-boundary.mjs`, `.claude/harness/installer/claude-orchestrator-hook.mjs`, `.harness/src/installer/codex-orchestrator-config.mjs`(update·worktree 생성 시 `.io/worktree.json`이 있는 checkout의 `.codex/config.toml`), `tests/codex_orchestrator_config.test.mjs`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "Codex는 신뢰한 프로젝트의 `.codex/config.toml`만 읽는다. git이 추적하는 `.codex/config.toml`은 프로젝트 소유라 건드리지 않으므로 그 worktree는 기본값을 쓴다. 새로 만든 파일은 로컬 exclude로 가린다. E2E의 CLI `-c model_auto_compact_token_limit=140000`이 우선한다",
       "checks": [
         ".harness/src/installer/codex-orchestrator-config.mjs",
@@ -799,6 +1035,10 @@
       "section": "공통",
       "rule": "stage 입력은 작업공간 검사·문서 경로·소스 개요를 담고(`tactical-code` 입력은 티켓 파일이 일을 정하므로 없는 문서 경로와 추적 파일 수만 담고, prompt에는 요청 원문도 넣지 않는다), Claude 작업자 호출은 GUIDE·입력·스키마와 stage가 항상 쓰는 reference(`stage-references.mjs`의 `<reference>` 블록, stage당 24KB 이하, 넘으면 경로만)를 포함하고 마지막 줄이 마지막 문서 쓰기 뒤 바로 JSON을 내라고 알린다. prompt 머리의 guide·input·schema 경로는 `workspace_root` 기준 상대 경로다",
       "enforcement": "`.harness/src/workflow/stage-workspace.mjs`, `claude-stage-dispatch.mjs`의 `workerPrompt`, `stage-references.mjs`, `tests/claude_stage_dispatch.test.mjs`, `tests/stage_references.test.mjs`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "작업자가 같은 정보를 다시 찾는지 실제 실행 기록에서 확인한다",
       "checks": [
         ".harness/src/workflow/claude-stage-dispatch.mjs",
@@ -815,6 +1055,10 @@
       "section": "공통",
       "rule": "Claude stage 작업자는 아무것도 하지 않는 Bash 호출(`true`, `:`, 일반 단어만의 `echo`, `/dev/null` heredoc)로 모델 호출을 낭비하지 않는다",
       "enforcement": "`.harness/scripts/harness-write-guard.mjs`의 `isNoOpCommand`가 workflow worktree의 `FRESH_AGENT_TYPES` 하위 에이전트 Bash 호출을 거절, `tests/orchestrator_write_guard.test.mjs`",
+      "control": {
+        "kind": "guide",
+        "method": "computational"
+      },
       "limit": "`$`·리다이렉션·파이프·`;`·`&&`가 든 명령은 통과",
       "checks": [
         ".harness/scripts/harness-write-guard.mjs"
@@ -828,6 +1072,10 @@
       "section": "공통",
       "rule": "Claude stage 작업자의 `code_researcher`·`stakeholder_persona`·`requirements_gap_reviewer`는 설정된 저비용 tier로 실행한다",
       "enforcement": "`.claude/harness/scripts/harness-agent-admission.mjs`, `tests/claude_stage_dispatch.test.mjs`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "소스 조사를 위임했는지는 리뷰가 확인한다",
       "checks": [],
       "tests": [
@@ -839,6 +1087,10 @@
       "section": "공통",
       "rule": "stakeholder 후보 요구사항은 요청 원문에 앵커한 것만 사용자가 개별 채택하고, 채택하지 않은 후보는 명세가 되지 않는다",
       "enforcement": "`.harness/internal-skills/stakeholder-analysis/GUIDE.md`와 `stakeholder-persona/GUIDE.md`의 절차(앵커 부분 문자열 확인, 라운드 1 상호 비공개, 개별 질문), `.harness/scripts/harness-fresh-agent.mjs`가 fork된 persona 시작을 거부, `stage-commit.mjs`가 `docs/specs/<plan-set-id>`만 commit, `harness-stakeholder.mjs`·Doctor `stakeholder_card_invalid`가 카드 형식 검사, `tests/stakeholder_registry.test.mjs`·`tests/workflow_document_commit.test.mjs`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "앵커의 실제 일치, persona 간 비공개와 채택 결과의 반영은 stage 서브에이전트의 수행에 맡기며 자동 판정이 없다. 카드 내용의 사실성과 persona 선택의 적절성은 사용자·리뷰 판단",
       "checks": [
         ".harness/scripts/harness-fresh-agent.mjs",
@@ -855,6 +1107,10 @@
       "section": "공통",
       "rule": "각 stage 실행이 fresh native thread에서 요청한 model·effort로 실행됐는지 관찰자가 한 번에 확인한다",
       "enforcement": "`.harness/scripts/harness-execution-audit.mjs executions`(`.harness/src/workflow/execution-audit.mjs`)가 `state.json`의 모든 stage 실행과 retry를 orchestrator rollout의 `spawn_agent`(`fork_turns`)·자식 thread의 turn model/effort·`native-attestation.jsonl`과 대조해 `not_fresh`·`forked_transcript`·`thread_reused`·`model_mismatch`·`attestation_*` flag로 표시한다. 읽기 전용이며 `tests/execution_audit.test.mjs`가 설치 consumer의 실행·update·Doctor·Git 가시성을 검사한다",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "관찰·보고 전용이라 완료나 dispatch를 막지 않는다. Codex rollout만 읽고 Claude Code는 `unavailable`, rollout 누락은 `partial`이다. flag의 원인 판단은 관찰자가 한다. SubagentStop hook은 Codex가 `task_complete`를 쓰기 약 20~30 ms 전에 실행되어 hook 시점 attestation은 항상 `completed_turn_metadata_missing`이다. 모든 Codex 실행의 `finish`(요청 binding이 있으면 mismatch 차단, 없으면 telemetry 전용)와 `inspect`가 완료된 transcript로 다시 기록한다. `finish`가 실행되지 않은 stage의 attestation은 `unavailable`로 남는다",
       "checks": [
         ".harness/scripts/harness-execution-audit.mjs",
@@ -869,6 +1125,10 @@
       "section": "공통",
       "rule": "구현 작업자가 ticket이 선언한 모듈 밖을 읽었는지 보고한다",
       "enforcement": "`harness-execution-audit.mjs read-scope`가 작업자 rollout의 셸·파일 읽기를 ticket 본문이 backtick으로 선언한 경로·바운디드 컨텍스트와 비교해 `out_of_scope`를 `blocking: false`로 보고한다. `tests/execution_audit.test.mjs`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "관찰 전용이다. 셸 파서는 스크립트가 내부에서 여는 파일과 변수·glob 인자를 보지 못하고 선언 경로 추출은 backtick 표기에 의존한다. 읽기가 정당했는지는 사람이 판단한다",
       "checks": [
         ".harness/scripts/harness-execution-audit.mjs"
@@ -882,6 +1142,10 @@
       "section": "공통",
       "rule": "재리뷰는 이전 라운드와 같은 지적의 반복을 표시한다",
       "enforcement": "`.harness/src/wrapper/review-recurrence.mjs`가 구현 코드 리뷰(`harness-code-review.mjs assemble`)와 plan·Spec·contract 리뷰 기록(`review-attempts.mjs`의 `record`)에서 규칙 ID·파일·지적 내용(줄 번호 제외)이 같은 지적을 `recurring`, 아니면 `new`로 표시하고 건수를 결과와 `harness-context.mjs`의 `implementation_reviews`에 남긴다. `tests/review_recurrence.test.mjs`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "표시일 뿐 지적 분류·수정 판정·라운드 한도를 바꾸지 않는다. 규칙 ID와 파일이 없고 문구가 바뀐 반복은 `new`로, 같은 ID·파일의 다른 문제는 `recurring`으로 오판할 수 있다",
       "checks": [
         ".harness/scripts/harness-code-review.mjs",
@@ -898,6 +1162,10 @@
       "section": "공통",
       "rule": "승인된 E2E는 receipt에 보고된 use case로 승인 범위를 확인한다",
       "enforcement": "`execution.mjs`가 E2E 명령에 `HARNESS_E2E_USE_CASES_FILE`을 주고 receipt의 `use_cases`에 기록한다. `implementation-completion.mjs`의 `useCaseCoverage`가 승인 요청의 `use_cases`(없으면 `scenarios`)와 비교해, 보고한 run에서 승인 ID가 빠지면 `approved_e2e_use_cases_uncovered`로 차단하고 보고가 없으면 `unverified`로 통과시키며 경고를 남긴다. `tests/e2e_use_case_coverage.test.mjs`, `tests/tactical_ticket_flow.test.mjs`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "차단은 run이 스스로 보고한 기록에만 근거하고, 테스트가 실제로 검증하지 않은 ID를 기록한 경우는 E2E 코드 리뷰가 판단한다. implement-wrapper의 profile 기반 `tests` 경로(`deriveTests`)는 use case 비교를 하지 않는다",
       "checks": [
         ".harness/src/workflow/execution.mjs",
@@ -913,6 +1181,10 @@
       "section": "공통",
       "rule": "요구사항 승인은 초안이 확정된 뒤에만 묻고, 확정 전에 보낸 답은 승인으로 기록되지 않는다",
       "enforcement": "`stage-cli.mjs`의 `finishNext`와 `harness-context.mjs`는 `bounded-context` 완료에서만 승인 질문을 안내하고 그 앞의 요구사항 stage 완료(`completed/OK`)는 승인 질문 없이 다음 요구사항 stage launch를 안내하며(`tests/requirements_approval_order.test.mjs`), `user-inputs.mjs`의 `assertRequirementsApproval`은 답이 그 완료 시각 뒤의 provider transcript 사용자 입력이고 현재 `bounded-context` 실행을 가리킬 것을 요구한다. 인정되는 입력은 오너 대화의 `$orchestrator <답>`·`/orchestrator <답>` 요청과 그 대화가 연 질문 도구의 답이며, 호출어 없는 일반 메시지와 외부 제어 대화가 따로 받은 답은 기록되지 않는다. 거부는 `inspectUserReply`가 검색한 transcript·시각 창·같은 문구의 후보와 탈락 이유(호출어 없음·gate 이전·다른 디렉터리·오너 아님)를 `error`와 `approval_search`에 담고 `user_decision`이 두 provider의 인정 형식을 안내한다. headless `codex exec resume` 시나리오와 거부 설명은 `tests/requirements_approval_order.test.mjs`, 설치본 거부 출력은 `tests/requirements_stages.test.mjs`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "시각·실행 순서만 기계적으로 확인한다. 답의 내용이 승인인지는 orchestrator가 사용자의 말을 그대로 넘겨 판단한다",
       "checks": [
         ".harness/scripts/harness-context.mjs",
@@ -929,6 +1201,10 @@
       "section": "공통",
       "rule": "BC→BIZ 할당과 BIZ 목록은 하나의 파서로 읽고, 내용이 같은 `bounded-context` 재실행은 승인을 이어받는다",
       "enforcement": "`domain-model-gate.mjs`의 `parseBizList`·`readContextAllocation`이 목록과 범위(`BIZ-04~06`·`BIZ-04~BIZ-06`·`BIZ-04–06`)를 펼치고, 같은 접두사·오름차순·같은 자릿수가 아닌 범위는 `requirements-document-gate.mjs`가 `bounded-context` 완료 때 `BIZ_ALLOCATION_MALFORMED`로 거부한다. `requirements-approval-carry.mjs`는 완료 때 id digest·정규화한 할당·SD 분류를 지문으로 남기고, 승인된 실행의 지문과 같으면 `state.requirements_approval_carried`(지문이 없는 이전 승인은 그 실행이 남긴 `document_commit_sha`, 없으면 실행 구간 `started_at`~`finished_at` 안에서 requirements.md를 바꾼 유일한 커밋의 문서로 지문을 계산하고, 커밋을 정하지 못하면 재승인을 요구한다. 커밋 메시지는 읽지 않는다)(`basis: content_unchanged`)를 기록한다. 그러면 `finishNext`는 승인 질문 없이 stale 하위 stage를 이어서 실행하고 `assertRequirementsApproval`은 그 이월을 인정한다. `tests/requirements_approval_carry.test.mjs`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "지문은 구조(id·표)만 비교한다. id 없는 문장이나 표 밖 서술의 변경은 지문에 들어가지 않는다. 첫 승인의 transcript 확인은 그대로다",
       "checks": [
         ".harness/src/workflow/domain-model-gate.mjs",
@@ -944,6 +1220,10 @@
       "section": "공통",
       "rule": "전술 설계 stage 결과는 사용자가 승인해야 다음 전술 설계 stage와 `tactical-technology`가 시작되고, 앞 stage의 새 결과는 새 승인이 필요하다",
       "enforcement": "`user-inputs.mjs`의 `assertDesignApproval`은 답이 직전 stage 완료 뒤의 provider transcript 사용자 입력일 것을 요구하고 같은 stage 재시도만 기록된 `design_approval`을 재사용한다. `stage-cli.mjs`의 `finishNext`와 `harness-context.mjs`가 승인 질문을 안내하고 `answer-text.mjs`가 승인 답을 대기 중인 stage로 보낸다",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "`tests/design_approval_gate.test.mjs`, `tests/claude_stage_dispatch.test.mjs`",
       "checks": [
         ".harness/scripts/harness-context.mjs",
@@ -961,6 +1241,10 @@
       "section": "공통",
       "rule": "Harness PreToolUse hook의 호출 수와 시간은 켜면 측정할 수 있다",
       "enforcement": "`.harness/src/observability/hook-timing.mjs`: `HARNESS_HOOK_TIMING=1`일 때 `.codex/scripts/harness-fresh-agent.mjs`·`harness-write-guard.mjs`와 `.claude/harness/scripts/harness-agent-admission.mjs`가 호출 시각·시간을 `runtime/hooks/pretooluse-timing.jsonl`에 남긴다. hook 명령 문자열과 판정은 바뀌지 않는다. E2E telemetry가 hook별 합계와 역할별 MCP namespace 수·추정 토큰(설명 텍스트 바이트/4)을 집계한다. `tests/hook_timing.test.mjs`, `tests/e2e_telemetry.test.mjs`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "기본은 꺼짐이다. 설치된 shell 필터가 node 전에 걸러 낸 호출과 node 기동 비용은 스크립트 시간에 없다. MCP 도구별 schema는 rollout에 없어 수집 불가다",
       "checks": [
         ".codex/scripts/harness-fresh-agent.mjs",
@@ -976,6 +1260,10 @@
       "section": "공통",
       "rule": "브라우저 stage(`frontend-visual-review`)는 시작 전에 네트워크·Chromium 실행을 점검하고, 실제 브라우저 확대가 명시된 경우에만 headed display까지 요구한다",
       "enforcement": "`.harness/src/workflow/browser-environment.mjs`의 `requiresRealZoom`이 ticket·design brief·review feedback에서 구조화 신호 `requires_real_zoom: true`(ticket frontmatter 키, brief의 단독 줄, feedback 필드)를 우선 읽고, `false`는 그 문서의 문구 판정을 끈다. 신호가 없으면 `200% zoom`·`zoom to 200%`·`확대 200%`·`브라우저를 200% 확대`처럼 배율이 붙은 확대 문구만 인정하며 단독 `200%`·`확대`·`zoom`은 무시한다. 실패는 worker 생성 전에 `ENVIRONMENT_UNAVAILABLE`로 보고된다. `tests/browser_environment.test.mjs`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "문구 판정은 정규식이라 배율 있는 확대 문구가 이미지·차트 확대를 뜻해도 걸릴 수 있다(작성자가 `requires_real_zoom: false`로 끈다). 신호도 문구도 없는 기준은 시작 점검이 알 수 없으므로 작성 GUIDE(`to-ticket`·`frontend-design`)와 reviewer가 신호를 요구한다",
       "checks": [
         ".harness/src/workflow/browser-environment.mjs"
@@ -988,16 +1276,28 @@
       "id": "ENF-073",
       "section": "공통",
       "rule": "추천 선택지는 범위를 넓히지 않는다 (`scope_effect: \"extends\"` 추천 금지)",
-      "enforcement": "runner (being added): `SCOPE_EXTENSION_RECOMMENDED`",
+      "enforcement": "runner: `assertQuestionContext`가 추천 선택지의 `scope_effect: \"extends\"`를 `SCOPE_EXTENSION_RECOMMENDED`로 거부한다",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "선택지가 `within`인지 `extends`인지는 모델이 선언한다",
-      "checks": [],
-      "tests": []
+      "checks": [
+        ".harness/src/workflow/questions.mjs"
+      ],
+      "tests": [
+        "tests/question_excludes.test.mjs"
+      ]
     },
     {
       "id": "ENF-074",
       "section": "공통",
       "rule": "모든 BIZ·INV·EX는 요청·첨부·`CAND`·답변으로 추적된다",
       "enforcement": "review/guidance: requirements-fix·grilling·event-storming·stakeholder-analysis GUIDE",
+      "control": {
+        "kind": "sensor",
+        "method": "inferential"
+      },
       "limit": "모델이 판단하며 실행기는 단어 목록으로 읽지 않는다",
       "checks": [],
       "tests": []
@@ -1007,6 +1307,10 @@
       "section": "공통",
       "rule": "BIZ당 INV+EX 약 15개, 짧은 항목, AC는 ID 인용",
       "enforcement": "review/guidance: `template.md`",
+      "control": {
+        "kind": "sensor",
+        "method": "inferential"
+      },
       "limit": "상한 없음",
       "checks": [],
       "tests": []
@@ -1016,6 +1320,10 @@
       "section": "공통",
       "rule": "요구사항에 HTTP status·오류 코드·endpoint를 쓰지 않는다",
       "enforcement": "review/guidance: `template.md`, `tactical-api` GUIDE",
+      "control": {
+        "kind": "sensor",
+        "method": "inferential"
+      },
       "limit": "리뷰가 확인한다",
       "checks": [],
       "tests": []
@@ -1025,6 +1333,10 @@
       "section": "통합 계약 완료 gate",
       "rule": "Spec·계획 리뷰의 반복 제한은 `.harness/src/workflow/review-attempts.mjs`와 리뷰 CLI의 `begin/record/abort/resolve`가 관리한다.",
       "enforcement": "Spec·계획 리뷰의 반복 제한은 `.harness/src/workflow/review-attempts.mjs`와 리뷰 CLI의 `begin/record/abort/resolve`가 관리한다. 대상별 실행 중복, 미변경 입력 재요청, 최초 검토 후 재검토 2회 초과를 차단하고 원본 판정·지적·stale을 session에 보존한다. Spec review는 Architecture 축만 수행하며 Product Spec은 요구사항 입력으로 snapshot에 포함한다. 시작된 검토의 pass 기록은 기존 Spec·계획 gate에서 확인한다. 사용자 결정의 진위, 리뷰 전 문서 일괄 반영과 reviewer 역할 선택은 호출자의 검토 계약이다. 근거: 세션 `01a1682e-92be-7642-94d2-e4ce85d070e5`의 반복 Spec·계획 리뷰 및 Learning 자료 승인 대기. 신규·업데이트 설치의 실행·Git 가시성은 `spec-review-check` profile로 확인한다.",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "checks": [
         ".harness/src/workflow/review-attempts.mjs"
       ],
@@ -1035,6 +1347,10 @@
       "section": "통합 계약 완료 gate",
       "rule": "`.harness/src/contracts/contracts.mjs`는 consumer 프로젝트의 `docs/contracts/` bundle을 검사한다.",
       "enforcement": "`.harness/src/contracts/contracts.mjs`는 consumer 프로젝트의 `docs/contracts/` bundle을 검사한다. `contract_docs`는 모든 workflow의 `before_complete`에 등록되며 `harness-workflow-complete.mjs`가 이를 실제 호출해 pass/fail receipt를 기록한다. 시작 SHA 누락은 차단된다. `executeImplementPlan`도 실제 검증된 workspace에서 직접 검사하므로, agent가 누락하거나 pass를 주장해도 source/문서 snapshot이 어긋나면 완료 reconciliation과 종속 plan 해제가 차단된다. 순수 `evaluateCompletion`에도 pass verdict가 필수다.",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "checks": [
         ".harness/scripts/harness-workflow-complete.mjs",
         ".harness/src/contracts/contracts.mjs"
@@ -1046,6 +1362,10 @@
       "section": "통합 계약 완료 gate",
       "rule": "`check`는 형식만 검사하므로 의미 검토를 별도로 강제한다.",
       "enforcement": "`check`는 형식만 검사하므로 의미 검토를 별도로 강제한다. `sync-contracts` stage는 seal 뒤 `.harness/scripts/harness-contract-review.mjs`로 `contracts-<plan-set-id>` review history에 회차를 열고(`begin`), fresh `contract_reviewer`(`fork_turns: none`; fork 시작은 PreToolUse fresh-agent hook이 거부)의 판정을 기록한다(`record`). reviewer ID와 판정은 `harness-agent-event.mjs`가 stage execution의 `subagents.jsonl`과 history에 남기며 stage가 쓰지 않는다. 회차의 입력은 sealed `revision`과 manifest snapshot hash이므로 계약이나 source가 바뀌면 이전 통과는 stale이다. 반복 제한은 `review-attempts.mjs`가 소유한다: 5회차(`CONTRACT_REVIEW_ROUNDS`)를 넘거나 같은 blocker·major 지적이 연속 두 회차 남으면 `begin`을 거부하고 stage가 사용자에게 묻는다. `implement-wrapper` 완료 gate의 `contract_review`(`implementation-completion.mjs`)와 `sync-contracts` stage 반환 검증이 같은 history와 hook 로그를 다시 읽으며 `--state` 값은 쓰지 않는다. 검증: `tests/contract_review.test.mjs`, `tests/implement_wrapper_completion.test.mjs`.",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "checks": [
         ".harness/scripts/harness-contract-review.mjs",
         ".harness/src/workflow/implementation-completion.mjs",
@@ -1061,6 +1381,10 @@
       "section": "통합 계약 완료 gate",
       "rule": "문서에는 전체 Product 규칙과 DDD 구성요소별 상세를 보존한다.",
       "enforcement": "문서에는 전체 Product 규칙과 DDD 구성요소별 상세를 보존한다. `.puml`의 모든 DDD 이름은 stable section으로 연결하고, 렌더된 SVG는 커밋하지 않으며, 남은 SVG는 원본 SHA가 일치할 때만 `architecture.html`에 인라인된다. `seal`은 검토 사유와 변경 snapshot을 기록하고 revision을 올리며 `check`는 base보다 증가했는지 검사한다. source만 바뀌고 계약이 같으면 구체적인 영향 없음 근거를 요구한다. `architecture.html`은 같은 페이지 안에서 SVG 이름→상세 이동을 제공한다.",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "checks": [],
       "tests": []
     },
@@ -1069,6 +1393,10 @@
       "section": "통합 계약 완료 gate",
       "rule": "자동 검사가 증명하는 범위는 파일·형식·소유 관계·링크·버전·입력 정합성이다.",
       "enforcement": "자동 검사가 증명하는 범위는 파일·형식·소유 관계·링크·버전·입력 정합성이다. 전체 기능 목록의 완전성, source_roots 축소의 타당성, DDD 규칙 캡슐화, 통신·분리 배포 결정의 근거와 실제 기능 회귀는 독립 reviewer와 실제 실행 evidence로 검증한다. receipt를 작성했다는 사실을 설계 승인이나 실제 제품 테스트 통과로 해석하지 않는다.",
+      "control": {
+        "kind": "sensor",
+        "method": "inferential"
+      },
       "checks": [],
       "tests": []
     },
@@ -1077,6 +1405,10 @@
       "section": "implement-wrapper 최종 완료 gate",
       "rule": "`.harness/src/workflow/completion.mjs`는 `implement-wrapper`의 `required_outcome`·`tests`·`review`·`retirement`·`evidence`를 `.harness/src/workflow/implementation-completion.mjs`가 정본 기록에서 도출한 verdict로 대체하고 `plan_review`에는 worktree 기록의 `plan_set_id`를 전달한다.",
       "enforcement": "`.harness/src/workflow/completion.mjs`는 `implement-wrapper`의 `required_outcome`·`tests`·`review`·`retirement`·`evidence`를 `.harness/src/workflow/implementation-completion.mjs`가 정본 기록에서 도출한 verdict로 대체하고 `plan_review`에는 worktree 기록의 `plan_set_id`를 전달한다. `--state`의 같은 키(`DERIVED_STATE_KEYS`)는 버려지고 `ignored_state_keys`에 남는다. 모델이 쓴 boolean은 어떤 check도 통과시키지 못한다.",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "checks": [
         ".harness/src/workflow/completion.mjs",
         ".harness/src/workflow/implementation-completion.mjs"
@@ -1088,6 +1420,10 @@
       "section": "implement-wrapper 최종 완료 gate",
       "rule": "`review`",
       "enforcement": "plan별 `runtime/reviews/implementation-<plan>-evidence.json`, `runtime/orchestrator/subagents.jsonl`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "계획 세트의 모든 plan에 `repair`가 기록한 `passed`가 있고, standards·spec 두 리뷰가 독립·fresh·서로 다른 context이며 같은 commit을 대상으로 하고, 그 reviewer를 subagent hook이 기록(fork 아님·종료)했고, commit이 HEAD 이력에 있으며 plan 본문 hash가 리뷰 당시와 같다. 실패 plan·역할은 `details.problems`에 남는다",
       "checks": [],
       "tests": []
@@ -1097,6 +1433,10 @@
       "section": "implement-wrapper 최종 완료 gate",
       "rule": "`contract_review`",
       "enforcement": "`runtime/reviews/contracts-<plan-set>.json`, 그 reviewer가 속한 stage execution의 `subagents.jsonl`, `docs/contracts/manifest.json`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "`contract_docs`가 통과한 sealed revision·snapshot과 마지막 통과 회차의 입력이 같고, 그 회차의 reviewer를 subagent hook이 `contract_reviewer`로, fork 없이, 같은 attempt로 시작·종료 기록했다. 기록이 없거나 revision이 낡았거나 hook 로그가 없으면 `contract_review_*`로 차단한다",
       "checks": [],
       "tests": []
@@ -1106,6 +1446,10 @@
       "section": "implement-wrapper 최종 완료 gate",
       "rule": "`tests`",
       "enforcement": "`.harness/agents/execution.json`의 `purpose: e2e` profile 중 `e2e` plan이 이름을 든 것, `runtime/execution/<profile>-<uuid>/receipt.json`",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "각 profile의 마지막 verdict receipt가 통과이고 `head`가 HEAD 이력에 있으며 이후 문서 외 변경이 없고 실행 시 문서 외 미커밋 변경이 없고 `config_hashes` 파일이 같다. 실패 receipt가 있으면 `e2e_learning`은 `pending`으로 보고하며 판정을 바꾸지 않는다",
       "checks": [],
       "tests": []
@@ -1115,6 +1459,10 @@
       "section": "implement-wrapper 최종 완료 gate",
       "rule": "`required_outcome`",
       "enforcement": "tracker의 plan별 canonical 상태(local-markdown은 plan frontmatter, GitHub는 Issue marker 매핑 뒤 Project 상태)",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "모든 plan이 `completed`이고 위 `tests`가 통과다",
       "checks": [],
       "tests": []
@@ -1124,6 +1472,10 @@
       "section": "implement-wrapper 최종 완료 gate",
       "rule": "`retirement`",
       "enforcement": "canonical plan의 `## 제거 대상`(또는 `## 승인된 제거 목록`) 절 불릿의 backtick 경로",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "승인된 경로가 workspace에 없다. 절이 없으면 승인된 제거 없음으로 `removed_paths: []`와 도출한 사유로 통과한다",
       "checks": [],
       "tests": []
@@ -1133,6 +1485,10 @@
       "section": "implement-wrapper 최종 완료 gate",
       "rule": "`evidence`",
       "enforcement": "plan별 `runtime/plans/[<plan-set>/]<plan>/checkpoint.md`, 위 리뷰 evidence, 선택된 receipt와 step log",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "limit": "모두 존재하고 checkpoint가 비어 있지 않다",
       "checks": [],
       "tests": []
@@ -1142,6 +1498,10 @@
       "section": "implement-wrapper 최종 완료 gate",
       "rule": "승인된 tactical-to-code E2E 요청(`deriveApprovedTacticalE2E`)은 위 조건에 더해 receipt의 `use_cases`를 승인 범위와 비교한다.",
       "enforcement": "승인된 tactical-to-code E2E 요청(`deriveApprovedTacticalE2E`)은 위 조건에 더해 receipt의 `use_cases`를 승인 범위와 비교한다. 판정은 두 가지다. 보고한 run에서 승인된 use case가 빠졌으면 `blocked`(`approved_e2e_use_cases_uncovered`)다. 그 기록 자체가 승인된 항목이 실행되지 않았음을 보여 주기 때문이다. 보고가 전혀 없는 run은 판단할 근거가 없으므로 차단하지 않고 `unverified`(`approved_e2e_use_cases_unreported`)로 통과시키며 workflow 판정 사유를 `checks_passed_with_unverified_evidence`로 남긴다. 보고 파일을 쓰지 않는 기존 E2E 명령까지 차단하면 모든 소비자의 완료 gate가 한꺼번에 막히고, 보고 누락은 테스트 코드의 빈칸이지 승인 범위를 실행하지 않았다는 증거가 아니기 때문이다. 새 E2E는 [e2e-test GUIDE](../../.harness/internal-skills/e2e-test/GUIDE.md#관찰자-점검과-use-case-보고)에 따라 보고한다.",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "checks": [],
       "tests": []
     },
@@ -1150,6 +1510,10 @@
       "section": "implement-wrapper 최종 완료 gate",
       "rule": "파일 기반 기록이므로 session 디렉터리에 쓸 수 있는 주체의 직접 위조까지 막지는 못한다.",
       "enforcement": "파일 기반 기록이므로 session 디렉터리에 쓸 수 있는 주체의 직접 위조까지 막지는 못한다. gate가 막는 것은 `--state`로 통과 값을 주장하는 자기 증명이다. `tests/implement_wrapper_completion.test.mjs`가 설치형 consumer에서 통과·각 기록 누락 차단·직접 쓴 state 무시·Git 가시성·Doctor를 검사한다.",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "checks": [],
       "tests": [
         "tests/implement_wrapper_completion.test.mjs"
@@ -1160,6 +1524,10 @@
       "section": "orchestrator 메인 세션 쓰기 가드",
       "rule": "orchestrator가 구현·계약 stage를 우회해 제품 코드, 테스트, `docs/contracts/`를 직접 고친 사례(E2E spec 두 번, 계약 한 번)를 안내문만으로 막지 못했다.",
       "enforcement": "orchestrator가 구현·계약 stage를 우회해 제품 코드, 테스트, `docs/contracts/`를 직접 고친 사례(E2E spec 두 번, 계약 한 번)를 안내문만으로 막지 못했다. PreToolUse hook이 집행한다: Codex는 `~/.codex/hooks.json`의 사용자 hook \"Guarding Harness orchestrator writes\"(`providers/codex.mjs`의 `codexWriteGuardHook`, `$setup`이 등록하고 `/hooks` 신뢰가 필요하며 Doctor `codex_write_guard_hook_untrusted`가 상태를 보고), Claude Code는 설치기가 `.claude/settings.local.json`의 `PreToolUse`에 등록하고 Doctor `claude_orchestrator_hook_missing`이 검사한다. 두 provider는 같은 `.harness/scripts/harness-write-guard.mjs`를 쓴다.",
+      "control": {
+        "kind": "guide",
+        "method": "computational"
+      },
       "checks": [
         ".codex/harness/providers/codex.mjs",
         ".harness/scripts/harness-write-guard.mjs"
@@ -1171,6 +1539,10 @@
       "section": "orchestrator 메인 세션 쓰기 가드",
       "rule": "적용 대상",
       "enforcement": "활성 workflow worktree(`.io/worktree.json`의 `state: \"active\"`)의 메인 세션만. stage runner는 `HARNESS_STAGE_EXECUTION_ID`를 환경에 두므로 stage와 그 하위 agent는 제외되고, payload에 `agent_id`가 있으면(하위 agent) 제외된다.",
+      "control": {
+        "kind": "guide",
+        "method": "computational"
+      },
       "checks": [],
       "tests": []
     },
@@ -1179,6 +1551,10 @@
       "section": "orchestrator 메인 세션 쓰기 가드",
       "rule": "거부",
       "enforcement": "worktree 안이면서 `.io/**`와 `.harness/agents/{implementation-guidance.md,testing-guidance.md,EXEC.md,execution.json}`·`docs/verification/e2e-lessons.md`가 아닌 경로에 대한 Codex `apply_patch`(patch 본문의 `Add/Update/Delete File`·`Move to`), Claude Code `Edit`·`Write`·`MultiEdit`·`NotebookEdit`, 두 provider의 `Bash` 명령 중 대상이 글자로 보이는 리다이렉션·`tee`·`sed -i`·`perl -i`·`cp`·`mv`·`install`·`ln`·`truncate`·`dd of=`·`touch`·`sh -c` 내부 스크립트",
+      "control": {
+        "kind": "guide",
+        "method": "computational"
+      },
       "checks": [],
       "tests": []
     },
@@ -1187,6 +1563,10 @@
       "section": "orchestrator 메인 세션 쓰기 가드",
       "rule": "볼 수 없음",
       "enforcement": "스크립트·인터프리터·포매터·`git apply`·`patch`가 내부에서 쓰는 파일, 변수·명령 치환으로 만든 대상, MCP 파일 도구. 차단은 우회 불가능한 경계가 아니라 안내를 집행하는 장치다",
+      "control": {
+        "kind": "guide",
+        "method": "computational"
+      },
       "checks": [],
       "tests": []
     },
@@ -1195,6 +1575,10 @@
       "section": "orchestrator 메인 세션 쓰기 가드",
       "rule": "plan review 잠금",
       "enforcement": "위 판정보다 먼저, stage·하위 agent를 포함한 모든 세션에 적용된다. active plan review의 admission 파일(`.io/runtime/reviews/plan-<id>.json`의 `inputs`)에 쓰는 호출은 claim된 reviewer가 살아 있는 동안만 거부한다. `.harness/src/workflow/review-liveness.mjs`가 판정한다: (1) SubagentStop이 기록됐거나(결과는 `record`·다음 `begin`이 받는다), (2) reviewer가 속한 stage 실행(`native_review.execution_id`)이 orchestrator state에서 `failed`·`cancelled`·`blocked`·`completed`이거나, (3) claim·SubagentStart 시각과 reviewer transcript(`agent_transcript_path`)의 수정 시각 중 가장 늦은 활동 뒤로 30분(`REVIEWER_STALE_AFTER_MS`, 기록된 transcript 경로가 읽히지 않으면 5분 추가 `REVIEWER_TRANSCRIPT_LOOKUP_GRACE_MS`)이 지났거나(시작 신호 없는 claim은 5분, `REVIEWER_BIND_GRACE_MS`) 이미 `interrupted`로 표시되면 잠금이 풀린다. (2)·(3)처럼 reviewer가 결과 없이 사라진 해제는 guard가 `mark-interrupted`로 attempt에 `interrupted`(사유·마지막 활동·감지 시각)를 남기고, `record`는 그 attempt를 거부하고(표시된 뒤 늦게 도착한 reviewer 결과도 받지 않는다) 다음 `begin`은 `aborted`(`interrupted: ...`)로 정리해 한 회차로 센다. 정상 종료(SubagentStop)로 풀린 뒤 파일이 바뀌면 `record`의 snapshot 비교가 stale로 처리한다",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "checks": [
         ".harness/src/workflow/review-liveness.mjs"
       ],
@@ -1205,6 +1589,10 @@
       "section": "orchestrator 메인 세션 쓰기 가드",
       "rule": "검증: `tests/orchestrator_write_guard.test.mjs`(판정·셸 파서·Codex 사용자 hook 필터·설치/갱신/Doctor), `tests/stage_context_runtime.test.mjs`(사용자 hook 등록과 신뢰), `tests/workflow_lookup_and_review_snapshot.test.mjs`(plan review 잠금의 유지·자동 해제·interrupted 표시). 한계: transcript 수정 시각은 SubagentStart가 `agent_transcript_path`를 줄 때만 쓰이고 그렇지 않으면 시작 시각 뒤 30분 창만 남는다.",
       "enforcement": "검증: `tests/orchestrator_write_guard.test.mjs`(판정·셸 파서·Codex 사용자 hook 필터·설치/갱신/Doctor), `tests/stage_context_runtime.test.mjs`(사용자 hook 등록과 신뢰), `tests/workflow_lookup_and_review_snapshot.test.mjs`(plan review 잠금의 유지·자동 해제·interrupted 표시). 한계: transcript 수정 시각은 SubagentStart가 `agent_transcript_path`를 줄 때만 쓰이고 그렇지 않으면 시작 시각 뒤 30분 창만 남는다. 열린 파일 `/proc` 탐색은 PreToolUse마다 돌리기에 비싸 쓰지 않는다. 살아 있는 reviewer를 오판해 풀면 snapshot 비교가 stale로 막는다.",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "checks": [],
       "tests": [
         "tests/orchestrator_write_guard.test.mjs",
@@ -1216,6 +1604,10 @@
       "section": "Tracker lifecycle와 mirror gate",
       "rule": "`.harness/src/tracker/lifecycle.mjs`는 configured tracker의 상태를 조회·갱신하고 재조회한다.",
       "enforcement": "`.harness/src/tracker/lifecycle.mjs`는 configured tracker의 상태를 조회·갱신하고 재조회한다. GitHub plan은 Issue 본문의 고유 marker로 찾고 불완전한 pagination 또는 중복은 오류로 처리한다. 부분 실패는 local journal에 기록한다.",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "checks": [
         ".harness/src/tracker/lifecycle.mjs"
       ],
@@ -1226,6 +1618,10 @@
       "section": "Tracker lifecycle와 mirror gate",
       "rule": "모든 workflow의 `tracker_sync`와 시작 workspace preflight, 실제 dispatch 전 검사, 실제 wrapper completion이 이를 호출한다.",
       "enforcement": "모든 workflow의 `tracker_sync`와 시작 workspace preflight, 실제 dispatch 전 검사, 실제 wrapper completion이 이를 호출한다. 중복/미연결 ref, 네 상태 밖의 값, metadata 누락, canonical/mirror 불일치는 실행·정상 완료·종속 plan 해제를 차단한다. 설치 runtime에도 같은 module/CLI가 배포된다. 기존 데이터는 이동·재분류하지 않고 새로 등록된 version1 mirror에 적용한다. GitHub 기본 Status와 Issue closure는 이 코드의 갱신 대상이 아니다.",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "checks": [],
       "tests": []
     },
@@ -1234,6 +1630,10 @@
       "section": "Workflow worktree 종료 gate",
       "rule": "`.harness/src/workflow/worktrees.mjs`가 allocating 소유 receipt를 Git add 전에 기록하고 reserve/register/finish를 경로별 PID lock으로 직렬화한다.",
       "enforcement": "`.harness/src/workflow/worktrees.mjs`가 allocating 소유 receipt를 Git add 전에 기록하고 reserve/register/finish를 경로별 PID lock으로 직렬화한다. 일반 main checkout/비소유 linked worktree는 삭제하지 않는다. `completeWorkflow`의 outer finally는 preflight/manifest/검증/기록 실패도 처리한다. state JSON 파싱 오류와 CLI SIGINT/SIGTERM도 종료 경로로 연결한다. owned plan allocation 실패·실행/리뷰 오류·완료는 WorktreeManager의 같은 archiver를 사용한다.",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "checks": [
         ".harness/src/workflow/worktrees.mjs"
       ],
@@ -1244,6 +1644,10 @@
       "section": "Workflow worktree 종료 gate",
       "rule": "미커밋·untracked·ignored 파일·staged index를 worktree 밖 영속 세션의 recovery/에 복사하고 hash/HEAD/index 일치를 확인한 후 제거한다.",
       "enforcement": "미커밋·untracked·ignored 파일·staged index를 worktree 밖 영속 세션의 recovery/에 복사하고 hash/HEAD/index 일치를 확인한 후 제거한다. HEAD와 staged blobs를 별도 ref로 보호하므로 GC 이후에도 복구 근거를 유지한다. branch는 삭제하지 않는다. runtime journal·로그는 처음부터 같은 session_directory에 직접 기록하여 제거 후에도 경로를 유지한다. 제거 후 등록 해제와 receipt 상태를 확인하며, 삭제 후 receipt 실패도 다음 finish가 archive/ref를 검증하여 복구한다. 실패는 경로·복구 자료·재시도 원인을 반환하고 정상 완료가 아니다.",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "checks": [],
       "tests": []
     },
@@ -1252,6 +1656,10 @@
       "section": "Workflow worktree 종료 gate",
       "rule": "프로세스 강제 사망은 즉시 finally를 실행할 수 없다.",
       "enforcement": "프로세스 강제 사망은 즉시 finally를 실행할 수 없다. 다음 시작의 pending receipt 확인과 중단된 writer 확인 후 finish 재시도로 처리한다. 다른 활성 실행, Git lock, 백업 실패는 강제로 우회하지 않는다. recovery의 민감 ignored 파일은 외부로 게시하지 않는다.",
+      "control": {
+        "kind": "guide",
+        "method": "inferential"
+      },
       "checks": [],
       "tests": []
     },
@@ -1260,6 +1668,10 @@
       "section": "세션 출력 경계",
       "rule": "`.harness/src/workflow/session-output.mjs`의 공통 resolver가 workspace별 Git common 세션 경로와 상대 출력 경로를 결정하고 이탈·symlink·공유 hardlink·특수 파일 대상을 거부한다.",
       "enforcement": "`.harness/src/workflow/session-output.mjs`의 공통 resolver가 workspace별 Git common 세션 경로와 상대 출력 경로를 결정하고 이탈·symlink·공유 hardlink·특수 파일 대상을 거부한다. 재사용한 세션 root도 0700으로 제한한다. plan/completion/tracker/eval/external-port/knowledge/review/E2E manifest가 이를 호출한다. 완료 CLI의 --state 입력도 세션 상대 경로만 허용한다. agent/process의 TMPDIR/TMP/TEMP와 browser 출력 지정은 EXEC·skill·profile·dispatch 계약으로 적용한다. 외부 도구 전역 cache와 telemetry를 OS sandbox로 차단하지는 않는다. 최종 source·문서·registry와 Git 관리 metadata는 원래 경로를 유지한다.",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "checks": [
         ".harness/src/workflow/session-output.mjs"
       ],
@@ -1270,6 +1682,10 @@
       "section": "실행 전제 누락",
       "rule": "일반 단위·회귀 검증을 `harness-exec`에 감싸는 지침은 test profile과 런타임 환경 주입을 불필요하게 강제했다.",
       "enforcement": "일반 단위·회귀 검증을 `harness-exec`에 감싸는 지침은 test profile과 런타임 환경 주입을 불필요하게 강제했다. 일반 검증은 EXEC에 기록한 기본 CLI로 직접 실행하고, `execution.json`은 명시적 사용자 흐름 E2E profile만 둔다. `.harness/src/workflow/execution.mjs`는 `purpose: \"e2e\"`가 아닌 profile 실행을 거부하지만, 기존 profile manifest의 readiness 검증은 그대로 허용한다. argv/env 검사→설정 prepare/verify→dependency readiness→설정 변경 재검증을 통과한 경우에만 E2E command를 spawn한다. 빈 profile 객체는 E2E가 없는 프로젝트를 뜻한다. `tests/execution.test.mjs`는 비 E2E profile 거부 및 E2E의 missing value, stale config, missing infra, config drift main 미실행을 확인한다. profile 요구의 충분성은 실제 entrypoint·config loader·infra·CI 리뷰 대상이다.",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "checks": [
         ".harness/src/workflow/execution.mjs"
       ],
@@ -1280,6 +1696,10 @@
       "section": "기존 Spec 산출물",
       "rule": "새 기능 경로의 `spec-me` workflow는 제거했다.",
       "enforcement": "새 기능 경로의 `spec-me` workflow는 제거했다. 함께 제거한 자산은 `spec-me` guide·references, `architecture-spec`(guide·template·topics), `architecture-review` guide와 `architecture_review_lead`·`spec_document_writer` agent다. update는 `legacy-assets.mjs`의 `RETIRED_ASSET_PATHS`·`RETIRED_SKILL_NAMES`로 설치본을 백업한 뒤 지우고 Doctor는 이들을 요구하지 않는다. 기존 Product·Architecture Spec과 ticket 계획은 프로젝트 소유 자료로 남으며, update 과정에서 삭제하지 않는다. `product-spec`(범위 승인 규칙을 `requirements-fix`·`to-ticket`·`plan-review`·`implement`·`code-review`가 링크)과 `spec-review`(to-ticket의 `spec_reviews` hook)처럼 기존 승인 산출물을 소비하는 경로는 유지한다. Architecture Decision·System Target gate(`harness-decision-gate.mjs`, `.harness/src/decision`)와 workflow 조건 `learning_mode`·`*_diagram_required`는 지침이 없어진 뒤에도 검증기·테스트로 남아 있으며, `to-ticket` 입력 재배선과 함께 별도로 정리한다.",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "checks": [
         ".harness/scripts/harness-decision-gate.mjs",
         ".harness/src/installer/legacy-assets.mjs"
@@ -1291,6 +1711,10 @@
       "section": "설치/업데이트의 반복 수동 수리 방지",
       "rule": "사용자 보고에서 force가 agent에만 적용되어 스킬을 손으로 교체했고, PR 템플릿 누락·stale lock·내부 eval profile의 native 미검증 오류가 남았다.",
       "enforcement": "사용자 보고에서 force가 agent에만 적용되어 스킬을 손으로 교체했고, PR 템플릿 누락·stale lock·내부 eval profile의 native 미검증 오류가 남았다. install/update를 `updateProject`의 공통 native 자산 경로로 연결했다. 명시적 force만 관리 파일을 세션에 먼저 백업 후 교체하며, 기본 재설치는 기존 baseline으로 로컬 수정을 보존한다. PR 템플릿을 inventory에 포함하고 supporting files/tools/contracts/CI의 doctor inventory도 정합화했다. upstream에 없는 lock 항목은 원장만 정리하고 이전 파일은 보존한다. `eval.permission_profile`은 event label이고 실제 sandbox/network를 검사하며, 실제 native 참조만 inventory 증명을 요구한다. 검사 자체를 생략하거나 이름만 주어 미검증 권한을 승인하지 않는다. 설치·업데이트 및 doctor 회귀 검사는 EXEC의 installer-maintenance 계열 profile로 수행한다.",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "checks": [],
       "tests": []
     },
@@ -1299,6 +1723,10 @@
       "section": "구현 전 프로젝트 준비",
       "rule": "`inspectProjectReadiness`는 `.harness/agents/EXEC.md`, `.harness/agents/execution.json`, 컨텍스트 문서와 통합 계약 파일의 존재를 검사한다.",
       "enforcement": "`inspectProjectReadiness`는 `.harness/agents/EXEC.md`, `.harness/agents/execution.json`, 컨텍스트 문서와 통합 계약 파일의 존재를 검사한다. 이 검사는 install/update, Doctor, 요구사항 준비를 위한 `workflow-compose`에서는 실행하지 않는다. wrapper의 구현 dispatch 및 구현 완료 gate에서 필요한 시점에 검사하고 누락 시 `project_preparation_required`로 차단한다. manifest 내용과 계약 정합성은 각각 실행 및 계약 gate가 검사한다. `implement`는 `--for-implementation` preflight를 적용하며 실제 wrapper dispatch는 `project_readiness` lifecycle check를 강제한다. 기본 workspace 검사는 setup과 계약 bootstrap을 허용한다.",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "checks": [],
       "tests": []
     },
@@ -1307,6 +1735,10 @@
       "section": "구현 전 프로젝트 준비",
       "rule": "파일이 없을 때 caller는 setup의 source 조사와 sync-contracts를 수행하고 재검사한다.",
       "enforcement": "파일이 없을 때 caller는 setup의 source 조사와 sync-contracts를 수행하고 재검사한다. 기존 사용자 프로필·구현 commit·stash·tracker 상태를 보존한다. 형식 검사만으로 실제 검증 범위·모델의 의미를 증명하지 않으며 이 부분은 caller/독립 reviewer가 검토하고 실행 launcher가 실제 readiness를 검사한다.",
+      "control": {
+        "kind": "guide",
+        "method": "inferential"
+      },
       "checks": [],
       "tests": []
     },
@@ -1315,6 +1747,10 @@
       "section": "E2E 실패 학습과 이력 보존",
       "rule": "반복 실패를 원인 확인 없이 다시 실행하던 흐름을 e2e-test의 failure-learning reference로 연결한다.",
       "enforcement": "반복 실패를 원인 확인 없이 다시 실행하던 흐름을 e2e-test의 failure-learning reference로 연결한다. runner는 증거/cleanup, caller는 원인 조사·실제 profile/readiness/회귀 검사 수정·재검증·프로젝트 e2e-lessons 갱신을 소유한다. 매 시도는 새 세션 하위 run 경로를 사용하며 다음 실행은 현행 lesson/예방 검사를 먼저 읽는다. 같은 원인의 반복 발생은 두 증거를 기준으로 correct를 적용한다. 미확정 원인을 영구 규칙으로 승격하지 않는다. E2E 실행은 E2E/full-stack/browser end-to-end 명시 요청 또는 cheaper checks로 입증할 수 없는 변경 critical cross-boundary 위험으로 제한하고, 일반 검증/서비스 실행 요청은 E2E 요청으로 해석하지 않는다. UI 변경만으로 full-stack 실행을 요구하지 않는다. Agent 응답은 승인 oracle과 trace를 기준으로 검증하며, 동적 prose를 고정하거나 runner가 test/source를 수정하지 않는다. 최초 시도와 진단 후 최대 한 번 재실행 budget을 handoff 간 공유한다. 이 policy는 manual review이며 자동 강제되지 않는다.",
+      "control": {
+        "kind": "guide",
+        "method": "inferential"
+      },
       "checks": [],
       "tests": []
     },
@@ -1323,6 +1759,10 @@
       "section": "E2E 실패 학습과 이력 보존",
       "rule": "`mergeTests`는 ID별 e2e_failures를 누적하고 원본 증거를 보존한다.",
       "enforcement": "`mergeTests`는 ID별 e2e_failures를 누적하고 원본 증거를 보존한다. 현재 테스트 결과는 lifecycle tests gate와 wrapper 완료 판정이 확인한다. `e2eLearningComplete`는 학습 상태만 별도로 보고하며 과거 실패의 원인 분석·지침 갱신 미완료로 테스트 통과나 workflow 완료를 막지 않는다. `not_reusable`은 판단 근거만 기록한다. `tests/e2e_learning.test.mjs`와 e2e-learning-check 프로필은 성공 결과와 학습 pending의 공존, 실제 테스트 실패 차단 및 이력 보존을 검증한다. 원인과 예방 효과의 타당성은 증거 리뷰로 판단한다.",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "checks": [],
       "tests": []
     },
@@ -1331,6 +1771,10 @@
       "section": "요구사항·계획·구현 추적",
       "rule": "`.harness/src/workflow/plan-review.mjs`는 전술 설계 문서(`requirements.md`·`tactical-design.md`·`CONTEXT*.md`)와 technology·UI·API·data 결정 문서, 전체 canonical ticket을 독립 리뷰가 직접 대조하도록 하며(Spec 파일은 필요하지 않고 이전 릴리스의 Product/Architecture Spec이 있으면 snapshot에만 포함한다), session runtime에는 current-input hash만 저장한다.",
       "enforcement": "`.harness/src/workflow/plan-review.mjs`는 전술 설계 문서(`requirements.md`·`tactical-design.md`·`CONTEXT*.md`)와 technology·UI·API·data 결정 문서, 전체 canonical ticket을 독립 리뷰가 직접 대조하도록 하며(Spec 파일은 필요하지 않고 이전 릴리스의 Product/Architecture Spec이 있으면 snapshot에만 포함한다), session runtime에는 current-input hash만 저장한다. `to-ticket` 완료는 독립 `plan_reviewer`가 전체 canonical 계획을 읽은 현재 hash를 요구한다. legacy wrapper dispatch는 workspace preflight 뒤 Spec·전체 계획·tracker body를 다시 읽고, 미통과 시 implementer spawn 전에 차단한다. completion은 구현/검증 파일 hash와 계획된 직접 실행 검증의 결과를 확인한다. feature-level E2E는 모든 split plan 통합 후 한 번 실행하며 `harness-exec` receipt를 남긴다. lifecycle completion도 현재 plan-review snapshot 검사를 재실행한다.",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "checks": [
         ".harness/src/workflow/plan-review.mjs"
       ],
@@ -1341,6 +1785,10 @@
       "section": "요구사항·계획·구현 추적",
       "rule": "`tests/plan_review.test.mjs`와 `node --test` 직접 검증이 설계 문서·계획 snapshot, stale review, dispatch 차단을 검사한다.",
       "enforcement": "`tests/plan_review.test.mjs`와 `node --test` 직접 검증이 설계 문서·계획 snapshot, stale review, dispatch 차단을 검사한다. 자동 검사는 구조·현재성·receipt 형식을 증명하지만 요구사항·전술 설계의 의미적 범위가 ticket 전체에 빠짐없이 반영되었는지는 자동 검사로 증명하지 않으며 독립 reviewer가 판단한다. 독립 reviewer가 원문과 전체 계획에서 counterexample을 찾아 판단한다. Receipt 구조 검사는 작성 주체의 암호학적 신원을 증명하지 않는다.",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "checks": [],
       "tests": []
     },
@@ -1349,6 +1797,10 @@
       "section": "요구사항·계획·구현 추적",
       "rule": "구현 plan의 테스트 파일과 실행 방법은 해당 canonical plan의 테스트 계약에 보존한다.",
       "enforcement": "구현 plan의 테스트 파일과 실행 방법은 해당 canonical plan의 테스트 계약에 보존한다. 독립 plan reviewer는 설계 문서와 전체 ticket을 직접 읽고 ticket이 한 컨텍스트의 BIZ 하나를 수직으로 소유하는지, 의존 순서가 BC별 공개 계약·호출 및 인프라 연결과 맞는지, 각 규칙의 검증 테스트와 경계 강제 검사가 있는지 판단한다. 자동 plan-review gate는 설계 문서와 ticket의 현재 snapshot만 확인하고 coverage inventory를 만들지 않는다. 설치 소비자 회귀는 `installer_update.test.mjs`에서 확인한다.",
+      "control": {
+        "kind": "sensor",
+        "method": "inferential"
+      },
       "checks": [],
       "tests": []
     },
@@ -1357,6 +1809,10 @@
       "section": "Spring Boot Diagnostic Log Schema v1",
       "rule": "사용자가 제공한 정규화 LogRecord 계약을 victorialogs-local-setup assets의 JSON Schema/Markdown으로 배포한다.",
       "enforcement": "사용자가 제공한 정규화 LogRecord 계약을 victorialogs-local-setup assets의 JSON Schema/Markdown으로 배포한다. validateDiagnosticLog와 helper validate-logs는 일곱 이벤트의 필수 Resource/Attributes·typed 값·outcome·timestamp·Trace/Span을 원본 JSON/JSONL에서 검사한다. 설치 helper는 활성 workspace의 구현/테스트 메모리와 offline profile을 연결한다. diagnostic-log-check 및 installer-maintenance-python profile은 올바른 이벤트와 누락·타입·outcome 오류, 설치 후 profile 실행·중복 없는 지침 갱신·collector 보완을 검사한다. generic Logstash/OTLP wire format·저장 후 string 표현은 구분한다. 실제 context 유무·async 전파·MDC 정리·monotonic duration·redaction과 수집 의미는 emitter 관련 집중 검증/리뷰 범위이며 형식 검사로 자동 증명한다고 주장하지 않는다.",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "checks": [],
       "tests": []
     },
@@ -1365,6 +1821,10 @@
       "section": "Spring Boot Diagnostic Log Schema v1",
       "rule": "구현 리뷰의 반복 제한은 `reserveImplementationRepair`가 공통 review-attempt 원장에 원본 저장소·plan별로 예약한다.",
       "enforcement": "구현 리뷰의 반복 제한은 `reserveImplementationRepair`가 공통 review-attempt 원장에 원본 저장소·plan별로 예약한다. wrapper runtime과 `harness-code-review.mjs repair`가 같은 검증을 사용한다. checkpoint는 원래 review_fixed_point를 유지하며 fresh reviewer context 재사용을 거부한다. 한도 reset은 기존 예약의 planning snapshot과 다른 새 snapshot이 독립 계획 리뷰·dispatch를 통과할 때만 허용한다. 세션 `01a170ef-39f1-7250-99d1-29efa09e08c8`의 #370에서는 수정 예약이 9회, reset이 8회 기록됐고, 한 reset 사유는 사용자의 일반 진행 지시 `계속 해`였다. 이 사례는 사용자 결정의 진위를 수동 확인하는 문구만으로 반복 제한이 구조적으로 보장되지 않음을 보여준다. `implementation-review-check`는 동일 snapshot reset 거부, 승인된 snapshot 변경 뒤 재개, 재개·worktree 교체, 설치/갱신 소비자의 동작과 Git 가시성을 검사한다. `canonical_plan` metadata로 실제 정본과 가상 hash 키를 구분한다. 중간 plan 완료는 snapshot drift만 deferred로, 최종 feature 완료는 실제 계약 pass로 검사한다. 규칙의 전 경로 보완과 commit/검토 입력의 의미상 일치는 reviewer/caller의 검토 계약이다.",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "checks": [
         ".harness/scripts/harness-code-review.mjs"
       ],
@@ -1375,6 +1835,10 @@
       "section": "Spring Boot Diagnostic Log Schema v1",
       "rule": "세션 `01a1682e-92be-7642-94d2-e4ce85d070e5`의 후반부는 raw/canonical hash 혼동과 예약→경쟁 저장→기회 공격→복구 경로의 순차 보완을 보였다.",
       "enforcement": "세션 `01a1682e-92be-7642-94d2-e4ce85d070e5`의 후반부는 raw/canonical hash 혼동과 예약→경쟁 저장→기회 공격→복구 경로의 순차 보완을 보였다. `validateCanonicalPlanReference`는 reviewer 생성 전에 정본 참조·digest·정규화 metadata를 검사하고 plan-review snapshot은 Spec 및 canonical plan 변경을 판정한다. Spec begin target은 admission과 호출 대상의 수동 복사를 줄인다. 설계 blocker의 `next_action:requirements-fix`와 재개 조건은 repair 예약 없이 checkpoint까지 전달된다. `implementation-review-check`가 spawn 이전 거부·상태만 바뀐 hash 유지/업무 내용 변경 탐지·예약 없이 설계 인계·설치 소비자 배포를 검사한다. 전이 표의 모든 경로가 실제로 충분한지, finding이 설계 변경인지, 수동 caller가 target을 지키는지는 작성자·reviewer의 의미 검토 범위다. 전체 latency/token 개선은 동일 workload의 비교 실행 전까지 미측정이다.",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "checks": [],
       "tests": []
     },
@@ -1383,6 +1847,10 @@
       "section": "Spring Boot Diagnostic Log Schema v1",
       "rule": "리뷰 승인 요청의 연쇄 대기는 `harness-review-status`가 기존 scope별 기록·pending·한도를 읽어 caller의 통합 질문을 지원한다.",
       "enforcement": "리뷰 승인 요청의 연쇄 대기는 `harness-review-status`가 기존 scope별 기록·pending·한도를 읽어 caller의 통합 질문을 지원한다. create:false 경로 조회는 mkdir/chmod 없이 같은 경로 안전성을 적용하고, 손상된 원장은 성공/미실행으로 숨기지 않는다. 실행 중인 모든 reviewer의 결과 수집은 기존 Promise.all로 유지한다. planning 입력의 정렬 hash fingerprint를 reviewer 입력에 고정하고 생성·repair 예약·완료에서 비교해, 다른 snapshot이 새로 승인돼도 옛 리뷰로 진행하지 못한다. `implementation-review-check`는 통합 조회 무변경·linked root·부분 손상·resolve 반영·양쪽 결과 대기·재승인 snapshot 차단·설치/갱신 배포를 검사한다. 실제 사용자 질문의 묶음·승인 범위와 활성 입력 편집 중단은 공통 리뷰 조정 문서의 수동 계약이다.",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
       "checks": [],
       "tests": []
     }

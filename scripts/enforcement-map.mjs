@@ -7,6 +7,9 @@ import { fileURLToPath } from 'node:url';
 
 export const REGISTRY_PATH = 'tests/enforcement-rules.json';
 export const OUTPUT_PATH = 'docs/architecture/enforcement-rules.md';
+// ADR-016 D13: guide = steers before the action, sensor = observes after it; computational = code, inferential = model/review judgement.
+export const CONTROL_KINDS = Object.freeze(['guide', 'sensor']);
+export const CONTROL_METHODS = Object.freeze(['computational', 'inferential']);
 const defaultRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 export function loadRegistry(root = defaultRoot) {
@@ -24,6 +27,9 @@ export function validateRegistry(registry, root = defaultRoot) {
     for (const field of ['section', 'rule', 'enforcement']) {
       if (typeof rule[field] !== 'string' || !rule[field].trim()) errors.push(`${where}: ${field} is required`);
     }
+    const control = rule.control ?? {};
+    if (!CONTROL_KINDS.includes(control.kind)) errors.push(`${where}: control.kind must be one of ${CONTROL_KINDS.join('|')}`);
+    if (!CONTROL_METHODS.includes(control.method)) errors.push(`${where}: control.method must be one of ${CONTROL_METHODS.join('|')}`);
     for (const field of ['checks', 'tests']) {
       if (!Array.isArray(rule[field])) { errors.push(`${where}: ${field} must be an array`); continue; }
       for (const path of rule[field]) {
@@ -44,15 +50,15 @@ export function renderRules(registry) {
     '',
     `<!-- 생성 파일. 직접 고치지 말고 \`${REGISTRY_PATH}\`를 고친 뒤 \`node scripts/enforcement-map.mjs\`를 실행한다. -->`,
     '',
-    '색인은 [enforcement.md](enforcement.md)에 있다. 검사 열은 규칙을 강제하는 코드, 테스트 열은 회귀 테스트다. `-`는 의미적 리뷰나 지침에만 남은 규칙이다.',
+    '색인은 [enforcement.md](enforcement.md)에 있다. 검사 열은 규칙을 강제하는 코드, 테스트 열은 회귀 테스트다. `-`는 의미적 리뷰나 지침에만 남은 규칙이다. 통제 열은 ADR-016 D13 분류다: guide는 행동 전에 이끌고 sensor는 행동 뒤에 확인한다. computational은 코드, inferential은 모델·리뷰 판단이다.',
   ];
   let section;
   for (const rule of registry.rules) {
     if (rule.section !== section) {
       section = rule.section;
-      out.push('', `## ${section}`, '', '| ID | 규칙 | enforcement | 검사 | 테스트 | 남는 판단/한계 |', '|---|---|---|---|---|---|');
+      out.push('', `## ${section}`, '', '| ID | 규칙 | 통제 | enforcement | 검사 | 테스트 | 남는 판단/한계 |', '|---|---|---|---|---|---|---|');
     }
-    out.push(`| ${rule.id} | ${cell(rule.rule)} | ${cell(rule.enforcement)} | ${list(rule.checks)} | ${list(rule.tests)} | ${cell(rule.limit ?? '-')} |`);
+    out.push(`| ${rule.id} | ${cell(rule.rule)} | ${rule.control.kind}·${rule.control.method} | ${cell(rule.enforcement)} | ${list(rule.checks)} | ${list(rule.tests)} | ${cell(rule.limit ?? '-')} |`);
   }
   return `${out.join('\n')}\n`;
 }
