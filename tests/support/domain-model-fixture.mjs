@@ -312,3 +312,11 @@ export const READ_ONLY_DOCUMENT = `# 도메인 모델
 |---|---|---|---|---|---|
 | 사용자 인증 | 커뮤니티 | Conformist — 인증이 소유한 확인 결과를 따른다 | 인증의 공개 계약만 조회 | 단일 모듈의 공개/내부 패키지를 아키텍처 테스트로 검사 | 각 컨텍스트가 자기 데이터 소유, 다른 테이블·Repository 접근과 내부 타입 전달 금지 | CONTEXT-MAP.md 3절, INT-01, CON-01 |
 `;
+
+// A complete document that passes the merged `tactical-design` finish gate (all sections the four former stages wrote), with
+// the requirements it answers to. `rule` replaces the text of INV-01 so a test can revise the requirement and keep the design.
+export function tacticalDesignFixture({ rule } = {}) {
+  const requirements = rule === undefined ? STATELESS_REQUIREMENTS
+    : STATELESS_REQUIREMENTS.replace(/^(  - INV-01 ).*$/m, `$1${rule} — 출처: 요청 원문`);
+  return { requirements, document: STATELESS_DOCUMENT };
+}
