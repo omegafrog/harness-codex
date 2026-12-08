@@ -483,7 +483,7 @@ export async function finishStageWorker(event, directory = STAGE_DISPATCH_DIRECT
   }
   const repair = async (reason, code) => {
     if (record.repairs >= MAX_WORKER_REPAIRS) {
-      const envelope = { status: 'repair_exhausted', ...(code ? { code } : {}), stage_id: record.stage_id, execution_id: record.execution_id, error: clipText(reason, 600), next: `The worker could not fix this in ${MAX_WORKER_REPAIRS} tries. Report it to the user and stop; do not edit documents or record completion yourself. If the user wants to continue: ${NATIVE} fail --execution-id ${record.execution_id} --reason 'repair exhausted', then dispatch the stage again with --feedback.` };
+      const envelope = { status: 'repair_exhausted', ...(code ? { code } : {}), stage_id: record.stage_id, execution_id: record.execution_id, error: clipText(reason, 600), next: `The worker could not fix this in ${MAX_WORKER_REPAIRS} tries. Run node .harness/scripts/harness.mjs next: it relaunches the stage with this feedback and asks the user after its own cap. Do not edit documents, fail the execution or record completion yourself.` };
       await save({ ...record, status: 'repair_exhausted', envelope });
       return { recorded: envelope };
     }

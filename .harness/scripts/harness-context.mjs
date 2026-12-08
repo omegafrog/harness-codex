@@ -95,19 +95,18 @@ try {
     const recovered = JSON.parse(execFileSync(process.execPath, [runner, 'recover-interrupted', '--execution-id', entry.execution_id], { cwd: ctx.root, encoding: 'utf8' }));
     if (recovered.status === 'failed') {
       state = orchestratorState(ctx.root);
-      recoveryNext = launchCommand(stageId, "--feedback 'The previous native agent was interrupted. Continue with the saved input and user answers.'");
+      recoveryNext = `${stageId}: run node .harness/scripts/harness.mjs next and follow its kind; next recovers this stage itself (ADR-016 D10). Do not fail, dispatch or inspect anything first.`;
     }
   }
   // A Claude Code worker that ended on an API error (usage limit, overload) left its stage running: dispatching the stage again is enough.
   if (state?.orchestrator_provider !== 'codex' && stageId && entry?.status === 'running' && entry.native_managed && !entry.result_ref) {
     const dispatch = await import(new URL('../../.harness/src/workflow/claude-stage-dispatch.mjs', import.meta.url).href);
     const currentSession = routing?.session_id ?? await (await import(new URL('../../.harness/src/workflow/startup-state.mjs', import.meta.url))).currentClaudeSession(ctx.root).catch(() => null);
-    if (!recoveryNext && !foreign && dispatch.deadWorkerOfStage({ root: ctx.root, state, stage: stageId, currentSessionId: currentSession })) recoveryNext = `${stageId}'s worker ended on an API error and recorded no result. Dispatch the stage again: Agent(subagent_type: "workflow_stage", prompt: "harness-stage: ${stageId}"). The runner records the failure and starts a fresh execution itself; do not inspect or fail anything first.`;
+    if (!recoveryNext && !foreign && dispatch.deadWorkerOfStage({ root: ctx.root, state, stage: stageId, currentSessionId: currentSession })) recoveryNext = `${stageId}: run node .harness/scripts/harness.mjs next and follow its kind; next recovers this stage itself (ADR-016 D10). Do not fail, dispatch or inspect anything first.`;
     // A worker that Claude Code ran in the background already finished: Harness recorded its result, and the completion notice carries only the raw JSON.
     const recorded = recoveryNext ? null : dispatch.recordedEnvelopeOfStage({ root: ctx.root, state, stage: stageId });
     if (recorded) {
-      const recordedNext = [recorded.next].flat().filter(Boolean).join(' ');
-      recoveryNext = `${stageId}'s worker already finished and Harness recorded ${recorded.status}${recorded.code ? ` / ${recorded.code}` : ''} for it. Do not dispatch the stage again. ${recordedNext}`;
+      recoveryNext = `${stageId}: run node .harness/scripts/harness.mjs next and follow its kind; next recovers this stage itself (ADR-016 D10). Do not fail, dispatch or inspect anything first.`;
     }
   }
   const staleOrder = staleStages(state);

@@ -502,7 +502,7 @@ export function gateErrorResult({ gate, executionId, stage, errors, instruction,
       execution_id: executionId,
       error: `Gate ${gate} rejected the result ${rejectionCount} times: ${(errors || []).slice(0, 3).map((item) => typeof item === 'string' ? item : item.message || JSON.stringify(item)).join('; ').slice(0, 500)}`,
       feedback_path: feedbackPath,
-      next: `The worker could not fix this in ${MAX_WORKER_REPAIRS} tries. Report it to the user and stop; do not edit documents or record completion yourself. If the user wants to continue: ${nativeCommand('fail', executionId)} --reason 'repair exhausted', then dispatch the stage again with --feedback ${feedbackPath}.`,
+      next: `The worker could not fix this in ${MAX_WORKER_REPAIRS} tries. Run node .harness/scripts/harness.mjs next: it relaunches the stage with this feedback and asks the user after its own cap. Do not edit documents, fail the execution or record completion yourself.`,
     };
   }
   // The worker has ended and the execution is recorded failed: the only next step is one relaunch carrying the gate error.

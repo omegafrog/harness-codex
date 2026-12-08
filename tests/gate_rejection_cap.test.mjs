@@ -18,6 +18,7 @@ test('gate rejections past the repair cap end in repair_exhausted', () => {
   assert.equal(out.status, 'repair_exhausted');
   assert.equal(out.execution_id, 'e1');
   assert.equal(out.retry_input, undefined);
-  assert.match(out.next, /repair exhausted/);
-  assert.match(out.next, /--feedback \/f\.json/);
+  // ADR-016 D10: next relaunches with the feedback; the envelope keeps the feedback path for it.
+  assert.match(out.next, /harness\.mjs next: it relaunches the stage/);
+  assert.equal(out.feedback_path, '/f.json');
 });

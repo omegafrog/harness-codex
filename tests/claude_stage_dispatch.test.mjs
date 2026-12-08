@@ -250,8 +250,13 @@ test('a worker that keeps failing is stopped after three repairs and the orchest
   assert.equal(hooks.stop('agent-stuck', '{"attempt":4}').stdout, '', 'the fourth failure lets the worker stop');
   const envelope = JSON.parse(hooks.result(call.toolUseId).content[0].text);
   assert.equal(envelope.status, 'repair_exhausted');
-  assert.match(envelope.next, /Report it to the user and stop; do not edit documents or record completion yourself/);
-  assert.match(envelope.next, new RegExp(`fail --execution-id ${id}`));
+  // ADR-016 D10: the runner owns the relaunch; the orchestrator only runs next (E2E 2026-12-08 claude-2).
+  assert.match(envelope.next, /Run node \.harness\/scripts\/harness\.mjs next: it relaunches the stage/);
+  assert.doesNotMatch(envelope.next, /fail --execution-id|Report it to the user and stop/);
+  const entry = spawnSync(process.execPath, [join(flow.workspace, '.harness/scripts/harness-context.mjs'), '--entry'], { cwd: flow.workspace, encoding: 'utf8' });
+  assert.equal(entry.status, 0, entry.stderr);
+  assert.match(JSON.parse(entry.stdout).next, /harness\.mjs next/);
+  assert.doesNotMatch(JSON.parse(entry.stdout).next, /Do not dispatch the stage again/);
   assert.equal((await flow.state()).stages['stakeholder-analysis'].status, 'running');
 });
 
