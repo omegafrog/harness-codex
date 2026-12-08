@@ -31,7 +31,9 @@ test('merged stages name their parts in order and old ids resolve to them', () =
   for (const id of DISCOVER_PARTS) assert.equal(mergedStageId(id), 'discover');
   assert.equal(mergedStageId('bounded-context'), 'requirements');
   assert.equal(mergedStageId('domain-model'), 'tactical-design');
-  assert.equal(mergedStageId('tactical-technology'), 'tactical-technology');
+  // ADR-016 D3c: the technology, UI, API and data parts resolve to interface; a stage outside any merge keeps its id.
+  for (const id of ['tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data']) assert.equal(mergedStageId(id), 'interface');
+  assert.equal(mergedStageId('to-ticket'), 'to-ticket');
 });
 
 test('a state with subdomain-classification waiting migrates to discover not completed', () => {
