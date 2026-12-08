@@ -8,7 +8,7 @@ import { planDependencies as indexDependencies } from '../tracker/publication.mj
 import { readExecutionInput, readSkillSessionJson, readStageResult } from './stage-runtime.mjs';
 import { sessionDirectory } from './session-output.mjs';
 import { dependencySection } from './plan-set-structure.mjs';
-import { REQUIREMENTS_REVISION_STAGES } from './worktree-stages.mjs';
+import { REQUIREMENTS_REVISION_STAGES, canonicalStageId } from './worktree-stages.mjs';
 import { readRequirementsJson, readTicketsJson, ticketDone } from './tickets-json.mjs';
 
 const git = async (root, ...args) => (await promisify(execFile)('git', args, { cwd: root, encoding: 'utf8' })).stdout.trim();
@@ -99,7 +99,9 @@ export async function implementedTickets({ root, session, planSetId }) {
 
 export async function latestRequirementsRevision({ root, state }) {
   const revisions = [];
-  for (const stage of REQUIREMENTS_REVISION_STAGES) {
+  // Legacy state may still key a revision under a merged-away id (e.g. requirements-fix); canonicalize it.
+  const stages = Object.keys(state?.stages || {}).filter((id) => REQUIREMENTS_REVISION_STAGES.includes(id) || REQUIREMENTS_REVISION_STAGES.includes(canonicalStageId(id)));
+  for (const stage of stages) {
     const entry = state?.stages?.[stage];
     for (const attempt of [...(entry?.attempts || []), ...(entry ? [entry] : [])]) {
       if (!attempt.execution_id) continue;
