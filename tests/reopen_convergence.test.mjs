@@ -10,18 +10,19 @@ const done = { status: 'completed', code: 'OK', result_ref: 'runtime/executions/
 
 async function fixture(t) {
   const { workspace } = await consumerWorkflow(t, '커뮤니티 로그아웃과 현재 세션 조회 기능을 구현한다');
-  const state = { current_stage: 'tactical-data', stages: {} };
-  for (const stage of ['tactical-technology', 'tactical-ui', 'tactical-api']) state.stages[stage] = { ...done };
+  const state = { current_stage: 'to-ticket', stages: {} };
+  for (const stage of ['tactical-design', 'interface']) state.stages[stage] = { ...done };
   const block = async (id, text) => {
-    state.stages['tactical-data'] = { execution_id: id, status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', result_ref: `runtime/executions/${id}/result.json` };
+    state.stages['to-ticket'] = { execution_id: id, status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', result_ref: `runtime/executions/${id}/result.json` };
     const path = join(workspace, '.io/runtime/executions', id, 'result.json');
     await mkdir(join(path, '..'), { recursive: true });
-    await writeFile(path, JSON.stringify({ owner_stage: 'tactical-technology', dependency_gap: text }));
+    await writeFile(path, JSON.stringify({ owner_stage: 'interface', dependency_gap: text }));
   };
-  const reopen = (id, extra = {}) => resolveReopen({ root: workspace, session: join(workspace, '.io'), state, ownerStage: 'tactical-technology', blockedExecutionId: id, ...extra });
+  const reopen = (id, extra = {}) => resolveReopen({ root: workspace, session: join(workspace, '.io'), state, ownerStage: 'interface', blockedExecutionId: id, ...extra });
   return { state, block, reopen };
 }
-const KEY = 'tactical-data>tactical-technology';
+// ADR-016 D3c: the technology, API and data parts are one stage, so the handback runs from to-ticket to interface.
+const KEY = 'to-ticket>interface';
 
 test('gap ids are stored per handback and old state without them still works', async (t) => {
   const { state, block, reopen } = await fixture(t);
@@ -58,7 +59,7 @@ test('clearing the blocked stage drops the stored ids', async (t) => {
   const { state, block, reopen } = await fixture(t);
   await block('b1', 'AS-1 누락');
   recordReopen(state, await reopen('b1'));
-  clearReopenCounts(state, 'tactical-data');
+  clearReopenCounts(state, 'to-ticket');
   assert.equal(state.reopen_counts, undefined);
   await block('b2', 'AS-1 누락');
   assert.ok(await reopen('b2'));
