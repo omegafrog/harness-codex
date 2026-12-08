@@ -8,7 +8,9 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PRE_SPEC_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES, isCurrentStage, mergedStageId, migrateMergedRequirementsStages } from '../src/workflow/worktree-stages.mjs';
+import { PRE_SPEC_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES, isCurrentStage, legacyMergedStages, mergedStageId } from '../src/workflow/worktree-stages.mjs';
+import { publicationDone, publishAfterApproval } from '../src/workflow/runner-publication.mjs';
+import { resolveCommandContext } from '../src/workflow/cli-context.mjs';
 import { recheckRequirementsBeforeApproval, requirementsRecheckFeedback } from '../src/workflow/requirements-document-gate.mjs';
 import { continuesWithoutApproval } from '../src/workflow/stage-cli.mjs';
 import { nextReadyTicket } from '../src/workflow/tickets-json.mjs';
@@ -32,7 +34,9 @@ const writeJson = (path, value) => { mkdirSync(dirname(path), { recursive: true 
 const readState = () => {
   const raw = readJson(statePath); const state = raw?.state || raw;
   if (!state?.stages) return state;
-  return { ...state, stages: migrateMergedRequirementsStages(state.stages), ...(state.current_stage ? { current_stage: mergedStageId(state.current_stage) } : {}) };
+  // ADR-016 D3c: a legacy tracker-publish entry is read as the to-ticket publication.
+  const current = state.current_stage === 'tracker-publish' ? 'to-ticket' : state.current_stage;
+  return { ...state, stages: legacyMergedStages(state.stages), ...(current ? { current_stage: mergedStageId(current) } : {}) };
 };
 
 function native(args) {
@@ -240,9 +244,19 @@ async function next() {
   const pending = readJson(pendingPath);
   if (pending) return { kind: 'ask', ...pending };
   if (stageId === 'workflow-compose' || !stageId) return launch(PRE_SPEC_STAGES.find((id) => !isCurrentStage(state.stages?.[id])));
-  const following = SEQUENCE[SEQUENCE.indexOf(stageId) + 1];
+  // ADR-016 D3c: tracker publication runs in-process after the user's recorded approval; the plan set id is the
+  // worktree record's, the same source stage-input used for publication_drafts.
+  if (stageId === 'to-ticket' && isCurrentStage(entry)) {
+    let planSetId = null;
+    try { planSetId = resolveCommandContext({ root }).plan_set_id; } catch { /* not a linked worktree */ }
+    const published = await publishAfterApproval({ root, state, planSetId: planSetId ?? state.stages?.['workflow-compose']?.plan_set_id });
+    if (published?.kind === 'ask') return published; // not stored as pending: the next `next` retries publication
+    if (published) return next();
+  }
+  const following = SEQUENCE.slice(SEQUENCE.indexOf(stageId) + 1).find((id) => id !== 'tracker-publish');
   // A finished stage that needs approval asks again until the following stage starts, even if the pending ask was lost.
-  const awaitsApproval = isCurrentStage(entry) && !continuesWithoutApproval(stageId) && !state.stages?.[following]?.status;
+  // For to-ticket, awaiting approval means its publication is not done.
+  const awaitsApproval = isCurrentStage(entry) && !continuesWithoutApproval(stageId) && (stageId === 'to-ticket' ? !publicationDone(state.stages) : !state.stages?.[following]?.status);
   if (entry?.result_ref && (!isCurrentStage(entry) || awaitsApproval)) return afterFinish(stageId, entry);
   return following ? launch(following) : { kind: 'done' };
 }

@@ -132,7 +132,12 @@ test('a declared approve routes to the waiting gate whatever the wording; withou
   state.stages['to-ticket'] = { status: 'completed', code: 'OK', execution_id: 'to-ticket-1', result_ref: 'x', result_session_directory: join(workspace, '.io') };
   state.stages['tactical-design'] = { status: 'completed', code: 'OK', execution_id: 'tactical-design-1', result_ref: 'x', result_session_directory: join(workspace, '.io') };
   await writeFile(statePath, JSON.stringify(state));
-  assert.deepEqual(resolveReplyTarget(workspace, '발행 승인', { intent: 'approve' }).args.slice(0, 5), ['--stage-id', 'tracker-publish', '--publication-approved', 'true', '--approval-answer']);
+  // ADR-016 D3c: the publication approval is recorded on to-ticket; nothing is launched.
+  const publication = resolveReplyTarget(workspace, '발행 승인', { intent: 'approve' });
+  assert.equal(publication.approval, 'publication');
+  assert.equal(publication.stageId, 'to-ticket');
+  assert.equal(publication.publication, true);
+  assert.equal(publication.args, undefined);
 });
 
 test('a revision reopens only the stage the orchestrator names; otherwise the revisable stages are returned', async (t) => {

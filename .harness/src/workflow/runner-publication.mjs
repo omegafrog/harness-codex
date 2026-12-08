@@ -1,5 +1,5 @@
 // ADR-016 D3c: tracker publication is a runner step after to-ticket, not a spawned worker.
-import { preparePublicationDrafts, updatePublication, activatePublication } from '../tracker/publication.mjs';
+// The tracker module is loaded lazily: worktree-stages imports this file, and a static import would form a cycle.
 
 const TO_TICKET = 'to-ticket';
 const LEGACY = 'tracker-publish';
@@ -34,7 +34,8 @@ export function migrateTrackerPublishStage(stages, now = new Date().toISOString(
   return next;
 }
 
-const DEFAULTS = { preparePublicationDrafts, updatePublication, activatePublication };
+const tracker = (name) => async (...args) => (await import('../tracker/publication.mjs'))[name](...args);
+const DEFAULTS = { preparePublicationDrafts: tracker('preparePublicationDrafts'), updatePublication: tracker('updatePublication'), activatePublication: tracker('activatePublication') };
 
 export async function runPublication({ root, planSetId, toTicketExecutionId, deps = {}, now = () => new Date().toISOString() }) {
   const api = { ...DEFAULTS, ...deps };
