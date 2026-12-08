@@ -124,7 +124,7 @@ export const staleFeedback = (stage, stale) => `Upstream changed: ${stale.owner_
 // to-ticket may discover a post-freeze gap while splitting (for example, a user decision recorded after tactical-data passed).
 // It can name the earliest prior owner and use the same forward-reopen path; the design-freeze gate still prevents a known
 // incomplete design from entering to-ticket, and ticket review findings remain owned by to-ticket itself.
-export const OWNER_REQUIRED_STAGES = Object.freeze([WORKTREE_STAGE.SUBDOMAIN_CANDIDATES, WORKTREE_STAGE.SUBDOMAIN_CLASSIFICATION, WORKTREE_STAGE.REQUIREMENTS_FIX, WORKTREE_STAGE.BOUNDED_CONTEXT, ...TACTICAL_DESIGN_STAGES, WORKTREE_STAGE.TACTICAL_TECHNOLOGY, WORKTREE_STAGE.TACTICAL_API, WORKTREE_STAGE.TACTICAL_DATA, WORKTREE_STAGE.TO_TICKET, WORKTREE_STAGE.TACTICAL_UI, WORKTREE_STAGE.TACTICAL_CODE]);
+export const OWNER_REQUIRED_STAGES = Object.freeze([WORKTREE_STAGE.SUBDOMAIN_CANDIDATES, WORKTREE_STAGE.SUBDOMAIN_CLASSIFICATION, WORKTREE_STAGE.REQUIREMENTS_FIX, WORKTREE_STAGE.BOUNDED_CONTEXT, ...TACTICAL_DESIGN_STAGES, WORKTREE_STAGE.INTERFACE, WORKTREE_STAGE.TACTICAL_TECHNOLOGY, WORKTREE_STAGE.TACTICAL_API, WORKTREE_STAGE.TACTICAL_DATA, WORKTREE_STAGE.TO_TICKET, WORKTREE_STAGE.TACTICAL_UI, WORKTREE_STAGE.TACTICAL_CODE]);
 
 // `directives` maps each downstream stage the user named to its feedback text (`{stage: feedback}`). `stage` is the earliest
 // named owner: it is the stage that runs first, and every later stage in REOPEN_FLOW is marked stale.

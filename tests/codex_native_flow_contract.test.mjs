@@ -14,14 +14,14 @@ const NESTED = '22222222-2222-4222-8222-222222222222';
 const MAIN_REVIEWER = '33333333-3333-4333-8333-333333333333';
 const OTHER = '44444444-4444-4444-8444-444444444444';
 
-async function tacticalData(t, provider) {
+async function interfaceStage(t, provider) {
   const flow = await consumerWorkflow(t, '계약을 검토한다', { provider });
   const { workspace } = flow;
   const statePath = join(workspace, '.io/runtime/orchestrator/state.json');
   const state = JSON.parse(await readFile(statePath, 'utf8'));
-  for (const stage of [...TACTICAL_DESIGN_STAGES, 'tactical-technology', 'tactical-ui', 'tactical-api']) state.stages[stage] = { status: 'completed', code: 'OK', merged_duties: true, execution_id: `seeded-${stage}` };
+  for (const stage of [...TACTICAL_DESIGN_STAGES]) state.stages[stage] = { status: 'completed', code: 'OK', merged_duties: true, execution_id: `seeded-${stage}` };
   await writeFile(statePath, JSON.stringify(state));
-  const started = await flow.beginStage('tactical-data');
+  const started = await flow.beginStage('interface');
   const id = started.prepared.input.execution_id;
   const patch = async (fn) => {
     for (const name of ['workflow.json', 'state.json']) {
@@ -39,10 +39,10 @@ async function tacticalData(t, provider) {
 
 const sessions = () => join(process.env.CODEX_HOME, 'sessions');
 
-test('a Codex tactical-data worker bound by thread UUID records its depth-2 contract reviewer', async (t) => {
-  const { workspace, id, patch, read, hook, log } = await tacticalData(t, 'codex');
+test('a Codex interface worker bound by thread UUID records its depth-2 contract reviewer', async (t) => {
+  const { workspace, id, patch, read, hook, log } = await interfaceStage(t, 'codex');
   const orchestrator = (await read()).orchestrator_session_id;
-  await patch((state) => { state.stages['tactical-data'].native_agent_id = WORKER; });
+  await patch((state) => { state.stages['interface'].native_agent_id = WORKER; });
   await writeRollout(rolloutPath(sessions(), orchestrator), parentRollout({ parentId: orchestrator, cwd: workspace, childId: WORKER, agentPath: '/root/worker' }));
   await writeRollout(rolloutPath(sessions(), WORKER), [childRollout({ parentId: orchestrator, childId: WORKER, cwd: workspace, agentPath: '/root/worker' }).stoppedRows[0]].filter(Boolean));
   await writeRollout(rolloutPath(sessions(), NESTED), [childRollout({ parentId: WORKER, childId: NESTED, cwd: workspace, agentPath: '/root/worker/reviewer', agentRole: 'tactical_contract_reviewer', depth: 2 }).stoppedRows[0]].filter(Boolean));
@@ -51,24 +51,24 @@ test('a Codex tactical-data worker bound by thread UUID records its depth-2 cont
     assert.equal(out.status, 0, out.stderr);
   }
   assert.match(await log(), new RegExp(NESTED));
-  assert.equal(id, (await read()).stages['tactical-data'].execution_id);
+  assert.equal(id, (await read()).stages['interface'].execution_id);
 });
 
 for (const provider of ['claude-code', 'codex']) {
-  test(`${provider}: the orchestrator's named reviewer binds to a tactical-data stage waiting on REVIEW_REQUIRED; others stay refused`, async (t) => {
-    const { workspace, id, patch, read } = await tacticalData(t, provider);
+  test(`${provider}: the orchestrator's named reviewer binds to a interface stage waiting on REVIEW_REQUIRED; others stay refused`, async (t) => {
+    const { workspace, id, patch, read } = await interfaceStage(t, provider);
     const orchestrator = (await read()).orchestrator_session_id;
     // The handoff each provider records in production: Claude Code's stage dispatch saves a contract_review_handoff record
     // (claude-stage-dispatch.mjs); a Codex stage that returns REVIEW_REQUIRED leaves only its result.json review_request.
     const resultRef = `runtime/executions/${id}/result.json`;
     if (provider === 'claude-code') {
       await mkdir(join(workspace, '.io/runtime/claude-dispatch'), { recursive: true });
-      await writeFile(join(workspace, '.io/runtime/claude-dispatch/handoff.json'), JSON.stringify({ schema_version: 1, stage_id: 'tactical-data', execution_id: id, agent_id: 'claude-worker', status: 'contract_review_handoff', envelope: { status: 'review_dispatch_required', code: 'REVIEW_REQUIRED', stage_id: 'tactical-data', execution_id: id, review: { agent_profile: 'tactical_contract_reviewer', execution_id: id } } }));
+      await writeFile(join(workspace, '.io/runtime/claude-dispatch/handoff.json'), JSON.stringify({ schema_version: 1, stage_id: 'interface', execution_id: id, agent_id: 'claude-worker', status: 'contract_review_handoff', envelope: { status: 'review_dispatch_required', code: 'REVIEW_REQUIRED', stage_id: 'interface', execution_id: id, review: { agent_profile: 'tactical_contract_reviewer', execution_id: id } } }));
     } else {
       await mkdir(join(workspace, '.io', dirname(resultRef)), { recursive: true });
-      await writeFile(join(workspace, '.io', resultRef), JSON.stringify({ schema_version: 1, execution_id: id, skill: 'tactical-data', status: 'waiting', code: 'REVIEW_REQUIRED', result: { review_request: { agent_profile: 'tactical_contract_reviewer' } } }));
+      await writeFile(join(workspace, '.io', resultRef), JSON.stringify({ schema_version: 1, execution_id: id, skill: 'interface', status: 'waiting', code: 'REVIEW_REQUIRED', result: { review_request: { agent_profile: 'tactical_contract_reviewer' } } }));
     }
-    await patch((state) => Object.assign(state.stages['tactical-data'], { status: 'waiting', code: 'REVIEW_REQUIRED', ...(provider === 'codex' ? { result_ref: resultRef } : {}) }));
+    await patch((state) => Object.assign(state.stages['interface'], { status: 'waiting', code: 'REVIEW_REQUIRED', ...(provider === 'codex' ? { result_ref: resultRef } : {}) }));
     const { nativeHookContext } = await import(`file://${join(workspace, '.harness/src/workflow/native-context.mjs')}`);
     if (provider === 'codex') {
       await writeRollout(rolloutPath(sessions(), MAIN_REVIEWER), [childRollout({ parentId: orchestrator, childId: MAIN_REVIEWER, cwd: workspace, agentPath: '/root/reviewer', agentRole: 'tactical_contract_reviewer' }).stoppedRows[0]].filter(Boolean));
@@ -80,7 +80,7 @@ for (const provider of ['claude-code', 'codex']) {
     assert.equal(await nativeHookContext(workspace, [orchestrator], { childId: provider === 'codex' ? OTHER : 'other', agentType: 'plan_reviewer', mainSession: true }), null);
     assert.equal(await nativeHookContext(workspace, [orchestrator], { childId: provider === 'codex' ? OTHER : 'other', agentType: 'design_consistency_reviewer', mainSession: true }), null, 'a reviewer the handoff does not name stays refused');
     assert.equal(await nativeHookContext(workspace, ['not-the-orchestrator'],{ childId: 'x', agentType: 'tactical_contract_reviewer', mainSession: true }), null);
-    await patch((state) => { state.stages['tactical-data'].code = 'QUESTION_REQUIRED'; });
+    await patch((state) => { state.stages['interface'].code = 'QUESTION_REQUIRED'; });
     assert.equal(await nativeHookContext(workspace, [orchestrator], { childId: reviewerId, agentType: 'tactical_contract_reviewer', mainSession: true }), null);
   });
 }
@@ -95,7 +95,7 @@ async function ticketStage(t) {
   for (const name of ['workflow.json', 'state.json']) {
     const path = join(workspace, '.io/runtime/orchestrator', name);
     let value; try { value = JSON.parse(await readFile(path, 'utf8')); } catch { continue; }
-    for (const stage of [...TACTICAL_DESIGN_STAGES, 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data']) (value.state || value).stages[stage] = { status: 'completed', code: 'OK', merged_duties: true, execution_id: `seeded-${stage}`, finished_at: finishedAt };
+    for (const stage of [...TACTICAL_DESIGN_STAGES, 'interface']) (value.state || value).stages[stage] = { status: 'completed', code: 'OK', merged_duties: true, execution_id: `seeded-${stage}`, finished_at: finishedAt };
     await writeFile(path, JSON.stringify(value));
   }
   const begun = await flow.beginStage('to-ticket');
