@@ -6,7 +6,7 @@ import { findExecutionInput } from './execution-input.mjs';
 import { join } from 'node:path';
 import { clean, outsideFences, parseTables, planSetDocument, readContextAllocation, stakeholderAnalysisSkipped } from './domain-model-gate.mjs';
 import { ACCESS_KIND, openFactRows } from './stakeholder-analysis-gate.mjs';
-import { REQUIREMENTS_STAGES, WORKTREE_STAGE, isCurrentStage } from './worktree-stages.mjs';
+import { REQUIREMENTS_STAGES, WORKTREE_STAGE, isCurrentStage, mergedStageId, migrateMergedRequirementsStages } from './worktree-stages.mjs';
 import { specArtifactPath } from './worktrees.mjs';
 import { bizMarkdownMismatch } from './requirements-json.mjs';
 
@@ -370,12 +370,13 @@ export function checkRequirementsDocument({ requirements, stage, complete = fals
 const read = (path) => { try { return readFileSync(path, 'utf8'); } catch (error) { if (error.code === 'ENOENT') return null; throw error; } };
 const MAX_LISTED_ERRORS = 20;
 export function recheckRequirementsBeforeApproval({ root, state, planSetId: given = null }) {
-  const stages = state?.stages || {};
-  const fixed = stages[WORKTREE_STAGE.BOUNDED_CONTEXT];
+  // Old requirements ids are read under the merged ids (requirements = requirements-fix + bounded-context).
+  const stages = migrateMergedRequirementsStages(state?.stages || {}) || {};
+  const fixed = stages[WORKTREE_STAGE.REQUIREMENTS];
   const design = stages[WORKTREE_STAGE.DOMAIN_MODEL];
   const planSetId = given || stages['workflow-compose']?.plan_set_id || (() => { try { return JSON.parse(readFileSync(join(root, '.io/worktree.json'), 'utf8')).plan_set_id; } catch { return null; } })();
-  if (!root || !planSetId || state.current_stage !== WORKTREE_STAGE.BOUNDED_CONTEXT || !isCurrentStage(fixed) || !fixed.execution_id) return { applies: false };
-  if ((!design?.stale && (design?.execution_id || design?.attempts?.length || design?.requirements_approval)) || !isCurrentStage(stages[WORKTREE_STAGE.REQUIREMENTS_FIX])) return { applies: false };
+  if (!root || !planSetId || mergedStageId(state.current_stage) !== WORKTREE_STAGE.REQUIREMENTS || !isCurrentStage(fixed) || !fixed.execution_id) return { applies: false };
+  if ((!design?.stale && (design?.execution_id || design?.attempts?.length || design?.requirements_approval))) return { applies: false };
   const requirements = read(join(root, specArtifactPath(planSetId, 'requirements.md')));
   if (requirements === null) return { applies: false };
   const analysis = read(join(root, specArtifactPath(planSetId, 'stakeholder-analysis.md')));
@@ -383,12 +384,12 @@ export function recheckRequirementsBeforeApproval({ root, state, planSetId: give
   if (!errors.length) return { applies: true, ok: true };
   const listed = errors.slice(0, MAX_LISTED_ERRORS).map((error) => `- [${error.code}${error.id ? ` ${error.id}` : ''}] ${error.message}`);
   return {
-    applies: true, ok: false, errors, plan_set_id: planSetId, owner_stage: WORKTREE_STAGE.REQUIREMENTS_FIX, blocked_execution_id: fixed.execution_id,
+    applies: true, ok: false, errors, plan_set_id: planSetId, owner_stage: WORKTREE_STAGE.REQUIREMENTS, blocked_execution_id: fixed.execution_id,
     // English: the reason handed to the requirements-fix worker, verbatim gate output.
     reason: `The fixed requirements.md no longer passes the current requirements-fix completion rules. Runner errors, verbatim:\n${listed.join('\n')}${errors.length > listed.length ? `\n- (+${errors.length - listed.length} more)` : ''}`,
     // Korean: the one sentence the user hears.
     notice_ko: '요구사항 문서가 현재 검증 기준(업무 결정 점검, 빈틈 검토, 예외 시나리오)을 충족하지 못해, 승인을 묻기 전에 요구사항 작성 단계를 먼저 다시 엽니다.',
-    reopen_args: ['--stage-id', WORKTREE_STAGE.REQUIREMENTS_FIX, '--reopen-for', fixed.execution_id],
+    reopen_args: ['--stage-id', WORKTREE_STAGE.REQUIREMENTS, '--reopen-for', fixed.execution_id],
   };
 }
 // The same exemptions as 6.5: a skipped analysis and a document without the numbered business format.

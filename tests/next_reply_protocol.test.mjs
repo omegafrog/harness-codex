@@ -25,10 +25,10 @@ test('next spawns the first stage with the execution token prompt', async (t) =>
   const { workspace } = await consumerWorkflow(t, REQUEST);
   const step = harness(workspace, ['next']);
   assert.equal(step.kind, 'spawn', JSON.stringify(step));
-  assert.equal(step.stage_id, 'stakeholder-analysis');
+  assert.equal(step.stage_id, 'discover');
   assert.equal(step.prompt, `harness-execution: ${step.execution_id}`);
   assert.ok(step.subagent_type && step.model);
-  assert.equal((await state(workspace)).stages['stakeholder-analysis'].status, 'running');
+  assert.equal((await state(workspace)).stages.discover.status, 'running');
   // Asking again before a worker started repeats the same spawn instead of launching twice.
   assert.equal(harness(workspace, ['next']).execution_id, step.execution_id);
 });
@@ -43,7 +43,7 @@ test('Claude admission binds the Agent call by the execution token without launc
   assert.equal(admitted.updatedInput.subagent_type, step.subagent_type);
   assert.notEqual(admitted.updatedInput.prompt, step.prompt, 'the worker receives its assignment');
   const after = await state(workspace);
-  assert.equal(after.stages['stakeholder-analysis'].execution_id, step.execution_id, 'no second launch');
+  assert.equal(after.stages.discover.execution_id, step.execution_id, 'no second launch');
   const unknown = await admitStageDispatch({ hook_event_name: 'PreToolUse', tool_name: 'Agent', cwd: workspace, session_id: 'orchestrator-session', tool_use_id: 'tool-2', tool_input: { prompt: 'harness-execution: missing-id' } });
   assert.ok(unknown.deny);
 });
@@ -61,14 +61,14 @@ test('Codex binds only the orchestrator\'s own child rollout that carries the to
   await writeRollout(rolloutPath(sessions, strangerId), stranger);
   const unbound = harness(workspace, ['next']);
   assert.equal(unbound.kind, 'spawn', JSON.stringify(unbound));
-  assert.equal((await state(workspace)).stages['stakeholder-analysis'].native_agent_id ?? null, null);
+  assert.equal((await state(workspace)).stages.discover.native_agent_id ?? null, null);
   const childId = '019e0000-0000-7000-8000-00000000c0de';
   const rows = childRollout({ parentId, childId, cwd: workspace }).stoppedRows;
   rows.splice(1, 0, tokenRow);
   await writeRollout(rolloutPath(sessions, childId), rows);
   const waiting = harness(workspace, ['next']);
   assert.equal(waiting.kind, 'wait', JSON.stringify(waiting));
-  assert.equal((await state(workspace)).stages['stakeholder-analysis'].native_agent_id, childId);
+  assert.equal((await state(workspace)).stages.discover.native_agent_id, childId);
 });
 
 test('a stage that waits for approval makes next ask with its summary and artifacts; approve spawns the following stage', async (t) => {
@@ -77,32 +77,17 @@ test('a stage that waits for approval makes next ask with its summary and artifa
   const requirements = specPath('requirements.md');
   const analysis = specPath('stakeholder-analysis.md');
   const artifact = (path, kind) => ({ path, kind });
-  await runStage('stakeholder-analysis', {
-    files: { [analysis]: stakeholderAnalysisDocument(REQUEST), [requirements]: '# 요구사항 명세\n\n- 상태: draft\n\n## 2. 업무\n\n### 요구사항 초안\n\n- 업무 목적: 게시글 삭제\n' },
-    artifacts: [artifact(analysis, 'stakeholder_analysis'), artifact(requirements, 'requirements')],
-  });
-  await runStage('subdomain-candidates', {
-    files: { [requirements]: '# 요구사항 명세\n\n- 상태: draft\n\n## 1. 서브도메인 후보\n\n| SD | 이름 | 업무 범위 | 포함 업무 | 핵심 용어 후보 | 분리 이유(가설) | 상태 |\n|---|---|---|---|---|---|---|\n| SD-01 | 게시판 | 글 삭제 | BIZ-01 | 게시글 | 기존 영역 확장: 커뮤니티 | draft |\n\n## 2. 업무\n\n### BIZ-01 게시글 삭제 (SD-01)\n' },
-    artifacts: [artifact(requirements, 'requirements')],
-  });
-  await runStage('ubiquitous-language', {
-    files: { [requirements]: '# 요구사항 명세\n\n- 상태: draft\n\n## 3. 용어\n\n| 용어 | 뜻 | 쓰지 않을 말 |\n|---|---|---|\n| 게시글 | 회원이 올린 글 하나 | 포스트 |\n', 'CONTEXT.md': '# 프로젝트 컨텍스트\n\n| Canonical Term | Korean |\n|---|---|\n| Post | 게시글 |\n' },
-    artifacts: [artifact(requirements, 'requirements'), artifact('CONTEXT.md', 'glossary')],
-  });
   const eventFiles = { [`${specDirectory}/diagrams/events/SD-01.events.puml`]: '@startuml\n@enduml\n', [`${specDirectory}/diagrams/events/SD-01.events.svg`]: '<svg xmlns="http://www.w3.org/2000/svg"/>\n', [`${specDirectory}/diagrams/events/cross-subdomain.events.puml`]: '@startuml\n@enduml\n', [`${specDirectory}/diagrams/events/cross-subdomain.events.svg`]: '<svg xmlns="http://www.w3.org/2000/svg"/>\n' };
-  await runStage('event-storming', {
-    files: { [requirements]: '# 요구사항 명세\n\n- 상태: draft\n\n## 4. 서브도메인 간 이벤트\n\n## 5. hotspot\n\n| HS | 질문 | 관련 BIZ | 상태 | 결정 | 출처 |\n|---|---|---|---|---|---|\n', ...eventFiles },
-    artifacts: [artifact(requirements, 'requirements'), artifact(`${specDirectory}/diagrams/events`, 'event_diagrams')],
+  // ADR-016 D3a: discover writes the analysis, candidates, terms, events and classification in one stage.
+  await runStage('discover', {
+    files: {
+      [analysis]: stakeholderAnalysisDocument(REQUEST),
+      [requirements]: '# 요구사항 명세\n\n- 상태: draft\n\n## 1. 서브도메인 후보\n\n| SD | 이름 | 업무 범위 | 포함 업무 | 핵심 용어 후보 | 분리 이유(가설) | 분류 | 근거 | 상태 |\n|---|---|---|---|---|---|---|---|---|\n| SD-01 | 게시판 | 글 삭제 | BIZ-01 | 게시글 | 기존 영역 확장: 커뮤니티 | core | 요청의 핵심이다 | confirmed |\n\n## 2. 업무\n\n### BIZ-01 게시글 삭제 (SD-01)\n\n## 3. 용어\n\n| 용어 | 뜻 | 쓰지 않을 말 |\n|---|---|---|\n| 게시글 | 회원이 올린 글 하나 | 포스트 |\n\n## 4. 서브도메인 간 이벤트\n\n## 5. hotspot\n\n| HS | 질문 | 관련 BIZ | 상태 | 결정 | 출처 |\n|---|---|---|---|---|---|\n',
+      'CONTEXT.md': '# 프로젝트 컨텍스트\n\n| Canonical Term | Korean |\n|---|---|\n| Post | 게시글 |\n', ...eventFiles,
+    },
+    artifacts: [artifact(analysis, 'stakeholder_analysis'), artifact(requirements, 'requirements'), artifact('CONTEXT.md', 'glossary'), artifact(`${specDirectory}/diagrams/events`, 'event_diagrams')],
   });
-  await runStage('subdomain-classification', {
-    files: { [requirements]: '# 요구사항 명세\n\n- 상태: draft\n\n## 1. 서브도메인 후보\n\n| SD | 이름 | 업무 범위 | 포함 업무 | 핵심 용어 후보 | 분리 이유(가설) | 분류 | 근거 | 상태 |\n|---|---|---|---|---|---|---|---|---|\n| SD-01 | 게시판 | 글 삭제 | BIZ-01 | 게시글 | 기존 영역 확장: 커뮤니티 | core | 요청의 핵심이다 | confirmed |\n' },
-    artifacts: [artifact(requirements, 'requirements')],
-  });
-  await runStage('requirements-fix', {
-    files: { [requirements]: '# 요구사항 명세\n\n- 상태: draft\n\n- INV-01 작성자가 글을 삭제한다.\n' },
-    artifacts: [artifact(requirements, 'requirements')],
-  });
-  const fixing = await flow.beginStage('bounded-context');
+  const fixing = await flow.beginStage('requirements');
   await flow.submitStage(fixing, {
     summary: '요구사항을 확정했습니다.',
     files: { 'CONTEXT.md': '# 프로젝트 컨텍스트\n\n| Post | 게시글 (커뮤니티) |\n', [requirements]: '# 요구사항 명세\n\n- 상태: fixed\n\n### 1.1 바운디드 컨텍스트\n\n| BC | 포함 SD·BIZ | 책임 | 소유 규칙·데이터 | 근거 | 비교한 대안 |\n|---|---|---|---|---|---|\n| 커뮤니티 | SD-01(BIZ-01) | 글 삭제 | INV-01 | 기존 컨텍스트 확장 | 분리 안 |\n\n- INV-01 작성자가 글을 삭제한다.\n- 이벤트 흐름:\n\n  | 순서 | 이벤트 ID | 도메인 이벤트 | 공통 ID |\n  |---|---|---|---|\n  | 1 | EVT-01 | 글이 삭제됨 | - |\n', 'CONTEXT-MAP.md': '# 컨텍스트 맵\n\n| Bounded Context | Context ID | 책임 | 주 입력 | 주 출력 | 비고 |\n|---|---|---|---|---|---|\n| 커뮤니티 | community | 글 삭제 | 삭제 요청 | 게시글이 삭제됨 | accepted-target, SD-01 core |\n' },
@@ -119,7 +104,7 @@ test('a stage that waits for approval makes next ask with its summary and artifa
   await writeFile(join(fixing.prepared.execution_directory, 'domain-sync.json'), JSON.stringify(domainPlan));
   const fixed = flow.finishStage(fixing);
   assert.equal(fixed.status, 0, fixed.stderr);
-  assert.equal((await state(workspace)).stages['bounded-context'].status, 'completed');
+  assert.equal((await state(workspace)).stages.requirements.status, 'completed');
 
   const asked = harness(workspace, ['next']);
   assert.equal(asked.kind, 'ask', JSON.stringify(asked));
@@ -145,9 +130,9 @@ test('after the worker returns, next finishes it and spawns the next stage', asy
   assert.equal(bindAs(workspace, first.execution_id).status, 0);
   await submitStage({ stage: first.stage_id, started: first }, { files: { [analysisPath]: stakeholderAnalysisDocument(REQUEST) } });
   const step = harness(workspace, ['next']);
-  assert.equal((await state(workspace)).stages['stakeholder-analysis'].status, 'completed', JSON.stringify(step));
+  assert.equal((await state(workspace)).stages.discover.status, 'completed', JSON.stringify(step));
   assert.equal(step.kind, 'spawn', JSON.stringify(step));
-  assert.notEqual(step.stage_id, 'stakeholder-analysis');
+  assert.notEqual(step.stage_id, 'discover');
 });
 
 test('a question makes next ask, and a recommended reply spawns the same stage again', async (t) => {
@@ -163,7 +148,7 @@ test('a question makes next ask, and a recommended reply spawns the same stage a
   await codexUserPrompt(workspace, '추천대로', { prefix: '' });
   const again = harness(workspace, ['reply', '--text', '추천대로', '--intent', 'recommended']);
   assert.equal(again.kind, 'spawn', JSON.stringify(again));
-  assert.equal(again.stage_id, 'stakeholder-analysis');
+  assert.equal(again.stage_id, 'discover');
   assert.notEqual(again.execution_id, first.execution_id);
 });
 

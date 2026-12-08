@@ -5,7 +5,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { consumerWorkflow } from './support/consumer-workflow.mjs';
 import { checkRequirementsDocument, recheckRequirementsBeforeApproval } from '../.harness/src/workflow/requirements-document-gate.mjs';
-import { PRE_SPEC_STAGES } from '../.harness/src/workflow/worktree-stages.mjs';
+import { MERGED_STAGE_PARTS } from '../.harness/src/workflow/worktree-stages.mjs';
 import { KINDS, doc, gapTable, rows } from './support/decision-fixtures.mjs';
 
 const check = (text, extra = {}) => checkRequirementsDocument({ requirements: text, stage: 'requirements-fix', complete: true, analysis: null, ...extra });
@@ -30,13 +30,15 @@ for (const kind of Object.keys(KINDS)) {
   });
 }
 
+const DISCOVER_PARTS = MERGED_STAGE_PARTS.discover;
 const DONE = (id) => ({ status: 'completed', code: 'OK', execution_id: `${id}-1`, result_ref: `runtime/executions/${id}-1/result.json`, finished_at: '2026-01-01T00:00:00.000Z' });
 async function waiting(t, text) {
   const flow = await consumerWorkflow(t, '주문 내역 조회 기능을 구현한다');
   const { workspace, planSetId } = flow;
   const statePath = join(workspace, '.io/runtime/orchestrator/state.json');
   const state = JSON.parse(await readFile(statePath, 'utf8'));
-  for (const id of PRE_SPEC_STAGES.slice(0, PRE_SPEC_STAGES.indexOf('bounded-context') + 1)) {
+  // Legacy state: the old requirements part ids, read under the merged ids by migration.
+  for (const id of [...DISCOVER_PARTS, 'requirements-fix', 'bounded-context']) {
     state.stages[id] = DONE(id);
     await mkdir(join(workspace, `.io/runtime/executions/${id}-1`), { recursive: true });
     await writeFile(join(workspace, `.io/runtime/executions/${id}-1/result.json`), JSON.stringify({ status: 'completed', code: 'OK', summary: id }));
@@ -59,7 +61,7 @@ test('legacy compat: a complete older 6.5 (with 자료) plus 6.6 passes the appr
   const none = await waiting(t, doc('lookup', { display: '', gaps: '' }));
   const verdict = recheckRequirementsBeforeApproval({ root: none.workspace, state: none.state });
   assert.equal(verdict.ok, false);
-  assert.deepEqual(verdict.reopen_args, ['--stage-id', 'requirements-fix', '--reopen-for', 'bounded-context-1']);
+  assert.deepEqual(verdict.reopen_args, ['--stage-id', 'requirements', '--reopen-for', 'bounded-context-1']);
 });
 
 test('NG-xx 제외 row in a 6.1 table: a cited NG id is accepted, an absent one is refused, 입력·출처 still refuses 해당 없음', () => {

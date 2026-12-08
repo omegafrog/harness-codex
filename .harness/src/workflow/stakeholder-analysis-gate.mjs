@@ -23,7 +23,7 @@ import { existsSync } from 'node:fs';
 import { lstat, readFile } from 'node:fs/promises';
 import { isAbsolute, join, normalize, resolve } from 'node:path';
 import { clean, parseTables, planSetDocument, stakeholderAnalysisSkipped } from './domain-model-gate.mjs';
-import { WORKTREE_STAGE } from './worktree-stages.mjs';
+import { stageCovers, WORKTREE_STAGE } from './worktree-stages.mjs';
 
 export const REQUESTER_ID = 'REQUESTER';
 const STAGE = WORKTREE_STAGE.STAKEHOLDER_ANALYSIS;
@@ -293,7 +293,8 @@ function openFactBasisProblem({ basis, request, root }) {
 // The runner's verdict when stakeholder-analysis returns its questions or completes; null when the check does not apply.
 export async function evaluateStakeholderAnalysisGate({ root, input, envelope, draftExecutionId }) {
   const planSetId = input?.context?.plan_set_id;
-  if (input?.skill !== STAGE || !planSetId || !['completed', 'action_required'].includes(envelope?.status)) return null;
+  // ADR-016 D3a: the merged discover stage runs stakeholder-analysis as its first part, so its gate applies there too.
+  if (!stageCovers(input?.skill, STAGE) || !planSetId || !['completed', 'action_required'].includes(envelope?.status)) return null;
   const { materials: sourceMaterials } = await readRequestSourceMaterials(input.scope);
   const analysis = await planSetDocument(root, planSetId, 'stakeholder-analysis.md', draftExecutionId);
   if (analysis.text === null) return { stage: STAGE, ok: false, errors: [error('DOCUMENT_MISSING', `${analysis.path} does not exist; write it at this exact path (resolve it with harness-spec-path.mjs) before the stage returns.`)] };

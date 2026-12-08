@@ -11,25 +11,27 @@ import { pathToFileURL } from 'node:url';
 import { updateProject } from '../.harness/src/installer/update.mjs';
 import { protectLocalInstallArtifacts } from '../.harness/src/installer/local-exclude.mjs';
 import { runDoctor } from '../.harness/src/doctor/doctor.mjs';
-import { WORKTREE_STAGE, REQUIREMENTS_STAGES, TACTICAL_DESIGN_STAGES } from '../.harness/src/workflow/worktree-stages.mjs';
+import { WORKTREE_STAGE, MERGED_STAGE_PARTS, REQUIREMENTS_STAGES, TACTICAL_DESIGN_STAGES } from '../.harness/src/workflow/worktree-stages.mjs';
 import { MODELS, SETUP, STAGE_TIERS, consumerWorkflow, gitIn, sourceRoot, stakeholderAnalysisDocument } from './support/consumer-workflow.mjs';
 import { withDecisionContext } from './support/decision-question.mjs';
 import { codexUserPrompt } from './support/codex-user-prompt.mjs';
 
 const TEMPLATE = '.harness/internal-skills/requirements-fix/references/template.md';
+// ADR-016 D3a: the guides and the workflow map still describe the parts the merged stages run in order.
+const PART_STAGES = REQUIREMENTS_STAGES.flatMap((stage) => MERGED_STAGE_PARTS[stage]);
 const read = (path) => readFile(join(sourceRoot, path), 'utf8');
 const fenced = (text, language) => [...text.matchAll(new RegExp('```' + language + '\\n([\\s\\S]*?)\\n```', 'g'))].map((match) => match[1]);
 
 test('the requirements.md template, the stage guides and the orchestrator agree on the flow and the shape', async () => {
   // The orchestrator entry links the map, which owns the detailed stage order.
-  assert.deepEqual(REQUIREMENTS_STAGES, ['stakeholder-analysis', 'subdomain-candidates', 'ubiquitous-language', 'event-storming', 'subdomain-classification', 'requirements-fix', 'bounded-context']);
+  assert.deepEqual(REQUIREMENTS_STAGES, ['discover', 'requirements']);
   for (const stage of REQUIREMENTS_STAGES) assert.ok(Object.values(WORKTREE_STAGE).includes(stage), `${stage} is a worktree stage`);
   const orchestrator = await read('.codex/skills/orchestrator/SKILL.md');
   assert.doesNotMatch(orchestrator, /\]\(references\//);
   assert.doesNotMatch(orchestrator, /먼저 `bounded-context`부터 `--restart-requirements true`/);
   const map = await read('.codex/skills/orchestrator/references/workflow-map.md');
-  assert.ok(map.includes(REQUIREMENTS_STAGES.map((stage) => `\`${stage}\``).join(' → ')), 'the workflow map names the flow in order');
-  const positions = REQUIREMENTS_STAGES.map((stage) => map.indexOf(`\`${stage}\``));
+  assert.ok(map.includes(PART_STAGES.map((stage) => `\`${stage}\``).join(' → ')), 'the workflow map names the flow in order');
+  const positions = PART_STAGES.map((stage) => map.indexOf(`\`${stage}\``));
   assert.ok(positions.every((position) => position >= 0) && positions.every((position, index) => index === 0 || position > positions[index - 1]), 'the workflow map names the stages in order');
 
   // The template owns the final shape.
@@ -63,7 +65,7 @@ test('the requirements.md template, the stage guides and the orchestrator agree 
   assert.match((await read('.harness/internal-skills/stakeholder-analysis/GUIDE.md')) + await read('.harness/internal-skills/stakeholder-analysis/references/ask-and-record.md'), /create `requirements\.md`/);
 
   // Each stage guide links the template, keeps its own boundary and returns through the common contract.
-  for (const stage of REQUIREMENTS_STAGES.slice(1)) {
+  for (const stage of PART_STAGES.slice(1)) {
     const guide = await read(`.harness/internal-skills/${stage}/GUIDE.md`);
     assert.match(guide, /^---\nmodel_tier: (implementation|high_performance)\n---/, stage);
     assert.match(guide, /requirements-fix\/references\/template\.md|\(references\/template\.md\)/, `${stage} links the template`);
@@ -648,21 +650,19 @@ test('the requirements stages run in order as workflow stages and the tactical d
   assert.equal(await readFile(join(workspace, applicationFile), 'utf8'), '# 프로젝트 실행 설정\n');
 });
 
-test('installed requirements-fix ENVIRONMENT_UNAVAILABLE retry carries the real answer batch and keeps the directly written requirements', async (t) => {
+test('installed requirements ENVIRONMENT_UNAVAILABLE retry carries the real answer batch and keeps the directly written requirements', async (t) => {
   const flow = await consumerWorkflow(t, REQUEST);
   const { workspace, beginStage, submitStage, finishStage, planSetId, specPath } = flow;
   const statePath = join(workspace, '.io/runtime/orchestrator/state.json');
   const state = JSON.parse(await readFile(statePath, 'utf8'));
-  for (const stage of REQUIREMENTS_STAGES.slice(0, REQUIREMENTS_STAGES.indexOf('requirements-fix'))) {
-    state.stages[stage] = { status: 'completed', code: 'OK', execution_id: `seeded-${stage}`, finished_at: new Date(0).toISOString() };
-  }
-  state.current_stage = 'requirements-fix';
+  state.stages.discover = { status: 'completed', code: 'OK', execution_id: 'seeded-discover', finished_at: new Date(0).toISOString() };
+  state.current_stage = 'requirements';
   await writeFile(statePath, `${JSON.stringify(state, null, 2)}\n`);
   await mkdir(join(workspace, specPath('requirements.md'), '..'), { recursive: true });
   await writeFile(join(workspace, specPath('requirements.md')), '# 요구사항 명세\n\n- 상태: draft\n');
   await writeFile(join(workspace, specPath('stakeholder-analysis.md')), '# Stakeholder 분석\n\n- 후보: 작성자\n');
 
-  const first = await beginStage('requirements-fix');
+  const first = await beginStage('requirements');
   const answer = [{ question_id: `${first.prepared.input.execution_id}:1`, answer: 'a' }];
   await writeFile(join(dirname(first.started.output_path), 'answers.json'), `${JSON.stringify(answer)}\n`);
   const draft = join(workspace, specPath('requirements.md'));
@@ -670,7 +670,7 @@ test('installed requirements-fix ENVIRONMENT_UNAVAILABLE retry carries the real 
   await submitStage(first, { status: 'blocked', code: 'ENVIRONMENT_UNAVAILABLE', summary: 'reviewer input unavailable', expectCommit: false });
   assert.equal(JSON.parse(finishStage(first).stdout).status, 'blocked');
 
-  const retry = await beginStage('requirements-fix', { extraArgs: ['--feedback', 'retry after environment block'] });
+  const retry = await beginStage('requirements', { extraArgs: ['--feedback', 'retry after environment block'] });
   const answersPath = join(dirname(retry.started.output_path), 'answers.json');
   assert.deepEqual(JSON.parse(await readFile(answersPath, 'utf8')), answer, 'the blocked execution answer batch is copied into the fresh attempt');
   assert.equal(retry.prepared.input.context.previous_document_draft_root, undefined, 'ADR-016 D2: no draft root is carried');
@@ -681,7 +681,7 @@ test('a skipped stakeholder-analysis makes later stages record the skip, then ta
   const flow = await consumerWorkflow(t, REQUEST);
   const { workspace, treeGit, invoke, runStage, planSetId, specPath } = flow;
   const analysis = specPath('stakeholder-analysis.md');
-  const skipped = await runStage('stakeholder-analysis', {
+  const skipped = await runStage('discover', {
     files: { [analysis]: `# Stakeholder 분석\n\n- 판정: 생략\n- 근거: 기존 승인 Spec의 업무 하나 안의 변경\n` },
     artifacts: [{ path: analysis, kind: 'stakeholder_analysis' }],
     summary: '생략 판정',

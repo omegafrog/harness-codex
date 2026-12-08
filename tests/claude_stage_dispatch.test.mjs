@@ -95,7 +95,7 @@ test('one Agent call runs a stage: the hooks launch, bind, record the final mess
   const head = treeGit('rev-parse', 'HEAD').trim();
 
   // PreToolUse(Agent): launch ran and the call became the stage worker with its binding and paths; the orchestrator named only the stage.
-  const call = hooks.admit('harness-stage: stakeholder-analysis');
+  const call = hooks.admit('harness-stage: discover');
   assert.equal(call.decision, 'allow', call.reason);
   assert.equal(call.updated.subagent_type, 'workflow_stage');
   assert.equal(call.updated.model, 'sonnet');
@@ -130,7 +130,7 @@ test('one Agent call runs a stage: the hooks launch, bind, record the final mess
   assert.ok(inlined.length < full.length, `${inlined.length} of ${full.length}`);
   assert.ok(JSON.parse(full).properties.result.properties.questions.items, 'the stored schema keeps the question shape');
   assert.deepEqual(JSON.parse(inlined), inlineSchema(JSON.parse(full)));
-  let stage = (await flow.state()).stages['stakeholder-analysis'];
+  let stage = (await flow.state()).stages['discover'];
   assert.equal(stage.status, 'running');
   assert.equal(stage.native_managed, true);
   assert.equal(stage.native_agent_id, undefined, 'the real agent id is not known before the worker starts');
@@ -142,7 +142,7 @@ test('one Agent call runs a stage: the hooks launch, bind, record the final mess
   assert.equal(context.hookEventName, 'SubagentStart');
   assert.match(context.additionalContext, new RegExp(`agent_id agent-real-1`));
   assert.match(context.additionalContext, /harness-native-command\.mjs --root .* --agent-id agent-real-1 --/);
-  stage = (await flow.state()).stages['stakeholder-analysis'];
+  stage = (await flow.state()).stages['discover'];
   assert.equal(stage.native_agent_id, 'agent-real-1');
   assert.equal(stage.execution_id, id);
   // The worker's code research runs on the configured low tier in the foreground; the same call from the main session is not rewritten.
@@ -167,14 +167,14 @@ test('one Agent call runs a stage: the hooks launch, bind, record the final mess
   assert.equal(gapReview({}, 'opus').updated, undefined, 'a main-session call is not rewritten');
   // A second start of the same profile has no reserved execution left and binds nothing.
   assert.equal(hooks.start('agent-intruder').stdout, '');
-  assert.equal((await flow.state()).stages['stakeholder-analysis'].native_agent_id, 'agent-real-1');
+  assert.equal((await flow.state()).stages['discover'].native_agent_id, 'agent-real-1');
 
   // SubagentStop: the final message is received and finished by the hook; the worker is not sent back.
-  const message = await flow.finalMessage('stakeholder-analysis', id, SKIPPED(analysis));
+  const message = await flow.finalMessage('discover', id, SKIPPED(analysis));
   const stopped = hooks.stop('agent-real-1', message);
   assert.equal(stopped.status, 0, stopped.stderr);
   assert.equal(stopped.stdout, '', 'a recorded result lets the worker stop');
-  stage = (await flow.state()).stages['stakeholder-analysis'];
+  stage = (await flow.state()).stages['discover'];
   assert.equal(stage.status, 'completed');
   assert.equal(stage.code, 'OK');
   assert.equal(stage.native_finished, true);
@@ -187,7 +187,7 @@ test('one Agent call runs a stage: the hooks launch, bind, record the final mess
   const envelope = JSON.parse(text);
   assert.equal(envelope.status, 'completed');
   assert.equal(envelope.code, 'OK');
-  assert.equal(envelope.stage_id, 'stakeholder-analysis');
+  assert.equal(envelope.stage_id, 'discover');
   assert.equal(envelope.execution_id, id);
   assert.ok(envelope.summary.length <= 6, 'the summary is at most six lines');
   assert.deepEqual(envelope.artifacts, [analysis]);
@@ -206,26 +206,26 @@ test('a format or gate error goes back to the same worker, which answers again; 
   const flow = await claudeFlow(t);
   const { hooks, specPath } = flow;
   const analysis = specPath('stakeholder-analysis.md');
-  const call = hooks.admit('harness-stage: stakeholder-analysis');
+  const call = hooks.admit('harness-stage: discover');
   const id = executionOf(call.updated.prompt);
   hooks.start('agent-fix-1');
 
   // Not the schema's shape: the hook answers with `block` and the errors, so the worker continues in the same Agent call.
-  const bad = hooks.stop('agent-fix-1', JSON.stringify({ schema_version: 1, skill: 'stakeholder-analysis', status: 'completed', code: 'OK' }));
+  const bad = hooks.stop('agent-fix-1', JSON.stringify({ schema_version: 1, skill: 'discover', status: 'completed', code: 'OK' }));
   assert.equal(bad.status, 0, bad.stderr);
   const block = JSON.parse(bad.stdout);
   assert.equal(block.decision, 'block');
   assert.match(block.reason, /format_error/);
   assert.match(block.reason, /\$\.result: missing required key/);
   assert.match(block.reason, /return\.schema\.json/);
-  assert.equal((await flow.state()).stages['stakeholder-analysis'].status, 'running', 'nothing was recorded');
+  assert.equal((await flow.state()).stages['discover'].status, 'running', 'nothing was recorded');
   // The same message delivered twice (project and stage settings) is handled once; a different message is a new attempt.
-  assert.equal(hooks.stop('agent-fix-1', JSON.stringify({ schema_version: 1, skill: 'stakeholder-analysis', status: 'completed', code: 'OK' })).stdout, '');
+  assert.equal(hooks.stop('agent-fix-1', JSON.stringify({ schema_version: 1, skill: 'discover', status: 'completed', code: 'OK' })).stdout, '');
 
   // No JSON in the message: asked again, and the final message is then read from the worker's own transcript.
   const prose = hooks.stop('agent-fix-1', '작업을 마쳤습니다.');
   assert.match(JSON.parse(prose.stdout).reason, /holds no JSON object/);
-  const message = await flow.finalMessage('stakeholder-analysis', id, SKIPPED(analysis));
+  const message = await flow.finalMessage('discover', id, SKIPPED(analysis));
   const transcript = join(flow.workspace, '.io/runtime', 'agent-fix-1.jsonl');
   await mkdir(join(transcript, '..'), { recursive: true });
   await writeFile(transcript, [
@@ -236,14 +236,14 @@ test('a format or gate error goes back to the same worker, which answers again; 
   const recovered = hooks.stop('agent-fix-1', undefined, { agent_transcript_path: transcript, stop_hook_active: true });
   assert.equal(recovered.status, 0, recovered.stderr);
   assert.equal(recovered.stdout, '');
-  assert.equal((await flow.state()).stages['stakeholder-analysis'].status, 'completed');
+  assert.equal((await flow.state()).stages['discover'].status, 'completed');
   assert.equal(JSON.parse(hooks.result(call.toolUseId).content[0].text).code, 'OK');
 });
 
 test('a worker that keeps failing is stopped after three repairs and the orchestrator gets the way out', async (t) => {
   const flow = await claudeFlow(t);
   const { hooks } = flow;
-  const call = hooks.admit('harness-stage: stakeholder-analysis');
+  const call = hooks.admit('harness-stage: discover');
   const id = executionOf(call.updated.prompt);
   hooks.start('agent-stuck');
   for (let attempt = 1; attempt <= 3; attempt += 1) assert.equal(JSON.parse(hooks.stop('agent-stuck', `{"attempt":${attempt}}`).stdout).decision, 'block', `repair ${attempt}`);
@@ -257,12 +257,12 @@ test('a worker that keeps failing is stopped after three repairs and the orchest
   assert.equal(entry.status, 0, entry.stderr);
   assert.match(JSON.parse(entry.stdout).next, /harness\.mjs next/);
   assert.doesNotMatch(JSON.parse(entry.stdout).next, /Do not dispatch the stage again/);
-  assert.equal((await flow.state()).stages['stakeholder-analysis'].status, 'running');
+  assert.equal((await flow.state()).stages['discover'].status, 'running');
 });
 
 test('a worker that ends without a recorded result is reported with the recovery command', async (t) => {
   const flow = await claudeFlow(t);
-  const call = flow.hooks.admit('harness-stage: stakeholder-analysis');
+  const call = flow.hooks.admit('harness-stage: discover');
   const id = executionOf(call.updated.prompt);
   const envelope = JSON.parse(flow.hooks.result(call.toolUseId).content[0].text);
   assert.equal(envelope.status, 'no_result');
@@ -278,10 +278,10 @@ test('questions come back compact in the envelope and a raw reply answers them i
     question_id: id, title, recommended_option_id: recommended, rationale: '근거', decision_kind: null,
     options: [{ id: 'a', label: '핀 하나씩', consequence: '핀마다', effect: '핀마다 공개 범위가 있다', example: '핀 두 개 중 하나만 공개', scope_effect: 'within' }, { id: 'b', label: '소유자 묶음', consequence: '소유자마다', effect: '소유자 전체가 같은 공개 범위를 갖는다', example: '핀 두 개가 같은 범위', scope_effect: 'within' }].map((option) => ({ ...option, evidence: [] })),
   });
-  const call = hooks.admit('harness-stage: stakeholder-analysis');
+  const call = hooks.admit('harness-stage: discover');
   const id = executionOf(call.updated.prompt);
   hooks.start('agent-ask');
-  const message = await flow.finalMessage('stakeholder-analysis', id, { status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '질문 둘', files: { [analysis]: stakeholderAnalysisDocument(REQUEST) }, questions: [question('q1', '공개 단위는?', 'a'), question('q2', '삭제 권한은?', 'b')] });
+  const message = await flow.finalMessage('discover', id, { status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '질문 둘', files: { [analysis]: stakeholderAnalysisDocument(REQUEST) }, questions: [question('q1', '공개 단위는?', 'a'), question('q2', '삭제 권한은?', 'b')] });
   assert.equal(hooks.stop('agent-ask', message).stdout, '');
   const envelope = JSON.parse(hooks.result(call.toolUseId).content[0].text);
   assert.equal(envelope.code, 'USER_DECISION_REQUIRED');
@@ -343,11 +343,11 @@ test('the admission hook refuses what it cannot launch and leaves other Agent ca
   // A bad call line.
   assert.match(hooks.admit('harness-stage: Not A Stage').reason, /Stage dispatch refused: The first line/);
   // Only the main orchestrator dispatches: a worker's own Agent call is refused.
-  assert.match(hooks.admit('harness-stage: stakeholder-analysis', { agent_id: 'agent-x' }).reason, /Only the main orchestrator/);
+  assert.match(hooks.admit('harness-stage: discover', { agent_id: 'agent-x' }).reason, /Only the main orchestrator/);
   // A stage that is already running is not started twice.
-  const first = hooks.admit('harness-stage: stakeholder-analysis');
+  const first = hooks.admit('harness-stage: discover');
   assert.equal(first.decision, 'allow', first.reason);
-  const again = hooks.admit('harness-stage: stakeholder-analysis');
+  const again = hooks.admit('harness-stage: discover');
   assert.equal(again.decision, 'deny');
   assert.match(again.reason, /Nothing was started/);
   // A workflow_stage call without the stage line first would start a worker no stage owns: it is refused with the line to send.
@@ -357,7 +357,7 @@ test('the admission hook refuses what it cannot launch and leaves other Agent ca
   // An Agent call of another type that is not a stage dispatch goes through the existing admission rules untouched.
   assert.equal(hooks.admit('Summarize the README', { tool_input: { subagent_type: 'general-purpose', prompt: 'Summarize the README' } }).out, null);
   // Directory without a workflow: no launch is attempted.
-  const outside = spawnSync(process.execPath, [join(flow.workspace, '.claude/harness/scripts/harness-agent-admission.mjs')], { cwd: flow.workspace, encoding: 'utf8', input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Agent', session_id: flow.session, cwd: join(flow.workspace, '.io'), tool_use_id: 'toolu_x', tool_input: { subagent_type: 'workflow_stage', prompt: 'harness-stage: stakeholder-analysis' } }) });
+  const outside = spawnSync(process.execPath, [join(flow.workspace, '.claude/harness/scripts/harness-agent-admission.mjs')], { cwd: flow.workspace, encoding: 'utf8', input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Agent', session_id: flow.session, cwd: join(flow.workspace, '.io'), tool_use_id: 'toolu_x', tool_input: { subagent_type: 'workflow_stage', prompt: 'harness-stage: discover' } }) });
   assert.match(JSON.parse(outside.stdout).hookSpecificOutput.permissionDecisionReason, /not a Harness workflow worktree/);
 });
 
@@ -382,16 +382,16 @@ test('a Claude orchestrator is told once to dispatch launch commands as Agent ca
   assert.deepEqual(withDispatchHint(refusal, 'codex'), refusal, 'Codex keeps its launch commands');
   assert.equal(withDispatchHint({ error: 'x', next: ['wait'] }, 'claude-code').dispatch, undefined, 'only an output that names a launch gets the hint');
   // Requirements middle stages continue without approval (continuesWithoutApproval); a stage that asks names the reply call.
-  assert.match(finishNext({ status: 'completed', code: 'OK', stageId: 'requirements-fix', executionId: 'e-1', provider: 'claude-code' }), /^Continue without asking for stage approval: `node \.harness\/scripts\/harness\.mjs next`/);
+  assert.match(finishNext({ status: 'completed', code: 'OK', stageId: 'discover', executionId: 'e-1', provider: 'claude-code' }), /^Continue without asking for stage approval: `node \.harness\/scripts\/harness\.mjs next`/);
   const next = (provider) => finishNext({ status: 'completed', code: 'OK', stageId: 'implement', executionId: 'e-1', provider });
   assert.match(next('claude-code'), /[Aa]sk for approval and (wait|start no stage)/);
   assert.match(next('claude-code'), /harness\.mjs reply --text .*--intent approve/);
   assert.match(next('codex'), /[Aa]sk for approval and (wait|start no stage)/);
   assert.match(next('codex'), /harness\.mjs reply --text .*--intent approve/);
-  const approval = finishNext({ status: 'completed', code: 'OK', stageId: 'bounded-context', executionId: 'e-1', provider: 'claude-code' });
+  const approval = finishNext({ status: 'completed', code: 'OK', stageId: 'requirements', executionId: 'e-1', provider: 'claude-code' });
   assert.match(approval, /Show the user result\.summary \(the approval summary\) and the requirements\.md path from artifacts, in Korean\. Open requirements\.md once and list its business rules \(INV-\*\) and exceptions \(EX-\*\) in the approval request under the heading "승인할 규칙"/);
   // A re-approval after a revision shows the changes only, not the whole document.
-  const reapproval = finishNext({ status: 'completed', code: 'OK', stageId: 'bounded-context', executionId: 'e-2', provider: 'claude-code', priorApprovalAt: '2026-12-02T08:00:00.000Z' });
+  const reapproval = finishNext({ status: 'completed', code: 'OK', stageId: 'requirements', executionId: 'e-2', provider: 'claude-code', priorApprovalAt: '2026-12-02T08:00:00.000Z' });
   assert.match(reapproval, /re-approval of the changes only: do not show the whole document/);
   assert.match(reapproval, /git diff .*--until=2026-12-02T08:00:00\.000Z/);
   assert.match(reapproval, /"바뀐 규칙"/);
@@ -399,7 +399,7 @@ test('a Claude orchestrator is told once to dispatch launch commands as Agent ca
   assert.equal(priorRequirementsApproval({ stages: { 'domain-model': { requirements_approval: 'bc-1', started_at: '2026-12-02T08:00:00.000Z' } } }), '2026-12-02T08:00:00.000Z');
   assert.equal(priorRequirementsApproval({ stages: { 'domain-model': { status: 'pending' } } }), null);
   assert.match(approval, /Only after the user's own approval[\s\S]*harness\.mjs reply --text .*--intent approve/);
-  assert.match(finishNext({ status: 'action_required', code: 'USER_DECISION_REQUIRED', stageId: 'event-storming', executionId: 'e-1', provider: 'claude-code' }), /harness\.mjs reply --text '<the user's reply verbatim>'/);
+  assert.match(finishNext({ status: 'action_required', code: 'USER_DECISION_REQUIRED', stageId: 'discover', executionId: 'e-1', provider: 'claude-code' }), /harness\.mjs reply --text '<the user's reply verbatim>'/);
 });
 
 // ---- a worker that ended on an API error ------------------------------------------------------------------------------------
@@ -422,16 +422,16 @@ const dispatchRecord = async (flow, toolUseId) => JSON.parse(await readFile(join
 test('a stage whose worker ended on an API error is failed and dispatched again by the next admission', async (t) => {
   const flow = await claudeFlow(t);
   const { hooks } = flow;
-  const call = hooks.admit('harness-stage: stakeholder-analysis');
+  const call = hooks.admit('harness-stage: discover');
   const id = executionOf(call.updated.prompt);
   hooks.start('agent-limit');
   const { hook } = await workerTranscript(flow, 'agent-limit', [{ type: 'user', message: { role: 'user', content: 'run' } }, NORMAL_ROW, API_ERROR_ROW, { type: 'attachment', attachment: { type: 'hook_success' } }]);
-  const again = hooks.admit('harness-stage: stakeholder-analysis', hook);
+  const again = hooks.admit('harness-stage: discover', hook);
   assert.equal(again.decision, 'allow', again.reason);
   const next = executionOf(again.updated.prompt);
   assert.notEqual(next, id, 'a fresh execution');
   assert.match(JSON.parse(await readFile(join(flow.workspace, '.io/runtime/executions', next, 'feedback.json'), 'utf8')).feedback, /ended on an API error/, 'the standard feedback reached the worker');
-  const stage = (await flow.state()).stages['stakeholder-analysis'];
+  const stage = (await flow.state()).stages['discover'];
   assert.equal(stage.status, 'running');
   assert.equal(stage.execution_id, next);
   assert.ok((stage.attempts || []).some((attempt) => attempt.execution_id === id && attempt.status === 'failed'), 'the dead execution is recorded as failed');
@@ -443,7 +443,7 @@ test('a stage whose worker ended on an API error is failed and dispatched again 
 test('a worker that may be alive keeps today\'s refusal: current session, normal end, missing or recent transcript', async (t) => {
   const flow = await claudeFlow(t);
   const { hooks } = flow;
-  const call = hooks.admit('harness-stage: stakeholder-analysis');
+  const call = hooks.admit('harness-stage: discover');
   const id = executionOf(call.updated.prompt);
   hooks.start('agent-live');
   const refused = (result, why) => {
@@ -453,18 +453,18 @@ test('a worker that may be alive keeps today\'s refusal: current session, normal
   };
   // The dispatching session is the current one and its Agent call has not returned.
   const same = await workerTranscript(flow, 'agent-live', [NORMAL_ROW, API_ERROR_ROW]);
-  refused(hooks.admit('harness-stage: stakeholder-analysis', { transcript_path: same.hook.transcript_path }), 'current session');
+  refused(hooks.admit('harness-stage: discover', { transcript_path: same.hook.transcript_path }), 'current session');
   // Another session, but no API error at the end of the transcript.
   const normal = await workerTranscript(flow, 'agent-live', [API_ERROR_ROW, NORMAL_ROW]);
-  refused(hooks.admit('harness-stage: stakeholder-analysis', normal.hook), 'normal last message');
+  refused(hooks.admit('harness-stage: discover', normal.hook), 'normal last message');
   // Another session and an API error, but the transcript changed within the last minute.
   const recent = await workerTranscript(flow, 'agent-live', [NORMAL_ROW, API_ERROR_ROW], { ageMs: 10 * 1000 });
-  refused(hooks.admit('harness-stage: stakeholder-analysis', recent.hook), 'recent transcript');
+  refused(hooks.admit('harness-stage: discover', recent.hook), 'recent transcript');
   // No transcript at all.
   const { rm } = await import('node:fs/promises');
   await rm(recent.file);
-  refused(hooks.admit('harness-stage: stakeholder-analysis', recent.hook), 'missing transcript');
-  const stage = (await flow.state()).stages['stakeholder-analysis'];
+  refused(hooks.admit('harness-stage: discover', recent.hook), 'missing transcript');
+  const stage = (await flow.state()).stages['discover'];
   assert.equal(stage.status, 'running');
   assert.equal(stage.execution_id, id);
   assert.equal((await dispatchRecord(flow, call.toolUseId)).status, 'bound');
@@ -473,14 +473,14 @@ test('a worker that may be alive keeps today\'s refusal: current session, normal
 test('a worker that stopped on an API error is failed by the hook and is never sent a repair', async (t) => {
   const flow = await claudeFlow(t);
   const { hooks } = flow;
-  const call = hooks.admit('harness-stage: stakeholder-analysis');
+  const call = hooks.admit('harness-stage: discover');
   const id = executionOf(call.updated.prompt);
   hooks.start('agent-quota');
   const { file } = await workerTranscript(flow, 'agent-quota', [NORMAL_ROW, API_ERROR_ROW]);
   const stopped = hooks.stop('agent-quota', "You've hit your 5-hour limit", { agent_transcript_path: file });
   assert.equal(stopped.status, 0, stopped.stderr);
   assert.equal(stopped.stdout, '', 'no repair request: the worker cannot answer');
-  const stage = (await flow.state()).stages['stakeholder-analysis'];
+  const stage = (await flow.state()).stages['discover'];
   assert.equal(stage.status, 'failed');
   assert.equal(stage.execution_id, id);
   const record = await dispatchRecord(flow, call.toolUseId);
@@ -491,19 +491,19 @@ test('a worker that stopped on an API error is failed by the hook and is never s
   assert.equal(envelope.code, 'WORKER_API_ERROR');
   assert.equal(envelope.next, 'Dispatch the same stage again after the limit resets');
   // The failed stage is dispatched again like any failed one.
-  assert.equal(hooks.admit('harness-stage: stakeholder-analysis --feedback x').decision, 'allow');
+  assert.equal(hooks.admit('harness-stage: discover --feedback x').decision, 'allow');
 });
 
 test('a final message that is only an API error text, without a transcript, is not repaired either', async (t) => {
   const flow = await claudeFlow(t);
   const { hooks } = flow;
-  const call = hooks.admit('harness-stage: stakeholder-analysis');
+  const call = hooks.admit('harness-stage: discover');
   hooks.start('agent-text');
   assert.equal(hooks.stop('agent-text', "You've hit your 5-hour limit").stdout, '');
-  assert.equal((await flow.state()).stages['stakeholder-analysis'].status, 'failed');
+  assert.equal((await flow.state()).stages['discover'].status, 'failed');
   assert.equal(JSON.parse(hooks.result(call.toolUseId).content[0].text).code, 'WORKER_API_ERROR');
   // Ordinary prose that is not an API error still gets the repair request.
-  const other = hooks.admit('harness-stage: stakeholder-analysis --feedback x');
+  const other = hooks.admit('harness-stage: discover --feedback x');
   assert.equal(other.decision, 'allow');
   hooks.start('agent-prose');
   assert.match(JSON.parse(hooks.stop('agent-prose', '작업을 마쳤습니다.').stdout).reason, /holds no JSON object/);
@@ -512,24 +512,24 @@ test('a final message that is only an API error text, without a transcript, is n
 test('the Agent result of a bound worker without an envelope reports and records an API error at the transcript end', async (t) => {
   const flow = await claudeFlow(t);
   const { hooks } = flow;
-  const call = hooks.admit('harness-stage: stakeholder-analysis');
+  const call = hooks.admit('harness-stage: discover');
   hooks.start('agent-gone');
   const { hook } = await workerTranscript(flow, 'agent-gone', [NORMAL_ROW, API_ERROR_ROW]);
   const envelope = JSON.parse(hooks.result(call.toolUseId, undefined, { transcript_path: hook.transcript_path }).content[0].text);
   assert.equal(envelope.code, 'WORKER_API_ERROR');
   assert.equal((await dispatchRecord(flow, call.toolUseId)).status, 'failed');
-  assert.equal((await flow.state()).stages['stakeholder-analysis'].status, 'failed');
+  assert.equal((await flow.state()).stages['discover'].status, 'failed');
 });
 
 test('the context names plain re-dispatch for a stage whose worker ended on an API error', async (t) => {
   const flow = await claudeFlow(t);
   const { hooks, workspace } = flow;
-  hooks.admit('harness-stage: stakeholder-analysis');
+  hooks.admit('harness-stage: discover');
   hooks.start('agent-ctx');
   await workerTranscript(flow, 'agent-ctx', [NORMAL_ROW, API_ERROR_ROW]);
   const { deadWorkerOfStage } = await import('../.harness/src/workflow/claude-stage-dispatch.mjs');
   const state = await flow.state();
-  const at = (id, extra = {}) => deadWorkerOfStage({ root: workspace, state, stage: 'stakeholder-analysis', currentSessionId: id, ...extra });
+  const at = (id, extra = {}) => deadWorkerOfStage({ root: workspace, state, stage: 'discover', currentSessionId: id, ...extra });
   const projects = join(workspace, '.io/runtime/claude-projects');
   assert.equal(at('other-session'), null, 'no projects directory is known without the hook event');
   assert.equal(at('other-session', { transcriptPath: join(projects, 'x.jsonl') })?.record.agent_id, 'agent-ctx');
@@ -540,7 +540,7 @@ test('while a design approval waits, resume asks for it and the dispatch hook re
   const flow = await claudeFlow(t);
   const { workspace, hooks, invoke, runStage, specPath } = flow;
   const analysis = specPath('stakeholder-analysis.md');
-  await runStage('stakeholder-analysis', SKIPPED(analysis));
+  await runStage('discover', SKIPPED(analysis));
   const skipped = { summary: `생략: stakeholder-analysis 판정 생략 (${analysis})`, expectCommit: false };
   for (const stage of [...PRE_SPEC_STAGES.slice(1), ...TACTICAL_IMPLEMENTATION_STAGES.slice(0, TACTICAL_IMPLEMENTATION_STAGES.indexOf('to-ticket'))]) await runStage(stage, skipped);
 

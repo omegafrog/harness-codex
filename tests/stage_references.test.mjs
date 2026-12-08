@@ -24,16 +24,16 @@ test('a section pattern that matches nothing keeps the whole file; omit drops se
   assert.ok(extractSections(doc, [], ['^## B']).includes('a1 body'));
 });
 
-test('event-storming and domain-model prompts carry their always-needed references within the cap', () => {
-  const events = referenceBlocks(repo, 'event-storming').join('\n');
+test('discover and domain-model prompts carry their always-needed references within the cap', () => {
+  const events = referenceBlocks(repo, 'discover').join('\n');
   assert.match(events, /<reference path="\.harness\/internal-skills\/requirements-fix\/references\/template\.md">/);
   assert.match(events, /이벤트 흐름/);
   assert.match(events, /## 4\. 서브도메인 간 이벤트/);
   assert.match(events, /## 5\. hotspot/);
   assert.match(events, /<reference path="\.harness\/internal-skills\/event-storming\/references\/diagrams\.md">/);
   assert.doesNotMatch(events, /## 6\. 공통/, 'only the sections the stage fills');
-  const fix = referenceBlocks(repo, 'requirements-fix').join('\n');
-  assert.match(fix, /### 6\.5 업무 결정 점검/, 'requirements-fix carries the display coverage table without a read');
+  const fix = referenceBlocks(repo, 'requirements').join('\n');
+  assert.match(fix, /### 6\.5 업무 결정 점검/, 'requirements carries the display coverage table without a read');
   assert.match(fix, /업무 결정 점검 \| `### 6\.5/, 'and its checklist row');
   const model = referenceBlocks(repo, 'domain-model').join('\n');
   assert.match(model, /deepening\.md">/);
@@ -55,13 +55,13 @@ test('tactical-code carries the implementation principle its GUIDE tells it to r
 });
 
 test('over the cap keeps only the path, a missing file is skipped, and an unlisted stage has none', async (t) => {
-  assert.deepEqual(referenceBlocks(repo, 'event-storming', { limit: 100 }), []);
+  assert.deepEqual(referenceBlocks(repo, 'discover', { limit: 100 }), []);
   assert.deepEqual(referenceBlocks(repo, 'to-ticket'), []);
   const root = await mkdtemp(join(tmpdir(), 'refs-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  assert.deepEqual(referenceBlocks(root, 'event-storming'), [], 'no file, no block');
+  assert.deepEqual(referenceBlocks(root, 'discover'), [], 'no file, no block');
   const diagrams = '.harness/internal-skills/event-storming/references/diagrams.md';
   await mkdir(dirname(join(root, diagrams)), { recursive: true });
   await writeFile(join(root, diagrams), '# D\n\nbody\n');
-  assert.deepEqual(referenceBlocks(root, 'event-storming'), [`<reference path="${diagrams}">`, '# D\n\nbody', '</reference>']);
+  assert.deepEqual(referenceBlocks(root, 'discover'), [`<reference path="${diagrams}">`, '# D\n\nbody', '</reference>']);
 });
