@@ -9,7 +9,7 @@
 - `$orchestrator` — 모델·effort를 지정한 subagent로 skill을 실행하고 상태 코드·결과 파일로 workflow 진행과 회귀를 결정
 - 최초 작업 요청은 `UserPromptSubmit` hook이 메인 orchestrator에 전달하며, `workflow-compose` subagent가 요청별 workflow를 생성한 뒤 작업 skill을 실행한다.
 - 요구사항 흐름 — 새 기능이면 `stakeholder-analysis` → `subdomain-candidates` → `ubiquitous-language` → `event-storming` → `subdomain-classification` → `requirements-fix` → `bounded-context`가 하나의 `requirements.md`를 단계별로 채워 확정
-- 전술 설계 흐름 — 확정된 요구사항 뒤 `domain-model` → `aggregate-design` → `application-service` → `context-boundary`가 하나의 `tactical-design.md`를 단계별로 채우고 소유 부분을 완료 전에 검사하며, 마지막 stage에서 문서 전체를 검사
+- 전술 설계 흐름 — 확정된 요구사항 뒤 `tactical-design` 한 stage가 `tactical-design.md`의 모델·Aggregate·Application Service·컨텍스트 경계를 차례로 채우고 완료 때 문서 전체를 검사
 - 구현 흐름 — 완료된 tactical design 뒤 `tactical-technology` → `tactical-ui` → `tactical-api` → `tactical-data` → `to-ticket` → (사용자 발행 승인) `tracker-publish` → `tactical-code` 순서로 결정·ticket 분할·발행·ticket별 구현과 테스트; 실제 UI는 별도 `frontend-design` workflow가 소유
 - `to-ticket` — 완료된 tactical design과 구현 결정을 바운디드 컨텍스트·업무별 vertical ticket(의존 순서, 소유 규칙과 검증 테스트, 컨텍스트 경계 포함)으로 분할하고 독립 리뷰
 - `implement-wrapper` — Spec 기반 legacy 계획에서 orchestrator가 선택한 승인 Plan 하나를 구현하고 단위 테스트·실행 근거를 반환
@@ -26,8 +26,7 @@ stakeholder-analysis → subdomain-candidates → ubiquitous-language
   → event-storming → subdomain-classification → requirements-fix
   → bounded-context → 확정된 requirements.md
   ↓
-domain-model → aggregate-design
-  → application-service → context-boundary → tactical-design.md
+tactical-design → tactical-design.md
   ↓
 tactical-to-code: tactical-technology → tactical-ui → tactical-api → tactical-data
   → to-ticket → (사용자 승인) tracker-publish → tactical-code (ticket별)
@@ -72,7 +71,7 @@ worktree 선택과 생성은 orchestrator가 실행을 시작할 때 처리한�
 
 ### 2. 요구사항 흐름
 
-새 기능이면 아래 요구사항 stage를 순서대로 실행한다. 모든 stage가 `docs/specs/<plan-set-id>/requirements.md`(living spec)를 이어서 채우고, 마지막 `bounded-context`가 확정한다. 확정 뒤 orchestrator가 확정된 요구사항을 보여 주고, 사용자가 승인해야 전술 설계(`domain-model`)로 넘어간다(실행기가 사용자 입력 기록으로 확인). 먼저 `stakeholder-analysis`가 요청 범위의 후보 요구사항을 모은다. 요청자도 stakeholder(`REQUESTER`)이므로 요청에 적은 기능은 포함 여부를 묻지 않는 확정 요구사항이고, 내용이 정해지지 않은 기능만 내용을 묻는다. 질문 제목은 어느 stakeholder에서 왔는지(`[제안: 도메인 전문가(LENS-DOMAIN)]`) 보여 준다. 사용자 결정 질문은 이미 정해진 규칙과 지금 정해야 하는 이유, 선택지마다 화면·동작이 달라지는 점과 같은 상황에 적용한 예시(설명용이며 요구사항이 아님)를 함께 보여 준다.
+새 기능이면 아래 요구사항 stage를 순서대로 실행한다. 모든 stage가 `docs/specs/<plan-set-id>/requirements.md`(living spec)를 이어서 채우고, 마지막 `bounded-context`가 확정한다. 확정 뒤 orchestrator가 확정된 요구사항을 보여 주고, 사용자가 승인해야 전술 설계(`tactical-design`)로 넘어간다(실행기가 사용자 입력 기록으로 확인). 먼저 `stakeholder-analysis`가 요청 범위의 후보 요구사항을 모은다. 요청자도 stakeholder(`REQUESTER`)이므로 요청에 적은 기능은 포함 여부를 묻지 않는 확정 요구사항이고, 내용이 정해지지 않은 기능만 내용을 묻는다. 질문 제목은 어느 stakeholder에서 왔는지(`[제안: 도메인 전문가(LENS-DOMAIN)]`) 보여 준다. 사용자 결정 질문은 이미 정해진 규칙과 지금 정해야 하는 이유, 선택지마다 화면·동작이 달라지는 점과 같은 상황에 적용한 예시(설명용이며 요구사항이 아님)를 함께 보여 준다.
 
 ```text
 사용자 요청
@@ -118,17 +117,14 @@ node .harness/scripts/harness-stakeholder.mjs remove SH-01
 
 #### 전술 설계 흐름
 
-`bounded-context`에서 확정한 요구사항을 사용자가 승인하면, 아래 여섯 stage가 `docs/specs/<plan-set-id>/tactical-design.md`의 BC별 구성요소를 설계하고 검토한다. 각 stage 결과는 사용자가 승인해야 다음 stage(마지막은 `tactical-technology`)가 시작된다. `domain-model`은 stage 이름이며 `docs/architecture/domain-model.md`는 프로젝트 모델 색인이다. 진행 중인 구형 문서는 설치나 업데이트 때 그대로 보존한다. 템플릿은 `.harness/internal-skills/domain-model/references/template.md`에 있다.
+`bounded-context`에서 확정한 요구사항을 사용자가 승인하면, `tactical-design` stage가 `docs/specs/<plan-set-id>/tactical-design.md`의 BC별 구성요소를 설계하고 검토한다. 결과는 사용자가 승인해야 `tactical-technology`가 시작된다. `docs/architecture/domain-model.md`는 프로젝트 모델 색인이다. 구형 `domain-model`·`aggregate-design`·`application-service`·`context-boundary` 상태는 `tactical-design`으로 이전된다. 진행 중인 구형 문서는 설치나 업데이트 때 그대로 보존한다. 템플릿은 `.harness/internal-skills/domain-model/references/template.md`에 있다.
 
 | stage | 하는 일 |
 |---|---|
-| `domain-model` | 같은 대상을 계속 식별해야 하는 근거를 확인하고 Entity 식별자·필드·메서드, VO 구성 값·제약을 선언한다. 기존 모델 근거는 코드와 확인한 commit을 연결한다 |
-| `aggregate-design` | Aggregate Root, 내부 Entity·VO와 다른 Aggregate의 ID 참조를 정리하고 클래스 다이어그램을 만든다. 요구사항과 사용자 답을 대조해 모델에 규칙과 불변식을 연결한다 |
-| `application-service` | 업무를 수행하는 메서드마다 도메인 호출·저장·외부 효과 순서, 시작·커밋·롤백, 필요한 포트와 실패 결과를 기록한다 |
-| `context-boundary` | BC별 구성과 의존 경로를 확정 경계·데이터 소유권에 대조하고, Application Service가 사용하는 상대 BC의 공개 계약·동기 응답·비동기 반응을 함께 검토한 뒤 최종 검증을 요청한다 |
+| `tactical-design` | Entity 식별자·필드·메서드와 VO 제약을 선언하고, Aggregate Root·내부 구성·ID 참조와 클래스 다이어그램을 정리한다. 업무 메서드마다 도메인 호출·저장·외부 효과 순서, 트랜잭션, 포트와 실패 결과를 기록하고, BC별 구성과 의존 경로를 확정 경계·데이터 소유권과 공개 계약에 대조한다 |
 
 - 장기 보관할 결정은 프로젝트의 `docs/adr/`를 사용한다. 관련 모델·메서드에서 ADR의 근거로 이동할 수 있다. 클래스 다이어그램과 ADR, 프로젝트 모델 문서는 Git으로 추적한다.
-- 마지막 `context-boundary`가 `completed/OK`를 반환하면 실행기가 `harness-domain-model-check.mjs`로 설계 전체를 검사한다. 검사에 실패하면 작성한 stage를 `owner_stage`로 알려 주는 `gate_error`를 반환한다. 업무 규칙의 의미와 모델 선택 근거는 각 stage와 리뷰에서 확인한다.
+- `tactical-design`이 `completed/OK`를 반환하면 실행기가 `harness-domain-model-check.mjs`로 설계 전체를 검사한다. 검사에 실패하면 소유 stage를 `owner_stage`로 알려 주는 `gate_error`를 반환한다. 업무 규칙의 의미와 모델 선택 근거는 각 stage와 리뷰에서 확인한다.
 - 요구사항 변경은 가장 이른 소유 stage에서 재개한다. 기존 파일과 유효한 결정은 보존하고 영향받는 산출물을 갱신한다. 사용자가 변경된 확정 요구사항을 승인한 뒤 전술 설계를 재개하며, 다시 실행한 설계 stage의 결과도 새로 승인한다.
 - `tactical-to-code`의 구현 설계는 포트별 인터페이스·구현체 경로, 기술과 조립 지점을 정한다. 마지막 `tactical-data`의 `harness-design-freeze-check.mjs`가 업무 연결과 인프라 구현 연결을 확인하면 `to-ticket`이 시작할 수 있다. 설계 결함은 `DESIGN_NOT_FROZEN`으로 보고한다.
 
