@@ -14,7 +14,7 @@ import { consumerWorkflow, sourceRoot, stakeholderAnalysisDocument } from './sup
 import { withDecisionContext, withScopeEffect } from './support/decision-question.mjs';
 
 const REQUEST = '게시글 삭제 기능을 추가해줘';
-const STAGE = 'stakeholder-analysis';
+const STAGE = 'discover';
 const NATIVE = 'harness-native-stage.mjs';
 const PREPARE = 'harness-prepare-input.mjs';
 const MODULE = '.harness/src/workflow/stage-takeover.mjs';
@@ -375,8 +375,8 @@ test('a takeover is offered for a foreign native stage across providers, and eve
   for (const message of [
     'Takeover refused: the project worktree has uncommitted changes that the interrupted stage may have left ( M app.txt)',
     'Takeover refused: its native agent already completed and wrote its output; record it with node .harness/scripts/harness-native-stage.mjs finish --execution-id x-1',
-    'Takeover refused: this conversation started stakeholder-analysis itself, so its agent is waited for here, not taken over',
-    'Takeover refused: stakeholder-analysis must be the current native stage and be running without a result (it is completed)',
+    'Takeover refused: this conversation started discover itself, so its agent is waited for here, not taken over',
+    'Takeover refused: discover must be the current native stage and be running without a result (it is completed)',
     'Takeover refused: this command needs the id of the current Codex conversation (CODEX_THREAD_ID), which is not set',
     'Takeover refused: only a stage started by a supported conversation can be taken over by another conversation',
     'Takeover refused: this command needs the id of the current Claude Code session, which was not found for this worktree',
@@ -388,7 +388,7 @@ test('a takeover is offered for a foreign native stage across providers, and eve
     assert.ok(body.why.length > 10 && ((body.next || []).length || body.user_decision), message);
   }
   assert.equal(explain('Running stage cannot be verified stopped: the orchestrator Codex session is still open; close it first', { mode: 'takeover' }).code, 'TAKEOVER_REFUSED');
-  assert.match(explain('Running stage cannot be verified stopped: x', { mode: 'takeover' }).next[0], /launch --stage-id stakeholder-analysis --take-over true$/);
+  assert.match(explain('Running stage cannot be verified stopped: x', { mode: 'takeover' }).next[0], /launch --stage-id discover --take-over true$/);
   assert.equal(explain('Running stage cannot be verified stopped: x', { mode: 'discard' }).code, 'DISCARD_REFUSED');
   assert.equal(explain('Running stage cannot be verified stopped: x').code, 'RESTART_REFUSED');
 });
@@ -422,12 +422,12 @@ test('update installs the takeover module in a consumer, Doctor requires it, Git
 });
 
 test('installed consumer: the last tactical design stage is taken over, and spec-me is retired', async (t) => {
-  const STAGE_LAST = 'context-boundary';
+  const STAGE_LAST = 'tactical-design';
   const f = await interruptedWorkflow(t, {
     stage: STAGE_LAST,
     before: async (flow) => {
       const analysis = flow.specPath('stakeholder-analysis.md');
-      await flow.runStage('stakeholder-analysis', SKIPPED(analysis));
+      await flow.runStage('discover', SKIPPED(analysis));
       for (const stage of PRE_SPEC_STAGES.slice(1, PRE_SPEC_STAGES.indexOf(STAGE_LAST))) await flow.runStage(stage, { summary: `생략: stakeholder-analysis 판정 생략 (${analysis})`, expectCommit: false });
     },
   });
@@ -438,7 +438,7 @@ test('installed consumer: the last tactical design stage is taken over, and spec
   assert.equal((await readState()).current_stage, STAGE_LAST);
 
   // The new conversation runs the command it was handed, verbatim.
-  const handed = /(node \.harness\/scripts\/harness-native-stage\.mjs launch --stage-id context-boundary --take-over true)/.exec(ok(run('harness-context.mjs', [])).next)?.[1];
+  const handed = /(node \.harness\/scripts\/harness-native-stage\.mjs launch --stage-id tactical-design --take-over true)/.exec(ok(run('harness-context.mjs', [])).next)?.[1];
   assert.ok(handed, 'the context hands over the command');
   const taken = JSON.parse((() => { const result = printed(workspace, handed, fresh); assert.equal(result.status, 0, result.stderr); return result.stdout; })());
   assert.equal(taken.status, 'launched');
