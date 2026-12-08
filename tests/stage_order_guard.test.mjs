@@ -17,28 +17,28 @@ const REQUEST = '게시글 삭제 기능을 추가해줘';
 test('the order guard names the first earlier flow stage that is not completed and leaves workflows outside the flow alone', () => {
   // A workflow that never entered the flow, and the first stage of the flow, are not governed.
   assert.equal(nextRequiredPreSpecStage({ 'workflow-compose': done }, 'spec-me'), null, 'the helper only answers ordering; stage-input separately rejects retired spec-me');
-  assert.equal(nextRequiredPreSpecStage({}, 'stakeholder-analysis'), null);
+  assert.equal(nextRequiredPreSpecStage({}, 'discover'), null);
   assert.equal(nextRequiredPreSpecStage({}, 'implement-wrapper'), null);
   // Once it entered the flow, every earlier stage is required, in the order of the one list.
-  assert.equal(nextRequiredPreSpecStage({}, 'subdomain-candidates'), 'stakeholder-analysis', 'a flow stage is governed even when the flow has not started');
-  assert.equal(nextRequiredPreSpecStage(completed(REQUIREMENTS_STAGES), 'spec-me'), 'domain-model', 'the requirements flow alone does not complete tactical design');
-  assert.equal(nextRequiredPreSpecStage(completed(REQUIREMENTS_STAGES), 'aggregate-design'), 'domain-model');
-  assert.equal(nextRequiredPreSpecStage(completed(REQUIREMENTS_STAGES), 'domain-model'), null);
+  assert.equal(nextRequiredPreSpecStage({}, 'requirements'), 'discover', 'a flow stage is governed even when the flow has not started');
+  assert.equal(nextRequiredPreSpecStage(completed(REQUIREMENTS_STAGES), 'spec-me'), 'tactical-design', 'the requirements flow alone does not complete tactical design');
+  assert.equal(nextRequiredPreSpecStage(completed(['discover']), 'tactical-design'), 'requirements');
+  assert.equal(nextRequiredPreSpecStage(completed(REQUIREMENTS_STAGES), 'tactical-design'), null);
   assert.equal(nextRequiredPreSpecStage(completed(PRE_SPEC_STAGES), 'spec-me'), null);
   for (const [index, stage] of PRE_SPEC_STAGES.entries()) assert.equal(nextRequiredPreSpecStage(completed(PRE_SPEC_STAGES.slice(0, index)), stage), null, `${stage} follows its predecessor`);
-  const gap = completed(PRE_SPEC_STAGES.slice(0, 9));
-  delete gap['event-storming'];
-  assert.equal(nextRequiredPreSpecStage(gap, 'spec-me'), 'event-storming', 'a stage missing from the middle is the next required one');
+  const gap = completed(PRE_SPEC_STAGES);
+  delete gap.requirements;
+  assert.equal(nextRequiredPreSpecStage(gap, 'spec-me'), 'requirements', 'a stage missing from the middle is the next required one');
   // Only a completed stage with code OK counts.
   for (const entry of [{ status: 'waiting', code: 'USER_DECISION_REQUIRED', result_ref: 'r' }, { status: 'blocked', code: 'INPUT_MISSING', result_ref: 'r' }, { status: 'running' }, { status: 'failed', code: 'EXECUTION_ERROR' }]) {
-    assert.equal(nextRequiredPreSpecStage({ ...completed(PRE_SPEC_STAGES), 'context-boundary': entry }, 'spec-me'), 'context-boundary', `${entry.status} is not completed`);
+    assert.equal(nextRequiredPreSpecStage({ ...completed(PRE_SPEC_STAGES), 'tactical-design': entry }, 'spec-me'), 'tactical-design', `${entry.status} is not completed`);
   }
   // A stage that already recorded a result is a resume, a user revision or a revision return of started work.
   assert.equal(nextRequiredPreSpecStage({ ...completed(REQUIREMENTS_STAGES), 'spec-me': { status: 'waiting', code: 'USER_DECISION_REQUIRED', result_ref: 'r' } }, 'spec-me'), null);
   assert.equal(nextRequiredPreSpecStage({ ...completed(REQUIREMENTS_STAGES), 'spec-me': { status: 'running', attempts: [{ status: 'waiting', result_ref: 'r' }] } }, 'spec-me'), null);
   // The message names the next stage; a stage recorded without a result also gets the way to discard it.
   const stages = { ...completed(REQUIREMENTS_STAGES), 'spec-me': { status: 'running' } };
-  assert.match(preSpecOrderViolation(stages, 'spec-me'), /^spec-me cannot start before domain-model:.*domain-model is not started\. Complete domain-model next\..*--stage-id spec-me --discard-out-of-order true/);
+  assert.match(preSpecOrderViolation(stages, 'spec-me'), /^spec-me cannot start before tactical-design:.*tactical-design is not started\. Complete tactical-design next\..*--stage-id spec-me --discard-out-of-order true/);
   assert.doesNotMatch(preSpecOrderViolation(completed(REQUIREMENTS_STAGES), 'spec-me'), /discard-out-of-order/);
   assert.equal(preSpecOrderViolation(completed(PRE_SPEC_STAGES), 'spec-me'), null);
 });
@@ -59,12 +59,12 @@ test('an installed consumer retires spec-me and requires tactical design before 
 
   // No worktree may start spec-me, even before requirements-flow state exists.
   retired();
-  refused('subdomain-candidates', 'stakeholder-analysis');
-  assert.equal(JSON.parse(await readFile(stateFile, 'utf8')).stages['subdomain-candidates'], undefined, 'a refusal records nothing');
+  refused('requirements', 'discover');
+  assert.equal(JSON.parse(await readFile(stateFile, 'utf8')).stages.requirements, undefined, 'a refusal records nothing');
 
   // A skipped stakeholder-analysis completes the whole flow cheaply; stopping midway shows the next required stage.
-  await runStage('stakeholder-analysis', { files: { [analysis]: '# Stakeholder 분석\n\n- 판정: 생략\n- 근거: 기존 승인 Spec의 업무 하나 안의 변경\n' }, artifacts: [{ path: analysis, kind: 'stakeholder_analysis' }], summary: '생략 판정' });
-  refused('event-storming', 'subdomain-candidates');
+  await runStage('discover', { files: { [analysis]: '# Stakeholder 분석\n\n- 판정: 생략\n- 근거: 기존 승인 Spec의 업무 하나 안의 변경\n' }, artifacts: [{ path: analysis, kind: 'stakeholder_analysis' }], summary: '생략 판정' });
+  refused('tactical-design', 'requirements');
   retired();
   const skipped = (stage) => runStage(stage, { summary: `생략: stakeholder-analysis 판정 생략 (${analysis})`, expectCommit: false });
   for (const stage of REQUIREMENTS_STAGES.slice(1)) await skipped(stage);
@@ -72,14 +72,15 @@ test('an installed consumer retires spec-me and requires tactical design before 
   // The requirements flow alone cannot proceed to implementation.
   const head = treeGit('rev-parse', 'HEAD').trim();
   retired();
-  refused('aggregate-design', 'domain-model');
-  refused('context-boundary', 'domain-model');
+  const early = prepare('--stage-id', 'tactical-technology');
+  assert.notEqual(early.status, 0);
+  assert.match(early.stderr, /tactical-technology requires completed\/OK tactical design stage tactical-design/, early.stderr);
   const state = JSON.parse(await readFile(stateFile, 'utf8'));
   assert.equal(state.stages['spec-me'], undefined);
-  assert.equal(state.current_stage, 'bounded-context');
+  assert.equal(state.current_stage, 'requirements');
   assert.equal(treeGit('rev-parse', 'HEAD').trim(), head);
-  const next = JSON.parse(prepare('--stage-id', 'domain-model').stdout);
-  assert.equal(next.input.context.transition.from_stage, 'bounded-context', 'the flow itself continues with domain-model');
+  const next = JSON.parse(prepare('--stage-id', 'tactical-design').stdout);
+  assert.equal(next.input.context.transition.from_stage, 'requirements', 'the flow itself continues with tactical-design');
 
   // The tactical stages complete, then tactical-to-code becomes eligible.
   for (const stage of TACTICAL_DESIGN_STAGES) await skipped(stage);
@@ -91,16 +92,16 @@ test('an installed consumer retires spec-me and requires tactical design before 
 
   // `start` cannot bypass the order with an input that was prepared earlier: it reads the state again.
   const after = JSON.parse(await readFile(stateFile, 'utf8'));
-  const boundary = after.stages['context-boundary'];
-  delete after.stages['context-boundary'];
-  after.current_stage = 'application-service';
+  const boundary = after.stages['tactical-design'];
+  delete after.stages['tactical-design'];
+  after.current_stage = 'requirements';
   await writeFile(stateFile, JSON.stringify(after, null, 2) + '\n');
   const start = script(workspace, 'harness-native-stage.mjs', ['start', '--root', workspace, '--worktree-ref', tree.worktree_ref, '--execution-id', prepared.input.execution_id]);
   assert.notEqual(start.status, 0);
-  assert.match(start.stderr, /tactical-technology requires completed\/OK tactical design stage context-boundary/);
+  assert.match(start.stderr, /tactical-technology requires completed\/OK tactical design stage tactical-design/);
   assert.equal(JSON.parse(await readFile(stateFile, 'utf8')).stages['tactical-technology'], undefined, 'a refused start claims nothing');
-  after.stages['context-boundary'] = boundary;
-  after.current_stage = 'context-boundary';
+  after.stages['tactical-design'] = boundary;
+  after.current_stage = 'tactical-design';
   await writeFile(stateFile, JSON.stringify(after, null, 2) + '\n');
   const allowed = script(workspace, 'harness-native-stage.mjs', ['start', '--root', workspace, '--worktree-ref', tree.worktree_ref, '--execution-id', prepared.input.execution_id]);
   assert.equal(allowed.status, 0, allowed.stderr);
@@ -121,7 +122,7 @@ test('an out-of-order stage whose native run ended is discarded through the supp
   const failure = (result, pattern) => { assert.notEqual(result.status, 0, 'the command refuses'); assert.match(JSON.parse(result.stderr).error, pattern); };
 
   // The requirements flow completed on an older Harness; the tactical design stages did not exist yet.
-  await runStage('stakeholder-analysis', { files: { [analysis]: '# Stakeholder 분석\n\n- 판정: 생략\n- 근거: 기존 승인 Spec의 업무 하나 안의 변경\n' }, artifacts: [{ path: analysis, kind: 'stakeholder_analysis' }], summary: '생략 판정' });
+  await runStage('discover', { files: { [analysis]: '# Stakeholder 분석\n\n- 판정: 생략\n- 근거: 기존 승인 Spec의 업무 하나 안의 변경\n' }, artifacts: [{ path: analysis, kind: 'stakeholder_analysis' }], summary: '생략 판정' });
   for (const stage of REQUIREMENTS_STAGES.slice(1)) await runStage(stage, { summary: `생략: stakeholder-analysis 판정 생략 (${analysis})`, expectCommit: false });
   const settled = await readState();
   const parent = settled.orchestrator_session_id;
@@ -180,8 +181,8 @@ test('an out-of-order stage whose native run ended is discarded through the supp
   assert.equal(treeGit('status', '--porcelain', '--untracked-files=all').trim(), '');
 
   // A stage that follows the flow is not discarded; neither is one that recorded a result.
-  await claim({}, 'domain-model');
-  failure(discard('domain-model'), /not out of order/);
+  await claim({}, 'tactical-design');
+  failure(discard('tactical-design'), /not out of order/);
   await reset();
   await claim({ status: 'failed', code: 'EXECUTION_ERROR', native_finished: true, result_ref: 'runtime/executions/x/result.json' });
   failure(discard(), /not out of order/);
@@ -200,27 +201,27 @@ test('an out-of-order stage whose native run ended is discarded through the supp
   assert.equal(result.status, 'ready');
   assert.equal(result.stage_id, 'spec-me');
   assert.equal(result.execution_id, entry.execution_id);
-  assert.equal(result.previous_stage, 'bounded-context');
+  assert.equal(result.previous_stage, 'requirements');
   const recovered = await readState();
   assert.equal(recovered.stages['spec-me'], undefined);
-  assert.equal(recovered.current_stage, 'bounded-context');
+  assert.equal(recovered.current_stage, 'requirements');
   assert.equal(recovered.status, 'waiting');
-  assert.equal(recovered.stages['bounded-context'].status, 'completed');
-  assert.equal(JSON.parse(await readFile(recordFile, 'utf8')).current_stage, 'bounded-context');
+  assert.equal(recovered.stages['requirements'].status, 'completed');
+  assert.equal(JSON.parse(await readFile(recordFile, 'utf8')).current_stage, 'requirements');
   const backup = JSON.parse(await readFile(join(result.backup, 'state.json'), 'utf8'));
   assert.equal(backup.stages['spec-me'].execution_id, entry.execution_id, 'the old state is archived');
-  assert.equal(JSON.parse(await readFile(join(result.backup, 'worktree.json'), 'utf8')).current_stage, 'bounded-context');
+  assert.equal(JSON.parse(await readFile(join(result.backup, 'worktree.json'), 'utf8')).current_stage, 'requirements');
   assert.equal(JSON.parse(await readFile(join(result.backup, 'discard.json'), 'utf8')).stage, 'spec-me');
-  assert.equal(JSON.parse(await readFile(join(session, 'runtime/orchestrator/progress.json'), 'utf8')).current_stage, 'bounded-context', 'the progress view follows');
+  assert.equal(JSON.parse(await readFile(join(session, 'runtime/orchestrator/progress.json'), 'utf8')).current_stage, 'requirements', 'the progress view follows');
   assert.equal(treeGit('rev-parse', 'HEAD').trim(), head, 'no project commit was made');
   assert.equal(treeGit('status', '--porcelain', '--untracked-files=all').trim(), '', 'the Harness-owned backup and state stay out of Git');
   treeGit('check-ignore', '-v', relative(workspace, join(result.backup, 'state.json')));
   treeGit('check-ignore', '-v', '.harness/src/workflow/requirements-restart.mjs');
   assert.equal(script(workspace, 'harness-prepare-input.mjs', ['--stage-id', 'spec-me']).status !== 0, true, 'spec-me is still refused after the recovery');
-  const resumed = script(workspace, 'harness-prepare-input.mjs', ['--verbose', '--stage-id', 'domain-model']);
+  const resumed = script(workspace, 'harness-prepare-input.mjs', ['--verbose', '--stage-id', 'tactical-design']);
   assert.equal(resumed.status, 0, resumed.stderr);
-  assert.equal(JSON.parse(resumed.stdout).input.context.transition.from_stage, 'bounded-context', 'the workflow continues with the flow');
-  assert.equal(JSON.parse(await readFile(join(session, 'runtime/orchestrator/state.json'), 'utf8')).stages['domain-model'], undefined, 'preparing records no stage until it starts');
+  assert.equal(JSON.parse(resumed.stdout).input.context.transition.from_stage, 'requirements', 'the workflow continues with the flow');
+  assert.equal(JSON.parse(await readFile(join(session, 'runtime/orchestrator/state.json'), 'utf8')).stages['tactical-design'], undefined, 'preparing records no stage until it starts');
 
   // A bound agent is verified through its own transcript, as for a restart: still running refuses, interrupted discards.
   const thread = randomUUID();
@@ -232,7 +233,7 @@ test('an out-of-order stage whose native run ended is discarded through the supp
   await agentTranscript(thread, '/root/spec-me-agent', { type: 'event_msg', payload: { type: 'task_started', turn_id: 'turn-1' } }, { type: 'event_msg', payload: { type: 'turn_aborted', turn_id: 'turn-1' } });
   const bound = JSON.parse(discard().stdout);
   assert.equal(bound.verified, 'native agent interrupted');
-  assert.equal((await readState()).current_stage, 'bounded-context');
+  assert.equal((await readState()).current_stage, 'requirements');
 
   // A stage that the native runner already recorded as failed is discarded without transcripts.
   await claim({ status: 'failed', code: 'EXECUTION_ERROR', reason: 'Native agent was interrupted by the host', native_finished: true, finished_at: new Date().toISOString() });
