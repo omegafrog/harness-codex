@@ -441,7 +441,7 @@
     },
     "rule_coverage": {
       "type": ["array", "null"],
-      "description": "domain-model only. completed / OK: one entry for every approved INV/EX rule of requirements.md, naming the Context ID, the model and a method that model declares. Otherwise null.",
+      "description": "tactical-design (domain-model section) only. completed / OK: one entry for every approved INV/EX rule of requirements.md, naming the Context ID, the model and a method that model declares. Otherwise null.",
       "items": {
         "type": "object",
         "additionalProperties": false,

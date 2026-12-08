@@ -226,7 +226,7 @@ Codex 테스트 전에 `/hooks`에서 서브에이전트 식별 훅의 신뢰 �
 5. 반환된 worktree에서 두 번째 `codex exec`를 시작해 아래 순서로 진행하는지 관찰한다. 구현을 정상적으로 마치면 관찰을 끝내고 산출물을 검증한다.
 
    - 요구사항 흐름은 `stakeholder-analysis` → `subdomain-candidates` → `ubiquitous-language` → `event-storming` → `subdomain-classification` → `requirements-fix` → `bounded-context` 순서다.
-   - 전술 설계 흐름은 `domain-model`→`aggregate-design`→`application-service`→`context-boundary` 순서다.
+   - 전술 설계는 단일 `tactical-design` stage이며 `domain-model`→`aggregate-design`→`application-service`→`context-boundary` 섹션 순서로 작성한다.
    - `tactical-to-code`는 `tactical-technology` → `tactical-ui` → `tactical-api` → `tactical-data` → `to-ticket` → 사용자 발행 승인 후 `tracker-publish` → ticket별 `tactical-code` 순서다.
 
 6. Do not answer, delegate, edit, recover, or relaunch on a question, approval wait, failure, or interruption. Preserve raw response, time, stage, session, and evidence. Only actual user input may continue the workflow.

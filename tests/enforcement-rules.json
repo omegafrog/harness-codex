@@ -456,7 +456,7 @@
     {
       "id": "ENF-029",
       "section": "공통",
-      "rule": "전술 설계는 승인된 BC별로 모델·규칙 책임·Aggregate·Application Service 및 사용 포트를 기록한다. 현재 양식은 소유 stage가 완료될 때 검사하고 `context-boundary` 완료 때 전체를 검사한다",
+      "rule": "전술 설계는 승인된 BC별로 모델·규칙 책임·Aggregate·Application Service 및 사용 포트를 기록한다. 현재 양식은 소유 stage가 완료될 때 검사하고 `tactical-design` 완료 때 전체를 검사한다",
       "enforcement": "`TACTICAL_DESIGN_STAGES`가 순서를 정의한다. `domain-model-gate.mjs`의 `FINAL_TACTICAL_STAGE`에서 `harness-domain-model-check.mjs`와 같은 검사로 모델 필드와 메서드, 규칙 출처·소유 모델·담당 메서드, Aggregate 구성과 클래스 다이어그램, 업무별 Application Service 및 트랜잭션·인터페이스 참조를 확인한다. `harness-native-stage.mjs finish`는 실패 시 `gate_error`와 `owner_stage`를 반환한다. `execution-state.mjs`의 `recordExecutionState`도 완료 전에 검사한다. 구형 번호형 문서는 기존 판정 규칙으로 읽는다. 설치기는 GUIDE·템플릿·실행기를 관리하며 Doctor의 `execution_asset_missing`이 누락을 진단한다. `tests/domain_model_check.test.mjs`·`tests/tactical_design_stages.test.mjs`가 구형 호환과 설치본의 새 형식·Git 가시성을 확인한다",
       "control": {
         "kind": "sensor",
