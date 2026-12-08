@@ -336,6 +336,9 @@ test('installed consumers get the requirements stages and diagram tooling, Git i
 const REQUEST = '게시글 삭제 기능을 추가해줘';
 
 test('the requirements stages run in order as workflow stages and the tactical design flow accepts the last one as its previous stage', async (t) => {
+  // ADR-016 D3a: discover covers stakeholder-analysis through subdomain-classification, requirements covers requirements-fix and
+  // bounded-context. Dropped with the old seven stages: per-part upstream chaining, the per-part domain pack filtering, and a
+  // second question round within one stage (subdomain-classification's partial answer).
   const flow = await consumerWorkflow(t, REQUEST);
   const { workspace, treeGit, invoke, runStage, planSetId, specDirectory, specPath } = flow;
   const requirements = specPath('requirements.md');
@@ -352,59 +355,24 @@ test('the requirements stages run in order as workflow stages and the tactical d
     body: '# 게시글 작성자\n',
   });
 
-  // 1. stakeholder-analysis creates both documents; the requirements draft only holds what the user settled.
-  const first = await runStage('stakeholder-analysis', {
-    files: { [analysis]: stakeholderAnalysisDocument(REQUEST), [requirements]: `# 요구사항 명세\n\n- 상태: draft\n\n## 2. 업무\n\n### 요구사항 초안\n\n- 업무 목적: 게시글 삭제 (요청 원문: "게시글 삭제 기능")\n` },
-    artifacts: [artifact(analysis, 'stakeholder_analysis'), artifact(requirements, 'requirements')],
-    summary: 'CAND 1건 채택',
+  // 1. discover asks its hotspot questions; the user confirms one and asks for clarification about the other.
+  const eventFiles = { [`${specDirectory}/diagrams/events/SD-01.events.puml`]: '@startuml\n@enduml\n', [`${specDirectory}/diagrams/events/SD-01.events.svg`]: '<svg xmlns="http://www.w3.org/2000/svg"/>\n', [`${specDirectory}/diagrams/events/cross-subdomain.events.puml`]: '@startuml\n@enduml\n', [`${specDirectory}/diagrams/events/cross-subdomain.events.svg`]: '<svg xmlns="http://www.w3.org/2000/svg"/>\n' };
+  const recoveryQuestion = withDecisionContext({ question_id: 'hotspot-2', title: '[BIZ-01] HS-02 삭제한 게시글을 복구할 수 있나요?', options: [{ id: 'no', scope_effect: 'within', label: '복구할 수 없다', consequence: '삭제는 되돌릴 수 없다', evidence: [] }, { id: 'yes', scope_effect: 'within', label: '복구할 수 있다', consequence: '삭제 상태를 보관한다', evidence: [] }], recommended_option_id: 'no', rationale: '요청은 삭제만 말한다', decision_kind: null });
+  const authorQuestion = withDecisionContext({ question_id: 'hotspot-1', title: '[BIZ-01] HS-01 게시글의 삭제 권한은 누구에게 있나요?', options: [{ id: 'author', scope_effect: 'within', label: '작성자만 삭제', consequence: '다른 회원은 삭제할 수 없다', evidence: [] }, { id: 'member', scope_effect: 'within', label: '모든 회원이 삭제', consequence: '작성자 이외의 회원도 삭제할 수 있다', evidence: [] }], recommended_option_id: 'author', rationale: '작성자가 자신의 게시글을 지운다', decision_kind: null });
+  const draft = '# 요구사항 명세\n\n- 상태: draft\n\n## 5. hotspot\n\n| HS | 질문 | 관련 BIZ | 상태 | 결정 | 출처 |\n|---|---|---|---|---|---|\n| HS-01 | 게시글의 삭제 권한 | BIZ-01 | 대기 | | |\n| HS-02 | 삭제한 글을 복구할 수 있는가 | BIZ-01 | 대기 | | |\n';
+  const waiting = await runStage('discover', {
+    files: { [analysis]: stakeholderAnalysisDocument(REQUEST), [requirements]: draft },
+    status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: 'hotspot 2건 질문', artifacts: [artifact(analysis, 'stakeholder_analysis'), artifact(requirements, 'requirements')], questions: [authorQuestion, recoveryQuestion], expectCommit: false,
   });
-  assert.deepEqual(first.files, [analysis, requirements].sort());
-  const packRef = first.prepared.input.input_refs.find(({ kind }) => kind === 'domain_context_pack');
+  const packRef = waiting.prepared.input.input_refs.find(({ kind }) => kind === 'domain_context_pack');
   const pack = JSON.parse(await readFile(join(workspace, '.io', packRef.path), 'utf8'));
   assert.ok(pack.candidates.some(({ id }) => id === 'actor.author'));
   assert.match(treeGit('check-ignore', '-v', `.io/${packRef.path}`), /info\/exclude/);
   assert.match(treeGit('status', '--short', '--untracked-files=all'), /docs\/domain\/actors\/actor\.author\.md/);
-
-
-  // 2. subdomain-candidates receives the previous stage's documents and only rewrites requirements.md.
-  const second = await runStage('subdomain-candidates', {
-    files: { [requirements]: '# 요구사항 명세\n\n- 상태: draft\n\n## 1. 서브도메인 후보\n\n| SD | 이름 | 업무 범위 | 포함 업무 | 핵심 용어 후보 | 분리 이유(가설) | 상태 |\n|---|---|---|---|---|---|---|\n| SD-01 | 게시판 | 글 삭제 | BIZ-01 | 게시글 | 기존 영역 확장: 커뮤니티 | draft |\n\n## 2. 업무\n\n### BIZ-01 게시글 삭제 (SD-01)\n' },
-    artifacts: [artifact(requirements, 'requirements')],
-  });
-  assert.equal(second.prepared.input.context.transition.from_stage, 'stakeholder-analysis');
-  // Earlier stages' canonical results reach the worker as refs, so it never searches .io for them.
-  assert.deepEqual(second.prepared.input.context.upstream, [{ stage_id: 'stakeholder-analysis', execution_id: first.prepared.input.execution_id, result_ref: first.finished.result_ref }]);
-  assert.ok(second.prepared.input.input_refs.some((reference) => reference.path === requirements && reference.kind === 'requirements'));
-  assert.deepEqual(second.files, [requirements]);
-  const secondPackRef = second.prepared.input.input_refs.find(({ kind }) => kind === 'domain_context_pack');
-  const secondPack = JSON.parse(await readFile(join(workspace, '.io', secondPackRef.path), 'utf8'));
-  assert.ok(!secondPack.candidates.some(({ kind }) => kind === 'actor'));
-
-
-  // 3. ubiquitous-language commits the plan set documents and the project glossary in one commit.
-  const language = await runStage('ubiquitous-language', {
-    files: { [requirements]: '# 요구사항 명세\n\n- 상태: draft\n\n## 3. 용어\n\n| 용어 | 뜻 | 쓰지 않을 말 |\n|---|---|---|\n| 게시글 | 회원이 올린 글 하나 (answers.json) | 포스트 |\n', 'CONTEXT.md': '# 프로젝트 컨텍스트\n\n| Canonical Term | Korean |\n|---|---|\n| Post | 게시글 |\n' },
-    artifacts: [artifact(requirements, 'requirements'), artifact('CONTEXT.md', 'glossary')],
-  });
-  // ADR-016 D5b: the first stage start after BIZ items appear migrates them into requirements.json, committed with the stage.
-  assert.deepEqual(language.files, ['CONTEXT.md', specPath('requirements.json'), requirements]);
-  assert.deepEqual(language.prepared.input.context.upstream.map(({ stage_id, result_ref }) => [stage_id, result_ref]), [['stakeholder-analysis', first.finished.result_ref], ['subdomain-candidates', second.finished.result_ref]]);
-
-  // 4. event-storming preserves the confirmed decision while the user asks for clarification about the other hotspot.
-  const eventFiles = { [`${specDirectory}/diagrams/events/SD-01.events.puml`]: '@startuml\n@enduml\n', [`${specDirectory}/diagrams/events/SD-01.events.svg`]: '<svg xmlns="http://www.w3.org/2000/svg"/>\n', [`${specDirectory}/diagrams/events/cross-subdomain.events.puml`]: '@startuml\n@enduml\n', [`${specDirectory}/diagrams/events/cross-subdomain.events.svg`]: '<svg xmlns="http://www.w3.org/2000/svg"/>\n' };
-  const recoveryQuestion = withDecisionContext({ question_id: 'hotspot-2', title: '[BIZ-01] HS-02 삭제한 게시글을 복구할 수 있나요?', options: [{ id: 'no', scope_effect: 'within', label: '복구할 수 없다', consequence: '삭제는 되돌릴 수 없다', evidence: [] }, { id: 'yes', scope_effect: 'within', label: '복구할 수 있다', consequence: '삭제 상태를 보관한다', evidence: [] }], recommended_option_id: 'no', rationale: '요청은 삭제만 말한다', decision_kind: null });
-  const authorQuestion = withDecisionContext({ question_id: 'hotspot-1', title: '[BIZ-01] HS-01 게시글의 삭제 권한은 누구에게 있나요?', options: [{ id: 'author', scope_effect: 'within', label: '작성자만 삭제', consequence: '다른 회원은 삭제할 수 없다', evidence: [] }, { id: 'member', scope_effect: 'within', label: '모든 회원이 삭제', consequence: '작성자 이외의 회원도 삭제할 수 있다', evidence: [] }], recommended_option_id: 'author', rationale: '작성자가 자신의 게시글을 지운다', decision_kind: null });
-  const eventDraft = '# 요구사항 명세\n\n- 상태: draft\n\n## 5. hotspot\n\n| HS | 질문 | 관련 BIZ | 상태 | 결정 | 출처 |\n|---|---|---|---|---|---|\n| HS-01 | 게시글의 삭제 권한 | BIZ-01 | 대기 | | |\n| HS-02 | 삭제한 글을 복구할 수 있는가 | BIZ-01 | 대기 | | |\n';
-  const waiting = await runStage('event-storming', {
-    files: { [requirements]: eventDraft },
-    status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: 'hotspot 2건 질문', artifacts: [artifact(requirements, 'requirements')], questions: [authorQuestion, recoveryQuestion], expectCommit: false,
-  });
-  assert.equal(waiting.prepared.input.context.transition.from_stage, 'ubiquitous-language');
-  assert.ok(waiting.prepared.input.input_refs.some((reference) => reference.path === 'CONTEXT.md'), 'event-storming receives the early glossary');
   const [authorId, recoveryId] = waiting.finished.result.questions.map(({ question_id }) => question_id);
   const confirmed = { question_id: authorId, answer: 'author' };
   const clarification = { question_id: recoveryId, clarification: '댓글이 달린 글도 같은 방식으로 처리하나요?' };
-  const mixed = invoke(workspace, 'harness-native-stage.mjs', ['launch', '--stage-id', 'event-storming', '--answer', JSON.stringify([confirmed, clarification])]);
+  const mixed = invoke(workspace, 'harness-native-stage.mjs', ['launch', '--stage-id', 'discover', '--answer', JSON.stringify([confirmed, clarification])]);
   assert.equal(mixed.waiting_for_answers, true);
   assert.equal(mixed.execution_id, undefined, 'clarification leaves the existing stage waiting');
   assert.equal(mixed.answered, 1);
@@ -413,69 +381,39 @@ test('the requirements stages run in order as workflow stages and the tactical d
   assert.match(mixed.next, /Address the user’s clarifications in chat/);
   const waitingDirectory = dirname(waiting.started.output_path);
   assert.equal(existsSync(join(waitingDirectory, 'decision-answers.json')), false);
-  assert.ok((await readFile(join(workspace, requirements), 'utf8')).startsWith(eventDraft), 'the draft is kept; render only appends the BIZ fields');
+  assert.ok((await readFile(join(workspace, requirements), 'utf8')).startsWith(draft), 'the draft is kept; render only appends the BIZ fields');
 
+  // 2. The answer resumes discover, which commits the plan set documents, the glossary and the event diagrams in one commit.
   const recovery = { question_id: recoveryId, answer: '댓글이 달린 글도 삭제한 뒤 복구할 수 없게 한다.' };
-  const resumed = await runStage('event-storming', {
+  const discoverDocument = '# 요구사항 명세\n\n- 상태: draft\n\n## 1. 서브도메인 후보\n\n| SD | 이름 | 업무 범위 | 포함 업무 | 핵심 용어 후보 | 분리 이유(가설) | 분류 | 근거 | 상태 |\n|---|---|---|---|---|---|---|---|---|\n| SD-01 | 게시판 | 글 삭제 | BIZ-01 | 게시글 | 기존 영역 확장: 커뮤니티 | core | 요청의 핵심이다 | confirmed |\n\n## 2. 업무\n\n### BIZ-01 게시글 삭제 (SD-01)\n\n- INV-01 작성자가 글을 삭제한다.\n\n## 3. 용어\n\n| 용어 | 뜻 | 쓰지 않을 말 |\n|---|---|---|\n| 게시글 | 회원이 올린 글 하나 (answers.json) | 포스트 |\n\n## 5. hotspot\n\n| HS | 질문 | 관련 BIZ | 상태 | 결정 | 출처 |\n|---|---|---|---|---|---|\n| HS-01 | 게시글의 삭제 권한 | BIZ-01 | 해결 | 작성자만 삭제 → INV-01 | answers.json |\n| HS-02 | 삭제한 글을 복구할 수 있는가 | BIZ-01 | 해결 | 복구할 수 없다 → EX-01 | answers.json |\n';
+  const discovered = await runStage('discover', {
     extraArgs: ['--answer', JSON.stringify([recovery])],
-    files: { [requirements]: '# 요구사항 명세\n\n- 상태: draft\n\n## 4. 서브도메인 간 이벤트\n\n## 5. hotspot\n\n| HS | 질문 | 관련 BIZ | 상태 | 결정 | 출처 |\n|---|---|---|---|---|---|\n| HS-01 | 게시글의 삭제 권한 | BIZ-01 | 해결 | 작성자만 삭제 → INV-01 | answers.json |\n| HS-02 | 삭제한 글을 복구할 수 있는가 | BIZ-01 | 해결 | 복구할 수 없다 → EX-01 | answers.json |\n', [analysis]: `# Stakeholder 분석\n\n> ${REQUEST}\n\n요청 범위 밖 관찰: LENS-DOMAIN (event-storming)\n`, ...eventFiles },
-    artifacts: [artifact(requirements, 'requirements'), artifact(analysis, 'stakeholder_analysis'), artifact(`${specDirectory}/diagrams/events`, 'event_diagrams')],
+    files: { [requirements]: discoverDocument, [analysis]: `${stakeholderAnalysisDocument(REQUEST)}\n요청 범위 밖 관찰: LENS-DOMAIN (discover)\n`, 'CONTEXT.md': '# 프로젝트 컨텍스트\n\n| Canonical Term | Korean |\n|---|---|\n| Post | 게시글 |\n', ...eventFiles },
+    artifacts: [artifact(requirements, 'requirements'), artifact(analysis, 'stakeholder_analysis'), artifact('CONTEXT.md', 'glossary'), artifact(`${specDirectory}/diagrams/events`, 'event_diagrams')],
   });
-  assert.deepEqual(resumed.files, [analysis, requirements, ...Object.keys(eventFiles).sort()].sort());
-  const resumedResult = JSON.parse(await readFile(join(workspace, '.io', resumed.finished.result_ref), 'utf8'));
-  assert.equal(resumedResult.artifacts.find(({ kind }) => kind === 'event_diagrams').sha256, null);
-  assert.ok(resumed.prepared.input.input_refs.some((reference) => reference.kind === 'previous_execution_result'), 'the resumed stage reads its previous result');
-  const answers = JSON.parse(await readFile(join(dirname(resumed.started.output_path), 'answers.json'), 'utf8'));
+  for (const path of ['CONTEXT.md', analysis, requirements, ...Object.keys(eventFiles)]) assert.ok(discovered.files.includes(path), `${path} is committed with discover`);
+  const discoveredResult = JSON.parse(await readFile(join(workspace, '.io', discovered.finished.result_ref), 'utf8'));
+  assert.equal(discoveredResult.artifacts.find(({ kind }) => kind === 'event_diagrams').sha256, null);
+  assert.ok(discovered.prepared.input.input_refs.some((reference) => reference.kind === 'previous_execution_result'), 'the resumed stage reads its previous result');
+  const answers = JSON.parse(await readFile(join(dirname(discovered.started.output_path), 'answers.json'), 'utf8'));
   assert.deepEqual(answers, [confirmed, recovery], 'only confirmed decisions reach the worker');
   assert.deepEqual(JSON.parse(await readFile(join(waitingDirectory, 'decision-answers.json'), 'utf8')), answers);
 
-  // 5. subdomain-classification confirms the set and the classes with the user, then commits the plan set documents only.
-  const classQuestion = withDecisionContext({ question_id: 'draft-classification', title: '[서브도메인 분류] SD-01 게시판의 분류는 무엇인가요?', options: [{ id: 'core', scope_effect: 'within', label: 'core', consequence: '이 요청의 차별점이다', evidence: [] }, { id: 'supporting', scope_effect: 'within', label: 'supporting', consequence: '필요하지만 차별되지 않는다', evidence: [] }], recommended_option_id: 'core', rationale: '글 삭제가 요청의 핵심이다', decision_kind: null });
-  const boundaryQuestion = withDecisionContext({ question_id: 'draft-boundary', title: '[서브도메인 경계] SD-01 글 삭제를 게시판에 둘까요?', options: [{ id: 'keep', scope_effect: 'within', label: '게시판에 유지', consequence: '글 작성과 삭제를 같은 업무 영역이 소유한다', evidence: [] }, { id: 'split', scope_effect: 'within', label: '별도 운영 영역으로 분리', consequence: '삭제의 판단을 운영 영역이 소유한다', evidence: [] }], recommended_option_id: 'keep', rationale: '글의 소유권은 작성자에게 있다', decision_kind: null });
-  const classifying = await runStage('subdomain-classification', {
-    status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '경계와 분류 질문', questions: [boundaryQuestion, classQuestion], expectCommit: false,
-  });
-  const [boundary, classification] = classifying.finished.result.questions;
-  // The confirmed answers of event-storming are recorded on the execution that asked them.
-  const eventUpstream = classifying.prepared.input.context.upstream.find(({ stage_id }) => stage_id === 'event-storming');
-  assert.deepEqual(eventUpstream, { stage_id: 'event-storming', execution_id: resumed.prepared.input.execution_id, result_ref: resumed.finished.result_ref, answers_refs: [`runtime/executions/${waiting.prepared.input.execution_id}/decision-answers.json`] });
-  assert.deepEqual(JSON.parse(await readFile(join(workspace, '.io', eventUpstream.answers_refs[0]), 'utf8')), answers);
-  assert.deepEqual([boundary.title, classification.title], [boundaryQuestion.title, classQuestion.title]);
-  const answersArg = (question, answer) => ['--answer', JSON.stringify([{ question_id: question.question_id, answer }])];
-  const waitingForBoundary = invoke(workspace, 'harness-prepare-input.mjs', ['--verbose', '--stage-id', 'subdomain-classification', ...answersArg(classification, 'core')]);
-  assert.ok(waitingForBoundary.waiting_for_answers);
-  const classified = await runStage('subdomain-classification', {
-    extraArgs: answersArg(boundary, 'keep'),
-    files: { [requirements]: `# 요구사항 명세\n\n- 상태: draft\n\n## 1. 서브도메인 후보\n\n| SD | 이름 | 업무 범위 | 포함 업무 | 핵심 용어 후보 | 분리 이유(가설) | 분류 | 근거 | 상태 |\n|---|---|---|---|---|---|---|---|---|\n| SD-01 | 게시판 | 글 삭제 | BIZ-01 | 게시글 | 기존 영역 확장: 커뮤니티 | core | 요청의 핵심이다 — 출처: answers.json ${classification.question_id} | confirmed |\n\n- 경계: 게시판에 유지 — 출처: answers.json ${boundary.question_id}\n` },
-    artifacts: [artifact(requirements, 'requirements')],
-  });
-  assert.deepEqual(classified.files, [requirements]);
-
-  // 6. requirements-fix fills the open rows before the boundaries are decided; the document stays draft.
-  const filled = await runStage('requirements-fix', {
-    files: { [requirements]: '# 요구사항 명세\n\n- 상태: draft\n\n- INV-01 작성자가 글을 삭제한다.\n' },
-    artifacts: [artifact(requirements, 'requirements')],
-  });
-  assert.deepEqual(filled.files, [requirements]);
-  const assignment = await readFile(filled.started.assignment_path, 'utf8');
-  assert.ok(assignment.includes(`- input_path: ${relative(workspace, filled.started.input_path)}`), 'the installed stage assignment gives the exact request input path');
+  // 3. requirements fixes the document, syncs the shared definitions it now owns and commits them with the context map.
+  const fixing = await flow.beginStage('requirements');
+  assert.equal(fixing.prepared.input.context.transition.from_stage, 'discover');
+  const discoverUpstream = fixing.prepared.input.context.upstream.find(({ stage_id }) => stage_id === 'discover');
+  assert.equal(discoverUpstream.result_ref, discovered.finished.result_ref, 'earlier results reach the worker as refs');
+  assert.deepEqual(discoverUpstream.answers_refs, [`runtime/executions/${waiting.prepared.input.execution_id}/decision-answers.json`]);
+  assert.ok(fixing.prepared.input.input_refs.some((reference) => reference.path === 'CONTEXT.md'), 'requirements receives the glossary');
+  const assignment = await readFile(fixing.started.assignment_path, 'utf8');
+  assert.ok(assignment.includes(`- input_path: ${relative(workspace, fixing.started.input_path)}`), 'the installed stage assignment gives the exact request input path');
   assert.ok(!assignment.includes('- requirements_draft_path:') && !assignment.includes('- document_draft_root:'), 'ADR-016 D2: the worker writes the canonical requirements directly');
-  const directory = dirname(filled.started.output_path);
-  const raw = JSON.parse(await readFile(filled.started.output_path, 'utf8'));
-  const saved = JSON.parse(await readFile(join(directory, 'result.json'), 'utf8'));
-  const sha256 = createHash('sha256').update(await readFile(join(workspace, requirements))).digest('hex');
-  assert.deepEqual(raw.result.artifacts, [{ base: 'workspace', path: requirements, kind: 'requirements' }]);
-  assert.deepEqual(saved.artifacts, [{ ...raw.result.artifacts[0], sha256 }]);
-  for (const path of ['output.json', 'return.schema.json', 'result.json']) assert.match(treeGit('check-ignore', '-v', `.io/runtime/executions/${filled.finished.execution_id}/${path}`), /info\/exclude/);
-
-  // 7. bounded-context decides the contexts from the completed requirements, fixes the document automatically, syncs the
-  // shared definitions it now owns and commits the plan set documents together with the project's context map.
-  const fixing = await flow.beginStage('bounded-context');
   await flow.submitStage(fixing, {
     files: { 'CONTEXT.md': '# 프로젝트 컨텍스트\n\n| Post | 게시글 (커뮤니티) |\n', [requirements]: '# 요구사항 명세\n\n- 상태: fixed\n\n### 1.1 바운디드 컨텍스트\n\n| BC | 포함 SD·BIZ | 책임 | 소유 규칙·데이터 | 근거 | 비교한 대안 |\n|---|---|---|---|---|---|\n| 커뮤니티 | SD-01(BIZ-01) | 글 삭제 | INV-01 | 기존 컨텍스트 확장 | 분리 안 |\n\n- INV-01 작성자가 글을 삭제한다.\n- 이벤트 흐름:\n\n  | 순서 | 이벤트 ID | 도메인 이벤트 | 공통 ID |\n  |---|---|---|---|\n  | 1 | EVT-01 | 글이 삭제됨 | - |\n', 'CONTEXT-MAP.md': '# 컨텍스트 맵\n\n| Bounded Context | Context ID | 책임 | 주 입력 | 주 출력 | 비고 |\n|---|---|---|---|---|---|\n| 커뮤니티 | community | 글 삭제 | 삭제 요청 | 게시글이 삭제됨 | accepted-target, SD-01 core |\n' },
     artifacts: [artifact(requirements, 'requirements'), artifact('CONTEXT-MAP.md', 'context_map'), artifact('CONTEXT.md', 'glossary')],
   });
-  // The E2E defect: bounded-context fixed the document without the sync plan. finish refuses, names the recovery for the same
+  // The E2E defect: the document was fixed without the sync plan. finish refuses, names the recovery for the same
   // subagent instead of a bare HARNESS_ERROR, and leaves the stage running.
   const missingSync = flow.finishStage(fixing);
   assert.notEqual(missingSync.status, 0);
@@ -496,17 +434,19 @@ test('the requirements stages run in order as workflow stages and the tactical d
   assert.equal(fixed.status, 0, fixed.stderr);
   assert.equal(JSON.parse(fixed.stdout).status, 'completed');
   const fixCommit = treeGit('show', '--name-only', '--format=', 'HEAD');
-  for (const path of ['CONTEXT-MAP.md', 'CONTEXT.md', requirements, domainPath]) assert.ok(fixCommit.includes(path), `${path} is committed with bounded-context`);
+  for (const path of ['CONTEXT-MAP.md', 'CONTEXT.md', requirements, domainPath]) assert.ok(fixCommit.includes(path), `${path} is committed with requirements`);
   assert.match(fixCommit, /domain-links\.json/);
   assert.match(await readFile(join(workspace, requirements), 'utf8'), /상태: fixed/);
+  const fixingDirectory = dirname(fixing.started.output_path);
+  const saved = JSON.parse(await readFile(join(fixingDirectory, 'result.json'), 'utf8'));
+  const sha256 = createHash('sha256').update(await readFile(join(workspace, requirements))).digest('hex');
+  assert.equal(saved.artifacts.find(({ path }) => path === requirements).sha256, sha256);
+  for (const path of ['output.json', 'return.schema.json', 'result.json']) assert.match(treeGit('check-ignore', '-v', `.io/runtime/executions/${fixing.prepared.input.execution_id}/${path}`), /info\/exclude/);
 
-  // The tactical design flow follows the last requirements stage and receives the fixed document as an input reference;
-  // the new-feature flow continues through tactical design before implementation.
+  // The tactical design flow follows requirements; the user approves the fixed requirements before tactical design.
   const premature = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-prepare-input.mjs'), '--stage-id', 'spec-me'], { cwd: workspace, encoding: 'utf8' });
   assert.notEqual(premature.status, 0);
   assert.match(premature.stderr, /spec-me has been removed/);
-  // The user approves the fixed requirements before tactical design: bounded-context's finish tells the orchestrator to show them
-  // and ask, and the runner refuses domain-model without the user's own logged reply.
   assert.match(JSON.parse(fixed.stdout).next, /Show the user result\.summary[\s\S]*harness\.mjs reply --text/);
   assert.match(JSON.parse(fixed.stdout).next, /reply naturally in this worktree/);
   const unapproved = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-prepare-input.mjs'), '--stage-id', 'domain-model'], { cwd: workspace, encoding: 'utf8' });
@@ -516,36 +456,33 @@ test('the requirements stages run in order as workflow stages and the tactical d
   assert.match(unapproved.stderr, /Requirements approval answer was not recorded/);
   const claimed = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-prepare-input.mjs'), '--stage-id', 'domain-model', '--requirements-approved', 'true', '--approval-answer', '승인'], { cwd: workspace, encoding: 'utf8' });
   assert.notEqual(claimed.status, 0, 'a bare flag with words the user never said is not approval');
-  // A plain user message after the gate is approval evidence (ec31c538): the orchestrator classifies its meaning, and the same
-  // words launch domain-model without a `$orchestrator` prefix.
   await codexUserPrompt(workspace, '요구사항 좋아요, 승인', { prefix: '' });
   const plainApproval = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-native-stage.mjs'), 'launch', '--stage-id', 'domain-model', '--requirements-approved', 'true', '--approval-answer', '요구사항 좋아요, 승인'], { cwd: workspace, encoding: 'utf8' });
   assert.equal(plainApproval.status, 0, plainApproval.stderr);
   const plainLaunch = JSON.parse(plainApproval.stdout);
   const misplaced = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-prepare-input.mjs'), '--stage-id', 'aggregate-design', '--requirements-approved', 'true', '--approval-answer', '승인'], { cwd: workspace, encoding: 'utf8' });
   assert.match(misplaced.stderr, /Requirements approval is only valid for domain-model/);
-  // The approval launches the stage in the same call: the record is the launch result, not a later prepare-input.
   assert.equal(plainLaunch.status, 'launched');
   assert.equal(plainLaunch.binding?.stage ?? 'domain-model', 'domain-model');
   assert.equal(typeof plainLaunch.next?.spawn, 'string');
-  assert.deepEqual(treeGit('log', '--format=%s', '-7').trim().split('\n'), [...REQUIREMENTS_STAGES].reverse().map((stage) => `${stage}: ${planSetId}`));
+  assert.deepEqual(treeGit('log', '--format=%s', '-2').trim().split('\n'), [...REQUIREMENTS_STAGES].reverse().map((stage) => `${stage}: ${planSetId}`));
   assert.match(treeGit('status', '--short', '--untracked-files=all'), /\?\? docs\/domain\/stakeholders\/SH-01\.md/, 'the runner never commits the project-owned card');
 
   // While the approval-launched domain-model runs, a partial revision is refused and the requirements stay as they are.
-  const revision = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-prepare-input.mjs'), '--stage-id', 'requirements-fix', '--feedback', '삭제는 작성자만 한다고 바꿔 줘', '--user-revision', 'true'], { cwd: workspace, encoding: 'utf8' });
+  const revision = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-prepare-input.mjs'), '--stage-id', 'requirements', '--feedback', '삭제는 작성자만 한다고 바꿔 줘', '--user-revision', 'true'], { cwd: workspace, encoding: 'utf8' });
   assert.notEqual(revision.status, 0);
   assert.equal(JSON.parse(revision.stderr).code, 'USER_REVISION_REFUSED');
   assert.match(await readFile(join(workspace, requirements), 'utf8'), /상태: fixed/);
 
-  // Test fixture: the approval-launched domain-model run is abandoned here so the restart checks start from a stopped state.
-  const stillRunning = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-prepare-input.mjs'), '--stage-id', 'bounded-context', '--restart-requirements', 'true'], { cwd: workspace, encoding: 'utf8' });
+  const restartArgs = ['--stage-id', 'requirements', '--restart-requirements', 'true'];
+  const stillRunning = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-prepare-input.mjs'), ...restartArgs], { cwd: workspace, encoding: 'utf8' });
   assert.notEqual(stillRunning.status, 0, 'a restart while the approval-launched domain-model runs is refused');
   assert.equal(JSON.parse(stillRunning.stderr).code, 'RESTART_REFUSED');
+  // Test fixture: the approval-launched domain-model run is abandoned here so the restart checks start from a stopped state.
   const abandoned = JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8'));
   delete abandoned.stages['domain-model'];
   await writeFile(join(workspace, '.io/runtime/orchestrator/state.json'), JSON.stringify(abandoned));
-  // Restart preserves the old state and returns to the checkpoint before bounded-context.
-  const restartArgs = ['--stage-id', 'bounded-context', '--restart-requirements', 'true'];
+  // Restart preserves the old state and returns to the checkpoint before requirements.
   const dirty = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-prepare-input.mjs'), ...restartArgs], { cwd: workspace, encoding: 'utf8' });
   assert.notEqual(dirty.status, 0);
   assert.equal(JSON.parse(dirty.stderr).code, 'RESTART_REFUSED');
@@ -575,24 +512,23 @@ test('the requirements stages run in order as workflow stages and the tactical d
   assert.match(legacyOrder.stderr, /earlier stage order/);
   treeGit('reset', '--hard', 'HEAD^');
   const restart = invoke(workspace, 'harness-prepare-input.mjs', restartArgs);
-  assert.equal(restart.previous_stage, 'requirements-fix');
+  assert.equal(restart.previous_stage, 'discover');
   assert.equal(existsSync(join(workspace, domainPath)), false);
   assert.equal(existsSync(join(workspace, specPath('domain-links.json'))), false);
   assert.ok(existsSync(join(restart.backup, 'state.json')));
   const restored = await readFile(join(workspace, requirements), 'utf8');
   assert.match(restored, /상태: draft/);
-  assert.match(restored, /INV-01/, 'the completed requirements are kept');
-  const state = JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8'));
-  assert.equal(state.current_stage, 'requirements-fix');
-  assert.equal(state.stages['bounded-context'], undefined);
-  assert.equal(state.stages['requirements-fix'].status, 'completed', 'the completed requirements interview is retained');
-  assert.equal(state.stages['ubiquitous-language'].status, 'completed', 'earlier vocabulary is retained');
-  const fresh = invoke(workspace, 'harness-prepare-input.mjs', ['--verbose', '--stage-id', 'bounded-context']);
-  assert.equal(fresh.input.context.transition.from_stage, 'requirements-fix');
+  assert.match(restored, /INV-01/, 'the discovered requirements are kept');
+  const state = JSON.parse(await readFile(statePath, 'utf8'));
+  assert.equal(state.current_stage, 'discover');
+  assert.equal(state.stages.requirements, undefined);
+  assert.equal(state.stages.discover.status, 'completed', 'the completed discovery is retained');
+  const fresh = invoke(workspace, 'harness-prepare-input.mjs', ['--verbose', '--stage-id', 'requirements']);
+  assert.equal(fresh.input.context.transition.from_stage, 'discover');
 
   const fixedDocument = (rule) => `# 요구사항 명세\n\n- 상태: fixed\n\n### BIZ-01 게시글 삭제 (SD-01)\n\n- 업무 규칙: INV-01 ${rule}\n`;
   const initialRule = '작성자만 자기 글을 삭제한다.';
-  await runStage('bounded-context', { files: { [requirements]: fixedDocument(initialRule) }, artifacts: [artifact(requirements, 'requirements')] });
+  await runStage('requirements', { files: { [requirements]: fixedDocument(initialRule) }, artifacts: [artifact(requirements, 'requirements')] });
   const firstApprovalArgs = await flow.approveRequirements('첫 번째 요구사항을 승인합니다');
   const staleStart = invoke(workspace, 'harness-prepare-input.mjs', ['--verbose', '--stage-id', 'domain-model', ...firstApprovalArgs]);
   const tacticalDesign = specPath('tactical-design.md');
@@ -610,25 +546,20 @@ test('the requirements stages run in order as workflow stages and the tactical d
   const gitBeforeRevision = treeGit('status', '--short', '--untracked-files=all');
   assert.match(gitBeforeRevision, / M \.harness\/agents\/EXEC\.md/);
   const revise = '작성자와 운영자가 각자 권한에 따라 지울 수 있게 고쳐 줘';
-  const rerun = await flow.beginStage('requirements-fix', { extraArgs: ['--user-revision', 'true', '--feedback', revise] });
+  const rerun = await flow.beginStage('requirements', { extraArgs: ['--user-revision', 'true', '--feedback', revise] });
   assert.equal(treeGit('rev-parse', 'HEAD'), headBeforeRevision);
   assert.equal(await readFile(join(workspace, requirements), 'utf8'), requirementsBeforeRevision);
   assert.equal(await readFile(join(workspace, tacticalDesign), 'utf8'), designBeforeRevision);
   assert.equal(treeGit('status', '--short', '--untracked-files=all'), gitBeforeRevision);
   const duringRevision = invoke(workspace, 'harness-context.mjs', []);
-  assert.equal(duringRevision.stages['domain-model'].stale.owner_stage, 'requirements-fix');
-  assert.equal(duringRevision.stages['subdomain-classification'].stale, undefined);
+  assert.equal(duringRevision.stages['domain-model'].stale.owner_stage, 'requirements');
+  assert.equal(duringRevision.stages.discover.stale, undefined);
   const revisedRule = '작성자와 운영자가 각자 권한에 따라 지운다.';
-  await flow.submitStage(rerun, { files: { [requirements]: fixedDocument(revisedRule).replace('상태: fixed', '상태: draft') }, artifacts: [artifact(requirements, 'requirements')] });
+  await flow.submitStage(rerun, { files: { [requirements]: fixedDocument(revisedRule) }, artifacts: [artifact(requirements, 'requirements')] });
   const rerunResult = flow.finishStage(rerun);
   assert.equal(rerunResult.status, 0, rerunResult.stderr);
-  // Requirements stages before bounded-context continue without a per-stage approval (user decision 2026-12-07).
-  // ADR-016 D1: the hint points to the next/reply loop; the runner, not the hint, picks bounded-context.
-  assert.match(JSON.parse(rerunResult.stdout).next, /Continue without asking for stage approval: `node \.harness\/scripts\/harness\.mjs next`/);
-  assert.doesNotMatch(JSON.parse(rerunResult.stdout).next, /--intent approve/);
-  const fixedAgain = await runStage('bounded-context', { files: { [requirements]: fixedDocument(revisedRule) }, artifacts: [artifact(requirements, 'requirements')] });
   // The user approved the first version, so this approval shows only the changed rules (not the whole summary or rule list).
-  for (const next of [fixedAgain.finished.next, invoke(workspace, 'harness-context.mjs', []).next]) {
+  for (const next of [JSON.parse(rerunResult.stdout).next, invoke(workspace, 'harness-context.mjs', []).next]) {
     assert.match(next, /re-approval of the changes only/);
     assert.match(next, /"바뀐 규칙"/);
     assert.doesNotMatch(next, /Show the user result\.summary/);
@@ -645,7 +576,7 @@ test('the requirements stages run in order as workflow stages and the tactical d
   const reapproved = await flow.beginStage('domain-model', { extraArgs: await flow.approveRequirements('수정된 요구사항을 승인합니다') });
   assert.ok(reapproved.prepared.input.input_refs.some((reference) => reference.kind === 'upstream_user_revision'));
   const revisedState = JSON.parse(await readFile(statePath, 'utf8'));
-  assert.equal(revisedState.stages['domain-model'].requirements_approval, fixedAgain.finished.execution_id);
+  assert.equal(revisedState.stages['domain-model'].requirements_approval, rerun.prepared.input.execution_id);
   assert.equal(revisedState.stages['domain-model'].attempts[0].execution_id, design.finished.execution_id, 'the previous design execution is still available');
   assert.equal(await readFile(join(workspace, applicationFile), 'utf8'), '# 프로젝트 실행 설정\n');
 });
