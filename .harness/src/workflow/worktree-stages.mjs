@@ -106,13 +106,17 @@ export const mergedStageId = (id) => Object.entries(MERGED_STAGE_PARTS).find(([,
 
 // Reads a stage map written with the old requirements ids under the merged ids. A merged stage is completed only when
 // every part is current; then it carries the last part's execution (so requirements approval records, which name the
-// bounded-context execution, stay valid). Otherwise it has no entry and runs from the start with the existing documents
+// bounded-context execution, stay valid). Otherwise it gets a pending entry and runs from the start with the existing documents
 // as input. Old entries stay as they are. Returns the same object when nothing changes.
 export function migrateMergedRequirementsStages(stages) {
   let next = stages;
   for (const [merged, parts] of Object.entries(MERGED_STAGE_PARTS)) {
     if (!next || next[merged] || !parts.some((id) => next[id])) continue;
-    if (!parts.every((id) => isCurrentStage(next[id]))) continue;
+    // Partly done: the merged stage gets a pending entry so `next` reruns it and never skips past it.
+    if (!parts.every((id) => isCurrentStage(next[id]))) {
+      next = { ...next, [merged]: { status: 'pending', migrated_from: [...parts] } };
+      continue;
+    }
     const last = next[parts.at(-1)];
     // The requirements approval receipt was recorded on the first tactical stage (domain-model): keep it on the merged entry.
     const approval = parts.map((id) => next[id]?.requirements_approval).find(Boolean);

@@ -28,6 +28,10 @@ test('a state halfway through the old tactical stages migrates to tactical-desig
   const stages = { 'domain-model': done('dm-1'), 'aggregate-design': { status: 'waiting', execution_id: 'ag-1' } };
   const migrated = migrateMergedRequirementsStages(stages);
   assert.notEqual(migrated['tactical-design']?.status, 'completed');
+  // The merged entry exists and must rerun, so next never skips past tactical-design.
+  assert.equal(migrated['tactical-design'].status, 'pending');
+  assert.deepEqual(migrated['tactical-design'].migrated_from, PARTS);
+  assert.equal(migrateMergedRequirementsStages(migrated), migrated);
 });
 
 test('all four parts completed migrate to tactical-design completed and keep the requirements approval', () => {

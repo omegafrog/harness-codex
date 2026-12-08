@@ -38,7 +38,9 @@ test('a state with subdomain-classification waiting migrates to discover not com
   const stages = Object.fromEntries(DISCOVER_PARTS.slice(0, 4).map((id, index) => [id, done(`e${index}`)]));
   stages['subdomain-classification'] = { status: 'waiting', code: 'USER_DECISION_REQUIRED', execution_id: 'e4' };
   const migrated = migrateMergedRequirementsStages(stages);
-  assert.equal(migrated.discover, undefined);
+  assert.equal(migrated.discover.status, 'pending');
+  assert.deepEqual(migrated.discover.migrated_from, DISCOVER_PARTS);
+  assert.equal(migrateMergedRequirementsStages(migrated), migrated);
 });
 
 test('all five parts completed migrate to discover completed, and requirements keeps the approved execution', () => {
@@ -92,4 +94,16 @@ test('a state.json with old ids is read under the merged ids by next', async (t)
   const step = harness(workspace, ['next']);
   assert.equal(step.kind, 'spawn', JSON.stringify(step));
   assert.equal(step.stage_id, 'requirements');
+});
+
+test('a state.json with old discover stages partly done makes next relaunch discover', async (t) => {
+  const { workspace } = await consumerWorkflow(t, REQUEST);
+  const { writeFile } = await import('node:fs/promises');
+  const path = join(workspace, '.io/runtime/orchestrator/state.json');
+  const current = await state(workspace);
+  for (const [index, id] of DISCOVER_PARTS.slice(0, 3).entries()) current.stages[id] = done(`legacy-${index}`);
+  await writeFile(path, JSON.stringify(current));
+  const step = harness(workspace, ['next']);
+  assert.equal(step.kind, 'spawn', JSON.stringify(step));
+  assert.equal(step.stage_id, 'discover');
 });
