@@ -550,3 +550,22 @@ test('a blocked stage asks with reply --intent unblock, and that reply relaunche
   const texts = await Promise.all(names.map((name) => readFile(join(dir, name), 'utf8').catch(() => '')));
   assert.match(texts.join('\n'), /허락/, `feedback reaches the fresh execution input (${names.join(', ')})`);
 });
+
+// A blocked ask saved before finding 11 carries the old approve instruction; `next` re-derives the unblock instruction.
+test('a blocked ask saved with the old approve instruction is re-returned with the unblock instruction', async (t) => {
+  const { workspace, submitStage, specPath } = await consumerWorkflow(t, REQUEST);
+  const first = harness(workspace, ['next']);
+  assert.equal(bindAs(workspace, first.execution_id).status, 0);
+  await submitStage({ stage: first.stage_id, started: first }, { status: 'blocked', code: 'PERMISSION_REQUIRED', summary: '권한이 필요합니다', files: { [specPath('stakeholder-analysis.md')]: stakeholderAnalysisDocument(REQUEST) } });
+  harness(workspace, ['next']);
+  const pendingFile = join(workspace, '.io/runtime/orchestrator/next-pending.json');
+  const saved = JSON.parse(await readFile(pendingFile, 'utf8'));
+  delete saved.unblock;
+  saved.instruction = 'Show the summary in Korean, then run `node .harness/scripts/harness.mjs reply --text <verbatim> (--intent approve | --revise-text <verbatim> --revise-stage <stage-id>)`.';
+  const { writeFile } = await import('node:fs/promises');
+  await writeFile(pendingFile, `${JSON.stringify(saved)}\n`);
+  const asked = harness(workspace, ['next']);
+  assert.match(asked.instruction, /--intent unblock/);
+  assert.doesNotMatch(asked.instruction, /--intent approve/);
+  assert.equal(harness(workspace, ['reply', '--text', '허락', '--intent', 'unblock']).kind, 'spawn');
+});

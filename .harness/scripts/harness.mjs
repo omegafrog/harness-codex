@@ -238,7 +238,7 @@ function afterFinish(stageId, finished) {
   const base = { stage_id: stageId, status: entry?.status ?? finished.status, code: entry?.code ?? finished.code, summary: result.summary ?? finished.result?.summary ?? finished.summary ?? '', artifacts: result.artifacts ?? finished.artifacts ?? [] };
   // E2E 2026-12-08 finding 11: a non-environment block waits for the user to say how it was resolved; `reply --intent unblock`
   // relaunches the stage fresh with that verbatim text as feedback.
-  if (!questions.length && base.status === 'blocked' && !ENVIRONMENT_BLOCK_CODES.has(base.code)) return ask({ ...base, questions: [], unblock: true, instruction: 'Show the summary (the unblock condition) in Korean and wait for the user; then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent unblock` with the user\'s words on how it was resolved, or `node .harness/scripts/harness.mjs reply --text <verbatim> --intent stop` to pause.' });
+  if (isUnblockAsk({ ...base, questions })) return ask({ ...base, questions: [], unblock: true, instruction: UNBLOCK_INSTRUCTION });
   if (!questions.length) return ask({ ...base, questions: [], instruction: 'Show the summary in Korean, then run `node .harness/scripts/harness.mjs reply --text <verbatim> (--intent approve | --revise-text <verbatim> --revise-stage <stage-id>)`.' });
   return ask({ ...base, ...questionBatch(stageId, state, questions) });
 }
@@ -359,6 +359,8 @@ async function next() {
   }
   const pending = readJson(pendingPath);
   if (pending?.batch && pending.stage_id === stageId) return { kind: 'ask', ...pending, instruction: batchInstruction(stageId, pending.batch.index, pending.batch.total, pending.questions || [], true) };
+  // A blocked ask saved before finding 11 carries the old approve instruction; re-derive it from the saved fields.
+  if (pending && isUnblockAsk(pending)) return { kind: 'ask', ...pending, unblock: true, instruction: UNBLOCK_INSTRUCTION };
   if (pending) return { kind: 'ask', ...pending };
   if (stageId === 'workflow-compose' || !stageId) return launch(PRE_SPEC_STAGES.find((id) => !isCurrentStage(state.stages?.[id])));
   // ADR-016 D3c: tracker publication runs in-process after the user's recorded approval; the plan set id is the
@@ -380,6 +382,9 @@ async function next() {
   if (entry && !isCurrentStage(entry)) return launch(stageId);
   return following ? launch(following) : { kind: 'done' };
 }
+
+const UNBLOCK_INSTRUCTION = 'Show the summary (the unblock condition) in Korean and wait for the user; then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent unblock` with the user\'s words on how it was resolved, or `node .harness/scripts/harness.mjs reply --text <verbatim> --intent stop` to pause.';
+const isUnblockAsk = (ask) => !ask?.questions?.length && ask?.status === 'blocked' && !ENVIRONMENT_BLOCK_CODES.has(ask.code);
 
 function replyOf(args) {
   const value = (flag) => { const at = args.indexOf(flag); return at >= 0 ? args[at + 1] ?? null : null; };
@@ -437,7 +442,7 @@ async function reply(rawArgs) {
     return recover('STOPPED_BY_USER', `${asked.stage_id} was stopped by the user after repeated gate rejections.`, 'Tell the user the workflow is paused; when they want to continue, run `node .harness/scripts/harness.mjs next`.');
   }
   // An ask written before finding 11 has no unblock flag; a questionless non-environment block is the same ask.
-  if (asked?.unblock || (asked?.status === 'blocked' && !ENVIRONMENT_BLOCK_CODES.has(asked.code) && !(asked.questions || []).length)) {
+  if (asked?.unblock || isUnblockAsk(asked)) {
     const declared = replyOf(args);
     if (declared.intent !== 'unblock' && declared.intent !== 'stop') return recover('REPLY_INTENT_REQUIRED', 'This blocked stage takes --intent unblock or --intent stop.', 'Ask the user again, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent unblock|stop`.');
     writeJson(lastReplyPath, { at: new Date().toISOString(), asked, reply: declared, handled_as: { status: declared.intent, stage_id: asked.stage_id } });
