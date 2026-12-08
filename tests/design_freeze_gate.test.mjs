@@ -212,10 +212,16 @@ test('the gate is run only by the runner on the completed result of interface, a
   const completed = { status: 'completed', code: 'OK' };
 
   await writeFile(api, API([...GOOD_ROWS, '| `POST /auth/logout` | 인증 정보 | `204` | BIZ-02 |']));
-  assert.equal(await designNotFrozen({ root, planSetId: 'set' }).then((message) => /^DESIGN_NOT_FROZEN: .*UNTRACED_ITEM POST \/auth\/logout \[interface\]/.test(message)), true);
+  // ADR-016 D4: the orchestrator-facing refusal names no gate code; the codes go to the failure-detail log.
+  const { GATE_ERROR_CODES } = await import('../.harness/src/workflow/gate-error.mjs');
+  const notFrozen = await designNotFrozen({ root, planSetId: 'set' });
+  assert.match(notFrozen, /^DESIGN_NOT_FROZEN: .*1 finding\(s\) owned by interface/);
+  for (const code of Object.keys(GATE_ERROR_CODES)) assert.ok(!notFrozen.includes(code), `${code} leaked: ${notFrozen}`);
+  assert.match(await readFile(join(root, '.io/runtime/orchestrator/failure-detail.jsonl'), 'utf8'), /UNTRACED_ITEM/);
   const verdict = await evaluateDesignFreezeGate({ root, input: input('interface'), envelope: completed });
   assert.deepEqual(found(verdict), [['UNTRACED_ITEM', 'POST /auth/logout', 'interface']]);
-  await assert.rejects(assertDesignFreezeGate({ root, input: input('interface'), envelope: completed }), (error) => error instanceof DesignFreezeError && /^Design-freeze gate failed for interface: UNTRACED_ITEM \(POST \/auth\/logout\) \[interface\]/.test(error.message));
+  await assert.rejects(assertDesignFreezeGate({ root, input: input('interface'), envelope: completed }), (error) => error instanceof DesignFreezeError && /^Design-freeze gate failed for interface with 1 finding\(s\) owned by interface/.test(error.message)
+    && Object.keys(GATE_ERROR_CODES).every((code) => !error.message.includes(code)) && error.verdict.errors[0].code === 'UNTRACED_ITEM');
   // ADR-016 D3c: interface owns technology, API and data, so its own findings are repaired in place.
   assert.match(freezeFailureInstruction(verdict), /Repair your own document \(technology\.md, api\.md and data\.md\)/);
   assert.match(freezeFailureInstruction({ stage: 'interface', errors: [{ owner_stage: 'tactical-design' }] }), /blocked \/ DEPENDENCY_INCOMPLETE with result\.owner_stage tactical-design/);
@@ -461,8 +467,10 @@ test('installed consumer: interface must complete a binding, and to-ticket only 
   assert.notEqual(refused.status, 0, refused.stdout);
   const explained = JSON.parse(refused.stderr.trim().split('\n').pop());
   assert.equal(explained.code, 'DESIGN_NOT_FROZEN', refused.stderr);
-  assert.match(explained.why, /TECHNOLOGY_COVERAGE_INCOMPLETE storage-access \[interface\]/);
-  assert.match(explained.why, /UNTRACED_ITEM POST \/auth\/logout \[interface\]/);
+  assert.match(explained.why, /finding\(s\) owned by interface/);
+  assert.doesNotMatch(refused.stderr, /TECHNOLOGY_COVERAGE_INCOMPLETE/);
+  assert.match(await readFile(join(workspace, '.io/runtime/orchestrator/failure-detail.jsonl'), 'utf8'), /TECHNOLOGY_COVERAGE_INCOMPLETE/);
+  assert.match(await readFile(join(workspace, ".io/runtime/orchestrator/failure-detail.jsonl"), "utf8"), /UNTRACED_ITEM/);
   await writeFile(join(workspace, api), API(GOOD_ROWS));
   await writeFile(join(workspace, technology), TECHNOLOGY);
   treeGit('add', 'docs'); treeGit('commit', '-qm', 'scope removed');

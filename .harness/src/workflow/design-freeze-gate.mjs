@@ -241,7 +241,8 @@ export function freezeFailureInstruction(verdict) {
 
 export class DesignFreezeError extends Error {
   constructor(verdict) {
-    super(`Design-freeze gate failed for ${verdict.stage}: ${verdict.errors.map((error) => `${error.code}${error.id ? ` (${error.id})` : ''} [${error.owner_stage}] ${error.message}`).join('; ')}`);
+    // ADR-016 D4: the message may reach the orchestrator, so it names no gate code; the worker reads verdict.errors.
+    super(`Design-freeze gate failed for ${verdict.stage} with ${verdict.errors.length} finding(s) owned by ${unique(verdict.errors.map((error) => error.owner_stage)).join(', ')}; the worker's gate feedback holds them.`);
     this.name = 'DesignFreezeError';
     this.verdict = verdict;
   }
@@ -258,5 +259,8 @@ export async function designNotFrozen({ root, planSetId, allowLegacyTechnology =
   if (!planSetId) return null;
   const verdict = await checkWorkspaceDesignFreeze({ root, planSetId, allowLegacyTechnology });
   if (verdict.ok) return null;
-  return `DESIGN_NOT_FROZEN: to-ticket splits a frozen design and does not start while the design-freeze gate fails (${verdict.errors.map((error) => `${error.code}${error.id ? ` ${error.id}` : ''} [${error.owner_stage}]`).join(', ')}). Re-run tactical-data so the gate passes (node .harness/scripts/harness-design-freeze-check.mjs --workspace-root <root> shows the errors); a design change is made by the stage that owns it, never by to-ticket`;
+  // ADR-016 D4: this refusal reaches the orchestrator, so the gate codes go to the failure-detail log only.
+  const { logFailureDetail } = await import('./orchestrator-failure.mjs');
+  logFailureDetail(root, { stage_id: 'to-ticket', reason: 'design_not_frozen', errors: verdict.errors.map(({ code, id, owner_stage, message }) => ({ code, id, owner_stage, message })) });
+  return `DESIGN_NOT_FROZEN: to-ticket splits a frozen design and does not start while the design-freeze gate fails (${verdict.errors.length} finding(s) owned by ${unique(verdict.errors.map((error) => error.owner_stage)).join(', ')}). Re-run tactical-data so the gate passes (node .harness/scripts/harness-design-freeze-check.mjs --workspace-root <root> shows the errors); a design change is made by the stage that owns it, never by to-ticket`;
 }
