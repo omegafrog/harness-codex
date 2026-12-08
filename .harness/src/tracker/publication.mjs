@@ -238,11 +238,11 @@ export async function verifyActivatedPublication({ root, planSetId, run = defaul
   return tickets;
 }
 
-// A tracker-publish result reports the Issues it published in `published_issues` ({plan_id, url}); they are tracker
-// references, not files. Results written before that field existed listed the URLs as artifacts instead.
+// A publication record (to-ticket.publication, or a legacy tracker-publish result) reports the Issues it published in
+// `published_issues` ({plan_id, url}); they are tracker references, not files. Older results listed the URLs as artifacts.
 export const PUBLISHED_ISSUE_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/([1-9][0-9]*)$/;
 
-// Reads the published Issues of a stored tracker-publish result of any version. A legacy URL artifact has no plan ID.
+// Reads the published Issues of a stored publication record or legacy tracker-publish result of any version. A legacy URL artifact has no plan ID.
 export function publishedIssues(result) {
   if (Array.isArray(result?.published_issues)) return result.published_issues.map(({ plan_id, url }) => ({ plan_id, url }));
   return (Array.isArray(result?.artifacts) ? result.artifacts : [])
@@ -259,7 +259,7 @@ async function activatedIssueMap(root, planSetId) {
   return { repository: saved.repository, complete: Array.isArray(saved.issues), byUrl: new Map(issues.map((issue) => [issue.url, issue])) };
 }
 
-// Moves Issue URLs a stage declared as artifacts into published_issues, naming each by the activated mapping, so the
+// Moves Issue URLs a (legacy) stage result declared as artifacts into published_issues, naming each by the activated mapping, so the
 // runner neither looks for them as files nor drops them. Returns the URLs it moved.
 export async function normalizePublishedIssues({ root, planSetId, result }) {
   const urls = [];
@@ -284,7 +284,7 @@ export async function normalizePublishedIssues({ root, planSetId, result }) {
   return [...new Set(urls)];
 }
 
-// A completed tracker-publish result must report exactly the Issues activation recorded.
+// A completed publication record must report exactly the Issues activation recorded.
 export async function assertPublishedIssues({ root, planSetId, result }) {
   if (!Object.hasOwn(result || {}, 'published_issues')) return;
   const issues = result.published_issues;

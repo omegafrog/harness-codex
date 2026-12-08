@@ -253,7 +253,7 @@ async function next() {
     if (published?.kind === 'ask') return published; // not stored as pending: the next `next` retries publication
     if (published) return next();
   }
-  const following = SEQUENCE.slice(SEQUENCE.indexOf(stageId) + 1).find((id) => id !== 'tracker-publish');
+  const following = SEQUENCE[SEQUENCE.indexOf(stageId) + 1];
   // A finished stage that needs approval asks again until the following stage starts, even if the pending ask was lost.
   // For to-ticket, awaiting approval means its publication is not done.
   const awaitsApproval = isCurrentStage(entry) && !continuesWithoutApproval(stageId) && (stageId === 'to-ticket' ? !publicationDone(state.stages) : !state.stages?.[following]?.status);

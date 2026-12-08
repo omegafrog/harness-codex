@@ -305,7 +305,7 @@ test('every error the orchestrator can hit in the stage flow says what happened,
   // Arguments and workspace.
   refusal(exec(workspace, PREPARE, ['--stage-id']), 'INVALID_ARGUMENT');
   refusal(exec(workspace, NATIVE, ['finish']), 'INVALID_ARGUMENT');
-  refusal(exec(workspace, PREPARE, ['--stage-id', 'tracker-publish']), 'STAGE_ORDER');
+  assert.match(refusal(exec(workspace, PREPARE, ['--stage-id', 'tracker-publish']), 'STAGE_RETIRED').error, /tracker-publish has been removed.*to-ticket/);
   const wrong = refusal(exec(primary, NATIVE, ['finish', '--execution-id', 'x-1']), 'WRONG_WORKSPACE');
   assert.ok(wrong.user_decision);
   assert.match(ids(refusal(exec(primary, NATIVE, ['finish', '--root', workspace, '--execution-id', 'x-1']), 'WRONG_WORKSPACE')), new RegExp(`cd ${workspace.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
@@ -425,7 +425,8 @@ test('the explanation catalogue covers the errors the stage commands throw and e
     ['Command failed: git commit -m x', 'COMMIT_BLOCKED'],
     ['Result rejected: Questions require a waiting decision or review', 'RESULT_REJECTED'],
     ['Skill instruction is missing: requirements-fix', 'INSTALL_OR_BINDING'],
-    ['tracker-publish requires completed/OK tactical design stage domain-model', 'STAGE_ORDER'],
+    ['to-ticket requires completed/OK tactical design stage domain-model', 'STAGE_ORDER'],
+    ['tracker-publish has been removed: the runner publishes after the user approves the completed to-ticket (ADR-016 D3c)', 'STAGE_RETIRED'],
     ['Publication approval answer was not recorded: no user message after the reviewed plan set contains it', 'PRECONDITION'],
     ['tactical-code needs --plan <ticket-id>: the orchestrator assigns the next ready ticket (ready_tickets in harness-context.mjs)', 'PLAN_ARGUMENT'],
     ['tactical-code post-write cannot start before its prerequisite ticket auth is completed; ready tickets: auth', 'TICKET_ORDER'],

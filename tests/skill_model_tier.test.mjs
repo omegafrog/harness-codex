@@ -14,6 +14,7 @@ import { writeOutputSchema } from '../.harness/src/workflow/output-schema.mjs';
 import { updateProject } from '../.harness/src/installer/update.mjs';
 import { protectLocalInstallArtifacts } from '../.harness/src/installer/local-exclude.mjs';
 import { runDoctor } from '../.harness/src/doctor/doctor.mjs';
+import { RETIRED_SKILL_NAMES } from '../.harness/src/installer/legacy-assets.mjs';
 
 const sourceRoot = resolve('.');
 const legacyTierDirectory = ['.codex', 'internal-skills', ['skill', 'execution'].join('-')].join('/');
@@ -49,7 +50,7 @@ const FORMER_REGISTRY = [
   'diagnosing-bugs', 'domain-modeling', 'e2e-test', 'eli5', 'evaluate-harness', 'event-storming', 'frontend-design', 'frontend-figma', 'frontend-implement',
   'frontend-visual-review', 'gh-open-pr', 'grill-with-docs', 'grilling', 'harness-maintenance', 'harness-recover', 'implement', 'implement-wrapper',
   'knowledge-harvest', 'maintain-verification', 'plan-review', 'plantuml-diagrams', 'product-spec', 'session-worktree', 'setup', 'spec-review',
-  'sync-contracts', 'to-ticket', 'tracker-publish', 'victorialogs-local-setup', 'workflow-compose', 'worktree-create',
+  'sync-contracts', 'to-ticket', 'victorialogs-local-setup', 'workflow-compose', 'worktree-create',
 ];
 
 // Skills added after that inventory was recorded; each declares its tier in its own document.
@@ -110,6 +111,9 @@ test('active skills declare their tier in their own document, and the orchestrat
   for (const [skill, tier] of Object.entries(expected)) assert.equal((await readSkillDeclaration({ root: sourceRoot, skill })).model_tier, tier, skill);
   const declared = (await listDeclaredSkills(sourceRoot)).filter((item) => !item.main_session).map((item) => item.skill);
   assert.deepEqual(declared, [...FORMER_REGISTRY, ...DECLARED_SINCE_REGISTRY].sort(), 'the declared skill inventory matches the current setup');
+  // ADR-016 D3c: tracker-publish is retired; its name stays reserved and declares no tier.
+  assert.ok(RETIRED_SKILL_NAMES.has('tracker-publish'));
+  assert.equal(declared.includes('tracker-publish'), false);
   assert.equal((await readSkillDeclaration({ root: sourceRoot, skill: 'contract-review' })).model_tier, 'high_performance');
   // The facilitator stage runs at the implementation tier; the personas it starts run at the low_performance tier.
   assert.equal((await readSkillDeclaration({ root: sourceRoot, skill: 'stakeholder-analysis' })).model_tier, 'implementation');
@@ -132,7 +136,7 @@ test('active skills declare their tier in their own document, and the orchestrat
   }
   // ADR-016 D15: discover, requirements and tactical-design plan at the strong tier; the ticket split and its publication
   // run at the middle tier; tactical-code edits at the cheap execution tier.
-  for (const [skill, tier] of Object.entries({ discover: 'high_performance', requirements: 'high_performance', 'tactical-design': 'high_performance', 'to-ticket': 'implementation', 'tracker-publish': 'implementation' })) {
+  for (const [skill, tier] of Object.entries({ discover: 'high_performance', requirements: 'high_performance', 'tactical-design': 'high_performance', 'to-ticket': 'implementation' })) {
     assert.equal((await readSkillDeclaration({ root: sourceRoot, skill })).model_tier, tier, skill);
   }
   await assert.rejects(readdir(join(sourceRoot, legacyTierDirectory)), { code: 'ENOENT' }, 'the obsolete registry directory is absent');

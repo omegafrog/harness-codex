@@ -661,6 +661,9 @@ const RULES = [
   { re: /^Requested stage binding cannot be verified: native attestation (.+)$/, explain: ({ message, context }) => ({ code: 'MODEL_BINDING_UNVERIFIED', why: `${message}. The native stage has no valid file attestation for its observed model and effort.`, next: [nativeCommand('inspect', context.executionId)], decision: 'Do not accept or relaunch this result using transcript text. Report that the binding could not be verified and ask the user how to proceed.' }) },
   { re: /^Native subagent already served another execution/, explain: ({ context }) => ({ code: 'FRESH_AGENT_REQUIRED', why: 'Every new execution requires a fresh native worker in this provider session.', next: ['Spawn the assigned profile without forking or resuming a previous agent.', nativeCommand('bind', context.executionId, '--agent-id <new_agent_id>')] }) },
   { re: /was removed: stage workers write their own documents directly/, explain: ({ message }) => ({ code: 'COMMAND_REMOVED', why: message, next: ['node .harness/scripts/harness.mjs next'] }) },
+  { re: /^tracker-publish has been removed/, explain: ({ message }) => ({ code: 'STAGE_RETIRED', why: message, next: [
+    'Approve the completed to-ticket stage through the reply path; `node .harness/scripts/harness.mjs next` then publishes and continues.',
+  ], decision: 'Do not launch tracker-publish. A legacy tracker-publish record is read as to-ticket.publication.' }) },
   { re: /^spec-me has been removed/, explain: ({ message }) => ({ code: 'WORKFLOW_RETIRED', why: message, next: [
     'For new-feature implementation, complete the requirements and tactical design flows, then continue with tactical-to-code.',
     `If an older spec-me stage is recorded without a result, and its native run and orchestrator session have ended, recover it with: ${PREPARE} --stage-id spec-me --discard-out-of-order true`,
