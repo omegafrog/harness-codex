@@ -10,6 +10,7 @@ import { migrateLegacyHarnessConfig } from "../.harness/src/installer/config-loc
 import { PUBLIC_SKILLS } from "../.harness/src/installer/public-skills.mjs";
 import { isHarnessSourceCheckout } from "../.harness/src/installer/source-checkout.mjs";
 import { inspectProjectReadiness } from '../.harness/src/workflow/project-readiness.mjs';
+import { harnessWorktrees, readInstalledLock } from '../.harness/src/installer/linked-worktrees.mjs';
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -280,7 +281,31 @@ async function main() {
     if (result.removed_lock_entries.length) console.log(`Retired lock entries: ${result.removed_lock_entries.join(", ")}`);
     if (result.removed_directories?.length) console.log(`Removed empty directories: ${result.removed_directories.join(", ")}`);
     if (result.skipped.length > 0) console.log(`Preserved: ${result.skipped.map((entry) => `${entry.path} (${entry.status})`).join(", ")}`);
+    await updateLinkedWorktrees(projectRoot, options);
     await noteCodexUserHooks(projectRoot, options);
+  }
+}
+
+// Linked workflow worktrees hold their own copied Harness files, so the primary update carries them forward too.
+async function updateLinkedWorktrees(projectRoot, options) {
+  const worktrees = await harnessWorktrees(projectRoot);
+  if (!worktrees || worktrees.primary !== await realpath(projectRoot)) return;
+  for (const { path, record } of worktrees.linked) {
+    if (record.state && record.state !== "active") {
+      console.log(`Skipped linked worktree ${path}: worktree state is ${record.state}, not active`);
+      continue;
+    }
+    if (!await readInstalledLock(path)) {
+      console.log(`Skipped linked worktree ${path}: no installed Harness lock`);
+      continue;
+    }
+    const result = await updateProject({ sourceRoot: packageRoot, targetRoot: path, force: true, noBackup: options.noBackup, provider: options.provider });
+    await protectLocalInstallArtifacts(path, packageRoot);
+    console.log(`Harness update complete for linked worktree: ${path}`);
+    if (result.updated.length > 0) console.log(`  Updated: ${result.updated.join(", ")}`);
+    if (result.added.length > 0) console.log(`  Added: ${result.added.join(", ")}`);
+    if (result.backup_directory) console.log(`  Local backups: ${result.backup_directory}`);
+    if (result.skipped.length > 0) console.log(`  Preserved: ${result.skipped.map((entry) => `${entry.path} (${entry.status})`).join(", ")}`);
   }
 }
 

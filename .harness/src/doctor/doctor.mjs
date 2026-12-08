@@ -15,6 +15,7 @@ import { isHarnessSourceCheckout } from '../installer/source-checkout.mjs';
 import { TRACKER_PUBLISH_WORKFLOWS, validateContextBudget } from "../workflow/stage-runtime.mjs";
 import { HARNESS_LOCK_PATH, LEGACY_HARNESS_LOCK_PATH } from '../installer/config-location.mjs';
 import { inspectRetiredProjectHooks } from '../installer/orchestrator-hook.mjs';
+import { harnessWorktrees, lockDifference, readInstalledLock } from '../installer/linked-worktrees.mjs';
 import { WorkflowManifestError, loadWorkflowFile } from "../workflow/loader.mjs";
 import { completionKindForWorkflow } from "../workflow/completion.mjs";
 import { parseSkillDeclaration } from "../workflow/skill-declaration.mjs";
@@ -516,6 +517,23 @@ async function inspectAuthoring(root, diagnostics) {
   }
 }
 
+// A linked workflow worktree keeps its own installed Harness; it must match the primary checkout's installation.
+async function inspectWorktreeSync(root, diagnostics) {
+  const worktrees = await harnessWorktrees(root);
+  if (!worktrees) return;
+  const primaryLock = await readInstalledLock(worktrees.primary);
+  if (!primaryLock) return;
+  const report = async (path, label) => {
+    const differing = lockDifference(primaryLock, await readInstalledLock(path));
+    if (differing.length) diagnostics.push(diagnostic('worktree_harness_stale', 'error', `${label} has a different installed Harness than the primary checkout (${differing.length} file(s), e.g. ${differing[0]}); run harness-codex update --project ${worktrees.primary}`, path, { primary: worktrees.primary, files: differing.slice(0, 20) }));
+  };
+  if (worktrees.self === worktrees.primary) {
+    for (const { path, record } of worktrees.linked) if (!record.state || record.state === 'active') await report(path, `Linked workflow worktree ${path}`);
+  } else if (worktrees.linked.some((entry) => entry.path === worktrees.self)) {
+    await report(worktrees.self, 'This workflow worktree');
+  }
+}
+
 export async function runDoctor({ root = process.cwd(), lockPath = DEFAULT_LOCK_PATH, sourceRoot = null, nativePermissionProfiles = null } = {}) {
   const repositoryRoot = resolve(root);
   const diagnostics = [];
@@ -584,6 +602,7 @@ export async function runDoctor({ root = process.cwd(), lockPath = DEFAULT_LOCK_
   await inspectPermissions(repositoryRoot, diagnostics, nativePermissionProfiles);
   const sourceCheckout = sourceRoot && await isHarnessSourceCheckout(sourceRoot, repositoryRoot).catch((error) => error.code === 'ENOENT' ? false : Promise.reject(error));
   const installation = await inspectLock(repositoryRoot, sourceCheckout && lockPath === DEFAULT_LOCK_PATH ? null : lockPath, sourceRoot, diagnostics);
+  if (!sourceCheckout) await inspectWorktreeSync(repositoryRoot, diagnostics);
   await inspectLegacyRuntime(repositoryRoot, diagnostics);
   await inspectExecutionAssets(repositoryRoot, diagnostics, sourceCheckout);
   if (!sourceCheckout && lockPath === DEFAULT_LOCK_PATH && !installation && await lstat(join(repositoryRoot, LEGACY_HARNESS_LOCK_PATH)).catch((error) => error.code === 'ENOENT' ? null : Promise.reject(error))) {
