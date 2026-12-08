@@ -7,35 +7,36 @@ import { clearReopenCounts, recordReopen, resolveReopen, staleFeedback } from '.
 import { consumerWorkflow } from './support/consumer-workflow.mjs';
 
 const done = { status: 'completed', code: 'OK', result_ref: 'runtime/executions/x/result.json' };
-const STAGES = ['tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data'];
+// ADR-016 D3c: the handbacks that remain after the merge are to-ticket -> interface and to-ticket/interface -> tactical-design.
+const STAGES = ['tactical-design', 'interface'];
 
-async function blockedFixture(t, executionId, gap, findings = null) {
+async function blockedFixture(t, executionId, gap, findings = null, owner = 'interface') {
   const { workspace } = await consumerWorkflow(t, '커뮤니티 로그아웃과 현재 세션 조회 기능을 구현한다');
-  const state = { current_stage: 'tactical-data', stages: {} };
-  for (const stage of STAGES.slice(0, 3)) state.stages[stage] = { ...done };
+  const state = { current_stage: 'to-ticket', stages: {} };
+  for (const stage of STAGES) state.stages[stage] = { ...done };
   const write = async (id, name, body) => { const path = join(workspace, '.io/runtime/executions', id, name); await mkdir(join(path, '..'), { recursive: true }); await writeFile(path, body); };
   const block = async (id, text) => {
-    state.stages['tactical-data'] = { execution_id: id, status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', result_ref: `runtime/executions/${id}/result.json` };
-    await write(id, 'result.json', JSON.stringify({ owner_stage: 'tactical-technology', dependency_gap: text }));
+    state.stages['to-ticket'] = { execution_id: id, status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', result_ref: `runtime/executions/${id}/result.json` };
+    await write(id, 'result.json', JSON.stringify({ owner_stage: owner, dependency_gap: text }));
   };
   await block(executionId, gap);
   if (findings) await write(executionId, 'subagents.jsonl', `${JSON.stringify({ event: 'SubagentStop', agent_type: 'tactical_contract_reviewer', result: JSON.stringify({ verdict: 'revise', findings }) })}\n`);
-  return { workspace, state, block, reopen: (id, extra = {}) => resolveReopen({ root: workspace, session: join(workspace, '.io'), state, ownerStage: 'tactical-technology', blockedExecutionId: id, ...extra }) };
+  return { workspace, state, block, reopen: (id, extra = {}) => resolveReopen({ root: workspace, session: join(workspace, '.io'), state, ownerStage: owner, blockedExecutionId: id, ...extra }) };
 }
 
 test('findings for later owners reach the earliest owner and are kept for each later owner re-run', async (t) => {
   const findings = [
-    { owner_stage: 'tactical-technology', dependency_gap: 'T1 runtime 미정' },
+    { owner_stage: 'tactical-design', dependency_gap: 'T1 애그리거트 경계 미정' },
     { owner_stage: 'tactical-api', dependency_gap: 'A1 필드 누락' },
     { owner_stage: 'tactical-data', dependency_gap: 'D1 컬럼 누락' },
   ];
-  const { reopen } = await blockedFixture(t, 'blocked-1', 'T1 runtime 미정', findings);
+  const { reopen } = await blockedFixture(t, 'blocked-1', 'T1 애그리거트 경계 미정', findings, 'tactical-design');
   const plan = await reopen('blocked-1');
-  for (const text of ['T1 runtime 미정', 'A1 필드 누락', 'D1 컬럼 누락']) assert.match(plan.feedback, new RegExp(text));
-  assert.deepEqual(plan.stale.pending_gaps, { 'tactical-api': ['A1 필드 누락'], 'tactical-data': ['D1 컬럼 누락'] });
-  assert.match(staleFeedback('tactical-api', plan.stale), /A1 필드 누락/);
-  assert.doesNotMatch(staleFeedback('tactical-api', plan.stale), /D1 컬럼 누락/);
-  assert.doesNotMatch(staleFeedback('tactical-ui', plan.stale), /Gaps recorded/);
+  for (const text of ['T1 애그리거트 경계 미정', 'A1 필드 누락', 'D1 컬럼 누락']) assert.match(plan.feedback, new RegExp(text));
+  assert.deepEqual(plan.stale.pending_gaps, { interface: ['A1 필드 누락', 'D1 컬럼 누락'] });
+  assert.match(staleFeedback('interface', plan.stale), /A1 필드 누락/);
+  assert.match(staleFeedback('interface', plan.stale), /D1 컬럼 누락/);
+  assert.doesNotMatch(staleFeedback('to-ticket', plan.stale), /Gaps recorded/);
 });
 
 test('the third handback of the same stage pair is refused until the user allows it once', async (t) => {
@@ -43,9 +44,9 @@ test('the third handback of the same stage pair is refused until the user allows
   recordReopen(state, await reopen('blocked-1'));
   await block('blocked-2', '둘째 빈틈');
   recordReopen(state, await reopen('blocked-2'));
-  assert.equal(state.reopen_counts['tactical-data>tactical-technology'].count, 2);
-  recordReopen(state, { blocked_stage: 'tactical-data', owner_stage: 'tactical-technology', blocked_execution_id: 'blocked-2', gap: '둘째 빈틈' });
-  assert.equal(state.reopen_counts['tactical-data>tactical-technology'].count, 2, 'the same blocked execution is counted once');
+  assert.equal(state.reopen_counts['to-ticket>interface'].count, 2);
+  recordReopen(state, { blocked_stage: 'to-ticket', owner_stage: 'interface', blocked_execution_id: 'blocked-2', gap: '둘째 빈틈' });
+  assert.equal(state.reopen_counts['to-ticket>interface'].count, 2, 'the same blocked execution is counted once');
   await block('blocked-3', '셋째 빈틈');
   const refused = await reopen('blocked-3').then(() => null, (error) => error);
   assert.equal(refused.explained.code, 'REOPEN_REFUSED');
@@ -62,23 +63,23 @@ test('the third handback of the same stage pair is refused until the user allows
 
 test('the counter is cleared when the blocked stage completes OK', () => {
   const state = {};
-  recordReopen(state, { blocked_stage: 'tactical-data', owner_stage: 'tactical-api', blocked_execution_id: 'a', gap: 'g' });
-  recordReopen(state, { blocked_stage: 'to-ticket', owner_stage: 'tactical-api', blocked_execution_id: 'b', gap: 'g' });
-  clearReopenCounts(state, 'tactical-data');
-  assert.deepEqual(Object.keys(state.reopen_counts), ['to-ticket>tactical-api']);
+  recordReopen(state, { blocked_stage: 'interface', owner_stage: 'tactical-design', blocked_execution_id: 'a', gap: 'g' });
+  recordReopen(state, { blocked_stage: 'to-ticket', owner_stage: 'tactical-design', blocked_execution_id: 'b', gap: 'g' });
+  clearReopenCounts(state, 'interface');
+  assert.deepEqual(Object.keys(state.reopen_counts), ['to-ticket>tactical-design']);
   clearReopenCounts(state, 'to-ticket');
   assert.equal(state.reopen_counts, undefined);
 });
 
-const seed = (state, owners) => owners.forEach((owner, i) => recordReopen(state, { blocked_stage: 'tactical-data', owner_stage: owner, blocked_execution_id: `old-${i}`, gap: `${owner} 빈틈 ${i}` }));
+const seed = (state, owners) => owners.forEach((owner, i) => recordReopen(state, { blocked_stage: 'to-ticket', owner_stage: owner, blocked_execution_id: `old-${i}`, gap: `${owner} 빈틈 ${i}` }));
 
 test('rotating owners hit the total cap at the fifth reopen; the flag allows exactly one more', async (t) => {
   const { state, block, reopen } = await blockedFixture(t, 'blocked-5', '다섯째 빈틈');
-  seed(state, ['tactical-ui', 'tactical-api', 'tactical-ui', 'tactical-api']);
+  seed(state, ['tactical-design', 'requirements', 'tactical-design', 'requirements']);
   const refused = await reopen('blocked-5').then(() => null, (error) => error);
   assert.equal(refused.explained.code, 'REOPEN_REFUSED');
-  assert.match(refused.explained.why, /tactical-ui/);
-  assert.match(refused.explained.why, /tactical-api 빈틈 3/);
+  assert.match(refused.explained.why, /tactical-design/);
+  assert.match(refused.explained.why, /requirements 빈틈 3/);
   assert.match(refused.explained.user_decision, /1.*2.*3/s);
   assert.match(refused.explained.next[0], /--allow-repeated-reopen true/);
   recordReopen(state, await reopen('blocked-5', { allowRepeated: true }));
@@ -88,9 +89,9 @@ test('rotating owners hit the total cap at the fifth reopen; the flag allows exa
 
 test('fewer than four rounds pass, the pair cap still applies, and clearing resets the total', async (t) => {
   const { state, block, reopen } = await blockedFixture(t, 'blocked-1', '첫 빈틈');
-  seed(state, ['tactical-ui', 'tactical-api', 'tactical-ui']);
+  seed(state, ['tactical-design', 'interface', 'tactical-design']);
   assert.ok(await reopen('blocked-1'), 'the fourth round is allowed');
-  clearReopenCounts(state, 'tactical-data');
+  clearReopenCounts(state, 'to-ticket');
   assert.equal(state.reopen_counts, undefined);
   recordReopen(state, await reopen('blocked-1'));
   await block('blocked-2', '둘째 빈틈');
@@ -99,18 +100,18 @@ test('fewer than four rounds pass, the pair cap still applies, and clearing rese
   assert.equal((await reopen('blocked-3').catch((error) => error)).explained?.code, 'REOPEN_REFUSED', 'the pair cap holds');
 });
 
-test('a tactical-data handback naming requirements-fix is accepted and counted as requirements', async (t) => {
+test('an interface handback naming requirements-fix is accepted and counted as requirements', async (t) => {
   const { workspace } = await consumerWorkflow(t, '커뮤니티 로그아웃과 현재 세션 조회 기능을 구현한다');
   const id = 'blocked-req';
-  const state = { current_stage: 'tactical-data', stages: { requirements: { ...done }, 'tactical-data': { execution_id: id, status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', result_ref: `runtime/executions/${id}/result.json` } } };
+  const state = { current_stage: 'interface', stages: { requirements: { ...done }, interface: { execution_id: id, status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', result_ref: `runtime/executions/${id}/result.json` } } };
   const path = join(workspace, '.io/runtime/executions', id, 'result.json');
   await mkdir(join(path, '..'), { recursive: true });
   await writeFile(path, JSON.stringify({ owner_stage: 'requirements-fix', dependency_gap: 'AC-14는 CONTEXT.md의 "end-user upload unsupported"와 충돌한다' }));
   const plan = await resolveReopen({ root: workspace, session: join(workspace, '.io'), state, ownerStage: 'requirements-fix', blockedExecutionId: id });
   assert.equal(plan.owner_stage, 'requirements');
   assert.match(plan.feedback, /end-user upload unsupported/);
-  recordReopen(state, { blocked_stage: 'tactical-data', owner_stage: 'requirements-fix', blocked_execution_id: id, gap: 'g' });
-  assert.equal(state.reopen_counts['tactical-data>requirements'].count, 1);
+  recordReopen(state, { blocked_stage: 'interface', owner_stage: 'requirements-fix', blocked_execution_id: id, gap: 'g' });
+  assert.equal(state.reopen_counts['interface>requirements'].count, 1);
 });
 
 test('stale feedback names requirement ids the requirements result removed or narrowed', async () => {

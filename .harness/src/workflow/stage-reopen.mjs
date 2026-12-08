@@ -235,7 +235,7 @@ export async function resolveReopen({ root, session, state, ownerStage: namedOwn
     throw refusal(`Reopen refused: ${blockedStage} was handed back ${total} times already`, `${blockedStage}가 소유 단계를 바꿔 가며 ${total}번 되돌려졌습니다. 매번 이전 빈틈을 닫은 것이 아니라 새 빈틈이 발견되었습니다. 이전 소유 단계와 빈틈:\n${rounds}`, [launchCommand(ownerStage, `--reopen-for ${blockedExecutionId} --allow-repeated-reopen true`)], `사용자에게 묻는다: ${blockedStage}가 ${total}번 되돌려졌고 매번 새 빈틈이 나왔습니다. 이전 빈틈을 보여주고 (1) 한 번 더 계속(다음 명령을 한 번 실행하며, 그 뒤 다시 되돌리면 또 거절됨), (2) 범위 축소(사용자가 뺄 것을 말하면 orchestrator가 소유 요구사항/설계 단계에 묻는다), (3) 중단 중 하나를 고르게 한다.`);
   }
   // Every gap the same review found, tagged by owner; owners after the reopened one get theirs in their own stale re-run.
-  const reviewed = (await (await import('./tactical-contract-review.mjs')).tacticalContractFindings({ root, executionId: blockedExecutionId })).map((item) => ({ owner_stage: item.owner_stage, gap: item.dependency_gap.trim() }));
+  const reviewed = (await (await import('./tactical-contract-review.mjs')).tacticalContractFindings({ root, executionId: blockedExecutionId })).map((item) => ({ owner_stage: canonicalStageId(item.owner_stage), gap: item.dependency_gap.trim() }));
   const gaps = reviewed.length && !reviewed.some((item) => item.owner_stage === ownerStage && item.gap === gap) ? [{ owner_stage: ownerStage, gap }, ...reviewed] : reviewed;
   const pending = {};
   for (const item of gaps) if (item.owner_stage !== ownerStage && rerunOrder.includes(item.owner_stage) && !pending[item.owner_stage]?.includes(item.gap)) (pending[item.owner_stage] ||= []).push(item.gap);
