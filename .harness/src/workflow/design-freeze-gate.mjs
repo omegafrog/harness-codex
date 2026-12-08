@@ -227,8 +227,8 @@ export async function checkWorkspaceDesignFreeze({ root, planSetId, requireTechn
 export async function evaluateDesignFreezeGate({ root, input, envelope, draftExecutionId }) {
   const stage = input?.skill;
   const planSetId = input?.context?.plan_set_id;
-  if (![FREEZE_STAGE, API_FREEZE_STAGE].includes(stage) || envelope?.status !== 'completed' || !planSetId) return null;
-  if (stage === API_FREEZE_STAGE) return { stage, ...(await checkWorkspaceDesignFreeze({ root, planSetId, draftExecutionId, only: API_FREEZE_STAGE })) };
+  // ADR-016 D4: the full cross-document check runs only at the finish of interface; part checks run on demand.
+  if (stage !== FREEZE_STAGE || envelope?.status !== 'completed' || !planSetId) return null;
   return { stage, ...(await checkWorkspaceDesignFreeze({ root, planSetId, requireTechnology: true, draftExecutionId })) };
 }
 

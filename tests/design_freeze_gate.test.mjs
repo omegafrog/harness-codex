@@ -247,13 +247,14 @@ test('tactical-api fails its own stage on placeholders and missing requirement t
   const api = join(root, 'docs/implementation/set/api.md');
   const input = { skill: 'tactical-api', context: { plan_set_id: 'set' } };
   const completed = { status: 'completed', code: 'OK' };
-  const run = (envelope = completed) => evaluateDesignFreezeGate({ root, input, envelope });
+  // tactical-api is a part of interface: its section check runs on demand, and no stage finish runs it (ADR-016 D4).
+  assert.equal(await evaluateDesignFreezeGate({ root, input, envelope: completed }), null);
+  const run = async (envelope = completed) => envelope.status === 'completed' ? { stage: 'tactical-api', ...(await checkWorkspaceDesignFreeze({ root, planSetId: 'set', only: 'tactical-api' })) } : null;
 
   await writeFile(api, `${API(GOOD_ROWS)}\n- region: unknown\n- identity 공급자 미정\n\`\`\`\nTBD in a fence is ignored\n\`\`\`\n`);
   const placeholders = await run();
   assert.deepEqual(placeholders.errors.map((error) => error.code), ['PLACEHOLDER_REMAINS', 'PLACEHOLDER_REMAINS']);
   assert.equal(placeholders.errors.every((error) => error.owner_stage === 'tactical-api'), true);
-  await assert.rejects(assertDesignFreezeGate({ root, input, envelope: completed }), (error) => error instanceof DesignFreezeError && /Design-freeze gate failed for tactical-api/.test(error.message));
   assert.match(freezeFailureInstruction(placeholders), /Repair your own document \(api\.md\)/);
 
   await writeFile(api, `${API(GOOD_ROWS)}\n- 범위 밖: 요청 본문 크기 제한, CORS·CSRF 정책은 승인된 요구가 정하지 않아 미정\n- Non-goal: 운영 배포 방식 TBD\n`);
@@ -296,7 +297,7 @@ test('tactical-api finish surfaces a gap owned by an earlier stage, but not one 
   await writeFile(join(root, 'docs/specs/set/tactical-design.md'), DESIGN);
   await writeFile(join(root, 'docs/implementation/set/api.md'), API(GOOD_ROWS));
   await writeFile(join(root, 'docs/implementation/set/data.md'), '# 데이터\n\n| 소유 컨텍스트 | 저장 상태 | 최소 값 | 근거 |\n|---|---|---|---|\n| 기록 | 기록 | 값 | AS-99 |\n');
-  const verdict = await evaluateDesignFreezeGate({ root, input: { skill: 'tactical-api', context: { plan_set_id: 'set' } }, envelope: { status: 'completed', code: 'OK' } });
+  const verdict = await checkWorkspaceDesignFreeze({ root, planSetId: 'set', only: 'tactical-api' });
   assert.deepEqual(found(verdict), [['REQUIREMENT_UNCOVERED', 'BIZ-07', 'tactical-design']]);
   assert.match(freezeFailureInstruction(verdict), /DEPENDENCY_INCOMPLETE/);
 });
