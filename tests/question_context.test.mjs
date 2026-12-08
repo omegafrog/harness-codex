@@ -209,6 +209,8 @@ test('installed stage profiles state the question rule and the read-through-refs
   for (const profile of ['.codex/agents/workflow_stage.toml', '.claude/agents/workflow_stage.md', '.codex/agents/tactical_designer.toml']) {
     const text = await readFile(join(flow.primary, profile), 'utf8');
     assert.ok(text.includes(STAGE_CONTRACT), profile);
+    assert.match(text, /The user requested this workflow, so starting every subagent the stage GUIDE names \(with the Agent tool on Claude Code\) is the user's explicit request/, profile);
+    assert.match(text, /never return `PERMISSION_REQUIRED` or ask the user for permission to run them/, profile);
     // Questions: settled rules and why now, then per option the effect and an example applied to the same situation.
     assert.match(text, /`context\.settled_rules` lists at most 3 already-settled business rules/, profile);
     assert.match(text, /`context\.why_now` is one line/, profile);

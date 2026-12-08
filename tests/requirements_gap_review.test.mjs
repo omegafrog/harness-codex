@@ -366,3 +366,20 @@ test('runner evidence: scope extends gaps need a 해당 없음 citing an existin
   assert.match((await gate(doc(NONE), flagged)).errors[0].message, /another layer/);
   assert.equal((await gate(doc(NONE).replaceAll('주문 내역 조회', '주문 내역 확인'), flagged)).ok, true, 'the finding clears when the quote is gone');
 });
+
+test('a requirements stage that returns blocked PERMISSION_REQUIRED without the recorded gap review is sent back to run the reviewer', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'gap-review-perm-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const write = async (path, text) => { await mkdir(join(root, path, '..'), { recursive: true }); await writeFile(join(root, path), text); };
+  const log = (...events) => write('.io/runtime/executions/rf-p/subagents.jsonl', `${events.map((event) => JSON.stringify(event)).join('\n')}\n`);
+  await write('docs/specs/community/requirements.md', doc(NONE));
+  await log({ event: 'SubagentStart', agent_id: 'w1', agent_type: 'workflow_stage' });
+  const gate = (envelope) => evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements', execution_id: 'rf-p', context: { plan_set_id: 'community' } }, envelope });
+  const refused = await gate({ status: 'blocked', code: 'PERMISSION_REQUIRED' });
+  assert.equal(refused.ok, false);
+  assert.deepEqual(refused.errors.map(({ code }) => code), ['GAP_REVIEW_INCOMPLETE']);
+  assert.match(refused.errors[0].message, /run requirements_gap_reviewer as GUIDE step 7\/11 requires/);
+  assert.equal(await gate({ status: 'blocked', code: 'TOOL_UNAVAILABLE' }), null, 'other blocks pass through');
+  await log({ event: 'SubagentStart', agent_id: 'r1', agent_type: 'requirements_gap_reviewer' }, { event: 'SubagentStop', agent_id: 'r1', agent_type: 'requirements_gap_reviewer', result: JSON.stringify(output()) });
+  assert.equal(await gate({ status: 'blocked', code: 'PERMISSION_REQUIRED' }), null, 'once the reviewer ran, a permission block is a real block');
+});

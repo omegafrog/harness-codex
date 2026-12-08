@@ -629,9 +629,17 @@ export function requirementsDefaults({ root, planSetId }) {
 export async function evaluateRequirementsDocumentGate({ root, input, envelope, draftExecutionId }) {
   const stage = input?.skill;
   const planSetId = input?.context?.plan_set_id;
-  if (!REQUIREMENTS_STAGES.includes(stage) || !planSetId || !['completed', 'action_required'].includes(envelope?.status)) return null;
+  // A requirements-fix worker that returns blocked PERMISSION_REQUIRED while the hook log shows no gap review declined to start the
+  // GUIDE's own reviewer (E2E finding 10): send it back to run it. Structural: based only on the recorded reviewer evidence.
+  const declinedReviewer = envelope?.status === 'blocked' && envelope?.code === 'PERMISSION_REQUIRED' && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX);
+  if (!REQUIREMENTS_STAGES.includes(stage) || !planSetId || !(declinedReviewer || ['completed', 'action_required'].includes(envelope?.status))) return null;
   const requirements = await planSetDocument(root, planSetId, 'requirements.md', draftExecutionId);
   if (requirements.text === null) return null;
+  if (declinedReviewer) {
+    const missing = gapReviewExempt(requirements.text, null) ? [] : await gapReviewEvidenceErrors({ root, executionId: input.execution_id, requirements: requirements.text });
+    if (!missing.length) return null;
+    return { stage, ok: false, errors: [{ code: 'GAP_REVIEW_INCOMPLETE', owner_stage: WORKTREE_STAGE.REQUIREMENTS, message: `The user's workflow request already authorizes the GUIDE's subagents, so this is not a permission block: run requirements_gap_reviewer as GUIDE step 7/11 requires (Agent tool), then continue the stage. ${missing[0].message}` }] };
+  }
   const complete = envelope.status === 'completed' && envelope.code === 'OK';
   const analysis = complete && (stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) || stage === WORKTREE_STAGE.BOUNDED_CONTEXT) ? await planSetDocument(root, planSetId, 'stakeholder-analysis.md', draftExecutionId) : { text: null };
   const verdict = checkRequirementsDocument({ requirements: requirements.text, stage, complete, analysis: analysis.text });
