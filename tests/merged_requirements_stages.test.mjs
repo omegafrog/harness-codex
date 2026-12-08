@@ -30,7 +30,8 @@ test('merged stages name their parts in order and old ids resolve to them', () =
   assert.deepEqual(stagePartsOf('requirements'), ['requirements-fix', 'bounded-context']);
   for (const id of DISCOVER_PARTS) assert.equal(mergedStageId(id), 'discover');
   assert.equal(mergedStageId('bounded-context'), 'requirements');
-  assert.equal(mergedStageId('domain-model'), 'domain-model');
+  assert.equal(mergedStageId('domain-model'), 'tactical-design');
+  assert.equal(mergedStageId('tactical-technology'), 'tactical-technology');
 });
 
 test('a state with subdomain-classification waiting migrates to discover not completed', () => {

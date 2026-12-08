@@ -373,7 +373,7 @@ export function recheckRequirementsBeforeApproval({ root, state, planSetId: give
   // Old requirements ids are read under the merged ids (requirements = requirements-fix + bounded-context).
   const stages = migrateMergedRequirementsStages(state?.stages || {}) || {};
   const fixed = stages[WORKTREE_STAGE.REQUIREMENTS];
-  const design = stages[WORKTREE_STAGE.DOMAIN_MODEL];
+  const design = stages[WORKTREE_STAGE.TACTICAL_DESIGN];
   const planSetId = given || stages['workflow-compose']?.plan_set_id || (() => { try { return JSON.parse(readFileSync(join(root, '.io/worktree.json'), 'utf8')).plan_set_id; } catch { return null; } })();
   if (!root || !planSetId || mergedStageId(state.current_stage) !== WORKTREE_STAGE.REQUIREMENTS || !isCurrentStage(fixed) || !fixed.execution_id) return { applies: false };
   if ((!design?.stale && (design?.execution_id || design?.attempts?.length || design?.requirements_approval))) return { applies: false };

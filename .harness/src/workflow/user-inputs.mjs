@@ -190,11 +190,11 @@ export async function assertDesignApproval({ root, state, stage, planSetId, appr
 export async function assertRequirementsApproval({ root, state, stage, planSetId, approval = null }) {
   if (!planSetId || !TACTICAL_DESIGN_STAGES.includes(stage)) return;
   const fixed = state.stages?.requirements;
-  const design = state.stages?.['domain-model'];
+  const design = state.stages?.['tactical-design'];
   const { text } = await planSetDocument(root, planSetId, 'requirements.md');
   if (text === null) return; // stakeholder-analysis skipped the requirements flow.
   // A fixed document that today's requirements-fix rules would refuse is reopened before it is approved; the approval is not recorded.
-  if (stage === 'domain-model' && (!design?.execution_id || design.stale)) {
+  if (stage === 'tactical-design' && (!design?.execution_id || design.stale)) {
     const recheck = recheckRequirementsBeforeApproval({ root, state, planSetId });
     if (recheck.applies && !recheck.ok) throw Object.assign(new Error(`Requirements recheck required before approval: requirements ${recheck.blocked_execution_id} fixed a requirements.md that no longer passes the current requirements rules (${recheck.errors.length} error(s)), so the approval was not recorded and domain-model did not start. Run \`node .harness/scripts/harness.mjs next\`: the runner relaunches requirements with these errors as feedback. ${recheck.reason}`), { requirements_recheck: recheck });
   }
@@ -203,18 +203,18 @@ export async function assertRequirementsApproval({ root, state, stage, planSetId
   if (current && !approval && design?.requirements_approval && carried?.basis === 'content_unchanged' && carried.to_execution === fixed.execution_id && carried.from_execution === design.requirements_approval) return;
   if (current && !design?.stale && !approval) {
     if (design?.requirements_approval === fixed.execution_id) return;
-    // Older versions did not record the approval receipt. Their first domain-model launch enforced the user reply.
+    // Older versions did not record the approval receipt. Their first tactical-design (formerly domain-model) launch enforced the user reply.
     if (!design?.requirements_approval && !fixed.attempts?.length && Date.parse(design?.started_at || design?.finished_at) >= Date.parse(fixed.finished_at)) return;
   }
-  if (current && stage === 'domain-model' && approval?.execution_id === fixed.execution_id && typeof approval.answer === 'string') {
+  if (current && stage === 'tactical-design' && approval?.execution_id === fixed.execution_id && typeof approval.answer === 'string') {
     const { matched, search } = await inspectUserReply({ root, text: approval.answer, since: fixed.finished_at });
     if (matched) return;
     throw approvalRefusal(REQUIREMENTS_REFUSAL, describeReplySearch(search, { gate: `requirements ${fixed.execution_id} finished` }), search);
   }
   const fixedState = fixed ? `${fixed.status}${fixed.code ? `/${fixed.code}` : ''}${fixed.stale ? ', stale' : ''}` : 'never run';
   if (!current) throw approvalRefusal(REQUIREMENTS_REFUSAL, `requirements has not fixed the current requirements (${fixedState}), so there is nothing to approve yet`);
-  if (!approval) throw approvalRefusal(REQUIREMENTS_REFUSAL, design?.stale ? 'domain-model is stale after an upstream change and needs a new user approval of the fixed requirements; no --approval-answer was passed' : stage === 'domain-model' ? 'no --approval-answer was passed; a bare --requirements-approved flag is not approval' : `domain-model records no approval receipt for bounded-context ${fixed.execution_id}; start domain-model with the user's approval first`);
-  if (stage !== 'domain-model') throw approvalRefusal(REQUIREMENTS_REFUSAL, `${stage} cannot carry the approval; only the domain-model launch records it`);
+  if (!approval) throw approvalRefusal(REQUIREMENTS_REFUSAL, design?.stale ? 'tactical-design is stale after an upstream change and needs a new user approval of the fixed requirements; no --approval-answer was passed' : stage === 'tactical-design' ? 'no --approval-answer was passed; a bare --requirements-approved flag is not approval' : `domain-model records no approval receipt for bounded-context ${fixed.execution_id}; start domain-model with the user's approval first`);
+  if (stage !== 'tactical-design') throw approvalRefusal(REQUIREMENTS_REFUSAL, `${stage} cannot carry the approval; only the tactical-design launch records it`);
   if (approval.execution_id !== fixed.execution_id) throw approvalRefusal(REQUIREMENTS_REFUSAL, `the approval names requirements ${approval.execution_id ?? 'none'} but the current fixed requirements come from ${fixed.execution_id}; ask the user to approve the current requirements`);
   throw approvalRefusal(REQUIREMENTS_REFUSAL, 'the passed --approval-answer is empty or not text');
 }

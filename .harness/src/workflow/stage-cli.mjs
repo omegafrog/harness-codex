@@ -312,7 +312,7 @@ const approvalRefusalAction = (search) => {
 // The user's earlier approval of this plan set's requirements (design started then): its presence makes a new approval a diff-only one.
 // The approval carried to the current requirements run because its requirements.md normalizes to the approved content.
 export const carriedRequirementsApproval = (state) => { const carried = state?.requirements_approval_carried; return carried && carried.to_execution === state?.stages?.requirements?.execution_id ? carried : null; };
-export const priorRequirementsApproval = (state) => { const design = state?.stages?.['domain-model']; return design?.requirements_approval ? (design.started_at ?? null) : null; };
+export const priorRequirementsApproval = (state) => { const design = state?.stages?.['tactical-design']; return design?.requirements_approval ? (design.started_at ?? null) : null; };
 const REVISION_OWNERS = { SPEC_REVISION_REQUIRED: 'requirements', PLAN_REVISION_REQUIRED: 'to-ticket', IMPLEMENTATION_REVISION_REQUIRED: 'implement-wrapper' };
 const REVISION_SUMMARY_WIDTH = 1500;
 import { isCurrentResult } from './answer-text.mjs';

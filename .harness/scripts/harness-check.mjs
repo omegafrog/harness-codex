@@ -8,7 +8,8 @@ import { checkRequirementsDocument } from '../src/workflow/requirements-document
 import { checkStakeholderAnalysis } from '../src/workflow/stakeholder-analysis-gate.mjs';
 import { findExecutionInput } from '../src/workflow/execution-input.mjs';
 import { withFix } from '../src/workflow/gate-error.mjs';
-import { WORKTREE_STAGE, stagePartsOf } from '../src/workflow/worktree-stages.mjs';
+import { checkWorkspaceTacticalDesign, FINAL_TACTICAL_STAGE } from '../src/workflow/domain-model-gate.mjs';
+import { WORKTREE_STAGE, TACTICAL_DESIGN_PARTS, stagePartsOf } from '../src/workflow/worktree-stages.mjs';
 
 const read = async (path) => { try { return await readFile(path, 'utf8'); } catch (error) { if (error.code === 'ENOENT') return null; throw error; } };
 
@@ -18,6 +19,13 @@ export async function sectionErrors({ root, section, planSetId, request = null }
   const analysis = await read(join(dir, 'stakeholder-analysis.md'));
   const errors = [];
   for (const part of stagePartsOf(section)) {
+    // ADR-016 D3b: a tactical section runs the old stage's gate; context-boundary was the final stage and checks the whole document.
+    if (TACTICAL_DESIGN_PARTS.includes(part)) {
+      const stage = part === WORKTREE_STAGE.CONTEXT_BOUNDARY ? FINAL_TACTICAL_STAGE : part;
+      const verdict = await checkWorkspaceTacticalDesign({ root, planSetId, stage });
+      errors.push(...(verdict.errors ?? []).map((error) => withFix(error, { document: 'tactical-design.md' })));
+      continue;
+    }
     if (part === WORKTREE_STAGE.STAKEHOLDER_ANALYSIS) {
       if (analysis === null) { errors.push({ code: 'DOCUMENT_MISSING', why: 'stakeholder-analysis.md is missing', fix: `Write docs/specs/${planSetId}/stakeholder-analysis.md` }); continue; }
       if (typeof request !== 'string' || !request.trim()) { errors.push({ code: 'REQUEST_MISSING', why: 'The workflow request (the workflow-compose input scope) could not be read, so the analysis cannot be checked against it', fix: 'Run harness-check from the workflow root after workflow-compose has run' }); continue; }
@@ -29,7 +37,7 @@ export async function sectionErrors({ root, section, planSetId, request = null }
     const verdict = checkRequirementsDocument({ requirements, stage: part, complete: true, analysis });
     errors.push(...verdict.errors.map((error) => withFix(error, { document: 'requirements.md' })));
   }
-  return errors.map(({ code, why, fix }) => ({ code, why, fix }));
+  return errors.map(({ code, why, fix, owner_stage }) => ({ code, why, fix, ...(owner_stage ? { owner_stage } : {}) }));
 }
 
 async function main(argv) {

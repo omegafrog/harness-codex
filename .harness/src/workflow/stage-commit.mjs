@@ -44,13 +44,13 @@ const TACTICAL_PROJECT_DOCUMENTS = ['docs/architecture/domain-model.md', 'CONTEX
 const PROJECT_DOCUMENTS = {
   discover: ['CONTEXT.md'],
   requirements: ['CONTEXT-MAP.md', 'CONTEXT.md'],
-  ...Object.fromEntries(TACTICAL_DESIGN_STAGES.map((skill) => [skill, [...TACTICAL_PROJECT_DOCUMENTS, ...(skill === 'context-boundary' ? ['CONTEXT-MAP.md'] : [])]])),
+  ...Object.fromEntries(TACTICAL_DESIGN_STAGES.map((skill) => [skill, [...TACTICAL_PROJECT_DOCUMENTS, ...(stageCovers(skill, 'context-boundary') ? ['CONTEXT-MAP.md'] : [])]])),
 };
 // Project documents a stage commits only when it names them as artifacts of its result. The project edits them for its
 // own reasons too, so a stage that did not report touching one never sweeps its changes into a commit.
 const LISTED_PROJECT_DOCUMENTS = {
   requirements: ['CONTEXT.md'],
-  ...Object.fromEntries(TACTICAL_DESIGN_STAGES.map((skill) => [skill, [...TACTICAL_PROJECT_DOCUMENTS, ...(skill === 'context-boundary' ? ['CONTEXT-MAP.md'] : [])]])),
+  ...Object.fromEntries(TACTICAL_DESIGN_STAGES.map((skill) => [skill, [...TACTICAL_PROJECT_DOCUMENTS, ...(stageCovers(skill, 'context-boundary') ? ['CONTEXT-MAP.md'] : [])]])),
 };
 const TACTICAL_IMPLEMENTATION_DOCUMENTS = {
   'tactical-technology': (id) => [`docs/implementation/${id}/technology.md`, '.harness/agents/EXEC.md'],
@@ -154,7 +154,7 @@ export async function commitWorkflowDocuments({ root, input, rawPath, domainPath
       : owned(planSetId)).filter((path) => !LISTED_PROJECT_DOCUMENTS[input.skill]?.includes(path) || artifacts.has(path));
   if (tactical && !deepening) {
     for (const path of artifacts) {
-      if (!decisionDocument.test(path) && !(input.skill === 'aggregate-design' && isTacticalClassDiagram(path, planSetId))) continue;
+      if (!decisionDocument.test(path) && !(stageCovers(input.skill, 'aggregate-design') && isTacticalClassDiagram(path, planSetId))) continue;
       await assertWorkspaceTarget(root, path);
       if (!(await lstat(join(root, path))).isFile()) throw new Error(`Tactical artifact must be a regular file: ${path}`);
       paths.push(path);

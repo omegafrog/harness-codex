@@ -49,7 +49,7 @@ async function approvedFingerprint({ root, attempt, planSetId }) {
 // so the next stage asks for re-approval as before.
 export async function carryRequirementsApproval({ root = null, state, entry, text, executionId, planSetId = null, now }) {
   entry.requirements_fingerprint = requirementsFingerprint(text);
-  const approvedId = state.stages?.['domain-model']?.requirements_approval;
+  const approvedId = state.stages?.['tactical-design']?.requirements_approval;
   const attempt = approvedId && approvedId !== executionId ? (entry.attempts || []).find((item) => item.execution_id === approvedId) : null;
   const approved = attempt ? await approvedFingerprint({ root, attempt, planSetId }) : null;
   if (approved && sameFingerprint(approved, entry.requirements_fingerprint)) state.requirements_approval_carried = { from_execution: approvedId, to_execution: executionId, basis: 'content_unchanged', at: now };

@@ -27,6 +27,7 @@ export const STAGE_REFERENCES = {
   'aggregate-design': tactical,
   'application-service': tactical,
   'context-boundary': tactical,
+  'tactical-design': tactical,
   'tactical-technology': [{ path: `${SKILLS}/tactical-technology/references/template.md` }],
   'tactical-api': [{ path: `${SKILLS}/tactical-api/references/template.md` }],
   'tactical-data': [{ path: `${SKILLS}/tactical-data/references/template.md` }],

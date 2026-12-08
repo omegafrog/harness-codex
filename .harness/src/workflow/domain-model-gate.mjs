@@ -8,12 +8,14 @@ import { readFile, access } from 'node:fs/promises';
 import { dirname, join, resolve, relative, isAbsolute } from 'node:path';
 import { isDomainSlug } from '../domain/schema.mjs';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
-import { LEGACY_TACTICAL_DESIGN_DOCUMENT, TACTICAL_DESIGN_DOCUMENT, TACTICAL_DESIGN_STAGES, WORKTREE_STAGE } from './worktree-stages.mjs';
+import { LEGACY_TACTICAL_DESIGN_DOCUMENT, TACTICAL_DESIGN_DOCUMENT, TACTICAL_DESIGN_STAGES, WORKTREE_STAGE, mergedStageId, stageCovers } from './worktree-stages.mjs';
 import { specArtifactPath } from './worktrees.mjs';
 import { bizItems as readBizItems } from './requirements-json.mjs';
 
 // Section N of an older numbered tactical-design.md was filled by the Nth stage of the flow that then ran; section 7 is decision
 // history. The former `## 3. Domain Service` section now belongs to aggregate-design, which absorbed the domain-service stage.
+// ADR-016 D3b: findings name the former stage (a section of tactical-design) as owner_stage; the final stage is the merged
+// tactical-design stage, whose finish runs every section's checks on the whole document.
 export const FINAL_TACTICAL_STAGE = TACTICAL_DESIGN_STAGES.at(-1);
 const NUMBERED_SECTION_STAGES = Object.freeze([
   WORKTREE_STAGE.DOMAIN_MODEL, WORKTREE_STAGE.AGGREGATE_DESIGN, WORKTREE_STAGE.AGGREGATE_DESIGN,
@@ -556,7 +558,7 @@ export async function evaluateTacticalDesignGate({ root, input, envelope, draftE
   if (!TACTICAL_DESIGN_STAGES.includes(stage) || envelope?.status !== 'completed' || envelope?.code !== 'OK' || !planSetId) return null;
   const verdict = await checkWorkspaceTacticalDesign({ root, planSetId, stage, draftExecutionId });
   // A caller that records only the status and code has no result to read the coverage from.
-  if (stage !== WORKTREE_STAGE.DOMAIN_MODEL || verdict.skipped || !envelope.result || !(await requiresRuleCoverage(root, input))) return { stage, ...verdict };
+  if (!stageCovers(stage, WORKTREE_STAGE.DOMAIN_MODEL) || verdict.skipped || !envelope.result || !(await requiresRuleCoverage(root, input))) return { stage, ...verdict };
   const requirements = await planSetDocument(root, planSetId, 'requirements.md', draftExecutionId);
   const tacticalDesign = await planSetDocument(root, planSetId, TACTICAL_DESIGN_DOCUMENT, draftExecutionId);
   const contexts = requirements.text === null || tacticalDesign.text === null ? null : readContextDesign(tacticalDesign.text);
@@ -568,7 +570,7 @@ export async function evaluateTacticalDesignGate({ root, input, envelope, draftE
 // What the caller does with a rejection. A finding of the returning stage's own section is repaired by that stage; a finding
 // that names an earlier stage is a settled section the stage may not edit, so the stage blocks and the earlier stage reopens.
 export function gateFailureInstruction(verdict) {
-  const earlier = unique(verdict.errors.map((error) => error.owner_stage)).filter((stage) => stage !== verdict.stage);
+  const earlier = unique(verdict.errors.map((error) => mergedStageId(error.owner_stage))).filter((stage) => stage !== mergedStageId(verdict.stage));
   const scope = verdict.stage === FINAL_TACTICAL_STAGE ? `the whole ${TACTICAL_DESIGN_DOCUMENT}` : `the sections and artifacts owned by ${verdict.stage}`;
   const head = `The runner ran the tactical design gate (harness-domain-model-check.mjs) once on ${scope} for ${verdict.stage} and it failed. Nothing was committed or recorded, and the stage is still running.`;
   if (!earlier.length) return `${head} Return these errors to the same subagent so it repairs its own section and decision rows of ${TACTICAL_DESIGN_DOCUMENT} (never requirements.md or an earlier section only to make the gate pass) and rewrites its output file if its summary or artifacts change${verdict.errors.some((error) => error.code.startsWith('RULE_COVERAGE_')) ? ' and with a corrected result.rule_coverage' : ''}, then run finish again.`;

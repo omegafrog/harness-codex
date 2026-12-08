@@ -165,7 +165,7 @@ export async function recordExecutionState({ root, input, binding, status, code 
       if (revision || reopen?.reason === 'dependency_gap') rewindTree = await revalidationTree(root);
     }
     const priorWorkflowStatus = previous?.prior_workflow_status ?? (input.skill === 'workflow-compose' && state.status !== 'running' ? state.status : null);
-    const entry = { ...previous, ...((stage === WORKTREE_STAGE.AGGREGATE_DESIGN || stage === WORKTREE_STAGE.CONTEXT_BOUNDARY) && status === 'completed' && code === 'OK' ? { merged_duties: true } : {}), status, execution_id: input.execution_id, model: binding.model, reasoning_effort: binding.reasoning_effort, code, result_ref, result_session_directory: input.session_directory, reason, updated_at: now };
+    const entry = { ...previous, ...((stage === WORKTREE_STAGE.AGGREGATE_DESIGN || stage === WORKTREE_STAGE.CONTEXT_BOUNDARY || stage === WORKTREE_STAGE.TACTICAL_DESIGN) && status === 'completed' && code === 'OK' ? { merged_duties: true } : {}), status, execution_id: input.execution_id, model: binding.model, reasoning_effort: binding.reasoning_effort, code, result_ref, result_session_directory: input.session_directory, reason, updated_at: now };
     if (stage === WORKTREE_STAGE.TACTICAL_CODE && input.context?.requirements_revision_id) entry.requirements_revision_id = input.context.requirements_revision_id;
     if (instruction_delivery) { entry.instruction_delivery = instruction_delivery; if (instruction_delivery.phase) entry.phase = instruction_delivery.phase; }
     if (status === 'running') {
@@ -175,9 +175,9 @@ export async function recordExecutionState({ root, input, binding, status, code 
       if (nativeClaim) entry.native_managed = true;
       if (claudeHost && claudeHost.sessionId === orchestratorSessionId) entry.claude_host = claudeHost;
       if (rewindTree) entry.revalidation_tree = rewindTree;
-      if (nativeClaim && stage === WORKTREE_STAGE.DOMAIN_MODEL && input.context?.requirements_approval?.execution_id) entry.requirements_approval = input.context.requirements_approval.execution_id;
+      if (nativeClaim && stage === WORKTREE_STAGE.TACTICAL_DESIGN && input.context?.requirements_approval?.execution_id) entry.requirements_approval = input.context.requirements_approval.execution_id;
       const carried = state.requirements_approval_carried;
-      if (stage === WORKTREE_STAGE.DOMAIN_MODEL && !input.context?.requirements_approval?.execution_id && carried?.to_execution && carried.to_execution === state.stages?.[WORKTREE_STAGE.BOUNDED_CONTEXT]?.execution_id && carried.from_execution === previous?.requirements_approval) entry.requirements_approval = carried.to_execution;
+      if (stage === WORKTREE_STAGE.TACTICAL_DESIGN && !input.context?.requirements_approval?.execution_id && carried?.to_execution && carried.to_execution === state.stages?.[WORKTREE_STAGE.BOUNDED_CONTEXT]?.execution_id && carried.from_execution === previous?.requirements_approval) entry.requirements_approval = carried.to_execution;
       if (nativeClaim && input.context?.design_approval?.execution_id) entry.design_approval = input.context.design_approval;
       if (nativeAgentId !== null) {
         entry.native_agent_id = nativeAgentId;

@@ -13,6 +13,7 @@ export const WORKTREE_STAGE = Object.freeze({
   CODE_REVIEW: 'code-review',
   CODEBASE_DESIGN: 'codebase-design',
   CONTEXT_BOUNDARY: 'context-boundary',
+  TACTICAL_DESIGN: 'tactical-design',
   CORRECT: 'correct',
   DDD_DESIGN: 'ddd-design',
   DISCOVER: 'discover',
@@ -85,8 +86,17 @@ export const MERGED_STAGE_PARTS = Object.freeze({
     WORKTREE_STAGE.SUBDOMAIN_CLASSIFICATION,
   ]),
   [WORKTREE_STAGE.REQUIREMENTS]: Object.freeze([WORKTREE_STAGE.REQUIREMENTS_FIX, WORKTREE_STAGE.BOUNDED_CONTEXT]),
+  // ADR-016 D3b: one tactical design stage does the four former stages' sections in order.
+  [WORKTREE_STAGE.TACTICAL_DESIGN]: Object.freeze([
+    WORKTREE_STAGE.DOMAIN_MODEL,
+    WORKTREE_STAGE.AGGREGATE_DESIGN,
+    WORKTREE_STAGE.APPLICATION_SERVICE,
+    WORKTREE_STAGE.CONTEXT_BOUNDARY,
+  ]),
 });
-export const MERGED_REQUIREMENTS_STAGES = Object.freeze(Object.keys(MERGED_STAGE_PARTS));
+export const MERGED_REQUIREMENTS_STAGES = Object.freeze([WORKTREE_STAGE.DISCOVER, WORKTREE_STAGE.REQUIREMENTS]);
+// The former tactical design stages, in order: the parts of tactical-design.
+export const TACTICAL_DESIGN_PARTS = MERGED_STAGE_PARTS[WORKTREE_STAGE.TACTICAL_DESIGN];
 // The parts of a merged stage, or the id alone.
 export const stagePartsOf = (id) => MERGED_STAGE_PARTS[id] ?? [id];
 // The merged stage an old requirements stage id belongs to, or the id itself.
@@ -104,7 +114,9 @@ export function migrateMergedRequirementsStages(stages) {
     if (!next || next[merged] || !parts.some((id) => next[id])) continue;
     if (!parts.every((id) => isCurrentStage(next[id]))) continue;
     const last = next[parts.at(-1)];
-    next = { ...next, [merged]: { ...last, migrated_from: [...parts] } };
+    // The requirements approval receipt was recorded on the first tactical stage (domain-model): keep it on the merged entry.
+    const approval = parts.map((id) => next[id]?.requirements_approval).find(Boolean);
+    next = { ...next, [merged]: { ...last, ...(approval ? { requirements_approval: approval } : {}), migrated_from: [...parts] } };
   }
   // Reopen marks written with old owner ids point at the merged stage that now runs.
   const mapMark = (mark) => mark && typeof mark === 'object' && (mergedStageId(mark.owner_stage) !== mark.owner_stage || mark.rerun_order?.some((id) => mergedStageId(id) !== id))
@@ -140,12 +152,8 @@ export const canonicalStageId = (id) => mergedStageId(LEGACY_STAGE_ALIASES[id] ?
 
 // The tactical design flow runs after the requirements flow (bounded-context fixes requirements.md), one stage per step. Every stage fills its own
 // section of the plan set's tactical-design.md, so the runner commits and stores them alike.
-export const TACTICAL_DESIGN_STAGES = Object.freeze([
-  WORKTREE_STAGE.DOMAIN_MODEL,
-  WORKTREE_STAGE.AGGREGATE_DESIGN,
-  WORKTREE_STAGE.APPLICATION_SERVICE,
-  WORKTREE_STAGE.CONTEXT_BOUNDARY,
-]);
+// ADR-016 D3b: the four former stages run as the parts of one stage.
+export const TACTICAL_DESIGN_STAGES = Object.freeze([WORKTREE_STAGE.TACTICAL_DESIGN]);
 
 // This independent flow follows completed tactical design. It is deliberately not part of PRE_SPEC_STAGES:
 // restarting requirements must never restore or remove application code. The settled decisions (technology, UI handoff,
@@ -217,18 +225,20 @@ const MERGES = Object.freeze([
   { survivor: WORKTREE_STAGE.CONTEXT_BOUNDARY, absorbed: WORKTREE_STAGE.INTEGRATION_DESIGN, reopened_for: MERGED_INTEGRATION_REOPEN, reason: 'merged_integration_design' },
 ]);
 export function legacyMergedStages(stages, now = new Date().toISOString()) {
-  let next = migrateMergedRequirementsStages(stages);
+  // Legacy merges are read on the old part entries before they collapse into tactical-design: a stale part keeps the
+  // merged stage from migrating as completed, so tactical-design runs again.
+  let next = stages;
   for (const { survivor, absorbed, reopened_for, reason } of MERGES) {
     const entry = next?.[survivor];
     if (!isCurrentStage(entry) || entry.merged_duties === true) continue;
     const legacy = next[absorbed];
     if (legacy?.status === 'completed' && legacy.code === 'OK') continue;
-    const rerunOrder = TACTICAL_DESIGN_STAGES.slice(TACTICAL_DESIGN_STAGES.indexOf(survivor)).filter((id, index) => index === 0 || next[id]);
+    const rerunOrder = TACTICAL_DESIGN_PARTS.slice(TACTICAL_DESIGN_PARTS.indexOf(survivor)).filter((id, index) => index === 0 || next[id]);
     const mark = { owner_stage: survivor, blocked_stage: rerunOrder.at(-1), reopened_for, rerun_order: rerunOrder, marked_at: now, reason };
     next = { ...next, [survivor]: { ...entry, stale: mark } };
     for (const id of rerunOrder.slice(1)) if (isCurrentStage(next[id])) next[id] = { ...next[id], stale: mark };
   }
-  return next;
+  return migrateMergedRequirementsStages(next);
 }
 
 export function tacticalImplementationOrderViolation(stages, stageId) {

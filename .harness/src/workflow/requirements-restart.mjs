@@ -4,7 +4,7 @@ import { createReadStream } from 'node:fs';
 import { mkdir, readdir, readFile, readlink, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
-import { PRE_SPEC_STAGES, TACTICAL_DESIGN_STAGES, nextRequiredPreSpecStage } from './worktree-stages.mjs';
+import { PRE_SPEC_STAGES, TACTICAL_DESIGN_STAGES, nextRequiredPreSpecStage, stageCovers } from './worktree-stages.mjs';
 import { isTacticalClassDiagram, restartDocuments } from './stage-commit.mjs';
 import { planSetDocument, readContextDesign } from './domain-model-gate.mjs';
 import { parseWorktreeRecord, recordWorktreeStage } from './worktrees.mjs';
@@ -37,7 +37,7 @@ export async function restartRequirements({ root, session, stageId }) {
       }
     }
     if (git('status', '--porcelain', '--untracked-files=all').trim()) throw new Error('Restart requires a clean project worktree and index');
-    const verification = stageId === 'context-boundary'
+    const verification = stageCovers(stageId, 'context-boundary')
       && readContextDesign((await planSetDocument(root, record.plan_set_id, 'tactical-design.md')).text) !== null;
     const history = git('log', '--format=%H%x09%s').trim().split('\n').map((line) => line.split('\t'));
     const target = `${stageId}: ${record.plan_set_id}`;

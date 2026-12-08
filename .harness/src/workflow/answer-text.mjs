@@ -99,11 +99,11 @@ export function resolveApproval(state, text, { root = null } = {}) {
   const pendingId = Object.keys(stages).find((id) => ['action_required', 'waiting'].includes(stages[id]?.status) && /_REVISION_REQUIRED$/.test(stages[id].code || '') && isCurrentResult(stages[id]));
   const pending = pendingId && stages[pendingId];
   if (pending) return { error: `${pendingId} 단계가 ${pending.code}로 수정을 기다리는 중이라 승인 요청이 아닙니다. 이 답변을 승인으로 처리하지 않았고 아무것도 시작하지 않았습니다. 먼저 그 단계의 result.summary(harness-context.mjs의 stages.${pendingId}.summary, 전체는 ${pending.result_ref || 'result_ref'})를 사용자에게 보여 주고, 무엇이 충돌하는지 사용자가 직접 정한 답을 받은 뒤 소유 단계를 다시 시작하세요.` };
-  if (done('requirements') && !started('domain-model')) {
+  if (done('requirements') && !started('tactical-design')) {
     // An approval of requirements that today's rules would refuse is never recorded: it reopens requirements-fix instead.
     const recheck = root ? recheckRequirementsBeforeApproval({ root, state }) : null;
     if (recheck?.applies && !recheck.ok) return { stageId: recheck.owner_stage, args: ['--stage-id', recheck.owner_stage, '--feedback', requirementsRecheckFeedback(recheck)], reopen: 'requirements', notice: recheck.notice_ko, errors: recheck.errors };
-    return { stageId: 'domain-model', args: ['--stage-id', 'domain-model', '--requirements-approved', 'true', '--approval-answer', quoted], approval: 'requirements' };
+    return { stageId: 'tactical-design', args: ['--stage-id', 'tactical-design', '--requirements-approved', 'true', '--approval-answer', quoted], approval: 'requirements' };
   }
   if (done('to-ticket') && !started('tracker-publish')) return { stageId: 'tracker-publish', args: ['--stage-id', 'tracker-publish', '--publication-approved', 'true', '--approval-answer', quoted], approval: 'publication' };
   const design = pendingDesignApproval(stages);
