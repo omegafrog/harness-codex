@@ -223,7 +223,7 @@ test('installed consumers get the stakeholder tools and stage guides, and Git ke
   assert.match(git('status', '--short', '--untracked-files=all'), /\?\? docs\/domain\/stakeholders\/SH-01\.md/);
 });
 
-test('stakeholder-analysis runs as a workflow stage that the next flow stage accepts as its previous stage', async (t) => {
+test('the merged discover stage writes stakeholder-analysis.md as a workflow stage that the next flow stage accepts as its previous stage', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'stakeholder-stage-'));
   const primary = join(directory, 'main');
   const sessionId = randomUUID();
@@ -254,10 +254,10 @@ test('stakeholder-analysis runs as a workflow stage that the next flow stage acc
   const treeGit = gitIn(workspace);
 
   // Preparing the stage needs no workflow manifest: the stage id is the skill id, and the request is its scope.
-  const prepared = invoke(workspace, 'harness-prepare-input.mjs', ['--verbose', '--stage-id', 'stakeholder-analysis']);
-  assert.equal(prepared.input.skill, 'stakeholder-analysis');
+  const prepared = invoke(workspace, 'harness-prepare-input.mjs', ['--verbose', '--stage-id', 'discover']);
+  assert.equal(prepared.input.skill, 'discover');
   assert.equal(prepared.input.scope, request);
-  assert.equal(prepared.input.context.stage_id, 'stakeholder-analysis');
+  assert.equal(prepared.input.context.stage_id, 'discover');
   assert.equal(prepared.input.context.plan_set_id, undefined, 'the stored input derives the plan set from worktree.json');
   const executionId = prepared.input.execution_id;
   const base = ['--root', workspace, '--worktree-ref', tree.worktree_ref, '--execution-id', executionId];
@@ -265,7 +265,7 @@ test('stakeholder-analysis runs as a workflow stage that the next flow stage acc
   assert.equal(started.agent_profile, 'workflow_stage');
   assert.equal(started.binding.model_tier, 'implementation');
   assert.equal(started.binding.model, 'codex-implementation');
-  assert.equal(started.guide, join(workspace, '.harness/internal-skills/stakeholder-analysis/GUIDE.md'));
+  assert.equal(started.guide, join(workspace, '.harness/internal-skills/discover/GUIDE.md'));
   const schema = JSON.parse(await readFile(started.schema_path, 'utf8'));
   assert.ok(schema.properties.result.properties.questions, 'the stage can return its user questions');
   invoke(workspace, 'harness-native-stage.mjs', ['bind', ...base, '--agent-id', 'facilitator-1']);
@@ -278,22 +278,22 @@ test('stakeholder-analysis runs as a workflow stage that the next flow stage acc
   await mkdir(join(workspace, 'docs/domain/stakeholders'), { recursive: true });
   await writeFile(join(workspace, artifactPath), stakeholderAnalysisDocument(request));
   await writeFile(join(workspace, 'docs/domain/stakeholders/SH-01.md'), formatCard({ id: 'SH-01', role: '작성자', goals: ['내 글을 지운다'] }));
-  const completed = { schema_version: 1, skill: 'stakeholder-analysis', status: 'completed', code: 'OK', result: { schema_version: 1, skill: 'stakeholder-analysis', status: 'completed', code: 'OK', summary: 'CAND 1건 채택', artifacts: [{ base: 'workspace', path: artifactPath, kind: 'stakeholder_analysis', sha256: '0'.repeat(64) }], questions: [], review_request: null, owner_stage: null, dependency_gap: null } };
+  const completed = { schema_version: 1, skill: 'discover', status: 'completed', code: 'OK', result: { schema_version: 1, skill: 'discover', status: 'completed', code: 'OK', summary: 'CAND 1건 채택', artifacts: [{ base: 'workspace', path: artifactPath, kind: 'stakeholder_analysis', sha256: '0'.repeat(64) }], questions: [], review_request: null, owner_stage: null, dependency_gap: null } };
   await writeFile(started.output_path, JSON.stringify(completed));
   const finished = invoke(workspace, 'harness-native-stage.mjs', ['finish', ...base]);
   assert.equal(finished.status, 'completed');
   assert.equal(finished.code, 'OK');
   assert.deepEqual(treeGit('show', '--name-only', '--format=', 'HEAD').trim().split('\n'), [artifactPath]);
-  assert.equal(treeGit('log', '-1', '--format=%s').trim(), `stakeholder-analysis: ${planSetId}`);
+  assert.equal(treeGit('log', '-1', '--format=%s').trim(), `discover: ${planSetId}`);
   assert.match(treeGit('status', '--short', '--untracked-files=all'), /\?\? docs\/domain\/stakeholders\/SH-01\.md/, 'the runner leaves the project-owned card alone');
 
   // The next flow stage follows the completed stage and receives the document as an input reference; the retired spec-me is refused outright.
   const premature = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-prepare-input.mjs'), '--stage-id', 'spec-me'], { cwd: workspace, encoding: 'utf8' });
   assert.notEqual(premature.status, 0);
   assert.match(premature.stderr, /spec-me has been removed/);
-  const next = invoke(workspace, 'harness-prepare-input.mjs', ['--verbose', '--stage-id', 'subdomain-candidates']);
-  assert.equal(next.input.skill, 'subdomain-candidates');
-  assert.equal(next.input.context.transition.from_stage, 'stakeholder-analysis');
+  const next = invoke(workspace, 'harness-prepare-input.mjs', ['--verbose', '--stage-id', 'requirements']);
+  assert.equal(next.input.skill, 'requirements');
+  assert.equal(next.input.context.transition.from_stage, 'discover');
   assert.equal(next.input.context.transition.code, 'OK');
   assert.ok(next.input.input_refs.some((reference) => reference.base === 'workspace' && reference.path === artifactPath && reference.kind === 'stakeholder_analysis'));
   assert.ok(existsSync(join(workspace, artifactPath)));
