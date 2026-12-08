@@ -60,11 +60,21 @@ try {
     const candidates = provider === 'claude-code' ? ['.claude/skills/orchestrator/SKILL.md', '.codex/skills/orchestrator/SKILL.md'] : ['.codex/skills/orchestrator/SKILL.md'];
     const orchestrator = candidates.map((path) => join(ctx.root, path)).find(existsSync) || join(ctx.root, candidates[0]);
     const composer = join(ctx.root, '.harness/internal-skills/workflow-compose/GUIDE.md');
+    // A runner ask left pending by `harness.mjs next` on the primary checkout (next-pending.json) is what the user's turn answers:
+    // it outranks unrelated inspect_required issues, which stay listed.
+    const pending = read(join(observed.primary_workspace_root || ctx.root, '.io/runtime/orchestrator/next-pending.json'));
+    const pendingAsk = pending && typeof pending === 'object' ? {
+      ...(pending.code ? { code: pending.code } : {}), ...(pending.stage_id ? { stage_id: pending.stage_id } : {}), ...(pending.request ? { request: pending.request } : {}),
+      questions: (pending.questions || []).map((question) => ({ id: question.question_id ?? question.id, title: question.title, options: (question.options || []).map((option) => option.label ?? option.id) })),
+    } : null;
     routing = {
+      ...(pendingAsk ? { pending_ask: pendingAsk } : {}),
       provider, session_id: sessionId, session_verified: Boolean(sessionId),
       workspace_root: ctx.root, primary_workspace_root: observed.primary_workspace_root, worktree_ref: ctx.worktree_ref, decision_hint: observed.decision_hint,
       current_stage: progress?.current_stage || null, workflow_status: progress?.status || null,
-      next: startup.startupProcedure({ observed, progress, orchestrator, composer, provider }),
+      next: pendingAsk
+        ? "The user's message answers this pending_ask: do not ask for a request. Pass the user's message verbatim with `node .harness/scripts/harness.mjs next --request '<user message>'` from the primary checkout."
+        : startup.startupProcedure({ observed, progress, orchestrator, composer, provider }),
       ...(observed.linked_worktrees?.length ? { linked_worktrees: observed.linked_worktrees } : {}),
       ...(observed.worktree_candidates?.length ? { candidates: observed.worktree_candidates, omitted_candidates: observed.omitted_worktree_candidate_count || undefined } : {}),
       ...(observed.issues?.length ? { issues: observed.issues } : {}),
@@ -132,7 +142,7 @@ try {
   const next = recoveryNext || (foreign ? takeoverStep(foreign) : handoffNext || revalidationNext);
   if (entryMode) {
     const resuming = routing.decision_hint === 'resume_candidate' && routing.session_verified;
-    output({ ...routing, next: (resuming && next) || routing.next, ...(resuming && next && requirementsDefaults.length ? { defaults_ko: requirementsDefaults } : {}) });
+    output({ ...routing, next: (!routing.pending_ask && resuming && next) || routing.next, ...(resuming && next && requirementsDefaults.length ? { defaults_ko: requirementsDefaults } : {}) });
   } else {
     const stages = Object.fromEntries(Object.entries(state?.stages || {}).map(([id, stage]) => {
       const result = stage.result_ref ? read(join(ctx.root, '.io', stage.result_ref)) : null;

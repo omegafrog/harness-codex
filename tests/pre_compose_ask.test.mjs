@@ -79,3 +79,18 @@ test('a fresh session passing other text gets the pending ask back marked as the
   assert.equal(asked.conversation.last_ask.request, REQUEST);
   assert.match(asked.instruction, /reply/);
 });
+
+// E2E 2026-12-08 finding 3: a fresh session runs only `harness-context.mjs --entry`; it must see the pending ask and be told
+// to pass the user's message to `next --request`, even when an unrelated worktree reports a record mismatch.
+test('entry routing shows the pending ask and routes the user message to next --request', async (t) => {
+  const { primary } = await consumerWorkflow(t, REQUEST);
+  assert.equal(harness(primary, ['next', '--request', REQUEST]).kind, 'ask');
+  const run = spawnSync(process.execPath, [join(primary, '.harness/scripts/harness-context.mjs'), '--entry'], { cwd: primary, encoding: 'utf8', env: { ...clean, CODEX_THREAD_ID: randomUUID() } });
+  assert.equal(run.status, 0, run.stderr || run.stdout);
+  const entry = JSON.parse(run.stdout);
+  assert.equal(entry.pending_ask?.code, 'WORKTREE_CHOICE', run.stdout);
+  assert.equal(entry.pending_ask.request, REQUEST);
+  assert.ok(entry.pending_ask.questions[0].options.every((option) => typeof option === 'string'));
+  assert.match(entry.next, /next --request/);
+  assert.ok(run.stdout.length < 4000, `entry stays small: ${run.stdout.length}`);
+});

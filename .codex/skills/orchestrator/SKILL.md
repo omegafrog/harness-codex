@@ -10,7 +10,7 @@ main_session: true
 
 ## 현재 요청에 맞는 경로
 
-신규 요청이나 재개 시 현재 디렉터리에서 `node .harness/scripts/harness-context.mjs --entry`를 실행한다. 맞는 `next`가 있으면 우선한다. 필요한 세션이 `session_verified: false`이면 대화를 확인할 수 없다고 알리고 멈춘다.
+신규 요청이나 재개 시 현재 디렉터리에서 `node .harness/scripts/harness-context.mjs --entry`를 실행한다. 맞는 `next`가 있으면 우선한다. 출력에 `pending_ask`가 있으면 이번 사용자 턴 문장이 그 질문의 답이므로 요청을 다시 묻지 말고 원문 그대로 `node .harness/scripts/harness.mjs next --request '<사용자 메시지>'`로 넘긴다. 필요한 세션이 `session_verified: false`이면 대화를 확인할 수 없다고 알리고 멈춘다.
 
 사용자가 활성 workflow의 특정 단계를 다시 열거나 수정하라고 하면 [workflow-rewind](../workflow-rewind/SKILL.md)를 따른다(`references/coordination.md`).
 
