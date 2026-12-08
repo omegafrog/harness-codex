@@ -12,7 +12,7 @@ import { FRONTEND_DESIGN_OWNER, frontendDesignHandoffNext } from './frontend-des
 import { summarizeReplySearch } from './approval-search.mjs';
 import { runtimeAgentProvider } from './agent-config.mjs';
 import { MAX_WORKER_REPAIRS, recordedEnvelopeOfStage } from './claude-stage-dispatch.mjs';
-import { withFix } from './gate-error.mjs';
+import { GATE_ERROR_CODES, withFix } from './gate-error.mjs';
 import { FORMAT_ERROR_LIMIT, FORMAT_EXPECTED_LIMIT, clipRejection, formatErrorsText } from './gate-rejection-clip.mjs';
 
 const NATIVE = 'node .harness/scripts/harness-native-stage.mjs';
@@ -391,7 +391,8 @@ export function stageEnvelope(finished) {
   const summary = lines(result.summary, approval ? 12 : SUMMARY_LINES, approval && !TACTICAL_DESIGN_STAGES.includes(finished.stage_id) ? 400 : SUMMARY_WIDTH);
   return {
     status: finished.status,
-    code: finished.code,
+    // ADR-016 D4: a gate code never reaches the orchestrator; the result code (OK, REVIEW_REQUIRED, ...) stays.
+    ...(finished.code && !Object.hasOwn(GATE_ERROR_CODES, finished.code) ? { code: finished.code } : {}),
     stage_id: finished.stage_id,
     execution_id: finished.execution_id,
     ...(summary.length ? { summary } : {}),

@@ -7,7 +7,8 @@ import { mkdir, mkdtemp, readFile, readdir, utimes, writeFile } from 'node:fs/pr
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { explainError, finishNext, priorRequirementsApproval, withDispatchHint } from '../.harness/src/workflow/stage-cli.mjs';
-import { extractSubmission, inlineSchema, parseStageCall, shellSplit, unfinishedTranscriptSubagents } from '../.harness/src/workflow/claude-stage-dispatch.mjs';
+import { envelopeOf, extractSubmission, inlineSchema, parseStageCall, shellSplit, unfinishedTranscriptSubagents } from '../.harness/src/workflow/claude-stage-dispatch.mjs';
+import { GATE_ERROR_CODES } from '../.harness/src/workflow/gate-error.mjs';
 import { parseYaml } from '../.harness/src/eval/yaml.mjs';
 import { consumerWorkflow, stakeholderAnalysisDocument } from './support/consumer-workflow.mjs';
 import { PRE_SPEC_STAGES, TACTICAL_IMPLEMENTATION_STAGES } from '../.harness/src/workflow/worktree-stages.mjs';
@@ -564,4 +565,19 @@ test('the worker transcript directory lists only the worker\'s unfinished sub-ag
   assert.deepEqual(unfinishedTranscriptSubagents({ transcriptPath, agentId: 'worker1' }), [{ agent_id: 'child-run', agent_type: 'code_researcher' }]);
   await meta('child-run', { parentAgentId: 'worker1', agentType: 'code_researcher', finished: true });
   assert.deepEqual(unfinishedTranscriptSubagents({ transcriptPath, agentId: 'worker1' }), []);
+});
+
+test('envelopeOf never hands the orchestrator a gate code (ADR-016 D4)', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-envelope-'));
+  const record = { root, stage_id: 'to-ticket', execution_id: 'exec-1' };
+  const noGateCode = (envelope) => {
+    const text = JSON.stringify(envelope);
+    for (const code of Object.keys(GATE_ERROR_CODES)) assert.ok(!text.includes(code), `${code} reached the orchestrator: ${text}`);
+  };
+  const [code] = Object.keys(GATE_ERROR_CODES);
+  noGateCode(await envelopeOf({ status: 1, err: { code, error: `${code}: tickets.json item fails`, why: `${code} detail` } }, record));
+  noGateCode(await envelopeOf({ status: 0, out: { status: 'failed', code, stage_id: 'to-ticket', execution_id: 'exec-1', result: { summary: 'x' } } }, record));
+  const ok = await envelopeOf({ status: 0, out: { status: 'completed', code: 'OK', stage_id: 'to-ticket', execution_id: 'exec-1', result: {} } }, record);
+  assert.equal(ok.code, 'OK');
+  noGateCode(ok);
 });

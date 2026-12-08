@@ -456,7 +456,7 @@ function repairReason(run) {
 
 const repairable = (run) => ['format_error', 'gate_error', 'output_missing'].includes(run.out?.status) || (run.status !== 0 && WORKER_REPAIRABLE.has(run.err?.code));
 
-async function envelopeOf(run, record) {
+export async function envelopeOf(run, record) {
   const { stageEnvelope } = await import('./stage-cli.mjs');
   const out = run.out;
   if (run.status === 0 && out?.code && out.status) return stageEnvelope({ ...out, stage_id: out.stage_id || record.stage_id });
