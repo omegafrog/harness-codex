@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -132,7 +132,7 @@ test('installed stage accepts changed documents while preserving review snapshot
     execFileSync('git', ['init', '-q', root]);
     await protectLocalInstallArtifacts(root, sourceRoot);
     const managedAssets = await discoverManagedAssetPaths(sourceRoot);
-    assert.ok(managedAssets.includes('.codex/agents/tracker_publisher.toml'));
+    assert.equal(managedAssets.includes('.codex/agents/tracker_publisher.toml'), false, 'the retired publisher profile is not installed');
     assert.ok(managedAssets.includes('.harness/scripts/harness-native-stage.mjs'));
     assert.ok(managedAssets.includes('.claude/harness/scripts/harness-claude-orchestrator.mjs'));
     assert.ok(managedAssets.includes('.harness/scripts/harness-output-schema.mjs'));
@@ -144,7 +144,7 @@ test('installed stage accepts changed documents while preserving review snapshot
     assert.ok(managedAssets.includes('.claude/harness/providers/claude-code.mjs'));
     assert.ok(managedAssets.includes('.claude/agents/spec_reviewer.md'));
     assert.ok(managedAssets.includes('.claude/skills/orchestrator/SKILL.md'));
-    assert.ok(managedAssets.includes('.harness/internal-skills/tracker-publish/GUIDE.md'));
+    assert.equal(managedAssets.includes('.harness/internal-skills/tracker-publish/GUIDE.md'), false, 'the retired publisher GUIDE is not installed');
     await updateProject({ sourceRoot, targetRoot: root, initialize: true });
     await updateProject({ sourceRoot, targetRoot: root });
     for (const path of ['.harness/internal-skills/technology-selection/GUIDE.md', '.codex/skills/orchestrator/references/workflow-map.md', '.harness/schemas/return.schema.json']) {
@@ -431,61 +431,25 @@ test('installed to-ticket uses skill binding and records a fresh review against 
 
     const installedRuntime = `file://${join(root, '.harness/src/workflow')}`;
     const { loadNamedWorkflow } = await import(`${installedRuntime}/loader.mjs`);
-    const { resolveSkillBinding, resolveWorkflowStage, resolveAgentSandbox, validateSkillInput } = await import(`${installedRuntime}/stage-runtime.mjs`);
+    const { resolveSkillBinding, resolveWorkflowStage, resolveAgentSandbox } = await import(`${installedRuntime}/stage-runtime.mjs`);
     const session = join(root, '.io');
     await mkdir(session, { recursive: true });
-    const publishInput = { schema_version: 1, execution_id: 'publish-1', skill: 'tracker-publish', scope: 'publish', input_refs: [], workspace_root: root, session_directory: session, context: {} };
-    await assert.rejects(validateSkillInput({ root, input: publishInput }), /User publication approval is required/);
-    await assert.rejects(validateSkillInput({ root, input: { ...publishInput, context: { publication_approved: false } } }), /User publication approval is required/);
-    await validateSkillInput({ root, input: { ...publishInput, context: { publication_approved: true } } });
     const { prepareStageInput } = await import(`${installedRuntime}/stage-input.mjs`);
     await mkdir(join(session, 'runtime/orchestrator'), { recursive: true });
     const statePath = join(session, 'runtime/orchestrator/state.json');
     const settled = Object.fromEntries([...TACTICAL_DESIGN_STAGES, 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data'].map((stage) => [stage, { status: 'completed', code: 'OK', merged_duties: true }]));
-    await writeFile(statePath, JSON.stringify({ schema_version: 1, stages: { 'workflow-compose': { status: 'completed' }, ...settled, 'to-ticket': { status: 'running' } } }));
-    // The flow order comes first; once to-ticket completed, the user's own approval is what publishing needs.
-    await assert.rejects(prepareStageInput({ root, session, stageId: 'tracker-publish' }), /tracker-publish cannot start before to-ticket/);
-    await assert.rejects(prepareStageInput({ root, session, stageId: 'tracker-publish', publicationApproved: true }), /tracker-publish cannot start before to-ticket/);
+    // ADR-016 D3c: the runner publishes after the user approves the completed to-ticket; no stage can be prepared for it.
     await writeFile(statePath, JSON.stringify({ schema_version: 1, stages: { 'workflow-compose': { status: 'completed' }, ...settled, 'to-ticket': { status: 'completed', code: 'OK', finished_at: new Date().toISOString() } } }));
-    await assert.rejects(prepareStageInput({ root, session, stageId: 'tracker-publish' }), /user publication approval are required/);
-    await assert.rejects(prepareStageInput({ root, session, stageId: 'tracker-publish', publicationApproved: true }), /Publication approval answer was not recorded/);
-    await assert.rejects(prepareStageInput({ root, session, stageId: 'tracker-publish', publicationApproved: true, approvalAnswer: '발행하세요' }), /Publication approval answer was not recorded/);
+    await assert.rejects(prepareStageInput({ root, session, stageId: 'tracker-publish', publicationApproved: true }), /tracker-publish has been removed/);
     const workflow = await loadNamedWorkflow('to-ticket', { root });
-    assert.deepEqual(workflow.stages.map(({ id }) => id), ['to-ticket', 'tracker-publish', 'plan-pr']);
-    assert.deepEqual(workflow.stages[1].needs, ['to-ticket']);
-    // Commit 99e21289 moved the ticket stages to the implementation tier (ADR-016 D15); other stages stay unpinned.
-    assert.deepEqual(workflow.stages.filter((stage) => Object.hasOwn(stage, 'model_tier')).map(({ id, model_tier }) => [id, model_tier]), [['to-ticket', 'implementation'], ['tracker-publish', 'implementation']]);
+    assert.deepEqual(workflow.stages.map(({ id }) => id), ['to-ticket', 'plan-pr']);
+    // Commit 99e21289 moved the ticket stage to the implementation tier (ADR-016 D15); other stages stay unpinned.
+    assert.deepEqual(workflow.stages.filter((stage) => Object.hasOwn(stage, 'model_tier')).map(({ id, model_tier }) => [id, model_tier]), [['to-ticket', 'implementation']]);
     assert.equal((await resolveSkillBinding({ root, skill: 'to-ticket', workflow: 'to-ticket', stage: 'to-ticket' })).model_tier, 'implementation');
-    assert.equal((await resolveSkillBinding({ root, skill: 'tracker-publish', workflow: 'to-ticket', stage: 'tracker-publish' })).model_tier, 'implementation');
-    const publisherProfile = await readFile(join(root, '.codex/agents/tracker_publisher.toml'), 'utf8');
-    assert.match(publisherProfile, /dedicated tracker publisher/);
-    assert.match(publisherProfile, /sandbox_mode = "danger-full-access"/);
     assert.deepEqual(await resolveAgentSandbox({ root, input: { skill: 'to-ticket' }, workflow: 'to-ticket', stage: 'to-ticket' }), { profile: 'to_ticket', sandbox: 'workspace-write' });
-    assert.deepEqual(await resolveAgentSandbox({ root, input: { skill: 'tracker-publish' }, workflow: 'to-ticket', stage: 'tracker-publish' }), { profile: 'tracker_publisher', sandbox: 'danger-full-access' });
-    const inferredStage = await resolveWorkflowStage({ root, input: { skill: 'tracker-publish', context: { stage_id: 'tracker-publish' } } });
-    // The tactical flow and the plan-and-publish scope declare the ticket stages identically, so either resolves them.
-    assert.deepEqual(inferredStage, { workflow: 'tactical-to-code', stage: 'tracker-publish' });
     assert.deepEqual(await resolveWorkflowStage({ root, input: { skill: 'to-ticket', context: { stage_id: 'to-ticket' } } }), { workflow: 'tactical-to-code', stage: 'to-ticket' });
-    assert.deepEqual(await resolveAgentSandbox({ root, input: { skill: 'tracker-publish' }, workflow: 'tactical-to-code', stage: 'tracker-publish' }), { profile: 'tracker_publisher', sandbox: 'danger-full-access' });
-    await assert.rejects(resolveWorkflowStage({ root, input: { skill: 'tracker-publish', context: { stage_id: 'to-ticket' } }, workflow: 'to-ticket', stage: 'tracker-publish' }), /does not match the execution input/);
-    assert.equal((await resolveSkillBinding({ root, skill: 'tracker-publish', ...inferredStage })).model_tier, 'implementation');
-    assert.deepEqual(await resolveAgentSandbox({ root, input: { skill: 'tracker-publish' }, ...inferredStage }), { profile: 'tracker_publisher', sandbox: 'danger-full-access' });
-    await assert.rejects(resolveWorkflowStage({ root, input: { skill: 'tracker-publish', context: { stage_id: 'missing-stage' } } }).then((stage) => resolveAgentSandbox({ root, input: { skill: 'tracker-publish' }, ...stage })), /only as the tracker-publish stage of the to-ticket or tactical-to-code workflow/);
-    const workflowDir = join(root, '.harness/workflows');
-    const duplicateWorkflow = join(workflowDir, 'to-ticket-copy.yaml');
-    const toTicketManifest = await readFile(join(workflowDir, 'to-ticket.yaml'), 'utf8');
-    await writeFile(duplicateWorkflow, toTicketManifest.replace('id: to-ticket\n', 'id: to-ticket-copy\n'));
-    assert.equal((await resolveWorkflowStage({ root, input: { skill: 'tracker-publish', context: { stage_id: 'tracker-publish' } } })).stage, 'tracker-publish', 'an identical declaration is no ambiguity');
-    await writeFile(duplicateWorkflow, toTicketManifest.replace('id: to-ticket\n', 'id: to-ticket-copy\n').replace('skill: tracker-publish\n    model_tier: implementation\n', 'skill: tracker-publish\n    model_tier: low_performance\n'));
-    await assert.rejects(resolveWorkflowStage({ root, input: { skill: 'tracker-publish', context: { stage_id: 'tracker-publish' } } }), /Workflow stage is ambiguous/);
-    await rm(duplicateWorkflow);
-    const toTicketInstructions = await readFile(join(root, '.harness/internal-skills/to-ticket/GUIDE.md'), 'utf8');
-    assert.match(toTicketInstructions, /separate `tracker-publish` workflow stage/);
-    const publisherInstructions = await readFile(join(root, '.harness/internal-skills/tracker-publish/GUIDE.md'), 'utf8');
-    assert.match(publisherInstructions, /dedicated workflow stage/);
-    assert.match(publisherInstructions, /provider's conversation transcript after `to-ticket` finished/);
-    const publishInstructions = await readFile(join(root, '.harness/internal-skills/to-ticket/references/github-batch-publish.md'), 'utf8');
-    assert.match(publishInstructions, /별도 `tracker-publish` 단계/);
+    await assert.rejects(access(join(root, '.harness/internal-skills/tracker-publish/GUIDE.md')), /ENOENT/);
+    await assert.rejects(access(join(root, '.codex/agents/tracker_publisher.toml')), /ENOENT/);
     const installedReviewSchema = await readJson(join(root, '.harness/internal-skills/plan-review/review-record.schema.json'));
     assert.deepEqual(installedReviewSchema.required, ['schema_version', 'attempt_id', 'plan_set_id', 'reviewer_id', 'author_ids', 'fork_turns', 'verdict', 'findings']);
 
@@ -559,8 +523,6 @@ test('installed to-ticket uses skill binding and records a fresh review against 
     assert.match(status, /\.harness\/agents\/EXEC\.md/);
     assert.match(status, /\.harness\/application-note\.md/);
     assert.doesNotMatch(status, /\.codex\/agents\/tracker_publisher\.toml|\.harness\/internal-skills\/(to-ticket|tracker-publish)\/|\.harness\/scripts\/harness-plan-review\.mjs|\.harness\/src\/workflow\/plan-review\.mjs|\.io\/runtime\/reviews/);
-    assert.match(execFileSync('git', ['check-ignore', '-v', '.codex/agents/tracker_publisher.toml'], { cwd: root, encoding: 'utf8' }), /\.codex/);
-    assert.match(execFileSync('git', ['check-ignore', '-v', '.harness/internal-skills/tracker-publish/GUIDE.md'], { cwd: root, encoding: 'utf8' }), /\.harness\/internal-skills/);
     assert.match(execFileSync('git', ['check-ignore', '-v', '.io/runtime/reviews/result.json'], { cwd: root, encoding: 'utf8' }), /\.io/);
   } finally {
     await rm(root, { recursive: true, force: true });
