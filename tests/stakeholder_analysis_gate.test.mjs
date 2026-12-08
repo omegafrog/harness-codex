@@ -86,14 +86,14 @@ test('a resume of an analysis published without the table passes; a new or table
 const requirements = (cite = '') => `# 요구사항\n\n## 2. 업무\n\n### BIZ-01 글쓰기 (SD-01)\n\n- 업무 규칙:\n  - INV-01 로그인 없이 쓴다 ${cite}\n- 예외 시나리오:\n  - EX-01 글을 불러오지 못하면 오류를 안내한다\n- 완료 조건:\n  - AC-01 글이 보인다\n\n## 6. 공통\n\n### 6.5 업무 결정 점검\n\n| BIZ | 축 | 대상 | 판정 | 근거 |\n|---|---|---|---|---|\n| BIZ-01 | 입력·출처 | 글 목록 | 확정 | INV-01 |\n| BIZ-01 | 결과 | 전체 | 확정 | AC-01 |\n| BIZ-01 | 대상 판정 | 전체 | 해당 없음 | 모든 글을 같은 방식으로 다루고 고르는 규칙이 없다 |\n| BIZ-01 | 대상 없음 | 전체 | 해당 없음 | 글이 없으면 보여 줄 것이 없어 아무 일도 하지 않는다 |\n| BIZ-01 | 실패 | 글 목록 | 확정 | EX-01 |\n| BIZ-01 | 중복·재실행 | 전체 | 해당 없음 | 같은 글을 다시 올려도 별도 글로 취급하는 업무다 |\n| BIZ-01 | 권한·공개 | 전체 | 확정 | INV-01 |\n| BIZ-01 | 보존·되돌림 | 전체 | 해당 없음 | 글을 되돌리거나 보관하는 동작을 이 업무가 다루지 않는다 |\n\n### 6.6 빈틈 검토\n\n없음 — 검토자가 실행됐고 남은 추측이 없다\n`;
 
 test('requirements-fix and bounded-context cannot complete while an open fact is 미정 or not reflected', async (t) => {
-  const run = (analysis, req = requirements('OPEN-01'), stage = 'requirements-fix') => checkRequirementsDocument({ requirements: req, stage, complete: true, analysis });
+  const run = (analysis, req = requirements('OPEN-01'), stage = 'requirements') => checkRequirementsDocument({ requirements: req, stage, complete: true, analysis });
   assert.equal(run(doc(access)).ok, true);
-  const unresolved = run(doc(access, row('OPEN-02', '권한', '미정')), requirements('OPEN-01'), 'bounded-context');
+  const unresolved = run(doc(access, row('OPEN-02', '권한', '미정')), requirements('OPEN-01'), 'requirements');
   assert.deepEqual(unresolved.errors.map(({ code, owner_stage }) => [code, owner_stage]), [['OPEN_FACT_UNRESOLVED', 'requirements-fix']]);
   assert.match(unresolved.errors[0].message, /USER_DECISION_REQUIRED/);
   assert.deepEqual(run(doc(access), requirements()).errors.map(({ code }) => code), ['OPEN_FACT_NOT_REFLECTED']);
   assert.equal(run(base).ok, true, 'no table, no check');
-  assert.equal(checkRequirementsDocument({ requirements: requirements(), stage: 'requirements-fix', complete: false, analysis: doc(access) }).ok, true, 'only completion checks');
+  assert.equal(checkRequirementsDocument({ requirements: requirements(), stage: 'requirements', complete: false, analysis: doc(access) }).ok, true, 'only completion checks');
 
   const root = await mkdtemp(join(tmpdir(), 'open-facts-req-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -101,12 +101,12 @@ test('requirements-fix and bounded-context cannot complete while an open fact is
   await mkdir(join(root, 'docs/specs', planSetId), { recursive: true });
   await writeFile(join(root, 'docs/specs', planSetId, 'requirements.md'), requirements('OPEN-01'));
   await writeFile(join(root, 'docs/specs', planSetId, 'stakeholder-analysis.md'), doc(access, row('OPEN-02', '권한', '미정')));
-  const verdict = await evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements-fix', context: { plan_set_id: planSetId } }, envelope: { status: 'completed', code: 'OK' } });
+  const verdict = await evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements', context: { plan_set_id: planSetId } }, envelope: { status: 'completed', code: 'OK' } });
   assert.deepEqual(verdict.errors.map(({ code }) => code), ['OPEN_FACT_UNRESOLVED']);
 });
 
 test('the approval request tells the orchestrator to confirm a conditional reply', () => {
-  const next = finishNext({ status: 'completed', code: 'OK', stageId: 'bounded-context', executionId: 'e1', requirementsPresent: true });
+  const next = finishNext({ status: 'completed', code: 'OK', stageId: 'requirements', executionId: 'e1', requirementsPresent: true });
   assert.match(next, /carries a condition or leaves a stated undecided item open, confirm it with the user before sending it as approval/);
   assert.match(next, /Ask whether to approve before tactical design\./);
 });
