@@ -25,7 +25,7 @@ test('solo stages run on the profile without Agent, for every provider, and only
   await writeFile(join(root, '.codex/agents/workflow_stage_solo.toml'), 'name = "workflow_stage_solo"\n');
   for (const skill of SOLO_STAGE_SKILLS) assert.equal(await stageAgentProfile({ root, profile: null, skill, provider: 'claude-code' }), 'workflow_stage_solo', skill);
   for (const skill of SOLO_STAGE_SKILLS) assert.equal(await stageAgentProfile({ root, profile: null, skill, provider: 'codex' }), 'workflow_stage_solo', `${skill} on Codex`);
-  for (const skill of ['stakeholder-analysis', 'event-storming', 'requirements-fix', 'domain-model', 'tactical-technology']) assert.equal(await stageAgentProfile({ root, profile: null, skill, provider: 'claude-code' }), 'workflow_stage', skill);
+  for (const skill of ['stakeholder-analysis', 'event-storming', 'requirements-fix', 'domain-model', 'tactical-technology', 'tactical-design']) assert.equal(await stageAgentProfile({ root, profile: null, skill, provider: 'claude-code' }), 'workflow_stage', skill);
   assert.equal(await stageAgentProfile({ root, profile: 'to_ticket', skill: 'bounded-context', provider: 'claude-code' }), 'to_ticket', 'a declared role is kept');
 });
 
@@ -152,7 +152,7 @@ test('requirements-fix assignments expose exact current and previous draft paths
 
 test('a Codex start writes one 0600 assignment file with the Claude worker content and the Codex submission rules', async (t) => {
   const { workspace } = await consumerWorkflow(t, '게시글 삭제 기능을 추가해줘');
-  const run = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-native-stage.mjs'), 'launch', '--stage-id', 'stakeholder-analysis'], { cwd: workspace, encoding: 'utf8' });
+  const run = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-native-stage.mjs'), 'launch', '--stage-id', 'discover'], { cwd: workspace, encoding: 'utf8' });
   assert.equal(run.status, 0, run.stderr || run.stdout);
   const launched = JSON.parse(run.stdout);
   assert.equal(launched.assignment_path, join(workspace, '.io/runtime/executions', launched.execution_id, 'assignment.md'));
@@ -161,7 +161,7 @@ test('a Codex start writes one 0600 assignment file with the Claude worker conte
   for (const part of ['<guide>', '<input>', '<schema>', '<reference path=']) assert.ok(text.includes(part), part);
   assert.ok(text.includes(`- execution_id: ${launched.execution_id}`));
   const taskName = launched.next.spawn.match(/task_name: "([a-z0-9_]+)"/)[1];
-  assert.match(taskName, /^stakeholder_analysis_[a-z0-9]+$/);
+  assert.match(taskName, /^discover_[a-z0-9]+$/);
   assert.equal(launched.task_name, undefined, 'the task name is only in next.spawn');
   const receive = `node .harness/scripts/harness-native-stage.mjs receive --execution-id ${launched.execution_id} --agent-id '/root/${taskName}'`;
   assert.ok(text.includes(`- agent_id: /root/${taskName}\n- receive_command: ${receive}\n`));
@@ -183,7 +183,7 @@ test('a Codex start writes one 0600 assignment file with the Claude worker conte
   assert.equal(bound.status, 0, bound.stderr || bound.stdout);
   assert.deepEqual(JSON.parse(bound.stdout), { status: 'running', execution_id: launched.execution_id, agent_id: `/root/${taskName}`, receive_command: receive });
   // The Claude prompt is built from the same content: only the submission paragraphs differ.
-  const full = { stage_id: 'stakeholder-analysis', execution_id: launched.execution_id, ...Object.fromEntries(['guide', 'input_path', 'schema_path', 'output_path', 'document_draft_root', 'answers_path'].map((k) => [k, (text.match(new RegExp(`- ${k}: (.+)`)) || [])[1]]).filter(([, v]) => v).map(([k, v]) => [k, join(workspace, v)])) };
+  const full = { stage_id: 'discover', execution_id: launched.execution_id, ...Object.fromEntries(['guide', 'input_path', 'schema_path', 'output_path', 'document_draft_root', 'answers_path'].map((k) => [k, (text.match(new RegExp(`- ${k}: (.+)`)) || [])[1]]).filter(([, v]) => v).map(([k, v]) => [k, join(workspace, v)])) };
   const claude = buildAssignment(workspace, full, { provider: 'claude-code' });
   assert.ok(claude.includes('there is no receive command'));
   assert.doesNotMatch(buildAssignment(workspace, full, { provider: 'claude-code', helpers: helperSpawnBindings(workspace) }), /Helper agents|spawn_agent values/);
