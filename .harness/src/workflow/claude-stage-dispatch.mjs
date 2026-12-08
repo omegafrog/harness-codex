@@ -464,7 +464,10 @@ async function envelopeOf(run, record) {
     return { status: out.status, stage_id: record.stage_id, execution_id: record.execution_id, ...(out.review ? { review: out.review } : {}), ...(out.agent_profile ? { agent_profile: out.agent_profile, binding: out.binding } : {}), next: `${out.status} is a hand-off the orchestrator completes: follow Harness's dispatch.md section "결과 처리" (writer or independent review), then run ${NATIVE} finish --execution-id ${record.execution_id}.` };
   }
   const payload = run.err || out || {};
-  return { status: 'error', code: payload.code || 'HARNESS_ERROR', stage_id: record.stage_id, execution_id: record.execution_id, error: clipText(payload.error || run.stderr || 'finish failed', 400), why: clipText(payload.why, 400), next: payload.next || payload.user_decision || `${NATIVE} inspect --execution-id ${record.execution_id}` };
+  // ADR-016 D4: the orchestrator gets the failure class only; the gate detail goes to the failure-detail log.
+  const { failureClassOf, logFailureDetail, orchestratorFailure } = await import('./orchestrator-failure.mjs');
+  logFailureDetail(record.root || process.cwd(), { stage_id: record.stage_id, execution_id: record.execution_id, code: payload.code || 'HARNESS_ERROR', error: clipText(payload.error || run.stderr || 'finish failed', 400), why: clipText(payload.why, 400) });
+  return orchestratorFailure(failureClassOf(payload, { workerRepairable: WORKER_REPAIRABLE }), { status: 'error', stage_id: record.stage_id, execution_id: record.execution_id });
 }
 
 // -> null (not a dispatched stage worker) | { block: reason } | { recorded: envelope }

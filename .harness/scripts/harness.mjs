@@ -5,6 +5,7 @@
 // Each prints one JSON object of kind spawn | ask | wait | recover | done. It composes the existing stage runner
 // (launch, answer, bind, finish) and never reads the meaning of the user's words.
 import { spawnSync } from 'node:child_process';
+import { FAILURE_CLASS, logFailureDetail, orchestratorFailure } from '../src/workflow/orchestrator-failure.mjs';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -46,7 +47,13 @@ function native(args) {
   return { ok: run.status === 0 && out !== null, out, error: (run.stderr || run.stdout || '').trim().slice(-2000) };
 }
 
-const recover = (code, why, next = 'Fix the cause, then run `node .harness/scripts/harness.mjs next` again.') => ({ kind: 'recover', code, why, next });
+// ADR-016 D4: the orchestrator sees a failure class and a short next step; code and why go to the failure-detail log.
+const USER_DECISION_CODES = new Set(['NO_WORKFLOW', 'STOPPED_BY_USER', 'REPLY_INTENT_REQUIRED', 'ANSWER_FAILED']);
+const recover = (code, why, next) => {
+  logFailureDetail(root, { code, why, next });
+  const cls = USER_DECISION_CODES.has(code) || (code === 'WORKER_FAILED' && next) ? FAILURE_CLASS.USER_DECISION : FAILURE_CLASS.RUNNER_RECOVER;
+  return { kind: 'recover', ...orchestratorFailure(cls) };
+};
 
 function spawnOf(launched) {
   return { kind: 'spawn', execution_id: launched.execution_id, stage_id: launched.stage_id, subagent_type: launched.agent_profile, model: launched.binding?.model ?? null, effort: launched.binding?.reasoning_effort ?? null, prompt: `harness-execution: ${launched.execution_id}` };
@@ -171,7 +178,8 @@ function relaunchAfterGate(stageId, executionId, out) {
   const count = (repairs[stageId] || 0) + 1;
   const summary = gateSummary(out);
   if (count > MAX_WORKER_REPAIRS) {
-    return ask({ stage_id: stageId, code: 'GATE_REPAIR_EXHAUSTED', execution_id: executionId, summary: `${stageId} 단계의 결과가 게이트 검사를 통과하지 못했습니다(새 실행으로 ${MAX_WORKER_REPAIRS}회 재시도). 마지막 거절 사유: ${summary}`, questions: [{ question_id: 'gate-repair', title: '이 단계를 어떻게 할까요?', options: [{ id: 'retry', label: '피드백을 반영해 다시 시도' }, { id: 'stop', label: '중단' }] }], instruction: 'Show the summary and both options in Korean, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent retry` or `node .harness/scripts/harness.mjs reply --text <verbatim> --intent stop`.' });
+    logFailureDetail(root, { code: 'GATE_REPAIR_EXHAUSTED', stage_id: stageId, summary });
+    return ask({ stage_id: stageId, code: 'GATE_REPAIR_EXHAUSTED', execution_id: executionId, failure_class: FAILURE_CLASS.USER_DECISION, summary: `${stageId} 단계의 결과가 게이트 검사를 통과하지 못했습니다(새 실행으로 ${MAX_WORKER_REPAIRS}회 재시도). 거절 상세는 실행 로그에 있습니다.`, questions: [{ question_id: 'gate-repair', title: '이 단계를 어떻게 할까요?', options: [{ id: 'retry', label: '피드백을 반영해 다시 시도' }, { id: 'stop', label: '중단' }] }], instruction: 'Show the summary and both options in Korean, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent retry` or `node .harness/scripts/harness.mjs reply --text <verbatim> --intent stop`.' });
   }
   const failed = native(['fail', '--execution-id', executionId, '--reason', `gate rejected: ${summary}`]);
   if (!failed.ok && readState()?.stages?.[stageId]?.status === 'running') return recover('GATE_RELAUNCH_FAILED', `${stageId}'s rejected execution could not be closed: ${failed.out?.message || failed.error}`);
@@ -291,7 +299,7 @@ async function reply(args) {
 
 // A recover never asks the orchestrator for a tool its lock forbids (ADR-016 D9): its next is harness.mjs next|reply only.
 function guardRecover(result) {
-  if (result?.kind !== 'recover' || result.code === 'NO_WORKFLOW') return result;
+  if (result?.kind !== 'recover') return result;
   const allowed = /harness\.mjs (next|reply)\b/.test(String(result.next)) && !/SendMessage|harness-native-stage|feedback_path|--feedback/.test(String(result.next));
   return allowed ? result : { ...result, next: 'Tell the user what went wrong in Korean; when they want to continue, run `node .harness/scripts/harness.mjs next`.' };
 }

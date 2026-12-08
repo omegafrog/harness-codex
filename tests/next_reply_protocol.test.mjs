@@ -218,7 +218,8 @@ test('after MAX_WORKER_REPAIRS dead workers in a row, next returns recover', asy
   await startClaudeWorker(workspace, step, 'agent-dead-last', [NORMAL_ROW, API_ERROR_ROW], configDir);
   const last = harness(workspace, ['next'], env);
   assert.equal(last.kind, 'recover', JSON.stringify(last));
-  assert.ok(last.code && last.why && last.next);
+  assert.equal(last.failure_class, 'user_decision');
+  assert.ok(last.next && !('code' in last) && !('why' in last));
   assert.doesNotMatch(JSON.stringify(last), /WORKER_API_ERROR|DISPATCH_AGAIN/);
 });
 
@@ -248,7 +249,8 @@ test('a gate-rejected returned worker is relaunched fresh with the gate feedback
   }
   const asked = await reject(step);
   assert.equal(asked.kind, 'ask', JSON.stringify(asked));
-  assert.equal(asked.code, 'GATE_REPAIR_EXHAUSTED');
+  assert.equal(asked.failure_class, 'user_decision');
+  await assertNoGateCode(asked);
   assert.deepEqual(asked.questions[0].options.map((option) => option.id), ['retry', 'stop']);
   const retried = harness(workspace, ['reply', '--text', '다시 시도', '--intent', 'retry']);
   assert.equal(retried.kind, 'spawn', JSON.stringify(retried));
@@ -272,6 +274,41 @@ test('every recover from next names only harness.mjs next or reply as its next s
   }
 });
 
+async function assertNoGateCode(value) {
+  const { GATE_ERROR_CODES } = await import('../.harness/src/workflow/gate-error.mjs');
+  const text = JSON.stringify(value);
+  for (const code of Object.keys(GATE_ERROR_CODES)) assert.ok(!text.includes(code), `${code} leaked: ${text}`);
+}
+
+test('orchestrator failures carry only a class and a next step, never a gate code (ADR-016 D4)', async (t) => {
+  const { failureClassOf, orchestratorFailure } = await import('../.harness/src/workflow/orchestrator-failure.mjs');
+  const { GATE_ERROR_CODES } = await import('../.harness/src/workflow/gate-error.mjs');
+  const code = Object.keys(GATE_ERROR_CODES)[0];
+  const cases = [
+    [{ status: 'gate_error', code, error: `${code}: rejected` }, 'worker_return'],
+    [{ code, error: `${code}: internal` }, 'runner_recover'],
+    [{ code, error: `${code}: decide`, user_decision: 'Ask the user' }, 'user_decision'],
+  ];
+  for (const [payload, expected] of cases) {
+    const envelope = orchestratorFailure(failureClassOf(payload), { status: 'error', stage_id: 's', execution_id: 'e' });
+    assert.equal(envelope.failure_class, expected);
+    assert.match(envelope.next, /harness\.mjs (next|reply)/);
+    await assertNoGateCode(envelope);
+  }
+  const { workspace } = await consumerWorkflow(t, REQUEST);
+  harness(workspace, ['next']);
+  await writeFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), JSON.stringify({ stage_id: 'x', code: 'GATE_REPAIR_EXHAUSTED', execution_id: 'none' }));
+  const decision = harness(workspace, ['reply', '--text', '음', '--intent', 'approve']);
+  assert.equal(decision.failure_class, 'user_decision');
+  const st = await state(workspace);
+  st.stages[st.current_stage] = { ...st.stages[st.current_stage], status: 'running', execution_id: 'missing-exec', native_agent_id: null };
+  await writeFile(join(workspace, '.io/runtime/orchestrator/state.json'), JSON.stringify(st));
+  await writeFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), 'null\n');
+  const stuck = harness(workspace, ['next']);
+  assert.equal(stuck.failure_class, 'runner_recover');
+  for (const result of [decision, stuck]) { assert.ok(!('code' in result) && !('why' in result)); await assertNoGateCode(result); }
+});
+
 test('next reads a state left on an old tactical stage as the merged tactical-design stage (ADR-016 D3b)', async (t) => {
   const { workspace } = await consumerWorkflow(t, REQUEST);
   harness(workspace, ['next']);
@@ -282,6 +319,8 @@ test('next reads a state left on an old tactical stage as the merged tactical-de
   await writeFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), 'null\n');
   const step = harness(workspace, ['next']);
   // Read as aggregate-design the entry would be missing; read as tactical-design the running entry is found.
-  assert.equal(step.code, 'NO_WORKER', JSON.stringify(step));
-  assert.match(step.why, /^tactical-design is running/);
+  assert.equal(step.failure_class, 'runner_recover', JSON.stringify(step));
+  const detail = JSON.parse((await readFile(join(workspace, '.io/runtime/orchestrator/failure-detail.jsonl'), 'utf8')).trim().split('\n').pop());
+  assert.equal(detail.code, 'NO_WORKER');
+  assert.match(detail.why, /^tactical-design is running/);
 });
