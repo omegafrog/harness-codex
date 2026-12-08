@@ -10,7 +10,7 @@ import { updateProject } from '../.harness/src/installer/update.mjs';
 import { runDoctor } from '../.harness/src/doctor/doctor.mjs';
 import { compactFinished, compactQuestions, explainError, extractVerbose, launchResult, spawnInstruction, stageEnvelope } from '../.harness/src/workflow/stage-cli.mjs';
 import { consumerWorkflow, sourceRoot } from './support/consumer-workflow.mjs';
-import { withDecisionContext } from './support/decision-question.mjs';
+import { withDecisionContext, withScopeEffect } from './support/decision-question.mjs';
 import { childRollout, parentRollout, rolloutPath, writeRollout } from './support/codex-subagent-rollout.mjs';
 
 const REQUEST = '게시글 삭제 기능을 추가해줘';
@@ -50,7 +50,7 @@ test('an installed stage honors an explicit model and effort and refuses a misma
   await writeFile(tree.worktree_ref, JSON.stringify(record));
   const { session_id: parentId } = record.agent_sessions.orchestrator;
   const selected = { provider: 'codex', model: 'gpt-6-luna', reasoning_effort: 'medium' };
-  const stage = 'stakeholder-analysis';
+  const stage = 'discover';
   const launched = ok(exec(workspace, NATIVE, ['launch', '--stage-id', stage, '--stage-binding', JSON.stringify(selected)]));
   const { model_tier, ...binding } = launched.binding;
   assert.deepEqual(binding, selected);
@@ -120,17 +120,33 @@ test('the stage commands print only what the next step needs, and --verbose prin
   const flow = await consumerWorkflow(t, REQUEST);
   const { workspace, tree, specPath, runStage, beginStage, submitStage } = flow;
   const analysis = specPath('stakeholder-analysis.md');
-  await runStage('stakeholder-analysis', SKIPPED(analysis));
+  // The legacy start and finish outputs stay available: the workspace, the sandbox, the whole binding and the whole result.
+  const first = ok(exec(workspace, PREPARE, ['--stage-id', 'discover']));
+  const legacyStart = ok(exec(workspace, NATIVE, ['start', '--execution-id', first.execution_id, '--verbose']));
+  assert.equal(legacyStart.workspace, workspace);
+  assert.equal(legacyStart.sandbox, 'workspace-write');
+  assert.equal(legacyStart.binding.skill, 'discover');
+  assert.equal(legacyStart.next, undefined);
+  ok(exec(workspace, NATIVE, ['bind', '--execution-id', first.execution_id, '--agent-id', 'discover-agent']));
+  await submitStage({ stage: 'discover', started: legacyStart }, SKIPPED(analysis));
+  const verbose = ok(exec(workspace, NATIVE, ['finish', '--execution-id', first.execution_id, '--verbose']));
+  assert.equal(verbose.result.schema_version, 1);
+  assert.equal(verbose.result.execution_id, first.execution_id);
+  assert.match(verbose.result.artifacts[0].sha256, /^[0-9a-f]{64}$/);
+  assert.deepEqual(verbose.result.questions, []);
+  assert.equal(verbose.result.review_request, null);
+  assert.deepEqual(Object.keys(verbose), ['status', 'code', 'result_ref', 'result']);
 
-  // prepare: the execution to start, not the stored input.
-  const stage = 'subdomain-candidates';
+  // prepare: the execution to start, not the stored input. requirements receives discover's result.
+  const stage = 'requirements';
   const full = exec(workspace, PREPARE, ['--verbose', '--stage-id', stage]);
   const compact = exec(workspace, PREPARE, ['--stage-id', stage]);
   const verbosePrepared = ok(full), prepared = ok(compact);
   assert.ok(verbosePrepared.input.context.transition.summary && verbosePrepared.input.input_refs.length, 'verbose keeps the whole input');
   assert.deepEqual(Object.keys(prepared), ['status', 'execution_id', 'stage_id', 'from_stage', 'from_code', 'next']);
   assert.equal(prepared.status, 'prepared');
-  assert.equal(prepared.from_stage, 'stakeholder-analysis');
+  assert.equal(prepared.from_stage, 'discover');
+  assert.equal(verbosePrepared.input.context.upstream.find(({ stage_id }) => stage_id === 'discover').result_ref, verbose.result_ref, 'requirements reads discover\'s result');
   assert.equal(prepared.next, `node .harness/scripts/${NATIVE} start --execution-id ${prepared.execution_id}`);
   assert.ok(bytes(compact.stdout) <= 500, `prepare is ${bytes(compact.stdout)} bytes`);
   assert.ok(bytes(compact.stdout) * 3 < bytes(full.stdout), 'prepare is a third of its verbose size or less');
@@ -139,7 +155,7 @@ test('the stage commands print only what the next step needs, and --verbose prin
   const startOutput = exec(workspace, NATIVE, ['start', '--execution-id', prepared.execution_id]);
   const started = ok(startOutput);
   assert.deepEqual(Object.keys(started).sort(), ['agent_profile', 'assignment_path', 'binding', 'guide', 'input_path', 'next', 'output_path', 'schema_path', 'task_name']);
-  assert.equal(started.agent_profile, 'workflow_stage_solo', 'subdomain-candidates is a solo stage');
+  assert.equal(started.agent_profile, 'workflow_stage', 'requirements runs on its own profile');
   assert.deepEqual(Object.keys(started.binding).sort(), ['model', 'model_tier', 'provider', 'reasoning_effort']);
   for (const path of [started.guide, started.input_path, started.schema_path]) assert.ok(existsSync(path), path);
   assert.match(started.next, new RegExp(`bind --execution-id ${prepared.execution_id} --agent-id <agent_id>$`));
@@ -160,32 +176,15 @@ test('the stage commands print only what the next step needs, and --verbose prin
   assert.deepEqual(Object.keys(finished.result), ['summary', 'artifacts']);
   assert.equal(finished.result.summary, SKIP(analysis));
   assert.ok(bytes(finishOutput.stdout) <= 700, `finish is ${bytes(finishOutput.stdout)} bytes`);
-  // A requirements stage before bounded-context continues to the next stage without a per-stage approval.
-  assert.match(finished.next, /harness\.mjs next/);
-  assert.doesNotMatch(finished.next, /--intent approve/);
-
-  // The legacy start output stays available: the workspace, the sandbox and the whole binding.
-  const second = await beginStage('ubiquitous-language');
-  await submitStage(second, { summary: SKIP(analysis), artifacts: [{ path: analysis, kind: 'stakeholder_analysis' }] });
-  const verbose = ok(exec(workspace, NATIVE, ['finish', '--execution-id', second.prepared.input.execution_id, '--verbose']));
-  assert.equal(verbose.result.schema_version, 1);
-  assert.equal(verbose.result.execution_id, second.prepared.input.execution_id);
-  assert.match(verbose.result.artifacts[0].sha256, /^[0-9a-f]{64}$/);
-  assert.deepEqual(verbose.result.questions, []);
-  assert.equal(verbose.result.review_request, null);
-  assert.deepEqual(Object.keys(verbose), ['status', 'code', 'result_ref', 'result']);
-  const third = ok(exec(workspace, PREPARE, ['--stage-id', 'event-storming']));
-  const legacyStart = ok(exec(workspace, NATIVE, ['start', '--execution-id', third.execution_id, '--verbose']));
-  assert.equal(legacyStart.workspace, workspace);
-  assert.equal(legacyStart.sandbox, 'workspace-write');
-  assert.equal(legacyStart.binding.skill, 'event-storming');
-  assert.equal(legacyStart.next, undefined);
+  // requirements closes the requirements flow, so it asks for the user's approval instead of continuing.
+  assert.match(finished.next, /--intent approve/);
+  assert.doesNotMatch(finished.next, /harness\.mjs next/);
 
   // harness-context: a finished stage is one short entry; --verbose is the whole record.
   const context = exec(workspace, 'harness-context.mjs');
   const wide = exec(workspace, 'harness-context.mjs', ['--verbose']);
-  assert.deepEqual(JSON.parse(context.stdout).stages['stakeholder-analysis'], { status: 'completed', code: 'OK' });
-  assert.ok(JSON.parse(wide.stdout).stages['stakeholder-analysis'].summary);
+  assert.deepEqual(JSON.parse(context.stdout).stages.discover, { status: 'completed', code: 'OK' });
+  assert.ok(JSON.parse(wide.stdout).stages.discover.summary);
   assert.ok(bytes(context.stdout) < bytes(wide.stdout) * 0.7, `context is ${bytes(context.stdout)} of ${bytes(wide.stdout)} bytes`);
   assert.equal(JSON.parse(context.stdout).worktree_ref, tree.worktree_ref);
   t.diagnostic(`bytes: prepare ${bytes(compact.stdout)} (verbose ${bytes(full.stdout)}), start ${bytes(startOutput.stdout)} (verbose ${bytes(JSON.stringify(legacyStart))}), finish ${bytes(finishOutput.stdout)}, context ${bytes(context.stdout)} (verbose ${bytes(wide.stdout)})`);
@@ -203,10 +202,10 @@ test('installed consumer: launch prepares and starts a stage in one call, the pr
   assert.match(primaryGit('check-ignore', '-v', '.harness/src/workflow/stage-cli.mjs'), /info\/exclude/);
   assert.equal(await readFile(join(workspace, '.harness/src/workflow/stage-cli.mjs'), 'utf8'), await readFile(join(sourceRoot, '.harness/src/workflow/stage-cli.mjs'), 'utf8'));
 
-  const output = exec(workspace, NATIVE, ['launch', '--stage-id', 'stakeholder-analysis']);
+  const output = exec(workspace, NATIVE, ['launch', '--stage-id', 'discover']);
   const launched = ok(output);
   assert.equal(launched.status, 'launched');
-  assert.equal(launched.stage_id, 'stakeholder-analysis');
+  assert.equal(launched.stage_id, 'discover');
   assert.equal(launched.agent_profile, 'workflow_stage');
   assert.equal(launched.binding.model, 'codex-implementation');
   assert.equal(launched.binding.reasoning_effort, 'medium');
@@ -220,17 +219,17 @@ test('installed consumer: launch prepares and starts a stage in one call, the pr
   assert.ok(bytes(output.stdout) <= 2700, `launch is ${bytes(output.stdout)} bytes`);
   assert.deepEqual(await readdir(join(workspace, '.io/runtime/launch-attempts')), [], 'successful launch removes its temporary receipt');
   const state = JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8'));
-  assert.equal(state.stages['stakeholder-analysis'].status, 'running');
-  assert.equal(state.stages['stakeholder-analysis'].execution_id, launched.execution_id);
-  assert.equal(state.stages['stakeholder-analysis'].native_managed, true);
+  assert.equal(state.stages['discover'].status, 'running');
+  assert.equal(state.stages['discover'].execution_id, launched.execution_id);
+  assert.equal(state.stages['discover'].native_managed, true);
 
   // A second launch of the running stage is refused with the commands that resolve it.
-  const again = refusal(exec(workspace, NATIVE, ['launch', '--stage-id', 'stakeholder-analysis']), 'STAGE_RUNNING');
+  const again = refusal(exec(workspace, NATIVE, ['launch', '--stage-id', 'discover']), 'STAGE_RUNNING');
   assert.ok(again.next.some((step) => step.endsWith(`finish --execution-id ${launched.execution_id}`)));
 
   // The printed commands are the orchestrator's whole protocol: bind with the real agent id, then finish.
   assert.equal(ok(runPrinted(workspace, launched.next.bind, 'analysis-agent')).agent_id, 'analysis-agent');
-  await submitStage({ stage: 'stakeholder-analysis', started: launched }, SKIPPED(analysis));
+  await submitStage({ stage: 'discover', started: launched }, SKIPPED(analysis));
   const finished = ok(runPrinted(workspace, launched.next.finish));
   assert.equal(finished.status, 'completed');
   assert.equal(finished.code, 'OK');
@@ -246,32 +245,28 @@ test('installed consumer: launch prepares and starts a stage in one call, the pr
   assert.equal(primaryGit('status', '--short', '--untracked-files=all').trim(), '');
 
   // The next stage launches from the compact transition, again in one call.
-  const next = ok(exec(workspace, NATIVE, ['launch', '--stage-id', 'subdomain-candidates']));
-  assert.equal(next.from_stage, 'stakeholder-analysis');
+  const next = ok(exec(workspace, NATIVE, ['launch', '--stage-id', 'requirements']));
+  assert.equal(next.from_stage, 'discover');
   assert.equal(next.from_code, 'OK');
   refusal(runPrinted(workspace, next.next.bind, '/root/analysis-agent'), 'FRESH_AGENT_REQUIRED');
   const bound = runPrinted(workspace, next.next.bind);
   assert.equal(bound.status, 0, bound.stderr);
-  // The worker submits after the bind: binding archives any output left before it.
-  await submitStage({ stage: 'subdomain-candidates', started: next }, { summary: SKIP(analysis) });
-  assert.equal(ok(runPrinted(workspace, next.next.finish)).status, 'completed');
-
   // A launch that needs the user instead of a new run (a partial answer batch) reports it and starts nothing.
-  const asked = ok(exec(workspace, NATIVE, ['launch', '--stage-id', 'ubiquitous-language']));
-  ok(runPrinted(workspace, asked.next.bind, 'language-agent'));
-  await submitStage({ stage: 'ubiquitous-language', started: asked }, { status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '질문', questions: [question] });
+  // The worker submits after the bind: binding archives any output left before it.
+  const asked = next;
+  await submitStage({ stage: 'requirements', started: asked }, { status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '질문', questions: [withScopeEffect(question)] });
   const waiting = ok(runPrinted(workspace, asked.next.finish));
   assert.equal(waiting.code, 'USER_DECISION_REQUIRED');
   assert.equal(waiting.result.questions[0].title, question.title, 'the question is relayed whole');
   assert.match(waiting.next, /harness\.mjs reply --text '<the user's reply verbatim>'/);
   assert.match(waiting.next, /without opening any file/);
-  const resumed = ok(exec(workspace, NATIVE, ['launch', '--stage-id', 'ubiquitous-language', '--answer', 'no']));
+  const resumed = ok(exec(workspace, NATIVE, ['launch', '--stage-id', 'requirements', '--answer', 'no']));
   assert.equal(resumed.status, 'launched');
   assert.equal(resumed.answered, true);
   assert.equal(JSON.parse(await readFile(resumed.answers_path, 'utf8'))[0].answer, 'no');
   assert.equal(resumed.feedback_path, undefined);
-  refusal(runPrinted(workspace, resumed.next.bind, 'language-agent'), 'FRESH_AGENT_REQUIRED');
-  ok(runPrinted(workspace, resumed.next.bind, 'language-answer-agent'));
+  refusal(runPrinted(workspace, resumed.next.bind, 'agent-1'), 'FRESH_AGENT_REQUIRED');
+  ok(runPrinted(workspace, resumed.next.bind, 'requirements-answer-agent'));
   assert.equal(treeGit('status', '--short', '--untracked-files=all').replace(/^ M app\.txt\n?/m, '').trim(), '');
 });
 
@@ -302,10 +297,10 @@ test('every error the orchestrator can hit in the stage flow says what happened,
   const ids = (body) => body.next.join('\n');
 
   // Order guard: the stale instruction is named, with the stage the flow needs and its own next step.
-  const order = refusal(exec(workspace, PREPARE, ['--stage-id', 'event-storming']), 'STAGE_ORDER');
-  assert.match(order.error, /event-storming cannot start before stakeholder-analysis/);
-  assert.equal(order.next[0], `node .harness/scripts/${NATIVE} launch --stage-id stakeholder-analysis`);
-  assert.equal(refusal(exec(workspace, NATIVE, ['launch', '--stage-id', 'event-storming']), 'STAGE_ORDER').next[0], order.next[0], 'launch passes the explained refusal on unchanged');
+  const order = refusal(exec(workspace, PREPARE, ['--stage-id', 'requirements']), 'STAGE_ORDER');
+  assert.match(order.error, /requirements cannot start before discover/);
+  assert.equal(order.next[0], `node .harness/scripts/${NATIVE} launch --stage-id discover`);
+  assert.equal(refusal(exec(workspace, NATIVE, ['launch', '--stage-id', 'requirements']), 'STAGE_ORDER').next[0], order.next[0], 'launch passes the explained refusal on unchanged');
 
   // Arguments and workspace.
   refusal(exec(workspace, PREPARE, ['--stage-id']), 'INVALID_ARGUMENT');
@@ -317,11 +312,11 @@ test('every error the orchestrator can hit in the stage flow says what happened,
   refusal(exec(workspace, NATIVE, ['finish', '--execution-id', 'never-prepared']), 'INPUT_NOT_FOUND');
 
   // A prepared execution that was never started is not running; a started one is not bound until the agent ID is recorded.
-  const prepared = ok(exec(workspace, PREPARE, ['--stage-id', 'stakeholder-analysis']));
-  const launched0 = ok(exec(workspace, NATIVE, ['launch', '--stage-id', 'stakeholder-analysis']));
+  const prepared = ok(exec(workspace, PREPARE, ['--stage-id', 'discover']));
+  const launched0 = ok(exec(workspace, NATIVE, ['launch', '--stage-id', 'discover']));
   const launched = { ...launched0, output_path: join(workspace, '.io/runtime/executions', launched0.execution_id, 'output.json') };
   const id = launched.execution_id;
-  const begun = { stage: 'stakeholder-analysis', started: launched, base: ['--root', workspace, '--worktree-ref', tree.worktree_ref, '--execution-id', id] };
+  const begun = { stage: 'discover', started: launched, base: ['--root', workspace, '--worktree-ref', tree.worktree_ref, '--execution-id', id] };
   const notStarted = refusal(exec(workspace, NATIVE, ['finish', '--execution-id', prepared.execution_id]), 'NOT_RUNNING');
   assert.match(ids(notStarted), /harness-context\.mjs/);
   const unbound = refusal(exec(workspace, NATIVE, ['finish', '--execution-id', id]), 'NOT_BOUND');
@@ -329,13 +324,13 @@ test('every error the orchestrator can hit in the stage flow says what happened,
   assert.match(unbound.next[0], /Spawn the fresh worker .*fork_turns: "none"/);
   assert.equal(unbound.next[1], `node .harness/scripts/${NATIVE} bind --execution-id ${id} --agent-id <agent_id>`);
   // The stage is running now: it is not prepared or started twice.
-  const pending = refusal(exec(workspace, PREPARE, ['--stage-id', 'stakeholder-analysis']), 'STAGE_RUNNING');
+  const pending = refusal(exec(workspace, PREPARE, ['--stage-id', 'discover']), 'STAGE_RUNNING');
   assert.ok(pending.next.some((step) => step.includes(`inspect --execution-id ${id}`)));
   refusal(exec(workspace, NATIVE, ['start', '--execution-id', prepared.execution_id]), 'STAGE_RUNNING');
   ok(runPrinted(workspace, launched.next.bind));
 
   // finish rejects a format error with the repair route, and a result the runner will not record with its own route.
-  await writeFile(begun.started.output_path, JSON.stringify({ schema_version: 1, skill: 'stakeholder-analysis', status: 'completed' }));
+  await writeFile(begun.started.output_path, JSON.stringify({ schema_version: 1, skill: 'discover', status: 'completed' }));
   const format = JSON.parse(finishStage(begun).stdout);
   assert.equal(format.status, 'format_error');
   assert.equal(format.code, 'FORMAT_ERROR');
@@ -356,38 +351,38 @@ test('every error the orchestrator can hit in the stage flow says what happened,
   assert.deepEqual(replayed, finished, 'a repeated finish replays the recorded result');
 
   // Answers, feedback and revisions that no stage state allows.
-  refusal(exec(workspace, PREPARE, ['--stage-id', 'subdomain-candidates', '--answer', 'yes']), 'ANSWER_REFUSED');
-  refusal(exec(workspace, PREPARE, ['--stage-id', 'subdomain-candidates', '--feedback', '다시 해 줘']), 'FEEDBACK_REFUSED');
-  const revision = refusal(exec(workspace, PREPARE, ['--stage-id', 'requirements-fix', '--user-revision', 'true']), 'USER_REVISION_REFUSED');
+  refusal(exec(workspace, PREPARE, ['--stage-id', 'requirements', '--answer', 'yes']), 'ANSWER_REFUSED');
+  refusal(exec(workspace, PREPARE, ['--stage-id', 'requirements', '--feedback', '다시 해 줘']), 'FEEDBACK_REFUSED');
+  const revision = refusal(exec(workspace, PREPARE, ['--stage-id', 'requirements', '--user-revision', 'true']), 'USER_REVISION_REFUSED');
   assert.match(ids(revision), /--user-revision true --feedback /);
-  refusal(exec(workspace, PREPARE, ['--stage-id', 'subdomain-candidates', '--feedback', '다시', '--user-revision', 'true']), 'USER_REVISION_REFUSED');
+  refusal(exec(workspace, PREPARE, ['--stage-id', 'requirements', '--feedback', '다시', '--user-revision', 'true']), 'USER_REVISION_REFUSED');
 
   // Restart and discard refusals name the reason and what to do.
-  refusal(exec(workspace, PREPARE, ['--stage-id', 'subdomain-candidates', '--restart-requirements', 'true']), 'RESTART_REFUSED');
-  refusal(exec(workspace, PREPARE, ['--stage-id', 'stakeholder-analysis', '--restart-requirements', 'true', '--feedback', 'x']), 'RESTART_REFUSED');
+  refusal(exec(workspace, PREPARE, ['--stage-id', 'requirements', '--restart-requirements', 'true']), 'RESTART_REFUSED');
+  refusal(exec(workspace, PREPARE, ['--stage-id', 'discover', '--restart-requirements', 'true', '--feedback', 'x']), 'RESTART_REFUSED');
   const dirty = join(workspace, 'app.txt');
   await writeFile(dirty, 'application change in progress\n');
-  const restartDirty = refusal(exec(workspace, PREPARE, ['--stage-id', 'stakeholder-analysis', '--restart-requirements', 'true']), 'RESTART_REFUSED');
+  const restartDirty = refusal(exec(workspace, PREPARE, ['--stage-id', 'discover', '--restart-requirements', 'true']), 'RESTART_REFUSED');
   assert.ok(restartDirty.user_decision && /commit or stash/.test(restartDirty.user_decision));
   assert.equal(await readFile(dirty, 'utf8'), 'application change in progress\n', 'a refused restart leaves project files alone');
   await writeFile(dirty, 'baseline\n');
-  refusal(exec(workspace, PREPARE, ['--stage-id', 'subdomain-candidates', '--discard-out-of-order', 'true']), 'DISCARD_REFUSED');
-  refusal(exec(workspace, PREPARE, ['--stage-id', 'stakeholder-analysis', '--discard-out-of-order', 'true']), 'DISCARD_REFUSED');
+  refusal(exec(workspace, PREPARE, ['--stage-id', 'requirements', '--discard-out-of-order', 'true']), 'DISCARD_REFUSED');
+  refusal(exec(workspace, PREPARE, ['--stage-id', 'discover', '--discard-out-of-order', 'true']), 'DISCARD_REFUSED');
 
   // A previous stage that is still running, or that asked the user something, blocks the stage chosen after it.
-  const flowRun = ok(exec(workspace, NATIVE, ['launch', '--stage-id', 'subdomain-candidates']));
-  const guarded = refusal(exec(workspace, PREPARE, ['--stage-id', 'ubiquitous-language']), 'STAGE_ORDER');
+  const flowRun = ok(exec(workspace, NATIVE, ['launch', '--stage-id', 'requirements']));
+  const guarded = refusal(exec(workspace, PREPARE, ['--stage-id', 'domain-model']), 'STAGE_ORDER');
   assert.match(ids(guarded), new RegExp(`finish --execution-id ${flowRun.execution_id}`), 'the order guard names the running stage to finish');
   const unusable = refusal(exec(workspace, PREPARE, ['--stage-id', 'implement-wrapper', '--plan', 'any-plan']), 'PREVIOUS_RESULT_MISSING');
-  assert.match(unusable.error, /subdomain-candidates is running/);
+  assert.match(unusable.error, /requirements is running/);
   assert.match(ids(unusable), new RegExp(`finish --execution-id ${flowRun.execution_id}`));
   ok(runPrinted(workspace, flowRun.next.bind, 'candidate-agent'));
-  await submitStage({ stage: 'subdomain-candidates', started: flowRun }, { status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '질문', questions: [question] });
+  await submitStage({ stage: 'requirements', started: flowRun }, { status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '질문', questions: [withScopeEffect(question)] });
   ok(runPrinted(workspace, flowRun.next.finish));
   const unresolved = refusal(exec(workspace, PREPARE, ['--stage-id', 'implement-wrapper', '--plan', 'any-plan']), 'PREVIOUS_UNRESOLVED');
   assert.ok(unresolved.user_decision, 'the question is the user\'s');
-  assert.match(ids(unresolved), /launch --stage-id subdomain-candidates --answer/);
-  const waitingOrder = refusal(exec(workspace, PREPARE, ['--stage-id', 'ubiquitous-language']), 'STAGE_ORDER');
+  assert.match(ids(unresolved), /launch --stage-id requirements --answer/);
+  const waitingOrder = refusal(exec(workspace, PREPARE, ['--stage-id', 'domain-model']), 'STAGE_ORDER');
   assert.ok(waitingOrder.user_decision, 'a waiting stage in the way is answered, not skipped');
 });
 
@@ -453,7 +448,7 @@ test('the explanation catalogue covers the errors the stage commands throw and e
 
 test('finish preserves harness-result stdout, stderr, exit status and signal when recording fails', async (t) => {
   const { workspace, beginStage, submitStage, finishStage, specPath } = await consumerWorkflow(t, REQUEST);
-  const begun = await beginStage('stakeholder-analysis');
+  const begun = await beginStage('discover');
   await submitStage(begun, SKIPPED(specPath('stakeholder-analysis.md')));
 
   await writeFile(join(workspace, '.harness/scripts/harness-result.mjs'), "process.stdout.write('fixture stdout\\n'); process.exitCode = 23;\n");
@@ -481,7 +476,7 @@ test('finish preserves harness-result stdout, stderr, exit status and signal whe
 test('launch preserves prepare spawn failures and signals, then recovers an exact input when prepare exits with empty stdout', async (t) => {
   const { workspace, tree, treeGit } = await consumerWorkflow(t, REQUEST);
   const io = join(workspace, '.io');
-  const stage = 'stakeholder-analysis';
+  const stage = 'discover';
   const args = ['launch', '--stage-id', stage];
   const preparePath = join(workspace, '.harness/scripts', PREPARE);
   const originalPrepare = await readFile(preparePath, 'utf8');
@@ -509,7 +504,7 @@ test('launch preserves prepare spawn failures and signals, then recovers an exac
   assert.equal(noOutput.launch_command.stdout_bytes, 0);
   assert.equal(await readFile(join(io, noOutput.launch_command.stdout_path), 'utf8'), '');
   assert.equal(await readFile(join(io, noOutput.launch_command.stderr_path), 'utf8'), 'prepare fixture diagnostic\n');
-  assert.match(noOutput.prepared_execution_id, /^stakeholder-analysis-/);
+  assert.match(noOutput.prepared_execution_id, /^discover-/);
   assert.deepEqual(await readdir(join(io, tree.plan_set_id, stage)), [noOutput.prepared_execution_id]);
   const statePath = join(io, 'runtime/orchestrator/state.json');
   assert.equal(JSON.parse(await readFile(statePath, 'utf8')).stages[stage], undefined);
@@ -525,7 +520,7 @@ test('launch diagnoses malformed start output without restarting an existing cla
   const nativePath = join(workspace, '.harness/scripts', NATIVE);
   const originalNative = await readFile(nativePath, 'utf8');
   await writeFile(nativePath, originalNative.replace("process.stdout.write(`${JSON.stringify(verbose ? started : compactStarted(started, { executionId: id }))}\\n`);", "process.stdout.write('x'.repeat(80 * 1024) + '\\n{truncated json');"));
-  const failure = refusal(exec(workspace, NATIVE, ['launch', '--stage-id', 'stakeholder-analysis']), 'LAUNCH_RESULT_MISSING');
+  const failure = refusal(exec(workspace, NATIVE, ['launch', '--stage-id', 'discover']), 'LAUNCH_RESULT_MISSING');
   assert.equal(failure.launch_command.phase, 'start');
   assert.equal(failure.launch_command.exit_code, 0);
   assert.equal(failure.launch_command.stdout_truncated, true);
@@ -541,7 +536,7 @@ test('launch preserves the child refusal when writing evidence is unsafe', async
   const outside = join(dirname(workspace), 'outside-launch-evidence');
   await mkdir(outside);
   await symlink(outside, join(workspace, '.io/runtime/launch-attempts'));
-  const result = refusal(exec(workspace, NATIVE, ['launch', '--stage-id', 'event-storming']), 'STAGE_ORDER');
+  const result = refusal(exec(workspace, NATIVE, ['launch', '--stage-id', 'requirements']), 'STAGE_ORDER');
   assert.equal(result.launch_command.exit_code, 1);
   assert.match(result.launch_command.evidence_error, /must not be a symlink/);
   assert.equal(result.launch_command.process_path, undefined);
@@ -608,7 +603,7 @@ test('installed consumer: a missing worker or output is explained, and a bare re
   const { workspace, tree, treeGit, specPath, submitStage } = await consumerWorkflow(t, REQUEST);
   const analysis = specPath('stakeholder-analysis.md');
   const parentId = JSON.parse(await readFile(tree.worktree_ref, 'utf8')).agent_sessions.orchestrator.session_id;
-  const launched0 = ok(exec(workspace, NATIVE, ['launch', '--stage-id', 'stakeholder-analysis']));
+  const launched0 = ok(exec(workspace, NATIVE, ['launch', '--stage-id', 'discover']));
   const launched = { ...launched0, output_path: join(workspace, '.io/runtime/executions', launched0.execution_id, 'output.json') };
   const id = launched.execution_id;
   assert.match(launched.next.spawn, /spawn_agent \{agent_type: "workflow_stage", task_name: "[a-z0-9_]+", message: "[^"]+assignment\.md", fork_turns: "none"\}/);
@@ -631,7 +626,7 @@ test('installed consumer: a missing worker or output is explained, and a bare re
   assert.doesNotMatch(JSON.stringify(missing), /FORMAT_ERROR|format_error/);
 
   // The stage result exactly as a worker returns it as its final message; the worker never submitted it.
-  await submitStage({ stage: 'stakeholder-analysis', started: launched }, SKIPPED(analysis));
+  await submitStage({ stage: 'discover', started: launched }, SKIPPED(analysis));
   const final = JSON.stringify(JSON.parse(await readFile(launched.output_path, 'utf8')));
   await unlink(launched.output_path);
 
@@ -691,7 +686,7 @@ test('installed consumer: a missing worker or output is explained, and a bare re
 test('installed consumer: a worker that completed without a result is recorded as failed and the same stage is relaunched with the printed commands', async (t) => {
   const { workspace, tree } = await consumerWorkflow(t, REQUEST);
   const parentId = JSON.parse(await readFile(tree.worktree_ref, 'utf8')).agent_sessions.orchestrator.session_id;
-  const launched0 = ok(exec(workspace, NATIVE, ['launch', '--stage-id', 'stakeholder-analysis']));
+  const launched0 = ok(exec(workspace, NATIVE, ['launch', '--stage-id', 'discover']));
   const launched = { ...launched0, output_path: join(workspace, '.io/runtime/executions', launched0.execution_id, 'output.json') };
   const id = launched.execution_id;
   const agent = '/root/analysis_worker';
@@ -704,12 +699,12 @@ test('installed consumer: a worker that completed without a result is recorded a
   const receive = spawnSync(process.execPath, [join(workspace, '.harness/scripts', NATIVE), 'receive', '--execution-id', id, '--agent-id', agent], { cwd: workspace, encoding: 'utf8', input: '', env: { ...process.env, CODEX_THREAD_ID: parentId } });
   const body = refusal(receive, 'NATIVE_OUTPUT_EMPTY');
   const sh = (command) => spawnSync('sh', ['-c', command.replace('<actual reason or user instruction>', 'The previous worker ended with an empty final message')], { cwd: workspace, encoding: 'utf8' });
-  assert.equal(JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8')).stages['stakeholder-analysis'].status, 'failed', 'receive recorded the empty worker failed');
-  const relaunch = body.next.find((step) => step.includes('launch --stage-id stakeholder-analysis --feedback')).replace(/^.*?(node \.harness)/, '$1');
+  assert.equal(JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8')).stages.discover.status, 'failed', 'receive recorded the empty worker failed');
+  const relaunch = body.next.find((step) => step.includes('launch --stage-id discover --feedback')).replace(/^.*?(node \.harness)/, '$1');
   const relaunched = ok(sh(relaunch));
   assert.equal(relaunched.status, 'launched');
   assert.notEqual(relaunched.execution_id, id);
-  assert.equal(JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8')).stages['stakeholder-analysis'].execution_id, relaunched.execution_id);
+  assert.equal(JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8')).stages.discover.execution_id, relaunched.execution_id);
 });
 
 test('revision codes tell the orchestrator to show the summary and not to ask for approval', async () => {
