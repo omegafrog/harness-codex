@@ -21,7 +21,7 @@ test('tactical-design names its four parts in order, and each old id resolves to
     assert.equal(canonicalStageId(id), 'tactical-design');
     assert.ok(stageCovers('tactical-design', id));
   }
-  assert.equal(mergedStageId('tactical-technology'), 'tactical-technology');
+  assert.equal(mergedStageId('tactical-technology'), 'interface');
 });
 
 test('a state halfway through the old tactical stages migrates to tactical-design not completed', () => {
