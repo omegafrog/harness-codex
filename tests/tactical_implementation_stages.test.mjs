@@ -19,20 +19,17 @@ import { consumerWorkflow, SETUP, sourceRoot } from './support/consumer-workflow
 import { fakeBrowser } from './support/fake-browser.mjs';
 
 test('tactical implementation is ordered after completed tactical design and remains outside pre-spec restarts', async () => {
-  assert.deepEqual(TACTICAL_IMPLEMENTATION_STAGES, ['tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'to-ticket', 'tactical-code']);
+  assert.deepEqual(TACTICAL_IMPLEMENTATION_STAGES, ['interface', 'to-ticket', 'tactical-code']);
   assert.ok(TACTICAL_IMPLEMENTATION_STAGES.every((stage) => Object.values(WORKTREE_STAGE).includes(stage)));
   assert.ok(TACTICAL_IMPLEMENTATION_STAGES.every((stage) => !PRE_SPEC_STAGES.includes(stage)));
-  assert.match(tacticalImplementationOrderViolation({}, 'tactical-technology'), /requires completed\/OK tactical design stage tactical-design/);
+  assert.match(tacticalImplementationOrderViolation({}, 'interface'), /requires completed\/OK tactical design stage tactical-design/);
+  // ADR-016 D3c: an old part id names the merged interface stage and is held by the same order guard.
+  for (const old of ['tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data']) assert.match(tacticalImplementationOrderViolation({}, old), /requires completed\/OK tactical design stage tactical-design/);
   const designed = Object.fromEntries(TACTICAL_DESIGN_STAGES.map((stage) => [stage, { status: 'completed', code: 'OK', merged_duties: true }]));
-  assert.equal(tacticalImplementationOrderViolation(designed, 'tactical-technology'), null);
-  assert.match(tacticalImplementationOrderViolation(designed, 'tactical-code'), /cannot start before tactical-technology/);
-  const technical = { ...designed, 'tactical-technology': { status: 'completed', code: 'OK' } };
-  assert.match(tacticalImplementationOrderViolation(technical, 'tactical-api'), /cannot start before tactical-ui/);
-  const ui = { ...technical, 'tactical-ui': { status: 'completed', code: 'OK' } };
-  assert.match(tacticalImplementationOrderViolation(ui, 'tactical-code'), /cannot start before tactical-api/);
-  const api = { ...ui, 'tactical-api': { status: 'completed', code: 'OK' } };
-  assert.match(tacticalImplementationOrderViolation(api, 'to-ticket'), /cannot start before tactical-data/);
-  const data = { ...api, 'tactical-data': { status: 'completed', code: 'OK' } };
+  assert.equal(tacticalImplementationOrderViolation(designed, 'interface'), null);
+  assert.match(tacticalImplementationOrderViolation(designed, 'tactical-code'), /cannot start before interface/);
+  assert.match(tacticalImplementationOrderViolation(designed, 'to-ticket'), /cannot start before interface/);
+  const data = { ...designed, interface: { status: 'completed', code: 'OK' } };
   assert.equal(tacticalImplementationOrderViolation(data, 'to-ticket'), null, 'the ticket split follows the settled decisions');
   assert.match(tacticalImplementationOrderViolation(data, 'tactical-code'), /cannot start before to-ticket/);
   const split = { ...data, 'to-ticket': { execution_id: 't-1', status: 'completed', code: 'OK' } };
@@ -47,7 +44,7 @@ test('tactical implementation is ordered after completed tactical design and rem
   const workflow = await loadNamedWorkflow('tactical-to-code', { root: sourceRoot });
   assert.deepEqual(workflow.stages.map(({ id }) => id), [...TACTICAL_IMPLEMENTATION_STAGES]);
   assert.ok(workflow.stages.every((stage, index) => stage.needs.length === (index ? 1 : 0)));
-  assert.ok(workflow.stages.some(({ id }) => id === 'tactical-ui'), 'the flow has an explicit UI applicability/handoff stage');
+  assert.ok(workflow.stages.some(({ id }) => id === 'interface'), 'the flow has an explicit interface (UI applicability/handoff) applicability/handoff stage');
   // The ticket stages are the existing ones: the plan-and-publish scope declares the same roles and tiers, and neither
   // workflow asks for a Spec review.
   const planning = await loadNamedWorkflow('to-ticket', { root: sourceRoot });
@@ -233,16 +230,17 @@ test('installed prepare command enforces the tactical implementation order', asy
   await writeFile(statePath, JSON.stringify(state, null, 2) + '\n');
   const prepare = (stage) => execFileSync(process.execPath, [join(flow.workspace, '.harness/scripts/harness-prepare-input.mjs'), '--verbose', '--stage-id', stage], { cwd: flow.workspace, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 
-  assert.throws(() => prepare('tactical-code'), (error) => /tactical-code cannot start before tactical-technology/.test(error.stderr));
+  assert.throws(() => prepare('tactical-code'), (error) => /tactical-code cannot start before interface/.test(error.stderr));
   assert.equal(JSON.parse(await readFile(statePath, 'utf8')).stages['tactical-code'], undefined, 'out-of-order preparation records no stage result');
-  const first = JSON.parse(prepare('tactical-technology'));
-  assert.equal(first.input.context.stage_id, 'tactical-technology');
+  const first = JSON.parse(prepare('interface'));
+  assert.equal(first.input.context.stage_id, 'interface');
   const staleState = JSON.parse(await readFile(statePath, 'utf8'));
   staleState.stages['tactical-design'].status = 'blocked';
   staleState.stages['tactical-design'].code = 'DEPENDENCY_INCOMPLETE';
   await writeFile(statePath, JSON.stringify(staleState, null, 2) + '\n');
-  assert.throws(() => execFileSync(process.execPath, [join(flow.workspace, '.harness/scripts/harness-native-stage.mjs'), 'start', '--root', flow.workspace, '--worktree-ref', flow.tree.worktree_ref, '--execution-id', first.input.execution_id], { cwd: flow.workspace, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }), (error) => /tactical-technology requires completed\/OK tactical design stage tactical-design/.test(error.stderr));
-  assert.notEqual(JSON.parse(await readFile(statePath, 'utf8')).stages['tactical-technology']?.status, 'running', 'start rechecks tactical design and claims nothing after an upstream revision');
+  assert.throws(() => execFileSync(process.execPath, [join(flow.workspace, '.harness/scripts/harness-native-stage.mjs'), 'start', '--root', flow.workspace, '--worktree-ref', flow.tree.worktree_ref, '--execution-id', first.input.execution_id], { cwd: flow.workspace, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }), (error) => /interface requires completed\/OK tactical design stage tactical-design/.test(error.stderr));
+  assert.throws(() => prepare('tactical-technology'), (error) => /requires completed\/OK tactical design stage tactical-design/.test(error.stderr), 'an old part id is held by the same order guard');
+  assert.notEqual(JSON.parse(await readFile(statePath, 'utf8')).stages.interface?.status, 'running', 'start rechecks tactical design and claims nothing after an upstream revision');
 });
 
 test('installed decisions are committed alone and the ticket stages wait for them', async (t) => {
@@ -253,54 +251,33 @@ test('installed decisions are committed alone and the ticket stages wait for the
   state.current_stage = 'workflow-compose';
   await writeFile(statePath, JSON.stringify(state, null, 2) + '\n');
 
-  const decisions = [
-    ['tactical-technology', 'technology.md', '기존 Node runtime과 package scripts를 유지한다.\n'],
-    ['tactical-ui', null, '사용자 요청이 server-only이므로 UI는 적용되지 않는다.'],
-    ['tactical-api', 'api.md', '사용자 요청에서 API를 제외했으므로 추가 API 계약은 없다.\n'],
-    ['tactical-data', 'data.md', '이 요청은 저장 상태가 없다.\n'],
-  ];
-  let technologyCommit;
-  const existingHandoff = `docs/implementation/${flow.planSetId}/ui-handoff.md`;
-  for (const [stage, name, content] of decisions) {
-    const path = name && `docs/implementation/${flow.planSetId}/${name}`;
-    if (stage === 'tactical-technology') {
-      const begun = await flow.beginStage(stage);
-      const schema = JSON.parse(await readFile(begun.started.schema_path, 'utf8'));
-      assert.ok(schema.properties.result.required.includes('summary'));
-      assert.equal(Object.hasOwn(schema.properties, 'summary'), false);
-      await flow.submitStage(begun, { files: { [path]: content, '.harness/agents/EXEC.md': '검증 명령: npm test\n' }, summary: '기술 결정 완료' });
-      const output = JSON.parse(await readFile(begun.started.output_path, 'utf8'));
-      await writeFile(join(begun.started.output_path, '..', 'result.json'), JSON.stringify(output));
-      delete output.result.summary;
-      await writeFile(begun.started.output_path, JSON.stringify(output));
-      const rejected = flow.finishStage(begun);
-      assert.equal(rejected.status, 1);
-      assert.ok(JSON.parse(rejected.stdout).errors.some(({ path, rule }) => path === '$.result.summary' && rule === 'required'));
-      output.result.summary = '기술 결정 완료';
-      await writeFile(begun.started.output_path, JSON.stringify(output));
-      const finished = flow.finishStage(begun);
-      assert.equal(finished.status, 0, finished.stderr || finished.stdout);
-      assert.equal(JSON.parse(await readFile(join(begun.started.output_path, '..', 'result.json'), 'utf8')).summary, '기술 결정 완료');
-      technologyCommit = flow.treeGit('show', '--name-only', '--format=', 'HEAD').trim().split('\n');
-      continue;
-    }
-    if (stage === 'tactical-ui') {
-      await mkdir(join(flow.workspace, existingHandoff, '..'), { recursive: true });
-      await writeFile(join(flow.workspace, existingHandoff), '기존 사용자 문서\n');
-    }
-    const result = await flow.runStage(stage, {
-      files: path ? { [path]: content } : {},
-      summary: content,
-      expectCommit: Boolean(path),
-    });
-    if (stage === 'tactical-ui') {
-      assert.equal(await readFile(join(flow.workspace, existingHandoff), 'utf8'), '기존 사용자 문서\n');
-      assert.match(flow.treeGit('status', '--short', '--untracked-files=all'), /ui-handoff\.md/);
-      await rm(join(flow.workspace, existingHandoff));
-    }
-    if (stage === 'tactical-technology') technologyCommit = result.files;
-  }
-  assert.ok(technologyCommit.includes('.harness/agents/EXEC.md'), 'the technology stage commits optional execution guidance alongside its own decision');
+  // ADR-016 D3c: technology, UI applicability, API and data decisions are one interface stage.
+  const files = {
+    [`docs/implementation/${flow.planSetId}/technology.md`]: '기존 Node runtime과 package scripts를 유지한다.\n',
+    [`docs/implementation/${flow.planSetId}/api.md`]: '사용자 요청에서 API를 제외했으므로 추가 API 계약은 없다.\n',
+    [`docs/implementation/${flow.planSetId}/data.md`]: '이 요청은 저장 상태가 없다.\n',
+    '.harness/agents/EXEC.md': '검증 명령: npm test\n',
+  };
+  const begun = await flow.beginStage('interface');
+  const schema = JSON.parse(await readFile(begun.started.schema_path, 'utf8'));
+  assert.ok(schema.properties.result.required.includes('summary'));
+  assert.equal(Object.hasOwn(schema.properties, 'summary'), false);
+  await flow.submitStage(begun, { files, summary: '인터페이스 결정 완료' });
+  const output = JSON.parse(await readFile(begun.started.output_path, 'utf8'));
+  await writeFile(join(begun.started.output_path, '..', 'result.json'), JSON.stringify(output));
+  delete output.result.summary;
+  await writeFile(begun.started.output_path, JSON.stringify(output));
+  const rejected = flow.finishStage(begun);
+  assert.equal(rejected.status, 1);
+  assert.ok(JSON.parse(rejected.stdout).errors.some(({ path, rule }) => path === '$.result.summary' && rule === 'required'));
+  output.result.summary = '인터페이스 결정 완료';
+  await writeFile(begun.started.output_path, JSON.stringify(output));
+  await flow.passDesignReviews(begun.prepared.input.execution_id);
+  const finished = flow.finishStage(begun);
+  assert.equal(finished.status, 0, finished.stderr || finished.stdout);
+  assert.equal(JSON.parse(await readFile(join(begun.started.output_path, '..', 'result.json'), 'utf8')).summary, '인터페이스 결정 완료');
+  const technologyCommit = flow.treeGit('show', '--name-only', '--format=', 'HEAD').trim().split('\n');
+  assert.ok(technologyCommit.includes('.harness/agents/EXEC.md'), 'the interface stage commits optional execution guidance alongside its own decision');
 
   // The decisions alone do not start code: the ticket split and the user-approved publication come first. The ticket-by-ticket
   // run of tactical-code (profile, binding, one commit per ticket) is covered by tactical_ticket_flow.test.mjs.
@@ -312,30 +289,29 @@ test('installed decisions are committed alone and the ticket stages wait for the
   assert.equal(flow.treeGit('status', '--porcelain', '--untracked-files=all').trim(), '');
 });
 
-test('an installed consumer can defer interrupted UI and prepare API with no frontend brief', async (t) => {
+test('an installed consumer can defer interrupted UI and prepare the ticket split with no frontend brief', async (t) => {
   const flow = await consumerWorkflow(t, '게시글 작성 웹 앱을 만든다');
   const statePath = join(flow.workspace, '.io/runtime/orchestrator/state.json');
   const state = JSON.parse(await readFile(statePath, 'utf8'));
   for (const stage of TACTICAL_DESIGN_STAGES) state.stages[stage] = { status: 'completed', code: 'OK', merged_duties: true, result_ref: `runtime/executions/${stage}/result.json` };
   await writeFile(statePath, JSON.stringify(state));
-  await flow.runStage('tactical-technology', { files: { [`docs/implementation/${flow.planSetId}/technology.md`]: 'Node\n' } });
-  await flow.runStage('tactical-ui', { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '화면 설계 필요', resultExtra: { owner_stage: 'frontend-design-brief', dependency_gap: '화면 설계 brief가 없다' }, expectCommit: false });
+  await flow.runStage('interface', { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '화면 설계 필요', resultExtra: { owner_stage: 'frontend-design-brief', dependency_gap: '화면 설계 brief가 없다' }, expectCommit: false });
   const direction = '게시글 입력과 등록 흐름 승인';
   const deferral = 'ui는 넘어가 지금';
   const transcript = await codexUserPrompt(flow.workspace, direction);
   const directionOnly = await readFile(transcript, 'utf8');
   const brief = flow.invoke(flow.workspace, 'harness-native-stage.mjs', ['launch', '--stage-id', 'frontend-design-brief', '--approval-answer', direction]);
   flow.invoke(flow.workspace, 'harness-native-stage.mjs', ['bind', '--execution-id', brief.execution_id, '--agent-id', 'designer']);
-  const args = ['--verbose', '--stage-id', 'tactical-ui', '--feedback', deferral];
+  const args = ['--verbose', '--stage-id', 'interface', '--feedback', deferral];
   await codexUserPrompt(flow.workspace, deferral);
   assert.throws(() => flow.invoke(flow.workspace, 'harness-prepare-input.mjs', args), /frontend-design-brief is running/);
   flow.invoke(flow.workspace, 'harness-native-stage.mjs', ['fail', '--execution-id', brief.execution_id, '--reason', 'Confirmed provider failure']);
   await writeFile(transcript, directionOnly);
   assert.throws(() => flow.invoke(flow.workspace, 'harness-prepare-input.mjs', args), /frontend-design-brief is failed/);
   await codexUserPrompt(flow.workspace, deferral);
-  await flow.runStage('tactical-ui', { extraArgs: ['--feedback', deferral], summary: '이번 실행에서 UI 보류', expectCommit: false });
-  const api = flow.invoke(flow.workspace, 'harness-prepare-input.mjs', ['--verbose', '--stage-id', 'tactical-api']);
-  assert.equal(api.input.context.stage_id, 'tactical-api');
+  await flow.runStage('interface', { extraArgs: ['--feedback', deferral], summary: '이번 실행에서 UI 보류', expectCommit: false });
+  const api = flow.invoke(flow.workspace, 'harness-prepare-input.mjs', ['--verbose', '--stage-id', 'to-ticket', ...await flow.approveDesign()]);
+  assert.equal(api.input.context.stage_id, 'to-ticket');
   assert.ok(!api.input.input_refs.some(({ kind }) => kind === 'frontend_design_brief'));
   const finalState = JSON.parse(await readFile(statePath, 'utf8'));
   assert.equal(finalState.stages['frontend-design-brief'].status, 'failed');
@@ -343,15 +319,14 @@ test('an installed consumer can defer interrupted UI and prepare API with no fro
   assert.equal(flow.treeGit('status', '--porcelain', '--untracked-files=all').trim(), '');
 });
 
-test('relaunching a blocked tactical-ui before the frontend-design workflow is refused with the handoff guidance', async (t) => {
+test('relaunching a blocked interface before the frontend-design workflow is refused with the handoff guidance', async (t) => {
   const flow = await consumerWorkflow(t, '게시글 작성 웹 앱을 만든다');
   const statePath = join(flow.workspace, '.io/runtime/orchestrator/state.json');
   const state = JSON.parse(await readFile(statePath, 'utf8'));
   for (const stage of TACTICAL_DESIGN_STAGES) state.stages[stage] = { status: 'completed', code: 'OK', merged_duties: true, result_ref: `runtime/executions/${stage}/result.json` };
   await writeFile(statePath, JSON.stringify(state));
-  await flow.runStage('tactical-technology', { files: { [`docs/implementation/${flow.planSetId}/technology.md`]: 'Node\n' } });
-  await flow.runStage('tactical-ui', { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '화면 설계 필요', resultExtra: { owner_stage: 'frontend-design-brief', dependency_gap: '화면 설계 brief가 없다' }, expectCommit: false });
-  const refused = spawnSync(process.execPath, [join(flow.workspace, '.harness/scripts/harness-prepare-input.mjs'), '--verbose', '--stage-id', 'tactical-ui', '--feedback', '다시'], { cwd: flow.workspace, encoding: 'utf8' });
+  await flow.runStage('interface', { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '화면 설계 필요', resultExtra: { owner_stage: 'frontend-design-brief', dependency_gap: '화면 설계 brief가 없다' }, expectCommit: false });
+  const refused = spawnSync(process.execPath, [join(flow.workspace, '.harness/scripts/harness-prepare-input.mjs'), '--verbose', '--stage-id', 'interface', '--feedback', '다시'], { cwd: flow.workspace, encoding: 'utf8' });
   assert.notEqual(refused.status, 0);
   assert.match(refused.stderr + refused.stdout, /FRONTEND_DESIGN_REQUIRED/);
   assert.match(refused.stderr + refused.stdout, /do not spawn a frontend_designer/);
@@ -371,25 +346,24 @@ test('installed frontend design is dispatched independently and its brief enters
   for (const stage of TACTICAL_DESIGN_STAGES) state.stages[stage] = { status: 'completed', code: 'OK', merged_duties: true, result_ref: `runtime/executions/${stage}/result.json` };
   state.current_stage = 'workflow-compose';
   await writeFile(statePath, JSON.stringify(state));
-  await flow.runStage('tactical-technology', { files: { [`docs/implementation/${flow.planSetId}/technology.md`]: 'Node\n' } });
-  await flow.runStage('tactical-ui', { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '화면 설계 필요', resultExtra: { owner_stage: 'frontend-design-brief', dependency_gap: '화면 설계 brief가 없다' }, expectCommit: false });
+  await flow.runStage('interface', { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '화면 설계 필요', resultExtra: { owner_stage: 'frontend-design-brief', dependency_gap: '화면 설계 brief가 없다' }, expectCommit: false });
   const briefArgs = ['--verbose', '--stage-id', 'frontend-design-brief'];
   const direction = '게시글 작성 화면의 입력·오류·등록 흐름 승인';
   assert.throws(() => flow.invoke(flow.workspace, 'harness-prepare-input.mjs', [...briefArgs, '--approval-answer', direction]), /Frontend direction answer was not recorded/);
-  const blockedUi = JSON.parse(await readFile(statePath, 'utf8')).stages['tactical-ui'];
+  const blockedUi = JSON.parse(await readFile(statePath, 'utf8')).stages['interface'];
   const blockedResultPath = join(flow.workspace, '.io', blockedUi.result_ref);
   const blockedResult = JSON.parse(await readFile(blockedResultPath, 'utf8'));
   blockedResult.questions = [];
   await writeFile(blockedResultPath, JSON.stringify(blockedResult));
-  const originalExecutionId = 'tactical-ui-original-answer';
+  const originalExecutionId = 'interface-original-answer';
   const questionId = `${originalExecutionId}:1`;
   const originalDirectory = join(flow.workspace, '.io/runtime/executions', originalExecutionId);
   await mkdir(originalDirectory, { recursive: true });
   await writeFile(join(originalDirectory, 'result.json'), JSON.stringify({ questions: [{ question_id: questionId, prompt: '화면을 분리할까요?' }] }));
   const recordedAnswers = join(originalDirectory, 'decision-answers.json');
-  await writeFile(recordedAnswers, JSON.stringify([{ question_id: 'tactical-ui-unrelated:1', answer: direction }]));
+  await writeFile(recordedAnswers, JSON.stringify([{ question_id: 'interface-unrelated:1', answer: direction }]));
   const stateWithPriorAnswer = JSON.parse(await readFile(statePath, 'utf8'));
-  stateWithPriorAnswer.stages['tactical-ui'].attempts = [{
+  stateWithPriorAnswer.stages['interface'].attempts = [{
     execution_id: originalExecutionId,
     result_ref: `runtime/executions/${originalExecutionId}/result.json`,
     result_session_directory: join(flow.workspace, '.io'),
@@ -400,7 +374,7 @@ test('installed frontend design is dispatched independently and its brief enters
   const prepared = flow.invoke(flow.workspace, 'harness-prepare-input.mjs', [...briefArgs, '--approval-answer', direction]);
   assert.deepEqual(prepared.input.context.frontend_direction_approval, {
     answer: direction,
-    source: { stage_id: 'tactical-ui', execution_id: originalExecutionId, question_id: questionId },
+    source: { stage_id: 'interface', execution_id: originalExecutionId, question_id: questionId },
   });
   assert.equal(prepared.input.skill, 'frontend-design');
   assert.equal(prepared.input.context.agent_profile, 'frontend_designer');
@@ -417,10 +391,12 @@ test('installed frontend design is dispatched independently and its brief enters
   const brief = finished.result.artifacts.find((item) => item.kind === 'frontend_design_brief');
   assert.equal(brief.base, 'session');
   assert.equal(await readFile(join(flow.workspace, '.io', brief.path), 'utf8'), '# 게시글 작성 화면\n');
-  const ui = await flow.beginStage('tactical-ui', { extraArgs: ['--feedback', '완료된 화면 설계를 확인한다'] });
-  const output = { schema_version: 1, skill: 'tactical-ui', status: 'completed', code: 'OK', summary: '화면 설계 참조', artifacts: [brief], questions: [], review_request: null, owner_stage: null, dependency_gap: null };
-  await writeFile(ui.started.output_path, JSON.stringify({ schema_version: 1, skill: 'tactical-ui', status: 'completed', code: 'OK', result: output }));
-  assert.equal(flow.finishStage(ui).status, 0);
+  const ui = await flow.beginStage('interface', { extraArgs: ['--feedback', '완료된 화면 설계를 확인한다'] });
+  const output = { schema_version: 1, skill: 'interface', status: 'completed', code: 'OK', summary: '화면 설계 참조', artifacts: [brief], questions: [], review_request: null, owner_stage: null, dependency_gap: null };
+  await writeFile(ui.started.output_path, JSON.stringify({ schema_version: 1, skill: 'interface', status: 'completed', code: 'OK', result: output }));
+  await flow.passDesignReviews(ui.prepared.input.execution_id);
+  const uiFinished = flow.finishStage(ui);
+  assert.equal(uiFinished.status, 0, uiFinished.stdout);
   const plans = join(flow.workspace, 'docs/plans', flow.planSetId);
   await mkdir(plans, { recursive: true });
   await writeFile(join(plans, 'plans.md'), '# 계획\n');
@@ -461,7 +437,6 @@ test('installed frontend design is dispatched independently and its brief enters
   ticketState.stages['frontend-visual-review'].execution_id = 'ui-review';
   await check('tactical-code');
   const dispatchState = JSON.parse(await readFile(statePath, 'utf8'));
-  for (const stage of ['tactical-api', 'tactical-data']) dispatchState.stages[stage] = { status: 'completed', code: 'OK' };
   dispatchState.stages['to-ticket'] = { execution_id: 'ticket-1', status: 'completed', code: 'OK', publication: { status: 'completed', to_ticket_execution_id: 'ticket-1' } };
   await writeFile(statePath, JSON.stringify(dispatchState));
   const dispatch = async (stage, skill, profile, { status = 'completed', code = 'OK', owner_stage = null, dependency_gap = null, extraArgs = [] } = {}) => {

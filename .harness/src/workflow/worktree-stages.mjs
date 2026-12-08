@@ -255,7 +255,7 @@ export function legacyMergedStages(stages, now = new Date().toISOString()) {
 
 export function tacticalImplementationOrderViolation(stages, stageId) {
   stages = legacyMergedStages(stages);
-  const index = TACTICAL_IMPLEMENTATION_STAGES.indexOf(stageId);
+  const index = TACTICAL_IMPLEMENTATION_STAGES.indexOf(canonicalStageId(stageId));
   if (index < 0) return null;
   const missingDesign = TACTICAL_DESIGN_STAGES.find((id) => !isCurrentStage(stages?.[id]));
   if (missingDesign) return `${stageId} requires completed/OK tactical design stage ${missingDesign}`;
