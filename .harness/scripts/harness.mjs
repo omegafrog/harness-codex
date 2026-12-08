@@ -15,6 +15,7 @@ import { resolveCommandContext } from '../src/workflow/cli-context.mjs';
 import { recheckRequirementsBeforeApproval, requirementsRecheckFeedback } from '../src/workflow/requirements-document-gate.mjs';
 import { compactQuestions, continuesWithoutApproval } from '../src/workflow/stage-cli.mjs';
 import { waitingQuestions } from '../src/workflow/answer-text.mjs';
+import { lateQuestionsWorkerFeedback } from '../src/workflow/question-convergence.mjs';
 import { nextReadyTicket } from '../src/workflow/tickets-json.mjs';
 import { DEAD_WORKER_FEEDBACK, DEAD_WORKER_QUIET_MS, MAX_WORKER_REPAIRS, nextLaunchPath, readRecords, transcriptApiError, workerTranscriptPath, writeRecord } from '../src/workflow/claude-stage-dispatch.mjs';
 
@@ -180,6 +181,16 @@ function gateSummary(out) {
   return String(out.error || [out.gate, errors, out.instruction].filter(Boolean).join(': ') || 'the gate rejected the result').replace(/\s+/g, ' ').slice(0, 900);
 }
 
+// A refused runner finish prints its explained refusal as the last JSON line of stderr (or stdout).
+function finishRefusalOf(finished) {
+  if (finished.ok) return null;
+  if (finished.out?.code) return finished.out;
+  for (const text of [finished.out?.message, String(finished.error || '').trim().split('\n').pop()]) {
+    try { const parsed = JSON.parse(text); if (parsed?.code) return parsed; } catch { /* not JSON */ }
+  }
+  return null;
+}
+
 function relaunchAfterGate(stageId, executionId, out) {
   const repairs = readJson(gateRepairsPath) || {};
   const count = (repairs[stageId] || 0) + 1;
@@ -329,6 +340,8 @@ async function next() {
     if (existsSync(join(io, 'runtime/executions', executionId, 'output.json'))) {
       const finished = native(['finish', '--execution-id', executionId]);
       if (!finished.ok && ['gate_error', 'repair_exhausted'].includes(finished.out?.status)) return relaunchAfterGate(stageId, executionId, finished.out);
+      const refusal = finishRefusalOf(finished);
+      if (!finished.ok && refusal?.code === 'LATE_QUESTIONS') return relaunchAfterGate(stageId, executionId, { error: lateQuestionsWorkerFeedback(refusal.late_questions?.late_titles) });
       if (!finished.ok) return recover('FINISH_FAILED', finished.out?.message || finished.error);
       return afterFinish(stageId, finished.out);
     }

@@ -68,6 +68,10 @@ export function evaluateQuestionConvergence({ questions, answeredIds, lateRounds
 // Only after the user chose decide_as_agent_defaults: the late items go back to the worker as repair feedback.
 export const questionConvergenceInstruction = (verdict) => `The user chose to settle the remaining late questions as agent defaults: this USER_DECISION_REQUIRED result is a second question round after answers with ${verdict.late.length} late question(s) (${verdict.late.map((q) => q.title).join('; ')}). Do not ask them again. Decide each late item yourself, record it as \`요청 해석(에이전트 제안)\`, and return the result again; a question that follows from an answer may still be asked and lists that answer's question id in \`follows_from\`. Nothing was recorded and the stage is still running.`;
 
+// The feedback a runner-relaunched worker receives after its runner finish was refused for late questions (finding 9):
+// the two concrete ways to return a result that passes, consistent with questionConvergenceInstruction.
+export const lateQuestionsWorkerFeedback = (titles = []) => `LATE_QUESTIONS: the previous result asked a second round of new questions after answers (${titles.join('; ') || 'late questions'}); only one late round is allowed per chain. Return a result that does one of these: (a) ask only questions that follow from an answer, each listing the answered question id(s) in \`follows_from\`; or (b) ask no further questions, decide each open item yourself, record it as \`요청 해석(에이전트 제안)\` in the stage document, and return a completed result.`;
+
 // The refusal the orchestrator receives (finish exits non-zero, nothing recorded, the submitted output stays in place):
 // the user picks one choice and the orchestrator runs that choice's command.
 export function lateQuestionsRefusal(verdict, finishCommand) {

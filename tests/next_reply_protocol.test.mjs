@@ -481,3 +481,48 @@ test('a legacy unrecorded clarification_needed reply without a reason is omitted
   assert.ok(again.conversation.last_ask, JSON.stringify(again.conversation));
   assert.ok(!('last_reply' in again.conversation) && !('handled_as' in again.conversation), JSON.stringify(again.conversation));
 });
+
+test('a runner finish refused for late questions relaunches the stage with concrete feedback; past the cap next asks retry or stop', async (t) => {
+  const { MAX_WORKER_REPAIRS } = await import('../.harness/src/workflow/claude-stage-dispatch.mjs');
+  const { mkdir, readdir } = await import('node:fs/promises');
+  const { workspace, submitStage, specPath } = await consumerWorkflow(t, REQUEST);
+  let step = harness(workspace, ['next']);
+  const stageId = step.stage_id;
+  const io = (...parts) => join(workspace, '.io/runtime', ...parts);
+  const question = {
+    question_id: 'late', title: '[BIZ-02] 공개 범위는 어떤 단위로 정하나요?',
+    context: { settled_rules: ['소유자가 공개 범위를 정한다'], why_now: '데이터 모델을 정하려면 단위가 필요하다' },
+    options: [
+      { id: 'per_item', label: '하나씩', consequence: '항목마다 범위', effect: '항목마다 따로 바꾼다', example: '두 항목 중 하나만 공개한다', evidence: [], excludes: [], scope_effect: 'within' },
+      { id: 'per_owner', label: '묶음', consequence: '소유자 하나의 범위', effect: '한 번 바꾸면 모두 바뀐다', example: '두 항목은 늘 같은 범위다', evidence: [], excludes: [], scope_effect: 'within' },
+    ],
+    recommended_option_id: 'per_item', rationale: '요구사항은 항목 단위만 말한다', decision_kind: null,
+  };
+  const lateRound = async (current) => {
+    // The execution continues after answers and the chain already used its one late round.
+    await mkdir(io('executions', current.execution_id), { recursive: true });
+    await writeFile(io('executions', current.execution_id, 'answers.json'), JSON.stringify([{ question_id: 'earlier:1', answer: 'yes' }]));
+    await mkdir(io('question-convergence'), { recursive: true });
+    await writeFile(io('question-convergence', `${stageId}.json`), JSON.stringify({ stage_id: stageId, chain_start: null, late: 1 }));
+    assert.equal(bindAs(workspace, current.execution_id).status, 0);
+    await submitStage({ stage: current.stage_id, started: current }, { status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '질문', files: { [specPath('stakeholder-analysis.md')]: stakeholderAnalysisDocument(REQUEST) }, questions: [question] });
+    return harness(workspace, ['next']);
+  };
+  for (let attempt = 0; attempt < MAX_WORKER_REPAIRS; attempt += 1) {
+    const previous = step;
+    step = await lateRound(step);
+    assert.equal(step.kind, 'spawn', JSON.stringify(step));
+    assert.equal(step.stage_id, stageId);
+    assert.notEqual(step.execution_id, previous.execution_id);
+    const dir = io('executions', step.execution_id);
+    const names = await readdir(dir, { recursive: true }).catch(() => []);
+    const text = (await Promise.all(names.map((name) => readFile(join(dir, name), 'utf8').catch(() => '')))).join('\n');
+    assert.match(text, /rejected by the Harness gate/);
+    assert.match(text, /follows_from/);
+    assert.match(text, /요청 해석\(에이전트 제안\)/);
+  }
+  const asked = await lateRound(step);
+  assert.equal(asked.kind, 'ask', JSON.stringify(asked));
+  assert.equal(asked.failure_class, 'user_decision');
+  assert.deepEqual(asked.questions[0].options.map((option) => option.id), ['retry', 'stop']);
+});
