@@ -418,7 +418,7 @@ test('update installs the takeover module in a consumer, Doctor requires it, Git
   assert.doesNotMatch(skill, /\]\(references\//);
   const dispatch = await read('.codex/skills/orchestrator/references/dispatch.md');
   assert.match(dispatch, /harness\.mjs next/);
-  assert.match(await read('docs/architecture/enforcement.md'), /stage-takeover\.mjs[\s\S]*takeOverInterruptedStage/);
+  assert.match(await read('docs/architecture/enforcement-rules.md'), /stage-takeover\.mjs[\s\S]*takeOverInterruptedStage/);
 });
 
 test('installed consumer: the last tactical design stage is taken over, and spec-me is retired', async (t) => {

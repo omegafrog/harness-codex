@@ -145,5 +145,5 @@ test('the stage contract and GUIDEs state the new rules', async () => {
   for (const part of ['persona_binding', '채택: <option label>', '보류(후속)', 'ONE question']) assert.ok(analysis.includes(part), part);
   const storming = await read('.harness/internal-skills/event-storming/GUIDE.md');
   for (const part of ['persona_binding', 'do not read that file yourself', '직접 입력']) assert.ok(storming.includes(part), part);
-  assert.match(await read('docs/architecture/enforcement.md'), /CANDIDATE_DEFERS_DECISION/);
+  assert.match(await read('docs/architecture/enforcement-rules.md'), /CANDIDATE_DEFERS_DECISION/);
 });

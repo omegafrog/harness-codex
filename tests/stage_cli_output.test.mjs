@@ -559,7 +559,7 @@ test('the orchestrator and the dispatch guide name launch, the compact output an
   const dispatch = await readFile(join(sourceRoot, '.codex/skills/orchestrator/references/dispatch.md'), 'utf8');
   assert.match(dispatch, /harness\.mjs next/);
   assert.doesNotMatch(dispatch, /harness-native-stage\.mjs/);
-  const enforcement = await readFile(join(sourceRoot, 'docs/architecture/enforcement.md'), 'utf8');
+  const enforcement = await readFile(join(sourceRoot, 'docs/architecture/enforcement-rules.md'), 'utf8');
   assert.match(enforcement, /stage-cli\.mjs/);
 });
 

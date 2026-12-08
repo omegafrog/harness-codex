@@ -247,7 +247,7 @@ test('an out-of-order stage whose native run ended is discarded through the supp
 test('the runner owns the stage order guard and discard command', async () => {
   const orchestrator = await read('.codex/skills/orchestrator/SKILL.md');
   assert.doesNotMatch(orchestrator, /input\.md/, 'the entry skill sends no one to input.md; the order guard error names the guide itself');
-  const enforcement = await read('docs/architecture/enforcement.md');
+  const enforcement = await read('docs/architecture/enforcement-rules.md');
   assert.match(enforcement, /preSpecOrderViolation[\s\S]*discardOutOfOrderStage/);
   const prepare = await read('.harness/scripts/harness-prepare-input.mjs');
   assert.match(prepare, /'discard-out-of-order'/);
