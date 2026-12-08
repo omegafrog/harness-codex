@@ -30,6 +30,7 @@ const DECISION_SOURCE = /answers\.json|\b(?:INV|EX|AC|BIZ)-\d+\b|요청 원문|C
 export const unique = (items) => [...new Set(items)];
 // ADR-016 D4: tables are read through the one structure-model parser; re-exported for the existing importers.
 export { clean, isBlank, ids, outsideFences, parseTables, sections, rowsOf } from './structure-model.mjs';
+import { TRACEABILITY_RULES, checkTraceability } from './traceability.mjs';
 import { clean, isBlank, ids, outsideFences, parseTables, rowsOf, sections } from './structure-model.mjs';
 export const names = (value) => clean(value).replace(/[(（][^)）]*[)）]/g, '').split(/[,，、]|\s및\s/).map((item) => item.trim()).filter((item) => item && !isBlank(item));
 // A column found by a pattern on its header, for the optional columns whose exact wording may vary.
@@ -376,38 +377,11 @@ export async function planSetDocument(root, planSetId, name, draftExecutionId) {
 // CONTEXT-MAP.md relations carry a `전달 방식` token; a bounded context's `사용 인터페이스` row may name its `제공 컨텍스트`
 // and `전달 방식`. A relation is wrong when it stays `미정` or omits the token a contract for the same context pair declares.
 // Only declared cells holding fixed tokens are read; documents without the columns are skipped.
-export const DELIVERY_TOKENS = ['동기 조회', '비동기 이벤트', '없음', '미정'];
-const DELIVERY = '전달 방식';
-const PROVIDER = '제공 컨텍스트';
-const contextSlug = (cell) => clean(cell).split(/[\s(]/)[0];
-const pairKey = (a, b) => [a, b].sort().join(' ↔ ');
-const deliveryTokens = (cell) => clean(cell).split(/\s*[,，]\s*/).filter((token) => DELIVERY_TOKENS.includes(token));
+// The context-map delivery rule lives in TRACEABILITY_RULES (`context-map-delivery`); this runs that one rule.
+export const DELIVERY_TOKENS = [...TRACEABILITY_RULES.find((rule) => rule.id === 'context-map-delivery').tokens];
 export function checkContextDelivery(contextMap, contexts) {
-  const contracts = new Map();
-  for (const context of contexts || []) {
-    for (const row of context.interfaces) {
-      const provider = contextSlug(row[PROVIDER]);
-      const token = deliveryTokens(row[DELIVERY]).find((item) => item !== '미정');
-      if (!provider || provider === context.id || !token) continue;
-      const key = pairKey(context.id, provider);
-      contracts.set(key, new Set([...(contracts.get(key) || []), token]));
-    }
-  }
   const errors = [];
-  for (const table of parseTables(contextMap || '')) {
-    if (!['Upstream', 'Downstream', DELIVERY].every((name) => table.header.includes(name))) continue;
-    for (const row of table.rows) {
-      const key = pairKey(contextSlug(row['Upstream']), contextSlug(row['Downstream']));
-      const declared = contracts.get(key);
-      if (!declared) continue;
-      const tokens = deliveryTokens(row[DELIVERY]);
-      const missing = [...declared].filter((token) => !tokens.includes(token));
-      if (tokens.includes('미정') || missing.length) errors.push({
-        code: 'CONTEXT_MAP_DELIVERY_MISMATCH', id: key, owner_stage: FINAL_TACTICAL_STAGE,
-        message: `CONTEXT-MAP.md relation ${key} has \`${DELIVERY}\` ${clean(row[DELIVERY]) || '(empty)'}, but the bounded context contracts declare ${[...declared].join(', ')}; write one of ${DELIVERY_TOKENS.join(', ')} per contract (comma separated) without 미정`,
-      });
-    }
-  }
+  checkTraceability({ contextMap, contexts, fail: (code, message, owner_stage, id) => errors.push({ code, id, owner_stage, message }) }, ['context-map-delivery']);
   return errors;
 }
 

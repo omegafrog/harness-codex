@@ -2,7 +2,7 @@
 // evaluated by one checker over the structure model. Each rule names its documents, columns and error codes;
 // the evaluators below read only table structure (columns, ids), never wording.
 import { clean, ids, isBlank, parseTables } from './structure-model.mjs';
-import { TACTICAL_DESIGN_DOCUMENT, WORKTREE_STAGE } from './worktree-stages.mjs';
+import { TACTICAL_DESIGN_DOCUMENT, TACTICAL_DESIGN_STAGES, WORKTREE_STAGE } from './worktree-stages.mjs';
 
 const unique = (items) => [...new Set(items)];
 const AS_ID = /\bAS-\d+\b/g;
@@ -25,6 +25,9 @@ export const TRACEABILITY_RULES = Object.freeze([
   Object.freeze({ id: 'api-caller-actor', kind: 'actor', document: 'api', column: '호출 주체', code: 'CALLER_NOT_BIZ_ACTOR' }),
   // A screen's `필요 응답 필드` for an AS appear in the `응답 필드` of an endpoint tracing the same AS.
   Object.freeze({ id: 'ui-response-fields', kind: 'fields', from: Object.freeze({ document: 'ui', key: 'AS', column: '필요 응답 필드' }), to: Object.freeze({ document: 'api', column: '응답 필드' }), code: 'UI_FIELD_NOT_IN_RESPONSE', unknownCode: 'UI_FIELD_UNKNOWN_AS' }),
+  // A CONTEXT-MAP.md relation's `전달 방식` is not `미정` and names every token a bounded context's `사용 인터페이스`
+  // contract (its `제공 컨텍스트` and `전달 방식`) declares for the same context pair.
+  Object.freeze({ id: 'context-map-delivery', kind: 'delivery', document: 'CONTEXT-MAP.md', column: '전달 방식', provider: '제공 컨텍스트', tokens: Object.freeze(['동기 조회', '비동기 이벤트', '없음', '미정']), owner: TACTICAL_DESIGN_STAGES.at(-1), code: 'CONTEXT_MAP_DELIVERY_MISMATCH' }),
 ]);
 
 const traceColumn = (header) => header.find((name) => TRACE.test(name));
@@ -51,7 +54,35 @@ const actorLabels = (cell) => clean(cell).replace(/\([^)]*\)/g, '').split(/[,，
 const FIELD = /[A-Za-z_][\w.]*/g;
 const fields = (cell) => (clean(cell).match(FIELD) || []);
 
+const contextSlug = (cell) => clean(cell).split(/[\s(]/)[0];
+const pairKey = (a, b) => [a, b].sort().join(' ↔ ');
+
 const EVALUATORS = {
+  // ctx.contextMap: CONTEXT-MAP.md text; ctx.contexts: the bounded contexts of the design (each with `interfaces` rows).
+  delivery(rule, ctx) {
+    const tokensOf = (cell) => clean(cell).split(/\s*[,，]\s*/).filter((token) => rule.tokens.includes(token));
+    const contracts = new Map();
+    for (const context of ctx.contexts || []) {
+      for (const row of context.interfaces) {
+        const provider = contextSlug(row[rule.provider]);
+        const token = tokensOf(row[rule.column]).find((item) => item !== '미정');
+        if (!provider || provider === context.id || !token) continue;
+        const key = pairKey(context.id, provider);
+        contracts.set(key, new Set([...(contracts.get(key) || []), token]));
+      }
+    }
+    for (const table of parseTables(ctx.contextMap || '')) {
+      if (!['Upstream', 'Downstream', rule.column].every((name) => table.header.includes(name))) continue;
+      for (const row of table.rows) {
+        const key = pairKey(contextSlug(row['Upstream']), contextSlug(row['Downstream']));
+        const declared = contracts.get(key);
+        if (!declared) continue;
+        const tokens = tokensOf(row[rule.column]);
+        const missing = [...declared].filter((token) => !tokens.includes(token));
+        if (tokens.includes('미정') || missing.length) ctx.fail(rule.code, `${rule.document} relation ${key} has \`${rule.column}\` ${clean(row[rule.column]) || '(empty)'}, but the bounded context contracts declare ${[...declared].join(', ')}; write one of ${rule.tokens.join(', ')} per contract (comma separated) without 미정`, rule.owner, key);
+      }
+    }
+  },
   cites(rule, ctx) {
     for (const kind of rule.documents) {
       const spec = DOCUMENTS[kind];

@@ -551,6 +551,16 @@ test('tactical-api fails a UI field no endpoint of the same AS returns, tactical
 const DELIVERY_DESIGN = `# 전술 설계\n\n<!-- tactical-design: context-components-v1 -->\n\n## BC calculator\n\n| AS | 메서드 | 업무 | 호출 순서 | 트랜잭션 경계 | 사용 인터페이스 |\n|---|---|---|---|---|---|\n| AS-01 | Calculator.calculate(input: Calculation) → Result | BIZ-01 | AuthLookup.find(id) | 없음 — 읽기 | AuthLookup |\n\n| 인터페이스 | 시그니처 | 소유 위치 | 사용 메서드 | 실패 계약 | 제공 컨텍스트 | 전달 방식 |\n|---|---|---|---|---|---|---|\n| AuthLookup | find(id: UserId) → User | calculator | AS-01 | 없으면 거절 | auth | 동기 조회 |\n`;
 const DELIVERY_MAP = (token) => `# 컨텍스트 지도\n\n| Upstream | Downstream | 책임 | 전달 방식 | 상태 |\n|---|---|---|---|---|\n| auth (인증) | calculator (계산) | 사용자 확인 | ${token} | 확정 |\n`;
 
+test('the context-map delivery rule is declared in TRACEABILITY_RULES and evaluated by checkTraceability', async () => {
+  const { TRACEABILITY_RULES, checkTraceability } = await import('../.harness/src/workflow/traceability.mjs');
+  const { readContextDesign } = await import('../.harness/src/workflow/domain-model-gate.mjs');
+  const rule = TRACEABILITY_RULES.find((item) => item.id === 'context-map-delivery');
+  assert.equal(rule?.code, 'CONTEXT_MAP_DELIVERY_MISMATCH');
+  const found = [];
+  checkTraceability({ contextMap: DELIVERY_MAP('미정'), contexts: readContextDesign(DELIVERY_DESIGN), fail: (code, message, owner, id) => found.push([code, id, owner]) }, ['context-map-delivery']);
+  assert.deepEqual(found, [['CONTEXT_MAP_DELIVERY_MISMATCH', 'auth ↔ calculator', 'tactical-design']]);
+});
+
 test('a CONTEXT-MAP relation left 미정 or differing from the context contract fails tactical-design, and a map without the column is skipped', async (t) => {
   const { checkContextDelivery, readContextDesign, checkWorkspaceTacticalDesign } = await import('../.harness/src/workflow/domain-model-gate.mjs');
   const contexts = readContextDesign(DELIVERY_DESIGN);
