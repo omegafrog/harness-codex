@@ -11,7 +11,7 @@ import { protectLocalInstallArtifacts } from '../.harness/src/installer/local-ex
 import { upstreamStageRefs } from '../.harness/src/workflow/stage-input.mjs';
 import { inspectPlanSet, updatePlanReview, snapshotPlanSet, validatePlanReviewAdmission } from '../.harness/src/workflow/plan-review.mjs';
 import { updateReviewAttempt } from '../.harness/src/workflow/review-attempts.mjs';
-import { documentDraftRoot, resolveStageSessionDocument } from '../.harness/src/workflow/stage-documents.mjs';
+import { documentDraftRoot } from '../.harness/src/workflow/stage-documents.mjs';
 import { markInterruptedReviews, writeGuardDecision } from '../.harness/scripts/harness-write-guard.mjs';
 import { composeReviewDraft } from './support/composed-review-draft.mjs';
 
@@ -190,12 +190,11 @@ test('plan review uses the composed additions, deletions and revisions under can
     assert.deepEqual((await snapshotPlanSet({ root, planSetId: 'set', executionId })).plans.map(({ path }) => path), [added]);
     assert.deepEqual((await snapshotPlanSet({ root, planSetId: 'set' })).plans.map(({ path }) => path), [removed]);
 
-    await assert.rejects(withStageEnv(root, () => updatePlanReview({ root, planSetId: 'set', action: 'begin' })), /document writer/);
+    // ADR-016 D2: no writer composition step gates begin any more; the worker's direct writes are what begin reads.
     const composedBody = '---\nstatus: planned\n---\n# Replacement\n\n## 의존성\n\n없음\n\n## Verification\nUnit test and boundary check.\n';
     const validIndex = await readFile(join(draft, index), 'utf8');
     await composeReviewDraft({ root, executionId, skill: 'to-ticket', planSetId: 'set', documents: { [index]: `${validIndex}\n| [ghost](ghost.md) | missing |\n`, [added]: composedBody }, github: true });
     await assert.rejects(withStageEnv(root, () => updatePlanReview({ root, planSetId: 'set', action: 'begin' })), /no review round was used[\s\S]*ghost/);
-    await rm(join(root, '.io/runtime/executions', executionId, 'document-drafts/composed.json'));
     await composeReviewDraft({ root, executionId, skill: 'to-ticket', planSetId: 'set', documents: { [index]: validIndex, [added]: composedBody }, github: true });
     const planning = await snapshotPlanSet({ root, planSetId: 'set', executionId });
     const started = await withStageEnv(root, () => updatePlanReview({ root, planSetId: 'set', action: 'begin' }));
@@ -211,15 +210,11 @@ test('plan review uses the composed additions, deletions and revisions under can
     reviewerEvent(root, { hook_event_name: 'SubagentStop', agent_id: 'draft-reviewer', last_assistant_message: JSON.stringify({ verdict: 'pass', findings: [] }) });
     await withStageEnv(root, () => updatePlanReview({ root, planSetId: 'set', action: 'record', attemptId: started.attempt_id, requireNative: true }));
     assert.equal((await inspectPlanSet({ root, planSetId: 'set', phase: 'planning', executionId })).status, 'pass');
-    assert.equal((await inspectPlanSet({ root, planSetId: 'set', phase: 'dispatch', planId: 'replacement', executionId })).status, 'blocked');
+    assert.equal((await inspectPlanSet({ root, planSetId: 'set', phase: 'dispatch', planId: 'replacement', executionId })).status, 'pass', 'the issue drafts the worker wrote directly are already canonical');
 
-    for (const path of issueDrafts) {
-      const canonical = join(root, '.io', path);
-      assert.equal(existsSync(canonical), false);
-      await mkdir(dirname(canonical), { recursive: true });
-      await copyFile(await resolveStageSessionDocument(root, path, executionId), canonical);
-    }
-    await rm(join(root, removed));
+    // ADR-016 D2: the issue drafts were written directly to the session directory.
+    for (const path of issueDrafts) assert.equal(existsSync(join(root, '.io', path)), true);
+    await rm(join(root, removed), { force: true });
     await copyFile(join(draft, index), join(root, index));
     await writeFile(join(root, added), composedBody);
     assert.equal((await inspectPlanSet({ root, planSetId: 'set', phase: 'dispatch', planId: 'replacement' })).details.canonical_plan.reference, added);
