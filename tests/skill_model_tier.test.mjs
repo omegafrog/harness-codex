@@ -393,11 +393,11 @@ test('Doctor reports a malformed declaration and a workflow stage skill that dec
   try {
     const ownDoc = (skill) => join(root, '.harness/internal-skills', skill, 'GUIDE.md');
     await writeFile(ownDoc('implement'), (await readFile(ownDoc('implement'), 'utf8')).replace('model_tier: implementation', 'model_tier: low'));
-    await writeFile(ownDoc('tactical-technology'), stripSkillDeclaration(await readFile(ownDoc('tactical-technology'), 'utf8')));
+    await writeFile(ownDoc('interface'), stripSkillDeclaration(await readFile(ownDoc('interface'), 'utf8')));
     const doctor = await runDoctor({ root, sourceRoot });
     const found = (code) => doctor.diagnostics.filter((item) => item.code === code).map((item) => item.path);
     assert.deepEqual(found('skill_model_tier_invalid'), [ownDoc('implement')]);
-    assert.deepEqual(found('skill_model_tier_missing'), [ownDoc('tactical-technology')]);
+    assert.deepEqual(found('skill_model_tier_missing'), [ownDoc('interface')]);
     assert.equal(doctor.passed, false);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

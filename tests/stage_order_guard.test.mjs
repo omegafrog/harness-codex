@@ -72,9 +72,9 @@ test('an installed consumer retires spec-me and requires tactical design before 
   // The requirements flow alone cannot proceed to implementation.
   const head = treeGit('rev-parse', 'HEAD').trim();
   retired();
-  const early = prepare('--stage-id', 'tactical-technology');
+  const early = prepare('--stage-id', 'interface');
   assert.notEqual(early.status, 0);
-  assert.match(early.stderr, /tactical-technology requires completed\/OK tactical design stage tactical-design/, early.stderr);
+  assert.match(early.stderr, /interface requires completed\/OK tactical design stage tactical-design/, early.stderr);
   const state = JSON.parse(await readFile(stateFile, 'utf8'));
   assert.equal(state.stages['spec-me'], undefined);
   assert.equal(state.current_stage, 'requirements');
@@ -85,10 +85,10 @@ test('an installed consumer retires spec-me and requires tactical design before 
   // The tactical stages complete, then tactical-to-code becomes eligible.
   for (const stage of TACTICAL_DESIGN_STAGES) await skipped(stage);
   retired();
-  const ready = prepare('--stage-id', 'tactical-technology');
+  const ready = prepare('--stage-id', 'interface');
   assert.equal(ready.status, 0, ready.stderr);
   const prepared = JSON.parse(ready.stdout);
-  assert.equal(prepared.input.context.stage_id, 'tactical-technology');
+  assert.equal(prepared.input.context.stage_id, 'interface');
 
   // `start` cannot bypass the order with an input that was prepared earlier: it reads the state again.
   const after = JSON.parse(await readFile(stateFile, 'utf8'));
@@ -98,14 +98,14 @@ test('an installed consumer retires spec-me and requires tactical design before 
   await writeFile(stateFile, JSON.stringify(after, null, 2) + '\n');
   const start = script(workspace, 'harness-native-stage.mjs', ['start', '--root', workspace, '--worktree-ref', tree.worktree_ref, '--execution-id', prepared.input.execution_id]);
   assert.notEqual(start.status, 0);
-  assert.match(start.stderr, /tactical-technology requires completed\/OK tactical design stage tactical-design/);
-  assert.equal(JSON.parse(await readFile(stateFile, 'utf8')).stages['tactical-technology'], undefined, 'a refused start claims nothing');
+  assert.match(start.stderr, /interface requires completed\/OK tactical design stage tactical-design/);
+  assert.equal(JSON.parse(await readFile(stateFile, 'utf8')).stages['interface'], undefined, 'a refused start claims nothing');
   after.stages['tactical-design'] = boundary;
   after.current_stage = 'tactical-design';
   await writeFile(stateFile, JSON.stringify(after, null, 2) + '\n');
   const allowed = script(workspace, 'harness-native-stage.mjs', ['start', '--root', workspace, '--worktree-ref', tree.worktree_ref, '--execution-id', prepared.input.execution_id]);
   assert.equal(allowed.status, 0, allowed.stderr);
-  assert.equal(JSON.parse(await readFile(stateFile, 'utf8')).stages['tactical-technology'].status, 'running', 'in order, start claims the stage');
+  assert.equal(JSON.parse(await readFile(stateFile, 'utf8')).stages['interface'].status, 'running', 'in order, start claims the stage');
   assert.equal(treeGit('status', '--porcelain', '--untracked-files=all').trim(), '', 'the guard leaves the project tree clean');
 });
 
