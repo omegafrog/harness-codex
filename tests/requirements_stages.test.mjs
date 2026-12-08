@@ -449,7 +449,7 @@ test('the requirements stages run in order as workflow stages and the tactical d
   assert.match(premature.stderr, /spec-me has been removed/);
   assert.match(JSON.parse(fixed.stdout).next, /Show the user result\.summary[\s\S]*harness\.mjs reply --text/);
   assert.match(JSON.parse(fixed.stdout).next, /reply naturally in this worktree/);
-  const unapproved = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-prepare-input.mjs'), '--stage-id', 'domain-model'], { cwd: workspace, encoding: 'utf8' });
+  const unapproved = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-prepare-input.mjs'), '--stage-id', 'tactical-design'], { cwd: workspace, encoding: 'utf8' });
   assert.notEqual(unapproved.status, 0);
   assert.equal(JSON.parse(unapproved.stderr).code, 'PRECONDITION');
   assert.match(JSON.parse(unapproved.stderr).user_decision, /reply naturally in this worktree/);
