@@ -59,23 +59,23 @@ test('runner evidence: the latest review by time wins even when an older executi
   const write = async (path, text) => { await mkdir(join(root, path, '..'), { recursive: true }); await writeFile(join(root, path), text); };
   const stop = (result, recorded_at) => [{ event: 'SubagentStart', agent_id: 'r', agent_type: 'requirements_gap_reviewer' }, { event: 'SubagentStop', agent_id: 'r', agent_type: 'requirements_gap_reviewer', result: JSON.stringify(result), recorded_at }];
   const log = (id, events) => write(`.io/runtime/executions/${id}/subagents.jsonl`, `${events.map((event) => JSON.stringify(event)).join('\n')}\n`);
-  await write('.io/runtime/orchestrator/workflow.json', JSON.stringify({ stages: { 'requirements-fix': { execution_id: 'rf-new', attempts: [{ execution_id: 'rf-old' }] } } }));
+  await write('.io/runtime/orchestrator/workflow.json', JSON.stringify({ stages: { 'requirements': { execution_id: 'rf-new', attempts: [{ execution_id: 'rf-old' }] } } }));
   await write(`docs/specs/${plan}/requirements.md`, doc(NONE));
   // rf-old (listed after the current execution) holds a stale failed review; rf-new holds the current good one.
   await log('rf-old', stop({ input_error: { mode: 'review', path: '/missing.md', reason: 'ENOENT' } }, '2001-01-01T00:00:00.000Z'));
   await log('rf-new', stop(output(), '2002-01-01T00:00:00.000Z'));
-  const verdict = await evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements-fix', execution_id: 'rf-new', context: { plan_set_id: plan } }, envelope: { status: 'completed', code: 'OK' } });
+  const verdict = await evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements', execution_id: 'rf-new', context: { plan_set_id: plan } }, envelope: { status: 'completed', code: 'OK' } });
   assert.equal(verdict.ok, true, 'the newer review of the current execution is chosen, not the older failure');
   const typo = reviewed('lookup');
   await log('rf-new', stop({ ...typo, rows: typo.rows.map((row, index) => index ? row : { 'biz-06': row.biz, target: row.target, axis: row.axis, answered: true, impact: 'low', why: 'x' }) }, '2003-06-01T00:00:00.000Z'));
-  const typoVerdict = await evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements-fix', execution_id: 'rf-new', context: { plan_set_id: plan } }, envelope: { status: 'completed', code: 'OK' } });
+  const typoVerdict = await evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements', execution_id: 'rf-new', context: { plan_set_id: plan } }, envelope: { status: 'completed', code: 'OK' } });
   assert.equal(typoVerdict.ok, false);
   assert.equal(typoVerdict.errors.length, 1, 'one clear error, not a missing + extra pair');
   assert.match(typoVerdict.errors[0].message, /no "biz" field \(keys used: biz-06\//);
   // Duplicate and extra review rows change no verdict and no longer reject the document.
   const base = reviewed('lookup');
   await log('rf-new', stop({ ...base, rows: [...base.rows, base.rows[0], { biz: 'BIZ-09', axis: '실패', target: '없는 대상', answered: true, impact: 'low', why: 'x' }] }, '2003-01-01T00:00:00.000Z'));
-  const loose = await evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements-fix', execution_id: 'rf-new', context: { plan_set_id: plan } }, envelope: { status: 'completed', code: 'OK' } });
+  const loose = await evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements', execution_id: 'rf-new', context: { plan_set_id: plan } }, envelope: { status: 'completed', code: 'OK' } });
   assert.equal(loose.ok, true, 'a duplicate and an extra review row are tolerated');
 });
 
@@ -89,7 +89,7 @@ test('runner evidence: the hook record shows the reviewer ran and every gap it r
   const gap = (biz = 'BIZ-01') => ({ biz, impact: 'low', gap: '삭제 뒤 댓글', why_it_changes_the_result: '댓글이 남거나 사라진다', quote: '게시글 삭제' });
   const gate = async (requirements) => {
     await write(`docs/specs/${plan}/requirements.md`, requirements);
-    return evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements-fix', execution_id: 'rf-1', context: { plan_set_id: plan } }, envelope: { status: 'completed', code: 'OK' } });
+    return evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements', execution_id: 'rf-1', context: { plan_set_id: plan } }, envelope: { status: 'completed', code: 'OK' } });
   };
   const withGap = doc(gapTable(['GAP-01', 'BIZ-01', 'low', '삭제 뒤 댓글이 보이는지', '확정', 'INV-01']));
 
@@ -158,7 +158,7 @@ test('runner evidence: the hook record shows the reviewer ran and every gap it r
   // Questions are returned before the review's rows exist: only completion needs the evidence.
   await write(`docs/specs/${plan}/requirements.md`, doc(''));
   await record({ event: 'SubagentStart', agent_id: 'w1', agent_type: 'workflow_stage' });
-  const asking = await evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements-fix', execution_id: 'rf-1', context: { plan_set_id: plan } }, envelope: { status: 'action_required' } });
+  const asking = await evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements', execution_id: 'rf-1', context: { plan_set_id: plan } }, envelope: { status: 'action_required' } });
   assert.equal(asking.ok, true);
 });
 
@@ -166,7 +166,7 @@ test('an unreadable reviewer input is not accepted as an empty review and a corr
   const root = await mkdtemp(join(tmpdir(), 'gap-review-input-error-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const write = async (path, text) => { await mkdir(join(root, path, '..'), { recursive: true }); await writeFile(join(root, path), text); };
-  const gate = () => evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements-fix', execution_id: 'rf-input', context: { plan_set_id: 'community' } }, envelope: { status: 'completed', code: 'OK' } });
+  const gate = () => evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements', execution_id: 'rf-input', context: { plan_set_id: 'community' } }, envelope: { status: 'completed', code: 'OK' } });
   await write('docs/specs/community/requirements.md', doc(NONE));
   const stop = (result) => write('.io/runtime/executions/rf-input/subagents.jsonl', `${JSON.stringify({ event: 'SubagentStop', agent_id: 'reviewer', agent_type: 'requirements_gap_reviewer', result: JSON.stringify(result) })}\n`);
   await stop({ input_error: { mode: 'review', path: '/missing/requirements.md', reason: 'ENOENT' } });
@@ -190,7 +190,7 @@ test('an unreadable verify input remains a verify failure and a later corrected 
   const stop = (result, recorded_at) => ({ event: 'SubagentStop', agent_id: 'reviewer', agent_type: 'requirements_gap_reviewer', result: JSON.stringify(result), recorded_at });
   const record = async (...events) => write('.io/runtime/executions/rf-verify/subagents.jsonl', `${events.map((event) => JSON.stringify(event)).join('\n')}\n`);
   const review = reviewed('lookup', { over: { '입력·출처': { answered: false, impact: 'high' } } });
-  const gate = () => evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements-fix', execution_id: 'rf-verify', context: { plan_set_id: 'community' } }, envelope: { status: 'completed', code: 'OK' } });
+  const gate = () => evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements', execution_id: 'rf-verify', context: { plan_set_id: 'community' } }, envelope: { status: 'completed', code: 'OK' } });
   await record(stop(review, '2026-01-01T00:00:00.000Z'), stop({ input_error: { mode: 'verify', path: '/missing/answers.json', reason: 'ENOENT' } }, '2999-01-01T00:00:00.000Z'));
   const failed = await gate();
   assert.equal(failed.ok, false);
@@ -204,13 +204,13 @@ test('a review older than the latest reopen of requirements-fix does not count',
   t.after(() => rm(root, { recursive: true, force: true }));
   const plan = 'community';
   const write = async (path, text) => { await mkdir(join(root, path, '..'), { recursive: true }); await writeFile(join(root, path), text); };
-  const input = (id, context) => ({ schema_version: 1, execution_id: id, skill: 'requirements-fix', context: { stage_id: 'requirements-fix', plan_set_id: plan, ...context } });
-  await write(`.io/${plan}/requirements-fix/rf-old/input.json`, JSON.stringify(input('rf-old', {})));
-  await write(`.io/${plan}/requirements-fix/rf-new/input.json`, JSON.stringify(input('rf-new', { reopen: { reason: 'dependency_gap' } })));
-  await write('.io/runtime/orchestrator/state.json', JSON.stringify({ orchestrator_provider: 'codex', stages: { 'requirements-fix': { execution_id: 'rf-new', started_at: '2026-02-01T00:00:00.000Z', attempts: [{ execution_id: 'rf-old', started_at: '2026-01-01T00:00:00.000Z' }] } } }));
+  const input = (id, context) => ({ schema_version: 1, execution_id: id, skill: 'requirements', context: { stage_id: 'requirements', plan_set_id: plan, ...context } });
+  await write(`.io/${plan}/requirements/rf-old/input.json`, JSON.stringify(input('rf-old', {})));
+  await write(`.io/${plan}/requirements/rf-new/input.json`, JSON.stringify(input('rf-new', { reopen: { reason: 'dependency_gap' } })));
+  await write('.io/runtime/orchestrator/state.json', JSON.stringify({ orchestrator_provider: 'codex', stages: { 'requirements': { execution_id: 'rf-new', started_at: '2026-02-01T00:00:00.000Z', attempts: [{ execution_id: 'rf-old', started_at: '2026-01-01T00:00:00.000Z' }] } } }));
   await write(`docs/specs/${plan}/requirements.md`, doc(NONE));
   const stop = (recorded_at) => `${JSON.stringify({ event: 'SubagentStop', agent_id: 'r', agent_type: 'requirements_gap_reviewer', result: JSON.stringify(output()), recorded_at })}\n`;
-  const gate = () => evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements-fix', execution_id: 'rf-new', context: { plan_set_id: plan } }, envelope: { status: 'completed', code: 'OK' } });
+  const gate = () => evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements', execution_id: 'rf-new', context: { plan_set_id: plan } }, envelope: { status: 'completed', code: 'OK' } });
   await write('.io/runtime/executions/rf-old/subagents.jsonl', stop('2026-01-15T00:00:00.000Z'));
   await write('.io/runtime/executions/rf-new/subagents.jsonl', '{"event":"SubagentStart","agent_id":"w","agent_type":"workflow_stage"}\n');
   const stale = await gate();
@@ -233,8 +233,8 @@ test('the reviewer profile, GUIDE and stage lists', async () => {
   assert.ok(FRESH_AGENT_TYPES.includes('requirements_gap_reviewer'));
   assert.match(await read('.harness/src/workflow/execution-audit.mjs'), /'requirements_gap_reviewer'/);
   assert.match(await read('.claude/harness/scripts/harness-agent-admission.mjs'), /requirements_gap_reviewer: 'requirements-gap-review'/);
-  assert.ok(!SOLO_STAGE_SKILLS.includes('requirements-fix'), 'requirements-fix spawns the reviewer, so it keeps the profile with the Agent tool');
-  assert.ok(SOLO_STAGE_SKILLS.includes('bounded-context'));
+  assert.ok(!SOLO_STAGE_SKILLS.includes('requirements'), 'the merged requirements stage spawns the reviewer, so it keeps the profile with the Agent tool');
+  assert.ok(SOLO_STAGE_SKILLS.includes('tactical-design'));
   // A forked start is denied like the other fresh agents.
   assert.match(freshAgentDecision({ hook_event_name: 'PreToolUse', tool_name: 'spawn_agent', cwd: tmpdir(), tool_input: { agent_type: 'requirements_gap_reviewer', fork_turns: 'all' } }), /fresh context/);
 });
@@ -267,35 +267,34 @@ test('requirements-fix GUIDE: steps are numbered once and in order, cross refere
 });
 
 test('requirements-fix still inlines its references within the cap', () => {
-  const blocks = referenceBlocks(sourceRoot, 'requirements-fix');
+  const blocks = referenceBlocks(sourceRoot, 'requirements');
   assert.ok(blocks.length, 'the references are inlined, not degraded to paths');
   const text = blocks.join('\n');
   assert.ok(Buffer.byteLength(text) <= MAX_INLINED_REFERENCE_BYTES, `${Buffer.byteLength(text)} bytes`);
   assert.match(text, /### 6\.6 빈틈 검토/);
-  assert.ok(STAGE_REFERENCES['requirements-fix'].length >= 2);
+  assert.ok(STAGE_REFERENCES['requirements'].length >= 2);
 });
 
-test('the finish instruction of bounded-context reopens requirements-fix instead of asking for approval when the recheck fails', () => {
-  const base = { status: 'completed', code: 'OK', stageId: 'bounded-context', executionId: 'bc-1', provider: 'codex' };
+test('the finish instruction of the merged requirements stage relaunches it instead of asking for approval when the recheck fails', () => {
+  const base = { status: 'completed', code: 'OK', stageId: 'requirements', executionId: 'bc-1', provider: 'codex' };
   assert.match(finishNext({ ...base, requirementsPresent: true }), /Ask whether to approve/);
   const verdict = { applies: true, ok: false, errors: [{}], notice_ko: '요구사항 문서가 현재 검증 기준을 충족하지 못해 요구사항 작성 단계를 먼저 다시 엽니다.' };
   const next = finishNext({ ...base, requirementsPresent: true, requirementsRecheck: verdict });
   assert.match(next, /Do not ask for the requirements approval yet/);
-  assert.match(next, /launch --stage-id requirements-fix --reopen-for bc-1/);
+  assert.match(next, /harness.mjs next`: the runner relaunches requirements with the errors as feedback/);
   assert.match(next, /not a user revision/);
   assert.ok(next.includes(verdict.notice_ko));
-  assert.match(finishNext({ ...base, provider: 'claude-code', requirementsPresent: true, requirementsRecheck: verdict }), /Agent\(subagent_type: "workflow_stage", prompt: "harness-stage: requirements-fix --reopen-for bc-1"\)/);
+  assert.match(finishNext({ ...base, provider: 'claude-code', requirementsPresent: true, requirementsRecheck: verdict }), /the runner relaunches requirements with the errors as feedback/);
   assert.match(finishNext({ ...base, requirementsPresent: true, requirementsRecheck: { applies: true, ok: true } }), /Ask whether to approve/);
 });
 
-test('Claude Code: the gap reviewer child of the running requirements-fix worker is recorded by the real hook script, and the gate fails closed without it', async (t) => {
+test('Claude Code: the gap reviewer child of the running merged requirements worker is recorded by the real hook script, and the gate fails closed without it', async (t) => {
   const flow = await consumerWorkflow(t, '게시글 삭제 기능을 추가해줘');
   const { workspace, specPath, runStage } = flow;
   const analysis = specPath('stakeholder-analysis.md');
   const requirements = specPath('requirements.md');
-  await runStage('stakeholder-analysis', { files: { [analysis]: '# Stakeholder 분석\n\n- 판정: 생략\n- 근거: 기존 업무 안의 변경\n' }, artifacts: [{ path: analysis, kind: 'stakeholder_analysis' }], summary: '생략 판정' });
-  for (const stage of ['subdomain-candidates', 'ubiquitous-language', 'event-storming', 'subdomain-classification']) await runStage(stage, { summary: `생략: ${analysis}`, expectCommit: false });
-  const begun = await flow.beginStage('requirements-fix');
+  await runStage('discover', { files: { [analysis]: '# Stakeholder 분석\n\n- 판정: 생략\n- 근거: 기존 업무 안의 변경\n' }, artifacts: [{ path: analysis, kind: 'stakeholder_analysis' }], summary: '생략 판정' });
+  const begun = await flow.beginStage('requirements');
   const executionId = begun.prepared.input.execution_id;
   // Shapes of a real worktree: the dispatch directory exists, the stage is running and bound, the orchestrator session is the event's session.
   await mkdir(join(workspace, '.io/runtime/claude-dispatch'), { recursive: true, mode: 0o700 });
@@ -304,7 +303,7 @@ test('Claude Code: the gap reviewer child of the running requirements-fix worker
   const state = JSON.parse(await readFile(statePath, 'utf8'));
   state.orchestrator_provider = 'claude-code';
   await writeFile(statePath, JSON.stringify(state));
-  assert.equal(state.stages['requirements-fix'].status, 'running');
+  assert.equal(state.stages['requirements'].status, 'running');
   const hook = (event, agent_id, agent_type, extra = {}) => {
     const result = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-agent-event.mjs')], { cwd: workspace, encoding: 'utf8', input: JSON.stringify({ hook_event_name: event, session_id: state.orchestrator_session_id, cwd: workspace, agent_id, agent_type, ...extra }) });
     assert.equal(result.status, 0, result.stderr);
@@ -351,7 +350,7 @@ test('runner evidence: scope extends gaps need a 해당 없음 citing an existin
   const gate = async (requirements, result) => {
     await write('.io/runtime/executions/rf-1/subagents.jsonl', `${stop(result).map((event) => JSON.stringify(event)).join('\n')}\n`);
     await write('docs/specs/community/requirements.md', requirements);
-    return evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements-fix', execution_id: 'rf-1', context: { plan_set_id: 'community' } }, envelope: { status: 'completed', code: 'OK' } });
+    return evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements', execution_id: 'rf-1', context: { plan_set_id: 'community' } }, envelope: { status: 'completed', code: 'OK' } });
   };
   const gap = (extra = {}) => ({ biz: 'BIZ-01', impact: 'high', gap: '결과 자동 반영', why_it_changes_the_result: '반영 여부가 갈린다', quote: '게시글 삭제', ...extra });
   const withNg = (text) => text.replace('- 포함:', '| ID | 구분 | 내용 | 근거 |\n|---|---|---|---|\n| NG-01 | 제외 | 자동 반영 | 요청 1줄 |\n\n- 포함:');

@@ -286,7 +286,7 @@ function legacyGapErrors({ older, lines }) {
 export function checkRequirementsDocument({ requirements, stage, complete = false, analysis = null, allowLegacy = false }) {
   const errors = [];
   const lines = outsideFences(requirements);
-  const coverage = complete && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX)
+  const coverage = complete && (stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) || stage === WORKTREE_STAGE.BOUNDED_CONTEXT)
     && lines.some((line) => /^## 2\. 업무\s*$/.test(line));
   const identifiers = new Set();
   const report = (code, message) => errors.push({ code, id: biz, message, owner_stage: code === 'DUPLICATE_FIELD' ? stage : WORKTREE_STAGE.REQUIREMENTS_FIX });
@@ -420,7 +420,7 @@ async function stageExecutionIds(root, executionId) {
     try {
       const parsed = JSON.parse(await readFile(sessionOutputPath(root, `runtime/orchestrator/${name}`, { create: false }), 'utf8'));
       provider = (parsed.state || parsed).orchestrator_provider ?? null;
-      const entry = (parsed.state || parsed).stages?.[WORKTREE_STAGE.REQUIREMENTS_FIX];
+      const entry = (parsed.state || parsed).stages?.[WORKTREE_STAGE.REQUIREMENTS] ?? (parsed.state || parsed).stages?.[WORKTREE_STAGE.REQUIREMENTS_FIX];
       for (const item of [...(entry?.attempts || []), entry]) if (typeof item?.execution_id === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(item.execution_id)) started.set(item.execution_id, item.started_at ?? started.get(item.execution_id) ?? null);
       break;
     } catch { /* try the next file; the current execution alone still counts */ }
@@ -632,7 +632,7 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
   const requirements = await planSetDocument(root, planSetId, 'requirements.md', draftExecutionId);
   if (requirements.text === null) return null;
   const complete = envelope.status === 'completed' && envelope.code === 'OK';
-  const analysis = complete && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) ? await planSetDocument(root, planSetId, 'stakeholder-analysis.md', draftExecutionId) : { text: null };
+  const analysis = complete && (stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) || stage === WORKTREE_STAGE.BOUNDED_CONTEXT) ? await planSetDocument(root, planSetId, 'stakeholder-analysis.md', draftExecutionId) : { text: null };
   const verdict = checkRequirementsDocument({ requirements: requirements.text, stage, complete, analysis: analysis.text });
   // Evidence of the independent gap review, for the documents whose 6.6 the gate requires.
   const reviewed = complete && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) && verdict.ok && !gapReviewExempt(requirements.text, analysis.text);
