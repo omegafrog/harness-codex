@@ -113,7 +113,7 @@ test('a stage that waits for approval makes next ask with its summary and artifa
   await codexUserPrompt(workspace, '승인', { prefix: '' });
   const approved = harness(workspace, ['reply', '--text', '승인', '--intent', 'approve']);
   assert.equal(approved.kind, 'spawn', JSON.stringify(approved));
-  assert.equal(approved.stage_id, 'domain-model');
+  assert.equal(approved.stage_id, 'tactical-design');
   // ADR-016 D7: a fresh orchestrator session learns the last exchange from runner records only.
   assert.equal(approved.conversation.last_reply.text, '승인');
   assert.equal(approved.conversation.last_reply.intent, 'approve');
