@@ -30,59 +30,59 @@ test('requirements approval is asked once the draft is settled, and a reply sent
   await codexUserPrompt(workspace, '계속 진행해', { at: at(0) });
   await codexUserPrompt(workspace, '권장', { at: at(3) });
   await codexUserPrompt(workspace, '요구사항 승인합니다', { at: at(4) });
-  const approve = (state, answer, executionId = state.stages['bounded-context']?.execution_id, stage = 'domain-model') =>
+  const approve = (state, answer, executionId = state.stages['requirements']?.execution_id, stage = 'tactical-design') =>
     assertRequirementsApproval({ root: workspace, state, stage, planSetId, approval: { execution_id: executionId, answer } });
 
-  // 1. The draft is not settled: bounded-context has not run, so there is nothing to approve yet.
-  const drafting = { stages: { 'requirements-fix': done('requirements-fix-1', 5) } };
-  for (const answer of ['요구사항 승인합니다', '권장', '계속 진행해']) await assert.rejects(approve(drafting, answer, 'bounded-context-1'), REFUSED);
+  // 1. The draft is not settled: requirements has not run, so there is nothing to approve yet.
+  const drafting = { stages: { 'discover': done('discover-1', 5) } };
+  for (const answer of ['요구사항 승인합니다', '권장', '계속 진행해']) await assert.rejects(approve(drafting, answer, 'requirements-1'), REFUSED);
 
-  // 2. bounded-context settles the document at 09:08. The earlier "approval" and the resume request were sent before
+  // 2. requirements settles the document at 09:08. The earlier "approval" and the resume request were sent before
   // it, so they are not the user's answer to the fixed requirements.
-  const fixed = { stages: { 'requirements-fix': done('requirements-fix-1', 5), 'bounded-context': done('bounded-context-1', 8) } };
+  const fixed = { stages: { 'discover': done('discover-1', 5), 'requirements': done('requirements-1', 8) } };
   for (const answer of ['요구사항 승인합니다', '권장', '계속 진행해']) await assert.rejects(approve(fixed, answer), REFUSED, `${answer} was sent before the draft was settled`);
-  await assert.rejects(approve(fixed, '요구사항 승인합니다', 'bounded-context-0'), REFUSED, 'an approval names the execution that fixed the requirements');
-  await assert.rejects(assertRequirementsApproval({ root: workspace, state: fixed, stage: 'domain-model', planSetId }), REFUSED, 'without a reply there is no approval');
+  await assert.rejects(approve(fixed, '요구사항 승인합니다', 'requirements-0'), REFUSED, 'an approval names the execution that fixed the requirements');
+  await assert.rejects(assertRequirementsApproval({ root: workspace, state: fixed, stage: 'tactical-design', planSetId }), REFUSED, 'without a reply there is no approval');
 
   // 3. The user reads the fixed requirements, asks a question and only then approves.
   await codexUserPrompt(workspace, '이 규칙의 예외는 무엇인가요?', { at: at(9) });
   await codexUserPrompt(workspace, '이대로 승인합니다', { at: at(12) });
   await approve(fixed, '이대로 승인합니다');
   await assert.rejects(approve(fixed, '이 규칙의 예외는 무엇인가요?x'), REFUSED, 'only words the user actually sent count');
-  await assert.rejects(approve({ stages: { ...fixed.stages, 'bounded-context': { ...fixed.stages['bounded-context'], stale: { owner_stage: 'requirements-fix' } } } }, '이대로 승인합니다'), REFUSED, 'a stale result cannot be approved');
+  await assert.rejects(approve({ stages: { ...fixed.stages, 'requirements': { ...fixed.stages['requirements'], stale: { owner_stage: 'discover' } } } }, '이대로 승인합니다'), REFUSED, 'a stale result cannot be approved');
 
-  // 4. The user changes the requirements after approving: the new bounded-context run needs its own, later approval.
-  const approved = { stages: { ...fixed.stages, 'domain-model': { ...done('domain-model-1', 14), requirements_approval: 'bounded-context-1' } } };
-  await assert.doesNotReject(assertRequirementsApproval({ root: workspace, state: approved, stage: 'domain-model', planSetId }), 'the recorded approval keeps covering the design it was given for');
-  const revised = { stages: { ...approved.stages, 'bounded-context': done('bounded-context-2', 20) } };
-  await assert.rejects(assertRequirementsApproval({ root: workspace, state: revised, stage: 'domain-model', planSetId }), REFUSED, 'the earlier approval does not cover the revised requirements');
+  // 4. The user changes the requirements after approving: the new requirements run needs its own, later approval.
+  const approved = { stages: { ...fixed.stages, 'tactical-design': { ...done('tactical-design-1', 14), requirements_approval: 'requirements-1' } } };
+  await assert.doesNotReject(assertRequirementsApproval({ root: workspace, state: approved, stage: 'tactical-design', planSetId }), 'the recorded approval keeps covering the design it was given for');
+  const revised = { stages: { ...approved.stages, 'requirements': done('requirements-2', 20) } };
+  await assert.rejects(assertRequirementsApproval({ root: workspace, state: revised, stage: 'tactical-design', planSetId }), REFUSED, 'the earlier approval does not cover the revised requirements');
   await assert.rejects(approve(revised, '이대로 승인합니다'), REFUSED);
   await codexUserPrompt(workspace, '수정된 요구사항을 승인합니다', { at: at(25) });
   await approve(revised, '수정된 요구사항을 승인합니다');
 });
 
-test('only the completion of bounded-context asks for requirements approval', () => {
+test('only the completion of requirements asks for requirements approval', () => {
   const next = (stageId, fields = {}) => finishNext({ status: 'completed', code: 'OK', stageId, executionId: `${stageId}-1`, ...fields });
-  for (const stage of REQUIREMENTS_STAGES.filter((id) => id !== 'bounded-context')) {
+  for (const stage of REQUIREMENTS_STAGES.filter((id) => id !== 'requirements')) {
     assert.doesNotMatch(next(stage), ASK, `${stage} leaves the requirements as a draft`);
     assert.doesNotMatch(next(stage), /--requirements-approved/);
     assert.match(finishNext({ status: 'action_required', code: 'USER_DECISION_REQUIRED', stageId: stage, executionId: `${stage}-1` }), /Show result\.questions to the user in Korean/);
   }
-  for (const [stage, following] of [['stakeholder-analysis', 'subdomain-candidates'], ['subdomain-candidates', 'ubiquitous-language'], ['requirements-fix', 'bounded-context']]) {
+  for (const [stage, following] of [['discover', 'requirements']]) {
     assert.match(next(stage), /harness\.mjs next/, `${stage} continues to ${following}`);
     assert.doesNotMatch(next(stage), /--intent approve/, `${stage} asks for no stage approval`);
   }
-  const ask = next('bounded-context');
+  const ask = next('requirements');
   assert.match(ask, ASK);
   assert.match(ask, /--requirements-approved true --approval-answer/);
   assert.match(ask, /Only after the user's own approval/);
-  assert.doesNotMatch(next('bounded-context', { requirementsPresent: false }), ASK, 'a skipped requirements flow has nothing to approve');
+  assert.doesNotMatch(next('requirements', { requirementsPresent: false }), ASK, 'a skipped requirements flow has nothing to approve');
   for (const [status, code] of [['blocked', 'DEPENDENCY_INCOMPLETE'], ['failed', 'HARNESS_ERROR'], ['action_required', 'USER_DECISION_REQUIRED']]) {
-    assert.doesNotMatch(finishNext({ status, code, stageId: 'bounded-context', executionId: 'bounded-context-1' }), ASK, `bounded-context ${status}/${code} has no fixed requirements yet`);
+    assert.doesNotMatch(finishNext({ status, code, stageId: 'requirements', executionId: 'requirements-1' }), ASK, `requirements ${status}/${code} has no fixed requirements yet`);
   }
 });
 
-test('a resumed session is told to ask for approval only while bounded-context is the settled current stage', async (t) => {
+test('a resumed session is told to ask for approval only while requirements is the settled current stage', async (t) => {
   const flow = await consumerWorkflow(t, REQUEST);
   const { workspace, planSetId, specPath, invoke } = flow;
   const requirements = specPath('requirements.md');
@@ -94,12 +94,12 @@ test('a resumed session is told to ask for approval only while bounded-context i
     await writeFile(statePath, JSON.stringify({ ...base, current_stage, stages: { ...base.stages, ...stages } }));
     return invoke(workspace, 'harness-context.mjs', []).next ?? null;
   };
-  assert.equal(await resume('requirements-fix', { 'requirements-fix': done('requirements-fix-1', 5) }), null, 'a completed draft continues to bounded-context without an approval question');
-  assert.equal(await resume('bounded-context', { 'requirements-fix': done('requirements-fix-1', 5), 'bounded-context': { status: 'waiting', code: 'USER_DECISION_REQUIRED', execution_id: 'bounded-context-1' } }), null, 'questions of bounded-context come first');
-  const settled = await resume('bounded-context', { 'requirements-fix': done('requirements-fix-1', 5), 'bounded-context': done('bounded-context-1', 8) });
-  assert.match(settled, ASK, 'a new `codex exec resume` after bounded-context asks for the approval before anything else');
+  assert.equal(await resume('discover', { 'discover': done('discover-1', 5) }), null, 'a completed draft continues to requirements without an approval question');
+  assert.equal(await resume('requirements', { 'discover': done('discover-1', 5), 'requirements': { status: 'waiting', code: 'USER_DECISION_REQUIRED', execution_id: 'requirements-1' } }), null, 'questions of requirements come first');
+  const settled = await resume('requirements', { 'discover': done('discover-1', 5), 'requirements': done('requirements-1', 8) });
+  assert.match(settled, ASK, 'a new `codex exec resume` after requirements asks for the approval before anything else');
   assert.match(settled, /harness\.mjs reply --text .*--intent approve/, 'the model is given the answer command that declares the intent');
-  const designing = await resume('domain-model', { 'bounded-context': done('bounded-context-1', 8), 'domain-model': done('domain-model-1', 14, { requirements_approval: 'bounded-context-1' }) });
+  const designing = await resume('tactical-design', { 'requirements': done('requirements-1', 8), 'tactical-design': done('tactical-design-1', 14, { requirements_approval: 'requirements-1' }) });
   assert.doesNotMatch(String(designing ?? ''), ASK, 'once tactical design has started the requirements approval is not asked again');
 });
 
@@ -112,8 +112,8 @@ test('a refused approval names the transcript it searched and why the matching m
   await mkdir(join(workspace, specPath('requirements.md'), '..'), { recursive: true });
   await writeFile(join(workspace, specPath('requirements.md')), '# 요구사항 명세\n\n- 상태: draft\n');
   const APPROVAL = '승인 · 다음 단계 진행';
-  const fixed = { stages: { 'bounded-context': done('bounded-context-1', 8) } };
-  const approve = (answer, state = fixed) => assertRequirementsApproval({ root: workspace, state, stage: 'domain-model', planSetId, approval: { execution_id: state.stages['bounded-context'].execution_id, answer } });
+  const fixed = { stages: { 'requirements': done('requirements-1', 8) } };
+  const approve = (answer, state = fixed) => assertRequirementsApproval({ root: workspace, state, stage: 'tactical-design', planSetId, approval: { execution_id: state.stages['requirements'].execution_id, answer } });
   const refusal = async (answer, state) => { try { await approve(answer, state); } catch (error) { return error; } assert.fail(`${answer} was recorded`); };
 
   // No transcript exists yet for the registered owner conversation.
@@ -138,7 +138,7 @@ test('a refused approval names the transcript it searched and why the matching m
   const accepted0 = await inspectUserReply({ root: workspace, text: APPROVAL, since: at(8) });
   assert.equal(accepted0.matched, true);
   // The same words sent before the gate are not approval; the refusal names the transcript it searched and the reason.
-  const early = { stages: { 'bounded-context': done('bounded-context-2', 20) } };
+  const early = { stages: { 'requirements': done('requirements-2', 20) } };
   const plain = await refusal(APPROVAL, early);
   assert.match(plain.message, REFUSED);
   assert.equal(plain.approval_search.transcript, transcript);
@@ -146,7 +146,7 @@ test('a refused approval names the transcript it searched and why the matching m
   assert.equal(plain.approval_search.wanted, APPROVAL);
   assert.deepEqual(plain.approval_search.candidates.at(-1), { at: at(10), form: 'plain_user_message', problems: ['sent_before_gate'] });
   assert.ok(transcript && plain.message.includes(transcript), 'the refusal names the transcript it searched');
-  const explained = explainError(plain, { root: workspace, stageId: 'domain-model' });
+  const explained = explainError(plain, { root: workspace, stageId: 'tactical-design' });
   assert.equal(explained.code, 'PRECONDITION');
   assert.deepEqual(explained.approval_search, plain.approval_search);
   assert.equal(explained.next, undefined);
@@ -156,9 +156,9 @@ test('a refused approval names the transcript it searched and why the matching m
 
   // 2. A plain message does not become approval by repetition, and a bare flag or another execution never matches.
   assert.match((await refusal(undefined)).message, /^Requirements approval answer was not recorded: the passed --approval-answer is empty or not text$/);
-  assert.match((await assertRequirementsApproval({ root: workspace, state: fixed, stage: 'domain-model', planSetId, approval: null }).catch((error) => error)).message, /no --approval-answer was passed; a bare --requirements-approved flag is not approval/);
-  assert.match((await assertRequirementsApproval({ root: workspace, state: { stages: {} }, stage: 'domain-model', planSetId, approval: { execution_id: 'bounded-context-1', answer: APPROVAL } }).catch((error) => error)).message, /bounded-context has not fixed the current requirements \(never run\)/);
-  assert.match((await assertRequirementsApproval({ root: workspace, state: fixed, stage: 'domain-model', planSetId, approval: { execution_id: 'bounded-context-0', answer: APPROVAL } }).catch((error) => error)).message, /names bounded-context bounded-context-0 but the current fixed requirements come from bounded-context-1/);
+  assert.match((await assertRequirementsApproval({ root: workspace, state: fixed, stage: 'tactical-design', planSetId, approval: null }).catch((error) => error)).message, /no --approval-answer was passed; a bare --requirements-approved flag is not approval/);
+  assert.match((await assertRequirementsApproval({ root: workspace, state: { stages: {} }, stage: 'tactical-design', planSetId, approval: { execution_id: 'requirements-1', answer: APPROVAL } }).catch((error) => error)).message, /requirements has not fixed the current requirements \(never run\)/);
+  assert.match((await assertRequirementsApproval({ root: workspace, state: fixed, stage: 'tactical-design', planSetId, approval: { execution_id: 'requirements-0', answer: APPROVAL } }).catch((error) => error)).message, /names requirements requirements-0 but the current fixed requirements come from requirements-1/);
 
   // 3. The same words sent as an orchestrator request after the gate are the user's approval. This is the accepted form.
   await codexUserPrompt(workspace, APPROVAL, { at: at(12) });
@@ -168,11 +168,11 @@ test('a refused approval names the transcript it searched and why the matching m
   assert.equal(accepted.search.outcome, 'matched');
 
   // 4. A message that predates the gate or came from another directory names that reason instead.
-  const later = { stages: { 'bounded-context': done('bounded-context-2', 20) } };
+  const later = { stages: { 'requirements': done('requirements-2', 20) } };
   const stale = await refusal(APPROVAL, later);
   assert.equal(stale.approval_search.since, at(20));
   assert.deepEqual(stale.approval_search.candidates.at(-1), { at: at(12), form: 'orchestrator_request', problems: ['sent_before_gate'] });
-  assert.match(explainError(stale, { root: workspace, stageId: 'domain-model' }).user_decision, /predates the gate, so it is not approval of the current result: show the current result and ask again/);
+  assert.match(explainError(stale, { root: workspace, stageId: 'tactical-design' }).user_decision, /predates the gate, so it is not approval of the current result: show the current result and ask again/);
   await appendFile(transcript, JSON.stringify({ timestamp: at(21), type: 'turn_context', payload: { cwd: '/somewhere/else' } }) + '\n');
   await codexUserPrompt(workspace, APPROVAL, { at: at(22) });
   const elsewhere = await refusal(APPROVAL, later);
@@ -185,7 +185,7 @@ test('a refused approval names the transcript it searched and why the matching m
   const foreign = await inspectUserReply({ root: workspace, text: APPROVAL, since: at(8), sessionId: '11111111-1111-4111-8111-111111111111', provider: 'codex' });
   assert.equal(foreign.matched, false);
   assert.equal(foreign.search.outcome, 'not_owner_session');
-  assert.match(explainError(Object.assign(new Error('Requirements approval answer was not recorded: x'), { approval_search: foreign.search }), { root: workspace, stageId: 'domain-model' }).user_decision, /Continue in the owner conversation \(codex session /);
+  assert.match(explainError(Object.assign(new Error('Requirements approval answer was not recorded: x'), { approval_search: foreign.search }), { root: workspace, stageId: 'tactical-design' }).user_decision, /Continue in the owner conversation \(codex session /);
   // The publication gate accepts any real unprefixed user message as the quoted approval; the wording is not judged.
   await codexUserPrompt(workspace, '승인합니다', { at: at(30), prefix: '' });
   await codexUserPrompt(workspace, '발행해도 좋습니다 그런데 먼저 확인', { at: at(31), prefix: '' });
