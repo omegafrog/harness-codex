@@ -654,7 +654,7 @@ export function requirementsDefaults({ root, planSetId }) {
   }
   // Rules the agent added on its own (INV/EX recorded in section 7 as the agent's interpretation) and what 6.1 leaves out; a re-approval is not diffed here.
   for (const block of blocks) for (const id of block.definitions.keys()) {
-    if (/^(?:INV|EX)-/.test(id) && sourceOf(block, id).includes(AGENT_SOURCE) && !shown.has(id)) out.push(`에이전트가 임의로 정한 규칙: ${text(block, fresh(id)).slice(0, 60)}`);
+    if (/^(?:INV|EX)-/.test(id) && sourceOf(block, id).includes(AGENT_SOURCE) && !shown.has(id)) out.push(`에이전트가 임의로 정한 규칙: ${text(block, fresh(id))}`);
   }
   const scope = lines.findIndex((line) => /^###[ \t]+6\.1\b/.test(line));
   const scopeEnd = lines.findIndex((line, index) => index > scope && SECTION_END.test(line));
