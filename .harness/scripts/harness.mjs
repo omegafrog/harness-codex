@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The orchestrator's whole loop: `next` says what to do now, `reply` records the user's answer.
 //   node .harness/scripts/harness.mjs next
-//   node .harness/scripts/harness.mjs reply --text '<verbatim>' (--intent approve|recommended|unblock | --choices '[{"question_id":"<id>","option_id":"<id>"}]')
+//   node .harness/scripts/harness.mjs reply --text '<verbatim>' (--intent approve|recommended|unblock|ui_apply|ui_hold | --choices '[{"question_id":"<id>","option_id":"<id>"}]')
 // Each prints one JSON object of kind spawn | ask | wait | recover | done. It composes the existing stage runner
 // (launch, answer, bind, finish) and never reads the meaning of the user's words.
 import { spawnSync } from 'node:child_process';
@@ -17,9 +17,10 @@ import { ENVIRONMENT_BLOCK_CODES, compactQuestions, continuesWithoutApproval } f
 import { waitingQuestions } from '../src/workflow/answer-text.mjs';
 import { lateQuestionsWorkerFeedback } from '../src/workflow/question-convergence.mjs';
 import { nextReadyTicket } from '../src/workflow/tickets-json.mjs';
+import { FRONTEND_DESIGN_OWNER, awaitsFrontendDesign, frontendDesignCompleted } from '../src/workflow/frontend-design-handoff.mjs';
 import { DEAD_WORKER_FEEDBACK, DEAD_WORKER_QUIET_MS, MAX_WORKER_REPAIRS, nextLaunchPath, readRecords, transcriptApiError, workerTranscriptPath, writeRecord } from '../src/workflow/claude-stage-dispatch.mjs';
 
-const USAGE = `Usage: node .harness/scripts/harness.mjs next [--request '<verbatim>' [--plan-set-id <slug>]] | reply --text '<verbatim>' (--intent approve|recommended|unblock | --choices '[{"question_id":"<id>","option_id":"<id>"}]') | reply --revise-text '<verbatim>' --revise-stage <stage-id>`;
+const USAGE = `Usage: node .harness/scripts/harness.mjs next [--request '<verbatim>' [--plan-set-id <slug>]] | reply --text '<verbatim>' (--intent approve|recommended|unblock|ui_apply|ui_hold | --choices '[{"question_id":"<id>","option_id":"<id>"}]') | reply --revise-text '<verbatim>' --revise-stage <stage-id>`;
 const NATIVE = join(dirname(fileURLToPath(import.meta.url)), 'harness-native-stage.mjs');
 const root = process.cwd();
 const io = join(root, '.io');
@@ -214,6 +215,8 @@ function afterFinish(stageId, finished) {
   }
   const state = readState();
   const entry = state?.stages?.[stageId];
+  const handoff = ['interface', FRONTEND_DESIGN_OWNER].includes(stageId) ? frontendDesignStep(state) : null;
+  if (handoff) return handoff;
   // Another ready ticket keeps tactical-code going before the following stage starts.
   if (stageId === 'tactical-code' && isCurrentStage(entry) && readyTicketOf(state)) return launch('tactical-code');
   if (isCurrentStage(entry) && continuesWithoutApproval(stageId)) {
@@ -375,6 +378,10 @@ async function next() {
     const saved = readJson(nextLaunchPath(root, executionId));
     return saved ? spawnOf(saved) : recover('NO_WORKER', `${stageId} is running without a worker and was not launched by harness.mjs.`);
   }
+  // E2E 2026-12-09 finding 17: an interface blocked on the frontend-design handoff is owned by the runner; a saved generic
+  // unblock ask for it is re-derived here.
+  const handoff = ['interface', FRONTEND_DESIGN_OWNER].includes(stageId) ? frontendDesignStep(state) : null;
+  if (handoff) return handoff;
   const pending = readJson(pendingPath);
   if (pending?.batch && pending.stage_id === stageId) return { kind: 'ask', ...pending, instruction: batchInstruction(stageId, pending.batch.index, pending.batch.total, pending.questions || [], true) };
   // A blocked ask saved before finding 11 carries the old approve instruction; re-derive it from the saved fields.
@@ -399,6 +406,48 @@ async function next() {
   // migrated pending merged stage) runs again instead of being skipped.
   if (entry && !isCurrentStage(entry)) return launch(stageId);
   return following ? launch(following) : { kind: 'done' };
+}
+
+// E2E 2026-12-09 finding 17: interface blocked/DEPENDENCY_INCOMPLETE waiting for the independent frontend-design workflow.
+// The runner asks the user to apply UI (agree the core screens and flows) or hold it; once frontend-design-brief completed OK,
+// interface resumes with 'frontend-design-brief completed'. Returns null when the handoff does not apply or the brief runs.
+const FRONTEND_DESIGN_HANDOFF = 'FRONTEND_DESIGN_HANDOFF';
+const FRONTEND_DESIGN_INSTRUCTION = 'Show the summary and the question in Korean and wait for the user; never answer or pick screens yourself. Then run `node .harness/scripts/harness.mjs reply --text <the user\'s verbatim answer> --intent ui_apply` when the user applies UI and named the core screens and flows (that text becomes the brief\'s approval answer), `--intent ui_hold` when the user holds UI (accepted only after a frontend-design-brief attempt ended), or `--intent stop` to pause.';
+function frontendDesignStep(state) {
+  const iface = state?.stages?.interface;
+  const stored = iface?.result_ref ? readJson(resolve(iface.result_session_directory || io, iface.result_ref)) : null;
+  if (!awaitsFrontendDesign({ entry: iface, result: stored })) return null;
+  if (frontendDesignCompleted(state)) return launch('interface', ['--feedback', 'frontend-design-brief completed']);
+  const brief = state.stages[FRONTEND_DESIGN_OWNER];
+  if (brief?.status === 'running') return null;
+  const briefEnded = ['failed', 'cancelled', 'completed'].includes(brief?.status);
+  const result = stored?.result || stored || {};
+  return ask({
+    stage_id: 'interface', status: 'blocked', code: FRONTEND_DESIGN_HANDOFF, brief_attempt_ended: briefEnded,
+    summary: `interface 단계가 화면 설계(frontend-design workflow의 brief)를 기다립니다.${result.summary ? ` ${result.summary}` : ''}${briefEnded ? ` 이전 frontend-design-brief 시도는 ${brief.status} 상태로 끝났습니다.` : ''}`,
+    questions: [{ question_id: 'frontend-design-handoff', title: '이번 실행에서 UI를 적용할까요, 보류할까요?', options: [
+      { id: 'ui_apply', label: 'UI 적용(핵심 화면·흐름을 말해 주세요)' },
+      { id: 'ui_hold', label: 'UI 보류' },
+    ] }],
+    instruction: FRONTEND_DESIGN_INSTRUCTION,
+  });
+}
+
+function replyFrontendDesign(asked, args) {
+  const declared = replyOf(args);
+  const intent = declared.intent === 'choices' && Array.isArray(declared.choices) ? declared.choices.find((item) => item?.question_id === 'frontend-design-handoff')?.option_id : declared.intent;
+  if (!['ui_apply', 'ui_hold', 'stop'].includes(intent)) return recover('REPLY_INTENT_REQUIRED', 'This handoff takes --intent ui_apply, ui_hold or stop.', 'Ask the user again, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent ui_apply|ui_hold|stop`.');
+  const state = readState();
+  const briefStatus = state?.stages?.[FRONTEND_DESIGN_OWNER]?.status;
+  if (intent === 'ui_hold' && !['failed', 'cancelled', 'completed'].includes(briefStatus)) {
+    writeJson(lastReplyPath, { at: new Date().toISOString(), asked, reply: declared, handled_as: { status: 'not_recorded', reason: 'hold_before_brief_attempt', stage_id: 'interface' } });
+    return recover('REPLY_INTENT_REQUIRED', 'A UI hold is accepted only after a frontend-design-brief attempt has ended; none has run yet.', 'Tell the user in Korean that UI can be held only after the frontend-design workflow was started; ask for the core screens and flows, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent ui_apply`.');
+  }
+  writeJson(lastReplyPath, { at: new Date().toISOString(), asked, reply: declared, handled_as: { status: intent, stage_id: intent === 'ui_apply' ? FRONTEND_DESIGN_OWNER : 'interface' } });
+  try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ }
+  if (intent === 'stop') return recover('STOPPED_BY_USER', 'interface stays blocked on the frontend-design handoff; the user paused the workflow.', 'Tell the user the workflow is paused; when they want to continue, run `node .harness/scripts/harness.mjs next`.');
+  if (intent === 'ui_apply') return launch(FRONTEND_DESIGN_OWNER, ['--approval-answer', declared.text ?? '']);
+  return launch('interface', ['--feedback', declared.text ?? '']);
 }
 
 const UNBLOCK_INSTRUCTION = 'Show the summary (the unblock condition) in Korean and wait for the user; then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent unblock` with the user\'s words on how it was resolved, or `node .harness/scripts/harness.mjs reply --text <verbatim> --intent stop` to pause.';
@@ -449,6 +498,9 @@ async function reply(rawArgs) {
   if (checked.error) return checked.error;
   const args = checked.args;
   if (asked?.code === WORKTREE_CHOICE) return replyWorktreeChoice(asked, args);
+  if (asked?.code === FRONTEND_DESIGN_HANDOFF) return replyFrontendDesign(asked, args);
+  // A generic unblock ask saved for the frontend-design handoff is never relaunched as-is; the runner's handoff ask is returned.
+  if (asked?.stage_id === 'interface' && asked.code === 'DEPENDENCY_INCOMPLETE') { const handoff = frontendDesignStep(readState()); if (handoff) return handoff; }
   if (asked?.code === 'GATE_REPAIR_EXHAUSTED') {
     const intent = replyOf(args).intent;
     if (intent !== 'retry' && intent !== 'stop') return recover('REPLY_INTENT_REQUIRED', 'This decision takes --intent retry or --intent stop.', 'Ask the user again, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent retry|stop`.');

@@ -622,3 +622,71 @@ test('a worker-repairable finish refusal past the repair cap ends in a user ask 
   assert.match(asked.summary, /DOMAIN_SYNC_MISSING: Fixed requirements with domain IDs require a domain sync plan/);
   assert.equal(harness(workspace, ['next']).kind, 'ask', 'the ask persists instead of a recover loop');
 });
+
+// E2E 2026-12-09 finding 17: interface blocked on the frontend-design handoff gets the runner's own ask, not a generic unblock.
+async function interfaceAwaitingDesign(t) {
+  const { TACTICAL_DESIGN_STAGES } = await import('../.harness/src/workflow/worktree-stages.mjs');
+  const flow = await consumerWorkflow(t, '게시글 작성 웹 앱을 만든다');
+  const statePath = join(flow.workspace, '.io/runtime/orchestrator/state.json');
+  const saved = JSON.parse(await readFile(statePath, 'utf8'));
+  for (const stage of TACTICAL_DESIGN_STAGES) saved.stages[stage] = { status: 'completed', code: 'OK', merged_duties: true, result_ref: `runtime/executions/${stage}/result.json` };
+  await writeFile(statePath, JSON.stringify(saved));
+  await flow.runStage('interface', { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '화면 설계 필요', resultExtra: { owner_stage: 'frontend-design-brief', dependency_gap: '화면 설계 brief가 없다' }, expectCommit: false });
+  return { ...flow, statePath };
+}
+
+test('a frontend-design handoff block asks ui_apply or ui_hold; apply launches the brief with the verbatim answer, hold after a failed brief resumes interface', async (t) => {
+  const flow = await interfaceAwaitingDesign(t);
+  const { workspace } = flow;
+  const asked = harness(workspace, ['next']);
+  assert.equal(asked.kind, 'ask', JSON.stringify(asked));
+  assert.equal(asked.code, 'FRONTEND_DESIGN_HANDOFF');
+  assert.equal(asked.unblock, undefined);
+  assert.deepEqual(asked.questions[0].options.map((o) => o.id), ['ui_apply', 'ui_hold']);
+  assert.match(asked.instruction, /--intent ui_apply/);
+  assert.match(asked.instruction, /--intent ui_hold/);
+  const early = harness(workspace, ['reply', '--text', 'ui는 넘어가 지금', '--intent', 'ui_hold']);
+  assert.equal(early.kind, 'recover', JSON.stringify(early));
+  assert.equal(harness(workspace, ['next']).code, 'FRONTEND_DESIGN_HANDOFF', 'a refused hold keeps the handoff ask');
+  const direction = '게시글 입력과 등록 흐름 승인';
+  await codexUserPrompt(workspace, direction);
+  const brief = harness(workspace, ['reply', '--text', direction, '--intent', 'ui_apply']);
+  assert.equal(brief.kind, 'spawn', JSON.stringify(brief));
+  assert.equal(brief.stage_id, 'frontend-design-brief');
+  assert.equal(bindAs(workspace, brief.execution_id).status, 0);
+  const input = JSON.parse(await readFile(join(workspace, '.io/runtime/executions', brief.execution_id, 'input.json'), 'utf8').catch(() => 'null'));
+  if (input) assert.match(JSON.stringify(input), /게시글 입력과 등록 흐름 승인/);
+  flow.invoke(workspace, 'harness-native-stage.mjs', ['fail', '--execution-id', brief.execution_id, '--reason', 'Confirmed provider failure']);
+  const again = harness(workspace, ['next']);
+  assert.equal(again.code, 'FRONTEND_DESIGN_HANDOFF', JSON.stringify(again));
+  assert.equal(again.brief_attempt_ended, true);
+  const deferral = 'ui는 넘어가 지금';
+  await codexUserPrompt(workspace, deferral);
+  const resumed = harness(workspace, ['reply', '--text', deferral, '--intent', 'ui_hold']);
+  assert.equal(resumed.kind, 'spawn', JSON.stringify(resumed));
+  assert.equal(resumed.stage_id, 'interface');
+});
+
+test('a saved generic unblock ask for the frontend-design handoff is re-derived, and a completed brief resumes interface', async (t) => {
+  const flow = await interfaceAwaitingDesign(t);
+  const { workspace, statePath } = flow;
+  const pendingFile = join(workspace, '.io/runtime/orchestrator/next-pending.json');
+  await writeFile(pendingFile, `${JSON.stringify({ stage_id: 'interface', status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '화면 설계 필요', questions: [], unblock: true, instruction: 'Show the summary (the unblock condition) in Korean ... --intent unblock' })}\n`);
+  const viaReply = harness(workspace, ['reply', '--text', '해결됨', '--intent', 'unblock']);
+  assert.equal(viaReply.code, 'FRONTEND_DESIGN_HANDOFF', JSON.stringify(viaReply));
+  const asked = harness(workspace, ['next']);
+  assert.equal(asked.code, 'FRONTEND_DESIGN_HANDOFF');
+  assert.doesNotMatch(asked.instruction, /--intent unblock/);
+  const saved = JSON.parse(await readFile(statePath, 'utf8'));
+  const target = saved.state || saved;
+  target.stages['frontend-design-brief'] = { status: 'completed', code: 'OK', execution_id: 'brief-done', result_ref: 'runtime/executions/brief-done/result.json', finished_at: new Date().toISOString() };
+  target.current_stage = 'frontend-design-brief';
+  await writeFile(statePath, JSON.stringify(saved));
+  // A completed brief makes next launch interface (no handoff ask again). The fixture brief has no prepared
+  // execution, so native launch itself refuses here; the runner's choice to launch is what this checks.
+  const resumed = harness(workspace, ['next']);
+  assert.notEqual(resumed.code, 'FRONTEND_DESIGN_HANDOFF', JSON.stringify(resumed));
+  const detail = await readFile(join(workspace, '.io/runtime/orchestrator/failure-detail.jsonl'), 'utf8').catch(() => '');
+  if (resumed.kind !== 'spawn') assert.match(detail.trim().split('\n').pop(), /LAUNCH_FAILED/);
+  else assert.equal(resumed.stage_id, 'interface');
+});
