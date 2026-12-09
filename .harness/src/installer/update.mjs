@@ -9,7 +9,7 @@ import { isHarnessSourceCheckout } from "./source-checkout.mjs";
 import { retireProjectHooks } from './orchestrator-hook.mjs';
 import { migrateAgentsText } from '../workflow/agent-config.mjs';
 import { transformSourceContent } from './transforms.mjs';
-import { copyLegacyProjectGuidance, migrateLegacyRuntimeConfig, HARNESS_LOCK_PATH, LEGACY_HARNESS_LOCK_PATH } from './config-location.mjs';
+import { copyLegacyProjectGuidance, retireLegacyProjectGuidance, migrateLegacyRuntimeConfig, HARNESS_LOCK_PATH, LEGACY_HARNESS_LOCK_PATH } from './config-location.mjs';
 import { LEGACY_ASSETS, RETIRED_ASSET_PATHS, RETIRED_SKILL_NAMES } from './legacy-assets.mjs';
 
 const DEFAULT_LOCK_PATH = HARNESS_LOCK_PATH;
@@ -444,6 +444,15 @@ export async function updateProject({ sourceRoot, targetRoot, lockPath = DEFAULT
     await syncInstalledClaudeHook(targetRoot, { noBackup });
   }
   const copied_guidance = scope === 'all' ? await copyLegacyProjectGuidance(targetRoot) : [];
+  const { retired: retired_legacy_guidance, diverged: diverged_legacy_guidance } = scope === 'all'
+    ? await retireLegacyProjectGuidance(targetRoot, async (path, bytes) => {
+      if (noBackup) return;
+      const backup = await containedPath(targetRoot, `${backupPrefix}/${path}`);
+      backup_directory ||= resolve(targetRoot, backupPrefix);
+      await mkdir(dirname(backup.path), { recursive: true, mode: 0o700 });
+      await writeFile(backup.path, bytes, { flag: 'wx', mode: 0o600 });
+    })
+    : { retired: [], diverged: [] };
   if (scope === 'all') {
     const ignore = await containedPath(targetRoot, '.gitignore');
     const text = await readFile(ignore.path, 'utf8').catch((error) => error.code === 'ENOENT' ? null : Promise.reject(error));
@@ -457,7 +466,7 @@ export async function updateProject({ sourceRoot, targetRoot, lockPath = DEFAULT
       await writeFile(ignore.path, text.replace(/^[ \t]*\/?\.harness\/?[ \t]*\r?$/m, rules.join('\n')));
     }
   }
-  return { lock: nextLock, retired: actions.filter((action) => action.retired).map((action) => action.descriptor.target_path), updated: actions.filter((action) => !action.added && !action.retired).map((action) => action.descriptor.target_path), added: actions.filter((action) => action.added).map((action) => action.descriptor.target_path), skipped, removed_lock_entries, removed_directories, backup_directory, copied_guidance };
+  return { lock: nextLock, retired: actions.filter((action) => action.retired).map((action) => action.descriptor.target_path), updated: actions.filter((action) => !action.added && !action.retired).map((action) => action.descriptor.target_path), added: actions.filter((action) => action.added).map((action) => action.descriptor.target_path), skipped, removed_lock_entries, removed_directories, backup_directory, copied_guidance, retired_legacy_guidance, diverged_legacy_guidance };
 }
 
 // Managed roots are the first two path segments (for example `.agents/skills`); the root itself is kept.

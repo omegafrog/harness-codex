@@ -80,7 +80,11 @@ test('legacy Doctor is backed up and updated while project files remain visible'
     const result = await updateProject({ sourceRoot, targetRoot: root });
     await protectLocalInstallArtifacts(root, sourceRoot);
     assert.equal(await readFile(resolve(root, '.harness/agents/EXEC.md'), 'utf8'), 'project owned');
-    assert.equal(await readFile(resolve(root, 'docs/agents/EXEC.md'), 'utf8'), 'project owned');
+    await assert.rejects(stat(resolve(root, 'docs/agents/EXEC.md')), { code: 'ENOENT' });
+    assert.equal(await readFile(resolve(result.backup_directory, 'docs/agents/EXEC.md'), 'utf8'), 'project owned');
+    assert.deepEqual(result.retired_legacy_guidance, ['docs/agents/EXEC.md']);
+    assert.deepEqual(result.diverged_legacy_guidance, ['docs/agents/testing-guidance.md']);
+    assert.equal(await readFile(resolve(root, 'docs/agents/testing-guidance.md'), 'utf8'), 'legacy tests');
     assert.equal(await readFile(resolve(root, '.harness/agents/testing-guidance.md'), 'utf8'), 'current tests');
     await assert.rejects(stat(resolve(root, '.codex/harness-lock.json')), { code: 'ENOENT' });
     assert.equal(await readFile(resolve(root, '.harness/context-budget.json'), 'utf8'), budget);
@@ -141,6 +145,33 @@ test('legacy Doctor is backed up and updated while project files remain visible'
     catch (error) { report = error.stdout; }
     assert.ok(JSON.parse(report).diagnostics.some((item) => item.code === 'installer_unlocked_file' && item.severity === 'error' && item.path === resolve(root, runtime)));
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('update retires legacy guidance identical to .harness/agents, tracked or not, and removes the emptied directory', async () => {
+  const sourceRoot = process.cwd();
+  const session = resolve(tmpdir(), 'harness-legacy-installer-tests');
+  await mkdir(session, { recursive: true });
+  for (const tracked of [false, true]) {
+    const root = await mkdtemp(`${session}/consumer-`);
+    try {
+      execFileSync('git', ['init', '-q', root]);
+      await mkdir(resolve(root, 'docs/agents'), { recursive: true });
+      await writeFile(resolve(root, 'docs/agents/EXEC.md'), 'exec');
+      await writeFile(resolve(root, 'docs/agents/execution.json'), '{}\n');
+      await writeFile(resolve(root, 'docs/keep.md'), 'keep');
+      if (tracked) execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'add', 'docs']);
+      const result = await updateProject({ sourceRoot, targetRoot: root, initialize: true });
+      assert.deepEqual(result.copied_guidance, ['.harness/agents/EXEC.md', '.harness/agents/execution.json']);
+      assert.deepEqual(result.retired_legacy_guidance, ['docs/agents/EXEC.md', 'docs/agents/execution.json']);
+      assert.deepEqual(result.diverged_legacy_guidance, []);
+      await assert.rejects(stat(resolve(root, 'docs/agents')), { code: 'ENOENT' });
+      assert.equal(await readFile(resolve(root, 'docs/keep.md'), 'utf8'), 'keep');
+      assert.equal(await readFile(resolve(result.backup_directory, 'docs/agents/EXEC.md'), 'utf8'), 'exec');
+      assert.equal(await readFile(resolve(root, '.harness/agents/EXEC.md'), 'utf8'), 'exec');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
 });
 
 test('Doctor reports a missing runtime without throwing', async () => {

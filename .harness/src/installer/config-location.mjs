@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { access, lstat, mkdir, rename, copyFile, unlink } from "node:fs/promises";
+import { access, lstat, mkdir, readFile, readdir, rename, rmdir, copyFile, unlink } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 
@@ -26,9 +26,11 @@ export async function migrateLegacyHarnessConfig(projectRoot) {
   return { migrated: true, from: LEGACY_HARNESS_CONFIG_PATH, to: HARNESS_CONFIG_PATH };
 }
 
+const LEGACY_GUIDANCE_NAMES = ['EXEC.md', 'execution.json', 'implementation-guidance.md', 'testing-guidance.md'];
+
 export async function copyLegacyProjectGuidance(root) {
   const copied = [];
-  for (const name of ['EXEC.md', 'execution.json', 'implementation-guidance.md', 'testing-guidance.md']) {
+  for (const name of LEGACY_GUIDANCE_NAMES) {
     const source = `docs/agents/${name}`;
     const target = `.harness/agents/${name}`;
     if (await lstat(resolve(root, target)).catch(missing)) continue;
@@ -44,6 +46,33 @@ export async function copyLegacyProjectGuidance(root) {
     }
   }
   return copied;
+}
+
+// A legacy copy identical to the project-owned guidance is backed up through `backup` and removed;
+// a differing copy is kept so the user can merge it. Symlinks and other non-regular files are left alone.
+export async function retireLegacyProjectGuidance(root, backup) {
+  const retired = [];
+  const diverged = [];
+  for (const name of LEGACY_GUIDANCE_NAMES) {
+    const source = `docs/agents/${name}`;
+    const target = `.harness/agents/${name}`;
+    if (!(await lstat(resolve(root, source)).catch(missing))?.isFile()) continue;
+    if (!(await lstat(resolve(root, target)).catch(missing))?.isFile()) continue;
+    await assertWorkspaceTarget(root, source);
+    await assertWorkspaceTarget(root, target);
+    const [legacy, current] = await Promise.all([readFile(resolve(root, source)), readFile(resolve(root, target))]);
+    if (!legacy.equals(current)) { diverged.push(source); continue; }
+    await backup(source, legacy);
+    await unlink(resolve(root, source));
+    retired.push(source);
+  }
+  if (retired.length) {
+    await assertWorkspaceTarget(root, 'docs/agents');
+    const dir = resolve(root, 'docs/agents');
+    const info = await lstat(dir).catch(missing);
+    if (info?.isDirectory() && (await readdir(dir)).length === 0) await rmdir(dir);
+  }
+  return { retired, diverged };
 }
 
 export async function migrateLegacyRuntimeConfig(root, from, to) {

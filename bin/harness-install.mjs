@@ -263,7 +263,7 @@ async function main() {
     if (syncResult.removed_lock_entries.length) console.log(`Retired lock entries: ${syncResult.removed_lock_entries.join(", ")}`);
     if (syncResult.removed_directories?.length) console.log(`Removed empty directories: ${syncResult.removed_directories.join(", ")}`);
     console.log("Updated .harness/harness-lock.json");
-    if (fullInstall) await reportProjectReadiness(projectRoot, syncResult.copied_guidance);
+    if (fullInstall) await reportProjectReadiness(projectRoot, syncResult);
     if (fullInstall) console.log("Setup available: invoke $setup for Codex native choices; the skill uses harness-setup.mjs --answers to validate and apply submitted selections. Observability uses the same setup path.");
     if (fullInstall) await noteCodexUserHooks(projectRoot, options);
   } else if (options.command === "lock") {
@@ -281,6 +281,7 @@ async function main() {
     if (result.removed_lock_entries.length) console.log(`Retired lock entries: ${result.removed_lock_entries.join(", ")}`);
     if (result.removed_directories?.length) console.log(`Removed empty directories: ${result.removed_directories.join(", ")}`);
     if (result.skipped.length > 0) console.log(`Preserved: ${result.skipped.map((entry) => `${entry.path} (${entry.status})`).join(", ")}`);
+    reportLegacyGuidance(result);
     await updateLinkedWorktrees(projectRoot, options);
     await noteCodexUserHooks(projectRoot, options);
   }
@@ -309,8 +310,16 @@ async function updateLinkedWorktrees(projectRoot, options) {
   }
 }
 
-async function reportProjectReadiness(projectRoot, copiedGuidance = []) {
-  if (copiedGuidance.length) console.log(`Copied project guidance: ${copiedGuidance.join(', ')}`);
+function reportLegacyGuidance(result) {
+  const copied = result?.copied_guidance || [];
+  if (copied.length) console.log(`Copied project guidance: ${copied.join(', ')}`);
+  if (result?.retired_legacy_guidance?.length) console.log(`Retired legacy guidance (backed up): ${result.retired_legacy_guidance.join(', ')}`);
+  if (result?.diverged_legacy_guidance?.length) console.log(`Legacy guidance differs from .harness/agents and was kept; merge then delete: ${result.diverged_legacy_guidance.join(', ')}`);
+  if (copied.includes('.harness/agents/EXEC.md')) console.log('Commit .harness/agents/EXEC.md: it is project-owned and Git-visible.');
+}
+
+async function reportProjectReadiness(projectRoot, syncResult) {
+  reportLegacyGuidance(syncResult);
   const readiness = await inspectProjectReadiness({ workspace_root: projectRoot });
   console.log(readiness.status === 'pass' ? 'Project readiness: ready' : `Project readiness: ${readiness.reason}. ${readiness.violations.join(', ')}`);
 }
