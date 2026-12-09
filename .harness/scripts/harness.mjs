@@ -9,13 +9,14 @@ import { FAILURE_CLASS, WORKER_REPAIRABLE, logFailureDetail, orchestratorFailure
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PRE_SPEC_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES, isCurrentStage, legacyMergedStages, mergedStageId } from '../src/workflow/worktree-stages.mjs';
+import { PRE_SPEC_STAGES, canonicalStageId, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES, isCurrentStage, legacyMergedStages, mergedStageId } from '../src/workflow/worktree-stages.mjs';
 import { publicationDone, publishAfterApproval } from '../src/workflow/runner-publication.mjs';
 import { resolveCommandContext } from '../src/workflow/cli-context.mjs';
 import { recheckRequirementsBeforeApproval, requirementsDefaults, requirementsRecheckFeedback } from '../src/workflow/requirements-document-gate.mjs';
 import { ENVIRONMENT_BLOCK_CODES, compactQuestions, continuesWithoutApproval } from '../src/workflow/stage-cli.mjs';
 import { waitingQuestions } from '../src/workflow/answer-text.mjs';
 import { lateQuestionsWorkerFeedback } from '../src/workflow/question-convergence.mjs';
+import { ownerStageChoices } from '../src/workflow/stage-reopen.mjs';
 import { nextReadyTicket } from '../src/workflow/tickets-json.mjs';
 import { FRONTEND_DESIGN_OWNER, awaitsFrontendDesign, frontendDesignCompleted } from '../src/workflow/frontend-design-handoff.mjs';
 import { DEAD_WORKER_FEEDBACK, DEAD_WORKER_QUIET_MS, MAX_WORKER_REPAIRS, nextLaunchPath, readRecords, transcriptApiError, workerTranscriptPath, writeRecord } from '../src/workflow/claude-stage-dispatch.mjs';
@@ -241,7 +242,10 @@ function afterFinish(stageId, finished) {
   const base = { stage_id: stageId, status: entry?.status ?? finished.status, code: entry?.code ?? finished.code, summary: result.summary ?? finished.result?.summary ?? finished.summary ?? '', artifacts: result.artifacts ?? finished.artifacts ?? [] };
   // E2E 2026-12-08 finding 11: a non-environment block waits for the user to say how it was resolved; `reply --intent unblock`
   // relaunches the stage fresh with that verbatim text as feedback.
-  if (isUnblockAsk({ ...base, questions })) return ask({ ...base, questions: [], unblock: true, instruction: UNBLOCK_INSTRUCTION });
+  // E2E 2026-12-09 finding 21: a block naming an earlier owner reopens that owner forward instead of asking the user.
+  const reopened = reopenOwner(stageId, entry, result);
+  if (reopened?.kind === 'spawn') return reopened;
+  if (isUnblockAsk({ ...base, questions })) return ask({ ...base, questions: [], unblock: true, ...(reopened?.reopen ? { reopen: reopened.reopen, execution_id: entry?.execution_id } : {}), instruction: UNBLOCK_INSTRUCTION });
   if (!questions.length) return ask(withRequirementsDefaults({ ...base, questions: [], instruction: APPROVAL_INSTRUCTION }, state));
   return ask({ ...base, ...questionBatch(stageId, state, questions) });
 }
@@ -385,6 +389,12 @@ async function next() {
   const pending = readJson(pendingPath);
   if (pending?.batch && pending.stage_id === stageId) return { kind: 'ask', ...pending, instruction: batchInstruction(stageId, pending.batch.index, pending.batch.total, pending.questions || [], true) };
   // A blocked ask saved before finding 11 carries the old approve instruction; re-derive it from the saved fields.
+  // E2E 2026-12-09 finding 21: a saved unblock ask for a reopenable owner (saved before the fix) is cleared and the owner reopens.
+  if (pending && (pending.unblock || isUnblockAsk(pending)) && !pending.reopen && pending.stage_id === stageId) {
+    const reopened = reopenOwner(stageId, entry, storedResultOf(entry));
+    if (reopened?.kind === 'spawn') return reopened;
+    if (reopened?.reopen) return ask({ ...pending, questions: [], unblock: true, reopen: reopened.reopen, execution_id: entry?.execution_id, instruction: UNBLOCK_INSTRUCTION });
+  }
   if (pending && isUnblockAsk(pending)) return { kind: 'ask', ...pending, unblock: true, instruction: UNBLOCK_INSTRUCTION };
   if (pending) return { kind: 'ask', ...withRequirementsDefaults(pending, state) };
   if (stageId === 'workflow-compose' || !stageId) return launch(PRE_SPEC_STAGES.find((id) => !isCurrentStage(state.stages?.[id])));
@@ -452,6 +462,28 @@ function replyFrontendDesign(asked, args) {
 }
 
 const UNBLOCK_INSTRUCTION = 'Show the summary (the unblock condition) in Korean and wait for the user; then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent unblock` with the user\'s words on how it was resolved, or `node .harness/scripts/harness.mjs reply --text <verbatim> --intent stop` to pause.';
+// E2E 2026-12-09 finding 21: blocked / DEPENDENCY_INCOMPLETE naming an earlier rewindable owner (not the frontend-design
+// handoff) reopens that owner forward with --reopen-for. Returns a spawn, { reopen } on REOPEN_REFUSED, or null.
+const storedResultOf = (entry) => {
+  const stored = readJson(entry?.result_ref ? resolve(entry.result_session_directory || io, entry.result_ref) : '');
+  return stored?.result || stored || {};
+};
+function reopenOwner(stageId, entry, result) {
+  if (entry?.status !== 'blocked' || entry.code !== 'DEPENDENCY_INCOMPLETE' || !entry.execution_id) return null;
+  const named = result?.owner_stage;
+  if (typeof named !== 'string' || !named) return null;
+  const owner = canonicalStageId(named);
+  if (owner === FRONTEND_DESIGN_OWNER || named === FRONTEND_DESIGN_OWNER) return null;
+  if (!ownerStageChoices(canonicalStageId(stageId)).includes(owner)) return null;
+  const run = native(['launch', '--stage-id', owner, '--reopen-for', entry.execution_id]);
+  if (run.ok && run.out.status === 'launched') return launched(run.out);
+  // A refused prepare prints its explained error on the failed run, not on stdout.
+  const failed = run.out ?? (() => { try { return JSON.parse(run.error); } catch { return null; } })();
+  const refused = failed?.code === 'REOPEN_REFUSED' ? failed : failed?.explained?.code === 'REOPEN_REFUSED' ? failed.explained : null;
+  if (refused) return { reopen: { owner_stage: owner, why: refused.why ?? refused.error ?? null, user_decision: refused.user_decision ?? null } };
+  if (!run.ok) logFailureDetail(root, { code: 'REOPEN_LAUNCH_FAILED', why: String(run.out?.message || run.error).slice(0, 500), next: 'unblock ask' });
+  return null;
+}
 const isUnblockAsk = (ask) => !ask?.questions?.length && ask?.status === 'blocked' && !ENVIRONMENT_BLOCK_CODES.has(ask.code);
 
 function replyOf(args) {
@@ -519,6 +551,19 @@ async function reply(rawArgs) {
     writeJson(lastReplyPath, { at: new Date().toISOString(), asked, reply: declared, handled_as: { status: declared.intent, stage_id: asked.stage_id } });
     try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ }
     if (declared.intent === 'stop') return recover('STOPPED_BY_USER', `${asked.stage_id} stays blocked; the user paused the workflow.`, 'Tell the user the workflow is paused; when they want to continue, run `node .harness/scripts/harness.mjs next`.');
+    // E2E 2026-12-09 finding 21: unblock on a refused or legacy owner handback reopens the owner, not the blocked stage.
+    const current = readState();
+    const blockedEntry = current?.stages?.[asked.stage_id];
+    if (asked.reopen?.owner_stage && blockedEntry?.execution_id) {
+      const run = native(['launch', '--stage-id', asked.reopen.owner_stage, '--reopen-for', blockedEntry.execution_id, '--allow-repeated-reopen', 'true']);
+      if (run.ok && run.out.status === 'launched') return launched(run.out);
+      return recover('LAUNCH_FAILED', run.out?.why || run.out?.message || run.out?.error || run.error || `${asked.reopen.owner_stage} could not be reopened.`);
+    }
+    if (!asked.reopen && current?.current_stage === asked.stage_id) {
+      const reopened = reopenOwner(asked.stage_id, blockedEntry, storedResultOf(blockedEntry));
+      if (reopened?.kind === 'spawn') return reopened;
+      if (reopened?.reopen) return ask({ ...asked, questions: [], unblock: true, reopen: reopened.reopen, execution_id: blockedEntry.execution_id, instruction: UNBLOCK_INSTRUCTION });
+    }
     return launch(asked.stage_id, ['--feedback', `The user resolved the block (${asked.code}): ${declared.text ?? ''}`]);
   }
   const declared = replyOf(args);

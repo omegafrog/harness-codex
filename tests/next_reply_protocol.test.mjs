@@ -710,3 +710,71 @@ test('a saved generic unblock ask for the frontend-design handoff is re-derived,
   if (resumed.kind !== 'spawn') assert.match(detail.trim().split('\n').pop(), /LAUNCH_FAILED/);
   else assert.equal(resumed.stage_id, 'interface');
 });
+
+// E2E 2026-12-09 finding 21: a block naming an earlier owner reopens that owner forward instead of a generic unblock ask.
+async function interfaceBlockedOn(t, owner) {
+  const { tacticalDesignFixture, throughRequirements } = await import('./support/domain-model-fixture.mjs');
+  const { SETUP } = await import('./support/consumer-workflow.mjs');
+  const flow = await consumerWorkflow(t, '게시글 삭제 기능을 추가해줘');
+  await writeFile(join(flow.workspace, '.harness/harness.yaml'), SETUP);
+  // A real requirements → tactical-design run gives the reopened owner a prior execution.
+  const { approval } = await throughRequirements(flow);
+  const designPath = flow.specPath('tactical-design.md');
+  await flow.runStage('tactical-design', { extraArgs: approval, files: { [designPath]: tacticalDesignFixture().document }, artifacts: [{ path: designPath, kind: 'tactical_design' }] });
+  const ticket = await flow.beginStage('interface');
+  await flow.submitStage(ticket, { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '유스케이스 누락', resultExtra: { owner_stage: owner, dependency_gap: 'AS-03 유스케이스가 없다' } });
+  flow.invoke(flow.workspace, 'harness-native-stage.mjs', ['finish', ...ticket.base]);
+  return { ...flow, statePath: join(flow.workspace, '.io/runtime/orchestrator/state.json') };
+}
+const pendingOf = async (workspace) => JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), 'utf8').catch(() => 'null'));
+
+test('interface blocked naming application-service reopens tactical-design with --reopen-for, without an ask', async (t) => {
+  const { workspace } = await interfaceBlockedOn(t, 'application-service');
+  const blockedId = (await state(workspace)).stages.interface.execution_id;
+  const out = harness(workspace, ['next']);
+  const detail = await readFile(join(workspace, '.io/runtime/orchestrator/failure-detail.jsonl'), 'utf8').catch(() => '');
+  assert.equal(out.kind, 'spawn', `${JSON.stringify(out)}\n${detail}`);
+  assert.equal(out.stage_id, 'tactical-design');
+  assert.equal(await pendingOf(workspace), null);
+  const input = await readFile(join(workspace, '.io/runtime/executions', out.execution_id, 'input.json'), 'utf8').catch(() => '');
+  if (input) assert.match(input, new RegExp(blockedId));
+});
+
+test('a legacy saved unblock ask for a reopenable owner is cleared and the owner reopens; reply --intent unblock does the same', async (t) => {
+  const { workspace } = await interfaceBlockedOn(t, 'application-service');
+  const pendingFile = join(workspace, '.io/runtime/orchestrator/next-pending.json');
+  const legacy = { stage_id: 'interface', status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '유스케이스 누락', questions: [], unblock: true, instruction: 'old' };
+  await writeFile(pendingFile, `${JSON.stringify(legacy)}\n`);
+  const viaReply = harness(workspace, ['reply', '--text', '해결됨', '--intent', 'unblock']);
+  assert.equal(viaReply.kind, 'spawn', JSON.stringify(viaReply));
+  assert.equal(viaReply.stage_id, 'tactical-design');
+});
+
+test('a legacy saved unblock ask is re-derived by next into the owner reopen', async (t) => {
+  const { workspace } = await interfaceBlockedOn(t, 'application-service');
+  await writeFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), `${JSON.stringify({ stage_id: 'interface', status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: 'x', questions: [], unblock: true })}\n`);
+  const out = harness(workspace, ['next']);
+  assert.equal(out.kind, 'spawn', JSON.stringify(out));
+  assert.equal(out.stage_id, 'tactical-design');
+  assert.equal(await pendingOf(workspace), null);
+});
+
+test('owner frontend-design-brief still gives the FRONTEND_DESIGN_HANDOFF ask', async (t) => {
+  const { workspace } = await interfaceBlockedOn(t, 'frontend-design-brief');
+  assert.equal(harness(workspace, ['next']).code, 'FRONTEND_DESIGN_HANDOFF');
+});
+
+test('a refused reopen falls back to an unblock ask carrying reopen; unblock reopens the owner with --allow-repeated-reopen', async (t) => {
+  const { workspace, statePath } = await interfaceBlockedOn(t, 'application-service');
+  const saved = JSON.parse(await readFile(statePath, 'utf8'));
+  saved.reopen_counts = { 'interface>tactical-design': { count: 9, executions: [], gaps: [] } };
+  await writeFile(statePath, JSON.stringify(saved));
+  const asked = harness(workspace, ['next']);
+  assert.equal(asked.kind, 'ask', JSON.stringify(asked));
+  assert.equal(asked.unblock, true);
+  assert.equal(asked.reopen.owner_stage, 'tactical-design');
+  assert.ok(asked.reopen.why);
+  const out = harness(workspace, ['reply', '--text', '한 번 더 열어', '--intent', 'unblock']);
+  assert.equal(out.kind, 'spawn', JSON.stringify(out));
+  assert.equal(out.stage_id, 'tactical-design');
+});
