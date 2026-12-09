@@ -441,7 +441,7 @@
     },
     "rule_coverage": {
       "type": ["array", "null"],
-      "description": "tactical-design (domain-model section) only. completed / OK: one entry for every approved INV/EX rule of requirements.md, naming the Context ID, the model and a method that model declares. Otherwise null.",
+      "description": "tactical-design (domain-model section) only. completed / OK: one entry for every approved INV/EX rule of requirements.md, naming the Context ID, the model and a method that model declares. On a rerun of the stage (reopen or repair) list only the rules whose model or method the run added or changed; Harness carries the other entries from the previous completed result. Otherwise null.",
       "items": {
         "type": "object",
         "additionalProperties": false,

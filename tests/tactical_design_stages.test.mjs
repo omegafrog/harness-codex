@@ -299,7 +299,7 @@ test('a skipped stakeholder-analysis makes the tactical stages record the skip w
 
 test('the runner rejects tactical-design while the whole document fails the gate, keeps it running with Git visibility intact, and accepts the repaired document', async (t) => {
   const flow = await consumerWorkflow(t, '게시글 삭제 기능을 추가해줘');
-  const { workspace, treeGit, beginStage, submitStage, finishStage, planSetId, specPath } = flow;
+  const { workspace, treeGit, beginStage, submitStage, finishStage, passDesignReviews, planSetId, specPath } = flow;
   const { approval } = await throughRequirements(flow);
   const tacticalDesign = specPath('tactical-design.md');
   const artifacts = [{ path: tacticalDesign, kind: 'tactical_design' }];
@@ -328,6 +328,7 @@ test('the runner rejects tactical-design while the whole document fails the gate
   assert.equal(await readFile(join(workspace, tacticalDesign), 'utf8'), broken, 'the gate does not edit the stage document');
 
   await writeFile(join(workspace, tacticalDesign), document);
+  await passDesignReviews(design.prepared.input.execution_id);
   const accepted = finishStage(design);
   assert.equal(accepted.status, 0, accepted.stdout || accepted.stderr);
   assert.equal(JSON.parse(accepted.stdout).status, 'completed');
@@ -379,7 +380,7 @@ test('a stage relaunched after a block gets the previous result labelled as evid
 
 test('a plan set that an earlier Harness started is renamed to tactical-design.md when tactical-design is prepared, keeps its history and keeps Git visibility', async (t) => {
   const flow = await consumerWorkflow(t, '게시글 삭제 기능을 추가해줘');
-  const { workspace, treeGit, beginStage, submitStage, finishStage, planSetId, specPath } = flow;
+  const { workspace, treeGit, beginStage, submitStage, finishStage, passDesignReviews, planSetId, specPath } = flow;
   const { requirements, approval } = await throughRequirements(flow);
   const legacy = specPath('domain-model.md');
   const current = specPath('tactical-design.md');
@@ -401,6 +402,7 @@ test('a plan set that an earlier Harness started is renamed to tactical-design.m
   assert.deepEqual(visible(), [' M app.txt', `R  ${legacy} -> ${current}`].sort());
 
   await submitStage(design, { files: { [current]: document }, artifacts: [{ path: current, kind: 'tactical_design' }] });
+  await passDesignReviews(design.prepared.input.execution_id);
   const accepted = finishStage(design);
   assert.equal(accepted.status, 0, accepted.stdout || accepted.stderr);
   assert.equal(treeGit('log', '-1', '--format=%s').trim(), `tactical-design: ${planSetId}`);
@@ -410,4 +412,38 @@ test('a plan set that an earlier Harness started is renamed to tactical-design.m
 
   for (const path of ['.harness/scripts/harness-prepare-input.mjs', '.harness/src/workflow/stage-commit.mjs']) assert.match(treeGit('check-ignore', '-v', path), /info\/exclude/, `ignored: ${path}`);
   for (const path of [current, legacy, projectIndex, requirements]) assert.throws(() => treeGit('check-ignore', '-q', path), `not ignored: ${path}`);
+});
+
+test('tactical-design finish needs a design review when flagged, accepts it after a passing ledger review, and skips it without the flag', async (t) => {
+  for (const flagged of [true, false]) {
+    await t.test(flagged ? 'flagged' : 'unflagged', async (t2) => {
+      const flow = await consumerWorkflow(t2, '게시글 삭제 기능을 추가해줘');
+      const { workspace, beginStage, submitStage, finishStage, passDesignReviews, specPath } = flow;
+      const { approval } = await throughRequirements(flow);
+      const tacticalDesign = specPath('tactical-design.md');
+      const { document } = tacticalDesignFixture();
+      const design = await beginStage('tactical-design', { extraArgs: approval });
+      await submitStage(design, { files: { [tacticalDesign]: document }, artifacts: [{ path: tacticalDesign, kind: 'tactical_design' }] });
+      const executionId = design.prepared.input.execution_id;
+      if (!flagged) {
+        const { findExecutionInput } = await import('../.harness/src/workflow/execution-input.mjs');
+        const { path: rel } = await findExecutionInput(workspace, executionId);
+        const path = join(workspace, rel);
+        const input = JSON.parse(await readFile(path, 'utf8'));
+        delete input.context.tactical_design_review_required;
+        await writeFile(path, JSON.stringify(input));
+        const done = finishStage(design);
+        assert.equal(done.status, 0, done.stdout || done.stderr);
+        return;
+      }
+      const refused = finishStage(design);
+      assert.equal(refused.status, 1, refused.stdout);
+      const out = JSON.parse(refused.stdout);
+      assert.equal(out.gate, 'tactical_design_review');
+      assert.equal(out.errors[0].reason, 'MISSING');
+      await passDesignReviews(executionId);
+      const accepted = finishStage(design);
+      assert.equal(accepted.status, 0, accepted.stdout || accepted.stderr);
+    });
+  }
 });

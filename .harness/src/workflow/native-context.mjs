@@ -405,7 +405,7 @@ export async function nativeHookContext(root, parentIds, { childId = null, agent
       // A stage handed back with REVIEW_REQUIRED waits for the reviewer the orchestrator dispatches for this same execution.
       // Only the reviewer profile(s) that this execution's handoff names are admitted.
       const reviewHandoff = current?.status === 'waiting' && current.code === 'REVIEW_REQUIRED' && Boolean(current.execution_id) && (await expectedReviewers(workspace, current)).has(agentType);
-      const wrongStage = (agentType === 'requirements_gap_reviewer' && (state.current_stage !== 'requirements' || current?.status !== 'running')) || ((agentType === 'tactical_contract_reviewer' || agentType === 'design_consistency_reviewer') && (state.current_stage !== 'interface' || !(current?.status === 'running' || reviewHandoff)));
+      const wrongStage = (agentType === 'requirements_gap_reviewer' && (state.current_stage !== 'requirements' || current?.status !== 'running')) || ((agentType === 'tactical_contract_reviewer' || agentType === 'design_consistency_reviewer') && (!['interface', 'tactical-design'].includes(state.current_stage) || !(current?.status === 'running' || reviewHandoff)));
       if (current && !wrongStage && (current.status === 'running' || (current.status === 'waiting' && reviewHandoff && (agentType === 'tactical_contract_reviewer' || agentType === 'design_consistency_reviewer'))) && current.execution_id) matches = [current];
     } else {
       const identities = new Set(parentIds);

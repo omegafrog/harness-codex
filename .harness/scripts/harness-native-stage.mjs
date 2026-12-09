@@ -759,6 +759,27 @@ try {
       }
       // Check the whole design when tactical-design finishes, before committing anything.
       const { evaluateTacticalDesignGate, gateFailureInstruction } = await import('../../.harness/src/workflow/domain-model-gate.mjs');
+      // A rerun that lists only its changed rules gets the rest from the latest earlier completed result; the merged list is what
+      // the gate checks and what harness-result records from the raw file, so the next rerun carries it again.
+      if (input.skill === 'tactical-design' && raw.status === 'completed' && raw.code === 'OK' && raw.result && planSetId) {
+        const { mergeRuleCoverage } = await import('../../.harness/src/workflow/domain-model-gate.mjs');
+        const schemaHasCoverage = Boolean(schema?.properties?.result?.properties?.rule_coverage);
+        const stageEntry = nativeStages[mergedStageId(input.skill)] || nativeStages[input.skill];
+        const earlier = schemaHasCoverage ? [...(stageEntry?.attempts || []), stageEntry].filter((entry) => entry && entry.execution_id !== id && entry.status === 'completed' && entry.code === 'OK' && entry.result_ref).reverse() : [];
+        let previous = null;
+        for (const entry of earlier) {
+          const result = await readSkillSessionJson({ root, session_directory: session, path: entry.result_ref }).catch(() => null);
+          if (Array.isArray(result?.rule_coverage) && result.rule_coverage.length) { previous = result.rule_coverage; break; }
+        }
+        if (previous) {
+          const { planSetDocument } = await import('../../.harness/src/workflow/domain-model-gate.mjs');
+          const text = (await planSetDocument(root, planSetId, 'requirements.md', id).catch(() => ({ text: null }))).text;
+          if (text != null) {
+            const merged = mergeRuleCoverage({ requirements: text, coverage: raw.result.rule_coverage, previous });
+            if (merged !== raw.result.rule_coverage) { raw.result.rule_coverage = merged; await writeFile(paths.files.raw, `${JSON.stringify(raw, null, 2)}\n`); }
+          }
+        }
+      }
       const gate = await evaluateTacticalDesignGate({ root, input, envelope: raw, draftExecutionId: id });
       if (gate && !gate.ok) {
         deterministicFailures.push({ gate: 'domain_model_check', stage: gate.stage, errors: gate.errors, instruction: gateFailureInstruction(gate) });
@@ -810,6 +831,17 @@ try {
         const dataPath = tacticalContractDocuments(planSetId).find((path) => path.endsWith('/data.md'));
         const effectiveData = dataPath ? await (await import('../../.harness/src/workflow/stage-documents.mjs')).resolveStageDocument(root, dataPath, id) : null;
         await rejectDraft({ gate: 'tactical_contract_review', stage: input.skill, errors: [{ code: 'TACTICAL_CONTRACT_REVIEW_REQUIRED', message: review.message, reason: review.reason, findings: review.findings }], instruction: `Run the fresh tactical_contract_reviewer on the current design draft and source${effectiveData ? ` (the reviewer reads the effective data.md at ${effectiveData})` : ''}. Repair your own gaps, return an earlier owner as blocked / DEPENDENCY_INCOMPLETE, and obtain a fresh passing review before completion. harness-contract-review.mjs is not the tactical review path.` });
+      }
+    }
+    // tactical-design completes only after a fresh independent review of its own documents and the source (mode `design`).
+    if (input.skill === 'tactical-design' && raw.status === 'completed' && raw.code === 'OK' && input.context?.tactical_design_review_required) {
+      const { tacticalContractReview } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
+      const review = await tacticalContractReview({ root, planSetId, executionId: id });
+      if (!review.ok) {
+        const instruction = review.reason === 'REVISE'
+          ? `Fix the findings owned by tactical-design sections (requirements.md is not yours) in your draft, then finish again; a fresh tactical_contract_reviewer runs again on the changed draft. If a finding is owned by requirements, do not edit: return blocked / DEPENDENCY_INCOMPLETE with owner_stage requirements and the dependency_gap. Findings: ${JSON.stringify(review.findings)}`
+          : 'Run the fresh tactical_contract_reviewer (mode design) on the current tactical-design draft and source, with only workspace_root, plan_set_id and execution_id in its prompt. If you change the draft afterwards the review is STALE and must run again. harness-contract-review.mjs is not the tactical review path.';
+        await rejectDraft({ gate: 'tactical_design_review', stage: input.skill, errors: [{ code: 'TACTICAL_DESIGN_REVIEW_REQUIRED', message: review.message, reason: review.reason, findings: review.findings }], instruction });
       }
     }
     // After the independent tactical contract review passes, a read-only design consistency sweep checks the frozen design documents for

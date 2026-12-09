@@ -7,6 +7,7 @@ import { readStageDocument, resolveStageDocument } from './stage-documents.mjs';
 import { sessionOutputPath } from './session-output.mjs';
 import { canonicalStageId } from './worktree-stages.mjs';
 import { publicationDone } from './runner-publication.mjs';
+import { readContextDesign, clean, names } from './domain-model-gate.mjs';
 
 const exec = promisify(execFile);
 const digest = (v) => createHash('sha256').update(v).digest('hex');
@@ -49,14 +50,20 @@ export function tacticalContractDocuments(planSetId) {
 
 // The absolute file each reviewed document is read from (the draft when the execution has one, else the canonical file), or null when the draft deletes it.
 // A reviewer handed these paths reads the bytes the snapshot hashes.
-export async function tacticalContractReviewDocuments({ root, planSetId, executionId }) {
+// Mode `design` (a tactical-design execution) reads only the documents that stage owns; later documents exist on a reopen but are stale.
+const DESIGN_OWNERS = ['requirements', 'domain-model', 'aggregate-design', 'application-service', 'context-boundary'];
+export function tacticalDesignReviewDocuments(planSetId) {
+  return tacticalContractDocuments(planSetId).filter((path) => !/^docs\/implementation\//.test(path));
+}
+
+export async function tacticalContractReviewDocuments({ root, planSetId, executionId, mode = 'interface' }) {
   const documents = {};
-  for (const path of tacticalContractDocuments(planSetId)) documents[path] = await resolveStageDocument(root, path, executionId);
+  for (const path of mode === 'design' ? tacticalDesignReviewDocuments(planSetId) : tacticalContractDocuments(planSetId)) documents[path] = await resolveStageDocument(root, path, executionId);
   return documents;
 }
 
-export async function tacticalContractSnapshot({ root, planSetId, executionId = null }) {
-  const docs = tacticalContractDocuments(planSetId);
+export async function tacticalContractSnapshot({ root, planSetId, executionId = null, mode = 'interface' }) {
+  const docs = mode === 'design' ? tacticalDesignReviewDocuments(planSetId) : tacticalContractDocuments(planSetId);
   const hashes = {};
   for (const path of docs) {
     const content = await readStageDocument(root, path, executionId);
@@ -104,18 +111,80 @@ export async function tacticalContractReview({ root, planSetId, executionId, dra
   const events = log.split('\n').filter(Boolean).map(JSON.parse).filter((e) => e.agent_type === 'tactical_contract_reviewer');
   const stopIndex = events.findLastIndex((e) => e.event === 'SubagentStop');
   const stop = events[stopIndex];
-  if (!stop) return fail('Run a fresh independent tactical_contract_reviewer before completing interface. harness-contract-review.mjs is not the tactical review path.', 'MISSING');
+  if (!stop) return fail(`Run a fresh independent tactical_contract_reviewer before completing this stage. harness-contract-review.mjs is not the tactical review path.`, 'MISSING');
   const start = events.slice(0, stopIndex).findLast((e) => e.event === 'SubagentStart' && e.agent_id === stop.agent_id);
   if (!start || !start.agent_id || !start.session_id || start.session_id !== stop.session_id || start.forked || stop.forked || stop.provenance_verified !== true || !start.contract_snapshot || start.contract_snapshot !== stop.contract_snapshot) return fail('The independent reviewer was not fresh or the reviewed design/source changed during review; run it again.', 'UNVERIFIED');
   let review; try { review = JSON.parse(stop.result); } catch { return fail('The independent reviewer returned invalid JSON; run it again.'); }
-  const owners = new Set(['requirements', 'domain-model', 'aggregate-design', 'application-service', 'context-boundary', 'tactical-design', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'interface']);
-  if (!review || Object.keys(review).sort().join(',') !== 'findings,verdict' || !['pass', 'revise'].includes(review.verdict) || !Array.isArray(review.findings) || (review.verdict === 'pass' ? review.findings.length !== 0 : !review.findings.length || review.findings.some((f) => !f || Object.keys(f).sort().join(',') !== 'dependency_gap,owner_stage' || !owners.has(canonicalStageId(f.owner_stage)) || typeof f.dependency_gap !== 'string' || !f.dependency_gap.trim()))) return fail('The independent reviewer returned an invalid verdict; run it again.');
-  const snapshot = await tacticalContractSnapshot({ root, planSetId, executionId: draft ? executionId : null });
+  // Executions prepared before the coverage ledger keep the two-key shape.
+  const { ledger, mode } = await executionReviewInfo(root, executionId);
+  const owners = new Set(mode === 'design' ? DESIGN_OWNERS : ['requirements', 'domain-model', 'aggregate-design', 'application-service', 'context-boundary', 'tactical-design', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'interface']);
+  if (!review || Object.keys(review).sort().join(',') !== (ledger ? 'checked,findings,verdict' : 'findings,verdict') || !['pass', 'revise'].includes(review.verdict) || !Array.isArray(review.findings) || (review.verdict === 'pass' ? review.findings.length !== 0 : !review.findings.length || review.findings.some((f) => !f || Object.keys(f).sort().join(',') !== 'dependency_gap,owner_stage' || !owners.has(canonicalStageId(f.owner_stage)) || typeof f.dependency_gap !== 'string' || !f.dependency_gap.trim()))) return fail('The independent reviewer returned an invalid verdict; run it again.');
+  const snapshot = await tacticalContractSnapshot({ root, planSetId, executionId: draft ? executionId : null, mode });
+  if (ledger) {
+    const incomplete = ledgerProblem(review, start);
+    if (incomplete) return fail(`The reviewer's coverage ledger is incomplete: ${incomplete} Run a fresh reviewer again.`, 'INCOMPLETE');
+  }
   if (snapshot !== stop.contract_snapshot) return fail('The design or source changed after the independent review; run it again before approval.', 'STALE');
   // Advisory only: the base for the next review's scope. A failure to record never changes the verdict.
-  await recordTacticalReviewSections({ root, planSetId, executionId: draft ? executionId : null, verdict: review.verdict, findings: review.findings, at: stop.timestamp || new Date().toISOString() }).catch(() => {});
+  // A design review never records the incremental scope: that record is the interface review's base.
+  if (mode !== 'design') await recordTacticalReviewSections({ root, planSetId, executionId: draft ? executionId : null, verdict: review.verdict, findings: review.findings, at: stop.timestamp || new Date().toISOString() }).catch(() => {});
   if (review.verdict !== 'pass') return fail(`Independent review found unresolved implementation contracts: ${JSON.stringify(review.findings)}`, 'REVISE', review.findings);
   return { ok: true, reason: 'PASS' };
+}
+
+async function executionReviewInfo(root, executionId) {
+  const { findExecutionInput } = await import('./execution-input.mjs');
+  const found = await findExecutionInput(root, executionId).catch(() => null);
+  return { ledger: found?.input.context?.tactical_contract_review_ledger === true, mode: found?.input.skill === 'tactical-design' ? 'design' : 'interface' };
+}
+
+// Returns a message naming what is wrong with the `checked` ledger, or null when it is complete and consistent with the verdict.
+function ledgerProblem(review, start) {
+  const required = Array.isArray(start.required_ids) ? start.required_ids : [];
+  const unchangeable = new Set(start.scope_mode === 'incremental' && Array.isArray(start.unchangeable_ids) ? start.unchangeable_ids : []);
+  if (!Array.isArray(review.checked)) return 'checked must be an array.';
+  const byId = new Map();
+  const invalid = [];
+  for (const entry of review.checked) {
+    if (!entry || Object.keys(entry).sort().join(',') !== 'id,result' || typeof entry.id !== 'string' || !['ok', 'gap', 'unchanged'].includes(entry.result) || (entry.result === 'unchanged' && !unchangeable.has(entry.id))) invalid.push(entry?.id ?? JSON.stringify(entry));
+    else byId.set(entry.id, entry.result);
+  }
+  if (invalid.length) return `invalid result for ${invalid.join(', ')} ('unchanged' only for ids of unchanged sections in an incremental review).`;
+  const missing = required.filter((id) => !byId.has(id));
+  if (missing.length) return `missing ids ${missing.join(', ')}.`;
+  const gaps = [...byId.values()].includes('gap');
+  if (review.verdict === 'pass' && gaps) return 'verdict pass while an id is marked gap.';
+  if (review.verdict === 'revise' && !gaps) return 'verdict revise while no id is marked gap.';
+  return null;
+}
+
+// What Harness hands the reviewer at start, independent of the caller's prompt: documents, scope, every id it must mark, and the output shape.
+export async function tacticalReviewAssignment({ root, planSetId, executionId, mode = 'interface' }) {
+  const documents = await tacticalContractReviewDocuments({ root, planSetId, executionId, mode });
+  const scope = mode === 'design' ? { mode: 'design', changed_sections: [], previous_findings: [], previous_review_at: null } : await tacticalContractReviewScope({ root, planSetId, executionId }).catch(() => ({ mode: 'full', changed_sections: [], previous_findings: [], previous_review_at: null }));
+  const text = await readStageDocument(root, `docs/specs/${planSetId}/tactical-design.md`, executionId);
+  const required = [], unchangeable = [];
+  for (const context of (text === null ? null : readContextDesign(text)) || []) {
+    const section = `tactical-design.md: BC ${context.id}`;
+    const stable = scope.mode === 'incremental' && !scope.changed_sections.includes(section);
+    const ids = [...context.application.map((row) => clean(row['AS'])), ...context.interfaces.flatMap((row) => names(row['인터페이스']))].filter(Boolean);
+    for (const id of ids) { required.push(id); if (stable) unchangeable.push(id); }
+  }
+  const previous = scope.previous_findings.map((_, index) => `P${index + 1}`);
+  const required_ids = [...new Set([...required, ...previous])];
+  const output_contract = mode === 'design' ? TACTICAL_DESIGN_REVIEW_OUTPUT_CONTRACT : TACTICAL_REVIEW_OUTPUT_CONTRACT;
+  return { documents, scope, required_ids, unchangeable_ids: [...new Set(unchangeable)], output_contract };
+}
+
+export const TACTICAL_REVIEW_OUTPUT_CONTRACT = 'Reply with exactly one JSON object as your final message, no prose, no code fence: {"verdict":"pass"|"revise","findings":[{"owner_stage":"<one of: requirements, tactical-design, tactical-technology, tactical-ui, tactical-api, tactical-data>","dependency_gap":"<what is missing, in Korean>"}],"checked":[{"id":"<required id>","result":"ok"|"gap"|"unchanged"}]}. checked has exactly one entry per required id (every AS id, every interface name, and P1..Pn for each previous finding); mark an id only after its row was compared with the code and the other documents. "unchanged" is allowed only in an incremental review for ids of sections outside scope.changed_sections, never for P ids. Use verdict "pass" with empty findings only when no id is "gap"; use "revise" when at least one id is "gap". Do not add any other keys.';
+
+export const TACTICAL_DESIGN_REVIEW_OUTPUT_CONTRACT = TACTICAL_REVIEW_OUTPUT_CONTRACT
+  .replace('<one of: requirements, tactical-design, tactical-technology, tactical-ui, tactical-api, tactical-data>', `<one of: ${DESIGN_OWNERS.join(', ')}>`)
+  .replace(' "unchanged" is allowed only in an incremental review for ids of sections outside scope.changed_sections, never for P ids.', ' This is a design review: never use "unchanged".')
+  .replace(', and P1..Pn for each previous finding', '');
+
+export function tacticalReviewAssignmentText(assignment, path) {
+  return `Harness assignment for this tactical_contract_reviewer (it wins over the caller's prompt; also saved at ${path}).\nread these draft documents: ${JSON.stringify(assignment.documents)}\nscope: ${JSON.stringify(assignment.scope)}\nrequired_ids (one checked entry each): ${JSON.stringify(assignment.required_ids)}\nunchanged is allowed only for: ${JSON.stringify(assignment.scope.mode === 'incremental' ? assignment.unchangeable_ids : [])}\n${assignment.output_contract}`;
 }
 
 // The findings of the latest independent review of an execution, without the freshness checks: the runner uses them only to

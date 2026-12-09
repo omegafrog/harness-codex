@@ -13,6 +13,15 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { updateProject } from '../../.harness/src/installer/update.mjs';
 import { codexUserPrompt } from './codex-user-prompt.mjs';
+
+// The tactical reviewer's coverage ledger: every id the Harness-written assignment requires, marked ok.
+export async function reviewLedger(workspace, executionId, result) {
+  if (!result || result.verdict === undefined) return result;
+  try {
+    const assignment = JSON.parse(await readFile(join(workspace, '.io/runtime/executions', executionId, 'tactical-review-assignment.json'), 'utf8'));
+    return { ...result, checked: assignment.required_ids.map((id, index) => ({ id, result: result.verdict === 'revise' && index === 0 ? 'gap' : 'ok' })) };
+  } catch { return result; }
+}
 import { protectLocalInstallArtifacts } from '../../.harness/src/installer/local-exclude.mjs';
 
 export const sourceRoot = fileURLToPath(new URL('../../', import.meta.url));
@@ -164,7 +173,7 @@ export async function consumerWorkflow(t, request, { provider = 'codex' } = {}) 
       const transcript = join(sessions, `rollout-fixture-${reviewer}.jsonl`);
       await writeFile(transcript, JSON.stringify({ type: 'session_meta', payload: { id: reviewer, cwd: workspace, parent_thread_id: parent, source: { subagent: { thread_spawn: { parent_thread_id: parent, depth: 2, agent_role: agentType } } } } }) + '\n');
       for (const event of ['SubagentStart', 'SubagentStop']) {
-        const hook = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-agent-event.mjs')], { cwd: workspace, encoding: 'utf8', env: { ...process.env, HARNESS_STAGE_EXECUTION_ID: executionId, HARNESS_SESSION_DIR: join(workspace, '.io') }, input: JSON.stringify({ hook_event_name: event, session_id: 'fixture-review-session', agent_id: reviewer, agent_type: agentType, agent_transcript_path: transcript, cwd: workspace, ...(event === 'SubagentStop' ? { last_assistant_message: JSON.stringify(verdict) } : {}) }) });
+        const hook = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-agent-event.mjs')], { cwd: workspace, encoding: 'utf8', env: { ...process.env, HARNESS_STAGE_EXECUTION_ID: executionId, HARNESS_SESSION_DIR: join(workspace, '.io') }, input: JSON.stringify({ hook_event_name: event, session_id: 'fixture-review-session', agent_id: reviewer, agent_type: agentType, agent_transcript_path: transcript, cwd: workspace, ...(event === 'SubagentStop' ? { last_assistant_message: JSON.stringify(await reviewLedger(workspace, executionId, verdict)) } : {}) }) });
         assert.equal(hook.status, 0, hook.stderr);
       }
     }
@@ -176,7 +185,7 @@ export async function consumerWorkflow(t, request, { provider = 'codex' } = {}) 
     await submitStage(begun, { files, status, code, summary, artifacts, questions, commit_request, resultExtra });
     // Most consumers exercise later workflow steps, not the independent reviewer. Emit its native hook events here;
     // tests of the gate itself use beginStage/submitStage/finishStage and explicitly control reviewer events.
-    if (['tactical-data', 'interface'].includes(stage) && status === 'completed' && code === 'OK') {
+    if (['tactical-data', 'interface', 'tactical-design'].includes(stage) && status === 'completed' && code === 'OK') {
       await passDesignReviews(prepared.input.execution_id);
     }
     const before = treeGit('rev-parse', 'HEAD').trim();

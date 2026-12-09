@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { checkTacticalDesign, parseRequirements, parseTables } from '../.harness/scripts/harness-domain-model-check.mjs';
 import { writeOutputSchema } from '../.harness/src/workflow/output-schema.mjs';
 import { TACTICAL_DESIGN_STAGES } from '../.harness/src/workflow/worktree-stages.mjs';
-import { CONTEXT_DESIGN_MARKER, FINAL_TACTICAL_STAGE, TacticalGateError, assertTacticalDesignGate, checkRuleCoverage, checkWorkspaceTacticalDesign, evaluateTacticalDesignGate, gateFailureInstruction, stakeholderAnalysisSkipped } from '../.harness/src/workflow/domain-model-gate.mjs';
+import { CONTEXT_DESIGN_MARKER, FINAL_TACTICAL_STAGE, TacticalGateError, assertTacticalDesignGate, checkRuleCoverage, mergeRuleCoverage, checkWorkspaceTacticalDesign, evaluateTacticalDesignGate, gateFailureInstruction, stakeholderAnalysisSkipped } from '../.harness/src/workflow/domain-model-gate.mjs';
 import { READ_ONLY_DOCUMENT, READ_ONLY_REQUIREMENTS, REQUIREMENTS, STATELESS_DOCUMENT, STATELESS_REQUIREMENTS, templateDocument as loadTemplate, upTo } from './support/domain-model-fixture.mjs';
 
 const sourceRoot = fileURLToPath(new URL('../', import.meta.url));
@@ -446,4 +446,23 @@ test('the runner gate reports a relative link of tactical-design.md whose target
   await writeFile(join(root, 'CONTEXT-MAP.md'), '# map\n');
   const verdict = await checkWorkspaceTacticalDesign({ root, planSetId: 'set' });
   assert.deepEqual(verdict.errors.filter((e) => e.code === 'RELATIVE_LINK_BROKEN').map((e) => [e.owner_stage, e.message.includes('../../../../CONTEXT-MAP.md')]), [[FINAL_TACTICAL_STAGE, true]]);
+});
+
+test('a rerun carries the rules it leaves out from the previous coverage before the gate checks them', () => {
+  const merge = (coverage, previous) => mergeRuleCoverage({ requirements: COVERAGE_REQUIREMENTS, coverage, previous });
+  const check = (coverage) => coverageCheck(coverage).map((error) => [error.code, error.id]);
+  // null coverage plus a previous result: the merged list is complete and passes
+  assert.deepEqual(check(merge(null, COMPLETE_COVERAGE)), []);
+  assert.equal(merge(null, COMPLETE_COVERAGE).length, COMPLETE_COVERAGE.length);
+  // partial coverage merges, and the worker's entry overrides the carried one without duplicating
+  const own = [entry('INV-001', 'close')];
+  const merged = merge(own, COMPLETE_COVERAGE);
+  assert.deepEqual(merged.filter((item) => item.rule_id === 'INV-001'), own);
+  assert.deepEqual(merged.map((item) => item.rule_id).sort(), ['EX-001', 'INV-001', 'INV-002']);
+  assert.deepEqual(check(merged), []);
+  // a carried entry whose method was removed is still reported
+  assert.deepEqual(check(merge(null, [entry('INV-001', 'gone'), ...COMPLETE_COVERAGE.slice(1)])), [['RULE_COVERAGE_METHOD_UNKNOWN', 'INV-001']]);
+  // without a previous result the old behaviour holds
+  assert.equal(merge(null, null), null);
+  assert.deepEqual(check(merge(null, [])), [['RULE_COVERAGE_MISSING', 'INV-001, INV-002, EX-001']]);
 });

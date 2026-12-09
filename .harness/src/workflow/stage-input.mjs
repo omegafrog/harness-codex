@@ -942,7 +942,8 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       input.context.workspace.persona_binding = { skill: 'stakeholder-persona', provider, model, reasoning_effort };
     } catch { /* the GUIDE falls back to the binding command */ }
   }
-  if (input.skill === 'interface') input.context.tactical_contract_review_required = true;
+  if (input.skill === 'interface') { input.context.tactical_contract_review_required = true; input.context.tactical_contract_review_ledger = true; }
+  if (input.skill === 'tactical-design') { input.context.tactical_design_review_required = true; input.context.tactical_contract_review_ledger = true; }
   // The binding of the independent gap reviewer that requirements-fix starts once; same fallback as the persona.
   if (input.skill === 'requirements') {
     try {

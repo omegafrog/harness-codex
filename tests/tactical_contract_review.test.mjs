@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, rm, readFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -136,5 +136,118 @@ test('review scope is incremental only when a previous record exists and the cha
     const { sessionOutputPath } = await import('../.harness/src/workflow/session-output.mjs');
     await writeFile(sessionOutputPath(root, 'runtime/tactical-contract-review/set.json'), '{broken');
     assert.equal((await tacticalContractReviewScope(args)).mode, 'full', 'unreadable record');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('coverage ledger: required ids, unchanged rules, old shape, and the SubagentStart assignment', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { readFile } = await import('node:fs/promises');
+  const { sessionOutputPath } = await import('../.harness/src/workflow/session-output.mjs');
+  const root = await mkdtemp(join(tmpdir(), 'tactical-ledger-'));
+  try {
+    execFileSync('git', ['init', '-q', root]);
+    await mkdir(join(root, 'docs/specs/set'), { recursive: true });
+    await mkdir(join(root, 'docs/implementation/set'), { recursive: true });
+    const design = (b) => ['# D', '<!-- tactical-design: context-components-v1 -->',
+      ...['alpha', 'beta'].map((c) => `## BC ${c}\n\n| AS | 메서드 | 업무 | 호출 순서 | 트랜잭션 경계 | 사용 인터페이스 |\n| --- | --- | --- | --- | --- | --- |\n| AS-${c === 'alpha' ? '01' : '02'} | m | w | s | t | - |\n\n| 인터페이스 | 시그니처 | 소유 위치 | 사용 메서드 | 실패 계약 |\n| --- | --- | --- | --- | --- |\n| ${c}Port | sig | loc | m | f | ${c === b ? 'x' : ''}`)].join('\n');
+    await writeFile(join(root, 'docs/specs/set/requirements.md'), 'req');
+    await writeFile(join(root, 'docs/specs/set/tactical-design.md'), design(''));
+    await writeFile(join(root, 'docs/implementation/set/technology.md'), '## T\nx');
+    const args = { root, planSetId: 'set', executionId: 'data' };
+    const { tacticalReviewAssignment } = await import('../.harness/src/workflow/tactical-contract-review.mjs');
+    const assignment = await tacticalReviewAssignment(args);
+    assert.deepEqual(assignment.required_ids, ['AS-01', 'alphaPort', 'AS-02', 'betaPort']);
+    await writeExecutionInput(root, { execution_id: 'data', skill: 'interface', context: { plan_set_id: 'set', tactical_contract_review_required: true, tactical_contract_review_ledger: true } }, 'set');
+    const hash = await tacticalContractSnapshot(args);
+    const path = join(root, '.io/runtime/executions/data/subagents.jsonl');
+    const run = async (result, start = {}) => {
+      const ev = (name, extra = {}) => ({ event: name, agent_id: 'f', session_id: 's', agent_type: 'tactical_contract_reviewer', contract_snapshot: hash, ...(name === 'SubagentStop' ? { provenance_verified: true } : {}), ...extra });
+      await mkdir(join(root, '.io/runtime/executions/data'), { recursive: true });
+      await writeFile(path, [ev('SubagentStart', { scope_mode: 'full', required_ids: assignment.required_ids, unchangeable_ids: [], ...start }), ev('SubagentStop', { result: JSON.stringify(result) })].map(JSON.stringify).join('\n') + '\n');
+      return tacticalContractReview(args);
+    };
+    const all = (result = 'ok') => assignment.required_ids.map((id) => ({ id, result }));
+    assert.equal((await run({ verdict: 'pass', findings: [], checked: all() })).ok, true);
+    const missing = await run({ verdict: 'pass', findings: [], checked: all().slice(1) });
+    assert.equal(missing.reason, 'INCOMPLETE');
+    assert.match(missing.message, /AS-01/);
+    const gap = all(); gap[0].result = 'gap';
+    assert.equal((await run({ verdict: 'pass', findings: [], checked: gap })).reason, 'INCOMPLETE');
+    assert.equal((await run({ verdict: 'revise', findings: [{ owner_stage: 'tactical-data', dependency_gap: 'g' }], checked: all() })).reason, 'INCOMPLETE');
+    assert.equal((await run({ verdict: 'pass', findings: [], checked: all('unchanged') })).reason, 'INCOMPLETE', 'unchanged in full mode');
+    assert.equal((await run({ verdict: 'pass', findings: [] })).reason, 'INVALID', 'ledger requires checked key');
+    const inc = { scope_mode: 'incremental', unchangeable_ids: ['AS-02', 'betaPort'] };
+    const mixed = all(); mixed[2].result = 'unchanged'; mixed[3].result = 'unchanged';
+    assert.equal((await run({ verdict: 'pass', findings: [], checked: mixed }, inc)).ok, true);
+    const bad = all(); bad[0].result = 'unchanged';
+    assert.equal((await run({ verdict: 'pass', findings: [], checked: bad }, inc)).reason, 'INCOMPLETE');
+    // Executions prepared before the ledger keep the old shape.
+    await rm(join(root, '.io/set/interface/data/input.json'), { force: true });
+    await writeExecutionInput(root, { execution_id: 'data', skill: 'interface', context: { plan_set_id: 'set', tactical_contract_review_required: true } }, 'set');
+    assert.equal((await run({ verdict: 'pass', findings: [] })).ok, true);
+    assert.equal((await run({ verdict: 'pass', findings: [], checked: all() })).reason, 'INVALID');
+    // The hook injects the assignment at SubagentStart.
+    await rm(join(root, '.io/set/interface/data/input.json'), { force: true });
+    await writeExecutionInput(root, { execution_id: 'data', skill: 'interface', context: { plan_set_id: 'set', tactical_contract_review_required: true, tactical_contract_review_ledger: true } }, 'set');
+    await rm(path, { force: true });
+    await mkdir(join(root, '.io/runtime/executions/data'), { recursive: true });
+    const out = spawnSync('node', [join(process.cwd(), '.harness/scripts/harness-agent-event.mjs')], { cwd: root, encoding: 'utf8', input: JSON.stringify({ hook_event_name: 'SubagentStart', session_id: 's', agent_id: 'a1', agent_type: 'tactical_contract_reviewer', cwd: root }), env: { ...process.env, HARNESS_SESSION_DIR: join(root, '.io'), HARNESS_STAGE_EXECUTION_ID: 'data' } });
+    assert.equal(out.status, 0, out.stderr);
+    const context = JSON.parse(out.stdout).hookSpecificOutput;
+    assert.equal(context.hookEventName, 'SubagentStart');
+    assert.match(context.additionalContext, /tactical-review-assignment\.json/);
+    assert.match(context.additionalContext, /AS-02/);
+    const file = JSON.parse(await readFile(join(root, '.io/runtime/executions/data/tactical-review-assignment.json'), 'utf8'));
+    assert.deepEqual(file.required_ids, assignment.required_ids);
+    const started = JSON.parse((await readFile(path, 'utf8')).trim());
+    assert.match(started.scope_mode, /^(full|incremental)$/);
+    assert.deepEqual(started.required_ids, assignment.required_ids);
+    void sessionOutputPath;
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('design mode: the assignment lists only design documents, owners are limited, unchanged is incomplete, and no incremental record is written', async () => {
+  const { sessionOutputPath } = await import('../.harness/src/workflow/session-output.mjs');
+  const { tacticalReviewAssignment } = await import('../.harness/src/workflow/tactical-contract-review.mjs');
+  const { existsSync } = await import('node:fs');
+  const root = await mkdtemp(join(tmpdir(), 'tactical-design-review-'));
+  try {
+    execFileSync('git', ['init', '-q', root]);
+    await mkdir(join(root, 'docs/specs/set'), { recursive: true });
+    await mkdir(join(root, 'docs/implementation/set'), { recursive: true });
+    const design = '# D\n<!-- tactical-design: context-components-v1 -->\n## BC alpha\n\n| AS | 메서드 | 업무 | 호출 순서 | 트랜잭션 경계 | 사용 인터페이스 |\n| --- | --- | --- | --- | --- | --- |\n| AS-01 | m | w | s | t | - |\n';
+    await writeFile(join(root, 'docs/specs/set/requirements.md'), 'req');
+    await writeFile(join(root, 'docs/specs/set/tactical-design.md'), design);
+    await writeFile(join(root, 'docs/specs/set/domain-model.md'), 'dm');
+    await writeFile(join(root, 'docs/implementation/set/technology.md'), '## T\nx');
+    await writeFile(join(root, 'docs/implementation/set/data.md'), '## D\nz');
+    const args = { root, planSetId: 'set', executionId: 'dsg', mode: 'design' };
+    const assignment = await tacticalReviewAssignment(args);
+    const listed = Object.keys(assignment.documents);
+    assert.ok(listed.length >= 2);
+    for (const path of listed) assert.match(path, /\/(requirements|tactical-design|domain-model)\.md$|CONTEXT/, path);
+    assert.ok(!listed.some((path) => /docs\/implementation\/|\/(technology|api|data|ui)\.md$/.test(path)), JSON.stringify(listed));
+    assert.equal(assignment.scope.mode, 'design');
+    await writeExecutionInput(root, { execution_id: 'dsg', skill: 'tactical-design', context: { plan_set_id: 'set', tactical_design_review_required: true, tactical_contract_review_ledger: true } }, 'set');
+    const hash = await tacticalContractSnapshot(args);
+    const path = join(root, '.io/runtime/executions/dsg/subagents.jsonl');
+    const run = async (result) => {
+      const ev = (name, extra = {}) => ({ event: name, agent_id: 'f', session_id: 's', agent_type: 'tactical_contract_reviewer', contract_snapshot: hash, ...(name === 'SubagentStop' ? { provenance_verified: true } : {}), ...extra });
+      await mkdir(join(root, '.io/runtime/executions/dsg'), { recursive: true });
+      await writeFile(path, [ev('SubagentStart', { scope_mode: 'design', required_ids: assignment.required_ids, unchangeable_ids: [] }), ev('SubagentStop', { result: JSON.stringify(result) })].map(JSON.stringify).join('\n') + '\n');
+      return tacticalContractReview({ root, planSetId: 'set', executionId: 'dsg' });
+    };
+    const all = (result = 'ok') => assignment.required_ids.map((id) => ({ id, result }));
+    assert.equal((await run({ verdict: 'revise', findings: [{ owner_stage: 'tactical-data', dependency_gap: 'g' }], checked: all() })).reason, 'INVALID', 'a later stage cannot own a design finding');
+    assert.equal((await run({ verdict: 'pass', findings: [], checked: all('unchanged') })).reason, 'INCOMPLETE');
+    assert.equal((await run({ verdict: 'revise', findings: [{ owner_stage: 'requirements', dependency_gap: 'g' }], checked: all().map((c, i) => (i === 0 ? { ...c, result: 'gap' } : c)) })).reason, 'REVISE');
+    assert.equal((await run({ verdict: 'pass', findings: [], checked: all() })).ok, true);
+    assert.equal(existsSync(sessionOutputPath(root, 'runtime/tactical-contract-review/set.json', { create: false })), false, 'a design review writes no incremental record');
+    // An existing interface record is left untouched.
+    const record = sessionOutputPath(root, 'runtime/tactical-contract-review/set.json');
+    await mkdir(join(record, '..'), { recursive: true });
+    await writeFile(record, '{"keep":true}');
+    assert.equal((await run({ verdict: 'pass', findings: [], checked: all() })).ok, true);
+    assert.equal(await readFile(record, 'utf8'), '{"keep":true}');
   } finally { await rm(root, { recursive: true, force: true }); }
 });

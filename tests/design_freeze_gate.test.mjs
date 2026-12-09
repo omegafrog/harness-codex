@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
 import { unlink } from 'node:fs/promises';
-import { consumerWorkflow, SETUP } from './support/consumer-workflow.mjs';
+import { consumerWorkflow, reviewLedger, SETUP } from './support/consumer-workflow.mjs';
 import { updateProject } from '../.harness/src/installer/update.mjs';
 import { runDoctor } from '../.harness/src/doctor/doctor.mjs';
 import { TACTICAL_DESIGN_STAGES } from '../.harness/src/workflow/worktree-stages.mjs';
@@ -437,7 +437,7 @@ test('installed consumer: interface must complete a binding, and to-ticket only 
       reviewers.set(agent, { id, transcript });
     }
     const { id, transcript } = reviewers.get(agent);
-    const outcome = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-agent-event.mjs')], { cwd: workspace, encoding: 'utf8', env: { ...process.env, HARNESS_STAGE_EXECUTION_ID: binding.prepared.input.execution_id, HARNESS_SESSION_DIR: join(workspace, '.io') }, input: JSON.stringify({ hook_event_name: event, session_id: 'review-session', agent_id: id, agent_type: 'tactical_contract_reviewer', ...(!omitTranscript ? { agent_transcript_path: transcript } : {}), cwd: workspace, ...(result ? { last_assistant_message: JSON.stringify(result) } : {}) }) });
+    const outcome = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-agent-event.mjs')], { cwd: workspace, encoding: 'utf8', env: { ...process.env, HARNESS_STAGE_EXECUTION_ID: binding.prepared.input.execution_id, HARNESS_SESSION_DIR: join(workspace, '.io') }, input: JSON.stringify({ hook_event_name: event, session_id: 'review-session', agent_id: id, agent_type: 'tactical_contract_reviewer', ...(!omitTranscript ? { agent_transcript_path: transcript } : {}), cwd: workspace, ...(result ? { last_assistant_message: JSON.stringify(await reviewLedger(workspace, binding.prepared.input.execution_id, result)) } : {}) }) });
     assert.equal(outcome.status, 0, outcome.stderr);
   };
   await hook('SubagentStart', null, 'stale-reviewer');

@@ -475,6 +475,24 @@ export function checkRuleCoverage({ requirements, contexts, coverage }) {
   }));
 }
 
+// A rerun of tactical-design (reopen or repair) lists only the rules whose model or method it changed. The approved rules the
+// worker leaves out are carried from the latest earlier completed result; the worker's own entries win and no rule repeats.
+// Without a previous coverage the worker's coverage stays as it is.
+export function mergeRuleCoverage({ requirements, coverage, previous }) {
+  if (!Array.isArray(previous) || !previous.length) return coverage;
+  const approved = unique(parseRequirements(requirements).rules);
+  const own = Array.isArray(coverage) ? coverage : [];
+  const seen = new Set(own.map((entry) => clean(entry?.rule_id)));
+  const carried = [];
+  for (const entry of previous) {
+    const rule = clean(entry?.rule_id);
+    if (!approved.includes(rule) || seen.has(rule)) continue;
+    seen.add(rule);
+    carried.push(entry);
+  }
+  return carried.length ? [...own, ...carried] : coverage;
+}
+
 // Runs prepared before rule_coverage existed keep a stored output schema without it and finish without coverage.
 async function requiresRuleCoverage(root, input) {
   if (!input.execution_id) return false;

@@ -17,7 +17,7 @@ Run the sections below in order in one execution: `domain-model`, `aggregate-des
 
 After each section, follow the [section self-check rule](../discover/GUIDE.md#how-this-stage-runs). A finding whose `owner_stage` names an earlier section of this stage is yours to fix now; one naming `requirements-fix` or `bounded-context` is returned as `owner_stage: requirements`. The finish runs every section's checks again on the whole document.
 
-`result.rule_coverage` is filled as the `domain-model` section says; the other sections' results go in the same single result.
+`result.rule_coverage` is filled as the `domain-model` section says; the other sections' results go in the same single result. On a rerun of the stage (reopen or repair) `result.rule_coverage` lists only the rules whose owning model or method the run added or changed; Harness carries the other entries from the previous completed result.
 
 ## Section `domain-model`
 
@@ -28,7 +28,7 @@ After each section, follow the [section self-check rule](../discover/GUIDE.md#ho
 3. 확정된 BC마다 SD 분류와 규칙에 필요한 깊이로 Entity, Value Object, 외부 시스템을 정의한다. 정체성과 생애주기, 식별 필요성을 확인해 종류를 정한다. Entity ID와 타입, 속성 이름·타입·업무 의미, 메서드 입력·결과·효과를 기록한다. Value Object의 구성 속성과 제약 및 포함 위치를 기록한다. 외부 소유 업무에는 실제 공개 계약을 쓴다. 판단 과정이나 요구사항 인용을 별도 문단으로 반복하지 않는다.
    - 기존 Entity·Value Object 행은 Application Service의 `기존 진입점` 표([템플릿](../domain-model/references/template.md))와 같은 기존 코드 이름을 쓴다.
 4. 규칙과 업무를 읽어서 필수 모델이 선언됐는지 점검한다. 규칙 조건, 불변식·예외, 관찰 가능한 결과가 근거에 없는 경우 [공통 반환 규칙](../domain-model/references/deepening.md)을 따른다. 모델을 근거 없이 채우거나 별도의 규칙 목록을 쓰지 않는다. 요구사항이 업무 사실(어떤 데이터인지, 누구 소유인지, 규칙)을 말하면 단위·필드·형식·Aggregate 배치는 `domain-model`이 직접 정하고 이를 이유로 `requirements-fix`에 `DEPENDENCY_INCOMPLETE`를 반환하지 않는다. 업무 규칙 자체가 없을 때만 반환한다. 완료 전에 승인된 INV·EX를 하나씩 확인해 각각 담당할 모델의 선언된 메서드를 정한다. 메서드가 없으면 모델에 추가하고(Entity·Value Object가 소유할 수 없으면 `Domain Service` 행에 선언한다), 업무 사실이 불명확하면 위 반환 규칙을 따른다.
-5. 영향을 받는 프로젝트 모델 행과 용어 및 지속되는 결정을 [공통 규칙](../domain-model/references/deepening.md#프로젝트-문서)에 따라 갱신한다. 수정한 각 파일을 workspace artifact에 포함하여 `completed / OK`를 반환한다. 이때 `result.rule_coverage`에 승인된 규칙마다 `{rule_id, context(BC ID), model, method}` 한 항목씩 적고(문서에는 쓰지 않는다), 그 밖의 결과에는 `null`을 적는다.
+5. 영향을 받는 프로젝트 모델 행과 용어 및 지속되는 결정을 [공통 규칙](../domain-model/references/deepening.md#프로젝트-문서)에 따라 갱신한다. 수정한 각 파일을 workspace artifact에 포함하여 `completed / OK`를 반환한다. 이때 `result.rule_coverage`에 승인된 규칙마다 `{rule_id, context(BC ID), model, method}` 한 항목씩 적는다(문서에는 쓰지 않는다). 이 stage를 다시 실행하는 경우(reopen·repair)에는 이번 실행이 소유 모델이나 메서드를 추가·변경한 규칙만 적는다. 나머지 항목은 Harness가 직전 완료 결과에서 이어 붙이고, gate가 합친 목록을 현재 문서와 대조한다. `rule_coverage` 외의 결과에는 `null`을 적는다.
 
 6. `completed / OK`를 반환하기 전에 [제출 전 검사](../domain-model/references/deepening.md#pre-submit-check)에 따라 `node .harness/scripts/harness-domain-model-check.mjs --workspace-root <absolute workspace root>`를 실행한다. 이 stage가 소유한 finding은 제출 전에 고쳐 다시 검사하고, 앞선 stage의 finding은 `owner_stage`로 반환하며, 뒤 stage의 finding은 무시한다.
 
@@ -107,6 +107,8 @@ After each section, follow the [section self-check rule](../discover/GUIDE.md#ho
 - `CONTEXT-MAP.md` 관계 표에 `전달 방식` 열이 있으면, BC 인터페이스 표의 `제공 컨텍스트`·`전달 방식`이 확정한 값을 같은 컨텍스트 쌍의 관계 행에 적고 `미정`을 남기지 않는다. 다르면 게이트가 `CONTEXT_MAP_DELIVERY_MISMATCH`로 거절한다.
 - 기존 동작에 붙는 호출은 Application Service의 `기존 진입점` 표([템플릿](../domain-model/references/template.md))가 가리키는 진입점과 호출 위치가 맞는지 함께 확인한다.
 - 관계 또는 판단 소유자는 `bounded-context`, Aggregate나 그림은 `aggregate-design`, 포트와 호출은 `application-service`로 돌려보낸다. 가장 앞선 실제 소유자를 [반환 계약](../domain-model/references/deepening.md#automatic-rewind-to-the-owner)으로 지정한다.
+- 자체 점검 뒤 `completed / OK`를 제출하기 전에 fresh read-only `tactical_contract_reviewer`가 [계약 검토 GUIDE](../tactical-contract-review/GUIDE.md)의 `design` 모드로 이 설계를 독립 검토한다. Codex 작업자는 [tactical-data GUIDE](../tactical-data/GUIDE.md)와 같이 `fork_turns: none`과 binding(assignment에 적힌 `model`·`reasoning_effort`)으로 reviewer를 직접 시작한다. Claude Code stage 작업자는 `Agent`를 쓸 수 없으므로 보통의 `completed/OK`를 제출하고, 실행기가 `REVIEW_REQUIRED`를 반환하면 지시에 따라 reviewer를 시작한다. 프롬프트에는 `workspace_root`, `plan_set_id`, `execution_id`만 전달하고 작성자의 대화나 통과 주장은 전달하지 않는다. documents·scope·검토 대상 id는 Harness가 주입한다. 이후 초안이나 소스를 바꾸면 리뷰가 STALE이 되므로 새 reviewer가 필요하다.
+- `revise`에서 `requirements`가 아닌 소유자(`domain-model`, `aggregate-design`, `application-service`, `context-boundary`)의 발견은 이 stage의 해당 섹션을 직접 고친 뒤 새 reviewer로 재검토한다. `requirements` 소유 발견은 설계를 고치지 말고 `owner_stage: requirements`와 구체적인 `dependency_gap`을 담아 `blocked/DEPENDENCY_INCOMPLETE`로 반환한다. 이 검토에 별도의 사용자 승인은 없다.
 - 확인한 근거를 결과 요약에 기록하고 `completed / OK`를 반환한다. 실행기가 [최종 gate](../domain-model/references/deepening.md#relaunch-after-a-block)를 수행한다.
 - 통합 검토의 각 빈틈은 어느 요구 id의 어떤 업무 결과가 갈리는지 말할 수 있을 때만 낸다. 말할 수 없으면 버린다. `context.reopen`·`pending_gaps`에 이미 있는 요구 id의 빈틈은 이전과 무엇이 다른지 한 문장으로 적고, 그럴 수 없으면 다시 내지 않는다.
 
