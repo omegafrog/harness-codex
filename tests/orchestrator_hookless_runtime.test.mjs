@@ -189,3 +189,30 @@ test('an orchestrator-request message proves the same reply whether --text carri
   assert.equal((await inspectUserReply({ root, text: '$orchestrator 거절', since: '2026-01-01T00:00:00Z' })).matched, false);
   assert.equal((await inspectUserReply({ root, text: '승인', since: '2026-01-03T00:00:00Z' })).matched, false);
 });
+
+// E2E 2026-12-09 finding 28: Ghostex relays AskUserQuestion answers as one pasted_content block.
+test('a Claude user message that is exactly one pasted_content block is read as its inner text', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-pasted-reply-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const previous = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = join(root, 'claude');
+  t.after(() => { if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = previous; });
+  const id = '44444444-4444-4444-8444-444444444444';
+  await mkdir(join(root, '.io'), { recursive: true });
+  await mkdir(join(process.env.CLAUDE_CONFIG_DIR, 'projects', 'project'), { recursive: true });
+  await writeFile(join(root, '.io/worktree.json'), JSON.stringify({ agent_sessions: { orchestrator: { session_id: id, provider: 'claude-code' } } }));
+  const inner = 'My answers to your questions:\n- [Q 1/2] 권한 Answer: 관리자만 (권장)\n- [Q 2/2] 조건 Answer: 둘 중 하나만 충족해도 적용';
+  const { inspectUserReply } = await import('../.harness/src/workflow/user-inputs.mjs');
+  const check = async (content, text = inner) => {
+    const row = { sessionId: id, cwd: root, isSidechain: false, timestamp: '2026-01-02T00:00:01.000Z', type: 'user', message: { role: 'user', content } };
+    await writeFile(join(process.env.CLAUDE_CONFIG_DIR, 'projects', 'project', `${id}.jsonl`), JSON.stringify(row) + '\n');
+    return (await inspectUserReply({ root, text, since: '2026-01-01T00:00:00Z', allowPlainReply: true })).matched;
+  };
+  const block = `<pasted_content id="3885">\n${inner}\n</pasted_content id="3885">`;
+  assert.equal(await check(`\n\n${block}\n`), true, 'one block with the id repeated on the closing tag');
+  assert.equal(await check(`<pasted_content id="1">\n${inner}\n</pasted_content>`), true, 'a plain closing tag');
+  assert.equal(await check(`추가 설명\n${block}`), false, 'text outside the block');
+  assert.equal(await check(`${block}\n${block}`), false, 'two blocks');
+  assert.equal(await check(`<pasted_content id="1">\n${inner}\n</pasted_content id="2">`), false, 'mismatched ids');
+  assert.equal(await check(`\n\n${block}\n`, `${inner} 그리고 더`), false, 'inner text differs');
+});

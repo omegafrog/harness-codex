@@ -100,7 +100,7 @@ export async function inspectUserReply({ root, text, since = '1970-01-01T00:00:0
         try { texts = Object.values(JSON.parse(p.output).answers || {}).flatMap((item) => Array.isArray(item?.answers) ? item.answers : []); } catch { /* An invalid result cannot prove a decision. */ }
       }
     } else if (provider === 'claude-code' && row.type === 'user' && row.sessionId === sessionId && row.cwd === workspace && !row.isSidechain && !row.isMeta) {
-      const content = row.message?.content;
+      const content = unwrapPastedContent(row.message?.content);
       if (typeof content === 'string') {
         const command = content.match(/<command-name>([^<]*)<\/command-name>/);
         const args = content.match(/<command-args>([\s\S]*?)<\/command-args>/);
@@ -113,6 +113,15 @@ export async function inspectUserReply({ root, text, since = '1970-01-01T00:00:0
     if (texts.some((value) => typeof value === 'string' && value.trim() === wanted)) return { matched: true, search: { ...search, outcome: 'matched' } };
   }
   return refuse('no_matching_message', surveyTranscript({ rows, provider, sessionId, workspace, wanted, since, until, allowPlainReply }));
+}
+
+// E2E 2026-12-09 finding 28: Ghostex relays AskUserQuestion answers as one pasted_content block.
+function unwrapPastedContent(content) {
+  if (typeof content !== 'string') return content;
+  const block = content.trim().match(/^<pasted_content(?:\s+id="([^"]*)")?>([\s\S]*?)<\/pasted_content(?:\s+id="([^"]*)")?>$/);
+  if (!block || block[2].includes('<pasted_content') || block[2].includes('</pasted_content')) return content;
+  if (block[1] !== undefined && block[3] !== undefined && block[1] !== block[3]) return content;
+  return block[2].trim();
 }
 
 // Read-only survey of a transcript that held no qualifying reply: what the user did send, and why the messages equal to
@@ -150,7 +159,7 @@ function surveyTranscript({ rows, provider, sessionId, workspace, wanted, since,
         note(row, at, request !== null ? 'orchestrator_request' : 'plain_user_message', request ?? item.text, cwd === workspace);
       }
     } else if (provider === 'claude-code' && row.type === 'user' && row.sessionId === sessionId && !row.isSidechain && !row.isMeta && typeof row.message?.content === 'string') {
-      const content = row.message.content;
+      const content = unwrapPastedContent(row.message.content);
       const command = content.match(/<command-name>([^<]*)<\/command-name>/);
       const args = content.match(/<command-args>([\s\S]*?)<\/command-args>/);
       const request = command ? (command[1] === '/orchestrator' ? args?.[1] ?? '' : null) : orchestratorRequest(content);
