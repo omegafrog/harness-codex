@@ -813,3 +813,36 @@ test('a reply the user never sent is refused when the owner transcript is readab
   const after = JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/last-reply.json'), 'utf8'));
   assert.notEqual(after.handled_as.reason, 'not_user_words', JSON.stringify(own));
 });
+
+// A reply may be the part of the user's message that answers this ask, with any whitespace, but only from a message sent
+// after the ask was issued.
+test('a reply contained in a user message sent after the ask passes; whitespace differences pass; other text and earlier messages are refused', async (t) => {
+  const { codexUserPrompt } = await import('./support/codex-user-prompt.mjs');
+  const { workspace } = await interfaceBlockedOn(t, 'application-service');
+  const pendingFile = join(workspace, '.io/runtime/orchestrator/next-pending.json');
+  const lastFile = join(workspace, '.io/runtime/orchestrator/last-reply.json');
+  const askedAt = new Date(Date.now() - 60_000).toISOString();
+  const pending = { stage_id: 'interface', status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: 'x', questions: [], unblock: true, reopen: { owner_stage: 'tactical-design', why: 'repeated', user_decision: null }, asked_at: askedAt };
+  const reason = async () => JSON.parse(await readFile(lastFile, 'utf8')).handled_as.reason;
+  await writeFile(pendingFile, `${JSON.stringify(pending)}\n`);
+  await codexUserPrompt(workspace, '예전 답: 이전 질문에만 해당', { prefix: '', at: new Date(Date.now() - 120_000).toISOString() });
+  await codexUserPrompt(workspace, '1. 포트는 유지\n2.  한 번 더   열어\n3. 나머지는 추천대로', { prefix: '' });
+  const before = harness(workspace, ['reply', '--revise-text', '이전 질문에만 해당', '--revise-stage', 'tactical-design']);
+  assert.equal(before.kind, 'recover', JSON.stringify(before));
+  assert.equal(await reason(), 'not_user_words', 'a message sent before the ask is not this reply');
+  const invented = harness(workspace, ['reply', '--revise-text', '포트를 바꿔라', '--revise-stage', 'tactical-design']);
+  assert.equal(invented.kind, 'recover', JSON.stringify(invented));
+  assert.equal(await reason(), 'not_user_words');
+  const fragment = harness(workspace, ['reply', '--text', '한 번 더 열어', '--intent', 'unblock']);
+  assert.notEqual(await reason(), 'not_user_words', JSON.stringify(fragment));
+});
+
+test('inspectUserReply matches a fragment of a multi-answer message across whitespace and newline differences', async (t) => {
+  const { codexUserPrompt } = await import('./support/codex-user-prompt.mjs');
+  const { workspace } = await interfaceBlockedOn(t, 'application-service');
+  await codexUserPrompt(workspace, 'Q1: 유지\nQ2:  계정은\n  이메일로   식별\nQ3: 추천대로', { prefix: '' });
+  const { inspectUserReply } = await import('../.harness/src/workflow/user-inputs.mjs');
+  assert.equal((await inspectUserReply({ root: workspace, text: 'Q2: 계정은 이메일로 식별', allowPlainReply: true })).matched, true);
+  assert.equal((await inspectUserReply({ root: workspace, text: '계정은\t이메일로\n식별', allowPlainReply: true })).matched, true);
+  assert.equal((await inspectUserReply({ root: workspace, text: '계정은 전화번호로 식별', allowPlainReply: true })).matched, false);
+});

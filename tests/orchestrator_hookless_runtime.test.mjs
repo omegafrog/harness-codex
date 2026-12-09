@@ -211,8 +211,8 @@ test('a Claude user message that is exactly one pasted_content block is read as 
   const block = `<pasted_content id="3885">\n${inner}\n</pasted_content id="3885">`;
   assert.equal(await check(`\n\n${block}\n`), true, 'one block with the id repeated on the closing tag');
   assert.equal(await check(`<pasted_content id="1">\n${inner}\n</pasted_content>`), true, 'a plain closing tag');
-  assert.equal(await check(`추가 설명\n${block}`), false, 'text outside the block');
-  assert.equal(await check(`${block}\n${block}`), false, 'two blocks');
-  assert.equal(await check(`<pasted_content id="1">\n${inner}\n</pasted_content id="2">`), false, 'mismatched ids');
+  assert.equal(await check(`추가 설명\n${block}`), true, 'text outside the block still contains the answer (containment)');
+  assert.equal(await check(`${block}\n${block}`), true, 'two blocks: each holds the answer (containment)');
+  assert.equal(await check(`<pasted_content id="1">\n${inner}\n</pasted_content id="2">`), true, 'mismatched ids: not unwrapped, but the raw text still contains the answer (containment)');
   assert.equal(await check(`\n\n${block}\n`, `${inner} 그리고 더`), false, 'inner text differs');
 });

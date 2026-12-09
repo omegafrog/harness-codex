@@ -86,6 +86,7 @@ function launch(stageId, extra = []) {
 }
 
 function ask(pending) {
+  pending = { ...pending, asked_at: new Date().toISOString() };
   writeJson(pendingPath, pending);
   return { kind: 'ask', ...pending };
 }
@@ -529,17 +530,23 @@ function checkedChoices(asked, args) {
   return { args: out };
 }
 
+// The time the pending ask was issued: its asked_at, or the pending file's mtime for asks written before asked_at existed.
+function askedAt(asked) {
+  if (typeof asked?.asked_at === 'string' && Number.isFinite(Date.parse(asked.asked_at))) return asked.asked_at;
+  try { return statSync(pendingPath).mtime.toISOString(); } catch { return '1970-01-01T00:00:00Z'; }
+}
+
 async function reply(rawArgs) {
   const asked = readJson(pendingPath);
   // E2E 2026-12-09 finding 27: the reply text is the user's own words. When the owner conversation's transcript can be read and
-  // holds no user message with exactly this text, the orchestrator wrote it itself: nothing is recorded.
+  // holds no user message, sent after the ask, that contains this text, the orchestrator wrote it itself: nothing is recorded.
   const said = replyOf(rawArgs).text;
   if (typeof said === 'string' && said.trim()) {
     const { inspectUserReply, describeReplySearch } = await import('../src/workflow/user-inputs.mjs');
-    const check = await inspectUserReply({ root, text: said, allowPlainReply: true }).catch(() => null);
+    const check = await inspectUserReply({ root, text: said, since: askedAt(asked), allowPlainReply: true }).catch(() => null);
     if (check && !check.matched && check.search?.outcome === 'no_matching_message') {
       writeJson(lastReplyPath, { at: new Date().toISOString(), asked, reply: replyOf(rawArgs), handled_as: { status: 'not_recorded', reason: 'not_user_words', stage_id: asked?.stage_id ?? null } });
-      return recover('REPLY_NOT_USER_WORDS', `The reply was not recorded: ${describeReplySearch(check.search)}.`, 'Show the pending ask to the user and wait; pass only their own message, verbatim, as --text or --revise-text. Never write a reply or a revision yourself.');
+      return recover('REPLY_NOT_USER_WORDS', `The reply was not recorded: ${describeReplySearch(check.search)}.`, 'Show the pending ask to the user and wait; pass the user\'s own words verbatim as --text or --revise-text: the whole message or the part that answers this ask, never a paraphrase. Never write a reply or a revision yourself.');
     }
   }
   const checked = asked?.code === WORKTREE_CHOICE ? { args: rawArgs } : checkedChoices(asked, rawArgs);

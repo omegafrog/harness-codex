@@ -110,9 +110,17 @@ export async function inspectUserReply({ root, text, since = '1970-01-01T00:00:0
       }
       else if (Array.isArray(content) && content.some((item) => item.type === 'tool_result' && calls.has(item.tool_use_id) && !item.is_error)) texts = Object.values(row.toolUseResult?.answers || {}).filter((item) => typeof item === 'string');
     }
-    if (texts.some((value) => typeof value === 'string' && value.trim() === wanted)) return { matched: true, search: { ...search, outcome: 'matched' } };
+    if (texts.some((value) => containsReply(value, wanted))) return { matched: true, search: { ...search, outcome: 'matched' } };
   }
   return refuse('no_matching_message', surveyTranscript({ rows, provider, sessionId, workspace, wanted, since, until, allowPlainReply }));
+}
+
+// A reply is the user's own words: the whole message or the part that answers this ask. Whitespace runs do not count.
+function normalizeSpace(value) { return String(value).replace(/\s+/g, ' ').trim(); }
+function containsReply(value, wanted) {
+  if (typeof value !== 'string') return false;
+  const part = normalizeSpace(wanted);
+  return Boolean(part) && normalizeSpace(value).includes(part);
 }
 
 // E2E 2026-12-09 finding 28: Ghostex relays AskUserQuestion answers as one pasted_content block.
@@ -134,7 +142,7 @@ function surveyTranscript({ rows, provider, sessionId, workspace, wanted, since,
   const note = (row, at, form, text, here) => {
     const inWindow = Number.isFinite(at) && at >= from && at <= to;
     if (here && inWindow) counts[form === 'orchestrator_request' ? 'orchestrator_requests' : form === 'form_reply' ? 'form_replies' : 'plain_user_messages'] += 1;
-    if (text.trim() !== wanted) return;
+    if (!containsReply(text, wanted)) return;
     const problems = [
       Number.isFinite(at) && at < from && 'sent_before_gate',
       Number.isFinite(at) && at > to && 'sent_after_window',
