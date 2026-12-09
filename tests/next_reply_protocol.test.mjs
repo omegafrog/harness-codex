@@ -110,6 +110,15 @@ test('a stage that waits for approval makes next ask with its summary and artifa
   assert.equal(asked.kind, 'ask', JSON.stringify(asked));
   assert.equal(asked.summary, '요구사항을 확정했습니다.');
   assert.ok(asked.artifacts.some((path) => String(path?.path ?? path).endsWith(requirements)), JSON.stringify(asked.artifacts));
+  assert.equal(asked.defaults_ko, undefined, 'no decision was made without asking');
+  // E2E finding 16: the re-shown approval ask recomputes defaults_ko from the document and tells how to show them.
+  const { appendFile } = await import('node:fs/promises');
+  await appendFile(join(workspace, requirements), '\n| SD | 이름 | 분류 | 근거 | 상태 |\n|---|---|---|---|---|\n| SD-01 | 게시판 | core | 요청 해석(에이전트 제안) | confirmed |\n');
+  const reshown = harness(workspace, ['next']);
+  assert.equal(reshown.kind, 'ask', JSON.stringify(reshown));
+  assert.ok(reshown.defaults_ko?.some((line) => line.startsWith('SD-01 게시판')), JSON.stringify(reshown.defaults_ko));
+  assert.match(reshown.instruction, /묻지 않고 정한 것/);
+  assert.match(reshown.instruction, /--intent approve/);
   await codexUserPrompt(workspace, '승인', { prefix: '' });
   const approved = harness(workspace, ['reply', '--text', '승인', '--intent', 'approve']);
   assert.equal(approved.kind, 'spawn', JSON.stringify(approved));

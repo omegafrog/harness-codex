@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { PRE_SPEC_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES, isCurrentStage, legacyMergedStages, mergedStageId } from '../src/workflow/worktree-stages.mjs';
 import { publicationDone, publishAfterApproval } from '../src/workflow/runner-publication.mjs';
 import { resolveCommandContext } from '../src/workflow/cli-context.mjs';
-import { recheckRequirementsBeforeApproval, requirementsRecheckFeedback } from '../src/workflow/requirements-document-gate.mjs';
+import { recheckRequirementsBeforeApproval, requirementsDefaults, requirementsRecheckFeedback } from '../src/workflow/requirements-document-gate.mjs';
 import { ENVIRONMENT_BLOCK_CODES, compactQuestions, continuesWithoutApproval } from '../src/workflow/stage-cli.mjs';
 import { waitingQuestions } from '../src/workflow/answer-text.mjs';
 import { lateQuestionsWorkerFeedback } from '../src/workflow/question-convergence.mjs';
@@ -239,8 +239,23 @@ function afterFinish(stageId, finished) {
   // E2E 2026-12-08 finding 11: a non-environment block waits for the user to say how it was resolved; `reply --intent unblock`
   // relaunches the stage fresh with that verbatim text as feedback.
   if (isUnblockAsk({ ...base, questions })) return ask({ ...base, questions: [], unblock: true, instruction: UNBLOCK_INSTRUCTION });
-  if (!questions.length) return ask({ ...base, questions: [], instruction: 'Show the summary in Korean, then run `node .harness/scripts/harness.mjs reply --text <verbatim> (--intent approve | --revise-text <verbatim> --revise-stage <stage-id>)`.' });
+  if (!questions.length) return ask(withRequirementsDefaults({ ...base, questions: [], instruction: APPROVAL_INSTRUCTION }, state));
   return ask({ ...base, ...questionBatch(stageId, state, questions) });
+}
+
+const APPROVAL_INSTRUCTION = 'Show the summary in Korean, then run `node .harness/scripts/harness.mjs reply --text <verbatim> (--intent approve | --revise-text <verbatim> --revise-stage <stage-id>)`.';
+// E2E 2026-12-09 finding 16: a completed requirements approval ask carries the decisions made without asking (defaults_ko),
+// computed from the canonical document each time the ask is returned, so a re-shown ask is never stale.
+function withRequirementsDefaults(pending, state) {
+  const { defaults_ko: _stale, ...rest } = pending;
+  const entry = state?.stages?.[pending.stage_id];
+  if (mergedStageId(pending.stage_id) !== 'requirements' || entry?.status !== 'completed' || (entry.code ?? 'OK') !== 'OK' || rest.questions?.length || rest.unblock || rest.batch) return rest;
+  let planSetId = null;
+  try { planSetId = resolveCommandContext({ root }).plan_set_id; } catch { /* not a linked worktree */ }
+  let defaults = [];
+  try { defaults = requirementsDefaults({ root, planSetId: planSetId ?? state.stages?.['workflow-compose']?.plan_set_id }); } catch { defaults = []; }
+  if (!defaults.length) return { ...rest, instruction: APPROVAL_INSTRUCTION };
+  return { ...rest, defaults_ko: defaults, instruction: `Show the summary in Korean together with every defaults_ko line verbatim under the heading "묻지 않고 정한 것" (${defaults.length} decision(s) made without asking the user; say the user may change any of them), then ask for approval and run \`node .harness/scripts/harness.mjs reply --text <verbatim> (--intent approve | --revise-text <verbatim> --revise-stage <stage-id>)\`.` };
 }
 
 // E2E defect #9: the questions go out at most QUESTION_BATCH at a time, so one ask fits one AskUserQuestion call and stays
@@ -364,7 +379,7 @@ async function next() {
   if (pending?.batch && pending.stage_id === stageId) return { kind: 'ask', ...pending, instruction: batchInstruction(stageId, pending.batch.index, pending.batch.total, pending.questions || [], true) };
   // A blocked ask saved before finding 11 carries the old approve instruction; re-derive it from the saved fields.
   if (pending && isUnblockAsk(pending)) return { kind: 'ask', ...pending, unblock: true, instruction: UNBLOCK_INSTRUCTION };
-  if (pending) return { kind: 'ask', ...pending };
+  if (pending) return { kind: 'ask', ...withRequirementsDefaults(pending, state) };
   if (stageId === 'workflow-compose' || !stageId) return launch(PRE_SPEC_STAGES.find((id) => !isCurrentStage(state.stages?.[id])));
   // ADR-016 D3c: tracker publication runs in-process after the user's recorded approval; the plan set id is the
   // worktree record's, the same source stage-input used for publication_drafts.
