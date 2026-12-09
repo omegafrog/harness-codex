@@ -48,11 +48,11 @@ function native(args) {
   const run = spawnSync(process.execPath, [NATIVE, ...args], { cwd: root, encoding: 'utf8', env: { ...process.env, HARNESS_RUNNER_FINISH: '1' } });
   let out = null;
   try { out = JSON.parse(run.stdout.trim().split('\n').pop()); } catch { /* not JSON */ }
-  return { ok: run.status === 0 && out !== null, out, error: (run.stderr || run.stdout || '').trim().slice(-2000) };
+  return { ok: run.status === 0 && out !== null, out, error: (run.stderr || run.stdout || '').trim().slice(-2000), stderr: run.stderr || '' };
 }
 
 // ADR-016 D4: the orchestrator sees a failure class and a short next step; code and why go to the failure-detail log.
-const USER_DECISION_CODES = new Set(['NO_WORKFLOW', 'STOPPED_BY_USER', 'REPLY_INTENT_REQUIRED', 'ANSWER_FAILED']);
+const USER_DECISION_CODES = new Set(['NO_WORKFLOW', 'STOPPED_BY_USER', 'REPLY_INTENT_REQUIRED', 'ANSWER_FAILED', 'REPLY_NOT_USER_WORDS']);
 const recover = (code, why, next) => {
   logFailureDetail(root, { code, why, next });
   const cls = USER_DECISION_CODES.has(code) || (code === 'WORKER_FAILED' && next) ? FAILURE_CLASS.USER_DECISION : FAILURE_CLASS.RUNNER_RECOVER;
@@ -481,7 +481,8 @@ function reopenOwner(stageId, entry, result) {
   const run = native(['launch', '--stage-id', owner, '--reopen-for', entry.execution_id]);
   if (run.ok && run.out.status === 'launched') return launched(run.out);
   // A refused prepare prints its explained error on the failed run, not on stdout.
-  const failed = run.out ?? (() => { try { return JSON.parse(run.error); } catch { return null; } })();
+  // E2E 2026-12-09 finding 26: a refusal quoting earlier gaps is longer than `error`'s 2000-character tail; parse the full stderr.
+  const failed = run.out ?? (() => { try { return JSON.parse(String(run.stderr ?? run.error).trim()); } catch { return null; } })();
   const refused = failed?.code === 'REOPEN_REFUSED' ? failed : failed?.explained?.code === 'REOPEN_REFUSED' ? failed.explained : null;
   if (refused) return { reopen: { owner_stage: owner, why: refused.why ?? refused.error ?? null, user_decision: refused.user_decision ?? null } };
   if (!run.ok) logFailureDetail(root, { code: 'REOPEN_LAUNCH_FAILED', why: String(run.out?.message || run.error).slice(0, 500), next: 'unblock ask' });
@@ -530,6 +531,17 @@ function checkedChoices(asked, args) {
 
 async function reply(rawArgs) {
   const asked = readJson(pendingPath);
+  // E2E 2026-12-09 finding 27: the reply text is the user's own words. When the owner conversation's transcript can be read and
+  // holds no user message with exactly this text, the orchestrator wrote it itself: nothing is recorded.
+  const said = replyOf(rawArgs).text;
+  if (typeof said === 'string' && said.trim()) {
+    const { inspectUserReply, describeReplySearch } = await import('../src/workflow/user-inputs.mjs');
+    const check = await inspectUserReply({ root, text: said, allowPlainReply: true }).catch(() => null);
+    if (check && !check.matched && check.search?.outcome === 'no_matching_message') {
+      writeJson(lastReplyPath, { at: new Date().toISOString(), asked, reply: replyOf(rawArgs), handled_as: { status: 'not_recorded', reason: 'not_user_words', stage_id: asked?.stage_id ?? null } });
+      return recover('REPLY_NOT_USER_WORDS', `The reply was not recorded: ${describeReplySearch(check.search)}.`, 'Show the pending ask to the user and wait; pass only their own message, verbatim, as --text or --revise-text. Never write a reply or a revision yourself.');
+    }
+  }
   const checked = asked?.code === WORKTREE_CHOICE ? { args: rawArgs } : checkedChoices(asked, rawArgs);
   if (checked.error) return checked.error;
   const args = checked.args;
