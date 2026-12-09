@@ -498,8 +498,14 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     && target?.status === 'blocked' && !target.stale && target.code === 'DEPENDENCY_INCOMPLETE' && target.result_ref
     && feedback !== null && await userSaidAfter({ root, text: feedback, since: target.finished_at });
   if (deferredFrontend) await assertExecutionStopped(last);
+  // E2E 2026-12-09 finding 18: the user may hold UI without any frontend-design-brief attempt; interface relaunches with the
+  // user's verbatim hold words (said after the handoff block) as feedback and records UI as not applied this run.
+  const heldBeforeBrief = stageId === 'interface' && lastStage === 'interface' && feedback !== null
+    && state.stages?.['frontend-design-brief']?.status !== 'running'
+    && target?.status === 'blocked' && !target.stale && target.code === 'DEPENDENCY_INCOMPLETE' && target.result_ref
+    && await userSaidAfter({ root, text: feedback, since: target.finished_at });
   // A relaunch of interface before the frontend-design workflow produced its brief only creates another blocked execution.
-  if (stageId === 'interface' && lastStage === 'interface' && target?.status === 'blocked' && target.result_ref && !frontendDesignCompleted(state)
+  if (!heldBeforeBrief && stageId === 'interface' && lastStage === 'interface' && target?.status === 'blocked' && target.result_ref && !frontendDesignCompleted(state)
       && awaitsFrontendDesign({ entry: target, result: await readSkillSessionJson({ root, session_directory: session, path: target.result_ref }).catch(() => null) })) {
     const error = 'interface is waiting for the frontend-design workflow';
     const provider = state.orchestrator_provider === 'claude-code' ? 'claude-code' : 'codex';

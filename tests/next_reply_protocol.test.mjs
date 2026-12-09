@@ -645,9 +645,8 @@ test('a frontend-design handoff block asks ui_apply or ui_hold; apply launches t
   assert.deepEqual(asked.questions[0].options.map((o) => o.id), ['ui_apply', 'ui_hold']);
   assert.match(asked.instruction, /--intent ui_apply/);
   assert.match(asked.instruction, /--intent ui_hold/);
-  const early = harness(workspace, ['reply', '--text', 'ui는 넘어가 지금', '--intent', 'ui_hold']);
-  assert.equal(early.kind, 'recover', JSON.stringify(early));
-  assert.equal(harness(workspace, ['next']).code, 'FRONTEND_DESIGN_HANDOFF', 'a refused hold keeps the handoff ask');
+  assert.doesNotMatch(asked.instruction, /only after/);
+  assert.equal(asked.questions[0].options[1].label, 'UI 보류(화면 없이 진행)');
   const direction = '게시글 입력과 등록 흐름 승인';
   await codexUserPrompt(workspace, direction);
   const brief = harness(workspace, ['reply', '--text', direction, '--intent', 'ui_apply']);
@@ -665,6 +664,27 @@ test('a frontend-design handoff block asks ui_apply or ui_hold; apply launches t
   const resumed = harness(workspace, ['reply', '--text', deferral, '--intent', 'ui_hold']);
   assert.equal(resumed.kind, 'spawn', JSON.stringify(resumed));
   assert.equal(resumed.stage_id, 'interface');
+});
+
+// E2E 2026-12-09 finding 18: UI can be held without any frontend-design-brief attempt, and a stop re-shows the handoff ask.
+test('a UI hold needs no brief attempt: after a stop, next re-shows the handoff and hold relaunches interface with the verbatim words', async (t) => {
+  const flow = await interfaceAwaitingDesign(t);
+  const { workspace } = flow;
+  assert.equal(harness(workspace, ['next']).code, 'FRONTEND_DESIGN_HANDOFF');
+  const stopped = harness(workspace, ['reply', '--text', '잠깐 멈춰', '--intent', 'stop']);
+  assert.equal(stopped.kind, 'recover', JSON.stringify(stopped));
+  const again = harness(workspace, ['next']);
+  assert.equal(again.kind, 'ask', JSON.stringify(again));
+  assert.equal(again.code, 'FRONTEND_DESIGN_HANDOFF');
+  assert.equal(again.unblock, undefined);
+  const hold = 'UI를 만들지 않고도 진행할 수 있어야 해';
+  await codexUserPrompt(workspace, hold);
+  const resumed = harness(workspace, ['reply', '--text', hold, '--intent', 'ui_hold']);
+  const detail = await readFile(join(workspace, '.io/runtime/orchestrator/failure-detail.jsonl'), 'utf8').catch(() => '');
+  assert.equal(resumed.kind, 'spawn', JSON.stringify(resumed) + detail);
+  assert.equal(resumed.stage_id, 'interface');
+  const input = JSON.parse(await readFile(join(workspace, '.io/runtime/executions', resumed.execution_id, 'input.json'), 'utf8').catch(() => 'null'));
+  if (input) assert.match(JSON.stringify(input), /UI를 만들지 않고도 진행할 수 있어야 해/);
 });
 
 test('a saved generic unblock ask for the frontend-design handoff is re-derived, and a completed brief resumes interface', async (t) => {

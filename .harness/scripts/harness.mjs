@@ -412,7 +412,7 @@ async function next() {
 // The runner asks the user to apply UI (agree the core screens and flows) or hold it; once frontend-design-brief completed OK,
 // interface resumes with 'frontend-design-brief completed'. Returns null when the handoff does not apply or the brief runs.
 const FRONTEND_DESIGN_HANDOFF = 'FRONTEND_DESIGN_HANDOFF';
-const FRONTEND_DESIGN_INSTRUCTION = 'Show the summary and the question in Korean and wait for the user; never answer or pick screens yourself. Then run `node .harness/scripts/harness.mjs reply --text <the user\'s verbatim answer> --intent ui_apply` when the user applies UI and named the core screens and flows (that text becomes the brief\'s approval answer), `--intent ui_hold` when the user holds UI (accepted only after a frontend-design-brief attempt ended), or `--intent stop` to pause.';
+const FRONTEND_DESIGN_INSTRUCTION = 'Show the summary and the question in Korean and wait for the user; never answer or pick screens yourself. Then run `node .harness/scripts/harness.mjs reply --text <the user\'s verbatim answer> --intent ui_apply` when the user applies UI and named the core screens and flows (that text becomes the brief\'s approval answer), `--intent ui_hold` when the user holds UI (no user-facing screens this run; no frontend-design-brief attempt is needed, interface records UI as not applied and completes the other sections), or `--intent stop` to pause.';
 function frontendDesignStep(state) {
   const iface = state?.stages?.interface;
   const stored = iface?.result_ref ? readJson(resolve(iface.result_session_directory || io, iface.result_ref)) : null;
@@ -427,7 +427,7 @@ function frontendDesignStep(state) {
     summary: `interface 단계가 화면 설계(frontend-design workflow의 brief)를 기다립니다.${result.summary ? ` ${result.summary}` : ''}${briefEnded ? ` 이전 frontend-design-brief 시도는 ${brief.status} 상태로 끝났습니다.` : ''}`,
     questions: [{ question_id: 'frontend-design-handoff', title: '이번 실행에서 UI를 적용할까요, 보류할까요?', options: [
       { id: 'ui_apply', label: 'UI 적용(핵심 화면·흐름을 말해 주세요)' },
-      { id: 'ui_hold', label: 'UI 보류' },
+      { id: 'ui_hold', label: 'UI 보류(화면 없이 진행)' },
     ] }],
     instruction: FRONTEND_DESIGN_INSTRUCTION,
   });
@@ -439,9 +439,10 @@ function replyFrontendDesign(asked, args) {
   if (!['ui_apply', 'ui_hold', 'stop'].includes(intent)) return recover('REPLY_INTENT_REQUIRED', 'This handoff takes --intent ui_apply, ui_hold or stop.', 'Ask the user again, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent ui_apply|ui_hold|stop`.');
   const state = readState();
   const briefStatus = state?.stages?.[FRONTEND_DESIGN_OWNER]?.status;
-  if (intent === 'ui_hold' && !['failed', 'cancelled', 'completed'].includes(briefStatus)) {
-    writeJson(lastReplyPath, { at: new Date().toISOString(), asked, reply: declared, handled_as: { status: 'not_recorded', reason: 'hold_before_brief_attempt', stage_id: 'interface' } });
-    return recover('REPLY_INTENT_REQUIRED', 'A UI hold is accepted only after a frontend-design-brief attempt has ended; none has run yet.', 'Tell the user in Korean that UI can be held only after the frontend-design workflow was started; ask for the core screens and flows, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent ui_apply`.');
+  // E2E 2026-12-09 finding 18: a hold needs no brief attempt; only a still running brief execution refuses the hold words.
+  if (intent === 'ui_hold' && briefStatus === 'running') {
+    writeJson(lastReplyPath, { at: new Date().toISOString(), asked, reply: declared, handled_as: { status: 'not_recorded', reason: 'hold_while_brief_running', stage_id: 'interface' } });
+    return recover('REPLY_INTENT_REQUIRED', 'A frontend-design-brief execution is still running; the hold words are not passed to interface while it runs.', 'Run `node .harness/scripts/harness.mjs next` and wait for the brief execution to end (or cancel it), then ask the user again.');
   }
   writeJson(lastReplyPath, { at: new Date().toISOString(), asked, reply: declared, handled_as: { status: intent, stage_id: intent === 'ui_apply' ? FRONTEND_DESIGN_OWNER : 'interface' } });
   try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ }
