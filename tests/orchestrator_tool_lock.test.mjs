@@ -34,6 +34,19 @@ test('the orchestrator may run next and reply', async () => {
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('the orchestrator may update Harness in its own worktree only', async () => {
+  const root = await worktree();
+  const other = await mkdtemp(join(tmpdir(), 'tool-lock-other-'));
+  try {
+    await mkdir(join(root, 'harness/bin'), { recursive: true });
+    const script = join(root, 'harness/bin/harness-install.mjs');
+    await writeFile(script, '');
+    await writeFile(join(root, 'harness/bin/other.mjs'), '');
+    for (const command of [`node ${script} update --project ${root}`, `node '${script}' update`, `node ${script} update --provider claude-code --no-backup`, 'node harness/bin/harness-install.mjs update --project .']) assert.equal(decide(root, 'Bash', bash(command)), null, command);
+    for (const command of [`node ${script} update --force`, `node ${script} install`, `node ${script} update --project ${other}`, `node ${script} update; rm x`, `node ${join(root, 'harness/bin/missing/harness-install.mjs')} update`, `node ${join(root, 'harness/bin/other.mjs')} update`, `node ${script} update --provider nope`]) assert.equal(decide(root, 'Bash', bash(command)), TOOL_LOCK_REASON, command);
+  } finally { await rm(root, { recursive: true, force: true }); await rm(other, { recursive: true, force: true }); }
+});
+
 test('the orchestrator may spawn exactly what next issued', async () => {
   const root = await worktree();
   try {

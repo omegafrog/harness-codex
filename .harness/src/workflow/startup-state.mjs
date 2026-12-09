@@ -286,6 +286,12 @@ async function localProcessDomain() {
   } catch { return null; }
 }
 
+// The registry entry proves identity by pid, process start and PID domain plus cwd. The process name is not part of it:
+// a background (`kind: "bg"`) Claude process reports its version string as comm.
+export function claudeRegistryEntryMatches(entry, { pid, domain, procStart, cwds }) {
+  return entry?.pid === pid && entry.pidDomain === domain && entry.procStart === procStart && cwds.has(entry.cwd) && /^[0-9a-f-]{36}$/i.test(entry.sessionId || '');
+}
+
 // Claude's live registry ties the session to an ancestor process, not to whichever transcript was updated last.
 export async function currentClaudeHost(root) {
   const local = await localProcessDomain();
@@ -301,8 +307,7 @@ export async function currentClaudeHost(root) {
     try { stat = (await readFile(`/proc/${pid}/stat`, 'utf8')).split(') ').at(-1).split(' '); } catch { break; }
     let entry;
     try { entry = JSON.parse(await readFile(join(base, 'sessions', `${pid}.json`), 'utf8')); } catch { entry = null; }
-    const comm = await readFile(`/proc/${pid}/comm`, 'utf8').then((value) => value.trim(), () => '');
-    if (comm === 'claude' && entry?.pid === pid && entry.pidDomain === domain && entry.procStart === stat[19] && cwds.has(entry.cwd) && /^[0-9a-f-]{36}$/i.test(entry.sessionId || '')) return { ...local, pid, start: stat[19], sessionId: entry.sessionId };
+    if (claudeRegistryEntryMatches(entry, { pid, domain, procStart: stat[19], cwds })) return { ...local, pid, start: stat[19], sessionId: entry.sessionId };
     pid = Number(stat[1]);
   }
   return null;

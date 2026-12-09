@@ -125,7 +125,7 @@ export async function inspectUserReply({ root, text, since = '1970-01-01T00:00:0
     }
     if (texts.some((value) => containsReply(value, wanted))) return { matched: true, search: { ...search, outcome: 'matched' } };
   }
-  return refuse('no_matching_message', surveyTranscript({ rows, provider, sessionId, workspace, cwds, wanted, since, until, allowPlainReply }));
+  return refuse('no_matching_message', surveyTranscript({ rows, provider, sessionId, workspace, cwds, calls, wanted, since, until, allowPlainReply }));
 }
 
 // A reply is the user's own words: the whole message or the part that answers this ask. Whitespace runs do not count.
@@ -147,7 +147,7 @@ function unwrapPastedContent(content) {
 
 // Read-only survey of a transcript that held no qualifying reply: what the user did send, and why the messages equal to
 // the answer do not count. It never decides acceptance; the loop above does.
-function surveyTranscript({ rows, provider, sessionId, workspace, cwds, wanted, since, until, allowPlainReply = false }) {
+function surveyTranscript({ rows, provider, sessionId, workspace, cwds, calls, wanted, since, until, allowPlainReply = false }) {
   const counts = { orchestrator_requests: 0, plain_user_messages: 0, form_replies: 0 };
   const candidates = [];
   const from = Date.parse(since), to = until ? Date.parse(until) : Infinity;
@@ -170,6 +170,12 @@ function surveyTranscript({ rows, provider, sessionId, workspace, cwds, wanted, 
     if (provider === 'codex') {
       if (row.type === 'turn_context' && typeof row.payload?.cwd === 'string') cwd = row.payload.cwd;
       const p = row.payload || {};
+      if (row.type === 'response_item' && p.type === 'function_call_output' && calls.has(p.call_id)) {
+        let answers = [];
+        try { answers = Object.values(JSON.parse(p.output).answers || {}).flatMap((item) => Array.isArray(item?.answers) ? item.answers : []); } catch { /* An invalid result is not a reply. */ }
+        if (answers.length) note(row, at, 'form_reply', answers.join('\n'), cwd === workspace);
+        continue;
+      }
       if (row.type !== 'response_item' || p.type !== 'message' || p.role !== 'user' || !Array.isArray(p.internal_chat_message_metadata_passthrough?.content_item_kinds)) continue;
       for (const [index, item] of (p.content || []).entries()) {
         if (p.internal_chat_message_metadata_passthrough.content_item_kinds[index] !== 'user.text' || item.type !== 'input_text' || typeof item.text !== 'string') continue;
@@ -181,6 +187,12 @@ function surveyTranscript({ rows, provider, sessionId, workspace, cwds, wanted, 
         if (request !== null && isHarnessUpdateRequest(request)) continue;
         note(row, at, request !== null ? 'orchestrator_request' : 'plain_user_message', request ?? item.text, cwd === workspace);
       }
+    } else if (provider === 'claude-code' && row.type === 'user' && row.sessionId === sessionId && cwds.has(row.cwd) && !row.isSidechain && !row.isMeta && Array.isArray(row.message?.content)) {
+      // An answer to the orchestrator's own AskUserQuestion arrives as a tool_result row, not a string message.
+      if (!row.message.content.some((item) => item.type === 'tool_result' && calls.has(item.tool_use_id) && !item.is_error)) continue;
+      const answers = Object.values(row.toolUseResult?.answers || {}).filter((item) => typeof item === 'string');
+      cwd = row.cwd;
+      note(row, at, 'form_reply', answers.join('\n'), true);
     } else if (provider === 'claude-code' && row.type === 'user' && row.sessionId === sessionId && !row.isSidechain && !row.isMeta && typeof row.message?.content === 'string') {
       const content = unwrapPastedContent(row.message.content);
       const command = content.match(/<command-name>([^<]*)<\/command-name>/);

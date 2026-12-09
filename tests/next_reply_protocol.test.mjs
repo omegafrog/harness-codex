@@ -838,6 +838,38 @@ test('a reply is accepted when any user message follows the ask, and refused whe
   assert.notEqual(await reason(), 'not_user_words', JSON.stringify(stitched));
 });
 
+// A form answer (request_user_input / AskUserQuestion result) is something the user said, even when --text is a summary.
+test('a reply with a paraphrased --text is accepted after a form answer to the orchestrator\'s own question, and refused when no answer follows the ask', async (t) => {
+  const { codexTranscript } = await import('./support/codex-user-prompt.mjs');
+  const { appendFile } = await import('node:fs/promises');
+  const { workspace } = await interfaceBlockedOn(t, 'application-service');
+  const pendingFile = join(workspace, '.io/runtime/orchestrator/next-pending.json');
+  const lastFile = join(workspace, '.io/runtime/orchestrator/last-reply.json');
+  const askedAt = new Date(Date.now() + 1_000).toISOString();
+  await writeFile(pendingFile, `${JSON.stringify({ stage_id: 'interface', status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: 'x', questions: [], unblock: true, reopen: { owner_stage: 'tactical-design', why: 'repeated', user_decision: null }, asked_at: askedAt })}\n`);
+  const reason = async () => JSON.parse(await readFile(lastFile, 'utf8')).handled_as.reason;
+  const path = await codexTranscript(workspace);
+  const row = (at, payload) => appendFile(path, `${JSON.stringify({ timestamp: at, type: 'response_item', payload })}\n`);
+  await row(new Date(Date.now() + 2_000).toISOString(), { type: 'function_call', name: 'request_user_input', call_id: 'call-form-1', arguments: '{}' });
+  const refused = harness(workspace, ['reply', '--text', '요약된 답', '--intent', 'unblock']);
+  assert.equal(refused.kind, 'recover', JSON.stringify(refused));
+  assert.equal(await reason(), 'not_user_words', 'a question with no answer is not user words');
+  await row(new Date(Date.now() + 5_000).toISOString(), { type: 'function_call_output', call_id: 'call-form-1', output: JSON.stringify({ answers: { q1: { answers: ['다시 열기'] } } }) });
+  const accepted = harness(workspace, ['reply', '--text', '요약된 답 (사용자는 다시 열기를 골랐다)', '--intent', 'unblock']);
+  assert.notEqual(await reason(), 'not_user_words', JSON.stringify(accepted));
+});
+
+// A background Claude process reports its version string as comm; the registry entry alone proves the host.
+test('a Claude registry entry identifies its host whatever the process name is', async (t) => {
+  const { workspace } = await consumerWorkflow(t, REQUEST, { provider: 'claude-code' });
+  const { claudeRegistryEntryMatches } = await import(pathToFileURL(join(workspace, '.harness/src/workflow/startup-state.mjs')));
+  const entry = { pid: 42, pidDomain: 'linux:m:ns', procStart: '123', cwd: '/w', sessionId: '660ca11b-0000-4000-8000-000000000000', kind: 'bg' };
+  const probe = { pid: 42, domain: 'linux:m:ns', procStart: '123', cwds: new Set(['/w']) };
+  assert.equal(claudeRegistryEntryMatches(entry, probe), true);
+  for (const bad of [{ procStart: '124' }, { domain: 'linux:m:other' }, { pid: 43 }, { cwds: new Set(['/x']) }]) assert.equal(claudeRegistryEntryMatches(entry, { ...probe, ...bad }), false);
+  assert.equal(claudeRegistryEntryMatches(null, probe), false);
+});
+
 test('inspectUserReply matches a fragment of a multi-answer message across whitespace and newline differences', async (t) => {
   const { codexUserPrompt } = await import('./support/codex-user-prompt.mjs');
   const { workspace } = await interfaceBlockedOn(t, 'application-service');

@@ -1,7 +1,8 @@
 // ADR-016 D9: in a Harness workflow worktree the main orchestrator session only runs `harness.mjs next` and `reply`,
 // spawns the worker the last `next` named, asks the user, and reads the artifacts the pending ask listed.
+// A Harness installer `update` of this worktree (`node <harness>/bin/harness-install.mjs update [--project <this>] [--provider p] [--no-backup]`) stays allowed too.
 // Subagents (event.agent_id), stage runners (HARNESS_STAGE_EXECUTION_ID) and sessions outside a workflow worktree are untouched.
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { isHarnessWorktree } from './claude-stage-dispatch.mjs';
 
@@ -31,6 +32,43 @@ export function isNextOrReply(command) {
   if (typeof command !== 'string' || !HARNESS_COMMAND.test(command)) return false;
   const bare = unquoted(command);
   return bare !== null && !CHAINED.test(bare);
+}
+
+// Split on whitespace outside quotes; null for an unterminated quote.
+function tokens(command) {
+  const out = []; let cur = null, quote = null;
+  for (const ch of command) {
+    if (quote) { if (ch === quote) quote = null; else cur += ch; continue; }
+    if (ch === '"' || ch === "'") { quote = ch; cur ??= ''; continue; }
+    if (/\s/.test(ch)) { if (cur !== null) out.push(cur); cur = null; continue; }
+    cur = (cur ?? '') + ch;
+  }
+  if (quote) return null;
+  if (cur !== null) out.push(cur);
+  return out;
+}
+
+const realOrNull = (path) => { try { return realpathSync(path); } catch { return null; } };
+
+export function isWorktreeHarnessUpdate(command, root) {
+  if (typeof command !== 'string') return false;
+  const bare = unquoted(command);
+  const words = tokens(command);
+  if (bare === null || CHAINED.test(bare) || !words || words[0] !== 'node' || words[2] !== 'update') return false;
+  const script = resolve(root, words[1]);
+  if (!/(?:^|\/)bin\/harness-install\.mjs$/.test(script)) return false;
+  try { if (!statSync(script).isFile()) return false; } catch { return false; }
+  const args = words.slice(3);
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--no-backup') continue;
+    if (args[i] === '--provider' && ['codex', 'claude-code', 'all'].includes(args[i + 1])) { i++; continue; }
+    if (args[i] === '--project' && args[i + 1] !== undefined) {
+      const project = realOrNull(resolve(root, args[++i]));
+      if (project && project === realOrNull(root)) continue;
+    }
+    return false;
+  }
+  return true;
 }
 
 // The last spawn `next` issued: the newest record under .io/runtime/next-launch.
@@ -65,7 +103,7 @@ export function orchestratorToolLockDecision(event, env = process.env) {
   if (QUESTION_TOOLS.includes(tool)) return null;
   if (SHELL_TOOLS.includes(tool)) {
     const command = Array.isArray(input.command) ? input.command.join(' ') : input.command ?? input.cmd;
-    return isNextOrReply(command) ? null : TOOL_LOCK_REASON;
+    return isNextOrReply(command) || isWorktreeHarnessUpdate(command, root) ? null : TOOL_LOCK_REASON;
   }
   if (SPAWN_TOOLS.includes(tool)) {
     const prompt = typeof input.prompt === 'string' ? input.prompt : '';
