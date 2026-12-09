@@ -598,3 +598,18 @@ test('reply --intent unblock after an answered chain relaunches with the earlier
   assert.deepEqual(JSON.parse(await readFile(exec(again.execution_id, 'answers.json'), 'utf8')), earlier);
   assert.match(await readFile(exec(again.execution_id, 'feedback.json'), 'utf8'), /허락/);
 });
+
+test('a worker-repairable finish refusal past the repair cap ends in a user ask with the refusal, not an endless recover', async (t) => {
+  const { workspace } = await consumerWorkflow(t, REQUEST);
+  const step = harness(workspace, ['next']);
+  const io = join(workspace, '.io/runtime');
+  await writeFile(join(io, 'executions', step.execution_id, 'output.json'), '{}');
+  await writeFile(join(io, 'orchestrator/next-gate-repairs.json'), JSON.stringify({ [step.stage_id]: 3 }));
+  // The finish refusal the worker could not clear in its own session (E2E finding 15).
+  await writeFile(join(workspace, '.harness/scripts/harness-native-stage.mjs'), `process.stderr.write(JSON.stringify({ error: 'Fixed requirements with domain IDs require a domain sync plan', code: 'DOMAIN_SYNC_MISSING' }) + '\\n'); process.exit(1);\n`);
+  const asked = harness(workspace, ['next']);
+  assert.equal(asked.kind, 'ask', JSON.stringify(asked));
+  assert.equal(asked.code, 'GATE_REPAIR_EXHAUSTED');
+  assert.match(asked.summary, /DOMAIN_SYNC_MISSING: Fixed requirements with domain IDs require a domain sync plan/);
+  assert.equal(harness(workspace, ['next']).kind, 'ask', 'the ask persists instead of a recover loop');
+});

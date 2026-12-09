@@ -153,3 +153,21 @@ test('three-way domain validation distinguishes independent changes, semantic du
   const conflictingBase = save('duplicate definition name');
   assert.equal((await checkDomainMerge(root, { base: conflictingBase, head })).status, 'SEMANTIC_CONFLICT');
 });
+
+test('an empty domain sync proposal satisfies fixed requirements with domain IDs when the stage wrote documents directly', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-domain-empty-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { prepareStageDomainSync, applyDomainSync, assertStageDomainSync } = await import('../.harness/src/domain/sync.mjs');
+  await mkdir(join(root, 'docs/specs/orders'), { recursive: true });
+  await writeFile(join(root, 'CONTEXT-MAP.md'), contextMap);
+  await writeFile(join(root, 'docs/specs/orders/requirements.md'), '# 요구사항 명세\n- 상태: fixed\n\n| 이벤트 ID | 이름 | 공통 ID |\n|---|---|---|\n| EVT-01 | 주문 | - |\n');
+  const input = { skill: 'requirements', execution_id: 'requirements-1', context: { plan_set_id: 'orders' } };
+  await assert.rejects(prepareStageDomainSync(root, input, null), /require a domain sync plan/);
+  await mkdir(join(root, '.io/runtime/executions/requirements-1'), { recursive: true });
+  await writeFile(join(root, '.io/runtime/executions/requirements-1/domain-sync-proposal.json'), '{"schema_version":1,"links":{},"changes":[]}');
+  const plan = await prepareStageDomainSync(root, input, null);
+  assert.ok(plan);
+  await applyDomainSync(root, plan);
+  assert.deepEqual(JSON.parse(await readFile(join(root, 'docs/specs/orders/domain-links.json'), 'utf8')).links, {});
+  await assertStageDomainSync(root, input);
+});

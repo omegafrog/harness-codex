@@ -5,7 +5,7 @@
 // Each prints one JSON object of kind spawn | ask | wait | recover | done. It composes the existing stage runner
 // (launch, answer, bind, finish) and never reads the meaning of the user's words.
 import { spawnSync } from 'node:child_process';
-import { FAILURE_CLASS, logFailureDetail, orchestratorFailure } from '../src/workflow/orchestrator-failure.mjs';
+import { FAILURE_CLASS, WORKER_REPAIRABLE, logFailureDetail, orchestratorFailure } from '../src/workflow/orchestrator-failure.mjs';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -197,7 +197,7 @@ function relaunchAfterGate(stageId, executionId, out) {
   const summary = gateSummary(out);
   if (count > MAX_WORKER_REPAIRS) {
     logFailureDetail(root, { code: 'GATE_REPAIR_EXHAUSTED', stage_id: stageId, summary });
-    return ask({ stage_id: stageId, code: 'GATE_REPAIR_EXHAUSTED', execution_id: executionId, failure_class: FAILURE_CLASS.USER_DECISION, summary: `${stageId} 단계의 결과가 게이트 검사를 통과하지 못했습니다(새 실행으로 ${MAX_WORKER_REPAIRS}회 재시도). 거절 상세는 실행 로그에 있습니다.${Array.isArray(out.late_titles) && out.late_titles.length ? ` 마지막으로 거절된 질문: ${out.late_titles.join('; ')}` : ''}`, questions: [{ question_id: 'gate-repair', title: '이 단계를 어떻게 할까요?', options: [{ id: 'retry', label: '피드백을 반영해 다시 시도' }, { id: 'stop', label: '중단' }] }], instruction: 'Show the summary and both options in Korean, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent retry` or `node .harness/scripts/harness.mjs reply --text <verbatim> --intent stop`.' });
+    return ask({ stage_id: stageId, code: 'GATE_REPAIR_EXHAUSTED', execution_id: executionId, failure_class: FAILURE_CLASS.USER_DECISION, summary: `${stageId} 단계의 결과가 게이트 검사를 통과하지 못했습니다(새 실행으로 ${MAX_WORKER_REPAIRS}회 재시도). 마지막 거절: ${summary}${Array.isArray(out.late_titles) && out.late_titles.length ? ` 마지막으로 거절된 질문: ${out.late_titles.join('; ')}` : ''}`, questions: [{ question_id: 'gate-repair', title: '이 단계를 어떻게 할까요?', options: [{ id: 'retry', label: '피드백을 반영해 다시 시도' }, { id: 'stop', label: '중단' }] }], instruction: 'Show the summary and both options in Korean, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent retry` or `node .harness/scripts/harness.mjs reply --text <verbatim> --intent stop`.' });
   }
   const failed = native(['fail', '--execution-id', executionId, '--reason', `gate rejected: ${summary}`]);
   if (!failed.ok && readState()?.stages?.[stageId]?.status === 'running') return recover('GATE_RELAUNCH_FAILED', `${stageId}'s rejected execution could not be closed: ${failed.out?.message || failed.error}`);
@@ -345,6 +345,9 @@ async function next() {
       if (!finished.ok && ['gate_error', 'repair_exhausted'].includes(finished.out?.status)) return relaunchAfterGate(stageId, executionId, finished.out);
       const refusal = finishRefusalOf(finished);
       if (!finished.ok && refusal?.code === 'LATE_QUESTIONS') return relaunchAfterGate(stageId, executionId, { error: lateQuestionsWorkerFeedback(refusal.late_questions?.late_titles), late_titles: refusal.late_questions?.late_titles });
+      // A worker-owned refusal the in-session repair did not clear relaunches the stage like a gate rejection, so the
+      // per-stage cap ends in a user ask instead of an endless runner recover (E2E finding 15).
+      if (!finished.ok && refusal?.code && WORKER_REPAIRABLE.has(refusal.code)) return relaunchAfterGate(stageId, executionId, { error: `${refusal.code}: ${refusal.error || refusal.why || 'finish refused the result'}` });
       if (!finished.ok) return recover('FINISH_FAILED', finished.out?.message || finished.error);
       return afterFinish(stageId, finished.out);
     }

@@ -155,20 +155,24 @@ export async function readStageDomainSync(root, input) {
 export async function prepareStageDomainSync(root, input, draftExecutionId) {
   const existing = await readStageDomainSync(root, input);
   const planSetId = input.context?.plan_set_id;
-  if (!draftExecutionId || !isDomainSyncStage(input.skill) || !planSetId) return existing;
+  // A stage that wrote its documents directly (no draft batch) still owns a proposal; finish plans it
+  // against the workspace documents so the documented empty proposal records domain-links.json.
+  if (!isDomainSyncStage(input.skill) || !planSetId) return existing;
   const source = await readOptional(root, `.io/runtime/executions/${input.execution_id}/domain-sync-proposal.json`);
   const proposal = source === null ? existing?.proposal : JSON.parse(source);
   if (!proposal) {
     if (input.skill === 'requirements') {
       const { readStageDocument } = await import('../workflow/stage-documents.mjs');
-      const requirements = (await readStageDocument(root, specPath(planSetId, 'requirements.md'), draftExecutionId))?.toString('utf8');
+      const requirements = draftExecutionId
+        ? (await readStageDocument(root, specPath(planSetId, 'requirements.md'), draftExecutionId))?.toString('utf8')
+        : await readOptional(root, specPath(planSetId, 'requirements.md'));
       if (requirements && /\| 이벤트 ID \|.*\| 공통 ID \|/.test(requirements)
           && await readOptional(root, specPath(planSetId, 'domain-links.json')) === null) throw new Error('Fixed requirements with domain IDs require a domain sync plan');
     }
     return null;
   }
   if (proposal.changes?.some(({ operation }) => operation === 'implement')) throw new Error('Implementation evidence cannot be promoted by a requirements/design stage');
-  return planDomainSync(root, planSetId, proposal, { draftExecutionId });
+  return planDomainSync(root, planSetId, proposal, draftExecutionId ? { draftExecutionId } : {});
 }
 
 export async function assertStageDomainSync(root, input) {

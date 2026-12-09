@@ -22,7 +22,8 @@ export const CODEX_STAGE_DISPATCH_DIRECTORY = 'runtime/codex-dispatch';
 export const MAX_WORKER_REPAIRS = 3;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 // Errors a worker can fix by itself in the same turn. Anything else goes to the orchestrator with its `next`.
-const WORKER_REPAIRABLE = new Set(['DOMAIN_SYNC_MISSING', 'RESULT_REJECTED']);
+import { WORKER_REPAIRABLE } from './orchestrator-failure.mjs';
+export { WORKER_REPAIRABLE };
 const NATIVE = 'node .harness/scripts/harness-native-stage.mjs';
 // A worker whose last transcript entry is an API error (usage limit, overload, 5xx) cannot answer anything. The runner fails its
 // execution itself once the transcript has been quiet this long and the dispatching Agent call is not the current session's live call.

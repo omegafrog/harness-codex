@@ -3,6 +3,8 @@
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
+// Finish refusals the stage worker repairs itself (it writes the missing evidence and resubmits).
+export const WORKER_REPAIRABLE = new Set(['DOMAIN_SYNC_MISSING', 'RESULT_REJECTED']);
 export const FAILURE_CLASS = Object.freeze({ WORKER_RETURN: 'worker_return', RUNNER_RECOVER: 'runner_recover', USER_DECISION: 'user_decision' });
 
 const HARNESS = 'node .harness/scripts/harness.mjs';
