@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { planSetDocument } from './domain-model-gate.mjs';
 import { isHarnessUpdateRequest, orchestratorRequest } from './request-routing.mjs';
 import { designApprovalCovers, designApprovalSource, isCurrentStage, TACTICAL_DESIGN_STAGES } from './worktree-stages.mjs';
+import { acceptableOrchestratorCwds } from './worktrees.mjs';
 import { approvalRefusal, clip, describeReplySearch } from './approval-search.mjs';
 import { recheckRequirementsBeforeApproval } from './requirements-document-gate.mjs';
 
@@ -13,6 +14,17 @@ export { approvalRefusal, describeReplySearch, summarizeReplySearch } from './ap
 // message after the gate (or a reply to a form this conversation asked) can carry approval; the orchestrator classifies its
 // meaning and passes the exact user wording. The transcript check proves authorship, timing and workspace, not phrase shape.
 export async function userSaidAfter(options) { return (await inspectUserReply(options)).matched; }
+
+// True when the user said anything in the window; the text a caller passes may be a paraphrase, so no wording is compared.
+export async function userSpokeSince({ root, since, text = 'x' }) {
+  const check = await inspectUserReply({ root, text, since, allowPlainReply: true }).catch(() => null);
+  if (!check) return { spoke: false, readable: false, check };
+  const c = check.search?.counts;
+  const spoke = check.matched || (c?.orchestrator_requests ?? 0) + (c?.plain_user_messages ?? 0) + (c?.form_replies ?? 0) > 0;
+  // `readable` is false when the transcript could not be judged (no owner, no file); a caller that must not block on that checks it.
+  const readable = check.matched || check.search?.outcome === 'no_matching_message';
+  return { spoke, readable, check };
+}
 
 export async function inspectUserReply({ root, text, since = '1970-01-01T00:00:00Z', until = null, sessionId = null, provider = null, allowHistoricalOwner = false, allowPlainReply = false }) {
   // The reply is the user's words; the `$orchestrator ` / `/orchestrator ` invocation prefix is routing, not part of them.
@@ -59,6 +71,7 @@ export async function inspectUserReply({ root, text, since = '1970-01-01T00:00:0
   } catch { return refuse('unreadable_transcript'); } finally { await handle.close(); }
   const workspace = await realpath(root);
   search.workspace = workspace;
+  const cwds = await acceptableOrchestratorCwds(root);
   const calls = new Set(), asyncCalls = new Map(), accepted = new Set();
   if (provider === 'codex') {
     const meta = rows[0];
@@ -72,7 +85,7 @@ export async function inspectUserReply({ root, text, since = '1970-01-01T00:00:0
     if (provider === 'codex' && codexCwd === workspace && row.type === 'response_item' && p.type === 'function_call' && /^(?:functions\.)?request_user_input$/.test(p.name || '')) calls.add(p.call_id);
     if (provider === 'codex' && codexCwd === workspace && row.type === 'response_item' && p.type === 'function_call' && /^(?:functions\.)?request_user_input_async$/.test(p.name || '')) { try { const questions = JSON.parse(p.arguments).questions; if (Array.isArray(questions)) asyncCalls.set(p.call_id, questions.length); } catch { /* Invalid calls cannot own replies. */ } }
     if (provider === 'codex' && row.type === 'response_item' && p.type === 'function_call_output' && asyncCalls.has(p.call_id)) { try { if (JSON.parse(p.output).accepted === true) accepted.add(p.call_id); } catch { /* Ignore invalid acknowledgements. */ } }
-    if (provider === 'claude-code' && row.type === 'assistant' && row.sessionId === sessionId && row.cwd === workspace && !row.isSidechain) {
+    if (provider === 'claude-code' && row.type === 'assistant' && row.sessionId === sessionId && cwds.has(row.cwd) && !row.isSidechain) {
       for (const item of row.message?.content || []) if (item.type === 'tool_use' && item.name === 'AskUserQuestion') calls.add(item.id);
     }
     if (!Number.isFinite(at) || at < Date.parse(since) || (until && at > Date.parse(until))) continue;
@@ -99,7 +112,7 @@ export async function inspectUserReply({ root, text, since = '1970-01-01T00:00:0
       } else if (p.type === 'function_call_output' && calls.has(p.call_id)) {
         try { texts = Object.values(JSON.parse(p.output).answers || {}).flatMap((item) => Array.isArray(item?.answers) ? item.answers : []); } catch { /* An invalid result cannot prove a decision. */ }
       }
-    } else if (provider === 'claude-code' && row.type === 'user' && row.sessionId === sessionId && row.cwd === workspace && !row.isSidechain && !row.isMeta) {
+    } else if (provider === 'claude-code' && row.type === 'user' && row.sessionId === sessionId && cwds.has(row.cwd) && !row.isSidechain && !row.isMeta) {
       const content = unwrapPastedContent(row.message?.content);
       if (typeof content === 'string') {
         const command = content.match(/<command-name>([^<]*)<\/command-name>/);
@@ -112,7 +125,7 @@ export async function inspectUserReply({ root, text, since = '1970-01-01T00:00:0
     }
     if (texts.some((value) => containsReply(value, wanted))) return { matched: true, search: { ...search, outcome: 'matched' } };
   }
-  return refuse('no_matching_message', surveyTranscript({ rows, provider, sessionId, workspace, wanted, since, until, allowPlainReply }));
+  return refuse('no_matching_message', surveyTranscript({ rows, provider, sessionId, workspace, cwds, wanted, since, until, allowPlainReply }));
 }
 
 // A reply is the user's own words: the whole message or the part that answers this ask. Whitespace runs do not count.
@@ -134,7 +147,7 @@ function unwrapPastedContent(content) {
 
 // Read-only survey of a transcript that held no qualifying reply: what the user did send, and why the messages equal to
 // the answer do not count. It never decides acceptance; the loop above does.
-function surveyTranscript({ rows, provider, sessionId, workspace, wanted, since, until, allowPlainReply = false }) {
+function surveyTranscript({ rows, provider, sessionId, workspace, cwds, wanted, since, until, allowPlainReply = false }) {
   const counts = { orchestrator_requests: 0, plain_user_messages: 0, form_replies: 0 };
   const candidates = [];
   const from = Date.parse(since), to = until ? Date.parse(until) : Infinity;
@@ -176,7 +189,7 @@ function surveyTranscript({ rows, provider, sessionId, workspace, wanted, since,
       if (command && request === null) continue;
       if (request !== null && isHarnessUpdateRequest(request)) continue;
       cwd = row.cwd;
-      note(row, at, request !== null ? 'orchestrator_request' : 'plain_user_message', request ?? content, row.cwd === workspace);
+      note(row, at, request !== null ? 'orchestrator_request' : 'plain_user_message', request ?? content, cwds.has(row.cwd));
     }
   }
   return { counts, candidates: candidates.slice(-3) };

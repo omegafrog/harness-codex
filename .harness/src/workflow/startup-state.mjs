@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import { lstat, readFile, readdir, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve, win32 } from 'node:path';
 import { sessionDirectory } from './session-output.mjs';
-import { parseWorktreeRecord, recordWorkflowSession } from './worktrees.mjs';
+import { acceptableOrchestratorCwds, parseWorktreeRecord, recordWorkflowSession } from './worktrees.mjs';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { findExecutionInput } from './execution-input.mjs';
 import { WORKTREE_STAGE } from './worktree-stages.mjs';
@@ -292,7 +292,7 @@ export async function currentClaudeHost(root) {
   if (!local) return null;
   const domain = `linux:${local.machine}:${local.pidNamespace}`;
   const base = process.env.CLAUDE_CONFIG_DIR || join(process.env.HOME || '', '.claude');
-  const workspace = await realpath(root);
+  const cwds = await acceptableOrchestratorCwds(root);
   let pid = process.ppid;
   const seen = new Set();
   while (pid > 1 && !seen.has(pid)) {
@@ -302,7 +302,7 @@ export async function currentClaudeHost(root) {
     let entry;
     try { entry = JSON.parse(await readFile(join(base, 'sessions', `${pid}.json`), 'utf8')); } catch { entry = null; }
     const comm = await readFile(`/proc/${pid}/comm`, 'utf8').then((value) => value.trim(), () => '');
-    if (comm === 'claude' && entry?.pid === pid && entry.pidDomain === domain && entry.procStart === stat[19] && entry.cwd === workspace && /^[0-9a-f-]{36}$/i.test(entry.sessionId || '')) return { ...local, pid, start: stat[19], sessionId: entry.sessionId };
+    if (comm === 'claude' && entry?.pid === pid && entry.pidDomain === domain && entry.procStart === stat[19] && cwds.has(entry.cwd) && /^[0-9a-f-]{36}$/i.test(entry.sessionId || '')) return { ...local, pid, start: stat[19], sessionId: entry.sessionId };
     pid = Number(stat[1]);
   }
   return null;

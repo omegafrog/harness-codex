@@ -214,3 +214,20 @@ test('a stored answer of a finished question stage is replaced by the user reply
   const proven = native('answer', '--revise-text', '기술은 SQLite로 해 줘', '--revise-stage', 'interface');
   assert.doesNotMatch(proven.stderr, /not recorded|cannot be revised/, proven.stderr);
 });
+
+test('answer accepts a paraphrased --text once the user spoke after the question, and refuses when nobody did', async (t) => {
+  const flow = await consumerWorkflow(t, REQUEST);
+  const { workspace } = flow;
+  const native = (...args) => spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-native-stage.mjs'), ...args], { cwd: workspace, encoding: 'utf8' });
+  const begun = await flow.beginStage('discover');
+  await flow.submitStage(begun, { status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '질문', files: { [flow.specPath('stakeholder-analysis.md')]: stakeholderAnalysisDocument(REQUEST) }, questions: [ask('q-a', '공개 단위는?', 'a'), ask('q-b', '삭제 권한은?', 'b')] });
+  const waiting = JSON.parse(flow.finishStage(begun).stdout);
+  const second = waiting.result.questions[1];
+  const choices = JSON.stringify([pick(second.question_id, 'c')]);
+  const none = native('answer', '--text', '지도 전체로 합니다', '--choices', choices);
+  assert.equal(JSON.parse(none.stderr).code, 'ANSWER_REFUSED');
+  assert.match(none.stderr, /no user message arrived after the question was shown/);
+  await codexUserPrompt(workspace, '두 번째는 지도로 하고 첫째는 나중에', { prefix: '' });
+  const ok = native('answer', '--text', '지도 전체로 합니다', '--choices', choices);
+  assert.equal(ok.status, 0, ok.stderr);
+});

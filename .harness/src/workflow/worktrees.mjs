@@ -57,6 +57,17 @@ export function parseWorktreeRecord(text) {
   }
   return { ...record, source_workspace: record.source_workspace || record.return_root };
 }
+// A linked-worktree workflow may be driven from a session whose cwd is the primary checkout the worktree returns to.
+export async function acceptableOrchestratorCwds(root) {
+  const workspace = await realpath(root);
+  const cwds = new Set([workspace]);
+  try {
+    const record = parseWorktreeRecord(await readFile(join(sessionDirectory(root, { create: false }), 'worktree.json'), 'utf8'));
+    if (record.state === 'active' && await realpath(record.workspace) === workspace && record.return_root) cwds.add(await realpath(record.return_root));
+  } catch { /* No usable record: only the root itself counts. */ }
+  return cwds;
+}
+
 export async function resolveExecutionWorkspace(root, planSetId = null) {
   const ref = join(sessionDirectory(root, { create: false }), 'worktree.json');
   const info = await lstat(ref);
