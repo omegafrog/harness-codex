@@ -99,7 +99,7 @@ test('installed Claude hooks hand the existing tactical data draft to review and
   assert.equal(await readFile(join(workspace, 'docs/implementation', planSetId, 'data.md'), 'utf8'), '# 데이터 계약\n\n저장 매핑을 확정했다.\n');
 });
 
-test('Claude completion hands an unreviewed tactical data draft to the orchestrator without consuming repair retries', async () => {
+test('Claude completion sends the worker of an unreviewed interface draft back to dispatch its own fresh reviewer (E2E finding 25)', async () => {
   const parent = join(tmpdir(), 'harness-claude-contract');
   await mkdir(parent, { recursive: true });
   const root = await mkdtemp(join(parent, 'claude-contract-dispatch-'));
@@ -114,16 +114,13 @@ test('Claude completion hands an unreviewed tactical data draft to the orchestra
     const stub = `const action = process.argv[2];\nif (action === 'receive') console.log(JSON.stringify({status:'received'}));\nelse { console.log(JSON.stringify({status:'gate_error',gate:'tactical_contract_review',errors:[{reason:'MISSING'}]})); process.exitCode = 1; }\n`;
     await put(join(root, '.harness/scripts/harness-native-stage.mjs'), stub);
     const event = { hook_event_name: 'SubagentStop', cwd: root, session_id: 'session', agent_id: 'worker-1', last_assistant_message: '{"status":"completed"}' };
-    const before = claimKey(event, root);
     const result = await finishStageWorker(event);
-    assert.equal(result.recorded.status, 'review_dispatch_required');
-    assert.equal(result.recorded.code, 'REVIEW_REQUIRED');
-    assert.equal(result.recorded.review.execution_id, id);
-    assert.equal(result.recorded.binding.model, 'opus');
+    // The D9 tool lock forbids the orchestrator this spawn, so the live worker runs the reviewer and submits again.
+    assert.equal(result.recorded, undefined, JSON.stringify(result));
+    assert.match(result.block, /Dispatch a fresh tactical_contract_reviewer subagent yourself/);
+    assert.match(result.block, new RegExp(id));
     const saved = JSON.parse(await readFile(join(root, '.io/runtime/claude-dispatch/toolu_first.json')));
-    assert.equal(saved.status, 'contract_review_handoff');
-    assert.equal(saved.repairs, 0);
-    await put(join(root, '.io/runtime/claude-dispatch/toolu_second.json'), JSON.stringify({ ...record, tool_use_id: 'toolu_second' }));
-    assert.notEqual(claimKey(event, root), before, 'same JSON from a resumed worker must not be deduplicated with its prior call');
+    assert.equal(saved.status, 'bound');
+    assert.equal(saved.repairs, 1);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

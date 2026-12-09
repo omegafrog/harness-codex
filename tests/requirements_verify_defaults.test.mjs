@@ -94,6 +94,10 @@ test('requirementsDefaults lists 기본값 decisions and the completion output c
   await write(`docs/specs/${plan}/requirements.md`, doc());
   assert.deepEqual(requirementsDefaults({ root, planSetId: plan }), ['에이전트가 임의로 정한 규칙: INV-02 마감 뒤에는 수정할 수 없다']);
   assert.deepEqual(requirementsDefaults({ root, planSetId: 'missing' }), []);
+  // E2E 2026-12-09 finding 23: the agent rule is shown whole, never clipped mid-word.
+  const long = '마감 뒤에는 작성자와 관리자 모두 수정할 수 없고 삭제도 할 수 없으며 기록은 감사 목적으로 그대로 보존한다';
+  await write(`docs/specs/${plan}/requirements.md`, doc().replace('마감 뒤에는 수정할 수 없다', long));
+  assert.deepEqual(requirementsDefaults({ root, planSetId: plan }), [`에이전트가 임의로 정한 규칙: INV-02 ${long}`]);
 
   const gap = '\n### 6.6 빈틈 검토\n\n| GAP | BIZ | 추측해야 하는 것 | 처리 | 근거 |\n|---|---|---|---|---|\n| GAP-01 | BIZ-01 | 마감 시각 | 기본값 | INV-02 |\n';
   await write(`docs/specs/${plan}/requirements.md`, doc(gap, ['기본값', 'INV-02']));
