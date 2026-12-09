@@ -516,20 +516,22 @@ function checkedChoices(asked, args) {
   const at = args.indexOf('--choices');
   if (at < 0 || !Array.isArray(asked?.questions) || !asked.questions.length) return { args };
   const valid = asked.questions.map((q) => ({ question_id: q.question_id, option_ids: (q.options || []).map((o) => o?.id) }));
-  const fail = (problem) => ({ error: { kind: 'format_error', code: 'CHOICES_INVALID', message: `--choices ${problem}. Expected a JSON array [{"question_id":"<id>","option_id":"<id>"}] (or an object {"<question_id>":"<option_id>"}) using only the question ids and option ids of the pending ask below. The pending ask is unchanged; rerun \`node .harness/scripts/harness.mjs reply --text <verbatim> --choices '[{"question_id":"<id>","option_id":"<id>"}]'\`.`, expected: '[{"question_id":"<id>","option_id":"<id>"}]', valid } });
+  const fail = (problem) => ({ error: { kind: 'format_error', code: 'CHOICES_INVALID', message: `--choices ${problem}. Expected a JSON array [{"question_id":"<id>","option_id":"<id>"} or {"question_id":"<id>","text":"<the user's words>"}] (or an object {"<question_id>":"<option_id>"}) using only the question ids and option ids of the pending ask below. The pending ask is unchanged; rerun \`node .harness/scripts/harness.mjs reply --text <verbatim> --choices '[{"question_id":"<id>","option_id":"<id>"}]'\`.`, expected: '[{"question_id":"<id>","option_id":"<id>"}]', valid } });
   let parsed;
   try { parsed = JSON.parse(args[at + 1] ?? ''); } catch { return fail('is not valid JSON'); }
   const list = Array.isArray(parsed) ? parsed
     : parsed && typeof parsed === 'object' && Object.values(parsed).every((v) => typeof v === 'string') ? Object.entries(parsed).map(([question_id, option_id]) => ({ question_id, option_id }))
     : null;
-  if (!list || !list.length || list.some((c) => !c || typeof c.question_id !== 'string' || typeof c.option_id !== 'string')) return fail('has the wrong shape');
+  // An entry is an option_id, the user's own words as text (an answer no option fits), or both; answer-text.mjs maps all three.
+  const hasText = (c) => typeof c?.text === 'string' && c.text.trim() !== '';
+  if (!list || !list.length || list.some((c) => !c || typeof c.question_id !== 'string' || (typeof c.option_id !== 'string' && !hasText(c)) || (c.option_id !== undefined && typeof c.option_id !== 'string'))) return fail('has the wrong shape (each entry needs an option_id, a text, or both)');
   for (const c of list) {
     const q = valid.find((v) => v.question_id === c.question_id);
     if (!q) return fail(`names unknown question_id ${JSON.stringify(c.question_id)}`);
-    if (!q.option_ids.includes(c.option_id)) return fail(`names unknown option_id ${JSON.stringify(c.option_id)} for question_id ${JSON.stringify(c.question_id)}`);
+    if (c.option_id !== undefined && !q.option_ids.includes(c.option_id)) return fail(`names unknown option_id ${JSON.stringify(c.option_id)} for question_id ${JSON.stringify(c.question_id)}`);
   }
   const out = [...args];
-  out[at + 1] = JSON.stringify(list.map(({ question_id, option_id }) => ({ question_id, option_id })));
+  out[at + 1] = JSON.stringify(list.map(({ question_id, option_id, text }) => ({ question_id, ...(option_id !== undefined ? { option_id } : {}), ...(hasText({ text }) ? { text: text.trim() } : {}) })));
   return { args: out };
 }
 
