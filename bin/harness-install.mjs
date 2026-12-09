@@ -313,7 +313,7 @@ async function updateLinkedWorktrees(projectRoot, options) {
 function reportLegacyGuidance(result) {
   const copied = result?.copied_guidance || [];
   if (copied.length) console.log(`Copied project guidance: ${copied.join(', ')}`);
-  if (result?.retired_legacy_guidance?.length) console.log(`Retired legacy guidance (backed up): ${result.retired_legacy_guidance.join(', ')}`);
+  if (result?.retired_legacy_guidance?.length) console.log(`Removed legacy guidance identical to .harness/agents:${result.retired_legacy_guidance.join(', ')}`);
   if (result?.diverged_legacy_guidance?.length) console.log(`Legacy guidance differs from .harness/agents and was kept; merge then delete: ${result.diverged_legacy_guidance.join(', ')}`);
   if (copied.includes('.harness/agents/EXEC.md')) console.log('Commit .harness/agents/EXEC.md: it is project-owned and Git-visible.');
 }
