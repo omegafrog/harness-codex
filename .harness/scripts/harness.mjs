@@ -542,14 +542,16 @@ function askedAt(asked) {
 async function reply(rawArgs) {
   const asked = readJson(pendingPath);
   // E2E 2026-12-09 finding 27: the reply text is the user's own words. When the owner conversation's transcript can be read and
-  // holds no user message, sent after the ask, that contains this text, the orchestrator wrote it itself: nothing is recorded.
+  // holds no user message at all sent after the ask, the orchestrator wrote the reply itself: nothing is recorded.
   const said = replyOf(rawArgs).text;
   if (typeof said === 'string' && said.trim()) {
     const { inspectUserReply, describeReplySearch } = await import('../src/workflow/user-inputs.mjs');
     const check = await inspectUserReply({ root, text: said, since: askedAt(asked), allowPlainReply: true }).catch(() => null);
-    if (check && !check.matched && check.search?.outcome === 'no_matching_message') {
+    // The proof is that the user said something after the ask; the text may be the orchestrator's own summary of it.
+    const c = check?.search?.counts;
+    if (check && !check.matched && check.search?.outcome === 'no_matching_message' && !((c?.orchestrator_requests ?? 0) + (c?.plain_user_messages ?? 0) + (c?.form_replies ?? 0) > 0)) {
       writeJson(lastReplyPath, { at: new Date().toISOString(), asked, reply: replyOf(rawArgs), handled_as: { status: 'not_recorded', reason: 'not_user_words', stage_id: asked?.stage_id ?? null } });
-      return recover('REPLY_NOT_USER_WORDS', `The reply was not recorded: ${describeReplySearch(check.search)}.`, 'Show the pending ask to the user and wait; pass the user\'s own words verbatim as --text or --revise-text: the whole message or the part that answers this ask, never a paraphrase. Never write a reply or a revision yourself.');
+      return recover('REPLY_NOT_USER_WORDS', `The reply was not recorded: ${describeReplySearch(check.search)}.`, 'No user message arrived after the ask. Show the pending ask to the user and wait; run reply only after the user answers, and never invent an answer the user did not give.');
     }
   }
   const checked = asked?.code === WORKTREE_CHOICE ? { args: rawArgs } : checkedChoices(asked, rawArgs);

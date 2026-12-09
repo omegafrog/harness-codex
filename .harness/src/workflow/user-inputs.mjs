@@ -140,6 +140,8 @@ function surveyTranscript({ rows, provider, sessionId, workspace, wanted, since,
   const from = Date.parse(since), to = until ? Date.parse(until) : Infinity;
   let cwd = rows[0]?.payload?.cwd;
   const note = (row, at, form, text, here) => {
+    // Harness-injected wrapper rows (notifications, reminders, command output, environment context) are not something the user said.
+    if (form === 'plain_user_message' && /^\s*<(?:task-notification|system-reminder|local-command-[a-z]+|command-[a-z]+|environment_context|user_instructions|turn_aborted)\b/.test(String(text))) return;
     const inWindow = Number.isFinite(at) && at >= from && at <= to;
     if (here && inWindow) counts[form === 'orchestrator_request' ? 'orchestrator_requests' : form === 'form_reply' ? 'form_replies' : 'plain_user_messages'] += 1;
     if (!containsReply(text, wanted)) return;
