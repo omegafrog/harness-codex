@@ -5,7 +5,8 @@ import { appendFile, lstat, mkdir, readFile, realpath, rm, writeFile } from 'nod
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { assertWorkspaceTarget } from '../../.harness/src/eval/case-workspace.mjs';
 import { inspectActiveReviewAttempt, updateReviewAttempt } from '../../.harness/src/workflow/review-attempts.mjs';
-import { STAGE_DISPATCH_DIRECTORY } from '../../.harness/src/workflow/claude-stage-dispatch.mjs';
+import { lastHandbackMessage } from '../../.harness/src/workflow/subagent-transcript.mjs';
+import { STAGE_DISPATCH_DIRECTORY, extractSubmission } from '../../.harness/src/workflow/claude-stage-dispatch.mjs';
 
 async function forkedTranscript(path) {
   if (typeof path !== 'string' || !path) return false;
@@ -32,11 +33,21 @@ async function verifyTacticalReviewerTranscript(event, root) {
 // Claude Code can reach this script through both the project settings and a stage's --settings, and runs them
 // concurrently. The first caller for an (event, agent) claims it with an exclusive marker; the others stop quietly.
 let claimedMarker = null;
+// A background Claude reviewer hands its JSON back through SubagentHandback and sends no final text.
+function finalMessage(event) {
+  if (event.hook_event_name !== 'SubagentStop') return event.last_assistant_message;
+  const text = event.last_assistant_message;
+  if (typeof text === 'string' && extractSubmission(text)) return text;
+  const handback = lastHandbackMessage(event.agent_transcript_path);
+  if (handback.trim() && (typeof text !== 'string' || !text.trim() || extractSubmission(handback))) return handback;
+  return text;
+}
+
 async function claimEvent(directory, event) {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   // A resumed worker stops once per turn. Key a Stop by its final message too, so a follow-up answer of the same agent is recorded while the
   // concurrent duplicate calls of one stop (same message) still collapse into one.
-  const turn = event.hook_event_name === 'SubagentStop' && typeof event.last_assistant_message === 'string' ? `-${createHash('sha256').update(event.last_assistant_message).digest('hex').slice(0, 16)}` : '';
+  const turn = event.hook_event_name === 'SubagentStop' && typeof finalMessage(event) === 'string' ? `-${createHash('sha256').update(finalMessage(event)).digest('hex').slice(0, 16)}` : '';
   const marker = join(directory, `.claimed-${event.hook_event_name}-${event.agent_id}${turn}`.replace(/[^A-Za-z0-9._-]/g, '_'));
   try { await writeFile(marker, '', { flag: 'wx', mode: 0o600 }); claimedMarker = marker; return true; } catch (error) { if (error.code === 'EEXIST') return false; throw error; }
 }
@@ -89,7 +100,7 @@ try {
       event: event.hook_event_name, session_id: event.session_id, agent_id: event.agent_id, agent_type: event.agent_type,
       // Codex may not have flushed the transcript when SubagentStart fires; check again when the reviewer stops.
       ...(await forkedTranscript(event.agent_transcript_path) ? { forked: true } : {}),
-      ...(event.hook_event_name === 'SubagentStop' && typeof event.last_assistant_message === 'string' ? { result: event.last_assistant_message } : {}),
+      ...(event.hook_event_name === 'SubagentStop' && typeof finalMessage(event) === 'string' ? { result: finalMessage(event) } : {}),
       recorded_at: new Date().toISOString(),
     })}\n`, { flag: 'a', mode: 0o600 });
     process.exit(0);
@@ -109,7 +120,7 @@ try {
     agent_id: event.agent_id,
     agent_type: event.agent_type,
     ...(event.agent_transcript_path ? { transcript_path: event.agent_transcript_path } : {}),
-    ...(event.hook_event_name === 'SubagentStop' && typeof event.last_assistant_message === 'string' ? { result: event.last_assistant_message } : {}),
+    ...(event.hook_event_name === 'SubagentStop' && typeof finalMessage(event) === 'string' ? { result: finalMessage(event) } : {}),
     recorded_at: new Date().toISOString(),
   };
   if (event.agent_type === 'tactical_contract_reviewer' || event.agent_type === 'design_consistency_reviewer') {
@@ -170,9 +181,9 @@ try {
       await updateReviewAttempt({ root: process.cwd(), scope, action: 'bind-native', attemptId: attempt.attempt_id, nativeAgentId: event.agent_id, parentSessionId: event.session_id, transcriptPath: event.agent_transcript_path });
       record.review_attempt_id = attempt.attempt_id;
     } else if (attempt.native_review?.agent_id === event.agent_id) {
-      const nativeReview = JSON.parse(event.last_assistant_message || 'null');
+      const nativeReview = JSON.parse(finalMessage(event) || 'null');
       if (!nativeReview || Object.keys(nativeReview).sort().join(',') !== 'findings,verdict' || !['pass', 'revise', 'reject', 'blocked'].includes(nativeReview.verdict) || !Array.isArray(nativeReview.findings)) throw new Error('Native reviewer final message must be exactly one JSON object with verdict and findings');
-      await updateReviewAttempt({ root: process.cwd(), scope, action: 'stop-native', attemptId: attempt.attempt_id, nativeAgentId: event.agent_id, parentSessionId: event.session_id, nativeResult: event.last_assistant_message, nativeReview });
+      await updateReviewAttempt({ root: process.cwd(), scope, action: 'stop-native', attemptId: attempt.attempt_id, nativeAgentId: event.agent_id, parentSessionId: event.session_id, nativeResult: finalMessage(event), nativeReview });
       record.review_attempt_id = attempt.attempt_id;
     } else if (attempt.native_review) throw new Error('Native reviewer event does not match the claimed reviewer');
     else record.admitted = false;

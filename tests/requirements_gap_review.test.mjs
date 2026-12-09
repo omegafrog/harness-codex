@@ -340,6 +340,21 @@ test('Claude Code: the gap reviewer child of the running merged requirements wor
   const stops = (await readFile(log, 'utf8')).trim().split('\n').map((line) => JSON.parse(line)).filter((line) => line.event === 'SubagentStop' && line.agent_id === 'child-2');
   assert.equal(stops.length, 2, 'the follow-up answer is recorded once, the duplicate call is not');
   assert.equal((await gate()).ok, false, 'the follow-up (latest) answer is the one the gate judges');
+  // A background reviewer hands its JSON back through SubagentHandback and sends no final text.
+  const handbackRows = (message) => `${JSON.stringify({ message: { role: 'assistant', content: [{ type: 'tool_use', name: 'SubagentHandback', input: { message } }] } })}\n`;
+  const handedPath = join(workspace, 'handback.jsonl');
+  await writeFile(handedPath, handbackRows(JSON.stringify(output())));
+  hook('SubagentStart', 'child-3', 'requirements_gap_reviewer');
+  hook('SubagentStop', 'child-3', 'requirements_gap_reviewer', { last_assistant_message: '', agent_transcript_path: handedPath });
+  const handed = (await readFile(log, 'utf8')).trim().split('\n').map((line) => JSON.parse(line)).filter((line) => line.event === 'SubagentStop' && line.agent_id === 'child-3');
+  assert.equal(handed[0].result, JSON.stringify(output()), 'the handback message is the recorded result');
+  assert.equal((await gate()).ok, true, 'the gate sees the verdict that came only through the handback');
+  const emptyPath = join(workspace, 'empty.jsonl');
+  await writeFile(emptyPath, `${JSON.stringify({ message: { role: 'assistant', content: [{ type: 'text', text: 'done' }] } })}\n`);
+  hook('SubagentStart', 'child-4', 'requirements_gap_reviewer');
+  hook('SubagentStop', 'child-4', 'requirements_gap_reviewer', { last_assistant_message: '', agent_transcript_path: emptyPath });
+  const none = (await readFile(log, 'utf8')).trim().split('\n').map((line) => JSON.parse(line)).filter((line) => line.event === 'SubagentStop' && line.agent_id === 'child-4');
+  assert.equal(none[0].result, '', 'a transcript with no handback records the empty message as before');
 });
 
 test('runner evidence: scope extends gaps need a 해당 없음 citing an existing NG-xx; old gaps without scope are within; layer findings clear with the quote', async (t) => {
