@@ -543,6 +543,10 @@ async function reply(rawArgs) {
   const asked = readJson(pendingPath);
   // E2E 2026-12-09 finding 27: the reply text is the user's own words. When the owner conversation's transcript can be read and
   // holds no user message at all sent after the ask, the orchestrator wrote the reply itself: nothing is recorded.
+  // A reply carries the user's words once: --text with choices/intent, or --revise-text for a change to a finished stage. Both together, or a
+  // revision while questions are open, reached `answer` as an opaque usage error; say what to run instead.
+  if (rawArgs.includes('--text') && rawArgs.includes('--revise-text')) return recover('REPLY_FLAGS_CONFLICT', 'The reply was not recorded: --text and --revise-text were both passed.', 'Pass the user\'s words once. For an open question, even one no option fits: `reply --text <words> --choices \'[{"question_id":"<id>","text":"<the user\'s words for that question>"}]\'` (an option_id may be given together with text).');
+  if (rawArgs.includes('--revise-text') && asked?.questions?.length) return recover('REPLY_REVISE_WITH_OPEN_QUESTIONS', 'The reply was not recorded: --revise-text changes a finished stage, but this ask still has open questions.', 'Answer the open questions: `reply --text <words> --choices \'[{"question_id":"<id>","option_id":"<id>"} or {"question_id":"<id>","text":"<the user\'s words>"}]\'` with one entry per question.');
   const said = replyOf(rawArgs).text;
   if (typeof said === 'string' && said.trim()) {
     const { userSpokeSince, describeReplySearch } = await import('../src/workflow/user-inputs.mjs');
