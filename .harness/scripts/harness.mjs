@@ -86,7 +86,10 @@ function launch(stageId, extra = []) {
 }
 
 function ask(pending) {
-  pending = { ...pending, asked_at: new Date().toISOString() };
+  // The same ask shown again keeps its first asked_at: an answer sent after the first showing must not fall before the window.
+  const sameAsk = (a, b) => a && b && a.stage_id === b.stage_id && (a.code ?? null) === (b.code ?? null) && JSON.stringify((a.questions || []).map((q) => q.question_id)) === JSON.stringify((b.questions || []).map((q) => q.question_id));
+  const previous = readJson(pendingPath);
+  pending = { ...pending, asked_at: sameAsk(previous, pending) && typeof previous.asked_at === 'string' ? previous.asked_at : new Date().toISOString() };
   writeJson(pendingPath, pending);
   return { kind: 'ask', ...pending };
 }
