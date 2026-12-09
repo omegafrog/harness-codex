@@ -9,6 +9,18 @@ const run = (documents, ruleIds) => {
   return errors;
 };
 
+test('caller and BIZ actor labels are normalized the same way, parenthetical qualifier included', () => {
+  const check = (caller) => {
+    const errors = [];
+    const api = `| Method Path | 호출 주체 | 응답 필드 | 근거 |\n|---|---|---|---|\n| GET /posts | ${caller} | id | BIZ-01 |\n`;
+    checkTraceability({ documents: { api }, items: [{ id: 'BIZ-01', actor: '사용자(비로그인 포함), 관리자: 로그인하지 않아도 글을 본다' }], useCases: new Map(), known: new Set(['BIZ-01']), designLocation: '§4', fail: (code) => errors.push(code) }, ['api-caller-actor']);
+    return errors;
+  };
+  assert.deepEqual(check('사용자(비로그인 포함)'), []);
+  assert.deepEqual(check('관리자, 사용자(비로그인 포함)'), []);
+  assert.deepEqual(check('운영자'), ['CALLER_NOT_BIZ_ACTOR']);
+});
+
 test('every traceability rule is data with a registered gate-error code', () => {
   for (const rule of TRACEABILITY_RULES) {
     assert.ok(Object.isFrozen(rule));

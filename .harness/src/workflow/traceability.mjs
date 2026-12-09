@@ -99,14 +99,15 @@ const EVALUATORS = {
   },
   actor(rule, ctx) {
     const spec = DOCUMENTS[rule.document];
-    const actors = new Map(ctx.items.map((item) => [item.id, actorOf(item).split(':')[0].trim()]));
+    const actors = new Map(ctx.items.map((item) => [item.id, actorLabels(actorOf(item).split(':')[0])]));
     for (const table of keyedTables(rule.document, ctx.documents[rule.document], rule.column)) {
       const trace = traceColumn(table.header);
       for (const row of table.rows) {
         if (spec.skip?.(row) || trace === undefined) continue;
         const business = unique([...ids(row[trace], BIZ_ID), ...ids(row[trace], AS_ID).flatMap((as) => ctx.useCases.get(as) || [])]);
-        const allowed = business.map((id) => actors.get(id));
-        if (!allowed.length || allowed.some((label) => !label)) continue;
+        const labelSets = business.map((id) => actors.get(id));
+        if (!labelSets.length || labelSets.some((labels) => !labels?.length)) continue;
+        const allowed = labelSets.flat();
         const stray = actorLabels(row[rule.column]).filter((label) => !allowed.includes(label));
         const item = spec.item(row, table.header);
         if (stray.length) ctx.fail(rule.code, `${spec.name} endpoint \`${item}\` names caller ${stray.join(', ')}, which is not an \`업무 주체\` actor of ${business.join(', ')} (${unique(allowed).join(', ')}). Copy the caller label exactly from the traced BIZ, or return DEPENDENCY_INCOMPLETE if the requirements name the wrong actor`, spec.owner, item);
