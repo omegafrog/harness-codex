@@ -778,3 +778,16 @@ test('a refused reopen falls back to an unblock ask carrying reopen; unblock reo
   assert.equal(out.kind, 'spawn', JSON.stringify(out));
   assert.equal(out.stage_id, 'tactical-design');
 });
+
+test('a reopened requirements that completes again asks for approval before the stale tactical-design re-runs', async (t) => {
+  const { workspace, statePath } = await interfaceBlockedOn(t, 'application-service');
+  const saved = JSON.parse(await readFile(statePath, 'utf8'));
+  saved.stages['tactical-design'].stale = { owner_stage: 'requirements', blocked_stage: 'interface', reopened_for: 'x', rerun_order: ['requirements', 'tactical-design', 'interface'], marked_at: new Date().toISOString() };
+  saved.stages.interface.stale = { ...saved.stages['tactical-design'].stale };
+  saved.current_stage = 'requirements';
+  await writeFile(statePath, JSON.stringify(saved));
+  await writeFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), 'null\n');
+  const out = harness(workspace, ['next']);
+  assert.equal(out.kind, 'ask', JSON.stringify(out));
+  assert.equal(out.stage_id, 'requirements');
+});

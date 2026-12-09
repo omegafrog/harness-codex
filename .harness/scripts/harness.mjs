@@ -410,7 +410,10 @@ async function next() {
   const following = SEQUENCE[SEQUENCE.indexOf(stageId) + 1];
   // A finished stage that needs approval asks again until the following stage starts, even if the pending ask was lost.
   // For to-ticket, awaiting approval means its publication is not done.
-  const awaitsApproval = isCurrentStage(entry) && !continuesWithoutApproval(stageId) && (stageId === 'to-ticket' ? !publicationDone(state.stages) : !state.stages?.[following]?.status);
+  // E2E 2026-12-09 finding 22: a reopened stage whose following stage is stale (not yet re-run) awaits a new approval too.
+  const followingEntry = state.stages?.[following];
+  const followingPending = !followingEntry?.status || (Boolean(followingEntry.stale) && followingEntry.status !== 'running');
+  const awaitsApproval = isCurrentStage(entry) && !continuesWithoutApproval(stageId) && (stageId === 'to-ticket' ? !publicationDone(state.stages) : followingPending);
   if (entry?.result_ref && (!isCurrentStage(entry) || awaitsApproval)) return afterFinish(stageId, entry);
   // The following stage starts only after the current one is completed/OK: an unfinished stage without a result (such as a
   // migrated pending merged stage) runs again instead of being skipped.
