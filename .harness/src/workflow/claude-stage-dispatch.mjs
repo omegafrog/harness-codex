@@ -424,6 +424,20 @@ function lastAssistantText(path) {
   return '';
 }
 
+// A background worker hands its result back through the SubagentHandback tool and ends its turn without a text message.
+function lastHandbackMessage(path) {
+  if (typeof path !== 'string' || !path) return '';
+  try {
+    const rows = readFileSync(path, 'utf8').split('\n').filter(Boolean);
+    for (let i = rows.length - 1; i >= 0; i -= 1) {
+      const content = JSON.parse(rows[i]).message?.content;
+      const call = Array.isArray(content) ? content.findLast((block) => block?.type === 'tool_use' && block.name === 'SubagentHandback') : null;
+      if (call) return typeof call.input?.message === 'string' ? call.input.message : '';
+    }
+  } catch { /* an unreadable transcript is the same as no message */ }
+  return '';
+}
+
 // The worker's one JSON object, from its final message (bare, fenced, or with prose around it).
 export function extractSubmission(message) {
   const text = String(message ?? '').trim();
@@ -501,8 +515,13 @@ export async function finishStageWorker(event, directory = STAGE_DISPATCH_DIRECT
     recordUnitBoundary(root, event.agent_id);
     return { block: reason };
   };
-  const message = event.last_assistant_message || lastAssistantText(event.agent_transcript_path);
-  const submission = extractSubmission(message);
+  let message = event.last_assistant_message || lastAssistantText(event.agent_transcript_path);
+  let submission = extractSubmission(message);
+  if (!submission) {
+    const handback = lastHandbackMessage(event.agent_transcript_path || workerTranscriptPath({ root, sessionId: record.session_id, agentId: event.agent_id, transcriptPath: event.transcript_path }));
+    const handed = extractSubmission(handback);
+    if (handed) { message = handback; submission = handed; }
+  }
   // An API error (usage limit, overload) ended the worker: it cannot answer a repair request, so the execution is failed here.
   const ended = submission ? null : transcriptApiError(event.agent_transcript_path || workerTranscriptPath({ root, sessionId: record.session_id, agentId: event.agent_id, transcriptPath: event.transcript_path })) ?? (API_ERROR_MESSAGE.test(message) ? { message: message.trim() } : null);
   if (ended) return { recorded: await failWorkerOnApiError(root, record, ended.message, { directory }) };

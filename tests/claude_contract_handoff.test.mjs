@@ -124,3 +124,27 @@ test('Claude completion sends the worker of an unreviewed interface draft back t
     assert.equal(saved.repairs, 1);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test('Claude completion records a stage result the worker delivered through SubagentHandback with no final text', async () => {
+  const parent = join(tmpdir(), 'harness-claude-contract');
+  await mkdir(parent, { recursive: true });
+  const root = await mkdtemp(join(parent, 'claude-handback-'));
+  const put = async (path, value) => { await mkdir(dirname(path), { recursive: true }); await writeFile(path, value); };
+  try {
+    const id = 'plain-one';
+    await put(join(root, '.harness/harness.yaml'), 'agents:\n  provider: claude-code\n');
+    await put(join(root, '.io/set/plain', id, 'input.json'), JSON.stringify({ execution_id: id, skill: 'plain', context: { plan_set_id: 'set' } }));
+    const record = { tool_use_id: 'toolu_first', session_id: 'session', stage_id: 'plain', execution_id: id, agent_profile: 'workflow_stage', status: 'bound', agent_id: 'worker-1', repairs: 0 };
+    await put(join(root, '.io/runtime/claude-dispatch/toolu_first.json'), JSON.stringify(record));
+    await put(join(root, '.harness/scripts/harness-native-stage.mjs'), `console.log(JSON.stringify({status:'received'}));\n`);
+    const transcript = join(root, 'worker.jsonl');
+    const row = (role, content) => JSON.stringify({ message: { role, content } });
+    await writeFile(transcript, [
+      row('assistant', [{ type: 'tool_use', id: 'u1', name: 'SubagentHandback', input: { message: '{"status":"completed"}' } }]),
+      row('user', [{ type: 'tool_result', tool_use_id: 'u1', content: '{"success":true}' }])
+    ].join('\n') + '\n');
+    const result = await finishStageWorker({ hook_event_name: 'SubagentStop', cwd: root, session_id: 'session', agent_id: 'worker-1', agent_transcript_path: transcript });
+    assert.equal(result.block, undefined, JSON.stringify(result));
+    assert.ok(result.recorded, JSON.stringify(result));
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
