@@ -85,9 +85,12 @@ test('next binds a verified Codex worker path and returns its assignment', async
   assert.equal(result.kind, 'worker_return', JSON.stringify(result));
   assert.equal(result.agent_id, agentPath);
   assert.equal(result.execution_id, launched.execution_id);
-  assert.ok(result.input);
   assert.match(result.receive_command, /receive/);
-  assert.ok(result.assignment);
+  assert.ok(result.assignment_path);
+  const again = harness(workspace, ['next', '--bind-worker', agentPath], { CODEX_THREAD_ID: parentId });
+  assert.equal(again.kind, 'worker_return', JSON.stringify(again));
+  assert.equal(again.assignment_path, result.assignment_path);
+  assert.equal(again.receive_command, result.receive_command);
 });
 
 test('next returns the existing stage input and submission path when a Codex execution is unbound', async (t) => {

@@ -346,19 +346,19 @@ async function bindWorker(agentId) {
   const caller = await callerConversation(root);
   const port = await loadRecoveryPort(state?.orchestrator_provider);
   const retry = 'Run `node .harness/scripts/harness.mjs next` to inspect the active execution.';
-  if (entry?.status !== 'running' || entry.native_agent_id || !caller.sessionId ||
+  if (entry?.status !== 'running' || (entry.native_agent_id && entry.native_agent_id !== agentId) || !caller.sessionId ||
       caller.sessionId !== state.orchestrator_session_id || caller.provider !== state.orchestrator_provider ||
       !await port?.verifyClaimedWorker?.({ root, state, entry, agentId })) {
     return { kind: 'recover', code: 'WORKER_BIND_REFUSED', reason: 'No matching unbound direct worker of this conversation was verified.', next: retry };
   }
   const run = native(['bind', '--execution-id', entry.execution_id, '--agent-id', agentId]);
   if (!run.ok) return { kind: 'recover', code: 'WORKER_BIND_FAILED', reason: run.error, next: retry };
-  const input = await readExecutionInput({ root, execution_id: entry.execution_id });
   const assignmentPath = join(io, 'runtime/executions', entry.execution_id, 'assignment.md');
+  if (!existsSync(assignmentPath)) return { kind: 'recover', code: 'WORKER_ASSIGNMENT_MISSING', reason: 'The worker assignment file is missing.', next: retry };
   return workerReturn({ stage_id: stageId, execution_id: entry.execution_id, agent_id: agentId,
-    receive_command: run.out.receive_command, input,
-    ...(existsSync(assignmentPath) ? { assignment: readFileSync(assignmentPath, 'utf8') } : {}),
-    instruction: 'Send the unchanged assignment (when provided), stage input and receive_command to this worker. It must submit one JSON result, then run node .harness/scripts/harness.mjs next.' });
+    receive_command: run.out.receive_command,
+    ...(existsSync(assignmentPath) ? { assignment_path: assignmentPath } : {}),
+    instruction: 'Send the exact assignment_path and receive_command to this worker. It must read the assignment file, submit one JSON result, then run node .harness/scripts/harness.mjs next.' });
 }
 
 async function next() {
