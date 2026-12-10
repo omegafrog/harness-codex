@@ -22,7 +22,7 @@ import { FRONTEND_DESIGN_OWNER, awaitsFrontendDesign, frontendDesignCompleted } 
 import { DEAD_WORKER_FEEDBACK, MAX_WORKER_REPAIRS, nextLaunchPath } from '../src/workflow/stage-worker-policy.mjs';
 import { callerConversation, defaultRecoveryProvider, loadRecoveryPort } from '../src/providers/workflow-recovery.mjs';
 
-const USAGE = `Usage: node .harness/scripts/harness.mjs next [--take-over | --request '<verbatim>' [--plan-set-id <slug>]] | reply --text '<verbatim>' (--intent approve|recommended|unblock|ui_apply|ui_hold | --choices '[{"question_id":"<id>","option_id":"<id>"}]') | reply --revise-text '<verbatim>' --revise-stage <stage-id>`;
+const USAGE = `Usage: node .harness/scripts/harness.mjs next [--take-over | --cancel-execution <execution-id> | --request '<verbatim>' [--plan-set-id <slug>]] | reply --text '<verbatim>' (--intent approve|recommended|unblock|ui_apply|ui_hold | --choices '[{"question_id":"<id>","option_id":"<id>"}]') | reply --revise-text '<verbatim>' --revise-stage <stage-id>`;
 const NATIVE = join(dirname(fileURLToPath(import.meta.url)), 'harness-native-stage.mjs');
 const root = process.cwd();
 const io = join(root, '.io');
@@ -308,7 +308,7 @@ async function replyWorktreeChoice(asked, args) {
   return choice === 'new' ? compose(asked.request, asked.plan_set_id) : workspaceDone(asked.worktrees[choice]);
 }
 
-function takeOver() {
+function takeOver(cancelExecutionId) {
   const state = readState();
   const stageId = state?.current_stage;
   const entry = state?.stages?.[stageId];
@@ -317,12 +317,12 @@ function takeOver() {
       !['running', 'failed'].includes(entry.status)) {
     return { kind: 'recover', code: 'TAKEOVER_UNAVAILABLE', reason: 'Run takeover from the main conversation in the worktree of an interrupted native stage.', next };
   }
-  const run = native(['launch', '--stage-id', stageId, '--take-over', 'true']);
+  const run = native(['launch', '--stage-id', stageId, '--take-over', 'true', ...(cancelExecutionId ? ['--cancel-execution', cancelExecutionId] : [])]);
   if (run.ok && run.out.status === 'launched') return launched(run.out);
   let failure;
   try { failure = JSON.parse(run.stderr.trim().split('\n').at(-1)); } catch { /* plain diagnostic */ }
   return {
-    kind: 'recover', code: 'TAKEOVER_REFUSED', stage_id: stageId,
+    kind: 'recover', code: 'TAKEOVER_REFUSED', stage_id: stageId, execution_id: entry.execution_id,
     reason: failure?.why || failure?.error || run.error || 'The interrupted stage could not be relaunched.',
     next,
   };
@@ -617,7 +617,8 @@ try {
   const [command, ...args] = process.argv.slice(2);
   let result;
   const flag = (name) => { const at = args.indexOf(name); return at >= 0 ? args[at + 1] ?? null : null; };
-  if (command === 'next' && args.length === 1 && args[0] === '--take-over') result = takeOver();
+  if (command === 'next' && args.length === 2 && args[0] === '--cancel-execution' && /^[a-z0-9-]+$/.test(args[1])) result = takeOver(args[1]);
+  else if (command === 'next' && args.length === 1 && args[0] === '--take-over') result = takeOver();
   else if (command === 'next' && args.length === 0) { await rebindOrchestrator(); result = await next(); }
   else if (command === 'next' && flag('--request')) { await rebindOrchestrator(); result = (await pendingRequest(flag('--request'))) ?? (readState() ? await next() : await startRequest(flag('--request'), flag('--plan-set-id'))); }
   else if (command === 'reply' && (args.includes('--text') || args.includes('--revise-text'))) { await rebindOrchestrator(); result = await reply(args); }

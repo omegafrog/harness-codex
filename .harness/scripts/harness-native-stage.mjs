@@ -142,13 +142,17 @@ async function printGateError({ session, paths, gate, stage, executionId, errors
 function takeOverStage(args) {
   const index = args.indexOf('--take-over');
   if (index < 0) return null;
-  const rest = args.filter((_, i) => i !== index && i !== index + 1);
+  const cancelIndex = args.indexOf('--cancel-execution');
+  const cancel = cancelIndex < 0 ? null : args[cancelIndex + 1];
+  if (cancelIndex >= 0 && !validExecutionId(cancel)) throw new Error('Invalid cancellation execution id');
+  const rest = args.filter((_, i) => i !== index && i !== index + 1 &&
+    (cancelIndex < 0 || (i !== cancelIndex && i !== cancelIndex + 1)));
   // --plan names the ticket the resumed run builds; it is only needed when the interrupted run's input was lost.
   const planIndex = rest.indexOf('--plan');
   const plan = planIndex < 0 ? null : rest[planIndex + 1];
   const core = planIndex < 0 ? rest : rest.filter((_, i) => i !== planIndex && i !== planIndex + 1);
   if (args[index + 1] !== 'true' || core.length !== 2 || core[0] !== '--stage-id' || !core[1] || (planIndex >= 0 && (!plan || plan.startsWith('--')))) throw new Error('Taking over an interrupted stage must be requested alone');
-  return { stage: core[1], plan };
+  return { stage: core[1], plan, cancel };
 }
 
 // prepare + start in one call: the orchestrator gets exactly what it needs to spawn the subagent and then bind it.
@@ -217,7 +221,7 @@ async function launchStage(requestedArgs, verbose) {
   let args = requestedArgs, taken = null;
   if (takeOverId) {
     errorContext.stageId = takeOverId;
-    const takeover = run('harness-prepare-input.mjs', ['--stage-id', takeOverId, '--take-over-interrupted', 'true', ...bindingArgs], 'takeover');
+    const takeover = run('harness-prepare-input.mjs', ['--stage-id', takeOverId, '--take-over-interrupted', 'true', ...(takeOver.cancel ? ['--cancel-execution', takeOver.cancel] : []), ...bindingArgs], 'takeover');
     taken = lastJson(takeover.stdout);
     if (!succeeded(takeover) || taken?.status !== 'ready' || taken.stage_id !== takeOverId || !validExecutionId(taken.execution_id)) throw await launchFailure(takeover);
     // The resumed run builds the same ticket: --plan from the caller, else the plan the interrupted run recorded.

@@ -8,7 +8,7 @@ const { resolveSkillSession, readSkillSessionJson, readExecutionInput } = await 
 const { readSkillDeclaration } = await import(new URL('skill-declaration.mjs', base));
 const { TAKEOVER_FEEDBACK, compactPrepared, extractVerbose, launchAttemptDirectory, launchCommand, stageAfter, writeError } = await import(new URL('stage-cli.mjs', base));
 const { sessionOutputPath } = await import(new URL('session-output.mjs', base));
-const PREPARE_OPTIONS = ['worktree-ref', 'stage-id', 'answer', 'feedback', 'review-admission-ref', 'publication-approved', 'requirements-approved', 'design-approved', 'restart', 'restart-requirements', 'discard-out-of-order', 'take-over-interrupted', 'user-revision', 'plan', 'repair-receipt', 'approval-answer', 'e2e-request', 'test-defect-failure', 'reopen-for', 'allow-repeated-reopen', 'stage-binding', 'revision-directives'];
+const PREPARE_OPTIONS = ['cancel-execution', 'worktree-ref', 'stage-id', 'answer', 'feedback', 'review-admission-ref', 'publication-approved', 'requirements-approved', 'design-approved', 'restart', 'restart-requirements', 'discard-out-of-order', 'take-over-interrupted', 'user-revision', 'plan', 'repair-receipt', 'approval-answer', 'e2e-request', 'test-defect-failure', 'reopen-for', 'allow-repeated-reopen', 'stage-binding', 'revision-directives'];
 if (['--help', '-h'].includes(process.argv[2])) { process.stdout.write(`Usage: node .harness/scripts/harness-prepare-input.mjs --stage-id STAGE [--<option> VALUE ...] [--verbose] (run inside the workflow worktree)\nOptions: ${PREPARE_OPTIONS.map((o) => `--${o}`).join(' ')}\nEach option takes one value. Prefer harness-native-stage.mjs launch, which accepts the same options.\n`); process.exit(0); }
 // What the error output needs to know about this call.
 const errorContext = { script: 'prepare', stageId: undefined, root: undefined, mode: null };
@@ -82,12 +82,12 @@ try {
     process.exit(0);
   }
   if (options['take-over-interrupted'] !== undefined) {
-    if (options['take-over-interrupted'] !== 'true' || Object.keys(options).some((key) => !['worktree-ref', 'stage-id', 'take-over-interrupted', 'stage-binding'].includes(key))) throw new Error('Taking over an interrupted stage must be requested alone');
+    if (options['take-over-interrupted'] !== 'true' || Object.keys(options).some((key) => !['worktree-ref', 'stage-id', 'take-over-interrupted', 'cancel-execution', 'stage-binding'].includes(key))) throw new Error('Taking over an interrupted stage must be requested alone');
     const { takeOverInterruptedStage, callerIdentity } = await import(new URL('stage-takeover.mjs', base));
     // The caller (Codex or Claude Code) becomes the orchestrator, so its provider decides the hook trust and the binding.
     const caller = await callerIdentity(root);
     assertRequestedProvider(await assertCodexHookTrusted(caller.provider || undefined));
-    const taken = await takeOverInterruptedStage({ root, session: worktreeSession, stageId: options['stage-id'], ...caller });
+    const taken = await takeOverInterruptedStage({ root, session: worktreeSession, stageId: options['stage-id'], cancelExecutionId: options['cancel-execution'], ...caller });
     const requestedArgs = requestedStageBinding ? ` --stage-binding '${JSON.stringify(requestedStageBinding)}'` : '';
     const { stageDocumentDrafts } = await import(new URL('stage-documents.mjs', base));
     const hasDrafts = taken.execution_id && (await stageDocumentDrafts(root, taken.execution_id).catch(() => [])).length > 0;

@@ -50,7 +50,7 @@ export const callerIdentity = callerConversation;
 // execution (`--feedback` resume: the previous input and answers are kept). Project files are never touched, so the
 // project tree must be clean; the old state is archived like a restart. Repeating the command for a stage this
 // conversation already took over changes nothing.
-export async function takeOverInterruptedStage({ root, session, stageId, provider: requestedProvider = null, sessionId: requestedSession = null }) {
+export async function takeOverInterruptedStage({ root, session, stageId, cancelExecutionId = null, provider: requestedProvider = null, sessionId: requestedSession = null }) {
   const { provider, sessionId } = requestedProvider && requestedSession ? { provider: requestedProvider, sessionId: requestedSession } : await callerIdentity(root);
   if (!supportsRecovery(provider)) throw refuse(NO_CALLER);
   const callerPort = await loadRecoveryPort(provider);
@@ -78,9 +78,20 @@ export async function takeOverInterruptedStage({ root, session, stageId, provide
     // This conversation may take over its own stage only when its worker is confirmed ended (checked below).
     const selfOwned = state.orchestrator_provider === provider && state.orchestrator_session_id === sessionId;
     const previousSession = state.orchestrator_session_id;
-    const verified = await verifyPreviousRunEnded({ root, session, state, entry, stageId, callerSessionId: sessionId, selfOwned });
+    let verified;
+    if (cancelExecutionId) {
+      const port = await loadRecoveryPort(state.orchestrator_provider);
+      if (entry.execution_id !== cancelExecutionId || entry.native_agent_id ||
+          !await port.canCancelUnclaimed?.({ root, entry })) {
+        throw refuse('the execution changed or a worker may have claimed it');
+      }
+      if (await checkSubmittedOutput(root, entry)) throw refuse('this execution has submitted output');
+      verified = 'the user cancelled an execution with no recorded worker claim';
+    } else {
+      verified = await verifyPreviousRunEnded({ root, session, state, entry, stageId, callerSessionId: sessionId, selfOwned });
+    }
     const dirty = git('status', '--porcelain', '--untracked-files=all').trim();
-    if (dirty) {
+    if (dirty && !cancelExecutionId) {
       const lines = dirty.split('\n');
       const planSetId = (await readExecutionInput({ root, execution_id: entry.execution_id }).catch(() => null))?.context?.plan_set_id || null;
       const changes = lines.map((line) => ({ status: line.slice(0, 2), path: line.slice(3) }));

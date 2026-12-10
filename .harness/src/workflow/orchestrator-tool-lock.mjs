@@ -12,7 +12,7 @@ const SPAWN_TOOLS = ['Agent', 'Task'];
 const QUESTION_TOOLS = ['AskUserQuestion', 'request_user_input'];
 const READ_TOOLS = ['Read'];
 // The orchestrator skill's entry step (read-only `harness-context.mjs --entry`) stays allowed so a fresh session can orient.
-const HARNESS_COMMAND = /^\s*node\s+(?:\.\/)?\.harness\/scripts\/(?:harness\.mjs\s+(?:next(?:\s*$|\s+--take-over\s*$|\s+--request\s)|reply(?:\s|$))|harness-context\.mjs\s+--entry\s*$)/;
+const HARNESS_COMMAND = /^\s*node\s+(?:\.\/)?\.harness\/scripts\/(?:harness\.mjs\s+(?:next(?:\s*$|\s+--take-over\s*$|\s+--cancel-execution\s+[a-z0-9-]+\s*$|\s+--request\s)|reply(?:\s|$))|harness-context\.mjs\s+--entry\s*$)/;
 // A shell metacharacter outside quotes would chain another command after next/reply.
 const CHAINED = /[;&|`\n]|\$\(|[<>]/;
 

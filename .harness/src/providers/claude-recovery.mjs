@@ -22,6 +22,10 @@ export async function verifyPreviousRunEnded({ root, state, entry, stageId, call
   return { reason: ended ? `the Claude Code worker ended on an API error (${ended.error || ended.reason})` : 'the Claude Code process that started this stage exited or its host rebooted' };
 }
 
+export function canCancelUnclaimed({ root, entry }) {
+  return !entry.claude_host && !readRecords(root).some((record) => record.execution_id === entry.execution_id);
+}
+
 export function failedWorker({ root, entry }) {
   const record = readRecords(root).find((item) => item.execution_id === entry.execution_id && item.status === 'bound' && item.agent_id === entry.native_agent_id);
   if (!record) return null;
