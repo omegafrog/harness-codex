@@ -48,11 +48,9 @@ export function evaluateQuestionConvergence({ questions, answeredIds, lateRounds
   }
   const classified = classifyQuestions(questions, answeredIds);
   const { followOn } = classified;
-  let late = classified.late, gapCited = [];
-  if (gapRounds < GAP_ROUND_LIMIT) {
-    gapCited = late.filter((question) => gapRefs.has(gapRefKey(question?.gap_ref)));
-    late = late.filter((question) => !gapCited.includes(question));
-  }
+  let gapCited = classified.late.filter((question) => gapRefs.has(gapRefKey(question?.gap_ref)));
+  if (gapRounds >= GAP_ROUND_LIMIT) gapCited = [];
+  let late = classified.late.filter((question) => !gapCited.includes(question));
   const nextGapRounds = gapRounds + (gapCited.length ? 1 : 0);
   if (!late.length) return { ok: true, late, followOn, gapCited, lateRounds, gapRounds: nextGapRounds };
   const round = lateRounds + 1;
