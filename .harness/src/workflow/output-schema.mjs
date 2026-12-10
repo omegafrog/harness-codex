@@ -8,8 +8,19 @@ import { listDeclaredSkills } from './skill-declaration.mjs';
 // 구현 stage만 Spec 밖 동작을 구조화해 신고한다. 과거 결과 호환을 위해 저장 스키마에서는 선택으로 둔다.
 const IMPLEMENTATION_FLOWS = new Set(['implement', 'implement-wrapper']);
 const COMMIT_REQUEST_FLOWS = new Set([...IMPLEMENTATION_FLOWS, 'tactical-code']);
+const STATUS_CODE_DESCRIPTION = 'Keep status and code paired: completed=OK; action_required=REVIEW_REQUIRED|SPEC_REVISION_REQUIRED|PLAN_REVISION_REQUIRED|IMPLEMENTATION_REVISION_REQUIRED|USER_DECISION_REQUIRED; blocked=ENVIRONMENT_UNAVAILABLE|PERMISSION_REQUIRED|DEPENDENCY_INCOMPLETE|INPUT_MISSING|MODEL_BINDING_UNAVAILABLE; failed=EXECUTION_ERROR|INVALID_INPUT|ARTIFACT_WRITE_FAILED; cancelled=CANCELLED. Envelope and result status/code must match.';
+
+function addStatusCodeDescription(schema) {
+  schema.properties.status.description = STATUS_CODE_DESCRIPTION;
+  schema.properties.code.description = STATUS_CODE_DESCRIPTION;
+  schema.properties.result.properties.status.description = STATUS_CODE_DESCRIPTION;
+  schema.properties.result.properties.code.description = STATUS_CODE_DESCRIPTION;
+  return schema;
+}
 
 export async function writeOutputSchema({ root, input, prefix, path, provider = 'codex' }) {
+  // Provider-specific schema changes are not allowed to fork the shared result contract.
+  await loadProvider(provider);
   const directory = join(root, '.harness/schemas');
   const schema = JSON.parse(await readFile(join(directory, 'return.schema.json'), 'utf8'));
   delete schema.properties.execution_id;
@@ -76,9 +87,9 @@ export async function writeOutputSchema({ root, input, prefix, path, provider = 
   delete schema.$schema;
   delete schema.properties.result.$schema;
   if (!schema.required.includes('result')) schema.required.push('result');
-  const adapter = await loadProvider(provider);
-  const providerSchema = adapter.prepareOutputSchema ? adapter.prepareOutputSchema(schema) : schema;
-  const artifacts = providerSchema.properties.result.properties.artifacts;
+  // Status/code pairing is part of the provider-neutral result contract.
+  const outputSchema = addStatusCodeDescription(schema);
+  const artifacts = outputSchema.properties.result.properties.artifacts;
   const previousArtifact = artifacts.items;
   artifacts.items = {
     ...previousArtifact,
@@ -86,7 +97,7 @@ export async function writeOutputSchema({ root, input, prefix, path, provider = 
     description: 'Provide base, path and kind. Omit sha256; the runner fingerprints artifacts when it saves the result.',
   };
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  try { await writeFile(path, JSON.stringify(providerSchema) + '\n', { flag: 'wx', mode: 0o600 }); }
+  try { await writeFile(path, JSON.stringify(outputSchema) + '\n', { flag: 'wx', mode: 0o600 }); }
   catch (error) {
     if (error.code !== 'EEXIST') throw error;
     const info = await lstat(path);
@@ -94,18 +105,18 @@ export async function writeOutputSchema({ root, input, prefix, path, provider = 
     const existing = JSON.parse(await readFile(path, 'utf8'));
     // A run prepared before rule_coverage existed keeps its schema, and the domain model gate then asks for no coverage.
     if (flow === 'tactical-design' && !existing.properties?.result?.properties?.rule_coverage) {
-      delete providerSchema.properties.result.properties.rule_coverage;
-      providerSchema.properties.result.required = providerSchema.properties.result.required.filter((key) => key !== 'rule_coverage');
+      delete outputSchema.properties.result.properties.rule_coverage;
+      outputSchema.properties.result.required = outputSchema.properties.result.required.filter((key) => key !== 'rule_coverage');
     }
-    if (isDeepStrictEqual(existing, providerSchema)) return;
-    const beforeDocumentWriter = structuredClone(providerSchema);
+    if (isDeepStrictEqual(existing, outputSchema)) return;
+    const beforeDocumentWriter = structuredClone(outputSchema);
     const priorResult = beforeDocumentWriter.properties.result.properties;
     if (readOnly) delete priorResult.artifact_contents.description;
     else delete priorResult.artifact_contents;
     if (isDeepStrictEqual(existing, beforeDocumentWriter)) return;
     // A prepared execution may already have the previous schema on disk.
     artifacts.items = previousArtifact;
-    if (!isDeepStrictEqual(existing, providerSchema)) throw new Error('Existing output schema does not match the execution');
+    if (!isDeepStrictEqual(existing, outputSchema)) throw new Error('Existing output schema does not match the execution');
   }
 }
 

@@ -543,22 +543,12 @@ function askedAt(asked) {
 
 async function reply(rawArgs) {
   const asked = readJson(pendingPath);
-  // E2E 2026-12-09 finding 27: the reply text is the user's own words. When the owner conversation's transcript can be read and
-  // holds no user message at all sent after the ask, the orchestrator wrote the reply itself: nothing is recorded.
+  // A reply is an explicit user response to the persisted pending ask. Do not inspect historical transcript wording here:
+  // transcript ingestion can lag the current turn, and repeated short answers (for example "중단") are valid.
   // A reply carries the user's words once: --text with choices/intent, or --revise-text for a change to a finished stage. Both together, or a
   // revision while questions are open, reached `answer` as an opaque usage error; say what to run instead.
   if (rawArgs.includes('--text') && rawArgs.includes('--revise-text')) return recover('REPLY_FLAGS_CONFLICT', 'The reply was not recorded: --text and --revise-text were both passed.', 'Pass the user\'s words once. For an open question, even one no option fits: `reply --text <words> --choices \'[{"question_id":"<id>","text":"<the user\'s words for that question>"}]\'` (an option_id may be given together with text).');
   if (rawArgs.includes('--revise-text') && asked?.questions?.length) return recover('REPLY_REVISE_WITH_OPEN_QUESTIONS', 'The reply was not recorded: --revise-text changes a finished stage, but this ask still has open questions.', 'Answer the open questions: `reply --text <words> --choices \'[{"question_id":"<id>","option_id":"<id>"} or {"question_id":"<id>","text":"<the user\'s words>"}]\'` with one entry per question.');
-  const said = replyOf(rawArgs).text;
-  if (typeof said === 'string' && said.trim()) {
-    const { userSpokeSince, describeReplySearch } = await import('../src/workflow/user-inputs.mjs');
-    const { spoke, readable, check } = await userSpokeSince({ root, text: said, since: askedAt(asked) });
-    // The proof is that the user said something after the ask; the text may be the orchestrator's own summary of it.
-    if (readable && !spoke) {
-      writeJson(lastReplyPath, { at: new Date().toISOString(), asked, reply: replyOf(rawArgs), handled_as: { status: 'not_recorded', reason: 'not_user_words', stage_id: asked?.stage_id ?? null } });
-      return recover('REPLY_NOT_USER_WORDS', `The reply was not recorded: ${describeReplySearch(check.search)}.`, 'No user message arrived after the ask. Show the pending ask to the user and wait; run reply only after the user answers, and never invent an answer the user did not give.');
-    }
-  }
   const checked = asked?.code === WORKTREE_CHOICE ? { args: rawArgs } : checkedChoices(asked, rawArgs);
   if (checked.error) return checked.error;
   const args = checked.args;

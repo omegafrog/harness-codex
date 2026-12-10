@@ -42,7 +42,7 @@ test('generated output schemas expose questions without a singular result field'
       assert.equal(Object.hasOwn(schema.properties, 'execution_id'), false);
       assert.equal(Object.hasOwn(schema.properties.result.properties, 'execution_id'), false);
       assert.equal(Object.hasOwn(schema, 'anyOf'), false);
-      assert.equal(Object.hasOwn(schema.properties.status, 'description'), false);
+      assert.match(schema.properties.status.description, /Keep status and code paired/);
       assert.equal(Object.hasOwn(schema.properties.result.properties, 'question'), false);
       assert.equal(schema.properties.result.required.includes('question'), false);
       assert.ok(Object.hasOwn(schema.properties.result.properties, 'questions'));
@@ -102,15 +102,16 @@ test('implementation stages must declare unplanned additions in their structured
   }
 });
 
-test('provider output schemas keep Claude hints out of the Codex contract', async () => {
+test('provider output schemas share the provider-neutral status and code contract', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'harness-provider-schema-'));
   try {
     const input = { execution_id: 'provider-check', skill: 'requirements-fix' };
     for (const provider of ['codex', 'claude-code']) await writeOutputSchema({ root: process.cwd(), input, prefix: 'runtime/executions/provider-check', path: join(directory, `${provider}.json`), provider });
     const codex = await readJson(join(directory, 'codex.json'));
     const claude = await readJson(join(directory, 'claude-code.json'));
-    assert.equal(Object.hasOwn(codex.properties.status, 'description'), false);
+    assert.match(codex.properties.status.description, /Keep status and code paired/);
     assert.match(claude.properties.status.description, /Keep status and code paired/);
+    assert.deepEqual(codex, claude);
     assert.equal(Object.hasOwn(claude, 'anyOf'), false);
   } finally {
     await rm(directory, { recursive: true, force: true });
