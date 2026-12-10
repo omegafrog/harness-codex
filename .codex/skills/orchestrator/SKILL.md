@@ -22,15 +22,18 @@ workflow가 없는 primary checkout에서는 사용자 요청 원문을 그대�
 
 사용자가 이전 실행을 중단하고 다른 대화에서 이어가라고 하면, 기존 workflow의 worktree에서 `node .harness/scripts/harness.mjs next --take-over`를 실행한다. 실행기가 이전 실행의 종료를 확인하고 같은 단계를 새 execution으로 실행한다. `TAKEOVER_REFUSED`가 나오면 `reason`과 필요한 조치를 한국어로 알린다. 이전 실행이 아직 진행 중이면 종료한 뒤 같은 명령을 다시 실행한다.
 
-종료 증거가 없고 사용자가 해당 실행을 명시적으로 중단하고 다시 시작하라고 요청하면, `TAKEOVER_REFUSED`에 표시된 ID로 `node .harness/scripts/harness.mjs next --cancel-execution <execution_id>`를 실행한다. 실행기가 해당 ID에 worker가 할당되지 않았음을 확인한 후 기존 작업 파일을 유지하며 같은 단계를 다시 시작한다.
+종료 증거가 없고 사용자가 해당 실행을 명시적으로 중단하고 다시 시작하라고 요청하면, `node .harness/scripts/harness.mjs next --cancel-current`를 실행한다. 실행기는 현재 execution ID를 읽고 잠금 안에서 같은 실행인지 다시 확인한다. 실행기가 해당 ID에 worker가 할당되지 않았음을 확인한 후 기존 작업 파일을 유지하며 같은 단계를 다시 시작한다.
+
+이미 시작한 Codex worker가 있는데 같은 `spawn`이 반복되면 worker를 추가로 만들지 않는다. `next`가 `worker_return`과 `input`을 반환하면 기존 execution 입력을 worker에 전달한다. 직접 worker를 찾았으면 실제 worker 경로로 `node .harness/scripts/harness.mjs next --bind-worker <worker-path>`를 실행하고, 응답의 `input`과 `receive_command`를 같은 worker에 전달한다. Worker는 결과 JSON 하나를 `receive_command`에 제출하고, 오케스트레이터는 제출 뒤 `next`를 실행한다.
 
 ## next/reply 루프
 
 workflow가 준비되면 `node .harness/scripts/harness.mjs next`를 실행하고 반환된 `kind`만 따른다. stage의 GUIDE·schema·산출물 본문과 Harness 소스·state 파일은 읽지 않는다.
 오케스트레이터는 턴 사이 기억이 없다고 보고, 사용자 턴마다 새 세션이어도 `next` 출력(`conversation`의 직전 질문·답 포함)에만 의존한다.
 
-- `spawn`: 주어진 `subagent_type`·`model`·`effort`와 `prompt`를 그대로 써서 서브에이전트 하나를 띄우고 끝날 때까지 기다린 뒤 다시 `next`를 실행한다.
+- `spawn`: 현재 세션의 네이티브 서브에이전트 생성 도구를 호출한다. `subagent_type`은 도구 이름이 아니라 생성 인자다. Codex에서 직접 호출 가능한 `collaboration.spawn_agent`가 제공되면 `agent_type`에 `subagent_type`을, `reasoning_effort`에 `effort`를, `message`에 `prompt`를 전달하고 `fork_turns: "none"`과 지정된 `model`을 사용한다. 이 도구는 `ALL_TOOLS` 검색 결과에 나타나지 않을 수 있다. Codex에서는 생성 직후 반환된 실제 worker 경로를 사용해 `node .harness/scripts/harness.mjs next --bind-worker <worker-path>`를 실행한다. 반환된 `assignment`(있으면), `input`과 `receive_command`를 `followup_task`로 그 worker에게 전달한 뒤 기다린다. 작업자가 결과를 제출하면 다시 `next`를 실행한다. Claude Code에서는 서브에이전트가 끝나면 다시 `next`를 실행한다.
 - `ask`: 내용을 한국어로 그대로 사용자에게 보여 주고 멈춘다. 사용자 대신 답하지 않는다. 사용자가 답하면 `node .harness/scripts/harness.mjs reply --text '<사용자 답 또는 그 요약>'`에 판단한 의도를 붙인다. 요약해 넘겨도 되지만 사용자가 하지 않은 답을 지어내지 않는다. 사용자의 답이 선택지 하나로 읽히면 그 선택지로 기록하고 해석을 한 줄로 알린다. 두 해석이 서로 다른 결과를 낳을 때만 다시 묻는다. 사용자가 답 대신 질문을 되물으면 대화에서 답하고 같은 ask를 계속 기다린다. 이때 `reply`를 실행하지 않는다. 실제 승인일 때만 `--intent approve`, 추천안 수용은 `--intent recommended`, 선택지 답은 `--choices '<JSON>'`이다. `code: FRONTEND_DESIGN_HANDOFF` ask는 사용자가 UI를 적용하며 핵심 화면·흐름을 말하면 `--intent ui_apply`, UI를 보류하면 `--intent ui_hold`로 넘긴다. 보류는 frontend-design-brief 시도 없이도 받으며, interface가 이번 실행의 UI 미적용을 기록한다. 수정 요청은 `--revise-text '<사용자 답 원문>' --revise-stage <stage-id>`로 넘긴다. 질문이 많으면 실행기가 최대 4개씩 묶어 `batch: {index, total}`과 함께 묻는다. `reply`는 현재 묶음의 답만 기록하고, 남은 묶음은 다음 `ask`로 이어진다. 마지막 묶음까지 답해야 worker가 모든 답을 받아 다시 실행된다. 새 session의 `ask`에 `reply_required: true`가 있으면 이번 턴의 `user_message`가 그 질문의 답이다. 같은 질문을 다시 묻지 말고 선택지에 대응해 `reply`를 실행하고, 선택지에 없는 답이나 자유 서술은 `--choices '[{"question_id":"<id>","text":"<그 질문에 대한 사용자 말>"}]'`로 질문마다 `text`를 넘긴다(선택지와 `text`를 함께 줄 수도 있다). `--text`와 `--revise-text`는 한 번에 같이 넘기지 않고, 열린 질문에는 `--revise-text`·`--revise-stage`를 쓰지 않는다.
+- `worker_return`: 반환된 `input`과 `receive_command`를 지정된 기존 worker에 `followup_task`로 전달한다. 새 worker를 만들지 않는다.
 - `wait`: 기다린다. `recover`: 반환된 `next`를 따른다. `format_error`·`gate_error`와 `owner_stage` 재개도 실행기가 `next`로 처리한다. `done`: 결과를 사용자에게 보고한다.
 
 ## 사용자 결정과 완료

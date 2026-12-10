@@ -9,7 +9,7 @@ export const FAILURE_CLASS = Object.freeze({ WORKER_RETURN: 'worker_return', RUN
 
 const HARNESS = 'node .harness/scripts/harness.mjs';
 export const FAILURE_NEXT = Object.freeze({
-  worker_return: `Run \`${HARNESS} next\`; Harness returns the finding to the worker.`,
+  worker_return: `Run \`${HARNESS} next\`; Harness returns the finding or submission instructions to the worker.`,
   runner_recover: `Run \`${HARNESS} next\` again.`,
   user_decision: `Ask the user with AskUserQuestion, then run \`${HARNESS} reply --text '<verbatim>'\`.`,
 });
@@ -18,7 +18,9 @@ const WORKER_STATUSES = new Set(['gate_error', 'format_error', 'output_missing',
 
 export function failureClassOf(payload = {}, { workerRepairable = new Set() } = {}) {
   if (WORKER_STATUSES.has(payload.status) || workerRepairable.has(payload.code) || payload.runner_owned === true) return FAILURE_CLASS.WORKER_RETURN;
-  if (payload.user_decision) return FAILURE_CLASS.USER_DECISION;
+  // `user_decision` is also used by runner diagnostics to describe recovery
+  // instructions. Only an actual action_required stage result is a user ask.
+  if (payload.status === 'action_required' && payload.user_decision) return FAILURE_CLASS.USER_DECISION;
   return FAILURE_CLASS.RUNNER_RECOVER;
 }
 

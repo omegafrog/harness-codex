@@ -67,6 +67,18 @@ export async function verifyPreviousRunEnded({ root, state, entry, selfOwned, ha
   return { reason: 'no process holds the orchestrator or agent transcript' };
 }
 
+export async function verifyClaimedWorker({ root, state, entry, agentId }) {
+  const parentSessionId = state.orchestrator_session_id;
+  const thread = await resolveNativeCodexThread({ root, parentSessionId, stage: { ...entry, attempts: [], native_agent_id: agentId } });
+  const path = thread && await findRollout(sessionsDirectory(), thread);
+  if (!path) return false;
+  const metadata = await readRolloutMetadata(path);
+  const spawn = metadata?.source?.subagent?.thread_spawn;
+  return metadata?.id === thread && metadata.cwd === await realpath(root) &&
+    metadata.parent_thread_id === parentSessionId && spawn?.parent_thread_id === parentSessionId &&
+    spawn.depth === 1 && spawn.agent_path === agentId && Date.parse(metadata.timestamp) >= Date.parse(entry.started_at);
+}
+
 export async function findUnboundWorker({ root, state, entry }) {
   for (const parent of [state.orchestrator_session_id, ...(state.previous_orchestrator_session_ids || []).slice().reverse()]) {
     const thread = parent && await findCodexChildByToken({ root, parentSessionId: parent, since: entry.started_at, token: `harness-execution: ${entry.execution_id}` });

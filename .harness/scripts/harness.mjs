@@ -21,8 +21,9 @@ import { nextReadyTicket } from '../src/workflow/tickets-json.mjs';
 import { FRONTEND_DESIGN_OWNER, awaitsFrontendDesign, frontendDesignCompleted } from '../src/workflow/frontend-design-handoff.mjs';
 import { DEAD_WORKER_FEEDBACK, MAX_WORKER_REPAIRS, nextLaunchPath } from '../src/workflow/stage-worker-policy.mjs';
 import { callerConversation, defaultRecoveryProvider, loadRecoveryPort } from '../src/providers/workflow-recovery.mjs';
+import { readExecutionInput } from '../src/workflow/stage-runtime.mjs';
 
-const USAGE = `Usage: node .harness/scripts/harness.mjs next [--take-over | --cancel-execution <execution-id> | --request '<verbatim>' [--plan-set-id <slug>]] | reply --text '<verbatim>' (--intent approve|recommended|unblock|ui_apply|ui_hold | --choices '[{"question_id":"<id>","option_id":"<id>"}]') | reply --revise-text '<verbatim>' --revise-stage <stage-id>`;
+const USAGE = `Usage: node .harness/scripts/harness.mjs next [--take-over | --cancel-current | --cancel-execution <execution-id> | --request '<verbatim>' [--plan-set-id <slug>]] | reply --text '<verbatim>' (--intent approve|recommended|unblock|ui_apply|ui_hold | --choices '[{"question_id":"<id>","option_id":"<id>"}]') | reply --revise-text '<verbatim>' --revise-stage <stage-id>`;
 const NATIVE = join(dirname(fileURLToPath(import.meta.url)), 'harness-native-stage.mjs');
 const root = process.cwd();
 const io = join(root, '.io');
@@ -62,6 +63,10 @@ const recover = (code, why, next) => {
 
 function spawnOf(launched) {
   return { kind: 'spawn', execution_id: launched.execution_id, stage_id: launched.stage_id, subagent_type: launched.agent_profile, model: launched.binding?.model ?? null, effort: launched.binding?.reasoning_effort ?? null, prompt: `harness-execution: ${launched.execution_id}` };
+}
+
+function workerReturn(fields = {}) {
+  return { kind: 'worker_return', ...orchestratorFailure(FAILURE_CLASS.WORKER_RETURN), ...fields };
 }
 
 function launched(result) {
@@ -308,7 +313,7 @@ async function replyWorktreeChoice(asked, args) {
   return choice === 'new' ? compose(asked.request, asked.plan_set_id) : workspaceDone(asked.worktrees[choice]);
 }
 
-function takeOver(cancelExecutionId) {
+function takeOver(cancelExecutionId, cancelCurrent = false) {
   const state = readState();
   const stageId = state?.current_stage;
   const entry = state?.stages?.[stageId];
@@ -317,7 +322,13 @@ function takeOver(cancelExecutionId) {
       !['running', 'failed'].includes(entry.status)) {
     return { kind: 'recover', code: 'TAKEOVER_UNAVAILABLE', reason: 'Run takeover from the main conversation in the worktree of an interrupted native stage.', next };
   }
-  const run = native(['launch', '--stage-id', stageId, '--take-over', 'true', ...(cancelExecutionId ? ['--cancel-execution', cancelExecutionId] : [])]);
+  const target = cancelCurrent ? entry.execution_id : cancelExecutionId;
+  if ((cancelCurrent || target) && target !== entry.execution_id) {
+    return { kind: 'recover', code: 'CANCEL_EXECUTION_MISMATCH', stage_id: stageId, execution_id: entry.execution_id,
+      reason: 'The supplied execution ID does not match the current execution.',
+      next: 'If the user asked to cancel the current unclaimed execution, run `node .harness/scripts/harness.mjs next --cancel-current`.' };
+  }
+  const run = native(['launch', '--stage-id', stageId, '--take-over', 'true', ...(target ? ['--cancel-execution', target] : [])]);
   if (run.ok && run.out.status === 'launched') return launched(run.out);
   let failure;
   try { failure = JSON.parse(run.stderr.trim().split('\n').at(-1)); } catch { /* plain diagnostic */ }
@@ -326,6 +337,28 @@ function takeOver(cancelExecutionId) {
     reason: failure?.why || failure?.error || run.error || 'The interrupted stage could not be relaunched.',
     next,
   };
+}
+
+async function bindWorker(agentId) {
+  const state = readState();
+  const stageId = state?.current_stage;
+  const entry = state?.stages?.[stageId];
+  const caller = await callerConversation(root);
+  const port = await loadRecoveryPort(state?.orchestrator_provider);
+  const retry = 'Run `node .harness/scripts/harness.mjs next` to inspect the active execution.';
+  if (entry?.status !== 'running' || entry.native_agent_id || !caller.sessionId ||
+      caller.sessionId !== state.orchestrator_session_id || caller.provider !== state.orchestrator_provider ||
+      !await port?.verifyClaimedWorker?.({ root, state, entry, agentId })) {
+    return { kind: 'recover', code: 'WORKER_BIND_REFUSED', reason: 'No matching unbound direct worker of this conversation was verified.', next: retry };
+  }
+  const run = native(['bind', '--execution-id', entry.execution_id, '--agent-id', agentId]);
+  if (!run.ok) return { kind: 'recover', code: 'WORKER_BIND_FAILED', reason: run.error, next: retry };
+  const input = await readExecutionInput({ root, execution_id: entry.execution_id });
+  const assignmentPath = join(io, 'runtime/executions', entry.execution_id, 'assignment.md');
+  return workerReturn({ stage_id: stageId, execution_id: entry.execution_id, agent_id: agentId,
+    receive_command: run.out.receive_command, input,
+    ...(existsSync(assignmentPath) ? { assignment: readFileSync(assignmentPath, 'utf8') } : {}),
+    instruction: 'Send the unchanged assignment (when provided), stage input and receive_command to this worker. It must submit one JSON result, then run node .harness/scripts/harness.mjs next.' });
 }
 
 async function next() {
@@ -375,7 +408,18 @@ async function next() {
       return failure ? repairWorker(stageId, bound, failure) : { kind: 'wait', execution_id: executionId, stage_id: stageId };
     }
     const saved = readJson(nextLaunchPath(root, executionId));
-    return saved ? spawnOf(saved) : recover('NO_WORKER', `${stageId} is running without a worker and was not launched by harness.mjs.`);
+    if (saved) return spawnOf(saved);
+    if (state.orchestrator_provider !== 'codex') return recover('NO_WORKER', `${stageId} is running without a worker and was not launched by harness.mjs.`);
+    let input;
+    try { input = await readExecutionInput({ root, execution_id: executionId }); }
+    catch (error) { return recover('WORKER_INPUT_UNAVAILABLE', error.message); }
+    const assignmentPath = join(io, 'runtime/executions', executionId, 'assignment.md');
+    return workerReturn({ stage_id: stageId, execution_id: executionId, subagent_type: entry.agent_profile ?? input.context?.agent_profile ?? 'workflow_stage',
+      model: entry.binding?.model ?? null, effort: entry.binding?.reasoning_effort ?? null,
+      prompt: `harness-execution: ${executionId}`, input,
+      ...(existsSync(assignmentPath) ? { assignment: readFileSync(assignmentPath, 'utf8') } : {}),
+      ...(entry.native_agent_id ? { receive_command: native(['bind', '--execution-id', executionId, '--agent-id', entry.native_agent_id]).out?.receive_command ?? null } : {}),
+      instruction: `Resume this existing stage from the supplied input. Do not launch a new execution. Submit the result to the receive_command returned by node .harness/scripts/harness.mjs next --bind-worker <your worker path>.` });
   }
   // E2E 2026-12-09 finding 17: an interface blocked on the frontend-design handoff is owned by the runner; a saved generic
   // unblock ask for it is re-derived here.
@@ -617,7 +661,9 @@ try {
   const [command, ...args] = process.argv.slice(2);
   let result;
   const flag = (name) => { const at = args.indexOf(name); return at >= 0 ? args[at + 1] ?? null : null; };
-  if (command === 'next' && args.length === 2 && args[0] === '--cancel-execution' && /^[a-z0-9-]+$/.test(args[1])) result = takeOver(args[1]);
+  if (command === 'next' && args.length === 2 && args[0] === '--bind-worker' && /^\/root\/[a-zA-Z0-9_-]+$/.test(args[1])) result = await bindWorker(args[1]);
+  else if (command === 'next' && args.length === 2 && args[0] === '--cancel-execution' && /^[a-z0-9-]+$/.test(args[1])) result = takeOver(args[1]);
+  else if (command === 'next' && args.length === 1 && args[0] === '--cancel-current') result = takeOver(null, true);
   else if (command === 'next' && args.length === 1 && args[0] === '--take-over') result = takeOver();
   else if (command === 'next' && args.length === 0) { await rebindOrchestrator(); result = await next(); }
   else if (command === 'next' && flag('--request')) { await rebindOrchestrator(); result = (await pendingRequest(flag('--request'))) ?? (readState() ? await next() : await startRequest(flag('--request'), flag('--plan-set-id'))); }

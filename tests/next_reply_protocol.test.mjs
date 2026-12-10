@@ -2,14 +2,14 @@
 import './support/trusted-codex-home.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import test from 'node:test';
 import { codexUserPrompt } from './support/codex-user-prompt.mjs';
 import { consumerWorkflow, stakeholderAnalysisDocument } from './support/consumer-workflow.mjs';
 import { withDecisionContext, withScopeEffect } from './support/decision-question.mjs';
-import { childRollout, rolloutPath, writeRollout } from './support/codex-subagent-rollout.mjs';
+import { childRollout, parentRollout, rolloutPath, writeRollout } from './support/codex-subagent-rollout.mjs';
 
 const REQUEST = '게시글 삭제 기능을 추가해줘';
 
@@ -69,6 +69,41 @@ test('Codex binds only the orchestrator\'s own child rollout that carries the to
   const waiting = harness(workspace, ['next']);
   assert.equal(waiting.kind, 'wait', JSON.stringify(waiting));
   assert.equal((await state(workspace)).stages.discover.native_agent_id, childId);
+});
+
+test('next binds a verified Codex worker path and returns its assignment', async (t) => {
+  const { workspace } = await consumerWorkflow(t, REQUEST);
+  const launched = harness(workspace, ['next']);
+  const parentId = (await state(workspace)).orchestrator_session_id;
+  const childId = '019e0000-0000-7000-8000-00000000c0d1';
+  const agentPath = '/root/tactical_design';
+  const sessions = join(process.env.CODEX_HOME, 'sessions');
+  await writeRollout(rolloutPath(sessions, parentId), parentRollout({ parentId, childId, cwd: workspace, agentPath }));
+  const rows = childRollout({ parentId, childId, cwd: workspace, agentPath }).stoppedRows;
+  await writeRollout(rolloutPath(sessions, childId), rows);
+  const result = harness(workspace, ['next', '--bind-worker', agentPath], { CODEX_THREAD_ID: parentId });
+  assert.equal(result.kind, 'worker_return', JSON.stringify(result));
+  assert.equal(result.agent_id, agentPath);
+  assert.equal(result.execution_id, launched.execution_id);
+  assert.ok(result.input);
+  assert.match(result.receive_command, /receive/);
+  assert.ok(result.assignment);
+});
+
+test('next returns the existing stage input and submission path when a Codex execution is unbound', async (t) => {
+  const { workspace } = await consumerWorkflow(t, REQUEST);
+  const launched = harness(workspace, ['next']);
+  const st = await state(workspace);
+  st.orchestrator_provider = 'codex';
+  st.stages[launched.stage_id].native_agent_id = null;
+  await writeFile(join(workspace, '.io/runtime/orchestrator/state.json'), JSON.stringify(st));
+  await rm(join(workspace, '.io/runtime/next-launch', `${launched.execution_id}.json`), { force: true });
+  const step = harness(workspace, ['next']);
+  assert.equal(step.kind, 'worker_return', JSON.stringify(step));
+  assert.equal(step.execution_id, launched.execution_id);
+  assert.equal(step.stage_id, launched.stage_id);
+  assert.equal(step.input.context.stage_id, launched.stage_id);
+  assert.match(step.instruction, /receive_command/);
 });
 
 test('a stage that waits for approval makes next ask with its summary and artifacts; approve spawns the following stage', async (t) => {
@@ -373,11 +408,14 @@ test('every recover from next names only harness.mjs next or reply as its next s
   await writeFile(join(workspace, '.io/runtime/orchestrator/state.json'), JSON.stringify(st));
   await writeFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), 'null\n');
   const stuck = harness(workspace, ['next']);
-  for (const result of [reply, stuck]) {
+  for (const result of [reply]) {
     assert.equal(result.kind, 'recover', JSON.stringify(result));
     assert.match(result.next, /harness\.mjs (next|reply)/);
     assert.doesNotMatch(result.next, /SendMessage|harness-native-stage|--feedback/);
   }
+  assert.equal(stuck.kind, 'recover', JSON.stringify(stuck));
+  assert.equal(stuck.failure_class, 'runner_recover');
+  assert.match(stuck.next, /harness\.mjs next/);
 });
 
 async function assertNoGateCode(value) {
@@ -393,7 +431,7 @@ test('orchestrator failures carry only a class and a next step, never a gate cod
   const cases = [
     [{ status: 'gate_error', code, error: `${code}: rejected` }, 'worker_return'],
     [{ code, error: `${code}: internal` }, 'runner_recover'],
-    [{ code, error: `${code}: decide`, user_decision: 'Ask the user' }, 'user_decision'],
+    [{ status: 'action_required', code, error: `${code}: decide`, user_decision: 'Ask the user' }, 'user_decision'],
     [{ code: 'LATE_QUESTIONS', error: 'late', runner_owned: true }, 'worker_return'],
   ];
   for (const [payload, expected] of cases) {
@@ -428,8 +466,8 @@ test('next reads a state left on an old tactical stage as the merged tactical-de
   // Read as aggregate-design the entry would be missing; read as tactical-design the running entry is found.
   assert.equal(step.failure_class, 'runner_recover', JSON.stringify(step));
   const detail = JSON.parse((await readFile(join(workspace, '.io/runtime/orchestrator/failure-detail.jsonl'), 'utf8')).trim().split('\n').pop());
-  assert.equal(detail.code, 'NO_WORKER');
-  assert.match(detail.why, /^tactical-design is running/);
+  assert.equal(detail.code, 'WORKER_INPUT_UNAVAILABLE');
+  assert.match(detail.why, /Execution input not found/);
 });
 
 // E2E 2026-12-08 finding 4: a runner-spawned worker's own finish returns only a hand-back line; next owns the batched ask.
