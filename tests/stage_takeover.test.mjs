@@ -397,20 +397,27 @@ test('update installs the takeover module in a consumer, Doctor requires it, Git
   const flow = await consumerWorkflow(t, REQUEST);
   const { primary, workspace } = flow;
   const git = (...args) => spawnSync('git', ['-C', primary, ...args], { encoding: 'utf8' }).stdout;
+  const assets = [MODULE, ...['workflow-recovery', 'codex-recovery', 'codex-rollouts', 'claude-recovery'].map((name) => `.harness/src/providers/${name}.mjs`)];
   const lockPath = join(primary, '.harness/harness-lock.json');
-  assert.ok(JSON.parse(await readFile(lockPath, 'utf8')).files[MODULE], 'fresh install records the module');
-  assert.match(git('check-ignore', '-v', MODULE), /info\/exclude/);
-  assert.equal(await readFile(join(workspace, MODULE), 'utf8'), await readFile(join(sourceRoot, MODULE), 'utf8'));
-  await unlink(join(primary, MODULE));
   const lock = JSON.parse(await readFile(lockPath, 'utf8'));
-  delete lock.files[MODULE];
+  for (const path of assets) {
+    assert.ok(lock.files[path], `fresh install records ${path}`);
+    assert.match(git('check-ignore', '-v', path), /info\/exclude/);
+    assert.equal(await readFile(join(workspace, path), 'utf8'), await readFile(join(sourceRoot, path), 'utf8'));
+    await unlink(join(primary, path));
+    delete lock.files[path];
+  }
   await writeFile(lockPath, `${JSON.stringify(lock, null, 2)}\n`);
-  assert.ok((await runDoctor({ root: primary, sourceRoot })).diagnostics.some((item) => item.code === 'execution_asset_missing' && item.path === join(primary, MODULE)), 'Doctor requires the module');
+  const missing = (await runDoctor({ root: primary, sourceRoot })).diagnostics.filter((item) => item.code === 'execution_asset_missing');
+  for (const path of assets) assert.ok(missing.some((item) => item.path === join(primary, path)), `Doctor requires ${path}`);
   await updateProject({ sourceRoot, targetRoot: primary });
-  assert.equal(await readFile(join(primary, MODULE), 'utf8'), await readFile(join(sourceRoot, MODULE), 'utf8'), 'update installs the module');
-  assert.ok(JSON.parse(await readFile(lockPath, 'utf8')).files[MODULE], 'update records it');
+  const updatedLock = JSON.parse(await readFile(lockPath, 'utf8'));
+  for (const path of assets) {
+    assert.equal(await readFile(join(primary, path), 'utf8'), await readFile(join(sourceRoot, path), 'utf8'), `update installs ${path}`);
+    assert.ok(updatedLock.files[path], `update records ${path}`);
+    assert.match(git('check-ignore', '-v', path), /info\/exclude/);
+  }
   assert.equal((await runDoctor({ root: primary, sourceRoot })).diagnostics.some((item) => item.code === 'execution_asset_missing'), false);
-  assert.match(git('check-ignore', '-v', MODULE), /info\/exclude/);
   assert.equal(git('status', '--short', '--untracked-files=all').trim(), '');
 
   const read = (path) => readFile(join(sourceRoot, path), 'utf8');

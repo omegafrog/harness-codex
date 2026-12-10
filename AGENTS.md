@@ -16,6 +16,7 @@ Node.js 기반 Codex Harness의 ChangeSet/use-case workflow 소스 저장소다.
 
 ## 프로젝트 기준
 
+- Harness workflow는 특정 에이전트 provider에 종속되지 않도록 포트·어댑터 패턴을 적용한다. Workflow는 provider에 독립적인 포트의 계약에만 의존하며, 구체적인 provider 구현을 직접 참조하거나 provider 이름으로 분기하지 않는다. Provider 선택과 어댑터 연결은 workflow 외부의 조립 지점에서 수행하고, provider별 CLI·API·세션 처리와 데이터 변환은 각 어댑터에 둔다.
 - 용어와 경계는 [CONTEXT](CONTEXT.md), [CONTEXT-MAP](CONTEXT-MAP.md)을 확인한다. 모델·현행/폐기 용어·호환성 기준은 [domain](.harness/agents/domain.md)을 따른다.
 - 실행기가 강제하는 규칙과 리뷰가 확인할 규칙은 [enforcement](docs/architecture/enforcement.md)에서 확인한다. 반복 agent 오류는 `correct`, 검증 지도는 `maintain-verification`을 사용한다.
 - 구현과 검증은 해당 작업에서 활성 workspace의 [implementation-guidance](.harness/agents/implementation-guidance.md)와 [testing-guidance](.harness/agents/testing-guidance.md)를 각각 확인한다.

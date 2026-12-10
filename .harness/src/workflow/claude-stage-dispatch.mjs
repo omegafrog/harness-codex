@@ -18,9 +18,11 @@ import { additionalRejectionsText, clipText, formatErrorsText, gateErrorsText } 
 import { buildAssignment, inlineSchema } from './stage-assignment.mjs';
 import { canonicalStageId } from './worktree-stages.mjs';
 
+import { DEAD_WORKER_FEEDBACK, DEAD_WORKER_QUIET_MS, MAX_WORKER_REPAIRS, nextLaunchPath } from './stage-worker-policy.mjs';
+export { DEAD_WORKER_FEEDBACK, DEAD_WORKER_QUIET_MS, MAX_WORKER_REPAIRS, nextLaunchPath };
+
 export const STAGE_DISPATCH_DIRECTORY = 'runtime/claude-dispatch';
 export const CODEX_STAGE_DISPATCH_DIRECTORY = 'runtime/codex-dispatch';
-export const MAX_WORKER_REPAIRS = 3;
 // Sending the worker back to dispatch a fresh reviewer (missing, stale or incomplete review) is a protocol step, not a worker
 // error: it has its own cap so that one revise round (review, fix, re-review) does not use up the worker's repairs.
 export const MAX_REVIEW_DISPATCHES = 6;
@@ -31,9 +33,7 @@ export { WORKER_REPAIRABLE };
 const NATIVE = 'node .harness/scripts/harness-native-stage.mjs';
 // A worker whose last transcript entry is an API error (usage limit, overload, 5xx) cannot answer anything. The runner fails its
 // execution itself once the transcript has been quiet this long and the dispatching Agent call is not the current session's live call.
-export const DEAD_WORKER_QUIET_MS = 60 * 1000;
 export const WORKER_API_ERROR = 'WORKER_API_ERROR';
-export const DEAD_WORKER_FEEDBACK = 'The previous worker of this stage ended on an API error (for example a usage limit) and recorded no result. Continue from the committed documents and the previous input, and keep any answers already given.';
 export const DISPATCH_AGAIN = 'Dispatch the same stage again after the limit resets';
 const API_ERROR_MESSAGE = /^\s*(?:You['\u2019]ve (?:hit|reached) your\b|API Error\b|Claude (?:AI )?usage limit\b|Overloaded\b|Request timed out\b)/i;
 
@@ -280,7 +280,6 @@ const workerPrompt = (root, launched) => buildAssignment(root, launched, { provi
 // -> null (not a stage dispatch) | { deny: reason } | { updatedInput }
 // `harness-execution: <id>` names an execution `harness.mjs next` already launched: bind this Agent call to it, never launch.
 export const EXECUTION_TOKEN = /^\s*harness-execution:[ \t]*([A-Za-z0-9][A-Za-z0-9._-]*)\s*$/;
-export const nextLaunchPath = (root, executionId) => join(sessionOf(root), 'runtime/next-launch', `${executionId}.json`);
 
 async function admitExecutionToken(event, executionId) {
   const tool = event.tool_input || {};

@@ -19,9 +19,10 @@ import { lateQuestionsWorkerFeedback } from '../src/workflow/question-convergenc
 import { ownerStageChoices } from '../src/workflow/stage-reopen.mjs';
 import { nextReadyTicket } from '../src/workflow/tickets-json.mjs';
 import { FRONTEND_DESIGN_OWNER, awaitsFrontendDesign, frontendDesignCompleted } from '../src/workflow/frontend-design-handoff.mjs';
-import { DEAD_WORKER_FEEDBACK, DEAD_WORKER_QUIET_MS, MAX_WORKER_REPAIRS, nextLaunchPath, readRecords, transcriptApiError, workerTranscriptPath, writeRecord } from '../src/workflow/claude-stage-dispatch.mjs';
+import { DEAD_WORKER_FEEDBACK, MAX_WORKER_REPAIRS, nextLaunchPath } from '../src/workflow/stage-worker-policy.mjs';
+import { callerConversation, defaultRecoveryProvider, loadRecoveryPort } from '../src/providers/workflow-recovery.mjs';
 
-const USAGE = `Usage: node .harness/scripts/harness.mjs next [--request '<verbatim>' [--plan-set-id <slug>]] | reply --text '<verbatim>' (--intent approve|recommended|unblock|ui_apply|ui_hold | --choices '[{"question_id":"<id>","option_id":"<id>"}]') | reply --revise-text '<verbatim>' --revise-stage <stage-id>`;
+const USAGE = `Usage: node .harness/scripts/harness.mjs next [--take-over | --request '<verbatim>' [--plan-set-id <slug>]] | reply --text '<verbatim>' (--intent approve|recommended|unblock|ui_apply|ui_hold | --choices '[{"question_id":"<id>","option_id":"<id>"}]') | reply --revise-text '<verbatim>' --revise-stage <stage-id>`;
 const NATIVE = join(dirname(fileURLToPath(import.meta.url)), 'harness-native-stage.mjs');
 const root = process.cwd();
 const io = join(root, '.io');
@@ -94,17 +95,6 @@ function ask(pending) {
   return { kind: 'ask', ...pending };
 }
 
-// Codex: the worker's thread is the orchestrator's direct child rollout whose first user message carries the execution token.
-// A rebound orchestrator (ADR-016 D7) may find a worker its previous session spawned, so earlier parents are searched too.
-async function codexThreadOf(state, entry) {
-  const { findCodexChildByToken } = await import('../src/workflow/native-context.mjs');
-  for (const parent of [state.orchestrator_session_id, ...(state.previous_orchestrator_session_ids || []).slice().reverse()]) {
-    const thread = parent && await findCodexChildByToken({ root, parentSessionId: parent, since: entry.started_at, token: `harness-execution: ${entry.execution_id}` });
-    if (thread) return thread;
-  }
-  return null;
-}
-
 // ADR-016 D7: each user turn may start a fresh orchestrator session. The session running next/reply inside this worktree
 // becomes the recorded orchestrator (state, .io/worktree.json) and the change is logged as `orchestrator_session_rebound`.
 async function rebindOrchestrator() {
@@ -112,12 +102,12 @@ async function rebindOrchestrator() {
   const raw = readJson(statePath);
   const state = raw?.state || raw;
   if (!state || state.status === 'completed') return;
-  const { callerConversation } = await import('../src/workflow/worker-outcome.mjs');
   const caller = await callerConversation(root).catch(() => null);
-  const provider = state.orchestrator_provider || 'codex';
+  const provider = state.orchestrator_provider || defaultRecoveryProvider;
   if (!caller?.sessionId || caller.provider !== provider || caller.sessionId === state.orchestrator_session_id) return;
+  const port = await loadRecoveryPort(provider);
   const previous = state.orchestrator_session_id || null;
-  const next = { ...state, orchestrator_session_id: caller.sessionId, ...(provider === 'codex' ? { codex_session_id: caller.sessionId } : {}), previous_orchestrator_session_ids: [...(state.previous_orchestrator_session_ids || []), ...(previous ? [previous] : [])] };
+  const next = { ...state, orchestrator_session_id: caller.sessionId, ...port?.reboundSessionFields?.(caller.sessionId), previous_orchestrator_session_ids: [...(state.previous_orchestrator_session_ids || []), ...(previous ? [previous] : [])] };
   const { writeProjectedState } = await import('../src/workflow/state-projection.mjs');
   await writeProjectedState(statePath, raw?.state ? { ...raw, state: next } : next, { reason: 'orchestrator_rebound' });
   try {
@@ -141,33 +131,6 @@ function conversation({ forNext = false } = {}) {
   return { last_ask, last_reply: last?.reply || null, handled_as: last?.handled_as || null };
 }
 
-// Whether the bound worker of a running stage ended without a result: an API error, a quiet transcript, or a finished run.
-// Returns a short reason or null while the worker may still be working. The orchestrator never sees the details.
-async function failedWorker(state, stageId, entry) {
-  const now = Date.now();
-  const quiet = (path) => { try { return now - statSync(path).mtimeMs > DEAD_WORKER_QUIET_MS; } catch { return false; } };
-  if ((state.orchestrator_provider || 'codex') === 'claude-code') {
-    const record = readRecords(root).find((item) => item.execution_id === entry.execution_id && item.status === 'bound' && item.agent_id === entry.native_agent_id);
-    if (!record) return null;
-    const path = workerTranscriptPath({ root, sessionId: record.session_id, agentId: record.agent_id });
-    const error = path && transcriptApiError(path);
-    if (error && quiet(path)) return { reason: `Worker ended on an API error: ${String(error.message).slice(0, 300)}`, record };
-    if (path && quiet(path)) return { reason: 'Worker went silent without recording a result', record };
-    if (record.agent_returned_at) return { reason: 'Worker ended without recording a result', record };
-    return null;
-  }
-  const { readNativeCodexOutcome, resolveNativeCodexThread } = await import('../src/workflow/native-context.mjs');
-  const target = { root, parentSessionId: state.orchestrator_session_id, stage: entry };
-  const outcome = await readNativeCodexOutcome(target).catch(() => null);
-  if (outcome?.status === 'failed' || outcome?.status === 'interrupted') return { reason: `Worker ${outcome.status}: ${outcome.error || 'no result'}` };
-  if (outcome?.status === 'completed') return { reason: 'Worker ended without recording a result' };
-  const thread = await resolveNativeCodexThread(target).catch(() => null);
-  if (!thread) return null;
-  const { findRollout } = await import('../../.codex/harness/providers/codex.mjs');
-  const path = await findRollout(join(resolve(process.env.CODEX_HOME || join(process.env.HOME || '', '.codex')), 'sessions'), thread).catch(() => null);
-  return path && quiet(path) ? { reason: 'Worker went silent without recording a result' } : null;
-}
-
 // The runner owns worker retries (ADR-016 D10): fail the dead execution and spawn the same stage again, up to MAX_WORKER_REPAIRS.
 async function repairWorker(stageId, entry, failure) {
   const repairs = readJson(repairsPath) || {};
@@ -175,7 +138,7 @@ async function repairWorker(stageId, entry, failure) {
   if (count > MAX_WORKER_REPAIRS) return recover('WORKER_FAILED', `${stageId}'s worker failed ${MAX_WORKER_REPAIRS} times in a row without a result. Last: ${failure.reason}`, 'Tell the user the stage could not finish and ask whether to try again later; when they agree, run `node .harness/scripts/harness.mjs next`.');
   const failed = native(['fail', '--execution-id', entry.execution_id, '--reason', failure.reason.replace(/\s+/g, ' ')]);
   if (!failed.ok && readState()?.stages?.[stageId]?.status === 'running') return recover('WORKER_FAILED', `${stageId}'s worker ended without a result and its execution could not be closed: ${failed.out?.message || failed.error}`);
-  if (failure.record) await writeRecord(root, { ...failure.record, status: 'failed' }).catch(() => {});
+  if (failure.recordFailure) await failure.recordFailure().catch(() => {});
   writeJson(repairsPath, { ...repairs, [stageId]: count });
   return launch(stageId, ['--feedback', DEAD_WORKER_FEEDBACK]);
 }
@@ -307,11 +270,10 @@ const WORKTREE_CHOICE = 'WORKTREE_CHOICE';
 const MAX_WORKTREE_OPTIONS = 3;
 
 async function compose(request, planSetId) {
-  const { callerConversation } = await import('../src/workflow/worker-outcome.mjs');
   const caller = await callerConversation(root).catch(() => null);
   if (!caller?.sessionId) return recover('NO_WORKFLOW', 'The orchestrator session id is unknown, so the workflow cannot be composed.', 'Tell the user the workflow could not start; when they want to retry, run `node .harness/scripts/harness.mjs next`.');
   const script = join(dirname(fileURLToPath(import.meta.url)), 'harness-compose-workspace.mjs');
-  const run = spawnSync(process.execPath, [script, '--root', root, '--execution-id', `compose-${Date.now()}`, '--plan-set-id', planSetId || 'workflow', '--request', request, '--orchestrator-provider', caller.provider || 'codex', '--orchestrator-session-id', caller.sessionId], { cwd: root, encoding: 'utf8', env: process.env });
+  const run = spawnSync(process.execPath, [script, '--root', root, '--execution-id', `compose-${Date.now()}`, '--plan-set-id', planSetId || 'workflow', '--request', request, '--orchestrator-provider', caller.provider || defaultRecoveryProvider, '--orchestrator-session-id', caller.sessionId], { cwd: root, encoding: 'utf8', env: process.env });
   let out = null;
   try { out = JSON.parse(run.stdout.trim().split('\n').pop()); } catch { /* not JSON */ }
   if (run.status !== 0 || !out?.workspace) return recover('COMPOSE_FAILED', (run.stderr || run.stdout || '').trim().slice(-2000));
@@ -346,6 +308,26 @@ async function replyWorktreeChoice(asked, args) {
   return choice === 'new' ? compose(asked.request, asked.plan_set_id) : workspaceDone(asked.worktrees[choice]);
 }
 
+function takeOver() {
+  const state = readState();
+  const stageId = state?.current_stage;
+  const entry = state?.stages?.[stageId];
+  const next = 'Run `node .harness/scripts/harness.mjs next --take-over` after resolving the reason, or `node .harness/scripts/harness.mjs next` to inspect the current run.';
+  if (process.env.HARNESS_STAGE_EXECUTION_ID || !entry?.native_managed ||
+      !['running', 'failed'].includes(entry.status)) {
+    return { kind: 'recover', code: 'TAKEOVER_UNAVAILABLE', reason: 'Run takeover from the main conversation in the worktree of an interrupted native stage.', next };
+  }
+  const run = native(['launch', '--stage-id', stageId, '--take-over', 'true']);
+  if (run.ok && run.out.status === 'launched') return launched(run.out);
+  let failure;
+  try { failure = JSON.parse(run.stderr.trim().split('\n').at(-1)); } catch { /* plain diagnostic */ }
+  return {
+    kind: 'recover', code: 'TAKEOVER_REFUSED', stage_id: stageId,
+    reason: failure?.why || failure?.error || run.error || 'The interrupted stage could not be relaunched.',
+    next,
+  };
+}
+
 async function next() {
   const state = readState();
   if (!state) {
@@ -357,11 +339,20 @@ async function next() {
   const stageId = state.current_stage;
   const entry = state.stages?.[stageId];
   if (entry?.status === 'running') {
+    const caller = await callerConversation(root).catch(() => null);
+    if (caller?.sessionId && state.orchestrator_provider && caller.provider !== state.orchestrator_provider) {
+      return {
+        kind: 'recover', code: 'TAKEOVER_REQUIRED', stage_id: stageId,
+        reason: `This stage is running under ${state.orchestrator_provider}.`,
+        next: 'If the user explicitly requested takeover, run `node .harness/scripts/harness.mjs next --take-over`.',
+      };
+    }
     const executionId = entry.execution_id;
-    if (!entry.native_agent_id && (state.orchestrator_provider || 'codex') === 'codex') {
-      const thread = await codexThreadOf(state, entry);
-      if (thread) {
-        const bound = native(['bind', '--execution-id', executionId, '--agent-id', thread]);
+    const port = await loadRecoveryPort(state.orchestrator_provider);
+    if (!entry.native_agent_id && port?.findUnboundWorker) {
+      const agentId = await port.findUnboundWorker({ root, state, entry });
+      if (agentId) {
+        const bound = native(['bind', '--execution-id', executionId, '--agent-id', agentId]);
         if (!bound.ok) return recover('BIND_FAILED', bound.out?.message || bound.error);
         return next();
       }
@@ -380,7 +371,7 @@ async function next() {
     const current = readState();
     const bound = current?.stages?.[stageId];
     if (bound?.native_agent_id) {
-      const failure = await failedWorker(current, stageId, bound);
+      const failure = await port?.failedWorker({ root, state: current, entry: bound });
       return failure ? repairWorker(stageId, bound, failure) : { kind: 'wait', execution_id: executionId, stage_id: stageId };
     }
     const saved = readJson(nextLaunchPath(root, executionId));
@@ -626,7 +617,8 @@ try {
   const [command, ...args] = process.argv.slice(2);
   let result;
   const flag = (name) => { const at = args.indexOf(name); return at >= 0 ? args[at + 1] ?? null : null; };
-  if (command === 'next' && args.length === 0) { await rebindOrchestrator(); result = await next(); }
+  if (command === 'next' && args.length === 1 && args[0] === '--take-over') result = takeOver();
+  else if (command === 'next' && args.length === 0) { await rebindOrchestrator(); result = await next(); }
   else if (command === 'next' && flag('--request')) { await rebindOrchestrator(); result = (await pendingRequest(flag('--request'))) ?? (readState() ? await next() : await startRequest(flag('--request'), flag('--plan-set-id'))); }
   else if (command === 'reply' && (args.includes('--text') || args.includes('--revise-text'))) { await rebindOrchestrator(); result = await reply(args); }
   else { process.stderr.write(`${USAGE}\n`); process.exit(2); }

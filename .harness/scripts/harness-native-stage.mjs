@@ -18,9 +18,7 @@ import { snapshotStageDocuments, unownedStageChanges } from '../../.harness/src/
 import { validateOutputFormat, writeOutputSchema } from '../../.harness/src/workflow/output-schema.mjs';
 import { writeImplementationCheckpoint } from '../../.harness/src/workflow/stage-checkpoint.mjs';
 import { legacyMergedStages, mergedStageId, preSpecOrderViolation, tacticalImplementationOrderViolation, stageCovers } from '../../.harness/src/workflow/worktree-stages.mjs';
-import { isOrchestratorConversation, orchestratorOf, workerEndedOutcome } from '../../.harness/src/workflow/worker-outcome.mjs';
-import { currentClaudeSession } from '../../.harness/src/workflow/startup-state.mjs';
-import { runtimeAgentProvider } from '../../.harness/src/workflow/agent-config.mjs';
+import { callerConversation, isOrchestratorConversation, orchestratorOf, workerEndedOutcome } from '../../.harness/src/workflow/worker-outcome.mjs';
 import { receiveAgentMatches, CODEX_RESEND, CODEX_WAIT, TAKEOVER_FEEDBACK, codexTaskName, contextCommand, launchCommand, compactFinished, workerHandBack, priorRequirementsApproval, carriedRequirementsApproval, compactStarted, extractVerbose, foreignRunningStage, formatErrorResult, gateErrorResult, launchAttemptDirectory, launchChildError, launchResult, compactPrepared, nativeCommand, nativeReceiveCommand, outputMissingResult, receiveRecoveryError, takeoverStep, writeError } from '../../.harness/src/workflow/stage-cli.mjs';
 // A runner-launched execution finished by its own worker returns only the hand-back; harness.mjs sets HARNESS_RUNNER_FINISH.
 const handBack = (root, finished) => (!process.env.HARNESS_RUNNER_FINISH && existsSync(nextLaunchPath(root, finished.execution_id)) ? workerHandBack(finished) : finished);
@@ -496,8 +494,7 @@ try {
       finally { if (file) await file.close(); }
       // Which conversation owns the run, what the agent's own transcript says, and the next step when another (ended)
       // conversation started it: this one cannot wait for or finish an agent it did not spawn, so it takes the stage over.
-      const provider = runtimeAgentProvider();
-      const here = provider === 'claude-code' ? await currentClaudeSession(root) : process.env.CODEX_THREAD_ID || null;
+      const { provider, sessionId: here } = await callerConversation(root);
       const nativeOutcome = codexOutcome?.outcome?.status || null;
       const foreign = foreignRunningStage(workflowState, { provider, sessionId: here });
       const finishable = foreign && nativeOutcome === 'completed' && existsSync(paths.files.raw) && statSync(paths.files.raw).size > 0;

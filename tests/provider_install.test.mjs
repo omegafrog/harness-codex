@@ -15,7 +15,8 @@ import { runDoctor } from '../.harness/src/doctor/doctor.mjs';
 const sourceRoot = fileURLToPath(new URL('../', import.meta.url));
 const CLAUDE = ['.claude/harness/providers/claude-code.mjs', '.claude/harness/scripts/harness-claude-orchestrator.mjs', '.claude/harness/installer/claude-orchestrator-hook.mjs', '.claude/skills/orchestrator/SKILL.md', '.claude/agents/implementation_agent.md'];
 const CODEX = ['.codex/skills/orchestrator/SKILL.md', '.codex/harness/providers/codex.mjs'];
-const SHARED = ['.harness/internal-skills/implement/GUIDE.md', '.harness/scripts/harness-native-stage.mjs', '.codex/agents/implementation_agent.toml', '.codex/agents/pr_author.toml', '.github/PULL_REQUEST_TEMPLATE/plan-set.md', '.harness/src/workflow/providers/index.mjs', '.harness/src/workflow/stage-documents.mjs'];
+const RECOVERY = '.harness/src/providers/workflow-recovery.mjs';
+const SHARED = ['.harness/internal-skills/implement/GUIDE.md', '.harness/scripts/harness-native-stage.mjs', '.codex/agents/implementation_agent.toml', '.codex/agents/pr_author.toml', '.github/PULL_REQUEST_TEMPLATE/plan-set.md', '.harness/src/workflow/providers/index.mjs', '.harness/src/workflow/stage-documents.mjs', RECOVERY];
 
 async function install(provider) {
   const root = await mkdtemp(join(tmpdir(), `harness-provider-${provider || 'default'}-`));
@@ -39,6 +40,8 @@ test('install --provider codex carries no Claude Code files and the Claude provi
     assert.equal(Object.keys(lock.files).some((path) => path.startsWith('.claude/')), false);
     const { loadProvider } = await import(`file://${join(root, '.harness/src/workflow/providers/index.mjs')}`);
     await assert.rejects(loadProvider('claude-code'), /claude-code provider is not installed/);
+    const { loadRecoveryPort } = await import(`file://${join(root, RECOVERY)}`);
+    assert.equal(typeof (await loadRecoveryPort('claude-code')).verifyPreviousRunEnded, 'function');
     assert.equal((await loadProvider('codex')).id, 'codex');
     const { resolveAgentSandbox, resolveSkillBinding, resolveWorkflowStage } = await import(`file://${join(root, '.harness/src/workflow/stage-runtime.mjs')}`);
     const { resolveStageSkill } = await import(`file://${join(root, '.harness/src/workflow/stage-input.mjs')}`);
@@ -89,6 +92,8 @@ test('install --provider claude-code carries no Codex skill root and registers t
     execFileSync('git', ['-C', root, 'check-ignore', '-q', '.claude/harness/providers/claude-code.mjs']);
     const { loadProvider } = await import(`file://${join(root, '.harness/src/workflow/providers/index.mjs')}`);
     assert.equal((await loadProvider('claude-code')).id, 'claude-code');
+    const { loadRecoveryPort } = await import(`file://${join(root, RECOVERY)}`);
+    assert.equal(typeof (await loadRecoveryPort('codex')).verifyPreviousRunEnded, 'function');
     await writeFile(join(root, 'app.txt'), 'application change\n');
     assert.ok(existsSync(join(root, '.harness/scripts/harness.mjs')), 'the next/reply orchestrator script reaches the consumer');
     await rm(join(root, '.harness/scripts/harness.mjs'));

@@ -1,0 +1,36 @@
+import { deadWorkerOfStage, readRecords, transcriptApiError, workerTranscriptPath, writeRecord } from '../workflow/claude-stage-dispatch.mjs';
+import { workerTranscriptQuiet } from '../workflow/stage-worker-policy.mjs';
+import { claudeHostState, currentClaudeSession } from '../workflow/startup-state.mjs';
+
+const stopped = (reason) => new Error(`Running stage cannot be verified stopped: ${reason}`);
+
+export const callerSessionId = currentClaudeSession;
+export const missingSession = 'this command needs the id of the current Claude Code session, which was not found for this worktree';
+
+export function workerEndedOutcome({ root, parentSessionId, stageId, entry, currentSessionId }) {
+  const dead = deadWorkerOfStage({ root, state: { stages: { [stageId]: entry } }, stage: stageId, parentSessionId, currentSessionId });
+  return dead ? { status: 'interrupted', reason: dead.reason, error: dead.message } : null;
+}
+
+export async function verifyPreviousRunEnded({ root, state, entry, stageId, callerSessionId, hasRejectedOutput }) {
+  const parent = state.orchestrator_session_id;
+  const host = await claudeHostState(entry.claude_host, parent);
+  const ended = await workerEndedOutcome({ root, parentSessionId: parent, stageId, entry, currentSessionId: callerSessionId });
+  if (host === 'running' && !ended) throw stopped('the Claude Code process that started this stage is still running; close it first');
+  if (host !== 'stopped' && !ended) throw stopped('no recorded Claude Code process exit or terminal worker API error could be verified');
+  if (await hasRejectedOutput()) return { rejectedOutput: true };
+  return { reason: ended ? `the Claude Code worker ended on an API error (${ended.error || ended.reason})` : 'the Claude Code process that started this stage exited or its host rebooted' };
+}
+
+export function failedWorker({ root, entry }) {
+  const record = readRecords(root).find((item) => item.execution_id === entry.execution_id && item.status === 'bound' && item.agent_id === entry.native_agent_id);
+  if (!record) return null;
+  const path = workerTranscriptPath({ root, sessionId: record.session_id, agentId: record.agent_id });
+  const error = path && transcriptApiError(path);
+  const quiet = path && workerTranscriptQuiet(path);
+  const recordFailure = () => writeRecord(root, { ...record, status: 'failed' });
+  if (error && quiet) return { reason: `Worker ended on an API error: ${String(error.message).slice(0, 300)}`, recordFailure };
+  if (quiet) return { reason: 'Worker went silent without recording a result', recordFailure };
+  if (record.agent_returned_at) return { reason: 'Worker ended without recording a result', recordFailure };
+  return null;
+}

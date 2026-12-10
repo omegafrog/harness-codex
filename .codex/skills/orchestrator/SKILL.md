@@ -18,6 +18,10 @@ Harness 설치·업데이트·진단은 현재 checkout의 [Harness Maintenance]
 
 workflow가 없는 primary checkout에서는 사용자 요청 원문을 그대로 `node .harness/scripts/harness.mjs next --request '<verbatim>'`로 넘긴다. 같은 요청의 linked worktree가 있으면 runner가 `ask`로 선택지를 주고, 답은 `reply --text <verbatim> --intent <option id>`로 넘긴다. compose와 선택 해석은 runner가 한다. linked worktree 안의 계속 요청은 그 위치에서 잇고, 새·별개 workflow는 `primary_workspace_root`에서 `next --request`로 시작한다. 절차는 `references/coordination.md`의 “linked worktree 선택”을 따른다.
 
+## 중단된 실행 인계
+
+사용자가 이전 실행을 중단하고 다른 대화에서 이어가라고 하면, 기존 workflow의 worktree에서 `node .harness/scripts/harness.mjs next --take-over`를 실행한다. 실행기가 이전 실행의 종료를 확인하고 같은 단계를 새 execution으로 실행한다. `TAKEOVER_REFUSED`가 나오면 `reason`과 필요한 조치를 한국어로 알린다. 이전 실행이 아직 진행 중이면 종료한 뒤 같은 명령을 다시 실행한다.
+
 ## next/reply 루프
 
 workflow가 준비되면 `node .harness/scripts/harness.mjs next`를 실행하고 반환된 `kind`만 따른다. stage의 GUIDE·schema·산출물 본문과 Harness 소스·state 파일은 읽지 않는다.

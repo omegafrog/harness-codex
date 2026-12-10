@@ -11,6 +11,7 @@ import { OWNER_REQUIRED_STAGES } from './stage-reopen.mjs';
 import { FRONTEND_DESIGN_OWNER, frontendDesignHandoffNext } from './frontend-design-handoff.mjs';
 import { summarizeReplySearch } from './approval-search.mjs';
 import { runtimeAgentProvider } from './agent-config.mjs';
+import { supportsRecovery, synchronousCallerIdentity } from '../providers/workflow-recovery.mjs';
 import { MAX_WORKER_REPAIRS, recordedEnvelopeOfStage } from './claude-stage-dispatch.mjs';
 import { GATE_ERROR_CODES, withFix } from './gate-error.mjs';
 import { FORMAT_ERROR_LIMIT, FORMAT_EXPECTED_LIMIT, clipRejection, formatErrorsText } from './gate-rejection-clip.mjs';
@@ -96,12 +97,8 @@ export const takeoverCommand = (stage) => launchCommand(stage, '--take-over true
 export function foreignRunningStage(state, identity = undefined) {
   const stage = state?.current_stage;
   const entry = stage ? state.stages?.[stage] : null;
-  const caller = typeof identity === 'object' && identity !== null
-    ? identity
-    : identity !== undefined
-      ? { provider: 'codex', sessionId: identity }
-      : { provider: runtimeAgentProvider(), sessionId: runtimeAgentProvider() === 'codex' ? process.env.CODEX_THREAD_ID || null : null };
-  if (!['codex', 'claude-code'].includes(caller.provider) || !caller.sessionId || !state?.orchestrator_provider || !state.orchestrator_session_id
+  const caller = typeof identity === 'object' && identity !== null ? identity : synchronousCallerIdentity(identity);
+  if (!supportsRecovery(caller.provider) || !caller.sessionId || !state?.orchestrator_provider || !state.orchestrator_session_id
       || (state.orchestrator_provider === caller.provider && state.orchestrator_session_id === caller.sessionId)) return null;
   if (!entry || entry.status !== 'running' || !entry.native_managed || entry.result_ref) return null;
   return { stage, entry, owner: state.orchestrator_session_id, ownerProvider: state.orchestrator_provider };

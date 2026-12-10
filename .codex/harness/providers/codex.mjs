@@ -1,6 +1,6 @@
 import { dirname, join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, readdir, readFile, realpath, rename, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises';
 
 export const id = 'codex';
 
@@ -162,13 +162,4 @@ export async function inspectCodexHookTrust(env = process.env) {
   return { trusted: !missing.length && !untrusted.length, missing, untrusted, fresh_agent_check: freshAgentCheck, write_guard: writeGuard, retired_startup, hooks_path: hooksPath, ponytail_config_path, deprecated_multi_agent_config_path };
 }
 
-
-export async function findRollout(directory, sessionId) {
-  const entries = await readdir(directory, { withFileTypes: true }).catch((error) => error.code === 'ENOENT' ? [] : Promise.reject(error));
-  for (const entry of entries.sort((a, b) => b.name.localeCompare(a.name))) {
-    const path = join(directory, entry.name);
-    if (entry.isDirectory()) { const found = await findRollout(path, sessionId); if (found) return found; }
-    else if (entry.isFile() && entry.name.startsWith('rollout-') && entry.name.endsWith(`-${sessionId}.jsonl`)) return path;
-  }
-  return null;
-}
+export { findRollout } from '../../../.harness/src/providers/codex-rollouts.mjs';

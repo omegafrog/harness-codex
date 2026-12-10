@@ -92,10 +92,10 @@ try {
   let recoveryNext = null;
   const stageId = state?.current_stage;
   const entry = state?.stages?.[stageId];
-  const callerProvider = routing?.provider || (await import(new URL('../../.harness/src/workflow/agent-config.mjs', import.meta.url))).runtimeAgentProvider() || 'codex';
-  const callerSessionId = routing?.session_id || (callerProvider === 'claude-code'
-    ? await (await import(new URL('../../.harness/src/workflow/startup-state.mjs', import.meta.url))).currentClaudeSession(ctx.root).catch(() => null)
-    : process.env.CODEX_THREAD_ID || null);
+  const { callerConversation, defaultRecoveryProvider } = await import(new URL('../../.harness/src/providers/workflow-recovery.mjs', import.meta.url));
+  const { runtimeAgentProvider } = await import(new URL('../../.harness/src/workflow/agent-config.mjs', import.meta.url));
+  const callerProvider = routing?.provider || runtimeAgentProvider() || defaultRecoveryProvider;
+  const callerSessionId = routing?.session_id || (await callerConversation(ctx.root, process.env, callerProvider).catch(() => null))?.sessionId;
   const foreign = foreignRunningStage(state, { provider: callerProvider, sessionId: callerSessionId });
   if ((!entryMode || (routing.decision_hint === 'resume_candidate' && routing.session_verified))
       && ctx.worktree_ref && state?.orchestrator_provider === 'codex' && state.orchestrator_session_id

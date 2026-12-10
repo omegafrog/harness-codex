@@ -79,7 +79,7 @@ function extractCompletedCodexTurns(entries) {
 
 async function nativeCodexThreadEvidence({ root, parentSessionId, stage }) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(parentSessionId || '') || !stage?.native_agent_id) return { invalid: 'native_binding_identity_invalid' };
-  const { findRollout } = await import('../../../.codex/harness/providers/codex.mjs');
+  const { findRollout } = await import('../providers/codex-rollouts.mjs');
   const path = await findRollout(join(resolve(process.env.CODEX_HOME || join(process.env.HOME || '', '.codex')), 'sessions'), parentSessionId);
   if (!path) return {};
   const workspace = await realpath(root);
@@ -140,7 +140,7 @@ export async function resolveNativeCodexThread(target) {
 export async function readNativeCodexOutcome({ root, parentSessionId, stage }, resolvedThreadId = null, { emptyFinalMessage = false } = {}) {
   const threadId = resolvedThreadId || await resolveNativeCodexThread({ root, parentSessionId, stage });
   if (!threadId) return null;
-  const { findRollout } = await import('../../../.codex/harness/providers/codex.mjs');
+  const { findRollout } = await import('../providers/codex-rollouts.mjs');
   const path = await findRollout(join(resolve(process.env.CODEX_HOME || join(process.env.HOME || '', '.codex')), 'sessions'), threadId);
   if (!path) return null;
   const workspace = await realpath(root);
@@ -198,7 +198,7 @@ export async function verifyNativeCodexWorkerBinding({ root, parentSessionId, st
   if (!threadId) return { status: 'unavailable', reason: 'parent_child_binding_not_found' };
   const outcome = await readNativeCodexOutcome({ root, parentSessionId, stage: candidateStage }, threadId);
   if (outcome?.status !== 'completed') return { status: 'unavailable', reason: 'native_worker_not_completed', thread_id: threadId, outcome: outcome?.status || null };
-  const { findRollout } = await import('../../../.codex/harness/providers/codex.mjs');
+  const { findRollout } = await import('../providers/codex-rollouts.mjs');
   const transcriptPath = await findRollout(join(resolve(process.env.CODEX_HOME || join(process.env.HOME || '', '.codex')), 'sessions'), threadId);
   if (!transcriptPath) return { status: 'unavailable', reason: 'native_worker_transcript_missing', thread_id: threadId };
   const { entries } = await readTranscriptEntries(transcriptPath, { maxBytes: 32 * 1024 * 1024 });
@@ -266,7 +266,7 @@ export async function refreshNativeCodexAttestation(target) {
   if (invalid) return { status: 'invalid', reason: invalid };
   if (!threadId) return existing;
   if (existing.thread_id && existing.thread_id !== threadId) return { status: 'invalid', reason: 'attestation_binding_mismatch' };
-  const { findRollout } = await import('../../../.codex/harness/providers/codex.mjs');
+  const { findRollout } = await import('../providers/codex-rollouts.mjs');
   const transcriptPath = await findRollout(join(resolve(process.env.CODEX_HOME || join(process.env.HOME || '', '.codex')), 'sessions'), threadId);
   if (!transcriptPath) return existing;
   const workspace = await realpath(root);
@@ -392,7 +392,7 @@ export async function nativeHookContext(root, parentIds, { childId = null, agent
     let dispatchedByMain = false;
     if (mainSession && state.orchestrator_provider === 'claude-code') dispatchedByMain = parentIds.includes(state.orchestrator_session_id);
     else if (mainSession && state.orchestrator_provider === 'codex' && /^[0-9a-f-]{36}$/i.test(childId || '')) {
-      const { findRollout } = await import('../../../.codex/harness/providers/codex.mjs');
+      const { findRollout } = await import('../providers/codex-rollouts.mjs');
       const childPath = await findRollout(join(resolve(process.env.CODEX_HOME || join(process.env.HOME || '', '.codex')), 'sessions'), childId);
       const metadata = childPath ? await readRolloutMetadata(childPath) : null;
       const spawn = metadata?.source?.subagent?.thread_spawn;
@@ -412,7 +412,7 @@ export async function nativeHookContext(root, parentIds, { childId = null, agent
       const stageEntries = Object.values(state.stages || {}).filter((stage) => stage.status === 'running' && stage.native_managed && stage.native_agent_id);
       for (const id of stageEntries.some((stage) => identities.has(stage.native_agent_id)) ? [] : parentIds) {
         if (!/^[0-9a-f-]{36}$/i.test(id)) continue;
-        const { findRollout } = await import('../../../.codex/harness/providers/codex.mjs');
+        const { findRollout } = await import('../providers/codex-rollouts.mjs');
         const path = await findRollout(join(resolve(process.env.CODEX_HOME || join(process.env.HOME || '', '.codex')), 'sessions'), id);
         if (!path) continue;
         const metadata = await readRolloutMetadata(path);
@@ -423,7 +423,7 @@ export async function nativeHookContext(root, parentIds, { childId = null, agent
       }
       matches = stageEntries.filter((stage) => identities.has(stage.native_agent_id));
       if (!matches.length && state.orchestrator_provider === 'codex' && (parentIds.includes(state.orchestrator_session_id) || parentIds.includes(childId)) && /^[0-9a-f-]{36}$/i.test(childId || '')) {
-        const { findRollout } = await import('../../../.codex/harness/providers/codex.mjs');
+        const { findRollout } = await import('../providers/codex-rollouts.mjs');
         const childPath = await findRollout(join(resolve(process.env.CODEX_HOME || join(process.env.HOME || '', '.codex')), 'sessions'), childId);
         if (childPath) {
           const metadata = await readRolloutMetadata(childPath);
