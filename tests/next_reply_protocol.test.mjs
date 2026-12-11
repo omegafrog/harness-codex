@@ -33,6 +33,16 @@ test('next spawns the first stage with the execution token prompt', async (t) =>
   assert.equal(harness(workspace, ['next']).execution_id, step.execution_id);
 });
 
+test('an unidentified conversation cannot advance an existing workflow', async (t) => {
+  const { workspace } = await consumerWorkflow(t, REQUEST);
+  const before = await state(workspace);
+  const denied = harness(workspace, ['next'], { CODEX_THREAD_ID: '', HARNESS_STAGE_EXECUTION_ID: '' });
+  assert.equal(denied.code, 'SESSION_UNVERIFIED');
+  assert.deepEqual(await state(workspace), before);
+  const allowed = harness(workspace, ['next'], { CODEX_THREAD_ID: '019e0000-0000-7000-8000-0000000000aa' });
+  assert.equal(allowed.kind, 'spawn', JSON.stringify(allowed));
+});
+
 test('Claude admission binds the Agent call by the execution token without launching', async (t) => {
   const { workspace } = await consumerWorkflow(t, REQUEST, { provider: 'claude-code' });
   const step = harness(workspace, ['next']);

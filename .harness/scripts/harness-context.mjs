@@ -4,7 +4,6 @@
 //   node .harness/scripts/harness-context.mjs [--root DIR | --worktree-ref FILE] [--entry] [--verbose]
 // By default finished stages are one short entry and empty fields are left out; --verbose prints everything, indented.
 import { execFileSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 const { resolveCommandContext, orchestratorState, lastOrchestratorTurn } = await import(new URL('../../.harness/src/workflow/cli-context.mjs', import.meta.url).href);
@@ -97,17 +96,9 @@ try {
   const callerProvider = routing?.provider || runtimeAgentProvider() || defaultRecoveryProvider;
   const callerSessionId = routing?.session_id || (await callerConversation(ctx.root, process.env, callerProvider).catch(() => null))?.sessionId;
   const foreign = foreignRunningStage(state, { provider: callerProvider, sessionId: callerSessionId });
-  if ((!entryMode || (routing.decision_hint === 'resume_candidate' && routing.session_verified))
-      && ctx.worktree_ref && state?.orchestrator_provider === 'codex' && state.orchestrator_session_id
-      && state.orchestrator_session_id === process.env.CODEX_THREAD_ID
-      && entry?.status === 'running' && entry.native_managed && entry.native_agent_id && !entry.result_ref) {
-    const runner = fileURLToPath(new URL('./harness-native-stage.mjs', import.meta.url));
-    const recovered = JSON.parse(execFileSync(process.execPath, [runner, 'recover-interrupted', '--execution-id', entry.execution_id], { cwd: ctx.root, encoding: 'utf8' }));
-    if (recovered.status === 'failed') {
-      state = orchestratorState(ctx.root);
-      recoveryNext = `${stageId}: run node .harness/scripts/harness.mjs next and follow its kind; next recovers this stage itself (ADR-016 D10). Do not fail, dispatch or inspect anything first.`;
-    }
-  }
+  // The stage input retains its original session even after ownership moves.
+  // Leave native worker reconciliation to `next` so a valid current owner is not
+  // rejected by a recovery command bound to that earlier session.
   // A Claude Code worker that ended on an API error (usage limit, overload) left its stage running: dispatching the stage again is enough.
   if (state?.orchestrator_provider !== 'codex' && stageId && entry?.status === 'running' && entry.native_managed && !entry.result_ref) {
     const dispatch = await import(new URL('../../.harness/src/workflow/claude-stage-dispatch.mjs', import.meta.url).href);

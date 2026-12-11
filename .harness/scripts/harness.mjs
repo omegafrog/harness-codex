@@ -679,7 +679,12 @@ try {
   const [command, ...args] = process.argv.slice(2);
   let result;
   const flag = (name) => { const at = args.indexOf(name); return at >= 0 ? args[at + 1] ?? null : null; };
-  if (command === 'next' && args.length === 2 && args[0] === '--bind-worker' && /^\/root\/[a-zA-Z0-9_-]+$/.test(args[1])) result = await bindWorker(args[1]);
+  // Never advance an existing workflow on behalf of its previous owner when the current
+  // conversation cannot be identified. Stage workers use their own execution context.
+  const caller = Boolean(readState()) && !process.env.HARNESS_STAGE_EXECUTION_ID && ['next', 'reply'].includes(command)
+    ? await callerConversation(root).catch(() => null) : undefined;
+  if (caller === null || (caller && !caller.sessionId)) result = { kind: 'recover', code: 'SESSION_UNVERIFIED', reason: 'The current conversation could not be identified; workflow state was not changed.', next: 'Run `node .harness/scripts/harness.mjs next` from a verified orchestrator conversation in this worktree.' };
+  else if (command === 'next' && args.length === 2 && args[0] === '--bind-worker' && /^\/root\/[a-zA-Z0-9_-]+$/.test(args[1])) result = await bindWorker(args[1]);
   else if (command === 'next' && args.length === 2 && args[0] === '--cancel-execution' && /^[a-z0-9-]+$/.test(args[1])) result = takeOver(args[1]);
   else if (command === 'next' && args.length === 1 && args[0] === '--cancel-current') result = takeOver(null, true);
   else if (command === 'next' && args.length === 1 && args[0] === '--take-over') result = takeOver();

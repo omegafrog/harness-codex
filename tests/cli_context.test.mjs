@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -65,6 +65,21 @@ test('Harness commands infer the workspace and plan set from the worktree they r
     await writeFile(join(root, '.io/runtime/orchestrator/state.json'), JSON.stringify({ schema_version: 1, workflow_ref: null, status: 'created', current_stage: 'workflow-compose', stages: { 'workflow-compose': { status: 'completed', code: 'OK', execution_id: 'wc-1', result_ref: 'runtime/executions/wc-1/result.json' } } }));
     const composed = JSON.parse(run(root, 'harness-context.mjs').stdout);
     assert.doesNotMatch(String(composed.next || ''), /ask for approval/);
+    // Ownership can move while the stage input still belongs to the previous
+    // conversation. Context must remain readable and never recover the stage.
+    const runningState = { schema_version: 1, status: 'running', current_stage: 'tactical-design', orchestrator_provider: 'codex', orchestrator_session_id: sessionId,
+      stages: { 'tactical-design': { status: 'running', native_managed: true, native_agent_id: '/root/worker', execution_id: 'tactical-design-1' } } };
+    const statePath = join(root, '.io/runtime/orchestrator/state.json');
+    await writeFile(statePath, JSON.stringify(runningState));
+    const observed = spawnSync(process.execPath, [join(scripts, 'harness-context.mjs')], { cwd: root, env: { ...process.env, CODEX_THREAD_ID: sessionId }, encoding: 'utf8' });
+    assert.equal(observed.status, 0, observed.stderr);
+    assert.equal(JSON.parse(observed.stdout).current_stage, 'tactical-design');
+    assert.deepEqual(JSON.parse(await readFile(statePath, 'utf8')), runningState);
+    await codexTranscript(root, sessionId);
+    const entry = spawnSync(process.execPath, [join(scripts, 'harness-context.mjs'), '--entry'], { cwd: root, env: { ...process.env, CODEX_THREAD_ID: sessionId }, encoding: 'utf8' });
+    assert.equal(entry.status, 0, entry.stderr);
+    assert.equal(JSON.parse(entry.stdout).session_verified, true);
+    assert.deepEqual(JSON.parse(await readFile(statePath, 'utf8')), runningState);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
