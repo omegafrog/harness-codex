@@ -521,6 +521,22 @@ try {
       // A new bound worker supersedes any result an earlier worker of this execution left behind (for example a blocked hook refusal).
       if (existsSync(paths.files.raw)) await archiveRejectedSubmission(root, paths, id);
       await recordExecutionState({ root, input, binding, status: 'running', nativeAgentId: agentId, nativeAgentRebindVerified: Boolean(verifiedRebind) });
+      // The caller may start the worker under a different name from the provisional assignment name.
+      // Keep the instructions the worker reads aligned with the actual binding.
+      const assignmentPath = join(paths.directory, 'assignment.md');
+      if (binding.provider === 'codex' && existsSync(assignmentPath)) {
+        await assertWorkspaceTarget(session, `runtime/executions/${id}/assignment.md`);
+        const file = await open(assignmentPath, constants.O_RDWR | constants.O_NOFOLLOW);
+        try {
+          const info = await file.stat();
+          if (!info.isFile() || info.nlink !== 1 || info.size > 4 * 1024 * 1024) throw new Error('Unsafe worker assignment file');
+          const text = await file.readFile('utf8');
+          const updated = text.replace(/^- agent_id: .*$/m, () => `- agent_id: ${agentId}`)
+            .replace(/^- receive_command: .*$/m, () => `- receive_command: ${nativeReceiveCommand(id, agentId)}`);
+          await file.truncate(0);
+          await file.write(updated, 0, 'utf8');
+        } finally { await file.close(); }
+      }
       if (verifiedRebind) {
         const relative = `runtime/executions/${id}/native-binding-repairs.jsonl`;
         await assertWorkspaceTarget(session, relative);

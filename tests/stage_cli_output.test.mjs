@@ -57,6 +57,12 @@ test('an installed stage honors an explicit model and effort and refuses a misma
   assert.deepEqual(JSON.parse(await readFile(tree.worktree_ref, 'utf8')).workflow_binding, priorBinding);
   const agent = 'bound-worker';
   ok(runPrinted(workspace, launched.next.bind, agent));
+  const assignment = await readFile(join(workspace, '.io/runtime/executions', launched.execution_id, 'assignment.md'), 'utf8');
+  assert.match(assignment, /^- agent_id: bound-worker$/m);
+  assert.match(assignment, /^- receive_command: .*--agent-id 'bound-worker'$/m);
+  const command = exec(workspace, 'harness-native-command.mjs', ['--root', workspace, '--execution-id', launched.execution_id, '--agent-id', agent, '--', process.execPath, '-e', 'process.stdout.write("ok")']);
+  assert.equal(command.status, 0, command.stderr);
+  assert.equal(command.stdout, 'ok');
   await submitStage({ stage, started: launched }, SKIPPED(specPath('stakeholder-analysis.md')));
   const head = treeGit('rev-parse', 'HEAD');
   const missing = refusal(runPrinted(workspace, launched.next.finish), 'MODEL_BINDING_UNVERIFIED');
