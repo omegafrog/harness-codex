@@ -263,8 +263,8 @@ test('the merged discover stage writes stakeholder-analysis.md as a workflow sta
   const base = ['--root', workspace, '--worktree-ref', tree.worktree_ref, '--execution-id', executionId];
   const started = invoke(workspace, 'harness-native-stage.mjs', ['start', ...base]);
   assert.equal(started.agent_profile, 'workflow_stage');
-  assert.equal(started.binding.model_tier, 'high_performance');
-  assert.equal(started.binding.model, 'codex-high');
+  assert.equal(started.binding.model_tier, 'low_performance');
+  assert.equal(started.binding.model, 'codex-light');
   assert.equal(started.guide, join(workspace, '.harness/internal-skills/discover/GUIDE.md'));
   const schema = JSON.parse(await readFile(started.schema_path, 'utf8'));
   assert.ok(schema.properties.result.properties.questions, 'the stage can return its user questions');

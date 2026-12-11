@@ -1,5 +1,5 @@
 ---
-model_tier: high_performance
+model_tier: low_performance
 ---
 # Maintain verification coverage
 

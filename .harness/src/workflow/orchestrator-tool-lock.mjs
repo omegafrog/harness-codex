@@ -1,6 +1,6 @@
 // ADR-016 D9: in a Harness workflow worktree the main orchestrator session only runs `harness.mjs next` and `reply`,
 // spawns the worker the last `next` named, asks the user, and reads the artifacts the pending ask listed.
-// A Harness installer `update` of this worktree (`node <harness>/bin/harness-install.mjs update [--project <this>] [--provider p] [--no-backup]`) stays allowed too.
+// Standalone Harness update, Doctor and read-only Git checks for this worktree stay available during a workflow.
 // Subagents (event.agent_id), stage runners (HARNESS_STAGE_EXECUTION_ID) and sessions outside a workflow worktree are untouched.
 import { readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -54,11 +54,16 @@ export function isWorktreeHarnessUpdate(command, root) {
   if (typeof command !== 'string') return false;
   const bare = unquoted(command);
   const words = tokens(command);
-  if (bare === null || CHAINED.test(bare) || !words || words[0] !== 'node' || words[2] !== 'update') return false;
-  const script = resolve(root, words[1]);
-  if (!/(?:^|\/)bin\/harness-install\.mjs$/.test(script)) return false;
-  try { if (!statSync(script).isFile()) return false; } catch { return false; }
-  const args = words.slice(3);
+  if (bare === null || CHAINED.test(bare) || !words) return false;
+  let args;
+  if (words[0] === 'node' && words[2] === 'update') {
+    const script = resolve(root, words[1]);
+    if (!/(?:^|\/)bin\/harness-install\.mjs$/.test(script)) return false;
+    try { if (!statSync(script).isFile()) return false; } catch { return false; }
+    args = words.slice(3);
+  } else if (words[0] === 'npx' && words[1] === '--yes' && words[2] === 'github:omegafrog/harness-codex' && words[3] === 'update') {
+    args = words.slice(4);
+  } else return false;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--no-backup') continue;
     if (args[i] === '--provider' && ['codex', 'claude-code', 'all'].includes(args[i + 1])) { i++; continue; }
@@ -66,6 +71,26 @@ export function isWorktreeHarnessUpdate(command, root) {
       const project = realOrNull(resolve(root, args[++i]));
       if (project && project === realOrNull(root)) continue;
     }
+    return false;
+  }
+  return true;
+}
+
+// Maintenance needs these standalone, read-only checks before and after the update. No shell chaining or arbitrary flags.
+export function isMaintenanceCheck(command, root) {
+  if (typeof command !== 'string') return false;
+  const bare = unquoted(command), words = tokens(command);
+  if (bare === null || CHAINED.test(bare) || !words) return false;
+  if (words[0] === 'git') {
+    const args = words.slice(1);
+    return JSON.stringify(args) === JSON.stringify(['rev-parse', '--show-toplevel']) ||
+      JSON.stringify(args) === JSON.stringify(['status', '--short', '--untracked-files=all']);
+  }
+  if (words[0] !== 'node' || !['.harness/scripts/harness-doctor.mjs', './.harness/scripts/harness-doctor.mjs'].includes(words[1])) return false;
+  const args = words.slice(2);
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--json') continue;
+    if (args[i] === '--project' && args[i + 1] && realOrNull(resolve(root, args[++i])) === realOrNull(root)) continue;
     return false;
   }
   return true;
@@ -103,7 +128,7 @@ export function orchestratorToolLockDecision(event, env = process.env) {
   if (QUESTION_TOOLS.includes(tool)) return null;
   if (SHELL_TOOLS.includes(tool)) {
     const command = Array.isArray(input.command) ? input.command.join(' ') : input.command ?? input.cmd;
-    return isNextOrReply(command) || isWorktreeHarnessUpdate(command, root) ? null : TOOL_LOCK_REASON;
+    return isNextOrReply(command) || isWorktreeHarnessUpdate(command, root) || isMaintenanceCheck(command, root) ? null : TOOL_LOCK_REASON;
   }
   if (SPAWN_TOOLS.includes(tool)) {
     const prompt = typeof input.prompt === 'string' ? input.prompt : '';

@@ -43,7 +43,7 @@ tracker:
 `;
 // The tier each requirements, tactical design and tactical implementation stage declares in its own GUIDE.
 export const STAGE_TIERS = {
-  discover: 'high_performance', requirements: 'high_performance',
+  discover: 'low_performance', requirements: 'high_performance',
   'tactical-design': 'high_performance',
   'tactical-technology': 'low_performance', 'tactical-ui': 'low_performance', 'tactical-api': 'low_performance', 'tactical-data': 'low_performance', interface: 'implementation', 'to-ticket': 'implementation', 'tactical-code': 'execution',
 };

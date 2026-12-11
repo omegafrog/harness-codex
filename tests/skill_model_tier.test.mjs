@@ -107,39 +107,42 @@ test('active skills declare their tier in their own document, and the orchestrat
   }
   assert.equal((await readSkillDeclaration({ root: sourceRoot, skill: 'orchestrator' })).main_session, true);
   // The tiers carried over from the registry, with its `low` renamed to the setup tier `low_performance`.
-  const expected = { 'plantuml-diagrams': 'low_performance', 'product-spec': 'low_performance', 'context-boundary': 'high_performance', implement: 'implementation', 'e2e-test': 'execution', setup: 'execution', eli5: 'low_performance', 'sync-contracts': 'implementation' };
+  const expected = { 'plantuml-diagrams': 'low_performance', 'product-spec': 'low_performance', 'context-boundary': 'low_performance', implement: 'implementation', 'e2e-test': 'execution', setup: 'execution', eli5: 'low_performance', 'sync-contracts': 'implementation' };
   for (const [skill, tier] of Object.entries(expected)) assert.equal((await readSkillDeclaration({ root: sourceRoot, skill })).model_tier, tier, skill);
   const declared = (await listDeclaredSkills(sourceRoot)).filter((item) => !item.main_session).map((item) => item.skill);
   assert.deepEqual(declared, [...FORMER_REGISTRY, ...DECLARED_SINCE_REGISTRY].sort(), 'the declared skill inventory matches the current setup');
   // ADR-016 D3c: tracker-publish is retired; its name stays reserved and declares no tier.
   assert.ok(RETIRED_SKILL_NAMES.has('tracker-publish'));
   assert.equal(declared.includes('tracker-publish'), false);
-  assert.equal((await readSkillDeclaration({ root: sourceRoot, skill: 'contract-review' })).model_tier, 'high_performance');
+  assert.equal((await readSkillDeclaration({ root: sourceRoot, skill: 'contract-review' })).model_tier, 'low_performance');
   // The facilitator stage runs at the implementation tier; the personas it starts run at the low_performance tier.
   assert.equal((await readSkillDeclaration({ root: sourceRoot, skill: 'stakeholder-analysis' })).model_tier, 'implementation');
   assert.equal((await readSkillDeclaration({ root: sourceRoot, skill: 'stakeholder-persona' })).model_tier, 'low_performance');
-  // The requirements flow: the facilitator stages run at the implementation tier. The two stages whose result nothing
-  // downstream reviews run at the high performance tier: bounded-context (an expensive-to-reverse boundary that
-  // Architecture takes as settled) and requirements-fix (it fixes the document without an approval question).
-  for (const [skill, tier] of Object.entries({ 'subdomain-candidates': 'implementation', 'event-storming': 'implementation', 'subdomain-classification': 'implementation', 'bounded-context': 'high_performance', 'ubiquitous-language': 'implementation', 'requirements-fix': 'high_performance' })) {
+  // Legacy section guides use the low-cost tier; the combined requirements stage retains high performance.
+  for (const [skill, tier] of Object.entries({ 'subdomain-candidates': 'implementation', 'event-storming': 'implementation', 'subdomain-classification': 'implementation', 'bounded-context': 'low_performance', 'ubiquitous-language': 'implementation', 'requirements-fix': 'low_performance' })) {
     assert.equal((await readSkillDeclaration({ root: sourceRoot, skill })).model_tier, tier, skill);
   }
-  // The tactical design flow: the stages whose choice later stages cannot undo cheaply run at the high performance tier:
-  // domain-model (every later stage builds on its models), aggregate-design (a boundary and a consistency choice the
-  // business observes) and context-boundary (a synchronous or later answer). The two that only apply decided rules,
-  // application-service, run at the implementation tier.
-  for (const [skill, tier] of Object.entries({ 'domain-model': 'high_performance', 'aggregate-design': 'high_performance', 'application-service': 'implementation', 'context-boundary': 'high_performance' })) {
+  // Legacy section guides use the low-cost tier; the combined tactical-design stage retains high performance.
+  for (const [skill, tier] of Object.entries({ 'domain-model': 'low_performance', 'aggregate-design': 'low_performance', 'application-service': 'implementation', 'context-boundary': 'low_performance' })) {
     assert.equal((await readSkillDeclaration({ root: sourceRoot, skill })).model_tier, tier, skill);
   }
   for (const [skill, tier] of Object.entries({ interface: 'implementation', 'tactical-technology': 'low_performance', 'tactical-ui': 'low_performance', 'tactical-api': 'low_performance', 'tactical-data': 'low_performance', 'tactical-code': 'execution' })) {
     assert.equal((await readSkillDeclaration({ root: sourceRoot, skill })).model_tier, tier, skill);
   }
-  // ADR-016 D15: discover, requirements and tactical-design plan at the strong tier; the ticket split and its publication
-  // run at the middle tier; tactical-code edits at the cheap execution tier.
-  for (const [skill, tier] of Object.entries({ discover: 'high_performance', requirements: 'high_performance', 'tactical-design': 'high_performance', 'to-ticket': 'implementation' })) {
+  // Only the combined requirements and tactical-design stages use the high performance tier.
+  for (const [skill, tier] of Object.entries({ discover: 'low_performance', requirements: 'high_performance', 'tactical-design': 'high_performance', 'to-ticket': 'implementation' })) {
     assert.equal((await readSkillDeclaration({ root: sourceRoot, skill })).model_tier, tier, skill);
   }
   await assert.rejects(readdir(join(sourceRoot, legacyTierDirectory)), { code: 'ENOENT' }, 'the obsolete registry directory is absent');
+});
+
+test('only the two combined decision stages declare the high-cost tier', async () => {
+  const declarations = await listDeclaredSkills(sourceRoot);
+  assert.deepEqual(declarations.filter((item) => item.model_tier === 'high_performance').map((item) => item.skill).sort(), ['requirements', 'tactical-design']);
+  for (const workflow of ['frontend-design', 'knowledge-harvest-workflow']) {
+    const manifest = await loadNamedWorkflow(workflow, { root: sourceRoot });
+    assert.ok(manifest.stages.every((stage) => stage.model_tier !== 'high_performance'), workflow);
+  }
 });
 
 test('claude_code_model_tier selects another tier for Claude Code only, and the user setup still decides the model', async () => {
@@ -318,7 +321,7 @@ test('installed consumer: a fresh install has no bindings.json, resolves from de
     assert.doesNotMatch(await readFile(join(root, '.git/info/exclude'), 'utf8'), /bindings\.json/);
     for (const provider of ['.codex', '.claude']) assert.deepEqual(parseSkillDeclaration(await readFile(join(root, provider, 'skills/eli5/SKILL.md'), 'utf8')), { model_tier: 'low_performance' });
     assert.equal((await readSkillDeclaration({ root, skill: 'orchestrator' })).main_session, true);
-    assert.deepEqual((await resolveSkillBinding({ root, skill: 'context-boundary' })).model_tier, 'high_performance');
+    assert.deepEqual((await resolveSkillBinding({ root, skill: 'context-boundary' })).model_tier, 'low_performance');
     await mkdir(join(root, '.harness/agents'), { recursive: true });
     await writeFile(join(root, '.harness/agents/EXEC.md'), 'project-owned execution notes\n');
     await writeFile(join(root, 'app.js'), 'export const application = true;\n');

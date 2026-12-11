@@ -12,7 +12,7 @@ stages:
   - id: frontend-design-brief
     role: frontend_designer
     skill: frontend-design
-    model_tier: high_performance
+    model_tier: low_performance
     needs: []
     gates: []
   - id: frontend-implementation
@@ -24,6 +24,6 @@ stages:
   - id: frontend-visual-review
     role: frontend_visual_reviewer
     skill: frontend-visual-review
-    model_tier: high_performance
+    model_tier: low_performance
     needs: [frontend-implementation]
     gates: []

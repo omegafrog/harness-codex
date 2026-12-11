@@ -1,5 +1,5 @@
 ---
-model_tier: high_performance
+model_tier: low_performance
 ---
 <!-- 내부 workflow 전용. 사용자 공개 스킬로 등록하지 않는다. -->
 
@@ -9,7 +9,7 @@ model_tier: high_performance
 
 ## Purpose
 
-Last step of the requirements flow, after `requirements-fix`. Decide the bounded contexts of the request's business from the requirements that `requirements-fix` completed, record them in `requirements.md`, update the project's `CONTEXT-MAP.md` and the context scopes in `CONTEXT.md`, then fix the document: when the confirmation gate passes, set its `상태` to `fixed` automatically. No persona runs. This stage runs at the high performance tier because a boundary is expensive to reverse, the later Architecture phase treats it as settled input and never compares it again, and the stage writes a project-wide document. It decides contexts only: no aggregates, modules, persistence, communication mechanism or deployment.
+Last step of the requirements flow, after `requirements-fix`. Decide the bounded contexts of the request's business from the requirements that `requirements-fix` completed, record them in `requirements.md`, update the project's `CONTEXT-MAP.md` and the context scopes in `CONTEXT.md`, then fix the document: when the confirmation gate passes, set its `상태` to `fixed` automatically. No persona runs. It decides contexts only: no aggregates, modules, persistence, communication mechanism or deployment.
 
 ## Inputs
 

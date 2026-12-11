@@ -5,6 +5,8 @@ model_tier: execution
 
 The public `harness-update` skill is the direct entry for this procedure; `$orchestrator` routes the same requests here. Use it for requests such as “하네스 업데이트해”, “Harness 업그레이드해”, or “refresh the Harness runtime”. The target is the Harness runtime in the current consumer repository, not the application’s package dependencies.
 
+An active workflow does not block the standalone update, the Git root/status checks or Doctor below. The workflow remains in its existing state; maintenance does not require `harness.mjs next`.
+
 1. Resolve the current repository root with `git rev-parse --show-toplevel`. Do not update a parent checkout, another worktree, or the Harness source repository by assumption.
 2. Check for `.harness/harness-lock.json` or the legacy `.codex/harness-lock.json` at that root. The updater migrates the legacy lock. If both are absent, report that this checkout has no update baseline.
 3. Run the update from any directory with the explicit target:

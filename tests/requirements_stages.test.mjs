@@ -68,7 +68,7 @@ test('the requirements.md template, the stage guides and the orchestrator agree 
   // Each stage guide links the template, keeps its own boundary and returns through the common contract.
   for (const stage of PART_STAGES.slice(1)) {
     const guide = await read(`.harness/internal-skills/${stage}/GUIDE.md`);
-    assert.match(guide, /^---\nmodel_tier: (implementation|high_performance)\n---/, stage);
+    assert.match(guide, /^---\nmodel_tier: (implementation|high_performance|low_performance)\n---/, stage);
     assert.match(guide, /requirements-fix\/references\/template\.md|\(references\/template\.md\)/, `${stage} links the template`);
     assert.match(guide, /`판정: 생략`/, `${stage} records a skip`);
     assert.match(guide, /context\.workspace\.preflight/, `${stage} uses the runner's workspace check`);

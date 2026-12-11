@@ -44,8 +44,17 @@ test('the orchestrator may update Harness in its own worktree only', async () =>
     const script = join(root, 'harness/bin/harness-install.mjs');
     await writeFile(script, '');
     await writeFile(join(root, 'harness/bin/other.mjs'), '');
-    for (const command of [`node ${script} update --project ${root}`, `node '${script}' update`, `node ${script} update --provider claude-code --no-backup`, 'node harness/bin/harness-install.mjs update --project .']) assert.equal(decide(root, 'Bash', bash(command)), null, command);
-    for (const command of [`node ${script} update --force`, `node ${script} install`, `node ${script} update --project ${other}`, `node ${script} update; rm x`, `node ${join(root, 'harness/bin/missing/harness-install.mjs')} update`, `node ${join(root, 'harness/bin/other.mjs')} update`, `node ${script} update --provider nope`]) assert.equal(decide(root, 'Bash', bash(command)), TOOL_LOCK_REASON, command);
+    for (const command of [`node ${script} update --project ${root}`, `node '${script}' update`, `node ${script} update --provider claude-code --no-backup`, 'node harness/bin/harness-install.mjs update --project .', 'npx --yes github:omegafrog/harness-codex update --project .']) assert.equal(decide(root, 'Bash', bash(command)), null, command);
+    for (const command of [`node ${script} update --force`, `node ${script} install`, `node ${script} update --project ${other}`, `node ${script} update; rm x`, `node ${join(root, 'harness/bin/missing/harness-install.mjs')} update`, `node ${join(root, 'harness/bin/other.mjs')} update`, `node ${script} update --provider nope`, 'npx --yes github:omegafrog/harness-codex update --project . && rm x', 'npx --yes github:other/repo update']) assert.equal(decide(root, 'Bash', bash(command)), TOOL_LOCK_REASON, command);
+  } finally { await rm(root, { recursive: true, force: true }); await rm(other, { recursive: true, force: true }); }
+});
+
+test('maintenance checks work while a workflow is active', async () => {
+  const root = await worktree();
+  const other = await mkdtemp(join(tmpdir(), 'tool-lock-other-'));
+  try {
+    for (const command of ['git rev-parse --show-toplevel', 'git status --short --untracked-files=all', 'node .harness/scripts/harness-doctor.mjs --project . --json']) assert.equal(decide(root, 'Bash', bash(command)), null, command);
+    for (const command of ['git status --short; rm x', 'git reset --hard', `node .harness/scripts/harness-doctor.mjs --project ${other} --json`, 'node .harness/scripts/harness-doctor.mjs --json | sh']) assert.equal(decide(root, 'Bash', bash(command)), TOOL_LOCK_REASON, command);
   } finally { await rm(root, { recursive: true, force: true }); await rm(other, { recursive: true, force: true }); }
 });
 

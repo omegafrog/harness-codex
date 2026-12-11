@@ -31,12 +31,12 @@ stages:
   - id: corroboration
     role: knowledge_principle_reviewer
     skill: knowledge-harvest
-    model_tier: high_performance
+    model_tier: low_performance
     needs: [extract]
   - id: countersearch
     role: knowledge_principle_reviewer
     skill: knowledge-harvest
-    model_tier: high_performance
+    model_tier: low_performance
     needs: [corroboration]
   - id: synthesis
     role: knowledge_principle_synthesizer
@@ -46,7 +46,7 @@ stages:
   - id: review
     role: knowledge_principle_reviewer
     skill: knowledge-harvest
-    model_tier: high_performance
+    model_tier: low_performance
     needs: [synthesis]
   - id: humanapprove
     role: human_approver

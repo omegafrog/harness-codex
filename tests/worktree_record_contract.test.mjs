@@ -695,7 +695,7 @@ test('installed compose uses the setup baseline and preserves workflow transitio
     assert.deepEqual(JSON.parse(await readFile(join(resultDir, 'answers.json'), 'utf8')), earlierAnswers);
     const configPath = join(tree.workspace, '.harness/harness.yaml');
     const existingConfig = await readFile(configPath, 'utf8');
-    await writeFile(configPath, existingConfig.replace('agents:\n', 'agents:\n  claude-code:\n    high_performance_model: opus\n    high_performance_reasoning_effort: high\n'));
+    await writeFile(configPath, existingConfig.replace('agents:\n', 'agents:\n  claude-code:\n    high_performance_model: opus\n    high_performance_reasoning_effort: high\n    low_performance_model: haiku\n    low_performance_reasoning_effort: low\n'));
     const { bindOrchestratorSession } = await import(`file://${join(tree.workspace, '.harness/src/workflow/startup-state.mjs')}`);
     const claudeSession = '4c1483d6-c69d-4df3-a6c1-481c7ac4ff44';
     await bindOrchestratorSession({ root: tree.workspace, provider: 'claude-code', sessionId: claudeSession });
@@ -1112,7 +1112,7 @@ test('compose creates input only in the worktree and leaves main without .io', a
     assert.deepEqual(next.input.context.workflow_binding, workflowBinding);
     // A sub-agent's model is asked for through the binding command, never carried in the stage input.
     assert.equal(Object.hasOwn(next.input.context, 'subagent_binding'), false);
-    assert.deepEqual(await resolveSkillBinding({ root: tree.workspace, skill: 'grilling', workflowBinding: next.input.context.workflow_binding }), { skill: 'grilling', provider: 'codex', model_tier: 'high_performance', model: 'gpt-6-luna', reasoning_effort: 'medium' });
+    assert.deepEqual(await resolveSkillBinding({ root: tree.workspace, skill: 'grilling', workflowBinding: next.input.context.workflow_binding }), { skill: 'grilling', provider: 'codex', model_tier: 'low_performance', model: 'gpt-6-luna', reasoning_effort: 'medium' });
     assert.deepEqual(await resolveSkillBinding({ root: tree.workspace, skill: 'plantuml-diagrams' }), { skill: 'plantuml-diagrams', provider: 'codex', model_tier: 'low_performance', model: 'gpt-6-luna', reasoning_effort: 'medium' });
     const roleBinding = JSON.parse(execFileSync(process.execPath, [join(tree.workspace, '.harness/scripts/harness-stage-runtime.mjs'), 'binding', '--root', tree.workspace, '--skill', 'plantuml-diagrams'], { cwd: tree.workspace, encoding: 'utf8' }));
     assert.equal(roleBinding.provider, 'codex');
@@ -1348,7 +1348,7 @@ test('installed compose starts in an existing linked worktree without replacing 
     assert.deepEqual(JSON.parse(await readFile(join(result.session_directory, deferred.path), 'utf8')), JSON.parse(failedAnswer));
     const configPath = join(workspace, '.harness/harness.yaml');
     const originalConfig = await readFile(configPath, 'utf8');
-    await writeFile(configPath, originalConfig.replace('agents:\n', 'agents:\n  claude-code:\n    high_performance_model: opus\n    high_performance_reasoning_effort: high\n'));
+    await writeFile(configPath, originalConfig.replace('agents:\n', 'agents:\n  claude-code:\n    high_performance_model: opus\n    high_performance_reasoning_effort: high\n    low_performance_model: haiku\n    low_performance_reasoning_effort: low\n'));
     const { bindOrchestratorSession } = await import(`file://${join(workspace, '.harness/src/workflow/startup-state.mjs')}`);
     await bindOrchestratorSession({ root: workspace, provider: 'claude-code', sessionId: '4c1483d6-c69d-4df3-a6c1-481c7ac4ff44' });
     const claudeNext = JSON.parse(execFileSync(process.execPath, [join(workspace, '.harness/scripts/harness-prepare-input.mjs'), '--verbose', '--stage-id', 'grilling', '--feedback', 'resume with Claude'], { cwd: workspace, encoding: 'utf8' }));
@@ -1356,7 +1356,7 @@ test('installed compose starts in an existing linked worktree without replacing 
     const claudeArgs = ['--root', workspace, '--worktree-ref', result.worktree_ref, '--execution-id', claudeNext.input.execution_id];
     const claudeStart = JSON.parse(execFileSync(process.execPath, [...native, 'start', ...claudeArgs], { cwd: workspace, encoding: 'utf8' }));
     assert.equal(claudeStart.binding.provider, 'claude-code');
-    assert.equal(claudeStart.binding.model, 'opus');
+    assert.equal(claudeStart.binding.model, 'haiku');
     assert.equal(claudeNext.input.context.resume_session_id, undefined);
     execFileSync(process.execPath, [...native, 'fail', ...claudeArgs, '--reason', 'native tool unavailable in fixture'], { cwd: workspace, encoding: 'utf8' });
     await bindOrchestratorSession({ root: workspace, provider: 'codex', sessionId: originalSession });
