@@ -405,7 +405,13 @@ async function next() {
     const bound = current?.stages?.[stageId];
     if (bound?.native_agent_id) {
       const failure = await port?.failedWorker({ root, state: current, entry: bound });
-      return failure ? repairWorker(stageId, bound, failure) : { kind: 'wait', execution_id: executionId, stage_id: stageId };
+      if (failure) return repairWorker(stageId, bound, failure);
+      const worker = await port?.workerEndedOutcome?.({ root, parentSessionId: bound.native_agent_session_id || current.orchestrator_session_id, entry: bound });
+      if (worker?.status === 'completed') {
+        return workerReturn({ stage_id: stageId, execution_id: executionId, agent_id: bound.native_agent_id,
+          instruction: 'The existing worker completed. Ask it to submit its result using the existing receive command, then run next.' });
+      }
+      return { kind: 'wait', execution_id: executionId, stage_id: stageId };
     }
     const saved = readJson(nextLaunchPath(root, executionId));
     if (saved) return spawnOf(saved);

@@ -14,8 +14,10 @@ export const missingSession = 'this command needs the id of the current Codex co
 export const reboundSessionFields = (sessionId) => ({ codex_session_id: sessionId });
 
 export async function workerEndedOutcome({ root, parentSessionId, entry }) {
-  const outcome = entry.native_agent_id ? await readNativeCodexOutcome({ root, parentSessionId, stage: entry }) : null;
-  if (outcome?.status !== 'interrupted' && outcome?.status !== 'failed') return null;
+  const outcome = entry.native_agent_id ? await readNativeCodexOutcome({ root, parentSessionId, stage: entry }).catch(() => null) : null;
+  if (!outcome) return null;
+  if (outcome.status === 'completed') return { status: 'completed' };
+  if (outcome.status !== 'interrupted' && outcome.status !== 'failed') return null;
   return { status: outcome.status, reason: outcome.error || 'Native agent was interrupted by the host', error: outcome.error || null };
 }
 
