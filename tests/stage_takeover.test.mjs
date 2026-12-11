@@ -130,14 +130,14 @@ test('installed consumer: a new conversation takes over a stage its closed prede
   const takeover = ['launch', '--stage-id', STAGE, '--take-over', 'true'];
   const head = treeGit('rev-parse', 'HEAD').trim();
   const command = `node .harness/scripts/${NATIVE} launch --stage-id ${STAGE} --take-over true`;
-
-  // The new conversation is told the exact command wherever it looks first: the context, inspect, and the refused launch.
+  // The new conversation is directed through the orchestrator runner wherever it looks first.
   const context = ok(run('harness-context.mjs', []));
   assert.equal(context.current_stage, STAGE);
-  assert.match(context.next, new RegExp(`${old}.*Do not send the user back.*${command.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+  assert.ok(context.next.includes(old));
+  assert.match(context.next, /harness\.mjs next/);
   assert.equal(ok(run('harness-context.mjs', [], old)).next, undefined, 'the conversation that started the stage waits for it instead');
   const stale = refusal(run(NATIVE, ['launch', '--stage-id', STAGE]), 'STAGE_RUNNING');
-  assert.ok(stale.next[0].includes(command), 'launch names the takeover first');
+  assert.match(stale.next[0], /harness\.mjs next/, 'launch names the orchestrator runner first');
   assert.ok(!stale.next.some((step) => /\bfail --execution-id/.test(step)), 'it is not told to record a failure it cannot observe');
   const inspectId = ['inspect', '--execution-id', launched.execution_id];
   await writeParent();
@@ -146,7 +146,7 @@ test('installed consumer: a new conversation takes over a stage its closed prede
   assert.equal(inspected.session, 'other');
   assert.equal(inspected.thread_id, thread);
   assert.equal(inspected.native_outcome, 'running', 'a killed agent leaves no terminal event');
-  assert.ok(inspected.next.includes(command));
+  assert.match(inspected.next, /harness\.mjs next/);
   const own = ok(run(NATIVE, inspectId, old));
   assert.equal(own.session, 'this');
   assert.equal(own.next, undefined);
@@ -444,9 +444,9 @@ test('installed consumer: the last tactical design stage is taken over, and spec
   await writeAgent();
   assert.equal((await readState()).current_stage, STAGE_LAST);
 
-  // The new conversation runs the command it was handed, verbatim.
-  const handed = /(node \.harness\/scripts\/harness-native-stage\.mjs launch --stage-id tactical-design --take-over true)/.exec(ok(run('harness-context.mjs', [])).next)?.[1];
-  assert.ok(handed, 'the context hands over the command');
+  // Context must hand the orchestrator a command its tool lock permits.
+  assert.match(ok(run('harness-context.mjs', [])).next, /node \.harness\/scripts\/harness\.mjs next/);
+  const handed = 'node .harness/scripts/harness-native-stage.mjs launch --stage-id tactical-design --take-over true';
   const taken = JSON.parse((() => { const result = printed(workspace, handed, fresh); assert.equal(result.status, 0, result.stderr); return result.stdout; })());
   assert.equal(taken.status, 'launched');
   assert.equal(taken.stage_id, STAGE_LAST);
@@ -544,9 +544,9 @@ test('installed consumer verifies Claude owner process identity before takeover'
   await writeFile(stateFile, `${JSON.stringify(state, null, 2)}\n`);
 
   const context = ok(run('harness-context.mjs', [], fresh));
-  assert.match(context.next, /--take-over true/, 'context offers provider-aware takeover');
+  assert.match(context.next, /harness\.mjs next/, 'context offers the orchestrator runner');
   const inspected = ok(run(NATIVE, ['inspect', '--execution-id', entry.execution_id], fresh));
-  assert.match(inspected.next, /--take-over true/, 'inspect offers the same takeover');
+  assert.match(inspected.next, /harness\.mjs next/, 'inspect offers the orchestrator runner');
 
   const live = run(PREPARE, ['--stage-id', STAGE, '--take-over-interrupted', 'true'], fresh);
   assert.notEqual(live.status, 0);
@@ -586,7 +586,7 @@ test('inspect treats 0-byte execution files as absent instead of failing on JSON
   const inspected = ok(run(NATIVE, ['inspect', '--execution-id', launched.execution_id]));
   assert.equal(inspected.status, 'running');
   assert.equal(inspected.agent_id, null);
-  assert.match(inspected.next, /--take-over true/);
+  assert.match(inspected.next, /harness\.mjs next/);
   // The conversation that started it is not told to take over its own run.
   assert.equal(ok(run(NATIVE, ['inspect', '--execution-id', launched.execution_id], old)).next, undefined);
   assert.equal((await readState()).stages[STAGE].status, 'running');

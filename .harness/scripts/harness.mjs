@@ -403,9 +403,17 @@ async function next() {
     }
     const current = readState();
     const bound = current?.stages?.[stageId];
-    if (bound?.native_agent_id) {
+    if (bound?.execution_id !== executionId || bound.status !== 'running') return next();
+    if (bound.native_agent_id) {
       const failure = await port?.failedWorker({ root, state: current, entry: bound });
-      if (failure) return repairWorker(stageId, bound, failure);
+      if (failure) {
+        const latest = readState();
+        const active = latest?.stages?.[stageId];
+        if (latest?.current_stage !== stageId || active?.execution_id !== executionId ||
+            active.status !== 'running' || active.native_agent_id !== bound.native_agent_id ||
+            existsSync(join(io, 'runtime/executions', executionId, 'output.json'))) return next();
+        return repairWorker(stageId, bound, failure);
+      }
       const worker = await port?.workerEndedOutcome?.({ root, parentSessionId: bound.native_agent_session_id || current.orchestrator_session_id, entry: bound });
       if (worker?.status === 'completed') {
         return workerReturn({ stage_id: stageId, execution_id: executionId, agent_id: bound.native_agent_id,

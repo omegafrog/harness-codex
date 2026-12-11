@@ -104,7 +104,7 @@ export function foreignRunningStage(state, identity = undefined) {
   return { stage, entry, owner: state.orchestrator_session_id, ownerProvider: state.orchestrator_provider };
 }
 
-export const takeoverStep = ({ stage, owner }) => `${stage} is still recorded as running by another conversation (${owner}). Do not send the user back to that conversation. If it and its agent have ended, take the stage over with ${takeoverCommand(stage)}; it checks that they ended and, if they may still be running, refuses with the next step.`;
+export const takeoverStep = ({ stage, owner }) => `${stage} is still recorded as running by another conversation (${owner}). Run node .harness/scripts/harness.mjs next to check and recover the current execution. If the user requested takeover and next instructs it, run node .harness/scripts/harness.mjs next --take-over.`;
 
 // `--verbose` is a bare flag. A following `true` is accepted so `--verbose true` also works.
 export function extractVerbose(argv) {

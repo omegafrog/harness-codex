@@ -82,20 +82,31 @@ export async function verifyClaimedWorker({ root, state, entry, agentId }) {
 }
 
 export async function findUnboundWorker({ root, state, entry }) {
-  for (const parent of [state.orchestrator_session_id, ...(state.previous_orchestrator_session_ids || []).slice().reverse()]) {
-    const thread = parent && await findCodexChildByToken({ root, parentSessionId: parent, since: entry.started_at, token: `harness-execution: ${entry.execution_id}` });
-    if (thread) return thread;
-  }
-  return null;
+  return findCodexChildByToken({ root,
+    parentSessionIds: [state.orchestrator_session_id, ...(state.previous_orchestrator_session_ids || [])],
+    since: entry.started_at, token: `harness-execution: ${entry.execution_id}`,
+    assignmentPath: join(root, '.io', 'runtime', 'executions', entry.execution_id, 'assignment.md') });
 }
 
 export async function failedWorker({ root, state, entry }) {
-  const target = { root, parentSessionId: state.orchestrator_session_id, stage: entry };
-  const outcome = await readNativeCodexOutcome(target).catch(() => null);
-  if (outcome?.status === 'failed' || outcome?.status === 'interrupted') return { reason: `Worker ${outcome.status}: ${outcome.error || 'no result'}` };
-  if (outcome?.status === 'completed') return { reason: 'Worker ended without recording a result' };
-  const thread = await resolveNativeCodexThread(target).catch(() => null);
-  if (!thread) return null;
-  const path = await findRollout(sessionsDirectory(), thread).catch(() => null);
-  return path && workerTranscriptQuiet(path) ? { reason: 'Worker went silent without recording a result' } : null;
+  const parents = new Set([entry.native_agent_session_id, state.orchestrator_session_id,
+    ...(state.previous_orchestrator_session_ids || [])].filter(Boolean));
+  for (const parentSessionId of parents) {
+    const target = { root, parentSessionId, stage: entry };
+    const thread = await resolveNativeCodexThread(target).catch(() => null);
+    if (!thread) continue;
+    const outcome = await readNativeCodexOutcome(target, thread).catch(() => null);
+    if (outcome?.status === 'failed' || outcome?.status === 'interrupted') {
+      return { reason: `Worker ${outcome.status}: ${outcome.error || 'no result'}` };
+    }
+    if (outcome?.status === 'completed') return { reason: 'Worker ended without recording a result' };
+    const path = await findRollout(sessionsDirectory(), thread).catch(() => null);
+    if (!path || !workerTranscriptQuiet(path)) continue;
+    const parentPath = await findRollout(sessionsDirectory(), parentSessionId).catch(() => null);
+    if (parentPath && !await transcriptInUse(await realpath(parentPath)) &&
+        !await transcriptInUse(await realpath(path))) {
+      return { reason: 'The verified worker and its parent closed without submitting a result' };
+    }
+  }
+  return null;
 }
