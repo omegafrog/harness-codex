@@ -394,6 +394,10 @@ async function next() {
       const finished = native(['finish', '--execution-id', executionId]);
       if (!finished.ok && ['gate_error', 'repair_exhausted'].includes(finished.out?.status)) return relaunchAfterGate(stageId, executionId, finished.out);
       const refusal = finishRefusalOf(finished);
+      // A submitted but invalid result cannot become valid by calling finish again. Close the
+      // rejected execution and give the next worker the precise schema errors, with the same
+      // bounded retry policy as other gate rejections. Keep the original output as evidence.
+      if (!finished.ok && refusal?.code === 'FORMAT_ERROR') return relaunchAfterGate(stageId, executionId, { error: `FORMAT_ERROR: ${refusal.errors_text || JSON.stringify(refusal.errors || [])}` });
       if (!finished.ok && refusal?.code === 'LATE_QUESTIONS') return relaunchAfterGate(stageId, executionId, { error: lateQuestionsWorkerFeedback(refusal.late_questions?.late_titles), late_titles: refusal.late_questions?.late_titles });
       // A worker-owned refusal the in-session repair did not clear relaunches the stage like a gate rejection, so the
       // per-stage cap ends in a user ask instead of an endless runner recover (E2E finding 15).

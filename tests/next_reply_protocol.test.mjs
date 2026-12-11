@@ -679,6 +679,36 @@ test('a worker-repairable finish refusal past the repair cap ends in a user ask 
   assert.equal(harness(workspace, ['next']).kind, 'ask', 'the ask persists instead of a recover loop');
 });
 
+test('an invalid submitted result is retried with its schema errors instead of repeating runner recovery', async (t) => {
+  const { workspace } = await consumerWorkflow(t, REQUEST);
+  const first = harness(workspace, ['next']);
+  assert.equal(bindAs(workspace, first.execution_id).status, 0);
+  const oldOutput = join(workspace, '.io/runtime/executions', first.execution_id, 'output.json');
+  await writeFile(oldOutput, '{}');
+  const retry = harness(workspace, ['next']);
+  assert.equal(retry.kind, 'spawn', JSON.stringify(retry));
+  assert.equal(retry.stage_id, first.stage_id);
+  assert.notEqual(retry.execution_id, first.execution_id);
+  assert.equal(await readFile(oldOutput, 'utf8'), '{}');
+  const feedback = await readFile(join(workspace, '.io/runtime/executions', retry.execution_id, 'feedback.json'), 'utf8');
+  assert.match(feedback, /FORMAT_ERROR/);
+  assert.match(feedback, /required/);
+});
+
+test('repeated invalid results stop at the retry cap and expose their schema error', async (t) => {
+  const { workspace } = await consumerWorkflow(t, REQUEST);
+  const first = harness(workspace, ['next']);
+  assert.equal(bindAs(workspace, first.execution_id).status, 0);
+  const io = join(workspace, '.io/runtime');
+  await writeFile(join(io, 'executions', first.execution_id, 'output.json'), '{}');
+  await writeFile(join(io, 'orchestrator/next-gate-repairs.json'), JSON.stringify({ [first.stage_id]: 3 }));
+  const asked = harness(workspace, ['next']);
+  assert.equal(asked.kind, 'ask', JSON.stringify(asked));
+  assert.equal(asked.code, 'GATE_REPAIR_EXHAUSTED');
+  assert.match(asked.summary, /FORMAT_ERROR/);
+  assert.equal(harness(workspace, ['next']).kind, 'ask');
+});
+
 // E2E 2026-12-09 finding 17: interface blocked on the frontend-design handoff gets the runner's own ask, not a generic unblock.
 async function interfaceAwaitingDesign(t) {
   const { TACTICAL_DESIGN_STAGES } = await import('../.harness/src/workflow/worktree-stages.mjs');
