@@ -13,7 +13,7 @@ import { PRE_SPEC_STAGES, canonicalStageId, TACTICAL_DESIGN_STAGES, TACTICAL_IMP
 import { publicationDone, publishAfterApproval } from '../src/workflow/runner-publication.mjs';
 import { resolveCommandContext } from '../src/workflow/cli-context.mjs';
 import { recheckRequirementsBeforeApproval, requirementsDefaults, requirementsRecheckFeedback } from '../src/workflow/requirements-document-gate.mjs';
-import { ENVIRONMENT_BLOCK_CODES, compactQuestions, continuesWithoutApproval } from '../src/workflow/stage-cli.mjs';
+import { compactQuestions, continuesWithoutApproval } from '../src/workflow/stage-cli.mjs';
 import { waitingQuestions } from '../src/workflow/answer-text.mjs';
 import { lateQuestionsWorkerFeedback } from '../src/workflow/question-convergence.mjs';
 import { ownerStageChoices } from '../src/workflow/stage-reopen.mjs';
@@ -533,7 +533,7 @@ function reopenOwner(stageId, entry, result) {
   if (!run.ok) logFailureDetail(root, { code: 'REOPEN_LAUNCH_FAILED', why: String(run.out?.message || run.error).slice(0, 500), next: 'unblock ask' });
   return null;
 }
-const isUnblockAsk = (ask) => !ask?.questions?.length && ask?.status === 'blocked' && !ENVIRONMENT_BLOCK_CODES.has(ask.code);
+const isUnblockAsk = (ask) => !ask?.questions?.length && ask?.status === 'blocked';
 
 function replyOf(args) {
   const value = (flag) => { const at = args.indexOf(flag); return at >= 0 ? args[at + 1] ?? null : null; };

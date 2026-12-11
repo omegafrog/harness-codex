@@ -606,6 +606,19 @@ test('a blocked stage asks with reply --intent unblock, and that reply relaunche
   assert.match(texts.join('\n'), /허락/, `feedback reaches the fresh execution input (${names.join(', ')})`);
 });
 
+test('a saved environment block can be retried after the environment is repaired', async (t) => {
+  const { workspace, submitStage } = await consumerWorkflow(t, REQUEST);
+  const first = harness(workspace, ['next']);
+  assert.equal(bindAs(workspace, first.execution_id).status, 0);
+  await submitStage({ stage: first.stage_id, started: first }, { status: 'blocked', code: 'ENVIRONMENT_UNAVAILABLE', summary: '작업자 연결 오류' });
+  const asked = harness(workspace, ['next']);
+  assert.match(asked.instruction, /--intent unblock/);
+  const again = harness(workspace, ['reply', '--text', '연결 오류를 수정했으니 계속해', '--intent', 'unblock']);
+  assert.equal(again.kind, 'spawn', JSON.stringify(again));
+  assert.equal(again.stage_id, first.stage_id);
+  assert.notEqual(again.execution_id, first.execution_id);
+});
+
 // A blocked ask saved before finding 11 carries the old approve instruction; `next` re-derives the unblock instruction.
 test('a blocked ask saved with the old approve instruction is re-returned with the unblock instruction', async (t) => {
   const { workspace, submitStage, specPath } = await consumerWorkflow(t, REQUEST);
