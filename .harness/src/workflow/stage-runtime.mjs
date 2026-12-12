@@ -51,7 +51,7 @@ export async function assessContextBudget({ root, estimatedTokens, usedTokens = 
 
 // These schemas use only this subset; reject unsupported constraints rather than silently ignoring them.
 function validate(value, schema, path = '$') {
-  const supported = ['$schema', 'type', 'const', 'enum', 'required', 'properties', 'additionalProperties', 'items', 'minLength', 'pattern', 'oneOf', 'anyOf', 'minItems', 'uniqueItems', 'description'];
+  const supported = ['$schema', 'type', 'const', 'enum', 'required', 'properties', 'additionalProperties', 'items', 'minLength', 'minimum', 'pattern', 'oneOf', 'anyOf', 'minItems', 'uniqueItems', 'description'];
   requireValue(Object.keys(schema).every((key) => supported.includes(key)), 'Unsupported skill schema constraint');
   if (schema.anyOf) requireValue(schema.anyOf.some((candidate) => { try { validate(value, candidate, path); return true; } catch { return false; } }), `${path}: expected a permitted shape`);
   if (schema.oneOf) {
@@ -62,6 +62,7 @@ function validate(value, schema, path = '$') {
   if (schema.enum) requireValue(schema.enum.includes(value), `${path}: unknown value`);
   const type = value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
   if (schema.type) requireValue([schema.type].flat().includes(type) || ([schema.type].flat().includes('integer') && Number.isInteger(value)), `${path}: invalid type`);
+  if (schema.minimum !== undefined) requireValue(typeof value === 'number' && value >= schema.minimum, `${path}: below minimum ${schema.minimum}`);
   if (type === 'string') {
     if (schema.minLength) requireValue(value.trim().length >= schema.minLength, `${path}: empty string`);
     if (schema.pattern) requireValue(new RegExp(schema.pattern).test(value), `${path}: invalid format`);

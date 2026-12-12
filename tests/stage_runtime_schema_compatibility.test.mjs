@@ -368,6 +368,18 @@ test('installed result validation accepts safe directory artifacts and keeps con
 
     await validateSkillInput({ root, input });
     assert.equal((await validateSkillReturn({ root, input, envelope })).valid, true);
+    const citedQuestion = {
+      question_id: `${input.execution_id}:1`, title: '저장 실패 때 무엇을 보여 줄까요?',
+      context: { settled_rules: ['실패한 저장은 게시글을 만들지 않는다'], why_now: '실패 결과를 정해야 한다' },
+      gap_ref: { biz: 'BIZ-01', gap: 1 }, follows_from: ['previous-run:1'],
+      options: [{ id: 'a', label: '실패 안내', consequence: '실패 상태를 알린다' }, { id: 'b', label: '그대로 둔다', consequence: '화면을 유지한다' }],
+      recommended_option_id: 'a', rationale: '결과를 정해야 한다', decision_kind: null,
+    };
+    const waiting = { ...result, status: 'action_required', code: 'USER_DECISION_REQUIRED', questions: [citedQuestion] };
+    const waitingEnvelope = { ...envelope, status: waiting.status, code: waiting.code, result: waiting };
+    assert.equal((await validateSkillReturn({ root, input, envelope: waitingEnvelope })).valid, true, 'the strict runtime validator accepts valid gap references and follow-on ids');
+    await assert.rejects(validateSkillReturn({ root, input, envelope: { ...waitingEnvelope, result: { ...waiting, questions: [{ ...citedQuestion, gap_ref: { biz: 'BIZ-01', gap: 0 } }] } } }), /below minimum 1/);
+    await assert.rejects(validateSkillReturn({ root, input, envelope: { ...waitingEnvelope, result: { ...waiting, questions: [{ ...citedQuestion, follows_from: ['previous-run:1', 'previous-run:1'] }] } } }), /duplicate items/);
     await assert.rejects(validateSkillReturn({ root, input, envelope: { ...envelope, result: { ...result, artifacts: [{ ...reference, path: '../outside' }] } } }), /relative without traversal/);
     await assert.rejects(validateSkillReturn({ root, input, envelope: { ...envelope, result: { ...result, artifacts: [{ ...reference, path: 'outside-artifacts/' }] } } }), /workspace|outside|escape/i);
 
