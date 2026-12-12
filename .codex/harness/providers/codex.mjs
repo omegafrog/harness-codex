@@ -45,11 +45,14 @@ export function codexWriteGuardHook() {
   };
 }
 const ORCHESTRATOR_STATUS = 'Running Harness orchestrator hook';
+export function codexOrchestratorStopHook() {
+  return { type: 'command', command: `sh -c 'r=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0; f="$r/.harness/scripts/harness-orchestrator-stop.mjs"; [ -f "$f" ] && exec node "$f"; exit 0'`, statusMessage: 'Checking Harness continuation', timeout: 10 };
+}
 const RETIRED_EVENTS = ['UserPromptSubmit', 'PostToolUse', 'Stop'];
 const retiredStartup = (item) => item?.type === 'command' && item.statusMessage === ORCHESTRATOR_STATUS
   && item.command === `sh -c 'r=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0; f="$r/.codex/scripts/harness-orchestrator-hook.mjs"; [ -f "$f" ] || exit 0; grep -qs harness-orchestrator-hook.mjs "$r/.codex/hooks.json" && exit 0; exec node "$f"'`;
 const retiredGroup = (group) => Array.isArray(group?.hooks) && group.hooks.some(retiredStartup);
-const OWNED_HOOKS = [...SUBAGENT_EVENTS.map((event) => ({ event, status: SUBAGENT_STATUS, handler: codexSubagentHook })), { event: 'PreToolUse', status: FRESH_AGENT_STATUS, handler: codexFreshAgentHook }, { event: 'PreToolUse', status: WRITE_GUARD_STATUS, handler: codexWriteGuardHook }];
+const OWNED_HOOKS = [...SUBAGENT_EVENTS.map((event) => ({ event, status: SUBAGENT_STATUS, handler: codexSubagentHook })), { event: 'PreToolUse', status: FRESH_AGENT_STATUS, handler: codexFreshAgentHook }, { event: 'PreToolUse', status: WRITE_GUARD_STATUS, handler: codexWriteGuardHook }, { event: 'Stop', status: 'Checking Harness continuation', handler: codexOrchestratorStopHook }];
 
 // Keep the exact command from the provider-neutral release. Codex invalidates
 // stored trust if an installer rewrites even an equivalent command.
@@ -159,7 +162,7 @@ export async function inspectCodexHookTrust(env = process.env) {
   };
   const retired_startup = RETIRED_EVENTS.some((event) => Array.isArray(hooks[event]) && hooks[event].some(retiredGroup));
   const writeGuard = slotState('PreToolUse', WRITE_GUARD_STATUS);
-  return { trusted: !missing.length && !untrusted.length, missing, untrusted, fresh_agent_check: freshAgentCheck, write_guard: writeGuard, retired_startup, hooks_path: hooksPath, ponytail_config_path, deprecated_multi_agent_config_path };
+  return { trusted: !missing.length && !untrusted.length, missing, untrusted, fresh_agent_check: freshAgentCheck, write_guard: writeGuard, continuation_guard: slotState('Stop', 'Checking Harness continuation'), retired_startup, hooks_path: hooksPath, ponytail_config_path, deprecated_multi_agent_config_path };
 }
 
 export { findRollout } from '../../../.harness/src/providers/codex-rollouts.mjs';

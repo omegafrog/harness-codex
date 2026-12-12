@@ -1,0 +1,37 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { continuation } from '../.harness/scripts/harness-orchestrator-stop.mjs';
+import { codexOrchestratorStopHook, inspectCodexHookTrust, syncCodexSubagentHook } from '../.codex/harness/providers/codex.mjs';
+
+test('continues only an unbound stage launched after a direct worker returned in this turn', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'harness-continuation-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = join(root, '.io/runtime/orchestrator'); mkdirSync(dir, { recursive: true });
+  const state = { status: 'running', orchestrator_provider: 'codex', orchestrator_session_id: 'session', current_stage: 'requirements', stages: { requirements: { status: 'running', native_managed: true, execution_id: 'requirements-1', started_at: '2026-12-12T03:00:38Z' } } };
+  const save = () => writeFileSync(join(dir, 'state.json'), JSON.stringify(state)); save();
+  const transcript = join(root, 'transcript');
+  const row = { timestamp: '2026-12-12T03:00:32Z', type: 'response_item', payload: { type: 'agent_message', author: '/root/requirements', content: [{ type: 'input_text', text: 'Message Type: FINAL_ANSWER' }], internal_chat_message_metadata_passthrough: { turn_id: 'turn' } } };
+  writeFileSync(transcript, JSON.stringify(row));
+  const event = { hook_event_name: 'Stop', cwd: root, session_id: 'session', turn_id: 'turn', transcript_path: transcript };
+  assert.equal(continuation(event)?.decision, 'block');
+  assert.equal(continuation({ ...event, stop_hook_active: true }), null);
+  assert.equal(continuation({ ...event, session_id: 'other' }), null);
+  assert.equal(continuation({ ...event, turn_id: 'other' }), null);
+  state.stages.requirements.native_agent_id = '/root/worker'; save();
+  assert.equal(continuation(event), null);
+  delete state.stages.requirements.native_agent_id; save();
+  writeFileSync(join(dir, 'next-pending.json'), JSON.stringify({ code: 'USER_DECISION_REQUIRED' }));
+  assert.equal(continuation(event), null);
+});
+
+test('installer registers continuation hook and reports missing trust', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'harness-continuation-home-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  await syncCodexSubagentHook({ CODEX_HOME: home });
+  const hooks = JSON.parse(readFileSync(join(home, 'hooks.json'), 'utf8'));
+  assert.deepEqual(hooks.hooks.Stop[0].hooks[0], codexOrchestratorStopHook());
+  assert.equal((await inspectCodexHookTrust({ CODEX_HOME: home })).continuation_guard, 'untrusted');
+});

@@ -54,6 +54,7 @@ test('installed consumers retire the old startup scripts and registrations while
   git('init', '-q');
   await protectLocalInstallArtifacts(root, sourceRoot);
   await updateProject({ sourceRoot, targetRoot: root, initialize: true });
+  assert.equal(existsSync(join(root, '.harness/scripts/harness-orchestrator-stop.mjs')), true);
   const codexSettings = join(root, '.codex/hooks.json');
   const claudeSettings = join(root, '.claude/settings.local.json');
   const runtime = '.harness/scripts/harness-context.mjs';
