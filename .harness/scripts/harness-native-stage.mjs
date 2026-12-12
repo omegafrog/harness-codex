@@ -846,11 +846,13 @@ try {
       if (!deterministicFailures.length) throw error;
     }
     // A continuation that asks again may ask follow-on questions freely; only one round of late questions per chain passes (ADR-015 §3).
+    let convergenceForCommit = null;
     if (!deterministicFailures.length) {
       const allowLate = opts['allow-late-questions'], asDefaults = opts['late-questions-as-defaults'];
       if ([allowLate, asDefaults].some((value) => value !== undefined && value !== 'true') || (allowLate && asDefaults)) throw new Error('Invalid native stage arguments');
       const { evaluateQuestionConvergenceGate, lateQuestionsRefusal, questionConvergenceInstruction } = await import('../../.harness/src/workflow/question-convergence.mjs');
       const convergence = await evaluateQuestionConvergenceGate({ root, input, envelope: raw, allowLate: allowLate === 'true' });
+      convergenceForCommit = convergence;
       if (convergence && !convergence.ok) {
         // The user, not the worker, decides: without their choice finish stops for the orchestrator and keeps the output in place.
         if (asDefaults !== 'true') {
@@ -970,6 +972,7 @@ try {
       await recordExecutionState({ root, input, binding, status: 'failed', code: 'EXECUTION_ERROR', reason: error.message, nativeTerminalAgentId: current.native_agent_id || null });
       throw error;
     }
+    await (await import('../../.harness/src/workflow/question-convergence.mjs')).recordPendingQuestionRound(root, input, convergenceForCommit);
     const updated = envelope.status === 'completed' ? await readSkillSessionJson({ root, session_directory: input.context?.control_session_directory || session, path: input.context?.workflow_ref ? 'runtime/orchestrator/workflow.json' : 'runtime/orchestrator/state.json' }).catch(() => null) : null;
     const staleOrder = updated ? staleStages(updated.state || updated) : null;
     const requirementsPresent = input.skill !== 'requirements' || Boolean(input.context?.plan_set_id && (await (await import('../../.harness/src/workflow/domain-model-gate.mjs')).planSetDocument(root, input.context.plan_set_id, 'requirements.md')).text !== null);

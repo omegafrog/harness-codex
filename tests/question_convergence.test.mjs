@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { tempDir } from './support/temp-dir.mjs';
 import { consumerWorkflow, stakeholderAnalysisDocument } from './support/consumer-workflow.mjs';
 import { STAGE_CONTRACT } from '../.harness/src/installer/stage-contract.mjs';
-import { classifyQuestions, clearQuestionRounds, evaluateQuestionConvergenceGate, keptLateGapDecision, lateQuestionsWorkerFeedback, questionConvergenceInstruction, readQuestionRounds, verifiedLateGapQuestions } from '../.harness/src/workflow/question-convergence.mjs';
+import { classifyQuestions, clearQuestionRounds, evaluateQuestionConvergenceGate, recordPendingQuestionRound, keptLateGapDecision, lateQuestionsWorkerFeedback, questionConvergenceInstruction, readQuestionRounds, verifiedLateGapQuestions } from '../.harness/src/workflow/question-convergence.mjs';
 import { highGapRefs } from '../.harness/src/workflow/requirements-document-gate.mjs';
 
 const STAGE = 'requirements';
@@ -61,15 +61,31 @@ test('follow-on-only continuations pass repeatedly without counting', async () =
   assert.equal(await readQuestionRounds(root, STAGE), 0);
 });
 
+test('failed submission and an unanswered recorded question do not consume a round on retry', async () => {
+  const root = await workspace();
+  await chain(root, ['e1', 'e2', 'e3']);
+  await answered(root, 'e2', ['e1:1']);
+  const first = await evaluateQuestionConvergenceGate({ root, input: input('e2'), envelope: waiting([q('e2:1')]) });
+  assert.equal(first.ok, true);
+  // A later finish or result write can fail before this verdict is recorded.
+  assert.equal((await evaluateQuestionConvergenceGate({ root, input: input('e2'), envelope: waiting([q('e2:1')]) })).ok, true);
+  assert.equal(await readQuestionRounds(root, STAGE), 0);
+  await recordPendingQuestionRound(root, input('e2'), first);
+  // A recorded question can still be interrupted before an answer arrives.
+  await answered(root, 'e3', ['e1:1']);
+  assert.equal((await evaluateQuestionConvergenceGate({ root, input: input('e3'), envelope: waiting([q('e3:1')]) })).ok, true);
+  assert.equal(await readQuestionRounds(root, STAGE), 0);
+});
+
 test('a first late round passes and is counted; a second is refused with a two-choice user_decision; the override passes once; OK clears', async () => {
   const root = await workspace();
   await chain(root, ['e1', 'e2', 'e3', 'e4']);
   await answered(root, 'e2', ['e1:1']);
-  await answered(root, 'e3', ['e2:1']);
-  await answered(root, 'e4', ['e3:1']);
-  const first = await evaluateQuestionConvergenceGate({ root, input: input('e2'), envelope: waiting([q('late one'), q('follow', ['e1:1'])]) });
+  const first = await evaluateQuestionConvergenceGate({ root, input: input('e2'), envelope: waiting([q('e2:1'), q('follow', ['e1:1'])]) });
   assert.equal(first.ok, true);
-  assert.equal(await readQuestionRounds(root, STAGE), 1);
+  assert.equal(await readQuestionRounds(root, STAGE), 0, 'evaluation alone does not consume a round');
+  await recordPendingQuestionRound(root, input('e2'), first);
+  await answered(root, 'e3', ['e2:1']);
 
   const second = await evaluateQuestionConvergenceGate({ root, input: input('e3'), envelope: waiting([q('late two'), q('late three', ['e9:1'])]) });
   assert.equal(second.ok, false);
@@ -80,12 +96,14 @@ test('a first late round passes and is counted; a second is refused with a two-c
   assert.equal(second.error.user_decision.choices[1].flag, '--allow-late-questions true');
   assert.equal(await readQuestionRounds(root, STAGE), 1);
 
-  const overridden = await evaluateQuestionConvergenceGate({ root, input: input('e3'), envelope: waiting([q('late two')]), allowLate: true });
+  const overridden = await evaluateQuestionConvergenceGate({ root, input: input('e3'), envelope: waiting([q('e3:1')]), allowLate: true });
   assert.equal(overridden.ok, true);
   assert.equal(overridden.overridden, true);
-  assert.equal(await readQuestionRounds(root, STAGE), 2);
+  await recordPendingQuestionRound(root, input('e3'), overridden);
+  await answered(root, 'e4', ['e3:1']);
   const again = await evaluateQuestionConvergenceGate({ root, input: input('e4'), envelope: waiting([q('late four')]) });
   assert.equal(again.ok, false);
+  assert.equal(await readQuestionRounds(root, STAGE), 2);
 
   await clearQuestionRounds(root, STAGE);
   assert.equal(await readQuestionRounds(root, STAGE), 0);
@@ -101,7 +119,7 @@ test('a reopen starts a new chain with a fresh counter', async () => {
   assert.equal((await evaluateQuestionConvergenceGate({ root, input: input('e2'), envelope: waiting([q('late')]) })).ok, true);
   const reopened = await evaluateQuestionConvergenceGate({ root, input: input('r1', { reopen: { owner: STAGE } }), envelope: waiting([q('late again')]) });
   assert.equal(reopened.ok, true);
-  assert.equal(await readQuestionRounds(root, STAGE), 1);
+  assert.equal(await readQuestionRounds(root, STAGE), 0);
 });
 
 test('finish stops a second late round for the orchestrator with both choices, and each choice flag runs its path', async (t) => {
@@ -194,9 +212,11 @@ test('missing review reference is repairable without defaulting a high-impact fi
   const root = await workspace();
   await chain(root, ['e1', 'e2', 'e3']);
   await answered(root, 'e2', ['e1:1']);
-  await answered(root, 'e3', ['e2:1']);
   await gapReview(root, 'e3', [{ biz: 'BIZ-01', impact: 'high', scope: 'within', gap: '저장 실패' }]);
-  assert.equal((await evaluateQuestionConvergenceGate({ root, input: input('e2'), envelope: waiting([q('late')]) })).ok, true);
+  const first = await evaluateQuestionConvergenceGate({ root, input: input('e2'), envelope: waiting([q('e2:1')]) });
+  assert.equal(first.ok, true);
+  await recordPendingQuestionRound(root, input('e2'), first);
+  await answered(root, 'e3', ['e2:1']);
   const refused = await evaluateQuestionConvergenceGate({ root, input: input('e3'), envelope: waiting([q('저장 실패')]) });
   assert.equal(refused.error.code, 'LATE_QUESTIONS');
   const refs = [...await highGapRefs({ root, executionId: 'e3' })];
@@ -215,23 +235,26 @@ test('a question citing a HIGH within-request reviewer gap by gap_ref passes onc
   const root = await workspace();
   await chain(root, ['e1', 'e2', 'e3', 'e4']);
   await answered(root, 'e2', ['e1:1']);
-  await answered(root, 'e3', ['e2:1']);
-  await answered(root, 'e4', ['e3:1']);
   await gapReview(root, 'e1', [
     { biz: 'BIZ-01', impact: 'high', scope: 'within', gap: 'a' },
     { biz: 'BIZ-01', impact: 'low', scope: 'within', gap: 'b' },
     { biz: 'BIZ-02', impact: 'high', scope: 'extends', gap: 'c' },
   ]);
-  assert.equal((await evaluateQuestionConvergenceGate({ root, input: input('e2'), envelope: waiting([q('late one')]) })).ok, true);
+  const first = await evaluateQuestionConvergenceGate({ root, input: input('e2'), envelope: waiting([q('e2:1')]) });
+  assert.equal(first.ok, true);
+  await recordPendingQuestionRound(root, input('e2'), first);
+  await answered(root, 'e3', ['e2:1']);
   for (const [biz, gap] of [['BIZ-01', 2], ['BIZ-02', 3], ['BIZ-02', 1]]) {
     const refused = await evaluateQuestionConvergenceGate({ root, input: input('e3'), envelope: waiting([gq('not high', biz, gap)]) });
     assert.equal(refused.ok, false, `${biz}#${gap}`);
     assert.equal(refused.error.code, 'LATE_QUESTIONS');
   }
-  const cited = await evaluateQuestionConvergenceGate({ root, input: input('e3'), envelope: waiting([gq('high gap', 'BIZ-01', 1)]) });
+  const cited = await evaluateQuestionConvergenceGate({ root, input: input('e3'), envelope: waiting([{ ...gq('high gap', 'BIZ-01', 1), question_id: 'e3:1' }]) });
   assert.equal(cited.ok, true);
   assert.deepEqual(cited.gapCited.map((item) => item.title), ['high gap']);
   assert.equal(await readQuestionRounds(root, STAGE), 1);
+  await recordPendingQuestionRound(root, input('e3'), cited);
+  await answered(root, 'e4', ['e3:1']);
   const again = await evaluateQuestionConvergenceGate({ root, input: input('e4'), envelope: waiting([gq('high gap again', 'BIZ-01', 1)]) });
   assert.equal(again.ok, false);
   assert.equal(again.error.code, 'LATE_QUESTIONS');

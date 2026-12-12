@@ -162,18 +162,28 @@ export async function evaluateQuestionConvergenceGate({ root, input, envelope, a
   const questions = envelope?.result?.questions;
   if (!Array.isArray(questions) || !questions.length || !await isContinuation(root, input)) return null;
   const chain = await chainOf(root, input, stageId);
-  const stored = await readJson(() => counterPath(root, stageId));
+  let stored = await readJson(() => counterPath(root, stageId));
+  const answeredIds = await answeredIn(root, chain.ids);
+  if (stored?.chain_start === chain.start && stored.pending?.question_ids?.some((id) => answeredIds.has(id))) {
+    stored = { ...stored, late: stored.pending.late, gap: stored.pending.gap, pending: null };
+    await writeFile(counterPath(root, stageId), JSON.stringify(stored, null, 2) + '\n');
+  }
   const sameChain = stored && stored.chain_start === chain.start;
   const lateRounds = sameChain && Number.isInteger(stored.late) ? stored.late : 0;
   const gapRounds = sameChain && Number.isInteger(stored.gap) ? stored.gap : 0;
   const gapRefs = questions.some((question) => gapRefKey(question?.gap_ref)) ? await highGapRefs({ root, executionId: input.execution_id }).catch(() => new Set()) : new Set();
-  const verdict = evaluateQuestionConvergence({ questions, answeredIds: await answeredIn(root, chain.ids), lateRounds, allowLate, gapRefs, gapRounds });
-  if (verdict.ok && (verdict.late.length || verdict.gapCited.length)) {
-    const path = counterPath(root, stageId, true);
-    await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, JSON.stringify({ stage_id: stageId, chain_start: chain.start, late: verdict.lateRounds, gap: verdict.gapRounds }, null, 2) + '\n');
-  }
-  return { ...verdict, stage: stageId };
+  const verdict = evaluateQuestionConvergence({ questions, answeredIds, lateRounds, allowLate, gapRefs, gapRounds });
+  return { ...verdict, stage: stageId, chain_start: chain.start, previous_late: lateRounds, previous_gap: gapRounds };
+}
+
+// Only a successfully recorded question can be pending; it consumes a round once the user answers it.
+export async function recordPendingQuestionRound(root, input, verdict) {
+  if (!verdict?.ok || !(verdict.late.length || verdict.gapCited.length)) return;
+  const questionIds = [...verdict.late, ...verdict.gapCited].map((q) => q.question_id).filter((id) => typeof id === 'string');
+  if (!questionIds.length) return;
+  const path = counterPath(root, verdict.stage, true);
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, JSON.stringify({ stage_id: verdict.stage, chain_start: verdict.chain_start, late: verdict.previous_late, gap: verdict.previous_gap, pending: { execution_id: input.execution_id, question_ids: questionIds, late: verdict.lateRounds, gap: verdict.gapRounds } }, null, 2) + '\n');
 }
 
 // Clear the stage's counter when it completes OK.
