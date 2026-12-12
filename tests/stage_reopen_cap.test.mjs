@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { clearReopenCounts, recordReopen, resolveReopen, staleFeedback } from '../.harness/src/workflow/stage-reopen.mjs';
+import { clearReopenCounts, describeReopenAsk, recordReopen, resolveReopen, staleFeedback } from '../.harness/src/workflow/stage-reopen.mjs';
 import { consumerWorkflow } from './support/consumer-workflow.mjs';
 
 const done = { status: 'completed', code: 'OK', result_ref: 'runtime/executions/x/result.json' };
@@ -50,7 +50,8 @@ test('the third handback of the same stage pair is refused until the user allows
   await block('blocked-3', '셋째 빈틈');
   const refused = await reopen('blocked-3').then(() => null, (error) => error);
   assert.equal(refused.explained.code, 'REOPEN_REFUSED');
-  assert.match(refused.explained.why, /반복해서/);
+  assert.match(refused.explained.why, /현재 dependency_gap: 셋째 빈틈/);
+  assert.match(refused.explained.why, /같은 오류가 반복됐다는 뜻은 아닙니다/);
   assert.match(refused.explained.why, /첫 빈틈/);
   assert.match(refused.explained.why, /둘째 빈틈/);
   assert.ok(refused.explained.user_decision);
@@ -59,6 +60,17 @@ test('the third handback of the same stage pair is refused until the user allows
   recordReopen(state, allowed);
   await block('blocked-4', '넷째 빈틈');
   assert.equal((await reopen('blocked-4').catch((error) => error)).explained?.code, 'REOPEN_REFUSED', 'the allowance covers one reopen');
+});
+
+test('an existing reopen ask shows the current blocked gap separately from history', () => {
+  const old = { summary: '이전 요약', unblock: true, reopen: { owner_stage: 'requirements', why: '이전 dependency_gap: 옛 오류' } };
+  const result = { summary: '최신 검토 요약', owner_stage: 'bounded-context', dependency_gap: '이벤트 흐름이 최신 요구사항과 다름' };
+  const displayed = describeReopenAsk(old, result);
+  assert.match(displayed.summary, /현재 되돌림 사유: 이벤트 흐름/);
+  assert.doesNotMatch(displayed.summary, /옛 오류/);
+  assert.match(displayed.reopen.why, /옛 오류/);
+  assert.match(displayed.instruction, /현재 되돌림 사유와 이전 이력을 구분/);
+  assert.equal(describeReopenAsk({ summary: '일반 차단' }, result).summary, '일반 차단');
 });
 
 test('the counter is cleared when the blocked stage completes OK', () => {

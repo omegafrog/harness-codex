@@ -32,6 +32,14 @@ export const REOPEN_TOTAL_LIMIT = 4;
 // Ids already named by earlier handbacks of this pair: the blocked stage ran again after each, so the owner re-ran and finished.
 export const closedGapIds = (prior, blockedExecutionId) => new Set((prior?.gap_ids || []).filter((_, at) => prior.executions?.[at] !== blockedExecutionId).flat());
 export const reopenPairKey = (blockedStage, ownerStage) => `${blockedStage}>${ownerStage}`;
+// A refusal's why describes historical handbacks; the blocked result is the source of the current gap.
+export function describeReopenAsk(ask, result) {
+  const gap = typeof result?.dependency_gap === 'string' ? result.dependency_gap.trim() : '';
+  if (!ask?.reopen || !gap) return ask;
+  const summary = typeof result?.summary === 'string' ? result.summary.trim() : '';
+  return { ...ask, summary: `${summary}${summary ? '\n\n' : ''}현재 되돌림 사유: ${gap}`, current_gap: gap,
+    instruction: '현재 되돌림 사유와 이전 이력을 구분해 한국어로 보여 주고, 한 번 더 계속할지 중단할지 묻는다. 사용자가 계속하면 reply --text <verbatim> --intent unblock, 중단하면 --intent stop을 실행한다.' };
+}
 export function recordReopen(state, plan) {
   const key = reopenPairKey(plan.blocked_stage, canonicalStageId(plan.owner_stage));
   state.reopen_counts = { ...state.reopen_counts };
@@ -220,7 +228,7 @@ export async function resolveReopen({ root, session, state, ownerStage: namedOwn
   const gap = (typeof result.dependency_gap === 'string' && result.dependency_gap.trim()) || result.summary;
   const prior = state.reopen_counts?.[reopenPairKey(blockedStage, ownerStage)];
   if (!allowRepeated && prior && !prior.executions.includes(blockedExecutionId) && prior.count >= REOPEN_LIMIT - 1) {
-    throw refusal(`Reopen refused: ${blockedStage} was handed back to ${ownerStage} ${prior.count} times already`, `같은 단계 쌍(${blockedStage} → ${ownerStage})이 ${prior.count}번 반복해서 되돌려졌습니다. 이전 dependency_gap:\n${prior.gaps.map((text, at) => `${at + 1}. ${text}`).join('\n')}`, [launchCommand(ownerStage, `--reopen-for ${blockedExecutionId} --allow-repeated-reopen true`)], `사용자에게 묻는다: 같은 단계 쌍(${blockedStage} → ${ownerStage})이 반복해서 되돌려졌습니다. 이전 빈틈을 보여주고 "한 번 더 계속"할지 "중단"할지 선택하게 한다. 계속하면 다음 명령을 한 번 실행하고, 중단하면 멈춘다.`);
+    throw refusal(`Reopen refused: ${blockedStage} was handed back to ${ownerStage} ${prior.count} times already`, `같은 단계 쌍(${blockedStage} → ${ownerStage})으로 이전에 ${prior.count}번 되돌렸습니다. 같은 오류가 반복됐다는 뜻은 아닙니다.\n현재 dependency_gap: ${gap}\n이전 dependency_gap 이력:\n${prior.gaps.map((text, at) => `${at + 1}. ${text}`).join('\n')}`, [launchCommand(ownerStage, `--reopen-for ${blockedExecutionId} --allow-repeated-reopen true`)], `현재 빈틈과 이전 이력을 구분해 보여주고 "한 번 더 계속"할지 "중단"할지 묻는다.`);
   }
   const newIds = gapIds(gap);
   const closed = closedGapIds(prior, blockedExecutionId);

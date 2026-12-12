@@ -17,7 +17,7 @@ import { compactQuestions, continuesWithoutApproval } from '../src/workflow/stag
 import { waitingQuestions } from '../src/workflow/answer-text.mjs';
 import { keptLateGapDecision, lateQuestionsWorkerFeedback, verifiedLateGapQuestions } from '../src/workflow/question-convergence.mjs';
 import { highGapRefs } from '../src/workflow/requirements-document-gate.mjs';
-import { ownerStageChoices } from '../src/workflow/stage-reopen.mjs';
+import { describeReopenAsk, ownerStageChoices } from '../src/workflow/stage-reopen.mjs';
 import { nextReadyTicket } from '../src/workflow/tickets-json.mjs';
 import { FRONTEND_DESIGN_OWNER, awaitsFrontendDesign, frontendDesignCompleted } from '../src/workflow/frontend-design-handoff.mjs';
 import { DEAD_WORKER_FEEDBACK, MAX_WORKER_REPAIRS, nextLaunchPath } from '../src/workflow/stage-worker-policy.mjs';
@@ -218,7 +218,7 @@ function afterFinish(stageId, finished) {
   // E2E 2026-12-09 finding 21: a block naming an earlier owner reopens that owner forward instead of asking the user.
   const reopened = reopenOwner(stageId, entry, result);
   if (reopened?.kind === 'spawn') return reopened;
-  if (isUnblockAsk({ ...base, questions })) return ask({ ...base, questions: [], unblock: true, ...(reopened?.reopen ? { reopen: reopened.reopen, execution_id: entry?.execution_id } : {}), instruction: UNBLOCK_INSTRUCTION });
+  if (isUnblockAsk({ ...base, questions })) return ask(describeReopenAsk({ ...base, questions: [], unblock: true, ...(reopened?.reopen ? { reopen: reopened.reopen, execution_id: entry?.execution_id } : {}), instruction: UNBLOCK_INSTRUCTION }, result));
   if (!questions.length) return ask(withRequirementsDefaults({ ...base, questions: [], instruction: APPROVAL_INSTRUCTION }, state));
   return ask({ ...base, ...questionBatch(stageId, state, questions) });
 }
@@ -471,9 +471,9 @@ async function next() {
   if (pending && (pending.unblock || isUnblockAsk(pending)) && !pending.reopen && pending.stage_id === stageId) {
     const reopened = reopenOwner(stageId, entry, storedResultOf(entry));
     if (reopened?.kind === 'spawn') return reopened;
-    if (reopened?.reopen) return ask({ ...pending, questions: [], unblock: true, reopen: reopened.reopen, execution_id: entry?.execution_id, instruction: UNBLOCK_INSTRUCTION });
+    if (reopened?.reopen) return ask(describeReopenAsk({ ...pending, questions: [], unblock: true, reopen: reopened.reopen, execution_id: entry?.execution_id, instruction: UNBLOCK_INSTRUCTION }, storedResultOf(entry)));
   }
-  if (pending && isUnblockAsk(pending)) return { kind: 'ask', ...pending, unblock: true, instruction: UNBLOCK_INSTRUCTION };
+  if (pending && isUnblockAsk(pending)) return { kind: 'ask', ...describeReopenAsk({ ...pending, unblock: true, instruction: UNBLOCK_INSTRUCTION }, storedResultOf(entry)) };
   if (pending) return { kind: 'ask', ...withRequirementsDefaults(pending, state) };
   if (stageId === 'workflow-compose' || !stageId) return launch(PRE_SPEC_STAGES.find((id) => !isCurrentStage(state.stages?.[id])));
   // ADR-016 D3c: tracker publication runs in-process after the user's recorded approval; the plan set id is the
@@ -669,7 +669,7 @@ async function reply(rawArgs) {
     if (!asked.reopen && current?.current_stage === asked.stage_id) {
       const reopened = reopenOwner(asked.stage_id, blockedEntry, storedResultOf(blockedEntry));
       if (reopened?.kind === 'spawn') return reopened;
-      if (reopened?.reopen) return ask({ ...asked, questions: [], unblock: true, reopen: reopened.reopen, execution_id: blockedEntry.execution_id, instruction: UNBLOCK_INSTRUCTION });
+      if (reopened?.reopen) return ask(describeReopenAsk({ ...asked, questions: [], unblock: true, reopen: reopened.reopen, execution_id: blockedEntry.execution_id, instruction: UNBLOCK_INSTRUCTION }, storedResultOf(blockedEntry)));
     }
     return launch(asked.stage_id, ['--feedback', `The user resolved the block (${asked.code}): ${declared.text ?? ''}`]);
   }

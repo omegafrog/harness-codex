@@ -2,7 +2,7 @@
 import './support/trusted-codex-home.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -876,6 +876,26 @@ test('a refused reopen falls back to an unblock ask carrying reopen; unblock reo
   const out = harness(workspace, ['reply', '--text', '한 번 더 열어', '--intent', 'unblock']);
   assert.equal(out.kind, 'spawn', JSON.stringify(out));
   assert.equal(out.stage_id, 'tactical-design');
+});
+
+test('a previously saved reopen ask displays the current blocked result separately from old history', async (t) => {
+  const { workspace } = await consumerWorkflow(t, REQUEST);
+  const statePath = join(workspace, '.io/runtime/orchestrator/state.json');
+  const saved = JSON.parse(await readFile(statePath, 'utf8'));
+  const target = saved.state || saved;
+  target.current_stage = 'tactical-design';
+  target.stages['tactical-design'] = { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', execution_id: 'blocked-test', result_ref: 'runtime/executions/blocked-test/result.json' };
+  await writeFile(statePath, JSON.stringify(saved));
+  const resultPath = join(workspace, '.io', target.stages['tactical-design'].result_ref);
+  await mkdir(join(resultPath, '..'), { recursive: true });
+  await writeFile(resultPath, JSON.stringify({ summary: '현재 검토', dependency_gap: '현재 계약이 승인된 결과와 다르다' }));
+  const pending = { stage_id: 'tactical-design', status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '오래된 요약', questions: [], unblock: true, reopen: { owner_stage: 'requirements', why: '이전 이력: 다른 옛 문제' } };
+  await writeFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), JSON.stringify(pending));
+  const out = harness(workspace, ['next'], { CODEX_THREAD_ID: target.orchestrator_session_id });
+  assert.equal(out.kind, 'ask', JSON.stringify(out));
+  assert.match(out.summary, /현재 되돌림 사유: 현재 계약/);
+  assert.match(out.reopen.why, /다른 옛 문제/);
+  assert.match(out.instruction, /현재 되돌림 사유와 이전 이력을 구분/);
 });
 
 test('a reopened requirements that completes again asks for approval before the stale tactical-design re-runs', async (t) => {
