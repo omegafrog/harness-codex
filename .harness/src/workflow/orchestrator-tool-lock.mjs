@@ -11,6 +11,26 @@ const SHELL_TOOLS = ['Bash', 'exec_command', 'shell_command'];
 const SPAWN_TOOLS = ['Agent', 'Task'];
 const QUESTION_TOOLS = ['AskUserQuestion', 'request_user_input'];
 const READ_TOOLS = ['Read'];
+const HARNESS_FILE_TOOLS = ['apply_patch', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
+// Let a user-requested Harness maintenance task edit Harness-owned source while a workflow is active.
+// Keep this exception inside the Harness tree; product files still belong to their workflow stages.
+const HARNESS_OWNED_PATHS = ['.harness/', '.codex/', '.claude/', 'bin/', 'tests/', 'docs/architecture/'];
+function harnessOwnedPath(root, raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return false;
+  const path = resolve(root, raw);
+  const rel = relative(resolve(root), path).split('\\').join('/');
+  if (!rel || rel.startsWith('../') || isAbsolute(rel)) return false;
+  return HARNESS_OWNED_PATHS.some((prefix) => rel.startsWith(prefix)) ||
+    ['AGENTS.md', 'CONTEXT.md', 'CONTEXT-MAP.md', 'package.json', 'package-lock.json'].includes(rel);
+}
+function harnessPatchPaths(root, text) {
+  if (typeof text !== 'string') return false;
+  const paths = text.split(/\r?\n/).flatMap((line) => {
+    const match = /^\*\*\* (?:Add File|Update File|Delete File|Move to):\s*(.+?)\s*$/.exec(line);
+    return match ? [match[1]] : [];
+  });
+  return paths.length > 0 && paths.every((path) => harnessOwnedPath(root, path));
+}
 // The orchestrator skill's entry step (read-only `harness-context.mjs --entry`) stays allowed so a fresh session can orient.
 const HARNESS_COMMAND = /^\s*node\s+(?:\.\/)?\.harness\/scripts\/(?:harness\.mjs\s+(?:next(?:\s*$|\s+--(?:take-over|cancel-current)\s*$|\s+--bind-worker\s+\/root\/[A-Za-z0-9_-]+\s*$|\s+--cancel-execution\s+[a-z0-9-]+\s*$|\s+--request\s)|reply(?:\s|$))|harness-context\.mjs\s+--entry\s*$)/;
 // A shell metacharacter outside quotes would chain another command after next/reply.
@@ -126,6 +146,11 @@ export function orchestratorToolLockDecision(event, env = process.env) {
   const tool = event.tool_name;
   const input = event.tool_input || {};
   if (QUESTION_TOOLS.includes(tool)) return null;
+  if (HARNESS_FILE_TOOLS.includes(tool)) {
+    if (tool === 'apply_patch') return harnessPatchPaths(root, input.command) ? null : TOOL_LOCK_REASON;
+    const paths = [input.file_path, input.notebook_path].filter((path) => typeof path === 'string');
+    return paths.length && paths.every((path) => harnessOwnedPath(root, path)) ? null : TOOL_LOCK_REASON;
+  }
   if (SHELL_TOOLS.includes(tool)) {
     const command = Array.isArray(input.command) ? input.command.join(' ') : input.command ?? input.cmd;
     return isNextOrReply(command) || isWorktreeHarnessUpdate(command, root) || isMaintenanceCheck(command, root) ? null : TOOL_LOCK_REASON;
@@ -138,7 +163,7 @@ export function orchestratorToolLockDecision(event, env = process.env) {
   }
   if (READ_TOOLS.includes(tool) && typeof input.file_path === 'string') {
     const path = isAbsolute(input.file_path) ? input.file_path : resolve(root, input.file_path);
-    return pendingArtifacts(root).includes(path) ? null : TOOL_LOCK_REASON;
+    return pendingArtifacts(root).includes(path) || harnessOwnedPath(root, input.file_path) ? null : TOOL_LOCK_REASON;
   }
   return TOOL_LOCK_REASON;
 }
