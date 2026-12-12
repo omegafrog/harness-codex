@@ -71,5 +71,6 @@ Step of the requirements flow after `subdomain-classification` and before `bound
 
 ## requirements.json과 BIZ 렌더링
 
-- BIZ 항목의 소유 필드는 `requirements.json`에 작성한다. `requirements.md`의 BIZ 블록 소유 줄은 직접 고치지 않는다.
-- `requirements.json`을 고친 뒤 `node .harness/scripts/harness-requirements.mjs render --plan-set-id <id>`를 실행해 `requirements.md`를 갱신한다. 두 파일이 어긋나면 finish가 `REQUIREMENTS_MD_STALE`로 거부한다.
+- BIZ 항목의 소유 필드는 `requirements.json`에만 작성한다. `requirements.md`의 BIZ 블록 소유 줄은 직접 고치지 않는다.
+- 먼저 이 실행에서 필요한 BIZ 변경을 모두 `requirements.json`에 반영한다. 완료 결과를 제출하기 직전에 `node .harness/scripts/harness-requirements.mjs render --plan-set-id <id>`를 한 번 실행해 기존 `requirements.md`의 생성 관리 BIZ 필드를 제자리에서 갱신한다. 일반 편집 중에는 render를 반복하지 않는다.
+- 사용자의 답을 기다리며 `action_required`를 제출해야 하면 그 제출 직전에 한 번 render한다. 답을 받은 재개 실행은 JSON을 이어서 갱신하고, 다음 제출 직전에 다시 한 번 render한다. 나머지 Markdown 본문은 그대로 보존한다.

@@ -700,7 +700,13 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
   return { stage, ok: verdict.ok && !evidence.length && !drift.length, errors: [...drift, ...verdict.errors, ...evidence] };
 }
 
-export const requirementsDocumentFailureInstruction = (verdict) => `The runner checked requirements.md for ${verdict.stage}. Nothing was committed or recorded, and the stage is still running. Return the errors to the same subagent. Merge duplicate fields into the first occurrence in place and anchor each patch on the named BIZ heading. Correct owned fields, ask the user for any open business decision in scope, or return blocked / DEPENDENCY_INCOMPLETE for an earlier owner named in the errors. Resubmit using the same execution and run finish again.`;
+export const requirementsDocumentFailureInstruction = (verdict) => {
+  const stale = verdict.errors?.find((error) => error.code === 'REQUIREMENTS_MD_STALE');
+  const sourceOfTruth = stale
+    ? ` The generated BIZ fields in the existing requirements.md are stale: edit the named BIZ fields in docs/specs/<plan-set-id>/requirements.json, then run the render command stated in the REQUIREMENTS_MD_STALE error to update those fields in place; this preserves the rest of requirements.md. Never patch generated BIZ lines by hand.`
+    : '';
+  return `The runner checked requirements.md for ${verdict.stage}. Nothing was committed or recorded, and the stage is still running. Return the errors to the same subagent.${sourceOfTruth} Merge duplicate fields into the first occurrence in place and anchor each patch on the named BIZ heading. Correct owned fields, ask the user for any open business decision in scope, or return blocked / DEPENDENCY_INCOMPLETE for an earlier owner named in the errors. Resubmit using the same execution and run finish again.`;
+};
 
 export class RequirementsDocumentError extends Error {
   constructor(verdict) {
