@@ -272,6 +272,14 @@ test('update deletes retired skill files with their empty directories and keeps 
     execFileSync('git', ['init', '-q', root]);
     await protectLocalInstallArtifacts(root, sourceRoot);
     await updateProject({ sourceRoot, targetRoot: root, initialize: true });
+    const orchestratorSkill = '.codex/skills/orchestrator/SKILL.md';
+    const assertWaitContract = async () => {
+      const skill = await readFile(resolve(root, orchestratorSkill), 'utf8');
+      assert.match(skill, /collaboration\.wait_agent/);
+      assert.match(skill, /timeout이나 중간 메시지라면 다시 기다린다/);
+      assert.match(skill, /실행기가 실제 `ask`를 반환한 경우에만/);
+    };
+    await assertWaitContract();
     // A retired public skill file that is still in the lock.
     const retiredFile = '.agents/skills/code-review/references/old.md';
     await mkdir(resolve(root, '.agents/skills/code-review/references'), { recursive: true });
@@ -290,6 +298,9 @@ test('update deletes retired skill files with their empty directories and keeps 
     await writeFile(resolve(root, 'app.txt'), 'app');
 
     const result = await updateProject({ sourceRoot, targetRoot: root });
+
+    await assertWaitContract();
+    assert.match(execFileSync('git', ['-C', root, 'check-ignore', '-v', orchestratorSkill], { encoding: 'utf8' }), /orchestrator|\.codex/);
 
     assert.deepEqual(result.retired, [retiredFile]);
     assert.equal(await readFile(resolve(result.backup_directory, retiredFile), 'utf8'), 'old managed');
