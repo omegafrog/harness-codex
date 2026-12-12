@@ -3,7 +3,7 @@
 // Standalone Harness update, Doctor and read-only Git checks for this worktree stay available during a workflow.
 // Subagents (event.agent_id), stage runners (HARNESS_STAGE_EXECUTION_ID) and sessions outside a workflow worktree are untouched.
 import { readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
-import { isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import { isHarnessWorktree } from './claude-stage-dispatch.mjs';
 
 export const TOOL_LOCK_REASON = 'Run `node .harness/scripts/harness.mjs next`.';
@@ -101,6 +101,11 @@ export function isMaintenanceCheck(command, root) {
   if (typeof command !== 'string') return false;
   const bare = unquoted(command), words = tokens(command);
   if (bare === null || CHAINED.test(bare) || !words) return false;
+  const maintenanceFiles = ['.harness/internal-skills/harness-maintenance/GUIDE.md', '.codex/skills/harness-update/SKILL.md', '.claude/skills/harness-update/SKILL.md'];
+  const lockFiles = ['.harness/harness-lock.json', '.codex/harness-lock.json'];
+  const matches = (raw, paths) => paths.some((path) => resolve(root, raw) === resolve(root, path));
+  if (words[0] === 'cat' && words.length === 2) return matches(words[1], maintenanceFiles);
+  if (words[0] === 'test' && words[1] === '-f' && words.length === 3) return matches(words[2], lockFiles);
   if (words[0] === 'git') {
     const args = words.slice(1);
     return JSON.stringify(args) === JSON.stringify(['rev-parse', '--show-toplevel']) ||

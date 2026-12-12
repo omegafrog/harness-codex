@@ -232,6 +232,18 @@ test('installed consumer exposes the harness-update skill to Codex and Claude Co
     execFileSync('git', ['check-ignore', '-q', `${directory}/harness-update/SKILL.md`], { cwd: root });
   }
   assert.match(await readFile(join(root, '.codex/skills/harness-update/agents/openai.yaml'), 'utf8'), /display_name: "Harness Update"/);
+  await mkdir(join(root, '.io/runtime/orchestrator'), { recursive: true });
+  await writeFile(join(root, '.io/worktree.json'), JSON.stringify({ state: 'active', workspace: root }));
+  const statePath = join(root, '.io/runtime/orchestrator/state.json');
+  const state = JSON.stringify({ status: 'running', current_stage: 'requirements' });
+  await writeFile(statePath, state);
+  const { writeGuardDecision } = await import(join(root, '.harness/scripts/harness-write-guard.mjs'));
+  const env = { ...process.env }; delete env.HARNESS_STAGE_EXECUTION_ID;
+  for (const command of ['cat .harness/internal-skills/harness-maintenance/GUIDE.md', 'test -f .harness/harness-lock.json', 'npx --yes github:omegafrog/harness-codex update --project .', 'node .harness/scripts/harness-doctor.mjs --project . --json']) {
+    assert.equal(writeGuardDecision({ hook_event_name: 'PreToolUse', cwd: root, tool_name: 'exec_command', tool_input: { cmd: command } }, env), null, command);
+  }
+  await updateProject({ sourceRoot, targetRoot: root });
+  assert.equal(await readFile(statePath, 'utf8'), state, 'update preserves the running workflow');
   // Doctor reports setup as still missing here; only the skill-exposure and skill-declaration checks matter.
   const doctor = JSON.parse(spawnSync(process.execPath, [join(sourceRoot, 'bin/harness-doctor.mjs'), '--project', root, '--json'], { encoding: 'utf8' }).stdout);
   assert.equal(doctor.diagnostics.some(({ code }) => /skill_exposed|skill_declaration/.test(code)), false);

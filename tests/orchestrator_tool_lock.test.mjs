@@ -55,8 +55,9 @@ test('maintenance checks work while a workflow is active', async () => {
   const root = await worktree();
   const other = await mkdtemp(join(tmpdir(), 'tool-lock-other-'));
   try {
-    for (const command of ['git rev-parse --show-toplevel', 'git status --short --untracked-files=all', 'node .harness/scripts/harness-doctor.mjs --project . --json']) assert.equal(decide(root, 'Bash', bash(command)), null, command);
-    for (const command of ['git status --short; rm x', 'git reset --hard', `node .harness/scripts/harness-doctor.mjs --project ${other} --json`, 'node .harness/scripts/harness-doctor.mjs --json | sh']) assert.equal(decide(root, 'Bash', bash(command)), TOOL_LOCK_REASON, command);
+    for (const command of ['git rev-parse --show-toplevel', 'git status --short --untracked-files=all', 'node .harness/scripts/harness-doctor.mjs --project . --json', 'cat .harness/internal-skills/harness-maintenance/GUIDE.md', `cat ${root}/.codex/skills/harness-update/SKILL.md`, 'test -f .harness/harness-lock.json', 'test -f .codex/harness-lock.json']) assert.equal(decide(root, 'Bash', bash(command)), null, command);
+    for (const command of ['git status --short; rm x', 'git reset --hard', `node .harness/scripts/harness-doctor.mjs --project ${other} --json`, 'node .harness/scripts/harness-doctor.mjs --json | sh', 'cat .harness/internal-skills/harness-maintenance/GUIDE.md; rm x', 'cat src/app.js', 'test -f src/app.js']) assert.equal(decide(root, 'Bash', bash(command)), TOOL_LOCK_REASON, command);
+    assert.equal(decide(root, 'Read', { file_path: '.harness/internal-skills/harness-maintenance/GUIDE.md' }), null);
   } finally { await rm(root, { recursive: true, force: true }); await rm(other, { recursive: true, force: true }); }
 });
 
