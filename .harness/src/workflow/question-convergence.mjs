@@ -86,6 +86,15 @@ export function verifiedLateGapQuestions(questions, lateTitles, refs) {
   return matching.length === lateTitles.length && matching.every((question) => refs.has(gapRefKey(question.gap_ref)));
 }
 
+// A keep_asking reply stays authoritative across a failed finish attempt. The runner may retry
+// that exact execution, but must not replay the user ask or apply the choice to another stage.
+export function keptLateGapDecision(previousReply, stageId, executionId) {
+  return previousReply?.asked?.code === 'LATE_GAP_DECISION' &&
+    previousReply.asked.execution_id === executionId &&
+    previousReply.handled_as?.stage_id === stageId &&
+    previousReply.handled_as?.status === 'keep_asking';
+}
+
 // The refusal the orchestrator receives (finish exits non-zero, nothing recorded, the submitted output stays in place):
 // the user picks one choice and the orchestrator runs that choice's command.
 // A runner-owned execution (E2E finding 14) is not the user's to decide: the runner relaunches the worker with the refusal as

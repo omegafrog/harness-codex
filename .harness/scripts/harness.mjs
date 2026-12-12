@@ -15,7 +15,7 @@ import { resolveCommandContext } from '../src/workflow/cli-context.mjs';
 import { recheckRequirementsBeforeApproval, requirementsDefaults, requirementsRecheckFeedback } from '../src/workflow/requirements-document-gate.mjs';
 import { compactQuestions, continuesWithoutApproval } from '../src/workflow/stage-cli.mjs';
 import { waitingQuestions } from '../src/workflow/answer-text.mjs';
-import { lateQuestionsWorkerFeedback, verifiedLateGapQuestions } from '../src/workflow/question-convergence.mjs';
+import { keptLateGapDecision, lateQuestionsWorkerFeedback, verifiedLateGapQuestions } from '../src/workflow/question-convergence.mjs';
 import { highGapRefs } from '../src/workflow/requirements-document-gate.mjs';
 import { ownerStageChoices } from '../src/workflow/stage-reopen.mjs';
 import { nextReadyTicket } from '../src/workflow/tickets-json.mjs';
@@ -392,7 +392,18 @@ async function next() {
       }
     }
     if (existsSync(join(io, 'runtime/executions', executionId, 'output.json'))) {
-      const finished = native(['finish', '--execution-id', executionId]);
+      // keep_asking is an explicit decision to accept the already-submitted late questions.
+      // If the immediate finish in `reply` failed (for example on a validation bug), retain
+      // that decision and retry the same finish on `next` instead of presenting the same ask.
+      const previousReply = readJson(lastReplyPath);
+      const keptLateQuestions = keptLateGapDecision(previousReply, stageId, executionId);
+      const finished = native(['finish', '--execution-id', executionId, ...(keptLateQuestions ? ['--allow-late-questions', 'true'] : [])]);
+      if (finished.ok && keptLateQuestions) {
+        const pending = readJson(pendingPath);
+        if (pending?.code === 'LATE_GAP_DECISION' && pending.execution_id === executionId) {
+          try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ }
+        }
+      }
       if (!finished.ok && ['gate_error', 'repair_exhausted'].includes(finished.out?.status)) return relaunchAfterGate(stageId, executionId, finished.out);
       const refusal = finishRefusalOf(finished);
       // A submitted but invalid result cannot become valid by calling finish again. Close the

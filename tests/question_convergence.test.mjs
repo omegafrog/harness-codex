@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { tempDir } from './support/temp-dir.mjs';
 import { consumerWorkflow, stakeholderAnalysisDocument } from './support/consumer-workflow.mjs';
 import { STAGE_CONTRACT } from '../.harness/src/installer/stage-contract.mjs';
-import { classifyQuestions, clearQuestionRounds, evaluateQuestionConvergenceGate, lateQuestionsWorkerFeedback, questionConvergenceInstruction, readQuestionRounds, verifiedLateGapQuestions } from '../.harness/src/workflow/question-convergence.mjs';
+import { classifyQuestions, clearQuestionRounds, evaluateQuestionConvergenceGate, keptLateGapDecision, lateQuestionsWorkerFeedback, questionConvergenceInstruction, readQuestionRounds, verifiedLateGapQuestions } from '../.harness/src/workflow/question-convergence.mjs';
 import { highGapRefs } from '../.harness/src/workflow/requirements-document-gate.mjs';
 
 const STAGE = 'requirements';
@@ -181,6 +181,14 @@ async function gapReview(root, executionId, gaps) {
   await writeFile(join(root, '.io/runtime/executions', executionId, 'subagents.jsonl'), `${JSON.stringify({ event: 'SubagentStop', agent_type: 'requirements_gap_reviewer', recorded_at: '2026-01-01T00:00:00Z', result: JSON.stringify({ gaps }) })}\n`);
 }
 const gq = (title, biz, gap) => ({ ...q(title), gap_ref: { biz, gap } });
+
+test('a recorded keep_asking decision is reusable only for its exact late-gap execution', () => {
+  const recorded = { asked: { code: 'LATE_GAP_DECISION', execution_id: 'e3' }, handled_as: { status: 'keep_asking', stage_id: STAGE } };
+  assert.equal(keptLateGapDecision(recorded, STAGE, 'e3'), true);
+  assert.equal(keptLateGapDecision(recorded, STAGE, 'e4'), false);
+  assert.equal(keptLateGapDecision({ ...recorded, handled_as: { ...recorded.handled_as, status: 'stop' } }, STAGE, 'e3'), false);
+  assert.equal(keptLateGapDecision({ ...recorded, asked: { ...recorded.asked, code: 'OTHER_ASK' } }, STAGE, 'e3'), false);
+});
 
 test('missing review reference is repairable without defaulting a high-impact finding', async () => {
   const root = await workspace();

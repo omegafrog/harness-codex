@@ -179,7 +179,10 @@
                 },
                 "scope_effect": {
                   "type": "string",
-                  "enum": ["within", "extends"],
+                  "enum": [
+                    "within",
+                    "extends"
+                  ],
                   "description": "within = stays inside the request, attachments and recorded answers; extends = adds a capability they do not ask for (a new actor operation, automation, history, revert). Never recommend an extends option. Required of every option of a new requirements question."
                 },
                 "excludes": {
@@ -305,6 +308,34 @@
               null
             ],
             "description": "technology for a technical choice (every option then carries evidence citing stored knowledge Claims); visual_direction for a visual style choice (every option then carries desktop and mobile previews and the title names the comparison page); null otherwise."
+          },
+          "gap_ref": {
+            "type": "object",
+            "description": "The requirements_gap_reviewer gap this question asks about: `biz` and the 1-based position `gap` of that gap in the `gaps` of the latest gap review of this stage. A question citing a HIGH, within-request gap is not a late question (once per chain).",
+            "additionalProperties": false,
+            "required": [
+              "biz",
+              "gap"
+            ],
+            "properties": {
+              "biz": {
+                "type": "string",
+                "minLength": 1
+              },
+              "gap": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          "follows_from": {
+            "type": "array",
+            "description": "Question ids `<execution-id>:<n>` of earlier answered questions this question follows from. Omit for a question not raised by an answer.",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*:[0-9]+$"
+            },
+            "uniqueItems": true
           }
         }
       }
@@ -440,17 +471,37 @@
       "description": "Required with owner_stage: what the owner stage must add or change (the missing operation, call, row or decision and the evidence). null otherwise."
     },
     "rule_coverage": {
-      "type": ["array", "null"],
+      "type": [
+        "array",
+        "null"
+      ],
       "description": "tactical-design (domain-model section) only. completed / OK: one entry for every approved INV/EX rule of requirements.md, naming the Context ID, the model and a method that model declares. On a rerun of the stage (reopen or repair) list only the rules whose model or method the run added or changed; Harness carries the other entries from the previous completed result. Otherwise null.",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["rule_id", "context", "model", "method"],
+        "required": [
+          "rule_id",
+          "context",
+          "model",
+          "method"
+        ],
         "properties": {
-          "rule_id": { "type": "string", "minLength": 1 },
-          "context": { "type": "string", "minLength": 1 },
-          "model": { "type": "string", "minLength": 1 },
-          "method": { "type": "string", "minLength": 1 }
+          "rule_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "context": {
+            "type": "string",
+            "minLength": 1
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1
+          },
+          "method": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       }
     },

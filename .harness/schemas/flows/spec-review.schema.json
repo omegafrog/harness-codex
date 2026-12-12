@@ -219,6 +219,34 @@
           "rationale": {
             "type": "string",
             "minLength": 1
+          },
+          "gap_ref": {
+            "type": "object",
+            "description": "The requirements_gap_reviewer gap this question asks about: `biz` and the 1-based position `gap` of that gap in the `gaps` of the latest gap review of this stage. A question citing a HIGH, within-request gap is not a late question (once per chain).",
+            "additionalProperties": false,
+            "required": [
+              "biz",
+              "gap"
+            ],
+            "properties": {
+              "biz": {
+                "type": "string",
+                "minLength": 1
+              },
+              "gap": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          "follows_from": {
+            "type": "array",
+            "description": "Question ids `<execution-id>:<n>` of earlier answered questions this question follows from. Omit for a question not raised by an answer.",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*:[0-9]+$"
+            },
+            "uniqueItems": true
           }
         }
       }

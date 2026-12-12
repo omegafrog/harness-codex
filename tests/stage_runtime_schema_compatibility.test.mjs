@@ -19,6 +19,7 @@ const readJson = async (path) => JSON.parse(await readFile(path, 'utf8'));
 
 test('flow schemas expose only the questions array', async () => {
   const files = await readdir(join(schemas, 'flows'));
+  const canonicalQuestion = await readJson(join(schemas, 'question.schema.json'));
   for (const file of files.filter((name) => name.endsWith('.schema.json'))) {
     const schema = await readJson(join(schemas, 'flows', file));
     assert.equal(Object.hasOwn(schema.properties, 'question'), false, file);
@@ -27,7 +28,21 @@ test('flow schemas expose only the questions array', async () => {
     const item = schema.properties.questions.items;
     assert.ok(item.required.includes('title'), file);
     assert.equal(Object.hasOwn(item.properties, 'question'), false, file);
+    for (const key of ['gap_ref', 'follows_from']) assert.deepEqual(item.properties[key], canonicalQuestion.properties[key], `${file}: ${key} uses the canonical question contract`);
   }
+});
+
+test('the strict flow result validator accepts a question citing a reviewed gap', async () => {
+  const schema = await readJson(join(schemas, 'flows/common.schema.json'));
+  const item = schema.properties.questions.items;
+  const question = {
+    question_id: 'requirements-1:2', title: '저장 실패 때 무엇을 보여 줄까요?',
+    gap_ref: { biz: 'BIZ-01', gap: 1 }, follows_from: ['requirements-1:1'],
+    options: [{ id: 'a', label: '실패 안내', consequence: '실패 상태를 알린다' }, { id: 'b', label: '그대로 둔다', consequence: '화면을 유지한다' }],
+    recommended_option_id: 'a', rationale: '결과를 정해야 한다',
+  };
+  const validated = validateOutputFormat(question, item);
+  assert.equal(validated.valid, true, JSON.stringify(validated.errors));
 });
 
 test('generated output schemas expose questions without a singular result field', async () => {
