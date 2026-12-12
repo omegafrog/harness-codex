@@ -15,7 +15,8 @@ import { resolveCommandContext } from '../src/workflow/cli-context.mjs';
 import { recheckRequirementsBeforeApproval, requirementsDefaults, requirementsRecheckFeedback } from '../src/workflow/requirements-document-gate.mjs';
 import { compactQuestions, continuesWithoutApproval } from '../src/workflow/stage-cli.mjs';
 import { waitingQuestions } from '../src/workflow/answer-text.mjs';
-import { lateQuestionsWorkerFeedback } from '../src/workflow/question-convergence.mjs';
+import { lateQuestionsWorkerFeedback, verifiedLateGapQuestions } from '../src/workflow/question-convergence.mjs';
+import { highGapRefs } from '../src/workflow/requirements-document-gate.mjs';
 import { ownerStageChoices } from '../src/workflow/stage-reopen.mjs';
 import { nextReadyTicket } from '../src/workflow/tickets-json.mjs';
 import { FRONTEND_DESIGN_OWNER, awaitsFrontendDesign, frontendDesignCompleted } from '../src/workflow/frontend-design-handoff.mjs';
@@ -398,7 +399,16 @@ async function next() {
       // rejected execution and give the next worker the precise schema errors, with the same
       // bounded retry policy as other gate rejections. Keep the original output as evidence.
       if (!finished.ok && refusal?.code === 'FORMAT_ERROR') return relaunchAfterGate(stageId, executionId, { error: `FORMAT_ERROR: ${refusal.errors_text || JSON.stringify(refusal.errors || [])}` });
-      if (!finished.ok && refusal?.code === 'LATE_QUESTIONS') return relaunchAfterGate(stageId, executionId, { error: lateQuestionsWorkerFeedback(refusal.late_questions?.late_titles), late_titles: refusal.late_questions?.late_titles });
+      if (!finished.ok && refusal?.code === 'LATE_QUESTIONS') {
+        const refs = stageId === 'requirements' ? [...await highGapRefs({ root, executionId }).catch(() => new Set())] : [];
+        const output = readJson(join(io, 'runtime/executions', executionId, 'output.json'));
+        const questions = output?.result?.questions || [];
+        const titles = refusal.late_questions?.late_titles || [];
+        if (verifiedLateGapQuestions(questions, titles, new Set(refs))) {
+          return ask({ stage_id: stageId, code: 'LATE_GAP_DECISION', execution_id: executionId, failure_class: FAILURE_CLASS.USER_DECISION, summary: `독립 검토에서 확인된 중요 미결정 사항의 추가 질문 예외를 이미 사용했습니다. 다음 질문을 계속 받으시겠습니까? ${titles.join('; ')}`, questions: [{ question_id: 'late-gap', title: '중요 미결정 사항의 질문을 계속 받을까요?', options: [{ id: 'keep_asking', label: '질문 계속 받기' }, { id: 'stop', label: '중단' }] }], instruction: 'Show the question and options in Korean; use reply --intent keep_asking or --intent stop after the user decides.' });
+        }
+        return relaunchAfterGate(stageId, executionId, { error: lateQuestionsWorkerFeedback(refusal.late_questions?.late_titles, refs), late_titles: refusal.late_questions?.late_titles });
+      }
       // A worker-owned refusal the in-session repair did not clear relaunches the stage like a gate rejection, so the
       // per-stage cap ends in a user ask instead of an endless runner recover (E2E finding 15).
       if (!finished.ok && refusal?.code && WORKER_REPAIRABLE.has(refusal.code)) return relaunchAfterGate(stageId, executionId, { error: `${refusal.code}: ${refusal.error || refusal.why || 'finish refused the result'}` });
@@ -607,6 +617,17 @@ async function reply(rawArgs) {
   const args = checked.args;
   if (asked?.code === WORKTREE_CHOICE) return replyWorktreeChoice(asked, args);
   if (asked?.code === FRONTEND_DESIGN_HANDOFF) return replyFrontendDesign(asked, args);
+  if (asked?.code === 'LATE_GAP_DECISION') {
+    const reply = replyOf(args);
+    const intent = reply.intent === 'choices' ? reply.choices?.find((choice) => choice.question_id === 'late-gap')?.option_id : reply.intent;
+    if (intent !== 'keep_asking' && intent !== 'stop') return recover('REPLY_INTENT_REQUIRED', 'This decision takes --intent keep_asking or --intent stop.', 'Ask the user again, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent keep_asking|stop`.');
+    writeJson(lastReplyPath, { at: new Date().toISOString(), asked, reply: replyOf(args), handled_as: { status: intent, stage_id: asked.stage_id } });
+    if (intent === 'stop') { try { writeFileSync(pendingPath, 'null\n'); } catch {} return recover('STOPPED_BY_USER', 'The user paused before the additional questions.', 'Tell the user the workflow is paused.'); }
+    const finished = native(['finish', '--execution-id', asked.execution_id, '--allow-late-questions', 'true']);
+    if (!finished.ok) return recover('FINISH_FAILED', finished.out?.message || finished.error);
+    try { writeFileSync(pendingPath, 'null\n'); } catch {}
+    return afterFinish(asked.stage_id, finished.out);
+  }
   // A generic unblock ask saved for the frontend-design handoff is never relaunched as-is; the runner's handoff ask is returned.
   if (asked?.stage_id === 'interface' && asked.code === 'DEPENDENCY_INCOMPLETE') { const handoff = frontendDesignStep(readState()); if (handoff) return handoff; }
   if (asked?.code === 'GATE_REPAIR_EXHAUSTED') {

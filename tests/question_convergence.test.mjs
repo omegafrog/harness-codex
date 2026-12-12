@@ -7,7 +7,8 @@ import { spawnSync } from 'node:child_process';
 import { tempDir } from './support/temp-dir.mjs';
 import { consumerWorkflow, stakeholderAnalysisDocument } from './support/consumer-workflow.mjs';
 import { STAGE_CONTRACT } from '../.harness/src/installer/stage-contract.mjs';
-import { classifyQuestions, clearQuestionRounds, evaluateQuestionConvergenceGate, readQuestionRounds } from '../.harness/src/workflow/question-convergence.mjs';
+import { classifyQuestions, clearQuestionRounds, evaluateQuestionConvergenceGate, lateQuestionsWorkerFeedback, questionConvergenceInstruction, readQuestionRounds, verifiedLateGapQuestions } from '../.harness/src/workflow/question-convergence.mjs';
+import { highGapRefs } from '../.harness/src/workflow/requirements-document-gate.mjs';
 
 const STAGE = 'requirements';
 const q = (title, follows_from) => ({ question_id: title, title, ...(follows_from ? { follows_from } : {}) });
@@ -180,6 +181,27 @@ async function gapReview(root, executionId, gaps) {
   await writeFile(join(root, '.io/runtime/executions', executionId, 'subagents.jsonl'), `${JSON.stringify({ event: 'SubagentStop', agent_type: 'requirements_gap_reviewer', recorded_at: '2026-01-01T00:00:00Z', result: JSON.stringify({ gaps }) })}\n`);
 }
 const gq = (title, biz, gap) => ({ ...q(title), gap_ref: { biz, gap } });
+
+test('missing review reference is repairable without defaulting a high-impact finding', async () => {
+  const root = await workspace();
+  await chain(root, ['e1', 'e2', 'e3']);
+  await answered(root, 'e2', ['e1:1']);
+  await answered(root, 'e3', ['e2:1']);
+  await gapReview(root, 'e3', [{ biz: 'BIZ-01', impact: 'high', scope: 'within', gap: '저장 실패' }]);
+  assert.equal((await evaluateQuestionConvergenceGate({ root, input: input('e2'), envelope: waiting([q('late')]) })).ok, true);
+  const refused = await evaluateQuestionConvergenceGate({ root, input: input('e3'), envelope: waiting([q('저장 실패')]) });
+  assert.equal(refused.error.code, 'LATE_QUESTIONS');
+  const refs = [...await highGapRefs({ root, executionId: 'e3' })];
+  assert.deepEqual(refs, ['BIZ-01#1']);
+  assert.match(lateQuestionsWorkerFeedback(['저장 실패'], refs), /BIZ-01#1/);
+  assert.match(lateQuestionsWorkerFeedback([], refs), /HIGH findings cannot be defaulted or downgraded/);
+  assert.match(lateQuestionsWorkerFeedback([], refs), /Never invent a reference/);
+  assert.match(questionConvergenceInstruction(refused), /Never default or downgrade a verified HIGH/);
+  assert.equal(verifiedLateGapQuestions([gq('저장 실패', 'BIZ-01', 1)], ['저장 실패'], new Set(refs)), true);
+  assert.equal(verifiedLateGapQuestions([gq('저장 실패', 'BIZ-01', 2)], ['저장 실패'], new Set(refs)), false);
+  assert.equal(verifiedLateGapQuestions([q('저장 실패')], ['저장 실패'], new Set(refs)), false);
+  assert.equal((await evaluateQuestionConvergenceGate({ root, input: input('e3'), envelope: waiting([gq('저장 실패', 'BIZ-01', 1)]) })).ok, true);
+});
 
 test('a question citing a HIGH within-request reviewer gap by gap_ref passes once beyond the late limit; the next gap round is late again', async () => {
   const root = await workspace();
