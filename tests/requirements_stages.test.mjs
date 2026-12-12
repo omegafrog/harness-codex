@@ -408,7 +408,9 @@ test('the requirements stages run in order as workflow stages and the tactical d
   assert.ok(fixing.prepared.input.input_refs.some((reference) => reference.path === 'CONTEXT.md'), 'requirements receives the glossary');
   const assignment = await readFile(fixing.started.assignment_path, 'utf8');
   assert.ok(assignment.includes(`- input_path: ${relative(workspace, fixing.started.input_path)}`), 'the installed stage assignment gives the exact request input path');
-  assert.ok(!assignment.includes('- requirements_draft_path:') && !assignment.includes('- document_draft_root:'), 'ADR-016 D2: the worker writes the canonical requirements directly');
+  assert.ok(assignment.includes(`- requirements_draft_path: ${fixing.started.requirements_draft_path}`), 'the worker receives the current execution draft path');
+  assert.ok(assignment.includes(`- document_draft_root: ${relative(workspace, fixing.started.document_draft_root)}`), 'the worker writes under the execution-specific draft root');
+  assert.equal(await readFile(fixing.started.requirements_draft_path, 'utf8'), await readFile(join(workspace, requirements), 'utf8'), 'a new draft starts from the canonical requirements document');
   await flow.submitStage(fixing, {
     files: { 'CONTEXT.md': '# 프로젝트 컨텍스트\n\n| Post | 게시글 (커뮤니티) |\n', [requirements]: '# 요구사항 명세\n\n- 상태: fixed\n\n### 1.1 바운디드 컨텍스트\n\n| BC | 포함 SD·BIZ | 책임 | 소유 규칙·데이터 | 근거 | 비교한 대안 |\n|---|---|---|---|---|---|\n| 커뮤니티 | SD-01(BIZ-01) | 글 삭제 | INV-01 | 기존 컨텍스트 확장 | 분리 안 |\n\n- INV-01 작성자가 글을 삭제한다.\n- 이벤트 흐름:\n\n  | 순서 | 이벤트 ID | 도메인 이벤트 | 공통 ID |\n  |---|---|---|---|\n  | 1 | EVT-01 | 글이 삭제됨 | - |\n', 'CONTEXT-MAP.md': '# 컨텍스트 맵\n\n| Bounded Context | Context ID | 책임 | 주 입력 | 주 출력 | 비고 |\n|---|---|---|---|---|---|\n| 커뮤니티 | community | 글 삭제 | 삭제 요청 | 게시글이 삭제됨 | accepted-target, SD-01 core |\n' },
     artifacts: [artifact(requirements, 'requirements'), artifact('CONTEXT-MAP.md', 'context_map'), artifact('CONTEXT.md', 'glossary')],
@@ -597,7 +599,7 @@ test('installed requirements ENVIRONMENT_UNAVAILABLE retry carries the real answ
   const first = await beginStage('requirements');
   const answer = [{ question_id: `${first.prepared.input.execution_id}:1`, answer: 'a' }];
   await writeFile(join(dirname(first.started.output_path), 'answers.json'), `${JSON.stringify(answer)}\n`);
-  const draft = join(workspace, specPath('requirements.md'));
+  const draft = first.started.requirements_draft_path;
   await writeFile(draft, '# current draft with answer a\n');
   await submitStage(first, { status: 'blocked', code: 'ENVIRONMENT_UNAVAILABLE', summary: 'reviewer input unavailable', expectCommit: false });
   assert.equal(JSON.parse(finishStage(first).stdout).status, 'blocked');
@@ -605,7 +607,8 @@ test('installed requirements ENVIRONMENT_UNAVAILABLE retry carries the real answ
   const retry = await beginStage('requirements', { extraArgs: ['--feedback', 'retry after environment block'] });
   const answersPath = join(dirname(retry.started.output_path), 'answers.json');
   assert.deepEqual(JSON.parse(await readFile(answersPath, 'utf8')), answer, 'the blocked execution answer batch is copied into the fresh attempt');
-  assert.equal(retry.prepared.input.context.previous_document_draft_root, undefined, 'ADR-016 D2: no draft root is carried');
+  assert.equal(retry.prepared.input.context.previous_document_draft_root, join(workspace, '.io/runtime/executions', first.prepared.input.execution_id, 'document-drafts', 'workspace'), 'the retry receives the previous execution draft root');
+  assert.equal(retry.prepared.input.context.document_draft_root, join(workspace, '.io/runtime/executions', retry.prepared.input.execution_id, 'document-drafts', 'workspace'), 'the retry receives a fresh execution draft root');
   assert.equal(await readFile(draft, 'utf8'), '# current draft with answer a\n', 'the directly written requirements remain unchanged');
 });
 

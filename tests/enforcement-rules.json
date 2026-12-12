@@ -40,8 +40,8 @@
     {
       "id": "ENF-003",
       "section": "공통",
-      "rule": "stage 작업자는 자신이 소유한 문서를 정본 경로에 직접 쓴다(ADR-016 D2). `harness-write-guard.mjs`의 PreToolUse 검사가 stage 소유가 아닌 경로를 거부하고 `write-structure.mjs`가 쓰는 시점에 구조를 검사한다(D6). `start`가 변경 파일 baseline을 기록하고, `finish`가 `unownedStageChanges`로 시작 이후 바뀐 문서 중 다른 stage 소유인 것을 `stage_document_ownership_check`로 거부한다.",
-      "enforcement": "stage 작업자는 자신이 소유한 문서를 정본 경로에 직접 쓴다(ADR-016 D2). `harness-write-guard.mjs`의 PreToolUse 검사가 stage 소유가 아닌 경로를 거부하고 `write-structure.mjs`가 쓰는 시점에 구조를 검사한다(D6). `start`가 변경 파일 baseline을 기록하고, `finish`가 `unownedStageChanges`로 시작 이후 바뀐 문서 중 다른 stage 소유인 것을 `stage_document_ownership_check`로 거부한다. 별도 작성 에이전트(`stage_document_writer`)와 그 명령은 없고, 폐기된 명령은 `next`를 가리키는 오류를 낸다. D2 이전에 시작한 실행의 draft는 `finish`가 `stageDocumentBatch`·`writeStageDocumentBatch`로 한 번 반영한다. `tests/direct_stage_writes.test.mjs`가 검사한다. 작성된 문장의 품질은 리뷰와 사용자가 판단한다.",
+      "rule": "stage 작업자는 자신이 소유한 문서를 정본 경로에 직접 쓴다(ADR-016 D2). 단, requirements는 독립 검토를 위해 실행별 draft에 쓰고 gate 통과 후 runner가 정본에 반영한다. `harness-write-guard.mjs`의 PreToolUse 검사가 stage 소유가 아닌 경로를 거부하고 `write-structure.mjs`가 쓰는 시점에 구조를 검사한다(D6). `start`가 변경 파일 baseline을 기록하고, `finish`가 `unownedStageChanges`로 시작 이후 바뀐 문서 중 다른 stage 소유인 것을 `stage_document_ownership_check`로 거부한다.",
+      "enforcement": "stage 작업자는 자신이 소유한 문서를 정본 경로에 직접 쓴다(ADR-016 D2). requirements만 독립 검토를 위해 실행별 draft에 쓰고 gate 통과 후 runner가 정본에 반영한다. `harness-write-guard.mjs`의 PreToolUse 검사가 stage 소유가 아닌 경로를 거부하고 `write-structure.mjs`가 쓰는 시점에 구조를 검사한다(D6). `start`가 변경 파일 baseline을 기록하고, `finish`가 `unownedStageChanges`로 시작 이후 바뀐 문서 중 다른 stage 소유인 것을 `stage_document_ownership_check`로 거부한다. 별도 작성 에이전트(`stage_document_writer`)와 그 명령은 없고, 폐기된 명령은 `next`를 가리키는 오류를 낸다. D2 이전에 시작한 실행의 draft는 `finish`가 `stageDocumentBatch`·`writeStageDocumentBatch`로 한 번 반영한다. `tests/direct_stage_writes.test.mjs`가 검사한다. 작성된 문장의 품질은 리뷰와 사용자가 판단한다.",
       "control": {
         "kind": "guide",
         "method": "computational"

@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 import { withFix } from '../src/workflow/gate-error.mjs';
 import { constants, existsSync, statSync } from 'node:fs';
-import { open, rename, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, open, rename, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { assertWorkspaceTarget } from '../../.harness/src/eval/case-workspace.mjs';
 import { spawnSync } from 'node:child_process';
-import { isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cliSession } from '../../.harness/src/workflow/cli-session.mjs';
 import { resolveCommandContext } from '../../.harness/src/workflow/cli-context.mjs';
@@ -31,6 +31,27 @@ const errorContext = { script: 'native-stage', action: undefined, executionId: u
 const PROCESS_EVIDENCE_LIMIT = 64 * 1024;
 const SPAWN_REFUSALS = new Set(['E2BIG', 'EACCES', 'ENOENT', 'ENOTDIR', 'EPERM']);
 const validExecutionId = (id) => typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(id);
+
+async function prepareRequirementsDraft({ root, paths, input, requirementsPath }) {
+  if (typeof requirementsPath !== 'string' || isAbsolute(requirementsPath) || requirementsPath.split(/[\\/]/).includes('..')) {
+    throw new Error('Invalid canonical requirements document path');
+  }
+  const draftRoot = input.context.document_draft_root || join(paths.directory, 'document-drafts', 'workspace');
+  const draftPath = input.context.requirements_draft_path || join(draftRoot, requirementsPath);
+  const existingDraft = await lstat(draftPath).then((info) => info.isFile() && !info.isSymbolicLink(), (error) => {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  });
+  if (!existingDraft) {
+    const previousRoot = input.context?.previous_document_draft_root;
+    const source = previousRoot ? join(previousRoot, requirementsPath) : join(root, requirementsPath);
+    const sourceInfo = await lstat(source).catch((error) => { if (error.code === 'ENOENT') return null; throw error; });
+    if (!sourceInfo?.isFile() || sourceInfo.isSymbolicLink()) throw new Error(`Requirements draft source is missing or invalid: ${source}`);
+    await mkdir(dirname(draftPath), { recursive: true });
+    await copyFile(source, draftPath);
+  }
+  return { root: draftRoot, path: draftPath };
+}
 
 const reviewedDocuments = (skill) => ['to-ticket', 'sync-contracts'].includes(skill);
 const reviewScope = (skill, planSetId) => `${skill === 'to-ticket' ? 'plan' : 'contracts'}-${planSetId}`;
@@ -405,6 +426,8 @@ try {
     const guide = [`.harness/internal-skills/${input.skill}/GUIDE.md`, `.codex/skills/${input.skill}/SKILL.md`, `.claude/skills/${input.skill}/SKILL.md`].find((path) => existsSync(join(root, path)));
     if (!guide) throw new Error(`Skill instruction is missing: ${input.skill}`);
     const { profile, sandbox } = await resolveAgentSandbox({ root, input, workflow, stage });
+    const requirementsDraft = input.skill === 'requirements' && input.context?.workspace?.documents?.requirements
+      ? await prepareRequirementsDraft({ root, paths, input, requirementsPath: input.context.workspace.documents.requirements }) : null;
     // ADR-016 D5: a plan set whose requirements.md has BIZ items and no requirements.json migrates once, before the baseline.
     const { REQUIREMENTS_STAGES } = await import('../../.harness/src/workflow/worktree-stages.mjs');
     const requirementsMigrated = REQUIREMENTS_STAGES.includes(input.skill) && planSetId
@@ -419,6 +442,7 @@ try {
     try { await recordExecutionState({ root, input, binding, status: 'running', nativeClaim: true }); }
     catch (error) { if (browserEnvironment) await releaseStageBrowserEnvironment(paths.directory); throw error; }
     const started = { execution_id: id, workspace: root, input_path: await executionInputAbsolutePath(root, id), guide: join(root, guide), schema_path: paths.files.schema, output_path: paths.files.raw, agent_profile: agentProfile, sandbox, binding,
+      ...(requirementsDraft ? { document_draft_root: requirementsDraft.root, requirements_draft_path: requirementsDraft.path } : {}),
       ...(stageCovers(input.skill, 'requirements-fix') && input.context?.previous_document_draft_root ? { previous_document_draft_root: input.context.previous_document_draft_root } : {}),
       ...(existsSync(paths.files.answers) ? { answers_path: paths.files.answers } : {}),
       ...(browserEnvironment ? { browser_environment_path: browserEnvironment.path } : {}),
