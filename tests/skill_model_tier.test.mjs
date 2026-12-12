@@ -256,7 +256,7 @@ test('a review request can name any skill that declares a tier and the generated
     // writeOutputSchema reads the return schemas under the root, so give the fixture a copy of the two it needs.
     const schemas = join(sourceRoot, '.harness/schemas');
     await mkdir(join(root, '.harness/schemas/flows'), { recursive: true });
-    for (const name of ['return.schema.json', 'flows/common.schema.json']) await writeFile(join(root, '.harness/schemas', name), await readFile(join(schemas, name)));
+    for (const name of ['return.schema.json', 'question.schema.json', 'flows/common.schema.json']) await writeFile(join(root, '.harness/schemas', name), await readFile(join(schemas, name)));
     await mkdir(join(root, '.codex/skills/main'), { recursive: true });
     await writeFile(join(root, '.codex/skills/main/SKILL.md'), '---\nname: main\nmain_session: true\n---\n');
     const path = join(root, 'schema.json');

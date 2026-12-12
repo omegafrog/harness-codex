@@ -10,7 +10,7 @@ import { runDoctor } from '../.harness/src/doctor/doctor.mjs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { bindNativeReviewer } from './support/native-reviewer.mjs';
-import { writeOutputSchema } from '../.harness/src/workflow/output-schema.mjs';
+import { validateOutputFormat, writeOutputSchema } from '../.harness/src/workflow/output-schema.mjs';
 import { TACTICAL_DESIGN_STAGES } from '../.harness/src/workflow/worktree-stages.mjs';
 
 const schemas = '.harness/schemas';
@@ -50,6 +50,14 @@ test('generated output schemas expose questions without a singular result field'
       const item = schema.properties.result.properties.questions.items;
       assert.ok(item.required.includes('title'));
       assert.equal(Object.hasOwn(item.properties, 'question'), false);
+      const canonicalQuestion = await readJson(join(schemas, 'question.schema.json'));
+      for (const key of ['gap_ref', 'follows_from']) assert.deepEqual(item.properties[key], canonicalQuestion.properties[key], `${skill}: ${key} follows question.schema.json`);
+      const option = (id) => ({ id, label: id, consequence: id, effect: id, example: id, excludes: [], evidence: [], ...(skill === 'requirements-fix' ? { scope_effect: 'within' } : {}) });
+      const validReference = { question_id: 'check:1', title: 'Decision', options: [option('a'), option('b')], recommended_option_id: 'a', rationale: 'Because', decision_kind: null, context: { settled_rules: ['Rule'], why_now: 'Needed now' } };
+      const validCheck = validateOutputFormat({ ...validReference, follows_from: ['earlier-run:2'], gap_ref: { biz: 'BIZ-1', gap: 1 } }, item);
+      assert.equal(validCheck.valid, true, JSON.stringify(validCheck.errors));
+      assert.equal(validateOutputFormat({ ...validReference, follows_from: ['not-a-question-id'] }, item).valid, false);
+      assert.equal(validateOutputFormat({ ...validReference, gap_ref: { biz: 'BIZ-1', gap: 0 } }, item).valid, false);
     }
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -66,6 +74,14 @@ test('reusing an execution schema accepts the previous artifact shape and refuse
     const artifacts = schema.properties.result.properties.artifacts;
     assert.deepEqual(artifacts.items.required, ['base', 'path', 'kind']);
     assert.match(artifacts.items.description, /runner fingerprints artifacts/);
+    const questionItem = schema.properties.result.properties.questions.items;
+    assert.ok(questionItem.properties.gap_ref);
+    assert.ok(questionItem.properties.follows_from);
+    delete questionItem.properties.gap_ref;
+    delete questionItem.properties.follows_from;
+    await writeFile(path, JSON.stringify(schema));
+    await writeOutputSchema(options);
+    assert.deepEqual(await readJson(path), schema, 'a prepared execution retains its earlier optional question contract');
     artifacts.items = (await readJson(join(schemas, 'flows/common.schema.json'))).properties.artifacts.items;
     await writeFile(path, JSON.stringify(schema));
     await writeOutputSchema(options);
@@ -184,6 +200,9 @@ test('installed stage accepts changed documents while preserving review snapshot
     await writeInstalledOutputSchema({ root, input: { execution_id: 'installed-claude', skill: 'requirements-fix' }, prefix: 'runtime/executions/installed-claude', path: installedSchemaPath, provider: 'claude-code' });
     const installedSchema = await readJson(installedSchemaPath);
     assert.match(installedSchema.properties.status.description, /Keep status and code paired/);
+    const installedQuestion = installedSchema.properties.result.properties.questions.items;
+    assert.ok(installedQuestion.properties.gap_ref);
+    assert.ok(installedQuestion.properties.follows_from);
     const reviewSchema = installedSchema.properties.result.properties.review_request.anyOf.find((item) => item.type === 'object');
     assert.ok(reviewSchema.properties.skill.enum.includes('spec-review'));
     assert.ok(reviewSchema.properties.skill.enum.includes('plan-review'));

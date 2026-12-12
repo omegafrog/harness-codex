@@ -32,6 +32,8 @@ export async function writeOutputSchema({ root, input, prefix, path, provider = 
   const resultSchema = flow === 'workflow-compose' ? 'workflow-compose-result.schema.json' : `flows/${['spec-review', 'plan-review'].includes(flow) ? flow : 'common'}.schema.json`;
   schema.properties.result = JSON.parse(await readFile(join(directory, resultSchema), 'utf8'));
   const result = schema.properties.result.properties;
+  // question.schema.json is the canonical question contract; flow result schemas only own the array constraints.
+  if (result.questions) result.questions.items = JSON.parse(await readFile(join(directory, 'question.schema.json'), 'utf8'));
   delete result.execution_id;
   schema.properties.result.required = schema.properties.result.required.filter((key) => key !== 'execution_id');
   delete result.commit_sha;
@@ -103,6 +105,12 @@ export async function writeOutputSchema({ root, input, prefix, path, provider = 
     const info = await lstat(path);
     if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1) throw new Error('Output schema must be a regular unshared file');
     const existing = JSON.parse(await readFile(path, 'utf8'));
+    // Prepared executions keep the question contract they started with; these two fields were added later and remain optional.
+    const existingQuestion = existing.properties?.result?.properties?.questions?.items;
+    const nextQuestion = outputSchema.properties?.result?.properties?.questions?.items;
+    for (const key of ['gap_ref', 'follows_from']) {
+      if (nextQuestion?.properties?.[key] && !existingQuestion?.properties?.[key]) delete nextQuestion.properties[key];
+    }
     // A run prepared before rule_coverage existed keeps its schema, and the domain model gate then asks for no coverage.
     if (flow === 'tactical-design' && !existing.properties?.result?.properties?.rule_coverage) {
       delete outputSchema.properties.result.properties.rule_coverage;
@@ -125,7 +133,7 @@ export function validateOutputFormat(value, schema) {
   const check = (item, shape, path) => {
     const errors = [];
     const add = (rule, expected, actual = item) => errors.push({ path, rule, expected, value: actual === undefined ? null : actual, ...(actual === undefined ? { missing: true } : {}) });
-    const allowed = new Set(['$schema', 'type', 'const', 'enum', 'required', 'properties', 'additionalProperties', 'items', 'minLength', 'pattern', 'oneOf', 'anyOf', 'minItems', 'maxItems', 'uniqueItems', 'description', 'title']);
+    const allowed = new Set(['$schema', 'type', 'const', 'enum', 'required', 'properties', 'additionalProperties', 'items', 'minLength', 'minimum', 'pattern', 'oneOf', 'anyOf', 'minItems', 'maxItems', 'uniqueItems', 'description', 'title']);
     for (const key of Object.keys(shape)) if (!allowed.has(key)) throw new Error(`Unsupported schema constraint: ${key}`);
     for (const key of ['anyOf', 'oneOf']) if (shape[key]) {
       const branches = shape[key].map((branch) => check(item, branch, path));
@@ -145,6 +153,7 @@ export function validateOutputFormat(value, schema) {
       if (shape.minLength && item.length < shape.minLength) add('minLength', shape.minLength);
       if (shape.pattern && !new RegExp(shape.pattern).test(item)) add('pattern', shape.pattern);
     }
+    if (typeof item === 'number' && shape.minimum !== undefined && item < shape.minimum) add('minimum', shape.minimum);
     if (type === 'object') {
       for (const key of shape.required || []) if (!Object.hasOwn(item, key)) errors.push({ path: `${path}.${key}`, rule: 'required', expected: true, value: null, missing: true });
       for (const [key, value] of Object.entries(item)) {
