@@ -437,12 +437,16 @@ async function next() {
         if (latest?.current_stage !== stageId || active?.execution_id !== executionId ||
             active.status !== 'running' || active.native_agent_id !== bound.native_agent_id ||
             existsSync(join(io, 'runtime/executions', executionId, 'output.json'))) return next();
+        // A lost host is a stale running claim, not another failed worker attempt.
+        // Takeover rechecks liveness and preserves the interrupted execution before relaunching.
+        if (failure.abandoned) return takeOver();
         return repairWorker(stageId, bound, failure);
       }
       const worker = await port?.workerEndedOutcome?.({ root, parentSessionId: bound.native_agent_session_id || current.orchestrator_session_id, entry: bound });
       if (worker?.status === 'completed') {
-        return workerReturn({ stage_id: stageId, execution_id: executionId, agent_id: bound.native_agent_id,
-          instruction: 'The existing worker completed. Ask it to submit its result using the existing receive command, then run next.' });
+        const received = native(['receive', '--execution-id', executionId, '--agent-id', bound.native_agent_id]);
+        if (received.ok) return next();
+        return recover('RECEIVE_FAILED', received.out?.message || received.error);
       }
       return { kind: 'wait', execution_id: executionId, stage_id: stageId };
     }

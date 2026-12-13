@@ -1,6 +1,6 @@
 import { realpath } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { findCodexChildByToken, readNativeCodexOutcome, readRolloutMetadata, readTranscriptEntries, resolveNativeCodexThread } from '../workflow/native-context.mjs';
+import { findCodexChildByToken, readNativeCodexOutcome, readNativeCodexSubmission, readRolloutMetadata, readTranscriptEntries, resolveNativeCodexThread } from '../workflow/native-context.mjs';
 import { transcriptInUse } from '../workflow/requirements-restart.mjs';
 import { workerTranscriptQuiet } from '../workflow/stage-worker-policy.mjs';
 import { findRollout } from './codex-rollouts.mjs';
@@ -21,8 +21,10 @@ export async function workerEndedOutcome({ root, parentSessionId, entry }) {
   return { status: outcome.status, reason: outcome.error || 'Native agent was interrupted by the host', error: outcome.error || null };
 }
 
-export async function verifyPreviousRunEnded({ root, state, entry, selfOwned, hasRejectedOutput }) {
-  const parent = state.orchestrator_session_id;
+export async function verifyPreviousRunEnded({ root, state, entry, selfOwned, callerSessionId, hasRejectedOutput }) {
+  const parent = entry.native_agent_session_id || state.orchestrator_session_id;
+  if (parent !== state.orchestrator_session_id && !(state.previous_orchestrator_session_ids || []).includes(parent)) throw stopped('the worker conversation is not a recorded orchestrator');
+  selfOwned = selfOwned && parent === callerSessionId;
   if (!UUID.test(parent || '')) throw stopped('the recorded orchestrator conversation has no Codex session id');
   const found = await findRollout(sessionsDirectory(), parent);
   if (!found) throw stopped('the orchestrator transcript was not found');
@@ -55,10 +57,16 @@ export async function verifyPreviousRunEnded({ root, state, entry, selfOwned, ha
   const spawn = agentMetadata?.source?.subagent?.thread_spawn;
   const expectedAgentPath = entry.native_agent_id.startsWith('/') ? entry.native_agent_id : `/root/${entry.native_agent_id}`;
   if (agentMetadata?.id !== thread || agentMetadata.cwd !== workspace || agentMetadata.parent_thread_id !== parent || spawn?.parent_thread_id !== parent || spawn.depth !== 1 || spawn.agent_path !== expectedAgentPath) throw stopped('the bound native agent transcript does not match this stage');
-  const outcome = await readNativeCodexOutcome({ root, parentSessionId: parent, stage: entry });
+  const outcome = await readNativeCodexOutcome({ root, parentSessionId: parent, stage: entry }, thread, { emptyFinalMessage: true });
   if (outcome?.status === 'completed' && await hasRejectedOutput()) {
     if (parentOpen || await transcriptInUse(agentTranscript)) throw stopped('the rejected worker or its orchestrator session is still open');
     return { rejectedOutput: true };
+  }
+  if (outcome?.status === 'completed') {
+    const submission = await readNativeCodexSubmission({ root, parentSessionId: parent, stage: entry });
+    if (submission.status === 'completed') throw stopped('the completed worker has a result in its transcript; receive it before taking over');
+    if (submission.status === 'completed_without_json') return { reason: 'the native agent completed without a result; its terminal outcome was verified' };
+    throw stopped('the completed worker submission could not be verified');
   }
   // A terminal worker outcome proves this execution stopped even if the host keeps
   // transcripts open. A completed output must still be finished, never discarded.
@@ -95,17 +103,22 @@ export async function failedWorker({ root, state, entry }) {
     const target = { root, parentSessionId, stage: entry };
     const thread = await resolveNativeCodexThread(target).catch(() => null);
     if (!thread) continue;
-    const outcome = await readNativeCodexOutcome(target, thread).catch(() => null);
+    const outcome = await readNativeCodexOutcome(target, thread, { emptyFinalMessage: true }).catch(() => null);
     if (outcome?.status === 'failed' || outcome?.status === 'interrupted') {
       return { reason: `Worker ${outcome.status}: ${outcome.error || 'no result'}` };
     }
-    if (outcome?.status === 'completed') return { reason: 'Worker ended without recording a result' };
+    if (outcome?.status === 'completed') {
+      const submission = await readNativeCodexSubmission(target);
+      if (submission.status === 'completed_without_json') return { reason: 'Worker ended without recording a result' };
+      continue;
+    }
+    if (outcome?.status !== 'running') continue;
     const path = await findRollout(sessionsDirectory(), thread).catch(() => null);
     if (!path || !workerTranscriptQuiet(path)) continue;
     const parentPath = await findRollout(sessionsDirectory(), parentSessionId).catch(() => null);
     if (parentPath && !await transcriptInUse(await realpath(parentPath)) &&
         !await transcriptInUse(await realpath(path))) {
-      return { reason: 'The verified worker and its parent closed without submitting a result' };
+      return { reason: 'The verified worker and its parent closed without submitting a result', abandoned: true };
     }
   }
   return null;

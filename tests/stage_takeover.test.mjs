@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, readdir, realpath, rm, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, realpath, rm, unlink, utimes, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { updateProject } from '../.harness/src/installer/update.mjs';
 import { runDoctor } from '../.harness/src/doctor/doctor.mjs';
@@ -667,6 +667,63 @@ test('a self-started stage is taken over by its own conversation only after the 
   await f.writeAgent({ timestamp: new Date(claim + 2000).toISOString(), type: 'event_msg', payload: { type: 'turn_aborted', turn_id: 'turn-1' } });
   const taken = f.ok(f.run(NATIVE, ['launch', '--stage-id', STAGE, '--take-over', 'true'], f.old));
   assert.equal(taken.status, 'launched');
+});
+
+test('takeover accepts a completed worker with no result but preserves a transcript result', async (t) => {
+  for (const message of [null, '', '{"status":"completed"}']) {
+    await t.test(JSON.stringify(message), async (t) => {
+      const f = await interruptedWorkflow(t);
+      await f.writeParent();
+      await f.writeAgent({ type: 'event_msg', payload: { type: 'task_complete', turn_id: 'turn-1', last_agent_message: message } });
+      const { failedWorker } = await import('../.harness/src/providers/codex-recovery.mjs');
+      const failure = await failedWorker({ root: f.workspace, state: await f.readState(), entry: f.entry });
+      if (message) assert.equal(failure, null, 'a transcript result must not be discarded as a dead worker');
+      else assert.match(failure.reason, /without recording a result/);
+      const run = f.run(NATIVE, ['launch', '--stage-id', STAGE, '--take-over', 'true'], f.old);
+      if (message) {
+        assert.match(f.refusal(run).why, /result in its transcript/);
+        await f.untouched(f.launched);
+      } else {
+        assert.equal(f.ok(run).status, 'launched');
+      }
+    });
+  }
+});
+
+test('takeover checks the worker’s original conversation after the workflow owner changed', async (t) => {
+  const f = await interruptedWorkflow(t);
+  await f.writeParent();
+  await f.writeAgent();
+  const { verifyPreviousRunEnded } = await import('../.harness/src/providers/codex-recovery.mjs');
+  const state = await f.readState();
+  state.previous_orchestrator_session_ids = [f.old];
+  state.orchestrator_session_id = f.fresh;
+  const entry = { ...f.entry, native_agent_session_id: f.old };
+  const check = () => verifyPreviousRunEnded({ root: f.workspace, state, entry, selfOwned: true, callerSessionId: f.fresh, hasRejectedOutput: async () => false });
+  const release = await f.hold(f.agentFile);
+  await assert.rejects(check(), /native agent transcript is still open/);
+  await release();
+  assert.match((await check()).reason, /no process holds/);
+  state.previous_orchestrator_session_ids = [];
+  await assert.rejects(check(), /not a recorded orchestrator/);
+});
+
+test('next waits for a live worker and automatically relaunches an abandoned claim even after retries were exhausted', async (t) => {
+  const f = await interruptedWorkflow(t);
+  await f.writeParent();
+  await f.writeAgent();
+  const state = await f.readState();
+  state.stages[STAGE].native_agent_session_id = f.old;
+  await writeFile(f.stateFile, JSON.stringify(state));
+  await writeFile(join(f.session, 'runtime/orchestrator/next-repairs.json'), JSON.stringify({ [STAGE]: 3 }));
+  const past = new Date(Date.now() - 120000);
+  await utimes(f.agentFile, past, past);
+  const release = await f.hold(f.agentFile);
+  assert.equal(f.ok(f.run('harness.mjs', ['next'])).kind, 'wait');
+  await release();
+  const resumed = f.ok(f.run('harness.mjs', ['next']));
+  assert.equal(resumed.kind, 'spawn', JSON.stringify(resumed));
+  assert.notEqual(resumed.execution_id, f.launched.execution_id);
 });
 
 test('a worker that ends without output is recorded failed, and the next command is one launch with the error as feedback', async (t) => {

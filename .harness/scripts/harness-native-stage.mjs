@@ -677,7 +677,10 @@ try {
         if (binding.provider !== 'codex' || !parent || process.env.CODEX_THREAD_ID !== parent) throw new Error('Native subagent output is empty');
         const { readNativeCodexSubmission } = await import('../../.harness/src/workflow/native-context.mjs');
         const stageId = input.context?.stage_id || input.skill;
-        const submission = await readNativeCodexSubmission({ root, parentSessionId: parent, stage: { ...current, stage_id: stageId } });
+        const workerParent = current.native_agent_session_id || parent;
+        const previousParents = (state.state || state).previous_orchestrator_session_ids || [];
+        if (workerParent !== parent && !previousParents.includes(workerParent)) throw new Error('Native subagent output is empty');
+        const submission = await readNativeCodexSubmission({ root, parentSessionId: workerParent, stage: { ...current, stage_id: stageId } });
         const details = { executionId: id, stageId, agentId: current.native_agent_id };
         if (submission.status === 'completed') { text = submission.output; source = { source: 'native_transcript', thread_id: submission.thread_id }; }
         else if (submission.status === 'completed_without_json' && existsSync(paths.files.raw)) {
