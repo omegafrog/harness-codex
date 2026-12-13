@@ -68,6 +68,26 @@ function tokens(command) {
   return out;
 }
 
+// Admit only the exact interface revision the normal reply route already attempted and the runner refused.
+// The native launcher still validates execution, review freshness, result ownership and all transition guards.
+export function isRecordedInterfaceRevision(command, root, sessionId) {
+  const bare = typeof command === 'string' ? unquoted(command) : null;
+  const words = typeof command === 'string' ? tokens(command) : null;
+  if (bare === null || CHAINED.test(bare) || !words || words.length !== 9) return false;
+  if (words[0] !== 'node' || !['.harness/scripts/harness-native-stage.mjs', './.harness/scripts/harness-native-stage.mjs'].includes(words[1]) ||
+      words[2] !== 'launch' || words[3] !== '--stage-id' || words[4] !== 'interface' ||
+      words[5] !== '--user-revision' || words[6] !== 'true' || words[7] !== '--feedback' || !words[8].trim()) return false;
+  const stored = readJson(join(root, '.io/runtime/orchestrator/state.json'));
+  const state = stored?.state || stored;
+  const record = readJson(join(root, '.io/runtime/orchestrator/last-reply.json'));
+  const refused = /"code"\s*:\s*"FEEDBACK_REFUSED"/.test(record?.handled_as?.reason || '');
+  return Boolean(sessionId && state?.orchestrator_session_id === sessionId && state.current_stage === 'to-ticket' &&
+    state.stages?.['to-ticket']?.status === 'failed' && state.stages?.interface?.status === 'completed' &&
+    state.stages.interface.code === 'OK' && record?.reply?.intent === 'revise' &&
+    record.reply.revise_stage === 'interface' && record.reply.text === words[8] &&
+    record.handled_as?.status === 'rejected' && refused);
+}
+
 const realOrNull = (path) => { try { return realpathSync(path); } catch { return null; } };
 
 export function isWorktreeHarnessUpdate(command, root) {
@@ -168,7 +188,7 @@ export function orchestratorToolLockDecision(event, env = process.env) {
   }
   if (SHELL_TOOLS.includes(tool)) {
     const command = Array.isArray(input.command) ? input.command.join(' ') : input.command ?? input.cmd;
-    return isNextOrReply(command) || isWorktreeHarnessUpdate(command, root) || isMaintenanceCheck(command, root) ? null : TOOL_LOCK_REASON;
+    return isNextOrReply(command) || isRecordedInterfaceRevision(command, root, event.session_id) || isWorktreeHarnessUpdate(command, root) || isMaintenanceCheck(command, root) ? null : TOOL_LOCK_REASON;
   }
   if (SPAWN_TOOLS.includes(tool)) {
     const prompt = typeof input.prompt === 'string' ? input.prompt : '';

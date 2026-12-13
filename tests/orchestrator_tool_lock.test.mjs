@@ -41,6 +41,20 @@ test('the orchestrator may run next and reply', async () => {
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('only the recorded refused interface revision may use the native launch fallback', async () => {
+  const root = await worktree();
+  try {
+    const command = "node .harness/scripts/harness-native-stage.mjs launch --stage-id interface --user-revision true --feedback '승인한 설계를 재검토'";
+    assert.equal(decide(root, 'Bash', bash(command)), TOOL_LOCK_REASON);
+    const dir = join(root, '.io/runtime/orchestrator');
+    await writeFile(join(dir, 'state.json'), JSON.stringify({ orchestrator_session_id: 's', current_stage: 'to-ticket', stages: { 'to-ticket': { status: 'failed' }, interface: { status: 'completed', code: 'OK' } } }));
+    await writeFile(join(dir, 'last-reply.json'), JSON.stringify({ reply: { intent: 'revise', revise_stage: 'interface', text: '승인한 설계를 재검토' }, handled_as: { status: 'rejected', reason: '{"error":"Feedback target does not match stage state","code":"FEEDBACK_REFUSED"' } }));
+    assert.equal(decide(root, 'Bash', bash(command)), null);
+    for (const other of [command.replace('재검토', '변경'), command.replace('interface', 'to-ticket'), command + ' --take-over true', command + '; ls']) assert.equal(decide(root, 'Bash', bash(other)), TOOL_LOCK_REASON, other);
+    assert.equal(decide(root, 'Bash', bash(command), { session_id: 'other' }), TOOL_LOCK_REASON);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('the orchestrator may update Harness in its own worktree only', async () => {
   const root = await worktree();
   const other = await mkdtemp(join(tmpdir(), 'tool-lock-other-'));
