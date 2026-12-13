@@ -30,6 +30,14 @@ const USER_REVISION_STAGES = new Set([...REQUIREMENTS_REVISION_STAGES, ...TACTIC
 // The stages that run once per plan of the published plan set.
 const PLAN_STAGES = new Set(['implement-wrapper', 'tactical-code', 'frontend-implementation', 'frontend-visual-review']);
 
+// Older executions retain their original skill and stage id when their duties are merged.
+// Both identities must agree before accepting the old execution as the merged stage's evidence.
+function matchesPriorStage(input, stageId, skill) {
+  const prior = input.context?.stage_id;
+  return input.skill === skill && prior === stageId ||
+    input.skill === prior && prior !== stageId && mergedStageId(prior) === stageId;
+}
+
 // Returns whether the ticket is a frontend ticket (false for any ticket this check does not apply to).
 export async function assertFrontendTicketOrder({ root, session, state, stageId, planSetId, planId }) {
   if (!planId || !planSetId || !['tactical-code', 'frontend-implementation', 'frontend-visual-review'].includes(stageId)) return false;
@@ -705,7 +713,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   if (reopenedForward) {
     const prefix = `runtime/executions/${previous.execution_id}`;
     const previousInput = await readExecutionInput({ root, execution_id: previous.execution_id });
-    if (previousInput.skill !== stage.skill || previousInput.context?.stage_id !== stageId || previousInput.workspace_root !== root || previousInput.session_directory !== taskSession || previousInput.context?.worktree_ref !== worktreeRef) throw new Error('Feedback target does not match stage state');
+    if (!matchesPriorStage(previousInput, stageId, stage.skill) || previousInput.workspace_root !== root || previousInput.session_directory !== taskSession || previousInput.context?.worktree_ref !== worktreeRef) throw new Error('Feedback target does not match stage state');
     const previousReturn = await readSkillSessionJson({ root, session_directory: taskSession, path: `${prefix}/return.json` });
     await validateSkillReturn({ root, input: previousInput, envelope: previousReturn, reopening: true });
     if (previousReturn.result_ref !== previous.result_ref || previousReturn.code !== previous.code) throw new Error('Feedback target does not match stage state');
@@ -783,7 +791,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     if (!interrupted && !(requirementsRecheck || reviewWaiting || revisionWaiting || userRevisionWaiting || crossStageRevision || standaloneE2eRetry || frontendCorrection || (previous?.status === 'blocked' && previous.result_ref))) throw new Error('Feedback requires a failed, cancelled, review, matching revision, blocked, or confirmed interrupted stage');
     if (lostInput && !interrupted) throw lostInput;
     if (lostInput && PLAN_STAGES.has(stageId) && planId === null) throw new Error(`${lostInput.message}; pass --plan <ticket-id> to resume ${stageId}`);
-    if (previousInput && (previousInput.skill !== stage.skill || previousInput.context?.stage_id !== stageId || previousInput.workspace_root !== root || previousInput.session_directory !== taskSession || previousInput.context?.worktree_ref !== worktreeRef)) throw new Error('Feedback target does not match stage state');
+    if (previousInput && (!matchesPriorStage(previousInput, stageId, stage.skill) || previousInput.workspace_root !== root || previousInput.session_directory !== taskSession || previousInput.context?.worktree_ref !== worktreeRef)) throw new Error('Feedback target does not match stage state');
     if (!interrupted) {
       const previousSession = await resolveSkillSession(root, previous.result_session_directory || session);
       if (previousSession !== taskSession) throw new Error('Feedback target belongs to a different worktree session');

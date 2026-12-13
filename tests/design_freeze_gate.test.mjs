@@ -15,6 +15,7 @@ import { runDoctor } from '../.harness/src/doctor/doctor.mjs';
 import { TACTICAL_DESIGN_STAGES } from '../.harness/src/workflow/worktree-stages.mjs';
 import { DesignFreezeError, assertDesignFreezeGate, checkDesignFreeze, checkWorkspaceDesignFreeze, designNotFrozen, evaluateDesignFreezeGate, freezeFailureInstruction } from '../.harness/src/workflow/design-freeze-gate.mjs';
 import { dependencyOwnerErrors, OWNER_REQUIRED_STAGES } from '../.harness/src/workflow/stage-reopen.mjs';
+import { findExecutionInput } from '../.harness/src/workflow/execution-input.mjs';
 
 const sourceRoot = fileURLToPath(new URL('../', import.meta.url));
 const SCRIPT = join(sourceRoot, '.harness/scripts/harness-design-freeze-check.mjs');
@@ -485,7 +486,24 @@ test('failed ticket execution can revise interface when its reviewed design is s
   const fresh = prepare('--stage-id', 'interface', '--user-revision', 'true', '--feedback', '독립 검토 이후 변경된 설계를 다시 검토한다');
   assert.notEqual(fresh.status, 0, 'a failed ticket alone does not permit bypassing the current stage');
   assert.match(fresh.stderr, /PREVIOUS_RESULT_MISSING/);
+  // Historical worktrees record the completed interface under its former tactical-data identity.
+  const oldInput = await findExecutionInput(workspace, binding.prepared.input.execution_id);
+  const legacyPath = oldInput.path.replace('/interface/', '/tactical-data/');
+  await mkdir(join(workspace, legacyPath, '..'), { recursive: true });
+  await writeFile(join(workspace, legacyPath), JSON.stringify({ ...oldInput.input, skill: 'tactical-data', context: { ...oldInput.input.context, stage_id: 'tactical-api' } }));
+  await rm(join(workspace, oldInput.path));
   await writeFile(join(workspace, 'app.txt'), 'source changed after review\n');
+  const mismatched = prepare('--stage-id', 'interface', '--user-revision', 'true', '--feedback', '독립 검토 이후 변경된 설계를 다시 검토한다');
+  assert.notEqual(mismatched.status, 0, 'a different legacy skill and stage do not identify the same execution');
+  assert.match(mismatched.stderr, /Feedback target does not match stage state/);
+  await writeFile(join(workspace, legacyPath), JSON.stringify({ ...oldInput.input, skill: 'tactical-data', context: { ...oldInput.input.context, stage_id: 'tactical-data' } }));
+  for (const name of ['return.json', 'result.json']) {
+    const file = join(workspace, '.io/runtime/executions', binding.prepared.input.execution_id, name);
+    const record = JSON.parse(await readFile(file, 'utf8'));
+    record.skill = 'tactical-data';
+    if (record.result) record.result.skill = 'tactical-data';
+    await writeFile(file, JSON.stringify(record));
+  }
   const revised = prepare('--stage-id', 'interface', '--user-revision', 'true', '--feedback', '독립 검토 이후 변경된 설계를 다시 검토한다');
   assert.equal(revised.status, 0, revised.stderr);
   const input = JSON.parse(revised.stdout).input;
