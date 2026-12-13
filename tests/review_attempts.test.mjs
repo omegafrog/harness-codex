@@ -323,6 +323,28 @@ test('an explicit request for another plan review reopens an exhausted cycle wit
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('a finished third reviewer is settled even when a new admission exhausts the budget', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'plan-review-settlement-budget-'));
+  try {
+    const scope = 'plan-set', inputs = { plans: 'original' };
+    for (let i = 0; i < 2; i++) {
+      const attempt = await updateReviewAttempt({ root, scope, action: 'begin', inputs });
+      await updateReviewAttempt({ root, scope, action: 'abort', attemptId: attempt.attempt_id, reason: 'review aborted' });
+    }
+    const third = await updateReviewAttempt({ root, scope, action: 'begin', inputs });
+    await updateReviewAttempt({ root, scope, action: 'claim', attemptId: third.attempt_id, reviewerId: 'reviewer', nativeAgentId: 'dispatch', parentSessionId: 'parent', executionId: 'exec' });
+    await updateReviewAttempt({ root, scope, action: 'bind-native', attemptId: third.attempt_id, nativeAgentId: 'agent', parentSessionId: 'parent' });
+    const nativeReview = { verdict: 'revise', findings: [{ severity: 'major', description: 'gap', evidence: 'plan' }] };
+    await updateReviewAttempt({ root, scope, action: 'stop-native', attemptId: third.attempt_id, nativeAgentId: 'agent', parentSessionId: 'parent', nativeResult: JSON.stringify(nativeReview), nativeReview });
+    await assert.rejects(updateReviewAttempt({ root, scope, action: 'begin', inputs: { plans: 'revised' } }), /retry budget exhausted/);
+    const history = await inspectReviewHistory({ root, scope });
+    assert.equal(history.recorded_state, 'stale');
+    assert.equal(history.next_admission_requires_resolution, true);
+    await updateReviewAttempt({ root, scope, action: 'resolve', reason: 'User requested a fresh review' });
+    assert.equal((await updateReviewAttempt({ root, scope, action: 'begin', inputs: { plans: 'revised' } })).round, 1);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('review admission supplies the snapshot when reviewer returns only findings', async () => {
   const root = await mkdtemp(join(tmpdir(), 'review-admission-inputs-'));
   try {

@@ -75,6 +75,11 @@ export async function updateReviewAttempt({ root, scope, action, inputs, attempt
   });
   try {
     const limit = roundLimit(scope), history = await readHistory(path, limit), last = history.attempts.at(-1);
+    const saveHistory = async () => {
+      const temporary = `${path}.${randomUUID()}.tmp`;
+      await writeFile(temporary, `${JSON.stringify(history, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
+      await rename(temporary, path);
+    };
     // A plan review's reviewer is judged live or gone by the signals the write guard uses (review-liveness.mjs), so a lock
     // that guard released and this history never disagree.
     const reviewerState = () => reviewerLiveness({ root, attempt: last, historyMtimeMs: (() => { try { return statSync(path).mtimeMs; } catch { return null; } })() });
@@ -108,6 +113,7 @@ export async function updateReviewAttempt({ root, scope, action, inputs, attempt
       result = { status: 'pass', scope_removal: true, round: cycle.length, findings };
     } else if (action === 'begin') {
       requireValue(inputs && Object.keys(inputs).length > 0, 'Review inputs are required');
+      let settled = false;
       // A reviewer that finished after its stage was interrupted leaves the attempt active with a bound result.
       // Settle it from that result (stale when the inputs changed since) so the next stage can start a review.
       if (last?.status === 'active' && last.native_review?.agent_id && last.native_review.stopped && last.native_review.review && !last.interrupted) {
@@ -115,6 +121,7 @@ export async function updateReviewAttempt({ root, scope, action, inputs, attempt
         last.review = { verdict: native.review.verdict, findings: native.review.findings || [], reviewer_id: native.reviewer_id, author_ids: [native.parent_session_id], fork_turns: 'none', inputs: last.inputs };
         last.status = !same(last.inputs, inputs) ? 'stale' : native.review.verdict === 'pass' && (native.review.findings || []).every((item) => item.severity === 'minor') ? 'pass' : 'revise';
         last.settled_after_interruption = true;
+        settled = true;
       }
       // A plan reviewer that is gone without a result (crashed, stage ended, no activity) leaves its attempt active and its
       // files locked. The attempt is settled as an interrupted abort so the next review can start; it counts as a round like
@@ -125,8 +132,11 @@ export async function updateReviewAttempt({ root, scope, action, inputs, attempt
           markInterrupted(liveness, 'review-begin');
           last.status = 'aborted';
           last.reason = `interrupted: ${last.interrupted.detail}`;
+          settled = true;
         }
       }
+      // Settlement is authoritative even if admission below is refused, including at the retry limit.
+      if (settled) await saveHistory();
       requireValue(last?.status !== 'active', `A review is already active (attempt ${last?.id}, execution ${last?.native_review?.execution_id || last?.admission_execution_id || 'unknown'}); record its result or abort it before dispatch`);
       requireValue(!last || last.status === 'aborted' || (scope.startsWith('plan-') && last.status === 'revise') || !same(last.inputs, inputs), 'Review inputs are unchanged; reuse the current result or resolve the findings before dispatch');
       if (scope.startsWith('contracts-')) {
@@ -253,9 +263,7 @@ export async function updateReviewAttempt({ root, scope, action, inputs, attempt
       }
       result = { status: last.status === 'pass' || action === 'abort' ? 'pass' : 'blocked', reason: last.status, attempt_id: last.id, round: last.round, findings: last.review?.findings || [], ...(last.recurrence ? { recurrence: { recurring: last.recurrence.recurring, new: last.recurrence.new } } : {}), ...(last.interrupted ? { interrupted: last.interrupted } : {}) };
     }
-    const temporary = `${path}.${randomUUID()}.tmp`;
-    await writeFile(temporary, `${JSON.stringify(history, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
-    await rename(temporary, path);
+    await saveHistory();
     return result;
   } finally { await lock.close(); await unlink(`${path}.lock`); }
 }
