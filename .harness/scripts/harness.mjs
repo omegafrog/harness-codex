@@ -248,14 +248,14 @@ function afterFinish(stageId, finished) {
 }
 
 // Failed results are execution failures, not approval questions. Preserve their evidence and retry with bounded feedback.
-function retryFailedResult(stageId, entry) {
+function retryFailedResult(stageId, entry, explicitResume = false) {
   const repairs = readJson(repairsPath) || {};
   const count = (repairs[stageId] || 0) + 1;
   const stored = readJson(entry.result_ref ? resolve(entry.result_session_directory || io, entry.result_ref) : '');
   const detail = String(stored?.result?.summary || stored?.summary || entry.reason || entry.code).replace(/\s+/g, ' ').slice(0, 900);
-  if (count > MAX_WORKER_REPAIRS) return { kind: 'recover', code: 'WORKER_FAILED', stage_id: stageId, execution_id: entry.execution_id, reason: `${stageId} failed after ${MAX_WORKER_REPAIRS} retries. Last: ${detail}`, next: 'Report the failure and its evidence; there is no approval question. An explicit resumption can use `node .harness/scripts/harness.mjs next --take-over`.' };
+  if (!explicitResume && count > MAX_WORKER_REPAIRS) return { kind: 'recover', code: 'WORKER_FAILED', stage_id: stageId, execution_id: entry.execution_id, reason: `${stageId} failed after ${MAX_WORKER_REPAIRS} retries. Last: ${detail}`, next: 'Report the failure and its evidence; there is no approval question. An explicit resumption can use `node .harness/scripts/harness.mjs next --take-over`.' };
   const resumed = launch(stageId, ['--feedback', `The previous execution failed: ${detail}. Inspect its recorded result and repair the cause before returning.`]);
-  if (resumed.kind === 'spawn') writeJson(repairsPath, { ...repairs, [stageId]: count });
+  if (resumed.kind === 'spawn') writeJson(repairsPath, { ...repairs, [stageId]: explicitResume ? 0 : count });
   return resumed;
 }
 
@@ -355,6 +355,10 @@ function takeOver(cancelExecutionId, cancelCurrent = false) {
   const stageId = state?.current_stage;
   const entry = state?.stages?.[stageId];
   const next = 'Run `node .harness/scripts/harness.mjs next --take-over` after resolving the reason, or `node .harness/scripts/harness.mjs next` to inspect the current run.';
+  // A recorded failure has already closed its execution; takeover applies only to interrupted claims.
+  if (!cancelCurrent && !cancelExecutionId && !process.env.HARNESS_STAGE_EXECUTION_ID && entry?.status === 'failed' && ['EXECUTION_ERROR', 'ARTIFACT_WRITE_FAILED'].includes(entry.code)) {
+    return retryFailedResult(stageId, entry, true);
+  }
   if (process.env.HARNESS_STAGE_EXECUTION_ID || !entry?.native_managed ||
       !['running', 'failed'].includes(entry.status)) {
     return { kind: 'recover', code: 'TAKEOVER_UNAVAILABLE', reason: 'Run takeover from the main conversation in the worktree of an interrupted native stage.', next };
@@ -412,6 +416,10 @@ async function next() {
   if (state.status === 'completed') return { kind: 'done' };
   const stageId = state.current_stage;
   const entry = state.stages?.[stageId];
+  if (stageId === FRONTEND_DESIGN_OWNER && entry?.status === 'failed') {
+    const handoff = frontendDesignStep(state);
+    if (handoff) return handoff;
+  }
   if (entry?.status === 'failed' && ['EXECUTION_ERROR', 'ARTIFACT_WRITE_FAILED'].includes(entry.code)) return retryFailedResult(stageId, entry);
   if (entry?.status === 'running') {
     const caller = await callerConversation(root).catch(() => null);

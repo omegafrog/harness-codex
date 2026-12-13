@@ -89,6 +89,26 @@ test('a failed stage result is retried with its failure as feedback', async (t) 
   assert.match(feedback.feedback, /writer did not compose answer-input\.md/);
 });
 
+test('explicit resumption relaunches an exhausted recorded failure and preserves its evidence', async (t) => {
+  const { workspace } = await consumerWorkflow(t, REQUEST);
+  const first = harness(workspace, ['next']);
+  const st = await state(workspace);
+  const ref = `runtime/executions/${first.execution_id}/result.json`;
+  const evidence = { summary: 'ticket reconciliation failed', questions: [] };
+  await writeFile(join(workspace, '.io', ref), JSON.stringify(evidence));
+  Object.assign(st.stages[first.stage_id], { status: 'failed', code: 'EXECUTION_ERROR', result_ref: ref, native_finished: true });
+  await writeFile(join(workspace, '.io/runtime/orchestrator/state.json'), JSON.stringify(st));
+  await writeFile(join(workspace, '.io/runtime/orchestrator/next-repairs.json'), JSON.stringify({ [first.stage_id]: 3 }));
+  assert.equal(harness(workspace, ['next']).code, 'WORKER_FAILED');
+  const resumed = harness(workspace, ['next', '--take-over']);
+  assert.equal(resumed.kind, 'spawn', JSON.stringify(resumed));
+  assert.notEqual(resumed.execution_id, first.execution_id);
+  assert.deepEqual(JSON.parse(await readFile(join(workspace, '.io', ref), 'utf8')), evidence);
+  const feedback = JSON.parse(await readFile(join(workspace, '.io/runtime/executions', resumed.execution_id, 'feedback.json'), 'utf8'));
+  assert.match(feedback.feedback, /ticket reconciliation failed/);
+  assert.equal(JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/next-repairs.json'), 'utf8'))[first.stage_id], 0);
+});
+
 test('next spawns the first stage with the execution token prompt', async (t) => {
   const { workspace } = await consumerWorkflow(t, REQUEST);
   const step = harness(workspace, ['next']);
