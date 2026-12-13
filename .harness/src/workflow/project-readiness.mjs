@@ -46,7 +46,9 @@ export async function inspectSetupConfiguration({ workspace_root: root, provider
 }
 
 export async function inspectProjectReadiness({ workspace_root } = {}) {
-  const paths = ['.harness/agents/EXEC.md', '.harness/agents/execution.json', 'CONTEXT.md', 'CONTEXT-MAP.md', 'docs/contracts/product.md', 'docs/contracts/architecture.md', 'docs/contracts/manifest.json', 'docs/contracts/architecture.html'];
+  // execution.json holds explicit end-user E2E profiles; ordinary implementation checks use the project's native CLI.
+  // The E2E execution and completion gates validate the profile when an E2E is actually requested.
+  const paths = ['.harness/agents/EXEC.md', 'CONTEXT.md', 'CONTEXT-MAP.md', 'docs/contracts/product.md', 'docs/contracts/architecture.md', 'docs/contracts/manifest.json', 'docs/contracts/architecture.html'];
   const violations = [];
   if (!isAbsolute(workspace_root || '')) violations.push('Absolute workspace_root is required');
   else for (const path of paths) {

@@ -13,6 +13,8 @@ model_tier: execution
 
 workflow 시작 시점과 현재 `HEAD`, branch, dirty status를 확인하고 사용자의 기존 변경을 보존한다. `harness-workspace-preflight.mjs --for-implementation`을 통과하지 않으면 수정하지 않는다. 편집 전에 ticket을 `in-progress`로 바꾼다: `node .harness/scripts/harness-tracker.mjs sync --root <workspace_root> --ticket <ref> --status in-progress`. `<ref>`는 local-markdown이면 ticket 경로, GitHub mode이면 `harness-context.mjs`의 `plan_tickets`에 있는 이 ticket의 값이다.
 
+구현과 단위 검증에 필요한 환경은 프로젝트의 `EXEC.md`와 실제 빌드 설정을 확인하고 준비할 수 있는 부분을 직접 준비한다. 비밀값·승인처럼 사용자만 할 수 있는 작업이나 근거가 없어 결정할 수 없는 항목만 구체적인 이유와 필요한 조치를 전달한다. `.harness/agents/execution.json`은 명시적 사용자 흐름 E2E의 profile이므로 일반 구현·단위 검증을 위해 빈 파일을 만들거나 사용자에게 준비를 요구하지 않는다. E2E를 실제로 준비할 때는 해당 profile과 실행 조건을 검증한다.
+
 ## 구현
 
 - 코드 변경 전 [Ponytail 구현 원칙](../implement/references/ponytail.md)을 읽는다.

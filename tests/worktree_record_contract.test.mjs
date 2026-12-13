@@ -285,11 +285,14 @@ test('installed readiness checks required files without validating their content
     const doctor = await runDoctor({ root, sourceRoot });
     assert.equal(doctor.diagnostics.some((item) => item.code === 'execution_asset_missing'), false);
     assert.equal((await inspectProjectReadiness({ workspace_root: root })).status, 'blocked');
-    for (const path of ['.harness/agents/EXEC.md', '.harness/agents/execution.json', 'CONTEXT.md', 'CONTEXT-MAP.md', 'docs/contracts/product.md', 'docs/contracts/architecture.md', 'docs/contracts/manifest.json', 'docs/contracts/architecture.html']) {
+    for (const path of ['.harness/agents/EXEC.md', 'CONTEXT.md', 'CONTEXT-MAP.md', 'docs/contracts/product.md', 'docs/contracts/architecture.md', 'docs/contracts/manifest.json', 'docs/contracts/architecture.html']) {
       await mkdir(join(root, path, '..'), { recursive: true });
       await writeFile(join(root, path), '');
     }
-    assert.equal((await inspectProjectReadiness({ workspace_root: root })).status, 'pass');
+    assert.equal((await inspectProjectReadiness({ workspace_root: root })).status, 'pass', 'ordinary implementation does not require an E2E execution profile');
+    await assert.rejects(readFile(join(root, '.harness/agents/execution.json')), { code: 'ENOENT' }, 'readiness does not create project-owned configuration');
+    const { readExecutionManifest } = await import(`file://${join(root, '.harness/src/workflow/execution.mjs')}`);
+    await assert.rejects(readExecutionManifest(root), { code: 'ENOENT' }, 'an actual E2E execution still requires its manifest');
     const status = execFileSync('git', ['status', '--short', '--untracked-files=all'], { cwd: root, encoding: 'utf8' });
     assert.match(status, /\.harness\/agents\/EXEC.md/);
     assert.doesNotMatch(status, /\.codex|\.agents|\.harness\/src/);
