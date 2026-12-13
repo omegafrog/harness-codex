@@ -62,7 +62,7 @@ export async function tacticalContractReviewDocuments({ root, planSetId, executi
   return documents;
 }
 
-export async function tacticalContractSnapshot({ root, planSetId, executionId = null, mode = 'interface' }) {
+export async function tacticalContractSnapshot({ root, planSetId, executionId = null, mode = 'interface', includeFrontendBrief = true }) {
   const docs = mode === 'design' ? tacticalDesignReviewDocuments(planSetId) : tacticalContractDocuments(planSetId);
   const hashes = {};
   for (const path of docs) {
@@ -75,7 +75,7 @@ export async function tacticalContractSnapshot({ root, planSetId, executionId = 
   const ui = state?.stages?.['interface'];
   // During an interface review its result has not been recorded yet. Hash the same
   // brief from the execution input that the completed interface will later return.
-  if (mode === 'interface' && executionId) {
+  if (includeFrontendBrief && mode === 'interface' && executionId) {
     const { findExecutionInput } = await import('./execution-input.mjs');
     const input = (await findExecutionInput(root, executionId).catch((error) => { if (error.code === 'ENOENT') return null; throw error; }))?.input;
     const { assertWorkspaceTarget } = await import('../eval/case-workspace.mjs');
@@ -86,7 +86,7 @@ export async function tacticalContractSnapshot({ root, planSetId, executionId = 
       hashes[`ui:${artifact.path}`] = digest(await readFile(join(directory, artifact.path)));
     }
   }
-  if (ui?.result_ref) {
+  if (includeFrontendBrief && ui?.result_ref) {
     const { readSkillSessionJson, resolveSkillSession } = await import('./stage-runtime.mjs');
     const { assertWorkspaceTarget } = await import('../eval/case-workspace.mjs');
     const directory = await resolveSkillSession(root, ui.result_session_directory || null);
@@ -100,6 +100,30 @@ export async function tacticalContractSnapshot({ root, planSetId, executionId = 
   const files = [...new Set(stdout.toString().split('\0').filter(Boolean))].filter((path) => (!/^(?:docs|\.harness|\.codex|\.claude|\.io)\//.test(path) || /^docs\/adr\//.test(path)) && !['CONTEXT.md', 'CONTEXT-MAP.md'].includes(path)).sort();
   for (const path of files) hashes[`source:${path}`] = await sourceHash(root, path);
   return digest(JSON.stringify(hashes));
+}
+
+// Only a fresh review of byte-identical previously approved inputs may reuse the
+// prior answer. Legacy reviews omitted the brief, so compare its artifact separately.
+export async function unchangedDesignRecheck({ root, planSetId, source }) {
+  const prior = source?.attempts?.at(-1);
+  if (prior?.status !== 'completed' || prior.code !== 'OK' || !prior.finished_at || !prior.result_ref || !source.result_ref || !source.started_at) return null;
+  const read = async (path) => JSON.parse(await readFile(sessionOutputPath(root, path, { create: false }), 'utf8'));
+  try {
+    const feedback = await read(`runtime/executions/${source.execution_id}/feedback.json`);
+    if (feedback.feedback !== 'The design-freeze check found that the independently reviewed design or source no longer matches. Recheck the current inputs and obtain a fresh independent review before approval.') return null;
+    const oldResult = await read(prior.result_ref), newResult = await read(source.result_ref);
+    const briefs = (result) => (result.artifacts || []).filter((a) => a.base === 'session' && a.kind === 'frontend_design_brief').map(({ path, sha256 }) => ({ path, sha256 }));
+    const oldBriefs = briefs(oldResult), newBriefs = briefs(newResult);
+    if (oldBriefs.length !== 1 || JSON.stringify(oldBriefs) !== JSON.stringify(newBriefs) || !/^[a-f0-9]{64}$/.test(oldBriefs[0].sha256 || '')) return null;
+    if (digest(await readFile(sessionOutputPath(root, oldBriefs[0].path, { create: false }))) !== oldBriefs[0].sha256) return null;
+    const events = (await readFile(sessionOutputPath(root, `runtime/executions/${prior.execution_id}/subagents.jsonl`, { create: false }), 'utf8')).trim().split('\n').map(JSON.parse).filter((e) => e.agent_type === 'tactical_contract_reviewer');
+    const stop = events.findLast((e) => e.event === 'SubagentStop');
+    const start = events.findLast((e) => e.event === 'SubagentStart' && e.agent_id === stop?.agent_id);
+    if (!start || !stop || !stop.provenance_verified || start.forked || stop.forked || !start.session_id || start.session_id !== stop.session_id || start.contract_snapshot !== stop.contract_snapshot || JSON.parse(stop.result).verdict !== 'pass') return null;
+    const current = await tacticalContractSnapshot({ root, planSetId, includeFrontendBrief: false });
+    if (current !== stop.contract_snapshot) return null;
+    return { since: prior.finished_at, until: source.started_at };
+  } catch { return null; }
 }
 
 // The marker distinguishes executions prepared before this review existed from new reviewed designs.

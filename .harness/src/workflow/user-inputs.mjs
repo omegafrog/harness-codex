@@ -228,7 +228,12 @@ export async function assertDesignApproval({ root, state, stage, planSetId, appr
   if (approval.stage_id !== sourceId || approval.execution_id !== source.execution_id) throw refuse(`the approval names ${approval.stage_id} ${approval.execution_id ?? 'none'} but the current result comes from ${sourceId} ${source.execution_id}; ask the user to approve the current result`);
   if (typeof approval.answer !== 'string') throw refuse('the passed --approval-answer is empty or not text');
   const { matched, search } = await inspectUserReply({ root, text: approval.answer, since: source.finished_at });
-  if (!matched) throw refuse(describeReplySearch(search, { gate: `${sourceId} ${source.execution_id} finished` }), search);
+  if (!matched) {
+    const { unchangedDesignRecheck } = await import('./tactical-contract-review.mjs');
+    const window = await unchangedDesignRecheck({ root, planSetId, source });
+    if (window && (await inspectUserReply({ root, text: approval.answer, ...window })).matched) return;
+    throw refuse(describeReplySearch(search, { gate: `${sourceId} ${source.execution_id} finished` }), search);
+  }
 }
 
 export async function assertRequirementsApproval({ root, state, stage, planSetId, approval = null }) {

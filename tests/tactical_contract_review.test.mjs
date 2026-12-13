@@ -4,8 +4,9 @@ import { mkdtemp, mkdir, writeFile, rm, readFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { assertCurrentTacticalContractReview, sectionDigests, tacticalContractReview, tacticalContractReviewScope, tacticalContractSnapshot } from '../.harness/src/workflow/tactical-contract-review.mjs';
+import { assertCurrentTacticalContractReview, sectionDigests, tacticalContractReview, tacticalContractReviewScope, tacticalContractSnapshot, unchangedDesignRecheck } from '../.harness/src/workflow/tactical-contract-review.mjs';
 import { writeExecutionInput } from '../.harness/src/workflow/execution-input.mjs';
+import { createHash } from 'node:crypto';
 
 test('review binds the effective data draft and source, and rejects stale or forked reviews', async () => {
   const root = await mkdtemp(join(tmpdir(), 'tactical-review-'));
@@ -95,6 +96,32 @@ test('frontend brief stays in the review snapshot when interface completes', asy
     assert.equal(await tacticalContractSnapshot({ root, planSetId: 'set' }), reviewed);
     await writeFile(join(session, path), 'changed design');
     assert.notEqual(await tacticalContractSnapshot({ root, planSetId: 'set' }), reviewed);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('only an unchanged freeze recheck can reuse a prior design approval', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tactical-approval-carry-'));
+  try {
+    execFileSync('git', ['init', '-q', root]);
+    const session = join(root, '.io'), ref = 'runtime/executions/brief/design.md';
+    for (const dir of ['runtime/orchestrator', 'runtime/executions/brief', 'runtime/executions/old', 'runtime/executions/new']) await mkdir(join(session, dir), { recursive: true });
+    await writeFile(join(session, ref), 'same');
+    await writeFile(join(root, 'app.js'), 'source');
+    const artifact = { base: 'session', path: ref, kind: 'frontend_design_brief', sha256: createHash('sha256').update('same').digest('hex') };
+    for (const id of ['old', 'new']) await writeFile(join(session, `runtime/executions/${id}/result.json`), JSON.stringify({ artifacts: [artifact] }));
+    const source = { execution_id: 'new', started_at: '2026-01-02T00:00:00Z', result_ref: 'runtime/executions/new/result.json', attempts: [{ execution_id: 'old', status: 'completed', code: 'OK', finished_at: '2026-01-01T00:00:00Z', result_ref: 'runtime/executions/old/result.json' }] };
+    await writeFile(join(session, 'runtime/orchestrator/state.json'), JSON.stringify({ stages: { interface: source } }));
+    await writeFile(join(session, 'runtime/executions/new/feedback.json'), JSON.stringify({ feedback: 'The design-freeze check found that the independently reviewed design or source no longer matches. Recheck the current inputs and obtain a fresh independent review before approval.' }));
+    const hash = await tacticalContractSnapshot({ root, planSetId: 'set', includeFrontendBrief: false });
+    const common = { agent_type: 'tactical_contract_reviewer', agent_id: 'reviewer', session_id: 'session', contract_snapshot: hash };
+    await writeFile(join(session, 'runtime/executions/old/subagents.jsonl'), [JSON.stringify({ ...common, event: 'SubagentStart' }), JSON.stringify({ ...common, event: 'SubagentStop', provenance_verified: true, result: JSON.stringify({ verdict: 'pass', findings: [] }) })].join('\n'));
+    const check = () => unchangedDesignRecheck({ root, planSetId: 'set', source });
+    assert.deepEqual(await check(), { since: source.attempts[0].finished_at, until: source.started_at });
+    await writeFile(join(root, 'app.js'), 'changed');
+    assert.equal(await check(), null);
+    await writeFile(join(root, 'app.js'), 'source');
+    await writeFile(join(session, ref), 'changed');
+    assert.equal(await check(), null);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
