@@ -646,15 +646,17 @@ test('takeover of a stage whose dirty worktree holds only its own documents save
   assert.equal((await f.readState()).orchestrator_session_id, f.fresh);
 });
 
-test('takeover refuses when the dirty worktree holds a project-owned file, and archives nothing', async (t) => {
+test('takeover preserves unrelated project files while archiving the interrupted stage documents', async (t) => {
   const f = await interruptedWorkflow(t, { bind: false });
   await writeFile(join(f.workspace, 'project-note.txt'), 'owned by the project\n');
   await mkdir(join(f.workspace, f.analysis, '..'), { recursive: true });
   await writeFile(join(f.workspace, f.analysis), '# 임시 분석\n');
   await f.writeParent();
-  f.refusal(f.run(NATIVE, ['launch', '--stage-id', STAGE, '--take-over', 'true']));
+  const taken = f.ok(f.run(NATIVE, ['launch', '--stage-id', STAGE, '--take-over', 'true']));
+  assert.equal(taken.status, 'launched');
   assert.equal(await readFile(join(f.workspace, 'project-note.txt'), 'utf8'), 'owned by the project\n');
-  await f.untouched(f.launched);
+  const [backup] = (await readdir(join(f.session, 'runtime/restarts'))).filter((name) => name.startsWith('takeover-')).map((name) => join(f.session, 'runtime/restarts', name));
+  assert.equal(await readFile(join(backup, 'untracked', f.analysis), 'utf8'), '# 임시 분석\n');
 });
 
 test('a self-started stage is taken over by its own conversation only after the worker end is confirmed', async (t) => {

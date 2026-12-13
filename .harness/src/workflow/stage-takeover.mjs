@@ -48,7 +48,7 @@ export const callerIdentity = callerConversation;
 // Moves a stage that a closed conversation left `running` to `failed` (interrupted, nothing recorded as its result)
 // and makes the calling conversation (Codex or Claude Code) the workflow's orchestrator, so the same stage can be launched again with a fresh
 // execution (`--feedback` resume: the previous input and answers are kept). Project files are never touched, so the
-// project tree must be clean; the old state is archived like a restart. Repeating the command for a stage this
+// unrelated project changes are preserved; the old state is archived like a restart. Repeating the command for a stage this
 // conversation already took over changes nothing.
 export async function takeOverInterruptedStage({ root, session, stageId, cancelExecutionId = null, provider: requestedProvider = null, sessionId: requestedSession = null }) {
   const { provider, sessionId } = requestedProvider && requestedSession ? { provider: requestedProvider, sessionId: requestedSession } : await callerIdentity(root);
@@ -94,21 +94,21 @@ export async function takeOverInterruptedStage({ root, session, stageId, cancelE
     if (dirty && !cancelExecutionId) {
       const lines = dirty.split('\n');
       const planSetId = (await readExecutionInput({ root, execution_id: entry.execution_id }).catch(() => null))?.context?.plan_set_id || null;
-      const changes = lines.map((line) => ({ status: line.slice(0, 2), path: line.slice(3) }));
-      if (!changes.every((change) => isStageDocumentTarget(stageId, planSetId, change.path))) {
-        throw refuse(`the project worktree has uncommitted changes that the interrupted stage may have left (${lines.slice(0, 8).join('; ')}${lines.length > 8 ? `; and ${lines.length - 8} more` : ''})`);
+      const changes = lines.map((line) => ({ status: line.slice(0, 2), path: line.slice(3) }))
+        .filter((change) => isStageDocumentTarget(stageId, planSetId, change.path));
+      if (changes.length) {
+        // Archive and restore only documents owned by this stage. Other changes remain in place.
+        archive = join(session, 'runtime/restarts', `takeover-${randomUUID()}`);
+        await mkdir(archive, { recursive: true, mode: 0o700 });
+        const tracked = changes.filter((change) => change.status !== '??').map((change) => change.path);
+        await writeFile(join(archive, 'worktree.patch'), tracked.length ? git('diff', '--binary', 'HEAD', '--', ...tracked) : '', { flag: 'wx', mode: 0o600 });
+        for (const change of changes.filter((item) => item.status === '??')) {
+          await mkdir(join(archive, 'untracked', dirname(change.path)), { recursive: true, mode: 0o700 });
+          await cp(join(root, change.path), join(archive, 'untracked', change.path));
+          await rm(join(root, change.path));
+        }
+        if (tracked.length) git('checkout', 'HEAD', '--', ...tracked);
       }
-      // Only stage-owned documents are dirty: keep a patch and copies of new files in the archive, then restore them.
-      archive = join(session, 'runtime/restarts', `takeover-${randomUUID()}`);
-      await mkdir(archive, { recursive: true, mode: 0o700 });
-      await writeFile(join(archive, 'worktree.patch'), git('diff', '--binary', 'HEAD', '--'), { flag: 'wx', mode: 0o600 });
-      const tracked = changes.filter((change) => change.status !== '??').map((change) => change.path);
-      for (const change of changes.filter((item) => item.status === '??')) {
-        await mkdir(join(archive, 'untracked', dirname(change.path)), { recursive: true, mode: 0o700 });
-        await cp(join(root, change.path), join(archive, 'untracked', change.path));
-        await rm(join(root, change.path));
-      }
-      if (tracked.length) git('checkout', 'HEAD', '--', ...tracked);
     }
     const now = new Date().toISOString();
     archive = archive || join(session, 'runtime/restarts', `takeover-${randomUUID()}`);
