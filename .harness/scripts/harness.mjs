@@ -23,8 +23,9 @@ import { FRONTEND_DESIGN_OWNER, awaitsFrontendDesign, frontendDesignCompleted } 
 import { DEAD_WORKER_FEEDBACK, MAX_WORKER_REPAIRS, nextLaunchPath } from '../src/workflow/stage-worker-policy.mjs';
 import { callerConversation, defaultRecoveryProvider, loadRecoveryPort } from '../src/providers/workflow-recovery.mjs';
 import { readExecutionInput } from '../src/workflow/stage-runtime.mjs';
+import { sessionOutputPath } from '../src/workflow/session-output.mjs';
 
-const USAGE = `Usage: node .harness/scripts/harness.mjs next [--take-over | --cancel-current | --cancel-execution <execution-id> | --request '<verbatim>' [--plan-set-id <slug>]] | reply --text '<verbatim>' (--intent approve|recommended|unblock|ui_apply|ui_hold | --choices '[{"question_id":"<id>","option_id":"<id>"}]') | reply --revise-text '<verbatim>' --revise-stage <stage-id>`;
+const USAGE = `Usage: node .harness/scripts/harness.mjs next [--review | --take-over | --cancel-current | --cancel-execution <execution-id> | --request '<verbatim>' [--plan-set-id <slug>]] | reply --text '<verbatim>' (--intent approve|recommended|unblock|ui_apply|ui_hold | --choices '[{"question_id":"<id>","option_id":"<id>"}]') | reply --revise-text '<verbatim>' --revise-stage <stage-id>`;
 const HELP = {
   next: `${USAGE}\n\nnext inspects the current workflow. If worker retries are exhausted, there is no pending question: after the user requests resumption, use next --take-over. The runner checks whether the previous worker has ended before launching again. A refused takeover must not be bypassed.`,
   reply: `${USAGE}\n\nreply --text answers a currently pending question; use its declared intent or choices. When no question is pending, it does not apply the user's words. To request a change to a finished stage, use the existing reply --revise-text <verbatim> --revise-stage <stage-id> path; the runner verifies the user reply and stage state.`,
@@ -50,6 +51,23 @@ const readState = () => {
   const current = state.current_stage === 'tracker-publish' ? 'to-ticket' : state.current_stage;
   return { ...state, stages: legacyMergedStages(state.stages), ...(current ? { current_stage: mergedStageId(current) } : {}) };
 };
+
+// Read the current execution's recorded reviewer result without advancing or changing workflow state.
+function reviewDetails() {
+  const state = readState(), stageId = state?.current_stage;
+  const executionId = state?.stages?.[stageId]?.execution_id;
+  if (!/^[a-z0-9-]+$/.test(executionId || '')) return { kind: 'review', available: false, reason: 'No current execution.' };
+  let events;
+  try { events = readFileSync(sessionOutputPath(root, `runtime/executions/${executionId}/subagents.jsonl`, { create: false }), 'utf8').split('\n').filter(Boolean).map(JSON.parse); }
+  catch { return { kind: 'review', available: false, stage_id: stageId, execution_id: executionId, reason: 'Reviewer record is unavailable or invalid.' }; }
+  const event = events.findLast((item) => item.agent_type === 'tactical_contract_reviewer' && item.event === 'SubagentStop');
+  if (!event) return { kind: 'review', available: false, stage_id: stageId, execution_id: executionId, reason: 'No completed tactical contract review was recorded.' };
+  let result;
+  try { result = JSON.parse(event.result); } catch { return { kind: 'review', available: false, stage_id: stageId, execution_id: executionId, reason: 'Reviewer result is invalid.' }; }
+  return { kind: 'review', available: true, stage_id: stageId, execution_id: executionId, result };
+}
+
+const REVIEW_INSTRUCTION = 'This is an unresolved internal review, not design approval. For the complete recorded review run `node .harness/scripts/harness.mjs next --review`. Do not present approval as a way to bypass the review; report the findings and preserve the pending state.';
 
 function native(args) {
   const run = spawnSync(process.execPath, [NATIVE, ...args], { cwd: root, encoding: 'utf8', env: { ...process.env, HARNESS_RUNNER_FINISH: '1' } });
@@ -223,7 +241,7 @@ function afterFinish(stageId, finished) {
   const reopened = reopenOwner(stageId, entry, result);
   if (reopened?.kind === 'spawn') return reopened;
   if (isUnblockAsk({ ...base, questions })) return ask(describeReopenAsk({ ...base, questions: [], unblock: true, ...(reopened?.reopen ? { reopen: reopened.reopen, execution_id: entry?.execution_id } : {}), instruction: UNBLOCK_INSTRUCTION }, result));
-  if (!questions.length) return ask(withRequirementsDefaults({ ...base, questions: [], instruction: APPROVAL_INSTRUCTION }, state));
+  if (!questions.length) return ask(withRequirementsDefaults({ ...base, questions: [], instruction: base.code === 'REVIEW_REQUIRED' ? REVIEW_INSTRUCTION : APPROVAL_INSTRUCTION }, state));
   return ask({ ...base, ...questionBatch(stageId, state, questions) });
 }
 
@@ -505,6 +523,7 @@ async function next() {
     if (reopened?.reopen) return ask(describeReopenAsk({ ...pending, questions: [], unblock: true, reopen: reopened.reopen, execution_id: entry?.execution_id, instruction: UNBLOCK_INSTRUCTION }, storedResultOf(entry)));
   }
   if (pending && isUnblockAsk(pending)) return { kind: 'ask', ...describeReopenAsk({ ...pending, unblock: true, instruction: UNBLOCK_INSTRUCTION }, storedResultOf(entry)) };
+  if (pending?.code === 'REVIEW_REQUIRED' && !pending.questions?.length) return { kind: 'ask', ...pending, instruction: REVIEW_INSTRUCTION };
   if (pending) return { kind: 'ask', ...withRequirementsDefaults(pending, state) };
   if (stageId === 'workflow-compose' || !stageId) return launch(PRE_SPEC_STAGES.find((id) => !isCurrentStage(state.stages?.[id])));
   // ADR-016 D3c: tracker publication runs in-process after the user's recorded approval; the plan set id is the
@@ -648,6 +667,7 @@ function askedAt(asked) {
 
 async function reply(rawArgs) {
   const asked = readJson(pendingPath);
+  if (asked?.code === 'REVIEW_REQUIRED' && !asked.questions?.length && rawArgs.includes('--intent') && rawArgs[rawArgs.indexOf('--intent') + 1] === 'approve') return { kind: 'recover', code: 'REVIEW_UNRESOLVED', reason: 'An unresolved internal review cannot be approved as a completed design.', next: 'Run `node .harness/scripts/harness.mjs next --review` to inspect the review.' };
   if (!asked && !rawArgs.includes('--revise-text')) return { kind: 'recover', code: 'ANSWER_FAILED', reason: 'There is no pending question for this reply. The user\'s text was not recorded as an answer.', next: 'Run `node .harness/scripts/harness.mjs next` to inspect the current execution. For a user-requested change to a finished stage use the existing `reply --revise-text` path.' };
   // A reply is an explicit user response to the persisted pending ask. Do not inspect historical transcript wording here:
   // transcript ingestion can lag the current turn, and repeated short answers (for example "중단") are valid.
@@ -751,7 +771,8 @@ try {
   // conversation cannot be identified. Stage workers use their own execution context.
   const caller = Boolean(readState()) && !process.env.HARNESS_STAGE_EXECUTION_ID && ['next', 'reply'].includes(command)
     ? await callerConversation(root).catch(() => null) : undefined;
-  if (caller === null || (caller && !caller.sessionId)) result = { kind: 'recover', code: 'SESSION_UNVERIFIED', reason: 'The current conversation could not be identified; workflow state was not changed.', next: 'Run `node .harness/scripts/harness.mjs next` from a verified orchestrator conversation in this worktree.' };
+  if (command === 'next' && args.length === 1 && args[0] === '--review') result = reviewDetails();
+  else if (caller === null || (caller && !caller.sessionId)) result = { kind: 'recover', code: 'SESSION_UNVERIFIED', reason: 'The current conversation could not be identified; workflow state was not changed.', next: 'Run `node .harness/scripts/harness.mjs next` from a verified orchestrator conversation in this worktree.' };
   else if (command === 'next' && args.length === 2 && args[0] === '--bind-worker' && /^\/root\/[a-zA-Z0-9_-]+$/.test(args[1])) result = await bindWorker(args[1]);
   else if (command === 'next' && args.length === 2 && args[0] === '--cancel-execution' && /^[a-z0-9-]+$/.test(args[1])) result = takeOver(args[1]);
   else if (command === 'next' && args.length === 1 && args[0] === '--cancel-current') result = takeOver(null, true);

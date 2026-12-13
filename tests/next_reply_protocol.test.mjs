@@ -31,6 +31,28 @@ function harness(workspace, args, env = {}) {
 const state = async (workspace) => JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8'));
 const bindAs = (workspace, executionId) => spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-native-stage.mjs'), 'bind', '--execution-id', executionId, '--agent-id', `${executionId}-agent`], { cwd: workspace, encoding: 'utf8' });
 
+test('an unresolved tactical review is readable and cannot be approved as a completed design', async (t) => {
+  const { workspace } = await consumerWorkflow(t, REQUEST);
+  const st = await state(workspace);
+  const id = 'tactical-design-review-test';
+  st.current_stage = 'tactical-design';
+  st.stages['tactical-design'] = { status: 'waiting', code: 'REVIEW_REQUIRED', execution_id: id };
+  const statePath = join(workspace, '.io/runtime/orchestrator/state.json');
+  const pendingPath = join(workspace, '.io/runtime/orchestrator/next-pending.json');
+  const pending = { stage_id: 'tactical-design', status: 'waiting', code: 'REVIEW_REQUIRED', questions: [], instruction: 'approve' };
+  await writeFile(statePath, JSON.stringify(st));
+  await writeFile(pendingPath, JSON.stringify(pending));
+  const dir = join(workspace, '.io/runtime/executions', id);
+  await mkdir(dir, { recursive: true });
+  const result = { verdict: 'revise', findings: [{ summary: '후보 색인 격리 확인 필요', evidence: 'AS-17' }], checked: [], traces: [] };
+  await writeFile(join(dir, 'subagents.jsonl'), JSON.stringify({ event: 'SubagentStop', agent_type: 'tactical_contract_reviewer', result: JSON.stringify(result) }) + '\n');
+  assert.deepEqual(harness(workspace, ['next', '--review']).result, result);
+  assert.match(harness(workspace, ['next']).instruction, /not design approval/);
+  assert.equal(harness(workspace, ['reply', '--text', '승인', '--intent', 'approve']).code, 'REVIEW_UNRESOLVED');
+  assert.deepEqual(JSON.parse(await readFile(pendingPath, 'utf8')), pending);
+  assert.deepEqual(await state(workspace), st);
+});
+
 test('next spawns the first stage with the execution token prompt', async (t) => {
   const { workspace } = await consumerWorkflow(t, REQUEST);
   const step = harness(workspace, ['next']);

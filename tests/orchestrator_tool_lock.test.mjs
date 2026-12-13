@@ -30,6 +30,8 @@ test('the orchestrator may run next and reply', async () => {
   const root = await worktree();
   try {
     assert.equal(decide(root, 'Bash', bash('node .harness/scripts/harness.mjs next')), null);
+    assert.equal(decide(root, 'Bash', bash('node .harness/scripts/harness.mjs next --review')), null);
+    assert.equal(decide(root, 'Bash', bash('node .harness/scripts/harness.mjs next --review; cat private')), TOOL_LOCK_REASON);
     assert.equal(decide(root, 'Bash', bash('node .harness/scripts/harness.mjs next --take-over')), null);
     assert.equal(decide(root, 'Bash', bash('node .harness/scripts/harness.mjs next --cancel-current')), null);
     assert.equal(decide(root, 'Bash', bash('node .harness/scripts/harness.mjs next --bind-worker /root/workflow_stage')), null);

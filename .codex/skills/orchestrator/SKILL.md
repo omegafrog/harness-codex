@@ -35,6 +35,8 @@ workflow가 없는 primary checkout에서는 사용자 요청 원문을 그대�
 workflow가 준비되면 `node .harness/scripts/harness.mjs next`를 실행하고 반환된 `kind`만 따른다. stage의 GUIDE·schema·산출물 본문과 Harness 소스·state 파일은 읽지 않는다.
 오케스트레이터는 턴 사이 기억이 없다고 보고, 사용자 턴마다 새 세션이어도 `next` 출력(`conversation`의 직전 질문·답 포함)에만 의존한다.
 
+사용자가 독립 검토의 상세 내용이나 근거를 요청하면 `node .harness/scripts/harness.mjs next --review`로 현재 실행의 기록된 리뷰 전문을 읽어 전달한다. `REVIEW_REQUIRED`는 독립 리뷰가 해결되지 않은 상태이며 설계 승인으로 우회하지 않는다.
+
 진행 중인 worker가 있으면 같은 사용자 턴을 유지한다. 상태 안내만 하고 최종 답변을 보내거나 사용자의 재개 입력을 기다리지 않는다. Codex에서는 `collaboration.wait_agent`로 worker 알림을 기다리고, timeout이나 중간 메시지라면 다시 기다린다. worker가 종료하거나 결과 제출을 알리면 `next`를 실행해 실제 상태를 확인한다. `next`가 `wait`이면 같은 방식으로 계속 기다리고, `worker_return`이면 기존 worker에 인계한 뒤 다시 기다린다. 사용자 질문은 실행기가 실제 `ask`를 반환한 경우에만 보여 준다. 사용자가 중단을 요청한 경우는 예외다.
 
 - `spawn`: 현재 세션의 네이티브 서브에이전트 생성 도구를 호출한다. `subagent_type`은 도구 이름이 아니라 생성 인자다. Codex에서 직접 호출 가능한 `collaboration.spawn_agent`가 제공되면 `agent_type`에 `subagent_type`을, `reasoning_effort`에 `effort`를, `message`에 `prompt`를 전달하고 `fork_turns: "none"`과 지정된 `model`을 사용한다. 이 도구는 `ALL_TOOLS` 검색 결과에 나타나지 않을 수 있다. Codex에서는 생성 직후 반환된 실제 worker 경로를 사용해 `node .harness/scripts/harness.mjs next --bind-worker <worker-path>`를 실행한다. 반환된 `assignment_path`와 `receive_command`를 `followup_task`로 그 worker에게 전달한 뒤 기다린다. 작업자가 결과를 제출하면 다시 `next`를 실행한다. Claude Code에서는 서브에이전트가 끝나면 다시 `next`를 실행한다.

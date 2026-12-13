@@ -32,7 +32,7 @@ function harnessPatchPaths(root, text) {
   return paths.length > 0 && paths.every((path) => harnessOwnedPath(root, path));
 }
 // The orchestrator skill's entry step (read-only `harness-context.mjs --entry`) stays allowed so a fresh session can orient.
-const HARNESS_COMMAND = /^\s*node\s+(?:\.\/)?\.harness\/scripts\/(?:harness\.mjs\s+(?:--help\s*$|next(?:\s*$|\s+--(?:help|take-over|cancel-current)\s*$|\s+--bind-worker\s+\/root\/[A-Za-z0-9_-]+\s*$|\s+--cancel-execution\s+[a-z0-9-]+\s*$|\s+--request\s)|reply(?:\s|$))|harness-context\.mjs\s+--entry\s*$)/;
+const HARNESS_COMMAND = /^\s*node\s+(?:\.\/)?\.harness\/scripts\/(?:harness\.mjs\s+(?:--help\s*$|next(?:\s*$|\s+--(?:help|review|take-over|cancel-current)\s*$|\s+--bind-worker\s+\/root\/[A-Za-z0-9_-]+\s*$|\s+--cancel-execution\s+[a-z0-9-]+\s*$|\s+--request\s)|reply(?:\s|$))|harness-context\.mjs\s+--entry\s*$)/;
 // A shell metacharacter outside quotes would chain another command after next/reply.
 const CHAINED = /[;&|`\n]|\$\(|[<>]/;
 

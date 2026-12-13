@@ -272,6 +272,7 @@ test('nothing but the retired input property mentions a stage-input sub-agent bi
   const walk = async (directory) => {
     for (const entry of await readdir(join(sourceRoot, directory), { withFileTypes: true })) {
       const path = `${directory}/${entry.name}`;
+      if (path === '.claude/worktrees') continue;
       if (entry.isDirectory()) await walk(path);
       else if (/\.(mjs|md|toml|json|yaml)$/.test(entry.name) && (await readFile(join(sourceRoot, path), 'utf8')).includes('subagent_binding')) offenders.push(path);
     }
