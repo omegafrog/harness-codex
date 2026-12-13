@@ -91,6 +91,21 @@ test('completed interface asks for design approval before a stale failed ticket 
   assert.equal((await state(workspace)).stages['to-ticket'].execution_id, 'ticket-old');
 });
 
+test('a stale design review on approval relaunches interface instead of losing the approval in a retry loop', async (t) => {
+  const { workspace } = await consumerWorkflow(t, REQUEST);
+  const st = await state(workspace);
+  st.current_stage = 'interface';
+  st.stages.interface = { status: 'completed', code: 'OK', execution_id: 'interface-old' };
+  await writeFile(join(workspace, '.io/runtime/orchestrator/state.json'), JSON.stringify(st));
+  await writeFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), JSON.stringify({ stage_id: 'interface', status: 'completed', code: 'OK', questions: [] }));
+  // Model the native stage boundary's structured stale-review refusal and successful recovery launch.
+  await writeFile(join(workspace, '.harness/scripts/harness-native-stage.mjs'), `if (process.argv[2] === 'answer') { console.error(JSON.stringify({code:'DESIGN_NOT_FROZEN'})); process.exit(1); }\nconsole.log(JSON.stringify({status:'launched',execution_id:'interface-new',stage_id:'interface',agent_profile:'tactical_designer'}));\n`);
+  const result = harness(workspace, ['reply', '--text', '전체 설계 승인', '--intent', 'approve']);
+  assert.equal(result.kind, 'spawn', JSON.stringify(result));
+  assert.equal(result.execution_id, 'interface-new');
+  assert.equal(JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), 'utf8')), null);
+});
+
 test('a failed stage result is retried with its failure as feedback', async (t) => {
   const { workspace } = await consumerWorkflow(t, REQUEST);
   const first = harness(workspace, ['next']);

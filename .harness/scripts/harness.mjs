@@ -758,6 +758,15 @@ async function reply(rawArgs) {
   }
   const run = native(['answer', ...batchAnswerArgs(asked, args)]);
   writeJson(lastReplyPath, { at: new Date().toISOString(), asked, reply: replyOf(args), handled_as: run.ok ? { status: run.out.status ?? null, stage_id: run.out.stage_id ?? asked?.stage_id ?? null } : { status: 'rejected', reason: String(run.out?.message || run.error).slice(0, 500) } });
+  if (!run.ok && asked?.stage_id === 'interface' && replyOf(args).intent === 'approve') {
+    let failure;
+    try { failure = JSON.parse(String(run.stderr || '').trim()); } catch { /* preserve the original refusal */ }
+    if (failure?.code === 'DESIGN_NOT_FROZEN') {
+      const rerun = launch('interface', ['--feedback', 'The design-freeze check found that the independently reviewed design or source no longer matches. Recheck the current inputs and obtain a fresh independent review before approval.']);
+      if (rerun.kind === 'spawn') { try { writeFileSync(pendingPath, 'null\n'); } catch {} }
+      return rerun;
+    }
+  }
   if (!run.ok) return recover('ANSWER_FAILED', run.out?.message || run.error, 'Ask the user again or run `node .harness/scripts/harness.mjs next`.');
   try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ }
   if (run.out.status === 'launched') return launched(run.out);
