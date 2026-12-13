@@ -72,6 +72,25 @@ test('an exhausted failed document writer result never becomes an approval quest
   assert.match(result.next, /no approval question/);
 });
 
+test('completed interface asks for design approval before a stale failed ticket stage', async (t) => {
+  const { workspace } = await consumerWorkflow(t, REQUEST);
+  const st = await state(workspace);
+  const id = 'interface-approved-design';
+  const ref = `runtime/executions/${id}/result.json`;
+  await mkdir(join(workspace, '.io/runtime/executions', id), { recursive: true });
+  await writeFile(join(workspace, '.io', ref), JSON.stringify({ summary: '전체 설계 검토 완료', questions: [], artifacts: [] }));
+  st.current_stage = 'interface';
+  st.stages.interface = { status: 'completed', code: 'OK', execution_id: id, result_ref: ref, finished_at: '2026-12-13T11:07:46Z' };
+  st.stages['to-ticket'] = { status: 'failed', code: 'EXECUTION_ERROR', execution_id: 'ticket-old', stale: { owner_stage: 'interface' } };
+  await writeFile(join(workspace, '.io/runtime/orchestrator/state.json'), JSON.stringify(st));
+  const asked = harness(workspace, ['next']);
+  assert.equal(asked.kind, 'ask', JSON.stringify(asked));
+  assert.equal(asked.stage_id, 'interface');
+  assert.match(asked.instruction, /--intent approve/);
+  assert.equal(JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), 'utf8')).stage_id, 'interface');
+  assert.equal((await state(workspace)).stages['to-ticket'].execution_id, 'ticket-old');
+});
+
 test('a failed stage result is retried with its failure as feedback', async (t) => {
   const { workspace } = await consumerWorkflow(t, REQUEST);
   const first = harness(workspace, ['next']);

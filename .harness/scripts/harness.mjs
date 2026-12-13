@@ -9,7 +9,7 @@ import { FAILURE_CLASS, WORKER_REPAIRABLE, logFailureDetail, orchestratorFailure
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PRE_SPEC_STAGES, canonicalStageId, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES, isCurrentStage, legacyMergedStages, mergedStageId } from '../src/workflow/worktree-stages.mjs';
+import { PRE_SPEC_STAGES, canonicalStageId, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES, designApprovalTarget, isCurrentStage, legacyMergedStages, mergedStageId } from '../src/workflow/worktree-stages.mjs';
 import { publicationDone, publishAfterApproval } from '../src/workflow/runner-publication.mjs';
 import { resolveCommandContext } from '../src/workflow/cli-context.mjs';
 import { recheckRequirementsBeforeApproval, requirementsDefaults, requirementsRecheckFeedback } from '../src/workflow/requirements-document-gate.mjs';
@@ -217,7 +217,7 @@ function afterFinish(stageId, finished) {
   if (handoff) return handoff;
   // Another ready ticket keeps tactical-code going before the following stage starts.
   if (stageId === 'tactical-code' && isCurrentStage(entry) && readyTicketOf(state)) return launch('tactical-code');
-  if (isCurrentStage(entry) && continuesWithoutApproval(stageId)) {
+  if (isCurrentStage(entry) && continuesWithoutApproval(stageId) && !designApprovalTarget(state.stages, stageId)) {
     const following = SEQUENCE[SEQUENCE.indexOf(stageId) + 1];
     if (following) return launch(following);
   }
@@ -567,7 +567,7 @@ async function next() {
   // E2E 2026-12-09 finding 22: a reopened stage whose following stage is stale (not yet re-run) awaits a new approval too.
   const followingEntry = state.stages?.[following];
   const followingPending = !followingEntry?.status || (Boolean(followingEntry.stale) && followingEntry.status !== 'running');
-  const awaitsApproval = isCurrentStage(entry) && !continuesWithoutApproval(stageId) && (stageId === 'to-ticket' ? !publicationDone(state.stages) : followingPending);
+  const awaitsApproval = Boolean(designApprovalTarget(state.stages, stageId)) || (isCurrentStage(entry) && !continuesWithoutApproval(stageId) && (stageId === 'to-ticket' ? !publicationDone(state.stages) : followingPending));
   if (entry?.result_ref && (!isCurrentStage(entry) || awaitsApproval)) return afterFinish(stageId, entry);
   // The following stage starts only after the current one is completed/OK: an unfinished stage without a result (such as a
   // migrated pending merged stage) runs again instead of being skipped.
