@@ -675,8 +675,8 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   const previous = restart || supersededQuestion || supersededRevisionWait ? null : state.stages?.[stageId];
   // The user may also redirect a stage that is waiting on its own question: the instruction replaces that question,
   // and the stage resumes in the same conversation with it instead of an answer.
-  const userRevisionWaiting = userRevision && previous?.result_ref && (previous.status === 'completed' && previous.code === 'OK' || previous.status === 'waiting' && previous.code === 'USER_DECISION_REQUIRED');
-  if (userRevision && !userRevisionWaiting) throw new Error('User revision requires a completed stage or one waiting on its question');
+  const userRevisionWaiting = userRevision && previous?.result_ref && (previous.status === 'completed' && previous.code === 'OK' || previous.status === 'waiting' && ['USER_DECISION_REQUIRED', 'REVIEW_REQUIRED'].includes(previous.code));
+  if (userRevision && !userRevisionWaiting) throw new Error('User revision requires a completed stage or one waiting on its question or review');
   if (userRevision && Object.values(state.stages).some((item) => item?.status === 'running')) throw new Error('User revision cannot start while another stage is running');
   if (requirementsRevision) markRequirementsRevision(structuredClone(state), stageId, previous.execution_id, null, null, revisionDirectives ?? {});
   let conversation = {};
@@ -792,6 +792,11 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       input_refs.push(...previousInput.input_refs, { base: 'session', path: previousPath.slice('.io/'.length), kind: 'previous_execution_input' });
     }
     if (priorResult) input_refs.push({ base: 'session', path: priorResult, kind: 'previous_execution_result' });
+    // The review findings are recorded separately from the stage result. Carry them to the repair worker.
+    if (reviewWaiting) {
+      const reviewEvents = `${prefix}/subagents.jsonl`;
+      if (await lstat(join(taskSession, reviewEvents)).then((info) => info.isFile() && !info.isSymbolicLink(), (error) => error.code === 'ENOENT' ? false : Promise.reject(error))) input_refs.push({ base: 'session', path: reviewEvents, kind: 'previous_review_events' });
+    }
     const previousDraftRoot = stageId === 'requirements' && previousInput && previous.execution_id
       ? join(root, '.io', 'runtime', 'executions', previous.execution_id, 'document-drafts', 'workspace')
       : null;

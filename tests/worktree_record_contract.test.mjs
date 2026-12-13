@@ -644,6 +644,12 @@ test('installed compose uses the setup baseline and preserves workflow transitio
     assert.equal(reviewResume.input.context.resume_session_id, undefined);
     assert.equal(reviewResume.input.context.previous_result_ref, resultRefForQuestion);
     assert.equal(await readFile(join(tree.session_directory, 'runtime/executions', reviewResume.input.execution_id, 'feedback.json'), 'utf8'), JSON.stringify({ feedback: reviewFeedback }, null, 2) + '\n');
+    await writeFile(join(resultDir, 'subagents.jsonl'), JSON.stringify({ event: 'SubagentStop', result: 'review findings' }) + '\n');
+    const reviewRevision = await prepareStageInput({ ...userRevision, stageId: 'requirements', feedback: '리뷰 지적을 해결해' });
+    assert.equal(reviewRevision.input.context.previous_result_ref, resultRefForQuestion);
+    assert.equal(reviewRevision.input.context.user_revision, true);
+    assert.ok(reviewRevision.input.input_refs.some((ref) => ref.kind === 'previous_review_events' && ref.path.endsWith('/subagents.jsonl')));
+    assert.equal(JSON.parse(await readFile(join(tree.session_directory, 'runtime/executions', reviewRevision.input.execution_id, 'feedback.json'), 'utf8')).feedback, '리뷰 지적을 해결해');
     for (const agent_profile of ['default', null]) {
       const profileReview = { ...review, review_request: { ...review.review_request, agent_profile } };
       await writeFile(join(resultDir, 'result.json'), JSON.stringify(profileReview));
