@@ -143,6 +143,20 @@ test('an unidentified conversation cannot advance an existing workflow', async (
   assert.equal(allowed.kind, 'spawn', JSON.stringify(allowed));
 });
 
+test('a Codex worker cannot rebind or advance its parent workflow', async (t) => {
+  const { workspace } = await consumerWorkflow(t, REQUEST);
+  const step = harness(workspace, ['next']);
+  const before = await state(workspace);
+  const parentId = before.orchestrator_session_id;
+  const childId = '019e0000-0000-7000-8000-00000000ca11';
+  const sessions = join(process.env.CODEX_HOME, 'sessions');
+  await writeRollout(rolloutPath(sessions, childId), childRollout({ parentId, childId, cwd: workspace, agentPath: '/root/worker' }).stoppedRows);
+  const denied = harness(workspace, ['next'], { CODEX_THREAD_ID: childId, HARNESS_STAGE_EXECUTION_ID: '' });
+  assert.equal(denied.code, 'WORKER_NOT_ORCHESTRATOR');
+  assert.deepEqual(await state(workspace), before);
+  assert.equal(harness(workspace, ['next'], { CODEX_THREAD_ID: parentId }).execution_id, step.execution_id);
+});
+
 test('Claude admission binds the Agent call by the execution token without launching', async (t) => {
   const { workspace } = await consumerWorkflow(t, REQUEST, { provider: 'claude-code' });
   const step = harness(workspace, ['next']);

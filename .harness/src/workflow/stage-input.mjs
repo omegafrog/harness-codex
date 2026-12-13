@@ -895,6 +895,18 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   }
   const execution_id = `${stage.id}-${randomUUID()}`;
   if (review_admission || plan_review_admission) input_refs.push({ base: 'control_session', path: reviewAdmissionRef });
+  // The independently completed design is not a declared predecessor of interface. Carry its
+  // actual artifact and result across the handoff, including later interface retries.
+  if (stageId === 'interface' && frontendDesignCompleted(state)) {
+    const brief = state.stages['frontend-design-brief'];
+    const briefSession = await resolveSkillSession(root, brief.result_session_directory || session);
+    const result = await readSkillSessionJson({ root, session_directory: briefSession, path: brief.result_ref });
+    const artifacts = (result.artifacts || []).filter((item) => item.base === 'session' && item.kind === 'frontend_design_brief');
+    if (result.status !== 'completed' || result.code !== 'OK' || artifacts.length !== 1) throw new Error('Completed frontend-design-brief result must contain one frontend_design_brief artifact');
+    const base = briefSession === taskSession ? 'session' : 'control_session';
+    producer_result_refs['frontend-design-brief'] = { base, path: brief.result_ref };
+    if (!input_refs.some((item) => item.base === base && item.path === artifacts[0].path)) input_refs.push({ ...artifacts[0], base });
+  }
   if (stageId === 'to-ticket' && plan_set_id) {
     const { planDesignPaths } = await import('./plan-review.mjs');
     for (const path of await planDesignPaths({ root, planSetId: plan_set_id })) {

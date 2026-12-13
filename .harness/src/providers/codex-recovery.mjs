@@ -13,6 +13,14 @@ export const callerSessionId = (_root, env) => env.CODEX_THREAD_ID || null;
 export const missingSession = 'this command needs the id of the current Codex conversation (CODEX_THREAD_ID), which is not set';
 export const reboundSessionFields = (sessionId) => ({ codex_session_id: sessionId });
 
+// A native child has its own CODEX_THREAD_ID, but is not an orchestrator conversation.
+export async function isWorkerConversation({ sessionId }) {
+  const path = sessionId && await findRollout(sessionsDirectory(), sessionId);
+  if (!path) return false;
+  const metadata = await readRolloutMetadata(path);
+  return metadata?.id === sessionId && Boolean(metadata?.source?.subagent?.thread_spawn);
+}
+
 export async function workerEndedOutcome({ root, parentSessionId, entry }) {
   const outcome = entry.native_agent_id ? await readNativeCodexOutcome({ root, parentSessionId, stage: entry }).catch(() => null) : null;
   if (!outcome) return null;
