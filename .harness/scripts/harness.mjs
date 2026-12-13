@@ -18,7 +18,7 @@ import { waitingQuestions } from '../src/workflow/answer-text.mjs';
 import { keptLateGapDecision, lateQuestionsWorkerFeedback, verifiedLateGapQuestions } from '../src/workflow/question-convergence.mjs';
 import { highGapRefs } from '../src/workflow/requirements-document-gate.mjs';
 import { describeReopenAsk, ownerStageChoices } from '../src/workflow/stage-reopen.mjs';
-import { nextReadyTicket } from '../src/workflow/tickets-json.mjs';
+import { nextReadyTicketForRunner } from '../src/workflow/tickets-json.mjs';
 import { FRONTEND_DESIGN_OWNER, awaitsFrontendDesign, frontendDesignCompleted } from '../src/workflow/frontend-design-handoff.mjs';
 import { DEAD_WORKER_FEEDBACK, MAX_WORKER_REPAIRS, nextLaunchPath } from '../src/workflow/stage-worker-policy.mjs';
 import { callerConversation, defaultRecoveryProvider, loadRecoveryPort } from '../src/providers/workflow-recovery.mjs';
@@ -98,15 +98,21 @@ function launched(result) {
   return spawnOf(result);
 }
 
-// ADR-016 D14: tactical-code without --plan/--feedback takes the first ready ticket of tickets.json.
+// Select from the same tracker-aware readiness used by the tactical-code admission gate.
 function readyTicketOf(state) {
-  return nextReadyTicket(root, state?.stages?.['workflow-compose']?.plan_set_id);
+  try {
+    const planSetId = resolveCommandContext({ root }).plan_set_id ?? state?.stages?.['workflow-compose']?.plan_set_id;
+    return nextReadyTicketForRunner(root, planSetId);
+  } catch (error) {
+    throw Object.assign(error, { code: 'TICKET_READINESS_FAILED' });
+  }
 }
 
 function launch(stageId, extra = []) {
   if (stageId === 'tactical-code' && !extra.some((arg) => ['--plan', '--feedback', '--answer'].includes(arg))) {
     const ticket = readyTicketOf(readState());
-    if (ticket) extra = [...extra, '--plan', ticket];
+    if (!ticket) return { kind: 'recover', code: 'NO_READY_TICKET', reason: 'No implementation ticket is ready. Check tracker statuses and ticket dependencies.', next: 'Inspect ticket readiness before resuming the workflow.' };
+    extra = [...extra, '--plan', ticket];
   }
   const run = native(['launch', '--stage-id', stageId, ...extra]);
   if (!run.ok) return recover('LAUNCH_FAILED', run.out?.message || run.error || `${stageId} could not be launched.`);
@@ -824,6 +830,9 @@ try {
   result = { ...guardRecover(result), conversation: conversation({ forNext: command === 'next' }) };
   process.stdout.write(`${JSON.stringify(result)}\n`);
 } catch (error) {
-  process.stdout.write(`${JSON.stringify(recover('INTERNAL', error.message))}\n`);
+  const failure = error.code === 'TICKET_READINESS_FAILED'
+    ? { kind: 'recover', code: error.code, reason: error.message, next: 'Resolve the tracker readiness error, then run `node .harness/scripts/harness.mjs next`.' }
+    : recover('INTERNAL', error.message);
+  process.stdout.write(`${JSON.stringify(failure)}\n`);
   process.exit(1);
 }

@@ -1,6 +1,7 @@
 // ADR-016 D14: to-ticket writes docs/plans/<plan-set-id>/tickets.json; ticket ids and dependencies come from it, and a
 // ticket is done when every BIZ item it covers has `passes: true` in requirements.json.
 import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gateError } from './gate-error.mjs';
@@ -100,6 +101,20 @@ export function nextReadyTicket(root, planSetId) {
   if (!Array.isArray(tickets?.tickets) || !requirements) return null;
   const done = new Map(tickets.tickets.map((ticket) => [ticket.id, ticketDone(ticket, requirements)]));
   return readyTickets(tickets.tickets, done)[0] ?? null;
+}
+
+// The runner is synchronous, while the authoritative readiness check reads tracker state asynchronously.
+// Use the same check as the launch gate, including for older plans without requirements.json.
+export function nextReadyTicketForRunner(root, planSetId) {
+  if (!planSetId) throw new Error('Plan set ID is required to select a ready ticket');
+  const moduleUrl = new URL('./tactical-tickets.mjs', import.meta.url).href;
+  const script = 'const {ticketReadiness}=await import(process.argv[1]); const tickets=await ticketReadiness({root:process.argv[2],planSetId:process.argv[3]}); process.stdout.write(JSON.stringify(tickets.filter(t=>t.ready).map(t=>t.plan_id)));';
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', script, moduleUrl, root, planSetId], { cwd: root, encoding: 'utf8', timeout: 120000, maxBuffer: 1024 * 1024 });
+  if (child.error || child.status !== 0) throw new Error(`Ticket readiness could not be checked: ${child.error?.message || child.stderr?.trim() || `exit ${child.status}`}`);
+  let ready;
+  try { ready = JSON.parse(child.stdout); } catch { throw new Error('Ticket readiness returned invalid output'); }
+  if (!Array.isArray(ready) || ready.some((id) => typeof id !== 'string' || !TICKET_ID.test(id))) throw new Error('Ticket readiness returned invalid ticket IDs');
+  return ready[0] ?? null;
 }
 
 // ADR-016 D14: a completed to-ticket finish needs a valid tickets.json; a missing or invalid file is a gate rejection.

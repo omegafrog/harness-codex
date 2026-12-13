@@ -168,6 +168,13 @@ test('a requirements revision invalidates prior ticket commits and the revision 
   const readiness = await ticketReadiness({ root: workspace, planSetId });
   assert.equal(readiness.find((ticket) => ticket.plan_id === 'ticket-old-only').status, 'planned', 'old local tracker completion is reset for readiness');
   assert.equal(readiness.find((ticket) => ticket.plan_id === 'ticket-two').status, 'completed');
+  const { nextReadyTicketForRunner } = await import(pathToFileURL(join(workspace, '.harness/src/workflow/tickets-json.mjs')).href);
+  assert.equal(nextReadyTicketForRunner(workspace, planSetId), 'ticket-old-only', 'runner selects from tracker readiness without requirements.json or tickets.json');
+  await writeFile(join(planDirectory, 'tickets.json'), JSON.stringify({ schema_version: 1, plan_set_id: planSetId, tickets: [
+    { id: 'ticket-two', title: 'Two', biz_ids: ['BIZ-02'], depends_on: [], done_when: ['done'] },
+    { id: 'ticket-old-only', title: 'Old', biz_ids: ['BIZ-01'], depends_on: [], done_when: ['done'] },
+  ] }));
+  assert.equal(nextReadyTicketForRunner(workspace, planSetId), 'ticket-old-only', 'tickets.json without requirements.json still respects completed tracker tickets');
 });
 
 test('tactical-to-code runs the decisions, the ticket split, approved publication and the tickets in order, without any Spec', async (t) => {
