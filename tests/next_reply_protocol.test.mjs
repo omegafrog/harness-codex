@@ -53,6 +53,42 @@ test('an unresolved tactical review is readable and cannot be approved as a comp
   assert.deepEqual(await state(workspace), st);
 });
 
+test('an exhausted failed document writer result never becomes an approval question', async (t) => {
+  const { workspace } = await consumerWorkflow(t, REQUEST);
+  const st = await state(workspace);
+  const id = 'failed-document-writer';
+  const dir = join(workspace, '.io/runtime/executions', id);
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, 'result.json'), JSON.stringify({ summary: 'The stage document writer did not compose answer-input.md', questions: [] }));
+  st.current_stage = 'to-ticket';
+  st.stages['to-ticket'] = { status: 'failed', code: 'EXECUTION_ERROR', execution_id: id, result_ref: `runtime/executions/${id}/result.json` };
+  await writeFile(join(workspace, '.io/runtime/orchestrator/state.json'), JSON.stringify(st));
+  await writeFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), JSON.stringify({ stage_id: 'to-ticket', status: 'failed', code: 'EXECUTION_ERROR', questions: [] }));
+  await writeFile(join(workspace, '.io/runtime/orchestrator/next-repairs.json'), JSON.stringify({ 'to-ticket': 3 }));
+  const result = harness(workspace, ['next']);
+  assert.equal(result.kind, 'recover');
+  assert.equal(result.code, 'WORKER_FAILED');
+  assert.match(result.reason, /answer-input\.md/);
+  assert.match(result.next, /no approval question/);
+});
+
+test('a failed stage result is retried with its failure as feedback', async (t) => {
+  const { workspace } = await consumerWorkflow(t, REQUEST);
+  const first = harness(workspace, ['next']);
+  const st = await state(workspace);
+  const entry = st.stages[first.stage_id];
+  const ref = `runtime/executions/${first.execution_id}/result.json`;
+  await writeFile(join(workspace, '.io', ref), JSON.stringify({ summary: 'writer did not compose answer-input.md', questions: [] }));
+  Object.assign(entry, { status: 'failed', code: 'EXECUTION_ERROR', result_ref: ref, native_finished: true });
+  await writeFile(join(workspace, '.io/runtime/orchestrator/state.json'), JSON.stringify(st));
+  await writeFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), JSON.stringify({ stage_id: first.stage_id, status: 'failed', code: 'EXECUTION_ERROR', questions: [] }));
+  const resumed = harness(workspace, ['next']);
+  assert.equal(resumed.kind, 'spawn', JSON.stringify(resumed));
+  assert.notEqual(resumed.execution_id, first.execution_id);
+  const feedback = JSON.parse(await readFile(join(workspace, '.io/runtime/executions', resumed.execution_id, 'feedback.json'), 'utf8'));
+  assert.match(feedback.feedback, /writer did not compose answer-input\.md/);
+});
+
 test('next spawns the first stage with the execution token prompt', async (t) => {
   const { workspace } = await consumerWorkflow(t, REQUEST);
   const step = harness(workspace, ['next']);

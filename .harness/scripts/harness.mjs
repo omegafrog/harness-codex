@@ -204,6 +204,8 @@ function relaunchAfterGate(stageId, executionId, out) {
 }
 
 function afterFinish(stageId, finished) {
+  const failedEntry = readState()?.stages?.[stageId];
+  if (failedEntry?.status === 'failed' && ['EXECUTION_ERROR', 'ARTIFACT_WRITE_FAILED'].includes(failedEntry.code)) return retryFailedResult(stageId, failedEntry);
   for (const path of [repairsPath, gateRepairsPath]) {
     const repairs = readJson(path);
     if (repairs?.[stageId]) { delete repairs[stageId]; writeJson(path, repairs); }
@@ -243,6 +245,18 @@ function afterFinish(stageId, finished) {
   if (isUnblockAsk({ ...base, questions })) return ask(describeReopenAsk({ ...base, questions: [], unblock: true, ...(reopened?.reopen ? { reopen: reopened.reopen, execution_id: entry?.execution_id } : {}), instruction: UNBLOCK_INSTRUCTION }, result));
   if (!questions.length) return ask(withRequirementsDefaults({ ...base, questions: [], instruction: base.code === 'REVIEW_REQUIRED' ? REVIEW_INSTRUCTION : APPROVAL_INSTRUCTION }, state));
   return ask({ ...base, ...questionBatch(stageId, state, questions) });
+}
+
+// Failed results are execution failures, not approval questions. Preserve their evidence and retry with bounded feedback.
+function retryFailedResult(stageId, entry) {
+  const repairs = readJson(repairsPath) || {};
+  const count = (repairs[stageId] || 0) + 1;
+  const stored = readJson(entry.result_ref ? resolve(entry.result_session_directory || io, entry.result_ref) : '');
+  const detail = String(stored?.result?.summary || stored?.summary || entry.reason || entry.code).replace(/\s+/g, ' ').slice(0, 900);
+  if (count > MAX_WORKER_REPAIRS) return { kind: 'recover', code: 'WORKER_FAILED', stage_id: stageId, execution_id: entry.execution_id, reason: `${stageId} failed after ${MAX_WORKER_REPAIRS} retries. Last: ${detail}`, next: 'Report the failure and its evidence; there is no approval question. An explicit resumption can use `node .harness/scripts/harness.mjs next --take-over`.' };
+  const resumed = launch(stageId, ['--feedback', `The previous execution failed: ${detail}. Inspect its recorded result and repair the cause before returning.`]);
+  if (resumed.kind === 'spawn') writeJson(repairsPath, { ...repairs, [stageId]: count });
+  return resumed;
 }
 
 const APPROVAL_INSTRUCTION = 'Show the summary in Korean, then run `node .harness/scripts/harness.mjs reply --text <verbatim> (--intent approve | --revise-text <verbatim> --revise-stage <stage-id>)`.';
@@ -398,6 +412,7 @@ async function next() {
   if (state.status === 'completed') return { kind: 'done' };
   const stageId = state.current_stage;
   const entry = state.stages?.[stageId];
+  if (entry?.status === 'failed' && ['EXECUTION_ERROR', 'ARTIFACT_WRITE_FAILED'].includes(entry.code)) return retryFailedResult(stageId, entry);
   if (entry?.status === 'running') {
     const caller = await callerConversation(root).catch(() => null);
     if (caller?.sessionId && state.orchestrator_provider && caller.provider !== state.orchestrator_provider) {
