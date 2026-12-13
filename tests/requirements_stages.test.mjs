@@ -322,6 +322,8 @@ test('installed consumers get the requirements stages and diagram tooling, Git i
   assert.ok(existsSync(gapGuide) && existsSync(gapProfile), 'update restores the gap reviewer GUIDE and profile without a harness.yaml edit');
   assert.match(await readFile(dispatchGuide, 'utf8'), /harness\.mjs next/, 'update restores the orchestrator dispatch reference');
   assert.match(await readFile(inputGuide, 'utf8'), /harness\.mjs reply --text/, 'update restores the orchestrator answer protocol');
+  assert.match(await readFile(inputGuide, 'utf8'), /일반 질문의 `reply`는 대화 기록 수집 여부를 확인하지 않는다/);
+  assert.doesNotMatch(await readFile(inputGuide, 'utf8'), /사용자 메시지가 하나도 없으면 기록되지 않는다/);
   for (const path of managed) assert.match(git('check-ignore', '-v', path), /info\/exclude/, `still ignored after update: ${path}`);
   assert.equal((await runDoctor({ root, sourceRoot })).diagnostics.some((item) => item.code === 'execution_asset_missing'), false);
   assert.equal(await readFile(join(root, 'docs/specs/community/requirements.md'), 'utf8'), '# 요구사항 명세\n');

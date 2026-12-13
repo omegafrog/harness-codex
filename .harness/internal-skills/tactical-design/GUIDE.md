@@ -1,5 +1,5 @@
 ---
-model_tier: high_performance
+model_tier: low_performance
 ---
 <!-- 내부 workflow 전용. 사용자 공개 스킬로 등록하지 않는다. -->
 
@@ -41,6 +41,14 @@ After each section, follow the [section self-check rule](../discover/GUIDE.md#ho
 큰 계획 문서는 처음부터 끝까지 읽지 말고 [섹션 단위 읽기](../domain-model/references/scoped-reading.md)로 배정 범위만 읽는다.
 
 요구사항의 규칙이 `CONTEXT*.md`의 용어·제외 선언이나 기존 코드와 충돌하면 모델을 비틀어 맞추지 말고 충돌 문장 둘을 인용해 `owner_stage: requirements-fix` 빈틈 하나를 보고한다.
+
+## Invariant and consistency boundary decision
+
+After `domain-model` passes its section self-check and before writing `aggregate-design`, delegate only the invariant ownership and Aggregate consistency boundary decision to one fresh `invariant_boundary_decider` helper. Resolve its own binding with `node .harness/scripts/harness-stage-runtime.mjs binding --root <workspace_root> --skill invariant-boundary-decision`; for Codex use the assignment's helper binding (or this command), `spawn_agent` with `fork_turns: "none"`, and its exact `model` and `reasoning_effort`. For Claude Code use `Agent` with `subagent_type: invariant_boundary_decider`; the provider adapter binds the helper to its own configured tier. Wait for the helper's JSON before continuing; never substitute the current stage's model or claim the decision happened without a helper result. If the binding, helper profile or result is unavailable, return `blocked` / `ENVIRONMENT_UNAVAILABLE` with the specific missing condition.
+
+Pass only the relevant approved BIZ/INV/EX/AC, confirmed answers and BC ownership, model and method declarations, and the existing-code research facts needed for these decisions, each with its source path and section. Give it `.harness/internal-skills/invariant-boundary-decision/GUIDE.md` as its contract. Do not delegate the application service, diagrams, document authoring, or general review. Use its `decisions` to fill the Aggregate and rule-owner tables and check each against the approved evidence. If `gaps` identify an unsettled business fact, follow the existing requirements gap/question rules rather than inventing it. The stage owns the final document, all self-checks and `rule_coverage`; the helper does not edit or submit it.
+
+On a rerun, reuse decisions only when their relevant requirements, model declarations and existing-code facts are unchanged and their previous helper result is available in the execution input; otherwise call a fresh helper for the affected decisions. Do not rerun it for an application-service or diagram-only repair with unchanged boundary inputs. Do not use an earlier helper result as proof for changed inputs.
 
 ## Section `aggregate-design`
 

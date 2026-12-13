@@ -878,6 +878,11 @@ try {
         const effectiveData = dataPath ? await (await import('../../.harness/src/workflow/stage-documents.mjs')).resolveStageDocument(root, dataPath, id) : null;
         await rejectDraft({ gate: 'tactical_contract_review', stage: input.skill, errors: [{ code: 'TACTICAL_CONTRACT_REVIEW_REQUIRED', message: review.message, reason: review.reason, findings: review.findings }], instruction: `Run the fresh tactical_contract_reviewer on the current design draft and source${effectiveData ? ` (the reviewer reads the effective data.md at ${effectiveData})` : ''}. Repair your own gaps, return an earlier owner as blocked / DEPENDENCY_INCOMPLETE, and obtain a fresh passing review before completion. harness-contract-review.mjs is not the tactical review path.` });
       }
+      if (review.ok) {
+        if (review.findings.length) raw.result.review_followups = review.findings;
+        else delete raw.result.review_followups;
+        await writeFile(paths.files.raw, `${JSON.stringify(raw, null, 2)}\n`);
+      }
     }
     // tactical-design completes only after a fresh independent review of its own documents and the source (mode `design`).
     if (input.skill === 'tactical-design' && raw.status === 'completed' && raw.code === 'OK' && input.context?.tactical_design_review_required) {
@@ -888,6 +893,11 @@ try {
           ? `Fix the findings owned by tactical-design sections (requirements.md is not yours) in your draft, then finish again; a fresh tactical_contract_reviewer runs again on the changed draft. If a finding is owned by requirements, do not edit: return blocked / DEPENDENCY_INCOMPLETE with owner_stage requirements and the dependency_gap. Findings: ${JSON.stringify(review.findings)}`
           : 'Run the fresh tactical_contract_reviewer (mode design) on the current tactical-design draft and source, with only workspace_root, plan_set_id and execution_id in its prompt. If you change the draft afterwards the review is STALE and must run again. harness-contract-review.mjs is not the tactical review path.';
         await rejectDraft({ gate: 'tactical_design_review', stage: input.skill, errors: [{ code: 'TACTICAL_DESIGN_REVIEW_REQUIRED', message: review.message, reason: review.reason, findings: review.findings }], instruction });
+      }
+      if (review.ok) {
+        if (review.findings.length) raw.result.review_followups = review.findings;
+        else delete raw.result.review_followups;
+        await writeFile(paths.files.raw, `${JSON.stringify(raw, null, 2)}\n`);
       }
     }
     // After the independent tactical contract review passes, a read-only design consistency sweep checks the frozen design documents for

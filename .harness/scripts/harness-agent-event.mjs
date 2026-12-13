@@ -146,6 +146,7 @@ try {
       await writeFile(assignmentPath, `${JSON.stringify(assignment, null, 2)}\n`, { mode: 0o600 });
       record.scope_mode = assignment.scope.mode;
       record.required_ids = assignment.required_ids;
+      record.requirement_ids = assignment.requirement_ids;
       record.unchangeable_ids = assignment.unchangeable_ids;
       reviewerContext = tacticalReviewAssignmentText(assignment, assignmentPath);
     }

@@ -2,6 +2,7 @@
 import './support/trusted-codex-home.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { mkdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
@@ -14,7 +15,16 @@ import { childRollout, parentRollout, rolloutPath, writeRollout } from './suppor
 const REQUEST = '게시글 삭제 기능을 추가해줘';
 
 function harness(workspace, args, env = {}) {
-  const run = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness.mjs'), ...args], { cwd: workspace, encoding: 'utf8', env: { ...process.env, ...env } });
+  const session = JSON.parse(readFileSync(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8')).orchestrator_session_id;
+  let caller = { CODEX_THREAD_ID: session };
+  if (env.CLAUDE_CONFIG_DIR) {
+    const stat = readFileSync('/proc/self/stat', 'utf8').split(') ').at(-1).split(' ');
+    const domain = `linux:${readFileSync('/etc/machine-id', 'utf8').trim()}:${readlinkSync('/proc/self/ns/pid')}`;
+    mkdirSync(join(env.CLAUDE_CONFIG_DIR, 'sessions'), { recursive: true });
+    writeFileSync(join(env.CLAUDE_CONFIG_DIR, 'sessions', `${process.pid}.json`), JSON.stringify({ pid: process.pid, procStart: stat[19], pidDomain: domain, cwd: workspace, sessionId: session }));
+    caller = { CODEX_THREAD_ID: '', CLAUDECODE: '1' };
+  }
+  const run = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness.mjs'), ...args], { cwd: workspace, encoding: 'utf8', env: { ...process.env, ...caller, ...env } });
   assert.equal(run.status, 0, run.stderr || run.stdout);
   return JSON.parse(run.stdout);
 }
@@ -31,6 +41,18 @@ test('next spawns the first stage with the execution token prompt', async (t) =>
   assert.equal((await state(workspace)).stages.discover.status, 'running');
   // Asking again before a worker started repeats the same spawn instead of launching twice.
   assert.equal(harness(workspace, ['next']).execution_id, step.execution_id);
+});
+
+test('a reply without a pending question is not sent to the answer runner', async (t) => {
+  const { workspace } = await consumerWorkflow(t, REQUEST);
+  const env = { CODEX_THREAD_ID: (await state(workspace)).orchestrator_session_id };
+  const started = harness(workspace, ['next'], env);
+  const answer = harness(workspace, ['reply', '--text', '결정 사항', '--intent', 'unblock'], env);
+  assert.equal(answer.kind, 'recover');
+  assert.equal(answer.code, 'ANSWER_FAILED');
+  assert.match(answer.reason, /no pending question/);
+  assert.match(answer.next, /harness\.mjs next/);
+  assert.equal((await state(workspace)).stages[started.stage_id].execution_id, started.execution_id);
 });
 
 test('an unidentified conversation cannot advance an existing workflow', async (t) => {
@@ -66,19 +88,21 @@ test('Codex binds only the orchestrator\'s own child rollout that carries the to
   const tokenRow = { timestamp: new Date().toISOString(), type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: step.prompt }] } };
   // Another orchestrator's child carrying the same token is never bound.
   const strangerId = '019e0000-0000-7000-8000-00000000bad1';
-  const stranger = childRollout({ parentId: '019e0000-0000-7000-8000-0000000000aa', childId: strangerId, cwd: workspace }).stoppedRows;
+  const stranger = childRollout({ parentId: '019e0000-0000-7000-8000-0000000000aa', childId: strangerId, cwd: workspace, agentPath: '/root/stranger' }).stoppedRows;
   stranger.splice(1, 0, tokenRow);
   await writeRollout(rolloutPath(sessions, strangerId), stranger);
   const unbound = harness(workspace, ['next']);
   assert.equal(unbound.kind, 'spawn', JSON.stringify(unbound));
   assert.equal((await state(workspace)).stages.discover.native_agent_id ?? null, null);
   const childId = '019e0000-0000-7000-8000-00000000c0de';
-  const rows = childRollout({ parentId, childId, cwd: workspace }).stoppedRows;
+  const agentPath = '/root/worker';
+  await writeRollout(rolloutPath(sessions, parentId), parentRollout({ parentId, childId, cwd: workspace, agentPath }));
+  const rows = childRollout({ parentId, childId, cwd: workspace, agentPath }).stoppedRows;
   rows.splice(1, 0, tokenRow);
   await writeRollout(rolloutPath(sessions, childId), rows);
   const waiting = harness(workspace, ['next']);
   assert.equal(waiting.kind, 'wait', JSON.stringify(waiting));
-  assert.equal((await state(workspace)).stages.discover.native_agent_id, childId);
+  assert.equal((await state(workspace)).stages.discover.native_agent_id, agentPath);
 });
 
 test('next binds a verified Codex worker path and returns its assignment', async (t) => {
@@ -101,6 +125,31 @@ test('next binds a verified Codex worker path and returns its assignment', async
   assert.equal(again.kind, 'worker_return', JSON.stringify(again));
   assert.equal(again.assignment_path, result.assignment_path);
   assert.equal(again.receive_command, result.receive_command);
+});
+
+test('exhausted dead-worker recovery points to the existing takeover command', async (t) => {
+  const { workspace } = await consumerWorkflow(t, REQUEST);
+  const parentId = (await state(workspace)).orchestrator_session_id;
+  const env = { CODEX_THREAD_ID: parentId };
+  const launched = harness(workspace, ['next'], env);
+  const childId = '019e0000-0000-7000-8000-00000000c0d2';
+  const agentPath = '/root/worker_retry';
+  const sessions = join(process.env.CODEX_HOME, 'sessions');
+  await writeRollout(rolloutPath(sessions, parentId), parentRollout({ parentId, childId, cwd: workspace, agentPath }));
+  const child = childRollout({ parentId, childId, cwd: workspace, agentPath });
+  await writeRollout(rolloutPath(sessions, childId), [...child.stoppedRows, child.failedRow('synthetic worker error')]);
+  assert.equal(harness(workspace, ['next', '--bind-worker', agentPath], env).kind, 'worker_return');
+  await writeFile(join(workspace, '.io/runtime/orchestrator/next-repairs.json'), JSON.stringify({ [launched.stage_id]: 3 }));
+  const result = harness(workspace, ['next'], env);
+  assert.equal(result.code, 'WORKER_FAILED', JSON.stringify(result));
+  assert.match(result.next, /next --take-over/);
+  assert.match(result.reason, /synthetic worker error/);
+  assert.equal((await state(workspace)).stages[launched.stage_id].execution_id, launched.execution_id);
+  const resumed = harness(workspace, ['next', '--take-over'], env);
+  assert.equal(resumed.kind, 'spawn', JSON.stringify(resumed));
+  assert.notEqual(resumed.execution_id, launched.execution_id);
+  const repairs = JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/next-repairs.json'), 'utf8'));
+  assert.equal(repairs[launched.stage_id], undefined);
 });
 
 test('next returns the existing stage input and submission path when a Codex execution is unbound', async (t) => {
@@ -342,15 +391,15 @@ async function claudeConfig(t) {
 
 for (const [name, rows] of [['ended on an API error', [NORMAL_ROW, API_ERROR_ROW]], ['went silent', [NORMAL_ROW]]]) {
   test(`a Claude worker that ${name} makes next spawn the same stage with a fresh execution and no failure codes`, async (t) => {
+    if (process.platform !== 'linux') return t.skip('Claude session registry requires Linux');
     const { workspace } = await consumerWorkflow(t, REQUEST, { provider: 'claude-code' });
     const configDir = await claudeConfig(t);
     const env = { CLAUDE_CONFIG_DIR: configDir };
     const first = harness(workspace, ['next'], env);
     await startClaudeWorker(workspace, first, 'agent-dead', rows, configDir);
-    const run = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness.mjs'), 'next'], { cwd: workspace, encoding: 'utf8', env: { ...process.env, ...env } });
-    assert.doesNotMatch(run.stdout, /WORKER_API_ERROR|DISPATCH_AGAIN|Dispatch the same stage again/);
-    const step = JSON.parse(run.stdout);
-    assert.equal(step.kind, 'spawn', run.stdout);
+    const step = harness(workspace, ['next'], env);
+    assert.doesNotMatch(JSON.stringify(step), /WORKER_API_ERROR|DISPATCH_AGAIN|Dispatch the same stage again/);
+    assert.equal(step.kind, 'spawn', JSON.stringify(step));
     assert.equal(step.stage_id, first.stage_id);
     assert.notEqual(step.execution_id, first.execution_id);
     assert.equal(step.prompt, `harness-execution: ${step.execution_id}`);
@@ -358,6 +407,7 @@ for (const [name, rows] of [['ended on an API error', [NORMAL_ROW, API_ERROR_ROW
 }
 
 test('after MAX_WORKER_REPAIRS dead workers in a row, next returns recover', async (t) => {
+  if (process.platform !== 'linux') return t.skip('Claude session registry requires Linux');
   const { MAX_WORKER_REPAIRS } = await import('../.harness/src/workflow/claude-stage-dispatch.mjs');
   const { workspace } = await consumerWorkflow(t, REQUEST, { provider: 'claude-code' });
   const configDir = await claudeConfig(t);
@@ -371,8 +421,10 @@ test('after MAX_WORKER_REPAIRS dead workers in a row, next returns recover', asy
   await startClaudeWorker(workspace, step, 'agent-dead-last', [NORMAL_ROW, API_ERROR_ROW], configDir);
   const last = harness(workspace, ['next'], env);
   assert.equal(last.kind, 'recover', JSON.stringify(last));
-  assert.equal(last.failure_class, 'user_decision');
-  assert.ok(last.next && !('code' in last) && !('why' in last));
+  assert.equal(last.code, 'WORKER_FAILED');
+  assert.equal(last.execution_id, step.execution_id);
+  assert.match(last.next, /next --take-over/);
+  assert.match(last.reason, /failed 3 times/);
   assert.doesNotMatch(JSON.stringify(last), /WORKER_API_ERROR|DISPATCH_AGAIN/);
 });
 

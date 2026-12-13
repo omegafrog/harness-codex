@@ -9,7 +9,7 @@ import { isHarnessWorktree } from './claude-stage-dispatch.mjs';
 export const TOOL_LOCK_REASON = 'Run `node .harness/scripts/harness.mjs next`.';
 const SHELL_TOOLS = ['Bash', 'exec_command', 'shell_command'];
 const SPAWN_TOOLS = ['Agent', 'Task'];
-const QUESTION_TOOLS = ['AskUserQuestion', 'request_user_input'];
+const QUESTION_TOOLS = ['AskUserQuestion', 'request_user_input', 'request_user_input_async', 'functions.request_user_input_async'];
 const READ_TOOLS = ['Read'];
 const HARNESS_FILE_TOOLS = ['apply_patch', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
 // Let a user-requested Harness maintenance task edit Harness-owned source while a workflow is active.
@@ -32,7 +32,7 @@ function harnessPatchPaths(root, text) {
   return paths.length > 0 && paths.every((path) => harnessOwnedPath(root, path));
 }
 // The orchestrator skill's entry step (read-only `harness-context.mjs --entry`) stays allowed so a fresh session can orient.
-const HARNESS_COMMAND = /^\s*node\s+(?:\.\/)?\.harness\/scripts\/(?:harness\.mjs\s+(?:next(?:\s*$|\s+--(?:take-over|cancel-current)\s*$|\s+--bind-worker\s+\/root\/[A-Za-z0-9_-]+\s*$|\s+--cancel-execution\s+[a-z0-9-]+\s*$|\s+--request\s)|reply(?:\s|$))|harness-context\.mjs\s+--entry\s*$)/;
+const HARNESS_COMMAND = /^\s*node\s+(?:\.\/)?\.harness\/scripts\/(?:harness\.mjs\s+(?:--help\s*$|next(?:\s*$|\s+--(?:help|take-over|cancel-current)\s*$|\s+--bind-worker\s+\/root\/[A-Za-z0-9_-]+\s*$|\s+--cancel-execution\s+[a-z0-9-]+\s*$|\s+--request\s)|reply(?:\s|$))|harness-context\.mjs\s+--entry\s*$)/;
 // A shell metacharacter outside quotes would chain another command after next/reply.
 const CHAINED = /[;&|`\n]|\$\(|[<>]/;
 
@@ -143,11 +143,21 @@ function pendingArtifacts(root) {
     .map((path) => resolve(root, path));
 }
 
+// The Harness source checkout is also a project under development. Its active
+// workflow must not prevent the user from asking the main session to repair it.
+// Installed consumers do not contain the source package and installer together.
+function isHarnessSource(root) {
+  const pkg = readJson(join(root, 'package.json'));
+  if (pkg?.name !== '@omegafrog/harness-codex') return false;
+  try { return statSync(join(root, 'bin/harness-install.mjs')).isFile(); } catch { return false; }
+}
+
 // -> null (allowed or not governed) | reason
 export function orchestratorToolLockDecision(event, env = process.env) {
   if (event?.hook_event_name !== 'PreToolUse' || event.agent_id || env.HARNESS_STAGE_EXECUTION_ID) return null;
   const root = typeof event.cwd === 'string' ? event.cwd : process.cwd();
   if (!isHarnessWorktree(root)) return null;
+  if (isHarnessSource(root)) return null;
   const tool = event.tool_name;
   const input = event.tool_input || {};
   if (QUESTION_TOOLS.includes(tool)) return null;

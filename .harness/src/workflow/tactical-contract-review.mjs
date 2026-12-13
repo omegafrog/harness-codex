@@ -117,19 +117,33 @@ export async function tacticalContractReview({ root, planSetId, executionId, dra
   let review; try { review = JSON.parse(stop.result); } catch { return fail('The independent reviewer returned invalid JSON; run it again.'); }
   // Executions prepared before the coverage ledger keep the two-key shape.
   const { ledger, mode } = await executionReviewInfo(root, executionId);
+  const legacyLedger = ledger && !Array.isArray(start.requirement_ids);
   const owners = new Set(mode === 'design' ? DESIGN_OWNERS : ['requirements', 'domain-model', 'aggregate-design', 'application-service', 'context-boundary', 'tactical-design', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'interface']);
-  if (!review || Object.keys(review).sort().join(',') !== (ledger ? 'checked,findings,verdict' : 'findings,verdict') || !['pass', 'revise'].includes(review.verdict) || !Array.isArray(review.findings) || (review.verdict === 'pass' ? review.findings.length !== 0 : !review.findings.length || review.findings.some((f) => !f || Object.keys(f).sort().join(',') !== 'dependency_gap,owner_stage' || !owners.has(canonicalStageId(f.owner_stage)) || typeof f.dependency_gap !== 'string' || !f.dependency_gap.trim()))) return fail('The independent reviewer returned an invalid verdict; run it again.');
+  if (!review || Object.keys(review).sort().join(',') !== (ledger ? legacyLedger ? 'checked,findings,verdict' : 'checked,findings,traces,verdict' : 'findings,verdict') || !['pass', 'revise'].includes(review.verdict) || !Array.isArray(review.findings) || review.findings.some((finding) => !validTacticalFinding(finding, owners))) return fail('The independent reviewer returned an invalid verdict; run it again.');
+  const unresolvedFindings = review.findings.filter((finding) => findingCategory(finding) !== 'nonblocking');
+  if ((review.verdict === 'pass' && unresolvedFindings.length) || (review.verdict === 'revise' && !unresolvedFindings.length)) return fail('The independent reviewer returned a verdict inconsistent with its blocking or needs-verification findings.');
   const snapshot = await tacticalContractSnapshot({ root, planSetId, executionId: draft ? executionId : null, mode });
   if (ledger) {
     const incomplete = ledgerProblem(review, start);
     if (incomplete) return fail(`The reviewer's coverage ledger is incomplete: ${incomplete} Run a fresh reviewer again.`, 'INCOMPLETE');
   }
   if (snapshot !== stop.contract_snapshot) return fail('The design or source changed after the independent review; run it again before approval.', 'STALE');
-  // Advisory only: the base for the next review's scope. A failure to record never changes the verdict.
-  // A design review never records the incremental scope: that record is the interface review's base.
-  if (mode !== 'design') await recordTacticalReviewSections({ root, planSetId, executionId: draft ? executionId : null, verdict: review.verdict, findings: review.findings, at: stop.timestamp || new Date().toISOString() }).catch(() => {});
-  if (review.verdict !== 'pass') return fail(`Independent review found unresolved implementation contracts: ${JSON.stringify(review.findings)}`, 'REVISE', review.findings);
-  return { ok: true, reason: 'PASS' };
+  // Scope records are advisory only: the snapshot freshness check remains the hard gate.
+  // Design and interface reviews keep independent records because they review different document sets.
+  if (mode === 'design') await recordTacticalDesignReview({ root, planSetId, executionId, contractSnapshot: stop.contract_snapshot, reviewId: `${stop.agent_id}:${stop.session_id}:${digest(stop.result)}`, verdict: review.verdict, findings: review.findings, at: stop.timestamp || new Date().toISOString() }).catch(() => {});
+  else await recordTacticalReviewSections({ root, planSetId, executionId: draft ? executionId : null, verdict: review.verdict, findings: review.findings, at: stop.timestamp || new Date().toISOString() }).catch(() => {});
+  if (review.verdict !== 'pass') return { ...fail(`Independent review found unresolved implementation contracts: ${JSON.stringify(unresolvedFindings)}`, 'REVISE', unresolvedFindings), followups: review.findings.filter((finding) => findingCategory(finding) === 'nonblocking') };
+  return { ok: true, reason: 'PASS', findings: review.findings.filter((finding) => findingCategory(finding) === 'nonblocking') };
+}
+
+function findingCategory(finding) { return finding?.category || 'blocking'; }
+function validTacticalFinding(finding, owners) {
+  if (!finding || typeof finding.owner_stage !== 'string' || !(owners.has(finding.owner_stage) || owners.has(canonicalStageId(finding.owner_stage)))) return false;
+  const keys = Object.keys(finding).sort().join(',');
+  // Old execution results remain blocking by definition; a legacy finding can never be silently reclassified.
+  if (keys === 'dependency_gap,owner_stage') return typeof finding.dependency_gap === 'string' && Boolean(finding.dependency_gap.trim());
+  if (keys !== 'category,evidence,owner_stage,rationale,summary' || !['blocking', 'needs_verification', 'nonblocking'].includes(finding.category)) return false;
+  return ['evidence', 'rationale', 'summary'].every((key) => typeof finding[key] === 'string' && finding[key].trim().length > 0);
 }
 
 async function executionReviewInfo(root, executionId) {
@@ -155,14 +169,31 @@ function ledgerProblem(review, start) {
   const gaps = [...byId.values()].includes('gap');
   if (review.verdict === 'pass' && gaps) return 'verdict pass while an id is marked gap.';
   if (review.verdict === 'revise' && !gaps) return 'verdict revise while no id is marked gap.';
+  if (!Array.isArray(start.requirement_ids)) return null; // Legacy ledger admission had no requirement_ids or trace contract.
+  const requiredRequirements = start.requirement_ids;
+  if (!Array.isArray(review.traces)) return 'traces must be an array with one end-to-end path per required requirement.';
+  const traces = new Map();
+  for (const trace of review.traces) {
+    if (!trace || Object.keys(trace).sort().join(',') !== 'evidence,path,requirement_id'
+      || typeof trace.requirement_id !== 'string' || typeof trace.path !== 'string' || !trace.path.trim()
+      || typeof trace.evidence !== 'string' || !trace.evidence.trim()) return 'each trace needs requirement_id, path and evidence.';
+    traces.set(trace.requirement_id, trace);
+  }
+  const missingTraces = requiredRequirements.filter((id) => !traces.has(id));
+  if (missingTraces.length) return `missing end-to-end traces for ${missingTraces.join(', ')}.`;
+  const extraTraces = [...traces.keys()].filter((id) => !requiredRequirements.includes(id));
+  if (extraTraces.length) return `traces contain unknown requirement ids ${extraTraces.join(', ')}.`;
+  if (review.verdict === 'pass' && [...traces.values()].some((trace) => /(?:missing|gap|unknown|미정|누락|끊김)/i.test(trace.path))) return 'verdict pass while a trace describes an incomplete path.';
   return null;
 }
 
 // What Harness hands the reviewer at start, independent of the caller's prompt: documents, scope, every id it must mark, and the output shape.
 export async function tacticalReviewAssignment({ root, planSetId, executionId, mode = 'interface' }) {
   const documents = await tacticalContractReviewDocuments({ root, planSetId, executionId, mode });
-  const scope = mode === 'design' ? { mode: 'design', changed_sections: [], previous_findings: [], previous_review_at: null } : await tacticalContractReviewScope({ root, planSetId, executionId }).catch(() => ({ mode: 'full', changed_sections: [], previous_findings: [], previous_review_at: null }));
+  const scope = mode === 'design' ? await tacticalDesignReviewScope({ root, planSetId, executionId }).catch(() => ({ mode: 'design', review_mode: 'full', changed_sections: [], previous_findings: [], previous_review_at: null })) : await tacticalContractReviewScope({ root, planSetId, executionId }).catch(() => ({ mode: 'full', changed_sections: [], previous_findings: [], previous_review_at: null }));
   const text = await readStageDocument(root, `docs/specs/${planSetId}/tactical-design.md`, executionId);
+  const requirements = await readStageDocument(root, `docs/specs/${planSetId}/requirements.md`, executionId);
+  const requirement_ids = [...new Set(String(requirements || '').match(/\bBIZ-\d{2}\b/g) || [])].sort();
   const required = [], unchangeable = [];
   for (const context of (text === null ? null : readContextDesign(text)) || []) {
     const section = `tactical-design.md: BC ${context.id}`;
@@ -173,18 +204,20 @@ export async function tacticalReviewAssignment({ root, planSetId, executionId, m
   const previous = scope.previous_findings.map((_, index) => `P${index + 1}`);
   const required_ids = [...new Set([...required, ...previous])];
   const output_contract = mode === 'design' ? TACTICAL_DESIGN_REVIEW_OUTPUT_CONTRACT : TACTICAL_REVIEW_OUTPUT_CONTRACT;
-  return { documents, scope, required_ids, unchangeable_ids: [...new Set(unchangeable)], output_contract };
+  return { documents, scope, required_ids, unchangeable_ids: [...new Set(unchangeable)], requirement_ids, output_contract };
 }
 
-export const TACTICAL_REVIEW_OUTPUT_CONTRACT = 'Reply with exactly one JSON object as your final message, no prose, no code fence: {"verdict":"pass"|"revise","findings":[{"owner_stage":"<one of: requirements, tactical-design, tactical-technology, tactical-ui, tactical-api, tactical-data>","dependency_gap":"<what is missing, in Korean>"}],"checked":[{"id":"<required id>","result":"ok"|"gap"|"unchanged"}]}. checked has exactly one entry per required id (every AS id, every interface name, and P1..Pn for each previous finding); mark an id only after its row was compared with the code and the other documents. "unchanged" is allowed only in an incremental review for ids of sections outside scope.changed_sections, never for P ids. Use verdict "pass" with empty findings only when no id is "gap"; use "revise" when at least one id is "gap". Do not add any other keys.';
+export const TACTICAL_REVIEW_OUTPUT_CONTRACT = 'Reply with exactly one JSON object as your final message, no prose, no code fence: {"verdict":"pass"|"revise","findings":[{"category":"blocking"|"needs_verification"|"nonblocking","owner_stage":"<one of: requirements, domain-model, aggregate-design, application-service, context-boundary, tactical-design, tactical-technology, tactical-ui, tactical-api, tactical-data, interface>","summary":"<finding or follow-up in Korean>","evidence":"<source path and exact section/symbol; state what was and was not verified>","rationale":"<why this category is correct and its consequence>"}],"checked":[{"id":"<required id>","result":"ok"|"gap"|"unchanged"}],"traces":[{"requirement_id":"<required BIZ id>","path":"<requirement -> AS/caller -> port/provider -> persistence or delivered result>","evidence":"<short exact document/code path and anchor>"}]}. checked has exactly one entry per required id; traces has exactly one grounded end-to-end path per required requirement_id. Do not stop at the first gap: inspect every requirement and every AS/port and connect each requirement to its caller, provider and persisted/delivered outcome. Cite exact document sections and source symbols; unknown facts stay unknown and require needs_verification with checked result gap. A blocking finding is a confirmed contract violation. A needs_verification finding means required behavior cannot yet be established and always blocks completion. A nonblocking finding is a follow-up not required by the approved contract; explain why it does not block and do not mark its required id gap. Verdict revise is required when any blocking or needs_verification finding exists or any id is gap. Verdict pass is allowed only with no gap, complete traces and nonblocking findings only. "unchanged" is allowed only in an incremental review for ids of sections outside changed_sections, never for previous findings. Do not add any other keys.';
 
 export const TACTICAL_DESIGN_REVIEW_OUTPUT_CONTRACT = TACTICAL_REVIEW_OUTPUT_CONTRACT
-  .replace('<one of: requirements, tactical-design, tactical-technology, tactical-ui, tactical-api, tactical-data>', `<one of: ${DESIGN_OWNERS.join(', ')}>`)
-  .replace(' "unchanged" is allowed only in an incremental review for ids of sections outside scope.changed_sections, never for P ids.', ' This is a design review: never use "unchanged".')
-  .replace(', and P1..Pn for each previous finding', '');
+  .replace('<one of: requirements, domain-model, aggregate-design, application-service, context-boundary, tactical-design, tactical-technology, tactical-ui, tactical-api, tactical-data, interface>', `<one of: ${DESIGN_OWNERS.join(', ')}>`)
+  .replace(' "unchanged" is allowed only in an incremental review for ids of sections outside changed_sections, never for previous findings.', ' In design review, do not use "unchanged".');
 
 export function tacticalReviewAssignmentText(assignment, path) {
-  return `Harness assignment for this tactical_contract_reviewer (it wins over the caller's prompt; also saved at ${path}).\nread these draft documents: ${JSON.stringify(assignment.documents)}\nscope: ${JSON.stringify(assignment.scope)}\nrequired_ids (one checked entry each): ${JSON.stringify(assignment.required_ids)}\nunchanged is allowed only for: ${JSON.stringify(assignment.scope.mode === 'incremental' ? assignment.unchangeable_ids : [])}\n${assignment.output_contract}`;
+  const designFollowup = assignment.scope.mode === 'design' && assignment.scope.previous_findings?.length
+    ? 'For every prior finding, explicitly re-check whether it is resolved against current documents and changed downstream impact. If it remains, investigate the premise behind the earlier finding and the attempted correction; state the evidence and why the prior approach did not resolve it. Do not treat repetition as proof that the finding is invalid. Also inspect the complete current design for newly discovered serious gaps, including outside changed_sections.'
+    : '';
+  return `Harness assignment for this tactical_contract_reviewer (it wins over the caller's prompt; also saved at ${path}).\nread these draft documents: ${JSON.stringify(assignment.documents)}\nscope: ${JSON.stringify(assignment.scope)}\nrequired_ids (one checked entry each): ${JSON.stringify(assignment.required_ids)}\nrequirement_ids (one end-to-end trace each): ${JSON.stringify(assignment.requirement_ids || [])}\nunchanged is allowed only for: ${JSON.stringify(assignment.scope.mode === 'incremental' ? assignment.unchangeable_ids : [])}\n${designFollowup}\n${assignment.output_contract}`;
 }
 
 // The findings of the latest independent review of an execution, without the freshness checks: the runner uses them only to
@@ -196,7 +229,7 @@ export async function tacticalContractFindings({ root, executionId }) {
     .filter((e) => e?.agent_type === 'tactical_contract_reviewer' && e.event === 'SubagentStop').at(-1);
   try {
     const findings = JSON.parse(stop?.result).findings;
-    return Array.isArray(findings) ? findings.filter((f) => typeof f?.owner_stage === 'string' && typeof f.dependency_gap === 'string' && f.dependency_gap.trim()) : [];
+    return Array.isArray(findings) ? findings.filter((finding) => ['blocking', 'needs_verification'].includes(findingCategory(finding)) && typeof finding?.owner_stage === 'string' && (typeof finding.dependency_gap === 'string' && finding.dependency_gap.trim() || typeof finding.summary === 'string' && finding.summary.trim())).map((finding) => ({ ...finding, dependency_gap: finding.dependency_gap || finding.summary })) : [];
   } catch { return []; }
 }
 
@@ -206,6 +239,7 @@ const SECTION_DOCUMENTS = (planSetId) => ({ tactical_design: `docs/specs/${planS
 const TECHNOLOGY = (planSetId) => `docs/implementation/${planSetId}/technology.md`;
 const REQUIREMENTS = (planSetId) => `docs/specs/${planSetId}/requirements.md`;
 const recordPath = (root, planSetId) => sessionOutputPath(root, `runtime/tactical-contract-review/${planSetId}.json`);
+const designRecordPath = (root, planSetId, executionId) => sessionOutputPath(root, `runtime/tactical-contract-review/${planSetId}.design/${executionId}.json`);
 
 // Digest per top-level `## ` section (a `## BC <name>` heading is one section); text before the first heading is `(preamble)`. Fenced lines are not headings.
 export function sectionDigests(text) {
@@ -229,11 +263,62 @@ async function currentSections({ root, planSetId, executionId }) {
   return { requirements: requirements === null ? null : digest(requirements), technology: technology === null ? {} : sectionDigests(technology), documents: docs };
 }
 
+async function currentDesignSections({ root, planSetId, executionId }) {
+  const documents = {};
+  for (const path of tacticalDesignReviewDocuments(planSetId)) {
+    const text = await readStageDocument(root, path, executionId);
+    const key = path === 'CONTEXT.md' || path === 'CONTEXT-MAP.md' ? path : path.split('/').at(-1);
+    documents[key] = text === null ? null : digest(text);
+  }
+  return { documents };
+}
+
+const normalizedFinding = (finding) => `${findingCategory(finding)} ${String(finding?.owner_stage || '')} ${String(finding?.summary || finding?.dependency_gap || '').toLowerCase().replace(/\s+/g, ' ').trim()}`;
+const sameFinding = (a, b) => normalizedFinding(a) === normalizedFinding(b);
+
+export async function recordTacticalDesignReview({ root, planSetId, executionId, contractSnapshot, reviewId, verdict, findings = [], at }) {
+  const current = await currentDesignSections({ root, planSetId, executionId });
+  const path = designRecordPath(root, planSetId, executionId);
+  let previous = null;
+  try { previous = JSON.parse(await readFile(path, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  if (previous?.execution_id === executionId && previous?.review_id === reviewId) return;
+  if (previous?.execution_id !== executionId) previous = null;
+  const prior = Array.isArray(previous?.findings) ? previous.findings : [];
+  const recurrence = findings.map((finding) => ({ ...finding, recurrence: prior.some((item) => sameFinding(item, finding)) ? 'recurring' : 'new' }));
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, JSON.stringify({ plan_set_id: planSetId, execution_id: executionId, review_id: reviewId, contract_snapshot: contractSnapshot, reviewed_at: at, verdict, findings: recurrence.map(({ recurrence: _recurrence, ...finding }) => finding), recurrence, ...current }));
+}
+
+export async function tacticalDesignReviewScope({ root, planSetId, executionId = null }) {
+  const full = { mode: 'design', review_mode: 'full', changed_sections: [], previous_findings: [], previous_review_at: null, recurring_findings: [] };
+  let previous;
+  try { previous = JSON.parse(await readFile(designRecordPath(root, planSetId, executionId), 'utf8')); } catch { return full; }
+  if (!previous || previous.plan_set_id !== planSetId || previous.execution_id !== executionId || typeof previous.contract_snapshot !== 'string' || typeof previous.reviewed_at !== 'string' || !Array.isArray(previous.findings) || !Array.isArray(previous.recurrence) || !previous.documents || typeof previous.documents !== 'object') return full;
+  const current = await currentDesignSections({ root, planSetId, executionId });
+  const changed_sections = [];
+  const names = new Set([...Object.keys(previous.documents), ...Object.keys(current.documents)]);
+  for (const name of names) if (previous.documents[name] !== current.documents[name]) changed_sections.push(name);
+  const total = names.size;
+  // Review/source hashes are the same set used by the hard freshness gate. Any change gets a full review until
+  // source-level impact can be isolated; document deltas are still supplied to focus the changed-impact pass.
+  const contractSnapshot = await tacticalContractSnapshot({ root, planSetId, executionId, mode: 'design' });
+  const review_mode = previous.contract_snapshot === contractSnapshot && total > 0 ? 'incremental' : 'full';
+  const previous_findings = previous.findings
+    .filter((finding) => typeof finding?.owner_stage === 'string' && (typeof finding.summary === 'string' || typeof finding.dependency_gap === 'string'))
+    .map((finding) => finding.category
+      ? ({ ...finding, gap: String(finding.summary || '').trim().slice(0, FINDING_LIMIT) })
+      : ({ owner_stage: finding.owner_stage, gap: String(finding.dependency_gap).trim().slice(0, FINDING_LIMIT) }));
+  const recurring_findings = previous.recurrence
+    .filter((finding) => finding?.recurrence === 'recurring')
+    .map((finding) => ({ ...finding, gap: String(finding.summary || finding.dependency_gap || '').trim().slice(0, FINDING_LIMIT) }));
+  return { mode: 'design', review_mode, changed_sections, previous_findings, recurring_findings, previous_review_at: previous.reviewed_at };
+}
+
 export async function recordTacticalReviewSections({ root, planSetId, executionId = null, verdict, findings = [], at }) {
   const sections = await currentSections({ root, planSetId, executionId });
   const path = recordPath(root, planSetId);
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, JSON.stringify({ plan_set_id: planSetId, reviewed_at: at, verdict, findings: findings.map((f) => ({ owner_stage: canonicalStageId(f.owner_stage), dependency_gap: f.dependency_gap })), ...sections }));
+  await writeFile(path, JSON.stringify({ plan_set_id: planSetId, reviewed_at: at, verdict, findings: findings.map((finding) => ({ ...finding })), ...sections }));
 }
 
 const FINDING_LIMIT = 400;
@@ -247,7 +332,9 @@ export async function tacticalContractReviewScope({ root, planSetId, executionId
   const shape = previous && previous.plan_set_id === planSetId && typeof previous.reviewed_at === 'string' && Array.isArray(previous.findings) && previous.documents && typeof previous.documents === 'object' && previous.technology && typeof previous.technology === 'object' && 'requirements' in previous;
   if (!shape) return full;
   const current = await currentSections({ root, planSetId, executionId });
-  const base = { previous_findings: previous.findings.filter((f) => typeof f?.owner_stage === 'string' && typeof f.dependency_gap === 'string').map((f) => ({ owner_stage: f.owner_stage, gap: f.dependency_gap.trim().slice(0, FINDING_LIMIT) })), previous_review_at: previous.reviewed_at };
+  const base = { previous_findings: previous.findings.filter((finding) => typeof finding?.owner_stage === 'string' && (typeof finding.summary === 'string' || typeof finding.dependency_gap === 'string')).map((finding) => finding.category
+    ? ({ ...finding, gap: String(finding.summary || '').trim().slice(0, FINDING_LIMIT) })
+    : ({ owner_stage: finding.owner_stage, gap: String(finding.dependency_gap).trim().slice(0, FINDING_LIMIT) })), previous_review_at: previous.reviewed_at };
   const changed = [];
   let total = 0;
   const compare = (label, before, after) => {

@@ -110,6 +110,8 @@ async function inspectExecutionAssets(root, diagnostics, sourceCheckout) {
     '.codex/agents/stakeholder_persona.toml',
     '.harness/internal-skills/requirements-gap-review/GUIDE.md',
     '.harness/internal-skills/tactical-contract-review/GUIDE.md',
+    '.harness/internal-skills/invariant-boundary-decision/GUIDE.md',
+    '.codex/agents/invariant_boundary_decider.toml',
     '.harness/internal-skills/tactical-contract-review/references/design-granularity.md',
     '.harness/internal-skills/tactical-contract-review/references/downstream-needs.md',
     '.harness/internal-skills/domain-model/references/scoped-reading.md',

@@ -25,6 +25,10 @@ import { callerConversation, defaultRecoveryProvider, loadRecoveryPort } from '.
 import { readExecutionInput } from '../src/workflow/stage-runtime.mjs';
 
 const USAGE = `Usage: node .harness/scripts/harness.mjs next [--take-over | --cancel-current | --cancel-execution <execution-id> | --request '<verbatim>' [--plan-set-id <slug>]] | reply --text '<verbatim>' (--intent approve|recommended|unblock|ui_apply|ui_hold | --choices '[{"question_id":"<id>","option_id":"<id>"}]') | reply --revise-text '<verbatim>' --revise-stage <stage-id>`;
+const HELP = {
+  next: `${USAGE}\n\nnext inspects the current workflow. If worker retries are exhausted, there is no pending question: after the user requests resumption, use next --take-over. The runner checks whether the previous worker has ended before launching again. A refused takeover must not be bypassed.`,
+  reply: `${USAGE}\n\nreply --text answers a currently pending question; use its declared intent or choices. When no question is pending, it does not apply the user's words. To request a change to a finished stage, use the existing reply --revise-text <verbatim> --revise-stage <stage-id> path; the runner verifies the user reply and stage state.`,
+};
 const NATIVE = join(dirname(fileURLToPath(import.meta.url)), 'harness-native-stage.mjs');
 const root = process.cwd();
 const io = join(root, '.io');
@@ -141,7 +145,7 @@ function conversation({ forNext = false } = {}) {
 async function repairWorker(stageId, entry, failure) {
   const repairs = readJson(repairsPath) || {};
   const count = (repairs[stageId] || 0) + 1;
-  if (count > MAX_WORKER_REPAIRS) return recover('WORKER_FAILED', `${stageId}'s worker failed ${MAX_WORKER_REPAIRS} times in a row without a result. Last: ${failure.reason}`, 'Tell the user the stage could not finish and ask whether to try again later; when they agree, run `node .harness/scripts/harness.mjs next`.');
+  if (count > MAX_WORKER_REPAIRS) return { kind: 'recover', code: 'WORKER_FAILED', stage_id: stageId, execution_id: entry.execution_id, reason: `${stageId}'s worker failed ${MAX_WORKER_REPAIRS} times in a row without a result. Last: ${failure.reason}`, next: 'The user may explicitly request resumption of this interrupted run. Then run `node .harness/scripts/harness.mjs next --take-over`. There is no pending question to answer with reply.' };
   const failed = native(['fail', '--execution-id', entry.execution_id, '--reason', failure.reason.replace(/\s+/g, ' ')]);
   if (!failed.ok && readState()?.stages?.[stageId]?.status === 'running') return recover('WORKER_FAILED', `${stageId}'s worker ended without a result and its execution could not be closed: ${failed.out?.message || failed.error}`);
   if (failure.recordFailure) await failure.recordFailure().catch(() => {});
@@ -330,7 +334,11 @@ function takeOver(cancelExecutionId, cancelCurrent = false) {
       next: 'If the user asked to cancel the current unclaimed execution, run `node .harness/scripts/harness.mjs next --cancel-current`.' };
   }
   const run = native(['launch', '--stage-id', stageId, '--take-over', 'true', ...(target ? ['--cancel-execution', target] : [])]);
-  if (run.ok && run.out.status === 'launched') return launched(run.out);
+  if (run.ok && run.out.status === 'launched') {
+    const repairs = readJson(repairsPath) || {};
+    if (repairs[stageId]) { delete repairs[stageId]; writeJson(repairsPath, repairs); }
+    return launched(run.out);
+  }
   let failure;
   try { failure = JSON.parse(run.stderr.trim().split('\n').at(-1)); } catch { /* plain diagnostic */ }
   return {
@@ -640,6 +648,7 @@ function askedAt(asked) {
 
 async function reply(rawArgs) {
   const asked = readJson(pendingPath);
+  if (!asked && !rawArgs.includes('--revise-text')) return { kind: 'recover', code: 'ANSWER_FAILED', reason: 'There is no pending question for this reply. The user\'s text was not recorded as an answer.', next: 'Run `node .harness/scripts/harness.mjs next` to inspect the current execution. For a user-requested change to a finished stage use the existing `reply --revise-text` path.' };
   // A reply is an explicit user response to the persisted pending ask. Do not inspect historical transcript wording here:
   // transcript ingestion can lag the current turn, and repeated short answers (for example "중단") are valid.
   // A reply carries the user's words once: --text with choices/intent, or --revise-text for a change to a finished stage. Both together, or a
@@ -732,6 +741,10 @@ function guardRecover(result) {
 
 try {
   const [command, ...args] = process.argv.slice(2);
+  if (command === '--help' || (['next', 'reply'].includes(command) && args.length === 1 && args[0] === '--help')) {
+    process.stdout.write(`${command === '--help' ? `${HELP.next}\n\n${HELP.reply}` : HELP[command]}\n`);
+    process.exit(0);
+  }
   let result;
   const flag = (name) => { const at = args.indexOf(name); return at >= 0 ? args[at + 1] ?? null : null; };
   // Never advance an existing workflow on behalf of its previous owner when the current

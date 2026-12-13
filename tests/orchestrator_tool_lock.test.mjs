@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { writeGuardDecision } from '../.harness/scripts/harness-write-guard.mjs';
 import { TOOL_LOCK_REASON } from '../.harness/src/workflow/orchestrator-tool-lock.mjs';
+import { consumerWorkflow, gitIn } from './support/consumer-workflow.mjs';
 
 const env = { ...process.env };
 delete env.HARNESS_STAGE_EXECUTION_ID;
@@ -80,7 +81,9 @@ test('other orchestrator tools are refused with one line', async () => {
     assert.equal(decide(root, 'Grep', { pattern: 'x' }), TOOL_LOCK_REASON);
     assert.equal(decide(root, 'Read', { file_path: 'src/app.js' }), TOOL_LOCK_REASON);
     assert.equal(decide(root, 'Read', { file_path: join(root, 'docs/model.md') }), null, 'artifact listed by the pending ask');
-    assert.equal(decide(root, 'AskUserQuestion', { questions: [] }), null);
+    for (const tool of ['AskUserQuestion', 'request_user_input', 'request_user_input_async', 'functions.request_user_input_async']) {
+      assert.equal(decide(root, tool, { questions: [] }), null, tool);
+    }
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -93,4 +96,26 @@ test('subagents and sessions outside a workflow worktree are unaffected', async 
     assert.equal(decide(plain, 'Bash', bash('ls')), null);
     assert.equal(decide(plain, 'Agent', { subagent_type: 'x', prompt: 'y' }), null);
   } finally { await rm(root, { recursive: true, force: true }); await rm(plain, { recursive: true, force: true }); }
+});
+
+test('a Harness source checkout can be inspected and repaired during an active workflow', async () => {
+  const root = await worktree();
+  try {
+    await mkdir(join(root, 'bin'), { recursive: true });
+    await writeFile(join(root, 'package.json'), JSON.stringify({ name: '@omegafrog/harness-codex' }));
+    await writeFile(join(root, 'bin/harness-install.mjs'), '');
+    assert.equal(decide(root, 'Bash', bash('rg -n issue .harness')), null);
+    assert.equal(decide(root, 'Bash', bash('node --test tests/orchestrator_tool_lock.test.mjs')), null);
+    assert.equal(decide(root, 'Read', { file_path: 'package.json' }), null);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('installed consumer permits questions while retaining its workflow tool lock', async (t) => {
+  const { workspace } = await consumerWorkflow(t, '게시글 삭제');
+  const before = gitIn(workspace)('status', '--short', '--untracked-files=all');
+  const installed = await import(join(workspace, '.harness/scripts/harness-write-guard.mjs'));
+  const check = (tool_name, tool_input) => installed.writeGuardDecision({ hook_event_name: 'PreToolUse', cwd: workspace, tool_name, tool_input }, env);
+  assert.equal(check('request_user_input_async', { questions: [] }), null);
+  assert.equal(check('Bash', bash('cat app.txt')), TOOL_LOCK_REASON);
+  assert.equal(gitIn(workspace)('status', '--short', '--untracked-files=all'), before);
 });

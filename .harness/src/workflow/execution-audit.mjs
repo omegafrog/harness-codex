@@ -21,7 +21,7 @@ export const IMPLEMENTATION_SKILLS = Object.freeze(['tactical-code', 'implement'
 const FRESH_AGENT_TYPES = new Set([
   'code_researcher', 'contract_reviewer', 'diagram_creator', 'e2e_test_runner', 'execution_runner',
   'frontend_designer', 'frontend_implementation_agent', 'frontend_visual_reviewer', 'human_approver',
-  'implementation_agent', 'knowledge_claim_extractor', 'knowledge_principle_reviewer',
+  'implementation_agent', 'invariant_boundary_decider', 'knowledge_claim_extractor', 'knowledge_principle_reviewer',
   'knowledge_principle_synthesizer', 'knowledge_source_researcher', 'plan_reviewer', 'pr_author', 'requirements_gap_reviewer',
   'spec_adversarial_reviewer', 'spec_reviewer', 'stakeholder_persona', 'standards_reviewer',
   'tactical_contract_reviewer', 'design_consistency_reviewer', 'tactical_designer', 'tactical_implementation_agent', 'to_ticket', 'workflow_stage', 'workflow_stage_solo',

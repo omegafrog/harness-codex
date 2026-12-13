@@ -54,7 +54,7 @@ const FORMER_REGISTRY = [
 ];
 
 // Skills added after that inventory was recorded; each declares its tier in its own document.
-const DECLARED_SINCE_REGISTRY = ['aggregate-design', 'application-service', 'bounded-context', 'context-boundary', 'contract-review', 'design-consistency-review', 'discover', 'domain-model', 'e2e-telemetry', 'harness-update', 'interface', 'requirements', 'requirements-fix', 'requirements-gap-review', 'stakeholder-analysis', 'stakeholder-persona', 'subdomain-candidates', 'subdomain-classification', 'tactical-api', 'tactical-code', 'tactical-contract-review', 'tactical-data', 'tactical-design', 'tactical-technology', 'tactical-ui', 'ubiquitous-language'];
+const DECLARED_SINCE_REGISTRY = ['aggregate-design', 'application-service', 'bounded-context', 'context-boundary', 'contract-review', 'design-consistency-review', 'discover', 'domain-model', 'e2e-telemetry', 'harness-update', 'interface', 'invariant-boundary-decision', 'requirements', 'requirements-fix', 'requirements-gap-review', 'stakeholder-analysis', 'stakeholder-persona', 'subdomain-candidates', 'subdomain-classification', 'tactical-api', 'tactical-code', 'tactical-contract-review', 'tactical-data', 'tactical-design', 'tactical-technology', 'tactical-ui', 'ubiquitous-language'];
 
 const sha256 = (content) => createHash('sha256').update(content).digest('hex');
 const guide = (tier, body = '# skill\n') => `---\nmodel_tier: ${tier}\n---\n${body}`;
@@ -122,23 +122,23 @@ test('active skills declare their tier in their own document, and the orchestrat
   for (const [skill, tier] of Object.entries({ 'subdomain-candidates': 'implementation', 'event-storming': 'implementation', 'subdomain-classification': 'implementation', 'bounded-context': 'low_performance', 'ubiquitous-language': 'implementation', 'requirements-fix': 'low_performance' })) {
     assert.equal((await readSkillDeclaration({ root: sourceRoot, skill })).model_tier, tier, skill);
   }
-  // Legacy section guides use the low-cost tier; the combined tactical-design stage retains high performance.
+  // Legacy section guides use the low-cost tier; the tactical-design stage delegates boundary decisions to a high-performance helper.
   for (const [skill, tier] of Object.entries({ 'domain-model': 'low_performance', 'aggregate-design': 'low_performance', 'application-service': 'implementation', 'context-boundary': 'low_performance' })) {
     assert.equal((await readSkillDeclaration({ root: sourceRoot, skill })).model_tier, tier, skill);
   }
   for (const [skill, tier] of Object.entries({ interface: 'implementation', 'tactical-technology': 'low_performance', 'tactical-ui': 'low_performance', 'tactical-api': 'low_performance', 'tactical-data': 'low_performance', 'tactical-code': 'execution' })) {
     assert.equal((await readSkillDeclaration({ root: sourceRoot, skill })).model_tier, tier, skill);
   }
-  // Only the combined requirements and tactical-design stages use the high performance tier.
-  for (const [skill, tier] of Object.entries({ discover: 'low_performance', requirements: 'high_performance', 'tactical-design': 'high_performance', 'to-ticket': 'implementation' })) {
+  // The tactical-design worker uses the low-cost tier.
+  for (const [skill, tier] of Object.entries({ discover: 'low_performance', requirements: 'high_performance', 'tactical-design': 'low_performance', 'to-ticket': 'implementation' })) {
     assert.equal((await readSkillDeclaration({ root: sourceRoot, skill })).model_tier, tier, skill);
   }
   await assert.rejects(readdir(join(sourceRoot, legacyTierDirectory)), { code: 'ENOENT' }, 'the obsolete registry directory is absent');
 });
 
-test('only the two combined decision stages declare the high-cost tier', async () => {
+test('only requirements and the invariant decision helper declare the high-cost tier', async () => {
   const declarations = await listDeclaredSkills(sourceRoot);
-  assert.deepEqual(declarations.filter((item) => item.model_tier === 'high_performance').map((item) => item.skill).sort(), ['requirements', 'tactical-design']);
+  assert.deepEqual(declarations.filter((item) => item.model_tier === 'high_performance').map((item) => item.skill).sort(), ['invariant-boundary-decision', 'requirements']);
   for (const workflow of ['frontend-design', 'knowledge-harvest-workflow']) {
     const manifest = await loadNamedWorkflow(workflow, { root: sourceRoot });
     assert.ok(manifest.stages.every((stage) => stage.model_tier !== 'high_performance'), workflow);

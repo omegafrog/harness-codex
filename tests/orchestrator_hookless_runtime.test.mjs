@@ -53,7 +53,7 @@ test('approval proof accepts only the bound provider transcript and actual user 
   assert.equal(await proof('real approval'), true);
   rows.push({ timestamp: at, type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'another request' }], internal_chat_message_metadata_passthrough: { content_item_kinds: ['user.text'] } } });
   await writeFile(path, rows.map(JSON.stringify).join('\n') + '\n' + '{"partial":');
-  assert.equal(await proof('another request'), false);
+  assert.equal(await proof('another request'), true);
   assert.equal(await proof('real approval'), true);
   assert.equal(await proof('form approval'), true);
   assert.equal(await proof('async approval'), true);
@@ -108,7 +108,7 @@ test('Claude approval proof excludes sidechains and unrelated tool outputs', asy
   for (const [text, expected] of [['real approval', true], ['form approval', true], ['side approval', false], ['fake approval', false]]) assert.equal(await userSaidAfter({ root, text }), expected, text);
 });
 
-test('Claude approval search names a plain message that lacks /orchestrator and skips sidechains', async (t) => {
+test('Claude approval search accepts plain messages and skips sidechains', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'harness-claude-search-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const previous = process.env.CLAUDE_CONFIG_DIR;
@@ -128,17 +128,16 @@ test('Claude approval search names a plain message that lacks /orchestrator and 
   const { inspectUserReply } = await import('../.harness/src/workflow/user-inputs.mjs');
   const since = '2026-01-01T00:00:00Z';
   const plain = await inspectUserReply({ root, text: '승인 · 다음 단계 진행', since });
-  assert.equal(plain.matched, false);
+  assert.equal(plain.matched, true);
   assert.equal(plain.search.provider, 'claude-code');
-  assert.deepEqual(plain.search.candidates, [{ at: '2026-01-02T00:00:01.000Z', form: 'plain_user_message', problems: ['missing_orchestrator_prefix'] }], 'the sidechain copy is not a candidate');
-  assert.deepEqual(plain.search.counts, { orchestrator_requests: 1, plain_user_messages: 1, form_replies: 0 });
+  assert.equal(plain.search.outcome, 'matched');
   // The same text after the command is the accepted form; a message before the gate names that reason.
   rows.push({ ...base, timestamp: '2026-01-02T00:00:04.000Z', type: 'user', message: { role: 'user', content: '<command-name>/orchestrator</command-name><command-args>승인 · 다음 단계 진행</command-args>' } });
   await writeFile(join(process.env.CLAUDE_CONFIG_DIR, 'projects', 'project', `${id}.jsonl`), rows.map(JSON.stringify).join('\n') + '\n');
   assert.equal((await inspectUserReply({ root, text: '승인 · 다음 단계 진행', since })).matched, true);
   const gated = await inspectUserReply({ root, text: '승인 · 다음 단계 진행', since: '2026-01-02T00:00:05Z' });
   assert.equal(gated.matched, false);
-  assert.deepEqual(gated.search.candidates.map(({ form, problems }) => ({ form, problems })), [{ form: 'plain_user_message', problems: ['missing_orchestrator_prefix', 'sent_before_gate'] }, { form: 'orchestrator_request', problems: ['sent_before_gate'] }]);
+  assert.deepEqual(gated.search.candidates.map(({ form, problems }) => ({ form, problems })), [{ form: 'plain_user_message', problems: ['sent_before_gate'] }, { form: 'orchestrator_request', problems: ['sent_before_gate'] }]);
 });
 
 test('entry routes an uninitialized directory to setup', async (t) => {

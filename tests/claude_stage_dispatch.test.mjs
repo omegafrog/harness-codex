@@ -166,6 +166,9 @@ test('one Agent call runs a stage: the hooks launch, bind, record the final mess
   assert.equal(reviewed.model, lowTier.implementation_model, 'the gap reviewer runs on the configured Claude Code tier whatever model is passed');
   assert.equal(reviewed.run_in_background, false);
   assert.equal(gapReview({}, 'opus').updated, undefined, 'a main-session call is not rewritten');
+  const invariant = hooks.admit('Decide invariant boundaries', { agent_id: 'agent-real-1', agent_type: 'workflow_stage', tool_input: { subagent_type: 'invariant_boundary_decider', description: 'boundary decision', prompt: 'Decide invariant boundaries', model: lowTier.low_performance_model } }).updated;
+  assert.equal(invariant.model, lowTier.high_performance_model, 'only the decision helper uses the high-tier model');
+  assert.equal(invariant.run_in_background, false);
   // A second start of the same profile has no reserved execution left and binds nothing.
   assert.equal(hooks.start('agent-intruder').stdout, '');
   assert.equal((await flow.state()).stages['discover'].native_agent_id, 'agent-real-1');

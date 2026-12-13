@@ -19,7 +19,7 @@ export async function reviewLedger(workspace, executionId, result) {
   if (!result || result.verdict === undefined) return result;
   try {
     const assignment = JSON.parse(await readFile(join(workspace, '.io/runtime/executions', executionId, 'tactical-review-assignment.json'), 'utf8'));
-    return { ...result, checked: assignment.required_ids.map((id, index) => ({ id, result: result.verdict === 'revise' && index === 0 ? 'gap' : 'ok' })) };
+    return { ...result, checked: assignment.required_ids.map((id, index) => ({ id, result: result.verdict === 'revise' && index === 0 ? 'gap' : 'ok' })), traces: (assignment.requirement_ids || []).map((requirement_id) => ({ requirement_id, path: `${requirement_id} -> fixture caller -> fixture outcome`, evidence: 'consumer workflow fixture' })) };
   } catch { return result; }
 }
 import { protectLocalInstallArtifacts } from '../../.harness/src/installer/local-exclude.mjs';
@@ -44,7 +44,7 @@ tracker:
 // The tier each requirements, tactical design and tactical implementation stage declares in its own GUIDE.
 export const STAGE_TIERS = {
   discover: 'low_performance', requirements: 'high_performance',
-  'tactical-design': 'high_performance',
+  'tactical-design': 'low_performance',
   'tactical-technology': 'low_performance', 'tactical-ui': 'low_performance', 'tactical-api': 'low_performance', 'tactical-data': 'low_performance', interface: 'implementation', 'to-ticket': 'implementation', 'tactical-code': 'execution',
 };
 // The agent profile each tactical implementation stage runs under; every other stage runs as a plain workflow stage.
@@ -165,8 +165,8 @@ export async function consumerWorkflow(t, request, { provider = 'codex' } = {}) 
   const finishStage = ({ base }) => spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-native-stage.mjs'), 'finish', ...base], { cwd: workspace, encoding: 'utf8' });
 
   // The independent reviewers of tactical-data, as native hook events: the contract reviewer first, then the design consistency sweep on the same snapshot.
-  async function passDesignReviews(executionId) {
-    const reviews = [['tactical_contract_reviewer', { verdict: 'pass', findings: [] }], ['design_consistency_reviewer', { conflicts: [] }]];
+  async function passDesignReviews(executionId, followups = []) {
+    const reviews = [['tactical_contract_reviewer', { verdict: 'pass', findings: followups }], ['design_consistency_reviewer', { conflicts: [] }]];
     for (const [agentType, verdict] of reviews) {
       const reviewer = randomUUID(), parent = randomUUID(), sessions = join(process.env.CODEX_HOME, 'sessions');
       await mkdir(sessions, { recursive: true });

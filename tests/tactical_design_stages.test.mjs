@@ -25,7 +25,7 @@ const DEEPENING = '.harness/internal-skills/domain-model/references/deepening.md
 const GATE = '.harness/scripts/harness-domain-model-check.mjs';
 const GATE_LIBRARY = '.harness/src/workflow/domain-model-gate.mjs';
 const README_PATH = 'README.md';
-const TACTICAL_TIERS = { 'tactical-design': 'high_performance' };
+const TACTICAL_TIERS = { 'tactical-design': 'low_performance' };
 const FINAL_STAGE = 'tactical-design';
 const read = (path) => readFile(join(sourceRoot, path), 'utf8');
 
@@ -120,7 +120,7 @@ test('installed consumers get the tactical design assets, Git ignores them and k
 
   // The tiers resolve from the installed guides, and the installed gate and flow lists are the source ones.
   const binding = (skill) => JSON.parse(execFileSync(process.execPath, [join(root, '.harness/scripts/harness-stage-runtime.mjs'), 'binding', '--root', root, '--skill', skill], { cwd: root, encoding: 'utf8' }));
-  for (const [stage, tier] of Object.entries(TACTICAL_TIERS)) assert.deepEqual(binding(stage), { skill: stage, provider: 'codex', model_tier: tier, model: MODELS[tier], reasoning_effort: tier === 'high_performance' ? 'high' : 'medium' }, stage);
+  for (const [stage, tier] of Object.entries(TACTICAL_TIERS)) assert.deepEqual(binding(stage), { skill: stage, provider: 'codex', model_tier: tier, model: MODELS[tier], reasoning_effort: tier === 'high_performance' ? 'high' : tier === 'low_performance' ? 'minimal' : 'medium' }, stage);
   const installedStages = await import(pathToFileURL(join(root, '.harness/src/workflow/worktree-stages.mjs')));
   assert.deepEqual([...installedStages.PRE_SPEC_STAGES], PRE_SPEC_STAGES);
   const installedCommit = await import(pathToFileURL(join(root, '.harness/src/workflow/stage-commit.mjs')));
@@ -441,9 +441,12 @@ test('tactical-design finish needs a design review when flagged, accepts it afte
       const out = JSON.parse(refused.stdout);
       assert.equal(out.gate, 'tactical_design_review');
       assert.equal(out.errors[0].reason, 'MISSING');
-      await passDesignReviews(executionId);
+      const advisory = { category: 'nonblocking', owner_stage: 'application-service', summary: 'Document the reason this path remains a follow-up', evidence: 'tactical-design.md § BC posts; method PostService.delete', rationale: 'The approved deletion contract is already complete and does not require this documentation.' };
+      await passDesignReviews(executionId, [advisory]);
       const accepted = finishStage(design);
       assert.equal(accepted.status, 0, accepted.stdout || accepted.stderr);
+      const stageResult = JSON.parse(await readFile(join(workspace, '.io/runtime/executions', executionId, 'result.json'), 'utf8'));
+      assert.deepEqual(stageResult.review_followups, [advisory], 'passing review advisories are visible in the returned stage result');
     });
   }
 });

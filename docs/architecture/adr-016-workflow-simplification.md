@@ -103,6 +103,7 @@ ADR-015의 "새 stage·상태 값 추가 금지"는 유지한다. 이 ADR은 sta
 - 오케스트레이터 세션에서 PreToolUse 가드는 세 가지만 허용한다: `harness.mjs next`, `harness.mjs reply`, 직전 `next`가 지정한 spawn(같은 subagent_type과 prompt).
 - 그 밖의 도구 호출은 "run `node .harness/scripts/harness.mjs next`" 한 줄과 함께 거부한다.
 - 사용자에게 질문하는 도구는 막지 않는다.
+- Harness 원본 checkout에서는 사용자가 활성 workflow와 별도로 Harness를 직접 수정할 수 있으므로 이 도구 잠금을 적용하지 않는다. 설치된 소비자 workflow에는 계속 적용한다.
 
 ### D10. 작업자 재시도는 러너 소유
 

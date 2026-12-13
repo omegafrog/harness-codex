@@ -120,7 +120,7 @@ test('review scope is incremental only when a previous record exists and the cha
     const ev = (name, extra = {}) => ({ event: name, agent_id: 'f', session_id: 's', agent_type: 'tactical_contract_reviewer', contract_snapshot: hash, ...(name === 'SubagentStop' ? { provenance_verified: true } : {}), ...extra });
     const review = async (result) => { await mkdir(join(root, '.io/runtime/executions/data'), { recursive: true }); await writeFile(path, [ev('SubagentStart'), ev('SubagentStop', { result: JSON.stringify(result) })].map(JSON.stringify).join('\n') + '\n'); return tacticalContractReview(args); };
     assert.equal((await review({ verdict: 'revise', findings: [{ owner_stage: 'tactical-data', dependency_gap: 'gap one' }] })).reason, 'REVISE');
-    assert.deepEqual(await tacticalContractReviewScope(args), { mode: 'incremental', changed_sections: [], previous_findings: [{ owner_stage: 'interface', gap: 'gap one' }], previous_review_at: (await tacticalContractReviewScope(args)).previous_review_at });
+    assert.deepEqual(await tacticalContractReviewScope(args), { mode: 'incremental', changed_sections: [], previous_findings: [{ owner_stage: 'tactical-data', gap: 'gap one' }], previous_review_at: (await tacticalContractReviewScope(args)).previous_review_at });
     await put(bcs({ B: 'x' }));
     const inc = await tacticalContractReviewScope(args);
     assert.equal(inc.mode, 'incremental');
@@ -163,24 +163,38 @@ test('coverage ledger: required ids, unchanged rules, old shape, and the Subagen
     const run = async (result, start = {}) => {
       const ev = (name, extra = {}) => ({ event: name, agent_id: 'f', session_id: 's', agent_type: 'tactical_contract_reviewer', contract_snapshot: hash, ...(name === 'SubagentStop' ? { provenance_verified: true } : {}), ...extra });
       await mkdir(join(root, '.io/runtime/executions/data'), { recursive: true });
-      await writeFile(path, [ev('SubagentStart', { scope_mode: 'full', required_ids: assignment.required_ids, unchangeable_ids: [], ...start }), ev('SubagentStop', { result: JSON.stringify(result) })].map(JSON.stringify).join('\n') + '\n');
+      await writeFile(path, [ev('SubagentStart', { scope_mode: 'full', required_ids: assignment.required_ids, requirement_ids: assignment.requirement_ids, unchangeable_ids: [], ...start }), ev('SubagentStop', { result: JSON.stringify(result) })].map(JSON.stringify).join('\n') + '\n');
       return tacticalContractReview(args);
     };
     const all = (result = 'ok') => assignment.required_ids.map((id) => ({ id, result }));
-    assert.equal((await run({ verdict: 'pass', findings: [], checked: all() })).ok, true);
-    const missing = await run({ verdict: 'pass', findings: [], checked: all().slice(1) });
+    assert.equal((await run({ verdict: 'pass', findings: [], checked: all(), traces: [] })).ok, true);
+    assert.equal((await run({ verdict: 'pass', findings: [], checked: all() }, { scope_mode: 'full', required_ids: assignment.required_ids, requirement_ids: undefined, unchangeable_ids: [] })).ok, true, 'a pre-trace ledger execution keeps its original shape and gate');
+    const missing = await run({ verdict: 'pass', findings: [], checked: all().slice(1), traces: [] });
     assert.equal(missing.reason, 'INCOMPLETE');
     assert.match(missing.message, /AS-01/);
     const gap = all(); gap[0].result = 'gap';
-    assert.equal((await run({ verdict: 'pass', findings: [], checked: gap })).reason, 'INCOMPLETE');
-    assert.equal((await run({ verdict: 'revise', findings: [{ owner_stage: 'tactical-data', dependency_gap: 'g' }], checked: all() })).reason, 'INCOMPLETE');
-    assert.equal((await run({ verdict: 'pass', findings: [], checked: all('unchanged') })).reason, 'INCOMPLETE', 'unchanged in full mode');
-    assert.equal((await run({ verdict: 'pass', findings: [] })).reason, 'INVALID', 'ledger requires checked key');
+    assert.equal((await run({ verdict: 'pass', findings: [], checked: gap, traces: [] })).reason, 'INCOMPLETE');
+    assert.equal((await run({ verdict: 'revise', findings: [{ owner_stage: 'tactical-data', dependency_gap: 'g' }], checked: all(), traces: [] })).reason, 'INCOMPLETE');
+    assert.equal((await run({ verdict: 'pass', findings: [], checked: all('unchanged'), traces: [] })).reason, 'INCOMPLETE', 'unchanged in full mode');
+    assert.equal((await run({ verdict: 'pass', findings: [], checked: all() })).reason, 'INVALID', 'ledger requires checked and traces keys');
     const inc = { scope_mode: 'incremental', unchangeable_ids: ['AS-02', 'betaPort'] };
     const mixed = all(); mixed[2].result = 'unchanged'; mixed[3].result = 'unchanged';
-    assert.equal((await run({ verdict: 'pass', findings: [], checked: mixed }, inc)).ok, true);
+    assert.equal((await run({ verdict: 'pass', findings: [], checked: mixed, traces: [] }, inc)).ok, true);
     const bad = all(); bad[0].result = 'unchanged';
-    assert.equal((await run({ verdict: 'pass', findings: [], checked: bad }, inc)).reason, 'INCOMPLETE');
+    assert.equal((await run({ verdict: 'pass', findings: [], checked: bad, traces: [] }, inc)).reason, 'INCOMPLETE');
+    const verification = { category: 'needs_verification', owner_stage: 'application-service', summary: 'Required persistence path cannot be confirmed', evidence: 'data.md § persistence; source symbol not found', rationale: 'This is required behavior and unknown evidence cannot establish it.' };
+    const blocking = all(); blocking[0].result = 'gap';
+    assert.equal((await run({ verdict: 'revise', findings: [verification], checked: blocking, traces: [] })).reason, 'REVISE', 'needs-verification remains a hard gate');
+    const { tacticalContractFindings } = await import('../.harness/src/workflow/tactical-contract-review.mjs');
+    assert.equal((await tacticalContractFindings({ root, executionId: 'data' }))[0].dependency_gap, verification.summary, 'repair receives a normalized unresolved item');
+    assert.equal((await run({ verdict: 'pass', findings: [verification], checked: all(), traces: [] })).reason, 'INVALID', 'unknown required behavior can never pass');
+    const advisory = { category: 'nonblocking', owner_stage: 'application-service', summary: 'Consider documenting the retry rationale', evidence: 'tactical-design.md § AS-01', rationale: 'No approved requirement depends on this explanation, and runtime behavior is complete.' };
+    const passedWithAdvisory = await run({ verdict: 'pass', findings: [advisory], checked: all(), traces: [] });
+    assert.equal(passedWithAdvisory.ok, true, 'nonblocking follow-ups do not weaken the gate');
+    assert.deepEqual(passedWithAdvisory.findings, [advisory], 'successful review still returns its advisory');
+    const stored = await tacticalContractReviewScope(args);
+    assert.equal(stored.previous_findings[0].category, 'nonblocking', 'review scope preserves classification');
+    assert.deepEqual(await tacticalContractFindings({ root, executionId: 'data' }), [], 'a nonblocking follow-up never triggers stage repair');
     // Executions prepared before the ledger keep the old shape.
     await rm(join(root, '.io/set/interface/data/input.json'), { force: true });
     await writeExecutionInput(root, { execution_id: 'data', skill: 'interface', context: { plan_set_id: 'set', tactical_contract_review_required: true } }, 'set');
@@ -206,7 +220,7 @@ test('coverage ledger: required ids, unchanged rules, old shape, and the Subagen
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test('design mode: the assignment lists only design documents, owners are limited, unchanged is incomplete, and no incremental record is written', async () => {
+test('design mode: assignments carry same-execution findings, use the trace ledger, and keep design history separate from interface scope', async () => {
   const { sessionOutputPath } = await import('../.harness/src/workflow/session-output.mjs');
   const { tacticalReviewAssignment } = await import('../.harness/src/workflow/tactical-contract-review.mjs');
   const { existsSync } = await import('node:fs');
@@ -231,23 +245,39 @@ test('design mode: the assignment lists only design documents, owners are limite
     await writeExecutionInput(root, { execution_id: 'dsg', skill: 'tactical-design', context: { plan_set_id: 'set', tactical_design_review_required: true, tactical_contract_review_ledger: true } }, 'set');
     const hash = await tacticalContractSnapshot(args);
     const path = join(root, '.io/runtime/executions/dsg/subagents.jsonl');
-    const run = async (result) => {
-      const ev = (name, extra = {}) => ({ event: name, agent_id: 'f', session_id: 's', agent_type: 'tactical_contract_reviewer', contract_snapshot: hash, ...(name === 'SubagentStop' ? { provenance_verified: true } : {}), ...extra });
+    const run = async (result, agentId = 'f') => {
+      const ev = (name, extra = {}) => ({ event: name, agent_id: agentId, session_id: 's', agent_type: 'tactical_contract_reviewer', contract_snapshot: hash, ...(name === 'SubagentStop' ? { provenance_verified: true } : {}), ...extra });
       await mkdir(join(root, '.io/runtime/executions/dsg'), { recursive: true });
-      await writeFile(path, [ev('SubagentStart', { scope_mode: 'design', required_ids: assignment.required_ids, unchangeable_ids: [] }), ev('SubagentStop', { result: JSON.stringify(result) })].map(JSON.stringify).join('\n') + '\n');
+      await writeFile(path, [ev('SubagentStart', { scope_mode: 'design', required_ids: assignment.required_ids, requirement_ids: assignment.requirement_ids, unchangeable_ids: [] }), ev('SubagentStop', { result: JSON.stringify(result) })].map(JSON.stringify).join('\n') + '\n');
       return tacticalContractReview({ root, planSetId: 'set', executionId: 'dsg' });
     };
     const all = (result = 'ok') => assignment.required_ids.map((id) => ({ id, result }));
-    assert.equal((await run({ verdict: 'revise', findings: [{ owner_stage: 'tactical-data', dependency_gap: 'g' }], checked: all() })).reason, 'INVALID', 'a later stage cannot own a design finding');
-    assert.equal((await run({ verdict: 'pass', findings: [], checked: all('unchanged') })).reason, 'INCOMPLETE');
-    assert.equal((await run({ verdict: 'revise', findings: [{ owner_stage: 'requirements', dependency_gap: 'g' }], checked: all().map((c, i) => (i === 0 ? { ...c, result: 'gap' } : c)) })).reason, 'REVISE');
-    assert.equal((await run({ verdict: 'pass', findings: [], checked: all() })).ok, true);
-    assert.equal(existsSync(sessionOutputPath(root, 'runtime/tactical-contract-review/set.json', { create: false })), false, 'a design review writes no incremental record');
-    // An existing interface record is left untouched.
-    const record = sessionOutputPath(root, 'runtime/tactical-contract-review/set.json');
-    await mkdir(join(record, '..'), { recursive: true });
-    await writeFile(record, '{"keep":true}');
-    assert.equal((await run({ verdict: 'pass', findings: [], checked: all() })).ok, true);
-    assert.equal(await readFile(record, 'utf8'), '{"keep":true}');
+    assert.equal((await run({ verdict: 'revise', findings: [{ owner_stage: 'tactical-data', dependency_gap: 'g' }], checked: all(), traces: [] })).reason, 'INVALID', 'a later stage cannot own a design finding');
+    assert.equal((await run({ verdict: 'pass', findings: [], checked: all('unchanged'), traces: [] })).reason, 'INCOMPLETE');
+    assert.equal((await run({ verdict: 'revise', findings: [{ owner_stage: 'requirements', dependency_gap: 'g' }], checked: all().map((c, i) => (i === 0 ? { ...c, result: 'gap' } : c)), traces: [] })).reason, 'REVISE');
+    const next = await tacticalReviewAssignment(args);
+    assert.equal(next.scope.previous_findings.length, 1);
+    assert.deepEqual(next.required_ids.filter((id) => /^P\d+$/.test(id)), ['P1']);
+    assert.ok(next.scope.recurring_findings.length === 0, 'the first observation is new, not automatically recurring');
+    assert.match((await import('../.harness/src/workflow/tactical-contract-review.mjs')).tacticalReviewAssignmentText(next, 'assignment.json'), /investigate the premise/);
+    // Re-reading the same stop is idempotent; only a distinct fresh reviewer can create recurrence evidence.
+    const sameStop = await run({ verdict: 'revise', findings: [{ owner_stage: 'requirements', dependency_gap: 'g' }], checked: all().map((c, i) => (i === 0 ? { ...c, result: 'gap' } : c)), traces: [] });
+    assert.equal(sameStop.reason, 'REVISE');
+    const secondReview = await run({ verdict: 'revise', findings: [{ owner_stage: 'requirements', dependency_gap: 'g' }], checked: all().map((c, i) => (i === 0 ? { ...c, result: 'gap' } : c)), traces: [] }, 'fresh-reviewer');
+    assert.equal(secondReview.reason, 'REVISE');
+    const repeated = await tacticalReviewAssignment(args);
+    assert.equal(repeated.scope.recurring_findings.length, 1);
+    await writeFile(join(root, 'docs/specs/set/domain-model.md'), 'domain model changed');
+    const changed = await tacticalReviewAssignment(args);
+    assert.equal(changed.scope.review_mode, 'full', 'content or source snapshot changes require a full pass');
+    assert.equal(changed.scope.previous_findings.length, 1, 'full pass still carries earlier findings');
+    assert.equal(existsSync(sessionOutputPath(root, 'runtime/tactical-contract-review/set.json', { create: false })), false, 'design history does not overwrite the interface incremental record');
+    // A different execution starts a clean chain, preventing unrelated reopen history from leaking in.
+    await writeExecutionInput(root, { execution_id: 'dsg2', skill: 'tactical-design', context: { plan_set_id: 'set', tactical_design_review_required: true, tactical_contract_review_ledger: true } }, 'set');
+    assert.equal((await tacticalReviewAssignment({ ...args, executionId: 'dsg2' })).scope.previous_findings.length, 0);
+    const { recordTacticalDesignReview } = await import('../.harness/src/workflow/tactical-contract-review.mjs');
+    await recordTacticalDesignReview({ root, planSetId: 'set', executionId: 'dsg2', contractSnapshot: 'dsg2-snapshot', reviewId: 'dsg2-review', verdict: 'revise', findings: [{ category: 'needs_verification', owner_stage: 'requirements', summary: 'Unknown rule owner', evidence: 'requirements.md § BIZ-01', rationale: 'Owner is required to continue.' }], at: new Date().toISOString() });
+    assert.equal((await tacticalReviewAssignment(args)).scope.previous_findings[0].gap, 'g', 'parallel execution history is kept separately');
+    assert.equal((await tacticalReviewAssignment({ ...args, executionId: 'dsg2' })).scope.previous_findings[0].category, 'needs_verification');
   } finally { await rm(root, { recursive: true, force: true }); }
 });

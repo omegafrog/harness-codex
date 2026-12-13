@@ -173,7 +173,7 @@ test('a Codex start writes one 0600 assignment file with the Claude worker conte
   assert.match(launched.next.spawn, /wait_agent timeout_ms 600000, .*list_agents.*followup_task/);
   // Every configured helper is listed with exactly the values the fresh-agent hook accepts.
   const listed = [...text.matchAll(/^- agent_type "(\w+)", fork_turns "(\w+)", model "([^"]+)", reasoning_effort "([^"]+)"$/gm)];
-  assert.deepEqual(listed.map(([, type]) => type), ['code_researcher', 'stakeholder_persona', 'requirements_gap_reviewer', 'tactical_contract_reviewer', 'design_consistency_reviewer']);
+  assert.deepEqual(listed.map(([, type]) => type), ['invariant_boundary_decider', 'code_researcher', 'stakeholder_persona', 'requirements_gap_reviewer', 'tactical_contract_reviewer', 'design_consistency_reviewer']);
   assert.deepEqual(listed.map(([, type]) => type), helperSpawnBindings(workspace).map((helper) => helper.agent_type));
   for (const [, agent_type, fork_turns, model, reasoning_effort] of listed) {
     assert.equal(freshAgentDecision({ hook_event_name: 'PreToolUse', tool_name: 'spawn_agent', cwd: workspace, tool_input: { agent_type, fork_turns, model, reasoning_effort } }), null, agent_type);
@@ -241,6 +241,25 @@ test('a helper agent of a workflow worktree must start with the configured low-t
   assert.equal(spawn('code_researcher'), null, 'config missing');
   await writeFile(join(root, '.harness/harness.yaml'), yaml('changed-model'));
   assert.match(spawn('code_researcher', { model: 'gpt-6-luna', reasoning_effort: 'low' }), /changed-model/, 'a later setup change applies at once');
+});
+
+test('tactical design delegates only invariant decisions to a high-tier read-only helper', async (t) => {
+  const { workspace } = await consumerWorkflow(t, '기록을 저장한다');
+  const worker = await resolveSkillBinding({ root: workspace, skill: 'tactical-design' });
+  const helper = await resolveSkillBinding({ root: workspace, skill: 'invariant-boundary-decision', helper: true, workflowBinding: { provider: 'codex', model: 'wrong', reasoning_effort: 'low' } });
+  assert.deepEqual([worker.model_tier, worker.model], ['low_performance', 'codex-light']);
+  assert.deepEqual([helper.model_tier, helper.model], ['high_performance', 'codex-high']);
+  assert.deepEqual(helperBinding('invariant_boundary_decider', workspace), { model: 'codex-high', reasoning_effort: 'high' });
+  const spawn = (model) => freshAgentDecision({ hook_event_name: 'PreToolUse', tool_name: 'spawn_agent', cwd: workspace, tool_input: { agent_type: 'invariant_boundary_decider', fork_turns: 'none', model, reasoning_effort: 'high' } });
+  assert.match(spawn('codex-light'), /codex-high/);
+  assert.equal(spawn('codex-high'), null);
+  const profile = await readFile(join(workspace, '.codex/agents/invariant_boundary_decider.toml'), 'utf8');
+  const claude = await readFile(join(workspace, '.claude/agents/invariant_boundary_decider.md'), 'utf8');
+  assert.match(profile, /sandbox_mode = "read-only"/);
+  assert.match(claude, /permissionMode: plan/);
+  const guide = await readFile(join(workspace, '.harness/internal-skills/tactical-design/GUIDE.md'), 'utf8');
+  assert.match(guide, /before writing `aggregate-design`/);
+  assert.match(guide, /never substitute the current stage's model/);
 });
 
 test('a Codex assignment over the budget demotes the largest references to path pointers; the Claude text is unchanged', async (t) => {

@@ -374,6 +374,22 @@
         }
       ]
     },
+    "review_followups": {
+      "type": "array",
+      "description": "Harness-recorded nonblocking tactical contract review findings. The reviewer passes only after establishing all required contracts; these follow-ups remain visible in the returned stage result.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["category", "owner_stage", "summary", "evidence", "rationale"],
+        "properties": {
+          "category": { "const": "nonblocking" },
+          "owner_stage": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$" },
+          "summary": { "type": "string", "minLength": 1 },
+          "evidence": { "type": "string", "minLength": 1 },
+          "rationale": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
     "unplanned_additions": {
       "type": "array",
       "description": "Behavior in this implementation that does not trace to an approved requirement ID. Use an empty array when there is none.",

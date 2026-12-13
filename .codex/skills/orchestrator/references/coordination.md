@@ -2,6 +2,8 @@
 
 정상 경로는 [SKILL.md](../SKILL.md)의 next/reply 루프다. 이 문서는 루프가 가리키는 세부 규칙만 둔다.
 
+실행기 명령과 복구 방법은 `node .harness/scripts/harness.mjs next --help` 또는 `node .harness/scripts/harness.mjs reply --help`에서 확인한다.
+
 ## stage 실패와 결과 없는 종료
 
 stage가 실패했거나 결과 없이 끝나면 실행기가 기록하고 `next`가 `recover` 또는 재실행 `spawn`을 준다. orchestrator는 그대로 따른다. 재실행 여부를 따로 판단하거나 "폐기하고 계속할지"를 묻지 않는다.
