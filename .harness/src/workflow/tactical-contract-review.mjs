@@ -73,6 +73,19 @@ export async function tacticalContractSnapshot({ root, planSetId, executionId = 
   const workflow = await load('workflow.json');
   const state = workflow?.state || (workflow?.stages && !Array.isArray(workflow.stages) ? workflow : null) || await load('state.json');
   const ui = state?.stages?.['interface'];
+  // During an interface review its result has not been recorded yet. Hash the same
+  // brief from the execution input that the completed interface will later return.
+  if (mode === 'interface' && executionId) {
+    const { findExecutionInput } = await import('./execution-input.mjs');
+    const input = (await findExecutionInput(root, executionId).catch((error) => { if (error.code === 'ENOENT') return null; throw error; }))?.input;
+    const { assertWorkspaceTarget } = await import('../eval/case-workspace.mjs');
+    for (const artifact of input?.input_refs || []) if (artifact.kind === 'frontend_design_brief' && ['session', 'control_session'].includes(artifact.base)) {
+      const directory = artifact.base === 'control_session' ? input.context?.control_session_directory : input.session_directory;
+      if (!directory) throw new Error('Frontend design brief has no session directory');
+      await assertWorkspaceTarget(directory, artifact.path);
+      hashes[`ui:${artifact.path}`] = digest(await readFile(join(directory, artifact.path)));
+    }
+  }
   if (ui?.result_ref) {
     const { readSkillSessionJson, resolveSkillSession } = await import('./stage-runtime.mjs');
     const { assertWorkspaceTarget } = await import('../eval/case-workspace.mjs');

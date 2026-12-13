@@ -75,6 +75,29 @@ test('workflow state and the owning session bind the frontend brief to the snaps
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('frontend brief stays in the review snapshot when interface completes', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tactical-ui-handoff-'));
+  try {
+    execFileSync('git', ['init', '-q', root]);
+    const session = join(root, '.io');
+    const path = 'runtime/executions/brief/artifacts/design.md';
+    await mkdir(join(session, 'runtime/orchestrator'), { recursive: true });
+    await mkdir(join(session, 'runtime/executions/brief/artifacts'), { recursive: true });
+    await mkdir(join(session, 'runtime/executions/interface'), { recursive: true });
+    await writeFile(join(session, path), 'reviewed design');
+    const artifact = { base: 'session', path, kind: 'frontend_design_brief' };
+    await writeExecutionInput(root, { execution_id: 'interface', skill: 'interface', session_directory: session, input_refs: [artifact], context: { stage_id: 'interface' } }, 'set');
+    const statePath = join(session, 'runtime/orchestrator/state.json');
+    await writeFile(statePath, JSON.stringify({ stages: { interface: { status: 'running', execution_id: 'interface' } } }));
+    const reviewed = await tacticalContractSnapshot({ root, planSetId: 'set', executionId: 'interface' });
+    await writeFile(join(session, 'runtime/executions/interface/result.json'), JSON.stringify({ artifacts: [artifact] }));
+    await writeFile(statePath, JSON.stringify({ stages: { interface: { status: 'completed', execution_id: 'interface', result_ref: 'runtime/executions/interface/result.json', result_session_directory: session } } }));
+    assert.equal(await tacticalContractSnapshot({ root, planSetId: 'set' }), reviewed);
+    await writeFile(join(session, path), 'changed design');
+    assert.notEqual(await tacticalContractSnapshot({ root, planSetId: 'set' }), reviewed);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('source snapshots include submodule commits and uncommitted source changes', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'tactical-submodule-'));
   const root = join(dir, 'root'), child = join(dir, 'child');
