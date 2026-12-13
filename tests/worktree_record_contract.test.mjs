@@ -1232,8 +1232,8 @@ test('installed compose starts in an existing linked worktree without replacing 
     const current = 'b77aaa03-329c-4d59-b4c5-269746a893f2';
     const entry = (cwd, sessionId = current) => JSON.parse(execFileSync(process.execPath, [join(cwd, '.harness/scripts/harness-context.mjs'), '--entry'], { cwd, env: { ...process.env, CODEX_THREAD_ID: sessionId }, encoding: 'utf8' }));
     await codexTranscript(root, current);
-    assert.equal(entry(workspace).session_verified, false);
-    assert.equal(JSON.parse(await readFile(result.worktree_ref, 'utf8')).agent_sessions.orchestrator.session_id, originalSession);
+    assert.equal(entry(workspace).session_verified, true);
+    assert.equal(JSON.parse(await readFile(result.worktree_ref, 'utf8')).agent_sessions.orchestrator.session_id, current);
     await unlink(await codexTranscript(root, current));
     await codexTranscript(workspace, current);
     assert.equal(entry(workspace).session_verified, true);

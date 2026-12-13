@@ -36,7 +36,10 @@ try {
       if (transcript && metadata?.id === process.env.CODEX_THREAD_ID && !metadata.parent_thread_id && !metadata.source?.subagent) {
         const lines = (await (await import('node:fs/promises')).readFile(transcript, 'utf8')).split('\n');
         for (const line of lines) { try { const row = JSON.parse(line); if (row.type === 'turn_context' && typeof row.payload?.cwd === 'string') cwd = row.payload.cwd; } catch { /* Ignore incomplete final line. */ } }
-        if (cwd === await realpath(ctx.root)) sessionId = metadata.id;
+        // A user can explicitly resume a registered workflow from another conversation.
+        // The command is still run in the target worktree; the transcript proves the
+        // caller's identity independently of where that conversation was opened.
+        if (cwd === await realpath(ctx.root) || ctx.worktree_ref) sessionId = metadata.id;
       }
     }
     if (provider === 'claude-code') sessionId = await startup.currentClaudeSession(ctx.root);

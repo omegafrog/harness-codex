@@ -143,6 +143,19 @@ test('an unidentified conversation cannot advance an existing workflow', async (
   assert.equal(allowed.kind, 'spawn', JSON.stringify(allowed));
 });
 
+test('a main conversation opened elsewhere can enter an explicitly selected workflow worktree', async (t) => {
+  const { workspace } = await consumerWorkflow(t, REQUEST);
+  const sessionId = '019e0000-0000-7000-8000-00000000ab12';
+  const sessions = join(process.env.CODEX_HOME, 'sessions');
+  await writeRollout(rolloutPath(sessions, sessionId), [{ type: 'session_meta', payload: { id: sessionId, cwd: '/another/workspace' } }]);
+  const run = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-context.mjs'), '--entry'], { cwd: workspace, encoding: 'utf8', env: { ...process.env, CODEX_THREAD_ID: sessionId } });
+  assert.equal(run.status, 0, run.stderr);
+  const result = JSON.parse(run.stdout);
+  assert.equal(result.session_verified, true);
+  assert.equal(result.session_id, sessionId);
+  assert.equal(result.workspace_root, workspace);
+});
+
 test('a Codex worker cannot rebind or advance its parent workflow', async (t) => {
   const { workspace } = await consumerWorkflow(t, REQUEST);
   const step = harness(workspace, ['next']);
