@@ -391,11 +391,14 @@ async function bindWorker(agentId) {
   const caller = await callerConversation(root);
   const port = await loadRecoveryPort(state?.orchestrator_provider);
   const retry = 'Run `node .harness/scripts/harness.mjs next` to inspect the active execution.';
-  if (entry?.status !== 'running' || (entry.native_agent_id && entry.native_agent_id !== agentId) || !caller.sessionId ||
-      caller.sessionId !== state.orchestrator_session_id || caller.provider !== state.orchestrator_provider ||
-      !await port?.verifyClaimedWorker?.({ root, state, entry, agentId })) {
-    return { kind: 'recover', code: 'WORKER_BIND_REFUSED', reason: 'No matching unbound direct worker of this conversation was verified.', next: retry };
-  }
+  let reason = null;
+  if (entry?.status !== 'running') reason = `The current stage is ${entry?.status || 'missing'}, not running.`;
+  else if (entry.native_agent_id && entry.native_agent_id !== agentId) reason = `The execution is already bound to ${entry.native_agent_id}.`;
+  else if (!caller.sessionId) reason = 'The calling conversation could not be identified.';
+  else if (caller.sessionId !== state.orchestrator_session_id) reason = 'The calling conversation does not own this execution.';
+  else if (caller.provider !== state.orchestrator_provider) reason = `The calling provider ${caller.provider || 'unknown'} does not match the execution provider ${state.orchestrator_provider || 'unknown'}.`;
+  else if (!await port?.verifyClaimedWorker?.({ root, state, entry, agentId })) reason = `The worker ${agentId} is not verified as a direct child of this execution's conversation.`;
+  if (reason) return { kind: 'recover', code: 'WORKER_BIND_REFUSED', reason, next: retry };
   const run = native(['bind', '--execution-id', entry.execution_id, '--agent-id', agentId]);
   if (!run.ok) return { kind: 'recover', code: 'WORKER_BIND_FAILED', reason: run.error, next: retry };
   const assignmentPath = join(io, 'runtime/executions', entry.execution_id, 'assignment.md');

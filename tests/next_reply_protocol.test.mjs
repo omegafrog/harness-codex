@@ -199,6 +199,9 @@ test('next binds a verified Codex worker path and returns its assignment', async
   assert.equal(result.execution_id, launched.execution_id);
   assert.match(result.receive_command, /receive/);
   assert.ok(result.assignment_path);
+  const wrongWorker = harness(workspace, ['next', '--bind-worker', '/root/other_worker'], { CODEX_THREAD_ID: parentId });
+  assert.equal(wrongWorker.code, 'WORKER_BIND_REFUSED');
+  assert.match(wrongWorker.reason, /already bound to \/root\/tactical_design/);
   const again = harness(workspace, ['next', '--bind-worker', agentPath], { CODEX_THREAD_ID: parentId });
   assert.equal(again.kind, 'worker_return', JSON.stringify(again));
   assert.equal(again.assignment_path, result.assignment_path);
