@@ -394,6 +394,111 @@ test('update restores the design-freeze gate of an installed consumer, Doctor re
   assert.deepEqual(JSON.parse(complete.stdout), { ok: true, errors: [] });
 });
 
+test('failed ticket execution can revise interface when its reviewed design is stale', async (t) => {
+  const flow = await consumerWorkflow(t, '커뮤니티 로그인을 구현한다');
+  const { workspace, planSetId, treeGit, runStage, passDesignReviews, beginStage, submitStage, finishStage, invoke } = flow;
+  await writeFile(join(workspace, '.harness/harness.yaml'), SETUP);
+  const statePath = join(workspace, '.io/runtime/orchestrator/state.json');
+  const state = async () => JSON.parse(await readFile(statePath, 'utf8'));
+  const prepare = (...args) => spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-prepare-input.mjs'), '--verbose', ...args], { cwd: workspace, encoding: 'utf8' });
+  const seeded = await state();
+  for (const stage of TACTICAL_DESIGN_STAGES) seeded.stages[stage] = { status: 'completed', code: 'OK', result_ref: `runtime/executions/${stage}/result.json`, merged_duties: true };
+  await writeFile(statePath, JSON.stringify(seeded, null, 2) + '\n');
+  const spec = `docs/specs/${planSetId}`;
+  await mkdir(join(workspace, spec), { recursive: true });
+  await writeFile(join(workspace, spec, 'requirements.md'), REQUIREMENTS);
+  await writeFile(join(workspace, spec, 'tactical-design.md'), CONTEXT_DESIGN);
+  treeGit('add', 'docs'); treeGit('commit', '-qm', 'design fixtures');
+  const impl = `docs/implementation/${planSetId}`;
+  const api = `${impl}/api.md`;
+  const invented = API([...GOOD_ROWS, '| `POST /auth/logout` | 인증 정보 | `204` | BIZ-02 |']);
+  const technology = `${impl}/technology.md`;
+  // ADR-016 D3c: interface writes technology, API and data in one stage; the freeze gate rejects an untraced endpoint and a
+  // missing infrastructure binding in the same finish, and nothing is recorded.
+  const binding = await beginStage('interface');
+  await submitStage(binding, { files: { [technology]: TECHNOLOGY, [api]: invented, [`${impl}/data.md`]: DATA }, summary: '인터페이스' });
+  const rejected = finishStage(binding);
+  assert.equal(rejected.status, 1, rejected.stdout);
+  const verdict = JSON.parse(rejected.stdout);
+  assert.equal(verdict.gate, 'design_freeze_check');
+  assert.equal(verdict.stage, 'interface');
+  assert.deepEqual(found(verdict).sort(), [['INFRASTRUCTURE_BINDING_MISSING', 'auth / UserRepository', 'interface'], ['UNTRACED_ITEM', 'POST /auth/logout', 'interface']]);
+  assert.equal((await state()).stages['interface'].status, 'running', 'nothing was recorded');
+  await submitStage(binding, { files: { [technology]: TECHNOLOGY, [api]: API(GOOD_ROWS), [`${impl}/data.md`]: DATA_WITH_BINDING }, summary: '인프라 바인딩 확정' });
+  const unreviewed = finishStage(binding);
+  assert.equal(JSON.parse(unreviewed.stdout).gate, 'tactical_contract_review', 'a complete-looking contract still requires independent review');
+  const reviewers = new Map();
+  const hook = async (event, result, agent = 'independent-reviewer', omitTranscript = false) => {
+    if (!reviewers.has(agent)) {
+      const id = randomUUID(), parent = randomUUID(), sessions = join(process.env.CODEX_HOME, 'sessions');
+      await mkdir(sessions, { recursive: true });
+      const transcript = join(sessions, `rollout-test-${id}.jsonl`);
+      await writeFile(transcript, JSON.stringify({ type: 'session_meta', payload: { id, cwd: workspace, parent_thread_id: parent, source: { subagent: { thread_spawn: { parent_thread_id: parent, depth: 2, agent_role: 'tactical_contract_reviewer' } } } } }) + '\n');
+      reviewers.set(agent, { id, transcript });
+    }
+    const { id, transcript } = reviewers.get(agent);
+    const outcome = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-agent-event.mjs')], { cwd: workspace, encoding: 'utf8', env: { ...process.env, HARNESS_STAGE_EXECUTION_ID: binding.prepared.input.execution_id, HARNESS_SESSION_DIR: join(workspace, '.io') }, input: JSON.stringify({ hook_event_name: event, session_id: 'review-session', agent_id: id, agent_type: 'tactical_contract_reviewer', ...(!omitTranscript ? { agent_transcript_path: transcript } : {}), cwd: workspace, ...(result ? { last_assistant_message: JSON.stringify(await reviewLedger(workspace, binding.prepared.input.execution_id, result)) } : {}) }) });
+    assert.equal(outcome.status, 0, outcome.stderr);
+  };
+  await hook('SubagentStart', null, 'stale-reviewer');
+  await writeFile(join(workspace, 'app.txt'), 'changed during review\n');
+  await hook('SubagentStop', { verdict: 'pass', findings: [] }, 'stale-reviewer');
+  assert.equal(JSON.parse(finishStage(binding).stdout).gate, 'tactical_contract_review', 'a source change during review is rejected');
+  await writeFile(join(workspace, 'app.txt'), 'baseline\n');
+  await hook('SubagentStart', null, 'missing-transcript');
+  await hook('SubagentStop', { verdict: 'pass', findings: [] }, 'missing-transcript', true);
+  // This is the fourth rejection of the execution, past the repair cap: the envelope stops asking for a retry, while the persisted feedback keeps the structured reason.
+  const exhausted = JSON.parse(finishStage(binding).stdout);
+  assert.equal(exhausted.status, 'repair_exhausted');
+  const persisted = JSON.parse(await readFile(exhausted.feedback_path, 'utf8'));
+  assert.equal(persisted.gate_rejections.at(-1).errors[0].reason, 'UNVERIFIED', 'Codex reviewer without a readable transcript is rejected');
+  await hook('SubagentStart');
+  await hook('SubagentStop', { verdict: 'pass', findings: [] });
+  await passDesignReviews(binding.prepared.input.execution_id); // the design consistency sweep runs on the same snapshot
+  assert.equal(invoke(workspace, 'harness-native-stage.mjs', ['finish', ...binding.base]).code, 'OK');
+  assert.equal(invoke(workspace, 'harness-design-freeze-check.mjs', ['--workspace-root', workspace]).ok, true, 'the installed command agrees with the runner');
+
+  // to-ticket starts on a frozen design, and not once a document changed to add scope after the freeze.
+  await writeFile(join(workspace, api), invented);
+  await writeFile(join(workspace, technology), TECHNOLOGY.replace('SETTLED | pg 8', 'PARTIAL | 드라이버 미정'));
+  treeGit('add', 'docs'); treeGit('commit', '-qm', 'scope added after the freeze');
+  const approval = await flow.approveDesign();
+  const refused = prepare('--stage-id', 'to-ticket', ...approval);
+  assert.notEqual(refused.status, 0, refused.stdout);
+  const explained = JSON.parse(refused.stderr.trim().split('\n').pop());
+  assert.equal(explained.code, 'DESIGN_NOT_FROZEN', refused.stderr);
+  assert.match(explained.why, /finding\(s\) owned by interface/);
+  assert.doesNotMatch(refused.stderr, /TECHNOLOGY_COVERAGE_INCOMPLETE/);
+  assert.match(await readFile(join(workspace, '.io/runtime/orchestrator/failure-detail.jsonl'), 'utf8'), /TECHNOLOGY_COVERAGE_INCOMPLETE/);
+  assert.match(await readFile(join(workspace, ".io/runtime/orchestrator/failure-detail.jsonl"), "utf8"), /UNTRACED_ITEM/);
+  await writeFile(join(workspace, api), API(GOOD_ROWS));
+  await writeFile(join(workspace, technology), TECHNOLOGY);
+  treeGit('add', 'docs'); treeGit('commit', '-qm', 'scope removed');
+  const started = await beginStage('to-ticket');
+  assert.equal(started.prepared.input.skill, 'to-ticket');
+
+  await submitStage(started, { status: 'failed', code: 'EXECUTION_ERROR', summary: 'writer did not compose answer-input.md' });
+  const failed = invoke(workspace, 'harness-native-stage.mjs', ['finish', ...started.base]);
+  assert.equal(failed.code, 'EXECUTION_ERROR');
+  const before = await state();
+  const evidence = before.stages['to-ticket'];
+  const fresh = prepare('--stage-id', 'interface', '--user-revision', 'true', '--feedback', '독립 검토 이후 변경된 설계를 다시 검토한다');
+  assert.notEqual(fresh.status, 0, 'a failed ticket alone does not permit bypassing the current stage');
+  assert.match(fresh.stderr, /PREVIOUS_RESULT_MISSING/);
+  await writeFile(join(workspace, 'app.txt'), 'source changed after review\n');
+  const revised = prepare('--stage-id', 'interface', '--user-revision', 'true', '--feedback', '독립 검토 이후 변경된 설계를 다시 검토한다');
+  assert.equal(revised.status, 0, revised.stderr);
+  const input = JSON.parse(revised.stdout).input;
+  assert.equal(input.context.user_revision, true);
+  assert.equal(input.context.contract_revalidation_from, binding.prepared.input.execution_id);
+  assert.equal((await state()).stages['to-ticket'].execution_id, evidence.execution_id);
+  invoke(workspace, 'harness-native-stage.mjs', ['start', '--root', workspace, '--worktree-ref', flow.tree.worktree_ref, '--execution-id', input.execution_id]);
+  const after = await state();
+  assert.equal(after.stages.interface.status, 'running');
+  assert.equal(after.stages['to-ticket'].execution_id, evidence.execution_id);
+  assert.equal(after.stages['to-ticket'].stale.reason, 'contract_revalidation');
+});
+
 test('installed consumer: interface must complete a binding, and to-ticket only starts on a frozen context component design', async (t) => {
   const flow = await consumerWorkflow(t, '커뮤니티 로그인을 구현한다');
   const { workspace, planSetId, treeGit, runStage, passDesignReviews, beginStage, submitStage, finishStage, invoke } = flow;

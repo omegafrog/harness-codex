@@ -539,9 +539,27 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     }
   }
   const requirementsRevision = userRevision && REQUIREMENTS_REVISION_STAGES.includes(stageId);
+  // A failed ticket writer cannot retry while the independently reviewed design is stale. Allow an explicit
+  // user revision of the completed design owner, but only after validating the recorded failed ticket result.
+  let failedTicketDesignRevision = false;
+  if (userRevision && stageId === 'interface' && target?.status === 'completed' && target.code === 'OK'
+      && lastStage === 'to-ticket' && last?.status === 'failed' && last.code === 'EXECUTION_ERROR' && last.result_ref
+      && !Object.values(state.stages).some((item) => item?.status === 'running')) {
+    try { await (await import('./tactical-contract-review.mjs')).assertCurrentTacticalContractReview({ root, state, planSetId: prepared.context?.plan_set_id }); }
+    catch (error) {
+      if (!error.message.startsWith('DESIGN_NOT_FROZEN:')) throw error;
+      await assertExecutionStopped(last);
+      const failedInput = await readExecutionInput({ root, execution_id: last.execution_id });
+      const failedSession = await resolveSkillSession(root, last.result_session_directory || session);
+      const failedReturn = await readSkillSessionJson({ root, session_directory: failedSession, path: `runtime/executions/${last.execution_id}/return.json` });
+      await validateSkillReturn({ root, input: failedInput, envelope: failedReturn });
+      if (failedReturn.result_ref !== last.result_ref || failedReturn.code !== last.code || failedReturn.status !== 'failed') throw new Error('Failed ticket result does not match stage state');
+      failedTicketDesignRevision = true;
+    }
+  }
   const reopensCompletedWork = contractRevalidation || userRevision && target?.result_ref
     && (requirementsRevision && !(last?.code === 'ENVIRONMENT_UNAVAILABLE' || last?.code === 'DEPENDENCY_INCOMPLETE')
-      || target.status === 'completed' && target.code === 'OK' && (last?.status === 'completed' && last.code === 'OK' || last?.status === 'waiting' && lastStage !== stageId || blockedByEarlierFlowStage || Boolean(outOfWorkflowStage) || stageId === 'implement-wrapper' && lastStage === 'e2e-test' && ['failed', 'blocked', 'waiting'].includes(last?.status)));
+      || target.status === 'completed' && target.code === 'OK' && (last?.status === 'completed' && last.code === 'OK' || last?.status === 'waiting' && lastStage !== stageId || blockedByEarlierFlowStage || Boolean(outOfWorkflowStage) || failedTicketDesignRevision || stageId === 'implement-wrapper' && lastStage === 'e2e-test' && ['failed', 'blocked', 'waiting'].includes(last?.status)));
   if (!reopenPlan && !frontendDesignHandoff && !deferredFrontend && !frontendCorrection && !reopensCompletedWork && !standaloneE2eRetry && last && (lastStage !== stageId || Object.hasOwn(REVISION_TARGETS, last.code))) {
     if (!last.result_ref || !['completed', 'waiting'].includes(last.status)) throw new Error(`Previous stage has no usable result: ${lastStage} is ${last.status}${last.code ? `/${last.code}` : ''}${last.result_ref ? '' : ' without a recorded result'}`);
     const allowed = REVISION_TARGETS;
@@ -802,7 +820,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       : null;
     const previousRequirementsPath = plan_set_id ? `docs/specs/${plan_set_id}/requirements.md` : null;
     const hasPreviousRequirementsDraft = Boolean(previousDraftRoot && previousRequirementsPath && await lstat(join(previousDraftRoot, previousRequirementsPath)).then((info) => info.isFile() && !info.isSymbolicLink(), (error) => error.code === 'ENOENT' ? false : Promise.reject(error)));
-    conversation = { ...(userRevision ? { user_revision: true } : {}), ...(outOfWorkflowStage ? { out_of_workflow_stage: outOfWorkflowStage } : {}), ...(hasPreviousRequirementsDraft ? { previous_document_draft_root: previousDraftRoot } : {}), ...(priorResult && (interrupted || previous?.status === 'blocked') ? { previous_result_note: PREVIOUS_RESULT_NOTE } : {}), ...(repairReceipt ? { e2e_failure_receipt: repairReceipt, e2e_repair_approval: approvalAnswer } : {}), ...(testDefectFailure ? { e2e_test_defect_failure: testDefectFailure } : {}), ...(priorResult ? { previous_result_ref: priorResult } : {}) };
+    conversation = { ...(userRevision ? { user_revision: true } : {}), ...(failedTicketDesignRevision ? { contract_revalidation_from: previous.execution_id } : {}), ...(outOfWorkflowStage ? { out_of_workflow_stage: outOfWorkflowStage } : {}), ...(hasPreviousRequirementsDraft ? { previous_document_draft_root: previousDraftRoot } : {}), ...(priorResult && (interrupted || previous?.status === 'blocked') ? { previous_result_note: PREVIOUS_RESULT_NOTE } : {}), ...(repairReceipt ? { e2e_failure_receipt: repairReceipt, e2e_repair_approval: approvalAnswer } : {}), ...(testDefectFailure ? { e2e_test_defect_failure: testDefectFailure } : {}), ...(priorResult ? { previous_result_ref: priorResult } : {}) };
   }
   let deferredAnswers = null;
   if (!userRevision && !staleMark && previous?.status === 'waiting' && previous.code === 'USER_DECISION_REQUIRED') {
