@@ -394,11 +394,12 @@ test('installed frontend design is dispatched independently and its brief enters
   const ui = await flow.beginStage('interface', { extraArgs: ['--feedback', '완료된 화면 설계를 확인한다'] });
   assert.deepEqual(ui.prepared.input.input_refs.find((item) => item.kind === 'frontend_design_brief'), brief);
   assert.equal(ui.prepared.input.context.producer_result_refs['frontend-design-brief'].path, `runtime/executions/${prepared.input.execution_id}/result.json`);
-  const output = { schema_version: 1, skill: 'interface', status: 'completed', code: 'OK', summary: '화면 설계 참조', artifacts: [brief], questions: [], review_request: null, owner_stage: null, dependency_gap: null };
+  const output = { schema_version: 1, skill: 'interface', status: 'completed', code: 'OK', summary: '화면 설계 참조', artifacts: [], questions: [], review_request: null, owner_stage: null, dependency_gap: null };
   await writeFile(ui.started.output_path, JSON.stringify({ schema_version: 1, skill: 'interface', status: 'completed', code: 'OK', result: output }));
   await flow.passDesignReviews(ui.prepared.input.execution_id);
   const uiFinished = flow.finishStage(ui);
   assert.equal(uiFinished.status, 0, uiFinished.stdout);
+  assert.deepEqual(JSON.parse(await readFile(join(flow.workspace, '.io/runtime/executions', ui.prepared.input.execution_id, 'result.json'), 'utf8')).artifacts.find((item) => item.kind === 'frontend_design_brief'), brief);
   const plans = join(flow.workspace, 'docs/plans', flow.planSetId);
   await mkdir(plans, { recursive: true });
   await writeFile(join(plans, 'plans.md'), '# 계획\n');

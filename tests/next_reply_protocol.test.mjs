@@ -106,6 +106,21 @@ test('a stale design review on approval relaunches interface instead of losing t
   assert.equal(JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), 'utf8')), null);
 });
 
+test('a long result rejection is returned to stage repair instead of repeating finish', async (t) => {
+  const { workspace } = await consumerWorkflow(t, REQUEST);
+  const st = await state(workspace), id = 'interface-long-result-error';
+  st.current_stage = 'interface';
+  st.stages.interface = { status: 'running', code: null, execution_id: id, native_managed: true, native_agent_id: '/root/interface_worker' };
+  await writeFile(join(workspace, '.io/runtime/orchestrator/state.json'), JSON.stringify(st));
+  await mkdir(join(workspace, '.io/runtime/executions', id), { recursive: true });
+  await writeFile(join(workspace, '.io/runtime/executions', id, 'output.json'), '{}');
+  await writeFile(join(workspace, '.harness/scripts/harness-native-stage.mjs'), `const cmd=process.argv[2]; if(cmd==='finish'){console.error(JSON.stringify({code:'RESULT_REJECTED',error:'tactical-ui must retain the completed frontend design artifact',why:'x'.repeat(5000)}));process.exit(1)} if(cmd==='fail'){console.log(JSON.stringify({status:'failed'}))} else {console.log(JSON.stringify({status:'launched',execution_id:'interface-repair',stage_id:'interface',agent_profile:'tactical_designer'}))}\n`);
+  const result = harness(workspace, ['next']);
+  assert.equal(result.kind, 'spawn', JSON.stringify(result));
+  assert.equal(result.execution_id, 'interface-repair');
+  assert.equal(JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/next-gate-repairs.json'), 'utf8')).interface, 1);
+});
+
 test('a failed stage result is retried with its failure as feedback', async (t) => {
   const { workspace } = await consumerWorkflow(t, REQUEST);
   const first = harness(workspace, ['next']);

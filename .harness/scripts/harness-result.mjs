@@ -50,6 +50,12 @@ try {
   }
   if (opts.source) envelope.result.execution_id = input.execution_id;
   if (input.skill !== 'workflow-compose' && !Object.hasOwn(envelope.result, 'review_request')) envelope.result.review_request = null;
+  // Preserve the verified upstream brief as runner-owned provenance even when the
+  // writer only lists the documents it changed. Explicit conflicting briefs still fail validation.
+  if (input.skill === 'interface' && envelope.status === 'completed' && Array.isArray(envelope.result.artifacts)) {
+    const briefs = input.input_refs.filter((item) => item.kind === 'frontend_design_brief');
+    if (briefs.length === 1 && !envelope.result.artifacts.some((item) => item.kind === 'frontend_design_brief')) envelope.result.artifacts.push({ ...briefs[0] });
+  }
   if (PRE_SPEC_STAGES.includes(input.skill) && input.context?.worktree_ref && Array.isArray(envelope.result.artifacts)) {
     const record = parseWorktreeRecord(await readFile(input.context.worktree_ref, 'utf8'));
     if (await realpath(opts.root) !== await realpath(record.workspace)) throw new Error('Workspace does not match worktree.json');

@@ -182,7 +182,10 @@ function gateSummary(out) {
 function finishRefusalOf(finished) {
   if (finished.ok) return null;
   if (finished.out?.code) return finished.out;
-  for (const text of [finished.out?.message, String(finished.error || '').trim().split('\n').pop()]) {
+  // The structured refusal can exceed native()'s diagnostic tail. Parse the complete
+  // stderr before falling back to that shortened text so worker-repairable errors
+  // do not become an endless, opaque FINISH_FAILED retry.
+  for (const text of [finished.out?.message, String(finished.stderr || '').trim().split('\n').pop(), String(finished.error || '').trim().split('\n').pop()]) {
     try { const parsed = JSON.parse(text); if (parsed?.code) return parsed; } catch { /* not JSON */ }
   }
   return null;
