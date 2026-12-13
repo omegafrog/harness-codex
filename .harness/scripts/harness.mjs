@@ -24,6 +24,7 @@ import { DEAD_WORKER_FEEDBACK, MAX_WORKER_REPAIRS, nextLaunchPath } from '../src
 import { callerConversation, defaultRecoveryProvider, loadRecoveryPort } from '../src/providers/workflow-recovery.mjs';
 import { readExecutionInput } from '../src/workflow/stage-runtime.mjs';
 import { sessionOutputPath } from '../src/workflow/session-output.mjs';
+import { canRetryLegacyPreflight } from '../src/workflow/preflight-recovery.mjs';
 
 const USAGE = `Usage: node .harness/scripts/harness.mjs next [--review | --take-over | --cancel-current | --cancel-execution <execution-id> | --request '<verbatim>' [--plan-set-id <slug>]] | reply --text '<verbatim>' (--intent approve|recommended|unblock|ui_apply|ui_hold | --choices '[{"question_id":"<id>","option_id":"<id>"}]') | reply --revise-text '<verbatim>' --revise-stage <stage-id>`;
 const HELP = {
@@ -550,6 +551,27 @@ async function next() {
   if (handoff) return handoff;
   const pending = readJson(pendingPath);
   if (pending?.batch && pending.stage_id === stageId) return { kind: 'ask', ...pending, instruction: batchInstruction(stageId, pending.batch.index, pending.batch.total, pending.questions || [], true) };
+  // An older tactical-code worker could block solely on the now-optional E2E manifest. Recheck the full workspace
+  // preflight and retry that ticket once; any other or repeated block still goes through the normal unblock question.
+  if (stageId === 'tactical-code' && entry?.status === 'blocked' && entry.code === 'ENVIRONMENT_UNAVAILABLE'
+      && pending?.stage_id === stageId && pending.unblock && !pending.questions?.length
+      && pending.summary?.includes('project_preparation_required') && pending.summary.includes('.harness/agents/execution.json')) {
+    const input = await readExecutionInput({ root, execution_id: entry.execution_id }).catch(() => null);
+    const planId = input?.context?.plan_id, planSetId = input?.context?.plan_set_id;
+    if (/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(planId || '') && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(planSetId || '')) {
+      const retryPath = sessionOutputPath(root, `runtime/orchestrator/preflight-retry-${planSetId}-${planId}.json`);
+      if (!existsSync(retryPath)) {
+        const probe = spawnSync(process.execPath, [join(root, '.harness/scripts/harness-workspace-preflight.mjs'), '--workspace-root', root, '--for-implementation', '--json'], { cwd: root, encoding: 'utf8' });
+        let checked;
+        try { checked = JSON.parse(probe.stdout); } catch { checked = null; }
+        if (canRetryLegacyPreflight({ stageId, entry, pending, input, alreadyRetried: false, probeStatus: probe.status, probe: checked })) {
+          writeJson(retryPath, { previous_execution_id: entry.execution_id, checked_at: new Date().toISOString() });
+          const retried = launch(stageId, ['--feedback', 'The implementation workspace preflight was rechecked and now passes. Recheck the current environment and continue the same ticket; report any remaining blocker.']);
+          if (retried.kind === 'spawn') return retried;
+        }
+      }
+    }
+  }
   // A blocked ask saved before finding 11 carries the old approve instruction; re-derive it from the saved fields.
   // E2E 2026-12-09 finding 21: a saved unblock ask for a reopenable owner (saved before the fix) is cleared and the owner reopens.
   if (pending && (pending.unblock || isUnblockAsk(pending)) && !pending.reopen && pending.stage_id === stageId) {
