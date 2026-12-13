@@ -411,6 +411,36 @@ test('a gate-rejected returned worker is relaunched fresh with the gate feedback
   assert.equal(retried.stage_id, stageId);
 });
 
+test('a bound Codex worker receives gate feedback on the same execution without repeated finish', async (t) => {
+  const { workspace, submitStage, specPath } = await consumerWorkflow(t, REQUEST);
+  const started = harness(workspace, ['next']);
+  const parentId = (await state(workspace)).orchestrator_session_id;
+  const childId = '019e0000-0000-7000-8000-00000000c0d3';
+  const agentPath = '/root/gate_repair';
+  const sessions = join(process.env.CODEX_HOME, 'sessions');
+  await writeRollout(rolloutPath(sessions, parentId), parentRollout({ parentId, childId, cwd: workspace, agentPath }));
+  await writeRollout(rolloutPath(sessions, childId), childRollout({ parentId, childId, cwd: workspace, agentPath }).stoppedRows);
+  const env = { CODEX_THREAD_ID: parentId };
+  assert.equal(harness(workspace, ['next', '--bind-worker', agentPath], env).kind, 'worker_return');
+  await submitStage({ stage: started.stage_id, started }, { files: { [specPath('stakeholder-analysis.md')]: '# 빈 문서\n' } });
+  const rejected = harness(workspace, ['next'], env);
+  assert.equal(rejected.kind, 'worker_return', JSON.stringify(rejected));
+  assert.equal(rejected.execution_id, started.execution_id);
+  assert.equal(rejected.agent_id, agentPath);
+  assert.ok(rejected.feedback_path && rejected.receive_command);
+  const feedback = JSON.parse(await readFile(rejected.feedback_path, 'utf8'));
+  assert.equal(feedback.gate_rejections.length, 1);
+  const repeated = harness(workspace, ['next'], env);
+  assert.equal(repeated.execution_id, started.execution_id);
+  assert.equal(repeated.kind, 'worker_return');
+  assert.equal(JSON.parse(await readFile(rejected.feedback_path, 'utf8')).gate_rejections.length, 1);
+  await submitStage({ stage: started.stage_id, started }, {});
+  const resubmitted = harness(workspace, ['next'], env);
+  assert.equal(resubmitted.kind, 'worker_return', JSON.stringify(resubmitted));
+  assert.equal(resubmitted.execution_id, started.execution_id);
+  assert.equal(JSON.parse(await readFile(rejected.feedback_path, 'utf8')).gate_rejections.length, 2);
+});
+
 test('every recover from next names only harness.mjs next or reply as its next step', async (t) => {
   const { workspace } = await consumerWorkflow(t, REQUEST);
   harness(workspace, ['next']);

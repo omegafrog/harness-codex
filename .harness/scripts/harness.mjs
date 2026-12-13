@@ -391,7 +391,16 @@ async function next() {
         return next();
       }
     }
-    if (existsSync(join(io, 'runtime/executions', executionId, 'output.json'))) {
+    const executionDir = join(io, 'runtime/executions', executionId);
+    const outputPath = join(executionDir, 'output.json');
+    const retryPath = join(executionDir, 'gate-worker-retry.json');
+    const retry = readJson(retryPath);
+    if (retry && !existsSync(outputPath) && entry.native_agent_id === retry.agent_id) {
+      return workerReturn({ stage_id: stageId, execution_id: executionId, agent_id: retry.agent_id,
+        feedback_path: retry.feedback_path, receive_command: retry.receive_command,
+        instruction: 'Resume this same worker with followup_task. It must read feedback_path, correct every gate finding, and submit a replacement result to receive_command. Wait for that worker and run next again.' });
+    }
+    if (existsSync(outputPath)) {
       // keep_asking is an explicit decision to accept the already-submitted late questions.
       // If the immediate finish in `reply` failed (for example on a validation bug), retain
       // that decision and retry the same finish on `next` instead of presenting the same ask.
@@ -402,6 +411,16 @@ async function next() {
         const pending = readJson(pendingPath);
         if (pending?.code === 'LATE_GAP_DECISION' && pending.execution_id === executionId) {
           try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ }
+        }
+      }
+      if (!finished.ok && finished.out?.status === 'gate_error' && entry.native_agent_id?.startsWith('/root/') && finished.out.feedback_path) {
+        const bound = native(['bind', '--execution-id', executionId, '--agent-id', entry.native_agent_id]);
+        if (bound.ok && bound.out.receive_command) {
+          const pendingRetry = { agent_id: entry.native_agent_id, feedback_path: finished.out.feedback_path,
+            receive_command: bound.out.receive_command };
+          writeJson(retryPath, pendingRetry);
+          return workerReturn({ stage_id: stageId, execution_id: executionId, ...pendingRetry,
+            instruction: 'Resume this same worker with followup_task. It must read feedback_path, correct every gate finding, and submit a replacement result to receive_command. Wait for that worker and run next again.' });
         }
       }
       if (!finished.ok && ['gate_error', 'repair_exhausted'].includes(finished.out?.status)) return relaunchAfterGate(stageId, executionId, finished.out);
