@@ -700,6 +700,19 @@ try {
           throw Object.assign(new Error('Native subagent output is empty'), { explained });
         }
       }
+      // Reject malformed submissions while the worker is still present to repair them.
+      // `received` must mean the envelope is usable, not merely that bytes were saved.
+      const schema = await readSkillSessionJson({ root, session_directory: session, path: paths.refs.schema });
+      let format;
+      try { format = validateOutputFormat(JSON.parse(text), schema); }
+      catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+        format = { valid: false, errors: [{ path: '$', rule: 'json', expected: 'valid JSON', value: null, message: error.message }] };
+      }
+      if (!format.valid) {
+        process.stdout.write(`${JSON.stringify(formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose, errors: format.errors }))}\n`);
+        process.exit(1);
+      }
       await assertWorkspaceTarget(session, paths.refs.raw);
       const file = await open(paths.files.raw, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
       try {

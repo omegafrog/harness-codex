@@ -335,6 +335,22 @@ test('every error the orchestrator can hit in the stage flow says what happened,
   refusal(exec(workspace, NATIVE, ['start', '--execution-id', prepared.execution_id]), 'STAGE_RUNNING');
   ok(runPrinted(workspace, launched.next.bind));
 
+  // An invalid submission must be returned to the still-running worker, not acknowledged
+  // and left for the orchestrator to exhaust whole-stage retries later.
+  const receiveArgs = ['receive', '--execution-id', id, '--agent-id', 'agent-1'];
+  const malformed = exec(workspace, NATIVE, receiveArgs, JSON.stringify({ skill: 'discover', result: { artifacts: ['docs/a.md'], checks: [] } }));
+  assert.notEqual(malformed.status, 0);
+  const receiveError = JSON.parse(malformed.stdout);
+  assert.equal(receiveError.code, 'FORMAT_ERROR');
+  assert.ok(receiveError.errors.some((error) => error.path.includes('schema_version')));
+  assert.equal(existsSync(begun.started.output_path), false);
+  const invalidJson = exec(workspace, NATIVE, receiveArgs, '{');
+  assert.equal(JSON.parse(invalidJson.stdout).errors[0].rule, 'json');
+  assert.equal(existsSync(begun.started.output_path), false);
+  await writeFile(begun.started.output_path, 'previous submission');
+  assert.notEqual(exec(workspace, NATIVE, receiveArgs, '{').status, 0);
+  assert.equal(await readFile(begun.started.output_path, 'utf8'), 'previous submission');
+
   // finish rejects a format error with the repair route, and a result the runner will not record with its own route.
   await writeFile(begun.started.output_path, JSON.stringify({ schema_version: 1, skill: 'discover', status: 'completed' }));
   const format = JSON.parse(finishStage(begun).stdout);
