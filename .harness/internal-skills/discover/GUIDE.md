@@ -15,7 +15,7 @@ First stage of the requirements flow (ADR-016 D3). It does the work of the forme
 
 Run the sections below in order in one execution: `stakeholder-analysis`, `subdomain-candidates`, `ubiquitous-language`, `event-storming`, `subdomain-classification`. Each section names the old stage whose work it does; read "the next stage" in a section as the next section. Documents already written (also by an earlier execution of this stage) are input: continue from them, never start over.
 
-After each section, run `node .harness/scripts/harness-check.mjs --section <section-id>` and fix every `{code, why, fix}` it prints before going on. The finish runs every section's checks again.
+After each section, run `node .harness/scripts/harness-check.mjs --section <section-id> --execution-id <execution_id>` using the execution ID in your assignment, so the current draft is checked and fix every `{code, why, fix}` it prints before going on. The finish runs every section's checks again.
 
 Any section may return `action_required` / `USER_DECISION_REQUIRED` with its questions. Stop there. After the user replies, this same stage runs again with the answers as input. Never ask again about a target that already has a recorded answer; the runner refuses it.
 

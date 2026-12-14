@@ -10,20 +10,22 @@ import { findExecutionInput } from '../src/workflow/execution-input.mjs';
 import { withFix } from '../src/workflow/gate-error.mjs';
 import { checkWorkspaceTacticalDesign, FINAL_TACTICAL_STAGE } from '../src/workflow/domain-model-gate.mjs';
 import { WORKTREE_STAGE, TACTICAL_DESIGN_PARTS, stagePartsOf } from '../src/workflow/worktree-stages.mjs';
+import { cliContext } from '../src/workflow/cli-context.mjs';
 
 const read = async (path) => { try { return await readFile(path, 'utf8'); } catch (error) { if (error.code === 'ENOENT') return null; throw error; } };
 
-export async function sectionErrors({ root, section, planSetId, request = null }) {
+export async function sectionErrors({ root, section, planSetId, request = null, draftRoot = null, draftExecutionId = null }) {
   const dir = join(root, 'docs/specs', planSetId);
-  const requirements = await read(join(dir, 'requirements.md'));
-  const analysis = await read(join(dir, 'stakeholder-analysis.md'));
+  const document = async (name) => (draftRoot ? await read(join(draftRoot, 'docs/specs', planSetId, name)) : null) ?? await read(join(dir, name));
+  const requirements = await document('requirements.md');
+  const analysis = await document('stakeholder-analysis.md');
   const errors = [];
   for (const part of stagePartsOf(section)) {
     // ADR-016 D3b: a tactical section runs the old stage's gate; context-boundary was the final stage and checks the whole document.
     // Section checks are per-document: cross-document traceability rules (context-map delivery) run at stage finish.
     if (TACTICAL_DESIGN_PARTS.includes(part)) {
       const stage = part === WORKTREE_STAGE.CONTEXT_BOUNDARY ? FINAL_TACTICAL_STAGE : part;
-      const verdict = await checkWorkspaceTacticalDesign({ root, planSetId, stage, crossDocument: false });
+      const verdict = await checkWorkspaceTacticalDesign({ root, planSetId, stage, draftExecutionId, crossDocument: false });
       errors.push(...(verdict.errors ?? []).map((error) => withFix(error, { document: 'tactical-design.md' })));
       continue;
     }
@@ -45,16 +47,24 @@ async function main(argv) {
   const arg = (name) => { const index = argv.indexOf(name); return index >= 0 ? argv[index + 1] : null; };
   const section = arg('--section');
   const root = resolve(arg('--root') ?? process.cwd());
-  const state = JSON.parse(await read(join(root, '.io/runtime/orchestrator/state.json')) ?? '{}');
+  const raw = JSON.parse(await read(join(root, '.io/runtime/orchestrator/state.json')) ?? '{}');
+  const state = raw.state ?? raw;
   const compose = state?.stages?.['workflow-compose'];
-  const planSetId = arg('--plan-set-id') ?? compose?.plan_set_id ?? null;
+  const executionId = arg('--execution-id') ?? process.env.HARNESS_STAGE_EXECUTION_ID ?? null;
+  let input = null;
+  if (executionId) {
+    try { ({ input } = await findExecutionInput(root, executionId)); }
+    catch (error) { process.stderr.write(`Cannot read execution input ${executionId}: ${error.message}\n`); return 2; }
+  }
+  const planSetId = arg('--plan-set-id') ?? input?.context?.plan_set_id ?? cliContext(root).plan_set_id ?? compose?.plan_set_id ?? null;
   // The request the stakeholder analysis answers: the workflow input that workflow-compose recorded.
-  const request = compose?.execution_id ? await findExecutionInput(root, compose.execution_id).then(({ input }) => input.scope ?? null, () => null) : null;
+  const request = input?.scope ?? (compose?.execution_id ? await findExecutionInput(root, compose.execution_id).then(({ input }) => input.scope ?? null, () => null) : null);
   if (!section || !planSetId) {
-    process.stderr.write('Usage: harness-check.mjs --section <stage-id> [--plan-set-id <id>] [--root <dir>]\n');
+    process.stderr.write(!section ? 'Missing --section <stage-id>.\n' : 'Cannot determine plan set; run in its worktree or provide --plan-set-id <id>.\n');
+    process.stderr.write('Usage: harness-check.mjs --section <stage-id> [--execution-id <id>] [--plan-set-id <id>] [--root <dir>]\n');
     return 2;
   }
-  const errors = await sectionErrors({ root, section, planSetId, request });
+  const errors = await sectionErrors({ root, section, planSetId, request, draftRoot: input?.context?.document_draft_root ?? null, draftExecutionId: input?.context?.document_draft_root ? executionId : null });
   process.stdout.write(`${JSON.stringify(errors, null, 2)}\n`);
   return errors.length ? 1 : 0;
 }
