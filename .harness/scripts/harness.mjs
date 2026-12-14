@@ -253,8 +253,9 @@ function afterFinish(stageId, finished) {
   const result = stored?.result || stored || finished.result || {};
   const questions = result.questions ?? finished.result?.questions ?? [];
   const base = { stage_id: stageId, status: entry?.status ?? finished.status, code: entry?.code ?? finished.code, summary: result.summary ?? finished.result?.summary ?? finished.summary ?? '', artifacts: result.artifacts ?? finished.artifacts ?? [] };
-  const recovery = autonomousRecovery(stageId, entry, base, questions);
+  const recovery = autonomousRecovery(stageId, entry, { ...base, review_request: result.review_request }, questions);
   if (recovery) return recovery;
+  if (isInternalReviewRetry(stageId, entry, result, questions)) return unresolvedInternalReview(stageId, entry, base.summary);
   if (stageId === 'tactical-code' && entry?.status === 'waiting' && entry.code === 'IMPLEMENTATION_REVISION_REQUIRED' && !questions.length) return incompleteTicketAsk(base);
   // E2E 2026-12-08 finding 11: a non-environment block waits for the user to say how it was resolved; `reply --intent unblock`
   // relaunches the stage fresh with that verbatim text as feedback.
@@ -272,15 +273,26 @@ function incompleteTicketAsk(base) {
 
 // Retry a recoverable worker-owned interruption once per stage and ticket, including old saved asks.
 // Permission and business decisions remain explicit user questions; repeated failures retain their evidence.
+function isInternalReviewRetry(stageId, entry, result, questions) {
+  return ['interface', 'tactical-design'].includes(stageId) && entry?.status === 'waiting' && entry.code === 'REVIEW_REQUIRED'
+    && Boolean(entry.execution_id && entry.result_ref) && !questions?.length && !result?.review_request;
+}
+function unresolvedInternalReview(stageId, entry, summary) {
+  return ask({ code: 'INTERNAL_REVIEW_RETRY', stage_id: stageId, execution_id: entry.execution_id,
+    summary: `독립 검토를 재시도한 뒤에도 해결되지 않았습니다: ${summary}`,
+    questions: [{ question_id: 'internal-review', title: '독립 검토를 다시 시도할까요?', options: [{ id: 'retry', label: '다시 시도' }, { id: 'stop', label: '중단' }] }],
+    instruction: 'Show the unresolved independent review and choices in Korean; use reply --intent retry or --intent stop. This is not an approval.' });
+}
 function autonomousRecovery(stageId, entry, result, questions) {
   if (questions?.length || !entry?.execution_id || !entry.result_ref) return null;
   const environment = entry.status === 'blocked' && entry.code === 'ENVIRONMENT_UNAVAILABLE';
   const incomplete = stageId === 'tactical-code' && entry.status === 'waiting' && entry.code === 'IMPLEMENTATION_REVISION_REQUIRED';
-  if (!environment && !incomplete) return null;
+  const internalReview = isInternalReviewRetry(stageId, entry, result, questions);
+  if (!environment && !incomplete && !internalReview) return null;
   const attempts = readJson(autonomousRecoveryPath) || {};
   const key = `${stageId}:${entry.code}`;
   if (attempts[key]) return null;
-  const feedback = `The previous attempt reported: ${String(result.summary || '').slice(0, 2000)}. Recheck the current state, diagnose and resolve causes within your assigned authority, then continue the assigned work. Preserve existing approvals and review gates; if a real user decision, permission, or external action is necessary, report exactly what is needed. Do not repeat a failed command without investigating its cause.`;
+  const feedback = `The previous attempt reported: ${String(result.summary || '').slice(0, 2000)}. Recheck the current state, diagnose and resolve causes within your assigned authority, then continue the assigned work. ${internalReview ? `Read the recorded independent reviewer findings from execution ${entry.execution_id}. For each finding distinguish planned new implementation from existing code claimed as reusable. Resolve concrete contract gaps and run a fresh independent review; never treat missing new implementation alone as a design defect or waive a real finding.` : ''} Preserve existing approvals and review gates; if a real user decision, permission, or external action is necessary, report exactly what is needed. Do not repeat a failed command without investigating its cause.`;
   const resumed = launch(stageId, ['--feedback', feedback]);
   if (resumed.kind === 'spawn') { writeJson(autonomousRecoveryPath, { ...attempts, [key]: entry.execution_id }); return resumed; }
   return null;
@@ -602,8 +614,10 @@ async function next() {
     }
   }
   if (pending?.stage_id === stageId && !pending.questions?.length) {
-    const recovery = autonomousRecovery(stageId, entry, pending, pending.questions);
+    const recorded = storedResultOf(entry);
+    const recovery = autonomousRecovery(stageId, entry, { ...pending, review_request: recorded.review_request }, pending.questions);
     if (recovery) return recovery;
+    if (isInternalReviewRetry(stageId, entry, recorded, pending.questions)) return unresolvedInternalReview(stageId, entry, pending.summary);
     if (stageId === 'tactical-code' && entry?.status === 'waiting' && entry.code === 'IMPLEMENTATION_REVISION_REQUIRED') return incompleteTicketAsk(pending);
   }
   // A blocked ask saved before finding 11 carries the old approve instruction; re-derive it from the saved fields.
@@ -796,6 +810,17 @@ async function reply(rawArgs) {
     writeJson(autonomousRecoveryPath, attempts);
     return autonomousRecovery(asked.stage_id, entry, asked, []) || recover('LAUNCH_FAILED', 'The incomplete ticket could not be relaunched.');
   }
+  if (asked?.code === 'INTERNAL_REVIEW_RETRY') {
+    const reply = replyOf(args);
+    const intent = reply.intent === 'choices' ? reply.choices?.find((choice) => choice.question_id === 'internal-review')?.option_id : reply.intent;
+    if (!['retry', 'stop'].includes(intent)) return recover('REPLY_INTENT_REQUIRED', 'Choose retry or stop.');
+    writeJson(lastReplyPath, { at: new Date().toISOString(), asked, reply, handled_as: { status: intent, stage_id: asked.stage_id } });
+    if (intent === 'stop') return recover('STOPPED_BY_USER', 'The independent review remains paused.');
+    const attempts = readJson(autonomousRecoveryPath) || {}, entry = readState()?.stages?.[asked.stage_id];
+    delete attempts[`${asked.stage_id}:REVIEW_REQUIRED`];
+    writeJson(autonomousRecoveryPath, attempts);
+    return autonomousRecovery(asked.stage_id, entry, { ...asked, review_request: storedResultOf(entry).review_request }, []) || recover('LAUNCH_FAILED', 'The independent review could not be relaunched.');
+  }
   if (asked?.code === 'GATE_REPAIR_EXHAUSTED') {
     const intent = replyOf(args).intent;
     if (intent !== 'retry' && intent !== 'stop') return recover('REPLY_INTENT_REQUIRED', 'This decision takes --intent retry or --intent stop.', 'Ask the user again, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent retry|stop`.');
@@ -857,6 +882,8 @@ async function reply(rawArgs) {
 async function pendingRequest(text) {
   const asked = readJson(pendingPath);
   if (!asked) return null;
+  const state = readState(), entry = state?.stages?.[asked.stage_id];
+  if (state?.current_stage === asked.stage_id && isInternalReviewRetry(asked.stage_id, entry, storedResultOf(entry), asked.questions)) return next();
   const said = String(text).trim();
   const questions = asked.questions || [];
   const option = questions.length === 1 ? (questions[0].options || []).filter((item) => item?.id === said || String(item?.label ?? '').trim() === said) : [];

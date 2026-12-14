@@ -53,6 +53,40 @@ test('an unresolved tactical review is readable and cannot be approved as a comp
   assert.deepEqual(await state(workspace), st);
 });
 
+test('a questionless internal review returns to its stage once and never becomes an approval', async (t) => {
+  const { workspace } = await consumerWorkflow(t, REQUEST);
+  const st = await state(workspace);
+  const id = 'interface-review-needed', ref = `runtime/executions/${id}/result.json`;
+  await mkdir(join(workspace, '.io/runtime/executions', id), { recursive: true });
+  await writeFile(join(workspace, '.io', ref), JSON.stringify({ summary: '새 구현과 기존 경로를 구분해 재검토', questions: [], review_request: null }));
+  st.current_stage = 'interface';
+  st.stages.interface = { status: 'waiting', code: 'REVIEW_REQUIRED', execution_id: id, result_ref: ref };
+  await writeFile(join(workspace, '.io/runtime/orchestrator/state.json'), JSON.stringify(st));
+  await writeFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), JSON.stringify({ stage_id: 'interface', status: 'waiting', code: 'REVIEW_REQUIRED', summary: '독립 재검토 필요', questions: [] }));
+  await writeFile(join(workspace, '.harness/scripts/harness-native-stage.mjs'), `console.log(JSON.stringify({status:'launched',execution_id:'interface-review-retry',stage_id:'interface',agent_profile:'tactical_designer'}));\n`);
+  assert.equal(harness(workspace, ['next', '--request', '계속해']).kind, 'spawn');
+  await writeFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), JSON.stringify({ stage_id: 'interface', status: 'waiting', code: 'REVIEW_REQUIRED', summary: '실제 검토가 미해결', questions: [] }));
+  const exhausted = harness(workspace, ['next']);
+  assert.equal(exhausted.kind, 'ask');
+  assert.equal(exhausted.code, 'INTERNAL_REVIEW_RETRY');
+  assert.match(exhausted.instruction, /not an approval/);
+  assert.equal(harness(workspace, ['reply', '--text', '다시 시도', '--intent', 'retry']).kind, 'spawn');
+});
+
+test('a named reviewer handoff is not restarted as a questionless internal review', async (t) => {
+  const { workspace } = await consumerWorkflow(t, REQUEST);
+  const st = await state(workspace), id = 'interface-named-review', ref = `runtime/executions/${id}/result.json`;
+  await mkdir(join(workspace, '.io/runtime/executions', id), { recursive: true });
+  await writeFile(join(workspace, '.io', ref), JSON.stringify({ review_request: { skill: 'tactical-contract-review', agent_profile: 'tactical_contract_reviewer' } }));
+  st.current_stage = 'interface';
+  st.stages.interface = { status: 'waiting', code: 'REVIEW_REQUIRED', execution_id: id, result_ref: ref };
+  await writeFile(join(workspace, '.io/runtime/orchestrator/state.json'), JSON.stringify(st));
+  await writeFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), JSON.stringify({ stage_id: 'interface', status: 'waiting', code: 'REVIEW_REQUIRED', questions: [] }));
+  const result = harness(workspace, ['next']);
+  assert.equal(result.kind, 'ask');
+  assert.match(result.instruction, /not design approval/);
+});
+
 test('an exhausted failed document writer result never becomes an approval question', async (t) => {
   const { workspace } = await consumerWorkflow(t, REQUEST);
   const st = await state(workspace);
