@@ -6,11 +6,11 @@
 import { readFile, realpath } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { checkTacticalDesign, checkWorkspaceTacticalDesign } from '../../.harness/src/workflow/domain-model-gate.mjs';
+import { checkTacticalDesign, checkWorkspaceTacticalDesign, checkRuleCoverage, readContextDesign, planSetDocument } from '../../.harness/src/workflow/domain-model-gate.mjs';
 
 export { checkTacticalDesign, parseRequirements, parseTables } from '../../.harness/src/workflow/domain-model-gate.mjs';
 
-const USAGE = 'Usage: harness-domain-model-check.mjs --workspace-root <absolute-workspace-root> | --requirements <path> --tactical-design <path>';
+const USAGE = 'Usage: harness-domain-model-check.mjs --workspace-root <absolute-workspace-root> | --requirements <path> --tactical-design <path> [--result <path>]';
 
 // Without the stage environment the check still reads the drafts of the stage that is running, not only published files.
 async function runningExecution(root) {
@@ -28,19 +28,34 @@ async function main() {
   const args = process.argv.slice(2);
   const options = {};
   for (let i = 0; i < args.length; i += 2) {
-    if (!['--workspace-root', '--requirements', '--tactical-design'].includes(args[i]) || args[i + 1] === undefined) throw new Error(USAGE);
+    if (!['--workspace-root', '--requirements', '--tactical-design', '--result'].includes(args[i]) || args[i + 1] === undefined) throw new Error(USAGE);
     options[args[i].slice(2)] = args[i + 1];
   }
-  let verdict;
+  let verdict, requirements, tacticalDesign;
   if (options.requirements && options['tactical-design']) {
-    verdict = checkTacticalDesign({ requirements: await readFile(options.requirements, 'utf8'), tacticalDesign: await readFile(options['tactical-design'], 'utf8') });
+    requirements = await readFile(options.requirements, 'utf8');
+    tacticalDesign = await readFile(options['tactical-design'], 'utf8');
+    verdict = checkTacticalDesign({ requirements, tacticalDesign });
   } else {
     const root = options['workspace-root'];
     if (!isAbsolute(root || '')) throw new Error(`--workspace-root must be an absolute path. ${USAGE}`);
     const { parseWorktreeRecord } = await import('../../.harness/src/workflow/worktrees.mjs');
     const record = parseWorktreeRecord(await readFile(join(root, '.io/worktree.json'), 'utf8'));
     if (await realpath(root) !== await realpath(record.workspace)) throw new Error('Workspace does not match worktree.json');
-    verdict = await checkWorkspaceTacticalDesign({ root, planSetId: record.plan_set_id, draftExecutionId: process.env.HARNESS_STAGE_EXECUTION_ID || await runningExecution(root) });
+    const draftExecutionId = process.env.HARNESS_STAGE_EXECUTION_ID || await runningExecution(root);
+    verdict = await checkWorkspaceTacticalDesign({ root, planSetId: record.plan_set_id, draftExecutionId });
+    if (options.result && !verdict.skipped) {
+      requirements = (await planSetDocument(root, record.plan_set_id, 'requirements.md', draftExecutionId)).text;
+      tacticalDesign = (await planSetDocument(root, record.plan_set_id, 'tactical-design.md', draftExecutionId)).text;
+    }
+  }
+  if (options.result && !verdict.skipped && requirements != null && tacticalDesign != null) {
+    const submission = JSON.parse(await readFile(options.result, 'utf8'));
+    const contexts = readContextDesign(tacticalDesign);
+    if (contexts) {
+      const errors = checkRuleCoverage({ requirements, contexts, coverage: submission.result?.rule_coverage });
+      verdict = { ...verdict, ok: verdict.ok && errors.length === 0, errors: [...verdict.errors, ...errors] };
+    }
   }
   process.stdout.write(`${JSON.stringify(verdict, null, 2)}\n`);
   if (!verdict.ok) process.exitCode = 1;

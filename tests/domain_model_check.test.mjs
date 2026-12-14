@@ -377,6 +377,22 @@ const entry = (rule_id, method = 'add', model = 'List', context = 'catalog') => 
 const COMPLETE_COVERAGE = [entry('INV-001', 'List.add(item)'), entry('INV-002', 'close'), entry('EX-001', 'find', 'Lookup')];
 const coverageCheck = (coverage) => checkRuleCoverage({ requirements: COVERAGE_REQUIREMENTS, contexts: COVERAGE_CONTEXTS, coverage });
 
+test('pre-submit command checks the submitted coverage as well as the document', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'coverage-command-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const design = `# 전술 설계\n\n${CONTEXT_DESIGN_MARKER}\n\n## BC catalog\n\n| 모델 | 종류 | 식별자 | 필드·구성 값 | 메서드 | 업무 |\n|---|---|---|---|---|---|\n| List | Entity | id | id: ListId | add(item: Item) → List<br>close() → List | BIZ-001 |\n| Lookup | Domain Service | 없음 | 없음 | find(id: ItemId) → Item | BIZ-001 |\n`;
+  const requirements = join(directory, 'requirements.md'), tactical = join(directory, 'tactical-design.md'), submission = join(directory, 'result.json');
+  await writeFile(requirements, COVERAGE_REQUIREMENTS);
+  await writeFile(tactical, design);
+  const run = () => spawnSync(process.execPath, [SCRIPT, '--requirements', requirements, '--tactical-design', tactical, '--result', submission], { encoding: 'utf8' });
+  await writeFile(submission, JSON.stringify({ result: { rule_coverage: [] } }));
+  const empty = run();
+  assert.equal(empty.status, 1);
+  assert.ok(JSON.parse(empty.stdout).errors.some((error) => error.code === 'RULE_COVERAGE_MISSING'));
+  await writeFile(submission, JSON.stringify({ result: { rule_coverage: COMPLETE_COVERAGE } }));
+  assert.deepEqual(JSON.parse(run().stdout).errors.filter((error) => error.code.startsWith('RULE_COVERAGE_')), []);
+});
+
 test('rule coverage binds every approved rule to one method its model declares', () => {
   assert.deepEqual(coverageCheck(COMPLETE_COVERAGE), []);
 });

@@ -17,7 +17,7 @@ Run the sections below in order in one execution: `domain-model`, `aggregate-des
 
 After each section, use the execution ID in your assignment with `--execution-id <execution_id>` and follow the [section self-check rule](../discover/GUIDE.md#how-this-stage-runs). A finding whose `owner_stage` names an earlier section of this stage is yours to fix now; one naming `requirements-fix` or `bounded-context` is returned as `owner_stage: requirements`. The finish runs every section's checks again on the whole document.
 
-`result.rule_coverage` is filled as the `domain-model` section says; the other sections' results go in the same single result. On a rerun of the stage (reopen or repair) `result.rule_coverage` lists only the rules whose owning model or method the run added or changed; Harness carries the other entries from the previous completed result.
+`result.rule_coverage` is filled as the `domain-model` section says; the other sections' results go in the same single result. Submit a complete entry for every approved rule on every run, including retries: an earlier rejected attempt is not a completed result and cannot supply missing entries.
 
 ## Section `domain-model`
 
@@ -28,9 +28,9 @@ After each section, use the execution ID in your assignment with `--execution-id
 3. 확정된 BC마다 SD 분류와 규칙에 필요한 깊이로 Entity, Value Object, 외부 시스템을 정의한다. 정체성과 생애주기, 식별 필요성을 확인해 종류를 정한다. Entity ID와 타입, 속성 이름·타입·업무 의미, 메서드 입력·결과·효과를 기록한다. Value Object의 구성 속성과 제약 및 포함 위치를 기록한다. 외부 소유 업무에는 실제 공개 계약을 쓴다. 판단 과정이나 요구사항 인용을 별도 문단으로 반복하지 않는다.
    - 기존 Entity·Value Object 행은 Application Service의 `기존 진입점` 표([템플릿](../domain-model/references/template.md))와 같은 기존 코드 이름을 쓴다.
 4. 규칙과 업무를 읽어서 필수 모델이 선언됐는지 점검한다. 규칙 조건, 불변식·예외, 관찰 가능한 결과가 근거에 없는 경우 [공통 반환 규칙](../domain-model/references/deepening.md)을 따른다. 모델을 근거 없이 채우거나 별도의 규칙 목록을 쓰지 않는다. 요구사항이 업무 사실(어떤 데이터인지, 누구 소유인지, 규칙)을 말하면 단위·필드·형식·Aggregate 배치는 `domain-model`이 직접 정하고 이를 이유로 `requirements-fix`에 `DEPENDENCY_INCOMPLETE`를 반환하지 않는다. 업무 규칙 자체가 없을 때만 반환한다. 완료 전에 승인된 INV·EX를 하나씩 확인해 각각 담당할 모델의 선언된 메서드를 정한다. 메서드가 없으면 모델에 추가하고(Entity·Value Object가 소유할 수 없으면 `Domain Service` 행에 선언한다), 업무 사실이 불명확하면 위 반환 규칙을 따른다.
-5. 영향을 받는 프로젝트 모델 행과 용어 및 지속되는 결정을 [공통 규칙](../domain-model/references/deepening.md#프로젝트-문서)에 따라 갱신한다. 수정한 각 파일을 workspace artifact에 포함하여 `completed / OK`를 반환한다. 이때 `result.rule_coverage`에 승인된 규칙마다 `{rule_id, context(BC ID), model, method}` 한 항목씩 적는다(문서에는 쓰지 않는다). 이 stage를 다시 실행하는 경우(reopen·repair)에는 이번 실행이 소유 모델이나 메서드를 추가·변경한 규칙만 적는다. 나머지 항목은 Harness가 직전 완료 결과에서 이어 붙이고, gate가 합친 목록을 현재 문서와 대조한다. `rule_coverage` 외의 결과에는 `null`을 적는다.
+5. 영향을 받는 프로젝트 모델 행과 용어 및 지속되는 결정을 [공통 규칙](../domain-model/references/deepening.md#프로젝트-문서)에 따라 갱신한다. 수정한 각 파일을 workspace artifact에 포함하여 `completed / OK`를 반환한다. 이때 `result.rule_coverage`에 승인된 규칙마다 `{rule_id, context(BC ID), model, method}` 한 항목씩 적는다(문서에는 쓰지 않는다). 재시도와 재개에도 전체 규칙을 적는다. 기존 문서를 이어 작성한 것만으로 이전 완료 결과가 존재하는 것은 아니다. `rule_coverage` 외의 결과에는 `null`을 적는다.
 
-6. `completed / OK`를 반환하기 전에 [제출 전 검사](../domain-model/references/deepening.md#pre-submit-check)에 따라 `node .harness/scripts/harness-domain-model-check.mjs --workspace-root <absolute workspace root>`를 실행한다. 이 stage가 소유한 finding은 제출 전에 고쳐 다시 검사하고, 앞선 stage의 finding은 `owner_stage`로 반환하며, 뒤 stage의 finding은 무시한다.
+6. `completed / OK`를 반환하기 전에 제출할 전체 결과 JSON을 session 파일에 저장하고 [제출 전 검사](../domain-model/references/deepening.md#pre-submit-check) `node .harness/scripts/harness-domain-model-check.mjs --workspace-root <absolute workspace root> --result <result JSON path>`를 실행한다. 문서 검사만 통과한 결과는 제출 결과의 규칙 범위를 보장하지 않는다. 검사한 같은 JSON을 제출한다. 이 stage가 소유한 finding은 제출 전에 고쳐 다시 검사하고, 앞선 stage의 finding은 `owner_stage`로 반환하며, 뒤 stage의 finding은 무시한다.
 
 사용자가 명시적으로 형식 이동을 요청한 경우에만 [구형 문서 절차](../domain-model/references/template.md#구형-문서)를 적용한다. 기존 번호형 문서의 일반 재개에서는 [기존 템플릿](../domain-model/references/legacy-template.md)의 모델 후보·매핑 및 관련 결정 이력만 갱신한다.
 
