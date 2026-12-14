@@ -60,7 +60,7 @@ export function declaredAnswers(questions, { choices = null, recommended = false
 export function waitingQuestions(root, state, stageId = null) {
   const id = stageId || state?.current_stage;
   const entry = state?.stages?.[id];
-  if (!entry || entry.status !== 'waiting' || entry.code !== 'USER_DECISION_REQUIRED' || !entry.result_ref) return null;
+  if (!entry || entry.status !== 'waiting' || !['USER_DECISION_REQUIRED', 'REVIEW_REQUIRED'].includes(entry.code) || !entry.result_ref) return null;
   const path = isAbsolute(entry.result_ref) ? entry.result_ref : join(entry.result_session_directory || join(root, '.io'), entry.result_ref);
   const result = readJson(path);
   const questions = Array.isArray(result?.questions) ? result.questions : result?.result?.questions;

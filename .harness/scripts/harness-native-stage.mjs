@@ -329,7 +329,7 @@ async function withAnswerText(args) {
   const { root } = resolveCommandContext();
   const target = revisionIndex >= 0 ? resolveRevision(root, text, owner.value) : resolveReplyTarget(root, text, { intent: intent.value, choices: choices.value });
   const refuse = (message, next) => Object.assign(new Error(message), { explained: { error: message, code: 'ANSWER_REFUSED', why: message, next } });
-  if (target.error) throw refuse(target.error, [contextCommand(), `To replace an answer already stored for a finished stage with the user's real reply: node .harness/scripts/harness-native-stage.mjs answer --revise-text '<the user reply>' --revise-stage <stage-id>`]);
+  if (target.error) throw refuse(target.error, [contextCommand(), `To replace an answer already stored for a finished stage with the user's real reply: node .harness/scripts/harness.mjs reply --revise-text '<the user reply>' --revise-stage <stage-id>`]);
   if (named && target.stageId && !target.revision && named !== target.stageId) throw refuse(`${target.stageId} is the stage waiting for this reply, not ${named}.`, [`Pass the reply without naming a stage: node .harness/scripts/${ANSWER_USAGE}`]);
   if (target.clarification) return { result: { status: 'clarification_needed', stage_id: target.stageId, message: target.clarification, ...(target.revisable_stages ? { revisable_stages: target.revisable_stages } : {}), next: 'Judge the user\'s meaning yourself and declare it (choices, approve, recommended or revise <stage-id>) with their words verbatim; if unsure ask the user in Korean. Nothing was recorded or started.' } };
   // A question answer must be the user's own reply sent after the question was shown, like an approval; an earlier reply is never reused.

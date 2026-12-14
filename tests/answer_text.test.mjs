@@ -231,3 +231,20 @@ test('answer accepts a paraphrased --text once the user spoke after the question
   const ok = native('answer', '--text', '지도 전체로 합니다', '--choices', choices);
   assert.equal(ok.status, 0, ok.stderr);
 });
+
+test('a waiting REVIEW_REQUIRED stage that carries questions is answered through answer, and the stage resumes', async (t) => {
+  const flow = await consumerWorkflow(t, REQUEST);
+  const { workspace } = flow;
+  const native = (...args) => spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-native-stage.mjs'), ...args], { cwd: workspace, encoding: 'utf8' });
+  const begun = await flow.beginStage('discover');
+  await flow.submitStage(begun, { status: 'action_required', code: 'REVIEW_REQUIRED', summary: '질문', files: { [flow.specPath('stakeholder-analysis.md')]: stakeholderAnalysisDocument(REQUEST) }, questions: [ask('q-a', '공개 단위는?', 'a')] });
+  const finished = flow.finishStage(begun);
+  assert.equal(finished.status, 0, finished.stderr || finished.stdout);
+  const waiting = JSON.parse(finished.stdout);
+  assert.equal(waiting.code, 'REVIEW_REQUIRED');
+  assert.match(waiting.next, /Show result\.questions/);
+  await codexUserPrompt(workspace, '추천대로 해 주세요', { prefix: '' });
+  const answered = native('answer', '--text', '추천대로 해 주세요', '--intent', 'recommended');
+  assert.equal(answered.status, 0, answered.stderr || answered.stdout);
+  assert.equal(JSON.parse(answered.stdout).status, 'launched', answered.stdout);
+});

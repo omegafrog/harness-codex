@@ -19,7 +19,7 @@ import { FORMAT_ERROR_LIMIT, FORMAT_EXPECTED_LIMIT, clipRejection, formatErrorsT
 const NATIVE = 'node .harness/scripts/harness-native-stage.mjs';
 const PREPARE = 'node .harness/scripts/harness-prepare-input.mjs';
 const CONTEXT = 'node .harness/scripts/harness-context.mjs';
-const REPLACE_ANSWER = "To replace a stored answer or apply the user's real reply to a finished stage: node .harness/scripts/harness-native-stage.mjs answer --revise-text '<the user reply verbatim>' --revise-stage <stage-id>";
+const REPLACE_ANSWER = "To replace a stored answer or apply the user's real reply to a finished stage: node .harness/scripts/harness.mjs reply --revise-text '<the user reply verbatim>' --revise-stage <stage-id>";
 const FEEDBACK_ARG = "--feedback '<actual reason or user instruction>'";
 const USER_FEEDBACK_ARG = "--feedback '<user instruction verbatim>'";
 const ANSWER_ARG = `--answer '[{"question_id":"<id from the question>","answer":"<user answer>"}]'`;
@@ -318,7 +318,7 @@ const revisionShowStep = (code, stageId) => `${stageId ? `${stageId} returned` :
 // Stages whose completion runs on to the next stage without a per-stage approval (tactical design/implementation, discover before requirements).
 export const continuesWithoutApproval = (stageId) => TACTICAL_DESIGN_STAGES.includes(stageId) || ['interface', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data'].includes(stageId) || (REQUIREMENTS_STAGES.includes(stageId) && stageId !== 'requirements');
 
-export function finishNext({ status, code, stageId, executionId, ownerStage = null, staleOrder = null, requirementsPresent = true, requirementsRecheck = null, requirementsDefaults = [], priorApprovalAt = null, requirementsApprovalCarried = null, designApprovalNeeded = true, designBlocker = null, provider = 'codex', staleResult = false }) {
+export function finishNext({ status, code, stageId, executionId, ownerStage = null, staleOrder = null, requirementsPresent = true, requirementsRecheck = null, requirementsDefaults = [], priorApprovalAt = null, requirementsApprovalCarried = null, designApprovalNeeded = true, designBlocker = null, provider = 'codex', staleResult = false, hasQuestions = false }) {
   const call = (stage, extra = '') => stageCall(provider, stage, extra);
   const approvalReply = `Only after the user's own approval, in any wording, pass their reply verbatim as an approval: ${answerCall(provider, 'approve')}. ${REPLY_INTENT_NOTE}`;
   if (status === 'blocked' && code === 'DEPENDENCY_INCOMPLETE' && stageId === 'frontend-visual-review' && (!ownerStage || ownerStage === 'frontend-implementation')) return `The visual review found implementation defects. Run the frontend correction for the same ticket: ${call('frontend-implementation', "--plan <ticket-id> --feedback '<visual review findings>'")}. The correction receives the persisted review result; after it completes, rerun frontend-visual-review. Do not ask the user or use --reopen-for.`;
@@ -349,7 +349,7 @@ export function finishNext({ status, code, stageId, executionId, ownerStage = nu
   if (status === 'completed') {
     return `Show result.summary and artifact paths in Korean, ask for approval and start no stage before it. Approve with ${answerCall(provider, 'approve')}.${staleOrder?.length ? ' It routes to the earliest stale stage first.' : ''} A change request is not approval; route it to the owning stage with the user's exact words.`;
   }
-  if (code === 'USER_DECISION_REQUIRED') return `Show result.questions to the user in Korean (title, context lines, every option's label and effect, mark the recommended one; show an option's scope marker \`[범위 확장]\` verbatim before its label) without opening any file; wait for the reply, then pass it: ${answerCall(provider)} with one declared choice per answered question (option_id, or text for their own words), ${answerCall(provider, 'recommended')} when the user takes the recommended option for every open question. ${REPLY_INTENT_NOTE}`;
+  if (code === 'USER_DECISION_REQUIRED' || code === 'REVIEW_REQUIRED' && hasQuestions) return `Show result.questions to the user in Korean (title, context lines, every option's label and effect, mark the recommended one; show an option's scope marker \`[범위 확장]\` verbatim before its label) without opening any file; wait for the reply, then pass it: ${answerCall(provider)} with one declared choice per answered question (option_id, or text for their own words), ${answerCall(provider, 'recommended')} when the user takes the recommended option for every open question. ${REPLY_INTENT_NOTE}`;
   if (code === 'REVIEW_REQUIRED') return `Run the independent review named in result.review_request, then ${call(stageId, "--feedback '<review result>'")}`;
   const revision = { SPEC_REVISION_REQUIRED: 'requirements', PLAN_REVISION_REQUIRED: 'to-ticket', IMPLEMENTATION_REVISION_REQUIRED: 'implement-wrapper' }[code];
   if (revision && staleResult) return staleRevisionStep(code, stageId, call(stageId));
@@ -367,7 +367,7 @@ export function compactFinished({ envelope, stageId, executionId, staleOrder = n
     execution_id: executionId,
     result_ref: envelope.result_ref,
     result: compactResult(envelope.result, { session }),
-    next: finishNext({ status: envelope.status, code: envelope.code, stageId, executionId, ownerStage: envelope.result?.owner_stage || null, staleOrder, requirementsPresent, requirementsRecheck, requirementsDefaults, priorApprovalAt, requirementsApprovalCarried, designApprovalNeeded, provider }),
+    next: finishNext({ status: envelope.status, code: envelope.code, stageId, executionId, ownerStage: envelope.result?.owner_stage || null, staleOrder, requirementsPresent, requirementsRecheck, requirementsDefaults, priorApprovalAt, requirementsApprovalCarried, designApprovalNeeded, provider, hasQuestions: Boolean(envelope.result?.questions?.length) }),
     ...(requirementsDefaults.length && !(requirementsRecheck?.applies && !requirementsRecheck.ok) ? { defaults_ko: requirementsDefaults } : {}),
   };
 }
@@ -617,7 +617,8 @@ export function resumeStage(stage, entry, state) {
       ...(entry.execution_id ? [`Wait for its native subagent to end (do not start another), then: ${nativeCommand('finish', entry.execution_id)}`, `If its state is unclear: ${nativeCommand('inspect', entry.execution_id)}`] : [`Wait for its native subagent to end, then run finish for its execution (${CONTEXT} shows it).`]),
     ] };
   }
-  if (code === 'USER_DECISION_REQUIRED') return { steps: [launchCommand(stage, ANSWER_ARG)], decision: `${stage} waits for the user's answer to its question (${CONTEXT} lists stages.${stage}.questions). Show it verbatim and wait for the real answer.` };
+  const asksUser = () => { try { const result = readBlockedResult(entry, cliContext().root); return Boolean((result?.questions ?? result?.result?.questions)?.length); } catch { return false; } };
+  if (code === 'USER_DECISION_REQUIRED' || code === 'REVIEW_REQUIRED' && asksUser()) return { steps: [launchCommand(stage, ANSWER_ARG)], decision: `${stage} waits for the user's answer to its question (${CONTEXT} lists stages.${stage}.questions). Show it verbatim and wait for the real answer.` };
   if (code === 'REVIEW_REQUIRED') return { steps: [`Run the independent review ${stage} asked for, then: ${launchCommand(stage, "--feedback '<review result>'")}`] };
   const revision = { SPEC_REVISION_REQUIRED: 'requirements', PLAN_REVISION_REQUIRED: 'to-ticket', IMPLEMENTATION_REVISION_REQUIRED: 'implement-wrapper' }[code];
   if (revision) return { steps: [launchCommand(revision, revision === 'implement-wrapper' ? '--plan <plan-id>' : '')], decision: isCurrentResult(entry) ? revisionShowStep(code, stage) : staleRevisionStep(code, stage, launchCommand(stage)) };
