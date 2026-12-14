@@ -117,7 +117,7 @@ function launch(stageId, extra = []) {
     extra = [...extra, '--plan', ticket];
   }
   const run = native(['launch', '--stage-id', stageId, ...extra]);
-  if (!run.ok) return recover('LAUNCH_FAILED', run.out?.message || run.error || `${stageId} could not be launched.`);
+  if (!run.ok) return { kind: 'recover', code: 'LAUNCH_FAILED', stage_id: stageId, reason: run.out?.message || run.error || `${stageId} could not be launched.`, next: 'Report the launch failure, then run `node .harness/scripts/harness.mjs next` after the cause is fixed.' };
   if (run.out.status === 'launched') return launched(run.out);
   return ask({ stage_id: stageId, summary: run.out.message || run.out.summary || '', instruction: run.out.next || null, result: run.out });
 }
@@ -275,7 +275,7 @@ function incompleteTicketAsk(base) {
 // Permission and business decisions remain explicit user questions; repeated failures retain their evidence.
 function isInternalReviewRetry(stageId, entry, result, questions) {
   return ['interface', 'tactical-design'].includes(stageId) && entry?.status === 'waiting' && entry.code === 'REVIEW_REQUIRED'
-    && Boolean(entry.execution_id && entry.result_ref) && !questions?.length && !result?.review_request;
+    && Boolean(entry.execution_id && entry.result_ref) && !questions?.length;
 }
 function unresolvedInternalReview(stageId, entry, summary) {
   return ask({ code: 'INTERNAL_REVIEW_RETRY', stage_id: stageId, execution_id: entry.execution_id,
@@ -294,8 +294,8 @@ function autonomousRecovery(stageId, entry, result, questions) {
   if (attempts[key]) return null;
   const feedback = `The previous attempt reported: ${String(result.summary || '').slice(0, 2000)}. Recheck the current state, diagnose and resolve causes within your assigned authority, then continue the assigned work. ${internalReview ? `Read the recorded independent reviewer findings from execution ${entry.execution_id}. For each finding distinguish planned new implementation from existing code claimed as reusable. Resolve concrete contract gaps and run a fresh independent review; never treat missing new implementation alone as a design defect or waive a real finding.` : ''} Preserve existing approvals and review gates; if a real user decision, permission, or external action is necessary, report exactly what is needed. Do not repeat a failed command without investigating its cause.`;
   const resumed = launch(stageId, ['--feedback', feedback]);
-  if (resumed.kind === 'spawn') { writeJson(autonomousRecoveryPath, { ...attempts, [key]: entry.execution_id }); return resumed; }
-  return null;
+  if (resumed.kind === 'spawn') writeJson(autonomousRecoveryPath, { ...attempts, [key]: entry.execution_id });
+  return resumed.kind === 'spawn' || resumed.kind === 'recover' ? resumed : null;
 }
 
 // Failed results are execution failures, not approval questions. Preserve their evidence and retry with bounded feedback.
