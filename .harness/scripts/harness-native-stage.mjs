@@ -279,18 +279,18 @@ async function launchStage(requestedArgs, verbose) {
   return verbose ? { ...launched, ...takenOver, input: prepared.input } : { ...launched, ...takenOver };
 }
 
-const ANSWER_USAGE = `harness-native-stage.mjs answer --text '<the user's reply>' [--choices '[{"question_id":"<id>","option_id":"<id>"}]' | --intent approve|recommended]`;
+const REPLY_USAGE = `harness.mjs reply --text '<the user's reply>' [--choices '[{"question_id":"<id>","option_id":"<id>"}]' | --intent approve|recommended]`;
 
 // `answer --text '<reply>'` is `launch --answer-text '<reply>'` without a stage: the waiting stage is the one whose questions
 // (or approval gate) the reply is for.
 function answerArguments(args) {
   // `answer --revise-text '<reply>' --revise-stage <stage-id>` replaces what a finished stage was given (see answer-text.mjs resolveRevision).
   if (args.includes('--revise-text')) {
-    if (args.filter((argument, index) => index % 2 === 0 && argument.startsWith('--')).some((argument) => !['--revise-text', '--revise-stage', '--stage-binding'].includes(argument)) || args.length > 6) throw new Error(`Usage: ${ANSWER_USAGE}`);
+    if (args.filter((argument, index) => index % 2 === 0 && argument.startsWith('--')).some((argument) => !['--revise-text', '--revise-stage', '--stage-binding'].includes(argument)) || args.length > 6) throw new Error(`Usage: ${REPLY_USAGE}`);
     return args;
   }
   const textIndex = args.indexOf('--text');
-  if (textIndex < 0 || args.filter((argument, index) => index % 2 === 0 && argument.startsWith('--')).some((argument) => !['--text', '--choices', '--intent', '--stage-binding'].includes(argument)) || args.length > 6) throw new Error(`Usage: ${ANSWER_USAGE}`);
+  if (textIndex < 0 || args.filter((argument, index) => index % 2 === 0 && argument.startsWith('--')).some((argument) => !['--text', '--choices', '--intent', '--stage-binding'].includes(argument)) || args.length > 6) throw new Error(`Usage: ${REPLY_USAGE}`);
   return args.map((argument) => argument === '--text' ? '--answer-text' : argument);
 }
 
@@ -330,7 +330,7 @@ async function withAnswerText(args) {
   const target = revisionIndex >= 0 ? resolveRevision(root, text, owner.value) : resolveReplyTarget(root, text, { intent: intent.value, choices: choices.value });
   const refuse = (message, next) => Object.assign(new Error(message), { explained: { error: message, code: 'ANSWER_REFUSED', why: message, next } });
   if (target.error) throw refuse(target.error, [contextCommand(), `To replace an answer already stored for a finished stage with the user's real reply: node .harness/scripts/harness.mjs reply --revise-text '<the user reply>' --revise-stage <stage-id>`]);
-  if (named && target.stageId && !target.revision && named !== target.stageId) throw refuse(`${target.stageId} is the stage waiting for this reply, not ${named}.`, [`Pass the reply without naming a stage: node .harness/scripts/${ANSWER_USAGE}`]);
+  if (named && target.stageId && !target.revision && named !== target.stageId) throw refuse(`${target.stageId} is the stage waiting for this reply, not ${named}.`, [`Pass the reply without naming a stage: node .harness/scripts/${REPLY_USAGE}`]);
   if (target.clarification) return { result: { status: 'clarification_needed', stage_id: target.stageId, message: target.clarification, ...(target.revisable_stages ? { revisable_stages: target.revisable_stages } : {}), next: 'Judge the user\'s meaning yourself and declare it (choices, approve, recommended or revise <stage-id>) with their words verbatim; if unsure ask the user in Korean. Nothing was recorded or started.' } };
   // A question answer must be the user's own reply sent after the question was shown, like an approval; an earlier reply is never reused.
   if ((target.args?.includes('--answer') || target.revision) && target.since !== undefined) {

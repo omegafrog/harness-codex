@@ -12,7 +12,10 @@ import { unlink } from 'node:fs/promises';
 import { consumerWorkflow, reviewLedger, SETUP } from './support/consumer-workflow.mjs';
 import { updateProject } from '../.harness/src/installer/update.mjs';
 import { runDoctor } from '../.harness/src/doctor/doctor.mjs';
-import { TACTICAL_DESIGN_STAGES } from '../.harness/src/workflow/worktree-stages.mjs';
+import { TACTICAL_DESIGN_STAGES, designTargetBlocker } from '../.harness/src/workflow/worktree-stages.mjs';
+import { resolveReplyTarget } from '../.harness/src/workflow/answer-text.mjs';
+import { resumeStage } from '../.harness/src/workflow/stage-cli.mjs';
+import { codexUserPrompt } from './support/codex-user-prompt.mjs';
 import { DesignFreezeError, assertDesignFreezeGate, checkDesignFreeze, checkWorkspaceDesignFreeze, designNotFrozen, evaluateDesignFreezeGate, freezeFailureInstruction } from '../.harness/src/workflow/design-freeze-gate.mjs';
 import { dependencyOwnerErrors, OWNER_REQUIRED_STAGES } from '../.harness/src/workflow/stage-reopen.mjs';
 import { findExecutionInput } from '../.harness/src/workflow/execution-input.mjs';
@@ -717,4 +720,61 @@ test('a CONTEXT-MAP relation left 미정 or differing from the context contract 
   assert.ok(!section.some((error) => error.code === 'CONTEXT_MAP_DELIVERY_MISMATCH'), 'a section self-check is per-document: cross-document rules run at stage finish');
   const freeze = await checkWorkspaceDesignFreeze({ root, planSetId: 'set', only: 'tactical-api' });
   assert.deepEqual(freeze.errors.filter((error) => error.code === 'CONTEXT_MAP_DELIVERY_MISMATCH').map((error) => error.owner_stage), ['tactical-design'], 'freeze check');
+});
+
+test('a to-ticket revision wait is outdated once interface completes again: the new approval starts to-ticket over', async (t) => {
+  const flow = await consumerWorkflow(t, '커뮤니티 로그인을 구현한다');
+  const { workspace, planSetId, treeGit, runStage, beginStage, approveDesign } = flow;
+  await writeFile(join(workspace, '.harness/harness.yaml'), SETUP);
+  const statePath = join(workspace, '.io/runtime/orchestrator/state.json');
+  const state = async () => JSON.parse(await readFile(statePath, 'utf8'));
+  const seeded = await state();
+  for (const stage of TACTICAL_DESIGN_STAGES) seeded.stages[stage] = { status: 'completed', code: 'OK', result_ref: `runtime/executions/${stage}/result.json`, merged_duties: true };
+  await writeFile(statePath, JSON.stringify(seeded, null, 2) + '\n');
+  const spec = `docs/specs/${planSetId}`;
+  await mkdir(join(workspace, spec), { recursive: true });
+  await writeFile(join(workspace, spec, 'requirements.md'), REQUIREMENTS);
+  await writeFile(join(workspace, spec, 'tactical-design.md'), CONTEXT_DESIGN);
+  treeGit('add', 'docs'); treeGit('commit', '-qm', 'design fixtures');
+  const impl = `docs/implementation/${planSetId}`;
+  const files = { [`${impl}/technology.md`]: TECHNOLOGY, [`${impl}/api.md`]: API(GOOD_ROWS), [`${impl}/data.md`]: DATA_WITH_BINDING };
+  await runStage('interface', { files, summary: '인터페이스' });
+  await runStage('to-ticket', { status: 'action_required', code: 'SPEC_REVISION_REQUIRED', summary: '명세 충돌', expectCommit: false });
+  const old = (await state()).stages['to-ticket'];
+  assert.equal(old.status, 'waiting');
+  assert.equal(designTargetBlocker((await state()).stages, 'interface').code, 'SPEC_REVISION_REQUIRED', 'a revision newer than the design still blocks');
+
+  // As in the consumer: the design is revised and re-run while the old to-ticket wait stays recorded without a stale mark.
+  const parked = await state();
+  delete parked.stages['to-ticket'];
+  parked.current_stage = 'interface';
+  await writeFile(statePath, JSON.stringify(parked, null, 2) + '\n');
+  await runStage('interface', { files: { [`${impl}/api.md`]: `${API(GOOD_ROWS)}\n` }, summary: '충돌 결정 반영', extraArgs: ['--user-revision', 'true', '--feedback', '충돌 결정을 반영해'] });
+  const revised = await state();
+  revised.stages['to-ticket'] = old;
+  await writeFile(statePath, JSON.stringify(revised, null, 2) + '\n');
+  assert.equal(revised.stages['to-ticket'].execution_id, old.execution_id);
+  assert.equal(designTargetBlocker(revised.stages, 'interface'), null);
+  await codexUserPrompt(workspace, '승인', { at: new Date(Date.now() + 5000).toISOString() });
+  assert.equal(resolveReplyTarget(workspace, '승인', { intent: 'approve' }).stageId, 'to-ticket');
+
+  const started = await beginStage('to-ticket', { extraArgs: await approveDesign(), approve: false });
+  assert.notEqual(started.prepared.input.execution_id, old.execution_id);
+  assert.equal(started.prepared.input.context.design_approval.execution_id, revised.stages.interface.execution_id);
+  assert.doesNotMatch(JSON.stringify(started.prepared.input), /SPEC_REVISION_REQUIRED|명세 충돌/);
+  assert.equal((await state()).stages['to-ticket'].design_approval.execution_id, revised.stages.interface.execution_id);
+});
+
+test('only a design result finished after the revision wait outdates it', () => {
+  const at = (minute, extra) => ({ execution_id: `e-${minute}`, finished_at: `2026-12-01T00:${minute}:00.000Z`, ...extra });
+  const waiting = at('20', { status: 'waiting', code: 'SPEC_REVISION_REQUIRED' });
+  const design = (minute, extra = {}) => at(minute, { status: 'completed', code: 'OK', ...extra });
+  const blocked = (source) => designTargetBlocker({ interface: source, 'to-ticket': waiting }, 'interface') !== null;
+  assert.equal(blocked(design('10')), true);
+  assert.equal(blocked(design('30')), false);
+  assert.equal(blocked(design('30', { stale: { marked_at: '2026-12-01T00:40:00.000Z' } })), true);
+  assert.equal(blocked(design('30', { status: 'waiting', code: 'USER_DECISION_REQUIRED' })), true);
+  const step = (minute) => resumeStage('to-ticket', waiting, { stages: { interface: design(minute), 'to-ticket': waiting } }).decision;
+  assert.match(step('30'), /stale_revision/);
+  assert.doesNotMatch(step('10'), /stale_revision/);
 });

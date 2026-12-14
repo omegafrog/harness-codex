@@ -85,3 +85,10 @@ test('after a requirements reopen design stages resume without intermediate appr
     else assert.equal(stages[target].requirements_approval, stages.requirements.execution_id);
   }
 });
+
+test('a refused reply points to the orchestrator reply command', () => {
+  const explained = explainError(new Error('--intent must be approve or recommended and goes only with a reply'));
+  assert.equal(explained.code, 'ANSWER_REFUSED');
+  assert.match(explained.next[0], /harness\.mjs reply --text/);
+  assert.doesNotMatch(explained.next[0], /harness-native-stage\.mjs answer/);
+});

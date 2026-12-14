@@ -17,7 +17,7 @@ import { planRuntimePaths } from '../eval/plan-journal.mjs';
 import { stageExecutionPaths } from './session-output.mjs';
 import { loadNamedWorkflow } from './loader.mjs';
 import { replayJsonlStream } from '../eval/journal.mjs';
-import { legacyMergedStages, PRE_SPEC_STAGES, REQUIREMENTS_REVISION_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_REVISION_STAGES, currentTacticalDesignPath, isCurrentStage, preSpecOrderViolation, tacticalImplementationOrderViolation, DESIGN_APPROVAL_CHAIN, designApprovalSource, stageCovers, mergedStageId } from './worktree-stages.mjs';
+import { isSupersededRevision, legacyMergedStages, PRE_SPEC_STAGES, REQUIREMENTS_REVISION_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_REVISION_STAGES, currentTacticalDesignPath, isCurrentStage, preSpecOrderViolation, tacticalImplementationOrderViolation, DESIGN_APPROVAL_CHAIN, designApprovalSource, stageCovers, mergedStageId } from './worktree-stages.mjs';
 import { awaitsFrontendDesign, frontendDesignCompleted, frontendDesignHandoffNext } from './frontend-design-handoff.mjs';
 import { captureRequirementInputScope, readRequirementIdDiff } from './requirements-id-diff.mjs';
 import { changedIdsOf, markRequirementsRevision, resolveReopen, staleFeedback } from './stage-reopen.mjs';
@@ -435,7 +435,9 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   const priorEntry = state.stages?.[stageId];
   const supersededRevisionWait = Boolean(staleMark && feedback === null && answer === null && priorEntry?.status === 'waiting'
     && Object.hasOwn(REVISION_TARGETS, priorEntry.code) && !(Date.parse(priorEntry.finished_at || priorEntry.updated_at || 0) > Date.parse(staleMark.marked_at || 0)));
-  if (staleMark && feedback === null && answer === null && !supersededRevisionWait) {
+  // Same for a design approval target whose design completed again after its revision wait; it carries no stale mark.
+  const supersededDesignWait = !reopenPlan && feedback === null && answer === null && isSupersededRevision(state.stages, stageId);
+  if (staleMark && feedback === null && answer === null && !supersededRevisionWait && !supersededDesignWait) {
     const ownerEntry = state.stages?.[staleMark.owner_stage];
     const ownerResult = ownerEntry?.result_ref ? await readSkillSessionJson({ root, session_directory: ownerEntry.result_session_directory || session, path: ownerEntry.result_ref }).catch(() => null) : null;
     const reported = changedIdsOf(ownerResult);
@@ -638,9 +640,9 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   // Fresh or stale planning needs the current freeze checks. A validated restart of a previously dispatched stage
   // can keep the prior technology format. Requirements traceability and any structured coverage still apply.
   const ticketEntry = state.stages?.['to-ticket'];
-  if (stage.skill === 'to-ticket' && plan_set_id && (!(ticketEntry?.result_ref || ticketEntry?.attempts?.some((attempt) => attempt?.result_ref)) || ticketEntry.stale)) {
+  if (stage.skill === 'to-ticket' && plan_set_id && (!(ticketEntry?.result_ref || ticketEntry?.attempts?.some((attempt) => attempt?.result_ref)) || ticketEntry.stale || supersededDesignWait)) {
     const { designNotFrozen } = await import('./design-freeze-gate.mjs');
-    const notFrozen = await designNotFrozen({ root, planSetId: plan_set_id, allowLegacyTechnology: restart && !ticketEntry.stale });
+    const notFrozen = await designNotFrozen({ root, planSetId: plan_set_id, allowLegacyTechnology: restart && !ticketEntry.stale && !supersededDesignWait });
     if (notFrozen) throw new Error(notFrozen);
   }
   if (stage.skill === 'to-ticket' && plan_set_id) await (await import('./tactical-contract-review.mjs')).assertCurrentTacticalContractReview({ root, state, planSetId: plan_set_id });
@@ -699,7 +701,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     .some((id) => Date.parse(state.stages?.[id]?.finished_at || 0) > Date.parse(entry?.updated_at || 0));
   const supersededQuestion = !restart && answer === null && feedback === null && state.stages?.[stageId]?.status === 'waiting'
     && state.stages[stageId].code === 'USER_DECISION_REQUIRED' && upstreamRevisedAfter(state.stages[stageId]);
-  const previous = restart || supersededQuestion || supersededRevisionWait ? null : state.stages?.[stageId];
+  const previous = restart || supersededQuestion || supersededRevisionWait || supersededDesignWait ? null : state.stages?.[stageId];
   // The user may also redirect a stage that is waiting on its own question: the instruction replaces that question,
   // and the stage resumes in the same conversation with it instead of an answer.
   const userRevisionWaiting = userRevision && previous?.result_ref && (previous.status === 'completed' && previous.code === 'OK' || previous.status === 'waiting' && ['USER_DECISION_REQUIRED', 'REVIEW_REQUIRED'].includes(previous.code));

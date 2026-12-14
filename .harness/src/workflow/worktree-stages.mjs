@@ -224,10 +224,19 @@ const timeOf = (value) => Date.parse(value) || 0;
 // The one check for "is this result current": a stale mark older than the stage's latest result does not outdate it,
 // and a result older than its stale mark is waiting to run again, so it blocks nothing.
 export const isCurrentResult = (entry) => !entry?.stale || timeOf(entry.finished_at || entry.updated_at) > timeOf(entry.stale.marked_at);
+// A design approval target's revision wait is also outdated once the design stage it was built on completed again after it:
+// it blocks nothing, and the target starts over after the user approves the new design result.
+export function isSupersededRevision(stages, stageId) {
+  const entry = stages?.[stageId];
+  const source = stages?.[designApprovalSource(stageId)];
+  return Boolean(entry && ['waiting', 'action_required'].includes(entry.status) && REVISION_CODES.includes(entry.code)
+    && isCurrentStage(source) && timeOf(source.finished_at) > timeOf(entry.finished_at || entry.updated_at));
+}
+export const isCurrentStageResult = (stages, stageId) => isCurrentResult(stages?.[stageId]) && !isSupersededRevision(stages, stageId);
 export function designTargetBlocker(stages, sourceId) {
   const target = DESIGN_APPROVAL_PAIRS.find(([source]) => source === sourceId)?.[1];
   const entry = target ? stages?.[target] : null;
-  if (!entry || entry.status !== 'waiting' || !REVISION_CODES.includes(entry.code) || !isCurrentResult(entry)) return null;
+  if (!entry || entry.status !== 'waiting' || !REVISION_CODES.includes(entry.code) || !isCurrentStageResult(stages, target)) return null;
   return { stage: target, code: entry.code, owner: entry.stale?.owner_stage ?? null };
 }
 

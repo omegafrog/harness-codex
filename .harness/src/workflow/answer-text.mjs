@@ -2,7 +2,7 @@
 // revise) into launch arguments. `answer --text` and `launch --answer-text` call this. The runner never interprets the
 // words: it checks only that a matching gate or open question exists and the declared ids are valid; approval quotes are
 // checked downstream against the user's real messages.
-import { designApprovalSource, designTargetBlocker, isCurrentResult, pendingDesignApproval, PRE_SPEC_STAGES, REQUIREMENTS_REVISION_STAGES, REWIND_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_REVISION_STAGES, TACTICAL_IMPLEMENTATION_STAGES, canonicalStageId } from './worktree-stages.mjs';
+import { designApprovalSource, designTargetBlocker, isCurrentResult, isCurrentStageResult, pendingDesignApproval, PRE_SPEC_STAGES, REQUIREMENTS_REVISION_STAGES, REWIND_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_REVISION_STAGES, TACTICAL_IMPLEMENTATION_STAGES, canonicalStageId } from './worktree-stages.mjs';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
@@ -97,7 +97,7 @@ export function resolveApproval(state, text, { root = null } = {}) {
   const quoted = String(text).trim();
   // A stage that returned a revision code waits for the user to settle a conflict, not for an approval of its result.
   // A stale mark older than the stage's latest result does not make that result stale; a result older than its mark will be re-run.
-  const pendingId = Object.keys(stages).find((id) => ['action_required', 'waiting'].includes(stages[id]?.status) && /_REVISION_REQUIRED$/.test(stages[id].code || '') && isCurrentResult(stages[id]));
+  const pendingId = Object.keys(stages).find((id) => ['action_required', 'waiting'].includes(stages[id]?.status) && /_REVISION_REQUIRED$/.test(stages[id].code || '') && isCurrentStageResult(stages, id));
   const pending = pendingId && stages[pendingId];
   if (pending) return { error: `${pendingId} 단계가 ${pending.code}로 수정을 기다리는 중이라 승인 요청이 아닙니다. 이 답변을 승인으로 처리하지 않았고 아무것도 시작하지 않았습니다. 먼저 그 단계의 result.summary(harness-context.mjs의 stages.${pendingId}.summary, 전체는 ${pending.result_ref || 'result_ref'})를 사용자에게 보여 주고, 무엇이 충돌하는지 사용자가 직접 정한 답을 받은 뒤 소유 단계를 다시 시작하세요.` };
   if (done('requirements') && !started('tactical-design')) {
