@@ -39,6 +39,7 @@ const pendingPath = join(io, 'runtime/orchestrator/next-pending.json');
 const repairsPath = join(io, 'runtime/orchestrator/next-repairs.json');
 const RECHECK_KEY = 'requirements-recheck';
 const gateRepairsPath = join(io, 'runtime/orchestrator/next-gate-repairs.json');
+const autonomousRecoveryPath = join(io, 'runtime/orchestrator/next-autonomous-recovery.json');
 const lastReplyPath = join(io, 'runtime/orchestrator/last-reply.json');
 const SEQUENCE = [...PRE_SPEC_STAGES, ...TACTICAL_DESIGN_STAGES.filter((id) => !PRE_SPEC_STAGES.includes(id)), ...TACTICAL_IMPLEMENTATION_STAGES];
 
@@ -223,6 +224,11 @@ function afterFinish(stageId, finished) {
   }
   const state = readState();
   const entry = state?.stages?.[stageId];
+  if (isCurrentStage(entry)) {
+    const attempts = readJson(autonomousRecoveryPath) || {};
+    for (const key of Object.keys(attempts)) if (key.startsWith(`${stageId}:`)) delete attempts[key];
+    writeJson(autonomousRecoveryPath, attempts);
+  }
   const handoff = ['interface', FRONTEND_DESIGN_OWNER].includes(stageId) ? frontendDesignStep(state) : null;
   if (handoff) return handoff;
   // Another ready ticket keeps tactical-code going before the following stage starts.
@@ -247,6 +253,9 @@ function afterFinish(stageId, finished) {
   const result = stored?.result || stored || finished.result || {};
   const questions = result.questions ?? finished.result?.questions ?? [];
   const base = { stage_id: stageId, status: entry?.status ?? finished.status, code: entry?.code ?? finished.code, summary: result.summary ?? finished.result?.summary ?? finished.summary ?? '', artifacts: result.artifacts ?? finished.artifacts ?? [] };
+  const recovery = autonomousRecovery(stageId, entry, base, questions);
+  if (recovery) return recovery;
+  if (stageId === 'tactical-code' && entry?.status === 'waiting' && entry.code === 'IMPLEMENTATION_REVISION_REQUIRED' && !questions.length) return incompleteTicketAsk(base);
   // E2E 2026-12-08 finding 11: a non-environment block waits for the user to say how it was resolved; `reply --intent unblock`
   // relaunches the stage fresh with that verbatim text as feedback.
   // E2E 2026-12-09 finding 21: a block naming an earlier owner reopens that owner forward instead of asking the user.
@@ -255,6 +264,26 @@ function afterFinish(stageId, finished) {
   if (isUnblockAsk({ ...base, questions })) return ask(describeReopenAsk({ ...base, questions: [], unblock: true, ...(reopened?.reopen ? { reopen: reopened.reopen, execution_id: entry?.execution_id } : {}), instruction: UNBLOCK_INSTRUCTION }, result));
   if (!questions.length) return ask(withRequirementsDefaults({ ...base, questions: [], instruction: base.code === 'REVIEW_REQUIRED' ? REVIEW_INSTRUCTION : APPROVAL_INSTRUCTION }, state));
   return ask({ ...base, ...questionBatch(stageId, state, questions) });
+}
+
+function incompleteTicketAsk(base) {
+  return ask({ ...base, code: 'INCOMPLETE_TICKET_RETRY', questions: [{ question_id: 'incomplete-ticket', title: '미완료된 구현을 다시 시도할까요?', options: [{ id: 'retry', label: '다시 시도' }, { id: 'stop', label: '중단' }] }], instruction: 'Show the incomplete implementation and choices in Korean; use reply --intent retry or --intent stop. This is not an approval.' });
+}
+
+// Retry a recoverable worker-owned interruption once per stage and ticket, including old saved asks.
+// Permission and business decisions remain explicit user questions; repeated failures retain their evidence.
+function autonomousRecovery(stageId, entry, result, questions) {
+  if (questions?.length || !entry?.execution_id || !entry.result_ref) return null;
+  const environment = entry.status === 'blocked' && entry.code === 'ENVIRONMENT_UNAVAILABLE';
+  const incomplete = stageId === 'tactical-code' && entry.status === 'waiting' && entry.code === 'IMPLEMENTATION_REVISION_REQUIRED';
+  if (!environment && !incomplete) return null;
+  const attempts = readJson(autonomousRecoveryPath) || {};
+  const key = `${stageId}:${entry.code}`;
+  if (attempts[key]) return null;
+  const feedback = `The previous attempt reported: ${String(result.summary || '').slice(0, 2000)}. Recheck the current state, diagnose and resolve causes within your assigned authority, then continue the assigned work. Preserve existing approvals and review gates; if a real user decision, permission, or external action is necessary, report exactly what is needed. Do not repeat a failed command without investigating its cause.`;
+  const resumed = launch(stageId, ['--feedback', feedback]);
+  if (resumed.kind === 'spawn') { writeJson(autonomousRecoveryPath, { ...attempts, [key]: entry.execution_id }); return resumed; }
+  return null;
 }
 
 // Failed results are execution failures, not approval questions. Preserve their evidence and retry with bounded feedback.
@@ -572,6 +601,11 @@ async function next() {
       }
     }
   }
+  if (pending?.stage_id === stageId && !pending.questions?.length) {
+    const recovery = autonomousRecovery(stageId, entry, pending, pending.questions);
+    if (recovery) return recovery;
+    if (stageId === 'tactical-code' && entry?.status === 'waiting' && entry.code === 'IMPLEMENTATION_REVISION_REQUIRED') return incompleteTicketAsk(pending);
+  }
   // A blocked ask saved before finding 11 carries the old approve instruction; re-derive it from the saved fields.
   // E2E 2026-12-09 finding 21: a saved unblock ask for a reopenable owner (saved before the fix) is cleared and the owner reopens.
   if (pending && (pending.unblock || isUnblockAsk(pending)) && !pending.reopen && pending.stage_id === stageId) {
@@ -750,6 +784,18 @@ async function reply(rawArgs) {
   }
   // A generic unblock ask saved for the frontend-design handoff is never relaunched as-is; the runner's handoff ask is returned.
   if (asked?.stage_id === 'interface' && asked.code === 'DEPENDENCY_INCOMPLETE') { const handoff = frontendDesignStep(readState()); if (handoff) return handoff; }
+  if (asked?.code === 'INCOMPLETE_TICKET_RETRY') {
+    const reply = replyOf(args);
+    const intent = reply.intent === 'choices' ? reply.choices?.find((choice) => choice.question_id === 'incomplete-ticket')?.option_id : reply.intent;
+    if (!['retry', 'stop'].includes(intent)) return recover('REPLY_INTENT_REQUIRED', 'Choose retry or stop.');
+    writeJson(lastReplyPath, { at: new Date().toISOString(), asked, reply, handled_as: { status: intent, stage_id: asked.stage_id } });
+    if (intent === 'stop') return recover('STOPPED_BY_USER', 'The incomplete ticket remains paused.');
+    const attempts = readJson(autonomousRecoveryPath) || {};
+    const entry = readState()?.stages?.[asked.stage_id];
+    delete attempts[`${asked.stage_id}:IMPLEMENTATION_REVISION_REQUIRED`];
+    writeJson(autonomousRecoveryPath, attempts);
+    return autonomousRecovery(asked.stage_id, entry, asked, []) || recover('LAUNCH_FAILED', 'The incomplete ticket could not be relaunched.');
+  }
   if (asked?.code === 'GATE_REPAIR_EXHAUSTED') {
     const intent = replyOf(args).intent;
     if (intent !== 'retry' && intent !== 'stop') return recover('REPLY_INTENT_REQUIRED', 'This decision takes --intent retry or --intent stop.', 'Ask the user again, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent retry|stop`.');

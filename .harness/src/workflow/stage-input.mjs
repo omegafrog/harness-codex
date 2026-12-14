@@ -568,7 +568,8 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   const reopensCompletedWork = contractRevalidation || userRevision && target?.result_ref
     && (requirementsRevision && !(last?.code === 'ENVIRONMENT_UNAVAILABLE' || last?.code === 'DEPENDENCY_INCOMPLETE')
       || target.status === 'completed' && target.code === 'OK' && (last?.status === 'completed' && last.code === 'OK' || last?.status === 'waiting' && lastStage !== stageId || blockedByEarlierFlowStage || Boolean(outOfWorkflowStage) || failedTicketDesignRevision || stageId === 'implement-wrapper' && lastStage === 'e2e-test' && ['failed', 'blocked', 'waiting'].includes(last?.status)));
-  if (!reopenPlan && !frontendDesignHandoff && !deferredFrontend && !frontendCorrection && !reopensCompletedWork && !standaloneE2eRetry && last && (lastStage !== stageId || Object.hasOwn(REVISION_TARGETS, last.code))) {
+  const incompleteTicketRetry = stageId === 'tactical-code' && lastStage === stageId && last?.status === 'waiting' && last.code === 'IMPLEMENTATION_REVISION_REQUIRED';
+  if (!reopenPlan && !frontendDesignHandoff && !deferredFrontend && !frontendCorrection && !reopensCompletedWork && !standaloneE2eRetry && !incompleteTicketRetry && last && (lastStage !== stageId || Object.hasOwn(REVISION_TARGETS, last.code))) {
     if (!last.result_ref || !['completed', 'waiting'].includes(last.status)) throw new Error(`Previous stage has no usable result: ${lastStage} is ${last.status}${last.code ? `/${last.code}` : ''}${last.result_ref ? '' : ' without a recorded result'}`);
     const allowed = REVISION_TARGETS;
     if (allowed[last.code] && allowed[last.code] !== stageId) throw new Error(`Revision must return to ${allowed[last.code]}`);
@@ -784,7 +785,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       interrupted = true;
     }
     const reviewWaiting = previous?.status === 'waiting' && previous.code === 'REVIEW_REQUIRED' && previous.result_ref;
-    const revisionWaiting = previous?.status === 'waiting' && previous.result_ref && REVISION_TARGETS[previous.code] === stageId;
+    const revisionWaiting = previous?.status === 'waiting' && previous.result_ref && (REVISION_TARGETS[previous.code] === stageId || incompleteTicketRetry);
     const retryingRequirementsEnvironmentBlock = stageId === 'requirements' && previous?.status === 'blocked' && previous.code === 'ENVIRONMENT_UNAVAILABLE';
     // The runner relaunches a completed requirements stage whose document fails the current rules (recheck before approval).
     const requirementsRecheck = stageId === 'requirements' && previous?.status === 'completed' && previous.result_ref && !(await recheckRequirementsBeforeApproval({ root, state })).ok;

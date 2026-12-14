@@ -33,6 +33,8 @@ workflow가 없는 primary checkout에서는 사용자 요청 원문을 그대�
 ## next/reply 루프
 
 workflow가 준비되면 `node .harness/scripts/harness.mjs next`를 실행하고 반환된 `kind`만 따른다. stage의 GUIDE·schema·산출물 본문과 Harness 소스·state 파일은 읽지 않는다.
+
+실행기는 작업자가 해결할 수 있는 환경 차단과 미완료 구현을 제한적으로 다시 배정한다. `spawn`이나 `worker_return`을 사용자 승인 대기로 바꾸지 않는다. 실제 `ask`가 반환된 경우에만 질문하며, 이전 차단 요약을 현재 상태로 단정하지 않는다.
 오케스트레이터는 턴 사이 기억이 없다고 보고, 사용자 턴마다 새 세션이어도 `next` 출력(`conversation`의 직전 질문·답 포함)에만 의존한다.
 
 사용자가 독립 검토의 상세 내용이나 근거를 요청하면 `node .harness/scripts/harness.mjs next --review`로 현재 실행의 기록된 리뷰 전문을 읽어 전달한다. `REVIEW_REQUIRED`는 독립 리뷰가 해결되지 않은 상태이며 설계 승인으로 우회하지 않는다.

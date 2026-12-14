@@ -855,17 +855,39 @@ test('a blocked stage asks with reply --intent unblock, and that reply relaunche
   assert.match(texts.join('\n'), /허락/, `feedback reaches the fresh execution input (${names.join(', ')})`);
 });
 
-test('a saved environment block can be retried after the environment is repaired', async (t) => {
+test('an environment block is investigated automatically once before asking for help', async (t) => {
   const { workspace, submitStage } = await consumerWorkflow(t, REQUEST);
   const first = harness(workspace, ['next']);
   assert.equal(bindAs(workspace, first.execution_id).status, 0);
   await submitStage({ stage: first.stage_id, started: first }, { status: 'blocked', code: 'ENVIRONMENT_UNAVAILABLE', summary: '작업자 연결 오류' });
-  const asked = harness(workspace, ['next']);
-  assert.match(asked.instruction, /--intent unblock/);
-  const again = harness(workspace, ['reply', '--text', '연결 오류를 수정했으니 계속해', '--intent', 'unblock']);
+  const again = harness(workspace, ['next']);
   assert.equal(again.kind, 'spawn', JSON.stringify(again));
   assert.equal(again.stage_id, first.stage_id);
   assert.notEqual(again.execution_id, first.execution_id);
+  assert.equal(bindAs(workspace, again.execution_id).status, 0);
+  await submitStage({ stage: again.stage_id, started: again }, { status: 'blocked', code: 'ENVIRONMENT_UNAVAILABLE', summary: '외부 연결을 사용자가 승인해야 합니다' });
+  const asked = harness(workspace, ['next']);
+  assert.equal(asked.kind, 'ask');
+  assert.match(asked.instruction, /--intent unblock/);
+});
+
+test('a saved incomplete tactical ticket is routed back to its worker without an approval ask', async (t) => {
+  const { workspace } = await consumerWorkflow(t, REQUEST);
+  const st = await state(workspace);
+  st.current_stage = 'tactical-code';
+  st.stages['tactical-code'] = { status: 'waiting', code: 'IMPLEMENTATION_REVISION_REQUIRED', execution_id: 'ticket-old', result_ref: 'runtime/executions/ticket-old/result.json' };
+  await writeFile(join(workspace, '.io/runtime/orchestrator/state.json'), JSON.stringify(st));
+  await writeFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), JSON.stringify({ stage_id: 'tactical-code', status: 'waiting', code: 'IMPLEMENTATION_REVISION_REQUIRED', summary: '구현이 미완료입니다', questions: [] }));
+  await writeFile(join(workspace, '.harness/scripts/harness-native-stage.mjs'), `console.log(JSON.stringify({status:'launched',execution_id:'ticket-new',stage_id:'tactical-code',agent_profile:'tactical_implementation_agent'}));\n`);
+  const result = harness(workspace, ['next']);
+  assert.equal(result.kind, 'spawn', JSON.stringify(result));
+  assert.equal(result.execution_id, 'ticket-new');
+  await writeFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), JSON.stringify({ stage_id: 'tactical-code', status: 'waiting', code: 'IMPLEMENTATION_REVISION_REQUIRED', summary: '구현이 여전히 미완료입니다', questions: [] }));
+  const exhausted = harness(workspace, ['next']);
+  assert.equal(exhausted.code, 'INCOMPLETE_TICKET_RETRY');
+  assert.match(exhausted.instruction, /not an approval/);
+  const retried = harness(workspace, ['reply', '--text', '다시 시도', '--choices', '[{"question_id":"incomplete-ticket","option_id":"retry"}]']);
+  assert.equal(retried.kind, 'spawn', JSON.stringify(retried));
 });
 
 // A blocked ask saved before finding 11 carries the old approve instruction; `next` re-derives the unblock instruction.

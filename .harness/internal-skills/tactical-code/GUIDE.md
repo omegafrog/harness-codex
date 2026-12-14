@@ -29,3 +29,5 @@ workflow 시작 시점과 현재 `HEAD`, branch, dirty status를 확인하고 �
 테스트와 `필요한 비테스트 검증`이 통과한 뒤에만 ticket을 `completed`로 바꾼다(`harness-tracker.mjs sync ... --status completed`). local-markdown mode는 이 명령이 ticket 파일의 `status`를 바꾸므로 그 파일을 commit 경로에 포함한다. GitHub mode는 외부 상태만 바뀐다.
 
 코드·테스트 변경을 정확한 `commit_request: {message, paths}`로 반환한다. message는 `tactical-code: <plan-set-id>/<plan-id>`로 시작하고 한 ticket의 변경만 담는다. `git add`와 `git commit`은 하지 않는다. `git status --short`, 실행한 명령과 결과, 생략한 검증을 보고한다. 성공은 `action_required/REVIEW_REQUIRED`가 아니라 `completed/OK`이며 ticket의 완료 기준과 모든 테스트가 통과한 경우만이다. 남은 질문·외부 환경·결정 blocker는 성공으로 표시하지 않는다.
+
+구현이 미완료라는 사실만으로 사용자 승인이나 `IMPLEMENTATION_REVISION_REQUIRED`를 요청하지 않는다. 먼저 배정된 ticket을 구현하고, 명령·환경 실패는 허용된 범위에서 원인을 조사하고 해결한다. 실제 사용자 결정·권한·외부 조치가 필요할 때만 구체적인 근거와 필요한 조치를 반환한다. 기존 승인과 독립 검토 gate는 유지한다.
