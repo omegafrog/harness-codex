@@ -209,7 +209,7 @@ export async function resolveReopen({ root, session, state, ownerStage: namedOwn
   // A later stale result already awaits revalidation. Only active downstream results and publication count.
   // Publication is a historical baseline. A verified dependency block can reopen its
   // exact owner and reconcile that baseline after the design has been reviewed again.
-  const counts = (id) => PUBLICATION_STAGES.includes(id) ? Boolean(stages[id] && stages[id].status !== 'completed')
+  const counts = (id) => stages[id]?.stale ? false : PUBLICATION_STAGES.includes(id) ? Boolean(stages[id] && stages[id].status !== 'completed')
     : id === WORKTREE_STAGE.TO_TICKET ? isCurrentStage(stages[id])
     : Boolean(stages[id] && !stages[id].stale);
   const started = blockedStage === WORKTREE_STAGE.TACTICAL_CODE ? null : [...REWIND_STAGES.slice(blockedIndex + 1), ...PUBLICATION_STAGES].find(counts);

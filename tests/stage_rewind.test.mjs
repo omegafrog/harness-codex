@@ -90,6 +90,28 @@ test('implementation-stage design gap reopens its owner and revalidates publishe
   assert.equal(dependencyOwnerErrors({ skill: 'tactical-code', raw: { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', result: { owner_stage: 'interface', dependency_gap: 'missing contract' } } }), null);
 });
 
+test('a stale blocked implementation does not prevent its interface from reopening tactical design', async (t) => {
+  const { workspace } = await consumerWorkflow(t, REQUEST);
+  const executionId = 'interface-gap';
+  const state = { current_stage: 'interface', stages: {
+    'tactical-design': { ...done },
+    interface: { execution_id: executionId, status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', result_ref: `runtime/executions/${executionId}/result.json` },
+    'tactical-code': { execution_id: 'code-gap', status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', stale: stale('interface', 'tactical-code', ['interface', 'to-ticket', 'tactical-code']) },
+  } };
+  const directory = join(workspace, '.io/runtime/executions', executionId);
+  await mkdir(directory, { recursive: true });
+  await writeFile(join(directory, 'result.json'), JSON.stringify({ owner_stage: 'tactical-design', dependency_gap: 'Missing integration boundary.' }));
+  const reopen = () => resolveReopen({ root: workspace, session: join(workspace, '.io'), state, ownerStage: 'tactical-design', blockedExecutionId: executionId });
+  const result = await reopen();
+  assert.equal(result.owner_stage, 'tactical-design');
+  assert.deepEqual(result.mark, ['interface']);
+  assert.ok(state.stages['tactical-code'].stale, 'the implementation history remains stale');
+  delete state.stages['tactical-code'].stale;
+  await assert.rejects(reopen(), (error) => /tactical-code has already started/.test(error.message));
+  state.stages['tactical-code'].status = 'running';
+  await assert.rejects(reopen(), (error) => /tactical-code is still running/.test(error.message));
+});
+
 test('installed consumer: to-ticket can reopen a prior design owner when decomposition exposes a post-freeze gap', async (t) => {
   const flow = await consumerWorkflow(t, REQUEST);
   const { workspace } = flow;
