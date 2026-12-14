@@ -5,7 +5,7 @@ import { isAbsolute, join, posix } from 'node:path';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { assertActiveReviewAdmission, updateReviewAttempt, inspectActiveReviewAttempt, inspectReviewHistory } from './review-attempts.mjs';
 import { normalizeReviewContent, reviewDelta } from './review-delta.mjs';
-import { planSetStructureFindings } from './plan-set-structure.mjs';
+import { planSetStructureFindings, tacticalCopyFindings } from './plan-set-structure.mjs';
 import { readRequirementsJson, readTicketsJson, ticketsJsonPath, validate as validateTickets } from './tickets-json.mjs';
 import { sessionDirectory, sessionOutputPath, stageExecutionPaths } from './session-output.mjs';
 import { resolveStageDocument, resolveStageSessionDocument, stageDocumentDrafts } from './stage-documents.mjs';
@@ -35,9 +35,12 @@ export async function assertPlanIssueDrafts({ root, plans, session = sessionDire
 // Mechanical defects of a tactical-flow plan set are rejected together before an attempt exists, so they cost no review round.
 async function assertPlanSetStructure({ root, snapshot, executionId }) {
   const tactical = [TACTICAL_DESIGN_DOCUMENT, LEGACY_TACTICAL_DESIGN_DOCUMENT].map((name) => `docs/specs/${snapshot.plan_set_id}/${name}`);
-  if (!snapshot.design_paths.some((path) => tactical.includes(path))) return;
+  const designPath = tactical.find((path) => snapshot.design_paths.includes(path));
+  if (!designPath) return;
   const index = (await safeFile(root, `${snapshot.base}/plans.md`, executionId)).content.toString('utf8');
   const findings = planSetStructureFindings({ index, plans: snapshot.plans });
+  const design = (await safeFile(root, designPath, executionId)).content.toString('utf8');
+  findings.push(...tacticalCopyFindings({ design, plans: snapshot.plans }));
   // ADR-016 D14: tickets.json, when present, must validate against requirements.json and name only written plan files.
   const tickets = await readTicketsJson(root, snapshot.plan_set_id);
   if (tickets) {

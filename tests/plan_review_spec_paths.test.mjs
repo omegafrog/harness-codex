@@ -55,5 +55,13 @@ test('plan review inputs are the tactical design documents, never a Spec and nev
     const blocked = await inspectPlanSet({ root, planSetId: 'set', phase: 'planning' });
     assert.equal(blocked.status, 'blocked');
     assert.match(blocked.reason, /missing or empty:/);
+
+    // A ticket row that rewrites the design's procedure is rejected at begin, before a review round exists.
+    const table = (steps) => `| AS | 메서드 | 호출 순서 |\n|---|---|---|\n| AS-01 | S.run() | ${steps} |\n`;
+    await writeFile(join(specs, 'tactical-design.md'), table('1. 읽는다 2. 조건마다 호출한다'));
+    await writeFile(join(plans, 'first.md'), `---\nstatus: planned\n---\n# first\n\n${table('1. 읽는다')}`);
+    await mkdir(join(root, '.io/runtime/to-ticket/drafts'), { recursive: true });
+    for (const name of ['parent', 'first']) await writeFile(join(root, '.io/runtime/to-ticket/drafts', `${name}.md`), `# ${name}\n`);
+    await assert.rejects(updatePlanReview({ root, planSetId: 'set', action: 'begin' }), /no review round was used[\s\S]*first\.md AS-01: column 호출순서 differs/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

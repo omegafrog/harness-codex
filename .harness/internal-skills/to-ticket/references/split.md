@@ -37,7 +37,7 @@
 
 같은 디렉터리에 `docs/plans/<plan-set-id>/tickets.json`도 작성한다: `{ "schema_version": 1, "plan_set_id": "<plan-set-id>", "tickets": [{ "id", "title", "biz_ids": [], "depends_on": [], "done_when": [] }] }`. `id`는 ticket 파일의 `plan_id`, `depends_on`은 `의존성` 열과 같은 ID, `biz_ids`는 ticket이 다루는 BIZ ID이며 모든 BIZ가 어느 ticket에든 속해야 한다. `done_when`은 관찰 가능한 완료 조건이다. `completed` finish는 이 파일이 없거나 `tickets-json.mjs` 검사를 통과하지 못하면 `tickets_json_check` gate로 거부된다.
 
-`harness-plan-review.mjs begin`은 구조를 먼저 검사해 어긋나면 round를 쓰지 않고 전부 거부한다: index는 빈 줄 없는 표 하나(`의존성` 열, ticket마다 한 행), 의존 칸은 ticket ID 목록 또는 `없음`, 각 ticket의 `## 의존성`은 같은 목록을 담은 `선행 ticket:` 한 줄(첫 문장), 순환 금지.
+`harness-plan-review.mjs begin`은 구조를 먼저 검사해 어긋나면 round를 쓰지 않고 전부 거부한다: index는 빈 줄 없는 표 하나(`의존성` 열, ticket마다 한 행), 의존 칸은 ticket ID 목록 또는 `없음`, 각 ticket의 `## 의존성`은 같은 목록을 담은 `선행 ticket:` 한 줄(첫 문장), 순환 금지. tactical flow의 계획 세트는 ticket 표의 `AS-xx` 행(설계 표와 머리글이 같은 열)과 인터페이스 `시그니처`가 `tactical-design.md`와 같은지도 검사하므로, 설계가 바뀌면 바뀐 행을 옮긴 모든 ticket을 갱신한다.
 
 ticket은 아래 모양을 따른다. 한국어로 쓰고 ID·경로·명령은 원형을 유지한다. 해당 사항이 없는 절에는 `해당 없음 — 이유`를 적는다.
 

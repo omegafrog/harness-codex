@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { planSetStructureFindings } from '../.harness/src/workflow/plan-set-structure.mjs';
+import { planSetStructureFindings, tacticalCopyFindings } from '../.harness/src/workflow/plan-set-structure.mjs';
 
 const ticket = (id, dependency) => ({ id, body: `# ${id}\n\n## 의존한 결정\n\n- \`node\` 사용\n\n## 의존성\n\n${dependency}\n\n## 완료 기준\n\n- \`done\`\n` });
 const row = (id, needs) => `| [${id}](${id}.md) | 요약 | ${needs} |`;
@@ -32,4 +32,28 @@ test('cycles and a missing or unreadable declaration are rejected', () => {
   assert.match(broken, /a\.md has no `## 의존성` section/);
   assert.match(broken, /b\.md `## 의존성` needs exactly one/);
   assert.match(planSetStructureFindings({ index: '# Plans\n', plans: [plans[0]] }).join('\n'), /exactly one index table.*found 0/);
+});
+
+const design = [
+  '| AS | 메서드 | 업무 | 호출 순서 | 사용 인터페이스 |', '|---|---|---|---|---|',
+  '| AS-01 | S.run(input: In) → Out | BIZ-01 | 1. load &lt;a&gt; 2. 각 항목을 반복한다<br>3. [저장](x.md#a) `save` a \\| b | SearchPort |', '',
+  '| 인터페이스 | 시그니처 | 소유 위치 |', '|---|---|---|',
+  '| SearchPort | find(id: UUID, at: Long) → List&lt;Hit&gt; 또는 Failure(code; reason); save(hit: Hit) → void | core |',
+].join('\n');
+const copied = (procedure, methods) => ({ id: 't', body: [
+  '| ID | 메서드 | 업무·모델 | 호출 순서 | 사용 인터페이스 |', '|---|---|---|---|---|',
+  `| AS-01 | \`S.run(input: In) → Out\` | 다른 설명 | ${procedure} | **SearchPort** |`, '',
+  '| 컨텍스트 | 인터페이스 | 시그니처 |', '|---|---|---|', `| c | SearchPort | ${methods} |`, '| c | OtherPort | x() → y |', '',
+  '| AS-01 | 규칙 | 검증 테스트 |', '|---|---|---|', '| AS-01 | 다른 표 | t |',
+].join('\n') });
+const steps = '1. load <a>  2. 각 항목을 반복한다 3. 저장 save a \\| b';
+
+test('copied tactical rows that differ only in formatting or list fewer methods pass', () => {
+  assert.deepEqual(tacticalCopyFindings({ design, plans: [copied(steps, '`find(id: UUID,at: Long)` → List<Hit> 또는 Failure(code; reason)')] }), []);
+});
+
+test('rewritten application service rows and signatures are reported', () => {
+  const findings = tacticalCopyFindings({ design, plans: [copied('1. load <a> 3. 저장 save a \\| b', 'find(id: UUID) → List<Hit> 또는 Failure(code; reason)<br>save(hit: Hit) → Hit; drop() → void')] });
+  assert.equal(findings.length, 4);
+  for (const [at, expected] of [/t\.md AS-01: column 호출순서 differs.*verbatim/, /SearchPort\.find: column 시그니처 parameters differs/, /SearchPort\.save: column 시그니처 result/, /SearchPort\.drop: .*no such method/].entries()) assert.match(findings[at], expected);
 });

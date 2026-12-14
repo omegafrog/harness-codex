@@ -115,3 +115,93 @@ export function planSetStructureFindings({ index, plans }) {
   for (const cycle of cycles(graph)) findings.push(`dependency cycle: ${cycle}`);
   return findings;
 }
+
+// Cell equality ignores formatting only: markup, escapes, entities, link targets and whitespace.
+const normalized = (value = '') => value.replace(/<\/?(?:br|ul|ol|li|code|p|b|strong|em|i)\s*\/?>/gi, ' ')
+  .replace(/\[([^\]]*)\]\([^)\s]*\)/g, '$1').replace(/\\\|/g, '|').replace(/`|\*\*/g, '')
+  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/->/g, '→').replace(/\s+/g, ' ').trim();
+const compact = (value) => normalized(value).replace(/ /g, '');
+
+function headedTables(text) {
+  return tableBlocks(text).filter((block) => isSeparator(block.lines[1])).map((block) => ({
+    headers: cellsOf(block.lines[0]).map(compact),
+    rows: block.lines.slice(2).map(cellsOf),
+  }));
+}
+
+const AS_ID = /^AS-\d+$/;
+const PROCEDURE_HEADERS = ['메서드', '호출순서', '트랜잭션경계'];
+
+// `name(params) → result` entries of a signature cell, split on top-level `;` and line breaks.
+function signatures(cell) {
+  const text = normalized(cell.replace(/<br\s*\/?>|<\/li>/gi, ';'));
+  const segments = [''];
+  let depth = 0;
+  for (const char of text) {
+    if (char === '(') depth += 1;
+    if (char === ')') depth -= 1;
+    if (char === ';' && depth <= 0) segments.push('');
+    else segments[segments.length - 1] += char;
+  }
+  return segments.flatMap((segment) => {
+    const head = /^\s*(?:[A-Za-z_]\w*\.)*([A-Za-z_]\w*)\s*\(/.exec(segment);
+    if (!head) return [];
+    let at = head[0].length;
+    for (let open = 1; at < segment.length; at += 1) {
+      if (segment[at] === '(') open += 1;
+      if (segment[at] === ')' && --open === 0) break;
+    }
+    // A trailing ` — note` explains the signature and is not part of it.
+    const result = segment.slice(at + 1).split(' — ')[0].replace(/^\s*→/, '').replace(/[.。]\s*$/, '');
+    return [{ name: head[1], params: compact(segment.slice(head[0].length, at)), result: compact(result) }];
+  });
+}
+
+// Ticket rows copied from the tactical design: Application Service rows and outbound interface signatures.
+export function tacticalCopyFindings({ design, plans }) {
+  const services = new Map();
+  const interfaces = new Map();
+  for (const { headers, rows } of headedTables(design)) {
+    const nameAt = headers.indexOf('인터페이스');
+    const signatureAt = headers.indexOf('시그니처');
+    for (const cells of rows) {
+      const id = compact(cells[0]);
+      if (AS_ID.test(id) && headers.includes('호출순서')) services.set(id, [...(services.get(id) ?? []), new Map(headers.map((header, at) => [header, compact(cells[at])]))]);
+      if (nameAt < 0 || signatureAt < 0) continue;
+      const name = compact(cells[nameAt]);
+      interfaces.set(name, [...(interfaces.get(name) ?? []), ...signatures(cells[signatureAt] ?? '')]);
+    }
+  }
+  const findings = [];
+  const copy = 'copy the row from tactical-design.md verbatim';
+  for (const { id: ticket, body } of plans) {
+    for (const { headers, rows } of headedTables(body)) {
+      const nameAt = headers.indexOf('인터페이스');
+      const signatureAt = headers.indexOf('시그니처');
+      const procedure = PROCEDURE_HEADERS.some((header) => headers.includes(header));
+      for (const cells of rows) {
+        const row = compact(cells[0]);
+        if (procedure && services.has(row)) {
+          // The first column is the ID itself. With several design rows for one ID, the closest one is reported.
+          const differences = services.get(row).map((designed) => headers.filter((header, at) => at > 0 && designed.has(header) && designed.get(header) !== compact(cells[at])))
+            .sort((left, right) => left.length - right.length)[0];
+          if (differences.length) findings.push(`${ticket}.md ${row}: column ${differences.join(', ')} differs from tactical-design.md; ${copy}`);
+        }
+        if (nameAt < 0 || signatureAt < 0) continue;
+        const name = compact(cells[nameAt]);
+        const designed = interfaces.get(name);
+        // No parsed signature means the design gives nothing to compare with.
+        if (!designed?.length) continue;
+        for (const method of signatures(cells[signatureAt] ?? '')) {
+          const same = designed.filter((candidate) => candidate.name === method.name);
+          if (same.some((candidate) => candidate.params === method.params && candidate.result === method.result)) continue;
+          const column = !same.length ? '시그니처 (the design interface has no such method)'
+            : same.some((candidate) => candidate.params === method.params) ? '시그니처 result'
+              : same.some((candidate) => candidate.result === method.result) ? '시그니처 parameters' : '시그니처 parameters and result';
+          findings.push(`${ticket}.md ${name}.${method.name}: column ${column} differs from tactical-design.md; ${copy}`);
+        }
+      }
+    }
+  }
+  return findings;
+}
