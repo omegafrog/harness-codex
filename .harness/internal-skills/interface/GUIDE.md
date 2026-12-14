@@ -36,3 +36,5 @@ Do the work of [tactical-api](../tactical-api/GUIDE.md) with its [references](..
 Do the work of [tactical-data](../tactical-data/GUIDE.md) with its [references](../tactical-data/references/), including the reviews it requests before completion.
 
 These sections stay at the [design granularity](../tactical-contract-review/references/design-granularity.md).
+
+Before returning, answer every row of the assignment's `<checklist>` block ([checklist](../tactical-contract-review/references/checklist.md)) across all three sections; nothing outside it sends work back.

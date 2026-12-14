@@ -6,19 +6,19 @@
 import { readFile, realpath } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { checkTacticalDesign, checkWorkspaceTacticalDesign, checkRuleCoverage, readContextDesign, planSetDocument } from '../../.harness/src/workflow/domain-model-gate.mjs';
+import { legacyMergedStages } from '../../.harness/src/workflow/worktree-stages.mjs';
+import { checkTacticalDesign, checkWorkspaceTacticalDesign, checkRuleCoverage, readContextDesign, planSetDocument, loadCarriedCoverage, mergeRuleCoverage } from '../../.harness/src/workflow/domain-model-gate.mjs';
 
 export { checkTacticalDesign, parseRequirements, parseTables } from '../../.harness/src/workflow/domain-model-gate.mjs';
 
 const USAGE = 'Usage: harness-domain-model-check.mjs --workspace-root <absolute-workspace-root> | --requirements <path> --tactical-design <path> [--result <path>]';
 
 // Without the stage environment the check still reads the drafts of the stage that is running, not only published files.
-async function runningExecution(root) {
+async function orchestratorState(root) {
   for (const name of ['workflow.json', 'state.json']) {
     try {
       const document = JSON.parse(await readFile(join(root, '.io/runtime/orchestrator', name), 'utf8'));
-      const state = document.state || document, stage = state.stages?.[state.current_stage];
-      return stage?.status === 'running' ? stage.execution_id : undefined;
+      return document.state || document;
     } catch (error) { if (error.code !== 'ENOENT') throw error; }
   }
   return undefined;
@@ -31,7 +31,7 @@ async function main() {
     if (!['--workspace-root', '--requirements', '--tactical-design', '--result'].includes(args[i]) || args[i + 1] === undefined) throw new Error(USAGE);
     options[args[i].slice(2)] = args[i + 1];
   }
-  let verdict, requirements, tacticalDesign;
+  let verdict, requirements, tacticalDesign, carried;
   if (options.requirements && options['tactical-design']) {
     requirements = await readFile(options.requirements, 'utf8');
     tacticalDesign = await readFile(options['tactical-design'], 'utf8');
@@ -42,19 +42,21 @@ async function main() {
     const { parseWorktreeRecord } = await import('../../.harness/src/workflow/worktrees.mjs');
     const record = parseWorktreeRecord(await readFile(join(root, '.io/worktree.json'), 'utf8'));
     if (await realpath(root) !== await realpath(record.workspace)) throw new Error('Workspace does not match worktree.json');
-    const draftExecutionId = process.env.HARNESS_STAGE_EXECUTION_ID || await runningExecution(root);
+    const state = await orchestratorState(root), running = state?.stages?.[state.current_stage];
+    const draftExecutionId = process.env.HARNESS_STAGE_EXECUTION_ID || (running?.status === 'running' ? running.execution_id : undefined);
     verdict = await checkWorkspaceTacticalDesign({ root, planSetId: record.plan_set_id, draftExecutionId });
     if (options.result && !verdict.skipped) {
       requirements = (await planSetDocument(root, record.plan_set_id, 'requirements.md', draftExecutionId)).text;
       tacticalDesign = (await planSetDocument(root, record.plan_set_id, 'tactical-design.md', draftExecutionId)).text;
+      if (draftExecutionId) carried = await loadCarriedCoverage({ root, session_directory: join(root, '.io'), stages: legacyMergedStages(state?.stages || {}), executionId: draftExecutionId });
     }
   }
   if (options.result && !verdict.skipped && requirements != null && tacticalDesign != null) {
     const submission = JSON.parse(await readFile(options.result, 'utf8'));
     const contexts = readContextDesign(tacticalDesign);
     if (contexts) {
-      const errors = checkRuleCoverage({ requirements, contexts, coverage: submission.result?.rule_coverage });
-      verdict = { ...verdict, ok: verdict.ok && errors.length === 0, errors: [...verdict.errors, ...errors] };
+      const errors = checkRuleCoverage({ requirements, contexts, coverage: mergeRuleCoverage({ requirements, contexts, coverage: submission.result?.rule_coverage, previous: carried?.coverage }) });
+      verdict = { ...verdict, ok: verdict.ok && errors.length === 0, errors: [...verdict.errors, ...errors], ...(carried ? { carry_source: carried.execution_id } : {}) };
     }
   }
   process.stdout.write(`${JSON.stringify(verdict, null, 2)}\n`);

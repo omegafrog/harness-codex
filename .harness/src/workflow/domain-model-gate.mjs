@@ -475,22 +475,47 @@ export function checkRuleCoverage({ requirements, contexts, coverage }) {
   }));
 }
 
-// A rerun of tactical-design (reopen or repair) lists only the rules whose model or method it changed. The approved rules the
-// worker leaves out are carried from the latest earlier completed result; the worker's own entries win and no rule repeats.
-// Without a previous coverage the worker's coverage stays as it is.
-export function mergeRuleCoverage({ requirements, coverage, previous }) {
+// The first tactical-design submission lists every approved rule; later ones list only the rules whose model or method changed,
+// and the rest is carried from the latest earlier output. The worker's own entries win and no rule repeats. A carried entry
+// that no longer names a BC, model and method of `contexts` (the current document) is dropped, so its rule reads as missing.
+export function mergeRuleCoverage({ requirements, coverage, previous, contexts = null }) {
   if (!Array.isArray(previous) || !previous.length) return coverage;
   const approved = unique(parseRequirements(requirements).rules);
   const own = Array.isArray(coverage) ? coverage : [];
   const seen = new Set(own.map((entry) => clean(entry?.rule_id)));
+  const current = (entry) => !contexts || checkRuleCoverage({ requirements, contexts, coverage: [entry] }).every((error) => error.code === 'RULE_COVERAGE_MISSING');
   const carried = [];
   for (const entry of previous) {
     const rule = clean(entry?.rule_id);
-    if (!approved.includes(rule) || seen.has(rule)) continue;
+    if (!approved.includes(rule) || seen.has(rule) || !current(entry)) continue;
     seen.add(rule);
     carried.push(entry);
   }
   return carried.length ? [...own, ...carried] : coverage;
+}
+
+// The runner's copy of the merged coverage of one execution. The worker rewrites output.json after a rejection, not this file.
+export const RULE_COVERAGE_SNAPSHOT = 'rule-coverage.json';
+
+// The carry source of the runner gate and of `harness-domain-model-check.mjs --result`: the latest tactical-design output of
+// this plan set that listed coverage, whether it was completed, rejected or failed. An earlier submission of the running
+// execution is read from its snapshot only, because its output.json is the submission being checked.
+export async function loadCarriedCoverage({ root, session_directory = null, stages, executionId }) {
+  if (!(await requiresRuleCoverage(root, { execution_id: executionId, session_directory }))) return null;
+  const { readSkillSessionJson } = await import('./stage-runtime.mjs');
+  const entry = stages?.[mergedStageId(FINAL_TACTICAL_STAGE)];
+  const earlier = [...(entry?.attempts || []), entry].filter((item) => item?.execution_id && item.execution_id !== executionId).reverse();
+  // An unreadable or missing file only means this source supplies nothing; a rule left uncovered is reported by the gate.
+  const read = (path) => readSkillSessionJson({ root, session_directory, path }).catch(() => null);
+  for (const item of [{ execution_id: executionId }, ...earlier]) {
+    const directory = `runtime/executions/${item.execution_id}`;
+    let coverage = (await read(`${directory}/${RULE_COVERAGE_SNAPSHOT}`))?.rule_coverage;
+    if (!coverage?.length && item.execution_id !== executionId) {
+      coverage = (item.result_ref ? (await read(item.result_ref))?.rule_coverage : null) || (await read(`${directory}/output.json`))?.result?.rule_coverage;
+    }
+    if (Array.isArray(coverage) && coverage.length) return { execution_id: item.execution_id, coverage };
+  }
+  return null;
 }
 
 // Runs prepared before rule_coverage existed keep a stored output schema without it and finish without coverage.
@@ -524,8 +549,10 @@ export async function evaluateTacticalDesignGate({ root, input, envelope, draftE
 export function gateFailureInstruction(verdict) {
   const earlier = unique(verdict.errors.map((error) => mergedStageId(error.owner_stage))).filter((stage) => stage !== mergedStageId(verdict.stage));
   const scope = verdict.stage === FINAL_TACTICAL_STAGE ? `the whole ${TACTICAL_DESIGN_DOCUMENT}` : `the sections and artifacts owned by ${verdict.stage}`;
+  const uncovered = verdict.errors.some((error) => error.code.startsWith('RULE_COVERAGE_'));
+  const coverageHelp = !uncovered ? '' : `. ${verdict.carry_source ? `Rules left out of result.rule_coverage are carried from execution ${verdict.carry_source}; add only the rules these errors name and those whose model or method you changed` : 'No earlier output supplies rule_coverage, so list every approved rule'}. Save the submission JSON and run harness-domain-model-check.mjs --workspace-root <absolute workspace root> --result <result JSON path> before submitting it`;
   const head = `The runner ran the tactical design gate (harness-domain-model-check.mjs) once on ${scope} for ${verdict.stage} and it failed. Nothing was committed or recorded, and the stage is still running.`;
-  if (!earlier.length) return `${head} Return these errors to the same subagent so it repairs its own section and decision rows of ${TACTICAL_DESIGN_DOCUMENT} (never requirements.md or an earlier section only to make the gate pass) and rewrites its output file if its summary or artifacts change${verdict.errors.some((error) => error.code.startsWith('RULE_COVERAGE_')) ? '. Populate result.rule_coverage for every approved rule, including unchanged rules when no completed prior result exists; a rejected attempt does not supply prior coverage. Save the submission JSON and run harness-domain-model-check.mjs --workspace-root <absolute workspace root> --result <result JSON path> before submitting it' : ''}, then run finish again.`;
+  if (!earlier.length) return `${head} Return these errors to the same subagent so it repairs its own section and decision rows of ${TACTICAL_DESIGN_DOCUMENT} (never requirements.md or an earlier section only to make the gate pass) and rewrites its output file if its summary or artifacts change${coverageHelp}, then run finish again.`;
   return `${head} Errors whose owner_stage is ${earlier.join(', ')} are in sections of earlier stages, which are settled input and are not repaired by ${verdict.stage}. Return the errors to the same subagent so it returns blocked / DEPENDENCY_INCOMPLETE with result.owner_stage ${earlier[0]} (the earliest stage to reopen) and result.dependency_gap holding these errors as the evidence, without editing any earlier section, restores ${TACTICAL_DESIGN_DOCUMENT} to the content it had when the stage started, which is its committed content (the restart needs a clean tree) and rewrites its output file, then run finish again. The orchestrator then reopens ${earlier[0]} itself with --reopen-for and re-runs the stale stages in order, without asking the user.`;
 }
 

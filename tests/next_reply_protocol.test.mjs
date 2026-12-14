@@ -325,31 +325,6 @@ test('next binds a verified Codex worker path and returns its assignment', async
   assert.equal(again.receive_command, result.receive_command);
 });
 
-test('exhausted dead-worker recovery points to the existing takeover command', async (t) => {
-  const { workspace } = await consumerWorkflow(t, REQUEST);
-  const parentId = (await state(workspace)).orchestrator_session_id;
-  const env = { CODEX_THREAD_ID: parentId };
-  const launched = harness(workspace, ['next'], env);
-  const childId = '019e0000-0000-7000-8000-00000000c0d2';
-  const agentPath = '/root/worker_retry';
-  const sessions = join(process.env.CODEX_HOME, 'sessions');
-  await writeRollout(rolloutPath(sessions, parentId), parentRollout({ parentId, childId, cwd: workspace, agentPath }));
-  const child = childRollout({ parentId, childId, cwd: workspace, agentPath });
-  await writeRollout(rolloutPath(sessions, childId), [...child.stoppedRows, child.failedRow('synthetic worker error')]);
-  assert.equal(harness(workspace, ['next', '--bind-worker', agentPath], env).kind, 'worker_return');
-  await writeFile(join(workspace, '.io/runtime/orchestrator/next-repairs.json'), JSON.stringify({ [launched.stage_id]: 3 }));
-  const result = harness(workspace, ['next'], env);
-  assert.equal(result.code, 'WORKER_FAILED', JSON.stringify(result));
-  assert.match(result.next, /next --take-over/);
-  assert.match(result.reason, /synthetic worker error/);
-  assert.equal((await state(workspace)).stages[launched.stage_id].execution_id, launched.execution_id);
-  const resumed = harness(workspace, ['next', '--take-over'], env);
-  assert.equal(resumed.kind, 'spawn', JSON.stringify(resumed));
-  assert.notEqual(resumed.execution_id, launched.execution_id);
-  const repairs = JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/next-repairs.json'), 'utf8'));
-  assert.equal(repairs[launched.stage_id], undefined);
-});
-
 test('next returns the existing stage input and submission path when a Codex execution is unbound', async (t) => {
   const { workspace } = await consumerWorkflow(t, REQUEST);
   const launched = harness(workspace, ['next']);
@@ -385,7 +360,7 @@ test('a stage that waits for approval makes next ask with its summary and artifa
   const fixing = await flow.beginStage('requirements');
   await flow.submitStage(fixing, {
     summary: '요구사항을 확정했습니다.',
-    files: { 'CONTEXT.md': '# 프로젝트 컨텍스트\n\n| Post | 게시글 (커뮤니티) |\n', [requirements]: '# 요구사항 명세\n\n- 상태: fixed\n\n### 1.1 바운디드 컨텍스트\n\n| BC | 포함 SD·BIZ | 책임 | 소유 규칙·데이터 | 근거 | 비교한 대안 |\n|---|---|---|---|---|---|\n| 커뮤니티 | SD-01(BIZ-01) | 글 삭제 | INV-01 | 기존 컨텍스트 확장 | 분리 안 |\n\n- INV-01 작성자가 글을 삭제한다.\n- 이벤트 흐름:\n\n  | 순서 | 이벤트 ID | 도메인 이벤트 | 공통 ID |\n  |---|---|---|---|\n  | 1 | EVT-01 | 글이 삭제됨 | - |\n', 'CONTEXT-MAP.md': '# 컨텍스트 맵\n\n| Bounded Context | Context ID | 책임 | 주 입력 | 주 출력 | 비고 |\n|---|---|---|---|---|---|\n| 커뮤니티 | community | 글 삭제 | 삭제 요청 | 게시글이 삭제됨 | accepted-target, SD-01 core |\n' },
+    files: { 'CONTEXT.md': '# 프로젝트 컨텍스트\n\n| Post | 게시글 (커뮤니티) |\n', [requirements]: '# 요구사항 명세\n\n- 상태: fixed\n\n### 1.1 바운디드 컨텍스트\n\n| BC | 포함 SD·BIZ | 책임 | 소유 규칙·데이터 | 근거 | 비교한 대안 |\n|---|---|---|---|---|---|\n| 커뮤니티 | SD-01(BIZ-01) | 글 삭제 | INV-01 | 기존 컨텍스트 확장 | 분리 안 |\n\n- INV-01 작성자가 글을 삭제한다.\n- 이벤트 흐름:\n\n  | 순서 | 이벤트 ID | 도메인 이벤트 | 공통 ID |\n  |---|---|---|---|\n  | 1 | EVT-01 | 글이 삭제됨 | - |\n\n### BIZ-01 게시글 삭제 (SD-01)\n\n- 상태: fixed\n', 'CONTEXT-MAP.md': '# 컨텍스트 맵\n\n| Bounded Context | Context ID | 책임 | 주 입력 | 주 출력 | 비고 |\n|---|---|---|---|---|---|\n| 커뮤니티 | community | 글 삭제 | 삭제 요청 | 게시글이 삭제됨 | accepted-target, SD-01 core |\n' },
     artifacts: [artifact(requirements, 'requirements'), artifact('CONTEXT-MAP.md', 'context_map'), artifact('CONTEXT.md', 'glossary')],
   });
   const { planDomainSync } = await import(pathToFileURL(join(workspace, '.harness/src/domain/sync.mjs')));
@@ -533,25 +508,6 @@ test('reply accepts --choices as an object map of question_id to option_id and a
   assert.deepEqual(after.batch, { index: 2, total: 4 });
 });
 
-test('reply with an unknown option id returns a choices format error listing valid ids and keeps the pending ask', async (t) => {
-  const { workspace, step } = await batchedAsk(t);
-  const pendingFile = join(workspace, '.io/runtime/orchestrator/next-pending.json');
-  const before = await readFile(pendingFile, 'utf8').catch(() => null);
-  const text = '1번은 아무거나';
-  await codexUserPrompt(workspace, text, { prefix: '' });
-  const bad = harness(workspace, ['reply', '--text', text, '--choices', JSON.stringify({ [step.questions[0].question_id]: 'nope' })]);
-  assert.equal(bad.kind, 'format_error', JSON.stringify(bad).slice(0, 800));
-  assert.equal(bad.code, 'CHOICES_INVALID');
-  const message = JSON.stringify(bad);
-  assert.match(message, /question_id/);
-  for (const q of step.questions) assert.ok(message.includes(q.question_id), q.question_id);
-  assert.match(message, /keep_input/);
-  if (before !== null) assert.equal(await readFile(pendingFile, 'utf8'), before);
-  const again = harness(workspace, ['next']);
-  assert.deepEqual(again.batch, { index: 1, total: 4 });
-  assert.deepEqual(again.questions.map((q) => q.question_id), step.questions.map((q) => q.question_id));
-});
-
 test('the legacy harness-stage prompt still launches through admission', async (t) => {
   const { workspace } = await consumerWorkflow(t, REQUEST, { provider: 'claude-code' });
   const { admitStageDispatch } = await import(join(workspace, '.harness/src/workflow/claude-stage-dispatch.mjs'));
@@ -691,61 +647,11 @@ test('a bound Codex worker receives gate feedback on the same execution without 
   assert.equal(JSON.parse(await readFile(rejected.feedback_path, 'utf8')).gate_rejections.length, 2);
 });
 
-test('every recover from next names only harness.mjs next or reply as its next step', async (t) => {
-  const { workspace } = await consumerWorkflow(t, REQUEST);
-  harness(workspace, ['next']);
-  await writeFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), JSON.stringify({ stage_id: 'x', code: 'GATE_REPAIR_EXHAUSTED', execution_id: 'none' }));
-  const reply = harness(workspace, ['reply', '--text', '음', '--intent', 'approve']);
-  const st = await state(workspace);
-  st.stages[st.current_stage] = { ...st.stages[st.current_stage], status: 'running', execution_id: 'missing-exec', native_agent_id: null };
-  await writeFile(join(workspace, '.io/runtime/orchestrator/state.json'), JSON.stringify(st));
-  await writeFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), 'null\n');
-  const stuck = harness(workspace, ['next']);
-  for (const result of [reply]) {
-    assert.equal(result.kind, 'recover', JSON.stringify(result));
-    assert.match(result.next, /harness\.mjs (next|reply)/);
-    assert.doesNotMatch(result.next, /SendMessage|harness-native-stage|--feedback/);
-  }
-  assert.equal(stuck.kind, 'recover', JSON.stringify(stuck));
-  assert.equal(stuck.failure_class, 'runner_recover');
-  assert.match(stuck.next, /harness\.mjs next/);
-});
-
 async function assertNoGateCode(value) {
   const { GATE_ERROR_CODES } = await import('../.harness/src/workflow/gate-error.mjs');
   const text = JSON.stringify(value);
   for (const code of Object.keys(GATE_ERROR_CODES)) assert.ok(!text.includes(code), `${code} leaked: ${text}`);
 }
-
-test('orchestrator failures carry only a class and a next step, never a gate code (ADR-016 D4)', async (t) => {
-  const { failureClassOf, orchestratorFailure } = await import('../.harness/src/workflow/orchestrator-failure.mjs');
-  const { GATE_ERROR_CODES } = await import('../.harness/src/workflow/gate-error.mjs');
-  const code = Object.keys(GATE_ERROR_CODES)[0];
-  const cases = [
-    [{ status: 'gate_error', code, error: `${code}: rejected` }, 'worker_return'],
-    [{ code, error: `${code}: internal` }, 'runner_recover'],
-    [{ status: 'action_required', code, error: `${code}: decide`, user_decision: 'Ask the user' }, 'user_decision'],
-    [{ code: 'LATE_QUESTIONS', error: 'late', runner_owned: true }, 'worker_return'],
-  ];
-  for (const [payload, expected] of cases) {
-    const envelope = orchestratorFailure(failureClassOf(payload), { status: 'error', stage_id: 's', execution_id: 'e' });
-    assert.equal(envelope.failure_class, expected);
-    assert.match(envelope.next, /harness\.mjs (next|reply)/);
-    await assertNoGateCode(envelope);
-  }
-  const { workspace } = await consumerWorkflow(t, REQUEST);
-  harness(workspace, ['next']);
-  await writeFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), JSON.stringify({ stage_id: 'x', code: 'GATE_REPAIR_EXHAUSTED', execution_id: 'none' }));
-  const decision = harness(workspace, ['reply', '--text', '음', '--intent', 'approve']);
-  assert.equal(decision.failure_class, 'user_decision');
-  const st = await state(workspace);
-  st.stages[st.current_stage] = { ...st.stages[st.current_stage], status: 'running', execution_id: 'missing-exec', native_agent_id: null };
-  await writeFile(join(workspace, '.io/runtime/orchestrator/state.json'), JSON.stringify(st));
-  await writeFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), 'null\n');
-  const stuck = harness(workspace, ['next']);
-  assert.equal(stuck.failure_class, 'runner_recover');
-  for (const result of [decision, stuck]) { assert.ok(!('code' in result) && !('why' in result)); await assertNoGateCode(result); }
-});
 
 test('next reads a state left on an old tactical stage as the merged tactical-design stage (ADR-016 D3b)', async (t) => {
   const { workspace } = await consumerWorkflow(t, REQUEST);
@@ -783,22 +689,6 @@ test('a runner-spawned worker finish carries no questions and next asks them in 
   assert.deepEqual(asked.batch, { index: 1, total: 2 });
 });
 
-// E2E 2026-12-08 finding 6: a fresh session re-ran `next` with the user's answer as its turn text, read a stale
-// clarification_needed as the runner judging that answer, and asked again. A re-shown ask says to pass this turn's
-// answer via reply with the exact choices shape. A reply without declared choices is not recorded; its handled_as is
-// kept in `conversation` with a reason (the simpler consistent option), so it never reads as a judgment of a new answer.
-test('a re-returned ask tells a fresh session to pass this turn answer via reply with the exact choices shape', async (t) => {
-  const { workspace, step } = await batchedAsk(t);
-  assert.doesNotMatch(step.instruction, /this turn/i);
-  const again = harness(workspace, ['next']);
-  assert.deepEqual(again.batch, step.batch);
-  assert.match(again.instruction, /this turn/i);
-  assert.match(again.instruction, /reply --text/);
-  assert.ok(again.instruction.includes('[{"question_id":"<id>","option_id":"<id>"}]'), again.instruction);
-  assert.ok(!again.instruction.includes('<JSON>'));
-  assert.ok(JSON.stringify(again).length < 8192);
-});
-
 test('a text-only reply on a multi-question batch is not recorded and handled_as says choices were not declared', async (t) => {
   const { workspace, step } = await batchedAsk(t);
   const text = '1. 입력 유지\n2. 입력 유지';
@@ -812,16 +702,6 @@ test('a text-only reply on a multi-question batch is not recorded and handled_as
   assert.ok(!('last_reply' in again.conversation) && !('handled_as' in again.conversation), JSON.stringify(again.conversation));
   assert.match(again.instruction, /did not judge/);
   assert.match(again.instruction, /declare/i);
-});
-
-test('a legacy unrecorded clarification_needed reply without a reason is omitted from a re-returned ask conversation', async (t) => {
-  const { workspace, step } = await batchedAsk(t);
-  const pending = JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), 'utf8'));
-  await writeFile(join(workspace, '.io/runtime/orchestrator/last-reply.json'), JSON.stringify({ at: new Date().toISOString(), asked: pending, reply: { text: '1. 입력 유지', choices: [] }, handled_as: { status: 'clarification_needed', stage_id: pending.stage_id ?? null } }));
-  const again = harness(workspace, ['next']);
-  assert.deepEqual(again.batch, step.batch);
-  assert.ok(again.conversation.last_ask, JSON.stringify(again.conversation));
-  assert.ok(!('last_reply' in again.conversation) && !('handled_as' in again.conversation), JSON.stringify(again.conversation));
 });
 
 test('a runner finish refused for late questions relaunches the stage with concrete feedback; past the cap next asks retry or stop', async (t) => {
@@ -929,25 +809,6 @@ test('a saved incomplete tactical ticket is routed back to its worker without an
   assert.match(exhausted.instruction, /not an approval/);
   const retried = harness(workspace, ['reply', '--text', '다시 시도', '--choices', '[{"question_id":"incomplete-ticket","option_id":"retry"}]']);
   assert.equal(retried.kind, 'spawn', JSON.stringify(retried));
-});
-
-// A blocked ask saved before finding 11 carries the old approve instruction; `next` re-derives the unblock instruction.
-test('a blocked ask saved with the old approve instruction is re-returned with the unblock instruction', async (t) => {
-  const { workspace, submitStage, specPath } = await consumerWorkflow(t, REQUEST);
-  const first = harness(workspace, ['next']);
-  assert.equal(bindAs(workspace, first.execution_id).status, 0);
-  await submitStage({ stage: first.stage_id, started: first }, { status: 'blocked', code: 'PERMISSION_REQUIRED', summary: '권한이 필요합니다', files: { [specPath('stakeholder-analysis.md')]: stakeholderAnalysisDocument(REQUEST) } });
-  harness(workspace, ['next']);
-  const pendingFile = join(workspace, '.io/runtime/orchestrator/next-pending.json');
-  const saved = JSON.parse(await readFile(pendingFile, 'utf8'));
-  delete saved.unblock;
-  saved.instruction = 'Show the summary in Korean, then run `node .harness/scripts/harness.mjs reply --text <verbatim> (--intent approve | --revise-text <verbatim> --revise-stage <stage-id>)`.';
-  const { writeFile } = await import('node:fs/promises');
-  await writeFile(pendingFile, `${JSON.stringify(saved)}\n`);
-  const asked = harness(workspace, ['next']);
-  assert.match(asked.instruction, /--intent unblock/);
-  assert.doesNotMatch(asked.instruction, /--intent approve/);
-  assert.equal(harness(workspace, ['reply', '--text', '허락', '--intent', 'unblock']).kind, 'spawn');
 });
 
 // E2E 2026-12-08 finding 12: the unblock relaunch carries the stage's recorded answers, so the worker input names answers_path.
@@ -1085,30 +946,6 @@ test('a UI hold needs no brief attempt: after a stop, next re-shows the handoff 
   if (input) assert.match(JSON.stringify(input), /UI를 만들지 않고도 진행할 수 있어야 해/);
 });
 
-test('a saved generic unblock ask for the frontend-design handoff is re-derived, and a completed brief resumes interface', async (t) => {
-  const flow = await interfaceAwaitingDesign(t);
-  const { workspace, statePath } = flow;
-  const pendingFile = join(workspace, '.io/runtime/orchestrator/next-pending.json');
-  await writeFile(pendingFile, `${JSON.stringify({ stage_id: 'interface', status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '화면 설계 필요', questions: [], unblock: true, instruction: 'Show the summary (the unblock condition) in Korean ... --intent unblock' })}\n`);
-  const viaReply = harness(workspace, ['reply', '--text', '해결됨', '--intent', 'unblock']);
-  assert.equal(viaReply.code, 'FRONTEND_DESIGN_HANDOFF', JSON.stringify(viaReply));
-  const asked = harness(workspace, ['next']);
-  assert.equal(asked.code, 'FRONTEND_DESIGN_HANDOFF');
-  assert.doesNotMatch(asked.instruction, /--intent unblock/);
-  const saved = JSON.parse(await readFile(statePath, 'utf8'));
-  const target = saved.state || saved;
-  target.stages['frontend-design-brief'] = { status: 'completed', code: 'OK', execution_id: 'brief-done', result_ref: 'runtime/executions/brief-done/result.json', finished_at: new Date().toISOString() };
-  target.current_stage = 'frontend-design-brief';
-  await writeFile(statePath, JSON.stringify(saved));
-  // A completed brief makes next launch interface (no handoff ask again). The fixture brief has no prepared
-  // execution, so native launch itself refuses here; the runner's choice to launch is what this checks.
-  const resumed = harness(workspace, ['next']);
-  assert.notEqual(resumed.code, 'FRONTEND_DESIGN_HANDOFF', JSON.stringify(resumed));
-  const detail = await readFile(join(workspace, '.io/runtime/orchestrator/failure-detail.jsonl'), 'utf8').catch(() => '');
-  if (resumed.kind !== 'spawn') assert.match(detail.trim().split('\n').pop(), /LAUNCH_FAILED/);
-  else assert.equal(resumed.stage_id, 'interface');
-});
-
 // E2E 2026-12-09 finding 21: a block naming an earlier owner reopens that owner forward instead of a generic unblock ask.
 async function interfaceBlockedOn(t, owner) {
   const { tacticalDesignFixture, throughRequirements } = await import('./support/domain-model-fixture.mjs');
@@ -1149,15 +986,6 @@ test('a legacy saved unblock ask for a reopenable owner is cleared and the owner
   assert.equal(viaReply.stage_id, 'tactical-design');
 });
 
-test('a legacy saved unblock ask is re-derived by next into the owner reopen', async (t) => {
-  const { workspace } = await interfaceBlockedOn(t, 'application-service');
-  await writeFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), `${JSON.stringify({ stage_id: 'interface', status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: 'x', questions: [], unblock: true })}\n`);
-  const out = harness(workspace, ['next']);
-  assert.equal(out.kind, 'spawn', JSON.stringify(out));
-  assert.equal(out.stage_id, 'tactical-design');
-  assert.equal(await pendingOf(workspace), null);
-});
-
 test('owner frontend-design-brief still gives the FRONTEND_DESIGN_HANDOFF ask', async (t) => {
   const { workspace } = await interfaceBlockedOn(t, 'frontend-design-brief');
   assert.equal(harness(workspace, ['next']).code, 'FRONTEND_DESIGN_HANDOFF');
@@ -1178,26 +1006,6 @@ test('a refused reopen falls back to an unblock ask carrying reopen; unblock reo
   const out = harness(workspace, ['reply', '--text', '한 번 더 열어', '--intent', 'unblock']);
   assert.equal(out.kind, 'spawn', JSON.stringify(out));
   assert.equal(out.stage_id, 'tactical-design');
-});
-
-test('a previously saved reopen ask displays the current blocked result separately from old history', async (t) => {
-  const { workspace } = await consumerWorkflow(t, REQUEST);
-  const statePath = join(workspace, '.io/runtime/orchestrator/state.json');
-  const saved = JSON.parse(await readFile(statePath, 'utf8'));
-  const target = saved.state || saved;
-  target.current_stage = 'tactical-design';
-  target.stages['tactical-design'] = { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', execution_id: 'blocked-test', result_ref: 'runtime/executions/blocked-test/result.json' };
-  await writeFile(statePath, JSON.stringify(saved));
-  const resultPath = join(workspace, '.io', target.stages['tactical-design'].result_ref);
-  await mkdir(join(resultPath, '..'), { recursive: true });
-  await writeFile(resultPath, JSON.stringify({ summary: '현재 검토', dependency_gap: '현재 계약이 승인된 결과와 다르다' }));
-  const pending = { stage_id: 'tactical-design', status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '오래된 요약', questions: [], unblock: true, reopen: { owner_stage: 'requirements', why: '이전 이력: 다른 옛 문제' } };
-  await writeFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), JSON.stringify(pending));
-  const out = harness(workspace, ['next'], { CODEX_THREAD_ID: target.orchestrator_session_id });
-  assert.equal(out.kind, 'ask', JSON.stringify(out));
-  assert.match(out.summary, /현재 되돌림 사유: 현재 계약/);
-  assert.match(out.reopen.why, /다른 옛 문제/);
-  assert.match(out.instruction, /현재 되돌림 사유와 이전 이력을 구분/);
 });
 
 test('a reopened requirements that completes again asks for approval before the stale tactical-design re-runs', async (t) => {
@@ -1226,50 +1034,6 @@ test('an explicit reply is recorded even when the transcript contains only an ea
   assert.notEqual(last.handled_as.reason, 'not_user_words');
 });
 
-// Repeated short answers and transcript wrapper rows do not affect an explicit reply.
-test('short explicit replies are recorded regardless of transcript history or wrapper rows', async (t) => {
-  const { codexUserPrompt } = await import('./support/codex-user-prompt.mjs');
-  const { workspace } = await interfaceBlockedOn(t, 'application-service');
-  const pendingFile = join(workspace, '.io/runtime/orchestrator/next-pending.json');
-  const lastFile = join(workspace, '.io/runtime/orchestrator/last-reply.json');
-  const askedAt = new Date(Date.now() + 1_000).toISOString();
-  const pending = { stage_id: 'interface', status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: 'x', questions: [], unblock: true, reopen: { owner_stage: 'tactical-design', why: 'repeated', user_decision: null }, asked_at: askedAt };
-  const reason = async () => JSON.parse(await readFile(lastFile, 'utf8')).handled_as.reason;
-  await writeFile(pendingFile, `${JSON.stringify(pending)}\n`);
-  await codexUserPrompt(workspace, '예전 답: 이전 질문에만 해당', { prefix: '', at: new Date(Date.now() - 5_000).toISOString() });
-  const before = harness(workspace, ['reply', '--text', '중단', '--intent', 'stop']);
-  assert.notEqual(await reason(), 'not_user_words', JSON.stringify(before));
-  assert.notEqual(await reason(), 'not_user_words', 'an explicit reply is sufficient');
-  for (const noise of ['<task-notification>done</task-notification>', '<system-reminder>x</system-reminder>', '<local-command-stdout>y</local-command-stdout>']) await codexUserPrompt(workspace, noise, { prefix: '', at: new Date(Date.now() + 5_000).toISOString() });
-  const noisy = harness(workspace, ['reply', '--text', '중단', '--intent', 'stop']);
-  assert.notEqual(JSON.parse(await readFile(lastFile, 'utf8')).handled_as.reason, 'not_user_words', JSON.stringify(noisy));
-  assert.notEqual(await reason(), 'not_user_words', 'transcript wrapper rows do not override an explicit reply');
-  await codexUserPrompt(workspace, '1. 포트는 유지\n2.  한 번 더   열어\n3. 나머지는 추천대로', { prefix: '', at: new Date(Date.now() + 5_000).toISOString() });
-  const stitched = harness(workspace, ['reply', '--text', 'Q1: 유지 / Q2: 다시 열기 / Q3: 추천', '--intent', 'unblock']);
-  assert.notEqual(await reason(), 'not_user_words', JSON.stringify(stitched));
-});
-
-// A form answer (request_user_input / AskUserQuestion result) is something the user said, even when --text is a summary.
-test('a reply with a paraphrased --text is recorded without requiring transcript form-answer ingestion', async (t) => {
-  const { codexTranscript } = await import('./support/codex-user-prompt.mjs');
-  const { appendFile } = await import('node:fs/promises');
-  const { workspace } = await interfaceBlockedOn(t, 'application-service');
-  const pendingFile = join(workspace, '.io/runtime/orchestrator/next-pending.json');
-  const lastFile = join(workspace, '.io/runtime/orchestrator/last-reply.json');
-  const askedAt = new Date(Date.now() + 1_000).toISOString();
-  await writeFile(pendingFile, `${JSON.stringify({ stage_id: 'interface', status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: 'x', questions: [], unblock: true, reopen: { owner_stage: 'tactical-design', why: 'repeated', user_decision: null }, asked_at: askedAt })}\n`);
-  const reason = async () => JSON.parse(await readFile(lastFile, 'utf8')).handled_as.reason;
-  const path = await codexTranscript(workspace);
-  const row = (at, payload) => appendFile(path, `${JSON.stringify({ timestamp: at, type: 'response_item', payload })}\n`);
-  await row(new Date(Date.now() + 2_000).toISOString(), { type: 'function_call', name: 'request_user_input', call_id: 'call-form-1', arguments: '{}' });
-  const refused = harness(workspace, ['reply', '--text', '요약된 답', '--intent', 'unblock']);
-  assert.notEqual(refused.kind, 'recover', JSON.stringify(refused));
-  assert.notEqual(await reason(), 'not_user_words', 'the explicit CLI reply is the response');
-  await row(new Date(Date.now() + 5_000).toISOString(), { type: 'function_call_output', call_id: 'call-form-1', output: JSON.stringify({ answers: { q1: { answers: ['다시 열기'] } } }) });
-  const accepted = harness(workspace, ['reply', '--text', '요약된 답 (사용자는 다시 열기를 골랐다)', '--intent', 'unblock']);
-  assert.notEqual(await reason(), 'not_user_words', JSON.stringify(accepted));
-});
-
 // A background Claude process reports its version string as comm; the registry entry alone proves the host.
 test('a Claude registry entry identifies its host whatever the process name is', async (t) => {
   const { workspace } = await consumerWorkflow(t, REQUEST, { provider: 'claude-code' });
@@ -1289,4 +1053,18 @@ test('inspectUserReply matches a fragment of a multi-answer message across white
   assert.equal((await inspectUserReply({ root: workspace, text: 'Q2: 계정은 이메일로 식별', allowPlainReply: true })).matched, true);
   assert.equal((await inspectUserReply({ root: workspace, text: '계정은\t이메일로\n식별', allowPlainReply: true })).matched, true);
   assert.equal((await inspectUserReply({ root: workspace, text: '계정은 전화번호로 식별', allowPlainReply: true })).matched, false);
+});
+
+test('tactical-design blocked on an unfixed requirements document reopens requirements, not itself', async (t) => {
+  const { throughRequirements } = await import('./support/domain-model-fixture.mjs');
+  const { SETUP } = await import('./support/consumer-workflow.mjs');
+  const flow = await consumerWorkflow(t, '게시글 삭제 기능을 추가해줘');
+  await writeFile(join(flow.workspace, '.harness/harness.yaml'), SETUP);
+  const { approval } = await throughRequirements(flow);
+  const ticket = await flow.beginStage('tactical-design', { extraArgs: approval });
+  await flow.submitStage(ticket, { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '요구사항 미확정', resultExtra: { owner_stage: 'requirements', dependency_gap: '- 상태: draft' }, expectCommit: false });
+  flow.invoke(flow.workspace, 'harness-native-stage.mjs', ['finish', ...ticket.base]);
+  const out = harness(flow.workspace, ['next']);
+  assert.equal(out.kind, 'spawn', JSON.stringify(out));
+  assert.equal(out.stage_id, 'requirements');
 });

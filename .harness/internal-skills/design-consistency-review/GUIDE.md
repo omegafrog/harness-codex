@@ -7,7 +7,7 @@ model_tier: low_performance
 
 확정 전 전술 설계 문서들 사이의 불일치를 찾는 읽기 전용 검토다. 새 설계를 제안하거나 문서·코드를 수정하지 않고, 문서가 서로 모순되거나, 잘못된 곳을 인용하거나, 이미 기록된 결정이 관련 문서에 반영되지 않은 지점만 보고한다.
 
-호출자가 전달한 `workspace_root`, `plan_set_id`, `execution_id`를 사용한다. `docs/specs/<plan_set_id>/requirements.md`, `tactical-design.md`, `domain-model.md`, `docs/implementation/<plan_set_id>/technology.md`, `api.md`, `data.md`, `ui.md`, `ui-handoff.md`와 `CONTEXT.md`, `CONTEXT-MAP.md`를 읽는다. 문서 초안은 `.io/runtime/executions/<execution_id>/document-drafts/workspace/` 아래에 있으면 그 내용을 우선한다.
+호출자가 전달한 `workspace_root`, `plan_set_id`, `execution_id`를 사용한다. 호출자가 `review.documents`로 문서 경로를 전달하면 그 문서만 읽는다(실행의 초안이며, 초안이 없는 문서는 정본 경로다). 배정되지 않은 문서의 부재는 발견이 아니다. 전달되지 않았다면 `docs/specs/<plan_set_id>/requirements.md`, `tactical-design.md`, `domain-model.md`, `docs/implementation/<plan_set_id>/technology.md`, `api.md`, `data.md`, `ui.md`, `ui-handoff.md`와 `CONTEXT.md`, `CONTEXT-MAP.md` 중 실제로 있는 것만 읽고, `.io/runtime/executions/<execution_id>/document-drafts/workspace/` 아래에 초안이 있으면 그 내용을 우선한다. `domain-model.md`와 `ui-handoff.md`는 구형 문서이므로 없는 것은 발견이 아니다. 발견의 `path`는 `docs/...` 형식의 작업공간 상대 경로로 적는다.
 
 발견 종류는 다음 세 가지뿐이다.
 
@@ -24,3 +24,5 @@ model_tier: low_performance
 `{"conflicts":[{"id":"c1","kind":"contradiction","statements":[{"path":"docs/implementation/<plan_set_id>/api.md","owner_stage":"tactical-api","ref":"API 섹션 3","quote":"..."}],"recorded_decision":null,"user_decision_needed":true,"options":[{"label":"...","effect":"..."}]}]}`
 
 발견 하나에는 해결할 불일치 하나만 담고 같은 문제를 중복해 적지 않는다. 요구사항에 없는 새 기능이나 선택적 개선은 보고하지 않는다. 호출자가 기록·수정·재검토를 맡으며, 리뷰어는 다른 에이전트를 호출하지 않는다.
+
+Harness가 시작 시 넣는 `<checklist>` 블록([checklist](../tactical-contract-review/references/checklist.md)의 `C-CONSIST`)이 검토 범위다.

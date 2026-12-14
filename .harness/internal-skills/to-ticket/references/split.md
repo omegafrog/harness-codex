@@ -65,7 +65,7 @@ status: planned
 
 | 요구 | 내용 | 강제 위치 | 검증 테스트(파일 — 테스트 이름) |
 |---|---|---|---|
-| INV-01 | 본문은 1000자 이하다 | `본문.생성()` (커뮤니티 업무 규칙) | `test/community/post.test.mjs` — 1001자 본문은 거부한다 |
+| INV-01 | 본문은 1000자 이하다 | `본문.create()` (커뮤니티 업무 규칙) | `test/community/post.test.mjs` — 1001자 본문은 거부한다 |
 | EX-01 | 방문자는 글을 쓸 수 없다 | AS-01 `writePost()` 호출 순서 1 | `test/community/write.test.mjs` — 방문자의 작성은 거부한다 |
 | AC-01 | 회원이 쓴 글이 목록에 보인다 | AS-01 | `test/community/write.test.mjs` — 작성한 글이 목록에 나온다 |
 

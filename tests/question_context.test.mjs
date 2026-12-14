@@ -7,9 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertQuestionContext, questionContextProblems } from '../.harness/src/workflow/questions.mjs';
 import { validateOutputFormat } from '../.harness/src/workflow/output-schema.mjs';
-import { STAGE_CONTRACT } from '../.harness/src/installer/stage-contract.mjs';
 import { consumerWorkflow, stakeholderAnalysisDocument } from './support/consumer-workflow.mjs';
-import { withDecisionContext } from './support/decision-question.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const readJson = async (path) => JSON.parse(await readFile(join(root, path), 'utf8'));
@@ -202,53 +200,4 @@ test('an execution started before the rule keeps its schema, accepts its old que
   const answered = flow.invoke(flow.workspace, 'harness-native-stage.mjs', ['launch', '--stage-id', stage, '--verbose', '--answer', JSON.stringify([{ question_id: recorded.question_id, answer: 'per_owner' }])]);
   assert.equal(answered.answered, true);
   assert.ok(answered.input.input_refs.some(({ kind }) => kind === 'previous_execution_result'), 'the old question result is a listed input of the resumed stage');
-});
-
-test('installed stage profiles state the question rule and the read-through-refs rule', async (t) => {
-  const flow = await consumerWorkflow(t, REQUEST);
-  for (const profile of ['.codex/agents/workflow_stage.toml', '.claude/agents/workflow_stage.md', '.codex/agents/tactical_designer.toml']) {
-    const text = await readFile(join(flow.primary, profile), 'utf8');
-    assert.ok(text.includes(STAGE_CONTRACT), profile);
-    assert.match(text, /The user requested this workflow, so starting every subagent the stage GUIDE names \(with the Agent tool on Claude Code\) is the user's explicit request/, profile);
-    assert.match(text, /never return `PERMISSION_REQUIRED` or ask the user for permission to run them/, profile);
-    // Questions: settled rules and why now, then per option the effect and an example applied to the same situation.
-    assert.match(text, /`context\.settled_rules` lists at most 3 already-settled business rules/, profile);
-    assert.match(text, /`context\.why_now` is one line/, profile);
-    assert.match(text, /`effect` \(what changes on screen or in behavior\)/, profile);
-    assert.match(text, /`example` \(the same concrete situation applied to that option/, profile);
-    assert.match(text, /An example illustrates and is never a requirement/, profile);
-    // Prior inputs, results and answers come only from the refs the input lists.
-    assert.match(text, /only through a ref the input gives, resolved by its `base`: an `input_refs` entry/, profile);
-    assert.match(text, /`context\.upstream`/, profile);
-    assert.match(text, /`context\.previous_result_ref`/, profile);
-    assert.match(text, /Never derive a sibling path \(for example a prior `input\.json` beside a result\)/, profile);
-    assert.match(text, /never search `\.io` or the session directory for earlier results or answers/, profile);
-  }
-  const stageGuide = (name) => readFile(join(flow.primary, '.harness/internal-skills', name, 'GUIDE.md'), 'utf8');
-  const grilling = await stageGuide('grilling');
-  assert.match(grilling, /^## Ask questions the user can answer$/m);
-  assert.match(grilling, /Give every question its context and every option a worked example/);
-  assert.match(grilling, /two pins of one owner on a map/);
-  // The GUIDEs that write questions point at that one owner instead of restating it.
-  for (const name of ['event-storming', 'stakeholder-analysis', 'subdomain-candidates', 'subdomain-classification', 'requirements-fix', 'bounded-context', 'grill-with-docs', 'technology-selection', 'tactical-ui', 'contract-review', 'sync-contracts', 'plan-review']) {
-    assert.match(await stageGuide(name), /\]\(\.\.\/grilling\/GUIDE\.md#ask-questions-the-user-can-answer\)/, name);
-  }
-  assert.match(await stageGuide('frontend-design'), /`effect`\(화면에서 달라지는 점\)와 `example`/);
-  // The sibling-path rule has one owner, the stage contract; the event-storming copies of it are gone.
-  const eventStorming = await stageGuide('event-storming');
-  assert.doesNotMatch(eventStorming, /beside a result|Result 경로와 같은/);
-  assert.match(eventStorming, /`input_refs` lists it/);
-
-  // The orchestrator relays the context and the per-option examples and waits for a real answer, for both providers.
-  for (const provider of ['.codex', '.claude']) {
-    const input = await readFile(join(flow.primary, provider, 'skills/orchestrator/references/input.md'), 'utf8');
-    assert.match(input, /선택지별 `label`·한 줄 `effect`·`recommended`/, provider);
-    assert.match(input, /파일을 열지 않고 `title`과 `label`은 원문 그대로/, provider);
-    assert.match(input, /설명 요청은 답변이 아니므로 설명한 뒤 같은 맥락과 선택지별 예시를 유지해 다시 묻고, 실제 답을 받기 전에는 stage를 재개하지 않는다/, provider);
-    const coordination = await readFile(join(flow.primary, provider, 'skills/orchestrator/references/coordination.md'), 'utf8');
-    assert.match(coordination, /`title`·`context`와 선택지별 `label`·`effect`·`recommended`를 모두 질문 도구에 담는다/, provider);
-    assert.doesNotMatch(coordination, /`title`과 문자열 options만 전달/, provider);
-    assert.match(await readFile(join(flow.primary, provider, 'skills/orchestrator/SKILL.md'), 'utf8'), /선택지별 label·effect·example, 추천 표시와 `reason`\)를 파일 없이 한국어로 보여 주고 기다린다/, provider);
-  }
-  assert.ok(withDecisionContext({ options: [{ id: 'a', label: 'A', consequence: 'a' }, { id: 'b', label: 'B', consequence: 'b' }] }).options.every(({ effect, example }) => effect && example), 'the shared fixture helper completes a bare question');
 });

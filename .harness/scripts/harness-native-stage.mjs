@@ -765,6 +765,17 @@ try {
     const { dependencyOwnerErrors, staleStages } = await import('../../.harness/src/workflow/stage-reopen.mjs');
     const ownerErrors = dependencyOwnerErrors({ skill: input.skill, raw });
     if (ownerErrors) { process.stdout.write(`${JSON.stringify(formatErrorResult({ ...formatDetails, errors: ownerErrors }))}\n`); process.exit(1); }
+    // Snapshot the coverage before any rejection, so a later submission or run can carry it after the worker rewrote its output.
+    let carried = null;
+    if (input.skill === 'tactical-design' && raw.result && planSetId) {
+      const { loadCarriedCoverage, mergeRuleCoverage, planSetDocument, RULE_COVERAGE_SNAPSHOT } = await import('../../.harness/src/workflow/domain-model-gate.mjs');
+      carried = await loadCarriedCoverage({ root, session_directory: session, stages: nativeStages, executionId: id });
+      if (raw.result.rule_coverage?.length) {
+        const requirements = await planSetDocument(root, planSetId, 'requirements.md', id).then((document) => document.text, () => null);
+        const rule_coverage = requirements == null ? raw.result.rule_coverage : mergeRuleCoverage({ requirements, coverage: raw.result.rule_coverage, previous: carried?.coverage });
+        await writeFile(join(paths.directory, RULE_COVERAGE_SNAPSHOT), `${JSON.stringify({ rule_coverage }, null, 2)}\n`);
+      }
+    }
     const { assertTacticalRequirementsReadOnly, commitStageRequest, commitWorkflowDocuments } = await import('../../.harness/src/workflow/stage-commit.mjs');
     await assertTacticalRequirementsReadOnly(root, input);
     await rollbackStageDocumentWrite(root, id);
@@ -816,30 +827,19 @@ try {
       }
       // Check the whole design when tactical-design finishes, before committing anything.
       const { evaluateTacticalDesignGate, gateFailureInstruction } = await import('../../.harness/src/workflow/domain-model-gate.mjs');
-      // A rerun that lists only its changed rules gets the rest from the latest earlier completed result; the merged list is what
-      // the gate checks and what harness-result records from the raw file, so the next rerun carries it again.
-      if (input.skill === 'tactical-design' && raw.status === 'completed' && raw.code === 'OK' && raw.result && planSetId) {
-        const { mergeRuleCoverage } = await import('../../.harness/src/workflow/domain-model-gate.mjs');
-        const schemaHasCoverage = Boolean(schema?.properties?.result?.properties?.rule_coverage);
-        const stageEntry = nativeStages[mergedStageId(input.skill)] || nativeStages[input.skill];
-        const earlier = schemaHasCoverage ? [...(stageEntry?.attempts || []), stageEntry].filter((entry) => entry && entry.execution_id !== id && entry.status === 'completed' && entry.code === 'OK' && entry.result_ref).reverse() : [];
-        let previous = null;
-        for (const entry of earlier) {
-          const result = await readSkillSessionJson({ root, session_directory: session, path: entry.result_ref }).catch(() => null);
-          if (Array.isArray(result?.rule_coverage) && result.rule_coverage.length) { previous = result.rule_coverage; break; }
-        }
-        if (previous) {
-          const { planSetDocument } = await import('../../.harness/src/workflow/domain-model-gate.mjs');
-          const text = (await planSetDocument(root, planSetId, 'requirements.md', id).catch(() => ({ text: null }))).text;
-          if (text != null) {
-            const merged = mergeRuleCoverage({ requirements: text, coverage: raw.result.rule_coverage, previous });
-            if (merged !== raw.result.rule_coverage) { raw.result.rule_coverage = merged; await writeFile(paths.files.raw, `${JSON.stringify(raw, null, 2)}\n`); }
-          }
+      // The gate checks the merged coverage against the current document, and harness-result records it from the raw file.
+      if (carried && raw.status === 'completed' && raw.code === 'OK') {
+        const { mergeRuleCoverage, planSetDocument, readContextDesign } = await import('../../.harness/src/workflow/domain-model-gate.mjs');
+        const { TACTICAL_DESIGN_DOCUMENT } = await import('../../.harness/src/workflow/worktree-stages.mjs');
+        const [requirements, design] = await Promise.all(['requirements.md', TACTICAL_DESIGN_DOCUMENT].map((name) => planSetDocument(root, planSetId, name, id).then((document) => document.text, () => null)));
+        if (requirements != null) {
+          const merged = mergeRuleCoverage({ requirements, coverage: raw.result.rule_coverage, previous: carried.coverage, contexts: design == null ? null : readContextDesign(design) });
+          if (merged !== raw.result.rule_coverage) { raw.result.rule_coverage = merged; await writeFile(paths.files.raw, `${JSON.stringify(raw, null, 2)}\n`); }
         }
       }
       const gate = await evaluateTacticalDesignGate({ root, input, envelope: raw, draftExecutionId: id });
       if (gate && !gate.ok) {
-        deterministicFailures.push({ gate: 'domain_model_check', stage: gate.stage, errors: gate.errors, instruction: gateFailureInstruction(gate) });
+        deterministicFailures.push({ gate: 'domain_model_check', stage: gate.stage, errors: gate.errors, instruction: gateFailureInstruction({ ...gate, carry_source: carried?.execution_id }) });
       }
       // The last implementation-design stage (tactical-data) is accepted as completed only when the design freezes: nothing in api.md,
       // data.md or ui-handoff.md adds scope, and every requirement is covered. A rejection leaves the stage running; an error of an

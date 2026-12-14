@@ -1197,6 +1197,23 @@
       ]
     },
     {
+      "id": "ENF-117",
+      "section": "공통",
+      "rule": "`requirements` stage는 문서 머리말과 모든 BIZ의 `상태`가 `fixed`일 때만 `completed / OK`로 끝난다",
+      "enforcement": "`requirements-document-gate.mjs`의 `checkRequirementsDocument`가 `requirements`(와 이전 `bounded-context`) 완료에서 `REQUIREMENTS_NOT_FIXED`를 owner `requirements`로 반환한다. `requirements-fix` 완료와 `판정: 생략`은 검사하지 않는다",
+      "control": {
+        "kind": "sensor",
+        "method": "computational"
+      },
+      "limit": "`상태` 값만 본다. 확인 gate를 실제로 거쳤는지와 SD의 `상태`는 보지 않는다",
+      "checks": [
+        ".harness/src/workflow/requirements-document-gate.mjs"
+      ],
+      "tests": [
+        "tests/requirements_stages.test.mjs"
+      ]
+    },
+    {
       "id": "ENF-069",
       "section": "공통",
       "rule": "BC→BIZ 할당과 BIZ 목록은 하나의 파서로 읽고, 내용이 같은 `bounded-context` 재실행은 승인을 이어받는다",
@@ -1853,6 +1870,7 @@
       },
       "checks": [],
       "tests": []
-    }
+    },
+    {"id": "ENF-118", "section": "공통: 실행 위치, 이벤트 로그, 질문·승인, stage 순서·이어받기, 작업자 제출", "rule": "전술 설계의 작성자와 reviewer는 같은 checklist 항목을 받고, 목록 밖의 이유로는 차단하지 않는다.", "enforcement": "`checklistBlock`이 checklist.md에서 stage 행만 뽑아 stage assignment와 reviewer assignment에 넣는다. 32KB 참조 생략과 Codex 강등 대상이 아니며 stage당 4KB를 테스트가 고정한다. 목록 밖 차단 금지와 finding의 항목 ID 표기는 지시문이며 검사기가 없다.", "control": {"kind": "guide", "method": "computational"}, "checks": [".harness/src/workflow/stage-references.mjs"], "tests": ["tests/stage_references.test.mjs", "tests/stage_assignment_profiles.test.mjs", "tests/tactical_contract_review.test.mjs"]}
   ]
 }

@@ -28,7 +28,7 @@ export const biz = (kind, id = 'BIZ-01', { extra = '', pickSource = AGENT } = {}
   const k = KINDS[kind];
   return `### ${id} ${k.title} (SD-01)
 
-- 상태: draft
+- 상태: fixed
 - 정상 시나리오:
   1. SC-01 ${k.scenario}
 - 업무 규칙:
@@ -61,7 +61,7 @@ export const rows = (kind, { id = 'BIZ-01', over = {}, extra = [] } = {}) => {
 };
 export const table65 = (list) => `\n### 6.5 업무 결정 점검\n\n| BIZ | 축 | 대상 | 판정 | 근거 |\n|---|---|---|---|---|\n${list.map((row) => `| ${row.join(' | ')} |`).join('\n')}\n`;
 export const gapTable = (...list) => `\n### 6.6 빈틈 검토\n\n| GAP | BIZ | 영향 | 추측해야 하는 것 | 처리 | 근거 |\n|---|---|---|---|---|---|\n${list.map((row) => `| ${row.join(' | ')} |`).join('\n')}\n`;
-export const doc = (kind, { list = rows(kind), gaps = NONE_66, bizText = biz(kind), display = table65(list) } = {}) => `# 요구사항 명세\n\n## 2. 업무\n\n${bizText}\n## 6. 공통\n\n### 6.1 범위·비목표\n\n- 포함: ${KINDS[kind].title}\n${display}${gaps}`;
+export const doc = (kind, { list = rows(kind), gaps = NONE_66, bizText = biz(kind), display = table65(list) } = {}) => `# 요구사항 명세\n\n- 상태: fixed\n\n## 2. 업무\n\n${bizText}\n## 6. 공통\n\n### 6.1 범위·비목표\n\n- 포함: ${KINDS[kind].title}\n${display}${gaps}`;
 // The reviewer's main-mode answer for the default rows of a kind (all answered unless `over` says otherwise).
 export const reviewed = (kind, { over = {}, gaps = [], missing = [] } = {}) => ({
   rows: rows(kind).map(([bizId, axis, target]) => ({ biz: bizId, target, axis, answered: true, impact: 'low', why: '문장이 답한다', ...(over[axis] ?? {}) })),

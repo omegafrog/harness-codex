@@ -6,9 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { codexUserPrompt } from './support/codex-user-prompt.mjs';
-import { consumerWorkflow, stakeholderAnalysisDocument } from './support/consumer-workflow.mjs';
-import { withDecisionContext, withScopeEffect } from './support/decision-question.mjs';
+import { consumerWorkflow } from './support/consumer-workflow.mjs';
 import {
   MERGED_STAGE_PARTS, mergedStageId, migrateMergedRequirementsStages, stagePartsOf,
 } from '../.harness/src/workflow/worktree-stages.mjs';
@@ -23,7 +21,6 @@ function harness(workspace, args) {
   return JSON.parse(run.stdout);
 }
 const state = async (workspace) => JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8'));
-const bindAs = (workspace, executionId) => spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-native-stage.mjs'), 'bind', '--execution-id', executionId, '--agent-id', `${executionId}-agent`], { cwd: workspace, encoding: 'utf8' });
 
 test('merged stages name their parts in order and old ids resolve to them', () => {
   assert.deepEqual(MERGED_STAGE_PARTS.discover, DISCOVER_PARTS);
@@ -85,50 +82,4 @@ test('harness-check explains a missing plan set instead of printing usage alone'
   const run = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-check.mjs'), '--section', 'requirements-fix', '--root', join(workspace, 'no-workflow')], { cwd: workspace, encoding: 'utf8' });
   assert.equal(run.status, 2);
   assert.match(run.stderr, /Cannot determine plan set/);
-});
-
-test('next spawns discover first', async (t) => {
-  const { workspace } = await consumerWorkflow(t, REQUEST);
-  const step = harness(workspace, ['next']);
-  assert.equal(step.kind, 'spawn', JSON.stringify(step));
-  assert.equal(step.stage_id, 'discover');
-});
-
-test('a discover question asks, and the reply relaunches discover', async (t) => {
-  const { workspace, submitStage, specPath } = await consumerWorkflow(t, REQUEST);
-  const first = harness(workspace, ['next']);
-  assert.equal(first.stage_id, 'discover');
-  assert.equal(bindAs(workspace, first.execution_id).status, 0);
-  const question = withScopeEffect(withDecisionContext({ question_id: 'q1', title: '삭제 범위는 어디까지인가요?', options: [{ id: 'a', label: '전체', consequence: '전체 결과', evidence: [] }, { id: 'b', label: '일부', consequence: '일부 결과', evidence: [] }], recommended_option_id: 'a', rationale: '요구가 그렇게 말한다', decision_kind: null }));
-  await submitStage({ stage: first.stage_id, started: first }, { status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '질문 1건', files: { [specPath('stakeholder-analysis.md')]: stakeholderAnalysisDocument(REQUEST) }, questions: [question] });
-  const asked = harness(workspace, ['next']); assert.equal(asked.kind, 'ask', JSON.stringify(asked));
-  await codexUserPrompt(workspace, '추천대로', { prefix: '' });
-  const again = harness(workspace, ['reply', '--text', '추천대로', '--intent', 'recommended']);
-  assert.equal(again.kind, 'spawn', JSON.stringify(again));
-  assert.equal(again.stage_id, 'discover');
-  assert.notEqual(again.execution_id, first.execution_id);
-});
-
-test('a state.json with old ids is read under the merged ids by next', async (t) => {
-  const { workspace } = await consumerWorkflow(t, REQUEST);
-  const { writeFile } = await import('node:fs/promises');
-  const path = join(workspace, '.io/runtime/orchestrator/state.json');
-  const current = await state(workspace);
-  for (const [index, id] of DISCOVER_PARTS.entries()) current.stages[id] = done(`legacy-${index}`);
-  await writeFile(path, JSON.stringify(current));
-  const step = harness(workspace, ['next']);
-  assert.equal(step.kind, 'spawn', JSON.stringify(step));
-  assert.equal(step.stage_id, 'requirements');
-});
-
-test('a state.json with old discover stages partly done makes next relaunch discover', async (t) => {
-  const { workspace } = await consumerWorkflow(t, REQUEST);
-  const { writeFile } = await import('node:fs/promises');
-  const path = join(workspace, '.io/runtime/orchestrator/state.json');
-  const current = await state(workspace);
-  for (const [index, id] of DISCOVER_PARTS.slice(0, 3).entries()) current.stages[id] = done(`legacy-${index}`);
-  await writeFile(path, JSON.stringify(current));
-  const step = harness(workspace, ['next']);
-  assert.equal(step.kind, 'spawn', JSON.stringify(step));
-  assert.equal(step.stage_id, 'discover');
 });

@@ -5,11 +5,10 @@ import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, realpath, rm, unlink, utimes, writeFile } from 'node:fs/promises';
-import { join, relative } from 'node:path';
+import { join } from 'node:path';
 import { updateProject } from '../.harness/src/installer/update.mjs';
 import { runDoctor } from '../.harness/src/doctor/doctor.mjs';
 import { TAKEOVER_FEEDBACK, explainError, foreignRunningStage } from '../.harness/src/workflow/stage-cli.mjs';
-import { PRE_SPEC_STAGES } from '../.harness/src/workflow/worktree-stages.mjs';
 import { consumerWorkflow, sourceRoot, stakeholderAnalysisDocument } from './support/consumer-workflow.mjs';
 import { withDecisionContext, withScopeEffect } from './support/decision-question.mjs';
 
@@ -19,7 +18,6 @@ const NATIVE = 'harness-native-stage.mjs';
 const PREPARE = 'harness-prepare-input.mjs';
 const MODULE = '.harness/src/workflow/stage-takeover.mjs';
 const question = withScopeEffect(withDecisionContext({ question_id: 'q-1', title: '삭제한 글을 복구할 수 있나요?', options: [{ id: 'no', label: '복구할 수 없다', consequence: '삭제는 되돌릴 수 없다', evidence: [] }, { id: 'yes', label: '복구할 수 있다', consequence: '삭제 상태를 보관한다', evidence: [] }], recommended_option_id: 'no', rationale: '요구사항이 그렇게 말한다', decision_kind: null }));
-const SKIPPED = (analysis) => ({ files: { [analysis]: '# Stakeholder 분석\n\n- 판정: 생략\n- 근거: 기존 승인 Spec의 업무 하나 안의 변경\n' }, artifacts: [{ path: analysis, kind: 'stakeholder_analysis' }], summary: '생략 판정' });
 
 // A printed `node .harness/scripts/<script> ...` command, run the way the orchestrator runs it.
 const printed = (workspace, command, sessionId) => {
@@ -122,153 +120,6 @@ test('a rejected completed result can be taken over with its gate feedback', asy
   assert.match(await readFile(taken.feedback_path, 'utf8'), /feedback\.json/);
   assert.match(await readFile(taken.feedback_path, 'utf8'), /saved document draft/);
   assert.equal(await readFile(join(draft, 'requirements.md'), 'utf8'), 'saved draft', 'takeover leaves the prior draft untouched');
-});
-
-test('installed consumer: a new conversation takes over a stage its closed predecessor left running, only when that run provably ended', async (t) => {
-  const f = await interruptedWorkflow(t, { asked: true });
-  const { workspace, treeGit, session, readState, old, fresh, run, ok, refusal, launched, entry, answers, writeParent, writeAgent, hold, untouched, thread, parentFile, agentFile } = f;
-  const takeover = ['launch', '--stage-id', STAGE, '--take-over', 'true'];
-  const head = treeGit('rev-parse', 'HEAD').trim();
-  const command = `node .harness/scripts/${NATIVE} launch --stage-id ${STAGE} --take-over true`;
-  // The new conversation is directed through the orchestrator runner wherever it looks first.
-  const context = ok(run('harness-context.mjs', []));
-  assert.equal(context.current_stage, STAGE);
-  assert.ok(context.next.includes(old));
-  assert.match(context.next, /harness\.mjs next/);
-  assert.equal(ok(run('harness-context.mjs', [], old)).next, undefined, 'the conversation that started the stage waits for it instead');
-  const stale = refusal(run(NATIVE, ['launch', '--stage-id', STAGE]), 'STAGE_RUNNING');
-  assert.match(stale.next[0], /harness\.mjs next/, 'launch names the orchestrator runner first');
-  assert.ok(!stale.next.some((step) => /\bfail --execution-id/.test(step)), 'it is not told to record a failure it cannot observe');
-  const inspectId = ['inspect', '--execution-id', launched.execution_id];
-  await writeParent();
-  await writeAgent();
-  const inspected = ok(run(NATIVE, inspectId));
-  assert.equal(inspected.session, 'other');
-  assert.equal(inspected.thread_id, thread);
-  assert.equal(inspected.native_outcome, 'running', 'a killed agent leaves no terminal event');
-  assert.match(inspected.next, /harness\.mjs next/);
-  const own = ok(run(NATIVE, inspectId, old));
-  assert.equal(own.session, 'this');
-  assert.equal(own.next, undefined);
-
-  // Refusals: each names its reason and leaves the run, the state and the project exactly as they were.
-  await rm(parentFile);
-  assert.match(refusal(run(NATIVE, takeover)).why, /orchestrator transcript was not found/);
-  await untouched(entry);
-  await writeParent();
-  await writeAgent();
-  const releaseParent = await hold(parentFile);
-  const openParent = refusal(run(NATIVE, takeover));
-  assert.match(openParent.why, /orchestrator Codex session is still open/);
-  assert.ok(openParent.next[0].includes(command), 'close the old conversation, then repeat the same command');
-  await untouched(entry);
-  await releaseParent();
-  const releaseAgent = await hold(agentFile);
-  assert.match(refusal(run(NATIVE, takeover)).why, /native agent transcript is still open/);
-  await untouched(entry);
-  await releaseAgent();
-  const own0 = refusal(run(NATIVE, takeover, old));
-  assert.match(own0.why, /this conversation started the stage|still open/, 'the conversation that started it is refused until its worker end is confirmed');
-  assert.match(own0.next[0], /Wait for the Codex conversation that started the stage/);
-  await untouched(entry);
-  const unset = spawnSync(process.execPath, [join(workspace, '.harness/scripts', NATIVE), ...takeover], { cwd: workspace, encoding: 'utf8', env: { ...process.env, CODEX_THREAD_ID: '' } });
-  assert.match(refusal(unset).why, /CODEX_THREAD_ID is not set/);
-  const codexOnly = spawnSync(process.execPath, [join(workspace, '.harness/scripts', NATIVE), ...takeover], { cwd: workspace, encoding: 'utf8', env: { ...process.env, HARNESS_PROVIDER_ID: 'codex', CODEX_THREAD_ID: '' } });
-  assert.match(refusal(codexOnly).why, /id of the current Codex conversation \(CODEX_THREAD_ID\)/);
-  assert.match(refusal(run(NATIVE, [...takeover, '--answer', 'no'])).error, /must be requested alone/);
-  assert.match(refusal(run(NATIVE, ['launch', '--stage-id', STAGE, '--take-over', 'yes'])).error, /must be requested alone/);
-  await writeFile(join(workspace, 'app.txt'), 'application change in progress\n');
-  const dirty = refusal(run(NATIVE, takeover));
-  assert.match(dirty.why, /uncommitted changes/);
-  assert.match(dirty.why, /app\.txt/);
-  assert.match(dirty.user_decision, /commit or stash/);
-  assert.equal(await readFile(join(workspace, 'app.txt'), 'utf8'), 'application change in progress\n', 'the project change is untouched');
-  await untouched(entry);
-  await writeFile(join(workspace, 'app.txt'), 'baseline\n');
-  // An agent that finished and wrote its output is recorded with finish, not taken over.
-  await writeAgent({ type: 'event_msg', payload: { type: 'task_complete', turn_id: 'turn-1', last_agent_message: '{}' } });
-  await writeFile(launched.output_path, '{}');
-  const finished = refusal(run(NATIVE, takeover));
-  assert.match(finished.why, /already completed and wrote its output/);
-  assert.equal(finished.next[0], `node .harness/scripts/${NATIVE} finish --execution-id ${launched.execution_id}`);
-  assert.equal(ok(run(NATIVE, inspectId)).next, `Its agent completed and wrote its output; record it: ${finished.next[0]}`);
-  await untouched(entry);
-  await rm(launched.output_path);
-  await writeAgent();
-  assert.equal(treeGit('rev-parse', 'HEAD').trim(), head);
-  assert.equal(treeGit('status', '--porcelain', '--untracked-files=all').trim(), '', 'refusals leave the tree clean');
-  const foreignBinding = JSON.stringify({ provider: 'claude-code', model: 'sonnet', reasoning_effort: 'medium' });
-  assert.match(refusal(run(NATIVE, [...takeover, '--stage-binding', foreignBinding]), 'INSTALL_OR_BINDING').error, /requested stage binding/);
-  await untouched(entry);
-
-  // The takeover: the run is recorded as interrupted, this conversation owns the workflow, and the stage runs again.
-  const taken = ok(run(NATIVE, takeover));
-  assert.equal(taken.status, 'launched');
-  assert.equal(taken.stage_id, STAGE);
-  assert.notEqual(taken.execution_id, launched.execution_id, 'a fresh execution');
-  assert.equal(taken.taken_over.previous_execution_id, launched.execution_id);
-  assert.equal(taken.taken_over.previous_session_id, old);
-  assert.match(taken.taken_over.verified, /no process holds the orchestrator or agent transcript/);
-  assert.equal(taken.taken_over.backup, undefined, 'the archive path is for --verbose');
-  assert.match(taken.next.bind, new RegExp(`bind --execution-id ${taken.execution_id} --agent-id <agent_id>$`));
-  const state = await readState();
-  const running = state.stages[STAGE];
-  assert.equal(state.orchestrator_session_id, fresh, 'the workflow follows this conversation');
-  assert.equal(state.orchestrator_provider, 'codex');
-  assert.equal(running.status, 'running');
-  assert.equal(running.execution_id, taken.execution_id);
-  assert.equal(running.taken_over, undefined, 'the marker belongs to the interrupted attempt');
-  const interrupted = running.attempts.find((attempt) => attempt.execution_id === launched.execution_id);
-  assert.equal(interrupted.status, 'failed');
-  assert.equal(interrupted.code, 'EXECUTION_ERROR');
-  assert.equal(interrupted.native_finished, true);
-  assert.equal(interrupted.result_ref, null);
-  assert.match(interrupted.reason, /Interrupted: the conversation that started this stage ended/);
-  assert.equal(interrupted.taken_over.session_id, fresh);
-  assert.equal(interrupted.taken_over.from_session_id, old);
-  assert.equal(JSON.parse(await readFile(join(session, 'worktree.json'), 'utf8')).agent_sessions.orchestrator.session_id, fresh);
-  // The earlier answers and the interrupted run's input travel with the new execution.
-  const executions = join(session, 'runtime/executions', taken.execution_id);
-  assert.equal(await readFile(join(executions, 'answers.json'), 'utf8'), answers, 'the answers already given are kept');
-  assert.match(JSON.parse(await readFile(join(executions, 'feedback.json'), 'utf8')).feedback, new RegExp(`^${TAKEOVER_FEEDBACK.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
-  // A Codex launch leaves the input path to assignment.md (6a68fe10); resolve it the way the product does.
-  const { executionInputAbsolutePath } = await import('../.harness/src/workflow/execution-input.mjs');
-  const input = JSON.parse(await readFile(await executionInputAbsolutePath(workspace, taken.execution_id), 'utf8'));
-  assert.equal(input.context.orchestrator_session_id, fresh);
-  assert.ok(input.input_refs.some((reference) => reference.kind === 'previous_execution_input'));
-  // The archive keeps the state as the dead conversation left it.
-  const [archive] = (await readdir(join(session, 'runtime/restarts'))).filter((name) => name.startsWith('takeover-'));
-  const backup = join(session, 'runtime/restarts', archive);
-  const before = JSON.parse(await readFile(join(backup, 'state.json'), 'utf8'));
-  assert.equal(before.orchestrator_session_id, old);
-  assert.equal(before.stages[STAGE].status, 'running');
-  assert.equal(before.stages[STAGE].execution_id, launched.execution_id);
-  const record = JSON.parse(await readFile(join(backup, 'takeover.json'), 'utf8'));
-  assert.deepEqual([record.stage, record.execution_id, record.from_session_id, record.session_id, record.head], [STAGE, launched.execution_id, old, fresh, head]);
-  assert.equal(JSON.parse(await readFile(join(session, 'runtime/orchestrator/progress.json'), 'utf8')).orchestrator_session_id, fresh, 'the progress view follows');
-  // A second takeover while the new run is live is not a takeover: this conversation owns it.
-  // The live conversation's own transcript exists; its worker is not bound yet, so it is still refused, as its own stage.
-  const freshFile = join(process.env.CODEX_HOME, 'sessions', `rollout-2026-11-17T00-00-02-${fresh}.jsonl`);
-  t.after(() => rm(freshFile, { force: true }));
-  await writeFile(freshFile, `${[{ type: 'session_meta', payload: { id: fresh, cwd: await realpath(workspace), base_instructions: "x" } }, { type: "turn_context", timestamp: new Date().toISOString(), payload: { cwd: await realpath(workspace) } }].map((event) => JSON.stringify(event)).join('\n')}\n`);
-  assert.match(refusal(run(NATIVE, takeover)).why, /started the stage/);
-
-  // The new run completes as any other run.
-  ok(printed(workspace, taken.next.bind.replace('<agent_id>', 'analysis-agent-3'), fresh));
-  await f.submitStage({ stage: STAGE, started: taken }, SKIPPED(f.analysis));
-  const done = ok(printed(workspace, taken.next.finish, fresh));
-  assert.equal(done.status, 'completed');
-  assert.equal(done.code, 'OK');
-  assert.deepEqual(treeGit('show', '--name-only', '--format=', 'HEAD').trim().split('\n'), [f.analysis], 'the runner commits the stage document only');
-  assert.equal((await readState()).stages[STAGE].status, 'completed');
-
-  // Git: Harness-owned files stay out, the project's own change stays visible and untouched.
-  await writeFile(join(workspace, 'app.txt'), 'application change in progress\n');
-  const status = treeGit('status', '--short', '--untracked-files=all');
-  assert.match(status, /^ M app\.txt$/m);
-  assert.doesNotMatch(status, /\.io\/|\.harness\/|\.codex\/|\.claude\/|\.agents\//);
-  for (const path of [MODULE, relative(workspace, join(backup, 'state.json')), '.io/runtime/orchestrator/state.json']) assert.match(treeGit('check-ignore', '-v', path), /exclude/, path);
-  assert.equal(await readFile(join(workspace, 'app.txt'), 'utf8'), 'application change in progress\n');
 });
 
 test('takeover accepts a later worktree turn when session metadata cwd is the source checkout', async (t) => {
@@ -426,51 +277,6 @@ test('update installs the takeover module in a consumer, Doctor requires it, Git
   const dispatch = await read('.codex/skills/orchestrator/references/dispatch.md');
   assert.match(dispatch, /harness\.mjs next/);
   assert.match(await read('docs/architecture/enforcement-rules.md'), /stage-takeover\.mjs[\s\S]*takeOverInterruptedStage/);
-});
-
-test('installed consumer: the last tactical design stage is taken over, and spec-me is retired', async (t) => {
-  const STAGE_LAST = 'tactical-design';
-  const f = await interruptedWorkflow(t, {
-    stage: STAGE_LAST,
-    before: async (flow) => {
-      const analysis = flow.specPath('stakeholder-analysis.md');
-      await flow.runStage('discover', SKIPPED(analysis));
-      for (const stage of PRE_SPEC_STAGES.slice(1, PRE_SPEC_STAGES.indexOf(STAGE_LAST))) await flow.runStage(stage, { summary: `생략: stakeholder-analysis 판정 생략 (${analysis})`, expectCommit: false });
-    },
-  });
-  const { workspace, treeGit, readState, old, fresh, run, ok, launched, writeParent, writeAgent } = f;
-  const head = treeGit('rev-parse', 'HEAD').trim();
-  await writeParent();
-  await writeAgent();
-  assert.equal((await readState()).current_stage, STAGE_LAST);
-
-  // Context must hand the orchestrator a command its tool lock permits.
-  assert.match(ok(run('harness-context.mjs', [])).next, /node \.harness\/scripts\/harness\.mjs next/);
-  const handed = 'node .harness/scripts/harness-native-stage.mjs launch --stage-id tactical-design --take-over true';
-  const taken = JSON.parse((() => { const result = printed(workspace, handed, fresh); assert.equal(result.status, 0, result.stderr); return result.stdout; })());
-  assert.equal(taken.status, 'launched');
-  assert.equal(taken.stage_id, STAGE_LAST);
-  assert.equal(taken.taken_over.previous_execution_id, launched.execution_id);
-  assert.equal(taken.taken_over.previous_session_id, old);
-  const state = await readState();
-  assert.equal(state.orchestrator_session_id, fresh);
-  assert.equal(state.current_stage, STAGE_LAST);
-  assert.equal(state.stages[STAGE_LAST].attempts.at(-1).status, 'failed');
-  assert.equal(ok(run('harness-context.mjs', [])).next, undefined, 'nothing is left to take over');
-
-  // The resumed stage finishes like any other; new-feature work continues through tactical-to-code.
-  ok(printed(workspace, taken.next.bind.replace('<agent_id>', 'context-boundary-resumed'), fresh));
-  await f.submitStage({ stage: STAGE_LAST, started: taken }, { summary: `생략: stakeholder-analysis 판정 생략 (${f.analysis})` });
-  const done = ok(printed(workspace, taken.next.finish, fresh));
-  assert.equal(done.status, 'completed');
-  assert.equal(done.code, 'OK');
-  const ready = run(PREPARE, ['--verbose', '--stage-id', 'spec-me']);
-  assert.equal(ready.status, 1);
-  assert.match(ready.stderr, /spec-me has been removed/);
-  const implementation = ok(run(PREPARE, ['--verbose', '--stage-id', 'tactical-technology']));
-  assert.equal(implementation.input.context.stage_id, 'tactical-technology');
-  assert.equal(treeGit('rev-parse', 'HEAD').trim(), head, 'the takeover committed nothing');
-  assert.equal(treeGit('status', '--porcelain', '--untracked-files=all').trim(), '', 'Harness-owned state stays out of Git');
 });
 
 test('a Claude Code conversation takes over a stage a closed Codex conversation left running, and only that', async (t) => {

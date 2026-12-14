@@ -17,9 +17,11 @@ Run the sections below in order in one execution: `domain-model`, `aggregate-des
 
 After each section, use the execution ID in your assignment with `--execution-id <execution_id>` and follow the [section self-check rule](../discover/GUIDE.md#how-this-stage-runs). A finding whose `owner_stage` names an earlier section of this stage is yours to fix now; one naming `requirements-fix` or `bounded-context` is returned as `owner_stage: requirements`. The finish runs every section's checks again on the whole document.
 
-`result.rule_coverage` is filled as the `domain-model` section says; the other sections' results go in the same single result. Submit a complete entry for every approved rule on every run, including retries: an earlier rejected attempt is not a completed result and cannot supply missing entries.
+`result.rule_coverage` is filled as the `domain-model` section says; the other sections' results go in the same single result. The first submission lists every approved rule. Every later submission, a retry or a rerun, lists only the rules whose model or method it changed, plus any rule a gate error names; Harness carries the rest from the latest earlier tactical-design output, including a rejected or failed one.
 
 ## Section `domain-model`
+
+모든 section에서 Value Object·Domain Service·Application Service·포트를 포함한 새 메서드 이름은 영어 camelCase로 쓴다. 이미 있는 이름은 바꾸지 않는다([작성 기준](../domain-model/references/template.md)).
 
 `bounded-context`가 확정한 요구사항을 BC별 도메인 모델로 옮긴다. [공통 절차](../domain-model/references/deepening.md)에 따라 입력의 준비 상태를 확인한 뒤 [전술 설계 템플릿](../domain-model/references/template.md)의 모델 표를 채운다.
 
@@ -36,7 +38,7 @@ After each section, use the execution ID in your assignment with `--execution-id
 
 이 단계는 [설계 해상도](../tactical-contract-review/references/design-granularity.md)에 머물고 나머지 세부는 구현으로 넘긴다.
 
-끝내기 전에 [하류 질문](../tactical-contract-review/references/downstream-needs.md)을 읽어 뒤 단계가 이 모델에서 물을 경로 질문에 스스로 답해 둔다.
+끝내기 전에 [checklist](../tactical-contract-review/references/checklist.md) 항목을 읽어 뒤 단계가 이 모델에서 물을 경로 질문에 스스로 답해 둔다.
 
 큰 계획 문서는 처음부터 끝까지 읽지 말고 [섹션 단위 읽기](../domain-model/references/scoped-reading.md)로 배정 범위만 읽는다.
 
@@ -74,7 +76,7 @@ On a rerun, reuse decisions only when their relevant requirements, model declara
 
 큰 계획 문서는 처음부터 끝까지 읽지 말고 [섹션 단위 읽기](../domain-model/references/scoped-reading.md)로 배정 범위만 읽는다.
 
-작성을 마치기 직전 [하류 질문](../tactical-contract-review/references/downstream-needs.md)의 질문에 이 문서만 읽고 답할 수 있는지 확인하고, 소유한 결정이 비어 있으면 채운다.
+작성을 마치기 직전 [checklist](../tactical-contract-review/references/checklist.md)(assignment의 `<checklist>` 블록) 항목에 이 문서만 읽고 답할 수 있는지 확인하고, 소유한 결정이 비어 있으면 채운다.
 
 ## Section `application-service`
 
@@ -96,7 +98,7 @@ On a rerun, reuse decisions only when their relevant requirements, model declara
 
 이 단계는 [설계 해상도](../tactical-contract-review/references/design-granularity.md)에 머물고 나머지 세부는 구현으로 넘긴다.
 
-완료 반환 전 단계: 설계를 읽으며 [하류 질문](../tactical-contract-review/references/downstream-needs.md)의 질문마다 답을 찾아 본다. 새 섹션이나 표는 더하지 않고, 빈 곳은 해당 AS 행·호출 순서에서 고치거나 소유 stage로 반환한다. 하류 질문이 묻기 전에 AS 행마다 직접 확인한다.
+완료 반환 전 단계: 설계를 읽으며 [checklist](../tactical-contract-review/references/checklist.md)(assignment의 `<checklist>` 블록) 항목마다 답을 찾아 본다. 새 섹션이나 표는 더하지 않고, 빈 곳은 해당 AS 행·호출 순서에서 고치거나 소유 stage로 반환한다. reviewer가 묻기 전에 AS 행마다 직접 확인한다.
 - 입력: 메서드 입력이 자기 호출·적용·저장 단계가 쓰는 대상(현재 visit·session·행위자 등)과, api/data가 결과를 저장하려고 필요로 할 맥락을 모두 담는가. 흐름에서만 쓰이고 입력에 없는 개념이 없는가.
 - 결과: 성공·거부·미완료 등 결과마다 기존 상태에 주는 영향과 저장 여부를 적었는가. 이 문장들끼리, 그리고 앞선 성공 뒤 나중 실패를 다루는 INV·AC와 모순되지 않는가(예: 이미 성공한 상태가 이후 실패에서 유지되는지 지워지는지).
 - 반환 전에 tactical-api와 tactical-data가 묻는 것을 이 문서만으로 답해 본다. 답이 막히면 완료로 반환하지 않는다.
@@ -124,7 +126,7 @@ On a rerun, reuse decisions only when their relevant requirements, model declara
 
 이 단계는 [설계 해상도](../tactical-contract-review/references/design-granularity.md)에 머물고 나머지 세부는 구현으로 넘긴다.
 
-통합 검토는 [하류 질문](../tactical-contract-review/references/downstream-needs.md)에 적힌 질문만 적용하고 그 밖의 이유로 되돌리지 않는다.
+통합 검토는 [checklist](../tactical-contract-review/references/checklist.md) 항목만 적용하고 그 밖의 이유로 되돌리지 않는다.
 
 큰 계획 문서는 처음부터 끝까지 읽지 말고 [섹션 단위 읽기](../domain-model/references/scoped-reading.md)로 배정 범위만 읽는다.
 

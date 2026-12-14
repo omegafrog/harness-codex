@@ -128,13 +128,13 @@ try {
     const { findExecutionInput } = await import('../../.harness/src/workflow/execution-input.mjs');
     const { input } = await findExecutionInput(root, executionId);
     if (input.skill !== 'interface' && !(input.skill === 'tactical-design' && input.context?.tactical_design_review_required === true)) throw new Error('Tactical contract reviewer belongs only to tactical-design or interface');
-    const { tacticalContractSnapshot } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
+    const { recordTacticalContractSnapshot } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
     let planSetId = input.context?.plan_set_id;
     if (!planSetId) {
       const { parseWorktreeRecord } = await import('../../.harness/src/workflow/worktrees.mjs');
       planSetId = await readFile(input.context?.worktree_ref || join(input.session_directory || '', 'worktree.json'), 'utf8').then((text) => parseWorktreeRecord(text).plan_set_id).catch(() => undefined);
     }
-    record.contract_snapshot = await tacticalContractSnapshot({ root, planSetId, executionId, mode: input.skill === 'tactical-design' ? 'design' : 'interface' });
+    record.contract_snapshot = await recordTacticalContractSnapshot({ root, planSetId, executionId, session, mode: input.skill === 'tactical-design' ? 'design' : 'interface' });
     if (await forkedTranscript(event.agent_transcript_path)) record.forked = true;
     if (event.agent_type === 'tactical_contract_reviewer' && event.hook_event_name === 'SubagentStart' && input.context?.tactical_contract_review_ledger === true) {
       // Harness, not the caller's prompt, hands the reviewer its documents, scope and the ids it must mark.
@@ -149,6 +149,10 @@ try {
       record.requirement_ids = assignment.requirement_ids;
       record.unchangeable_ids = assignment.unchangeable_ids;
       reviewerContext = tacticalReviewAssignmentText(assignment, assignmentPath);
+    }
+    if (event.agent_type === 'design_consistency_reviewer' && event.hook_event_name === 'SubagentStart') {
+      const { checklistBlock } = await import('../../.harness/src/workflow/stage-references.mjs');
+      reviewerContext = checklistBlock(root, 'design-consistency-review').join('\n') || null;
     }
     if (event.hook_event_name === 'SubagentStop') record.provenance_verified = input.context?.provider === 'claude-code' || await verifyTacticalReviewerTranscript(event, root);
   }

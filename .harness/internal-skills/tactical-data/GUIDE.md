@@ -56,7 +56,7 @@ model_tier: low_performance
 
 이 단계는 [설계 해상도](../tactical-contract-review/references/design-granularity.md)에 머물고 나머지 세부는 구현으로 넘긴다.
 
-되돌림 사유는 [하류 질문](../tactical-contract-review/references/downstream-needs.md)의 질문에 해당하는 빈틈으로 제한한다.
+되돌림 사유는 [checklist](../tactical-contract-review/references/checklist.md)(assignment의 `<checklist>` 블록) 항목에 해당하는 빈틈으로 제한한다.
 
 큰 계획 문서는 처음부터 끝까지 읽지 말고 [섹션 단위 읽기](../domain-model/references/scoped-reading.md)로 배정 범위만 읽는다.
 

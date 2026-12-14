@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MAX_INLINED_REFERENCE_BYTES, STAGE_REFERENCES, extractSections, referenceBlocks } from '../.harness/src/workflow/stage-references.mjs';
+import { CHECKLIST_PATH, MAX_CHECKLIST_BYTES, MAX_INLINED_REFERENCE_BYTES, STAGE_REFERENCES, checklistBlock, extractSections, referenceBlocks } from '../.harness/src/workflow/stage-references.mjs';
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..');
 const doc = '# T\n\nintro\n\n## A\n\na body\n\n### A1\n\na1 body\n\n## B\n\nb body\n\n```\n## C in fence\n```\n';
@@ -64,4 +65,14 @@ test('over the cap keeps only the path, a missing file is skipped, and an unlist
   await mkdir(dirname(join(root, diagrams)), { recursive: true });
   await writeFile(join(root, diagrams), '# D\n\nbody\n');
   assert.deepEqual(referenceBlocks(root, 'discover'), [`<reference path="${diagrams}">`, '# D\n\nbody', '</reference>']);
+});
+
+test('each stage gets its checklist rows within 4KB, whatever the reference cap', () => {
+  const rows = readFileSync(join(repo, CHECKLIST_PATH), 'utf8').split('\n').filter((line) => line.startsWith('| C-'));
+  const stages = new Set(rows.flatMap((line) => line.split('|')[2].trim().split(', ')));
+  for (const stage of stages) {
+    const bytes = Buffer.byteLength(checklistBlock(repo, stage).join('\n'));
+    assert.ok(bytes > 0 && bytes <= MAX_CHECKLIST_BYTES, `${stage}: ${bytes}`);
+  }
+  assert.deepEqual(checklistBlock(repo, 'to-ticket'), []);
 });

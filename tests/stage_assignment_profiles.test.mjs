@@ -9,6 +9,7 @@ import { transformSourceContent } from '../.harness/src/installer/transforms.mjs
 import { STAGE_CONTRACT } from '../.harness/src/installer/stage-contract.mjs';
 import { FRESH_AGENT_TYPES, HELPER_SKILLS, freshAgentDecision, helperBinding, helperSpawnBindings } from '../.harness/scripts/harness-fresh-agent.mjs';
 import { SOLO_STAGE_SKILLS, resolveSkillBinding, stageAgentProfile } from '../.harness/src/workflow/stage-runtime.mjs';
+import { checklistBlock } from '../.harness/src/workflow/stage-references.mjs';
 import { CODEX_ASSIGNMENT_BUDGET_CHARS, buildAssignment, inlineSchema, writeAssignmentFile } from '../.harness/src/workflow/stage-assignment.mjs';
 import { writeOutputSchema } from '../.harness/src/workflow/output-schema.mjs';
 import { spawnInstruction } from '../.harness/src/workflow/stage-cli.mjs';
@@ -113,6 +114,13 @@ test('the tactical-code prompt carries the implementation principle, leaves out 
   await writeFile(inputPath, JSON.stringify(input));
   await writeOutputSchema({ root: sourceRoot, input, prefix: 'runtime/executions/tactical-code-prompt', path: join(dir, 'return.schema.json'), provider: 'claude-code' });
   const launched = (stage_id, extra = {}) => ({ stage_id, execution_id: input.execution_id, guide: join(sourceRoot, '.harness/internal-skills/tactical-code/GUIDE.md'), input_path: inputPath, schema_path: join(dir, 'return.schema.json'), ...extra });
+  for (const stage of ['tactical-design', 'interface']) {
+    for (const provider of ['claude-code', 'codex']) {
+      const text = buildAssignment(sourceRoot, launched(stage), { provider });
+      assert.ok(text.includes(checklistBlock(sourceRoot, stage).join('\n')), `${stage} ${provider}`);
+      assert.match(text, /- C-TRACE: /);
+    }
+  }
   const code = buildAssignment(sourceRoot, launched('tactical-code'), { provider: 'claude-code' });
   assert.ok(!code.includes('REQUEST-TEXT-MARKER'), 'a ticket stage works from its ticket, not from the request text');
   assert.match(code, /<reference path="\.harness\/internal-skills\/implement\/references\/ponytail\.md">/);

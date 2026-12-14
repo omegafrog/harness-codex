@@ -8,7 +8,7 @@ import { mkdir, open } from 'node:fs/promises';
 import { isAbsolute, join, relative } from 'node:path';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { stripSkillDeclaration } from './skill-declaration.mjs';
-import { referenceBlocks } from './stage-references.mjs';
+import { checklistBlock, referenceBlocks } from './stage-references.mjs';
 
 // The result schema a worker needs while it asks nothing: the two large shapes it rarely uses are named and left in the file.
 // Stages that ask by design keep the question shape inline: the worker would otherwise spend a call reading it.
@@ -52,6 +52,7 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
   if (TICKET_DRIVEN_STAGES.has(launched.stage_id)) delete input.scope;
   const schema = inlineSchema(JSON.parse(readFileSync(launched.schema_path, 'utf8')));
   const references = referenceBlocks(root, launched.stage_id);
+  const checklist = checklistBlock(root, launched.stage_id);
   // The workspace root is written once; the files the prompt already includes are given relative to it.
   const inRoot = (path) => { const below = relative(root, path); return below && !below.startsWith('..') && !isAbsolute(below) ? below : path; };
   const lines = [
@@ -78,6 +79,7 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
     '', '<input>', JSON.stringify(input), '</input>',
     '', '<schema>', JSON.stringify(schema), '</schema>',
     ...(references.length ? ['', ...references] : []),
+    ...(checklist.length ? ['', ...checklist] : []),
     '', codex
       ? 'After your last document write, submit with the receive_command; make no tool call that does nothing (no `echo`, `true` or other no-op command) before it.'
       : 'After your last document write, your next output is the final JSON text itself, with no tool call in between (no `echo`, `true` or other no-op command); an empty Bash result means the write succeeded.',

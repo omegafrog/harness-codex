@@ -9,6 +9,8 @@ model_tier: implementation
 
 확정된 업무의 Use Case를 실제 모델과 포트 호출로 조합한다. [공통 절차](../domain-model/references/deepening.md)에 따라 입력의 준비 상태를 확인한 뒤 [템플릿](../domain-model/references/template.md)의 BC별 Application Service·사용 인터페이스를 채운다.
 
+새 메서드 이름은 영어 camelCase로 쓴다. 이미 있는 이름은 바꾸지 않는다([작성 기준](../domain-model/references/template.md)).
+
 1. 요구사항의 업무별 시나리오·규칙·예외·결과·이벤트 흐름, 적용된 사용자 답변, 모델의 메서드·책임·Aggregate, 관련 ADR과 Context Map의 방향·판단 소유자를 읽는다. 외부 시스템이 업무 전체를 소유하는 BIZ는 외부 시스템의 공개 메서드와 업무 연결로 표현한다.
 1-1. Use Case를 설계하기 전에 기존 동작에 붙는 요구사항 ID(`안에서`·`때`·`등록·게시 처리 중` 등)를 모은다. 라우트·컨트롤러·작업·핸들러를 검색하고 직접 읽어 기존 진입점을 확인하며 추측하지 않는다. [템플릿](../domain-model/references/template.md)의 `기존 진입점` 표를 채우고, 영향받는 각 AS의 호출 순서에 붙는 위치를 적는다(예: `AS-xx는 <진입점> 안에서 완료 전에 실행`). 기존 진입점이 요구 결과와 충돌하면(예: 요구는 준비 후 완료인데 코드는 먼저 게시) 임의로 고르지 않고 업무 결과 충돌로 소유 stage의 gap·질문으로 반환한다.
 2. 각 로컬 Use Case 메서드는 이름·입력 개념·결과 종류와 BIZ ID를 갖는다. 입력은 이름 붙은 개념, 결과는 이름 붙은 결과 종류로 적고 타입 있는 필드·매개변수는 쓰지 않는다. 번호가 있는 호출 순서로 도메인 메서드와 포트를 실제 이름의 업무 수준 호출로 부르되 저장소 호출과 매개변수를 하나씩 나열하지 않고, 규칙 거절, 예외, 외부·저장 실패 때의 반환·후속 행동을 명시한다. 해당 판단은 규칙 책임 표의 모델에게 유지한다. 필요한 모델이나 규칙이 없으면 가장 앞선 소유 stage로 돌아간다.
@@ -25,7 +27,7 @@ model_tier: implementation
 
 이 단계는 [설계 해상도](../tactical-contract-review/references/design-granularity.md)에 머물고 나머지 세부는 구현으로 넘긴다.
 
-완료 반환 전 단계: 설계를 읽으며 [하류 질문](../tactical-contract-review/references/downstream-needs.md)의 질문마다 답을 찾아 본다. 새 섹션이나 표는 더하지 않고, 빈 곳은 해당 AS 행·호출 순서에서 고치거나 소유 stage로 반환한다. 하류 질문이 묻기 전에 AS 행마다 직접 확인한다.
+완료 반환 전 단계: 설계를 읽으며 [checklist](../tactical-contract-review/references/checklist.md)(assignment의 `<checklist>` 블록) 항목마다 답을 찾아 본다. 새 섹션이나 표는 더하지 않고, 빈 곳은 해당 AS 행·호출 순서에서 고치거나 소유 stage로 반환한다. reviewer가 묻기 전에 AS 행마다 직접 확인한다.
 - 입력: 메서드 입력이 자기 호출·적용·저장 단계가 쓰는 대상(현재 visit·session·행위자 등)과, api/data가 결과를 저장하려고 필요로 할 맥락을 모두 담는가. 흐름에서만 쓰이고 입력에 없는 개념이 없는가.
 - 결과: 성공·거부·미완료 등 결과마다 기존 상태에 주는 영향과 저장 여부를 적었는가. 이 문장들끼리, 그리고 앞선 성공 뒤 나중 실패를 다루는 INV·AC와 모순되지 않는가(예: 이미 성공한 상태가 이후 실패에서 유지되는지 지워지는지).
 - 반환 전에 tactical-api와 tactical-data가 묻는 것을 이 문서만으로 답해 본다. 답이 막히면 완료로 반환하지 않는다.

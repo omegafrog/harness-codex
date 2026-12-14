@@ -12,7 +12,7 @@ const OPEN = '대상 없음';
 const resourceOf = (item) => item === '입력·출처' || item === '실패' ? '목록' : '전체';
 const BIZ = `### BIZ-01 월별 정산 (SD-01)
 
-- 상태: draft
+- 상태: fixed
 - 정상 시나리오:
   1. SC-01 담당자가 월별 정산 목록을 본다
 - 업무 규칙:
@@ -25,7 +25,7 @@ const BIZ = `### BIZ-01 월별 정산 (SD-01)
 `;
 const display = (empty = ['확정', 'INV-01']) => `\n### 6.5 업무 결정 점검\n\n| BIZ | 축 | 대상 | 판정 | 근거 |\n|---|---|---|---|---|\n${ITEMS.map((item) => `| BIZ-01 | ${item} | ${resourceOf(item)} | ${item === OPEN ? empty.join(' | ') : `확정 | ${item === '실패' ? 'EX-01' : 'INV-01'}`} |`).join('\n')}\n`;
 const NONE = '\n### 6.6 빈틈 검토\n\n없음 — 검토자가 실행됐고 남은 추측이 없다\n';
-const doc = (extra = '', empty) => `# 요구사항 명세\n\n## 2. 업무\n\n${BIZ}\n## 6. 공통\n\n### 6.1 범위·비목표\n\n- 포함: 정산\n${display(empty)}${extra || NONE}`;
+const doc = (extra = '', empty) => `# 요구사항 명세\n\n- 상태: fixed\n\n## 2. 업무\n\n${BIZ}\n## 6. 공통\n\n### 6.1 범위·비목표\n\n- 포함: 정산\n${display(empty)}${extra || NONE}`;
 const ROWS = ITEMS.map((item) => ({ biz: 'BIZ-01', axis: item, target: resourceOf(item), answered: true, why: '답한다' }));
 const FUTURE = '2999-01-01T00:00:00.000Z';
 

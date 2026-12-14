@@ -1,7 +1,7 @@
 import { readFile, writeFile, rm } from 'node:fs/promises';
 import { readStageDocument } from './stage-documents.mjs';
 import { sessionOutputPath } from './session-output.mjs';
-import { tacticalContractSnapshot } from './tactical-contract-review.mjs';
+import { reviewerFreshness, reviewerSnapshotNote } from './tactical-contract-review.mjs';
 
 // Read-only sweep over the frozen design documents. The reviewer lists places where two design statements disagree, cite the
 // wrong place, or fail to carry a recorded decision. The runner accepts a conflict only when every quoted sentence appears
@@ -102,9 +102,9 @@ async function freshReviewerOutput({ root, planSetId, executionId, draft }) {
   const stop = events[stopIndex];
   if (!stop) return fail('Run a fresh independent design_consistency_reviewer before completing interface.', 'MISSING');
   const start = events.slice(0, stopIndex).findLast((e) => e.event === 'SubagentStart' && e.agent_id === stop.agent_id);
-  if (!start || !start.agent_id || !start.session_id || start.session_id !== stop.session_id || start.forked || stop.forked || stop.provenance_verified !== true || !start.contract_snapshot || start.contract_snapshot !== stop.contract_snapshot) return fail('The design consistency reviewer was not fresh or the design changed during review; run it again.', 'UNVERIFIED');
-  const snapshot = await tacticalContractSnapshot({ root, planSetId, executionId: draft ? executionId : null });
-  if (snapshot !== stop.contract_snapshot) return fail('The design or source changed after the design consistency review; run it again before approval.', 'STALE');
+  if (!start || !start.agent_id || !start.session_id || start.session_id !== stop.session_id || start.forked || stop.forked || stop.provenance_verified !== true || !start.contract_snapshot || start.contract_snapshot !== stop.contract_snapshot) return fail(`The design consistency reviewer was not fresh or the design changed during review; run it again.${await reviewerSnapshotNote({ root, executionId, start, stop })}`, 'UNVERIFIED');
+  const { fresh, hashes } = await reviewerFreshness({ root, planSetId, executionId, draft, reviewed: stop.contract_snapshot });
+  if (!fresh) return fail(`The design or source changed after the design consistency review; run it again before approval.${await reviewerSnapshotNote({ root, executionId, stop, current: hashes })}`, 'STALE');
   return { ok: true, raw: stop.result };
 }
 

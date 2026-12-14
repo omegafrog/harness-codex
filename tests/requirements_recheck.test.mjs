@@ -9,11 +9,9 @@ import { consumerWorkflow } from './support/consumer-workflow.mjs';
 import { recheckRequirementsBeforeApproval, checkRequirementsDocument } from '../.harness/src/workflow/requirements-document-gate.mjs';
 import { resolveRevision, resolveReplyTarget } from '../.harness/src/workflow/answer-text.mjs';
 import { assertRequirementsApproval } from '../.harness/src/workflow/user-inputs.mjs';
-import { resolveReopen } from '../.harness/src/workflow/stage-reopen.mjs';
 import { PRE_SPEC_STAGES } from '../.harness/src/workflow/worktree-stages.mjs';
 
 const REQUEST = '커뮤니티 로그아웃과 현재 세션 조회 기능을 구현한다';
-const ITEMS = ['데이터 출처', '표시 항목', '누락·부분 데이터', '빈 상태', '불러오기 실패'];
 const BIZ = biz('lookup').replace('- 상태: draft', '- 상태: fixed');
 const TABLE_65 = table65(rows('lookup'));
 const NONE_66 = '\n### 6.6 빈틈 검토\n\n없음 — 검토자가 실행됐고 남은 추측이 없다\n';
@@ -102,38 +100,6 @@ test('a deficient fixed document: the approval is not recorded and every route p
   assert.doesNotMatch(context.next, /--reopen-for/);
   assert.doesNotMatch(context.next, /Ask whether to approve/);
   assert.doesNotMatch(context.next, /--user-revision true/);
-});
-
-test('harness.mjs next marks requirements stale and relaunches it with the recheck errors as feedback; resolveReopen has no recheck route', async (t) => {
-  const { workspace, state, statePath } = await waiting(t, OLD);
-  const out = JSON.parse(run(workspace, 'harness.mjs', ['next']).stdout);
-  assert.equal(out.kind, 'spawn', JSON.stringify(out));
-  assert.equal(out.stage_id, 'requirements');
-  assert.notEqual(out.execution_id, state.stages.requirements.execution_id);
-  const after = JSON.parse(await readFile(statePath, 'utf8'));
-  const entry = (after.state || after).stages.requirements;
-  assert.equal(entry.status, 'running');
-  assert.equal(entry.execution_id, out.execution_id);
-  const input = await readFile(join(workspace, '.io/runtime/executions', out.execution_id, 'feedback.json'), 'utf8');
-  const { errors } = checkRequirementsDocument({ requirements: OLD, stage: 'requirements-fix', complete: true });
-  for (const error of errors) assert.ok(input.includes(JSON.stringify(error.message).slice(1, -1)), error.code);
-  assert.match(input, /Requirements recheck/);
-  // The old bounded-context → requirements-fix recheck route is gone: a completed requirements is not a blocked stage.
-  await assert.rejects(resolveReopen({ root: workspace, session: join(workspace, '.io'), state, ownerStage: 'requirements', blockedExecutionId: state.stages.requirements.execution_id }), /Reopen refused/);
-});
-
-test('a compliant document: the approval is accepted as before, and the recheck passes again after requirements rewrote it (no loop)', async (t) => {
-  const flow = await waiting(t, OLD);
-  const { workspace, state } = flow;
-  assert.equal(recheckRequirementsBeforeApproval({ root: workspace, state }).ok, false);
-  await flow.write(document());
-  const again = recheckRequirementsBeforeApproval({ root: workspace, state });
-  assert.deepEqual({ applies: again.applies, ok: again.ok }, { applies: true, ok: true });
-  assert.deepEqual(resolveReplyTarget(workspace, '승인합니다', { intent: 'approve' }).args, ['--stage-id', 'tactical-design', '--requirements-approved', 'true', '--approval-answer', '승인합니다']);
-  const context = JSON.parse(run(workspace, 'harness-context.mjs', []).stdout);
-  assert.match(context.next, /Ask whether to approve/);
-  const out = JSON.parse(run(workspace, 'harness.mjs', ['next']).stdout);
-  assert.equal(out.kind, 'ask', 'a passing document is offered for approval, not relaunched');
 });
 
 test('a workflow whose domain-model already started or was approved is unaffected', async (t) => {

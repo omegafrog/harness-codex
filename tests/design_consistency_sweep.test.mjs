@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { conflictShapeProblem, decideSweep, designConsistencySweep, normalizeQuoteText, parseSweepOutput, verifyConflicts } from '../.harness/src/workflow/design-consistency-sweep.mjs';
-import { tacticalContractSnapshot } from '../.harness/src/workflow/tactical-contract-review.mjs';
+import { recordTacticalContractSnapshot, tacticalContractSnapshot } from '../.harness/src/workflow/tactical-contract-review.mjs';
 import { sessionOutputPath } from '../.harness/src/workflow/session-output.mjs';
 
 const API = 'docs/implementation/set/api.md';
@@ -83,6 +83,14 @@ async function fixture(conflicts, planSetId = 'set') {
   return { root, args: { root, planSetId, executionId: 'data', draft: false } };
 }
 
+test('the sweep reviewer is dispatched only documents that exist', async () => {
+  const { tacticalContractReviewDocuments } = await import('../.harness/src/workflow/tactical-contract-review.mjs');
+  const { root, args } = await fixture([]);
+  try {
+    assert.deepEqual(Object.keys(await tacticalContractReviewDocuments({ ...args, executionId: 'data' })), [API, DATA]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('an end-to-end sweep records one batched revision, then asks the user in round two, and resets on pass', async () => {
   const { root, args } = await fixture([conflict()]);
   try {
@@ -114,5 +122,19 @@ test('a reviewer output that is not exactly the conflicts object is refused as I
     const start = JSON.parse((await readFile(path, 'utf8')).split('\n')[0]);
     await writeFile(path, [start, stop].map(JSON.stringify).join('\n') + '\n');
     assert.equal((await designConsistencySweep(args)).reason, 'INVALID');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('a stale sweep review names the changed source and stage documents', async () => {
+  const { root, args } = await fixture([]);
+  try {
+    const snapshot = await recordTacticalContractSnapshot({ root, planSetId: 'set', executionId: 'data' });
+    const base = { session_id: 'session', agent_id: 'fresh', agent_type: 'design_consistency_reviewer', contract_snapshot: snapshot };
+    await writeFile(sessionOutputPath(root, 'runtime/executions/data/subagents.jsonl'), [{ ...base, event: 'SubagentStart' }, { ...base, event: 'SubagentStop', provenance_verified: true, result: JSON.stringify({ conflicts: [] }) }].map(JSON.stringify).join('\n') + '\n');
+    await writeFile(join(root, API), 'changed');
+    await writeFile(join(root, 'source.js'), 'two');
+    const result = await designConsistencySweep(args);
+    assert.equal(result.reason, 'STALE');
+    assert.match(result.message, /Changed paths - source: source\.js; other stage documents: docs\/implementation\/set\/api\.md\./);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

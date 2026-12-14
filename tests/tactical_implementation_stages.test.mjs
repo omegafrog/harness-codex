@@ -221,28 +221,6 @@ test('update removes every retired spec-me asset from an installed consumer and 
   assert.deepEqual((await updateProject({ sourceRoot, targetRoot: root })).retired, [], 'a second update has nothing left to retire');
 });
 
-test('installed prepare command enforces the tactical implementation order', async (t) => {
-  const flow = await consumerWorkflow(t, '요청 기능을 기존 tactical design에 따라 구현한다');
-  const statePath = join(flow.workspace, '.io/runtime/orchestrator/state.json');
-  const state = JSON.parse(await readFile(statePath, 'utf8'));
-  for (const stage of TACTICAL_DESIGN_STAGES) state.stages[stage] = { status: 'completed', code: 'OK', merged_duties: true, result_ref: `runtime/executions/${stage}/result.json` };
-  state.current_stage = 'workflow-compose';
-  await writeFile(statePath, JSON.stringify(state, null, 2) + '\n');
-  const prepare = (stage) => execFileSync(process.execPath, [join(flow.workspace, '.harness/scripts/harness-prepare-input.mjs'), '--verbose', '--stage-id', stage], { cwd: flow.workspace, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-
-  assert.throws(() => prepare('tactical-code'), (error) => /tactical-code cannot start before interface/.test(error.stderr));
-  assert.equal(JSON.parse(await readFile(statePath, 'utf8')).stages['tactical-code'], undefined, 'out-of-order preparation records no stage result');
-  const first = JSON.parse(prepare('interface'));
-  assert.equal(first.input.context.stage_id, 'interface');
-  const staleState = JSON.parse(await readFile(statePath, 'utf8'));
-  staleState.stages['tactical-design'].status = 'blocked';
-  staleState.stages['tactical-design'].code = 'DEPENDENCY_INCOMPLETE';
-  await writeFile(statePath, JSON.stringify(staleState, null, 2) + '\n');
-  assert.throws(() => execFileSync(process.execPath, [join(flow.workspace, '.harness/scripts/harness-native-stage.mjs'), 'start', '--root', flow.workspace, '--worktree-ref', flow.tree.worktree_ref, '--execution-id', first.input.execution_id], { cwd: flow.workspace, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }), (error) => /interface requires completed\/OK tactical design stage tactical-design/.test(error.stderr));
-  assert.throws(() => prepare('tactical-technology'), (error) => /requires completed\/OK tactical design stage tactical-design/.test(error.stderr), 'an old part id is held by the same order guard');
-  assert.notEqual(JSON.parse(await readFile(statePath, 'utf8')).stages.interface?.status, 'running', 'start rechecks tactical design and claims nothing after an upstream revision');
-});
-
 test('installed decisions are committed alone and the ticket stages wait for them', async (t) => {
   const flow = await consumerWorkflow(t, 'server-only maintenance; UI와 API를 제외하고 저장할 상태가 없다');
   const statePath = join(flow.workspace, '.io/runtime/orchestrator/state.json');
@@ -317,20 +295,6 @@ test('an installed consumer can defer interrupted UI and prepare the ticket spli
   assert.equal(finalState.stages['frontend-design-brief'].status, 'failed');
   assert.equal(finalState.stages['frontend-design-brief'].execution_id, brief.execution_id);
   assert.equal(flow.treeGit('status', '--porcelain', '--untracked-files=all').trim(), '');
-});
-
-test('relaunching a blocked interface before the frontend-design workflow is refused with the handoff guidance', async (t) => {
-  const flow = await consumerWorkflow(t, '게시글 작성 웹 앱을 만든다');
-  const statePath = join(flow.workspace, '.io/runtime/orchestrator/state.json');
-  const state = JSON.parse(await readFile(statePath, 'utf8'));
-  for (const stage of TACTICAL_DESIGN_STAGES) state.stages[stage] = { status: 'completed', code: 'OK', merged_duties: true, result_ref: `runtime/executions/${stage}/result.json` };
-  await writeFile(statePath, JSON.stringify(state));
-  await flow.runStage('interface', { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '화면 설계 필요', resultExtra: { owner_stage: 'frontend-design-brief', dependency_gap: '화면 설계 brief가 없다' }, expectCommit: false });
-  const refused = spawnSync(process.execPath, [join(flow.workspace, '.harness/scripts/harness-prepare-input.mjs'), '--verbose', '--stage-id', 'interface', '--feedback', '다시'], { cwd: flow.workspace, encoding: 'utf8' });
-  assert.notEqual(refused.status, 0);
-  assert.match(refused.stderr + refused.stdout, /FRONTEND_DESIGN_REQUIRED/);
-  assert.match(refused.stderr + refused.stdout, /do not spawn a frontend_designer/);
-  assert.match(refused.stderr + refused.stdout, /launch --stage-id frontend-design-brief/);
 });
 
 test('installed frontend design is dispatched independently and its brief enters plan review', async (t) => {

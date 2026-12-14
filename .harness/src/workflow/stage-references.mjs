@@ -85,3 +85,20 @@ export function referenceBlocks(root, stage, { limit = MAX_INLINED_REFERENCE_BYT
   }
   return bytes > limit ? [] : blocks;
 }
+
+// The checklist shared by the stage writer and the reviewers. It is not a `<reference>`: the reference cap and the Codex
+// downgrade never drop it; a test keeps each stage's block within MAX_CHECKLIST_BYTES.
+export const MAX_CHECKLIST_BYTES = 4 * 1024;
+export const CHECKLIST_PATH = `${SKILLS}/tactical-contract-review/references/checklist.md`;
+
+// -> the `<checklist>` block lines of a stage (its rules and rows); [] when the file is missing or no row names the stage.
+export function checklistBlock(root, stage) {
+  const file = join(root, CHECKLIST_PATH);
+  if (!existsSync(file)) return [];
+  const text = readFileSync(file, 'utf8');
+  const rows = text.split('\n').filter((line) => line.startsWith('| C-')).map((line) => line.split('|').slice(1, -1).map((cell) => cell.trim()))
+    .filter(([, stages]) => stages.split(', ').includes(stage))
+    .map(([id, , question, enforced, deferred]) => `- ${id}: ${question} (enforced by ${enforced}; DEFERRED: ${deferred})`);
+  if (!rows.length) return [];
+  return [`<checklist path="${CHECKLIST_PATH}">`, extractSections(text, ['^## Rules']), ...rows, '</checklist>'];
+}

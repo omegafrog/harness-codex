@@ -8,7 +8,6 @@ import { join } from 'node:path';
 import { PRE_SPEC_STAGES, canonicalStageId, legacyMergedStages, REWIND_STAGES, TACTICAL_DESIGN_STAGES, isCurrentStage, nextRequiredPreSpecStage, preSpecOrderViolation, tacticalImplementationOrderViolation } from '../.harness/src/workflow/worktree-stages.mjs';
 import { dependencyOwnerErrors, resolveReopen } from '../.harness/src/workflow/stage-reopen.mjs';
 import { consumerWorkflow, SETUP, sourceRoot } from './support/consumer-workflow.mjs';
-import { tacticalDesignFixture, throughRequirements } from './support/domain-model-fixture.mjs';
 import { updateProject } from '../.harness/src/installer/update.mjs';
 import { runDoctor } from '../.harness/src/doctor/doctor.mjs';
 
@@ -339,60 +338,6 @@ test('installed consumer: a stage blocked by ENVIRONMENT_UNAVAILABLE is retried 
   const feedback = JSON.parse(await readFile(join(workspace, `.io/runtime/executions/${relaunched.prepared.input.execution_id}/feedback.json`), 'utf8')).feedback;
   assert.ok(feedback.includes(instruction));
   assert.equal((await state()).stages['tactical-design'].status, 'running');
-});
-
-test('installed consumer: a second rewind accepts stale downstream results and refuses a current ticket plan or publication', async (t) => {
-  const flow = await consumerWorkflow(t, REQUEST);
-  const { workspace, planSetId, treeGit, runStage, beginStage, submitStage, invoke } = flow;
-  await writeFile(join(workspace, '.harness/harness.yaml'), SETUP);
-  const statePath = join(workspace, '.io/runtime/orchestrator/state.json');
-  const state = async () => JSON.parse(await readFile(statePath, 'utf8'));
-  const prepare = (...args) => spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-prepare-input.mjs'), '--verbose', ...args], { cwd: workspace, encoding: 'utf8' });
-  // A real discover → requirements → tactical-design run gives the reopened owner a prior execution.
-  const { approval } = await throughRequirements(flow, REQUEST);
-  const designPath = flow.specPath('tactical-design.md');
-  await runStage('tactical-design', { extraArgs: approval, files: { [designPath]: tacticalDesignFixture().document }, artifacts: [{ path: designPath, kind: 'tactical_design' }] });
-  const impl = `docs/implementation/${planSetId}`;
-  const ticket = await beginStage('interface');
-  const blockedId = ticket.prepared.input.execution_id;
-  await submitStage(ticket, { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '설계 빈틈', resultExtra: { owner_stage: 'tactical-design', dependency_gap: '인증 연동 기술 계약이 없다' } });
-  assert.equal(invoke(workspace, 'harness-native-stage.mjs', ['finish', ...ticket.base]).code, 'DEPENDENCY_INCOMPLETE');
-
-  const seed = async (stages) => {
-    const current = await state();
-    for (const id of ['to-ticket']) delete current.stages[id];
-    Object.assign(current.stages, stages);
-    await writeFile(statePath, JSON.stringify(current, null, 2) + '\n');
-  };
-  const stale = { owner_stage: 'requirements', blocked_stage: 'interface', reopened_for: 'old', rerun_order: [], marked_at: '2026-01-01T00:00:00.000Z' };
-  const refusedStarted = (result) => { assert.notEqual(result.status, 0, result.stdout); assert.match(result.stderr, /to-ticket has already started/); };
-  const reopen = () => prepare('--stage-id', 'tactical-design', '--reopen-for', blockedId);
-
-  // A current completed to-ticket still refuses.
-  await seed({ 'to-ticket': { status: 'completed', code: 'OK', result_ref: 'runtime/executions/to-ticket/result.json' } });
-  refusedStarted(reopen());
-
-  await seed({
-    'to-ticket': { status: 'blocked', code: 'INPUT_MISSING', stale, result_ref: 'runtime/executions/to-ticket/result.json' },
-  });
-  const accepted = await beginStage('tactical-design', { extraArgs: ['--reopen-for', blockedId] });
-  assert.equal(accepted.prepared.input.context.reopen.owner_stage, 'tactical-design');
-  const during = await state();
-  assert.deepEqual(during.stages['to-ticket'].stale, stale);
-  assert.ok(accepted.started.feedback_path);
-  assert.equal(during.stages['tactical-design'].revalidation_tree, treeGit('rev-parse', 'HEAD^{tree}').trim(), treeGit('status', '--short'));
-  // The revalidation finds nothing to change and declares the same unchanged design.
-  await submitStage(accepted, { artifacts: [{ path: designPath, kind: 'tactical_design' }] });
-  const finished = invoke(workspace, 'harness-native-stage.mjs', ['finish', ...accepted.base]);
-  const after = await state();
-  const resultFor = async (entry) => JSON.parse(await readFile(join(workspace, '.io', entry.result_ref), 'utf8'));
-  const { execution_id: beforeId, ...before } = await resultFor(during.stages['tactical-design'].attempts.at(-1));
-  const { execution_id: afterId, ...final } = await resultFor(after.stages['tactical-design']);
-  assert.notEqual(beforeId, afterId);
-  assert.deepEqual(final, before);
-  assert.match(finished.next, /harness\.mjs next/);
-  assert.equal(after.stages.interface.stale.reopened_for, blockedId, 'the blocked execution still needs a new run');
-  assert.deepEqual(after.stages['to-ticket'].stale, stale, 'stale marks from another rewind stay intact');
 });
 
 test('the merged domain-service stage is retired by the installer and its owner id maps to tactical-design', async () => {

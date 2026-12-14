@@ -5,7 +5,7 @@
 ## 진입과 재개
 
 - 입력의 `context.workspace.preflight.valid`가 `false`이면 그 `reason`으로 차단한다. 요구사항·이해관계자 분석·전술 설계·프로젝트 문서의 경로와 존재 여부는 `context.workspace.documents`를 그대로 쓴다.
-- `stakeholder-analysis.md`가 `판정: 생략`이면 근거 경로와 함께 `completed / OK`를 반환한다. `requirements.md`가 없거나 `상태: fixed`가 아니면 `blocked / INPUT_MISSING`을 반환한다.
+- `stakeholder-analysis.md`가 `판정: 생략`이면 근거 경로와 함께 `completed / OK`를 반환한다. `requirements.md`가 없거나 `상태: fixed`가 아니면 `blocked / DEPENDENCY_INCOMPLETE`를 `owner_stage: requirements`로 반환하고, `dependency_gap`에 현재 `상태` 행(문서가 없으면 그 경로)을 인용한다. 사용자에게 묻지 않는다.
 - 재개 시 이전 결과, 이미 작성된 설계와 실제 승인 답변을 읽고 빠진 작업부터 이어간다. `context.user_revision`은 지정된 요소만 수정한다. 형식 이동은 [구형 문서 절차](template.md#구형-문서)를 따른다. 예전 문서명 `domain-model.md`의 경로 이전은 실행기가 담당한다.
 - 운영 중 사용자 요구의 범위를 추가하지 않는다. 모든 요소는 기존 `BIZ`, `INV`, `EX` 또는 `AC`에 추적돼야 한다. 범위 추가는 사용자가 요구사항 단계에서 결정한다.
 
@@ -34,7 +34,7 @@
 <a id="pre-submit-check"></a>
 ## 제출 전 검사
 
-`node .harness/scripts/harness-domain-model-check.mjs --workspace-root <absolute workspace root>`는 문서의 `checkWorkspaceTacticalDesign` 검사만 실행하며 제출 결과의 `rule_coverage`는 확인하지 않는다. `tactical-design`은 제출할 결과 JSON을 `--result <result JSON path>`로 함께 전달해 전체 규칙 범위도 검사한다. 실행 중인 stage의 초안을 읽으며, 결과 JSON의 `errors[].owner_stage`가 소유 stage다. 단계는 `completed / OK`를 반환하기 전에 이 검사를 실행하고, 자기 stage가 소유한 finding을 같은 실행 안에서 고친 뒤 다시 실행한다. 앞선 stage가 소유한 finding은 `blocked / DEPENDENCY_INCOMPLETE`와 `result.owner_stage`로 위 반환 규칙을 따른다. 뒤 stage가 소유한 finding(아직 쓰지 않은 문서 포함)은 이 단계가 고치지 않는다. 검사 명령은 판정을 바꾸지 않으며 실행기 gate가 최종 판정이다.
+`node .harness/scripts/harness-domain-model-check.mjs --workspace-root <absolute workspace root>`는 문서의 `checkWorkspaceTacticalDesign` 검사만 실행하며 제출 결과의 `rule_coverage`는 확인하지 않는다. `tactical-design`은 제출할 결과 JSON을 `--result <result JSON path>`로 함께 전달해 전체 규칙 범위도 검사한다. 이때 실행기 gate와 같은 방식으로 이전 출력의 항목을 이어 붙여 판정하며 `carry_source`가 원천 실행 id다. 실행 중인 stage의 초안을 읽으며, 결과 JSON의 `errors[].owner_stage`가 소유 stage다. 단계는 `completed / OK`를 반환하기 전에 이 검사를 실행하고, 자기 stage가 소유한 finding을 같은 실행 안에서 고친 뒤 다시 실행한다. 앞선 stage가 소유한 finding은 `blocked / DEPENDENCY_INCOMPLETE`와 `result.owner_stage`로 위 반환 규칙을 따른다. 뒤 stage가 소유한 finding(아직 쓰지 않은 문서 포함)은 이 단계가 고치지 않는다. 검사 명령은 판정을 바꾸지 않으며 실행기 gate가 최종 판정이다.
 
 <a id="relaunch-after-a-block"></a>
 ## 최종 검증과 차단 후 재개

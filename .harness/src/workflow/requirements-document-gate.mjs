@@ -284,6 +284,20 @@ function legacyGapErrors({ older, lines }) {
   return errors;
 }
 
+// The requirements stage (and the former bounded-context stage, its last part) is the one that fixes the document, before the
+// user approval, which never writes 상태. So its completion needs `상태: fixed` in the header and in every BIZ. requirements-fix
+// keeps the document `draft` and is not checked; a skipped analysis (판정: 생략) writes nothing and is exempt.
+function notFixedErrors({ lines, analysis }) {
+  if (stakeholderAnalysisSkipped(lines.join('\n')) || (analysis !== null && stakeholderAnalysisSkipped(analysis))) return [];
+  const end = lines.findIndex((line) => /^##[ \t]/.test(line));
+  const header = /^- 상태\s*[:：](.*)$/m.exec(lines.slice(0, end < 0 ? lines.length : end).join('\n'))?.[1];
+  const states = [['header', header], ...bizBlocks(lines).map((block) => [block.id, block.fields.get('상태')])];
+  return states.filter(([, value]) => clean(value ?? '') !== 'fixed').map(([id, value]) => ({
+    code: 'REQUIREMENTS_NOT_FIXED', id, owner_stage: WORKTREE_STAGE.REQUIREMENTS,
+    message: `requirements.md ${id} has ${value === undefined ? 'no `상태` line' : `\`상태: ${value.trim()}\``}. The requirements stage completes only with \`상태: fixed\` in the header and in every BIZ: pass the confirmation gate, then set it.`,
+  }));
+}
+
 export function checkRequirementsDocument({ requirements, stage, complete = false, analysis = null, allowLegacy = false }) {
   const errors = [];
   const lines = outsideFences(requirements);
@@ -358,6 +372,7 @@ export function checkRequirementsDocument({ requirements, stage, complete = fals
       errors.push({ code: 'BIZ_ALLOCATION_MALFORMED', id: context, message: `${context} allocates \`${cell}\`, which is not an ascending BIZ range with one prefix and the same zero-padding. List the ids or write BIZ-04~06.`, owner_stage: WORKTREE_STAGE.REQUIREMENTS });
     }
   }
+  if (complete && (stage === WORKTREE_STAGE.REQUIREMENTS || stage === WORKTREE_STAGE.BOUNDED_CONTEXT)) errors.push(...notFixedErrors({ lines, analysis }));
   return { ok: errors.length === 0, errors };
 }
 

@@ -54,3 +54,5 @@ Freeze가 읽는 표의 열 이름은 `항목 | 판정 | 결정·근거`다. `ru
 이 단계는 [설계 해상도](../tactical-contract-review/references/design-granularity.md)에 머물고 나머지 세부는 구현으로 넘긴다.
 
 큰 계획 문서는 처음부터 끝까지 읽지 말고 [섹션 단위 읽기](../domain-model/references/scoped-reading.md)로 배정 범위만 읽는다.
+
+완료 반환 전에 assignment의 `<checklist>` 블록([checklist](../tactical-contract-review/references/checklist.md)) 항목에 답한다. 그 밖의 이유로는 되돌리지 않는다.

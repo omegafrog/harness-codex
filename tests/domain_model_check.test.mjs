@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkTacticalDesign, parseRequirements, parseTables } from '../.harness/scripts/harness-domain-model-check.mjs';
 import { writeOutputSchema } from '../.harness/src/workflow/output-schema.mjs';
 import { TACTICAL_DESIGN_STAGES } from '../.harness/src/workflow/worktree-stages.mjs';
-import { CONTEXT_DESIGN_MARKER, FINAL_TACTICAL_STAGE, TacticalGateError, assertTacticalDesignGate, checkRuleCoverage, mergeRuleCoverage, checkWorkspaceTacticalDesign, evaluateTacticalDesignGate, gateFailureInstruction, stakeholderAnalysisSkipped } from '../.harness/src/workflow/domain-model-gate.mjs';
+import { CONTEXT_DESIGN_MARKER, FINAL_TACTICAL_STAGE, TacticalGateError, assertTacticalDesignGate, checkRuleCoverage, mergeRuleCoverage, loadCarriedCoverage, readContextDesign, checkWorkspaceTacticalDesign, evaluateTacticalDesignGate, gateFailureInstruction, stakeholderAnalysisSkipped } from '../.harness/src/workflow/domain-model-gate.mjs';
 import { READ_ONLY_DOCUMENT, READ_ONLY_REQUIREMENTS, REQUIREMENTS, STATELESS_DOCUMENT, STATELESS_REQUIREMENTS, templateDocument as loadTemplate, upTo } from './support/domain-model-fixture.mjs';
 
 const sourceRoot = fileURLToPath(new URL('../', import.meta.url));
@@ -81,23 +81,23 @@ test('domain-model section: every BIZ maps to a model or an external-system mark
 
 test('aggregate-design section: every INV and EX has an enforcing behaviour of any form', async () => {
   const document = await templateDocument();
-  failing(change(document, '| INV-02 | 게시글 | `게시글.삭제()` | Aggregate 안 |\n', ''), 'RULE_NO_ENFORCEMENT', AGGREGATE_DESIGN);
-  for (const empty of ['', '-', '없음', '없음 — 아직 정하지 않았다']) failing(change(document, '| INV-02 | 게시글 | `게시글.삭제()` |', `| INV-02 | 게시글 | ${empty} |`), 'RULE_NO_ENFORCEMENT', AGGREGATE_DESIGN);
+  failing(change(document, '| INV-02 | 게시글 | `게시글.remove()` | Aggregate 안 |\n', ''), 'RULE_NO_ENFORCEMENT', AGGREGATE_DESIGN);
+  for (const empty of ['', '-', '없음', '없음 — 아직 정하지 않았다']) failing(change(document, '| INV-02 | 게시글 | `게시글.remove()` |', `| INV-02 | 게시글 | ${empty} |`), 'RULE_NO_ENFORCEMENT', AGGREGATE_DESIGN);
   // Any non-empty form enforces it: a method (whether or not the Aggregate lists it), a Value Object rule, a Domain Service, an external system.
-  passes(change(document, '| INV-02 | 게시글 | `게시글.삭제()` |', '| INV-02 | 게시글 | `게시글.숨기기()` |'));
-  passes(change(document, '| INV-01 | 게시글 | `게시글.작성()` |', '| INV-01 | 게시글 | Value Object: 본문.검증() |'));
-  passes(change(document, '| INV-01 | 게시글 | `게시글.작성()` |', '| INV-01 | - | Value Object: 본문 |'));
+  passes(change(document, '| INV-02 | 게시글 | `게시글.remove()` |', '| INV-02 | 게시글 | `게시글.숨기기()` |'));
+  passes(change(document, '| INV-01 | 게시글 | `게시글.create()` |', '| INV-01 | 게시글 | Value Object: 본문.검증() |'));
+  passes(change(document, '| INV-01 | 게시글 | `게시글.create()` |', '| INV-01 | - | Value Object: 본문 |'));
   passes(change(document, '| EX-01 | - | 외부 시스템: 인증 시스템 |', '| EX-01 | - | 인증 시스템이 거절한다 |'));
-  passes(change(document, '| INV-01 | 게시글 | `게시글.작성()` |', '| INV-01 | 게시글 | Domain Service |'));
+  passes(change(document, '| INV-01 | 게시글 | `게시글.create()` |', '| INV-01 | 게시글 | Domain Service |'));
   // One row naming several rules enforces each of them.
-  passes(change(change(document, '| INV-01 | 게시글 | `게시글.작성()` | Aggregate 안 |\n', ''), '| INV-02 | 게시글 | `게시글.삭제()` |', '| INV-01, INV-02 | 게시글 | `게시글.작성()`, `게시글.삭제()` |'));
+  passes(change(change(document, '| INV-01 | 게시글 | `게시글.create()` | Aggregate 안 |\n', ''), '| INV-02 | 게시글 | `게시글.remove()` |', '| INV-01, INV-02 | 게시글 | `게시글.create()`, `게시글.remove()` |'));
   // The table is found by its key columns: the Aggregate and scope columns are optional.
-  passes(change(document, '| 요구 | Aggregate | 강제 행위 | 일관성 범위 |\n|---|---|---|---|\n| INV-01 | 게시글 | `게시글.작성()` | Aggregate 안 |\n| INV-02 | 게시글 | `게시글.삭제()` | Aggregate 안 |\n| INV-03 | 게시글, 신고 | `게시글.삭제()`, `신고.닫기()` | CON-01 |\n| INV-04 | 신고 | Domain Service | Aggregate 안 |\n| EX-01 | - | 외부 시스템: 인증 시스템 | Aggregate 안 |', '| 요구 | 강제 행위 |\n|---|---|\n| INV-01 | `게시글.작성()` |\n| INV-02 | `게시글.삭제()` |\n| INV-03 | `게시글.삭제()`, `신고.닫기()` |\n| INV-04 | Domain Service |\n| EX-01 | 외부 시스템: 인증 시스템 |'));
+  passes(change(document, '| 요구 | Aggregate | 강제 행위 | 일관성 범위 |\n|---|---|---|---|\n| INV-01 | 게시글 | `게시글.create()` | Aggregate 안 |\n| INV-02 | 게시글 | `게시글.remove()` | Aggregate 안 |\n| INV-03 | 게시글, 신고 | `게시글.remove()`, `신고.close()` | CON-01 |\n| INV-04 | 신고 | Domain Service | Aggregate 안 |\n| EX-01 | - | 외부 시스템: 인증 시스템 | Aggregate 안 |', '| 요구 | 강제 행위 |\n|---|---|\n| INV-01 | `게시글.create()` |\n| INV-02 | `게시글.remove()` |\n| INV-03 | `게시글.remove()`, `신고.close()` |\n| INV-04 | Domain Service |\n| EX-01 | 외부 시스템: 인증 시스템 |'));
 });
 
 test('aggregate-design section: a rule that spans Aggregates cites a consistency decision of kind 즉시 or 최종 whose source is not an agent proposal alone', async () => {
   const document = await templateDocument();
-  const spanning = '| INV-03 | 게시글, 신고 | `게시글.삭제()`, `신고.닫기()` | CON-01 |';
+  const spanning = '| INV-03 | 게시글, 신고 | `게시글.remove()`, `신고.close()` | CON-01 |';
   const source = '| 최종 | 분리: 게시글이 삭제된 뒤 신고를 닫는다. 삭제는 신고가 닫히기를 기다리지 않는다 | answers.json `<question_id>` |';
   const decided = (text) => change(document, source, source.replace('answers.json `<question_id>`', text));
   // No decision: the scope names none, names one that 2.3 does not declare, and no decision lists the rule either.
@@ -106,7 +106,7 @@ test('aggregate-design section: a rule that spans Aggregates cites a consistency
   assert.match(unknown.errors.find((error) => error.code === 'CROSS_AGGREGATE_NO_DECISION').message, /cites CON-09, which section 2\.3 does not declare/);
   // A decision that lists the rule is cited too, from either side; the rule may name one Aggregate when its decision names more.
   passes(change(document, spanning, spanning.replace('CON-01', 'Aggregate 안')));
-  passes(change(document, spanning, '| INV-03 | 게시글 | `게시글.삭제()` | CON-01 |'));
+  passes(change(document, spanning, '| INV-03 | 게시글 | `게시글.remove()` | CON-01 |'));
   // The kind is 즉시 or 최종, in any markup.
   failing(change(document, '| 게시글, 신고 | - | 최종 |', '| 게시글, 신고 | - | 거의 즉시 |'), 'DECISION_KIND_INVALID', AGGREGATE_DESIGN);
   failing(change(document, '| 게시글, 신고 | - | 최종 |', '| 게시글, 신고 | - | |'), 'DECISION_KIND_INVALID', AGGREGATE_DESIGN);
@@ -120,7 +120,7 @@ test('aggregate-design section: a rule that spans Aggregates cites a consistency
   // Only the decisions that a rule cites are judged, and a decision that no rule cites needs nothing.
   passes(change(document, '\n\n`일관성`은', '\n| CON-02 | INV-01 | 게시글 | - | 아무거나 | - | |\n\n`일관성`은'));
   // A rule inside one Aggregate needs no decision at all, and the optional read-only column may be absent.
-  passes(change(change(document, spanning, '| INV-03 | 게시글 | `게시글.삭제()` | Aggregate 안 |'), '| CON-01 | INV-03 |', '| CON-01 | INV-02 |'));
+  passes(change(change(document, spanning, '| INV-03 | 게시글 | `게시글.remove()` | Aggregate 안 |'), '| CON-01 | INV-03 |', '| CON-01 | INV-02 |'));
   passes(change(document, '| CON | 규칙 | 걸친 Aggregate | 조회 전용 Aggregate | 일관성 |', '| CON | 규칙 | 걸친 Aggregate | 일관성 |').replace('|---|---|---|---|---|---|---|\n| CON-01 | INV-03 | 게시글, 신고 | - | 최종 |', '|---|---|---|---|---|---|\n| CON-01 | INV-03 | 게시글, 신고 | 최종 |'));
 });
 
@@ -163,7 +163,7 @@ test('context-boundary integration section: Saga and Outbox appear only on a row
 test('contextual DDD judgement is no gate finding: it stays with the stage guides and the reviews', async () => {
   const document = await templateDocument();
   const post = '| 게시글 | 커뮤니티 | 게시글 | 게시글 ID | 게시글, 본문 |';
-  const report = '| 신고 | 신고 | 신고 | 신고 ID | 신고 | `신고.접수()`, `신고.닫기()` | 대상은 게시글 ID로만 가진다 |\n';
+  const report = '| 신고 | 신고 | 신고 | 신고 ID | 신고 | `신고.submit()`, `신고.close()` | 대상은 게시글 ID로만 가진다 |\n';
   const ds = /^\| DS-01 .*\n/m.exec(document)[0];
   const mutations = {
     'Root is not an Entity': change(document, post, '| 게시글 | 커뮤니티 | 본문 | 게시글 ID | 게시글, 본문 |'),
@@ -171,12 +171,12 @@ test('contextual DDD judgement is no gate finding: it stays with the stage guide
     'an Entity in two Aggregates': change(document, '| 신고 | 신고 | 신고 | 신고 ID | 신고 |', '| 신고 | 신고 | 신고 | 신고 ID | 게시글 |'),
     'a duplicated model and an invalid kind': change(change(document, '| 신고 | Entity | 신고 |', '| 신고 | Entity | 커뮤니티 | 한 번 더 | accepted-target | BIZ-03 |\n| 신고 | Entity | 신고 |'), '| 본문 | Value Object |', '| 본문 | Value Obj |'),
     'an Aggregate member that section 1 does not declare': change(document, post, '| 게시글 | 커뮤니티 | 게시글 | 게시글 ID | 게시글, 첨부 |'),
-    'a Value Object enforcement that names an unrelated model': change(change(document, '| INV-01 | 게시글 | `게시글.작성()` |', '| INV-01 | 신고 | Value Object: 신고.검증() |'), '| EX-01 | - | 외부 시스템: 인증 시스템 |', '| EX-01 | - | 외부 시스템: 신고 |'),
-    'a rule row that lists other Aggregates than its owner': change(document, '| INV-02 | 게시글 | `게시글.삭제()` |', '| INV-02 | 신고 | `신고.접수()` |'),
+    'a Value Object enforcement that names an unrelated model': change(change(document, '| INV-01 | 게시글 | `게시글.create()` |', '| INV-01 | 신고 | Value Object: 신고.검증() |'), '| EX-01 | - | 외부 시스템: 인증 시스템 |', '| EX-01 | - | 외부 시스템: 신고 |'),
+    'a rule row that lists other Aggregates than its owner': change(document, '| INV-02 | 게시글 | `게시글.remove()` |', '| INV-02 | 신고 | `신고.submit()` |'),
     'a rule whose decision lists another rule': change(document, '| CON-01 | INV-03 |', '| CON-01 | INV-02 |'),
-    'a rule row that names an Aggregate that 2.1 lacks': change(document, '| INV-02 | 게시글 | `게시글.삭제()` |', '| INV-02 | 쓰레기 | `게시글.삭제()` |'),
+    'a rule row that names an Aggregate that 2.1 lacks': change(document, '| INV-02 | 게시글 | `게시글.remove()` |', '| INV-02 | 쓰레기 | `게시글.remove()` |'),
     'a requirement that requirements.md does not have': change(document, '| INV-04 | 신고 | 신고 | 같은 회원의 같은 글 신고를 막는다 |\n', '| INV-04 | 신고 | 신고 | 같은 회원의 같은 글 신고를 막는다 |\n| INV-09 | 신고 | 신고 | 없는 규칙이다 |\n'),
-    'a Domain Service that is missing, redundant, empty or unknown': [document.replace(ds, ''), change(document, '| 신고 | INV-04 | `중복 신고 판정.판정()` |', '| 신고 | INV-01 | `중복 신고 판정.판정()` |'), change(document, '| 신고 | INV-04 | `중복 신고 판정.판정()` |', '| 신고 | - | - |'), change(document, '| 신고 | INV-04 |', '| 신고 | INV-77 |')],
+    'a Domain Service that is missing, redundant, empty or unknown': [document.replace(ds, ''), change(document, '| 신고 | INV-04 | `중복 신고 판정.judge()` |', '| 신고 | INV-01 | `중복 신고 판정.judge()` |'), change(document, '| 신고 | INV-04 | `중복 신고 판정.judge()` |', '| 신고 | - | - |'), change(document, '| 신고 | INV-04 |', '| 신고 | INV-77 |')],
     'a section 3 that says nothing': document.replace(/\| DS \| 이름 \|[\s\S]*?(?=\n\nDomain Service는)/, ''),
     'a business activity with no Application Service': change(document, '| 신고 | BIZ-03 |', '| 신고 | BIZ-09 |'),
     'a missing transaction boundary or an unknown consistency in it': [change(document, '| T1: 게시글 | 게시글 | 없음 |\n| AS-02', '| | 게시글 | 없음 |\n| AS-02'), change(document, '| T2: 신고 (CON-01) |', '| T2: 신고 (CON-09) |')],
@@ -393,6 +393,38 @@ test('pre-submit command checks the submitted coverage as well as the document',
   assert.deepEqual(JSON.parse(run().stdout).errors.filter((error) => error.code.startsWith('RULE_COVERAGE_')), []);
 });
 
+test('the carry source is the latest earlier output, also a rejected one, and the pre-submit command agrees with the gate', async (t) => {
+  const design = `# 전술 설계\n\n${CONTEXT_DESIGN_MARKER}\n\n## BC catalog\n\n| 모델 | 종류 | 식별자 | 필드·구성 값 | 메서드 | 업무 |\n|---|---|---|---|---|---|\n| List | Entity | id | id: ListId | add(item: Item) → List<br>close() → List | 관리 |\n| Lookup | Entity | id | id: ItemId | find(id: ItemId) → Item | 조회 |\n`;
+  const root = await planSetWorkspace(t, { 'requirements.md': COVERAGE_REQUIREMENTS, 'tactical-design.md': design });
+  assert.equal(spawnSync('git', ['init', '-q', root]).status, 0);
+  const session = join(root, '.io');
+  const put = async (path, value) => { await mkdir(dirname(join(session, path)), { recursive: true }); await writeFile(join(session, path), JSON.stringify(value)); };
+  const schema = { properties: { result: { properties: { rule_coverage: {} } } } };
+  await put('runtime/executions/now/return.schema.json', schema);
+  await put('runtime/executions/old/result.json', { rule_coverage: [entry('INV-001', 'gone')] });
+  await put('runtime/executions/rejected/output.json', { status: 'completed', result: { rule_coverage: COMPLETE_COVERAGE } });
+  const stages = { 'tactical-design': { execution_id: 'now', status: 'running', attempts: [
+    { execution_id: 'old', status: 'completed', result_ref: 'runtime/executions/old/result.json' }, { execution_id: 'rejected', status: 'failed' }] } };
+  const load = () => loadCarriedCoverage({ root, session_directory: session, stages, executionId: 'now' });
+  assert.deepEqual(await load(), { execution_id: 'rejected', coverage: COMPLETE_COVERAGE });
+  await put('runtime/orchestrator/state.json', { current_stage: 'tactical-design', stages });
+  await put('worktree.json', { schema_version: 1, worktree_id: '123e4567-e89b-12d3-a456-426614174000', plan_set_id: 'set', state: 'active', branch: 'b', workspace: root, common: join(root, '.git'), return_root: root, session_directory: session });
+  await put('submission.json', { result: { rule_coverage: null } });
+  const run = () => JSON.parse(spawnSync(process.execPath, [SCRIPT, '--workspace-root', root, '--result', join(session, 'submission.json')], { encoding: 'utf8', env: { ...process.env, HARNESS_STAGE_EXECUTION_ID: '' } }).stdout);
+  const gate = async () => evaluateTacticalDesignGate({ root, input: { skill: 'tactical-design', execution_id: 'now', session_directory: session, context: { plan_set_id: 'set' } },
+    envelope: { ...completed, result: { rule_coverage: mergeRuleCoverage({ requirements: COVERAGE_REQUIREMENTS, coverage: null, previous: (await load()).coverage, contexts: readContextDesign(design) }) } } });
+  const coverageErrors = (verdict) => verdict.errors.filter((error) => error.code.startsWith('RULE_COVERAGE_')).map((error) => [error.code, error.id]);
+  const checked = run();
+  assert.equal(checked.carry_source, 'rejected');
+  assert.deepEqual(coverageErrors(checked), []);
+  assert.deepEqual(coverageErrors(await gate()), []);
+  // the running execution's own snapshot is newer than any earlier run
+  await put('runtime/executions/now/rule-coverage.json', { rule_coverage: [entry('INV-001', 'gone'), ...COMPLETE_COVERAGE.slice(1)] });
+  assert.equal(run().carry_source, 'now');
+  assert.deepEqual(coverageErrors(run()), [['RULE_COVERAGE_MISSING', 'INV-001']]);
+  assert.deepEqual(coverageErrors(await gate()), coverageErrors(run()));
+});
+
 test('rule coverage binds every approved rule to one method its model declares', () => {
   assert.deepEqual(coverageCheck(COMPLETE_COVERAGE), []);
 });
@@ -476,8 +508,13 @@ test('a rerun carries the rules it leaves out from the previous coverage before 
   assert.deepEqual(merged.filter((item) => item.rule_id === 'INV-001'), own);
   assert.deepEqual(merged.map((item) => item.rule_id).sort(), ['EX-001', 'INV-001', 'INV-002']);
   assert.deepEqual(check(merged), []);
-  // a carried entry whose method was removed is still reported
-  assert.deepEqual(check(merge(null, [entry('INV-001', 'gone'), ...COMPLETE_COVERAGE.slice(1)])), [['RULE_COVERAGE_METHOD_UNKNOWN', 'INV-001']]);
+  // a carried entry whose method the current document no longer declares is dropped, so its rule is missing
+  const stale = mergeRuleCoverage({ requirements: COVERAGE_REQUIREMENTS, coverage: null, previous: [entry('INV-001', 'gone'), ...COMPLETE_COVERAGE.slice(1)], contexts: COVERAGE_CONTEXTS });
+  assert.deepEqual(check(stale), [['RULE_COVERAGE_MISSING', 'INV-001']]);
+  // when no earlier entry survives (all methods renamed), one full submission passes again
+  const renamed = COMPLETE_COVERAGE.map((item) => ({ ...item, method: 'old' }));
+  assert.equal(mergeRuleCoverage({ requirements: COVERAGE_REQUIREMENTS, coverage: null, previous: renamed, contexts: COVERAGE_CONTEXTS }), null);
+  assert.deepEqual(check(mergeRuleCoverage({ requirements: COVERAGE_REQUIREMENTS, coverage: COMPLETE_COVERAGE, previous: renamed, contexts: COVERAGE_CONTEXTS })), []);
   // without a previous result the old behaviour holds
   assert.equal(merge(null, null), null);
   assert.deepEqual(check(merge(null, [])), [['RULE_COVERAGE_MISSING', 'INV-001, INV-002, EX-001']]);

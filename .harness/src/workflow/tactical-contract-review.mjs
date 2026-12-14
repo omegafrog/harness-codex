@@ -8,6 +8,7 @@ import { sessionOutputPath } from './session-output.mjs';
 import { canonicalStageId } from './worktree-stages.mjs';
 import { publicationDone } from './runner-publication.mjs';
 import { readContextDesign, clean, names } from './domain-model-gate.mjs';
+import { checklistBlock } from './stage-references.mjs';
 
 const exec = promisify(execFile);
 const digest = (v) => createHash('sha256').update(v).digest('hex');
@@ -48,7 +49,8 @@ export function tacticalContractDocuments(planSetId) {
   return [`docs/specs/${planSetId}/requirements.md`, `docs/specs/${planSetId}/tactical-design.md`, `docs/specs/${planSetId}/domain-model.md`, `docs/implementation/${planSetId}/technology.md`, `docs/implementation/${planSetId}/api.md`, `docs/implementation/${planSetId}/data.md`, `docs/implementation/${planSetId}/ui.md`, `docs/implementation/${planSetId}/ui-handoff.md`, 'CONTEXT.md', 'CONTEXT-MAP.md'];
 }
 
-// The absolute file each reviewed document is read from (the draft when the execution has one, else the canonical file), or null when the draft deletes it.
+// The absolute file each reviewed document is read from (the draft when the execution has one, else the canonical file).
+// Only documents that exist are listed, so a reviewer never reports an absent legacy one. The snapshot still hashes the full list.
 // A reviewer handed these paths reads the bytes the snapshot hashes.
 // Mode `design` (a tactical-design execution) reads only the documents that stage owns; later documents exist on a reopen but are stale.
 const DESIGN_OWNERS = ['requirements', 'domain-model', 'aggregate-design', 'application-service', 'context-boundary'];
@@ -58,11 +60,19 @@ export function tacticalDesignReviewDocuments(planSetId) {
 
 export async function tacticalContractReviewDocuments({ root, planSetId, executionId, mode = 'interface' }) {
   const documents = {};
-  for (const path of mode === 'design' ? tacticalDesignReviewDocuments(planSetId) : tacticalContractDocuments(planSetId)) documents[path] = await resolveStageDocument(root, path, executionId);
+  for (const path of mode === 'design' ? tacticalDesignReviewDocuments(planSetId) : tacticalContractDocuments(planSetId)) {
+    const file = await resolveStageDocument(root, path, executionId);
+    if (file !== null && await lstat(file).then(() => true, (error) => { if (error.code === 'ENOENT') return false; throw error; })) documents[path] = file;
+  }
   return documents;
 }
 
-export async function tacticalContractSnapshot({ root, planSetId, executionId = null, mode = 'interface', includeFrontendBrief = true }) {
+export async function tacticalContractSnapshot(args) {
+  return digest(JSON.stringify(await tacticalContractHashes(args)));
+}
+
+// The per-path hashes behind the snapshot digest.
+async function tacticalContractHashes({ root, planSetId, executionId = null, mode = 'interface', includeFrontendBrief = true }) {
   const docs = mode === 'design' ? tacticalDesignReviewDocuments(planSetId) : tacticalContractDocuments(planSetId);
   const hashes = {};
   for (const path of docs) {
@@ -99,7 +109,64 @@ export async function tacticalContractSnapshot({ root, planSetId, executionId = 
   const { stdout } = await exec('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root, encoding: 'buffer', maxBuffer: 16 * 1024 * 1024 });
   const files = [...new Set(stdout.toString().split('\0').filter(Boolean))].filter((path) => (!/^(?:docs|\.harness|\.codex|\.claude|\.io)\//.test(path) || /^docs\/adr\//.test(path)) && !['CONTEXT.md', 'CONTEXT-MAP.md'].includes(path)).sort();
   for (const path of files) hashes[`source:${path}`] = await sourceHash(root, path);
-  return digest(JSON.stringify(hashes));
+  return hashes;
+}
+
+const snapshotMapPath = (executionId, snapshot) => `runtime/executions/${executionId}/review-snapshots/${snapshot}.json`;
+
+// Documents that the execution currently reads from its own drafts (including drafted deletions) rather than the workspace.
+async function draftedDocuments(root, hashes, executionId) {
+  const own = join(root, '.io/runtime/executions', executionId, '/');
+  const drafted = [];
+  for (const path of Object.keys(hashes).filter((key) => !/^(?:source|ui):/.test(key))) {
+    const file = await resolveStageDocument(root, path, executionId);
+    if (file === null || file.startsWith(own)) drafted.push(path);
+  }
+  return drafted;
+}
+
+// The reviewer's snapshot digest, with its per-path map kept in the execution directory so a later rejection can name paths.
+export async function recordTacticalContractSnapshot({ root, planSetId, executionId, mode = 'interface', session = null }) {
+  const hashes = await tacticalContractHashes({ root, planSetId, executionId, mode });
+  const snapshot = digest(JSON.stringify(hashes));
+  const relative = snapshotMapPath(executionId, snapshot);
+  if (session) await (await import('../eval/case-workspace.mjs')).assertWorkspaceTarget(session, relative);
+  const target = session ? join(session, relative) : sessionOutputPath(root, relative);
+  await mkdir(dirname(target), { recursive: true, mode: 0o700 });
+  await writeFile(target, `${JSON.stringify({ hashes, drafts: await draftedDocuments(root, hashes, executionId) })}\n`, { mode: 0o600 });
+  return snapshot;
+}
+
+const PATHS_PER_GROUP = 20;
+
+// Explains a rejection only; the freshness decision compares the digests. `current` is a hash map or a recorded snapshot digest.
+async function changedPathsNote({ root, executionId, reviewed, current }) {
+  const load = (snapshot) => /^[a-f0-9]{64}$/.test(snapshot || '') ? readFile(sessionOutputPath(root, snapshotMapPath(executionId, snapshot), { create: false }), 'utf8').then(JSON.parse).catch(() => null) : null;
+  const before = await load(reviewed);
+  const after = typeof current === 'string' ? await load(current) : { hashes: current, drafts: await draftedDocuments(root, current, executionId) };
+  if (!before || !after) return ' Changed paths are unavailable: no per-path map was recorded for the reviewed snapshot.';
+  const drafts = new Set([...before.drafts, ...after.drafts]);
+  const groups = { "this execution's drafts": [], source: [], 'other stage documents': [] };
+  for (const key of [...new Set([...Object.keys(before.hashes), ...Object.keys(after.hashes)])].sort()) {
+    if (before.hashes[key] === after.hashes[key]) continue;
+    if (key.startsWith('source:')) groups.source.push(key.slice(7));
+    else if (key.startsWith('ui:')) groups["this execution's drafts"].push(key.slice(3));
+    else groups[drafts.has(key) ? "this execution's drafts" : 'other stage documents'].push(key);
+  }
+  const listed = Object.entries(groups).filter(([, paths]) => paths.length).map(([name, paths]) => `${name}: ${paths.slice(0, PATHS_PER_GROUP).join(', ')}${paths.length > PATHS_PER_GROUP ? ` (+${paths.length - PATHS_PER_GROUP} more)` : ''}`);
+  return ` Changed paths - ${listed.join('; ')}.`;
+}
+
+// The rejection text for a reviewer binding that failed (UNVERIFIED) or no longer matches the inputs (STALE).
+export async function reviewerSnapshotNote({ root, executionId, start, stop, current = null }) {
+  if (current) return changedPathsNote({ root, executionId, reviewed: stop.contract_snapshot, current });
+  if (start?.contract_snapshot && stop.contract_snapshot && start.contract_snapshot !== stop.contract_snapshot) return changedPathsNote({ root, executionId, reviewed: start.contract_snapshot, current: stop.contract_snapshot });
+  return ' No changed path was detected; the reviewer session, freshness or provenance check failed.';
+}
+
+export async function reviewerFreshness({ root, planSetId, executionId, draft, mode, reviewed }) {
+  const hashes = await tacticalContractHashes({ root, planSetId, executionId: draft ? executionId : null, mode });
+  return { fresh: digest(JSON.stringify(hashes)) === reviewed, hashes };
 }
 
 // Only a fresh review of byte-identical previously approved inputs may reuse the
@@ -150,7 +217,7 @@ export async function tacticalContractReview({ root, planSetId, executionId, dra
   const stop = events[stopIndex];
   if (!stop) return fail(`Run a fresh independent tactical_contract_reviewer before completing this stage. harness-contract-review.mjs is not the tactical review path.`, 'MISSING');
   const start = events.slice(0, stopIndex).findLast((e) => e.event === 'SubagentStart' && e.agent_id === stop.agent_id);
-  if (!start || !start.agent_id || !start.session_id || start.session_id !== stop.session_id || start.forked || stop.forked || stop.provenance_verified !== true || !start.contract_snapshot || start.contract_snapshot !== stop.contract_snapshot) return fail('The independent reviewer was not fresh or the reviewed design/source changed during review; run it again.', 'UNVERIFIED');
+  if (!start || !start.agent_id || !start.session_id || start.session_id !== stop.session_id || start.forked || stop.forked || stop.provenance_verified !== true || !start.contract_snapshot || start.contract_snapshot !== stop.contract_snapshot) return fail(`The independent reviewer was not fresh or the reviewed design/source changed during review; run it again.${await reviewerSnapshotNote({ root, executionId, start, stop })}`, 'UNVERIFIED');
   let review; try { review = JSON.parse(stop.result); } catch { return fail('The independent reviewer returned invalid JSON; run it again.'); }
   // Executions prepared before the coverage ledger keep the two-key shape.
   const { ledger, mode } = await executionReviewInfo(root, executionId);
@@ -159,12 +226,12 @@ export async function tacticalContractReview({ root, planSetId, executionId, dra
   if (!review || Object.keys(review).sort().join(',') !== (ledger ? legacyLedger ? 'checked,findings,verdict' : 'checked,findings,traces,verdict' : 'findings,verdict') || !['pass', 'revise'].includes(review.verdict) || !Array.isArray(review.findings) || review.findings.some((finding) => !validTacticalFinding(finding, owners))) return fail('The independent reviewer returned an invalid verdict; run it again.');
   const unresolvedFindings = review.findings.filter((finding) => findingCategory(finding) !== 'nonblocking');
   if ((review.verdict === 'pass' && unresolvedFindings.length) || (review.verdict === 'revise' && !unresolvedFindings.length)) return fail('The independent reviewer returned a verdict inconsistent with its blocking or needs-verification findings.');
-  const snapshot = await tacticalContractSnapshot({ root, planSetId, executionId: draft ? executionId : null, mode });
+  const { fresh, hashes } = await reviewerFreshness({ root, planSetId, executionId, draft, mode, reviewed: stop.contract_snapshot });
   if (ledger) {
     const incomplete = ledgerProblem(review, start);
     if (incomplete) return fail(`The reviewer's coverage ledger is incomplete: ${incomplete} Run a fresh reviewer again.`, 'INCOMPLETE');
   }
-  if (snapshot !== stop.contract_snapshot) return fail('The design or source changed after the independent review; run it again before approval.', 'STALE');
+  if (!fresh) return fail(`The design or source changed after the independent review; run it again before approval.${await reviewerSnapshotNote({ root, executionId, stop, current: hashes })}`, 'STALE');
   // Scope records are advisory only: the snapshot freshness check remains the hard gate.
   // Design and interface reviews keep independent records because they review different document sets.
   if (mode === 'design') await recordTacticalDesignReview({ root, planSetId, executionId, contractSnapshot: stop.contract_snapshot, reviewId: `${stop.agent_id}:${stop.session_id}:${digest(stop.result)}`, verdict: review.verdict, findings: review.findings, at: stop.timestamp || new Date().toISOString() }).catch(() => {});
@@ -241,7 +308,8 @@ export async function tacticalReviewAssignment({ root, planSetId, executionId, m
   const previous = scope.previous_findings.map((_, index) => `P${index + 1}`);
   const required_ids = [...new Set([...required, ...previous])];
   const output_contract = mode === 'design' ? TACTICAL_DESIGN_REVIEW_OUTPUT_CONTRACT : TACTICAL_REVIEW_OUTPUT_CONTRACT;
-  return { documents, scope, required_ids, unchangeable_ids: [...new Set(unchangeable)], requirement_ids, output_contract };
+  const checklist = checklistBlock(root, mode === 'design' ? 'tactical-design' : 'interface').join('\n');
+  return { documents, scope, required_ids, unchangeable_ids: [...new Set(unchangeable)], requirement_ids, checklist, output_contract };
 }
 
 export const TACTICAL_REVIEW_OUTPUT_CONTRACT = 'Reply with exactly one JSON object as your final message, no prose, no code fence: {"verdict":"pass"|"revise","findings":[{"category":"blocking"|"needs_verification"|"nonblocking","owner_stage":"<one of: requirements, domain-model, aggregate-design, application-service, context-boundary, tactical-design, tactical-technology, tactical-ui, tactical-api, tactical-data, interface>","summary":"<finding or follow-up in Korean>","evidence":"<source path and exact section/symbol; state what was and was not verified>","rationale":"<why this category is correct and its consequence>"}],"checked":[{"id":"<required id>","result":"ok"|"gap"|"unchanged"}],"traces":[{"requirement_id":"<required BIZ id>","path":"<requirement -> AS/caller -> port/provider -> persistence or delivered result>","evidence":"<short exact document/code path and anchor>"}]}. checked has exactly one entry per required id; traces has exactly one grounded end-to-end path per required requirement_id. Do not stop at the first gap: inspect every requirement and every AS/port and connect each requirement to its caller, provider and persisted/delivered outcome. Cite exact document sections and source symbols; unknown facts stay unknown and require needs_verification with checked result gap. A blocking finding is a confirmed contract violation. A needs_verification finding means required behavior cannot yet be established and always blocks completion. A nonblocking finding is a follow-up not required by the approved contract; explain why it does not block and do not mark its required id gap. Verdict revise is required when any blocking or needs_verification finding exists or any id is gap. Verdict pass is allowed only with no gap, complete traces and nonblocking findings only. "unchanged" is allowed only in an incremental review for ids of sections outside changed_sections, never for previous findings. Do not add any other keys.';
@@ -254,7 +322,7 @@ export function tacticalReviewAssignmentText(assignment, path) {
   const designFollowup = assignment.scope.mode === 'design' && assignment.scope.previous_findings?.length
     ? 'For every prior finding, explicitly re-check whether it is resolved against current documents and changed downstream impact. If it remains, investigate the premise behind the earlier finding and the attempted correction; state the evidence and why the prior approach did not resolve it. Do not treat repetition as proof that the finding is invalid. Also inspect the complete current design for newly discovered serious gaps, including outside changed_sections.'
     : '';
-  return `Harness assignment for this tactical_contract_reviewer (it wins over the caller's prompt; also saved at ${path}).\nread these draft documents: ${JSON.stringify(assignment.documents)}\nscope: ${JSON.stringify(assignment.scope)}\nrequired_ids (one checked entry each): ${JSON.stringify(assignment.required_ids)}\nrequirement_ids (one end-to-end trace each): ${JSON.stringify(assignment.requirement_ids || [])}\nunchanged is allowed only for: ${JSON.stringify(assignment.scope.mode === 'incremental' ? assignment.unchangeable_ids : [])}\n${designFollowup}\n${assignment.output_contract}`;
+  return `Harness assignment for this tactical_contract_reviewer (it wins over the caller's prompt; also saved at ${path}).\nread these draft documents: ${JSON.stringify(assignment.documents)}\nscope: ${JSON.stringify(assignment.scope)}\nrequired_ids (one checked entry each): ${JSON.stringify(assignment.required_ids)}\nrequirement_ids (one end-to-end trace each): ${JSON.stringify(assignment.requirement_ids || [])}\nunchanged is allowed only for: ${JSON.stringify(assignment.scope.mode === 'incremental' ? assignment.unchangeable_ids : [])}\n${designFollowup}\n${assignment.checklist ? `${assignment.checklist}\n` : ''}${assignment.output_contract}`;
 }
 
 // The findings of the latest independent review of an execution, without the freshness checks: the runner uses them only to

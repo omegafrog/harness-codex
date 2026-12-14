@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, rm, readFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { assertCurrentTacticalContractReview, sectionDigests, tacticalContractReview, tacticalContractReviewScope, tacticalContractSnapshot, unchangedDesignRecheck } from '../.harness/src/workflow/tactical-contract-review.mjs';
+import { assertCurrentTacticalContractReview, recordTacticalContractSnapshot, sectionDigests, tacticalContractDocuments, tacticalContractReview, tacticalContractReviewScope, tacticalContractSnapshot, unchangedDesignRecheck } from '../.harness/src/workflow/tactical-contract-review.mjs';
 import { writeExecutionInput } from '../.harness/src/workflow/execution-input.mjs';
 import { createHash } from 'node:crypto';
 
@@ -203,9 +203,14 @@ test('coverage ledger: required ids, unchanged rules, old shape, and the Subagen
     await writeFile(join(root, 'docs/specs/set/requirements.md'), 'req');
     await writeFile(join(root, 'docs/specs/set/tactical-design.md'), design(''));
     await writeFile(join(root, 'docs/implementation/set/technology.md'), '## T\nx');
+    const checklistPath = '.harness/internal-skills/tactical-contract-review/references/checklist.md';
+    await mkdir(join(root, checklistPath, '..'), { recursive: true });
+    await writeFile(join(root, checklistPath), await readFile(new URL(`../${checklistPath}`, import.meta.url), 'utf8'));
     const args = { root, planSetId: 'set', executionId: 'data' };
     const { tacticalReviewAssignment } = await import('../.harness/src/workflow/tactical-contract-review.mjs');
     const assignment = await tacticalReviewAssignment(args);
+    assert.equal(assignment.checklist, (await import('../.harness/src/workflow/stage-references.mjs')).checklistBlock(root, 'interface').join('\n'));
+    assert.match(assignment.checklist, /- C-TRACE: /);
     assert.deepEqual(assignment.required_ids, ['AS-01', 'alphaPort', 'AS-02', 'betaPort']);
     await writeExecutionInput(root, { execution_id: 'data', skill: 'interface', context: { plan_set_id: 'set', tactical_contract_review_required: true, tactical_contract_review_ledger: true } }, 'set');
     const hash = await tacticalContractSnapshot(args);
@@ -270,6 +275,29 @@ test('coverage ledger: required ids, unchanged rules, old shape, and the Subagen
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('reviewer assignments list only existing documents while the snapshot keeps hashing absent ones', async () => {
+  const { tacticalContractReviewDocuments, tacticalReviewAssignment } = await import('../.harness/src/workflow/tactical-contract-review.mjs');
+  const root = await mkdtemp(join(tmpdir(), 'tactical-review-documents-'));
+  try {
+    execFileSync('git', ['init', '-q', root]);
+    await mkdir(join(root, 'docs/specs/set'), { recursive: true });
+    await writeFile(join(root, 'docs/specs/set/requirements.md'), 'req');
+    const args = { root, planSetId: 'set', executionId: 'docs' };
+    const listed = async () => Object.keys((await tacticalReviewAssignment(args)).documents);
+    // The digest of the full list with absent documents recorded as null, as before this filtering: existing reviews stay current.
+    const full = Object.fromEntries(tacticalContractDocuments('set').map((path) => [path, path.endsWith('/requirements.md') ? createHash('sha256').update('req').digest('hex') : null]));
+    const before = await tacticalContractSnapshot(args);
+    assert.equal(before, createHash('sha256').update(JSON.stringify(full)).digest('hex'));
+    assert.deepEqual(await listed(), ['docs/specs/set/requirements.md']);
+    assert.deepEqual(Object.keys(await tacticalContractReviewDocuments({ ...args, mode: 'design' })), ['docs/specs/set/requirements.md']);
+    assert.equal(await tacticalContractSnapshot(args), before);
+
+    await writeFile(join(root, 'docs/specs/set/domain-model.md'), 'legacy');
+    assert.deepEqual(await listed(), ['docs/specs/set/requirements.md', 'docs/specs/set/domain-model.md'], 'a legacy-only plan set keeps its document');
+    assert.notEqual(await tacticalContractSnapshot(args), before, 'a newly created legacy file changes the snapshot');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('design mode: assignments carry same-execution findings, use the trace ledger, and keep design history separate from interface scope', async () => {
   const { sessionOutputPath } = await import('../.harness/src/workflow/session-output.mjs');
   const { tacticalReviewAssignment } = await import('../.harness/src/workflow/tactical-contract-review.mjs');
@@ -329,5 +357,43 @@ test('design mode: assignments carry same-execution findings, use the trace ledg
     await recordTacticalDesignReview({ root, planSetId: 'set', executionId: 'dsg2', contractSnapshot: 'dsg2-snapshot', reviewId: 'dsg2-review', verdict: 'revise', findings: [{ category: 'needs_verification', owner_stage: 'requirements', summary: 'Unknown rule owner', evidence: 'requirements.md § BIZ-01', rationale: 'Owner is required to continue.' }], at: new Date().toISOString() });
     assert.equal((await tacticalReviewAssignment(args)).scope.previous_findings[0].gap, 'g', 'parallel execution history is kept separately');
     assert.equal((await tacticalReviewAssignment({ ...args, executionId: 'dsg2' })).scope.previous_findings[0].category, 'needs_verification');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('STALE and UNVERIFIED rejections name changed paths as drafts, source and other stage documents', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tactical-paths-'));
+  try {
+    execFileSync('git', ['init', '-q', root]);
+    const data = 'docs/implementation/set/data.md';
+    const draft = join(root, '.io/runtime/executions/data/document-drafts/workspace', data);
+    await mkdir(join(root, 'docs/implementation/set'), { recursive: true });
+    await mkdir(join(draft, '..'), { recursive: true });
+    await writeFile(join(root, 'docs/implementation/set/api.md'), 'api');
+    await writeFile(draft, 'draft');
+    await writeFile(join(root, 'source.js'), 'one');
+    const args = { root, planSetId: 'set', executionId: 'data' };
+    const before = await recordTacticalContractSnapshot(args);
+    assert.equal(before, await tacticalContractSnapshot(args), 'recording does not change the digest');
+    const event = (name, hash, extra = {}) => ({ event: name, agent_id: 'f', session_id: 's', agent_type: 'tactical_contract_reviewer', contract_snapshot: hash, ...(name === 'SubagentStop' ? { provenance_verified: true, result: JSON.stringify({ verdict: 'pass', findings: [] }) } : {}), ...extra });
+    const write = (...events) => writeFile(join(root, '.io/runtime/executions/data/subagents.jsonl'), events.map(JSON.stringify).join('\n') + '\n');
+    await write(event('SubagentStart', before), event('SubagentStop', before));
+    assert.equal((await tacticalContractReview(args)).ok, true);
+
+    await writeFile(draft, 'draft changed');
+    await writeFile(join(root, 'docs/implementation/set/api.md'), 'api changed');
+    await writeFile(join(root, 'generated.log'), 'untracked');
+    const expected = /Changed paths - this execution's drafts: docs\/implementation\/set\/data\.md; source: generated\.log; other stage documents: docs\/implementation\/set\/api\.md\./;
+    const stale = await tacticalContractReview(args);
+    assert.equal(stale.reason, 'STALE');
+    assert.match(stale.message, expected);
+
+    const after = await recordTacticalContractSnapshot(args);
+    await write(event('SubagentStart', before), event('SubagentStop', after));
+    const during = await tacticalContractReview(args);
+    assert.equal(during.reason, 'UNVERIFIED');
+    assert.match(during.message, expected);
+
+    await write(event('SubagentStart', after), event('SubagentStop', after, { session_id: 'other' }));
+    assert.match((await tacticalContractReview(args)).message, /No changed path was detected/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
