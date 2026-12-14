@@ -28,7 +28,7 @@ import { canRetryLegacyPreflight } from '../src/workflow/preflight-recovery.mjs'
 
 const USAGE = `Usage: node .harness/scripts/harness.mjs next [--review | --take-over | --cancel-current | --cancel-execution <execution-id> | --request '<verbatim>' [--plan-set-id <slug>]] | reply --text '<verbatim>' (--intent approve|recommended|unblock|ui_apply|ui_hold | --choices '[{"question_id":"<id>","option_id":"<id>"}]') | reply --revise-text '<verbatim>' --revise-stage <stage-id>`;
 const HELP = {
-  next: `${USAGE}\n\nnext inspects the current workflow. If worker retries are exhausted, there is no pending question: after the user requests resumption, use next --take-over. The runner checks whether the previous worker has ended before launching again. A refused takeover must not be bypassed.`,
+  next: `${USAGE}\n\nFor a Codex spawn, call spawn_agent with fork_turns none and the supplied prompt, model and effort. Immediately run next --bind-worker <returned-worker-path>; pass its assignment_path and receive_command to that worker with followup_task, then wait. If a worker was already spawned but not bound, bind that same worker; do not spawn another. If worker retries are exhausted, there is no pending question: after the user requests resumption, use next --take-over. The runner checks whether the previous worker has ended before launching again. A refused takeover must not be bypassed.`,
   reply: `${USAGE}\n\nreply --text answers a currently pending question; use its declared intent or choices. When no question is pending, it does not apply the user's words. To request a change to a finished stage, use the existing reply --revise-text <verbatim> --revise-stage <stage-id> path; the runner verifies the user reply and stage state.`,
 };
 const NATIVE = join(dirname(fileURLToPath(import.meta.url)), 'harness-native-stage.mjs');
@@ -87,7 +87,8 @@ const recover = (code, why, next) => {
 };
 
 function spawnOf(launched) {
-  return { kind: 'spawn', execution_id: launched.execution_id, stage_id: launched.stage_id, subagent_type: launched.agent_profile, model: launched.binding?.model ?? null, effort: launched.binding?.reasoning_effort ?? null, prompt: `harness-execution: ${launched.execution_id}` };
+  return { kind: 'spawn', execution_id: launched.execution_id, stage_id: launched.stage_id, subagent_type: launched.agent_profile, model: launched.binding?.model ?? null, effort: launched.binding?.reasoning_effort ?? null, prompt: `harness-execution: ${launched.execution_id}`,
+    ...(launched.binding?.provider === 'codex' ? { instruction: 'Call spawn_agent with agent_type=subagent_type, fork_turns=none, model, reasoning_effort=effort and message=prompt. Immediately run node .harness/scripts/harness.mjs next --bind-worker <returned-worker-path>. Send its assignment_path and receive_command to that same worker with followup_task, then wait. If that worker was already spawned, bind it instead of spawning another. A fresh-context hook denial started nothing; retry spawn with fork_turns=none.' } : {}) };
 }
 
 function workerReturn(fields = {}) {
@@ -491,7 +492,11 @@ async function next() {
       if (agentId) {
         const bound = native(['bind', '--execution-id', executionId, '--agent-id', agentId]);
         if (!bound.ok) return recover('BIND_FAILED', bound.out?.message || bound.error);
-        return next();
+        const assignmentPath = join(io, 'runtime/executions', executionId, 'assignment.md');
+        if (!existsSync(assignmentPath) || !bound.out.receive_command) return recover('WORKER_ASSIGNMENT_MISSING', 'The bound worker assignment or receive command is missing.');
+        return workerReturn({ stage_id: stageId, execution_id: executionId, agent_id: agentId,
+          assignment_path: assignmentPath, receive_command: bound.out.receive_command,
+          instruction: 'Send the exact assignment_path and receive_command to this worker with followup_task, then wait and run next again.' });
       }
     }
     const executionDir = join(io, 'runtime/executions', executionId);

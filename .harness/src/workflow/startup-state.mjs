@@ -221,7 +221,7 @@ export function startupProcedure({ observed, progress, orchestrator, composer, p
     case 'compose_candidate':
       return `For a new workflow, read ${composer} and compose with a fresh execution ID. Pass the current provider and session ID. If workspace_root is primary, compose from it. If invoked inside a linked worktree for a distinct new workflow, compose with --root primary_workspace_root so a new worktree is created from the main checkout. Verify the invocation result and binding. From the primary checkout, verify against the pre-creation Git list and stop after giving the new absolute workspace path.`;
     case 'resume_candidate':
-      return 'For workflow resumption, run node .harness/scripts/harness.mjs next in the current worktree and follow its kind: spawn the given subagent exactly as given and wait for it, ask the user in Korean and pass their verbatim words with harness.mjs reply, follow a recover next, report done. A different user request follows the orchestrator skill.';
+      return 'For workflow resumption, run node .harness/scripts/harness.mjs next in the current worktree and follow its kind. For Codex spawn, use fork_turns none, then immediately run next --bind-worker <returned-worker-path> and send its assignment_path and receive_command to that worker with followup_task before waiting. For worker_return, follow its instruction. Ask the user in Korean and pass their verbatim words with harness.mjs reply, follow a recover next, report done. A different user request follows the orchestrator skill.';
     default:
       return '';
   }

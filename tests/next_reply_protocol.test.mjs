@@ -200,6 +200,9 @@ test('next spawns the first stage with the execution token prompt', async (t) =>
   assert.equal(step.stage_id, 'discover');
   assert.equal(step.prompt, `harness-execution: ${step.execution_id}`);
   assert.ok(step.subagent_type && step.model);
+  assert.match(step.instruction, /fork_turns=none/);
+  assert.match(step.instruction, /next --bind-worker/);
+  assert.match(step.instruction, /assignment_path and receive_command/);
   assert.equal((await state(workspace)).stages.discover.status, 'running');
   // Asking again before a worker started repeats the same spawn instead of launching twice.
   assert.equal(harness(workspace, ['next']).execution_id, step.execution_id);
@@ -290,7 +293,10 @@ test('Codex binds only the orchestrator\'s own child rollout that carries the to
   rows.splice(1, 0, tokenRow);
   await writeRollout(rolloutPath(sessions, childId), rows);
   const waiting = harness(workspace, ['next']);
-  assert.equal(waiting.kind, 'wait', JSON.stringify(waiting));
+  assert.equal(waiting.kind, 'worker_return', JSON.stringify(waiting));
+  assert.equal(waiting.agent_id, agentPath);
+  assert.ok(waiting.assignment_path);
+  assert.match(waiting.receive_command, /receive/);
   assert.equal((await state(workspace)).stages.discover.native_agent_id, agentPath);
 });
 
