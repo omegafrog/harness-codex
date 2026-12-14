@@ -128,8 +128,19 @@ export function isMaintenanceCheck(command, root) {
   if (words[0] === 'test' && words[1] === '-f' && words.length === 3) return matches(words[2], lockFiles);
   if (words[0] === 'git') {
     const args = words.slice(1);
-    return JSON.stringify(args) === JSON.stringify(['rev-parse', '--show-toplevel']) ||
-      JSON.stringify(args) === JSON.stringify(['status', '--short', '--untracked-files=all']);
+    if (JSON.stringify(args) === JSON.stringify(['rev-parse', '--show-toplevel'])) return true;
+    if (args[0] === 'status' && args.slice(1).every((arg) => ['--short', '-s', '--branch', '-b', '--untracked-files=all'].includes(arg))) return true;
+    if (args[0] === 'check-ignore' && args[1] === '-v' && args.length > 2) {
+      // Path arguments only: reject shell expansions, options and paths outside this worktree.
+      if (/[$`\\*?\[\]{}~]/.test(command)) return false;
+      const paths = args.slice(2);
+      if (paths[0] === '--') paths.shift();
+      return paths.length > 0 && paths.every((path) => path && !path.startsWith('-') && (() => {
+        const rel = relative(resolve(root), resolve(root, path));
+        return rel && rel !== '..' && !rel.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) && !isAbsolute(rel);
+      })());
+    }
+    return false;
   }
   if (words[0] !== 'node' || !['.harness/scripts/harness-doctor.mjs', './.harness/scripts/harness-doctor.mjs'].includes(words[1])) return false;
   const args = words.slice(2);
