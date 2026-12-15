@@ -1,7 +1,7 @@
 // Parallel tactical-code: one execution, one detached git worktree per ticket under .io/ticket-worktrees/<execution>/<plan>.
 // The runner creates and removes them (a sandboxed worker cannot write .git); the worker only copies their changes back.
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 
@@ -46,17 +46,27 @@ export function uncommittedBatchPlans(root, planSetId, planIds, requested = []) 
   });
 }
 
-// A workflow worktree runs one tactical-code execution at a time, so any earlier batch directory is stale.
-export function createTicketWorktrees(root, executionId, planIds, planSetId = null) {
-  removeTicketWorktrees(root);
-  mkdirSync(join(root, TICKET_WORKTREE_DIRECTORY, executionId), { recursive: true });
-  writeFileSync(join(root, TICKET_WORKTREE_DIRECTORY, executionId, PLAN_SET_FILE), planSetId || '');
-  return Object.fromEntries(planIds.map((planId) => {
-    const path = join(root, TICKET_WORKTREE_DIRECTORY, executionId, planId);
+export function ticketWorktreePaths(root, executionId, planIds) {
+  return Object.fromEntries(planIds.map((planId) => [planId, join(root, TICKET_WORKTREE_DIRECTORY, executionId, planId)]));
+}
+
+// Called only for the execution that is now running: a workflow worktree runs one tactical-code execution at a time,
+// so every other batch directory is stale. Existing worktrees of this execution are kept with their work.
+export function ensureTicketWorktrees(root, executionId, planIds, planSetId = null) {
+  const directory = join(root, TICKET_WORKTREE_DIRECTORY);
+  if (existsSync(directory)) {
+    for (const other of readdirSync(directory)) if (other !== executionId) removeTicketWorktrees(root, other);
+  }
+  mkdirSync(join(directory, executionId), { recursive: true });
+  writeFileSync(join(directory, executionId, PLAN_SET_FILE), planSetId || '');
+  const paths = ticketWorktreePaths(root, executionId, planIds);
+  for (const path of Object.values(paths)) {
+    if (existsSync(join(path, '.git'))) continue;
     mkdirSync(dirname(path), { recursive: true });
+    git(root, ['worktree', 'prune']);
     git(root, ['worktree', 'add', '--detach', path, 'HEAD']);
-    return [planId, path];
-  }));
+  }
+  return paths;
 }
 
 const fileState = (path) => {

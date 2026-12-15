@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createTicketWorktrees, integrateTicketWorktree, removeTicketReceipts, removeTicketWorktrees, uncommittedBatchPlans } from '../.harness/src/workflow/ticket-batch.mjs';
+import { ensureTicketWorktrees, integrateTicketWorktree, removeTicketReceipts, removeTicketWorktrees, uncommittedBatchPlans } from '../.harness/src/workflow/ticket-batch.mjs';
 
 test('ticket worktrees integrate changes, keep user edits and apply nothing on a conflict', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'ticket-batch-'));
@@ -18,7 +18,7 @@ test('ticket worktrees integrate changes, keep user edits and apply nothing on a
   await write('.gitignore', '.io/\n'); await write('shared.txt', lines); await write('gone.txt', 'bye\n'); await write('clash.txt', 'base\n');
   git('add', '-A'); git('commit', '-qm', 'base');
   await write('shared.txt', lines.replace('one', 'ONE (user)'));
-  const paths = createTicketWorktrees(root, 'run-1', ['a', 'b'], 'set-1');
+  const paths = ensureTicketWorktrees(root, 'run-1', ['a', 'b'], 'set-1');
   await write('shared.txt', lines.replace('seven', 'SEVEN'), paths.a);
   await write('new.bin', Buffer.from([0, 1, 2]), paths.a);
   await rm(join(paths.a, 'gone.txt'));
@@ -43,7 +43,7 @@ test('ticket worktrees integrate changes, keep user edits and apply nothing on a
   const all = ['shared.txt', 'new.bin', 'gone.txt'];
   assert.deepEqual(uncommittedBatchPlans(root, 'set-1', ['a'], all), [], 'the receipt survives worktree cleanup');
   assert.deepEqual(uncommittedBatchPlans(root, 'set-2', ['a'], all), ['a'], 'another plan set has its own receipts');
-  const again = createTicketWorktrees(root, 'run-2', ['a'], 'set-1');
+  const again = ensureTicketWorktrees(root, 'run-2', ['a'], 'set-1');
   await write('more.txt', 'more\n', again.a);
   integrateTicketWorktree(root, again.a);
   assert.deepEqual(uncommittedBatchPlans(root, 'set-1', ['a'], ['more.txt']), ['a'], 'earlier paths stay in the receipt');
@@ -64,7 +64,7 @@ test('integration never writes through a symlinked directory out of the workspac
   await writeFile(join(root, '.gitignore'), '.io/\nout\n');
   git('add', '-A'); git('commit', '-qm', 'base');
   await symlink(outside, join(root, 'out'));
-  const paths = createTicketWorktrees(root, 'run-1', ['a']);
+  const paths = ensureTicketWorktrees(root, 'run-1', ['a']);
   await mkdir(join(paths.a, 'out'));
   await writeFile(join(paths.a, 'out/escape.txt'), 'x\n');
   git('-C', paths.a, 'add', '-f', 'out/escape.txt');

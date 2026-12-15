@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, readdir, readFile, readlink, realpath, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { acquireStateLock } from './state-lock.mjs';
 import { restoreProjectedState, writeProjectedState } from './state-projection.mjs';
 import { createInterface } from 'node:readline';
 import { PRE_SPEC_STAGES, TACTICAL_DESIGN_STAGES, nextRequiredPreSpecStage, stageCovers } from './worktree-stages.mjs';
@@ -21,7 +22,7 @@ export async function restartRequirements({ root, session, stageId }) {
   const statePath = join(session, 'runtime/orchestrator/state.json');
   const lock = join(session, 'runtime/orchestrator/.state.lock');
   const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
-  await mkdir(lock);
+  const releaseLock = await acquireStateLock(lock);
   let archive, changed = [], original, originalRecord;
   try {
     original = await readFile(statePath, 'utf8');
@@ -94,7 +95,7 @@ export async function restartRequirements({ root, session, stageId }) {
       await writeFile(join(session, 'worktree.json'), originalRecord);
     }
     throw error;
-  } finally { await rm(lock, { recursive: true }); }
+  } finally { await releaseLock(); }
 }
 
 // True while any process of this user holds the transcript open: a live Codex session keeps its own transcript open.
@@ -146,7 +147,7 @@ export async function discardOutOfOrderStage({ root, session, stageId }) {
   const statePath = join(session, 'runtime/orchestrator/state.json');
   const lock = join(session, 'runtime/orchestrator/.state.lock');
   const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
-  await mkdir(lock);
+  const releaseLock = await acquireStateLock(lock);
   let archive, original, originalRecord;
   try {
     original = await readFile(statePath, 'utf8');
@@ -200,5 +201,5 @@ export async function discardOutOfOrderStage({ root, session, stageId }) {
       await writeFile(join(session, 'worktree.json'), originalRecord);
     }
     throw error;
-  } finally { await rm(lock, { recursive: true }); }
+  } finally { await releaseLock(); }
 }

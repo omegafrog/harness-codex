@@ -277,7 +277,7 @@ function afterFinish(stageId, finished) {
   // relaunches the stage fresh with that verbatim text as feedback.
   // E2E 2026-12-09 finding 21: a block naming an earlier owner reopens that owner forward instead of asking the user.
   const reopened = reopenOwner(stageId, entry, result);
-  if (reopened?.kind === 'spawn') return reopened;
+  if (['spawn', 'recover'].includes(reopened?.kind)) return reopened;
   if (isUnblockAsk({ ...base, questions })) return ask(describeReopenAsk({ ...base, questions: [], unblock: true, ...(reopened?.reopen ? { reopen: reopened.reopen, execution_id: entry?.execution_id } : {}), instruction: UNBLOCK_INSTRUCTION }, result));
   if (!questions.length) return ask(withRequirementsDefaults({ ...base, questions: [], instruction: base.code === 'REVIEW_REQUIRED' ? REVIEW_INSTRUCTION : APPROVAL_INSTRUCTION }, state));
   return ask({ ...base, ...questionBatch(stageId, state, questions) });
@@ -645,7 +645,7 @@ async function next() {
   // E2E 2026-12-09 finding 21: a saved unblock ask for a reopenable owner (saved before the fix) is cleared and the owner reopens.
   if (pending && (pending.unblock || isUnblockAsk(pending)) && !pending.reopen && pending.stage_id === stageId) {
     const reopened = reopenOwner(stageId, entry, storedResultOf(entry));
-    if (reopened?.kind === 'spawn') return reopened;
+    if (['spawn', 'recover'].includes(reopened?.kind)) return reopened;
     if (reopened?.reopen) return ask(describeReopenAsk({ ...pending, questions: [], unblock: true, reopen: reopened.reopen, execution_id: entry?.execution_id, instruction: UNBLOCK_INSTRUCTION }, storedResultOf(entry)));
   }
   if (pending && isUnblockAsk(pending)) return { kind: 'ask', ...describeReopenAsk({ ...pending, unblock: true, instruction: UNBLOCK_INSTRUCTION }, storedResultOf(entry)) };
@@ -740,6 +740,8 @@ function reopenOwner(stageId, entry, result) {
   const failed = run.out ?? (() => { try { return JSON.parse(String(run.stderr ?? run.error).trim()); } catch { return null; } })();
   const refused = failed?.code === 'REOPEN_REFUSED' ? failed : failed?.explained?.code === 'REOPEN_REFUSED' ? failed.explained : null;
   if (refused) return { reopen: { owner_stage: owner, why: refused.why ?? refused.error ?? null, user_decision: refused.user_decision ?? null } };
+  // Another command held the state lock past the wait; the same call succeeds later and is not a user question.
+  if ((failed?.explained?.code ?? failed?.code) === 'STATE_LOCKED') return recover('STATE_LOCKED', failed.why ?? failed.explained?.why, 'node .harness/scripts/harness.mjs next');
   if (!run.ok) logFailureDetail(root, { code: 'REOPEN_LAUNCH_FAILED', why: String(run.out?.message || run.error).slice(0, 500), next: 'unblock ask' });
   return null;
 }
@@ -870,7 +872,7 @@ async function reply(rawArgs) {
     }
     if (!asked.reopen && current?.current_stage === asked.stage_id) {
       const reopened = reopenOwner(asked.stage_id, blockedEntry, storedResultOf(blockedEntry));
-      if (reopened?.kind === 'spawn') return reopened;
+      if (['spawn', 'recover'].includes(reopened?.kind)) return reopened;
       if (reopened?.reopen) return ask(describeReopenAsk({ ...asked, questions: [], unblock: true, reopen: reopened.reopen, execution_id: blockedEntry.execution_id, instruction: UNBLOCK_INSTRUCTION }, storedResultOf(blockedEntry)));
     }
     return launch(asked.stage_id, ['--feedback', `The user resolved the block (${asked.code}): ${declared.text ?? ''}`]);

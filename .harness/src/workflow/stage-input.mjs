@@ -28,7 +28,7 @@ import { assertDesignApproval, assertRequirementsApproval, userSaidAfter } from 
 // 완료된 계획 산출물을 사용자가 고치라고 지시한 경우에만 같은 session으로 다시 연다.
 const USER_REVISION_STAGES = new Set([...REQUIREMENTS_REVISION_STAGES, ...TACTICAL_DESIGN_STAGES, ...TACTICAL_IMPLEMENTATION_REVISION_STAGES, 'implement-wrapper']);
 // The stages that run once per plan of the published plan set.
-import { createTicketWorktrees, removeTicketWorktrees } from './ticket-batch.mjs';
+import { ticketWorktreePaths } from './ticket-batch.mjs';
 const PLAN_STAGES = new Set(['implement-wrapper', 'tactical-code', 'frontend-implementation', 'frontend-visual-review']);
 
 // Older executions retain their original skill and stage id when their duties are merged.
@@ -1028,16 +1028,10 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   }
   if (batch.length > 1) {
     input.context.plan_ids = batch;
-    input.context.ticket_worktrees = createTicketWorktrees(root, execution_id, batch, plan_set_id);
+    input.context.ticket_worktrees = ticketWorktreePaths(root, execution_id, batch);
   }
-  let path;
-  try {
-    await validateSkillInput({ root, input });
-    path = await writeExecutionInput(root, storedStageInput(input), plan_set_id);
-  } catch (error) {
-    if (input.context.plan_ids) removeTicketWorktrees(root, execution_id);
-    throw error;
-  }
+  await validateSkillInput({ root, input });
+  const path = await writeExecutionInput(root, storedStageInput(input), plan_set_id);
   if (restart) await archiveToTicket({ root, session: taskSession, planSetId: plan_set_id, previousExecutionId: state.stages['to-ticket'].execution_id, restartExecutionId: execution_id });
   const paths = stageExecutionPaths(root, execution_id);
   if (paths.session !== taskSession) throw new Error('Execution session does not match workspace');

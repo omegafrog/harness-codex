@@ -1,6 +1,7 @@
-import { mkdir, rm, unlink, readFile } from 'node:fs/promises';
+import { mkdir, unlink, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { removeTicketWorktrees } from './ticket-batch.mjs';
+import { ensureTicketWorktrees, removeTicketWorktrees } from './ticket-batch.mjs';
+import { acquireStateLock } from './state-lock.mjs';
 import { resolveSkillSession, readSkillSessionJson } from './stage-runtime.mjs';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { currentClaudeHost, refreshWorkflowProgress } from './startup-state.mjs';
@@ -43,7 +44,7 @@ export async function completeExecutionState({ root, session_directory }) {
   const directory = 'runtime/orchestrator';
   await assertWorkspaceTarget(session, `${directory}/state.json`);
   const lock = join(session, directory, '.state.lock');
-  await mkdir(lock);
+  const releaseLock = await acquireStateLock(lock);
   try {
     let workflow;
     try { workflow = await readSkillSessionJson({ root, session_directory: session, path: `${directory}/workflow.json` }); }
@@ -56,14 +57,24 @@ export async function completeExecutionState({ root, session_directory }) {
     state.updated_at = new Date().toISOString();
     await writeProjectedState(join(session, directory, workflow?.state ? 'workflow.json' : 'state.json'), workflow?.state ? workflow : state, { reason: 'workflow_completed' });
     await refreshWorkflowProgress({ matching_workflow_count: 1, matching_workflows: [{ session_directory: session }], issues: [] }, 'WorkflowCompletion');
-  } finally { await rm(lock, { recursive: true }); }
+  } finally { await releaseLock(); }
 }
 
 // A batch's ticket worktrees live only as long as its execution runs, whichever way it ends.
 export async function recordExecutionState(transition) {
   const recorded = await recordTransition(transition);
   const { root, input, status } = transition;
-  if (status !== 'running' && input.context?.plan_ids && input.execution_id) removeTicketWorktrees(root, input.execution_id);
+  if (!input.context?.plan_ids || !input.execution_id) return recorded;
+  if (status !== 'running') {
+    removeTicketWorktrees(root, input.execution_id);
+    return recorded;
+  }
+  // Only an admitted execution gets worktrees; one that cannot get them must not stay running.
+  try { ensureTicketWorktrees(root, input.execution_id, input.context.plan_ids, input.context.plan_set_id); }
+  catch (error) {
+    await recordExecutionState({ ...transition, status: 'failed', code: 'EXECUTION_ERROR', nativeClaim: false });
+    throw error;
+  }
   return recorded;
 }
 
@@ -85,7 +96,7 @@ async function recordTransition({ root, input, binding, status, code = null, res
   await assertWorkspaceTarget(session, `${directory}/workflow.json`);
   await mkdir(join(session, directory), { recursive: true });
   const lock = join(session, directory, '.state.lock');
-  await mkdir(lock);
+  const releaseLock = await acquireStateLock(lock);
   try {
     let workflow;
     try { workflow = await readSkillSessionJson({ root, session_directory: session, path: `${directory}/workflow.json` }); }
@@ -233,5 +244,5 @@ async function recordTransition({ root, input, binding, status, code = null, res
     }
     if (migrated && !stateOnly) await unlink(join(session, directory, 'state.json'));
     await refreshWorkflowProgress({ matching_workflow_count: 1, matching_workflows: [{ session_directory: session }], issues: [], codex_session_id: codexSessionId }, 'StageRuntime');
-  } finally { await rm(lock, { recursive: true }); }
+  } finally { await releaseLock(); }
 }

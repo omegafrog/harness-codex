@@ -2,7 +2,7 @@ import './support/trusted-codex-home.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile, stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -703,6 +703,11 @@ async function batchRun({ workspace, planSetId, treeGit, beginStage, submitStage
   const [first] = ids.map((id) => context.ticket_worktrees[id]);
   await mkdir(join(first, 'src'), { recursive: true });
   await writeFile(join(first, 'src/auth.mjs'), 'export const visitor = () => true;\n');
+  // A second launch while this execution runs is refused and leaves its worktrees and their work alone.
+  const losing = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-native-stage.mjs'), 'launch', '--stage-id', 'tactical-code', '--plan', ids.join(',')], { cwd: workspace, encoding: 'utf8' });
+  assert.notEqual(losing.status, 0, losing.stdout);
+  assert.equal(await readFile(join(first, 'src/auth.mjs'), 'utf8'), 'export const visitor = () => true;\n');
+  for (const id of ids) assert.ok((await stat(join(context.ticket_worktrees[id], '.git'))).isFile(), id);
   const integrated = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-ticket-integrate.mjs'), '--root', workspace, '--worktree', first], { cwd: workspace, encoding: 'utf8' });
   assert.equal(integrated.status, 0, integrated.stderr || integrated.stdout);
   // Tracker sync is left out: in local-markdown mode it edits the ticket document, which the ownership gate rejects (also for a single ticket).

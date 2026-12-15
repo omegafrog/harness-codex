@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { acquireStateLock } from './state-lock.mjs';
 import { restoreProjectedState, writeProjectedState } from './state-projection.mjs';
 import { parseWorktreeRecord } from './worktrees.mjs';
 import { bindOrchestratorSession, refreshWorkflowProgress } from './startup-state.mjs';
@@ -58,7 +59,7 @@ export async function takeOverInterruptedStage({ root, session, stageId, cancelE
   const statePath = join(session, 'runtime/orchestrator/state.json');
   const lock = join(session, 'runtime/orchestrator/.state.lock');
   const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
-  await mkdir(lock);
+  const releaseLock = await acquireStateLock(lock);
   let archive, original, originalRecord;
   try {
     original = await readFile(statePath, 'utf8');
@@ -134,5 +135,5 @@ export async function takeOverInterruptedStage({ root, session, stageId, cancelE
       await writeFile(join(session, 'worktree.json'), originalRecord);
     }
     throw error;
-  } finally { await rm(lock, { recursive: true }); }
+  } finally { await releaseLock(); }
 }
