@@ -1,6 +1,5 @@
-// ADR-016 D14: to-ticket writes docs/plans/<plan-set-id>/tickets.json; ticket ids and dependencies come from it, and a
-// ticket is done when every BIZ item it covers has `passes: true` in requirements.json.
-import { readFileSync } from 'node:fs';
+// ADR-016 D14: to-ticket writes docs/plans/<plan-set-id>/tickets.json; ticket ids and dependencies come from it. A
+// ticket is completed by its implementation commit (tactical-tickets.mjs) or when every BIZ item it covers passes.
 import { spawnSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -79,28 +78,11 @@ const readJson = async (path) => { try { return JSON.parse(await readFile(path, 
 export const readTicketsJson = (root, planSetId) => readJson(join(root, ticketsJsonPath(planSetId)));
 export const readRequirementsJson = (root, planSetId) => readJson(join(root, requirementsJsonPath(planSetId)));
 
-// Done: every biz_id has passes:true. Returns null when requirements.json is absent (the caller keeps its own rule).
+// True when every biz_id has passes:true. Returns null when requirements.json is absent.
 export function ticketDone(ticket, requirements) {
   if (!requirements || !Array.isArray(requirements.items)) return null;
   const passes = new Map(requirements.items.map((item) => [item.id, item.passes === true]));
   return ticket.biz_ids.every((id) => passes.get(id) === true);
-}
-
-// Tickets in file order that are not done and whose depends_on are all done. `done` maps ticket id -> boolean.
-export function readyTickets(tickets, done) {
-  return tickets.filter((ticket) => !done.get(ticket.id) && ticket.depends_on.every((need) => done.get(need))).map((ticket) => ticket.id);
-}
-
-// The first ready ticket of a plan set, read synchronously for harness.mjs next. Null unless both tickets.json and
-// requirements.json exist (without requirements.json the caller keeps today's rule) or when no ticket is ready.
-export function nextReadyTicket(root, planSetId) {
-  if (!planSetId) return null;
-  const read = (path) => { try { return JSON.parse(readFileSync(join(root, path), 'utf8')); } catch { return null; } };
-  const tickets = read(ticketsJsonPath(planSetId));
-  const requirements = read(requirementsJsonPath(planSetId));
-  if (!Array.isArray(tickets?.tickets) || !requirements) return null;
-  const done = new Map(tickets.tickets.map((ticket) => [ticket.id, ticketDone(ticket, requirements)]));
-  return readyTickets(tickets.tickets, done)[0] ?? null;
 }
 
 // The runner is synchronous, while the authoritative readiness check reads tracker state asynchronously.

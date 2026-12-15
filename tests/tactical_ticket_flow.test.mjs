@@ -175,6 +175,24 @@ test('a requirements revision invalidates prior ticket commits and the revision 
     { id: 'ticket-old-only', title: 'Old', biz_ids: ['BIZ-01'], depends_on: [], done_when: ['done'] },
   ] }));
   assert.equal(nextReadyTicketForRunner(workspace, planSetId), 'ticket-old-only', 'tickets.json without requirements.json still respects completed tracker tickets');
+
+  // An implementation commit completes a ticket although its BIZ does not pass, also when a dependent shares that BIZ.
+  for (const id of ['ticket-two', 'ticket-ui']) await writeFile(join(planDirectory, `${id}.md`), `---\nstatus: planned\n---\n# ${id}\n`);
+  await writeFile(join(planDirectory, 'tickets.json'), JSON.stringify({ schema_version: 1, plan_set_id: planSetId, tickets: [
+    { id: 'ticket-two', title: 'Two', biz_ids: ['BIZ-02'], depends_on: [], done_when: ['done'] },
+    { id: 'ticket-ui', title: 'UI', biz_ids: ['BIZ-02'], depends_on: ['ticket-two'], done_when: ['done'] },
+    { id: 'ticket-old-only', title: 'Old', biz_ids: ['BIZ-01'], depends_on: [], done_when: ['done'] },
+  ] }));
+  await writeJson(`docs/specs/${planSetId}/requirements.json`, { schema_version: 1, plan_set_id: planSetId, items: [{ id: 'BIZ-01', passes: false }, { id: 'BIZ-02', passes: false }] });
+  const judged = new Map((await ticketReadiness({ root: workspace, planSetId })).map((ticket) => [ticket.plan_id, ticket]));
+  assert.equal(judged.get('ticket-two').status, 'completed');
+  assert.equal(judged.get('ticket-ui').ready, true);
+  assert.equal(judged.get('ticket-old-only').status, 'planned', 'a commit older than the requirements revision does not count');
+  assert.equal(nextReadyTicketForRunner(workspace, planSetId), 'ticket-ui');
+  delete state.stages['requirements-fix'];
+  await writeFile(statePath, JSON.stringify(state, null, 2));
+  const unrevised = await ticketReadiness({ root: workspace, planSetId });
+  assert.equal(unrevised.find((ticket) => ticket.plan_id === 'ticket-old-only').status, 'completed', 'without a revision every implementation commit counts');
 });
 
 test('tactical-to-code runs the decisions, the ticket split, approved publication and the tickets in order, without any Spec', async (t) => {

@@ -48,15 +48,15 @@ export async function ticketReadiness({ root, planSetId, run }) {
   const session = sessionDirectory(root, { create: false });
   const revisionState = await readSkillSessionJson({ root, session_directory: session, path: 'runtime/orchestrator/state.json' }).catch(() => null);
   const revisionId = await latestRequirementsRevision({ root, state: revisionState });
-  if (revisionId) {
-    const implemented = await implementedTickets({ root, session, planSetId });
-    for (const id of planIds) if (statuses.get(id) === 'completed' && !implemented.has(id)) statuses.set(id, 'planned');
-  }
-  // ADR-016 D14: with tickets.json and requirements.json, a ticket is completed when all its BIZ items pass.
+  // ADR-016 D14: with tickets.json and requirements.json, a ticket is completed by its implementation commit or when
+  // all its BIZ items pass; the tracker status alone does not complete it.
   const tickets = await readTicketsJson(root, planSetId);
   const requirements = tickets ? await readRequirementsJson(root, planSetId) : null;
-  if (Array.isArray(tickets?.tickets) && requirements) {
-    for (const ticket of tickets.tickets) statuses.set(ticket.id, ticketDone(ticket, requirements) ? 'completed' : (statuses.get(ticket.id) === 'completed' ? 'planned' : statuses.get(ticket.id)));
+  const judged = Array.isArray(tickets?.tickets) && requirements;
+  const implemented = revisionId || judged ? await implementedTickets({ root, session, planSetId }) : new Map();
+  if (revisionId) for (const id of planIds) if (statuses.get(id) === 'completed' && !implemented.has(id)) statuses.set(id, 'planned');
+  if (judged) {
+    for (const ticket of tickets.tickets) statuses.set(ticket.id, implemented.has(ticket.id) || ticketDone(ticket, requirements) ? 'completed' : (statuses.get(ticket.id) === 'completed' ? 'planned' : statuses.get(ticket.id)));
   }
   const dependencies = await ticketDependencies({ root, planSetId, planIds });
   return planIds.map((id) => {

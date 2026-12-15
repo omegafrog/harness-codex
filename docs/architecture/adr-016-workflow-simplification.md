@@ -76,7 +76,7 @@ ADR-015의 "새 stage·상태 값 추가 금지"는 유지한다. 이 ADR은 sta
 - `requirements.md`는 이 파일에서 생성한 읽기용 문서이고, 직접 수정하지 않는다.
 - 근거: Anthropic 장기 실행 하네스는 모델이 Markdown보다 JSON을 덜 함부로 고친다는 이유로 기능 목록을 JSON으로 둔다.
 - `passes`는 처음에 모두 `false`다. 쓰기 가드는 `tactical-code`와 `e2e-test` 작업자에게만 이 필드의 변경을 허용하고, 다른 필드는 바꾸지 못하게 한다. 항목을 지우는 것도 막는다.
-- 티켓은 연결된 BIZ id가 모두 `passes: true`일 때만 완료다.
+- 티켓은 `tactical-code` 실행이 completed/OK이고 그 커밋이 HEAD에 있거나(요구사항이 개정됐으면 최신 개정 기준), 연결된 BIZ id가 모두 `passes: true`이면 완료다.
 - 기존 `requirements.md`만 있는 소비자는 첫 `requirements` 실행 때 JSON으로 옮긴다. 옮기기 전까지는 기존 검사 경로를 쓴다.
 
 ### D6. 쓰는 순간 검사
@@ -136,7 +136,7 @@ ADR-015의 "새 stage·상태 값 추가 금지"는 유지한다. 이 ADR은 sta
 - 근거: Claude Task Master는 `tasks.json`의 의존성으로 다음 작업을 고른다. Anthropic 장기 실행 하네스는 세션당 기능 하나만 처리한다.
 - to-ticket은 `tickets.json`을 쓴다. 필드는 `id`, `biz_ids[]`, `depends_on[]`, `done_when[]`이다.
 - tracker 이슈는 `tickets.json`에서 생성한다.
-- tactical-code는 `next`가 고른 티켓 하나씩 실행한다. 티켓 완료는 D5의 `passes`로 판정한다.
+- tactical-code는 `next`가 고른 티켓 하나씩 실행한다. 티켓 완료는 D5의 기준(구현 커밋 또는 `passes`)으로 판정한다.
 
 ### D15. stage별 모델 등급
 

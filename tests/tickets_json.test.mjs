@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { validate, isTicketsJsonPath, ticketDone, readyTickets, nextReadyTicket } from '../.harness/src/workflow/tickets-json.mjs';
+import { validate, isTicketsJsonPath, ticketDone } from '../.harness/src/workflow/tickets-json.mjs';
 import { writeStructureError } from '../.harness/src/workflow/write-structure.mjs';
 import { planDependencies } from '../.harness/src/tracker/publication.mjs';
 import { GATE_ERROR_CODES } from '../.harness/src/workflow/gate-error.mjs';
@@ -51,23 +51,11 @@ test('a ticket is done when every biz_id passes; without requirements.json the r
   assert.equal(ticketDone(ticket('t1', ['BIZ-01']), null), null);
 });
 
-test('ready tickets are not done and have every dependency done', () => {
-  const tickets = [ticket('t1', ['BIZ-01']), ticket('t2', ['BIZ-02'], ['t1']), ticket('t3', ['BIZ-03'])];
-  assert.deepEqual(readyTickets(tickets, new Map([['t1', false], ['t2', false], ['t3', false]])), ['t1', 't3']);
-  assert.deepEqual(readyTickets(tickets, new Map([['t1', true], ['t2', false], ['t3', true]])), ['t2']);
-});
-
-test('nextReadyTicket reads both files and planDependencies prefers tickets.json', async () => {
+test('planDependencies prefers tickets.json', async () => {
   const root = await mkdtemp(join(tmpdir(), 'tickets-json-'));
   await mkdir(join(root, 'docs/plans/set-a'), { recursive: true });
-  await mkdir(join(root, 'docs/specs/set-a'), { recursive: true });
   await writeFile(join(root, 'docs/plans/set-a/tickets.json'), JSON.stringify(doc([ticket('t1', ['BIZ-01']), ticket('t2', ['BIZ-02'], ['t1'])])));
   await writeFile(join(root, 'docs/plans/set-a/plans.md'), '# Plans\n');
-  assert.equal(nextReadyTicket(root, 'set-a'), null, 'without requirements.json today\'s rule applies');
-  await writeFile(join(root, 'docs/specs/set-a/requirements.json'), JSON.stringify(reqs({ 'BIZ-01': true, 'BIZ-02': false })));
-  assert.equal(nextReadyTicket(root, 'set-a'), 't2');
-  await writeFile(join(root, 'docs/specs/set-a/requirements.json'), JSON.stringify(reqs({ 'BIZ-01': true, 'BIZ-02': true })));
-  assert.equal(nextReadyTicket(root, 'set-a'), null);
   assert.deepEqual([...await planDependencies(root, 'set-a', ['t1', 't2'])], [['t1', []], ['t2', ['t1']]]);
 });
 
