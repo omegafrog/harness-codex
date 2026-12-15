@@ -354,6 +354,26 @@ function ledgerProblem(review, start) {
 }
 
 // What Harness hands the reviewer at start, independent of the caller's prompt: documents, scope, every id it must mark, and the output shape.
+const CODE_RESEARCH_ITEM = 3000, CODE_RESEARCH_TOTAL = 12000;
+// Recorded results of this execution's code_researcher subagents, newest first and bounded. Unverified hints only; never throws.
+export async function codeResearchHints({ root, executionId }) {
+  try {
+    const log = await readFile(sessionOutputPath(root, `runtime/executions/${executionId}/subagents.jsonl`, { create: false }), 'utf8');
+    const results = [];
+    for (const line of log.split('\n').filter(Boolean).reverse()) {
+      let e; try { e = JSON.parse(line); } catch { continue; }
+      if (e?.agent_type === 'code_researcher' && e.event === 'SubagentStop' && typeof e.result === 'string' && e.result.trim()) results.push(e.result.trim());
+    }
+    const out = []; let left = CODE_RESEARCH_TOTAL;
+    for (const r of results) {
+      if (left <= 0) break;
+      const t = r.slice(0, Math.min(CODE_RESEARCH_ITEM, left));
+      out.push(t.length < r.length ? `${t}...[truncated]` : t); left -= t.length;
+    }
+    return out;
+  } catch { return []; }
+}
+
 export async function tacticalReviewAssignment({ root, planSetId, executionId, mode = 'interface' }) {
   const documents = await tacticalContractReviewDocuments({ root, planSetId, executionId, mode });
   const { scope, affected } = mode === 'design'
@@ -376,7 +396,8 @@ export async function tacticalReviewAssignment({ root, planSetId, executionId, m
   const contract = mode === 'design' ? TACTICAL_DESIGN_REVIEW_OUTPUT_CONTRACT : TACTICAL_REVIEW_OUTPUT_CONTRACT;
   const output_contract = incremental ? incrementalContract(contract) : contract;
   const checklist = checklistBlock(root, mode === 'design' ? 'tactical-design' : 'interface').join('\n');
-  return { documents, scope, required_ids, unchangeable_ids: [...new Set(unchangeable)], requirement_ids, known_requirement_ids, checklist, output_contract };
+  const code_research = await codeResearchHints({ root, executionId });
+  return { documents, scope, required_ids, unchangeable_ids: [...new Set(unchangeable)], requirement_ids, known_requirement_ids, checklist, output_contract, ...(code_research.length ? { code_research } : {}) };
 }
 
 export const TACTICAL_REVIEW_OUTPUT_CONTRACT = 'Reply with exactly one JSON object as your final message, no prose, no code fence: {"verdict":"pass"|"revise","findings":[{"category":"blocking"|"needs_verification"|"nonblocking","owner_stage":"<one of: requirements, domain-model, aggregate-design, application-service, context-boundary, tactical-design, tactical-technology, tactical-ui, tactical-api, tactical-data, interface>","summary":"<finding or follow-up in Korean>","evidence":"<source path and exact section/symbol; state what was and was not verified>","rationale":"<why this category is correct and its consequence>"}],"checked":[{"id":"<required id>","result":"ok"|"gap"|"unchanged"}],"traces":[{"requirement_id":"<required BIZ id>","path":"<requirement -> AS/caller -> port/provider -> persistence or delivered result>","evidence":"<short exact document/code path and anchor>"}]}. checked has exactly one entry per required id; traces has exactly one grounded end-to-end path per required requirement_id. Do not stop at the first gap: inspect every requirement and every AS/port and connect each requirement to its caller, provider and persisted/delivered outcome. Cite exact document sections and source symbols; unknown facts stay unknown and require needs_verification with checked result gap. A blocking finding is a confirmed contract violation. A needs_verification finding means required behavior cannot yet be established and always blocks completion. A nonblocking finding is a follow-up not required by the approved contract; explain why it does not block and do not mark its required id gap. Verdict revise is required when any blocking or needs_verification finding exists or any id is gap. Verdict pass is allowed only with no gap, complete traces and nonblocking findings only. "unchanged" is allowed only in an incremental review for ids of sections outside changed_sections, never for previous findings. Do not add any other keys.';
@@ -402,7 +423,10 @@ export function tacticalReviewAssignmentText(assignment, path) {
     ? 'For every prior finding, explicitly re-check whether it is resolved against current documents and changed downstream impact. If it remains, investigate the premise behind the earlier finding and the attempted correction; state the evidence and why the prior approach did not resolve it. Do not treat repetition as proof that the finding is invalid.'
       + (incremental ? '' : ' Also inspect the complete current design for newly discovered serious gaps, including outside changed_sections.')
     : '';
-  return `Harness assignment for this tactical_contract_reviewer (it wins over the caller's prompt; also saved at ${path}).\nread these draft documents: ${JSON.stringify(assignment.documents)}\nscope: ${JSON.stringify(assignment.scope)}\nrequired_ids (one checked entry each): ${JSON.stringify(assignment.required_ids)}\nrequirement_ids (one end-to-end trace each): ${JSON.stringify(assignment.requirement_ids || [])}\nunchanged is allowed only for: ${JSON.stringify(incremental ? assignment.unchangeable_ids : [])}\n${incrementalNote}\n${designFollowup}\n${assignment.checklist ? `${assignment.checklist}\n` : ''}${assignment.output_contract}`;
+  const research = assignment.code_research?.length
+    ? `code_research (the stage worker's code_researcher results, newest first; UNVERIFIED hints to spot-check by searching the code yourself, never proof):\n${assignment.code_research.map((r, i) => `[${i + 1}] ${r}`).join('\n')}\n`
+    : '';
+  return `Harness assignment for this tactical_contract_reviewer (it wins over the caller's prompt; also saved at ${path}).\nread these draft documents: ${JSON.stringify(assignment.documents)}\nscope: ${JSON.stringify(assignment.scope)}\nrequired_ids (one checked entry each): ${JSON.stringify(assignment.required_ids)}\nrequirement_ids (one end-to-end trace each): ${JSON.stringify(assignment.requirement_ids || [])}\nunchanged is allowed only for: ${JSON.stringify(incremental ? assignment.unchangeable_ids : [])}\n${incrementalNote}\n${designFollowup}\n${research}${assignment.checklist ? `${assignment.checklist}\n` : ''}${assignment.output_contract}`;
 }
 
 // The findings of the latest independent review of an execution, without the freshness checks: the runner uses them only to

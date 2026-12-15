@@ -480,3 +480,35 @@ for (const mode of ['design', 'interface']) {
     } finally { await rm(root, { recursive: true, force: true }); }
   });
 }
+
+test('assignment carries bounded code_research hints and the GUIDE requires searching before needs_verification', async () => {
+  const { tacticalReviewAssignment, tacticalReviewAssignmentText } = await import('../.harness/src/workflow/tactical-contract-review.mjs');
+  const root = await mkdtemp(join(tmpdir(), 'tactical-review-research-'));
+  try {
+    execFileSync('git', ['init', '-q', root]);
+    await mkdir(join(root, 'docs/specs/set'), { recursive: true });
+    await writeFile(join(root, 'docs/specs/set/requirements.md'), 'BIZ-01');
+    const args = { root, planSetId: 'set', executionId: 'rs' };
+    assert.equal((await tacticalReviewAssignment(args)).code_research, undefined, 'omitted without a log');
+    const dir = join(root, '.io/runtime/executions/rs');
+    await mkdir(dir, { recursive: true });
+    const stop = (agent_type, result) => JSON.stringify({ event: 'SubagentStop', agent_type, agent_id: 'a', result });
+    await writeFile(join(dir, 'subagents.jsonl'), ['not json', stop('code_researcher', 'OLD uses RuleKnowledgeController'), stop('tactical_contract_reviewer', 'x'), stop('code_researcher', 'NEW ' + 'z'.repeat(20000)), stop('code_researcher', 'THIRD ' + 'y'.repeat(5000)), stop('code_researcher', 'FOURTH ' + 'w'.repeat(5000)), stop('code_researcher', 'FIFTH ' + 'v'.repeat(5000))].join('\n') + '\n');
+    const a = await tacticalReviewAssignment(args);
+    assert.ok(a.code_research[0].startsWith('FIFTH'), 'newest first');
+    assert.ok(a.code_research.join('').length < 12500, 'total cap');
+    assert.ok(!a.code_research.some((r) => r.startsWith('tactical')), 'only code_researcher');
+    const text = tacticalReviewAssignmentText(a, 'p');
+    assert.match(text, /code_research[^\n]*UNVERIFIED[\s\S]*FIFTH/);
+    const inc = { ...a, scope: { ...a.scope, mode: 'incremental' } };
+    assert.match(tacticalReviewAssignmentText(inc, 'p'), /FIFTH/);
+    assert.doesNotMatch(tacticalReviewAssignmentText({ ...a, code_research: undefined }, 'p'), /code_research \(/);
+    await rm(join(dir, 'subagents.jsonl')); await mkdir(join(dir, 'subagents.jsonl'));
+    assert.equal((await tacticalReviewAssignment(args)).code_research, undefined, 'unreadable log does not break');
+  } finally { await rm(root, { recursive: true, force: true }); }
+  const guide = await readFile(new URL('../.harness/internal-skills/tactical-contract-review/GUIDE.md', import.meta.url), 'utf8');
+  assert.match(guide, /needs_verification.*보고하기 전에 코드에서 먼저 검색/);
+  assert.match(guide, /소스 코드 읽기·검색을 제한하지 않는다/);
+  assert.doesNotMatch(guide, /그 경로의 문서만 읽는다/);
+  assert.doesNotMatch(guide, /소스 코드만 읽는다/);
+});
