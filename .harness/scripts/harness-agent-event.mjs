@@ -144,7 +144,8 @@ try {
       await assertWorkspaceTarget(session, assignmentRelative);
       const assignmentPath = join(session, assignmentRelative);
       await writeFile(assignmentPath, `${JSON.stringify(assignment, null, 2)}\n`, { mode: 0o600 });
-      record.scope_mode = assignment.scope.mode;
+      record.scope_mode = assignment.scope.review_mode === 'incremental' ? 'incremental' : assignment.scope.mode;
+      record.known_requirement_ids = assignment.known_requirement_ids;
       record.required_ids = assignment.required_ids;
       record.requirement_ids = assignment.requirement_ids;
       record.unchangeable_ids = assignment.unchangeable_ids;
@@ -194,6 +195,15 @@ try {
     else record.admitted = false;
   }
   await appendFile(path, `${JSON.stringify(record)}\n`, { flag: 'a', mode: 0o600 });
+  if (record.agent_type === 'tactical_contract_reviewer' && record.event === 'SubagentStop') {
+    // Remember a valid review now, so a re-review in the same execution is incremental. It never breaks the hook.
+    try {
+      const events = (await readFile(path, 'utf8')).split('\n').filter(Boolean).map((line) => JSON.parse(line));
+      const start = events.findLast((e) => e.agent_type === record.agent_type && e.event === 'SubagentStart' && e.agent_id === record.agent_id);
+      const { recordTacticalReviewOnStop } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
+      await recordTacticalReviewOnStop({ root: typeof event.cwd === 'string' ? event.cwd : process.cwd(), executionId, start, stop: record });
+    } catch {}
+  }
   if (reviewerContext) await new Promise((resolve) => process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: reviewerContext } })}\n`, resolve));
 } catch (error) {
   // A failed attempt must not block a later valid delivery of the same event.

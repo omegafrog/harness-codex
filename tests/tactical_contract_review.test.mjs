@@ -165,7 +165,7 @@ test('review scope is incremental only when a previous record exists and the cha
     assert.deepEqual(Object.keys(one).filter((k) => one[k] !== two[k]), ['BC B']);
     await put(bcs({}));
     assert.equal((await tacticalContractReviewScope(args)).mode, 'full', 'no previous record');
-    const hash = await tacticalContractSnapshot(args);
+    const hash = await recordTacticalContractSnapshot(args);
     const path = join(root, '.io/runtime/executions/data/subagents.jsonl');
     const ev = (name, extra = {}) => ({ event: name, agent_id: 'f', session_id: 's', agent_type: 'tactical_contract_reviewer', contract_snapshot: hash, ...(name === 'SubagentStop' ? { provenance_verified: true } : {}), ...extra });
     const review = async (result) => { await mkdir(join(root, '.io/runtime/executions/data'), { recursive: true }); await writeFile(path, [ev('SubagentStart'), ev('SubagentStop', { result: JSON.stringify(result) })].map(JSON.stringify).join('\n') + '\n'); return tacticalContractReview(args); };
@@ -350,9 +350,9 @@ test('design mode: assignments carry same-execution findings, use the trace ledg
     assert.equal(changed.scope.review_mode, 'full', 'content or source snapshot changes require a full pass');
     assert.equal(changed.scope.previous_findings.length, 1, 'full pass still carries earlier findings');
     assert.equal(existsSync(sessionOutputPath(root, 'runtime/tactical-contract-review/set.json', { create: false })), false, 'design history does not overwrite the interface incremental record');
-    // A different execution starts a clean chain, preventing unrelated reopen history from leaking in.
+    // A new execution of the same plan set continues from the latest earlier design record.
     await writeExecutionInput(root, { execution_id: 'dsg2', skill: 'tactical-design', context: { plan_set_id: 'set', tactical_design_review_required: true, tactical_contract_review_ledger: true } }, 'set');
-    assert.equal((await tacticalReviewAssignment({ ...args, executionId: 'dsg2' })).scope.previous_findings.length, 0);
+    assert.equal((await tacticalReviewAssignment({ ...args, executionId: 'dsg2' })).scope.previous_findings.length, 1);
     const { recordTacticalDesignReview } = await import('../.harness/src/workflow/tactical-contract-review.mjs');
     await recordTacticalDesignReview({ root, planSetId: 'set', executionId: 'dsg2', contractSnapshot: 'dsg2-snapshot', reviewId: 'dsg2-review', verdict: 'revise', findings: [{ category: 'needs_verification', owner_stage: 'requirements', summary: 'Unknown rule owner', evidence: 'requirements.md § BIZ-01', rationale: 'Owner is required to continue.' }], at: new Date().toISOString() });
     assert.equal((await tacticalReviewAssignment(args)).scope.previous_findings[0].gap, 'g', 'parallel execution history is kept separately');
@@ -431,3 +431,52 @@ test('after publication only the credited ticket commits may change source under
     await assert.rejects(check(), /design or source changed/, 'a design change still needs a fresh review');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+for (const mode of ['design', 'interface']) {
+  test(`${mode} mode: a stopped revise review makes the next one incremental without a finish`, async () => {
+    const { spawnSync } = await import('node:child_process');
+    const { tacticalReviewAssignment, tacticalReviewAssignmentText } = await import('../.harness/src/workflow/tactical-contract-review.mjs');
+    const root = await mkdtemp(join(tmpdir(), 'tactical-incremental-'));
+    try {
+      execFileSync('git', ['init', '-q', root]);
+      for (const dir of ['docs/specs/set', 'docs/implementation/set', 'src']) await mkdir(join(root, dir), { recursive: true });
+      const requirements = '# R\nBIZ-01 a\nBIZ-02 b\nBIZ-03 c\n';
+      const design = (a = '') => '# D\n<!-- tactical-design: context-components-v1 -->\n' + ['alpha', 'beta', 'gamma'].map((bc, i) => `## BC ${bc}\n\nBIZ-0${i + 1} ${i === 0 ? a : ''}\n\n| AS | 메서드 | 업무 | 호출 순서 | 트랜잭션 경계 | 사용 인터페이스 |\n| --- | --- | --- | --- | --- | --- |\n| AS-0${i + 1} | m | w | s | t | - |\n`).join('\n');
+      const put = (path, text) => writeFile(join(root, path), text);
+      await put('docs/specs/set/requirements.md', requirements);
+      await put('docs/specs/set/tactical-design.md', design());
+      await put('docs/implementation/set/technology.md', '## T\nx');
+      await put('src/a.mjs', 'export const a = 1;\n');
+      const isDesign = mode === 'design', executionId = 'e1';
+      await writeExecutionInput(root, { execution_id: executionId, skill: isDesign ? 'tactical-design' : 'interface', context: { plan_set_id: 'set', [isDesign ? 'tactical_design_review_required' : 'tactical_contract_review_required']: true, tactical_contract_review_ledger: true, provider: 'claude-code' } }, 'set');
+      await mkdir(join(root, '.io/runtime/executions/e1'), { recursive: true });
+      const hook = (hook_event_name, agent_id, last_assistant_message) => {
+        const out = spawnSync('node', [join(process.cwd(), '.harness/scripts/harness-agent-event.mjs')], { cwd: root, encoding: 'utf8', input: JSON.stringify({ hook_event_name, session_id: 's', agent_id, agent_type: 'tactical_contract_reviewer', cwd: root, last_assistant_message }), env: { ...process.env, HARNESS_SESSION_DIR: join(root, '.io'), HARNESS_STAGE_EXECUTION_ID: executionId } });
+        assert.equal(out.status, 0, out.stderr);
+      };
+      const args = { root, planSetId: 'set', executionId, mode };
+      const answer = (assignment, verdict, result) => JSON.stringify({ verdict, findings: verdict === 'revise' ? [{ owner_stage: 'requirements', dependency_gap: 'g BIZ-02' }] : [], checked: assignment.required_ids.map((id) => ({ id, result: result(id) })), traces: assignment.requirement_ids.map((requirement_id) => ({ requirement_id, path: 'p', evidence: 'e' })) });
+      const first = await tacticalReviewAssignment(args);
+      assert.equal(first.requirement_ids.length, 3);
+      hook('SubagentStart', 'a1');
+      hook('SubagentStop', 'a1', answer(first, 'revise', (id) => (id === first.required_ids[0] ? 'gap' : 'ok')));
+      await put('docs/specs/set/tactical-design.md', design('changed'));
+      const next = await tacticalReviewAssignment(args);
+      assert.deepEqual(next.scope.changed_sections, ['tactical-design.md: BC alpha']);
+      assert.deepEqual(next.requirement_ids, ['BIZ-01', 'BIZ-02']);
+      assert.match(tacticalReviewAssignmentText(next, 'a.json'), /incremental/i);
+      assert.ok(!next.unchangeable_ids.some((id) => id === 'AS-01' || /^P\d+$/.test(id)), 'changed ids and previous findings stay checked');
+      hook('SubagentStart', 'a2');
+      const unchanged = (id) => (next.unchangeable_ids.includes(id) ? 'unchanged' : 'ok');
+      assert.ok(next.required_ids.some((id) => unchanged(id) === 'unchanged'), JSON.stringify(next.required_ids));
+      hook('SubagentStop', 'a2', answer(next, 'pass', unchanged));
+      const gate = await tacticalContractReview({ root, planSetId: 'set', executionId });
+      assert.equal(gate.ok, true, JSON.stringify(gate));
+      await put('src/a.mjs', 'export const a = 2;\n');
+      assert.equal((await tacticalReviewAssignment(args)).requirement_ids.length, 3, 'source change requires a full review');
+      await put('src/a.mjs', 'export const a = 1;\n');
+      await put('docs/specs/set/requirements.md', `${requirements}more\n`);
+      assert.equal((await tacticalReviewAssignment(args)).requirement_ids.length, 3, 'requirements change requires a full review');
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+}
