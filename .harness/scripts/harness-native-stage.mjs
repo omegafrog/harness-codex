@@ -434,6 +434,7 @@ try {
       ? (await import('../../.harness/src/workflow/requirements-json.mjs')).migrateRequirementsJson(root, planSetId) : null;
     // The finish ownership check compares the working tree against this baseline.
     snapshotStageDocuments(root, join(paths.directory, 'document-baseline.json'));
+    await (await import('../../.harness/src/workflow/stage-commit.mjs')).recordUntrackedBaseline(root, input);
     // A browser stage checks its role's network, a Chromium launch and (for real zoom) a headed display before any worker
     // exists; a failure is ENVIRONMENT_UNAVAILABLE with each fix and leaves the prepared execution unstarted.
     const { prepareStageBrowserEnvironment, releaseStageBrowserEnvironment } = await import('../../.harness/src/workflow/browser-environment.mjs');
@@ -776,7 +777,7 @@ try {
         await writeFile(join(paths.directory, RULE_COVERAGE_SNAPSHOT), `${JSON.stringify({ rule_coverage }, null, 2)}\n`);
       }
     }
-    const { assertTacticalRequirementsReadOnly, commitStageRequest, commitWorkflowDocuments } = await import('../../.harness/src/workflow/stage-commit.mjs');
+    const { assertTacticalRequirementsReadOnly, clearUntrackedBaseline, commitStageRequest, commitWorkflowDocuments } = await import('../../.harness/src/workflow/stage-commit.mjs');
     await assertTacticalRequirementsReadOnly(root, input);
     await rollbackStageDocumentWrite(root, id);
     let writtenBatch = null;
@@ -958,7 +959,11 @@ try {
       ? await prepareStageDomainSync(root, input, writtenBatch ? id : null) : null;
     if (writtenBatch?.mode === 'author') await persistAuthoredBatch(root, writtenBatch);
     if (writtenBatch) await writeStageDocumentBatch({ root, batch: writtenBatch, planSetId, skill: input.skill });
-    await commitStageRequest({ root, rawPath: paths.files.raw });
+    await commitStageRequest({ root, rawPath: paths.files.raw, input }).catch((error) => {
+      if (!error.omittedFiles) throw error;
+      return rejectDraft({ gate: 'commit_request_completeness_check', stage: input.skill, errors: [{ code: 'UNCOMMITTED_NEW_FILES', message: error.message }],
+        instruction: `${error.message} Then submit again.` });
+    });
     const resultCommand = [process.execPath, join(root, '.harness/scripts/harness-result.mjs'), '--root', root, '--worktree-ref', opts['worktree-ref'], '--execution-id', id, '--source', paths.refs.raw];
     const resultCommandRun = runStageCommand(resultCommand, { cwd: root });
     const resultCommandDirectory = `runtime/executions/${id}/result-command-attempts/${randomUUID()}`;
@@ -998,6 +1003,7 @@ try {
       await recordExecutionState({ root, input, binding, status: 'failed', code: 'EXECUTION_ERROR', reason: error.message, nativeTerminalAgentId: current.native_agent_id || null });
       throw error;
     }
+    if (envelope.status === 'completed') await clearUntrackedBaseline(root, input);
     await (await import('../../.harness/src/workflow/question-convergence.mjs')).recordPendingQuestionRound(root, input, convergenceForCommit);
     const updated = envelope.status === 'completed' ? await readSkillSessionJson({ root, session_directory: input.context?.control_session_directory || session, path: input.context?.workflow_ref ? 'runtime/orchestrator/workflow.json' : 'runtime/orchestrator/state.json' }).catch(() => null) : null;
     const staleOrder = updated ? staleStages(updated.state || updated) : null;

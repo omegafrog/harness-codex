@@ -257,6 +257,39 @@ test('the runner commits only requested paths in a linked worktree', async () =>
   await assert.rejects(commitStageRequest({ root, rawPath }), /outside the commit request/);
 });
 
+test('the runner rejects a commit request that omits a file the work created', async () => {
+  const { commitStageRequest, recordUntrackedBaseline, clearUntrackedBaseline } = await import('../.harness/src/workflow/stage-commit.mjs');
+  const root = await tempDir('harness-stage-omitted-');
+  const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim();
+  git('init', '-q'); git('config', 'user.email', 't@example.com'); git('config', 'user.name', 't');
+  await writeFile(resolve(root, 'a.txt'), 'a'); git('add', 'a.txt'); git('commit', '-qm', 'init');
+  await writeFile(resolve(root, 'old note.md'), 'existed before the work');
+  const input = { skill: 'tactical-code', context: { plan_set_id: 'set', plan_id: 'one' } };
+  const rawPath = resolve(root, '.git/raw.json');
+  const commit = async (paths) => {
+    await writeFile(rawPath, JSON.stringify({ result: { commit_request: { message: 'm', paths } } }));
+    return commitStageRequest({ root, rawPath, input });
+  };
+
+  await recordUntrackedBaseline(root, input);
+  await writeFile(resolve(root, 'app.ts'), 'x');
+  await writeFile(resolve(root, '어댑터 new.ts'), 'x');
+  // A retry of the same ticket records again and keeps the first baseline.
+  await recordUntrackedBaseline(root, input);
+  const head = git('rev-parse', 'HEAD');
+  await assert.rejects(commit(['app.ts']), (error) => assert.deepEqual(error.omittedFiles, ['어댑터 new.ts']) ?? true);
+  assert.equal(git('rev-parse', 'HEAD'), head);
+  assert.equal(git('diff', '--cached', '--name-only'), '');
+  await commit(['app.ts', '어댑터 new.ts']);
+  assert.notEqual(git('rev-parse', 'HEAD'), head);
+
+  // Without a baseline (an execution started by an older Harness) nothing is checked.
+  await clearUntrackedBaseline(root, input);
+  await writeFile(resolve(root, 'unchecked.ts'), 'x');
+  await writeFile(resolve(root, 'app.ts'), 'y');
+  await commit(['app.ts']);
+});
+
 test('a quote absent from the approved Spec is preserved for basis recheck without a user question or repair reservation', async () => {
   const root = await consumer();
   const { reviews, reviewInput } = evidence({ findings: [{ ...defect, basis: { source: 'product_spec', quote: '입력을 NFC 정규화한 뒤 코드 포인트를 센다' } }] });

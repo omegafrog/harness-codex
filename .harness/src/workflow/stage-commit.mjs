@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
-import { lstat, readFile, rename, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -15,16 +16,46 @@ function validPath(path) {
     && !path.split(/[\\/]/).some((part) => !part || part === '.' || part === '..') && !PROTECTED_PATH.test(path);
 }
 
+// Untracked, non-ignored files; -z keeps paths with spaces or non-ASCII characters literal.
+const untrackedFiles = async (root) => (await promisify(execFile)('git', ['ls-files', '--others', '--exclude-standard', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }))
+  .stdout.split('\0').filter((path) => path && !PROTECTED_PATH.test(path));
+
+// One baseline per ticket (or stage), not per execution or session: a retry keeps the first one, so files left by an
+// attempt that committed nothing still count as this ticket's work.
+const untrackedBaselinePath = (root, input) => join(root, '.io/runtime/untracked-baselines',
+  `${createHash('sha256').update(JSON.stringify([input.context?.plan_set_id ?? null, input.context?.plan_id || input.context?.stage_id || input.skill])).digest('hex')}.json`);
+
+export async function recordUntrackedBaseline(root, input) {
+  const path = untrackedBaselinePath(root, input);
+  if (existsSync(path)) return;
+  // A workspace without Git has nothing to commit, so there is nothing to compare later.
+  const files = await untrackedFiles(root).catch(() => null);
+  if (!files) return;
+  await mkdir(join(path, '..'), { recursive: true });
+  await writeFile(path, JSON.stringify(files), { flag: 'wx' });
+}
+
+export const clearUntrackedBaseline = (root, input) => rm(untrackedBaselinePath(root, input), { force: true });
+
+async function assertNewFilesRequested(root, input, paths) {
+  let baseline;
+  try { baseline = new Set(JSON.parse(await readFile(untrackedBaselinePath(root, input), 'utf8'))); }
+  catch (error) { if (error.code === 'ENOENT') return; throw error; }
+  const omitted = (await untrackedFiles(root)).filter((path) => !baseline.has(path) && !paths.some((item) => path === item || path.startsWith(`${item}/`)));
+  if (omitted.length) throw Object.assign(new Error(`Commit request omits new files created by this work: ${omitted.map((path) => JSON.stringify(path)).join(', ')}. Add every one this work needs to commit_request.paths. Delete only a file you created yourself that the commit does not need; never delete any other file.`), { omittedFiles: omitted });
+}
+
 // Codex sandbox는 어떤 설정으로도 .git 쓰기를 허용하지 않으므로 구현 커밋은 sandbox 밖의 실행기가 맡는다.
-export async function commitStageRequest({ root, rawPath }) {
+export async function commitStageRequest({ root, rawPath, input }) {
   const envelope = JSON.parse(await readFile(rawPath, 'utf8'));
   const result = envelope.result;
   const request = result?.commit_request;
   if (!request) return null;
   if (typeof request.message !== 'string' || !request.message.trim()) throw new Error('Commit request needs a message');
   if (!Array.isArray(request.paths) || !request.paths.length || !request.paths.every(validPath)) throw new Error('Commit request paths must be workspace-relative source paths');
+  if (input) await assertNewFilesRequested(root, input, request.paths);
   await git(root, 'add', '--', ...request.paths);
-  const staged = (await git(root, 'diff', '--cached', '--name-only')).split('\n').filter(Boolean);
+  const staged = (await git(root, 'diff', '--cached', '--name-only', '-z')).split('\0').filter(Boolean);
   const unrequested = staged.filter((path) => !request.paths.some((item) => path === item || path.startsWith(`${item}/`)));
   if (unrequested.length) throw new Error(`Index already holds files outside the commit request: ${unrequested.join(', ')}`);
   if (!staged.length) throw new Error('Commit request has no changes to commit');
