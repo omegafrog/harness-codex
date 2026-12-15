@@ -17,6 +17,7 @@ import { compactQuestions, continuesWithoutApproval } from '../src/workflow/stag
 import { waitingQuestions } from '../src/workflow/answer-text.mjs';
 import { keptLateGapDecision, lateQuestionsWorkerFeedback, verifiedLateGapQuestions } from '../src/workflow/question-convergence.mjs';
 import { highGapRefs } from '../src/workflow/requirements-document-gate.mjs';
+import { clearDeferredGaps, planOfExecution, recordDeferredGap, readDeferredGaps } from '../src/workflow/deferred-design-gaps.mjs';
 import { describeReopenAsk, ownerStageChoices } from '../src/workflow/stage-reopen.mjs';
 import { nextReadyTicketForRunner } from '../src/workflow/tickets-json.mjs';
 import { FRONTEND_DESIGN_OWNER, awaitsFrontendDesign, frontendDesignCompleted } from '../src/workflow/frontend-design-handoff.mjs';
@@ -251,6 +252,10 @@ function afterFinish(stageId, finished) {
   }
   const state = readState();
   const entry = state?.stages?.[stageId];
+  // A design owner that completed has seen the gaps; deferred gaps from before its run must not be applied again.
+  if (isCurrentStage(entry) && stageId !== 'tactical-code' && ownerStageChoices('tactical-code').includes(canonicalStageId(stageId))) {
+    try { const planSetId = resolveCommandContext({ root }).plan_set_id; if (planSetId) clearDeferredGaps(root, planSetId); } catch { /* nothing deferred */ }
+  }
   if (isCurrentStage(entry)) {
     const attempts = readJson(autonomousRecoveryPath) || {};
     for (const key of Object.keys(attempts)) if (key.startsWith(`${stageId}:`)) delete attempts[key];
@@ -744,7 +749,14 @@ function reopenOwner(stageId, entry, result) {
   if (owner === FRONTEND_DESIGN_OWNER || named === FRONTEND_DESIGN_OWNER) return null;
   const dependencyTicket = owner === 'tactical-code' && canonicalStageId(stageId) === owner;
   if (!dependencyTicket && !ownerStageChoices(canonicalStageId(stageId)).includes(owner)) return null;
-  const run = native(['launch', '--stage-id', owner, '--reopen-for', entry.execution_id]);
+  let reopenFor = entry.execution_id, deferredPlanSet = null;
+  if (canonicalStageId(stageId) === 'tactical-code' && owner !== 'tactical-code' && !result?.owner_ticket) {
+    const deferral = deferDesignGap(entry, result, owner);
+    if (deferral?.launch) return launch('tactical-code');
+    if (deferral?.reopen) ({ owner, reopenFor, planSetId: deferredPlanSet } = deferral.reopen);
+  }
+  const run = native(['launch', '--stage-id', owner, '--reopen-for', reopenFor]);
+  if (run.ok && run.out.status === 'launched' && deferredPlanSet) { try { clearDeferredGaps(root, deferredPlanSet); } catch { /* stale file is cleared when the owner completes */ } }
   if (run.ok && run.out.status === 'launched') return launched(run.out);
   // A refused prepare prints its explained error on the failed run, not on stdout.
   // E2E 2026-12-09 finding 26: a refusal quoting earlier gaps is longer than `error`'s 2000-character tail; parse the full stderr.
@@ -755,6 +767,21 @@ function reopenOwner(stageId, entry, result) {
   if ((failed?.explained?.code ?? failed?.code) === 'STATE_LOCKED') return recover('STATE_LOCKED', failed.why ?? failed.explained?.why, 'node .harness/scripts/harness.mjs next');
   if (!run.ok) logFailureDetail(root, { code: 'REOPEN_LAUNCH_FAILED', why: String(run.out?.message || run.error).slice(0, 500), next: 'unblock ask' });
   return null;
+}
+// A design gap found by one ticket is deferred while another ticket can still be implemented; the owner is reopened once with
+// every gap when none is startable. Any failure reading or writing the file keeps the immediate reopen (returns null).
+function deferDesignGap(entry, result, owner) {
+  try {
+    const planSetId = resolveCommandContext({ root }).plan_set_id ?? readState()?.stages?.['workflow-compose']?.plan_set_id;
+    const planId = planSetId ? planOfExecution(root, entry.execution_id) : null;
+    if (!planId) return null;
+    const gap = (typeof result?.dependency_gap === 'string' && result.dependency_gap.trim()) || result?.summary || '';
+    const gaps = recordDeferredGap(root, planSetId, { plan_id: planId, owner_stage: owner, gap, execution_id: entry.execution_id, result_ref: entry.result_ref, result_session_directory: entry.result_session_directory });
+    if (readyTicketOf(readState())) return { launch: true };
+    const order = ownerStageChoices('tactical-code');
+    const earliest = gaps.map((item) => canonicalStageId(item.owner_stage)).filter((id) => order.includes(id)).sort((a, b) => order.indexOf(a) - order.indexOf(b))[0] ?? owner;
+    return { reopen: { owner: earliest, reopenFor: gaps[0].execution_id, planSetId } };
+  } catch { return null; }
 }
 const isUnblockAsk = (ask) => !ask?.questions?.length && ask?.status === 'blocked';
 

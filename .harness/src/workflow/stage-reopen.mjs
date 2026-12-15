@@ -2,6 +2,7 @@ import { readSkillSessionJson, resolveSkillSession } from './stage-runtime.mjs';
 import { canonicalStageId, stageCovers, REWIND_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES, WORKTREE_STAGE, isCurrentStage } from './worktree-stages.mjs';
 import { launchCommand } from './stage-cli.mjs';
 import { FRONTEND_DESIGN_OWNER } from './frontend-design-handoff.mjs';
+import { boundedGaps, deferredSetOf } from './deferred-design-gaps.mjs';
 import { execFile } from 'node:child_process';
 import { isDeepStrictEqual, promisify } from 'node:util';
 
@@ -248,7 +249,8 @@ async function resolveTicketReopen({ root, session, state, blockedExecutionId, a
   const owner = result.owner_ticket;
   const { blockedPlan, why } = result.owner_stage === stage ? await ticketOwner({ root, input, owner }) : { why: `the result names ${result.owner_stage} as owner` };
   if (!blockedPlan) throw refusal(`Reopen refused: ${owner ?? 'no ticket'} cannot be reopened for this block`, `result.owner_ticket must name a completed dependency of the blocked ticket: ${why}.`, ['node .harness/scripts/harness-context.mjs']);
-  const gap = (typeof result.dependency_gap === 'string' && result.dependency_gap.trim()) || result.summary;
+  const ownGap = (typeof result.dependency_gap === 'string' && result.dependency_gap.trim()) || result.summary;
+  const gap = ownGap;
   const pair = [`${stage}:${blockedPlan}`, `${stage}:${owner}`];
   assertReopenAllowed({ state, blockedStage: pair[0], ownerStage: pair[1], blockedExecutionId, allowRepeated, gap, command: launchCommand(stage, `--reopen-for ${blockedExecutionId} --allow-repeated-reopen true`) });
   const feedback = `Ticket ${blockedPlan} is blocked because the completed ticket ${owner} left out something its design assigns to it. Add it in ${owner}'s code, verify it and request a commit; a completed result without a new commit is rejected. Gap: ${gap}`;
@@ -263,12 +265,15 @@ export async function resolveReopen({ root, session, state, ownerStage: namedOwn
   if (ownerStage === WORKTREE_STAGE.TACTICAL_CODE && state.stages?.[WORKTREE_STAGE.TACTICAL_CODE]?.execution_id === blockedExecutionId) return resolveTicketReopen({ root, session, state, blockedExecutionId, allowRepeated });
   const ownerIndex = REWIND_STAGES.indexOf(ownerStage);
   if (ownerIndex < 0) throw refusal(`Reopen refused: ${ownerStage} cannot be reopened`, `Only the requirements, tactical design and tactical implementation stages up to to-ticket can be reopened forward (${REWIND_STAGES.join(' → ')}).`, ['node .harness/scripts/harness-context.mjs'], 'Report that the blocked result names a stage that cannot be reopened, and wait for the user.');
-  const found = Object.entries(stages).find(([, entry]) => entry?.execution_id === blockedExecutionId);
+  // Deferred design gaps: the blocked ticket's execution may no longer be the latest tactical-code result.
+  const deferredSet = deferredSetOf(root, blockedExecutionId);
+  const synthetic = !Object.values(stages).some((entry) => entry?.execution_id === blockedExecutionId) && deferredSet ? deferredSet.entries.find((entry) => entry.execution_id === blockedExecutionId) : null;
+  const found = synthetic ? [WORKTREE_STAGE.TACTICAL_CODE, { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', result_ref: synthetic.result_ref, result_session_directory: synthetic.result_session_directory }] : Object.entries(stages).find(([, entry]) => entry?.execution_id === blockedExecutionId);
   if (!found) throw refusal(`Reopen refused: no stage has execution ${blockedExecutionId} as its latest result`, 'The blocked execution was replaced by a newer one, or the id is mistyped.', ['node .harness/scripts/harness-context.mjs shows the current blocked stage and its execution_id']);
   const [blockedStage, blocked] = found;
   const blockedIndex = REOPEN_FLOW.indexOf(blockedStage);
   if (blockedIndex <= ownerIndex) throw refusal(`Reopen refused: ${blockedStage} does not come after ${ownerStage}`, `A stage is reopened only for a later stage that is blocked on it; ${blockedStage} is ${blockedIndex < 0 ? 'outside the rewindable flow' : 'not later in the flow'}.`, ['node .harness/scripts/harness-context.mjs']);
-  if ((state.current_stage !== blockedStage || blocked.status !== 'blocked' || blocked.code !== 'DEPENDENCY_INCOMPLETE' || !blocked.result_ref)) {
+  if (!synthetic && (state.current_stage !== blockedStage || blocked.status !== 'blocked' || blocked.code !== 'DEPENDENCY_INCOMPLETE' || !blocked.result_ref)) {
     throw refusal(`Reopen refused: ${blockedStage} is ${describe(blocked)}, not its latest blocked / DEPENDENCY_INCOMPLETE result`, 'The order guard allows a reopen only while the latest result of a later stage is blocked / DEPENDENCY_INCOMPLETE naming this owner.', ['node .harness/scripts/harness-context.mjs']);
   }
   const running = Object.entries(stages).find(([, entry]) => entry?.status === 'running');
@@ -287,15 +292,16 @@ export async function resolveReopen({ root, session, state, ownerStage: namedOwn
   if (typeof named !== 'string' || !REWIND_STAGES.includes(named)) {
     throw refusal(`Reopen refused: the ${blockedStage} result names no owner_stage`, `A blocked / DEPENDENCY_INCOMPLETE result must name the earliest stage that owns the gap in result.owner_stage; ${blockedStage} (execution ${blockedExecutionId}) did not.`, [launchCommand(blockedStage, "--feedback 'Return blocked / DEPENDENCY_INCOMPLETE again, naming the earliest upstream stage that owns the gap in result.owner_stage and the gap in result.dependency_gap.'")], 'If the stage still names no owner, report the block to the user.');
   }
-  if (named !== ownerStage) throw refusal(`Reopen refused: ${blockedStage} names ${named} as the owner, not ${ownerStage}`, 'Only the stage that the blocked result names may be reopened for it.', [launchCommand(named, `--reopen-for ${blockedExecutionId}`)]);
+  if (named !== ownerStage && !deferredSet?.entries.some((entry) => canonicalStageId(entry.owner_stage) === ownerStage)) throw refusal(`Reopen refused: ${blockedStage} names ${named} as the owner, not ${ownerStage}`, 'Only the stage that the blocked result names may be reopened for it.', [launchCommand(named, `--reopen-for ${blockedExecutionId}`)]);
   if (!isCurrentStage(stages[ownerStage])) throw refusal(`Reopen refused: ${ownerStage} is ${describe(stages[ownerStage])}`, 'The owner is reopened from a finished, current result. A stage that is stale or unfinished is run through the normal order instead.', [launchCommand(ownerStage)]);
   const between = REOPEN_FLOW.slice(ownerIndex + 1, blockedIndex);
   const mark = between.filter((id) => stages[id]?.status === 'completed' && stages[id].code === 'OK');
   const rerunOrder = [ownerStage, ...between.filter((id) => stages[id]), blockedStage];
   const gap = (typeof result.dependency_gap === 'string' && result.dependency_gap.trim()) || result.summary;
   assertReopenAllowed({ state, blockedStage, ownerStage, blockedExecutionId, allowRepeated, gap, command: launchCommand(ownerStage, `--reopen-for ${blockedExecutionId} --allow-repeated-reopen true`) });
+  const deferredItems = deferredSet ? boundedGaps(deferredSet.entries.filter((entry) => entry.execution_id !== blockedExecutionId)).map((entry) => ({ owner_stage: canonicalStageId(entry.owner_stage), gap: entry.gap })) : [];
   // Every gap the same review found, tagged by owner; owners after the reopened one get theirs in their own stale re-run.
-  const reviewed = (await (await import('./tactical-contract-review.mjs')).tacticalContractFindings({ root, executionId: blockedExecutionId })).map((item) => ({ owner_stage: canonicalStageId(item.owner_stage), gap: item.dependency_gap.trim() }));
+  const reviewed = [...(await (await import('./tactical-contract-review.mjs')).tacticalContractFindings({ root, executionId: blockedExecutionId })).map((item) => ({ owner_stage: canonicalStageId(item.owner_stage), gap: item.dependency_gap.trim() })), ...deferredItems.filter((item) => item.gap !== gap)];
   const gaps = reviewed.length && !reviewed.some((item) => item.owner_stage === ownerStage && item.gap === gap) ? [{ owner_stage: ownerStage, gap }, ...reviewed] : reviewed;
   const pending = {};
   for (const item of gaps) if (item.owner_stage !== ownerStage && rerunOrder.includes(item.owner_stage) && !pending[item.owner_stage]?.includes(item.gap)) (pending[item.owner_stage] ||= []).push(item.gap);

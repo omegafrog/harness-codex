@@ -12,6 +12,7 @@ import { sessionDirectory } from './session-output.mjs';
 import { dependencySection } from './plan-set-structure.mjs';
 import { REQUIREMENTS_REVISION_STAGES, canonicalStageId } from './worktree-stages.mjs';
 import { readRequirementsJson, readTicketsJson, ticketDone } from './tickets-json.mjs';
+import { deferredPlanIds } from './deferred-design-gaps.mjs';
 
 const git = async (root, ...args) => (await promisify(execFile)('git', args, { cwd: root, encoding: 'utf8' })).stdout.trim();
 
@@ -61,9 +62,11 @@ export async function ticketReadiness({ root, planSetId, run }) {
     for (const ticket of tickets.tickets) statuses.set(ticket.id, implemented.has(ticket.id) || ticketDone(ticket, requirements) ? 'completed' : (statuses.get(ticket.id) === 'completed' ? 'planned' : statuses.get(ticket.id)));
   }
   const dependencies = await ticketDependencies({ root, planSetId, planIds });
+  // A ticket blocked on a deferred design gap is not startable; its dependents are not ready because it is incomplete.
+  const deferred = deferredPlanIds(root, planSetId);
   return planIds.map((id) => {
     const incomplete = dependencies.get(id).filter((need) => statuses.get(need) !== 'completed');
-    return { plan_id: id, status: statuses.get(id), depends_on: dependencies.get(id), incomplete, ready: statuses.get(id) !== 'completed' && !incomplete.length };
+    return { plan_id: id, status: statuses.get(id), depends_on: dependencies.get(id), incomplete, ready: statuses.get(id) !== 'completed' && !incomplete.length && !deferred.has(id) };
   });
 }
 

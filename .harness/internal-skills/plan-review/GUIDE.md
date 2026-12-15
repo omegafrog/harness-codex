@@ -15,6 +15,18 @@ model_tier: low_performance
 
 자동 검사는 전체 파일을 해시해 입력 snapshot의 현재성을 확인하고 이전 hash·지적을 보존한다. 재리뷰는 admission의 `inputs`와 `previous_inputs`를 비교해 변경된 파일 전체, `previous_findings`와 직접 영향을 받는 설계·ticket 관계를 새 reviewer가 확인한다. 이전에 통과한 무관한 항목은 유지한다. 이전 기준이 없거나 모호하거나 동일하면 최초 리뷰의 범위와 이전 지적을 독립적으로 검토한다. 리뷰 지침이나 환경 문제로 리뷰가 성립하지 않았으면 계획을 임의로 바꾸지 않고 현재 snapshot을 새 reviewer가 다시 검토한다. 기존 리뷰 이력과 실제 지적, 재시도 한도는 유지한다. 변경 영향 판단은 reviewer가 수행한다.
 
+## 구현 가능성(buildability) 점검
+
+reviewer는 소스 코드를 읽을 수 있다. 계획 집합의 모든 ticket을 한 번의 pass에서 점검하고 모든 격차를 함께 보고한다. 첫 격차에서 멈추지 않는다. 이름 있는 심볼은 `rg`/`grep`으로 한 번씩만 검색하고 전체 검색은 약 40회로 제한한다.
+
+1. ticket이 호출하는 모든 port·provider·service는 코드에 있거나 그 ticket의 `depends_on`에 있는 ticket이 구현해야 한다. 어느 쪽도 아니면 provider 이름과 ticket을 적는다.
+2. ticket이 요구하는 identity/session/role 원천이 필요한 값(예: evaluator/admin 역할)을 실제로 노출하는지 확인한다.
+3. ticket들이 서로의 미구현 provider를 기다리는 순환이 없어야 한다.
+4. retry·lease 일관성 규칙이 설계에 있어야 한다.
+5. completed로 표시된 선행 ticket이 약속한 공개 심볼이 코드에 있어야 한다. `.harness/src/workflow/prerequisite-code-check.mjs`의 의미는 힌트로만 쓴다.
+
+모든 buildability finding의 `description`은 `[BUILDABLE]`로 시작하고 `owner_stage: <tactical-design|interface|tactical-api|tactical-data|... 또는 to-ticket>`와 ticket id를 적는다. 단순 plan 수정이면 `to-ticket`이다. 확신이 없으면 `needs_verification:`을 붙이고 severity를 `minor`로 하여 차단하지 않는다. 의심만으로 `revise`하지 않는다.
+
 ## 실행 모델과 반환
 
 `plan-review`는 workflow 실행기가 dispatch하는 stage가 아니다. `to-ticket` execution이 plan authoring 중 `plan_reviewer` 프로필의 새 read-only native subagent를 직접 호출한다. 매 회차 새 agent context를 만들고 writer 대화나 이전 reviewer 대화를 상속하지 않는다. 각 호출 전 `node .harness/scripts/harness-stage-runtime.mjs binding --root <workspace_root> --skill plan-review`로 설정된 model과 reasoning effort를 resolve해 reviewer에 전달한다. Reviewer는 계획을 편집하거나 추가 agent를 만들지 않는다. 각 시도마다 새 reviewer를 띄우고 그 반환 결과와 실제 reviewer ID를 해당 attempt에 기록한다. 훅 기록이 없어도 호출자가 반환받은 결과로 기록할 수 있다. 작성자 대화를 상속하지 않는다.
