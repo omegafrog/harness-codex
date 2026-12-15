@@ -29,6 +29,7 @@ import { assertDesignApproval, assertRequirementsApproval, userSaidAfter } from 
 const USER_REVISION_STAGES = new Set([...REQUIREMENTS_REVISION_STAGES, ...TACTICAL_DESIGN_STAGES, ...TACTICAL_IMPLEMENTATION_REVISION_STAGES, 'implement-wrapper']);
 // The stages that run once per plan of the published plan set.
 import { ticketWorktreePaths } from './ticket-batch.mjs';
+import { addTacticalCodeHints } from './tactical-code-hints.mjs';
 const PLAN_STAGES = new Set(['implement-wrapper', 'tactical-code', 'frontend-implementation', 'frontend-visual-review']);
 
 // Older executions retain their original skill and stage id when their duties are merged.
@@ -1030,6 +1031,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     input.context.plan_ids = batch;
     input.context.ticket_worktrees = ticketWorktreePaths(root, execution_id, batch);
   }
+  if (stageId === 'tactical-code') await addTacticalCodeHints({ root, state, context: input.context, planSetId: plan_set_id, batch, executionId: execution_id }).catch(() => {});
   await validateSkillInput({ root, input });
   const path = await writeExecutionInput(root, storedStageInput(input), plan_set_id);
   if (restart) await archiveToTicket({ root, session: taskSession, planSetId: plan_set_id, previousExecutionId: state.stages['to-ticket'].execution_id, restartExecutionId: execution_id });
