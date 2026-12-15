@@ -486,6 +486,13 @@
       ],
       "description": "Required with owner_stage: what the owner stage must add or change (the missing operation, call, row or decision and the evidence). null otherwise."
     },
+    "completed_plan_ids": {
+      "type": "array",
+      "description": "Ticket batches only: the ticket ids of context.plan_ids that were integrated, verified and are in commit_request.",
+      "items": {
+        "type": "string"
+      }
+    },
     "rule_coverage": {
       "type": [
         "array",

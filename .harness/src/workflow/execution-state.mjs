@@ -1,5 +1,6 @@
 import { mkdir, rm, unlink, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { removeTicketWorktrees } from './ticket-batch.mjs';
 import { resolveSkillSession, readSkillSessionJson } from './stage-runtime.mjs';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { currentClaudeHost, refreshWorkflowProgress } from './startup-state.mjs';
@@ -58,7 +59,15 @@ export async function completeExecutionState({ root, session_directory }) {
   } finally { await rm(lock, { recursive: true }); }
 }
 
-export async function recordExecutionState({ root, input, binding, status, code = null, result_ref = null, reason = null, nativeClaim = false, nativeAgentId = null, nativeAgentRebindVerified = false, nativeTerminalAgentId = null, instruction_delivery = null, recoverFromExecutionId = null, beforeTransition = null, documentCommit = null }) {
+// A batch's ticket worktrees live only as long as its execution runs, whichever way it ends.
+export async function recordExecutionState(transition) {
+  const recorded = await recordTransition(transition);
+  const { root, input, status } = transition;
+  if (status !== 'running' && input.context?.plan_ids && input.execution_id) removeTicketWorktrees(root, input.execution_id);
+  return recorded;
+}
+
+async function recordTransition({ root, input, binding, status, code = null, result_ref = null, reason = null, nativeClaim = false, nativeAgentId = null, nativeAgentRebindVerified = false, nativeTerminalAgentId = null, instruction_delivery = null, recoverFromExecutionId = null, beforeTransition = null, documentCommit = null }) {
   if (nativeAgentId !== null && (typeof nativeAgentId !== 'string' || !/^(?:\/root\/)?[A-Za-z0-9][A-Za-z0-9._:\/-]{0,248}$/.test(nativeAgentId))) throw new Error('Invalid native subagent ID');
   const session = await resolveSkillSession(root, input.context?.control_session_directory || input.session_directory);
   const codexSessionId = input.context?.codex_session_id || (input.context?.orchestrator_provider === 'claude-code' ? null : process.env.CODEX_THREAD_ID || null);

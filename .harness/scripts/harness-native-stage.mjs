@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { completedPlanIds, removeTicketReceipts, uncommittedBatchPlans } from '../src/workflow/ticket-batch.mjs';
 import { withFix } from '../src/workflow/gate-error.mjs';
 import { constants, existsSync, statSync } from 'node:fs';
 import { copyFile, lstat, mkdir, open, rename, rmdir, unlink, writeFile } from 'node:fs/promises';
@@ -954,6 +955,13 @@ try {
       } catch (error) { review = { status: 'blocked', reason: 'REVIEW_REQUIRED', details: { problem: error.message } }; }
       if (review.status !== 'pass') await rejectDraft({ gate: 'document_review_check', stage: input.skill, errors: [{ code: review.reason || 'REVIEW_REQUIRED', message: review.details?.problem || 'The authored document batch has no current passing native review' }], instruction: 'Return the review result to the owning stage. The submitted output was archived and the composed documents are preserved. Finish the independent review against the current draft before resubmitting.' });
     }
+    if (input.context?.plan_ids && raw.status === 'completed' && raw.code === 'OK') {
+      const done = raw.result?.completed_plan_ids;
+      if (!done?.length || done.some((plan) => !input.context.plan_ids.includes(plan))) await rejectDraft({ gate: 'ticket_batch_check', stage: input.skill, errors: [{ code: 'COMPLETED_PLAN_IDS_INVALID', message: `result.completed_plan_ids must list the integrated tickets out of ${input.context.plan_ids.join(', ')}` }] });
+      const uncommitted = uncommittedBatchPlans(root, input.context.plan_set_id, done, raw.result?.commit_request?.paths);
+      if (uncommitted.length) await rejectDraft({ gate: 'ticket_batch_check', stage: input.skill, errors: [{ code: 'TICKET_CHANGES_NOT_REQUESTED', message: `Changes of these tickets are not all in commit_request.paths, or the ticket was not integrated: ${uncommitted.join(', ')}` }],
+        instruction: 'Integrate each completed ticket with harness-ticket-integrate.mjs and list every path it reported in result.commit_request.paths, or remove the ticket from result.completed_plan_ids. Then submit again.' });
+    }
     const { applyDomainSync, assertStageDomainSync, prepareStageDomainSync } = await import('../../.harness/src/domain/sync.mjs');
     const domainPlan = raw.status === 'completed' && raw.code === 'OK'
       ? await prepareStageDomainSync(root, input, writtenBatch ? id : null) : null;
@@ -978,11 +986,12 @@ try {
           instruction: `${message} A result of another ticket or an earlier run does not count. Implement and verify ${ticketId} and list its changed files in commit_request, or return blocked or failed with the reason. Then submit again.` });
       }
     }
-    await commitStageRequest({ root, rawPath: paths.files.raw, input }).catch((error) => {
+    const committed = await commitStageRequest({ root, rawPath: paths.files.raw, input }).catch((error) => {
       if (!error.omittedFiles) throw error;
       return rejectDraft({ gate: 'commit_request_completeness_check', stage: input.skill, errors: [{ code: 'UNCOMMITTED_NEW_FILES', message: error.message }],
         instruction: `${error.message} Then submit again.` });
     });
+    if (committed && raw.status === 'completed' && raw.code === 'OK') removeTicketReceipts(root, input.context?.plan_set_id, completedPlanIds(input, raw.result));
     const resultCommand = [process.execPath, join(root, '.harness/scripts/harness-result.mjs'), '--root', root, '--worktree-ref', opts['worktree-ref'], '--execution-id', id, '--source', paths.refs.raw];
     const resultCommandRun = runStageCommand(resultCommand, { cwd: root });
     const resultCommandDirectory = `runtime/executions/${id}/result-command-attempts/${randomUUID()}`;

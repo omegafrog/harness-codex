@@ -1,0 +1,125 @@
+// Parallel tactical-code: one execution, one detached git worktree per ticket under .io/ticket-worktrees/<execution>/<plan>.
+// The runner creates and removes them (a sandboxed worker cannot write .git); the worker only copies their changes back.
+import { execFileSync } from 'node:child_process';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, relative, resolve } from 'node:path';
+
+export const TICKET_BATCH_LIMIT = 3;
+export const TICKET_WORKTREE_DIRECTORY = '.io/ticket-worktrees';
+const git = (cwd, args, encoding = 'utf8') => execFileSync('git', ['--no-optional-locks', ...args], { cwd, encoding, maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+
+// Integration receipts outlive the execution directory: a resumed execution finds its tickets already integrated.
+// Keyed by plan set, so an older plan set with the same ticket ID cannot satisfy or block the gate.
+export const TICKET_RECEIPT_DIRECTORY = '.io/ticket-receipts';
+const PLAN_SET_FILE = '.plan-set';
+const receiptPath = (root, planSetId, planId) => join(root, TICKET_RECEIPT_DIRECTORY, planSetId || '_', `${planId}.json`);
+const receiptPaths = (root, planSetId, planId) => {
+  try { return JSON.parse(readFileSync(receiptPath(root, planSetId, planId), 'utf8')).paths; } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+};
+export function removeTicketReceipts(root, planSetId, planIds) {
+  for (const planId of planIds) rmSync(receiptPath(root, planSetId, planId), { force: true });
+}
+
+export const completedPlanIds = (input, result) => input?.context?.plan_ids
+  ? (result?.completed_plan_ids || []).filter((id) => input.context.plan_ids.includes(id))
+  : [input?.context?.plan_id].filter(Boolean);
+
+// Only worktrees registered below this feature's own directory are removed; other worktree records are left alone.
+export function removeTicketWorktrees(root, executionId = null) {
+  const relativePath = join(TICKET_WORKTREE_DIRECTORY, executionId || '');
+  if (!existsSync(join(root, TICKET_WORKTREE_DIRECTORY))) return;
+  const prefix = `${join(realpathSync(root), relativePath)}/`;
+  for (const line of git(root, ['worktree', 'list', '--porcelain']).split('\n')) {
+    if (line.startsWith(`worktree ${prefix}`)) git(root, ['worktree', 'remove', '--force', line.slice('worktree '.length)]);
+  }
+  rmSync(join(root, relativePath), { recursive: true, force: true });
+}
+
+// The completed tickets whose integrated changes the commit request does not fully carry.
+export function uncommittedBatchPlans(root, planSetId, planIds, requested = []) {
+  return planIds.filter((planId) => {
+    const paths = receiptPaths(root, planSetId, planId);
+    if (!paths) return true;
+    const changed = paths.filter((path) => git(root, ['--literal-pathspecs', 'status', '--porcelain', '--untracked-files=all', '--', path]));
+    return !changed.length || changed.some((path) => !requested.some((item) => path === item || path.startsWith(`${item.replace(/\/$/, '')}/`)));
+  });
+}
+
+// A workflow worktree runs one tactical-code execution at a time, so any earlier batch directory is stale.
+export function createTicketWorktrees(root, executionId, planIds, planSetId = null) {
+  removeTicketWorktrees(root);
+  mkdirSync(join(root, TICKET_WORKTREE_DIRECTORY, executionId), { recursive: true });
+  writeFileSync(join(root, TICKET_WORKTREE_DIRECTORY, executionId, PLAN_SET_FILE), planSetId || '');
+  return Object.fromEntries(planIds.map((planId) => {
+    const path = join(root, TICKET_WORKTREE_DIRECTORY, executionId, planId);
+    mkdirSync(dirname(path), { recursive: true });
+    git(root, ['worktree', 'add', '--detach', path, 'HEAD']);
+    return [planId, path];
+  }));
+}
+
+const fileState = (path) => {
+  let stat;
+  try { stat = lstatSync(path); } catch (error) { if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null; throw error; }
+  return stat.isFile() ? { content: readFileSync(path), mode: stat.mode & 0o777 } : { content: null };
+};
+// A symlinked directory in the main workspace must not redirect a write outside it.
+const insideWorkspace = (root, path) => {
+  let parent = dirname(join(root, path));
+  while (!existsSync(parent)) parent = dirname(parent);
+  const inside = relative(realpathSync(root), realpathSync(parent));
+  return inside !== '..' && !inside.startsWith('../');
+};
+const executable = (state) => Boolean(state?.mode & 0o100);
+const same = (a, b) => (a === null || b === null ? a === b : a.content !== null && b.content !== null && a.content.equals(b.content));
+
+function mergeText(ours, base, theirs) {
+  const directory = mkdtempSync(join(tmpdir(), 'harness-merge-'));
+  try {
+    const paths = [ours, base, theirs].map((content, index) => { const path = join(directory, String(index)); writeFileSync(path, content); return path; });
+    return git(directory, ['merge-file', '-p', ...paths], 'buffer');
+  } catch { return null; } finally { rmSync(directory, { recursive: true, force: true }); }
+}
+
+// Applies the worktree's changes against its HEAD onto the main workspace. All files are decided first: one conflict
+// means nothing is written, so uncommitted changes already in the main workspace are never overwritten.
+export function integrateTicketWorktree(root, worktree) {
+  const source = resolve(root, worktree);
+  if (!/^[^./][^/]*\/[^./][^/]*$/.test(relative(join(resolve(root), TICKET_WORKTREE_DIRECTORY), source))) throw new Error(`Not a ticket worktree: ${worktree}`);
+  if (!existsSync(join(source, '.git'))) throw new Error(`Ticket worktree is missing: ${worktree}`);
+  const list = (args) => git(source, args).split('\0').filter(Boolean);
+  const changed = [...new Set([...list(['diff', '--name-only', '--no-renames', '-z', 'HEAD']), ...list(['ls-files', '--others', '--exclude-standard', '-z'])])]
+    .filter((path) => !/^(?:\.git|\.io)(?:\/|$)/.test(path)).sort();
+  const tracked = new Map(list(['ls-tree', '-r', '-z', 'HEAD']).map((entry) => [entry.slice(entry.indexOf('\t') + 1), entry.slice(0, 6)]));
+  const writes = [], conflicts = [];
+  for (const path of changed) {
+    const base = tracked.has(path) ? { content: git(source, ['cat-file', '--filters', `HEAD:${path}`], 'buffer') } : null;
+    const ours = fileState(join(root, path)), theirs = fileState(join(source, path));
+    const modeChanged = Boolean(base && theirs) && executable(theirs) !== (tracked.get(path) === '100755');
+    if (same(ours, theirs) && !(modeChanged && executable(ours) !== executable(theirs))) continue;
+    if (!insideWorkspace(root, path) || (theirs && theirs.content === null)) conflicts.push(path);
+    else if (same(ours, base)) writes.push({ path, content: theirs?.content ?? null, mode: base && !modeChanged ? ours.mode : theirs?.mode });
+    else {
+      const merged = base && ours?.content && theirs ? mergeText(ours.content, base.content, theirs.content) : null;
+      if (merged) writes.push({ path, content: merged, mode: modeChanged ? theirs.mode : ours.mode });
+      else conflicts.push(path);
+    }
+  }
+  if (conflicts.length) return { status: 'conflict', conflicts };
+  for (const { path, content, mode } of writes) {
+    const target = join(root, path);
+    if (content === null) { rmSync(target, { force: true }); continue; }
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, content);
+    chmodSync(target, mode);
+  }
+  // The finish gate reads this to check that every completed ticket's changes are in the commit request.
+  const planSetId = readFileSync(join(dirname(source), PLAN_SET_FILE), 'utf8');
+  const receipt = receiptPath(root, planSetId, basename(source));
+  mkdirSync(dirname(receipt), { recursive: true });
+  writeFileSync(receipt, JSON.stringify({ paths: [...new Set([...(receiptPaths(root, planSetId, basename(source)) || []), ...changed])].sort() }));
+  // Removed so test runners in the main workspace do not pick up the copy; the runner removes the git record.
+  rmSync(source, { recursive: true, force: true });
+  return { status: 'integrated', paths: changed };
+}

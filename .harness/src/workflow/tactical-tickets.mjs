@@ -1,3 +1,4 @@
+import { completedPlanIds } from './ticket-batch.mjs';
 import { execFile } from 'node:child_process';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -91,7 +92,7 @@ export async function implementedTickets({ root, session, planSetId }) {
       && (!revisionId || input.context?.requirements_revision_id === revisionId)
       && /^[0-9a-f]{40}$/.test(result.commit_sha || '')) {
       const reachable = await git(root, 'merge-base', '--is-ancestor', result.commit_sha, 'HEAD').then(() => true, () => false);
-      if (reachable) done.set(input.context.plan_id, result.commit_sha);
+      if (reachable) for (const id of completedPlanIds(input, result)) done.set(id, result.commit_sha);
     }
   }
   return done;

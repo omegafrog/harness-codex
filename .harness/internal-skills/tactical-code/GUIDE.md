@@ -5,7 +5,7 @@ model_tier: execution
 
 ## 목적
 
-게시된 plan set의 ticket 하나(`context.plan_id`)를 완료된 tactical design과 선행 결정에 근거해 코드와 그 ticket의 테스트로 구현한다. 한 실행은 ticket 한 개이고 `commit_request`도 한 개다. 다음 ticket은 orchestrator가 `harness-context.mjs`의 `ready_tickets`에서 골라 새 실행으로 시작한다.
+게시된 plan set의 ticket 하나(`context.plan_id`)를 완료된 tactical design과 선행 결정에 근거해 코드와 그 ticket의 테스트로 구현한다. `context.plan_ids`가 없으면 한 실행은 ticket 한 개이고, 있으면 아래 `ticket 묶음`을 따른다. 어느 쪽이든 한 실행의 `commit_request`는 한 개다. 다음 ticket은 orchestrator가 `harness-context.mjs`의 `ready_tickets`에서 골라 새 실행으로 시작한다.
 
 ## 입력과 경계
 
@@ -23,6 +23,18 @@ workflow 시작 시점과 현재 `HEAD`, branch, dirty status를 확인하고 �
 - 문서상 미정인 UI/API/storage/보안·권한·업무 규칙을 추론하지 않는다. 필요한 결정이 빠졌으면 영향을 받은 ticket·stage와 unblock 조건을 적어 ticket을 `blocked`로 바꾸고 `blocked/DEPENDENCY_INCOMPLETE`를 반환한다. 누락된 설계의 가장 앞선 소유 단계를 `result.owner_stage`, 구체적인 누락을 `result.dependency_gap`에 기록한다. 발행 이후에도 오케스트레이터가 소유 단계부터 계획 재검토와 발행 반영까지 순서대로 재검증한다. 선행 ticket의 공개 API가 ticket의 전제와 다르면 같은 방식으로 반환하며 선행 ticket을 고치지 않는다.
 - ticket의 `소유 규칙과 검증` 표가 정한 테스트(파일과 테스트 이름)를 이 ticket에서 작성하고, 조건·행위·기대 결과로 업무 규칙을 검증한다. 경계 검사 테스트도 함께 만든다. 프로젝트 기본 CLI로 이 ticket의 테스트와 기존 테스트를 실행한다. 기존 테스트 실패는 기준선과 구분한다.
 - 새 UI 구현은 별도 `frontend-design` workflow가 소유한다. `frontend: true` ticket은 해당 ticket의 `frontend-implementation`과 `frontend-visual-review` 완료 뒤 시작하며, 그 결과 변경과 이 ticket의 나머지 코드를 함께 commit한다. design·ticket 문서를 새로 쓰거나 고치지 않는다. tracker 발행, PR, `docs/contracts/`와 E2E 인프라를 호출하지 않는다.
+
+## ticket 묶음
+
+`context.plan_ids`가 있으면 그 ticket들은 서로 선행 관계가 없는 ready ticket 묶음이고, `context.ticket_worktrees`가 ticket별 격리 작업 디렉터리(HEAD 기준, 실행기가 만든다)다. 이 절의 지시는 위의 '한 ticket' 서술보다 우선한다.
+
+- ticket마다 구현 하위 에이전트를 하나씩 동시에 실행한다. 범용 에이전트 유형을 명시하고 대화를 fork하지 않으며 백그라운드로 돌리지 않는다. 하위 에이전트를 만들 수 없는 환경이면 같은 worktree에서 ticket을 차례로 직접 구현한다.
+- 하위 에이전트에게는 workspace root, 자기 ticket 경로, 자기 worktree 경로, 위의 `입력과 경계`·`구현` 규칙을 전달한다. 코드와 테스트는 자기 worktree 안에서만 바꾼다. 설치 의존성처럼 Git에 없는 파일은 worktree에 없으므로 거기서 실행할 수 없는 검증은 통합 뒤로 미룬다. tracker 갱신과 git 명령(읽기 제외)은 하지 않는다.
+- 끝난 ticket을 하나씩 통합한다: `node .harness/scripts/harness-ticket-integrate.mjs --root <workspace_root> --worktree <ticket worktree>`. `conflict`면 그 ticket은 아무것도 반영되지 않는다. 통합한 뒤 main workspace에서 그 ticket의 테스트와 기존 테스트를 실행한다. 실패를 고칠 수 없으면 그 ticket이 반영한 변경만 되돌리고 이번 묶음에서 제외한다. 다른 ticket과 사용자의 기존 변경은 보존한다.
+- 재개한 실행에서 이미 main workspace에 통합된 변경은 거기서 바로 고치고 검증하며, 다시 통합할 필요가 없다.
+- 구현 실패·충돌·검증 실패 ticket은 빼고 나머지를 계속한다. 빠진 ticket은 tracker를 `completed`로 바꾸지 않으며 다음 실행에서 다시 배정된다. 이유를 summary에 남긴다.
+- tracker 상태는 ticket별로 갱신한다. `result.completed_plan_ids`에는 통합·검증되어 `commit_request`에 담긴 plan ID만 넣는다. 통합 script가 돌려준 `paths` 중 변경이 남은 것은 모두 `commit_request.paths`에 있어야 하며, 실행기가 이를 확인한다. `commit_request`는 묶음 전체에 한 개이고 message는 `tactical-code: <plan-set-id>/<plan-id>,<plan-id>` 형식이다.
+- 하나라도 성공하면 `completed/OK`, 하나도 없으면 기존 기준대로 `blocked` 또는 `failed`를 반환한다.
 
 ## 종료
 

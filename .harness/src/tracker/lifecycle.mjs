@@ -248,13 +248,13 @@ export async function inspectTrackerSync({ workspace_root: root, ticket_refs = n
       try { planSetId = JSON.parse(await readFile(resolve(root, '.io/worktree.json'), 'utf8')).plan_set_id; } catch (error) { if (error.code !== 'ENOENT') throw error; }
       if (!planSetId && expected_plan_id) planSetId = expected_plan_id.slice(0, expected_plan_id.lastIndexOf(':'));
       const tickets = planSetId ? await listPlanTickets({ workspace_root: root, plan_set_id: planSetId, run }) : [];
-      refs = tickets.filter((ticket) => !expected_plan_id || `${planSetId}:${ticket.plan_id}` === expected_plan_id).map((ticket) => ticket.ticket_ref);
+      refs = tickets.filter((ticket) => !expected_plan_id || (ticket.plan_id && expected_plan_id.slice(expected_plan_id.lastIndexOf(':') + 1).split(',').includes(ticket.plan_id) && expected_plan_id.startsWith(`${planSetId}:`))).map((ticket) => ticket.ticket_ref);
     }
     if (!Array.isArray(refs) || refs.some((ref) => typeof ref !== 'string' || !ref.trim()) || new Set(refs).size !== refs.length) throw new Error('ticket_refs must contain unique exact references');
     if (expected_plan_id && refs.length) {
       const separator = expected_plan_id.lastIndexOf(':');
       const tickets = await listPlanTickets({ workspace_root: root, plan_set_id: expected_plan_id.slice(0, separator), run });
-      if (refs.some((ref) => !tickets.some((ticket) => ticket.plan_id === expected_plan_id.slice(separator + 1) && ticket.ticket_ref === ref))) throw new Error('Ticket does not belong to the expected plan');
+      if (refs.some((ref) => !tickets.some((ticket) => expected_plan_id.slice(separator + 1).split(',').includes(ticket.plan_id) && ticket.ticket_ref === ref))) throw new Error('Ticket does not belong to the expected plan');
     }
     const context = {};
     let statuses = null;

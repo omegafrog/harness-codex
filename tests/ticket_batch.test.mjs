@@ -1,0 +1,73 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createTicketWorktrees, integrateTicketWorktree, removeTicketReceipts, removeTicketWorktrees, uncommittedBatchPlans } from '../.harness/src/workflow/ticket-batch.mjs';
+
+test('ticket worktrees integrate changes, keep user edits and apply nothing on a conflict', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'ticket-batch-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
+  const write = (path, content, base = root) => writeFile(join(base, path), content);
+  const read = (path) => readFile(join(root, path), 'utf8');
+  git('init', '-q'); git('config', 'user.email', 'a@b'); git('config', 'user.name', 'a');
+  const lines = 'one\ntwo\nthree\nfour\nfive\nsix\nseven\n';
+  await write('.gitignore', '.io/\n'); await write('shared.txt', lines); await write('gone.txt', 'bye\n'); await write('clash.txt', 'base\n');
+  git('add', '-A'); git('commit', '-qm', 'base');
+  await write('shared.txt', lines.replace('one', 'ONE (user)'));
+  const paths = createTicketWorktrees(root, 'run-1', ['a', 'b'], 'set-1');
+  await write('shared.txt', lines.replace('seven', 'SEVEN'), paths.a);
+  await write('new.bin', Buffer.from([0, 1, 2]), paths.a);
+  await rm(join(paths.a, 'gone.txt'));
+  assert.equal(integrateTicketWorktree(root, paths.a).status, 'integrated');
+  assert.equal(await read('shared.txt'), lines.replace('one', 'ONE (user)').replace('seven', 'SEVEN'));
+  assert.deepEqual([...await readFile(join(root, 'new.bin'))], [0, 1, 2]);
+  assert.equal(existsSync(join(root, 'gone.txt')), false);
+
+  await write('clash.txt', 'user\n');
+  await write('clash.txt', 'ticket\n', paths.b);
+  await write('other.txt', 'from b\n', paths.b);
+  assert.deepEqual(integrateTicketWorktree(root, paths.b), { status: 'conflict', conflicts: ['clash.txt'] });
+  assert.equal(await read('clash.txt'), 'user\n');
+  assert.equal(existsSync(join(root, 'other.txt')), false);
+  assert.throws(() => integrateTicketWorktree(root, root), /Not a ticket worktree/);
+  // Integrated paths that still differ from HEAD must be part of the commit request.
+  assert.deepEqual(uncommittedBatchPlans(root, 'set-1', ['a', 'b'], []), ['a', 'b'], 'b was never integrated');
+  assert.deepEqual(uncommittedBatchPlans(root, 'set-1', ['a'], ['shared.txt', 'new.bin', 'gone.txt']), []);
+  const foreign = join(root, '.io', 'foreign');
+  git('worktree', 'add', '-q', '--detach', foreign);
+  removeTicketWorktrees(root);
+  const all = ['shared.txt', 'new.bin', 'gone.txt'];
+  assert.deepEqual(uncommittedBatchPlans(root, 'set-1', ['a'], all), [], 'the receipt survives worktree cleanup');
+  assert.deepEqual(uncommittedBatchPlans(root, 'set-2', ['a'], all), ['a'], 'another plan set has its own receipts');
+  const again = createTicketWorktrees(root, 'run-2', ['a'], 'set-1');
+  await write('more.txt', 'more\n', again.a);
+  integrateTicketWorktree(root, again.a);
+  assert.deepEqual(uncommittedBatchPlans(root, 'set-1', ['a'], ['more.txt']), ['a'], 'earlier paths stay in the receipt');
+  assert.deepEqual(uncommittedBatchPlans(root, 'set-1', ['a'], [...all, 'more.txt']), []);
+  removeTicketReceipts(root, 'set-1', ['a']);
+  assert.deepEqual(uncommittedBatchPlans(root, 'set-1', ['a'], [...all, 'more.txt']), ['a']);
+  removeTicketWorktrees(root);
+  assert.equal(existsSync(foreign), true, 'a worktree this feature did not create stays');
+  assert.equal(git('worktree', 'list').trim().split('\n').length, 2);
+});
+
+test('integration never writes through a symlinked directory out of the workspace', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'ticket-batch-'));
+  const outside = await mkdtemp(join(tmpdir(), 'ticket-outside-'));
+  t.after(() => Promise.all([root, outside].map((path) => rm(path, { recursive: true, force: true }))));
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
+  git('init', '-q'); git('config', 'user.email', 'a@b'); git('config', 'user.name', 'a');
+  await writeFile(join(root, '.gitignore'), '.io/\nout\n');
+  git('add', '-A'); git('commit', '-qm', 'base');
+  await symlink(outside, join(root, 'out'));
+  const paths = createTicketWorktrees(root, 'run-1', ['a']);
+  await mkdir(join(paths.a, 'out'));
+  await writeFile(join(paths.a, 'out/escape.txt'), 'x\n');
+  git('-C', paths.a, 'add', '-f', 'out/escape.txt');
+  assert.equal(integrateTicketWorktree(root, paths.a).status, 'conflict');
+  assert.equal(existsSync(join(outside, 'escape.txt')), false);
+});

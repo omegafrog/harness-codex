@@ -86,7 +86,7 @@ export function latestReviewResult(root, planId) {
     const result = readJson(join(executions, name, 'result.json'));
     if (result?.code !== 'REVIEW_REQUIRED') continue;
     const input = findInput(root, name);
-    if (input?.context?.plan_id && input.context.plan_id !== planId) continue;
+    if (input?.context?.plan_id && input.context.plan_id !== planId && !input.context.plan_ids?.includes(planId)) continue;
     const at = Date.parse(readJson(join(executions, name, 'return.json'))?.recorded_at || 0) || statTime(join(executions, name, 'result.json'));
     if (!best || at > best.at) best = { at, ref: `runtime/executions/${name}/result.json` };
   }

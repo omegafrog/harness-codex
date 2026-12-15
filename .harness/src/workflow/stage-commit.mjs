@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { TICKET_WORKTREE_DIRECTORY } from './ticket-batch.mjs';
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
@@ -41,7 +42,7 @@ async function assertNewFilesRequested(root, input, paths) {
   let baseline;
   try { baseline = new Set(JSON.parse(await readFile(untrackedBaselinePath(root, input), 'utf8'))); }
   catch (error) { if (error.code === 'ENOENT') return; throw error; }
-  const omitted = (await untrackedFiles(root)).filter((path) => !baseline.has(path) && !paths.some((item) => path === item || path.startsWith(`${item}/`)));
+  const omitted = (await untrackedFiles(root)).filter((path) => !baseline.has(path) && !path.startsWith(`${TICKET_WORKTREE_DIRECTORY}/`) && !paths.some((item) => path === item || path.startsWith(`${item}/`)));
   if (omitted.length) throw Object.assign(new Error(`Commit request omits new files created by this work: ${omitted.map((path) => JSON.stringify(path)).join(', ')}. Add every one this work needs to commit_request.paths. Delete only a file you created yourself that the commit does not need; never delete any other file.`), { omittedFiles: omitted });
 }
 

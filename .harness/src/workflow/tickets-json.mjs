@@ -1,5 +1,7 @@
 // ADR-016 D14: to-ticket writes docs/plans/<plan-set-id>/tickets.json; ticket ids and dependencies come from it. A
 // ticket is completed by its implementation commit (tactical-tickets.mjs) or when every BIZ item it covers passes.
+import { TICKET_BATCH_LIMIT } from './ticket-batch.mjs';
+import { existsSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -96,7 +98,14 @@ export function nextReadyTicketForRunner(root, planSetId) {
   let ready;
   try { ready = JSON.parse(child.stdout); } catch { throw new Error('Ticket readiness returned invalid output'); }
   if (!Array.isArray(ready) || ready.some((id) => typeof id !== 'string' || !TICKET_ID.test(id))) throw new Error('Ticket readiness returned invalid ticket IDs');
-  return ready[0] ?? null;
+  // Plan sets without tickets.json keep running one ticket at a time.
+  if (!existsSync(join(root, ticketsJsonPath(planSetId)))) return ready[0] ?? null;
+  // Several ready non-frontend tickets are one batch ("a,b,c"); a frontend ticket is always built alone.
+  const frontend = (id) => {
+    try { return /^frontend:\s*true\s*$/m.test(readFileSync(join(root, 'docs/plans', planSetId, `${id}.md`), 'utf8').match(/^---\n([\s\S]*?)\n---/)?.[1] || ''); } catch { return false; }
+  };
+  if (!ready.length || frontend(ready[0])) return ready[0] ?? null;
+  return ready.filter((id) => !frontend(id)).slice(0, TICKET_BATCH_LIMIT).join(',');
 }
 
 // ADR-016 D14: a completed to-ticket finish needs a valid tickets.json; a missing or invalid file is a gate rejection.

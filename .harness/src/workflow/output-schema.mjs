@@ -56,6 +56,10 @@ export async function writeOutputSchema({ root, input, prefix, path, provider = 
   // the domain-model section of tactical-design names one declared method per approved rule; the domain model gate checks it at finish.
   if (flow === 'tactical-design') { if (result.rule_coverage) schema.properties.result.required.push('rule_coverage'); }
   else delete result.rule_coverage;
+  if (input.context?.plan_ids) {
+    result.completed_plan_ids.items = { type: 'string', enum: input.context.plan_ids };
+    schema.properties.result.required.push('completed_plan_ids');
+  } else delete result.completed_plan_ids;
   const question = result.questions?.items;
   if (question?.properties?.decision_kind && !question.required.includes('decision_kind')) question.required = [...question.required, 'decision_kind'];
   const option = question?.properties?.options?.items;

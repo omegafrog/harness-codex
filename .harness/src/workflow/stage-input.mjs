@@ -28,6 +28,7 @@ import { assertDesignApproval, assertRequirementsApproval, userSaidAfter } from 
 // 완료된 계획 산출물을 사용자가 고치라고 지시한 경우에만 같은 session으로 다시 연다.
 const USER_REVISION_STAGES = new Set([...REQUIREMENTS_REVISION_STAGES, ...TACTICAL_DESIGN_STAGES, ...TACTICAL_IMPLEMENTATION_REVISION_STAGES, 'implement-wrapper']);
 // The stages that run once per plan of the published plan set.
+import { createTicketWorktrees, removeTicketWorktrees } from './ticket-batch.mjs';
 const PLAN_STAGES = new Set(['implement-wrapper', 'tactical-code', 'frontend-implementation', 'frontend-visual-review']);
 
 // Older executions retain their original skill and stage id when their duties are merged.
@@ -407,7 +408,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   // implement-wrapper builds one plan and tactical-code one ticket, which the orchestrator assigns; neither chooses it itself.
   if (planId !== null && !PLAN_STAGES.has(stageId)) throw new Error('--plan applies only to implementation and frontend ticket stages');
   if (stageId === 'implement-wrapper' && planId === null && feedback === null && answer === null) throw new Error('implement-wrapper needs --plan <plan-id>: the orchestrator assigns the next ready plan');
-  if (planId !== null && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(planId)) throw new Error('Invalid plan ID');
+  if (planId !== null && !(stageId === 'tactical-code' ? planId.split(',') : [planId]).every((id) => /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id))) throw new Error('Invalid plan ID');
   if (answer !== null && (typeof answer !== 'string' || !answer.trim())) throw new Error('User answer must not be empty');
   if (feedback !== null && (typeof feedback !== 'string' || !feedback.trim() || answer !== null || reviewAdmissionRef)) throw new Error('Invalid execution feedback');
   let provider = orchestratorSession?.provider || configuredProvider(parseYaml(await readFile(join(root, '.harness/harness.yaml'), 'utf8')));
@@ -421,6 +422,14 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   // Forward rewind: the owner named by a later stage's blocked / DEPENDENCY_INCOMPLETE result is relaunched with that gap as its
   // feedback. The state claim marks downstream results stale in the same transaction that starts the owner.
   let reopenPlan = null;
+  // `--plan a,b,c` is a tactical-code batch; a resumed run of the same first ticket inherits it from its previous input.
+  let batch = [], previousContext = null;
+  if (planId?.includes(',')) {
+    if (stageId !== 'tactical-code') throw new Error('Only tactical-code takes a ticket batch');
+    batch = planId.split(',');
+    planId = batch[0];
+    if (new Set(batch).size !== batch.length) throw new Error('Duplicate ticket in the batch');
+  }
   if (allowRepeatedReopen && reopenFor === null) throw new Error('Reopen refused: --allow-repeated-reopen requires --reopen-for');
   if (reopenFor !== null) {
     if (feedback !== null || answer !== null || restart || userRevision || planId !== null || reviewAdmissionRef || publicationApproved || requirementsApproved || designApproved) throw Object.assign(new Error('Reopen refused: --reopen-for must be requested with --stage-id only'), { explained: { error: 'Reopen refused: --reopen-for must be requested with --stage-id only', code: 'REOPEN_REFUSED', why: 'The gap text comes from the blocked result, so no feedback, answer, restart or user revision can be combined with it.', next: [`node .harness/scripts/harness-native-stage.mjs launch --stage-id ${stageId} --reopen-for ${reopenFor}`] } });
@@ -777,6 +786,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
         if (createHash('sha256').update(await readFile(join(root, path))).digest('hex') !== hash) throw new Error(`E2E failure receipt is stale: ${path}`);
       }
     }
+    previousContext = previousInput?.context ?? null;
     if (PLAN_STAGES.has(stageId) && planId === null) planId = previousInput?.context?.plan_id ?? null;
     // A stage the user cancelled (for example to update Harness) resumes like a failed one: same conversation,
     // after checking that its processes are gone.
@@ -845,6 +855,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     if (previousSession !== taskSession) throw new Error('Pending decision belongs to a different worktree session');
     const prefix = `runtime/executions/${previous.execution_id}`;
     const previousInput = await readExecutionInput({ root, execution_id: previous.execution_id });
+    previousContext = previousInput?.context ?? null;
     if (PLAN_STAGES.has(stageId) && planId === null) planId = previousInput.context?.plan_id ?? null;
     const previousReturn = await readSkillSessionJson({ root, session_directory: taskSession, path: `${prefix}/return.json` });
     await validateSkillReturn({ root, input: previousInput, envelope: previousReturn });
@@ -930,6 +941,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       await assertTicketStartable({ root, planSetId: plan_set_id, planId, resume: feedback !== null || answer !== null });
       input_refs.push({ base: 'workspace', path: `docs/plans/${plan_set_id}/${planId}.md`, kind: 'ticket' });
       const frontendTicket = await assertFrontendTicketOrder({ root, session: taskSession, state, stageId, planSetId: plan_set_id, planId });
+      if (frontendTicket && batch.length) throw new Error(`Frontend ticket ${planId} cannot be part of a batch`);
       // A backend ticket's tactical-code never reads the frontend design brief: it only commits the frontend stages' result.
       const ui = state.stages?.['interface'];
       if (ui?.status === 'completed' && ui.code === 'OK' && ui.result_ref && (frontendTicket || stageId !== 'tactical-code')) {
@@ -937,6 +949,12 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
         input_refs.push(...result.artifacts.filter((item) => item.kind === 'frontend_design_brief'));
       }
     }
+  }
+  if (stageId === 'tactical-code' && !batch.length && previousContext?.plan_ids && previousContext.plan_id === planId) batch = previousContext.plan_ids;
+  for (const id of batch.slice(1)) {
+    await assertTicketStartable({ root, planSetId: plan_set_id, planId: id, resume: feedback !== null || answer !== null });
+    if (await assertFrontendTicketOrder({ root, session: taskSession, state, stageId, planSetId: plan_set_id, planId: id })) throw new Error(`Frontend ticket ${id} cannot be part of a batch`);
+    input_refs.push({ base: 'workspace', path: `docs/plans/${plan_set_id}/${id}.md`, kind: 'ticket' });
   }
   const checkpointPath = stageId === 'implement-wrapper' && planId ? planRuntimePaths({ root, planId }).checkpoint_path : null;
   // A plan set that an earlier Harness started holds its tactical design under the legacy name domain-model.md. The stage
@@ -999,8 +1017,18 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       input.context.workspace.gap_reviewer_binding = { skill: 'requirements-gap-review', provider, model, reasoning_effort };
     } catch { /* the GUIDE falls back to the binding command */ }
   }
-  await validateSkillInput({ root, input });
-  const path = await writeExecutionInput(root, storedStageInput(input), plan_set_id);
+  if (batch.length > 1) {
+    input.context.plan_ids = batch;
+    input.context.ticket_worktrees = createTicketWorktrees(root, execution_id, batch, plan_set_id);
+  }
+  let path;
+  try {
+    await validateSkillInput({ root, input });
+    path = await writeExecutionInput(root, storedStageInput(input), plan_set_id);
+  } catch (error) {
+    if (input.context.plan_ids) removeTicketWorktrees(root, execution_id);
+    throw error;
+  }
   if (restart) await archiveToTicket({ root, session: taskSession, planSetId: plan_set_id, previousExecutionId: state.stages['to-ticket'].execution_id, restartExecutionId: execution_id });
   const paths = stageExecutionPaths(root, execution_id);
   if (paths.session !== taskSession) throw new Error('Execution session does not match workspace');

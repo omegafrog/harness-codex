@@ -19,7 +19,8 @@ try {
   // Inside an implementation stage the tickets must belong to the plan the stage implements.
   if (process.env.HARNESS_STAGE_EXECUTION_ID && context.plan_set_id) {
     const { readExecutionInput } = await import(new URL('../../.harness/src/workflow/stage-runtime.mjs', import.meta.url).href);
-    const planId = (await readExecutionInput({ root: context.root, execution_id: process.env.HARNESS_STAGE_EXECUTION_ID }).catch(() => null))?.context?.plan_id;
+    const stage = (await readExecutionInput({ root: context.root, execution_id: process.env.HARNESS_STAGE_EXECUTION_ID }).catch(() => null))?.context;
+    const planId = stage?.plan_ids?.join(',') || stage?.plan_id;
     if (planId && ['check', 'sync'].includes(command)) options.expected_plan_id = `${context.plan_set_id}:${planId}`;
   }
   if (command === 'dependencies') {

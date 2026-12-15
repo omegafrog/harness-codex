@@ -5,7 +5,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES } from '../.harness/src/workflow/worktree-stages.mjs';
 import { codexUserPrompt } from './support/codex-user-prompt.mjs';
@@ -223,20 +223,42 @@ test('a requirements revision invalidates prior ticket commits and the revision 
   assert.equal(judged.get('ticket-two').status, 'completed');
   assert.equal(judged.get('ticket-ui').ready, true);
   assert.equal(judged.get('ticket-old-only').status, 'planned', 'a commit older than the requirements revision does not count');
-  assert.equal(nextReadyTicketForRunner(workspace, planSetId), 'ticket-ui');
+  assert.equal(nextReadyTicketForRunner(workspace, planSetId), 'ticket-ui,ticket-old-only', 'independent ready tickets form one batch');
+  const ticketsJson = join(planDirectory, 'tickets.json');
+  const saved = await readFile(ticketsJson, 'utf8');
+  await rm(ticketsJson);
+  assert.equal(nextReadyTicketForRunner(workspace, planSetId), 'ticket-old-only', 'a plan set without tickets.json keeps one ticket per run');
+  await writeFile(ticketsJson, saved);
   delete state.stages['requirements-fix'];
   await writeFile(statePath, JSON.stringify(state, null, 2));
   const unrevised = await ticketReadiness({ root: workspace, planSetId });
   assert.equal(unrevised.find((ticket) => ticket.plan_id === 'ticket-old-only').status, 'completed', 'without a revision every implementation commit counts');
 });
 
-test('tactical-to-code runs the decisions, the ticket split, approved publication and the tickets in order, without any Spec', async (t) => {
+test('tactical-to-code runs the decisions, the ticket split, approved publication and the tickets in order, without any Spec', (t) => ticketFlow(t));
+test('two independent ready tickets run as one tactical-code batch with ticket worktrees and one commit', (t) => ticketFlow(t, { batch: true }));
+
+async function ticketFlow(t, { batch = false } = {}) {
   const flow = await prepareWorkflow(t);
   const { workspace, planSetId, treeGit, runStage, beginStage, submitStage, finishStage, invoke, statePath } = flow;
   const prepare = (...args) => spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-prepare-input.mjs'), '--verbose', ...args], { cwd: workspace, encoding: 'utf8' });
   const refused = (result, pattern) => { assert.notEqual(result.status, 0, result.stdout); assert.match(result.stderr, pattern, result.stderr); return result; };
   const state = async () => JSON.parse(await readFile(statePath, 'utf8'));
 
+  if (batch) {
+    // The decision stages are not under test: record them done and commit their documents.
+    const seeded = await state();
+    seeded.stages.interface = { status: 'completed', code: 'OK', execution_id: 'seeded-interface', finished_at: new Date(0).toISOString(), result_ref: 'runtime/executions/seeded-interface/result.json' };
+    await writeFile(statePath, JSON.stringify(seeded, null, 2) + '\n');
+    const seededDir = join(dirname(statePath), '../executions/seeded-interface');
+    await mkdir(seededDir, { recursive: true });
+    await writeFile(join(seededDir, 'result.json'), '{"artifacts":[],"questions":[]}\n');
+    const docs = join(workspace, 'docs/implementation', planSetId);
+    await mkdir(docs, { recursive: true });
+    for (const [name, content] of [['technology.md', TECHNOLOGY], ['api.md', '`POST /posts`\n'], ['data.md', '# data\n']]) await writeFile(join(docs, name), content);
+    treeGit('add', 'docs');
+    treeGit('commit', '-qm', 'decisions fixture');
+  } else {
   assert.deepEqual(TACTICAL_IMPLEMENTATION_STAGES, ['tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'to-ticket', 'tactical-code']);
   // The order guard: no ticket stage before the decisions, and no later stage before its predecessor completed.
   refused(prepare('--stage-id', 'to-ticket'), /to-ticket cannot start before tactical-technology/);
@@ -246,6 +268,8 @@ test('tactical-to-code runs the decisions, the ticket split, approved publicatio
   for (const [stage, name, content] of decisions) await runStage(stage, { files: name ? { [`docs/implementation/${planSetId}/${name}`]: content } : {}, summary: content, expectCommit: Boolean(name) });
   refused(prepare('--stage-id', 'tracker-publish', '--publication-approved', 'true', '--approval-answer', APPROVAL), /tracker-publish cannot start before to-ticket/);
 
+  }
+  const index = batch ? INDEX.replace('| auth-visitor-check |\n', '| 없음 |\n') : INDEX;
   // to-ticket splits the settled design into tickets per context and business activity, reviewed by a fresh reviewer.
   const otherPlan = 'docs/specs/other-plan/tactical-design.md';
   await mkdir(join(workspace, otherPlan, '..'), { recursive: true });
@@ -262,7 +286,7 @@ test('tactical-to-code runs the decisions, the ticket split, approved publicatio
   assert.match(treeGit('status', '--porcelain', '--untracked-files=all'), /\?\? docs\/specs\/other-plan\/tactical-design\.md/);
   await rm(join(workspace, otherPlan));
   const plans = join('docs/plans', planSetId);
-  for (const [name, content] of [['plans.md', INDEX], ['auth-visitor-check.md', TICKET('방문자 확인', '인증', 'BIZ-01', 'INV-01')], ['post-write.md', TICKET('게시글 작성', '커뮤니티', 'BIZ-02', 'INV-02', 'auth-visitor-check')], ['tickets.json', JSON.stringify({ schema_version: 1, plan_set_id: planSetId, tickets: [{ id: 'auth-visitor-check', title: '방문자 확인', biz_ids: ['BIZ-01'], depends_on: [], done_when: ['방문자를 확인한다'] }, { id: 'post-write', title: '게시글 작성', biz_ids: ['BIZ-02'], depends_on: ['auth-visitor-check'], done_when: ['게시글을 작성한다'] }] })]]) {
+  for (const [name, content] of [['plans.md', index], ['auth-visitor-check.md', TICKET('방문자 확인', '인증', 'BIZ-01', 'INV-01')], ['post-write.md', TICKET('게시글 작성', '커뮤니티', 'BIZ-02', 'INV-02', batch ? null : 'auth-visitor-check')], ['tickets.json', JSON.stringify({ schema_version: 1, plan_set_id: planSetId, tickets: [{ id: 'auth-visitor-check', title: '방문자 확인', biz_ids: ['BIZ-01'], depends_on: [], done_when: ['방문자를 확인한다'] }, { id: 'post-write', title: '게시글 작성', biz_ids: ['BIZ-02'], depends_on: batch ? [] : ['auth-visitor-check'], done_when: ['게시글을 작성한다'] }] })]]) {
     await mkdir(join(workspace, plans), { recursive: true });
     await writeFile(join(workspace, plans, name), content);
   }
@@ -275,9 +299,9 @@ test('tactical-to-code runs the decisions, the ticket split, approved publicatio
     assert.deepEqual(snapshot.spec_paths, [], 'no Product or Architecture Spec is part of the review basis');
     assert.ok(snapshot.design_paths.includes(`docs/specs/${planSetId}/tactical-design.md`) && snapshot.design_paths.includes(`docs/implementation/${planSetId}/data.md`));
     assert.ok(Object.keys(snapshot.inputs).every((path) => !/product-spec|architecture-spec/.test(path)));
-    await writeFile(join(workspace, plans, 'plans.md'), INDEX.replace('| [post-write]', '\n| [post-write]'));
+    await writeFile(join(workspace, plans, 'plans.md'), index.replace('| [post-write]', '\n| [post-write]'));
     await assert.rejects(planReview.updatePlanReview({ root: workspace, planSetId, action: 'begin' }), /no review round was used[\s\S]*outside any table[\s\S]*post-write\.md is not listed/);
-    await writeFile(join(workspace, plans, 'plans.md'), INDEX);
+    await writeFile(join(workspace, plans, 'plans.md'), index);
     const admission = await planReview.updatePlanReview({ root: workspace, planSetId, action: 'begin' });
     assert.equal(admission.round, 1, 'the rejected draft consumed no round');
     await bindNativeReviewer({ root: workspace, scope: `plan-${planSetId}`, attemptId: admission.attempt_id, executionId: ticketId, reviewerId: 'plan-reviewer', parentSessionId: 'plan-author' });
@@ -290,6 +314,13 @@ test('tactical-to-code runs the decisions, the ticket split, approved publicatio
   assert.notEqual(treeGit('rev-parse', 'HEAD').trim(), before);
   assert.deepEqual(treeGit('show', '--name-only', '--format=', 'HEAD').trim().split('\n').sort(), [`${plans}/auth-visitor-check.md`, `${plans}/plans.md`, `${plans}/post-write.md`, `${plans}/tickets.json`], 'only the ticket documents are committed');
   assert.equal(treeGit('status', '--porcelain', '--untracked-files=all').trim(), '', 'the ticket documents are project-owned and visible to Git once committed');
+
+  if (batch) {
+    const publication = await import(pathToFileURL(join(workspace, '.harness/src/workflow/runner-publication.mjs')).href);
+    await publication.recordPublicationApproval(workspace, { answer: APPROVAL });
+    assert.equal((await publication.publishAfterApproval({ root: workspace, state: await state(), planSetId })).published, true);
+    return batchRun(flow, plans);
+  }
 
   // Publication needs the user's own reply to the reviewed plan set.
   refused(prepare('--stage-id', 'tracker-publish'), /Completed to-ticket and user publication approval are required/);
@@ -508,7 +539,7 @@ test('tactical-to-code runs the decisions, the ticket split, approved publicatio
   for (const spec of ['product-spec.md', 'architecture-spec.md']) assert.equal(await readFile(join(workspace, 'docs/specs', planSetId, spec), 'utf8').catch(() => null), null);
   assert.equal(treeGit('status', '--porcelain', '--untracked-files=all').trim(), '');
   assert.match(execFileSync('git', ['-C', workspace, 'check-ignore', '-v', '.harness/internal-skills/tactical-code/GUIDE.md', '.harness/src/workflow/tactical-tickets.mjs', '.io/runtime/orchestrator/state.json'], { encoding: 'utf8' }), /exclude/);
-});
+}
 
 // What the previous release installed: the tactical flow without ticket stages, and the plan-and-publish workflow that asked for a Spec review.
 const PREVIOUS_TACTICAL_TO_CODE = `schema_version: 1
@@ -597,3 +628,42 @@ test('an update from the previous release brings the ticket stages and keeps pro
   assert.match(git('check-ignore', '-v', ticketGuide, '.harness/src/workflow/plan-review.mjs'), /info\/exclude/);
   for (const [path, content] of Object.entries(documents)) assert.equal(await readFile(join(root, path), 'utf8'), content, `${path} is untouched`);
 });
+
+async function batchRun({ workspace, planSetId, treeGit, beginStage, submitStage, finishStage }, plans) {
+  const load = (path) => import(pathToFileURL(join(workspace, path)).href);
+  const { nextReadyTicketForRunner } = await load('.harness/src/workflow/tickets-json.mjs');
+  const ids = ['auth-visitor-check', 'post-write'];
+  assert.equal(nextReadyTicketForRunner(workspace, planSetId), ids.join(','));
+  await writeFile(join(workspace, 'user-notes.txt'), 'uncommitted user work\n');
+  const begun = await beginStage('tactical-code', { extraArgs: ['--plan', ids.join(',')] });
+  const { context, input_refs, execution_id } = begun.prepared.input;
+  assert.equal(context.plan_id, ids[0]);
+  assert.deepEqual(context.plan_ids, ids);
+  assert.deepEqual(input_refs.filter((ref) => ref.kind === 'ticket').map((ref) => ref.path), ids.map((id) => `${plans}/${id}.md`));
+  assert.ok(JSON.parse(await readFile(begun.started.schema_path, 'utf8')).properties.result.required.includes('completed_plan_ids'));
+  const [first] = ids.map((id) => context.ticket_worktrees[id]);
+  await mkdir(join(first, 'src'), { recursive: true });
+  await writeFile(join(first, 'src/auth.mjs'), 'export const visitor = () => true;\n');
+  const integrated = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-ticket-integrate.mjs'), '--root', workspace, '--worktree', first], { cwd: workspace, encoding: 'utf8' });
+  assert.equal(integrated.status, 0, integrated.stderr || integrated.stdout);
+  // Tracker sync is left out: in local-markdown mode it edits the ticket document, which the ownership gate rejects (also for a single ticket).
+  const commit_request = { message: `tactical-code: ${planSetId}/${ids[0]}`, paths: ['src/auth.mjs'] };
+  await submitStage(begun, { summary: 'one of two', commit_request });
+  assert.equal(JSON.parse(finishStage(begun).stdout).status, 'format_error', 'a batch result names its completed tickets');
+  // The execution ends non-completed after integrating; the resumed one finishes without integrating again.
+  await submitStage(begun, { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: 'waiting after integration', resultExtra: { completed_plan_ids: [] } });
+  assert.equal(JSON.parse(finishStage(begun).stdout).status, 'blocked');
+  const resumed = await beginStage('tactical-code', { extraArgs: ['--feedback', 'resolved'] });
+  assert.deepEqual(resumed.prepared.input.context.plan_ids, ids);
+  await submitStage(resumed, { summary: 'one of two', commit_request, resultExtra: { completed_plan_ids: [ids[0]] } });
+  const done = JSON.parse(finishStage(resumed).stdout);
+  assert.equal(done.status, 'completed', JSON.stringify(done));
+  const session = JSON.parse(await readFile(join(workspace, '.io/worktree.json'), 'utf8')).session_directory;
+  const { implementedTickets } = await load('.harness/src/workflow/tactical-tickets.mjs');
+  assert.deepEqual([...(await implementedTickets({ root: workspace, session, planSetId })).keys()], [ids[0]]);
+  assert.equal(treeGit('worktree', 'list').includes('ticket-worktrees'), false);
+  assert.equal(await readFile(join(workspace, 'user-notes.txt'), 'utf8'), 'uncommitted user work\n');
+  const later = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-tracker.mjs'), 'sync', '--root', workspace, '--ticket', `${plans}/${ids[0]}.md`, '--status', 'completed'], { cwd: workspace, encoding: 'utf8' });
+  assert.equal(later.status, 0, later.stderr || later.stdout);
+  assert.equal(nextReadyTicketForRunner(workspace, planSetId), ids[1], 'the left-out ticket is taken by a later run');
+}
