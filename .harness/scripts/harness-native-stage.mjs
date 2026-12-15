@@ -992,6 +992,16 @@ try {
           instruction: `${message} A result of another ticket or an earlier run does not count. Implement and verify ${ticketId} and list its changed files in commit_request, or return blocked or failed with the reason. Then submit again.` });
       }
     }
+    if (input.skill === 'tactical-code' && raw.status === 'completed' && raw.code === 'OK' && planSetId) {
+      const { missingTicketTests } = await import('../../.harness/src/workflow/ticket-test-check.mjs');
+      const tickets = input.context?.plan_ids ? (raw.result?.completed_plan_ids || []) : [input.context?.plan_id].filter(Boolean);
+      const lacking = tickets.flatMap((planId) => missingTicketTests({ root, planSetId, planId }).map((item) => `${planId}: ${item}`));
+      if (lacking.length) {
+        const message = `The ticket's 소유 규칙과 검증 table names tests that are missing after the commit request: ${lacking.join('; ')}`;
+        await rejectDraft({ gate: 'ticket_test_check', stage: input.skill, errors: [{ code: 'TICKET_TESTS_MISSING', message }],
+          instruction: `${message}. Write the named tests (and list their files in commit_request.paths), or, if the ticket names the wrong test, return blocked with result.owner_stage to-ticket. Then submit again.` });
+      }
+    }
     const committed = await commitStageRequest({ root, rawPath: paths.files.raw, input }).catch((error) => {
       if (!error.omittedFiles) throw error;
       return rejectDraft({ gate: 'commit_request_completeness_check', stage: input.skill, errors: [{ code: 'UNCOMMITTED_NEW_FILES', message: error.message }],
