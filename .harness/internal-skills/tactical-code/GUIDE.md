@@ -52,3 +52,5 @@ workflow 시작 시점과 현재 `HEAD`, branch, dirty status를 확인하고 �
 코드·테스트 변경을 정확한 `commit_request: {message, paths}`로 반환한다. message는 `tactical-code: <plan-set-id>/<plan-id>`로 시작하고 한 ticket의 변경만 담는다. `git add`와 `git commit`은 하지 않는다. `git status --short`, 실행한 명령과 결과, 생략한 검증을 보고한다. 성공은 `action_required/REVIEW_REQUIRED`가 아니라 `completed/OK`이며 ticket의 완료 기준과 모든 테스트가 통과한 경우만이다. 남은 질문·외부 환경·결정 blocker는 성공으로 표시하지 않는다. ticket의 `소유 규칙과 검증` 표가 파일과 테스트 이름으로 지목한 테스트가 commit 뒤 저장소에 없으면 runner가 `ticket_test_check`로 완료를 거부한다. 테스트를 쓰거나, ticket이 틀렸으면 `owner_stage: to-ticket`로 blocked를 반환한다.
 
 구현이 미완료라는 사실만으로 사용자 승인이나 `IMPLEMENTATION_REVISION_REQUIRED`를 요청하지 않는다. 먼저 배정된 ticket을 구현하고, 명령·환경 실패는 허용된 범위에서 원인을 조사하고 해결한다. 실제 사용자 결정·권한·외부 조치가 필요할 때만 구체적인 근거와 필요한 조치를 반환한다. 기존 승인과 독립 검토 gate는 유지한다.
+
+"현재 구조로는 불가능하다"는 완료하지 못한 이유가 되지 않는다. 설계(`data.md`·전술 설계)가 이미 계약(예: 하나의 T1 트랜잭션)을 정했다면 그 계약에 맞게 기존 저장소·포트를 고쳐서 구현한다. 같은 ticket의 앞 단계가 쓴 방식(예: 단일 `TransactionTemplate`에 저장소가 `DataSourceUtils`로 참여)이 있으면 그대로 넓힌다. 한 번에 다 끝낼 수 없으면 계약을 지키는 가장 작은 조각부터 구현·테스트·`commit_request`로 반환하고 남은 조각을 summary에 적는다. 소스를 하나도 바꾸지 않고 끝내지 않는다. `blocked/DEPENDENCY_INCOMPLETE`는 설계 문서 자체가 모순되거나 기술적으로 불가능해 설계를 고쳐야 할 때만 쓰고 그 근거를 적는다.
