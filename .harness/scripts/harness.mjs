@@ -133,7 +133,12 @@ function launch(stageId, extra = []) {
     }
   }
   if (run.ok && stageId !== 'interface' && readJson(repairsPath)?.[REVALIDATION]) writeJson(repairsPath, { ...readJson(repairsPath), [REVALIDATION]: 0 });
-  if (!run.ok) return { kind: 'recover', code: 'LAUNCH_FAILED', stage_id: stageId, reason: run.out?.message || run.error || `${stageId} could not be launched.`, next: 'Report the launch failure, then run `node .harness/scripts/harness.mjs next` after the cause is fixed.' };
+  if (!run.ok) {
+    const message = String(run.out?.message || run.error || `${stageId} could not be launched.`);
+    // The runner's own explanation lists launch and freeze-check commands, which the orchestrator lock refuses; name only next.
+    if (/DESIGN_NOT_FROZEN/.test(message)) return { kind: 'recover', code: 'LAUNCH_FAILED', stage_id: stageId, reason: message.split(/The design-freeze check prevents|"next"\s*:/)[0].replace(/[\s\\"',]+$/, '').slice(0, 1500), next: 'The design needs a fresh interface review. Do not run harness-native-stage.mjs or the design-freeze check yourself (the session lock refuses them): run `node .harness/scripts/harness.mjs next` again, and report the failure to the user if it repeats.' };
+    return { kind: 'recover', code: 'LAUNCH_FAILED', stage_id: stageId, reason: message, next: 'Report the launch failure, then run `node .harness/scripts/harness.mjs next` after the cause is fixed.' };
+  }
   if (run.out.status === 'launched') return launched(run.out);
   return ask({ stage_id: stageId, summary: run.out.message || run.out.summary || '', instruction: run.out.next || null, result: run.out });
 }

@@ -1082,4 +1082,6 @@ test('next launches interface itself when a launch finds the design review stale
   assert.equal(results[0].kind, 'spawn', JSON.stringify(results[0]));
   assert.equal(results[0].execution_id, 'interface-new');
   assert.equal(results.at(-1).code, 'LAUNCH_FAILED', JSON.stringify(results.at(-1)));
+  assert.doesNotMatch(results.at(-1).next, /launch --stage-id|freeze-check\.mjs --workspace/, JSON.stringify(results.at(-1)));
+  assert.match(results.at(-1).next, /harness\.mjs next/);
 });
