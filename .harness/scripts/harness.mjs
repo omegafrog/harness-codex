@@ -132,6 +132,12 @@ function launch(stageId, extra = []) {
       return rerun;
     }
   }
+  // A completed prerequisite whose promised symbols are missing from the code is resumed before its dependent starts. The
+  // runner allows one such redirect per prerequisite, so this cannot repeat; the orchestrator never runs the launch itself.
+  if (!run.ok && stageId === 'tactical-code') {
+    const gap = /prerequisite ticket ([A-Za-z0-9._-]+) is completed but its code lacks \d+ of \d+ promised symbols \(([^)]*)\)/.exec(`${run.out?.message || ''} ${run.stderr || ''}`);
+    if (gap) return launch('tactical-code', ['--plan', gap[1], '--feedback', `This ticket was completed, but its promised public symbols are missing from the code: ${gap[2]}. Implement what the ticket's module and API registration promises, then finish.`]);
+  }
   if (run.ok && stageId !== 'interface' && readJson(repairsPath)?.[REVALIDATION]) writeJson(repairsPath, { ...readJson(repairsPath), [REVALIDATION]: 0 });
   if (!run.ok) {
     const message = String(run.out?.message || run.error || `${stageId} could not be launched.`);

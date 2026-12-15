@@ -1,6 +1,7 @@
 import { completedPlanIds } from './ticket-batch.mjs';
 import { execFile } from 'node:child_process';
-import { readFile, readdir } from 'node:fs/promises';
+import { readFile, readdir, writeFile, mkdir } from 'node:fs/promises';
+import { prerequisiteCodeGaps } from './prerequisite-code-check.mjs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
@@ -73,8 +74,28 @@ export async function assertTicketStartable({ root, planSetId, planId, resume = 
   const ticket = tickets.find((item) => item.plan_id === planId);
   if (!ticket) throw new Error(`Ticket ${planId} is not part of plan set ${planSetId}`);
   if (ticket.incomplete.length) throw new Error(`tactical-code ${planId} cannot start before its prerequisite ticket${ticket.incomplete.length > 1 ? 's' : ''} ${ticket.incomplete.join(', ')} ${ticket.incomplete.length > 1 ? 'are' : 'is'} completed; ready tickets: ${tickets.filter((item) => item.ready).map((item) => item.plan_id).join(', ') || 'none'}`);
+  if (!resume && ticket.status !== 'completed') await redirectToIncompletePrerequisite({ root, planSetId, planId, ticket });
   if (ticket.status === 'completed' && !resume) throw new Error(`Ticket ${planId} is already completed; ready tickets: ${tickets.filter((item) => item.ready).map((item) => item.plan_id).join(', ') || 'none'}`);
   return ticket;
+}
+
+// A completed prerequisite whose promised public symbols are missing from the code is resumed before its dependents
+// start. Bounded: one redirect per prerequisite per plan set, then dependents launch normally. Fail-open.
+export async function redirectToIncompletePrerequisite({ root, planSetId, planId, ticket }) {
+  try {
+    const path = join(root, '.io/runtime/orchestrator/prerequisite-redirects.json');
+    const done = await readFile(path, 'utf8').then(JSON.parse, () => ({}));
+    for (const need of ticket.depends_on) {
+      const key = `${planSetId}/${need}`;
+      if (done[key]) continue;
+      const text = await readFile(join(root, 'docs/plans', planSetId, `${need}.md`), 'utf8').catch(() => null);
+      const { checked, missing } = text ? prerequisiteCodeGaps({ root, ticketText: text }) : { checked: [], missing: [] };
+      if (!missing.length) continue;
+      await mkdir(join(root, '.io/runtime/orchestrator'), { recursive: true });
+      await writeFile(path, JSON.stringify({ ...done, [key]: missing }, null, 2));
+      throw new Error(`tactical-code ${planId} cannot start: prerequisite ticket ${need} is completed but its code lacks ${missing.length} of ${checked.length} promised symbols (${missing.join(', ')}); resume ${need} with --plan ${need} --feedback naming the missing symbols, then launch ${planId}`);
+    }
+  } catch (error) { if (/prerequisite ticket .* is completed but its code lacks/.test(error?.message || '')) throw error; }
 }
 
 // The tickets whose tactical-code execution finished completed/OK with a commit that HEAD contains, read from the
