@@ -41,7 +41,7 @@ export function describeReopenAsk(ask, result) {
     instruction: '현재 되돌림 사유와 이전 이력을 구분해 한국어로 보여 주고, 한 번 더 계속할지 중단할지 묻는다. 사용자가 계속하면 reply --text <verbatim> --intent unblock, 중단하면 --intent stop을 실행한다.' };
 }
 export function recordReopen(state, plan) {
-  const key = reopenPairKey(plan.blocked_stage, canonicalStageId(plan.owner_stage));
+  const key = plan.pair ? reopenPairKey(...plan.pair) : reopenPairKey(plan.blocked_stage, canonicalStageId(plan.owner_stage));
   state.reopen_counts = { ...state.reopen_counts };
   const entry = state.reopen_counts[key] = { count: 0, executions: [], gaps: [], ...state.reopen_counts[key] };
   if (entry.executions.includes(plan.blocked_execution_id)) return;
@@ -179,6 +179,8 @@ export function dependencyOwnerErrors({ skill, raw }) {
   // Implementation can also be blocked by an external dependency or a prior ticket rather than a design-stage gap.
   if (skill === WORKTREE_STAGE.TACTICAL_CODE && (owner === null || owner === undefined)) return null;
   const earlier = [...REOPEN_FLOW.slice(0, REOPEN_FLOW.indexOf(skill)).filter((id) => REWIND_STAGES.includes(id)), ...(stageCovers(skill, WORKTREE_STAGE.TACTICAL_UI) ? [FRONTEND_DESIGN_OWNER] : [])];
+  // tactical-code may hand a gap back to a completed dependency ticket; ticketOwnerErrors checks owner_ticket.
+  if (skill === WORKTREE_STAGE.TACTICAL_CODE && owner === skill && raw.result.dependency_gap?.trim()) return null;
   const expected = `an earlier stage id (${earlier.join(', ')}) naming the earliest stage that owns the gap, plus dependency_gap describing what is missing`;
   // An owner named with a merged stage's old part id (e.g. tactical-api) means the merged stage (interface).
   if (typeof owner === 'string' && earlier.includes(canonicalStageId(owner))) {
@@ -189,11 +191,76 @@ export function dependencyOwnerErrors({ skill, raw }) {
 }
 
 // Read-only: decide whether `ownerStage` may be reopened for the blocked execution, and what that does.
+// Repeated handbacks of one pair (blocked -> owner; stages or tickets) end in a question to the user.
+function assertReopenAllowed({ state, blockedStage, ownerStage, blockedExecutionId, allowRepeated, gap, command }) {
+  const prior = state.reopen_counts?.[reopenPairKey(blockedStage, ownerStage)];
+  if (!allowRepeated && prior && !prior.executions.includes(blockedExecutionId) && prior.count >= REOPEN_LIMIT - 1) {
+    throw refusal(`Reopen refused: ${blockedStage} was handed back to ${ownerStage} ${prior.count} times already`, `같은 단계 쌍(${blockedStage} → ${ownerStage})으로 이전에 ${prior.count}번 되돌렸습니다. 같은 오류가 반복됐다는 뜻은 아닙니다.\n현재 dependency_gap: ${gap}\n이전 dependency_gap 이력:\n${prior.gaps.map((text, at) => `${at + 1}. ${text}`).join('\n')}`, [command], `현재 빈틈과 이전 이력을 구분해 보여주고 "한 번 더 계속"할지 "중단"할지 묻는다.`);
+  }
+  const newIds = gapIds(gap);
+  const closed = closedGapIds(prior, blockedExecutionId);
+  if (!allowRepeated && newIds.length && newIds.every((id) => closed.has(id))) {
+    throw refusal(`Reopen refused: ${blockedStage} reopens gaps ${ownerStage} already closed`, `같은 단계 쌍(${blockedStage} → ${ownerStage})에서 이미 되돌려져 ${ownerStage}가 다시 실행·완료한 gap id(${newIds.join(', ')})를 이번 handback이 다시 지적합니다. 이전 dependency_gap:\n${(prior.gaps || []).map((text, at) => `${at + 1}. ${text}`).join('\n')}`, [command], `사용자에게 묻는다: ${ownerStage}가 이미 닫은 gap(${newIds.join(', ')})을 ${blockedStage}가 다시 열었습니다. 이전 빈틈을 보여주고 "한 번 더 계속"할지 "중단"할지 선택하게 한다. 계속하면 다음 명령을 한 번 실행하고, 중단하면 멈춘다.`);
+  }
+  const history = Object.entries(state.reopen_counts || {}).filter(([key]) => key.startsWith(`${blockedStage}>`));
+  const total = history.reduce((sum, [, item]) => sum + (item.count || 0), 0);
+  if (!allowRepeated && total >= REOPEN_TOTAL_LIMIT && !history.some(([, item]) => item.executions?.includes(blockedExecutionId))) {
+    const clip = (text) => { const one = String(text ?? '').replace(/\s+/g, ' ').trim(); return one.length > 200 ? `${one.slice(0, 200)}…` : one; };
+    const rounds = history.flatMap(([key, item]) => (item.gaps || []).map((gap) => `${key.slice(blockedStage.length + 1)}: ${clip(gap)}`)).map((text, at) => `${at + 1}. ${text}`).join('\n');
+    throw refusal(`Reopen refused: ${blockedStage} was handed back ${total} times already`, `${blockedStage}가 소유 단계를 바꿔 가며 ${total}번 되돌려졌습니다. 매번 이전 빈틈을 닫은 것이 아니라 새 빈틈이 발견되었습니다. 이전 소유 단계와 빈틈:\n${rounds}`, [command], `사용자에게 묻는다: ${blockedStage}가 ${total}번 되돌려졌고 매번 새 빈틈이 나왔습니다. 이전 빈틈을 보여주고 (1) 한 번 더 계속(다음 명령을 한 번 실행하며, 그 뒤 다시 되돌리면 또 거절됨), (2) 범위 축소(사용자가 뺄 것을 말하면 orchestrator가 소유 요구사항/설계 단계에 묻는다), (3) 중단 중 하나를 고르게 한다.`);
+  }
+}
+
+// The blocked ticket(s) may hand a gap in their code back to a completed ticket they depend on, directly or transitively.
+export async function ticketOwnerErrors({ root, input, raw }) {
+  if (input.skill !== WORKTREE_STAGE.TACTICAL_CODE || raw?.status !== 'blocked' || raw?.code !== 'DEPENDENCY_INCOMPLETE' || raw.result?.owner_stage !== WORKTREE_STAGE.TACTICAL_CODE) return null;
+  const owner = raw.result.owner_ticket;
+  const { blockedPlan, why } = await ticketOwner({ root, input, owner });
+  return blockedPlan ? null : [{ path: '$.result.owner_ticket', rule: 'dependency', expected: `the id of a completed ticket that the blocked ticket depends on, directly or transitively (${why}). When the design itself is missing or wrong, name the design stage in owner_stage instead`, value: owner ?? null, ...(owner === undefined ? { missing: true } : {}) }];
+}
+
+async function ticketOwner({ root, input, owner }) {
+  const blockedIds = input.context?.plan_ids?.length ? input.context.plan_ids : [input.context?.plan_id].filter(Boolean);
+  const { ticketReadiness } = await import('./tactical-tickets.mjs');
+  const tickets = new Map((await ticketReadiness({ root, planSetId: input.context?.plan_set_id })).map((ticket) => [ticket.plan_id, ticket]));
+  if (!tickets.has(owner)) return { why: 'it names no ticket of this plan set' };
+  if (blockedIds.includes(owner)) return { why: 'it is the blocked ticket itself' };
+  const dependsOn = (id, seen = new Set()) => (tickets.get(id)?.depends_on || []).some((need) => need === owner || !seen.has(need) && dependsOn(need, seen.add(need)));
+  const blockedPlan = blockedIds.find((id) => dependsOn(id));
+  if (!blockedPlan) return { why: `${blockedIds.join(', ')} does not depend on it` };
+  if (tickets.get(owner).status !== 'completed') return { why: 'it is not completed' };
+  return { blockedPlan };
+}
+
+// Reopen of a completed dependency ticket: tactical-code runs again for that ticket alone. No stage becomes stale.
+async function resolveTicketReopen({ root, session, state, blockedExecutionId, allowRepeated }) {
+  const stage = WORKTREE_STAGE.TACTICAL_CODE;
+  const blocked = state.stages?.[stage];
+  if (blocked?.execution_id !== blockedExecutionId || state.current_stage !== stage || blocked.status !== 'blocked' || blocked.code !== 'DEPENDENCY_INCOMPLETE' || !blocked.result_ref) {
+    throw refusal(`Reopen refused: ${blockedExecutionId} is not the latest blocked / DEPENDENCY_INCOMPLETE result of ${stage}`, 'A dependency ticket is reopened only for the latest blocked tactical-code result that names it.', ['node .harness/scripts/harness-context.mjs']);
+  }
+  const running = Object.entries(state.stages).find(([, entry]) => entry?.status === 'running');
+  if (running) throw refusal(`Reopen refused: ${running[0]} is still running`, 'A stage cannot be reopened while another stage runs.', [`Wait for its native subagent, then run finish for ${running[1].execution_id}`]);
+  const resultSession = await resolveSkillSession(root, blocked.result_session_directory || session);
+  const result = await readSkillSessionJson({ root, session_directory: resultSession, path: blocked.result_ref });
+  const { findExecutionInput } = await import('./execution-input.mjs');
+  const { input } = await findExecutionInput(root, blockedExecutionId);
+  const owner = result.owner_ticket;
+  const { blockedPlan, why } = result.owner_stage === stage ? await ticketOwner({ root, input, owner }) : { why: `the result names ${result.owner_stage} as owner` };
+  if (!blockedPlan) throw refusal(`Reopen refused: ${owner ?? 'no ticket'} cannot be reopened for this block`, `result.owner_ticket must name a completed dependency of the blocked ticket: ${why}.`, ['node .harness/scripts/harness-context.mjs']);
+  const gap = (typeof result.dependency_gap === 'string' && result.dependency_gap.trim()) || result.summary;
+  const pair = [`${stage}:${blockedPlan}`, `${stage}:${owner}`];
+  assertReopenAllowed({ state, blockedStage: pair[0], ownerStage: pair[1], blockedExecutionId, allowRepeated, gap, command: launchCommand(stage, `--reopen-for ${blockedExecutionId} --allow-repeated-reopen true`) });
+  const feedback = `Ticket ${blockedPlan} is blocked because the completed ticket ${owner} left out something its design assigns to it. Add it in ${owner}'s code, verify it and request a commit; a completed result without a new commit is rejected. Gap: ${gap}`;
+  return { owner_stage: stage, blocked_stage: stage, blocked_execution_id: blockedExecutionId, blocked_result_ref: blocked.result_ref, blocked_result_base: resultSession === session ? 'session' : 'control_session', mark: [], stale: { rerun_order: [stage] }, pair, owner_ticket: owner, blocked_plan_id: blockedPlan, gap, feedback };
+}
+
 export async function resolveReopen({ root, session, state, ownerStage: namedOwner, blockedExecutionId, allowRepeated = false }) {
   // A handback naming a merged-away stage (e.g. requirements-fix) reopens the stage that now covers it.
   const ownerStage = typeof namedOwner === 'string' ? canonicalStageId(namedOwner) : namedOwner;
   const stages = state.stages || {};
   if (!SAFE_ID.test(blockedExecutionId || '')) throw refusal('Reopen refused: invalid blocked execution id', '--reopen-for takes the execution_id of the blocked stage result that names this stage as owner.', ['node .harness/scripts/harness-context.mjs shows the blocked stage and its execution_id']);
+  if (ownerStage === WORKTREE_STAGE.TACTICAL_CODE && state.stages?.[WORKTREE_STAGE.TACTICAL_CODE]?.execution_id === blockedExecutionId) return resolveTicketReopen({ root, session, state, blockedExecutionId, allowRepeated });
   const ownerIndex = REWIND_STAGES.indexOf(ownerStage);
   if (ownerIndex < 0) throw refusal(`Reopen refused: ${ownerStage} cannot be reopened`, `Only the requirements, tactical design and tactical implementation stages up to to-ticket can be reopened forward (${REWIND_STAGES.join(' → ')}).`, ['node .harness/scripts/harness-context.mjs'], 'Report that the blocked result names a stage that cannot be reopened, and wait for the user.');
   const found = Object.entries(stages).find(([, entry]) => entry?.execution_id === blockedExecutionId);
@@ -226,22 +293,7 @@ export async function resolveReopen({ root, session, state, ownerStage: namedOwn
   const mark = between.filter((id) => stages[id]?.status === 'completed' && stages[id].code === 'OK');
   const rerunOrder = [ownerStage, ...between.filter((id) => stages[id]), blockedStage];
   const gap = (typeof result.dependency_gap === 'string' && result.dependency_gap.trim()) || result.summary;
-  const prior = state.reopen_counts?.[reopenPairKey(blockedStage, ownerStage)];
-  if (!allowRepeated && prior && !prior.executions.includes(blockedExecutionId) && prior.count >= REOPEN_LIMIT - 1) {
-    throw refusal(`Reopen refused: ${blockedStage} was handed back to ${ownerStage} ${prior.count} times already`, `같은 단계 쌍(${blockedStage} → ${ownerStage})으로 이전에 ${prior.count}번 되돌렸습니다. 같은 오류가 반복됐다는 뜻은 아닙니다.\n현재 dependency_gap: ${gap}\n이전 dependency_gap 이력:\n${prior.gaps.map((text, at) => `${at + 1}. ${text}`).join('\n')}`, [launchCommand(ownerStage, `--reopen-for ${blockedExecutionId} --allow-repeated-reopen true`)], `현재 빈틈과 이전 이력을 구분해 보여주고 "한 번 더 계속"할지 "중단"할지 묻는다.`);
-  }
-  const newIds = gapIds(gap);
-  const closed = closedGapIds(prior, blockedExecutionId);
-  if (!allowRepeated && newIds.length && newIds.every((id) => closed.has(id))) {
-    throw refusal(`Reopen refused: ${blockedStage} reopens gaps ${ownerStage} already closed`, `같은 단계 쌍(${blockedStage} → ${ownerStage})에서 이미 되돌려져 ${ownerStage}가 다시 실행·완료한 gap id(${newIds.join(', ')})를 이번 handback이 다시 지적합니다. 이전 dependency_gap:\n${(prior.gaps || []).map((text, at) => `${at + 1}. ${text}`).join('\n')}`, [launchCommand(ownerStage, `--reopen-for ${blockedExecutionId} --allow-repeated-reopen true`)], `사용자에게 묻는다: ${ownerStage}가 이미 닫은 gap(${newIds.join(', ')})을 ${blockedStage}가 다시 열었습니다. 이전 빈틈을 보여주고 "한 번 더 계속"할지 "중단"할지 선택하게 한다. 계속하면 다음 명령을 한 번 실행하고, 중단하면 멈춘다.`);
-  }
-  const history = Object.entries(state.reopen_counts || {}).filter(([key]) => key.startsWith(`${blockedStage}>`));
-  const total = history.reduce((sum, [, item]) => sum + (item.count || 0), 0);
-  if (!allowRepeated && total >= REOPEN_TOTAL_LIMIT && !history.some(([, item]) => item.executions?.includes(blockedExecutionId))) {
-    const clip = (text) => { const one = String(text ?? '').replace(/\s+/g, ' ').trim(); return one.length > 200 ? `${one.slice(0, 200)}…` : one; };
-    const rounds = history.flatMap(([key, item]) => (item.gaps || []).map((gap) => `${key.slice(blockedStage.length + 1)}: ${clip(gap)}`)).map((text, at) => `${at + 1}. ${text}`).join('\n');
-    throw refusal(`Reopen refused: ${blockedStage} was handed back ${total} times already`, `${blockedStage}가 소유 단계를 바꿔 가며 ${total}번 되돌려졌습니다. 매번 이전 빈틈을 닫은 것이 아니라 새 빈틈이 발견되었습니다. 이전 소유 단계와 빈틈:\n${rounds}`, [launchCommand(ownerStage, `--reopen-for ${blockedExecutionId} --allow-repeated-reopen true`)], `사용자에게 묻는다: ${blockedStage}가 ${total}번 되돌려졌고 매번 새 빈틈이 나왔습니다. 이전 빈틈을 보여주고 (1) 한 번 더 계속(다음 명령을 한 번 실행하며, 그 뒤 다시 되돌리면 또 거절됨), (2) 범위 축소(사용자가 뺄 것을 말하면 orchestrator가 소유 요구사항/설계 단계에 묻는다), (3) 중단 중 하나를 고르게 한다.`);
-  }
+  assertReopenAllowed({ state, blockedStage, ownerStage, blockedExecutionId, allowRepeated, gap, command: launchCommand(ownerStage, `--reopen-for ${blockedExecutionId} --allow-repeated-reopen true`) });
   // Every gap the same review found, tagged by owner; owners after the reopened one get theirs in their own stale re-run.
   const reviewed = (await (await import('./tactical-contract-review.mjs')).tacticalContractFindings({ root, executionId: blockedExecutionId })).map((item) => ({ owner_stage: canonicalStageId(item.owner_stage), gap: item.dependency_gap.trim() }));
   const gaps = reviewed.length && !reviewed.some((item) => item.owner_stage === ownerStage && item.gap === gap) ? [{ owner_stage: ownerStage, gap }, ...reviewed] : reviewed;

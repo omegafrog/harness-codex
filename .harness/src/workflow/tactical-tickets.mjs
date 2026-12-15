@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { readPlanSetTicketStatuses } from '../tracker/lifecycle.mjs';
 import { planDependencies as indexDependencies } from '../tracker/publication.mjs';
-import { readExecutionInput, readSkillSessionJson, readStageResult } from './stage-runtime.mjs';
+import { readExecutionInput, readSkillSessionJson, readStageResult, resolveSkillSession } from './stage-runtime.mjs';
 import { sessionDirectory } from './session-output.mjs';
 import { dependencySection } from './plan-set-structure.mjs';
 import { REQUIREMENTS_REVISION_STAGES, canonicalStageId } from './worktree-stages.mjs';
@@ -96,6 +96,21 @@ export async function implementedTickets({ root, session, planSetId }) {
     }
   }
   return done;
+}
+
+// The commits the runner recorded for completed/OK tactical-code executions of this plan set that HEAD contains.
+export async function implementationCommits({ root, planSetId, state }) {
+  const entry = state?.stages?.['tactical-code'];
+  const commits = [];
+  for (const attempt of [...(entry?.attempts || []), ...(entry ? [entry] : [])]) {
+    if (attempt.status !== 'completed' || attempt.code !== 'OK' || !attempt.result_ref) continue;
+    const input = await readExecutionInput({ root, execution_id: attempt.execution_id });
+    if (input.context?.plan_set_id !== planSetId) continue;
+    const session = await resolveSkillSession(root, attempt.result_session_directory || null);
+    const result = await readStageResult({ root, session_directory: session, executionId: attempt.execution_id, resultRef: attempt.result_ref });
+    if (/^[0-9a-f]{40}$/.test(result.commit_sha || '') && await git(root, 'merge-base', '--is-ancestor', result.commit_sha, 'HEAD').then(() => true, () => false)) commits.push(result.commit_sha);
+  }
+  return commits;
 }
 
 export async function latestRequirementsRevision({ root, state }) {

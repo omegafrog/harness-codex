@@ -111,6 +111,9 @@ function readyTicketOf(state) {
   }
 }
 
+const REVALIDATION = 'design_review_revalidation';
+const REVALIDATION_FEEDBACK = 'The design-freeze check found that the independently reviewed design or source no longer matches. Recheck the current inputs and obtain a fresh independent review before approval.';
+
 function launch(stageId, extra = []) {
   if (stageId === 'tactical-code' && !extra.some((arg) => ['--plan', '--feedback', '--answer'].includes(arg))) {
     const ticket = readyTicketOf(readState());
@@ -118,6 +121,18 @@ function launch(stageId, extra = []) {
     extra = [...extra, '--plan', ticket];
   }
   const run = native(['launch', '--stage-id', stageId, ...extra]);
+  // A stale design review is revalidated here: the orchestrator may only run harness.mjs, never the launch itself.
+  // Bounded: interface never re-enters this branch, and the count resets only when another stage launches.
+  if (!run.ok && stageId !== 'interface' && /DESIGN_NOT_FROZEN:/.test(`${run.out?.message || ''} ${run.stderr || ''}`)) {
+    const repairs = readJson(repairsPath) || {};
+    const count = (repairs[REVALIDATION] || 0) + 1;
+    if (count <= MAX_WORKER_REPAIRS) {
+      const rerun = launch('interface', ['--feedback', REVALIDATION_FEEDBACK]);
+      if (rerun.kind === 'spawn') writeJson(repairsPath, { ...repairs, [REVALIDATION]: count });
+      return rerun;
+    }
+  }
+  if (run.ok && stageId !== 'interface' && readJson(repairsPath)?.[REVALIDATION]) writeJson(repairsPath, { ...readJson(repairsPath), [REVALIDATION]: 0 });
   if (!run.ok) return { kind: 'recover', code: 'LAUNCH_FAILED', stage_id: stageId, reason: run.out?.message || run.error || `${stageId} could not be launched.`, next: 'Report the launch failure, then run `node .harness/scripts/harness.mjs next` after the cause is fixed.' };
   if (run.out.status === 'launched') return launched(run.out);
   return ask({ stage_id: stageId, summary: run.out.message || run.out.summary || '', instruction: run.out.next || null, result: run.out });
@@ -307,7 +322,8 @@ function retryFailedResult(stageId, entry, explicitResume = false) {
   const detail = String(stored?.result?.summary || stored?.summary || entry.reason || entry.code).replace(/\s+/g, ' ').slice(0, 900);
   if (!explicitResume && count > MAX_WORKER_REPAIRS) return { kind: 'recover', code: 'WORKER_FAILED', stage_id: stageId, execution_id: entry.execution_id, reason: `${stageId} failed after ${MAX_WORKER_REPAIRS} retries. Last: ${detail}`, next: 'Report the failure and its evidence; there is no approval question. An explicit resumption can use `node .harness/scripts/harness.mjs next --take-over`.' };
   const resumed = launch(stageId, ['--feedback', `The previous execution failed: ${detail}. Inspect its recorded result and repair the cause before returning.`]);
-  if (resumed.kind === 'spawn') writeJson(repairsPath, { ...repairs, [stageId]: explicitResume ? 0 : count });
+  // A launch that turned into a design revalidation spawned another stage: it is not a retry of this one.
+  if (resumed.kind === 'spawn' && (resumed.stage_id ?? stageId) === stageId) writeJson(repairsPath, { ...readJson(repairsPath), [stageId]: explicitResume ? 0 : count });
   return resumed;
 }
 
@@ -715,7 +731,8 @@ function reopenOwner(stageId, entry, result) {
   if (typeof named !== 'string' || !named) return null;
   const owner = canonicalStageId(named);
   if (owner === FRONTEND_DESIGN_OWNER || named === FRONTEND_DESIGN_OWNER) return null;
-  if (!ownerStageChoices(canonicalStageId(stageId)).includes(owner)) return null;
+  const dependencyTicket = owner === 'tactical-code' && canonicalStageId(stageId) === owner;
+  if (!dependencyTicket && !ownerStageChoices(canonicalStageId(stageId)).includes(owner)) return null;
   const run = native(['launch', '--stage-id', owner, '--reopen-for', entry.execution_id]);
   if (run.ok && run.out.status === 'launched') return launched(run.out);
   // A refused prepare prints its explained error on the failed run, not on stdout.
@@ -869,7 +886,7 @@ async function reply(rawArgs) {
     let failure;
     try { failure = JSON.parse(String(run.stderr || '').trim()); } catch { /* preserve the original refusal */ }
     if (failure?.code === 'DESIGN_NOT_FROZEN') {
-      const rerun = launch('interface', ['--feedback', 'The design-freeze check found that the independently reviewed design or source no longer matches. Recheck the current inputs and obtain a fresh independent review before approval.']);
+      const rerun = launch('interface', ['--feedback', REVALIDATION_FEEDBACK]);
       if (rerun.kind === 'spawn') { try { writeFileSync(pendingPath, 'null\n'); } catch {} }
       return rerun;
     }

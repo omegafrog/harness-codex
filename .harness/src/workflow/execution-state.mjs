@@ -168,7 +168,7 @@ async function recordTransition({ root, input, binding, status, code = null, res
         recordReopen(state, plan);
         for (const id of plan.mark) state.stages[id] = { ...state.stages[id], stale: plan.stale };
       }
-      if (revision || reopen?.reason === 'dependency_gap') rewindTree = await revalidationTree(root);
+      if (revision || reopen?.reason === 'dependency_gap' && !reopen.owner_ticket) rewindTree = await revalidationTree(root);
     }
     const priorWorkflowStatus = previous?.prior_workflow_status ?? (input.skill === 'workflow-compose' && state.status !== 'running' ? state.status : null);
     const entry = { ...previous, ...((stage === WORKTREE_STAGE.AGGREGATE_DESIGN || stage === WORKTREE_STAGE.CONTEXT_BOUNDARY || stage === WORKTREE_STAGE.TACTICAL_DESIGN) && status === 'completed' && code === 'OK' ? { merged_duties: true } : {}), status, execution_id: input.execution_id, model: binding.model, reasoning_effort: binding.reasoning_effort, code, result_ref, result_session_directory: input.session_directory, reason, updated_at: now };
@@ -196,7 +196,11 @@ async function recordTransition({ root, input, binding, status, code = null, res
       await retainUnchangedStages({ root, session, state, owner: entry, rewindId: input.context?.reopen?.blocked_execution_id || input.execution_id, resultRef: result_ref, resultSession: input.session_directory });
       delete entry.revalidation_tree;
     }
-    if (status === 'completed' && code === 'OK') clearReopenCounts(state, stage);
+    if (status === 'completed' && code === 'OK') {
+      clearReopenCounts(state, stage);
+      // Ticket pair counts end when the blocked ticket completes, not when its dependency's rerun does.
+      if (stage === WORKTREE_STAGE.TACTICAL_CODE) for (const id of input.context?.plan_ids || [input.context?.plan_id]) clearReopenCounts(state, `${stage}:${id}`);
+    }
     if (stage === WORKTREE_STAGE.BOUNDED_CONTEXT && status === 'completed' && code === 'OK' && input.context?.plan_set_id) {
       // The user's approval stays valid when the rerun's requirements.md normalizes to the approved content (ids, allocation, SD).
       const { text } = await planSetDocument(root, input.context.plan_set_id, 'requirements.md').catch(() => ({ text: null }));

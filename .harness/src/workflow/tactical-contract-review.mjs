@@ -72,6 +72,8 @@ export async function tacticalContractSnapshot(args) {
 }
 
 // The per-path hashes behind the snapshot digest.
+const SHA256 = /^(?:sha256:)?[0-9a-f]{64}$/;
+
 async function tacticalContractHashes({ root, planSetId, executionId = null, mode = 'interface', includeFrontendBrief = true }) {
   const docs = mode === 'design' ? tacticalDesignReviewDocuments(planSetId) : tacticalContractDocuments(planSetId);
   const hashes = {};
@@ -203,11 +205,43 @@ export async function assertCurrentTacticalContractReview({ root, state, planSet
   const { findExecutionInput } = await import('./execution-input.mjs');
   const found = await findExecutionInput(root, id).catch((error) => { if (error.code === 'ENOENT') return null; throw error; });
   if (!found?.input.context?.tactical_contract_review_required) return;
-  const review = await tacticalContractReview({ root, planSetId, executionId: id, draft: false });
+  // A reopened stage after publication still sees the runner's own ticket commits; only those do not count as drift.
+  const review = await tacticalContractReview({ root, planSetId, executionId: id, draft: false, implementedState: state });
   if (!review.ok) throw new Error(`DESIGN_NOT_FROZEN: ${review.message}`);
 }
 
-export async function tacticalContractReview({ root, planSetId, executionId, draft = true }) {
+// True when every difference from the reviewed snapshot is a source path whose content went from the reviewed bytes to
+// the current bytes through credited tactical-code commits only. Any other edit breaks that chain.
+export async function onlyImplementationChanges({ root, planSetId, executionId, state, reviewed, current }) {
+  if (!SHA256.test(reviewed || '')) return false;
+  const file = sessionOutputPath(root, `runtime/executions/${executionId}/review-snapshots/${reviewed}.json`, { create: false });
+  const recorded = await readFile(file, 'utf8').then(JSON.parse, (error) => { if (error.code === 'ENOENT') return null; throw error; });
+  if (!recorded?.hashes) return false;
+  const changed = [...new Set([...Object.keys(recorded.hashes), ...Object.keys(current)])].filter((key) => (recorded.hashes[key] ?? null) !== (current[key] ?? null));
+  if (!changed.length || !changed.every((key) => key.startsWith('source:'))) return false;
+  const { implementationCommits } = await import('./tactical-tickets.mjs');
+  const commits = await implementationCommits({ root, planSetId, state });
+  if (!commits.length) return false;
+  const git = async (...args) => (await exec('git', args, { cwd: root, encoding: 'buffer', maxBuffer: 64 * 1024 * 1024 })).stdout;
+  const ordered = String(await git('rev-list', '--topo-order', '--reverse', 'HEAD')).split('\n').filter((sha) => commits.includes(sha));
+  const at = async (revision, path) => {
+    const entry = String(await git('ls-tree', revision, '--', path));
+    if (!entry) return null;
+    const [mode, type, object] = entry.split(/\s+/);
+    if (type !== 'blob') return undefined;
+    const bytes = await git('cat-file', 'blob', object);
+    return digest(mode === '120000' ? `symlink:${bytes}` : bytes);
+  };
+  for (const key of changed) {
+    const path = key.slice('source:'.length);
+    let hash = recorded.hashes[key] ?? null;
+    for (const sha of ordered) if (await at(`${sha}^`, path) === hash) hash = await at(sha, path);
+    if (hash !== (current[key] ?? null)) return false;
+  }
+  return true;
+}
+
+export async function tacticalContractReview({ root, planSetId, executionId, draft = true, implementedState = null }) {
   const fail = (message, reason = 'INVALID', findings = []) => ({ ok: false, message, reason, findings });
   if (!ID.test(executionId || '')) return fail('The tactical contract review execution is missing.');
   const path = sessionOutputPath(root, `runtime/executions/${executionId}/subagents.jsonl`, { create: false });
@@ -231,7 +265,7 @@ export async function tacticalContractReview({ root, planSetId, executionId, dra
     const incomplete = ledgerProblem(review, start);
     if (incomplete) return fail(`The reviewer's coverage ledger is incomplete: ${incomplete} Run a fresh reviewer again.`, 'INCOMPLETE');
   }
-  if (!fresh) return fail(`The design or source changed after the independent review; run it again before approval.${await reviewerSnapshotNote({ root, executionId, stop, current: hashes })}`, 'STALE');
+  if (!fresh && !(implementedState && await onlyImplementationChanges({ root, planSetId, executionId, state: implementedState, reviewed: stop.contract_snapshot, current: hashes }))) return fail(`The design or source changed after the independent review; run it again before approval.${await reviewerSnapshotNote({ root, executionId, stop, current: hashes })}`, 'STALE');
   // Scope records are advisory only: the snapshot freshness check remains the hard gate.
   // Design and interface reviews keep independent records because they review different document sets.
   if (mode === 'design') await recordTacticalDesignReview({ root, planSetId, executionId, contractSnapshot: stop.contract_snapshot, reviewId: `${stop.agent_id}:${stop.session_id}:${digest(stop.result)}`, verdict: review.verdict, findings: review.findings, at: stop.timestamp || new Date().toISOString() }).catch(() => {});

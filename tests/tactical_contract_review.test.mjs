@@ -397,3 +397,37 @@ test('STALE and UNVERIFIED rejections name changed paths as drafts, source and o
     assert.match((await tacticalContractReview(args)).message, /No changed path was detected/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test('after publication only the credited ticket commits may change source under a reopened design', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tactical-ticket-commit-'));
+  const git = (...args) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' }).trim();
+  const put = async (path, value) => { await mkdir(join(root, path, '..'), { recursive: true }); await writeFile(join(root, path), value); };
+  try {
+    git('init', '-q');
+    await put('.gitignore', '.io/\n');
+    await put('source.js', 'one');
+    git('add', '.'); git('commit', '-qm', 'base');
+    await writeExecutionInput(root, { execution_id: 'data', skill: 'interface', context: { tactical_contract_review_required: true } }, 'set');
+    const args = { root, planSetId: 'set', executionId: 'data' };
+    const hash = await recordTacticalContractSnapshot(args);
+    const event = (name, extra = {}) => JSON.stringify({ event: name, agent_id: 'fresh', session_id: 'session', agent_type: 'tactical_contract_reviewer', contract_snapshot: hash, ...extra });
+    await put('.io/runtime/executions/data/subagents.jsonl', `${event('SubagentStart')}\n${event('SubagentStop', { provenance_verified: true, result: JSON.stringify({ verdict: 'pass', findings: [] }) })}\n`);
+    await put('source.js', 'two'); await put('added.js', 'new');
+    git('add', '.'); git('commit', '-qm', 'ticket');
+    const sha = git('rev-parse', 'HEAD');
+    await writeExecutionInput(root, { execution_id: 'code', skill: 'tactical-code', context: { plan_set_id: 'set', plan_id: 'ticket' } }, 'set');
+    await put('.io/runtime/executions/code/result.json', JSON.stringify({ commit_sha: sha }));
+    const state = { stages: { interface: { execution_id: 'data' }, 'tactical-code': { execution_id: 'code', status: 'completed', code: 'OK', result_ref: 'runtime/executions/code/result.json' } } };
+    const check = () => assertCurrentTacticalContractReview({ root, state, planSetId: 'set' });
+    await check();
+    await assert.rejects(assertCurrentTacticalContractReview({ root, state: { stages: { interface: { execution_id: 'data' } } }, planSetId: 'set' }), /design or source changed/, 'an uncredited commit is drift');
+    await put('source.js', 'edited by hand');
+    await assert.rejects(check(), /design or source changed/, 'uncommitted source on top of a ticket commit is drift');
+    git('commit', '-qam', 'manual');
+    await assert.rejects(check(), /design or source changed/, 'a manual commit is drift');
+    git('reset', '-q', '--hard', sha);
+    await check();
+    await put('docs/implementation/set/data.md', 'revised');
+    await assert.rejects(check(), /design or source changed/, 'a design change still needs a fresh review');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

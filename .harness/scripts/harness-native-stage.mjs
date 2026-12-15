@@ -764,8 +764,8 @@ try {
     }
     // A blocked / DEPENDENCY_INCOMPLETE result of a later flow stage must name the earlier stage that owns the gap, so the
     // orchestrator can reopen it by itself. The stage stays running and the subagent corrects its output.
-    const { dependencyOwnerErrors, staleStages } = await import('../../.harness/src/workflow/stage-reopen.mjs');
-    const ownerErrors = dependencyOwnerErrors({ skill: input.skill, raw });
+    const { dependencyOwnerErrors, staleStages, ticketOwnerErrors } = await import('../../.harness/src/workflow/stage-reopen.mjs');
+    const ownerErrors = dependencyOwnerErrors({ skill: input.skill, raw }) || await ticketOwnerErrors({ root, input, raw });
     if (ownerErrors) { process.stdout.write(`${JSON.stringify(formatErrorResult({ ...formatDetails, errors: ownerErrors }))}\n`); process.exit(1); }
     // Snapshot the coverage before any rejection, so a later submission or run can carry it after the worker rewrote its output.
     let carried = null;
@@ -934,7 +934,7 @@ try {
       try { await (await import('../../.harness/src/workflow/tactical-contract-review.mjs')).assertCurrentTacticalContractReview({ root, state: state.state || state, planSetId });  await (await import('../../.harness/src/workflow/design-consistency-sweep.mjs')).resetDesignSweep(root); }
       catch (error) {
         if (!error.message.startsWith('DESIGN_NOT_FROZEN:')) throw error;
-        await rejectDraft({ gate: 'tactical_contract_review', stage: input.skill, errors: [{ code: 'TACTICAL_CONTRACT_REVIEW_STALE', owner_stage: 'interface', message: error.message }], instruction: 'Return blocked / DEPENDENCY_INCOMPLETE with owner_stage tactical-data and dependency_gap explaining that the reviewed design/source changed. Do not edit the design. The orchestrator reopens tactical-data for this blocked execution and revalidates downstream stages.' });
+        await rejectDraft({ gate: 'tactical_contract_review', stage: input.skill, errors: [{ code: 'TACTICAL_CONTRACT_REVIEW_STALE', owner_stage: 'interface', message: error.message }], instruction: 'Return blocked / DEPENDENCY_INCOMPLETE with owner_stage interface and dependency_gap explaining that the reviewed design/source changed. Do not edit the design. The orchestrator reopens interface for this blocked execution and revalidates downstream stages.' });
       }
     }
     if (!writtenBatch && binding.provider === 'claude-code' && input.context?.plan_set_id && reviewedDocuments(input.skill)) {
@@ -973,9 +973,10 @@ try {
     if (input.skill === 'tactical-code' && ticketId && raw.status === 'completed' && raw.code === 'OK' && !raw.result?.commit_request) {
       const { implementedTickets } = await import('../../.harness/src/workflow/tactical-tickets.mjs');
       const { readRequirementsJson, readTicketsJson, ticketDone } = await import('../../.harness/src/workflow/tickets-json.mjs');
-      let credited = (await implementedTickets({ root, session, planSetId })).has(ticketId);
+      // A rerun for a handed-back gap (required_commit) must commit even though the ticket is already credited.
+      let credited = !input.context.required_commit && (await implementedTickets({ root, session, planSetId })).has(ticketId);
       // ADR-016 D14: a ticket whose BIZ items all pass is complete without a commit of its own.
-      if (!credited) {
+      if (!credited && !input.context.required_commit) {
         const ticket = (await readTicketsJson(root, planSetId))?.tickets?.find((item) => item.id === ticketId);
         const requirements = ticket ? await readRequirementsJson(root, planSetId) : null;
         credited = Boolean(requirements && ticketDone(ticket, requirements));

@@ -1068,3 +1068,18 @@ test('tactical-design blocked on an unfixed requirements document reopens requir
   assert.equal(out.kind, 'spawn', JSON.stringify(out));
   assert.equal(out.stage_id, 'requirements');
 });
+
+test('next launches interface itself when a launch finds the design review stale, a bounded number of times', async (t) => {
+  const { workspace } = await consumerWorkflow(t, REQUEST);
+  const st = await state(workspace);
+  st.current_stage = 'to-ticket';
+  st.stages['to-ticket'] = { status: 'failed', code: 'EXECUTION_ERROR', execution_id: 'to-ticket-old' };
+  await writeFile(join(workspace, '.io/runtime/orchestrator/state.json'), JSON.stringify(st));
+  await writeFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), 'null');
+  await writeFile(join(workspace, '.harness/scripts/harness-native-stage.mjs'), `if (process.argv[4] !== 'interface') { console.error(JSON.stringify({code:'DESIGN_NOT_FROZEN',error:'DESIGN_NOT_FROZEN: changed'})); process.exit(1); }\nconsole.log(JSON.stringify({status:'launched',execution_id:'interface-new',stage_id:'interface',agent_profile:'tactical_designer'}));\n`);
+  const results = [];
+  for (let i = 0; i < 6; i += 1) results.push(harness(workspace, ['next', '--take-over']));
+  assert.equal(results[0].kind, 'spawn', JSON.stringify(results[0]));
+  assert.equal(results[0].execution_id, 'interface-new');
+  assert.equal(results.at(-1).code, 'LAUNCH_FAILED', JSON.stringify(results.at(-1)));
+});

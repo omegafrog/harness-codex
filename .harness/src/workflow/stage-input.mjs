@@ -435,6 +435,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     if (feedback !== null || answer !== null || restart || userRevision || planId !== null || reviewAdmissionRef || publicationApproved || requirementsApproved || designApproved) throw Object.assign(new Error('Reopen refused: --reopen-for must be requested with --stage-id only'), { explained: { error: 'Reopen refused: --reopen-for must be requested with --stage-id only', code: 'REOPEN_REFUSED', why: 'The gap text comes from the blocked result, so no feedback, answer, restart or user revision can be combined with it.', next: [`node .harness/scripts/harness-native-stage.mjs launch --stage-id ${stageId} --reopen-for ${reopenFor}`] } });
     reopenPlan = await resolveReopen({ root, session, state, ownerStage: stageId, blockedExecutionId: reopenFor, allowRepeated: allowRepeatedReopen });
     feedback = reopenPlan.feedback;
+    if (reopenPlan.owner_ticket) { planId = reopenPlan.owner_ticket; batch = []; }
   }
   // A stage marked stale by a rewind is re-run with a note that its upstream changed.
   const staleMark = reopenPlan || restart || userRevision ? null : state.stages?.[stageId]?.stale ?? null;
@@ -722,7 +723,12 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   // The owner of a gap, or a stage a rewind marked stale, is a finished stage that is edited forward from its own result.
   const reopenedForward = contractRevalidation || Boolean(reopenPlan) || Boolean(staleMark && previous?.result_ref && (previous.status === 'completed' && previous.code === 'OK' || previous.status === 'waiting' && previous.code === 'USER_DECISION_REQUIRED'));
   const crossStageRevision = transition && lastStage !== stageId && REVISION_TARGETS[transition.code] === stageId;
-  if (reopenedForward) {
+  // A dependency ticket reopen starts a new ticket run; the stage's previous execution belongs to the blocked ticket.
+  if (reopenPlan?.owner_ticket) {
+    const blockedPath = (await findExecutionInput(root, reopenPlan.blocked_execution_id)).path;
+    input_refs.push({ base: 'session', path: blockedPath.slice('.io/'.length), kind: 'dependency_gap_input' }, { base: reopenPlan.blocked_result_base, path: reopenPlan.blocked_result_ref, kind: 'dependency_gap_result' });
+    conversation = { reopen: { reason: 'dependency_gap', owner_stage: reopenPlan.owner_stage, blocked_stage: reopenPlan.blocked_stage, blocked_execution_id: reopenPlan.blocked_execution_id, rerun_order: reopenPlan.stale.rerun_order, owner_ticket: reopenPlan.owner_ticket, blocked_plan_id: reopenPlan.blocked_plan_id, ...(allowRepeatedReopen ? { allow_repeated: true } : {}) } };
+  } else if (reopenedForward) {
     const prefix = `runtime/executions/${previous.execution_id}`;
     const previousInput = await readExecutionInput({ root, execution_id: previous.execution_id });
     if (!matchesPriorStage(previousInput, stageId, stage.skill) || previousInput.workspace_root !== root || previousInput.session_directory !== taskSession || previousInput.context?.worktree_ref !== worktreeRef) throw new Error('Feedback target does not match stage state');
@@ -950,7 +956,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       }
     }
   }
-  if (stageId === 'tactical-code' && !batch.length && previousContext?.plan_ids && previousContext.plan_id === planId) batch = previousContext.plan_ids;
+  if (stageId === 'tactical-code' && !batch.length && previousContext?.plan_ids && !reopenPlan && previousContext.plan_id === planId) batch = previousContext.plan_ids;
   for (const id of batch.slice(1)) {
     await assertTicketStartable({ root, planSetId: plan_set_id, planId: id, resume: feedback !== null || answer !== null });
     if (await assertFrontendTicketOrder({ root, session: taskSession, state, stageId, planSetId: plan_set_id, planId: id })) throw new Error(`Frontend ticket ${id} cannot be part of a batch`);
@@ -986,6 +992,9 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     : { answer: approvalAnswer, source: { stage_id: 'orchestrator_transcript' } };
   if (requirementsRevision) input.context.requirements_revision_from = previous.execution_id;
   if (requirementsRevision && revisionDirectives) input.context.revision_directives = revisionDirectives;
+  // The ticket rerun must commit, also when it is resumed after ending unfinished.
+  const requiredCommit = reopenPlan?.owner_ticket || (stageId === 'tactical-code' && previousContext?.required_commit === planId && !(previous?.status === 'completed' && previous.code === 'OK') ? planId : null);
+  if (requiredCommit) input.context.required_commit = requiredCommit;
   if (staleMark) {
     input.context.revalidation_mark = staleMark.reopened_for;
     if (staleMark.reason === 'user_revision') input_refs.push({ base: 'session', path: `runtime/executions/${staleMark.reopened_for}/feedback.json`, kind: 'upstream_user_revision' });

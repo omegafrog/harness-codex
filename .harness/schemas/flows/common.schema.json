@@ -477,7 +477,14 @@
         "null"
       ],
       "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$",
-      "description": "Required for blocked / DEPENDENCY_INCOMPLETE in a design or ticket stage: the id of the earliest earlier flow stage whose output is missing or insufficient. The runner reopens that stage and walks forward again. null otherwise."
+      "description": "Required for blocked / DEPENDENCY_INCOMPLETE in a design or ticket stage: the id of the earliest earlier flow stage whose output is missing or insufficient. The runner reopens that stage and walks forward again. A tactical-code result may instead give tactical-code together with owner_ticket. null otherwise."
+    },
+    "owner_ticket": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "tactical-code only, with owner_stage tactical-code: the completed ticket (a direct or transitive dependency of this one) whose code lacks what the correct design assigns to it. The runner reruns that ticket and dispatches this one again. null otherwise."
     },
     "dependency_gap": {
       "type": [
