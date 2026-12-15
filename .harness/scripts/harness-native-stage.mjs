@@ -959,6 +959,25 @@ try {
       ? await prepareStageDomainSync(root, input, writtenBatch ? id : null) : null;
     if (writtenBatch?.mode === 'author') await persistAuthoredBatch(root, writtenBatch);
     if (writtenBatch) await writeStageDocumentBatch({ root, batch: writtenBatch, planSetId, skill: input.skill });
+    // A ticket is credited by its implementation commit. Accepting a completed run that commits nothing for an
+    // uncredited ticket would make the orchestrator dispatch the same ticket again without end.
+    const ticketId = input.context?.plan_id;
+    if (input.skill === 'tactical-code' && ticketId && raw.status === 'completed' && raw.code === 'OK' && !raw.result?.commit_request) {
+      const { implementedTickets } = await import('../../.harness/src/workflow/tactical-tickets.mjs');
+      const { readRequirementsJson, readTicketsJson, ticketDone } = await import('../../.harness/src/workflow/tickets-json.mjs');
+      let credited = (await implementedTickets({ root, session, planSetId })).has(ticketId);
+      // ADR-016 D14: a ticket whose BIZ items all pass is complete without a commit of its own.
+      if (!credited) {
+        const ticket = (await readTicketsJson(root, planSetId))?.tickets?.find((item) => item.id === ticketId);
+        const requirements = ticket ? await readRequirementsJson(root, planSetId) : null;
+        credited = Boolean(requirements && ticketDone(ticket, requirements));
+      }
+      if (!credited) {
+        const message = `This execution is for ticket ${ticketId} of plan set ${planSetId}, and nothing is committed for that ticket: the result is completed/OK but commit_request is null.`;
+        await rejectDraft({ gate: 'ticket_commit_check', stage: input.skill, errors: [{ code: 'TICKET_NOT_COMMITTED', message }],
+          instruction: `${message} A result of another ticket or an earlier run does not count. Implement and verify ${ticketId} and list its changed files in commit_request, or return blocked or failed with the reason. Then submit again.` });
+      }
+    }
     await commitStageRequest({ root, rawPath: paths.files.raw, input }).catch((error) => {
       if (!error.omittedFiles) throw error;
       return rejectDraft({ gate: 'commit_request_completeness_check', stage: input.skill, errors: [{ code: 'UNCOMMITTED_NEW_FILES', message: error.message }],

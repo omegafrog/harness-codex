@@ -130,6 +130,41 @@ test('tactical completion blocks an empty ticket set', async (t) => {
   assert.equal((await deriveTacticalOutcome({ root: workspace, planSetId, session: '.io' })).reason, 'tickets_missing');
 });
 
+test('a tactical-code run without a commit finishes only for an already implemented ticket', async (t) => {
+  const { workspace, planSetId, treeGit, beginStage, submitStage, finishStage, statePath } = await prepareWorkflow(t);
+  const state = JSON.parse(await readFile(statePath, 'utf8'));
+  for (const stage of ['interface', 'to-ticket']) state.stages[stage] = { status: 'completed', code: 'OK', execution_id: `seeded-${stage}`, finished_at: new Date(0).toISOString(), result_ref: `runtime/executions/${stage}/result.json` };
+  state.stages['to-ticket'].publication = { status: 'completed', to_ticket_execution_id: 'seeded-to-ticket' };
+  await writeFile(statePath, JSON.stringify(state, null, 2) + '\n');
+  const plans = `docs/plans/${planSetId}`;
+  await mkdir(join(workspace, plans), { recursive: true });
+  for (const [name, content] of [['plans.md', INDEX.replace('| auth-visitor-check |\n', '| 없음 |\n')], ['auth-visitor-check.md', TICKET('방문자 확인', '인증', 'BIZ-01', 'INV-01')], ['post-write.md', TICKET('게시글 작성', '커뮤니티', 'BIZ-02', 'INV-02')]]) await writeFile(join(workspace, plans, name), content);
+  treeGit('add', 'docs');
+  treeGit('commit', '-qm', 'tickets fixture');
+
+  const first = await beginStage('tactical-code', { extraArgs: ['--plan', 'auth-visitor-check'] });
+  await submitStage(first, { files: { 'src/auth.mjs': 'export const visitor = () => true;\n' }, commit_request: { message: 'implement auth-visitor-check', paths: ['src/auth.mjs'] } });
+  assert.equal(JSON.parse(finishStage(first).stdout).status, 'completed');
+
+  // A completed result without a commit, such as a copy of the previous ticket's result, is returned to the worker.
+  const next = await beginStage('tactical-code', { extraArgs: ['--plan', 'post-write'] });
+  await submitStage(next, {});
+  const rejected = finishStage(next);
+  assert.notEqual(rejected.status, 0, rejected.stdout);
+  assert.match(rejected.stdout, /TICKET_NOT_COMMITTED[\s\S]*ticket post-write[\s\S]*nothing is committed/);
+
+  // The same result is a legitimate duplicate run once another execution has committed the ticket.
+  const writeJson = async (path, value) => { await mkdir(join(workspace, path, '..'), { recursive: true }); await writeFile(join(workspace, path), JSON.stringify(value)); };
+  await writeJson(`.io/${planSetId}/tactical-code/earlier/input.json`, { execution_id: 'earlier', skill: 'tactical-code', context: { plan_set_id: planSetId, plan_id: 'post-write' } });
+  await writeJson('.io/runtime/executions/earlier/result.json', { commit_sha: treeGit('rev-parse', 'HEAD').trim() });
+  const current = JSON.parse(await readFile(statePath, 'utf8'));
+  (current.stages['tactical-code'].attempts ||= []).push({ execution_id: 'earlier', status: 'completed', code: 'OK', result_ref: 'runtime/executions/earlier/result.json' });
+  await writeFile(statePath, JSON.stringify(current, null, 2) + '\n');
+  const accepted = finishStage(next);
+  assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
+  assert.equal(JSON.parse(accepted.stdout).status, 'completed');
+});
+
 test('a requirements revision invalidates prior ticket commits and the revision marker persists across tickets', async (t) => {
   const { workspace, planSetId, treeGit } = await prepareWorkflow(t);
   const { implementedTickets, latestRequirementsRevision, ticketReadiness } = await import(pathToFileURL(join(workspace, '.harness/src/workflow/tactical-tickets.mjs')).href);
