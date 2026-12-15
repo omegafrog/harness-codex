@@ -804,6 +804,11 @@ try {
       instruction: `Stage ${input.skill} changed documents owned by other stages: ${changedElsewhere.map((item) => item.path).join(', ')}. Restore them, then submit again.` });
     // Compat: an execution started before ADR-016 D2 may still hold a draft batch or draft root; the batch pipeline below applies
     // those drafts once. With direct writes there are no drafts and stageDocumentBatch returns null.
+    // Harness, not the worker, copies the interface contract cells into data.md; a compat draft is synced before its batch is planned.
+    if (planSetId && ['interface', 'tactical-data'].includes(input.skill) && raw.status === 'completed') {
+      const { syncWorkspaceInfrastructureBindings } = await import('../../.harness/src/workflow/design-freeze-gate.mjs');
+      await syncWorkspaceInfrastructureBindings({ root, planSetId, draftExecutionId: id });
+    }
     const batch = await stageDocumentBatch({ root, input, envelope: raw, planSetId, binding, workerId: current.native_agent_id, allowInline: Boolean(schema.properties.result.properties.artifact_contents) })
       .catch((error) => { if (!error.submission) throw error; return rejectSubmission(error); });
     writtenBatch = batch;
