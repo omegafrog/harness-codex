@@ -126,11 +126,38 @@ test('installed tracker activation links directly published Issues despite Proje
       { plan_id: 'auth', ticket_ref: 'owner/repo#101' }, { plan_id: 'posts', ticket_ref: 'owner/repo#102' },
     ], 'the recorded Issue link survives removal of the Issue body marker');
 
+    // With the Project available, activation writes Planned only on Issues that have no Workflow Status.
+    const options = (...names) => names.map((name) => ({ id: name, name }));
+    const fields = [{ id: 'workflow', name: 'Workflow Status', type: 'ProjectV2SingleSelectField', options: options('Planned', 'In Progress', 'Blocked', 'Done') }];
+    const values = new Map([[101, 'In Progress']]);
+    const written = [];
+    const projectRun = async (command, args) => {
+      if (args[0] === 'project' && args[1] === 'item-add') return '';
+      if (args[0] === 'project' && args[1] === 'view') return JSON.stringify({ id: 'project' });
+      if (args[0] === 'project' && args[1] === 'field-list') return JSON.stringify({ totalCount: 1, fields });
+      if (args[0] === 'project' && args[1] === 'item-edit') {
+        const number = Number(args[args.indexOf('--id') + 1]);
+        values.set(number, args[args.indexOf('--single-select-option-id') + 1]);
+        written.push([number, values.get(number)]);
+        return '';
+      }
+      const query = args.find((arg) => arg.startsWith('query='))?.slice(6) || '';
+      if (query.includes('projectItems')) {
+        const repository = Object.fromEntries([...query.matchAll(/(issue_\d+):issue\(number:(\d+)\)/g)].map(([, alias, number]) => [alias, { state: 'OPEN', projectItems: { pageInfo: { hasNextPage: false }, nodes: [{ id: number, project: { id: 'project' }, fieldValues: { pageInfo: { hasNextPage: false }, nodes: values.has(Number(number)) ? [{ name: values.get(Number(number)), field: { id: 'workflow', name: 'Workflow Status' } }] : [] } }] } }]));
+        return JSON.stringify({ data: { repository } });
+      }
+      return run(command, args);
+    };
+    const initialized = await activatePublication({ root, planSetId: 'example', run: projectRun });
+    assert.deepEqual(written, [[100, 'Planned'], [102, 'Planned']]);
+    assert.equal(initialized.tracker_check.status, 'pass', JSON.stringify(initialized.tracker_check));
+    assert.deepEqual(initialized.warnings, []);
+
     // A rerun adds no duplicate links.
     await activatePublication({ root, planSetId: 'example', run });
     assert.equal(calls.subIssue, 2);
     assert.equal(calls.labels.size, 3, 'reruns do not recreate taxonomy labels');
-    assert.equal(calls.appliedLabels.length, 6, 'reruns safely reapply labels');
+    assert.equal(calls.appliedLabels.length, 9, 'reruns safely reapply labels');
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 

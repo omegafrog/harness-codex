@@ -219,7 +219,15 @@ export async function activatePublication({ root, planSetId, run = defaultComman
     await writeFile(temporary, JSON.stringify({ repository, tickets, issues: activatedIssues(state.items) }), { flag: 'wx', mode: 0o600 });
     await rename(temporary, path);
   } finally { await rm(temporary, { force: true }); }
-  const { inspectTrackerSync } = await import('./lifecycle.mjs');
+  const { inspectTrackerSync, readTrackerStatus, syncTrackerStatus } = await import('./lifecycle.mjs');
+  // Give newly added items their Workflow Status; an existing value is never replaced.
+  // Read failures are left to the check below, which reports them as warnings.
+  for (const ref of refs) {
+    const current = await readTrackerStatus({ workspace_root: root, ticket_ref: ref, run });
+    if (!current.status_missing) continue;
+    const synced = await syncTrackerStatus({ workspace_root: root, ticket_ref: ref, status: 'planned', run });
+    if (synced.status !== 'pass') warnings.push(...(synced.violations || synced.warnings));
+  }
   const check = await inspectTrackerSync({ workspace_root: root, ticket_refs: refs, run });
   if (check.status === 'fail') throw new Error(`Activated tracker does not verify: ${check.violations.join('; ')}`);
   return { status: 'activated', plan_set_id: planSetId, issues: state.items.map((item) => ({ plan_id: item.plan_id, number: item.content.number, url: item.content.url })), published_issues: activatedIssues(state.items), tracker_check: check, warnings: [...warnings, ...(check.warnings || [])] };

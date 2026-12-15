@@ -21,7 +21,7 @@ test('installed tracker marks execution in progress but leaves Done until PR mer
     calls.push(args.slice(0, 2).join(' '));
     if (command === 'gh' && args[0] === 'project' && args[1] === 'view') return JSON.stringify({ id: 'project-id' });
     if (command === 'gh' && args[0] === 'project' && args[1] === 'field-list') return JSON.stringify({ totalCount: fields.length, fields });
-    if (command === 'gh' && args[0] === 'api') return JSON.stringify({ data: { repository: { issue_0: { state: 'OPEN', projectItems: { pageInfo: { hasNextPage: false }, nodes: [{ id: 'item-id', project: { id: 'project-id' }, fieldValues: { pageInfo: { hasNextPage: false }, nodes: fields.map((field) => ({ name: values.get(field.id), field: { id: field.id } })) } }] } } } } });
+    if (command === 'gh' && args[0] === 'api') return JSON.stringify({ data: { repository: { issue_0: { state: 'OPEN', projectItems: { pageInfo: { hasNextPage: false }, nodes: [{ id: 'item-id', project: { id: 'project-id' }, fieldValues: { pageInfo: { hasNextPage: false }, nodes: fields.filter((field) => values.get(field.id)).map((field) => ({ name: values.get(field.id), field: { id: field.id, name: field.name } })) } }] } } } } });
     if (command === 'gh' && args[0] === 'project' && args[1] === 'item-edit') {
       const fieldId = args[args.indexOf('--field-id') + 1], optionId = args[args.indexOf('--single-select-option-id') + 1];
       const field = fields.find((item) => item.id === fieldId);
@@ -66,6 +66,15 @@ test('installed tracker marks execution in progress but leaves Done until PR mer
     assert.equal(calls.filter((call) => call === 'project field-list').length, 2);
 
     const ref = 'owner/repo#1';
+    // A newly added item has no field values: it reads as planned and a planned sync writes them.
+    values.clear();
+    edits.length = 0;
+    const empty = await readTrackerStatus({ workspace_root: root, ticket_ref: ref, run });
+    assert.equal(empty.canonical_status, 'planned', JSON.stringify(empty));
+    assert.equal(empty.project_status, null);
+    const initialized = await syncTrackerStatus({ workspace_root: root, ticket_ref: ref, status: 'planned', run });
+    assert.equal(initialized.status, 'pass', JSON.stringify(initialized));
+    assert.deepEqual(edits, [['workflow-recreated', 'Planned'], ['status', 'Todo']]);
     const blockedRead = async () => { throw new Error('Project read rate limited'); };
     const unobserved = await inspectTrackerSync({ workspace_root: root, ticket_refs: [ref], run: blockedRead });
     assert.equal(unobserved.status, 'unverified');

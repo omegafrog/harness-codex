@@ -88,12 +88,20 @@ function githubIssueStatus(issue, ref, project, field, statusField) {
   if (!issue || issue.projectItems.pageInfo.hasNextPage) throw new Error(`Missing issue or incomplete project item pagination: ${ref}`);
   const item = single(issue.projectItems.nodes.filter((i) => i.project.id === project.id), 'Configured project item');
   if (item.fieldValues.pageInfo.hasNextPage) throw new Error('Incomplete project field pagination');
-  const value = single(item.fieldValues.nodes.filter((v) => v.field?.id === field.id), 'Configured status value');
-  const status = canonical(value.name);
-  if (!status) throw new Error(`Unsupported Workflow Status: ${value.name}`);
-  const defaultStatus = statusField ? single(item.fieldValues.nodes.filter((v) => v.field?.id === statusField.id), 'Project Status value').name : null;
+  // An item added to the Project has no field values yet: no Workflow Status reads as planned.
+  const valueOf = (target, label) => {
+    const values = item.fieldValues.nodes.filter((v) => v.field?.id === target.id);
+    if (values.length > 1) throw new Error(`${label}: field "${target.name}" on ${ref} has more than one value`);
+    // A value under the same field name but another ID means the cached field metadata is stale.
+    if (!values.length && item.fieldValues.nodes.some((v) => v.field?.name === target.name)) throw new Error(`${label}: field "${target.name}" on ${ref} no longer has the cached ID`);
+    return values[0]?.name ?? null;
+  };
+  const value = valueOf(field, 'Configured status value');
+  const status = value === null ? 'planned' : canonical(value);
+  if (!status) throw new Error(`Unsupported Workflow Status: ${value}`);
+  const defaultStatus = statusField ? valueOf(statusField, 'Project Status value') : null;
   if (issue.state !== 'OPEN' && status !== 'completed') throw new Error('A closed GitHub issue cannot have an unfinished Workflow Status');
-  return { status, default_status: defaultStatus, project, field, statusField, item, issue_state: issue.state };
+  return { status, status_missing: value === null, default_status: defaultStatus, project, field, statusField, item, issue_state: issue.state };
 }
 
 function githubReference(config, ref) {
@@ -110,7 +118,7 @@ async function githubTickets(root, config, refs, run, context) {
   const results = new Map();
   for (let offset = 0; offset < parsed.length; offset += 10) {
     const batch = parsed.slice(offset, offset + 10), first = batch[0];
-    const issues = batch.map(({ number }, index) => `issue_${index}:issue(number:${number}){state projectItems(first:20){pageInfo{hasNextPage} nodes{id project{id} fieldValues(first:20){pageInfo{hasNextPage} nodes{... on ProjectV2ItemFieldSingleSelectValue{name field{... on ProjectV2SingleSelectField{id}}}}}}}}`).join(' ');
+    const issues = batch.map(({ number }, index) => `issue_${index}:issue(number:${number}){state projectItems(first:20){pageInfo{hasNextPage} nodes{id project{id} fieldValues(first:20){pageInfo{hasNextPage} nodes{... on ProjectV2ItemFieldSingleSelectValue{name field{... on ProjectV2SingleSelectField{id name}}}}}}}}`).join(' ');
     const query = `query{repository(owner:${JSON.stringify(first.owner)},name:${JSON.stringify(first.repo)}){${issues}}}`;
     let response;
     try { response = await json(run, 'gh', ['api', 'graphql', '-f', `query=${query}`], root); }
@@ -139,7 +147,7 @@ async function readTracker(root, config, ref, run, context = {}) {
 export async function readTrackerStatus({ workspace_root: root, ticket_ref: ref, run = defaultRun } = {}) {
   try {
     const tracker = await readTracker(root, await projectConfig(root), ref, run, {});
-    return { status: 'pass', reason: 'tracker_status_read', ticket_ref: ref, canonical_status: tracker.status, project_status: tracker.default_status, issue_state: tracker.issue_state, project_id: tracker.project?.id, field_id: tracker.field?.id, item_id: tracker.item?.id };
+    return { status: 'pass', reason: 'tracker_status_read', ticket_ref: ref, canonical_status: tracker.status, project_status: tracker.default_status, issue_state: tracker.issue_state, status_missing: tracker.status_missing, project_id: tracker.project?.id, field_id: tracker.field?.id, item_id: tracker.item?.id };
   } catch (error) { return { status: 'fail', reason: 'tracker_status_unresolved', ticket_ref: ref, violations: [error.message] }; }
 }
 export async function listPlanTickets({ workspace_root: root, plan_set_id: planSetId, run = defaultRun } = {}) {
@@ -315,7 +323,7 @@ export async function syncTrackerStatus({ workspace_root: root, ticket_ref: ref,
     const desired = status || tracker.status;
     await writer.append('tracker_sync_started', { ticket_ref: ref, desired, previous: tracker.status, phase, classification }, { critical: true });
     if (config.mode === 'github') {
-      if (tracker.status !== desired) {
+      if (tracker.status !== desired || tracker.status_missing) {
         const option = single(tracker.field.options.filter((o) => o.name === TRACKER_STATES[desired][0]), 'Workflow Status option');
         await run('gh', ['project', 'item-edit', '--id', tracker.item.id, '--project-id', tracker.project.id, '--field-id', tracker.field.id, '--single-select-option-id', option.id], root);
         tracker_updated = true;
@@ -339,7 +347,7 @@ export async function syncTrackerStatus({ workspace_root: root, ticket_ref: ref,
       tracker_updated = true;
     }
     tracker = await readTracker(root, config, ref, run, context);
-    if (tracker.status !== desired) throw new Error('Canonical tracker write did not verify');
+    if (tracker.status !== desired || tracker.status_missing) throw new Error('Canonical tracker write did not verify');
     if (tracker.statusField && githubBoardStatus[desired] && tracker.default_status !== githubBoardStatus[desired]) throw new Error('GitHub Project Status write did not verify');
     const result = { status: 'pass', reason: 'tracker_synced', ticket_ref: ref, canonical_status: desired, tracker_updated, evidence_path: evidence };
     await writer.append('tracker_sync', result, { critical: true });
