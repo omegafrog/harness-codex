@@ -17,6 +17,7 @@ import { compactQuestions, continuesWithoutApproval } from '../src/workflow/stag
 import { waitingQuestions } from '../src/workflow/answer-text.mjs';
 import { keptLateGapDecision, lateQuestionsWorkerFeedback, verifiedLateGapQuestions } from '../src/workflow/question-convergence.mjs';
 import { highGapRefs } from '../src/workflow/requirements-document-gate.mjs';
+import { incompleteRetryDecision, normalizeIncompleteRecord } from '../src/workflow/incomplete-retry.mjs';
 import { clearDeferredGaps, planOfExecution, recordDeferredGap, readDeferredGaps } from '../src/workflow/deferred-design-gaps.mjs';
 import { describeReopenAsk, ownerStageChoices } from '../src/workflow/stage-reopen.mjs';
 import { nextReadyTicketForRunner } from '../src/workflow/tickets-json.mjs';
@@ -322,11 +323,16 @@ function autonomousRecovery(stageId, entry, result, questions) {
   const internalReview = isInternalReviewRetry(stageId, entry, result, questions);
   if (!environment && !incomplete && !internalReview) return null;
   const attempts = readJson(autonomousRecoveryPath) || {};
-  const key = `${stageId}:${entry.code}`;
-  if (attempts[key]) return null;
-  const feedback = `The previous attempt reported: ${String(result.summary || '').slice(0, 2000)}. Recheck the current state, diagnose and resolve causes within your assigned authority, then continue the assigned work. ${internalReview ? `Read the recorded independent reviewer findings from execution ${entry.execution_id}. For each finding distinguish planned new implementation from existing code claimed as reusable. Resolve concrete contract gaps and run a fresh independent review; never treat missing new implementation alone as a design defect or waive a real finding.` : ''} Preserve existing approvals and review gates; if a real user decision, permission, or external action is necessary, report exactly what is needed. Do not repeat a failed command without investigating its cause.`;
+  const planId = incomplete ? planOfExecution(root, entry.execution_id) : null;
+  const key = incomplete && planId ? `tactical-code:IMPLEMENTATION_REVISION_REQUIRED:${planId}` : `${stageId}:${entry.code}`;
+  let head = null;
+  if (incomplete && planId) {
+    try { const git = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', timeout: 15000 }); head = git.status === 0 ? git.stdout.trim() || null : null; } catch { head = null; }
+    if (!incompleteRetryDecision({ record: attempts[key], head })) return null;
+  } else if (attempts[key]) return null;
+  const feedback = `The previous attempt reported: ${String(result.summary || '').slice(0, 2000)}. Recheck the current state, diagnose and resolve causes within your assigned authority, then continue the assigned work. ${internalReview ? `Read the recorded independent reviewer findings from execution ${entry.execution_id}. For each finding distinguish planned new implementation from existing code claimed as reusable. Resolve concrete contract gaps and run a fresh independent review; never treat missing new implementation alone as a design defect or waive a real finding.` : ''} Preserve existing approvals and review gates; if a real user decision, permission, or external action is necessary, report exactly what is needed. Do not repeat a failed command without investigating its cause.${incomplete ? ' Earlier attempts already committed part of this ticket; read git log for this ticket, do not redo finished work, and implement only what remains (list from your previous summary).' : ''}`;
   const resumed = launch(stageId, ['--feedback', feedback]);
-  if (resumed.kind === 'spawn') writeJson(autonomousRecoveryPath, { ...attempts, [key]: entry.execution_id });
+  if (resumed.kind === 'spawn') writeJson(autonomousRecoveryPath, { ...attempts, [key]: incomplete && planId ? { execution_id: entry.execution_id, head, count: normalizeIncompleteRecord(attempts[key]).count + 1 } : entry.execution_id });
   return resumed.kind === 'spawn' || resumed.kind === 'recover' ? resumed : null;
 }
 
@@ -869,6 +875,7 @@ async function reply(rawArgs) {
     const attempts = readJson(autonomousRecoveryPath) || {};
     const entry = readState()?.stages?.[asked.stage_id];
     delete attempts[`${asked.stage_id}:IMPLEMENTATION_REVISION_REQUIRED`];
+    { const planId = entry?.execution_id ? planOfExecution(root, entry.execution_id) : null; if (planId) delete attempts[`tactical-code:IMPLEMENTATION_REVISION_REQUIRED:${planId}`]; }
     writeJson(autonomousRecoveryPath, attempts);
     return autonomousRecovery(asked.stage_id, entry, asked, []) || recover('LAUNCH_FAILED', 'The incomplete ticket could not be relaunched.');
   }
