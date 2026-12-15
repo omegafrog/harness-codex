@@ -261,9 +261,15 @@ export async function readExecutionInput({ root, execution_id }) {
   return resolveInputWorktree(root, input);
 }
 
-async function resolveInputWorktree(root, input) {
-  if (!input.context?.worktree_ref) return input;
-  const ref = input.context.worktree_ref;
+// The input-independent worktree checks (record, repository, workspace) are reused for a moment, so a command that reads
+// many inputs of one worktree does not repeat the git and realpath work per input. Failures are not cached.
+const WORKTREE_CHECK_TTL_MS = 2000;
+const worktreeChecks = new Map();
+
+async function checkedWorktree(root, ref) {
+  const key = `${resolve(root)}\0${ref}`;
+  const hit = worktreeChecks.get(key);
+  if (hit && Date.now() - hit.at < WORKTREE_CHECK_TTL_MS) return hit.value;
   requireValue(ref === join(sessionDirectory(root, { create: false }), 'worktree.json'), 'Invalid canonical worktree reference');
   const directory = await resolveSkillSession(root, dirname(ref));
   requireValue(ref === join(directory, 'worktree.json'), 'Invalid canonical worktree reference');
@@ -272,16 +278,26 @@ async function resolveInputWorktree(root, input) {
   const { parseWorktreeRecord } = await import('./worktrees.mjs');
   const record = parseWorktreeRecord(await readFile(ref, 'utf8'));
   requireValue(record.state === 'active' && record.session_directory === directory && await realpath(record.workspace) === await realpath(root), 'Worktree does not match execution workspace');
+  await validateSameRepository(root, record.return_root);
+  const execution_workspace = await resolveExecutionWorkspace(root, record.plan_set_id || null);
+  const value = { directory, record, execution_workspace };
+  worktreeChecks.set(key, { at: Date.now(), value });
+  return value;
+}
+
+async function resolveInputWorktree(root, input) {
+  if (!input.context?.worktree_ref) return input;
+  const ref = input.context.worktree_ref;
+  const { record, execution_workspace } = await checkedWorktree(root, ref);
   if (input.skill !== 'workflow-compose' && record.workflow_binding && (!input.context?.provider || record.workflow_binding.provider === input.context.provider)) requireValue(JSON.stringify(input.context?.workflow_binding ?? null) === JSON.stringify(record.workflow_binding), 'Input workflow_binding conflicts with canonical worktree record');
   if (input.skill !== 'workflow-compose' && record.workflow_binding && input.context?.provider && record.workflow_binding.provider !== input.context.provider) requireValue(input.context.orchestrator_provider === input.context.provider && !input.context.workflow_binding, 'Switched provider must match the execution orchestrator');
   if (input.skill !== 'workflow-compose' && input.context?.workflow_binding) requireValue(JSON.stringify(input.context.workflow_binding) === JSON.stringify(record.workflow_binding) && (!input.context.provider || input.context.workflow_binding.provider === input.context.provider), 'Input workflow binding provider mismatch');
-  await validateSameRepository(root, record.return_root);
   requireValue(!input.context.plan_set_id || input.context.plan_set_id === record.plan_set_id, 'Input plan_set_id conflicts with worktree record');
   for (const [key, value] of Object.entries({ workspace_root: record.workspace, session_directory: record.session_directory })) {
     requireValue(input[key] === undefined || input[key] === value, `Input ${key} conflicts with worktree record`);
   }
   const { shared_guidance_root: _legacyGuidanceRoot, ...stageInput } = input;
-  return { ...stageInput, workspace_root: record.workspace, session_directory: record.session_directory, context: { ...input.context, execution_workspace: await resolveExecutionWorkspace(root, record.plan_set_id || null), ...(record.plan_set_id ? { plan_set_id: record.plan_set_id } : {}) } };
+  return { ...stageInput, workspace_root: record.workspace, session_directory: record.session_directory, context: { ...input.context, execution_workspace, ...(record.plan_set_id ? { plan_set_id: record.plan_set_id } : {}) } };
 }
 
 export async function validateSkillInput({ root, input }) {
