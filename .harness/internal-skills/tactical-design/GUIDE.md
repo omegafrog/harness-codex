@@ -98,6 +98,8 @@ On a rerun, reuse decisions only when their relevant requirements, model declara
 
 이 단계는 [설계 해상도](../tactical-contract-review/references/design-granularity.md)에 머물고 나머지 세부는 구현으로 넘긴다.
 
+피드백에 `Upstream documents changed since your previous completion`(stale 재실행)이 있으면 이미 쓴 설계가 입력이다. 나열된 섹션·id와 그것을 인용하는 AS 행·호출 순서·다이어그램 행만 고치고, 나열되지 않은 섹션은 다시 쓰지 않는다(바이트 단위로 유지). 고친 곳이 다른 행과 모순되면 그 행도 함께 고친다. 통합 검토도 바뀐 부분과 그 이웃만 본다.
+
 완료 반환 전 단계: 설계를 읽으며 [checklist](../tactical-contract-review/references/checklist.md)(assignment의 `<checklist>` 블록) 항목마다 답을 찾아 본다. 새 섹션이나 표는 더하지 않고, 빈 곳은 해당 AS 행·호출 순서에서 고치거나 소유 stage로 반환한다. reviewer가 묻기 전에 AS 행마다 직접 확인한다.
 - 입력: 메서드 입력이 자기 호출·적용·저장 단계가 쓰는 대상(현재 visit·session·행위자 등)과, api/data가 결과를 저장하려고 필요로 할 맥락을 모두 담는가. 흐름에서만 쓰이고 입력에 없는 개념이 없는가.
 - 결과: 성공·거부·미완료 등 결과마다 기존 상태에 주는 영향과 저장 여부를 적었는가. 이 문장들끼리, 그리고 앞선 성공 뒤 나중 실패를 다루는 INV·AC와 모순되지 않는가(예: 이미 성공한 상태가 이후 실패에서 유지되는지 지워지는지).

@@ -17,6 +17,8 @@ Run the sections below in order in one execution: `tactical-technology`, `tactic
 
 After each section, follow the [section self-check rule](../discover/GUIDE.md#how-this-stage-runs). A finding whose `owner_stage` names an earlier section of this stage is yours to fix now; one naming a tactical-design section is returned as `owner_stage: tactical-design`. The finish runs the design-freeze check and every section's checks again on the whole document set, then delegates to `tactical_contract_reviewer` and `design_consistency_reviewer` as the `tactical-data` section says.
 
+When your feedback contains `Upstream documents changed since your previous completion` (a stale re-run), the four documents already exist. Edit only the sections and rows that cite a listed section or id; leave every other row and section byte-for-byte. A section whose inputs are not listed as changed is read to confirm it, not rewritten, and needs no subagent research. The finish checks still run on the whole set.
+
 All sections' results go in the same single result.
 
 ## Section `tactical-technology`

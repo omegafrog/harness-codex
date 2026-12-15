@@ -21,6 +21,7 @@ import { isSupersededRevision, legacyMergedStages, PRE_SPEC_STAGES, REQUIREMENTS
 import { awaitsFrontendDesign, frontendDesignCompleted, frontendDesignHandoffNext } from './frontend-design-handoff.mjs';
 import { captureRequirementInputScope, readRequirementIdDiff } from './requirements-id-diff.mjs';
 import { changedIdsOf, markRequirementsRevision, resolveReopen, staleFeedback } from './stage-reopen.mjs';
+import { designChangeNote } from './design-change-scope.mjs';
 import { migrateLegacyTacticalDesign } from './stage-commit.mjs';
 import { assertTicketStartable, latestRequirementsRevision } from './tactical-tickets.mjs';
 import { assertDesignApproval, assertRequirementsApproval, userSaidAfter } from './user-inputs.mjs';
@@ -456,6 +457,11 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     const recordedPlanSet = mergedStageId(staleMark.owner_stage) === 'requirements' ? await readFile(join(session, 'worktree.json'), 'utf8').then((text) => parseWorktreeRecord(text).plan_set_id).catch(() => null) : null;
     const recorded = recordedPlanSet ? await readRequirementIdDiff({ root, planSetId: recordedPlanSet }) : null;
     feedback = staleFeedback(stageId, { ...staleMark, ...reported, ...(recorded ? { removed_ids: [...new Set([...reported.removed_ids, ...recorded.removed_ids])], changed_ids: recorded.changed_ids, added_ids: recorded.added_ids } : {}) });
+  }
+  if (staleMark && feedback !== null && ['tactical-design', 'interface', 'to-ticket'].includes(stageId) && /^[0-9a-f]{40}$/.test(String(priorEntry?.document_commit_sha ?? ''))) {
+    const planSetForNote = await readFile(join(session, 'worktree.json'), 'utf8').then((text) => parseWorktreeRecord(text).plan_set_id).catch(() => null);
+    const scopeNote = planSetForNote ? await designChangeNote({ root, planSetId: planSetForNote, sinceSha: priorEntry.document_commit_sha }).catch(() => '') : '';
+    if (scopeNote) feedback = `${feedback}\n\n${scopeNote}`;
   }
   // The requirements and tactical design flow runs in order. This is the one place that decides it, so a stale orchestrator cannot skip a stage.
   const orderViolation = preSpecOrderViolation(state.stages, stageId);
