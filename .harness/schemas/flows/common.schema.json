@@ -488,7 +488,6 @@
     },
     "other_dependency_gaps": {
       "type": "array",
-      "maxItems": 6,
       "description": "tactical-code only, with owner_ticket: every other completed prerequisite ticket whose code also lacks what this ticket needs, each with the missing code. The runner resumes them one after another before this ticket runs again. Empty array otherwise.",
       "items": {
         "type": "object",

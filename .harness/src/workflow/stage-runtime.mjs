@@ -50,9 +50,9 @@ export async function assessContextBudget({ root, estimatedTokens, usedTokens = 
 }
 
 // These schemas use only this subset; reject unsupported constraints rather than silently ignoring them.
+export const SUPPORTED_SCHEMA_KEYS = Object.freeze(['$schema', 'type', 'const', 'enum', 'required', 'properties', 'additionalProperties', 'items', 'minLength', 'minimum', 'pattern', 'oneOf', 'anyOf', 'minItems', 'uniqueItems', 'description']);
 function validate(value, schema, path = '$') {
-  const supported = ['$schema', 'type', 'const', 'enum', 'required', 'properties', 'additionalProperties', 'items', 'minLength', 'minimum', 'pattern', 'oneOf', 'anyOf', 'minItems', 'uniqueItems', 'description'];
-  requireValue(Object.keys(schema).every((key) => supported.includes(key)), 'Unsupported skill schema constraint');
+  requireValue(Object.keys(schema).every((key) => SUPPORTED_SCHEMA_KEYS.includes(key)), 'Unsupported skill schema constraint');
   if (schema.anyOf) requireValue(schema.anyOf.some((candidate) => { try { validate(value, candidate, path); return true; } catch { return false; } }), `${path}: expected a permitted shape`);
   if (schema.oneOf) {
     const matches = schema.oneOf.filter((candidate) => { try { validate(value, candidate, path); return true; } catch { return false; } });

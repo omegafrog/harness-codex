@@ -233,7 +233,7 @@ async function recordPendingGaps({ root, input, blockedPlan, owner, others }) {
   try {
     const seen = new Set([owner]);
     const entries = [];
-    for (const other of others) {
+    for (const other of others.slice(0, 6)) {
       if (!other || typeof other.owner_ticket !== 'string' || seen.has(other.owner_ticket)) continue;
       seen.add(other.owner_ticket);
       entries.push({ owner_ticket: other.owner_ticket, gap: String(other.gap ?? '') });

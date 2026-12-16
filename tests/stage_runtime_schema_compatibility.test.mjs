@@ -575,3 +575,19 @@ test('installed to-ticket uses skill binding and records a fresh review against 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('flow result schemas use only constraints the stage-runtime validator supports', async () => {
+  const { SUPPORTED_SCHEMA_KEYS } = await import('../.harness/src/workflow/stage-runtime.mjs');
+  const unsupported = [];
+  const walk = (node, file, path) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) return node.forEach((item, at) => walk(item, file, `${path}[${at}]`));
+    for (const [key, value] of Object.entries(node)) {
+      const isSchemaMap = ['properties'].includes(path.split('.').at(-1)) && !path.endsWith('.properties.properties');
+      if (!isSchemaMap && !SUPPORTED_SCHEMA_KEYS.includes(key) && !/^(\$defs|definitions|\$ref|title)$/.test(key)) unsupported.push(`${file}:${path}.${key}`);
+      walk(value, file, `${path}.${key}`);
+    }
+  };
+  for (const file of (await readdir(join(schemas, 'flows'))).filter((name) => name.endsWith('.schema.json'))) walk(await readJson(join(schemas, 'flows', file)), file, '$');
+  assert.deepEqual(unsupported, []);
+});
