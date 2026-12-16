@@ -13,6 +13,7 @@ import { dependencySection } from './plan-set-structure.mjs';
 import { REQUIREMENTS_REVISION_STAGES, canonicalStageId } from './worktree-stages.mjs';
 import { readRequirementsJson, readTicketsJson, ticketDone } from './tickets-json.mjs';
 import { deferredPlanIds } from './deferred-design-gaps.mjs';
+import { readRequirementIdDiff } from './requirements-id-diff.mjs';
 
 const git = async (root, ...args) => (await promisify(execFile)('git', args, { cwd: root, encoding: 'utf8' })).stdout.trim();
 
@@ -25,6 +26,33 @@ export async function ticketIds({ root, planSetId }) {
   return (await readdir(join(root, 'docs/plans', planSetId), { withFileTypes: true }))
     .filter((entry) => entry.isFile() && entry.name.endsWith('.md') && entry.name !== 'plans.md')
     .map((entry) => entry.name.slice(0, -3)).sort();
+}
+
+// Tickets that stay completed across the latest user requirements revision because the runner-recorded id diff proves
+// the revision did not touch them. Fail closed on a missing diff or added ids; fail open (empty set) on any error.
+export async function retainedTickets({ root, session, planSetId, planIds, statuses, tickets }) {
+  try {
+    const diff = await readRequirementIdDiff({ root, planSetId });
+    if (!diff || diff.added_ids.length) return new Set();
+    const touched = new Set([...diff.changed_ids, ...diff.removed_ids]);
+    const ids = planIds ?? await ticketIds({ root, planSetId });
+    const tracker = statuses ?? new Map((await readPlanSetTicketStatuses({ workspace_root: root, plan_set_id: planSetId, plan_ids: ids })).map((ticket) => [ticket.plan_id, ticket.status]));
+    const json = tickets === undefined ? await readTicketsJson(root, planSetId) : tickets;
+    const everImplemented = await implementedTickets({ root, session, planSetId, anyRevision: true });
+    const completed = ids.filter((id) => tracker.get(id) === 'completed' || everImplemented.has(id));
+    const dependencies = await ticketDependencies({ root, planSetId, planIds: ids });
+    const stale = new Set();
+    for (const id of completed) {
+      const biz = json?.tickets?.find((ticket) => ticket.id === id)?.biz_ids || [];
+      const text = await readFile(join(root, 'docs/plans', planSetId, `${id}.md`), 'utf8').catch(() => null);
+      if (text === null || biz.some((item) => touched.has(item)) || (text.match(/\b(?:BIZ|INV|EX|AC|NG|HS|EVT)-\d+\b/g) || []).some((item) => touched.has(item))) stale.add(id);
+    }
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const id of completed) if (!stale.has(id) && (dependencies.get(id) || []).some((need) => stale.has(need))) { stale.add(id); grew = true; }
+    }
+    return new Set(completed.filter((id) => everImplemented.has(id) && !stale.has(id)));
+  } catch { return new Set(); }
 }
 
 // A ticket's prerequisites: the dependency column of the plan index and the prerequisite sentences ("선행 ...") of the
@@ -57,9 +85,10 @@ export async function ticketReadiness({ root, planSetId, run }) {
   const requirements = tickets ? await readRequirementsJson(root, planSetId) : null;
   const judged = Array.isArray(tickets?.tickets) && requirements;
   const implemented = revisionId || judged ? await implementedTickets({ root, session, planSetId }) : new Map();
-  if (revisionId) for (const id of planIds) if (statuses.get(id) === 'completed' && !implemented.has(id)) statuses.set(id, 'planned');
+  const retained = revisionId ? await retainedTickets({ root, session, planSetId, planIds, statuses, tickets }) : new Set();
+  if (revisionId) for (const id of planIds) if (statuses.get(id) === 'completed' && !implemented.has(id) && !retained.has(id)) statuses.set(id, 'planned');
   if (judged) {
-    for (const ticket of tickets.tickets) statuses.set(ticket.id, implemented.has(ticket.id) || ticketDone(ticket, requirements) ? 'completed' : (statuses.get(ticket.id) === 'completed' ? 'planned' : statuses.get(ticket.id)));
+    for (const ticket of tickets.tickets) statuses.set(ticket.id, implemented.has(ticket.id) || retained.has(ticket.id) || ticketDone(ticket, requirements) ? 'completed' : (statuses.get(ticket.id) === 'completed' ? 'planned' : statuses.get(ticket.id)));
   }
   const dependencies = await ticketDependencies({ root, planSetId, planIds });
   // A ticket blocked on a deferred design gap is not startable; its dependents are not ready because it is incomplete.
@@ -116,7 +145,7 @@ export async function redirectToIncompletePrerequisite({ root, planSetId, planId
 
 // The tickets whose tactical-code execution finished completed/OK with a commit that HEAD contains, read from the
 // workflow state and the stored executions only.
-export async function implementedTickets({ root, session, planSetId }) {
+export async function implementedTickets({ root, session, planSetId, anyRevision = false }) {
   const state = await readSkillSessionJson({ root, session_directory: session, path: 'runtime/orchestrator/state.json' }).catch((error) => { if (error.code === 'ENOENT') return null; throw error; });
   const entry = state?.stages?.['tactical-code'];
   const revisionId = await latestRequirementsRevision({ root, state });
@@ -126,7 +155,7 @@ export async function implementedTickets({ root, session, planSetId }) {
     const input = await readExecutionInput({ root, execution_id: attempt.execution_id });
     const result = await readStageResult({ root, session_directory: session, executionId: attempt.execution_id, resultRef: attempt.result_ref });
     if ((!planSetId || input.context?.plan_set_id === planSetId) && input.context?.plan_id
-      && (!revisionId || input.context?.requirements_revision_id === revisionId)
+      && (anyRevision || !revisionId || input.context?.requirements_revision_id === revisionId)
       && /^[0-9a-f]{40}$/.test(result.commit_sha || '')) {
       const reachable = await git(root, 'merge-base', '--is-ancestor', result.commit_sha, 'HEAD').then(() => true, () => false);
       if (reachable) for (const id of completedPlanIds(input, result)) done.set(id, result.commit_sha);
@@ -175,7 +204,10 @@ export async function deriveTacticalOutcome({ root, planSetId, session, run }) {
   const open = tickets.filter((ticket) => ticket.status !== 'completed').map((ticket) => ticket.plan_id);
   if (open.length) return blocked('tickets_not_completed', { open_tickets: open });
   const implemented = await implementedTickets({ root, session, planSetId });
-  const missing = tickets.filter((ticket) => !implemented.has(ticket.plan_id)).map((ticket) => ticket.plan_id);
+  const revisionState = await readSkillSessionJson({ root, session_directory: session, path: 'runtime/orchestrator/state.json' }).catch(() => null);
+  const retained = await latestRequirementsRevision({ root, state: revisionState }) ? await retainedTickets({ root, session, planSetId }) : new Set();
+  const earlier = retained.size ? await implementedTickets({ root, session, planSetId, anyRevision: true }) : new Map();
+  const missing = tickets.filter((ticket) => !implemented.has(ticket.plan_id) && !retained.has(ticket.plan_id)).map((ticket) => ticket.plan_id);
   if (missing.length) return blocked('tickets_without_implementation_commit', { missing_tickets: missing });
-  return pass('every_ticket_implemented', { tickets: tickets.map((ticket) => ({ plan_id: ticket.plan_id, commit: implemented.get(ticket.plan_id) })) });
+  return pass('every_ticket_implemented', { tickets: tickets.map((ticket) => ({ plan_id: ticket.plan_id, commit: implemented.get(ticket.plan_id) ?? earlier.get(ticket.plan_id) })) });
 }
