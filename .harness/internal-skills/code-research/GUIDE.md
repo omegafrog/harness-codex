@@ -25,9 +25,7 @@ Check current scoped canonical/retired terms before naming the model. For replac
 
 Report evidence when current glossary meaning diverges from observed model responsibility/lifecycle, or synonyms/overloaded names obscure ownership, even if no term is already marked retired. Return facts and affected terms to the design parent; the researcher does not choose future business meaning or approve a rename.
 
-- When the Graphify navigation connector is available, use it first to locate relevant modules, symbols, and dependency edges.
-- Treat Graphify as a navigation index only; verify every concrete claim against the actual source and tests.
-- Supplement incomplete or unavailable Graphify results with repository-local `rg`/`find` searches.
+- Code research uses repository-local search (`rg`/`find`) and reading the actual source and tests.
 - Do not create or persist a separate repository map, cache, or derived source index for this workflow.
 
 ## Agent execution

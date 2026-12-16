@@ -16,7 +16,6 @@ import { outsideFences } from '../.harness/src/workflow/domain-model-gate.mjs';
 const sourceRoot = resolve('.');
 const PROMPT_FILE = /\.(md|toml|yaml)$/;
 const CODEX_STAGE_SKILLS = '\n[skills]\ninclude_instructions = false\n';
-const PONYTAIL_REFERENCE = '.harness/internal-skills/implement/references/ponytail.md';
 // Setup creates project settings, and the legacy lock only exists before an upgrade.
 const OPTIONAL_INSTALL_REFERENCES = new Set(['.harness/harness.yaml', '.harness/repository-conventions.md', LEGACY_HARNESS_LOCK_PATH]);
 const BANNED = [
@@ -69,13 +68,11 @@ test('installed skill guides and agent profiles reference files that exist', asy
     const files = await promptFiles(root, ['.codex/agents', '.codex/skills', '.harness/internal-skills', '.claude/skills', '.claude/agents']);
     assert.ok(files.length > 50);
     const broken = [];
-    const ponytailReaders = [];
     for (const path of files) {
       const text = await readFile(join(root, path), 'utf8');
       const prose = path.endsWith('.md') ? outsideFences(text).join('\n') : text;
       for (const [, link] of prose.matchAll(/\]\(([^)\s#]+)(?:#[^)]*)?\)/g)) {
         if (/^(https?|mailto):/.test(link) || link.includes('<')) continue;
-        if (normalize(join(dirname(path), link)) === PONYTAIL_REFERENCE) ponytailReaders.push(path);
         if (!existsSync(normalize(join(root, dirname(path), link)))) broken.push(`${path} -> ${link}`);
       }
       for (const [, target] of text.matchAll(/`(\.(?:codex|agents|claude)\/[^`\s*<>]+\.(?:md|json|mjs|toml|yaml))`/g)) {
@@ -83,7 +80,6 @@ test('installed skill guides and agent profiles reference files that exist', asy
       }
     }
     assert.deepEqual(broken, [], `broken references in ${relative(sourceRoot, root)}`);
-    assert.deepEqual(ponytailReaders.sort(), ['frontend-implement', 'implement', 'tactical-code'].map((name) => `.harness/internal-skills/${name}/GUIDE.md`));
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -163,14 +159,11 @@ test('consumer update omits the Codex skill catalog and preserves project-owned 
   const updated = execFileSync(process.execPath, [join(sourceRoot, 'bin/harness-install.mjs'), 'update', '--project', root, '--provider', 'codex'], { encoding: 'utf8' });
   assert.match(updated, /^Updated: .*\.codex\/agents\/workflow_stage\.toml/m);
   assert.ok((await readFile(join(root, profile), 'utf8')).endsWith(CODEX_STAGE_SKILLS));
-  assert.equal(await readFile(join(root, PONYTAIL_REFERENCE), 'utf8'), await readFile(join(sourceRoot, PONYTAIL_REFERENCE), 'utf8'));
   assert.ok(!(await runDoctor({ root, sourceRoot })).diagnostics.some(profileUpdate));
   for (const [path, contents] of Object.entries(files)) assert.equal(await readFile(join(root, path), 'utf8'), contents);
   const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
-  for (const path of [profile, PONYTAIL_REFERENCE]) assert.match(git('check-ignore', '-v', path), /\.git\/info\/exclude:/);
+  for (const path of [profile]) assert.match(git('check-ignore', '-v', path), /\.git\/info\/exclude:/);
   assert.deepEqual(statusWithoutManagedGitignore(root, '-uall').trimEnd().split('\n'), Object.keys(files).sort().map((path) => `?? ${path}`));
-  await rm(join(root, PONYTAIL_REFERENCE));
-  assert.ok((await runDoctor({ root })).diagnostics.some(({ code, path }) => code === 'execution_asset_missing' && path === join(root, PONYTAIL_REFERENCE)));
 });
 
 test('the orchestrator spawns stages through the next/reply loop', async () => {

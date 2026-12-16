@@ -48,13 +48,6 @@ test('discover and domain-model prompts carry their always-needed references wit
   }
 });
 
-test('tactical-code carries the implementation principle its GUIDE tells it to read first', () => {
-  const blocks = referenceBlocks(repo, 'tactical-code');
-  assert.equal(blocks[0], '<reference path=".harness/internal-skills/implement/references/ponytail.md">');
-  assert.match(blocks[1], /^# Ponytail 구현 원칙/);
-  assert.equal(blocks.length, 3);
-});
-
 test('over the cap keeps only the path, a missing file is skipped, and an unlisted stage has none', async (t) => {
   assert.deepEqual(referenceBlocks(repo, 'discover', { limit: 100 }), []);
   assert.deepEqual(referenceBlocks(repo, 'to-ticket'), []);

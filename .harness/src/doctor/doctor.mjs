@@ -84,7 +84,6 @@ async function inspectExecutionAssets(root, diagnostics, sourceCheckout) {
   if (!await marker('.harness/schemas')) return;
   const paths = [
     '.harness/internal-skills/implement-wrapper/GUIDE.md',
-    '.harness/internal-skills/implement/references/ponytail.md',
     '.harness/internal-skills/workflow-compose/GUIDE.md',
     '.harness/internal-skills/e2e-test/GUIDE.md',
     '.harness/internal-skills/e2e-test/references/verification-policy.md',

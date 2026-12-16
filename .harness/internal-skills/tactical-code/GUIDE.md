@@ -17,7 +17,6 @@ workflow 시작 시점과 현재 `HEAD`, branch, dirty status를 확인하고 �
 
 ## 구현
 
-- 코드 변경 전 [Ponytail 구현 원칙](../implement/references/ponytail.md)을 읽는다.
 - 기존 모델·public API·규칙 소유자를 재사용하고 ticket이 정한 순서로 작은 변경을 한다: ticket의 강제 위치(Value Object·Aggregate Root 메서드·Domain Service)에 규칙을 구현하고, Application Service가 호출 순서와 transaction 경계를 지키며, `api.md`가 정한 entry와 `data.md`가 정한 저장을 연결한다. ticket이 인용한 outbound 인터페이스는 정해진 위치에 시그니처와 실패 계약을 지키는 구현체를 두고, 조립 위치에서 Application Service에 연결한다. 계약의 데이터 매핑과 공유 트랜잭션을 적용하고, 재사용으로 확정한 구현·조립은 같은 계약을 따른다. 한 규칙을 여러 계층에 복제하지 않는다.
 - 이 ticket의 컨텍스트만 바꾼다. 다른 컨텍스트는 ticket의 `컨텍스트 경계`가 허용한 공개 API·port로만 접하고, 다른 컨텍스트의 table·Repository에 접근하거나 내부 타입을 넘기지 않는다. 전술 설계의 경계 강제 검사를 ticket이 정한 방식으로 구현한다.
 - 설계 세분도는 [design-granularity](../tactical-contract-review/references/design-granularity.md)를 따른다. 그 DEFERRED 항목(필드 이름·타입, id·version 형식, 반환 타입, DTO 모양, 파라미터 순서, 이름, 요구가 정하지 않은 수치 한계, 오류 코드 문자열, index·migration, 필드별 검증 등 업무 결과를 바꾸거나 문서와 충돌하지 않는 선택)은 구현자가 고르고 선택을 결과 summary에 짧게 남기며, 그것만으로 blocked를 반환하지 않는다. 업무 결과·분기, 호출자·권한, 소유 컴포넌트·호출 경로, 업무 결과를 바꾸는 실패 종류, 필요한 데이터 종류, 필수 기술 선택, 문서 간 모순 같은 MUST 항목이 빠졌거나 선행 ticket의 코드가 없을 때만 blocked를 반환한다.

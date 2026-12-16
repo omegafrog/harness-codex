@@ -175,7 +175,6 @@ async function verify(projectRoot, options) {
 async function verifyManagedRuntime(projectRoot) {
   for (const path of [
     ".github/pull_request_template.md",
-    ".harness/internal-skills/implement/references/ponytail.md",
     ".harness/scripts/harness-workspace-preflight.mjs",
     ".harness/workflows/code-review.yaml",
     ".harness/workflows/frontend-design.yaml",

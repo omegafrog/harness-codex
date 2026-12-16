@@ -123,8 +123,6 @@ test('the tactical-code prompt carries the implementation principle, leaves out 
   }
   const code = buildAssignment(sourceRoot, launched('tactical-code'), { provider: 'claude-code' });
   assert.ok(!code.includes('REQUEST-TEXT-MARKER'), 'a ticket stage works from its ticket, not from the request text');
-  assert.match(code, /<reference path="\.harness\/internal-skills\/implement\/references\/ponytail\.md">/);
-  assert.match(code, /# Ponytail 구현 원칙/);
   assert.match(code, new RegExp(`- workspace_root: ${sourceRoot.replace(/[$()*+.?[\\\]^{|}]/g, '\\$&')} \\(`));
   assert.match(code, /\n- guide: \.harness\/internal-skills\/tactical-code\/GUIDE\.md\n/);
   assert.doesNotMatch(code, /document_draft_root|Write completed documents/, 'a stage without a draft root is not told to write documents');
