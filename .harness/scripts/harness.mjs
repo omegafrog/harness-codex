@@ -31,9 +31,9 @@ import { parseWorkflowTimingOptions, recordWorkflowUserWait, setWorkflowTimingPr
 import { QUICK_FIX_STAGE, isQuickFixRequest, quickFixNeedsFullFlow, quickFixOutcome } from '../src/workflow/quick-fix.mjs';
 import { orchestratorCapabilities } from '../src/workflow/orchestrator-capabilities.mjs';
 
-const USAGE = `Usage: node .harness/scripts/harness.mjs next [--review | --take-over | --cancel-current | --cancel-execution <execution-id> | --request '<verbatim>' [--plan-set-id <slug>]] | reply --text '<verbatim>' (--intent approve|recommended|unblock|ui_apply|ui_hold | --choices '[{"question_id":"<id>","option_id":"<id>"}]') | reply --revise-text '<verbatim>' --revise-stage <stage-id>`;
+const USAGE = `Usage: node .harness/scripts/harness.mjs next [--review | --take-over | --transfer-owner | --cancel-current | --cancel-execution <execution-id> | --request '<verbatim>' [--plan-set-id <slug>]] | reply --text '<verbatim>' (--intent approve|recommended|unblock|ui_apply|ui_hold | --choices '[{"question_id":"<id>","option_id":"<id>"}]') | reply --revise-text '<verbatim>' --revise-stage <stage-id>`;
 const HELP = {
-  next: `${USAGE}\n\nTiming: next --request '<verbatim>' --timing on|off sets timing for a new workflow worktree. Inside an existing workflow, next --timing on|off --timing-only changes timing without advancing or answering anything. Timing defaults off.\n\nFor a Codex spawn, call spawn_agent with fork_turns none and the supplied prompt, model and effort. Immediately run next --bind-worker <returned-worker-path>; pass its assignment_path and receive_command to that worker with followup_task, then wait. If a worker was already spawned but not bound, bind that same worker; do not spawn another. If worker retries are exhausted, there is no pending question: after the user requests resumption, use next --take-over. The runner checks whether the previous worker has ended before launching again. A refused takeover must not be bypassed.`,
+  next: `${USAGE}\n\nTiming: next --request '<verbatim>' --timing on|off sets timing for a new workflow worktree. Inside an existing workflow, next --timing on|off --timing-only changes timing without advancing or answering anything. Timing defaults off.\n\nFor a Codex spawn, call spawn_agent with fork_turns none and the supplied prompt, model and effort. Immediately run next --bind-worker <returned-worker-path>; pass its assignment_path and receive_command to that worker with followup_task, then wait. If a worker was already spawned but not bound, bind that same worker; do not spawn another. If worker retries are exhausted, there is no pending question: after the user requests resumption, use next --take-over. The runner checks whether the previous worker has ended before launching again. A refused takeover must not be bypassed. When the workflow waits on the user (approval or question) under another orchestrator provider and the user explicitly asked to continue here, use next --transfer-owner; it is refused while a stage worker is running.`,
   reply: `${USAGE}\n\nreply --text answers a currently pending question; use its declared intent or choices. When no question is pending, it does not apply the user's words. To request a change to a finished stage, use the existing reply --revise-text <verbatim> --revise-stage <stage-id> path; the runner verifies the user reply and stage state.`,
 };
 const NATIVE = join(dirname(fileURLToPath(import.meta.url)), 'harness-native-stage.mjs');
@@ -1018,10 +1018,16 @@ try {
   else if (foreign && ordinaryAdvance) result = { kind: 'recover', code: 'TAKEOVER_REQUIRED', stage_id: owned.current_stage,
     reason: `This workflow is owned by ${ownerProvider}; it was not advanced from ${caller.provider}.`,
     next: active?.status === 'running' ? 'If the user explicitly requested takeover, run `node .harness/scripts/harness.mjs next --take-over`.'
-      : 'Return to the recorded provider and run `node .harness/scripts/harness.mjs next`.' };
+      : 'Return to the recorded provider and run `node .harness/scripts/harness.mjs next`. If the user explicitly asked to continue here, run `node .harness/scripts/harness.mjs next --transfer-owner`.' };
   else if (command === 'next' && args.length === 2 && args[0] === '--bind-worker' && /^\/root\/[a-zA-Z0-9_-]+$/.test(args[1])) result = await bindWorker(args[1]);
   else if (command === 'next' && args.length === 2 && args[0] === '--cancel-execution' && /^[a-z0-9-]+$/.test(args[1])) result = await takeOver(args[1], false, caller);
   else if (command === 'next' && args.length === 1 && args[0] === '--cancel-current') result = await takeOver(null, true, caller);
+  else if (command === 'next' && args.length === 1 && args[0] === '--transfer-owner') {
+    const moved = await (await import('../src/workflow/execution-state.mjs')).transferWorkflowController({ root, caller });
+    result = moved.transferred ? await next() : { kind: 'recover', code: moved.code, reason: moved.reason,
+      next: moved.code === 'TRANSFER_NOT_NEEDED' ? 'Run `node .harness/scripts/harness.mjs next` instead.'
+        : 'If a stage worker is running, finish or cancel it in the owning provider, then retry; otherwise report the reason.' };
+  }
   else if (command === 'next' && args.length === 1 && args[0] === '--take-over') result = await takeOver(null, false, caller);
   else if (command === 'next' && args.length === 0) { await rebindOrchestrator(caller); result = await next(); }
   else if (command === 'next' && flag('--request')) { await rebindOrchestrator(caller); result = (timing.mode === null ? await pendingRequest(flag('--request')) : null) ?? (readState() ? await next() : await startRequest(flag('--request'), flag('--plan-set-id'), timing.mode)); }

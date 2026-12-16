@@ -33,6 +33,8 @@ workflow가 없는 primary checkout에서는 사용자 요청 원문을 그대�
 
 사용자가 이전 실행을 중단하고 다른 대화에서 이어가라고 하면, 기존 workflow의 worktree에서 `node .harness/scripts/harness.mjs next --take-over`를 실행한다. 실행기가 이전 실행의 종료를 확인하고 같은 단계를 새 execution으로 실행한다. `TAKEOVER_REFUSED`가 나오면 `reason`과 필요한 조치를 한국어로 알린다. 이전 실행이 아직 진행 중이면 종료한 뒤 같은 명령을 다시 실행한다.
 
+사용자가 다른 provider(예: claude-code)가 소유한 workflow를 승인·질문 대기 중에 이 대화에서 이어가라고 명시적으로 요청할 때만 `node .harness/scripts/harness.mjs next --transfer-owner`를 실행한다. 단계 worker가 실행 중이면 쓰지 않는다. `TRANSFER_REFUSED`가 나오면 `reason`을 한국어로 알린다.
+
 종료 증거가 없고 사용자가 해당 실행을 명시적으로 중단하고 다시 시작하라고 요청하면, `node .harness/scripts/harness.mjs next --cancel-current`를 실행한다. 실행기는 현재 execution ID를 읽고 잠금 안에서 같은 실행인지 다시 확인한다. 실행기가 해당 ID에 worker가 할당되지 않았음을 확인한 후 기존 작업 파일을 유지하며 같은 단계를 다시 시작한다.
 
 이미 시작한 Codex worker가 있는데 같은 `spawn`이 반복되면 worker를 추가로 만들지 않는다. `next`가 `worker_return`과 `input`을 반환하면 기존 execution 입력을 worker에 전달한다. 직접 worker를 찾았으면 실제 worker 경로로 `node .harness/scripts/harness.mjs next --bind-worker <worker-path>`를 실행하고, 응답의 `input`과 `receive_command`를 같은 worker에 전달한다. 같은 worker에 다시 인계할 때도 같은 `--bind-worker` 명령을 사용한다. Worker는 결과 JSON 하나를 `receive_command`에 제출하고, 오케스트레이터는 제출 뒤 `next`를 실행한다.

@@ -94,6 +94,40 @@ export async function rebindWorkflowController({ root, caller }) {
   } finally { await release(); }
 }
 
+// Moves a waiting workflow to the calling provider. Returns { transferred, code?, reason? }; nothing changes unless transferred.
+export async function transferWorkflowController({ root, caller }) {
+  const session = join(root, '.io');
+  const directory = 'runtime/orchestrator';
+  const file = join(session, directory, 'state.json');
+  const read = () => readSkillSessionJson({ root, session_directory: session, path: `${directory}/state.json` })
+    .catch((error) => { if (error.code === 'ENOENT') return null; throw error; });
+  const refuse = (code, reason) => ({ transferred: false, code, reason });
+  if (!caller?.sessionId || !caller.provider || process.env.HARNESS_STAGE_EXECUTION_ID) return refuse('TRANSFER_REFUSED', 'Only a verified orchestrator conversation can take over a workflow.');
+  const port = await loadRecoveryPort(caller.provider);
+  const release = await acquireStateLock(join(session, directory, '.state.lock'));
+  try {
+    const raw = await read(), state = raw?.state || raw;
+    if (!state) return refuse('TRANSFER_REFUSED', 'There is no workflow state to transfer.');
+    if (state.status === 'completed') return refuse('TRANSFER_REFUSED', 'The workflow is already completed.');
+    const owner = state.orchestrator_provider || defaultRecoveryProvider;
+    if (owner === caller.provider) return refuse('TRANSFER_NOT_NEEDED', `This workflow is already owned by ${owner}.`);
+    const active = state.stages?.[state.current_stage];
+    if (active?.status === 'running') return refuse('TRANSFER_REFUSED', `${state.current_stage} has a running stage worker owned by ${owner}.`);
+    const previous = state.orchestrator_session_id || null, at = new Date().toISOString();
+    const updated = { ...state, orchestrator_provider: caller.provider, orchestrator_session_id: caller.sessionId, ...port?.reboundSessionFields?.(caller.sessionId),
+      previous_orchestrator_session_ids: [...new Set([...(state.previous_orchestrator_session_ids || []), ...(previous ? [previous] : [])])],
+      orchestrator_transfers: [...(state.orchestrator_transfers || []), { from_provider: owner, to_provider: caller.provider, from_session_id: previous, to_session_id: caller.sessionId, at }] };
+    await writeProjectedState(file, raw?.state ? { ...raw, state: updated } : updated, { reason: 'orchestrator_transferred' });
+    try {
+      await recordWorkflowSession({ workspace_root: root, key: 'orchestrator', session_id: caller.sessionId,
+        execution_id: active?.execution_id || 'orchestrator-transfer', provider: caller.provider });
+    } catch { /* The workflow state remains authoritative if its worktree record needs repair. */ }
+    await appendStageEventsBestEffort(session, [{ kind: 'orchestrator_provider_transferred', from_provider: owner, provider: caller.provider,
+      previous_session_id: previous, session_id: caller.sessionId }]);
+    return { transferred: true };
+  } finally { await release(); }
+}
+
 // A batch's ticket worktrees live only as long as its execution runs, whichever way it ends.
 export async function recordExecutionState(transition) {
   const recorded = await recordTransition(transition);
