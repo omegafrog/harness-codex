@@ -24,7 +24,7 @@ import { changedIdsOf, markRequirementsRevision, resolveReopen, staleFeedback } 
 import { designChangeNote } from './design-change-scope.mjs';
 import { QUICK_FIX_STAGE, isQuickFixRequest, quickFixNeedsFullFlow } from './quick-fix.mjs';
 import { migrateLegacyTacticalDesign } from './stage-commit.mjs';
-import { assertTicketStartable, latestRequirementsRevision } from './tactical-tickets.mjs';
+import { assertTicketStartable, isPrerequisiteGapResume, latestRequirementsRevision } from './tactical-tickets.mjs';
 import { assertDesignApproval, assertRequirementsApproval, userSaidAfter } from './user-inputs.mjs';
 
 // 완료된 계획 산출물을 사용자가 고치라고 지시한 경우에만 같은 session으로 다시 연다.
@@ -821,7 +821,8 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     const retryingRequirementsEnvironmentBlock = stageId === 'requirements' && previous?.status === 'blocked' && previous.code === 'ENVIRONMENT_UNAVAILABLE';
     // The runner relaunches a completed requirements stage whose document fails the current rules (recheck before approval).
     const requirementsRecheck = stageId === 'requirements' && previous?.status === 'completed' && previous.result_ref && !(await recheckRequirementsBeforeApproval({ root, state })).ok;
-    if (!interrupted && !(requirementsRecheck || reviewWaiting || revisionWaiting || userRevisionWaiting || crossStageRevision || standaloneE2eRetry || frontendCorrection || (previous?.status === 'blocked' && previous.result_ref))) throw new Error('Feedback requires a failed, cancelled, review, matching revision, blocked, or confirmed interrupted stage');
+    const prerequisiteGapResume = stageId === 'tactical-code' && planId && previous?.status === 'completed' && previous.code === 'OK' && await isPrerequisiteGapResume({ root, planSetId: plan_set_id, planId });
+    if (!interrupted && !(requirementsRecheck || prerequisiteGapResume || reviewWaiting || revisionWaiting || userRevisionWaiting || crossStageRevision || standaloneE2eRetry || frontendCorrection || (previous?.status === 'blocked' && previous.result_ref))) throw new Error('Feedback requires a failed, cancelled, review, matching revision, blocked, or confirmed interrupted stage');
     if (lostInput && !interrupted) throw lostInput;
     if (lostInput && PLAN_STAGES.has(stageId) && planId === null) throw new Error(`${lostInput.message}; pass --plan <ticket-id> to resume ${stageId}`);
     if (previousInput && (!matchesPriorStage(previousInput, stageId, stage.skill) || previousInput.workspace_root !== root || previousInput.session_directory !== taskSession || previousInput.context?.worktree_ref !== worktreeRef)) throw new Error('Feedback target does not match stage state');

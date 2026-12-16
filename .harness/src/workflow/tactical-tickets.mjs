@@ -111,6 +111,15 @@ export async function assertTicketStartable({ root, planSetId, planId, resume = 
   return ticket;
 }
 
+// True when ticket planId is completed and some other incomplete ticket depends on it: a prerequisite-gap resume.
+export async function isPrerequisiteGapResume({ root, planSetId, planId, run }) {
+  try {
+    const tickets = await ticketReadiness({ root, planSetId, run });
+    if (tickets.find((item) => item.plan_id === planId)?.status !== 'completed') return false;
+    return tickets.some((item) => item.plan_id !== planId && item.status !== 'completed' && item.depends_on.includes(planId));
+  } catch { return false; }
+}
+
 // A completed prerequisite whose promised public symbols are missing from the code is resumed before its dependents
 // start. Bounded: one redirect per prerequisite per plan set, then dependents launch normally. Fail-open.
 export async function redirectToIncompletePrerequisite({ root, planSetId, planId, ticket }) {
