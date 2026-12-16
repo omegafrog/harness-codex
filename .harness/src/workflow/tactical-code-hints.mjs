@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { readExecutionInput } from './stage-runtime.mjs';
 import { sessionOutputPath } from './session-output.mjs';
+import { readScope } from './read-scope.mjs';
 
 const run = promisify(execFile);
 export const PRIOR_RESEARCH_ITEM = 3000, PRIOR_RESEARCH_TOTAL = 9000, PRIOR_RESEARCH_COUNT = 3, CHANGED_CAP = 30;
@@ -77,4 +78,13 @@ export async function addTacticalCodeHints({ root, state, context, planSetId, ba
   }
   const brief = await helperBrief(root);
   if (brief) context.helper_brief = brief;
+  try {
+    const scopes = {};
+    for (const planId of ids) {
+      if (!planId) continue;
+      const scope = await readScope({ root, planSetId, planId });
+      if (scope) scopes[planId] = scope;
+    }
+    if (Object.keys(scopes).length) context.read_scope = batch.length > 1 ? scopes : scopes[ids[0]];
+  } catch { /* no read_scope */ }
 }

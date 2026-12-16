@@ -11,3 +11,5 @@
 판단이 서지 않을 때만 `.harness/internal-skills/tactical-code/GUIDE.md`를 읽는다.
 
 보고: 부모에게 바꾼 파일 경로, 추가·실행한 테스트와 결과(기존 실패 구분), 생략한 검증과 한계, 고른 세부 선택, 막힌 결정을 짧게 돌려준다.
+
+읽기 범위: 부모가 준 `own_modules`·`contract_modules`·`docs.ids` 밖은 열지 않는다. 열어야 하면 경로와 이유를 보고에 적는다.

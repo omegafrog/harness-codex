@@ -26,6 +26,7 @@ reviewer는 소스 코드를 읽을 수 있다. 계획 집합의 모든 ticket�
 3. ticket들이 서로의 미구현 provider를 기다리는 순환이 없어야 한다.
 4. retry·lease 일관성 규칙이 설계에 있어야 한다.
 5. completed로 표시된 선행 ticket이 약속한 공개 심볼이 코드에 있어야 한다. `.harness/src/workflow/prerequisite-code-check.mjs`의 의미는 힌트로만 쓴다.
+6. 각 ticket의 `## 읽기 범위`가 있고, `소유` 경로가 실제 존재하거나 상위 디렉터리가 존재하며, ticket이 구현하는 AS·테스트가 그 범위 안에 있어야 한다. `계약`은 다른 컨텍스트의 공개 계약 파일이어야 하고 repository·내부 타입이면 안 된다. 서비스 전체 디렉터리를 `소유`로 적은 ticket은 minor finding으로 좁히게 한다.
 
 모든 buildability finding의 `description`은 `[BUILDABLE]`로 시작하고 `owner_stage: <tactical-design|interface|tactical-api|tactical-data|... 또는 to-ticket>`와 ticket id를 적는다. 단순 plan 수정이면 `to-ticket`이다. 확신이 없으면 `needs_verification:`을 붙이고 severity를 `minor`로 하여 차단하지 않는다. 의심만으로 `revise`하지 않는다.
 

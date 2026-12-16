@@ -28,6 +28,8 @@ workflow 시작 시점과 현재 `HEAD`, branch, dirty status를 확인하고 �
 
 `.harness/agents/implementation-guidance.md`·`testing-guidance.md`는 사용자 교정으로 생기는 선택 문서다. 없는 것은 정상이므로 읽을 수 있을 때만 읽고, 없다는 이유로 blocked 하지 않는다. worktree는 git 체크아웃이라 추적되지 않은 파일은 없을 수 있다.
 
+`context.read_scope`(묶음이면 plan_id별 객체)는 이 ticket의 읽기 범위다. `source: ticket`이면 ticket의 `## 읽기 범위`를 그대로 옮긴 것이고, `derived`이면 실행기가 커밋 이력으로 추정한 넓은 범위다. `unverified_paths`는 ticket이 적었지만 코드에서 찾지 못한 경로다. 코드는 `own_modules` 안에서만 검색·읽고, `contract_modules`는 ticket이 이름 붙인 공개 계약(API·port·DTO·이벤트 파일)만 연다. 문서는 `docs.ids`가 나온 블록만 읽는다. 저장소 전체 `rg`·`src/` 목록 나열은 하지 않는다. 범위 밖 경로를 열어야 하면 열고, 연 경로와 이유를 `result.summary`에 적는다(막지 않는다). 하위 에이전트에도 같은 범위를 프롬프트에 그대로 전달한다.
+
 `context.prior_code_research`(묶음이면 plan_id별 객체)는 같은 ticket의 이전 실행이 남긴 코드 조사 결과로, 검증되지 않은 힌트다. 힌트가 있고 `changed_since`가 이 ticket이 바꿀 코드를 건드리지 않으면 새 `code_researcher`를 시작하지 않고 힌트를 직접 확인만 한다. 건드리거나 `unknown`이면 바뀐 경로만 조사한다.
 
 단일 ticket에서 구현 하위 에이전트를 쓸 때도 GUIDE 전문 대신 ticket 경로와 `context.helper_brief`를 전달하고, 하위 에이전트는 판단이 서지 않을 때만 GUIDE를 읽는다.
