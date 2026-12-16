@@ -4,6 +4,7 @@
 // The lock governs only sessions started through the orchestrator skill while their workflow is active; a plain session in the worktree is untouched.
 // Subagents (event.agent_id), stage runners (HARNESS_STAGE_EXECUTION_ID) and sessions outside a workflow worktree are untouched.
 import { closeSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { isHarnessWorktree } from './claude-stage-dispatch.mjs';
 
@@ -230,6 +231,16 @@ export function isOrchestratorSession(event, root) {
   return false;
 }
 
+// The session's own persisted tool output (a long `next` result the client saved to a file) may be read back,
+// so the orchestrator can show the user what the ask contained.
+function ownToolResult(path, sessionId) {
+  if (typeof sessionId !== 'string' || !/^[A-Za-z0-9_.-]+$/.test(sessionId) || sessionId === '.' || sessionId === '..') return false;
+  const base = join(homedir(), '.claude/projects');
+  const rel = relative(base, resolve(path)).split('\\').join('/');
+  const parts = rel.split('/');
+  return !rel.startsWith('..') && !isAbsolute(rel) && parts.length === 4 && parts[1] === sessionId && parts[2] === 'tool-results';
+}
+
 // -> null (allowed or not governed) | reason
 export function orchestratorToolLockDecision(event, env = process.env) {
   if (event?.hook_event_name !== 'PreToolUse' || event.agent_id || env.HARNESS_STAGE_EXECUTION_ID) return null;
@@ -257,7 +268,7 @@ export function orchestratorToolLockDecision(event, env = process.env) {
   }
   if (READ_TOOLS.includes(tool) && typeof input.file_path === 'string') {
     const path = isAbsolute(input.file_path) ? input.file_path : resolve(root, input.file_path);
-    return pendingArtifacts(root).includes(path) || harnessOwnedPath(root, input.file_path) ? null : TOOL_LOCK_REASON;
+    return pendingArtifacts(root).includes(path) || harnessOwnedPath(root, input.file_path) || ownToolResult(path, event.session_id) ? null : TOOL_LOCK_REASON;
   }
   return TOOL_LOCK_REASON;
 }

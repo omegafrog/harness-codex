@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { writeGuardDecision } from '../.harness/scripts/harness-write-guard.mjs';
 import { TOOL_LOCK_REASON } from '../.harness/src/workflow/orchestrator-tool-lock.mjs';
@@ -100,6 +100,10 @@ test('other orchestrator tools are refused with one line', async () => {
     assert.equal(decide(root, 'Grep', { pattern: 'x' }), TOOL_LOCK_REASON);
     assert.equal(decide(root, 'Read', { file_path: 'src/app.js' }), TOOL_LOCK_REASON);
     assert.equal(decide(root, 'Read', { file_path: join(root, 'docs/model.md') }), null, 'artifact listed by the pending ask');
+    const saved = join(homedir(), '.claude/projects/-proj/s/tool-results/out.txt');
+    assert.equal(decide(root, 'Read', { file_path: saved }), null, 'the session\'s own saved tool output');
+    assert.equal(decide(root, 'Read', { file_path: saved.replace('/s/', '/other/') }), TOOL_LOCK_REASON);
+    assert.equal(decide(root, 'Read', { file_path: saved.replace('tool-results', 'notes') }), TOOL_LOCK_REASON);
     for (const tool of ['AskUserQuestion', 'request_user_input', 'request_user_input_async', 'functions.request_user_input_async']) {
       assert.equal(decide(root, tool, { questions: [] }), null, tool);
     }
