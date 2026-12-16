@@ -114,7 +114,7 @@ export async function inspectUserReply({ root, text, since = '1970-01-01T00:00:0
         try { texts = Object.values(JSON.parse(p.output).answers || {}).flatMap((item) => Array.isArray(item?.answers) ? item.answers : []); } catch { /* An invalid result cannot prove a decision. */ }
       }
     } else if (provider === 'claude-code' && row.type === 'user' && row.sessionId === sessionId && cwds.has(row.cwd) && !row.isSidechain && !row.isMeta) {
-      const content = unwrapPastedContent(row.message?.content);
+      const content = unwrapPastedContent(plainTextContent(row.message?.content));
       if (typeof content === 'string') {
         const command = content.match(/<command-name>([^<]*)<\/command-name>/);
         const args = content.match(/<command-args>([\s\S]*?)<\/command-args>/);
@@ -138,6 +138,12 @@ function containsReply(value, wanted) {
 }
 
 // E2E 2026-12-09 finding 28: Ghostex relays AskUserQuestion answers as one pasted_content block.
+// A prompt sent through an SDK client is recorded as an array of text blocks; only an all-text array is a plain message.
+function plainTextContent(content) {
+  if (!Array.isArray(content) || !content.length || !content.every((item) => item && item.type === 'text' && typeof item.text === 'string')) return content;
+  return content.map((item) => item.text).join('\n');
+}
+
 function unwrapPastedContent(content) {
   if (typeof content !== 'string') return content;
   const block = content.trim().match(/^<pasted_content(?:\s+id="([^"]*)")?>([\s\S]*?)<\/pasted_content(?:\s+id="([^"]*)")?>$/);
@@ -188,14 +194,14 @@ function surveyTranscript({ rows, provider, sessionId, workspace, cwds, calls, w
         if (request !== null && isHarnessUpdateRequest(request)) continue;
         note(row, at, request !== null ? 'orchestrator_request' : 'plain_user_message', request ?? item.text, cwd === workspace);
       }
-    } else if (provider === 'claude-code' && row.type === 'user' && row.sessionId === sessionId && cwds.has(row.cwd) && !row.isSidechain && !row.isMeta && Array.isArray(row.message?.content)) {
+    } else if (provider === 'claude-code' && row.type === 'user' && row.sessionId === sessionId && cwds.has(row.cwd) && !row.isSidechain && !row.isMeta && Array.isArray(plainTextContent(row.message?.content))) {
       // An answer to the orchestrator's own AskUserQuestion arrives as a tool_result row, not a string message.
       if (!row.message.content.some((item) => item.type === 'tool_result' && calls.has(item.tool_use_id) && !item.is_error)) continue;
       const answers = Object.values(row.toolUseResult?.answers || {}).filter((item) => typeof item === 'string');
       cwd = row.cwd;
       note(row, at, 'form_reply', answers.join('\n'), true);
-    } else if (provider === 'claude-code' && row.type === 'user' && row.sessionId === sessionId && !row.isSidechain && !row.isMeta && typeof row.message?.content === 'string') {
-      const content = unwrapPastedContent(row.message.content);
+    } else if (provider === 'claude-code' && row.type === 'user' && row.sessionId === sessionId && !row.isSidechain && !row.isMeta && typeof plainTextContent(row.message?.content) === 'string') {
+      const content = unwrapPastedContent(plainTextContent(row.message.content));
       const command = content.match(/<command-name>([^<]*)<\/command-name>/);
       const args = content.match(/<command-args>([\s\S]*?)<\/command-args>/);
       const request = command ? (command[1] === '/orchestrator' ? args?.[1] ?? '' : null) : orchestratorRequest(content);
