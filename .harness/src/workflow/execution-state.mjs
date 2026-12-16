@@ -6,13 +6,14 @@ import { acquireStateLock } from './state-lock.mjs';
 import { resolveSkillSession, readSkillSessionJson } from './stage-runtime.mjs';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { currentClaudeHost, refreshWorkflowProgress } from './startup-state.mjs';
-import { parseWorktreeRecord, recordWorktreeStage } from './worktrees.mjs';
+import { parseWorktreeRecord, recordWorkflowSession, recordWorktreeStage } from './worktrees.mjs';
+import { defaultRecoveryProvider, loadRecoveryPort } from '../providers/workflow-recovery.mjs';
 import { writeProjectedState } from './state-projection.mjs';
 import { REQUIREMENTS_REVISION_STAGES, WORKTREE_STAGE, legacyMergedStages, mergedStageId, preSpecOrderViolation, tacticalImplementationOrderViolation } from './worktree-stages.mjs';
 import { clearReopenCounts, markRequirementsRevision, recordReopen, resolveReopen, retainUnchangedStages, revalidationTree } from './stage-reopen.mjs';
 import { assertDesignApproval, assertRequirementsApproval } from './user-inputs.mjs';
 import { assertTacticalDesignGate, planSetDocument } from './domain-model-gate.mjs';
-import { carryRequirementsApproval } from './requirements-approval-carry.mjs';
+import { carryRequirementsApproval, isCurrentRequirementsCarry } from './requirements-approval-carry.mjs';
 import { assertStageDomainSync } from '../domain/sync.mjs';
 import { assertDesignFreezeGate } from './design-freeze-gate.mjs';
 import { assertStakeholderAnalysisGate } from './stakeholder-analysis-gate.mjs';
@@ -59,6 +60,38 @@ export async function completeExecutionState({ root, session_directory }) {
     await writeProjectedState(join(session, directory, workflow?.state ? 'workflow.json' : 'state.json'), workflow?.state ? workflow : state, { reason: 'workflow_completed' });
     await refreshWorkflowProgress({ matching_workflow_count: 1, matching_workflows: [{ session_directory: session }], issues: [] }, 'WorkflowCompletion');
   } finally { await releaseLock(); }
+}
+
+// A fresh conversation may resume the same provider. Serialize this ownership-only
+// update with worker bind/finish, and read the current state after taking the lock.
+export async function rebindWorkflowController({ root, caller }) {
+  if (!caller?.sessionId || !caller.provider) return;
+  const session = join(root, '.io');
+  const directory = 'runtime/orchestrator';
+  const file = join(session, directory, 'state.json');
+  const read = () => readSkillSessionJson({ root, session_directory: session, path: `${directory}/state.json` })
+    .catch((error) => { if (error.code === 'ENOENT') return null; throw error; });
+  const canRebind = (state) => state && state.status !== 'completed'
+    && (state.orchestrator_provider || defaultRecoveryProvider) === caller.provider
+    && state.orchestrator_session_id !== caller.sessionId;
+  const initial = await read();
+  if (!canRebind(initial?.state || initial)) return;
+  const port = await loadRecoveryPort(caller.provider);
+  const release = await acquireStateLock(join(session, directory, '.state.lock'));
+  try {
+    const raw = await read(), state = raw?.state || raw;
+    if (!canRebind(state)) return;
+    const previous = state.orchestrator_session_id || null;
+    const updated = { ...state, orchestrator_session_id: caller.sessionId, ...port?.reboundSessionFields?.(caller.sessionId),
+      previous_orchestrator_session_ids: [...new Set([...(state.previous_orchestrator_session_ids || []), ...(previous ? [previous] : [])])] };
+    await writeProjectedState(file, raw?.state ? { ...raw, state: updated } : updated, { reason: 'orchestrator_rebound' });
+    try {
+      await recordWorkflowSession({ workspace_root: root, key: 'orchestrator', session_id: caller.sessionId,
+        execution_id: state.stages?.[state.current_stage]?.execution_id || 'orchestrator-rebind', provider: caller.provider });
+    } catch { /* The workflow state remains authoritative if its worktree record needs repair. */ }
+    await appendStageEventsBestEffort(session, [{ kind: 'orchestrator_session_rebound', provider: caller.provider,
+      previous_session_id: previous, session_id: caller.sessionId }]);
+  } finally { await release(); }
 }
 
 // A batch's ticket worktrees live only as long as its execution runs, whichever way it ends.
@@ -119,8 +152,13 @@ async function recordTransition({ root, input, binding, status, code = null, res
     if (state.stages?.[stage]?.execution_id !== input.execution_id && state.stages?.[mergedStageId(stage)]?.execution_id === input.execution_id) stage = mergedStageId(stage);
     const previousParent = state.orchestrator_session_id || null;
     if (input.context?.worktree_ref) delete state.codex_session_id;
-    else if (codexSessionId) state.codex_session_id = codexSessionId;
-    if (orchestratorSessionId) { state.orchestrator_session_id = orchestratorSessionId; state.orchestrator_provider = orchestratorProvider; }
+    else if (codexSessionId && !state.codex_session_id) state.codex_session_id = codexSessionId;
+    // Execution input records the worker's launch owner, not authority to replace
+    // a controller that resumed the workflow while this worker was active.
+    if (orchestratorSessionId && !previousParent) {
+      state.orchestrator_session_id = orchestratorSessionId;
+      state.orchestrator_provider = orchestratorProvider;
+    }
     const previous = state.stages?.[stage];
     if (nativeTerminalAgentId !== null && (status === 'running' || !previous?.native_managed || previous.execution_id !== input.execution_id || previous.status !== 'running' || previous.native_agent_id !== nativeTerminalAgentId)) throw new Error('Native stage changed before terminal transition');
     if (nativeAgentId !== null && (status !== 'running' || !previous?.native_managed || previous.execution_id !== input.execution_id || previous.status !== 'running' || (previous.native_agent_id && previous.native_agent_id !== nativeAgentId && !nativeAgentRebindVerified))) throw new Error('Native subagent binding mismatch');
@@ -196,7 +234,7 @@ async function recordTransition({ root, input, binding, status, code = null, res
       if (rewindTree) entry.revalidation_tree = rewindTree;
       if (nativeClaim && stage === WORKTREE_STAGE.TACTICAL_DESIGN && input.context?.requirements_approval?.execution_id) entry.requirements_approval = input.context.requirements_approval.execution_id;
       const carried = state.requirements_approval_carried;
-      if (stage === WORKTREE_STAGE.TACTICAL_DESIGN && !input.context?.requirements_approval?.execution_id && carried?.to_execution && carried.to_execution === state.stages?.[WORKTREE_STAGE.BOUNDED_CONTEXT]?.execution_id && carried.from_execution === previous?.requirements_approval) entry.requirements_approval = carried.to_execution;
+      if (stage === WORKTREE_STAGE.TACTICAL_DESIGN && !input.context?.requirements_approval?.execution_id && isCurrentRequirementsCarry(carried) && carried.to_execution && carried.to_execution === state.stages?.[WORKTREE_STAGE.REQUIREMENTS]?.execution_id && carried.from_execution === previous?.requirements_approval) entry.requirements_approval = carried.to_execution;
       if (nativeClaim && input.context?.design_approval?.execution_id) entry.design_approval = input.context.design_approval;
       if (nativeAgentId !== null) {
         entry.native_agent_id = nativeAgentId;
@@ -214,8 +252,8 @@ async function recordTransition({ root, input, binding, status, code = null, res
       // Ticket pair counts end when the blocked ticket completes, not when its dependency's rerun does.
       if (stage === WORKTREE_STAGE.TACTICAL_CODE) for (const id of input.context?.plan_ids || [input.context?.plan_id]) clearReopenCounts(state, `${stage}:${id}`);
     }
-    if (stage === WORKTREE_STAGE.BOUNDED_CONTEXT && status === 'completed' && code === 'OK' && input.context?.plan_set_id) {
-      // The user's approval stays valid when the rerun's requirements.md normalizes to the approved content (ids, allocation, SD).
+    if ([WORKTREE_STAGE.REQUIREMENTS, WORKTREE_STAGE.BOUNDED_CONTEXT].includes(stage) && status === 'completed' && code === 'OK' && input.context?.plan_set_id) {
+      // The user's approval stays valid when the rerun's requirements.md normalizes to the complete approved document.
       const { text } = await planSetDocument(root, input.context.plan_set_id, 'requirements.md').catch(() => ({ text: null }));
       await carryRequirementsApproval({ root, state, entry, text, executionId: input.execution_id, planSetId: input.context.plan_set_id, now });
     }

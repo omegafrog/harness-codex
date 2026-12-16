@@ -53,7 +53,10 @@ try {
     const target = startup.orchestratorInputTarget(observed);
     observed.input_worktree_ref = target?.record_path || null;
     observed.input_routing = target ? 'local' : 'unbound';
-    if (target && ctx.is_linked_worktree && sessionId) await startup.bindOrchestratorSession({ root: ctx.root, provider, sessionId });
+    if (target && ctx.is_linked_worktree && sessionId) {
+      const { rebindWorkflowController } = await import(new URL('../../.harness/src/workflow/execution-state.mjs', import.meta.url));
+      await rebindWorkflowController({ root: ctx.root, caller: { provider, sessionId } });
+    }
     if (['compose_candidate', 'worktree_choice_required'].includes(observed.decision_hint)) {
       const { inspectSetupConfiguration } = await import(new URL('../../.harness/src/workflow/project-readiness.mjs', import.meta.url));
       observed.setup_configuration = await inspectSetupConfiguration({ workspace_root: ctx.root, provider });

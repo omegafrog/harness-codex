@@ -317,17 +317,19 @@ test('a Codex worker cannot rebind or advance its parent workflow', async (t) =>
 });
 
 test('Claude admission binds the Agent call by the execution token without launching', async (t) => {
+  if (process.platform !== 'linux') return t.skip('Claude session registry requires Linux');
   const { workspace } = await consumerWorkflow(t, REQUEST, { provider: 'claude-code' });
-  const step = harness(workspace, ['next']);
+  const step = harness(workspace, ['next'], { CLAUDE_CONFIG_DIR: await claudeConfig(t) });
   assert.equal(step.kind, 'spawn', JSON.stringify(step));
+  const { orchestrator_session_id: sessionId } = await state(workspace);
   const { admitStageDispatch } = await import(join(workspace, '.harness/src/workflow/claude-stage-dispatch.mjs'));
-  const admitted = await admitStageDispatch({ hook_event_name: 'PreToolUse', tool_name: 'Agent', cwd: workspace, session_id: 'orchestrator-session', tool_use_id: 'tool-1', tool_input: { subagent_type: step.subagent_type, prompt: step.prompt } });
+  const admitted = await admitStageDispatch({ hook_event_name: 'PreToolUse', tool_name: 'Agent', cwd: workspace, session_id: sessionId, tool_use_id: 'tool-1', tool_input: { subagent_type: step.subagent_type, prompt: step.prompt } });
   assert.ok(admitted?.updatedInput, JSON.stringify(admitted));
   assert.equal(admitted.updatedInput.subagent_type, step.subagent_type);
   assert.notEqual(admitted.updatedInput.prompt, step.prompt, 'the worker receives its assignment');
   const after = await state(workspace);
   assert.equal(after.stages.discover.execution_id, step.execution_id, 'no second launch');
-  const unknown = await admitStageDispatch({ hook_event_name: 'PreToolUse', tool_name: 'Agent', cwd: workspace, session_id: 'orchestrator-session', tool_use_id: 'tool-2', tool_input: { prompt: 'harness-execution: missing-id' } });
+  const unknown = await admitStageDispatch({ hook_event_name: 'PreToolUse', tool_name: 'Agent', cwd: workspace, session_id: sessionId, tool_use_id: 'tool-2', tool_input: { prompt: 'harness-execution: missing-id' } });
   assert.ok(unknown.deny);
 });
 

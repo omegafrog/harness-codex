@@ -127,7 +127,7 @@ node .harness/scripts/harness-stakeholder.mjs remove SH-01
 
 - 장기 보관할 결정은 프로젝트의 `docs/adr/`를 사용한다. 관련 모델·메서드에서 ADR의 근거로 이동할 수 있다. 클래스 다이어그램과 ADR, 프로젝트 모델 문서는 Git으로 추적한다.
 - `tactical-design`이 `completed/OK`를 반환하면 실행기가 `harness-domain-model-check.mjs`로 설계 전체를 검사한다. 검사에 실패하면 소유 stage를 `owner_stage`로 알려 주는 `gate_error`를 반환한다. 업무 규칙의 의미와 모델 선택 근거는 각 stage와 리뷰에서 확인한다.
-- 요구사항 변경은 가장 이른 소유 stage에서 재개한다. 기존 파일과 유효한 결정은 보존하고 영향받는 산출물을 갱신한다. 사용자가 변경된 확정 요구사항을 승인한 뒤 전술 설계를 재개하며, 다시 실행한 설계 stage의 결과도 새로 승인한다.
+- 요구사항 변경은 가장 이른 소유 stage에서 재개한다. 기존 파일과 유효한 결정은 보존하고 영향받는 산출물을 갱신한다. 사용자가 변경된 확정 요구사항을 승인한 뒤 전술 설계를 재개하며, 다시 실행한 설계 stage의 결과도 새로 승인한다. 통합 `requirements`를 다시 실행해도 정본 전체가 같고 BC·SD 할당의 명확한 순서·범위 표기만 달라졌다면 이전 요구사항 승인을 이어받는다. 공통 결정·책임·소유가 바뀌거나 이전 승인의 정본을 확인할 수 없으면 다시 묻는다.
 - `tactical-to-code`의 구현 설계는 포트별 인터페이스·구현체 경로, 기술과 조립 지점을 정한다. `interface` 완료 때의 `harness-design-freeze-check.mjs`가 업무 연결과 인프라 구현 연결을 확인하면 `to-ticket`이 시작할 수 있다. 설계 결함은 `DESIGN_NOT_FROZEN`으로 보고한다.
 
 ### 3. `to-ticket`
