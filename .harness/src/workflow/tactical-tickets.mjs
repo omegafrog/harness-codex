@@ -86,6 +86,19 @@ export async function assertTicketStartable({ root, planSetId, planId, resume = 
 // start. Bounded: one redirect per prerequisite per plan set, then dependents launch normally. Fail-open.
 export async function redirectToIncompletePrerequisite({ root, planSetId, planId, ticket }) {
   try {
+    const pendingPath = join(root, '.io/runtime/orchestrator/pending-ticket-gaps.json');
+    const pending = await readFile(pendingPath, 'utf8').then(JSON.parse, () => ({}));
+    const queue = pending[`${planSetId}/${planId}`];
+    if (Array.isArray(queue) && queue.length) {
+      const at = Math.max(0, queue.findIndex((entry) => ticket.depends_on.includes(entry.owner_ticket)));
+      const [entry] = queue.splice(at, 1);
+      if (queue.length) pending[`${planSetId}/${planId}`] = queue; else delete pending[`${planSetId}/${planId}`];
+      await writeFile(pendingPath, JSON.stringify(pending, null, 2));
+      const gapText = String(entry.gap).replace(/\(/g, '[').replace(/\)/g, ']').replace(/\s*\n\s*/g, ' ').slice(0, 600);
+      throw new Error(`tactical-code ${planId} cannot start: prerequisite ticket ${entry.owner_ticket} is completed but its code lacks 1 of 1 promised symbols (${gapText}); resume ${entry.owner_ticket} with --plan ${entry.owner_ticket} --feedback naming the missing code, then launch ${planId}`);
+    }
+  } catch (error) { if (/prerequisite ticket .* is completed but its code lacks/.test(error?.message || '')) throw error; }
+  try {
     const path = join(root, '.io/runtime/orchestrator/prerequisite-redirects.json');
     const done = await readFile(path, 'utf8').then(JSON.parse, () => ({}));
     for (const need of ticket.depends_on) {

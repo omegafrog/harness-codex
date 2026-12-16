@@ -3,6 +3,8 @@ import { canonicalStageId, stageCovers, REWIND_STAGES, TACTICAL_DESIGN_STAGES, T
 import { launchCommand } from './stage-cli.mjs';
 import { FRONTEND_DESIGN_OWNER } from './frontend-design-handoff.mjs';
 import { boundedGaps, deferredSetOf } from './deferred-design-gaps.mjs';
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { isDeepStrictEqual, promisify } from 'node:util';
 
@@ -217,7 +219,33 @@ export async function ticketOwnerErrors({ root, input, raw }) {
   if (input.skill !== WORKTREE_STAGE.TACTICAL_CODE || raw?.status !== 'blocked' || raw?.code !== 'DEPENDENCY_INCOMPLETE' || raw.result?.owner_stage !== WORKTREE_STAGE.TACTICAL_CODE) return null;
   const owner = raw.result.owner_ticket;
   const { blockedPlan, why } = await ticketOwner({ root, input, owner });
-  return blockedPlan ? null : [{ path: '$.result.owner_ticket', rule: 'dependency', expected: `the id of a completed ticket that the blocked ticket depends on, directly or transitively (${why}). When the design itself is missing or wrong, name the design stage in owner_stage instead`, value: owner ?? null, ...(owner === undefined ? { missing: true } : {}) }];
+  const errors = blockedPlan ? [] : [{ path: '$.result.owner_ticket', rule: 'dependency', expected: `the id of a completed ticket that the blocked ticket depends on, directly or transitively (${why}). When the design itself is missing or wrong, name the design stage in owner_stage instead`, value: owner ?? null, ...(owner === undefined ? { missing: true } : {}) }];
+  const others = Array.isArray(raw.result.other_dependency_gaps) ? raw.result.other_dependency_gaps : [];
+  for (const [at, other] of others.entries()) {
+    const id = other?.owner_ticket;
+    const check = id === owner ? { why: 'it is the primary owner_ticket already' } : await ticketOwner({ root, input, owner: id });
+    if (!check.blockedPlan) errors.push({ path: `$.result.other_dependency_gaps[${at}].owner_ticket`, rule: 'dependency', expected: `the id of another completed prerequisite of the blocked ticket, not the blocked ticket and not owner_ticket (${check.why})`, value: id ?? null });
+  }
+  return errors.length ? errors : null;
+}
+
+async function recordPendingGaps({ root, input, blockedPlan, owner, others }) {
+  try {
+    const seen = new Set([owner]);
+    const entries = [];
+    for (const other of others) {
+      if (!other || typeof other.owner_ticket !== 'string' || seen.has(other.owner_ticket)) continue;
+      seen.add(other.owner_ticket);
+      entries.push({ owner_ticket: other.owner_ticket, gap: String(other.gap ?? '') });
+    }
+    if (!entries.length) return false;
+    const dir = join(root, '.io/runtime/orchestrator');
+    const path = join(dir, 'pending-ticket-gaps.json');
+    const current = await readFile(path, 'utf8').then(JSON.parse, () => ({}));
+    await mkdir(dir, { recursive: true });
+    await writeFile(path, JSON.stringify({ ...current, [`${input.context?.plan_set_id}/${blockedPlan}`]: entries }, null, 2));
+    return true;
+  } catch { return false; }
 }
 
 async function ticketOwner({ root, input, owner }) {
@@ -234,7 +262,7 @@ async function ticketOwner({ root, input, owner }) {
 }
 
 // Reopen of a completed dependency ticket: tactical-code runs again for that ticket alone. No stage becomes stale.
-async function resolveTicketReopen({ root, session, state, blockedExecutionId, allowRepeated }) {
+export async function resolveTicketReopen({ root, session, state, blockedExecutionId, allowRepeated }) {
   const stage = WORKTREE_STAGE.TACTICAL_CODE;
   const blocked = state.stages?.[stage];
   if (blocked?.execution_id !== blockedExecutionId || state.current_stage !== stage || blocked.status !== 'blocked' || blocked.code !== 'DEPENDENCY_INCOMPLETE' || !blocked.result_ref) {
@@ -253,7 +281,9 @@ async function resolveTicketReopen({ root, session, state, blockedExecutionId, a
   const gap = ownGap;
   const pair = [`${stage}:${blockedPlan}`, `${stage}:${owner}`];
   assertReopenAllowed({ state, blockedStage: pair[0], ownerStage: pair[1], blockedExecutionId, allowRepeated, gap, command: launchCommand(stage, `--reopen-for ${blockedExecutionId} --allow-repeated-reopen true`) });
-  const feedback = `Ticket ${blockedPlan} is blocked because the completed ticket ${owner} left out something its design assigns to it. Add it in ${owner}'s code, verify it and request a commit; a completed result without a new commit is rejected. Gap: ${gap}`;
+  const others = Array.isArray(result.other_dependency_gaps) ? result.other_dependency_gaps : [];
+  const recorded = others.length ? await recordPendingGaps({ root, input, blockedPlan, owner, others }) : false;
+  const feedback = `Ticket ${blockedPlan} is blocked because the completed ticket ${owner} left out something its design assigns to it. Add it in ${owner}'s code, verify it and request a commit; a completed result without a new commit is rejected. Gap: ${gap}${recorded ? ` Other prerequisites also lack code this ticket needs; they are resumed next, so fix only ${owner} now.` : ''}`;
   return { owner_stage: stage, blocked_stage: stage, blocked_execution_id: blockedExecutionId, blocked_result_ref: blocked.result_ref, blocked_result_base: resultSession === session ? 'session' : 'control_session', mark: [], stale: { rerun_order: [stage] }, pair, owner_ticket: owner, blocked_plan_id: blockedPlan, gap, feedback };
 }
 

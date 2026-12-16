@@ -50,7 +50,7 @@ export async function writeOutputSchema({ root, input, prefix, path, provider = 
   }
   // Structured output requires every property; earlier results without these fields stay valid in the stored schema.
   // A blocked / DEPENDENCY_INCOMPLETE result names the owner of the gap; the runner checks that pairing at finish (dependencyOwnerErrors).
-  if (flow !== 'tactical-code') delete result.owner_ticket;
+  if (flow !== 'tactical-code') { delete result.owner_ticket; delete result.other_dependency_gaps; }
   for (const key of ['owner_stage', 'dependency_gap']) if (result[key] && !schema.properties.result.required.includes(key)) schema.properties.result.required.push(key);
   // The runner records published Issues on to-ticket (ADR-016 D3c); no stage reports them.
   delete result.published_issues;
