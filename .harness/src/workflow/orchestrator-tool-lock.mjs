@@ -1,8 +1,9 @@
 // ADR-016 D9: in a Harness workflow worktree the main orchestrator session only runs `harness.mjs next` and `reply`,
 // spawns the worker the last `next` named, asks the user, and reads the artifacts the pending ask listed.
 // Standalone Harness update, Doctor and read-only Git checks for this worktree stay available during a workflow.
+// The lock governs only sessions started through the orchestrator skill while their workflow is active; a plain session in the worktree is untouched.
 // Subagents (event.agent_id), stage runners (HARNESS_STAGE_EXECUTION_ID) and sessions outside a workflow worktree are untouched.
-import { readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { isHarnessWorktree } from './claude-stage-dispatch.mjs';
 
@@ -183,12 +184,59 @@ function isHarnessSource(root) {
   try { return statSync(join(root, 'bin/harness-install.mjs')).isFile(); } catch { return false; }
 }
 
+const SKILL_TOKEN = /(?:^|[\s\[("'])[$/]orchestrator(?![\w-])|<name>orchestrator<\/name>|<command-name>\/?orchestrator<\/command-name>/;
+function contentText(content) {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) return content.map((b) => typeof b === 'string' ? b : typeof b?.text === 'string' ? b.text : '').join('\n');
+  return '';
+}
+function lineInvokesOrchestrator(entry) {
+  if (!entry || typeof entry !== 'object') return false;
+  const blocks = [entry.message?.content, entry.content, entry.payload?.content].filter(Array.isArray).flat();
+  if (blocks.some((b) => b?.type === 'tool_use' && b.name === 'Skill' && typeof b.input?.skill === 'string' &&
+      (b.input.skill === 'orchestrator' || b.input.skill.endsWith(':orchestrator')))) return true;
+  const user = entry.type === 'user' || entry.message?.role === 'user' || entry.payload?.role === 'user';
+  if (!user) return false;
+  const text = contentText(entry.message?.content ?? entry.payload?.content ?? entry.content ?? entry.message);
+  return SKILL_TOKEN.test(text);
+}
+
+// A session is governed only when it was started by invoking the orchestrator skill and its workflow is still active.
+export function isOrchestratorSession(event, root) {
+  const id = event?.session_id;
+  if (typeof id !== 'string' || !id) return false;
+  // Only a running workflow is governed; once it completes, fails or is cancelled the session is free again.
+  const state = readJson(join(root, '.io/runtime/orchestrator/state.json'));
+  if (!['created', 'running', 'waiting', 'blocked'].includes(state?.status)) return false;
+  if (state.orchestrator_session_id === id) return true;
+  const safe = /^[A-Za-z0-9_.-]+$/.test(id) && id !== '.' && id !== '..';
+  const marker = safe ? join(root, '.io/runtime/orchestrator/hook-sessions', id) : null;
+  if (marker) { try { statSync(marker); return true; } catch { /* not marked */ } }
+  if (typeof event.transcript_path !== 'string' || !event.transcript_path) return false;
+  let text = '';
+  try {
+    const fd = openSync(event.transcript_path, 'r');
+    try {
+      const buf = Buffer.alloc(512 * 1024);
+      text = buf.toString('utf8', 0, readSync(fd, buf, 0, buf.length, 0));
+    } finally { closeSync(fd); }
+  } catch { return false; }
+  for (const line of text.split('\n')) {
+    let entry; try { entry = JSON.parse(line); } catch { continue; }
+    if (!lineInvokesOrchestrator(entry)) continue;
+    if (marker) { try { mkdirSync(join(root, '.io/runtime/orchestrator/hook-sessions'), { recursive: true }); writeFileSync(marker, ''); } catch { /* best effort */ } }
+    return true;
+  }
+  return false;
+}
+
 // -> null (allowed or not governed) | reason
 export function orchestratorToolLockDecision(event, env = process.env) {
   if (event?.hook_event_name !== 'PreToolUse' || event.agent_id || env.HARNESS_STAGE_EXECUTION_ID) return null;
   const root = typeof event.cwd === 'string' ? event.cwd : process.cwd();
   if (!isHarnessWorktree(root)) return null;
   if (isHarnessSource(root)) return null;
+  if (!isOrchestratorSession(event, root)) return null;
   const tool = event.tool_name;
   const input = event.tool_input || {};
   if (QUESTION_TOOLS.includes(tool)) return null;

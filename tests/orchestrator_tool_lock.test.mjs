@@ -19,6 +19,9 @@ async function worktree({ harness = true } = {}) {
     await mkdir(join(root, '.harness/scripts'), { recursive: true });
     await writeFile(join(root, '.harness/scripts/harness-native-stage.mjs'), '');
   }
+  await mkdir(join(root, '.io/runtime/orchestrator/hook-sessions'), { recursive: true });
+  await writeFile(join(root, '.io/runtime/orchestrator/hook-sessions/s'), '');
+  await writeFile(join(root, '.io/runtime/orchestrator/state.json'), JSON.stringify({ status: 'running' }));
   await writeFile(join(root, '.io/runtime/next-launch/exec-1.json'), JSON.stringify({ execution_id: 'exec-1', stage_id: 'domain-model', agent_profile: 'workflow_stage' }));
   await writeFile(join(root, '.io/runtime/orchestrator/next-pending.json'), JSON.stringify({ kind: 'ask', artifacts: ['docs/model.md'] }));
   return root;
@@ -47,11 +50,11 @@ test('only the recorded refused interface revision may use the native launch fal
     const command = "node .harness/scripts/harness-native-stage.mjs launch --stage-id interface --user-revision true --feedback '승인한 설계를 재검토'";
     assert.equal(decide(root, 'Bash', bash(command)), TOOL_LOCK_REASON);
     const dir = join(root, '.io/runtime/orchestrator');
-    await writeFile(join(dir, 'state.json'), JSON.stringify({ orchestrator_session_id: 's', current_stage: 'to-ticket', stages: { 'to-ticket': { status: 'failed' }, interface: { status: 'completed', code: 'OK' } } }));
+    await writeFile(join(dir, 'state.json'), JSON.stringify({ orchestrator_session_id: 's', status: 'running', current_stage: 'to-ticket', stages: { 'to-ticket': { status: 'failed' }, interface: { status: 'completed', code: 'OK' } } }));
     await writeFile(join(dir, 'last-reply.json'), JSON.stringify({ reply: { intent: 'revise', revise_stage: 'interface', text: '승인한 설계를 재검토' }, handled_as: { status: 'rejected', reason: '{"error":"Feedback target does not match stage state","code":"FEEDBACK_REFUSED"' } }));
     assert.equal(decide(root, 'Bash', bash(command)), null);
     for (const other of [command.replace('재검토', '변경'), command.replace('interface', 'to-ticket'), command + ' --take-over true', command + '; ls']) assert.equal(decide(root, 'Bash', bash(other)), TOOL_LOCK_REASON, other);
-    assert.equal(decide(root, 'Bash', bash(command), { session_id: 'other' }), TOOL_LOCK_REASON);
+    assert.equal(decide(root, 'Bash', bash(command), { session_id: 'other' }), null, 'an unbound plain session is not governed');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -130,8 +133,38 @@ test('installed consumer permits questions while retaining its workflow tool loc
   const { workspace } = await consumerWorkflow(t, '게시글 삭제');
   const before = gitIn(workspace)('status', '--short', '--untracked-files=all');
   const installed = await import(join(workspace, '.harness/scripts/harness-write-guard.mjs'));
-  const check = (tool_name, tool_input) => installed.writeGuardDecision({ hook_event_name: 'PreToolUse', cwd: workspace, tool_name, tool_input }, env);
+  await mkdir(join(workspace, '.io/runtime/orchestrator/hook-sessions'), { recursive: true });
+  await writeFile(join(workspace, '.io/runtime/orchestrator/hook-sessions/cw'), '');
+  await writeFile(join(workspace, '.io/runtime/orchestrator/state.json'), JSON.stringify({ status: 'running' }));
+  const check = (tool_name, tool_input) => installed.writeGuardDecision({ hook_event_name: 'PreToolUse', session_id: 'cw', cwd: workspace, tool_name, tool_input }, env);
   assert.equal(check('request_user_input_async', { questions: [] }), null);
   assert.equal(check('Bash', bash('cat app.txt')), TOOL_LOCK_REASON);
   assert.equal(gitIn(workspace)('status', '--short', '--untracked-files=all'), before);
+});
+
+test('only sessions started through the orchestrator skill are governed', async () => {
+  const root = await worktree();
+  try {
+    const ls = bash('ls');
+    assert.equal(decide(root, 'Bash', ls, { session_id: 'plain' }), null);
+    assert.equal(decide(root, 'Agent', { prompt: 'anything', subagent_type: 'x' }, { session_id: 'plain' }), null);
+    assert.equal(decide(root, 'Edit', { file_path: join(root, 'src/app.js') }, { session_id: 'plain' }), null);
+    const tp = (name, lines) => { const p = join(root, name); return writeFile(p, lines.map((l) => JSON.stringify(l)).join('\n') + '\nnot json\n').then(() => p); };
+    const a = await tp('a.jsonl', [{ type: 'user', message: { role: 'user', content: '$orchestrator 계속해' } }]);
+    assert.equal(decide(root, 'Bash', ls, { session_id: 'sa', transcript_path: a }), TOOL_LOCK_REASON);
+    assert.equal(decide(root, 'Bash', ls, { session_id: 'sa' }), TOOL_LOCK_REASON);
+    const c = await tp('c.jsonl', [{ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '[$orchestrator 계속해](S1)' }] } }]);
+    assert.equal(decide(root, 'Bash', ls, { session_id: 'sc', transcript_path: c }), TOOL_LOCK_REASON);
+    const d = await tp('d.jsonl', [
+      { type: 'assistant', message: { role: 'assistant', content: 'use $orchestrator' } },
+      { type: 'user', message: { role: 'user', content: 'what is the orchestrator doing' } }]);
+    assert.equal(decide(root, 'Bash', ls, { session_id: 'sd', transcript_path: d }), null);
+    await writeFile(join(root, '.io/runtime/orchestrator/state.json'), JSON.stringify({ orchestrator_session_id: 'se', status: 'running' }));
+    assert.equal(decide(root, 'Bash', ls, { session_id: 'se' }), TOOL_LOCK_REASON);
+    for (const status of ['completed', 'cancelled', 'failed']) {
+      await writeFile(join(root, '.io/runtime/orchestrator/state.json'), JSON.stringify({ orchestrator_session_id: 'se', status }));
+      assert.equal(decide(root, 'Bash', ls, { session_id: 'se' }), null);
+      assert.equal(decide(root, 'Bash', ls, { session_id: 's' }), null);
+    }
+  } finally { await rm(root, { recursive: true, force: true }); }
 });

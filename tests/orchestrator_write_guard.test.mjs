@@ -237,6 +237,9 @@ test('installed Claude consumer registers the guard, Doctor sees a missing or st
 
     // The installed script blocks the orchestrator session of an active worktree, and nothing Harness owns shows in git status.
     await writeFile(join(root, '.io/worktree.json'), JSON.stringify({ schema_version: 1, state: 'active', workspace: root, session_directory: join(root, '.io') }));
+    await mkdir(join(root, '.io/runtime/orchestrator/hook-sessions'), { recursive: true });
+    await writeFile(join(root, '.io/runtime/orchestrator/hook-sessions/s-1'), '');
+    await writeFile(join(root, '.io/runtime/orchestrator/state.json'), JSON.stringify({ status: 'running' }));
     const installed = join(root, '.harness/scripts/harness-write-guard.mjs');
     const run = (event, env = noStage) => spawnSync(process.execPath, [installed], { cwd: root, input: JSON.stringify(event), encoding: 'utf8', env });
     assert.equal(JSON.parse(run(pre(root, 'Write', { file_path: `${root}/src/app.js`, content: 'x' })).stdout).hookSpecificOutput.permissionDecision, 'deny');
