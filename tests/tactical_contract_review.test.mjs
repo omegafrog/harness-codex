@@ -512,3 +512,23 @@ test('assignment carries bounded code_research hints and the GUIDE requires sear
   assert.doesNotMatch(guide, /그 경로의 문서만 읽는다/);
   assert.doesNotMatch(guide, /소스 코드만 읽는다/);
 });
+
+test('multi-batch snapshot uses the existing sorted byte digest and detects edits', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tactical-snapshot-batch-'));
+  try {
+    execFileSync('git', ['init', '-q', root]);
+    const paths = Array.from({ length: 19 }, (_, index) => `source-${String(index).padStart(2, '0')}.js`);
+    const bytes = (path) => Buffer.from(`source bytes: ${path}\n`);
+    const hash = (input) => createHash('sha256').update(input).digest('hex');
+    await Promise.all([...paths].reverse().map((path) => writeFile(join(root, path), bytes(path))));
+    execFileSync('git', ['-C', root, 'add', '--', ...paths.slice(0, 10)]);
+    const expected = Object.fromEntries([
+      ...tacticalContractDocuments('set').map((path) => [path, null]),
+      ...paths.map((path) => [`source:${path}`, hash(bytes(path))]),
+    ]);
+    const args = { root, planSetId: 'set' };
+    assert.equal(await tacticalContractSnapshot(args), hash(JSON.stringify(expected)));
+    await writeFile(join(root, paths.at(-1)), 'changed');
+    assert.notEqual(await tacticalContractSnapshot(args), hash(JSON.stringify(expected)));
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

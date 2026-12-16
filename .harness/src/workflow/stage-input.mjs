@@ -22,6 +22,7 @@ import { awaitsFrontendDesign, frontendDesignCompleted, frontendDesignHandoffNex
 import { captureRequirementInputScope, readRequirementIdDiff } from './requirements-id-diff.mjs';
 import { changedIdsOf, markRequirementsRevision, resolveReopen, staleFeedback } from './stage-reopen.mjs';
 import { designChangeNote } from './design-change-scope.mjs';
+import { QUICK_FIX_STAGE, isQuickFixRequest, quickFixNeedsFullFlow } from './quick-fix.mjs';
 import { migrateLegacyTacticalDesign } from './stage-commit.mjs';
 import { assertTicketStartable, latestRequirementsRevision } from './tactical-tickets.mjs';
 import { assertDesignApproval, assertRequirementsApproval, userSaidAfter } from './user-inputs.mjs';
@@ -484,6 +485,10 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     await assertExecutionStopped(running);
   }
   const prepared = await readExecutionInput({ root, execution_id: state.stages['workflow-compose'].execution_id });
+  if (stageId === QUICK_FIX_STAGE && isQuickFixRequest(prepared.scope) && (PRE_SPEC_STAGES.some((id) => state.stages?.[id])
+      || quickFixNeedsFullFlow(QUICK_FIX_STAGE, state.stages?.[QUICK_FIX_STAGE]))) {
+    throw new Error('Quick fix requires an explicit bounded request and cannot bypass an active or escalated standard workflow');
+  }
   const stage = { ...await resolveStageSkill({ root, stageId }), scope: prepared.scope, needs: [], inputs: [], outputs: [], conditions: [], gates: [] };
   const input_refs = [];
   const producer_result_refs = {};
@@ -588,7 +593,9 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     && (requirementsRevision && !(last?.code === 'ENVIRONMENT_UNAVAILABLE' || last?.code === 'DEPENDENCY_INCOMPLETE')
       || target.status === 'completed' && target.code === 'OK' && (last?.status === 'completed' && last.code === 'OK' || last?.status === 'waiting' && lastStage !== stageId || blockedByEarlierFlowStage || Boolean(outOfWorkflowStage) || failedTicketDesignRevision || stageId === 'implement-wrapper' && lastStage === 'e2e-test' && ['failed', 'blocked', 'waiting'].includes(last?.status)));
   const incompleteTicketRetry = stageId === 'tactical-code' && lastStage === stageId && last?.status === 'waiting' && last.code === 'IMPLEMENTATION_REVISION_REQUIRED';
-  if (!reopenPlan && !frontendDesignHandoff && !deferredFrontend && !frontendCorrection && !reopensCompletedWork && !standaloneE2eRetry && !incompleteTicketRetry && last && (lastStage !== stageId || Object.hasOwn(REVISION_TARGETS, last.code))) {
+  const quickFixEscalation = stageId === PRE_SPEC_STAGES[0] && isQuickFixRequest(prepared.scope) && quickFixNeedsFullFlow(lastStage, last);
+  if (quickFixEscalation) input_refs.push({ base: 'session', path: last.result_ref, kind: 'quick_fix_scope_assessment' });
+  if (!quickFixEscalation && !reopenPlan && !frontendDesignHandoff && !deferredFrontend && !frontendCorrection && !reopensCompletedWork && !standaloneE2eRetry && !incompleteTicketRetry && last && (lastStage !== stageId || Object.hasOwn(REVISION_TARGETS, last.code))) {
     if (!last.result_ref || !['completed', 'waiting'].includes(last.status)) throw new Error(`Previous stage has no usable result: ${lastStage} is ${last.status}${last.code ? `/${last.code}` : ''}${last.result_ref ? '' : ' without a recorded result'}`);
     const allowed = REVISION_TARGETS;
     if (allowed[last.code] && allowed[last.code] !== stageId) throw new Error(`Revision must return to ${allowed[last.code]}`);

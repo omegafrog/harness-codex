@@ -1085,3 +1085,39 @@ test('next launches interface itself when a launch finds the design review stale
   assert.doesNotMatch(results.at(-1).next, /launch --stage-id|freeze-check\.mjs --workspace/, JSON.stringify(results.at(-1)));
   assert.match(results.at(-1).next, /harness\.mjs next/);
 });
+
+test('next passes the selected tactical-code batch to native admission after one runner readiness lookup', async (t) => {
+  const { workspace, planSetId } = await consumerWorkflow(t, REQUEST);
+  const st = await state(workspace);
+  const id = 'completed-ticket';
+  st.current_stage = 'tactical-code';
+  st.stages['tactical-code'] = { status: 'completed', code: 'OK', execution_id: id, result_ref: `runtime/executions/${id}/result.json` };
+  await writeFile(join(workspace, '.io/runtime/orchestrator/state.json'), JSON.stringify(st));
+  const plans = join(workspace, 'docs/plans', planSetId);
+  await mkdir(plans, { recursive: true });
+  await writeFile(join(plans, 'tickets.json'), '{}');
+  const readiness = join(workspace, '.harness/src/workflow/tactical-tickets.mjs');
+  const original = await readFile(readiness, 'utf8');
+  assert.match(original, /export async function ticketReadiness\(/);
+  await writeFile(readiness, original.replace('export async function ticketReadiness(', `export async function ticketReadiness({ root }) {
+    const { appendFileSync } = await import('node:fs');
+    appendFileSync(root + '/.io/readiness-calls', 'runner\\n');
+    return [{ plan_id: 'ticket-a', ready: true }, { plan_id: 'ticket-b', ready: true }];
+  }
+  async function originalTicketReadiness(`));
+  await writeFile(join(workspace, '.harness/scripts/harness-native-stage.mjs'), `import { writeFileSync } from 'node:fs';
+    const args = process.argv.slice(2);
+    writeFileSync('.io/native-admission-args', JSON.stringify(args));
+    console.log(JSON.stringify({ status: 'launched', execution_id: 'next-batch', stage_id: 'tactical-code', agent_profile: 'tactical_implementation_agent' }));
+  `);
+  const result = harness(workspace, ['next'], { HARNESS_E2E_TELEMETRY: '1' });
+  assert.equal(result.kind, 'spawn', JSON.stringify(result));
+  assert.equal(result.execution_id, 'next-batch');
+  assert.equal(await readFile(join(workspace, '.io/readiness-calls'), 'utf8'), 'runner\n');
+  assert.deepEqual(JSON.parse(await readFile(join(workspace, '.io/native-admission-args'), 'utf8')),
+    ['launch', '--stage-id', 'tactical-code', '--plan', 'ticket-a,ticket-b']);
+  const timings = (await readFile(join(workspace, '.io/runtime/orchestrator/timing.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.equal(timings.filter((item) => item.phase === 'ticket_readiness').length, 1);
+  assert.equal(timings.find((item) => item.phase === 'next_to_spawn')?.execution_id, 'next-batch');
+  assert.ok(timings.some((item) => item.phase === 'local_runner'));
+});

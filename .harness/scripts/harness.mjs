@@ -27,6 +27,8 @@ import { callerConversation, defaultRecoveryProvider, loadRecoveryPort } from '.
 import { readExecutionInput } from '../src/workflow/stage-runtime.mjs';
 import { sessionOutputPath } from '../src/workflow/session-output.mjs';
 import { canRetryLegacyPreflight } from '../src/workflow/preflight-recovery.mjs';
+import { recordWorkflowUserWait, startWorkflowSpan } from '../src/observability/workflow-timing.mjs';
+import { QUICK_FIX_STAGE, isQuickFixRequest, quickFixNeedsFullFlow, quickFixOutcome } from '../src/workflow/quick-fix.mjs';
 
 const USAGE = `Usage: node .harness/scripts/harness.mjs next [--review | --take-over | --cancel-current | --cancel-execution <execution-id> | --request '<verbatim>' [--plan-set-id <slug>]] | reply --text '<verbatim>' (--intent approve|recommended|unblock|ui_apply|ui_hold | --choices '[{"question_id":"<id>","option_id":"<id>"}]') | reply --revise-text '<verbatim>' --revise-stage <stage-id>`;
 const HELP = {
@@ -47,6 +49,11 @@ const SEQUENCE = [...PRE_SPEC_STAGES, ...TACTICAL_DESIGN_STAGES.filter((id) => !
 
 const readJson = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 const writeJson = (path, value) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`); };
+function writeLastReply(value) {
+  writeJson(lastReplyPath, value);
+  const status = value?.handled_as?.status;
+  if (status && !['not_recorded', 'rejected'].includes(status)) recordWorkflowUserWait(root, value.asked?.asked_at, value.at, value.asked?.stage_id);
+}
 // ADR-016 D3a: a state written with the old requirements ids is read under the merged ids.
 const readState = () => {
   const raw = readJson(statePath); const state = raw?.state || raw;
@@ -74,10 +81,13 @@ function reviewDetails() {
 const REVIEW_INSTRUCTION = 'This is an unresolved internal review, not design approval. For the complete recorded review run `node .harness/scripts/harness.mjs next --review`. Do not present approval as a way to bypass the review; report the findings and preserve the pending state.';
 
 function native(args) {
-  const run = spawnSync(process.execPath, [NATIVE, ...args], { cwd: root, encoding: 'utf8', env: { ...process.env, HARNESS_RUNNER_FINISH: '1' } });
+  const end = startWorkflowSpan(root, args[0] === 'finish' ? 'local_gate' : 'local_runner');
   let out = null;
-  try { out = JSON.parse(run.stdout.trim().split('\n').pop()); } catch { /* not JSON */ }
-  return { ok: run.status === 0 && out !== null, out, error: (run.stderr || run.stdout || '').trim().slice(-2000), stderr: run.stderr || '' };
+  try {
+    const run = spawnSync(process.execPath, [NATIVE, ...args], { cwd: root, encoding: 'utf8', env: { ...process.env, HARNESS_RUNNER_FINISH: '1' } });
+    try { out = JSON.parse(run.stdout.trim().split('\n').pop()); } catch { /* not JSON */ }
+    return { ok: run.status === 0 && out !== null, out, error: (run.stderr || run.stdout || '').trim().slice(-2000), stderr: run.stderr || '' };
+  } finally { end({ execution_id: out?.execution_id, stage: out?.stage_id }); }
 }
 
 // ADR-016 D4: the orchestrator sees a failure class and a short next step; code and why go to the failure-detail log.
@@ -105,12 +115,13 @@ function launched(result) {
 
 // Select from the same tracker-aware readiness used by the tactical-code admission gate.
 function readyTicketOf(state) {
+  const end = startWorkflowSpan(root, 'ticket_readiness');
   try {
     const planSetId = resolveCommandContext({ root }).plan_set_id ?? state?.stages?.['workflow-compose']?.plan_set_id;
     return nextReadyTicketForRunner(root, planSetId);
   } catch (error) {
     throw Object.assign(error, { code: 'TICKET_READINESS_FAILED' });
-  }
+  } finally { end({ stage: 'tactical-code' }); }
 }
 
 const REVALIDATION = 'design_review_revalidation';
@@ -265,7 +276,10 @@ function afterFinish(stageId, finished) {
   const handoff = ['interface', FRONTEND_DESIGN_OWNER].includes(stageId) ? frontendDesignStep(state) : null;
   if (handoff) return handoff;
   // Another ready ticket keeps tactical-code going before the following stage starts.
-  if (stageId === 'tactical-code' && isCurrentStage(entry) && readyTicketOf(state)) return launch('tactical-code');
+  if (stageId === 'tactical-code' && isCurrentStage(entry)) {
+    const ready = readyTicketOf(state);
+    if (ready) return launch('tactical-code', ['--plan', ready]); // Native admission still rechecks readiness.
+  }
   if (isCurrentStage(entry) && continuesWithoutApproval(stageId) && !designApprovalTarget(state.stages, stageId)) {
     const following = SEQUENCE[SEQUENCE.indexOf(stageId) + 1];
     if (following) return launch(following);
@@ -284,6 +298,9 @@ function afterFinish(stageId, finished) {
   }
   const stored = readJson(entry?.result_ref ? resolve(entry.result_session_directory || io, entry.result_ref) : '');
   const result = stored?.result || stored || finished.result || {};
+  const quickOutcome = quickFixOutcome(stageId, entry, result);
+  if (quickOutcome) return quickOutcome;
+  if (quickFixNeedsFullFlow(stageId, entry)) return launch(PRE_SPEC_STAGES[0]);
   const questions = result.questions ?? finished.result?.questions ?? [];
   const base = { stage_id: stageId, status: entry?.status ?? finished.status, code: entry?.code ?? finished.code, summary: result.summary ?? finished.result?.summary ?? finished.summary ?? '', artifacts: result.artifacts ?? finished.artifacts ?? [] };
   const recovery = autonomousRecovery(stageId, entry, { ...base, review_request: result.review_request }, questions);
@@ -435,7 +452,7 @@ async function replyWorktreeChoice(asked, args) {
   const declared = replyOf(args);
   const choice = Array.isArray(declared.choices) ? declared.choices.find((item) => item?.question_id === 'worktree-choice')?.option_id : declared.intent;
   if (choice !== 'new' && !asked.worktrees?.[choice]) return recover('REPLY_INTENT_REQUIRED', `The worktree choice takes --intent new or one of ${Object.keys(asked.worktrees || {}).join(', ')}.`, 'Ask the user again, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent <option id>`.');
-  writeJson(lastReplyPath, { at: new Date().toISOString(), asked, reply: declared, handled_as: { status: choice === 'new' ? 'compose' : 'existing_worktree', stage_id: null } });
+  writeLastReply({ at: new Date().toISOString(), asked, reply: declared, handled_as: { status: choice === 'new' ? 'compose' : 'existing_worktree', stage_id: null } });
   try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ }
   return choice === 'new' ? compose(asked.request, asked.plan_set_id) : workspaceDone(asked.worktrees[choice]);
 }
@@ -506,7 +523,7 @@ async function next() {
     if (pending?.code === WORKTREE_CHOICE) return { kind: 'ask', ...pending };
     return recover('NO_WORKFLOW', `${statePath} does not exist.`, 'Run `node .harness/scripts/harness.mjs next --request <the user\'s verbatim request>`.');
   }
-  if (state.status === 'completed') return { kind: 'done' };
+  if (state.status === 'completed') return quickFixOutcome(state.current_stage, state.stages?.[state.current_stage], storedResultOf(state.stages?.[state.current_stage])) ?? { kind: 'done' };
   const stageId = state.current_stage;
   const entry = state.stages?.[stageId];
   if (stageId === FRONTEND_DESIGN_OWNER && entry?.status === 'failed') {
@@ -673,7 +690,14 @@ async function next() {
   if (pending && isUnblockAsk(pending)) return { kind: 'ask', ...describeReopenAsk({ ...pending, unblock: true, instruction: UNBLOCK_INSTRUCTION }, storedResultOf(entry)) };
   if (pending?.code === 'REVIEW_REQUIRED' && !pending.questions?.length) return { kind: 'ask', ...pending, instruction: REVIEW_INSTRUCTION };
   if (pending) return { kind: 'ask', ...withRequirementsDefaults(pending, state) };
-  if (stageId === 'workflow-compose' || !stageId) return launch(PRE_SPEC_STAGES.find((id) => !isCurrentStage(state.stages?.[id])));
+  if (quickFixNeedsFullFlow(stageId, entry)) return launch(PRE_SPEC_STAGES[0]);
+  if (stageId === 'workflow-compose' || !stageId) {
+    // Select the route from the originally recorded request, not the text of a later resume.
+    const composeId = state.stages?.['workflow-compose']?.execution_id;
+    const composed = composeId ? await readExecutionInput({ root, execution_id: composeId }).catch(() => null) : null;
+    if (isQuickFixRequest(composed?.scope) && !state.stages?.[QUICK_FIX_STAGE]) return launch(QUICK_FIX_STAGE);
+    return launch(PRE_SPEC_STAGES.find((id) => !isCurrentStage(state.stages?.[id])));
+  }
   // ADR-016 D3c: tracker publication runs in-process after the user's recorded approval; the plan set id is the
   // worktree record's, the same source stage-input used for publication_drafts.
   if (stageId === 'to-ticket' && isCurrentStage(entry)) {
@@ -730,10 +754,10 @@ function replyFrontendDesign(asked, args) {
   const briefStatus = state?.stages?.[FRONTEND_DESIGN_OWNER]?.status;
   // E2E 2026-12-09 finding 18: a hold needs no brief attempt; only a still running brief execution refuses the hold words.
   if (intent === 'ui_hold' && briefStatus === 'running') {
-    writeJson(lastReplyPath, { at: new Date().toISOString(), asked, reply: declared, handled_as: { status: 'not_recorded', reason: 'hold_while_brief_running', stage_id: 'interface' } });
+    writeLastReply({ at: new Date().toISOString(), asked, reply: declared, handled_as: { status: 'not_recorded', reason: 'hold_while_brief_running', stage_id: 'interface' } });
     return recover('REPLY_INTENT_REQUIRED', 'A frontend-design-brief execution is still running; the hold words are not passed to interface while it runs.', 'Run `node .harness/scripts/harness.mjs next` and wait for the brief execution to end (or cancel it), then ask the user again.');
   }
-  writeJson(lastReplyPath, { at: new Date().toISOString(), asked, reply: declared, handled_as: { status: intent, stage_id: intent === 'ui_apply' ? FRONTEND_DESIGN_OWNER : 'interface' } });
+  writeLastReply({ at: new Date().toISOString(), asked, reply: declared, handled_as: { status: intent, stage_id: intent === 'ui_apply' ? FRONTEND_DESIGN_OWNER : 'interface' } });
   try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ }
   if (intent === 'stop') return recover('STOPPED_BY_USER', 'interface stays blocked on the frontend-design handoff; the user paused the workflow.', 'Tell the user the workflow is paused; when they want to continue, run `node .harness/scripts/harness.mjs next`.');
   if (intent === 'ui_apply') return launch(FRONTEND_DESIGN_OWNER, ['--approval-answer', declared.text ?? '']);
@@ -857,7 +881,7 @@ async function reply(rawArgs) {
     const reply = replyOf(args);
     const intent = reply.intent === 'choices' ? reply.choices?.find((choice) => choice.question_id === 'late-gap')?.option_id : reply.intent;
     if (intent !== 'keep_asking' && intent !== 'stop') return recover('REPLY_INTENT_REQUIRED', 'This decision takes --intent keep_asking or --intent stop.', 'Ask the user again, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent keep_asking|stop`.');
-    writeJson(lastReplyPath, { at: new Date().toISOString(), asked, reply: replyOf(args), handled_as: { status: intent, stage_id: asked.stage_id } });
+    writeLastReply({ at: new Date().toISOString(), asked, reply: replyOf(args), handled_as: { status: intent, stage_id: asked.stage_id } });
     if (intent === 'stop') { try { writeFileSync(pendingPath, 'null\n'); } catch {} return recover('STOPPED_BY_USER', 'The user paused before the additional questions.', 'Tell the user the workflow is paused.'); }
     const finished = native(['finish', '--execution-id', asked.execution_id, '--allow-late-questions', 'true']);
     if (!finished.ok) return recover('FINISH_FAILED', finished.out?.message || finished.error);
@@ -870,7 +894,7 @@ async function reply(rawArgs) {
     const reply = replyOf(args);
     const intent = reply.intent === 'choices' ? reply.choices?.find((choice) => choice.question_id === 'incomplete-ticket')?.option_id : reply.intent;
     if (!['retry', 'stop'].includes(intent)) return recover('REPLY_INTENT_REQUIRED', 'Choose retry or stop.');
-    writeJson(lastReplyPath, { at: new Date().toISOString(), asked, reply, handled_as: { status: intent, stage_id: asked.stage_id } });
+    writeLastReply({ at: new Date().toISOString(), asked, reply, handled_as: { status: intent, stage_id: asked.stage_id } });
     if (intent === 'stop') return recover('STOPPED_BY_USER', 'The incomplete ticket remains paused.');
     const attempts = readJson(autonomousRecoveryPath) || {};
     const entry = readState()?.stages?.[asked.stage_id];
@@ -883,7 +907,7 @@ async function reply(rawArgs) {
     const reply = replyOf(args);
     const intent = reply.intent === 'choices' ? reply.choices?.find((choice) => choice.question_id === 'internal-review')?.option_id : reply.intent;
     if (!['retry', 'stop'].includes(intent)) return recover('REPLY_INTENT_REQUIRED', 'Choose retry or stop.');
-    writeJson(lastReplyPath, { at: new Date().toISOString(), asked, reply, handled_as: { status: intent, stage_id: asked.stage_id } });
+    writeLastReply({ at: new Date().toISOString(), asked, reply, handled_as: { status: intent, stage_id: asked.stage_id } });
     if (intent === 'stop') return recover('STOPPED_BY_USER', 'The independent review remains paused.');
     const attempts = readJson(autonomousRecoveryPath) || {}, entry = readState()?.stages?.[asked.stage_id];
     delete attempts[`${asked.stage_id}:REVIEW_REQUIRED`];
@@ -893,7 +917,7 @@ async function reply(rawArgs) {
   if (asked?.code === 'GATE_REPAIR_EXHAUSTED') {
     const intent = replyOf(args).intent;
     if (intent !== 'retry' && intent !== 'stop') return recover('REPLY_INTENT_REQUIRED', 'This decision takes --intent retry or --intent stop.', 'Ask the user again, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent retry|stop`.');
-    writeJson(lastReplyPath, { at: new Date().toISOString(), asked, reply: replyOf(args), handled_as: { status: intent, stage_id: asked.stage_id } });
+    writeLastReply({ at: new Date().toISOString(), asked, reply: replyOf(args), handled_as: { status: intent, stage_id: asked.stage_id } });
     try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ }
     const repairs = readJson(gateRepairsPath) || {};
     if (intent === 'retry') { writeJson(gateRepairsPath, { ...repairs, [asked.stage_id]: 0 }); return next(); }
@@ -904,7 +928,7 @@ async function reply(rawArgs) {
   if (asked?.unblock || isUnblockAsk(asked)) {
     const declared = replyOf(args);
     if (declared.intent !== 'unblock' && declared.intent !== 'stop') return recover('REPLY_INTENT_REQUIRED', 'This blocked stage takes --intent unblock or --intent stop.', 'Ask the user again, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent unblock|stop`.');
-    writeJson(lastReplyPath, { at: new Date().toISOString(), asked, reply: declared, handled_as: { status: declared.intent, stage_id: asked.stage_id } });
+    writeLastReply({ at: new Date().toISOString(), asked, reply: declared, handled_as: { status: declared.intent, stage_id: asked.stage_id } });
     try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ }
     if (declared.intent === 'stop') return recover('STOPPED_BY_USER', `${asked.stage_id} stays blocked; the user paused the workflow.`, 'Tell the user the workflow is paused; when they want to continue, run `node .harness/scripts/harness.mjs next`.');
     // E2E 2026-12-09 finding 21: unblock on a refused or legacy owner handback reopens the owner, not the blocked stage.
@@ -924,11 +948,11 @@ async function reply(rawArgs) {
   }
   const declared = replyOf(args);
   if (asked?.batch && (asked.questions || []).length > 1 && declared.choices === null && !declared.revise_stage && declared.intent !== 'recommended') {
-    writeJson(lastReplyPath, { at: new Date().toISOString(), asked, reply: declared, handled_as: { status: 'not_recorded', reason: 'no_choices_declared', stage_id: asked.stage_id ?? null } });
+    writeLastReply({ at: new Date().toISOString(), asked, reply: declared, handled_as: { status: 'not_recorded', reason: 'no_choices_declared', stage_id: asked.stage_id ?? null } });
     return recover('CHOICES_REQUIRED', 'The reply was not recorded: this batch has several questions and no --choices were declared. The runner did not judge the user\'s words.', `Declare one choice per question of the pending ask: run ${REPLY_CMD} with the same verbatim text.`);
   }
   const run = native(['answer', ...batchAnswerArgs(asked, args)]);
-  writeJson(lastReplyPath, { at: new Date().toISOString(), asked, reply: replyOf(args), handled_as: run.ok ? { status: run.out.status ?? null, stage_id: run.out.stage_id ?? asked?.stage_id ?? null } : { status: 'rejected', reason: String(run.out?.message || run.error).slice(0, 500) } });
+  writeLastReply({ at: new Date().toISOString(), asked, reply: replyOf(args), handled_as: run.ok ? { status: run.out.status ?? null, stage_id: run.out.stage_id ?? asked?.stage_id ?? null } : { status: 'rejected', reason: String(run.out?.message || run.error).slice(0, 500) } });
   if (!run.ok && asked?.stage_id === 'interface' && replyOf(args).intent === 'approve') {
     let failure;
     try { failure = JSON.parse(String(run.stderr || '').trim()); } catch { /* preserve the original refusal */ }
@@ -969,6 +993,7 @@ function guardRecover(result) {
 
 try {
   const [command, ...args] = process.argv.slice(2);
+  const endDispatch = command === 'next' ? startWorkflowSpan(root, 'next_to_spawn') : null;
   if (command === '--help' || (['next', 'reply'].includes(command) && args.length === 1 && args[0] === '--help')) {
     process.stdout.write(`${command === '--help' ? `${HELP.next}\n\n${HELP.reply}` : HELP[command]}\n`);
     process.exit(0);
@@ -992,6 +1017,7 @@ try {
   else if (command === 'reply' && (args.includes('--text') || args.includes('--revise-text'))) { await rebindOrchestrator(); result = await reply(args); }
   else { process.stderr.write(`${USAGE}\n`); process.exit(2); }
   result = { ...guardRecover(result), conversation: conversation({ forNext: command === 'next' }) };
+  if (result.kind === 'spawn') endDispatch?.({ execution_id: result.execution_id, stage: result.stage_id });
   process.stdout.write(`${JSON.stringify(result)}\n`);
 } catch (error) {
   const failure = error.code === 'TICKET_READINESS_FAILED'

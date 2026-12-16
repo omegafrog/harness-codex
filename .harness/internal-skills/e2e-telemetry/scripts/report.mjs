@@ -7,6 +7,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
 import { sessionOutputPath } from '../../../../.harness/src/workflow/session-output.mjs';
+import { summarizeWorkflowTiming } from '../../../../.harness/src/observability/workflow-timing.mjs';
 
 const THREAD_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const CALL = new Set(['function_call', 'custom_tool_call', 'web_search_call', 'computer_call']);
@@ -374,6 +375,34 @@ function hookLines(timing) {
   return [...Object.entries(timing.hooks).map(([hook, item]) => '- hook ' + hook + ' ' + item.invocations + '회 · 합계 ' + item.total_ms + 'ms · 평균 ' + item.mean_ms + 'ms · 최대 ' + item.max_ms + 'ms'), ''];
 }
 
+function workflowTimingLines(timing) {
+  if (!timing || timing.status === 'not_recorded') return ['- 워크플로우 단계 시간 기록 없음', ''];
+  const labels = {
+    next_to_spawn: 'next 시작 → spawn 지시 반환',
+    dispatch_to_binding: '러너 실행 기록 → 작업자 바인딩',
+    provider_worker: '작업자 시작·종료 훅',
+    independent_review: '독립 리뷰 시작·종료 훅',
+    local_runner: '러너의 로컬 하위 프로세스',
+    local_gate: '러너의 완료 검사 하위 프로세스',
+    ticket_readiness: '티켓 준비 확인(Git/트래커 포함)',
+    user_wait: '응답 요청 → 러너가 답 기록',
+  };
+  return [
+    '## 워크플로우 단계 시간',
+    '',
+    '- 수집 상태 ' + timing.status + ' · 워크스페이스 내 시작 시각 기준',
+    '',
+    '| 관측 구간 | 표본 | 합계 ms | 최대 ms |',
+    '|---|---:|---:|---:|',
+    ...Object.entries(timing.durations).map(([phase, item]) => `| ${labels[phase]} | ${item.samples} | ${item.total_ms ?? '수집 불가'} | ${item.max_ms ?? '수집 불가'} |`),
+    '',
+    `- 실행 ${timing.stage_executions}회 · 같은 단계 반복 ${timing.stage_repeats}회 · 실패 뒤 재시도 ${timing.retries_after_failure}회`,
+    `- 첫 제출 통과 ${timing.first_pass_accepted}/${timing.first_pass_judged || '판정 없음'} · 판정 자료 누락 ${timing.first_pass_unavailable}회`,
+    '- 구간은 중첩될 수 있어 합산하지 않는다. 작업자 훅 구간은 모델의 순수 추론 시간이 아니다.',
+    '',
+  ];
+}
+
 function markdown(report) {
   const { status, tokens, threads, calls, tools, candidates, missing, compactions } = report;
   const format = (value) => value === undefined ? '수집 불가' : value.toLocaleString('ko-KR');
@@ -401,6 +430,7 @@ function markdown(report) {
     ] : [],
     ...exposureLines(report),
     ...hookLines(report.hook_timing),
+    ...workflowTimingLines(report.workflow_timing),
     '캐시 입력은 전체 입력에 포함된다. 후보 유형은 같은 호출에서 겹칠 수 있다.',
     '스레드별 집계와 원본 줄 번호는 [telemetry.json](telemetry.json)에 있다. 호출 후보의 필요 여부는 당시 입력과 지침을 대조하여 판단한다.',
     '',
@@ -435,6 +465,7 @@ async function main() {
   Object.assign(report, countCalls(report));
   report.tool_exposure_by_role = values.provider === 'codex' ? exposureByRole(report.threads) : { status: 'unavailable', reason: 'claude_code_transcript_does_not_record_tool_exposure' };
   report.hook_timing = await hookTiming(values.root, since);
+  report.workflow_timing = await summarizeWorkflowTiming(values.root, since);
   const base = 'runtime/e2e/' + values['run-id'] + '/';
   const json = await save(values.root, base + 'telemetry.json', JSON.stringify(report, null, 2) + '\n');
   const summary = await save(values.root, base + 'telemetry.md', markdown(report));

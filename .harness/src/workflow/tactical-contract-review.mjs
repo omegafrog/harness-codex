@@ -110,7 +110,14 @@ async function tacticalContractHashes({ root, planSetId, executionId = null, mod
   }
   const { stdout } = await exec('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root, encoding: 'buffer', maxBuffer: 16 * 1024 * 1024 });
   const files = [...new Set(stdout.toString().split('\0').filter(Boolean))].filter((path) => (!/^(?:docs|\.harness|\.codex|\.claude|\.io)\//.test(path) || /^docs\/adr\//.test(path)) && !['CONTEXT.md', 'CONTEXT-MAP.md'].includes(path)).sort();
-  for (const path of files) hashes[`source:${path}`] = await sourceHash(root, path);
+  // Bound concurrent file reads without weakening snapshot freshness or changing map order.
+  // Recompute at each check; a file can change between independent reviewer events.
+  const concurrency = 8;
+  for (let index = 0; index < files.length; index += concurrency) {
+    const batch = files.slice(index, index + concurrency);
+    const digests = await Promise.all(batch.map((path) => sourceHash(root, path)));
+    for (const [offset, path] of batch.entries()) hashes[`source:${path}`] = digests[offset];
+  }
   return hashes;
 }
 
