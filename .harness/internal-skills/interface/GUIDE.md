@@ -19,6 +19,8 @@ After each section, follow the [section self-check rule](../discover/GUIDE.md#ho
 
 When your feedback contains `Upstream documents changed since your previous completion` (a stale re-run), the four documents already exist. Edit only the sections and rows that cite a listed section or id; leave every other row and section byte-for-byte. A section whose inputs are not listed as changed is read to confirm it, not rewritten, and needs no subagent research. The finish checks still run on the whole set.
 
+Before returning, run the reuse check for every section: collect each port, class, method or path the four documents call existing/reused/extended, search the code for each once (`rg`) and read the match. A name that is absent or has a different signature is rewritten as new (which AS or ticket creates it, and where); a match is checked against the designed call. List the names checked and the result in the summary, one line each.
+
 All sections' results go in the same single result.
 
 ## Section `tactical-technology`
