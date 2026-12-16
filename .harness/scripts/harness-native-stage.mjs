@@ -998,13 +998,15 @@ try {
     if (input.skill === 'tactical-code' && ticketId && raw.status === 'completed' && raw.code === 'OK' && !raw.result?.commit_request) {
       const { implementedTickets } = await import('../../.harness/src/workflow/tactical-tickets.mjs');
       const { readRequirementsJson, readTicketsJson, ticketDone } = await import('../../.harness/src/workflow/tickets-json.mjs');
+      const { publicPrerequisiteEdges } = await import('../../.harness/src/workflow/ticket-test-check.mjs');
       // A rerun for a handed-back gap (required_commit) must commit even though the ticket is already credited.
       let credited = !input.context.required_commit && (await implementedTickets({ root, session, planSetId })).has(ticketId);
       // ADR-016 D14: a ticket whose BIZ items all pass is complete without a commit of its own.
       if (!credited && !input.context.required_commit) {
-        const ticket = (await readTicketsJson(root, planSetId))?.tickets?.find((item) => item.id === ticketId);
+        const ticketPlan = await readTicketsJson(root, planSetId);
+        const ticket = ticketPlan?.tickets?.find((item) => item.id === ticketId);
         const requirements = ticket ? await readRequirementsJson(root, planSetId) : null;
-        credited = Boolean(requirements && ticketDone(ticket, requirements));
+        credited = Boolean(requirements && ticketDone(ticket, requirements) && !publicPrerequisiteEdges(ticketPlan).some((edge) => edge.producer === ticketId));
       }
       if (!credited) {
         const message = `This execution is for ticket ${ticketId} of plan set ${planSetId}, and nothing is committed for that ticket: the result is completed/OK but commit_request is null.`;
@@ -1013,13 +1015,30 @@ try {
       }
     }
     if (input.skill === 'tactical-code' && raw.status === 'completed' && raw.code === 'OK' && planSetId) {
-      const { missingTicketTests } = await import('../../.harness/src/workflow/ticket-test-check.mjs');
+      const { missingTicketTests, PUBLIC_PROOF_KIND, publicProofRef, verifyPublicPrerequisites } = await import('../../.harness/src/workflow/ticket-test-check.mjs');
       const tickets = input.context?.plan_ids ? (raw.result?.completed_plan_ids || []) : [input.context?.plan_id].filter(Boolean);
       const lacking = tickets.flatMap((planId) => missingTicketTests({ root, planSetId, planId }).map((item) => `${planId}: ${item}`));
       if (lacking.length) {
         const message = `The ticket's 소유 규칙과 검증 table names tests that are missing after the commit request: ${lacking.join('; ')}`;
         await rejectDraft({ gate: 'ticket_test_check', stage: input.skill, errors: [{ code: 'TICKET_TESTS_MISSING', message }],
           instruction: `${message}. Write the named tests (and list their files in commit_request.paths), or, if the ticket names the wrong test, return blocked with result.owner_stage to-ticket. Then submit again.` });
+      }
+      let proofs;
+      try { proofs = verifyPublicPrerequisites({ root, planSetId, producerIds: tickets, commitPaths: raw.result?.commit_request?.paths ?? [] }); }
+      catch (error) {
+        await rejectDraft({ gate: 'ticket_test_check', stage: input.skill, errors: [{ code: 'PUBLIC_PREREQUISITE_PLAN_INVALID', message: error.message, owner_stage: 'to-ticket' }], instruction: 'Return blocked / DEPENDENCY_INCOMPLETE with owner_stage to-ticket for a malformed proof declaration, or interface when the approved public contract itself is wrong. Do not invent a contract or change the ticket plan here.' });
+      }
+      if (proofs.errors.length) await rejectDraft({ gate: 'ticket_test_check', stage: input.skill, errors: proofs.errors,
+        instruction: 'Fix the producer implementation or executable test for the approved public contract; then submit again. If the approved contract itself is missing or wrong, return blocked / DEPENDENCY_INCOMPLETE naming its design owner stage instead. A textual test name, unrelated pass, or skipped test is not proof.' });
+      const artifacts = raw.result.artifacts ?? [];
+      if (proofs.evidence.length || artifacts.some((item) => item.kind === PUBLIC_PROOF_KIND)) {
+        raw.result.artifacts = artifacts.filter((item) => item.kind !== PUBLIC_PROOF_KIND);
+        if (proofs.evidence.length) {
+          const path = publicProofRef(id);
+          await writeFile(sessionOutputPath(root, path), JSON.stringify(proofs.evidence) + '\n', { mode: 0o600 });
+          raw.result.artifacts.push({ base: 'session', path, kind: PUBLIC_PROOF_KIND });
+        }
+        await writeFile(paths.files.raw, JSON.stringify(raw, null, 2) + '\n');
       }
     }
     const committed = await commitStageRequest({ root, rawPath: paths.files.raw, input }).catch((error) => {

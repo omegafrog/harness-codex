@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { coversPublicPrerequisiteEdges, PUBLIC_PROOF_KIND, publicPrerequisiteEdges, publicProofRef } from './ticket-test-check.mjs';
 import { completedPlanIds } from './ticket-batch.mjs';
 import { execFile } from 'node:child_process';
 import { readFile, readdir, writeFile, mkdir } from 'node:fs/promises';
@@ -56,11 +58,13 @@ export async function ticketReadiness({ root, planSetId, run }) {
   const tickets = await readTicketsJson(root, planSetId);
   const requirements = tickets ? await readRequirementsJson(root, planSetId) : null;
   const judged = Array.isArray(tickets?.tickets) && requirements;
-  const implemented = revisionId || judged ? await implementedTickets({ root, session, planSetId }) : new Map();
+  const publicProducers = new Set(publicPrerequisiteEdges(tickets).map((edge) => edge.producer));
+  const implemented = revisionId || judged || publicProducers.size ? await implementedTickets({ root, session, planSetId, tickets }) : new Map();
   if (revisionId) for (const id of planIds) if (statuses.get(id) === 'completed' && !implemented.has(id)) statuses.set(id, 'planned');
   if (judged) {
-    for (const ticket of tickets.tickets) statuses.set(ticket.id, implemented.has(ticket.id) || ticketDone(ticket, requirements) ? 'completed' : (statuses.get(ticket.id) === 'completed' ? 'planned' : statuses.get(ticket.id)));
+    for (const ticket of tickets.tickets) statuses.set(ticket.id, implemented.has(ticket.id) || (!publicProducers.has(ticket.id) && ticketDone(ticket, requirements)) ? 'completed' : (statuses.get(ticket.id) === 'completed' ? 'planned' : statuses.get(ticket.id)));
   }
+  for (const id of publicProducers) statuses.set(id, implemented.has(id) ? 'completed' : (statuses.get(id) === 'completed' ? 'planned' : statuses.get(id)));
   const dependencies = await ticketDependencies({ root, planSetId, planIds });
   // A ticket blocked on a deferred design gap is not startable; its dependents are not ready because it is incomplete.
   const deferred = deferredPlanIds(root, planSetId);
@@ -116,7 +120,8 @@ export async function redirectToIncompletePrerequisite({ root, planSetId, planId
 
 // The tickets whose tactical-code execution finished completed/OK with a commit that HEAD contains, read from the
 // workflow state and the stored executions only.
-export async function implementedTickets({ root, session, planSetId }) {
+export async function implementedTickets({ root, session, planSetId, tickets = undefined }) {
+  const obligations = publicPrerequisiteEdges(tickets ?? (planSetId ? await readTicketsJson(root, planSetId) : null));
   const state = await readSkillSessionJson({ root, session_directory: session, path: 'runtime/orchestrator/state.json' }).catch((error) => { if (error.code === 'ENOENT') return null; throw error; });
   const entry = state?.stages?.['tactical-code'];
   const revisionId = await latestRequirementsRevision({ root, state });
@@ -129,7 +134,21 @@ export async function implementedTickets({ root, session, planSetId }) {
       && (!revisionId || input.context?.requirements_revision_id === revisionId)
       && /^[0-9a-f]{40}$/.test(result.commit_sha || '')) {
       const reachable = await git(root, 'merge-base', '--is-ancestor', result.commit_sha, 'HEAD').then(() => true, () => false);
-      if (reachable) for (const id of completedPlanIds(input, result)) done.set(id, result.commit_sha);
+      if (!reachable) continue;
+      const completed = completedPlanIds(input, result);
+      let proof = null;
+      if (obligations.some((edge) => completed.includes(edge.producer))) {
+        const path = publicProofRef(attempt.execution_id);
+        const artifact = result.artifacts?.find((item) => item.kind === PUBLIC_PROOF_KIND && item.path === path && item.base === 'session');
+        if (artifact?.sha256) {
+          const bytes = await readFile(join(session, path)).catch(() => null);
+          if (bytes && createHash('sha256').update(bytes).digest('hex') === artifact.sha256) proof = await readSkillSessionJson({ root, session_directory: session, path }).catch(() => null);
+        }
+      }
+      for (const id of completed) {
+        const needs = obligations.filter((edge) => edge.producer === id);
+        if (!needs.length || coversPublicPrerequisiteEdges(proof, needs)) done.set(id, result.commit_sha);
+      }
     }
   }
   return done;

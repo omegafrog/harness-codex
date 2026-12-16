@@ -7,10 +7,12 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gateError } from './gate-error.mjs';
 import { requirementsJsonPath } from './requirements-json.mjs';
+import { validPublicPrerequisite } from './ticket-test-check.mjs';
 
 export const TICKETS_JSON_SCHEMA_VERSION = 1;
 export const TICKETS_JSON = 'tickets.json';
 const TICKET_FIELDS = ['id', 'title', 'biz_ids', 'depends_on', 'done_when'];
+const OPTIONAL_TICKET_FIELDS = ['public_prerequisites'];
 const TICKET_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const nonEmpty = (value) => typeof value === 'string' && value.trim() !== '';
 
@@ -31,7 +33,7 @@ export function validate(json, { path = TICKETS_JSON, requirements = null } = {}
   for (const [index, ticket] of json.tickets.entries()) {
     const where = nonEmpty(ticket?.id) ? ticket.id : `tickets[${index}]`;
     if (!ticket || typeof ticket !== 'object' || Array.isArray(ticket)) { invalid(where, 'the ticket is not an object', `give the ticket the fields ${TICKET_FIELDS.join(', ')}`); continue; }
-    const extra = Object.keys(ticket).filter((key) => !TICKET_FIELDS.includes(key));
+    const extra = Object.keys(ticket).filter((key) => !TICKET_FIELDS.includes(key) && !OPTIONAL_TICKET_FIELDS.includes(key));
     if (extra.length) invalid(where, `the ticket has unknown field(s) ${extra.join(', ')}`, `keep only ${TICKET_FIELDS.join(', ')}`);
     if (!TICKET_ID.test(ticket.id ?? '')) invalid(where, `id ${JSON.stringify(ticket.id)} is not a ticket id`, 'use letters, digits, ".", "_" or "-"');
     else if (ids.has(ticket.id)) invalid(where, `id ${ticket.id} is used twice`, 'give each ticket its own id');
@@ -39,6 +41,11 @@ export function validate(json, { path = TICKETS_JSON, requirements = null } = {}
     if (!nonEmpty(ticket.title)) invalid(where, 'title is missing', 'write a one-line title');
     if (!stringList(ticket.biz_ids) || !ticket.biz_ids.length) invalid(where, 'biz_ids is not a non-empty list of BIZ ids', 'list the BIZ ids this ticket implements');
     if (!stringList(ticket.depends_on)) invalid(where, 'depends_on is not a list of ticket ids', 'give depends_on as a list (empty when none)');
+    if (ticket.public_prerequisites !== undefined) {
+      const edges = ticket.public_prerequisites;
+      if (!Array.isArray(edges) || edges.length > 12 || edges.some((edge) => !validPublicPrerequisite(edge)) || new Set(edges.map((edge) => edge.producer + ':' + edge.symbol)).size !== edges.length) invalid(where, 'public_prerequisites contains malformed or duplicate proof declarations', 'give at most 12 unique { producer, symbol, test: { runner, file, name } } declarations');
+      else if (!Array.isArray(ticket.depends_on) || edges.some((edge) => edge.producer === ticket.id || !ticket.depends_on.includes(edge.producer))) invalid(where, 'a public prerequisite does not name a direct producer dependency', 'name an actual producer in depends_on or omit that obligation');
+    }
     if (!stringList(ticket.done_when) || !ticket.done_when.length) invalid(where, 'done_when is not a non-empty list', 'list the observable completion conditions');
   }
   if (errors.length) return errors;

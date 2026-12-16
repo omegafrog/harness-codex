@@ -731,3 +731,45 @@ async function batchRun({ workspace, planSetId, treeGit, beginStage, submitStage
   assert.equal(later.status, 0, later.stderr || later.stdout);
   assert.equal(nextReadyTicketForRunner(workspace, planSetId), ids[1], 'the left-out ticket is taken by a later run');
 }
+
+test('installed tactical-code finish requires an executable public producer proof before unlocking the consumer', async (t) => {
+  const { workspace, planSetId, treeGit, beginStage, submitStage, finishStage, statePath } = await prepareWorkflow(t);
+  const state = JSON.parse(await readFile(statePath, 'utf8'));
+  for (const stage of ['interface', 'to-ticket']) state.stages[stage] = { status: 'completed', code: 'OK', execution_id: `seeded-${stage}`, finished_at: new Date(0).toISOString(), result_ref: `runtime/executions/${stage}/result.json` };
+  state.stages['to-ticket'].publication = { status: 'completed', to_ticket_execution_id: 'seeded-to-ticket' };
+  await writeFile(statePath, JSON.stringify(state, null, 2) + '\n');
+  const plans = `docs/plans/${planSetId}`, proofFile = 'test/BIZ-01.test.mjs';
+  await mkdir(join(workspace, plans), { recursive: true });
+  for (const [name, content] of [['plans.md', INDEX], ['auth-visitor-check.md', TICKET('방문자 확인', '인증', 'BIZ-01', 'INV-01')], ['post-write.md', TICKET('게시글 작성', '커뮤니티', 'BIZ-02', 'INV-02', 'auth-visitor-check')]]) await writeFile(join(workspace, plans, name), content);
+  await writeFile(join(workspace, plans, 'tickets.json'), JSON.stringify({ schema_version: 1, plan_set_id: planSetId, tickets: [
+    { id: 'auth-visitor-check', title: '방문자 확인', biz_ids: ['BIZ-01'], depends_on: [], done_when: ['visitor is recognized'] },
+    { id: 'post-write', title: '게시글 작성', biz_ids: ['BIZ-02'], depends_on: ['auth-visitor-check'], done_when: ['post checks visitor'], public_prerequisites: [
+      { producer: 'auth-visitor-check', symbol: 'VisitorPort.check', test: { runner: 'node-test', file: proofFile, name: 'checks real visitor' } },
+    ] },
+  ] }));
+  treeGit('add', 'docs');
+  treeGit('commit', '-qm', 'approved public edge fixture');
+  const base = treeGit('rev-parse', 'HEAD').trim();
+  const producer = await beginStage('tactical-code', { extraArgs: ['--plan', 'auth-visitor-check'] });
+  const commit_request = { message: 'implement verified visitor contract', paths: ['src/auth.mjs', proofFile] };
+  await submitStage(producer, { files: { 'src/auth.mjs': 'export const VisitorPort = { check: () => true };\n', [proofFile]: '// checks real visitor\n' }, commit_request });
+  const rejected = finishStage(producer);
+  assert.notEqual(rejected.status, 0, rejected.stdout);
+  assert.match(rejected.stdout + rejected.stderr, /PUBLIC_PREREQUISITE_TEST_FAILED/);
+  assert.equal(treeGit('rev-parse', 'HEAD').trim(), base);
+  await submitStage(producer, {
+    files: { [proofFile]: "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { VisitorPort } from '../src/auth.mjs';\ntest('checks real visitor', () => assert.equal(VisitorPort.check(), true));\n" },
+    commit_request,
+  });
+  const accepted = finishStage(producer);
+  assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
+  const result = JSON.parse(await readFile(join(workspace, '.io/runtime/executions', producer.prepared.input.execution_id, 'result.json'), 'utf8'));
+  const receipt = result.artifacts.find((entry) => entry.kind === 'public_prerequisite_test_receipt');
+  assert.ok(receipt?.sha256);
+  const entries = JSON.parse(await readFile(join(workspace, '.io', receipt.path), 'utf8'));
+  assert.equal(entries[0].symbol, 'VisitorPort.check');
+  const { ticketReadiness } = await import(pathToFileURL(join(workspace, '.harness/src/workflow/tactical-tickets.mjs')).href);
+  assert.equal((await ticketReadiness({ root: workspace, planSetId })).find((ticket) => ticket.plan_id === 'post-write').ready, true);
+  await writeFile(join(workspace, '.io', receipt.path), '[]\n');
+  assert.equal((await ticketReadiness({ root: workspace, planSetId })).find((ticket) => ticket.plan_id === 'post-write').ready, false);
+});
