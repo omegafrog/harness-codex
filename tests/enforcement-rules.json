@@ -903,20 +903,23 @@
       "id": "ENF-053",
       "section": "공통",
       "rule": "대화 종료 또는 provider 오류로 `running`에 멈춘 native stage는 현재 대화 ID가 확인되는 다른 Codex/Claude Code 대화가 이어받을 수 있으며, 이전 실행이 끝났는지 증명되지 않으면 이어받지 못한다. 새 orchestrator가 원래 대화로 돌아가라는 안내를 받지 않는다",
-      "enforcement": "`.harness/src/workflow/stage-takeover.mjs`의 `takeOverInterruptedStage`(`harness-prepare-input.mjs --take-over-interrupted true`, `harness-native-stage.mjs launch --stage-id <stage> --take-over true`)가 현재 대화 ID(Codex는 `CODEX_THREAD_ID`, Claude Code는 `currentClaudeSession`)와 provider를 기록된 owner와 비교하고, Codex는 transcript/worktree 소속·열린 process 여부를 확인한다. Claude Code는 claim 당시 기록한 process identity(host, machine, boot, PID namespace, PID/start identity)를 확인해 살아 있는 owner를 거부하며, 같은 host process 종료 또는 host 재부팅을 검증한다. transcript에서 terminal API 오류(usage limit 등)가 확인된 경우에는 stage worker의 종료를 증명하므로 부모 대화가 열려 있어도 결과/output이 없을 때 인계할 수 있다. 모두 확인되고 project worktree가 깨끗하면 state를 `runtime/restarts/takeover-*`에 보존하고 실행을 `failed/EXECUTION_ERROR`로 기록해 owner를 호출자로 옮긴다(반복 실행은 변경 없음). `harness-native-stage.mjs launch`는 이전 입력·답을 보존한 새 실행을 예약한다. `stage-cli.mjs`의 provider-aware `foreignRunningStage`·`takeoverStep`이 `harness-context`의 `next`, `inspect`의 `session`·`next`, `STAGE_RUNNING`·`TAKEOVER_REFUSED` 오류에 같은 명령을 싣는다. 설치·갱신은 기존 managed asset 탐색으로 배포하고 Doctor의 `stage-takeover` 목록이 누락을 진단한다. `tests/stage_takeover.test.mjs`는 installed consumer의 provider별 인계·거부·답 보존·`git status`를 검사한다",
+      "enforcement": "`.harness/src/workflow/stage-takeover.mjs`의 `takeOverInterruptedStage`(`harness-prepare-input.mjs --take-over-interrupted true`, `harness-native-stage.mjs launch --stage-id <stage> --take-over true`)가 현재 대화 ID(Codex는 `CODEX_THREAD_ID`, Claude Code는 `currentClaudeSession`)와 provider를 기록된 owner와 비교하고, Codex는 transcript/worktree 소속·열린 process 여부를 확인한다. Claude Code는 claim 당시 기록한 process identity(host, machine, boot, PID namespace, PID/start identity)를 확인해 살아 있는 owner를 거부하며, 같은 host process 종료 또는 host 재부팅을 검증한다. transcript에서 terminal API 오류(usage limit 등)가 확인된 경우에는 stage worker의 종료를 증명하므로 부모 대화가 열려 있어도 결과/output이 없을 때 인계할 수 있다. 모두 확인되고 project worktree가 깨끗하면 state를 `runtime/restarts/takeover-*`에 보존하고 실행을 `failed/EXECUTION_ERROR`로 기록해 owner를 호출자로 옮긴다(반복 실행은 변경 없음). `harness-native-stage.mjs launch`는 이전 입력·답을 보존한 새 실행을 예약한다. `stage-cli.mjs`의 provider-aware `foreignRunningStage`·`takeoverStep`이 `harness-context`의 `next`, `inspect`의 `session`·`next`, `STAGE_RUNNING`·`TAKEOVER_REFUSED` 오류에 같은 명령을 싣는다. 같은 provider에서 오케스트레이터를 재연결하면 worker 완료와 같은 상태 잠금 아래 소유자만 바꾼다. 이전 worker의 종료는 기존 worker 출처를 보존하되 새 오케스트레이터 소유권을 덮어쓰지 않는다. 설치·갱신은 기존 managed asset 탐색으로 배포하고 Doctor의 `stage-takeover` 목록이 누락을 진단한다. `tests/stage_takeover.test.mjs`는 installed consumer의 provider별 인계·거부·답 보존·`git status`를 검사한다",
       "control": {
         "kind": "sensor",
         "method": "computational"
       },
-      "limit": "Claude process identity가 없거나 불완전한 기존 claim은 transcript API 오류의 검증이 없으면 인계할 수 없다. 열린 Codex transcript가 없다는 것은 process 종료의 증거이며 agent 작업이 끝났다는 증거가 아니므로, 중단된 stage가 남긴 project 변경은 사용자가 commit 또는 stash해야 한다. 이전 대화가 같은 provider/session ID로 다시 열리면 인계하지 않는다",
+      "limit": "Claude process identity가 없거나 불완전한 기존 claim은 transcript API 오류의 검증이 없으면 인계할 수 없다. 열린 Codex transcript가 없다는 것은 process 종료의 증거이며 agent 작업이 끝났다는 증거가 아니므로, 중단된 stage가 남긴 project 변경은 사용자가 commit 또는 stash해야 한다. 이전 대화가 같은 provider/session ID로 다시 열리면 인계하지 않는다. 이미 실패가 기록된 단계는 다른 provider에서 재시도하지 않으며 명시적인 오류를 반환한다",
       "checks": [
         ".harness/scripts/harness-native-stage.mjs",
         ".harness/scripts/harness-prepare-input.mjs",
         ".harness/src/workflow/stage-cli.mjs",
-        ".harness/src/workflow/stage-takeover.mjs"
+        ".harness/src/workflow/stage-takeover.mjs",
+        ".harness/src/workflow/execution-state.mjs",
+        ".harness/scripts/harness.mjs"
       ],
       "tests": [
-        "tests/stage_takeover.test.mjs"
+        "tests/stage_takeover.test.mjs",
+        "tests/fresh_orchestrator_session.test.mjs"
       ]
     },
     {
@@ -1216,13 +1219,13 @@
     {
       "id": "ENF-069",
       "section": "공통",
-      "rule": "BC→BIZ 할당과 BIZ 목록은 하나의 파서로 읽고, 내용이 같은 `bounded-context` 재실행은 승인을 이어받는다",
-      "enforcement": "`domain-model-gate.mjs`의 `parseBizList`·`readContextAllocation`이 목록과 범위(`BIZ-04~06`·`BIZ-04~BIZ-06`·`BIZ-04–06`)를 펼치고, 같은 접두사·오름차순·같은 자릿수가 아닌 범위는 `requirements-document-gate.mjs`가 `bounded-context` 완료 때 `BIZ_ALLOCATION_MALFORMED`로 거부한다. `requirements-approval-carry.mjs`는 완료 때 id digest·정규화한 할당·SD 분류를 지문으로 남기고, 승인된 실행의 지문과 같으면 `state.requirements_approval_carried`(지문이 없는 이전 승인은 그 실행이 남긴 `document_commit_sha`, 없으면 실행 구간 `started_at`~`finished_at` 안에서 requirements.md를 바꾼 유일한 커밋의 문서로 지문을 계산하고, 커밋을 정하지 못하면 재승인을 요구한다. 커밋 메시지는 읽지 않는다)(`basis: content_unchanged`)를 기록한다. 그러면 `finishNext`는 승인 질문 없이 stale 하위 stage를 이어서 실행하고 `assertRequirementsApproval`은 그 이월을 인정한다. `tests/requirements_approval_carry.test.mjs`",
+      "rule": "확정된 요구사항 문서 전체의 내용이 같은 `requirements` 재실행만 승인을 이어받는다",
+      "enforcement": "`domain-model-gate.mjs`의 `parseBizList`·`readContextAllocation`이 BIZ 목록과 범위를 펼친다. `requirements-approval-carry.mjs`는 현재 통합 requirements 완료 때 문서 전체의 버전 지문을 남긴다. 분명한 BC·SD 할당 표의 순서와 목록·범위 표기만 정규화하고, SD별 BIZ 연결·책임·소유·근거 및 ID 없는 결정을 포함한 나머지는 보존한다. 승인된 현재 버전 지문 또는 승인된 실행의 정본 커밋으로 다시 계산한 지문과 같을 때만 이월한다. 구버전 기록을 증명할 커밋이 없거나 내용이 다르면 재승인을 요구한다. 실행기가 버전이 맞는 이월 근거와 현재 정본을 대조한 뒤 설계를 이어간다.",
       "control": {
         "kind": "sensor",
         "method": "computational"
       },
-      "limit": "지문은 구조(id·표)만 비교한다. id 없는 문장이나 표 밖 서술의 변경은 지문에 들어가지 않는다. 첫 승인의 transcript 확인은 그대로다",
+      "limit": "애매한 표기나 의미가 동일하다고 증명할 수 없는 변경도 재승인을 요구할 수 있다. 첫 승인의 transcript 확인과 하위 결과 무효화는 그대로다",
       "checks": [
         ".harness/src/workflow/domain-model-gate.mjs",
         ".harness/src/workflow/requirements-approval-carry.mjs",

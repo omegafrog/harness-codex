@@ -172,27 +172,10 @@ function ask(pending) {
   return { kind: 'ask', ...pending };
 }
 
-// ADR-016 D7: each user turn may start a fresh orchestrator session. The session running next/reply inside this worktree
-// becomes the recorded orchestrator (state, .io/worktree.json) and the change is logged as `orchestrator_session_rebound`.
-async function rebindOrchestrator() {
-  if (process.env.HARNESS_STAGE_EXECUTION_ID) return;
-  const raw = readJson(statePath);
-  const state = raw?.state || raw;
-  if (!state || state.status === 'completed') return;
-  const caller = await callerConversation(root).catch(() => null);
-  const provider = state.orchestrator_provider || defaultRecoveryProvider;
-  if (!caller?.sessionId || caller.provider !== provider || caller.sessionId === state.orchestrator_session_id) return;
-  const port = await loadRecoveryPort(provider);
-  const previous = state.orchestrator_session_id || null;
-  const next = { ...state, orchestrator_session_id: caller.sessionId, ...port?.reboundSessionFields?.(caller.sessionId), previous_orchestrator_session_ids: [...(state.previous_orchestrator_session_ids || []), ...(previous ? [previous] : [])] };
-  const { writeProjectedState } = await import('../src/workflow/state-projection.mjs');
-  await writeProjectedState(statePath, raw?.state ? { ...raw, state: next } : next, { reason: 'orchestrator_rebound' });
-  try {
-    const { recordWorkflowSession } = await import('../src/workflow/worktrees.mjs');
-    await recordWorkflowSession({ workspace_root: root, key: 'orchestrator', session_id: caller.sessionId, execution_id: state.stages?.[state.current_stage]?.execution_id || 'orchestrator-rebind', provider });
-  } catch { /* the state rebinding stands; the worktree record is refreshed on the next entry */ }
-  const { appendStageEventsBestEffort } = await import('../src/workflow/stage-events.mjs');
-  await appendStageEventsBestEffort(io, [{ kind: 'orchestrator_session_rebound', provider, previous_session_id: previous, session_id: caller.sessionId }]);
+// ADR-016 D7: a verified same-provider conversation can resume this worktree.
+async function rebindOrchestrator(caller) {
+  if (process.env.HARNESS_STAGE_EXECUTION_ID || !caller) return;
+  await (await import('../src/workflow/execution-state.mjs')).rebindWorkflowController({ root, caller });
 }
 
 // What the user was last asked and answered, from runner records only (ADR-016 D7). No wording is interpreted.
@@ -460,18 +443,28 @@ async function replyWorktreeChoice(asked, args) {
   return asked.timing ? { ...result, instruction: result.instruction + ` If the user explicitly requested timing ${asked.timing}, apply it from that worktree using next --timing ${asked.timing} --timing-only; this command did not change the existing worktree.` } : result;
 }
 
-function takeOver(cancelExecutionId, cancelCurrent = false) {
+async function takeOver(cancelExecutionId, cancelCurrent = false, caller = null) {
   const state = readState();
   const stageId = state?.current_stage;
   const entry = state?.stages?.[stageId];
-  const next = 'Run `node .harness/scripts/harness.mjs next --take-over` after resolving the reason, or `node .harness/scripts/harness.mjs next` to inspect the current run.';
+  const nextHint = 'Run `node .harness/scripts/harness.mjs next --take-over` after resolving the reason, or `node .harness/scripts/harness.mjs next` to inspect the current run.';
   // A recorded failure has already closed its execution; takeover applies only to interrupted claims.
   if (!cancelCurrent && !cancelExecutionId && !process.env.HARNESS_STAGE_EXECUTION_ID && entry?.status === 'failed' && ['EXECUTION_ERROR', 'ARTIFACT_WRITE_FAILED'].includes(entry.code)) {
-    return retryFailedResult(stageId, entry, true);
+    const activeCaller = caller || await callerConversation(root);
+    if (activeCaller.provider !== (state.orchestrator_provider || defaultRecoveryProvider)) {
+      return { kind: 'recover', code: 'FAILED_PROVIDER_TRANSFER_UNSUPPORTED', stage_id: stageId, execution_id: entry.execution_id,
+        reason: `A recorded failure cannot be resumed from ${activeCaller.provider}; this workflow is owned by ${state.orchestrator_provider || defaultRecoveryProvider}.`,
+        next: 'Return to the recorded provider and run `node .harness/scripts/harness.mjs next --take-over` there. The failed execution was not changed.' };
+    }
+    await rebindOrchestrator(activeCaller);
+    const latest = readState();
+    const current = latest?.stages?.[stageId];
+    if (latest?.current_stage !== stageId || current?.execution_id !== entry.execution_id || current.status !== 'failed') return next();
+    return retryFailedResult(stageId, current, true);
   }
   if (process.env.HARNESS_STAGE_EXECUTION_ID || !entry?.native_managed ||
       !['running', 'failed'].includes(entry.status)) {
-    return { kind: 'recover', code: 'TAKEOVER_UNAVAILABLE', reason: 'Run takeover from the main conversation in the worktree of an interrupted native stage.', next };
+    return { kind: 'recover', code: 'TAKEOVER_UNAVAILABLE', reason: 'Run takeover from the main conversation in the worktree of an interrupted native stage.', next: nextHint };
   }
   const target = cancelCurrent ? entry.execution_id : cancelExecutionId;
   if ((cancelCurrent || target) && target !== entry.execution_id) {
@@ -490,7 +483,7 @@ function takeOver(cancelExecutionId, cancelCurrent = false) {
   return {
     kind: 'recover', code: 'TAKEOVER_REFUSED', stage_id: stageId, execution_id: entry.execution_id,
     reason: failure?.why || failure?.error || run.error || 'The interrupted stage could not be relaunched.',
-    next,
+    next: nextHint,
   };
 }
 
@@ -535,14 +528,6 @@ async function next() {
   }
   if (entry?.status === 'failed' && ['EXECUTION_ERROR', 'ARTIFACT_WRITE_FAILED'].includes(entry.code)) return retryFailedResult(stageId, entry);
   if (entry?.status === 'running') {
-    const caller = await callerConversation(root).catch(() => null);
-    if (caller?.sessionId && state.orchestrator_provider && caller.provider !== state.orchestrator_provider) {
-      return {
-        kind: 'recover', code: 'TAKEOVER_REQUIRED', stage_id: stageId,
-        reason: `This stage is running under ${state.orchestrator_provider}.`,
-        next: 'If the user explicitly requested takeover, run `node .harness/scripts/harness.mjs next --take-over`.',
-      };
-    }
     const executionId = entry.execution_id;
     const port = await loadRecoveryPort(state.orchestrator_provider);
     if (!entry.native_agent_id && port?.findUnboundWorker) {
@@ -1012,6 +997,11 @@ try {
   const caller = Boolean(readState()) && !process.env.HARNESS_STAGE_EXECUTION_ID && ['next', 'reply'].includes(command)
     ? await callerConversation(root).catch(() => null) : undefined;
   const workerCaller = caller?.sessionId && await (await loadRecoveryPort(caller.provider))?.isWorkerConversation?.({ root, sessionId: caller.sessionId });
+  const owned = caller?.sessionId ? readState() : null;
+  const ownerProvider = owned?.orchestrator_provider || defaultRecoveryProvider;
+  const foreign = owned && caller.provider !== ownerProvider;
+  const active = owned?.stages?.[owned.current_stage];
+  const ordinaryAdvance = command === 'reply' || command === 'next' && (args.length === 0 || Boolean(flag('--request')));
   if (command === 'next' && args.length === 1 && args[0] === '--review') result = reviewDetails();
   else if (caller === null || (caller && !caller.sessionId)) result = { kind: 'recover', code: 'SESSION_UNVERIFIED', reason: 'The current conversation could not be identified; workflow state was not changed.', next: 'Run `node .harness/scripts/harness.mjs next` from a verified orchestrator conversation in this worktree.' };
   else if (workerCaller) result = { kind: 'recover', code: 'WORKER_NOT_ORCHESTRATOR', reason: 'A worker conversation cannot take ownership or advance the workflow.', next: 'Return the result to the orchestrator; it must run `node .harness/scripts/harness.mjs next`.' };
@@ -1025,13 +1015,17 @@ try {
     }
   }
   else if (timing.mode !== null && readState()) result = { kind: 'recover', code: 'TIMING_REQUIRES_ONLY', reason: 'Changing timing in an existing worktree does not answer a pending workflow question.', next: 'Use `node .harness/scripts/harness.mjs next --timing on|off --timing-only` without --request.' };
+  else if (foreign && ordinaryAdvance) result = { kind: 'recover', code: 'TAKEOVER_REQUIRED', stage_id: owned.current_stage,
+    reason: `This workflow is owned by ${ownerProvider}; it was not advanced from ${caller.provider}.`,
+    next: active?.status === 'running' ? 'If the user explicitly requested takeover, run `node .harness/scripts/harness.mjs next --take-over`.'
+      : 'Return to the recorded provider and run `node .harness/scripts/harness.mjs next`.' };
   else if (command === 'next' && args.length === 2 && args[0] === '--bind-worker' && /^\/root\/[a-zA-Z0-9_-]+$/.test(args[1])) result = await bindWorker(args[1]);
-  else if (command === 'next' && args.length === 2 && args[0] === '--cancel-execution' && /^[a-z0-9-]+$/.test(args[1])) result = takeOver(args[1]);
-  else if (command === 'next' && args.length === 1 && args[0] === '--cancel-current') result = takeOver(null, true);
-  else if (command === 'next' && args.length === 1 && args[0] === '--take-over') result = takeOver();
-  else if (command === 'next' && args.length === 0) { await rebindOrchestrator(); result = await next(); }
-  else if (command === 'next' && flag('--request')) { await rebindOrchestrator(); result = (timing.mode === null ? await pendingRequest(flag('--request')) : null) ?? (readState() ? await next() : await startRequest(flag('--request'), flag('--plan-set-id'), timing.mode)); }
-  else if (command === 'reply' && (args.includes('--text') || args.includes('--revise-text'))) { await rebindOrchestrator(); result = await reply(args); }
+  else if (command === 'next' && args.length === 2 && args[0] === '--cancel-execution' && /^[a-z0-9-]+$/.test(args[1])) result = await takeOver(args[1], false, caller);
+  else if (command === 'next' && args.length === 1 && args[0] === '--cancel-current') result = await takeOver(null, true, caller);
+  else if (command === 'next' && args.length === 1 && args[0] === '--take-over') result = await takeOver(null, false, caller);
+  else if (command === 'next' && args.length === 0) { await rebindOrchestrator(caller); result = await next(); }
+  else if (command === 'next' && flag('--request')) { await rebindOrchestrator(caller); result = (timing.mode === null ? await pendingRequest(flag('--request')) : null) ?? (readState() ? await next() : await startRequest(flag('--request'), flag('--plan-set-id'), timing.mode)); }
+  else if (command === 'reply' && (args.includes('--text') || args.includes('--revise-text'))) { await rebindOrchestrator(caller); result = await reply(args); }
   else { process.stderr.write(`${USAGE}\n`); process.exit(2); }
   result = { ...guardRecover(result), conversation: conversation({ forNext: command === 'next' }), capabilities: result.kind === 'done' && result.workspace ? orchestratorCapabilities(result.workspace) : orchestratorCapabilities(root, readState()) };
   if (result.kind === 'spawn') endDispatch?.({ execution_id: result.execution_id, stage: result.stage_id });

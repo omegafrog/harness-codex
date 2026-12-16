@@ -1,3 +1,4 @@
+import { isCurrentRequirementsCarry, REQUIREMENTS_FINGERPRINT_VERSION, requirementsFingerprint, sameFingerprint } from './requirements-approval-carry.mjs';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -241,15 +242,20 @@ export async function assertRequirementsApproval({ root, state, stage, planSetId
   const fixed = state.stages?.requirements;
   const design = state.stages?.['tactical-design'];
   const { text } = await planSetDocument(root, planSetId, 'requirements.md');
+  const current = isCurrentStage(fixed) && fixed.execution_id && fixed.finished_at;
+  const stored = fixed?.requirements_fingerprint;
+  const fingerprint = stored?.version === REQUIREMENTS_FINGERPRINT_VERSION ? requirementsFingerprint(text) : null;
+  if (current && stored?.version === REQUIREMENTS_FINGERPRINT_VERSION && !sameFingerprint(stored, fingerprint)) {
+    throw new Error(`Fixed requirements document changed after requirements ${fixed.execution_id} finished; restore the verified document or rerun requirements before asking for approval.`);
+  }
   if (text === null) return; // stakeholder-analysis skipped the requirements flow.
   // A fixed document that today's requirements-fix rules would refuse is reopened before it is approved; the approval is not recorded.
   if (stage === 'tactical-design' && (!design?.execution_id || design.stale)) {
     const recheck = recheckRequirementsBeforeApproval({ root, state, planSetId });
     if (recheck.applies && !recheck.ok) throw Object.assign(new Error(`Requirements recheck required before approval: requirements ${recheck.blocked_execution_id} fixed a requirements.md that no longer passes the current requirements rules (${recheck.errors.length} error(s)), so the approval was not recorded and domain-model did not start. Run \`node .harness/scripts/harness.mjs next\`: the runner relaunches requirements with these errors as feedback. ${recheck.reason}`), { requirements_recheck: recheck });
   }
-  const current = isCurrentStage(fixed) && fixed.execution_id && fixed.finished_at;
   const carried = state.requirements_approval_carried;
-  if (current && !approval && design?.requirements_approval && carried?.basis === 'content_unchanged' && carried.to_execution === fixed.execution_id && carried.from_execution === design.requirements_approval) return;
+  if (current && !approval && design?.requirements_approval && isCurrentRequirementsCarry(carried) && carried.to_execution === fixed.execution_id && carried.from_execution === design.requirements_approval && sameFingerprint(stored, fingerprint)) return;
   if (current && !design?.stale && !approval) {
     if (design?.requirements_approval === fixed.execution_id) return;
     // Older versions did not record the approval receipt. Their first tactical-design (formerly domain-model) launch enforced the user reply.

@@ -1,13 +1,14 @@
 import './support/trusted-codex-home.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { parseBizList, readContextAllocation } from '../.harness/src/workflow/domain-model-gate.mjs';
 import { checkRequirementsDocument } from '../.harness/src/workflow/requirements-document-gate.mjs';
-import { carryRequirementsApproval, requirementsFingerprint } from '../.harness/src/workflow/requirements-approval-carry.mjs';
+import { carryRequirementsApproval, REQUIREMENTS_FINGERPRINT_VERSION, requirementsFingerprint } from '../.harness/src/workflow/requirements-approval-carry.mjs';
 import { assertRequirementsApproval } from '../.harness/src/workflow/user-inputs.mjs';
 import { carriedRequirementsApproval, finishNext } from '../.harness/src/workflow/stage-cli.mjs';
 import { consumerWorkflow } from './support/consumer-workflow.mjs';
@@ -64,7 +65,7 @@ test('a notation-only rerun carries the approval and continues to tactical-desig
   const text = document({ allocation: ['BIZ-01~03', 'BIZ-04~BIZ-06'] });
   await writeFile(join(workspace, specPath('requirements.md')), text);
   const state = await rerun(document(), text);
-  assert.deepEqual({ ...state.requirements_approval_carried, at: undefined }, { from_execution: 'requirements-1', to_execution: 'requirements-2', basis: 'content_unchanged', at: undefined });
+  assert.deepEqual({ ...state.requirements_approval_carried, at: undefined }, { from_execution: 'requirements-1', to_execution: 'requirements-2', basis: 'content_unchanged', fingerprint_version: REQUIREMENTS_FINGERPRINT_VERSION, at: undefined });
   await assert.doesNotReject(assertRequirementsApproval({ root: workspace, state, stage: 'tactical-design', planSetId }));
   const next = finishNext({ status: 'completed', code: 'OK', stageId: 'requirements', executionId: 'requirements-2', staleOrder: ['tactical-design'], requirementsApprovalCarried: carriedRequirementsApproval(state) });
   assert.match(next, /^Continue without asking/);
@@ -87,7 +88,7 @@ test('a changed INV or a BIZ moved between contexts asks for re-approval', async
 
 // An approval recorded before fingerprints existed: the approved attempt has none, so the runner reads requirements.md
 // from the commit that attempt made (resolved by its run window, never by the commit message).
-async function legacyRerun(t, { approvedText, text, commitApproved }) {
+async function legacyRerun(t, { approvedText, text, commitApproved, legacyFingerprint }) {
   const root = await mkdtemp(join(tmpdir(), 'carry-legacy-'));
   t.after(() => execFileSync('rm', ['-rf', root]));
   const g = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_DATE: '2026-12-01T09:00:30Z', GIT_COMMITTER_DATE: '2026-12-01T09:00:30Z' } });
@@ -98,7 +99,7 @@ async function legacyRerun(t, { approvedText, text, commitApproved }) {
   g('add', '.'); g('commit', '-qm', 'unrelated');
   if (commitApproved) { await writeFile(join(root, path), approvedText); g('add', '.'); g('commit', '-qm', 'any message'); }
   const state = { stages: { 'tactical-design': { status: 'completed', code: 'OK', execution_id: 'tactical-design-1', requirements_approval: 'requirements-1' } } };
-  const entry = { status: 'completed', code: 'OK', execution_id: 'requirements-2', attempts: [{ execution_id: 'requirements-1', started_at: '2026-12-01T09:00:00.000Z', finished_at: '2026-12-01T09:01:00.000Z' }] };
+  const entry = { status: 'completed', code: 'OK', execution_id: 'requirements-2', attempts: [{ execution_id: 'requirements-1', started_at: '2026-12-01T09:00:00.000Z', finished_at: '2026-12-01T09:01:00.000Z', ...(legacyFingerprint ? { requirements_fingerprint: legacyFingerprint } : {}) }] };
   await carryRequirementsApproval({ root, state, entry, text, executionId: 'requirements-2', planSetId: 'plan-1', now: '2026-12-01T10:00:00.000Z' });
   return state;
 }
@@ -120,4 +121,128 @@ test('the carry wins over the approval request that harness-context also signals
   assert.match(next, /^Continue without asking/);
   const failing = finishNext({ status: 'completed', code: 'OK', stageId: 'requirements', executionId: 'requirements-2', requirementsPresent: true, requirementsRecheck: { applies: true, ok: false, errors: [{}], notice_ko: 'x' }, requirementsApprovalCarried: carried });
   assert.match(failing, /^Do not ask for the requirements approval yet/);
+});
+
+const decision = (condition) => `
+## 6. 공통
+
+### 6.3 업무 상태·전이
+
+| 대상 | 상태 | 전이 | 조건·이벤트 |
+|---|---|---|---|
+| 게시글 | 게시됨 → 삭제됨 | 삭제 | ${condition} |
+`;
+
+test('ID-less common transition decisions and all BC ownership cells bind the approval', async () => {
+  const approved = document() + decision('작성자만 삭제 가능');
+  for (const changed of [
+    approved.replace('작성자만 삭제 가능', '운영자도 삭제 가능'),
+    approved.replace('| 게시 | INV-01 |', '| 게시 | INV-01 및 읽기 모델 소유 |'),
+    approved.replace('| 게시 | INV-01 |', '| 삭제 정책 책임 | INV-01 |'),
+    approved.replace('| 근거 | 없음 |', '| 근거 | 별도 운영 컨텍스트 |'),
+    approved.replace('SD-01 BIZ-01', 'SD-02 BIZ-01'),
+  ]) assert.equal((await rerun(approved, changed)).requirements_approval_carried, undefined);
+});
+
+test('template-shaped allocations retain the SD ownership and tolerate only list/range/row notation', async () => {
+  const approved = document({ allocation: ['BIZ-01, BIZ-02', 'BIZ-04, BIZ-05, BIZ-06'] })
+    .replace('SD-01 BIZ-01, BIZ-02', 'SD-01(BIZ-02, BIZ-01), SD-02(BIZ-03)');
+  const reordered = approved.replace('SD-01(BIZ-02, BIZ-01), SD-02(BIZ-03)', 'SD-02(BIZ-03), SD-01(BIZ-01~02)')
+    .replace(/(\| posting[^\n]*\n)(\| moderation[^\n]*\n)/, '$2$1')
+    .replace('BIZ-04, BIZ-05, BIZ-06', 'BIZ-06, BIZ-05, BIZ-04');
+  assert.ok((await rerun(approved, reordered)).requirements_approval_carried);
+  assert.equal((await rerun(approved, reordered.replace('SD-02(BIZ-03), SD-01(BIZ-01~02)', 'SD-01(BIZ-03), SD-02(BIZ-01~02)'))).requirements_approval_carried, undefined);
+  assert.equal((await rerun(approved, reordered.replace('BIZ-06, BIZ-05, BIZ-04', 'BIZ-06, BIZ-05, BIZ-04 제외'))).requirements_approval_carried, undefined);
+});
+
+test('prose, fenced examples, and unknown Markdown remain bound literally', async () => {
+  const example = '```text\n| SD | 포함 업무 | 분류 | 상태 |\n| --- | --- | --- | --- |\n| SD-01 | BIZ-01, BIZ-02 | core | fixed |\n```';
+  const approved = document() + example + '\n';
+  assert.equal((await rerun(approved, document() + example.replace('BIZ-01, BIZ-02', 'BIZ-01~02') + '\n')).requirements_approval_carried, undefined);
+  assert.ok((await rerun(approved, approved.replaceAll('\n', '\r\n'))).requirements_approval_carried);
+});
+
+test('saved legacy fingerprints are never used for equality; use approved committed text or ask again', async (t) => {
+  const approvedText = document() + decision('작성자만 삭제 가능');
+  const legacyFingerprint = { ids: {}, allocation: {}, sd: [] };
+  const changed = await legacyRerun(t, { approvedText, text: approvedText.replace('작성자만 삭제 가능', '운영자도 삭제 가능'), commitApproved: true, legacyFingerprint });
+  assert.equal(changed.requirements_approval_carried, undefined);
+  const unchanged = await legacyRerun(t, { approvedText, text: approvedText, commitApproved: true, legacyFingerprint });
+  assert.equal(unchanged.requirements_approval_carried?.fingerprint_version, REQUIREMENTS_FINGERPRINT_VERSION);
+  const unprovable = await legacyRerun(t, { approvedText, text: approvedText, commitApproved: false, legacyFingerprint });
+  assert.equal(unprovable.requirements_approval_carried, undefined);
+});
+
+test('old pending carries and documents changed after a new comparison cannot unlock approval', async (t) => {
+  const { workspace, planSetId, specPath } = await consumerWorkflow(t, '게시글 삭제');
+  const path = join(workspace, specPath('requirements.md'));
+  const approved = document() + decision('작성자만 삭제 가능');
+  await mkdir(join(path, '..'), { recursive: true });
+  await writeFile(path, approved);
+  const old = await rerun(approved, approved);
+  delete old.requirements_approval_carried.fingerprint_version;
+  assert.equal(carriedRequirementsApproval(old), null);
+  await assert.rejects(assertRequirementsApproval({ root: workspace, state: old, stage: 'tactical-design', planSetId }), /Requirements approval answer was not recorded/);
+  const current = await rerun(approved, approved);
+  assert.ok(carriedRequirementsApproval(current));
+  await writeFile(path, approved.replace('작성자만 삭제 가능', '운영자도 삭제 가능'));
+  await assert.rejects(assertRequirementsApproval({ root: workspace, state: current, stage: 'tactical-design', planSetId }), /Fixed requirements document changed/);
+});
+
+test('same-execution reuse and explicit approval refuse edits or removal after requirements finish', async (t) => {
+  const { workspace, planSetId, specPath, approveRequirements } = await consumerWorkflow(t, '게시글 삭제');
+  const path = join(workspace, specPath('requirements.md'));
+  const approved = document() + decision('작성자만 삭제 가능');
+  await mkdir(join(path, '..'), { recursive: true });
+  await writeFile(path, approved);
+  const state = await rerun(approved, approved);
+  const fixed = state.stages.requirements;
+  const design = state.stages['tactical-design'];
+  delete design.stale;
+  design.requirements_approval = fixed.execution_id;
+  const check = (approval) => assertRequirementsApproval({ root: workspace, state, stage: 'tactical-design', planSetId, approval });
+  await assert.doesNotReject(check());
+  const [, , , answer] = await approveRequirements();
+  const approval = { execution_id: fixed.execution_id, answer };
+  await assert.doesNotReject(check(approval));
+  await writeFile(path, approved.replace('작성자만 삭제 가능', '운영자도 삭제 가능'));
+  await assert.rejects(check(), /Fixed requirements document changed/);
+  await assert.rejects(check(approval), /Fixed requirements document changed/);
+  const stored = fixed.requirements_fingerprint;
+  fixed.requirements_fingerprint = { digest: stored.digest };
+  await assert.doesNotReject(check());
+  fixed.requirements_fingerprint = stored;
+  await rm(path);
+  await assert.rejects(check(), /Fixed requirements document changed/);
+});
+
+test('the installed merged requirements terminal transition carries exact content but not a changed common decision', async (t) => {
+  const { workspace, planSetId, specPath } = await consumerWorkflow(t, '게시글 삭제');
+  const path = join(workspace, specPath('requirements.md'));
+  const statePath = join(workspace, '.io/runtime/orchestrator/state.json');
+  const original = JSON.parse(await readFile(statePath, 'utf8'));
+  const installed = (name) => import(pathToFileURL(join(workspace, '.harness/src/workflow', name)).href);
+  const { recordExecutionState } = await installed('execution-state.mjs');
+  const { assertRequirementsApproval: installedAssert } = await installed('user-inputs.mjs');
+  const approved = document().replace('# 요구사항 명세', '# 요구사항 명세\n\n- 상태: fixed').replace('## 2. 업무', '## 기존 업무') + decision('작성자만 삭제 가능');
+  await mkdir(join(path, '..'), { recursive: true });
+  for (const [label, text] of [['same', approved], ['changed', approved.replace('작성자만 삭제 가능', '운영자도 삭제 가능')]]) {
+    const state = structuredClone(original);
+    state.current_stage = 'requirements';
+    state.stages.requirements = { execution_id: 'requirements-2', status: 'running', attempts: [{ execution_id: 'requirements-1', status: 'completed', code: 'OK', requirements_fingerprint: requirementsFingerprint(approved) }] };
+    state.stages['tactical-design'] = { execution_id: 'design-1', status: 'completed', code: 'OK', requirements_approval: 'requirements-1', stale: { owner_stage: 'requirements' } };
+    await writeFile(statePath, JSON.stringify(state));
+    await writeFile(path, text);
+    const input = { execution_id: 'requirements-2', skill: 'requirements', session_directory: join(workspace, '.io'), context: { stage_id: 'requirements', plan_set_id: planSetId } };
+    await recordExecutionState({ root: workspace, input, binding: { provider: 'codex', model: 'test', reasoning_effort: 'low' }, status: 'completed', code: 'OK' });
+    const recorded = JSON.parse(await readFile(statePath, 'utf8'));
+    assert.equal(recorded.stages.requirements.requirements_fingerprint.version, REQUIREMENTS_FINGERPRINT_VERSION);
+    if (label === 'same') {
+      assert.equal(recorded.requirements_approval_carried?.to_execution, 'requirements-2');
+      await assert.doesNotReject(installedAssert({ root: workspace, state: recorded, stage: 'tactical-design', planSetId }));
+    } else {
+      assert.equal(recorded.requirements_approval_carried, undefined);
+      await assert.rejects(installedAssert({ root: workspace, state: recorded, stage: 'tactical-design', planSetId }), /Requirements approval answer was not recorded/);
+    }
+  }
 });
