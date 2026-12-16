@@ -72,6 +72,58 @@ test('installed E2E telemetry switches off cleanly and counts observed roots and
   assert.deepEqual(run('0', 'off', ['--thread', 'intentionally-invalid']), { status: 'disabled' });
   await assert.rejects(readFile(reportPath('off')), { code: 'ENOENT' });
   assert.equal(run('1', 'unobserved').status, 'unavailable');
+  assert.equal(JSON.parse(await readFile(reportPath('unobserved'), 'utf8')).workflow_timing.status, 'not_recorded');
+  const runtime = join(root, '.io/runtime');
+  const orchestrator = join(runtime, 'orchestrator');
+  await mkdir(orchestrator, { recursive: true });
+  const at = (seconds) => new Date(Date.parse(now) + 1000 * seconds).toISOString();
+  const writeRows = (path, rows) => writeFile(path, rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
+  const sample = `
+    import { recordWorkflowUserWait, startWorkflowSpan } from './.harness/src/observability/workflow-timing.mjs';
+    const done = startWorkflowSpan(process.cwd(), 'ticket_readiness');
+    done({ stage: 'tactical-code' });
+    done({ stage: 'tactical-code' });
+    recordWorkflowUserWait(process.cwd(), ${JSON.stringify(at(1))}, ${JSON.stringify(at(4))}, 'requirements');
+    recordWorkflowUserWait(process.cwd(), ${JSON.stringify(at(4))}, ${JSON.stringify(at(1))}, 'requirements');
+  `;
+  const record = (enabled) => execFileSync(process.execPath, ['--input-type=module', '-e', sample], { cwd: root, env: { ...process.env, HARNESS_E2E_TELEMETRY: enabled } });
+  const spans = join(orchestrator, 'timing.jsonl');
+  record('0');
+  await assert.rejects(readFile(spans), { code: 'ENOENT' });
+  record('1');
+  const recorded = (await readFile(spans, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.deepEqual(recorded.map((row) => row.phase), ['ticket_readiness', 'user_wait']);
+  assert.equal(recorded[1].duration_ms, 3000);
+  const transitions = [
+    ['stage_started', 'first', 'running', null, 1], ['worker_bound', 'first', 'running', null, 2],
+    ['stage_finished', 'first', 'failed', 'INVALID_OUTPUT', 5], ['stage_started', 'retry', 'running', null, 6],
+    ['worker_bound', 'retry', 'running', null, 7], ['stage_finished', 'retry', 'completed', 'OK', 17],
+    ['stage_started', 'later', 'running', null, 18], ['stage_finished', 'later', 'completed', 'OK', 22],
+    ['stage_started', 'waiting', 'running', null, 23], ['stage_finished', 'waiting', 'waiting', 'USER_DECISION_REQUIRED', 25],
+  ];
+  await writeRows(join(orchestrator, 'events.jsonl'), transitions.map(([kind, execution_id, status, code, time], seq) => ({
+    kind, execution_id, status, code, at: at(time), stage: 'tactical-code', seq: seq + 1, internal: 'CANARY_PRIVATE_WORKFLOW',
+  })));
+  await writeRows(spans, [
+    { phase: 'local_runner', started_at: earlier, duration_ms: 9999 },
+    { phase: 'next_to_spawn', started_at: at(1), duration_ms: 80 },
+    { phase: 'ticket_readiness', started_at: at(1), duration_ms: 30 },
+    { phase: 'worker_boundary', event: 'SubagentStart', execution_id: 'retry', started_at: at(7) },
+    { phase: 'worker_boundary', event: 'SubagentStop', execution_id: 'retry', started_at: at(16) },
+    { phase: 'user_wait', started_at: at(25), duration_ms: 7000 },
+    { phase: 'user_wait', started_at: at(25), duration_ms: 8000 },
+  ]);
+  const attempt = join(runtime, 'executions/retry');
+  await mkdir(attempt, { recursive: true });
+  await writeRows(join(attempt, 'subagents.jsonl'), [
+    { event: 'SubagentStart', agent_id: 'review', agent_type: 'tactical_contract_reviewer', session_id: 'reviewer', recorded_at: at(10) },
+    { event: 'SubagentStop', agent_id: 'review', agent_type: 'tactical_contract_reviewer', session_id: 'reviewer', recorded_at: at(13), result: 'CANARY_PRIVATE_REVIEW' },
+  ]);
+  await writeRows(join(attempt, 'native-observations.jsonl'), [
+    { event: 'SubagentStart', agent_id: 'worker', agent_type: 'tactical_implementation_agent', session_id: 'worker', observed_at: at(7) },
+    { event: 'SubagentStop', agent_id: 'worker', agent_type: 'tactical_implementation_agent', session_id: 'worker', observed_at: at(16) },
+  ]);
+  await writeFile(join(attempt, 'feedback.json'), JSON.stringify({ gate_rejections: [{ execution_id: 'retry', instruction: 'CANARY_PRIVATE_REJECTION' }] }));
   assert.equal(run('1', 'usage', ['--thread', main, '--thread', main, '--since', now]).status, 'complete');
   const reportText = await readFile(reportPath('usage'), 'utf8');
   const report = JSON.parse(reportText);
@@ -83,7 +135,20 @@ test('installed E2E telemetry switches off cleanly and counts observed roots and
   assert.equal(report.threads[0].compactions.length, 1);
   assert.deepEqual(report.threads[1].compactions, [{ line: 3, turn_id: 'stage-turn', at: now }]);
   assert.deepEqual(report.candidates, { read: 2, missing_path: 1, search: 2, test: 2, repeated_command: 1, unchanged_agent_list: 1 });
-  assert.doesNotMatch(reportText, /CANARY_PRIVATE_PATH|CANARY_PRIVATE_SUMMARY|npm test/);
+  assert.doesNotMatch(reportText, /CANARY_PRIVATE_|npm test/);
+  const timing = report.workflow_timing;
+  assert.equal(timing.status, 'recorded');
+  assert.deepEqual(timing.durations.provider_worker, { samples: 1, total_ms: 9000, max_ms: 9000 });
+  assert.equal(timing.durations.independent_review.total_ms, 3000);
+  assert.equal(timing.durations.dispatch_to_binding.total_ms, 2000);
+  assert.equal(timing.durations.next_to_spawn.total_ms, 80);
+  assert.equal(timing.durations.ticket_readiness.total_ms, 30);
+  assert.equal(timing.durations.user_wait.total_ms, 7000);
+  assert.equal(timing.durations.local_runner.total_ms, null);
+  assert.equal(timing.stage_repeats, 3);
+  assert.equal(timing.retries_after_failure, 1);
+  assert.equal(timing.first_pass_acceptance_rate, 1 / 3);
+  assert.match(await readFile(join(root, '.io/runtime/e2e/usage/telemetry.md'), 'utf8'), /워크플로우 단계 시간/);
   assert.equal(run('1', 'partial', ['--thread', main, '--thread', missing]).status, 'partial');
   assert.equal(JSON.parse(await readFile(reportPath('partial'), 'utf8')).missing[0].thread_id, missing);
 

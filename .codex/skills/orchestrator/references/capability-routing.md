@@ -4,6 +4,8 @@ Read the matching internal GUIDE and follow its scope. For work that belongs to 
 
 | User request | Internal GUIDE |
 |---|---|
+| Explicit bounded `빠른 수정: …` / `quick fix: …` | Pass the original request to the runner; follow `capabilities.quick_fix` and the returned workflow state. |
+| Workflow timing settings | Use the orchestrator skill's start/resume options; leave pending questions and approvals open. |
 | Diagnose a bug or regression | `.harness/internal-skills/diagnosing-bugs/GUIDE.md` |
 | Prevent recurring agent or workflow mistakes | `.harness/internal-skills/correct/GUIDE.md` |
 | Maintain or recover a Harness installation (a plain update is the public `harness-update` skill) | `.harness/internal-skills/harness-maintenance/GUIDE.md` or `.harness/internal-skills/harness-recover/GUIDE.md` |

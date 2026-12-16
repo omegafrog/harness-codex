@@ -78,8 +78,23 @@ test('Harness commands infer the workspace and plan set from the worktree they r
     await codexTranscript(root, sessionId);
     const entry = spawnSync(process.execPath, [join(scripts, 'harness-context.mjs'), '--entry'], { cwd: root, env: { ...process.env, CODEX_THREAD_ID: sessionId }, encoding: 'utf8' });
     assert.equal(entry.status, 0, entry.stderr);
-    assert.equal(JSON.parse(entry.stdout).session_verified, true);
+    const entryDetails = JSON.parse(entry.stdout);
+    assert.equal(entryDetails.session_verified, true);
+    assert.deepEqual(entryDetails.capabilities.quick_fix.opt_in_prefixes, ['빠른 수정:', 'quick fix:']);
+    assert.equal(entryDetails.capabilities.workflow_timing.settings_only_flag, '--timing-only');
     assert.deepEqual(JSON.parse(await readFile(statePath, 'utf8')), runningState);
+    const preference = join(root, '.io/runtime/orchestrator/timing-preference.json');
+    await assert.rejects(readFile(preference), { code: 'ENOENT' }, 'reading capabilities does not activate timing');
+    await writeFile(preference, JSON.stringify({ schema_version: 1, worktree_id: sessionId, plan_set_id: 'set', enabled: true }));
+    const quickState = { ...runningState, current_stage: 'diagnosing-bugs', stages: { 'diagnosing-bugs': { status: 'running', execution_id: 'quick-1', quick_fix: true } } };
+    await writeFile(statePath, JSON.stringify(quickState));
+    const resumed = run(root, 'harness-context.mjs', '--entry');
+    assert.equal(resumed.status, 0, resumed.stderr);
+    const resumedCapabilities = JSON.parse(resumed.stdout).capabilities;
+    assert.equal(resumedCapabilities.quick_fix.mode, 'quick_fix');
+    assert.equal(resumedCapabilities.workflow_timing.enabled, true);
+    assert.equal(resumedCapabilities.workflow_timing.source, 'workflow');
+    assert.deepEqual(JSON.parse(await readFile(statePath, 'utf8')), quickState);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 

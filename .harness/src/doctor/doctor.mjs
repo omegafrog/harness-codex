@@ -136,6 +136,7 @@ async function inspectExecutionAssets(root, diagnostics, sourceCheckout) {
     sourceCheckout ? 'bin/harness-doctor.mjs' : '.harness/scripts/harness-doctor.mjs',
     ...['setup', 'prepare-input', 'compose-workspace', 'output-schema', 'output-format', 'context', 'native-stage', 'native-command', 'execution-state', 'agent-event', 'fresh-agent', 'write-guard', 'contract-review', 'result', 'workflow-session', 'stakeholder', 'domain', 'domain-model-check', 'design-freeze-check', 'execution-audit', 'ticket-integrate'].map((name) => `.harness/scripts/harness-${name}.mjs`),
     '.harness/src/workflow/execution-audit.mjs', '.harness/src/observability/hook-timing.mjs', '.harness/src/wrapper/review-recurrence.mjs',
+    '.harness/src/workflow/orchestrator-capabilities.mjs', '.harness/src/observability/workflow-timing.mjs',
     '.harness/src/workflow/browser-environment.mjs',
   ];
   // The orchestrator owns the stage coordination references; each installed provider copy carries them.

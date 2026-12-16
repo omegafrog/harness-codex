@@ -98,7 +98,7 @@ On a rerun, reuse decisions only when their relevant requirements, model declara
 
 이 단계는 [설계 해상도](../tactical-contract-review/references/design-granularity.md)에 머물고 나머지 세부는 구현으로 넘긴다.
 
-피드백에 `Upstream documents changed since your previous completion`(stale 재실행)이 있으면 이미 쓴 설계가 입력이다. 나열된 섹션·id와 그것을 인용하는 AS 행·호출 순서·다이어그램 행만 고치고, 나열되지 않은 섹션은 다시 쓰지 않는다(바이트 단위로 유지). 고친 곳이 다른 행과 모순되면 그 행도 함께 고친다. 통합 검토도 바뀐 부분과 그 이웃만 본다.
+피드백에 `Upstream documents changed since your previous completion`이 있으면 이미 쓴 설계를 바탕으로, 삭제된 절을 포함한 이전·새 섹션과 ID 및 그에 의존하는 AS·호출 순서·다이어그램을 확인한다. 영향이 없다고 확인한 행만 보존한다. `Upstream document scope is incomplete`가 나오거나 영향 범위를 확인할 수 없으면 관련 상류 문서와 의존 관계를 전체 확인하고 필요한 부분만 고친다.
 
 반환 전 재사용 점검(C-EXISTING 반려의 가장 흔한 원인이다): 설계에 `기존`·재사용·확장·`이미 있는`으로 이름 붙인 port·클래스·메서드·경로를 모두 모아 각각 `rg`로 한 번 검색하고 일치한 코드를 읽는다. 없거나 시그니처가 다르면 `기존`이라고 적지 말고 신규 구성요소로 고쳐 쓴다(어느 AS가 만들고 어디에 두는지 포함). 있으면 시그니처·저장 위치·호출 경로가 설계의 호출과 맞는지 확인한다. 점검한 이름과 결과는 결과 요약에 한 줄씩 적는다. 호출 경로가 이미 설계의 새 흐름으로 바뀐다고 적었다면 실제 호출 지점도 확인한다(예: 설계는 새 완료 메서드를 호출한다고 쓰는데 코드는 여전히 순차 저장을 부르는 경우는 `기존 진입점` 표에 변경 대상으로 적는다).
 

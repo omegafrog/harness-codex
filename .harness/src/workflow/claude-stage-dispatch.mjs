@@ -17,6 +17,7 @@ import { recordUnitBoundary } from './compaction-boundary.mjs';
 import { additionalRejectionsText, clipText, formatErrorsText, gateErrorsText } from './gate-rejection-clip.mjs';
 import { buildAssignment, inlineSchema } from './stage-assignment.mjs';
 import { canonicalStageId } from './worktree-stages.mjs';
+import { recordWorkflowWorkerBoundary, startWorkflowSpan, workflowTimingPreference } from '../observability/workflow-timing.mjs';
 
 import { DEAD_WORKER_FEEDBACK, DEAD_WORKER_QUIET_MS, MAX_WORKER_REPAIRS, nextLaunchPath } from './stage-worker-policy.mjs';
 export { DEAD_WORKER_FEEDBACK, DEAD_WORKER_QUIET_MS, MAX_WORKER_REPAIRS, nextLaunchPath };
@@ -96,12 +97,20 @@ function lastJson(text) {
 }
 
 export function runNative(root, args, { input } = {}) {
-  const run = spawnSync(process.execPath, [join(root, '.harness/scripts/harness-native-stage.mjs'), ...args], {
-    cwd: root, input, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 9 * 60 * 1000,
-    // HARNESS_CLAUDE_DISPATCH marks this launch as the admission hook's own, so the runner does not refuse it like a launch typed in a shell.
-    env: { ...process.env, HARNESS_PROVIDER_ID: 'claude-code', HARNESS_CLAUDE_DISPATCH: '1', HARNESS_NATIVE_ADMISSION: '', HARNESS_STAGE_EXECUTION_ID: '', HARNESS_REVIEW_EXECUTION_ID: '' },
-  });
-  return { status: run.status ?? 1, stdout: run.stdout || '', stderr: run.stderr || '', out: lastJson(run.stdout), err: lastJson(run.stderr), error: run.error };
+  const end = startWorkflowSpan(root, args[0] === 'finish' ? 'local_gate' : 'local_runner');
+  let out = null;
+  try {
+    const run = spawnSync(process.execPath, [join(root, '.harness/scripts/harness-native-stage.mjs'), ...args], {
+      cwd: root, input, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 9 * 60 * 1000,
+      // HARNESS_CLAUDE_DISPATCH marks this launch as the admission hook's own, so the runner does not refuse it like a launch typed in a shell.
+      env: { ...process.env, HARNESS_PROVIDER_ID: 'claude-code', HARNESS_CLAUDE_DISPATCH: '1', HARNESS_NATIVE_ADMISSION: '', HARNESS_STAGE_EXECUTION_ID: '', HARNESS_REVIEW_EXECUTION_ID: '' },
+    });
+    out = lastJson(run.stdout);
+    return { status: run.status ?? 1, stdout: run.stdout || '', stderr: run.stderr || '', out, err: lastJson(run.stderr), error: run.error };
+  } finally {
+    const idAt = args.indexOf('--execution-id');
+    end({ execution_id: out?.execution_id ?? (idAt >= 0 ? args[idAt + 1] : null), stage: out?.stage_id });
+  }
 }
 
 // ---- dispatch records ---------------------------------------------------------------------------------------------------
@@ -384,6 +393,7 @@ export async function admitContractReviewResume(event) {
 export async function bindStageWorker(event, directory = STAGE_DISPATCH_DIRECTORY) {
   if (event.hook_event_name !== 'SubagentStart' || event.parent_agent_id) return null;
   const root = typeof event.cwd === 'string' ? event.cwd : process.cwd();
+  const observedAt = workflowTimingPreference(root).enabled ? new Date().toISOString() : null;
   // A Codex reservation has no session id until its worker binds, so it matches by profile alone.
   const pending = readRecords(root, directory).filter((record) => record.status === 'dispatched' && (record.session_id === event.session_id || record.session_id === null) && record.agent_profile === event.agent_type);
   if (!pending.length) return null;
@@ -395,6 +405,7 @@ export async function bindStageWorker(event, directory = STAGE_DISPATCH_DIRECTOR
     throw new Error(`Could not bind ${record.execution_id} to ${event.agent_id}: ${explain(bound)}`);
   }
   await writeRecord(root, { ...record, status: 'bound', agent_id: event.agent_id, session_id: event.session_id }, directory);
+  recordWorkflowWorkerBoundary(root, event.hook_event_name, record.execution_id, observedAt);
   
   return { record, additionalContext: `Harness: you are the bound worker of stage ${record.stage_id} (execution ${record.execution_id}, agent_id ${event.agent_id}). Run Harness commands from ${root} as: node .harness/scripts/harness-native-command.mjs --root ${root} --execution-id ${record.execution_id} --agent-id ${event.agent_id} -- node .harness/scripts/<command> ... Your final message is your submission (one JSON object). ${SUBAGENT_ADVISORY}` };
 }
@@ -469,6 +480,7 @@ export async function envelopeOf(run, record) {
 export async function finishStageWorker(event, directory = STAGE_DISPATCH_DIRECTORY) {
   if (event.hook_event_name !== 'SubagentStop') return null;
   const root = typeof event.cwd === 'string' ? event.cwd : process.cwd();
+  const observedAt = workflowTimingPreference(root).enabled ? new Date().toISOString() : null;
   const save = (record) => writeRecord(root, record, directory), records = () => readRecords(root, directory);
   let record = records().find((item) => item.agent_id === event.agent_id && item.session_id === event.session_id && item.status === 'bound');
   if (!record) {
@@ -480,6 +492,7 @@ export async function finishStageWorker(event, directory = STAGE_DISPATCH_DIRECT
     delete record.envelope;
     await save(record);
   }
+  recordWorkflowWorkerBoundary(root, event.hook_event_name, record.execution_id, observedAt);
   const repair = async (reason, code, { review = false } = {}) => {
     const [count, cap] = review ? ['review_dispatches', MAX_REVIEW_DISPATCHES] : ['repairs', MAX_WORKER_REPAIRS];
     const used = record[count] || 0;

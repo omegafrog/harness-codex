@@ -6,6 +6,7 @@ import { copyFile, lstat, mkdir, open, rename, rmdir, unlink, writeFile } from '
 import { randomUUID } from 'node:crypto';
 import { assertWorkspaceTarget } from '../../.harness/src/eval/case-workspace.mjs';
 import { spawnSync } from 'node:child_process';
+import { QUICK_FIX_STAGE, assertQuickFixTestEvidence, isQuickFixRequest, quickFixResultErrors } from '../../.harness/src/workflow/quick-fix.mjs';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cliSession } from '../../.harness/src/workflow/cli-session.mjs';
@@ -15,7 +16,7 @@ import { recordExecutionState } from '../../.harness/src/workflow/execution-stat
 import { readExecutionInput, readSkillSessionJson, resolveAgentSandbox, resolveSkillBinding, stageAgentProfile, resolveWorkflowStage, validateSkillInput } from '../../.harness/src/workflow/stage-runtime.mjs';
 import { sessionOutputPath, stageExecutionPaths } from '../../.harness/src/workflow/session-output.mjs';
 import { persistAuthoredBatch, rollbackStageDocumentWrite, stageDocumentBatch, stageDocumentDrafts, unownedDraftInstruction, unownedStageDrafts, writeStageDocumentBatch } from '../../.harness/src/workflow/stage-documents.mjs';
-import { snapshotStageDocuments, unownedStageChanges } from '../../.harness/src/workflow/stage-document-ownership.mjs';
+import { snapshotStageDocuments, unownedStageChanges, quickFixWorkspaceSnapshot } from '../../.harness/src/workflow/stage-document-ownership.mjs';
 import { validateOutputFormat, writeOutputSchema } from '../../.harness/src/workflow/output-schema.mjs';
 import { writeImplementationCheckpoint } from '../../.harness/src/workflow/stage-checkpoint.mjs';
 import { legacyMergedStages, mergedStageId, preSpecOrderViolation, tacticalImplementationOrderViolation, stageCovers } from '../../.harness/src/workflow/worktree-stages.mjs';
@@ -435,6 +436,13 @@ try {
       ? (await import('../../.harness/src/workflow/requirements-json.mjs')).migrateRequirementsJson(root, planSetId) : null;
     // The finish ownership check compares the working tree against this baseline.
     snapshotStageDocuments(root, join(paths.directory, 'document-baseline.json'));
+    if (input.skill === QUICK_FIX_STAGE && isQuickFixRequest(input.scope)) {
+      // The first baseline survives retries so previous attempts' work cannot be mistaken for user changes or silently dropped.
+      const baseline = join(session, 'runtime/orchestrator/quick-fix-baseline.json');
+      await assertWorkspaceTarget(session, 'runtime/orchestrator/quick-fix-baseline.json');
+      await writeFile(baseline, JSON.stringify(quickFixWorkspaceSnapshot(root)), { flag: 'wx', mode: 0o600 })
+        .catch((error) => { if (error.code !== 'EEXIST') throw error; });
+    }
     await (await import('../../.harness/src/workflow/stage-commit.mjs')).recordUntrackedBaseline(root, input);
     // A browser stage checks its role's network, a Chromium launch and (for real zoom) a headed display before any worker
     // exists; a failure is ENVIRONMENT_UNAVAILABLE with each fix and leaves the prepared execution unstarted.
@@ -481,7 +489,7 @@ try {
       const requirementsRecheck = okRequirements ? (await import('../../.harness/src/workflow/requirements-document-gate.mjs')).recheckRequirementsBeforeApproval({ root, state: state.state || state }) : null;
       const requirementsDefaults = okRequirements ? (await import('../../.harness/src/workflow/requirements-document-gate.mjs')).requirementsDefaults({ root, planSetId: input.context?.plan_set_id }) : [];
       const designApprovalNeeded = Boolean((await import('../../.harness/src/workflow/worktree-stages.mjs')).designApprovalTarget((state.state || state).stages, stageId));
-      const replay = compactFinished({ envelope, designApprovalNeeded, stageId, executionId: id, staleOrder: stale, requirementsPresent, requirementsRecheck, requirementsDefaults, priorApprovalAt: priorRequirementsApproval(state.state || state), requirementsApprovalCarried: carriedRequirementsApproval(state.state || state), session, provider: binding.provider });
+      const replay = compactFinished({ envelope, designApprovalNeeded, quickFix: input.skill === QUICK_FIX_STAGE && isQuickFixRequest(input.scope), stageId, executionId: id, staleOrder: stale, requirementsPresent, requirementsRecheck, requirementsDefaults, priorApprovalAt: priorRequirementsApproval(state.state || state), requirementsApprovalCarried: carriedRequirementsApproval(state.state || state), session, provider: binding.provider });
       process.stdout.write(`${JSON.stringify(verbose ? { status: envelope.status, code: envelope.code, result_ref: envelope.result_ref, result: envelope.result, ...(stale?.length ? { stale_stages: stale } : {}) } : handBack(root, replay))}\n`);
       process.exit(0);
     }
@@ -792,6 +800,18 @@ try {
       await printGateError({ session, paths, executionId: id, ...details });
       process.exit(1);
     };
+    if (input.skill === QUICK_FIX_STAGE && isQuickFixRequest(input.scope)) {
+      const baseline = await readSkillSessionJson({ root, session_directory: session, path: 'runtime/orchestrator/quick-fix-baseline.json' });
+      const issues = quickFixResultErrors({ baseline, current: quickFixWorkspaceSnapshot(root), envelope: raw });
+      if (raw.status === 'completed') {
+        try {
+          await assertQuickFixTestEvidence({ executionId: id, artifacts: raw.result?.artifacts, readArtifact: (artifact) => readSkillSessionJson({ root, session_directory: session, path: artifact.path }).then(JSON.stringify) });
+        } catch (error) { issues.push(error.message); }
+      }
+      if (issues.length) await rejectDraft({ gate: 'quick_fix_scope_check', stage: input.skill,
+        errors: issues.map((message) => ({ code: 'QUICK_FIX_SCOPE', message })),
+        instruction: 'Preserve user edits. Supply the required test evidence and exact change set, or safely leave the original code untouched and submit blocked / FULL_WORKFLOW_REQUIRED.' });
+    }
     // A draft outside the stage's own documents is a worker mistake: return it to the same worker as one gate rejection.
     const rejectSubmission = (error) => rejectDraft({ gate: 'stage_document_submission_check', stage: input.skill, errors: [{ code: error.submission.code, message: error.message }],
       instruction: `${error.message}. Fix this in your draft root or result, then submit again.` });
@@ -1058,7 +1078,7 @@ try {
     const requirementsDefaults = requirementsPresent && input.skill === 'requirements' && envelope.status === 'completed' && envelope.code === 'OK'
       ? (await import('../../.harness/src/workflow/requirements-document-gate.mjs')).requirementsDefaults({ root, planSetId: input.context?.plan_set_id }) : [];
     const designApprovalNeeded = updated ? Boolean((await import('../../.harness/src/workflow/worktree-stages.mjs')).designApprovalTarget((updated.state || updated).stages, errorContext.stageId)) : true;
-    const finished = compactFinished({ envelope, designApprovalNeeded, stageId: errorContext.stageId, executionId: id, staleOrder, requirementsPresent, requirementsRecheck, requirementsDefaults, priorApprovalAt: updated ? priorRequirementsApproval(updated.state || updated) : null, requirementsApprovalCarried: updated ? carriedRequirementsApproval(updated.state || updated) : null, session, provider: binding.provider });
+    const finished = compactFinished({ envelope, designApprovalNeeded, quickFix: input.skill === QUICK_FIX_STAGE && isQuickFixRequest(input.scope), stageId: errorContext.stageId, executionId: id, staleOrder, requirementsPresent, requirementsRecheck, requirementsDefaults, priorApprovalAt: updated ? priorRequirementsApproval(updated.state || updated) : null, requirementsApprovalCarried: updated ? carriedRequirementsApproval(updated.state || updated) : null, session, provider: binding.provider });
     process.stdout.write(`${JSON.stringify(verbose ? { status: envelope.status, code: envelope.code, result_ref: envelope.result_ref, result: envelope.result, ...(staleOrder?.length ? { stale_stages: staleOrder } : {}) } : handBack(root, finished))}\n`);
   }
 } catch (error) { writeError(process.stderr, error, errorContext); process.exitCode = 2; }

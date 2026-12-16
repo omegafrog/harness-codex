@@ -1,3 +1,4 @@
+import { isQuickFixRequest } from './quick-fix.mjs';
 import { mkdir, unlink, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ensureTicketWorktrees, removeTicketWorktrees } from './ticket-batch.mjs';
@@ -183,6 +184,7 @@ async function recordTransition({ root, input, binding, status, code = null, res
     }
     const priorWorkflowStatus = previous?.prior_workflow_status ?? (input.skill === 'workflow-compose' && state.status !== 'running' ? state.status : null);
     const entry = { ...previous, ...((stage === WORKTREE_STAGE.AGGREGATE_DESIGN || stage === WORKTREE_STAGE.CONTEXT_BOUNDARY || stage === WORKTREE_STAGE.TACTICAL_DESIGN) && status === 'completed' && code === 'OK' ? { merged_duties: true } : {}), status, execution_id: input.execution_id, model: binding.model, reasoning_effort: binding.reasoning_effort, code, result_ref, result_session_directory: input.session_directory, reason, updated_at: now };
+    if (stage === WORKTREE_STAGE.DIAGNOSING_BUGS && isQuickFixRequest(input.scope)) entry.quick_fix = true;
     if (stage === WORKTREE_STAGE.TACTICAL_CODE && input.context?.requirements_revision_id) entry.requirements_revision_id = input.context.requirements_revision_id;
     if (instruction_delivery) { entry.instruction_delivery = instruction_delivery; if (instruction_delivery.phase) entry.phase = instruction_delivery.phase; }
     if (status === 'running') {
@@ -222,6 +224,8 @@ async function recordTransition({ root, input, binding, status, code = null, res
       await retainUnchangedRequirementStages({ root, state, planSetId: input.context.plan_set_id, revisionExecutionId: input.execution_id, now });
     }
     state.status = input.skill === 'workflow-compose' && status === 'completed' ? (priorWorkflowStatus || 'created') : status === 'completed' || status === 'action_required' ? 'waiting' : status;
+    // A verified quick fix has no publication, merge, or follow-on implementation step.
+    if (stage === WORKTREE_STAGE.DIAGNOSING_BUGS && isQuickFixRequest(input.scope) && status === 'completed' && code === 'OK') state.status = 'completed';
     if (status === 'action_required') entry.status = 'waiting';
     if (input.skill === 'workflow-compose' && status === 'completed') {
       state.current_stage = WORKTREE_STAGE.WORKFLOW_COMPOSE;

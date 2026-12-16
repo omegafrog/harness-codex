@@ -4,11 +4,12 @@ import { dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { loadProvider } from './providers/index.mjs';
 import { listDeclaredSkills } from './skill-declaration.mjs';
+import { QUICK_FIX_STAGE, FULL_WORKFLOW_REQUIRED } from './quick-fix.mjs';
 
 // 구현 stage만 Spec 밖 동작을 구조화해 신고한다. 과거 결과 호환을 위해 저장 스키마에서는 선택으로 둔다.
 const IMPLEMENTATION_FLOWS = new Set(['implement', 'implement-wrapper']);
-const COMMIT_REQUEST_FLOWS = new Set([...IMPLEMENTATION_FLOWS, 'tactical-code']);
-const STATUS_CODE_DESCRIPTION = 'Keep status and code paired: completed=OK; action_required=REVIEW_REQUIRED|SPEC_REVISION_REQUIRED|PLAN_REVISION_REQUIRED|IMPLEMENTATION_REVISION_REQUIRED|USER_DECISION_REQUIRED; blocked=ENVIRONMENT_UNAVAILABLE|PERMISSION_REQUIRED|DEPENDENCY_INCOMPLETE|INPUT_MISSING|MODEL_BINDING_UNAVAILABLE; failed=EXECUTION_ERROR|INVALID_INPUT|ARTIFACT_WRITE_FAILED; cancelled=CANCELLED. Envelope and result status/code must match.';
+const COMMIT_REQUEST_FLOWS = new Set([...IMPLEMENTATION_FLOWS, 'tactical-code', QUICK_FIX_STAGE]);
+const STATUS_CODE_DESCRIPTION = 'Keep status and code paired: completed=OK; action_required=REVIEW_REQUIRED|SPEC_REVISION_REQUIRED|PLAN_REVISION_REQUIRED|IMPLEMENTATION_REVISION_REQUIRED|USER_DECISION_REQUIRED; blocked=ENVIRONMENT_UNAVAILABLE|PERMISSION_REQUIRED|DEPENDENCY_INCOMPLETE|FULL_WORKFLOW_REQUIRED (quick fix only)|INPUT_MISSING|MODEL_BINDING_UNAVAILABLE; failed=EXECUTION_ERROR|INVALID_INPUT|ARTIFACT_WRITE_FAILED; cancelled=CANCELLED. Envelope and result status/code must match.';
 
 function addStatusCodeDescription(schema) {
   schema.properties.status.description = STATUS_CODE_DESCRIPTION;
@@ -36,6 +37,11 @@ export async function writeOutputSchema({ root, input, prefix, path, provider = 
   if (result.questions) result.questions.items = JSON.parse(await readFile(join(directory, 'question.schema.json'), 'utf8'));
   delete result.execution_id;
   schema.properties.result.required = schema.properties.result.required.filter((key) => key !== 'execution_id');
+  if (flow !== QUICK_FIX_STAGE) {
+    for (const target of [schema.properties, result]) if (target.code?.enum) {
+      target.code.enum = target.code.enum.filter((code) => code !== FULL_WORKFLOW_REQUIRED);
+    }
+  }
   delete result.commit_sha;
   if (IMPLEMENTATION_FLOWS.has(flow)) {
     schema.properties.result.required.push('unplanned_additions', 'commit_request');

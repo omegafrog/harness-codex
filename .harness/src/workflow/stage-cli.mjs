@@ -320,8 +320,10 @@ const revisionShowStep = (code, stageId) => `${stageId ? `${stageId} returned` :
 // Stages whose completion runs on to the next stage without a per-stage approval (tactical design/implementation, discover before requirements).
 export const continuesWithoutApproval = (stageId) => TACTICAL_DESIGN_STAGES.includes(stageId) || ['interface', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data'].includes(stageId) || (REQUIREMENTS_STAGES.includes(stageId) && stageId !== 'requirements');
 
-export function finishNext({ status, code, stageId, executionId, ownerStage = null, staleOrder = null, requirementsPresent = true, requirementsRecheck = null, requirementsDefaults = [], priorApprovalAt = null, requirementsApprovalCarried = null, designApprovalNeeded = true, designBlocker = null, provider = 'codex', staleResult = false, hasQuestions = false }) {
+export function finishNext({ status, code, stageId, executionId, ownerStage = null, staleOrder = null, requirementsPresent = true, requirementsRecheck = null, requirementsDefaults = [], priorApprovalAt = null, requirementsApprovalCarried = null, designApprovalNeeded = true, designBlocker = null, provider = 'codex', staleResult = false, hasQuestions = false, quickFix = false }) {
   const call = (stage, extra = '') => stageCall(provider, stage, extra);
+  if (quickFix && stageId === 'diagnosing-bugs' && status === 'completed' && code === 'OK') return 'Quick fix complete. Report the actual scoped verification; do not publish, push, merge, or start another stage.';
+  if (stageId === 'diagnosing-bugs' && status === 'blocked' && code === 'FULL_WORKFLOW_REQUIRED') return 'The current change needs the standard workflow. Run node .harness/scripts/harness.mjs next to begin discovery without bypassing its approvals.';
   const approvalReply = `Only after the user's own approval, in any wording, pass their reply verbatim as an approval: ${answerCall(provider, 'approve')}. ${REPLY_INTENT_NOTE}`;
   if (status === 'blocked' && code === 'DEPENDENCY_INCOMPLETE' && stageId === 'frontend-visual-review' && (!ownerStage || ownerStage === 'frontend-implementation')) return `The visual review found implementation defects. Run the frontend correction for the same ticket: ${call('frontend-implementation', "--plan <ticket-id> --feedback '<visual review findings>'")}. The correction receives the persisted review result; after it completes, rerun frontend-visual-review. Do not ask the user or use --reopen-for.`;
   if (status === 'blocked' && code === 'DEPENDENCY_INCOMPLETE' && ['interface', 'tactical-ui'].includes(stageId) && (!ownerStage || ownerStage === FRONTEND_DESIGN_OWNER)) return frontendDesignHandoffNext(call);
@@ -362,14 +364,14 @@ export function finishNext({ status, code, stageId, executionId, ownerStage = nu
   return `Resolve ${executionId} per the orchestrator skill.`;
 }
 
-export function compactFinished({ envelope, stageId, executionId, staleOrder = null, requirementsPresent = true, requirementsRecheck = null, requirementsDefaults = [], priorApprovalAt = null, requirementsApprovalCarried = null, designApprovalNeeded = true, resultPath = null, session = null, provider = 'codex' }) {
+export function compactFinished({ envelope, stageId, executionId, staleOrder = null, requirementsPresent = true, requirementsRecheck = null, requirementsDefaults = [], priorApprovalAt = null, requirementsApprovalCarried = null, designApprovalNeeded = true, resultPath = null, session = null, provider = 'codex', quickFix = false }) {
   return {
     status: envelope.status,
     code: envelope.code,
     execution_id: executionId,
     result_ref: envelope.result_ref,
     result: compactResult(envelope.result, { session }),
-    next: finishNext({ status: envelope.status, code: envelope.code, stageId, executionId, ownerStage: envelope.result?.owner_stage || null, staleOrder, requirementsPresent, requirementsRecheck, requirementsDefaults, priorApprovalAt, requirementsApprovalCarried, designApprovalNeeded, provider, hasQuestions: Boolean(envelope.result?.questions?.length) }),
+    next: finishNext({ status: envelope.status, code: envelope.code, stageId, executionId, ownerStage: envelope.result?.owner_stage || null, staleOrder, requirementsPresent, requirementsRecheck, requirementsDefaults, priorApprovalAt, requirementsApprovalCarried, designApprovalNeeded, provider, quickFix, hasQuestions: Boolean(envelope.result?.questions?.length) }),
     ...(requirementsDefaults.length && !(requirementsRecheck?.applies && !requirementsRecheck.ok) ? { defaults_ko: requirementsDefaults } : {}),
   };
 }

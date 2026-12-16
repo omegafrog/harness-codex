@@ -14,13 +14,14 @@ import { providerAgents, tierSettingKeys } from './agent-config.mjs';
 import { readSkillDeclaration } from './skill-declaration.mjs';
 import { parseWorktreeRecord, resolveExecutionWorkspace } from './worktrees.mjs';
 import { currentTacticalDesignPath } from './worktree-stages.mjs';
+import { QUICK_FIX_STAGE, FULL_WORKFLOW_REQUIRED, assertQuickFixTestEvidence, isQuickFixRequest } from './quick-fix.mjs';
 
 const SCHEMAS = '.harness/schemas';
 const execFileAsync = promisify(execFile);
 const CODES = {
   completed: ['OK'],
   action_required: ['REVIEW_REQUIRED', 'SPEC_REVISION_REQUIRED', 'PLAN_REVISION_REQUIRED', 'IMPLEMENTATION_REVISION_REQUIRED', 'USER_DECISION_REQUIRED'],
-  blocked: ['ENVIRONMENT_UNAVAILABLE', 'PERMISSION_REQUIRED', 'DEPENDENCY_INCOMPLETE', 'INPUT_MISSING', 'MODEL_BINDING_UNAVAILABLE'],
+  blocked: ['ENVIRONMENT_UNAVAILABLE', 'PERMISSION_REQUIRED', 'DEPENDENCY_INCOMPLETE', FULL_WORKFLOW_REQUIRED, 'INPUT_MISSING', 'MODEL_BINDING_UNAVAILABLE'],
   failed: ['EXECUTION_ERROR', 'INVALID_INPUT', 'ARTIFACT_WRITE_FAILED'],
   cancelled: ['CANCELLED'],
 };
@@ -371,6 +372,14 @@ export async function validateSkillReturn({ root, input, envelope, reopening = f
   }
   validate(schemaResult, resultSchema);
   for (const key of ['execution_id', 'skill', 'status', 'code']) requireValue(result[key] === envelope[key], `Result ${key} mismatch`);
+  if (envelope.code === FULL_WORKFLOW_REQUIRED) {
+    requireValue(input.skill === QUICK_FIX_STAGE && isQuickFixRequest(input.scope) && !result.commit_request && !result.questions?.length && !result.review_request,
+      'Only an uncommitted quick-fix scope assessment may escalate to the standard workflow');
+  }
+  if (input.skill === QUICK_FIX_STAGE && isQuickFixRequest(input.scope) && envelope.status === 'completed') {
+    await assertQuickFixTestEvidence({ executionId: input.execution_id, artifacts: result.artifacts,
+      readArtifact: (artifact) => readReference(root, artifact, session, controlSession) });
+  }
   for (const reference of result.artifacts) await readReference(root, reference, session, controlSession, true);
   if (input.skill === 'e2e-test' && envelope.status === 'completed') {
     const requests = input.input_refs.filter((item) => item.kind === 'approved_e2e_request');

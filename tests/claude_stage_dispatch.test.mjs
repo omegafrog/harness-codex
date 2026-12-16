@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { explainError, finishNext, priorRequirementsApproval, withDispatchHint } from '../.harness/src/workflow/stage-cli.mjs';
 import { envelopeOf, extractSubmission, inlineSchema, parseStageCall, shellSplit, unfinishedTranscriptSubagents } from '../.harness/src/workflow/claude-stage-dispatch.mjs';
+import { setWorkflowTimingPreference } from '../.harness/src/observability/workflow-timing.mjs';
 import { GATE_ERROR_CODES } from '../.harness/src/workflow/gate-error.mjs';
 import { parseYaml } from '../.harness/src/eval/yaml.mjs';
 import { consumerWorkflow, stakeholderAnalysisDocument } from './support/consumer-workflow.mjs';
@@ -28,11 +29,12 @@ async function claudeUserSays(flow, text) {
   await writeFile(join(config, 'projects/p', `${sessionId}.jsonl`), JSON.stringify({ type: 'user', sessionId, cwd: await realpath(flow.workspace), timestamp: new Date().toISOString(), message: { role: 'user', content: text } }) + '\n', { flag: 'a' });
 }
 
-async function claudeFlow(t) {
+async function claudeFlow(t, { telemetry = false } = {}) {
   const flow = await consumerWorkflow(t, REQUEST, { provider: 'claude-code' });
   const { workspace } = flow;
+  if (telemetry) setWorkflowTimingPreference(workspace, 'on');
   const { session_id: session } = JSON.parse(await readFile(join(workspace, '.io/worktree.json'), 'utf8')).agent_sessions.orchestrator;
-  const run = (script, event, env = {}) => spawnSync(process.execPath, [join(workspace, script)], { cwd: workspace, input: JSON.stringify({ session_id: session, cwd: workspace, ...event }), encoding: 'utf8', env: { ...process.env, ...env } });
+  const run = (script, event, env = {}) => spawnSync(process.execPath, [join(workspace, script)], { cwd: workspace, input: JSON.stringify({ session_id: session, cwd: workspace, ...event }), encoding: 'utf8', env: { ...process.env, ...(telemetry ? { HARNESS_E2E_TELEMETRY: '0' } : {}), ...env } });
   const json = (result) => result.stdout.trim() ? JSON.parse(result.stdout) : null;
   let counter = 0;
   const hooks = {
@@ -64,6 +66,25 @@ async function claudeFlow(t) {
   return { ...flow, session, hooks, state, outputPath, finalMessage };
 }
 const executionOf = (prompt) => /execution_id: (\S+)/.exec(prompt)[1];
+
+test('timing captures a stage worker stop before local finalization makes the execution terminal', async (t) => {
+  const flow = await claudeFlow(t, { telemetry: true });
+  const { workspace, hooks, specPath } = flow;
+  const launch = hooks.admit('harness-stage: discover');
+  assert.equal(launch.decision, 'allow', launch.reason);
+  const id = executionOf(launch.updated.prompt);
+  const start = hooks.start('telemetry-worker');
+  assert.equal(start.status, 0, start.stderr);
+  const message = await flow.finalMessage('discover', id, SKIPPED(specPath('stakeholder-analysis.md')));
+  const stop = hooks.stop('telemetry-worker', message);
+  assert.equal(stop.status, 0, stop.stderr);
+  assert.equal((await flow.state()).stages.discover.status, 'completed');
+  const timing = (await readFile(join(workspace, '.io/runtime/orchestrator/timing.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
+  const boundaries = timing.filter((entry) => entry.phase === 'worker_boundary' && entry.execution_id === id);
+  assert.deepEqual(boundaries.map(({ event }) => event), ['SubagentStart', 'SubagentStop']);
+  const gate = timing.find((entry) => entry.phase === 'local_gate' && entry.execution_id === id);
+  assert.ok(gate && Date.parse(gate.started_at) >= Date.parse(boundaries[1].started_at), 'finish is measured separately from the work up to the Stop hook');
+});
 
 test('the stage call line is parsed: stage and options, @body for long text, answer for the reply', () => {
   assert.deepEqual(shellSplit(`a --b 'c d' "e \\"f\\""`), ['a', '--b', 'c d', 'e "f"']);

@@ -7,22 +7,31 @@ import { dirname, join } from 'node:path';
 import { DOCUMENT_STAGES, isStageDocumentTarget } from './stage-documents.mjs';
 import { TACTICAL_DESIGN_STAGES } from './worktree-stages.mjs';
 
-function changedFiles(root) {
-  const result = spawnSync('git', ['status', '--porcelain=v1', '-z', '--untracked-files=all'], { cwd: root, encoding: 'utf8' });
-  if (result.status !== 0) return {};
+function changedFiles(root, { strict = false } = {}) {
+  const result = spawnSync('git', ['status', '--porcelain=v1', '-z', '--untracked-files=all', ...(strict ? ['--no-renames'] : [])], { cwd: root, encoding: 'utf8' });
+  if (result.status !== 0) {
+    if (strict) throw new Error('Quick-fix workspace changes could not be inspected');
+    return {};
+  }
   const files = {};
   const entries = result.stdout.split('\0');
   for (let i = 0; i < entries.length; i += 1) {
     const entry = entries[i];
     if (entry.length < 4) continue;
-    if (/^[RC]/.test(entry)) i += 1; // the rename source follows as its own entry
+    if (!strict && /^[RC]/.test(entry)) i += 1; // the rename source follows as its own entry
     const path = entry.slice(3);
     if (path.startsWith('.io/')) continue;
     let hash = 'deleted';
     try { hash = createHash('sha256').update(readFileSync(join(root, path))).digest('hex'); } catch { /* deleted or unreadable */ }
-    files[path] = hash;
+    files[path] = strict ? entry.slice(0, 2) + ':' + hash : hash;
   }
   return files;
+}
+
+export function quickFixWorkspaceSnapshot(root) {
+  const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' });
+  if (head.status !== 0 || !/^[a-f0-9]{40}$/.test(head.stdout.trim())) throw new Error('Quick-fix baseline commit could not be inspected');
+  return { head: head.stdout.trim(), files: changedFiles(root, { strict: true }) };
 }
 
 export function snapshotStageDocuments(root, baselinePath) {
