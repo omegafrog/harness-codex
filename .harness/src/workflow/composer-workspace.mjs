@@ -7,8 +7,10 @@ import { recordExecutionState } from './execution-state.mjs';
 import { assertSingleProvider, parseWorkflowBinding } from './providers/index.mjs';
 import { parseYaml } from '../eval/yaml.mjs';
 import { isHarnessUpdateRequest } from './request-routing.mjs';
+import { setWorkflowTimingPreference } from '../observability/workflow-timing.mjs';
 
-export async function createComposerWorkspace({ root, plan_set_id, request, execution_id, orchestrator_session_id = null, orchestrator_provider = null, workflow_binding = null }) {
+export async function createComposerWorkspace({ root, plan_set_id, request, execution_id, orchestrator_session_id = null, orchestrator_provider = null, workflow_binding = null, workflow_timing = null }) {
+  if (workflow_timing !== null && !['on', 'off'].includes(workflow_timing)) throw new Error('Expected timing on or off');
   if (typeof request !== 'string' || !request.trim()) throw new Error('Initial request is required');
   if (isHarnessUpdateRequest(request)) throw new Error('Harness update is maintenance: use .harness/internal-skills/harness-maintenance/GUIDE.md; do not create a workflow');
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(execution_id || '')) throw new Error('Execution ID is required');
@@ -23,6 +25,7 @@ export async function createComposerWorkspace({ root, plan_set_id, request, exec
     ? await adoptWorkflowWorktree({ workspace_root: root, feature_name: plan_set_id, workflow_binding })
     : await createWorkflowWorktree({ workspace_root: root, feature_name: plan_set_id, workflow_binding });
   try {
+    if (workflow_timing !== null) setWorkflowTimingPreference(record.workspace, workflow_timing);
     const storedInput = {
       schema_version: 1, execution_id, skill: 'workflow-compose', scope: request, input_refs: [],
       context: { worktree_ref: join(record.session_directory, 'worktree.json'), stage_id: 'workflow-compose', ...(orchestrator_session_id ? { orchestrator_session_id, orchestrator_provider } : {}) },

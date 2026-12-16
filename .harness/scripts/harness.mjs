@@ -27,12 +27,13 @@ import { callerConversation, defaultRecoveryProvider, loadRecoveryPort } from '.
 import { readExecutionInput } from '../src/workflow/stage-runtime.mjs';
 import { sessionOutputPath } from '../src/workflow/session-output.mjs';
 import { canRetryLegacyPreflight } from '../src/workflow/preflight-recovery.mjs';
-import { recordWorkflowUserWait, startWorkflowSpan } from '../src/observability/workflow-timing.mjs';
+import { parseWorkflowTimingOptions, recordWorkflowUserWait, setWorkflowTimingPreference, startWorkflowSpan } from '../src/observability/workflow-timing.mjs';
 import { QUICK_FIX_STAGE, isQuickFixRequest, quickFixNeedsFullFlow, quickFixOutcome } from '../src/workflow/quick-fix.mjs';
+import { orchestratorCapabilities } from '../src/workflow/orchestrator-capabilities.mjs';
 
 const USAGE = `Usage: node .harness/scripts/harness.mjs next [--review | --take-over | --cancel-current | --cancel-execution <execution-id> | --request '<verbatim>' [--plan-set-id <slug>]] | reply --text '<verbatim>' (--intent approve|recommended|unblock|ui_apply|ui_hold | --choices '[{"question_id":"<id>","option_id":"<id>"}]') | reply --revise-text '<verbatim>' --revise-stage <stage-id>`;
 const HELP = {
-  next: `${USAGE}\n\nFor a Codex spawn, call spawn_agent with fork_turns none and the supplied prompt, model and effort. Immediately run next --bind-worker <returned-worker-path>; pass its assignment_path and receive_command to that worker with followup_task, then wait. If a worker was already spawned but not bound, bind that same worker; do not spawn another. If worker retries are exhausted, there is no pending question: after the user requests resumption, use next --take-over. The runner checks whether the previous worker has ended before launching again. A refused takeover must not be bypassed.`,
+  next: `${USAGE}\n\nTiming: next --request '<verbatim>' --timing on|off sets timing for a new workflow worktree. Inside an existing workflow, next --timing on|off --timing-only changes timing without advancing or answering anything. Timing defaults off.\n\nFor a Codex spawn, call spawn_agent with fork_turns none and the supplied prompt, model and effort. Immediately run next --bind-worker <returned-worker-path>; pass its assignment_path and receive_command to that worker with followup_task, then wait. If a worker was already spawned but not bound, bind that same worker; do not spawn another. If worker retries are exhausted, there is no pending question: after the user requests resumption, use next --take-over. The runner checks whether the previous worker has ended before launching again. A refused takeover must not be bypassed.`,
   reply: `${USAGE}\n\nreply --text answers a currently pending question; use its declared intent or choices. When no question is pending, it does not apply the user's words. To request a change to a finished stage, use the existing reply --revise-text <verbatim> --revise-stage <stage-id> path; the runner verifies the user reply and stage state.`,
 };
 const NATIVE = join(dirname(fileURLToPath(import.meta.url)), 'harness-native-stage.mjs');
@@ -418,11 +419,11 @@ function batchInstruction(stageId, index, total, batch, shown) {
 const WORKTREE_CHOICE = 'WORKTREE_CHOICE';
 const MAX_WORKTREE_OPTIONS = 3;
 
-async function compose(request, planSetId) {
+async function compose(request, planSetId, timing = null) {
   const caller = await callerConversation(root).catch(() => null);
   if (!caller?.sessionId) return recover('NO_WORKFLOW', 'The orchestrator session id is unknown, so the workflow cannot be composed.', 'Tell the user the workflow could not start; when they want to retry, run `node .harness/scripts/harness.mjs next`.');
   const script = join(dirname(fileURLToPath(import.meta.url)), 'harness-compose-workspace.mjs');
-  const run = spawnSync(process.execPath, [script, '--root', root, '--execution-id', `compose-${Date.now()}`, '--plan-set-id', planSetId || 'workflow', '--request', request, '--orchestrator-provider', caller.provider || defaultRecoveryProvider, '--orchestrator-session-id', caller.sessionId], { cwd: root, encoding: 'utf8', env: process.env });
+  const run = spawnSync(process.execPath, [script, '--root', root, '--execution-id', `compose-${Date.now()}`, '--plan-set-id', planSetId || 'workflow', '--request', request, '--orchestrator-provider', caller.provider || defaultRecoveryProvider, '--orchestrator-session-id', caller.sessionId, ...(timing === null ? [] : ['--timing', timing])], { cwd: root, encoding: 'utf8', env: process.env });
   let out = null;
   try { out = JSON.parse(run.stdout.trim().split('\n').pop()); } catch { /* not JSON */ }
   if (run.status !== 0 || !out?.workspace) return recover('COMPOSE_FAILED', (run.stderr || run.stdout || '').trim().slice(-2000));
@@ -431,16 +432,16 @@ async function compose(request, planSetId) {
 
 const workspaceDone = (workspace, planSetId = null) => ({ kind: 'done', workspace, ...(planSetId ? { plan_set_id: planSetId } : {}), instruction: `Tell the user in Korean that the workflow is at ${workspace}; they continue it by starting the orchestrator with that directory as cwd (cd ${workspace}). Stop here.` });
 
-async function startRequest(request, planSetId) {
+async function startRequest(request, planSetId, timing = null) {
   const pending = readJson(pendingPath);
-  if (pending?.code === WORKTREE_CHOICE) return { kind: 'ask', ...pending };
+  if (pending?.code === WORKTREE_CHOICE) return timing !== null && pending.request === request ? ask({ ...pending, timing }) : { kind: 'ask', ...pending };
   const { inspectStartupState } = await import('../src/workflow/startup-state.mjs');
   const observed = await inspectStartupState({ workspaceRoot: root }).catch(() => null);
   const same = (observed?.linked_worktrees || []).filter((item) => !item.current && String(item.request ?? '').trim() === request.trim()).slice(0, MAX_WORKTREE_OPTIONS);
-  if (!same.length) return compose(request, planSetId);
+  if (!same.length) return compose(request, planSetId, timing);
   const worktrees = Object.fromEntries(same.map((item, index) => [`worktree-${index + 1}`, item.workspace_root]));
   return ask({
-    stage_id: null, code: WORKTREE_CHOICE, request, plan_set_id: planSetId || null,
+    stage_id: null, code: WORKTREE_CHOICE, request, plan_set_id: planSetId || null, ...(timing === null ? {} : { timing }),
     summary: '같은 요청으로 만든 workflow worktree가 이미 있습니다.',
     questions: [{ question_id: 'worktree-choice', title: '새 workflow를 시작할까요, 기존 worktree에서 이어갈까요?', options: [{ id: 'new', label: '새 workflow 시작' }, ...same.map((item, index) => ({ id: `worktree-${index + 1}`, label: `기존 worktree 이어가기: ${item.workspace_root}${item.current_stage ? ` (${item.current_stage})` : ''}` }))] }],
     worktrees,
@@ -454,7 +455,9 @@ async function replyWorktreeChoice(asked, args) {
   if (choice !== 'new' && !asked.worktrees?.[choice]) return recover('REPLY_INTENT_REQUIRED', `The worktree choice takes --intent new or one of ${Object.keys(asked.worktrees || {}).join(', ')}.`, 'Ask the user again, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent <option id>`.');
   writeLastReply({ at: new Date().toISOString(), asked, reply: declared, handled_as: { status: choice === 'new' ? 'compose' : 'existing_worktree', stage_id: null } });
   try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ }
-  return choice === 'new' ? compose(asked.request, asked.plan_set_id) : workspaceDone(asked.worktrees[choice]);
+  if (choice === 'new') return compose(asked.request, asked.plan_set_id, asked.timing ?? null);
+  const result = workspaceDone(asked.worktrees[choice]);
+  return asked.timing ? { ...result, instruction: result.instruction + ` If the user explicitly requested timing ${asked.timing}, apply it from that worktree using next --timing ${asked.timing} --timing-only; this command did not change the existing worktree.` } : result;
 }
 
 function takeOver(cancelExecutionId, cancelCurrent = false) {
@@ -992,7 +995,11 @@ function guardRecover(result) {
 }
 
 try {
-  const [command, ...args] = process.argv.slice(2);
+  const [command, ...rawArgs] = process.argv.slice(2);
+  let timing;
+  try { timing = command === 'next' ? parseWorkflowTimingOptions(rawArgs) : { args: rawArgs, mode: null, timingOnly: false }; }
+  catch (error) { process.stderr.write(error.message + '\n'); process.exit(2); }
+  const { args } = timing;
   const endDispatch = command === 'next' ? startWorkflowSpan(root, 'next_to_spawn') : null;
   if (command === '--help' || (['next', 'reply'].includes(command) && args.length === 1 && args[0] === '--help')) {
     process.stdout.write(`${command === '--help' ? `${HELP.next}\n\n${HELP.reply}` : HELP[command]}\n`);
@@ -1008,15 +1015,25 @@ try {
   if (command === 'next' && args.length === 1 && args[0] === '--review') result = reviewDetails();
   else if (caller === null || (caller && !caller.sessionId)) result = { kind: 'recover', code: 'SESSION_UNVERIFIED', reason: 'The current conversation could not be identified; workflow state was not changed.', next: 'Run `node .harness/scripts/harness.mjs next` from a verified orchestrator conversation in this worktree.' };
   else if (workerCaller) result = { kind: 'recover', code: 'WORKER_NOT_ORCHESTRATOR', reason: 'A worker conversation cannot take ownership or advance the workflow.', next: 'Return the result to the orchestrator; it must run `node .harness/scripts/harness.mjs next`.' };
+  else if (timing.mode !== null && process.env.HARNESS_STAGE_EXECUTION_ID) result = { kind: 'recover', code: 'WORKER_NOT_ORCHESTRATOR', reason: 'Stage workers cannot change workflow timing.', next: 'Only the user-directed orchestrator may set timing with `node .harness/scripts/harness.mjs next --timing on|off --timing-only`.' };
+  else if (timing.timingOnly) {
+    if (!caller?.sessionId || !readState()) result = { kind: 'recover', code: 'TIMING_REQUIRES_WORKFLOW', reason: 'Timing-only changes require a verified conversation in an active workflow worktree.', next: 'Enter the workflow worktree, then run `node .harness/scripts/harness.mjs next --timing on|off --timing-only`.' };
+    else {
+      const { resolveExecutionWorkspace } = await import('../src/workflow/worktrees.mjs');
+      await resolveExecutionWorkspace(root);
+      result = { kind: 'timing', timing: setWorkflowTimingPreference(root, timing.mode), instruction: 'Report the changed timing preference to the user. This did not continue the workflow, record an answer, or launch a worker.' };
+    }
+  }
+  else if (timing.mode !== null && readState()) result = { kind: 'recover', code: 'TIMING_REQUIRES_ONLY', reason: 'Changing timing in an existing worktree does not answer a pending workflow question.', next: 'Use `node .harness/scripts/harness.mjs next --timing on|off --timing-only` without --request.' };
   else if (command === 'next' && args.length === 2 && args[0] === '--bind-worker' && /^\/root\/[a-zA-Z0-9_-]+$/.test(args[1])) result = await bindWorker(args[1]);
   else if (command === 'next' && args.length === 2 && args[0] === '--cancel-execution' && /^[a-z0-9-]+$/.test(args[1])) result = takeOver(args[1]);
   else if (command === 'next' && args.length === 1 && args[0] === '--cancel-current') result = takeOver(null, true);
   else if (command === 'next' && args.length === 1 && args[0] === '--take-over') result = takeOver();
   else if (command === 'next' && args.length === 0) { await rebindOrchestrator(); result = await next(); }
-  else if (command === 'next' && flag('--request')) { await rebindOrchestrator(); result = (await pendingRequest(flag('--request'))) ?? (readState() ? await next() : await startRequest(flag('--request'), flag('--plan-set-id'))); }
+  else if (command === 'next' && flag('--request')) { await rebindOrchestrator(); result = (timing.mode === null ? await pendingRequest(flag('--request')) : null) ?? (readState() ? await next() : await startRequest(flag('--request'), flag('--plan-set-id'), timing.mode)); }
   else if (command === 'reply' && (args.includes('--text') || args.includes('--revise-text'))) { await rebindOrchestrator(); result = await reply(args); }
   else { process.stderr.write(`${USAGE}\n`); process.exit(2); }
-  result = { ...guardRecover(result), conversation: conversation({ forNext: command === 'next' }) };
+  result = { ...guardRecover(result), conversation: conversation({ forNext: command === 'next' }), capabilities: result.kind === 'done' && result.workspace ? orchestratorCapabilities(result.workspace) : orchestratorCapabilities(root, readState()) };
   if (result.kind === 'spawn') endDispatch?.({ execution_id: result.execution_id, stage: result.stage_id });
   process.stdout.write(`${JSON.stringify(result)}\n`);
 } catch (error) {

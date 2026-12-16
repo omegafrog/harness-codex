@@ -14,13 +14,20 @@ main_session: true
 
 Harness 원본 자체의 수정 요청도 활성 workflow보다 우선하며 현재 checkout에서 직접 처리한다. 기존 대기 질문의 답으로 해석하거나 workflow를 임의로 진행하지 않는다.
 
-신규 요청이나 재개 시 현재 디렉터리에서 `node .harness/scripts/harness-context.mjs --entry`를 실행한다. 사용자가 기존 workflow의 worktree를 명시하거나 연결된 세션으로 지정하면 그 worktree에서 같은 명령을 실행한다. 주 대화의 실제 신원이 확인되면 대화를 처음 연 디렉터리가 달라도 해당 worktree에서 재개한다. 맞는 `next`가 있으면 우선한다. 출력에 `pending_ask`가 있으면 이번 사용자 턴 문장이 그 질문의 답이므로 요청을 다시 묻지 말고 원문 그대로 `node .harness/scripts/harness.mjs next --request '<사용자 메시지>'`로 넘긴다. 필요한 세션이 `session_verified: false`이면 대화를 확인할 수 없다고 알리고 멈춘다.
+신규 요청이나 재개 시 현재 디렉터리에서 `node .harness/scripts/harness-context.mjs --entry`를 실행한다. 사용자가 기존 workflow의 worktree를 명시하거나 연결된 세션으로 지정하면 그 worktree에서 같은 명령을 실행한다. 주 대화의 실제 신원이 확인되면 대화를 처음 연 디렉터리가 달라도 해당 worktree에서 재개한다. 아래 옵션 요청을 먼저 구분하고, 그 외에는 맞는 `next`를 우선한다. 출력에 `pending_ask`가 있고 이번 사용자 턴이 실제 답일 때만 요청을 다시 묻지 말고 원문 그대로 `node .harness/scripts/harness.mjs next --request '<사용자 메시지>'`로 넘긴다. 필요한 세션이 `session_verified: false`이면 대화를 확인할 수 없다고 알리고 멈춘다.
 
 사용자가 활성 workflow의 특정 단계를 다시 열거나 수정하라고 하면 [workflow-rewind](../workflow-rewind/SKILL.md)를 따른다(`references/coordination.md`).
 
 Harness 설치·업데이트·진단은 현재 checkout의 [Harness Maintenance](../../../.harness/internal-skills/harness-maintenance/GUIDE.md)를 따르며 workflow를 만들지 않는다. 새 workflow는 진입 명령이 안내한 `setup` 또는 [workflow-compose](../../../.harness/internal-skills/workflow-compose/GUIDE.md)로 시작한다. 제품 경로 검증·독립 E2E·legacy 구현 직접 요청일 때만 `references/capability-routing.md`를 연다.
 
 workflow가 없는 primary checkout에서는 사용자 요청 원문을 그대로 `node .harness/scripts/harness.mjs next --request '<verbatim>'`로 넘긴다. 같은 요청의 linked worktree가 있으면 runner가 `ask`로 선택지를 주고, 답은 `reply --text <verbatim> --intent <option id>`로 넘긴다. compose와 선택 해석은 runner가 한다. linked worktree 안의 계속 요청은 그 위치에서 잇고, 새·별개 workflow는 `primary_workspace_root`에서 `next --request`로 시작한다. 절차는 `references/coordination.md`의 “linked worktree 선택”을 따른다.
+
+## 시작·재개 옵션
+
+`--entry`와 `next`의 `capabilities`를 확인한다. 기능 설명이나 현재 옵션만 묻는 경우 `--entry`의 정보로 답하고 workflow를 진행하거나 대기 질문에 답한 것으로 기록하지 않는다.
+
+- **빠른 수정:** `capabilities.quick_fix`의 접두어(`빠른 수정:` 또는 `quick fix:`)로 사용자가 시작한, 기존 계약 안의 작은 요청은 원문 그대로 `next --request`에 전달한다. 오케스트레이터가 접두어를 만들어 붙이거나 기존 workflow를 바꾸지 않는다. 모드가 `escalated`이면 표준 흐름으로 돌아간 이유만 설명하고 그 결과의 `kind`를 따른다. 작은 변경에서 사용자가 절차를 줄이고 싶다고 하면 이 옵션을 한 줄로 안내한다. API·스키마·권한·컨텍스트 경계가 바뀌는 일에는 제안하지 않는다.
+- **속도 계측:** `capabilities.workflow_timing.enabled`가 실제 상태다. 사용자가 계측을 명시적으로 선택했을 때만 시작 요청에 `--timing on`을 붙인다(`off`로 해제). 진행 중 옵션만 바꿔 달라고 하면 현재 worktree에서 `next --timing on|off --timing-only`를 실행한다. 이 동작을 답변이나 승인으로 전달하지 않는다. 같은 worktree의 후속 `next`·`reply`에서는 저장된 값을 사용하므로 플래그를 매번 붙이지 않는다. 느린 원인을 물으면 계측이 꺼져 있을 때만 켤 수 있다고 짧게 안내하고, 동의 없이 켜지 않는다. `kind: timing`은 옵션만 저장된 결과다. 상태를 알려 주고 기존 질문을 유지한다.
 
 ## 중단된 실행 인계
 

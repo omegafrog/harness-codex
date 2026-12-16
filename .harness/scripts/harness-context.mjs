@@ -11,8 +11,9 @@ const { recheckRequirementsBeforeApproval, requirementsDefaults: requirementsDef
 const { compactContext, continuesWithoutApproval, extractVerbose, finishNext, foreignRunningStage, priorRequirementsApproval, carriedRequirementsApproval, launchCommand, takeoverStep, withDispatchHint } = await import(new URL('../../.harness/src/workflow/stage-cli.mjs', import.meta.url).href);
 const { designApprovalTarget, designTargetBlocker, isSupersededRevision } = await import(new URL('../../.harness/src/workflow/worktree-stages.mjs', import.meta.url).href);
 const { staleStages } = await import(new URL('../../.harness/src/workflow/stage-reopen.mjs', import.meta.url).href);
+const { orchestratorCapabilities } = await import(new URL('../../.harness/src/workflow/orchestrator-capabilities.mjs', import.meta.url).href);
 const read = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
-if (['--help', '-h'].includes(process.argv[2])) { process.stdout.write('Usage: node .harness/scripts/harness-context.mjs [--entry | --root DIR | --worktree-ref FILE] [--verbose]\n  --entry: main orchestrator entry routing (provider, session_id, decision_hint, next). Read-only.\n'); process.exit(0); }
+if (['--help', '-h'].includes(process.argv[2])) { process.stdout.write('Usage: node .harness/scripts/harness-context.mjs [--entry | --root DIR | --worktree-ref FILE] [--verbose]\n  --entry: main orchestrator entry routing (provider, session_id, decision_hint, capabilities, next). Read-only.\n'); process.exit(0); }
 try {
   const entryMode = process.argv.includes('--entry');
   const { args, verbose } = extractVerbose(process.argv.slice(2).filter((arg) => arg !== '--entry'));
@@ -75,7 +76,7 @@ try {
       workspace_root: ctx.root, primary_workspace_root: observed.primary_workspace_root, worktree_ref: ctx.worktree_ref, decision_hint: observed.decision_hint,
       current_stage: progress?.current_stage || null, workflow_status: progress?.status || null,
       next: pendingAsk
-        ? "The user's message answers this pending_ask: do not ask for a request. Pass the user's message verbatim with `node .harness/scripts/harness.mjs next --request '<user message>'` from the primary checkout."
+        ? "If this turn answers pending_ask, pass it verbatim with `node .harness/scripts/harness.mjs next --request '<user message>'` from the primary checkout. An option/status question or timing-only change is not a reply; leave pending_ask open."
         : startup.startupProcedure({ observed, progress, orchestrator, composer, provider }),
       ...(observed.linked_worktrees?.length ? { linked_worktrees: observed.linked_worktrees } : {}),
       ...(observed.worktree_candidates?.length ? { candidates: observed.worktree_candidates, omitted_candidates: observed.omitted_worktree_candidate_count || undefined } : {}),
@@ -136,7 +137,7 @@ try {
   const next = recoveryNext || (foreign ? takeoverStep(foreign) : handoffNext || revalidationNext);
   if (entryMode) {
     const resuming = routing.decision_hint === 'resume_candidate' && routing.session_verified;
-    output({ ...routing, next: (!routing.pending_ask && resuming && next) || routing.next, ...(resuming && next && requirementsDefaults.length ? { defaults_ko: requirementsDefaults } : {}) });
+    output({ ...routing, capabilities: orchestratorCapabilities(ctx.root, state), next: (!routing.pending_ask && resuming && next) || routing.next, ...(resuming && next && requirementsDefaults.length ? { defaults_ko: requirementsDefaults } : {}) });
   } else {
     const stages = Object.fromEntries(Object.entries(state?.stages || {}).map(([id, stage]) => {
       const result = stage.result_ref ? read(join(ctx.root, '.io', stage.result_ref)) : null;

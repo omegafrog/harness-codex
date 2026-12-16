@@ -11,6 +11,7 @@ import { codexUserPrompt } from './support/codex-user-prompt.mjs';
 import { consumerWorkflow, stakeholderAnalysisDocument } from './support/consumer-workflow.mjs';
 import { withDecisionContext, withScopeEffect } from './support/decision-question.mjs';
 import { childRollout, parentRollout, rolloutPath, writeRollout } from './support/codex-subagent-rollout.mjs';
+import { parseWorkflowTimingOptions } from '../.harness/src/observability/workflow-timing.mjs';
 
 const REQUEST = '게시글 삭제 기능을 추가해줘';
 
@@ -30,6 +31,64 @@ function harness(workspace, args, env = {}) {
 }
 const state = async (workspace) => JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8'));
 const bindAs = (workspace, executionId) => spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-native-stage.mjs'), 'bind', '--execution-id', executionId, '--agent-id', `${executionId}-agent`], { cwd: workspace, encoding: 'utf8' });
+
+test('timing-only persists without replying or advancing; an unverified or worker conversation cannot set it', async (t) => {
+  const { workspace } = await consumerWorkflow(t, REQUEST);
+  const dir = join(workspace, '.io/runtime/orchestrator');
+  const pending = join(dir, 'next-pending.json'), preference = join(dir, 'timing-preference.json');
+  const question = { stage_id: 'discover', code: 'USER_DECISION_REQUIRED', asked_at: '2026-12-01T00:00:00.000Z', questions: [{ question_id: 'q' }] };
+  await writeFile(pending, JSON.stringify(question));
+  const before = await state(workspace);
+  const events = await readFile(join(dir, 'events.jsonl'), 'utf8');
+  assert.equal(harness(workspace, ['next', '--timing', 'on', '--timing-only'], { CODEX_THREAD_ID: '' }).code, 'SESSION_UNVERIFIED');
+  assert.equal(harness(workspace, ['next', '--timing', 'on', '--timing-only'], { HARNESS_STAGE_EXECUTION_ID: 'worker' }).code, 'WORKER_NOT_ORCHESTRATOR');
+  await assert.rejects(readFile(preference, 'utf8'), { code: 'ENOENT' });
+  assert.equal(harness(workspace, ['next', '--request', '켜 줘', '--timing', 'on']).code, 'TIMING_REQUIRES_ONLY');
+  const enabled = harness(workspace, ['next', '--timing', 'on', '--timing-only'], { HARNESS_E2E_TELEMETRY: '0' });
+  assert.equal(enabled.kind, 'timing');
+  assert.deepEqual(enabled.timing, { enabled: true, source: 'workflow' });
+  assert.equal(JSON.parse(await readFile(preference, 'utf8')).enabled, true);
+  const disabled = harness(workspace, ['next', '--timing', 'off', '--timing-only'], { HARNESS_E2E_TELEMETRY: '1' });
+  assert.deepEqual(disabled.timing, { enabled: false, source: 'workflow' });
+  assert.deepEqual(await state(workspace), before);
+  assert.deepEqual(JSON.parse(await readFile(pending, 'utf8')), question);
+  assert.equal(await readFile(join(dir, 'events.jsonl'), 'utf8'), events);
+  await assert.rejects(readFile(join(dir, 'last-reply.json'), 'utf8'), { code: 'ENOENT' });
+});
+
+test('timing on a new request stays in its own worktree, not the primary checkout or a sibling workflow', async (t) => {
+  const { primary, workspace } = await consumerWorkflow(t, REQUEST);
+  const session = (await state(workspace)).orchestrator_session_id;
+  const env = { ...process.env, CODEX_THREAD_ID: session, HARNESS_E2E_TELEMETRY: '0' };
+  const next = (...args) => {
+    const result = spawnSync(process.execPath, [join(primary, '.harness/scripts/harness.mjs'), 'next', ...args], { cwd: primary, encoding: 'utf8', env });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    return JSON.parse(result.stdout);
+  };
+  const composed = next('--request', '새 작업에 대한 계측', '--plan-set-id', 'timed', '--timing', 'on');
+  assert.equal(composed.kind, 'done', JSON.stringify(composed));
+  const relative = '.io/runtime/orchestrator/timing-preference.json';
+  const saved = JSON.parse(await readFile(join(composed.workspace, relative), 'utf8'));
+  assert.equal(saved.enabled, true);
+  assert.equal(saved.plan_set_id, composed.plan_set_id);
+  await assert.rejects(readFile(join(primary, relative), 'utf8'), { code: 'ENOENT' });
+  await assert.rejects(readFile(join(workspace, relative), 'utf8'), { code: 'ENOENT' });
+  const report = spawnSync(process.execPath, [join(composed.workspace, '.harness/internal-skills/e2e-telemetry/scripts/report.mjs'), '--root', composed.workspace, '--run-id', 'timing-preference'], { cwd: composed.workspace, encoding: 'utf8', env });
+  assert.equal(report.status, 0, report.stderr || report.stdout);
+  const telemetry = JSON.parse(await readFile(join(composed.workspace, '.io/runtime/e2e/timing-preference/telemetry.json'), 'utf8'));
+  assert.deepEqual(telemetry.workflow_timing_preference, { enabled: true, source: 'workflow' });
+
+  const choice = next('--request', REQUEST);
+  assert.equal(choice.code, 'WORKTREE_CHOICE');
+  const notAnAnswer = next('--request', 'new', '--timing', 'on');
+  assert.equal(notAnAnswer.kind, 'ask');
+  assert.equal(notAnAnswer.reply_required, undefined);
+  assert.equal(notAnAnswer.timing, undefined, 'do not update a different pending request');
+  assert.equal(next('--request', REQUEST, '--timing', 'off').timing, 'off');
+  assert.deepEqual(parseWorkflowTimingOptions(['--request', '--timing']), { args: ['--request', '--timing'], mode: null, timingOnly: false });
+  assert.throws(() => parseWorkflowTimingOptions(['--timing-only']), /requires --timing/);
+  assert.throws(() => parseWorkflowTimingOptions(['--timing', 'on', '--review']), /can accompany/);
+});
 
 test('an unresolved tactical review is readable and cannot be approved as a completed design', async (t) => {
   const { workspace } = await consumerWorkflow(t, REQUEST);

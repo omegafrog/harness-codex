@@ -1,15 +1,80 @@
-import { appendFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { appendFileSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { sessionOutputPath } from '../workflow/session-output.mjs';
 import { STAGE_EVENTS_FILE, readStageEvents } from '../workflow/stage-events.mjs';
 
 export const WORKFLOW_TIMING_FILE = 'runtime/orchestrator/timing.jsonl';
+export const WORKFLOW_TIMING_PREFERENCE = 'runtime/orchestrator/timing-preference.json';
 const TAG = /^[A-Za-z0-9_-]{1,160}$/;
 const PHASES = new Set(['next_to_spawn', 'local_runner', 'local_gate', 'ticket_readiness', 'user_wait']);
 const WAIT_CODES = new Set(['USER_DECISION_REQUIRED', 'REVIEW_REQUIRED', 'USER_APPROVAL_REQUIRED']);
 const label = (s) => typeof s === 'string' && TAG.test(s) ? s : null;
 const timestamp = (s) => typeof s === 'string' ? Date.parse(s) : NaN;
 const noop = () => {};
+
+function timingWorktree(root) {
+  const path = sessionOutputPath(root, 'worktree.json', { create: false });
+  const record = JSON.parse(readFileSync(path, 'utf8'));
+  if (record?.schema_version !== 1 || record.state !== 'active' || !/^[0-9a-f-]{36}$/i.test(record.worktree_id || '') ||
+      !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(record.plan_set_id || '') || realpathSync(record.workspace) !== realpathSync(root)) throw new Error('An active workflow worktree is required for persistent timing');
+  return { worktree_id: record.worktree_id, plan_set_id: record.plan_set_id };
+}
+
+// A worktree's explicit selection wins over shell defaults; a new run in another worktree has no inherited setting.
+export function workflowTimingPreference(root, env = process.env) {
+  try {
+    const saved = JSON.parse(readFileSync(sessionOutputPath(root, WORKFLOW_TIMING_PREFERENCE, { create: false }), 'utf8'));
+    const scope = timingWorktree(root);
+    if (saved?.schema_version === 1 && typeof saved.enabled === 'boolean' && saved.worktree_id === scope.worktree_id && saved.plan_set_id === scope.plan_set_id) {
+      return { enabled: saved.enabled, source: 'workflow' };
+    }
+  } catch { /* Absent/invalid/other worktree preference cannot enable measurement. */ }
+  return env.HARNESS_E2E_TELEMETRY === '1' || env.HARNESS_E2E_TELEMETRY === '0'
+    ? { enabled: env.HARNESS_E2E_TELEMETRY === '1', source: 'environment' }
+    : { enabled: false, source: 'default' };
+}
+
+export function setWorkflowTimingPreference(root, mode) {
+  if (!['on', 'off'].includes(mode)) throw new Error('Expected timing on or off');
+  const scope = timingWorktree(root);
+  const file = sessionOutputPath(root, WORKFLOW_TIMING_PREFERENCE);
+  const temp = sessionOutputPath(root, WORKFLOW_TIMING_PREFERENCE + '.' + randomUUID() + '.tmp');
+  try {
+    writeFileSync(temp, JSON.stringify({ schema_version: 1, ...scope, enabled: mode === 'on' }) + '\n', { flag: 'wx', mode: 0o600 });
+    renameSync(temp, file);
+  } finally {
+    try { unlinkSync(temp); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
+  return workflowTimingPreference(root);
+}
+
+// Only next owns these flags; skip over verbatim values, which may be identical to an option token.
+export function parseWorkflowTimingOptions(args) {
+  const rest = [];
+  let mode = null, timingOnly = false;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (['--request', '--plan-set-id', '--bind-worker', '--cancel-execution'].includes(arg)) {
+      rest.push(arg);
+      if (i + 1 < args.length) rest.push(args[++i]);
+    } else if (arg === '--timing') {
+      if (mode !== null || !['on', 'off'].includes(args[i + 1])) throw new Error('Pass --timing on or --timing off once');
+      mode = args[++i];
+    } else if (arg === '--timing-only') {
+      if (timingOnly) throw new Error('Pass --timing-only only once');
+      timingOnly = true;
+    } else rest.push(arg);
+  }
+  if (timingOnly && (mode === null || rest.length)) throw new Error('--timing-only requires --timing on|off and no workflow action');
+  if (mode !== null && rest.length) {
+    const flags = rest.filter((_, i) => i % 2 === 0);
+    if (rest.length % 2 !== 0 || !flags.includes('--request') || !flags.every((flag) => ['--request', '--plan-set-id'].includes(flag)) || flags.length !== new Set(flags).size) {
+      throw new Error('--timing can accompany --request or be used alone in an active worktree');
+    }
+  }
+  return { args: rest, mode, timingOnly: mode !== null && !rest.length };
+}
 
 function record(root, row) {
   try {
@@ -18,7 +83,7 @@ function record(root, row) {
 }
 
 export function startWorkflowSpan(root, phase) {
-  if (process.env.HARNESS_E2E_TELEMETRY !== '1' || !PHASES.has(phase) || phase === 'user_wait') return noop;
+  if (!PHASES.has(phase) || phase === 'user_wait' || !workflowTimingPreference(root).enabled) return noop;
   const at = new Date().toISOString(), start = performance.now();
   let closed = false;
   return ({ execution_id, stage } = {}) => {
@@ -29,7 +94,7 @@ export function startWorkflowSpan(root, phase) {
 }
 
 export function recordWorkflowUserWait(root, askedAt, replyAt, stage) {
-  if (process.env.HARNESS_E2E_TELEMETRY !== '1') return;
+  if (!workflowTimingPreference(root).enabled) return;
   const start = timestamp(askedAt), end = timestamp(replyAt);
   if (Number.isFinite(start) && Number.isFinite(end) && end >= start) {
     record(root, { phase: 'user_wait', started_at: new Date(start).toISOString(), duration_ms: end - start, stage: label(stage) });
@@ -38,7 +103,7 @@ export function recordWorkflowUserWait(root, askedAt, replyAt, stage) {
 
 // Capture the worker hook boundary before a successful finish makes the worker no longer running.
 export function recordWorkflowWorkerBoundary(root, event, executionId, at) {
-  if (process.env.HARNESS_E2E_TELEMETRY !== '1' || !label(executionId) || !['SubagentStart', 'SubagentStop'].includes(event)) return;
+  if (!at || !label(executionId) || !['SubagentStart', 'SubagentStop'].includes(event) || !workflowTimingPreference(root).enabled) return;
   if (Number.isFinite(timestamp(at))) record(root, { phase: 'worker_boundary', event, execution_id: executionId, started_at: at });
 }
 

@@ -17,7 +17,7 @@ import { recordUnitBoundary } from './compaction-boundary.mjs';
 import { additionalRejectionsText, clipText, formatErrorsText, gateErrorsText } from './gate-rejection-clip.mjs';
 import { buildAssignment, inlineSchema } from './stage-assignment.mjs';
 import { canonicalStageId } from './worktree-stages.mjs';
-import { recordWorkflowWorkerBoundary, startWorkflowSpan } from '../observability/workflow-timing.mjs';
+import { recordWorkflowWorkerBoundary, startWorkflowSpan, workflowTimingPreference } from '../observability/workflow-timing.mjs';
 
 import { DEAD_WORKER_FEEDBACK, DEAD_WORKER_QUIET_MS, MAX_WORKER_REPAIRS, nextLaunchPath } from './stage-worker-policy.mjs';
 export { DEAD_WORKER_FEEDBACK, DEAD_WORKER_QUIET_MS, MAX_WORKER_REPAIRS, nextLaunchPath };
@@ -392,8 +392,8 @@ export async function admitContractReviewResume(event) {
 // -> null (not a dispatched stage worker) | { additionalContext }
 export async function bindStageWorker(event, directory = STAGE_DISPATCH_DIRECTORY) {
   if (event.hook_event_name !== 'SubagentStart' || event.parent_agent_id) return null;
-  const observedAt = process.env.HARNESS_E2E_TELEMETRY === '1' ? new Date().toISOString() : null;
   const root = typeof event.cwd === 'string' ? event.cwd : process.cwd();
+  const observedAt = workflowTimingPreference(root).enabled ? new Date().toISOString() : null;
   // A Codex reservation has no session id until its worker binds, so it matches by profile alone.
   const pending = readRecords(root, directory).filter((record) => record.status === 'dispatched' && (record.session_id === event.session_id || record.session_id === null) && record.agent_profile === event.agent_type);
   if (!pending.length) return null;
@@ -479,8 +479,8 @@ export async function envelopeOf(run, record) {
 // -> null (not a dispatched stage worker) | { block: reason } | { recorded: envelope }
 export async function finishStageWorker(event, directory = STAGE_DISPATCH_DIRECTORY) {
   if (event.hook_event_name !== 'SubagentStop') return null;
-  const observedAt = process.env.HARNESS_E2E_TELEMETRY === '1' ? new Date().toISOString() : null;
   const root = typeof event.cwd === 'string' ? event.cwd : process.cwd();
+  const observedAt = workflowTimingPreference(root).enabled ? new Date().toISOString() : null;
   const save = (record) => writeRecord(root, record, directory), records = () => readRecords(root, directory);
   let record = records().find((item) => item.agent_id === event.agent_id && item.session_id === event.session_id && item.status === 'bound');
   if (!record) {

@@ -3,7 +3,7 @@ model_tier: execution
 ---
 # E2E 사용량 분석
 
-E2E 실행별 선택 기능이다. 사용자가 켜거나 끄도록 요청하면 그 설정을 적용한다. 설정이 없으면 `HARNESS_E2E_TELEMETRY=1`일 때 켜고, `0` 또는 미설정이면 끈다. 같은 run의 호출과 재개에는 선택한 값을 전달한다.
+워크플로우 실행별 선택 기능이다. 사용자가 명시적으로 선택한 경우에만 새 요청에 `next --request '<원문>' --timing on|off`를 쓰거나, 현재 worktree에서 `next --timing on|off --timing-only`로 변경한다. 후자는 단계·질문·답변을 진행하지 않는다. 선택은 해당 worktree에만 보관되고 다른 세션의 `next`·`reply`와 작업자 훅도 읽는다. 저장된 선택이 없으면 `HARNESS_E2E_TELEMETRY=1`일 때 켜고, `0` 또는 미설정이면 끈다. 명시적인 worktree 설정은 환경 변수보다 우선한다.
 
 Codex는 관찰한 `thread.started` ID를 사용한다. Claude Code는 `--provider claude-code`와 관찰한 root `session_id`를 사용한다. 단계 종료, 승인 대기, 실패 또는 cleanup 뒤 한 번 집계한다. 최초 명령과 이어진 명령에 서로 다른 root가 있으면 `--thread`를 각각 넘긴다. 기존 세션에서 시작했다면 run의 실제 시작 시각을 ISO 8601 UTC의 `--since`로 넘긴다. 같은 run을 이어 간 뒤에는 최초 시작 시각과 관찰한 전체 root ID로 갱신한다.
 
@@ -24,7 +24,7 @@ Codex의 `ContextCompaction`과 Claude Code의 `compact_boundary`에서 오케�
 
 `HARNESS_HOOK_TIMING=1`로 실행한 세션에는 `runtime/hooks/pretooluse-timing.jsonl`이 있고, `telemetry.json`의 `hook_timing`이 hook별 호출 수와 합계·평균·최대 시간을 `--since` 이후 기준으로 보여 준다. 파일이 없으면 `not_recorded`다. 설치된 shell 필터가 node 시작 전에 걸러 낸 호출과 node 기동 비용은 스크립트 시간에 들어가지 않는다(`max_node_uptime_ms`가 기동 포함 상한을 보여 준다).
 
-같은 보고서의 `workflow_timing`은 새 수집 서비스 없이 현재 워크스페이스의 실행 로그와 훅 경계를 사용한다. `HARNESS_E2E_TELEMETRY=1`을 보고서 실행에만 붙이면 과거 로그로 복원 가능한 항목만 나온다. 러너 자체의 `next`, 로컬 확인, 사용자 대기 시간을 보려면 비교 대상 실행과 재개에도 이 변수를 전달한다. 서로 다른 작업을 비교할 때는 별도 워크트리와 각 실행의 `--since`를 사용한다.
+같은 보고서의 `workflow_timing`은 새 수집 서비스 없이 현재 워크스페이스의 실행 로그와 훅 경계를 사용한다. 저장된 선택 없이 `HARNESS_E2E_TELEMETRY=1`을 보고서 실행에만 붙이면 과거 로그로 복원 가능한 항목만 나온다. 러너 자체의 `next`, 로컬 확인, 사용자 대기 시간을 보려면 worktree 계측을 먼저 켜거나 각 비교 대상 실행과 재개에도 환경 변수를 전달한다. 서로 다른 작업을 비교할 때는 별도 워크트리와 각 실행의 `--since`를 사용한다.
 
 | 구간 | 관측 경계 |
 |---|---|

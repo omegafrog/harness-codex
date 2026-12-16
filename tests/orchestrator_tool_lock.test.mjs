@@ -34,6 +34,11 @@ test('the orchestrator may run next and reply', async () => {
   try {
     assert.equal(decide(root, 'Bash', bash('node .harness/scripts/harness.mjs next')), null);
     assert.equal(decide(root, 'Bash', bash('node .harness/scripts/harness.mjs next --review')), null);
+    assert.equal(decide(root, 'Bash', bash('node .harness/scripts/harness.mjs next --timing on --timing-only')), null);
+    assert.equal(decide(root, 'Bash', bash('node .harness/scripts/harness.mjs next --timing off --timing-only')), null);
+    assert.equal(decide(root, 'Bash', bash("node .harness/scripts/harness.mjs next --request 'bounded change' --timing on")), null);
+    assert.equal(decide(root, 'Bash', bash('node .harness/scripts/harness.mjs next --timing unknown --timing-only')), TOOL_LOCK_REASON);
+    assert.equal(decide(root, 'Bash', bash('node .harness/scripts/harness.mjs next --timing on --timing-only; echo extra')), TOOL_LOCK_REASON);
     assert.equal(decide(root, 'Bash', bash('node .harness/scripts/harness.mjs next --review; cat private')), TOOL_LOCK_REASON);
     assert.equal(decide(root, 'Bash', bash('node .harness/scripts/harness.mjs next --take-over')), null);
     assert.equal(decide(root, 'Bash', bash('node .harness/scripts/harness.mjs next --cancel-current')), null);

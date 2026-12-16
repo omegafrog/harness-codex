@@ -37,6 +37,7 @@ test('installed next/finish executes the quick lane, rejects bad receipt, and re
   const launch = await next(workspace);
   assert.equal(launch.kind, 'spawn', JSON.stringify(launch));
   assert.equal(launch.stage_id, 'diagnosing-bugs');
+  assert.equal(launch.capabilities.quick_fix.mode, 'quick_fix');
   bind(workspace, launch);
   const initialHead = treeGit('rev-parse', 'HEAD').trim();
   await writeFile(join(workspace, 'app.txt'), '0\n');
@@ -81,6 +82,7 @@ test('an installed quick lane escalates in the same worktree; the full flow keep
   const full = await next(workspace);
   assert.equal(full.kind, 'spawn', JSON.stringify(full) + await readFile(join(workspace, '.io/runtime/orchestrator/failure-detail.jsonl'), 'utf8').catch(() => ''));
   assert.equal(full.stage_id, 'discover');
+  assert.equal(full.capabilities.quick_fix.mode, 'escalated');
   const state = await stateOf(workspace);
   assert.equal(state.stages['diagnosing-bugs'].code, 'FULL_WORKFLOW_REQUIRED');
   assert.equal(treeGit('rev-parse', 'HEAD'), initialHead);

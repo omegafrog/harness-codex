@@ -7,7 +7,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
 import { sessionOutputPath } from '../../../../.harness/src/workflow/session-output.mjs';
-import { summarizeWorkflowTiming } from '../../../../.harness/src/observability/workflow-timing.mjs';
+import { summarizeWorkflowTiming, workflowTimingPreference } from '../../../../.harness/src/observability/workflow-timing.mjs';
 
 const THREAD_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const CALL = new Set(['function_call', 'custom_tool_call', 'web_search_call', 'computer_call']);
@@ -448,13 +448,14 @@ async function save(root, relative, content) {
 }
 
 async function main() {
-  const enabled = process.env.HARNESS_E2E_TELEMETRY ?? '0';
-  if (enabled === '0') return { status: 'disabled' };
-  if (enabled !== '1') throw new Error('HARNESS_E2E_TELEMETRY must be 0 or 1');
+  const env = process.env.HARNESS_E2E_TELEMETRY;
   const { values } = parseArgs({ options: {
     root: { type: 'string' }, 'run-id': { type: 'string' },
     thread: { type: 'string', multiple: true, default: [] }, since: { type: 'string' }, provider: { type: 'string', default: 'codex' },
   } });
+  if (env !== undefined && !['0', '1'].includes(env)) throw new Error('HARNESS_E2E_TELEMETRY must be 0 or 1');
+  const preference = isAbsolute(values.root || '') ? workflowTimingPreference(values.root) : { enabled: env === '1' };
+  if (!preference.enabled) return { status: 'disabled' };
   const since = values.since === undefined ? null : Date.parse(values.since);
   if (!isAbsolute(values.root || '') || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(values['run-id'] || '')
       || values.thread.some((id) => !THREAD_ID.test(id)) || Number.isNaN(since) || !['codex', 'claude-code'].includes(values.provider)) {
@@ -465,6 +466,7 @@ async function main() {
   Object.assign(report, countCalls(report));
   report.tool_exposure_by_role = values.provider === 'codex' ? exposureByRole(report.threads) : { status: 'unavailable', reason: 'claude_code_transcript_does_not_record_tool_exposure' };
   report.hook_timing = await hookTiming(values.root, since);
+  report.workflow_timing_preference = preference;
   report.workflow_timing = await summarizeWorkflowTiming(values.root, since);
   const base = 'runtime/e2e/' + values['run-id'] + '/';
   const json = await save(values.root, base + 'telemetry.json', JSON.stringify(report, null, 2) + '\n');

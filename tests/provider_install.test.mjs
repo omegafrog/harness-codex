@@ -16,7 +16,7 @@ const sourceRoot = fileURLToPath(new URL('../', import.meta.url));
 const CLAUDE = ['.claude/harness/providers/claude-code.mjs', '.claude/harness/scripts/harness-claude-orchestrator.mjs', '.claude/harness/installer/claude-orchestrator-hook.mjs', '.claude/skills/orchestrator/SKILL.md', '.claude/agents/implementation_agent.md'];
 const CODEX = ['.codex/skills/orchestrator/SKILL.md', '.codex/harness/providers/codex.mjs'];
 const RECOVERY = '.harness/src/providers/workflow-recovery.mjs';
-const SHARED = ['.harness/internal-skills/implement/GUIDE.md', '.harness/scripts/harness-native-stage.mjs', '.codex/agents/implementation_agent.toml', '.codex/agents/pr_author.toml', '.github/PULL_REQUEST_TEMPLATE/plan-set.md', '.harness/src/workflow/providers/index.mjs', '.harness/src/workflow/stage-documents.mjs', RECOVERY];
+const SHARED = ['.harness/src/workflow/orchestrator-capabilities.mjs', '.harness/src/observability/workflow-timing.mjs', '.harness/internal-skills/implement/GUIDE.md', '.harness/scripts/harness-native-stage.mjs', '.codex/agents/implementation_agent.toml', '.codex/agents/pr_author.toml', '.github/PULL_REQUEST_TEMPLATE/plan-set.md', '.harness/src/workflow/providers/index.mjs', '.harness/src/workflow/stage-documents.mjs', RECOVERY];
 
 async function install(provider) {
   const root = await mkdtemp(join(tmpdir(), `harness-provider-${provider || 'default'}-`));
@@ -32,6 +32,9 @@ test('install --provider codex carries no Claude Code files and the Claude provi
   try {
     assert.deepEqual(present(root, CLAUDE), []);
     assert.deepEqual(present(root, [...CODEX, ...SHARED]), [...CODEX, ...SHARED]);
+    const skill = await readFile(join(root, '.codex/skills/orchestrator/SKILL.md'), 'utf8');
+    assert.match(skill, /capabilities\.quick_fix/);
+    assert.match(skill, /next --timing on\|off --timing-only/);
     await (await import('node:fs/promises')).mkdir(join(root, '.harness'), { recursive: true });
     await writeFile(join(root, '.harness/harness.yaml'), 'agents:\n  codex:\n    low_performance_model: gpt-6.1-sol\n    low_performance_reasoning_effort: medium\n    high_performance_model: gpt-6.1-sol\n    high_performance_reasoning_effort: high\n');
     assert.match(await readFile(join(root, '.harness/workflows/to-ticket.yaml'), 'utf8'), /id: plan-pr[\s\S]*skill: gh-open-pr/);
@@ -75,6 +78,9 @@ test('install --provider claude-code carries no Codex skill root and registers t
     assert.deepEqual(present(root, CLAUDE), CLAUDE);
     assert.deepEqual(present(root, CODEX), []);
     assert.deepEqual(present(root, SHARED), SHARED);
+    const skill = await readFile(join(root, '.claude/skills/orchestrator/SKILL.md'), 'utf8');
+    assert.match(skill, /capabilities\.quick_fix/);
+    assert.match(skill, /next --timing on\|off --timing-only/);
     const settings = JSON.parse(await readFile(join(root, '.claude/settings.local.json'), 'utf8'));
     for (const event of ['SubagentStart', 'SubagentStop']) assert.equal(settings.hooks[event].length, 1, event);
     assert.match(settings.hooks.SubagentStart[0].hooks[0].command, /harness-agent-event\.mjs/);

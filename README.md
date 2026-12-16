@@ -36,6 +36,8 @@ gh-open-pr → 사용자 Merge
 
 **작은 변경 빠른 경로:** `$orchestrator 빠른 수정: <한 컨텍스트의 이미 정해진 변경>` (Claude Code는 `/orchestrator`). 기존 worktree 격리는 유지하고 `diagnosing-bugs`에서 한 작업자가 의도 확인 → 수정 → 관련 테스트 순으로 진행한다. 새 설계 문서와 티켓 발행은 생략한다. 공개 API·스키마·마이그레이션·권한·컨텍스트 경계가 바뀌거나 영향 범위가 불분명하면 일반 요구사항·설계 경로로 돌아가며, 그 경로의 승인 절차는 그대로다. 표시하지 않은 요청은 일반 경로를 사용한다.
 
+**속도 계측:** 오케스트레이터는 진입·실행 결과의 `capabilities`에서 빠른 수정 모드와 속도 계측 상태를 확인한다. 계측은 요청할 때만 켜며, 진행 중 옵션만 바꾸려면 해당 worktree에서 `node .harness/scripts/harness.mjs next --timing on --timing-only`를 실행한다(`off`로 해제). 이 명령은 대기 질문을 답하거나 다음 단계를 시작하지 않으며, 선택은 같은 worktree를 재개할 때 유지된다.
+
 전술 설계가 완료되면 별도 `tactical-to-code` workflow로 구현을 진행한다. 기존 stack을 먼저 검토하고 API와 storage는 적용될 때만 결정한 뒤, 그 결정과 전술 설계를 컨텍스트·업무별 ticket으로 나누어 사용자 승인 뒤 발행하고 ticket을 의존 순서대로 하나씩 구현한다. 화면이 요청에 포함되면 기존 `frontend-design` workflow를 독립 실행하고 결과를 handoff한다. 이 workflow는 요구사항 재시작 흐름과 분리되어 있어 application code를 재설정하지 않는다.
 
 ---

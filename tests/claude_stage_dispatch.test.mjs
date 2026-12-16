@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { explainError, finishNext, priorRequirementsApproval, withDispatchHint } from '../.harness/src/workflow/stage-cli.mjs';
 import { envelopeOf, extractSubmission, inlineSchema, parseStageCall, shellSplit, unfinishedTranscriptSubagents } from '../.harness/src/workflow/claude-stage-dispatch.mjs';
+import { setWorkflowTimingPreference } from '../.harness/src/observability/workflow-timing.mjs';
 import { GATE_ERROR_CODES } from '../.harness/src/workflow/gate-error.mjs';
 import { parseYaml } from '../.harness/src/eval/yaml.mjs';
 import { consumerWorkflow, stakeholderAnalysisDocument } from './support/consumer-workflow.mjs';
@@ -31,8 +32,9 @@ async function claudeUserSays(flow, text) {
 async function claudeFlow(t, { telemetry = false } = {}) {
   const flow = await consumerWorkflow(t, REQUEST, { provider: 'claude-code' });
   const { workspace } = flow;
+  if (telemetry) setWorkflowTimingPreference(workspace, 'on');
   const { session_id: session } = JSON.parse(await readFile(join(workspace, '.io/worktree.json'), 'utf8')).agent_sessions.orchestrator;
-  const run = (script, event, env = {}) => spawnSync(process.execPath, [join(workspace, script)], { cwd: workspace, input: JSON.stringify({ session_id: session, cwd: workspace, ...event }), encoding: 'utf8', env: { ...process.env, ...(telemetry ? { HARNESS_E2E_TELEMETRY: '1' } : {}), ...env } });
+  const run = (script, event, env = {}) => spawnSync(process.execPath, [join(workspace, script)], { cwd: workspace, input: JSON.stringify({ session_id: session, cwd: workspace, ...event }), encoding: 'utf8', env: { ...process.env, ...(telemetry ? { HARNESS_E2E_TELEMETRY: '0' } : {}), ...env } });
   const json = (result) => result.stdout.trim() ? JSON.parse(result.stdout) : null;
   let counter = 0;
   const hooks = {
