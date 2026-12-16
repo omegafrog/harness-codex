@@ -20,6 +20,8 @@ model_tier: low_performance
 reviewer는 소스 코드를 읽을 수 있다. 계획 집합의 모든 ticket을 한 번의 pass에서 점검하고 모든 격차를 함께 보고한다. 첫 격차에서 멈추지 않는다. 이름 있는 심볼은 `rg`/`grep`으로 한 번씩만 검색하고 전체 검색은 약 40회로 제한한다.
 
 1. ticket이 호출하는 모든 port·provider·service는 코드에 있거나 그 ticket의 `depends_on`에 있는 ticket이 구현해야 한다. 어느 쪽도 아니면 provider 이름과 ticket을 적는다.
+   - 컨텍스트·서비스 경계를 넘는 호출은 양쪽 끝을 모두 확인한다: 제공하는 쪽의 공개 API·port와, 호출하는 쪽의 client·adapter(다른 서비스의 공개 계약을 부르는 구현)다. 한쪽이라도 어느 ticket의 `모듈·API 등록`에도, 코드에도 없으면 호출하는 ticket은 구현 중 임의 이름의 port를 새로 만들다 멈춘다. 빠진 끝의 이름과 소유해야 할 ticket을 적는다.
+   - 호출하는 ticket이 제공하는 쪽에서 받는 값(식별자·허용 범위·문자 위치 등 저장 필드)은, 제공하는 ticket이 그 값을 저장·반환한다고 `소유 규칙과 검증` 또는 `모듈·API 등록`에 적혀 있어야 한다.
 2. ticket이 요구하는 identity/session/role 원천이 필요한 값(예: evaluator/admin 역할)을 실제로 노출하는지 확인한다.
 3. ticket들이 서로의 미구현 provider를 기다리는 순환이 없어야 한다.
 4. retry·lease 일관성 규칙이 설계에 있어야 한다.
