@@ -837,6 +837,15 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     // environment retry) carries the chain's recorded answers, so the fresh worker input names answers_path.
     if (interrupted || retryingRequirementsEnvironmentBlock || previous?.status === 'blocked') {
       interruptedAnswers = join(taskSession, prefix, 'answers.json');
+      // A carried answer is only an id plus a choice; the question text and option effects live in the asking execution's
+      // result. Name that result so the relaunched worker can verify the answer instead of blocking on a missing reference.
+      const carried = await readFile(interruptedAnswers, 'utf8').then(JSON.parse, () => []);
+      for (const entry of Array.isArray(carried) ? carried : []) {
+        const askedBy = typeof entry?.question_id === 'string' ? entry.question_id.replace(/:[^:]*$/, '') : '';
+        if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(askedBy)) continue;
+        const resultPath = `runtime/executions/${askedBy}/result.json`;
+        if (await lstat(join(taskSession, resultPath)).then((info) => info.isFile() && !info.isSymbolicLink(), () => false)) input_refs.push({ base: 'session', path: resultPath, kind: 'answered_question_result' });
+      }
       if (interrupted) {
         const deferredPath = `${prefix}/deferred-answers.json`;
         const deferred = await readSkillSessionJson({ root, session_directory: taskSession, path: deferredPath }).catch((error) => { if (error.code === 'ENOENT') return null; throw error; });
