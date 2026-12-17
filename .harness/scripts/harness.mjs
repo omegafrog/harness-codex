@@ -320,9 +320,10 @@ function unresolvedInternalReview(stageId, entry, summary) {
 function autonomousRecovery(stageId, entry, result, questions) {
   if (questions?.length || !entry?.execution_id || !entry.result_ref) return null;
   const environment = entry.status === 'blocked' && entry.code === 'ENVIRONMENT_UNAVAILABLE';
+  const modelBinding = stageId === 'tactical-code' && entry.status === 'blocked' && entry.code === 'MODEL_BINDING_UNAVAILABLE';
   const incomplete = stageId === 'tactical-code' && entry.status === 'waiting' && entry.code === 'IMPLEMENTATION_REVISION_REQUIRED';
   const internalReview = isInternalReviewRetry(stageId, entry, result, questions);
-  if (!environment && !incomplete && !internalReview) return null;
+  if (!environment && !modelBinding && !incomplete && !internalReview) return null;
   const attempts = readJson(autonomousRecoveryPath) || {};
   const planId = incomplete ? planOfExecution(root, entry.execution_id) : null;
   const key = incomplete && planId ? `tactical-code:IMPLEMENTATION_REVISION_REQUIRED:${planId}` : `${stageId}:${entry.code}`;
@@ -331,7 +332,7 @@ function autonomousRecovery(stageId, entry, result, questions) {
     try { const git = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', timeout: 15000 }); head = git.status === 0 ? git.stdout.trim() || null : null; } catch { head = null; }
     if (!incompleteRetryDecision({ record: attempts[key], head })) return null;
   } else if (attempts[key]) return null;
-  const feedback = `The previous attempt reported: ${String(result.summary || '').slice(0, 2000)}. Recheck the current state, diagnose and resolve causes within your assigned authority, then continue the assigned work. ${internalReview ? `Read the recorded independent reviewer findings from execution ${entry.execution_id}. For each finding distinguish planned new implementation from existing code claimed as reusable. Resolve concrete contract gaps and run a fresh independent review; never treat missing new implementation alone as a design defect or waive a real finding.` : ''} Preserve existing approvals and review gates; if a real user decision, permission, or external action is necessary, report exactly what is needed. Do not repeat a failed command without investigating its cause.${incomplete ? ' Earlier attempts already committed part of this ticket; read git log for this ticket, do not redo finished work, and implement only what remains (list from your previous summary).' : ''}`;
+  const feedback = `The previous attempt reported: ${String(result.summary || '').slice(0, 2000)}. Recheck the current state, diagnose and resolve causes within your assigned authority, then continue the assigned work. ${internalReview ? `Read the recorded independent reviewer findings from execution ${entry.execution_id}. For each finding distinguish planned new implementation from existing code claimed as reusable. Resolve concrete contract gaps and run a fresh independent review; never treat missing new implementation alone as a design defect or waive a real finding.` : ''} Preserve existing approvals and review gates; if a real user decision, permission, or external action is necessary, report exactly what is needed. Do not repeat a failed command without investigating its cause.${incomplete ? ' Earlier attempts already committed part of this ticket; read git log for this ticket, do not redo finished work, and implement only what remains (list from your previous summary).' : ''}${modelBinding ? ' If you cannot start per-ticket subagents (a stage worker usually cannot), do not return blocked: implement the tickets one after another yourself in the same worktree as the tactical-code GUIDE says.' : ''}`;
   const resumed = launch(stageId, ['--feedback', feedback]);
   if (resumed.kind === 'spawn') writeJson(autonomousRecoveryPath, { ...attempts, [key]: incomplete && planId ? { execution_id: entry.execution_id, head, count: normalizeIncompleteRecord(attempts[key]).count + 1 } : entry.execution_id });
   return resumed.kind === 'spawn' || resumed.kind === 'recover' ? resumed : null;
