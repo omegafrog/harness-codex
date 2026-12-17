@@ -24,7 +24,7 @@ import { changedIdsOf, markRequirementsRevision, resolveReopen, staleFeedback } 
 import { designChangeNote } from './design-change-scope.mjs';
 import { QUICK_FIX_STAGE, isQuickFixRequest, quickFixNeedsFullFlow } from './quick-fix.mjs';
 import { migrateLegacyTacticalDesign } from './stage-commit.mjs';
-import { assertTicketStartable, isPrerequisiteGapResume, latestRequirementsRevision } from './tactical-tickets.mjs';
+import { assertTicketStartable, isPrerequisiteGapResume, latestRequirementsRevision, ticketDocHash, ticketReadiness } from './tactical-tickets.mjs';
 import { assertDesignApproval, assertRequirementsApproval, userSaidAfter } from './user-inputs.mjs';
 
 // 완료된 계획 산출물을 사용자가 고치라고 지시한 경우에만 같은 session으로 다시 연다.
@@ -1063,6 +1063,19 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   if (batch.length > 1) {
     input.context.plan_ids = batch;
     input.context.ticket_worktrees = ticketWorktreePaths(root, execution_id, batch);
+  }
+  if (stageId === 'tactical-code' && planId && plan_set_id) {
+    const ids = batch.length > 1 ? batch : [planId];
+    const hashes = {};
+    for (const id of ids) { const hash = await ticketDocHash(root, plan_set_id, id); if (hash) hashes[id] = hash; }
+    if (Object.keys(hashes).length) input.context.ticket_doc_hashes = hashes;
+    const readiness = await ticketReadiness({ root, planSetId: plan_set_id }).catch(() => []);
+    const refresh = {};
+    for (const id of ids) {
+      const item = readiness.find((ticket) => ticket.plan_id === id)?.refresh;
+      if (item) refresh[id] = { ...item, diff_command: `git diff ${item.since_commit} HEAD -- ${item.ticket_path}` };
+    }
+    if (Object.keys(refresh).length) input.context.ticket_refresh = refresh;
   }
   if (stageId === 'tactical-code') await addTacticalCodeHints({ root, state, context: input.context, planSetId: plan_set_id, batch, executionId: execution_id }).catch(() => {});
   await validateSkillInput({ root, input });

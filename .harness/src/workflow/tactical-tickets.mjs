@@ -90,12 +90,15 @@ export async function ticketReadiness({ root, planSetId, run }) {
   if (judged) {
     for (const ticket of tickets.tickets) statuses.set(ticket.id, implemented.has(ticket.id) || retained.has(ticket.id) || ticketDone(ticket, requirements) ? 'completed' : (statuses.get(ticket.id) === 'completed' ? 'planned' : statuses.get(ticket.id)));
   }
+  // A completed ticket whose document changed after its implementation is kept in the code but rerun once, update-forward.
+  const refresh = await staleTickets({ root, session, planSetId, ids: planIds.filter((id) => statuses.get(id) === 'completed'), implemented });
+  for (const id of refresh.keys()) statuses.set(id, 'planned');
   const dependencies = await ticketDependencies({ root, planSetId, planIds });
   // A ticket blocked on a deferred design gap is not startable; its dependents are not ready because it is incomplete.
   const deferred = deferredPlanIds(root, planSetId);
   return planIds.map((id) => {
     const incomplete = dependencies.get(id).filter((need) => statuses.get(need) !== 'completed');
-    return { plan_id: id, status: statuses.get(id), depends_on: dependencies.get(id), incomplete, ready: statuses.get(id) !== 'completed' && !incomplete.length && !deferred.has(id) };
+    return { plan_id: id, status: statuses.get(id), ...(refresh.has(id) ? { refresh: refresh.get(id) } : {}), depends_on: dependencies.get(id), incomplete, ready: statuses.get(id) !== 'completed' && !incomplete.length && !deferred.has(id) };
   });
 }
 
@@ -219,4 +222,55 @@ export async function deriveTacticalOutcome({ root, planSetId, session, run }) {
   const missing = tickets.filter((ticket) => !implemented.has(ticket.plan_id) && !retained.has(ticket.plan_id)).map((ticket) => ticket.plan_id);
   if (missing.length) return blocked('tickets_without_implementation_commit', { missing_tickets: missing });
   return pass('every_ticket_implemented', { tickets: tickets.map((ticket) => ({ plan_id: ticket.plan_id, commit: implemented.get(ticket.plan_id) ?? earlier.get(ticket.plan_id) })) });
+}
+
+export const ticketDocPath = (planSetId, id) => `docs/plans/${planSetId}/${id}.md`;
+
+// Git blob hash of a ticket document without its tracker `status:` line, which the runner rewrites on completion.
+const normalizedBlobHash = async (root, text) => {
+  const body = text.replace(/^(---\r?\n[\s\S]*?)^status:[ \t]*[^\r\n]*\r?\n/m, '$1');
+  const child = promisify(execFile)('git', ['hash-object', '--stdin'], { cwd: root, encoding: 'utf8' });
+  child.child.stdin.end(`${body.trimEnd()}\n`);
+  return (await child).stdout.trim();
+};
+export const ticketDocHash = async (root, planSetId, id) => {
+  const text = await readFile(join(root, ticketDocPath(planSetId, id)), 'utf8').catch(() => null);
+  return text === null ? null : normalizedBlobHash(root, text).catch(() => null);
+};
+
+// Tickets counted completed whose document changed after the latest completed/OK tactical-code run that covered them.
+// The baseline is the ticket-document hash recorded in that run's input (a run without a commit still refreshes it);
+// a legacy run without a recorded hash is stale when the document has commits after its implementation commit.
+export async function staleTickets({ root, session, planSetId, ids, implemented }) {
+  const stale = new Map();
+  if (!ids.length) return stale;
+  try {
+    const state = await readSkillSessionJson({ root, session_directory: session, path: 'runtime/orchestrator/state.json' }).catch(() => null);
+    const entry = state?.stages?.['tactical-code'];
+    const baseline = new Map();
+    for (const attempt of [...(entry?.attempts || []), ...(entry ? [entry] : [])]) {
+      if (attempt.status !== 'completed' || attempt.code !== 'OK' || !attempt.result_ref || !attempt.execution_id) continue;
+      const input = await readExecutionInput({ root, execution_id: attempt.execution_id }).catch(() => null);
+      if (!input || input.context?.plan_set_id !== planSetId) continue;
+      const result = await readStageResult({ root, session_directory: session, executionId: attempt.execution_id, resultRef: attempt.result_ref }).catch(() => null);
+      if (!result) continue;
+      for (const id of completedPlanIds(input, result)) baseline.set(id, { hash: input.context?.ticket_doc_hashes?.[id] ?? null, commit: /^[0-9a-f]{40}$/.test(result.commit_sha || '') ? result.commit_sha : baseline.get(id)?.commit ?? null });
+    }
+    for (const id of ids) {
+      const since = implemented.get(id) ?? baseline.get(id)?.commit;
+      const recorded = baseline.get(id)?.hash;
+      if (!since || (!recorded && !implemented.has(id))) continue;
+      const path = ticketDocPath(planSetId, id);
+      let changed;
+      if (recorded) changed = (await ticketDocHash(root, planSetId, id)) !== recorded;
+      else {
+        // Legacy run without a recorded hash: compare the document at the implementation commit with the current one.
+        const old = await git(root, 'show', `${since}:${path}`).catch(() => null);
+        changed = old !== null && await git(root, 'log', '--format=%H', `${since}..HEAD`, '--', path).then((log) => Boolean(log), () => false)
+          && (await normalizedBlobHash(root, old).catch(() => null)) !== (await ticketDocHash(root, planSetId, id));
+      }
+      if (changed) stale.set(id, { since_commit: since, ticket_path: path });
+    }
+  } catch { /* fail open: freshness is advisory */ }
+  return stale;
 }

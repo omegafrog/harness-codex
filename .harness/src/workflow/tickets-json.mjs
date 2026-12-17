@@ -10,7 +10,7 @@ import { requirementsJsonPath } from './requirements-json.mjs';
 
 export const TICKETS_JSON_SCHEMA_VERSION = 1;
 export const TICKETS_JSON = 'tickets.json';
-const TICKET_FIELDS = ['id', 'title', 'biz_ids', 'depends_on', 'done_when'];
+const TICKET_FIELDS = ['id', 'title', 'biz_ids', 'depends_on', 'done_when', 'provides'];
 const TICKET_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const nonEmpty = (value) => typeof value === 'string' && value.trim() !== '';
 
@@ -39,6 +39,7 @@ export function validate(json, { path = TICKETS_JSON, requirements = null } = {}
     if (!nonEmpty(ticket.title)) invalid(where, 'title is missing', 'write a one-line title');
     if (!stringList(ticket.biz_ids) || !ticket.biz_ids.length) invalid(where, 'biz_ids is not a non-empty list of BIZ ids', 'list the BIZ ids this ticket implements');
     if (!stringList(ticket.depends_on)) invalid(where, 'depends_on is not a list of ticket ids', 'give depends_on as a list (empty when none)');
+    if (ticket.provides !== undefined && (!stringList(ticket.provides))) invalid(where, 'provides is not a list of non-empty contract names', 'list the exact names of the public contracts this ticket creates or changes (empty list when none)');
     if (!stringList(ticket.done_when) || !ticket.done_when.length) invalid(where, 'done_when is not a non-empty list', 'list the observable completion conditions');
   }
   if (errors.length) return errors;

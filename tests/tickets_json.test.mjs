@@ -75,3 +75,10 @@ test('a completed to-ticket finish without a valid tickets.json is refused with 
   assert.equal(await evaluateTicketsJsonGate({ ...args, envelope: { status: 'blocked' } }), null);
   assert.equal(await evaluateTicketsJsonGate({ ...args, input: { skill: 'requirements' } }), null);
 });
+
+test('provides is optional but must be a list of non-empty strings', () => {
+  assert.deepEqual(validate(doc([{ ...ticket('t1', ['BIZ-01']), provides: ['Port', 'Repo.save'] }])), []);
+  assert.deepEqual(validate(doc([ticket('t1', ['BIZ-01'])])), []);
+  assert.deepEqual(codes(validate(doc([{ ...ticket('t1', ['BIZ-01']), provides: ['ok', ''] }]))), ['TICKETS_JSON_INVALID']);
+  assert.deepEqual(codes(validate(doc([{ ...ticket('t1', ['BIZ-01']), provides: 'Port' }]))), ['TICKETS_JSON_INVALID']);
+});

@@ -186,7 +186,7 @@ test('a blocked ticket hands a code gap back to a completed dependency ticket, w
   const sync = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-tracker.mjs'), 'sync', '--root', workspace, '--ticket', `${plans}/auth-visitor-check.md`, '--status', 'completed'], { cwd: workspace, encoding: 'utf8' });
   assert.equal(sync.status, 0, sync.stdout + sync.stderr);
 
-  const handBack = (owner_ticket) => ({ status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: 'contract missing', resultExtra: { owner_stage: 'tactical-code', owner_ticket, dependency_gap: 'visitor contract is missing' } });
+  const handBack = (owner_ticket) => ({ status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: 'contract missing', resultExtra: { owner_stage: 'tactical-code', owner_ticket, missing_contracts: ['VisitorContract'], dependency_gap: 'visitor contract is missing' } });
   const blockPostWrite = async () => {
     const run = await beginStage('tactical-code', { extraArgs: ['--plan', 'post-write'] });
     for (const [owner, why] of [['no-such-ticket', /names no ticket/], ['post-write', /blocked ticket itself/]]) {
@@ -731,3 +731,50 @@ async function batchRun({ workspace, planSetId, treeGit, beginStage, submitStage
   assert.equal(later.status, 0, later.stderr || later.stdout);
   assert.equal(nextReadyTicketForRunner(workspace, planSetId), ids[1], 'the left-out ticket is taken by a later run');
 }
+
+test('a ticket document changed after implementation is rerun update-forward before its dependents, and refreshed by the rerun', async (t) => {
+  const { workspace, planSetId, treeGit } = await prepareWorkflow(t);
+  const { ticketReadiness, ticketDocHash } = await import(pathToFileURL(join(workspace, '.harness/src/workflow/tactical-tickets.mjs')).href);
+  const writeJson = async (path, value) => { await mkdir(join(workspace, path, '..'), { recursive: true }); await writeFile(join(workspace, path), JSON.stringify(value)); };
+  const planDirectory = join(workspace, 'docs/plans', planSetId);
+  await mkdir(planDirectory, { recursive: true });
+  const doc = (id, body) => writeFile(join(planDirectory, `${id}.md`), `---\nstatus: completed\n---\n# ${id}\n${body}\n`);
+  await doc('ticket-one', 'v1');
+  await doc('ticket-two', 'v1');
+  await writeFile(join(planDirectory, 'plans.md'), '| ticket | summary | 의존성 |\n|---|---|---|\n| ticket-one | one | 없음 |\n| ticket-two | two | ticket-one |\n');
+  treeGit('add', 'docs');
+  treeGit('commit', '-qm', 'tickets v1');
+  const code1 = treeGit('rev-parse', 'HEAD').trim();
+  const statePath = join(workspace, '.io/runtime/orchestrator/state.json');
+  const state = JSON.parse(await readFile(statePath, 'utf8'));
+  const attempts = [];
+  const record = async (executionId, planId, sha, hashed) => {
+    const hash = await ticketDocHash(workspace, planSetId, planId);
+    await writeJson(`.io/${planSetId}/tactical-code/${executionId}/input.json`, { execution_id: executionId, skill: 'tactical-code', context: { plan_set_id: planSetId, plan_id: planId, ...(hashed ? { ticket_doc_hashes: { [planId]: hash } } : {}) } });
+    await writeJson(`.io/runtime/executions/${executionId}/result.json`, sha ? { commit_sha: sha } : {});
+    attempts.push({ execution_id: executionId, status: 'completed', code: 'OK', result_ref: `runtime/executions/${executionId}/result.json` });
+    state.stages['tactical-code'] = { ...attempts.at(-1), attempts: attempts.slice(0, -1) };
+    await writeFile(statePath, JSON.stringify(state, null, 2));
+  };
+  const ready = async () => Object.fromEntries((await ticketReadiness({ root: workspace, planSetId })).map((ticket) => [ticket.plan_id, ticket]));
+  await record('code-one', 'ticket-one', code1, true);
+  await record('code-two', 'ticket-two', code1, true);
+  let tickets = await ready();
+  assert.equal(tickets['ticket-one'].status, 'completed', 'an unchanged document stays completed');
+  assert.equal(tickets['ticket-one'].refresh, undefined);
+
+  await doc('ticket-one', 'v2 new contract');
+  treeGit('add', 'docs');
+  treeGit('commit', '-qm', 'tickets v2');
+  tickets = await ready();
+  assert.equal(tickets['ticket-one'].status, 'planned');
+  assert.deepEqual(tickets['ticket-one'].refresh, { since_commit: code1, ticket_path: `docs/plans/${planSetId}/ticket-one.md` });
+  assert.equal(tickets['ticket-one'].ready, true);
+  assert.deepEqual(tickets['ticket-two'].incomplete, ['ticket-one']);
+  assert.equal(tickets['ticket-two'].ready, false, 'a dependent waits for the refreshed prerequisite');
+
+  await record('code-one-refresh', 'ticket-one', null, true);
+  tickets = await ready();
+  assert.equal(tickets['ticket-one'].status, 'completed', 'a refresh run without a commit still refreshes the baseline');
+  assert.equal(tickets['ticket-one'].refresh, undefined);
+});

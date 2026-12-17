@@ -46,6 +46,8 @@ workflow가 준비되면 `node .harness/scripts/harness.mjs next`를 실행하�
 실행기는 작업자가 해결할 수 있는 환경 차단과 미완료 구현을 제한적으로 다시 배정한다. `spawn`이나 `worker_return`을 사용자 승인 대기로 바꾸지 않는다. 실제 `ask`가 반환된 경우에만 질문하며, 이전 차단 요약을 현재 상태로 단정하지 않는다.
 오케스트레이터는 턴 사이 기억이 없다고 보고, 사용자 턴마다 새 세션이어도 `next` 출력(`conversation`의 직전 질문·답 포함)에만 의존한다.
 
+worker에는 실행기가 반환한 `assignment_path`·`input`·`feedback_path`·`receive_command`만 전달한다. 오케스트레이터가 직접 지시를 덧붙여 assignment나 GUIDE를 좁히거나 덮어쓰지 않는다. 테스트나 다른 검증을 건너뛰게·삭제하게·실행하지 않게 하거나 범위를 줄이는 지시가 그 예다. worker가 중간 메시지나 질문을 보내면 assignment와 GUIDE를 따르고 실제 사용자 결정은 결과로 보고하라고만 답한다. 진짜 사용자 결정은 실행기의 `ask`로만 사용자에게 전달된다.
+
 사용자가 독립 검토의 상세 내용이나 근거를 요청하면 `node .harness/scripts/harness.mjs next --review`로 현재 실행의 기록된 리뷰 전문을 읽어 전달한다. `REVIEW_REQUIRED`는 독립 리뷰가 해결되지 않은 상태이며 설계 승인으로 우회하지 않는다.
 
 진행 중인 worker가 있으면 같은 사용자 턴을 유지한다. 상태 안내만 하고 최종 답변을 보내거나 사용자의 재개 입력을 기다리지 않는다. Codex에서는 `collaboration.wait_agent`로 worker 알림을 기다리고, timeout이나 중간 메시지라면 다시 기다린다. worker가 종료하거나 결과 제출을 알리면 `next`를 실행해 실제 상태를 확인한다. `next`가 `wait`이면 같은 방식으로 계속 기다리고, `worker_return`이면 기존 worker에 인계한 뒤 다시 기다린다. 사용자 질문은 실행기가 실제 `ask`를 반환한 경우에만 보여 준다. 사용자가 중단을 요청한 경우는 예외다.

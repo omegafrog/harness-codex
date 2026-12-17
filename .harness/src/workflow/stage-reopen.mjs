@@ -244,7 +244,45 @@ export async function ticketOwnerErrors({ root, input, raw }) {
     const check = id === owner ? { why: 'it is the primary owner_ticket already' } : await ticketOwner({ root, input, owner: id });
     if (!check.blockedPlan) errors.push({ path: `$.result.other_dependency_gaps[${at}].owner_ticket`, rule: 'dependency', expected: `the id of another completed prerequisite of the blocked ticket, not the blocked ticket and not owner_ticket (${check.why})`, value: id ?? null });
   }
+  errors.push(...await missingContractErrors({ root, input, raw }));
   return errors.length ? errors : null;
+}
+
+const contractName = (value) => String(value).trim().replace(/`/g, '').trim();
+const contractMatches = (name, provided) => name === provided || name.startsWith(`${provided}.`);
+
+// missing_contracts names are compared with tickets.json `provides`; a ticket without `provides` (legacy) is not checked.
+async function missingContractErrors({ root, input, raw }) {
+  const errors = [];
+  const blockedIds = input.context?.plan_ids?.length ? input.context.plan_ids : [input.context?.plan_id].filter(Boolean);
+  const { readTicketsJson } = await import('./tickets-json.mjs');
+  const json = await readTicketsJson(root, input.context?.plan_set_id).catch(() => null);
+  const tickets = new Map((Array.isArray(json?.tickets) ? json.tickets : []).map((ticket) => [ticket.id, ticket]));
+  const provides = (id) => Array.isArray(tickets.get(id)?.provides) ? tickets.get(id).provides.map(contractName) : null;
+  const prerequisites = new Set();
+  const walk = (id) => { for (const need of tickets.get(id)?.depends_on || []) if (!prerequisites.has(need)) { prerequisites.add(need); walk(need); } };
+  blockedIds.forEach(walk);
+  const entries = [{ base: '$.result', ownerId: raw.result.owner_ticket, list: raw.result.missing_contracts }];
+  (Array.isArray(raw.result.other_dependency_gaps) ? raw.result.other_dependency_gaps : []).forEach((other, at) => entries.push({ base: `$.result.other_dependency_gaps[${at}]`, ownerId: other?.owner_ticket, list: other?.missing_contracts }));
+  for (const { base, ownerId, list } of entries) {
+    if (!Array.isArray(list) || !list.length || !list.every((name) => typeof name === 'string' && contractName(name))) {
+      errors.push({ path: `${base}.missing_contracts`, rule: 'required', expected: 'a non-empty array of the exact names of the public contracts this ticket calls that the owner ticket code lacks', value: list ?? null, ...(list === undefined ? { missing: true } : {}) });
+      continue;
+    }
+    for (const [at, raw_] of list.entries()) {
+      if (typeof raw_ !== 'string') continue;
+      const name = contractName(raw_);
+      const path = `${base}.missing_contracts[${at}]`;
+      const own = blockedIds.find((id) => provides(id)?.some((p) => contractMatches(name, p)));
+      if (own) { errors.push({ path, rule: 'dependency', expected: `tickets.json lists ${name} under the blocked ticket ${own} itself (provides), so this ticket builds it: implement it instead of handing it back`, value: raw_ }); continue; }
+      const ownerProvides = provides(ownerId);
+      if (!ownerProvides || ownerProvides.some((p) => contractMatches(name, p))) continue;
+      const other = [...prerequisites].find((id) => id !== ownerId && provides(id)?.some((p) => contractMatches(name, p)));
+      const hint = other ? `${other} provides it: name ${other} as owner_ticket` : 'no ticket provides it, so the design misses it: name the design stage in owner_stage';
+      errors.push({ path, rule: 'dependency', expected: `owner_ticket ${ownerId} does not provide ${name} (its provides: ${ownerProvides.join(', ') || 'none'}); ${hint}`, value: raw_ });
+    }
+  }
+  return errors;
 }
 
 async function recordPendingGaps({ root, input, blockedPlan, owner, others }) {

@@ -487,16 +487,22 @@
       ],
       "description": "tactical-code only, with owner_stage tactical-code: the completed ticket (a direct or transitive dependency of this one) whose code lacks what the correct design assigns to it. The runner reruns that ticket and dispatches this one again. null otherwise."
     },
+    "missing_contracts": {
+      "type": "array",
+      "description": "tactical-code only, with owner_ticket: the exact names (spelled as in the ticket text) of the public contracts this ticket calls that the owner ticket's code lacks. A contract this ticket's own tickets.json provides is this ticket's work, not a gap. Empty array otherwise.",
+      "items": { "type": "string" }
+    },
     "other_dependency_gaps": {
       "type": "array",
       "description": "tactical-code only, with owner_ticket: every other completed prerequisite ticket whose code also lacks what this ticket needs, each with the missing code. The runner resumes them one after another before this ticket runs again. Empty array otherwise.",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["owner_ticket", "gap"],
+        "required": ["owner_ticket", "gap", "missing_contracts"],
         "properties": {
           "owner_ticket": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$" },
-          "gap": { "type": "string" }
+          "gap": { "type": "string" },
+          "missing_contracts": { "type": "array", "items": { "type": "string" } }
         }
       }
     },

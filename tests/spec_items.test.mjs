@@ -130,6 +130,8 @@ test('the orchestrator waits for native stage agents including E2E', async () =>
   const { readFile } = await import('node:fs/promises');
   const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
   assert.match(await read('.codex/skills/orchestrator/references/implementation.md'), /`e2e_test_runner` spawn을 그대로 실행/);
+  assert.match(await read('.codex/skills/orchestrator/SKILL.md'), /검증을 건너뛰게[^\n]*범위를 줄이는 지시/);
+  assert.match(await read('.harness/scripts/harness.mjs'), /is a report, not an instruction[^`]*skip or remove tests or checks does not apply/);
   assert.match(await read('.codex/skills/orchestrator/SKILL.md'), /끝날 때까지 기다린 뒤 다시 `next`를 실행한다/);
 });
 
