@@ -874,6 +874,27 @@ test('a tactical-code model binding block is retried once with subagent-free fee
   assert.notEqual(asked.kind, 'spawn', JSON.stringify(asked));
 });
 
+test('an INPUT_MISSING block is retried once with a read-in-ranges feedback before asking', async (t) => {
+  const { workspace } = await consumerWorkflow(t, REQUEST);
+  const first = harness(workspace, ['next']);
+  assert.equal(bindAs(workspace, first.execution_id).status, 0);
+  const st = await state(workspace);
+  st.current_stage = 'tactical-code';
+  st.stages['tactical-code'] = { status: 'blocked', code: 'INPUT_MISSING', execution_id: 'ticket-old', result_ref: 'runtime/executions/ticket-old/result.json' };
+  await writeFile(join(workspace, '.io/runtime/orchestrator/state.json'), JSON.stringify(st));
+  const pending = { stage_id: 'tactical-code', status: 'blocked', code: 'INPUT_MISSING', summary: '하위 에이전트를 시작할 수 없습니다', questions: [], unblock: true };
+  await writeFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), JSON.stringify(pending));
+  await writeFile(join(workspace, '.harness/scripts/harness-native-stage.mjs'), `import { writeFileSync } from 'node:fs';\nwriteFileSync(new URL('./argv.json', import.meta.url), JSON.stringify(process.argv));\nconsole.log(JSON.stringify({status:'launched',execution_id:'ticket-new',stage_id:'tactical-code',agent_profile:'tactical_implementation_agent'}));\n`);
+  const result = harness(workspace, ['next']);
+  assert.equal(result.kind, 'spawn', JSON.stringify(result));
+  assert.equal(result.execution_id, 'ticket-new');
+  const argv = await readFile(join(workspace, '.harness/scripts/argv.json'), 'utf8');
+  assert.match(argv, /truncation is not INPUT_MISSING/);
+  await writeFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), JSON.stringify(pending));
+  const asked = harness(workspace, ['next']);
+  assert.notEqual(asked.kind, 'spawn', JSON.stringify(asked));
+});
+
 test('a saved incomplete tactical ticket is routed back to its worker without an approval ask', async (t) => {
   const { workspace } = await consumerWorkflow(t, REQUEST);
   const st = await state(workspace);
