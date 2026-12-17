@@ -704,7 +704,10 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
   const analysis = complete && (stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) || stage === WORKTREE_STAGE.BOUNDED_CONTEXT) ? await planSetDocument(root, planSetId, 'stakeholder-analysis.md', draftExecutionId) : { text: null };
   const verdict = checkRequirementsDocument({ requirements: requirements.text, stage, complete, analysis: analysis.text });
   // Evidence of the independent gap review, for the documents whose 6.6 the gate requires.
-  const reviewed = complete && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) && verdict.ok && !gapReviewExempt(requirements.text, analysis.text);
+  // A requirements.md identical to the published one was already gap-reviewed when it was published: a no-change run owes no new review.
+  const published = complete && draftExecutionId ? await planSetDocument(root, planSetId, 'requirements.md', null) : { text: null };
+  const unchanged = published.text !== null && published.text === requirements.text;
+  const reviewed = complete && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) && verdict.ok && !unchanged && !gapReviewExempt(requirements.text, analysis.text);
   const evidence = reviewed ? await gapReviewEvidenceErrors({ root, executionId: input.execution_id, requirements: requirements.text, planSetId, draftExecutionId }) : [];
   // ADR-016 D5: once requirements.json exists, the BIZ fields of requirements.md are its render.
   const jsonDocument = await planSetDocument(root, planSetId, 'requirements.json', draftExecutionId);
