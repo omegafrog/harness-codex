@@ -88,14 +88,18 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
   // Still over budget once every reference is a pointer: the input, then the schema, become path pointers too (each is one long line).
   const pointer = (tag, path) => `<${tag} path="${path}" not-inlined="read this file before the step that needs it"/>`;
   const shrink = (text, pairs) => {
-    for (const [open, close, replacement] of pairs) {
+    for (const [open, close, replacement, least = 3000] of pairs) {
       if (text.length <= CODEX_ASSIGNMENT_BUDGET_CHARS) break;
       const from = text.indexOf(open), to = text.indexOf(close, from);
-      if (from >= 0 && to - from > 3000) text = text.slice(0, from) + replacement + text.slice(to + close.length);
+      if (from >= 0 && to - from > least) text = text.slice(0, from) + replacement + text.slice(to + close.length);
     }
     return text;
   };
-  const pairs = [['<input>', '</input>', pointer('input', launched.input_path)], ...(stageCovers(launched.stage_id, ASKING_STAGES) ? [] : [['<schema>', '</schema>', pointer('schema', launched.schema_path)]])];
+  // The guide is the largest block; a worker reads it from its file, section by section, guided by this outline of its headings.
+  const guideFile = readFileSync(launched.guide, 'utf8').split('\n');
+  const outline = guideFile.flatMap((line, i) => (/^#{1,3} \S/.test(line) ? [`  line ${i + 1}: ${line}`] : []));
+  const guidePointer = `<guide path="${launched.guide}" not-inlined="read the guide from its file; its headings are listed here, so read the part for the step you are on (for example with sed -n) and do the steps in the order the guide gives">\n${outline.join('\n')}\n</guide>`;
+  const pairs = [['<guide>', '</guide>', guidePointer, 12000], ['<input>', '</input>', pointer('input', launched.input_path)], ...(stageCovers(launched.stage_id, ASKING_STAGES) ? [] : [['<schema>', '</schema>', pointer('schema', launched.schema_path)]])];
   if (!references.length) return shrink(lines.join('\n'), pairs);
   // Over budget: the largest inlined reference becomes a path pointer, until the file fits or none is left to demote.
   const entries = [];

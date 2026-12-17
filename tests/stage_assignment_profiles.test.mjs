@@ -164,7 +164,7 @@ test('a Codex start writes one 0600 assignment file with the Claude worker conte
   assert.equal(launched.assignment_path, join(workspace, '.io/runtime/executions', launched.execution_id, 'assignment.md'));
   assert.equal((await stat(launched.assignment_path)).mode & 0o777, 0o600);
   const text = await readFile(launched.assignment_path, 'utf8');
-  for (const part of ['<guide>', '<input>', '<schema>', '<reference path=']) assert.ok(text.includes(part), part);
+  for (const part of ['<guide path=', '<input>', '<schema>', '<reference path=']) assert.ok(text.includes(part), part);
   assert.ok(text.includes(`- execution_id: ${launched.execution_id}`));
   const taskName = launched.next.spawn.match(/task_name: "([a-z0-9_]+)"/)[1];
   assert.match(taskName, /^discover_[a-z0-9]+$/);
@@ -194,7 +194,10 @@ test('a Codex start writes one 0600 assignment file with the Claude worker conte
   assert.ok(claude.includes('there is no receive command'));
   assert.doesNotMatch(buildAssignment(workspace, full, { provider: 'claude-code', helpers: helperSpawnBindings(workspace) }), /Helper agents|spawn_agent values/);
   assert.deepEqual(helperSpawnBindings(tmpdir()), [], 'unreadable bindings are omitted');
-  const body = (value) => value.slice(value.indexOf('<guide>'), value.lastIndexOf('\n\n'));
+  // A large guide is a path pointer with its heading outline in the Codex file; Claude keeps it whole.
+  assert.ok(claude.includes('<guide>') && !text.includes('<guide>'));
+  assert.match(text, /<guide path="[^"]+" not-inlined=[^>]*>\n  line \d+: #/);
+  const body = (value) => value.slice(value.indexOf('<input>'), value.lastIndexOf('\n\n'));
   // Codex sizes the assignment for one read and may leave references as path-only `not-inlined` entries; guide, input and schema are shared.
   const shared = (value) => body(value).slice(0, body(value).indexOf('<reference path='));
   assert.ok(shared(text).includes('<schema>'));
