@@ -997,6 +997,16 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   const upstream = await upstreamStageRefs({ root, session: taskSession, state, stageId });
   const requirementsPath = stage.id === 'requirements' && plan_set_id ? `docs/specs/${plan_set_id}/requirements.md` : null;
   const documentDraftRoot = requirementsPath ? join(root, '.io', 'runtime', 'executions', execution_id, 'document-drafts', 'workspace') : null;
+  // Reruns inherit previous input_refs; keep only the latest ref per base+path+kind so stale sha256 copies do not accumulate.
+  {
+    const lastIndex = new Map();
+    input_refs.forEach((ref, index) => lastIndex.set(`${ref.base}\u0000${ref.path}\u0000${ref.kind}`, index));
+    const latestOnly = new Set(['previous_execution_input', 'previous_execution_result', 'dependency_gap_input', 'dependency_gap_result', 'previous_review_events']);
+    const lastOfKind = new Map();
+    input_refs.forEach((ref, index) => { if (latestOnly.has(ref.kind)) lastOfKind.set(ref.kind, index); });
+    const kept = input_refs.filter((ref, index) => lastIndex.get(`${ref.base}\u0000${ref.path}\u0000${ref.kind}`) === index && (!latestOnly.has(ref.kind) || lastOfKind.get(ref.kind) === index));
+    input_refs.splice(0, input_refs.length, ...kept);
+  }
   const input = { schema_version: 1, execution_id, skill: stage.skill, workspace_root: root, session_directory: taskSession, scope: stage.scope, input_refs, context: { ...(codexSessionId ? { codex_session_id: codexSessionId } : {}), ...(orchestratorSession ? { orchestrator_session_id: orchestratorSession.session_id, orchestrator_provider: orchestratorSession.provider } : {}), provider, ...(executionWorkspace ? { execution_workspace: executionWorkspace } : {}), ...(workflowBinding ? { workflow_binding: workflowBinding } : {}), ...(requestedStageBinding ? { requested_stage_binding: requestedStageBinding } : {}), stage_id: stage.id, control_session_directory: session, workflow_ref: workflowRef, ...conversation, ...(documentDraftRoot ? { document_draft_root: documentDraftRoot, requirements_draft_path: join(documentDraftRoot, requirementsPath) } : {}), ...(transition ? { transition } : {}), ...(upstream.length ? { upstream } : {}), ...(Object.keys(producer_result_refs).length ? { producer_result_refs } : {}), ...(worktree_ref ? { worktree_ref } : {}), ...(planId ? { plan_id: planId } : {}), ...(plan_set_id ? { plan_set_id } : {}), ...(checkpointPath ? { checkpoint_path: checkpointPath } : {}), ...(review_admission ? { review_admission } : {}), ...(plan_review_admission ? { plan_review_admission } : {}), conditions: stage.conditions, gates: stage.gates, outputs: stage.outputs } };
   if (e2eRequest) input.context.agent_profile = 'e2e_test_runner';
   else if (['frontend-design-brief', 'frontend-implementation', 'frontend-visual-review'].includes(stageId)) input.context.agent_profile = stage.role;

@@ -2,7 +2,7 @@ import './support/trusted-codex-home.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertQuestionContext, questionContextProblems } from '../.harness/src/workflow/questions.mjs';
@@ -200,4 +200,34 @@ test('an execution started before the rule keeps its schema, accepts its old que
   const answered = flow.invoke(flow.workspace, 'harness-native-stage.mjs', ['launch', '--stage-id', stage, '--verbose', '--answer', JSON.stringify([{ question_id: recorded.question_id, answer: 'per_owner' }])]);
   assert.equal(answered.answered, true);
   assert.ok(answered.input.input_refs.some(({ kind }) => kind === 'previous_execution_result'), 'the old question result is a listed input of the resumed stage');
+});
+
+test('a rerun keeps one input ref per base, path and kind and the newest sha256 of a document', async (t) => {
+  const flow = await consumerWorkflow(t, REQUEST);
+  const stage = 'discover';
+  const analysis = flow.specPath('stakeholder-analysis.md');
+  const begun = await flow.beginStage(stage);
+  await flow.submitStage(begun, { status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '질문', files: { [analysis]: stakeholderAnalysisDocument(REQUEST) }, questions: [{ question_id: 'q', ...owned }] });
+  const finished = flow.finishStage(begun);
+  assert.equal(finished.status, 0, finished.stderr || finished.stdout);
+  const stored = JSON.parse(await readFile(join(flow.workspace, '.io', JSON.parse(finished.stdout).result_ref), 'utf8'));
+  // Simulate an input that already collected stale copies of one document ref over earlier reruns.
+  const document = { base: 'workspace', path: 'stale-doc.md', kind: 'markdown' };
+  const { findExecutionInput } = await import('../.harness/src/workflow/execution-input.mjs');
+  await writeFile(join(flow.workspace, 'stale-doc.md'), '# doc\n');
+  const file = join(flow.workspace, (await findExecutionInput(flow.workspace, begun.prepared.input.execution_id)).path);
+  const prior = JSON.parse(await readFile(file, 'utf8'));
+  prior.input_refs.unshift({ ...document, sha256: 'a'.repeat(64) }, { ...document, sha256: 'b'.repeat(64) });
+  prior.input_refs.push({ ...document, sha256: 'c'.repeat(64) });
+  await mkdir(join(flow.workspace, '.io', 'old'), { recursive: true });
+  for (const name of ['in-1', 'res-1', 'in-2', 'res-2']) await writeFile(join(flow.workspace, '.io', 'old', `${name}.json`), '{}\n');
+  prior.input_refs.push({ base: 'session', path: 'old/in-1.json', kind: 'previous_execution_input' }, { base: 'session', path: 'old/res-1.json', kind: 'previous_execution_result' }, { base: 'session', path: 'old/in-2.json', kind: 'previous_execution_input' }, { base: 'session', path: 'old/res-2.json', kind: 'previous_execution_result' });
+  await writeFile(file, JSON.stringify(prior));
+  const answered = flow.invoke(flow.workspace, 'harness-native-stage.mjs', ['launch', '--stage-id', stage, '--verbose', '--answer', JSON.stringify([{ question_id: stored.questions[0].question_id, answer: 'per_item' }])]);
+  const keys = answered.input.input_refs.map(({ base, path, kind }) => `${base}\u0000${path}\u0000${kind}`);
+  assert.equal(new Set(keys).size, keys.length, 'no ref repeats');
+  const kept = answered.input.input_refs.filter(({ path }) => path === document.path);
+  assert.deepEqual(kept.map(({ sha256 }) => sha256), ['c'.repeat(64)]);
+  for (const kind of ['previous_execution_input', 'previous_execution_result']) assert.equal(answered.input.input_refs.filter((ref) => ref.kind === kind).length, 1, `only the latest ${kind} remains`);
+  assert.ok(!answered.input.input_refs.some(({ path }) => path === 'old/in-1.json' || path === 'old/res-1.json'));
 });
