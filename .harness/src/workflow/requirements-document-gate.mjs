@@ -4,6 +4,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { sessionOutputPath, stageExecutionPaths } from './session-output.mjs';
 import { executionInputAbsolutePath, findExecutionInput } from './execution-input.mjs';
 import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { clean, outsideFences, parseTables, rowCells } from './structure-model.mjs';
 import { planSetDocument, readContextAllocation, stakeholderAnalysisSkipped } from './domain-model-gate.mjs';
 import { ACCESS_KIND, openFactRows } from './stakeholder-analysis-gate.mjs';
@@ -704,9 +705,13 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
   const analysis = complete && (stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) || stage === WORKTREE_STAGE.BOUNDED_CONTEXT) ? await planSetDocument(root, planSetId, 'stakeholder-analysis.md', draftExecutionId) : { text: null };
   const verdict = checkRequirementsDocument({ requirements: requirements.text, stage, complete, analysis: analysis.text });
   // Evidence of the independent gap review, for the documents whose 6.6 the gate requires.
-  // A requirements.md identical to the published one was already gap-reviewed when it was published: a no-change run owes no new review.
-  const published = complete && draftExecutionId ? await planSetDocument(root, planSetId, 'requirements.md', null) : { text: null };
-  const unchanged = published.text !== null && published.text === requirements.text;
+  // A requirements.md identical to the committed one was already gap-reviewed when it was committed: a no-change run owes no new review.
+  let committed = null;
+  if (complete) {
+    const shown = spawnSync('git', ['show', `HEAD:${specArtifactPath(planSetId, 'requirements.md')}`], { cwd: root, encoding: 'utf8', timeout: 15000, maxBuffer: 64 * 1024 * 1024 });
+    committed = shown.status === 0 ? shown.stdout : null;
+  }
+  const unchanged = committed !== null && committed === requirements.text;
   const reviewed = complete && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) && verdict.ok && !unchanged && !gapReviewExempt(requirements.text, analysis.text);
   const evidence = reviewed ? await gapReviewEvidenceErrors({ root, executionId: input.execution_id, requirements: requirements.text, planSetId, draftExecutionId }) : [];
   // ADR-016 D5: once requirements.json exists, the BIZ fields of requirements.md are its render.
