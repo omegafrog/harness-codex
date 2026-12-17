@@ -71,7 +71,7 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
     ...(launched.browser_environment_path ? [`- browser_environment_path: ${launched.browser_environment_path}`] : []),
     ...(codex && helpers.length ? ['Helper agents: pass exactly these values to spawn_agent, for every start of that agent_type (including reviewers started before completion). Call `spawn_agent` as a direct tool call, not from inside `exec`. These values are the explicit override that the tool description asks for, so set `model` and `reasoning_effort` exactly as listed even though the tool says to omit them by default. Do not return ENVIRONMENT_UNAVAILABLE unless a `spawn_agent` call itself failed; quote its error in the summary.', ...helpers.map((helper) => `- agent_type "${helper.agent_type}", fork_turns "${helper.fork_turns}", model "${helper.model}", reasoning_effort "${helper.reasoning_effort}"`)] : []),
     '',
-    'The guide, input and schema are included below in full except where the schema says otherwise: do not read those files again.' + (codex ? ' Read this file whole with a single `cat` and sufficient output capacity. If the tool truncates the output, read the missing portions in line ranges until the entire assignment is available; one line (the input JSON) can be longer than the output limit, so read such a line by byte ranges (`tail -c +<start> <file> | head -c 8000`, advancing `<start>` by 8000) until its end; truncation alone is not INPUT_MISSING or ENVIRONMENT_UNAVAILABLE.' : '') + (references.length ? ' The `<reference>` blocks below hold the references this stage always needs (only the sections it uses where a file is long): references included below must not be read again' + (codex ? ', except a `not-inlined` reference, which you read by its path when the GUIDE step that needs it begins.' : '.') : '') + ' Relative links in the guide resolve from its directory. `context.workspace` in the input already holds the workspace check, the document paths and the source overview. In your first turn read every document and guide reference you need in parallel, by these paths.' + (launched.document_draft_root ? ' Write completed documents under document_draft_root at their canonical relative paths.' : ''),
+    'The guide, input and schema are included below in full except where the schema says otherwise: do not read those files again.' + (codex ? ' A block marked not-inlined is not in this file: read its file when you need it. Read this file whole with a single `cat` and sufficient output capacity. If the tool truncates the output, read the missing portions in line ranges until the entire assignment is available; one line (the input JSON) can be longer than the output limit, so read such a line by byte ranges (`tail -c +<start> <file> | head -c 8000`, advancing `<start>` by 8000) until its end; truncation alone is not INPUT_MISSING or ENVIRONMENT_UNAVAILABLE.' : '') + (references.length ? ' The `<reference>` blocks below hold the references this stage always needs (only the sections it uses where a file is long): references included below must not be read again' + (codex ? ', except a `not-inlined` reference, which you read by its path when the GUIDE step that needs it begins.' : '.') : '') + ' Relative links in the guide resolve from its directory. `context.workspace` in the input already holds the workspace check, the document paths and the source overview. In your first turn read every document and guide reference you need in parallel, by these paths.' + (launched.document_draft_root ? ' Write completed documents under document_draft_root at their canonical relative paths.' : ''),
     codex
       ? 'Submission: pipe the one JSON object that matches the schema to the exact `receive_command` above (if the caller later sends you another agent_id and receive_command, use those), on standard input (a quoted heredoc), and wait for `received` before replying. If it answers NOT_BOUND, the caller has not bound you yet: run the same command again after a short wait. If Harness answers with format or gate errors, fix only what they name (read the feedback file when one is given) and submit again to the same command. Run any Harness command yourself; never ask the caller to run one.'
       : 'Submission: there is no receive command and you do not bind or finish anything. Your final message must be exactly one JSON object that matches the schema, with no prose around it. Harness records it when you stop and runs the gates itself. If it answers with format or gate errors you continue: fix only what they name (read the feedback file when one is given) and reply again with the whole corrected JSON object. Run any Harness command yourself; never ask the caller to run one.',
@@ -84,7 +84,19 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
       ? 'After your last document write, submit with the receive_command; make no tool call that does nothing (no `echo`, `true` or other no-op command) before it.'
       : 'After your last document write, your next output is the final JSON text itself, with no tool call in between (no `echo`, `true` or other no-op command); an empty Bash result means the write succeeded.',
   ];
-  if (!codex || !references.length) return lines.join('\n');
+  if (!codex) return lines.join('\n');
+  // Still over budget once every reference is a pointer: the input, then the schema, become path pointers too (each is one long line).
+  const pointer = (tag, path) => `<${tag} path="${path}" not-inlined="read this file before the step that needs it"/>`;
+  const shrink = (text, pairs) => {
+    for (const [open, close, replacement] of pairs) {
+      if (text.length <= CODEX_ASSIGNMENT_BUDGET_CHARS) break;
+      const from = text.indexOf(open), to = text.indexOf(close, from);
+      if (from >= 0 && to - from > 3000) text = text.slice(0, from) + replacement + text.slice(to + close.length);
+    }
+    return text;
+  };
+  const pairs = [['<input>', '</input>', pointer('input', launched.input_path)], ...(stageCovers(launched.stage_id, ASKING_STAGES) ? [] : [['<schema>', '</schema>', pointer('schema', launched.schema_path)]])];
+  if (!references.length) return shrink(lines.join('\n'), pairs);
   // Over budget: the largest inlined reference becomes a path pointer, until the file fits or none is left to demote.
   const entries = [];
   for (let i = 0; i < references.length; i += 3) entries.push({ open: references[i], body: references[i + 1], inlined: true });
@@ -97,7 +109,7 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
     largest.inlined = false;
     text = compose();
   }
-  return text;
+  return shrink(text, pairs);
 }
 
 // Writes the assignment next to the execution's other files (owner-only, never through a link) and returns its absolute path.
