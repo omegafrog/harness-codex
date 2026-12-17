@@ -17,6 +17,8 @@ Run the sections below in order in one execution: `requirements-fix`, `bounded-c
 
 After each section, use the execution ID in your assignment with `--execution-id <execution_id>` and follow the [section self-check rule](../discover/GUIDE.md#how-this-stage-runs). The finish runs every section's checks again.
 
+A later stage may reopen this stage with a `dependency_gap`. Check the gap against `requirements.md` and the recorded answers. If the document already settles it (for example a `BIZ`/`INV` already states the decision and the later stage's own text contradicts it), the later stage's document is what must change: change nothing here, return `completed` / `OK` and name the conflicting later-stage document and wording in `summary`; the runner then runs that stage again. Do not return `SPEC_REVISION_REQUIRED` for a conflict that sits in a later stage's document, because that code asks the user to revise the requirements. Change `requirements.md` only when it really lacks or contradicts the decision.
+
 Any section may return `action_required` / `USER_DECISION_REQUIRED` with its questions. Stop there. After the user replies, this same stage runs again with the answers as input. Never ask again about a target that already has a recorded answer; the runner refuses it.
 
 ## Section 1: requirements-fix
