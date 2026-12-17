@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { SETUP } from './support/consumer-workflow.mjs';
 import { ticketOwnerErrors } from '../.harness/src/workflow/stage-reopen.mjs';
@@ -89,8 +90,60 @@ test('missing_contracts the owner does not provide names the real provider or th
   assert.equal(await ticketOwnerErrors({ root, input, raw: blockedRaw(['Other.run']) }), null);
 });
 
-test('missing_contracts must be a non-empty string array; legacy sets without provides pass', async () => {
+test('missing_contracts must be a non-empty string array; legacy sets without provides fall back to ticket documents', async () => {
   const root = provideRoot({});
+  writeFileSync(join(root, 'docs/plans/ps/a.md'), '---\nstatus: completed\n---\n# t\nAnything\n');
   assert.equal((await ticketOwnerErrors({ root, input, raw: blockedRaw([]) }))[0].path, '$.result.missing_contracts');
   assert.equal(await ticketOwnerErrors({ root, input, raw: blockedRaw(['Anything']) }), null);
+});
+
+function legacyRoot(docs) {
+  const root = mkdtempSync(join(tmpdir(), 'gapleg-'));
+  mkdirSync(join(root, 'docs/plans/ps'), { recursive: true });
+  mkdirSync(join(root, '.harness'), { recursive: true });
+  writeFileSync(join(root, '.harness/harness.yaml'), `${SETUP}`);
+  writeFileSync(join(root, 'docs/plans/ps/plans.md'), '# plans\n');
+  for (const id of ['a', 'b']) writeFileSync(join(root, 'docs/plans/ps', `${id}.md`), `---\nstatus: completed\n---\n# t\n${docs[id] || ''}\n`);
+  writeFileSync(join(root, 'docs/plans/ps/dep.md'), `---\nstatus: planned\ndepends_on: [a]\n---\n# dep\n${docs.dep || ''}\n`);
+  const t = (id, depends_on) => ({ id, title: id, biz_ids: ['BIZ-01'], depends_on, done_when: ['x'] });
+  writeFileSync(join(root, 'docs/plans/ps/tickets.json'), JSON.stringify({ schema_version: 1, plan_set_id: 'ps', tickets: [t('b', []), t('a', ['b']), t('dep', ['a'])] }));
+  return root;
+}
+
+test('legacy tickets.json: a contract only in the blocked ticket document is refused, others name the real owner or design', async () => {
+  const root = legacyRoot({ dep: 'implement `RetryPort` and Repo.save', b: 'Lower here' });
+  const own = await ticketOwnerErrors({ root, input, raw: blockedRaw(['RetryPort']) });
+  assert.match(own[0].expected, /assigns RetryPort/);
+  assert.match((await ticketOwnerErrors({ root, input, raw: blockedRaw(['`Repo.save`']) }))[0].expected, /assigns/);
+  assert.match((await ticketOwnerErrors({ root, input, raw: blockedRaw(['Lower']) }))[0].expected, /name b as owner_ticket/);
+  assert.match((await ticketOwnerErrors({ root, input, raw: blockedRaw(['Ghost']) }))[0].expected, /design stage/);
+  assert.equal(await ticketOwnerErrors({ root: legacyRoot({ a: 'has Ghost' }), input, raw: blockedRaw(['Ghost']) }), null);
+});
+
+function handbackSetup(docs, names) {
+  const root = legacyRoot(docs);
+  execFileSync('git', ['init', '-q'], { cwd: root });
+  const session = join(root, '.io');
+  mkdirSync(join(session, 'runtime/executions/e1'), { recursive: true });
+  writeFileSync(join(session, 'runtime/executions/e1/result.json'), JSON.stringify({ owner_stage: 'tactical-code', owner_ticket: 'a', missing_contracts: names }));
+  const rerun = { skill: 'tactical-code', session_directory: session, input_refs: [{ base: 'session', path: 'runtime/executions/e1/result.json', kind: 'dependency_gap_result' }],
+    context: { plan_set_id: 'ps', plan_id: 'a', required_commit: 'a', reopen: { blocked_plan_id: 'dep', blocked_execution_id: 'e1' } } };
+  return { root, rerun };
+}
+
+test('required_commit rerun without a commit is accepted when the owner does not own the contracts; blocked ticket gets the feedback', async () => {
+  const { misattributedHandback, recordMisattributedFeedback, takeOwnerGaps } = await import('../.harness/src/workflow/stage-reopen.mjs');
+  const { root, rerun } = handbackSetup({ dep: 'RetryPort' }, ['RetryPort']);
+  const mis = await misattributedHandback({ root, input: rerun });
+  assert.equal(mis.blockedId, 'dep');
+  assert.match(mis.feedback, /does not own RetryPort/);
+  assert.match(mis.feedback, /assigned by dep/);
+  await recordMisattributedFeedback({ root, planSetId: 'ps', blockedId: 'dep', feedback: mis.feedback });
+  assert.match((await takeOwnerGaps({ root, planSetId: 'ps', ids: ['dep'] })).dep[0], /implement it in dep/);
+});
+
+test('required_commit rerun without a commit is still rejected when the owner owns the contract', async () => {
+  const { misattributedHandback } = await import('../.harness/src/workflow/stage-reopen.mjs');
+  const { root, rerun } = handbackSetup({ a: 'RetryPort lives here', dep: 'RetryPort' }, ['RetryPort']);
+  assert.equal(await misattributedHandback({ root, input: rerun }), null);
 });

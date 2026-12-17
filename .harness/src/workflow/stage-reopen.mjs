@@ -251,6 +251,23 @@ export async function ticketOwnerErrors({ root, input, raw }) {
 const contractName = (value) => String(value).trim().replace(/`/g, '').trim();
 const contractMatches = (name, provided) => name === provided || name.startsWith(`${provided}.`);
 
+const identifierIn = (text, name) => new RegExp(`(?<![A-Za-z0-9_])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_])`).test(text);
+const ticketDocument = (root, planSetId, id) => readFile(join(root, 'docs/plans', String(planSetId), `${id}.md`), 'utf8').catch(() => '');
+// Whether ticket `id` owns contract `name`: its tickets.json `provides` when it has them, else its ticket document names the identifier.
+export async function ownsContract({ root, planSetId, ticketId, name, tickets = null }) {
+  const clean = contractName(name);
+  if (!SAFE_ID.test(String(ticketId))) return false;
+  let ticket = tickets?.get(ticketId);
+  if (!tickets) {
+    const { readTicketsJson } = await import('./tickets-json.mjs');
+    const json = await readTicketsJson(root, planSetId).catch(() => null);
+    ticket = (Array.isArray(json?.tickets) ? json.tickets : []).find((item) => item.id === ticketId);
+  }
+  if (Array.isArray(ticket?.provides)) return ticket.provides.map(contractName).some((p) => contractMatches(clean, p));
+  const text = await ticketDocument(root, planSetId, ticketId);
+  return identifierIn(text, clean) || (clean.includes('.') && identifierIn(text, clean.split('.')[0]));
+}
+
 // missing_contracts names are compared with tickets.json `provides`; a ticket without `provides` (legacy) is not checked.
 async function missingContractErrors({ root, input, raw }) {
   const errors = [];
@@ -275,6 +292,19 @@ async function missingContractErrors({ root, input, raw }) {
       const path = `${base}.missing_contracts[${at}]`;
       const own = blockedIds.find((id) => provides(id)?.some((p) => contractMatches(name, p)));
       if (own) { errors.push({ path, rule: 'dependency', expected: `tickets.json lists ${name} under the blocked ticket ${own} itself (provides), so this ticket builds it: implement it instead of handing it back`, value: raw_ }); continue; }
+      const planSetId = input.context?.plan_set_id;
+      if (!provides(ownerId)) {
+        // Legacy tickets.json without provides: the ticket documents decide.
+        const blockedDoc = blockedIds.find((id) => !provides(id));
+        if (blockedDoc && await ownsContract({ root, planSetId, ticketId: blockedDoc, name, tickets }) && !await ownsContract({ root, planSetId, ticketId: ownerId, name, tickets })) {
+          errors.push({ path, rule: 'dependency', expected: `the document of the blocked ticket ${blockedDoc} assigns ${name} (owner_ticket ${ownerId}'s document does not), so this ticket builds it: implement it instead of handing it back`, value: raw_ }); continue;
+        }
+        if (await ownsContract({ root, planSetId, ticketId: ownerId, name, tickets })) continue;
+        let other = null;
+        for (const id of prerequisites) if (id !== ownerId && await ownsContract({ root, planSetId, ticketId: id, name, tickets })) { other = id; break; }
+        errors.push({ path, rule: 'dependency', expected: `owner_ticket ${ownerId}'s document does not contain ${name}; ${other ? `${other}'s document does: name ${other} as owner_ticket` : 'no ticket document contains it, so the design misses it: name the design stage in owner_stage'}`, value: raw_ });
+        continue;
+      }
       const ownerProvides = provides(ownerId);
       if (!ownerProvides || ownerProvides.some((p) => contractMatches(name, p))) continue;
       const other = [...prerequisites].find((id) => id !== ownerId && provides(id)?.some((p) => contractMatches(name, p)));
@@ -283,6 +313,43 @@ async function missingContractErrors({ root, input, raw }) {
     }
   }
   return errors;
+}
+
+// A completed rerun of owner ticket X (context.required_commit) that commits nothing is legitimate when the blocked result's
+// missing_contracts are not X's: the handback was misattributed. Returns the names and the blocked ticket, or null.
+export async function misattributedHandback({ root, input }) {
+  const ref = (input.input_refs || []).find((item) => item.kind === 'dependency_gap_result');
+  const reopen = input.context?.reopen;
+  const ownerId = input.context?.required_commit, planSetId = input.context?.plan_set_id;
+  if (!ref || !ownerId || !planSetId) return null;
+  const directoryOf = (item) => item.base === 'control_session' ? input.context?.control_session_directory || input.session_directory : input.session_directory;
+  const blocked = await readSkillSessionJson({ root, session_directory: directoryOf(ref), path: ref.path }).catch(() => null);
+  // The blocked ticket comes from the recorded reopen or, on a handback rerun, from the blocked execution's own input.
+  const inputRef = (input.input_refs || []).find((item) => item.kind === 'dependency_gap_input');
+  const blockedInput = inputRef ? await readSkillSessionJson({ root, session_directory: directoryOf(inputRef), path: inputRef.path }).catch(() => null) : null;
+  const blockedIds = blockedInput?.context?.plan_ids?.length ? blockedInput.context.plan_ids : [blockedInput?.context?.plan_id].filter(Boolean);
+  const blockedCandidates = reopen?.blocked_plan_id ? [reopen.blocked_plan_id] : blockedIds;
+  if (!blockedCandidates.length) return null;
+  const names = [blocked?.missing_contracts, ...(Array.isArray(blocked?.other_dependency_gaps) ? blocked.other_dependency_gaps.filter((o) => o?.owner_ticket === ownerId).map((o) => o.missing_contracts) : [])]
+    .filter(Array.isArray).flat().filter((name) => typeof name === 'string' && contractName(name)).map(contractName);
+  if (!names.length || blocked.owner_ticket !== ownerId) return null;
+  for (const name of names) if (await ownsContract({ root, planSetId, ticketId: ownerId, name })) return null;
+  let blockedId = blockedCandidates[0];
+  for (const id of blockedCandidates) {
+    let owns = false;
+    for (const name of names) if (await ownsContract({ root, planSetId, ticketId: id, name })) { owns = true; break; }
+    if (owns) { blockedId = id; break; }
+  }
+  const owners = [];
+  for (const name of names) owners.push(await ownsContract({ root, planSetId, ticketId: blockedId, name }) ? blockedId : null);
+  const assigned = names.filter((name, at) => owners[at]);
+  const unassigned = names.filter((name, at) => !owners[at]);
+  const feedback = `Owner ${ownerId} reran and its ticket does not own ${names.join(', ')}. ${assigned.length ? `${assigned.join(', ')} ${assigned.length > 1 ? 'are' : 'is'} assigned by ${blockedId}'s ticket document: implement ${assigned.length > 1 ? 'them' : 'it'} in ${blockedId}. ` : ''}${unassigned.length ? `No ticket document contains ${unassigned.join(', ')}: if it is really missing, hand back to the design stage (owner_stage) instead of a ticket.` : ''}`.trim();
+  return { names, blockedId, feedback };
+}
+
+export async function recordMisattributedFeedback({ root, planSetId, blockedId, feedback }) {
+  await recordOwnerGaps({ root, planSetId, entries: [{ owner_ticket: blockedId, gap: feedback }] });
 }
 
 async function recordPendingGaps({ root, input, blockedPlan, owner, others }) {

@@ -1006,6 +1006,13 @@ try {
         const requirements = ticket ? await readRequirementsJson(root, planSetId) : null;
         credited = Boolean(requirements && ticketDone(ticket, requirements));
       }
+      // A handback rerun that commits nothing is accepted when the runner verifies the owner never owned the named contracts;
+      // the blocked ticket is redispatched through readiness with the feedback.
+      if (!credited && input.context.required_commit) {
+        const { misattributedHandback, recordMisattributedFeedback } = await import('../../.harness/src/workflow/stage-reopen.mjs');
+        const mis = await misattributedHandback({ root, input }).catch(() => null);
+        if (mis) { await recordMisattributedFeedback({ root, planSetId, blockedId: mis.blockedId, feedback: mis.feedback }); credited = true; }
+      }
       if (!credited) {
         const message = `This execution is for ticket ${ticketId} of plan set ${planSetId}, and nothing is committed for that ticket: the result is completed/OK but commit_request is null.`;
         await rejectDraft({ gate: 'ticket_commit_check', stage: input.skill, errors: [{ code: 'TICKET_NOT_COMMITTED', message }],

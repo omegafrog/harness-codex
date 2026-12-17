@@ -173,7 +173,7 @@ test('a blocked ticket hands a code gap back to a completed dependency ticket, w
   await writeFile(statePath, JSON.stringify(state, null, 2) + '\n');
   const plans = `docs/plans/${planSetId}`;
   await mkdir(join(workspace, plans), { recursive: true });
-  for (const [name, content] of [['plans.md', INDEX], ['auth-visitor-check.md', TICKET('방문자 확인', '인증', 'BIZ-01', 'INV-01')], ['post-write.md', TICKET('게시글 작성', '커뮤니티', 'BIZ-02', 'INV-02', 'auth-visitor-check')]]) await writeFile(join(workspace, plans, name), content);
+  for (const [name, content] of [['plans.md', INDEX], ['auth-visitor-check.md', TICKET('방문자 확인', '인증', 'BIZ-01', 'INV-01') + '\nVisitorContract\n'], ['post-write.md', TICKET('게시글 작성', '커뮤니티', 'BIZ-02', 'INV-02', 'auth-visitor-check')]]) await writeFile(join(workspace, plans, name), content);
   treeGit('add', 'docs');
   treeGit('commit', '-qm', 'tickets fixture');
   const commitOwner = async (run, version) => {
@@ -233,7 +233,7 @@ test('a handback naming a prerequisite whose document changed afterwards dispatc
   const plans = `docs/plans/${planSetId}`;
   await mkdir(join(workspace, plans), { recursive: true });
   const ticketDoc = (title, bc, biz, rule, needs) => TICKET(title, bc, biz, rule, needs);
-  for (const [name, content] of [['plans.md', INDEX], ['auth-visitor-check.md', ticketDoc('방문자 확인', '인증', 'BIZ-01', 'INV-01')], ['post-write.md', ticketDoc('게시글 작성', '커뮤니티', 'BIZ-02', 'INV-02', 'auth-visitor-check')]]) await writeFile(join(workspace, plans, name), content);
+  for (const [name, content] of [['plans.md', INDEX], ['auth-visitor-check.md', ticketDoc('방문자 확인', '인증', 'BIZ-01', 'INV-01') + '\nVisitor.isGuest\n'], ['post-write.md', ticketDoc('게시글 작성', '커뮤니티', 'BIZ-02', 'INV-02', 'auth-visitor-check')]]) await writeFile(join(workspace, plans, name), content);
   treeGit('add', 'docs');
   treeGit('commit', '-qm', 'tickets fixture');
   const owner = await beginStage('tactical-code', { extraArgs: ['--plan', 'auth-visitor-check'] });
@@ -247,7 +247,7 @@ test('a handback naming a prerequisite whose document changed afterwards dispatc
   const blockedId = blockedRun.prepared.input.execution_id;
   // The owner's ticket document changes afterwards, so readiness reruns it update-forward.
   const ownerDoc = join(workspace, plans, 'auth-visitor-check.md');
-  await writeFile(ownerDoc, (await readFile(ownerDoc, 'utf8')) + '\nisGuest 계약을 추가한다.\n');
+  await writeFile(ownerDoc, (await readFile(ownerDoc, 'utf8')) + '\n계약을 추가한다.\n');
   treeGit('add', 'docs');
   treeGit('commit', '-qm', 'ticket v2');
   const next = await beginStage('tactical-code', { extraArgs: ['--reopen-for', blockedId, '--allow-repeated-reopen', 'true'] });
