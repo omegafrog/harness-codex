@@ -74,13 +74,20 @@ export async function revalidationTree(root) {
 export async function retainUnchangedStages({ root, session, state, owner, rewindId, resultRef, resultSession }) {
   if (!owner.revalidation_tree || owner.revalidation_tree !== await revalidationTree(root)) return;
   const prior = owner.attempts?.at(-1);
-  if (prior?.status !== 'completed' || prior.code !== 'OK' || !prior.result_ref || !resultRef) return;
+  if (!resultRef) return;
   const read = async (path, directory) => readSkillSessionJson({ root, session_directory: directory || session, path })
     .catch(() => null);
-  const [before, after] = await Promise.all([read(prior.result_ref, prior.result_session_directory), read(resultRef, resultSession)]);
-  if (!before || !after || before.artifacts?.some((item) => item.base !== 'workspace') || after.artifacts?.some((item) => item.base !== 'workspace')) return;
+  const after = await read(resultRef, resultSession);
+  if (!after || after.artifacts?.some((item) => item.base !== 'workspace')) return;
   const durable = ({ execution_id, commit_request, commit_sha, ...result }) => result;
-  if (!isDeepStrictEqual(durable(before), durable(after))) return;
+  // The document tree is the same as when the owner started, so nothing upstream changed: a differently worded result (for example a
+  // rerun that found its documents already settle the gap) still leaves every completed stage after it current, unless it lists changed ids.
+  const idsChanged = Object.values(changedIdsOf(after)).some((ids) => ids.length);
+  if (idsChanged || after.commit_request) {
+    if (prior?.status !== 'completed' || prior.code !== 'OK' || !prior.result_ref) return;
+    const before = await read(prior.result_ref, prior.result_session_directory);
+    if (!before || before.artifacts?.some((item) => item.base !== 'workspace') || !isDeepStrictEqual(durable(before), durable(after))) return;
+  }
   for (const entry of Object.values(state.stages)) {
     if (entry.stale?.reopened_for === rewindId && entry.status === 'completed' && entry.code === 'OK') delete entry.stale;
   }
