@@ -13,7 +13,12 @@ export function continuation(event) {
   const state = raw?.state || raw;
   if (!state || state.orchestrator_provider !== 'codex' || state.orchestrator_session_id !== event.session_id || state.status !== 'running' || read(join(base, 'next-pending.json'))) return null;
   const stage = state.stages?.[state.current_stage];
-  if (!stage || stage.status !== 'running' || !stage.native_managed || stage.native_agent_id || !stage.execution_id) return null;
+  if (!stage || stage.status !== 'running' || !stage.native_managed || !stage.execution_id) return null;
+  if (stage.native_agent_id) {
+    // A bound worker with no submitted result is still working: ending the turn here abandons it.
+    if (read(join(event.cwd, '.io/runtime/executions', stage.execution_id, 'result.json'))) return null;
+    return { decision: 'block', reason: 'The stage worker is still running and has not submitted a result. Do not send a status message. Call wait_agent for it and keep waiting on timeout; when it finishes run node .harness/scripts/harness.mjs next and follow the returned kind.' };
+  }
   let rows;
   try { rows = readFileSync(event.transcript_path, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)); } catch { return null; }
   const turn = rows.filter((row) => row.payload?.internal_chat_message_metadata_passthrough?.turn_id === event.turn_id);
