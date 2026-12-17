@@ -762,6 +762,14 @@ try {
     }
     const formatDetails = { executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose };
     if (!format.valid) { process.stdout.write(`${JSON.stringify(formatErrorResult({ ...formatDetails, errors: format.errors }))}\n`); process.exit(1); }
+    // A handback rerun of an owner ticket that owns none of the named contracts has nothing to add, whatever the worker
+    // returned: the runner settles it as completed without a commit and the blocked ticket gets the finding (gate below).
+    if (input.skill === 'tactical-code' && input.context?.required_commit && !raw.result?.commit_request && !(raw.status === 'completed' && raw.code === 'OK')) {
+      const { misattributedHandback } = await import('../../.harness/src/workflow/stage-reopen.mjs');
+      const wrong = await misattributedHandback({ root, input }).catch(() => null);
+      if (wrong) raw = { ...raw, status: 'completed', code: 'OK', result: { ...raw.result, summary: `${wrong.feedback} (settled by the runner; worker reported ${raw.status}/${raw.code}: ${String(raw.result?.summary || '').slice(0, 600)})`, questions: [], commit_request: null, owner_stage: null, owner_ticket: null, dependency_gap: null, ...(raw.result && 'missing_contracts' in raw.result ? { missing_contracts: [] } : {}), ...(raw.result && 'other_dependency_gaps' in raw.result ? { other_dependency_gaps: [] } : {}) } };
+      if (wrong) await writeFile(paths.files.raw, `${JSON.stringify(raw, null, 2)}\n`);
+    }
     // Codex runs the SubagentStop hook before it appends the worker's task_complete, so the hook-time attestation of every
     // finished worker lacks its completed turn. The submitted worker has ended by now: record the completed turn from its
     // transcript (an execution with a requested model and effort did this above and blocks on a mismatch; the others only

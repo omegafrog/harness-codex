@@ -330,6 +330,13 @@ export async function misattributedHandback({ root, input }) {
   const blockedIds = blockedInput?.context?.plan_ids?.length ? blockedInput.context.plan_ids : [blockedInput?.context?.plan_id].filter(Boolean);
   const blockedCandidates = reopen?.blocked_plan_id ? [reopen.blocked_plan_id] : blockedIds;
   if (!blockedCandidates.length) return null;
+  return misattribution({ root, planSetId, ownerId, blocked, blockedCandidates });
+}
+
+// The handback's named contracts that the owner ticket does not own at all: the owner has nothing to add, so the gap is
+// the blocked ticket's own work (or the design's). Returns null when the owner owns any of them or nothing is named.
+export async function misattribution({ root, planSetId, ownerId, blocked, blockedCandidates }) {
+  if (!blocked || !ownerId || !planSetId || !blockedCandidates?.length) return null;
   const names = [blocked?.missing_contracts, ...(Array.isArray(blocked?.other_dependency_gaps) ? blocked.other_dependency_gaps.filter((o) => o?.owner_ticket === ownerId).map((o) => o.missing_contracts) : [])]
     .filter(Array.isArray).flat().filter((name) => typeof name === 'string' && contractName(name)).map(contractName);
   if (!names.length || blocked.owner_ticket !== ownerId) return null;
@@ -344,7 +351,7 @@ export async function misattributedHandback({ root, input }) {
   for (const name of names) owners.push(await ownsContract({ root, planSetId, ticketId: blockedId, name }) ? blockedId : null);
   const assigned = names.filter((name, at) => owners[at]);
   const unassigned = names.filter((name, at) => !owners[at]);
-  const feedback = `Owner ${ownerId} reran and its ticket does not own ${names.join(', ')}. ${assigned.length ? `${assigned.join(', ')} ${assigned.length > 1 ? 'are' : 'is'} assigned by ${blockedId}'s ticket document: implement ${assigned.length > 1 ? 'them' : 'it'} in ${blockedId}. ` : ''}${unassigned.length ? `No ticket document contains ${unassigned.join(', ')}: if it is really missing, hand back to the design stage (owner_stage) instead of a ticket.` : ''}`.trim();
+  const feedback = `Ticket ${ownerId}'s document does not own ${names.join(', ')}. ${assigned.length ? `${assigned.join(', ')} ${assigned.length > 1 ? 'are' : 'is'} assigned by ${blockedId}'s ticket document: implement ${assigned.length > 1 ? 'them' : 'it'} in ${blockedId}. ` : ''}${unassigned.length ? `No ticket document contains ${unassigned.join(', ')}: if it is really missing, hand back to the design stage (owner_stage) instead of a ticket.` : ''}`.trim();
   return { names, blockedId, feedback };
 }
 
@@ -440,7 +447,15 @@ export async function resolveTicketReopen({ root, session, state, blockedExecuti
     await recordOwnerGaps({ root, planSetId: input.context?.plan_set_id, entries });
     return { readiness_dispatch: input.context?.plan_set_id };
   }
-  const ownGap = (typeof result.dependency_gap === 'string' && result.dependency_gap.trim()) || result.summary;
+  // The owner's ticket owns none of the named contracts: rerunning it cannot add them. Hand the finding to the blocked
+  // ticket and dispatch through readiness instead of a reopen.
+  const blockedCandidates = input.context?.plan_ids?.length ? input.context.plan_ids : [input.context?.plan_id].filter(Boolean);
+  const wrong = await misattribution({ root, planSetId: input.context?.plan_set_id, ownerId: owner, blocked: result, blockedCandidates }).catch(() => null);
+  if (wrong) {
+    await recordMisattributedFeedback({ root, planSetId: input.context?.plan_set_id, blockedId: wrong.blockedId, feedback: wrong.feedback });
+    return { readiness_dispatch: input.context?.plan_set_id };
+  }
+  const ownGap =(typeof result.dependency_gap === 'string' && result.dependency_gap.trim()) || result.summary;
   const gap = ownGap;
   const pair = [`${stage}:${blockedPlan}`, `${stage}:${owner}`];
   assertReopenAllowed({ state, blockedStage: pair[0], ownerStage: pair[1], blockedExecutionId, allowRepeated, gap, command: launchCommand(stage, `--reopen-for ${blockedExecutionId} --allow-repeated-reopen true`) });
