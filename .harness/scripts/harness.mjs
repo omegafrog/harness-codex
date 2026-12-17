@@ -331,7 +331,10 @@ function autonomousRecovery(stageId, entry, result, questions) {
   if (!environment && !modelBinding && !inputMissing && !incomplete && !internalReview && !ownSpecRevision && !ownPlanRevision) return null;
   const attempts = readJson(autonomousRecoveryPath) || {};
   const planId = incomplete ? planOfExecution(root, entry.execution_id) : null;
-  const key = incomplete && planId ? `tactical-code:IMPLEMENTATION_REVISION_REQUIRED:${planId}` : `${stageId}:${entry.code}`;
+  // Each question-free PLAN_REVISION_REQUIRED of to-ticket is a new review round with new findings: allow up to three rounds, one per execution.
+  const planRounds = ownPlanRevision ? Object.keys(attempts).filter((name) => name.startsWith('to-ticket:PLAN_REVISION_REQUIRED')) : [];
+  if (ownPlanRevision && (planRounds.length >= 3 || Object.values(attempts).includes(entry.execution_id))) return null;
+  const key = incomplete && planId ? `tactical-code:IMPLEMENTATION_REVISION_REQUIRED:${planId}` : ownPlanRevision ? `to-ticket:PLAN_REVISION_REQUIRED:${planRounds.length + 1}` : `${stageId}:${entry.code}`;
   let head = null;
   if (incomplete && planId) {
     try { const git = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', timeout: 15000 }); head = git.status === 0 ? git.stdout.trim() || null : null; } catch { head = null; }
