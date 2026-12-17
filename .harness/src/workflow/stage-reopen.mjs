@@ -223,6 +223,17 @@ function assertReopenAllowed({ state, blockedStage, ownerStage, blockedExecution
 
 // The blocked ticket(s) may hand a gap in their code back to a completed ticket they depend on, directly or transitively.
 export async function ticketOwnerErrors({ root, input, raw }) {
+  // Ticket ordering is the runner's to verify: a block that hands the gap to to-ticket while every prerequisite of the
+  // blocked ticket(s) is completed is contradicted by the recorded ticket state, so it never reopens to-ticket.
+  if (input.skill === WORKTREE_STAGE.TACTICAL_CODE && raw?.status === 'blocked' && raw?.code === 'DEPENDENCY_INCOMPLETE' && raw.result?.owner_stage === 'to-ticket') {
+    const ids = input.context?.plan_ids?.length ? input.context.plan_ids : [input.context?.plan_id].filter(Boolean);
+    const { ticketReadiness } = await import('./tactical-tickets.mjs');
+    const readiness = await ticketReadiness({ root, planSetId: input.context?.plan_set_id }).catch(() => []);
+    const mine = ids.map((id) => readiness.find((ticket) => ticket.plan_id === id)).filter(Boolean);
+    if (mine.length === ids.length && mine.every((ticket) => !ticket.incomplete.length)) {
+      return [{ path: '$.result.owner_stage', rule: 'dependency', expected: `not to-ticket: the runner verified that every prerequisite ticket is completed (${mine.map((ticket) => `${ticket.plan_id} <- ${ticket.depends_on.join(', ') || 'none'}`).join('; ')}). A prerequisite ticket missing from context.plan_ids is expected. If a completed prerequisite's code lacks something the ticket calls, name owner_stage tactical-code with that owner_ticket; if a design is missing, name the design stage; otherwise implement the ticket`, value: 'to-ticket' }];
+    }
+  }
   if (input.skill !== WORKTREE_STAGE.TACTICAL_CODE || raw?.status !== 'blocked' || raw?.code !== 'DEPENDENCY_INCOMPLETE' || raw.result?.owner_stage !== WORKTREE_STAGE.TACTICAL_CODE) return null;
   const owner = raw.result.owner_ticket;
   const { blockedPlan, why } = await ticketOwner({ root, input, owner });

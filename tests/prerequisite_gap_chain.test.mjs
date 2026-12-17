@@ -43,3 +43,17 @@ test('ticketOwnerErrors checks other_dependency_gaps owners', async () => {
   assert.ok(errors.some((e) => e.path === '$.result.other_dependency_gaps[2].owner_ticket'));
   assert.ok(errors.some((e) => e.path === '$.result.other_dependency_gaps[1].owner_ticket'));
 });
+
+test('a block handing ticket ordering to to-ticket is refused while every prerequisite ticket is completed', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'gaporder-'));
+  mkdirSync(join(root, 'docs/plans/ps'), { recursive: true });
+  mkdirSync(join(root, '.harness'), { recursive: true });
+  writeFileSync(join(root, '.harness/harness.yaml'), `${SETUP}`);
+  writeFileSync(join(root, 'docs/plans/ps/plans.md'), '# plans\n');
+  writeFileSync(join(root, 'docs/plans/ps/a.md'), '---\nstatus: completed\n---\n# a\n');
+  writeFileSync(join(root, 'docs/plans/ps/dep.md'), '---\nstatus: planned\ndepends_on: [a]\n---\n# dep\n');
+  const input = { skill: 'tactical-code', context: { plan_set_id: 'ps', plan_id: 'dep' } };
+  const raw = { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', result: { owner_stage: 'to-ticket', dependency_gap: 'a is missing' } };
+  const errors = await ticketOwnerErrors({ root, input, raw });
+  assert.equal(errors?.[0]?.path, '$.result.owner_stage');
+});
