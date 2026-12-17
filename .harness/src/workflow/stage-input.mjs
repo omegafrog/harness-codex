@@ -20,7 +20,8 @@ import { replayJsonlStream } from '../eval/journal.mjs';
 import { isSupersededRevision, legacyMergedStages, PRE_SPEC_STAGES, REQUIREMENTS_REVISION_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_REVISION_STAGES, currentTacticalDesignPath, isCurrentStage, preSpecOrderViolation, tacticalImplementationOrderViolation, DESIGN_APPROVAL_CHAIN, designApprovalSource, stageCovers, mergedStageId } from './worktree-stages.mjs';
 import { awaitsFrontendDesign, frontendDesignCompleted, frontendDesignHandoffNext } from './frontend-design-handoff.mjs';
 import { captureRequirementInputScope, readRequirementIdDiff } from './requirements-id-diff.mjs';
-import { changedIdsOf, markRequirementsRevision, resolveReopen, staleFeedback } from './stage-reopen.mjs';
+import { nextReadyTicketForRunner } from './tickets-json.mjs';
+import { changedIdsOf, markRequirementsRevision, resolveReopen, staleFeedback, takeOwnerGaps } from './stage-reopen.mjs';
 import { designChangeNote } from './design-change-scope.mjs';
 import { QUICK_FIX_STAGE, isQuickFixRequest, quickFixNeedsFullFlow } from './quick-fix.mjs';
 import { migrateLegacyTacticalDesign } from './stage-commit.mjs';
@@ -437,8 +438,18 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   if (reopenFor !== null) {
     if (feedback !== null || answer !== null || restart || userRevision || planId !== null || reviewAdmissionRef || publicationApproved || requirementsApproved || designApproved) throw Object.assign(new Error('Reopen refused: --reopen-for must be requested with --stage-id only'), { explained: { error: 'Reopen refused: --reopen-for must be requested with --stage-id only', code: 'REOPEN_REFUSED', why: 'The gap text comes from the blocked result, so no feedback, answer, restart or user revision can be combined with it.', next: [`node .harness/scripts/harness-native-stage.mjs launch --stage-id ${stageId} --reopen-for ${reopenFor}`] } });
     reopenPlan = await resolveReopen({ root, session, state, ownerStage: stageId, blockedExecutionId: reopenFor, allowRepeated: allowRepeatedReopen });
+    // The owner is a stale or planned prerequisite: dispatch the ready ticket through readiness, as a plain launch.
+    if (reopenPlan.readiness_dispatch) {
+      const ready = nextReadyTicketForRunner(root, reopenPlan.readiness_dispatch);
+      if (!ready) throw new Error('No implementation ticket is ready. Check tracker statuses and ticket dependencies.');
+      batch = ready.split(',');
+      planId = batch[0];
+      if (batch.length < 2) batch = [];
+      reopenPlan = null; reopenFor = null;
+    } else {
     feedback = reopenPlan.feedback;
     if (reopenPlan.owner_ticket) { planId = reopenPlan.owner_ticket; batch = []; }
+    }
   }
   // A stage marked stale by a rewind is re-run with a note that its upstream changed.
   const staleMark = reopenPlan || restart || userRevision ? null : state.stages?.[stageId]?.stale ?? null;
@@ -1076,6 +1087,8 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       if (item) refresh[id] = { ...item, diff_command: `git diff ${item.since_commit} HEAD -- ${item.ticket_path}` };
     }
     if (Object.keys(refresh).length) input.context.ticket_refresh = refresh;
+    const ownerGaps = await takeOwnerGaps({ root, planSetId: plan_set_id, ids });
+    if (Object.keys(ownerGaps).length) input.context.ticket_dependency_gaps = ownerGaps;
   }
   if (stageId === 'tactical-code') await addTacticalCodeHints({ root, state, context: input.context, planSetId: plan_set_id, batch, executionId: execution_id }).catch(() => {});
   await validateSkillInput({ root, input });

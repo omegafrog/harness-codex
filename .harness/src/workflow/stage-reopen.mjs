@@ -304,6 +304,39 @@ async function recordPendingGaps({ root, input, blockedPlan, owner, others }) {
   } catch { return false; }
 }
 
+const ownerGapKey = (planSetId, owner) => `${planSetId}/@owner/${owner}`;
+
+// Gaps handed to tickets that have not completed yet, keyed by the owner ticket; consumed when that ticket is dispatched.
+async function recordOwnerGaps({ root, planSetId, entries }) {
+  const dir = join(root, '.io/runtime/orchestrator');
+  const path = join(dir, 'pending-ticket-gaps.json');
+  const current = await readFile(path, 'utf8').then(JSON.parse, () => ({}));
+  for (const entry of entries.slice(0, 7)) {
+    if (!entry || typeof entry.owner_ticket !== 'string') continue;
+    const key = ownerGapKey(planSetId, entry.owner_ticket);
+    const gap = String(entry.gap ?? '').slice(0, 1200);
+    const list = Array.isArray(current[key]) ? current[key] : [];
+    if (gap && !list.includes(gap)) current[key] = [...list, gap];
+  }
+  await mkdir(dir, { recursive: true });
+  await writeFile(path, JSON.stringify(current, null, 2));
+}
+
+export async function takeOwnerGaps({ root, planSetId, ids }) {
+  try {
+    const path = join(root, '.io/runtime/orchestrator/pending-ticket-gaps.json');
+    const current = await readFile(path, 'utf8').then(JSON.parse, () => null);
+    if (!current) return {};
+    const taken = {};
+    for (const id of ids) {
+      const key = ownerGapKey(planSetId, id);
+      if (Array.isArray(current[key]) && current[key].length) { taken[id] = current[key]; delete current[key]; }
+    }
+    if (Object.keys(taken).length) await writeFile(path, JSON.stringify(current, null, 2));
+    return taken;
+  } catch { return {}; }
+}
+
 async function ticketOwner({ root, input, owner }) {
   const blockedIds = input.context?.plan_ids?.length ? input.context.plan_ids : [input.context?.plan_id].filter(Boolean);
   const { ticketReadiness } = await import('./tactical-tickets.mjs');
@@ -313,7 +346,8 @@ async function ticketOwner({ root, input, owner }) {
   const dependsOn = (id, seen = new Set()) => (tickets.get(id)?.depends_on || []).some((need) => need === owner || !seen.has(need) && dependsOn(need, seen.add(need)));
   const blockedPlan = blockedIds.find((id) => dependsOn(id));
   if (!blockedPlan) return { why: `${blockedIds.join(', ')} does not depend on it` };
-  if (tickets.get(owner).status !== 'completed') return { why: 'it is not completed' };
+  // Not completed (stale refresh or planned): readiness already runs it before the blocked ticket, so no reopen is needed.
+  if (tickets.get(owner).status !== 'completed') return { blockedPlan, pending: true };
   return { blockedPlan };
 }
 
@@ -331,8 +365,14 @@ export async function resolveTicketReopen({ root, session, state, blockedExecuti
   const { findExecutionInput } = await import('./execution-input.mjs');
   const { input } = await findExecutionInput(root, blockedExecutionId);
   const owner = result.owner_ticket;
-  const { blockedPlan, why } = result.owner_stage === stage ? await ticketOwner({ root, input, owner }) : { why: `the result names ${result.owner_stage} as owner` };
+  const { blockedPlan, why, pending } = result.owner_stage === stage ? await ticketOwner({ root, input, owner }) : { why: `the result names ${result.owner_stage} as owner` };
   if (!blockedPlan) throw refusal(`Reopen refused: ${owner ?? 'no ticket'} cannot be reopened for this block`, `result.owner_ticket must name a completed dependency of the blocked ticket: ${why}.`, ['node .harness/scripts/harness-context.mjs']);
+  if (pending) {
+    // The prerequisite reruns through readiness before the blocked ticket; its gaps are delivered with that dispatch. Not a reopen pair.
+    const entries = [{ owner_ticket: owner, gap: String(result.dependency_gap || result.summary || '') }, ...(Array.isArray(result.other_dependency_gaps) ? result.other_dependency_gaps : [])];
+    await recordOwnerGaps({ root, planSetId: input.context?.plan_set_id, entries });
+    return { readiness_dispatch: input.context?.plan_set_id };
+  }
   const ownGap = (typeof result.dependency_gap === 'string' && result.dependency_gap.trim()) || result.summary;
   const gap = ownGap;
   const pair = [`${stage}:${blockedPlan}`, `${stage}:${owner}`];

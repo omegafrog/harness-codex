@@ -224,6 +224,41 @@ test('a blocked ticket hands a code gap back to a completed dependency ticket, w
   assert.deepEqual(Object.keys(JSON.parse(await readFile(statePath, 'utf8')).reopen_counts || {}), []);
 });
 
+test('a handback naming a prerequisite whose document changed afterwards dispatches the refresh ticket with the gap, not a reopen', async (t) => {
+  const { workspace, planSetId, treeGit, beginStage, submitStage, finishStage, statePath } = await prepareWorkflow(t);
+  const state = JSON.parse(await readFile(statePath, 'utf8'));
+  for (const stage of ['interface', 'to-ticket']) state.stages[stage] = { status: 'completed', code: 'OK', execution_id: `seeded-${stage}`, finished_at: new Date(0).toISOString(), result_ref: `runtime/executions/seeded-${stage}/result.json` };
+  state.stages['to-ticket'].publication = { status: 'completed', to_ticket_execution_id: 'seeded-to-ticket' };
+  await writeFile(statePath, JSON.stringify(state, null, 2) + '\n');
+  const plans = `docs/plans/${planSetId}`;
+  await mkdir(join(workspace, plans), { recursive: true });
+  const ticketDoc = (title, bc, biz, rule, needs) => TICKET(title, bc, biz, rule, needs);
+  for (const [name, content] of [['plans.md', INDEX], ['auth-visitor-check.md', ticketDoc('방문자 확인', '인증', 'BIZ-01', 'INV-01')], ['post-write.md', ticketDoc('게시글 작성', '커뮤니티', 'BIZ-02', 'INV-02', 'auth-visitor-check')]]) await writeFile(join(workspace, plans, name), content);
+  treeGit('add', 'docs');
+  treeGit('commit', '-qm', 'tickets fixture');
+  const owner = await beginStage('tactical-code', { extraArgs: ['--plan', 'auth-visitor-check'] });
+  await submitStage(owner, { files: { 'src/auth.mjs': 'export const visitor = () => 1;\n' }, commit_request: { message: 'auth 1', paths: ['src/auth.mjs'] } });
+  assert.equal(JSON.parse(finishStage(owner).stdout).status, 'completed');
+  const sync = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-tracker.mjs'), 'sync', '--root', workspace, '--ticket', `${plans}/auth-visitor-check.md`, '--status', 'completed'], { cwd: workspace, encoding: 'utf8' });
+  assert.equal(sync.status, 0, sync.stdout + sync.stderr);
+  const blockedRun = await beginStage('tactical-code', { extraArgs: ['--plan', 'post-write'] });
+  await submitStage(blockedRun, { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: 'contract missing', resultExtra: { owner_stage: 'tactical-code', owner_ticket: 'auth-visitor-check', dependency_gap: 'visitor() must also export isGuest', missing_contracts: ['Visitor.isGuest'] } });
+  assert.equal(JSON.parse(finishStage(blockedRun).stdout).status, 'blocked');
+  const blockedId = blockedRun.prepared.input.execution_id;
+  // The owner's ticket document changes afterwards, so readiness reruns it update-forward.
+  const ownerDoc = join(workspace, plans, 'auth-visitor-check.md');
+  await writeFile(ownerDoc, (await readFile(ownerDoc, 'utf8')) + '\nisGuest 계약을 추가한다.\n');
+  treeGit('add', 'docs');
+  treeGit('commit', '-qm', 'ticket v2');
+  const next = await beginStage('tactical-code', { extraArgs: ['--reopen-for', blockedId, '--allow-repeated-reopen', 'true'] });
+  const { context } = next.prepared.input;
+  assert.equal(context.plan_id, 'auth-visitor-check');
+  assert.equal(context.reopen, undefined, 'not a reopen');
+  assert.ok(context.ticket_refresh?.['auth-visitor-check'], 'refresh context present');
+  assert.deepEqual(context.ticket_dependency_gaps, { 'auth-visitor-check': ['visitor() must also export isGuest'] });
+  assert.deepEqual(Object.keys(JSON.parse(await readFile(statePath, 'utf8')).reopen_counts || {}), []);
+});
+
 test('a requirements revision invalidates prior ticket commits and the revision marker persists across tickets', async (t) => {
   const { workspace, planSetId, treeGit } = await prepareWorkflow(t);
   const { implementedTickets, latestRequirementsRevision, ticketReadiness } = await import(pathToFileURL(join(workspace, '.harness/src/workflow/tactical-tickets.mjs')).href);

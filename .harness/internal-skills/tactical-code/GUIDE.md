@@ -31,6 +31,7 @@ workflow 시작 시점과 현재 `HEAD`, branch, dirty status를 확인하고 �
 
 - 입력 `context.ticket_refresh`에 ticket이 있으면 그 ticket은 이미 구현되어 코드에 있고, 구현 뒤에 ticket 문서만 바뀐 것이다. 기존 구현을 버리거나 처음부터 다시 만들지 않는다.
 - `ticket_refresh.<plan-id>.diff_command`로 ticket 문서 diff를 읽고, 바뀐 문서가 요구하는 만큼만 코드와 테스트를 앞으로 갱신한다(update forward). 변경이 필요 없으면 코드는 그대로 둔다.
+- `context.ticket_dependency_gaps.<plan-id>`는 후행 ticket이 이 ticket에 넘긴 검증되지 않은 빈틈 보고다. 이 ticket 문서가 이 ticket에 배정한 계약이면 구현하고, 후행 ticket 자신의 문서가 만든다고 정한 계약이면 구현하지 않고 summary에 그 사실을 남긴다.
 - 평소처럼 ticket의 테스트를 실행하고 `completed/OK`를 반환한다. 코드가 바뀌었으면 `commit_request`를 담고, 바뀌지 않았으면 담지 않는다.
 
 ## 조사와 하위 에이전트
