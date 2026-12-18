@@ -118,7 +118,7 @@ export async function consumerWorkflow(t, request, { provider = 'codex' } = {}) 
     assert.equal(prepared.input.skill, stage);
     assert.equal(prepared.input.scope, request);
     assert.equal(prepared.input.context.stage_id, stage);
-    assert.equal(prepared.input.context.plan_set_id, implementationDesignStage(stage) ? planSetId : undefined, 'only tactical implementation stages receive their canonical plan-set identity');
+    assert.equal(prepared.input.context.plan_set_id, implementationDesignStage(stage) || stage === 'to-ticket' ? planSetId : undefined, 'only tactical implementation stages and to-ticket receive their canonical plan-set identity');
     const base = ['--root', workspace, '--worktree-ref', tree.worktree_ref, '--execution-id', prepared.input.execution_id];
     const started = invoke(workspace, 'harness-native-stage.mjs', ['start', ...base]);
     if (provider === 'codex') assert.equal(started.agent_profile, STAGE_PROFILES[stage] || (implementationDesignStage(stage) ? 'tactical_designer' : SOLO_STAGE_SKILLS.includes(stage) ? 'workflow_stage_solo' : 'workflow_stage'));

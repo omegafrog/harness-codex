@@ -98,4 +98,41 @@ export async function addTacticalCodeHints({ root, state, context, planSetId, ba
     }
     if (Object.keys(scopes).length) context.read_scope = batch.length > 1 ? scopes : scopes[ids[0]];
   } catch { /* no read_scope */ }
+  if (batch.length > 1 && context.ticket_worktrees) context.ticket_handoffs = await writeTicketHandoffs({ root, context, planSetId, executionId, ids, brief });
+}
+
+// One self-contained file per batch ticket, with absolute paths only: a ticket sub-agent works in a detached worktree that
+// has no .harness and no .io, so it must not depend on what the parent remembers to paste.
+async function writeTicketHandoffs({ root, context, planSetId, executionId, ids, brief }) {
+  const { mkdir, writeFile } = await import('node:fs/promises');
+  const directory = join(root, '.io/runtime/executions', executionId, 'ticket-handoffs');
+  await mkdir(directory, { recursive: true });
+  const { existsSync } = await import('node:fs');
+  const guidance = ['implementation-guidance.md', 'testing-guidance.md'].map((name) => join(root, '.harness/agents', name)).filter((path) => existsSync(path));
+  const handoffs = {};
+  for (const planId of ids) {
+    const worktree = context.ticket_worktrees[planId];
+    if (!worktree) continue;
+    const pick = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value[planId] : null);
+    const lines = [
+      `# Ticket ${planId}`,
+      '',
+      `- Change code and tests only in your worktree: ${worktree}`,
+      `- Ticket (read it whole first): ${join(worktree, 'docs/plans', planSetId, `${planId}.md`)}`,
+      `- Design and implementation documents: ${join(worktree, 'docs/implementation', planSetId)}/ and ${join(worktree, 'docs/specs', planSetId)}/`,
+      `- Workspace root (read only): ${root}`,
+      `- Stage GUIDE, read only when a rule below does not settle a decision: ${join(root, '.harness/internal-skills/tactical-code/GUIDE.md')}`,
+      ...guidance.length ? [`- Implementation and testing guidance: ${guidance.join(', ')}`] : [],
+      ...(context.completed_prerequisites ? [`- Prerequisite tickets already committed in HEAD, so their code is in your worktree: ${Object.entries(context.completed_prerequisites).map(([id, sha]) => `${id} (${sha.slice(0, 9)})`).join(', ')}`] : []),
+      ...(pick(context.read_scope) ? ['', '## Read scope', '```json', JSON.stringify(pick(context.read_scope), null, 2), '```'] : []),
+      ...(pick(context.prior_code_research) ? ['', '## Prior code research (unverified hints)', '```json', JSON.stringify(pick(context.prior_code_research), null, 2), '```'] : []),
+      ...(brief ? ['', '## Rules', brief] : []),
+      '',
+      'When done, report to the parent which files you changed and which tests you ran with their results. Do not commit.',
+    ];
+    const path = join(directory, `${planId}.md`);
+    await writeFile(path, `${lines.join('\n')}\n`, { mode: 0o600 });
+    handoffs[planId] = path;
+  }
+  return handoffs;
 }
