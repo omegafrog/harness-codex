@@ -17,7 +17,7 @@ import { readExecutionInput, readSkillSessionJson, resolveAgentSandbox, resolveS
 import { sessionOutputPath, stageExecutionPaths } from '../../.harness/src/workflow/session-output.mjs';
 import { persistAuthoredBatch, rollbackStageDocumentWrite, stageDocumentBatch, stageDocumentDrafts, unownedDraftInstruction, unownedStageDrafts, writeStageDocumentBatch } from '../../.harness/src/workflow/stage-documents.mjs';
 import { snapshotStageDocuments, unownedStageChanges, quickFixWorkspaceSnapshot } from '../../.harness/src/workflow/stage-document-ownership.mjs';
-import { claimsModelBindingUnavailable, modelBindingErrors, validateOutputFormat, workerCancelErrors, writeOutputSchema } from '../../.harness/src/workflow/output-schema.mjs';
+import { claimsModelBindingUnavailable, inputMissingErrors, modelBindingErrors, validateOutputFormat, workerCancelErrors, writeOutputSchema } from '../../.harness/src/workflow/output-schema.mjs';
 import { disallowedRevisionErrors } from '../../.harness/src/workflow/revision-codes.mjs';
 import { writeImplementationCheckpoint } from '../../.harness/src/workflow/stage-checkpoint.mjs';
 import { legacyMergedStages, mergedStageId, preSpecOrderViolation, tacticalImplementationOrderViolation, stageCovers } from '../../.harness/src/workflow/worktree-stages.mjs';
@@ -726,7 +726,7 @@ try {
       // `received` must mean the envelope is usable, not merely that bytes were saved.
       const schema = await readSkillSessionJson({ root, session_directory: session, path: paths.refs.schema });
       let format;
-      try { const parsed = JSON.parse(text); const cancel = workerCancelErrors(parsed) || disallowedRevisionErrors(input.context?.stage_id || input.skill, parsed) || await unverifiedBindingErrors({ root, state, current, binding, value: parsed }); format = cancel ? { valid: false, errors: cancel } : validateOutputFormat(parsed, schema); }
+      try { const parsed = JSON.parse(text); const cancel = workerCancelErrors(parsed) || disallowedRevisionErrors(input.context?.stage_id || input.skill, parsed) || inputMissingErrors(parsed, root) || await unverifiedBindingErrors({ root, state, current, binding, value: parsed }); format = cancel ? { valid: false, errors: cancel } : validateOutputFormat(parsed, schema); }
       catch (error) {
         if (!(error instanceof SyntaxError)) throw error;
         format = { valid: false, errors: [{ path: '$', rule: 'json', expected: 'valid JSON', value: null, message: error.message }] };
@@ -766,7 +766,7 @@ try {
     }
     const schema = await readSkillSessionJson({ root, session_directory: session, path: paths.refs.schema });
     let format, raw;
-    try { raw = await readSkillSessionJson({ root, session_directory: session, path: paths.refs.raw }); const cancel = workerCancelErrors(raw) || disallowedRevisionErrors(input.context?.stage_id || input.skill, raw) || await unverifiedBindingErrors({ root, state, current, binding, value: raw }); format = cancel ? { valid: false, errors: cancel } : validateOutputFormat(raw, schema); }
+    try { raw = await readSkillSessionJson({ root, session_directory: session, path: paths.refs.raw }); const cancel = workerCancelErrors(raw) || disallowedRevisionErrors(input.context?.stage_id || input.skill, raw) || inputMissingErrors(raw, root) || await unverifiedBindingErrors({ root, state, current, binding, value: raw }); format = cancel ? { valid: false, errors: cancel } : validateOutputFormat(raw, schema); }
     catch (error) {
       if (error.code === 'ENOENT') format = { valid: false, errors: [{ path: '$', rule: 'required', expected: 'output file', value: null, missing: true }] };
       else if (error instanceof SyntaxError) format = { valid: false, errors: [{ path: '$', rule: 'json', expected: 'valid JSON', value: null, message: error.message }] };

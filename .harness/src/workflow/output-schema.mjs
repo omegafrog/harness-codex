@@ -1,6 +1,7 @@
 import { stageCovers } from './worktree-stages.mjs';
 import { lstat, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { dirname, isAbsolute, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { loadProvider } from './providers/index.mjs';
 import { listDeclaredSkills } from './skill-declaration.mjs';
@@ -18,6 +19,18 @@ export function workerCancelErrors(value) {
   const cancelled = (item) => item && typeof item === 'object' && (item.status === 'cancelled' || item.code === 'CANCELLED');
   if (!cancelled(value) && !cancelled(value?.result)) return null;
   return [{ path: cancelled(value) ? '$.status' : '$.result.status', rule: 'worker_cancelled', expected: WORKER_CANCEL_FEEDBACK, value: 'cancelled' }];
+}
+
+// INPUT_MISSING is evidence only when it names a file that does not exist. A worker whose tool cut a long file short has
+// the input; it is sent back to read the rest instead of stopping the stage.
+export const INPUT_MISSING_FEEDBACK = 'INPUT_MISSING must name the path of a file that does not exist, and every file your assignment names exists. A `truncated output` warning only means that one command was cut: read the rest of the file by line ranges (`sed -n <from>,<to>p <file>`) and continue the stage.';
+export function inputMissingErrors(value, root) {
+  const claims = [value, value?.result].some((item) => item && typeof item === 'object' && item.code === 'INPUT_MISSING');
+  if (!claims || !root) return null;
+  const text = [value?.result?.summary, value?.result?.dependency_gap, value?.summary].filter((item) => typeof item === 'string').join(' ');
+  const paths = [...text.matchAll(/[A-Za-z0-9_.~-]*\/[A-Za-z0-9_./~-]+/g)].map((match) => match[0].replace(/[.,;:)]+$/, ''));
+  const missing = paths.some((path) => !existsSync(isAbsolute(path) ? path : join(root, path)));
+  return missing ? null : [{ path: '$.code', rule: 'input_missing_unverified', expected: INPUT_MISSING_FEEDBACK, value: 'INPUT_MISSING' }];
 }
 
 export const MODEL_BINDING_FEEDBACK = 'No spawn_agent call failed in your conversation, so the model binding is not shown to be unavailable. Start the helpers with the exact agent_type/model/reasoning_effort values your assignment lists; return MODEL_BINDING_UNAVAILABLE only after a spawn_agent call fails, quoting its error in summary.';
