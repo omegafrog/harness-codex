@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile, stat } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -750,11 +751,16 @@ async function batchRun({ workspace, planSetId, treeGit, beginStage, submitStage
   const commit_request = { message: `tactical-code: ${planSetId}/${ids[0]}`, paths: ['src/auth.mjs'] };
   await submitStage(begun, { summary: 'one of two', commit_request });
   assert.equal(JSON.parse(finishStage(begun).stdout).status, 'format_error', 'a batch result names its completed tickets');
-  // The execution ends non-completed after integrating; the resumed one finishes without integrating again.
+  // The execution ends non-completed after integrating; the resumed one gets that ticket's changes back in its worktree,
+  // so the workspace holds no half-done ticket code, and integrates them again.
   await submitStage(begun, { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: 'waiting after integration', resultExtra: { completed_plan_ids: [] } });
   assert.equal(JSON.parse(finishStage(begun).stdout).status, 'blocked');
   const resumed = await beginStage('tactical-code', { extraArgs: ['--feedback', 'resolved'] });
   assert.deepEqual(resumed.prepared.input.context.plan_ids, ids);
+  assert.deepEqual(resumed.prepared.input.context.carried_changes, { [ids[0]]: ['src/auth.mjs'] });
+  assert.equal(existsSync(join(workspace, 'src/auth.mjs')), false);
+  const again = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-ticket-integrate.mjs'), '--root', workspace, '--worktree', resumed.prepared.input.context.ticket_worktrees[ids[0]]], { cwd: workspace, encoding: 'utf8' });
+  assert.equal(again.status, 0, again.stderr || again.stdout);
   await submitStage(resumed, { summary: 'one of two', commit_request, resultExtra: { completed_plan_ids: [ids[0]] } });
   const done = JSON.parse(finishStage(resumed).stdout);
   assert.equal(done.status, 'completed', JSON.stringify(done));

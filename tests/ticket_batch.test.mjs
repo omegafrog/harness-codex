@@ -111,3 +111,28 @@ test('an ended execution keeps a dirty ticket worktree for its retry to adopt an
   assert.equal(await readFile(join(retry.a, 'work.txt'), 'utf8'), 'unfinished\n');
   assert.equal(existsSync(join(root, '.io/ticket-worktrees/run-1')), false);
 });
+
+test('an integrated but uncommitted batch ticket moves back into its fresh worktree', async (t) => {
+  const { moveIntegratedIntoWorktrees, integratedUncommittedPlans } = await import('../.harness/src/workflow/ticket-batch.mjs');
+  const root = await mkdtemp(join(tmpdir(), 'ticket-carry-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
+  git('init', '-q'); git('config', 'user.email', 'a@b'); git('config', 'user.name', 'a');
+  await writeFile(join(root, '.gitignore'), '.io/\n'); await writeFile(join(root, 'kept.txt'), 'base\n'); await writeFile(join(root, 'gone.txt'), 'bye\n');
+  git('add', '-A'); git('commit', '-qm', 'base');
+  const first = ensureTicketWorktrees(root, 'run-1', ['a', 'b'], 'set-1');
+  await writeFile(join(first.a, 'kept.txt'), 'half done\n'); await writeFile(join(first.a, 'new.txt'), 'new\n'); await rm(join(first.a, 'gone.txt'));
+  assert.equal(integrateTicketWorktree(root, first.a).status, 'integrated');
+  removeTicketWorktrees(root, 'run-1');
+  const paths = ensureTicketWorktrees(root, 'run-2', ['a', 'b'], 'set-1');
+  const backup = join(root, '.io', 'backup');
+  assert.deepEqual(moveIntegratedIntoWorktrees(root, 'set-1', paths, backup), { a: ['gone.txt', 'kept.txt', 'new.txt'] });
+  assert.equal(git('status', '--porcelain'), '');
+  assert.equal(await readFile(join(paths.a, 'kept.txt'), 'utf8'), 'half done\n');
+  assert.equal(await readFile(join(paths.a, 'new.txt'), 'utf8'), 'new\n');
+  assert.equal(existsSync(join(paths.a, 'gone.txt')), false);
+  assert.equal(await readFile(join(backup, 'a', 'kept.txt'), 'utf8'), 'half done\n');
+  assert.deepEqual(integratedUncommittedPlans(root, 'set-1', ['a', 'b']), {});
+  assert.equal(integrateTicketWorktree(root, paths.a).status, 'integrated');
+  assert.equal(await readFile(join(root, 'kept.txt'), 'utf8'), 'half done\n');
+});

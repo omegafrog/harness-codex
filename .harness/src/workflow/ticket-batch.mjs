@@ -84,6 +84,43 @@ export function integratedUncommittedPlans(root, planSetId, planIds) {
   return found;
 }
 
+// A batch ticket's changes that an earlier attempt integrated into the workspace without committing move back into its
+// fresh ticket worktree, so its sub-agent completes them there like any other ticket instead of the batch worker owning
+// half-done code in the shared workspace. A path another batch ticket's receipt also names stays put. Each moved file is
+// copied to backupDirectory first. Returns plan id -> moved paths.
+export function moveIntegratedIntoWorktrees(root, planSetId, worktrees, backupDirectory) {
+  const ids = Object.keys(worktrees);
+  const integrated = integratedUncommittedPlans(root, planSetId, ids);
+  const moved = {};
+  for (const [planId, paths] of Object.entries(integrated)) {
+    const worktree = worktrees[planId];
+    if (!existsSync(join(worktree || '', '.git'))) continue;
+    const shared = new Set(ids.filter((id) => id !== planId).flatMap((id) => receiptPaths(root, planSetId, id) || []));
+    const mine = paths.filter((path) => !shared.has(path) && insideWorkspace(root, path));
+    if (!mine.length || mine.length !== paths.length) continue;
+    const tracked = new Set(git(root, ['ls-files', '-z', '--', ...mine]).split('\0').filter(Boolean));
+    const states = mine.map((path) => fileState(join(root, path)));
+    if (states.some((state) => state?.content === null)) continue;
+    for (const [index, path] of mine.entries()) {
+      const state = states[index];
+      if (state) {
+        for (const base of [backupDirectory ? join(backupDirectory, planId) : null, worktree].filter(Boolean)) {
+          mkdirSync(dirname(join(base, path)), { recursive: true });
+          writeFileSync(join(base, path), state.content);
+          chmodSync(join(base, path), state.mode);
+        }
+      } else rmSync(join(worktree, path), { force: true });
+    }
+    for (const path of mine) {
+      if (tracked.has(path)) git(root, ['checkout', 'HEAD', '--', path]);
+      else rmSync(join(root, path), { force: true });
+    }
+    removeTicketReceipts(root, planSetId, [planId]);
+    moved[planId] = mine;
+  }
+  return moved;
+}
+
 export function ticketWorktreePaths(root, executionId, planIds) {
   return Object.fromEntries(planIds.map((planId) => [planId, join(root, TICKET_WORKTREE_DIRECTORY, executionId, planId)]));
 }

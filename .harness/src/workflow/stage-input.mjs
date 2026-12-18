@@ -1118,6 +1118,11 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     const restoredAll = [];
     // A batch ticket's changes go into its own worktree, never main: create the worktrees first (idempotent; execution-state's later call keeps them).
     if (batch.length > 1) try { ensureTicketWorktrees(root, execution_id, batch, plan_set_id); } catch { /* parked records stay untouched */ }
+    if (batch.length > 1) try {
+      const { moveIntegratedIntoWorktrees } = await import('./ticket-batch.mjs');
+      const carried = moveIntegratedIntoWorktrees(root, plan_set_id, input.context.ticket_worktrees, join(root, '.io/runtime/executions', execution_id, 'carried-changes'));
+      if (Object.keys(carried).length) input.context.carried_changes = carried;
+    } catch { /* left in the workspace */ }
     for (const id of batch.length > 1 ? batch : [planId]) {
       const worktree = batch.length > 1 ? input.context.ticket_worktrees[id] : null;
       const target = batch.length > 1 ? (existsSync(join(worktree || '', '.git')) ? worktree : null) : root;
