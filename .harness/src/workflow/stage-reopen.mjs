@@ -259,6 +259,7 @@ export async function ticketOwnerErrors({ root, input, raw }) {
       return [{ path: '$.result.owner_stage', rule: 'dependency', expected: `not to-ticket: the runner verified that every prerequisite ticket is completed (${mine.map((ticket) => `${ticket.plan_id} <- ${ticket.depends_on.join(', ') || 'none'}`).join('; ')}). A prerequisite ticket missing from context.plan_ids is expected. If a completed prerequisite's code lacks something the ticket calls, name owner_stage tactical-code with that owner_ticket; if the design lacks a contract or rule id the ticket cites, name the design stage together with that name in result.missing_contracts; otherwise implement the ticket`, value: 'to-ticket' }];
     }
   }
+  if (input.skill === 'to-ticket' && raw?.status === 'blocked' && raw?.code === 'DEPENDENCY_INCOMPLETE' && typeof raw.result?.owner_stage === 'string' && raw.result.owner_stage !== 'to-ticket' && raw.result.owner_stage !== WORKTREE_STAGE.TACTICAL_CODE) return toTicketHandbackErrors({ root, input, raw });
   if (input.skill === WORKTREE_STAGE.TACTICAL_CODE && raw?.status === 'blocked' && raw?.code === 'DEPENDENCY_INCOMPLETE' && typeof raw.result?.owner_stage === 'string' && raw.result.owner_stage !== WORKTREE_STAGE.TACTICAL_CODE && raw.result.owner_stage !== 'to-ticket') return designHandbackErrors({ root, input, raw });
   if (input.skill !== WORKTREE_STAGE.TACTICAL_CODE || raw?.status !== 'blocked' || raw?.code !== 'DEPENDENCY_INCOMPLETE' || raw.result?.owner_stage !== WORKTREE_STAGE.TACTICAL_CODE) return null;
   const park = await parkHandback({ root, input, raw });
@@ -323,6 +324,29 @@ async function designHandbackErrors({ root, input, raw }) {
     if (own) { errors.push({ path: at_, rule: 'dependency', expected: `tickets.json lists ${name} under the blocked ticket ${own} itself (provides), so this ticket builds it: implement it instead of handing it back`, value }); continue; }
     const other = all.find((ticket) => !blockedIds.includes(ticket.id) && providedBy(ticket, name));
     if (other) errors.push({ path: at_, rule: 'dependency', expected: `ticket ${other.id} provides ${name}${prerequisites.has(other.id) ? `: name owner_stage tactical-code with owner_ticket ${other.id}` : ' and is not a prerequisite of the blocked ticket'}; it is not a design gap`, value });
+  }
+  return errors.length ? errors : null;
+}
+
+// to-ticket may hand a gap back to a design stage only with the exact element names the design lacks. Each name must appear in a
+// current design document (proof the worker read them) and must not be an accepted nonblocking design follow-up.
+async function toTicketHandbackErrors({ root, input, raw }) {
+  const list = raw.result.missing_contracts;
+  const path = '$.result.missing_contracts';
+  if (!Array.isArray(list) || !list.length || !list.every((name) => typeof name === 'string' && contractName(name))) {
+    return [{ path, rule: 'required', expected: `a non-empty array of the exact names (contract, endpoint path, port, rule id) that the design documents lack; name the design stage ${raw.result.owner_stage} only with the missing element names`, value: list ?? null, ...(list === undefined ? { missing: true } : {}) }];
+  }
+  const planSetId = input.context?.plan_set_id;
+  const files = [`docs/specs/${planSetId}/tactical-design.md`, ...['technology', 'ui', 'api', 'data'].map((name) => `docs/implementation/${planSetId}/${name}.md`)];
+  const docs = SAFE_ID.test(String(planSetId)) ? await Promise.all(files.map((file) => readFile(join(root, file), 'utf8').catch(() => ''))) : [];
+  const followups = Array.isArray(input.context?.design_followups) ? input.context.design_followups : [];
+  const errors = [];
+  for (const [at, value] of list.entries()) {
+    const name = contractName(value);
+    const at_ = `${path}[${at}]`;
+    const followup = followups.find((item) => identifierIn(`${item?.summary ?? ''}\n${item?.evidence ?? ''}`, name));
+    if (followup) { errors.push({ path: at_, rule: 'dependency', expected: `${name} is an accepted nonblocking design follow-up (${followup.stage_id}/${followup.owner_stage}): write it into the ticket that touches it as an implementation note; do not hand it back.`, value }); continue; }
+    if (!docs.some((text) => identifierIn(text, name))) errors.push({ path: at_, rule: 'dependency', expected: `${name} does not appear in the design documents (tactical-design.md, technology.md, ui.md, api.md, data.md); list only element names the design documents lack after reading them, spelled as the ticket cites them`, value });
   }
   return errors.length ? errors : null;
 }

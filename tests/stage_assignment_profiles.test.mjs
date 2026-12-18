@@ -331,3 +331,19 @@ test('every role the fresh-agent hook binds gets the hook binding from the helpe
     assert.deepEqual({ model: printed.model, reasoning_effort: printed.reasoning_effort }, hook, `${agent_type}: ${cli.stderr}`);
   }
 });
+
+test('the assignment names the absolute ref bases and inlines the reopen dependency_gap_result', async (t) => {
+  const dir = await scratch(t);
+  const session = join(dir, 'wt', '.io');
+  await mkdir(join(session, 'runtime', 'executions', 'x-1'), { recursive: true });
+  await writeFile(join(session, 'runtime', 'executions', 'x-1', 'result.json'), JSON.stringify({ status: 'BLOCKED', marker: 'GAP-RESULT-MARKER' }));
+  await writeFile(join(dir, 'GUIDE.md'), 'GUIDE-BODY');
+  await writeFile(join(dir, 'schema.json'), JSON.stringify({ type: 'object' }));
+  await writeFile(join(dir, 'input.json'), JSON.stringify({ session_directory: session, input_refs: [{ base: 'session', path: 'runtime/executions/x-1/result.json', kind: 'dependency_gap_result' }] }));
+  const launched = { stage_id: 'interface', execution_id: 'e1', guide: join(dir, 'GUIDE.md'), input_path: join(dir, 'input.json'), schema_path: join(dir, 'schema.json') };
+  for (const provider of ['claude-code', 'codex']) {
+    const text = buildAssignment(dir, launched, { provider });
+    assert.ok(text.includes(`\`base: workspace\` = ${dir}`) && text.includes(`\`base: session\` = ${session}`), provider);
+    assert.match(text, /<dependency_gap_result path="[^"]+\/wt\/\.io\/runtime\/executions\/x-1\/result\.json">\n[^\n]*GAP-RESULT-MARKER/);
+  }
+});

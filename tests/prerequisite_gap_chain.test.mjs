@@ -167,3 +167,17 @@ test('a design-stage handback on a legacy tickets.json only skips the provides p
   assert.equal(await ticketOwnerErrors({ root, input, raw: designRaw(['INV-03']) }), null);
   assert.equal((await ticketOwnerErrors({ root, input, raw: designRaw(['INV-04']) }))[0].path, '$.result.missing_contracts[0]');
 });
+
+test('to-ticket design hand-back needs missing_contracts present in design docs and not a design follow-up', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'tthand-'));
+  mkdirSync(join(root, 'docs/implementation/ps'), { recursive: true });
+  writeFileSync(join(root, 'docs/implementation/ps/api.md'), '# api\n`/api/v1/rag/evaluation/*` admin path\nPORT-X\n');
+  const followup = { stage_id: 'tactical-api', owner_stage: 'tactical-api', summary: '[C-ACTOR] controller location for /api/v1/rag/evaluation/* not specified', evidence: 'api.md' };
+  const input = { skill: 'to-ticket', context: { plan_set_id: 'ps', design_followups: [followup] } };
+  const run = (missing_contracts) => ticketOwnerErrors({ root, input, raw: { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', result: { owner_stage: 'tactical-api', dependency_gap: 'x', ...(missing_contracts ? { missing_contracts } : {}) } } });
+  assert.equal((await run([]))[0].rule, 'required');
+  assert.equal((await run())[0].rule, 'required');
+  assert.match((await run(['/api/v1/rag/evaluation/*']))[0].expected, /accepted nonblocking design follow-up \(tactical-api\/tactical-api\)/);
+  assert.match((await run(['NOPE-1']))[0].expected, /does not appear in the design documents/);
+  assert.equal(await run(['PORT-X']), null);
+});

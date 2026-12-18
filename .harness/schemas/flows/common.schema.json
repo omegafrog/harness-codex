@@ -494,7 +494,7 @@
     },
     "missing_contracts": {
       "type": "array",
-      "description": "tactical-code only, with owner_ticket: the exact names (spelled as in the ticket text) of the public contracts this ticket calls that the owner ticket's code lacks. A contract this ticket's own tickets.json provides is this ticket's work, not a gap. Empty array otherwise.",
+      "description": "tactical-code with owner_ticket, and to-ticket with a design-stage owner_stage (the exact names of the contracts, endpoint paths, ports or rule ids the design documents lack; never an accepted design follow-up): the exact names (spelled as in the ticket text) of the public contracts this ticket calls that the owner ticket's code lacks. A contract this ticket's own tickets.json provides is this ticket's work, not a gap. Empty array otherwise.",
       "items": { "type": "string" }
     },
     "other_dependency_gaps": {

@@ -45,6 +45,20 @@ export const ASSIGNMENT_FILE = 'assignment.md';
 export const CODEX_ASSIGNMENT_BUDGET_CHARS = 24000;
 const NOT_INLINED = 'read it when the GUIDE step that needs it begins';
 
+const GAP_RESULT_LIMIT = 6000;
+
+// A reopened stage reads the dependency-gap result of the blocked run; it is inlined so the worker need not resolve its base.
+function gapResultBlock(input, bases) {
+  const ref = (input.input_refs || []).find((item) => item?.kind === 'dependency_gap_result');
+  const base = ref && bases[ref.base || 'workspace'];
+  if (!base || typeof ref.path !== 'string') return null;
+  const path = join(base, ref.path);
+  let text;
+  try { text = readFileSync(path, 'utf8'); } catch { return [`<dependency_gap_result path="${path}" not-inlined="the file could not be read; read it by this absolute path"/>`]; }
+  const cut = text.length > GAP_RESULT_LIMIT;
+  return [`<dependency_gap_result path="${path}"${cut ? ` truncated="first ${GAP_RESULT_LIMIT} of ${text.length} characters; read the rest by this absolute path"` : ''}>`, cut ? text.slice(0, GAP_RESULT_LIMIT) : text, '</dependency_gap_result>'];
+}
+
 export function buildAssignment(root, launched, { provider = 'claude-code', helpers = [] } = {}) {
   const codex = provider === 'codex';
   const guide = stripSkillDeclaration(readFileSync(launched.guide, 'utf8')).trim();
@@ -59,9 +73,14 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
   helpers = helpers.filter((helper) => named.includes(helper.agent_type));
   // The workspace root is written once; the files the prompt already includes are given relative to it.
   const inRoot = (path) => { const below = relative(root, path); return below && !below.startsWith('..') && !isAbsolute(below) ? below : path; };
+  const sessionBase = input.session_directory || null;
+  const controlBase = input.context?.control_session_directory || sessionBase;
+  const refBases = [`\`base: workspace\` = ${root}`, ...(sessionBase ? [`\`base: session\` = ${sessionBase}`] : []), ...(controlBase && controlBase !== sessionBase ? [`\`base: control_session\` = ${controlBase}`] : [])];
+  const gapBlock = gapResultBlock(input, { workspace: root, session: sessionBase, control_session: controlBase });
   const lines = [
     `Run the Harness stage \`${launched.stage_id}\`.`,
     `- workspace_root: ${root} (guide, input_path and schema_path below are relative to it)`,
+    `- ref bases (absolute directories for the input_refs \`base\` values): ${refBases.join(', ')}`,
     `- execution_id: ${launched.execution_id}`,
     ...(codex && launched.receive_command ? [`- agent_id: ${launched.agent_id}`, `- receive_command: ${launched.receive_command}`] : []),
     `- guide: ${inRoot(launched.guide)}`,
@@ -81,6 +100,7 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
       : 'Submission: there is no receive command and you do not bind or finish anything. Your final message must be exactly one JSON object that matches the schema, with no prose around it. Harness records it when you stop and runs the gates itself. If it answers with format or gate errors you continue: fix only what they name (read the feedback file when one is given) and reply again with the whole corrected JSON object. Run any Harness command yourself; never ask the caller to run one.',
     '', '<guide>', guide, '</guide>',
     '', '<input>', JSON.stringify(input), '</input>',
+    ...(gapBlock ? ['', ...gapBlock] : []),
     '', '<schema>', JSON.stringify(schema), '</schema>',
     ...(references.length ? ['', ...references] : []),
     ...(checklist.length ? ['', ...checklist] : []),
