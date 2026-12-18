@@ -379,19 +379,19 @@ test('installed consumer: a worker that completed without a result is recorded a
 test('revision codes tell the orchestrator to show the summary and not to ask for approval', async () => {
   const { finishNext, compactContext } = await import('../.harness/src/workflow/stage-cli.mjs');
   const { resolveApproval } = await import('../.harness/src/workflow/answer-text.mjs');
-  for (const code of ['SPEC_REVISION_REQUIRED', 'PLAN_REVISION_REQUIRED', 'IMPLEMENTATION_REVISION_REQUIRED']) {
-    const next = finishNext({ status: 'action_required', code, stageId: 'to-ticket', executionId: 'e1' });
+  for (const [code, stageId] of [['SPEC_REVISION_REQUIRED', 'to-ticket'], ['PLAN_REVISION_REQUIRED', 'to-ticket'], ['IMPLEMENTATION_REVISION_REQUIRED', 'tactical-code']]) {
+    const next = finishNext({ status: 'action_required', code, stageId, executionId: 'e1' });
     assert.match(next, /show result\.summary to the user verbatim in Korean/);
     assert.match(next, /not an approval request/);
     assert.match(next, /no reason/);
     assert.doesNotMatch(next, /Only after the user's own approval/);
   }
   const long = 'x'.repeat(2000);
-  const ctx = compactContext({ current_stage: 'to-ticket', stages: { 'to-ticket': { status: 'action_required', code: 'SPEC_REVISION_REQUIRED', summary: long, result_ref: 'r/result.json' }, other: { status: 'action_required', code: 'REVIEW_REQUIRED', summary: long }, empty: { status: 'action_required', code: 'PLAN_REVISION_REQUIRED' } } });
+  const ctx = compactContext({ current_stage: 'to-ticket', stages: { 'to-ticket': { status: 'action_required', code: 'SPEC_REVISION_REQUIRED', summary: long, result_ref: 'r/result.json' }, other: { status: 'action_required', code: 'REVIEW_REQUIRED', summary: long }, 'implement-wrapper': { status: 'action_required', code: 'PLAN_REVISION_REQUIRED' } } });
   assert.equal(ctx.stages['to-ticket'].summary.length < 1600 && ctx.stages['to-ticket'].summary.length > 1000, true);
   assert.equal(ctx.stages['to-ticket'].result_ref, 'r/result.json');
   assert.equal(ctx.stages.other.summary.length < 400, true);
-  assert.match(ctx.stages.empty.summary_missing, /no reason/);
+  assert.match(ctx.stages['implement-wrapper'].summary_missing, /no reason/);
   const revision = { current_stage: 'to-ticket', stages: { 'to-ticket': { status: 'action_required', code: 'SPEC_REVISION_REQUIRED', result_ref: 'r/result.json' } } };
   assert.match(resolveApproval(revision, 'ㅇㅇ').error, /SPEC_REVISION_REQUIRED/);
   const done = { current_stage: 'to-ticket', stages: { 'to-ticket': { status: 'completed', code: 'OK' } } };

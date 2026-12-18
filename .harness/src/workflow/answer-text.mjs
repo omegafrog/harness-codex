@@ -1,3 +1,4 @@
+import { revisionAllowed } from './revision-codes.mjs';
 // Turns what the orchestrator declares a user reply to mean (per-question choices, approve, recommended, or the stage to
 // revise) into launch arguments. `answer --text` and `launch --answer-text` call this. The runner never interprets the
 // words: it checks only that a matching gate or open question exists and the declared ids are valid; approval quotes are
@@ -97,7 +98,7 @@ export function resolveApproval(state, text, { root = null } = {}) {
   const quoted = String(text).trim();
   // A stage that returned a revision code waits for the user to settle a conflict, not for an approval of its result.
   // A stale mark older than the stage's latest result does not make that result stale; a result older than its mark will be re-run.
-  const pendingId = Object.keys(stages).find((id) => ['action_required', 'waiting'].includes(stages[id]?.status) && /_REVISION_REQUIRED$/.test(stages[id].code || '') && isCurrentStageResult(stages, id));
+  const pendingId = Object.keys(stages).find((id) => ['action_required', 'waiting'].includes(stages[id]?.status) && /_REVISION_REQUIRED$/.test(stages[id].code || '') && revisionAllowed(id, stages[id].code) && isCurrentStageResult(stages, id));
   const pending = pendingId && stages[pendingId];
   if (pending) return { error: `${pendingId} 단계가 ${pending.code}로 수정을 기다리는 중이라 승인 요청이 아닙니다. 이 답변을 승인으로 처리하지 않았고 아무것도 시작하지 않았습니다. 먼저 그 단계의 result.summary(harness-context.mjs의 stages.${pendingId}.summary, 전체는 ${pending.result_ref || 'result_ref'})를 사용자에게 보여 주고, 무엇이 충돌하는지 사용자가 직접 정한 답을 받은 뒤 소유 단계를 다시 시작하세요.` };
   if (done('requirements') && !started('tactical-design')) {

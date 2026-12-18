@@ -1334,3 +1334,28 @@ test('stop on a cancelled stage pauses without relaunching', async (t) => {
   const after = JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8'));
   assert.equal(after.stages['tactical-design'].status, 'cancelled');
 });
+
+// A stage stored as waiting with a revision code it may not return is its own unfinished result, not a route to the revision owner.
+test('interface stored as waiting SPEC_REVISION_REQUIRED relaunches interface on revise-text and next does not route to requirements', async (t) => {
+  const flow = await interfaceAwaitingDesign(t);
+  const { workspace, statePath } = flow;
+  const saved = JSON.parse(await readFile(statePath, 'utf8'));
+  saved.stages.interface = { ...saved.stages.interface, status: 'waiting', code: 'SPEC_REVISION_REQUIRED' };
+  await writeFile(statePath, JSON.stringify(saved));
+  // The result the stage stored before the receive gate existed: the envelope itself says action_required/SPEC_REVISION_REQUIRED.
+  const resultPath = join(workspace, '.io', saved.stages.interface.result_ref.replace(/[^/]+$/, 'return.json'));
+  const envelope = JSON.parse(await readFile(resultPath, 'utf8'));
+  await writeFile(resultPath, JSON.stringify({ ...envelope, status: 'action_required', code: 'SPEC_REVISION_REQUIRED', ...(envelope.result ? { result: { ...envelope.result, status: 'action_required', code: 'SPEC_REVISION_REQUIRED' } } : {}) }));
+  const bodyPath = join(workspace, '.io', saved.stages.interface.result_ref);
+  const body = JSON.parse(await readFile(bodyPath, 'utf8'));
+  await writeFile(bodyPath, JSON.stringify({ ...body, status: 'action_required', code: 'SPEC_REVISION_REQUIRED' }));
+  const asked = harness(workspace, ['next']);
+  assert.doesNotMatch(JSON.stringify(asked), /"stage_id":"requirements"/, JSON.stringify(asked).slice(0, 400));
+  const words = '이어서 마무리해';
+  await codexUserPrompt(workspace, words, { prefix: '' });
+  const out = harness(workspace, ['reply', '--revise-text', words, '--revise-stage', 'interface']);
+  const detail = await readFile(join(workspace, '.io/runtime/orchestrator/failure-detail.jsonl'), 'utf8').catch(() => '');
+  assert.equal(out.kind, 'spawn', `${JSON.stringify(out).slice(0, 300)}\n${detail.slice(-1200)}`);
+  assert.equal(out.kind, 'spawn', `${JSON.stringify(out).slice(0, 400)}\n${detail.slice(-800)}`);
+  assert.equal(out.stage_id, 'interface');
+});

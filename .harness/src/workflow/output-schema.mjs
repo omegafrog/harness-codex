@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { loadProvider } from './providers/index.mjs';
 import { listDeclaredSkills } from './skill-declaration.mjs';
+import { REVISION_OWNER_STAGE, allowedRevisionCodes } from './revision-codes.mjs';
 import { QUICK_FIX_STAGE, FULL_WORKFLOW_REQUIRED } from './quick-fix.mjs';
 
 // 구현 stage만 Spec 밖 동작을 구조화해 신고한다. 과거 결과 호환을 위해 저장 스키마에서는 선택으로 둔다.
@@ -23,11 +24,12 @@ export const MODEL_BINDING_FEEDBACK = 'No spawn_agent call failed in your conver
 export const claimsModelBindingUnavailable = (value) => [value, value?.result].some((item) => item && typeof item === 'object' && item.status === 'blocked' && item.code === 'MODEL_BINDING_UNAVAILABLE');
 export const modelBindingErrors = () => [{ path: '$.code', rule: 'model_binding_unverified', expected: MODEL_BINDING_FEEDBACK, value: 'MODEL_BINDING_UNAVAILABLE' }];
 
-function addStatusCodeDescription(schema) {
-  schema.properties.status.description = STATUS_CODE_DESCRIPTION;
-  schema.properties.code.description = STATUS_CODE_DESCRIPTION;
-  schema.properties.result.properties.status.description = STATUS_CODE_DESCRIPTION;
-  schema.properties.result.properties.code.description = STATUS_CODE_DESCRIPTION;
+function addStatusCodeDescription(schema, description) {
+  const text = description || STATUS_CODE_DESCRIPTION;
+  schema.properties.status.description = text;
+  schema.properties.code.description = text;
+  schema.properties.result.properties.status.description = text;
+  schema.properties.result.properties.code.description = text;
   return schema;
 }
 
@@ -59,6 +61,10 @@ export async function writeOutputSchema({ root, input, prefix, path, provider = 
     if (target.status?.enum) target.status = { ...target.status, enum: target.status.enum.filter((status) => status !== 'cancelled') };
     if (target.code?.enum) target.code = { ...target.code, enum: target.code.enum.filter((code) => code !== 'CANCELLED') };
   }
+  // Only the stages that own a revision path offer revision codes (revision-codes.mjs).
+  const stageForRevision = input.context?.stage_id || flow;
+  const offered = new Set(allowedRevisionCodes(stageForRevision));
+  for (const target of [schema.properties, result]) if (target.code?.enum) target.code = { ...target.code, enum: target.code.enum.filter((code) => !Object.hasOwn(REVISION_OWNER_STAGE, code) || offered.has(code)) };
   if (IMPLEMENTATION_FLOWS.has(flow)) {
     schema.properties.result.required.push('unplanned_additions', 'commit_request');
     // Implementation only builds the approved Spec: it never asks the user. A missing decision goes back to requirements-fix.
@@ -117,7 +123,8 @@ export async function writeOutputSchema({ root, input, prefix, path, provider = 
   delete schema.properties.result.$schema;
   if (!schema.required.includes('result')) schema.required.push('result');
   // Status/code pairing is part of the provider-neutral result contract.
-  const outputSchema = addStatusCodeDescription(schema);
+  const revisionCodes = allowedRevisionCodes(stageForRevision).join('|');
+  const outputSchema = addStatusCodeDescription(schema, STATUS_CODE_DESCRIPTION.replace(/\|SPEC_REVISION_REQUIRED\|PLAN_REVISION_REQUIRED\|IMPLEMENTATION_REVISION_REQUIRED/, revisionCodes ? `|${revisionCodes}` : ''));
   const artifacts = outputSchema.properties.result.properties.artifacts;
   const previousArtifact = artifacts.items;
   artifacts.items = {

@@ -274,7 +274,7 @@ export function compactContext(context) {
     const settled = entry.status === 'completed' && entry.code === 'OK' && id !== current && !entry.stale;
     if (settled) return [id, { status: entry.status, code: entry.code }];
     const { attempts, summary, questions, ...rest } = entry;
-    const revisionEntry = REVISION_OWNERS[entry.code] && ['action_required', 'waiting'].includes(entry.status);
+    const revisionEntry = REVISION_OWNERS[entry.code] && revisionAllowed(id, entry.code) && ['action_required', 'waiting'].includes(entry.status);
     const live = revisionEntry && !entry.superseded_revision && isCurrentResult(entry), staleRev = revisionEntry && !live;
     return [id, { ...rest, ...(attempts > 1 ? { attempts } : {}), ...(summary ? { summary: clip(summary, live ? REVISION_SUMMARY_WIDTH : 300) } : {}), ...(staleRev ? { stale_revision: true, next: entry.superseded_revision ? supersededRevisionStep(entry.code, id) : staleRevisionStep(entry.code, id, launchCommand(id)) } : {}), ...(live ? { ...(summary ? {} : { summary_missing: 'The stage returned no reason; show its artifacts and result_ref.' }), result_ref: entry.result_ref ?? null } : {}), ...(questions?.length ? { questions } : {}) }];
   }));
@@ -310,6 +310,7 @@ const approvalRefusalAction = (search) => {
 // The approval carried to the current requirements run because its requirements.md normalizes to the approved content.
 export const carriedRequirementsApproval = (state) => { const carried = state?.requirements_approval_carried; return isCurrentRequirementsCarry(carried) && carried.to_execution === state?.stages?.requirements?.execution_id ? carried : null; };
 export const priorRequirementsApproval = (state) => { const design = state?.stages?.['tactical-design']; return design?.requirements_approval ? (design.started_at ?? null) : null; };
+import { revisionAllowed } from './revision-codes.mjs';
 const REVISION_OWNERS = { SPEC_REVISION_REQUIRED: 'requirements', PLAN_REVISION_REQUIRED: 'to-ticket', IMPLEMENTATION_REVISION_REQUIRED: 'implement-wrapper' };
 const REVISION_SUMMARY_WIDTH = 1500;
 import { isCurrentResult } from './answer-text.mjs';
@@ -356,7 +357,7 @@ export function finishNext({ status, code, stageId, executionId, ownerStage = nu
   }
   if (code === 'USER_DECISION_REQUIRED' || code === 'REVIEW_REQUIRED' && hasQuestions) return `Show result.questions to the user in Korean (title, context lines, every option's label and effect, mark the recommended one; show an option's scope marker \`[범위 확장]\` verbatim before its label) without opening any file; wait for the reply, then pass it: ${answerCall(provider)} with one declared choice per answered question (option_id, or text for their own words), ${answerCall(provider, 'recommended')} when the user takes the recommended option for every open question. ${REPLY_INTENT_NOTE}`;
   if (code === 'REVIEW_REQUIRED') return `Run the independent review named in result.review_request, then ${call(stageId, "--feedback '<review result>'")}`;
-  const revision = { SPEC_REVISION_REQUIRED: 'requirements', PLAN_REVISION_REQUIRED: 'to-ticket', IMPLEMENTATION_REVISION_REQUIRED: 'implement-wrapper' }[code];
+  const revision = revisionAllowed(stageId, code) ? { SPEC_REVISION_REQUIRED: 'requirements', PLAN_REVISION_REQUIRED: 'to-ticket', IMPLEMENTATION_REVISION_REQUIRED: 'implement-wrapper' }[code] : null;
   if (revision && staleResult) return staleRevisionStep(code, stageId, call(stageId));
   if (revision) return `${revisionShowStep(code, stageId)} Then return to its owner: ${call(revision, revision === 'implement-wrapper' ? '--plan <plan-id>' : "--feedback '<the user's answer or the settled revision>'")}`.trim();
   if (status === 'blocked' && ENVIRONMENT_BLOCK_CODES.has(code)) return `${environmentRetry(stageId, { status, code }).steps[0]} (the stage re-runs its preflight; report to the user only if it is blocked again by the same cause)`;
@@ -625,7 +626,8 @@ export function resumeStage(stage, entry, state) {
   const asksUser = () => { try { const result = readBlockedResult(entry, cliContext().root); return Boolean((result?.questions ?? result?.result?.questions)?.length); } catch { return false; } };
   if (code === 'USER_DECISION_REQUIRED' || code === 'REVIEW_REQUIRED' && asksUser()) return { steps: [launchCommand(stage, ANSWER_ARG)], decision: `${stage} waits for the user's answer to its question (${CONTEXT} lists stages.${stage}.questions). Show it verbatim and wait for the real answer.` };
   if (code === 'REVIEW_REQUIRED') return { steps: [`Run the independent review ${stage} asked for, then: ${launchCommand(stage, "--feedback '<review result>'")}`] };
-  const revision = { SPEC_REVISION_REQUIRED: 'requirements', PLAN_REVISION_REQUIRED: 'to-ticket', IMPLEMENTATION_REVISION_REQUIRED: 'implement-wrapper' }[code];
+  const revision = revisionAllowed(stage, code) ? { SPEC_REVISION_REQUIRED: 'requirements', PLAN_REVISION_REQUIRED: 'to-ticket', IMPLEMENTATION_REVISION_REQUIRED: 'implement-wrapper' }[code] : null;
+  if (!revision && status === 'waiting' && code in REVISION_OWNERS) return { steps: [`Show the user ${stage}'s unfinished result (summary in ${CONTEXT}); ${stage} may not return ${code}, so it does not go to ${REVISION_OWNERS[code]}. After the user's own reply: node .harness/scripts/harness.mjs reply --revise-text '<verbatim user reply>' --revise-stage ${stage}`] };
   if (revision) return { steps: [launchCommand(revision, revision === 'implement-wrapper' ? '--plan <plan-id>' : '')], decision: isSupersededRevision(state?.stages, stage) ? supersededRevisionStep(code, stage) : isCurrentResult(entry) ? revisionShowStep(code, stage) : staleRevisionStep(code, stage, launchCommand(stage)) };
   if (status === 'blocked') return { steps: [launchCommand(stage, "--feedback '<how the blocker was resolved>'")], decision: `${stage} is blocked (${code}). Tell the user the unblock condition from its summary (${CONTEXT}) and wait until it is resolved.` };
   if (status === 'failed' || status === 'cancelled') return { steps: [`After its native subagent has ended: ${launchCommand(stage, FEEDBACK_ARG)}`] };

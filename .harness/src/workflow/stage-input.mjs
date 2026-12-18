@@ -106,6 +106,7 @@ async function visualReviewCoversImplementation({ root, reviewInput, planId, imp
   }
   return false;
 }
+import { revisionAllowed } from './revision-codes.mjs';
 const REVISION_TARGETS = { SPEC_REVISION_REQUIRED: 'requirements', PLAN_REVISION_REQUIRED: 'to-ticket', IMPLEMENTATION_REVISION_REQUIRED: 'implement-wrapper' };
 
 async function recordedTacticalUiFlowDecision({ root, session, entry }) {
@@ -623,9 +624,9 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   const incompleteTicketRetry = stageId === 'tactical-code' && lastStage === stageId && last?.status === 'waiting' && last.code === 'IMPLEMENTATION_REVISION_REQUIRED';
   const quickFixEscalation = stageId === PRE_SPEC_STAGES[0] && isQuickFixRequest(prepared.scope) && quickFixNeedsFullFlow(lastStage, last);
   if (quickFixEscalation) input_refs.push({ base: 'session', path: last.result_ref, kind: 'quick_fix_scope_assessment' });
-  if (!quickFixEscalation && !reopenPlan && !frontendDesignHandoff && !deferredFrontend && !frontendCorrection && !reopensCompletedWork && !standaloneE2eRetry && !incompleteTicketRetry && last && (lastStage !== stageId || Object.hasOwn(REVISION_TARGETS, last.code))) {
+  if (!quickFixEscalation && !reopenPlan && !frontendDesignHandoff && !deferredFrontend && !frontendCorrection && !reopensCompletedWork && !standaloneE2eRetry && !incompleteTicketRetry && last && (lastStage !== stageId || Object.hasOwn(REVISION_TARGETS, last.code) && revisionAllowed(lastStage, last.code))) {
     if (!last.result_ref || !['completed', 'waiting'].includes(last.status)) throw new Error(`Previous stage has no usable result: ${lastStage} is ${last.status}${last.code ? `/${last.code}` : ''}${last.result_ref ? '' : ' without a recorded result'}`);
-    const allowed = REVISION_TARGETS;
+    const allowed = revisionAllowed(lastStage, last.code) ? REVISION_TARGETS : {};
     if (allowed[last.code] && allowed[last.code] !== stageId) throw new Error(`Revision must return to ${allowed[last.code]}`);
     if (!allowed[last.code] && last.code !== 'OK') throw new Error(`Resolve the previous stage before selecting another: ${lastStage} returned ${last.status}/${last.code}`);
     const priorInput = await readExecutionInput({ root, execution_id: last.execution_id });
@@ -756,7 +757,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   const previous = restart || supersededQuestion || supersededRevisionWait || supersededDesignWait ? null : state.stages?.[stageId];
   // The user may also redirect a stage that is waiting on its own question: the instruction replaces that question,
   // and the stage resumes in the same conversation with it instead of an answer.
-  const userRevisionWaiting = userRevision && previous?.result_ref && (previous.status === 'completed' && previous.code === 'OK' || previous.status === 'waiting' && ['USER_DECISION_REQUIRED', 'REVIEW_REQUIRED'].includes(previous.code));
+  const userRevisionWaiting = userRevision && previous?.result_ref && (previous.status === 'completed' && previous.code === 'OK' || previous.status === 'waiting' && (['USER_DECISION_REQUIRED', 'REVIEW_REQUIRED'].includes(previous.code) || Object.hasOwn(REVISION_TARGETS, previous.code) && !revisionAllowed(stageId, previous.code)));
   if (userRevision && !userRevisionWaiting) throw new Error('User revision requires a completed stage or one waiting on its question or review');
   if (userRevision && Object.values(state.stages).some((item) => item?.status === 'running')) throw new Error('User revision cannot start while another stage is running');
   if (requirementsRevision) markRequirementsRevision(structuredClone(state), stageId, previous.execution_id, null, null, revisionDirectives ?? {});
