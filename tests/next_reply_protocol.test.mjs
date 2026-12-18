@@ -1351,11 +1351,11 @@ test('interface stored as waiting SPEC_REVISION_REQUIRED relaunches interface on
   await writeFile(bodyPath, JSON.stringify({ ...body, status: 'action_required', code: 'SPEC_REVISION_REQUIRED' }));
   const asked = harness(workspace, ['next']);
   assert.doesNotMatch(JSON.stringify(asked), /"stage_id":"requirements"/, JSON.stringify(asked).slice(0, 400));
+  assert.match(asked.instruction ?? '', /--revise-stage interface/, JSON.stringify(asked).slice(0, 400));
   const words = '이어서 마무리해';
   await codexUserPrompt(workspace, words, { prefix: '' });
   const out = harness(workspace, ['reply', '--revise-text', words, '--revise-stage', 'interface']);
   const detail = await readFile(join(workspace, '.io/runtime/orchestrator/failure-detail.jsonl'), 'utf8').catch(() => '');
-  assert.equal(out.kind, 'spawn', `${JSON.stringify(out).slice(0, 300)}\n${detail.slice(-1200)}`);
   assert.equal(out.kind, 'spawn', `${JSON.stringify(out).slice(0, 400)}\n${detail.slice(-800)}`);
   assert.equal(out.stage_id, 'interface');
 });

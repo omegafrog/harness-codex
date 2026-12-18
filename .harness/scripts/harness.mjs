@@ -298,6 +298,8 @@ function afterFinish(stageId, finished) {
   if (['spawn', 'recover'].includes(reopened?.kind)) return reopened;
   if (isUnblockAsk({ ...base, questions })) return ask(describeReopenAsk({ ...base, questions: [], unblock: true, ...(reopened?.reopen ? { reopen: reopened.reopen, execution_id: entry?.execution_id } : {}), instruction: UNBLOCK_INSTRUCTION }, result));
   if (entry?.status === 'cancelled') return cancelledStageAsk(base);
+  // A stage holding a revision code it may not return left its work unfinished: it continues itself, never its code's owner.
+  if (!questions.length && entry?.status === 'waiting' && isRevisionCode(entry.code) && !revisionAllowed(stageId, entry.code)) return ask({ ...base, questions: [], unfinished: true, instruction: `${stageId} left its work unfinished; this does not send the workflow back to an earlier stage. Show the summary in Korean and ask whether to continue ${stageId}. When the user says to continue, run \`node .harness/scripts/harness.mjs reply --revise-text <the user's reply verbatim> --revise-stage ${stageId}\` (not --text): it relaunches ${stageId} with its previous result.` });
   if (!questions.length) return ask(withRequirementsDefaults({ ...base, questions: [], instruction: base.code === 'REVIEW_REQUIRED' ? REVIEW_INSTRUCTION : APPROVAL_INSTRUCTION }, state));
   return ask({ ...base, ...questionBatch(stageId, state, questions) });
 }
@@ -362,6 +364,7 @@ function retryFailedResult(stageId, entry, explicitResume = false) {
   return resumed;
 }
 
+import { isRevisionCode, revisionAllowed } from '../src/workflow/revision-codes.mjs';
 const APPROVAL_INSTRUCTION = 'Show the summary in Korean, then run `node .harness/scripts/harness.mjs reply --text <verbatim> (--intent approve | --revise-text <verbatim> --revise-stage <stage-id>)`.';
 // E2E 2026-12-09 finding 16: a completed requirements approval ask carries the decisions made without asking (defaults_ko),
 // computed from the canonical document each time the ask is returned, so a re-shown ask is never stale.
