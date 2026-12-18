@@ -846,7 +846,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       interrupted = true;
     }
     const reviewWaiting = previous?.status === 'waiting' && previous.code === 'REVIEW_REQUIRED' && previous.result_ref;
-    const revisionWaiting = previous?.status === 'waiting' && previous.result_ref && (REVISION_TARGETS[previous.code] === stageId || incompleteTicketRetry);
+    const revisionWaiting = previous?.status === 'waiting' && previous.result_ref && (REVISION_TARGETS[previous.code] === stageId || incompleteTicketRetry || Object.hasOwn(REVISION_TARGETS, previous.code) && !revisionAllowed(stageId, previous.code));
     const retryingRequirementsEnvironmentBlock = stageId === 'requirements' && previous?.status === 'blocked' && previous.code === 'ENVIRONMENT_UNAVAILABLE';
     // The runner relaunches a completed requirements stage whose document fails the current rules (recheck before approval).
     const requirementsRecheck = stageId === 'requirements' && previous?.status === 'completed' && previous.result_ref && !(await recheckRequirementsBeforeApproval({ root, state })).ok;

@@ -1335,8 +1335,8 @@ test('stop on a cancelled stage pauses without relaunching', async (t) => {
   assert.equal(after.stages['tactical-design'].status, 'cancelled');
 });
 
-// A stage stored as waiting with a revision code it may not return is its own unfinished result, not a route to the revision owner.
-test('interface stored as waiting SPEC_REVISION_REQUIRED relaunches interface on revise-text and next does not route to requirements', async (t) => {
+// A stage stored as waiting with a revision code it may not return is its own unfinished result: next relaunches it, never the code's owner.
+async function interfaceUnfinished(t) {
   const flow = await interfaceAwaitingDesign(t);
   const { workspace, statePath } = flow;
   const saved = JSON.parse(await readFile(statePath, 'utf8'));
@@ -1349,13 +1349,26 @@ test('interface stored as waiting SPEC_REVISION_REQUIRED relaunches interface on
   const bodyPath = join(workspace, '.io', saved.stages.interface.result_ref);
   const body = JSON.parse(await readFile(bodyPath, 'utf8'));
   await writeFile(bodyPath, JSON.stringify({ ...body, status: 'action_required', code: 'SPEC_REVISION_REQUIRED' }));
+  return { workspace, statePath, executionId: saved.stages.interface.execution_id };
+}
+
+test('next relaunches interface by itself when it stored SPEC_REVISION_REQUIRED as unfinished work', async (t) => {
+  const { workspace } = await interfaceUnfinished(t);
+  const out = harness(workspace, ['next']);
+  assert.equal(out.kind, 'spawn', JSON.stringify(out).slice(0, 400));
+  assert.equal(out.stage_id, 'interface');
+});
+
+test('after the continuation rounds run out, the ask names reply --revise-stage interface and that reply relaunches interface', async (t) => {
+  const { workspace } = await interfaceUnfinished(t);
+  await mkdir(join(workspace, '.io/runtime/orchestrator'), { recursive: true });
+  await writeFile(join(workspace, '.io/runtime/orchestrator/next-autonomous-recovery.json'), JSON.stringify({ 'interface:UNFINISHED:1': 'a', 'interface:UNFINISHED:2': 'b', 'interface:UNFINISHED:3': 'c' }));
   const asked = harness(workspace, ['next']);
   assert.doesNotMatch(JSON.stringify(asked), /"stage_id":"requirements"/, JSON.stringify(asked).slice(0, 400));
   assert.match(asked.instruction ?? '', /--revise-stage interface/, JSON.stringify(asked).slice(0, 400));
   const words = '이어서 마무리해';
   await codexUserPrompt(workspace, words, { prefix: '' });
   const out = harness(workspace, ['reply', '--revise-text', words, '--revise-stage', 'interface']);
-  const detail = await readFile(join(workspace, '.io/runtime/orchestrator/failure-detail.jsonl'), 'utf8').catch(() => '');
-  assert.equal(out.kind, 'spawn', `${JSON.stringify(out).slice(0, 400)}\n${detail.slice(-800)}`);
+  assert.equal(out.kind, 'spawn', JSON.stringify(out).slice(0, 400));
   assert.equal(out.stage_id, 'interface');
 });
