@@ -31,7 +31,7 @@ workflow가 없는 primary checkout에서는 사용자 요청 원문을 그대�
 
 ## 중단된 실행 인계
 
-사용자가 이전 실행을 중단하고 다른 대화에서 이어가라고 하면, 기존 workflow의 worktree에서 `node .harness/scripts/harness.mjs next --take-over`를 실행한다. 실행기가 이전 실행의 종료를 확인하고 같은 단계를 새 execution으로 실행한다. `TAKEOVER_REFUSED`가 나오면 `reason`과 필요한 조치를 한국어로 알린다. 이전 실행이 아직 진행 중이면 종료한 뒤 같은 명령을 다시 실행한다.
+사용자가 이전 실행을 중단하고 다른 대화에서 이어가라고 하면, 기존 workflow의 worktree에서 `node .harness/scripts/harness.mjs next --take-over`를 실행한다. 실행기가 이전 실행의 종료를 확인하고 같은 단계를 새 execution으로 실행한다. `next`가 재시도 한도를 넘긴 `WORKER_FAILED` recover를 돌려준 뒤 사용자가 계속·재개를 요청하면(의도는 직접 판단하고 불분명할 때만 묻는다) 사용자에게 명령을 안내하지 말고 직접 `node .harness/scripts/harness.mjs next --take-over`를 실행한다. `TAKEOVER_REFUSED`가 나오면 `reason`과 필요한 조치를 한국어로 알린다. 이전 실행이 아직 진행 중이면 종료한 뒤 같은 명령을 다시 실행한다.
 
 사용자가 다른 provider(예: claude-code)가 소유한 workflow를 승인·질문 대기 중에 이 대화에서 이어가라고 명시적으로 요청할 때만 `node .harness/scripts/harness.mjs next --transfer-owner`를 실행한다. 단계 worker가 실행 중이면 쓰지 않는다. `TRANSFER_REFUSED`가 나오면 `reason`을 한국어로 알린다.
 
