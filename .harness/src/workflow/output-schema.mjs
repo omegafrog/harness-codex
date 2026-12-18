@@ -19,6 +19,10 @@ export function workerCancelErrors(value) {
   return [{ path: cancelled(value) ? '$.status' : '$.result.status', rule: 'worker_cancelled', expected: WORKER_CANCEL_FEEDBACK, value: 'cancelled' }];
 }
 
+export const MODEL_BINDING_FEEDBACK = 'No spawn_agent call failed in your conversation, so the model binding is not shown to be unavailable. Start the helpers with the exact agent_type/model/reasoning_effort values your assignment lists; return MODEL_BINDING_UNAVAILABLE only after a spawn_agent call fails, quoting its error in summary.';
+export const claimsModelBindingUnavailable = (value) => [value, value?.result].some((item) => item && typeof item === 'object' && item.status === 'blocked' && item.code === 'MODEL_BINDING_UNAVAILABLE');
+export const modelBindingErrors = () => [{ path: '$.code', rule: 'model_binding_unverified', expected: MODEL_BINDING_FEEDBACK, value: 'MODEL_BINDING_UNAVAILABLE' }];
+
 function addStatusCodeDescription(schema) {
   schema.properties.status.description = STATUS_CODE_DESCRIPTION;
   schema.properties.code.description = STATUS_CODE_DESCRIPTION;

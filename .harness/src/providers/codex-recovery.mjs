@@ -131,3 +131,17 @@ export async function failedWorker({ root, state, entry }) {
   }
   return null;
 }
+
+// Did a spawn_agent call fail in this worker's own thread? true/false, or null (unknown) when the transcript cannot be read.
+// A successful spawn answers with JSON carrying task_name (current Codex) or agent_id; any other output is the tool's error text.
+export async function spawnAgentFailed({ root, state, entry }) {
+  try {
+    const thread = await resolveNativeCodexThread({ root, parentSessionId: state.orchestrator_session_id, stage: entry });
+    const path = thread && await findRollout(sessionsDirectory(), thread);
+    if (!path) return null;
+    const { entries } = await readTranscriptEntries(path);
+    const calls = new Set(entries.filter((row) => row.payload?.type === 'function_call' && row.payload.name === 'spawn_agent').map((row) => row.payload.call_id));
+    const failed = (output) => { try { const answer = JSON.parse(output); return typeof answer?.task_name !== 'string' && typeof answer?.agent_id !== 'string'; } catch { return true; } };
+    return entries.some((row) => row.payload?.type === 'function_call_output' && calls.has(row.payload.call_id) && failed(row.payload.output));
+  } catch { return null; }
+}

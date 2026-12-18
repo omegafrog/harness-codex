@@ -17,7 +17,7 @@ import { readExecutionInput, readSkillSessionJson, resolveAgentSandbox, resolveS
 import { sessionOutputPath, stageExecutionPaths } from '../../.harness/src/workflow/session-output.mjs';
 import { persistAuthoredBatch, rollbackStageDocumentWrite, stageDocumentBatch, stageDocumentDrafts, unownedDraftInstruction, unownedStageDrafts, writeStageDocumentBatch } from '../../.harness/src/workflow/stage-documents.mjs';
 import { snapshotStageDocuments, unownedStageChanges, quickFixWorkspaceSnapshot } from '../../.harness/src/workflow/stage-document-ownership.mjs';
-import { validateOutputFormat, workerCancelErrors, writeOutputSchema } from '../../.harness/src/workflow/output-schema.mjs';
+import { claimsModelBindingUnavailable, modelBindingErrors, validateOutputFormat, workerCancelErrors, writeOutputSchema } from '../../.harness/src/workflow/output-schema.mjs';
 import { writeImplementationCheckpoint } from '../../.harness/src/workflow/stage-checkpoint.mjs';
 import { legacyMergedStages, mergedStageId, preSpecOrderViolation, tacticalImplementationOrderViolation, stageCovers } from '../../.harness/src/workflow/worktree-stages.mjs';
 import { callerConversation, isOrchestratorConversation, orchestratorOf, workerEndedOutcome } from '../../.harness/src/workflow/worker-outcome.mjs';
@@ -33,6 +33,17 @@ const errorContext = { script: 'native-stage', action: undefined, executionId: u
 const PROCESS_EVIDENCE_LIMIT = 64 * 1024;
 const SPAWN_REFUSALS = new Set(['E2BIG', 'EACCES', 'ENOENT', 'ENOTDIR', 'EPERM']);
 const validExecutionId = (id) => typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(id);
+
+// A worker may report MODEL_BINDING_UNAVAILABLE only after a spawn_agent call failed in its own thread. Unreadable evidence fails open.
+async function unverifiedBindingErrors({ root, state, current, binding, value }) {
+  if (!claimsModelBindingUnavailable(value) || !current.native_agent_id) return null;
+  try {
+    const { loadRecoveryPort } = await import('../../.harness/src/providers/workflow-recovery.mjs');
+    const port = await loadRecoveryPort(binding.provider);
+    const failed = port?.spawnAgentFailed ? await port.spawnAgentFailed({ root, state: state.state || state, entry: current }) : null;
+    return failed === false ? modelBindingErrors() : null;
+  } catch { return null; }
+}
 
 async function prepareRequirementsDraft({ root, paths, input, requirementsPath }) {
   if (typeof requirementsPath !== 'string' || isAbsolute(requirementsPath) || requirementsPath.split(/[\\/]/).includes('..')) {
@@ -714,7 +725,7 @@ try {
       // `received` must mean the envelope is usable, not merely that bytes were saved.
       const schema = await readSkillSessionJson({ root, session_directory: session, path: paths.refs.schema });
       let format;
-      try { const parsed = JSON.parse(text); const cancel = workerCancelErrors(parsed); format = cancel ? { valid: false, errors: cancel } : validateOutputFormat(parsed, schema); }
+      try { const parsed = JSON.parse(text); const cancel = workerCancelErrors(parsed) || await unverifiedBindingErrors({ root, state, current, binding, value: parsed }); format = cancel ? { valid: false, errors: cancel } : validateOutputFormat(parsed, schema); }
       catch (error) {
         if (!(error instanceof SyntaxError)) throw error;
         format = { valid: false, errors: [{ path: '$', rule: 'json', expected: 'valid JSON', value: null, message: error.message }] };
@@ -754,7 +765,7 @@ try {
     }
     const schema = await readSkillSessionJson({ root, session_directory: session, path: paths.refs.schema });
     let format, raw;
-    try { raw = await readSkillSessionJson({ root, session_directory: session, path: paths.refs.raw }); const cancel = workerCancelErrors(raw); format = cancel ? { valid: false, errors: cancel } : validateOutputFormat(raw, schema); }
+    try { raw = await readSkillSessionJson({ root, session_directory: session, path: paths.refs.raw }); const cancel = workerCancelErrors(raw) || await unverifiedBindingErrors({ root, state, current, binding, value: raw }); format = cancel ? { valid: false, errors: cancel } : validateOutputFormat(raw, schema); }
     catch (error) {
       if (error.code === 'ENOENT') format = { valid: false, errors: [{ path: '$', rule: 'required', expected: 'output file', value: null, missing: true }] };
       else if (error instanceof SyntaxError) format = { valid: false, errors: [{ path: '$', rule: 'json', expected: 'valid JSON', value: null, message: error.message }] };

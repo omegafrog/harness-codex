@@ -474,3 +474,36 @@ test('installed consumer: a worker that submits cancelled is sent back to the sa
   assert.equal(cancelled.status, 'cancelled');
   assert.equal(JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8')).stages.discover.status, 'cancelled');
 });
+
+for (const [label, extra, accepted] of [
+  ['no spawn_agent call', [], false],
+  ['a failed spawn_agent call', [['c1', 'collab spawn failed: agent thread limit reached']], true],
+  ['only successful spawn_agent calls', [['c1', JSON.stringify({ agent_id: 'x', nickname: 'y' })], ['c2', JSON.stringify({ task_name: '/root/worker/review' })]], false],
+  ['an unreadable worker transcript', null, true],
+]) {
+  test(`installed consumer: MODEL_BINDING_UNAVAILABLE is ${accepted ? 'accepted' : 'sent back'} with ${label}`, async (t) => {
+    const { workspace, tree } = await consumerWorkflow(t, REQUEST);
+    const parentId = JSON.parse(await readFile(tree.worktree_ref, 'utf8')).agent_sessions.orchestrator.session_id;
+    const launched = ok(exec(workspace, NATIVE, ['launch', '--stage-id', 'discover']));
+    const id = launched.execution_id;
+    const agent = '/root/analysis_worker';
+    ok(runPrinted(workspace, launched.next.bind, agent));
+    const sessions = join(process.env.CODEX_HOME, 'sessions');
+    const childId = randomUUID();
+    const child = childRollout({ parentId, childId, cwd: workspace, agentPath: agent });
+    await writeRollout(rolloutPath(sessions, parentId), parentRollout({ parentId, cwd: workspace, childId, agentPath: agent }));
+    if (extra) {
+      const rows = extra.flatMap(([call_id, output]) => [{ type: 'response_item', payload: { type: 'function_call', name: 'spawn_agent', call_id, arguments: '{}' } }, { type: 'response_item', payload: { type: 'function_call_output', call_id, output } }]);
+      await writeRollout(rolloutPath(sessions, childId), [...child.stoppedRows.slice(0, 1), ...rows, ...child.stoppedRows.slice(1), child.completeRow('x')]);
+    }
+    const text = JSON.stringify({ status: 'blocked', code: 'MODEL_BINDING_UNAVAILABLE', result: { status: 'blocked', code: 'MODEL_BINDING_UNAVAILABLE', summary: 'required binding unavailable' } });
+    const receive = spawnSync(process.execPath, [join(workspace, '.harness/scripts', NATIVE), 'receive', '--execution-id', id, '--agent-id', agent], { cwd: workspace, encoding: 'utf8', input: text, env: { ...process.env, CODEX_THREAD_ID: parentId } });
+    if (accepted) assert.doesNotMatch(receive.stdout, /No spawn_agent call failed/);
+    else {
+      const body = JSON.parse(receive.stdout);
+      assert.equal(body.status, 'format_error');
+      assert.match(JSON.stringify(body.errors), /No spawn_agent call failed/);
+      assert.equal(JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8')).stages.discover.status, 'running');
+    }
+  });
+}
