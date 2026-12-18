@@ -130,15 +130,15 @@ test('active skills declare their tier in their own document, and the orchestrat
     assert.equal((await readSkillDeclaration({ root: sourceRoot, skill })).model_tier, tier, skill);
   }
   // The tactical-design worker uses the low-cost tier.
-  for (const [skill, tier] of Object.entries({ discover: 'low_performance', requirements: 'high_performance', 'tactical-design': 'low_performance', 'to-ticket': 'implementation' })) {
+  for (const [skill, tier] of Object.entries({ discover: 'low_performance', requirements: 'high_performance', 'tactical-design': 'low_performance', 'to-ticket': 'high_performance' })) {
     assert.equal((await readSkillDeclaration({ root: sourceRoot, skill })).model_tier, tier, skill);
   }
   await assert.rejects(readdir(join(sourceRoot, legacyTierDirectory)), { code: 'ENOENT' }, 'the obsolete registry directory is absent');
 });
 
-test('only requirements, interface and the invariant decision helper declare the high-cost tier', async () => {
+test('only requirements, interface, to-ticket and the invariant decision helper declare the high-cost tier', async () => {
   const declarations = await listDeclaredSkills(sourceRoot);
-  assert.deepEqual(declarations.filter((item) => item.model_tier === 'high_performance').map((item) => item.skill).sort(), ['interface', 'invariant-boundary-decision', 'requirements']);
+  assert.deepEqual(declarations.filter((item) => item.model_tier === 'high_performance').map((item) => item.skill).sort(), ['interface', 'invariant-boundary-decision', 'requirements', 'to-ticket']);
   for (const workflow of ['frontend-design', 'knowledge-harvest-workflow']) {
     const manifest = await loadNamedWorkflow(workflow, { root: sourceRoot });
     assert.ok(manifest.stages.every((stage) => stage.model_tier !== 'high_performance'), workflow);

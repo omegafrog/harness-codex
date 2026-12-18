@@ -491,8 +491,8 @@ test('installed to-ticket uses skill binding and records a fresh review against 
     const workflow = await loadNamedWorkflow('to-ticket', { root });
     assert.deepEqual(workflow.stages.map(({ id }) => id), ['to-ticket', 'plan-pr']);
     // Commit 99e21289 moved the ticket stage to the implementation tier (ADR-016 D15); other stages stay unpinned.
-    assert.deepEqual(workflow.stages.filter((stage) => Object.hasOwn(stage, 'model_tier')).map(({ id, model_tier }) => [id, model_tier]), [['to-ticket', 'implementation']]);
-    assert.equal((await resolveSkillBinding({ root, skill: 'to-ticket', workflow: 'to-ticket', stage: 'to-ticket' })).model_tier, 'implementation');
+    assert.deepEqual(workflow.stages.filter((stage) => Object.hasOwn(stage, 'model_tier')).map(({ id, model_tier }) => [id, model_tier]), [['to-ticket', 'high_performance']]);
+    assert.equal((await resolveSkillBinding({ root, skill: 'to-ticket', workflow: 'to-ticket', stage: 'to-ticket' })).model_tier, 'high_performance');
     assert.deepEqual(await resolveAgentSandbox({ root, input: { skill: 'to-ticket' }, workflow: 'to-ticket', stage: 'to-ticket' }), { profile: 'to_ticket', sandbox: 'workspace-write' });
     assert.deepEqual(await resolveWorkflowStage({ root, input: { skill: 'to-ticket', context: { stage_id: 'to-ticket' } } }), { workflow: 'tactical-to-code', stage: 'to-ticket' });
     await assert.rejects(access(join(root, '.harness/internal-skills/tracker-publish/GUIDE.md')), /ENOENT/);

@@ -17,7 +17,7 @@ stages:
   - id: to-ticket
     role: to_ticket
     skill: to-ticket
-    model_tier: implementation
+    model_tier: high_performance
     needs: [interface]
   - id: tactical-code
     role: tactical_implementation_agent

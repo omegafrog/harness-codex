@@ -12,7 +12,7 @@ stages:
   - id: to-ticket
     role: to_ticket
     skill: to-ticket
-    model_tier: implementation
+    model_tier: high_performance
     needs: []
   - id: plan-pr
     role: pr_author

@@ -1,5 +1,5 @@
 ---
-model_tier: implementation
+model_tier: high_performance
 ---
 # to-ticket
 
