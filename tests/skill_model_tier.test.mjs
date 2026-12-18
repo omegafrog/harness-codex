@@ -126,7 +126,7 @@ test('active skills declare their tier in their own document, and the orchestrat
   for (const [skill, tier] of Object.entries({ 'domain-model': 'low_performance', 'aggregate-design': 'low_performance', 'application-service': 'implementation', 'context-boundary': 'low_performance' })) {
     assert.equal((await readSkillDeclaration({ root: sourceRoot, skill })).model_tier, tier, skill);
   }
-  for (const [skill, tier] of Object.entries({ interface: 'high_performance', 'tactical-technology': 'low_performance', 'tactical-ui': 'low_performance', 'tactical-api': 'low_performance', 'tactical-data': 'low_performance', 'tactical-code': 'high_performance' })) {
+  for (const [skill, tier] of Object.entries({ interface: 'high_performance', 'tactical-technology': 'low_performance', 'tactical-ui': 'low_performance', 'tactical-api': 'low_performance', 'tactical-data': 'low_performance', 'tactical-code': 'execution' })) {
     assert.equal((await readSkillDeclaration({ root: sourceRoot, skill })).model_tier, tier, skill);
   }
   // The tactical-design worker uses the low-cost tier.
@@ -136,9 +136,9 @@ test('active skills declare their tier in their own document, and the orchestrat
   await assert.rejects(readdir(join(sourceRoot, legacyTierDirectory)), { code: 'ENOENT' }, 'the obsolete registry directory is absent');
 });
 
-test('only requirements, interface, to-ticket, tactical-code and the invariant decision helper declare the high-cost tier', async () => {
+test('only requirements, interface, to-ticket and the invariant decision helper declare the high-cost tier', async () => {
   const declarations = await listDeclaredSkills(sourceRoot);
-  assert.deepEqual(declarations.filter((item) => item.model_tier === 'high_performance').map((item) => item.skill).sort(), ['interface', 'invariant-boundary-decision', 'requirements', 'tactical-code', 'to-ticket']);
+  assert.deepEqual(declarations.filter((item) => item.model_tier === 'high_performance').map((item) => item.skill).sort(), ['interface', 'invariant-boundary-decision', 'requirements', 'to-ticket']);
   for (const workflow of ['frontend-design', 'knowledge-harvest-workflow']) {
     const manifest = await loadNamedWorkflow(workflow, { root: sourceRoot });
     assert.ok(manifest.stages.every((stage) => stage.model_tier !== 'high_performance'), workflow);
