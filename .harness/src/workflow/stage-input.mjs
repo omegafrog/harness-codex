@@ -1144,7 +1144,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     const ownerGaps = await takeOwnerGaps({ root, planSetId: plan_set_id, ids });
     if (Object.keys(ownerGaps).length) input.context.ticket_dependency_gaps = ownerGaps;
   }
-  if (stageId === 'tactical-code') await addTacticalCodeHints({ root, state, context: input.context, planSetId: plan_set_id, batch, executionId: execution_id }).catch(() => {});
+  if (stageId === 'tactical-code') await addTacticalCodeHints({ root, state, context: input.context, planSetId: plan_set_id, batch, executionId: execution_id, session: taskSession }).catch(() => {});
   await validateSkillInput({ root, input });
   const path = await writeExecutionInput(root, storedStageInput(input), plan_set_id);
   if (restart) await archiveToTicket({ root, session: taskSession, planSetId: plan_set_id, previousExecutionId: state.stages['to-ticket'].execution_id, restartExecutionId: execution_id });

@@ -64,8 +64,19 @@ export async function helperBrief(root) {
 }
 
 // Adds prior_code_research (array for one ticket, object by plan_id for a batch) and helper_brief to a tactical-code context.
-export async function addTacticalCodeHints({ root, state, context, planSetId, batch, executionId }) {
+export async function addTacticalCodeHints({ root, state, context, planSetId, batch, executionId, session = null }) {
   const ids = batch.length > 1 ? batch : [context.plan_id];
+  // The prerequisites already implemented in HEAD, with their commits: a worker that cannot see them assumes they are missing.
+  try {
+    const { ticketDependencies, implementedTickets } = await import('./tactical-tickets.mjs');
+    const needs = await ticketDependencies({ root, planSetId, planIds: ids.filter(Boolean) });
+    const done = session ? await implementedTickets({ root, session, planSetId, anyRevision: true }) : new Map();
+    const completed = Object.fromEntries([...new Set([...needs.values()].flat())].filter((id) => done.has(id)).sort().map((id) => [id, done.get(id)]));
+    if (Object.keys(completed).length) {
+      context.completed_prerequisites = completed;
+      context.completed_prerequisites_note = 'These prerequisite tickets are implemented and committed in HEAD (plan id: commit). Their code is in this workspace: read it there and build on it; never block because their result is not in your input.';
+    }
+  } catch { /* no prerequisite summary */ }
   const per = {};
   for (const planId of ids) {
     if (!planId) continue;
