@@ -295,9 +295,12 @@ async function existingRestartInput({ root, session, planSetId, previousExecutio
 
 const PERSONA_STAGES = ['discover'];
 
-function storedStageInput(input) {
+export function storedStageInput(input) {
   if (!input.context?.worktree_ref || ![...PRE_SPEC_STAGES, 'to-ticket'].includes(input.skill)) return input;
   const { workspace_root, shared_guidance_root, session_directory, ...rest } = input;
+  // Pre-spec stages derive the plan set from worktree.json. to-ticket keeps it: its GUIDE and split reference place every
+  // plan document by `context.plan_set_id`, and a worker that cannot find it blocks with INPUT_MISSING.
+  if (input.skill === 'to-ticket') return rest;
   const { plan_set_id, ...context } = rest.context;
   return { ...rest, context };
 }
