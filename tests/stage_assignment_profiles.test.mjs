@@ -57,9 +57,11 @@ test('the solo profile differs from workflow_stage only by name and by the Agent
   assert.match(await read('.harness/src/workflow/execution-audit.mjs'), /'workflow_stage', 'workflow_stage_solo'/);
 });
 
-test('the stage contract delegates code research only to a worker that has Agent and points at the assignment file', () => {
-  assert.match(STAGE_CONTRACT, /Code research: when you have the Agent tool and need facts/);
-  assert.match(STAGE_CONTRACT, /Without the Agent tool you cannot delegate:.*`blocked`\/`DEPENDENCY_INCOMPLETE`/);
+test('the stage contract delegates code research to a worker with a subagent tool, never tells one without it to give up, and points at the assignment file', () => {
+  assert.match(STAGE_CONTRACT, /Code research: this rule covers source and test facts only; the documents your input lists .* are your inputs, so read every one you need yourself/);
+  assert.match(STAGE_CONTRACT, /When you have a subagent tool \(Agent on Claude Code, spawn_agent on Codex\) and need facts/);
+  assert.match(STAGE_CONTRACT, /not being able to delegate is never a reason to return `blocked`, `failed` or `DEPENDENCY_INCOMPLETE`/);
+  assert.doesNotMatch(STAGE_CONTRACT, /read only the files you edit and the few files the GUIDE names/);
   assert.match(STAGE_CONTRACT, /when the caller gives an `assignment_path`, read only that file/);
 });
 
