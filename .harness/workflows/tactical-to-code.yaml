@@ -12,7 +12,7 @@ stages:
   - id: interface
     role: tactical_designer
     skill: interface
-    model_tier: implementation
+    model_tier: high_performance
     needs: []
   - id: to-ticket
     role: to_ticket
