@@ -32,7 +32,7 @@ import { assertDesignApproval, assertRequirementsApproval, userSaidAfter } from 
 // 완료된 계획 산출물을 사용자가 고치라고 지시한 경우에만 같은 session으로 다시 연다.
 const USER_REVISION_STAGES = new Set([...REQUIREMENTS_REVISION_STAGES, ...TACTICAL_DESIGN_STAGES, ...TACTICAL_IMPLEMENTATION_REVISION_STAGES, 'implement-wrapper']);
 // The stages that run once per plan of the published plan set.
-import { ticketWorktreePaths } from './ticket-batch.mjs';
+import { ensureTicketWorktrees, ticketWorktreePaths } from './ticket-batch.mjs';
 import { addTacticalCodeHints } from './tactical-code-hints.mjs';
 const PLAN_STAGES = new Set(['implement-wrapper', 'tactical-code', 'frontend-implementation', 'frontend-visual-review']);
 
@@ -1080,9 +1080,11 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     // Uncommitted changes set aside from this ticket earlier come back before the worker starts (into its worktree in a batch).
     const { restoreParkedChanges } = await import('./parked-changes.mjs');
     const restoredAll = [];
+    // A batch ticket's changes go into its own worktree, never main: create the worktrees first (idempotent; execution-state's later call keeps them).
+    if (batch.length > 1) try { ensureTicketWorktrees(root, execution_id, batch, plan_set_id); } catch { /* parked records stay untouched */ }
     for (const id of batch.length > 1 ? batch : [planId]) {
       const worktree = batch.length > 1 ? input.context.ticket_worktrees[id] : null;
-      const target = worktree && existsSync(join(worktree, '.git')) ? worktree : root;
+      const target = batch.length > 1 ? (existsSync(join(worktree || '', '.git')) ? worktree : null) : root;
       const restored = target ? restoreParkedChanges({ root, planSetId: plan_set_id, ownerTicket: id, target }) : null;
       if (restored) restoredAll.push(restored);
     }

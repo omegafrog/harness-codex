@@ -80,3 +80,30 @@ test('a foreign path that is not dirty is rejected by name', async () => {
   const errors = await ticketOwnerErrors({ root, input, raw: handback({ foreign_paths: ['src/a.txt', 'src/missing.txt', '.harness/x'] }) });
   assert.deepEqual(errors.map((e) => e.path), ['$.result.foreign_paths[1]', '$.result.foreign_paths[2]']);
 });
+
+test('batch restore goes into the ticket worktree, created first, and main stays untouched', async () => {
+  const { ensureTicketWorktrees, ticketWorktreePaths } = await import('../.harness/src/workflow/ticket-batch.mjs');
+  const root = repo();
+  park(root);
+  const paths = ensureTicketWorktrees(root, 'exec1', ['down', 'other'], 'ps');
+  const worktree = ticketWorktreePaths(root, 'exec1', ['down', 'other']).down;
+  assert.equal(paths.down, worktree);
+  assert.ok(existsSync(join(worktree, '.git')));
+  assert.ok(restoreParkedChanges({ root, planSetId: 'ps', ownerTicket: 'down', target: worktree }));
+  assert.equal(readFileSync(join(worktree, 'src/new.txt'), 'utf8'), 'new\n');
+  assert.equal(existsSync(join(root, 'src/new.txt')), false);
+  assert.equal(ensureTicketWorktrees(root, 'exec1', ['down', 'other'], 'ps').down, worktree);
+  assert.ok(existsSync(join(worktree, 'src/new.txt')));
+});
+
+test('missing_contracts in no document: restored changes make it this ticket own work, otherwise the design is suggested', async () => {
+  const root = planRoot();
+  const raw = handback({ foreign_paths: undefined, missing_contracts: ['Ghost.type'] });
+  const plain = await ticketOwnerErrors({ root, input, raw });
+  assert.match(plain.find((e) => e.path.includes('missing_contracts')).expected, /name the design stage/);
+  const restored = await ticketOwnerErrors({ root, input: { ...input, context: { ...input.context, restored_changes: { ref: 'r' } } }, raw });
+  const message = restored.find((e) => e.path.includes('missing_contracts')).expected;
+  assert.match(message, /restored changes/);
+  assert.match(message, /implement it in this ticket/);
+  assert.doesNotMatch(message, /design stage/);
+});

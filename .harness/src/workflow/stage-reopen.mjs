@@ -306,6 +306,8 @@ async function missingContractErrors({ root, input, raw }) {
   const prerequisites = new Set();
   const walk = (id) => { for (const need of tickets.get(id)?.depends_on || []) if (!prerequisites.has(need)) { prerequisites.add(need); walk(need); } };
   blockedIds.forEach(walk);
+  const restored = Boolean(input.context?.restored_changes);
+  const noOwner = (name) => restored ? `${name} is referenced by this ticket's own restored changes and no ticket document assigns it elsewhere, so it is this ticket's own work: implement it in this ticket instead of handing it back` : null;
   const entries = [{ base: '$.result', ownerId: raw.result.owner_ticket, list: raw.result.missing_contracts }];
   (Array.isArray(raw.result.other_dependency_gaps) ? raw.result.other_dependency_gaps : []).forEach((other, at) => entries.push({ base: `$.result.other_dependency_gaps[${at}]`, ownerId: other?.owner_ticket, list: other?.missing_contracts }));
   for (const { base, ownerId, list } of entries) {
@@ -329,12 +331,14 @@ async function missingContractErrors({ root, input, raw }) {
         if (await ownsContract({ root, planSetId, ticketId: ownerId, name, tickets })) continue;
         let other = null;
         for (const id of prerequisites) if (id !== ownerId && await ownsContract({ root, planSetId, ticketId: id, name, tickets })) { other = id; break; }
+        if (!other && restored) { errors.push({ path, rule: 'dependency', expected: noOwner(name), value: raw_ }); continue; }
         errors.push({ path, rule: 'dependency', expected: `owner_ticket ${ownerId}'s document does not contain ${name}; ${other ? `${other}'s document does: name ${other} as owner_ticket` : 'no ticket document contains it, so the design misses it: name the design stage in owner_stage'}`, value: raw_ });
         continue;
       }
       const ownerProvides = provides(ownerId);
       if (!ownerProvides || ownerProvides.some((p) => contractMatches(name, p))) continue;
       const other = [...prerequisites].find((id) => id !== ownerId && provides(id)?.some((p) => contractMatches(name, p)));
+      if (!other && restored) { errors.push({ path, rule: 'dependency', expected: noOwner(name), value: raw_ }); continue; }
       const hint = other ? `${other} provides it: name ${other} as owner_ticket` : 'no ticket provides it, so the design misses it: name the design stage in owner_stage';
       errors.push({ path, rule: 'dependency', expected: `owner_ticket ${ownerId} does not provide ${name} (its provides: ${ownerProvides.join(', ') || 'none'}); ${hint}`, value: raw_ });
     }
