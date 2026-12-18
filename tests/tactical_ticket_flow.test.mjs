@@ -753,7 +753,7 @@ async function batchRun({ workspace, planSetId, treeGit, beginStage, submitStage
   assert.equal(JSON.parse(finishStage(begun).stdout).status, 'format_error', 'a batch result names its completed tickets');
   // The execution ends non-completed after integrating; the resumed one gets that ticket's changes back in its worktree,
   // so the workspace holds no half-done ticket code, and integrates them again.
-  await submitStage(begun, { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: 'waiting after integration', resultExtra: { completed_plan_ids: [] } });
+  await submitStage(begun, { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: 'waiting after integration', resultExtra: { completed_plan_ids: [], dependency_gap: 'the external test database is unavailable' } });
   assert.equal(JSON.parse(finishStage(begun).stdout).status, 'blocked');
   const resumed = await beginStage('tactical-code', { extraArgs: ['--feedback', 'resolved'] });
   assert.deepEqual(resumed.prepared.input.context.plan_ids, ids);

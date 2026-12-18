@@ -261,6 +261,9 @@ export async function ticketOwnerErrors({ root, input, raw }) {
   }
   if (input.skill === 'to-ticket' && raw?.status === 'blocked' && raw?.code === 'DEPENDENCY_INCOMPLETE' && typeof raw.result?.owner_stage === 'string' && raw.result.owner_stage !== 'to-ticket' && raw.result.owner_stage !== WORKTREE_STAGE.TACTICAL_CODE) return toTicketHandbackErrors({ root, input, raw });
   if (input.skill === WORKTREE_STAGE.TACTICAL_CODE && raw?.status === 'blocked' && raw?.code === 'DEPENDENCY_INCOMPLETE' && typeof raw.result?.owner_stage === 'string' && raw.result.owner_stage !== WORKTREE_STAGE.TACTICAL_CODE && raw.result.owner_stage !== 'to-ticket') return designHandbackErrors({ root, input, raw });
+  // A tactical-code block that names neither an owner stage nor a dependency gap hands nothing to anyone: it is the
+  // assignment's own unfinished work. (An external dependency is still named in dependency_gap.)
+  if (input.skill === WORKTREE_STAGE.TACTICAL_CODE && raw?.status === 'blocked' && raw?.code === 'DEPENDENCY_INCOMPLETE' && !raw.result?.owner_stage && !String(raw.result?.dependency_gap ?? '').trim()) return [{ path: '$.result.owner_stage', rule: 'dependency', expected: `no prerequisite blocks this assignment (no owner_stage and no dependency_gap). Unfinished work in the tickets of this assignment (context.plan_ids) is this stage's own work: implement and verify it now and return completed with commit_request`, value: null }];
   if (input.skill !== WORKTREE_STAGE.TACTICAL_CODE || raw?.status !== 'blocked' || raw?.code !== 'DEPENDENCY_INCOMPLETE' || raw.result?.owner_stage !== WORKTREE_STAGE.TACTICAL_CODE) return null;
   const park = await parkHandback({ root, input, raw });
   if (park) return park.errors.length ? park.errors : null;
