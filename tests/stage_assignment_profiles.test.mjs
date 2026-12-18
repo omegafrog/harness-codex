@@ -293,6 +293,8 @@ test('a Codex assignment over the budget demotes the largest references to path 
   assert.ok(codex.includes('M'.repeat(9000)) && codex.includes('S'.repeat(2000)), 'only as many as needed are demoted, largest first');
   assert.match(codex, /single `cat`/);
   assert.match(codex, /If the tool truncates the output, read the missing portions in line ranges/);
+  assert.match(codex, /not that your context is full or the document is too large/);
+  assert.match(codex, /The size of a document is never a reason to return blocked/);
   assert.ok(!claude.includes('single `cat`'));
 });
 
