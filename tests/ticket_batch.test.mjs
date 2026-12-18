@@ -94,3 +94,20 @@ test('a stale dirty ticket worktree is adopted by the next execution or snapshot
   assert.equal(git('show', 'refs/harness/ticket-recovery/B/p1:new.txt'), 'fresh\n');
   assert.equal(existsSync(join(root, '.io/ticket-worktrees/B')), false);
 });
+
+test('an ended execution keeps a dirty ticket worktree for its retry to adopt and removes clean ones', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'ticket-batch-keep-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
+  git('init', '-q'); git('config', 'user.email', 'a@b'); git('config', 'user.name', 'a');
+  await writeFile(join(root, '.gitignore'), '.io/\n'); await writeFile(join(root, 'f.txt'), 'base\n');
+  git('add', '-A'); git('commit', '-qm', 'base');
+  const first = ensureTicketWorktrees(root, 'run-1', ['a', 'b'], 'set-1');
+  await writeFile(join(first.a, 'work.txt'), 'unfinished\n');
+  removeTicketWorktrees(root, 'run-1', { keepDirty: true });
+  assert.equal(existsSync(join(first.a, 'work.txt')), true);
+  assert.equal(existsSync(first.b), false);
+  const retry = ensureTicketWorktrees(root, 'run-2', ['a', 'b'], 'set-1');
+  assert.equal(await readFile(join(retry.a, 'work.txt'), 'utf8'), 'unfinished\n');
+  assert.equal(existsSync(join(root, '.io/ticket-worktrees/run-1')), false);
+});

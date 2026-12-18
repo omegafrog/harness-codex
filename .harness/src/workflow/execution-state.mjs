@@ -128,13 +128,13 @@ export async function transferWorkflowController({ root, caller }) {
   } finally { await release(); }
 }
 
-// A batch's ticket worktrees live only as long as its execution runs, whichever way it ends.
+// A batch's clean ticket worktrees end with its execution; one holding uncommitted work stays for the retry to adopt.
 export async function recordExecutionState(transition) {
   const recorded = await recordTransition(transition);
   const { root, input, status } = transition;
   if (!input.context?.plan_ids || !input.execution_id) return recorded;
   if (status !== 'running') {
-    removeTicketWorktrees(root, input.execution_id);
+    removeTicketWorktrees(root, input.execution_id, { keepDirty: true });
     return recorded;
   }
   // Only an admitted execution gets worktrees; one that cannot get them must not stay running.

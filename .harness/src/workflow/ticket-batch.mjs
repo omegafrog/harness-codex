@@ -25,12 +25,12 @@ export const completedPlanIds = (input, result) => input?.context?.plan_ids
   ? (result?.completed_plan_ids || []).filter((id) => input.context.plan_ids.includes(id))
   : [input?.context?.plan_id].filter(Boolean);
 
+const dirtyWorktree = (path) => existsSync(path) && git(path, ['status', '--porcelain', '--untracked-files=all']).split('\n').some((line) => line && !/^.. "?\.(git|io)(\/|"|$)/.test(line));
 // Snapshot a dirty ticket worktree into refs/harness/ticket-recovery/<execution>/<plan>; returns false when the snapshot failed.
 function snapshotTicketWorktree(root, path, ref) {
   if (!existsSync(path)) return true;
   try {
-    const dirty = git(path, ['status', '--porcelain', '--untracked-files=all']).split('\n').some((line) => line && !/^.. "?\.(git|io)(\/|"|$)/.test(line));
-    if (!dirty) return true;
+    if (!dirtyWorktree(path)) return true;
     const dir = mkdtempSync(join(tmpdir(), 'ticket-snapshot-'));
     try {
       const run = (args) => execFileSync('git', ['--no-optional-locks', ...args], { cwd: path, encoding: 'utf8', env: { ...process.env, GIT_INDEX_FILE: join(dir, 'index') }, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -46,7 +46,8 @@ function snapshotTicketWorktree(root, path, ref) {
 
 // Only worktrees registered below this feature's own directory are removed; other worktree records are left alone.
 // A worktree with uncommitted work is snapshotted to refs/harness/ticket-recovery first and kept on disk if that fails.
-export function removeTicketWorktrees(root, executionId = null) {
+// keepDirty: an ended execution leaves a worktree with uncommitted work in place (after the snapshot) so its retry adopts it.
+export function removeTicketWorktrees(root, executionId = null, { keepDirty = false } = {}) {
   const relativePath = join(TICKET_WORKTREE_DIRECTORY, executionId || '');
   if (!existsSync(join(root, TICKET_WORKTREE_DIRECTORY))) return;
   const base = `${join(realpathSync(root), TICKET_WORKTREE_DIRECTORY)}/`;
@@ -55,7 +56,7 @@ export function removeTicketWorktrees(root, executionId = null) {
   for (const line of git(root, ['worktree', 'list', '--porcelain']).split('\n')) {
     if (!line.startsWith(`worktree ${prefix}`)) continue;
     const path = line.slice('worktree '.length);
-    if (!snapshotTicketWorktree(root, path, `refs/harness/ticket-recovery/${path.slice(base.length)}`)) { kept = true; continue; }
+    if (!snapshotTicketWorktree(root, path, `refs/harness/ticket-recovery/${path.slice(base.length)}`) || (keepDirty && dirtyWorktree(path))) { kept = true; continue; }
     git(root, ['worktree', 'remove', '--force', path]);
   }
   if (!kept) rmSync(join(root, relativePath), { recursive: true, force: true });
