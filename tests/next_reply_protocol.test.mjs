@@ -11,6 +11,7 @@ import { codexUserPrompt } from './support/codex-user-prompt.mjs';
 import { consumerWorkflow, stakeholderAnalysisDocument } from './support/consumer-workflow.mjs';
 import { withDecisionContext, withScopeEffect } from './support/decision-question.mjs';
 import { childRollout, parentRollout, rolloutPath, writeRollout } from './support/codex-subagent-rollout.mjs';
+import { findExecutionInput } from '../.harness/src/workflow/execution-input.mjs';
 import { parseWorkflowTimingOptions } from '../.harness/src/observability/workflow-timing.mjs';
 
 const REQUEST = '게시글 삭제 기능을 추가해줘';
@@ -230,6 +231,25 @@ test('a failed stage result is retried with its failure as feedback', async (t) 
   assert.notEqual(resumed.execution_id, first.execution_id);
   const feedback = JSON.parse(await readFile(join(workspace, '.io/runtime/executions', resumed.execution_id, 'feedback.json'), 'utf8'));
   assert.match(feedback.feedback, /writer did not compose answer-input\.md/);
+});
+
+test('a failed result that produced nothing is retried with the stage work, not its excuse, and is not handed to the retry', async (t) => {
+  const { workspace } = await consumerWorkflow(t, REQUEST);
+  const first = harness(workspace, ['next']);
+  const st = await state(workspace);
+  const ref = `runtime/executions/${first.execution_id}/result.json`;
+  await writeFile(join(workspace, '.io', ref), JSON.stringify({ status: 'failed', code: 'EXECUTION_ERROR', summary: 'could not finish the full comparison and review', artifacts: [], questions: [] }));
+  Object.assign(st.stages[first.stage_id], { status: 'failed', code: 'EXECUTION_ERROR', result_ref: ref, native_finished: true });
+  await writeFile(join(workspace, '.io/runtime/orchestrator/state.json'), JSON.stringify(st));
+  await writeFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), JSON.stringify({ stage_id: first.stage_id, status: 'failed', code: 'EXECUTION_ERROR', questions: [] }));
+  const resumed = harness(workspace, ['next']);
+  assert.equal(resumed.kind, 'spawn', JSON.stringify(resumed));
+  const feedback = JSON.parse(await readFile(join(workspace, '.io/runtime/executions', resumed.execution_id, 'feedback.json'), 'utf8'));
+  assert.doesNotMatch(feedback.feedback, /could not finish/);
+  assert.match(feedback.feedback, /stopped before doing this stage's work/);
+  const input = JSON.parse(await readFile(join(workspace, (await findExecutionInput(workspace, resumed.execution_id)).path), 'utf8'));
+  assert.ok(!input.input_refs.some((ref) => ref.kind === 'previous_execution_result'), JSON.stringify(input.input_refs.map((ref) => ref.kind)));
+  assert.equal(input.context.previous_result_ref ?? null, null);
 });
 
 test('explicit resumption relaunches an exhausted recorded failure and preserves its evidence', async (t) => {

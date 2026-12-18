@@ -884,7 +884,10 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
         }
       }
     }
-    const priorResult = crossStageRevision ? transition.result_ref : previous.result_ref || (interrupted ? previousInput?.context?.previous_result_ref : null);
+    // A failed attempt that produced nothing is no evidence: handing its result to the retry only makes the worker repeat it.
+    const emptyFailure = !crossStageRevision && previous?.status === 'failed' && previous.result_ref && await readSkillSessionJson({ root, session_directory: previous.result_session_directory || taskSession, path: previous.result_ref })
+      .then((stored) => { const artifacts = stored?.result?.artifacts ?? stored?.artifacts; return Array.isArray(artifacts) && artifacts.length === 0; }, () => false);
+    const priorResult = emptyFailure ? null : crossStageRevision ? transition.result_ref : previous.result_ref || (interrupted ? previousInput?.context?.previous_result_ref : null);
     if (previousInput) {
       const previousPath = (await findExecutionInput(root, previous.execution_id)).path;
       input_refs.push(...previousInput.input_refs, { base: 'session', path: previousPath.slice('.io/'.length), kind: 'previous_execution_input' });
