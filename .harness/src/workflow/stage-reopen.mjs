@@ -256,15 +256,16 @@ export async function ticketOwnerErrors({ root, input, raw }) {
     const readiness = await ticketReadiness({ root, planSetId: input.context?.plan_set_id }).catch(() => []);
     const mine = ids.map((id) => readiness.find((ticket) => ticket.plan_id === id)).filter(Boolean);
     if (mine.length === ids.length && mine.every((ticket) => !ticket.incomplete.length)) {
-      return [{ path: '$.result.owner_stage', rule: 'dependency', expected: `not to-ticket: the runner verified that every prerequisite ticket is completed (${mine.map((ticket) => `${ticket.plan_id} <- ${ticket.depends_on.join(', ') || 'none'}`).join('; ')}). A prerequisite ticket missing from context.plan_ids is expected. If a completed prerequisite's code lacks something the ticket calls, name owner_stage tactical-code with that owner_ticket; if a design is missing, name the design stage; otherwise implement the ticket`, value: 'to-ticket' }];
+      return [{ path: '$.result.owner_stage', rule: 'dependency', expected: `not to-ticket: the runner verified that every prerequisite ticket is completed (${mine.map((ticket) => `${ticket.plan_id} <- ${ticket.depends_on.join(', ') || 'none'}`).join('; ')}). A prerequisite ticket missing from context.plan_ids is expected. If a completed prerequisite's code lacks something the ticket calls, name owner_stage tactical-code with that owner_ticket; if the design lacks a contract or rule id the ticket cites, name the design stage together with that name in result.missing_contracts; otherwise implement the ticket`, value: 'to-ticket' }];
     }
   }
+  if (input.skill === WORKTREE_STAGE.TACTICAL_CODE && raw?.status === 'blocked' && raw?.code === 'DEPENDENCY_INCOMPLETE' && typeof raw.result?.owner_stage === 'string' && raw.result.owner_stage !== WORKTREE_STAGE.TACTICAL_CODE && raw.result.owner_stage !== 'to-ticket') return designHandbackErrors({ root, input, raw });
   if (input.skill !== WORKTREE_STAGE.TACTICAL_CODE || raw?.status !== 'blocked' || raw?.code !== 'DEPENDENCY_INCOMPLETE' || raw.result?.owner_stage !== WORKTREE_STAGE.TACTICAL_CODE) return null;
   const park = await parkHandback({ root, input, raw });
   if (park) return park.errors.length ? park.errors : null;
   const owner = raw.result.owner_ticket;
   const { blockedPlan, why } = await ticketOwner({ root, input, owner });
-  const errors = blockedPlan ? [] : [{ path: '$.result.owner_ticket', rule: 'dependency', expected: `the id of a completed ticket that the blocked ticket depends on, directly or transitively (${why}). When the design itself is missing or wrong, name the design stage in owner_stage instead`, value: owner ?? null, ...(owner === undefined ? { missing: true } : {}) }];
+  const errors = blockedPlan ? [] : [{ path: '$.result.owner_ticket', rule: 'dependency', expected: `the id of a completed ticket that the blocked ticket depends on, directly or transitively (${why}). If the ticket cites a contract or rule id the design does not settle, name the design stage in owner_stage together with that exact name in result.missing_contracts; not finding a ticket owner is not a design gap`, value: owner ?? null, ...(owner === undefined ? { missing: true } : {}) }];
   const others = Array.isArray(raw.result.other_dependency_gaps) ? raw.result.other_dependency_gaps : [];
   for (const [at, other] of others.entries()) {
     const id = other?.owner_ticket;
@@ -293,6 +294,37 @@ export async function ownsContract({ root, planSetId, ticketId, name, tickets = 
   if (Array.isArray(ticket?.provides)) return ticket.provides.map(contractName).some((p) => contractMatches(clean, p));
   const text = await ticketDocument(root, planSetId, ticketId);
   return identifierIn(text, clean) || (clean.includes('.') && identifierIn(text, clean.split('.')[0]));
+}
+
+// A design-stage handback needs evidence: result.missing_contracts lists the exact contract names or rule ids that the blocked
+// ticket's document cites and the design does not settle. Names a ticket provides (tickets.json) are implementation work, not design gaps.
+async function designHandbackErrors({ root, input, raw }) {
+  const list = raw.result.missing_contracts;
+  const path = '$.result.missing_contracts';
+  if (!Array.isArray(list) || !list.length || !list.every((name) => typeof name === 'string' && contractName(name))) {
+    return [{ path, rule: 'required', expected: `a non-empty array of the exact names of the public contracts or rule ids (e.g. INV-03) that the blocked ticket's document cites and ${raw.result.owner_stage} does not settle. Not having read the ticket or design is not a dependency gap`, value: list ?? null, ...(list === undefined ? { missing: true } : {}) }];
+  }
+  const blockedIds = input.context?.plan_ids?.length ? input.context.plan_ids : [input.context?.plan_id].filter(Boolean);
+  const planSetId = input.context?.plan_set_id;
+  const docs = await Promise.all(blockedIds.map((id) => ticketDocument(root, planSetId, id)));
+  const { readTicketsJson } = await import('./tickets-json.mjs');
+  const json = await readTicketsJson(root, planSetId).catch(() => null);
+  const all = Array.isArray(json?.tickets) ? json.tickets : [];
+  const providedBy = (ticket, name) => Array.isArray(ticket?.provides) && ticket.provides.map(contractName).some((p) => contractMatches(name, p));
+  const prerequisites = new Set();
+  const walk = (id) => { for (const need of all.find((ticket) => ticket.id === id)?.depends_on || []) if (!prerequisites.has(need)) { prerequisites.add(need); walk(need); } };
+  blockedIds.forEach(walk);
+  const errors = [];
+  for (const [at, value] of list.entries()) {
+    const name = contractName(value);
+    const at_ = `${path}[${at}]`;
+    if (!docs.some((text) => identifierIn(text, name))) { errors.push({ path: at_, rule: 'dependency', expected: `${name} does not appear in the blocked ticket's document (${blockedIds.join(', ')}); list only names the ticket cites`, value }); continue; }
+    const own = blockedIds.find((id) => providedBy(all.find((ticket) => ticket.id === id), name));
+    if (own) { errors.push({ path: at_, rule: 'dependency', expected: `tickets.json lists ${name} under the blocked ticket ${own} itself (provides), so this ticket builds it: implement it instead of handing it back`, value }); continue; }
+    const other = all.find((ticket) => !blockedIds.includes(ticket.id) && providedBy(ticket, name));
+    if (other) errors.push({ path: at_, rule: 'dependency', expected: `ticket ${other.id} provides ${name}${prerequisites.has(other.id) ? `: name owner_stage tactical-code with owner_ticket ${other.id}` : ' and is not a prerequisite of the blocked ticket'}; it is not a design gap`, value });
+  }
+  return errors.length ? errors : null;
 }
 
 // missing_contracts names are compared with tickets.json `provides`; a ticket without `provides` (legacy) is not checked.
@@ -332,14 +364,14 @@ async function missingContractErrors({ root, input, raw }) {
         let other = null;
         for (const id of prerequisites) if (id !== ownerId && await ownsContract({ root, planSetId, ticketId: id, name, tickets })) { other = id; break; }
         if (!other && restored) { errors.push({ path, rule: 'dependency', expected: noOwner(name), value: raw_ }); continue; }
-        errors.push({ path, rule: 'dependency', expected: `owner_ticket ${ownerId}'s document does not contain ${name}; ${other ? `${other}'s document does: name ${other} as owner_ticket` : 'no ticket document contains it, so the design misses it: name the design stage in owner_stage'}`, value: raw_ });
+        errors.push({ path, rule: 'dependency', expected: `owner_ticket ${ownerId}'s document does not contain ${name}; ${other ? `${other}'s document does: name ${other} as owner_ticket` : 'no ticket document contains it, so the design may miss it: name the design stage in owner_stage only if the blocked ticket cites it, listing it in result.missing_contracts'}`, value: raw_ });
         continue;
       }
       const ownerProvides = provides(ownerId);
       if (!ownerProvides || ownerProvides.some((p) => contractMatches(name, p))) continue;
       const other = [...prerequisites].find((id) => id !== ownerId && provides(id)?.some((p) => contractMatches(name, p)));
       if (!other && restored) { errors.push({ path, rule: 'dependency', expected: noOwner(name), value: raw_ }); continue; }
-      const hint = other ? `${other} provides it: name ${other} as owner_ticket` : 'no ticket provides it, so the design misses it: name the design stage in owner_stage';
+      const hint = other ? `${other} provides it: name ${other} as owner_ticket` : 'no ticket provides it, so the design may miss it: name the design stage in owner_stage only if the blocked ticket cites it, listing it in result.missing_contracts';
       errors.push({ path, rule: 'dependency', expected: `owner_ticket ${ownerId} does not provide ${name} (its provides: ${ownerProvides.join(', ') || 'none'}); ${hint}`, value: raw_ });
     }
   }
@@ -382,7 +414,7 @@ export async function misattribution({ root, planSetId, ownerId, blocked, blocke
   for (const name of names) owners.push(await ownsContract({ root, planSetId, ticketId: blockedId, name }) ? blockedId : null);
   const assigned = names.filter((name, at) => owners[at]);
   const unassigned = names.filter((name, at) => !owners[at]);
-  const feedback = `Ticket ${ownerId}'s document does not own ${names.join(', ')}. ${assigned.length ? `${assigned.join(', ')} ${assigned.length > 1 ? 'are' : 'is'} assigned by ${blockedId}'s ticket document: implement ${assigned.length > 1 ? 'them' : 'it'} in ${blockedId}. ` : ''}${unassigned.length ? `No ticket document contains ${unassigned.join(', ')}: if it is really missing, hand back to the design stage (owner_stage) instead of a ticket.` : ''}`.trim();
+  const feedback = `Ticket ${ownerId}'s document does not own ${names.join(', ')}. ${assigned.length ? `${assigned.join(', ')} ${assigned.length > 1 ? 'are' : 'is'} assigned by ${blockedId}'s ticket document: implement ${assigned.length > 1 ? 'them' : 'it'} in ${blockedId}. ` : ''}${unassigned.length ? `No ticket document contains ${unassigned.join(', ')}: if it is really missing, hand back to the design stage (owner_stage) only if the blocked ticket cites it, listing it in result.missing_contracts.` : ''}`.trim();
   return { names, blockedId, feedback };
 }
 

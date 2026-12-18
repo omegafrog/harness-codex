@@ -826,6 +826,7 @@ test('a blocked stage asks with reply --intent unblock, and that reply relaunche
   assert.equal(asked.status, 'blocked');
   assert.match(asked.instruction, /reply --text <verbatim> --intent unblock/);
   assert.doesNotMatch(asked.instruction, /--intent approve/);
+  await codexUserPrompt(workspace, '허락', { prefix: '' });
   const again = harness(workspace, ['reply', '--text', '허락', '--intent', 'unblock']);
   assert.equal(again.kind, 'spawn', JSON.stringify(again));
   assert.equal(again.stage_id, first.stage_id);
@@ -835,6 +836,24 @@ test('a blocked stage asks with reply --intent unblock, and that reply relaunche
   const names = await readdir(dir, { recursive: true }).catch(() => []);
   const texts = await Promise.all(names.map((name) => readFile(join(dir, name), 'utf8').catch(() => '')));
   assert.match(texts.join('\n'), /허락/, `feedback reaches the fresh execution input (${names.join(', ')})`);
+});
+
+test('an unblock whose transcript cannot be read is accepted and recorded as unverified', async (t) => {
+  const { workspace, submitStage, specPath } = await consumerWorkflow(t, REQUEST);
+  const first = harness(workspace, ['next']);
+  assert.equal(bindAs(workspace, first.execution_id).status, 0);
+  await submitStage({ stage: first.stage_id, started: first }, { status: 'blocked', code: 'PERMISSION_REQUIRED', summary: '권한이 필요합니다', files: { [specPath('stakeholder-analysis.md')]: stakeholderAnalysisDocument(REQUEST) } });
+  assert.equal(harness(workspace, ['next']).kind, 'ask');
+  const recordPath = join(workspace, '.io/worktree.json');
+  const record = JSON.parse(readFileSync(recordPath, 'utf8'));
+  delete record.agent_sessions?.orchestrator;
+  writeFileSync(recordPath, JSON.stringify(record));
+  const again = harness(workspace, ['reply', '--text', '허락', '--intent', 'unblock']);
+  assert.equal(again.kind, 'spawn', JSON.stringify(again));
+  assert.equal(again.stage_id, first.stage_id);
+  const last = JSON.parse(readFileSync(join(workspace, '.io/runtime/orchestrator/last-reply.json'), 'utf8'));
+  assert.equal(last.handled_as.verification.unverified, true);
+  assert.equal(last.handled_as.verification.outcome, 'no_owner_session');
 });
 
 test('an environment block is investigated automatically once before asking for help', async (t) => {
@@ -1223,4 +1242,31 @@ test('next passes the selected tactical-code batch to native admission after one
   assert.equal(timings.filter((item) => item.phase === 'ticket_readiness').length, 1);
   assert.equal(timings.find((item) => item.phase === 'next_to_spawn')?.execution_id, 'next-batch');
   assert.ok(timings.some((item) => item.phase === 'local_runner'));
+});
+
+test('reply --intent unblock refuses text the user sent before the ask, keeps the ask, and leaves stop unchecked', async (t) => {
+  const { workspace } = await interfaceBlockedOn(t, 'application-service');
+  const pendingFile = join(workspace, '.io/runtime/orchestrator/next-pending.json');
+  const pending = { stage_id: 'interface', status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: 'x', questions: [], unblock: true, reopen: { owner_stage: 'tactical-design', why: 'repeated', user_decision: null }, asked_at: new Date(Date.now() + 2_000).toISOString() };
+  await writeFile(pendingFile, `${JSON.stringify(pending)}\n`);
+  const lastReply = join(workspace, '.io/runtime/orchestrator/last-reply.json');
+  await rm(lastReply, { force: true });
+  await codexUserPrompt(workspace, '그냥 재시도', { prefix: '', at: new Date(Date.now() - 5_000).toISOString() });
+  const refused = harness(workspace, ['reply', '--text', '그냥 재시도', '--intent', 'unblock']);
+  assert.equal(refused.kind, 'recover', JSON.stringify(refused));
+  assert.equal(refused.failure_class, 'user_decision');
+  assert.equal((await readFile(pendingFile, 'utf8')).includes('"unblock":true'), true);
+  assert.equal(await readFile(lastReply, 'utf8').catch(() => null), null);
+  // The same words sent after the ask are accepted as before.
+  await codexUserPrompt(workspace, '그냥 재시도', { prefix: '', at: new Date(Date.now() + 5_000).toISOString() });
+  const accepted = harness(workspace, ['reply', '--text', '그냥 재시도', '--intent', 'unblock']);
+  assert.equal(accepted.kind, 'spawn', JSON.stringify(accepted));
+});
+
+test('reply --intent stop needs no matching user message', async (t) => {
+  const { workspace } = await interfaceBlockedOn(t, 'application-service');
+  await writeFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), `${JSON.stringify({ stage_id: 'interface', status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: 'x', questions: [], unblock: true, asked_at: new Date().toISOString() })}\n`);
+  const stopped = harness(workspace, ['reply', '--text', '중단', '--intent', 'stop']);
+  assert.equal(stopped.kind, 'recover', JSON.stringify(stopped));
+  assert.equal(JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/last-reply.json'), 'utf8')).handled_as.status, 'stop');
 });

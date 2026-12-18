@@ -147,3 +147,23 @@ test('required_commit rerun without a commit is still rejected when the owner ow
   const { root, rerun } = handbackSetup({ a: 'RetryPort lives here', dep: 'RetryPort' }, ['RetryPort']);
   assert.equal(await misattributedHandback({ root, input: rerun }), null);
 });
+
+const designRaw = (names, stage = 'interface') => ({ status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', result: { owner_stage: stage, dependency_gap: 'design lacks it', missing_contracts: names } });
+
+test('a design-stage handback needs cited missing_contracts evidence', async () => {
+  const root = provideRoot({ b: ['Lower'], dep: ['Mine'] });
+  writeFileSync(join(root, 'docs/plans/ps/dep.md'), '---\nstatus: planned\ndepends_on: [a]\n---\n# dep\nINV-03 applies; AS-16; Lower; Mine\n');
+  assert.equal((await ticketOwnerErrors({ root, input, raw: designRaw([]) }))[0].path, '$.result.missing_contracts');
+  assert.equal((await ticketOwnerErrors({ root, input, raw: designRaw(undefined) }))[0].missing, true);
+  assert.match((await ticketOwnerErrors({ root, input, raw: designRaw(['Invented-9']) }))[0].expected, /does not appear/);
+  assert.match((await ticketOwnerErrors({ root, input, raw: designRaw(['Mine']) }))[0].expected, /builds it/);
+  assert.match((await ticketOwnerErrors({ root, input, raw: designRaw(['Lower']) }))[0].expected, /b provides Lower.*owner_ticket b/);
+  assert.equal(await ticketOwnerErrors({ root, input, raw: designRaw(['`INV-03`', 'AS-16']) }), null);
+  assert.equal(await ticketOwnerErrors({ root, input, raw: designRaw(['INV-03'], 'tactical-design') }), null);
+});
+
+test('a design-stage handback on a legacy tickets.json only skips the provides part', async () => {
+  const root = legacyRoot({ dep: 'cites INV-03' });
+  assert.equal(await ticketOwnerErrors({ root, input, raw: designRaw(['INV-03']) }), null);
+  assert.equal((await ticketOwnerErrors({ root, input, raw: designRaw(['INV-04']) }))[0].path, '$.result.missing_contracts[0]');
+});

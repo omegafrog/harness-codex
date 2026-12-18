@@ -16,6 +16,9 @@ export { approvalRefusal, describeReplySearch, summarizeReplySearch } from './ap
 // meaning and passes the exact user wording. The transcript check proves authorship, timing and workspace, not phrase shape.
 export async function userSaidAfter(options) { return (await inspectUserReply(options)).matched; }
 
+// True when the transcript was actually read, so its answer (matched or no matching message) can be trusted.
+export const replySearchJudged = (search) => search?.outcome === 'matched' || search?.outcome === 'no_matching_message';
+
 // True when the user said anything in the window; the text a caller passes may be a paraphrase, so no wording is compared.
 export async function userSpokeSince({ root, since, text = 'x' }) {
   const check = await inspectUserReply({ root, text, since, allowPlainReply: true }).catch(() => null);
@@ -23,7 +26,7 @@ export async function userSpokeSince({ root, since, text = 'x' }) {
   const c = check.search?.counts;
   const spoke = check.matched || (c?.orchestrator_requests ?? 0) + (c?.plain_user_messages ?? 0) + (c?.form_replies ?? 0) > 0;
   // `readable` is false when the transcript could not be judged (no owner, no file); a caller that must not block on that checks it.
-  const readable = check.matched || check.search?.outcome === 'no_matching_message';
+  const readable = check.matched || replySearchJudged(check.search);
   return { spoke, readable, check };
 }
 

@@ -92,7 +92,7 @@ function native(args) {
 }
 
 // ADR-016 D4: the orchestrator sees a failure class and a short next step; code and why go to the failure-detail log.
-const USER_DECISION_CODES = new Set(['NO_WORKFLOW', 'STOPPED_BY_USER', 'REPLY_INTENT_REQUIRED', 'ANSWER_FAILED', 'REPLY_NOT_USER_WORDS']);
+const USER_DECISION_CODES = new Set(['NO_WORKFLOW', 'STOPPED_BY_USER', 'REPLY_INTENT_REQUIRED', 'ANSWER_FAILED', 'REPLY_NOT_USER_WORDS', 'REPLY_NOT_FROM_USER']);
 const recover = (code, why, next) => {
   logFailureDetail(root, { code, why, next });
   const cls = USER_DECISION_CODES.has(code) || (code === 'WORKER_FAILED' && next) ? FAILURE_CLASS.USER_DECISION : FAILURE_CLASS.RUNNER_RECOVER;
@@ -927,7 +927,21 @@ async function reply(rawArgs) {
   if (asked?.unblock || isUnblockAsk(asked)) {
     const declared = replyOf(args);
     if (declared.intent !== 'unblock' && declared.intent !== 'stop') return recover('REPLY_INTENT_REQUIRED', 'This blocked stage takes --intent unblock or --intent stop.', 'Ask the user again, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent unblock|stop`.');
-    writeLastReply({ at: new Date().toISOString(), asked, reply: declared, handled_as: { status: declared.intent, stage_id: asked.stage_id } });
+    // An unblock relaunches the stage, so it must be the user's reply to this ask, not an earlier reply reused. Authorship and timing only; stop is always safe.
+    // Refuse only when the transcript was read and shows no such message (or the text/window is unusable); an unreadable transcript is accepted and recorded as unverified.
+    let verification = null;
+    if (declared.intent === 'unblock') {
+      const { inspectUserReply, describeReplySearch, summarizeReplySearch } = await import('../src/workflow/user-inputs.mjs');
+      const since = askedAt(asked);
+      const { matched, search } = await inspectUserReply({ root, text: declared.text ?? '', since, allowPlainReply: true });
+      const refused = !matched && (search?.outcome === 'no_matching_message' || search?.outcome === 'empty_answer' || search?.outcome === 'invalid_window');
+      if (!matched && !refused) {
+        verification = { unverified: true, outcome: search?.outcome ?? 'unknown' };
+        logFailureDetail(root, { code: 'UNBLOCK_REPLY_UNVERIFIED', stage_id: asked.stage_id, why: `The transcript could not be read (${verification.outcome}); the unblock was accepted unverified.` });
+      }
+      if (refused) return recover('REPLY_NOT_FROM_USER', `The unblock reply was not recorded and ${asked.stage_id} was not relaunched: ${summarizeReplySearch(search)}. ${describeReplySearch(search, { gate: `${asked.stage_id} blocked and asked the user` })}`, 'Show the user the current block summary in Korean, ask them again, then run `node .harness/scripts/harness.mjs reply --text <their new reply, verbatim> --intent unblock|stop`. The pending ask is kept.');
+    }
+    writeLastReply({ at: new Date().toISOString(), asked, reply: declared, handled_as: { status: declared.intent, stage_id: asked.stage_id, ...(verification ? { verification } : {}) } });
     try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ }
     if (declared.intent === 'stop') return recover('STOPPED_BY_USER', `${asked.stage_id} stays blocked; the user paused the workflow.`, 'Tell the user the workflow is paused; when they want to continue, run `node .harness/scripts/harness.mjs next`.');
     // E2E 2026-12-09 finding 21: unblock on a refused or legacy owner handback reopens the owner, not the blocked stage.
