@@ -1,5 +1,7 @@
-// ADR-016 D9: in a Harness workflow worktree the main orchestrator session only runs `harness.mjs next` and `reply`,
-// spawns the worker the last `next` named, asks the user, and reads the artifacts the pending ask listed.
+// ADR-016 D9: in a Harness workflow worktree the main orchestrator session may read, probe the environment and talk to the user;
+// it may not do stage work (write product files, build, test, launch stages directly). Shell commands are checked per segment
+// (split on unquoted && || ; | newline): next/reply, read-only viewers and Git, harness-context, ghostex, docker probes and graphify queries.
+// It also spawns the worker the last `next` named, asks the user, and reads the artifacts the pending ask listed.
 // Standalone Harness update, Doctor and read-only Git checks for this worktree stay available during a workflow.
 // The lock governs only sessions started through the orchestrator skill while their workflow is active; a plain session in the worktree is untouched.
 // Subagents (event.agent_id), stage runners (HARNESS_STAGE_EXECUTION_ID) and sessions outside a workflow worktree are untouched.
@@ -116,6 +118,76 @@ export function isWorktreeHarnessUpdate(command, root) {
     return false;
   }
   return true;
+}
+
+// Split on unquoted && || ; | & newline. null when the command substitutes, redirects (except 2>/dev/null, 2>&1) or leaves a quote open.
+function shellSegments(command) {
+  const segs = []; let cur = '', quote = null;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (quote) {
+      if (quote === '"' && (ch === '`' || (ch === '$' && command[i + 1] === '('))) return null;
+      if (ch === quote) quote = null;
+      cur += ch; continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; cur += ch; continue; }
+    const redirect = ['2>/dev/null', '2>&1'].find((r) => command.startsWith(r, i));
+    if (redirect) { i += redirect.length - 1; continue; }
+    if (ch === '`' || ch === '<' || ch === '>' || (ch === '$' && command[i + 1] === '(')) return null;
+    if (';&|\n'.includes(ch)) { segs.push(cur); cur = ''; continue; }
+    cur += ch;
+  }
+  if (quote) return null;
+  segs.push(cur);
+  return segs.filter((seg) => seg.trim());
+}
+
+const VIEWERS = ['cat', 'head', 'tail', 'sed', 'ls', 'wc', 'nl', 'rg', 'grep', 'find', 'jq', 'stat', 'file', 'pwd', 'echo'];
+const FIND_WRITES = /^-(?:exec|execdir|ok|okdir|delete|fprint\w*|fls)$/;
+const GIT_READS = ['status', 'log', 'diff', 'show', 'rev-parse', 'ls-files'];
+function insideRoot(root, raw, sessionId) {
+  if (raw.startsWith('~')) return false;
+  const path = resolve(root, raw), rel = relative(resolve(root), path);
+  return !(rel === '..' || rel.startsWith('../') || isAbsolute(rel)) || ownToolResult(path, sessionId);
+}
+function isReadOnlyViewer(words, root, sessionId) {
+  const [cmd, ...args] = words;
+  if (!VIEWERS.includes(cmd)) return false;
+  if (cmd === 'find' && args.some((arg) => FIND_WRITES.test(arg))) return false;
+  if (cmd === 'rg' && args.some((arg) => arg === '--pre' || arg.startsWith('--pre='))) return false;
+  if (cmd === 'sed') {
+    const opts = args.filter((arg) => arg.startsWith('-'));
+    const script = args.find((arg) => !arg.startsWith('-'));
+    if (!opts.length || opts.some((arg) => arg !== '-n') || script === undefined || !/^[\d,$;p\s]+$/.test(script)) return false;
+  }
+  return args.every((arg) => arg.startsWith('-') || !(arg.includes('/') || arg.startsWith('~') || arg.includes('..')) || insideRoot(root, arg, sessionId));
+}
+function isReadOnlyGit(words) {
+  const [cmd, sub, ...args] = words;
+  if (cmd !== 'git') return false;
+  if (sub === 'branch') return args.length === 1 && args[0] === '--show-current';
+  if (sub === 'worktree') return args.length === 1 && args[0] === 'list';
+  return GIT_READS.includes(sub) && !args.some((arg) => arg === '-o' || arg === '--output' || arg.startsWith('--output='));
+}
+function isEnvironmentProbe(words) {
+  if (words[0] === 'ghostex') return true;
+  if (words[0] === 'graphify') return ['query', 'explain', 'path'].includes(words[1]);
+  if (words[0] === 'node' && ['.harness/scripts/harness-context.mjs', './.harness/scripts/harness-context.mjs'].includes(words[1])) return true;
+  const rest = words[0] === 'timeout' && words.length > 2 && /^\d+(?:\.\d+)?[smhd]?$/.test(words[1]) ? words.slice(2) : words;
+  if (rest[0] !== 'docker') return false;
+  return (['info', 'version'].includes(rest[1]) && rest.length === 2) || rest[1] === 'ps' ||
+    JSON.stringify(rest.slice(1)) === JSON.stringify(['run', '--rm', 'hello-world']);
+}
+function isAllowedShell(command, root, sessionId) {
+  if (typeof command !== 'string') return false;
+  const segments = shellSegments(command);
+  if (!segments?.length) return false;
+  return segments.every((raw) => {
+    const segment = raw.trim(), words = tokens(segment);
+    if (!words?.length) return false;
+    return isNextOrReply(segment) || isRecordedInterfaceRevision(segment, root, sessionId) || isWorktreeHarnessUpdate(segment, root) ||
+      isMaintenanceCheck(segment, root) || isReadOnlyViewer(words, root, sessionId) || isReadOnlyGit(words) || isEnvironmentProbe(words);
+  });
 }
 
 // Maintenance needs these standalone, read-only checks before and after the update. No shell chaining or arbitrary flags.
@@ -258,7 +330,7 @@ export function orchestratorToolLockDecision(event, env = process.env) {
   }
   if (SHELL_TOOLS.includes(tool)) {
     const command = Array.isArray(input.command) ? input.command.join(' ') : input.command ?? input.cmd;
-    return isNextOrReply(command) || isRecordedInterfaceRevision(command, root, event.session_id) || isWorktreeHarnessUpdate(command, root) || isMaintenanceCheck(command, root) ? null : TOOL_LOCK_REASON;
+    return isAllowedShell(command, root, event.session_id) ? null : TOOL_LOCK_REASON;
   }
   if (SPAWN_TOOLS.includes(tool)) {
     const prompt = typeof input.prompt === 'string' ? input.prompt : '';

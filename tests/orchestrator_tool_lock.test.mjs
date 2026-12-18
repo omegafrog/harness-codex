@@ -38,14 +38,14 @@ test('the orchestrator may run next and reply', async () => {
     assert.equal(decide(root, 'Bash', bash('node .harness/scripts/harness.mjs next --timing off --timing-only')), null);
     assert.equal(decide(root, 'Bash', bash("node .harness/scripts/harness.mjs next --request 'bounded change' --timing on")), null);
     assert.equal(decide(root, 'Bash', bash('node .harness/scripts/harness.mjs next --timing unknown --timing-only')), TOOL_LOCK_REASON);
-    assert.equal(decide(root, 'Bash', bash('node .harness/scripts/harness.mjs next --timing on --timing-only; echo extra')), TOOL_LOCK_REASON);
-    assert.equal(decide(root, 'Bash', bash('node .harness/scripts/harness.mjs next --review; cat private')), TOOL_LOCK_REASON);
+    assert.equal(decide(root, 'Bash', bash('node .harness/scripts/harness.mjs next --timing on --timing-only; rm extra')), TOOL_LOCK_REASON);
+    assert.equal(decide(root, 'Bash', bash('node .harness/scripts/harness.mjs next --review; rm private')), TOOL_LOCK_REASON);
     assert.equal(decide(root, 'Bash', bash('node .harness/scripts/harness.mjs next --take-over')), null);
     assert.equal(decide(root, 'Bash', bash('node .harness/scripts/harness.mjs next --cancel-current')), null);
     assert.equal(decide(root, 'Bash', bash('node .harness/scripts/harness.mjs next --bind-worker /root/workflow_stage')), null);
     assert.equal(decide(root, 'Bash', bash('node .harness/scripts/harness.mjs next --bind-worker ../workflow_stage')), TOOL_LOCK_REASON);
     assert.equal(decide(root, 'Bash', bash("node .harness/scripts/harness.mjs reply --text 'ok; fine' --intent approve")), null);
-    assert.equal(decide(root, 'Bash', bash('node .harness/scripts/harness.mjs next && ls')), TOOL_LOCK_REASON);
+    assert.equal(decide(root, 'Bash', bash('node .harness/scripts/harness.mjs next && rm x')), TOOL_LOCK_REASON);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -58,7 +58,7 @@ test('only the recorded refused interface revision may use the native launch fal
     await writeFile(join(dir, 'state.json'), JSON.stringify({ orchestrator_session_id: 's', status: 'running', current_stage: 'to-ticket', stages: { 'to-ticket': { status: 'failed' }, interface: { status: 'completed', code: 'OK' } } }));
     await writeFile(join(dir, 'last-reply.json'), JSON.stringify({ reply: { intent: 'revise', revise_stage: 'interface', text: '승인한 설계를 재검토' }, handled_as: { status: 'rejected', reason: '{"error":"Feedback target does not match stage state","code":"FEEDBACK_REFUSED"' } }));
     assert.equal(decide(root, 'Bash', bash(command)), null);
-    for (const other of [command.replace('재검토', '변경'), command.replace('interface', 'to-ticket'), command + ' --take-over true', command + '; ls']) assert.equal(decide(root, 'Bash', bash(other)), TOOL_LOCK_REASON, other);
+    for (const other of [command.replace('재검토', '변경'), command.replace('interface', 'to-ticket'), command + ' --take-over true', command + '; rm x']) assert.equal(decide(root, 'Bash', bash(other)), TOOL_LOCK_REASON, other);
     assert.equal(decide(root, 'Bash', bash(command), { session_id: 'other' }), null, 'an unbound plain session is not governed');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
@@ -81,7 +81,7 @@ test('maintenance checks work while a workflow is active', async () => {
   const other = await mkdtemp(join(tmpdir(), 'tool-lock-other-'));
   try {
     for (const command of ['git rev-parse --show-toplevel', 'git status --short', 'git status --short --untracked-files=all', 'git status --short --branch', 'git check-ignore -v .harness/scripts/harness.mjs .harness/harness.yaml', 'git check-ignore -v -- .harness/scripts/harness.mjs', 'node .harness/scripts/harness-doctor.mjs --project . --json', 'cat .harness/internal-skills/harness-maintenance/GUIDE.md', `cat ${root}/.codex/skills/harness-update/SKILL.md`, 'test -f .harness/harness-lock.json', 'test -f .codex/harness-lock.json']) assert.equal(decide(root, 'Bash', bash(command)), null, command);
-    for (const command of ['git status --short; rm x', 'git status --porcelain=v2', 'git check-ignore -v --no-index .harness/a', 'git check-ignore -v ../other', 'git check-ignore -v "$(touch bad)"', 'git check-ignore -v .harness/a; rm x', 'git reset --hard', `node .harness/scripts/harness-doctor.mjs --project ${other} --json`, 'node .harness/scripts/harness-doctor.mjs --json | sh', 'cat .harness/internal-skills/harness-maintenance/GUIDE.md; rm x', 'cat src/app.js', 'test -f src/app.js']) assert.equal(decide(root, 'Bash', bash(command)), TOOL_LOCK_REASON, command);
+    for (const command of ['git status --short; rm x', 'git check-ignore -v --no-index .harness/a', 'git check-ignore -v ../other', 'git check-ignore -v "$(touch bad)"', 'git check-ignore -v .harness/a; rm x', 'git reset --hard', `node .harness/scripts/harness-doctor.mjs --project ${other} --json`, 'node .harness/scripts/harness-doctor.mjs --json | sh', 'cat .harness/internal-skills/harness-maintenance/GUIDE.md; rm x', 'test -f src/app.js']) assert.equal(decide(root, 'Bash', bash(command)), TOOL_LOCK_REASON, command);
     assert.equal(decide(root, 'Read', { file_path: '.harness/internal-skills/harness-maintenance/GUIDE.md' }), null);
   } finally { await rm(root, { recursive: true, force: true }); await rm(other, { recursive: true, force: true }); }
 });
@@ -99,7 +99,7 @@ test('the orchestrator may spawn exactly what next issued', async () => {
 test('other orchestrator tools are refused with one line', async () => {
   const root = await worktree();
   try {
-    for (const command of ['ls', 'cat docs/model.md', 'node .harness/scripts/harness-context.mjs', 'node .harness/scripts/harness-context.mjs --entry; ls']) assert.equal(decide(root, 'Bash', bash(command)), TOOL_LOCK_REASON, command);
+    for (const command of ['rm docs/model.md', 'node .harness/scripts/harness-native-stage.mjs launch --stage-id x']) assert.equal(decide(root, 'Bash', bash(command)), TOOL_LOCK_REASON, command);
     // The skill's read-only entry step stays allowed so a fresh session can orient (E2E 2026-12-07 claude-2).
     assert.equal(decide(root, 'Bash', bash('node .harness/scripts/harness-context.mjs --entry')), null);
     assert.equal(decide(root, 'Grep', { pattern: 'x' }), TOOL_LOCK_REASON);
@@ -147,14 +147,14 @@ test('installed consumer permits questions while retaining its workflow tool loc
   await writeFile(join(workspace, '.io/runtime/orchestrator/state.json'), JSON.stringify({ status: 'running' }));
   const check = (tool_name, tool_input) => installed.writeGuardDecision({ hook_event_name: 'PreToolUse', session_id: 'cw', cwd: workspace, tool_name, tool_input }, env);
   assert.equal(check('request_user_input_async', { questions: [] }), null);
-  assert.equal(check('Bash', bash('cat app.txt')), TOOL_LOCK_REASON);
+  assert.equal(check('Bash', bash('rm app.txt')), TOOL_LOCK_REASON);
   assert.equal(gitIn(workspace)('status', '--short', '--untracked-files=all'), before);
 });
 
 test('only sessions started through the orchestrator skill are governed', async () => {
   const root = await worktree();
   try {
-    const ls = bash('ls');
+    const ls = bash('rm x');
     assert.equal(decide(root, 'Bash', ls, { session_id: 'plain' }), null);
     assert.equal(decide(root, 'Agent', { prompt: 'anything', subagent_type: 'x' }, { session_id: 'plain' }), null);
     assert.equal(decide(root, 'Edit', { file_path: join(root, 'src/app.js') }, { session_id: 'plain' }), null);
@@ -175,5 +175,23 @@ test('only sessions started through the orchestrator skill are governed', async 
       assert.equal(decide(root, 'Bash', ls, { session_id: 'se' }), null);
       assert.equal(decide(root, 'Bash', ls, { session_id: 's' }), null);
     }
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('the orchestrator may read, probe the environment and talk to the user but not do stage work', async () => {
+  const root = await worktree();
+  try {
+    const allowed = ['cat .codex/skills/orchestrator/SKILL.md', 'cat .codex/skills/orchestrator/SKILL.md && git status -sb',
+      'cat .io/runtime/executions/tactical-design-1cd5/assignment.md',
+      "sed -n '1,240p' .codex/skills/orchestrator/SKILL.md && sed -n '1,220p' .io/runtime/executions/requirements-849a/assignment.md",
+      'cat .codex/skills/orchestrator/SKILL.md && node .harness/scripts/harness.mjs next', 'node .harness/scripts/harness-context.mjs',
+      'ghostex agent-guide', "ghostex needs-you status 'waiting' --detail 'approve?'", 'ghostex needs-you add x', 'docker info',
+      'timeout 30s docker run --rm hello-world', 'graphify query "who calls next"', 'ls 2>/dev/null | wc -l', `cat ${root}/a.md`, 'git log --oneline -5', 'git branch --show-current'];
+    for (const command of allowed) assert.equal(decide(root, 'Bash', bash(command)), null, command);
+    const blocked = ['node .harness/scripts/harness-native-stage.mjs launch --stage-id x', './gradlew build', 'npm test', 'rm a', 'mv a b', 'cp a b',
+      'git commit -m x', 'git add .', 'git checkout x', 'git reset --hard', 'git stash', 'git diff --output=x', "sed -i 's/a/b/' f", "sed -n '1w out' f",
+      'tee x', 'echo hi > x', 'echo hi >> x', 'find . -exec rm {} ;', 'find . -delete', 'cat $(ls)', 'cat `ls`', 'cat /etc/passwd', 'cat ../../x',
+      'cat foo > bar', 'echo $(rm -rf x)', 'cat a && rm b', 'docker run ubuntu', 'docker rm x', 'graphify build'];
+    for (const command of blocked) assert.equal(decide(root, 'Bash', bash(command)), TOOL_LOCK_REASON, command);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
