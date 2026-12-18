@@ -128,6 +128,7 @@ export const reopenFeedback = ({ ownerStage, blockedStage, blockedExecutionId, g
   ...(gaps.length ? [`The same review found these gaps, tagged by owner stage. Close the ones tagged ${ownerStage} now; each later owner receives its own gaps when it is re-run in this pass, so do not change another owner's output:\n${gapLines(gaps)}\n`] : []),
   `Its result is listed in the input as dependency_gap_result; read it, but re-check the gap against the current documents before acting on it.`,
   `Your earlier output and every committed document stay in place. Edit your own section, decisions and artifacts forward to close the gap: keep every decision the gap does not touch, do not start from scratch and do not delete earlier work.`,
+  `If the gap describes uncommitted partial changes already in the workspace, keep them and complete the missing parts; do not rewrite them from scratch.`,
   `Close only the gap. A business decision that the requirements do not settle is not yours to make: return the question or INPUT_MISSING as your guide says.`,
   `After you complete, the remaining stale stages from ${rerunOrder.slice(1).join(' → ')} are re-run in order.`,
 ].join(' ') + scopeHint(gap, ...gaps.filter((item) => item.owner_stage === ownerStage).map((item) => item.gap));

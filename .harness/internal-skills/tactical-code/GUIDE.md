@@ -26,6 +26,8 @@ workflow 시작 시점과 현재 `HEAD`, branch, dirty status를 확인하고 �
 - 선행 ticket의 코드가 모자라 `blocked/DEPENDENCY_INCOMPLETE`로 반환할 때는 첫 빈틈에서 멈추지 않는다. `depends_on`에 있는 모든 선행 ticket에 대해, 이 ticket이 호출하는 공개 port·진입점·저장 필드가 코드에 있고 호출 경로에 연결돼 있는지 읽기만으로 한 번에 점검한다(`rg`로 이름 확인, 검색 약 20회 이내). 빈틈이 있는 선행 ticket이 둘 이상이면 의존 순서가 가장 앞선 ticket을 `result.owner_ticket`과 `dependency_gap`에 쓰고, 나머지는 `result.other_dependency_gaps`에 `{owner_ticket, gap}`으로 모두 적는다. 빈틈이 없는 선행 ticket은 적지 않는다. 실행기가 이 선행 ticket들을 차례로 다시 열어 채운 뒤 이 ticket을 다시 시작한다. 선행 ticket의 빈틈이 아닌 이 ticket 자신의 미완성은 여기에 적지 않는다.
 - ticket의 `소유 규칙과 검증` 표가 정한 테스트(파일과 테스트 이름)를 이 ticket에서 작성하고, 조건·행위·기대 결과로 업무 규칙을 검증한다. 경계 검사 테스트도 함께 만든다. 프로젝트 기본 CLI로 이 ticket의 테스트와 기존 테스트를 실행한다. 기존 테스트 실패는 기준선과 구분한다.
 - 새 UI 구현은 별도 `frontend-design` workflow가 소유한다. `frontend: true` ticket은 해당 ticket의 `frontend-implementation`과 `frontend-visual-review` 완료 뒤 시작하며, 그 결과 변경과 이 ticket의 나머지 코드를 함께 commit한다. design·ticket 문서를 새로 쓰거나 고치지 않는다. tracker 발행, PR, `docs/contracts/`와 E2E 인프라를 호출하지 않는다.
+- 필수 검증이 실행·컴파일되지 않는 원인이 이 ticket 자신의 파일이 아닌, 보존해야 할 커밋되지 않은 작업 트리 변경이고 그 변경이 존재하지 않는 타입·계약을 참조하면 `failed/EXECUTION_ERROR`로 끝내지 않는다. 그 타입을 배정한 ticket을 해당 ticket 문서나 `tickets.json` `provides`에서 찾아 `blocked/DEPENDENCY_INCOMPLETE`를 반환한다. `result.owner_ticket`은 그 ticket, `result.missing_contracts`는 없는 타입 이름, `result.dependency_gap`은 더러운 경로와 없는 타입이다. 배정한 ticket이 없으면 `action_required/USER_DECISION_REQUIRED`로 그 커밋되지 않은 변경을 버릴지, 어느 ticket이 완성할지 한국어로 묻는다. 그 변경을 직접 버리거나 고치지 않는다.
+- `context.required_commit`으로 owner ticket을 다시 실행할 때 `dependency_gap`이 이미 작업 트리에 있는 커밋되지 않은 부분 변경을 가리키면 그 변경을 보존하고 빠진 부분만 완성한다. 처음부터 다시 쓰지 않는다.
 
 ## ticket 갱신 실행
 

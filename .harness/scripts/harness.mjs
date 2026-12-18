@@ -347,13 +347,15 @@ function autonomousRecovery(stageId, entry, result, questions) {
 }
 
 // Failed results are execution failures, not approval questions. Preserve their evidence and retry with bounded feedback.
+export const TACTICAL_RETRY_HINT = ' If required verification is blocked by preserved uncommitted changes outside this ticket that reference missing types, follow the tactical-code GUIDE rule: hand back to the owning ticket (blocked/DEPENDENCY_INCOMPLETE) instead of failing again.';
+const retryHint = (stageId) => canonicalStageId(stageId) === 'tactical-code' ? TACTICAL_RETRY_HINT : '';
 function retryFailedResult(stageId, entry, explicitResume = false) {
   const repairs = readJson(repairsPath) || {};
   const count = (repairs[stageId] || 0) + 1;
   const stored = readJson(entry.result_ref ? resolve(entry.result_session_directory || io, entry.result_ref) : '');
   const detail = String(stored?.result?.summary || stored?.summary || entry.reason || entry.code).replace(/\s+/g, ' ').slice(0, 900);
   if (!explicitResume && count > MAX_WORKER_REPAIRS) return { kind: 'recover', code: 'WORKER_FAILED', stage_id: stageId, execution_id: entry.execution_id, reason: `${stageId} failed after ${MAX_WORKER_REPAIRS} retries. Last: ${detail}`, next: 'Report the failure and its evidence; there is no approval question. An explicit resumption can use `node .harness/scripts/harness.mjs next --take-over`.' };
-  const resumed = launch(stageId, ['--feedback', `The previous execution failed: ${detail}. Inspect its recorded result and repair the cause before returning.`]);
+  const resumed = launch(stageId, ['--feedback', `The previous execution failed: ${detail}. Inspect its recorded result and repair the cause before returning.${retryHint(stageId)}`]);
   // A launch that turned into a design revalidation spawned another stage: it is not a retry of this one.
   if (resumed.kind === 'spawn' && (resumed.stage_id ?? stageId) === stageId) writeJson(repairsPath, { ...readJson(repairsPath), [stageId]: explicitResume ? 0 : count });
   return resumed;
