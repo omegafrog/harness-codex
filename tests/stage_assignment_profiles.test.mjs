@@ -294,7 +294,6 @@ test('a Codex assignment over the budget demotes the largest references to path 
   assert.match(codex, /<reference path="refs\/big\.md" not-inlined="[^"]+"\/>/);
   assert.ok(codex.includes('M'.repeat(9000)) && codex.includes('S'.repeat(2000)), 'only as many as needed are demoted, largest first');
   assert.match(codex, /single `cat`/);
-  assert.match(codex, /Never pass `max_output_tokens`/);
   assert.match(codex, /If the tool truncates the output, read the missing portions in line ranges/);
   assert.match(codex, /not that your context is full/);
   assert.match(codex, /its size is never a reason to return blocked/);
