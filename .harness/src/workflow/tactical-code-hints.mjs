@@ -98,6 +98,16 @@ export async function addTacticalCodeHints({ root, state, context, planSetId, ba
     }
     if (Object.keys(scopes).length) context.read_scope = batch.length > 1 ? scopes : scopes[ids[0]];
   } catch { /* no read_scope */ }
+  // An earlier attempt integrated these tickets into the workspace and ended before committing. A fresh ticket worktree
+  // starts from HEAD without that work, so re-implementing there only conflicts with it on integration.
+  try {
+    const { integratedUncommittedPlans } = await import('./ticket-batch.mjs');
+    const integrated = integratedUncommittedPlans(root, planSetId, ids.filter(Boolean));
+    if (Object.keys(integrated).length) {
+      context.integrated_uncommitted = integrated;
+      context.integrated_uncommitted_note = 'An earlier attempt already integrated these tickets: their changes are uncommitted in the workspace at these paths. Do not start a ticket sub-agent or use a ticket worktree for them. Finish any missing part directly in the workspace, run their tests there, and include these paths in commit_request.';
+    }
+  } catch { /* no integration summary */ }
   if (batch.length > 1 && context.ticket_worktrees) context.ticket_handoffs = await writeTicketHandoffs({ root, context, planSetId, executionId, ids, brief });
 }
 
@@ -112,7 +122,7 @@ async function writeTicketHandoffs({ root, context, planSetId, executionId, ids,
   const handoffs = {};
   for (const planId of ids) {
     const worktree = context.ticket_worktrees[planId];
-    if (!worktree) continue;
+    if (!worktree || context.integrated_uncommitted?.[planId]) continue;
     const pick = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value[planId] : null);
     const lines = [
       `# Ticket ${planId}`,

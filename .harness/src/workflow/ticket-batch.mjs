@@ -72,6 +72,18 @@ export function uncommittedBatchPlans(root, planSetId, planIds, requested = []) 
   });
 }
 
+// Tickets an earlier attempt already integrated into the workspace without committing: plan id -> its still-changed paths.
+export function integratedUncommittedPlans(root, planSetId, planIds) {
+  const found = {};
+  for (const planId of planIds) {
+    const paths = receiptPaths(root, planSetId, planId);
+    if (!paths?.length) continue;
+    const changed = paths.filter((path) => git(root, ['--literal-pathspecs', 'status', '--porcelain', '--untracked-files=all', '--', path]));
+    if (changed.length) found[planId] = changed;
+  }
+  return found;
+}
+
 export function ticketWorktreePaths(root, executionId, planIds) {
   return Object.fromEntries(planIds.map((planId) => [planId, join(root, TICKET_WORKTREE_DIRECTORY, executionId, planId)]));
 }
