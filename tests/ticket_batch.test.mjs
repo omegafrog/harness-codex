@@ -71,3 +71,26 @@ test('integration never writes through a symlinked directory out of the workspac
   assert.equal(integrateTicketWorktree(root, paths.a).status, 'conflict');
   assert.equal(existsSync(join(outside, 'escape.txt')), false);
 });
+
+test('a stale dirty ticket worktree is adopted by the next execution or snapshotted before removal', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'ticket-batch-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
+  git('init', '-q'); git('config', 'user.email', 'a@b'); git('config', 'user.name', 'a');
+  await writeFile(join(root, '.gitignore'), '.io/\n'); await writeFile(join(root, 'f.txt'), 'base\n');
+  git('add', '-A'); git('commit', '-qm', 'base');
+  const a = ensureTicketWorktrees(root, 'A', ['p1', 'p2'], 'set-1');
+  await writeFile(join(a.p1, 'f.txt'), 'edited\n'); await writeFile(join(a.p1, 'new.txt'), 'fresh\n');
+  await writeFile(join(a.p2, 'two.txt'), 'two\n');
+  const b = ensureTicketWorktrees(root, 'B', ['p1'], 'set-1');
+  assert.equal(await readFile(join(b.p1, 'f.txt'), 'utf8'), 'edited\n');
+  assert.equal(await readFile(join(b.p1, 'new.txt'), 'utf8'), 'fresh\n');
+  assert.equal(existsSync(join(root, '.io/ticket-worktrees/A')), false);
+  assert.match(git('worktree', 'list'), /ticket-worktrees\/B\/p1/);
+  assert.equal(git('show', 'refs/harness/ticket-recovery/A/p2:two.txt'), 'two\n');
+  await writeFile(join(b.p1, 'more.txt'), 'm\n');
+  ensureTicketWorktrees(root, 'C', ['p1'], 'set-2');
+  assert.equal(git('show', 'refs/harness/ticket-recovery/B/p1:more.txt'), 'm\n');
+  assert.equal(git('show', 'refs/harness/ticket-recovery/B/p1:new.txt'), 'fresh\n');
+  assert.equal(existsSync(join(root, '.io/ticket-worktrees/B')), false);
+});

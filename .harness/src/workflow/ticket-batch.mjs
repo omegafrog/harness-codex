@@ -25,15 +25,40 @@ export const completedPlanIds = (input, result) => input?.context?.plan_ids
   ? (result?.completed_plan_ids || []).filter((id) => input.context.plan_ids.includes(id))
   : [input?.context?.plan_id].filter(Boolean);
 
+// Snapshot a dirty ticket worktree into refs/harness/ticket-recovery/<execution>/<plan>; returns false when the snapshot failed.
+function snapshotTicketWorktree(root, path, ref) {
+  if (!existsSync(path)) return true;
+  try {
+    const dirty = git(path, ['status', '--porcelain', '--untracked-files=all']).split('\n').some((line) => line && !/^.. "?\.(git|io)(\/|"|$)/.test(line));
+    if (!dirty) return true;
+    const dir = mkdtempSync(join(tmpdir(), 'ticket-snapshot-'));
+    try {
+      const run = (args) => execFileSync('git', ['--no-optional-locks', ...args], { cwd: path, encoding: 'utf8', env: { ...process.env, GIT_INDEX_FILE: join(dir, 'index') }, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+      run(['read-tree', 'HEAD']);
+      run(['add', '-A', '--', '.', ':(exclude).io', ':(exclude).git']);
+      const tree = run(['write-tree']);
+      const commit = run(['-c', 'user.name=harness', '-c', 'user.email=harness@localhost', 'commit-tree', tree, '-p', 'HEAD', '-m', `Recovery snapshot of ticket worktree ${ref}`]);
+      git(root, ['update-ref', ref, commit]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+    return true;
+  } catch (e) { return false; }
+}
+
 // Only worktrees registered below this feature's own directory are removed; other worktree records are left alone.
+// A worktree with uncommitted work is snapshotted to refs/harness/ticket-recovery first and kept on disk if that fails.
 export function removeTicketWorktrees(root, executionId = null) {
   const relativePath = join(TICKET_WORKTREE_DIRECTORY, executionId || '');
   if (!existsSync(join(root, TICKET_WORKTREE_DIRECTORY))) return;
+  const base = `${join(realpathSync(root), TICKET_WORKTREE_DIRECTORY)}/`;
   const prefix = `${join(realpathSync(root), relativePath)}/`;
+  let kept = false;
   for (const line of git(root, ['worktree', 'list', '--porcelain']).split('\n')) {
-    if (line.startsWith(`worktree ${prefix}`)) git(root, ['worktree', 'remove', '--force', line.slice('worktree '.length)]);
+    if (!line.startsWith(`worktree ${prefix}`)) continue;
+    const path = line.slice('worktree '.length);
+    if (!snapshotTicketWorktree(root, path, `refs/harness/ticket-recovery/${path.slice(base.length)}`)) { kept = true; continue; }
+    git(root, ['worktree', 'remove', '--force', path]);
   }
-  rmSync(join(root, relativePath), { recursive: true, force: true });
+  if (!kept) rmSync(join(root, relativePath), { recursive: true, force: true });
 }
 
 // The completed tickets whose integrated changes the commit request does not fully carry.
@@ -50,12 +75,34 @@ export function ticketWorktreePaths(root, executionId, planIds) {
   return Object.fromEntries(planIds.map((planId) => [planId, join(root, TICKET_WORKTREE_DIRECTORY, executionId, planId)]));
 }
 
+function adoptTicketWorktrees(root, other, executionId, planIds, planSetId) {
+  const oldDirectory = join(root, TICKET_WORKTREE_DIRECTORY, other);
+  let previous = '';
+  try { previous = readFileSync(join(oldDirectory, PLAN_SET_FILE), 'utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  if (previous !== (planSetId || '')) return;
+  git(root, ['worktree', 'prune']);
+  for (const planId of planIds) {
+    const from = join(oldDirectory, planId);
+    const to = join(root, TICKET_WORKTREE_DIRECTORY, executionId, planId);
+    if (!existsSync(join(from, '.git')) || existsSync(join(to, '.git'))) continue;
+    try {
+      mkdirSync(dirname(to), { recursive: true });
+      git(root, ['worktree', 'move', from, to]);
+    } catch { /* left in place: removal snapshots it */ }
+  }
+}
+
 // Called only for the execution that is now running: a workflow worktree runs one tactical-code execution at a time,
-// so every other batch directory is stale. Existing worktrees of this execution are kept with their work.
+// so every other batch directory is stale. Existing worktrees of this execution are kept with their work;
+// a stale worktree of the same plan set and a requested plan is moved in with its uncommitted work, the rest is snapshotted before removal.
 export function ensureTicketWorktrees(root, executionId, planIds, planSetId = null) {
   const directory = join(root, TICKET_WORKTREE_DIRECTORY);
   if (existsSync(directory)) {
-    for (const other of readdirSync(directory)) if (other !== executionId) removeTicketWorktrees(root, other);
+    for (const other of readdirSync(directory)) {
+      if (other === executionId) continue;
+      adoptTicketWorktrees(root, other, executionId, planIds, planSetId);
+      removeTicketWorktrees(root, other);
+    }
   }
   mkdirSync(join(directory, executionId), { recursive: true });
   writeFileSync(join(directory, executionId, PLAN_SET_FILE), planSetId || '');
