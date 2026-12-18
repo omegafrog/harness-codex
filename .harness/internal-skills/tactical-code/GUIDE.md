@@ -1,5 +1,5 @@
 ---
-model_tier: execution
+model_tier: high_performance
 ---
 # tactical-code
 
