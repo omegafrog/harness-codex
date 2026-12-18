@@ -487,6 +487,11 @@
       ],
       "description": "tactical-code only, with owner_stage tactical-code: the completed ticket (a direct or transitive dependency of this one) whose code lacks what the correct design assigns to it. The runner reruns that ticket and dispatches this one again. null otherwise."
     },
+    "foreign_paths": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "tactical-code only, with owner_ticket naming a LATER ticket that depends on this one: the exact workspace-relative uncommitted files of that ticket that break this ticket's verification. The runner sets them aside and reruns this ticket. Omit otherwise."
+    },
     "missing_contracts": {
       "type": "array",
       "description": "tactical-code only, with owner_ticket: the exact names (spelled as in the ticket text) of the public contracts this ticket calls that the owner ticket's code lacks. A contract this ticket's own tickets.json provides is this ticket's work, not a gap. Empty array otherwise.",

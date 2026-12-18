@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { recheckRequirementsBeforeApproval } from './requirements-document-gate.mjs';
 import { copyFile, lstat, mkdir, readFile, realpath, rename, rm, readdir, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { execFileSync } from 'node:child_process';
@@ -1074,6 +1075,21 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   if (batch.length > 1) {
     input.context.plan_ids = batch;
     input.context.ticket_worktrees = ticketWorktreePaths(root, execution_id, batch);
+  }
+  if (stageId === 'tactical-code' && planId && plan_set_id) {
+    // Uncommitted changes set aside from this ticket earlier come back before the worker starts (into its worktree in a batch).
+    const { restoreParkedChanges } = await import('./parked-changes.mjs');
+    const restoredAll = [];
+    for (const id of batch.length > 1 ? batch : [planId]) {
+      const worktree = batch.length > 1 ? input.context.ticket_worktrees[id] : null;
+      const target = worktree && existsSync(join(worktree, '.git')) ? worktree : root;
+      const restored = target ? restoreParkedChanges({ root, planSetId: plan_set_id, ownerTicket: id, target }) : null;
+      if (restored) restoredAll.push(restored);
+    }
+    if (restoredAll.length) {
+      input.context.restored_changes = restoredAll.length === 1 ? restoredAll[0] : restoredAll;
+      input.scope = `${input.scope}\n\nNote: context.restored_changes lists this ticket's own earlier uncommitted partial changes, put back in the workspace after being set aside. Keep them and complete the missing parts; read any conflicting path from the ref with \`git show <ref>:<path>\`.`;
+    }
   }
   if (stageId === 'tactical-code' && planId && plan_set_id) {
     const ids = batch.length > 1 ? batch : [planId];

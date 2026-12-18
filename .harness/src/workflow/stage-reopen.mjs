@@ -222,6 +222,30 @@ function assertReopenAllowed({ state, blockedStage, ownerStage, blockedExecution
   }
 }
 
+// A tactical-code block whose owner_ticket is a LATER ticket that depends on the blocked one and lists foreign_paths: that ticket's
+// uncommitted files break this ticket's verification, so the runner parks them. Returns null when the result is not that shape.
+export async function parkHandback({ root, input, raw }) {
+  const result = raw?.result;
+  if (input?.skill !== WORKTREE_STAGE.TACTICAL_CODE || raw?.status !== 'blocked' || raw?.code !== 'DEPENDENCY_INCOMPLETE' || result?.owner_stage !== WORKTREE_STAGE.TACTICAL_CODE) return null;
+  if (!Array.isArray(result.foreign_paths) || !result.foreign_paths.length) return null;
+  const blockedIds = input.context?.plan_ids?.length ? input.context.plan_ids : [input.context?.plan_id].filter(Boolean);
+  const { ticketReadiness } = await import('./tactical-tickets.mjs');
+  const tickets = new Map((await ticketReadiness({ root, planSetId: input.context?.plan_set_id }).catch(() => [])).map((ticket) => [ticket.plan_id, ticket]));
+  const owner = result.owner_ticket;
+  const dependsOn = (id, seen = new Set()) => (tickets.get(id)?.depends_on || []).some((need) => blockedIds.includes(need) || !seen.has(need) && dependsOn(need, seen.add(need)));
+  if (!tickets.has(owner) || blockedIds.includes(owner) || !dependsOn(owner)) return null;
+  const { normalizeParkPath, dirtyPaths } = await import('./parked-changes.mjs');
+  const own = new Set((result.commit_request?.paths || []).map((path) => normalizeParkPath(root, path)));
+  const dirty = dirtyPaths(root);
+  const errors = [];
+  result.foreign_paths.forEach((path, at) => {
+    const rel = normalizeParkPath(root, path);
+    const why = !rel ? 'it is outside the workspace or under .git, .io or .harness' : !dirty.has(rel) ? 'it has no uncommitted change' : own.has(rel) ? 'the blocked ticket changed it itself' : null;
+    if (why) errors.push({ path: `$.result.foreign_paths[${at}]`, rule: 'foreign_paths', expected: `an uncommitted file of ${owner} that is not changed by the blocked ticket (${why})`, value: path });
+  });
+  return { owner, blockedId: blockedIds[0], paths: result.foreign_paths.map((path) => normalizeParkPath(root, path)), errors };
+}
+
 // The blocked ticket(s) may hand a gap in their code back to a completed ticket they depend on, directly or transitively.
 export async function ticketOwnerErrors({ root, input, raw }) {
   // Ticket ordering is the runner's to verify: a block that hands the gap to to-ticket while every prerequisite of the
@@ -236,6 +260,8 @@ export async function ticketOwnerErrors({ root, input, raw }) {
     }
   }
   if (input.skill !== WORKTREE_STAGE.TACTICAL_CODE || raw?.status !== 'blocked' || raw?.code !== 'DEPENDENCY_INCOMPLETE' || raw.result?.owner_stage !== WORKTREE_STAGE.TACTICAL_CODE) return null;
+  const park = await parkHandback({ root, input, raw });
+  if (park) return park.errors.length ? park.errors : null;
   const owner = raw.result.owner_ticket;
   const { blockedPlan, why } = await ticketOwner({ root, input, owner });
   const errors = blockedPlan ? [] : [{ path: '$.result.owner_ticket', rule: 'dependency', expected: `the id of a completed ticket that the blocked ticket depends on, directly or transitively (${why}). When the design itself is missing or wrong, name the design stage in owner_stage instead`, value: owner ?? null, ...(owner === undefined ? { missing: true } : {}) }];
@@ -439,6 +465,12 @@ export async function resolveTicketReopen({ root, session, state, blockedExecuti
   const result = await readSkillSessionJson({ root, session_directory: resultSession, path: blocked.result_ref });
   const { findExecutionInput } = await import('./execution-input.mjs');
   const { input } = await findExecutionInput(root, blockedExecutionId);
+  const park = await parkHandback({ root, input, raw: { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', result } });
+  if (park && !park.errors.length) {
+    const { parkForeignChanges } = await import('./parked-changes.mjs');
+    parkForeignChanges({ root, planSetId: input.context?.plan_set_id, ownerTicket: park.owner, fromTicket: park.blockedId, paths: park.paths });
+    return { readiness_dispatch: input.context?.plan_set_id };
+  }
   const owner = result.owner_ticket;
   const { blockedPlan, why, pending } = result.owner_stage === stage ? await ticketOwner({ root, input, owner }) : { why: `the result names ${result.owner_stage} as owner` };
   if (!blockedPlan) throw refusal(`Reopen refused: ${owner ?? 'no ticket'} cannot be reopened for this block`, `result.owner_ticket must name a completed dependency of the blocked ticket: ${why}.`, ['node .harness/scripts/harness-context.mjs']);

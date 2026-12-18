@@ -131,7 +131,7 @@ const insideWorkspace = (root, path) => {
 const executable = (state) => Boolean(state?.mode & 0o100);
 const same = (a, b) => (a === null || b === null ? a === b : a.content !== null && b.content !== null && a.content.equals(b.content));
 
-function mergeText(ours, base, theirs) {
+export function mergeText(ours, base, theirs) {
   const directory = mkdtempSync(join(tmpdir(), 'harness-merge-'));
   try {
     const paths = [ours, base, theirs].map((content, index) => { const path = join(directory, String(index)); writeFileSync(path, content); return path; });
