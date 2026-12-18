@@ -1270,3 +1270,67 @@ test('reply --intent stop needs no matching user message', async (t) => {
   assert.equal(stopped.kind, 'recover', JSON.stringify(stopped));
   assert.equal(JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/last-reply.json'), 'utf8')).handled_as.status, 'stop');
 });
+
+// A reopened owner that self-cancelled: the ask offers retry or stop; retry relaunches it with the reopen context and stale marks kept.
+async function cancelledReopenedOwner(t) {
+  const fixture = await interfaceBlockedOn(t, 'application-service');
+  const { workspace, statePath } = fixture;
+  const spawned = harness(workspace, ['next']);
+  assert.equal(spawned.stage_id, 'tactical-design', JSON.stringify(spawned));
+  const executionId = JSON.parse(await readFile(statePath, 'utf8')).stages['tactical-design'].execution_id;
+  const cancelled = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-native-stage.mjs'), 'cancel', '--execution-id', executionId, '--reason', 'self-cancelled'], { cwd: workspace, encoding: 'utf8', env: { ...process.env } });
+  assert.equal(cancelled.status, 0, cancelled.stderr);
+  const saved = JSON.parse(await readFile(statePath, 'utf8'));
+  assert.equal(saved.stages['tactical-design'].status, 'cancelled');
+  // The consumer's saved ask: the generic approve/revise ask the runner wrote for the CANCELLED result.
+  await writeFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), `${JSON.stringify({ stage_id: 'tactical-design', status: 'cancelled', code: 'CANCELLED', summary: '취소됨', artifacts: [], questions: [], instruction: 'Show the summary ... --intent approve | --revise-text <verbatim> --revise-stage <stage-id>', asked_at: new Date().toISOString() })}\n`);
+  return { ...fixture, executionId, staleBefore: saved.stages.interface.stale ?? null };
+}
+
+test('a cancelled reopened stage asks retry or stop, never approve; retry relaunches it with its reopen context', async (t) => {
+  const { workspace, executionId, staleBefore } = await cancelledReopenedOwner(t);
+  const asked = harness(workspace, ['next']);
+  assert.equal(asked.kind, 'ask', JSON.stringify(asked));
+  assert.equal(asked.code, 'STAGE_CANCELLED_RETRY');
+  assert.deepEqual(asked.questions[0].options.map((option) => option.id), ['retry', 'stop']);
+  assert.doesNotMatch(asked.instruction, /--intent approve/);
+  assert.equal(harness(workspace, ['next']).code, 'STAGE_CANCELLED_RETRY');
+  const refused = harness(workspace, ['reply', '--text', '다시 해줘', '--intent', 'retry']);
+  assert.equal(refused.kind, 'recover', JSON.stringify(refused));
+  assert.equal(refused.conversation.last_reply, null);
+  await codexUserPrompt(workspace, '다시 해줘', { prefix: '' });
+  const out = harness(workspace, ['reply', '--text', '다시 해줘', '--intent', 'retry']);
+  assert.equal(out.kind, 'spawn', JSON.stringify(out));
+  assert.equal(out.stage_id, 'tactical-design');
+  assert.notEqual(out.execution_id, executionId);
+  const findFile = (name) => spawnSync('find', [join(workspace, '..', '..'), '-path', `*${out.execution_id}/${name}`], { encoding: 'utf8' }).stdout.split('\n')[0];
+  const input = JSON.parse(await readFile(findFile('input.json'), 'utf8'));
+  assert.equal(input.context.reopen?.reason, 'dependency_gap');
+  assert.equal(input.context.reopen.blocked_stage, 'interface');
+  const feedback = JSON.parse(await readFile(findFile('feedback.json'), 'utf8'));
+  assert.match(feedback.feedback, /AS-03/);
+  assert.match(feedback.feedback, /다시 해줘/);
+  const after = JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8'));
+  assert.equal(after.stages.interface.stale?.owner_stage, 'tactical-design');
+  assert.ok(staleBefore);
+});
+
+test('revise-text on the cancelled stage itself retries it, and stop keeps the workflow paused', async (t) => {
+  const { workspace } = await cancelledReopenedOwner(t);
+  harness(workspace, ['next']);
+  await codexUserPrompt(workspace, '문서 보완 후 재시도', { prefix: '' });
+  const out = harness(workspace, ['reply', '--revise-text', '문서 보완 후 재시도', '--revise-stage', 'tactical-design']);
+  const detail = await readFile(join(workspace, '.io/runtime/orchestrator/failure-detail.jsonl'), 'utf8').catch(() => '');
+  assert.equal(out.kind, 'spawn', `${JSON.stringify(out).slice(0, 300)}\n${detail.slice(-1500)}`);
+  assert.equal(out.stage_id, 'tactical-design');
+});
+
+test('stop on a cancelled stage pauses without relaunching', async (t) => {
+  const { workspace } = await cancelledReopenedOwner(t);
+  harness(workspace, ['next']);
+  const out = harness(workspace, ['reply', '--text', '중단', '--intent', 'stop']);
+  assert.equal(out.kind, 'recover', JSON.stringify(out));
+  assert.equal(out.conversation.handled_as.status, 'stop');
+  const after = JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8'));
+  assert.equal(after.stages['tactical-design'].status, 'cancelled');
+});

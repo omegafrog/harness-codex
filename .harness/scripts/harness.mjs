@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The orchestrator's whole loop: `next` says what to do now, `reply` records the user's answer.
 //   node .harness/scripts/harness.mjs next
-//   node .harness/scripts/harness.mjs reply --text '<verbatim>' (--intent approve|recommended|unblock|ui_apply|ui_hold | --choices '[{"question_id":"<id>","option_id":"<id>"}]')
+//   node .harness/scripts/harness.mjs reply --text '<verbatim>' (--intent approve|recommended|unblock|ui_apply|ui_hold|retry|stop | --choices '[{"question_id":"<id>","option_id":"<id>"}]')
 // Each prints one JSON object of kind spawn | ask | wait | recover | done. It composes the existing stage runner
 // (launch, answer, bind, finish) and never reads the meaning of the user's words.
 import { spawnSync } from 'node:child_process';
@@ -297,6 +297,7 @@ function afterFinish(stageId, finished) {
   const reopened = reopenOwner(stageId, entry, result);
   if (['spawn', 'recover'].includes(reopened?.kind)) return reopened;
   if (isUnblockAsk({ ...base, questions })) return ask(describeReopenAsk({ ...base, questions: [], unblock: true, ...(reopened?.reopen ? { reopen: reopened.reopen, execution_id: entry?.execution_id } : {}), instruction: UNBLOCK_INSTRUCTION }, result));
+  if (entry?.status === 'cancelled') return cancelledStageAsk(base);
   if (!questions.length) return ask(withRequirementsDefaults({ ...base, questions: [], instruction: base.code === 'REVIEW_REQUIRED' ? REVIEW_INSTRUCTION : APPROVAL_INSTRUCTION }, state));
   return ask({ ...base, ...questionBatch(stageId, state, questions) });
 }
@@ -678,6 +679,7 @@ async function next() {
     if (recovery) return recovery;
     if (isInternalReviewRetry(stageId, entry, recorded, pending.questions)) return unresolvedInternalReview(stageId, entry, pending.summary);
     if (stageId === 'tactical-code' && entry?.status === 'waiting' && entry.code === 'IMPLEMENTATION_REVISION_REQUIRED') return incompleteTicketAsk(pending);
+    if (entry?.status === 'cancelled') return cancelledStageAsk(pending);
   }
   // A blocked ask saved before finding 11 carries the old approve instruction; re-derive it from the saved fields.
   // E2E 2026-12-09 finding 21: a saved unblock ask for a reopenable owner (saved before the fix) is cleared and the owner reopens.
@@ -861,6 +863,45 @@ function askedAt(asked) {
   try { return statSync(pendingPath).mtime.toISOString(); } catch { return '1970-01-01T00:00:00Z'; }
 }
 
+// A reply that relaunches a stage must be the user's reply to this ask, not an earlier reply reused. Authorship and timing only.
+// Refuse only when the transcript was read and shows no such message (or the text/window is unusable); an unreadable transcript is accepted and recorded as unverified.
+async function verifyUserReply(asked, declared, { what, gate, intents, code }) {
+  const { inspectUserReply, describeReplySearch, summarizeReplySearch } = await import('../src/workflow/user-inputs.mjs');
+  const { matched, search } = await inspectUserReply({ root, text: declared.text ?? '', since: askedAt(asked), allowPlainReply: true });
+  const refused = !matched && (search?.outcome === 'no_matching_message' || search?.outcome === 'empty_answer' || search?.outcome === 'invalid_window');
+  if (refused) return { refusal: recover('REPLY_NOT_FROM_USER', `The ${what} reply was not recorded and ${asked.stage_id} was not relaunched: ${summarizeReplySearch(search)}. ${describeReplySearch(search, { gate })}`, `Show the user the current summary in Korean, ask them again, then run \`node .harness/scripts/harness.mjs reply --text <their new reply, verbatim> --intent ${intents}\`. The pending ask is kept.`) };
+  if (matched) return { verification: null };
+  const verification = { unverified: true, outcome: search?.outcome ?? 'unknown' };
+  logFailureDetail(root, { code, stage_id: asked.stage_id, why: `The transcript could not be read (${verification.outcome}); the ${what} was accepted unverified.` });
+  return { verification };
+}
+
+function cancelledStageAsk(base) {
+  return ask({ ...base, code: 'STAGE_CANCELLED_RETRY', questions: [{ question_id: 'cancelled-stage', title: '취소된 단계를 다시 실행할까요?', options: [{ id: 'retry', label: '다시 실행' }, { id: 'stop', label: '중단' }] }], instruction: CANCELLED_INSTRUCTION });
+}
+
+const CANCELLED_INSTRUCTION = 'This stage was cancelled; it cannot be approved. Show the summary in Korean, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent retry|stop`. retry relaunches the stage with its pending reopen context; stop keeps the workflow paused.';
+
+async function replyCancelledStage(asked, args) {
+  const declared = replyOf(args);
+  const entry = readState()?.stages?.[asked.stage_id];
+  const intent = declared.intent === 'choices' ? declared.choices?.find((choice) => choice.question_id === 'cancelled-stage')?.option_id
+    : declared.intent === 'revise' && declared.revise_stage === asked.stage_id ? 'retry' : declared.intent;
+  if (!['retry', 'stop'].includes(intent)) return recover('REPLY_INTENT_REQUIRED', 'A cancelled stage takes --intent retry or --intent stop; approve is not available.', 'Ask the user again, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent retry|stop`.');
+  let verification = null;
+  if (intent === 'retry') {
+    const checked = await verifyUserReply(asked, declared, { what: 'retry', gate: `${asked.stage_id} was cancelled and the user was asked`, intents: 'retry|stop', code: 'RETRY_REPLY_UNVERIFIED' });
+    if (checked.refusal) return checked.refusal;
+    verification = checked.verification;
+  }
+  writeLastReply({ at: new Date().toISOString(), asked, reply: declared, handled_as: { status: intent, stage_id: asked.stage_id, ...(verification ? { verification } : {}) } });
+  try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ }
+  if (intent === 'stop') return recover('STOPPED_BY_USER', `${asked.stage_id} stays cancelled; the user paused the workflow.`, 'Tell the user the workflow is paused; when they want to continue, run `node .harness/scripts/harness.mjs next`.');
+  const original = entry?.execution_id ? readJson(join(io, 'runtime/executions', entry.execution_id, 'feedback.json'))?.feedback : null;
+  const feedback = `${typeof original === 'string' && original ? `${original}\n\n` : ''}The previous execution was cancelled. The user asked to retry: ${declared.text ?? ''}`;
+  return launch(asked.stage_id, ['--feedback', feedback]);
+}
+
 async function reply(rawArgs) {
   const asked = readJson(pendingPath);
   if (asked?.code === 'REVIEW_REQUIRED' && !asked.questions?.length && rawArgs.includes('--intent') && rawArgs[rawArgs.indexOf('--intent') + 1] === 'approve') return { kind: 'recover', code: 'REVIEW_UNRESOLVED', reason: 'An unresolved internal review cannot be approved as a completed design.', next: 'Run `node .harness/scripts/harness.mjs next --review` to inspect the review.' };
@@ -870,6 +911,7 @@ async function reply(rawArgs) {
   // A reply carries the user's words once: --text with choices/intent, or --revise-text for a change to a finished stage. Both together, or a
   // revision while questions are open, reached `answer` as an opaque usage error; say what to run instead.
   if (rawArgs.includes('--text') && rawArgs.includes('--revise-text')) return recover('REPLY_FLAGS_CONFLICT', 'The reply was not recorded: --text and --revise-text were both passed.', 'Pass the user\'s words once. For an open question, even one no option fits: `reply --text <words> --choices \'[{"question_id":"<id>","text":"<the user\'s words for that question>"}]\'` (an option_id may be given together with text).');
+  if (asked?.code === 'STAGE_CANCELLED_RETRY' || (asked?.code === 'CANCELLED' && readState()?.stages?.[asked.stage_id]?.status === 'cancelled')) return replyCancelledStage(asked, rawArgs);
   if (rawArgs.includes('--revise-text') && asked?.questions?.length) return recover('REPLY_REVISE_WITH_OPEN_QUESTIONS', 'The reply was not recorded: --revise-text changes a finished stage, but this ask still has open questions.', 'Answer the open questions: `reply --text <words> --choices \'[{"question_id":"<id>","option_id":"<id>"} or {"question_id":"<id>","text":"<the user\'s words>"}]\'` with one entry per question.');
   const checked = asked?.code === WORKTREE_CHOICE ? { args: rawArgs } : checkedChoices(asked, rawArgs);
   if (checked.error) return checked.error;
@@ -931,15 +973,9 @@ async function reply(rawArgs) {
     // Refuse only when the transcript was read and shows no such message (or the text/window is unusable); an unreadable transcript is accepted and recorded as unverified.
     let verification = null;
     if (declared.intent === 'unblock') {
-      const { inspectUserReply, describeReplySearch, summarizeReplySearch } = await import('../src/workflow/user-inputs.mjs');
-      const since = askedAt(asked);
-      const { matched, search } = await inspectUserReply({ root, text: declared.text ?? '', since, allowPlainReply: true });
-      const refused = !matched && (search?.outcome === 'no_matching_message' || search?.outcome === 'empty_answer' || search?.outcome === 'invalid_window');
-      if (!matched && !refused) {
-        verification = { unverified: true, outcome: search?.outcome ?? 'unknown' };
-        logFailureDetail(root, { code: 'UNBLOCK_REPLY_UNVERIFIED', stage_id: asked.stage_id, why: `The transcript could not be read (${verification.outcome}); the unblock was accepted unverified.` });
-      }
-      if (refused) return recover('REPLY_NOT_FROM_USER', `The unblock reply was not recorded and ${asked.stage_id} was not relaunched: ${summarizeReplySearch(search)}. ${describeReplySearch(search, { gate: `${asked.stage_id} blocked and asked the user` })}`, 'Show the user the current block summary in Korean, ask them again, then run `node .harness/scripts/harness.mjs reply --text <their new reply, verbatim> --intent unblock|stop`. The pending ask is kept.');
+      const checked = await verifyUserReply(asked, declared, { what: 'unblock', gate: `${asked.stage_id} blocked and asked the user`, intents: 'unblock|stop', code: 'UNBLOCK_REPLY_UNVERIFIED' });
+      if (checked.refusal) return checked.refusal;
+      verification = checked.verification;
     }
     writeLastReply({ at: new Date().toISOString(), asked, reply: declared, handled_as: { status: declared.intent, stage_id: asked.stage_id, ...(verification ? { verification } : {}) } });
     try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ }

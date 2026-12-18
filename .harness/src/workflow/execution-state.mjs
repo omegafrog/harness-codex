@@ -247,7 +247,8 @@ async function recordTransition({ root, input, binding, status, code = null, res
       if (revision) markRequirementsRevision(state, stage, input.context.requirements_revision_from, input.execution_id, now, input.context.revision_directives ?? {});
       if (!revision && previous?.stale && input.context?.revalidation_mark !== previous.stale.reopened_for) throw new Error('Stale execution input: prepare the stage again to revalidate the current upstream result');
       const reopen = input.context?.reopen;
-      if (reopen?.reason === 'dependency_gap') {
+      // A relaunch of an interrupted reopened owner keeps the reopen and stale marks already recorded.
+      if (reopen?.reason === 'dependency_gap' && !reopen.resumed) {
         const plan = await resolveReopen({ root, session, state, ownerStage: stage, blockedExecutionId: reopen.blocked_execution_id, allowRepeated: reopen.allow_repeated === true });
         recordReopen(state, plan);
         for (const id of plan.mark) state.stages[id] = { ...state.stages[id], stale: plan.stale };
