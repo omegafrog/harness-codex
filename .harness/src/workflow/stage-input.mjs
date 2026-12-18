@@ -885,12 +885,21 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       }
     }
     // A failed attempt that produced nothing is no evidence: handing its result to the retry only makes the worker repeat it.
-    const emptyFailure = !crossStageRevision && previous?.status === 'failed' && previous.result_ref && await readSkillSessionJson({ root, session_directory: previous.result_session_directory || taskSession, path: previous.result_ref })
-      .then((stored) => { const artifacts = stored?.result?.artifacts ?? stored?.artifacts; return Array.isArray(artifacts) && artifacts.length === 0; }, () => false);
+    const producedNothing = (sessionDirectory, ref) => readSkillSessionJson({ root, session_directory: sessionDirectory, path: ref })
+      .then((stored) => { const artifacts = stored?.result?.artifacts ?? stored?.artifacts; return stored?.status === 'failed' && Array.isArray(artifacts) && artifacts.length === 0; }, () => false);
+    const emptyFailure = !crossStageRevision && previous?.status === 'failed' && previous.result_ref && await producedNothing(previous.result_session_directory || taskSession, previous.result_ref);
     const priorResult = emptyFailure ? null : crossStageRevision ? transition.result_ref : previous.result_ref || (interrupted ? previousInput?.context?.previous_result_ref : null);
     if (previousInput) {
       const previousPath = (await findExecutionInput(root, previous.execution_id)).path;
-      input_refs.push(...previousInput.input_refs, { base: 'session', path: previousPath.slice('.io/'.length), kind: 'previous_execution_input' });
+      // The earlier attempts' own input and result refs are not carried again: this attempt names only its direct predecessor,
+      // and an earlier failure that produced nothing is dropped for the reason above.
+      const inherited = [];
+      for (const ref of previousInput.input_refs) {
+        if (ref?.kind === 'previous_execution_input') continue;
+        if (ref?.kind === 'previous_execution_result' && ref.base === 'session' && await producedNothing(taskSession, ref.path)) continue;
+        inherited.push(ref);
+      }
+      input_refs.push(...inherited, { base: 'session', path: previousPath.slice('.io/'.length), kind: 'previous_execution_input' });
     }
     if (priorResult) input_refs.push({ base: 'session', path: priorResult, kind: 'previous_execution_result' });
     // The review findings are recorded separately from the stage result. Carry them to the repair worker.
