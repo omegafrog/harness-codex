@@ -157,6 +157,22 @@ export async function upstreamStageRefs({ root, session, state, stageId }) {
   return upstream;
 }
 
+// Findings the independent contract review judged nonblocking ride on the design stage result as `review_followups`.
+// The design approval covers them, so to-ticket receives them as structured input instead of a summary sentence.
+export async function collectDesignFollowups({ root, session, state }) {
+  const followups = [];
+  for (const id of [...TACTICAL_DESIGN_STAGES, ...DESIGN_APPROVAL_CHAIN.slice(0, -1)].filter((value, index, all) => all.indexOf(value) === index)) {
+    const entry = state.stages?.[id];
+    if (!isCurrentStage(entry) || !entry.result_ref) continue;
+    const entrySession = entry.result_session_directory ? await resolveSkillSession(root, entry.result_session_directory) : session;
+    const result = await readSkillSessionJson({ root, session_directory: entrySession, path: entry.result_ref }).catch(() => null);
+    const items = result?.result?.review_followups ?? result?.review_followups;
+    if (!Array.isArray(items)) continue;
+    for (const item of items) followups.push({ stage_id: id, category: item.category, owner_stage: item.owner_stage, summary: item.summary, evidence: item.evidence, rationale: item.rationale });
+  }
+  return followups;
+}
+
 async function hasPassingImplementationGate(root) {
   const directory = join(root, '.io/runtime/workflow-completion');
   const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
@@ -1033,6 +1049,10 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   else if (['frontend-design-brief', 'frontend-implementation', 'frontend-visual-review'].includes(stageId)) input.context.agent_profile = stage.role;
   if (requirementsApproval?.execution_id && requirementsApproval.answer) input.context.requirements_approval = requirementsApproval;
   if (designApproval?.execution_id && designApproval.answer) input.context.design_approval = designApproval;
+  if (stageId === 'to-ticket') {
+    const designFollowups = await collectDesignFollowups({ root, session: taskSession, state });
+    if (designFollowups.length) input.context.design_followups = designFollowups;
+  }
   if (frontendDesignHandoff) input.context.frontend_direction_approval = tacticalUiDirectionRecorded
     ? { answer: approvalAnswer, source: { stage_id: 'interface', execution_id: tacticalUiFlowDecision.execution_id, question_id: tacticalUiFlowDecision.question_id } }
     : { answer: approvalAnswer, source: { stage_id: 'orchestrator_transcript' } };

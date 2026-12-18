@@ -448,3 +448,29 @@ test('receiveAgentMatches binds the assigned /root name to the bound worker thre
   assert.equal(receiveAgentMatches({ ...base, given: '/root/other_12345678', threadId: thread }), false);
   assert.equal(receiveAgentMatches({ ...base, provider: 'claude', given: name, threadId: thread }), false);
 });
+
+test('installed consumer: a worker that submits cancelled is sent back to the same receive command, and only the runner cancel action cancels', async (t) => {
+  const { workspace, tree } = await consumerWorkflow(t, REQUEST);
+  const parentId = JSON.parse(await readFile(tree.worktree_ref, 'utf8')).agent_sessions.orchestrator.session_id;
+  const launched = ok(exec(workspace, NATIVE, ['launch', '--stage-id', 'discover']));
+  const id = launched.execution_id;
+  const agent = '/root/analysis_worker';
+  ok(runPrinted(workspace, launched.next.bind, agent));
+  const schema = JSON.parse(await readFile(join(workspace, '.io/runtime/executions', id, 'return.schema.json'), 'utf8'));
+  assert.ok(!schema.properties.status.enum.includes('cancelled') && !schema.properties.code.enum.includes('CANCELLED'), 'the worker schema omits cancelled');
+  const sessions = join(process.env.CODEX_HOME, 'sessions');
+  const childId = randomUUID();
+  const child = childRollout({ parentId, childId, cwd: workspace, agentPath: agent });
+  await writeRollout(rolloutPath(sessions, parentId), parentRollout({ parentId, cwd: workspace, childId, agentPath: agent }));
+  await writeRollout(rolloutPath(sessions, childId), [...child.stoppedRows, child.completeRow('x')]);
+  const text = JSON.stringify({ status: 'cancelled', code: 'CANCELLED', result: { status: 'cancelled', code: 'CANCELLED', summary: 'stopped' } });
+  const receive = spawnSync(process.execPath, [join(workspace, '.harness/scripts', NATIVE), 'receive', '--execution-id', id, '--agent-id', agent], { cwd: workspace, encoding: 'utf8', input: text, env: { ...process.env, CODEX_THREAD_ID: parentId } });
+  const body = JSON.parse(receive.stdout);
+  assert.equal(body.status, 'format_error');
+  assert.match(JSON.stringify(body.errors), /only the runner cancels an execution/);
+  assert.match(body.receive_command, /receive/);
+  assert.equal(JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8')).stages.discover.status, 'running');
+  const cancelled = ok(exec(workspace, NATIVE, ['cancel', '--execution-id', id, '--reason', 'user asked']));
+  assert.equal(cancelled.status, 'cancelled');
+  assert.equal(JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8')).stages.discover.status, 'cancelled');
+});

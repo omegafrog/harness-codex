@@ -9,7 +9,15 @@ import { QUICK_FIX_STAGE, FULL_WORKFLOW_REQUIRED } from './quick-fix.mjs';
 // 구현 stage만 Spec 밖 동작을 구조화해 신고한다. 과거 결과 호환을 위해 저장 스키마에서는 선택으로 둔다.
 const IMPLEMENTATION_FLOWS = new Set(['implement', 'implement-wrapper']);
 const COMMIT_REQUEST_FLOWS = new Set([...IMPLEMENTATION_FLOWS, 'tactical-code', QUICK_FIX_STAGE]);
-const STATUS_CODE_DESCRIPTION = 'Keep status and code paired: completed=OK; action_required=REVIEW_REQUIRED|SPEC_REVISION_REQUIRED|PLAN_REVISION_REQUIRED|IMPLEMENTATION_REVISION_REQUIRED|USER_DECISION_REQUIRED; blocked=ENVIRONMENT_UNAVAILABLE|PERMISSION_REQUIRED|DEPENDENCY_INCOMPLETE|FULL_WORKFLOW_REQUIRED (quick fix only)|INPUT_MISSING|MODEL_BINDING_UNAVAILABLE; failed=EXECUTION_ERROR|INVALID_INPUT|ARTIFACT_WRITE_FAILED; cancelled=CANCELLED. Envelope and result status/code must match.';
+const STATUS_CODE_DESCRIPTION = 'Keep status and code paired: completed=OK; action_required=REVIEW_REQUIRED|SPEC_REVISION_REQUIRED|PLAN_REVISION_REQUIRED|IMPLEMENTATION_REVISION_REQUIRED|USER_DECISION_REQUIRED; blocked=ENVIRONMENT_UNAVAILABLE|PERMISSION_REQUIRED|DEPENDENCY_INCOMPLETE|FULL_WORKFLOW_REQUIRED (quick fix only)|INPUT_MISSING|MODEL_BINDING_UNAVAILABLE; failed=EXECUTION_ERROR|INVALID_INPUT|ARTIFACT_WRITE_FAILED. Envelope and result status/code must match.';
+
+// Only the runner cancels an execution (when the user asks); a worker never submits cancelled.
+export const WORKER_CANCEL_FEEDBACK = 'cancelled is not a worker result: only the runner cancels an execution when the user asks. Do the assigned work, or return blocked with the code your guide specifies (e.g. INPUT_MISSING / DEPENDENCY_INCOMPLETE with owner_stage) if you truly cannot.';
+export function workerCancelErrors(value) {
+  const cancelled = (item) => item && typeof item === 'object' && (item.status === 'cancelled' || item.code === 'CANCELLED');
+  if (!cancelled(value) && !cancelled(value?.result)) return null;
+  return [{ path: cancelled(value) ? '$.status' : '$.result.status', rule: 'worker_cancelled', expected: WORKER_CANCEL_FEEDBACK, value: 'cancelled' }];
+}
 
 function addStatusCodeDescription(schema) {
   schema.properties.status.description = STATUS_CODE_DESCRIPTION;
@@ -43,6 +51,10 @@ export async function writeOutputSchema({ root, input, prefix, path, provider = 
     }
   }
   delete result.commit_sha;
+  for (const target of [schema.properties, result]) {
+    if (target.status?.enum) target.status = { ...target.status, enum: target.status.enum.filter((status) => status !== 'cancelled') };
+    if (target.code?.enum) target.code = { ...target.code, enum: target.code.enum.filter((code) => code !== 'CANCELLED') };
+  }
   if (IMPLEMENTATION_FLOWS.has(flow)) {
     schema.properties.result.required.push('unplanned_additions', 'commit_request');
     // Implementation only builds the approved Spec: it never asks the user. A missing decision goes back to requirements-fix.
