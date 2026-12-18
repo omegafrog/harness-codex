@@ -266,6 +266,10 @@ export async function ticketOwnerErrors({ root, input, raw }) {
   if (park) return park.errors.length ? park.errors : null;
   const owner = raw.result.owner_ticket;
   const { blockedPlan, why } = await ticketOwner({ root, input, owner });
+  // No prerequisite of this plan set, or a ticket of this assignment: nothing outside the assignment blocks it, so the
+  // gap is the assignment's own unfinished work, not a wrong owner id to repair.
+  const ownWork = !blockedPlan && (owner == null || why === 'it names no ticket of this plan set' || why === 'it is the blocked ticket itself');
+  if (ownWork) return [{ path: '$.result', rule: 'dependency', expected: `no prerequisite blocks this assignment (owner_ticket ${owner ?? 'missing'}: ${why}). Unfinished work in the tickets of this assignment (context.plan_ids, including their integrated_uncommitted changes) is this stage's own work: implement and verify it now and return completed with commit_request`, value: raw.result.owner_ticket ?? null }];
   const errors = blockedPlan ? [] : [{ path: '$.result.owner_ticket', rule: 'dependency', expected: `the id of a completed ticket that the blocked ticket depends on, directly or transitively (${why}). If the ticket cites a contract or rule id the design does not settle, name the design stage in owner_stage together with that exact name in result.missing_contracts; not finding a ticket owner is not a design gap`, value: owner ?? null, ...(owner === undefined ? { missing: true } : {}) }];
   const others = Array.isArray(raw.result.other_dependency_gaps) ? raw.result.other_dependency_gaps : [];
   for (const [at, other] of others.entries()) {

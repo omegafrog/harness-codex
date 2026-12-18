@@ -368,8 +368,8 @@ function retryFailedResult(stageId, entry, explicitResume = false) {
   // worker to give the same one, so the retry gets the stage's work instead.
   const artifacts = stored?.result?.artifacts ?? stored?.artifacts;
   const nothingDone = entry.status === 'failed' && Array.isArray(artifacts) && artifacts.length === 0;
-  const feedback = nothingDone ? NOTHING_DONE_FEEDBACK : `The previous execution failed: ${detail}. Inspect its recorded result and repair the cause before returning.`;
-  const resumed = launch(stageId, ['--feedback', `${feedback}${retryHint(stageId)}`]);
+  const feedback = nothingDone ? NOTHING_DONE_FEEDBACK : `The previous execution failed: ${detail}. Inspect its recorded result and repair the cause before returning.${retryHint(stageId)}`;
+  const resumed = launch(stageId, ['--feedback', feedback]);
   // A launch that turned into a design revalidation spawned another stage: it is not a retry of this one.
   if (resumed.kind === 'spawn' && (resumed.stage_id ?? stageId) === stageId) writeJson(repairsPath, { ...readJson(repairsPath), [stageId]: explicitResume ? 0 : count });
   return resumed;

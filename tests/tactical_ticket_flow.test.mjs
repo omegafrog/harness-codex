@@ -194,6 +194,7 @@ test('a blocked ticket hands a code gap back to a completed dependency ticket, w
       const rejected = finishStage(run);
       assert.notEqual(rejected.status, 0, rejected.stdout);
       assert.match(rejected.stdout, why);
+      assert.match(rejected.stdout, /this stage's own work: implement and verify it now/);
     }
     await submitStage(run, handBack('auth-visitor-check'));
     const blocked = finishStage(run);
