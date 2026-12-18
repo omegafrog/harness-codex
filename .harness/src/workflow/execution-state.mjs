@@ -23,6 +23,7 @@ import { appendStageEventsBestEffort, staleSnapshot, transitionEvents } from './
 
 const ACTIVE_WORKFLOW_STATES = new Set(['created', 'running', 'waiting', 'blocked']);
 
+const ATTEMPT_OMITTED_KEYS = new Set(['attempts', 'publication', 'stale']);
 export async function processIdentity(pid) {
   if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error('Invalid process identity');
   let boot;
@@ -275,7 +276,9 @@ async function recordTransition({ root, input, binding, status, code = null, res
         entry.native_agent_id = nativeAgentId;
         entry.native_agent_session_id = orchestratorSessionId || previousParent;
       }
-      if (previous && previous.execution_id !== input.execution_id) entry.attempts = [...(previous.attempts || []), Object.fromEntries(Object.entries(previous).filter(([key]) => key !== 'attempts'))];
+      // An archived attempt keeps what readers look up (ids, binding, status, result); the stage-wide publication and stale
+      // marks stay on the current entry only, so a stage retried many times does not copy them into every attempt.
+      if (previous && previous.execution_id !== input.execution_id) entry.attempts = [...(previous.attempts || []), Object.fromEntries(Object.entries(previous).filter(([key]) => !ATTEMPT_OMITTED_KEYS.has(key)))];
     }
     else { entry.finished_at = now; if (entry.native_managed) entry.native_finished = true; if (/^[0-9a-f]{40}$/.test(documentCommit || '')) entry.document_commit_sha = documentCommit; }
     if (status === 'completed' && code === 'OK' && entry.revalidation_tree) {

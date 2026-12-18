@@ -10,6 +10,7 @@ import { WORKTREE_STAGE } from './worktree-stages.mjs';
 
 const exec = promisify(execFile);
 const git = async (root, args) => (await exec('git', args, { cwd: root, encoding: 'utf8', timeout: 2000, maxBuffer: 2 * 1024 * 1024 })).stdout;
+export const STARTUP_RECORD_MAX_BYTES = 32 * 1024 * 1024;
 const ACTIVE = new Set(['created', 'running', 'waiting', 'blocked']);
 const TERMINAL = new Set(['completed', 'cancelled', 'failed']);
 // A workflow cancelled at its current stage resumes through `harness.mjs next`, which offers the retry-or-stop ask.
@@ -21,7 +22,8 @@ async function readJson(directory, file) {
   const path = join(directory, file);
   let info;
   try { info = await lstat(path); } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
-  if (!info.isFile() || info.nlink > 1 || info.size > 2 * 1024 * 1024) throw new Error('Unsafe or oversized startup record');
+  // state.json keeps every attempt of every stage, so a long workflow grows past a few MB; the cap only stops a runaway file.
+  if (!info.isFile() || info.nlink > 1 || info.size > STARTUP_RECORD_MAX_BYTES) throw new Error('Unsafe or oversized startup record');
   return JSON.parse(await readFile(path, 'utf8'));
 }
 
