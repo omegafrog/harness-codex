@@ -36,8 +36,12 @@ async function validateSameRepository(root, sharedRoot) {
 
 export function validateContextBudget(policy) {
   requireValue(policy?.schema_version === 1, 'Unsupported context budget version');
-  for (const key of ['context_window_tokens', 'max_plan_tokens', 'handoff_reserve_tokens']) requireValue(Number.isSafeInteger(policy[key]) && policy[key] > 0, `Context budget ${key} must be a positive integer`);
-  requireValue(policy.max_plan_tokens + policy.handoff_reserve_tokens <= policy.context_window_tokens, 'Plan budget plus reserve exceeds the context window');
+  for (const key of ['max_plan_tokens', 'handoff_reserve_tokens']) requireValue(Number.isSafeInteger(policy[key]) && policy[key] > 0, `Context budget ${key} must be a positive integer`);
+  // The context window is the model's, not a project setting: it is optional, and only checked when a project sets one.
+  if (policy.context_window_tokens !== undefined) {
+    requireValue(Number.isSafeInteger(policy.context_window_tokens) && policy.context_window_tokens > 0, 'Context budget context_window_tokens must be a positive integer');
+    requireValue(policy.max_plan_tokens + policy.handoff_reserve_tokens <= policy.context_window_tokens, 'Plan budget plus reserve exceeds the context window');
+  }
   return policy;
 }
 
@@ -46,8 +50,8 @@ export async function assessContextBudget({ root, estimatedTokens, usedTokens = 
   const policy = validateContextBudget(JSON.parse(content));
   requireValue(Number.isSafeInteger(estimatedTokens) && estimatedTokens >= 0, 'Estimated tokens must be a nonnegative integer');
   requireValue(usedTokens === null || (Number.isSafeInteger(usedTokens) && usedTokens >= 0), 'Used tokens must be measured as a nonnegative integer');
-  const handoffAt = policy.context_window_tokens - policy.handoff_reserve_tokens;
-  return { ...policy, policy_sha256: createHash('sha256').update(content).digest('hex'), estimated_tokens: estimatedTokens, used_tokens: usedTokens, plan_fits: estimatedTokens <= policy.max_plan_tokens, handoff_at_tokens: handoffAt, action_fits: usedTokens === null ? null : usedTokens + estimatedTokens <= handoffAt };
+  const handoffAt = policy.context_window_tokens === undefined ? null : policy.context_window_tokens - policy.handoff_reserve_tokens;
+  return { ...policy, policy_sha256: createHash('sha256').update(content).digest('hex'), estimated_tokens: estimatedTokens, used_tokens: usedTokens, plan_fits: estimatedTokens <= policy.max_plan_tokens, handoff_at_tokens: handoffAt, action_fits: usedTokens === null || handoffAt === null ? null : usedTokens + estimatedTokens <= handoffAt };
 }
 
 // These schemas use only this subset; reject unsupported constraints rather than silently ignoring them.

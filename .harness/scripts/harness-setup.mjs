@@ -379,14 +379,15 @@ async function main() {
   let validBudget = false;
   try { validateContextBudget(previousBudget); validBudget = true; } catch {}
   const positive = (value) => Number.isSafeInteger(value) && value > 0;
-  const contextWindow = positive(previousBudget.context_window_tokens) ? previousBudget.context_window_tokens : 128000;
-  const maxPlan = positive(previousBudget.max_plan_tokens) ? previousBudget.max_plan_tokens : Math.min(32000, Math.floor(contextWindow * 0.5));
-  const handoffReserve = positive(previousBudget.handoff_reserve_tokens) ? previousBudget.handoff_reserve_tokens : Math.min(16000, Math.floor(contextWindow * 0.2), contextWindow - maxPlan);
-  let contextBudget = { ...previousBudget, schema_version: 1, context_window_tokens: contextWindow, max_plan_tokens: maxPlan, handoff_reserve_tokens: handoffReserve };
+  // Setup never writes a context window: the model's own window applies. A window the project already set is kept.
+  const window = positive(previousBudget.context_window_tokens) ? previousBudget.context_window_tokens : null;
+  const maxPlan = positive(previousBudget.max_plan_tokens) ? previousBudget.max_plan_tokens : window ? Math.min(32000, Math.floor(window * 0.5)) : 32000;
+  const handoffReserve = positive(previousBudget.handoff_reserve_tokens) ? previousBudget.handoff_reserve_tokens : window ? Math.min(16000, Math.floor(window * 0.2), window - maxPlan) : 16000;
+  let contextBudget = { ...previousBudget, schema_version: 1, max_plan_tokens: maxPlan, handoff_reserve_tokens: handoffReserve };
   try { validateContextBudget(contextBudget); }
   catch {
     if (validBudget) throw new Error('기존 context budget이 유효하지 않습니다. .harness/context-budget.json을 확인하세요.');
-    contextBudget = { schema_version: 1, context_window_tokens: 128000, max_plan_tokens: 32000, handoff_reserve_tokens: 16000 };
+    contextBudget = { schema_version: 1, max_plan_tokens: 32000, handoff_reserve_tokens: 16000 };
     validateContextBudget(contextBudget);
   }
 

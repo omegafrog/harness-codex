@@ -258,7 +258,7 @@ test('answering conditional setup batches applies defaults and keeps Harness fil
     assert.match(config, /low_performance_reasoning_effort: "low"/);
     assert.match(config, /mode: "local-markdown"/);
     assert.match(config, /enabled: false/);
-    assert.deepEqual(JSON.parse(await readFile(join(root, '.harness/context-budget.json'), 'utf8')), { schema_version: 1, context_window_tokens: 128000, max_plan_tokens: 32000, handoff_reserve_tokens: 16000 });
+    assert.deepEqual(JSON.parse(await readFile(join(root, '.harness/context-budget.json'), 'utf8')), { schema_version: 1, max_plan_tokens: 32000, handoff_reserve_tokens: 16000 });
     assert.equal(await exists(join(root, 'CONTEXT.md')), true);
     const status = git('status', '--short', '--untracked-files=all');
     assert.match(status, /CONTEXT\.md/);

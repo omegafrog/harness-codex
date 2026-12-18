@@ -157,7 +157,7 @@ Hash baseline is after prepare; later config mutation blocks launch. POSIX clean
 
 `node .harness/scripts/harness-context.mjs --entry`는 현재 디렉터리의 Git 등록과 정본 `worktree.json`을 확인해 workflow 진입·재개를 안내한다. 승인 지점에서는 현재 대화의 provider 기록으로 사용자 응답을 확인한다. 프로젝트 갱신은 이전 시작 훅을 백업한 뒤 등록을 제거한다. Codex 사용자 전역 등록은 다른 checkout도 이용하므로 해당 checkout을 갱신한 뒤 Codex의 `$setup`에서 정리한다. Claude Code의 Agent admission과 서브에이전트 lifecycle, Codex의 subagent identity와 쓰기 보호는 별도 훅으로 유지한다.
 
-setup은 확인한 context window·예상 토큰·handoff reserve를 `.harness/context-budget.json`에 저장한다. `harness-stage-runtime.mjs budget`은 기준/hash를 반환하고 예상치와 관측 사용량을 구분한다. Doctor 검사 대상이며 installer는 덮어쓰지 않는다.
+setup은 예상 토큰·handoff reserve를 (context window는 모델 값을 쓰므로 저장하지 않는다) `.harness/context-budget.json`에 저장한다. `harness-stage-runtime.mjs budget`은 기준/hash를 반환하고 예상치와 관측 사용량을 구분한다. Doctor 검사 대상이며 installer는 덮어쓰지 않는다.
 
 `model-binding-check`, `internal-skills-check`, `harness-stage-runtime.mjs binding|validate-return` cover skill inventory, install/Doctor/Git visibility, binding, and session return artifacts. They do not spawn agents or change trackers. Installer/Doctor Node checks use `node --test`; Python CLI checks use `python3 -m unittest`; fixtures and logs stay in session storage.
 
