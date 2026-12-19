@@ -123,7 +123,7 @@ export async function consumerWorkflow(t, request, { provider = 'codex' } = {}) 
     const started = invoke(workspace, 'harness-native-stage.mjs', ['start', ...base]);
     if (provider === 'codex') assert.equal(started.agent_profile, STAGE_PROFILES[stage] || (implementationDesignStage(stage) ? 'tactical_designer' : SOLO_STAGE_SKILLS.includes(stage) ? 'workflow_stage_solo' : 'workflow_stage'));
     assert.equal(started.guide, join(workspace, `.harness/internal-skills/${stage}/GUIDE.md`));
-    const batch = stage === 'tactical-code' && (prepared.input.context.plan_ids?.length || 0) > 1;
+    const batch = stage === 'tactical-code' && (prepared.input.context.plan_ids?.length || 0) > 0;
     assert.equal(started.binding.model_tier, batch ? 'high_performance' : STAGE_TIERS[stage]);
     // STAGE_PROFILES and MODELS name the Codex bindings; the Claude bindings are asserted by claude_stage_dispatch.
     if (provider === 'codex') assert.equal(started.binding.model, MODELS[batch ? 'high_performance' : STAGE_TIERS[stage]]);
@@ -134,11 +134,21 @@ export async function consumerWorkflow(t, request, { provider = 'codex' } = {}) 
   }
 
   // The stage writes its documents and its output file.
-  async function submitStage({ stage, started }, { files = {}, status = 'completed', code = 'OK', summary = '완료', artifacts = [], questions = [], commit_request = null, resultExtra = {} }) {
+  async function submitStage({ stage, started, prepared }, { files = {}, status = 'completed', code = 'OK', summary = '완료', artifacts = [], questions = [], commit_request = null, resultExtra = {} }) {
+    // A ticket run is a batch of one: its files are written in the ticket worktree and integrated, as the batch worker does.
+    const worktrees = stage === 'tactical-code' ? prepared?.input.context.ticket_worktrees : null;
+    const sole = worktrees && Object.keys(worktrees).length === 1 && !('completed_plan_ids' in resultExtra) ? Object.keys(worktrees)[0] : null;
+    const done = status === 'completed' && code === 'OK';
+    const target = sole && done ? worktrees[sole] : workspace;
     for (const [path, content] of Object.entries(files)) {
-      await mkdir(join(workspace, path, '..'), { recursive: true });
-      await writeFile(join(workspace, path), content);
+      await mkdir(join(target, path, '..'), { recursive: true });
+      await writeFile(join(target, path), content);
     }
+    if (target !== workspace && Object.keys(files).length) {
+      const integrated = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-ticket-integrate.mjs'), '--root', workspace, '--worktree', target], { cwd: workspace, encoding: 'utf8' });
+      assert.equal(integrated.status, 0, integrated.stderr || integrated.stdout);
+    }
+    if (sole) resultExtra = { completed_plan_ids: done ? [sole] : [], ...resultExtra };
     // ADR-016 D5b: like the stage GUIDE, a worker that writes requirements.md re-renders its BIZ fields from requirements.json.
     for (const path of Object.keys(files).filter((path) => path.endsWith('/requirements.md'))) {
       const planSetId = path.split('/').at(-2);

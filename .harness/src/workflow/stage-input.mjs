@@ -448,7 +448,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   // feedback. The state claim marks downstream results stale in the same transaction that starts the owner.
   let reopenPlan = null;
   // `--plan a,b,c` is a tactical-code batch; a resumed run of the same first ticket inherits it from its previous input.
-  let batch = [], previousContext = null;
+  let batch = [], previousContext = null, isFrontendTicket = false;
   if (planId?.includes(',')) {
     if (stageId !== 'tactical-code') throw new Error('Only tactical-code takes a ticket batch');
     batch = planId.split(',');
@@ -1020,6 +1020,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       await assertTicketStartable({ root, planSetId: plan_set_id, planId, resume: feedback !== null || answer !== null });
       input_refs.push({ base: 'workspace', path: `docs/plans/${plan_set_id}/${planId}.md`, kind: 'ticket' });
       const frontendTicket = await assertFrontendTicketOrder({ root, session: taskSession, state, stageId, planSetId: plan_set_id, planId });
+      isFrontendTicket = Boolean(frontendTicket);
       if (frontendTicket && batch.length) throw new Error(`Frontend ticket ${planId} cannot be part of a batch`);
       // A backend ticket's tactical-code never reads the frontend design brief: it only commits the frontend stages' result.
       const ui = state.stages?.['interface'];
@@ -1113,7 +1114,13 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       input.context.workspace.gap_reviewer_binding = { skill: 'requirements-gap-review', provider, model, reasoning_effort };
     } catch { /* the GUIDE falls back to the binding command */ }
   }
-  if (batch.length > 1) {
+  // An ordinary single ticket runs as a batch of one, so a ticket_implementer sub-agent writes its code in a ticket worktree.
+  // Single-ticket semantics stay for: a frontend ticket, a handback/owner rerun (required_commit), and an update-forward run (ticket_refresh).
+  if (stageId === 'tactical-code' && planId && plan_set_id && !batch.length && stage.skill === 'tactical-code' && !isFrontendTicket && !requiredCommit && !reopenPlan?.owner_ticket) {
+    const readiness = await ticketReadiness({ root, planSetId: plan_set_id }).catch(() => []);
+    if (!readiness.find((ticket) => ticket.plan_id === planId)?.refresh) batch = [planId];
+  }
+  if (batch.length) {
     input.context.plan_ids = batch;
     input.context.ticket_worktrees = ticketWorktreePaths(root, execution_id, batch);
     // Each ticket sub-agent writes code on the implementation tier; the batch worker itself coordinates on high_performance (stage-runtime).
@@ -1134,8 +1141,8 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     const { restoreParkedChanges } = await import('./parked-changes.mjs');
     const restoredAll = [];
     // A batch ticket's changes go into its own worktree, never main: create the worktrees first (idempotent; execution-state's later call keeps them).
-    if (batch.length > 1) try { ensureTicketWorktrees(root, execution_id, batch, plan_set_id); } catch { /* parked records stay untouched */ }
-    if (batch.length > 1) try {
+    if (batch.length) try { ensureTicketWorktrees(root, execution_id, batch, plan_set_id); } catch { /* parked records stay untouched */ }
+    if (batch.length) try {
       const { moveIntegratedIntoWorktrees } = await import('./ticket-batch.mjs');
       const carried = moveIntegratedIntoWorktrees(root, plan_set_id, input.context.ticket_worktrees, join(root, '.io/runtime/executions', execution_id, 'carried-changes'));
       if (Object.keys(carried).length) input.context.carried_changes = carried;
@@ -1143,8 +1150,8 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     // ADR-017 D2: a ticket's checkpoint comes back as uncommitted changes where its work happens (skipped when carried-changes already moved the same paths).
     try {
       const { restoreCheckpoint, readLedger, updateLedger } = await import('./ticket-ledger.mjs');
-      for (const id of batch.length > 1 ? batch : [planId]) {
-        const worktree = batch.length > 1 ? input.context.ticket_worktrees?.[id] : root;
+      for (const id of batch.length ? batch : [planId]) {
+        const worktree = batch.length ? input.context.ticket_worktrees?.[id] : root;
         if (!worktree || !existsSync(join(worktree, '.git')) || !readLedger({ root, planSetId: plan_set_id, ticketId: id })?.checkpoint) continue;
         const result = restoreCheckpoint({ root, planSetId: plan_set_id, ticketId: id, worktree });
         if (!result) continue;
@@ -1152,9 +1159,9 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
         if (!result.present || carriedSame || result.conflicts.length) updateLedger({ root, planSetId: plan_set_id, ticketId: id, executionId: execution_id, restored: result.restored, conflicts: result.conflicts });
       }
     } catch { /* checkpoints stay in refs/harness/checkpoints */ }
-    for (const id of batch.length > 1 ? batch : [planId]) {
-      const worktree = batch.length > 1 ? input.context.ticket_worktrees[id] : null;
-      const target = batch.length > 1 ? (existsSync(join(worktree || '', '.git')) ? worktree : null) : root;
+    for (const id of batch.length ? batch : [planId]) {
+      const worktree = batch.length ? input.context.ticket_worktrees[id] : null;
+      const target = batch.length ? (existsSync(join(worktree || '', '.git')) ? worktree : null) : root;
       const restored = target ? restoreParkedChanges({ root, planSetId: plan_set_id, ownerTicket: id, target }) : null;
       if (restored) restoredAll.push(restored);
     }
@@ -1164,7 +1171,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     }
   }
   if (stageId === 'tactical-code' && planId && plan_set_id) {
-    const ids = batch.length > 1 ? batch : [planId];
+    const ids = batch.length ? batch : [planId];
     const hashes = {};
     for (const id of ids) { const hash = await ticketDocHash(root, plan_set_id, id); if (hash) hashes[id] = hash; }
     if (Object.keys(hashes).length) input.context.ticket_doc_hashes = hashes;

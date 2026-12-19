@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { foreignTicketPaths } from '../src/workflow/ticket-ledger.mjs';
-import { completedPlanIds, removeTicketReceipts, uncommittedBatchPlans } from '../src/workflow/ticket-batch.mjs';
+import { completedPlanIds, removeTicketReceipts, uncommittedBatchPlans, receiptPaths } from '../src/workflow/ticket-batch.mjs';
 import { withFix } from '../src/workflow/gate-error.mjs';
 import { constants, existsSync, statSync } from 'node:fs';
 import { copyFile, lstat, mkdir, open, rename, rmdir, unlink, writeFile } from 'node:fs/promises';
@@ -422,7 +422,7 @@ try {
   if (input.session_directory !== session || input.context?.worktree_ref !== opts['worktree-ref'] || input.context?.parent_execution_id || input.skill === 'workflow-compose') throw new Error('Invalid native stage workspace or input');
   errorContext.stageId = input.context?.stage_id || input.skill;
   const { workflow, stage } = await resolveWorkflowStage({ root, input });
-  const binding = await resolveSkillBinding({ root, skill: input.skill, workflow, stage, workflowBinding: input.context?.workflow_binding || null, executionProvider: input.context?.provider || null, requestedStageBinding: input.context?.requested_stage_binding, batch: (input.context?.plan_ids?.length || 0) > 1 });
+  const binding = await resolveSkillBinding({ root, skill: input.skill, workflow, stage, workflowBinding: input.context?.workflow_binding || null, executionProvider: input.context?.provider || null, requestedStageBinding: input.context?.requested_stage_binding, batch: (input.context?.plan_ids?.length || 0) > 0 });
   if ((input.context?.provider && input.context.provider !== binding.provider) || (input.context?.orchestrator_provider && input.context.orchestrator_provider !== binding.provider) || (input.context?.resume_provider && input.context.resume_provider !== binding.provider)) throw new Error('Execution provider must match the orchestrator and binding');
   const paths = stageExecutionPaths(root, id);
   const planSetId = input.context?.plan_set_id || commandContext.plan_set_id;
@@ -1007,7 +1007,9 @@ try {
     if (input.context?.plan_ids && raw.status === 'completed' && raw.code === 'OK') {
       const done = raw.result?.completed_plan_ids;
       if ((!done?.length && !raw.result?.deferred_tickets?.length) || (done || []).some((plan) => !input.context.plan_ids.includes(plan))) await rejectDraft({ gate: 'ticket_batch_check', stage: input.skill, errors: [{ code: 'COMPLETED_PLAN_IDS_INVALID', message: `result.completed_plan_ids must list the integrated tickets out of ${input.context.plan_ids.join(', ')}` }] });
-      const uncommitted = uncommittedBatchPlans(root, input.context.plan_set_id, done, raw.result?.commit_request?.paths);
+      let uncommitted = uncommittedBatchPlans(root, input.context.plan_set_id, done, raw.result?.commit_request?.paths);
+      // A batch of one without a commit_request (its code already landed, or its BIZ items pass) is judged by the single-ticket credit below.
+      if (input.context.plan_ids.length === 1 && !raw.result?.commit_request) uncommitted = uncommitted.filter((planId) => receiptPaths(root, input.context.plan_set_id, planId));
       const foreign = foreignTicketPaths(root, input.context.plan_set_id, input.context.plan_ids, done, raw.result?.commit_request?.paths);
       if (foreign.length) await rejectDraft({ gate: 'ticket_batch_check', stage: input.skill, errors: [{ code: 'FOREIGN_TICKET_PATHS', message: `commit_request.paths holds files that only tickets outside completed_plan_ids changed: ${foreign.map(({ ticket, paths: list }) => `${ticket} -> ${list.join(', ')}`).join('; ')}` }],
         instruction: 'List each such ticket in result.completed_plan_ids with its checklist evidence in ticket_progress, or remove its paths from commit_request.paths (its work stays in its ticket worktree and checkpoint). Then submit again.' });

@@ -65,7 +65,7 @@ export async function helperBrief(root) {
 
 // Adds prior_code_research (array for one ticket, object by plan_id for a batch) and helper_brief to a tactical-code context.
 export async function addTacticalCodeHints({ root, state, context, planSetId, batch, executionId, session = null }) {
-  const ids = batch.length > 1 ? batch : [context.plan_id];
+  const ids = batch.length ? batch : [context.plan_id];
   // The prerequisites already implemented in HEAD, with their commits: a worker that cannot see them assumes they are missing.
   try {
     const { ticketDependencies, implementedTickets } = await import('./tactical-tickets.mjs');
@@ -84,7 +84,7 @@ export async function addTacticalCodeHints({ root, state, context, planSetId, ba
     if (hints.length) per[planId] = hints;
   }
   if (Object.keys(per).length) {
-    context.prior_code_research = batch.length > 1 ? per : per[ids[0]];
+    context.prior_code_research = batch.length ? per : per[ids[0]];
     context.prior_code_research_note = PRIOR_RESEARCH_NOTE;
   }
   const brief = await helperBrief(root);
@@ -96,7 +96,7 @@ export async function addTacticalCodeHints({ root, state, context, planSetId, ba
       const scope = await readScope({ root, planSetId, planId });
       if (scope) scopes[planId] = scope;
     }
-    if (Object.keys(scopes).length) context.read_scope = batch.length > 1 ? scopes : scopes[ids[0]];
+    if (Object.keys(scopes).length) context.read_scope = batch.length ? scopes : scopes[ids[0]];
   } catch { /* no read_scope */ }
   // An earlier attempt integrated these tickets into the workspace and ended before committing. A fresh ticket worktree
   // starts from HEAD without that work, so re-implementing there only conflicts with it on integration.
@@ -113,9 +113,9 @@ export async function addTacticalCodeHints({ root, state, context, planSetId, ba
     const { readLedger, renderProgress } = await import('./ticket-ledger.mjs');
     const progress = {};
     for (const planId of ids) { const text = planId ? renderProgress(readLedger({ root, planSetId, ticketId: planId })) : ''; if (text) progress[planId] = text; }
-    if (Object.keys(progress).length) { context.ticket_progress_so_far = progress; if (batch.length <= 1) context.ticket_progress_so_far = progress[ids[0]]; }
+    if (Object.keys(progress).length) { context.ticket_progress_so_far = progress; if (!batch.length) context.ticket_progress_so_far = progress[ids[0]]; }
   } catch { /* no ledger */ }
-  if (batch.length > 1 && context.ticket_worktrees) context.ticket_handoffs = await writeTicketHandoffs({ root, context, planSetId, executionId, ids, brief });
+  if (batch.length && context.ticket_worktrees) context.ticket_handoffs = await writeTicketHandoffs({ root, context, planSetId, executionId, ids, brief });
 }
 
 // One self-contained file per batch ticket, with absolute paths only: a ticket sub-agent works in a detached worktree that

@@ -1,0 +1,161 @@
+import './support/trusted-codex-home.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm, writeFile, stat } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES } from '../.harness/src/workflow/worktree-stages.mjs';
+import { codexUserPrompt } from './support/codex-user-prompt.mjs';
+import { consumerWorkflow, SETUP, sourceRoot } from './support/consumer-workflow.mjs';
+import { bindNativeReviewer } from './support/native-reviewer.mjs';
+import { updateProject } from '../.harness/src/installer/update.mjs';
+import { protectLocalInstallArtifacts } from '../.harness/src/installer/local-exclude.mjs';
+import { runDoctor } from '../.harness/src/doctor/doctor.mjs';
+
+const REQUEST = '커뮤니티 게시글 작성 기능을 기존 전술 설계에 따라 구현한다';
+const APPROVAL = '네, 검토한 ticket 계획 그대로 발행하세요';
+const TECHNOLOGY = [
+  '| 항목 | 판정 | 결정·근거 |', '|---|---|---|',
+  '| runtime | SETTLED | Node.js 22.x |',
+  '| language-build | SETTLED | JavaScript ESM, npm |',
+  '| server-api | SETTLED | node:http, node src/server.mjs |',
+  '| ui | NOT_APPLICABLE | 서버 전용 요청 |',
+  '| storage | SETTLED | PostgreSQL 18 |',
+  '| storage-access | SETTLED | pg 8 |',
+  '| migration | SETTLED | psql로 버전 관리 SQL을 적용한다 |',
+  '| transactions | SETTLED | pg PoolClient 단일 트랜잭션 |',
+  '| outbound | NOT_APPLICABLE | 별도 외부 통신이 없다 |',
+  '| unit-test-tool | SETTLED | node:test |',
+  '| unit-test-cli | SETTLED | node --test |',
+].join('\n');
+
+const REQUIREMENTS = `# 요구사항 명세
+
+- 상태: fixed
+
+### BIZ-01 방문자 확인 (SD-01)
+- INV-01: 방문자는 글을 쓸 수 없다
+### BIZ-02 게시글 작성 (SD-02)
+- INV-02: 본문은 1000자 이하다
+- AC-01: 회원이 쓴 글이 목록에 보인다
+`;
+const TACTICAL_DESIGN = `# 전술 설계
+
+## 4. Application Service
+
+| AS | 이름 | 업무 |
+|---|---|---|
+| AS-01 | 방문자 확인 | BIZ-01 |
+| AS-02 | 게시글 작성 | BIZ-02 |
+
+## 6. 컨텍스트 경계
+
+| 상류 BC | 하류 BC | 관계 패턴 | 코드 의존 | 경계 강제 | 데이터 소유·타입 경계 | 근거·출처 |
+|---|---|---|---|---|---|---|
+| 인증 | 커뮤니티 | Customer-Supplier | 상류 공개 API 의존 | import 검사 | 각자 자기 table만 접근 | CONTEXT-MAP.md |
+`;
+const TICKET = (title, bc, biz, rule, needs) => `---
+status: planned
+---
+# ${title}
+
+## 구현 목적
+
+${title}을 구현한다.
+
+## 대상
+
+| 항목 | 내용 |
+|---|---|
+| 컨텍스트(BC) | ${bc} |
+| 업무(BIZ) | ${biz} |
+
+## 소유 규칙과 검증
+
+| 요구 | 내용 | 강제 위치 | 검증 테스트(파일 — 테스트 이름) |
+|---|---|---|---|
+| ${rule} | 규칙 | 값 | test/${biz}.test.mjs — 규칙을 지킨다 |
+
+## 컨텍스트 경계 (tactical-design 6절)
+
+| 상대 컨텍스트 | 방향 | 허용 의존 | 데이터 소유 | 경계 강제 검사 |
+|---|---|---|---|---|
+| 인증 | 하류 | 공개 API | 각자 | test/boundary.test.mjs |
+
+## 의존한 결정
+
+- 기술(technology.md): node --test
+
+## 의존성
+
+${needs ? `선행 ticket: \`${needs}\`.` : '없음'}
+
+## 완료 기준
+
+- 위 표의 테스트가 통과한다.
+`;
+const INDEX = `# Plan set
+
+| ticket | 요약 | 컨텍스트·BIZ | 의존성 |
+|---|---|---|---|
+| [auth-visitor-check](auth-visitor-check.md) | 방문자 확인 | 인증·BIZ-01 | 없음 |
+| [post-write](post-write.md) | 게시글 작성 | 커뮤니티·BIZ-02 | auth-visitor-check |
+`;
+
+async function prepareWorkflow(t) {
+  const flow = await consumerWorkflow(t, REQUEST);
+  const { workspace, planSetId, treeGit } = flow;
+  await writeFile(join(workspace, '.harness/harness.yaml'), `${SETUP}`);
+  const statePath = join(workspace, '.io/runtime/orchestrator/state.json');
+  const state = JSON.parse(await readFile(statePath, 'utf8'));
+  for (const stage of TACTICAL_DESIGN_STAGES) state.stages[stage] = { status: 'completed', code: 'OK', execution_id: `seeded-${stage}`, finished_at: new Date(0).toISOString(), result_ref: `runtime/executions/${stage}/result.json` };
+  state.current_stage = 'workflow-compose';
+  await writeFile(statePath, JSON.stringify(state, null, 2) + '\n');
+  const documents = { [`docs/specs/${planSetId}/requirements.md`]: REQUIREMENTS, [`docs/specs/${planSetId}/tactical-design.md`]: TACTICAL_DESIGN };
+  for (const [path, content] of Object.entries(documents)) { await mkdir(join(workspace, path, '..'), { recursive: true }); await writeFile(join(workspace, path), content); }
+  treeGit('add', 'docs');
+  treeGit('commit', '-qm', 'tactical design fixture');
+  return { ...flow, statePath };
+}
+
+
+async function seed(t, { frontend = false } = {}) {
+  const flow = await prepareWorkflow(t);
+  const { workspace, planSetId, treeGit, statePath } = flow;
+  const state = JSON.parse(await readFile(statePath, 'utf8'));
+  for (const stage of ['interface', 'to-ticket']) state.stages[stage] = { status: 'completed', code: 'OK', execution_id: `seeded-${stage}`, finished_at: new Date(0).toISOString(), result_ref: `runtime/executions/${stage}/result.json` };
+  state.stages['to-ticket'].publication = { status: 'completed', to_ticket_execution_id: 'seeded-to-ticket' };
+  await writeFile(statePath, JSON.stringify(state, null, 2) + '\n');
+  const plans = `docs/plans/${planSetId}`;
+  await mkdir(join(workspace, plans), { recursive: true });
+  const first = TICKET('방문자 확인', '인증', 'BIZ-01', 'INV-01');
+  await writeFile(join(workspace, plans, 'plans.md'), INDEX);
+  await writeFile(join(workspace, plans, 'auth-visitor-check.md'), frontend ? first.replace('status: planned', 'status: planned\nfrontend: true') : first);
+  await writeFile(join(workspace, plans, 'post-write.md'), TICKET('게시글 작성', '커뮤니티', 'BIZ-02', 'INV-02', 'auth-visitor-check'));
+  treeGit('add', 'docs');
+  treeGit('commit', '-qm', 'tickets fixture');
+  return flow;
+}
+
+test('an ordinary single ticket runs as a batch of one with a ticket worktree and the implementer binding', async (t) => {
+  const flow = await seed(t);
+  const begun = await flow.beginStage('tactical-code', { extraArgs: ['--plan', 'auth-visitor-check'] });
+  const { context } = begun.prepared.input;
+  assert.deepEqual(context.plan_ids, ['auth-visitor-check']);
+  assert.deepEqual(Object.keys(context.ticket_worktrees), ['auth-visitor-check']);
+  assert.ok(context.ticket_implementer_binding?.model);
+  await flow.submitStage(begun, { files: { 'src/auth.mjs': 'export const visitor = () => 1;\n' }, commit_request: { message: 'auth', paths: ['src/auth.mjs'] } });
+  const done = flow.finishStage(begun);
+  assert.equal(JSON.parse(done.stdout).status, 'completed', done.stdout);
+});
+
+test('a frontend ticket is not turned into a batch: it still waits for its visual review order', async (t) => {
+  const flow = await seed(t, { frontend: true });
+  const run = spawnSync(process.execPath, [join(flow.workspace, '.harness/scripts/harness-prepare-input.mjs'), '--verbose', '--stage-id', 'tactical-code', '--plan', 'auth-visitor-check'], { cwd: flow.workspace, encoding: 'utf8' });
+  assert.notEqual(run.status, 0);
+  assert.match(run.stdout + run.stderr, /FRONTEND_ORDER/);
+});
