@@ -1172,6 +1172,10 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     if (Object.keys(refresh).length) input.context.ticket_refresh = refresh;
     const ownerGaps = await takeOwnerGaps({ root, planSetId: plan_set_id, ids });
     if (Object.keys(ownerGaps).length) input.context.ticket_dependency_gaps = ownerGaps;
+    // The runner marks the assigned tickets in-progress; the worker never runs the tracker sync (advisory: failures are only recorded).
+    const { syncTicketsInProgress } = await import('./tactical-tracker-sync.mjs');
+    const trackerSync = await syncTicketsInProgress({ root, planSetId: plan_set_id, planIds: ids });
+    if (trackerSync.length) input.context.tracker_sync = trackerSync;
   }
   if (stageId === 'tactical-code') await addTacticalCodeHints({ root, state, context: input.context, planSetId: plan_set_id, batch, executionId: execution_id, session: taskSession }).catch(() => {});
   await validateSkillInput({ root, input });

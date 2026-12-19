@@ -47,13 +47,14 @@ async function assertNewFilesRequested(root, input, paths) {
 }
 
 // Codex sandbox는 어떤 설정으로도 .git 쓰기를 허용하지 않으므로 구현 커밋은 sandbox 밖의 실행기가 맡는다.
-export async function commitStageRequest({ root, rawPath, input }) {
+export async function commitStageRequest({ root, rawPath, input, extraPaths = [] }) {
   const envelope = JSON.parse(await readFile(rawPath, 'utf8'));
   const result = envelope.result;
   const request = result?.commit_request;
   if (!request) return null;
   if (typeof request.message !== 'string' || !request.message.trim()) throw new Error('Commit request needs a message');
   if (!Array.isArray(request.paths) || !request.paths.length || !request.paths.every(validPath)) throw new Error('Commit request paths must be workspace-relative source paths');
+  for (const path of extraPaths) if (!request.paths.includes(path)) request.paths.push(path);
   if (input) await assertNewFilesRequested(root, input, request.paths);
   await git(root, 'add', '--', ...request.paths);
   const staged = (await git(root, 'diff', '--cached', '--name-only', '-z')).split('\0').filter(Boolean);

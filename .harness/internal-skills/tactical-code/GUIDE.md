@@ -11,7 +11,7 @@ model_tier: execution
 
 먼저 ticket 파일 `docs/plans/<plan-set-id>/<plan_id>.md`(`input_refs`의 kind `ticket`)를 끝까지 읽는다. ticket이 구현할 규칙(INV/EX/AC)과 강제 위치, 검증 테스트, 접하는 컨텍스트와 경계 규칙, 의존한 결정, 선행 ticket, 완료 기준을 정한다. 그다음 ticket이 인용한 근거만 읽는다: `docs/specs/<plan-set-id>/tactical-design.md`에서 ticket이 가리킨 모델·Aggregate·Application Service 메서드·인터페이스·메서드별 통합·경계 행, `docs/implementation/<plan-set-id>/`의 인용된 `technology.md`·`api.md`·`data.md`, UI design artifact, `CONTEXT.md`의 용어. 설계 전체나 다른 ticket 문서를 한꺼번에 읽지 않는다. 선행 ticket이 만든 코드는 저장소의 현재 코드로 읽는다. 끝난 뒤 `harness-execution-audit.mjs read-scope`가 읽은 파일을 ticket이 선언한 모듈과 비교해 관찰하므로(차단하지 않는다), ticket에 없는 파일을 읽어야 했다면 그 이유를 결과 summary에 한 줄로 남긴다.
 
-workflow 시작 시점과 현재 `HEAD`, branch, dirty status를 확인하고 사용자의 기존 변경을 보존한다. `harness-workspace-preflight.mjs --for-implementation`을 통과하지 않으면 수정하지 않는다. 편집 전에 ticket을 `in-progress`로 바꾼다: `node .harness/scripts/harness-tracker.mjs sync --root <workspace_root> --ticket <ref> --status in-progress`. `<ref>`는 local-markdown이면 ticket 경로, GitHub mode이면 `harness-context.mjs`의 `plan_tickets`에 있는 이 ticket의 값이다.
+workflow 시작 시점과 현재 `HEAD`, branch, dirty status를 확인하고 사용자의 기존 변경을 보존한다. `harness-workspace-preflight.mjs --for-implementation`을 통과하지 않으면 수정하지 않는다. tracker 상태(in-progress·completed)는 runner가 갱신하므로 `harness-tracker.mjs sync`를 실행하지 않는다.
 
 구현과 단위 검증에 필요한 환경은 프로젝트의 `EXEC.md`와 실제 빌드 설정을 확인하고 준비할 수 있는 부분을 직접 준비한다. 비밀값·승인처럼 사용자만 할 수 있는 작업이나 근거가 없어 결정할 수 없는 항목만 구체적인 이유와 필요한 조치를 전달한다. `.harness/agents/execution.json`은 명시적 사용자 흐름 E2E의 profile이므로 일반 구현·단위 검증을 위해 빈 파일을 만들거나 사용자에게 준비를 요구하지 않는다. E2E를 실제로 준비할 때는 해당 profile과 실행 조건을 검증한다.
 
@@ -56,13 +56,13 @@ workflow 시작 시점과 현재 `HEAD`, branch, dirty status를 확인하고 �
 - 하위 에이전트에게는 `context.ticket_handoffs`의 자기 ticket 파일 절대 경로 하나만 전달하고 그 파일을 끝까지 읽게 한다. 그 파일에 worktree·ticket·설계 문서·GUIDE의 절대 경로와 규칙이 모두 있다. 코드와 테스트는 자기 worktree 안에서만 바꾼다. 설치 의존성처럼 Git에 없는 파일은 worktree에 없으므로 거기서 실행할 수 없는 검증은 통합 뒤로 미룬다. tracker 갱신과 git 명령(읽기 제외)은 하지 않는다.
 - 끝난 ticket을 하나씩 통합한다: `node .harness/scripts/harness-ticket-integrate.mjs --root <workspace_root> --worktree <ticket worktree>`. `conflict`면 그 ticket은 아무것도 반영되지 않는다. 통합한 뒤 main workspace에서 그 ticket의 테스트와 기존 테스트를 실행한다. 실패를 고칠 수 없으면 그 ticket이 반영한 변경만 되돌리고 이번 묶음에서 제외한다. 다른 ticket과 사용자의 기존 변경은 보존한다.
 - 재개한 실행에서 이미 main workspace에 통합된 변경은 거기서 바로 고치고 검증하며, 다시 통합할 필요가 없다.
-- 구현 실패·충돌·검증 실패 ticket은 빼고 나머지를 계속한다. 빠진 ticket은 tracker를 `completed`로 바꾸지 않으며 다음 실행에서 다시 배정된다. 이유를 summary에 남긴다.
-- tracker 상태는 ticket별로 갱신한다. `result.completed_plan_ids`에는 통합·검증되어 `commit_request`에 담긴 plan ID만 넣는다. 통합 script가 돌려준 `paths` 중 변경이 남은 것은 모두 `commit_request.paths`에 있어야 하며, 실행기가 이를 확인한다. `commit_request`는 묶음 전체에 한 개이고 message는 `tactical-code: <plan-set-id>/<plan-id>,<plan-id>` 형식이다.
+- 구현 실패·충돌·검증 실패 ticket은 빼고 나머지를 계속한다. 빠진 ticket은 `completed`로 기록되지 않으며 다음 실행에서 다시 배정된다. 이유를 summary에 남긴다.
+- tracker 상태는 runner가 ticket별로 갱신한다. `result.completed_plan_ids`에는 통합·검증되어 `commit_request`에 담긴 plan ID만 넣는다. 통합 script가 돌려준 `paths` 중 변경이 남은 것은 모두 `commit_request.paths`에 있어야 하며, 실행기가 이를 확인한다. `commit_request`는 묶음 전체에 한 개이고 message는 `tactical-code: <plan-set-id>/<plan-id>,<plan-id>` 형식이다.
 - 하위 에이전트가 구현하지 않고 끝낸 ticket은 위의 직접 구현과 같이 배치 worker가 직접 구현한다. 하위 에이전트가 멈췄다고 보고한 것만으로는 blocker가 아니다. 하나라도 성공하면 `completed/OK`, 여전히 끝나지 않은 ticket은 `owner_stage`·`owner_ticket`·`dependency_gap`을 밝힌 `blocked`로만 반환한다.
 
 ## 종료
 
-테스트와 `필요한 비테스트 검증`이 통과한 뒤에만 ticket을 `completed`로 바꾼다(`harness-tracker.mjs sync ... --status completed`). local-markdown mode는 이 명령이 ticket 파일의 `status`를 바꾸므로 그 파일을 commit 경로에 포함한다. GitHub mode는 외부 상태만 바뀐다.
+테스트와 `필요한 비테스트 검증`이 통과한 뒤에만 ticket을 완료로 보고한다. completed 상태는 runner가 tracker에 기록하고 local ticket 파일도 runner가 commit에 포함한다.
 
 코드·테스트 변경을 정확한 `commit_request: {message, paths}`로 반환한다. message는 `tactical-code: <plan-set-id>/<plan-id>`로 시작하고 한 ticket의 변경만 담는다. `git add`와 `git commit`은 하지 않는다. `git status --short`, 실행한 명령과 결과, 생략한 검증을 보고한다. 성공은 `action_required/REVIEW_REQUIRED`가 아니라 `completed/OK`이며 ticket의 완료 기준과 모든 테스트가 통과한 경우만이다. 남은 질문·외부 환경·결정 blocker는 성공으로 표시하지 않는다. ticket의 `소유 규칙과 검증` 표가 파일과 테스트 이름으로 지목한 테스트가 commit 뒤 저장소에 없으면 runner가 `ticket_checklist_check(체크리스트: 지정 테스트·AS 파일을 `result.ticket_progress`에 보고하고, 바깥 막힘은 `result.deferred_tickets`에 적는다)`로 완료를 거부한다. 테스트를 쓰거나, ticket이 틀렸으면 `owner_stage: to-ticket`로 blocked를 반환한다.
 

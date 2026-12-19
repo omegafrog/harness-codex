@@ -1051,7 +1051,12 @@ try {
         await rejectDraft({ gate: 'ticket_checklist_check', stage: input.skill, errors: [{ code: 'TICKET_ITEMS_REMAINING', message }], instruction });
       }
     }
-    const committed = await commitStageRequest({ root, rawPath: paths.files.raw, input }).catch((error) => {
+    // The runner marks finished tickets completed. local-markdown rewrites the ticket file, which lands in the same commit; GitHub follows the commit. Advisory.
+    const finishedTickets = input.skill === 'tactical-code' && planSetId && raw.status === 'completed' && raw.code === 'OK' && ticketDecisions
+      ? ticketDecisions.filter((d) => d.ok && !d.deferred).map((d) => d.ticket) : [];
+    const { syncTicketsCompleted } = await import('../../.harness/src/workflow/tactical-tracker-sync.mjs');
+    const localSync = finishedTickets.length ? await syncTicketsCompleted({ root, planSetId, planIds: finishedTickets, local: true }) : { problems: [], paths: [] };
+    const committed = await commitStageRequest({ root, rawPath: paths.files.raw, input, extraPaths: localSync.paths }).catch((error) => {
       if (!error.omittedFiles) throw error;
       return rejectDraft({ gate: 'commit_request_completeness_check', stage: input.skill, errors: [{ code: 'UNCOMMITTED_NEW_FILES', message: error.message }],
         instruction: `${error.message} Then submit again.` });
@@ -1061,6 +1066,10 @@ try {
       if (ticketDecisions) {
         const { completeTicket } = await import('../../.harness/src/workflow/ticket-ledger.mjs');
         for (const decision of ticketDecisions) if (decision.ok && !decision.deferred) completeTicket({ root, planSetId, ticketId: decision.ticket });
+        if (finishedTickets.length) {
+          const remote = await syncTicketsCompleted({ root, planSetId, planIds: finishedTickets, local: false });
+          for (const problem of [...localSync.problems, ...remote.problems]) process.stderr.write(`tracker sync warning: ${JSON.stringify(problem)}\n`);
+        }
       }
     }
     const resultCommand = [process.execPath, join(root, '.harness/scripts/harness-result.mjs'), '--root', root, '--worktree-ref', opts['worktree-ref'], '--execution-id', id, '--source', paths.refs.raw];

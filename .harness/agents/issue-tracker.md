@@ -6,7 +6,7 @@
 
 - `github` mode는 GitHub Issue와 설정된 GitHub Project만 사용한다.
 - `local-markdown` mode는 설정된 로컬 ticket 파일만 사용한다.
-- 선택하지 않은 configured tracker에는 ticket, 상태, 의존성을 기록하거나 갱신하지 않는다. `to-ticket` 뒤 runner 발행 단계가 선택한 tracker에 ticket을 발행하고, `tactical-code`와 `implement`는 lifecycle 상태를 `harness-tracker.mjs sync`로 갱신한다.
+- 선택하지 않은 configured tracker에는 ticket, 상태, 의존성을 기록하거나 갱신하지 않는다. `to-ticket` 뒤 runner 발행 단계가 선택한 tracker에 ticket을 발행하고, `tactical-code`는 runner가, `implement`는 worker가 lifecycle 상태를 `harness-tracker.mjs sync`로 갱신한다.
 
 ## 관리 규칙
 

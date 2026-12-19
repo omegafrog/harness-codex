@@ -452,18 +452,19 @@ async function ticketFlow(t, { batch = false } = {}) {
   const context = () => JSON.parse(execFileSync(process.execPath, [join(workspace, '.harness/scripts/harness-context.mjs')], { cwd: workspace, encoding: 'utf8' }));
   assert.deepEqual(context().ready_tickets, [{ plan_id: 'auth-visitor-check', depends_on: [] }]);
 
-  // The stage marks the ticket completed with the installed tracker command, which rewrites the local ticket's status.
+  // The worker's sync is a runner_owned no-op; the runner marks the ticket completed at finish and commits the rewritten file.
   const implementTicket = async (begun, ticket, files, summary) => {
     const sync = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-tracker.mjs'), 'sync', '--root', workspace, '--ticket', `${plans}/${ticket}.md`, '--status', 'completed'], { cwd: workspace, encoding: 'utf8', env: { ...process.env, HARNESS_STAGE_EXECUTION_ID: begun.prepared.input.execution_id } });
     assert.equal(sync.status, 0, sync.stderr || sync.stdout);
-    const paths = [...Object.keys(files), `${plans}/${ticket}.md`];
+    assert.equal(JSON.parse(sync.stdout).reason, 'runner_owned', 'inside tactical-code the worker never syncs; the runner does');
+    const paths = Object.keys(files);
     await submitStage(begun, { files, summary, commit_request: { message: `tactical-code: ${planSetId}/${ticket}`, paths }, resultExtra: { ticket_progress: [{ ticket, item: 'as:AS-01', state: 'done', files: Object.keys(files) }] } });
     const head = treeGit('rev-parse', 'HEAD').trim();
     const done = JSON.parse(finishStage(begun).stdout);
     assert.equal(done.status, 'completed', JSON.stringify(done));
     assert.notEqual(treeGit('rev-parse', 'HEAD').trim(), head);
     assert.equal(treeGit('log', '-1', '--format=%s').trim(), `tactical-code: ${planSetId}/${ticket}`, 'one commit per ticket');
-    assert.deepEqual(treeGit('show', '--name-only', '--format=', 'HEAD').trim().split('\n').sort(), [...paths].sort());
+    assert.deepEqual(treeGit('show', '--name-only', '--format=', 'HEAD').trim().split('\n').sort(), [...paths, `${plans}/${ticket}.md`].sort(), 'the runner commits the ticket file it marked completed');
   };
   const startTicket = async (ticket, extraArgs = ['--plan', ticket]) => {
     const begun = await beginStage('tactical-code', { extraArgs });

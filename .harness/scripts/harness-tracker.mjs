@@ -23,6 +23,14 @@ try {
     const planId = stage?.plan_ids?.join(',') || stage?.plan_id;
     if (planId && ['check', 'sync'].includes(command)) options.expected_plan_id = `${context.plan_set_id}:${planId}`;
   }
+  if (command === 'sync' && process.env.HARNESS_STAGE_EXECUTION_ID) {
+    const { readExecutionInput } = await import(new URL('../../.harness/src/workflow/stage-runtime.mjs', import.meta.url).href);
+    const stageInput = await readExecutionInput({ root: context.root, execution_id: process.env.HARNESS_STAGE_EXECUTION_ID }).catch(() => null);
+    if (stageInput?.skill === 'tactical-code') {
+      process.stdout.write(`${JSON.stringify({ status: 'pass', reason: 'runner_owned', note: 'The runner syncs tracker status for tactical-code tickets; do not run sync.' }, null, 2)}\n`);
+      process.exit(0);
+    }
+  }
   if (command === 'dependencies') {
     // The plan comes from the stage's own input, never from a typed ID.
     let planId = options.plan;
