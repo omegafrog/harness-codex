@@ -17,7 +17,7 @@ export function continuation(event) {
   if (stage.native_agent_id) {
     // A bound worker with no submitted result is still working: ending the turn here abandons it.
     if (read(join(event.cwd, '.io/runtime/executions', stage.execution_id, 'result.json'))) return null;
-    return { decision: 'block', reason: 'The stage worker is still running and has not submitted a result. Do not send a status message. Call wait_agent for it and keep waiting on timeout; when it finishes run node .harness/scripts/harness.mjs next and follow the returned kind.' };
+    return { decision: 'block', reason: 'The stage has no submitted result yet. Do not send a status message. Run node .harness/scripts/harness.mjs next and follow the returned kind: it says wait while the worker is still running, and relaunches the stage when the worker ended without a result.' };
   }
   let rows;
   try { rows = readFileSync(event.transcript_path, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)); } catch { return null; }

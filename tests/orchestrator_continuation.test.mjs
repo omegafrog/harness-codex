@@ -21,7 +21,7 @@ test('continues only an unbound stage launched after a direct worker returned in
   assert.equal(continuation({ ...event, session_id: 'other' }), null);
   assert.equal(continuation({ ...event, turn_id: 'other' }), null);
   state.stages.requirements.native_agent_id = '/root/worker'; save();
-  assert.match(continuation(event)?.reason, /wait_agent/);
+  assert.match(continuation(event)?.reason, /harness\.mjs next[\s\S]*relaunches the stage when the worker ended without a result/);
   mkdirSync(join(root, '.io/runtime/executions/requirements-1'), { recursive: true });
   writeFileSync(join(root, '.io/runtime/executions/requirements-1/result.json'), '{}');
   assert.equal(continuation(event), null);
