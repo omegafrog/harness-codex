@@ -891,7 +891,12 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     const producedNothing = (sessionDirectory, ref) => readSkillSessionJson({ root, session_directory: sessionDirectory, path: ref })
       .then((stored) => { const artifacts = stored?.result?.artifacts ?? stored?.artifacts; return stored?.status === 'failed' && Array.isArray(artifacts) && artifacts.length === 0; }, () => false);
     const emptyFailure = !crossStageRevision && previous?.status === 'failed' && previous.result_ref && await producedNothing(previous.result_session_directory || taskSession, previous.result_ref);
-    const priorResult = emptyFailure ? null : crossStageRevision ? transition.result_ref : previous.result_ref || (interrupted ? previousInput?.context?.previous_result_ref : null);
+    // ADR-017 D2: a tactical-code ticket carries its progress in the runner ledger ("Progress so far"); a blocked or failed
+    // attempt's result is not carried, because workers copied its stale blocker instead of checking the current state.
+    const noEvidence = (sessionDirectory, ref) => readSkillSessionJson({ root, session_directory: sessionDirectory, path: ref })
+      .then((stored) => stageId === 'tactical-code' && ['blocked', 'failed'].includes(stored?.status), () => false);
+    const staleTicketBlock = !crossStageRevision && stageId === 'tactical-code' && ['blocked', 'failed'].includes(previous?.status);
+    const priorResult = emptyFailure || staleTicketBlock ? null : crossStageRevision ? transition.result_ref : previous.result_ref || (interrupted ? previousInput?.context?.previous_result_ref : null);
     if (previousInput) {
       const previousPath = (await findExecutionInput(root, previous.execution_id)).path;
       // The earlier attempts' own input and result refs are not carried again: this attempt names only its direct predecessor,
@@ -899,7 +904,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       const inherited = [];
       for (const ref of previousInput.input_refs) {
         if (ref?.kind === 'previous_execution_input') continue;
-        if (ref?.kind === 'previous_execution_result' && ref.base === 'session' && await producedNothing(taskSession, ref.path)) continue;
+        if (ref?.kind === 'previous_execution_result' && ref.base === 'session' && (await producedNothing(taskSession, ref.path) || await noEvidence(taskSession, ref.path))) continue;
         inherited.push(ref);
       }
       input_refs.push(...inherited, { base: 'session', path: previousPath.slice('.io/'.length), kind: 'previous_execution_input' });
