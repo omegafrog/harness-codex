@@ -828,7 +828,7 @@ function reopenOwner(stageId, entry, result) {
   if (entry?.status !== 'blocked' || entry.code !== 'DEPENDENCY_INCOMPLETE' || !entry.execution_id) return null;
   const named = result?.owner_stage;
   if (typeof named !== 'string' || !named) return null;
-  const owner = canonicalStageId(named);
+  let owner = canonicalStageId(named);
   if (owner === FRONTEND_DESIGN_OWNER || named === FRONTEND_DESIGN_OWNER) return null;
   const dependencyTicket = owner === 'tactical-code' && canonicalStageId(stageId) === owner;
   if (!dependencyTicket && !ownerStageChoices(canonicalStageId(stageId)).includes(owner)) return null;
@@ -881,7 +881,10 @@ function deferDesignGap(entry, result, owner) {
     const planId = planSetId ? planOfExecution(root, entry.execution_id) : null;
     if (!planId) return null;
     const gap = (typeof result?.dependency_gap === 'string' && result.dependency_gap.trim()) || result?.summary || '';
-    const gaps = recordDeferredGap(root, planSetId, { plan_id: planId, owner_stage: owner, gap, execution_id: entry.execution_id, result_ref: entry.result_ref, result_session_directory: entry.result_session_directory });
+    const recorded = recordDeferredGap(root, planSetId, { plan_id: planId, owner_stage: owner, gap, execution_id: entry.execution_id, result_ref: entry.result_ref, result_session_directory: entry.result_session_directory });
+    // A deferred handback the current rules reject (or whose ticket was completed since) is not carried to the owner.
+    const gaps = recorded.filter((item) => item.execution_id === entry.execution_id || !staleDesignHandback(item));
+    if (!gaps.length) return null;
     if (readyTicketOf(readState())) return { launch: true };
     const order = ownerStageChoices('tactical-code');
     const earliest = gaps.map((item) => canonicalStageId(item.owner_stage)).filter((id) => order.includes(id)).sort((a, b) => order.indexOf(a) - order.indexOf(b))[0] ?? owner;

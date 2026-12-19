@@ -30,6 +30,18 @@ export function recordDeferredGap(root, planSetId, item) {
   return all[planSetId];
 }
 
+// A ticket that was completed after its gap was deferred no longer carries that gap to the owner.
+export function dropDeferredGap(root, planSetId, planId) {
+  try {
+    const all = readDeferredGaps(root);
+    const list = all[planSetId];
+    if (!Array.isArray(list) || !list.some((entry) => entry.plan_id === planId)) return;
+    const kept = list.filter((entry) => entry.plan_id !== planId);
+    if (kept.length) all[planSetId] = kept; else delete all[planSetId];
+    writeDeferredGaps(root, all);
+  } catch { /* unreadable: nothing to drop */ }
+}
+
 export function clearDeferredGaps(root, planSetId) {
   const all = readDeferredGaps(root);
   if (!(planSetId in all)) return;

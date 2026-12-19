@@ -1090,7 +1090,8 @@ try {
       removeTicketReceipts(root, input.context?.plan_set_id, completedPlanIds(input, raw.result));
       if (ticketDecisions) {
         const { completeTicket } = await import('../../.harness/src/workflow/ticket-ledger.mjs');
-        for (const decision of ticketDecisions) if (decision.ok && !decision.deferred) completeTicket({ root, planSetId, ticketId: decision.ticket });
+        const { dropDeferredGap } = await import('../../.harness/src/workflow/deferred-design-gaps.mjs');
+        for (const decision of ticketDecisions) if (decision.ok && !decision.deferred) { completeTicket({ root, planSetId, ticketId: decision.ticket }); dropDeferredGap(root, planSetId, decision.ticket); }
         if (finishedTickets.length) {
           const remote = await syncTicketsCompleted({ root, planSetId, planIds: finishedTickets, local: false });
           for (const problem of [...localSync.problems, ...remote.problems]) process.stderr.write(`tracker sync warning: ${JSON.stringify(problem)}\n`);
