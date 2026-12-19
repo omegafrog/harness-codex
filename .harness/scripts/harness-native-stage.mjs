@@ -1043,14 +1043,20 @@ try {
       }
       if (!credited) {
         const decision = (ticketDecisions || []).find((d) => d.ticket === ticketId);
-        if (decision?.ok && !decision.deferred) {
-          const { landedPaths } = await import('../../.harness/src/workflow/ticket-ledger.mjs');
-          const landed = landedPaths({ root, planSetId, ticketId });
+        const { landedPaths } = await import('../../.harness/src/workflow/ticket-ledger.mjs');
+        const landed = landedPaths({ root, planSetId, ticketId });
+        if (landed.length && decision?.ok && !decision.deferred) {
           const staged = spawnSync('git', ['diff', '--cached', '--quiet'], { cwd: root }).status !== 0;
-          if (landed.length && !staged) {
+          if (!staged) {
             const shas = [...new Set(landed.map((path) => spawnSync('git', ['log', '-1', '--format=%H', 'HEAD', '--', path], { cwd: root, encoding: 'utf8' }).stdout.trim()).filter(Boolean))];
             landedCredit = { message: `tactical-code: ${planSetId}/${ticketId}`, body: `Credits ${ticketId}: its changes already landed in ${shas.join(', ')}` };
           }
+        } else if (landed.length && decision && !decision.ok) {
+          // The ticket's work is already committed; what is missing is the checklist evidence, not a commit.
+          const { checklistRejection } = await import('../../.harness/src/workflow/ticket-checklist.mjs');
+          const { message, instruction } = checklistRejection([decision]);
+          await rejectDraft({ gate: 'ticket_checklist_check', stage: input.skill, errors: [{ code: 'TICKET_ITEMS_REMAINING', message }],
+            instruction: `The code of ${ticketId} is already committed in HEAD (${landed.join(', ')}); do not rewrite it and do not send commit_request. Verify it with the ticket's tests, then report each remaining item in result.ticket_progress (ticket, item, state done, files from that list) and return completed. The runner credits the ticket to the commit that holds it. ${instruction}` });
         }
       }
       if (!credited && !landedCredit) {

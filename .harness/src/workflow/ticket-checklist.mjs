@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { namedTests, testFileProblems } from './ticket-test-check.mjs';
@@ -8,13 +9,27 @@ import { readTicketsJson } from './tickets-json.mjs';
 // Everything here is structural; summary prose is never read.
 
 const AS_ID = /\bAS-\d+\b/g;
+function trackedByName(root, name) {
+  try {
+    const found = execFileSync('git', ['ls-files', '--', `*/${name}`, name], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split('\n').filter(Boolean);
+    return found.length === 1 ? found[0] : null;
+  } catch { return null; }
+}
 const inside = (path, base) => path === base || path.startsWith(`${base.replace(/\/$/, '')}/`);
 
 export async function ticketChecklist({ root, planSetId, planId }) {
   const items = [];
   const ticketPath = join(root, 'docs/plans', planSetId, `${planId}.md`);
   const text = existsSync(ticketPath) ? readFileSync(ticketPath, 'utf8') : '';
-  for (const { file, names } of namedTests(text)) items.push({ id: `test:${file}`, kind: 'test', file, names });
+  // A ticket may name a test file without its directory; it resolves to the one tracked file of that name. One item per file.
+  const tests = new Map();
+  for (const { file: named, names } of namedTests(text)) {
+    const file = named.includes('/') ? named : (trackedByName(root, named) ?? named);
+    const known = tests.get(file);
+    if (known) known.names = [...new Set([...known.names, ...names])];
+    else tests.set(file, { id: `test:${file}`, kind: 'test', file, names: [...names] });
+  }
+  items.push(...tests.values());
   const json = await readTicketsJson(root, planSetId).catch(() => null);
   const entry = json?.tickets?.find((t) => t.id === planId);
   let asIds = Array.isArray(entry?.application_services) ? entry.application_services : null;
