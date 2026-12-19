@@ -29,6 +29,7 @@ import { sessionOutputPath } from '../src/workflow/session-output.mjs';
 import { canRetryLegacyPreflight } from '../src/workflow/preflight-recovery.mjs';
 import { parseWorkflowTimingOptions, recordWorkflowUserWait, setWorkflowTimingPreference, startWorkflowSpan } from '../src/observability/workflow-timing.mjs';
 import { QUICK_FIX_STAGE, isQuickFixRequest, quickFixNeedsFullFlow, quickFixOutcome } from '../src/workflow/quick-fix.mjs';
+import { continuationText, evaluateAttempt, mayContinueWorker, recordContinuation } from '../src/workflow/tactical-progress.mjs';
 import { orchestratorCapabilities } from '../src/workflow/orchestrator-capabilities.mjs';
 
 const USAGE = `Usage: node .harness/scripts/harness.mjs next [--review | --take-over | --transfer-owner | --cancel-current | --cancel-execution <execution-id> | --request '<verbatim>' [--plan-set-id <slug>]] | reply --text '<verbatim>' (--intent approve|recommended|unblock|ui_apply|ui_hold | --choices '[{"question_id":"<id>","option_id":"<id>"}]') | reply --revise-text '<verbatim>' --revise-stage <stage-id>`;
@@ -225,9 +226,11 @@ function finishRefusalOf(finished) {
   return null;
 }
 
-function relaunchAfterGate(stageId, executionId, out) {
+async function relaunchAfterGate(stageId, executionId, out) {
   const repairs = readJson(gateRepairsPath) || {};
-  const count = (repairs[stageId] || 0) + 1;
+  // D4: a rejected tactical-code attempt that made progress does not consume the gate-repair budget.
+  const attempt = await tacticalAttemptOf(stageId, readState()?.stages?.[stageId] ?? { execution_id: executionId });
+  const count = attempt?.capped ? MAX_WORKER_REPAIRS + 1 : attempt?.progress ? 1 : (repairs[stageId] || 0) + 1;
   const summary = gateSummary(out);
   if (count > MAX_WORKER_REPAIRS) {
     logFailureDetail(root, { code: 'GATE_REPAIR_EXHAUSTED', stage_id: stageId, summary });
@@ -235,7 +238,7 @@ function relaunchAfterGate(stageId, executionId, out) {
   }
   const failed = native(['fail', '--execution-id', executionId, '--reason', `gate rejected: ${summary}`]);
   if (!failed.ok && readState()?.stages?.[stageId]?.status === 'running') return recover('GATE_RELAUNCH_FAILED', `${stageId}'s rejected execution could not be closed: ${failed.out?.message || failed.error}`);
-  writeJson(gateRepairsPath, { ...repairs, [stageId]: count });
+  writeJson(gateRepairsPath, { ...repairs, [stageId]: attempt?.progress ? 0 : count });
   const feedback = `The previous attempt of this stage was rejected by the Harness gate: ${summary}${out.feedback_path ? ` The persisted rejection is in ${out.feedback_path}; read it and correct every finding before returning.` : ''}`;
   return launch(stageId, ['--feedback', feedback]);
 }
@@ -360,10 +363,39 @@ export const NOTHING_DONE_FEEDBACK = 'The previous attempt stopped before doing 
 // Failed results are execution failures, not approval questions. Preserve their evidence and retry with bounded feedback.
 export const TACTICAL_RETRY_HINT = ' If required verification is blocked by preserved uncommitted changes outside this ticket that reference missing types, follow the tactical-code GUIDE rule: hand back to the owning ticket (blocked/DEPENDENCY_INCOMPLETE) instead of failing again.';
 const retryHint = (stageId) => canonicalStageId(stageId) === 'tactical-code' ? TACTICAL_RETRY_HINT : '';
-function retryFailedResult(stageId, entry, explicitResume = false) {
+// ADR-017 D4: evaluates a failed or rejected tactical-code attempt structurally (ledger, checkpoint, ticket commit); null for other stages.
+async function tacticalAttemptOf(stageId, entry, resultCommit = null) {
+  if (canonicalStageId(stageId) !== 'tactical-code') return null;
+  const input = await readExecutionInput({ root, execution_id: entry.execution_id }).catch(() => null);
+  const planSetId = input?.context?.plan_set_id, ticketId = input?.context?.plan_id;
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(planSetId || '') || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(ticketId || '')) return null;
+  try { return { ...evaluateAttempt({ root, planSetId, ticketId, resultCommit, agentId: entry.native_agent_id ?? null }), planSetId, ticketId }; } catch { return null; }
+}
+
+// ADR-017 D3: a progressing attempt continues in the same bound worker. The new execution is bound to that worker and the
+// orchestrator sends it the assignment with followup_task instead of spawning; a dead worker or an exhausted continuation budget spawns fresh.
+async function continueBoundWorker(stageId, entry, resumed, attempt) {
+  const agentId = entry.native_agent_id;
+  if (resumed.kind !== 'spawn' || (resumed.stage_id ?? stageId) !== stageId || !attempt || !mayContinueWorker(attempt, agentId)) return resumed;
+  const state = readState();
+  const port = await loadRecoveryPort(state?.orchestrator_provider);
+  if (!port?.failedWorker) return resumed;
+  if (await port.failedWorker({ root, state, entry }).catch(() => ({ dead: true }))) return resumed;
+  const bound = native(['bind', '--execution-id', resumed.execution_id, '--agent-id', agentId]);
+  const assignmentPath = join(io, 'runtime/executions', resumed.execution_id, 'assignment.md');
+  if (!bound.ok || !bound.out?.receive_command || !existsSync(assignmentPath)) return resumed;
+  recordContinuation({ root, key: attempt.key, agentId });
+  return workerReturn({ stage_id: stageId, execution_id: resumed.execution_id, agent_id: agentId, assignment_path: assignmentPath, receive_command: bound.out.receive_command,
+    progress: continuationText({ root, planSetId: attempt.planSetId, ticketId: attempt.ticketId }),
+    instruction: 'The previous attempt made progress, so continue in this same worker: do not spawn another. Send this worker the exact assignment_path, receive_command and the progress text with followup_task, then wait and run next again. The worker must not redo the done items.' });
+}
+
+async function retryFailedResult(stageId, entry, explicitResume = false) {
   const repairs = readJson(repairsPath) || {};
-  const count = (repairs[stageId] || 0) + 1;
   const stored = readJson(entry.result_ref ? resolve(entry.result_session_directory || io, entry.result_ref) : '');
+  // D4: an attempt that made progress does not consume the budget; the absolute per-ticket cap still ends in an ask.
+  const attempt = await tacticalAttemptOf(stageId, entry, stored?.result?.commit_sha ?? stored?.commit_sha ?? null);
+  const count = attempt?.capped ? MAX_WORKER_REPAIRS + 1 : attempt?.progress ? 1 : (repairs[stageId] || 0) + 1;
   const detail = String(stored?.result?.summary || stored?.summary || entry.reason || entry.code).replace(/\s+/g, ' ').slice(0, 900);
   if (!explicitResume && count > MAX_WORKER_REPAIRS) return { kind: 'recover', code: 'WORKER_FAILED', stage_id: stageId, execution_id: entry.execution_id, reason: `${stageId} failed after ${MAX_WORKER_REPAIRS} retries. Last: ${detail}`, next: 'Report the failure and its evidence in Korean; there is no approval question. Do not ask the user for a command. When the user then asks to continue or resume (judge the intent yourself; ask only if unclear), run `node .harness/scripts/harness.mjs next --take-over` yourself: it relaunches this stage with a fresh retry budget.' };
   // A worker that stopped without producing anything left no finding to repair: quoting its excuse only teaches the next
@@ -373,8 +405,8 @@ function retryFailedResult(stageId, entry, explicitResume = false) {
   const feedback = nothingDone ? NOTHING_DONE_FEEDBACK : `The previous execution failed: ${detail}. Inspect its recorded result and repair the cause before returning.${retryHint(stageId)}`;
   const resumed = launch(stageId, ['--feedback', feedback]);
   // A launch that turned into a design revalidation spawned another stage: it is not a retry of this one.
-  if (resumed.kind === 'spawn' && (resumed.stage_id ?? stageId) === stageId) writeJson(repairsPath, { ...readJson(repairsPath), [stageId]: explicitResume ? 0 : count });
-  return resumed;
+  if (resumed.kind === 'spawn' && (resumed.stage_id ?? stageId) === stageId) writeJson(repairsPath, { ...readJson(repairsPath), [stageId]: explicitResume || attempt?.progress ? 0 : count });
+  return continueBoundWorker(stageId, entry, resumed, attempt);
 }
 
 import { isRevisionCode, revisionAllowed } from '../src/workflow/revision-codes.mjs';

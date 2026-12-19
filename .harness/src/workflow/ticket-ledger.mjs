@@ -160,7 +160,7 @@ export async function recordTicketFinish({ root, planSetId, input, raw, executio
     let landed = [];
     try { landed = landedPaths({ root, planSetId, ticketId: planId }); changedPaths = [...changedPaths, ...landed]; } catch { /* no ledger */ }
     const deferred = deferredList.find((entry) => entry?.ticket === planId);
-    const items = completed || !deferred ? await evaluateChecklist({ root, planSetId, planId, progress: raw.result?.ticket_progress, changedPaths, ownModules }).catch(() => []) : [];
+    const items = completed || !deferred ? await evaluateChecklist({ root, planSetId, planId, progress: raw.result?.ticket_progress, changedPaths, ownModules, claimed: completed }).catch(() => []) : [];
     const decision = ticketDecision({ ticket: planId, completed, deferred, items });
     decisions.push(decision);
     try {

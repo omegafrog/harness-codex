@@ -43,7 +43,7 @@ export async function ticketChecklist({ root, planSetId, planId }) {
   return { ticket: planId, items };
 }
 
-export async function evaluateChecklist({ root, planSetId, planId, progress = [], changedPaths = [], ownModules = null }) {
+export async function evaluateChecklist({ root, planSetId, planId, progress = [], changedPaths = [], ownModules = null, claimed = true }) {
   const { items } = await ticketChecklist({ root, planSetId, planId });
   const reports = (Array.isArray(progress) ? progress : []).filter((entry) => entry?.ticket === planId);
   const evaluated = items.filter((item) => item.kind !== 'done_when').map((item) => {
@@ -54,9 +54,10 @@ export async function evaluateChecklist({ root, planSetId, planId, progress = []
     const report = reports.find((entry) => entry.item === item.id && entry.state === 'done');
     const files = Array.isArray(report?.files) ? report.files : [];
     if (!files.length) {
-      // Workers kept leaving ticket_progress empty after implementing; the ticket's own changed files (this run's changes and
-      // its work already in HEAD) inside its own modules are the runner's evidence. Without any, the item stays remaining.
-      const own = changedPaths.filter((path) => !ownModules?.length || ownModules.some((module) => inside(path, module)));
+      // Workers kept leaving ticket_progress empty after implementing; for a ticket the run claims completed, the ticket's own
+      // changed files (this run's changes and its work already in HEAD) inside its own modules are the runner's evidence.
+      // An unclaimed (partial) run gets no such credit, so the ledger never shows its unfinished items as done.
+      const own = claimed ? changedPaths.filter((path) => !ownModules?.length || ownModules.some((module) => inside(path, module))) : [];
       if (own.length) return { ...item, state: 'done', evidence: `ticket changes: ${[...new Set(own)].join(', ')}` };
       return { ...item, state: 'remaining', missing: 'no result.ticket_progress entry with state done and files for this AS, and the ticket changed no file in its own modules' };
     }

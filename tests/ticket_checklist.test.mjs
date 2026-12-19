@@ -38,7 +38,9 @@ test('as items need reported files that changed inside own modules; done_when fo
   // Without a ticket_progress report the ticket's own changed files are the evidence; with none, the item stays remaining.
   assert.deepEqual(state(await run([], ['src/a.mjs'], ['src'])), { 'test:tests/a.test.mjs': 'done', 'as:AS-1': 'done', 'done_when:1': 'done' });
   assert.deepEqual(state(await run([], ['lib/b.mjs'], ['src'])), { 'test:tests/a.test.mjs': 'done', 'as:AS-1': 'remaining', 'done_when:1': 'remaining' });
-  assert.deepEqual(state(await run([], [], null)), { 'test:tests/a.test.mjs': 'done', 'as:AS-1': 'remaining', 'done_when:1': 'remaining' });
+  const partial = await evaluateChecklist({ ...base(root), progress: [], changedPaths: ['src/a.mjs'], ownModules: ['src'], claimed: false });
+  assert.equal(partial.find((i) => i.id === 'as:AS-1').state, 'remaining');
+  assert.deepEqual(state(await run([], [], null)),{ 'test:tests/a.test.mjs': 'done', 'as:AS-1': 'remaining', 'done_when:1': 'remaining' });
   const ok = { ticket: 'T1', item: 'as:AS-1', state: 'done', files: ['src/a.mjs'] };
   const done = await run([ok], ['src/a.mjs'], ['src']);
   assert.deepEqual(state(done), { 'test:tests/a.test.mjs': 'done', 'as:AS-1': 'done', 'done_when:1': 'done' });
