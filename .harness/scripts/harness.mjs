@@ -188,10 +188,10 @@ function conversation({ forNext = false } = {}) {
   // A reply that changed nothing (not recorded) carries no state; while its ask is pending again, showing it read as a
   // judgment of the user's answer (E2E 2026-12-08 finding 7). The instruction says how to pass this turn's answer.
   if (forNext && pending && ['clarification_needed', 'not_recorded'].includes(last?.handled_as?.status)) return { last_ask };
-  return { last_ask, last_reply: last?.reply || null, handled_as: last?.handled_as || null };
-}
   // A rejected reply was already returned by the reply call; repeating it on next is stale noise.
   if (forNext && last?.handled_as?.status === 'rejected') return { last_ask };
+  return { last_ask, last_reply: last?.reply || null, handled_as: last?.handled_as || null };
+}
 
 // The runner owns worker retries (ADR-016 D10): fail the dead execution and spawn the same stage again, up to MAX_WORKER_REPAIRS.
 async function repairWorker(stageId, entry, failure) {
