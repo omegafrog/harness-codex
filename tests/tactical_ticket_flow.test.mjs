@@ -382,7 +382,7 @@ async function ticketFlow(t, { batch = false } = {}) {
   assert.match(treeGit('status', '--porcelain', '--untracked-files=all'), /\?\? docs\/specs\/other-plan\/tactical-design\.md/);
   await rm(join(workspace, otherPlan));
   const plans = join('docs/plans', planSetId);
-  for (const [name, content] of [['plans.md', index], ['auth-visitor-check.md', TICKET('방문자 확인', '인증', 'BIZ-01', 'INV-01')], ['post-write.md', TICKET('게시글 작성', '커뮤니티', 'BIZ-02', 'INV-02', batch ? null : 'auth-visitor-check')], ['tickets.json', JSON.stringify({ schema_version: 1, plan_set_id: planSetId, tickets: [{ id: 'auth-visitor-check', title: '방문자 확인', biz_ids: ['BIZ-01'], depends_on: [], done_when: ['방문자를 확인한다'] }, { id: 'post-write', title: '게시글 작성', biz_ids: ['BIZ-02'], depends_on: batch ? [] : ['auth-visitor-check'], done_when: ['게시글을 작성한다'] }] })]]) {
+  for (const [name, content] of [['plans.md', index], ['auth-visitor-check.md', TICKET('방문자 확인', '인증', 'BIZ-01', 'INV-01')], ['post-write.md', TICKET('게시글 작성', '커뮤니티', 'BIZ-02', 'INV-02', batch ? null : 'auth-visitor-check')], ['tickets.json', JSON.stringify({ schema_version: 1, plan_set_id: planSetId, tickets: [{ id: 'auth-visitor-check', title: '방문자 확인', biz_ids: ['BIZ-01'], depends_on: [], done_when: ['방문자를 확인한다'], application_services: ['AS-01'] }, { id: 'post-write', title: '게시글 작성', biz_ids: ['BIZ-02'], depends_on: batch ? [] : ['auth-visitor-check'], done_when: ['게시글을 작성한다'], application_services: ['AS-02'] }] })]]) {
     await mkdir(join(workspace, plans), { recursive: true });
     await writeFile(join(workspace, plans, name), content);
   }

@@ -10,7 +10,7 @@ import { requirementsJsonPath } from './requirements-json.mjs';
 
 export const TICKETS_JSON_SCHEMA_VERSION = 1;
 export const TICKETS_JSON = 'tickets.json';
-const TICKET_FIELDS = ['id', 'title', 'biz_ids', 'depends_on', 'done_when', 'provides'];
+const TICKET_FIELDS = ['id', 'title', 'biz_ids', 'depends_on', 'done_when', 'provides', 'application_services'];
 const TICKET_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const nonEmpty = (value) => typeof value === 'string' && value.trim() !== '';
 
@@ -121,5 +121,35 @@ export async function evaluateTicketsJsonGate({ root, input, envelope, planSetId
   if (!tickets) return reject(`${path} is missing`, `Write ${path} as { schema_version: ${TICKETS_JSON_SCHEMA_VERSION}, plan_set_id, tickets: [{ id, title, biz_ids, depends_on, done_when }] } with one entry per ticket`);
   const requirements = await readRequirementsJson(root, planSetId).catch(() => null);
   const errors = validate(tickets, { path, requirements });
+  if (!errors.length) errors.push(...await applicationServiceErrors({ root, planSetId, tickets, path }));
   return errors.length ? { ok: false, stage: 'to-ticket', errors } : { ok: true };
+}
+
+// Ticket size is counted, not estimated: each ticket lists the tactical-design Application Service ids (AS-nn) it
+// implements, every one is owned by exactly one ticket, and a ticket not implemented yet owns at most this many.
+export const MAX_TICKET_APPLICATION_SERVICES = 2;
+export async function applicationServiceErrors({ root, planSetId, tickets, path = ticketsJsonPath(planSetId) }) {
+  const design = await readFile(join(root, 'docs/specs', planSetId, 'tactical-design.md'), 'utf8').catch(() => '');
+  const defined = [...new Set([...design.matchAll(/^\|\s*(AS-\d+)\s*\|/gm)].map((match) => match[1]))];
+  if (!defined.length) return [];
+  const errors = [];
+  const add = (code, where, why, fix) => errors.push(gateError({ code, path, id: where || undefined, why: `${path}${where ? ` ${where}` : ''}: ${why}`, fix: `Edit ${path}${where ? ` at ${where}` : ''}: ${fix}` }));
+  let completed = new Set();
+  try {
+    const { ticketReadiness } = await import('./tactical-tickets.mjs');
+    completed = new Set((await ticketReadiness({ root, planSetId })).filter((ticket) => ticket.status === 'completed').map((ticket) => ticket.plan_id));
+  } catch { /* nothing is exempt */ }
+  const owner = new Map();
+  for (const ticket of tickets.tickets) {
+    const ids = ticket.application_services;
+    if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string')) { add('TICKETS_AS_INVALID', ticket.id, 'application_services is not a list of AS ids', 'list the tactical-design Application Service ids (AS-nn) this ticket implements, [] when none'); continue; }
+    for (const id of ids) {
+      if (!defined.includes(id)) add('TICKETS_AS_UNKNOWN', ticket.id, `application_services names ${id}, which tactical-design.md does not define`, 'name only AS ids of the tactical-design Application Service table');
+      else if (owner.has(id)) add('TICKETS_AS_DUPLICATE', ticket.id, `${id} is already owned by ${owner.get(id)}`, 'give each AS id to exactly one ticket');
+      else owner.set(id, ticket.id);
+    }
+    if (!completed.has(ticket.id) && ids.length > MAX_TICKET_APPLICATION_SERVICES) add('TICKETS_TOO_LARGE', ticket.id, `it implements ${ids.length} Application Services (${ids.join(', ')}); a ticket implements at most ${MAX_TICKET_APPLICATION_SERVICES}`, `split it by its INV·EX·AC groups so each ticket implements at most ${MAX_TICKET_APPLICATION_SERVICES}`);
+  }
+  for (const id of defined) if (!owner.has(id)) add('TICKETS_AS_UNCOVERED', '', `${id} of tactical-design.md is implemented by no ticket`, `add ${id} to the application_services of the ticket that implements it`);
+  return errors;
 }
