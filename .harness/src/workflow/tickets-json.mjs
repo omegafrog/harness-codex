@@ -93,8 +93,22 @@ export function ticketDone(ticket, requirements) {
 export function nextReadyTicketForRunner(root, planSetId) {
   if (!planSetId) throw new Error('Plan set ID is required to select a ready ticket');
   const moduleUrl = new URL('./tactical-tickets.mjs', import.meta.url).href;
-  const script = 'const {ticketReadiness}=await import(process.argv[1]); const tickets=await ticketReadiness({root:process.argv[2],planSetId:process.argv[3]}); process.stdout.write(JSON.stringify(tickets.filter(t=>t.ready).map(t=>t.plan_id)));';
-  const child = spawnSync(process.execPath, ['--input-type=module', '-e', script, moduleUrl, root, planSetId], { cwd: root, encoding: 'utf8', timeout: 120000, maxBuffer: 1024 * 1024 });
+  // A frontend ticket is built by the separate frontend-design workflow; tactical-code may take it only after its visual
+  // review, the same check the launch applies (assertFrontendTicketOrder). Until then it is not offered to tactical-code.
+  const orderUrl = new URL('./stage-input.mjs', import.meta.url).href;
+  const script = [
+    'const [moduleUrl, root, planSetId, orderUrl] = process.argv.slice(1);',
+    'const {ticketReadiness}=await import(moduleUrl);',
+    'const ready=(await ticketReadiness({root,planSetId})).filter(t=>t.ready).map(t=>t.plan_id);',
+    'let startable=ready;',
+    'try {',
+    '  const {assertFrontendTicketOrder}=await import(orderUrl); const fs=await import("node:fs"); const path=await import("node:path");',
+    '  let state={stages:{}}; try { state=JSON.parse(fs.readFileSync(path.join(root,".io/runtime/orchestrator/state.json"),"utf8")); } catch {}',
+    '  startable=[]; for (const id of ready) { try { await assertFrontendTicketOrder({root,session:null,state,stageId:"tactical-code",planSetId,planId:id}); startable.push(id); } catch {} }',
+    '} catch { startable=ready; }',
+    'process.stdout.write(JSON.stringify(startable));',
+  ].join('\n');
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', script, moduleUrl, root, planSetId, orderUrl], { cwd: root, encoding: 'utf8', timeout: 120000, maxBuffer: 1024 * 1024 });
   if (child.error || child.status !== 0) throw new Error(`Ticket readiness could not be checked: ${child.error?.message || child.stderr?.trim() || `exit ${child.status}`}`);
   let ready;
   try { ready = JSON.parse(child.stdout); } catch { throw new Error('Ticket readiness returned invalid output'); }
