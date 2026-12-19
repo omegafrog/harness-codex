@@ -166,6 +166,25 @@ try {
     }
     if (event.hook_event_name === 'SubagentStop') record.provenance_verified = input.context?.provider === 'claude-code' || await verifyTacticalReviewerTranscript(event, root);
   }
+  if (event.agent_type === 'invariant_boundary_decider' && event.hook_event_name === 'SubagentStart') {
+    // Harness, not only the caller's prompt, hands the decider its documents and rule ids. Never breaks the hook.
+    try {
+      const root = typeof event.cwd === 'string' ? event.cwd : process.cwd();
+      const { findExecutionInput } = await import('../../.harness/src/workflow/execution-input.mjs');
+      const { input } = await findExecutionInput(root, executionId);
+      let planSetId = input.context?.plan_set_id;
+      if (!planSetId) {
+        const { parseWorktreeRecord } = await import('../../.harness/src/workflow/worktrees.mjs');
+        planSetId = await readFile(input.context?.worktree_ref || join(input.session_directory || '', 'worktree.json'), 'utf8').then((text) => parseWorktreeRecord(text).plan_set_id).catch(() => undefined);
+      }
+      if (planSetId) {
+        const { invariantDecisionAssignment, invariantDecisionAssignmentText } = await import('../../.harness/src/workflow/invariant-decision-assignment.mjs');
+        const assignment = await invariantDecisionAssignment({ root, planSetId, executionId });
+        record.rule_ids = assignment.rule_ids;
+        reviewerContext = invariantDecisionAssignmentText(assignment);
+      }
+    } catch {}
+  }
   // Each reviewer profile that a stage runs inside its own review loop has one review-history scope.
   const reviewScopes = { spec_adversarial_reviewer: (id) => `spec-${id}-architecture`, plan_reviewer: (id) => `plan-${id}`, contract_reviewer: (id) => `contracts-${id}` };
   if (Object.hasOwn(reviewScopes, event.agent_type)) {
