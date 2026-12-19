@@ -14,7 +14,7 @@ const git = (cwd, args, encoding = 'utf8') => execFileSync('git', ['--no-optiona
 export const TICKET_RECEIPT_DIRECTORY = '.io/ticket-receipts';
 const PLAN_SET_FILE = '.plan-set';
 const receiptPath = (root, planSetId, planId) => join(root, TICKET_RECEIPT_DIRECTORY, planSetId || '_', `${planId}.json`);
-const receiptPaths = (root, planSetId, planId) => {
+export const receiptPaths = (root, planSetId, planId) => {
   try { return JSON.parse(readFileSync(receiptPath(root, planSetId, planId), 'utf8')).paths; } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
 };
 export function removeTicketReceipts(root, planSetId, planIds) {

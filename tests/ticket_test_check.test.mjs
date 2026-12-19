@@ -39,9 +39,9 @@ test('each ticket of a batch is checked on its own', () => {
   assert.equal(missingTicketTests({ root, planSetId: 'ps', planId: 'b' }).length, 1);
 });
 test('the gate and GUIDE carry the rule', () => {
-  assert.match(readFileSync('.harness/scripts/harness-native-stage.mjs', 'utf8'), /ticket_test_check/);
+  assert.match(readFileSync('.harness/scripts/harness-native-stage.mjs', 'utf8'), /ticket_checklist_check/);
   const guide = readFileSync('.harness/internal-skills/tactical-code/GUIDE.md', 'utf8');
   assert.match(guide, /design-granularity\.md/);
   assert.match(guide, /DEFERRED/);
-  assert.match(guide, /ticket_test_check/);
+  assert.match(guide, /ticket_checklist_check/);
 });

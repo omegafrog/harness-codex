@@ -1000,9 +1000,12 @@ try {
       } catch (error) { review = { status: 'blocked', reason: 'REVIEW_REQUIRED', details: { problem: error.message } }; }
       if (review.status !== 'pass') await rejectDraft({ gate: 'document_review_check', stage: input.skill, errors: [{ code: review.reason || 'REVIEW_REQUIRED', message: review.details?.problem || 'The authored document batch has no current passing native review' }], instruction: 'Return the review result to the owning stage. The submitted output was archived and the composed documents are preserved. Finish the independent review against the current draft before resubmitting.' });
     }
+    // ADR-017 D2: ledger and checkpoint for every tactical-code result, before any rejection can discard the work.
+    let ticketDecisions = null;
+    if (input.skill === 'tactical-code' && planSetId) ticketDecisions = await (await import('../../.harness/src/workflow/ticket-ledger.mjs')).recordTicketFinish({ root, planSetId, input, raw, executionId: id });
     if (input.context?.plan_ids && raw.status === 'completed' && raw.code === 'OK') {
       const done = raw.result?.completed_plan_ids;
-      if (!done?.length || done.some((plan) => !input.context.plan_ids.includes(plan))) await rejectDraft({ gate: 'ticket_batch_check', stage: input.skill, errors: [{ code: 'COMPLETED_PLAN_IDS_INVALID', message: `result.completed_plan_ids must list the integrated tickets out of ${input.context.plan_ids.join(', ')}` }] });
+      if ((!done?.length && !raw.result?.deferred_tickets?.length) || (done || []).some((plan) => !input.context.plan_ids.includes(plan))) await rejectDraft({ gate: 'ticket_batch_check', stage: input.skill, errors: [{ code: 'COMPLETED_PLAN_IDS_INVALID', message: `result.completed_plan_ids must list the integrated tickets out of ${input.context.plan_ids.join(', ')}` }] });
       const uncommitted = uncommittedBatchPlans(root, input.context.plan_set_id, done, raw.result?.commit_request?.paths);
       if (uncommitted.length) await rejectDraft({ gate: 'ticket_batch_check', stage: input.skill, errors: [{ code: 'TICKET_CHANGES_NOT_REQUESTED', message: `Changes of these tickets are not all in commit_request.paths, or the ticket was not integrated: ${uncommitted.join(', ')}` }],
         instruction: 'Integrate each completed ticket with harness-ticket-integrate.mjs and list every path it reported in result.commit_request.paths, or remove the ticket from result.completed_plan_ids. Then submit again.' });
@@ -1040,13 +1043,12 @@ try {
       }
     }
     if (input.skill === 'tactical-code' && raw.status === 'completed' && raw.code === 'OK' && planSetId) {
-      const { missingTicketTests } = await import('../../.harness/src/workflow/ticket-test-check.mjs');
-      const tickets = input.context?.plan_ids ? (raw.result?.completed_plan_ids || []) : [input.context?.plan_id].filter(Boolean);
-      const lacking = tickets.flatMap((planId) => missingTicketTests({ root, planSetId, planId }).map((item) => `${planId}: ${item}`));
-      if (lacking.length) {
-        const message = `The ticket's 소유 규칙과 검증 table names tests that are missing after the commit request: ${lacking.join('; ')}`;
-        await rejectDraft({ gate: 'ticket_test_check', stage: input.skill, errors: [{ code: 'TICKET_TESTS_MISSING', message }],
-          instruction: `${message}. Write the named tests (and list their files in commit_request.paths), or, if the ticket names the wrong test, return blocked with result.owner_stage to-ticket. Then submit again.` });
+      // ADR-017 D1: every ticket of the assignment is either complete by checklist evidence or deferred behind a named outside blocker.
+      const { checklistRejection } = await import('../../.harness/src/workflow/ticket-checklist.mjs');
+      const decisions = ticketDecisions || [];
+      if (decisions.some((d) => !d.ok)) {
+        const { message, instruction } = checklistRejection(decisions);
+        await rejectDraft({ gate: 'ticket_checklist_check', stage: input.skill, errors: [{ code: 'TICKET_ITEMS_REMAINING', message }], instruction });
       }
     }
     const committed = await commitStageRequest({ root, rawPath: paths.files.raw, input }).catch((error) => {
@@ -1054,7 +1056,13 @@ try {
       return rejectDraft({ gate: 'commit_request_completeness_check', stage: input.skill, errors: [{ code: 'UNCOMMITTED_NEW_FILES', message: error.message }],
         instruction: `${error.message} Then submit again.` });
     });
-    if (committed && raw.status === 'completed' && raw.code === 'OK') removeTicketReceipts(root, input.context?.plan_set_id, completedPlanIds(input, raw.result));
+    if (committed && raw.status === 'completed' && raw.code === 'OK') {
+      removeTicketReceipts(root, input.context?.plan_set_id, completedPlanIds(input, raw.result));
+      if (ticketDecisions) {
+        const { completeTicket } = await import('../../.harness/src/workflow/ticket-ledger.mjs');
+        for (const decision of ticketDecisions) if (decision.ok && !decision.deferred) completeTicket({ root, planSetId, ticketId: decision.ticket });
+      }
+    }
     const resultCommand = [process.execPath, join(root, '.harness/scripts/harness-result.mjs'), '--root', root, '--worktree-ref', opts['worktree-ref'], '--execution-id', id, '--source', paths.refs.raw];
     const resultCommandRun = runStageCommand(resultCommand, { cwd: root });
     const resultCommandDirectory = `runtime/executions/${id}/result-command-attempts/${randomUUID()}`;

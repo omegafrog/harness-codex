@@ -1135,6 +1135,18 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       const carried = moveIntegratedIntoWorktrees(root, plan_set_id, input.context.ticket_worktrees, join(root, '.io/runtime/executions', execution_id, 'carried-changes'));
       if (Object.keys(carried).length) input.context.carried_changes = carried;
     } catch { /* left in the workspace */ }
+    // ADR-017 D2: a ticket's checkpoint comes back as uncommitted changes where its work happens (skipped when carried-changes already moved the same paths).
+    try {
+      const { restoreCheckpoint, readLedger, updateLedger } = await import('./ticket-ledger.mjs');
+      for (const id of batch.length > 1 ? batch : [planId]) {
+        const worktree = batch.length > 1 ? input.context.ticket_worktrees?.[id] : root;
+        if (!worktree || !existsSync(join(worktree, '.git')) || !readLedger({ root, planSetId: plan_set_id, ticketId: id })?.checkpoint) continue;
+        const result = restoreCheckpoint({ root, planSetId: plan_set_id, ticketId: id, worktree });
+        if (!result) continue;
+        const carriedSame = result.restored.length === 0 && (input.context.carried_changes?.[id] || []).length > 0;
+        if (!result.present || carriedSame || result.conflicts.length) updateLedger({ root, planSetId: plan_set_id, ticketId: id, executionId: execution_id, restored: result.restored, conflicts: result.conflicts });
+      }
+    } catch { /* checkpoints stay in refs/harness/checkpoints */ }
     for (const id of batch.length > 1 ? batch : [planId]) {
       const worktree = batch.length > 1 ? input.context.ticket_worktrees[id] : null;
       const target = batch.length > 1 ? (existsSync(join(worktree || '', '.git')) ? worktree : null) : root;

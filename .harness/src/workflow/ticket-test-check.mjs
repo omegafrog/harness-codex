@@ -42,14 +42,15 @@ function readAfterCommit(root, file) {
   return shown.status === 0 ? shown.stdout : null;
 }
 
+// Problems of one named test item ({ file, names }) after the ticket's changes.
+export function testFileProblems(root, { file, names }) {
+  const content = readAfterCommit(root, file);
+  if (content === null) return [`${file} (test file does not exist)`];
+  return names.filter((name) => !content.includes(name)).map((name) => `${file} — ${name} (test not found in the file)`);
+}
+
 export function missingTicketTests({ root, planSetId, planId }) {
   const ticketPath = join(root, 'docs/plans', planSetId, `${planId}.md`);
   if (!existsSync(ticketPath)) return [];
-  const missing = [];
-  for (const { file, names } of namedTests(readFileSync(ticketPath, 'utf8'))) {
-    const content = readAfterCommit(root, file);
-    if (content === null) { missing.push(`${file} (test file does not exist)`); continue; }
-    for (const name of names) if (!content.includes(name)) missing.push(`${file} — ${name} (test not found in the file)`);
-  }
-  return missing;
+  return namedTests(readFileSync(ticketPath, 'utf8')).flatMap((test) => testFileProblems(root, test));
 }

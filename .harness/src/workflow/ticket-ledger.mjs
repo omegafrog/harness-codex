@@ -1,0 +1,176 @@
+// ADR-017 D2: per-ticket progress ledger (runner-only writes) and checkpoint commits kept outside every branch.
+// Ledger: <root>/.io/runtime/tickets/<planSetId>/<ticketId>.json. Checkpoint: refs/harness/checkpoints/<planSetId>/<ticketId>
+// (a commit object of HEAD + the ticket's unfinished changes, built with a temporary index; the shared repo lets linked worktrees see it).
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+
+const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const safe = (value, label) => { if (typeof value !== 'string' || !SAFE_ID.test(value) || value.includes('..')) throw new Error(`Unsafe ${label}: ${value}`); return value; };
+const git = (cwd, args, { env = {}, input } = {}) => execFileSync('git', ['--no-optional-locks', ...args], { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, input, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
+const ledgerPath = (root, planSetId, ticketId) => join(root, '.io/runtime/tickets', safe(planSetId, 'plan set id'), `${safe(ticketId, 'ticket id')}.json`);
+export const checkpointRef = (planSetId, ticketId) => `refs/harness/checkpoints/${safe(planSetId, 'plan set id')}/${safe(ticketId, 'ticket id')}`;
+
+export function readLedger({ root, planSetId, ticketId }) {
+  try { return JSON.parse(readFileSync(ledgerPath(root, planSetId, ticketId), 'utf8')); } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+}
+
+// items: evaluated checklist items; progress: the worker's ticket_progress (any tickets; filtered here).
+// checkpoint: object to record, null to clear, undefined to keep. restored/conflicts: arrays to record when given.
+export function updateLedger({ root, planSetId, ticketId, executionId = null, items, progress, changedPaths, checkpoint, status, restored, conflicts }) {
+  const path = ledgerPath(root, planSetId, ticketId);
+  const previous = readLedger({ root, planSetId, ticketId }) || { ticket: ticketId, plan_set: planSetId };
+  const next = { ...previous, updated_at: new Date().toISOString() };
+  if (executionId) next.execution_id = executionId;
+  if (Array.isArray(items)) next.items = items.map(({ id, state, evidence, missing, review }) => ({ id, state, ...(evidence ? { evidence } : {}), ...(missing ? { missing } : {}), ...(review ? { review: true } : {}) }));
+  if (Array.isArray(progress)) {
+    const mine = progress.filter((entry) => entry?.ticket === ticketId).map(({ item, state, files, notes }) => ({ item, state, files: files || [], ...(notes ? { notes } : {}) }));
+    if (mine.length) next.notes = mine;
+  }
+  if (Array.isArray(changedPaths)) next.changed_paths = [...new Set(changedPaths)].sort();
+  if (checkpoint !== undefined) next.checkpoint = checkpoint;
+  if (status) next.status = status;
+  if (Array.isArray(restored)) next.restored_paths = restored;
+  if (Array.isArray(conflicts)) next.checkpoint_conflicts = conflicts;
+  mkdirSync(dirname(path), { recursive: true });
+  const temporary = `${path}.${process.pid}.tmp`;
+  writeFileSync(temporary, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
+  renameSync(temporary, path);
+  return next;
+}
+
+const headOf = (cwd) => git(cwd, ['rev-parse', 'HEAD']).trim();
+const refOf = (cwd, ref) => { try { return git(cwd, ['rev-parse', '--verify', '-q', ref]).trim() || null; } catch { return null; } };
+
+// Returns { commit, base, paths } or null when nothing differs from HEAD. Never touches the real index, working tree or any branch.
+export function saveCheckpoint({ root, planSetId, ticketId, worktree = root, paths }) {
+  const ref = checkpointRef(planSetId, ticketId);
+  const base = headOf(worktree);
+  const directory = mkdtempSync(join(tmpdir(), 'harness-checkpoint-'));
+  const env = { GIT_INDEX_FILE: join(directory, 'index'), GIT_AUTHOR_NAME: 'harness', GIT_AUTHOR_EMAIL: 'harness@localhost', GIT_COMMITTER_NAME: 'harness', GIT_COMMITTER_EMAIL: 'harness@localhost' };
+  try {
+    const candidates = [...new Set((paths || []).filter((path) => typeof path === 'string' && path && !path.startsWith('/') && !path.split('/').includes('..')))];
+    const inHead = new Set(git(worktree, ['ls-tree', '-r', '--name-only', '-z', 'HEAD', '--', ...candidates]).split('\0').filter(Boolean));
+    const usable = candidates.filter((path) => existsSync(join(worktree, path)) || inHead.has(path) || [...inHead].some((tracked) => tracked.startsWith(`${path}/`)));
+    if (!usable.length) return null;
+    git(worktree, ['read-tree', 'HEAD'], { env });
+    git(worktree, ['add', '-A', '-f', '--ignore-errors', '--', ...usable], { env });
+    const tree = git(worktree, ['write-tree'], { env }).trim();
+    if (tree === git(worktree, ['rev-parse', 'HEAD^{tree}']).trim()) return null;
+    const commit = git(worktree, ['commit-tree', tree, '-p', base, '-m', `checkpoint ${planSetId}/${ticketId}`], { env }).trim();
+    git(worktree, ['update-ref', ref, commit]);
+    const changed = git(worktree, ['diff', '--name-only', '-z', base, commit]).split('\0').filter(Boolean);
+    return { commit, base, paths: changed };
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+}
+
+const sameContent = (worktree, commit, path) => {
+  let expected = null;
+  try { expected = execFileSync('git', ['show', `${commit}:${path}`], { cwd: worktree, maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }); } catch { /* absent in commit */ }
+  const file = join(worktree, path);
+  const actual = existsSync(file) ? readFileSync(file) : null;
+  return expected === null ? actual === null : actual !== null && expected.equals(actual);
+};
+
+// Applies the checkpoint into worktree as uncommitted (unstaged) changes. Returns { restored, conflicts, present }.
+// All-or-nothing: a patch that does not apply cleanly (3-way) is not applied at all; the ref stays.
+export function restoreCheckpoint({ root, planSetId, ticketId, worktree = root }) {
+  const commit = refOf(worktree, checkpointRef(planSetId, ticketId));
+  if (!commit) return null;
+  const base = git(worktree, ['rev-parse', `${commit}^`]).trim();
+  const paths = git(worktree, ['diff', '--name-only', '-z', base, commit]).split('\0').filter(Boolean);
+  if (!paths.length) return { restored: [], conflicts: [], present: true };
+  if (paths.every((path) => sameContent(worktree, commit, path))) return { restored: [], conflicts: [], present: true };
+  const patch = execFileSync('git', ['diff', '--binary', '--full-index', base, commit], { cwd: worktree, maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+  try {
+    // Dry run against a temporary index: --3way conflicts show as unmerged entries there, not as markers in the tree.
+    const directory = mkdtempSync(join(tmpdir(), 'harness-restore-'));
+    try {
+      const env = { ...process.env, GIT_INDEX_FILE: join(directory, 'index') };
+      execFileSync('git', ['read-tree', 'HEAD'], { cwd: worktree, env, stdio: 'ignore' });
+      try { execFileSync('git', ['apply', '--3way', '--cached'], { cwd: worktree, env, input: patch, stdio: ['pipe', 'pipe', 'pipe'] }); } catch (error) { throw Object.assign(error, { dry: true }); }
+      const unmerged = execFileSync('git', ['ls-files', '-u', '-z'], { cwd: worktree, env, encoding: 'utf8' }).split('\0').filter(Boolean).map((line) => line.split('\t')[1]);
+      if (unmerged.length) return { restored: [], conflicts: [...new Set(unmerged)], present: false };
+    } finally { rmSync(directory, { recursive: true, force: true }); }
+    execFileSync('git', ['apply', '--3way'], { cwd: worktree, input: patch, stdio: ['pipe', 'pipe', 'pipe'] });
+  } catch (error) {
+    // A partial application would leave markers and index entries behind; undo only what this apply staged for these paths.
+    return { restored: [], conflicts: paths, present: false, reason: String(error.stderr || error.message).trim().slice(0, 300) };
+  }
+  try { git(worktree, ['reset', '-q', '--', ...paths]); } catch { /* index entries stay; the changes are in the tree */ }
+  return { restored: paths, conflicts: [], present: false };
+}
+
+export function dropCheckpoint({ root, planSetId, ticketId, worktree = root }) {
+  if (!refOf(worktree, checkpointRef(planSetId, ticketId))) return false;
+  git(worktree, ['update-ref', '-d', checkpointRef(planSetId, ticketId)]);
+  return true;
+}
+
+// Compact "Progress so far" text for a ticket handoff or assignment; '' without a ledger entry worth showing.
+export function renderProgress(ledger) {
+  if (!ledger || (!ledger.items?.length && !ledger.notes?.length && !ledger.restored_paths?.length && !ledger.checkpoint_conflicts?.length)) return '';
+  const done = (ledger.items || []).filter((item) => item.state === 'done').map((item) => item.id);
+  const remaining = (ledger.items || []).filter((item) => item.state !== 'done');
+  const lines = ['## Progress so far (runner ledger; do not redo done items)'];
+  if (done.length) lines.push(`- Done: ${done.join(', ')}`);
+  if (remaining.length) lines.push(`- Remaining: ${remaining.map((item) => `${item.id}${item.missing ? ` (${item.missing})` : ''}`).join('; ')}`);
+  if (ledger.restored_paths?.length) lines.push(`- Restored from checkpoint, uncommitted in your tree: ${ledger.restored_paths.join(', ')}`);
+  if (ledger.checkpoint_conflicts?.length) lines.push(`- Checkpoint did not apply (conflicts), reimplement these from the checkpoint commit ${ledger.checkpoint?.commit || ''} (git show <commit>:<path>): ${ledger.checkpoint_conflicts.join(', ')}`);
+  for (const note of ledger.notes || []) lines.push(`- Note ${note.item} [${note.state}]${note.files?.length ? ` ${note.files.join(', ')}` : ''}${note.notes ? `: ${note.notes}` : ''}`);
+  return lines.join('\n');
+}
+
+// Finish-gate helper: evaluates every assigned ticket (any result status), updates ledgers, checkpoints tickets not accepted as completed.
+// Returns the decisions. Batch: the ticket worktree (when it still exists) else the integrated receipt paths in root; single: commit_request + own_modules changes in root.
+export async function recordTicketFinish({ root, planSetId, input, raw, executionId }) {
+  const { evaluateChecklist, ticketDecision } = await import('./ticket-checklist.mjs');
+  const { receiptPaths } = await import('./ticket-batch.mjs');
+  const { readScope } = await import('./read-scope.mjs');
+  const assigned = input.context?.plan_ids || [input.context?.plan_id].filter(Boolean);
+  const success = raw.status === 'completed' && raw.code === 'OK';
+  const completedIds = success ? (input.context?.plan_ids ? (raw.result?.completed_plan_ids || []) : assigned) : [];
+  const deferredList = Array.isArray(raw.result?.deferred_tickets) ? raw.result.deferred_tickets : [];
+  const decisions = [];
+  for (const planId of assigned) {
+    const completed = completedIds.includes(planId);
+    const worktree = input.context?.ticket_worktrees?.[planId];
+    const hasWorktree = Boolean(worktree && existsSync(join(worktree, '.git')));
+    const receipts = receiptPaths(root, planSetId, planId) || [];
+    const requested = input.context?.plan_ids ? [] : (raw.result?.commit_request?.paths || []);
+    const ownModules = (await readScope({ root, planSetId, planId }).catch(() => null))?.own_modules || null;
+    let changedPaths = [...requested, ...receipts];
+    if (hasWorktree) { try { changedPaths = [...changedPaths, ...statusPaths(worktree)]; } catch { /* worktree unreadable */ } }
+    else if (!input.context?.plan_ids && ownModules?.length) { try { changedPaths = [...changedPaths, ...statusPaths(root, ownModules)]; } catch { /* no status */ } }
+    const deferred = deferredList.find((entry) => entry?.ticket === planId);
+    const items = completed || !deferred ? await evaluateChecklist({ root, planSetId, planId, progress: raw.result?.ticket_progress, changedPaths, ownModules }).catch(() => []) : [];
+    const decision = ticketDecision({ ticket: planId, completed, deferred, items });
+    decisions.push(decision);
+    try {
+      let checkpoint;
+      if (!(decision.ok && !decision.deferred)) {
+        const source = receipts.length ? { cwd: root, paths: receipts } : { cwd: hasWorktree ? worktree : root, paths: changedPaths };
+        const saved = saveCheckpoint({ root, planSetId, ticketId: planId, worktree: source.cwd, paths: source.paths });
+        if (saved) checkpoint = saved;
+      }
+      updateLedger({ root, planSetId, ticketId: planId, executionId, items, progress: raw.result?.ticket_progress, changedPaths, checkpoint, status: 'in_progress' });
+    } catch { /* the ledger is advisory; never block the gate */ }
+  }
+  return decisions;
+}
+
+function statusPaths(cwd, scope = null) {
+  const out = git(cwd, ['status', '--porcelain', '-z', '-uall', ...(scope ? ['--', ...scope] : [])]).split('\0').filter(Boolean);
+  const paths = [];
+  for (let index = 0; index < out.length; index += 1) {
+    const entry = out[index];
+    paths.push(entry.slice(3));
+    if (entry[0] === 'R' || entry[0] === 'C') index += 1;
+  }
+  return paths;
+}
+
+export function completeTicket({ root, planSetId, ticketId }) {
+  try { updateLedger({ root, planSetId, ticketId, status: 'completed', checkpoint: null }); dropCheckpoint({ root, planSetId, ticketId }); } catch { /* advisory */ }
+}

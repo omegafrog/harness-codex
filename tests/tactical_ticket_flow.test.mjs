@@ -457,7 +457,7 @@ async function ticketFlow(t, { batch = false } = {}) {
     const sync = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-tracker.mjs'), 'sync', '--root', workspace, '--ticket', `${plans}/${ticket}.md`, '--status', 'completed'], { cwd: workspace, encoding: 'utf8', env: { ...process.env, HARNESS_STAGE_EXECUTION_ID: begun.prepared.input.execution_id } });
     assert.equal(sync.status, 0, sync.stderr || sync.stdout);
     const paths = [...Object.keys(files), `${plans}/${ticket}.md`];
-    await submitStage(begun, { files, summary, commit_request: { message: `tactical-code: ${planSetId}/${ticket}`, paths } });
+    await submitStage(begun, { files, summary, commit_request: { message: `tactical-code: ${planSetId}/${ticket}`, paths }, resultExtra: { ticket_progress: [{ ticket, item: 'as:AS-01', state: 'done', files: Object.keys(files) }] } });
     const head = treeGit('rev-parse', 'HEAD').trim();
     const done = JSON.parse(finishStage(begun).stdout);
     assert.equal(done.status, 'completed', JSON.stringify(done));
@@ -765,7 +765,7 @@ async function batchRun({ workspace, planSetId, treeGit, beginStage, submitStage
   assert.equal(existsSync(join(workspace, 'src/auth.mjs')), false);
   const again = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-ticket-integrate.mjs'), '--root', workspace, '--worktree', resumed.prepared.input.context.ticket_worktrees[ids[0]]], { cwd: workspace, encoding: 'utf8' });
   assert.equal(again.status, 0, again.stderr || again.stdout);
-  await submitStage(resumed, { summary: 'one of two', commit_request, resultExtra: { completed_plan_ids: [ids[0]] } });
+  await submitStage(resumed, { summary: 'one of two', commit_request, resultExtra: { completed_plan_ids: [ids[0]], ticket_progress: [{ ticket: ids[0], item: 'as:AS-01', state: 'done', files: ['src/auth.mjs'] }], deferred_tickets: [{ ticket: ids[1], dependency_gap: 'the external test database is unavailable' }] } });
   const done = JSON.parse(finishStage(resumed).stdout);
   assert.equal(done.status, 'completed', JSON.stringify(done));
   const session = JSON.parse(await readFile(join(workspace, '.io/worktree.json'), 'utf8')).session_directory;

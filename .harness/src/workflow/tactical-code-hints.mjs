@@ -108,6 +108,13 @@ export async function addTacticalCodeHints({ root, state, context, planSetId, ba
       context.integrated_uncommitted_note = 'An earlier attempt already integrated these tickets: their changes are uncommitted in the workspace at these paths. Do not start a ticket sub-agent or use a ticket worktree for them. Finish any missing part directly in the workspace, run their tests there, and include these paths in commit_request.';
     }
   } catch { /* no integration summary */ }
+  // ADR-017 D2: finished/remaining items, restored files and worker notes of a ticket with a ledger. Batch tickets get it in their handoff file.
+  try {
+    const { readLedger, renderProgress } = await import('./ticket-ledger.mjs');
+    const progress = {};
+    for (const planId of ids) { const text = planId ? renderProgress(readLedger({ root, planSetId, ticketId: planId })) : ''; if (text) progress[planId] = text; }
+    if (Object.keys(progress).length) { context.ticket_progress_so_far = progress; if (batch.length <= 1) context.ticket_progress_so_far = progress[ids[0]]; }
+  } catch { /* no ledger */ }
   if (batch.length > 1 && context.ticket_worktrees) context.ticket_handoffs = await writeTicketHandoffs({ root, context, planSetId, executionId, ids, brief });
 }
 
@@ -137,6 +144,7 @@ async function writeTicketHandoffs({ root, context, planSetId, executionId, ids,
       ...(context.completed_prerequisites ? [`- Prerequisite tickets already committed in HEAD, so their code is in your worktree: ${Object.entries(context.completed_prerequisites).map(([id, sha]) => `${id} (${sha.slice(0, 9)})`).join(', ')}`] : []),
       ...(pick(context.read_scope) ? ['', '## Read scope', '```json', JSON.stringify(pick(context.read_scope), null, 2), '```'] : []),
       ...(pick(context.prior_code_research) ? ['', '## Prior code research (unverified hints)', '```json', JSON.stringify(pick(context.prior_code_research), null, 2), '```'] : []),
+      ...(context.ticket_progress_so_far?.[planId] ? ['', context.ticket_progress_so_far[planId]] : []),
       ...(brief ? ['', '## Rules', brief] : []),
       '',
       'When done, report to the parent which files you changed and which tests you ran with their results. Do not commit.',
