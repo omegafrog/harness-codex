@@ -58,7 +58,7 @@ workflow 시작 시점과 현재 `HEAD`, branch, dirty status를 확인하고 �
 - 재개한 실행에서 이미 main workspace에 통합된 변경은 거기서 바로 고치고 검증하며, 다시 통합할 필요가 없다.
 - 구현 실패·충돌·검증 실패 ticket은 빼고 나머지를 계속한다. 빠진 ticket은 tracker를 `completed`로 바꾸지 않으며 다음 실행에서 다시 배정된다. 이유를 summary에 남긴다.
 - tracker 상태는 ticket별로 갱신한다. `result.completed_plan_ids`에는 통합·검증되어 `commit_request`에 담긴 plan ID만 넣는다. 통합 script가 돌려준 `paths` 중 변경이 남은 것은 모두 `commit_request.paths`에 있어야 하며, 실행기가 이를 확인한다. `commit_request`는 묶음 전체에 한 개이고 message는 `tactical-code: <plan-set-id>/<plan-id>,<plan-id>` 형식이다.
-- 하나라도 성공하면 `completed/OK`, 하나도 없으면 기존 기준대로 `blocked` 또는 `failed`를 반환한다.
+- 하위 에이전트가 구현하지 않고 끝낸 ticket은 위의 직접 구현과 같이 배치 worker가 직접 구현한다. 하위 에이전트가 멈췄다고 보고한 것만으로는 blocker가 아니다. 하나라도 성공하면 `completed/OK`, 여전히 끝나지 않은 ticket은 `owner_stage`·`owner_ticket`·`dependency_gap`을 밝힌 `blocked`로만 반환한다.
 
 ## 종료
 

@@ -6,7 +6,7 @@
 
 시작: `.harness/agents/implementation-guidance.md`·`testing-guidance.md`는 있을 때만 읽는다. 없는 것은 정상이며 그 이유로 멈추지 않는다. ticket 파일을 끝까지 읽는다. ticket의 `소유 규칙과 검증` 표가 정한 테스트(파일·테스트 이름)를 이 ticket에서 작성하고 실행한다. 경계 검사 테스트도 만든다. 기존 테스트 실패는 기준선과 구분한다.
 
-문서가 정하지 않은 세부(이름·필드 타입·DTO 모양)는 직접 고르고 보고에 적는다. 아직 없는 클래스·port·구현체는 이 ticket이 만들 코드다. 멈추는 것은 문서에 없는 업무 규칙·API·저장·권한 결정을 그 요구 id나 계약 이름으로 짚을 수 있을 때뿐이고, 그 이름을 부모에게 보고한다.
+문서가 정하지 않은 세부(이름·필드 타입·DTO 모양)는 직접 고르고 보고에 적는다. 아직 없는 클래스·port·구현체는 이 ticket이 만들 코드다. 이 ticket이 구현하는 AS·id(`application_services`, `docs.ids`)와 `own_modules` 안의 코드는 만들 대상이지 멈출 이유가 아니며, 자기 모듈 안의 repository·port·상태 경계의 모양은 직접 정하고 보고한다. 멈추는 것은 문서에 없는 업무 규칙·API·저장·권한 결정을, 그 결정의 정확한 이름과 그것을 열어 둔 문서 절·경로로 짚을 수 있을 때뿐이고, 그 이름을 부모에게 보고한다.
 
 판단이 서지 않을 때만 `.harness/internal-skills/tactical-code/GUIDE.md`를 읽는다.
 
