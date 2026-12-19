@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, writeFile, lstat, readFile, readdir, readlink, realpath } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { readStageDocument, resolveStageDocument } from './stage-documents.mjs';
 import { sessionOutputPath } from './session-output.mjs';
@@ -254,22 +255,113 @@ export async function tacticalContractReview({ root, planSetId, executionId, dra
   const path = sessionOutputPath(root, `runtime/executions/${executionId}/subagents.jsonl`, { create: false });
   const log = await readFile(path, 'utf8').catch((e) => { if (e.code === 'ENOENT') return ''; throw e; });
   const events = log.split('\n').filter(Boolean).map(JSON.parse).filter((e) => e.agent_type === 'tactical_contract_reviewer');
-  const stopIndex = events.findLastIndex((e) => e.event === 'SubagentStop');
-  const stop = events[stopIndex];
-  if (!stop) return fail(`Run a fresh independent tactical_contract_reviewer before completing this stage. harness-contract-review.mjs is not the tactical review path.`, 'MISSING');
-  const start = events.slice(0, stopIndex).findLast((e) => e.event === 'SubagentStart' && e.agent_id === stop.agent_id);
+  const lastStop = events.findLast((e) => e.event === 'SubagentStop');
+  if (!lastStop) return fail(`Run a fresh independent tactical_contract_reviewer before completing this stage. harness-contract-review.mjs is not the tactical review path.`, 'MISSING');
+  const snapshot = lastStop.contract_snapshot;
+  const { entries, count } = shardEntries(events, snapshot);
+  const missing = Array.from({ length: count }, (_, i) => i + 1).filter((k) => !entries.some((entry) => entry.shard === k));
+  if (missing.length) return fail(`Review shards ${missing.join(', ')} of ${count} have no reviewer for the current design; start one fresh tactical_contract_reviewer per missing shard, in parallel (Harness assigns each its shard).`, 'MISSING');
   const { ledger, mode } = await executionReviewInfo(root, executionId);
-  const { review, unresolvedFindings, problem, reason } = checkReview({ start, stop, ledger, mode });
-  if (reason === 'UNVERIFIED') return fail(`${problem}${await reviewerSnapshotNote({ root, executionId, start, stop })}`, reason);
-  if (reason === 'INVALID') return fail(problem, reason);
-  const { fresh, hashes } = await reviewerFreshness({ root, planSetId, executionId, draft, mode, reviewed: stop.contract_snapshot });
-  if (reason) return fail(problem, reason);
-  if (!fresh && !(implementedState && await onlyImplementationChanges({ root, planSetId, executionId, state: implementedState, reviewed: stop.contract_snapshot, current: hashes }))) return fail(`The design or source changed after the independent review; run it again before approval.${await reviewerSnapshotNote({ root, executionId, stop, current: hashes })}`, 'STALE');
+  const label = (entry) => count > 1 ? `[review shard ${entry.shard}/${count}] ` : '';
+  const checked = [];
+  let incomplete = null;
+  for (const entry of entries) {
+    const { start, stop } = entry;
+    const result = checkReview({ start, stop, ledger, mode });
+    if (result.reason === 'UNVERIFIED') return fail(`${label(entry)}${result.problem}${await reviewerSnapshotNote({ root, executionId, start, stop })}`, result.reason);
+    if (result.reason === 'INVALID') return fail(`${label(entry)}${result.problem}`, result.reason);
+    if (result.reason) incomplete ||= { problem: `${label(entry)}${result.problem}`, reason: result.reason };
+    else checked.push({ ...entry, review: result.review, unresolvedFindings: result.unresolvedFindings });
+  }
+  const { fresh, hashes } = await reviewerFreshness({ root, planSetId, executionId, draft, mode, reviewed: snapshot });
+  if (incomplete) return fail(incomplete.problem, incomplete.reason);
+  if (!fresh && !(implementedState && await onlyImplementationChanges({ root, planSetId, executionId, state: implementedState, reviewed: snapshot, current: hashes }))) return fail(`The design or source changed after the independent review; run it again before approval.${await reviewerSnapshotNote({ root, executionId, stop: lastStop, current: hashes })}`, 'STALE');
+  for (const entry of checked) {
+    if (entry.start.checked_evidence !== true) continue;
+    const unproven = await unevidencedOkIds({ root, review: entry.review });
+    if (unproven.length) return fail(`${label(entry)}The reviewer's checked evidence names no existing path for ok ids ${unproven.slice(0, 10).join(', ')}${unproven.length > 10 ? ` (+${unproven.length - 10} more)` : ''}; mark it gap or cite the path you opened (a source file when the symbol exists in source). Run a fresh reviewer again.`, 'INCOMPLETE');
+  }
+  const review = mergeReviews(checked.map((entry) => entry.review));
+  const unresolvedFindings = checked.flatMap((entry) => entry.unresolvedFindings);
   // Scope records are advisory only: the snapshot freshness check remains the hard gate.
   // Design and interface reviews keep independent records because they review different document sets.
-  await recordReview({ root, planSetId, executionId, draft, mode, stop, review }).catch(() => {});
+  await recordReview({ root, planSetId, executionId, draft, mode, stop: count > 1 ? { ...lastStop, result: JSON.stringify(review) } : lastStop, review }).catch(() => {});
   if (review.verdict !== 'pass') return { ...fail(`Independent review found unresolved implementation contracts: ${JSON.stringify(unresolvedFindings)}`, 'REVISE', unresolvedFindings), followups: review.findings.filter((finding) => findingCategory(finding) === 'nonblocking') };
   return { ok: true, reason: 'PASS', findings: review.findings.filter((finding) => findingCategory(finding) === 'nonblocking') };
+}
+
+export const REVIEW_SHARD_SIZE = 18;
+export const reviewShardCount = (requiredIds) => Math.max(1, Math.ceil((requiredIds?.length || 0) / REVIEW_SHARD_SIZE));
+
+// Contiguous balanced slice of the required ids, and a round-robin share of the requirement ids, for shard k (1-based) of n.
+export function reviewShardSlice({ required_ids = [], requirement_ids = [] }, k, n) {
+  const base = Math.floor(required_ids.length / n), extra = required_ids.length % n;
+  const start = (k - 1) * base + Math.min(k - 1, extra);
+  const ids = required_ids.slice(start, start + base + (k <= extra ? 1 : 0));
+  return { required_ids: ids, requirement_ids: requirement_ids.filter((_, i) => i % n === k - 1) };
+}
+
+// The assignment narrowed to one shard. N=1 returns the whole assignment unchanged apart from its symbol facts.
+export async function shardAssignment({ root, assignment, shard = 1, shardCount = 1 }) {
+  const slice = reviewShardSlice(assignment, shard, shardCount);
+  const own = new Set(slice.required_ids);
+  const symbol_facts = await symbolFacts({ root, ids: slice.required_ids });
+  const { symbol_facts: _all, ...rest } = assignment;
+  return { ...rest, ...slice, unchangeable_ids: assignment.unchangeable_ids.filter((id) => own.has(id)), ...(shardCount > 1 ? { shard, shard_count: shardCount } : {}), ...(symbol_facts.length ? { symbol_facts } : {}) };
+}
+
+// Latest reviewer stop per shard for one contract snapshot; a start record without shard fields is shard 1 of 1 (legacy).
+function shardEntries(events, snapshot) {
+  const byShard = new Map();
+  let count = 1;
+  events.forEach((stop, index) => {
+    if (stop.event !== 'SubagentStop' || stop.contract_snapshot !== snapshot) return;
+    const start = events.slice(0, index).findLast((e) => e.event === 'SubagentStart' && e.agent_id === stop.agent_id);
+    const shard = Number.isInteger(start?.shard) && start.shard >= 1 ? start.shard : 1;
+    count = Math.max(count, Number.isInteger(start?.shard_count) && start.shard_count >= 1 ? start.shard_count : 1);
+    byShard.set(shard, { shard, start, stop });
+  });
+  return { entries: [...byShard.values()].filter((entry) => entry.shard <= count).sort((x, y) => x.shard - y.shard), count };
+}
+
+function mergeReviews(reviews) {
+  if (reviews.length === 1) return reviews[0];
+  const merged = { verdict: reviews.some((r) => r.verdict !== 'pass') ? 'revise' : 'pass', findings: reviews.flatMap((r) => r.findings) };
+  if (reviews.some((r) => Array.isArray(r.checked))) merged.checked = reviews.flatMap((r) => r.checked || []);
+  if (reviews.some((r) => Array.isArray(r.traces))) merged.traces = reviews.flatMap((r) => r.traces || []);
+  return merged;
+}
+
+// Claims a review shard for a starting reviewer: the lowest unclaimed shard, created atomically per snapshot.
+// When every shard is claimed, takes the shard without a parsable stop, else the one whose latest stop is oldest.
+export async function claimReviewShard({ session, executionId, snapshot, agentId, shardCount }) {
+  if (!(shardCount > 1)) return 1;
+  const safe = (v) => String(v).replace(/[^A-Za-z0-9._-]/g, '_');
+  const dir = join(session, 'runtime/executions', executionId, 'review-shards', safe(snapshot));
+  const mine = (k) => join(dir, `${k}.${safe(agentId)}`);
+  try {
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    const claimed = (names) => new Set(names.map((name) => Number(name.split('.')[0])));
+    for (let k = 1; k <= shardCount; k += 1) {
+      if (claimed(await readdir(dir)).has(k)) continue;
+      try { await writeFile(join(dir, `${k}.claim`), '', { flag: 'wx', mode: 0o600 }); await writeFile(mine(k), '', { mode: 0o600 }); return k; }
+      catch (error) { if (error.code !== 'EEXIST') throw error; }
+    }
+    const names = await readdir(dir);
+    const log = await readFile(join(session, 'runtime/executions', executionId, 'subagents.jsonl'), 'utf8').catch(() => '');
+    const stops = log.split('\n').filter(Boolean).map((line) => { try { return JSON.parse(line); } catch { return null; } })
+      .filter((e) => e?.agent_type === 'tactical_contract_reviewer' && e.event === 'SubagentStop' && e.contract_snapshot === snapshot);
+    const latest = (k) => {
+      const agents = new Set(names.filter((name) => name.startsWith(`${k}.`)).map((name) => name.slice(`${k}.`.length)));
+      const own = stops.filter((e) => agents.has(safe(e.agent_id)));
+      const valid = own.filter((e) => { try { return JSON.parse(e.result) && true; } catch { return false; } });
+      return valid.length ? valid.map((e) => e.recorded_at || '').sort().at(-1) : null;
+    };
+    const ranked = Array.from({ length: shardCount }, (_, i) => i + 1).map((k) => ({ k, at: latest(k) }));
+    const pick = (ranked.find((r) => r.at === null) || ranked.sort((x, y) => x.at < y.at ? -1 : x.at > y.at ? 1 : 0)[0]).k;
+    await writeFile(mine(pick), '', { mode: 0o600 }).catch(() => {});
+    return pick;
+  } catch { return 1; }
 }
 
 // The one validation of a reviewer result, shared by the finish gate and the record written when the reviewer stops.
@@ -304,7 +396,15 @@ export async function recordTacticalReviewOnStop({ root, executionId, start, sto
   const { ledger, mode, planSetId } = await executionReviewInfo(root, executionId);
   if (!planSetId) return;
   const { review, problem } = checkReview({ start, stop, ledger, mode });
-  if (!problem) await recordReview({ root, planSetId, executionId, draft: true, mode, stop, review });
+  if (problem) return;
+  if (!(start?.shard_count > 1)) return recordReview({ root, planSetId, executionId, draft: true, mode, stop, review });
+  // A later shard must not erase the findings of an earlier shard of the same snapshot: record the merge of the latest valid shards.
+  const log = await readFile(sessionOutputPath(root, `runtime/executions/${executionId}/subagents.jsonl`, { create: false }), 'utf8').catch(() => '');
+  const events = log.split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }).filter((e) => e.agent_type === 'tactical_contract_reviewer');
+  const others = shardEntries(events, stop.contract_snapshot).entries.filter((entry) => entry.shard !== start.shard && entry.stop.agent_id !== stop.agent_id)
+    .map((entry) => checkReview({ start: entry.start, stop: entry.stop, ledger, mode })).filter((r) => !r.problem).map((r) => r.review);
+  const merged = mergeReviews([review, ...others]);
+  await recordReview({ root, planSetId, executionId, draft: true, mode, stop: { ...stop, result: JSON.stringify(merged) }, review: merged });
 }
 
 function findingCategory(finding) { return finding?.category || 'blocking'; }
@@ -320,7 +420,13 @@ function validTacticalFinding(finding, owners) {
 async function executionReviewInfo(root, executionId) {
   const { findExecutionInput } = await import('./execution-input.mjs');
   const found = await findExecutionInput(root, executionId).catch(() => null);
-  return { ledger: found?.input.context?.tactical_contract_review_ledger === true, mode: found?.input.skill === 'tactical-design' ? 'design' : 'interface', planSetId: found?.input.context?.plan_set_id };
+  // The plan set is in the input context, or else in the worktree record the input points to (the same lookup as the SubagentStart hook).
+  let planSetId = found?.input.context?.plan_set_id;
+  if (!planSetId && found) {
+    const { parseWorktreeRecord } = await import('./worktrees.mjs');
+    planSetId = await readFile(found.input.context?.worktree_ref || join(found.input.session_directory || '', 'worktree.json'), 'utf8').then((text) => parseWorktreeRecord(text).plan_set_id).catch(() => undefined);
+  }
+  return { ledger: found?.input.context?.tactical_contract_review_ledger === true, mode: found?.input.skill === 'tactical-design' ? 'design' : 'interface', planSetId };
 }
 
 // Returns a message naming what is wrong with the `checked` ledger, or null when it is complete and consistent with the verdict.
@@ -331,7 +437,7 @@ function ledgerProblem(review, start) {
   const byId = new Map();
   const invalid = [];
   for (const entry of review.checked) {
-    if (!entry || Object.keys(entry).sort().join(',') !== 'id,result' || typeof entry.id !== 'string' || !['ok', 'gap', 'unchanged'].includes(entry.result) || (entry.result === 'unchanged' && !unchangeable.has(entry.id))) invalid.push(entry?.id ?? JSON.stringify(entry));
+    if (!entry || Object.keys(entry).sort().join(',') !== (start.checked_evidence === true ? 'evidence,id,result' : 'id,result') || (start.checked_evidence === true && (typeof entry.evidence !== 'string' || !entry.evidence.trim())) || typeof entry.id !== 'string' || !['ok', 'gap', 'unchanged'].includes(entry.result) || (entry.result === 'unchanged' && !unchangeable.has(entry.id))) invalid.push(entry?.id ?? JSON.stringify(entry));
     else byId.set(entry.id, entry.result);
   }
   if (invalid.length) return `invalid result for ${invalid.join(', ')} ('unchanged' only for ids of unchanged sections in an incremental review).`;
@@ -381,7 +487,7 @@ export async function codeResearchHints({ root, executionId }) {
   } catch { return []; }
 }
 
-export async function tacticalReviewAssignment({ root, planSetId, executionId, mode = 'interface' }) {
+export async function tacticalReviewAssignment({ root, planSetId, executionId, mode = 'interface', withFacts = true }) {
   const documents = await tacticalContractReviewDocuments({ root, planSetId, executionId, mode });
   const { scope, affected } = mode === 'design'
     ? await designScope({ root, planSetId, executionId }).catch(() => ({ scope: fullDesignScope(), affected: null }))
@@ -404,10 +510,91 @@ export async function tacticalReviewAssignment({ root, planSetId, executionId, m
   const output_contract = incremental ? incrementalContract(contract) : contract;
   const checklist = checklistBlock(root, mode === 'design' ? 'tactical-design' : 'interface').join('\n');
   const code_research = await codeResearchHints({ root, executionId });
-  return { documents, scope, required_ids, unchangeable_ids: [...new Set(unchangeable)], requirement_ids, known_requirement_ids, checklist, output_contract, ...(code_research.length ? { code_research } : {}) };
+  const symbol_facts = withFacts ? await symbolFacts({ root, ids: required_ids }) : [];
+  return { documents, scope, required_ids, unchangeable_ids: [...new Set(unchangeable)], requirement_ids, known_requirement_ids, checklist, output_contract, ...(code_research.length ? { code_research } : {}), ...(symbol_facts.length ? { symbol_facts } : {}) };
 }
 
-export const TACTICAL_REVIEW_OUTPUT_CONTRACT = 'Reply with exactly one JSON object as your final message, no prose, no code fence: {"verdict":"pass"|"revise","findings":[{"category":"blocking"|"needs_verification"|"nonblocking","owner_stage":"<one of: requirements, domain-model, aggregate-design, application-service, context-boundary, tactical-design, tactical-technology, tactical-ui, tactical-api, tactical-data, interface>","summary":"<finding or follow-up in Korean>","evidence":"<source path and exact section/symbol; state what was and was not verified>","rationale":"<why this category is correct and its consequence>"}],"checked":[{"id":"<required id>","result":"ok"|"gap"|"unchanged"}],"traces":[{"requirement_id":"<required BIZ id>","path":"<requirement -> AS/caller -> port/provider -> persistence or delivered result>","evidence":"<short exact document/code path and anchor>"}]}. checked has exactly one entry per required id; traces has exactly one grounded end-to-end path per required requirement_id. Do not stop at the first gap: inspect every requirement and every AS/port and connect each requirement to its caller, provider and persisted/delivered outcome. Cite exact document sections and source symbols; unknown facts stay unknown and require needs_verification with checked result gap. A blocking finding is a confirmed contract violation. A needs_verification finding means required behavior cannot yet be established and always blocks completion. A nonblocking finding is a follow-up not required by the approved contract; explain why it does not block and do not mark its required id gap. Verdict revise is required when any blocking or needs_verification finding exists or any id is gap. Verdict pass is allowed only with no gap, complete traces and nonblocking findings only. "unchanged" is allowed only in an incremental review for ids of sections outside changed_sections, never for previous findings. Do not add any other keys.';
+// Path-like tokens of an evidence string: they contain a "/" or end in a file extension; a trailing :line, #anchor, quote or punctuation is dropped.
+export function evidencePaths(evidence) {
+  return String(evidence || '').split(/[\s,;()[\]{}<>"'`]+/)
+    .map((token) => token.replace(/#.*$/, '').replace(/(?::\d+(?:-\d+)?)+$/, '').replace(/[.:]+$/, ''))
+    .filter((token) => token && (token.includes('/') || /\.[A-Za-z][A-Za-z0-9]{0,7}$/.test(token)));
+}
+
+// An ok id needs evidence naming a path that exists. When Harness finds the id's code symbol in source, that path must be a
+// source file (not docs/ or Markdown): a reuse claim is verified in code, not by citing the design that makes it.
+async function unevidencedOkIds({ root, review }) {
+  let tracked = null;
+  const basenames = async () => tracked ??= new Set((await exec('git', ['ls-files', '-z'], { cwd: root, maxBuffer: 64 * 1024 * 1024 }).then((r) => r.stdout.split('\0'), () => [])).filter(Boolean).map((p) => basename(p)));
+  const ok = review.checked.filter((entry) => entry.result === 'ok');
+  const facts = await symbolFacts({ root, ids: ok.map((entry) => entry.id) });
+  const inSource = new Set(facts.filter((fact) => fact.found.length).map((fact) => fact.symbol));
+  const isDocument = (token) => token.startsWith('docs/') || /\.md$/i.test(token);
+  const unproven = [];
+  for (const entry of ok) {
+    const needsSource = codeIdentifiers([entry.id]).some((symbol) => inSource.has(symbol));
+    let proven = false;
+    for (const token of evidencePaths(entry.evidence)) {
+      if (needsSource && isDocument(token)) continue;
+      if (!token.startsWith('/') && !token.split('/').includes('..') && existsSync(join(root, token))) { proven = true; break; }
+      if (!token.includes('/') && (await basenames()).has(token)) { proven = true; break; }
+    }
+    if (!proven) unproven.push(entry.id);
+  }
+  return unproven;
+}
+
+// A type name: starts upper case, has a lower-case letter and a second upper-case letter (VectorSearchPort, BM25SearchPort).
+const isType = (word) => /^[A-Z][A-Za-z0-9]{3,}$/.test(word) && /[a-z]/.test(word) && /[A-Z].*[A-Z]/.test(word);
+const isMethod = (word) => /^[a-z][A-Za-z0-9]{3,}$/.test(word);
+// Code identifiers named by required ids: type names, and "Type.method" for a method after its type. Ids such as "AS-03" name none.
+export function codeIdentifiers(ids) {
+  const found = new Set();
+  for (const id of ids) {
+    if (typeof id !== 'string' || /^P\d+$/.test(id)) continue;
+    for (const part of id.replace(/^\s*AS-\d+\b/, '').split(/\s+/).filter(Boolean)) {
+      const tokens = part.split('.').map((token) => token.replace(/\(.*$/, '').replace(/[^A-Za-z0-9_]/g, ''));
+      tokens.forEach((word, index) => {
+        if (isType(word)) found.add(word);
+        else if (index > 0 && isType(tokens[index - 1]) && isMethod(word)) found.add(`${tokens[index - 1]}.${word}`);
+      });
+    }
+  }
+  return [...found];
+}
+
+const SYMBOL_EXCLUDES = ['docs/', '*.md', '.io/', '.harness/', '.codex/', '.claude/'].map((p) => `:(exclude,glob)${p.endsWith('/') ? `${p}**` : `**/${p}`}`);
+const DEFINITION = (symbol) => new RegExp(`\\b(?:class|interface|record|enum|struct|trait|type|fun|def|function)\\s+${symbol}\\b`);
+const stem = (path) => basename(path).replace(/\.[^.]*$/, '');
+
+// Harness-computed facts: where each identifier is found in tracked source. A "Type.method" counts only in the type's own
+// file (file name = type name). Never throws; an error yields no facts.
+export async function symbolFacts({ root, ids }) {
+  try {
+    const symbols = codeIdentifiers(ids);
+    if (!symbols.length) return [];
+    const words = [...new Set(symbols.map((symbol) => symbol.split('.').at(-1)))];
+    const { stdout } = await exec('git', ['grep', '-n', '-I', '-w', '-F', ...words.flatMap((s) => ['-e', s]), '--', '.', ...SYMBOL_EXCLUDES], { cwd: root, maxBuffer: 64 * 1024 * 1024, timeout: 15000 }).catch((error) => error.code === 1 ? { stdout: '' } : Promise.reject(error));
+    const hits = new Map(symbols.map((s) => [s, []]));
+    for (const line of stdout.split('\n')) {
+      const match = /^(.+?):(\d+):(.*)$/.exec(line);
+      if (!match) continue;
+      for (const symbol of symbols) {
+        const [type, method] = symbol.includes('.') ? symbol.split('.') : [null, symbol];
+        if (type && stem(match[1]) !== type) continue;
+        if (!new RegExp(`(?<![A-Za-z0-9_])${method}(?![A-Za-z0-9_])`).test(match[3])) continue;
+        hits.get(symbol).push({ location: `${match[1]}:${match[2]}`, definition: !type && DEFINITION(method).test(match[3]) });
+      }
+    }
+    return symbols.map((symbol) => {
+      const list = hits.get(symbol);
+      const ordered = [...list.filter((h) => h.definition), ...list.filter((h) => !h.definition)];
+      return { id: symbol, symbol, found: ordered.slice(0, 3).map((h) => h.location) };
+    });
+  } catch { return []; }
+}
+
+export const TACTICAL_REVIEW_OUTPUT_CONTRACT = 'Reply with exactly one JSON object as your final message, no prose, no code fence: {"verdict":"pass"|"revise","findings":[{"category":"blocking"|"needs_verification"|"nonblocking","owner_stage":"<one of: requirements, domain-model, aggregate-design, application-service, context-boundary, tactical-design, tactical-technology, tactical-ui, tactical-api, tactical-data, interface>","summary":"<finding or follow-up in Korean>","evidence":"<source path and exact section/symbol; state what was and was not verified>","rationale":"<why this category is correct and its consequence>"}],"checked":[{"id":"<required id>","result":"ok"|"gap"|"unchanged","evidence":"<the exact source path(s)/symbol or document section you actually opened for this id; for gap, what you searched; for unchanged, a short reason>"}],"traces":[{"requirement_id":"<required BIZ id>","path":"<requirement -> AS/caller -> port/provider -> persistence or delivered result>","evidence":"<short exact document/code path and anchor>"}]}. checked has exactly one entry per required id; traces has exactly one grounded end-to-end path per required requirement_id. Do not stop at the first gap: inspect every requirement and every AS/port and connect each requirement to its caller, provider and persisted/delivered outcome. Cite exact document sections and source symbols; unknown facts stay unknown and require needs_verification with checked result gap. A blocking finding is a confirmed contract violation. A needs_verification finding means required behavior cannot yet be established and always blocks completion. A nonblocking finding is a follow-up not required by the approved contract; explain why it does not block and do not mark its required id gap. Verdict revise is required when any blocking or needs_verification finding exists or any id is gap. Verdict pass is allowed only with no gap, complete traces and nonblocking findings only. "unchanged" is allowed only in an incremental review for ids of sections outside changed_sections, never for previous findings. Do not add any other keys.';
 
 export const TACTICAL_DESIGN_REVIEW_OUTPUT_CONTRACT = TACTICAL_REVIEW_OUTPUT_CONTRACT
   .replace('<one of: requirements, domain-model, aggregate-design, application-service, context-boundary, tactical-design, tactical-technology, tactical-ui, tactical-api, tactical-data, interface>', `<one of: ${DESIGN_OWNERS.join(', ')}>`)
@@ -433,7 +620,11 @@ export function tacticalReviewAssignmentText(assignment, path) {
   const research = assignment.code_research?.length
     ? `code_research (the stage worker's code_researcher results, newest first; UNVERIFIED hints to spot-check by searching the code yourself, never proof):\n${assignment.code_research.map((r, i) => `[${i + 1}] ${r}`).join('\n')}\n`
     : '';
-  return `Harness assignment for this tactical_contract_reviewer (it wins over the caller's prompt; also saved at ${path}).\nread these draft documents: ${JSON.stringify(assignment.documents)}\nscope: ${JSON.stringify(assignment.scope)}\nrequired_ids (one checked entry each): ${JSON.stringify(assignment.required_ids)}\nrequirement_ids (one end-to-end trace each): ${JSON.stringify(assignment.requirement_ids || [])}\nunchanged is allowed only for: ${JSON.stringify(incremental ? assignment.unchangeable_ids : [])}\n${incrementalNote}\n${designFollowup}\n${research}${assignment.checklist ? `${assignment.checklist}\n` : ''}${assignment.output_contract}`;
+  const facts = assignment.symbol_facts?.length
+    ? `symbol_facts (Harness facts from searching tracked source at the current commit, documentation excluded; found [] means the symbol is not in source): ${JSON.stringify(assignment.symbol_facts.map(({ symbol, found }) => ({ symbol, found })))}\nA design claim that an existing symbol with found [] is reused or already exists is a C-EXISTING finding (blocking: the symbol does not exist) unless the design explicitly marks it as a new contract to implement. For found symbols, open the listed locations and verify signature and wiring before marking ok. Every checked entry needs evidence naming what you opened.\n`
+    : '';
+  const shardNote = assignment.shard_count > 1 ? `You are shard ${assignment.shard} of ${assignment.shard_count}; check only these ids exhaustively; other reviewers cover the rest.\n` : '';
+  return `Harness assignment for this tactical_contract_reviewer (it wins over the caller's prompt; also saved at ${path}).\n${shardNote}read these draft documents: ${JSON.stringify(assignment.documents)}\nscope: ${JSON.stringify(assignment.scope)}\nrequired_ids (one checked entry each): ${JSON.stringify(assignment.required_ids)}\nrequirement_ids (one end-to-end trace each): ${JSON.stringify(assignment.requirement_ids || [])}\nunchanged is allowed only for: ${JSON.stringify(incremental ? assignment.unchangeable_ids : [])}\n${incrementalNote}\n${designFollowup}\n${research}${facts}${assignment.checklist ? `${assignment.checklist}\n` : ''}${assignment.output_contract}`;
 }
 
 // The findings of the latest independent review of an execution, without the freshness checks: the runner uses them only to
@@ -441,10 +632,11 @@ export function tacticalReviewAssignmentText(assignment, path) {
 export async function tacticalContractFindings({ root, executionId }) {
   if (!ID.test(executionId || '')) return [];
   const log = await readFile(sessionOutputPath(root, `runtime/executions/${executionId}/subagents.jsonl`, { create: false }), 'utf8').catch((e) => { if (e.code === 'ENOENT') return ''; throw e; });
-  const stop = log.split('\n').filter(Boolean).map((line) => { try { return JSON.parse(line); } catch { return null; } })
-    .filter((e) => e?.agent_type === 'tactical_contract_reviewer' && e.event === 'SubagentStop').at(-1);
+  const events = log.split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }).filter((e) => e.agent_type === 'tactical_contract_reviewer');
+  const last = events.findLast((e) => e.event === 'SubagentStop');
+  const stops = last ? shardEntries(events, last.contract_snapshot).entries.map((entry) => entry.stop) : [];
   try {
-    const findings = JSON.parse(stop?.result).findings;
+    const findings = stops.flatMap((stop) => { try { const f = JSON.parse(stop.result).findings; return Array.isArray(f) ? f : []; } catch { return []; } });
     return Array.isArray(findings) ? findings.filter((finding) => ['blocking', 'needs_verification'].includes(findingCategory(finding)) && typeof finding?.owner_stage === 'string' && (typeof finding.dependency_gap === 'string' && finding.dependency_gap.trim() || typeof finding.summary === 'string' && finding.summary.trim())).map((finding) => ({ ...finding, dependency_gap: finding.dependency_gap || finding.summary })) : [];
   } catch { return []; }
 }

@@ -1,0 +1,62 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { codeIdentifiers, evidencePaths, symbolFacts, tacticalContractReview, tacticalContractSnapshot, tacticalReviewAssignmentText } from '../.harness/src/workflow/tactical-contract-review.mjs';
+import { writeExecutionInput } from '../.harness/src/workflow/execution-input.mjs';
+
+test('code identifiers come from CamelCase types and methods after a dot, never from AS ids', () => {
+  assert.deepEqual(codeIdentifiers(['AS-03', 'P1', 'VectorSearchPort', 'FooService.runNow', 'plain']), ['VectorSearchPort', 'FooService', 'FooService.runNow']);
+  assert.deepEqual(evidencePaths('src/a/B.java:12-30, `C.py`#x and prose.'), ['src/a/B.java', 'C.py']);
+});
+
+test('symbol facts report found and missing symbols, ignoring documentation', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'symbol-facts-'));
+  try {
+    execFileSync('git', ['init', '-q', root]);
+    await mkdir(join(root, 'src'), { recursive: true });
+    await mkdir(join(root, 'docs'), { recursive: true });
+    await writeFile(join(root, 'src/a.py'), 'x = 1\nclass RealPort:\n  pass\n');
+    await writeFile(join(root, 'docs/d.md'), 'GhostPort RealPort\n');
+    execFileSync('git', ['-C', root, 'add', '.']);
+    const facts = await symbolFacts({ root, ids: ['RealPort', 'GhostPort'] });
+    assert.deepEqual(facts, [{ id: 'RealPort', symbol: 'RealPort', found: ['src/a.py:2'] }, { id: 'GhostPort', symbol: 'GhostPort', found: [] }]);
+    assert.match(tacticalReviewAssignmentText({ scope: {}, documents: [], required_ids: [], symbol_facts: facts, output_contract: 'X' }, 'p'), /C-EXISTING/);
+    assert.deepEqual(await symbolFacts({ root: join(root, 'missing'), ids: ['RealPort'] }), []);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('checked evidence is required for new admissions and must name an existing path for ok ids', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'checked-evidence-'));
+  try {
+    execFileSync('git', ['init', '-q', root]);
+    await mkdir(join(root, 'docs/specs/set'), { recursive: true });
+    await writeFile(join(root, 'docs/specs/set/requirements.md'), 'req');
+    await writeFile(join(root, 'real.js'), 'x');
+    await writeFile(join(root, 'RealPort.java'), 'interface RealPort {}');
+    execFileSync('git', ['-C', root, 'add', '.']);
+    await writeExecutionInput(root, { execution_id: 'data', skill: 'interface', context: { plan_set_id: 'set', tactical_contract_review_required: true, tactical_contract_review_ledger: true } }, 'set');
+    const args = { root, planSetId: 'set', executionId: 'data' };
+    const hash = await tacticalContractSnapshot(args);
+    const path = join(root, '.io/runtime/executions/data/subagents.jsonl');
+    const run = async (checked, start = {}) => {
+      const ev = (name, extra = {}) => ({ event: name, agent_id: 'f', session_id: 's', agent_type: 'tactical_contract_reviewer', contract_snapshot: hash, ...(name === 'SubagentStop' ? { provenance_verified: true } : {}), ...extra });
+      await mkdir(join(root, '.io/runtime/executions/data'), { recursive: true });
+      await writeFile(path, [ev('SubagentStart', { scope_mode: 'full', required_ids: ['AS-01'], requirement_ids: [], unchangeable_ids: [], ...start }), ev('SubagentStop', { result: JSON.stringify({ verdict: 'pass', findings: [], checked, traces: [] }) })].map(JSON.stringify).join('\n') + '\n');
+      return tacticalContractReview(args);
+    };
+    assert.equal((await run([{ id: 'AS-01', result: 'ok' }])).ok, true, 'legacy shape stays accepted');
+    assert.equal((await run([{ id: 'AS-01', result: 'ok' }], { checked_evidence: true })).reason, 'INCOMPLETE');
+    const ghost = await run([{ id: 'AS-01', result: 'ok', evidence: 'Looked at GhostPort.java' }], { checked_evidence: true });
+    assert.equal(ghost.reason, 'INCOMPLETE');
+    assert.match(ghost.message, /AS-01/);
+    assert.equal((await run([{ id: 'AS-01', result: 'ok', evidence: 'real.js:3' }], { checked_evidence: true })).ok, true);
+    // A symbol that exists in source is verified in source: citing only the design document is not evidence.
+    const real = { required_ids: ['RealPort'], checked_evidence: true };
+    const byDesign = await run([{ id: 'RealPort', result: 'ok', evidence: 'docs/specs/set/requirements.md' }], real);
+    assert.equal(byDesign.reason, 'INCOMPLETE');
+    assert.equal((await run([{ id: 'RealPort', result: 'ok', evidence: 'RealPort.java:1' }], real)).ok, true);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

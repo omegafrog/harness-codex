@@ -19,7 +19,10 @@ export async function reviewLedger(workspace, executionId, result) {
   if (!result || result.verdict === undefined) return result;
   try {
     const assignment = JSON.parse(await readFile(join(workspace, '.io/runtime/executions', executionId, 'tactical-review-assignment.json'), 'utf8'));
-    return { ...result, checked: assignment.required_ids.map((id, index) => ({ id, result: result.verdict === 'revise' && index === 0 ? 'gap' : 'ok' })), traces: (assignment.requirement_ids || []).map((requirement_id) => ({ requirement_id, path: `${requirement_id} -> fixture caller -> fixture outcome`, evidence: 'consumer workflow fixture' })) };
+    // Evidence names a path that exists: the source location Harness found for the id's symbol, else a workspace document.
+    const found = new Map((assignment.symbol_facts || []).filter((fact) => fact.found.length).map((fact) => [fact.symbol, fact.found[0]]));
+    const evidence = (id) => [...found].find(([symbol]) => id.includes(symbol.split('.')[0]))?.[1] || 'CONTEXT.md';
+    return { ...result, checked: assignment.required_ids.map((id, index) => ({ id, result: result.verdict === 'revise' && index === 0 ? 'gap' : 'ok', evidence: evidence(id) })), traces: (assignment.requirement_ids || []).map((requirement_id) => ({ requirement_id, path: `${requirement_id} -> fixture caller -> fixture outcome`, evidence: 'consumer workflow fixture' })) };
   } catch { return result; }
 }
 import { protectLocalInstallArtifacts } from '../../.harness/src/installer/local-exclude.mjs';

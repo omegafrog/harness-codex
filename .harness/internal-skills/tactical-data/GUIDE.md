@@ -45,6 +45,7 @@ model_tier: low_performance
 동결 검사는 독립 검토자를 시작하기 전에 먼저 돌린다. 이 검사가 `data.md`의 계약 칸을 채우므로, 검토 뒤에 채워지면 검토가 낡은 것이 된다.
 
 완료 전에 별도의 fresh read-only `tactical_contract_reviewer`가 [계약 검토 GUIDE](../tactical-contract-review/GUIDE.md)에 따라 구현 가능성을 독립 검토한다. Codex 작업자는 `fork_turns: none`과 assignment에 적힌 `tactical_contract_reviewer`의 `model`·`reasoning_effort`로 reviewer를 직접 시작한다. assignment가 없으면 `.harness/harness.yaml`의 `agents.codex.<model_tier>_model`·`_reasoning_effort`를 읽는다(`<model_tier>`는 계약 검토 GUIDE frontmatter 값). `workspace_root`, `plan_set_id`, `execution_id`만 전달하고 작성자의 대화나 통과 주장을 전달하지 않는다. documents·scope·검토 대상 id는 Harness가 reviewer 시작 시 주입하므로 프롬프트에 옮겨 적지 않는다. `design_consistency_reviewer`도 같은 방식으로 `fork_turns: none`과 assignment에 적힌 값으로 시작한다. Claude Code stage 작업자는 `Agent`를 사용할 수 없으므로 초안을 완성한 뒤 보통의 `completed/OK` JSON을 제출한다. 실행기가 `REVIEW_REQUIRED` handoff를 반환하면 메인 오케스트레이터가 같은 실행의 초안에 대해 독립 reviewer를 시작한다. reviewer의 `verdict`와 `findings`는 실행기 hook이 실제 시작·종료와 문서 및 코드 snapshot에 연결해 기록한다. `pass`와 빈 findings가 현재 초안 및 코드에 대해 기록돼야 완료한다. `revise`에서 이 stage 소유 누락은 `data.md`만 고친 후 새 reviewer로 재검토하고, 선행 stage 소유 누락은 가장 앞선 `owner_stage`와 구체적인 `dependency_gap`을 담아 `blocked/DEPENDENCY_INCOMPLETE`로 반환한다. 이 검토에 별도의 사용자 승인은 없다. 승인된 전체 전술 설계로 티켓을 작성하기 전에 기존 전체 설계 승인 절차는 그대로 따른다.
+검토는 병렬 shard로 나눈다. tactical design의 AS·interface 표 행 18개마다 fresh `tactical_contract_reviewer`를 하나씩 동시에 시작한다(행 수가 불확실하면 하나만 시작). 각 reviewer의 shard와 id 범위는 Harness가 배정한다. 게이트가 shard 누락을 알리면 누락된 shard마다 fresh reviewer를 병렬로 시작한다.
 
 ## 산출물
 
