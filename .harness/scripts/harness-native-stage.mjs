@@ -821,6 +821,14 @@ try {
       await printGateError({ session, paths, executionId: id, ...details });
       process.exit(1);
     };
+    // A gap returned from an unfinished independent review (shards without a reviewer, ids the reviewer did not finish) is
+    // not a design gap: the stage finishes its review first, so an earlier owner is reopened only for verified findings.
+    if (['interface', 'tactical-design'].includes(input.skill) && raw.status === 'blocked' && raw.code === 'DEPENDENCY_INCOMPLETE' && planSetId
+      && (input.skill === 'interface' ? input.context?.tactical_contract_review_required : input.context?.tactical_design_review_required)) {
+      const { tacticalContractReview } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
+      const review = await tacticalContractReview({ root, planSetId, executionId: id }).catch(() => null);
+      if (review?.unfinished) await rejectDraft({ gate: input.skill === 'interface' ? 'tactical_contract_review' : 'tactical_design_review', stage: input.skill, errors: [{ code: 'TACTICAL_CONTRACT_REVIEW_UNFINISHED', message: review.message, reason: review.reason }], instruction: `Do not return a gap from an unfinished review. ${review.message} Then act on the merged result of the finish gate: fix your own findings, or return blocked / DEPENDENCY_INCOMPLETE for verified findings an earlier owner owns.` });
+    }
     if (input.skill === QUICK_FIX_STAGE && isQuickFixRequest(input.scope)) {
       const baseline = await readSkillSessionJson({ root, session_directory: session, path: 'runtime/orchestrator/quick-fix-baseline.json' });
       const issues = quickFixResultErrors({ baseline, current: quickFixWorkspaceSnapshot(root), envelope: raw });

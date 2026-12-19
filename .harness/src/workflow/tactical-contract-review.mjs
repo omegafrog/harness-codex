@@ -260,7 +260,7 @@ export async function tacticalContractReview({ root, planSetId, executionId, dra
   const snapshot = lastStop.contract_snapshot;
   const { entries, count } = shardEntries(events, snapshot);
   const missing = Array.from({ length: count }, (_, i) => i + 1).filter((k) => !entries.some((entry) => entry.shard === k));
-  if (missing.length) return fail(`Review shards ${missing.join(', ')} of ${count} have no reviewer for the current design; start one fresh tactical_contract_reviewer per missing shard, in parallel (Harness assigns each its shard).`, 'MISSING');
+  if (missing.length) return { ...fail(`Review shards ${missing.join(', ')} of ${count} have no reviewer for the current design; start one fresh tactical_contract_reviewer per missing shard, in parallel (Harness assigns each its shard).`, 'MISSING'), unfinished: true };
   const { ledger, mode } = await executionReviewInfo(root, executionId);
   const label = (entry) => count > 1 ? `[review shard ${entry.shard}/${count}] ` : '';
   const checked = [];
@@ -288,7 +288,7 @@ export async function tacticalContractReview({ root, planSetId, executionId, dra
     const unproven = await unevidencedOkIds({ root, review: entry.review });
     if (unproven.length) return fail(`${label(entry)}The reviewer's checked evidence names no existing path for ok ids ${unproven.slice(0, 10).join(', ')}${unproven.length > 10 ? ` (+${unproven.length - 10} more)` : ''}; mark it gap or cite the path you opened (a source file when the symbol exists in source). Run a fresh reviewer again.`, 'INCOMPLETE');
   }
-  if (pendingUnverified.length) return fail(`The reviewer did not finish these ids: ${pendingUnverified.map(({ shard, ids }) => `${count > 1 ? `shard ${shard}/${count}: ` : ''}${ids.slice(0, 20).join(', ')}${ids.length > 20 ? ` (+${ids.length - 20} more)` : ''}`).join('; ')}. Start one fresh tactical_contract_reviewer per listed shard (Harness narrows it to the unverified ids).`, 'INCOMPLETE');
+  if (pendingUnverified.length) return { ...fail(`The reviewer did not finish these ids: ${pendingUnverified.map(({ shard, ids }) => `${count > 1 ? `shard ${shard}/${count}: ` : ''}${ids.slice(0, 20).join(', ')}${ids.length > 20 ? ` (+${ids.length - 20} more)` : ''}`).join('; ')}. Start one fresh tactical_contract_reviewer per listed shard (Harness narrows it to the unverified ids).`, 'INCOMPLETE'), unfinished: true };
   const review = mergeReviews(checked.map((entry) => entry.review));
   const unresolvedFindings = checked.flatMap((entry) => entry.unresolvedFindings);
   // Scope records are advisory only: the snapshot freshness check remains the hard gate.
@@ -812,9 +812,11 @@ const FINDING_LIMIT = 400;
 async function reopenGaps({ root, executionId }) {
   const { findExecutionInput } = await import('./execution-input.mjs');
   const found = await findExecutionInput(root, executionId).catch(() => null);
+  // A relaunch of the reopened stage keeps the dependency_gap_result input ref but may lose context.reopen.
   const reopen = found?.input?.context?.reopen;
-  if (!reopen || typeof reopen !== 'object') return null;
-  const owner = typeof reopen.owner_stage === 'string' ? reopen.owner_stage : found.input.skill;
+  const gapRef = (found?.input?.input_refs || []).some((ref) => ref?.kind === 'dependency_gap_result');
+  if ((!reopen || typeof reopen !== 'object') && !gapRef) return null;
+  const owner = typeof reopen?.owner_stage === 'string' ? reopen.owner_stage : found.input.skill;
   const texts = [];
   for (const ref of found.input.input_refs || []) {
     if (ref?.kind !== 'dependency_gap_result' || ref.base !== 'session' || typeof ref.path !== 'string') continue;

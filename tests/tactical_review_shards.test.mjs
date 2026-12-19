@@ -58,6 +58,7 @@ test('the gate needs every shard, merges verdicts and findings, and keeps legacy
     await write(lines([1, 3], 4));
     const missing = await tacticalContractReview(args);
     assert.equal(missing.reason, 'MISSING');
+    assert.equal(missing.unfinished, true, 'a review with shards missing is unfinished, so a stage cannot return a gap from it');
     assert.match(missing.message, /shards 2, 4 of 4/);
     await write(lines([1, 2, 3, 4], 4));
     assert.equal((await tacticalContractReview(args)).reason, 'PASS');
@@ -97,6 +98,7 @@ test('unverified ids give INCOMPLETE, a narrowed re-claim gets only them, and th
     await write(first);
     const incomplete = await tacticalContractReview(args);
     assert.equal(incomplete.reason, 'INCOMPLETE');
+    assert.equal(incomplete.unfinished, true);
     assert.match(incomplete.message, /AS-2/);
     assert.doesNotMatch(incomplete.message, /AS-1/);
     // A revise finding does not hide the unfinished ids.
@@ -145,5 +147,10 @@ test('a reopened execution gets a full review with the upstream gap as a previou
     assert.deepEqual(assignment.scope.previous_findings, [{ owner_stage: 'tactical-design', gap: 'AS-9 has no provider' }]);
     assert.ok(assignment.required_ids.includes('P1'));
     assert.deepEqual(assignment.unchangeable_ids, []);
+    // A relaunch of the reopened stage keeps only the dependency_gap_result ref; it is still a reopen.
+    await writeExecutionInput(root, { execution_id: 'design2', skill: 'tactical-design', input_refs: [{ base: 'session', path: 'runtime/executions/blocked/result.json', kind: 'dependency_gap_result' }], context: { plan_set_id: 'set' } }, 'set');
+    const relaunch = await tacticalReviewAssignment({ root, planSetId: 'set', executionId: 'design2', mode: 'design', withFacts: false });
+    assert.equal(relaunch.scope.review_mode, 'full');
+    assert.ok(relaunch.required_ids.includes('P1'));
   } finally { await rm(root, { recursive: true, force: true }); }
 });
