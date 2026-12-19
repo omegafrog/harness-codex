@@ -1111,6 +1111,14 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   if (batch.length > 1) {
     input.context.plan_ids = batch;
     input.context.ticket_worktrees = ticketWorktreePaths(root, execution_id, batch);
+    // Each ticket sub-agent keeps the stage's own tier; the batch worker itself coordinates on high_performance (stage-runtime).
+    if (stage.skill === 'tactical-code') {
+      try {
+        const { model, reasoning_effort } = await resolveSkillBinding({ root, skill: 'tactical-code', executionProvider: provider, helper: true });
+        input.context.ticket_implementer_binding = { model, reasoning_effort };
+        input.context.ticket_implementer_binding_note = 'Start every ticket sub-agent with exactly this model and reasoning_effort, not your own.';
+      } catch { /* sub-agents inherit the worker's binding */ }
+    }
   }
   if (stageId === 'tactical-code' && planId && plan_set_id) {
     // Uncommitted changes set aside from this ticket earlier come back before the worker starts (into its worktree in a batch).

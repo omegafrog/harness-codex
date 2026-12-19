@@ -123,9 +123,10 @@ export async function consumerWorkflow(t, request, { provider = 'codex' } = {}) 
     const started = invoke(workspace, 'harness-native-stage.mjs', ['start', ...base]);
     if (provider === 'codex') assert.equal(started.agent_profile, STAGE_PROFILES[stage] || (implementationDesignStage(stage) ? 'tactical_designer' : SOLO_STAGE_SKILLS.includes(stage) ? 'workflow_stage_solo' : 'workflow_stage'));
     assert.equal(started.guide, join(workspace, `.harness/internal-skills/${stage}/GUIDE.md`));
-    assert.equal(started.binding.model_tier, STAGE_TIERS[stage]);
+    const batch = stage === 'tactical-code' && (prepared.input.context.plan_ids?.length || 0) > 1;
+    assert.equal(started.binding.model_tier, batch ? 'high_performance' : STAGE_TIERS[stage]);
     // STAGE_PROFILES and MODELS name the Codex bindings; the Claude bindings are asserted by claude_stage_dispatch.
-    if (provider === 'codex') assert.equal(started.binding.model, MODELS[STAGE_TIERS[stage]]);
+    if (provider === 'codex') assert.equal(started.binding.model, MODELS[batch ? 'high_performance' : STAGE_TIERS[stage]]);
     const schema = JSON.parse(await readFile(started.schema_path, 'utf8'));
     assert.ok(schema.properties.result.properties.questions, 'the stage can return its user questions');
     invoke(workspace, 'harness-native-stage.mjs', ['bind', ...base, '--agent-id', `${prepared.input.execution_id}-agent`]);

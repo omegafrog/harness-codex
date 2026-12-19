@@ -89,7 +89,7 @@ function validate(value, schema, path = '$') {
 
 // A skill's tier comes from its own document (see skill-declaration.mjs) and a workflow stage may override it with another
 // setup tier. An explicit stage binding takes priority over the workflow binding and provider setup defaults.
-export async function resolveSkillBinding({ root, skill, workflow = null, stage = null, workflowBinding = null, executionProvider = null, requestedStageBinding = null, helper = false }) {
+export async function resolveSkillBinding({ root, skill, workflow = null, stage = null, workflowBinding = null, executionProvider = null, requestedStageBinding = null, helper = false, batch = false }) {
   const declaration = await readSkillDeclaration({ root, skill });
   requireValue(!declaration.main_session, `${skill} runs in the main session and cannot be bound as a subagent`);
   let tier = declaration.model_tier, stageTier = null;
@@ -125,6 +125,8 @@ export async function resolveSkillBinding({ root, skill, workflow = null, stage 
   requireValue(['codex', 'claude-code'].includes(provider), 'Invalid execution provider');
   // A skill may name another tier for Claude Code; a tier set by the workflow stage still wins.
   if (provider === 'claude-code' && !stageTier) tier = declaration.claude_code_model_tier || tier;
+  // A tactical-code batch worker coordinates ticket sub-agents, integration and verification; the sub-agents keep the stage tier.
+  if (batch && !helper && skill === 'tactical-code') tier = 'high_performance';
   const keys = tierSettingKeys(tier);
   const settings = providerAgents(config, provider);
   const model = settings[keys.model], effort = settings[keys.reasoning_effort];
