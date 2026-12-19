@@ -162,7 +162,12 @@ try {
     }
     if (event.agent_type === 'design_consistency_reviewer' && event.hook_event_name === 'SubagentStart') {
       const { checklistBlock } = await import('../../.harness/src/workflow/stage-references.mjs');
-      reviewerContext = checklistBlock(root, 'design-consistency-review').join('\n') || null;
+      // Harness hands the reviewer the execution's effective documents (drafts included), so it never guesses them or waits for its caller.
+      const { tacticalContractReviewDocuments } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
+      const documents = await tacticalContractReviewDocuments({ root, planSetId, executionId, mode: input.skill === 'tactical-design' ? 'design' : 'interface' }).catch(() => ({}));
+      record.documents = Object.keys(documents);
+      const assigned = Object.keys(documents).length ? `Harness assignment for this design_consistency_reviewer (it completes the caller's prompt): read these effective documents of the execution under review, drafts included, and compare only these: ${JSON.stringify(documents)}. Do not search .io for other drafts and do not wait for the caller to name documents.` : '';
+      reviewerContext = [assigned, ...checklistBlock(root, 'design-consistency-review')].filter(Boolean).join('\n') || null;
     }
     if (event.hook_event_name === 'SubagentStop') record.provenance_verified = input.context?.provider === 'claude-code' || await verifyTacticalReviewerTranscript(event, root);
   }
