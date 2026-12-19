@@ -5,13 +5,12 @@ import { ticketOwnerErrors } from '../.harness/src/workflow/stage-reopen.mjs';
 const input = { skill: 'tactical-code', context: { plan_set_id: 'set', plan_ids: ['a', 'b'] } };
 const block = (result) => ({ status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', result });
 
-test('a tactical-code block naming no owner stage and no gap is sent back as the assignment\'s own work', async () => {
-  const errors = await ticketOwnerErrors({ root: '/nonexistent', input, raw: block({ owner_stage: null, dependency_gap: null }) });
-  assert.match(errors[0].expected, /this stage's own work: implement and verify it now/);
-});
-
-test('a tactical-code block naming an external dependency gap is left alone', async () => {
-  assert.equal(await ticketOwnerErrors({ root: '/nonexistent', input, raw: block({ owner_stage: null, dependency_gap: 'the payment sandbox is down' }) }), null);
+test('a tactical-code block naming no owner stage and no owner ticket is sent back, even with a free-text gap', async () => {
+  for (const result of [{ owner_stage: null, dependency_gap: null }, { owner_stage: null, dependency_gap: 'fix the tracker config' }]) {
+    const errors = await ticketOwnerErrors({ root: '/nonexistent', input, raw: block(result) });
+    assert.match(errors[0].expected, /Harness syncs tracker status itself/);
+    assert.match(errors[0].expected, /ENVIRONMENT_UNAVAILABLE/);
+  }
 });
 
 const failed = (result) => ({ status: 'failed', code: 'EXECUTION_ERROR', result });

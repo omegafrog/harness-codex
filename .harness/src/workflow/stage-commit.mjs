@@ -67,6 +67,21 @@ export async function commitStageRequest({ root, rawPath, input, extraPaths = []
   return result.commit_sha;
 }
 
+// A ticket whose work already landed in HEAD is credited by an empty commit that names the commits holding it.
+// Refuses when the index holds staged files, so the empty commit never swallows unrelated work.
+export async function commitCredit({ root, rawPath, message, body = '', extraPaths = [] }) {
+  const envelope = JSON.parse(await readFile(rawPath, 'utf8'));
+  if (extraPaths.length) await git(root, 'add', '--', ...extraPaths);
+  const staged = (await git(root, 'diff', '--cached', '--name-only', '-z')).split('\0').filter(Boolean);
+  const unexpected = staged.filter((path) => !extraPaths.some((item) => path === item || path.startsWith(`${item}/`)));
+  if (unexpected.length) throw new Error(`Index already holds staged files: ${unexpected.join(', ')}`);
+  await git(root, 'commit', '--allow-empty', '-m', message, ...(body ? ['-m', body] : []));
+  envelope.result = envelope.result || {};
+  envelope.result.commit_sha = await git(root, 'rev-parse', 'HEAD');
+  await writeFile(rawPath, JSON.stringify(envelope));
+  return envelope.result.commit_sha;
+}
+
 // Specs and plans are the review basis of the implementation, so they are committed when the stage that owns them
 // completes; reviewers then read them in the history like the code, and no stage or orchestrator stages them by hand.
 // Other staged files are left as they are: the commit names only the stage's own paths.

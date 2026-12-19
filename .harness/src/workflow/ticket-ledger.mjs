@@ -18,7 +18,7 @@ export function readLedger({ root, planSetId, ticketId }) {
 
 // items: evaluated checklist items; progress: the worker's ticket_progress (any tickets; filtered here).
 // checkpoint: object to record, null to clear, undefined to keep. restored/conflicts: arrays to record when given.
-export function updateLedger({ root, planSetId, ticketId, executionId = null, items, progress, changedPaths, checkpoint, status, restored, conflicts }) {
+export function updateLedger({ root, planSetId, ticketId, executionId = null, items, progress, changedPaths, checkpoint, status, restored, conflicts, landed }) {
   const path = ledgerPath(root, planSetId, ticketId);
   const previous = readLedger({ root, planSetId, ticketId }) || { ticket: ticketId, plan_set: planSetId };
   const next = { ...previous, updated_at: new Date().toISOString() };
@@ -29,6 +29,7 @@ export function updateLedger({ root, planSetId, ticketId, executionId = null, it
     if (mine.length) next.notes = mine;
   }
   if (Array.isArray(changedPaths)) next.changed_paths = [...new Set(changedPaths)].sort();
+  if (Array.isArray(landed)) next.landed_paths = [...new Set(landed)].sort();
   if (checkpoint !== undefined) next.checkpoint = checkpoint;
   if (status) next.status = status;
   if (Array.isArray(restored)) next.restored_paths = restored;
@@ -38,6 +39,19 @@ export function updateLedger({ root, planSetId, ticketId, executionId = null, it
   writeFileSync(temporary, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
   renameSync(temporary, path);
   return next;
+}
+
+// Paths of the ticket's checkpoint whose work already sits in HEAD: HEAD holds the checkpoint's content and differs from its base.
+// Earlier-recorded landed paths are kept, because a newer checkpoint replaces the ref and covers only what was still missing.
+export function landedPaths({ root, planSetId, ticketId }) {
+  const ledger = readLedger({ root, planSetId, ticketId });
+  const found = new Set(Array.isArray(ledger?.landed_paths) ? ledger.landed_paths : []);
+  const checkpoint = ledger?.checkpoint;
+  if (checkpoint?.commit && checkpoint?.base) {
+    const same = (a, b, path) => { try { execFileSync('git', ['diff', '--quiet', a, b, '--', path], { cwd: root, stdio: 'ignore' }); return true; } catch { return false; } };
+    for (const path of checkpoint.paths || []) if (typeof path === 'string' && same('HEAD', checkpoint.commit, path) && !same(checkpoint.base, 'HEAD', path)) found.add(path);
+  }
+  return [...found].sort();
 }
 
 const headOf = (cwd) => git(cwd, ['rev-parse', 'HEAD']).trim();
@@ -143,6 +157,8 @@ export async function recordTicketFinish({ root, planSetId, input, raw, executio
     let changedPaths = [...requested, ...receipts];
     if (hasWorktree) { try { changedPaths = [...changedPaths, ...statusPaths(worktree)]; } catch { /* worktree unreadable */ } }
     else if (!input.context?.plan_ids && ownModules?.length) { try { changedPaths = [...changedPaths, ...statusPaths(root, ownModules)]; } catch { /* no status */ } }
+    let landed = [];
+    try { landed = landedPaths({ root, planSetId, ticketId: planId }); changedPaths = [...changedPaths, ...landed]; } catch { /* no ledger */ }
     const deferred = deferredList.find((entry) => entry?.ticket === planId);
     const items = completed || !deferred ? await evaluateChecklist({ root, planSetId, planId, progress: raw.result?.ticket_progress, changedPaths, ownModules }).catch(() => []) : [];
     const decision = ticketDecision({ ticket: planId, completed, deferred, items });
@@ -154,7 +170,7 @@ export async function recordTicketFinish({ root, planSetId, input, raw, executio
         const saved = saveCheckpoint({ root, planSetId, ticketId: planId, worktree: source.cwd, paths: source.paths });
         if (saved) checkpoint = saved;
       }
-      updateLedger({ root, planSetId, ticketId: planId, executionId, items, progress: raw.result?.ticket_progress, changedPaths, checkpoint, status: 'in_progress' });
+      updateLedger({ root, planSetId, ticketId: planId, executionId, items, progress: raw.result?.ticket_progress, changedPaths, checkpoint, landed, status: 'in_progress' });
     } catch { /* the ledger is advisory; never block the gate */ }
   }
   return decisions;
@@ -173,4 +189,14 @@ function statusPaths(cwd, scope = null) {
 
 export function completeTicket({ root, planSetId, ticketId }) {
   try { updateLedger({ root, planSetId, ticketId, status: 'completed', checkpoint: null }); dropCheckpoint({ root, planSetId, ticketId }); } catch { /* advisory */ }
+}
+
+// Batch gate: files that only a not-completed assigned ticket changed must not ride in the commit request (shared files are fine).
+export function foreignTicketPaths(root, planSetId, assigned, completedIds, requested) {
+  const asked = new Set(Array.isArray(requested) ? requested : []);
+  const done = new Set(completedIds || []);
+  const changed = (ticket) => { try { return readLedger({ root, planSetId, ticketId: ticket })?.changed_paths || []; } catch { return []; } };
+  const owned = new Set((assigned || []).filter((ticket) => done.has(ticket)).flatMap(changed));
+  return (assigned || []).filter((ticket) => !done.has(ticket))
+    .map((ticket) => ({ ticket, paths: changed(ticket).filter((path) => asked.has(path) && !owned.has(path)) })).filter((entry) => entry.paths.length);
 }

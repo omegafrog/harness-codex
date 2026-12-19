@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { foreignTicketPaths } from '../src/workflow/ticket-ledger.mjs';
 import { completedPlanIds, removeTicketReceipts, uncommittedBatchPlans } from '../src/workflow/ticket-batch.mjs';
 import { withFix } from '../src/workflow/gate-error.mjs';
 import { constants, existsSync, statSync } from 'node:fs';
@@ -806,7 +807,7 @@ try {
         await writeFile(join(paths.directory, RULE_COVERAGE_SNAPSHOT), `${JSON.stringify({ rule_coverage }, null, 2)}\n`);
       }
     }
-    const { assertTacticalRequirementsReadOnly, clearUntrackedBaseline, commitStageRequest, commitWorkflowDocuments } = await import('../../.harness/src/workflow/stage-commit.mjs');
+    const { assertTacticalRequirementsReadOnly, clearUntrackedBaseline, commitCredit, commitStageRequest, commitWorkflowDocuments } = await import('../../.harness/src/workflow/stage-commit.mjs');
     await assertTacticalRequirementsReadOnly(root, input);
     await rollbackStageDocumentWrite(root, id);
     let writtenBatch = null;
@@ -1007,6 +1008,9 @@ try {
       const done = raw.result?.completed_plan_ids;
       if ((!done?.length && !raw.result?.deferred_tickets?.length) || (done || []).some((plan) => !input.context.plan_ids.includes(plan))) await rejectDraft({ gate: 'ticket_batch_check', stage: input.skill, errors: [{ code: 'COMPLETED_PLAN_IDS_INVALID', message: `result.completed_plan_ids must list the integrated tickets out of ${input.context.plan_ids.join(', ')}` }] });
       const uncommitted = uncommittedBatchPlans(root, input.context.plan_set_id, done, raw.result?.commit_request?.paths);
+      const foreign = foreignTicketPaths(root, input.context.plan_set_id, input.context.plan_ids, done, raw.result?.commit_request?.paths);
+      if (foreign.length) await rejectDraft({ gate: 'ticket_batch_check', stage: input.skill, errors: [{ code: 'FOREIGN_TICKET_PATHS', message: `commit_request.paths holds files that only tickets outside completed_plan_ids changed: ${foreign.map(({ ticket, paths: list }) => `${ticket} -> ${list.join(', ')}`).join('; ')}` }],
+        instruction: 'List each such ticket in result.completed_plan_ids with its checklist evidence in ticket_progress, or remove its paths from commit_request.paths (its work stays in its ticket worktree and checkpoint). Then submit again.' });
       if (uncommitted.length) await rejectDraft({ gate: 'ticket_batch_check', stage: input.skill, errors: [{ code: 'TICKET_CHANGES_NOT_REQUESTED', message: `Changes of these tickets are not all in commit_request.paths, or the ticket was not integrated: ${uncommitted.join(', ')}` }],
         instruction: 'Integrate each completed ticket with harness-ticket-integrate.mjs and list every path it reported in result.commit_request.paths, or remove the ticket from result.completed_plan_ids. Then submit again.' });
     }
@@ -1018,6 +1022,7 @@ try {
     // A ticket is credited by its implementation commit. Accepting a completed run that commits nothing for an
     // uncredited ticket would make the orchestrator dispatch the same ticket again without end.
     const ticketId = input.context?.plan_id;
+    let landedCredit = null;
     if (input.skill === 'tactical-code' && ticketId && raw.status === 'completed' && raw.code === 'OK' && !raw.result?.commit_request) {
       const { implementedTickets } = await import('../../.harness/src/workflow/tactical-tickets.mjs');
       const { readRequirementsJson, readTicketsJson, ticketDone } = await import('../../.harness/src/workflow/tickets-json.mjs');
@@ -1037,6 +1042,18 @@ try {
         if (mis) { await recordMisattributedFeedback({ root, planSetId, blockedId: mis.blockedId, feedback: mis.feedback }); credited = true; }
       }
       if (!credited) {
+        const decision = (ticketDecisions || []).find((d) => d.ticket === ticketId);
+        if (decision?.ok && !decision.deferred) {
+          const { landedPaths } = await import('../../.harness/src/workflow/ticket-ledger.mjs');
+          const landed = landedPaths({ root, planSetId, ticketId });
+          const staged = spawnSync('git', ['diff', '--cached', '--quiet'], { cwd: root }).status !== 0;
+          if (landed.length && !staged) {
+            const shas = [...new Set(landed.map((path) => spawnSync('git', ['log', '-1', '--format=%H', 'HEAD', '--', path], { cwd: root, encoding: 'utf8' }).stdout.trim()).filter(Boolean))];
+            landedCredit = { message: `tactical-code: ${planSetId}/${ticketId}`, body: `Credits ${ticketId}: its changes already landed in ${shas.join(', ')}` };
+          }
+        }
+      }
+      if (!credited && !landedCredit) {
         const message = `This execution is for ticket ${ticketId} of plan set ${planSetId}, and nothing is committed for that ticket: the result is completed/OK but commit_request is null.`;
         await rejectDraft({ gate: 'ticket_commit_check', stage: input.skill, errors: [{ code: 'TICKET_NOT_COMMITTED', message }],
           instruction: `${message} A result of another ticket or an earlier run does not count. Implement and verify ${ticketId} and list its changed files in commit_request, or return blocked or failed with the reason. Then submit again.` });
@@ -1056,7 +1073,7 @@ try {
       ? ticketDecisions.filter((d) => d.ok && !d.deferred).map((d) => d.ticket) : [];
     const { syncTicketsCompleted } = await import('../../.harness/src/workflow/tactical-tracker-sync.mjs');
     const localSync = finishedTickets.length ? await syncTicketsCompleted({ root, planSetId, planIds: finishedTickets, local: true }) : { problems: [], paths: [] };
-    const committed = await commitStageRequest({ root, rawPath: paths.files.raw, input, extraPaths: localSync.paths }).catch((error) => {
+    const committed = await (landedCredit ? commitCredit({ root, rawPath: paths.files.raw, ...landedCredit, extraPaths: localSync.paths }) : commitStageRequest({ root, rawPath: paths.files.raw, input, extraPaths: localSync.paths })).catch((error) => {
       if (!error.omittedFiles) throw error;
       return rejectDraft({ gate: 'commit_request_completeness_check', stage: input.skill, errors: [{ code: 'UNCOMMITTED_NEW_FILES', message: error.message }],
         instruction: `${error.message} Then submit again.` });
