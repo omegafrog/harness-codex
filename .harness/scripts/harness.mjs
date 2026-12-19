@@ -190,6 +190,8 @@ function conversation({ forNext = false } = {}) {
   if (forNext && pending && ['clarification_needed', 'not_recorded'].includes(last?.handled_as?.status)) return { last_ask };
   return { last_ask, last_reply: last?.reply || null, handled_as: last?.handled_as || null };
 }
+  // A rejected reply was already returned by the reply call; repeating it on next is stale noise.
+  if (forNext && last?.handled_as?.status === 'rejected') return { last_ask };
 
 // The runner owns worker retries (ADR-016 D10): fail the dead execution and spawn the same stage again, up to MAX_WORKER_REPAIRS.
 async function repairWorker(stageId, entry, failure) {
@@ -648,7 +650,7 @@ async function next() {
         if (received.out?.status === 'format_error' || /"status":\s*"format_error"/.test(why)) return repairWorker(stageId, bound, { reason: `${stageId}'s worker ended its turn without a valid result: ${why.slice(0, 400)}` });
         return recover('RECEIVE_FAILED', received.out?.message || received.error);
       }
-      return { kind: 'wait', execution_id: executionId, stage_id: stageId };
+      return { kind: 'wait', execution_id: executionId, stage_id: stageId, instruction: 'The bound worker is still working. Do not end the turn and do not send a status or final message. Wait for the worker with the provider wait tool (for example wait_agent), then run `node .harness/scripts/harness.mjs next` again and follow the returned kind.' };
     }
     const saved = readJson(nextLaunchPath(root, executionId));
     if (saved) return spawnOf(saved);

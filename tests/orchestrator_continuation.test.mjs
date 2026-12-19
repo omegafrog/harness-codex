@@ -26,6 +26,16 @@ test('continues only an unbound stage launched after a direct worker returned in
   writeFileSync(join(root, '.io/runtime/executions/requirements-1/result.json'), '{}');
   assert.equal(continuation(event), null);
   rmSync(join(root, '.io/runtime/executions/requirements-1/result.json'));
+  // stop_hook_active stays blocked for a bound worker, until the per-turn cap.
+  const active = { ...event, stop_hook_active: true };
+  assert.equal(continuation(active)?.decision, 'block');
+  writeFileSync(join(dir, 'stop-hook-blocks.json'), JSON.stringify({ session_id: 'session', turn_id: 'turn', count: 30 }));
+  assert.equal(continuation(active), null);
+  writeFileSync(join(dir, 'stop-hook-blocks.json'), JSON.stringify({ session_id: 'session', turn_id: 'old', count: 30 }));
+  writeFileSync(join(root, '.io/runtime/executions/requirements-1/output.json'), '{}');
+  assert.match(continuation(active)?.reason, /output\.json[\s\S]*harness\.mjs next/);
+  assert.equal(JSON.parse(readFileSync(join(dir, 'stop-hook-blocks.json'), 'utf8')).turn_id, 'turn');
+  rmSync(join(root, '.io/runtime/executions/requirements-1/output.json'));
   delete state.stages.requirements.native_agent_id; save();
   writeFileSync(join(dir, 'next-pending.json'), JSON.stringify({ code: 'USER_DECISION_REQUIRED' }));
   assert.equal(continuation(event), null);

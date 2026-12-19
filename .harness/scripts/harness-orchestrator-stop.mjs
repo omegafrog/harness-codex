@@ -1,24 +1,54 @@
 #!/usr/bin/env node
 // Continue only a verified, unbound native execution created in this turn after a direct worker returned.
 // Missing or unrecognised evidence never prevents the user's turn from ending.
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 const read = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 
+const MAX_BLOCKS = 30;
+// Counts blocks per (session, turn); only the current turn's entry is kept. Any file problem fails open (never blocks past the cap logic).
+function countBlock(event, base) {
+  try {
+    const file = join(base, 'stop-hook-blocks.json');
+    const prev = read(file);
+    const count = prev?.session_id === event.session_id && prev?.turn_id === event.turn_id ? (Number(prev.count) || 0) : 0;
+    if (count >= MAX_BLOCKS) return false;
+    mkdirSync(base, { recursive: true });
+    writeFileSync(file, JSON.stringify({ session_id: event.session_id, turn_id: event.turn_id, count: count + 1 }));
+    return true;
+  } catch { return false; }
+}
+
+// Bound-worker branch, independent of stop_hook_active (Codex keeps it on for later stops of the same turn).
+// Returns undefined when the event is not a bound-worker stop, so the caller continues with the unbound logic.
+function stopBound(event, base) {
+  const raw = read(join(base, 'state.json'));
+  const state = raw?.state || raw;
+  if (!state || state.orchestrator_provider !== 'codex' || state.orchestrator_session_id !== event.session_id || state.status !== 'running' || read(join(base, 'next-pending.json'))) return undefined;
+  const stage = state.stages?.[state.current_stage];
+  if (!stage || stage.status !== 'running' || !stage.native_managed || !stage.execution_id || !stage.native_agent_id) return undefined;
+  const dir = join(event.cwd, '.io/runtime/executions', stage.execution_id);
+  if (read(join(dir, 'result.json'))) return null;
+  const submitted = Boolean(read(join(dir, 'output.json')));
+  if (!countBlock(event, base)) return null;
+  return { decision: 'block', reason: submitted
+    ? 'The worker submitted output.json but the stage result is not recorded yet. Do not send a status message. Run node .harness/scripts/harness.mjs next and follow the returned kind.'
+    : 'The stage has no submitted result yet. Do not send a status message. Run node .harness/scripts/harness.mjs next and follow the returned kind: it says wait while the worker is still running, and relaunches the stage when the worker ended without a result.' };
+}
+
 export function continuation(event) {
-  if (event.hook_event_name !== 'Stop' || event.stop_hook_active || !event.cwd || !event.session_id || !event.turn_id || !event.transcript_path) return null;
+  if (event.hook_event_name !== 'Stop' || !event.cwd || !event.session_id || !event.turn_id || !event.transcript_path) return null;
   const base = join(event.cwd, '.io/runtime/orchestrator');
+  const bound = stopBound(event, base);
+  if (bound !== undefined) return bound;
+  if (event.stop_hook_active) return null;
   const raw = read(join(base, 'state.json'));
   const state = raw?.state || raw;
   if (!state || state.orchestrator_provider !== 'codex' || state.orchestrator_session_id !== event.session_id || state.status !== 'running' || read(join(base, 'next-pending.json'))) return null;
   const stage = state.stages?.[state.current_stage];
   if (!stage || stage.status !== 'running' || !stage.native_managed || !stage.execution_id) return null;
-  if (stage.native_agent_id) {
-    // A bound worker with no submitted result is still working: ending the turn here abandons it.
-    if (read(join(event.cwd, '.io/runtime/executions', stage.execution_id, 'result.json'))) return null;
-    return { decision: 'block', reason: 'The stage has no submitted result yet. Do not send a status message. Run node .harness/scripts/harness.mjs next and follow the returned kind: it says wait while the worker is still running, and relaunches the stage when the worker ended without a result.' };
-  }
+  if (stage.native_agent_id) return null;
   let rows;
   try { rows = readFileSync(event.transcript_path, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)); } catch { return null; }
   const turn = rows.filter((row) => row.payload?.internal_chat_message_metadata_passthrough?.turn_id === event.turn_id);

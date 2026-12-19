@@ -527,7 +527,9 @@ test('next waits for a live worker and automatically relaunches an abandoned cla
   const past = new Date(Date.now() - 120000);
   await utimes(f.agentFile, past, past);
   const release = await f.hold(f.agentFile);
-  assert.equal(f.ok(f.run('harness.mjs', ['next'])).kind, 'wait');
+  const waited = f.ok(f.run('harness.mjs', ['next']));
+  assert.equal(waited.kind, 'wait');
+  assert.match(waited.instruction, /do not end the turn/i);
   await release();
   const resumed = f.ok(f.run('harness.mjs', ['next']));
   assert.equal(resumed.kind, 'spawn', JSON.stringify(resumed));
