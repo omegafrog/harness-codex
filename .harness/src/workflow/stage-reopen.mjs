@@ -324,10 +324,15 @@ async function designHandbackErrors({ root, input, raw }) {
   const prerequisites = new Set();
   const walk = (id) => { for (const need of all.find((ticket) => ticket.id === id)?.depends_on || []) if (!prerequisites.has(need)) { prerequisites.add(need); walk(need); } };
   blockedIds.forEach(walk);
+  // A rule id the tactical design already lists with its enforcement location is settled: how the code carries it is the
+  // implementer's choice (design granularity DEFERRED), not a design gap.
+  const design = canonicalStageId(raw.result.owner_stage) === 'tactical-design' && /^[A-Za-z0-9._-]+$/.test(String(planSetId))
+    ? await readFile(join(root, 'docs/specs', planSetId, 'tactical-design.md'), 'utf8').catch(() => '') : '';
   const errors = [];
   for (const [at, value] of list.entries()) {
     const name = contractName(value);
     const at_ = `${path}[${at}]`;
+    if (design && /^(INV|AC|EX)-\d+$/.test(name) && identifierIn(design, name)) { errors.push({ path: at_, rule: 'dependency', expected: `tactical-design already settles ${name} (docs/specs/${planSetId}/tactical-design.md lists it with its owner and enforcement location). How the code detects or passes what the rule needs is the implementer's choice: implement it in this ticket and verify it with the ticket's tests`, value }); continue; }
     if (!docs.some((text) => identifierIn(text, name))) { errors.push({ path: at_, rule: 'dependency', expected: `${name} does not appear in the blocked ticket's document (${blockedIds.join(', ')}); list only names the ticket cites`, value }); continue; }
     const own = blockedIds.find((id) => providedBy(all.find((ticket) => ticket.id === id), name));
     if (own) { errors.push({ path: at_, rule: 'dependency', expected: `tickets.json lists ${name} under the blocked ticket ${own} itself (provides), so this ticket builds it: implement it instead of handing it back`, value }); continue; }

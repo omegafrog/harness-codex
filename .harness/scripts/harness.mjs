@@ -802,6 +802,9 @@ function reopenOwner(stageId, entry, result) {
   if (!dependencyTicket && !ownerStageChoices(canonicalStageId(stageId)).includes(owner)) return null;
   let reopenFor = entry.execution_id, deferredPlanSet = null;
   if (canonicalStageId(stageId) === 'tactical-code' && owner !== 'tactical-code' && !result?.owner_ticket) {
+    // A handback accepted under an older rule is checked again: one the current rules reject reruns the ticket instead.
+    const stale = staleDesignHandback(entry);
+    if (stale) return launch('tactical-code', ['--plan', stale.planId, '--feedback', stale.feedback]);
     const deferral = deferDesignGap(entry, result, owner);
     if (deferral?.launch) return launch('tactical-code');
     if (deferral?.reopen) ({ owner, reopenFor, planSetId: deferredPlanSet } = deferral.reopen);
@@ -818,6 +821,25 @@ function reopenOwner(stageId, entry, result) {
   if ((failed?.explained?.code ?? failed?.code) === 'STATE_LOCKED') return recover('STATE_LOCKED', failed.why ?? failed.explained?.why, 'node .harness/scripts/harness.mjs next');
   if (!run.ok) logFailureDetail(root, { code: 'REOPEN_LAUNCH_FAILED', why: String(run.out?.message || run.error).slice(0, 500), next: 'unblock ask' });
   return null;
+}
+// Re-runs the current tactical-code handback check on a stored blocked result; null when it passes or cannot be checked.
+function staleDesignHandback(entry) {
+  try {
+    const script = [
+      'const [reopenUrl, runtimeUrl, root, executionId, resultPath] = process.argv.slice(1);',
+      'const { ticketOwnerErrors } = await import(reopenUrl); const { readExecutionInput } = await import(runtimeUrl);',
+      'const fs = await import("node:fs"); const input = await readExecutionInput({ root, execution_id: executionId });',
+      'const stored = JSON.parse(fs.readFileSync(resultPath, "utf8")); const raw = { status: stored.status, code: stored.code, result: stored.result || stored };',
+      'const errors = await ticketOwnerErrors({ root, input, raw });',
+      'process.stdout.write(JSON.stringify({ plan_id: input.context?.plan_id ?? null, errors: errors || [] }));',
+    ].join('\n');
+    const resultPath = resolve(entry.result_session_directory || io, entry.result_ref);
+    const child = spawnSync(process.execPath, ['--input-type=module', '-e', script, new URL('../src/workflow/stage-reopen.mjs', import.meta.url).href, new URL('../src/workflow/stage-runtime.mjs', import.meta.url).href, root, entry.execution_id, resultPath], { cwd: root, encoding: 'utf8', timeout: 120000 });
+    if (child.status !== 0) return null;
+    const { plan_id: planId, errors } = JSON.parse(child.stdout);
+    if (!planId || !errors.length) return null;
+    return { planId, feedback: `The previous run handed this ticket back to design, but the current Harness rules reject that handback: ${errors.map((error) => `${error.path}: ${error.expected}`).join(' | ')}` };
+  } catch { return null; }
 }
 // A design gap found by one ticket is deferred while another ticket can still be implemented; the owner is reopened once with
 // every gap when none is startable. Any failure reading or writing the file keeps the immediate reopen (returns null).

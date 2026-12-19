@@ -104,7 +104,8 @@ export function nextReadyTicketForRunner(root, planSetId) {
     'try {',
     '  const {assertFrontendTicketOrder}=await import(orderUrl); const fs=await import("node:fs"); const path=await import("node:path");',
     '  let state={stages:{}}; try { state=JSON.parse(fs.readFileSync(path.join(root,".io/runtime/orchestrator/state.json"),"utf8")); } catch {}',
-    '  startable=[]; for (const id of ready) { try { await assertFrontendTicketOrder({root,session:null,state,stageId:"tactical-code",planSetId,planId:id}); startable.push(id); } catch {} }',
+    '  const frontend=(id)=>{ try { return /^frontend:\\s*true\\s*$/m.test(fs.readFileSync(path.join(root,"docs/plans",planSetId,id+".md"),"utf8").match(/^---\\n([\\s\\S]*?)\\n---/)?.[1]||""); } catch { return false; } };',
+    '  startable=[]; for (const id of ready) { if (!frontend(id)) { startable.push(id); continue; } try { await assertFrontendTicketOrder({root,session:null,state,stageId:"tactical-code",planSetId,planId:id}); startable.push(id); } catch {} }',
     '} catch { startable=ready; }',
     'process.stdout.write(JSON.stringify(startable));',
   ].join('\n');
