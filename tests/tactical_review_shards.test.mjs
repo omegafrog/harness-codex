@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { claimReviewShard, reviewShardCount, reviewShardSlice, tacticalContractReview, tacticalContractSnapshot, tacticalContractFindings, tacticalReviewAssignmentText } from '../.harness/src/workflow/tactical-contract-review.mjs';
+import { claimReviewShard, shardAssignment, unverifiedShards, tacticalReviewAssignment, reviewShardCount, reviewShardSlice, tacticalContractReview, tacticalContractSnapshot, tacticalContractFindings, tacticalReviewAssignmentText } from '../.harness/src/workflow/tactical-contract-review.mjs';
 import { writeExecutionInput } from '../.harness/src/workflow/execution-input.mjs';
 
 test('72 ids split into 4 balanced contiguous shards and BIZ ids round-robin', () => {
@@ -69,5 +69,81 @@ test('the gate needs every shard, merges verdicts and findings, and keeps legacy
     const legacy = lines([1], 1).map(({ shard: _s, shard_count: _c, ...rest }) => rest);
     await write(legacy);
     assert.equal((await tacticalContractReview(args)).reason, 'PASS');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('unverified ids give INCOMPLETE, a narrowed re-claim gets only them, and the merged shard passes', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'unverified-gate-'));
+  try {
+    execFileSync('git', ['init', '-q', root]);
+    await mkdir(join(root, 'docs/specs/set'), { recursive: true });
+    await writeFile(join(root, 'docs/specs/set/requirements.md'), 'req');
+    execFileSync('git', ['-C', root, 'add', '.']);
+    await writeExecutionInput(root, { execution_id: 'data', skill: 'interface', context: { plan_set_id: 'set', tactical_contract_review_required: true, tactical_contract_review_ledger: true } }, 'set');
+    const args = { root, planSetId: 'set', executionId: 'data' };
+    const hash = await tacticalContractSnapshot(args);
+    const path = join(root, '.io/runtime/executions/data/subagents.jsonl');
+    await mkdir(join(root, '.io/runtime/executions/data'), { recursive: true });
+    const evidence = 'docs/specs/set/requirements.md';
+    const entry = (id, result) => ({ id, result, evidence });
+    const finding = { category: 'blocking', owner_stage: 'tactical-design', summary: 'real gap', evidence: 'e', rationale: 'r' };
+    const run = (agent, { required, checked, verdict = 'pass', findings = [], narrowed = false }) => {
+      const base = { agent_id: agent, session_id: 's', agent_type: 'tactical_contract_reviewer', contract_snapshot: hash };
+      return [{ ...base, event: 'SubagentStart', scope_mode: 'full', checked_evidence: true, required_ids: required, requirement_ids: [], unchangeable_ids: [], shard: 1, shard_count: 1, ...(narrowed ? { narrowed: true } : {}) },
+        { ...base, event: 'SubagentStop', provenance_verified: true, result: JSON.stringify({ verdict, findings, checked, traces: [] }) }];
+    };
+    const write = (events) => writeFile(path, events.map(JSON.stringify).join('\n') + '\n');
+    const first = run('a1', { required: ['AS-1', 'AS-2'], checked: [entry('AS-1', 'ok'), entry('AS-2', 'unverified')] });
+    await write(first);
+    const incomplete = await tacticalContractReview(args);
+    assert.equal(incomplete.reason, 'INCOMPLETE');
+    assert.match(incomplete.message, /AS-2/);
+    assert.doesNotMatch(incomplete.message, /AS-1/);
+    // A revise finding does not hide the unfinished ids.
+    const withGap = run('a1', { required: ['AS-1', 'AS-2'], checked: [entry('AS-1', 'gap'), entry('AS-2', 'unverified')], verdict: 'revise', findings: [finding] });
+    await write(withGap);
+    assert.equal((await tacticalContractReview(args)).reason, 'INCOMPLETE');
+    // The narrowed re-claim is asked only for the unverified id.
+    const pending = await unverifiedShards({ ...args, snapshot: hash });
+    assert.deepEqual([...pending], [[1, { ids: ['AS-2'], attempt: 1 }]]);
+    const assignment = await shardAssignment({ root, assignment: { required_ids: ['AS-1', 'AS-2'], requirement_ids: ['BIZ-1'], unchangeable_ids: [], scope: {} }, only: pending.get(1).ids });
+    assert.deepEqual(assignment.required_ids, ['AS-2']);
+    assert.deepEqual(assignment.requirement_ids, []);
+    assert.equal(assignment.narrowed, true);
+    await write([...first, ...run('a2', { required: ['AS-2'], checked: [entry('AS-2', 'ok')], narrowed: true })]);
+    assert.equal((await tacticalContractReview(args)).reason, 'PASS');
+    await write([...withGap, ...run('a2', { required: ['AS-2'], checked: [entry('AS-2', 'ok')], narrowed: true })]);
+    const revised = await tacticalContractReview(args);
+    assert.equal(revised.reason, 'REVISE');
+    assert.deepEqual(revised.findings.map((f) => f.summary), ['real gap']);
+    // Three unverified attempts for the same id become a gap with a needs_verification finding.
+    const stuck = [...first, ...run('a2', { required: ['AS-2'], checked: [entry('AS-2', 'unverified')], narrowed: true })];
+    await write(stuck);
+    assert.equal((await tacticalContractReview(args)).reason, 'INCOMPLETE');
+    await write([...stuck, ...run('a3', { required: ['AS-2'], checked: [entry('AS-2', 'unverified')], narrowed: true })]);
+    const capped = await tacticalContractReview(args);
+    assert.equal(capped.reason, 'REVISE');
+    assert.equal(capped.findings[0].category, 'needs_verification');
+    assert.equal(capped.findings[0].owner_stage, 'interface');
+    assert.match(capped.findings[0].summary, /AS-2/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('a reopened execution gets a full review with the upstream gap as a previous finding', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'reopen-scope-'));
+  try {
+    execFileSync('git', ['init', '-q', root]);
+    await mkdir(join(root, 'docs/specs/set'), { recursive: true });
+    await writeFile(join(root, 'docs/specs/set/requirements.md'), 'req');
+    await writeFile(join(root, 'docs/specs/set/tactical-design.md'), '# design');
+    execFileSync('git', ['-C', root, 'add', '.']);
+    await mkdir(join(root, '.io/runtime/executions/blocked'), { recursive: true });
+    await writeFile(join(root, '.io/runtime/executions/blocked/result.json'), JSON.stringify({ dependency_gap: 'AS-9 has no provider' }));
+    await writeExecutionInput(root, { execution_id: 'design', skill: 'tactical-design', input_refs: [{ base: 'session', path: 'runtime/executions/blocked/result.json', kind: 'dependency_gap_result' }], context: { plan_set_id: 'set', reopen: { reason: 'dependency_gap', owner_stage: 'tactical-design', blocked_stage: 'interface' } } }, 'set');
+    const assignment = await tacticalReviewAssignment({ root, planSetId: 'set', executionId: 'design', mode: 'design', withFacts: false });
+    assert.equal(assignment.scope.review_mode, 'full');
+    assert.deepEqual(assignment.scope.previous_findings, [{ owner_stage: 'tactical-design', gap: 'AS-9 has no provider' }]);
+    assert.ok(assignment.required_ids.includes('P1'));
+    assert.deepEqual(assignment.unchangeable_ids, []);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

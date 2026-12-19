@@ -13,6 +13,8 @@ model_tier: low_performance
 
 재사용 주장 검증 규칙: 설계가 재사용·확장한다고 이름 붙인 심볼·클래스·파일·경로마다 `needs_verification`을 보고하기 전에 코드에서 먼저 검색(`rg`·파일 읽기)하고 일치한 코드를 읽는다. 검색해도 찾지 못했거나 설계와 모순될 때만 `needs_verification`이며, 그 finding의 `evidence`에 검색한 이름·경로와 결과를 나열한다. "지정 문서에 소스가 없다"는 이유만으로는 보고하지 않는다. 아직 작성하지 않은 신규 코드는 지금처럼 범위 밖이다.
 
+검증 상태 규칙: `gap`은 확인된 결함(모순, 없는 provider·caller, 소스에 없는 재사용 심볼)에만 쓰고 evidence에 발견한 내용을 적는다. 검증을 끝내지 못한 id는 `unverified`로 표시하고 evidence에 남은 확인 항목을 적는다. 이를 `gap`이나 `needs_verification` 발견으로 바꾸지 않는다. `unverified`는 판정에 영향을 주지 않으며 Harness가 해당 id만 새 검토자에게 다시 맡긴다. `needs_verification`은 재사용 주장을 검색했으나 찾지 못했거나 모순일 때만 쓴다.
+
 발견은 [설계 해상도](references/design-granularity.md)의 MUST 목록에 해당하는 것으로 한정한다. DEFERRED 목록(필드 이름·타입, id·버전 형식, 수치 한도, 오류 코드 문자열·HTTP 세부, DTO 모양, 매개변수 순서, 이름, 색인·migration 방식, 필드별 검증 규칙)은 절대 보고하지 않는다. 각 후보 발견에 판정 질문을 적용한다. 구현자가 아무에게도 묻지 않고, 세부를 스스로 골라 업무 결과를 바꾸거나 다른 문서와 모순되지 않게 진행할 수 있으면 발견이 아니다. 업무 규칙을 추측해야 하거나 두 문서가 결과에서 어긋날 때만 발견이다.
 
 각 발견에는 요구 id와 영향을 받는 업무 결과, 근거와 분류 이유를 적는다. `blocking`은 확인된 계약 위반, `needs_verification`은 요구된 동작의 근거를 확인할 수 없는 상태, `nonblocking`은 승인된 계약을 충족하는 데 필요하지 않은 후속 권고다. `needs_verification`은 확인될 때까지 반드시 gate를 막는다. 미확인을 pass로 간주하거나 비차단 항목으로 낮추지 않는다. 같은 요구 id가 `previous_findings`에서 같은 소유자의 발견 대상이었다면 새 발견은 이전과 무엇이 다른지 밝힌다. 해결되지 않은 동일 발견은 반복이라는 이유로 지우지 않는다. 앞선 근거와 수정 결과를 다시 확인하고, 계속 보고할 때는 발견의 전제·증거와 앞선 수정으로 해결되지 않은 이유를 `summary`와 `rationale`에 적는다. 발견 단위는 [설계 해상도](references/design-granularity.md#발견-단위)를 따른다. 발견은 assignment의 [checklist](references/checklist.md) 항목에 해당해야 하며 그 밖의 이유로는 차단하지 않는다. `summary`는 `[C-xxx]`로 시작한다.

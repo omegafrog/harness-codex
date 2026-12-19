@@ -138,11 +138,13 @@ try {
     if (await forkedTranscript(event.agent_transcript_path)) record.forked = true;
     if (event.agent_type === 'tactical_contract_reviewer' && event.hook_event_name === 'SubagentStart' && input.context?.tactical_contract_review_ledger === true) {
       // Harness, not the caller's prompt, hands the reviewer its documents, scope and the ids it must mark.
-      const { tacticalReviewAssignment, tacticalReviewAssignmentText, shardAssignment, claimReviewShard, reviewShardCount } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
+      const { tacticalReviewAssignment, tacticalReviewAssignmentText, shardAssignment, claimReviewShard, reviewShardCount, unverifiedShards } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
       const fullAssignment = await tacticalReviewAssignment({ root, planSetId, executionId, mode: input.skill === 'tactical-design' ? 'design' : 'interface', withFacts: false });
       const shardCount = reviewShardCount(fullAssignment.required_ids);
-      const shard = await claimReviewShard({ session, executionId, snapshot: record.contract_snapshot, agentId: event.agent_id, shardCount });
-      const assignment = await shardAssignment({ root, assignment: fullAssignment, shard, shardCount });
+      // A shard whose reviewer left ids unverified is re-claimed with only those ids.
+      const pending = await unverifiedShards({ root, executionId, snapshot: record.contract_snapshot }).catch(() => new Map());
+      const shard = await claimReviewShard({ session, executionId, snapshot: record.contract_snapshot, agentId: event.agent_id, shardCount, prefer: [...pending].map(([k, value]) => ({ shard: k, attempt: value.attempt })) });
+      const assignment = await shardAssignment({ root, assignment: fullAssignment, shard, shardCount, only: pending.get(shard)?.ids ?? null });
       const assignmentRelative = `runtime/executions/${executionId}/tactical-review-assignment${shardCount > 1 ? `-${shard}` : ''}.json`;
       await assertWorkspaceTarget(session, assignmentRelative);
       const assignmentPath = join(session, assignmentRelative);
@@ -155,6 +157,7 @@ try {
       record.unchangeable_ids = assignment.unchangeable_ids;
       record.shard = shard;
       record.shard_count = shardCount;
+      if (assignment.narrowed) record.narrowed = true;
       reviewerContext = tacticalReviewAssignmentText(assignment, assignmentPath);
     }
     if (event.agent_type === 'design_consistency_reviewer' && event.hook_event_name === 'SubagentStart') {
