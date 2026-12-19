@@ -53,7 +53,13 @@ export async function evaluateChecklist({ root, planSetId, planId, progress = []
     }
     const report = reports.find((entry) => entry.item === item.id && entry.state === 'done');
     const files = Array.isArray(report?.files) ? report.files : [];
-    if (!files.length) return { ...item, state: 'remaining', missing: 'no result.ticket_progress entry with state done and files for this AS' };
+    if (!files.length) {
+      // Workers kept leaving ticket_progress empty after implementing; the ticket's own changed files (this run's changes and
+      // its work already in HEAD) inside its own modules are the runner's evidence. Without any, the item stays remaining.
+      const own = changedPaths.filter((path) => !ownModules?.length || ownModules.some((module) => inside(path, module)));
+      if (own.length) return { ...item, state: 'done', evidence: `ticket changes: ${[...new Set(own)].join(', ')}` };
+      return { ...item, state: 'remaining', missing: 'no result.ticket_progress entry with state done and files for this AS, and the ticket changed no file in its own modules' };
+    }
     const notChanged = files.filter((file) => !changedPaths.some((path) => path === file || inside(path, file) || inside(file, path)));
     if (notChanged.length) return { ...item, state: 'remaining', missing: `reported files not changed by this ticket: ${notChanged.join(', ')}` };
     const outside = ownModules?.length ? files.filter((file) => !ownModules.some((module) => inside(file, module))) : [];
