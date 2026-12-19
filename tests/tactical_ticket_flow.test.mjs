@@ -738,7 +738,7 @@ async function batchRun({ workspace, planSetId, treeGit, beginStage, submitStage
   const config = await readFile(join(workspace, '.harness/harness.yaml'), 'utf8');
   const tierValue = (key) => config.match(new RegExp(`^ +${key}: *["']?([^"'\\n]+)`, 'm'))?.[1];
   assert.deepEqual([begun.started.binding.model_tier, begun.started.binding.model], ['high_performance', tierValue('high_performance_model')], 'the batch worker coordinates on the high_performance tier');
-  assert.deepEqual([context.ticket_implementer_binding?.model, context.ticket_implementer_binding?.reasoning_effort], [tierValue('execution_model'), tierValue('execution_reasoning_effort')], 'ticket sub-agents keep the stage tier');
+  assert.deepEqual([context.ticket_implementer_binding?.model, context.ticket_implementer_binding?.reasoning_effort], [tierValue('implementation_model'), tierValue('implementation_reasoning_effort')], 'ticket sub-agents write code on the implementation tier');
   assert.deepEqual(input_refs.filter((ref) => ref.kind === 'ticket').map((ref) => ref.path), ids.map((id) => `${plans}/${id}.md`));
   assert.ok(JSON.parse(await readFile(begun.started.schema_path, 'utf8')).properties.result.required.includes('completed_plan_ids'));
   const [first] = ids.map((id) => context.ticket_worktrees[id]);

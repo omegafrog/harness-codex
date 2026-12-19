@@ -1111,10 +1111,14 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   if (batch.length > 1) {
     input.context.plan_ids = batch;
     input.context.ticket_worktrees = ticketWorktreePaths(root, execution_id, batch);
-    // Each ticket sub-agent keeps the stage's own tier; the batch worker itself coordinates on high_performance (stage-runtime).
+    // Each ticket sub-agent writes code on the implementation tier; the batch worker itself coordinates on high_performance (stage-runtime).
     if (stage.skill === 'tactical-code') {
       try {
-        const { model, reasoning_effort } = await resolveSkillBinding({ root, skill: 'tactical-code', executionProvider: provider, helper: true });
+        const { providerAgents, tierSettingKeys } = await import('./agent-config.mjs');
+        const settings = providerAgents(parseYaml(await readFile(join(root, '.harness/harness.yaml'), 'utf8')), provider);
+        const keys = tierSettingKeys('implementation');
+        const model = settings[keys.model], reasoning_effort = settings[keys.reasoning_effort];
+        if (!model || !reasoning_effort) throw new Error('implementation tier is not configured');
         input.context.ticket_implementer_binding = { model, reasoning_effort };
         input.context.ticket_implementer_binding_note = 'Start every ticket sub-agent with exactly this model and reasoning_effort, not your own.';
       } catch { /* sub-agents inherit the worker's binding */ }
