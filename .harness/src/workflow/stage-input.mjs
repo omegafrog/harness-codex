@@ -623,7 +623,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   }
   const reopensCompletedWork = contractRevalidation || userRevision && target?.result_ref
     && (requirementsRevision && !(last?.code === 'ENVIRONMENT_UNAVAILABLE' || last?.code === 'DEPENDENCY_INCOMPLETE')
-      || target.status === 'completed' && target.code === 'OK' && (last?.status === 'completed' && last.code === 'OK' || last?.status === 'waiting' && lastStage !== stageId || blockedByEarlierFlowStage || Boolean(outOfWorkflowStage) || failedTicketDesignRevision || stageId === 'implement-wrapper' && lastStage === 'e2e-test' && ['failed', 'blocked', 'waiting'].includes(last?.status)));
+      || target.status === 'completed' && target.code === 'OK' && (last?.status === 'completed' && last.code === 'OK' || last?.status === 'waiting' && lastStage !== stageId || blockedByEarlierFlowStage || Boolean(outOfWorkflowStage) || failedTicketDesignRevision || last?.status === 'failed' && lastStage !== stageId || stageId === 'implement-wrapper' && lastStage === 'e2e-test' && ['failed', 'blocked', 'waiting'].includes(last?.status)));
   const incompleteTicketRetry = stageId === 'tactical-code' && lastStage === stageId && last?.status === 'waiting' && last.code === 'IMPLEMENTATION_REVISION_REQUIRED';
   const quickFixEscalation = stageId === PRE_SPEC_STAGES[0] && isQuickFixRequest(prepared.scope) && quickFixNeedsFullFlow(lastStage, last);
   if (quickFixEscalation) input_refs.push({ base: 'session', path: last.result_ref, kind: 'quick_fix_scope_assessment' });

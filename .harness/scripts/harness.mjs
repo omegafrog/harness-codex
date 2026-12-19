@@ -642,6 +642,10 @@ async function next() {
       if (worker?.status === 'completed') {
         const received = native(['receive', '--execution-id', executionId, '--agent-id', bound.native_agent_id]);
         if (received.ok) return next();
+        // The worker ended its turn without a valid result: receive cannot succeed on a later call, so retrying it only
+        // loops. Close this attempt and relaunch the stage, counted like any worker that ended without a result.
+        const why = String(received.out?.errors_text || received.out?.message || received.error || '');
+        if (received.out?.status === 'format_error' || /"status":\s*"format_error"/.test(why)) return repairWorker(stageId, bound, { reason: `${stageId}'s worker ended its turn without a valid result: ${why.slice(0, 400)}` });
         return recover('RECEIVE_FAILED', received.out?.message || received.error);
       }
       return { kind: 'wait', execution_id: executionId, stage_id: stageId };
