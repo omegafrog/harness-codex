@@ -166,6 +166,7 @@ async function verify(projectRoot, options) {
       "requirements_gap_reviewer.toml",
       "tactical_designer.toml",
       "tactical_implementation_agent.toml",
+      "ticket_implementer.toml",
     ]) {
       await stat(join(projectRoot, ".codex", "agents", name));
     }

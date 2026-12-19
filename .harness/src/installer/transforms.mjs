@@ -20,6 +20,7 @@ const CLAUDE_TOOLS = {
   to_ticket: DOCUMENT_TOOLS,
   tactical_designer: `${DOCUMENT_TOOLS}, WebSearch, WebFetch`,
   tactical_implementation_agent: TICKET_IMPLEMENTATION_TOOLS,
+  ticket_implementer: TICKET_IMPLEMENTATION_TOOLS,
 };
 
 export function transformSourceContent(content, transform) {
