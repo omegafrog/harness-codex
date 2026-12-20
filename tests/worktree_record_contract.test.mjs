@@ -745,6 +745,11 @@ test('installed compose uses the setup baseline and preserves workflow transitio
     const revisionResume = JSON.parse(execFileSync(process.execPath, [join(tree.workspace, '.harness/scripts/harness-prepare-input.mjs'), '--verbose', '--worktree-ref', tree.worktree_ref, '--stage-id', 'requirements', '--feedback', '리뷰 지적을 수정하세요'], { cwd: tree.workspace, encoding: 'utf8' }));
     assert.equal(revisionResume.input.context.resume_session_id, undefined);
     assert.equal(JSON.parse(await readFile(join(tree.session_directory, 'runtime/executions', revisionResume.input.execution_id, 'feedback.json'), 'utf8')).feedback, '리뷰 지적을 수정하세요');
+    // A stage waiting on its own revision code can be continued by the user's instruction, which the worker sees as user_revision.
+    const ownRevisionRedirect = await prepareStageInput({ root: tree.workspace, session: tree.session_directory, worktreeRef: tree.worktree_ref, workflowRef: null, codexSessionId: record.worktree_id, userRevision: true, stageId: 'requirements', feedback: '한 번 더 리뷰해 주세요' });
+    assert.equal(ownRevisionRedirect.input.context.user_revision, true);
+    assert.equal(ownRevisionRedirect.input.context.previous_result_ref, specRef);
+    await rm(join(tree.session_directory, 'runtime/executions', ownRevisionRedirect.input.execution_id), { recursive: true, force: true });
     await writeFile(join(tree.session_directory, specRef), JSON.stringify(specResult));
     await writeFile(join(tree.session_directory, `runtime/executions/${next.input.execution_id}/return.json`), JSON.stringify({ schema_version: 1, execution_id: next.input.execution_id, skill: 'requirements', status: 'completed', code: 'OK', result_ref: specRef, result: specResult }));
     await recordExecutionState({ root: tree.workspace, input: stageInput.input, binding: { model: 'example', reasoning_effort: 'low' }, status: 'completed', code: 'OK', result_ref: specRef });
