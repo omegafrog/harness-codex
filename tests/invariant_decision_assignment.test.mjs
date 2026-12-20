@@ -24,6 +24,8 @@ test('the invariant decider gets the design documents and rule ids from Harness,
     const text = invariantDecisionAssignmentText(assignment);
     assert.match(text, /not a gap/);
     assert.match(text, /INV-10/);
+    assert.ok(assignment.locations.some((d) => d.path.endsWith('requirements.md') && d.ranges.some((r) => r.ids.includes('INV-10'))));
+    assert.match(text, /Read only these line ranges/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

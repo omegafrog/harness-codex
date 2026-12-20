@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
 import { sessionOutputPath } from './session-output.mjs';
 import { readStageDocument } from './stage-documents.mjs';
+import { documentLocations, locationsText, LOCATIONS_INSTRUCTION } from './id-locations.mjs';
 
 const RULE_ID = /\b(?:BIZ|INV|EX)-\d+\b/g;
 
@@ -25,7 +26,9 @@ export async function invariantDecisionAssignment({ root, planSetId, executionId
   const count = shardCount ?? decisionShardCount(all);
   const rule_ids = decidable(all).slice((shard - 1) * DECISION_SHARD_SIZE, shard * DECISION_SHARD_SIZE);
   const code_research = await codeResearchHints({ root, executionId });
-  return { documents, input_hash, rule_ids, biz_ids: all.filter((id) => id.startsWith('BIZ-')), shard, shard_count: count, ...(code_research.length ? { code_research } : {}) };
+  const biz_ids = all.filter((id) => id.startsWith('BIZ-'));
+  const locations = await documentLocations({ documents, ids: [...rule_ids, ...biz_ids] });
+  return { documents, ...(locations.length ? { locations } : {}), input_hash, rule_ids, biz_ids, shard, shard_count: count, ...(code_research.length ? { code_research } : {}) };
 }
 
 const readLog = async (session, executionId) => (await readFile(join(session, 'runtime/executions', executionId, 'subagents.jsonl'), 'utf8').catch(() => ''))
@@ -88,6 +91,7 @@ export function invariantDecisionAssignmentText(assignment) {
     : '';
   return `Harness assignment for this invariant_boundary_decider (it completes the caller's prompt).\n`
     + `Read these effective design documents yourself (read-only; they are this execution's drafts where one exists): ${JSON.stringify(assignment.documents)}\n`
+    + (assignment.locations?.length ? `${LOCATIONS_INSTRUCTION}\n${locationsText(assignment.locations)}\n` : '')
     + `Decide every id in your share: ${JSON.stringify(assignment.rule_ids)} (share ${assignment.shard} of ${assignment.shard_count}; other shares go to other deciders). BIZ ids ${JSON.stringify(assignment.biz_ids)} are context.\n`
     + 'Return exactly one decision or one gap per id in your share. A gap is only a business fact that requirements.md and the confirmed answers do not settle, for an id in your share, with owner_stage requirements; never a gap about your own unfinished reading or missing inputs: keep reading until every id in the share is decided.\n'
     + 'Read the source the documents and code_research name to tell current code from the approved target. '

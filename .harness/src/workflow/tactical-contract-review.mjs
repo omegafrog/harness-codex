@@ -10,6 +10,7 @@ import { canonicalStageId } from './worktree-stages.mjs';
 import { publicationDone } from './runner-publication.mjs';
 import { readContextDesign, clean, names } from './domain-model-gate.mjs';
 import { checklistBlock } from './stage-references.mjs';
+import { documentLocations, locationsText, LOCATIONS_INSTRUCTION } from './id-locations.mjs';
 
 const exec = promisify(execFile);
 const digest = (v) => createHash('sha256').update(v).digest('hex');
@@ -315,8 +316,9 @@ export async function shardAssignment({ root, assignment, shard = 1, shardCount 
   const slice = Array.isArray(only) ? { required_ids: full.required_ids.filter((id) => only.includes(id)), requirement_ids: [] } : full;
   const own = new Set(slice.required_ids);
   const symbol_facts = await symbolFacts({ root, ids: slice.required_ids });
+  const locations = await documentLocations({ documents: assignment.documents, ids: [...slice.required_ids, ...slice.requirement_ids] });
   const { symbol_facts: _all, ...rest } = assignment;
-  return { ...rest, ...slice, unchangeable_ids: assignment.unchangeable_ids.filter((id) => own.has(id)), ...(shardCount > 1 ? { shard, shard_count: shardCount } : {}), ...(Array.isArray(only) ? { narrowed: true } : {}), ...(symbol_facts.length ? { symbol_facts } : {}) };
+  return { ...rest, ...slice, unchangeable_ids: assignment.unchangeable_ids.filter((id) => own.has(id)), ...(shardCount > 1 ? { shard, shard_count: shardCount } : {}), ...(Array.isArray(only) ? { narrowed: true } : {}), ...(locations.length ? { locations } : {}), ...(symbol_facts.length ? { symbol_facts } : {}) };
 }
 
 // Latest reviewer stop per shard for one contract snapshot; a start record without shard fields is shard 1 of 1 (legacy).
@@ -747,7 +749,7 @@ export function tacticalReviewAssignmentText(assignment, path) {
     : '';
   const shardNote = assignment.shard_count > 1 ? `You are shard ${assignment.shard} of ${assignment.shard_count}; check only these ids exhaustively; other reviewers cover the rest.\n` : '';
   const narrowNote = assignment.narrowed ? 'An earlier reviewer left these ids unverified; verify exactly them now, and mark an id unverified again only if you still cannot finish it.\n' : '';
-  return `Harness assignment for this tactical_contract_reviewer (it wins over the caller's prompt; also saved at ${path}).\n${shardNote}${narrowNote}read these draft documents: ${JSON.stringify(assignment.documents)}\nscope: ${JSON.stringify(assignment.scope)}\nrequired_ids (one checked entry each): ${JSON.stringify(assignment.required_ids)}\nrequirement_ids (one end-to-end trace each): ${JSON.stringify(assignment.requirement_ids || [])}\nunchanged is allowed only for: ${JSON.stringify(incremental ? assignment.unchangeable_ids : [])}\n${incrementalNote}\n${designFollowup}\n${research}${facts}${assignment.checklist ? `${assignment.checklist}\n` : ''}${assignment.output_contract}`;
+  return `Harness assignment for this tactical_contract_reviewer (it wins over the caller's prompt; also saved at ${path}).\n${shardNote}${narrowNote}read these draft documents: ${JSON.stringify(assignment.documents)}\n${assignment.locations?.length ? `${LOCATIONS_INSTRUCTION}\n${locationsText(assignment.locations)}\n` : ''}scope: ${JSON.stringify(assignment.scope)}\nrequired_ids (one checked entry each): ${JSON.stringify(assignment.required_ids)}\nrequirement_ids (one end-to-end trace each): ${JSON.stringify(assignment.requirement_ids || [])}\nunchanged is allowed only for: ${JSON.stringify(incremental ? assignment.unchangeable_ids : [])}\n${incrementalNote}\n${designFollowup}\n${research}${facts}${assignment.checklist ? `${assignment.checklist}\n` : ''}${assignment.output_contract}`;
 }
 
 // The findings of the latest independent review of an execution, without the freshness checks: the runner uses them only to

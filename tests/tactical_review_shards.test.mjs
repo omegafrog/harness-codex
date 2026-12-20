@@ -112,6 +112,7 @@ test('unverified ids give INCOMPLETE, a narrowed re-claim gets only them, and th
     assert.deepEqual(assignment.required_ids, ['AS-2']);
     assert.deepEqual(assignment.requirement_ids, []);
     assert.equal(assignment.narrowed, true);
+    assert.equal(assignment.locations, undefined);
     await write([...first, ...run('a2', { required: ['AS-2'], checked: [entry('AS-2', 'ok')], narrowed: true })]);
     assert.equal((await tacticalContractReview(args)).reason, 'PASS');
     await write([...withGap, ...run('a2', { required: ['AS-2'], checked: [entry('AS-2', 'ok')], narrowed: true })]);
@@ -153,4 +154,16 @@ test('a reopened execution gets a full review with the upstream gap as a previou
     assert.equal(relaunch.scope.review_mode, 'full');
     assert.ok(relaunch.required_ids.includes('P1'));
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('a shard assignment lists the line ranges of its ids in the documents', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'review-locations-'));
+  try {
+    const file = join(dir, 'tactical-design.md');
+    await writeFile(file, '# T\n## A\n| AS | x |\n|---|---|\n| AS-1 | y |\n## B\nother\n');
+    const documents = { 'docs/specs/s/tactical-design.md': file };
+    const assignment = await shardAssignment({ root: dir, assignment: { documents, required_ids: ['AS-1'], requirement_ids: [], unchangeable_ids: [], scope: {} } });
+    assert.deepEqual(assignment.locations, [{ path: file, ranges: [{ from: 2, to: 5, heading: 'A', ids: ['AS-1'] }] }]);
+    assert.match(tacticalReviewAssignmentText({ ...assignment, output_contract: '' }, 'p'), /Read only these line ranges[\s\S]*2-5/);
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });
