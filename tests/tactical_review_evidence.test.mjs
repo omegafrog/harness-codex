@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { codeIdentifiers, evidencePaths, symbolFacts, tacticalContractReview, tacticalContractSnapshot, tacticalReviewAssignmentText } from '../.harness/src/workflow/tactical-contract-review.mjs';
+import { codeIdentifiers, evidencePaths, symbolFacts, tacticalContractReview, tacticalContractSnapshot, tacticalReviewAssignmentText, unverifiedShards } from '../.harness/src/workflow/tactical-contract-review.mjs';
 import { writeExecutionInput } from '../.harness/src/workflow/execution-input.mjs';
 
 test('code identifiers come from CamelCase types and methods after a dot, never from AS ids', () => {
@@ -52,6 +52,8 @@ test('checked evidence is required for new admissions and must name an existing 
     const ghost = await run([{ id: 'AS-01', result: 'ok', evidence: 'Looked at GhostPort.java' }], { checked_evidence: true });
     assert.equal(ghost.reason, 'INCOMPLETE');
     assert.match(ghost.message, /AS-01/);
+    assert.equal(ghost.unfinished, true, 'unevidenced ok ids are a pending narrowed re-review, not a stage failure');
+    assert.deepEqual([...await unverifiedShards({ root, executionId: 'data', snapshot: hash })], [[1, { ids: ['AS-01'], attempt: 1 }]]);
     assert.equal((await run([{ id: 'AS-01', result: 'ok', evidence: 'real.js:3' }], { checked_evidence: true })).ok, true);
     // A symbol that exists in source is verified in source: citing only the design document is not evidence.
     const real = { required_ids: ['RealPort'], checked_evidence: true };

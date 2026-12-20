@@ -190,6 +190,7 @@ try {
         const assignment = shard === 1 ? full : await invariantDecisionAssignment({ root, planSetId, executionId, shard, shardCount: full.shard_count });
         record.rule_ids = assignment.rule_ids;
         record.biz_ids = assignment.biz_ids;
+        record.decision_input_hash = full.input_hash;
         record.decision_shard = shard;
         record.decision_shard_count = assignment.shard_count;
         reviewerContext = invariantDecisionAssignmentText(assignment);

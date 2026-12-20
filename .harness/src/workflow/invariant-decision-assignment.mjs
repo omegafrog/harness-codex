@@ -4,6 +4,9 @@
 import { codeResearchHints, tacticalContractReviewDocuments } from './tactical-contract-review.mjs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { readdir } from 'node:fs/promises';
+import { sessionOutputPath } from './session-output.mjs';
 import { readStageDocument } from './stage-documents.mjs';
 
 const RULE_ID = /\b(?:BIZ|INV|EX)-\d+\b/g;
@@ -15,12 +18,14 @@ export const decisionShardCount = (ruleIds) => Math.max(1, Math.ceil(decidable(r
 export async function invariantDecisionAssignment({ root, planSetId, executionId, shard = 1, shardCount }) {
   const documents = await tacticalContractReviewDocuments({ root, planSetId, executionId, mode: 'design' }).catch(() => ({}));
   const requirements = await readStageDocument(root, `docs/specs/${planSetId}/requirements.md`, executionId).catch(() => null);
+  const domain = await readStageDocument(root, `docs/specs/${planSetId}/domain-model.md`, executionId).catch(() => null);
+  const input_hash = createHash('sha256').update(String(requirements ?? '')).update('\0').update(String(domain ?? '')).digest('hex');
   const all = [...new Set(String(requirements || '').match(RULE_ID) || [])]
     .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
   const count = shardCount ?? decisionShardCount(all);
   const rule_ids = decidable(all).slice((shard - 1) * DECISION_SHARD_SIZE, shard * DECISION_SHARD_SIZE);
   const code_research = await codeResearchHints({ root, executionId });
-  return { documents, rule_ids, biz_ids: all.filter((id) => id.startsWith('BIZ-')), shard, shard_count: count, ...(code_research.length ? { code_research } : {}) };
+  return { documents, input_hash, rule_ids, biz_ids: all.filter((id) => id.startsWith('BIZ-')), shard, shard_count: count, ...(code_research.length ? { code_research } : {}) };
 }
 
 const readLog = async (session, executionId) => (await readFile(join(session, 'runtime/executions', executionId, 'subagents.jsonl'), 'utf8').catch(() => ''))
@@ -88,4 +93,32 @@ export function invariantDecisionAssignmentText(assignment) {
     + 'Read the source the documents and code_research name to tell current code from the approved target. '
     + 'A missing or short caller prompt is not a gap: read the documents above instead. Name the observable difference in each gap.\n'
     + research;
+}
+
+// Decisions of an earlier execution whose deciders read the same requirements and domain-model text (same input hash) and
+// whose every share has a complete stop. Returns { execution_id, decisions, gaps } or null.
+export async function reusableDecisions({ root, executionId, inputHash }) {
+  if (!inputHash) return null;
+  const base = sessionOutputPath(root, 'runtime/executions', { create: false });
+  let best = null;
+  for (const name of await readdir(base).catch(() => [])) {
+    if (name === executionId) continue;
+    const log = (await readFile(join(base, name, 'subagents.jsonl'), 'utf8').catch(() => '')).split('\n').filter(Boolean)
+      .flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }).filter((e) => e.agent_type === 'invariant_boundary_decider');
+    const starts = log.filter((e) => e.event === 'SubagentStart' && e.decision_shard && e.decision_input_hash === inputHash);
+    if (!starts.length) continue;
+    const count = starts.filter((s) => s.decision_shard_count).at(-1)?.decision_shard_count ?? 1;
+    const decisions = []; const gaps = []; let complete = true;
+    for (let k = 1; k <= count && complete; k += 1) {
+      const ids = new Set(starts.filter((s) => s.decision_shard === k).map((s) => s.agent_id));
+      const stop = log.findLast((e) => e.event === 'SubagentStop' && ids.has(e.agent_id) && e.decision_complete === true);
+      const parsed = stop && parseJson(stop.result);
+      if (!parsed) { complete = false; break; }
+      decisions.push(...(Array.isArray(parsed.decisions) ? parsed.decisions : []));
+      gaps.push(...(Array.isArray(parsed.gaps) ? parsed.gaps : []));
+    }
+    const at = String(log.at(-1)?.recorded_at || '');
+    if (complete && (!best || at > best.at)) best = { at, execution_id: name, decisions, gaps };
+  }
+  return best && { execution_id: best.execution_id, decisions: best.decisions, gaps: best.gaps };
 }

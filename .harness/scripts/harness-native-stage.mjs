@@ -480,11 +480,20 @@ try {
         const stageId = input.context?.stage_id || input.skill;
         const taskName = codexTaskName(stageId, id);
         const agentId = `/root/${taskName}`;
-        let deciderCount = 0;
+        let deciderCount = 0, deciderLine = '';
         if (input.skill === 'tactical-design' && planSetId) {
           try {
             const { invariantDecisionAssignment } = await import('../../.harness/src/workflow/invariant-decision-assignment.mjs');
-            deciderCount = (await invariantDecisionAssignment({ root, planSetId, executionId: id })).shard_count;
+            const assigned = await invariantDecisionAssignment({ root, planSetId, executionId: id });
+            deciderCount = assigned.shard_count;
+            // Unchanged requirements and domain model: the earlier execution's complete decisions are handed over instead of new deciders.
+            const reusable = await (await import('../../.harness/src/workflow/invariant-decision-assignment.mjs')).reusableDecisions({ root, executionId: id, inputHash: assigned.input_hash });
+            if (reusable) {
+              const reusedPath = join(session, 'runtime/executions', id, 'reused-decisions.json');
+              await mkdir(dirname(reusedPath), { recursive: true, mode: 0o700 });
+              await writeFile(reusedPath, `${JSON.stringify(reusable, null, 2)}\n`, { mode: 0o600 });
+              deciderLine = `Invariant boundary decisions for the unchanged requirements and domain model are in ${reusedPath}; use them and do not start invariant_boundary_decider helpers unless you change domain-model.`;
+            }
           } catch {}
         }
         let reviewLine = '';
@@ -499,7 +508,7 @@ try {
             reviewLine = `Independent review: start ${n} tactical_contract_reviewer helper${n > 1 ? 's' : ''} in parallel, one per review shard (Harness assigns each its shard)${done.length && todo.length ? `; shards ${done.join(', ')} are already reviewed for the unchanged design, so start only ${todo.length} for shards ${todo.join(', ')} unless you change the draft` : ''}`;
           } catch {}
         }
-        const text = buildAssignment(root, { ...started, stage_id: stageId, agent_id: agentId, receive_command: nativeReceiveCommand(id, agentId) }, { provider: 'codex', helpers: helperSpawnBindings(root), deciderCount, reviewLine });
+        const text = buildAssignment(root, { ...started, stage_id: stageId, agent_id: agentId, receive_command: nativeReceiveCommand(id, agentId) }, { provider: 'codex', helpers: helperSpawnBindings(root), deciderCount, reviewLine, deciderLine });
         started.assignment_path = await writeAssignmentFile({ session, executionId: id, directory: paths.directory, text });
         started.task_name = taskName;
       } catch { /* the worker reads the files by their paths */ }
@@ -755,6 +764,22 @@ try {
         process.stdout.write(`${JSON.stringify(formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose, errors: format.errors }))}\n`);
         process.exit(1);
       }
+      // The worker is present (standard input): the review and decider gates of `finish` run now, so it repairs in place instead of a relaunch.
+      if (!source && binding.provider === 'codex' && ['tactical-design', 'interface'].includes(input.skill) && planSetId) {
+        const { tacticalSubmissionGate, tacticalReviewRequired, CODEX_REVIEW_INSTRUCTION } = await import('../../.harness/src/workflow/tactical-submission-gate.mjs');
+        const submitted = JSON.parse(text);
+        let gate = null;
+        if (binding.provider === 'codex' && tacticalReviewRequired(input) && submitted.status === 'action_required' && submitted.code === 'REVIEW_REQUIRED') gate = { gate: 'tactical_review_in_execution', stage: input.skill, errors: [{ code: 'REVIEW_REQUIRED_NOT_ALLOWED', message: 'A Codex worker finishes its own tactical review; it does not hand REVIEW_REQUIRED back.' }], instruction: CODEX_REVIEW_INSTRUCTION };
+        else {
+          gate = (await tacticalSubmissionGate({ root, session, planSetId, executionId: id, input, raw: submitted, phase: 'early' })).rejection
+            || (await tacticalSubmissionGate({ root, session, planSetId, executionId: id, input, raw: submitted, phase: 'review' }).catch(() => ({ rejection: null }))).rejection;
+        }
+        if (gate) {
+          const rejection = formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose, errors: gate.errors });
+          process.stdout.write(`${JSON.stringify({ ...rejection, gate: gate.gate, why: gate.instruction, next: [gate.instruction, rejection.receive_command].filter(Boolean) })}\n`);
+          process.exit(1);
+        }
+      }
       await assertWorkspaceTarget(session, paths.refs.raw);
       const file = await open(paths.files.raw, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
       try {
@@ -842,19 +867,9 @@ try {
     };
     // A gap returned from an unfinished independent review (shards without a reviewer, ids the reviewer did not finish) is
     // not a design gap: the stage finishes its review first, so an earlier owner is reopened only for verified findings.
-    if (['interface', 'tactical-design'].includes(input.skill) && raw.status === 'blocked' && raw.code === 'DEPENDENCY_INCOMPLETE' && planSetId
-      && (input.skill === 'interface' ? input.context?.tactical_contract_review_required : input.context?.tactical_design_review_required)) {
-      const { tacticalContractReview } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
-      const review = await tacticalContractReview({ root, planSetId, executionId: id }).catch(() => null);
-      if (review?.unfinished) await rejectDraft({ gate: input.skill === 'interface' ? 'tactical_contract_review' : 'tactical_design_review', stage: input.skill, errors: [{ code: 'TACTICAL_CONTRACT_REVIEW_UNFINISHED', message: review.message, reason: review.reason }], instruction: `Do not return a gap from an unfinished review. ${review.message} Then act on the merged result of the finish gate: fix your own findings, or return blocked / DEPENDENCY_INCOMPLETE for verified findings an earlier owner owns.` });
-    }
-    if (input.skill === 'tactical-design' && planSetId && !(raw.status === 'blocked' && raw.code === 'ENVIRONMENT_UNAVAILABLE')) {
-      const coverage = await (await import('../../.harness/src/workflow/invariant-decision-assignment.mjs')).invariantDecisionCoverage({ session, executionId: id }).catch(() => null);
-      if (coverage?.started && coverage.missing.length) {
-        const detail = coverage.missing.map((k) => `share ${k}${coverage.undecided[k]?.length ? ` (undecided: ${coverage.undecided[k].join(', ')})` : ''}`).join('; ');
-        await rejectDraft({ gate: 'invariant_boundary_decision', stage: input.skill, errors: [{ code: 'INVARIANT_DECISION_UNFINISHED', message: `Invariant boundary decider shares are unfinished: ${detail} of ${coverage.shard_count}.` }], instruction: `Start one fresh invariant_boundary_decider per unfinished share (shares ${coverage.missing.join(', ')}) in parallel; Harness hands each its share. A decider gap about its own unfinished reading is not a design gap. Fill the Aggregate and rule-owner tables from the complete decisions, then submit again.` });
-      }
-    }
+    // Unfinished invariant decider shares are rejected the same way. `receive` runs the same gate while the worker is present.
+    const earlyGate = (await import('../../.harness/src/workflow/tactical-submission-gate.mjs')).tacticalSubmissionGate({ root, session, planSetId, executionId: id, input, raw, phase: 'early' });
+    if ((await earlyGate).rejection) await rejectDraft((await earlyGate).rejection);
     if (input.skill === QUICK_FIX_STAGE && isQuickFixRequest(input.scope)) {
       const baseline = await readSkillSessionJson({ root, session_directory: session, path: 'runtime/orchestrator/quick-fix-baseline.json' });
       const issues = quickFixResultErrors({ baseline, current: quickFixWorkspaceSnapshot(root), envelope: raw });
@@ -964,36 +979,13 @@ try {
       const [first, ...rest] = deterministicFailures;
       await rejectDraft({ ...first, ...(rest.length ? { additional_rejections: rest } : {}) });
     }
-    if (input.skill === 'interface' && raw.status === 'completed' && raw.code === 'OK' && input.context?.tactical_contract_review_required) {
-      const { tacticalContractReview } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
-      const review = await tacticalContractReview({ root, planSetId, executionId: id });
-      if (!review.ok) {
-        const { tacticalContractDocuments } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
-        const dataPath = tacticalContractDocuments(planSetId).find((path) => path.endsWith('/data.md'));
-        const effectiveData = dataPath ? await (await import('../../.harness/src/workflow/stage-documents.mjs')).resolveStageDocument(root, dataPath, id) : null;
-        await rejectDraft({ gate: 'tactical_contract_review', stage: input.skill, errors: [{ code: 'TACTICAL_CONTRACT_REVIEW_REQUIRED', message: review.message, reason: review.reason, findings: review.findings }], instruction: `Run the fresh tactical_contract_reviewer on the current design draft and source${effectiveData ? ` (the reviewer reads the effective data.md at ${effectiveData})` : ''}. Repair your own gaps, return an earlier owner as blocked / DEPENDENCY_INCOMPLETE, and obtain a fresh passing review before completion. harness-contract-review.mjs is not the tactical review path.` });
-      }
-      if (review.ok) {
-        if (review.findings.length) raw.result.review_followups = review.findings;
-        else delete raw.result.review_followups;
-        await writeFile(paths.files.raw, `${JSON.stringify(raw, null, 2)}\n`);
-      }
-    }
-    // tactical-design completes only after a fresh independent review of its own documents and the source (mode `design`).
-    if (input.skill === 'tactical-design' && raw.status === 'completed' && raw.code === 'OK' && input.context?.tactical_design_review_required) {
-      const { tacticalContractReview } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
-      const review = await tacticalContractReview({ root, planSetId, executionId: id });
-      if (!review.ok) {
-        const instruction = review.reason === 'REVISE'
-          ? `Fix the findings owned by tactical-design sections (requirements.md is not yours) in your draft, then finish again; a fresh tactical_contract_reviewer runs again on the changed draft. If a finding is owned by requirements, do not edit: return blocked / DEPENDENCY_INCOMPLETE with owner_stage requirements and the dependency_gap. Findings: ${JSON.stringify(review.findings)}`
-          : 'Run the fresh tactical_contract_reviewer (mode design) on the current tactical-design draft and source, with only workspace_root, plan_set_id and execution_id in its prompt. If you change the draft afterwards the review is STALE and must run again. harness-contract-review.mjs is not the tactical review path.';
-        await rejectDraft({ gate: 'tactical_design_review', stage: input.skill, errors: [{ code: 'TACTICAL_DESIGN_REVIEW_REQUIRED', message: review.message, reason: review.reason, findings: review.findings }], instruction });
-      }
-      if (review.ok) {
-        if (review.findings.length) raw.result.review_followups = review.findings;
-        else delete raw.result.review_followups;
-        await writeFile(paths.files.raw, `${JSON.stringify(raw, null, 2)}\n`);
-      }
+    // tactical-design and interface complete only after a fresh independent review (shared with `receive`, which runs it while the worker is present).
+    const reviewGate = await (await import('../../.harness/src/workflow/tactical-submission-gate.mjs')).tacticalSubmissionGate({ root, session, planSetId, executionId: id, input, raw, phase: 'review' });
+    if (reviewGate.rejection) await rejectDraft(reviewGate.rejection);
+    if (reviewGate.review?.ok) {
+      if (reviewGate.review.findings.length) raw.result.review_followups = reviewGate.review.findings;
+      else delete raw.result.review_followups;
+      await writeFile(paths.files.raw, `${JSON.stringify(raw, null, 2)}\n`);
     }
     // After the independent tactical contract review passes, a read-only design consistency sweep checks the frozen design documents for
     // contradictions, wrong citations and decisions not carried into other documents. Recorded decisions return as one batched revision;

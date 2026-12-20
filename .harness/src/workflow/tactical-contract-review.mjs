@@ -278,7 +278,7 @@ export async function tacticalContractReview({ root, planSetId, executionId, dra
     if (result.reason) incomplete ||= { problem: `${label(entry)}${result.problem}`, reason: result.reason };
     else {
       // An earlier stop of this shard keeps its ok/gap results; a narrowed stop overrides only the ids it was given.
-      const merged = ledger ? mergeShardHistory(shardHistory(all, snapshot, entry.shard, { ledger, mode }), mode, stop) : null;
+      const merged = ledger ? mergeShardHistory(await withUnproven(root, shardHistory(all, snapshot, entry.shard, { ledger, mode })), mode, stop) : null;
       if (merged?.unverified.length) pendingUnverified.push({ shard: entry.shard, ids: merged.unverified });
       const review = merged?.review || result.review;
       checked.push({ ...entry, review, unresolvedFindings: merged ? review.findings.filter((finding) => findingCategory(finding) !== 'nonblocking') : result.unresolvedFindings });
@@ -287,11 +287,6 @@ export async function tacticalContractReview({ root, planSetId, executionId, dra
   const { fresh, hashes } = await reviewerFreshness({ root, planSetId, executionId, draft, mode, reviewed: snapshot });
   if (incomplete) return fail(incomplete.problem, incomplete.reason);
   if (!fresh && !(implementedState && await onlyImplementationChanges({ root, planSetId, executionId, state: implementedState, reviewed: snapshot, current: hashes }))) return fail(`The design or source changed after the independent review; run it again before approval.${await reviewerSnapshotNote({ root, executionId, stop: lastStop, current: hashes })}`, 'STALE');
-  for (const entry of checked) {
-    if (entry.start.checked_evidence !== true) continue;
-    const unproven = await unevidencedOkIds({ root, review: entry.review });
-    if (unproven.length) return fail(`${label(entry)}The reviewer's checked evidence names no existing path for ok ids ${unproven.slice(0, 10).join(', ')}${unproven.length > 10 ? ` (+${unproven.length - 10} more)` : ''}; mark it gap or cite the path you opened (a source file when the symbol exists in source). Run a fresh reviewer again.`, 'INCOMPLETE');
-  }
   if (pendingUnverified.length) return { ...fail(`The reviewer did not finish these ids: ${pendingUnverified.map(({ shard, ids }) => `${count > 1 ? `shard ${shard}/${count}: ` : ''}${ids.slice(0, 20).join(', ')}${ids.length > 20 ? ` (+${ids.length - 20} more)` : ''}`).join('; ')}. Start one fresh tactical_contract_reviewer per listed shard (Harness narrows it to the unverified ids).`, 'INCOMPLETE'), unfinished: true };
   const review = mergeReviews(checked.map((entry) => entry.review));
   const unresolvedFindings = checked.flatMap((entry) => entry.unresolvedFindings);
@@ -370,13 +365,21 @@ function shardHistory(events, snapshot, shard, { ledger, mode }) {
   return history;
 }
 
+// Marks each history item of a checked-evidence reviewer with the ok ids whose evidence names no existing path.
+async function withUnproven(root, history) {
+  for (const item of history) if (item.start?.checked_evidence === true) item.unproven = new Set(await unevidencedOkIds({ root, review: item.review }));
+  return history;
+}
+
 // One shard's result as of its latest stop: per id the latest checked entry, traces by requirement_id, findings of every stop.
 // An id that stayed unverified UNVERIFIED_CAP times becomes a gap with a synthetic needs_verification finding.
 function mergeShardHistory(history, mode, latestStop = null) {
   if (!history.length || (latestStop && history.at(-1).stop !== latestStop)) return null;
   const checked = new Map(), traces = new Map(), attempts = new Map();
-  for (const { review } of history) {
-    for (const entry of review.checked || []) {
+  for (const { review, unproven } of history) {
+    for (let entry of review.checked || []) {
+      // An ok id whose evidence names no existing path is re-reviewed like an unverified id, under the same cap.
+      if (entry.result === 'ok' && unproven?.has(entry.id)) entry = { ...entry, result: 'unverified' };
       checked.set(entry.id, entry);
       if (entry.result === 'unverified') attempts.set(entry.id, (attempts.get(entry.id) || 0) + 1);
     }
@@ -408,7 +411,7 @@ export async function unverifiedShards({ root, executionId, snapshot }) {
   const pending = new Map();
   if (!ledger) return pending;
   for (const { shard } of shardEntries(events, snapshot).entries) {
-    const merged = mergeShardHistory(shardHistory(events, snapshot, shard, { ledger, mode }), mode);
+    const merged = mergeShardHistory(await withUnproven(root, shardHistory(events, snapshot, shard, { ledger, mode })), mode);
     if (merged?.unverified.length) pending.set(shard, { ids: merged.unverified, attempt: merged.attempt });
   }
   return pending;
@@ -423,7 +426,7 @@ export async function completeShards({ root, executionId, snapshot }) {
   const done = new Set();
   if (!ledger) return done;
   for (const { shard } of shardEntries(events, snapshot).entries) {
-    const merged = mergeShardHistory(shardHistory(events, snapshot, shard, { ledger, mode }), mode);
+    const merged = mergeShardHistory(await withUnproven(root, shardHistory(events, snapshot, shard, { ledger, mode })), mode);
     if (merged && !merged.unverified.length) done.add(shard);
   }
   return done;
