@@ -80,7 +80,7 @@ try {
     } else process.exit(0);
   }
   if (!process.env.HARNESS_STAGE_EXECUTION_ID) await recordNativeStageObservation(typeof event.cwd === 'string' ? event.cwd : process.cwd(), event);
-  const native = process.env.HARNESS_STAGE_EXECUTION_ID ? null : await nativeHookContext(typeof event.cwd === 'string' ? event.cwd : process.cwd(), [event.parent_agent_id, event.session_id].filter(Boolean), { childId: event.agent_id, agentType: event.agent_type, mainSession: !event.parent_agent_id && ['spec_adversarial_reviewer', 'plan_reviewer', 'contract_reviewer', 'requirements_gap_reviewer', 'tactical_contract_reviewer', 'design_consistency_reviewer'].includes(event.agent_type) });
+  const native = process.env.HARNESS_STAGE_EXECUTION_ID ? null : await nativeHookContext(typeof event.cwd === 'string' ? event.cwd : process.cwd(), [event.parent_agent_id, event.session_id].filter(Boolean), { childId: event.agent_id, agentType: event.agent_type, mainSession: !event.parent_agent_id && ['spec_adversarial_reviewer', 'plan_reviewer','plan_ticket_reviewer', 'contract_reviewer', 'requirements_gap_reviewer', 'tactical_contract_reviewer', 'design_consistency_reviewer'].includes(event.agent_type) });
   const session = process.env.HARNESS_SESSION_DIR || native?.session, executionId = process.env.HARNESS_STAGE_EXECUTION_ID || native?.executionId;
   if (native && !process.env.HARNESS_REVIEW_TICKET_ID && native.planSetId) process.env.HARNESS_REVIEW_TICKET_ID = native.planSetId;
   if (!executionId) {
@@ -204,6 +204,37 @@ try {
         .find((e) => e?.event === 'SubagentStart' && e.agent_id === event.agent_id && e.decision_shard);
       if (start) Object.assign(record, (({ complete, undecided }) => ({ decision_complete: complete, undecided }))(decisionResultCheck(finalMessage(event), start)));
     } catch {}
+  }
+  if (event.agent_type === 'plan_ticket_reviewer' && event.hook_event_name === 'SubagentStart') {
+    // Harness hands the ticket reviewer its share of the pending tickets. Never breaks the hook.
+    try {
+      const root = typeof event.cwd === 'string' ? event.cwd : process.cwd();
+      const { findExecutionInput } = await import('../../.harness/src/workflow/execution-input.mjs');
+      const { input } = await findExecutionInput(root, executionId);
+      let planSetId = input.context?.plan_set_id;
+      if (!planSetId) {
+        const { parseWorktreeRecord } = await import('../../.harness/src/workflow/worktrees.mjs');
+        planSetId = await readFile(input.context?.worktree_ref || join(input.session_directory || '', 'worktree.json'), 'utf8').then((text) => parseWorktreeRecord(text).plan_set_id).catch(() => undefined);
+      }
+      if (planSetId) {
+        const { snapshotPlanSet } = await import('../../.harness/src/workflow/plan-review.mjs');
+        const { startPlanTicketReview } = await import('../../.harness/src/workflow/plan-ticket-review.mjs');
+        const started = await startPlanTicketReview({ root, session, executionId, planSetId, agentId: event.agent_id, snapshotPlanSet });
+        Object.assign(record, started.fields, { plan_set_id: planSetId });
+        reviewerContext = started.context;
+      }
+    } catch (error) { record.plan_ticket_error = String(error?.message || error).slice(0, 300); }
+  }
+  if (event.agent_type === 'plan_ticket_reviewer' && event.hook_event_name === 'SubagentStop') {
+    try {
+      const root = typeof event.cwd === 'string' ? event.cwd : process.cwd();
+      const start = (await readFile(path, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((line) => { try { return JSON.parse(line); } catch { return null; } })
+        .find((e) => e?.event === 'SubagentStart' && e.agent_id === event.agent_id && e.plan_ticket_shard);
+      if (start && !(await forkedTranscript(event.agent_transcript_path))) {
+        const { recordPlanTicketReview } = await import('../../.harness/src/workflow/plan-ticket-review.mjs');
+        record.ticket_review_recorded = await recordPlanTicketReview({ root, planSetId: start.plan_set_id, executionId, start, resultText: finalMessage(event), agentId: event.agent_id });
+      }
+    } catch (error) { record.ticket_review_recorded = false; record.plan_ticket_error = String(error?.message || error).slice(0, 300); }
   }
   // Each reviewer profile that a stage runs inside its own review loop has one review-history scope.
   const reviewScopes = { spec_adversarial_reviewer: (id) => `spec-${id}-architecture`, plan_reviewer: (id) => `plan-${id}`, contract_reviewer: (id) => `contracts-${id}` };

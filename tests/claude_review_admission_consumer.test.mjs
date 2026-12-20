@@ -129,11 +129,11 @@ test('installed Claude review admission guards native reviewer dispatch and keep
     assert.equal(reviewerSnapshot.attempt_id, planAttempt.attempt_id);
     for (const key of ['execution_id', 'attempt_id', 'plan_set_id', 'inputs', 'files', 'previous_inputs', 'previous_findings']) assert.ok(Object.hasOwn(reviewerSnapshot, key), key);
     for (const key of ['workspace_root', 'session_directory', 'review_delta']) assert.ok(!Object.hasOwn(reviewerSnapshot, key), key);
-    assert.ok(reviewerSnapshot.files.some((file) => file.path === 'docs/plans/ticket-one/slice.md' && file.content.includes('# Slice')));
+    assert.ok(reviewerSnapshot.files.some((file) => file.path === 'docs/plans/ticket-one/slice.md' && file.content === undefined && /^[0-9a-f]{64}$/.test(file.sha256)));
     const planInput = { ...input, tool_use_id: 'dispatch-plan', tool_input: { ...input.tool_input, subagent_type: 'plan_reviewer', prompt: 'Review the plans.' } };
     const admissionPath = join(root, '.io', planAttempt.reviewer_input_ref);
     const admissionContents = await readFile(admissionPath, 'utf8');
-    reviewerSnapshot.files[0].content += '\nTampered after admission.\n';
+    reviewerSnapshot.files.find((file) => file.path.endsWith('/plans.md')).content += '\nTampered after admission.\n';
     await writeFile(admissionPath, JSON.stringify(reviewerSnapshot));
     assert.equal(callAdmission(root, 'ticket-one', planInput).hookSpecificOutput.permissionDecision, 'deny');
     await writeFile(admissionPath, admissionContents);

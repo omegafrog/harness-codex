@@ -13,6 +13,7 @@ import { readSkillSessionJson } from './stage-runtime.mjs';
 import { parseWorktreeRecord, resolveExecutionWorkspace } from './worktrees.mjs';
 import { parseYaml } from '../eval/yaml.mjs';
 import { LEGACY_TACTICAL_DESIGN_DOCUMENT, TACTICAL_DESIGN_DOCUMENT } from './worktree-stages.mjs';
+import { requiresTicketReviews, ticketReviewStatus, pendingTicketsMessage, planTicketShards } from './plan-ticket-review.mjs';
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const EXECUTION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
@@ -242,7 +243,7 @@ async function captureReviewerFiles(root, snapshot, executionId) {
     const plan = snapshot.plans.find((item) => item.path === path);
     const capturedHash = plan ? hash(normalizeReviewContent(path, file.content)) : hash(file.content);
     requireValue(capturedHash === snapshot.inputs[path], `Plan review input changed while preparing its admission: ${path}`);
-    files.push({ path, sha256: capturedHash, normalization: plan ? 'frontmatter-status-excluded-v1' : 'raw-v1', content: file.content.toString('utf8') });
+    files.push({ path, sha256: capturedHash, normalization: plan ? 'frontmatter-status-excluded-v1' : 'raw-v1', ...(path === `${snapshot.base}/plans.md` ? { content: file.content.toString('utf8') } : {}) });
   }
   return files;
 }
@@ -263,6 +264,12 @@ export async function captureReviewSnapshotAtLaunch({ root, planSetId }) {
   const admission = JSON.parse(original);
   requireValue(admission.attempt_id === active.attempt_id && admission.plan_set_id === planSetId && admission.execution_id === active.admission_execution_id, 'Plan review admission does not match its active attempt');
   await planReviewDelta({ root, inputs: snapshot.inputs, executionId });
+  if (requiresTicketReviews(snapshot)) {
+    const status = await ticketReviewStatus({ root, snapshot });
+    const lost = (admission.ticket_reviews ?? []).map((item) => item.ticket).filter((id) => status.pending.includes(id));
+    requireValue(!lost.length, `Ticket review no longer valid for the inputs at launch: ${lost.join(', ')}`);
+    admission.ticket_reviews = status.reviewed;
+  }
   const replace = async (text) => { const temporary = `${path}.${randomUUID()}.tmp`; await writeFile(temporary, text, { flag: 'wx', mode: 0o600 }); await rename(temporary, path); };
   await replace(`${JSON.stringify({ ...admission, inputs: snapshot.inputs, files, captured_at_launch: true }, null, 2)}\n`);
   try { await updateReviewAttempt({ root, scope, action: 'refresh-inputs', attemptId: active.attempt_id, inputs: snapshot.inputs }); }
@@ -287,6 +294,7 @@ export async function updatePlanReview({ root, planSetId, action, attemptId, rev
   let snapshot;
   let executionId;
   let reviewerFiles;
+  let ticketStatus;
   if (action === 'begin') {
     // When the stage cannot start the reviewer, its caller (the main session) opens the admission for the current stage
     // execution: the stage returned REVIEW_REQUIRED and is waiting for this review.
@@ -295,6 +303,10 @@ export async function updatePlanReview({ root, planSetId, action, attemptId, rev
     await assertPlanIssueDrafts({ root, plans: snapshot.plans, executionId });
     await assertPlanSetStructure({ root, snapshot, executionId });
     requireValue(EXECUTION_ID.test(executionId || ''), EXECUTION_CONTEXT_REQUIRED);
+    if (requiresTicketReviews(snapshot)) {
+      ticketStatus = await ticketReviewStatus({ root, snapshot });
+      if (ticketStatus.pending.length) throw new Error(pendingTicketsMessage(ticketStatus, planTicketShards(snapshot, ticketStatus.pending).length));
+    }
     reviewerFiles = await captureReviewerFiles(root, snapshot, executionId);
   }
   if (action === 'record') {
@@ -312,7 +324,8 @@ export async function updatePlanReview({ root, planSetId, action, attemptId, rev
     const admitted = JSON.parse(await readFile(sessionOutputPath(root, active.admission_ref, { create: false }), 'utf8'));
     requireValue(admitted.attempt_id === attemptId && admitted.plan_set_id === planSetId && admitted.execution_id === active.admission_execution_id && JSON.stringify(admitted.inputs) === JSON.stringify(active.inputs), 'Recorded plan review does not match its runner-owned admission');
     requireValue(Array.isArray(admitted.files) && admitted.files.length === Object.keys(active.inputs).length && new Set(admitted.files.map((file) => file.path)).size === admitted.files.length && admitted.files.every((file) => {
-      if (active.inputs[file.path] !== file.sha256 || typeof file.content !== 'string' || !['raw-v1', 'frontmatter-status-excluded-v1'].includes(file.normalization)) return false;
+      if (active.inputs[file.path] !== file.sha256 || (file.content === undefined ? false : typeof file.content !== 'string') || !['raw-v1', 'frontmatter-status-excluded-v1'].includes(file.normalization)) return false;
+      if (file.content === undefined) return true;
       const content = Buffer.from(file.content);
       return hash(file.normalization === 'frontmatter-status-excluded-v1' ? normalizeReviewContent(file.path, content) : content) === file.sha256;
     }), 'Plan review admission contents do not match its snapshot');
@@ -328,7 +341,7 @@ export async function updatePlanReview({ root, planSetId, action, attemptId, rev
     const review_delta = await planReviewDelta({ root, inputs: result.inputs, previousInputs: result.previous_inputs, executionId });
     const { directory } = stageExecutionPaths(root, executionId);
     await mkdir(directory, { recursive: true, mode: 0o700 });
-    await writeFile(join(directory, `plan-review-admission-${result.attempt_id}.json`), `${JSON.stringify({ schema_version: 1, execution_id: executionId, attempt_id: result.attempt_id, plan_set_id: planSetId, inputs: snapshot.inputs, files: reviewerFiles, previous_inputs: result.previous_inputs, previous_findings: result.previous_findings }, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
+    await writeFile(join(directory, `plan-review-admission-${result.attempt_id}.json`), `${JSON.stringify({ schema_version: 1, execution_id: executionId, attempt_id: result.attempt_id, plan_set_id: planSetId, inputs: snapshot.inputs, files: reviewerFiles, ...(ticketStatus ? { ticket_reviews: ticketStatus.reviewed } : {}), previous_inputs: result.previous_inputs, previous_findings: result.previous_findings }, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
     await updateReviewAttempt({ root, scope, action: 'bind-admission', attemptId: result.attempt_id, executionId, admissionRef: ref });
     return { ...result, review_delta, reviewer_input_ref: ref };
   } catch (error) {

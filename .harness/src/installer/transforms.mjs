@@ -10,6 +10,7 @@ const TICKET_IMPLEMENTATION_TOOLS = 'Bash, Read, Edit, Write, Grep, Glob, Agent'
 // Reviewer profiles run on a fixed model instead of inheriting the main session's model, so review cost does not follow the session.
 const CLAUDE_MODELS = {
   plan_reviewer: 'sonnet',
+  plan_ticket_reviewer: 'sonnet',
   spec_adversarial_reviewer: 'sonnet',
   contract_reviewer: 'sonnet',
 };

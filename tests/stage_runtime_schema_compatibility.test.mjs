@@ -515,6 +515,16 @@ test('installed to-ticket uses skill binding and records a fresh review against 
     const cli = join(root, '.harness/scripts/harness-plan-review.mjs');
     // Admission belongs to a running stage execution, so the runner's workspace and execution identity are supplied.
     const stageEnv = { ...process.env, HARNESS_STAGE_EXECUTION_ID: 'to-ticket-begin-test', HARNESS_WORKSPACE_ROOT: root };
+    {
+      const saved = Object.fromEntries(['HARNESS_WORKSPACE_ROOT', 'HARNESS_STAGE_EXECUTION_ID'].map((key) => [key, process.env[key]]));
+      Object.assign(process.env, { HARNESS_WORKSPACE_ROOT: root, HARNESS_STAGE_EXECUTION_ID: 'to-ticket-begin-test' });
+      try {
+        const { seedTicketReviews } = await import('./support/ticket-reviews.mjs');
+        await seedTicketReviews(root, 'sample');
+      } finally {
+        for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+      }
+    }
     const begin = JSON.parse(execFileSync(process.execPath, [cli, 'begin', '--root', root, '--plan-set', 'sample'], { cwd: root, encoding: 'utf8', env: stageEnv }));
     assert.equal(begin.inputs['docs/specs/sample/diagrams/flow.svg'], undefined);
     const reviewsDirectory = join(root, '.io/runtime/reviews');

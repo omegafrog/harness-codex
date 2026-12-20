@@ -36,10 +36,12 @@ export async function prepareBasisRecheck({ root, planId, reviewInput, finding }
   if (snapshotHash(admission.inputs || {}) !== reviewInput.planning_snapshot_sha256) throw new Error('Historical plan review admission does not match the implementation review snapshot');
   const reviewFiles = {};
   for (const file of admission.files || []) {
-    const bytes = Buffer.from(file.content);
+    // The admission pins most files by hash only; their text is read from the workspace and used only when it still matches that hash.
+    const text = file.content ?? await readFile(`${root}/${file.path}`, 'utf8').catch(() => '');
+    const bytes = Buffer.from(text);
     const normalized = file.normalization === 'frontmatter-status-excluded-v1' ? normalizeReviewContent(file.path, bytes) : bytes;
     if (hash(normalized) !== file.sha256) throw new Error(`Historical snapshot content failed hash validation: ${file.path}`);
-    reviewFiles[file.path] = { sha256: file.sha256, content: file.content };
+    reviewFiles[file.path] = { sha256: file.sha256, content: text };
   }
   const oldSpecs = [reviewInput.product_spec_path, reviewInput.architecture_spec_path];
   const oldPlan = reviewInput.canonical_plan?.reference;

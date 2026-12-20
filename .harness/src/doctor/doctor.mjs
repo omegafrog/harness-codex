@@ -115,6 +115,7 @@ async function inspectExecutionAssets(root, diagnostics, sourceCheckout) {
     '.harness/internal-skills/tactical-contract-review/references/downstream-needs.md',
     '.harness/internal-skills/domain-model/references/scoped-reading.md',
     '.codex/agents/tactical_contract_reviewer.toml',
+    '.codex/agents/plan_ticket_reviewer.toml',
     '.harness/internal-skills/design-consistency-review/GUIDE.md',
     '.codex/agents/design_consistency_reviewer.toml',
     '.codex/agents/requirements_gap_reviewer.toml',

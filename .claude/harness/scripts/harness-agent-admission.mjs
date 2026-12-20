@@ -99,7 +99,9 @@ try {
     if (!reviewerInputRef || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(attempt.admission_execution_id || '')) throw new Error('The active plan review has no runner-owned admission reference');
     const admitted = JSON.parse(await readFile(sessionOutputPath(root, reviewerInputRef), 'utf8'));
     if (admitted.schema_version !== 1 || admitted.execution_id !== attempt.admission_execution_id || admitted.attempt_id !== attempt.attempt_id || admitted.plan_set_id !== ticketId || JSON.stringify(admitted.inputs) !== JSON.stringify(attempt.inputs) || !Array.isArray(admitted.files) || admitted.files.length !== Object.keys(attempt.inputs).length || admitted.files.some((file) => {
-      if (attempt.inputs[file.path] !== file.sha256 || typeof file.content !== 'string' || !['raw-v1', 'frontmatter-status-excluded-v1'].includes(file.normalization)) return true;
+      if (attempt.inputs[file.path] !== file.sha256 || (file.content !== undefined && typeof file.content !== 'string') || !['raw-v1', 'frontmatter-status-excluded-v1'].includes(file.normalization)) return true;
+      // Only plans.md carries content; the other files are read by the reviewers from the workspace and pinned by their hash.
+      if (file.content === undefined) return false;
       const content = file.normalization === 'frontmatter-status-excluded-v1' ? normalizeReviewContent(file.path, Buffer.from(file.content)) : file.content;
       return createHash('sha256').update(content).digest('hex') !== file.sha256;
     })) throw new Error('Runner-owned plan reviewer inputs do not match the active admission');

@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { protectLocalInstallArtifacts } from '../.harness/src/installer/local-exclude.mjs';
 import { updateProject } from '../.harness/src/installer/update.mjs';
+import { seedTicketReviews } from './support/ticket-reviews.mjs';
 import { updatePlanReview } from '../.harness/src/workflow/plan-review.mjs';
 import { TACTICAL_DESIGN_STAGES } from '../.harness/src/workflow/worktree-stages.mjs';
 import { writeExecutionInput } from '../.harness/src/workflow/execution-input.mjs';
@@ -66,6 +67,7 @@ test('installed to-ticket completion preserves its owned worktree and visible ar
         try {
           process.env.HARNESS_WORKSPACE_ROOT = tree.workspace;
           process.env.HARNESS_STAGE_EXECUTION_ID = input.execution_id;
+          await seedTicketReviews(tree.workspace, 'calculator');
           const planAdmission = await updatePlanReview({ root: tree.workspace, planSetId: 'calculator', action: 'begin' });
           await bindNativeReviewer({ root: tree.workspace, scope: 'plan-calculator', attemptId: planAdmission.attempt_id, executionId: input.execution_id, reviewerId: 'plan-reviewer', parentSessionId: 'plan-author' });
           await updatePlanReview({ root: tree.workspace, planSetId: 'calculator', action: 'record', attemptId: planAdmission.attempt_id, review: { reviewer_id: 'plan-reviewer', author_ids: ['plan-author'], fork_turns: 'none', verdict: 'pass', inputs: planAdmission.inputs, findings: [] } });

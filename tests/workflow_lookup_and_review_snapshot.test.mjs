@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { updateProject } from '../.harness/src/installer/update.mjs';
 import { protectLocalInstallArtifacts } from '../.harness/src/installer/local-exclude.mjs';
 import { upstreamStageRefs } from '../.harness/src/workflow/stage-input.mjs';
+import { beginWithTicketReviews, seedTicketReviews } from './support/ticket-reviews.mjs';
 import { inspectPlanSet, updatePlanReview, snapshotPlanSet, validatePlanReviewAdmission } from '../.harness/src/workflow/plan-review.mjs';
 import { updateReviewAttempt } from '../.harness/src/workflow/review-attempts.mjs';
 import { documentDraftRoot } from '../.harness/src/workflow/stage-documents.mjs';
@@ -120,13 +121,14 @@ const reviewerEvent = (root, event) => {
 test('the plan review snapshot is captured when the reviewer starts, and the reviewed files cannot be written while it runs', async () => {
   const root = await planSet();
   try {
-    const attempt = await withStageEnv(root, () => updatePlanReview({ root, planSetId: 'set', action: 'begin' }));
+    const attempt = await withStageEnv(root, () => beginWithTicketReviews(root, 'set'));
     const admissionPath = join(root, '.io', attempt.reviewer_input_ref);
     const ticket = join(root, 'docs/plans/set/first.md');
     const write = (extra = {}, env = {}) => writeGuardDecision({ hook_event_name: 'PreToolUse', session_id: 'main', cwd: root, tool_name: 'Write', tool_input: { file_path: ticket }, ...extra }, env);
     // Before the reviewer starts, the author may still finish its wording.
     assert.equal(write({}, { HARNESS_STAGE_EXECUTION_ID: 'to-ticket-author' }), null);
     await writeFile(ticket, '---\nstatus: planned\n---\n# first\n\n## 의존성\n\n없음\n\n## 본문\n\n검증: 단위 테스트와 경계 검사\n');
+    await seedTicketReviews(root, 'set');
 
     reviewerEvent(root, { hook_event_name: 'SubagentStart', agent_id: 'reviewer-1' });
     const history = JSON.parse(await readFile(join(root, '.io/runtime/reviews/plan-set.json'), 'utf8'));
@@ -138,7 +140,7 @@ test('the plan review snapshot is captured when the reviewer starts, and the rev
     assert.ok(active.inputs_captured_at_launch);
     const admission = JSON.parse(await readFile(admissionPath, 'utf8'));
     assert.deepEqual(admission.inputs, current.inputs);
-    assert.ok(admission.files.find(({ path }) => path === 'docs/plans/set/first.md').content.includes('경계 검사'), 'the reviewer reads the launched contents');
+    assert.ok(admission.files.find(({ path }) => path === 'docs/plans/set/first.md').sha256 === current.inputs['docs/plans/set/first.md'], 'the admission pins the launched ticket');
 
     // While the review runs, the orchestrator, the author stage and sub-agents are all denied, with the way out named.
     for (const [extra, env] of [[{}, {}], [{}, { HARNESS_STAGE_EXECUTION_ID: 'to-ticket-author' }], [{ agent_id: 'child' }, {}]]) {
@@ -160,7 +162,7 @@ test('the plan review snapshot is captured when the reviewer starts, and the rev
 test('the launch capture never changes an attempt whose reviewer is already bound', async () => {
   const root = await planSet();
   try {
-    const attempt = await withStageEnv(root, () => updatePlanReview({ root, planSetId: 'set', action: 'begin' }));
+    const attempt = await withStageEnv(root, () => beginWithTicketReviews(root, 'set'));
     reviewerEvent(root, { hook_event_name: 'SubagentStart', agent_id: 'reviewer-1' });
     const bound = JSON.parse(await readFile(join(root, '.io/runtime/reviews/plan-set.json'), 'utf8')).attempts.at(-1).inputs;
     await assert.rejects(updateReviewAttempt({ root, scope: 'plan-set', action: 'refresh-inputs', attemptId: attempt.attempt_id, inputs: { other: 'x' } }), /before its reviewer is bound/);
@@ -195,17 +197,17 @@ test('plan review uses the composed additions, deletions and revisions under can
     const composedBody = '---\nstatus: planned\n---\n# Replacement\n\n## 의존성\n\n없음\n\n## Verification\nUnit test and boundary check.\n';
     const validIndex = await readFile(join(draft, index), 'utf8');
     await composeReviewDraft({ root, executionId, skill: 'to-ticket', planSetId: 'set', documents: { [index]: `${validIndex}\n| [ghost](ghost.md) | missing |\n`, [added]: composedBody }, github: true });
-    await assert.rejects(withStageEnv(root, () => updatePlanReview({ root, planSetId: 'set', action: 'begin' })), /no review round was used[\s\S]*ghost/);
+    await assert.rejects(withStageEnv(root, () => beginWithTicketReviews(root, 'set')), /no review round was used[\s\S]*ghost/);
     await composeReviewDraft({ root, executionId, skill: 'to-ticket', planSetId: 'set', documents: { [index]: validIndex, [added]: composedBody }, github: true });
     const planning = await snapshotPlanSet({ root, planSetId: 'set', executionId });
-    const started = await withStageEnv(root, () => updatePlanReview({ root, planSetId: 'set', action: 'begin' }));
+    const started = await withStageEnv(root, () => beginWithTicketReviews(root, 'set'));
     assert.equal(started.round, 1, 'a rejected plan set consumes no review round');
     assert.deepEqual(started.inputs, planning.inputs);
     assert.equal(await validatePlanReviewAdmission({ root, planSetId: 'set', admission: started, requireActive: false }), started);
     reviewerEvent(root, { hook_event_name: 'SubagentStart', agent_id: 'draft-reviewer' });
     const admission = JSON.parse(await readFile(join(root, '.io', started.reviewer_input_ref), 'utf8'));
     assert.deepEqual(admission.files.find(({ path }) => path === added), {
-      path: added, content: composedBody, sha256: admission.inputs[added], normalization: 'frontmatter-status-excluded-v1',
+      path: added, sha256: admission.inputs[added], normalization: 'frontmatter-status-excluded-v1',
     });
     assert.ok(!admission.files.some(({ path }) => path === removed || path.startsWith('.io/')));
     reviewerEvent(root, { hook_event_name: 'SubagentStop', agent_id: 'draft-reviewer', last_assistant_message: JSON.stringify({ verdict: 'pass', findings: [] }) });
@@ -225,7 +227,7 @@ test('plan review uses the composed additions, deletions and revisions under can
     await mkdir(dirname(nextDraft), { recursive: true });
     await writeFile(nextDraft, composedBody.replace('boundary check', 'edge check'));
     await composeReviewDraft({ root, executionId: nextId, skill: 'to-ticket', planSetId: 'set', github: true });
-    const next = await withStageEnv(root, () => updatePlanReview({ root, planSetId: 'set', action: 'begin' }), nextId);
+    const next = await withStageEnv(root, () => beginWithTicketReviews(root, 'set'), nextId);
     assert.deepEqual(next.review_delta.changed, [{
       path: added, scope: 'sections',
       sections: [{ heading: '## Verification', before: '## Verification\nUnit test and boundary check.\n', after: '## Verification\nUnit test and edge check.\n' }],
@@ -237,9 +239,10 @@ test('plan review uses the composed additions, deletions and revisions under can
 test('the Claude reviewer admission captures the plan snapshot at dispatch, so a wording fix after begin is reviewed', async () => {
   const root = await planSet();
   try {
-    const attempt = await withStageEnv(root, () => updatePlanReview({ root, planSetId: 'set', action: 'begin' }));
+    const attempt = await withStageEnv(root, () => beginWithTicketReviews(root, 'set'));
     const ticket = join(root, 'docs/plans/set/first.md');
     await writeFile(ticket, '---\nstatus: planned\n---\n# first\n\n## 의존성\n\n없음\n\n## 본문\n\n검증: 단위 테스트와 경계 검사\n');
+    await seedTicketReviews(root, 'set');
     const admit = spawnSync(process.execPath, [join(sourceRoot, '.claude/harness/scripts/harness-agent-admission.mjs')], {
       cwd: root, encoding: 'utf8',
       env: { ...process.env, HARNESS_SESSION_DIR: join(root, '.io'), HARNESS_CONTROL_SESSION_DIR: join(root, '.io'), HARNESS_STAGE_EXECUTION_ID: 'to-ticket-author', HARNESS_REVIEW_EXECUTION_ID: 'to-ticket-author', HARNESS_REVIEW_TICKET_ID: 'set', HARNESS_WORKSPACE_ROOT: root, HARNESS_PROVIDER_ID: 'claude-code' },
@@ -251,7 +254,7 @@ test('the Claude reviewer admission captures the plan snapshot at dispatch, so a
     const active = JSON.parse(await readFile(join(root, '.io/runtime/reviews/plan-set.json'), 'utf8')).attempts.at(-1);
     assert.deepEqual(active.inputs, (await snapshotPlanSet({ root, planSetId: 'set' })).inputs);
     const admission = JSON.parse(await readFile(join(root, '.io', attempt.reviewer_input_ref), 'utf8'));
-    assert.ok(admission.files.find(({ path }) => path === 'docs/plans/set/first.md').content.includes('경계 검사'));
+    assert.equal(admission.files.find(({ path }) => path === 'docs/plans/set/first.md').sha256, active.inputs['docs/plans/set/first.md']);
     // The claim made at dispatch locks the admitted files before the reviewer's own start event.
     assert.match(writeGuardDecision({ hook_event_name: 'PreToolUse', cwd: root, tool_name: 'Write', tool_input: { file_path: ticket } }, {}) ?? '', /under a running plan review/);
   } finally { await rm(root, { recursive: true, force: true }); }
@@ -270,7 +273,7 @@ const guardEvent = (root, file = 'docs/plans/set/first.md') => ({ hook_event_nam
 // The write of a stage (or any other session) to a reviewed plan file; `interrupted` receives the reviews whose lock was released.
 const lockedWrite = (root, interrupted = []) => writeGuardDecision(guardEvent(root), { HARNESS_STAGE_EXECUTION_ID: 'to-ticket-author' }, { interrupted });
 const startReview = async (root, transcript) => {
-  const attempt = await withStageEnv(root, () => updatePlanReview({ root, planSetId: 'set', action: 'begin' }));
+  const attempt = await withStageEnv(root, () => beginWithTicketReviews(root, 'set'));
   reviewerEvent(root, { hook_event_name: 'SubagentStart', agent_id: 'reviewer-1', ...(transcript ? { agent_transcript_path: transcript } : {}) });
   return attempt;
 };
@@ -336,7 +339,7 @@ for (const status of ['failed', 'cancelled', 'blocked', 'completed']) {
       await editAttempt(root, (last) => { delete last.interrupted; });
       await assert.rejects(updatePlanReview({ root, planSetId: 'set', action: 'record', attemptId: attempt.attempt_id, review: { schema_version: 1, attempt_id: attempt.attempt_id, plan_set_id: 'set' } }), /plan reviewer was interrupted before it returned a result \(its stage execution to-ticket-author is /);
       await markInterruptedReviews(interrupted);
-      const next = await withStageEnv(root, () => updatePlanReview({ root, planSetId: 'set', action: 'begin' }));
+      const next = await withStageEnv(root, () => beginWithTicketReviews(root, 'set'));
       assert.equal(next.round, 2);
       const history = await readHistory(root);
       assert.equal(history.attempts[0].status, 'aborted');
@@ -385,7 +388,7 @@ test('a reviewer without activity for the staleness window releases the lock; it
 test('a claimed reviewer that never reports its start releases the lock after the short bind grace', async () => {
   const root = await planSet();
   try {
-    const attempt = await withStageEnv(root, () => updatePlanReview({ root, planSetId: 'set', action: 'begin' }));
+    const attempt = await withStageEnv(root, () => beginWithTicketReviews(root, 'set'));
     await updateReviewAttempt({ root, scope: 'plan-set', action: 'claim', attemptId: attempt.attempt_id, reviewerId: 'claude-to-ticket-author-1', nativeAgentId: 'pending-tool', parentSessionId: 'author-session', executionId: 'to-ticket-author' });
     assert.match(lockedWrite(root) ?? '', /under a running plan review/, 'the claim locks the files at dispatch');
     await editAttempt(root, (last) => { last.native_review.claimed_at = minutesAgo(4); });
@@ -440,7 +443,7 @@ test('a result that arrives after the interruption mark is refused, never record
     await assert.rejects(updatePlanReview({ root, planSetId: 'set', action: 'record', attemptId: attempt.attempt_id, review: { schema_version: 1, attempt_id: attempt.attempt_id, plan_set_id: 'set' } }), /marked interrupted/, 'the main session record path refuses it as well');
     assert.equal((await readHistory(root)).attempts.at(-1).status, 'active');
     // The next review does not settle that late result as a pass either; it ends the attempt as an interrupted abort.
-    const next = await withStageEnv(root, () => updatePlanReview({ root, planSetId: 'set', action: 'begin' }));
+    const next = await withStageEnv(root, () => beginWithTicketReviews(root, 'set'));
     const history = await readHistory(root);
     assert.equal(next.round, 2);
     assert.equal(history.attempts[0].status, 'aborted');

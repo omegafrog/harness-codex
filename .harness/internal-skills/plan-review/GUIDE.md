@@ -7,7 +7,7 @@ model_tier: low_performance
 
 ## 기준
 
-최초 독립 리뷰는 admission의 `files`에 담긴 계획 index와 모든 canonical ticket의 내용을 읽고, 요구사항의 BIZ·INV·EX·AC 전체와 양방향으로 대조한다. `files[].path`는 인용할 정본 경로다. 이번 실행에서 writer가 작성한 문서는 `files[].content`에 포함된다. 전술 설계에서는 각 BIZ와 ticket이 의존하는 모델·Aggregate·Application Service·통합·컨텍스트 경계의 절·표만 읽는다. 기술·API·데이터 결정도 같은 방식으로 연결된 근거를 확인한다. `ui.md`, frontend design과 과거 `ui-handoff.md`는 admission에 포함된 경우에 읽는다. 문서 경로를 재검색하지 않는다. 각 ticket이 구현하는 Application Service 수(2개 이하), ticket 간 의존·인계, 업무 규칙 단위 테스트와 경계 강제 검사도 검토한다.
+전술 흐름의 계획 집합은 두 단계로 검토한다. 먼저 `plan_ticket_reviewer` helper들이 ticket 몇 개씩 나눠 받아, 각 ticket을 요구사항의 해당 BIZ·INV·EX·AC 범위와 전술 설계의 해당 행에 양방향으로 대조하고 ticket 단위 buildability를 점검한다(아래 Ticket review). 그다음 `plan_reviewer` 한 명이 admission의 `ticket_reviews`를 근거와 함께 확인하고 ticket 사이 관계만 직접 검토한다(아래 Reviewer 규칙). 어느 reviewer도 문서 전체를 한 번에 읽지 않고, 알려 준 line range나 필요한 절·표만 구간별로 읽는다. `files[].path`는 인용할 정본 경로이고, admission에는 `plans.md` 본문만 들어 있다. 전술 설계에서는 각 BIZ와 ticket이 의존하는 모델·Aggregate·Application Service·통합·컨텍스트 경계의 절·표만 읽는다. 기술·API·데이터 결정도 같은 방식으로 연결된 근거를 확인한다. `ui.md`, frontend design과 과거 `ui-handoff.md`는 입력에 포함된 경우에 읽는다. 문서 경로를 재검색하지 않는다. 각 ticket이 구현하는 Application Service 수(2개 이하), ticket 간 의존·인계, 업무 규칙 단위 테스트와 경계 강제 검사도 검토한다.
 
 양방향으로 대조한다. 요구사항의 모든 BIZ·INV·EX·AC가 정확히 한 ticket에 소유되고 검증 테스트를 갖는지, 반대로 ticket의 모든 규칙·제한·동작·테스트 기대값이 `requirements.md`나 전술 설계에 근거가 있는지 확인한다. 사용자 승인 기록이 있어도 근거 없는 규칙을 더하거나 규칙을 더 엄격하게 만든 ticket은 major로 지적한다. 그 변경은 `SPEC_REVISION_REQUIRED`로 요구사항에 먼저 반영한다.
 
@@ -17,7 +17,7 @@ model_tier: low_performance
 
 ## 구현 가능성(buildability) 점검
 
-reviewer는 소스 코드를 읽을 수 있다. 계획 집합의 모든 ticket을 한 번의 pass에서 점검하고 모든 격차를 함께 보고한다. 첫 격차에서 멈추지 않는다. 이름 있는 심볼은 `rg`/`grep`으로 한 번씩만 검색하고 전체 검색은 약 40회로 제한한다.
+reviewer는 소스 코드를 읽을 수 있다. `plan_ticket_reviewer`는 받은 ticket 각각에 아래 항목을 점검하고, `plan_reviewer`는 여러 ticket에 걸친 항목(1의 의존 ticket 제공 여부, 3의 순환, 7의 연결)만 점검한다. 맡은 범위의 격차는 한 번의 pass에서 모두 함께 보고한다. 첫 격차에서 멈추지 않는다. 이름 있는 심볼은 `rg`/`grep`으로 한 번씩만 검색하고 전체 검색은 약 40회로 제한한다.
 
 1. ticket이 호출하는 모든 port·provider·service는 코드에 있거나 그 ticket의 `depends_on`에 있는 ticket이 구현해야 한다. 어느 쪽도 아니면 provider 이름과 ticket을 적는다.
    - 컨텍스트·서비스 경계를 넘는 호출은 양쪽 끝을 모두 확인한다: 제공하는 쪽의 공개 API·port와, 호출하는 쪽의 client·adapter(다른 서비스의 공개 계약을 부르는 구현)다. 한쪽이라도 어느 ticket의 `모듈·API 등록`에도, 코드에도 없으면 호출하는 ticket은 구현 중 임의 이름의 port를 새로 만들다 멈춘다. 빠진 끝의 이름과 소유해야 할 ticket을 적는다.
@@ -37,8 +37,20 @@ reviewer는 소스 코드를 읽을 수 있다. 계획 집합의 모든 ticket�
 
 Reviewer는 `verdict` (`pass` 또는 `revise`), `findings` (각각 `severity`, `description`, `evidence`)를 `to-ticket`에 반환한다. 훅 기록이 있으면 attempt ID만으로 `record`한다. 훅 기록이 없거나 실패하면 호출자가 반환받은 reviewer ID와 결과를 session JSON으로 저장해 `--reviews`로 기록한다. 실행기는 `begin`에 저장한 snapshot을 기록에 연결한다. reviewer는 hash를 반환하거나 복사하지 않는다. Findings 판정은 실행 성공/실패 상태와 별개다. 사용자 승인이나 reviewer의 pass 주장을 자동으로 대체하지 않는다.
 
+## Ticket review (`plan_ticket_reviewer`)
+
+`begin`은 구조 점검을 통과한 뒤 ticket마다 유효한 ticket review가 있는지 확인한다. 없으면 attempt를 만들지 않고 시작할 `plan_ticket_reviewer` 수와 대기 ticket을 알려 준다. 호출자는 그 수만큼 `plan_ticket_reviewer`를 병렬로 시작하고 모두 끝나길 기다린 뒤 `begin`을 다시 실행한다. Harness가 SubagentStart에서 각 helper에게 담당 ticket 본문과 id 위치(line range)를 건넨다. ticket과 설계 입력이 그대로이면 이전 결과를 재사용한다.
+
+- 받은 ticket마다 양방향으로 확인한다. ticket이 인용한 BIZ·INV·EX·AC id가 requirements의 해당 범위에 있는지, 그 범위의 규칙이 ticket 소유 규칙과 검증에 빠짐없이 옮겨졌는지 대조한다.
+- ticket의 AS id와 인터페이스 행을 전술 설계의 같은 행과 대조한다. 시그니처·실패 계약·구현체와 경로·조립 위치가 설계 문서 원문과 같아야 한다.
+- buildability 점검을 ticket 단위로 수행한다. 소스를 읽고, 각 finding 설명을 `[BUILDABLE]`로 시작하며 `owner_stage`를 적는다. 의심은 minor `needs_verification`이다.
+- 파일은 알려 준 line range를 구간별로 읽는다. 문서 전체를 한 번에 읽지 않는다.
+- 모든 finding은 `ticket`을 명시한다. 반환은 `{"verdict":"pass"|"revise"|"incomplete","findings":[{"ticket","severity","description","evidence"}]}`이며, `incomplete`는 필요한 내용을 읽지 못했을 때만 쓴다.
+
 ## Reviewer 규칙 (`plan_reviewer`)
 
+- `plan_reviewer`는 `plans.md`를 admission에서 인라인으로 읽고, `tickets.json`과 admission의 `ticket_reviews`를 참고한다. 다른 입력 파일은 admission의 path와 sha256만 담으므로 필요한 구간만 line range로 직접 읽는다.
+- ticket 단위의 id·인터페이스·buildability 점검은 ticket review가 이미 했다. `ticket_reviews`의 blocker·major finding마다 근거가 있는지 확인한다. 근거가 있는 finding은 ticket id를 붙여 자신의 finding으로 그대로 반환하고, 반증 근거가 있을 때만 빼고, 뺀 것은 그 반증을 evidence로 한 minor finding으로 남긴다. 직접 확인할 것은 ticket 사이 관계(의존 순서, 컨텍스트 경계 일관성, 중복·충돌 범위)뿐이다. 요구사항 소유권 커버리지는 runner가 점검한다.
 - 첫 구현 ticket에 `technology.md`의 기술 스택과 저장소를 기준으로 Git 제외 규칙을 점검·수정하고 제외 및 보존 경로를 확인하는 선행 작업이 있는지, 다른 구현 ticket이 이에 의존하는지 확인한다. 이 공통 환경 준비는 요구사항에 없는 기능 추가로 취급하지 않는다.
 - runner가 준 `reviewer_input_ref`가 admission 전체다. 보관된 restart 문서를 현재 입력으로 취급하지 않는다.
 - 구현 위치와 무관하게 admission snapshot을 리뷰하고 구현 위치를 지시하지 않는다.

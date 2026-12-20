@@ -10,6 +10,7 @@ import { prepareBasisRecheck, recordBasisRecheck, verifiedBasisRecheckResults } 
 import { normalizeReviewContent } from '../.harness/src/workflow/review-delta.mjs';
 import { inspectPlanSet, updatePlanReview } from '../.harness/src/workflow/plan-review.mjs';
 import { inspectReviewHistory } from '../.harness/src/workflow/review-attempts.mjs';
+import { beginWithTicketReviews } from './support/ticket-reviews.mjs';
 
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 
@@ -124,7 +125,7 @@ async function cliWorkspace() {
   const oldExecution = process.env.HARNESS_STAGE_EXECUTION_ID, oldRoot = process.env.HARNESS_WORKSPACE_ROOT;
   try {
     process.env.HARNESS_STAGE_EXECUTION_ID = 'basis-review'; process.env.HARNESS_WORKSPACE_ROOT = root;
-    const began = await updatePlanReview({ root, planSetId: 'demo', action: 'begin' });
+    const began = await beginWithTicketReviews(root, 'demo');
     delete process.env.HARNESS_STAGE_EXECUTION_ID; delete process.env.HARNESS_WORKSPACE_ROOT;
     await updatePlanReview({ root, planSetId: 'demo', action: 'record', attemptId: began.attempt_id, review: { verdict: 'pass', findings: [], reviewer_id: 'plan-reviewer', author_ids: ['orchestrator'], fork_turns: 'none' } });
   } finally {

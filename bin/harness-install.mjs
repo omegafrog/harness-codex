@@ -161,6 +161,7 @@ async function verify(projectRoot, options) {
       "frontend_implementation_agent.toml",
       "frontend_visual_reviewer.toml",
       "plan_reviewer.toml",
+      "plan_ticket_reviewer.toml",
       "contract_reviewer.toml",
       "stakeholder_persona.toml",
       "requirements_gap_reviewer.toml",

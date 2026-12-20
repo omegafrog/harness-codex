@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES } from '../.harness/src/workflow/worktree-stages.mjs';
 import { codexUserPrompt } from './support/codex-user-prompt.mjs';
 import { consumerWorkflow, SETUP, sourceRoot } from './support/consumer-workflow.mjs';
+import { seedTicketReviews } from './support/ticket-reviews.mjs';
 import { bindNativeReviewer } from './support/native-reviewer.mjs';
 import { updateProject } from '../.harness/src/installer/update.mjs';
 import { protectLocalInstallArtifacts } from '../.harness/src/installer/local-exclude.mjs';
@@ -398,6 +399,7 @@ async function ticketFlow(t, { batch = false } = {}) {
     await writeFile(join(workspace, plans, 'plans.md'), index.replace('| [post-write]', '\n| [post-write]'));
     await assert.rejects(planReview.updatePlanReview({ root: workspace, planSetId, action: 'begin' }), /no review round was used[\s\S]*outside any table[\s\S]*post-write\.md is not listed/);
     await writeFile(join(workspace, plans, 'plans.md'), index);
+    await seedTicketReviews(workspace, planSetId);
     const admission = await planReview.updatePlanReview({ root: workspace, planSetId, action: 'begin' });
     assert.equal(admission.round, 1, 'the rejected draft consumed no round');
     await bindNativeReviewer({ root: workspace, scope: `plan-${planSetId}`, attemptId: admission.attempt_id, executionId: ticketId, reviewerId: 'plan-reviewer', parentSessionId: 'plan-author' });

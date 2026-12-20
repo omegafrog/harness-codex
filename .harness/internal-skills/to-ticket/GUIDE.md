@@ -43,3 +43,5 @@ The orchestrator presents real user questions and preserves actual answers. A us
 - `completed/OK`의 `result.summary`는 사용자 발행 승인 요약으로 쓴다(12줄 이하: ticket마다 한 줄에 제목·의존, 마지막 줄에 plan 문서 경로). 오케스트레이터는 plan 문서를 읽지 않고 이 요약을 그대로 보여 준다.
 
 plan 문서는 ticket별로 [섹션 단위 읽기](../domain-model/references/scoped-reading.md)로 해당 ticket이 가리키는 섹션만 읽는다.
+
+- 구조 점검이 통과하면 `begin`은 ticket review가 필요한 ticket이 있을 때 시작할 `plan_ticket_reviewer` 수를 알려 주며 attempt를 만들지 않는다. 그 수만큼 helper를 병렬로 시작하고 모두 끝나길 기다린 뒤 `begin`을 다시 실행한다. 그다음 평소처럼 `plan_reviewer`를 시작한다.
