@@ -30,6 +30,8 @@ import { canRetryLegacyPreflight } from '../src/workflow/preflight-recovery.mjs'
 import { parseWorkflowTimingOptions, recordWorkflowUserWait, setWorkflowTimingPreference, startWorkflowSpan } from '../src/observability/workflow-timing.mjs';
 import { QUICK_FIX_STAGE, isQuickFixRequest, quickFixNeedsFullFlow, quickFixOutcome } from '../src/workflow/quick-fix.mjs';
 import { continuationText, evaluateAttempt, mayContinueWorker, recordContinuation } from '../src/workflow/tactical-progress.mjs';
+import { TAKEOVER_NEEDS_USER_NEXT, clearCapped, readCapped, recordCapped, takeoverAllowed } from '../src/workflow/takeover-cap.mjs';
+import { userSpokeSince } from '../src/workflow/user-inputs.mjs';
 import { orchestratorCapabilities } from '../src/workflow/orchestrator-capabilities.mjs';
 
 const USAGE = `Usage: node .harness/scripts/harness.mjs next [--review | --take-over | --transfer-owner | --cancel-current | --cancel-execution <execution-id> | --request '<verbatim>' [--plan-set-id <slug>]] | reply --text '<verbatim>' (--intent approve|recommended|unblock|ui_apply|ui_hold | --choices '[{"question_id":"<id>","option_id":"<id>"}]') | reply --revise-text '<verbatim>' --revise-stage <stage-id>`;
@@ -44,6 +46,7 @@ const statePath = join(io, 'runtime/orchestrator/state.json');
 const pendingPath = join(io, 'runtime/orchestrator/next-pending.json');
 const repairsPath = join(io, 'runtime/orchestrator/next-repairs.json');
 const RECHECK_KEY = 'requirements-recheck';
+const cappedPath = join(io, 'runtime/orchestrator/next-capped.json');
 const gateRepairsPath = join(io, 'runtime/orchestrator/next-gate-repairs.json');
 const autonomousRecoveryPath = join(io, 'runtime/orchestrator/next-autonomous-recovery.json');
 const lastReplyPath = join(io, 'runtime/orchestrator/last-reply.json');
@@ -198,6 +201,7 @@ function conversation({ forNext = false } = {}) {
 async function repairWorker(stageId, entry, failure) {
   const repairs = readJson(repairsPath) || {};
   const count = (repairs[stageId] || 0) + 1;
+  if (count > MAX_WORKER_REPAIRS) recordCapped(cappedPath, stageId);
   if (count > MAX_WORKER_REPAIRS) return { kind: 'recover', code: 'WORKER_FAILED', stage_id: stageId, execution_id: entry.execution_id, reason: `${stageId}'s worker failed ${MAX_WORKER_REPAIRS} times in a row without a result. Last: ${failure.reason}`, next: 'The user may explicitly request resumption of this interrupted run. Then run `node .harness/scripts/harness.mjs next --take-over`. There is no pending question to answer with reply.' };
   const failed = native(['fail', '--execution-id', entry.execution_id, '--reason', failure.reason.replace(/\s+/g, ' ')]);
   if (!failed.ok && readState()?.stages?.[stageId]?.status === 'running') return recover('WORKER_FAILED', `${stageId}'s worker ended without a result and its execution could not be closed: ${failed.out?.message || failed.error}`);
@@ -249,6 +253,7 @@ function afterFinish(stageId, finished) {
   for (const path of [repairsPath, gateRepairsPath]) {
     const repairs = readJson(path);
     if (repairs?.[stageId]) { delete repairs[stageId]; writeJson(path, repairs); }
+    clearCapped(cappedPath, stageId);
     if (stageId !== 'requirements' && repairs?.[RECHECK_KEY]) { delete repairs[RECHECK_KEY]; writeJson(path, repairs); }
   }
   const state = readState();
@@ -419,6 +424,7 @@ async function retryFailedResult(stageId, entry, explicitResume = false) {
   const attempt = await tacticalAttemptOf(stageId, entry, stored?.result?.commit_sha ?? stored?.commit_sha ?? null);
   const count = attempt?.capped ? MAX_WORKER_REPAIRS + 1 : attempt?.progress ? 1 : (repairs[stageId] || 0) + 1;
   const detail = String(stored?.result?.summary || stored?.summary || entry.reason || entry.code).replace(/\s+/g, ' ').slice(0, 900);
+  if (!explicitResume && count > MAX_WORKER_REPAIRS) recordCapped(cappedPath, stageId);
   if (!explicitResume && count > MAX_WORKER_REPAIRS) return { kind: 'recover', code: 'WORKER_FAILED', stage_id: stageId, execution_id: entry.execution_id, reason: `${stageId} failed after ${MAX_WORKER_REPAIRS} retries. Last: ${detail}`, next: 'Report the failure and its evidence in Korean; there is no approval question. Do not ask the user for a command. When the user then asks to continue or resume (judge the intent yourself; ask only if unclear), run `node .harness/scripts/harness.mjs next --take-over` yourself: it relaunches this stage with a fresh retry budget.' };
   // A worker that stopped without producing anything left no finding to repair: quoting its excuse only teaches the next
   // worker to give the same one, so the retry gets the stage's work instead.
@@ -525,6 +531,17 @@ async function replyWorktreeChoice(asked, args) {
   return asked.timing ? { ...result, instruction: result.instruction + ` If the user explicitly requested timing ${asked.timing}, apply it from that worktree using next --timing ${asked.timing} --timing-only; this command did not change the existing worktree.` } : result;
 }
 
+// A capped stage resumes through takeover only after the user wrote since the cap (takeover-cap.mjs).
+async function takeoverCapGate(stageId) {
+  const cappedAt = readCapped(cappedPath)[stageId] ?? null;
+  if (!cappedAt) return {};
+  const said = await userSpokeSince({ root, since: cappedAt });
+  const verdict = takeoverAllowed({ cappedAt, spoke: said.spoke, readable: said.readable });
+  if (verdict.unverified) logFailureDetail(root, { code: 'TAKEOVER_CAP_UNVERIFIED', stage_id: stageId, summary: 'User transcript could not be judged; takeover of a capped stage proceeds.' });
+  if (!verdict.allowed) return { refusal: { kind: 'recover', code: 'TAKEOVER_NEEDS_USER', stage_id: stageId, reason: `${stageId} already used its automatic retries and the user has not written since.`, next: TAKEOVER_NEEDS_USER_NEXT } };
+  return {};
+}
+
 async function takeOver(cancelExecutionId, cancelCurrent = false, caller = null) {
   const state = readState();
   const stageId = state?.current_stage;
@@ -542,6 +559,8 @@ async function takeOver(cancelExecutionId, cancelCurrent = false, caller = null)
     const latest = readState();
     const current = latest?.stages?.[stageId];
     if (latest?.current_stage !== stageId || current?.execution_id !== entry.execution_id || current.status !== 'failed') return next();
+    const gate = await takeoverCapGate(stageId);
+    if (gate.refusal) return gate.refusal;
     return retryFailedResult(stageId, current, true);
   }
   if (process.env.HARNESS_STAGE_EXECUTION_ID || !entry?.native_managed ||
@@ -554,10 +573,13 @@ async function takeOver(cancelExecutionId, cancelCurrent = false, caller = null)
       reason: 'The supplied execution ID does not match the current execution.',
       next: 'If the user asked to cancel the current unclaimed execution, run `node .harness/scripts/harness.mjs next --cancel-current`.' };
   }
+  const capGate = await takeoverCapGate(stageId);
+  if (capGate.refusal) return capGate.refusal;
   const run = native(['launch', '--stage-id', stageId, '--take-over', 'true', ...(target ? ['--cancel-execution', target] : [])]);
   if (run.ok && run.out.status === 'launched') {
     const repairs = readJson(repairsPath) || {};
     if (repairs[stageId]) { delete repairs[stageId]; writeJson(repairsPath, repairs); }
+    clearCapped(cappedPath, stageId);
     return launched(run.out);
   }
   let failure;
@@ -1136,6 +1158,7 @@ async function reply(rawArgs) {
     for (const path of [repairsPath, gateRepairsPath]) {
       const repairs = readJson(path);
       if (answered && repairs?.[answered]) { delete repairs[answered]; writeJson(path, repairs); }
+      if (answered) clearCapped(cappedPath, answered);
     }
     return launched(run.out);
   }

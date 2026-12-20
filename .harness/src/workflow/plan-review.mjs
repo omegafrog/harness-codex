@@ -43,9 +43,9 @@ async function assertPlanSetStructure({ root, snapshot, executionId }) {
   const design = (await safeFile(root, designPath, executionId)).content.toString('utf8');
   findings.push(...tacticalCopyFindings({ design, plans: snapshot.plans }));
   const requirements = await safeFile(root, `docs/specs/${snapshot.plan_set_id}/requirements.md`, executionId).then((file) => file.content.toString('utf8'), (error) => (error.code === 'ENOENT' ? '' : Promise.reject(error)));
-  findings.push(...requirementOwnershipFindings({ requirements, plans: snapshot.plans }));
   // ADR-016 D14: tickets.json, when present, must validate against requirements.json and name only written plan files.
   const tickets = await readTicketsJson(root, snapshot.plan_set_id);
+  findings.push(...requirementOwnershipFindings({ requirements, plans: snapshot.plans, tickets }));
   if (tickets) {
     const requirements = await readRequirementsJson(root, snapshot.plan_set_id);
     findings.push(...validateTickets(tickets, { path: ticketsJsonPath(snapshot.plan_set_id), requirements }).map((error) => `${error.code}: ${error.why} — ${error.fix}`));

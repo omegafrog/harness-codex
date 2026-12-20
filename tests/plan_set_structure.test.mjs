@@ -75,7 +75,7 @@ test('requirement ownership reports duplicate, unowned and unknown ids together'
   const findings = requirementOwnershipFindings({ requirements: requirementsText, plans: [owning('a', 'INV-1', 'INV-9'), owning('b', 'INV-1')] });
   assert.equal(findings.length, 3);
   assert.match(findings[0], /INV-1 is owned by a, b; the GUIDE requires exactly one owner/);
-  assert.match(findings[1], /owned by no ticket: INV-2, AC-1/);
+  assert.match(findings[1], /^ids outside any BIZ section owned by no ticket: INV-2, AC-1; add each .* of exactly one ticket$/);
   assert.match(findings[2], /not defined in requirements\.md: INV-9/);
 });
 
@@ -83,4 +83,26 @@ test('requirement ownership passes with one owner each and skips plans without t
   assert.deepEqual(requirementOwnershipFindings({ requirements: requirementsText, plans: [owning('a', 'INV-1', 'AC-1'), owning('b', 'INV-2')] }), []);
   assert.deepEqual(requirementOwnershipFindings({ requirements: requirementsText, plans: [ticket('a', '선행 ticket: 없음.')] }), []);
   assert.deepEqual(requirementOwnershipFindings({ requirements: '', plans: [owning('a', 'INV-1')] }), []);
+});
+
+const bizRequirements = '# Req\n\n- EX-0: early\n\n### BIZ-03 검색\n\n- INV-85: a\n- AC-16: b\n\n### BIZ-04 응답\n\n- INV-90: c\n\n## 6. 공통\n\n- AC-99: d\n';
+const bizTickets = { tickets: [{ id: 'rag-evidence', biz_ids: ['BIZ-03'] }, { id: 'rag-search', biz_ids: ['BIZ-03'] }, { id: 'other', biz_ids: ['BIZ-04'] }] };
+
+test('requirement ownership groups unowned ids per BIZ with candidate tickets and an outside-BIZ group', () => {
+  const findings = requirementOwnershipFindings({ requirements: bizRequirements, plans: [owning('rag-evidence', 'INV-90')], tickets: bizTickets });
+  assert.equal(findings.length, 2);
+  assert.match(findings[1], /^BIZ-03 ids owned by no ticket: INV-85, AC-16; add each to the `## 소유 규칙과 검증` table of exactly one of its tickets: rag-evidence, rag-search$/);
+  assert.match(findings[0], /^ids outside any BIZ section owned by no ticket: EX-0, AC-99; .*of exactly one ticket$/);
+});
+
+test('requirement ownership without tickets falls back to exactly one ticket per BIZ group', () => {
+  const findings = requirementOwnershipFindings({ requirements: bizRequirements, plans: [owning('a', 'AC-99', 'EX-0')] });
+  assert.equal(findings.length, 2);
+  assert.match(findings[0], /^BIZ-03 ids owned by no ticket: INV-85, AC-16; .* of exactly one ticket$/);
+  assert.match(findings[1], /^BIZ-04 ids owned by no ticket: INV-90; /);
+});
+
+test('requirement ownership names the BIZ tickets among duplicate owners', () => {
+  const findings = requirementOwnershipFindings({ requirements: bizRequirements, plans: [owning('other', 'INV-85'), owning('rag-search', 'INV-85')], tickets: bizTickets });
+  assert.match(findings[0], /INV-85 is owned by other, rag-search;.*BIZ-03 tickets among them: rag-search, so keep it in one of those/);
 });

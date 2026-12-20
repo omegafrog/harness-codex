@@ -213,7 +213,26 @@ export function tacticalCopyFindings({ design, plans }) {
 // ticket's `## 소유 규칙과 검증` section. Plan sets without that section predate the rule and are skipped.
 const OWNED_ID = /\b(?:INV|EX|AC)-\d+\b/g;
 const OWNERSHIP_SECTION = /^##\s+소유 규칙과 검증[^\n]*\n([\s\S]*?)(?=^##\s|(?![\s\S]))/m;
-export function requirementOwnershipFindings({ requirements, plans }) {
+// Each defined id belongs to the BIZ whose heading precedes it; a heading of the same or a higher level that is not a BIZ ends that section.
+function requirementBizByIdMap(requirements) {
+  const biz = new Map();
+  let current = null;
+  let level = 0;
+  let fenced = false;
+  for (const line of String(requirements ?? '').split('\n')) {
+    if (/^\s*(```|~~~)/.test(line)) { fenced = !fenced; continue; }
+    if (fenced) continue;
+    const heading = /^\s{0,3}(#{1,6})\s+[*_`\[]*(BIZ-\d+)\b/.exec(line);
+    if (heading) { current = heading[2]; level = heading[1].length; continue; }
+    const other = /^\s{0,3}(#{1,6})\s/.exec(line);
+    if (other && other[1].length <= level) { current = null; level = 0; }
+    const item = /^\s*(?:[-*+]\s+|\d+[.)]\s+|#{1,6}\s+)?[*_`\[]*((?:INV|EX|AC)-\d+)\b/.exec(line);
+    if (item && !biz.has(item[1])) biz.set(item[1], current);
+  }
+  return biz;
+}
+
+export function requirementOwnershipFindings({ requirements, plans, tickets = null }) {
   if (!String(requirements ?? '').trim()) return [];
   const sections = plans.map((plan) => ({ id: plan.id, text: OWNERSHIP_SECTION.exec(withoutFences(plan.body))?.[1] })).filter((item) => item.text !== undefined);
   if (!sections.length) return [];
@@ -225,10 +244,25 @@ export function requirementOwnershipFindings({ requirements, plans }) {
       for (const cells of rows) for (const id of normalized(cells[0] ?? '').match(OWNED_ID) ?? []) owners.set(id, [...new Set([...(owners.get(id) ?? []), ticket])]);
     }
   }
+  const bizOf = requirementBizByIdMap(requirements);
+  const candidates = (biz) => (biz ? (tickets?.tickets ?? []).filter((item) => item?.id && (item.biz_ids ?? []).includes(biz)).map((item) => item.id) : []);
   const findings = [];
-  for (const [id, tickets] of owners) if (tickets.length > 1) findings.push(`${id} is owned by ${tickets.join(', ')}; the GUIDE requires exactly one owner, so keep it in one ticket's \`## 소유 규칙과 검증\` table`);
-  const unowned = defined.filter((id) => !owners.has(id));
-  if (unowned.length) findings.push(`requirements.md ids owned by no ticket: ${unowned.join(', ')}; add each to exactly one ticket's \`## 소유 규칙과 검증\` table`);
+  for (const [id, owning] of owners) {
+    if (owning.length < 2) continue;
+    const inBiz = candidates(bizOf.get(id) ?? null).filter((ticket) => owning.includes(ticket));
+    const hint = inBiz.length ? `; ${bizOf.get(id)} tickets among them: ${inBiz.join(', ')}, so keep it in one of those` : '';
+    findings.push(`${id} is owned by ${owning.join(', ')}; the GUIDE requires exactly one owner, so keep it in one ticket's \`## 소유 규칙과 검증\` table${hint}`);
+  }
+  const groups = new Map();
+  for (const id of defined.filter((item) => !owners.has(item))) {
+    const biz = bizOf.get(id) ?? null;
+    groups.set(biz, [...(groups.get(biz) ?? []), id]);
+  }
+  for (const [biz, ids] of groups) {
+    const names = candidates(biz);
+    const target = names.length ? `of exactly one of its tickets: ${names.join(', ')}` : 'of exactly one ticket';
+    findings.push(`${biz ? `${biz} ids` : 'ids outside any BIZ section'} owned by no ticket: ${ids.join(', ')}; add each to the \`## 소유 규칙과 검증\` table ${target}`);
+  }
   const unknown = [...owners.keys()].filter((id) => !defined.includes(id));
   if (unknown.length) findings.push(`ids owned by a ticket but not defined in requirements.md: ${unknown.join(', ')}`);
   return findings;
