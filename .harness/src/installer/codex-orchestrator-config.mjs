@@ -18,6 +18,36 @@ export function withCompactLimit(text, tokens = ORCHESTRATOR_COMPACT_TOKENS) {
   return `${head}${lead}${KEY} = ${tokens}\n${rest ? '\n' : ''}${rest}`;
 }
 
+// A workflow session and every helper it starts (children inherit the session's config) need no app connectors, plugins,
+// image generation or goals, nor their instructions: each is resent on every model turn of every agent. Measured on a
+// spawned helper: about 12.9k -> 10k first-turn input tokens. A value the user wrote for any of these keys is kept.
+export const LEAN_TOP_LEVEL = { include_apps_instructions: 'false', include_collaboration_mode_instructions: 'false' };
+export const LEAN_FEATURES = { apps: 'false', plugins: 'false', image_generation: 'false', goals: 'false' };
+const hasTopLevel = (text, key) => new RegExp(`^[ \\t]*${key}[ \\t]*=`, 'm').test(text.slice(0, firstTable(text)));
+const featuresTable = (text) => {
+  const header = /^[ \t]*\[features\][ \t]*(?:#.*)?$/m.exec(text);
+  if (!header) return null;
+  const start = header.index + header[0].length;
+  const next = /^[ \t]*\[/m.exec(text.slice(start));
+  return { header: header.index, start, end: next ? start + next.index : text.length };
+};
+export function withLeanContext(text) {
+  let out = text;
+  const top = Object.entries(LEAN_TOP_LEVEL).filter(([key]) => !hasTopLevel(out, key) && !new RegExp(`^[ \\t]*${key}[ \\t]*=`, 'm').test(out));
+  if (top.length) {
+    // The keys go right after the last top-level line, so the blank line before the first table stays one blank line.
+    const at = firstTable(out), head = out.slice(0, at).replace(/\s*$/, ''), rest = out.slice(at);
+    out = `${head}${head ? '\n' : ''}${top.map(([key, value]) => `${key} = ${value}`).join('\n')}\n${rest ? '\n' : ''}${rest}`;
+  }
+  const table = featuresTable(out);
+  const body = table ? out.slice(table.start, table.end) : '';
+  const missing = Object.entries(LEAN_FEATURES).filter(([key]) => !new RegExp(`^[ \\t]*${key}[ \\t]*=`, 'm').test(body));
+  if (!missing.length) return out;
+  const lines = missing.map(([key, value]) => `${key} = ${value}`).join('\n');
+  if (!table) return `${out}${out.length && !out.endsWith('\n') ? '\n' : ''}${out.length ? '\n' : ''}[features]\n${lines}\n`;
+  return `${out.slice(0, table.start)}\n${lines}${out.slice(table.start)}`;
+}
+
 const git = (root, args) => execFileAsync('git', ['-C', root, ...args], { encoding: 'utf8' });
 
 // A workflow worktree's main session is the orchestrator. Codex reads the key from a trusted project's .codex/config.toml.
@@ -31,9 +61,10 @@ export async function syncCodexOrchestratorConfig(root) {
   const tracked = await git(root, ['ls-files', '--error-unmatch', '--', CONFIG]).then(() => true, () => false);
   if (tracked) return 'tracked';
   const text = info ? await readFile(path, 'utf8') : '';
-  if (hasCompactLimit(text)) return 'user_value';
+  const next = withLeanContext(hasCompactLimit(text) ? text : withCompactLimit(text));
+  if (next === text) return 'user_value';
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, withCompactLimit(text));
+  await writeFile(path, next);
   if (!info) {
     const found = await git(root, ['rev-parse', '--git-path', 'info/exclude']).catch(() => null);
     if (found) {
