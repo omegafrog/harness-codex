@@ -1128,7 +1128,15 @@ async function reply(rawArgs) {
   }
   if (!run.ok) return recover('ANSWER_FAILED', run.out?.message || run.error, 'Ask the user again or run `node .harness/scripts/harness.mjs next`.');
   try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ }
-  if (run.out.status === 'launched') return launched(run.out);
+  if (run.out.status === 'launched') {
+    // The user's answer starts a new round: the stage's automatic worker and gate retry counts begin again.
+    const answered = run.out.stage_id ?? asked?.stage_id;
+    for (const path of [repairsPath, gateRepairsPath]) {
+      const repairs = readJson(path);
+      if (answered && repairs?.[answered]) { delete repairs[answered]; writeJson(path, repairs); }
+    }
+    return launched(run.out);
+  }
   return next();
 }
 

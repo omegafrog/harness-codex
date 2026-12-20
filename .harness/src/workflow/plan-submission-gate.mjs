@@ -12,5 +12,5 @@ export async function planSubmissionGate({ root, planSetId, input, raw }) {
   if (history.next_admission_requires_resolution) return { rejection: null };
   const remaining = history.budget?.remaining;
   const message = `A plan review can still begin (${remaining === null || remaining === undefined ? 'unlimited' : remaining} review rounds remain), so ${raw.status === 'failed' ? 'failed' : 'PLAN_REVISION_REQUIRED'} is not accepted yet.`;
-  return { rejection: { gate: 'plan_review_still_available', errors: [{ code: 'PLAN_REVIEW_STILL_AVAILABLE', message }], instruction: INSTRUCTION } };
+  return { rejection: { gate: 'plan_review_still_available', errors: [{ code: 'PLAN_REVIEW_STILL_AVAILABLE', message, path: '$', rule: `PLAN_REVIEW_STILL_AVAILABLE: ${message} ${INSTRUCTION}` }], instruction: INSTRUCTION } };
 }
