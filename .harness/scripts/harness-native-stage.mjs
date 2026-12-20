@@ -480,7 +480,14 @@ try {
         const stageId = input.context?.stage_id || input.skill;
         const taskName = codexTaskName(stageId, id);
         const agentId = `/root/${taskName}`;
-        const text = buildAssignment(root, { ...started, stage_id: stageId, agent_id: agentId, receive_command: nativeReceiveCommand(id, agentId) }, { provider: 'codex', helpers: helperSpawnBindings(root) });
+        let deciderCount = 0;
+        if (input.skill === 'tactical-design' && planSetId) {
+          try {
+            const { invariantDecisionAssignment } = await import('../../.harness/src/workflow/invariant-decision-assignment.mjs');
+            deciderCount = (await invariantDecisionAssignment({ root, planSetId, executionId: id })).shard_count;
+          } catch {}
+        }
+        const text = buildAssignment(root, { ...started, stage_id: stageId, agent_id: agentId, receive_command: nativeReceiveCommand(id, agentId) }, { provider: 'codex', helpers: helperSpawnBindings(root), deciderCount });
         started.assignment_path = await writeAssignmentFile({ session, executionId: id, directory: paths.directory, text });
         started.task_name = taskName;
       } catch { /* the worker reads the files by their paths */ }
@@ -828,6 +835,13 @@ try {
       const { tacticalContractReview } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
       const review = await tacticalContractReview({ root, planSetId, executionId: id }).catch(() => null);
       if (review?.unfinished) await rejectDraft({ gate: input.skill === 'interface' ? 'tactical_contract_review' : 'tactical_design_review', stage: input.skill, errors: [{ code: 'TACTICAL_CONTRACT_REVIEW_UNFINISHED', message: review.message, reason: review.reason }], instruction: `Do not return a gap from an unfinished review. ${review.message} Then act on the merged result of the finish gate: fix your own findings, or return blocked / DEPENDENCY_INCOMPLETE for verified findings an earlier owner owns.` });
+    }
+    if (input.skill === 'tactical-design' && planSetId && !(raw.status === 'blocked' && raw.code === 'ENVIRONMENT_UNAVAILABLE')) {
+      const coverage = await (await import('../../.harness/src/workflow/invariant-decision-assignment.mjs')).invariantDecisionCoverage({ session, executionId: id }).catch(() => null);
+      if (coverage?.started && coverage.missing.length) {
+        const detail = coverage.missing.map((k) => `share ${k}${coverage.undecided[k]?.length ? ` (undecided: ${coverage.undecided[k].join(', ')})` : ''}`).join('; ');
+        await rejectDraft({ gate: 'invariant_boundary_decision', stage: input.skill, errors: [{ code: 'INVARIANT_DECISION_UNFINISHED', message: `Invariant boundary decider shares are unfinished: ${detail} of ${coverage.shard_count}.` }], instruction: `Start one fresh invariant_boundary_decider per unfinished share (shares ${coverage.missing.join(', ')}) in parallel; Harness hands each its share. A decider gap about its own unfinished reading is not a design gap. Fill the Aggregate and rule-owner tables from the complete decisions, then submit again.` });
+      }
     }
     if (input.skill === QUICK_FIX_STAGE && isQuickFixRequest(input.scope)) {
       const baseline = await readSkillSessionJson({ root, session_directory: session, path: 'runtime/orchestrator/quick-fix-baseline.json' });

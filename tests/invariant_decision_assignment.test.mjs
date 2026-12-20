@@ -16,11 +16,51 @@ test('the invariant decider gets the design documents and rule ids from Harness,
     await writeFile(join(root, 'docs/specs/set/tactical-design.md'), '# design');
     await writeExecutionInput(root, { execution_id: 'td', skill: 'tactical-design', context: { plan_set_id: 'set' } }, 'set');
     const assignment = await invariantDecisionAssignment({ root, planSetId: 'set', executionId: 'td' });
-    assert.deepEqual(assignment.rule_ids, ['BIZ-01', 'EX-03', 'INV-2', 'INV-10']);
+    assert.deepEqual(assignment.rule_ids, ['EX-03', 'INV-2', 'INV-10']);
+    assert.deepEqual(assignment.biz_ids, ['BIZ-01']);
+    assert.equal(assignment.shard_count, 1);
     assert.ok(assignment.documents['docs/specs/set/requirements.md']);
     assert.ok(assignment.documents['docs/specs/set/tactical-design.md']);
     const text = invariantDecisionAssignmentText(assignment);
     assert.match(text, /not a gap/);
     assert.match(text, /INV-10/);
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+import { decisionShardCount, claimDecisionShard, decisionResultCheck, invariantDecisionCoverage, DECISION_SHARD_SIZE } from '../.harness/src/workflow/invariant-decision-assignment.mjs';
+const mk = mkdtemp; const mkd = mkdir; const wf = writeFile;
+const j = join; const nt = test; const as = assert;
+
+const ids = Array.from({ length: 45 }, (_, i) => `INV-${i + 1}`).concat(['BIZ-1', 'BIZ-2']);
+nt('decision shard count ignores BIZ ids and is at least 1', () => {
+  as.equal(DECISION_SHARD_SIZE, 20);
+  as.equal(decisionShardCount(ids), 3);
+  as.equal(decisionShardCount(['BIZ-1']), 1);
+  as.equal(decisionShardCount(ids.slice(0, 20)), 1);
+});
+nt('parallel decider starts claim distinct shards, then re-claim an unfinished one', async () => {
+  const session = await mk(j(tmpdir(), 'dec-'));
+  const got = await Promise.all(['a', 'b', 'c'].map((agentId) => claimDecisionShard({ session, executionId: 'e', agentId, shardCount: 3 })));
+  as.deepEqual([...got].sort(), [1, 2, 3]);
+  const events = [1, 2, 3].map((k) => ({ agent_type: 'invariant_boundary_decider', event: 'SubagentStart', agent_id: `s${k}`, decision_shard: k }))
+    .concat([{ agent_type: 'invariant_boundary_decider', event: 'SubagentStop', agent_id: 's1', decision_complete: true }, { agent_type: 'invariant_boundary_decider', event: 'SubagentStop', agent_id: 's3', decision_complete: false }]);
+  as.equal(await claimDecisionShard({ session, executionId: 'e', agentId: 'd', shardCount: 3, events }), 3);
+});
+nt('decisionResultCheck', () => {
+  const share = { rule_ids: ['INV-1', 'INV-2'], biz_ids: ['BIZ-1'] };
+  const bad = JSON.stringify({ decisions: [], gaps: [{ rule_id: 'assessment_incomplete', owner_stage: 'tactical-design' }] });
+  as.deepEqual(decisionResultCheck(bad, share), { complete: false, undecided: ['INV-1', 'INV-2'] });
+  const ok = '```json\n' + JSON.stringify({ decisions: [{ rule_id: 'INV-1' }], gaps: [{ rule_id: 'INV-2', owner_stage: 'requirements' }] }) + '\n```';
+  as.deepEqual(decisionResultCheck(ok, share), { complete: true, undecided: [] });
+  as.equal(decisionResultCheck('not json', share).complete, false);
+});
+nt('invariantDecisionCoverage reads the latest start and complete stops', async () => {
+  const session = await mk(j(tmpdir(), 'cov-'));
+  await mkd(j(session, 'runtime/executions/e'), { recursive: true });
+  const d = (o) => ({ agent_type: 'invariant_boundary_decider', ...o });
+  const lines = [d({ event: 'SubagentStart', agent_id: 'a', decision_shard: 1, decision_shard_count: 2 }), d({ event: 'SubagentStart', agent_id: 'b', decision_shard: 2, decision_shard_count: 2 }),
+    d({ event: 'SubagentStop', agent_id: 'a', decision_complete: true, undecided: [] }), d({ event: 'SubagentStop', agent_id: 'b', decision_complete: false, undecided: ['INV-30'] })];
+  await wf(j(session, 'runtime/executions/e/subagents.jsonl'), lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+  as.deepEqual(await invariantDecisionCoverage({ session, executionId: 'e' }), { started: true, shard_count: 2, missing: [2], undecided: { 2: ['INV-30'] } });
+  as.equal((await invariantDecisionCoverage({ session, executionId: 'none' })).started, false);
 });

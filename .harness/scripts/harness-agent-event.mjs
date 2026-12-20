@@ -183,11 +183,24 @@ try {
         planSetId = await readFile(input.context?.worktree_ref || join(input.session_directory || '', 'worktree.json'), 'utf8').then((text) => parseWorktreeRecord(text).plan_set_id).catch(() => undefined);
       }
       if (planSetId) {
-        const { invariantDecisionAssignment, invariantDecisionAssignmentText } = await import('../../.harness/src/workflow/invariant-decision-assignment.mjs');
-        const assignment = await invariantDecisionAssignment({ root, planSetId, executionId });
+        const { invariantDecisionAssignment, invariantDecisionAssignmentText, claimDecisionShard } = await import('../../.harness/src/workflow/invariant-decision-assignment.mjs');
+        const full = await invariantDecisionAssignment({ root, planSetId, executionId });
+        const shard = await claimDecisionShard({ session, executionId, agentId: event.agent_id, shardCount: full.shard_count });
+        const assignment = shard === 1 ? full : await invariantDecisionAssignment({ root, planSetId, executionId, shard, shardCount: full.shard_count });
         record.rule_ids = assignment.rule_ids;
+        record.biz_ids = assignment.biz_ids;
+        record.decision_shard = shard;
+        record.decision_shard_count = assignment.shard_count;
         reviewerContext = invariantDecisionAssignmentText(assignment);
       }
+    } catch {}
+  }
+  if (event.agent_type === 'invariant_boundary_decider' && event.hook_event_name === 'SubagentStop') {
+    try {
+      const { decisionResultCheck } = await import('../../.harness/src/workflow/invariant-decision-assignment.mjs');
+      const start = (await readFile(path, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((line) => { try { return JSON.parse(line); } catch { return null; } })
+        .find((e) => e?.event === 'SubagentStart' && e.agent_id === event.agent_id && e.decision_shard);
+      if (start) Object.assign(record, (({ complete, undecided }) => ({ decision_complete: complete, undecided }))(decisionResultCheck(finalMessage(event), start)));
     } catch {}
   }
   // Each reviewer profile that a stage runs inside its own review loop has one review-history scope.
