@@ -18,11 +18,11 @@ import { planRuntimePaths } from '../eval/plan-journal.mjs';
 import { stageExecutionPaths } from './session-output.mjs';
 import { loadNamedWorkflow } from './loader.mjs';
 import { replayJsonlStream } from '../eval/journal.mjs';
-import { isSupersededRevision, legacyMergedStages, PRE_SPEC_STAGES, REQUIREMENTS_REVISION_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_REVISION_STAGES, currentTacticalDesignPath, isCurrentStage, preSpecOrderViolation, tacticalImplementationOrderViolation, DESIGN_APPROVAL_CHAIN, designApprovalSource, stageCovers, mergedStageId } from './worktree-stages.mjs';
+import { isSupersededRevision, legacyMergedStages, PRE_SPEC_STAGES, REQUIREMENTS_REVISION_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_REVISION_STAGES, currentTacticalDesignPath, isCurrentStage, preSpecOrderViolation, tacticalImplementationOrderViolation, DESIGN_APPROVAL_CHAIN, designApprovalSource, stageCovers, mergedStageId, canonicalStageId } from './worktree-stages.mjs';
 import { awaitsFrontendDesign, frontendDesignCompleted, frontendDesignHandoffNext } from './frontend-design-handoff.mjs';
 import { captureRequirementInputScope, readRequirementIdDiff } from './requirements-id-diff.mjs';
 import { nextReadyTicketForRunner } from './tickets-json.mjs';
-import { changedIdsOf, markRequirementsRevision, resolveReopen, staleFeedback, takeOwnerGaps } from './stage-reopen.mjs';
+import { changedIdsOf, reopenPairKey, markRequirementsRevision, resolveReopen, staleFeedback, takeOwnerGaps } from './stage-reopen.mjs';
 import { designChangeNote } from './design-change-scope.mjs';
 import { QUICK_FIX_STAGE, isQuickFixRequest, quickFixNeedsFullFlow } from './quick-fix.mjs';
 import { migrateLegacyTacticalDesign } from './stage-commit.mjs';
@@ -489,7 +489,9 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     // The plan set id lives in the worktree record (the orchestrator state does not carry it).
     const recordedPlanSet = mergedStageId(staleMark.owner_stage) === 'requirements' ? await readFile(join(session, 'worktree.json'), 'utf8').then((text) => parseWorktreeRecord(text).plan_set_id).catch(() => null) : null;
     const recorded = recordedPlanSet ? await readRequirementIdDiff({ root, planSetId: recordedPlanSet }) : null;
-    feedback = staleFeedback(stageId, { ...staleMark, ...reported, ...(recorded ? { removed_ids: [...new Set([...reported.removed_ids, ...recorded.removed_ids])], changed_ids: recorded.changed_ids, added_ids: recorded.added_ids } : {}) });
+    const answered = staleMark.blocked_stage === stageId && staleMark.reason !== 'user_revision' && typeof ownerResult?.summary === 'string' && ownerResult.summary.trim();
+    const handback = answered ? { owner_answer: ownerResult.summary.trim().slice(0, 1500), handback_gap: state.reopen_counts?.[reopenPairKey(stageId, canonicalStageId(staleMark.owner_stage))]?.gaps?.at(-1) } : {};
+    feedback = staleFeedback(stageId, { ...staleMark, ...handback, ...reported, ...(recorded ? { removed_ids: [...new Set([...reported.removed_ids, ...recorded.removed_ids])], changed_ids: recorded.changed_ids, added_ids: recorded.added_ids } : {}) });
   }
   if (staleMark && feedback !== null && ['tactical-design', 'interface', 'to-ticket'].includes(stageId) && /^[0-9a-f]{40}$/.test(String(priorEntry?.document_commit_sha ?? ''))) {
     const planSetForNote = await readFile(join(session, 'worktree.json'), 'utf8').then((text) => parseWorktreeRecord(text).plan_set_id).catch(() => null);

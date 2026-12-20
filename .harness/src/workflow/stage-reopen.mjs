@@ -134,7 +134,7 @@ export const reopenFeedback = ({ ownerStage, blockedStage, blockedExecutionId, g
 ].join(' ') + scopeHint(gap, ...gaps.filter((item) => item.owner_stage === ownerStage).map((item) => item.gap));
 
 // The note a stale stage receives when it is re-run because an upstream stage changed.
-export const staleFeedback = (stage, stale) => `Upstream changed: ${stale.owner_stage} was reopened ${stale.reason === 'user_revision' ? 'for the user’s revision' : `for ${stale.blocked_stage}`} and has been completed again, so your previous result is stale. Read the current upstream documents and results, then update your existing output forward: keep every decision that still holds, change only what the upstream change requires, and do not start from scratch. Return completed/OK only when your output matches the current upstream; if it needs a decision the upstream does not settle, return the block or question your guide specifies.${stale.pending_gaps?.[stage]?.length ? `\n\nGaps recorded for ${stage} when ${stale.owner_stage} was reopened (re-check each against the current documents; close only these):\n${stale.pending_gaps[stage].map((gap) => `- ${gap}`).join('\n')}${scopeHint(...stale.pending_gaps[stage])}` : ''}${changedIdsNote(stale)}${typeof stale.directives === 'string' && stale.directives.trim() ? `\n\nThe user's instruction for this stage, verbatim:\n${stale.directives}` : ''}`;
+export const staleFeedback = (stage, stale) => `Upstream changed: ${stale.owner_stage} was reopened ${stale.reason === 'user_revision' ? 'for the user’s revision' : `for ${stale.blocked_stage}`} and has been completed again, so your previous result is stale. Read the current upstream documents and results, then update your existing output forward: keep every decision that still holds, change only what the upstream change requires, and do not start from scratch. Return completed/OK only when your output matches the current upstream; if it needs a decision the upstream does not settle, return the block or question your guide specifies.${stale.pending_gaps?.[stage]?.length ? `\n\nGaps recorded for ${stage} when ${stale.owner_stage} was reopened (re-check each against the current documents; close only these):\n${stale.pending_gaps[stage].map((gap) => `- ${gap}`).join('\n')}${scopeHint(...stale.pending_gaps[stage])}` : ''}${changedIdsNote(stale)}${stale.owner_answer ? `\n\nYou handed this gap back to ${stale.owner_stage}: ${stale.handback_gap ?? '(not recorded)'}\n${stale.owner_stage} re-ran and completed with this answer, verbatim:\n${stale.owner_answer}\nRead its answer before acting. If it says the gap is settled upstream or is yours to settle, settle it in your own document in this run; handing the same gap back to ${stale.owner_stage} again is refused after the reopen limit and goes to the user.` : ''}${typeof stale.directives === 'string' && stale.directives.trim() ? `\n\nThe user's instruction for this stage, verbatim:\n${stale.directives}` : ''}`;
 
 // A blocked result that must name its owner: the stages whose DEPENDENCY_INCOMPLETE can mean "an earlier stage's output is
 // missing or insufficient". tactical-ui also names frontend-design-brief when it hands off to the independent frontend-design workflow.
@@ -181,6 +181,28 @@ export function parseRevisionDirectives(request, eligible) {
     return { stage, feedback: feedback.trim() };
   });
   return entries.sort((a, b) => REOPEN_FLOW.indexOf(a.stage) - REOPEN_FLOW.indexOf(b.stage));
+}
+
+// Refuses a handback of a gap the independent contract review assigned to the blocked stage itself (structural id match only).
+export async function ownFindingHandbackErrors({ root, input, raw }) {
+  try {
+    const skill = input?.skill, owner = raw?.result?.owner_stage;
+    if (raw?.status !== 'blocked' || raw?.code !== 'DEPENDENCY_INCOMPLETE' || typeof owner !== 'string' || typeof skill !== 'string') return null;
+    const own = canonicalStageId(skill), named = canonicalStageId(owner);
+    if (named === own) return null;
+    const findings = await (await import('./tactical-contract-review.mjs')).tacticalContractFindings({ root, executionId: input.execution_id });
+    const text = (f) => [f.summary, f.dependency_gap, f.evidence].filter((v) => typeof v === 'string').join('\n');
+    const ownFindings = findings.filter((f) => canonicalStageId(f.owner_stage) === own);
+    const ownTexts = [...ownFindings.map(text), ...(input.context?.pending_gaps?.[skill] ?? []).filter((g) => typeof g === 'string')];
+    const ownIds = new Set(ownTexts.flatMap(gapIds));
+    const shared = gapIds(raw.result.dependency_gap).filter((id) => ownIds.has(id));
+    if (!shared.length) return null;
+    const otherTexts = findings.filter((f) => canonicalStageId(f.owner_stage) === named).map(text);
+    if (otherTexts.some((t) => shared.some((id) => gapIds(t).includes(id)))) return null;
+    const tags = [...new Set(ownFindings.map((f) => f.owner_stage))];
+    const where = tags.length ? tags.join(', ') : skill;
+    return [{ path: '$.result.owner_stage', rule: 'dependency', expected: `The independent contract review of this execution assigned ${shared.join(', ')} to ${where}, a section of this stage, not to ${owner}. Settle it in this stage's own document and re-run the review; hand it back only with a finding the review tagged ${owner}. If a business fact that no document states is missing, ask the user as your guide says instead of handing it back.`, value: owner }];
+  } catch { return null; }
 }
 
 // Format errors for a finish whose blocked / DEPENDENCY_INCOMPLETE result does not name a valid earlier owner; null otherwise.

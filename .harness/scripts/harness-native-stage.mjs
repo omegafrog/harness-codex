@@ -849,8 +849,8 @@ try {
     }
     // A blocked / DEPENDENCY_INCOMPLETE result of a later flow stage must name the earlier stage that owns the gap, so the
     // orchestrator can reopen it by itself. The stage stays running and the subagent corrects its output.
-    const { dependencyOwnerErrors, staleStages, ticketOwnerErrors } = await import('../../.harness/src/workflow/stage-reopen.mjs');
-    const ownerErrors = dependencyOwnerErrors({ skill: input.skill, raw }) || await ticketOwnerErrors({ root, input, raw });
+    const { dependencyOwnerErrors, ownFindingHandbackErrors, staleStages, ticketOwnerErrors } = await import('../../.harness/src/workflow/stage-reopen.mjs');
+    const ownerErrors = dependencyOwnerErrors({ skill: input.skill, raw }) || await ticketOwnerErrors({ root, input, raw }) || await ownFindingHandbackErrors({ root, input, raw });
     if (ownerErrors) { process.stdout.write(`${JSON.stringify(formatErrorResult({ ...formatDetails, errors: ownerErrors }))}\n`); process.exit(1); }
     // Snapshot the coverage before any rejection, so a later submission or run can carry it after the worker rewrote its output.
     let carried = null;
