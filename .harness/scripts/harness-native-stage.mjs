@@ -487,7 +487,19 @@ try {
             deciderCount = (await invariantDecisionAssignment({ root, planSetId, executionId: id })).shard_count;
           } catch {}
         }
-        const text = buildAssignment(root, { ...started, stage_id: stageId, agent_id: agentId, receive_command: nativeReceiveCommand(id, agentId) }, { provider: 'codex', helpers: helperSpawnBindings(root), deciderCount });
+        let reviewLine = '';
+        if (planSetId && (input.skill === 'tactical-design' ? input.context?.tactical_design_review_required === true : input.skill === 'interface' && input.context?.tactical_contract_review_required)) {
+          try {
+            const review = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
+            const mode = input.skill === 'tactical-design' ? 'design' : 'interface';
+            const n = review.reviewShardCount((await review.tacticalReviewAssignment({ root, planSetId, executionId: id, mode, withFacts: false })).required_ids);
+            const snapshot = await review.tacticalContractSnapshot({ root, planSetId, executionId: id, mode });
+            const done = [...await review.completeShards({ root, executionId: id, snapshot })].filter((k) => k <= n).sort((a, b) => a - b);
+            const todo = Array.from({ length: n }, (_, i) => i + 1).filter((k) => !done.includes(k));
+            reviewLine = `Independent review: start ${n} tactical_contract_reviewer helper${n > 1 ? 's' : ''} in parallel, one per review shard (Harness assigns each its shard)${done.length && todo.length ? `; shards ${done.join(', ')} are already reviewed for the unchanged design, so start only ${todo.length} for shards ${todo.join(', ')} unless you change the draft` : ''}`;
+          } catch {}
+        }
+        const text = buildAssignment(root, { ...started, stage_id: stageId, agent_id: agentId, receive_command: nativeReceiveCommand(id, agentId) }, { provider: 'codex', helpers: helperSpawnBindings(root), deciderCount, reviewLine });
         started.assignment_path = await writeAssignmentFile({ session, executionId: id, directory: paths.directory, text });
         started.task_name = taskName;
       } catch { /* the worker reads the files by their paths */ }

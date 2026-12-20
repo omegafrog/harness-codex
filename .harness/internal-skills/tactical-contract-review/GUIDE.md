@@ -51,6 +51,6 @@ model_tier: low_performance
 
 ## 병렬 shard
 
-검토는 병렬 shard로 나눈다. tactical design의 AS·interface 표 행 18개마다 fresh `tactical_contract_reviewer`를 하나씩 동시에 시작한다(행 수가 불확실하면 하나만 시작). 각 reviewer의 shard와 id 범위는 Harness가 배정한다. 게이트가 shard 누락을 알리면 누락된 shard마다 fresh reviewer를 병렬로 시작한다.
+검토는 병렬 shard로 나눈다. 배정(assignment)이 알려 준 개수만큼 fresh `tactical_contract_reviewer`를 하나씩 동시에 시작한다(개수를 모르면 tactical design의 AS·interface 표 행 18개마다 하나, 행 수가 불확실하면 하나). 각 reviewer의 shard와 id 범위는 Harness가 배정한다. 설계가 그대로면 이전 execution의 shard 결과가 이어지므로, 게이트가 shard 누락·미검증 id를 알리면 그 shard마다만 fresh reviewer를 병렬로 시작한다.
 
 `checked`는 assignment의 `required_ids`마다 정확히 한 항목을 둔다. 새 admission에서는 각 항목이 `id`, `result`, `evidence`를 가지며, `ok` 항목의 `evidence`는 실제로 연 저장소 경로(`path:line`)를 포함해야 한다. 존재하지 않는 경로만 있으면 finish gate가 INCOMPLETE로 돌려보낸다. assignment의 `symbol_facts`는 runner가 git grep으로 계산한 사실이다. 설계가 기존 심볼 재사용을 주장하는데 `found: []`이면 설계가 새 계약으로 표시하지 않은 한 C-EXISTING blocking finding이다. `traces`는 assignment의 `requirement_ids`마다 정확히 한 항목이어야 하며 각 행은 비어 있지 않은 경로와 근거를 포함한다. 실제 검토 결과와 다르게 근거를 꾸며내지 않는다. `result`는 `ok`, `gap`, `unchanged` 중 하나다. `unchanged`는 incremental mode에서 변경되지 않은 범위에만 쓴다. 하나라도 gap이거나 요구사항 경로가 불완전하면 verdict는 revise다. Harness는 체크 ID의 완전성, trace 요구사항의 완전성, 빈 경로/근거를 검증하고 누락 시 `INCOMPLETE`로 거부한다. 키는 `verdict`, `findings`, `checked`, `traces` 네 개뿐이다.
