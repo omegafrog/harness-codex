@@ -22,7 +22,7 @@ import { clearDeferredGaps, planOfExecution, recordDeferredGap, readDeferredGaps
 import { describeReopenAsk, ownerStageChoices } from '../src/workflow/stage-reopen.mjs';
 import { nextReadyTicketForRunner } from '../src/workflow/tickets-json.mjs';
 import { FRONTEND_DESIGN_OWNER, awaitsFrontendDesign, frontendDesignCompleted } from '../src/workflow/frontend-design-handoff.mjs';
-import { DEAD_WORKER_FEEDBACK, MAX_WORKER_REPAIRS, nextLaunchPath } from '../src/workflow/stage-worker-policy.mjs';
+import { DEAD_WORKER_FEEDBACK, MAX_WORKER_REPAIRS, nextLaunchPath, nextTurnEndedNudge, turnEndedFeedback, turnEndedNudgeText } from '../src/workflow/stage-worker-policy.mjs';
 import { callerConversation, defaultRecoveryProvider, loadRecoveryPort } from '../src/providers/workflow-recovery.mjs';
 import { readExecutionInput } from '../src/workflow/stage-runtime.mjs';
 import { sessionOutputPath } from '../src/workflow/session-output.mjs';
@@ -203,7 +203,7 @@ async function repairWorker(stageId, entry, failure) {
   if (!failed.ok && readState()?.stages?.[stageId]?.status === 'running') return recover('WORKER_FAILED', `${stageId}'s worker ended without a result and its execution could not be closed: ${failed.out?.message || failed.error}`);
   if (failure.recordFailure) await failure.recordFailure().catch(() => {});
   writeJson(repairsPath, { ...repairs, [stageId]: count });
-  return launch(stageId, ['--feedback', DEAD_WORKER_FEEDBACK]);
+  return launch(stageId, ['--feedback', failure.feedback || DEAD_WORKER_FEEDBACK]);
 }
 
 // A returned worker whose result the gate rejected is the runner's to repair (ADR-016 D10): close the execution and launch
@@ -701,7 +701,23 @@ async function next() {
         // The worker ended its turn without a valid result: receive cannot succeed on a later call, so retrying it only
         // loops. Close this attempt and relaunch the stage, counted like any worker that ended without a result.
         const why = String(received.out?.errors_text || received.out?.message || received.error || '');
-        if (received.out?.status === 'format_error' || /"status":\s*"format_error"/.test(why)) return repairWorker(stageId, bound, { reason: `${stageId}'s worker ended its turn without a valid result: ${why.slice(0, 400)}` });
+        if (received.out?.status === 'format_error' || /"status":\s*"format_error"/.test(why)) {
+          if (state.orchestrator_provider === 'codex' && bound.native_agent_id?.startsWith('/root/')) {
+            const nudgesPath = join(executionDir, 'turn-ended-nudges.json');
+            const n = nextTurnEndedNudge(readJson(nudgesPath)?.count);
+            const rebound = n ? native(['bind', '--execution-id', executionId, '--agent-id', bound.native_agent_id]) : null;
+            if (n && rebound?.out?.receive_command) {
+              const feedbackPath = join(executionDir, `turn-ended-feedback-${n}.md`);
+              writeFileSync(feedbackPath, turnEndedNudgeText({ lastMessage: worker.last_message, why }));
+              writeJson(nudgesPath, { count: n });
+              rmSync(retryPath, { force: true }); // a stale gate retry must not shadow this nudge
+              return workerReturn({ stage_id: stageId, execution_id: executionId, agent_id: bound.native_agent_id, feedback_path: feedbackPath,
+                receive_command: rebound.out.receive_command,
+                instruction: 'Resume this same worker with followup_task. Its turn ended without a result: it must read feedback_path, continue the stage, and submit to receive_command. Wait for that worker and run next again.' });
+            }
+          }
+          return repairWorker(stageId, bound, { reason: `${stageId}'s worker ended its turn without a valid result: ${why.slice(0, 400)}`, feedback: turnEndedFeedback(worker.last_message) });
+        }
         return recover('RECEIVE_FAILED', received.out?.message || received.error);
       }
       return { kind: 'wait', execution_id: executionId, stage_id: stageId, instruction: 'The bound worker is still working. Do not end the turn and do not send a status or final message. Wait for the worker with the provider wait tool (for example wait_agent), then run `node .harness/scripts/harness.mjs next` again and follow the returned kind.' };

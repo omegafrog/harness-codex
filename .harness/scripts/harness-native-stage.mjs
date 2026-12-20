@@ -765,7 +765,9 @@ try {
         process.exit(1);
       }
       // The worker is present (standard input): the review and decider gates of `finish` run now, so it repairs in place instead of a relaunch.
-      if (!source && binding.provider === 'codex' && ['tactical-design', 'interface', 'to-ticket'].includes(input.skill) && planSetId) {
+      // to-ticket's give-up check also reads a result taken from the ended worker's transcript: the runner then resumes
+      // that same Codex worker with the rejection (turn-ended nudge) instead of accepting the give-up.
+      if ((!source || input.skill === 'to-ticket') && binding.provider === 'codex' && ['tactical-design', 'interface', 'to-ticket'].includes(input.skill) && planSetId) {
         if (input.skill === 'to-ticket') {
           const { planSubmissionGate } = await import('../../.harness/src/workflow/plan-submission-gate.mjs');
           const gate = (await planSubmissionGate({ root, planSetId, input, raw: JSON.parse(text) })).rejection;

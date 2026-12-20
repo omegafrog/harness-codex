@@ -9,3 +9,12 @@ export const nextLaunchPath = (root, executionId) => join(root, '.io', 'runtime/
 export function workerTranscriptQuiet(path) {
   try { return Date.now() - statSync(path).mtimeMs > DEAD_WORKER_QUIET_MS; } catch { return false; }
 }
+
+export const MAX_TURN_ENDED_NUDGES = 2;
+const clip = (text, max) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+export const turnEndedFeedback = (lastMessage) => `The previous worker of this stage ended its turn without submitting a result${lastMessage ? ` (its last message: "${clip(lastMessage, 600)}")` : ''}. Do the stage's work to the end and finish only by submitting the result; never end the turn to report progress.`;
+export function turnEndedNudgeText({ lastMessage, why }) {
+  return `Your turn ended without submitting a result. Your last message was: "${clip(lastMessage, 600)}"\n\nreceive could not read a result from it (${clip(why, 400)}).\n\nDo not end your turn to report progress or findings. Continue the stage from the assignment (fix what the last command reported if it is within this stage's authority), and end only by submitting one JSON result to receive_command.\n`;
+}
+// Returns the next nudge number (1-based), or 0 when the nudges of this execution are used up.
+export function nextTurnEndedNudge(count) { return (count || 0) < MAX_TURN_ENDED_NUDGES ? (count || 0) + 1 : 0; }
