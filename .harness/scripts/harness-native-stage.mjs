@@ -765,7 +765,16 @@ try {
         process.exit(1);
       }
       // The worker is present (standard input): the review and decider gates of `finish` run now, so it repairs in place instead of a relaunch.
-      if (!source && binding.provider === 'codex' && ['tactical-design', 'interface'].includes(input.skill) && planSetId) {
+      if (!source && binding.provider === 'codex' && ['tactical-design', 'interface', 'to-ticket'].includes(input.skill) && planSetId) {
+        if (input.skill === 'to-ticket') {
+          const { planSubmissionGate } = await import('../../.harness/src/workflow/plan-submission-gate.mjs');
+          const gate = (await planSubmissionGate({ root, planSetId, input, raw: JSON.parse(text) })).rejection;
+          if (gate) {
+            const rejection = formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose, errors: gate.errors });
+            process.stdout.write(`${JSON.stringify({ ...rejection, gate: gate.gate, why: gate.instruction, next: [gate.instruction, rejection.receive_command].filter(Boolean) })}\n`);
+            process.exit(1);
+          }
+        } else {
         const { tacticalSubmissionGate, tacticalReviewRequired, CODEX_REVIEW_INSTRUCTION } = await import('../../.harness/src/workflow/tactical-submission-gate.mjs');
         const submitted = JSON.parse(text);
         let gate = null;
@@ -778,6 +787,7 @@ try {
           const rejection = formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose, errors: gate.errors });
           process.stdout.write(`${JSON.stringify({ ...rejection, gate: gate.gate, why: gate.instruction, next: [gate.instruction, rejection.receive_command].filter(Boolean) })}\n`);
           process.exit(1);
+        }
         }
       }
       await assertWorkspaceTarget(session, paths.refs.raw);

@@ -45,3 +45,5 @@ The orchestrator presents real user questions and preserves actual answers. A us
 plan 문서는 ticket별로 [섹션 단위 읽기](../domain-model/references/scoped-reading.md)로 해당 ticket이 가리키는 섹션만 읽는다.
 
 - 구조 점검이 통과하면 `begin`은 ticket review가 필요한 ticket이 있을 때 시작할 `plan_ticket_reviewer` 수를 알려 주며 attempt를 만들지 않는다. 그 수만큼 helper를 병렬로 시작하고 모두 끝나길 기다린 뒤 `begin`을 다시 실행한다. 그다음 평소처럼 `plan_reviewer`를 시작한다.
+
+to-ticket 작업자는 구조 검사 finding(요구 소유권 중복·누락 id, tactical-design.md와 다른 행)을 자신의 문서에서 직접 고친다. 리뷰를 시작할 수 있는데 failed나 PLAN_REVISION_REQUIRED를 반환하면 `receive`가 거부한다.
