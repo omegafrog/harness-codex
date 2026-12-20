@@ -20,7 +20,7 @@ test('72 ids split into 4 balanced contiguous shards and BIZ ids round-robin', (
   assert.match(tacticalReviewAssignmentText({ scope: {}, documents: [], required_ids: [], shard: 2, shard_count: 4, output_contract: 'X' }, 'p'), /shard 2 of 4/);
 });
 
-test('claims give distinct shards and a full set falls back to a shard without a stop', async () => {
+test('claims give distinct shards and a full set is denied instead of re-handing a shard', async () => {
   const session = await mkdtemp(join(tmpdir(), 'claims-'));
   try {
     const claim = (agentId) => claimReviewShard({ session, executionId: 'e', snapshot: 'snap', agentId, shardCount: 4 });
@@ -30,7 +30,7 @@ test('claims give distinct shards and a full set falls back to a shard without a
     await mkdir(join(session, 'runtime/executions/e'), { recursive: true });
     const stop = (k, at) => ({ event: 'SubagentStop', agent_type: 'tactical_contract_reviewer', agent_id: owner[k], contract_snapshot: 'snap', result: '{}', recorded_at: at });
     await writeFile(join(session, 'runtime/executions/e/subagents.jsonl'), [1, 2, 4].map((k) => JSON.stringify(stop(k, '2026-01-01'))).join('\n') + '\n');
-    assert.equal(await claim('e'), 3);
+    assert.equal(await claimReviewShard({ session, executionId: 'e', snapshot: 'snap', agentId: 'e', shardCount: 4, done: [1, 2, 4] }), null);
     assert.equal(await claimReviewShard({ session, executionId: 'e', snapshot: 'snap', agentId: 'z', shardCount: 1 }), 1);
   } finally { await rm(session, { recursive: true, force: true }); }
 });

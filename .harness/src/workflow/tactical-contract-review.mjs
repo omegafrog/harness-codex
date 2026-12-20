@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, writeFile, lstat, readFile, readdir, readlink, realpath } from 'node:fs/promises';
+import { mkdir, writeFile, lstat, stat, readFile, readdir, readlink, realpath } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { readStageDocument, resolveStageDocument } from './stage-documents.mjs';
@@ -255,7 +255,7 @@ export async function tacticalContractReview({ root, planSetId, executionId, dra
   if (!ID.test(executionId || '')) return fail('The tactical contract review execution is missing.');
   const path = sessionOutputPath(root, `runtime/executions/${executionId}/subagents.jsonl`, { create: false });
   const log = await readFile(path, 'utf8').catch((e) => { if (e.code === 'ENOENT') return ''; throw e; });
-  const events = log.split('\n').filter(Boolean).map(JSON.parse).filter((e) => e.agent_type === 'tactical_contract_reviewer');
+  const events = liveReviewerEvents(log.split('\n').filter(Boolean).map(JSON.parse).filter((e) => e.agent_type === 'tactical_contract_reviewer'));
   const ownStop = events.findLast((e) => e.event === 'SubagentStop');
   const { ledger, mode } = await executionReviewInfo(root, executionId);
   // Reviewer results for the same snapshot from earlier executions count; the freshness check below stays the hard gate.
@@ -323,6 +323,22 @@ export async function shardAssignment({ root, assignment, shard = 1, shardCount 
 
 // Latest reviewer stop per shard for one contract snapshot; a start record without shard fields is shard 1 of 1 (legacy).
 // Reviewer events of this snapshot from other executions (oldest first), to be placed before the current execution's events.
+// True when every shard (one or many) is settled and none has unverified ids: any new reviewer start is denied.
+export function allShardsSettled({ settled, shardCount, pending }) {
+  return Array.from({ length: shardCount }, (_, i) => i + 1).every((k) => settled.has(k)) && !(pending?.size > 0);
+}
+
+// A reviewer whose start was denied (or never recorded) has no shard: its stop is neither a result nor an error.
+export function liveReviewerEvents(events) {
+  const live = new Set();
+  const denied = new Set();
+  return events.filter((e) => {
+    if (e.event === 'SubagentStart') { if (e.denied === true) { denied.add(e.agent_id); return false; } live.add(e.agent_id); return true; }
+    if (e.event === 'SubagentStop') return live.has(e.agent_id) && !denied.has(e.agent_id);
+    return true;
+  });
+}
+
 export async function carriedReviewerEvents({ root, executionId, snapshot }) {
   const safe = (v) => String(v).replace(/[^A-Za-z0-9._-]/g, '_');
   const base = sessionOutputPath(root, 'runtime/executions', { create: false });
@@ -334,7 +350,7 @@ export async function carriedReviewerEvents({ root, executionId, snapshot }) {
       try { const e = JSON.parse(line); if (e.agent_type === 'tactical_contract_reviewer' && e.contract_snapshot === snapshot) out.push(e); } catch {}
     }
   }
-  return out.map((e, i) => ({ e, i })).sort((x, y) => String(x.e.recorded_at || '').localeCompare(String(y.e.recorded_at || '')) || x.i - y.i).map(({ e }) => e);
+  return liveReviewerEvents(out.map((e, i) => ({ e, i })).sort((x, y) => String(x.e.recorded_at || '').localeCompare(String(y.e.recorded_at || '')) || x.i - y.i).map(({ e }) => e));
 }
 
 function shardEntries(events, snapshot) {
@@ -407,7 +423,7 @@ function mergeShardHistory(history, mode, latestStop = null) {
 // Shards of this snapshot that still have unverified ids (below the cap), with the number of stops so far; used to narrow a re-claim.
 export async function unverifiedShards({ root, executionId, snapshot }) {
   const log = await readFile(sessionOutputPath(root, `runtime/executions/${executionId}/subagents.jsonl`, { create: false }), 'utf8').catch(() => '');
-  const events = log.split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }).filter((e) => e.agent_type === 'tactical_contract_reviewer');
+  const events = liveReviewerEvents(log.split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }).filter((e) => e.agent_type === 'tactical_contract_reviewer'));
   const { ledger, mode } = await executionReviewInfo(root, executionId);
   events.unshift(...await carriedReviewerEvents({ root, executionId, snapshot }));
   const pending = new Map();
@@ -419,10 +435,35 @@ export async function unverifiedShards({ root, executionId, snapshot }) {
   return pending;
 }
 
+// Per shard of this snapshot: `settled` shards need no further run (latest valid full stop is pass, or a second opinion was used),
+// `second` shards have exactly one valid full stop that is revise and may get one second opinion.
+export async function shardSettlement({ root, executionId, snapshot }) {
+  const log = await readFile(sessionOutputPath(root, `runtime/executions/${executionId}/subagents.jsonl`, { create: false }), 'utf8').catch(() => '');
+  const own = liveReviewerEvents(log.split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }).filter((e) => e.agent_type === 'tactical_contract_reviewer'));
+  const events = [...await carriedReviewerEvents({ root, executionId, snapshot }), ...own];
+  const complete = await completeShards({ root, executionId, snapshot }).catch(() => new Set());
+  const full = new Map();
+  events.forEach((stop, index) => {
+    if (stop.event !== 'SubagentStop' || stop.contract_snapshot !== snapshot) return;
+    const start = events.slice(0, index).findLast((e) => e.event === 'SubagentStart' && e.agent_id === stop.agent_id);
+    if (!start || start.narrowed) return;
+    let review; try { review = JSON.parse(stop.result); } catch { return; }
+    if (!['pass', 'revise'].includes(review?.verdict)) return;
+    const shard = Number.isInteger(start.shard) && start.shard >= 1 ? start.shard : 1;
+    full.set(shard, [...(full.get(shard) || []), review.verdict]);
+  });
+  const settled = new Set(); const second = new Set();
+  for (const [shard, verdicts] of full) {
+    if (!complete.has(shard)) continue;
+    if (verdicts.at(-1) === 'pass' || verdicts.length >= 2) settled.add(shard); else second.add(shard);
+  }
+  return { settled, second };
+}
+
 // Shards whose latest merged result for this snapshot has no unverified ids (carried and current events).
 export async function completeShards({ root, executionId, snapshot }) {
   const log = await readFile(sessionOutputPath(root, `runtime/executions/${executionId}/subagents.jsonl`, { create: false }), 'utf8').catch(() => '');
-  const own = log.split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }).filter((e) => e.agent_type === 'tactical_contract_reviewer');
+  const own = liveReviewerEvents(log.split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }).filter((e) => e.agent_type === 'tactical_contract_reviewer'));
   const events = [...await carriedReviewerEvents({ root, executionId, snapshot }), ...own];
   const { ledger, mode } = await executionReviewInfo(root, executionId);
   const done = new Set();
@@ -443,8 +484,9 @@ function mergeReviews(reviews) {
 }
 
 // Claims a review shard for a starting reviewer: the lowest unclaimed shard, created atomically per snapshot.
-// When every shard is claimed, takes the shard without a parsable stop, else the one whose latest stop is oldest.
-export async function claimReviewShard({ session, executionId, snapshot, agentId, shardCount, prefer = [], done = [] }) {
+// Returns null (deny) when nothing is claimable: settled shards are not re-run on an unchanged snapshot.
+const STALE_CLAIM_MS = 15 * 60 * 1000;
+export async function claimReviewShard({ session, executionId, snapshot, agentId, shardCount, prefer = [], done = [], second = [] }) {
   if (!(shardCount > 1)) return 1;
   const safe = (v) => String(v).replace(/[^A-Za-z0-9._-]/g, '_');
   const dir = join(session, 'runtime/executions', executionId, 'review-shards', safe(snapshot));
@@ -457,29 +499,36 @@ export async function claimReviewShard({ session, executionId, snapshot, agentId
       try { await writeFile(join(dir, `${k}.n${attempt}`), '', { flag: 'wx', mode: 0o600 }); await writeFile(mine(k), '', { mode: 0o600 }); return k; }
       catch (error) { if (error.code !== 'EEXIST') throw error; }
     }
-    // Shards already reviewed for this snapshot in an earlier execution are handed out only as a last resort.
+    // Shards with a settled result for this snapshot are never handed out again, and an in-flight shard is never handed out twice.
     const finished = new Set(done);
-    for (const skipDone of finished.size ? [true, false] : [false]) {
-      for (let k = 1; k <= shardCount; k += 1) {
-        if (claimed(await readdir(dir)).has(k) || (skipDone && finished.has(k))) continue;
-        try { await writeFile(join(dir, `${k}.claim`), '', { flag: 'wx', mode: 0o600 }); await writeFile(mine(k), '', { mode: 0o600 }); return k; }
-        catch (error) { if (error.code !== 'EEXIST') throw error; }
-      }
+    for (let k = 1; k <= shardCount; k += 1) {
+      if (claimed(await readdir(dir)).has(k) || finished.has(k)) continue;
+      try { await writeFile(join(dir, `${k}.claim`), '', { flag: 'wx', mode: 0o600 }); await writeFile(mine(k), '', { mode: 0o600 }); return k; }
+      catch (error) { if (error.code !== 'EEXIST') throw error; }
     }
-    const names = await readdir(dir);
+    // One second-opinion full re-run is allowed for a shard whose only valid stop on this snapshot is `revise`.
+    for (const k of second) {
+      try { await writeFile(join(dir, `${k}.second`), '', { flag: 'wx', mode: 0o600 }); await writeFile(mine(k), '', { mode: 0o600 }); return k; }
+      catch (error) { if (error.code !== 'EEXIST') throw error; }
+    }
+    // A claimed shard with no settled result is claimable again when every claimer has stopped or its newest claim is stale.
+    const marker = /^(claim|second|n\d+|r\d+|t\d+)$/;
     const log = await readFile(join(session, 'runtime/executions', executionId, 'subagents.jsonl'), 'utf8').catch(() => '');
-    const stops = log.split('\n').filter(Boolean).map((line) => { try { return JSON.parse(line); } catch { return null; } })
-      .filter((e) => e?.agent_type === 'tactical_contract_reviewer' && e.event === 'SubagentStop' && e.contract_snapshot === snapshot);
-    const latest = (k) => {
-      const agents = new Set(names.filter((name) => name.startsWith(`${k}.`)).map((name) => name.slice(`${k}.`.length)));
-      const own = stops.filter((e) => agents.has(safe(e.agent_id)));
-      const valid = own.filter((e) => { try { return JSON.parse(e.result) && true; } catch { return false; } });
-      return valid.length ? valid.map((e) => e.recorded_at || '').sort().at(-1) : null;
-    };
-    const ranked = Array.from({ length: shardCount }, (_, i) => i + 1).map((k) => ({ k, at: latest(k) }));
-    const pick = (ranked.find((r) => r.at === null) || ranked.sort((x, y) => x.at < y.at ? -1 : x.at > y.at ? 1 : 0)[0]).k;
-    await writeFile(mine(pick), '', { mode: 0o600 }).catch(() => {});
-    return pick;
+    const stopped = new Set(log.split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } })
+      .filter((e) => e?.agent_type === 'tactical_contract_reviewer' && e.event === 'SubagentStop').map((e) => safe(e.agent_id)));
+    for (let k = 1; k <= shardCount; k += 1) {
+      if (finished.has(k) || second.includes(k)) continue;
+      const own = (await readdir(dir)).filter((name) => name.startsWith(`${k}.`));
+      const agents = own.map((name) => name.slice(`${k}.`.length)).filter((name) => !marker.test(name));
+      if (!agents.length) continue;
+      const newest = Math.max(...await Promise.all(own.map(async (name) => (await stat(join(dir, name))).mtimeMs)));
+      const stops = agents.filter((name) => stopped.has(name)).length;
+      const token = stops === agents.length ? `r${stops}` : Date.now() - newest > STALE_CLAIM_MS ? `t${Math.floor(newest)}` : null;
+      if (!token) continue;
+      try { await writeFile(join(dir, `${k}.${token}`), '', { flag: 'wx', mode: 0o600 }); await writeFile(mine(k), '', { mode: 0o600 }); return k; }
+      catch (error) { if (error.code !== 'EEXIST') throw error; }
+    }
+    return null;
   } catch { return 1; }
 }
 
@@ -519,7 +568,7 @@ export async function recordTacticalReviewOnStop({ root, executionId, start, sto
   if (!(start?.shard_count > 1)) return recordReview({ root, planSetId, executionId, draft: true, mode, stop, review });
   // A later shard must not erase the findings of an earlier shard of the same snapshot: record the merge of the latest valid shards.
   const log = await readFile(sessionOutputPath(root, `runtime/executions/${executionId}/subagents.jsonl`, { create: false }), 'utf8').catch(() => '');
-  const events = log.split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }).filter((e) => e.agent_type === 'tactical_contract_reviewer');
+  const events = liveReviewerEvents(log.split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }).filter((e) => e.agent_type === 'tactical_contract_reviewer'));
   const others = shardEntries(events, stop.contract_snapshot).entries.filter((entry) => entry.shard !== start.shard && entry.stop.agent_id !== stop.agent_id)
     .map((entry) => checkReview({ start: entry.start, stop: entry.stop, ledger, mode })).filter((r) => !r.problem).map((r) => r.review);
   const merged = mergeReviews([review, ...others]);
@@ -757,7 +806,7 @@ export function tacticalReviewAssignmentText(assignment, path) {
 export async function tacticalContractFindings({ root, executionId }) {
   if (!ID.test(executionId || '')) return [];
   const log = await readFile(sessionOutputPath(root, `runtime/executions/${executionId}/subagents.jsonl`, { create: false }), 'utf8').catch((e) => { if (e.code === 'ENOENT') return ''; throw e; });
-  const events = log.split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }).filter((e) => e.agent_type === 'tactical_contract_reviewer');
+  const events = liveReviewerEvents(log.split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }).filter((e) => e.agent_type === 'tactical_contract_reviewer'));
   const last = events.findLast((e) => e.event === 'SubagentStop');
   const stops = last ? shardEntries(events, last.contract_snapshot).entries.map((entry) => entry.stop) : [];
   try {

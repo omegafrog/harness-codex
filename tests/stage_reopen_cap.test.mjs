@@ -20,7 +20,7 @@ async function blockedFixture(t, executionId, gap, findings = null, owner = 'int
     await write(id, 'result.json', JSON.stringify({ owner_stage: owner, dependency_gap: text }));
   };
   await block(executionId, gap);
-  if (findings) await write(executionId, 'subagents.jsonl', `${JSON.stringify({ event: 'SubagentStop', agent_type: 'tactical_contract_reviewer', result: JSON.stringify({ verdict: 'revise', findings }) })}\n`);
+  if (findings) await write(executionId, 'subagents.jsonl', `${JSON.stringify({ event: 'SubagentStart', agent_type: 'tactical_contract_reviewer', agent_id: 'reviewer-1' })}\n${JSON.stringify({ event: 'SubagentStop', agent_type: 'tactical_contract_reviewer', agent_id: 'reviewer-1', result: JSON.stringify({ verdict: 'revise', findings }) })}\n`);
   return { workspace, state, block, reopen: (id, extra = {}) => resolveReopen({ root: workspace, session: join(workspace, '.io'), state, ownerStage: owner, blockedExecutionId: id, ...extra }) };
 }
 

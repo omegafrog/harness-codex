@@ -138,13 +138,15 @@ try {
     if (await forkedTranscript(event.agent_transcript_path)) record.forked = true;
     if (event.agent_type === 'tactical_contract_reviewer' && event.hook_event_name === 'SubagentStart' && input.context?.tactical_contract_review_ledger === true) {
       // Harness, not the caller's prompt, hands the reviewer its documents, scope and the ids it must mark.
-      const { tacticalReviewAssignment, tacticalReviewAssignmentText, shardAssignment, claimReviewShard, reviewShardCount, unverifiedShards, completeShards } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
+      const { tacticalReviewAssignment, tacticalReviewAssignmentText, shardAssignment, claimReviewShard, reviewShardCount, unverifiedShards, shardSettlement, allShardsSettled } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
       const fullAssignment = await tacticalReviewAssignment({ root, planSetId, executionId, mode: input.skill === 'tactical-design' ? 'design' : 'interface', withFacts: false });
       const shardCount = reviewShardCount(fullAssignment.required_ids);
       // A shard whose reviewer left ids unverified is re-claimed with only those ids.
       const pending = await unverifiedShards({ root, executionId, snapshot: record.contract_snapshot }).catch(() => new Map());
-      const done = [...await completeShards({ root, executionId, snapshot: record.contract_snapshot }).catch(() => new Set())];
-      const shard = await claimReviewShard({ session, executionId, snapshot: record.contract_snapshot, agentId: event.agent_id, shardCount, done, prefer: [...pending].map(([k, value]) => ({ shard: k, attempt: value.attempt })) });
+      const { settled, second } = await shardSettlement({ root, executionId, snapshot: record.contract_snapshot }).catch(() => ({ settled: new Set(), second: new Set() }));
+      const allSettled = allShardsSettled({ settled, shardCount, pending });
+      const shard = allSettled ? null : await claimReviewShard({ session, executionId, snapshot: record.contract_snapshot, agentId: event.agent_id, shardCount, done: [...settled, ...second], second: [...second], prefer: [...pending].map(([k, value]) => ({ shard: k, attempt: value.attempt })) });
+      if (shard === null) { record.denied = true; reviewerContext = 'No review shard is assigned to you. Every review shard already has a result for the current design. Either fix the findings by editing the documents, which makes a new snapshot, or submit. Re-running reviewers on unchanged documents is refused. End immediately without reviewing anything and reply exactly {"verdict":"incomplete","findings":[]}.'; } else {
       const assignment = await shardAssignment({ root, assignment: fullAssignment, shard, shardCount, only: pending.get(shard)?.ids ?? null });
       const assignmentRelative = `runtime/executions/${executionId}/tactical-review-assignment${shardCount > 1 ? `-${shard}` : ''}.json`;
       await assertWorkspaceTarget(session, assignmentRelative);
@@ -160,6 +162,7 @@ try {
       record.shard_count = shardCount;
       if (assignment.narrowed) record.narrowed = true;
       reviewerContext = tacticalReviewAssignmentText(assignment, assignmentPath);
+      }
     }
     if (event.agent_type === 'design_consistency_reviewer' && event.hook_event_name === 'SubagentStart') {
       const { checklistBlock } = await import('../../.harness/src/workflow/stage-references.mjs');
@@ -279,6 +282,7 @@ try {
     try {
       const events = (await readFile(path, 'utf8')).split('\n').filter(Boolean).map((line) => JSON.parse(line));
       const start = events.findLast((e) => e.agent_type === record.agent_type && e.event === 'SubagentStart' && e.agent_id === record.agent_id);
+      if (!start || start.denied === true) throw new Error('denied or unmatched reviewer stop');
       const { recordTacticalReviewOnStop } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
       await recordTacticalReviewOnStop({ root: typeof event.cwd === 'string' ? event.cwd : process.cwd(), executionId, start, stop: record });
     } catch {}

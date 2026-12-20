@@ -46,11 +46,13 @@ test('reviewer results for the same snapshot carry over to a later execution', a
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test('claimReviewShard hands out shards already reviewed only as a last resort', async () => {
+test('claimReviewShard never re-hands a settled shard, allows one second opinion, and denies when nothing is claimable', async () => {
   const session = await mkdtemp(join(tmpdir(), 'done-'));
   try {
-    const claim = (agentId) => claimReviewShard({ session, executionId: 'e', snapshot: 's', agentId, shardCount: 5, done: new Set([1, 2, 3, 4]) });
+    const claim = (agentId, extra = {}) => claimReviewShard({ session, executionId: 'e', snapshot: 's', agentId, shardCount: 5, done: new Set([1, 2, 3, 4]), ...extra });
     assert.equal(await claim('a'), 5);
-    assert.equal(await claim('b'), 1);
+    assert.equal(await claim('b'), null);
+    assert.equal(await claim('c', { second: [2] }), 2);
+    assert.equal(await claim('d', { second: [2] }), null);
   } finally { await rm(session, { recursive: true, force: true }); }
 });
