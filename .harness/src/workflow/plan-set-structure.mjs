@@ -144,7 +144,8 @@ function signatures(cell) {
     else segments[segments.length - 1] += char;
   }
   return segments.flatMap((segment) => {
-    const head = /^\s*(?:[A-Za-z_]\w*\.)*([A-Za-z_]\w*)\s*\(/.exec(segment);
+    // Qualifier words before the head (e.g. Korean `기존`) are structural: they hold no ASCII letter, digit or `_`.
+    const head = /^\s*(?:[^\sA-Za-z0-9_]+\s+)*(?:[A-Za-z_]\w*\.)*([A-Za-z_]\w*)\s*\(/.exec(segment);
     if (!head) return [];
     let at = head[0].length;
     for (let open = 1; at < segment.length; at += 1) {

@@ -57,3 +57,13 @@ test('rewritten application service rows and signatures are reported', () => {
   assert.equal(findings.length, 4);
   for (const [at, expected] of [/t\.md AS-01: column 호출순서 differs.*verbatim/, /SearchPort\.find: column 시그니처 parameters differs/, /SearchPort\.save: column 시그니처 result/, /SearchPort\.drop: .*no such method/].entries()) assert.match(findings[at], expected);
 });
+
+test('tacticalCopyFindings reads a signature led by non-ASCII qualifier words', () => {
+  const qualified = design.replace(/find\(id: UUID, at: Long\)[^|]*save\(hit: Hit\) → void/, '기존 findByTurnId(turnId: UUID) → RuntimeTurn?; save(turn: RuntimeTurn) → void');
+  const check = (methods) => tacticalCopyFindings({ design: qualified, plans: [copied(steps, methods)] });
+  assert.deepEqual(check('findByTurnId(turnId: UUID) → RuntimeTurn?; save(turn: RuntimeTurn) → void'), []);
+  assert.deepEqual(check('기존 findByTurnId(turnId: UUID) → RuntimeTurn?'), []);
+  const findings = check('find(turnId: UUID) → RuntimeTurn?');
+  assert.equal(findings.length, 1);
+  assert.match(findings[0], /SearchPort\.find: .*no such method/);
+});
