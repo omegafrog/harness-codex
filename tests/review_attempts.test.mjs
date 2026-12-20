@@ -162,6 +162,39 @@ test('a fresh plan reviewer can review unchanged inputs after revise without dis
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('a third plan review of an unchanged plan set is refused even after resolve or an abort', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'plan-review-third-'));
+  try {
+    const scope = 'plan-example', inputs = { plan: 'v1' };
+    const rev = (id) => ({ verdict: 'revise', reviewer_id: id, author_ids: ['author'], fork_turns: 'none', findings: [{ severity: 'blocker', description: 'x', evidence: 'y' }] });
+    const zero = await updateReviewAttempt({ root, scope, action: 'begin', inputs: { plan: 'v0' } });
+    await updateReviewAttempt({ root, scope, action: 'record', attemptId: zero.attempt_id, inputs: { plan: 'v0' }, review: rev('reviewer-z') });
+    const first = await updateReviewAttempt({ root, scope, action: 'begin', inputs });
+    await updateReviewAttempt({ root, scope, action: 'record', attemptId: first.attempt_id, inputs, review: rev('reviewer-a') });
+    const second = await updateReviewAttempt({ root, scope, action: 'begin', inputs });
+    await updateReviewAttempt({ root, scope, action: 'record', attemptId: second.attempt_id, inputs, review: rev('reviewer-b') });
+    await assert.rejects(updateReviewAttempt({ root, scope, action: 'begin', inputs }), /unchanged/i);
+    await updateReviewAttempt({ root, scope, action: 'resolve', reason: 'user asked again' });
+    await assert.rejects(updateReviewAttempt({ root, scope, action: 'begin', inputs }), /unchanged/i);
+    assert.equal((await updateReviewAttempt({ root, scope, action: 'begin', inputs: { plan: 'v2' } })).status, 'pass');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('an aborted attempt between unchanged plan reviews does not reset the count', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'plan-review-abort-'));
+  try {
+    const scope = 'plan-example', inputs = { plan: 'v1' };
+    const rev = (id) => ({ verdict: 'revise', reviewer_id: id, author_ids: ['author'], fork_turns: 'none', findings: [{ severity: 'blocker', description: 'x', evidence: 'y' }] });
+    const first = await updateReviewAttempt({ root, scope, action: 'begin', inputs });
+    await updateReviewAttempt({ root, scope, action: 'record', attemptId: first.attempt_id, inputs, review: rev('reviewer-a') });
+    const aborted = await updateReviewAttempt({ root, scope, action: 'begin', inputs });
+    await updateReviewAttempt({ root, scope, action: 'abort', attemptId: aborted.attempt_id, reason: 'x' });
+    const second = await updateReviewAttempt({ root, scope, action: 'begin', inputs });
+    await updateReviewAttempt({ root, scope, action: 'record', attemptId: second.attempt_id, inputs, review: rev('reviewer-b') });
+    await assert.rejects(updateReviewAttempt({ root, scope, action: 'begin', inputs }), /unchanged/i);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('plan review tracks only its documents and ignores lifecycle status changes', async () => {
   const root = await mkdtemp(join(tmpdir(), 'plan-review-scope-'));
   try {

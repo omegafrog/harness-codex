@@ -154,6 +154,18 @@ export async function updateReviewAttempt({ root, scope, action, inputs, attempt
       if (settled) await saveHistory();
       requireValue(last?.status !== 'active', `A review is already active (attempt ${last?.id}, execution ${last?.native_review?.execution_id || last?.admission_execution_id || 'unknown'}); record its result or abort it before dispatch`);
       requireValue(!last || last.status === 'aborted' || (scope.startsWith('plan-') && last.status === 'revise') || !same(last.inputs, inputs), 'Review inputs are unchanged; reuse the current result or resolve the findings before dispatch');
+      if (scope.startsWith('plan-')) {
+        // One fresh second opinion on an unchanged snapshot is allowed after revise; a third review of it is refused.
+        // A user resolve resets only the round budget, so it does not lift this.
+        let unchangedRevises = 0;
+        for (let index = history.attempts.length - 1; index >= 0; index -= 1) {
+          const item = history.attempts[index];
+          if (item.status === 'aborted' || item.incomplete) continue;
+          if (item.status !== 'revise' || !same(item.inputs, inputs)) break;
+          unchangedRevises += 1;
+        }
+        requireValue(unchangedRevises < 2, 'The plan set is unchanged since the last 2 plan reviews returned revise; a third review of the same plan set is refused. Edit the plan documents to fix the findings you own, or return blocked/DEPENDENCY_INCOMPLETE with the owning design stage for findings you cannot fix, then begin again.');
+      }
       if (scope.startsWith('contracts-')) {
         const repeated = repeatedContractFindings(history);
         requireValue(!repeated.length, `The same contract review finding came back after a fix (${repeated.map((finding) => finding.description).join('; ').slice(0, 300)}); ask the user how to handle it and record the answer with resolve before another review`);
