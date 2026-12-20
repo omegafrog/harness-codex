@@ -13,7 +13,7 @@ model_tier: low_performance
 
 파생 작업은 없을 때 실패하는 INV/EX/AC, BIZ 또는 컨텍스트 경계 규칙을 설명해야 한다. 넓은 의도나 관행·편의·미래 확장만으로 정당화한 작업·의존성·검증은 제외하도록 지적한다. 리뷰어의 누락 지적도 같은 근거와 실패 조건이 필요하며, 선택적 개선을 필수 작업이나 사용자 질문으로 만들지 않는다.
 
-자동 검사는 전체 파일을 해시해 입력 snapshot의 현재성을 확인하고 이전 hash·지적을 보존한다. 재리뷰는 admission의 `inputs`와 `previous_inputs`를 비교해 변경된 파일 전체, `previous_findings`와 직접 영향을 받는 설계·ticket 관계를 새 reviewer가 확인한다. 이전에 통과한 무관한 항목은 유지한다. 이전 기준이 없거나 모호하거나 동일하면 최초 리뷰의 범위와 이전 지적을 독립적으로 검토한다. 리뷰 지침이나 환경 문제로 리뷰가 성립하지 않았으면 계획을 임의로 바꾸지 않고 현재 snapshot을 새 reviewer가 다시 검토한다. 기존 리뷰 이력과 실제 지적, 재시도 한도는 유지한다. 변경 영향 판단은 reviewer가 수행한다.
+자동 검사는 전체 파일을 해시해 입력 snapshot의 현재성을 확인하고 이전 hash·지적을 보존한다. 재리뷰는 admission의 `inputs`와 `previous_inputs`를 비교해 변경된 파일 전체, `previous_findings`와 직접 영향을 받는 설계·ticket 관계를 새 reviewer가 확인한다. 이전에 통과한 무관한 항목은 유지한다. 이전 기준이 없거나 모호하거나 동일하면 최초 리뷰의 범위와 이전 지적을 독립적으로 검토한다. 읽어야 할 입력을 읽지 못하는 등 리뷰를 끝내지 못한 reviewer는 `verdict: "incomplete"`와 사유(findings)를 반환한다. 이것은 finding이 아니며 리뷰 round를 쓰지 않고, 계획을 바꾸지 않은 채 새 reviewer가 현재 snapshot을 다시 검토한다. "리뷰하지 못했다"를 `revise` finding으로 보고하지 않는다. INV·EX·AC가 정확히 한 ticket의 `소유 규칙과 검증` 표에 있는지는 runner가 리뷰 전에 구조 검사로 확인한다. 기존 리뷰 이력과 실제 지적, 재시도 한도는 유지한다. 변경 영향 판단은 reviewer가 수행한다.
 
 ## 구현 가능성(buildability) 점검
 

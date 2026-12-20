@@ -1,5 +1,7 @@
 // Deterministic structure check of a draft plan set (the `plans.md` index and its ticket documents), run before a plan
 // review attempt is admitted. It reads table cells, ticket IDs and the dependency declaration only; never meaning.
+import { requirementIdDigests } from './requirements-id-diff.mjs';
+
 const DEPENDENCY_HEADER = /^(의존성|dependencies|depends on)$/i;
 const DECLARATION = /^\s*(?:[-*]\s+)?\**선행 (?:ticket|티켓)\**\s*:\**(.*)$/;
 const NONE = '없음';
@@ -204,5 +206,30 @@ export function tacticalCopyFindings({ design, plans }) {
       }
     }
   }
+  return findings;
+}
+
+// Every INV/EX/AC id of requirements.md is owned by exactly one ticket: the first column of the tables under the
+// ticket's `## 소유 규칙과 검증` section. Plan sets without that section predate the rule and are skipped.
+const OWNED_ID = /\b(?:INV|EX|AC)-\d+\b/g;
+const OWNERSHIP_SECTION = /^##\s+소유 규칙과 검증[^\n]*\n([\s\S]*?)(?=^##\s|(?![\s\S]))/m;
+export function requirementOwnershipFindings({ requirements, plans }) {
+  if (!String(requirements ?? '').trim()) return [];
+  const sections = plans.map((plan) => ({ id: plan.id, text: OWNERSHIP_SECTION.exec(withoutFences(plan.body))?.[1] })).filter((item) => item.text !== undefined);
+  if (!sections.length) return [];
+  const defined = Object.keys(requirementIdDigests(requirements)).filter((id) => /^(?:INV|EX|AC)-\d+$/.test(id));
+  const owners = new Map();
+  for (const { id: ticket, text } of sections) {
+    for (const { headers, rows } of headedTables(text)) {
+      if (headers[0] !== '요구') continue;
+      for (const cells of rows) for (const id of normalized(cells[0] ?? '').match(OWNED_ID) ?? []) owners.set(id, [...new Set([...(owners.get(id) ?? []), ticket])]);
+    }
+  }
+  const findings = [];
+  for (const [id, tickets] of owners) if (tickets.length > 1) findings.push(`${id} is owned by ${tickets.join(', ')}; the GUIDE requires exactly one owner, so keep it in one ticket's \`## 소유 규칙과 검증\` table`);
+  const unowned = defined.filter((id) => !owners.has(id));
+  if (unowned.length) findings.push(`requirements.md ids owned by no ticket: ${unowned.join(', ')}; add each to exactly one ticket's \`## 소유 규칙과 검증\` table`);
+  const unknown = [...owners.keys()].filter((id) => !defined.includes(id));
+  if (unknown.length) findings.push(`ids owned by a ticket but not defined in requirements.md: ${unknown.join(', ')}`);
   return findings;
 }

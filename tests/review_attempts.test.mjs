@@ -429,3 +429,58 @@ test('a reviewer that finished after its stage was interrupted is settled when t
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+
+async function incompleteAttempt(root, scope, inputs, n, verdict = 'incomplete') {
+  const begun = await updateReviewAttempt({ root, scope, action: 'begin', inputs });
+  await updateReviewAttempt({ root, scope, action: 'claim', attemptId: begun.attempt_id, reviewerId: `reviewer-${n}`, nativeAgentId: `dispatch-${n}`, parentSessionId: 'parent', executionId: 'exec' });
+  await updateReviewAttempt({ root, scope, action: 'bind-native', attemptId: begun.attempt_id, nativeAgentId: `agent-${n}`, parentSessionId: 'parent' });
+  const nativeReview = { verdict, findings: [{ severity: 'major', description: 'could not read the admission' }] };
+  await updateReviewAttempt({ root, scope, action: 'stop-native', attemptId: begun.attempt_id, nativeAgentId: `agent-${n}`, parentSessionId: 'parent', nativeResult: JSON.stringify(nativeReview), nativeReview });
+  return begun;
+}
+
+test('an incomplete plan reviewer settles as an aborted attempt that uses no round and carries no findings', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'plan-review-incomplete-'));
+  const scope = 'plan-incomplete', inputs = { plan: 'v1' };
+  try {
+    const first = await incompleteAttempt(root, scope, inputs, 1);
+    const recorded = await updateReviewAttempt({ root, scope, action: 'record', attemptId: first.attempt_id, inputs, requireNative: true });
+    assert.equal(recorded.status, 'blocked');
+    assert.equal(recorded.reason, 'incomplete');
+    assert.match(recorded.message, /no review round was used/);
+    const history = JSON.parse(await readFile(join(root, `.io/runtime/reviews/${scope}.json`), 'utf8'));
+    assert.equal(history.attempts[0].status, 'aborted');
+    assert.equal(history.attempts[0].incomplete, true);
+    assert.equal(history.attempts[0].reason, 'incomplete: could not read the admission');
+    assert.equal(history.attempts[0].review, undefined);
+    const inspected = await inspectReviewHistory({ root, scope });
+    assert.equal(inspected.budget.used, 0);
+    assert.deepEqual(inspected.findings, []);
+    const next = await updateReviewAttempt({ root, scope, action: 'begin', inputs });
+    assert.equal(next.round, 1);
+    assert.deepEqual(next.previous_findings, []);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('begin settles a stopped incomplete reviewer, refuses after three in a row, and resolve resets the cap', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'plan-review-incomplete-cap-'));
+  const scope = 'plan-incomplete-cap', inputs = { plan: 'v1' };
+  try {
+    for (const n of [1, 2, 3]) await incompleteAttempt(root, scope, inputs, n);
+    await assert.rejects(updateReviewAttempt({ root, scope, action: 'begin', inputs }), /Three plan reviewers in a row could not finish.*could not read the admission.*resolve/);
+    const inspected = await inspectReviewHistory({ root, scope });
+    assert.equal(inspected.next_admission_requires_resolution, true);
+    assert.equal(inspected.budget.used, 0);
+    await assert.rejects(updateReviewAttempt({ root, scope, action: 'resolve', reason: '' }), /resolution is required/);
+    await updateReviewAttempt({ root, scope, action: 'resolve', reason: 'user split the plan set' });
+    assert.equal((await inspectReviewHistory({ root, scope })).next_admission_requires_resolution, false);
+    const next = await updateReviewAttempt({ root, scope, action: 'begin', inputs });
+    assert.equal(next.round, 1);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('the incomplete verdict is rejected for a non-plan scope', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'review-incomplete-spec-'));
+  try { await assert.rejects(incompleteAttempt(root, 'spec-example', { spec: 'v1' }, 1), /only meaningful for a plan review/); }
+  finally { await rm(root, { recursive: true, force: true }); }
+});

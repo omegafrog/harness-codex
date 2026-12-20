@@ -9,7 +9,7 @@ function validateReviewRecord(review, options) {
   if (Object.keys(review).some((key) => !allowed.has(key))) throw new Error('Review record has an invalid shape');
   if (review.schema_version !== 1 || review.attempt_id !== options.attempt || review.plan_set_id !== options.planSetId) throw new Error('Review record target does not match the admitted attempt');
   const direct = ['reviewer_id', 'verdict', 'findings'].some((key) => Object.hasOwn(review, key));
-  if (direct && (typeof review.reviewer_id !== 'string' || !review.reviewer_id.trim() || !['pass', 'revise', 'reject', 'blocked'].includes(review.verdict) || !Array.isArray(review.findings))) throw new Error('Direct review requires reviewer_id, verdict and findings');
+  if (direct && (typeof review.reviewer_id !== 'string' || !review.reviewer_id.trim() || !['pass', 'revise', 'reject', 'blocked', 'incomplete'].includes(review.verdict) || !Array.isArray(review.findings))) throw new Error('Direct review requires reviewer_id, verdict and findings');
   return direct;
 }
 try {

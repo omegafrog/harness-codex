@@ -236,7 +236,7 @@ try {
       record.review_attempt_id = attempt.attempt_id;
     } else if (attempt.native_review?.agent_id === event.agent_id) {
       const nativeReview = JSON.parse(finalMessage(event) || 'null');
-      if (!nativeReview || Object.keys(nativeReview).sort().join(',') !== 'findings,verdict' || !['pass', 'revise', 'reject', 'blocked'].includes(nativeReview.verdict) || !Array.isArray(nativeReview.findings)) throw new Error('Native reviewer final message must be exactly one JSON object with verdict and findings');
+      if (!nativeReview || Object.keys(nativeReview).sort().join(',') !== 'findings,verdict' || !['pass', 'revise', 'reject', 'blocked', 'incomplete'].includes(nativeReview.verdict) || !Array.isArray(nativeReview.findings)) throw new Error('Native reviewer final message must be exactly one JSON object with verdict and findings');
       await updateReviewAttempt({ root: process.cwd(), scope, action: 'stop-native', attemptId: attempt.attempt_id, nativeAgentId: event.agent_id, parentSessionId: event.session_id, nativeResult: finalMessage(event), nativeReview });
       record.review_attempt_id = attempt.attempt_id;
     } else if (attempt.native_review) throw new Error('Native reviewer event does not match the claimed reviewer');

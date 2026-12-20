@@ -8,6 +8,12 @@ import { isInterruption, reviewerLiveness } from './review-liveness.mjs';
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const SPEC_PREPARATION_ABORT = 'pre-dispatch preparation: ';
 const MAX_PREPARATION_ABORTS = 3;
+const MAX_INCOMPLETE_REVIEWS = 3;
+// An attempt that used no review round: a preparation abort, or a plan reviewer that returned the explicit `incomplete` verdict.
+const unroundedAttempt = (item) => item.pre_dispatch_preparation || item.incomplete;
+const incompleteReason = (findings) => `incomplete: ${(Array.isArray(findings) ? findings : []).map((item) => String(item?.description || '').trim()).filter(Boolean).join('; ') || 'no reason given'}`;
+// Settles the active plan attempt as an aborted, incomplete review: never a review, never previous_findings.
+function settleIncomplete(attempt, findings) { attempt.status = 'aborted'; attempt.incomplete = true; attempt.reason = incompleteReason(findings); delete attempt.review; }
 // Spec and plan reviews allow an initial review plus two retries. The integrated contract is rewritten as a whole, so
 // it follows the implementation repair loop instead: five automatic rounds, and a finding that comes back unchanged
 // after a fix stops the loop earlier (see repeatedFindings in wrapper/repair.mjs).
@@ -17,7 +23,7 @@ const findingSignature = (finding) => String(finding?.description || '').toLower
 // Two reviews in a row that end on the same blocking finding mean the fix is not what is missing, so a third round
 // is not scheduled and the user decides.
 function repeatedContractFindings(history) {
-  const pending = history.attempts.slice(history.resolution?.after || 0).filter((item) => !item.pre_dispatch_preparation);
+  const pending = history.attempts.slice(history.resolution?.after || 0).filter((item) => !unroundedAttempt(item));
   const [previous, latest] = pending.slice(-2);
   if (!previous || !latest || previous.status !== 'revise' || latest.status !== 'revise' || !previous.review || !latest.review) return [];
   const blocking = (item) => item.review.findings.filter((finding) => finding.severity !== 'minor');
@@ -32,7 +38,12 @@ function trailingPreparationAbortCount(history) {
   const previousSubstantive = pending.findLastIndex((item) => !item.pre_dispatch_preparation);
   return pending.slice(previousSubstantive + 1).filter((item) => item.pre_dispatch_preparation).length;
 }
-function lastSubstantiveAttempt(history) { return history.attempts.findLast((item) => !item.pre_dispatch_preparation); }
+function trailingIncompleteCount(history) {
+  const pending = history.attempts.slice(history.incomplete_resolution?.after || 0);
+  const previousSubstantive = pending.findLastIndex((item) => !unroundedAttempt(item));
+  return pending.slice(previousSubstantive + 1).filter((item) => item.incomplete).length;
+}
+function lastSubstantiveAttempt(history) { return history.attempts.findLast((item) => !unroundedAttempt(item)); }
 function lastRecordedReview(history) { return history.attempts.findLast((item) => item.review && ['pass', 'revise'].includes(item.status)); }
 function resolutionApplied(history, substantive) {
   return Boolean(history.resolution && (!substantive || history.attempts.indexOf(substantive) < history.resolution.after));
@@ -45,13 +56,14 @@ function validateHistory(history, limit = 3) {
   requireValue(Array.isArray(history.attempts) && (history.repairs === undefined || Array.isArray(history.repairs)), 'Invalid review history');
   requireValue(!history.resolution || Number.isSafeInteger(history.resolution.after) && history.resolution.after > 0 && history.resolution.after <= history.attempts.length && (history.attempts[history.resolution.after - 1].round === limit || history.resolution.repeated === true) && !['active', 'pass'].includes(history.attempts[history.resolution.after - 1].status) && typeof history.resolution.reason === 'string' && history.resolution.reason.trim(), 'Invalid review resolution');
   requireValue(!history.preparation_resolution || Number.isSafeInteger(history.preparation_resolution.after) && history.preparation_resolution.after > 0 && history.preparation_resolution.after <= history.attempts.length && history.attempts.slice(0, history.preparation_resolution.after).at(-1)?.pre_dispatch_preparation && typeof history.preparation_resolution.reason === 'string' && history.preparation_resolution.reason.startsWith('preparation recovery: ') && history.preparation_resolution.reason.trim().length > 'preparation recovery: '.length, 'Invalid preparation recovery');
+  requireValue(!history.incomplete_resolution || Number.isSafeInteger(history.incomplete_resolution.after) && history.incomplete_resolution.after > 0 && history.incomplete_resolution.after <= history.attempts.length && history.attempts[history.incomplete_resolution.after - 1].incomplete === true && typeof history.incomplete_resolution.reason === 'string' && history.incomplete_resolution.reason.trim(), 'Invalid incomplete review resolution');
   requireValue(history.scope_removals === undefined || Array.isArray(history.scope_removals) && history.scope_removals.every((item) => typeof item?.inputs?.implementation_commit_sha === 'string' && Array.isArray(item.findings) && item.findings.length > 0), 'Invalid scope removal history');
   const repairs = history.repairs || [];
   requireValue(repairs.every((item) => item && Number.isSafeInteger(item.round) && item.round >= 1 && typeof item.inputs?.fixed_point === 'string' && item.inputs.fixed_point && typeof item.inputs?.implementation_commit_sha === 'string' && item.inputs.implementation_commit_sha && Array.isArray(item.findings)), 'Invalid repair reservation');
   requireValue(history.attempts.every((item) => item && ['active', 'pass', 'revise', 'stale', 'aborted'].includes(item.status) && Number.isSafeInteger(item.round) && item.round >= 1 && item.round <= limit && (!item.review || Array.isArray(item.review.findings))), 'Invalid recorded review');
   requireValue(history.attempts.every((item) => !item.admission_ref && !item.admission_execution_id || /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(item.admission_execution_id || '') && item.admission_ref === `runtime/executions/${item.admission_execution_id}/plan-review-admission-${item.id}.json`), 'Invalid plan review admission reference');
   requireValue(history.attempts.every((item) => !item.interrupted || typeof item.interrupted.reason === 'string' && item.interrupted.reason), 'Invalid interrupted review marker');
-  requireValue(history.attempts.every((item) => !item.native_review || typeof item.native_review.reviewer_id === 'string' && item.native_review.reviewer_id && typeof item.native_review.dispatch_token === 'string' && item.native_review.dispatch_token && typeof item.native_review.parent_session_id === 'string' && item.native_review.parent_session_id && typeof item.native_review.execution_id === 'string' && item.native_review.execution_id && (!item.native_review.agent_id || typeof item.native_review.agent_id === 'string' && typeof item.native_review.stopped === 'boolean' && (!item.native_review.stopped || typeof item.native_review.result === 'string' && item.native_review.result.trim() && ['pass', 'revise', 'reject', 'blocked'].includes(item.native_review.review?.verdict) && Array.isArray(item.native_review.review.findings)))), 'Invalid native review claim');
+  requireValue(history.attempts.every((item) => !item.native_review || typeof item.native_review.reviewer_id === 'string' && item.native_review.reviewer_id && typeof item.native_review.dispatch_token === 'string' && item.native_review.dispatch_token && typeof item.native_review.parent_session_id === 'string' && item.native_review.parent_session_id && typeof item.native_review.execution_id === 'string' && item.native_review.execution_id && (!item.native_review.agent_id || typeof item.native_review.agent_id === 'string' && typeof item.native_review.stopped === 'boolean' && (!item.native_review.stopped || typeof item.native_review.result === 'string' && item.native_review.result.trim() && ['pass', 'revise', 'reject', 'blocked', 'incomplete'].includes(item.native_review.review?.verdict) && Array.isArray(item.native_review.review.findings)))), 'Invalid native review claim');
   return history;
 }
 async function readHistory(path, limit = 3) {
@@ -116,7 +128,10 @@ export async function updateReviewAttempt({ root, scope, action, inputs, attempt
       let settled = false;
       // A reviewer that finished after its stage was interrupted leaves the attempt active with a bound result.
       // Settle it from that result (stale when the inputs changed since) so the next stage can start a review.
-      if (last?.status === 'active' && last.native_review?.agent_id && last.native_review.stopped && last.native_review.review && !last.interrupted) {
+      if (last?.status === 'active' && last.native_review?.agent_id && last.native_review.stopped && last.native_review.review && !last.interrupted && scope.startsWith('plan-') && last.native_review.review.verdict === 'incomplete') {
+        settleIncomplete(last, last.native_review.review.findings);
+        settled = true;
+      } else if (last?.status === 'active' && last.native_review?.agent_id && last.native_review.stopped && last.native_review.review && !last.interrupted) {
         const native = last.native_review;
         last.review = { verdict: native.review.verdict, findings: native.review.findings || [], reviewer_id: native.reviewer_id, author_ids: [native.parent_session_id], fork_turns: 'none', inputs: last.inputs };
         last.status = !same(last.inputs, inputs) ? 'stale' : native.review.verdict === 'pass' && (native.review.findings || []).every((item) => item.severity === 'minor') ? 'pass' : 'revise';
@@ -142,6 +157,10 @@ export async function updateReviewAttempt({ root, scope, action, inputs, attempt
       if (scope.startsWith('contracts-')) {
         const repeated = repeatedContractFindings(history);
         requireValue(!repeated.length, `The same contract review finding came back after a fix (${repeated.map((finding) => finding.description).join('; ').slice(0, 300)}); ask the user how to handle it and record the answer with resolve before another review`);
+      }
+      if (scope.startsWith('plan-')) {
+        const lastIncomplete = history.attempts.findLast((item) => item.incomplete);
+        requireValue(trailingIncompleteCount(history) < MAX_INCOMPLETE_REVIEWS, `Three plan reviewers in a row could not finish (${lastIncomplete?.reason || 'incomplete'}); fix what kept them from finishing (for example give the reviewer less to read) or record a user decision with resolve before beginning again`);
       }
       const trailingPreparationAborts = trailingPreparationAbortCount(history);
       if (scope.startsWith('spec-')) requireValue(trailingPreparationAborts < MAX_PREPARATION_ABORTS, 'Spec review preparation retry limit exhausted; record preparation recovery before retrying');
@@ -184,6 +203,7 @@ export async function updateReviewAttempt({ root, scope, action, inputs, attempt
       let parsed;
       try { parsed = JSON.parse(nativeResult); } catch { parsed = null; }
       requireValue(last?.status === 'active' && last.id === attemptId && last.native_review?.agent_id === nativeAgentId && last.native_review.parent_session_id === parentSessionId && !last.native_review.stopped && typeof nativeResult === 'string' && nativeResult.trim() && parsed && isDeepStrictEqual(Object.keys(parsed).sort(), ['findings', 'verdict']) && nativeReview && isDeepStrictEqual(parsed, nativeReview), 'Native reviewer stop does not match its active claim or has no valid structured result');
+      requireValue(nativeReview.verdict !== 'incomplete' || scope.startsWith('plan-'), 'The incomplete verdict is only meaningful for a plan review');
       last.native_review.stopped = true;
       last.native_review.stopped_at = new Date().toISOString();
       last.native_review.result = nativeResult;
@@ -203,6 +223,10 @@ export async function updateReviewAttempt({ root, scope, action, inputs, attempt
         requireValue(last?.status === 'aborted' && last.pre_dispatch_preparation && reason.startsWith('preparation recovery: ') && reason.trim().length > 'preparation recovery: '.length, 'Preparation recovery must state the repaired pre-dispatch cause');
         history.preparation_resolution = { after: history.attempts.length, reason };
         result = { status: 'pass', reason: 'preparation_recovery_recorded' };
+      } else if (scope.startsWith('plan-') && trailingIncompleteCount(history) >= MAX_INCOMPLETE_REVIEWS) {
+        requireValue(last?.status === 'aborted' && last.incomplete, 'Incomplete review resolution requires the last attempt to be an incomplete review');
+        history.incomplete_resolution = { after: history.attempts.length, reason };
+        result = { status: 'pass', reason: 'incomplete_resolution_recorded' };
       } else {
         const repeated = scope.startsWith('contracts-') && repeatedContractFindings(history).length > 0;
         requireValue(last && last.status !== 'active' && last.status !== 'pass' && (last.round === limit || repeated), 'Resolve requires an exhausted review cycle');
@@ -242,6 +266,12 @@ export async function updateReviewAttempt({ root, scope, action, inputs, attempt
         if (native) {
           for (const key of ['reviewer_id', 'author_ids', 'fork_turns']) requireValue(!review || review[key] === undefined || isDeepStrictEqual(review[key], { reviewer_id: native.reviewer_id, author_ids: [native.parent_session_id], fork_turns: 'none' }[key]), `Review ${key} is recorded from the native reviewer hook; do not supply a different value`);
           review = { ...(review || {}), verdict: review?.verdict ?? native.review?.verdict, findings: review?.findings ?? native.review?.findings, reviewer_id: native.reviewer_id, author_ids: [native.parent_session_id], fork_turns: 'none' };
+        }
+        // A plan reviewer that could not finish is not a review: no round is used and nothing carries over as previous findings.
+        if (scope.startsWith('plan-') && review?.verdict === 'incomplete') {
+          settleIncomplete(last, review.findings);
+          await saveHistory();
+          return { status: 'blocked', reason: 'incomplete', attempt_id: last.id, round: last.round, findings: Array.isArray(review.findings) ? review.findings : [], incomplete_reason: last.reason, message: 'The plan reviewer could not finish its review, so no review round was used. Begin a fresh review; if the reason was size, give the reviewer less to read.' };
         }
         if (review) review = { ...review, inputs: last.inputs };
         requireValue(review && ['pass', 'revise', 'reject', 'blocked'].includes(review.verdict), 'Review verdict is required');
@@ -328,9 +358,9 @@ export async function inspectReviewHistory({ root, scope }) {
     ...(repeated.length ? { repeated_findings: repeated } : {}),
     ...(last?.interrupted ? { interrupted: last.interrupted } : {}),
     budget: { used, limit, remaining: limit === null ? null : Math.max(0, limit - used) },
-    next_admission_requires_resolution: repair ? false : Boolean(scope.startsWith('spec-') && trailingPreparationAbortCount(history) >= MAX_PREPARATION_ABORTS || last && last.status !== 'active' && last.status !== 'pass' && !reset && (used >= limit || repeated.length > 0)),
+    next_admission_requires_resolution: repair ? false : Boolean(scope.startsWith('spec-') && trailingPreparationAbortCount(history) >= MAX_PREPARATION_ABORTS || scope.startsWith('plan-') && trailingIncompleteCount(history) >= MAX_INCOMPLETE_REVIEWS || last && last.status !== 'active' && last.status !== 'pass' && !reset && (used >= limit || repeated.length > 0)),
     findings: repair ? cycle.at(-1)?.findings || [] : lastReview?.review.findings || [],
     ...(repair && cycle.length ? { plan_set_id: cycle[0].inputs.plan_set_id || null, planning_snapshot_sha256: cycle[0].inputs.planning_snapshot_sha256 || null } : {}),
     findings_source: repair ? 'last-repair-reservation' : 'last-recorded-review',
-    reason: last?.reason || null, resolution: repair ? null : history.preparation_resolution?.after === history.attempts.length ? history.preparation_resolution : history.resolution || null };
+    reason: last?.reason || null, resolution: repair ? null : history.preparation_resolution?.after === history.attempts.length ? history.preparation_resolution : history.incomplete_resolution?.after === history.attempts.length ? history.incomplete_resolution : history.resolution || null };
 }

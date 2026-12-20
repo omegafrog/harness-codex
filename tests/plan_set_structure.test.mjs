@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { planSetStructureFindings, tacticalCopyFindings } from '../.harness/src/workflow/plan-set-structure.mjs';
+import { planSetStructureFindings, tacticalCopyFindings, requirementOwnershipFindings } from '../.harness/src/workflow/plan-set-structure.mjs';
 
 const ticket = (id, dependency) => ({ id, body: `# ${id}\n\n## 의존한 결정\n\n- \`node\` 사용\n\n## 의존성\n\n${dependency}\n\n## 완료 기준\n\n- \`done\`\n` });
 const row = (id, needs) => `| [${id}](${id}.md) | 요약 | ${needs} |`;
@@ -66,4 +66,21 @@ test('tacticalCopyFindings reads a signature led by non-ASCII qualifier words', 
   const findings = check('find(turnId: UUID) → RuntimeTurn?');
   assert.equal(findings.length, 1);
   assert.match(findings[0], /SearchPort\.find: .*no such method/);
+});
+
+const owning = (id, ...ids) => ({ id, body: `# ${id}\n\n## 소유 규칙과 검증\n\n| 요구 | 강제 위치 |\n|---|---|\n${ids.map((item) => `| ${item} 설명 | x |`).join('\n')}\n\n## 완료 기준\n\n- done\n` });
+const requirementsText = '# Req\n\n- INV-1: a\n- INV-2: b\n- AC-1: c\n';
+
+test('requirement ownership reports duplicate, unowned and unknown ids together', () => {
+  const findings = requirementOwnershipFindings({ requirements: requirementsText, plans: [owning('a', 'INV-1', 'INV-9'), owning('b', 'INV-1')] });
+  assert.equal(findings.length, 3);
+  assert.match(findings[0], /INV-1 is owned by a, b; the GUIDE requires exactly one owner/);
+  assert.match(findings[1], /owned by no ticket: INV-2, AC-1/);
+  assert.match(findings[2], /not defined in requirements\.md: INV-9/);
+});
+
+test('requirement ownership passes with one owner each and skips plans without the section or empty requirements', () => {
+  assert.deepEqual(requirementOwnershipFindings({ requirements: requirementsText, plans: [owning('a', 'INV-1', 'AC-1'), owning('b', 'INV-2')] }), []);
+  assert.deepEqual(requirementOwnershipFindings({ requirements: requirementsText, plans: [ticket('a', '선행 ticket: 없음.')] }), []);
+  assert.deepEqual(requirementOwnershipFindings({ requirements: '', plans: [owning('a', 'INV-1')] }), []);
 });

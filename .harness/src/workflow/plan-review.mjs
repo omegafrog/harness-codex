@@ -5,7 +5,7 @@ import { isAbsolute, join, posix } from 'node:path';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { assertActiveReviewAdmission, updateReviewAttempt, inspectActiveReviewAttempt, inspectReviewHistory } from './review-attempts.mjs';
 import { normalizeReviewContent, reviewDelta } from './review-delta.mjs';
-import { planSetStructureFindings, tacticalCopyFindings } from './plan-set-structure.mjs';
+import { planSetStructureFindings, tacticalCopyFindings, requirementOwnershipFindings } from './plan-set-structure.mjs';
 import { readRequirementsJson, readTicketsJson, ticketsJsonPath, validate as validateTickets } from './tickets-json.mjs';
 import { sessionDirectory, sessionOutputPath, stageExecutionPaths } from './session-output.mjs';
 import { resolveStageDocument, resolveStageSessionDocument, stageDocumentDrafts } from './stage-documents.mjs';
@@ -41,6 +41,8 @@ async function assertPlanSetStructure({ root, snapshot, executionId }) {
   const findings = planSetStructureFindings({ index, plans: snapshot.plans });
   const design = (await safeFile(root, designPath, executionId)).content.toString('utf8');
   findings.push(...tacticalCopyFindings({ design, plans: snapshot.plans }));
+  const requirements = await safeFile(root, `docs/specs/${snapshot.plan_set_id}/requirements.md`, executionId).then((file) => file.content.toString('utf8'), (error) => (error.code === 'ENOENT' ? '' : Promise.reject(error)));
+  findings.push(...requirementOwnershipFindings({ requirements, plans: snapshot.plans }));
   // ADR-016 D14: tickets.json, when present, must validate against requirements.json and name only written plan files.
   const tickets = await readTicketsJson(root, snapshot.plan_set_id);
   if (tickets) {
