@@ -702,6 +702,8 @@ async function next() {
         // loops. Close this attempt and relaunch the stage, counted like any worker that ended without a result.
         const why = String(received.out?.errors_text || received.out?.message || received.error || '');
         if (received.out?.status === 'format_error' || /"status":\s*"format_error"/.test(why)) {
+          // Takeover reads this: the result left in the ended worker's transcript was rejected, so it is not one to receive.
+          writeJson(join(executionDir, 'transcript-result-rejected.json'), { at: new Date().toISOString(), why: why.slice(0, 400) });
           if (state.orchestrator_provider === 'codex' && bound.native_agent_id?.startsWith('/root/')) {
             const nudgesPath = join(executionDir, 'turn-ended-nudges.json');
             const n = nextTurnEndedNudge(readJson(nudgesPath)?.count);

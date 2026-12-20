@@ -29,7 +29,7 @@ export async function workerEndedOutcome({ root, parentSessionId, entry }) {
   return { status: outcome.status, reason: outcome.error || 'Native agent was interrupted by the host', error: outcome.error || null };
 }
 
-export async function verifyPreviousRunEnded({ root, state, entry, selfOwned, callerSessionId, hasRejectedOutput }) {
+export async function verifyPreviousRunEnded({ root, state, entry, selfOwned, callerSessionId, hasRejectedOutput, transcriptResultRejected }) {
   const parent = entry.native_agent_session_id || state.orchestrator_session_id;
   if (parent !== state.orchestrator_session_id && !(state.previous_orchestrator_session_ids || []).includes(parent)) throw stopped('the worker conversation is not a recorded orchestrator');
   selfOwned = selfOwned && parent === callerSessionId;
@@ -72,6 +72,7 @@ export async function verifyPreviousRunEnded({ root, state, entry, selfOwned, ca
   }
   if (outcome?.status === 'completed') {
     const submission = await readNativeCodexSubmission({ root, parentSessionId: parent, stage: entry });
+    if (submission.status === 'completed' && await transcriptResultRejected?.(agentTranscript)) return { reason: 'the completed worker\'s transcript result was rejected by receive; its terminal outcome was verified' };
     if (submission.status === 'completed') throw stopped('the completed worker has a result in its transcript; receive it before taking over');
     if (submission.status === 'completed_without_json') return { reason: 'the native agent completed without a result; its terminal outcome was verified' };
     throw stopped('the completed worker submission could not be verified');

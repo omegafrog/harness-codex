@@ -34,6 +34,11 @@ export async function verifyPreviousRunEnded({ root, state, entry, stageId, call
   const evidence = await port.verifyPreviousRunEnded({
     root, state, entry, stageId, callerSessionId, selfOwned,
     hasRejectedOutput: () => checkSubmittedOutput(root, entry),
+    // The runner rejected the result in the ended worker's transcript and the transcript has not changed since.
+    transcriptResultRejected: (transcriptPath) => {
+      try { return statSync(join(stageExecutionPaths(root, entry.execution_id, { create: false }).directory, 'transcript-result-rejected.json')).mtimeMs >= statSync(transcriptPath).mtimeMs; }
+      catch { return false; }
+    },
   });
   return evidence.rejectedOutput ? REJECTED_OUTPUT : evidence.reason;
 }
