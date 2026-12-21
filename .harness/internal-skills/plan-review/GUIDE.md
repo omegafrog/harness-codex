@@ -42,7 +42,7 @@ Reviewer는 `verdict` (`pass` 또는 `revise`), `findings` (각각 `severity`, `
 `begin`은 구조 점검을 통과한 뒤 ticket마다 유효한 ticket review가 있는지 확인한다. 없으면 attempt를 만들지 않고 시작할 `plan_ticket_reviewer` 수와 대기 ticket을 알려 준다. 호출자는 그 수만큼 `plan_ticket_reviewer`를 병렬로 시작하고 모두 끝나길 기다린 뒤 `begin`을 다시 실행한다. Harness가 SubagentStart에서 각 helper에게 담당 ticket 본문과 id 위치(line range)를 건넨다. ticket과 설계 입력이 그대로이면 이전 결과를 재사용한다.
 
 - ticket review에 blocker·major finding(`revise`)이 열려 있으면 전체 `plan_reviewer`는 시작되지 않고 라운드도 쓰지 않는다. 호출자는 먼저 계획 문서를 고친다(수정한 ticket만 다시 검토). 지적이 틀렸다고 판단되면 그 ticket은 그대로 두고 나머지를 고친 뒤 `begin`이 알려 주는 수만큼 `plan_ticket_reviewer`를 시작해 두 번째 의견을 한 번 받을 수 있다. 같은 ticket을 세 번 고친 뒤에도 `revise`면 더 막지 않고 전체 리뷰가 판단한다.
-- ticket의 Application Service 개수(아직 구현되지 않은 ticket만 2개 이하)는 runner가 리뷰 전에 센다. reviewer는 개수나 ticket 분할을 finding으로 보고하지 않는다. 이미 구현된 ticket은 문서가 바뀌어도 나누지 않는다.
+- ticket의 Application Service 개수(아직 구현되지 않은 ticket만 2개 이하)는 runner가 리뷰 전에 센다. reviewer는 개수나 ticket 분할을 finding으로 보고하지 않는다. 이미 구현된 ticket은 문서가 바뀌어도 나누지 않는다. `AS-nn`별 담당 ticket은 `tickets.json`이 정본이며, 설계 문서가 다른 ticket 이름을 적은 것은 finding이 아니다.
 - 이전 reviewer의 blocker·major finding이 함께 전달되면 사실로 믿지 말고 현재 ticket과 문서에 대조해, 여전히 성립할 때만 근거와 함께 다시 보고하고 일반 리뷰도 수행한다.
 - 받은 ticket마다 양방향으로 확인한다. ticket이 인용한 BIZ·INV·EX·AC id가 requirements의 해당 범위에 있는지, 그 범위의 규칙이 ticket 소유 규칙과 검증에 빠짐없이 옮겨졌는지 대조한다.
 - ticket의 AS id와 인터페이스 행을 전술 설계의 같은 행과 대조한다. 시그니처·실패 계약·구현체와 경로·조립 위치가 설계 문서 원문과 같아야 한다.

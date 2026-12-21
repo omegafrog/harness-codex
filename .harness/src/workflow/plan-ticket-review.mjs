@@ -64,7 +64,20 @@ export const openTicketFindings = (status) => status.reviewed.filter((item) => i
 const secondOpinionTickets = (status) => openTicketFindings(status).filter((item) => (item.opinions ?? 1) < 2).map((item) => item.ticket);
 const clip = (value, max) => { const text = String(value ?? '').replace(/\s+/g, ' ').trim(); return text.length > max ? `${text.slice(0, max - 1)}…` : text; };
 
-export function openTicketFindingsMessage(open, { root = null, planSetId = null, snapshot = null, maxChars = 6000 } = {}) {
+// Every ticket whose last review asked for a revision and that has not passed for its current inputs, pending ones included
+// (their findings were given for an earlier version of the ticket or of a design document).
+export async function unresolvedTicketFindings({ root, snapshot }) {
+  const passed = new Set((await ticketReviewStatus({ root, snapshot })).reviewed.filter((item) => item.verdict === 'pass').map((item) => item.ticket));
+  const unresolved = [];
+  for (const plan of [...snapshot.plans].sort((a, b) => byId(a.id, b.id))) {
+    const findings = passed.has(plan.id) ? [] : earlierFindingsOf(await readResult(root, snapshot.plan_set_id, plan.id));
+    if (findings.length) unresolved.push({ ticket: plan.id, findings });
+  }
+  return unresolved;
+}
+
+// One text block per ticket within `maxChars` in total; `left` names the tickets that did not fit.
+export function ticketFindingLines(open, maxChars) {
   const lines = []; const left = []; let used = 0;
   for (const item of open) {
     const findings = blockingOf(item.findings);
@@ -73,6 +86,11 @@ export function openTicketFindingsMessage(open, { root = null, planSetId = null,
     if (used + body.length > maxChars && lines.length) left.push(item.ticket);
     else { lines.push(body); used += body.length; }
   }
+  return { lines, left };
+}
+
+export function openTicketFindingsMessage(open, { root = null, planSetId = null, snapshot = null, maxChars = 6000 } = {}) {
+  const { lines, left } = ticketFindingLines(open, maxChars);
   let where = '';
   if (left.length) {
     let path = planSetId ? resultRelative(planSetId, '<ticket>') : 'runtime/reviews/plan-<plan-set>-tickets/<ticket>.json';

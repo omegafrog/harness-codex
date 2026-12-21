@@ -109,6 +109,8 @@ On a rerun, reuse decisions only when their relevant requirements, model declara
 
 큰 계획 문서는 처음부터 끝까지 읽지 말고 [섹션 단위 읽기](../domain-model/references/scoped-reading.md)로 배정 범위만 읽는다.
 
+ticket 이름, `AS-nn`별 담당 ticket, ticket 순서는 쓰지 않는다. `to-ticket`이 `tickets.json`에서만 정한다. 설계는 컨텍스트·AS 사이의 의존 방향과 제공 계약까지만 적고, 이전에 쓴 ticket 배정 절은 이 문서를 고치는 김에 지운다.
+
 요구사항의 동작이 `CONTEXT*.md`나 기존 코드와 충돌해 서비스 설계로 충족할 수 없으면 흐름을 우회하지 말고 충돌 원문을 인용해 `owner_stage: requirements-fix` 빈틈 하나를 보고한다.
 
 ## Section `context-boundary`

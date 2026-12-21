@@ -39,6 +39,14 @@ export function snapshotStageDocuments(root, baselinePath) {
   writeFileSync(baselinePath, `${JSON.stringify({ files: changedFiles(root) })}\n`);
 }
 
+// Every path changed since start; null when the execution has no baseline.
+export function changedSinceBaseline(root, baselinePath) {
+  let baseline;
+  try { baseline = JSON.parse(readFileSync(baselinePath, 'utf8')).files || {}; } catch { return null; }
+  const now = changedFiles(root);
+  return [...new Set([...Object.keys(now), ...Object.keys(baseline)])].filter((path) => now[path] !== baseline[path]);
+}
+
 // Changed paths since start that some other stage owns, each with its owner stages. No baseline (an execution started
 // before this check existed) means nothing is judged.
 export function unownedStageChanges(root, skill, planSetId, baselinePath) {

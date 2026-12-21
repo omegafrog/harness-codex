@@ -16,7 +16,7 @@
    | `input_refs`의 `frontend_design_brief` artifact | UI가 적용될 때 독립 frontend workflow가 확정한 design이다. 참조가 없으면 brief를 찾지 않는다 |
 
    `requirements.md`에서 범위 내 BIZ와 각 INV·EX·AC를 먼저 식별하고, 전술 설계는 그 BIZ와 연결된 절·표만 읽는다. 경계·의존 순서에 근거가 필요하면 해당 호출이나 참조의 반대편 절과 링크를 따라간다. 기존 번호별 형식도 해당 절·표를 사용한다. 요청 원문은 입력의 `scope`에서 확인하고, 프로젝트 계약이나 다이어그램은 적용할 판단의 정확한 참조가 있을 때 연다. `stakeholder-analysis`가 `판정: 생략`이라 두 문서가 없으면 요청 원문, 결정 문서와 현재 코드(`code-research`)로 나누되 규칙을 새로 정하지 않는다. 필수 입력이 없거나 설계 문서의 빈칸·모순 때문에 분할을 결정할 수 없으면 `blocked/DEPENDENCY_INCOMPLETE`를 반환하고, 가장 앞선 소유 stage와 정본 경로·항목·요구 ID·결정 근거를 각각 `owner_stage`와 `dependency_gap`에 기록한다. 이전 문서에 직접 쓰지 않는다.
-3. 크기는 개수로 정한다: 아직 구현되지 않은 ticket 하나가 구현하는 전술 설계 Application Service(`AS-nn`)는 2개 이하다. 넘으면 INV·EX·AC 묶음으로 나눈다.
+3. 크기는 개수로 정한다: 아직 구현되지 않은 ticket 하나가 구현하는 전술 설계 Application Service(`AS-nn`)는 2개 이하다. 넘으면 INV·EX·AC 묶음으로 나눈다. 이미 구현된 ticket은 나누지 않는다. `AS-nn`별 담당 ticket의 정본은 `tickets.json`이며 설계 문서가 다른 ticket을 적었어도 설계 빈틈이 아니다.
 
 ## 분할 기준
 

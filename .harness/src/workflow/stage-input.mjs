@@ -509,6 +509,12 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     const scopeNote = planSetForNote ? await designChangeNote({ root, planSetId: planSetForNote, sinceSha: priorEntry.document_commit_sha }).catch(() => '') : '';
     if (scopeNote) feedback = `${feedback}\n\n${scopeNote}`;
   }
+  if (stageId === 'to-ticket' && feedback !== null && !restart) {
+    const planSetForWork = await readFile(join(session, 'worktree.json'), 'utf8').then((text) => parseWorktreeRecord(text).plan_set_id).catch(() => null);
+    const { openPlanWorkNote } = await import('./plan-open-work.mjs');
+    const workNote = planSetForWork ? await openPlanWorkNote({ root, planSetId: planSetForWork }).catch(() => '') : '';
+    if (workNote) feedback = `${feedback}\n\n${workNote}`;
+  }
   // The requirements and tactical design flow runs in order. This is the one place that decides it, so a stale orchestrator cannot skip a stage.
   const orderViolation = preSpecOrderViolation(state.stages, stageId);
   if (orderViolation) throw new Error(orderViolation);

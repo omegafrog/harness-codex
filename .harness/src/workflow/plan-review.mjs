@@ -34,10 +34,10 @@ export async function assertPlanIssueDrafts({ root, plans, session = sessionDire
   requireValue(!missing.length, `to-ticket must save a GitHub Issue draft for the plan set and every plan in the session directory before completing; missing or empty: ${missing.join(', ')}`);
 }
 // Mechanical defects of a tactical-flow plan set are rejected together before an attempt exists, so they cost no review round.
-async function assertPlanSetStructure({ root, snapshot, executionId }) {
+export async function planStructureFindings({ root, snapshot, executionId }) {
   const tactical = [TACTICAL_DESIGN_DOCUMENT, LEGACY_TACTICAL_DESIGN_DOCUMENT].map((name) => `docs/specs/${snapshot.plan_set_id}/${name}`);
   const designPath = tactical.find((path) => snapshot.design_paths.includes(path));
-  if (!designPath) return;
+  if (!designPath) return [];
   const index = (await safeFile(root, `${snapshot.base}/plans.md`, executionId)).content.toString('utf8');
   const findings = planSetStructureFindings({ index, plans: snapshot.plans });
   const design = (await safeFile(root, designPath, executionId)).content.toString('utf8');
@@ -56,6 +56,11 @@ async function assertPlanSetStructure({ root, snapshot, executionId }) {
     const planIds = new Set(snapshot.plans.map((plan) => plan.id));
     for (const ticket of tickets.tickets ?? []) if (ticket?.id && !planIds.has(ticket.id)) findings.push(`tickets.json ticket ${ticket.id} has no ${snapshot.base}/${ticket.id}.md`);
   }
+  return findings;
+}
+
+async function assertPlanSetStructure({ root, snapshot, executionId }) {
+  const findings = await planStructureFindings({ root, snapshot, executionId });
   requireValue(!findings.length, `Plan set structure check failed; no review round was used. Fix every finding, then begin again:\n- ${findings.join('\n- ')}`);
 }
 

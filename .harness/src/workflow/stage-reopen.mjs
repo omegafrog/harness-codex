@@ -382,6 +382,8 @@ async function toTicketHandbackErrors({ root, input, raw }) {
     const at_ = `${path}[${at}]`;
     const followup = followups.find((item) => identifierIn(`${item?.summary ?? ''}\n${item?.evidence ?? ''}`, name));
     if (followup) { errors.push({ path: at_, rule: 'dependency', expected: `${name} is an accepted nonblocking design follow-up (${followup.stage_id}/${followup.owner_stage}): write it into the ticket that touches it as an implementation note; do not hand it back.`, value }); continue; }
+    // The Application Service row settles the service itself; which ticket implements it is this stage's own decision.
+    if (/^AS-\d+$/.test(name) && new RegExp(`^\\|\\s*${name}\\s*\\|`, 'm').test(docs[0] ?? '')) { errors.push({ path: at_, rule: 'dependency', expected: `tactical-design.md already defines ${name} in its Application Service table. Which ticket implements it is decided in tickets.json by this stage, also where a design document names another ticket; if the row lacks a contract, name that contract instead of ${name}`, value }); continue; }
     if (!docs.some((text) => identifierIn(text, name))) errors.push({ path: at_, rule: 'dependency', expected: `${name} does not appear in the design documents (tactical-design.md, technology.md, ui.md, api.md, data.md); list only element names the design documents lack after reading them, spelled as the ticket cites them`, value });
   }
   return errors.length ? errors : null;
