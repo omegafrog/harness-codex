@@ -157,3 +157,14 @@ test('a result of the earlier check form without notes is judged again unless it
   assert.deepEqual(ids(status.pending), ['EX-12', 'INV-01']);
   assert.deepEqual(status.conflicts.map((item) => item.rule.id), ['EX-11']);
 });
+
+test('rules that became open again for the same text get their own shares', async (t) => {
+  const root = await setup(t);
+  await stop(root, await start(root, 'a'), 'a', []);
+  await writeFile(join(root, DESIGN_PATH), DESIGN.replace('admin only', 'administrators only'));
+  const one = await start(root, 'b');
+  assert.deepEqual(one.fields.rule_ids, ['INV-01']);
+  await stop(root, one, 'b', []);
+  await rm(join(root, '.io/runtime/reviews/design-rules-set'), { recursive: true });
+  assert.deepEqual((await start(root, 'c')).fields.rule_ids, ['EX-11', 'EX-12', 'INV-01']);
+});

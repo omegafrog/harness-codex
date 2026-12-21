@@ -127,9 +127,14 @@ export async function startDesignRuleReview({ root, session, executionId, planSe
   const status = await designRuleStatus({ root, planSetId, executionId });
   const open = openRules(status);
   if (!open.length) return { fields: { rule_ids: [], rule_digests: {} }, context: `No rule is waiting for a review, so do not review anything. End immediately and reply exactly ${JSON.stringify({ rules: [], conflicts: [] })}` };
-  const key = sha(JSON.stringify(status.rules.map((rule) => [rule.id, rule.digest]))).slice(0, 16);
+  const text = sha(JSON.stringify(status.rules.map((rule) => [rule.id, rule.digest]))).slice(0, 16);
   const directory = join(session, 'runtime/executions', executionId, 'design-rule-rounds');
-  const shards = await roundShards(directory, `${key}.json`, () => ruleShards(open));
+  let key; let shards;
+  // A round that does not hold every open rule was made for an earlier question about the same text: open the next one.
+  for (let round = 1; !shards || !open.every((rule) => shards.flat().includes(rule.id)); round += 1) {
+    key = `${text}-${round}`;
+    shards = await roundShards(directory, `${key}.json`, () => ruleShards(open));
+  }
   const number = await claimShard({ directory: join(directory, key), agentId, shards, open: open.map((rule) => rule.id) });
   const waiting = new Set(open.map((rule) => rule.id));
   const wanted = new Set(shards[number - 1].filter((id) => waiting.has(id)));
