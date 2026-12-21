@@ -406,6 +406,32 @@ function directWritePaths(tool, input) {
   return [input.file_path, input.notebook_path].filter((path) => typeof path === 'string' && path);
 }
 
+// The ticket worktrees of the running executions, which exist until their ticket is integrated.
+function openTicketWorktrees(root) {
+  let state;
+  try { state = JSON.parse(readFileSync(join(root, '.io/runtime/orchestrator/state.json'), 'utf8')); } catch { return []; }
+  return Object.values(state?.stages || {}).filter((entry) => entry?.status === 'running' && entry.execution_id).flatMap((entry) => {
+    const directory = join(root, '.io/ticket-worktrees', String(entry.execution_id));
+    try { return readdirSync(directory).map((name) => join(directory, name)).filter((path) => existsSync(join(path, '.git'))); } catch { return []; }
+  });
+}
+
+// A ticket_implementer writes only in its ticket worktree, but its shell starts in the shared workspace. A script with a relative
+// path then changes the shared files, where the guard cannot see the target, and the integration conflicts with its own stray
+// copy. So every shell command says where it runs: in a ticket worktree, or with the path of one (or of the handoff) in it.
+function ticketWorktreeDecision(event, { isFileTool, cwd, executionCwd, command, targets }) {
+  if (!event.agent_id || event.agent_type !== 'ticket_implementer') return null;
+  const root = workflowWorktreeOf(cwd);
+  const worktrees = root ? openTicketWorktrees(root).map(canonical) : [];
+  if (!worktrees.length) return null;
+  const where = `your ticket worktree (${worktrees.join(' or ')}; the handoff names yours)`;
+  const stray = targets.find(({ path }) => inside(root, path) && !inside(join(root, '.io'), path));
+  if (stray) return `Harness: ${stray.path} is in the shared workspace, not in ${where}. Nothing was written. Make the same change under that worktree, with an absolute path.`;
+  if (isFileTool || typeof command !== 'string') return null;
+  if (worktrees.some((path) => inside(path, canonical(executionCwd)) || command.includes(path)) || command.includes('/ticket-handoffs/')) return null;
+  return `Harness: this command would run in the shared workspace, where a relative path changes files outside your ticket. Nothing was run. Start it with: cd <worktree> && ... in ${where}.`;
+}
+
 // Returns the deny reason, or null when the call is allowed. `options.now` fixes the clock for the reviewer liveness check and
 // `options.interrupted` receives the plan reviews whose lock was released because their reviewer vanished.
 export const ORCHESTRATOR_ONLY_REASON = 'Harness: only the main orchestrator runs harness-native-stage.mjs launch and answer; nothing was run. A subagent must not start stages: finish your own work and return your result as your final message.';
@@ -433,6 +459,8 @@ export function writeGuardDecision(event, env = process.env, options = {}) {
     const resolved = resolveHome(raw, base || cwd);
     return { path: canonical(resolved), resolved, how };
   });
+  const outside = ticketWorktreeDecision(event, { tool, isFileTool, cwd, executionCwd, command, targets });
+  if (outside) return outside;
   if (!targets.length) return null;
   const locked = reviewLockDecision(targets, options);
   if (locked) return locked;

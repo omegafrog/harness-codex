@@ -53,6 +53,9 @@ test('the fresh-agent hook denies short waits and worker messages only while a s
   assert.match(refusal, /Nothing was waited on/);
   assert.equal(workerMessageDecision(wait(600000)), null);
   assert.equal(workerMessageDecision(wait(900000)), null);
+  // The orchestrator answers no messages, so a stage worker is not left waiting for one; a helper still reports to its parent.
+  assert.match(workerMessageDecision({ ...message('/root'), agent_id: 'w' }), /answers no messages/);
+  assert.equal(workerMessageDecision({ ...message('/root/other_worker'), agent_id: 'h' }), null);
   // A message to the running worker is refused and points to followup_task; a message elsewhere is not.
   const sent = workerMessageDecision(message(`/root/${worker}`));
   assert.match(sent, /followup_task/);

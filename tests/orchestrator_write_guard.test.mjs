@@ -309,3 +309,32 @@ test('a Claude stage worker is refused a command that does nothing, and anything
   assert.equal(decide('echo skip', { agent_type: 'general-purpose' }), null, 'other agents are not stage workers');
   assert.equal(decide('echo skip', { cwd: tmpdir() }), null, 'outside a workflow worktree');
 });
+
+test('a ticket implementer works only in its ticket worktree, also through a script the guard cannot read', async () => {
+  const root = await workflowWorkspace();
+  try {
+    const helper = { agent_id: 'a-1', agent_type: 'ticket_implementer' };
+    const run = (command, extra = {}) => decide(root, 'Bash', { command, ...extra }, noStage, helper);
+    const script = "python3 - <<'PY'\nopen('src/A.java','w').write('x')\nPY";
+    assert.equal(run(script), null, 'no running batch');
+    const worktree = join(root, '.io/ticket-worktrees/run-1/a');
+    await mkdir(join(worktree, 'src'), { recursive: true });
+    await writeFile(join(worktree, '.git'), 'gitdir: x');
+    await mkdir(join(root, '.io/runtime/orchestrator'), { recursive: true });
+    await writeFile(join(root, '.io/runtime/orchestrator/state.json'), JSON.stringify({ stages: { 'tactical-code': { status: 'running', execution_id: 'run-1' } } }));
+    assert.match(run(script), /shared workspace[^]*cd <worktree>/);
+    assert.ok(run(script).includes(worktree));
+    assert.match(run(`${root}/.venv/bin/${script}`), /Nothing was run/, 'the path of the shared environment does not say where it runs');
+    assert.equal(run(`cd ${worktree} && ${script}`), null);
+    assert.equal(run(script, { workdir: worktree }), null);
+    assert.equal(run(`cat ${root}/.io/runtime/executions/run-1/ticket-handoffs/a.md`), null);
+    assert.match(run(`cd ${worktree} && echo x > ${root}/src/A.java`), /not in your ticket worktree/);
+    const edit = (path) => decide(root, 'apply_patch', { command: patch(`*** Update File: ${path}`, '@@', '-a', '+b') }, noStage, helper);
+    assert.match(edit('src/A.java'), /Nothing was written/);
+    assert.equal(edit(`${worktree}/src/A.java`), null);
+    // Other helpers and the time after the integration are not affected.
+    assert.equal(decide(root, 'Bash', { command: script }, noStage, { agent_id: 'a-2', agent_type: 'tactical_implementation_agent' }), null);
+    await rm(worktree, { recursive: true });
+    assert.equal(run(script), null);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

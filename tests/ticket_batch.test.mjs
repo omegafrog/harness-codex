@@ -31,6 +31,12 @@ test('ticket worktrees integrate changes, keep user edits and apply nothing on a
   await write('clash.txt', 'ticket\n', paths.b);
   await write('other.txt', 'from b\n', paths.b);
   assert.deepEqual(integrateTicketWorktree(root, paths.b), { status: 'conflict', conflicts: ['clash.txt'] });
+  // With the recorded start of the execution the conflict says which files were clean then.
+  await mkdir(join(root, '.io/runtime/executions/run-1'), { recursive: true });
+  await write('.io/runtime/executions/run-1/document-baseline.json', JSON.stringify({ files: { 'shared.txt': 'x' } }));
+  assert.deepEqual(integrateTicketWorktree(root, paths.b).changed_during_this_run, ['clash.txt']);
+  await write('.io/runtime/executions/run-1/document-baseline.json', JSON.stringify({ files: { 'clash.txt': 'x' } }));
+  assert.equal(integrateTicketWorktree(root, paths.b).changed_during_this_run, undefined);
   assert.equal(await read('clash.txt'), 'user\n');
   assert.equal(existsSync(join(root, 'other.txt')), false);
   assert.throws(() => integrateTicketWorktree(root, root), /Not a ticket worktree/);

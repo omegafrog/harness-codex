@@ -113,6 +113,8 @@ export function workerMessageDecision(event) {
   }
   if (/send_message$/.test(name)) {
     const workers = runningStageWorkers(event.cwd);
+    // The orchestrator only waits for the stage's result: a worker that asked it a question once waited for an answer nobody gave.
+    if (event.agent_id && workers.length && /^\/?root\/?$/.test(String(input.target ?? '').trim())) return 'Harness: the main orchestrator waits for the result of this stage and answers no messages. Nothing was sent. Decide from your assignment and the GUIDE and continue; when that is not possible, submit your result with the reason. Do not wait for an answer.';
     const text = JSON.stringify(input);
     const target = workers.find((worker) => text.includes(worker.taskName));
     if (!target) return null;

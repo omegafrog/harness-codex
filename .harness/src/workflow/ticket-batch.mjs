@@ -194,6 +194,16 @@ export function mergeText(ours, base, theirs) {
 // means nothing is written, so uncommitted changes already in the main workspace are never overwritten.
 // The worktree is removed on success, so an unfinished ticket is refused first: its implementer can still work there, and
 // the runner keeps it for the next run. names: missing method -> its name in the code, or the ticket that owns it; both are checked.
+// Conflicting files that were clean when the execution started, so their change in the shared workspace was made during it.
+// {} when the start was not recorded.
+function changedDuringRun(root, executionId, conflicts) {
+  let files;
+  try { files = JSON.parse(readFileSync(join(root, '.io/runtime/executions', executionId, 'document-baseline.json'), 'utf8')).files; } catch { return {}; }
+  if (!files || typeof files !== 'object') return {};
+  const during = conflicts.filter((path) => !Object.hasOwn(files, path));
+  return during.length ? { changed_during_this_run: during, note: 'These files had no uncommitted change when this execution started. Another ticket of this batch was integrated into them, a helper of this execution wrote to the shared workspace by mistake, or the user edited them. Follow the conflict rule of the GUIDE; do not ask the orchestrator.' } : {};
+}
+
 export function integrateTicketWorktree(root, worktree, { names = {} } = {}) {
   const source = resolve(root, worktree);
   if (!/^[^./][^/]*\/[^./][^/]*$/.test(relative(join(resolve(root), TICKET_WORKTREE_DIRECTORY), source))) throw new Error(`Not a ticket worktree: ${worktree}`);
@@ -222,7 +232,7 @@ export function integrateTicketWorktree(root, worktree, { names = {} } = {}) {
       else conflicts.push(path);
     }
   }
-  if (conflicts.length) return { status: 'conflict', conflicts };
+  if (conflicts.length) return { status: 'conflict', conflicts, ...changedDuringRun(root, basename(dirname(source)), conflicts) };
   for (const { path, content, mode } of writes) {
     const target = join(root, path);
     if (content === null) { rmSync(target, { force: true }); continue; }
