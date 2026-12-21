@@ -24,7 +24,7 @@ export function updateLedger({ root, planSetId, ticketId, executionId = null, it
   const previous = readLedger({ root, planSetId, ticketId }) || { ticket: ticketId, plan_set: planSetId };
   const next = { ...previous, updated_at: new Date().toISOString() };
   if (executionId) next.execution_id = executionId;
-  if (Array.isArray(items)) next.items = items.map(({ id, state, evidence, missing, review }) => ({ id, state, ...(evidence ? { evidence } : {}), ...(missing ? { missing } : {}), ...(review ? { review: true } : {}) }));
+  if (Array.isArray(items)) next.items = items.map(({ id, state, evidence, missing, review, source }) => ({ id, state, ...(source ? { source } : {}), ...(evidence ? { evidence } : {}), ...(missing ? { missing } : {}), ...(review ? { review: true } : {}) }));
   if (Array.isArray(progress)) {
     const mine = progress.filter((entry) => entry?.ticket === ticketId).map(({ item, state, files, notes }) => ({ item, state, files: files || [], ...(notes ? { notes } : {}) }));
     if (mine.length) next.notes = mine;

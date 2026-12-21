@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { ticketChecklist, evaluateChecklist, ticketDecision, checklistRejection } from '../.harness/src/workflow/ticket-checklist.mjs';
-import { handbackFindings } from '../.harness/src/workflow/handback-gaps.mjs';
+import { handbackFindings, settledFindings } from '../.harness/src/workflow/handback-gaps.mjs';
 
 const TICKET = `# T1\n\n## 소유 규칙과 검증\n\n| 규칙 | 검증 테스트 |\n|---|---|\n| INV-1 | \`tests/a.test.mjs\` — runsA |\n\nAS-7 와 AS-8 를 구현한다.\n`;
 
@@ -131,6 +131,14 @@ test('a handed-back finding needs its own report with a test this run changed', 
   assert.match((await gap(null, []))[0].missing, /prepare rejects a draft — not reported/);
   assert.equal((await gap({ ...both, notes: 'already implemented' }, []))[0].state, 'remaining', 'files of an earlier run prove nothing');
   assert.equal((await gap({ state: 'done', files: ['src/a.mjs'] }, ['src/a.mjs']))[0].state, 'remaining', 'no test');
+  // A run that settled some findings is continued: the ledger keeps them, for the same handback only.
+  const { updateLedger, readLedger } = await import('../.harness/src/workflow/ticket-ledger.mjs');
+  const sourced = [{ ...findings[0], source: 'executions/e1/result.json' }];
+  const evaluate = async (list, progress, thisRunPaths) => evaluateChecklist({ ...base(root), findings: list, progress, changedPaths: thisRunPaths, thisRunPaths });
+  updateLedger({ root, planSetId: 'ps', ticketId: 'T1', items: await evaluate(sourced, [{ ticket: 'T1', item: 'gap:1', ...both }], both.files) });
+  const ledger = readLedger({ root, planSetId: 'ps', ticketId: 'T1' });
+  assert.equal((await evaluate(settledFindings(sourced, ledger), [], [])).find((i) => i.id === 'gap:1').state, 'done');
+  assert.equal((await evaluate(settledFindings([{ ...sourced[0], source: 'executions/e2/result.json' }], ledger), [], [])).find((i) => i.id === 'gap:1').state, 'remaining');
   const open = await gap({ state: 'remaining', files: [], notes: 'no time' }, []);
   assert.equal(open.length, 1);
   assert.match(open[0].missing, /no time/);

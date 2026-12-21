@@ -214,7 +214,7 @@ test('a blocked ticket hands a code gap back to a completed dependency ticket, w
     assert.equal(context.plan_id, 'auth-visitor-check');
     assert.deepEqual(context.plan_ids, ['auth-visitor-check'], 'a handed-back ticket runs as a batch of one, with an implementer');
     assert.equal(context.required_commit, 'auth-visitor-check');
-    assert.deepEqual(context.handback_findings, { 'auth-visitor-check': [{ id: 'gap:1', text: 'visitor contract is missing' }] });
+    assert.deepEqual(context.handback_findings['auth-visitor-check'].map(({ id, text, settled }) => ({ id, text, settled })), [{ id: 'gap:1', text: 'visitor contract is missing', settled: undefined }]);
     const handoff = await readFile(context.ticket_handoffs['auth-visitor-check'], 'utf8');
     assert.match(handoff, /^# Ticket auth-visitor-check\n\n## Why this ticket came back[^]*?- gap:1: visitor contract is missing\n/);
     assert.doesNotMatch(handoff, /do not redo/);

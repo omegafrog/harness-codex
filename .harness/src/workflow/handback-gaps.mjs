@@ -22,7 +22,14 @@ export async function readHandbackFindings({ root, input, ownerId }) {
   if (!ref) return [];
   const directory = ref.base === 'control_session' ? input.context?.control_session_directory || input.session_directory : input.session_directory;
   const blocked = await readSkillSessionJson({ root, session_directory: directory, path: ref.path }).catch(() => null);
-  return handbackFindings(blocked, ownerId);
+  return handbackFindings(blocked, ownerId).map((finding) => ({ ...finding, source: ref.path }));
+}
+
+// Marks the findings an earlier run of the same handback settled, so a run that fixed some of them is continued, not repeated.
+// source: the blocked result; the same id in a later handback is another finding.
+export function settledFindings(findings, ledger) {
+  const done = new Map((ledger?.items || []).filter((item) => item.state === 'done' && item.source).map((item) => [`${item.source} ${item.id}`, item.evidence]));
+  return findings.map((finding) => (done.has(`${finding.source} ${finding.id}`) ? { ...finding, settled: done.get(`${finding.source} ${finding.id}`) || 'earlier run' } : finding));
 }
 
 const TEST_FILE = /(?:^|\/)(?:tests?|__tests__|specs?)\/|(?:^|\/)test_[^/]*$|[._-](?:test|spec)s?\.[^/]+$|(?:Test|Tests|Spec|IT)\.[^/.]+$/;
@@ -31,12 +38,14 @@ const TEST_FILE = /(?:^|\/)(?:tests?|__tests__|specs?)\/|(?:^|\/)test_[^/]*$|[._
 // not meet, with every existing test green; when the code really does meet one, a test that shows it is still cheap.
 export function evaluateFindings({ findings = [], reports = [], changedPaths = [] }) {
   const changed = new Set(changedPaths);
-  return findings.map(({ id, text }) => {
+  return findings.map((finding) => ({ ...evaluateFinding(finding), ...(finding.source ? { source: finding.source } : {}) }));
+  function evaluateFinding({ id, text, settled }) {
+    if (settled) return { id, kind: 'gap', state: 'done', evidence: settled };
     const report = reports.find((entry) => entry.item === id);
     const files = report?.state === 'done' && Array.isArray(report.files) ? report.files : [];
     if (files.some((file) => TEST_FILE.test(file) && changed.has(file))) return { id, kind: 'gap', state: 'done', evidence: files.join(', ') };
     const why = report?.state === 'remaining' ? `reported remaining by the worker${report.notes ? `: ${report.notes}` : ''}`
       : files.length ? 'none of the reported files is a test this run wrote or changed' : 'not reported';
     return { id, kind: 'gap', state: 'remaining', missing: `${text} — ${why}; fix it and report item ${id} done with the changed source files and the test of this run that shows it` };
-  });
+  }
 }

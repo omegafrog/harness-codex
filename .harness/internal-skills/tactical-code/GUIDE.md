@@ -36,7 +36,7 @@ workflow 시작 시점과 현재 `HEAD`, branch, dirty status를 확인하고 �
 - 입력 `context.ticket_refresh`에 ticket이 있으면 그 ticket은 이미 구현되어 코드에 있고, 구현 뒤에 ticket 문서만 바뀐 것이다. 기존 구현을 버리거나 처음부터 다시 만들지 않는다.
 - `ticket_refresh.<plan-id>.diff_command`로 ticket 문서 diff를 읽고, 바뀐 문서가 요구하는 만큼만 코드와 테스트를 앞으로 갱신한다(update forward). 바뀐 줄마다 코드에 있는지 확인하고 없으면 모두 구현한다. 일부만 반영하고 완료로 보고하지 않는다. `unfinished: true`면 앞 실행이 남은 일을 두고 완료로 처리된 것이므로 남은 일을 마친다. 변경이 필요 없으면 코드는 그대로 둔다.
 - `context.ticket_dependency_gaps.<plan-id>`는 후행 ticket이 이 ticket에 넘긴 검증되지 않은 빈틈 보고다. 이 ticket 문서가 이 ticket에 배정한 계약이면 구현하고, 후행 ticket 자신의 문서가 만든다고 정한 계약이면 구현하지 않고 summary에 그 사실을 남긴다.
-- `context.handback_findings.<plan-id>`는 후행 ticket이 이 ticket의 코드에서 찾은 문제 목록이다. ticket이 이미 완료로 기록돼 있어도 항목마다 ticket·설계 문서·코드를 대조해 고치고, 고치지 않으면 실패하는 테스트를 쓴다. `result.ticket_progress`에 항목마다 `item: gap:<번호>`, `state: done`, 바꾼 파일과 이번 실행에서 쓰거나 고친 테스트 파일을 적는다. 이미 구현돼 있던 항목도 그것을 보이는 테스트를 추가한다. runner가 이 테스트가 없는 항목이 있으면 완료를 거부한다.
+- `context.handback_findings.<plan-id>`는 후행 ticket이 이 ticket의 코드에서 찾은 문제 목록이다. ticket이 이미 완료로 기록돼 있어도 항목마다 ticket·설계 문서·코드를 대조해 고치고, 고치지 않으면 실패하는 테스트를 쓴다. `result.ticket_progress`에 항목마다 `item: gap:<번호>`, `state: done`, 바꾼 파일과 이번 실행에서 쓰거나 고친 테스트 파일을 적는다. 이미 구현돼 있던 항목도 그것을 보이는 테스트를 추가한다. 항목이 ticket·설계 문서와 다르면 문서를 따르고, 문서가 정한 동작을 보이는 테스트를 쓴 뒤 `notes`에 문서 문장을 옮긴다. `settled`가 있는 항목은 앞 실행이 끝냈으므로 다시 하지 않는다. runner가 이 테스트가 없는 항목이 있으면 완료를 거부한다.
 - 평소처럼 ticket의 테스트를 실행하고 `completed/OK`를 반환한다. 코드가 바뀌었으면 `commit_request`를 담고, 바뀌지 않았으면 담지 않는다.
 
 ## 조사와 하위 에이전트

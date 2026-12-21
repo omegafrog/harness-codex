@@ -1103,8 +1103,9 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   const requiredCommit = reopenPlan?.owner_ticket || (stageId === 'tactical-code' && previousContext?.required_commit === planId && !(previous?.status === 'completed' && previous.code === 'OK') ? planId : null);
   if (requiredCommit) {
     input.context.required_commit = requiredCommit;
-    const { readHandbackFindings } = await import('./handback-gaps.mjs');
-    const findings = await readHandbackFindings({ root, input, ownerId: requiredCommit });
+    const { readHandbackFindings, settledFindings } = await import('./handback-gaps.mjs');
+    const { readLedger } = await import('./ticket-ledger.mjs');
+    const findings = settledFindings(await readHandbackFindings({ root, input, ownerId: requiredCommit }), plan_set_id ? readLedger({ root, planSetId: plan_set_id, ticketId: requiredCommit }) : null);
     if (findings.length) input.context.handback_findings = { [requiredCommit]: findings };
   }
   if (staleMark) {
