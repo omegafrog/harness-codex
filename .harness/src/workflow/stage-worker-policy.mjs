@@ -18,3 +18,12 @@ export function turnEndedNudgeText({ lastMessage, why }) {
 }
 // Returns the next nudge number (1-based), or 0 when the nudges of this execution are used up.
 export function nextTurnEndedNudge(count) { return (count || 0) < MAX_TURN_ENDED_NUDGES ? (count || 0) + 1 : 0; }
+// The same worker keeps its context, so it is continued as long as each turn changed the workspace documents; turns without a
+// change count against MAX_TURN_ENDED_NUDGES. `total` bounds one execution. null when it must not be nudged again.
+export const MAX_TURN_ENDED_NUDGES_TOTAL = 12;
+export function turnEndedNudgeRecord(previous, signature) {
+  const total = (previous?.total ?? previous?.count ?? 0) + 1;
+  const progressed = Boolean(previous?.signature) && previous.signature !== signature;
+  const count = nextTurnEndedNudge(progressed ? 0 : previous?.count);
+  return count && total <= MAX_TURN_ENDED_NUDGES_TOTAL ? { count, total, signature } : null;
+}

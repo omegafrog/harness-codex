@@ -39,6 +39,9 @@ export function snapshotStageDocuments(root, baselinePath) {
   writeFileSync(baselinePath, `${JSON.stringify({ files: changedFiles(root) })}\n`);
 }
 
+// Changes whenever an uncommitted document under docs/ or a context document changes.
+export const documentSignature = (root) => createHash('sha256').update(JSON.stringify(Object.entries(changedFiles(root)).filter(([path]) => path.startsWith('docs/') || path.startsWith('CONTEXT')).sort())).digest('hex');
+
 // Every path changed since start; null when the execution has no baseline.
 export function changedSinceBaseline(root, baselinePath) {
   let baseline;

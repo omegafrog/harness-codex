@@ -118,7 +118,7 @@ export async function failedWorker({ root, state, entry }) {
     }
     if (outcome?.status === 'completed') {
       const submission = await readNativeCodexSubmission(target);
-      if (submission.status === 'completed_without_json') return { reason: 'Worker ended without recording a result' };
+      if (submission.status === 'completed_without_json') return { reason: 'Worker ended without recording a result', turn_ended: true, last_message: outcome.output };
       continue;
     }
     if (outcome?.status !== 'running') continue;

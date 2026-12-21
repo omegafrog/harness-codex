@@ -22,7 +22,7 @@ import { clearDeferredGaps, planOfExecution, recordDeferredGap, readDeferredGaps
 import { describeReopenAsk, ownerStageChoices } from '../src/workflow/stage-reopen.mjs';
 import { nextReadyTicketForRunner } from '../src/workflow/tickets-json.mjs';
 import { FRONTEND_DESIGN_OWNER, awaitsFrontendDesign, frontendDesignCompleted } from '../src/workflow/frontend-design-handoff.mjs';
-import { DEAD_WORKER_FEEDBACK, MAX_WORKER_REPAIRS, nextLaunchPath, nextTurnEndedNudge, turnEndedFeedback, turnEndedNudgeText } from '../src/workflow/stage-worker-policy.mjs';
+import { DEAD_WORKER_FEEDBACK, MAX_WORKER_REPAIRS, nextLaunchPath, turnEndedFeedback, turnEndedNudgeRecord, turnEndedNudgeText } from '../src/workflow/stage-worker-policy.mjs';
 import { callerConversation, defaultRecoveryProvider, loadRecoveryPort } from '../src/providers/workflow-recovery.mjs';
 import { readExecutionInput } from '../src/workflow/stage-runtime.mjs';
 import { sessionOutputPath } from '../src/workflow/session-output.mjs';
@@ -704,6 +704,26 @@ async function next() {
     const bound = current?.stages?.[stageId];
     if (bound?.execution_id !== executionId || bound.status !== 'running') return next();
     if (bound.native_agent_id) {
+      const nudgeWorker = async (why, lastMessage) => {
+        if (state.orchestrator_provider !== 'codex' || !bound.native_agent_id?.startsWith('/root/')) return null;
+        const nudgesPath = join(executionDir, 'turn-ended-nudges.json');
+        const { documentSignature } = await import('../src/workflow/stage-document-ownership.mjs');
+        const record = turnEndedNudgeRecord(readJson(nudgesPath), documentSignature(root));
+        const rebound = record ? native(['bind', '--execution-id', executionId, '--agent-id', bound.native_agent_id]) : null;
+        if (!rebound?.out?.receive_command) return null;
+        const feedbackPath = join(executionDir, `turn-ended-feedback-${record.total}.md`);
+        let openWork = '';
+        if (stageId === 'to-ticket') {
+          const { openPlanWorkNote } = await import('../src/workflow/plan-open-work.mjs');
+          openWork = await openPlanWorkNote({ root, planSetId: resolveCommandContext({ root }).plan_set_id }).catch(() => '');
+        }
+        writeFileSync(feedbackPath, `${turnEndedNudgeText({ lastMessage, why })}\nYour assignment: ${join(executionDir, 'assignment.md')}\n${openWork ? `\n${openWork}\n` : ''}`);
+        writeJson(nudgesPath, record);
+        rmSync(retryPath, { force: true }); // a stale gate retry must not shadow this nudge
+        return workerReturn({ stage_id: stageId, execution_id: executionId, agent_id: bound.native_agent_id, feedback_path: feedbackPath,
+          receive_command: rebound.out.receive_command,
+          instruction: 'Resume this same worker with followup_task. Its turn ended without a result: it must read feedback_path, continue the stage, and submit to receive_command. Wait for that worker and run next again.' });
+      };
       const failure = await port?.failedWorker({ root, state: current, entry: bound });
       if (failure) {
         const latest = readState();
@@ -714,6 +734,11 @@ async function next() {
         // A lost host is a stale running claim, not another failed worker attempt.
         // Takeover rechecks liveness and preserves the interrupted execution before relaunching.
         if (failure.abandoned) return takeOver();
+        // The worker only ended its turn: it keeps its context, so it continues before a fresh worker replaces it.
+        if (failure.turn_ended) {
+          const nudged = await nudgeWorker('the last message is not one JSON object', failure.last_message);
+          if (nudged) return nudged;
+        }
         return repairWorker(stageId, bound, failure);
       }
       const worker = await port?.workerEndedOutcome?.({ root, parentSessionId: bound.native_agent_session_id || current.orchestrator_session_id, entry: bound });
@@ -726,20 +751,8 @@ async function next() {
         if (received.out?.status === 'format_error' || /"status":\s*"format_error"/.test(why)) {
           // Takeover reads this: the result left in the ended worker's transcript was rejected, so it is not one to receive.
           writeJson(join(executionDir, 'transcript-result-rejected.json'), { at: new Date().toISOString(), why: why.slice(0, 400) });
-          if (state.orchestrator_provider === 'codex' && bound.native_agent_id?.startsWith('/root/')) {
-            const nudgesPath = join(executionDir, 'turn-ended-nudges.json');
-            const n = nextTurnEndedNudge(readJson(nudgesPath)?.count);
-            const rebound = n ? native(['bind', '--execution-id', executionId, '--agent-id', bound.native_agent_id]) : null;
-            if (n && rebound?.out?.receive_command) {
-              const feedbackPath = join(executionDir, `turn-ended-feedback-${n}.md`);
-              writeFileSync(feedbackPath, turnEndedNudgeText({ lastMessage: worker.last_message, why }));
-              writeJson(nudgesPath, { count: n });
-              rmSync(retryPath, { force: true }); // a stale gate retry must not shadow this nudge
-              return workerReturn({ stage_id: stageId, execution_id: executionId, agent_id: bound.native_agent_id, feedback_path: feedbackPath,
-                receive_command: rebound.out.receive_command,
-                instruction: 'Resume this same worker with followup_task. Its turn ended without a result: it must read feedback_path, continue the stage, and submit to receive_command. Wait for that worker and run next again.' });
-            }
-          }
+          const nudged = await nudgeWorker(why, worker.last_message);
+          if (nudged) return nudged;
           return repairWorker(stageId, bound, { reason: `${stageId}'s worker ended its turn without a valid result: ${why.slice(0, 400)}`, feedback: turnEndedFeedback(worker.last_message) });
         }
         return recover('RECEIVE_FAILED', received.out?.message || received.error);
