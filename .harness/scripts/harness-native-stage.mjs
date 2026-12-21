@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-import { foreignTicketPaths } from '../src/workflow/ticket-ledger.mjs';
-import { completedPlanIds, removeTicketReceipts, uncommittedBatchPlans, receiptPaths } from '../src/workflow/ticket-batch.mjs';
+import { completedPlanIds, removeTicketReceipts } from '../src/workflow/ticket-batch.mjs';
 import { withFix } from '../src/workflow/gate-error.mjs';
 import { constants, existsSync, statSync } from 'node:fs';
 import { copyFile, lstat, mkdir, open, rename, rmdir, unlink, writeFile } from 'node:fs/promises';
@@ -807,10 +806,14 @@ try {
         const givesUp = submitted.status === 'failed' || (submitted.status === 'blocked' && !submitted.result?.owner_stage && !submitted.result?.owner_ticket);
         let errors = givesUp ? await ticketOwnerErrors({ root, input, raw: submitted }) : null, gate = 'ticket_own_work_check', why = errors?.map((error) => error.expected).join('; ');
         if (!errors && submitted.status === 'completed' && submitted.code === 'OK') {
-          const { recordTicketFinish } = await import('../../.harness/src/workflow/ticket-ledger.mjs');
+          const { recordTicketFinish, ticketBatchRejection } = await import('../../.harness/src/workflow/ticket-ledger.mjs');
           const { checklistRejection } = await import('../../.harness/src/workflow/ticket-checklist.mjs');
-          const open = (await recordTicketFinish({ root, planSetId, input, raw: submitted, executionId: id, record: false })).filter((decision) => !decision.ok);
-          if (open.length) {
+          const decisions = await recordTicketFinish({ root, planSetId, input, raw: submitted, executionId: id, record: false });
+          const open = decisions.filter((decision) => !decision.ok);
+          const batch = input.context?.plan_ids ? ticketBatchRejection({ root, input, raw: submitted, decisions }) : null;
+          if (batch) {
+            errors = batch.errors.map(({ message }) => ({ path: '$.result', rule: 'dependency', expected: message, value: null, message })); gate = batch.gate; why = [batch.errors[0].message, batch.instruction].filter(Boolean).join('. ');
+          } else if (open.length) {
             const { message, instruction } = checklistRejection(open);
             errors = [{ path: '$.result.ticket_progress', rule: 'dependency', expected: message, value: null, message }]; gate = 'ticket_checklist_check'; why = instruction;
           }
@@ -1072,16 +1075,9 @@ try {
     let ticketDecisions = null;
     if (input.skill === 'tactical-code' && planSetId) ticketDecisions = await (await import('../../.harness/src/workflow/ticket-ledger.mjs')).recordTicketFinish({ root, planSetId, input, raw, executionId: id });
     if (input.context?.plan_ids && raw.status === 'completed' && raw.code === 'OK') {
-      const done = raw.result?.completed_plan_ids;
-      if ((!done?.length && !raw.result?.deferred_tickets?.length) || (done || []).some((plan) => !input.context.plan_ids.includes(plan))) await rejectDraft({ gate: 'ticket_batch_check', stage: input.skill, errors: [{ code: 'COMPLETED_PLAN_IDS_INVALID', message: `result.completed_plan_ids must list the integrated tickets out of ${input.context.plan_ids.join(', ')}` }] });
-      let uncommitted = uncommittedBatchPlans(root, input.context.plan_set_id, done, raw.result?.commit_request?.paths);
-      // A batch of one without a commit_request (its code already landed, or its BIZ items pass) is judged by the single-ticket credit below.
-      if (input.context.plan_ids.length === 1 && !raw.result?.commit_request) uncommitted = uncommitted.filter((planId) => receiptPaths(root, input.context.plan_set_id, planId));
-      const foreign = foreignTicketPaths(root, input.context.plan_set_id, input.context.plan_ids, done, raw.result?.commit_request?.paths);
-      if (foreign.length) await rejectDraft({ gate: 'ticket_batch_check', stage: input.skill, errors: [{ code: 'FOREIGN_TICKET_PATHS', message: `commit_request.paths holds files that only tickets outside completed_plan_ids changed: ${foreign.map(({ ticket, paths: list }) => `${ticket} -> ${list.join(', ')}`).join('; ')}` }],
-        instruction: 'List each such ticket in result.completed_plan_ids with its checklist evidence in ticket_progress, or remove its paths from commit_request.paths (its work stays in its ticket worktree and checkpoint). Then submit again.' });
-      if (uncommitted.length) await rejectDraft({ gate: 'ticket_batch_check', stage: input.skill, errors: [{ code: 'TICKET_CHANGES_NOT_REQUESTED', message: `Changes of these tickets are not all in commit_request.paths, or the ticket was not integrated: ${uncommitted.join(', ')}` }],
-        instruction: 'Integrate each completed ticket with harness-ticket-integrate.mjs and list every path it reported in result.commit_request.paths, or remove the ticket from result.completed_plan_ids. Then submit again.' });
+      const { ticketBatchRejection } = await import('../../.harness/src/workflow/ticket-ledger.mjs');
+      const rejected = ticketBatchRejection({ root, input, raw, decisions: ticketDecisions });
+      if (rejected) await rejectDraft({ stage: input.skill, ...rejected });
     }
     const { applyDomainSync, assertStageDomainSync, prepareStageDomainSync } = await import('../../.harness/src/domain/sync.mjs');
     const domainPlan = raw.status === 'completed' && raw.code === 'OK'

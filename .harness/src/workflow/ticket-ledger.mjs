@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { receiptPaths, uncommittedBatchPlans } from './ticket-batch.mjs';
 
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const safe = (value, label) => { if (typeof value !== 'string' || !SAFE_ID.test(value) || value.includes('..')) throw new Error(`Unsafe ${label}: ${value}`); return value; };
@@ -141,7 +142,6 @@ export function renderProgress(ledger) {
 // record: false only judges (the `receive` gate, while the worker can still repair); nothing is written.
 export async function recordTicketFinish({ root, planSetId, input, raw, executionId, record = true }) {
   const { evaluateChecklist, ticketDecision } = await import('./ticket-checklist.mjs');
-  const { receiptPaths } = await import('./ticket-batch.mjs');
   const { readScope } = await import('./read-scope.mjs');
   const assigned = input.context?.plan_ids || [input.context?.plan_id].filter(Boolean);
   const success = raw.status === 'completed' && raw.code === 'OK';
@@ -162,7 +162,7 @@ export async function recordTicketFinish({ root, planSetId, input, raw, executio
     try { landed = landedPaths({ root, planSetId, ticketId: planId }); changedPaths = [...changedPaths, ...landed]; } catch { /* no ledger */ }
     const deferred = deferredList.find((entry) => entry?.ticket === planId);
     const items = completed || !deferred ? await evaluateChecklist({ root, planSetId, planId, progress: raw.result?.ticket_progress, changedPaths, earlierPaths: committedPaths({ root, planSetId, ticketId: planId }), ownModules, claimed: completed }).catch(() => []) : [];
-    const decision = ticketDecision({ ticket: planId, completed, deferred, items });
+    const decision = { ...ticketDecision({ ticket: planId, completed, deferred, items }), changed_paths: [...new Set(changedPaths)] };
     decisions.push(decision);
     if (!record) continue;
     try {
@@ -207,11 +207,29 @@ export function completeTicket({ root, planSetId, ticketId }) {
 }
 
 // Batch gate: files that only a not-completed assigned ticket changed must not ride in the commit request (shared files are fine).
-export function foreignTicketPaths(root, planSetId, assigned, completedIds, requested) {
+export function foreignTicketPaths(root, planSetId, assigned, completedIds, requested, decisions = null) {
   const asked = new Set(Array.isArray(requested) ? requested : []);
   const done = new Set(completedIds || []);
-  const changed = (ticket) => { try { return readLedger({ root, planSetId, ticketId: ticket })?.changed_paths || []; } catch { return []; } };
+  const changed = (ticket) => { const judged = decisions?.find((decision) => decision.ticket === ticket)?.changed_paths; if (judged) return judged; try { return readLedger({ root, planSetId, ticketId: ticket })?.changed_paths || []; } catch { return []; } };
   const owned = new Set((assigned || []).filter((ticket) => done.has(ticket)).flatMap(changed));
   return (assigned || []).filter((ticket) => !done.has(ticket))
     .map((ticket) => ({ ticket, paths: changed(ticket).filter((path) => asked.has(path) && !owned.has(path)) })).filter((entry) => entry.paths.length);
+}
+
+// Batch gate shared by `receive` (the worker can still repair) and `finish`: completed_plan_ids and commit_request must name
+// the same integrated work. Returns { gate, errors, instruction } or null.
+export function ticketBatchRejection({ root, input, raw, decisions = null }) {
+  const planIds = input.context.plan_ids, planSetId = input.context.plan_set_id;
+  const done = raw.result?.completed_plan_ids || [], paths = raw.result?.commit_request?.paths;
+  const reject = (code, message, instruction) => ({ gate: 'ticket_batch_check', errors: [{ code, message }], ...(instruction ? { instruction } : {}) });
+  if ((!done.length && !raw.result?.deferred_tickets?.length) || done.some((plan) => !planIds.includes(plan))) return reject('COMPLETED_PLAN_IDS_INVALID', `result.completed_plan_ids must list the integrated tickets out of ${planIds.join(', ')}`);
+  let uncommitted = uncommittedBatchPlans(root, planSetId, done, paths);
+  // A batch of one without a commit_request (its code already landed, or its BIZ items pass) is judged by the single-ticket credit.
+  if (planIds.length === 1 && !raw.result?.commit_request) uncommitted = uncommitted.filter((planId) => receiptPaths(root, planSetId, planId));
+  const foreign = foreignTicketPaths(root, planSetId, planIds, done, paths, decisions);
+  if (foreign.length) return reject('FOREIGN_TICKET_PATHS', `commit_request.paths holds files that only tickets outside completed_plan_ids changed: ${foreign.map(({ ticket, paths: list }) => `${ticket} -> ${list.join(', ')}`).join('; ')}`,
+    'List each such ticket in result.completed_plan_ids with its checklist evidence in ticket_progress, or remove its paths from commit_request.paths (its work stays in its ticket worktree and checkpoint). Then submit again.');
+  if (uncommitted.length) return reject('TICKET_CHANGES_NOT_REQUESTED', `Changes of these tickets are not all in commit_request.paths, or the ticket was not integrated: ${uncommitted.join(', ')}`,
+    'Integrate each completed ticket with harness-ticket-integrate.mjs and list every path it reported in result.commit_request.paths, or remove the ticket from result.completed_plan_ids. Then submit again.');
+  return null;
 }

@@ -192,6 +192,10 @@ test('a tactical-code worker that gives up or leaves items open is sent back at 
   assert.match(open.out.why, /tests\/x\.py/);
   assert.equal(existsSync(join(workspace, '.io/runtime/tickets', planSetId, 'auth-visitor-check.json')), false, 'receive only judges');
 
+  const short = receive(envelope('completed', 'OK', { ...claim, commit_request: { message: 'auth', paths: integrated.paths.slice(1) } }));
+  assert.equal(short.status, 1, JSON.stringify(short.out));
+  assert.equal(short.out.gate, 'ticket_batch_check');
+
   const good = receive(envelope('completed', 'OK', claim));
   assert.equal(good.status, 0, JSON.stringify(good.out));
   assert.equal(JSON.parse(flow.finishStage(begun).stdout).status, 'completed');
