@@ -83,4 +83,12 @@ test('an Application Service the design defines is not a gap to hand back; an un
   assert.match((await errors(['AS-02']))[0].expected, /already defines AS-02[\s\S]*decided in tickets\.json/);
   await writeFile(join(root, 'docs/specs/set/tactical-design.md'), `${DESIGN}\nAS-01 calls VisitorPort.\n`);
   assert.equal(await errors(['VisitorPort']), null);
+  // beside the rule it contradicts, or in a finding a reviewer gave to the design, the service names a real gap
+  assert.equal(await errors(['AS-02', 'VisitorPort']), null);
+  await review(root, 'revise', '[BUILDABLE] owner_stage: tactical-design; AS-02 step 1 refuses what step 4 records');
+  assert.equal(await errors(['AS-02']), null);
+  assert.match((await errors(['AS-01']))[0].expected, /already defines AS-01/);
+  const note = await openPlanWorkNote({ root, planSetId: 'set' });
+  assert.match(note, /only a design stage can settle what is left[\s\S]*Findings the reviewers gave to a design stage[\s\S]*AS-02 step 1/);
+  assert.doesNotMatch(note, /Start by editing/);
 });
