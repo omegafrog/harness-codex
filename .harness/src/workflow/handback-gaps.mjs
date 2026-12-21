@@ -1,0 +1,42 @@
+import { readSkillSessionJson } from './stage-runtime.mjs';
+
+// Findings another ticket handed back to this one, one item per finding: [{ id: 'gap:1', text }]. The ticket was completed
+// before, so its ledger says "done" for everything; these findings are what that completion missed.
+export function handbackFindings(blocked, ownerId) {
+  const result = blocked?.result && typeof blocked.result === 'object' ? blocked.result : blocked;
+  const list = (value) => (Array.isArray(value) ? value : []);
+  const own = result?.owner_ticket === ownerId ? [result.dependency_gap] : [];
+  const others = list(result?.other_dependency_gaps).filter((entry) => entry?.owner_ticket === ownerId).map((entry) => entry.gap);
+  const named = [...own, ...others].filter((text) => typeof text === 'string' && text.trim());
+  const texts = named.length ? named : list(result?.deferred_tickets).filter((entry) => entry?.owner_ticket === ownerId).map((entry) => entry.dependency_gap);
+  // A report names several findings in one text: one per line or sentence. `Type.method` has no space after its dot.
+  const findings = texts.filter((text) => typeof text === 'string')
+    .flatMap((text) => text.trim().replace(new RegExp(`^${ownerId}\\s*:\\s*`), '').split(/\n+|(?<=[.!?。])\s+/))
+    .map((text) => text.replace(/^[-*\d.)\s]+(?=\S)/, '').trim()).filter(Boolean);
+  return [...new Set(findings)].map((text, index) => ({ id: `gap:${index + 1}`, text }));
+}
+
+// Reads them from the blocked result this rerun was opened for; [] when there is none or it cannot be read.
+export async function readHandbackFindings({ root, input, ownerId }) {
+  const ref = (input.input_refs || []).filter((item) => item.kind === 'dependency_gap_result').at(-1);
+  if (!ref) return [];
+  const directory = ref.base === 'control_session' ? input.context?.control_session_directory || input.session_directory : input.session_directory;
+  const blocked = await readSkillSessionJson({ root, session_directory: directory, path: ref.path }).catch(() => null);
+  return handbackFindings(blocked, ownerId);
+}
+
+const TEST_FILE = /(?:^|\/)(?:tests?|__tests__|specs?)\/|(?:^|\/)test_[^/]*$|[._-](?:test|spec)s?\.[^/]+$|(?:Test|Tests|Spec|IT)\.[^/.]+$/;
+
+// A finding is settled by a test this run wrote or changed. "Already implemented" was once claimed for findings the code did
+// not meet, with every existing test green; when the code really does meet one, a test that shows it is still cheap.
+export function evaluateFindings({ findings = [], reports = [], changedPaths = [] }) {
+  const changed = new Set(changedPaths);
+  return findings.map(({ id, text }) => {
+    const report = reports.find((entry) => entry.item === id);
+    const files = report?.state === 'done' && Array.isArray(report.files) ? report.files : [];
+    if (files.some((file) => TEST_FILE.test(file) && changed.has(file))) return { id, kind: 'gap', state: 'done', evidence: files.join(', ') };
+    const why = report?.state === 'remaining' ? `reported remaining by the worker${report.notes ? `: ${report.notes}` : ''}`
+      : files.length ? 'none of the reported files is a test this run wrote or changed' : 'not reported';
+    return { id, kind: 'gap', state: 'remaining', missing: `${text} — ${why}; fix it and report item ${id} done with the changed source files and the test of this run that shows it` };
+  });
+}

@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { namedTests, testFileProblems } from './ticket-test-check.mjs';
+import { evaluateFindings } from './handback-gaps.mjs';
 import { missingNameSettled, missingTicketMethods, noteWords } from './ticket-names.mjs';
 import { readTicketsJson } from './tickets-json.mjs';
 
@@ -52,7 +53,7 @@ export async function ticketChecklist({ root, planSetId, planId }) {
 // Evidence of an `as` item is only what the worker names for that item: a change somewhere in the ticket's modules once
 // completed five Application Services with one unrelated file. earlierPaths: files of the ticket's earlier commits, so a rerun
 // after a document change can name the code that already does the job. What the worker itself reports as remaining stays remaining.
-export async function evaluateChecklist({ root, planSetId, planId, progress = [], changedPaths = [], earlierPaths = [], ownModules = null, claimed = true }) {
+export async function evaluateChecklist({ root, planSetId, planId, progress = [], changedPaths = [], earlierPaths = [], ownModules = null, claimed = true, findings = [], thisRunPaths = changedPaths }) {
   const { items } = await ticketChecklist({ root, planSetId, planId });
   const reports = (Array.isArray(progress) ? progress : []).filter((entry) => entry?.ticket === planId);
   const open = new Map(reports.filter((entry) => entry.state === 'remaining').map((entry) => [entry.item, entry]));
@@ -75,7 +76,8 @@ export async function evaluateChecklist({ root, planSetId, planId, progress = []
     if (ownModules?.length && !files.some((file) => ownModules.some((module) => inside(file, module) || moduleOf(file) === moduleOf(module)))) return { ...item, state: 'remaining', missing: `reported files outside the ticket's own modules: ${files.join(', ')}` };
     return { ...item, state: 'done', evidence: files.join(', ') };
   });
-  const listed = new Set(items.map((item) => item.id));
+  evaluated.push(...evaluateFindings({ findings, reports, changedPaths: thisRunPaths }));
+  const listed = new Set([...items, ...evaluated].map((item) => item.id));
   for (const [id, entry] of open) if (!listed.has(id)) evaluated.push({ id, kind: 'reported', state: 'remaining', missing: reportedOpen(entry) });
   if (claimed) {
     const ticketPath = join(root, 'docs/plans', planSetId, `${planId}.md`);

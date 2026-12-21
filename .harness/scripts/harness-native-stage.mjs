@@ -885,7 +885,7 @@ try {
     if (input.skill === 'tactical-code' && input.context?.required_commit && !raw.result?.commit_request && !(raw.status === 'completed' && raw.code === 'OK')) {
       const { misattributedHandback } = await import('../../.harness/src/workflow/stage-reopen.mjs');
       const wrong = await misattributedHandback({ root, input }).catch(() => null);
-      if (wrong) raw = { ...raw, status: 'completed', code: 'OK', result: { ...raw.result, summary: `${wrong.feedback} (settled by the runner; worker reported ${raw.status}/${raw.code}: ${String(raw.result?.summary || '').slice(0, 600)})`, questions: [], commit_request: null, owner_stage: null, owner_ticket: null, dependency_gap: null, ...(raw.result && 'missing_contracts' in raw.result ? { missing_contracts: [] } : {}), ...(raw.result && 'other_dependency_gaps' in raw.result ? { other_dependency_gaps: [] } : {}) } };
+      if (wrong) raw = { ...raw, status: 'completed', code: 'OK', result: { ...raw.result, summary: `${wrong.feedback} (settled by the runner; worker reported ${raw.status}/${raw.code}: ${String(raw.result?.summary || '').slice(0, 600)})`, questions: [], commit_request: null, owner_stage: null, owner_ticket: null, dependency_gap: null, ...(input.context.plan_ids ? { completed_plan_ids: input.context.plan_ids } : {}), ...(raw.result && 'missing_contracts' in raw.result ? { missing_contracts: [] } : {}), ...(raw.result && 'other_dependency_gaps' in raw.result ? { other_dependency_gaps: [] } : {}) } };
       if (wrong) await writeFile(paths.files.raw, `${JSON.stringify(raw, null, 2)}\n`);
     }
     // Codex runs the SubagentStop hook before it appends the worker's task_complete, so the hook-time attestation of every
@@ -1133,7 +1133,7 @@ try {
             const shas = [...new Set(landed.map((path) => spawnSync('git', ['log', '-1', '--format=%H', 'HEAD', '--', path], { cwd: root, encoding: 'utf8' }).stdout.trim()).filter(Boolean))];
             landedCredit = { message: `tactical-code: ${planSetId}/${ticketId}`, body: `Credits ${ticketId}: its changes already landed in ${shas.join(', ')}` };
           }
-        } else if (landed.length && decision && !decision.ok) {
+        } else if (landed.length && decision && !decision.ok && !input.context.handback_findings) {
           // The ticket's work is already committed; what is missing is the checklist evidence, not a commit.
           const { checklistRejection } = await import('../../.harness/src/workflow/ticket-checklist.mjs');
           const { message, instruction } = checklistRejection([decision]);

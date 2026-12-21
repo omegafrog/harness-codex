@@ -124,7 +124,9 @@ export function dropCheckpoint({ root, planSetId, ticketId, worktree = root }) {
 }
 
 // Compact "Progress so far" text for a ticket handoff or assignment; '' without a ledger entry worth showing.
-export function renderProgress(ledger) {
+// reopened: the ticket's document changed or another ticket handed findings back, so what was done before proves nothing now.
+export function renderProgress(ledger, { reopened = false } = {}) {
+  if (ledger && reopened) ledger = { ...ledger, items: (ledger.items || []).filter((item) => item.state !== 'done'), notes: (ledger.notes || []).filter((note) => note.state !== 'done') };
   if (!ledger || (!ledger.items?.length && !ledger.notes?.length && !ledger.restored_paths?.length && !ledger.checkpoint_conflicts?.length)) return '';
   const done = (ledger.items || []).filter((item) => item.state === 'done').map((item) => item.id);
   const remaining = (ledger.items || []).filter((item) => item.state !== 'done');
@@ -148,6 +150,9 @@ export async function recordTicketFinish({ root, planSetId, input, raw, executio
   const completedIds = success ? (input.context?.plan_ids ? (raw.result?.completed_plan_ids || []) : assigned) : [];
   const deferredList = Array.isArray(raw.result?.deferred_tickets) ? raw.result.deferred_tickets : [];
   const decisions = [];
+  let findings = input.context?.handback_findings || {};
+  // Findings about contracts the ticket never owned go to the blocked ticket instead (settled by the finish gate).
+  if (Object.keys(findings).length && !raw.result?.commit_request && await (await import('./stage-reopen.mjs')).misattributedHandback({ root, input }).catch(() => null)) findings = {};
   for (const planId of assigned) {
     const completed = completedIds.includes(planId);
     const worktree = input.context?.ticket_worktrees?.[planId];
@@ -158,10 +163,11 @@ export async function recordTicketFinish({ root, planSetId, input, raw, executio
     let changedPaths = [...requested, ...receipts];
     if (hasWorktree) { try { changedPaths = [...changedPaths, ...statusPaths(worktree)]; } catch { /* worktree unreadable */ } }
     else if (!input.context?.plan_ids && ownModules?.length) { try { changedPaths = [...changedPaths, ...statusPaths(root, ownModules)]; } catch { /* no status */ } }
+    const thisRun = [...changedPaths];
     let landed = [];
     try { landed = landedPaths({ root, planSetId, ticketId: planId }); changedPaths = [...changedPaths, ...landed]; } catch { /* no ledger */ }
     const deferred = deferredList.find((entry) => entry?.ticket === planId);
-    const items = completed || !deferred ? await evaluateChecklist({ root, planSetId, planId, progress: raw.result?.ticket_progress, changedPaths, earlierPaths: committedPaths({ root, planSetId, ticketId: planId }), ownModules, claimed: completed }).catch(() => []) : [];
+    const items = completed || !deferred ? await evaluateChecklist({ root, planSetId, planId, progress: raw.result?.ticket_progress, changedPaths, earlierPaths: committedPaths({ root, planSetId, ticketId: planId }), ownModules, claimed: completed, findings: findings[planId], thisRunPaths: thisRun }).catch(() => []) : [];
     const decision = { ...ticketDecision({ ticket: planId, completed, deferred, items }), changed_paths: [...new Set(changedPaths)] };
     decisions.push(decision);
     if (!record) continue;

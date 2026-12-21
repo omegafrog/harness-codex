@@ -178,8 +178,11 @@ test('a blocked ticket hands a code gap back to a completed dependency ticket, w
   for (const [name, content] of [['plans.md', INDEX], ['auth-visitor-check.md', TICKET('방문자 확인', '인증', 'BIZ-01', 'INV-01') + '\nVisitorContract\n'], ['post-write.md', TICKET('게시글 작성', '커뮤니티', 'BIZ-02', 'INV-02', 'auth-visitor-check')]]) await writeFile(join(workspace, plans, name), content);
   treeGit('add', 'docs');
   treeGit('commit', '-qm', 'tickets fixture');
-  const commitOwner = async (run, version) => {
-    await submitStage(run, { files: { 'src/auth.mjs': `export const visitor = () => ${version};\n` }, commit_request: { message: `auth ${version}`, paths: ['src/auth.mjs'] } });
+  // Every version also changes the test that shows it, as a handed-back finding requires.
+  const ownerChange = (version, ticket_progress = []) => ({ files: { 'src/auth.mjs': `export const visitor = () => ${version};\n`, 'test/auth.test.mjs': `test('v${version}', () => {});\n` }, commit_request: { message: `auth ${version}`, paths: ['src/auth.mjs', 'test/auth.test.mjs'] }, resultExtra: { ticket_progress } });
+  const settled = [{ ticket: 'auth-visitor-check', item: 'gap:1', state: 'done', files: ['src/auth.mjs', 'test/auth.test.mjs'] }];
+  const commitOwner = async (run, version, integrated = false) => {
+    await submitStage(run, integrated ? { ...ownerChange(version, settled), files: {} } : ownerChange(version, settled));
     const done = finishStage(run);
     assert.equal(JSON.parse(done.stdout).status, 'completed', done.stdout);
   };
@@ -209,13 +212,25 @@ test('a blocked ticket hands a code gap back to a completed dependency ticket, w
     const rerun = await reopen(await blockPostWrite());
     const { context } = rerun.prepared.input;
     assert.equal(context.plan_id, 'auth-visitor-check');
-    assert.equal(context.plan_ids, undefined);
+    assert.deepEqual(context.plan_ids, ['auth-visitor-check'], 'a handed-back ticket runs as a batch of one, with an implementer');
+    assert.equal(context.required_commit, 'auth-visitor-check');
+    assert.deepEqual(context.handback_findings, { 'auth-visitor-check': [{ id: 'gap:1', text: 'visitor contract is missing' }] });
+    const handoff = await readFile(context.ticket_handoffs['auth-visitor-check'], 'utf8');
+    assert.match(handoff, /^# Ticket auth-visitor-check\n\n## Why this ticket came back[^]*?- gap:1: visitor contract is missing\n/);
+    assert.doesNotMatch(handoff, /do not redo/);
     assert.equal(context.reopen.blocked_plan_id, 'post-write');
     await submitStage(rerun, {});
     const empty = finishStage(rerun);
     assert.notEqual(empty.status, 0, empty.stdout);
     assert.match(empty.stdout, /TICKET_NOT_COMMITTED/);
-    await commitOwner(rerun, version);
+    assert.doesNotMatch(empty.stdout, /do not rewrite it/);
+    if (version === 2) {
+      await submitStage(rerun, ownerChange(version));
+      const unreported = finishStage(rerun);
+      assert.notEqual(unreported.status, 0, unreported.stdout);
+      assert.match(unreported.stdout, /gap:1[^]*visitor contract is missing/, 'a commit alone does not settle the finding');
+    }
+    await commitOwner(rerun, version, version === 2);
   }
   const third = await blockPostWrite();
   await assert.rejects(async () => reopen(third), /handed back to tactical-code:auth-visitor-check 2 times/);

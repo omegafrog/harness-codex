@@ -1101,7 +1101,12 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   if (requirementsRevision && revisionDirectives) input.context.revision_directives = revisionDirectives;
   // The ticket rerun must commit, also when it is resumed after ending unfinished.
   const requiredCommit = reopenPlan?.owner_ticket || (stageId === 'tactical-code' && previousContext?.required_commit === planId && !(previous?.status === 'completed' && previous.code === 'OK') ? planId : null);
-  if (requiredCommit) input.context.required_commit = requiredCommit;
+  if (requiredCommit) {
+    input.context.required_commit = requiredCommit;
+    const { readHandbackFindings } = await import('./handback-gaps.mjs');
+    const findings = await readHandbackFindings({ root, input, ownerId: requiredCommit });
+    if (findings.length) input.context.handback_findings = { [requiredCommit]: findings };
+  }
   if (staleMark) {
     input.context.revalidation_mark = staleMark.reopened_for;
     if (staleMark.reason === 'user_revision') input_refs.push({ base: 'session', path: `runtime/executions/${staleMark.reopened_for}/feedback.json`, kind: 'upstream_user_revision' });
@@ -1135,8 +1140,8 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   }
   // An ordinary single ticket runs as a batch of one, so a ticket_implementer sub-agent writes its code in a ticket worktree.
   // A ticket rerun after its document changed (ticket_refresh) too: run alone on the stage tier, such workers ended after a minute without the work.
-  // Single-ticket semantics stay for: a frontend ticket and a handback/owner rerun (required_commit).
-  if (stageId === 'tactical-code' && planId && plan_set_id && !batch.length && stage.skill === 'tactical-code' && !isFrontendTicket && !requiredCommit && !reopenPlan?.owner_ticket) batch = [planId];
+  // A handback/owner rerun (required_commit) too: alone, such workers gave up or claimed the existing code. Only a frontend ticket stays single.
+  if (stageId === 'tactical-code' && planId && plan_set_id && !batch.length && stage.skill === 'tactical-code' && !isFrontendTicket) batch = [planId];
   if (batch.length) {
     input.context.plan_ids = batch;
     input.context.ticket_worktrees = ticketWorktreePaths(root, execution_id, batch);

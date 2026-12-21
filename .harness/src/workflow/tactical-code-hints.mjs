@@ -120,8 +120,7 @@ export async function addTacticalCodeHints({ root, state, context, planSetId, ba
     const progress = {};
     for (const planId of ids) {
       const ledger = planId ? readLedger({ root, planSetId, ticketId: planId }) : null;
-      // Items finished before the ticket document changed say nothing about the changed document.
-      const text = renderProgress(ledger && context.ticket_refresh?.[planId] ? { ...ledger, items: (ledger.items || []).filter((item) => item.state !== 'done') } : ledger);
+      const text = renderProgress(ledger, { reopened: Boolean(context.ticket_refresh?.[planId] || context.handback_findings?.[planId]) });
       if (text) progress[planId] = text;
     }
     if (Object.keys(progress).length) { context.ticket_progress_so_far = progress; if (!batch.length) context.ticket_progress_so_far = progress[ids[0]]; }
@@ -149,6 +148,10 @@ async function writeTicketHandoffs({ root, context, planSetId, executionId, ids,
     const lines = [
       `# Ticket ${planId}`,
       '',
+      ...(context.handback_findings?.[planId] ? ['## Why this ticket came back: fix these first',
+        'The ticket was completed before, and a ticket that builds on it found the code wrong or incomplete here. Existing tests pass without showing it. Keep the existing code, check each finding against the ticket, the design documents and the code, fix it, and write or change a test that fails without the fix. "Already implemented" needs such a test too.',
+        ...context.handback_findings[planId].map(({ id, text }) => `- ${id}: ${text}`),
+        'In your report give, for each id, the changed source files and that test.', ''] : []),
       `- Change code and tests only in your worktree: ${worktree}`,
       `- Ticket (read it whole first): ${join(worktree, 'docs/plans', planSetId, `${planId}.md`)}`,
       `- Design and implementation documents: ${join(worktree, 'docs/implementation', planSetId)}/ and ${join(worktree, 'docs/specs', planSetId)}/`,

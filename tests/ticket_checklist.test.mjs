@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { ticketChecklist, evaluateChecklist, ticketDecision, checklistRejection } from '../.harness/src/workflow/ticket-checklist.mjs';
+import { handbackFindings } from '../.harness/src/workflow/handback-gaps.mjs';
 
 const TICKET = `# T1\n\n## 소유 규칙과 검증\n\n| 규칙 | 검증 테스트 |\n|---|---|\n| INV-1 | \`tests/a.test.mjs\` — runsA |\n\nAS-7 와 AS-8 를 구현한다.\n`;
 
@@ -107,4 +108,30 @@ test('a method the ticket names must exist in the code, or be reported under its
   assert.deepEqual(await missing(report('rag-later가 구현한다', [])), []);
   writeFileSync(join(root, 'src/b.mjs'), 'readPages();\n');
   assert.deepEqual(await missing(), []);
+});
+
+test('handed-back findings come from the blocked result: its own gap, or the entries naming this owner', () => {
+  const blocked = { result: { owner_ticket: 'idx', dependency_gap: 'idx: Service.prepare rejects a draft. The version is a number.\n- No failure reason is stored.', other_dependency_gaps: [{ owner_ticket: 'other', gap: 'not mine' }] } };
+  assert.deepEqual(handbackFindings(blocked, 'idx'), [
+    { id: 'gap:1', text: 'Service.prepare rejects a draft.' },
+    { id: 'gap:2', text: 'The version is a number.' },
+    { id: 'gap:3', text: 'No failure reason is stored.' },
+  ]);
+  assert.deepEqual(handbackFindings(blocked, 'other'), [{ id: 'gap:1', text: 'not mine' }]);
+  assert.deepEqual(handbackFindings(blocked, 'nobody'), []);
+  assert.deepEqual(handbackFindings(null, 'idx'), []);
+});
+
+test('a handed-back finding needs its own report with a test this run changed', async () => {
+  const root = fixture({ tickets: [{ id: 'T1', application_services: [], done_when: [] }] });
+  const findings = [{ id: 'gap:1', text: 'prepare rejects a draft' }];
+  const gap = async (report, thisRunPaths) => (await evaluateChecklist({ ...base(root), findings, progress: report ? [{ ticket: 'T1', item: 'gap:1', ...report }] : [], changedPaths: ['src/a.mjs', 'tests/a.test.mjs'], thisRunPaths })).filter((i) => i.id === 'gap:1');
+  const both = { state: 'done', files: ['src/a.mjs', 'tests/a.test.mjs'] };
+  assert.equal((await gap(both, ['src/a.mjs', 'tests/a.test.mjs']))[0].state, 'done');
+  assert.match((await gap(null, []))[0].missing, /prepare rejects a draft — not reported/);
+  assert.equal((await gap({ ...both, notes: 'already implemented' }, []))[0].state, 'remaining', 'files of an earlier run prove nothing');
+  assert.equal((await gap({ state: 'done', files: ['src/a.mjs'] }, ['src/a.mjs']))[0].state, 'remaining', 'no test');
+  const open = await gap({ state: 'remaining', files: [], notes: 'no time' }, []);
+  assert.equal(open.length, 1);
+  assert.match(open[0].missing, /no time/);
 });
