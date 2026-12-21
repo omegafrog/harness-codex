@@ -804,7 +804,10 @@ try {
         const { ticketOwnerErrors } = await import('../../.harness/src/workflow/stage-reopen.mjs');
         // A blocked result that names an owner may set files aside when it is judged, so only `finish` judges it.
         const givesUp = submitted.status === 'failed' || (submitted.status === 'blocked' && !submitted.result?.owner_stage && !submitted.result?.owner_ticket);
+        const { environmentBlockRejection } = await import('../../.harness/src/workflow/test-commands.mjs');
+        const environment = environmentBlockRejection({ root, raw: submitted });
         let errors = givesUp ? await ticketOwnerErrors({ root, input, raw: submitted }) : null, gate = 'ticket_own_work_check', why = errors?.map((error) => error.expected).join('; ');
+        if (environment) { errors = [{ path: '$.result.test_runs', rule: 'dependency', expected: environment.message, value: null, message: environment.message }]; gate = environment.gate; why = `${environment.message}. ${environment.instruction}`; }
         if (!errors && submitted.status === 'completed' && submitted.code === 'OK') {
           const { recordTicketFinish, ticketBatchRejection } = await import('../../.harness/src/workflow/ticket-ledger.mjs');
           const { checklistRejection } = await import('../../.harness/src/workflow/ticket-checklist.mjs');
@@ -824,6 +827,17 @@ try {
           process.exit(1);
         }
       }
+      if (input.skill === 'interface' && planSetId) {
+        const { documentedCommandRejection } = await import('../../.harness/src/workflow/test-commands.mjs');
+        const technology = await readFile(join(root, 'docs/implementation', planSetId, 'technology.md'), 'utf8').catch(() => '');
+        const rejected = documentedCommandRejection({ technology, raw: JSON.parse(text) });
+        if (rejected) {
+          const rejection = formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose, errors: [{ path: '$.result.test_runs', rule: 'dependency', expected: rejected.message, value: null, message: rejected.message }] });
+          const why = `${rejected.message}. ${rejected.instruction}`;
+          process.stdout.write(`${JSON.stringify({ ...rejection, gate: rejected.gate, why, next: [why, rejection.receive_command].filter(Boolean) })}\n`);
+          process.exit(1);
+        }
+      }
       await assertWorkspaceTarget(session, paths.refs.raw);
       const file = await open(paths.files.raw, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
       try {
@@ -832,6 +846,7 @@ try {
         await file.truncate(0);
         await file.writeFile(text);
       } finally { await file.close(); }
+      if (['tactical-code', 'interface'].includes(input.skill)) try { (await import('../../.harness/src/workflow/test-commands.mjs')).recordTestCommands({ root, executionId: id, raw: JSON.parse(text) }); } catch { /* a hint for later workers */ }
       process.stdout.write(`${JSON.stringify({ status: 'received', execution_id: id, ...(source || {}) })}\n`);
       process.exit(0);
     }

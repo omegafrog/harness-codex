@@ -534,6 +534,19 @@
         }
       }
     },
+    "test_runs": {
+      "type": "array",
+      "description": "tactical-code and interface only: each test command you ran, exactly as typed from the workspace root. passed or failed: it ran. not_runnable: the environment did not let it start, with the error in notes. The runner hands commands that ran to the next worker.",
+      "items": {
+        "type": "object",
+        "required": ["command", "outcome"],
+        "properties": {
+          "command": { "type": "string" },
+          "outcome": { "type": "string", "enum": ["passed", "failed", "not_runnable"] },
+          "notes": { "type": "string" }
+        }
+      }
+    },
     "deferred_tickets": {
       "type": "array",
       "description": "tactical-code only, optional: tickets of the assignment left undone because of a blocker outside the assignment. Name owner_stage, owner_ticket or dependency_gap. A sub-agent's report that it stopped is not a blocker.",

@@ -87,6 +87,12 @@ export async function addTacticalCodeHints({ root, state, context, planSetId, ba
     context.prior_code_research = batch.length ? per : per[ids[0]];
     context.prior_code_research_note = PRIOR_RESEARCH_NOTE;
   }
+  const { knownTestCommands } = await import('./test-commands.mjs');
+  const commands = knownTestCommands(root).map((entry) => entry.command);
+  if (commands.length) {
+    context.known_test_commands = commands;
+    context.known_test_commands_note = 'These commands ran in this workspace for earlier workers. Use them before any other way to run tests; a command that a ticket or design document names may not exist on this machine.';
+  }
   const brief = await helperBrief(root);
   if (brief) context.helper_brief = brief;
   try {
@@ -150,6 +156,7 @@ async function writeTicketHandoffs({ root, context, planSetId, executionId, ids,
       ...(pick(context.read_scope) ? ['', '## Read scope', 'This narrows where you search code; it never forbids the ticket, the documents listed above or any path the ticket names. When you must open a path outside it, open it and name it in your report.', '```json', JSON.stringify(pick(context.read_scope), null, 2), '```'] : []),
       ...(pick(context.prior_code_research) ? ['', '## Prior code research (unverified hints)', '```json', JSON.stringify(pick(context.prior_code_research), null, 2), '```'] : []),
       ...(context.ticket_progress_so_far?.[planId] ? ['', context.ticket_progress_so_far[planId]] : []),
+      ...(context.known_test_commands ? ['', '## Test commands that ran in the workspace', 'Use these first, adapted to your worktree path. Installed dependencies may exist only in the workspace root.', ...context.known_test_commands.map((command) => `- \`${command}\``)] : []),
       ...(brief ? ['', '## Rules', brief] : []),
       '',
       'Before you report, go through the whole ticket again: every Application Service, every method it names and every completion criterion. When done, report to the parent, per AS and criterion, the files that implement it, then the tests you ran with their results, and name everything you left undone. Never call the ticket completed while something is undone. Do not commit.',

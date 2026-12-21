@@ -175,6 +175,9 @@ test('a tactical-code worker that gives up or leaves items open is sent back at 
   const quit = receive(envelope('failed', 'EXECUTION_ERROR'));
   assert.equal(quit.status, 1, JSON.stringify(quit.out));
   assert.equal(quit.out.gate, 'ticket_own_work_check');
+  const noEnvironment = receive(envelope('blocked', 'ENVIRONMENT_UNAVAILABLE'));
+  assert.equal(noEnvironment.status, 1, JSON.stringify(noEnvironment.out));
+  assert.equal(noEnvironment.out.gate, 'environment_evidence_check');
   assert.equal(existsSync(output), false);
 
   const worktree = begun.prepared.input.context.ticket_worktrees['auth-visitor-check'];
@@ -196,8 +199,9 @@ test('a tactical-code worker that gives up or leaves items open is sent back at 
   assert.equal(short.status, 1, JSON.stringify(short.out));
   assert.equal(short.out.gate, 'ticket_batch_check');
 
-  const good = receive(envelope('completed', 'OK', claim));
+  const good = receive(envelope('completed', 'OK', { ...claim, test_runs: [{ command: 'node --test', outcome: 'passed' }] }));
   assert.equal(good.status, 0, JSON.stringify(good.out));
+  assert.equal(JSON.parse(await readFile(join(workspace, '.io/runtime/test-commands.json'), 'utf8'))[0].command, 'node --test');
   assert.equal(JSON.parse(flow.finishStage(begun).stdout).status, 'completed');
 
   // A run accepted before this rule existed: its own open item reopens the ticket without a change of its document.
