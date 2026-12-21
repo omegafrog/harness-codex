@@ -1,11 +1,12 @@
 // Per-ticket review of a plan set. The independent plan review reads one consolidated admission, which cannot carry every
 // ticket in full; plan_ticket_reviewer helpers each review a few tickets against the requirements and the tactical design,
-// and their results are kept per ticket so they carry across executions while a ticket and the design stay unchanged.
+// and their results are kept per ticket so they carry across executions while a ticket and the design lines about it stay unchanged.
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { sessionOutputPath } from './session-output.mjs';
+import { ticketCarry } from './plan-ticket-carry.mjs';
 import { documentLocations, locationsText, LOCATIONS_INSTRUCTION } from './id-locations.mjs';
 import { LEGACY_TACTICAL_DESIGN_DOCUMENT, TACTICAL_DESIGN_DOCUMENT } from './worktree-stages.mjs';
 
@@ -50,10 +51,14 @@ async function readResult(root, planSetId, ticket) {
 
 export async function ticketReviewStatus({ root, snapshot }) {
   const reviewed = []; const pending = []; const incomplete = {};
+  const carry = ticketCarry({ root, current: (path) => readFile(join(root, path), 'utf8') });
   for (const plan of [...snapshot.plans].sort((a, b) => byId(a.id, b.id))) {
     const result = await readResult(root, snapshot.plan_set_id, plan.id);
-    const current = result && sameMap(result.inputs, ticketInputs(snapshot, plan.id));
-    if (current && ['pass', 'revise'].includes(result.verdict)) reviewed.push({ ticket: plan.id, verdict: result.verdict, findings: result.findings ?? [], reviewer_id: result.reviewer_id ?? null, opinions: opinionsOf(result), revise_streak: streakOf(result) });
+    const inputs = ticketInputs(snapshot, plan.id);
+    const current = result && sameMap(result.inputs, inputs);
+    // Only a pass is carried over a design change: an open finding may be what the change settled.
+    const carried = !current && result?.verdict === 'pass' ? await carry({ plan, recorded: result.inputs, inputs }).catch(() => null) : null;
+    if (carried || (current && ['pass', 'revise'].includes(result.verdict))) reviewed.push({ ticket: plan.id, verdict: result.verdict, findings: result.findings ?? [], reviewer_id: result.reviewer_id ?? null, opinions: opinionsOf(result), revise_streak: streakOf(result), ...(carried ? { unrelated_changes: carried } : {}) });
     else { pending.push(plan.id); if (current && result.incomplete_count > 0) incomplete[plan.id] = result.incomplete_count; }
   }
   return { reviewed, pending, incomplete };
