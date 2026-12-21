@@ -15,6 +15,8 @@ export const RULE_SHARD_BYTES = 36000;
 export const MAX_RULE_CONFLICT_STREAK = 3;
 const MAX_INVALID = 3;
 const WHOLE_LINE = 700;
+// Raised when the review itself changes in a way that makes earlier results unreliable.
+const CHECK_VERSION = 2;
 const sha = (text) => createHash('sha256').update(text).digest('hex');
 const documentsOf = (planSetId) => ({ requirements: `docs/specs/${planSetId}/requirements.md`, design: `docs/specs/${planSetId}/tactical-design.md` });
 const mention = (id) => new RegExp(`(?<![A-Za-z0-9_-])${id}(?![A-Za-z0-9_])`, 'g');
@@ -55,6 +57,9 @@ export function designRules({ requirements, design }) {
   });
 }
 
+// R is the requirement; D<line> a design statement, with a suffix when one line has several.
+const statementKeys = (rule) => ['R', ...rule.statements.map((item, i) => { const n = rule.statements.slice(0, i).filter((other) => other.line === item.line).length; return `D${item.line}${n ? String.fromCharCode(97 + n) : ''}`; })];
+
 const ruleSize = (rule) => Buffer.byteLength(rule.requirement) + rule.statements.reduce((n, item) => n + Buffer.byteLength(item.text) + Buffer.byteLength(item.key) + 20, 0);
 export function ruleShards(rules) {
   const shards = []; let bytes = 0;
@@ -82,7 +87,7 @@ export async function designRuleStatus({ root, planSetId, executionId }) {
   const pending = []; const conflicts = [];
   for (const rule of loaded.rules) {
     const result = await readResult(root, planSetId, rule.id);
-    if (result?.digest !== rule.digest || (result.verdict === 'invalid' && result.invalid < MAX_INVALID)) pending.push(rule);
+    if (result?.digest !== rule.digest || (result.check ?? 1) < CHECK_VERSION && result.verdict === 'ok' || (result.verdict === 'invalid' && result.invalid < MAX_INVALID)) pending.push(rule);
     else if (result.verdict === 'conflict' && result.streak < MAX_RULE_CONFLICT_STREAK) conflicts.push({ rule, ...result });
   }
   return { ...loaded, pending, conflicts };
@@ -121,7 +126,7 @@ async function claimShard({ directory, agentId, shards, open }) {
 export async function startDesignRuleReview({ root, session, executionId, planSetId, agentId }) {
   const status = await designRuleStatus({ root, planSetId, executionId });
   const open = openRules(status);
-  if (!open.length) return { fields: { rule_ids: [], rule_digests: {} }, context: `No rule is waiting for a review, so do not review anything. End immediately and reply exactly ${JSON.stringify({ conflicts: [] })}` };
+  if (!open.length) return { fields: { rule_ids: [], rule_digests: {} }, context: `No rule is waiting for a review, so do not review anything. End immediately and reply exactly ${JSON.stringify({ rules: [], conflicts: [] })}` };
   const key = sha(JSON.stringify(status.rules.map((rule) => [rule.id, rule.digest]))).slice(0, 16);
   const directory = join(session, 'runtime/executions', executionId, 'design-rule-rounds');
   const shards = await roundShards(directory, `${key}.json`, () => ruleShards(open));
@@ -130,18 +135,23 @@ export async function startDesignRuleReview({ root, session, executionId, planSe
   const wanted = new Set(shards[number - 1].filter((id) => waiting.has(id)));
   const mine = status.rules.filter((rule) => wanted.has(rule.id));
   return {
-    fields: { rule_ids: mine.map((rule) => rule.id), rule_digests: Object.fromEntries(mine.map((rule) => [rule.id, rule.digest])), rule_shard: number, rule_shard_count: shards.length },
+    fields: { rule_ids: mine.map((rule) => rule.id), rule_digests: Object.fromEntries(mine.map((rule) => [rule.id, rule.digest])), rule_statements: Object.fromEntries(mine.map((rule) => [rule.id, statementKeys(rule)])), rule_shard: number, rule_shard_count: shards.length },
     context: designRuleAssignmentText({ rules: mine, paths: status.paths, number, count: shards.length }),
   };
 }
 
 export function designRuleAssignmentText({ rules, paths, number, count }) {
-  const body = rules.map((rule) => `## ${rule.id}\nrequirement (${paths.requirements}): ${rule.requirement}\n${rule.statements.map((item) => `- design line ${item.line}${item.key ? ` [${item.key}]` : ''}: ${item.text}`).join('\n')}`).join('\n\n');
+  const body = rules.map((rule) => {
+    const keys = statementKeys(rule);
+    return `## ${rule.id}\nR: ${rule.requirement}\n${rule.statements.map((item, i) => `${keys[i + 1]}${item.key ? ` [${item.key}]` : ''}: ${item.text}`).join('\n')}`;
+  }).join('\n\n');
   return `Harness assignment for this design_consistency_reviewer (it wins over the caller's prompt): rule check, share ${number} of ${count}. Rules: .harness/internal-skills/design-consistency-review/GUIDE.md, section "Rule check".\n`
-    + `Below is every place where ${paths.design} states each rule, copied verbatim. Judge only these rules and only from this text; open a cited line of the document only when an excerpt is cut where it matters. Do not search the repository.\n`
-    + 'For each rule compare the requirement with every design statement, and the design statements with each other: the same trigger, the same unit affected (for example a whole question or only one of its conditions), the same outcome (for example refused without a record, or recorded as failed), the same actor, order and numbers. '
-    + 'Report a conflict only when two statements cannot both be implemented. A statement that is shorter, worded differently or covers only part of the rule is not a conflict.\n'
-    + 'Return only {"conflicts":[...]} in the GUIDE\'s conflict shape, with every rule that has a conflict as its own entry and the rule id as its `id`; {"conflicts":[]} says that you compared every rule below and found none. Copy each `quote` verbatim from one line below, without the "design line" prefix.\n\n'
+    + `Below is, for each rule, its requirement (R, from ${paths.requirements}) and every place where ${paths.design} states it (D<line>), copied verbatim. Judge only these rules and only from this text; open a cited line only when an excerpt is cut where it matters. Do not search the repository.\n`
+    + 'Work rule by rule, in this order:\n'
+    + '1. `says`: for R and for every D statement, in a few words, what THAT statement alone literally says about the unit affected, the outcome, and any actor, order or number. "no claim" when it only names the rule.\n'
+    + '2. `differs`: every pair of statements whose notes give a different unit, outcome, actor, order or number for the same trigger, as "R/D12: whole question vs only one condition". "Only the failing condition" and "all conditions of the question" are different units. Look for differences first and do not explain them away here; [] when there is none. Different triggers (for example a search failure and a rerank failure) are not a pair.\n'
+    + '3. `verdict`: "conflict" when for any pair in `differs` an implementation that obeys one statement breaks the other; "same" only when every pair is a mere omission or wording.\n'
+    + 'Return only this JSON object: {"rules":[{"id":"EX-01","says":{"R":"...","D12":"..."},"differs":[],"verdict":"same"}],"conflicts":[...]}. `rules` has every rule below with every one of its keys; Harness hands a rule out again when one is missing. `conflicts` has one entry per rule with verdict "conflict", in the GUIDE\'s conflict shape with the rule id as its `id`; copy each `quote` verbatim from the text after the key, from one line.\n\n'
     + body;
 }
 
@@ -157,18 +167,35 @@ function verifiedConflict(conflict, texts) {
   return placed.length > 1 && placed.every(Boolean) && new Set(placed.map((item) => item.quote)).size > 1 ? { id: conflict.id, statements: placed } : null;
 }
 
+function parseRuleOutput(text, withRules) {
+  if (!withRules) return { rules: [], ...parseSweepOutput(text) };
+  try {
+    const { rules, conflicts } = JSON.parse(text);
+    if (Array.isArray(rules) && Array.isArray(conflicts)) return { ok: true, rules, conflicts };
+  } catch { /* unusable output */ }
+  return { ok: false, rules: [], conflicts: [] };
+}
+
 // SubagentStop: stores one result per assigned rule. Returns whether the output was usable.
 export async function recordDesignRuleReview({ root, planSetId, executionId, start, resultText, agentId }) {
   const ids = Array.isArray(start?.rule_ids) ? start.rule_ids : [];
   if (!ids.length) return false;
   const fenced = /^\s*```(?:json)?\s*\n([\s\S]*?)\n```\s*$/.exec(String(resultText ?? ''));
-  const parsed = parseSweepOutput(fenced ? fenced[1] : resultText);
+  const parsed = parseRuleOutput(fenced ? fenced[1] : resultText, Boolean(start.rule_statements));
   const { texts } = await loadDesignRules({ root, planSetId, executionId });
   const reported = parsed.ok ? parsed.conflicts : [];
   const conflicts = reported.map((item) => verifiedConflict(item, texts)).filter(Boolean);
   const dropped = reported.filter((item) => !verifiedConflict(item, texts));
   const ruleOf = (value) => ids.find((id) => mention(id).test(String(value ?? '')));
   const unusable = new Set(dropped.map((item) => ruleOf(item?.id)));
+  // "No conflict" counts only for a rule whose every statement the reviewer read out, and whose verdict agrees with `conflicts`.
+  if (start.rule_statements) {
+    const judged = new Map(parsed.rules.map((item) => [ruleOf(item?.id), item]));
+    for (const id of ids) {
+      const says = judged.get(id)?.says;
+      if (judged.get(id)?.verdict !== 'same' || !Array.isArray(judged.get(id).differs) || !start.rule_statements[id]?.every((key) => typeof says?.[key] === 'string' && says[key].trim())) unusable.add(id);
+    }
+  }
   for (const id of ids) {
     const existing = await readResult(root, planSetId, id);
     const digest = start.rule_digests[id];
@@ -178,7 +205,7 @@ export async function recordDesignRuleReview({ root, planSetId, executionId, sta
     if (verdict === 'invalid' && same && existing.verdict !== 'invalid') continue;
     const streak = verdict === 'ok' ? 0 : (existing?.streak ?? 0) + (verdict === 'conflict' && !(same && existing.verdict === 'conflict') ? 1 : 0);
     const value = {
-      id, digest, verdict, streak, conflicts: found, reviewer_id: agentId, execution_id: executionId, recorded_at: new Date().toISOString(),
+      id, digest, verdict, check: start.rule_statements ? CHECK_VERSION : 1, streak, conflicts: found, reviewer_id: agentId, execution_id: executionId, recorded_at: new Date().toISOString(),
       opinions: verdict === 'invalid' ? 0 : (same && existing.reviewer_id !== agentId ? (existing.opinions ?? 0) : 0) + 1,
       invalid: verdict === 'invalid' ? (same ? existing.invalid ?? 0 : 0) + 1 : 0,
     };

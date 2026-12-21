@@ -179,6 +179,12 @@ export async function consumerWorkflow(t, request, { provider = 'codex' } = {}) 
   const finishStage = ({ base }) => spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-native-stage.mjs'), 'finish', ...base], { cwd: workspace, encoding: 'utf8' });
 
   // The independent reviewers of tactical-data, as native hook events: the contract reviewer first, then the design consistency sweep on the same snapshot.
+  // In tactical-design the consistency reviewer judges the rules Harness assigned to it; the start record names them.
+  async function ruleVerdicts(executionId, reviewer) {
+    const log = await readFile(join(workspace, '.io/runtime/executions', executionId, 'subagents.jsonl'), 'utf8').catch(() => '');
+    const start = log.split('\n').filter(Boolean).map((line) => JSON.parse(line)).find((entry) => entry.agent_id === reviewer && entry.rule_statements);
+    return start ? { rules: Object.entries(start.rule_statements).map(([id, keys]) => ({ id, says: Object.fromEntries(keys.map((key) => [key, 'noted'])), differs: [], verdict: 'same' })) } : {};
+  }
   async function passDesignReviews(executionId, followups = []) {
     const reviews = [['tactical_contract_reviewer', { verdict: 'pass', findings: followups }], ['design_consistency_reviewer', { conflicts: [] }]];
     for (const [agentType, verdict] of reviews) {
@@ -187,6 +193,7 @@ export async function consumerWorkflow(t, request, { provider = 'codex' } = {}) 
       const transcript = join(sessions, `rollout-fixture-${reviewer}.jsonl`);
       await writeFile(transcript, JSON.stringify({ type: 'session_meta', payload: { id: reviewer, cwd: workspace, parent_thread_id: parent, source: { subagent: { thread_spawn: { parent_thread_id: parent, depth: 2, agent_role: agentType } } } } }) + '\n');
       for (const event of ['SubagentStart', 'SubagentStop']) {
+        if (event === 'SubagentStop' && agentType === 'design_consistency_reviewer') Object.assign(verdict, await ruleVerdicts(executionId, reviewer));
         const hook = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-agent-event.mjs')], { cwd: workspace, encoding: 'utf8', env: { ...process.env, HARNESS_STAGE_EXECUTION_ID: executionId, HARNESS_SESSION_DIR: join(workspace, '.io') }, input: JSON.stringify({ hook_event_name: event, session_id: 'fixture-review-session', agent_id: reviewer, agent_type: agentType, agent_transcript_path: transcript, cwd: workspace, ...(event === 'SubagentStop' ? { last_assistant_message: JSON.stringify(await reviewLedger(workspace, executionId, verdict)) } : {}) }) });
         assert.equal(hook.status, 0, hook.stderr);
       }

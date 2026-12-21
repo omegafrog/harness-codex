@@ -22,7 +22,8 @@ const setup = async (t, design = DESIGN) => {
 const ids = (rules) => rules.map((rule) => rule.id);
 const run = { planSetId: 'set', executionId: 'e1' };
 const start = (root, agentId, executionId = 'e1') => startDesignRuleReview({ root, session: join(root, '.io'), planSetId: 'set', executionId, agentId });
-const stop = (root, started, agentId, conflicts, executionId = 'e1') => recordDesignRuleReview({ root, planSetId: 'set', executionId, agentId, start: started.fields, resultText: typeof conflicts === 'string' ? conflicts : JSON.stringify({ conflicts }) });
+const notes = (started, conflicts) => Object.entries(started.fields.rule_statements).map(([id, keys]) => ({ id, says: Object.fromEntries(keys.map((key) => [key, 'noted'])), differs: [], verdict: conflicts.some((item) => item.id === id) ? 'conflict' : 'same' }));
+const stop = (root, started, agentId, conflicts, executionId = 'e1') => recordDesignRuleReview({ root, planSetId: 'set', executionId, agentId, start: started.fields, resultText: typeof conflicts === 'string' ? conflicts : JSON.stringify({ rules: notes(started, conflicts), conflicts }) });
 const statement = (quote) => ({ path: DESIGN_PATH, owner_stage: 'tactical-design', ref: 'row', quote });
 const EX11 = { id: 'EX-11', kind: 'contradiction', statements: [statement('only that question and condition is unavailable'), statement('every condition of the question is unavailable (EX-11)')], recorded_decision: null, user_decision_needed: false, options: [] };
 
@@ -132,4 +133,27 @@ test('quotes of documents that disagree give the finding to the design whatever 
   assert.equal(ownedFinding(finding('the whole question fails', 'every condition fails'), texts).owner_stage, 'tactical-data');
   assert.equal(ownedFinding(finding('only the condition fails', 'invented words here'), texts).owner_stage, undefined);
   assert.equal(ownedFinding(finding('only the condition fails', 'only the condition fails'), texts).owner_stage, undefined);
+});
+
+test('no conflict counts only for a rule whose every statement was read out', async (t) => {
+  const root = await setup(t);
+  const started = await start(root, 'a');
+  assert.deepEqual(started.fields.rule_statements['EX-11'], ['R', 'D3', 'D6']);
+  const rules = notes(started, []);
+  delete rules.find((rule) => rule.id === 'EX-11').says.D6;
+  rules.find((rule) => rule.id === 'EX-12').verdict = 'conflict';
+  await stop(root, started, 'a', JSON.stringify({ rules, conflicts: [] }));
+  assert.deepEqual(ids((await designRuleStatus({ root, ...run })).pending), ['EX-11', 'EX-12']);
+  await stop(root, await start(root, 'b'), 'b', JSON.stringify({ conflicts: [] }));
+  assert.deepEqual(ids((await designRuleStatus({ root, ...run })).pending), ['EX-11', 'EX-12'], 'an empty answer is no check');
+});
+
+test('a result of the earlier check form without notes is judged again unless it is a conflict', async (t) => {
+  const root = await setup(t);
+  const started = await start(root, 'a');
+  delete started.fields.rule_statements;
+  await recordDesignRuleReview({ root, ...run, agentId: 'a', start: started.fields, resultText: JSON.stringify({ conflicts: [EX11] }) });
+  const status = await designRuleStatus({ root, ...run });
+  assert.deepEqual(ids(status.pending), ['EX-12', 'INV-01']);
+  assert.deepEqual(status.conflicts.map((item) => item.rule.id), ['EX-11']);
 });
