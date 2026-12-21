@@ -1134,11 +1134,9 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     } catch { /* the GUIDE falls back to the binding command */ }
   }
   // An ordinary single ticket runs as a batch of one, so a ticket_implementer sub-agent writes its code in a ticket worktree.
-  // Single-ticket semantics stay for: a frontend ticket, a handback/owner rerun (required_commit), and an update-forward run (ticket_refresh).
-  if (stageId === 'tactical-code' && planId && plan_set_id && !batch.length && stage.skill === 'tactical-code' && !isFrontendTicket && !requiredCommit && !reopenPlan?.owner_ticket) {
-    const readiness = await ticketReadiness({ root, planSetId: plan_set_id }).catch(() => []);
-    if (!readiness.find((ticket) => ticket.plan_id === planId)?.refresh) batch = [planId];
-  }
+  // A ticket rerun after its document changed (ticket_refresh) too: run alone on the stage tier, such workers ended after a minute without the work.
+  // Single-ticket semantics stay for: a frontend ticket and a handback/owner rerun (required_commit).
+  if (stageId === 'tactical-code' && planId && plan_set_id && !batch.length && stage.skill === 'tactical-code' && !isFrontendTicket && !requiredCommit && !reopenPlan?.owner_ticket) batch = [planId];
   if (batch.length) {
     input.context.plan_ids = batch;
     input.context.ticket_worktrees = ticketWorktreePaths(root, execution_id, batch);

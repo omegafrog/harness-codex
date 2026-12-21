@@ -259,6 +259,8 @@ test('a handback naming a prerequisite whose document changed afterwards dispatc
   assert.equal(context.plan_id, 'auth-visitor-check');
   assert.equal(context.reopen, undefined, 'not a reopen');
   assert.ok(context.ticket_refresh?.['auth-visitor-check'], 'refresh context present');
+  assert.deepEqual(context.plan_ids, ['auth-visitor-check'], 'a refresh runs as a batch of one, with an implementer');
+  assert.match(await readFile(context.ticket_handoffs['auth-visitor-check'], 'utf8'), /document changed since[\s\S]*git diff/);
   assert.deepEqual(context.ticket_dependency_gaps, { 'auth-visitor-check': ['visitor() must also export isGuest'] });
   assert.deepEqual(Object.keys(JSON.parse(await readFile(statePath, 'utf8')).reopen_counts || {}), []);
 });

@@ -175,6 +175,10 @@ test('a tactical-code worker that gives up or leaves items open is sent back at 
   const quit = receive(envelope('failed', 'EXECUTION_ERROR'));
   assert.equal(quit.status, 1, JSON.stringify(quit.out));
   assert.equal(quit.out.gate, 'ticket_own_work_check');
+  const ownGap = receive(envelope('blocked', 'DEPENDENCY_INCOMPLETE', { owner_stage: 'tactical-code', owner_ticket: null, dependency_gap: 'AS-13 is not implemented yet' }));
+  assert.equal(ownGap.status, 1, JSON.stringify(ownGap.out));
+  assert.match(ownGap.out.why, /own work/);
+  assert.equal(receive(envelope('blocked', 'DEPENDENCY_INCOMPLETE', { owner_stage: 'interface' })).status, 1, 'a gap without a description');
   const noEnvironment = receive(envelope('blocked', 'ENVIRONMENT_UNAVAILABLE'));
   assert.equal(noEnvironment.status, 1, JSON.stringify(noEnvironment.out));
   assert.equal(noEnvironment.out.gate, 'environment_evidence_check');
@@ -198,6 +202,11 @@ test('a tactical-code worker that gives up or leaves items open is sent back at 
   const short = receive(envelope('completed', 'OK', { ...claim, commit_request: { message: 'auth', paths: integrated.paths.slice(1) } }));
   assert.equal(short.status, 1, JSON.stringify(short.out));
   assert.equal(short.out.gate, 'ticket_batch_check');
+
+  await writeFile(join(workspace, 'src/extra.mjs'), 'export const extra = 1;\n');
+  const forgotten = receive(envelope('completed', 'OK', claim));
+  assert.equal(forgotten.out.gate, 'commit_request_completeness_check', JSON.stringify(forgotten.out));
+  await rm(join(workspace, 'src/extra.mjs'));
 
   const good = receive(envelope('completed', 'OK', { ...claim, test_runs: [{ command: 'node --test', outcome: 'passed' }] }));
   assert.equal(good.status, 0, JSON.stringify(good.out));

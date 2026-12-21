@@ -38,7 +38,7 @@ export async function recordUntrackedBaseline(root, input) {
 
 export const clearUntrackedBaseline = (root, input) => rm(untrackedBaselinePath(root, input), { force: true });
 
-async function assertNewFilesRequested(root, input, paths) {
+export async function assertNewFilesRequested(root, input, paths) {
   let baseline;
   try { baseline = new Set(JSON.parse(await readFile(untrackedBaselinePath(root, input), 'utf8'))); }
   catch (error) { if (error.code === 'ENOENT') return; throw error; }

@@ -801,12 +801,10 @@ try {
       // from the transcript of a worker that ended its turn is judged too: the runner then resumes that same worker.
       if (input.skill === 'tactical-code' && planSetId) {
         const submitted = JSON.parse(text);
-        const { ticketOwnerErrors } = await import('../../.harness/src/workflow/stage-reopen.mjs');
-        // A blocked result that names an owner may set files aside when it is judged, so only `finish` judges it.
-        const givesUp = submitted.status === 'failed' || (submitted.status === 'blocked' && !submitted.result?.owner_stage && !submitted.result?.owner_ticket);
+        const { dependencyOwnerErrors, ticketOwnerErrors } = await import('../../.harness/src/workflow/stage-reopen.mjs');
         const { environmentBlockRejection } = await import('../../.harness/src/workflow/test-commands.mjs');
         const environment = environmentBlockRejection({ root, raw: submitted });
-        let errors = givesUp ? await ticketOwnerErrors({ root, input, raw: submitted }) : null, gate = 'ticket_own_work_check', why = errors?.map((error) => error.expected).join('; ');
+        let errors = dependencyOwnerErrors({ skill: input.skill, raw: submitted }) || await ticketOwnerErrors({ root, input, raw: submitted }), gate = 'ticket_own_work_check', why = errors?.map((error) => error.expected).join('; ');
         if (environment) { errors = [{ path: '$.result.test_runs', rule: 'dependency', expected: environment.message, value: null, message: environment.message }]; gate = environment.gate; why = `${environment.message}. ${environment.instruction}`; }
         if (!errors && submitted.status === 'completed' && submitted.code === 'OK') {
           const { recordTicketFinish, ticketBatchRejection } = await import('../../.harness/src/workflow/ticket-ledger.mjs');
@@ -819,6 +817,10 @@ try {
           } else if (open.length) {
             const { message, instruction } = checklistRejection(open);
             errors = [{ path: '$.result.ticket_progress', rule: 'dependency', expected: message, value: null, message }]; gate = 'ticket_checklist_check'; why = instruction;
+          } else if (submitted.result?.commit_request) {
+            const { assertNewFilesRequested } = await import('../../.harness/src/workflow/stage-commit.mjs');
+            const omitted = await assertNewFilesRequested(root, input, submitted.result.commit_request.paths || []).then(() => null, (error) => { if (!error.omittedFiles) throw error; return error; });
+            if (omitted) { errors = [{ path: '$.result.commit_request.paths', rule: 'dependency', expected: omitted.message, value: null, message: omitted.message }]; gate = 'commit_request_completeness_check'; why = omitted.message; }
           }
         }
         if (errors) {
