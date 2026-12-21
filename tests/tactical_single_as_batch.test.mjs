@@ -178,6 +178,7 @@ test('a tactical-code worker that gives up or leaves items open is sent back at 
   const ownGap = receive(envelope('blocked', 'DEPENDENCY_INCOMPLETE', { owner_stage: 'tactical-code', owner_ticket: null, dependency_gap: 'AS-13 is not implemented yet' }));
   assert.equal(ownGap.status, 1, JSON.stringify(ownGap.out));
   assert.match(ownGap.out.why, /own work/);
+  assert.equal(receive(envelope('blocked', 'DEPENDENCY_INCOMPLETE', { owner_stage: null, owner_ticket: 'auth-visitor-check', dependency_gap: 'rest' })).status, 1, 'its own ticket is no blocker');
   assert.equal(receive(envelope('blocked', 'DEPENDENCY_INCOMPLETE', { owner_stage: 'interface' })).status, 1, 'a gap without a description');
   const noEnvironment = receive(envelope('blocked', 'ENVIRONMENT_UNAVAILABLE'));
   assert.equal(noEnvironment.status, 1, JSON.stringify(noEnvironment.out));
