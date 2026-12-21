@@ -424,11 +424,12 @@ function ticketWorktreeDecision(event, { isFileTool, cwd, executionCwd, command,
   const root = workflowWorktreeOf(cwd);
   const worktrees = root ? openTicketWorktrees(root).map(canonical) : [];
   if (!worktrees.length) return null;
-  const where = `your ticket worktree (${worktrees.join(' or ')}; the handoff names yours)`;
+  const where = `your ticket worktree (${worktrees.join(' or ')}; the handoff names yours; if yours is not listed, it was integrated and removed: end your turn and report that, and never work in another ticket's)`;
   const stray = targets.find(({ path }) => inside(root, path) && !inside(join(root, '.io'), path));
   if (stray) return `Harness: ${stray.path} is in the shared workspace, not in ${where}. Nothing was written. Make the same change under that worktree, with an absolute path.`;
   if (isFileTool || typeof command !== 'string') return null;
   if (worktrees.some((path) => inside(path, canonical(executionCwd)) || command.includes(path)) || command.includes('/ticket-handoffs/')) return null;
+  if (!existsSync(executionCwd)) return `Harness: the directory ${executionCwd} does not exist, so check that path for a mistake. Nothing was run. Use ${where}, spelled exactly like that.`;
   return `Harness: this command would run in the shared workspace, where a relative path changes files outside your ticket. Nothing was run. Start it with: cd <worktree> && ... in ${where}.`;
 }
 

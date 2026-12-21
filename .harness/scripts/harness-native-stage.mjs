@@ -816,7 +816,8 @@ try {
             return await (await loadRecoveryPort(state.orchestrator_provider))?.spawnAgentFailed?.({ root, state, entry: current }) ?? null;
           };
           const review = silent.length ? { gate: 'handback_findings_check', message: `no reason is given for the open findings ${silent.map(({ id, text }) => `${id} (${text})`).join('; ')}`, instruction: 'Finish them, or report each in result.ticket_progress with state remaining and, in notes, what is done, what is left and which document sentence or code stands in the way. The next run starts from these notes.' }
-            : await handbackReviewRejection({ root, input, raw: submitted, spawnFailed: await spawnFailed().catch(() => null) });
+            : await (await import('../../.harness/src/workflow/prerequisite-gaps.mjs')).droppedGapRejection({ root, input, raw: submitted })
+              ?? await handbackReviewRejection({ root, input, raw: submitted, spawnFailed: await spawnFailed().catch(() => null) });
           if (review) { errors = [{ path: '$.result', rule: 'dependency', expected: review.message, value: null, message: review.message }]; gate = review.gate; why = `${review.message}. ${review.instruction}`; }
         }
         if (!errors && submitted.status === 'completed' && submitted.code === 'OK') {

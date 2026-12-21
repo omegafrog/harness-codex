@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import { readExecutionInput } from './stage-runtime.mjs';
 import { sessionOutputPath } from './session-output.mjs';
 import { readScope } from './read-scope.mjs';
+import { GAP_LINE } from './prerequisite-gaps.mjs';
 
 const run = promisify(execFile);
 export const PRIOR_RESEARCH_ITEM = 3000, PRIOR_RESEARCH_TOTAL = 9000, PRIOR_RESEARCH_COUNT = 3, CHANGED_CAP = 30;
@@ -173,6 +174,7 @@ async function writeTicketHandoffs({ root, context, planSetId, executionId, ids,
       ...(brief ? ['', '## Rules', brief] : []),
       '',
       'Before you report, go through the whole ticket again: every Application Service, every method it names and every completion criterion. When done, report to the parent, per AS and criterion, the files that implement it, then the tests you ran with their results, and name everything you left undone. Never call the ticket completed while something is undone. Do not commit.',
+      `The last line of every report is one JSON object on a single line, so that a gap in a prerequisite ticket reaches its owner: ${GAP_LINE}. List only code of an already completed other ticket that this ticket cannot be finished without; otherwise the list is empty.`,
     ];
     const path = join(directory, `${planId}.md`);
     await writeFile(path, `${lines.join('\n')}\n`, { mode: 0o600 });

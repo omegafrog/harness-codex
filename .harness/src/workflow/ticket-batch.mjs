@@ -1,6 +1,7 @@
 // Parallel tactical-code: one execution, one detached git worktree per ticket under .io/ticket-worktrees/<execution>/<plan>.
 // The runner creates and removes them (a sandboxed worker cannot write .git); the worker only copies their changes back.
 import { missingNameSettled, missingTicketMethods } from './ticket-names.mjs';
+import { earlierDrafts } from './earlier-drafts.mjs';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -218,14 +219,19 @@ export function integrateTicketWorktree(root, worktree, { names = {} } = {}) {
   const changed = [...new Set([...list(['diff', '--name-only', '--no-renames', '-z', 'HEAD']), ...list(['ls-files', '--others', '--exclude-standard', '-z'])])]
     .filter((path) => !/^(?:\.git|\.io)(?:\/|$)/.test(path)).sort();
   const tracked = new Map(list(['ls-tree', '-r', '-z', 'HEAD']).map((entry) => [entry.slice(entry.indexOf('\t') + 1), entry.slice(0, 6)]));
-  const writes = [], conflicts = [];
+  const writes = [], conflicts = [], drafts = [];
+  const draftOf = earlierDrafts({ root, planSetId: planSet, ticketId: basename(source), executionId: basename(dirname(source)) });
   for (const path of changed) {
     const base = tracked.has(path) ? { content: git(source, ['cat-file', '--filters', `HEAD:${path}`], 'buffer') } : null;
     const ours = fileState(join(root, path)), theirs = fileState(join(source, path));
     const modeChanged = Boolean(base && theirs) && executable(theirs) !== (tracked.get(path) === '100755');
     if (same(ours, theirs) && !(modeChanged && executable(ours) !== executable(theirs))) continue;
     if (!insideWorkspace(root, path) || (theirs && theirs.content === null)) conflicts.push(path);
-    else if (same(ours, base)) writes.push({ path, content: theirs?.content ?? null, mode: base && !modeChanged ? ours.mode : theirs?.mode });
+    // The ticket's own abandoned draft: the finished ticket replaces it, and a copy is kept.
+    else if (ours?.content && !same(ours, base) && draftOf(path)) {
+      drafts.push({ path, written_in: draftOf(path), content: ours.content });
+      writes.push({ path, content: theirs?.content ?? null, mode: theirs?.mode });
+    } else if (same(ours, base)) writes.push({ path, content: theirs?.content ?? null, mode: base && !modeChanged ? ours.mode : theirs?.mode });
     else {
       const merged = base && ours?.content && theirs ? mergeText(ours.content, base.content, theirs.content) : null;
       if (merged) writes.push({ path, content: merged, mode: modeChanged ? theirs.mode : ours.mode });
@@ -233,6 +239,12 @@ export function integrateTicketWorktree(root, worktree, { names = {} } = {}) {
     }
   }
   if (conflicts.length) return { status: 'conflict', conflicts, ...changedDuringRun(root, basename(dirname(source)), conflicts) };
+  const draftDirectory = join('.io/ticket-drafts', basename(dirname(source)), basename(source));
+  for (const { path, content } of drafts) {
+    const copy = join(root, draftDirectory, path);
+    mkdirSync(dirname(copy), { recursive: true });
+    writeFileSync(copy, content, { mode: 0o600 });
+  }
   for (const { path, content, mode } of writes) {
     const target = join(root, path);
     if (content === null) { rmSync(target, { force: true }); continue; }
@@ -247,5 +259,5 @@ export function integrateTicketWorktree(root, worktree, { names = {} } = {}) {
   writeFileSync(receipt, JSON.stringify({ paths: [...new Set([...(receiptPaths(root, planSetId, basename(source)) || []), ...changed])].sort() }));
   // Removed so test runners in the main workspace do not pick up the copy; the runner removes the git record.
   rmSync(source, { recursive: true, force: true });
-  return { status: 'integrated', paths: changed };
+  return { status: 'integrated', paths: changed, ...(drafts.length ? { replaced_drafts: drafts.map(({ path, written_in }) => ({ path, written_in, copy: join(draftDirectory, path) })) } : {}) };
 }

@@ -327,6 +327,8 @@ test('a ticket implementer works only in its ticket worktree, also through a scr
     assert.match(run(`${root}/.venv/bin/${script}`), /Nothing was run/, 'the path of the shared environment does not say where it runs');
     assert.equal(run(`cd ${worktree} && ${script}`), null);
     assert.equal(run(script, { workdir: worktree }), null);
+    assert.match(run(script, { workdir: `${root}/ticket-worktrees/run-1/a` }), /ticket-worktrees\/run-1\/a does not exist[^]*spelled exactly/, 'a mistyped path is named as such');
+    assert.match(run(script), /was integrated and removed[^]*never work in another ticket/);
     assert.equal(run(`cat ${root}/.io/runtime/executions/run-1/ticket-handoffs/a.md`), null);
     assert.match(run(`cd ${worktree} && echo x > ${root}/src/A.java`), /not in your ticket worktree/);
     const edit = (path) => decide(root, 'apply_patch', { command: patch(`*** Update File: ${path}`, '@@', '-a', '+b') }, noStage, helper);
