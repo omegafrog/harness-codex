@@ -294,3 +294,29 @@ test('without a helper the handback is accepted as unreviewed instead of blockin
   assert.ok(await handbackReviewRejection({ root, input: { ...input, execution_id: 'tactical-code-e2' }, raw, spawnFailed: false }));
   assert.ok(await handbackReviewRejection({ root, input: { ...input, execution_id: 'tactical-code-e2' }, raw, spawnFailed: false }), 'a helper that can start is required');
 });
+
+// The retry takes over the earlier worktree with the work in it; a conflict noted before that must not tell the implementer to write it again.
+test('a retry that takes over the earlier worktree drops a conflict recorded before', async (t) => {
+  const flow = await seed(t);
+  const { workspace, planSetId } = flow;
+  const ticket = 'auth-visitor-check';
+  const begun = await flow.beginStage('tactical-code', { extraArgs: ['--plan', ticket] });
+  const id = begun.prepared.input.execution_id;
+  const worktree = begun.prepared.input.context.ticket_worktrees[ticket];
+  await mkdir(join(worktree, 'src'), { recursive: true });
+  await writeFile(join(worktree, 'src/auth.mjs'), 'export const visitor = () => 1;\n');
+  const result = { schema_version: 1, skill: 'tactical-code', status: 'action_required', code: 'IMPLEMENTATION_REVISION_REQUIRED', summary: 's', artifacts: [], questions: [], review_request: null, commit_request: null, owner_stage: null, dependency_gap: null, completed_plan_ids: [] };
+  const sent = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-native-stage.mjs'), 'receive', '--execution-id', id, '--agent-id', `${id}-agent`], { cwd: workspace, encoding: 'utf8', input: JSON.stringify({ schema_version: 1, skill: 'tactical-code', status: result.status, code: result.code, result }) });
+  assert.equal(sent.status, 0, sent.stdout + sent.stderr);
+  flow.finishStage(begun);
+  const path = join(workspace, '.io/runtime/tickets', planSetId, `${ticket}.json`);
+  const ledger = JSON.parse(await readFile(path, 'utf8'));
+  assert.ok(ledger.checkpoint?.commit, JSON.stringify(ledger));
+  await writeFile(path, JSON.stringify({ ...ledger, checkpoint_conflicts: ['src/auth.mjs'] }));
+
+  const again = await flow.beginStage('tactical-code', { extraArgs: ['--plan', ticket] });
+  const { context } = again.prepared.input;
+  assert.equal(await readFile(join(context.ticket_worktrees[ticket], 'src/auth.mjs'), 'utf8'), 'export const visitor = () => 1;\n');
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')).checkpoint_conflicts, []);
+  assert.doesNotMatch(await readFile(context.ticket_handoffs[ticket], 'utf8'), /did not apply/);
+});

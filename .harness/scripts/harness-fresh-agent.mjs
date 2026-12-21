@@ -112,6 +112,8 @@ export function workerMessageDecision(event) {
     return `Harness: a stage execution is running, so wait_agent must wait once with timeout_ms ${WAIT_TIMEOUT_MS}, not ${input.timeout_ms}. Nothing was waited on. Call wait_agent again with timeout_ms ${WAIT_TIMEOUT_MS} and do not poll; on timeout check list_agents, and if the worker is not running run receive without input or use followup_task. This denial is not a stage failure, so do not call finish or fail because of it.`;
   }
   if (/send_message$/.test(name)) {
+    // A ticket implementer's final report reaches its parent by itself; a message before that only wakes the parent, which then waits again.
+    if (event.agent_id && event.agent_type === 'ticket_implementer') return 'Harness: a ticket implementer sends no messages; your parent gets your final report when your turn ends. Nothing was sent. Continue with the ticket and put this into that report. If a decision stops you, end your turn with the report now.';
     const workers = runningStageWorkers(event.cwd);
     // The orchestrator only waits for the stage's result: a worker that asked it a question once waited for an answer nobody gave.
     if (event.agent_id && workers.length && /^\/?root\/?$/.test(String(input.target ?? '').trim())) return 'Harness: the main orchestrator waits for the result of this stage and answers no messages. Nothing was sent. Decide from your assignment and the GUIDE and continue; when that is not possible, submit your result with the reason. Do not wait for an answer.';

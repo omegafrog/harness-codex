@@ -1179,7 +1179,9 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
         const result = restoreCheckpoint({ root, planSetId: plan_set_id, ticketId: id, worktree });
         if (!result) continue;
         const carriedSame = result.restored.length === 0 && (input.context.carried_changes?.[id] || []).length > 0;
-        if (!result.present || carriedSame || result.conflicts.length) updateLedger({ root, planSetId: plan_set_id, ticketId: id, executionId: execution_id, restored: result.restored, conflicts: result.conflicts });
+        // The work can already be there because the earlier run's worktree was taken over; a conflict recorded before that is then no longer true.
+        const settled = result.present && readLedger({ root, planSetId: plan_set_id, ticketId: id })?.checkpoint_conflicts?.length;
+        if (!result.present || carriedSame || result.conflicts.length || settled) updateLedger({ root, planSetId: plan_set_id, ticketId: id, executionId: execution_id, restored: result.restored, conflicts: result.conflicts });
       }
     } catch { /* checkpoints stay in refs/harness/checkpoints */ }
     for (const id of batch.length ? batch : [planId]) {
