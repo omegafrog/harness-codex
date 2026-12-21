@@ -37,12 +37,15 @@ function stopBound(event, base) {
     : 'The stage has no submitted result yet. Do not send a status message. Run node .harness/scripts/harness.mjs next and follow the returned kind: it says wait while the worker is still running, and relaunches the stage when the worker ended without a result.' };
 }
 
+// Codex records the reason of an earlier block as a user message of the same turn; it is not the user speaking.
+const fromUser = (row) => row.payload?.role === 'user' && !(row.payload.content || []).every((item) => String(item.text || '').startsWith('<hook_prompt '));
+
+// stop_hook_active is not read: one turn can start many stages, and an earlier block must not switch the guard off. countBlock caps it.
 export function continuation(event) {
   if (event.hook_event_name !== 'Stop' || !event.cwd || !event.session_id || !event.turn_id || !event.transcript_path) return null;
   const base = join(event.cwd, '.io/runtime/orchestrator');
   const bound = stopBound(event, base);
   if (bound !== undefined) return bound;
-  if (event.stop_hook_active) return null;
   const raw = read(join(base, 'state.json'));
   const state = raw?.state || raw;
   if (!state || state.orchestrator_provider !== 'codex' || state.orchestrator_session_id !== event.session_id || state.status !== 'running' || read(join(base, 'next-pending.json'))) return null;
@@ -53,9 +56,10 @@ export function continuation(event) {
   try { rows = readFileSync(event.transcript_path, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)); } catch { return null; }
   const turn = rows.filter((row) => row.payload?.internal_chat_message_metadata_passthrough?.turn_id === event.turn_id);
   const worker = turn.findLastIndex((row) => ['event_msg', 'response_item'].includes(row.type) && row.payload?.type === 'agent_message' && /^\/root\/[^/]+$/.test(row.payload.author || '') && (row.payload.content || []).some((item) => item.type === 'input_text' && item.text?.includes('Message Type: FINAL_ANSWER')));
-  if (worker < 0 || turn.slice(worker + 1).some((row) => row.payload?.role === 'user')) return null;
+  if (worker < 0 || turn.slice(worker + 1).some(fromUser)) return null;
   const started = Date.parse(stage.started_at), returned = Date.parse(turn[worker].timestamp);
   if (!Number.isFinite(started) || !Number.isFinite(returned) || started < returned) return null;
+  if (!countBlock(event, base)) return null;
   return { decision: 'block', reason: 'Harness started a new stage after a worker returned, but no worker is bound. Run node .harness/scripts/harness.mjs next and follow the returned kind. Continue until ask, done, or an actual blocker.' };
 }
 

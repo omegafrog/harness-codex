@@ -17,7 +17,16 @@ test('continues only an unbound stage launched after a direct worker returned in
   writeFileSync(transcript, JSON.stringify(row));
   const event = { hook_event_name: 'Stop', cwd: root, session_id: 'session', turn_id: 'turn', transcript_path: transcript };
   assert.equal(continuation(event)?.decision, 'block');
+  // An earlier block of the turn, and its reason recorded as a user message, keep the guard on until the per-turn cap.
+  const said = (text) => JSON.stringify({ ...row, timestamp: '2026-12-12T03:00:40Z', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text }], internal_chat_message_metadata_passthrough: { turn_id: 'turn' } } });
+  writeFileSync(transcript, `${JSON.stringify(row)}\n${said('<hook_prompt hook_run_id="stop:1">Continue.</hook_prompt>')}`);
+  assert.equal(continuation({ ...event, stop_hook_active: true })?.decision, 'block');
+  writeFileSync(join(dir, 'stop-hook-blocks.json'), JSON.stringify({ session_id: 'session', turn_id: 'turn', count: 30 }));
   assert.equal(continuation({ ...event, stop_hook_active: true }), null);
+  rmSync(join(dir, 'stop-hook-blocks.json'));
+  writeFileSync(transcript, `${JSON.stringify(row)}\n${said('여기서 멈춰')}`);
+  assert.equal(continuation(event), null, 'the user spoke after the worker returned');
+  writeFileSync(transcript, JSON.stringify(row));
   assert.equal(continuation({ ...event, session_id: 'other' }), null);
   assert.equal(continuation({ ...event, turn_id: 'other' }), null);
   state.stages.requirements.native_agent_id = '/root/worker'; save();
