@@ -547,8 +547,8 @@ export async function finishStageWorker(event, directory = STAGE_DISPATCH_DIRECT
     const { input } = await findExecutionInput(root, record.execution_id);
     const { resolveSkillBinding } = await import('./stage-runtime.mjs');
     const binding = await resolveSkillBinding({ root, skill: 'design-consistency-review', executionProvider: 'claude-code' });
-    const { tacticalContractReviewDocuments } = await import('./tactical-contract-review.mjs');
-    const documents = await tacticalContractReviewDocuments({ root, planSetId: input.context.plan_set_id, executionId: record.execution_id });
+    const { designConsistencyReviewDocuments } = await import('./tactical-contract-review.mjs');
+    const documents = await designConsistencyReviewDocuments({ root, planSetId: input.context.plan_set_id, executionId: record.execution_id });
     const envelope = { status: 'review_dispatch_required', code: 'REVIEW_REQUIRED', stage_id: record.stage_id, execution_id: record.execution_id, review: { agent_profile: 'design_consistency_reviewer', workspace_root: root, plan_set_id: input.context.plan_set_id, execution_id: record.execution_id, binding, documents, output_contract: 'Reply with exactly one JSON object as your final message, no prose, no code fence: {"conflicts":[...]} as specified by the design-consistency-review GUIDE.' }, next: `Dispatch the fresh design_consistency_reviewer with the supplied binding and review context. Pass it review.documents (the exact absolute paths of this execution's draft documents) and have it read those files, not the canonical docs/ files. After it stops, run ${NATIVE} finish --execution-id ${record.execution_id}.` };
     // E2E 2026-12-09 finding 25: the D9 tool lock lets the orchestrator spawn only what `next` named, so the review is not
     // handed to it; the still-running worker is sent back to dispatch the fresh reviewer itself and submit again.

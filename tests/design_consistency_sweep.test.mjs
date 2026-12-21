@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, rm, readFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { conflictShapeProblem, decideSweep, designConsistencySweep, normalizeQuoteText, parseSweepOutput, verifyConflicts } from '../.harness/src/workflow/design-consistency-sweep.mjs';
+import { conflictShapeProblem, decideSweep, designConsistencySweep, normalizeQuoteText, parseSweepOutput, sweepReviseInstruction, verifyConflicts } from '../.harness/src/workflow/design-consistency-sweep.mjs';
 import { recordTacticalContractSnapshot, tacticalContractSnapshot } from '../.harness/src/workflow/tactical-contract-review.mjs';
 import { sessionOutputPath } from '../.harness/src/workflow/session-output.mjs';
 
@@ -137,4 +137,43 @@ test('a stale sweep review names the changed source and stage documents', async 
     assert.equal(result.reason, 'STALE');
     assert.match(result.message, /Changed paths - source: source\.js; other stage documents: docs\/implementation\/set\/api\.md\./);
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+const BRIEF = '.io/session-1/frontend-design.md';
+const briefStatement = (over = {}) => ({ path: BRIEF, owner_stage: 'tactical-ui', ref: 'screen 2', quote: 'Shows the allowed document scope.', ...over });
+
+test('a brief statement is kept only for an explicitly passed brief path and a verbatim quote', () => {
+  const texts = { ...documents, [BRIEF]: 'Detail screen.\nShows the allowed   document scope.' };
+  const run = (statements, briefPaths = [BRIEF]) => verifyConflicts([conflict({ statements })], texts, { briefPaths });
+  assert.equal(run([briefStatement(), statement()]).conflicts.length, 1);
+  assert.equal(run([briefStatement({ path: '.io/other/frontend-design.md' })], [BRIEF]).dropped[0].reason, 'PATH_NOT_DESIGN_DOCUMENT');
+  assert.equal(run([briefStatement()], []).dropped[0].reason, 'PATH_NOT_DESIGN_DOCUMENT');
+  assert.equal(run([briefStatement({ quote: 'Shows the public facts.' })]).dropped[0].reason, 'QUOTE_NOT_FOUND');
+});
+
+test('an end-to-end sweep reads the brief named by the execution input', async () => {
+  const { writeExecutionInput } = await import('../.harness/src/workflow/execution-input.mjs');
+  const { root, args } = await fixture([]);
+  try {
+    const session = join(root, '.io/session-1');
+    await mkdir(session, { recursive: true });
+    await writeFile(join(session, 'frontend-design.md'), 'Detail screen.\nShows the allowed document scope.');
+    await writeExecutionInput(root, { skill: 'interface', execution_id: 'data', session_directory: session, input_refs: [{ kind: 'frontend_design_brief', base: 'session', path: 'frontend-design.md' }] }, 'set');
+    const path = sessionOutputPath(root, 'runtime/executions/data/subagents.jsonl');
+    const snapshot = await tacticalContractSnapshot({ root, planSetId: 'set', executionId: 'data' });
+    const base = { session_id: 'session', agent_id: 'fresh', agent_type: 'design_consistency_reviewer', contract_snapshot: snapshot };
+    const conflicts = [conflict({ statements: [{ ...briefStatement({ path: 'frontend-design.md' }) }, statement()] })];
+    await writeFile(path, [{ ...base, event: 'SubagentStart' }, { ...base, event: 'SubagentStop', provenance_verified: true, result: JSON.stringify({ conflicts }) }].map(JSON.stringify).join('\n') + '\n');
+    const result = await designConsistencySweep({ ...args, draft: true });
+    assert.equal(result.reason, 'REVISE');
+    assert.equal(result.conflicts.length, 1);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('the revise instruction applies own-stage decisions itself and hands upstream owners the rest', () => {
+  const of = (...owners) => [conflict({ statements: owners.map((owner_stage) => statement({ owner_stage })) })];
+  assert.match(sweepReviseInstruction(of('tactical-ui', 'tactical-api')), /in one batch, then run fresh tactical_contract_reviewer/);
+  assert.doesNotMatch(sweepReviseInstruction(of('tactical-ui', 'tactical-api')), /DEPENDENCY_INCOMPLETE/);
+  assert.match(sweepReviseInstruction(of('tactical-api', 'tactical-design', 'domain-model')), /owner_stage set to domain-model,/);
+  assert.match(sweepReviseInstruction(of('aggregate-design')), /owner_stage set to aggregate-design,/);
 });

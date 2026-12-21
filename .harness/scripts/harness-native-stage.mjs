@@ -1003,11 +1003,11 @@ try {
     // contradictions, wrong citations and decisions not carried into other documents. Recorded decisions return as one batched revision;
     // undecided conflicts and a second round with conflicts return a USER_DECISION_REQUIRED batch (at most two rounds per approval).
     if (input.skill === 'interface' && raw.status === 'completed' && raw.code === 'OK' && input.context?.tactical_contract_review_required) {
-      const { designConsistencySweep } = await import('../../.harness/src/workflow/design-consistency-sweep.mjs');
+      const { designConsistencySweep, sweepReviseInstruction } = await import('../../.harness/src/workflow/design-consistency-sweep.mjs');
       const sweep = await designConsistencySweep({ root, planSetId, executionId: id });
       if (!sweep.ok) {
         const instruction = sweep.reason === 'REVISE'
-          ? 'Do not edit the design. Return blocked / DEPENDENCY_INCOMPLETE with owner_stage set to the earliest owner among the conflicts, and put every recorded decision of the conflicts in one dependency_gap batch for that owner.'
+          ? sweepReviseInstruction(sweep.conflicts)
           : sweep.reason === 'USER_DECISION_REQUIRED'
             ? 'Return a waiting USER_DECISION_REQUIRED batch with one question per undecided conflict, using its options. Do not choose for the user.'
             : 'Run the fresh design_consistency_reviewer on the current design draft and source, then finish this stage again.';

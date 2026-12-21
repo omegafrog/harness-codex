@@ -69,6 +69,31 @@ export async function tacticalContractReviewDocuments({ root, planSetId, executi
   return documents;
 }
 
+// The frontend design briefs named by the execution input's input_refs: { artifact.path: absolute file }.
+export async function executionFrontendBriefFiles({ root, executionId }) {
+  const files = {};
+  if (!executionId) return files;
+  const { findExecutionInput } = await import('./execution-input.mjs');
+  const input = (await findExecutionInput(root, executionId).catch((error) => { if (error.code === 'ENOENT') return null; throw error; }))?.input;
+  const { assertWorkspaceTarget } = await import('../eval/case-workspace.mjs');
+  for (const artifact of input?.input_refs || []) if (artifact.kind === 'frontend_design_brief' && ['session', 'control_session'].includes(artifact.base)) {
+    const directory = artifact.base === 'control_session' ? input.context?.control_session_directory : input.session_directory;
+    if (!directory) throw new Error('Frontend design brief has no session directory');
+    await assertWorkspaceTarget(directory, artifact.path);
+    files[artifact.path] = join(directory, artifact.path);
+  }
+  return files;
+}
+
+// Documents the design consistency reviewer reads: the interface contract documents plus the frontend design brief.
+// An unreadable brief is left out, so the assignment is what it was without one.
+export async function designConsistencyReviewDocuments({ root, planSetId, executionId, mode = 'interface' }) {
+  const documents = await tacticalContractReviewDocuments({ root, planSetId, executionId, mode });
+  if (mode !== 'interface') return documents;
+  const briefs = await executionFrontendBriefFiles({ root, executionId }).catch(() => ({}));
+  return { ...documents, ...briefs };
+}
+
 export async function tacticalContractSnapshot(args) {
   return digest(JSON.stringify(await tacticalContractHashes(args)));
 }
@@ -90,15 +115,7 @@ async function tacticalContractHashes({ root, planSetId, executionId = null, mod
   // During an interface review its result has not been recorded yet. Hash the same
   // brief from the execution input that the completed interface will later return.
   if (includeFrontendBrief && mode === 'interface' && executionId) {
-    const { findExecutionInput } = await import('./execution-input.mjs');
-    const input = (await findExecutionInput(root, executionId).catch((error) => { if (error.code === 'ENOENT') return null; throw error; }))?.input;
-    const { assertWorkspaceTarget } = await import('../eval/case-workspace.mjs');
-    for (const artifact of input?.input_refs || []) if (artifact.kind === 'frontend_design_brief' && ['session', 'control_session'].includes(artifact.base)) {
-      const directory = artifact.base === 'control_session' ? input.context?.control_session_directory : input.session_directory;
-      if (!directory) throw new Error('Frontend design brief has no session directory');
-      await assertWorkspaceTarget(directory, artifact.path);
-      hashes[`ui:${artifact.path}`] = digest(await readFile(join(directory, artifact.path)));
-    }
+    for (const [path, file] of Object.entries(await executionFrontendBriefFiles({ root, executionId }))) hashes[`ui:${path}`] = digest(await readFile(file));
   }
   if (includeFrontendBrief && ui?.result_ref) {
     const { readSkillSessionJson, resolveSkillSession } = await import('./stage-runtime.mjs');
@@ -435,29 +452,60 @@ export async function unverifiedShards({ root, executionId, snapshot }) {
   return pending;
 }
 
-// Per shard of this snapshot: `settled` shards need no further run (latest valid full stop is pass, or a second opinion was used),
-// `second` shards have exactly one valid full stop that is revise and may get one second opinion.
+// Per shard of this snapshot: `settled` shards need no further run (latest valid full stop is pass, or two distinct reviewers gave a valid full stop),
+// `second` shards have valid full stops of one reviewer only, the latest being revise, and may get one second opinion.
+// Only stops the finish gate accepts count; an invalid or incomplete stop leaves the shard as it was.
 export async function shardSettlement({ root, executionId, snapshot }) {
   const log = await readFile(sessionOutputPath(root, `runtime/executions/${executionId}/subagents.jsonl`, { create: false }), 'utf8').catch(() => '');
   const own = liveReviewerEvents(log.split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }).filter((e) => e.agent_type === 'tactical_contract_reviewer'));
   const events = [...await carriedReviewerEvents({ root, executionId, snapshot }), ...own];
   const complete = await completeShards({ root, executionId, snapshot }).catch(() => new Set());
+  const { ledger, mode } = await executionReviewInfo(root, executionId);
   const full = new Map();
   events.forEach((stop, index) => {
     if (stop.event !== 'SubagentStop' || stop.contract_snapshot !== snapshot) return;
     const start = events.slice(0, index).findLast((e) => e.event === 'SubagentStart' && e.agent_id === stop.agent_id);
     if (!start || start.narrowed) return;
-    let review; try { review = JSON.parse(stop.result); } catch { return; }
-    if (!['pass', 'revise'].includes(review?.verdict)) return;
+    const result = checkReview({ start, stop, ledger, mode });
+    if (result.problem) return;
     const shard = Number.isInteger(start.shard) && start.shard >= 1 ? start.shard : 1;
-    full.set(shard, [...(full.get(shard) || []), review.verdict]);
+    const seen = full.get(shard) || { agents: new Set(), latest: null };
+    seen.agents.add(stop.agent_id); seen.latest = result.review.verdict;
+    full.set(shard, seen);
   });
   const settled = new Set(); const second = new Set();
-  for (const [shard, verdicts] of full) {
+  for (const [shard, { agents, latest }] of full) {
     if (!complete.has(shard)) continue;
-    if (verdicts.at(-1) === 'pass' || verdicts.length >= 2) settled.add(shard); else second.add(shard);
+    if (latest === 'pass' || agents.size >= 2) settled.add(shard); else second.add(shard);
   }
   return { settled, second };
+}
+
+// The unresolved (not nonblocking) findings of the merged shard results of this snapshot, as { owner_stage, summary }. Read-only; any error yields [].
+export async function standingFindings({ root, executionId, snapshot }) {
+  try {
+    const log = await readFile(sessionOutputPath(root, `runtime/executions/${executionId}/subagents.jsonl`, { create: false }), 'utf8').catch(() => '');
+    const own = liveReviewerEvents(log.split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }).filter((e) => e.agent_type === 'tactical_contract_reviewer'));
+    const events = [...await carriedReviewerEvents({ root, executionId, snapshot }), ...own];
+    const { ledger, mode } = await executionReviewInfo(root, executionId);
+    const out = [];
+    for (const { shard } of shardEntries(events, snapshot).entries) {
+      const merged = mergeShardHistory(await withUnproven(root, shardHistory(events, snapshot, shard, { ledger, mode })), mode);
+      for (const finding of merged?.review.findings || []) if (findingCategory(finding) !== 'nonblocking') out.push({ owner_stage: finding.owner_stage, summary: String(finding.summary || '') });
+    }
+    return out;
+  } catch { return []; }
+}
+
+// Why a reviewer start was denied, for the caller who started it. `allResults`: every shard has a complete result for this snapshot.
+export function reviewerDenialReason({ carriedAll = false, allResults = false, standing = [] }) {
+  if (carriedAll) return 'No reviewer is needed: every required id was carried from earlier verified reviews of unchanged design lines. Submit the completed result.';
+  if (allResults && standing.length) {
+    const lines = standing.slice(0, 5).map((f) => `[${f.owner_stage}] ${f.summary.length > 160 ? `${f.summary.slice(0, 157)}...` : f.summary}`);
+    return `Every review shard already has a result for this snapshot and these findings still stand, so submitting completed will be refused: ${lines.join(' | ')}${standing.length > 5 ? ` (+${standing.length - 5} more)` : ''}. Fix the ones you own in your documents (that makes a new snapshot, then run fresh reviewers), or return blocked / DEPENDENCY_INCOMPLETE with that owner_stage for one owned by an earlier stage. Re-running reviewers on unchanged documents and messaging a finished reviewer do not clear a finding. If a second-opinion reviewer is still running, wait for it first.`;
+  }
+  if (allResults) return 'Every review shard already has a result for this snapshot and no finding stands. Submit the completed result; no more reviewers are needed.';
+  return 'Every remaining review shard is currently claimed by a running reviewer. Wait for the running reviewers to finish, then submit.';
 }
 
 // Shards whose latest merged result for this snapshot has no unverified ids (carried and current events).
@@ -494,16 +542,17 @@ export async function claimReviewShard({ session, executionId, snapshot, agentId
   try {
     await mkdir(dir, { recursive: true, mode: 0o700 });
     const claimed = (names) => new Set(names.map((name) => Number(name.split('.')[0])));
+    // Shards nobody claimed come first, so a narrowed re-claim never starves them. Shards with a settled result for this snapshot are never handed out again, and an in-flight shard is never handed out twice.
+    const finished = new Set(done);
+    const narrowed = new Set(prefer.map(({ shard }) => shard));
+    for (let k = 1; k <= shardCount; k += 1) {
+      if (claimed(await readdir(dir)).has(k) || finished.has(k) || narrowed.has(k)) continue;
+      try { await writeFile(join(dir, `${k}.claim`), '', { flag: 'wx', mode: 0o600 }); await writeFile(mine(k), '', { mode: 0o600 }); return k; }
+      catch (error) { if (error.code !== 'EEXIST') throw error; }
+    }
     // A shard with unverified ids is claimed again once per attempt, so parallel reviewers get distinct shards.
     for (const { shard: k, attempt } of prefer) {
       try { await writeFile(join(dir, `${k}.n${attempt}`), '', { flag: 'wx', mode: 0o600 }); await writeFile(mine(k), '', { mode: 0o600 }); return k; }
-      catch (error) { if (error.code !== 'EEXIST') throw error; }
-    }
-    // Shards with a settled result for this snapshot are never handed out again, and an in-flight shard is never handed out twice.
-    const finished = new Set(done);
-    for (let k = 1; k <= shardCount; k += 1) {
-      if (claimed(await readdir(dir)).has(k) || finished.has(k)) continue;
-      try { await writeFile(join(dir, `${k}.claim`), '', { flag: 'wx', mode: 0o600 }); await writeFile(mine(k), '', { mode: 0o600 }); return k; }
       catch (error) { if (error.code !== 'EEXIST') throw error; }
     }
     // One second-opinion full re-run is allowed for a shard whose only valid stop on this snapshot is `revise`.

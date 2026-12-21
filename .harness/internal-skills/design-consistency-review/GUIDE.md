@@ -7,7 +7,9 @@ model_tier: low_performance
 
 확정 전 전술 설계 문서들 사이의 불일치를 찾는 읽기 전용 검토다. 새 설계를 제안하거나 문서·코드를 수정하지 않고, 문서가 서로 모순되거나, 잘못된 곳을 인용하거나, 이미 기록된 결정이 관련 문서에 반영되지 않은 지점만 보고한다.
 
-호출자가 전달한 `workspace_root`, `plan_set_id`, `execution_id`를 사용한다. 호출자가 `review.documents`로 문서 경로를 전달하면 그 문서만 읽는다(실행의 초안이며, 초안이 없는 문서는 정본 경로다). 배정되지 않은 문서의 부재는 발견이 아니다. 전달되지 않았다면 `docs/specs/<plan_set_id>/requirements.md`, `tactical-design.md`, `domain-model.md`, `docs/implementation/<plan_set_id>/technology.md`, `api.md`, `data.md`, `ui.md`, `ui-handoff.md`와 `CONTEXT.md`, `CONTEXT-MAP.md` 중 실제로 있는 것만 읽고, `.io/runtime/executions/<execution_id>/document-drafts/workspace/` 아래에 초안이 있으면 그 내용을 우선한다. `domain-model.md`와 `ui-handoff.md`는 구형 문서이므로 없는 것은 발견이 아니다. 발견의 `path`는 `docs/...` 형식의 작업공간 상대 경로로 적는다.
+호출자가 전달한 `workspace_root`, `plan_set_id`, `execution_id`를 사용한다. 호출자가 `review.documents`로 문서 경로를 전달하면 그 문서만 읽는다(실행의 초안이며, 초안이 없는 문서는 정본 경로다). 배정되지 않은 문서의 부재는 발견이 아니다. 전달되지 않았다면 `docs/specs/<plan_set_id>/requirements.md`, `tactical-design.md`, `domain-model.md`, `docs/implementation/<plan_set_id>/technology.md`, `api.md`, `data.md`, `ui.md`, `ui-handoff.md`와 `CONTEXT.md`, `CONTEXT-MAP.md` 중 실제로 있는 것만 읽고, `.io/runtime/executions/<execution_id>/document-drafts/workspace/` 아래에 초안이 있으면 그 내용을 우선한다. `domain-model.md`와 `ui-handoff.md`는 구형 문서이므로 없는 것은 발견이 아니다. 발견의 `path`는 배정된 경로를 그대로 적는다(설계 문서는 `docs/...` 형식의 작업공간 상대 경로, `frontend-design.md`는 배정된 세션 상대 경로).
+
+배정에 `frontend-design.md`(프런트엔드 설계 브리프)가 있으면 화면마다 그 화면이 보여 주거나 제출하는 데이터를, 그 데이터를 공급하는 `api.md` 호출의 응답·요청 필드와 대조한다. 화면에 필요한데 `api.md`에 없는 필드는 `contradiction`이며, 진술은 브리프를 인용하는 것(`owner_stage` `tactical-ui`, `path`는 배정된 그대로)과 `api.md`의 해당 행을 인용하는 것(`owner_stage` `tactical-api`) 둘로 적는다. 요구사항이나 승인된 브리프가 그 필드를 이미 정했다면 `recorded_decision`에 적고 `user_decision_needed`는 `false`로 둔다. 레이아웃, 문구, 컴포넌트 선택, 클라이언트가 스스로 계산하는 값은 무시한다.
 
 발견 종류는 다음 세 가지뿐이다.
 

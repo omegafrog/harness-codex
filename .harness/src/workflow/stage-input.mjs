@@ -20,7 +20,7 @@ import { loadNamedWorkflow } from './loader.mjs';
 import { replayJsonlStream } from '../eval/journal.mjs';
 import { isSupersededRevision, legacyMergedStages, PRE_SPEC_STAGES, REQUIREMENTS_REVISION_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_REVISION_STAGES, currentTacticalDesignPath, isCurrentStage, preSpecOrderViolation, tacticalImplementationOrderViolation, DESIGN_APPROVAL_CHAIN, designApprovalSource, stageCovers, mergedStageId, canonicalStageId } from './worktree-stages.mjs';
 import { awaitsFrontendDesign, frontendDesignCompleted, frontendDesignHandoffNext } from './frontend-design-handoff.mjs';
-import { captureRequirementInputScope, readRequirementIdDiff } from './requirements-id-diff.mjs';
+import { captureRequirementInputScope, readStampedRequirementIdDiff } from './requirements-id-diff.mjs';
 import { nextReadyTicketForRunner } from './tickets-json.mjs';
 import { changedIdsOf, reopenPairKey, markRequirementsRevision, resolveReopen, staleFeedback, takeOwnerGaps } from './stage-reopen.mjs';
 import { designChangeNote } from './design-change-scope.mjs';
@@ -108,6 +108,17 @@ async function visualReviewCoversImplementation({ root, reviewInput, planId, imp
 }
 import { revisionAllowed } from './revision-codes.mjs';
 const REVISION_TARGETS = { SPEC_REVISION_REQUIRED: 'requirements', PLAN_REVISION_REQUIRED: 'to-ticket', IMPLEMENTATION_REVISION_REQUIRED: 'implement-wrapper' };
+
+// The recorded requirement id diff is a one-time note: it counts only while no run of the stage has started since it was recorded.
+// The prior run is the entry's own start, or for a failed entry the latest completed/blocked/waiting attempt; with no such
+// start, or an unparsable one, the diff is kept as before.
+const READ_RUN_STATUSES = new Set(['completed', 'blocked', 'waiting']);
+export function unreadRequirementIdDiff(recorded, entry) {
+  if (!recorded) return null;
+  const run = READ_RUN_STATUSES.has(entry?.status) ? entry : entry?.status === 'failed' ? [...(entry.attempts || [])].reverse().find((attempt) => READ_RUN_STATUSES.has(attempt?.status)) : null;
+  const startedAt = Date.parse(run?.started_at);
+  return Number.isFinite(startedAt) && Date.parse(recorded.recorded_at) <= startedAt ? null : recorded;
+}
 
 async function recordedTacticalUiFlowDecision({ root, session, entry }) {
   const attempts = [...(Array.isArray(entry?.attempts) ? entry.attempts : []), entry].filter((attempt, index, all) =>
@@ -488,7 +499,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     const reported = changedIdsOf(ownerResult);
     // The plan set id lives in the worktree record (the orchestrator state does not carry it).
     const recordedPlanSet = mergedStageId(staleMark.owner_stage) === 'requirements' ? await readFile(join(session, 'worktree.json'), 'utf8').then((text) => parseWorktreeRecord(text).plan_set_id).catch(() => null) : null;
-    const recorded = recordedPlanSet ? await readRequirementIdDiff({ root, planSetId: recordedPlanSet }) : null;
+    const recorded = recordedPlanSet ? unreadRequirementIdDiff(await readStampedRequirementIdDiff({ root, planSetId: recordedPlanSet }), priorEntry) : null;
     const answered = staleMark.blocked_stage === stageId && staleMark.reason !== 'user_revision' && typeof ownerResult?.summary === 'string' && ownerResult.summary.trim();
     const handback = answered ? { owner_answer: ownerResult.summary.trim().slice(0, 1500), handback_gap: state.reopen_counts?.[reopenPairKey(stageId, canonicalStageId(staleMark.owner_stage))]?.gaps?.at(-1) } : {};
     feedback = staleFeedback(stageId, { ...staleMark, ...handback, ...reported, ...(recorded ? { removed_ids: [...new Set([...reported.removed_ids, ...recorded.removed_ids])], changed_ids: recorded.changed_ids, added_ids: recorded.added_ids } : {}) });

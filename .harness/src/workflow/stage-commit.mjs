@@ -173,33 +173,25 @@ export async function migrateLegacyTacticalDesign({ root, planSetId }) {
   return { from: legacy, to: current };
 }
 
-// True while HEAD holds the plan set's tactical design only under the legacy name: the rename is not committed yet.
-async function legacyRenamePending(root, planSetId) {
-  const [current, legacy] = tacticalDesignDocuments(planSetId);
-  const inHead = async (path) => Boolean(await git(root, 'ls-tree', '--name-only', 'HEAD', '--', path));
-  return await inHead(legacy) && !await inHead(current);
-}
-
 export async function commitWorkflowDocuments({ root, input, rawPath, domainPaths = [] }) {
   const owned = WORKFLOW_DOCUMENTS[input?.skill];
   const planSetId = input?.context?.plan_set_id;
   if (!owned || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(planSetId || '')) return null;
   await assertTacticalRequirementsReadOnly(root, input);
   const envelope = JSON.parse(await readFile(rawPath, 'utf8'));
-  // A tactical stage that stops because a rule it added to requirements.md invalidates an earlier stage keeps that rule
-  // committed, so the tree is clean for the restart that reopens the earlier stage and the rule survives it.
+  // A tactical stage that stops because a rule it added to requirements.md invalidates an earlier stage commits that rule
+  // and its tactical design edits (and the legacy rename) under its own name, so the tree is clean for the restart that
+  // reopens the earlier stage and the next requirements commit does not take them under "requirements".
   const tactical = TACTICAL_DESIGN_STAGES.includes(input.skill);
   const deepening = tactical && envelope.status === 'blocked' && envelope.code === 'DEPENDENCY_INCOMPLETE';
   if (envelope.status !== 'completed' && !deepening) return null;
-  // The rename the runner made before this stage ran is part of the same clean-tree guarantee: the restart needs it committed.
   if (stageCovers(input.skill, 'requirements-fix') && envelope.status === 'completed') {
     const { recordRequirementIds } = await import('./requirements-id-diff.mjs');
     await recordRequirementIds({ root, planSetId, text: await readFile(join(root, `docs/specs/${planSetId}/requirements.md`), 'utf8').catch(() => null) }).catch(() => {});
   }
-  const renamed = deepening && await legacyRenamePending(root, planSetId) ? tacticalDesignDocuments(planSetId) : [];
   const requirements = `docs/specs/${planSetId}/requirements.md`;
   const artifacts = new Set((envelope.result?.artifacts || []).filter((item) => item.base === 'workspace' && typeof item.path === 'string').map((item) => item.path));
-  const paths = (deepening ? [requirements, ...renamed]
+  const paths = (deepening ? [requirements, ...tacticalDesignDocuments(planSetId)]
     : tactical ? [requirements, ...tacticalDesignDocuments(planSetId), ...PROJECT_DOCUMENTS[input.skill]]
       : owned(planSetId)).filter((path) => !LISTED_PROJECT_DOCUMENTS[input.skill]?.includes(path) || artifacts.has(path));
   if (tactical && !deepening) {

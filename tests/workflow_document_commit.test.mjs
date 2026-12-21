@@ -190,9 +190,9 @@ test('each tactical stage commits its own design, reported project artifacts, an
     await writeFile(join(root, 'docs/specs/set/requirements.md'), '# 요구사항 명세\n\n- 상태: fixed\n\n  - INV-07 신고는 하루 안에 닫힌다 — 출처: answers.json `q-1`\n');
     await writeFile(join(root, 'docs/specs/set/tactical-design.md'), '# 전술 설계\n\n## 4. 반쯤 쓴 절\n');
     assert.match(await run('tactical-design', 'blocked', [], 'DEPENDENCY_INCOMPLETE'), /^[0-9a-f]{40}$/);
-    assert.deepEqual(lastFiles(), ['docs/specs/set/requirements.md']);
+    assert.deepEqual(lastFiles(), ['docs/specs/set/requirements.md', 'docs/specs/set/tactical-design.md']);
     assert.equal(lastSubject(), 'tactical-design: set');
-    assert.match(git('status', '--short'), /M docs\/specs\/set\/tactical-design\.md/, 'the half-written section is not committed');
+    assert.doesNotMatch(git('status', '--short'), /tactical-design\.md/, 'the blocked stage commits its own design edits');
     assert.equal(await run('requirements', 'blocked', [], 'DEPENDENCY_INCOMPLETE'), null, 'only tactical stages keep a rule when they block');
 
     const status = git('status', '--short', '--untracked-files=all');
@@ -214,6 +214,13 @@ test('each tactical stage commits its own design, reported project artifacts, an
     assert.equal(git('rev-parse', 'HEAD'), head);
     assert.equal(await readFile(join(root, requirements), 'utf8'), userEdit);
     assert.ok(git('status', '--short').split('\n').includes(`M  ${requirements}`));
+    // The blocked tactical commit took the design, so the requirements commit that follows does not carry it.
+    git('reset', '-q', '--hard', head);
+    await writeFile(join(root, design), '# 구형 marker로 변경\n\n## 1. 모델 후보\n');
+    await run('tactical-design', 'blocked', [], 'DEPENDENCY_INCOMPLETE');
+    await writeFile(join(root, requirements), '# 요구사항 명세\n\n- 상태: fixed\n\n  - INV-10 다음 규칙\n');
+    assert.match(await run('requirements'), /^[0-9a-f]{40}$/);
+    assert.ok(!lastFiles().includes(design), 'a following requirements commit does not take the tactical design');
     await rm(raw, { force: true });
   } finally { await rm(root, { recursive: true, force: true }); }
 });

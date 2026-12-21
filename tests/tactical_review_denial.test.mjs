@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm, utimes, readdir } from 'node:fs/promises';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { claimReviewShard, shardSettlement, allShardsSettled, liveReviewerEvents, tacticalContractReview, tacticalContractSnapshot } from '../.harness/src/workflow/tactical-contract-review.mjs';
+import { claimReviewShard, standingFindings, reviewerDenialReason, shardSettlement, allShardsSettled, liveReviewerEvents, tacticalContractReview, tacticalContractSnapshot } from '../.harness/src/workflow/tactical-contract-review.mjs';
 import { writeExecutionInput } from '../.harness/src/workflow/execution-input.mjs';
 
 async function setup(shardCount) {
@@ -85,4 +85,72 @@ test('a crashed claim is reclaimed once its claimers stopped or the claim is sta
     assert.equal(await claim('f'), 2);
     assert.equal(await claim('g'), null);
   } finally { await rm(session, { recursive: true, force: true }); }
+});
+
+test('an incomplete follow-up stop of the same agent leaves the shard in second; a fresh second full pass settles it and the gate passes', async () => {
+  const { root, args, snapshot, run, write } = await setup(1);
+  try {
+    const x = run('x', 1, 'revise', '2026-01-01T00:00:01Z');
+    const incomplete = { ...x[1], recorded_at: '2026-01-01T00:00:02Z', result: JSON.stringify({ verdict: 'pass', findings: [], checked: [], traces: [] }) };
+    await write([...x, incomplete]);
+    let r = await shardSettlement({ ...args, snapshot });
+    assert.deepEqual([[...r.settled], [...r.second]], [[], [1]]);
+    await write([...x, incomplete, ...run('y', 1, 'pass', '2026-01-01T00:00:03Z')]);
+    r = await shardSettlement({ ...args, snapshot });
+    assert.deepEqual([[...r.settled], [...r.second]], [[1], []]);
+    assert.equal((await tacticalContractReview({ ...args, draft: true })).ok, true);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('a second valid stop of the same agent with revise is not a second opinion', async () => {
+  const { root, args, snapshot, run, write } = await setup(1);
+  try {
+    const x = run('x', 1, 'revise', '2026-01-01T00:00:01Z');
+    await write([...x, { ...x[1], recorded_at: '2026-01-01T00:00:02Z' }]);
+    const r = await shardSettlement({ ...args, snapshot });
+    assert.deepEqual([[...r.settled], [...r.second]], [[], [1]]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('a never-claimed shard is handed out before a narrowed one, and a prefer shard without a claim file goes through prefer', async () => {
+  const session = await mkdtemp(join(tmpdir(), 'claim-'));
+  try {
+    const base = { session, executionId: 'E', snapshot: 's', shardCount: 3, done: [1] };
+    const prefer = [{ shard: 2, attempt: 1 }];
+    assert.equal(await claimReviewShard({ ...base, agentId: 'a', prefer }), 3);
+    assert.equal(await claimReviewShard({ ...base, agentId: 'b', prefer }), 2);
+    assert.ok((await readdir(join(session, 'runtime/executions/E/review-shards/s'))).includes('2.n1'));
+    assert.equal(await claimReviewShard({ ...base, agentId: 'c', prefer }), null);
+  } finally { await rm(session, { recursive: true, force: true }); }
+});
+
+test('standingFindings lists unresolved findings and reviewerDenialReason names them', async () => {
+  const { root, args, snapshot, run, write } = await setup(1);
+  try {
+    await write(run('x', 1, 'revise', '2026-01-01T00:00:01Z'));
+    const standing = await standingFindings({ ...args, snapshot });
+    assert.deepEqual(standing, [{ owner_stage: 'interface', summary: 's' }]);
+    const reason = reviewerDenialReason({ allResults: true, standing });
+    assert.match(reason, /will be refused: \[interface\] s/);
+    assert.match(reason, /do not clear a finding/);
+    assert.match(reviewerDenialReason({ allResults: true }), /no finding stands/);
+    assert.match(reviewerDenialReason({ carriedAll: true }), /No reviewer is needed/);
+    assert.match(reviewerDenialReason({}), /Wait for the running reviewers/);
+    assert.deepEqual(await standingFindings({ root: '/nonexistent', executionId: 'Z', snapshot: 'q' }), []);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('the start hook makes a denied reviewer answer with the findings that still stand', async () => {
+  const { root, run, write } = await setup(1);
+  try {
+    await write([...run('a', 1, 'revise', '2026-01-01T00:00:01Z'), ...run('b', 1, 'revise', '2026-01-01T00:00:02Z')]);
+    const out = spawnSync(process.execPath, [join(process.cwd(), '.harness/scripts/harness-agent-event.mjs')], { cwd: root, encoding: 'utf8',
+      input: JSON.stringify({ hook_event_name: 'SubagentStart', session_id: 's', agent_id: 'c', agent_type: 'tactical_contract_reviewer', cwd: root }),
+      env: { ...process.env, HARNESS_SESSION_DIR: join(root, '.io'), HARNESS_STAGE_EXECUTION_ID: 'B' } });
+    assert.equal(out.status, 0, out.stderr);
+    const context = JSON.parse(out.stdout).hookSpecificOutput.additionalContext;
+    const reply = JSON.parse(context.slice(context.indexOf('{')));
+    assert.deepEqual([reply.verdict, reply.findings], ['incomplete', []]);
+    assert.match(reply.reason, /submitting completed will be refused: \[interface\] s\./);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });

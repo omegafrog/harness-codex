@@ -138,7 +138,7 @@ try {
     if (await forkedTranscript(event.agent_transcript_path)) record.forked = true;
     if (event.agent_type === 'tactical_contract_reviewer' && event.hook_event_name === 'SubagentStart' && input.context?.tactical_contract_review_ledger === true) {
       // Harness, not the caller's prompt, hands the reviewer its documents, scope and the ids it must mark.
-      const { tacticalReviewAssignment, tacticalReviewAssignmentText, shardAssignment, claimReviewShard, reviewShardCount, unverifiedShards, shardSettlement, allShardsSettled } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
+      const { tacticalReviewAssignment, tacticalReviewAssignmentText, shardAssignment, claimReviewShard, reviewShardCount, unverifiedShards, shardSettlement, allShardsSettled, completeShards, standingFindings, reviewerDenialReason } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
       const fullAssignment = await tacticalReviewAssignment({ root, planSetId, executionId, mode: input.skill === 'tactical-design' ? 'design' : 'interface', withFacts: false });
       const shardCount = reviewShardCount(fullAssignment.required_ids);
       // A shard whose reviewer left ids unverified is re-claimed with only those ids.
@@ -146,7 +146,14 @@ try {
       const { settled, second } = await shardSettlement({ root, executionId, snapshot: record.contract_snapshot }).catch(() => ({ settled: new Set(), second: new Set() }));
       const allSettled = allShardsSettled({ settled, shardCount, pending });
       const shard = allSettled ? null : await claimReviewShard({ session, executionId, snapshot: record.contract_snapshot, agentId: event.agent_id, shardCount, done: [...settled, ...second], second: [...second], prefer: [...pending].map(([k, value]) => ({ shard: k, attempt: value.attempt })) });
-      if (shard === null) { record.denied = true; reviewerContext = 'No review shard is assigned to you. Every review shard already has a result for the current design. Either fix the findings by editing the documents, which makes a new snapshot, or submit. Re-running reviewers on unchanged documents is refused. End immediately without reviewing anything and reply exactly {"verdict":"incomplete","findings":[]}.'; } else {
+      if (shard === null) {
+        record.denied = true;
+        const complete = await completeShards({ root, executionId, snapshot: record.contract_snapshot }).catch(() => new Set());
+        const allResults = Array.from({ length: shardCount }, (_, i) => i + 1).every((k) => complete.has(k)) && !(pending.size > 0);
+        const standing = allResults ? await standingFindings({ root, executionId, snapshot: record.contract_snapshot }) : [];
+        const reason = reviewerDenialReason({ allResults, standing });
+        reviewerContext = `No review shard is assigned to you, so do not review anything. End immediately and reply exactly ${JSON.stringify({ verdict: 'incomplete', findings: [], reason })}`;
+      } else {
       const assignment = await shardAssignment({ root, assignment: fullAssignment, shard, shardCount, only: pending.get(shard)?.ids ?? null });
       const assignmentRelative = `runtime/executions/${executionId}/tactical-review-assignment${shardCount > 1 ? `-${shard}` : ''}.json`;
       await assertWorkspaceTarget(session, assignmentRelative);
@@ -167,8 +174,8 @@ try {
     if (event.agent_type === 'design_consistency_reviewer' && event.hook_event_name === 'SubagentStart') {
       const { checklistBlock } = await import('../../.harness/src/workflow/stage-references.mjs');
       // Harness hands the reviewer the execution's effective documents (drafts included), so it never guesses them or waits for its caller.
-      const { tacticalContractReviewDocuments } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
-      const documents = await tacticalContractReviewDocuments({ root, planSetId, executionId, mode: input.skill === 'tactical-design' ? 'design' : 'interface' }).catch(() => ({}));
+      const { designConsistencyReviewDocuments } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
+      const documents = await designConsistencyReviewDocuments({ root, planSetId, executionId, mode: input.skill === 'tactical-design' ? 'design' : 'interface' }).catch(() => ({}));
       record.documents = Object.keys(documents);
       const assigned = Object.keys(documents).length ? `Harness assignment for this design_consistency_reviewer (it completes the caller's prompt): read these effective documents of the execution under review, drafts included, and compare only these: ${JSON.stringify(documents)}. Do not search .io for other drafts and do not wait for the caller to name documents.` : '';
       reviewerContext = [assigned, ...checklistBlock(root, 'design-consistency-review')].filter(Boolean).join('\n') || null;

@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { requirementIdDigests, diffRequirementIds, recordRequirementIds, readRequirementIdDiff, captureRequirementInputScope } from '../.harness/src/workflow/requirements-id-diff.mjs';
+import { requirementIdDigests, diffRequirementIds, recordRequirementIds, readRequirementIdDiff, readStampedRequirementIdDiff, captureRequirementInputScope } from '../.harness/src/workflow/requirements-id-diff.mjs';
+import { sessionOutputPath } from '../.harness/src/workflow/session-output.mjs';
+import { unreadRequirementIdDiff } from '../.harness/src/workflow/stage-input.mjs';
 import { staleFeedback } from '../.harness/src/workflow/stage-reopen.mjs';
 
 const doc = (extra = '') => `# Req\n\n## Rules\n- BIZ-1: Users pay.\n  continued line\n- INV-2: Total >= 0.\n### EX-3 Refund\nBody.\n- AC-4: ok\n${extra}`;
@@ -27,6 +29,35 @@ test('first completion has no diff; second records one; unreadable tolerated', a
   await recordRequirementIds({ root, planSetId: 'p1', text: doc('- BIZ-9: new\n') });
   assert.deepEqual((await readRequirementIdDiff({ root, planSetId: 'p1' })).added_ids, ['BIZ-9']);
   assert.equal(await readRequirementIdDiff({ root, planSetId: 'missing' }), null);
+});
+test('recorded_at is stored, kept out of the plain read, and falls back to mtime', async () => {
+  const root = await workspace();
+  await recordRequirementIds({ root, planSetId: 'p1', text: doc() });
+  await recordRequirementIds({ root, planSetId: 'p1', text: doc('- BIZ-9: new\n') });
+  const path = sessionOutputPath(root, 'runtime/tactical-contract-review/p1.requirements-ids.json');
+  const record = JSON.parse(await readFile(path, 'utf8'));
+  assert.ok(Number.isFinite(Date.parse(record.recorded_at)));
+  assert.equal((await readStampedRequirementIdDiff({ root, planSetId: 'p1' })).recorded_at, record.recorded_at);
+  assert.deepEqual(Object.keys(await readRequirementIdDiff({ root, planSetId: 'p1' })), ['removed_ids', 'changed_ids', 'added_ids']);
+  delete record.recorded_at;
+  await writeFile(path, JSON.stringify(record));
+  const old = new Date('2026-12-17T00:00:00Z');
+  await utimes(path, old, old);
+  assert.equal((await readStampedRequirementIdDiff({ root, planSetId: 'p1' })).recorded_at, old.toISOString());
+});
+test('a recorded diff counts only until a run of the stage has started after it', () => {
+  const recorded = { removed_ids: [], changed_ids: ['BIZ-3'], added_ids: [], recorded_at: '2026-12-17T00:00:00.000Z' };
+  const run = (status, started_at, extra = {}) => ({ status, started_at, ...extra });
+  assert.equal(unreadRequirementIdDiff(null, run('completed', '2026-12-18T00:00:00Z')), null);
+  assert.equal(unreadRequirementIdDiff(recorded, run('completed', '2026-12-18T00:00:00Z')), null);
+  assert.equal(unreadRequirementIdDiff(recorded, run('blocked', '2026-12-17T00:00:00Z')), null);
+  assert.equal(unreadRequirementIdDiff(recorded, run('waiting', '2026-12-16T00:00:00Z')), recorded);
+  assert.equal(unreadRequirementIdDiff(recorded, undefined), recorded);
+  assert.equal(unreadRequirementIdDiff(recorded, run('completed', 'garbage')), recorded);
+  assert.equal(unreadRequirementIdDiff(recorded, run('completed', undefined)), recorded);
+  assert.equal(unreadRequirementIdDiff(recorded, run('failed', '2026-12-19T00:00:00Z')), recorded, 'failed without a finished attempt keeps the diff');
+  assert.equal(unreadRequirementIdDiff(recorded, run('failed', '2026-12-19T00:00:00Z', { attempts: [run('completed', '2026-12-18T00:00:00Z'), run('failed', '2026-12-19T00:00:00Z')] })), null);
+  assert.equal(unreadRequirementIdDiff(recorded, run('failed', '2026-12-19T00:00:00Z', { attempts: [run('completed', '2026-12-16T00:00:00Z')] })), recorded);
 });
 test('feedback lists, caps and unlisted-id sentence', () => {
   const many = Array.from({ length: 45 }, (_, i) => `BIZ-${i + 1}`);

@@ -1,7 +1,8 @@
 import { readFile, writeFile, rm } from 'node:fs/promises';
 import { readStageDocument } from './stage-documents.mjs';
 import { sessionOutputPath } from './session-output.mjs';
-import { reviewerFreshness, reviewerSnapshotNote } from './tactical-contract-review.mjs';
+import { reviewerFreshness, reviewerSnapshotNote, executionFrontendBriefFiles } from './tactical-contract-review.mjs';
+import { canonicalStageId } from './worktree-stages.mjs';
 
 // Read-only sweep over the frozen design documents. The reviewer lists places where two design statements disagree, cite the
 // wrong place, or fail to carry a recorded decision. The runner accepts a conflict only when every quoted sentence appears
@@ -45,7 +46,7 @@ export function parseSweepOutput(raw) {
 
 // Keep only conflicts whose statements are real: a known owner stage, a design document path, and every quote present
 // verbatim in that document. `documents` maps a path to its text (or null when the document does not exist).
-export function verifyConflicts(conflicts, documents, { ownerStages = DESIGN_OWNER_STAGES } = {}) {
+export function verifyConflicts(conflicts, documents, { ownerStages = DESIGN_OWNER_STAGES, briefPaths = [] } = {}) {
   const kept = [];
   const dropped = [];
   for (const conflict of conflicts) {
@@ -53,7 +54,7 @@ export function verifyConflicts(conflicts, documents, { ownerStages = DESIGN_OWN
     if (shape) { dropped.push({ id: conflict?.id ?? null, reason: shape }); continue; }
     const problem = conflict.statements.map((statement) => {
       if (!ownerStages.includes(statement.owner_stage)) return 'UNKNOWN_OWNER_STAGE';
-      if (!DESIGN_PATH.test(statement.path) || statement.path.includes('..')) return 'PATH_NOT_DESIGN_DOCUMENT';
+      if (!briefPaths.includes(statement.path) && (!DESIGN_PATH.test(statement.path) || statement.path.includes('..'))) return 'PATH_NOT_DESIGN_DOCUMENT';
       const text = documents[statement.path];
       if (typeof text !== 'string') return 'DOCUMENT_MISSING';
       if (!normalizeQuoteText(text).includes(normalizeQuoteText(statement.quote))) return 'QUOTE_NOT_FOUND';
@@ -108,14 +109,24 @@ async function freshReviewerOutput({ root, planSetId, executionId, draft }) {
   return { ok: true, raw: stop.result };
 }
 
-async function documentTexts(root, planSetId, executionId, draft, conflicts) {
+// Instruction for a REVISE sweep. When every conflicting statement is owned by a section of the interface stage itself, a hand-back
+// would return to this stage, so it applies the decisions itself; otherwise the earliest owner outside this stage gets them.
+export function sweepReviseInstruction(conflicts) {
+  const owners = conflicts.flatMap((conflict) => conflict.statements.map((statement) => statement.owner_stage));
+  const upstream = owners.filter((owner) => canonicalStageId(owner) !== 'interface').sort((a, b) => DESIGN_OWNER_STAGES.indexOf(a) - DESIGN_OWNER_STAGES.indexOf(b));
+  if (upstream.length === 0) return 'Every conflict is owned by this stage\'s own documents, so do not hand it back. Apply all recorded decisions in this stage\'s own documents in one batch, then run fresh tactical_contract_reviewer(s) for the changed design and a fresh design_consistency_reviewer, then finish this stage again.';
+  return `Do not edit the design. Return blocked / DEPENDENCY_INCOMPLETE with owner_stage set to ${upstream[0]}, the earliest owner among the conflicts that is not a section of this stage, and put every recorded decision of the conflicts in one dependency_gap batch for that owner.`;
+}
+
+async function documentTexts(root, planSetId, executionId, draft, conflicts, briefFiles = {}) {
   const paths = new Set(conflicts.flatMap((conflict) => Array.isArray(conflict?.statements) ? conflict.statements.map((s) => s?.path).filter((p) => typeof p === 'string') : []));
   const texts = {};
   for (const path of paths) {
-    if (!DESIGN_PATH.test(path) || path.includes('..')) continue;
+    if (Object.hasOwn(briefFiles, path) || !DESIGN_PATH.test(path) || path.includes('..')) continue;
     const content = await readStageDocument(root, path, draft ? executionId : null);
     texts[path] = content === null ? null : content.toString('utf8');
   }
+  for (const path of paths) if (Object.hasOwn(briefFiles, path)) texts[path] = await readFile(briefFiles[path], 'utf8').catch((error) => { if (error.code === 'ENOENT') return null; throw error; });
   return texts;
 }
 
@@ -126,8 +137,9 @@ export async function designConsistencySweep({ root, planSetId, executionId, dra
   if (!fresh.ok) return { ok: false, reason: fresh.reason, message: fresh.message };
   const parsed = parseSweepOutput(fresh.raw);
   if (!parsed.ok) return parsed;
-  const documents = await documentTexts(root, planSetId, executionId, draft, parsed.conflicts);
-  const { conflicts, dropped } = verifyConflicts(parsed.conflicts, documents);
+  const briefFiles = await executionFrontendBriefFiles({ root, executionId }).catch(() => ({}));
+  const documents = await documentTexts(root, planSetId, executionId, draft, parsed.conflicts, briefFiles);
+  const { conflicts, dropped } = verifyConflicts(parsed.conflicts, documents, { briefPaths: Object.keys(briefFiles) });
   if (conflicts.length === 0) {
     await resetDesignSweep(root);
     return { ok: true, reason: 'PASS', conflicts: [], dropped };

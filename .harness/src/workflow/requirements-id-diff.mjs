@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, posix, sep } from 'node:path';
 import { sessionOutputPath } from './session-output.mjs';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
@@ -93,17 +93,25 @@ export async function recordRequirementIds({ root, planSetId, text }) {
   try { const parsed = JSON.parse(await readFile(path, 'utf8')); if (isMap(parsed?.current)) prior = parsed; } catch { /* no usable record: no diff */ }
   if (prior && JSON.stringify(prior.current) === JSON.stringify(current)) return;
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, JSON.stringify({ plan_set_id: planSetId, current, previous: prior ? prior.current : null, diff: prior ? diffRequirementIds(prior.current, current) : null }));
+  await writeFile(path, JSON.stringify({ plan_set_id: planSetId, current, previous: prior ? prior.current : null, diff: prior ? diffRequirementIds(prior.current, current) : null, recorded_at: new Date().toISOString() }));
 }
 
 // The recorded diff, or null when there is no usable record or no previous map.
 export async function readRequirementIdDiff({ root, planSetId }) {
+  const stamped = await readStampedRequirementIdDiff({ root, planSetId });
+  return stamped ? { removed_ids: stamped.removed_ids, changed_ids: stamped.changed_ids, added_ids: stamped.added_ids } : null;
+}
+
+// The same diff plus when it was recorded: the record's `recorded_at`, or the file's mtime for a record written before it existed.
+export async function readStampedRequirementIdDiff({ root, planSetId }) {
   try {
-    const parsed = JSON.parse(await readFile(recordPath(root, planSetId), 'utf8'));
+    const path = recordPath(root, planSetId);
+    const parsed = JSON.parse(await readFile(path, 'utf8'));
     const diff = parsed?.diff;
     if (!diff || !isMap(parsed.current) || !isMap(parsed.previous)) return null;
     const list = (value) => (Array.isArray(value) ? value.filter((id) => typeof id === 'string' && /^[A-Z]+-\d+$/.test(id)) : []);
-    return { removed_ids: list(diff.removed_ids), changed_ids: list(diff.changed_ids), added_ids: list(diff.added_ids) };
+    const recordedAt = typeof parsed.recorded_at === 'string' && Number.isFinite(Date.parse(parsed.recorded_at)) ? parsed.recorded_at : (await stat(path)).mtime.toISOString();
+    return { removed_ids: list(diff.removed_ids), changed_ids: list(diff.changed_ids), added_ids: list(diff.added_ids), recorded_at: recordedAt };
   } catch { return null; }
 }
 
