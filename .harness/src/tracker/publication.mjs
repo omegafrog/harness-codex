@@ -52,7 +52,21 @@ export async function preparePublicationDrafts({ root, planSetId }) {
 const normalizeBody = (body) => body.replace(/<!-- harness-plan [^\n]* -->/g, '').replace(/\r\n/g, '\n').replace(/\n+$/, '');
 const marker = (set, plan) => `<!-- harness-plan ${JSON.stringify({ plan_set_id: set, plan_id: plan })} -->`;
 
-export async function inspectPublication({ root, planSetId, run = defaultRun }) {
+// Issues this plan set created, written right after creation: GitHub's Issue list can lag behind, and a retry must neither
+// fail on an Issue it does not list yet nor create it a second time.
+const createdPath = (root, planSetId, options) => sessionOutputPath(root, `runtime/to-ticket/${planSetId}-created-issues.json`, options);
+async function readCreated(root, planSetId, repository) {
+  const record = await readFile(createdPath(root, planSetId, { create: false }), 'utf8').then(JSON.parse, (error) => { if (error.code === 'ENOENT') return null; throw error; });
+  return record?.repository === repository ? record.issues : {};
+}
+async function recordCreated(root, planSetId, repository, planId, number) {
+  const path = createdPath(root, planSetId); const temporary = `${path}.${randomUUID()}.tmp`;
+  await writeFile(temporary, `${JSON.stringify({ repository, issues: { ...await readCreated(root, planSetId, repository), [planId]: number } }, null, 2)}\n`, { mode: 0o600 });
+  await rename(temporary, path);
+}
+
+// `fresh`: an Issue number just written, read by its number instead of from the list.
+export async function inspectPublication({ root, planSetId, run = defaultRun, fresh = null }) {
   const tracker = parseYaml(await readFile(join(root, '.harness/harness.yaml'), 'utf8')).tracker;
   if (tracker?.mode !== 'github') throw new Error('Project publication requires GitHub tracker mode');
   const repository = tracker.github?.repository;
@@ -60,7 +74,16 @@ export async function inspectPublication({ root, planSetId, run = defaultRun }) 
   const drafts = await preparePublicationDrafts({ root, planSetId });
   const pages = JSON.parse(await run(['api', '--paginate', '--slurp', `repos/${repository}/issues?state=all&per_page=100`], root));
   if (!Array.isArray(pages) || !pages.every(Array.isArray)) throw new Error('Incomplete repository Issue response');
-  const issues = pages.flat().filter((issue) => !issue.pull_request);
+  const issues = pages.flat().filter((issue) => !issue.pull_request && issue.number !== fresh);
+  const created = Object.values(await readCreated(root, planSetId, repository));
+  for (const number of new Set([...(fresh ? [fresh] : []), ...created])) {
+    if (issues.some((issue) => issue.number === number)) continue;
+    try { issues.push(JSON.parse(await run(['api', `repos/${repository}/issues/${number}`], root))); }
+    catch (error) {
+      // Someone deleted a recorded Issue: publish the plan again. Any other failure must not lead to a second Issue.
+      if (number === fresh || !/HTTP (?:404|410)/.test(`${error.message}\n${error.stderr ?? ''}`)) throw error;
+    }
+  }
   const receiptPath = sessionOutputPath(root, `runtime/to-ticket/${planSetId}-issues.json`, { create: false });
   const receipt = await readFile(receiptPath, 'utf8').then(JSON.parse, (error) => { if (error.code === 'ENOENT') return null; throw error; });
   if (receipt && receipt.repository !== repository) throw new Error('Published Issue mapping belongs to a different repository');
@@ -109,13 +132,17 @@ export async function updatePublication({ root, planSetId, planId, action, run =
       if (item.body_matches) return { ...item, status: 'already_published' };
       const title = await publicationTitle(root, planSetId, planId);
       await run(['issue', 'edit', String(item.item_id), '--repo', state.repository, '--title', title, '--body-file', sessionOutputPath(root, item.body_path, { create: false })], root);
-      const verified = (await inspectPublication({ root, planSetId, run })).items.find((entry) => entry.plan_id === planId);
+      const verified = (await inspectPublication({ root, planSetId, run, fresh: item.item_id })).items.find((entry) => entry.plan_id === planId);
       if (!verified?.body_matches || verified.item_id !== item.item_id) throw new Error('Issue update did not verify; inspect repository Issues before retrying');
       return { ...verified, status: 'updated' };
     }
     const title = await publicationTitle(root, planSetId, planId);
     const url = (await run(['issue', 'create', '--repo', state.repository, '--title', title, '--body-file', sessionOutputPath(root, item.body_path, { create: false })], root)).trim();
-    const verified = (await inspectPublication({ root, planSetId, run })).items.find((entry) => entry.plan_id === planId);
+    const prefix = `https://github.com/${state.repository}/issues/`;
+    const number = url.startsWith(prefix) ? Number(url.slice(prefix.length)) : NaN;
+    if (!Number.isSafeInteger(number) || number <= 0) throw new Error(`Issue creation returned no Issue URL (${url.slice(0, 200)}); inspect repository Issues before retrying`);
+    await recordCreated(root, planSetId, state.repository, planId, number);
+    const verified = (await inspectPublication({ root, planSetId, run, fresh: number })).items.find((entry) => entry.plan_id === planId);
     if (!verified?.item_id || verified.content.url !== url) throw new Error('Issue creation did not verify; inspect repository Issues before retrying');
     return { ...verified, status: 'published' };
   } finally { await rm(lock, { recursive: true }); }

@@ -79,9 +79,15 @@ test('installed runner owns execution paths despite legacy plans and forged inpu
   assert.deepEqual((await snapshotPlanSet({ root, planSetId: 'example' })).inputs, snapshot.inputs);
   assert.throws(() => buildImplementPrompt({ repository: root, workspaceRoot: primary, planSetId: 'example', planId: 'slice', planReviewRefs: { execution_workspace: expected } }), /conflicts with runner/);
 
-  const issues = [];
+  const issues = []; const lagging = new Set();
   const run = async (args) => {
-    if (args[0] === 'api' && args[1] === '--paginate') return JSON.stringify([issues]);
+    // GitHub's list shows a new Issue late; reading it by its number works at once.
+    if (args[0] === 'api' && args[1] === '--paginate') return JSON.stringify([issues.filter((issue) => !lagging.has(issue.number))]);
+    if (args[0] === 'api') {
+      const issue = issues.find((item) => args[1] === `repos/owner/repo/issues/${item.number}`);
+      if (!issue) throw new Error('gh: Not Found (HTTP 404)');
+      return JSON.stringify(issue);
+    }
     if (args[0] === 'issue' && args[1] === 'edit') {
       const issue = issues.find((item) => item.number === Number(args[2]));
       issue.title = args[args.indexOf('--title') + 1];
@@ -91,6 +97,7 @@ test('installed runner owns execution paths despite legacy plans and forged inpu
     assert.deepEqual(args.slice(0, 4), ['issue', 'create', '--repo', 'owner/repo']);
     const number = issues.length + 1;
     const html_url = `https://github.com/owner/repo/issues/${number}`;
+    lagging.add(number);
     issues.push({ number, html_url, title: args[args.indexOf('--title') + 1], body: await readFile(args[args.indexOf('--body-file') + 1], 'utf8') });
     return html_url;
   };
@@ -101,7 +108,12 @@ test('installed runner owns execution paths despite legacy plans and forged inpu
     assert.equal(issues[index].title, expectedTitles[index]);
     assert.equal((await updatePublication(args)).status, 'already_published');
   }
+  assert.equal(issues.length, 2, 'an Issue the list does not show yet is not created twice');
+  assert.deepEqual((await inspectPublication({ root, planSetId: 'example', run })).items.map((item) => item.item_id), [1, 2]);
+  const failing = async (args) => { if (args[0] === 'api' && args[1] !== '--paginate') throw new Error('gh: HTTP 502'); return run(args); };
+  await assert.rejects(updatePublication({ root, planSetId: 'example', planId: 'slice', action: 'publish', run: failing }), /502/);
   assert.equal(issues.length, 2);
+  lagging.clear();
   issues[1].body = issues[1].body.replace('slice\n', 'old slice\n');
   assert.equal((await updatePublication({ root, planSetId: 'example', planId: 'slice', action: 'publish', run })).status, 'updated');
   assert.equal(issues.length, 2, 'republication updates the same Issue');
