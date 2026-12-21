@@ -130,6 +130,19 @@ async function documentTexts(root, planSetId, executionId, draft, conflicts, bri
   return texts;
 }
 
+// What keeps `finish` from reading a usable consistency review: { reason, message }, or null. Read-only: conflicts and their
+// rounds stay with the sweep of `finish`.
+export async function designConsistencyMissing({ root, planSetId, executionId }) {
+  const fresh = await freshReviewerOutput({ root, planSetId, executionId, draft: true });
+  const problem = fresh.ok ? parseSweepOutput(fresh.raw) : fresh;
+  if (problem.ok) return null;
+  const log = await readFile(sessionOutputPath(root, `runtime/executions/${executionId}/subagents.jsonl`, { create: false }), 'utf8').catch(() => '');
+  const events = log.split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((e) => e.agent_type === 'design_consistency_reviewer');
+  const last = events.findLast((e) => e.event === 'SubagentStart');
+  const running = Boolean(last) && !events.some((e) => e.event === 'SubagentStop' && e.agent_id === last.agent_id);
+  return { reason: problem.reason, message: problem.message, running };
+}
+
 // Run one sweep round over the current design. Returns { ok, reason, message, conflicts, dropped }.
 export async function designConsistencySweep({ root, planSetId, executionId, draft = true }) {
   if (!ID.test(executionId || '') || !ID.test(planSetId || '')) return { ok: false, reason: 'MISSING', message: 'The design consistency sweep execution or plan set is missing.' };

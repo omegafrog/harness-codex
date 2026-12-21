@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { conflictShapeProblem, decideSweep, designConsistencySweep, normalizeQuoteText, parseSweepOutput, sweepReviseInstruction, verifyConflicts } from '../.harness/src/workflow/design-consistency-sweep.mjs';
+import { tacticalSubmissionGate } from '../.harness/src/workflow/tactical-submission-gate.mjs';
 import { recordTacticalContractSnapshot, tacticalContractSnapshot } from '../.harness/src/workflow/tactical-contract-review.mjs';
 import { sessionOutputPath } from '../.harness/src/workflow/session-output.mjs';
 
@@ -176,4 +177,23 @@ test('the revise instruction applies own-stage decisions itself and hands upstre
   assert.doesNotMatch(sweepReviseInstruction(of('tactical-ui', 'tactical-api')), /DEPENDENCY_INCOMPLETE/);
   assert.match(sweepReviseInstruction(of('tactical-api', 'tactical-design', 'domain-model')), /owner_stage set to domain-model,/);
   assert.match(sweepReviseInstruction(of('aggregate-design')), /owner_stage set to aggregate-design,/);
+});
+
+test('a submission is held while the consistency review is missing, running or stale, and passes with a current one', async () => {
+  const f = await fixture([]);
+  try {
+    const gate = async () => (await tacticalSubmissionGate({ root: f.root, session: join(f.root, '.io'), planSetId: 'set', executionId: 'data', input: { skill: 'interface', context: { tactical_contract_review_required: true } }, raw: { status: 'completed', code: 'OK' }, phase: 'consistency' })).rejection;
+    const base = { session_id: 'session', agent_id: 'fresh', agent_type: 'design_consistency_reviewer', contract_snapshot: await recordTacticalContractSnapshot({ root: f.root, planSetId: 'set', executionId: 'data' }) };
+    const events = [{ ...base, event: 'SubagentStart' }, { ...base, event: 'SubagentStop', provenance_verified: true, result: '{"conflicts":[]}' }].map((event) => JSON.stringify(event));
+    const log = sessionOutputPath(f.root, 'runtime/executions/data/subagents.jsonl');
+    await writeFile(log, `${events.join('\n')}\n`);
+    assert.equal(await gate(), null);
+    await writeFile(log, `${events.filter((line) => JSON.parse(line).event === 'SubagentStart').join('\n')}\n`);
+    assert.match((await gate()).instruction, /still running: wait/);
+    await writeFile(log, '');
+    assert.match((await gate()).instruction, /Start 1 fresh design_consistency_reviewer/);
+    await writeFile(log, `${events.join('\n')}\n`);
+    await writeFile(join(f.root, API), `${documents[API]} changed`);
+    assert.equal((await gate()).errors[0].reason, 'STALE');
+  } finally { await rm(f.root, { recursive: true, force: true }); }
 });

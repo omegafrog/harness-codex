@@ -185,9 +185,9 @@ export async function consumerWorkflow(t, request, { provider = 'codex' } = {}) 
     const start = log.split('\n').filter(Boolean).map((line) => JSON.parse(line)).find((entry) => entry.agent_id === reviewer && entry.rule_statements);
     return start ? { rules: Object.entries(start.rule_statements).map(([id, keys]) => ({ id, says: Object.fromEntries(keys.map((key) => [key, 'noted'])), differs: [], verdict: 'same' })) } : {};
   }
-  async function passDesignReviews(executionId, followups = []) {
-    const reviews = [['tactical_contract_reviewer', { verdict: 'pass', findings: followups }], ['design_consistency_reviewer', { conflicts: [] }]];
-    for (const [agentType, verdict] of reviews) {
+  async function passDesignReviews(executionId, followups = [], only = null) {
+    const reviews = [['design_consistency_reviewer', { conflicts: [] }], ['tactical_contract_reviewer', { verdict: 'pass', findings: followups }]];
+    for (const [agentType, verdict] of reviews.filter(([type]) => !only || type === only)) {
       const reviewer = randomUUID(), parent = randomUUID(), sessions = join(process.env.CODEX_HOME, 'sessions');
       await mkdir(sessions, { recursive: true });
       const transcript = join(sessions, `rollout-fixture-${reviewer}.jsonl`);

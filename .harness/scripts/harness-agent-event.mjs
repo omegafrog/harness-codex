@@ -136,7 +136,14 @@ try {
     }
     record.contract_snapshot = await recordTacticalContractSnapshot({ root, planSetId, executionId, session, mode: input.skill === 'tactical-design' ? 'design' : 'interface' });
     if (await forkedTranscript(event.agent_transcript_path)) record.forked = true;
-    if (event.agent_type === 'tactical_contract_reviewer' && event.hook_event_name === 'SubagentStart' && input.context?.tactical_contract_review_ledger === true) {
+    // The rule check comes first: fixing a rule changes the design and would make a contract review of it stale.
+    const openRules = event.agent_type === 'tactical_contract_reviewer' && event.hook_event_name === 'SubagentStart' && input.skill === 'tactical-design' && input.context?.tactical_design_review_required === true
+      ? await (await import('../../.harness/src/workflow/design-rule-check.mjs')).designRuleRejection({ root, planSetId, executionId }).catch(() => null) : null;
+    if (openRules) {
+      record.denied = true;
+      const reason = `The rule check of this design is not finished, so no contract review is assigned yet. Your caller: ${openRules.instruction}`;
+      reviewerContext = `No review shard is assigned to you, so do not review anything. End immediately and reply exactly ${JSON.stringify({ verdict: 'incomplete', findings: [], reason })}`;
+    } else if (event.agent_type === 'tactical_contract_reviewer' && event.hook_event_name === 'SubagentStart' && input.context?.tactical_contract_review_ledger === true) {
       // Harness, not the caller's prompt, hands the reviewer its documents, scope and the ids it must mark.
       const { tacticalReviewAssignment, tacticalReviewAssignmentText, shardAssignment, claimReviewShard, reviewShardCount, unverifiedShards, shardSettlement, allShardsSettled, completeShards, standingFindings, reviewerDenialReason } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
       const fullAssignment = await tacticalReviewAssignment({ root, planSetId, executionId, mode: input.skill === 'tactical-design' ? 'design' : 'interface', withFacts: false });

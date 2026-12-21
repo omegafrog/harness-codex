@@ -5,11 +5,14 @@ import { tacticalContractReview, tacticalContractDocuments } from './tactical-co
 import { invariantDecisionCoverage } from './invariant-decision-assignment.mjs';
 import { resolveStageDocument } from './stage-documents.mjs';
 import { designRuleRejection } from './design-rule-check.mjs';
+import { designConsistencyMissing } from './design-consistency-sweep.mjs';
 
 export const tacticalReviewRequired = (input) => input.skill === 'tactical-design' ? input.context?.tactical_design_review_required === true : input.skill === 'interface' && Boolean(input.context?.tactical_contract_review_required);
 
 // phase 'early': an unfinished review behind a DEPENDENCY_INCOMPLETE gap, and unfinished decider shares (tactical-design).
 // phase 'review': the completed submission's review result.
+// phase 'consistency' (receive only, after 'review' passed): interface still lacks a consistency review of its current documents;
+// `finish` would only notice it after the worker ended and restart the whole stage.
 export async function tacticalSubmissionGate({ root, session, planSetId, executionId, input, raw, phase }) {
   if (!['interface', 'tactical-design'].includes(input.skill) || !planSetId) return { rejection: null, review: null };
   const stage = input.skill;
@@ -28,6 +31,12 @@ export async function tacticalSubmissionGate({ root, session, planSetId, executi
     return { rejection: null, review: null };
   }
   if (!(raw.status === 'completed' && raw.code === 'OK' && tacticalReviewRequired(input))) return { rejection: null, review: null };
+  if (phase === 'consistency') {
+    const missing = stage === 'interface' ? await designConsistencyMissing({ root, planSetId, executionId }) : null;
+    if (!missing) return { rejection: null, review: null };
+    const instruction = `${missing.running ? 'A design_consistency_reviewer is still running: wait until it ends, and start another one only if you changed a document after it started.' : 'Start 1 fresh design_consistency_reviewer on the current documents and wait until it ends.'} Do not edit a document while it runs. Fix what it reports in your own documents, then submit the same result again.`;
+    return { review: null, rejection: { gate: 'design_consistency_check', stage, errors: [{ code: missing.reason, reason: missing.reason, message: missing.message }], instruction } };
+  }
   // Before the contract review: fixing a rule changes the design, which would make that review stale.
   if (stage === 'tactical-design') {
     const rejection = await designRuleRejection({ root, planSetId, executionId });

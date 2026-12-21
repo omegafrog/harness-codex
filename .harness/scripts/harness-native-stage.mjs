@@ -787,7 +787,8 @@ try {
         if (binding.provider === 'codex' && tacticalReviewRequired(input) && submitted.status === 'action_required' && submitted.code === 'REVIEW_REQUIRED') gate = { gate: 'tactical_review_in_execution', stage: input.skill, errors: [{ code: 'REVIEW_REQUIRED_NOT_ALLOWED', message: 'A Codex worker finishes its own tactical review; it does not hand REVIEW_REQUIRED back.' }], instruction: CODEX_REVIEW_INSTRUCTION };
         else {
           gate = (await tacticalSubmissionGate({ root, session, planSetId, executionId: id, input, raw: submitted, phase: 'early' })).rejection
-            || (await tacticalSubmissionGate({ root, session, planSetId, executionId: id, input, raw: submitted, phase: 'review' }).catch(() => ({ rejection: null }))).rejection;
+            || (await tacticalSubmissionGate({ root, session, planSetId, executionId: id, input, raw: submitted, phase: 'review' }).catch(() => ({ rejection: null }))).rejection
+            || (await tacticalSubmissionGate({ root, session, planSetId, executionId: id, input, raw: submitted, phase: 'consistency' }).catch(() => ({ rejection: null }))).rejection;
         }
         if (gate) {
           const rejection = formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose, errors: gate.errors });
