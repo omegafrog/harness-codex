@@ -138,7 +138,8 @@ export function renderProgress(ledger) {
 
 // Finish-gate helper: evaluates every assigned ticket (any result status), updates ledgers, checkpoints tickets not accepted as completed.
 // Returns the decisions. Batch: the ticket worktree (when it still exists) else the integrated receipt paths in root; single: commit_request + own_modules changes in root.
-export async function recordTicketFinish({ root, planSetId, input, raw, executionId }) {
+// record: false only judges (the `receive` gate, while the worker can still repair); nothing is written.
+export async function recordTicketFinish({ root, planSetId, input, raw, executionId, record = true }) {
   const { evaluateChecklist, ticketDecision } = await import('./ticket-checklist.mjs');
   const { receiptPaths } = await import('./ticket-batch.mjs');
   const { readScope } = await import('./read-scope.mjs');
@@ -160,9 +161,10 @@ export async function recordTicketFinish({ root, planSetId, input, raw, executio
     let landed = [];
     try { landed = landedPaths({ root, planSetId, ticketId: planId }); changedPaths = [...changedPaths, ...landed]; } catch { /* no ledger */ }
     const deferred = deferredList.find((entry) => entry?.ticket === planId);
-    const items = completed || !deferred ? await evaluateChecklist({ root, planSetId, planId, progress: raw.result?.ticket_progress, changedPaths, ownModules, claimed: completed }).catch(() => []) : [];
+    const items = completed || !deferred ? await evaluateChecklist({ root, planSetId, planId, progress: raw.result?.ticket_progress, changedPaths, earlierPaths: committedPaths({ root, planSetId, ticketId: planId }), ownModules, claimed: completed }).catch(() => []) : [];
     const decision = ticketDecision({ ticket: planId, completed, deferred, items });
     decisions.push(decision);
+    if (!record) continue;
     try {
       let checkpoint;
       if (!(decision.ok && !decision.deferred)) {
@@ -174,6 +176,19 @@ export async function recordTicketFinish({ root, planSetId, input, raw, executio
     } catch { /* the ledger is advisory; never block the gate */ }
   }
   return decisions;
+}
+
+// Files of the ticket's earlier implementation commits (`tactical-code: <plan set>/<ticket>[,<ticket>]`).
+function committedPaths({ root, planSetId, ticketId }) {
+  try {
+    const prefix = `tactical-code: ${planSetId}/`;
+    const paths = new Set();
+    for (const entry of git(root, ['log', '--name-only', '--format=%x01%s', '--fixed-strings', `--grep=${prefix}`]).split('\x01').filter(Boolean)) {
+      const [subject, ...files] = entry.split('\n').filter(Boolean);
+      if (subject.startsWith(prefix) && subject.slice(prefix.length).split(',').map((id) => id.trim()).includes(ticketId)) for (const file of files) paths.add(file);
+    }
+    return [...paths];
+  } catch { return []; }
 }
 
 function statusPaths(cwd, scope = null) {

@@ -508,11 +508,11 @@ try {
             reviewLine = `Independent review: start ${n} tactical_contract_reviewer helper${n > 1 ? 's' : ''} in parallel, one per review shard (Harness assigns each its shard)${done.length && todo.length ? `; shards ${done.join(', ')} are already reviewed for the unchanged design, so start only ${todo.length} for shards ${todo.join(', ')} unless you change the draft` : ''}`;
           } catch {}
         }
-        const text = buildAssignment(root, { ...started, stage_id: stageId, agent_id: agentId, receive_command: nativeReceiveCommand(id, agentId) }, { provider: 'codex', helpers: helperSpawnBindings(root), deciderCount, reviewLine, deciderLine });
         if (planSetId && input.skill === 'tactical-design' && input.context?.tactical_design_review_required === true) {
           const { designRuleLine } = await import('../../.harness/src/workflow/design-rule-check.mjs');
           reviewLine = [await designRuleLine({ root, planSetId, executionId: id }).catch(() => ''), reviewLine].filter(Boolean).join('.\n');
         }
+        const text = buildAssignment(root, { ...started, stage_id: stageId, agent_id: agentId, receive_command: nativeReceiveCommand(id, agentId) }, { provider: 'codex', helpers: helperSpawnBindings(root), deciderCount, reviewLine, deciderLine });
         started.assignment_path = await writeAssignmentFile({ session, executionId: id, directory: paths.directory, text });
         started.task_name = taskName;
       } catch { /* the worker reads the files by their paths */ }
@@ -795,6 +795,30 @@ try {
           process.stdout.write(`${JSON.stringify({ ...rejection, gate: gate.gate, why: gate.instruction, next: [gate.instruction, rejection.receive_command].filter(Boolean) })}\n`);
           process.exit(1);
         }
+        }
+      }
+      // A tactical-code worker that gives up its own tickets, or claims one whose checklist is not finished, learns it here while
+      // it can still continue; `finish` checks the same after the worker ended, which costs a whole new worker. A result taken
+      // from the transcript of a worker that ended its turn is judged too: the runner then resumes that same worker.
+      if (input.skill === 'tactical-code' && planSetId) {
+        const submitted = JSON.parse(text);
+        const { ticketOwnerErrors } = await import('../../.harness/src/workflow/stage-reopen.mjs');
+        // A blocked result that names an owner may set files aside when it is judged, so only `finish` judges it.
+        const givesUp = submitted.status === 'failed' || (submitted.status === 'blocked' && !submitted.result?.owner_stage && !submitted.result?.owner_ticket);
+        let errors = givesUp ? await ticketOwnerErrors({ root, input, raw: submitted }) : null, gate = 'ticket_own_work_check', why = errors?.map((error) => error.expected).join('; ');
+        if (!errors && submitted.status === 'completed' && submitted.code === 'OK') {
+          const { recordTicketFinish } = await import('../../.harness/src/workflow/ticket-ledger.mjs');
+          const { checklistRejection } = await import('../../.harness/src/workflow/ticket-checklist.mjs');
+          const open = (await recordTicketFinish({ root, planSetId, input, raw: submitted, executionId: id, record: false })).filter((decision) => !decision.ok);
+          if (open.length) {
+            const { message, instruction } = checklistRejection(open);
+            errors = [{ path: '$.result.ticket_progress', rule: 'dependency', expected: message, value: null, message }]; gate = 'ticket_checklist_check'; why = instruction;
+          }
+        }
+        if (errors) {
+          const rejection = formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose, errors });
+          process.stdout.write(`${JSON.stringify({ ...rejection, gate, why, next: [why, rejection.receive_command].filter(Boolean) })}\n`);
+          process.exit(1);
         }
       }
       await assertWorkspaceTarget(session, paths.refs.raw);

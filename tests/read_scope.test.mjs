@@ -81,3 +81,10 @@ test('declared section without valid owner falls back to derived', async (t) => 
   assert.equal(s.source, 'derived');
   assert.ok(s.own_modules.includes('src/rule-service'));
 });
+
+test('one declaration with several paths and a brace group names every path', async (t) => {
+  const root = await fixture(t);
+  await put(root, 'docs/plans/set/d3.md', ticket('규칙', decl('- 소유: `src/rule-service/{a,b}; src/api-service/a.js`')));
+  const s = await readScope({ root, planSetId: 'set', planId: 'd3' });
+  assert.deepEqual(s.own_modules, ['src/rule-service/a', 'src/rule-service/b', 'src/api-service/a.js']);
+});

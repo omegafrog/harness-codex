@@ -1,5 +1,6 @@
 // Parallel tactical-code: one execution, one detached git worktree per ticket under .io/ticket-worktrees/<execution>/<plan>.
 // The runner creates and removes them (a sandboxed worker cannot write .git); the worker only copies their changes back.
+import { missingTicketMethods } from './ticket-names.mjs';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -191,10 +192,15 @@ export function mergeText(ours, base, theirs) {
 
 // Applies the worktree's changes against its HEAD onto the main workspace. All files are decided first: one conflict
 // means nothing is written, so uncommitted changes already in the main workspace are never overwritten.
-export function integrateTicketWorktree(root, worktree) {
+// The worktree is removed on success, so an unfinished ticket is refused first: its implementer can still work there. `partial` integrates anyway.
+export function integrateTicketWorktree(root, worktree, { partial = false } = {}) {
   const source = resolve(root, worktree);
   if (!/^[^./][^/]*\/[^./][^/]*$/.test(relative(join(resolve(root), TICKET_WORKTREE_DIRECTORY), source))) throw new Error(`Not a ticket worktree: ${worktree}`);
   if (!existsSync(join(source, '.git'))) throw new Error(`Ticket worktree is missing: ${worktree}`);
+  const setFile = join(dirname(source), PLAN_SET_FILE);
+  const ticketPath = !partial && existsSync(setFile) ? join(root, 'docs/plans', readFileSync(setFile, 'utf8'), `${basename(source)}.md`) : null;
+  const missing = ticketPath && existsSync(ticketPath) ? missingTicketMethods(source, readFileSync(ticketPath, 'utf8')) : [];
+  if (missing.length) return { status: 'unfinished', missing_names: missing, next: 'Nothing was integrated and the worktree is kept. The ticket names these methods and no source file holds them: have them implemented in this worktree, then integrate again. Add --partial only when each one exists under another name or the ticket cannot be finished in this run.' };
   const list = (args) => git(source, args).split('\0').filter(Boolean);
   const changed = [...new Set([...list(['diff', '--name-only', '--no-renames', '-z', 'HEAD']), ...list(['ls-files', '--others', '--exclude-standard', '-z'])])]
     .filter((path) => !/^(?:\.git|\.io)(?:\/|$)/.test(path)).sort();

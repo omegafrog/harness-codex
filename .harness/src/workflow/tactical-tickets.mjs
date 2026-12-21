@@ -248,15 +248,26 @@ export async function staleTickets({ root, session, planSetId, ids, implemented 
     const state = await readSkillSessionJson({ root, session_directory: session, path: 'runtime/orchestrator/state.json' }).catch(() => null);
     const entry = state?.stages?.['tactical-code'];
     const baseline = new Map();
+    const unfinished = new Map();
     for (const attempt of [...(entry?.attempts || []), ...(entry ? [entry] : [])]) {
       if (attempt.status !== 'completed' || attempt.code !== 'OK' || !attempt.result_ref || !attempt.execution_id) continue;
       const input = await readExecutionInput({ root, execution_id: attempt.execution_id }).catch(() => null);
       if (!input || input.context?.plan_set_id !== planSetId) continue;
       const result = await readStageResult({ root, session_directory: session, executionId: attempt.execution_id, resultRef: attempt.result_ref }).catch(() => null);
       if (!result) continue;
-      for (const id of completedPlanIds(input, result)) baseline.set(id, { hash: input.context?.ticket_doc_hashes?.[id] ?? null, commit: /^[0-9a-f]{40}$/.test(result.commit_sha || '') ? result.commit_sha : baseline.get(id)?.commit ?? null });
+      for (const id of completedPlanIds(input, result)) {
+        // Accepted as completed although the worker itself reported a remaining item: the ticket's code is kept, but that run settles nothing.
+        if ((result.ticket_progress || []).some((entry) => entry?.ticket === id && entry.state === 'remaining')) { unfinished.set(id, result.commit_sha || null); continue; }
+        unfinished.delete(id);
+        baseline.set(id, { hash: input.context?.ticket_doc_hashes?.[id] ?? null, commit: /^[0-9a-f]{40}$/.test(result.commit_sha || '') ? result.commit_sha : baseline.get(id)?.commit ?? null });
+      }
     }
     for (const id of ids) {
+      if (unfinished.has(id)) {
+        const from = baseline.get(id)?.commit ?? implemented.get(id) ?? unfinished.get(id);
+        if (from) stale.set(id, { since_commit: from, ticket_path: ticketDocPath(planSetId, id), unfinished: true });
+        continue;
+      }
       const since = implemented.get(id) ?? baseline.get(id)?.commit;
       const recorded = baseline.get(id)?.hash;
       if (!since || (!recorded && !implemented.has(id))) continue;

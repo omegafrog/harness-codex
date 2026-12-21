@@ -35,11 +35,8 @@ test('as items need reported files that changed inside own modules; done_when fo
   const root = fixture({ tickets: [{ id: 'T1', application_services: ['AS-1'], done_when: ['x'] }] });
   const run = (progress, changedPaths, ownModules) => evaluateChecklist({ ...base(root), progress, changedPaths, ownModules });
   const state = (items) => Object.fromEntries(items.map((i) => [i.id, i.state]));
-  // Without a ticket_progress report the ticket's own changed files are the evidence; with none, the item stays remaining.
-  assert.deepEqual(state(await run([], ['src/a.mjs'], ['src'])), { 'test:tests/a.test.mjs': 'done', 'as:AS-1': 'done', 'done_when:1': 'done' });
-  assert.deepEqual(state(await run([], ['lib/b.mjs'], ['src'])), { 'test:tests/a.test.mjs': 'done', 'as:AS-1': 'remaining', 'done_when:1': 'remaining' });
-  const partial = await evaluateChecklist({ ...base(root), progress: [], changedPaths: ['src/a.mjs'], ownModules: ['src'], claimed: false });
-  assert.equal(partial.find((i) => i.id === 'as:AS-1').state, 'remaining');
+  // A change in the ticket's modules is no evidence for an AS the worker did not name.
+  assert.deepEqual(state(await run([], ['src/a.mjs'], ['src'])), { 'test:tests/a.test.mjs': 'done', 'as:AS-1': 'remaining', 'done_when:1': 'remaining' });
   assert.deepEqual(state(await run([], [], null)),{ 'test:tests/a.test.mjs': 'done', 'as:AS-1': 'remaining', 'done_when:1': 'remaining' });
   const ok = { ticket: 'T1', item: 'as:AS-1', state: 'done', files: ['src/a.mjs'] };
   const done = await run([ok], ['src/a.mjs'], ['src']);
@@ -68,4 +65,40 @@ test('ticketDecision: completed with all items, deferred with blocker, otherwise
   const { message } = checklistRejection([dropped, ticketDecision({ ticket: 'U', completed: true, items: left })]);
   assert.match(message, /T: not in completed_plan_ids/);
   assert.match(message, /U: as:AS-1 \(no files\)/);
+});
+
+test('what the worker reports as remaining stays remaining, also for an item the checklist does not hold', async () => {
+  const root = fixture({ tickets: [{ id: 'T1', application_services: ['AS-1'], done_when: ['x'] }] });
+  const items = await evaluateChecklist({ ...base(root), changedPaths: ['src/a.mjs'], progress: [
+    { ticket: 'T1', item: 'as:AS-1', state: 'done', files: ['src/a.mjs'] },
+    { ticket: 'T1', item: 'test:tests/other.test.py', state: 'remaining', files: [], notes: 'pytest missing' },
+    { ticket: 'T2', item: 'as:AS-9', state: 'remaining', files: [] }] });
+  assert.deepEqual(items.filter((i) => i.state === 'remaining').map((i) => i.id), ['test:tests/other.test.py', 'done_when:1']);
+  assert.match(items.find((i) => i.kind === 'reported').missing, /pytest missing/);
+});
+
+test('files of an earlier commit of the ticket, or existing code explained in notes, are evidence', async () => {
+  const root = fixture({ tickets: [{ id: 'T1', application_services: ['AS-1'], done_when: [] }] });
+  mkdirSync(join(root, 'src'));
+  writeFileSync(join(root, 'src/other.mjs'), '');
+  spawnSync('git', ['add', '-A'], { cwd: root });
+  spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'x'], { cwd: root });
+  const as = async (file, extra) => (await evaluateChecklist({ ...base(root), progress: [{ ticket: 'T1', item: 'as:AS-1', state: 'done', files: [file], ...extra.entry }], earlierPaths: extra.earlier || [] })).find((i) => i.id === 'as:AS-1').state;
+  assert.equal(await as('src/old.mjs', { earlier: ['src/old.mjs'] }), 'done');
+  assert.equal(await as('src/other.mjs', {}), 'remaining');
+  assert.equal(await as('src/other.mjs', { entry: { notes: 'T0 already implements it' } }), 'done');
+  assert.equal(await as('src/none.mjs', { entry: { notes: 'x' } }), 'remaining');
+});
+
+test('a method the ticket names must exist in the code, or be reported under its real name', async () => {
+  const root = fixture({ tickets: [{ id: 'T1', application_services: [], done_when: [] }] });
+  writeFileSync(join(root, 'docs/plans/ps/T1.md'), `${TICKET}\nSourcePort에 readPages(input.id)와 SourcePort.readOriginal을 추가한다.\n`);
+  mkdirSync(join(root, 'src'));
+  writeFileSync(join(root, 'src/a.mjs'), 'readOriginal();\n');
+  const missing = async (progress = [], claimed = true) => (await evaluateChecklist({ ...base(root), progress, claimed })).filter((i) => i.kind === 'name').map((i) => i.id);
+  assert.deepEqual(await missing(), ['name:readPages']);
+  assert.deepEqual(await missing([], false), []);
+  assert.deepEqual(await missing([{ ticket: 'T1', item: 'name:readPages', state: 'done', files: ['src/a.mjs'], notes: 'loadPages' }]), []);
+  writeFileSync(join(root, 'src/b.mjs'), 'readPages();\n');
+  assert.deepEqual(await missing(), []);
 });

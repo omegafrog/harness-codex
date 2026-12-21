@@ -112,7 +112,12 @@ export async function addTacticalCodeHints({ root, state, context, planSetId, ba
   try {
     const { readLedger, renderProgress } = await import('./ticket-ledger.mjs');
     const progress = {};
-    for (const planId of ids) { const text = planId ? renderProgress(readLedger({ root, planSetId, ticketId: planId })) : ''; if (text) progress[planId] = text; }
+    for (const planId of ids) {
+      const ledger = planId ? readLedger({ root, planSetId, ticketId: planId }) : null;
+      // Items finished before the ticket document changed say nothing about the changed document.
+      const text = renderProgress(ledger && context.ticket_refresh?.[planId] ? { ...ledger, items: (ledger.items || []).filter((item) => item.state !== 'done') } : ledger);
+      if (text) progress[planId] = text;
+    }
     if (Object.keys(progress).length) { context.ticket_progress_so_far = progress; if (!batch.length) context.ticket_progress_so_far = progress[ids[0]]; }
   } catch { /* no ledger */ }
   if (batch.length && context.ticket_worktrees) context.ticket_handoffs = await writeTicketHandoffs({ root, context, planSetId, executionId, ids, brief });
@@ -147,7 +152,7 @@ async function writeTicketHandoffs({ root, context, planSetId, executionId, ids,
       ...(context.ticket_progress_so_far?.[planId] ? ['', context.ticket_progress_so_far[planId]] : []),
       ...(brief ? ['', '## Rules', brief] : []),
       '',
-      'When done, report to the parent which files you changed and which tests you ran with their results. Do not commit.',
+      'Before you report, go through the whole ticket again: every Application Service, every method it names and every completion criterion. When done, report to the parent, per AS and criterion, the files that implement it, then the tests you ran with their results, and name everything you left undone. Never call the ticket completed while something is undone. Do not commit.',
     ];
     const path = join(directory, `${planId}.md`);
     await writeFile(path, `${lines.join('\n')}\n`, { mode: 0o600 });

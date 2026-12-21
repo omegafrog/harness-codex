@@ -34,7 +34,7 @@ workflow 시작 시점과 현재 `HEAD`, branch, dirty status를 확인하고 �
 ## ticket 갱신 실행
 
 - 입력 `context.ticket_refresh`에 ticket이 있으면 그 ticket은 이미 구현되어 코드에 있고, 구현 뒤에 ticket 문서만 바뀐 것이다. 기존 구현을 버리거나 처음부터 다시 만들지 않는다.
-- `ticket_refresh.<plan-id>.diff_command`로 ticket 문서 diff를 읽고, 바뀐 문서가 요구하는 만큼만 코드와 테스트를 앞으로 갱신한다(update forward). 변경이 필요 없으면 코드는 그대로 둔다.
+- `ticket_refresh.<plan-id>.diff_command`로 ticket 문서 diff를 읽고, 바뀐 문서가 요구하는 만큼만 코드와 테스트를 앞으로 갱신한다(update forward). 바뀐 줄마다 코드에 있는지 확인하고 없으면 모두 구현한다. 일부만 반영하고 완료로 보고하지 않는다. `unfinished: true`면 앞 실행이 남은 일을 두고 완료로 처리된 것이므로 남은 일을 마친다. 변경이 필요 없으면 코드는 그대로 둔다.
 - `context.ticket_dependency_gaps.<plan-id>`는 후행 ticket이 이 ticket에 넘긴 검증되지 않은 빈틈 보고다. 이 ticket 문서가 이 ticket에 배정한 계약이면 구현하고, 후행 ticket 자신의 문서가 만든다고 정한 계약이면 구현하지 않고 summary에 그 사실을 남긴다.
 - 평소처럼 ticket의 테스트를 실행하고 `completed/OK`를 반환한다. 코드가 바뀌었으면 `commit_request`를 담고, 바뀌지 않았으면 담지 않는다.
 
@@ -54,7 +54,8 @@ workflow 시작 시점과 현재 `HEAD`, branch, dirty status를 확인하고 �
 
 - ticket마다 구현 하위 에이전트를 하나씩 동시에 실행한다. 에이전트 유형은 `ticket_implementer`(목록에 없으면 범용 유형)로 지정하고 대화를 fork하지 않는다. 백그라운드로 두지 않고 모두 끝날 때까지 기다린다(Codex는 결과가 아직 안 온 하위 에이전트가 있을 때만 `wait_agent`). 기다리는 동안 결과를 제출하거나 차례를 끝내지 않는다. 하위 에이전트를 만들 도구가 없거나 만들기가 실패하면 `blocked`를 반환하지 말고, 같은 worktree에서 ticket을 차례로 직접 구현한다. 이때 `context.ticket_worktrees`의 격리 요구는 적용되지 않으며 통합 단계도 필요 없다. 하위 에이전트가 일부만 끝냈으면 끝난 ticket은 통합하고 나머지만 직접 구현한다.
 - 하위 에이전트에게는 `context.ticket_handoffs`의 자기 ticket 파일 절대 경로 하나만 전달하고 그 파일을 끝까지 읽게 한다. 그 파일에 worktree·ticket·설계 문서·GUIDE의 절대 경로와 규칙이 모두 있다. 코드와 테스트는 자기 worktree 안에서만 바꾼다. 설치 의존성처럼 Git에 없는 파일은 worktree에 없으므로 거기서 실행할 수 없는 검증은 통합 뒤로 미룬다. tracker 갱신과 git 명령(읽기 제외)은 하지 않는다.
-- 끝난 ticket을 하나씩 통합한다: `node .harness/scripts/harness-ticket-integrate.mjs --root <workspace_root> --worktree <ticket worktree>`. `conflict`면 그 ticket은 아무것도 반영되지 않는다. 통합한 뒤 main workspace에서 그 ticket의 테스트와 기존 테스트를 실행한다. 실패를 고칠 수 없으면 그 ticket이 반영한 변경만 되돌리고 이번 묶음에서 제외한다. 다른 ticket과 사용자의 기존 변경은 보존한다.
+- 통합하기 전에 그 ticket 문서를 직접 끝까지 읽고, 하위 에이전트의 보고와 worktree의 코드를 AS·지목된 메서드·완료 기준마다 대조한다. 빠진 일이 있으면 같은 worktree에서 같은 하위 에이전트에게 마저 시킨다. 통합이 끝나면 worktree가 지워진다.
+- 끝난 ticket을 하나씩 통합한다: `node .harness/scripts/harness-ticket-integrate.mjs --root <workspace_root> --worktree <ticket worktree>`. `conflict`면 그 ticket은 아무것도 반영되지 않는다. `unfinished`면 ticket이 이름을 적은 메서드가 코드에 없는 것이므로 그 worktree에서 구현한 뒤 다시 통합한다. 다른 이름으로 구현했거나 이번 실행에서 끝낼 수 없을 때만 `--partial`을 붙인다. 통합한 뒤 main workspace에서 그 ticket의 테스트와 기존 테스트를 실행한다. 실패를 고칠 수 없으면 그 ticket이 반영한 변경만 되돌리고 이번 묶음에서 제외한다. 다른 ticket과 사용자의 기존 변경은 보존한다.
 - 재개한 실행에서 이미 main workspace에 통합된 변경은 거기서 바로 고치고 검증하며, 다시 통합할 필요가 없다.
 - 구현 실패·충돌·검증 실패 ticket은 빼고 나머지를 계속한다. 빠진 ticket은 `completed`로 기록되지 않으며 다음 실행에서 다시 배정된다. 이유를 summary에 남긴다.
 - tracker 상태는 runner가 ticket별로 갱신한다. `result.completed_plan_ids`에는 통합·검증되어 `commit_request`에 담긴 plan ID만 넣는다. 통합 script가 돌려준 `paths` 중 변경이 남은 것은 모두 `commit_request.paths`에 있어야 하며, 실행기가 이를 확인한다. `commit_request`는 묶음 전체에 한 개이고 message는 `tactical-code: <plan-set-id>/<plan-id>,<plan-id>` 형식이다.
@@ -65,6 +66,8 @@ workflow 시작 시점과 현재 `HEAD`, branch, dirty status를 확인하고 �
 테스트와 `필요한 비테스트 검증`이 통과한 뒤에만 ticket을 완료로 보고한다. completed 상태는 runner가 tracker에 기록하고 local ticket 파일도 runner가 commit에 포함한다.
 
 코드·테스트 변경을 정확한 `commit_request: {message, paths}`로 반환한다. message는 `tactical-code: <plan-set-id>/<plan-id>`로 시작하고 한 ticket의 변경만 담는다. `git add`와 `git commit`은 하지 않는다. `git status --short`, 실행한 명령과 결과, 생략한 검증을 보고한다. 성공은 `action_required/REVIEW_REQUIRED`가 아니라 `completed/OK`이며 ticket의 완료 기준과 모든 테스트가 통과한 경우만이다. 남은 질문·외부 환경·결정 blocker는 성공으로 표시하지 않는다. ticket의 `소유 규칙과 검증` 표가 파일과 테스트 이름으로 지목한 테스트가 commit 뒤 저장소에 없으면 runner가 `ticket_checklist_check(체크리스트: 지정 테스트·AS 파일을 `result.ticket_progress`에 보고하고, 바깥 막힘은 `result.deferred_tickets`에 적는다)`로 완료를 거부한다. 테스트를 쓰거나, ticket이 틀렸으면 `owner_stage: to-ticket`로 blocked를 반환한다.
+
+`result.ticket_progress`에는 완료한 ticket의 AS마다 `as:<AS id>`, `state: done`과 그 AS를 구현한 파일을 적는다. 이 ticket의 앞선 커밋에 있는 파일도 된다. 남은 일이나 실행하지 못한 필수 테스트는 `state: remaining`으로 적으며, 하나라도 남으면 runner가 완료를 거부한다. ticket이 적은 메서드를 다른 이름으로 구현했으면 `name:<메서드>`를 `done`으로, 파일과 실제 이름을 `files`·`notes`에 적는다. 제출할 때 runner가 바로 확인하므로 반려되면 새로 시작하지 말고 이어서 고친 뒤 다시 제출한다.
 
 ticket의 변경이 이미 HEAD에 커밋돼 있으면(Progress so far 또는 git log로 확인) 다시 쓰지 말고 테스트로 검증해 ticket_progress에 그 파일을 적고 commit_request 없이 completed를 반환한다; runner가 그 커밋에 ticket을 귀속한다.
 

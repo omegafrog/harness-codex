@@ -45,11 +45,18 @@ function declaredSection(text) {
     if (!b) continue;
     if (b[1] === '문서') { out.ids = [...new Set([...(out.ids || []), ...(b[2].match(ID_RE) || [])])]; continue; }
     const tick = [...b[2].matchAll(/`([^`]+)`/g)].map((x) => x[1]);
-    const toks = tick.length ? tick : b[2].split(',');
+    const toks = (tick.length ? tick : [b[2]]).flatMap(splitPaths);
     const list = b[1] === '소유' ? out.own : out.contract;
     for (const t of toks) { const p = normPath(t); if (p && !list.includes(p)) list.push(p); }
   }
   return out;
+}
+// One declaration may hold several paths and a brace group: `src/a/{x,y}; src/b` is src/a/x, src/a/y and src/b.
+function splitPaths(text) {
+  return text.split(/[;,](?![^{}]*\})/).flatMap((part) => {
+    const m = /^([^{}]*)\{([^{}]*)\}([^{}]*)$/.exec(part.trim());
+    return m ? m[2].split(',').map((option) => `${m[1]}${option.trim()}${m[3]}`) : [part];
+  });
 }
 function normPath(raw) {
   let p = raw.trim();

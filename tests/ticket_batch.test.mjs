@@ -136,3 +136,24 @@ test('an integrated but uncommitted batch ticket moves back into its fresh workt
   assert.equal(integrateTicketWorktree(root, paths.a).status, 'integrated');
   assert.equal(await readFile(join(root, 'kept.txt'), 'utf8'), 'half done\n');
 });
+
+test('a ticket whose named method is in no source file is not integrated and keeps its worktree', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'ticket-batch-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
+  git('init', '-q'); git('config', 'user.email', 'a@b'); git('config', 'user.name', 'a');
+  await mkdir(join(root, 'docs/plans/set-1'), { recursive: true });
+  await writeFile(join(root, '.gitignore'), '.io/\n');
+  await writeFile(join(root, 'docs/plans/set-1/a.md'), 'readPages(input.id)를 추가한다.\n');
+  git('add', '-A'); git('commit', '-qm', 'base');
+  const { a } = ensureTicketWorktrees(root, 'run-1', ['a'], 'set-1');
+  await writeFile(join(a, 'one.mjs'), 'export const other = 1;\n');
+  const refused = integrateTicketWorktree(root, a);
+  assert.deepEqual([refused.status, refused.missing_names], ['unfinished', ['readPages']]);
+  assert.equal(existsSync(join(a, 'one.mjs')), true);
+  assert.equal(existsSync(join(root, 'one.mjs')), false);
+  await writeFile(join(a, 'one.mjs'), 'export const readPages = 1;\n');
+  assert.equal(integrateTicketWorktree(root, a).status, 'integrated');
+  const again = ensureTicketWorktrees(root, 'run-2', ['a'], 'set-1').a;
+  assert.equal(integrateTicketWorktree(root, again, { partial: true }).status, 'integrated');
+});

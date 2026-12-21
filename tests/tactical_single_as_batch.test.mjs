@@ -159,3 +159,51 @@ test('a frontend ticket is not turned into a batch: it still waits for its visua
   assert.notEqual(run.status, 0);
   assert.match(run.stdout + run.stderr, /FRONTEND_ORDER/);
 });
+
+// `receive` answers while the worker can still work; `finish` would only find the same after it ended.
+test('a tactical-code worker that gives up or leaves items open is sent back at receive, and an accepted open item reopens the ticket', async (t) => {
+  const flow = await seed(t);
+  const { workspace, planSetId } = flow;
+  const begun = await flow.beginStage('tactical-code', { extraArgs: ['--plan', 'auth-visitor-check'] });
+  const id = begun.prepared.input.execution_id;
+  const envelope = (status, code, extra = {}) => ({ schema_version: 1, skill: 'tactical-code', status, code, result: { schema_version: 1, skill: 'tactical-code', status, code, summary: 's', artifacts: [], questions: [], review_request: null, commit_request: null, owner_stage: null, dependency_gap: null, completed_plan_ids: [], ...extra } });
+  const receive = (value) => {
+    const run = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-native-stage.mjs'), 'receive', '--execution-id', id, '--agent-id', `${begun.prepared.input.execution_id}-agent`], { cwd: workspace, encoding: 'utf8', input: JSON.stringify(value) });
+    return { status: run.status, out: JSON.parse(run.stdout || JSON.stringify({ stderr: run.stderr })) };
+  };
+  const output = join(workspace, '.io/runtime/executions', id, 'output.json');
+  const quit = receive(envelope('failed', 'EXECUTION_ERROR'));
+  assert.equal(quit.status, 1, JSON.stringify(quit.out));
+  assert.equal(quit.out.gate, 'ticket_own_work_check');
+  assert.equal(existsSync(output), false);
+
+  const worktree = begun.prepared.input.context.ticket_worktrees['auth-visitor-check'];
+  await mkdir(join(worktree, 'src'), { recursive: true });
+  await writeFile(join(worktree, 'src/auth.mjs'), 'export const visitor = () => 1;\n');
+  await mkdir(join(worktree, 'test'), { recursive: true });
+  await writeFile(join(worktree, 'test/BIZ-01.test.mjs'), "test('규칙을 지킨다', () => {});\n");
+  await writeFile(join(worktree, 'test/boundary.test.mjs'), "test('b', () => {});\n");
+  const integrated = JSON.parse(spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-ticket-integrate.mjs'), '--root', workspace, '--worktree', worktree], { cwd: workspace, encoding: 'utf8' }).stdout);
+  assert.equal(integrated.status, 'integrated');
+  const claim = { completed_plan_ids: ['auth-visitor-check'], commit_request: { message: 'auth', paths: integrated.paths } };
+  const open = receive(envelope('completed', 'OK', { ...claim, ticket_progress: [{ ticket: 'auth-visitor-check', item: 'test:tests/x.py', state: 'remaining', files: [] }] }));
+  assert.equal(open.status, 1, JSON.stringify(open.out));
+  assert.equal(open.out.gate, 'ticket_checklist_check');
+  assert.match(open.out.why, /tests\/x\.py/);
+  assert.equal(existsSync(join(workspace, '.io/runtime/tickets', planSetId, 'auth-visitor-check.json')), false, 'receive only judges');
+
+  const good = receive(envelope('completed', 'OK', claim));
+  assert.equal(good.status, 0, JSON.stringify(good.out));
+  assert.equal(JSON.parse(flow.finishStage(begun).stdout).status, 'completed');
+
+  // A run accepted before this rule existed: its own open item reopens the ticket without a change of its document.
+  const { ticketReadiness } = await import(pathToFileURL(join(workspace, '.harness/src/workflow/tactical-tickets.mjs')).href);
+  const of = async () => (await ticketReadiness({ root: workspace, planSetId })).find((ticket) => ticket.plan_id === 'auth-visitor-check');
+  assert.equal((await of()).status, 'completed');
+  const resultPath = join(workspace, '.io/runtime/executions', id, 'result.json');
+  const saved = JSON.parse(await readFile(resultPath, 'utf8'));
+  await writeFile(resultPath, JSON.stringify({ ...saved, ticket_progress: [{ ticket: 'auth-visitor-check', item: 'test:tests/x.py', state: 'remaining', files: [] }] }));
+  const reopened = await of();
+  assert.equal(reopened.refresh?.unfinished, true, JSON.stringify(reopened));
+  assert.equal(reopened.ready, true);
+});

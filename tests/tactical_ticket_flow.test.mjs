@@ -240,7 +240,8 @@ test('a handback naming a prerequisite whose document changed afterwards dispatc
   treeGit('add', 'docs');
   treeGit('commit', '-qm', 'tickets fixture');
   const owner = await beginStage('tactical-code', { extraArgs: ['--plan', 'auth-visitor-check'] });
-  await submitStage(owner, { files: { 'src/auth.mjs': 'export const visitor = () => 1;\n' }, commit_request: { message: 'auth 1', paths: ['src/auth.mjs'] } });
+  // The code names isGuest without exporting it: the runner's name check passes, and the dependent still finds the gap.
+  await submitStage(owner, { files: { 'src/auth.mjs': 'export const visitor = () => 1; // isGuest is not exported yet\n' }, commit_request: { message: 'auth 1', paths: ['src/auth.mjs'] } });
   assert.equal(JSON.parse(finishStage(owner).stdout).status, 'completed');
   const sync = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-tracker.mjs'), 'sync', '--root', workspace, '--ticket', `${plans}/auth-visitor-check.md`, '--status', 'completed'], { cwd: workspace, encoding: 'utf8' });
   assert.equal(sync.status, 0, sync.stdout + sync.stderr);

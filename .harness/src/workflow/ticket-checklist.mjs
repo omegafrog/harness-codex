@@ -2,12 +2,16 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { namedTests, testFileProblems } from './ticket-test-check.mjs';
+import { missingTicketMethods } from './ticket-names.mjs';
 import { readTicketsJson } from './tickets-json.mjs';
 
 // ADR-017 D1: a ticket is complete when its checklist has evidence, not when the worker says completed.
 // Items: one `test` per named test file, one `as` per Application Service, `done_when` sentences (reviewer-confirmed).
 // Everything here is structural; summary prose is never read.
 
+function trackedFile(root, file) {
+  try { execFileSync('git', ['cat-file', '-e', `HEAD:${file}`], { cwd: root, stdio: 'ignore' }); return true; } catch { return false; }
+}
 const AS_ID = /\bAS-\d+\b/g;
 function trackedByName(root, name) {
   try {
@@ -15,6 +19,8 @@ function trackedByName(root, name) {
     return found.length === 1 ? found[0] : null;
   } catch { return null; }
 }
+// Tickets list their own paths loosely ("and its adapters"), so ownership is judged by build module: the first two path segments.
+const moduleOf = (path) => path.split('/').slice(0, 2).join('/');
 const inside = (path, base) => path === base || path.startsWith(`${base.replace(/\/$/, '')}/`);
 
 export async function ticketChecklist({ root, planSetId, planId }) {
@@ -43,10 +49,17 @@ export async function ticketChecklist({ root, planSetId, planId }) {
   return { ticket: planId, items };
 }
 
-export async function evaluateChecklist({ root, planSetId, planId, progress = [], changedPaths = [], ownModules = null, claimed = true }) {
+// Evidence of an `as` item is only what the worker names for that item: a change somewhere in the ticket's modules once
+// completed five Application Services with one unrelated file. earlierPaths: files of the ticket's earlier commits, so a rerun
+// after a document change can name the code that already does the job. What the worker itself reports as remaining stays remaining.
+export async function evaluateChecklist({ root, planSetId, planId, progress = [], changedPaths = [], earlierPaths = [], ownModules = null, claimed = true }) {
   const { items } = await ticketChecklist({ root, planSetId, planId });
   const reports = (Array.isArray(progress) ? progress : []).filter((entry) => entry?.ticket === planId);
+  const open = new Map(reports.filter((entry) => entry.state === 'remaining').map((entry) => [entry.item, entry]));
+  const reportedOpen = (entry) => `reported remaining by the worker${entry.notes ? `: ${entry.notes}` : ''}`;
+  const known = [...changedPaths, ...earlierPaths];
   const evaluated = items.filter((item) => item.kind !== 'done_when').map((item) => {
+    if (open.has(item.id)) return { ...item, state: 'remaining', missing: reportedOpen(open.get(item.id)) };
     if (item.kind === 'test') {
       const problems = testFileProblems(root, item);
       return { ...item, state: problems.length ? 'remaining' : 'done', ...(problems.length ? { missing: problems.join('; ') } : { evidence: `${item.file} present` }) };
@@ -54,21 +67,27 @@ export async function evaluateChecklist({ root, planSetId, planId, progress = []
     const report = reports.find((entry) => entry.item === item.id && entry.state === 'done');
     const files = Array.isArray(report?.files) ? report.files : [];
     if (!files.length) {
-      // Workers kept leaving ticket_progress empty after implementing; for a ticket the run claims completed, the ticket's own
-      // changed files (this run's changes and its work already in HEAD) inside its own modules are the runner's evidence.
-      // An unclaimed (partial) run gets no such credit, so the ledger never shows its unfinished items as done.
-      const own = claimed ? changedPaths.filter((path) => !ownModules?.length || ownModules.some((module) => inside(path, module))) : [];
-      if (own.length) return { ...item, state: 'done', evidence: `ticket changes: ${[...new Set(own)].join(', ')}` };
-      return { ...item, state: 'remaining', missing: 'no result.ticket_progress entry with state done and files for this AS, and the ticket changed no file in its own modules' };
+      return { ...item, state: 'remaining', missing: 'no result.ticket_progress entry with state done and the files that implement this AS' };
     }
-    const notChanged = files.filter((file) => !changedPaths.some((path) => path === file || inside(path, file) || inside(file, path)));
-    if (notChanged.length) return { ...item, state: 'remaining', missing: `reported files not changed by this ticket: ${notChanged.join(', ')}` };
-    const outside = ownModules?.length ? files.filter((file) => !ownModules.some((module) => inside(file, module))) : [];
-    if (outside.length) return { ...item, state: 'remaining', missing: `reported files outside the ticket's own modules: ${outside.join(', ')}` };
+    // Code another ticket already wrote counts when the worker says so in notes; otherwise the item could never be finished.
+    const notChanged = files.filter((file) => !known.some((path) => path === file || inside(path, file) || inside(file, path)) && !(report.notes && trackedFile(root, file)));
+    if (notChanged.length) return { ...item, state: 'remaining', missing: `reported files not changed by this ticket: ${notChanged.join(', ')}; when existing code already implements this AS, say in notes how` };
+    if (ownModules?.length && !files.some((file) => ownModules.some((module) => inside(file, module) || moduleOf(file) === moduleOf(module)))) return { ...item, state: 'remaining', missing: `reported files outside the ticket's own modules: ${files.join(', ')}` };
     return { ...item, state: 'done', evidence: files.join(', ') };
   });
+  const listed = new Set(items.map((item) => item.id));
+  for (const [id, entry] of open) if (!listed.has(id)) evaluated.push({ id, kind: 'reported', state: 'remaining', missing: reportedOpen(entry) });
+  if (claimed) {
+    const ticketPath = join(root, 'docs/plans', planSetId, `${planId}.md`);
+    for (const name of missingTicketMethods(root, existsSync(ticketPath) ? readFileSync(ticketPath, 'utf8') : '')) {
+      const id = `name:${name}`;
+      if (open.has(id) || reports.some((entry) => entry.item === id && entry.state === 'done' && entry.files?.length && entry.notes)) continue;
+      evaluated.push({ id, kind: 'name', state: 'remaining', missing: `the ticket names ${name}, and no source file holds it: implement it, or if it exists under another name report item ${id} done with its files and that name in notes` });
+    }
+  }
   const allDone = evaluated.every((item) => item.state === 'done');
   for (const item of items.filter((i) => i.kind === 'done_when')) {
+    if (open.has(item.id)) { evaluated.push({ ...item, state: 'remaining', review: true, missing: reportedOpen(open.get(item.id)) }); continue; }
     evaluated.push({ ...item, state: allDone ? 'done' : 'remaining', review: true, ...(allDone ? {} : { missing: 'test and as items are not all done' }) });
   }
   return evaluated;
