@@ -171,7 +171,19 @@ try {
       reviewerContext = tacticalReviewAssignmentText(assignment, assignmentPath);
       }
     }
-    if (event.agent_type === 'design_consistency_reviewer' && event.hook_event_name === 'SubagentStart') {
+    if (event.agent_type === 'design_consistency_reviewer' && input.skill === 'tactical-design') {
+      const { startDesignRuleReview, recordDesignRuleReview } = await import('../../.harness/src/workflow/design-rule-check.mjs');
+      if (event.hook_event_name === 'SubagentStart') {
+        const started = await startDesignRuleReview({ root, session, executionId, planSetId, agentId: event.agent_id });
+        Object.assign(record, started.fields);
+        reviewerContext = started.context;
+      } else {
+        const start = (await readFile(path, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((line) => { try { return JSON.parse(line); } catch { return null; } })
+          .find((e) => e?.event === 'SubagentStart' && e.agent_id === event.agent_id && e.rule_ids);
+        const verified = input.context?.provider === 'claude-code' || await verifyTacticalReviewerTranscript(event, root);
+        if (start && verified && !start.forked && !record.forked) record.rules_recorded = await recordDesignRuleReview({ root, planSetId, executionId, start, resultText: finalMessage(event), agentId: event.agent_id });
+      }
+    } else if (event.agent_type === 'design_consistency_reviewer' && event.hook_event_name === 'SubagentStart') {
       const { checklistBlock } = await import('../../.harness/src/workflow/stage-references.mjs');
       // Harness hands the reviewer the execution's effective documents (drafts included), so it never guesses them or waits for its caller.
       const { designConsistencyReviewDocuments } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');

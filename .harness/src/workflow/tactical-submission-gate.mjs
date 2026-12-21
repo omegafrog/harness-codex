@@ -4,6 +4,7 @@
 import { tacticalContractReview, tacticalContractDocuments } from './tactical-contract-review.mjs';
 import { invariantDecisionCoverage } from './invariant-decision-assignment.mjs';
 import { resolveStageDocument } from './stage-documents.mjs';
+import { designRuleRejection } from './design-rule-check.mjs';
 
 export const tacticalReviewRequired = (input) => input.skill === 'tactical-design' ? input.context?.tactical_design_review_required === true : input.skill === 'interface' && Boolean(input.context?.tactical_contract_review_required);
 
@@ -27,6 +28,11 @@ export async function tacticalSubmissionGate({ root, session, planSetId, executi
     return { rejection: null, review: null };
   }
   if (!(raw.status === 'completed' && raw.code === 'OK' && tacticalReviewRequired(input))) return { rejection: null, review: null };
+  // Before the contract review: fixing a rule changes the design, which would make that review stale.
+  if (stage === 'tactical-design') {
+    const rejection = await designRuleRejection({ root, planSetId, executionId });
+    if (rejection) return { rejection, review: null };
+  }
   const review = await tacticalContractReview({ root, planSetId, executionId });
   if (review.ok) return { rejection: null, review };
   if (stage === 'tactical-design') {

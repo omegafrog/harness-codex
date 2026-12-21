@@ -29,7 +29,7 @@ reviewer는 소스 코드를 읽을 수 있다. `plan_ticket_reviewer`는 받은
 6. 각 ticket의 `## 읽기 범위`가 있고, `소유` 경로가 실제 존재하거나 상위 디렉터리가 존재하며, ticket이 구현하는 AS·테스트가 그 범위 안에 있어야 한다. `계약`은 다른 컨텍스트의 공개 계약 파일이어야 하고 repository·내부 타입이면 안 된다. 서비스 전체 디렉터리를 `소유`로 적은 ticket은 minor finding으로 좁히게 한다.
 7. 다른 ticket이 호출하는 진입점·port를 만드는 ticket은 `완료 기준`에 그 진입점이 호출 경로에 연결돼 있다는 항목이 있어야 한다. 없으면 `[BUILDABLE]` minor finding(owner `to-ticket`)으로 낸다.
 
-모든 buildability finding의 `description`은 `[BUILDABLE]`로 시작하고 `owner_stage: <tactical-design|interface|tactical-api|tactical-data|... 또는 to-ticket>`와 ticket id를 적는다. 단순 plan 수정이면 `to-ticket`이다. 확신이 없으면 `needs_verification:`을 붙이고 severity를 `minor`로 하여 차단하지 않는다. 의심만으로 `revise`하지 않는다.
+모든 buildability finding의 `description`은 `[BUILDABLE]`로 시작하고 `owner_stage: <tactical-design|interface|tactical-api|tactical-data|... 또는 to-ticket>`와 ticket id를 적는다. 단순 plan 수정이면 `to-ticket`이다. 승인된 문서(요구사항·전술 설계·기술·화면·API·데이터)끼리 서로 다른 내용을 말하면, ticket이 그중 하나를 그대로 옮겼더라도 plan 수정이 아니라 설계 단계의 일이다. 이때 finding에 `"design_statements":[{"path","quote"},…]`로 어긋나는 문장을 원문 그대로 둘 이상 적는다. Harness가 원문을 확인해 담당 단계를 정하고, `to-ticket`은 이런 finding을 한 번에 모아 되돌린다. 확신이 없으면 `needs_verification:`을 붙이고 severity를 `minor`로 하여 차단하지 않는다. 의심만으로 `revise`하지 않는다.
 
 ## 실행 모델과 반환
 

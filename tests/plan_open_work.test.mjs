@@ -92,3 +92,18 @@ test('an Application Service the design defines is not a gap to hand back; an un
   assert.match(note, /only a design stage can settle what is left[\s\S]*Findings the reviewers gave to a design stage[\s\S]*AS-02 step 1/);
   assert.doesNotMatch(note, /Start by editing/);
 });
+
+test('a hand-back names every open finding a design stage owns, and an unknown owner stays with the plan', async (t) => {
+  const root = await setup(t);
+  await review(root, 'revise', 'EX-11 differs inside the design owner_stage: tactical-design');
+  const handback = (missing_contracts, dependency_gap = 'gap') => ({ ...blocked, result: { owner_stage: 'tactical-design', missing_contracts, dependency_gap } });
+  const refused = await gate(root, handback(['EX-1']));
+  assert.equal(refused.gate, 'design_findings_left_out');
+  assert.match(refused.instruction, /EX-11 differs/);
+  assert.equal(await gate(root, handback(['EX-1', 'EX-11'])), null);
+  assert.equal(await gate(root, handback(['EX-1'], 'EX-11 does not hold any more because the row was fixed')), null);
+  await writeFile(join(root, 'docs/plans/set/a.md'), body('\nother\n'));
+  await review(root, 'revise', 'test needs a later service owner_stage: implementation');
+  snapshotStageDocuments(root, join(root, '.io/runtime/executions/exec1/document-baseline.json'));
+  assert.equal((await gate(root, handback(['EX-1']))).gate, 'plan_work_before_handback');
+});

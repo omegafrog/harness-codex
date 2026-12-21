@@ -6,6 +6,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { sessionOutputPath } from './session-output.mjs';
+import { normalizeQuoteText } from './design-consistency-sweep.mjs';
 import { ticketCarry } from './plan-ticket-carry.mjs';
 import { documentLocations, locationsText, LOCATIONS_INSTRUCTION } from './id-locations.mjs';
 import { LEGACY_TACTICAL_DESIGN_DOCUMENT, TACTICAL_DESIGN_DOCUMENT } from './worktree-stages.mjs';
@@ -169,6 +170,7 @@ export function planTicketAssignmentText(assignment, path) {
     + (assignment.locations.length ? `${LOCATIONS_INSTRUCTION}\n${locationsText(assignment.locations)}\n` : '')
     + (assignment.decision_documents.length ? `Other design documents, to consult only where a ticket depends on them: ${JSON.stringify(assignment.decision_documents)}\n` : '')
     + 'Return only one JSON object {"verdict":"pass"|"revise"|"incomplete","findings":[{"ticket","severity","description","evidence"}]} with no markdown fence or prose. '
+    + 'When the approved documents (requirements, tactical design, technology/ui/api/data) disagree with each other on what a ticket needs, also when the ticket copies one of them, add `"design_statements":[{"path","quote"},{"path","quote"}]` to that finding with the disagreeing sentences copied verbatim: Harness then gives it to the design stage. Report every such disagreement you see for the tickets in this pass. '
     + 'Every finding names its `ticket` (one of the tickets above). Use `incomplete` only when you could not read what the review needs; never report "could not review" as a finding.';
 }
 
@@ -200,11 +202,33 @@ async function writeResult(root, planSetId, ticket, value) {
 }
 
 // SubagentStop of a plan_ticket_reviewer. `start` is its SubagentStart record. Returns whether valid ticket results were recorded.
+// The approved documents a ticket is copied from, with the stage that owns each.
+async function designStatementTexts(root, planSetId) {
+  const owners = { [`docs/specs/${planSetId}/requirements.md`]: 'requirements', [`docs/specs/${planSetId}/${TACTICAL_DESIGN_DOCUMENT}`]: 'tactical-design', ...Object.fromEntries(['technology', 'ui', 'api', 'data'].map((name) => [`docs/implementation/${planSetId}/${name}.md`, `tactical-${name}`])) };
+  return Object.fromEntries(await Promise.all(Object.entries(owners).map(async ([path, owner]) => [path, { owner, text: normalizeQuoteText(await readFile(join(root, path), 'utf8').catch(() => '')) }])));
+}
+
+// `design_statements` quotes places of the approved documents that disagree with each other. When two different quotes are really
+// there, no ticket text can settle the finding, whatever stage the reviewer wrote: the most upstream quoted design document owns it.
+export function ownedFinding(finding, texts) {
+  const { design_statements: statements, owner_stage: _claimed, ...rest } = finding;
+  if (!Array.isArray(statements)) return finding;
+  const placed = statements.map((item) => {
+    const quote = normalizeQuoteText(item?.quote ?? '');
+    const path = quote.length >= 8 && [item?.path, ...Object.keys(texts)].find((candidate) => texts[candidate]?.text.includes(quote));
+    return path ? { path, quote } : null;
+  }).filter(Boolean);
+  const owners = placed.map((item) => texts[item.path].owner).filter((owner) => owner !== 'requirements');
+  if (new Set(placed.map((item) => item.quote)).size < 2 || !owners.length) return rest;
+  return { ...rest, owner_stage: Object.values(texts).map((item) => item.owner).find((owner) => owners.includes(owner)), design_statements: placed };
+}
+
 export async function recordPlanTicketReview({ root, planSetId, executionId, start, resultText, agentId }) {
   const parsed = parseJson(resultText);
   const tickets = Array.isArray(start?.tickets) ? start.tickets : [];
   const recorded_at = new Date().toISOString();
   const valid = parsed && typeof parsed === 'object' && ['pass', 'revise'].includes(parsed.verdict) && Array.isArray(parsed.findings);
+  const designTexts = valid ? await designStatementTexts(root, planSetId) : {};
   for (const ticket of tickets) {
     const inputs = start.ticket_inputs?.[ticket] ?? {};
     const existing = await readResult(root, planSetId, ticket);
@@ -226,7 +250,7 @@ export async function recordPlanTicketReview({ root, planSetId, executionId, sta
     // Two reviewers already asked for a revision of exactly this version: only an edit reopens the question, not a third reviewer.
     if (existing?.verdict === 'revise' && opinionsOf(existing) >= 2 && sameMap(existing.inputs, inputs)) continue;
     const known = new Set(tickets);
-    const findings = parsed.findings.filter((f) => f && typeof f === 'object' && (f.ticket === ticket || !known.has(f.ticket)));
+    const findings = parsed.findings.filter((f) => f && typeof f === 'object' && (f.ticket === ticket || !known.has(f.ticket))).map((f) => ownedFinding(f, designTexts));
     const verdict = findings.some((f) => BLOCKING.has(f.severity)) ? 'revise' : 'pass';
     const sameInputs = existingValid && sameMap(existing.inputs, inputs);
     const opinions = sameInputs && existing.reviewer_id !== agentId ? opinionsOf(existing) + 1 : (sameInputs ? opinionsOf(existing) : 1);

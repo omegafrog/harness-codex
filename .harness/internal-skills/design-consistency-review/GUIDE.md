@@ -11,6 +11,19 @@ model_tier: low_performance
 
 배정에 `frontend-design.md`(프런트엔드 설계 브리프)가 있으면 화면마다 그 화면이 보여 주거나 제출하는 데이터를, 그 데이터를 공급하는 `api.md` 호출의 응답·요청 필드와 대조한다. 화면에 필요한데 `api.md`에 없는 필드는 `contradiction`이며, 진술은 브리프를 인용하는 것(`owner_stage` `tactical-ui`, `path`는 배정된 그대로)과 `api.md`의 해당 행을 인용하는 것(`owner_stage` `tactical-api`) 둘로 적는다. 요구사항이나 승인된 브리프가 그 필드를 이미 정했다면 `recorded_decision`에 적고 `user_decision_needed`는 `false`로 둔다. 레이아웃, 문구, 컴포넌트 선택, 클라이언트가 스스로 계산하는 값은 무시한다.
 
+## Rule check
+
+`tactical-design`에서 시작된 검토다. Harness가 규칙(INV·EX)마다 요구사항 문장과 전술 설계가 그 규칙을 말하는 모든 곳의 원문을 배정에 담아 준다. 배정된 규칙만, 그 원문만으로 판정하고 다른 문서를 찾지 않는다.
+
+- 규칙마다 요구사항과 각 설계 문장을, 그리고 설계 문장끼리 대조한다: 발생 조건, 영향을 받는 단위(예: 질문 전체인지 그 질문의 한 조건인지), 결과(예: 기록 없이 거부인지 실패로 기록인지), 주체, 순서, 수치.
+- 두 문장을 함께 구현할 수 없을 때만 `contradiction`으로 적는다. 더 짧거나 표현이 다르거나 규칙의 일부만 말하는 문장은 충돌이 아니다.
+- 충돌마다 `id`에 규칙 id를 쓰고, 요구사항이 답을 정했으면 `recorded_decision`에 그 문장을, `user_decision_needed`에 `false`를 적는다. 요구사항 문장의 `owner_stage`는 `requirements`, 설계 문장은 `tactical-design`이고 `ref`는 줄 번호나 행 이름이다.
+- 첫 충돌에서 멈추지 않고 배정된 규칙을 모두 본다. 충돌이 없으면 `{"conflicts":[]}`를 반환한다.
+
+아래의 발견 형식은 두 검토에 공통이다.
+
+## 발견 형식
+
 발견 종류는 다음 세 가지뿐이다.
 
 - `contradiction`: 두 문서가 같은 대상을 서로 다르게 정한다(예: 한쪽은 저장 방식을 바꿨는데 다른 쪽은 이전 방식을 말한다).

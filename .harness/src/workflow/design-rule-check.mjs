@@ -1,0 +1,220 @@
+// Rule check of tactical-design: every INV/EX rule of the requirements is compared with every place the tactical design states it,
+// before the design is approved. A contract reviewer judges services and ports, so two statements of one rule that differ inside
+// the design passed until a ticket put them side by side. Harness collects the statements; fresh design_consistency_reviewer helpers
+// judge them, and results are kept per rule, so only rules whose statements changed are judged again.
+import { createHash, randomUUID } from 'node:crypto';
+import { link, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { readStageDocument } from './stage-documents.mjs';
+import { sessionOutputPath } from './session-output.mjs';
+import { normalizeQuoteText, parseSweepOutput } from './design-consistency-sweep.mjs';
+
+export const RULE_SHARD_RULES = 25;
+export const RULE_SHARD_BYTES = 36000;
+// A rule whose statements were changed this many times and still conflict no longer blocks; ticket and plan reviews judge it later.
+export const MAX_RULE_CONFLICT_STREAK = 3;
+const MAX_INVALID = 3;
+const WHOLE_LINE = 700;
+const sha = (text) => createHash('sha256').update(text).digest('hex');
+const documentsOf = (planSetId) => ({ requirements: `docs/specs/${planSetId}/requirements.md`, design: `docs/specs/${planSetId}/tactical-design.md` });
+const mention = (id) => new RegExp(`(?<![A-Za-z0-9_-])${id}(?![A-Za-z0-9_])`, 'g');
+
+// Verbatim parts of a long line around each mention: the sentence or list item with it, two before and one after.
+function excerpts(line, id) {
+  if (line.length <= WHOLE_LINE) return [line.trim()];
+  const starts = [0, ...[...line.matchAll(/(?<=\p{L}[.)]) +(?=\S)|<li>|\|/gu)].map((m) => m.index + m[0].length)].filter((at, i, all) => i === 0 || at > all[i - 1]);
+  const end = (k) => starts[k + 1] ?? line.length;
+  const ranges = [];
+  for (const { index } of line.matchAll(mention(id))) {
+    const k = starts.findLastIndex((at) => at <= index);
+    const from = starts[Math.max(0, k - 2)]; const to = end(Math.min(starts.length - 1, k + 1));
+    if (ranges.length && from <= ranges.at(-1).to) ranges.at(-1).to = Math.max(ranges.at(-1).to, to);
+    else ranges.push({ from, to });
+  }
+  return ranges.map(({ from, to }) => line.slice(from, to).trim());
+}
+
+// [{ id, requirement, statements: [{ line, key, text }], digest }] of the rules the design states at least once.
+export function designRules({ requirements, design }) {
+  const source = String(requirements ?? '').split('\n'); const lines = String(design ?? '').split('\n');
+  const rules = new Map();
+  source.forEach((line, i) => {
+    const id = /^\s*[-*]\s+\**((?:INV|EX)-\d+)\b/.exec(line)?.[1];
+    if (!id || rules.has(id)) return;
+    let text = line.trim();
+    for (let k = i + 1; k < source.length && /^\s+[^\s\-*#|]/.test(source[k]); k += 1) text += ` ${source[k].trim()}`;
+    rules.set(id, text);
+  });
+  return [...rules].flatMap(([id, requirement]) => {
+    const statements = lines.flatMap((line, i) => {
+      if (!mention(id).test(line)) return [];
+      const key = line.trimStart().startsWith('|') ? line.split('|').slice(1, 3).map((cell) => cell.trim()).join(' / ').slice(0, 120) : '';
+      return excerpts(line, id).map((text) => ({ line: i + 1, key, text }));
+    });
+    return statements.length ? [{ id, requirement, statements, digest: sha(JSON.stringify([requirement, statements.map(({ key, text }) => [key, text])])) }] : [];
+  });
+}
+
+const ruleSize = (rule) => Buffer.byteLength(rule.requirement) + rule.statements.reduce((n, item) => n + Buffer.byteLength(item.text) + Buffer.byteLength(item.key) + 20, 0);
+export function ruleShards(rules) {
+  const shards = []; let bytes = 0;
+  for (const rule of rules) {
+    const size = ruleSize(rule); const last = shards.at(-1);
+    if (last && last.length < RULE_SHARD_RULES && bytes + size <= RULE_SHARD_BYTES) { last.push(rule.id); bytes += size; }
+    else { shards.push([rule.id]); bytes = size; }
+  }
+  return shards;
+}
+
+const resultPath = (root, planSetId, id, options) => sessionOutputPath(root, `runtime/reviews/design-rules-${planSetId}/${id}.json`, options);
+const readResult = async (root, planSetId, id) => { try { return JSON.parse(await readFile(resultPath(root, planSetId, id, { create: false }), 'utf8')); } catch { return null; } };
+
+export async function loadDesignRules({ root, planSetId, executionId }) {
+  const paths = documentsOf(planSetId);
+  const read = async (path) => (await readStageDocument(root, path, executionId))?.toString('utf8') ?? '';
+  const texts = { [paths.requirements]: await read(paths.requirements), [paths.design]: await read(paths.design) };
+  return { rules: designRules({ requirements: texts[paths.requirements], design: texts[paths.design] }), texts, paths };
+}
+
+// pending: rules without a judgement of their current statements. conflicts: judged and in conflict, still blocking.
+export async function designRuleStatus({ root, planSetId, executionId }) {
+  const loaded = await loadDesignRules({ root, planSetId, executionId });
+  const pending = []; const conflicts = [];
+  for (const rule of loaded.rules) {
+    const result = await readResult(root, planSetId, rule.id);
+    if (result?.digest !== rule.digest || (result.verdict === 'invalid' && result.invalid < MAX_INVALID)) pending.push(rule);
+    else if (result.verdict === 'conflict' && result.streak < MAX_RULE_CONFLICT_STREAK) conflicts.push({ rule, ...result });
+  }
+  return { ...loaded, pending, conflicts };
+}
+
+// The shares of one round are fixed by its first reviewer, so a reviewer that starts after another finished still gets its own share.
+async function roundShards(directory, name, compute) {
+  const path = join(directory, name); const temporary = join(directory, `.${randomUUID()}`);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await writeFile(temporary, JSON.stringify(compute()), { mode: 0o600 });
+  try { await link(temporary, path); } catch (error) { if (error.code !== 'EEXIST') throw error; } finally { await rm(temporary, { force: true }); }
+  return JSON.parse(await readFile(path, 'utf8'));
+}
+
+// Rules a fresh reviewer may judge now: the unjudged ones, and conflicts whose unchanged text had one opinion only.
+const openRules = ({ rules, pending, conflicts }) => {
+  const ids = new Set([...pending.map((rule) => rule.id), ...conflicts.filter((item) => item.opinions < 2).map((item) => item.rule.id)]);
+  return rules.filter((rule) => ids.has(rule.id));
+};
+
+// First every share once; then, for a reviewer that replaces a lost one or gives a second opinion, the open share with the fewest claims.
+async function claimShard({ directory, agentId, shards, open }) {
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const waiting = new Set(open);
+  const claimable = shards.map((ids, i) => i + 1).filter((n) => shards[n - 1].some((id) => waiting.has(id)));
+  for (let round = 1; round <= 50; round += 1) {
+    for (const n of claimable) {
+      try { await writeFile(join(directory, `shard-${n}-${round}.json`), JSON.stringify({ agent_id: agentId }), { flag: 'wx', mode: 0o600 }); return n; }
+      catch (error) { if (error.code !== 'EEXIST') throw error; }
+    }
+  }
+  return claimable[0] ?? 1;
+}
+
+// SubagentStart in tactical-design: { fields, context } for the hook record and the reviewer.
+export async function startDesignRuleReview({ root, session, executionId, planSetId, agentId }) {
+  const status = await designRuleStatus({ root, planSetId, executionId });
+  const open = openRules(status);
+  if (!open.length) return { fields: { rule_ids: [], rule_digests: {} }, context: `No rule is waiting for a review, so do not review anything. End immediately and reply exactly ${JSON.stringify({ conflicts: [] })}` };
+  const key = sha(JSON.stringify(status.rules.map((rule) => [rule.id, rule.digest]))).slice(0, 16);
+  const directory = join(session, 'runtime/executions', executionId, 'design-rule-rounds');
+  const shards = await roundShards(directory, `${key}.json`, () => ruleShards(open));
+  const number = await claimShard({ directory: join(directory, key), agentId, shards, open: open.map((rule) => rule.id) });
+  const waiting = new Set(open.map((rule) => rule.id));
+  const wanted = new Set(shards[number - 1].filter((id) => waiting.has(id)));
+  const mine = status.rules.filter((rule) => wanted.has(rule.id));
+  return {
+    fields: { rule_ids: mine.map((rule) => rule.id), rule_digests: Object.fromEntries(mine.map((rule) => [rule.id, rule.digest])), rule_shard: number, rule_shard_count: shards.length },
+    context: designRuleAssignmentText({ rules: mine, paths: status.paths, number, count: shards.length }),
+  };
+}
+
+export function designRuleAssignmentText({ rules, paths, number, count }) {
+  const body = rules.map((rule) => `## ${rule.id}\nrequirement (${paths.requirements}): ${rule.requirement}\n${rule.statements.map((item) => `- design line ${item.line}${item.key ? ` [${item.key}]` : ''}: ${item.text}`).join('\n')}`).join('\n\n');
+  return `Harness assignment for this design_consistency_reviewer (it wins over the caller's prompt): rule check, share ${number} of ${count}. Rules: .harness/internal-skills/design-consistency-review/GUIDE.md, section "Rule check".\n`
+    + `Below is every place where ${paths.design} states each rule, copied verbatim. Judge only these rules and only from this text; open a cited line of the document only when an excerpt is cut where it matters. Do not search the repository.\n`
+    + 'For each rule compare the requirement with every design statement, and the design statements with each other: the same trigger, the same unit affected (for example a whole question or only one of its conditions), the same outcome (for example refused without a record, or recorded as failed), the same actor, order and numbers. '
+    + 'Report a conflict only when two statements cannot both be implemented. A statement that is shorter, worded differently or covers only part of the rule is not a conflict.\n'
+    + 'Return only {"conflicts":[...]} in the GUIDE\'s conflict shape, with every rule that has a conflict as its own entry and the rule id as its `id`; {"conflicts":[]} says that you compared every rule below and found none. Copy each `quote` verbatim from one line below, without the "design line" prefix.\n\n'
+    + body;
+}
+
+// A conflict counts only when it quotes two different places and every quote is in the documents, so a reviewer cannot invent one.
+function verifiedConflict(conflict, texts) {
+  const statements = Array.isArray(conflict?.statements) ? conflict.statements : [];
+  const placed = statements.map((item) => {
+    const quote = normalizeQuoteText(item?.quote ?? '');
+    const paths = [item?.path, ...Object.keys(texts)].filter((path) => typeof texts[path] === 'string');
+    const path = quote && paths.find((candidate) => normalizeQuoteText(texts[candidate]).includes(quote));
+    return path ? { path, ref: String(item.ref ?? ''), quote } : null;
+  });
+  return placed.length > 1 && placed.every(Boolean) && new Set(placed.map((item) => item.quote)).size > 1 ? { id: conflict.id, statements: placed } : null;
+}
+
+// SubagentStop: stores one result per assigned rule. Returns whether the output was usable.
+export async function recordDesignRuleReview({ root, planSetId, executionId, start, resultText, agentId }) {
+  const ids = Array.isArray(start?.rule_ids) ? start.rule_ids : [];
+  if (!ids.length) return false;
+  const fenced = /^\s*```(?:json)?\s*\n([\s\S]*?)\n```\s*$/.exec(String(resultText ?? ''));
+  const parsed = parseSweepOutput(fenced ? fenced[1] : resultText);
+  const { texts } = await loadDesignRules({ root, planSetId, executionId });
+  const reported = parsed.ok ? parsed.conflicts : [];
+  const conflicts = reported.map((item) => verifiedConflict(item, texts)).filter(Boolean);
+  const dropped = reported.filter((item) => !verifiedConflict(item, texts));
+  const ruleOf = (value) => ids.find((id) => mention(id).test(String(value ?? '')));
+  const unusable = new Set(dropped.map((item) => ruleOf(item?.id)));
+  for (const id of ids) {
+    const existing = await readResult(root, planSetId, id);
+    const digest = start.rule_digests[id];
+    const same = existing?.digest === digest;
+    const found = conflicts.filter((item) => ruleOf(item.id) === id);
+    const verdict = found.length ? 'conflict' : (!parsed.ok || unusable.has(id) ? 'invalid' : 'ok');
+    if (verdict === 'invalid' && same && existing.verdict !== 'invalid') continue;
+    const streak = verdict === 'ok' ? 0 : (existing?.streak ?? 0) + (verdict === 'conflict' && !(same && existing.verdict === 'conflict') ? 1 : 0);
+    const value = {
+      id, digest, verdict, streak, conflicts: found, reviewer_id: agentId, execution_id: executionId, recorded_at: new Date().toISOString(),
+      opinions: verdict === 'invalid' ? 0 : (same && existing.reviewer_id !== agentId ? (existing.opinions ?? 0) : 0) + 1,
+      invalid: verdict === 'invalid' ? (same ? existing.invalid ?? 0 : 0) + 1 : 0,
+    };
+    await writeFile(resultPath(root, planSetId, id), `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+  }
+  return parsed.ok;
+}
+
+const startText = (n) => `start ${n} fresh design_consistency_reviewer helper${n > 1 ? 's' : ''} in parallel (Harness hands each its rules; as many at once as the agent limit allows)`;
+
+// The line a tactical-design worker reads at launch; '' when every rule is judged for the current text.
+export async function designRuleLine({ root, planSetId, executionId }) {
+  const { pending, conflicts } = await designRuleStatus({ root, planSetId, executionId });
+  const known = conflicts.length ? `Known rule conflicts in the current design, fix them with your other edits:\n${conflicts.map((item) => `- ${conflictText(item, 300)}`).join('\n')}\n` : '';
+  return `${known}Rule check: after your design edits and before the tactical_contract_reviewer helpers, ${pending.length ? `${startText(ruleShards(pending).length)}, plus one when your edits touch further rules` : 'start 1 fresh design_consistency_reviewer if your edits touch a line that states an INV or EX rule (Harness hands it the changed rules)'}; fix every conflict they return in one batch, in every place that states the rule`;
+}
+
+const clip = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+const conflictText = ({ rule, conflicts }, max = 130) => `${rule.id}: ${conflicts.flatMap((item) => item.statements).slice(0, 3).map((s) => `${s.path.split('/').at(-1)} (${clip(s.ref, 30)}) "${clip(s.quote, max)}"`).join(' <> ')}`;
+
+// The rejection of a completed tactical-design whose rules are not all judged consistent, or null. One error per conflict: the
+// envelope clips each message and shows twelve.
+export async function designRuleRejection({ root, planSetId, executionId }) {
+  const status = await designRuleStatus({ root, planSetId, executionId });
+  const { pending, conflicts } = status;
+  if (!pending.length && !conflicts.length) return null;
+  const shown = conflicts.slice(0, conflicts.length > 11 ? 10 : 11);
+  const errors = [
+    ...shown.map((item) => ({ code: 'DESIGN_RULE_CONFLICT', id: item.rule.id, message: conflictText(item) })),
+    ...(conflicts.length > shown.length ? [{ code: 'DESIGN_RULE_CONFLICT', message: `Further conflicts: ${conflicts.slice(shown.length).map((item) => item.rule.id).join(', ')} (runtime/reviews/design-rules-${planSetId}/<rule>.json in the session directory)` }] : []),
+    ...(pending.length ? [{ code: 'DESIGN_RULES_UNCHECKED', message: `Rules not checked for their current text: ${clip(pending.map((rule) => rule.id).join(', '), 380)}` }] : []),
+  ];
+  const instruction = [
+    ...(conflicts.length ? ['Fix all listed conflicts in one batch: the requirement decides; make every design place that states the rule agree, also places that do not cite its id. If the requirement cannot settle one, return blocked / DEPENDENCY_INCOMPLETE with owner_stage requirements. If you find one wrong, leave its text unchanged for one second opinion.'] : []),
+    `Then ${startText(Math.max(1, ruleShards(openRules(status)).length))}.`,
+    'After that run the tactical_contract_reviewer helpers on the final design and submit again.',
+  ].join(' ');
+  return { gate: 'design_rule_check', stage: 'tactical-design', errors, instruction };
+}

@@ -566,6 +566,8 @@ export async function finishStageWorker(event, directory = STAGE_DISPATCH_DIRECT
 export async function stageResultOutput(event) {
   const root = typeof event.cwd === 'string' ? event.cwd : process.cwd();
   if (!SAFE_ID.test(event.tool_use_id || '') || !existsSync(join(sessionOf(root), recordRef(event.tool_use_id)))) return null;
+  // A rule check that is only missing is a review to start, not a mistake of the worker.
+  if (finished.out?.gate === 'design_rule_check' && finished.out.errors?.every((item) => item.code === 'DESIGN_RULES_UNCHECKED')) return repair(repairReason(finished), undefined, { review: true });
   let record = JSON.parse(await readFile(join(sessionOf(root), recordRef(event.tool_use_id)), 'utf8'));
   if (!record.envelope && record.status === 'bound') {
     // The Agent call returned without a recorded result: an API error as the worker's last entry fails it now; any other end is noted

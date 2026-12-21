@@ -509,6 +509,10 @@ try {
           } catch {}
         }
         const text = buildAssignment(root, { ...started, stage_id: stageId, agent_id: agentId, receive_command: nativeReceiveCommand(id, agentId) }, { provider: 'codex', helpers: helperSpawnBindings(root), deciderCount, reviewLine, deciderLine });
+        if (planSetId && input.skill === 'tactical-design' && input.context?.tactical_design_review_required === true) {
+          const { designRuleLine } = await import('../../.harness/src/workflow/design-rule-check.mjs');
+          reviewLine = [await designRuleLine({ root, planSetId, executionId: id }).catch(() => ''), reviewLine].filter(Boolean).join('.\n');
+        }
         started.assignment_path = await writeAssignmentFile({ session, executionId: id, directory: paths.directory, text });
         started.task_name = taskName;
       } catch { /* the worker reads the files by their paths */ }
