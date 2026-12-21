@@ -79,11 +79,11 @@ export const WAIT_TIMEOUT_MS = 600000;
 const TASK_CLEAN = (value) => String(value).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
 const taskName = (stageId, executionId) => `${TASK_CLEAN(stageId) || 'stage'}_${TASK_CLEAN(executionId).replaceAll('_', '').slice(-8)}`;
 
-// The running stages of the workspace whose .io state the event's cwd sits in: [{ stage, taskName }].
+// The running stages of the workspace whose orchestrator state (.io/runtime/orchestrator) the event's cwd sits in: [{ stage, taskName }].
 export function runningStageWorkers(cwd) {
   let directory = typeof cwd === 'string' ? cwd : '';
   for (let depth = 0; directory && depth < 12; depth += 1) {
-    const io = join(directory, '.io');
+    const io = join(directory, '.io/runtime/orchestrator');
     for (const file of ['workflow.json', 'state.json']) {
       const path = join(io, file);
       if (!existsSync(path)) continue;

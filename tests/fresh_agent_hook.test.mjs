@@ -42,8 +42,9 @@ test('the fresh-agent hook denies short waits and worker messages only while a s
   // No .io state: nothing is running, so the calls pass through unchanged.
   assert.equal(workerMessageDecision(wait(50000)), null);
   assert.equal(workerMessageDecision(message('/root/implement_12345678')), null);
-  mkdirSync(join(root, '.io'));
-  writeFileSync(join(root, '.io/workflow.json'), JSON.stringify({ state: { stages: { implement: { status: 'running', execution_id: 'exec-abcdefgh12345678' }, spec: { status: 'completed' } } } }));
+  const stateDirectory = join(root, '.io/runtime/orchestrator');
+  mkdirSync(stateDirectory, { recursive: true });
+  writeFileSync(join(stateDirectory, 'workflow.json'), JSON.stringify({ state: { stages: { implement: { status: 'running', execution_id: 'exec-abcdefgh12345678' }, spec: { status: 'completed' } } } }));
   const worker = 'implement_12345678';
   assert.deepEqual(runningStageWorkers(root), [{ stage: 'implement', taskName: worker }]);
   // A short wait is refused with the full-wait instruction; the full wait and a missing timeout are not touched.
@@ -62,12 +63,16 @@ test('the fresh-agent hook denies short waits and worker messages only while a s
   assert.match(workerMessageDecision(message(`/root/${worker}`, join(root, 'nested'))) ?? '', /followup_task/);
   assert.equal(workerMessageDecision({ hook_event_name: 'PreToolUse', tool_name: 'followup_task', tool_input: { target: `/root/${worker}` }, cwd: root }), null);
   assert.equal(workerMessageDecision({ hook_event_name: 'PreToolUse', tool_name: 'exec_command', tool_input: { cmd: 'ls' }, cwd: root }), null);
+  // A workspace without a workflow manifest keeps the same state in state.json.
+  rmSync(join(stateDirectory, 'workflow.json'));
+  writeFileSync(join(stateDirectory, 'state.json'), JSON.stringify({ stages: { implement: { status: 'running', execution_id: 'exec-abcdefgh12345678' } } }));
+  assert.match(workerMessageDecision(wait(20000)) ?? '', /timeout_ms 600000/);
   // A finished stage releases the orchestrator again.
-  writeFileSync(join(root, '.io/workflow.json'), JSON.stringify({ state: { stages: { implement: { status: 'completed', execution_id: 'exec-abcdefgh12345678' } } } }));
+  writeFileSync(join(stateDirectory, 'workflow.json'), JSON.stringify({ state: { stages: { implement: { status: 'completed', execution_id: 'exec-abcdefgh12345678' } } } }));
   assert.equal(workerMessageDecision(wait(50000)), null);
   // The installed shell filter reaches the script for wait_agent and send_message calls.
   const { codexFreshAgentHook } = await import('../.codex/harness/providers/codex.mjs');
-  writeFileSync(join(root, '.io/workflow.json'), JSON.stringify({ state: { stages: { implement: { status: 'running', execution_id: 'exec-abcdefgh12345678' } } } }));
+  writeFileSync(join(stateDirectory, 'workflow.json'), JSON.stringify({ state: { stages: { implement: { status: 'running', execution_id: 'exec-abcdefgh12345678' } } } }));
   const fileRoot = fileURLToPath(new URL('..', import.meta.url));
   const out = spawnSync('sh', ['-c', codexFreshAgentHook().command], { input: JSON.stringify(wait(50000, root)), encoding: 'utf8', env: { ...process.env, HARNESS_WORKSPACE_ROOT: fileRoot } });
   assert.equal(JSON.parse(out.stdout).hookSpecificOutput.permissionDecision, 'deny');
