@@ -7,13 +7,13 @@ model_tier: low_performance
 
 ## 기준
 
-전술 흐름의 계획 집합은 두 단계로 검토한다. 먼저 `plan_ticket_reviewer` helper들이 ticket 몇 개씩 나눠 받아, 각 ticket을 요구사항의 해당 BIZ·INV·EX·AC 범위와 전술 설계의 해당 행에 양방향으로 대조하고 ticket 단위 buildability를 점검한다(아래 Ticket review). 그다음 `plan_reviewer` 한 명이 admission의 `ticket_reviews`를 근거와 함께 확인하고 ticket 사이 관계만 직접 검토한다(아래 Reviewer 규칙). 어느 reviewer도 문서 전체를 한 번에 읽지 않고, 알려 준 line range나 필요한 절·표만 구간별로 읽는다. `files[].path`는 인용할 정본 경로이고, admission에는 `plans.md` 본문만 들어 있다. 전술 설계에서는 각 BIZ와 ticket이 의존하는 모델·Aggregate·Application Service·통합·컨텍스트 경계의 절·표만 읽는다. 기술·API·데이터 결정도 같은 방식으로 연결된 근거를 확인한다. `ui.md`, frontend design과 과거 `ui-handoff.md`는 입력에 포함된 경우에 읽는다. 문서 경로를 재검색하지 않는다. 각 ticket이 구현하는 Application Service 수(2개 이하), ticket 간 의존·인계, 업무 규칙 단위 테스트와 경계 강제 검사도 검토한다.
+전술 흐름의 계획 집합은 두 단계로 검토한다. 먼저 `plan_ticket_reviewer` helper들이 ticket 몇 개씩 나눠 받아, 각 ticket을 요구사항의 해당 BIZ·INV·EX·AC 범위와 전술 설계의 해당 행에 양방향으로 대조하고 ticket 단위 buildability를 점검한다(아래 Ticket review). 그다음 `plan_reviewer` 한 명이 admission의 `ticket_reviews`를 근거와 함께 확인하고 ticket 사이 관계만 직접 검토한다(아래 Reviewer 규칙). 어느 reviewer도 문서 전체를 한 번에 읽지 않고, 알려 준 line range나 필요한 절·표만 구간별로 읽는다. `files[].path`는 인용할 정본 경로이고, admission에는 `plans.md` 본문만 들어 있다. 전술 설계에서는 각 BIZ와 ticket이 의존하는 모델·Aggregate·Application Service·통합·컨텍스트 경계의 절·표만 읽는다. 기술·API·데이터 결정도 같은 방식으로 연결된 근거를 확인한다. `ui.md`, frontend design과 과거 `ui-handoff.md`는 입력에 포함된 경우에 읽는다. 문서 경로를 재검색하지 않는다. ticket 간 의존·인계, 업무 규칙 단위 테스트와 경계 강제 검사도 검토한다.
 
 양방향으로 대조한다. 요구사항의 모든 BIZ·INV·EX·AC가 정확히 한 ticket에 소유되고 검증 테스트를 갖는지, 반대로 ticket의 모든 규칙·제한·동작·테스트 기대값이 `requirements.md`나 전술 설계에 근거가 있는지 확인한다. 사용자 승인 기록이 있어도 근거 없는 규칙을 더하거나 규칙을 더 엄격하게 만든 ticket은 major로 지적한다. 그 변경은 `SPEC_REVISION_REQUIRED`로 요구사항에 먼저 반영한다.
 
 파생 작업은 없을 때 실패하는 INV/EX/AC, BIZ 또는 컨텍스트 경계 규칙을 설명해야 한다. 넓은 의도나 관행·편의·미래 확장만으로 정당화한 작업·의존성·검증은 제외하도록 지적한다. 리뷰어의 누락 지적도 같은 근거와 실패 조건이 필요하며, 선택적 개선을 필수 작업이나 사용자 질문으로 만들지 않는다.
 
-자동 검사는 전체 파일을 해시해 입력 snapshot의 현재성을 확인하고 이전 hash·지적을 보존한다. 재리뷰는 admission의 `inputs`와 `previous_inputs`를 비교해 변경된 파일 전체, `previous_findings`와 직접 영향을 받는 설계·ticket 관계를 새 reviewer가 확인한다. 이전에 통과한 무관한 항목은 유지한다. 이전 기준이 없거나 모호하거나 동일하면 최초 리뷰의 범위와 이전 지적을 독립적으로 검토한다. 같은 snapshot 재검토는 `revise` 뒤 한 번만 허용된다. 읽어야 할 입력을 읽지 못하는 등 리뷰를 끝내지 못한 reviewer는 `verdict: "incomplete"`와 사유(findings)를 반환한다. 이것은 finding이 아니며 리뷰 round를 쓰지 않고, 계획을 바꾸지 않은 채 새 reviewer가 현재 snapshot을 다시 검토한다. "리뷰하지 못했다"를 `revise` finding으로 보고하지 않는다. INV·EX·AC가 정확히 한 ticket의 `소유 규칙과 검증` 표에 있는지는 runner가 리뷰 전에 구조 검사로 확인한다. 기존 리뷰 이력과 실제 지적, 재시도 한도는 유지한다. 변경 영향 판단은 reviewer가 수행한다.
+자동 검사는 전체 파일을 해시해 입력 snapshot의 현재성을 확인하고 이전 hash·지적을 보존한다. 재리뷰는 admission의 `inputs`와 `previous_inputs`를 비교해 변경된 파일 전체, `previous_findings`와 직접 영향을 받는 설계·ticket 관계를 새 reviewer가 확인한다. 이전에 통과한 무관한 항목은 유지한다. 이전 기준이 없거나 모호하거나 동일하면 최초 리뷰의 범위와 이전 지적을 독립적으로 검토한다. 같은 snapshot 재검토는 `revise` 뒤 한 번만 허용된다. 계획 문서가 같으면 설계 문서만 바뀌어도 둘째 재검토는 새로 열리지 않는다(설계 변경 뒤 같은 계획의 검토는 한 번만). 읽어야 할 입력을 읽지 못하는 등 리뷰를 끝내지 못한 reviewer는 `verdict: "incomplete"`와 사유(findings)를 반환한다. 이것은 finding이 아니며 리뷰 round를 쓰지 않고, 계획을 바꾸지 않은 채 새 reviewer가 현재 snapshot을 다시 검토한다. "리뷰하지 못했다"를 `revise` finding으로 보고하지 않는다. INV·EX·AC가 정확히 한 ticket의 `소유 규칙과 검증` 표에 있는지는 runner가 리뷰 전에 구조 검사로 확인한다. 기존 리뷰 이력과 실제 지적, 재시도 한도는 유지한다. 변경 영향 판단은 reviewer가 수행한다.
 
 ## 구현 가능성(buildability) 점검
 
@@ -41,6 +41,9 @@ Reviewer는 `verdict` (`pass` 또는 `revise`), `findings` (각각 `severity`, `
 
 `begin`은 구조 점검을 통과한 뒤 ticket마다 유효한 ticket review가 있는지 확인한다. 없으면 attempt를 만들지 않고 시작할 `plan_ticket_reviewer` 수와 대기 ticket을 알려 준다. 호출자는 그 수만큼 `plan_ticket_reviewer`를 병렬로 시작하고 모두 끝나길 기다린 뒤 `begin`을 다시 실행한다. Harness가 SubagentStart에서 각 helper에게 담당 ticket 본문과 id 위치(line range)를 건넨다. ticket과 설계 입력이 그대로이면 이전 결과를 재사용한다.
 
+- ticket review에 blocker·major finding(`revise`)이 열려 있으면 전체 `plan_reviewer`는 시작되지 않고 라운드도 쓰지 않는다. 호출자는 먼저 계획 문서를 고친다(수정한 ticket만 다시 검토). 지적이 틀렸다고 판단되면 그 ticket은 그대로 두고 나머지를 고친 뒤 `begin`이 알려 주는 수만큼 `plan_ticket_reviewer`를 시작해 두 번째 의견을 한 번 받을 수 있다. 같은 ticket을 세 번 고친 뒤에도 `revise`면 더 막지 않고 전체 리뷰가 판단한다.
+- ticket의 Application Service 개수(아직 구현되지 않은 ticket만 2개 이하)는 runner가 리뷰 전에 센다. reviewer는 개수나 ticket 분할을 finding으로 보고하지 않는다. 이미 구현된 ticket은 문서가 바뀌어도 나누지 않는다.
+- 이전 reviewer의 blocker·major finding이 함께 전달되면 사실로 믿지 말고 현재 ticket과 문서에 대조해, 여전히 성립할 때만 근거와 함께 다시 보고하고 일반 리뷰도 수행한다.
 - 받은 ticket마다 양방향으로 확인한다. ticket이 인용한 BIZ·INV·EX·AC id가 requirements의 해당 범위에 있는지, 그 범위의 규칙이 ticket 소유 규칙과 검증에 빠짐없이 옮겨졌는지 대조한다.
 - ticket의 AS id와 인터페이스 행을 전술 설계의 같은 행과 대조한다. 시그니처·실패 계약·구현체와 경로·조립 위치가 설계 문서 원문과 같아야 한다.
 - buildability 점검을 ticket 단위로 수행한다. 소스를 읽고, 각 finding 설명을 `[BUILDABLE]`로 시작하며 `owner_stage`를 적는다. 의심은 minor `needs_verification`이다.

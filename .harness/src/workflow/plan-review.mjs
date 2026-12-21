@@ -6,14 +6,14 @@ import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { assertActiveReviewAdmission, updateReviewAttempt, inspectActiveReviewAttempt, inspectReviewHistory } from './review-attempts.mjs';
 import { normalizeReviewContent, reviewDelta } from './review-delta.mjs';
 import { planSetStructureFindings, tacticalCopyFindings, requirementOwnershipFindings } from './plan-set-structure.mjs';
-import { readRequirementsJson, readTicketsJson, ticketsJsonPath, validate as validateTickets } from './tickets-json.mjs';
+import { applicationServiceErrors, readRequirementsJson, readTicketsJson, ticketsJsonPath, validate as validateTickets } from './tickets-json.mjs';
 import { sessionDirectory, sessionOutputPath, stageExecutionPaths } from './session-output.mjs';
 import { resolveStageDocument, resolveStageSessionDocument, stageDocumentDrafts } from './stage-documents.mjs';
 import { readSkillSessionJson } from './stage-runtime.mjs';
 import { parseWorktreeRecord, resolveExecutionWorkspace } from './worktrees.mjs';
 import { parseYaml } from '../eval/yaml.mjs';
 import { LEGACY_TACTICAL_DESIGN_DOCUMENT, TACTICAL_DESIGN_DOCUMENT } from './worktree-stages.mjs';
-import { requiresTicketReviews, ticketReviewStatus, pendingTicketsMessage, planTicketShards } from './plan-ticket-review.mjs';
+import { requiresTicketReviews, ticketReviewStatus, pendingTicketsMessage, planTicketShards, openTicketFindings, openTicketFindingsMessage } from './plan-ticket-review.mjs';
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const EXECUTION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
@@ -48,7 +48,11 @@ async function assertPlanSetStructure({ root, snapshot, executionId }) {
   findings.push(...requirementOwnershipFindings({ requirements, plans: snapshot.plans, tickets }));
   if (tickets) {
     const requirements = await readRequirementsJson(root, snapshot.plan_set_id);
-    findings.push(...validateTickets(tickets, { path: ticketsJsonPath(snapshot.plan_set_id), requirements }).map((error) => `${error.code}: ${error.why} — ${error.fix}`));
+    const path = ticketsJsonPath(snapshot.plan_set_id);
+    const structure = validateTickets(tickets, { path, requirements }).map((error) => `${error.code}: ${error.why} — ${error.fix}`);
+    findings.push(...structure);
+    // Ticket size is otherwise first checked when the stage finishes; refuse it before any reviewer starts.
+    if (!structure.length) findings.push(...(await applicationServiceErrors({ root, planSetId: snapshot.plan_set_id, tickets, path })).map((error) => `${error.code}: ${error.why} — ${error.fix}`));
     const planIds = new Set(snapshot.plans.map((plan) => plan.id));
     for (const ticket of tickets.tickets ?? []) if (ticket?.id && !planIds.has(ticket.id)) findings.push(`tickets.json ticket ${ticket.id} has no ${snapshot.base}/${ticket.id}.md`);
   }
@@ -306,6 +310,8 @@ export async function updatePlanReview({ root, planSetId, action, attemptId, rev
     if (requiresTicketReviews(snapshot)) {
       ticketStatus = await ticketReviewStatus({ root, snapshot });
       if (ticketStatus.pending.length) throw new Error(pendingTicketsMessage(ticketStatus, planTicketShards(snapshot, ticketStatus.pending).length));
+      const open = openTicketFindings(ticketStatus);
+      if (open.length) throw new Error(openTicketFindingsMessage(open, { root, planSetId, snapshot }));
     }
     reviewerFiles = await captureReviewerFiles(root, snapshot, executionId);
   }

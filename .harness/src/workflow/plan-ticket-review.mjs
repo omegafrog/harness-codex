@@ -11,11 +11,19 @@ import { LEGACY_TACTICAL_DESIGN_DOCUMENT, TACTICAL_DESIGN_DOCUMENT } from './wor
 
 export const PLAN_TICKET_SHARD_BYTES = 40000;
 export const PLAN_TICKET_SHARD_TICKETS = 4;
+export const MAX_TICKET_REVISE_STREAK = 3;
 export const PLAN_TICKET_GUIDE = '.harness/internal-skills/plan-review/GUIDE.md';
 const CITED_ID = /\b(?:BIZ|INV|EX|AC|AS)-\d+\b/g;
 const BLOCKING = new Set(['blocker', 'major']);
 const sha = (text) => createHash('sha256').update(text).digest('hex');
 const byId = (a, b) => a.localeCompare(b, 'en', { numeric: true });
+const ownKey = (planSetId, ticket) => `docs/plans/${planSetId}/${ticket}.md`;
+// Results stored before opinions and revise_streak existed count as one opinion and, when revise, one edited version.
+const opinionsOf = (result) => (Number.isInteger(result?.opinions) ? result.opinions : (['pass', 'revise'].includes(result?.verdict) ? 1 : 0));
+const streakOf = (result) => (Number.isInteger(result?.revise_streak) ? result.revise_streak : (result?.verdict === 'revise' ? 1 : 0));
+const blockingOf = (findings) => (Array.isArray(findings) ? findings : []).filter((f) => f && BLOCKING.has(f.severity));
+// Blocking findings an earlier review gave this ticket: its own, or those an incomplete review in between carried over.
+const earlierFindingsOf = (result) => blockingOf(result?.verdict === 'revise' ? result.findings : result?.previous_findings);
 const resultRelative = (planSetId, ticket) => `runtime/reviews/plan-${planSetId}-tickets/${ticket}.json`;
 
 // The tactical flow's plan sets are the ones whose tickets are reviewed one by one.
@@ -45,10 +53,36 @@ export async function ticketReviewStatus({ root, snapshot }) {
   for (const plan of [...snapshot.plans].sort((a, b) => byId(a.id, b.id))) {
     const result = await readResult(root, snapshot.plan_set_id, plan.id);
     const current = result && sameMap(result.inputs, ticketInputs(snapshot, plan.id));
-    if (current && ['pass', 'revise'].includes(result.verdict)) reviewed.push({ ticket: plan.id, verdict: result.verdict, findings: result.findings ?? [], reviewer_id: result.reviewer_id ?? null });
+    if (current && ['pass', 'revise'].includes(result.verdict)) reviewed.push({ ticket: plan.id, verdict: result.verdict, findings: result.findings ?? [], reviewer_id: result.reviewer_id ?? null, opinions: opinionsOf(result), revise_streak: streakOf(result) });
     else { pending.push(plan.id); if (current && result.incomplete_count > 0) incomplete[plan.id] = result.incomplete_count; }
   }
   return { reviewed, pending, incomplete };
+}
+
+// Tickets whose current review is revise and that were edited fewer than MAX_TICKET_REVISE_STREAK times since; they block the full review.
+export const openTicketFindings = (status) => status.reviewed.filter((item) => item.verdict === 'revise' && (item.revise_streak ?? 1) < MAX_TICKET_REVISE_STREAK);
+const secondOpinionTickets = (status) => openTicketFindings(status).filter((item) => (item.opinions ?? 1) < 2).map((item) => item.ticket);
+const clip = (value, max) => { const text = String(value ?? '').replace(/\s+/g, ' ').trim(); return text.length > max ? `${text.slice(0, max - 1)}…` : text; };
+
+export function openTicketFindingsMessage(open, { root = null, planSetId = null, snapshot = null, maxChars = 6000 } = {}) {
+  const lines = []; const left = []; let used = 0;
+  for (const item of open) {
+    const findings = blockingOf(item.findings);
+    const body = `- ${item.ticket}:\n${(findings.length ? findings : [{ severity: 'major', description: '(no blocking finding text stored)' }])
+      .map((f) => `    [${f.severity}] ${clip(f.description, 500)}${f.evidence ? ` (evidence: ${clip(f.evidence, 300)})` : ''}`).join('\n')}`;
+    if (used + body.length > maxChars && lines.length) left.push(item.ticket);
+    else { lines.push(body); used += body.length; }
+  }
+  let where = '';
+  if (left.length) {
+    let path = planSetId ? resultRelative(planSetId, '<ticket>') : 'runtime/reviews/plan-<plan-set>-tickets/<ticket>.json';
+    if (root && planSetId) { try { path = sessionOutputPath(root, resultRelative(planSetId, '<ticket>'), { create: false }); } catch { /* relative path stays */ } }
+    where = `\nFindings of ${left.join(', ')} are left out here; read them in the stored results at ${path}.`;
+  }
+  const second = open.filter((item) => (item.opinions ?? 1) < 2).map((item) => item.ticket);
+  return `Plan review is not started because ticket reviews returned revise with blocking findings; no review round was used. Open findings:\n${lines.join('\n')}${where}\n`
+    + 'Edit the plan documents to fix the findings you own (an edited ticket alone is reviewed again). For a finding only a design document can settle, return blocked/DEPENDENCY_INCOMPLETE with the owning design stage. '
+    + `If you believe a finding is wrong after checking the document it cites, leave that ticket unchanged${second.length ? `, fix the other tickets first, and when no ticket is pending start ${snapshot ? planTicketShards(snapshot, second).length : 1} plan_ticket_reviewer for one second opinion: Harness hands it the unchanged open tickets (allowed for: ${second.join(', ')})` : ' only if its text can be made clearer; every open ticket already has two opinions, so it must be edited'}. Then begin again.`;
 }
 
 // Tickets in id order, packed while the shard's ticket bodies stay within the byte and ticket limits; a larger ticket is alone.
@@ -88,6 +122,10 @@ export async function planTicketAssignment({ root, snapshot, shard }) {
   const count = shards ? 1 : shard.count;
   const tickets = snapshot.plans.filter((plan) => ids.includes(plan.id)).sort((a, b) => byId(a.id, b.id))
     .map((plan) => ({ id: plan.id, path: plan.path, content: plan.body }));
+  for (const ticket of tickets) {
+    const earlier = earlierFindingsOf(await readResult(root, snapshot.plan_set_id, ticket.id));
+    if (earlier.length) ticket.earlier_findings = earlier.map((f) => ({ severity: f.severity, description: clip(f.description, 600), evidence: clip(f.evidence, 300) }));
+  }
   const cited = [...new Set(tickets.flatMap((ticket) => ticket.content.match(CITED_ID) || []))].sort(byId);
   const base = `docs/specs/${snapshot.plan_set_id}`;
   const tactical = snapshot.design_paths.find((path) => [TACTICAL_DESIGN_DOCUMENT, LEGACY_TACTICAL_DESIGN_DOCUMENT].some((name) => path === `${base}/${name}`));
@@ -99,7 +137,8 @@ export async function planTicketAssignment({ root, snapshot, shard }) {
 }
 
 export function planTicketAssignmentText(assignment, path) {
-  const tickets = assignment.tickets.map((ticket) => `--- ticket ${ticket.id} (${ticket.path}) ---\n${ticket.content}`).join('\n');
+  const tickets = assignment.tickets.map((ticket) => `--- ticket ${ticket.id} (${ticket.path}) ---\n${ticket.content}`
+    + (ticket.earlier_findings?.length ? `\nEarlier blocking findings on ${ticket.id}, claims of another reviewer and not facts: check each against the current ticket and documents, report it again only if it still holds, with evidence; also do the normal review.\n${ticket.earlier_findings.map((f) => `  - [${f.severity}] ${f.description}${f.evidence ? ` (evidence: ${f.evidence})` : ''}`).join('\n')}` : '')).join('\n');
   return `Harness assignment for this plan_ticket_reviewer (it completes the caller's prompt). Rules: ${assignment.guide}, section "Ticket review (plan_ticket_reviewer)".\n`
     + `Review only these tickets of plan set ${assignment.plan_set_id} (share ${assignment.shard} of ${assignment.shard_count}; other shares go to other reviewers); the full assignment is also saved at ${path}.\n`
     + `Tickets (inline, drafts included):\n${tickets}\n`
@@ -114,10 +153,12 @@ export function planTicketAssignmentText(assignment, path) {
 export async function startPlanTicketReview({ root, session, executionId, planSetId, agentId, snapshotPlanSet }) {
   const snapshot = await snapshotPlanSet({ root, planSetId, executionId });
   const status = await ticketReviewStatus({ root, snapshot });
-  const pending = status.pending.length ? status.pending : snapshot.plans.map((plan) => plan.id);
+  const second = status.pending.length ? [] : secondOpinionTickets(status);
+  const pending = status.pending.length ? status.pending : (second.length ? second : snapshot.plans.map((plan) => plan.id));
   const shards = planTicketShards(snapshot, pending);
-  const key = planTicketKey(snapshot, pending);
-  const number = await claimPlanTicketShard({ session, executionId, agentId, shards, key, stillPending: status.pending });
+  // A second opinion has the same ids and inputs as the first review, so it needs its own claim directory.
+  const key = `${planTicketKey(snapshot, pending)}${second.length ? '-second' : ''}`;
+  const number = await claimPlanTicketShard({ session, executionId, agentId, shards, key, stillPending: second.length ? second : status.pending });
   const assignment = await planTicketAssignment({ root, snapshot, shard: { ids: shards[number - 1], number, count: shards.length } });
   const relative = `runtime/executions/${executionId}/plan-ticket-review-${number}.json`;
   await assertWorkspaceTarget(session, relative);
@@ -143,17 +184,32 @@ export async function recordPlanTicketReview({ root, planSetId, executionId, sta
   const valid = parsed && typeof parsed === 'object' && ['pass', 'revise'].includes(parsed.verdict) && Array.isArray(parsed.findings);
   for (const ticket of tickets) {
     const inputs = start.ticket_inputs?.[ticket] ?? {};
+    const existing = await readResult(root, planSetId, ticket);
+    const key = ownKey(planSetId, ticket);
+    const existingValid = ['pass', 'revise'].includes(existing?.verdict);
+    const previousSha = existingValid ? existing.inputs?.[key] : existing?.streak_ticket_sha;
+    const carriedFindings = earlierFindingsOf(existing);
+    const carriedSha = existing?.verdict === 'revise' ? existing.inputs?.[key] : existing?.previous_findings_ticket_sha;
     if (!valid) {
-      const existing = await readResult(root, planSetId, ticket);
       if (existing && sameMap(existing.inputs, inputs) && ['pass', 'revise'].includes(existing.verdict)) continue;
       const count = existing && sameMap(existing.inputs, inputs) ? (existing.incomplete_count || 0) + 1 : 1;
-      await writeResult(root, planSetId, ticket, { ticket, inputs, verdict: 'incomplete', findings: [], reviewer_id: agentId, execution_id: executionId, recorded_at, incomplete_count: count });
+      await writeResult(root, planSetId, ticket, {
+        ticket, inputs, verdict: 'incomplete', findings: [], reviewer_id: agentId, execution_id: executionId, recorded_at, incomplete_count: count,
+        opinions: 0, revise_streak: streakOf(existing), streak_ticket_sha: previousSha ?? null,
+        previous_findings: carriedFindings, previous_findings_ticket_sha: carriedFindings.length ? (carriedSha ?? null) : null,
+      });
       continue;
     }
+    // Two reviewers already asked for a revision of exactly this version: only an edit reopens the question, not a third reviewer.
+    if (existing?.verdict === 'revise' && opinionsOf(existing) >= 2 && sameMap(existing.inputs, inputs)) continue;
     const known = new Set(tickets);
     const findings = parsed.findings.filter((f) => f && typeof f === 'object' && (f.ticket === ticket || !known.has(f.ticket)));
     const verdict = findings.some((f) => BLOCKING.has(f.severity)) ? 'revise' : 'pass';
-    await writeResult(root, planSetId, ticket, { ticket, inputs, verdict, findings, reviewer_id: agentId, execution_id: executionId, recorded_at, incomplete_count: 0 });
+    const sameInputs = existingValid && sameMap(existing.inputs, inputs);
+    const opinions = sameInputs && existing.reviewer_id !== agentId ? opinionsOf(existing) + 1 : (sameInputs ? opinionsOf(existing) : 1);
+    const before = streakOf(existing);
+    const revise_streak = verdict === 'pass' ? 0 : (inputs[key] !== previousSha ? before + 1 : Math.max(before, 1));
+    await writeResult(root, planSetId, ticket, { ticket, inputs, verdict, findings, reviewer_id: agentId, execution_id: executionId, recorded_at, incomplete_count: 0, opinions, revise_streak, streak_ticket_sha: inputs[key] ?? null });
   }
   return Boolean(valid && tickets.length);
 }

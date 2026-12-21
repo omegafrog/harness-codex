@@ -517,3 +517,25 @@ test('the incomplete verdict is rejected for a non-plan scope', async () => {
   try { await assert.rejects(incompleteAttempt(root, 'spec-example', { spec: 'v1' }, 1), /only meaningful for a plan review/); }
   finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test('plan review begin: exact repeats and same-plan design-only repeats are bounded', async () => {
+  const rev = (id) => ({ verdict: 'revise', reviewer_id: id, author_ids: ['author'], fork_turns: 'none', findings: [{ severity: 'blocker', description: 'x', evidence: 'y' }] });
+  const run = async (inputsList) => {
+    const root = await mkdtemp(join(tmpdir(), 'plan-review-samplan-'));
+    try {
+      const scope = 'plan-example';
+      let n = 0;
+      for (const inputs of inputsList.slice(0, -1)) {
+        const a = await updateReviewAttempt({ root, scope, action: 'begin', inputs });
+        await updateReviewAttempt({ root, scope, action: 'record', attemptId: a.attempt_id, inputs, review: rev(`reviewer-${n++}`) });
+      }
+      return await updateReviewAttempt({ root, scope, action: 'begin', inputs: inputsList.at(-1) });
+    } finally { await rm(root, { recursive: true, force: true }); }
+  };
+  const p = (design) => ({ 'docs/plans/set/a.md': 'a1', design });
+  await assert.rejects(run([p('d1'), p('d1'), p('d1')]), /./);
+  await assert.rejects(run([p('d1'), p('d2'), p('d2')]), /./);
+  assert.ok((await run([p('d1'), p('d2'), p('d3')])).attempt_id);
+  assert.ok((await run([p('d1'), p('d2')])).attempt_id);
+  assert.ok((await run([{ plan: 'v1' }, { plan: 'v1' }])).attempt_id);
+});

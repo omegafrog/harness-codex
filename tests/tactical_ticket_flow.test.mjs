@@ -818,6 +818,11 @@ test('a ticket document changed after implementation is rerun update-forward bef
   tickets = await ready();
   assert.equal(tickets['ticket-one'].status, 'planned');
   assert.deepEqual(tickets['ticket-one'].refresh, { since_commit: code1, ticket_path: `docs/plans/${planSetId}/ticket-one.md` });
+  // An implemented ticket is not split for its size when only its document changed; an unimplemented one is.
+  await writeFile(join(workspace, `docs/specs/${planSetId}/tactical-design.md`), '| AS id | m |\n|---|---|\n| AS-01 | a |\n| AS-02 | b |\n| AS-03 | c |\n| AS-04 | d |\n| AS-05 | e |\n| AS-06 | f |\n');
+  const { applicationServiceErrors } = await import('../.harness/src/workflow/tickets-json.mjs');
+  const sized = await applicationServiceErrors({ root: workspace, planSetId, tickets: { tickets: [{ id: 'ticket-one', application_services: ['AS-01', 'AS-02', 'AS-03'] }, { id: 'ticket-new', application_services: ['AS-04', 'AS-05', 'AS-06'] }] } });
+  assert.deepEqual(sized.map((error) => [error.code, error.id]), [['TICKETS_TOO_LARGE', 'ticket-new']]);
   assert.equal(tickets['ticket-one'].ready, true);
   assert.deepEqual(tickets['ticket-two'].incomplete, ['ticket-one']);
   assert.equal(tickets['ticket-two'].ready, false, 'a dependent waits for the refreshed prerequisite');

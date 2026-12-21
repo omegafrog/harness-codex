@@ -157,14 +157,24 @@ export async function updateReviewAttempt({ root, scope, action, inputs, attempt
       if (scope.startsWith('plan-')) {
         // One fresh second opinion on an unchanged snapshot is allowed after revise; a third review of it is refused.
         // A user resolve resets only the round budget, so it does not lift this.
-        let unchangedRevises = 0;
+        // A changed design document alone does not renew the second opinion: trailing reviews of the same plan documents
+        // count as samePlan; one review of an unchanged plan stays allowed after the design changed.
+        const planKeys = (map) => Object.entries(map || {}).filter(([key]) => key.startsWith('docs/plans/')).sort(([a], [b]) => (a < b ? -1 : 1));
+        const currentPlan = JSON.stringify(planKeys(inputs));
+        const hasPlan = planKeys(inputs).length > 0;
+        let unchangedRevises = 0; let samePlan = 0; let exact = 0;
         for (let index = history.attempts.length - 1; index >= 0; index -= 1) {
           const item = history.attempts[index];
           if (item.status === 'aborted' || item.incomplete) continue;
-          if (item.status !== 'revise' || !same(item.inputs, inputs)) break;
-          unchangedRevises += 1;
+          if (item.status !== 'revise') break;
+          const isExact = same(item.inputs, inputs);
+          if (isExact) unchangedRevises += 1;
+          if (!hasPlan || JSON.stringify(planKeys(item.inputs)) !== currentPlan) { if (!isExact) break; continue; }
+          samePlan += 1;
+          if (isExact) exact += 1;
         }
-        requireValue(unchangedRevises < 2, 'The plan set is unchanged since the last 2 plan reviews returned revise; a third review of the same plan set is refused. Edit the plan documents to fix the findings you own, or return blocked/DEPENDENCY_INCOMPLETE with the owning design stage for findings you cannot fix, then begin again.');
+        const refused = hasPlan ? (exact >= 2 || (samePlan >= 2 && exact >= 1)) : unchangedRevises >= 2;
+        requireValue(!refused, 'The plan set is unchanged since the last 2 plan reviews returned revise; a third review of the same plan set is refused. Edit the plan documents to fix the findings you own, or return blocked/DEPENDENCY_INCOMPLETE with the owning design stage for findings you cannot fix, then begin again.');
       }
       if (scope.startsWith('contracts-')) {
         const repeated = repeatedContractFindings(history);

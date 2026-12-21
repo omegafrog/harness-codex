@@ -149,10 +149,11 @@ export async function applicationServiceErrors({ root, planSetId, tickets, path 
   if (!defined.length) return [];
   const errors = [];
   const add = (code, where, why, fix) => errors.push(gateError({ code, path, id: where || undefined, why: `${path}${where ? ` ${where}` : ''}: ${why}`, fix: `Edit ${path}${where ? ` at ${where}` : ''}: ${fix}` }));
+  // An implemented ticket keeps its size: `refresh` means its document changed after its implementation commit, not that it is new.
   let completed = new Set();
   try {
     const { ticketReadiness } = await import('./tactical-tickets.mjs');
-    completed = new Set((await ticketReadiness({ root, planSetId })).filter((ticket) => ticket.status === 'completed').map((ticket) => ticket.plan_id));
+    completed = new Set((await ticketReadiness({ root, planSetId })).filter((ticket) => ticket.status === 'completed' || ticket.refresh).map((ticket) => ticket.plan_id));
   } catch { /* nothing is exempt */ }
   const owner = new Map();
   for (const ticket of tickets.tickets) {
