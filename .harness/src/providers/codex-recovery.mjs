@@ -1,7 +1,7 @@
-import { realpath } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { findCodexChildByToken, readNativeCodexOutcome, readNativeCodexSubmission, readRolloutMetadata, readTranscriptEntries, resolveNativeCodexThread } from '../workflow/native-context.mjs';
-import { transcriptInUse } from '../workflow/requirements-restart.mjs';
+import { transcriptHolders, transcriptInUse } from '../workflow/requirements-restart.mjs';
 import { workerTranscriptQuiet } from '../workflow/stage-worker-policy.mjs';
 import { findRollout } from './codex-rollouts.mjs';
 
@@ -28,6 +28,34 @@ export async function workerEndedOutcome({ root, parentSessionId, entry }) {
   if (outcome.status !== 'interrupted' && outcome.status !== 'failed') return null;
   return { status: outcome.status, reason: outcome.error || 'Native agent was interrupted by the host', error: outcome.error || null };
 }
+
+// When the process started, from its age, so a wrong wall clock at boot does not matter. null when unreadable.
+async function processStartedAt(pid) {
+  try {
+    const uptime = Number((await readFile('/proc/uptime', 'utf8')).split(' ')[0]);
+    const line = await readFile(`/proc/${pid}/stat`, 'utf8');
+    const ticks = Number(line.slice(line.lastIndexOf(')') + 2).split(' ')[19]); // field 22, in 1/100 s
+    const startedAt = Date.now() - (uptime - ticks / 100) * 1000;
+    return Number.isFinite(startedAt) ? startedAt : null;
+  } catch { return null; }
+}
+
+// A worker runs inside its conversation's Codex process. When that process was killed and the conversation opened again in a
+// new one, the worker's transcript never gets an end. It is gone when no process holds its transcript, or when every
+// holder started after its last line (a turn in a new process writes a line first). The conversation's own transcript must be
+// seen open: otherwise this process cannot see the Codex host at all, and a missing holder proves nothing.
+export async function workerHostGone({ parentPath, workerPath, quiet = workerTranscriptQuiet }) {
+  try {
+    if (!quiet(workerPath) || !await transcriptInUse(parentPath)) return false;
+    const lastLineAt = (await stat(workerPath)).mtimeMs;
+    for (const pid of await transcriptHolders(workerPath)) {
+      const startedAt = await processStartedAt(pid);
+      if (startedAt === null || startedAt <= lastLineAt) return false;
+    }
+    return true;
+  } catch { return false; }
+}
+const HOST_GONE = 'the Codex process that ran the worker is gone and the worker never ran again';
 
 export async function verifyPreviousRunEnded({ root, state, entry, selfOwned, callerSessionId, hasRejectedOutput, transcriptResultRejected }) {
   const parent = entry.native_agent_session_id || state.orchestrator_session_id;
@@ -81,6 +109,7 @@ export async function verifyPreviousRunEnded({ root, state, entry, selfOwned, ca
   // transcripts open. A completed output must still be finished, never discarded.
   if (outcome?.status === 'interrupted' || outcome?.status === 'failed') return { reason: `native agent ${outcome.status}; its terminal outcome was verified` };
   if (parentOpen) throw stopped('the orchestrator Codex session is still open; close it first');
+  if (selfOwned && outcome?.status === 'running' && await workerHostGone({ parentPath: path, workerPath: agentTranscript })) return { reason: HOST_GONE };
   if (await transcriptInUse(agentTranscript)) throw stopped('the native agent transcript is still open; its agent may still be running');
   if (selfOwned) throw stopped('this conversation started the stage and its worker end is not confirmed');
   return { reason: 'no process holds the orchestrator or agent transcript' };
@@ -129,6 +158,7 @@ export async function failedWorker({ root, state, entry }) {
         !await transcriptInUse(await realpath(path))) {
       return { reason: 'The verified worker and its parent closed without submitting a result', abandoned: true };
     }
+    if (parentPath && await workerHostGone({ parentPath: await realpath(parentPath), workerPath: await realpath(path) })) return { reason: HOST_GONE, abandoned: true };
   }
   return null;
 }

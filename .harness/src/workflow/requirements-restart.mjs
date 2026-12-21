@@ -100,6 +100,12 @@ export async function restartRequirements({ root, session, stageId }) {
 
 // True while any process of this user holds the transcript open: a live Codex session keeps its own transcript open.
 export async function transcriptInUse(path) {
+  return (await transcriptHolders(path, 1)).length > 0;
+}
+
+// The processes that hold the transcript open, at most `limit` of them.
+export async function transcriptHolders(path, limit = Infinity) {
+  const holders = [];
   let pids;
   try { pids = (await readdir('/proc')).filter((name) => /^\d+$/.test(name)); }
   catch (error) { if (error.code === 'ENOENT') throw new Error('Cannot verify that the orchestrator session ended: process information is unavailable on this platform'); throw error; }
@@ -107,10 +113,11 @@ export async function transcriptInUse(path) {
     let descriptors;
     try { descriptors = await readdir(`/proc/${pid}/fd`); } catch { continue; }
     for (const descriptor of descriptors) {
-      if (await readlink(`/proc/${pid}/fd/${descriptor}`).catch(() => null) === path) return true;
+      if (await readlink(`/proc/${pid}/fd/${descriptor}`).catch(() => null) === path) { holders.push(Number(pid)); break; }
     }
+    if (holders.length >= limit) break;
   }
-  return false;
+  return holders;
 }
 
 // A claimed stage whose subagent was never bound has no agent transcript to read. The orchestrator's own transcript then

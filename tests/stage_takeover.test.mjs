@@ -536,6 +536,29 @@ test('next waits for a live worker and automatically relaunches an abandoned cla
   assert.notEqual(resumed.execution_id, f.launched.execution_id);
 });
 
+// The Codex process was killed and the same conversation opened again: its transcript is open, the worker's never got an end.
+test('next relaunches in the same conversation when the process that ran its worker is gone', async (t) => {
+  const f = await interruptedWorkflow(t);
+  await f.writeParent();
+  await f.writeAgent();
+  const { workerHostGone } = await import('../.harness/src/providers/codex-recovery.mjs');
+  const paths = { parentPath: f.parentFile, workerPath: f.agentFile };
+  assert.equal(await workerHostGone({ ...paths, quiet: () => true }), false, 'without a visible Codex host nothing is proven');
+  await f.hold(f.parentFile);
+  const release = await f.hold(f.agentFile);
+  await utimes(f.agentFile, new Date(), new Date());
+  assert.equal(await workerHostGone({ ...paths, quiet: () => true }), false, 'the process that wrote the last line still runs');
+  assert.equal(await workerHostGone(paths), false, 'a recent line');
+  const past = new Date(Date.now() - 120000);
+  await utimes(f.agentFile, past, past);
+  assert.equal(await workerHostGone(paths), true, 'only a process started after the last line holds it');
+  await release();
+  assert.equal(await workerHostGone(paths), true);
+  const resumed = f.ok(f.run('harness.mjs', ['next'], f.old));
+  assert.equal(resumed.kind, 'spawn', JSON.stringify(resumed));
+  assert.notEqual(resumed.execution_id, f.launched.execution_id);
+});
+
 test('a worker that ends without output is recorded failed, and the next command is one launch with the error as feedback', async (t) => {
   const f = await interruptedWorkflow(t);
   await f.writeParent();
