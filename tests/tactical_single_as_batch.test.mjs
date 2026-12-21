@@ -166,6 +166,10 @@ test('a tactical-code worker that gives up or leaves items open is sent back at 
   const { workspace, planSetId } = flow;
   const begun = await flow.beginStage('tactical-code', { extraArgs: ['--plan', 'auth-visitor-check'] });
   const id = begun.prepared.input.execution_id;
+  // Files another ticket left in the shared workspace before this execution; the first attempt of this ticket did not see them.
+  for (const name of ['other', 'touched']) await writeFile(join(workspace, `src-${name}.mjs`), 'export const other = 1;\n');
+  const { snapshotStageDocuments } = await import(pathToFileURL(join(workspace, '.harness/src/workflow/stage-document-ownership.mjs')).href);
+  snapshotStageDocuments(workspace, join(workspace, '.io/runtime/executions', id, 'document-baseline.json'));
   const envelope = (status, code, extra = {}) => ({ schema_version: 1, skill: 'tactical-code', status, code, result: { schema_version: 1, skill: 'tactical-code', status, code, summary: 's', artifacts: [], questions: [], review_request: null, commit_request: null, owner_stage: null, dependency_gap: null, completed_plan_ids: [], ...extra } });
   const receive = (value) => {
     const run = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-native-stage.mjs'), 'receive', '--execution-id', id, '--agent-id', `${begun.prepared.input.execution_id}-agent`], { cwd: workspace, encoding: 'utf8', input: JSON.stringify(value) });
@@ -208,11 +212,19 @@ test('a tactical-code worker that gives up or leaves items open is sent back at 
   const forgotten = receive(envelope('completed', 'OK', claim));
   assert.equal(forgotten.out.gate, 'commit_request_completeness_check', JSON.stringify(forgotten.out));
   await rm(join(workspace, 'src/extra.mjs'));
+  assert.doesNotMatch(forgotten.out.why, /src-other|src-touched/);
+  await writeFile(join(workspace, 'src-touched.mjs'), 'export const other = 2;\n');
+  const touched = receive(envelope('completed', 'OK', claim));
+  assert.equal(touched.out.gate, 'commit_request_completeness_check', JSON.stringify(touched.out));
+  assert.match(touched.out.why, /src-touched/);
+  assert.doesNotMatch(touched.out.why, /src-other/);
+  await rm(join(workspace, 'src-touched.mjs'));
 
   const good = receive(envelope('completed', 'OK', { ...claim, test_runs: [{ command: 'node --test', outcome: 'passed' }] }));
   assert.equal(good.status, 0, JSON.stringify(good.out));
   assert.equal(JSON.parse(await readFile(join(workspace, '.io/runtime/test-commands.json'), 'utf8'))[0].command, 'node --test');
   assert.equal(JSON.parse(flow.finishStage(begun).stdout).status, 'completed');
+  assert.equal(flow.treeGit('status', '--porcelain', '--', 'src-other.mjs').trim(), '?? src-other.mjs', 'the leftover stays uncommitted');
 
   // A run accepted before this rule existed: its own open item reopens the ticket without a change of its document.
   const { ticketReadiness } = await import(pathToFileURL(join(workspace, '.harness/src/workflow/tactical-tickets.mjs')).href);

@@ -832,7 +832,7 @@ try {
             errors = [{ path: '$.result.ticket_progress', rule: 'dependency', expected: message, value: null, message }]; gate = 'ticket_checklist_check'; why = instruction;
           } else if (submitted.result?.commit_request) {
             const { assertNewFilesRequested } = await import('../../.harness/src/workflow/stage-commit.mjs');
-            const omitted = await assertNewFilesRequested(root, input, submitted.result.commit_request.paths || []).then(() => null, (error) => { if (!error.omittedFiles) throw error; return error; });
+            const omitted = await assertNewFilesRequested(root, input, submitted.result.commit_request.paths || [], submitted.result.completed_plan_ids).then(() => null, (error) => { if (!error.omittedFiles) throw error; return error; });
             if (omitted) { errors = [{ path: '$.result.commit_request.paths', rule: 'dependency', expected: omitted.message, value: null, message: omitted.message }]; gate = 'commit_request_completeness_check'; why = omitted.message; }
           }
         }

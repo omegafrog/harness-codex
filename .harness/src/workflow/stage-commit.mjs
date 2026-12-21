@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
-import { TICKET_WORKTREE_DIRECTORY } from './ticket-batch.mjs';
+import { TICKET_WORKTREE_DIRECTORY, receiptPaths } from './ticket-batch.mjs';
+import { changedSinceBaseline } from './stage-document-ownership.mjs';
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
@@ -38,11 +39,23 @@ export async function recordUntrackedBaseline(root, input) {
 
 export const clearUntrackedBaseline = (root, input) => rm(untrackedBaselinePath(root, input), { force: true });
 
-export async function assertNewFilesRequested(root, input, paths) {
+// In a batch a ticket's work reaches the shared workspace only through its integration receipt. So a file that lay there when the
+// execution started, is unchanged since and is in no receipt of a completed ticket belongs to someone else: another ticket or the user.
+function foreignLeftovers(root, input, completed) {
+  const planIds = input.context?.plan_ids;
+  if (!planIds?.length || !input.execution_id) return () => false;
+  const changed = changedSinceBaseline(root, join(root, '.io/runtime/executions', input.execution_id, 'document-baseline.json'));
+  if (!changed) return () => false;
+  const own = new Set([...changed, ...(completed?.length ? completed : planIds).flatMap((id) => receiptPaths(root, input.context.plan_set_id, id) || [])]);
+  return (path) => !own.has(path);
+}
+
+export async function assertNewFilesRequested(root, input, paths, completed = null) {
   let baseline;
   try { baseline = new Set(JSON.parse(await readFile(untrackedBaselinePath(root, input), 'utf8'))); }
   catch (error) { if (error.code === 'ENOENT') return; throw error; }
-  const omitted = (await untrackedFiles(root)).filter((path) => !baseline.has(path) && !path.startsWith(`${TICKET_WORKTREE_DIRECTORY}/`) && !paths.some((item) => path === item || path.startsWith(`${item}/`)));
+  const foreign = foreignLeftovers(root, input, completed);
+  const omitted = (await untrackedFiles(root)).filter((path) => !baseline.has(path) && !foreign(path) && !path.startsWith(`${TICKET_WORKTREE_DIRECTORY}/`) && !paths.some((item) => path === item || path.startsWith(`${item}/`)));
   if (omitted.length) throw Object.assign(new Error(`Commit request omits new files created by this work: ${omitted.map((path) => JSON.stringify(path)).join(', ')}. Add every one this work needs to commit_request.paths. Delete only a file you created yourself that the commit does not need; never delete any other file.`), { omittedFiles: omitted });
 }
 
@@ -55,7 +68,7 @@ export async function commitStageRequest({ root, rawPath, input, extraPaths = []
   if (typeof request.message !== 'string' || !request.message.trim()) throw new Error('Commit request needs a message');
   if (!Array.isArray(request.paths) || !request.paths.length || !request.paths.every(validPath)) throw new Error('Commit request paths must be workspace-relative source paths');
   for (const path of extraPaths) if (!request.paths.includes(path)) request.paths.push(path);
-  if (input) await assertNewFilesRequested(root, input, request.paths);
+  if (input) await assertNewFilesRequested(root, input, request.paths, result.completed_plan_ids);
   await git(root, 'add', '--', ...request.paths);
   const staged = (await git(root, 'diff', '--cached', '--name-only', '-z')).split('\0').filter(Boolean);
   const unrequested = staged.filter((path) => !request.paths.some((item) => path === item || path.startsWith(`${item}/`)));
