@@ -806,6 +806,19 @@ try {
         const environment = environmentBlockRejection({ root, raw: submitted });
         let errors = dependencyOwnerErrors({ skill: input.skill, raw: submitted }) || await ticketOwnerErrors({ root, input, raw: submitted }), gate = 'ticket_own_work_check', why = errors?.map((error) => error.expected).join('; ');
         if (environment) { errors = [{ path: '$.result.test_runs', rule: 'dependency', expected: environment.message, value: null, message: environment.message }]; gate = environment.gate; why = `${environment.message}. ${environment.instruction}`; }
+        if (!errors) {
+          const { unexplainedFindings } = await import('../../.harness/src/workflow/handback-gaps.mjs');
+          const silent = unexplainedFindings({ input, raw: submitted });
+          const { handbackReviewRejection } = await import('../../.harness/src/workflow/handback-review.mjs');
+          const spawnFailed = async () => {
+            const { loadRecoveryPort } = await import('../../.harness/src/providers/workflow-recovery.mjs');
+            const state = JSON.parse(await readFile(join(session, 'runtime/orchestrator/state.json'), 'utf8'));
+            return await (await loadRecoveryPort(state.orchestrator_provider))?.spawnAgentFailed?.({ root, state, entry: current }) ?? null;
+          };
+          const review = silent.length ? { gate: 'handback_findings_check', message: `no reason is given for the open findings ${silent.map(({ id, text }) => `${id} (${text})`).join('; ')}`, instruction: 'Finish them, or report each in result.ticket_progress with state remaining and, in notes, what is done, what is left and which document sentence or code stands in the way. The next run starts from these notes.' }
+            : await handbackReviewRejection({ root, input, raw: submitted, spawnFailed: await spawnFailed().catch(() => null) });
+          if (review) { errors = [{ path: '$.result', rule: 'dependency', expected: review.message, value: null, message: review.message }]; gate = review.gate; why = `${review.message}. ${review.instruction}`; }
+        }
         if (!errors && submitted.status === 'completed' && submitted.code === 'OK') {
           const { recordTicketFinish, ticketBatchRejection } = await import('../../.harness/src/workflow/ticket-ledger.mjs');
           const { checklistRejection } = await import('../../.harness/src/workflow/ticket-checklist.mjs');

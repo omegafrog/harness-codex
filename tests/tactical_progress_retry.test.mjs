@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { updateLedger } from '../.harness/src/workflow/ticket-ledger.mjs';
-import { MAX_TICKET_ATTEMPTS, MAX_WORKER_CONTINUATIONS, continuationText, evaluateAttempt, mayContinueWorker, recordContinuation } from '../.harness/src/workflow/tactical-progress.mjs';
+import { MAX_TICKET_ATTEMPTS, MAX_WORKER_CONTINUATIONS, continuationText, evaluateAttempt, mayContinueWorker, producedNothing, recordContinuation } from '../.harness/src/workflow/tactical-progress.mjs';
 
 const PS = 'ps1', T = 'rag';
 function repo() {
@@ -86,4 +86,12 @@ test('D3: no progress, no worker, or a non-bound worker id gives a fresh worker;
   const text = continuationText({ root, planSetId: PS, ticketId: T });
   assert.match(text, /Done: AS-1, AS-2/);
   assert.match(text, /Remaining: AS-3/);
+});
+
+test('a failed ticket run that committed or recorded progress is not told that it changed nothing', () => {
+  const failed = { status: 'failed', artifacts: [], attempt: null, commit: null };
+  assert.equal(producedNothing(failed), true);
+  assert.equal(producedNothing({ ...failed, commit: 'abc' }), false);
+  assert.equal(producedNothing({ ...failed, attempt: { progress: true } }), false);
+  assert.equal(producedNothing({ ...failed, artifacts: ['a.md'] }), false);
 });

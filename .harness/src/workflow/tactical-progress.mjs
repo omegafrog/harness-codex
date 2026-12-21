@@ -67,3 +67,6 @@ export const mayContinueWorker = (evaluation, agentId) => Boolean(evaluation.pro
 export function continuationText({ root, planSetId, ticketId }) {
   return renderProgress(readLedger({ root, planSetId, ticketId })) || 'Progress is recorded in the ticket ledger; continue with the remaining items.';
 }
+
+// Whether a failed run left nothing behind. A ticket run lists no artifacts: its commit or recorded progress shows what it did.
+export const producedNothing = ({ status, artifacts, attempt, commit }) => status === 'failed' && Array.isArray(artifacts) && artifacts.length === 0 && !attempt?.progress && !commit;

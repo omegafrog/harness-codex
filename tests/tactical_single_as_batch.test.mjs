@@ -225,3 +225,72 @@ test('a tactical-code worker that gives up or leaves items open is sent back at 
   assert.equal(reopened.refresh?.unfinished, true, JSON.stringify(reopened));
   assert.equal(reopened.ready, true);
 });
+
+test('a handback to a completed ticket needs an independent review of every finding, read from the helper itself', async (t) => {
+  const flow = await seed(t);
+  const { workspace, planSetId } = flow;
+  const ticket = join(workspace, 'docs/plans', planSetId, 'auth-visitor-check.md');
+  await writeFile(ticket, `${await readFile(ticket, 'utf8')}\nVisitorContract\n`);
+  flow.treeGit('add', 'docs'); flow.treeGit('commit', '-qm', 'contract');
+  const first = await flow.beginStage('tactical-code', { extraArgs: ['--plan', 'auth-visitor-check'] });
+  await flow.submitStage(first, { files: { 'src/auth.mjs': 'export const visitor = () => 1; // VisitorContract\n' }, commit_request: { message: 'auth', paths: ['src/auth.mjs'] } });
+  assert.equal(JSON.parse(flow.finishStage(first).stdout).status, 'completed');
+  const begun = await flow.beginStage('tactical-code', { extraArgs: ['--plan', 'post-write'] });
+  const id = begun.prepared.input.execution_id;
+  assert.deepEqual(begun.prepared.input.context.plan_ids, ['post-write']);
+  const directory = join(workspace, '.io/runtime/executions', id);
+  const receive = (dependency_gap) => {
+    const result = { schema_version: 1, skill: 'tactical-code', status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: 's', artifacts: [], questions: [], review_request: null, commit_request: null, owner_stage: 'tactical-code', owner_ticket: 'auth-visitor-check', missing_contracts: ['VisitorContract'], dependency_gap, completed_plan_ids: [] };
+    const run = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-native-stage.mjs'), 'receive', '--execution-id', id, '--agent-id', `${id}-agent`], { cwd: workspace, encoding: 'utf8', input: JSON.stringify({ schema_version: 1, skill: 'tactical-code', status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', result }) });
+    return { status: run.status, out: JSON.parse(run.stdout || JSON.stringify({ stderr: run.stderr })) };
+  };
+  const { findingKey } = await import('../.harness/src/workflow/handback-review.mjs');
+  const wrong = 'A guest may write.', right = 'VisitorContract is missing.', talk = 'Finish the contract.';
+  const key = (text) => findingKey('auth-visitor-check', text);
+  const answer = async (list, agent_type = 'code_researcher') => writeFile(join(directory, 'subagents.jsonl'), `${await readFile(join(directory, 'subagents.jsonl'), 'utf8').catch(() => '')}${JSON.stringify({ event: 'SubagentStop', agent_type, result: JSON.stringify({ handback_review: list }) })}\n`);
+  const document = `docs/plans/${planSetId}/auth-visitor-check.md`, quote = '위 표의 테스트가 통과한다.';
+
+  const asked = receive(`${wrong} ${right} ${talk}`);
+  assert.equal(asked.status, 1, JSON.stringify(asked.out));
+  assert.equal(asked.out.gate, 'handback_review_check');
+  const assignment = await readFile(join(directory, 'handback-review.md'), 'utf8');
+  for (const text of [wrong, right, talk]) assert.ok(assignment.includes(key(text)) && assignment.includes(text));
+  // Neither the implementer nor a quote that is not in the document settles anything.
+  await answer([{ key: key(right), verdict: 'confirmed', document, quote }], 'ticket_implementer');
+  await answer([{ key: key(wrong), verdict: 'refuted', document, quote, reason: 'INV-01' }, { key: key(right), verdict: 'confirmed', document, quote: 'this sentence is invented' }, { key: key(talk), verdict: 'not_a_finding' }]);
+  const invented = receive(`${wrong} ${right} ${talk}`);
+  assert.match(invented.out.why, new RegExp(key(right)));
+  assert.doesNotMatch(invented.out.why, new RegExp(key(wrong)));
+  await answer([{ key: key(right), verdict: 'confirmed', document, quote }]);
+  const refuted = receive(`${wrong} ${right} ${talk}`);
+  assert.equal(refuted.status, 1);
+  assert.match(refuted.out.why, /refuted "A guest may write\."/);
+  assert.equal(receive(talk).status, 1, 'no defect is left to hand back');
+  const accepted = receive(`${right} ${talk}`);
+  assert.equal(accepted.status, 0, JSON.stringify(accepted.out));
+  assert.equal(JSON.parse(flow.finishStage(begun).stdout).status, 'blocked');
+
+  // The owner gets the confirmed finding with its sentence; a failed run must say why a finding is still open.
+  const rerun = await flow.beginStage('tactical-code', { extraArgs: ['--reopen-for', id] });
+  const { context, execution_id } = rerun.prepared.input;
+  const findings = context.handback_findings['auth-visitor-check'];
+  assert.deepEqual(findings.map(({ text, document: at, quote: said }) => ({ text, at, said })), [{ text: right, at: document, said: quote }]);
+  assert.ok((await readFile(context.ticket_handoffs['auth-visitor-check'], 'utf8')).includes(`(${document}: "${quote}")`));
+  const { unexplainedFindings } = await import('../.harness/src/workflow/handback-gaps.mjs');
+  const failed = (notes) => ({ status: 'failed', result: { ticket_progress: [{ ticket: 'auth-visitor-check', item: 'gap:1', state: 'remaining', files: [], ...(notes ? { notes } : {}) }] } });
+  assert.equal(unexplainedFindings({ input: rerun.prepared.input, raw: failed() }).length, 1);
+  assert.equal(unexplainedFindings({ input: rerun.prepared.input, raw: failed('the schema is missing') }).length, 0);
+  assert.ok(execution_id);
+});
+
+test('without a helper the handback is accepted as unreviewed instead of blocking for ever', async (t) => {
+  const { handbackReviewRejection } = await import('../.harness/src/workflow/handback-review.mjs');
+  const root = await mkdtemp(join(tmpdir(), 'handback-review-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const input = { execution_id: 'tactical-code-e1', context: { plan_set_id: 'ps', plan_ids: ['b'] } };
+  const raw = { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', result: { owner_stage: 'tactical-code', owner_ticket: 'a', dependency_gap: 'X is missing.' } };
+  assert.ok(await handbackReviewRejection({ root, input, raw, spawnFailed: true }), 'the first submission always asks');
+  assert.equal(await handbackReviewRejection({ root, input, raw, spawnFailed: true }), null);
+  assert.ok(await handbackReviewRejection({ root, input: { ...input, execution_id: 'tactical-code-e2' }, raw, spawnFailed: false }));
+  assert.ok(await handbackReviewRejection({ root, input: { ...input, execution_id: 'tactical-code-e2' }, raw, spawnFailed: false }), 'a helper that can start is required');
+});

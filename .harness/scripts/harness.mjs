@@ -29,7 +29,7 @@ import { sessionOutputPath } from '../src/workflow/session-output.mjs';
 import { canRetryLegacyPreflight } from '../src/workflow/preflight-recovery.mjs';
 import { parseWorkflowTimingOptions, recordWorkflowUserWait, setWorkflowTimingPreference, startWorkflowSpan } from '../src/observability/workflow-timing.mjs';
 import { QUICK_FIX_STAGE, isQuickFixRequest, quickFixNeedsFullFlow, quickFixOutcome } from '../src/workflow/quick-fix.mjs';
-import { continuationText, evaluateAttempt, mayContinueWorker, recordContinuation } from '../src/workflow/tactical-progress.mjs';
+import { continuationText, evaluateAttempt, mayContinueWorker, recordContinuation, producedNothing } from '../src/workflow/tactical-progress.mjs';
 import { TAKEOVER_NEEDS_USER_NEXT, clearCapped, readCapped, recordCapped, takeoverAllowed } from '../src/workflow/takeover-cap.mjs';
 import { userSpokeSince } from '../src/workflow/user-inputs.mjs';
 import { orchestratorCapabilities } from '../src/workflow/orchestrator-capabilities.mjs';
@@ -429,7 +429,7 @@ async function retryFailedResult(stageId, entry, explicitResume = false) {
   // A worker that stopped without producing anything left no finding to repair: quoting its excuse only teaches the next
   // worker to give the same one, so the retry gets the stage's work instead.
   const artifacts = stored?.result?.artifacts ?? stored?.artifacts;
-  const nothingDone = entry.status === 'failed' && Array.isArray(artifacts) && artifacts.length === 0;
+  const nothingDone = producedNothing({ status: entry.status, artifacts, attempt, commit: stored?.result?.commit_sha ?? stored?.commit_sha });
   const feedback = nothingDone ? NOTHING_DONE_FEEDBACK : `The previous execution failed: ${detail}. Inspect its recorded result and repair the cause before returning.${retryHint(stageId)}`;
   const resumed = launch(stageId, ['--feedback', feedback]);
   // A launch that turned into a design revalidation spawned another stage: it is not a retry of this one.

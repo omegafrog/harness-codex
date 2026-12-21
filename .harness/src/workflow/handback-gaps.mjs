@@ -1,3 +1,4 @@
+import { posix } from 'node:path';
 import { readSkillSessionJson } from './stage-runtime.mjs';
 
 // Findings another ticket handed back to this one, one item per finding: [{ id: 'gap:1', text }]. The ticket was completed
@@ -22,7 +23,13 @@ export async function readHandbackFindings({ root, input, ownerId }) {
   if (!ref) return [];
   const directory = ref.base === 'control_session' ? input.context?.control_session_directory || input.session_directory : input.session_directory;
   const blocked = await readSkillSessionJson({ root, session_directory: directory, path: ref.path }).catch(() => null);
-  return handbackFindings(blocked, ownerId).map((finding) => ({ ...finding, source: ref.path }));
+  // The independent review of the handback (handback-review.mjs): the sentence each finding stands on; text it found to be no finding is dropped.
+  const review = await readSkillSessionJson({ root, session_directory: directory, path: posix.join(posix.dirname(ref.path), 'handback-review.json') }).catch(() => null);
+  const { findingKey } = await import('./handback-review.mjs');
+  return handbackFindings(blocked, ownerId).flatMap((finding) => {
+    const { verdict, document, quote } = review?.verdicts?.[findingKey(ownerId, finding.text)] || {};
+    return verdict === 'not_a_finding' ? [] : [{ ...finding, source: ref.path, ...(document && quote ? { document, quote } : {}) }];
+  });
 }
 
 // Marks the findings an earlier run of the same handback settled, so a run that fixed some of them is continued, not repeated.
@@ -48,4 +55,12 @@ export function evaluateFindings({ findings = [], reports = [], changedPaths = [
       : files.length ? 'none of the reported files is a test this run wrote or changed' : 'not reported';
     return { id, kind: 'gap', state: 'remaining', missing: `${text} — ${why}; fix it and report item ${id} done with the changed source files and the test of this run that shows it` };
   }
+}
+
+// A run that ends without settling every finding says why for each open one; the next run starts from these reasons.
+export function unexplainedFindings({ input, raw }) {
+  if (raw?.status !== 'failed') return [];
+  const reports = Array.isArray(raw.result?.ticket_progress) ? raw.result.ticket_progress : [];
+  return Object.entries(input.context?.handback_findings || {}).flatMap(([ticket, findings]) => findings.filter(({ id, settled }) => !settled
+    && !reports.some((entry) => entry?.ticket === ticket && entry.item === id && (entry.state === 'done' || String(entry.notes ?? '').trim()))).map(({ id, text }) => ({ ticket, id, text })));
 }
