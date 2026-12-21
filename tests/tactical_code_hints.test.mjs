@@ -89,11 +89,15 @@ test('a ticket batch gets one handoff file per ticket with absolute worktree, ti
   const root = await mkdtemp(joinPath(tmpdir(), 'handoff-'));
   t.after(() => remove(root, { recursive: true, force: true }));
   const worktrees = { a: joinPath(root, '.io/ticket-worktrees/e1/a'), b: joinPath(root, '.io/ticket-worktrees/e1/b') };
-  const context = { plan_ids: ['a', 'b'], ticket_worktrees: worktrees };
+  const { mkdir: makeDirectory, writeFile: write } = await import('node:fs/promises');
+  await makeDirectory(joinPath(root, '.venv/bin'), { recursive: true });
+  await write(joinPath(root, '.venv/bin/python'), '');
+  const context = { plan_ids: ['a', 'b'], ticket_worktrees: worktrees, known_test_commands: ['.venv/bin/python -m pytest tests/new_test.py'] };
   await add({ root, state: {}, context, planSetId: 'set', batch: ['a', 'b'], executionId: 'e1' });
   assert.deepEqual(Object.keys(context.ticket_handoffs).sort(), ['a', 'b']);
   const text = await read(context.ticket_handoffs.b, 'utf8');
   assert.match(text, new RegExp(`only in your worktree: ${worktrees.b}`));
   assert.ok(text.includes(joinPath(worktrees.b, 'docs/plans/set/b.md')));
+  assert.ok(text.includes(`\`${root}/.venv/bin/python -m pytest tests/new_test.py\``), 'an environment only the workspace has is called by its absolute path');
   assert.ok(text.includes(joinPath(root, '.harness/internal-skills/tactical-code/GUIDE.md')));
 });

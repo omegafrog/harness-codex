@@ -98,7 +98,13 @@ test('a method the ticket names must exist in the code, or be reported under its
   const missing = async (progress = [], claimed = true) => (await evaluateChecklist({ ...base(root), progress, claimed })).filter((i) => i.kind === 'name').map((i) => i.id);
   assert.deepEqual(await missing(), ['name:readPages']);
   assert.deepEqual(await missing([], false), []);
-  assert.deepEqual(await missing([{ ticket: 'T1', item: 'name:readPages', state: 'done', files: ['src/a.mjs'], notes: 'loadPages' }]), []);
+  assert.deepEqual(await missing([{ ticket: 'T1', item: 'name:readPages', state: 'done', files: ['src/a.mjs'], notes: 'loadPages' }]), ['name:readPages'], 'the named file does not hold that name');
+  writeFileSync(join(root, 'src/a.mjs'), 'readOriginal(); loadPages();\n');
+  const report = (notes, files = ['src/a.mjs']) => [{ ticket: 'T1', item: 'name:readPages', state: 'done', files, notes }];
+  assert.deepEqual(await missing(report('loadPages로 구현했다')), []);
+  assert.deepEqual(await missing(report('다음 실행에서 구현한다')), ['name:readPages']);
+  writeFileSync(join(root, 'docs/plans/ps/rag-later.md'), 'SourcePort.readPages를 추가한다.\n');
+  assert.deepEqual(await missing(report('rag-later가 구현한다', [])), []);
   writeFileSync(join(root, 'src/b.mjs'), 'readPages();\n');
   assert.deepEqual(await missing(), []);
 });

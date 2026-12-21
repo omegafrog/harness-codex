@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -154,6 +154,32 @@ test('a ticket whose named method is in no source file is not integrated and kee
   assert.equal(existsSync(join(root, 'one.mjs')), false);
   await writeFile(join(a, 'one.mjs'), 'export const readPages = 1;\n');
   assert.equal(integrateTicketWorktree(root, a).status, 'integrated');
+  await rm(join(root, 'one.mjs'));
   const again = ensureTicketWorktrees(root, 'run-2', ['a'], 'set-1').a;
-  assert.equal(integrateTicketWorktree(root, again, { partial: true }).status, 'integrated');
+  const integrate = (...names) => spawnSync(process.execPath, [new URL('../.harness/scripts/harness-ticket-integrate.mjs', import.meta.url).pathname, '--root', root, '--worktree', again, ...names], { encoding: 'utf8' });
+  assert.match(integrate('--partial').stderr, /^Usage/);
+  assert.equal(JSON.parse(integrate('--name', 'readPages=loadPages').stdout).status, 'unfinished', 'a name no source file holds');
+  assert.equal(JSON.parse(integrate('--name', 'readPages=b').stdout).status, 'unfinished', 'no such ticket');
+  assert.equal(existsSync(join(again, '.git')), true);
+  await writeFile(join(again, 'two.mjs'), 'export const loadPages = 1;\n');
+  assert.equal(JSON.parse(integrate('--name', 'readPages=loadPages').stdout).status, 'integrated');
+});
+
+test('a method another ticket names, or one this change removed, does not hold up integration', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'ticket-batch-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
+  git('init', '-q'); git('config', 'user.email', 'a@b'); git('config', 'user.name', 'a');
+  await mkdir(join(root, 'docs/plans/set-1'), { recursive: true });
+  await writeFile(join(root, '.gitignore'), '.io/\n');
+  await writeFile(join(root, 'docs/plans/set-1/a.md'), 'oldCall()을 지운다. 응답 저장은 Turn.commitTurn이 맡는다.\n');
+  await writeFile(join(root, 'docs/plans/set-1/later.md'), 'Turn.commitTurn을 추가한다.\n');
+  await writeFile(join(root, 'docs/plans/set-1/other.md'), '화면을 고친다.\n');
+  await writeFile(join(root, 'one.mjs'), 'oldCall();\n');
+  git('add', '-A'); git('commit', '-qm', 'base');
+  const { a } = ensureTicketWorktrees(root, 'run-1', ['a'], 'set-1');
+  await writeFile(join(a, 'one.mjs'), '\n');
+  assert.deepEqual(integrateTicketWorktree(root, a).missing_names, ['commitTurn']);
+  for (const owner of ['other', 'a']) assert.equal(integrateTicketWorktree(root, a, { names: { commitTurn: owner } }).status, 'unfinished', owner);
+  assert.equal(integrateTicketWorktree(root, a, { names: { commitTurn: 'later' } }).status, 'integrated');
 });

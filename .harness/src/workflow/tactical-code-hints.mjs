@@ -129,6 +129,10 @@ export async function addTacticalCodeHints({ root, state, context, planSetId, ba
   if (batch.length && context.ticket_worktrees) context.ticket_handoffs = await writeTicketHandoffs({ root, context, planSetId, executionId, ids, brief });
 }
 
+// A relative path in a command that only the workspace root has (an installed environment) becomes absolute, so it runs from the worktree.
+const fromWorktree = (command, root, worktree, exists) => command.split(' ')
+  .map((word) => (/^\.?[\w.-]*\/[\w./-]+$/.test(word) && !word.startsWith('/') && !exists(join(worktree, word)) && exists(join(root, word)) ? join(root, word) : word)).join(' ');
+
 // One self-contained file per batch ticket, with absolute paths only: a ticket sub-agent works in a detached worktree that
 // has no .harness and no .io, so it must not depend on what the parent remembers to paste.
 async function writeTicketHandoffs({ root, context, planSetId, executionId, ids, brief }) {
@@ -157,7 +161,11 @@ async function writeTicketHandoffs({ root, context, planSetId, executionId, ids,
       ...(pick(context.read_scope) ? ['', '## Read scope', 'This narrows where you search code; it never forbids the ticket, the documents listed above or any path the ticket names. When you must open a path outside it, open it and name it in your report.', '```json', JSON.stringify(pick(context.read_scope), null, 2), '```'] : []),
       ...(pick(context.prior_code_research) ? ['', '## Prior code research (unverified hints)', '```json', JSON.stringify(pick(context.prior_code_research), null, 2), '```'] : []),
       ...(context.ticket_progress_so_far?.[planId] ? ['', context.ticket_progress_so_far[planId]] : []),
-      ...(context.known_test_commands ? ['', '## Test commands that ran in the workspace', 'Use these first, adapted to your worktree path. Installed dependencies may exist only in the workspace root.', ...context.known_test_commands.map((command) => `- \`${command}\``)] : []),
+      '',
+      '## Running tests',
+      `Run the ticket's tests in your worktree before you report; do not wait for integration. What Git does not hold (a .venv, node_modules, a tool directory) exists only in the workspace root: keep your worktree as the working directory and call the program by its absolute path below ${root}. Check that the run loads the code of your worktree, and install nothing into the workspace root.`,
+      ...(existsSync(join(root, '.harness/agents/EXEC.md')) ? [`How this project runs its tests: ${join(root, '.harness/agents/EXEC.md')}`] : []),
+      ...(context.known_test_commands ? ['These commands ran here before. Use them first:', ...context.known_test_commands.map((command) => `- \`${fromWorktree(command, root, worktree, existsSync)}\``)] : []),
       ...(brief ? ['', '## Rules', brief] : []),
       '',
       'Before you report, go through the whole ticket again: every Application Service, every method it names and every completion criterion. When done, report to the parent, per AS and criterion, the files that implement it, then the tests you ran with their results, and name everything you left undone. Never call the ticket completed while something is undone. Do not commit.',

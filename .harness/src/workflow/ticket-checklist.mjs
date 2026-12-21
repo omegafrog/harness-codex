@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { namedTests, testFileProblems } from './ticket-test-check.mjs';
-import { missingTicketMethods } from './ticket-names.mjs';
+import { missingNameSettled, missingTicketMethods, noteWords } from './ticket-names.mjs';
 import { readTicketsJson } from './tickets-json.mjs';
 
 // ADR-017 D1: a ticket is complete when its checklist has evidence, not when the worker says completed.
@@ -81,8 +81,10 @@ export async function evaluateChecklist({ root, planSetId, planId, progress = []
     const ticketPath = join(root, 'docs/plans', planSetId, `${planId}.md`);
     for (const name of missingTicketMethods(root, existsSync(ticketPath) ? readFileSync(ticketPath, 'utf8') : '')) {
       const id = `name:${name}`;
-      if (open.has(id) || reports.some((entry) => entry.item === id && entry.state === 'done' && entry.files?.length && entry.notes)) continue;
-      evaluated.push({ id, kind: 'name', state: 'remaining', missing: `the ticket names ${name}, and no source file holds it: implement it, or if it exists under another name report item ${id} done with its files and that name in notes` });
+      if (open.has(id)) continue;
+      const report = reports.find((entry) => entry.item === id && entry.state === 'done');
+      if (missingNameSettled({ root, planSetId, planId, name, words: noteWords(report?.notes), files: report?.files || [] })) continue;
+      evaluated.push({ id, kind: 'name', state: 'remaining', missing: `the ticket names ${name}, and no source file holds it: implement it, or if it exists under another name report item ${id} done with its files and that name in notes, and if another ticket of the plan set implements it, with that ticket ID in notes; the name must be in those files and the ticket must name the method` });
     }
   }
   const allDone = evaluated.every((item) => item.state === 'done');

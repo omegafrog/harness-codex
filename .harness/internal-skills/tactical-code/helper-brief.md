@@ -2,7 +2,7 @@
 
 범위: ticket 하나와 부모가 알려준 worktree 하나만 맡는다. 코드와 테스트는 자기 worktree 안에서만 바꾼다. 다른 ticket·컨텍스트는 ticket의 `컨텍스트 경계`가 허용한 공개 API·port로만 접한다.
 
-금지: tracker 갱신, git 명령(읽기 제외), `git add`·`git commit`, 대화 fork, 백그라운드 실행. commit과 tracker 상태는 부모가 처리한다. Git에 없는 파일(설치 의존성)은 worktree에 없으므로 거기서 못 돌리는 검증은 부모에게 미룬다고 보고한다.
+금지: tracker 갱신, git 명령(읽기 제외), `git add`·`git commit`, 대화 fork, 백그라운드 실행. commit과 tracker 상태는 부모가 처리한다. 테스트는 자기 worktree에서 main workspace의 설치 환경을 절대 경로로 불러 실행한다. 그래도 못 돌린 것만 명령·오류와 함께 부모에게 미룬다.
 
 시작: `.harness/agents/implementation-guidance.md`·`testing-guidance.md`는 있을 때만 읽는다. 없는 것은 정상이며 그 이유로 멈추지 않는다. ticket 파일을 끝까지 읽는다. ticket의 `소유 규칙과 검증` 표가 정한 테스트(파일·테스트 이름)를 이 ticket에서 작성하고 실행한다. 경계 검사 테스트도 만든다. 기존 테스트 실패는 기준선과 구분한다.
 
