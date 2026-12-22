@@ -32,7 +32,12 @@ export function readyFrontendTickets(root, planSetId) {
 
 // A frontend ticket stage that returned blocked / DEPENDENCY_INCOMPLETE: the runner decides, the user is asked last.
 // Retry once when the blocked input lacked provider code that exists now; else reopen the design owner the result names; else null.
-export function decideFrontendBlock({ result, blockedHadCode, codeNow, retried, designOwners, canonical = (id) => id }) {
+export const MAX_VISUAL_CORRECTIONS = 3;
+export function decideFrontendBlock({ result, blockedHadCode, codeNow, retried, designOwners, canonical = (id) => id, stageId, corrections = 0 }) {
+  if (stageId === 'frontend-visual-review') {
+    const named = typeof result?.owner_stage === 'string' && result.owner_stage ? canonical(result.owner_stage) : null;
+    if (!named || named === 'frontend-implementation') return corrections < MAX_VISUAL_CORRECTIONS ? { kind: 'correct' } : null;
+  }
   if (!blockedHadCode && codeNow && !retried) return { kind: 'retry' };
   const owner = typeof result?.owner_stage === 'string' && result.owner_stage ? canonical(result.owner_stage) : null;
   if (owner && (designOwners || []).includes(owner)) return { kind: 'reopen', owner };

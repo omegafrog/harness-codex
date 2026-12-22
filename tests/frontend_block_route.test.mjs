@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { decideFrontendBlock } from '../.harness/src/workflow/frontend-ticket-route.mjs';
+import { decideFrontendBlock, MAX_VISUAL_CORRECTIONS } from '../.harness/src/workflow/frontend-ticket-route.mjs';
 import { ownerStageChoices, resolveReopen } from '../.harness/src/workflow/stage-reopen.mjs';
 import { recordDeferredGap } from '../.harness/src/workflow/deferred-design-gaps.mjs';
 import { consumerWorkflow } from './support/consumer-workflow.mjs';
@@ -24,6 +24,15 @@ test('reopens the design owner when there is no new code, and returns null for a
   assert.equal(decideFrontendBlock(base).kind, 'reopen');
   assert.equal(decideFrontendBlock({ ...base, result: { owner_stage: 'tactical-code' } }), null);
   assert.equal(decideFrontendBlock({ ...base, result: {} }), null);
+});
+
+test('a blocked visual review owned by frontend-implementation is corrected up to the cap', () => {
+  const review = { ...base, stageId: 'frontend-visual-review' };
+  assert.equal(MAX_VISUAL_CORRECTIONS, 3);
+  assert.deepEqual(decideFrontendBlock({ ...review, result: { owner_stage: 'frontend-implementation' }, corrections: 2 }), { kind: 'correct' });
+  assert.deepEqual(decideFrontendBlock({ ...review, result: {}, corrections: 0 }), { kind: 'correct' });
+  assert.equal(decideFrontendBlock({ ...review, result: { owner_stage: 'frontend-implementation' }, corrections: 3 }), null);
+  assert.equal(decideFrontendBlock({ ...base, stageId: 'frontend-implementation', result: { owner_stage: 'frontend-implementation' } }), null);
 });
 
 test('resolveReopen treats a deferred frontend execution as the synthetic tactical-code block', async (t) => {

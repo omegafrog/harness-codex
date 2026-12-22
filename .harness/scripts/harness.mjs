@@ -307,6 +307,7 @@ function afterFinish(stageId, finished) {
     const retries = readJson(frontendRetriesPath);
     const planId = retries && entry?.execution_id ? planOfExecution(root, entry.execution_id) : null;
     if (planId && retries[`${stageId}:${planId}`]) { delete retries[`${stageId}:${planId}`]; writeJson(frontendRetriesPath, retries); }
+    if (planId && stageId === 'frontend-visual-review' && retries[`correction:${planId}`]) { delete retries[`correction:${planId}`]; writeJson(frontendRetriesPath, retries); }
   }
   const handoff = ['interface', FRONTEND_DESIGN_OWNER].includes(stageId) ? frontendDesignStep(state) : null;
   if (handoff) return handoff;
@@ -1010,8 +1011,14 @@ function reopenFrontendBlock(stageId, entry, result) {
   const retries = readJson(frontendRetriesPath) || {};
   const key = `${stageId}:${facts.planId}`;
   const owners = ownerStageChoices('tactical-code');
-  const decision = decideFrontendBlock({ result, blockedHadCode: facts.hadCode, codeNow: facts.codeNow, retried: Boolean(retries[key]), designOwners: owners, canonical: canonicalStageId });
+  const decision = decideFrontendBlock({ result, blockedHadCode: facts.hadCode, codeNow: facts.codeNow, retried: Boolean(retries[key]), designOwners: owners, canonical: canonicalStageId, stageId, corrections: Number(retries[`correction:${facts.planId}`]) || 0 });
   if (!decision) return null;
+  if (decision.kind === 'correct') {
+    writeJson(frontendRetriesPath, { ...retries, [`correction:${facts.planId}`]: (Number(retries[`correction:${facts.planId}`]) || 0) + 1 });
+    const gap = ((typeof result?.dependency_gap === 'string' && result.dependency_gap.trim()) || result?.summary || 'see the review result').slice(0, 4000);
+    const resultPath = entry.result_ref ? resolve(entry.result_session_directory || io, entry.result_ref) : 'not recorded';
+    return launch('frontend-implementation', ['--plan', facts.planId, '--feedback', `The visual review of this ticket (execution ${entry.execution_id}) failed. Fix every BLOCKER and MAJOR finding (and the MINOR ones where cheap) in the code, then return; the visual review runs again. Findings: ${gap}. The full review result is ${resultPath}; read it for evidence paths.`]);
+  }
   if (decision.kind === 'retry') {
     writeJson(frontendRetriesPath, { ...retries, [key]: entry.execution_id });
     const gap = (typeof result?.dependency_gap === 'string' && result.dependency_gap.trim()) || result?.summary || 'a dependency gap';
