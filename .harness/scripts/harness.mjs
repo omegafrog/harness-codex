@@ -25,6 +25,7 @@ import { FRONTEND_DESIGN_OWNER, awaitsFrontendDesign, frontendDesignCompleted } 
 import { DEAD_WORKER_FEEDBACK, MAX_WORKER_REPAIRS, nextLaunchPath, turnEndedFeedback, turnEndedNudgeRecord, turnEndedNudgeText } from '../src/workflow/stage-worker-policy.mjs';
 import { callerConversation, defaultRecoveryProvider, loadRecoveryPort } from '../src/providers/workflow-recovery.mjs';
 import { readExecutionInput } from '../src/workflow/stage-runtime.mjs';
+import { frontendTicketRoute, readyFrontendTickets } from '../src/workflow/frontend-ticket-route.mjs';
 import { sessionOutputPath } from '../src/workflow/session-output.mjs';
 import { canRetryLegacyPreflight } from '../src/workflow/preflight-recovery.mjs';
 import { parseWorkflowTimingOptions, recordWorkflowUserWait, setWorkflowTimingPreference, startWorkflowSpan } from '../src/observability/workflow-timing.mjs';
@@ -271,6 +272,15 @@ async function relaunchAfterGate(stageId, executionId, out) {
   return launch(stageId, ['--feedback', feedback]);
 }
 
+function frontendTicketStep(state) {
+  const planSetId = resolveCommandContext({ root }).plan_set_id ?? state?.stages?.['workflow-compose']?.plan_set_id;
+  const route = frontendTicketRoute({
+    state, readyFrontend: readyFrontendTickets(root, planSetId),
+    planOf: (id) => state?.stages?.[id]?.execution_id ? planOfExecution(root, state.stages[id].execution_id) : null,
+  });
+  return route ? launch(route.stageId, route.args) : null;
+}
+
 function afterFinish(stageId, finished) {
   const failedEntry = readState()?.stages?.[stageId];
   if (failedEntry?.status === 'failed' && ['EXECUTION_ERROR', 'ARTIFACT_WRITE_FAILED'].includes(failedEntry.code)) return retryFailedResult(stageId, failedEntry);
@@ -299,6 +309,11 @@ function afterFinish(stageId, finished) {
     if (ready) return launch('tactical-code', ['--plan', ready]); // Native admission still rechecks readiness.
     const reopened = reopenDeferredDesign();
     if (reopened) return reopened;
+  }
+  // Frontend tickets run frontend-implementation and frontend-visual-review before tactical-code, one stage after another.
+  if (isCurrentStage(entry) && ['tactical-code', 'frontend-implementation', 'frontend-visual-review'].includes(stageId)) {
+    const step = frontendTicketStep(state);
+    if (step) return step;
   }
   if (isCurrentStage(entry) && continuesWithoutApproval(stageId) && !designApprovalTarget(state.stages, stageId)) {
     const following = SEQUENCE[SEQUENCE.indexOf(stageId) + 1];

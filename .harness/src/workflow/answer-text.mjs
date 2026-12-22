@@ -6,6 +6,8 @@ import { revisionAllowed } from './revision-codes.mjs';
 import { designApprovalSource, designTargetBlocker, isCurrentResult, isCurrentStageResult, pendingDesignApproval, PRE_SPEC_STAGES, REQUIREMENTS_REVISION_STAGES, REWIND_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_REVISION_STAGES, TACTICAL_IMPLEMENTATION_STAGES, canonicalStageId } from './worktree-stages.mjs';
 import { execFileSync } from 'node:child_process';
 import { nextReadyTicketForRunner } from './tickets-json.mjs';
+import { frontendTicketRoute, readyFrontendTickets } from './frontend-ticket-route.mjs';
+import { planOfExecution } from './deferred-design-gaps.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { publicationApproved, publicationDone } from './runner-publication.mjs';
@@ -138,6 +140,10 @@ export function resolveApproval(state, text, { root = null } = {}) {
           const batch = context.plan_set_id ? (nextReadyTicketForRunner(root, context.plan_set_id) || '').split(',').filter(Boolean) : [];
           const ticket = batch.length ? [...batch.filter((id) => id === blockedPlan), ...batch.filter((id) => id !== blockedPlan)].join(',') : null;
           if (ticket) return { stageId: 'tactical-code', args: ['--stage-id', 'tactical-code', '--plan', ticket], approval: 'stage' };
+          // Only frontend tickets left: the first one's next step (frontend-implementation, visual review, then tactical-code).
+          const route = context.plan_set_id ? frontendTicketRoute({ state, readyFrontend: readyFrontendTickets(root, context.plan_set_id),
+            planOf: (id) => stages[id]?.execution_id ? planOfExecution(root, stages[id].execution_id) : null }) : null;
+          if (route) return { stageId: route.stageId, args: ['--stage-id', route.stageId, ...route.args], approval: 'stage' };
           return { acknowledged: true, stageId: current, next: 'Approval received. No ready ticket remains; inspect the current workflow context and run its completion gate when every ticket is complete.' };
         } catch (error) { return { error: `Could not determine the next workflow step after approval: ${error.message}` }; }
       }
@@ -146,6 +152,7 @@ export function resolveApproval(state, text, { root = null } = {}) {
       return { acknowledged: true, stageId: current, next: 'Approval received. Inspect the current workflow context and run its completion gate.' };
     }
   }
+  if (['frontend-implementation', 'frontend-visual-review'].includes(current) && done(current)) return { acknowledged: true, stageId: current, next: 'Approval received. The runner continues with the next frontend ticket step.' };
   return { error: 'No stage is waiting for a user answer or approval. Run harness-context.mjs for the current state.' };
 }
 
