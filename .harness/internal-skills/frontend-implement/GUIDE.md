@@ -55,7 +55,16 @@ model_tier: implementation
 8. typography, spacing, borders, surfaces를 tokens에 맞춰 조정한다.
 9. project에 설정된 lint/typecheck/test를 실행한다.
 10. project에 design-system lint가 설정돼 있으면 실행한다.
-11. 수정 파일과 검증 결과를 보고한다.
+11. 반환 전에 `../frontend-visual-review/references/criteria.md`와 `../frontend-visual-review/vendor/frontend-design-deslop/references/slop-checklist.md`로 390/768/1280/1440 폭에서 같은 검토 데이터(긴 한국어 이름, 긴 ID, 빈 값, 200행, 빈/오류/느린 응답)로 자가 점검하고, `sh .harness/internal-skills/frontend-visual-review/vendor/impeccable/impeccable detect --json <url 또는 file>`을 한 번 실행한다. 실패한 항목은 고치고 점검한 내용을 보고한다.
+12. 수정 파일과 검증 결과를 보고한다.
+
+## Layout robustness
+
+- 모든 text slot에 truncate 또는 wrap 규칙이 있고, 잘린 텍스트는 hover/focus에서 전체가 보인다.
+- text를 담은 flex/grid child에는 `min-width: 0`을 둔다.
+- 긴 목록은 높이를 제한하거나 pagination한다.
+- placeholder는 최종 크기와 같다.
+- 모바일 hit target은 44px 이상이다.
 
 ## Correction round
 

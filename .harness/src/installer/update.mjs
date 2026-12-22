@@ -95,7 +95,7 @@ async function findDanglingSymlink(root, path) {
 async function discoverSourceDescriptors(sourceRoot) {
   const descriptors = [];
   for (const sourcePath of await listDirectoryFiles(sourceRoot, ".harness/internal-skills", () => true)) {
-    descriptors.push(sourceDescriptor(sourcePath, sourcePath, sourcePath.endsWith(".md") ? SOURCE_TRANSFORM : null));
+    descriptors.push(sourceDescriptor(sourcePath, sourcePath, sourcePath.endsWith(".md") && !sourcePath.includes("/vendor/") ? SOURCE_TRANSFORM : null));
   }
   for (const sourcePath of await listDirectoryFiles(sourceRoot, ".codex/agents", (entry) => (entry.isFile() || entry.isSymbolicLink()) && entry.name.endsWith(".toml"))) {
     descriptors.push(sourceDescriptor(sourcePath, sourcePath, SOURCE_TRANSFORM));

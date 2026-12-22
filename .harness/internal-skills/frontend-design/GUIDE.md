@@ -116,6 +116,7 @@ model_tier: low_performance
 - 대표 콘텐츠와 좁은 화면에서 확인할 stress case (긴 한국어 label/value, dense content 등 대상 화면에 해당하는 항목)
 - Explicit anti-patterns
 - Acceptance scenarios
+- 화면마다 적용되는 `frontend-visual-review/references/criteria.md`의 criteria id(해당 없으면 n/a와 이유)와, acceptance criteria로서의 검토 데이터(긴 텍스트, 행 수, 빈 값/오류/느린 응답)
 - UI copy inventory and microcopy budget
 
 ### Default anti-patterns

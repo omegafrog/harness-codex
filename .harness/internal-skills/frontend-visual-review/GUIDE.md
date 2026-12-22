@@ -34,19 +34,23 @@ The Harness checks the browser environment when this stage starts, before you ex
 3. 기존 project command로 필요한 app/server를 시작한다. 실행 방법을 추측해 repository 설정을 바꾸지 않는다.
 4. 실제 browser automation/screenshot capability를 사용한다. Playwright가 project 또는 environment에 준비되어 있으면 우선 사용한다. 위 Browser environment의 `TMPDIR`과 `DISPLAY`를 그대로 쓴다.
 5. design brief의 primary user flow를 실제로 수행한다.
-6. target viewport가 지정되어 있지 않으면 최소 다음 범주를 확인한다.
-   - desktop: 약 1440px width
-   - compact desktop/laptop: 약 1280px width
-   - 모바일은 사용자 요청 또는 확정된 요구사항에 포함된 경우에만 확인한다.
+6. viewport는 기본으로 390, 768, 1280, 1440 폭을 모두 확인한다(brief가 따로 지정하면 그에 따른다). 각 viewport에서 `document.documentElement.scrollWidth`와 `innerWidth`를 측정해 기록한다. 실제 zoom은 명시적으로 요구될 때만 확인한다.
 7. Figwright handoff가 있으면 `.harness/internal-skills/frontend-figma/GUIDE.md`의 Mode C를 적용해 authoritative Figma root node의 `get_screenshot` 결과와 같은 state/viewport의 browser screenshot을 비교한다.
 8. 각 핵심 화면과 중요한 interaction state에서 실제 render를 시각적으로 검사한다.
-9. 종료 시 이 run이 시작한 process와 임시 artifact를 정리하고 git status를 확인한다.
+9. 스타일 기준: brief가 가리키는, 없으면 가장 가까운 기존 route의 같은 서비스 화면을 최소 하나 열어 같은 viewport에서 캡처하고 새 화면 옆에 두어 색, spacing, type, radius, component 모양을 비교한다.
+10. 검토 데이터: app에 없으면 source를 고치지 않고 Playwright route interception 또는 app 자체의 fixture/mock 계층으로 직접 주입한다. 40자 이상 한국어 이름, 끊김 없는 긴 ID, 빈 값, 200행, 빈 목록, 오류 응답, 1초 넘는 느린 응답을 넣고 각각 확인한다.
+11. 서드파티 검사:
+    - `.harness/internal-skills/frontend-visual-review/vendor/frontend-design-deslop/SKILL.md`를 읽고 audit 부분만 적용한다: `.harness/internal-skills/frontend-visual-review/vendor/frontend-design-deslop/references/slop-checklist.md` 전체, 그리고 `references/accessibility.md`, `components.md`, `layout.md`, `typography.md`를 검토 참고로 쓴다. discovery/design 단계는 실행하지 않고, 사용자에게 질문하지 않고, DESIGN.md를 쓰지 않고, code를 수정하지 않는다.
+    - 각 viewport에서 `node .harness/scripts/harness-native-command.mjs ... -- sh .harness/internal-skills/frontend-visual-review/vendor/impeccable/impeccable detect --json <url 또는 file>`을 실행하고 출력을 evidence에 기록한다(launcher는 실행 비트가 없을 수 있어 항상 `sh`로 호출; 첫 실행은 network로 engine을 받는다). 기존 기준 화면에도 같은 detector hit이 있으면 서비스 고유 스타일이므로 finding이 아니다. detector를 실행할 수 없으면 unreviewed items에 밝히고 계속한다.
+12. 종료 시 이 run이 시작한 process와 임시 artifact를 정리하고 git status를 확인한다.
 
 핵심 화면 screenshot의 route / state / viewport를 간단한 evidence index로 기록한다. 결과에 실제 확인한 범위와 확인하지 못한 적용 가능 상태를 구분해 남긴다. 인계에 필요한 evidence는 정리 대상 임시 산출물과 구분한다.
 
 DOM snapshot이나 accessibility tree만 보고 visual pass를 선언하지 않는다.
 
 ## Review dimensions
+
+판정 기준 목록은 [criteria.md](references/criteria.md)(S, R, H, I, F, L, A, P)이다. 아래는 criteria.md에 없는 보충 규칙이다.
 
 ### Visual hierarchy
 - 사용자가 첫 2~3초 안에 primary task와 current state를 파악할 수 있는가
@@ -117,11 +121,12 @@ DOM snapshot이나 accessibility tree만 보고 visual pass를 선언하지 않�
 
 ### Severity
 
-- BLOCKER: 주요 flow를 사용할 수 없거나 content/action이 가려짐, 심각한 responsive/accessibility failure
-- MAJOR: flow는 되지만 hierarchy, interaction, layout, readability가 명확히 품질 기준에 미달
-- MINOR: polish 수준의 일관성/spacing/visual refinement
+- BLOCKER: primary flow를 사용할 수 없거나, content/action이 가려지거나 잘리거나 겹쳐 사용할 수 없음.
+- 최소 MAJOR: 가로 overflow, 겹침 또는 잘림; 200행에서 높이 제한/pagination 없는 목록; loading/empty/error state 누락; 한 영역에 primary 둘 이상; task 순서와 반대인 layout 순서; R3 미만 대비; accessible name 누락; 중복 제출 가능; 확인/undo 없는 파괴적 action.
+- Slop/copy 항목(P 그룹, S8)은 기본 MINOR이며, primary task를 첫 viewport 아래로 밀거나 오해를 유발하면 MAJOR.
+- MINOR: polish 수준의 일관성/spacing/visual refinement.
 
-취향만 다른 문제를 BLOCKER/MAJOR로 올리지 않는다. design brief와 user goal을 기준으로 판단한다.
+취향만 다른 문제는 MINOR를 넘기지 않는다. design brief와 user goal을 기준으로 판단한다.
 
 ## Completion output
 
@@ -133,6 +138,8 @@ DOM snapshot이나 accessibility tree만 보고 visual pass를 선언하지 않�
 - state coverage
 - Figma root node / comparison evidence when Figwright is used
 - findings grouped by severity
+- criteria ledger (필수): criteria.md의 id마다 한 행 — verdict(pass | fail | n/a), evidence(screenshot id, 측정값 또는 detector rule), fail이면 finding id. n/a는 이유를 쓴다. 행이 빠지면 review는 불완전하며 PASS가 아니다. pass도 fail과 같은 수준의 evidence가 필요하다: L4는 짝 요소(체크박스·라벨, 아이콘·텍스트)의 세로 중심 차이를 px로 재고, S7은 화면의 모든 아이콘의 fill/stroke/크기를 나열하고, S5는 같은 대상을 부르는 이름을 모두 나열하고, H7은 같은 값(개수·상태)이 두 번 이상 보이는 곳을 찾아 적는다. 관찰하고도 사소하다고 pass로 두지 말고 fail + MINOR finding으로 남긴다
+- Impeccable detector 출력과 기준 화면 비교 evidence
 - artifact cleanup result
 - PASS only when BLOCKER and MAJOR are zero
 - 모든 acceptance scenario와 적용 가능한 핵심 상태를 확인해야 PASS다; 미확인 항목은 따로 표시한다
