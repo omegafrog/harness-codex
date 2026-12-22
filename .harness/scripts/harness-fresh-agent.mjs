@@ -102,6 +102,39 @@ export function ticketLockDecision(event) {
   return null;
 }
 
+// send_message does not start an agent whose turn has ended; followup_task does, and it reaches a running one too. A stage worker
+// once sent the next work for its ticket to an implementer that had been stopped, and waited for it for nothing.
+function ticketHolders(cwd) {
+  let directory = typeof cwd === 'string' ? cwd : '';
+  for (let depth = 0; directory && depth < 12; depth += 1) {
+    const path = join(directory, '.io/runtime/orchestrator/state.json');
+    if (existsSync(path)) {
+      let state;
+      try { state = JSON.parse(readFileSync(path, 'utf8')); } catch { return new Map(); }
+      const holders = new Map();
+      for (const entry of Object.values(state?.stages || {})) {
+        if (entry?.status !== 'running' || !entry.execution_id) continue;
+        let locks = {};
+        try { locks = JSON.parse(readFileSync(join(directory, '.io/runtime/executions', String(entry.execution_id), 'ticket-locks.json'), 'utf8')) || {}; } catch { continue; }
+        for (const [ticket, lock] of Object.entries(locks)) if (lock?.task_name) holders.set(lock.task_name, ticket);
+      }
+      return holders;
+    }
+    const parent = dirname(directory);
+    if (parent === directory) break;
+    directory = parent;
+  }
+  return new Map();
+}
+export function ticketMessageDecision(event) {
+  if (event?.hook_event_name !== 'PreToolUse' || !/send_message$/.test(event.tool_name || '') || !event.agent_id) return null;
+  const target = String(event.tool_input?.target ?? '').trim().replace(/\/+$/, '');
+  const name = target.split('/').pop();
+  const ticket = name ? ticketHolders(event.cwd).get(name) : undefined;
+  if (!ticket) return null;
+  return `Harness: "${name}" is the ticket_implementer of ticket ${ticket}, and send_message does not start an agent whose turn has ended. Nothing was sent. Send the same message with followup_task target "${target}" instead (it also reaches an implementer that is still running), then wait for it.`;
+}
+
 // While a stage execution runs, the orchestrator must wait for its worker with the full wait (no short polling) and must not
 // message the worker (send_message does not start a worker whose turn ended; followup_task does). Task names mirror codexTaskName in stage-cli.mjs.
 export const WAIT_TIMEOUT_MS = 600000;
@@ -159,7 +192,7 @@ export async function runFreshAgentHook() {
     let text = '';
     for await (const chunk of process.stdin) text += chunk;
     const event = JSON.parse(text);
-    const reason = freshAgentDecision(event) ?? ticketLockDecision(event) ?? workerMessageDecision(event);
+    const reason = freshAgentDecision(event) ?? ticketLockDecision(event) ?? ticketMessageDecision(event) ?? workerMessageDecision(event);
     if (reason) process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } })}\n`);
   } catch (error) { process.stderr.write(`${error.message}\n`); }
 }

@@ -29,3 +29,17 @@ test('one ticket has one ticket_implementer: a second start under another name g
   assert.equal(ticketLockDecision(spawn(`Read ${join(other, 'ticket-handoffs/a.md')}.`, 'turn_wiring')), null, 'a later stage execution starts fresh');
   assert.equal(ticketLockDecision({ ...spawn(`Read ${handoff('a')}.`, 'x'), tool_input: { agent_type: 'code_researcher', message: handoff('a'), task_name: 'x' } }), null);
 });
+
+test('a stage worker sends the next work for a ticket to its implementer with followup_task, not send_message', async () => {
+  const { ticketMessageDecision } = await import('../.harness/scripts/harness-fresh-agent.mjs');
+  const root = mkdtempSync(join(tmpdir(), 'ticket-message-'));
+  mkdirSync(join(root, '.io/runtime/orchestrator'), { recursive: true });
+  mkdirSync(join(root, '.io/runtime/executions/tactical-code-1'), { recursive: true });
+  writeFileSync(join(root, '.io/runtime/orchestrator/state.json'), JSON.stringify({ stages: { 'tactical-code': { status: 'running', execution_id: 'tactical-code-1' } } }));
+  writeFileSync(join(root, '.io/runtime/executions/tactical-code-1/ticket-locks.json'), JSON.stringify({ 'rag-evidence': { task_name: 'evidence' } }));
+  const send = (target) => ({ hook_event_name: 'PreToolUse', tool_name: 'send_message', agent_id: 'worker', cwd: root, tool_input: { target, message: 'next' } });
+  assert.match(ticketMessageDecision(send('evidence')), /ticket rag-evidence.*followup_task target "evidence"/);
+  assert.match(ticketMessageDecision(send('/root/rag_evidence_fresh/evidence')), /followup_task target "\/root\/rag_evidence_fresh\/evidence"/);
+  assert.equal(ticketMessageDecision(send('review_eval')), null, 'another helper is not a ticket implementer');
+  assert.equal(ticketMessageDecision({ ...send('evidence'), tool_name: 'followup_task' }), null);
+});
