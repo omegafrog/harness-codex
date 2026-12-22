@@ -59,6 +59,16 @@ export async function assertNewFilesRequested(root, input, paths, completed = nu
   if (omitted.length) throw Object.assign(new Error(`Commit request omits new files created by this work: ${omitted.map((path) => JSON.stringify(path)).join(', ')}. Add every one this work needs to commit_request.paths. Delete only a file you created yourself that the commit does not need; never delete any other file.`), { omittedFiles: omitted });
 }
 
+// A tactical-code commit is found again by its subject (`tactical-code: <plan set>/<ticket>[,<ticket>]`): the files of a
+// ticket's earlier commits count for its checklist. A worker's own message is kept as the body when it lacks that subject.
+export function ticketCommitSubject(input, result, message) {
+  const planSetId = input?.skill === 'tactical-code' ? input.context?.plan_set_id : null;
+  if (!planSetId || String(message).startsWith(`tactical-code: ${planSetId}/`)) return message;
+  const done = Array.isArray(result?.completed_plan_ids) ? result.completed_plan_ids.filter((id) => typeof id === 'string' && id) : [];
+  const ids = done.length ? done : (input.context.plan_ids?.length ? input.context.plan_ids : [input.context.plan_id].filter(Boolean));
+  return ids.length ? `tactical-code: ${planSetId}/${ids.join(',')}` : message;
+}
+
 // Codex sandbox는 어떤 설정으로도 .git 쓰기를 허용하지 않으므로 구현 커밋은 sandbox 밖의 실행기가 맡는다.
 export async function commitStageRequest({ root, rawPath, input, extraPaths = [] }) {
   const envelope = JSON.parse(await readFile(rawPath, 'utf8'));
@@ -74,7 +84,8 @@ export async function commitStageRequest({ root, rawPath, input, extraPaths = []
   const unrequested = staged.filter((path) => !request.paths.some((item) => path === item || path.startsWith(`${item}/`)));
   if (unrequested.length) throw new Error(`Index already holds files outside the commit request: ${unrequested.join(', ')}`);
   if (!staged.length) throw new Error('Commit request has no changes to commit');
-  await git(root, 'commit', '-m', request.message);
+  const subject = ticketCommitSubject(input, result, request.message);
+  await git(root, 'commit', '-m', subject, ...(subject === request.message ? [] : ['-m', request.message]));
   result.commit_sha = await git(root, 'rev-parse', 'HEAD');
   await writeFile(rawPath, JSON.stringify(envelope));
   return result.commit_sha;

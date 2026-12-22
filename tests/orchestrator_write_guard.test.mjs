@@ -299,7 +299,7 @@ test('a Claude stage worker is refused a command that does nothing, and anything
   await writeFile(join(root, '.io/worktree.json'), JSON.stringify({ state: 'active' }));
   const decide = (command, extra = {}) => writeGuardDecision({ hook_event_name: 'PreToolUse', session_id: 's', cwd: root, tool_name: 'Bash', agent_id: 'agent-1', agent_type: 'workflow_stage', tool_input: { command }, ...extra }, {});
   for (const command of ['true', ':', 'echo', 'echo skip', ' echo "all done" ', "cat <<'EOF' >/dev/null\nnotes\nEOF\necho", 'cat >/dev/null <<EOF\nx\nEOF']) {
-    assert.match(decide(command) ?? '', /nothing was run.*reply with the final JSON now/, command);
+    assert.match(decide(command) ?? '', /nothing was run.*replies with the final JSON now/, command);
   }
   for (const command of ['echo $HOME', 'echo x > f.txt', 'echo a | cmd', 'cmd && echo ok', 'echo a; ls', 'true && ls', 'cat <<EOF >/dev/null; rm f\nx\nEOF', 'cat <<EOF >/dev/null\nx\nEOF\nls', 'ls']) {
     assert.equal(isNoOpCommand(command), false, command);

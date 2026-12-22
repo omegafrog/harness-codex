@@ -1208,7 +1208,17 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     }
     if (Object.keys(refresh).length) input.context.ticket_refresh = refresh;
     const ownerGaps = await takeOwnerGaps({ root, planSetId: plan_set_id, ids });
-    if (Object.keys(ownerGaps).length) input.context.ticket_dependency_gaps = ownerGaps;
+    if (Object.keys(ownerGaps).length) {
+      input.context.ticket_dependency_gaps = ownerGaps;
+      // A gap handed to a ticket reaches its implementer like a reviewed handback: the handoff lists it, and the finish gate
+      // wants each one settled by a test. In the stage feedback alone the implementer never saw it and found nothing to do.
+      const { handbackFindings } = await import('./handback-gaps.mjs');
+      for (const [id, gaps] of Object.entries(ownerGaps)) {
+        if (input.context.handback_findings?.[id]) continue;
+        const findings = handbackFindings({ result: { owner_ticket: id, dependency_gap: gaps.join('\n') } }, id);
+        if (findings.length) input.context.handback_findings = { ...(input.context.handback_findings || {}), [id]: findings };
+      }
+    }
     // The runner marks the assigned tickets in-progress; the worker never runs the tracker sync (advisory: failures are only recorded).
     const { syncTicketsInProgress } = await import('./tactical-tracker-sync.mjs');
     const trackerSync = await syncTicketsInProgress({ root, planSetId: plan_set_id, planIds: ids });

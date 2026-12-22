@@ -61,6 +61,9 @@ export async function queueDeferredHandbacks({ root, input, raw }) {
   }
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, JSON.stringify(current, null, 2));
+  // The redirect only launches the owner; the gap itself reaches the owner's implementer through its own queue.
+  const { recordOwnerGaps } = await import('./stage-reopen.mjs');
+  await recordOwnerGaps({ root, planSetId: input.context.plan_set_id, entries: queued.map(({ owner_ticket, gap }) => ({ owner_ticket, gap })) });
   return queued;
 }
 

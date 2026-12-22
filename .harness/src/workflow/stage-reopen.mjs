@@ -513,7 +513,7 @@ async function recordPendingGaps({ root, input, blockedPlan, owner, others }) {
 const ownerGapKey = (planSetId, owner) => `${planSetId}/@owner/${owner}`;
 
 // Gaps handed to tickets that have not completed yet, keyed by the owner ticket; consumed when that ticket is dispatched.
-async function recordOwnerGaps({ root, planSetId, entries }) {
+export async function recordOwnerGaps({ root, planSetId, entries }) {
   const dir = join(root, '.io/runtime/orchestrator');
   const path = join(dir, 'pending-ticket-gaps.json');
   const current = await readFile(path, 'utf8').then(JSON.parse, () => ({}));

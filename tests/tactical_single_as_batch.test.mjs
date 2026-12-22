@@ -318,6 +318,20 @@ test('a ticket deferred to a completed ticket is reviewed the same way, and a co
   assert.deepEqual(await review.queueDeferredHandbacks({ root: workspace, input, raw: raw(right) }), [{ ticket: 'post-write', owner_ticket: 'auth-visitor-check', gap: right }]);
   const { assertTicketStartable } = await import(pathToFileURL(join(workspace, '.harness/src/workflow/tactical-tickets.mjs')).href);
   await assert.rejects(assertTicketStartable({ root: workspace, planSetId, planId: 'post-write' }), /prerequisite ticket auth-visitor-check is completed but its code lacks 1 of 1 promised symbols \(The public copy lacks the visitor role\.\)/);
+  // The owner run that follows shows the gap to its implementer, not only to the batch worker in the stage feedback.
+  spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-native-stage.mjs'), 'fail', '--execution-id', input.execution_id, '--reason', 'test ends this run'], { cwd: workspace, encoding: 'utf8' });
+  const owner = await flow.beginStage('tactical-code', { extraArgs: ['--plan', 'auth-visitor-check', '--feedback', 'This ticket was completed, but the code a dependent ticket needs from it is missing.'] });
+  assert.deepEqual(owner.prepared.input.context.handback_findings['auth-visitor-check'].map(({ text }) => text), [right]);
+  assert.ok((await readFile(owner.prepared.input.context.ticket_handoffs['auth-visitor-check'], 'utf8')).includes(right));
+});
+
+test('a tactical-code commit keeps the subject Harness finds the ticket by', async () => {
+  const { ticketCommitSubject } = await import('../.harness/src/workflow/stage-commit.mjs');
+  const input = { skill: 'tactical-code', context: { plan_set_id: 'ps', plan_ids: ['a', 'b'] } };
+  assert.equal(ticketCommitSubject(input, { completed_plan_ids: ['b'] }, 'Add the query'), 'tactical-code: ps/b');
+  assert.equal(ticketCommitSubject(input, { completed_plan_ids: [] }, 'Partial work'), 'tactical-code: ps/a,b');
+  assert.equal(ticketCommitSubject(input, {}, 'tactical-code: ps/a'), 'tactical-code: ps/a');
+  assert.equal(ticketCommitSubject({ skill: 'interface', context: {} }, {}, 'Docs'), 'Docs');
 });
 
 test('without a helper the handback is accepted as unreviewed instead of blocking for ever', async (t) => {

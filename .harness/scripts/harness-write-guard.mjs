@@ -59,7 +59,7 @@ export function isNoOpCommand(command) {
   const rest = end < 0 ? null : lines.slice(end + 1).join('\n').trim();
   return rest === '' || (rest !== null && NOOP_PLAIN.test(rest) && rest.startsWith('echo'));
 }
-const NOOP_REASON = 'Harness: nothing was run; this command does nothing. If the documents are written, reply with the final JSON now.';
+const NOOP_REASON = 'Harness: nothing was run; this command does nothing. If your work is done, end your turn now with what your instructions ask for: a stage worker replies with the final JSON now, a ticket implementer with its report.';
 const workflowWorktreeOf = (cwd) => {
   for (let root = canonical(cwd); ; root = dirname(root)) {
     if (existsSync(join(root, '.io/worktree.json'))) return root;
