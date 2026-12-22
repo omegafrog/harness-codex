@@ -37,3 +37,28 @@ test('a result that leaves out a declared prerequisite gap is sent back until it
   assert.equal((await judge({ completed_plan_ids: [] })).gate, 'prerequisite_gap_check');
   assert.equal(await judge({ completed_plan_ids: [] }), null, 'the third time the result is taken');
 });
+
+test('a deferred ticket must name its owner the way a blocked handback does, and two refusals end the loop', async (t) => {
+  const { deferralOwnerRejection } = await import('../.harness/src/workflow/deferral-owners.mjs');
+  const { mkdtemp, mkdir, writeFile, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const root = await mkdtemp(join(tmpdir(), 'deferral-owner-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, 'docs/plans/ps'), { recursive: true });
+  await mkdir(join(root, 'docs/specs/ps'), { recursive: true });
+  await writeFile(join(root, 'docs/plans/ps/a.md'), '# a\nUses TurnAnswerContract and INV-07.\n');
+  await writeFile(join(root, 'docs/specs/ps/tactical-design.md'), '| INV-07 | enforced in TurnService |\n');
+  await mkdir(join(root, '.io/runtime/executions/tactical-code-x'), { recursive: true });
+  const input = { skill: 'tactical-code', execution_id: 'tactical-code-x', context: { plan_set_id: 'ps', plan_ids: ['a', 'b'] } };
+  const raw = (entry) => ({ status: 'completed', code: 'OK', result: { completed_plan_ids: ['b'], deferred_tickets: [{ ticket: 'a', dependency_gap: 'the design has no contract', ...entry }] } });
+  assert.equal(await deferralOwnerRejection({ root, input, raw: raw({ owner_stage: 'tactical-code', owner_ticket: 'c' }) }), null, 'an owner ticket goes to the handback review');
+  assert.equal(await deferralOwnerRejection({ root, input, raw: raw({ owner_stage: 'tactical-design', missing_contracts: ['TurnAnswerContract'] }) }), null);
+  const settled = await deferralOwnerRejection({ root, input, raw: raw({ owner_stage: 'tactical-design', missing_contracts: ['INV-07'] }) });
+  assert.match(settled.message, /already settles INV-07/);
+  const none = await deferralOwnerRejection({ root, input, raw: raw({}) });
+  assert.equal(none.gate, 'deferral_owner_check');
+  assert.match(none.message, /names no owner/);
+  assert.equal(await deferralOwnerRejection({ root, input, raw: raw({}) }), null, 'after two refusals the result is taken');
+  assert.equal(await deferralOwnerRejection({ root, input, raw: { ...raw({}), status: 'blocked' } }), null);
+});

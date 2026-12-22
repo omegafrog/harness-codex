@@ -549,7 +549,7 @@
     },
     "deferred_tickets": {
       "type": "array",
-      "description": "tactical-code only, optional: tickets of the assignment left undone because of a blocker outside the assignment. Name owner_stage, owner_ticket or dependency_gap. A sub-agent's report that it stopped is not a blocker.",
+      "description": "tactical-code only, optional: tickets of the assignment left undone because of a blocker outside the assignment. Name the owner as a blocked handback does: owner_stage tactical-code with owner_ticket for a completed prerequisite ticket, or a design owner_stage with missing_contracts; always dependency_gap. A sub-agent's report that it stopped is not a blocker.",
       "items": {
         "type": "object",
         "required": ["ticket"],
@@ -557,6 +557,7 @@
           "ticket": { "type": "string" },
           "owner_stage": { "type": "string" },
           "owner_ticket": { "type": "string" },
+          "missing_contracts": { "type": "array", "items": { "type": "string" }, "description": "With a design owner_stage: the exact names of the contracts or rule ids the ticket cites and that stage does not settle." },
           "dependency_gap": { "type": "string" }
         }
       }

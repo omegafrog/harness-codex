@@ -331,7 +331,7 @@ export async function ownsContract({ root, planSetId, ticketId, name, tickets = 
 
 // A design-stage handback needs evidence: result.missing_contracts lists the exact contract names or rule ids that the blocked
 // ticket's document cites and the design does not settle. Names a ticket provides (tickets.json) are implementation work, not design gaps.
-async function designHandbackErrors({ root, input, raw }) {
+export async function designHandbackErrors({ root, input, raw }) {
   const list = raw.result.missing_contracts;
   const path = '$.result.missing_contracts';
   if (!Array.isArray(list) || !list.length || !list.every((name) => typeof name === 'string' && contractName(name))) {
