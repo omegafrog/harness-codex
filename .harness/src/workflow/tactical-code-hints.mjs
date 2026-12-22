@@ -148,6 +148,9 @@ async function writeTicketHandoffs({ root, context, planSetId, executionId, ids,
   const { existsSync } = await import('node:fs');
   const guidance = ['implementation-guidance.md', 'testing-guidance.md'].map((name) => join(root, '.harness/agents', name)).filter((path) => existsSync(path));
   const handoffs = {};
+  const { ticketChecklist } = await import('./ticket-checklist.mjs');
+  const checklists = {};
+  for (const planId of ids) checklists[planId] = (await ticketChecklist({ root, planSetId, planId }).catch(() => null))?.items || [];
   for (const planId of ids) {
     const worktree = context.ticket_worktrees[planId];
     if (!worktree || context.integrated_uncommitted?.[planId]) continue;
@@ -180,7 +183,8 @@ async function writeTicketHandoffs({ root, context, planSetId, executionId, ids,
       ...(brief ? ['', '## Rules', brief] : []),
       '',
       'Before you report, go through the whole ticket again: every Application Service, every method it names and every completion criterion. When done, report to the parent, per AS and criterion, the files that implement it, then the tests you ran with their results, and name everything you left undone. Never call the ticket completed while something is undone. Do not commit.',
-      `The last line of every report is one JSON object on a single line, so that a gap in a prerequisite ticket reaches its owner: ${GAP_LINE}. List only code of an already completed other ticket that this ticket cannot be finished without; otherwise the list is empty.`,
+      `The last line of every report is one JSON object on a single line: ${GAP_LINE}. In ticket_progress give every checklist item below. When you end your turn, Harness checks them in your worktree (the item's files changed, its named test files present, every method the ticket names in the code) and sends you back at once for an item that is missing, or done without its files. In prerequisite_gaps list only code of an already completed other ticket that this ticket cannot be finished without; otherwise the list is empty.`,
+      ...(checklists[planId]?.length ? ['Checklist items: ' + checklists[planId].map((item) => (item.kind === 'done_when' ? `${item.id} (${item.text})` : item.id)).join('; ')] : []),
     ];
     const path = join(directory, `${planId}.md`);
     await writeFile(path, `${lines.join('\n')}\n`, { mode: 0o600 });

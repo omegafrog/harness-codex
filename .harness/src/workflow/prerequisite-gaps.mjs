@@ -5,7 +5,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { stageExecutionPaths } from './session-output.mjs';
 
-export const GAP_LINE = '{"ticket":"<this ticket>","prerequisite_gaps":[{"owner_ticket":"<ticket id>","gap":"<what its code lacks, and which document sentence requires it>"}]}';
+export const GAP_LINE = '{"ticket":"<this ticket>","ticket_progress":[{"item":"<checklist item id>","state":"done or remaining","files":["<file that implements it>"],"notes":"<for remaining: what stops it>"}],"prerequisite_gaps":[{"owner_ticket":"<ticket id>","gap":"<what its code lacks, and which document sentence requires it>"}]}';
 const MAX_REFUSALS = 2;
 const filled = (value) => typeof value === 'string' && value.trim() !== '';
 

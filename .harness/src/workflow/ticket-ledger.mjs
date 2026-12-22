@@ -185,7 +185,7 @@ export async function recordTicketFinish({ root, planSetId, input, raw, executio
 }
 
 // Files of the ticket's earlier implementation commits (`tactical-code: <plan set>/<ticket>[,<ticket>]`).
-function committedPaths({ root, planSetId, ticketId }) {
+export function committedPaths({ root, planSetId, ticketId }) {
   try {
     const prefix = `tactical-code: ${planSetId}/`;
     const paths = new Set();

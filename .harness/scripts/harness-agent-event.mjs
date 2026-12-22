@@ -302,7 +302,18 @@ try {
     } else if (attempt.native_review) throw new Error('Native reviewer event does not match the claimed reviewer');
     else record.admitted = false;
   }
+  // A ticket implementer that ends its turn with an item of its ticket missing is sent back at once (ticket-stop-check.mjs).
+  let stopBlock = null;
+  if (record.agent_type === 'ticket_implementer' && record.event === 'SubagentStop') {
+    try {
+      const { ticketStopCheck } = await import('../../.harness/src/workflow/ticket-stop-check.mjs');
+      const workspace = basename(session) === '.io' ? dirname(session) : (typeof event.cwd === 'string' ? event.cwd : process.cwd());
+      stopBlock = (await ticketStopCheck({ root: workspace, executionId, directory: join(session, 'runtime/executions', executionId), result: record.result }))?.block || null;
+    } catch { /* the check never breaks the hook */ }
+    if (stopBlock) record.sent_back = true;
+  }
   await appendFile(path, `${JSON.stringify(record)}\n`, { flag: 'a', mode: 0o600 });
+  if (stopBlock) await new Promise((resolve) => process.stdout.write(`${JSON.stringify({ decision: 'block', reason: stopBlock })}\n`, resolve));
   if (record.agent_type === 'tactical_contract_reviewer' && record.event === 'SubagentStop') {
     // Remember a valid review now, so a re-review in the same execution is incremental. It never breaks the hook.
     try {
