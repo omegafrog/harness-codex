@@ -147,7 +147,13 @@ export async function failedWorker({ root, state, entry }) {
     }
     if (outcome?.status === 'completed') {
       const submission = await readNativeCodexSubmission(target);
-      if (submission.status === 'completed_without_json') return { reason: 'Worker ended without recording a result', turn_ended: true, last_message: outcome.output };
+      if (submission.status === 'completed_without_json') {
+        // A worker whose only turn is its spawn turn has not been given its assignment yet (followup_task opens a second turn).
+        const path = await findRollout(sessionsDirectory(), thread).catch(() => null);
+        const { entries } = path ? await readTranscriptEntries(path).catch(() => ({ entries: [] })) : { entries: [] };
+        const turns = entries.filter((row) => row.payload?.type === 'task_started').length;
+        return { reason: 'Worker ended without recording a result', turn_ended: true, last_message: outcome.output, ...(turns === 1 ? { first_turn: true } : {}) };
+      }
       continue;
     }
     if (outcome?.status !== 'running') continue;

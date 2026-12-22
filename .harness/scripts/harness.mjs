@@ -713,14 +713,21 @@ async function next() {
     const bound = current?.stages?.[stageId];
     if (bound?.execution_id !== executionId || bound.status !== 'running') return next();
     if (bound.native_agent_id) {
-      const nudgeWorker = async (why, lastMessage) => {
+      const nudgeWorker = async (why, lastMessage, firstTurn = false) => {
         if (state.orchestrator_provider !== 'codex' || !bound.native_agent_id?.startsWith('/root/')) return null;
         const nudgesPath = join(executionDir, 'turn-ended-nudges.json');
         const { documentSignature } = await import('../src/workflow/stage-document-ownership.mjs');
-        const record = turnEndedNudgeRecord(readJson(nudgesPath), documentSignature(root));
+        const record = firstTurn ? { total: 'first' } : turnEndedNudgeRecord(readJson(nudgesPath), documentSignature(root));
         const rebound = record ? native(['bind', '--execution-id', executionId, '--agent-id', bound.native_agent_id]) : null;
         if (!rebound?.out?.receive_command) return null;
         const feedbackPath = join(executionDir, `turn-ended-feedback-${record.total}.md`);
+        if (firstTurn) {
+          // The worker only answered its spawn turn: it never got the assignment, so this is no turn-ended nudge and is not counted.
+          writeFileSync(feedbackPath, `Your assignment: ${join(executionDir, 'assignment.md')}\nRead it and start the stage. When done, submit the result with the receive_command.\n`);
+          return workerReturn({ stage_id: stageId, execution_id: executionId, agent_id: bound.native_agent_id, feedback_path: feedbackPath,
+            receive_command: rebound.out.receive_command,
+            instruction: 'Send this worker its assignment with followup_task: it must read feedback_path (the assignment_path inside it), do the stage, and submit to receive_command. Wait for that worker and run next again.' });
+        }
         let openWork = '';
         if (stageId === 'to-ticket') {
           const { openPlanWorkNote } = await import('../src/workflow/plan-open-work.mjs');
@@ -745,7 +752,7 @@ async function next() {
         if (failure.abandoned) return takeOver();
         // The worker only ended its turn: it keeps its context, so it continues before a fresh worker replaces it.
         if (failure.turn_ended) {
-          const nudged = await nudgeWorker('the last message is not one JSON object', failure.last_message);
+          const nudged = await nudgeWorker('the last message is not one JSON object', failure.last_message, failure.first_turn === true);
           if (nudged) return nudged;
         }
         return repairWorker(stageId, bound, failure);

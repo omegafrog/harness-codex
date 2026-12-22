@@ -2,6 +2,7 @@
 // The runner creates and removes them (a sandboxed worker cannot write .git); the worker only copies their changes back.
 import { missingNameSettled, missingTicketMethods } from './ticket-names.mjs';
 import { earlierDrafts } from './earlier-drafts.mjs';
+import { reportLine } from './ticket-stop-check.mjs';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -205,6 +206,23 @@ function changedDuringRun(root, executionId, conflicts) {
   return during.length ? { changed_during_this_run: during, note: 'These files had no uncommitted change when this execution started. Another ticket of this batch was integrated into them, a helper of this execution wrote to the shared workspace by mistake, or the user edited them. Follow the conflict rule of the GUIDE; do not ask the orchestrator.' } : {};
 }
 
+// The ticket's implementer's last report line (JSON fields only): items it still lists as remaining and its prerequisite gaps.
+function reportedUnfinished(root, executionId, ticket) {
+  let text;
+  try { text = readFileSync(join(root, '.io/runtime/executions', executionId, 'subagents.jsonl'), 'utf8'); } catch { return null; }
+  let last = null;
+  for (const row of text.split('\n')) {
+    let record;
+    try { record = JSON.parse(row); } catch { continue; }
+    const report = record?.event === 'SubagentStop' ? reportLine(record.result) : null;
+    if (report?.ticket === ticket) last = report;
+  }
+  if (!last) return null;
+  const remaining = (Array.isArray(last.ticket_progress) ? last.ticket_progress : []).filter((entry) => entry?.state === 'remaining').map((entry) => entry.item);
+  const gaps = Array.isArray(last.prerequisite_gaps) ? last.prerequisite_gaps : [];
+  return remaining.length || gaps.length ? { remaining, prerequisite_gaps: gaps } : null;
+}
+
 export function integrateTicketWorktree(root, worktree, { names = {} } = {}) {
   const source = resolve(root, worktree);
   if (!/^[^./][^/]*\/[^./][^/]*$/.test(relative(join(resolve(root), TICKET_WORKTREE_DIRECTORY), source))) throw new Error(`Not a ticket worktree: ${worktree}`);
@@ -215,6 +233,8 @@ export function integrateTicketWorktree(root, worktree, { names = {} } = {}) {
   const missing = ticketPath && existsSync(ticketPath) ? missingTicketMethods(source, readFileSync(ticketPath, 'utf8'))
     .filter((name) => !missingNameSettled({ root: source, planSetId: planSet, planId: basename(source), name, words: Object.hasOwn(names, name) ? [names[name]] : [] })) : [];
   if (missing.length) return { status: 'unfinished', missing_names: missing, next: 'Nothing was integrated and the worktree is kept. The ticket names these methods and no source file holds them: have them implemented in this worktree, then integrate again. For one that exists under another name add --name <method>=<name in the code>; for one that another ticket of the plan set implements add --name <method>=<that ticket ID>. Both are checked. A ticket that cannot be finished in this run is not integrated: leave its worktree as it is, and the next run continues there.' };
+  const reported = reportedUnfinished(root, basename(dirname(source)), basename(source));
+  if (reported) return { status: 'unfinished', remaining: reported.remaining, prerequisite_gaps: reported.prerequisite_gaps, next: 'Nothing was integrated and the worktree is kept. Its implementer last reported these items remaining / these prerequisite gaps. Send the work back to that same implementer with followup_task to finish it here, or, for a gap that receive accepts, return the stage blocked without integrating; the next run continues in this worktree.' };
   const list = (args) => git(source, args).split('\0').filter(Boolean);
   const changed = [...new Set([...list(['diff', '--name-only', '--no-renames', '-z', 'HEAD']), ...list(['ls-files', '--others', '--exclude-standard', '-z'])])]
     .filter((path) => !/^(?:\.git|\.io)(?:\/|$)/.test(path)).sort();

@@ -2,7 +2,7 @@ import './support/trusted-codex-home.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { consumerWorkflow } from './support/consumer-workflow.mjs';
@@ -55,7 +55,16 @@ test('next continues the same Codex worker after a prose ending, and closes the 
   await writeRollout(rolloutPath(sessions, childId), child.stoppedRows);
   assert.equal(next('--bind-worker', agentPath).kind, 'worker_return');
   const prose = '문서 세 개를 고쳤고 나머지는 남아 있습니다.';
-  await writeRollout(rolloutPath(sessions, childId), [...child.stoppedRows, ...child.finalRows(prose), child.completeRow(prose)]);
+  // Spawn turn ends in prose before any followup: the assignment is handed over, nothing is counted.
+  await writeRollout(rolloutPath(sessions, childId), [...child.stoppedRows, ...child.finalRows('waiting for the assignment'), child.completeRow('waiting for the assignment')]);
+  const first = next();
+  assert.equal(first.kind, 'worker_return', JSON.stringify(first));
+  assert.match(readFileSync(first.feedback_path, 'utf8'), /assignment\.md/);
+  assert.doesNotMatch(readFileSync(first.feedback_path, 'utf8'), /without submitting/);
+  assert.equal(existsSync(join(workspace, '.io/runtime/executions', launched.execution_id, 'turn-ended-nudges.json')), false);
+  // The followup opens a second turn that ends in prose: normal counting applies.
+  const second = childRollout({ parentId, childId, cwd: workspace, agentPath, turnId: 'turn-child-2' });
+  await writeRollout(rolloutPath(sessions, childId), [...child.stoppedRows, ...child.finalRows('waiting for the assignment'), child.completeRow('waiting for the assignment'), second.stoppedRows[1], ...second.finalRows(prose), second.completeRow(prose)]);
   const nudged = () => {
     const step = next();
     assert.equal(step.kind, 'worker_return', JSON.stringify(step));
