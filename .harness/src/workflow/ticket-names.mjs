@@ -19,27 +19,44 @@ function searchSource(root, name, { committed = false, files = [] } = {}) {
 // A git failure reports nothing: this check must not stop a ticket for a reason of its own.
 // A name given with its type must be in a file that declares that type: `evaluate` elsewhere in the code is not
 // `RuntimeEvaluationApplicationService.evaluate` (a ticket was integrated without it). A type no source file declares (a
-// library type) keeps the whole-word search.
-const DECLARES = (type) => `(class|interface|record|enum|object|struct|trait|protocol)[[:space:]]+${type}\\b`;
-function typeFiles(root, type) {
-  const found = spawnSync('git', ['--no-optional-locks', 'grep', '--untracked', '-lE', '-e', DECLARES(type), '--', ...NOT_SOURCE], { cwd: root, encoding: 'utf8' });
+// library type) keeps the whole-word search. Two git calls for all types and names: this runs inside a 10-second hook.
+function grepLines(root, args) {
+  const found = spawnSync('git', ['--no-optional-locks', 'grep', '--untracked', ...args], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   if (found.error || (found.status !== 0 && found.status !== 1)) return null;
   return found.stdout.split('\n').filter(Boolean);
 }
 
 export function missingTicketMethods(root, text) {
   const missing = [];
-  const refs = methodRefs(text);
-  for (const name of ticketMethodNames(text)) {
-    const status = searchSource(root, name);
-    if (status === null) return [];
-    if (status === 1) { missing.push(name); continue; }
-    const types = [...new Set(refs.filter((ref) => ref.name === name && ref.type).map((ref) => ref.type))];
-    for (const type of types) {
-      const files = typeFiles(root, type);
-      if (files === null) return [];
-      if (files.length && searchSource(root, name, { files }) === 1) { missing.push(name); break; }
-    }
+  const typed = new Map();
+  for (const ref of methodRefs(text)) if (ref.type) typed.set(ref.type, [...new Set([...(typed.get(ref.type) || []), ref.name])]);
+  const all = ticketMethodNames(text);
+  if (!all.length) return missing;
+  const anywhere = grepLines(root, ['-ohwF', ...all.flatMap((name) => ['-e', name]), '--', ...NOT_SOURCE]);
+  if (anywhere === null) return [];
+  const seen = new Set(anywhere);
+  missing.push(...all.filter((name) => !seen.has(name)));
+  const types = [...typed.keys()].filter((type) => /^\w+$/.test(type));
+  if (!types.length) return missing;
+  const declared = grepLines(root, ['-oE', '-e', `(class|interface|record|enum|object|struct|trait|protocol)[[:space:]]+(${types.join('|')})\\b`, '--', ...NOT_SOURCE]);
+  if (declared === null) return [];
+  const filesOf = new Map();
+  for (const line of declared) {
+    const at = line.indexOf(':');
+    const type = line.slice(at + 1).trim().split(/\s+/).pop();
+    filesOf.set(type, [...new Set([...(filesOf.get(type) || []), line.slice(0, at)])]);
+  }
+  const files = [...new Set([...filesOf.values()].flat())];
+  if (!files.length) return missing;
+  const names = [...new Set([...typed.values()].flat())].filter((name) => !missing.includes(name));
+  if (!names.length) return missing;
+  const held = grepLines(root, ['-owF', ...names.flatMap((name) => ['-e', name]), '--', ...files]);
+  if (held === null) return [];
+  const has = new Set(held.map((line) => { const at = line.indexOf(':'); return `${line.slice(0, at)}\0${line.slice(at + 1)}`; }));
+  for (const [type, list] of typed) {
+    const where = filesOf.get(type);
+    if (!where) continue;
+    for (const name of list) if (!missing.includes(name) && !where.some((file) => has.has(`${file}\0${name}`))) missing.push(name);
   }
   return missing;
 }

@@ -302,7 +302,9 @@ try {
     } else if (attempt.native_review) throw new Error('Native reviewer event does not match the claimed reviewer');
     else record.admitted = false;
   }
+  await appendFile(path, `${JSON.stringify(record)}\n`, { flag: 'a', mode: 0o600 });
   // A ticket implementer that ends its turn with an item of its ticket missing is sent back at once (ticket-stop-check.mjs).
+  // After the record: a check the hook timeout kills once left five reports unrecorded, and integration read an older one.
   let stopBlock = null;
   if (record.agent_type === 'ticket_implementer' && record.event === 'SubagentStop') {
     try {
@@ -310,9 +312,8 @@ try {
       const workspace = basename(session) === '.io' ? dirname(session) : (typeof event.cwd === 'string' ? event.cwd : process.cwd());
       stopBlock = (await ticketStopCheck({ root: workspace, executionId, directory: join(session, 'runtime/executions', executionId), result: record.result }))?.block || null;
     } catch { /* the check never breaks the hook */ }
-    if (stopBlock) record.sent_back = true;
+    if (stopBlock) await appendFile(path, `${JSON.stringify({ event: 'TicketSentBack', agent_id: record.agent_id, agent_type: record.agent_type, recorded_at: new Date().toISOString() })}\n`, { flag: 'a', mode: 0o600 });
   }
-  await appendFile(path, `${JSON.stringify(record)}\n`, { flag: 'a', mode: 0o600 });
   if (stopBlock) await new Promise((resolve) => process.stdout.write(`${JSON.stringify({ decision: 'block', reason: stopBlock })}\n`, resolve));
   if (record.agent_type === 'tactical_contract_reviewer' && record.event === 'SubagentStop') {
     // Remember a valid review now, so a re-review in the same execution is incremental. It never breaks the hook.
