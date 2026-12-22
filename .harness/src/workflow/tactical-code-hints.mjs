@@ -94,6 +94,12 @@ export async function addTacticalCodeHints({ root, state, context, planSetId, ba
     context.known_test_commands = commands;
     context.known_test_commands_note = 'These commands ran in this workspace for earlier workers. Use them before any other way to run tests; a command that a ticket or design document names may not exist on this machine.';
   }
+  const { knownBaselineFailures } = await import('./baseline-tests.mjs');
+  const baseline = knownBaselineFailures(root).map(({ command, tail }) => ({ command, tail: tail.split('\n').slice(-12).join('\n') }));
+  if (baseline.length) {
+    context.known_baseline_failures = baseline;
+    context.known_baseline_failures_note = 'Harness ran these commands in a clean checkout of HEAD and they failed there, without any change of this run. Such a failure is no reason to fail or block: do not investigate it again, report it in test_runs and the summary.';
+  }
   const brief = await helperBrief(root);
   if (brief) context.helper_brief = brief;
   try {
@@ -168,7 +174,7 @@ async function writeTicketHandoffs({ root, context, planSetId, executionId, ids,
       ...(context.ticket_progress_so_far?.[planId] ? ['', context.ticket_progress_so_far[planId]] : []),
       '',
       '## Running tests',
-      `Run the ticket's tests in your worktree before you report; do not wait for integration. What Git does not hold (a .venv, node_modules, a tool directory) exists only in the workspace root: keep your worktree as the working directory and call the program by its absolute path below ${root}. Check that the run loads the code of your worktree, and install nothing into the workspace root.`,
+      `Run the ticket's own tests in your worktree before you report: the test classes or files the ticket names and those you wrote or changed, narrowed to them. Do not run the whole module or project suite: your parent runs it once after integrating every ticket. Do not wait for integration. What Git does not hold (a .venv, node_modules, a tool directory) exists only in the workspace root: keep your worktree as the working directory and call the program by its absolute path below ${root}. Check that the run loads the code of your worktree, and install nothing into the workspace root.`,
       ...(existsSync(join(root, '.harness/agents/EXEC.md')) ? [`How this project runs its tests: ${join(root, '.harness/agents/EXEC.md')}`] : []),
       ...(context.known_test_commands ? ['These commands ran here before. Use them first:', ...context.known_test_commands.map((command) => `- \`${fromWorktree(command, root, worktree, existsSync)}\``)] : []),
       ...(brief ? ['', '## Rules', brief] : []),
