@@ -1195,6 +1195,12 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       input.scope = `${input.scope}\n\nNote: context.restored_changes lists this ticket's own earlier uncommitted partial changes, put back in the workspace after being set aside. Keep them and complete the missing parts; read any conflicting path from the ref with \`git show <ref>:<path>\`.`;
     }
   }
+  if ((stageId === 'frontend-implementation' || stageId === 'frontend-visual-review') && planId && plan_set_id) {
+    const { providerTicketCode, providerTicketCodeNote } = await import('./provider-ticket-code.mjs');
+    const readiness = await ticketReadiness({ root, planSetId: plan_set_id }).catch(() => []);
+    const code = providerTicketCode({ root, planSetId: plan_set_id, planId, readiness });
+    if (Object.keys(code).length) { input.context.provider_ticket_code = code; input.scope = `${input.scope}\n\n${providerTicketCodeNote(code)}`; }
+  }
   if (stageId === 'tactical-code' && planId && plan_set_id) {
     const ids = batch.length ? batch : [planId];
     const hashes = {};
