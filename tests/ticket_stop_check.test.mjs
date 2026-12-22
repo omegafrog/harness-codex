@@ -57,3 +57,14 @@ test('the implementer is sent back at most a fixed number of times per ticket', 
   assert.equal(await check(), null);
   assert.equal(JSON.parse(readFileSync(join(directory, 'ticket-stop-checks.json'), 'utf8')).t1, MAX_STOP_CHECKS);
 });
+
+test('the items come from the workspace tickets.json, which a ticket worktree does not have', async () => {
+  const { root, worktree, directory } = fixture();
+  // The ticket text names AS-02 of another ticket; tickets.json (not committed, so only in the workspace) gives this ticket AS-01.
+  writeFileSync(join(root, 'docs/plans/ps/t1.md'), '# t1\n\nAS-01: the service calls `Evidence.recordFailure`. It uses AS-02 of another ticket.\n');
+  writeFileSync(join(worktree, 'docs/plans/ps/t1.md'), readFileSync(join(root, 'docs/plans/ps/t1.md'), 'utf8'));
+  writeFileSync(join(root, 'docs/plans/ps/tickets.json'), JSON.stringify({ tickets: [{ id: 't1', application_services: ['AS-01'] }] }));
+  writeFileSync(join(worktree, 'src/Evidence.java'), 'class Evidence { void recordFailure() {} }\n');
+  const result = await ticketStopCheck({ root, executionId: 'exec-1', directory, result: line([{ item: 'as:AS-01', state: 'done', files: ['src/Evidence.java'] }]) });
+  assert.equal(result, null, JSON.stringify(result));
+});

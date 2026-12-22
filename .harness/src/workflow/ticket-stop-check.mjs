@@ -58,7 +58,9 @@ export async function ticketStopCheck({ root, executionId, directory, result }) 
   try { landed = landedPaths({ root, planSetId, ticketId: ticket }); } catch { /* no ledger */ }
   const changed = changedIn(worktree);
   const items = await evaluateChecklist({
-    root: worktree, planSetId, planId: ticket, progress, changedPaths: [...changed, ...landed], thisRunPaths: changed,
+    // The items come from the workspace, as in the handoff: tickets.json is not committed, so a ticket worktree has none, and
+    // the ticket text alone names every AS it mentions (an implementer was sent back for four AS of other tickets).
+    root: worktree, checklistRoot: root, planSetId, planId: ticket, progress, changedPaths: [...changed, ...landed], thisRunPaths: changed,
     earlierPaths: committedPaths({ root, planSetId, ticketId: ticket }),
     ownModules: (await readScope({ root, planSetId, planId: ticket }).catch(() => null))?.own_modules || null,
   });

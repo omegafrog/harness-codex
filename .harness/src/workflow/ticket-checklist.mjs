@@ -53,8 +53,9 @@ export async function ticketChecklist({ root, planSetId, planId }) {
 // Evidence of an `as` item is only what the worker names for that item: a change somewhere in the ticket's modules once
 // completed five Application Services with one unrelated file. earlierPaths: files of the ticket's earlier commits, so a rerun
 // after a document change can name the code that already does the job. What the worker itself reports as remaining stays remaining.
-export async function evaluateChecklist({ root, planSetId, planId, progress = [], changedPaths = [], earlierPaths = [], ownModules = null, claimed = true, findings = [], thisRunPaths = changedPaths }) {
-  const { items } = await ticketChecklist({ root, planSetId, planId });
+export async function evaluateChecklist({ root, planSetId, planId, progress = [], changedPaths = [], earlierPaths = [], ownModules = null, claimed = true, findings = [], thisRunPaths = changedPaths, checklistRoot = root }) {
+  // checklistRoot: where the ticket's items are read (tickets.json is not in a ticket worktree); root: where the code is checked.
+  const { items } = await ticketChecklist({ root: checklistRoot, planSetId, planId });
   const reports = (Array.isArray(progress) ? progress : []).filter((entry) => entry?.ticket === planId);
   const open = new Map(reports.filter((entry) => entry.state === 'remaining').map((entry) => [entry.item, entry]));
   const reportedOpen = (entry) => `reported remaining by the worker${entry.notes ? `: ${entry.notes}` : ''}`;
