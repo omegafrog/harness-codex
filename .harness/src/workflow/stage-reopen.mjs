@@ -613,7 +613,9 @@ export async function resolveReopen({ root, session, state, ownerStage: namedOwn
   if (ownerIndex < 0) throw refusal(`Reopen refused: ${ownerStage} cannot be reopened`, `Only the requirements, tactical design and tactical implementation stages up to to-ticket can be reopened forward (${REWIND_STAGES.join(' → ')}).`, ['node .harness/scripts/harness-context.mjs'], 'Report that the blocked result names a stage that cannot be reopened, and wait for the user.');
   // Deferred design gaps: the blocked ticket's execution may no longer be the latest tactical-code result.
   const deferredSet = deferredSetOf(root, blockedExecutionId);
-  const synthetic = !Object.values(stages).some((entry) => entry?.execution_id === blockedExecutionId) && deferredSet ? deferredSet.entries.find((entry) => entry.execution_id === blockedExecutionId) : null;
+  // A deferral in an accepted batch result is reopened from its own record: that run's stage entry is not blocked.
+  const ownEntry = Object.values(stages).find((entry) => entry?.execution_id === blockedExecutionId);
+  const synthetic = deferredSet && !(ownEntry?.status === 'blocked' && ownEntry.code === 'DEPENDENCY_INCOMPLETE') ? deferredSet.entries.find((entry) => entry.execution_id === blockedExecutionId) ?? null : null;
   const found = synthetic ? [WORKTREE_STAGE.TACTICAL_CODE, { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', result_ref: synthetic.result_ref, result_session_directory: synthetic.result_session_directory }] : Object.entries(stages).find(([, entry]) => entry?.execution_id === blockedExecutionId);
   if (!found) throw refusal(`Reopen refused: no stage has execution ${blockedExecutionId} as its latest result`, 'The blocked execution was replaced by a newer one, or the id is mistyped.', ['node .harness/scripts/harness-context.mjs shows the current blocked stage and its execution_id']);
   const [blockedStage, blocked] = found;

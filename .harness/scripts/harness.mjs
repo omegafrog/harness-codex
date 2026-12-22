@@ -135,6 +135,8 @@ const REVALIDATION_FEEDBACK = 'The design-freeze check found that the independen
 function launch(stageId, extra = []) {
   if (stageId === 'tactical-code' && !extra.some((arg) => ['--plan', '--feedback', '--answer'].includes(arg))) {
     const ticket = readyTicketOf(readState());
+    // Tickets deferred to a design stage are not startable; when nothing else is, that stage reopens with every deferred gap.
+    if (!ticket) { const reopened = reopenDeferredDesign(); if (reopened) return reopened; }
     if (!ticket) return { kind: 'recover', code: 'NO_READY_TICKET', reason: 'No implementation ticket is ready. Check tracker statuses and ticket dependencies.', next: 'Inspect ticket readiness before resuming the workflow.' };
     extra = [...extra, '--plan', ticket];
   }
@@ -273,6 +275,8 @@ function afterFinish(stageId, finished) {
   if (stageId === 'tactical-code' && isCurrentStage(entry)) {
     const ready = readyTicketOf(state);
     if (ready) return launch('tactical-code', ['--plan', ready]); // Native admission still rechecks readiness.
+    const reopened = reopenDeferredDesign();
+    if (reopened) return reopened;
   }
   if (isCurrentStage(entry) && continuesWithoutApproval(stageId) && !designApprovalTarget(state.stages, stageId)) {
     const following = SEQUENCE[SEQUENCE.indexOf(stageId) + 1];
@@ -948,6 +952,22 @@ function staleDesignHandback(entry) {
     return { planId, feedback: `The previous run handed this ticket back to design, but the current Harness rules reject that handback: ${errors.map((error) => `${error.path}: ${error.expected}`).join(' | ')}` };
   } catch { return null; }
 }
+function reopenDeferredDesign() {
+  try {
+    const planSetId = resolveCommandContext({ root }).plan_set_id ?? readState()?.stages?.['workflow-compose']?.plan_set_id;
+    const gaps = (planSetId ? readDeferredGaps(root)[planSetId] || [] : []).filter((item) => !staleDesignHandback(item));
+    if (!gaps.length) return null;
+    const order = ownerStageChoices('tactical-code');
+    const earliest = gaps.map((item) => canonicalStageId(item.owner_stage)).filter((id) => order.includes(id)).sort((a, b) => order.indexOf(a) - order.indexOf(b))[0];
+    if (!earliest) return null;
+    const first = gaps.find((item) => canonicalStageId(item.owner_stage) === earliest);
+    const run = native(['launch', '--stage-id', earliest, '--reopen-for', first.execution_id]);
+    if (!(run.ok && run.out.status === 'launched')) return null;
+    try { clearDeferredGaps(root, planSetId); } catch { /* cleared when the owner completes */ }
+    return launched(run.out);
+  } catch { return null; }
+}
+
 // A design gap found by one ticket is deferred while another ticket can still be implemented; the owner is reopened once with
 // every gap when none is startable. Any failure reading or writing the file keeps the immediate reopen (returns null).
 function deferDesignGap(entry, result, owner) {

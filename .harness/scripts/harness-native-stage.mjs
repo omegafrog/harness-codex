@@ -1108,6 +1108,8 @@ try {
     if (input.skill === 'tactical-code' && planSetId) ticketDecisions = await (await import('../../.harness/src/workflow/ticket-ledger.mjs')).recordTicketFinish({ root, planSetId, input, raw, executionId: id });
     // A ticket deferred to a completed ticket: the reviewed findings resume that owner before the deferred ticket runs again.
     if (input.skill === 'tactical-code' && planSetId && raw.status !== 'blocked') await (await import('../../.harness/src/workflow/handback-review.mjs')).queueDeferredHandbacks({ root, input, raw }).catch(() => []);
+    // A ticket deferred to a design stage waits for that stage like a blocked design handback (harness.mjs reopens it).
+    if (input.skill === 'tactical-code' && planSetId && raw.status !== 'blocked') await (await import('../../.harness/src/workflow/deferral-owners.mjs')).recordDesignDeferrals({ root, input, raw, session }).catch(() => []);
     if (input.context?.plan_ids && raw.status === 'completed' && raw.code === 'OK') {
       const { ticketBatchRejection } = await import('../../.harness/src/workflow/ticket-ledger.mjs');
       const rejected = ticketBatchRejection({ root, input, raw, decisions: ticketDecisions });

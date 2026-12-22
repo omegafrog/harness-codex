@@ -371,3 +371,29 @@ test('a retry that takes over the earlier worktree drops a conflict recorded bef
   assert.deepEqual(JSON.parse(await readFile(path, 'utf8')).checkpoint_conflicts, []);
   assert.doesNotMatch(await readFile(context.ticket_handoffs[ticket], 'utf8'), /did not apply/);
 });
+
+test('a ticket deferred to a design stage waits for it, and the reopen of that stage reads the record of the deferral', async (t) => {
+  const flow = await seed(t);
+  const { workspace, planSetId } = flow;
+  const doc = join(workspace, 'docs/plans', planSetId, 'post-write.md');
+  await writeFile(doc, `${await readFile(doc, 'utf8')}\nPostDraftContract\n`);
+  flow.treeGit('add', 'docs'); flow.treeGit('commit', '-qm', 'contract');
+  const first = await flow.beginStage('tactical-code', { extraArgs: ['--plan', 'auth-visitor-check'] });
+  await flow.submitStage(first, { files: { 'src/auth.mjs': 'export const visitor = () => 1;\n' }, commit_request: { message: 'auth', paths: ['src/auth.mjs'] } });
+  assert.equal(JSON.parse(flow.finishStage(first).stdout).status, 'completed');
+  const input = first.prepared.input;
+  const owners = await import(pathToFileURL(join(workspace, '.harness/src/workflow/deferral-owners.mjs')).href);
+  const raw = (entry) => ({ status: 'completed', code: 'OK', result: { completed_plan_ids: ['auth-visitor-check'], deferred_tickets: [{ ticket: 'post-write', owner_stage: 'tactical-design', dependency_gap: 'The draft contract is not designed.', ...entry }] } });
+  assert.deepEqual(await owners.recordDesignDeferrals({ root: workspace, input, raw: raw({ missing_contracts: ['NotInTheTicket'] }), session: join(workspace, '.io') }), [], 'a name the ticket does not cite is no design gap');
+  const recorded = await owners.recordDesignDeferrals({ root: workspace, input, raw: raw({ missing_contracts: ['PostDraftContract'] }), session: join(workspace, '.io') });
+  assert.deepEqual(recorded.map(({ plan_id, owner_stage }) => ({ plan_id, owner_stage })), [{ plan_id: 'post-write', owner_stage: 'tactical-design' }]);
+  const { ticketReadiness } = await import(pathToFileURL(join(workspace, '.harness/src/workflow/tactical-tickets.mjs')).href);
+  assert.equal((await ticketReadiness({ root: workspace, planSetId })).find((ticket) => ticket.plan_id === 'post-write').ready, false, 'it waits for the design');
+  // The run that deferred it completed; the reopen reads the deferral's own record instead of refusing a completed run.
+  const { resolveReopen } = await import(pathToFileURL(join(workspace, '.harness/src/workflow/stage-reopen.mjs')).href);
+  const state = JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8'));
+  assert.equal(state.stages['tactical-code'].execution_id, input.execution_id);
+  const plan = await resolveReopen({ root: workspace, session: join(workspace, '.io'), state, ownerStage: 'tactical-design', blockedExecutionId: input.execution_id });
+  assert.equal(plan.owner_stage, 'tactical-design');
+  assert.equal(plan.gap, 'The draft contract is not designed.');
+});
