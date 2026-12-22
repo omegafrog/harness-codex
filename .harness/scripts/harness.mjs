@@ -5,6 +5,7 @@
 // Each prints one JSON object of kind spawn | ask | wait | recover | done. It composes the existing stage runner
 // (launch, answer, bind, finish) and never reads the meaning of the user's words.
 import { spawnSync } from 'node:child_process';
+import { followingStage } from '../src/workflow/following-stage.mjs';
 import { FAILURE_CLASS, WORKER_REPAIRABLE, logFailureDetail, orchestratorFailure } from '../src/workflow/orchestrator-failure.mjs';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -98,6 +99,7 @@ function native(args) {
 
 // ADR-016 D4: the orchestrator sees a failure class and a short next step; code and why go to the failure-detail log.
 const USER_DECISION_CODES = new Set(['NO_WORKFLOW', 'STOPPED_BY_USER', 'REPLY_INTENT_REQUIRED', 'ANSWER_FAILED', 'REPLY_NOT_USER_WORDS', 'REPLY_NOT_FROM_USER']);
+const followingMain = (stageId) => followingStage(SEQUENCE, stageId);
 const recover = (code, why, next) => {
   logFailureDetail(root, { code, why, next });
   const cls = USER_DECISION_CODES.has(code) || (code === 'WORKER_FAILED' && next) ? FAILURE_CLASS.USER_DECISION : FAILURE_CLASS.RUNNER_RECOVER;
@@ -321,7 +323,7 @@ function afterFinish(stageId, finished) {
     if (step) return step;
   }
   if (isCurrentStage(entry) && continuesWithoutApproval(stageId) && !designApprovalTarget(state.stages, stageId)) {
-    const following = SEQUENCE[SEQUENCE.indexOf(stageId) + 1];
+    const following = followingMain(stageId);
     if (following) return launch(following);
   }
   // Before the requirements approval is asked, the runner rechecks the completed document against today's rules and, when
@@ -885,7 +887,9 @@ async function next() {
     if (published?.kind === 'ask') return published; // not stored as pending: the next `next` retries publication
     if (published) return next();
   }
-  const following = SEQUENCE[SEQUENCE.indexOf(stageId) + 1];
+  // A frontend ticket stage is outside SEQUENCE: afterFinish routes it (frontendTicketStep) instead of restarting at discover.
+  if (FRONTEND_TICKET_STAGES.includes(stageId) && isCurrentStage(entry)) return afterFinish(stageId, entry);
+  const following = followingMain(stageId);
   // A finished stage that needs approval asks again until the following stage starts, even if the pending ask was lost.
   // For to-ticket, awaiting approval means its publication is not done.
   // E2E 2026-12-09 finding 22: a reopened stage whose following stage is stale (not yet re-run) awaits a new approval too.
@@ -896,7 +900,9 @@ async function next() {
   // The following stage starts only after the current one is completed/OK: an unfinished stage without a result (such as a
   // migrated pending merged stage) runs again instead of being skipped.
   if (entry && !isCurrentStage(entry)) return launch(stageId);
-  return following ? launch(following) : { kind: 'done' };
+  if (following) return launch(following);
+  if (!SEQUENCE.includes(stageId)) return recover('NO_FOLLOWING_STAGE', `Stage ${stageId} is outside the main stage order and the runner found no route after it.`, 'stop and report; do not claim the workflow is done');
+  return { kind: 'done' };
 }
 
 // E2E 2026-12-09 finding 17: interface blocked/DEPENDENCY_INCOMPLETE waiting for the independent frontend-design workflow.
