@@ -5,6 +5,7 @@ import { revisionAllowed } from './revision-codes.mjs';
 // checked downstream against the user's real messages.
 import { designApprovalSource, designTargetBlocker, isCurrentResult, isCurrentStageResult, pendingDesignApproval, PRE_SPEC_STAGES, REQUIREMENTS_REVISION_STAGES, REWIND_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_REVISION_STAGES, TACTICAL_IMPLEMENTATION_STAGES, canonicalStageId } from './worktree-stages.mjs';
 import { execFileSync } from 'node:child_process';
+import { nextReadyTicketForRunner } from './tickets-json.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { publicationApproved, publicationDone } from './runner-publication.mjs';
@@ -131,7 +132,11 @@ export function resolveApproval(state, text, { root = null } = {}) {
         try {
           const context = JSON.parse(execFileSync(process.execPath, [join(root, '.harness/scripts/harness-context.mjs'), '--verbose'], { cwd: root, encoding: 'utf8' }));
           const blockedPlan = stages['tactical-code']?.stale?.blocked_plan_id;
-          const ticket = context.ready_tickets?.find((item) => item.plan_id === blockedPlan)?.plan_id || context.ready_tickets?.[0]?.plan_id;
+          // The runner's own choice (nextReadyTicketForRunner): a frontend ticket waits for the frontend-design workflow and is not
+          // offered, and ready non-frontend tickets go as one batch. context.ready_tickets lists frontend tickets too, and approving
+          // a tactical-code result once launched one, which the launch refused (FRONTEND_ORDER) and stopped the workflow.
+          const batch = context.plan_set_id ? (nextReadyTicketForRunner(root, context.plan_set_id) || '').split(',').filter(Boolean) : [];
+          const ticket = batch.length ? [...batch.filter((id) => id === blockedPlan), ...batch.filter((id) => id !== blockedPlan)].join(',') : null;
           if (ticket) return { stageId: 'tactical-code', args: ['--stage-id', 'tactical-code', '--plan', ticket], approval: 'stage' };
           return { acknowledged: true, stageId: current, next: 'Approval received. No ready ticket remains; inspect the current workflow context and run its completion gate when every ticket is complete.' };
         } catch (error) { return { error: `Could not determine the next workflow step after approval: ${error.message}` }; }
