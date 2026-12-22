@@ -160,6 +160,47 @@ function signatures(cell) {
   });
 }
 
+// Harness copies a ticket's Application Service cells from the design when the design has exactly one row for that AS id.
+// Only differing, non-signature columns that the design table also has are replaced, with the design's original cell text.
+export function copyTacticalRows({ design, body }) {
+  const services = new Map();
+  for (const block of tableBlocks(design).filter((item) => isSeparator(item.lines[1]))) {
+    const headers = cellsOf(block.lines[0]).map(compact);
+    if (!headers.includes('호출순서')) continue;
+    for (const line of block.lines.slice(2)) {
+      const cells = cellsOf(line);
+      const id = compact(cells[0]);
+      if (AS_ID.test(id)) services.set(id, [...(services.get(id) ?? []), { headers, cells }]);
+    }
+  }
+  const lines = body.split('\n');
+  const copied = [];
+  for (const block of tableBlocks(body).filter((item) => isSeparator(item.lines[1]))) {
+    const headers = cellsOf(block.lines[0]).map(compact);
+    if (!PROCEDURE_HEADERS.some((header) => headers.includes(header))) continue;
+    block.lines.slice(2).forEach((raw, offset) => {
+      const at = block.line - 1 + 2 + offset;
+      const cells = cellsOf(raw);
+      const id = compact(cells[0]);
+      const designed = services.get(id);
+      if (designed?.length !== 1) return;
+      const columns = [];
+      headers.forEach((header, column) => {
+        if (column === 0 || header === '인터페이스' || header === '시그니처' || column >= cells.length) return;
+        const source = designed[0].headers.indexOf(header);
+        if (source < 0 || source >= designed[0].cells.length) return;
+        if (compact(designed[0].cells[source]) === compact(cells[column])) return;
+        cells[column] = designed[0].cells[source];
+        columns.push(header);
+      });
+      if (!columns.length) return;
+      lines[at] = `| ${cells.join(' | ')} |`;
+      copied.push({ id, columns });
+    });
+  }
+  return { body: lines.join('\n'), copied };
+}
+
 // Ticket rows copied from the tactical design: Application Service rows and outbound interface signatures.
 export function tacticalCopyFindings({ design, plans }) {
   const services = new Map();

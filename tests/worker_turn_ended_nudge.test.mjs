@@ -75,6 +75,10 @@ test('next continues the same Codex worker after a prose ending, and closes the 
   nudged();
   nudged();
   const stopped = next();
+  // The relaunched worker is told what the last one said, not that it hit an API error.
+  const relaunchFeedback = readFileSync(join(workspace, '.io/runtime/executions', stopped.execution_id, 'feedback.json'), 'utf8');
+  assert.match(relaunchFeedback, /문서 세 개를 고쳤고/);
+  assert.doesNotMatch(relaunchFeedback, /API error/);
   assert.notEqual(stopped.execution_id === launched.execution_id && stopped.kind === 'worker_return', true, JSON.stringify(stopped));
   assert.notEqual(state().stages[launched.stage_id].execution_id === launched.execution_id && state().stages[launched.stage_id].status === 'running', true);
 });

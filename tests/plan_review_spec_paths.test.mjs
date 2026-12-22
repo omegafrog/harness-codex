@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { snapshotPlanSet, updatePlanReview, inspectPlanSet, inspectPlanSetImpact } from '../.harness/src/workflow/plan-review.mjs';
@@ -56,12 +56,13 @@ test('plan review inputs are the tactical design documents, never a Spec and nev
     assert.equal(blocked.status, 'blocked');
     assert.match(blocked.reason, /missing or empty:/);
 
-    // A ticket row that rewrites the design's procedure is rejected at begin, before a review round exists.
+    // A ticket row that rewrites the design's procedure is copied back from the design by Harness at begin.
     const table = (steps) => `| AS | 메서드 | 호출 순서 |\n|---|---|---|\n| AS-01 | S.run() | ${steps} |\n`;
     await writeFile(join(specs, 'tactical-design.md'), table('1. 읽는다 2. 조건마다 호출한다'));
     await writeFile(join(plans, 'first.md'), `---\nstatus: planned\n---\n# first\n\n${table('1. 읽는다')}`);
     await mkdir(join(root, '.io/runtime/to-ticket/drafts'), { recursive: true });
     for (const name of ['parent', 'first']) await writeFile(join(root, '.io/runtime/to-ticket/drafts', `${name}.md`), `# ${name}\n`);
-    await assert.rejects(updatePlanReview({ root, planSetId: 'set', action: 'begin' }), /no review round was used[\s\S]*first\.md AS-01: column 호출순서 differs/);
+    await assert.rejects(updatePlanReview({ root, planSetId: 'set', action: 'begin' }), (error) => /Harness copied first\.md AS-01 \(호출순서\)/.test(error.message) && !/first\.md AS-01: column 호출순서 differs/.test(error.message));
+    assert.match(await readFile(join(plans, 'first.md'), 'utf8'), /\| AS-01 \| S\.run\(\) \| 1\. 읽는다 2\. 조건마다 호출한다 \|/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

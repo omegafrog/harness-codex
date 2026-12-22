@@ -5,7 +5,7 @@ import { isAbsolute, join, posix } from 'node:path';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { assertActiveReviewAdmission, updateReviewAttempt, inspectActiveReviewAttempt, inspectReviewHistory } from './review-attempts.mjs';
 import { normalizeReviewContent, reviewDelta } from './review-delta.mjs';
-import { planSetStructureFindings, tacticalCopyFindings, requirementOwnershipFindings } from './plan-set-structure.mjs';
+import { planSetStructureFindings, tacticalCopyFindings, copyTacticalRows, requirementOwnershipFindings } from './plan-set-structure.mjs';
 import { applicationServiceErrors, readRequirementsJson, readTicketsJson, ticketsJsonPath, validate as validateTickets } from './tickets-json.mjs';
 import { sessionDirectory, sessionOutputPath, stageExecutionPaths } from './session-output.mjs';
 import { resolveStageDocument, resolveStageSessionDocument, stageDocumentDrafts } from './stage-documents.mjs';
@@ -59,9 +59,58 @@ export async function planStructureFindings({ root, snapshot, executionId }) {
   return findings;
 }
 
+const MAX_INLINE_FINDINGS = 20;
+
+// Rewrites ticket AS rows from the tactical design in the file the snapshot read; returns one line per copied row.
+async function copyTacticalRowsInto({ root, snapshot, executionId }) {
+  const designPath = [TACTICAL_DESIGN_DOCUMENT, LEGACY_TACTICAL_DESIGN_DOCUMENT].map((name) => `docs/specs/${snapshot.plan_set_id}/${name}`).find((path) => snapshot.design_paths.includes(path));
+  if (!designPath) return [];
+  const design = (await safeFile(root, designPath, executionId)).content.toString('utf8');
+  const lines = [];
+  for (const plan of snapshot.plans) {
+    const fixed = copyTacticalRows({ design, body: plan.body });
+    if (!fixed.copied.length) continue;
+    const target = executionId && plan.path.startsWith('docs/plans/') ? await resolveStageDocument(root, plan.path, executionId) : join(root, plan.path);
+    const session = sessionDirectory(root, { create: false });
+    const inside = (base) => target && (target === base || target.startsWith(`${base}/`));
+    if (!target || !(inside(root) || inside(session))) continue;
+    await writeFile(target, fixed.body);
+    for (const { id, columns } of fixed.copied) lines.push(`Harness copied ${plan.id}.md ${id} (${columns.join(', ')}) from tactical-design.md`);
+  }
+  return lines;
+}
+
+const findingTicket = (finding, ids) => ids.find((id) => finding.startsWith(`${id}.md `) || finding.startsWith(`ticket ${id}.md `)) ?? '_plan-set';
+
+// More than MAX_INLINE_FINDINGS findings go to one file per ticket under the execution directory.
+export async function structureFindingsMessage({ root, findings, ticketIds = [], executionId, copied = [] }) {
+  const head = copied.length ? `${copied.join('\n')}\n` : '';
+  if (findings.length <= MAX_INLINE_FINDINGS || !executionId) return `${head}Plan set structure check failed; no review round was used. Fix every finding, then begin again:\n- ${findings.join('\n- ')}`;
+  const directory = join(stageExecutionPaths(root, executionId, { create: true }).directory, 'structure-findings');
+  await mkdir(directory, { recursive: true });
+  const groups = new Map();
+  for (const finding of findings) {
+    const name = findingTicket(finding, ticketIds);
+    groups.set(name, [...(groups.get(name) ?? []), finding]);
+  }
+  const rows = [];
+  for (const [name, list] of [...groups].sort(([a], [b]) => a.localeCompare(b))) {
+    const file = join(directory, `${name}.md`);
+    await writeFile(file, `# Structure findings: ${name}\n\n- ${list.join('\n- ')}\n`);
+    rows.push(`- ${name}: ${list.length} findings, ${file}`);
+  }
+  return `${head}Plan set structure check failed with ${findings.length} findings; no review round was used. Findings are in these files:\n${rows.join('\n')}\nFix every finding in these files, then begin again.`;
+}
+
 async function assertPlanSetStructure({ root, snapshot, executionId }) {
+  const copied = await copyTacticalRowsInto({ root, snapshot, executionId });
+  if (copied.length) {
+    const fresh = await snapshotPlanSet({ root, planSetId: snapshot.plan_set_id, executionId });
+    Object.assign(snapshot, fresh);
+    process.stderr.write(`${copied.join('\n')}\n`);
+  }
   const findings = await planStructureFindings({ root, snapshot, executionId });
-  requireValue(!findings.length, `Plan set structure check failed; no review round was used. Fix every finding, then begin again:\n- ${findings.join('\n- ')}`);
+  if (findings.length) throw new Error(await structureFindingsMessage({ root, findings, ticketIds: snapshot.plans.map((plan) => plan.id), executionId, copied }));
 }
 
 export function validateCanonicalPlanReference(reference) {
