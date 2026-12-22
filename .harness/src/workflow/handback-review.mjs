@@ -13,12 +13,55 @@ const VERDICTS = ['confirmed', 'refuted', 'not_a_finding'];
 const flat = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
 export const findingKey = (owner, text) => createHash('sha256').update(`${owner}\n${flat(text)}`).digest('hex').slice(0, 12);
 
-export function handbackClaims(raw) {
+// A ticket of the batch deferred to another ticket hands work back the same way, in a completed or failed result too.
+// Only a deferral to a ticket outside the batch counts; deferredOwners() keeps those that are completed.
+const deferralsOf = (raw, batchIds = []) => (Array.isArray(raw?.result?.deferred_tickets) ? raw.result.deferred_tickets : [])
+  .filter((entry) => typeof entry?.owner_ticket === 'string' && entry.owner_ticket && (entry.owner_stage ?? 'tactical-code') === 'tactical-code' && !batchIds.includes(entry.owner_ticket));
+
+export function handbackClaims(raw, { deferredTo = [] } = {}) {
   const result = raw?.result;
-  if (raw?.status !== 'blocked' || raw?.code !== 'DEPENDENCY_INCOMPLETE' || result?.owner_stage !== 'tactical-code') return [];
-  const owners = [result.owner_ticket, ...(Array.isArray(result.other_dependency_gaps) ? result.other_dependency_gaps : []).map((entry) => entry?.owner_ticket)];
-  return [...new Set(owners.filter((owner) => typeof owner === 'string' && owner))]
+  const blocked = raw?.status === 'blocked' && raw?.code === 'DEPENDENCY_INCOMPLETE' && result?.owner_stage === 'tactical-code';
+  const owners = blocked ? [result.owner_ticket, ...(Array.isArray(result.other_dependency_gaps) ? result.other_dependency_gaps : []).map((entry) => entry?.owner_ticket)] : [];
+  return [...new Set([...owners, ...deferredTo].filter((owner) => typeof owner === 'string' && owner))]
     .flatMap((owner) => handbackFindings(raw, owner).map(({ text }) => ({ key: findingKey(owner, text), owner, text })));
+}
+
+const batchOf = (input) => (input?.context?.plan_ids?.length ? input.context.plan_ids : [input?.context?.plan_id].filter(Boolean));
+
+// The completed tickets a deferral of this result names; none when the plan set cannot be read.
+async function deferredOwners({ root, input, raw }) {
+  const named = [...new Set(deferralsOf(raw, batchOf(input)).map((entry) => entry.owner_ticket))];
+  if (!named.length) return [];
+  const { ticketReadiness } = await import('./tactical-tickets.mjs');
+  const tickets = await ticketReadiness({ root, planSetId: input.context?.plan_set_id }).catch(() => []);
+  return named.filter((owner) => tickets.find((ticket) => ticket.plan_id === owner)?.status === 'completed');
+}
+
+// After the result is accepted: each deferral to a completed ticket whose findings the review confirmed (or could not
+// review) is queued in pending-ticket-gaps.json under the deferred ticket. Its next launch then resumes the owner first
+// with those findings (tactical-tickets.mjs redirectToIncompletePrerequisite), instead of running into the same gap again.
+export async function queueDeferredHandbacks({ root, input, raw }) {
+  const deferredTo = await deferredOwners({ root, input, raw });
+  if (!deferredTo.length) return [];
+  const { directory } = stageExecutionPaths(root, input.execution_id, { create: false });
+  const record = await readFile(join(directory, 'handback-review.json'), 'utf8').then(JSON.parse, () => null);
+  if (!record) return [];
+  const kept = (owner, text) => record.unreviewed || record.verdicts?.[findingKey(owner, text)]?.verdict === 'confirmed';
+  const queued = [];
+  for (const entry of deferralsOf(raw, batchOf(input)).filter((item) => deferredTo.includes(item.owner_ticket) && typeof item.ticket === 'string')) {
+    const texts = handbackFindings({ result: { deferred_tickets: [entry] } }, entry.owner_ticket).map(({ text }) => text).filter((text) => kept(entry.owner_ticket, text));
+    if (texts.length) queued.push({ ticket: entry.ticket, owner_ticket: entry.owner_ticket, gap: texts.join(' ') });
+  }
+  if (!queued.length) return [];
+  const path = join(root, '.io/runtime/orchestrator/pending-ticket-gaps.json');
+  const current = await readFile(path, 'utf8').then(JSON.parse, () => ({}));
+  for (const { ticket, owner_ticket, gap } of queued) {
+    const key = `${input.context.plan_set_id}/${ticket}`;
+    current[key] = [...(Array.isArray(current[key]) ? current[key] : []).filter((item) => item?.owner_ticket !== owner_ticket), { owner_ticket, gap }];
+  }
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, JSON.stringify(current, null, 2));
+  return queued;
 }
 
 // The answers in the recorded final messages of this execution's helpers; a later answer about the same finding wins.
@@ -65,7 +108,7 @@ function reviewAssignment({ root, planSetId, blockedIds, claims }) {
 // null when the handback may be accepted, else { gate, message, instruction } for the worker.
 // spawnFailed: true when the host could not start a helper, null when that is unknown.
 export async function handbackReviewRejection({ root, input, raw, spawnFailed = null }) {
-  const claims = handbackClaims(raw);
+  const claims = handbackClaims(raw, { deferredTo: await deferredOwners({ root, input, raw }).catch(() => []) });
   if (!claims.length) return null;
   const { directory } = stageExecutionPaths(root, input.execution_id, { create: false });
   const recordPath = join(directory, 'handback-review.json'), assignmentPath = join(directory, 'handback-review.md');
@@ -86,7 +129,7 @@ export async function handbackReviewRejection({ root, input, raw, spawnFailed = 
   if (open.length) {
     await save({ requests: requests + 1 });
     const planSetId = input.context.plan_set_id;
-    const blockedIds = input.context.plan_ids?.length ? input.context.plan_ids : [input.context.plan_id].filter(Boolean);
+    const blockedIds = batchOf(input);
     await writeFile(assignmentPath, reviewAssignment({ root, planSetId, blockedIds, claims: open }));
     const message = `${open.length} finding(s) about a completed ticket have no independent review with a sentence that is in the named document: ${open.map(({ key, text }) => `${key} (${text})`).join('; ')}`;
     return { gate: 'handback_review_check', message, instruction: `Start one ${HANDBACK_REVIEWER} helper with fork_turns "none" and exactly this message: "Read ${assignmentPath} and answer it. Your final message is the JSON object it asks for." Wait for it, then submit the same result again. Do not write the verdicts yourself: Harness reads the helper's own final message. If no helper can be started, submit again.` };
@@ -94,7 +137,7 @@ export async function handbackReviewRejection({ root, input, raw, spawnFailed = 
   await save({});
   if (refuted.length || Object.values(verdicts).every(({ verdict }) => verdict === 'not_a_finding')) {
     const message = refuted.length ? `the independent review refuted ${refuted.map(({ key, owner, text }) => `"${text}" about ${owner} (${verdicts[key].document}: "${verdicts[key].quote}"${verdicts[key].reason ? `; ${verdicts[key].reason}` : ''})`).join('; ')}` : 'the independent review found no defect in the text handed back';
-    return { gate: 'handback_review_check', message, instruction: 'Take each refuted finding out of dependency_gap and other_dependency_gaps and keep the confirmed ones word for word, so that they need no new review. Follow the quoted document in your own ticket. When no confirmed finding is left, no prerequisite blocks this assignment: implement it and return completed.' };
+    return { gate: 'handback_review_check', message, instruction: 'Take each refuted finding out of dependency_gap, other_dependency_gaps and deferred_tickets, and keep the confirmed ones word for word, so that they need no new review. Follow the quoted document in your own ticket. When no confirmed finding is left, no prerequisite blocks this assignment: implement it and return completed.' };
   }
   return null;
 }

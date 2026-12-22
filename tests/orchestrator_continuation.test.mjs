@@ -17,6 +17,11 @@ test('continues only an unbound stage launched after a direct worker returned in
   writeFileSync(transcript, JSON.stringify(row));
   const event = { hook_event_name: 'Stop', cwd: root, session_id: 'session', turn_id: 'turn', transcript_path: transcript };
   assert.equal(continuation(event)?.decision, 'block');
+  // A damaged line left by a crash earlier in the session does not turn the guard off.
+  writeFileSync(transcript, `${'\0'.repeat(64)}\n{"truncated\n${JSON.stringify(row)}`);
+  assert.equal(continuation(event)?.decision, 'block');
+  rmSync(join(dir, 'stop-hook-blocks.json'));
+  writeFileSync(transcript, JSON.stringify(row));
   // An earlier block of the turn, and its reason recorded as a user message, keep the guard on until the per-turn cap.
   const said = (text) => JSON.stringify({ ...row, timestamp: '2026-12-12T03:00:40Z', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text }], internal_chat_message_metadata_passthrough: { turn_id: 'turn' } } });
   writeFileSync(transcript, `${JSON.stringify(row)}\n${said('<hook_prompt hook_run_id="stop:1">Continue.</hook_prompt>')}`);

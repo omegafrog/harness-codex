@@ -295,6 +295,31 @@ test('a handback to a completed ticket needs an independent review of every find
   assert.ok(execution_id);
 });
 
+test('a ticket deferred to a completed ticket is reviewed the same way, and a confirmed finding resumes that ticket first', async (t) => {
+  const flow = await seed(t);
+  const { workspace, planSetId } = flow;
+  const first = await flow.beginStage('tactical-code', { extraArgs: ['--plan', 'auth-visitor-check'] });
+  await flow.submitStage(first, { files: { 'src/auth.mjs': 'export const visitor = () => 1;\n' }, commit_request: { message: 'auth', paths: ['src/auth.mjs'] } });
+  assert.equal(JSON.parse(flow.finishStage(first).stdout).status, 'completed');
+  const begun = await flow.beginStage('tactical-code', { extraArgs: ['--plan', 'post-write'] });
+  const input = begun.prepared.input;
+  const directory = join(workspace, '.io/runtime/executions', input.execution_id);
+  const review = await import(pathToFileURL(join(workspace, '.harness/src/workflow/handback-review.mjs')).href);
+  const right = 'The public copy lacks the visitor role.', wrong = 'A guest may write.';
+  const raw = (gap, owner = 'auth-visitor-check') => ({ status: 'completed', code: 'OK', result: { completed_plan_ids: [], deferred_tickets: [{ ticket: 'post-write', owner_ticket: owner, dependency_gap: gap }] } });
+  assert.equal(await review.handbackReviewRejection({ root: workspace, input, raw: raw(right, 'post-write') }), null, 'a deferral inside the batch hands nothing back');
+  const asked = await review.handbackReviewRejection({ root: workspace, input, raw: raw(`${right} ${wrong}`) });
+  assert.equal(asked?.gate, 'handback_review_check');
+  const document = `docs/plans/${planSetId}/auth-visitor-check.md`, quote = '위 표의 테스트가 통과한다.';
+  const key = (text) => review.findingKey('auth-visitor-check', text);
+  await writeFile(join(directory, 'subagents.jsonl'), `${JSON.stringify({ event: 'SubagentStop', agent_type: 'code_researcher', result: JSON.stringify({ handback_review: [{ key: key(right), verdict: 'confirmed', document, quote }, { key: key(wrong), verdict: 'refuted', document, quote }] }) })}\n`);
+  assert.match((await review.handbackReviewRejection({ root: workspace, input, raw: raw(`${right} ${wrong}`) })).instruction, /deferred_tickets/);
+  assert.equal(await review.handbackReviewRejection({ root: workspace, input, raw: raw(right) }), null);
+  assert.deepEqual(await review.queueDeferredHandbacks({ root: workspace, input, raw: raw(right) }), [{ ticket: 'post-write', owner_ticket: 'auth-visitor-check', gap: right }]);
+  const { assertTicketStartable } = await import(pathToFileURL(join(workspace, '.harness/src/workflow/tactical-tickets.mjs')).href);
+  await assert.rejects(assertTicketStartable({ root: workspace, planSetId, planId: 'post-write' }), /prerequisite ticket auth-visitor-check is completed but its code lacks 1 of 1 promised symbols \(The public copy lacks the visitor role\.\)/);
+});
+
 test('without a helper the handback is accepted as unreviewed instead of blocking for ever', async (t) => {
   const { handbackReviewRejection } = await import('../.harness/src/workflow/handback-review.mjs');
   const root = await mkdtemp(join(tmpdir(), 'handback-review-'));

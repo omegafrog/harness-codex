@@ -53,7 +53,9 @@ export function continuation(event) {
   if (!stage || stage.status !== 'running' || !stage.native_managed || !stage.execution_id) return null;
   if (stage.native_agent_id) return null;
   let rows;
-  try { rows = readFileSync(event.transcript_path, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)); } catch { return null; }
+  // A crash can leave a damaged line (NUL bytes) in the transcript; skip it so one bad line does not turn the guard off for the session.
+  const parse = (line) => { try { return JSON.parse(line); } catch { return null; } };
+  try { rows = readFileSync(event.transcript_path, 'utf8').split('\n').filter(Boolean).map(parse).filter(Boolean); } catch { return null; }
   const turn = rows.filter((row) => row.payload?.internal_chat_message_metadata_passthrough?.turn_id === event.turn_id);
   const worker = turn.findLastIndex((row) => ['event_msg', 'response_item'].includes(row.type) && row.payload?.type === 'agent_message' && /^\/root\/[^/]+$/.test(row.payload.author || '') && (row.payload.content || []).some((item) => item.type === 'input_text' && item.text?.includes('Message Type: FINAL_ANSWER')));
   if (worker < 0 || turn.slice(worker + 1).some(fromUser)) return null;
