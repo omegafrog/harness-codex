@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Codex PreToolUse hook: refuse to start an agent that Harness requires to be fresh with a forked conversation.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 export const FRESH_AGENT_TYPES = [
@@ -73,6 +73,33 @@ export function freshAgentDecision(event) {
   return `Harness: ${input.agent_type} must start with a fresh context. Nothing was started. Call spawn_agent again with fork_turns "none" and pass what it needs in the message; this denial is not a stage failure, so do not call finish or fail because of it.`;
 }
 
+// One ticket has one ticket_implementer: two agents in the same ticket worktree overwrite each other's edits and test runs.
+// The first start of a ticket, found by the handoff file its message names, takes the ticket for that stage execution;
+// a later start under another task name is refused and sent to the holder with followup_task. The holder's own name may
+// start again, for a start that failed or an agent that is gone.
+const HANDOFF_PATH = /(\/[^\s"'`]*\/\.io\/runtime\/executions\/[^/\s"'`]+)\/ticket-handoffs\/([^/\s"'`]+)\.md/;
+export function ticketLockDecision(event) {
+  if (event?.hook_event_name !== 'PreToolUse' || !/spawn_agent$/.test(event.tool_name || '')) return null;
+  const input = event.tool_input || {};
+  if (input.agent_type !== 'ticket_implementer') return null;
+  const found = String(input.message || '').match(HANDOFF_PATH);
+  if (!found || !existsSync(found[1])) return null;
+  const [, execution, ticket] = found;
+  const name = String(input.task_name || '').trim();
+  const path = join(execution, 'ticket-locks.json');
+  let locks = {};
+  try { locks = JSON.parse(readFileSync(path, 'utf8')) || {}; } catch { locks = {}; }
+  const holder = locks[ticket]?.task_name;
+  if (holder && holder !== name) {
+    return `Harness: ticket ${ticket} already has its ticket_implementer "${holder}" in this stage execution, and one ticket has one implementer: a second agent in the same worktree overwrites the first one's edits. Nothing was started. Send the new work to it with followup_task target "${holder}". If that agent is gone, start it again with task_name "${holder}". This denial is not a stage failure, so do not call finish or fail because of it.`;
+  }
+  if (!holder) {
+    locks[ticket] = { task_name: name, at: new Date().toISOString() };
+    try { writeFileSync(path, `${JSON.stringify(locks, null, 2)}\n`); } catch { /* an unwritable lock never blocks a start */ }
+  }
+  return null;
+}
+
 // While a stage execution runs, the orchestrator must wait for its worker with the full wait (no short polling) and must not
 // message the worker (send_message does not start a worker whose turn ended; followup_task does). Task names mirror codexTaskName in stage-cli.mjs.
 export const WAIT_TIMEOUT_MS = 600000;
@@ -130,7 +157,7 @@ export async function runFreshAgentHook() {
     let text = '';
     for await (const chunk of process.stdin) text += chunk;
     const event = JSON.parse(text);
-    const reason = freshAgentDecision(event) ?? workerMessageDecision(event);
+    const reason = freshAgentDecision(event) ?? ticketLockDecision(event) ?? workerMessageDecision(event);
     if (reason) process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } })}\n`);
   } catch (error) { process.stderr.write(`${error.message}\n`); }
 }
