@@ -77,14 +77,16 @@ export function freshAgentDecision(event) {
 // The first start of a ticket, found by the handoff file its message names, takes the ticket for that stage execution;
 // a later start under another task name is refused and sent to the holder with followup_task. The holder's own name may
 // start again, for a start that failed or an agent that is gone.
-const HANDOFF_PATH = /(\/[^\s"'`]*\/\.io\/runtime\/executions\/[^/\s"'`]+)\/ticket-handoffs\/([^/\s"'`]+)\.md/;
+const HANDOFF_PATH = /((?:\/[^\s"'`]*\/)?\.io\/runtime\/executions\/[^/\s"'`]+)\/ticket-handoffs\/([^/\s"'`]+)\.md/;
 export function ticketLockDecision(event) {
   if (event?.hook_event_name !== 'PreToolUse' || !/spawn_agent$/.test(event.tool_name || '')) return null;
   const input = event.tool_input || {};
   if (input.agent_type !== 'ticket_implementer') return null;
   const found = String(input.message || '').match(HANDOFF_PATH);
-  if (!found || !existsSync(found[1])) return null;
-  const [, execution, ticket] = found;
+  if (!found) return null;
+  const [, named, ticket] = found;
+  const execution = named.startsWith('/') ? named : join(event.cwd || '.', named);
+  if (!existsSync(execution)) return null;
   const name = String(input.task_name || '').trim();
   const path = join(execution, 'ticket-locks.json');
   let locks = {};

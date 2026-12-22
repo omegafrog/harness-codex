@@ -20,6 +20,8 @@ test('one ticket has one ticket_implementer: a second start under another name g
   assert.match(refused, /ticket a already has its ticket_implementer "evidence"/);
   assert.match(refused, /followup_task target "evidence"/);
   assert.equal(ticketLockDecision(spawn(`Read ${handoff('a')}.`, 'evidence')), null, 'the holder may start again when it is gone');
+  const relative = { ...spawn('Read .io/runtime/executions/tactical-code-1/ticket-handoffs/a.md to the end.', 'turn_wiring'), cwd: root };
+  assert.match(ticketLockDecision(relative), /followup_task target "evidence"/, 'a path relative to the workspace names the same ticket');
   assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(execution, 'ticket-locks.json'), 'utf8'))), ['a', 'b']);
 
   const other = join(root, '.io/runtime/executions/tactical-code-2');
