@@ -29,3 +29,12 @@ export function readyFrontendTickets(root, planSetId) {
     try { return /^frontend:\s*true\s*$/m.test(readFileSync(join(root, 'docs/plans', planSetId, `${id}.md`), 'utf8').match(/^---\n([\s\S]*?)\n---/)?.[1] || ''); } catch { return false; }
   });
 }
+
+// A frontend ticket stage that returned blocked / DEPENDENCY_INCOMPLETE: the runner decides, the user is asked last.
+// Retry once when the blocked input lacked provider code that exists now; else reopen the design owner the result names; else null.
+export function decideFrontendBlock({ result, blockedHadCode, codeNow, retried, designOwners, canonical = (id) => id }) {
+  if (!blockedHadCode && codeNow && !retried) return { kind: 'retry' };
+  const owner = typeof result?.owner_stage === 'string' && result.owner_stage ? canonical(result.owner_stage) : null;
+  if (owner && (designOwners || []).includes(owner)) return { kind: 'reopen', owner };
+  return null;
+}

@@ -25,7 +25,7 @@ import { FRONTEND_DESIGN_OWNER, awaitsFrontendDesign, frontendDesignCompleted } 
 import { DEAD_WORKER_FEEDBACK, MAX_WORKER_REPAIRS, nextLaunchPath, turnEndedFeedback, turnEndedNudgeRecord, turnEndedNudgeText } from '../src/workflow/stage-worker-policy.mjs';
 import { callerConversation, defaultRecoveryProvider, loadRecoveryPort } from '../src/providers/workflow-recovery.mjs';
 import { readExecutionInput } from '../src/workflow/stage-runtime.mjs';
-import { frontendTicketRoute, readyFrontendTickets } from '../src/workflow/frontend-ticket-route.mjs';
+import { decideFrontendBlock, frontendTicketRoute, readyFrontendTickets } from '../src/workflow/frontend-ticket-route.mjs';
 import { sessionOutputPath } from '../src/workflow/session-output.mjs';
 import { canRetryLegacyPreflight } from '../src/workflow/preflight-recovery.mjs';
 import { parseWorkflowTimingOptions, recordWorkflowUserWait, setWorkflowTimingPreference, startWorkflowSpan } from '../src/observability/workflow-timing.mjs';
@@ -300,6 +300,11 @@ function afterFinish(stageId, finished) {
     const attempts = readJson(autonomousRecoveryPath) || {};
     for (const key of Object.keys(attempts)) if (key.startsWith(`${stageId}:`)) delete attempts[key];
     writeJson(autonomousRecoveryPath, attempts);
+  }
+  if (FRONTEND_TICKET_STAGES.includes(stageId) && isCurrentStage(entry)) {
+    const retries = readJson(frontendRetriesPath);
+    const planId = retries && entry?.execution_id ? planOfExecution(root, entry.execution_id) : null;
+    if (planId && retries[`${stageId}:${planId}`]) { delete retries[`${stageId}:${planId}`]; writeJson(frontendRetriesPath, retries); }
   }
   const handoff = ['interface', FRONTEND_DESIGN_OWNER].includes(stageId) ? frontendDesignStep(state) : null;
   if (handoff) return handoff;
@@ -946,6 +951,7 @@ const storedResultOf = (entry) => {
 };
 function reopenOwner(stageId, entry, result) {
   if (entry?.status !== 'blocked' || entry.code !== 'DEPENDENCY_INCOMPLETE' || !entry.execution_id) return null;
+  if (FRONTEND_TICKET_STAGES.includes(stageId)) return reopenFrontendBlock(stageId, entry, result);
   const named = result?.owner_stage;
   if (typeof named !== 'string' || !named) return null;
   let owner = canonicalStageId(named);
@@ -972,6 +978,52 @@ function reopenOwner(stageId, entry, result) {
   // Another command held the state lock past the wait; the same call succeeds later and is not a user question.
   if ((failed?.explained?.code ?? failed?.code) === 'STATE_LOCKED') return recover('STATE_LOCKED', failed.why ?? failed.explained?.why, 'node .harness/scripts/harness.mjs next');
   if (!run.ok) logFailureDetail(root, { code: 'REOPEN_LAUNCH_FAILED', why: String(run.out?.message || run.error).slice(0, 500), next: 'unblock ask' });
+  return null;
+}
+const FRONTEND_TICKET_STAGES = ['frontend-implementation', 'frontend-visual-review'];
+const frontendRetriesPath = join(io, 'runtime/orchestrator/frontend-block-retries.json');
+// Plan id, whether the blocked input carried provider_ticket_code, and whether the plan has provider code now; null on any failure.
+function frontendBlockFacts(executionId) {
+  try {
+    const script = [
+      'const [inputUrl, ticketsUrl, codeUrl, root, executionId] = process.argv.slice(1);',
+      'const { findExecutionInput } = await import(inputUrl); const { ticketReadiness } = await import(ticketsUrl); const { providerTicketCode } = await import(codeUrl);',
+      'const c = (await findExecutionInput(root, executionId))?.input?.context || {}; const planId = c.plan_id ?? c.plan_ids?.[0] ?? null;',
+      'let now = false; if (planId && c.plan_set_id) { const readiness = await ticketReadiness({ root, planSetId: c.plan_set_id }); now = Object.keys(providerTicketCode({ root, planSetId: c.plan_set_id, planId, readiness })).length > 0; }',
+      'process.stdout.write(JSON.stringify({ planId, hadCode: Boolean(c.provider_ticket_code && Object.keys(c.provider_ticket_code).length), codeNow: now }));',
+    ].join('\n');
+    const dir = '../src/workflow/';
+    const child = spawnSync(process.execPath, ['--input-type=module', '-e', script, ...['execution-input.mjs', 'tactical-tickets.mjs', 'provider-ticket-code.mjs'].map((f) => new URL(dir + f, import.meta.url).href), root, executionId], { cwd: root, encoding: 'utf8', timeout: 60000 });
+    return child.status === 0 ? JSON.parse(child.stdout) : null;
+  } catch { return null; }
+}
+// A frontend ticket stage blocked on a dependency: retry once with provider code, else reopen the named design owner for this ticket.
+function reopenFrontendBlock(stageId, entry, result) {
+  const facts = frontendBlockFacts(entry.execution_id);
+  if (!facts?.planId) return null;
+  const retries = readJson(frontendRetriesPath) || {};
+  const key = `${stageId}:${facts.planId}`;
+  const owners = ownerStageChoices('tactical-code');
+  const decision = decideFrontendBlock({ result, blockedHadCode: facts.hadCode, codeNow: facts.codeNow, retried: Boolean(retries[key]), designOwners: owners, canonical: canonicalStageId });
+  if (!decision) return null;
+  if (decision.kind === 'retry') {
+    writeJson(frontendRetriesPath, { ...retries, [key]: entry.execution_id });
+    const gap = (typeof result?.dependency_gap === 'string' && result.dependency_gap.trim()) || result?.summary || 'a dependency gap';
+    return launch(stageId, ['--plan', facts.planId, '--feedback', `The previous run blocked on: ${gap}. This run's input now carries context.provider_ticket_code, the completed provider tickets' committed code, which is the contract where the API document leaves names or shapes open; return blocked only for what neither the documents nor that code fixes.`]);
+  }
+  const owner = decision.owner;
+  let planSetId = null;
+  try {
+    planSetId = resolveCommandContext({ root }).plan_set_id ?? readState()?.stages?.['workflow-compose']?.plan_set_id;
+    if (!planSetId) return null;
+    const gap = (typeof result?.dependency_gap === 'string' && result.dependency_gap.trim()) || result?.summary || '';
+    recordDeferredGap(root, planSetId, { plan_id: facts.planId, owner_stage: owner, gap, execution_id: entry.execution_id, result_ref: entry.result_ref, result_session_directory: entry.result_session_directory });
+  } catch { return null; }
+  const run = native(['launch', '--stage-id', owner, '--reopen-for', entry.execution_id]);
+  if (run.ok && run.out.status === 'launched') { try { clearDeferredGaps(root, planSetId); } catch { /* cleared when the owner completes */ } return launched(run.out); }
+  const failed = run.out ?? (() => { try { return JSON.parse(String(run.stderr ?? run.error).trim()); } catch { return null; } })();
+  const refused = failed?.code === 'REOPEN_REFUSED' ? failed : failed?.explained?.code === 'REOPEN_REFUSED' ? failed.explained : null;
+  if (refused) return { reopen: { owner_stage: owner, why: refused.why ?? refused.error ?? null, user_decision: refused.user_decision ?? null } };
   return null;
 }
 // Re-runs the current tactical-code handback check on a stored blocked result; null when it passes or cannot be checked.

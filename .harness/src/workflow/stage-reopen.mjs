@@ -614,8 +614,11 @@ export async function resolveReopen({ root, session, state, ownerStage: namedOwn
   // Deferred design gaps: the blocked ticket's execution may no longer be the latest tactical-code result.
   const deferredSet = deferredSetOf(root, blockedExecutionId);
   // A deferral in an accepted batch result is reopened from its own record: that run's stage entry is not blocked.
-  const ownEntry = Object.values(stages).find((entry) => entry?.execution_id === blockedExecutionId);
-  const synthetic = deferredSet && !(ownEntry?.status === 'blocked' && ownEntry.code === 'DEPENDENCY_INCOMPLETE') ? deferredSet.entries.find((entry) => entry.execution_id === blockedExecutionId) ?? null : null;
+  const ownPair = Object.entries(stages).find(([, entry]) => entry?.execution_id === blockedExecutionId);
+  const ownEntry = ownPair?.[1];
+  // A deferred entry whose own stage lies outside the reopen flow (a frontend ticket stage) is the synthetic tactical-code block.
+  const outsideFlow = Boolean(ownPair) && !REOPEN_FLOW.includes(ownPair[0]);
+  const synthetic = deferredSet && (outsideFlow || !(ownEntry?.status === 'blocked' && ownEntry.code === 'DEPENDENCY_INCOMPLETE')) ? deferredSet.entries.find((entry) => entry.execution_id === blockedExecutionId) ?? null : null;
   const found = synthetic ? [WORKTREE_STAGE.TACTICAL_CODE, { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', result_ref: synthetic.result_ref, result_session_directory: synthetic.result_session_directory }] : Object.entries(stages).find(([, entry]) => entry?.execution_id === blockedExecutionId);
   if (!found) throw refusal(`Reopen refused: no stage has execution ${blockedExecutionId} as its latest result`, 'The blocked execution was replaced by a newer one, or the id is mistyped.', ['node .harness/scripts/harness-context.mjs shows the current blocked stage and its execution_id']);
   const [blockedStage, blocked] = found;
