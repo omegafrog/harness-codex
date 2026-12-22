@@ -184,6 +184,20 @@ async function rebindOrchestrator(caller) {
   await (await import('../src/workflow/execution-state.mjs')).rebindWorkflowController({ root, caller });
 }
 
+// A reply the runner refused leaves its ask pending, and the user has already answered it. Shown again, the orchestrator
+// asked a question of its own and passed the user's next words to that, not to this ask, so the workflow waited for a
+// command the user had to type. The same ask comes back once with the user's refused words to map again; no wording is read.
+function reofferRejectedReply(result) {
+  if (result?.kind !== 'ask' || result.user_message !== undefined) return result;
+  const last = readJson(lastReplyPath);
+  const text = last?.reply?.text;
+  if (last?.handled_as?.status !== 'rejected' || last.handled_as.reoffered || typeof text !== 'string' || !text.trim()) return result;
+  if (last.asked?.stage_id !== result.stage_id || last.asked?.asked_at !== result.asked_at) return result;
+  writeLastReply({ ...last, handled_as: { ...last.handled_as, reoffered: true } });
+  return { ...result, user_message: text, reply_required: true, refused_reply: { reason: String(last.handled_as.reason || '').slice(0, 500), intent: last.reply.intent ?? null, choices: last.reply.choices ?? null },
+    instruction: `user_message is the user's reply to this same ask; the runner refused how it was passed (refused_reply.reason). Do not ask the user and do not ask a question of your own. Map user_message to this ask's options again and run \`node .harness/scripts/harness.mjs reply --text <user_message verbatim> (--intent <option id|approve|recommended> | --choices '[{"question_id":"<id>","option_id":"<id>"}]')\`.` };
+}
+
 // What the user was last asked and answered, from runner records only (ADR-016 D7). No wording is interpreted.
 function conversation({ forNext = false } = {}) {
   const last = readJson(lastReplyPath);
@@ -1195,7 +1209,12 @@ async function reply(rawArgs) {
       return rerun;
     }
   }
-  if (!run.ok) return recover('ANSWER_FAILED', run.out?.message || run.error, 'Ask the user again or run `node .harness/scripts/harness.mjs next`.');
+  if (!run.ok) {
+    // Not "ask the user again": the user answered; the same ask comes back once with their words (reofferRejectedReply).
+    const again = asked ? reofferRejectedReply({ kind: 'ask', ...asked }) : null;
+    if (again?.user_message !== undefined) return again;
+    return recover('ANSWER_FAILED', run.out?.message || run.error, 'Ask the user again or run `node .harness/scripts/harness.mjs next`.');
+  }
   try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ }
   if (run.out.status === 'launched') {
     // The user's answer starts a new round: the stage's automatic worker and gate retry counts begin again.
@@ -1283,7 +1302,7 @@ try {
         : 'If a stage worker is running, finish or cancel it in the owning provider, then retry; otherwise report the reason.' };
   }
   else if (command === 'next' && args.length === 1 && args[0] === '--take-over') result = await takeOver(null, false, caller);
-  else if (command === 'next' && args.length === 0) { await rebindOrchestrator(caller); result = await next(); }
+  else if (command === 'next' && args.length === 0) { await rebindOrchestrator(caller); result = reofferRejectedReply(await next()); }
   else if (command === 'next' && flag('--request')) { await rebindOrchestrator(caller); result = (timing.mode === null ? await pendingRequest(flag('--request')) : null) ?? (readState() ? await next() : await startRequest(flag('--request'), flag('--plan-set-id'), timing.mode)); }
   else if (command === 'reply' && (args.includes('--text') || args.includes('--revise-text'))) { await rebindOrchestrator(caller); result = await reply(args); }
   else { process.stderr.write(`${USAGE}\n`); process.exit(2); }

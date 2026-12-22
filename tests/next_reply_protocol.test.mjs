@@ -512,6 +512,25 @@ test('a question makes next ask, and a recommended reply spawns the same stage a
   assert.notEqual(again.execution_id, first.execution_id);
 });
 
+test('a refused reply comes back once with the user\'s words to map again, not as a fresh ask', async (t) => {
+  const { workspace, submitStage, specPath } = await consumerWorkflow(t, REQUEST);
+  const first = harness(workspace, ['next']);
+  assert.equal(bindAs(workspace, first.execution_id).status, 0);
+  const question = withScopeEffect(withDecisionContext({ question_id: 'q1', title: '삭제 범위는 어디까지인가요?', options: [{ id: 'a', label: '전체', consequence: '전체 결과', evidence: [] }, { id: 'b', label: '일부', consequence: '일부 결과', evidence: [] }], recommended_option_id: 'a', rationale: '요구가 그렇게 말한다', decision_kind: null }));
+  await submitStage({ stage: first.stage_id, started: first }, { status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '질문 1건', files: { [specPath('stakeholder-analysis.md')]: stakeholderAnalysisDocument(REQUEST) }, questions: [question] });
+  assert.equal(harness(workspace, ['next']).kind, 'ask');
+  await codexUserPrompt(workspace, '추천대로', { prefix: '' });
+  // The refused reply returns the same ask with the user's words; it is not a recover that sends the orchestrator to ask again.
+  const reoffered = harness(workspace, ['reply', '--text', '추천대로', '--intent', 'ui_apply']);
+  assert.equal(reoffered.kind, 'ask', JSON.stringify(reoffered).slice(0, 600));
+  assert.equal(reoffered.user_message, '추천대로');
+  assert.equal(reoffered.reply_required, true);
+  assert.match(reoffered.refused_reply.reason, /ANSWER_REFUSED/);
+  assert.match(reoffered.instruction, /do not ask a question of your own/);
+  assert.equal(harness(workspace, ['next']).user_message, undefined, 'offered once');
+  assert.equal(harness(workspace, ['reply', '--text', '추천대로', '--intent', 'recommended']).kind, 'spawn');
+});
+
 // E2E 2026-12-08 finding 2: a fresh session hands the user's answer to `next --request`; an exact option label is the reply.
 test('next --request with an exact option label of a single-question ask records that reply', async (t) => {
   const { workspace, submitStage, specPath } = await consumerWorkflow(t, REQUEST);
