@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { E2E_TICKET_ID, e2eScenariosPath, ownerTicketsForScenario, readE2EScenarios } from './e2e-scenarios.mjs';
+import { TICKET_BATCH_LIMIT } from './ticket-batch.mjs';
 import { addendumDue } from './e2e-addendum.mjs';
 import { lastTicketApproved } from './last-ticket-completion.mjs';
 
@@ -39,6 +40,7 @@ function latestFailure(root) {
 export function recordE2EConfirmation(root, planSetId) { write(join(root, CONFIRMED), { plan_set_id: planSetId, target_commit: head(root), at: new Date().toISOString() }); }
 // The user chose retry at E2E_BLOCKED: the next route launches a fresh e2e-test run instead of re-evaluating the blocked result.
 export function markE2ERetry(root, planSetId) { write(join(root, RETRY), { plan_set_id: planSetId, at: new Date().toISOString() }); }
+export function countE2ERound(root, planSetId) { const all = read(join(root, ROUNDS)) || {}, key = `e2e:${planSetId}`; write(join(root, ROUNDS), { ...all, [key]: (all[key] || 0) + 1 }); }
 export function resetE2ERounds(root, planSetId) { const all = read(join(root, ROUNDS)) || {}; delete all[`e2e:${planSetId}`]; write(join(root, ROUNDS), all); }
 
 export async function finalE2ERoute({ root, state, planSetId, deps = {} }) {
@@ -87,7 +89,7 @@ function launchRequest({ root, planSetId, doc, state, target, tactical, deps }) 
   return { kind: 'launch', stage: 'e2e-test', args: ['--e2e-request', rel, ...(retried ? ['--feedback', RETRY_FEEDBACK] : [])] };
 }
 
-function evaluate({ root, planSetId, doc, e2e }) {
+function evaluate({ root, planSetId, doc, e2e, deps = {} }) {
   if (e2e?.status === 'completed' && e2e.code === 'OK') return { kind: 'proceed' };
   const failure = latestFailure(root);
   const evidence = JSON.stringify(failure?.json ?? e2e?.result ?? e2e ?? {}).slice(0, 4000);
@@ -98,16 +100,66 @@ function evaluate({ root, planSetId, doc, e2e }) {
   const plans = plansOf(root, planSetId);
   const tickets = (deps0(root, planSetId));
   const owners = new Set();
+  const product = [];
   for (const f of failing) {
     const id = f.scenario_id || f.id;
     if (f.test_defect === true || f.classification === 'test_defect' || f.owner === E2E_TICKET_ID) owners.add(E2E_TICKET_ID);
-    else for (const o of ownerTicketsForScenario(doc, id, plans, tickets)) owners.add(o);
+    else product.push(f);
+  }
+  if (product.length) {
+    const log = (deps.commitLog || commitLog)(root, planSetId);
+    const suspects = suspectPaths(root, product, deps);
+    const byPath = suspects.length ? ticketsTouching(log, suspects) : [];
+    if (byPath.length) for (const o of byPath.slice(0, TICKET_BATCH_LIMIT)) owners.add(o);
+    else {
+      const mapped = new Set();
+      for (const f of product) for (const o of ownerTicketsForScenario(doc, f.scenario_id || f.id, plans, tickets)) mapped.add(o);
+      for (const o of recentFirst(log, [...mapped]).slice(0, TICKET_BATCH_LIMIT)) owners.add(o);
+    }
   }
   if (!owners.size) owners.add(E2E_TICKET_ID);
   const rounds = read(join(root, ROUNDS)) || {}, key = `e2e:${planSetId}`, count = (rounds[key] || 0) + 1;
   if (count > MAX_E2E_ROUNDS) return ask(E2E_FAILED, `최종 E2E가 ${MAX_E2E_ROUNDS}번 보정한 뒤에도 실패했습니다. 실패 시나리오: ${failing.map((f) => f.scenario_id || f.id).join(', ')}. 다시 시도할까요, 중단할까요?`, ['retry', 'stop'], { plan_set_id: planSetId, evidence });
-  write(join(root, ROUNDS), { ...rounds, [key]: count });
+  // The round is counted by the runner only after the correction actually starts (countE2ERound), never per evaluation.
   const feedback = `${evidence}\nfailure.json: ${failure.path}`.slice(0, 4000 + 200);
-  return { kind: 'launch', stage: 'tactical-code', args: ['--plan', [...owners].join(','), '--feedback', feedback] };
+  return { kind: 'launch', stage: 'tactical-code', args: ['--plan', [...owners].join(','), '--feedback', feedback], round: true };
 }
 function deps0(root, planSetId) { return read(join(root, 'docs/plans', planSetId, 'tickets.json')); }
+
+// Commits of this plan set, newest first: { ids, files } from `tactical-code: <plan set>/<id>[,<id>]` subjects.
+function commitLog(root, planSetId) {
+  try {
+    const prefix = `tactical-code: ${planSetId}/`;
+    const out = execFileSync('git', ['log', '--name-only', '--format=%x01%s', '--fixed-strings', `--grep=${prefix}`], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    return out.split('\x01').filter(Boolean).map((entry) => {
+      const [subject, ...files] = entry.split('\n').filter(Boolean);
+      return subject.startsWith(prefix) ? { ids: subject.slice(prefix.length).split(',').map((id) => id.trim()).filter(Boolean), files } : null;
+    }).filter(Boolean);
+  } catch { return []; }
+}
+const trackedFiles = (root) => { try { return execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\n').filter(Boolean); } catch { return []; } };
+// (a) suspect_paths the runner recorded; (b) otherwise identifiers in the observed text that equal a tracked file's basename.
+function suspectPaths(root, failing, deps) {
+  const recorded = failing.flatMap((f) => (Array.isArray(f.suspect_paths) ? f.suspect_paths.filter((p) => typeof p === 'string' && p) : []));
+  if (recorded.length) return [...new Set(recorded.map((p) => p.replace(/^\.\//, '')))];
+  const text = failing.map((f) => [f.observed, f.evidence, f.detail].map((v) => (typeof v === 'string' ? v : v == null ? '' : JSON.stringify(v))).join('\n')).join('\n');
+  const words = new Set(text.match(/[A-Za-z_][A-Za-z0-9_]+/g) || []);
+  const found = [];
+  for (const file of (deps.trackedFiles || trackedFiles)(root)) {
+    const base = file.split('/').pop().replace(/\.[^.]*$/, '');
+    if (base.length >= 2 && words.has(base)) found.push(file);
+  }
+  return found;
+}
+function ticketsTouching(log, paths) {
+  // Each suspect path's newest ticket first, so a cap never drops one of the files; then the rest, newest first.
+  const set = new Set(paths), out = [];
+  const add = (c) => { for (const id of c.ids) if (id !== E2E_TICKET_ID && !out.includes(id)) out.push(id); };
+  for (const path of paths) { const c = log.find((entry) => entry.files.includes(path)); if (c) add(c); }
+  for (const c of log) if (c.files.some((f) => set.has(f))) add(c);
+  return out;
+}
+function recentFirst(log, ids) {
+  const rank = (id) => { const i = log.findIndex((c) => c.ids.includes(id)); return i < 0 ? Infinity : i; };
+  return [...ids].sort((a, b) => rank(a) - rank(b));
+}

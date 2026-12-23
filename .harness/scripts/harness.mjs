@@ -21,7 +21,7 @@ import { keptLateGapDecision, lateQuestionsWorkerFeedback, verifiedLateGapQuesti
 import { highGapRefs } from '../src/workflow/requirements-document-gate.mjs';
 import { incompleteRetryDecision, normalizeIncompleteRecord } from '../src/workflow/incomplete-retry.mjs';
 import { clearDeferredGaps, planOfExecution, recordDeferredGap, readDeferredGaps } from '../src/workflow/deferred-design-gaps.mjs';
-import { E2E_CONFIRM, E2E_FAILED, finalE2ERoute, markE2ERetry, recordE2EConfirmation, resetE2ERounds } from '../src/workflow/final-e2e-route.mjs';
+import { E2E_CONFIRM, E2E_FAILED, countE2ERound, finalE2ERoute, markE2ERetry, recordE2EConfirmation, resetE2ERounds } from '../src/workflow/final-e2e-route.mjs';
 import { describeReopenAsk, ownerStageChoices } from '../src/workflow/stage-reopen.mjs';
 import { nextReadyTicketForRunner } from '../src/workflow/tickets-json.mjs';
 import { FRONTEND_DESIGN_OWNER, awaitsFrontendDesign, frontendDesignCompleted } from '../src/workflow/frontend-design-handoff.mjs';
@@ -930,7 +930,7 @@ async function next() {
     if (e2e?.kind === 'ask') { const { kind, ...pendingAsk } = e2e; return ask(pendingAsk); }
     if (e2e?.kind === 'addendum') return launchE2EAddendum(e2e.planSetId);
     if (e2e?.kind === 'recover') return recover(e2e.code, e2e.why, e2e.next);
-    if (e2e?.kind === 'launch') return launch(e2e.stage, e2e.args);
+    if (e2e?.kind === 'launch') { const started = launch(e2e.stage, e2e.args); if (e2e.round && started?.kind === 'spawn') countE2ERound(root, planSet); return started; }
   }
   if ((stageId === 'tactical-code' || stageId === 'e2e-test') && isCurrentStage(entry)) {
     const completion = await completeLastTicket({ root, state: { ...state, current_stage: 'tactical-code' }, pending: readJson(pendingPath), ask, recover, resolveCommandContext });

@@ -646,7 +646,15 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   const reopensCompletedWork = contractRevalidation || addendumResume || userRevision && target?.result_ref
     && (requirementsRevision && !(last?.code === 'ENVIRONMENT_UNAVAILABLE' || last?.code === 'DEPENDENCY_INCOMPLETE')
       || target.status === 'completed' && target.code === 'OK' && (last?.status === 'completed' && last.code === 'OK' || last?.status === 'waiting' && lastStage !== stageId || blockedByEarlierFlowStage || Boolean(outOfWorkflowStage) || failedTicketDesignRevision || last?.status === 'failed' && lastStage !== stageId || stageId === 'implement-wrapper' && lastStage === 'e2e-test' && ['failed', 'blocked', 'waiting'].includes(last?.status)));
-  const incompleteTicketRetry = stageId === 'tactical-code' && lastStage === stageId && last?.status === 'waiting' && last.code === 'IMPLEMENTATION_REVISION_REQUIRED';
+  // A final E2E (plan-approved request, no implement-wrapper) that finds a product defect returns to tactical-code, never implement-wrapper.
+  let finalE2eCorrection = false;
+  if (stageId === 'tactical-code' && lastStage === 'e2e-test' && last?.status === 'waiting' && last.code === 'IMPLEMENTATION_REVISION_REQUIRED' && last.result_ref
+      && !state.stages?.['implement-wrapper'] && feedback) {
+    const e2eInput = await readExecutionInput({ root, execution_id: last.execution_id });
+    finalE2eCorrection = e2eInput.input_refs.some((ref) => ref.kind === 'approved_e2e_request' && ref.base === 'session' && /(^|\/)final-[^/]+\.json$/.test(ref.path));
+    if (finalE2eCorrection) input_refs.push({ base: 'session', path: last.result_ref, kind: 'e2e_failure_result' });
+  }
+  const incompleteTicketRetry = finalE2eCorrection || stageId === 'tactical-code' && lastStage === stageId && last?.status === 'waiting' && last.code === 'IMPLEMENTATION_REVISION_REQUIRED';
   const quickFixEscalation = stageId === PRE_SPEC_STAGES[0] && isQuickFixRequest(prepared.scope) && quickFixNeedsFullFlow(lastStage, last);
   if (quickFixEscalation) input_refs.push({ base: 'session', path: last.result_ref, kind: 'quick_fix_scope_assessment' });
   if (!quickFixEscalation && !reopenPlan && !frontendDesignHandoff && !deferredFrontend && !frontendCorrection && !reopensCompletedWork && !standaloneE2eRetry && !incompleteTicketRetry && last && (lastStage !== stageId || Object.hasOwn(REVISION_TARGETS, last.code) && revisionAllowed(lastStage, last.code))) {

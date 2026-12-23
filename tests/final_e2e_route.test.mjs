@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { finalE2ERoute, markE2ERetry } from '../.harness/src/workflow/final-e2e-route.mjs';
+import { countE2ERound, finalE2ERoute, markE2ERetry } from '../.harness/src/workflow/final-e2e-route.mjs';
 
 const doc = { schema_version: 1, environment: { profile_id: 'p1', services: ['web'] }, scenarios: [
   { id: 'E2E-1', title: 't', actor: 'a', requirement_ids: ['REQ-1'], budget: { timeout_ms: 1000 } },
@@ -46,7 +46,7 @@ test('a passing e2e-test proceeds to completion', async () => {
   assert.deepEqual(await f.route(onE2E(f.state, { status: 'completed', code: 'OK' })), { kind: 'proceed' });
 });
 
-test('a failure relaunches the owner tickets with feedback and counts the round; the 4th asks', async () => {
+test('a failure relaunches the owner tickets with feedback; rounds count only started corrections; the 4th asks', async () => {
   const f = await fixture();
   await f.route();
   await fail(f.root, { failures: [{ scenario_id: 'E2E-2', status: 'fail', detail: 'boom' }] });
@@ -54,8 +54,10 @@ test('a failure relaunches the owner tickets with feedback and counts the round;
   const out = await f.route(s);
   assert.equal(out.stage, 'tactical-code'); assert.deepEqual(out.args.slice(0, 2), ['--plan', 'T-2']);
   assert.match(out.args[3], /boom[\s\S]*runtime\/e2e\/r1\/failure\.json/);
-  assert.equal(JSON.parse(await readFile(join(f.root, '.io/runtime/orchestrator/e2e-correction-rounds.json'), 'utf8'))['e2e:ps'], 1);
-  await f.route(s); await f.route(s);
+  assert.equal(out.round, true);
+  // Evaluating again without a started correction must not use up a round.
+  assert.equal((await f.route(s)).kind, 'launch');
+  for (let i = 0; i < 3; i += 1) countE2ERound(f.root, 'ps');
   const fourth = await f.route(s);
   assert.equal(fourth.kind, 'ask'); assert.deepEqual(fourth.choices, ['retry', 'stop']);
 });
@@ -103,4 +105,40 @@ test('missing scenarios stop with a recover instead of completing', async () => 
   const f = await fixture({ scenarios: null });
   const out = await f.route();
   assert.equal(out.kind, 'recover'); assert.equal(out.code, 'E2E_SCENARIOS_MISSING');
+});
+
+async function commitTickets(f, files) {
+  for (const [ids, file] of files) {
+    await mkdir(join(f.root, 'src'), { recursive: true });
+    await writeFile(join(f.root, file), `${ids}\n`);
+    f.git('add', '-A'); f.git('commit', '-qm', `tactical-code: ps/${ids}`);
+  }
+}
+async function failRoute(f, failure) {
+  await f.route();
+  await fail(f.root, { failures: [failure] });
+  return f.route(onE2E(f.state, { status: 'completed', code: 'FAILED' }));
+}
+
+test('owners come from the tickets whose commits touched the files named in the observation', async () => {
+  const f = await fixture();
+  await commitTickets(f, [['T-1', 'src/FooConfig.java'], ['T-2', 'src/BarConfig.java'], ['T-3', 'src/Other.java'], ['T-4', 'src/More.java']]);
+  const out = await failRoute(f, { scenario_id: 'E2E-1', status: 'fail', observed: 'duplicate bean FooConfig and BarConfig' });
+  assert.deepEqual(out.args[1].split(',').sort(), ['T-1', 'T-2']);
+});
+
+test('suspect_paths take precedence and the owners are capped', async () => {
+  const f = await fixture();
+  await commitTickets(f, [['T-1', 'src/FooConfig.java'], ['T-2', 'src/BarConfig.java'], ['T-3', 'src/Other.java']]);
+  const out = await failRoute(f, { scenario_id: 'E2E-1', status: 'fail', observed: 'Other', suspect_paths: ['src/FooConfig.java'] });
+  assert.equal(out.args[1], 'T-1');
+});
+
+test('requirement-mapped owners are capped at the batch limit, most recent first', async () => {
+  const many = { ...doc, scenarios: [{ ...doc.scenarios[0], requirement_ids: ['REQ-1'] }] };
+  const f = await fixture({ scenarios: many });
+  for (const n of [3, 4, 5, 6, 7]) await writeFile(join(f.root, `docs/plans/ps/T-${n}.md`), '## 소유 규칙과 검증\nREQ-1\n');
+  await commitTickets(f, [['T-1', 'src/a.txt'], ['T-3', 'src/b.txt'], ['T-4', 'src/c.txt'], ['T-5', 'src/d.txt'], ['T-6', 'src/e.txt']]);
+  const out = await failRoute(f, { scenario_id: 'E2E-1', status: 'fail', observed: 'app down' });
+  assert.deepEqual(out.args[1].split(','), ['T-6', 'T-5', 'T-4']);
 });
