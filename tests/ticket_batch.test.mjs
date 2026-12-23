@@ -189,3 +189,17 @@ test('a method another ticket names, or one this change removed, does not hold u
   for (const owner of ['other', 'a']) assert.equal(integrateTicketWorktree(root, a, { names: { commitTurn: owner } }).status, 'unfinished', owner);
   assert.equal(integrateTicketWorktree(root, a, { names: { commitTurn: 'later' } }).status, 'integrated');
 });
+
+test('a completed ticket with an empty receipt is committed only when an earlier tactical-code commit holds it', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'ticket-batch-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
+  git('init', '-q'); git('config', 'user.email', 'a@b'); git('config', 'user.name', 'a');
+  await writeFile(join(root, 'f.txt'), 'x\n'); git('add', '-A'); git('commit', '-qm', 'base');
+  const dir = join(root, '.io/ticket-receipts/ps1'); await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, 'A.json'), JSON.stringify({ paths: [] }));
+  assert.deepEqual(uncommittedBatchPlans(root, 'ps1', ['A', 'B'], []), ['A', 'B']);
+  git('commit', '-q', '--allow-empty', '-m', 'tactical-code: ps1/A,C');
+  assert.deepEqual(uncommittedBatchPlans(root, 'ps1', ['A', 'B'], []), ['B'], 'B has no receipt');
+  assert.deepEqual(uncommittedBatchPlans(root, 'ps2', ['A'], []), ['A']);
+});

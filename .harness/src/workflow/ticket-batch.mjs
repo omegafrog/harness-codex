@@ -67,9 +67,15 @@ export function removeTicketWorktrees(root, executionId = null, { keepDirty = fa
 
 // The completed tickets whose integrated changes the commit request does not fully carry.
 export function uncommittedBatchPlans(root, planSetId, planIds, requested = []) {
+  let subjects;
+  const committedEarlier = (planId) => {
+    subjects ??= git(root, ['log', '--format=%s', '--fixed-strings', `--grep=tactical-code: ${planSetId}/`]).split('\n').filter((subject) => subject.startsWith(`tactical-code: ${planSetId}/`));
+    return subjects.some((subject) => subject.split(/[/,\s]+/).includes(planId));
+  };
   return planIds.filter((planId) => {
     const paths = receiptPaths(root, planSetId, planId);
     if (!paths) return true;
+    if (!paths.length) return !committedEarlier(planId);
     const changed = paths.filter((path) => git(root, ['--literal-pathspecs', 'status', '--porcelain', '--untracked-files=all', '--', path]));
     return !changed.length || changed.some((path) => !requested.some((item) => path === item || path.startsWith(`${item.replace(/\/$/, '')}/`)));
   });
