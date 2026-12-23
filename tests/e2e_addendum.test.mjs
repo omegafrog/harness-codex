@@ -176,3 +176,66 @@ test('after addendum publication only e2e is ready and tactical order allows tac
   const violation = tacticalImplementationOrderViolation(stages, 'tactical-code');
   assert.ok(!/cannot start before the plan set is published/.test(violation ?? ''), String(violation));
 });
+
+// ---- REAL path: harness.mjs next as a subprocess in a consumer workspace ----
+import { spawnSync } from 'node:child_process';
+import { TACTICAL_DESIGN_STAGES } from '../.harness/src/workflow/worktree-stages.mjs';
+import { consumerWorkflow } from './support/consumer-workflow.mjs';
+const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(CLAUDE|CODEX_THREAD_ID|CODEX_SESSION_ID|HARNESS_PROVIDER_ID|HARNESS_STAGE_EXECUTION_ID)/.test(key)));
+import { readFileSync } from 'node:fs';
+const orchestratorOf = (workspace) => { const raw = JSON.parse(readFileSync(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8')); return (raw.state || raw).orchestrator_session_id; };
+const runNext = (workspace) => {
+  const run = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness.mjs'), 'next'], { cwd: workspace, encoding: 'utf8', env: { ...cleanEnv, CODEX_THREAD_ID: orchestratorOf(workspace) } });
+  return { status: run.status, out: run.stdout, err: run.stderr };
+};
+async function completedConsumer(t) {
+  const flow = await consumerWorkflow(t, '게시글 삭제 기능을 추가해줘');
+  const { workspace, planSetId, treeGit } = flow;
+  const dir = join(workspace, 'docs/plans', planSetId);
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, 'tickets.json'), JSON.stringify(tickets));
+  await writeFile(join(dir, 'T-1.md'), 'one\n'); await writeFile(join(dir, 'T-2.md'), 'two\n');
+  treeGit('add', '-A'); treeGit('commit', '-qm', 'plans');
+  const statePath = join(workspace, '.io/runtime/orchestrator/state.json');
+  const raw = JSON.parse(await readFile(statePath, 'utf8'));
+  const state = raw.state || raw;
+  const done = (id, extra = {}) => ({ status: 'completed', code: 'OK', execution_id: `seeded-${id}`, started_at: new Date(0).toISOString(), finished_at: new Date(1000).toISOString(), result_ref: `runtime/executions/seeded-${id}/result.json`, ...extra });
+  for (const id of [...new Set([...Object.keys(state.stages), ...TACTICAL_DESIGN_STAGES, 'workflow-compose', 'interface'])].filter((id) => !['to-ticket', 'tactical-code'].includes(id))) state.stages[id] = state.stages[id]?.status === 'completed' ? state.stages[id] : done(id);
+  state.stages['to-ticket'] = done('to-ticket', { started_at: new Date(2000).toISOString(), finished_at: new Date(3000).toISOString(), publication: { status: 'completed', to_ticket_execution_id: 'seeded-to-ticket' } });
+  state.stages['tactical-code'] = done('tactical-code', { started_at: new Date(4000).toISOString(), finished_at: new Date(5000).toISOString() });
+  for (const entry of Object.values(state.stages)) if (entry?.execution_id?.startsWith('seeded-')) { const out = join(workspace, '.io/runtime/executions', entry.execution_id); await mkdir(out, { recursive: true }); await writeFile(join(out, 'result.json'), JSON.stringify({ artifacts: [], decisions: [], questions: [] }) + '\n'); }
+  state.status = 'completed'; state.current_stage = 'tactical-code';
+  await writeFile(statePath, JSON.stringify(raw, null, 2) + '\n');
+  return { ...flow, statePath, state, raw };
+}
+
+test('REAL: next on a completed workflow launches an addendum to-ticket without staling anything', async (t) => {
+  const f = await completedConsumer(t);
+  const before = JSON.stringify(f.state.stages['tactical-code']);
+  const run = runNext(f.workspace);
+  const step = JSON.parse(run.out || 'null');
+  assert.ok(step, run.err || run.out);
+  assert.equal(step.kind, "spawn", run.out.slice(0, 600) + run.err.slice(0, 1500));
+  assert.equal(step.stage_id ?? step.stage, 'to-ticket', run.out.slice(0, 600));
+  assert.equal(JSON.parse(await readFile(join(f.workspace, '.io/runtime/orchestrator/e2e-addendum.json'), 'utf8')).plan_set_id, f.planSetId);
+  const after = JSON.parse(await readFile(f.statePath, 'utf8')); const st = after.state || after;
+  assert.equal(JSON.stringify(st.stages['tactical-code']), before);
+  assert.ok(Object.values(st.stages).every((entry) => !entry?.stale));
+  const inputs = spawnSync('grep', ['-rl', 'e2e_addendum', join(f.workspace, '..', '..')], { encoding: 'utf8' }).stdout;
+  assert.match(inputs, /input\.json/, run.out.slice(0, 900));
+});
+
+test('REAL: the stuck reopened state launches the addendum to-ticket instead of approving the old result', async (t) => {
+  const f = await completedConsumer(t);
+  runNext(f.workspace); // reopens and writes the marker
+  const raw = JSON.parse(await readFile(f.statePath, 'utf8')); const st = raw.state || raw;
+  st.stages['to-ticket'] = { ...f.state.stages['to-ticket'], publication: { ...f.state.stages['to-ticket'].publication, addendum: st.stages['to-ticket'].publication?.addendum } }; st.status = 'running'; st.current_stage = 'to-ticket';
+  await writeFile(f.statePath, JSON.stringify(raw, null, 2) + '\n');
+  const run = runNext(f.workspace);
+  const step = JSON.parse(run.out || 'null');
+  assert.ok(step, run.err || run.out);
+  assert.equal(step.kind, "spawn", run.out.slice(0, 600) + run.err.slice(0, 1500));
+  assert.match(spawnSync('grep', ['-rl', 'e2e_addendum', join(f.workspace, '..', '..'), '--include=input.json'], { encoding: 'utf8' }).stdout, /input\.json/);
+  const final = JSON.parse(await readFile(f.statePath, 'utf8')); const fs = final.state || final;
+  assert.ok(Object.values(fs.stages).every((entry) => !entry?.stale));
+});

@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PRE_SPEC_STAGES, canonicalStageId, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES, designApprovalTarget, isCurrentStage, legacyMergedStages, mergedStageId } from '../src/workflow/worktree-stages.mjs';
-import { addendumDue, addendumFeedback, reopenForAddendum } from '../src/workflow/e2e-addendum.mjs';
+import { addendumDue, addendumResumable, reopenForAddendum } from '../src/workflow/e2e-addendum.mjs';
 import { publicationDone, publishAfterApproval } from '../src/workflow/runner-publication.mjs';
 import { resolveCommandContext } from '../src/workflow/cli-context.mjs';
 import { recheckRequirementsBeforeApproval, requirementsDefaults, requirementsRecheckFeedback } from '../src/workflow/requirements-document-gate.mjs';
@@ -141,7 +141,7 @@ const REVALIDATION_FEEDBACK = 'The design-freeze check found that the independen
 // E2E addendum: reopen through the event log, then launch to-ticket with the marker the stage input reads.
 async function launchE2EAddendum(planSetId) {
   await reopenForAddendum({ root, planSetId });
-  return launch('to-ticket', ['--feedback', addendumFeedback(planSetId)]);
+  return launch('to-ticket', ['--e2e-addendum', 'true']);
 }
 
 function launch(stageId, extra = []) {
@@ -681,6 +681,8 @@ async function next() {
     if (pending?.code === WORKTREE_CHOICE) return { kind: 'ask', ...pending };
     return recover('NO_WORKFLOW', `${statePath} does not exist.`, 'Run `node .harness/scripts/harness.mjs next --request <the user\'s verbatim request>`.');
   }
+  // Resume a reopened addendum whose to-ticket launch never started: the old completed result is the base, not a result to approve.
+  if (addendumResumable({ root, state })) return launch('to-ticket', ['--e2e-addendum', 'true']);
   if (state.status === 'completed') {
     let planSet = null;
     try { planSet = resolveCommandContext({ root }).plan_set_id; } catch { /* not a linked worktree */ }

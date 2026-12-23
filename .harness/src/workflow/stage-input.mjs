@@ -107,7 +107,7 @@ async function visualReviewCoversImplementation({ root, reviewInput, planId, imp
   return false;
 }
 import { revisionAllowed } from './revision-codes.mjs';
-import { readAddendum } from './e2e-addendum.mjs';
+import { readAddendum, addendumFeedback, addendumLaunchAllowed } from './e2e-addendum.mjs';
 const REVISION_TARGETS = { SPEC_REVISION_REQUIRED: 'requirements', PLAN_REVISION_REQUIRED: 'to-ticket', IMPLEMENTATION_REVISION_REQUIRED: 'implement-wrapper' };
 
 // The recorded requirement id diff is a one-time note: it counts only while no run of the stage has started since it was recorded.
@@ -429,7 +429,7 @@ async function queueRunningAnswers(session, executionId, answer) {
   } finally { await rm(lock, { recursive: true }); }
 }
 
-export async function prepareStageInput({ root, session, worktreeRef = null, workflowRef, stageId, codexSessionId, orchestratorSession = null, answer = null, feedback = null, reviewAdmissionRef = null, publicationApproved = false, requirementsApproved = false, designApproved = false, restart = false, userRevision = false, revisionDirectives = null, planId = null, repairReceipt = null, approvalAnswer = null, e2eRequest = null, testDefectFailure = null, reopenFor = null, allowRepeatedReopen = false, requestedStageBinding = null }) {
+export async function prepareStageInput({ root, session, worktreeRef = null, workflowRef, stageId, codexSessionId, orchestratorSession = null, answer = null, feedback = null, reviewAdmissionRef = null, publicationApproved = false, requirementsApproved = false, designApproved = false, restart = false, userRevision = false, revisionDirectives = null, planId = null, repairReceipt = null, approvalAnswer = null, e2eRequest = null, testDefectFailure = null, reopenFor = null, allowRepeatedReopen = false, requestedStageBinding = null, e2eAddendum = false }) {
   if (stageId === 'e2e-test' && !e2eRequest) throw new Error('E2E stage requires an approved request');
   if (stageId !== 'e2e-test' && e2eRequest) throw new Error('E2E request applies only to e2e-test');
   if (userRevision && (feedback === null || !USER_REVISION_STAGES.has(stageId))) throw new Error('User revision requires feedback for a requirements revision stage, a tactical design stage, a pre-publication tactical implementation stage, to-ticket or implement-wrapper');
@@ -485,7 +485,9 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     }
   }
   // A stage marked stale by a rewind is re-run with a note that its upstream changed.
-  const staleMark = reopenPlan || restart || userRevision ? null : state.stages?.[stageId]?.stale ?? null;
+  // Runner-owned E2E addendum launch: continues the completed to-ticket from its own result. It is not a user revision and marks nothing stale.
+  const addendumResume = e2eAddendum && await addendumLaunchAllowed({ root, state, stageId, feedback, answer, restart, userRevision, reopenFor, planId });
+  const staleMark = reopenPlan || restart || userRevision || addendumResume ? null : state.stages?.[stageId]?.stale ?? null;
   if (staleMark && answer !== null) throw new Error('Invalid, duplicate, or stale answer: relaunch the stage to revalidate its previous questions');
   // A revision wait (`*_REVISION_REQUIRED`) that finished before the upstream re-run marked this stage stale was superseded by
   // that re-run: the stage starts over from the current upstream instead of being fed the runner's own stale note as user feedback.
@@ -641,7 +643,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       failedTicketDesignRevision = true;
     }
   }
-  const reopensCompletedWork = contractRevalidation || userRevision && target?.result_ref
+  const reopensCompletedWork = contractRevalidation || addendumResume || userRevision && target?.result_ref
     && (requirementsRevision && !(last?.code === 'ENVIRONMENT_UNAVAILABLE' || last?.code === 'DEPENDENCY_INCOMPLETE')
       || target.status === 'completed' && target.code === 'OK' && (last?.status === 'completed' && last.code === 'OK' || last?.status === 'waiting' && lastStage !== stageId || blockedByEarlierFlowStage || Boolean(outOfWorkflowStage) || failedTicketDesignRevision || last?.status === 'failed' && lastStage !== stageId || stageId === 'implement-wrapper' && lastStage === 'e2e-test' && ['failed', 'blocked', 'waiting'].includes(last?.status)));
   const incompleteTicketRetry = stageId === 'tactical-code' && lastStage === stageId && last?.status === 'waiting' && last.code === 'IMPLEMENTATION_REVISION_REQUIRED';
@@ -874,7 +876,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     // The runner relaunches a completed requirements stage whose document fails the current rules (recheck before approval).
     const requirementsRecheck = stageId === 'requirements' && previous?.status === 'completed' && previous.result_ref && !(await recheckRequirementsBeforeApproval({ root, state })).ok;
     const prerequisiteGapResume = stageId === 'tactical-code' && planId && previous?.status === 'completed' && previous.code === 'OK' && await isPrerequisiteGapResume({ root, planSetId: plan_set_id, planId });
-    if (!interrupted && !(requirementsRecheck || prerequisiteGapResume || reviewWaiting || revisionWaiting || userRevisionWaiting || crossStageRevision || standaloneE2eRetry || frontendCorrection || (previous?.status === 'blocked' && previous.result_ref))) throw new Error('Feedback requires a failed, cancelled, review, matching revision, blocked, or confirmed interrupted stage');
+    if (!interrupted && !(addendumResume || requirementsRecheck || prerequisiteGapResume || reviewWaiting || revisionWaiting || userRevisionWaiting || crossStageRevision || standaloneE2eRetry || frontendCorrection || (previous?.status === 'blocked' && previous.result_ref))) throw new Error('Feedback requires a failed, cancelled, review, matching revision, blocked, or confirmed interrupted stage');
     if (lostInput && !interrupted) throw lostInput;
     if (lostInput && PLAN_STAGES.has(stageId) && planId === null) throw new Error(`${lostInput.message}; pass --plan <ticket-id> to resume ${stageId}`);
     if (previousInput && (!matchesPriorStage(previousInput, stageId, stage.skill) || previousInput.workspace_root !== root || previousInput.session_directory !== taskSession || previousInput.context?.worktree_ref !== worktreeRef)) throw new Error('Feedback target does not match stage state');
@@ -882,7 +884,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       const previousSession = await resolveSkillSession(root, previous.result_session_directory || session);
       if (previousSession !== taskSession) throw new Error('Feedback target belongs to a different worktree session');
       const previousReturn = await readSkillSessionJson({ root, session_directory: taskSession, path: `${prefix}/return.json` });
-      await validateSkillReturn({ root, input: previousInput, envelope: previousReturn, reopening: Boolean(requirementsRecheck || userRevisionWaiting || (crossStageRevision && previous.status === 'completed' && previous.code === 'OK')) });
+      await validateSkillReturn({ root, input: previousInput, envelope: previousReturn, reopening: Boolean(addendumResume || requirementsRecheck || userRevisionWaiting || (crossStageRevision && previous.status === 'completed' && previous.code === 'OK')) });
       if (previousReturn.result_ref !== previous.result_ref || previousReturn.code !== previous.code || ((reviewWaiting || revisionWaiting) && previousReturn.status !== 'action_required')) throw new Error('Feedback target does not match stage state');
     }
     // E2E 2026-12-08 finding 12: every same-stage relaunch of a failed, cancelled or blocked execution (gate repair, unblock,

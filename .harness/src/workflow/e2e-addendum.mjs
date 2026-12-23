@@ -91,3 +91,27 @@ export async function addendumScopedReview({ root, planSetId }) {
   try { findings.push(...existingTicketsUnchanged({ root, planSetId, baseRef: marker.base_ref })); } catch (error) { findings.push(error.message); }
   return { status: findings.length ? 'blocked' : 'pass', reason: findings.length ? findings.join('; ') : 'e2e_addendum_review_current', violations: findings, carried: marker.existing_ticket_ids };
 }
+
+// Gate of the runner-owned `--e2e-addendum true` launch: only to-ticket, only while this plan set's marker exists, only on a
+// completed to-ticket result that predates the marker, and never together with answers, feedback, revisions or restarts.
+export async function addendumLaunchAllowed({ root, state, stageId, feedback = null, answer = null, restart = false, userRevision = false, reopenFor = null, planId = null }) {
+  const marker = readAddendum(root);
+  const entry = state?.stages?.['to-ticket'];
+  const refuse = (why) => { throw new Error(`E2E addendum launch refused: ${why}`); };
+  if (stageId !== 'to-ticket') refuse('it applies only to to-ticket');
+  if (feedback !== null || answer !== null || restart || userRevision || reopenFor !== null || planId !== null) refuse('it takes no feedback, answer, revision, restart, reopen or plan');
+  if (!marker?.plan_set_id) refuse('no addendum marker exists');
+  if (entry?.status !== 'completed' || entry.code !== 'OK' || !entry.result_ref) refuse('to-ticket is not completed');
+  if (entry.finished_at && marker.reopened_at && Date.parse(entry.finished_at) > Date.parse(marker.reopened_at)) refuse('to-ticket already ran for this addendum');
+  return true;
+}
+
+// The stuck state after reopenForAddendum: marker active, running at to-ticket, its completed result older than the marker.
+export function addendumResumable({ root, state }) {
+  const marker = readAddendum(root);
+  const entry = state?.stages?.['to-ticket'];
+  if (!marker?.plan_set_id || state?.status !== 'running' || state.current_stage !== 'to-ticket') return false;
+  if (entry?.status !== 'completed' || entry.code !== 'OK' || !entry.result_ref) return false;
+  if (existsSync(join(root, e2eScenariosPath(marker.plan_set_id)))) return false;
+  return !(entry.finished_at && marker.reopened_at && Date.parse(entry.finished_at) > Date.parse(marker.reopened_at));
+}
