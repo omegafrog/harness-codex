@@ -15,7 +15,7 @@ workflow 시작 시점과 현재 `HEAD`, branch, dirty status를 확인하고 �
 
 구현과 단위 검증에 필요한 환경은 프로젝트의 `EXEC.md`와 실제 빌드 설정을 확인하고 준비할 수 있는 부분을 직접 준비한다. 비밀값·승인처럼 사용자만 할 수 있는 작업이나 근거가 없어 결정할 수 없는 항목만 구체적인 이유와 필요한 조치를 전달한다. 테스트는 `context.known_test_commands`, `.harness/agents/EXEC.md`, 문서에 적힌 명령 순서로 시도한다. 전역 도구가 없는 것은 환경이 없는 것이 아니다. `.venv`·`node_modules`·빌드 wrapper와 의존성 선언을 찾아 준비한다. 실행한 테스트 명령과 결과는 모두 `result.test_runs`에 그대로 적는다. 시도한 명령이 모두 실행되지 않을 때만 각 오류를 적어 `blocked/ENVIRONMENT_UNAVAILABLE`을 반환한다. `.harness/agents/execution.json`은 명시적 사용자 흐름 E2E의 profile이므로 일반 구현·단위 검증을 위해 빈 파일을 만들거나 사용자에게 준비를 요구하지 않는다. E2E를 실제로 준비할 때는 해당 profile과 실행 조건을 검증한다.
 
-`.harness/agents/EXEC.md`의 E2E 실행 절(이미지·포트·readiness·정리)은 `e2e` ticket만 갱신할 수 있고, 다른 ticket은 이 파일을 바꾸지 않는다.
+`.harness/agents/EXEC.md`의 E2E 실행 절(이미지·포트·readiness·정리)은 `e2e` ticket만 갱신할 수 있고, 다른 ticket은 이 파일을 바꾸지 않는다. 실행 프로파일 `.harness/agents/execution.json`도 `e2e` ticket만 EXEC.md와 같은 방식으로 갱신한다.
 
 ## 구현
 

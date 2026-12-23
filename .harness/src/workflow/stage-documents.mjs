@@ -137,7 +137,7 @@ export function isStageDocumentTarget(skill, planSetId, path, { planIds = [] } =
   // interface (ADR-016 D3c) owns the union of its parts' documents.
   if (stageCovers(skill, 'tactical-technology') && (path === `${implementation}technology.md` || path === '.harness/agents/EXEC.md')) return true;
   if (['ui', 'api', 'data'].some((name) => stageCovers(skill, `tactical-${name}`) && path === `${implementation}${name}.md`)) return true;
-  if (skill === 'tactical-code' && path === '.harness/agents/EXEC.md' && planIds.includes('e2e')) return true;
+  if (skill === 'tactical-code' && (path === '.harness/agents/EXEC.md' || path === '.harness/agents/execution.json') && planIds.includes('e2e')) return true;
   if (skill === 'to-ticket') return path.startsWith(`docs/plans/${planSetId}/`);
   if (skill === 'sync-contracts') return path.startsWith('docs/contracts/');
   return false;

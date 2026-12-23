@@ -52,3 +52,10 @@ test('tactical-code may change EXEC.md only for the e2e ticket', async () => {
   assert.equal(isStageDocumentTarget('tactical-code', 'p', exec), false);
   assert.equal(isStageDocumentTarget('tactical-technology', 'p', exec), true);
 });
+
+test('tactical-code may change execution.json only for the e2e ticket', async () => {
+  const { isStageDocumentTarget } = await import('../.harness/src/workflow/stage-documents.mjs');
+  const path = '.harness/agents/execution.json';
+  assert.equal(isStageDocumentTarget('tactical-code', 'p', path, { planIds: ['e2e'] }), true);
+  assert.equal(isStageDocumentTarget('tactical-code', 'p', path, { planIds: ['T-01'] }), false);
+});

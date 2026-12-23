@@ -3,9 +3,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { countE2ERound, finalE2ERoute, markE2ERetry } from '../.harness/src/workflow/final-e2e-route.mjs';
+import { countE2ERound, finalE2ERoute, markE2EFix, markE2ERetry } from '../.harness/src/workflow/final-e2e-route.mjs';
 
 const doc = { schema_version: 1, environment: { profile_id: 'p1', services: ['web'] }, scenarios: [
   { id: 'E2E-1', title: 't', actor: 'a', requirement_ids: ['REQ-1'], budget: { timeout_ms: 1000 } },
@@ -82,7 +83,7 @@ test('a user retry after an environment block launches a fresh e2e-test run once
   await fail(f.root, { classification: 'environment', failures: [] });
   const blocked = onE2E(f.state, { status: 'blocked', code: 'BLOCKED' });
   assert.equal((await f.route(blocked)).code, 'E2E_BLOCKED');
-  assert.match((await f.route(blocked)).instruction, /harness\.mjs reply --text .* --intent <chosen option>.* retry, stop/, 'the ask names the exact reply command');
+  assert.match((await f.route(blocked)).instruction, /harness\.mjs reply --text .* --intent <chosen option>.* retry, fix, stop/, 'the ask names the exact reply command');
   markE2ERetry(f.root, 'ps');
   const out = await f.route(blocked);
   assert.equal(out.kind, 'launch'); assert.equal(out.stage, 'e2e-test');
@@ -152,4 +153,45 @@ test('a failure.json older than the current e2e run is ignored: blocked run asks
   await utimes(join(f.root, '.io/runtime/e2e/r1/failure.json'), old, old);
   const out = await f.route(onE2E(f.state, { status: 'blocked', code: 'ENVIRONMENT_UNAVAILABLE', started_at: new Date().toISOString() }));
   assert.equal(out.code, 'E2E_BLOCKED');
+});
+
+const blockedRoute = (f) => f.route(onE2E(f.state, { status: 'blocked', code: 'ENVIRONMENT_UNAVAILABLE' }));
+const withE2eTicket = (f) => writeFile(join(f.root, 'docs/plans/ps/e2e.md'), '## 소유 규칙과 검증\n');
+
+test('E2E_BLOCKED offers retry, fix and stop', async () => {
+  const f = await fixture();
+  await f.route();
+  const out = await blockedRoute(f);
+  assert.equal(out.code, 'E2E_BLOCKED');
+  assert.deepEqual(out.choices, ['retry', 'fix', 'stop']);
+});
+
+test('a fix marker sends the user words and the blocked evidence to the e2e ticket when nothing maps', async () => {
+  const f = await fixture();
+  await withE2eTicket(f);
+  await f.route();
+  markE2EFix(f.root, 'ps', 'redis 서비스를 프로파일에 추가해 주세요');
+  const out = await blockedRoute(f);
+  assert.deepEqual([out.kind, out.stage, out.round, out.args[1]], ['launch', 'tactical-code', true, 'e2e']);
+  assert.match(out.args[3], /redis 서비스/);
+  assert.equal(existsSync(join(f.root, '.io/runtime/orchestrator/e2e-fix.json')), false);
+});
+
+test('a product failure.json with suspect_paths and no failing scenario corrects instead of asking E2E_BLOCKED', async () => {
+  const f = await fixture();
+  await commitTickets(f, [['T-1', 'src/FooConfig.java']]);
+  await f.route();
+  await fail(f.root, { classification: 'product', failures: [], suspect_paths: ['src/FooConfig.java'] });
+  const out = await f.route(onE2E(f.state, { status: 'waiting', code: 'IMPLEMENTATION_REVISION_REQUIRED' }));
+  assert.deepEqual([out.kind, out.stage, out.args[1]], ['launch', 'tactical-code', 'T-1']);
+});
+
+test('an execution.json suspect maps to the e2e ticket', async () => {
+  const f = await fixture();
+  await withE2eTicket(f);
+  await commitTickets(f, [['T-1', 'src/FooConfig.java']]);
+  await f.route();
+  await fail(f.root, { classification: 'product', failures: [], suspect_paths: ['.harness/agents/execution.json'] });
+  const out = await f.route(onE2E(f.state, { status: 'waiting', code: 'IMPLEMENTATION_REVISION_REQUIRED' }));
+  assert.equal(out.args[1], 'e2e');
 });

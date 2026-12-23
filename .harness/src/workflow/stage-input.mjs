@@ -648,7 +648,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       || target.status === 'completed' && target.code === 'OK' && (last?.status === 'completed' && last.code === 'OK' || last?.status === 'waiting' && lastStage !== stageId || blockedByEarlierFlowStage || Boolean(outOfWorkflowStage) || failedTicketDesignRevision || last?.status === 'failed' && lastStage !== stageId || stageId === 'implement-wrapper' && lastStage === 'e2e-test' && ['failed', 'blocked', 'waiting'].includes(last?.status)));
   // A final E2E (plan-approved request, no implement-wrapper) that finds a product defect returns to tactical-code, never implement-wrapper.
   let finalE2eCorrection = false;
-  if (stageId === 'tactical-code' && lastStage === 'e2e-test' && last?.status === 'waiting' && last.code === 'IMPLEMENTATION_REVISION_REQUIRED' && last.result_ref
+  if (stageId === 'tactical-code' && lastStage === 'e2e-test' && (last?.status === 'waiting' && last.code === 'IMPLEMENTATION_REVISION_REQUIRED' || last?.status === 'blocked' && last.code === 'ENVIRONMENT_UNAVAILABLE') && last.result_ref
       && !state.stages?.['implement-wrapper'] && feedback) {
     const e2eInput = await readExecutionInput({ root, execution_id: last.execution_id });
     finalE2eCorrection = e2eInput.input_refs.some((ref) => ref.kind === 'approved_e2e_request' && ref.base === 'session' && /(^|\/)final-[^/]+\.json$/.test(ref.path));

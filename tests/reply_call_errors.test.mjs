@@ -29,6 +29,6 @@ test('a reply without the required intent returns the reason and the reply comma
   const run = spawnSync(process.execPath, [HARNESS, 'reply', '--text', '다시 시도'], { cwd: root, encoding: 'utf8' });
   const out = JSON.parse(run.stdout.trim().split('\n').pop());
   assert.equal(out.kind, 'recover');
-  assert.match(out.reason || '', /--intent run, retry or stop/);
-  assert.match(out.next, /harness\.mjs reply --text .*--intent <run\|retry\|stop>/);
+  assert.match(out.reason || '', /--intent run, retry, fix \(only after an E2E block\) or stop/);
+  assert.match(out.next, /harness\.mjs reply --text .*--intent <run\|retry\|fix\|stop>/);
 });

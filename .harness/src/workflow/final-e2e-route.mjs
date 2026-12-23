@@ -16,6 +16,8 @@ const RECORD = '.io/runtime/orchestrator/e2e-final.json';
 const ROUNDS = '.io/runtime/orchestrator/e2e-correction-rounds.json';
 const RETRY_FEEDBACK = 'User chose retry after an environment block; prepare the environment per the GUIDE and run again.';
 const RETRY = '.io/runtime/orchestrator/e2e-retry.json';
+const FIX = '.io/runtime/orchestrator/e2e-fix.json';
+const CONTRACT_FILES = ['.harness/agents/execution.json', '.harness/agents/EXEC.md'];
 const CONFIRMED = '.io/runtime/orchestrator/e2e-confirmed.json';
 const read = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 const write = (path, value) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`); };
@@ -40,6 +42,8 @@ function latestFailure(root, since = null) {
 export function recordE2EConfirmation(root, planSetId) { write(join(root, CONFIRMED), { plan_set_id: planSetId, target_commit: head(root), at: new Date().toISOString() }); }
 // The user chose retry at E2E_BLOCKED: the next route launches a fresh e2e-test run instead of re-evaluating the blocked result.
 export function markE2ERetry(root, planSetId) { write(join(root, RETRY), { plan_set_id: planSetId, at: new Date().toISOString() }); }
+// The user chose fix at E2E_BLOCKED: the next route sends their words plus the blocked evidence to the implementation tickets.
+export function markE2EFix(root, planSetId, feedback) { write(join(root, FIX), { plan_set_id: planSetId, feedback: String(feedback ?? ''), at: new Date().toISOString() }); }
 export function countE2ERound(root, planSetId) { const all = read(join(root, ROUNDS)) || {}, key = `e2e:${planSetId}`; write(join(root, ROUNDS), { ...all, [key]: (all[key] || 0) + 1 }); }
 export function resetE2ERounds(root, planSetId) { const all = read(join(root, ROUNDS)) || {}; delete all[`e2e:${planSetId}`]; write(join(root, ROUNDS), all); }
 
@@ -57,7 +61,8 @@ export async function finalE2ERoute({ root, state, planSetId, deps = {} }) {
   const record = read(join(root, RECORD));
   const mine = record && record.plan_set_id === planSetId && record.target_commit === target && record.tactical_execution_id === tactical.execution_id;
   const retry = read(join(root, RETRY))?.plan_set_id === planSetId;
-  if (onE2E && mine && !retry) return evaluate({ root, planSetId, doc, e2e, tactical, deps });
+  const fix = read(join(root, FIX));
+  if (onE2E && mine && !retry) return evaluate({ root, planSetId, doc, e2e, tactical, deps, fix: fix?.plan_set_id === planSetId ? fix : null });
   if (mine && !retry && e2e?.status === 'completed' && e2e.code === 'OK') return { kind: 'proceed' };
   return launchRequest({ root, planSetId, doc, state, tactical, target, deps });
 }
@@ -89,7 +94,7 @@ function launchRequest({ root, planSetId, doc, state, target, tactical, deps }) 
   return { kind: 'launch', stage: 'e2e-test', args: ['--e2e-request', rel, ...(retried ? ['--feedback', RETRY_FEEDBACK] : [])] };
 }
 
-function evaluate({ root, planSetId, doc, e2e, deps = {} }) {
+function evaluate({ root, planSetId, doc, e2e, deps = {}, fix = null }) {
   if (e2e?.status === 'completed' && e2e.code === 'OK') return { kind: 'proceed' };
   const startedAt = Date.parse(e2e?.started_at);
   // A failure.json older than this run belongs to a previous run; this run produced none.
@@ -97,33 +102,50 @@ function evaluate({ root, planSetId, doc, e2e, deps = {} }) {
   const evidence = JSON.stringify(failure?.json ?? e2e?.result ?? e2e ?? {}).slice(0, 4000);
   const items = failure?.json && (failure.json.failures || failure.json.scenarios);
   const failing = Array.isArray(items) ? items.filter((f) => f && !['pass', 'passed'].includes(f.status || f.verdict)) : [];
-  const environment = !failure || failure.json?.classification === 'environment' || failure.json?.environment_failure === true || !failing.length;
-  if (environment) return ask('E2E_BLOCKED', `최종 E2E가 환경 문제나 차단으로 끝났습니다. 근거: ${evidence.slice(0, 600)} 다시 시도할까요, 중단할까요?`, ['retry', 'stop'], { plan_set_id: planSetId, evidence, e2e_blocked: true });
+  const topSuspects = Array.isArray(failure?.json?.suspect_paths) ? failure.json.suspect_paths.filter((p) => typeof p === 'string' && p) : [];
+  // A declared product classification with suspect paths is a product defect even when no scenario failed individually.
+  const declaredProduct = failure?.json?.classification === 'product' && topSuspects.length > 0;
+  if (fix) {
+    const synthetic = [...failing.filter((f) => !f.test_defect), { suspect_paths: topSuspects, observed: `${evidence}\n${fix.feedback}` }];
+    const out = correctionLaunch({ root, planSetId, doc, product: synthetic, failing, failure, evidence, deps, feedbackHead: `User chose to fix the blocked final E2E. User's words: ${fix.feedback}`, fallbackOwner: E2E_TICKET_ID });
+    try { unlinkSync(join(root, FIX)); } catch { /* best effort */ }
+    return out;
+  }
+  const environment = !declaredProduct && (!failure || failure.json?.classification === 'environment' || failure.json?.environment_failure === true || !failing.length);
+  if (environment) return ask('E2E_BLOCKED', `최종 E2E가 환경 문제나 차단으로 끝났습니다. 근거: ${evidence.slice(0, 600)} 다시 시도할까요, 고칠까요, 중단할까요? 고치기를 고르면 사용자의 말이 구현 ticket에 보정 요청으로 전달됩니다.`, ['retry', 'fix', 'stop'], { plan_set_id: planSetId, evidence, e2e_blocked: true });
+  const product = failing.filter((f) => !(f.test_defect === true || f.classification === 'test_defect' || f.owner === E2E_TICKET_ID));
+  if (declaredProduct) product.push({ suspect_paths: topSuspects, observed: evidence });
+  const testDefect = failing.length > product.filter((f) => failing.includes(f)).length;
+  return correctionLaunch({ root, planSetId, doc, product, failing, failure, evidence, deps, testDefect });
+}
+// The correction launch shared by a product failure and a user-chosen fix: map suspects to owner tickets, cap the rounds, relaunch tactical-code.
+function correctionLaunch({ root, planSetId, doc, product, failing, failure, evidence, deps, feedbackHead = '', testDefect = false, fallbackOwner = null }) {
   const plans = plansOf(root, planSetId);
   const tickets = (deps0(root, planSetId));
   const owners = new Set();
-  const product = [];
-  for (const f of failing) {
-    const id = f.scenario_id || f.id;
-    if (f.test_defect === true || f.classification === 'test_defect' || f.owner === E2E_TICKET_ID) owners.add(E2E_TICKET_ID);
-    else product.push(f);
-  }
+  const hasE2eTicket = (tickets?.tickets ?? []).some((t) => t.id === E2E_TICKET_ID) || plans.some((p) => p.id === E2E_TICKET_ID);
+  if (testDefect) owners.add(E2E_TICKET_ID);
   if (product.length) {
     const log = (deps.commitLog || commitLog)(root, planSetId);
-    const suspects = suspectPaths(root, product, deps);
+    const all = suspectPaths(root, product, deps);
+    // execution.json is gitignored, so git history cannot map it; the contract files belong to the `e2e` ticket.
+    const contract = all.filter((p) => CONTRACT_FILES.includes(p));
+    const suspects = all.filter((p) => !CONTRACT_FILES.includes(p));
+    if (contract.length && hasE2eTicket) owners.add(E2E_TICKET_ID);
     const byPath = suspects.length ? ticketsTouching(log, suspects) : [];
     if (byPath.length) for (const o of byPath.slice(0, TICKET_BATCH_LIMIT)) owners.add(o);
-    else {
+    else if (!contract.length) {
       const mapped = new Set();
       for (const f of product) for (const o of ownerTicketsForScenario(doc, f.scenario_id || f.id, plans, tickets)) mapped.add(o);
       for (const o of recentFirst(log, [...mapped]).slice(0, TICKET_BATCH_LIMIT)) owners.add(o);
     }
   }
+  if (!owners.size && fallbackOwner && hasE2eTicket) owners.add(fallbackOwner);
   if (!owners.size) owners.add(E2E_TICKET_ID);
   const rounds = read(join(root, ROUNDS)) || {}, key = `e2e:${planSetId}`, count = (rounds[key] || 0) + 1;
   if (count > MAX_E2E_ROUNDS) return ask(E2E_FAILED, `최종 E2E가 ${MAX_E2E_ROUNDS}번 보정한 뒤에도 실패했습니다. 실패 시나리오: ${failing.map((f) => f.scenario_id || f.id).join(', ')}. 다시 시도할까요, 중단할까요?`, ['retry', 'stop'], { plan_set_id: planSetId, evidence });
   // The round is counted by the runner only after the correction actually starts (countE2ERound), never per evaluation.
-  const feedback = `${evidence}\nfailure.json: ${failure.path}`.slice(0, 4000 + 200);
+  const feedback = `${feedbackHead ? `${feedbackHead}\n` : ''}${evidence}\nfailure.json: ${failure?.path ?? '(none)'}`.slice(0, 4000 + 200 + feedbackHead.length);
   return { kind: 'launch', stage: 'tactical-code', args: ['--plan', [...owners].join(','), '--feedback', feedback], round: true };
 }
 function deps0(root, planSetId) { return read(join(root, 'docs/plans', planSetId, 'tickets.json')); }
