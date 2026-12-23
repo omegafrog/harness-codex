@@ -21,7 +21,7 @@ import { keptLateGapDecision, lateQuestionsWorkerFeedback, verifiedLateGapQuesti
 import { highGapRefs } from '../src/workflow/requirements-document-gate.mjs';
 import { incompleteRetryDecision, normalizeIncompleteRecord } from '../src/workflow/incomplete-retry.mjs';
 import { clearDeferredGaps, planOfExecution, recordDeferredGap, readDeferredGaps } from '../src/workflow/deferred-design-gaps.mjs';
-import { E2E_CONFIRM, E2E_FAILED, countE2ERound, finalE2ERoute, markE2EFix, markE2ERetry, recordE2EConfirmation, resetE2ERounds } from '../src/workflow/final-e2e-route.mjs';
+import { E2E_CONFIRM, E2E_FAILED, countE2ERound, finalE2ERoute, e2eDecisionFeedback, finalE2EActive, markE2EFix, markE2ERetry, recordE2EConfirmation, resetE2ERounds } from '../src/workflow/final-e2e-route.mjs';
 import { describeReopenAsk, ownerStageChoices } from '../src/workflow/stage-reopen.mjs';
 import { nextReadyTicketForRunner } from '../src/workflow/tickets-json.mjs';
 import { FRONTEND_DESIGN_OWNER, awaitsFrontendDesign, frontendDesignCompleted } from '../src/workflow/frontend-design-handoff.mjs';
@@ -1336,6 +1336,16 @@ async function reply(rawArgs) {
   if (asked?.batch && (asked.questions || []).length > 1 && declared.choices === null && !declared.revise_stage && declared.intent !== 'recommended') {
     writeLastReply({ at: new Date().toISOString(), asked, reply: declared, handled_as: { status: 'not_recorded', reason: 'no_choices_declared', stage_id: asked.stage_id ?? null } });
     return recover('CHOICES_REQUIRED', 'The reply was not recorded: this batch has several questions and no --choices were declared. The runner did not judge the user\'s words.', `Declare one choice per question of the pending ask: run ${REPLY_CMD} with the same verbatim text.`);
+  }
+  // A final E2E runner's question is a decision on how the implementation changes: the answer goes to the correction, not to another e2e-test run.
+  if (asked?.stage_id === 'e2e-test' && (asked.questions || []).length && !declared.revise_stage) {
+    const planSetId = resolveCommandContext({ root }).plan_set_id ?? readState()?.stages?.['workflow-compose']?.plan_set_id;
+    if (finalE2EActive(root, planSetId)) {
+      writeLastReply({ at: new Date().toISOString(), asked, reply: declared, handled_as: { status: 'fix', stage_id: asked.stage_id } });
+      try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ }
+      markE2EFix(root, planSetId, e2eDecisionFeedback(declared.text, asked.questions, declared.choices));
+      return next();
+    }
   }
   const run = native(['answer', ...batchAnswerArgs(asked, args)]);
   writeLastReply({ at: new Date().toISOString(), asked, reply: replyOf(args), handled_as: run.ok ? { status: run.out.status ?? null, stage_id: run.out.stage_id ?? asked?.stage_id ?? null } : { status: 'rejected', reason: String(run.out?.message || run.error).slice(0, 500) } });

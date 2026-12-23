@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { countE2ERound, finalE2ERoute, markE2EFix, markE2ERetry } from '../.harness/src/workflow/final-e2e-route.mjs';
+import { countE2ERound, e2eDecisionFeedback, finalE2ERoute, markE2EFix, markE2ERetry } from '../.harness/src/workflow/final-e2e-route.mjs';
 
 const doc = { schema_version: 1, environment: { profile_id: 'p1', services: ['web'] }, scenarios: [
   { id: 'E2E-1', title: 't', actor: 'a', requirement_ids: ['REQ-1'], budget: { timeout_ms: 1000 } },
@@ -194,4 +194,17 @@ test('an execution.json suspect maps to the e2e ticket', async () => {
   await fail(f.root, { classification: 'product', failures: [], suspect_paths: ['.harness/agents/execution.json'] });
   const out = await f.route(onE2E(f.state, { status: 'waiting', code: 'IMPLEMENTATION_REVISION_REQUIRED' }));
   assert.equal(out.args[1], 'e2e');
+});
+
+test('a runner USER_DECISION_REQUIRED wait without a fix marker is asked as a stage question; with the marker it corrects the e2e ticket with the answer', async () => {
+  const f = await fixture();
+  await withE2eTicket(f);
+  await f.route();
+  await fail(f.root, { classification: 'test_defect', failures: [{ scenario_id: 'E2E-1', status: 'fail', test_defect: true }], suspect_paths: ['src/FooTest.java'] });
+  const waiting = { status: 'action_required', code: 'USER_DECISION_REQUIRED' };
+  assert.equal(await f.route(onE2E(f.state, waiting)), null);
+  markE2EFix(f.root, 'ps', e2eDecisionFeedback('fix-api 로 해 주세요', [{ question_id: 'q1', title: 'how', options: [{ id: 'fix-api', label: 'API', consequence: 'api changes' }] }], [{ question_id: 'q1', option_id: 'fix-api' }]));
+  const out = await f.route(onE2E(f.state, waiting));
+  assert.deepEqual([out.kind, out.stage, out.args[1]], ['launch', 'tactical-code', 'e2e']);
+  assert.match(out.args[3], /fix-api \(API\) consequence: api changes/);
 });

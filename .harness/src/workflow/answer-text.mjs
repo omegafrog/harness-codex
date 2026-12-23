@@ -3,7 +3,7 @@ import { revisionAllowed } from './revision-codes.mjs';
 // revise) into launch arguments. `answer --text` and `launch --answer-text` call this. The runner never interprets the
 // words: it checks only that a matching gate or open question exists and the declared ids are valid; approval quotes are
 // checked downstream against the user's real messages.
-import { designApprovalSource, designTargetBlocker, isCurrentResult, isCurrentStageResult, pendingDesignApproval, PRE_SPEC_STAGES, REQUIREMENTS_REVISION_STAGES, REWIND_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_REVISION_STAGES, TACTICAL_IMPLEMENTATION_STAGES, canonicalStageId } from './worktree-stages.mjs';
+import { designApprovalSource, designTargetBlocker, isCurrentResult, isCurrentStageResult, isSupersededRevision, pendingDesignApproval, PRE_SPEC_STAGES, REQUIREMENTS_REVISION_STAGES, REWIND_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_REVISION_STAGES, TACTICAL_IMPLEMENTATION_STAGES, canonicalStageId } from './worktree-stages.mjs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { lastTicketApproved } from './last-ticket-completion.mjs';
 import { nextReadyTicketForRunner } from './tickets-json.mjs';
@@ -65,7 +65,7 @@ export function declaredAnswers(questions, { choices = null, recommended = false
 export function waitingQuestions(root, state, stageId = null) {
   const id = stageId || state?.current_stage;
   const entry = state?.stages?.[id];
-  if (!entry || entry.status !== 'waiting' || !['USER_DECISION_REQUIRED', 'REVIEW_REQUIRED'].includes(entry.code) || !entry.result_ref) return null;
+  if (!entry || isSupersededRevision(state.stages, id) || entry.status !== 'waiting' || !['USER_DECISION_REQUIRED', 'REVIEW_REQUIRED'].includes(entry.code) || !entry.result_ref) return null;
   const path = isAbsolute(entry.result_ref) ? entry.result_ref : join(entry.result_session_directory || join(root, '.io'), entry.result_ref);
   const result = readJson(path);
   const questions = Array.isArray(result?.questions) ? result.questions : result?.result?.questions;

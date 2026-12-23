@@ -521,3 +521,15 @@ for (const [label, extra, accepted] of [
     }
   });
 }
+
+test('a final E2E USER_DECISION_REQUIRED wait is superseded by a later completed tactical-code and no longer blocks an approval', async () => {
+  const { resolveApproval, waitingQuestions } = await import('../.harness/src/workflow/answer-text.mjs');
+  const { isSupersededRevision } = await import('../.harness/src/workflow/worktree-stages.mjs');
+  const shape = (codeFinished) => ({ current_stage: 'tactical-code', stages: {
+    'e2e-test': { status: 'action_required', code: 'USER_DECISION_REQUIRED', result_ref: 'r.json', finished_at: '2026-12-02T10:00:00Z' },
+    'tactical-code': { status: 'completed', code: 'OK', finished_at: codeFinished } } });
+  assert.equal(isSupersededRevision(shape('2026-12-02T11:00:00Z').stages, 'e2e-test'), true);
+  assert.equal(isSupersededRevision(shape('2026-12-02T09:00:00Z').stages, 'e2e-test'), false);
+  assert.equal(waitingQuestions('/nonexistent', shape('2026-12-02T11:00:00Z'), 'e2e-test'), null);
+  assert.equal(resolveApproval(shape('2026-12-02T11:00:00Z'), 'ㅇㅇ').error?.includes('e2e-test') ?? false, false);
+});

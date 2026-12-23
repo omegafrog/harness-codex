@@ -430,7 +430,7 @@ async function queueRunningAnswers(session, executionId, answer) {
 }
 
 export async function prepareStageInput({ root, session, worktreeRef = null, workflowRef, stageId, codexSessionId, orchestratorSession = null, answer = null, feedback = null, reviewAdmissionRef = null, publicationApproved = false, requirementsApproved = false, designApproved = false, restart = false, userRevision = false, revisionDirectives = null, planId = null, repairReceipt = null, approvalAnswer = null, e2eRequest = null, testDefectFailure = null, reopenFor = null, allowRepeatedReopen = false, requestedStageBinding = null, e2eAddendum = false }) {
-  if (stageId === 'e2e-test' && !e2eRequest) throw new Error('E2E stage requires an approved request');
+  if (stageId === 'e2e-test' && !e2eRequest) throw new Error(answer !== null ? "E2E stage requires an approved request; a final E2E decision is not answered on e2e-test. Pass the user's answer with `node .harness/scripts/harness.mjs reply --text '<verbatim>' --choices ...`: the runner routes it to the correction" : 'E2E stage requires an approved request');
   if (stageId !== 'e2e-test' && e2eRequest) throw new Error('E2E request applies only to e2e-test');
   if (userRevision && (feedback === null || !USER_REVISION_STAGES.has(stageId))) throw new Error('User revision requires feedback for a requirements revision stage, a tactical design stage, a pre-publication tactical implementation stage, to-ticket or implement-wrapper');
   if (revisionDirectives !== null) {
@@ -648,7 +648,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       || target.status === 'completed' && target.code === 'OK' && (last?.status === 'completed' && last.code === 'OK' || last?.status === 'waiting' && lastStage !== stageId || blockedByEarlierFlowStage || Boolean(outOfWorkflowStage) || failedTicketDesignRevision || last?.status === 'failed' && lastStage !== stageId || stageId === 'implement-wrapper' && lastStage === 'e2e-test' && ['failed', 'blocked', 'waiting'].includes(last?.status)));
   // A final E2E (plan-approved request, no implement-wrapper) that finds a product defect returns to tactical-code, never implement-wrapper.
   let finalE2eCorrection = false;
-  if (stageId === 'tactical-code' && lastStage === 'e2e-test' && (last?.status === 'waiting' && last.code === 'IMPLEMENTATION_REVISION_REQUIRED' || last?.status === 'blocked' && last.code === 'ENVIRONMENT_UNAVAILABLE') && last.result_ref
+  if (stageId === 'tactical-code' && lastStage === 'e2e-test' && (['waiting', 'action_required'].includes(last?.status) && ['IMPLEMENTATION_REVISION_REQUIRED', 'USER_DECISION_REQUIRED'].includes(last.code) || last?.status === 'blocked' && last.code === 'ENVIRONMENT_UNAVAILABLE') && last.result_ref
       && !state.stages?.['implement-wrapper'] && feedback) {
     const e2eInput = await readExecutionInput({ root, execution_id: last.execution_id });
     finalE2eCorrection = e2eInput.input_refs.some((ref) => ref.kind === 'approved_e2e_request' && ref.base === 'session' && /(^|\/)final-[^/]+\.json$/.test(ref.path));

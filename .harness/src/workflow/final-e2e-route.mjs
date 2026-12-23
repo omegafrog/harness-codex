@@ -44,6 +44,18 @@ export function recordE2EConfirmation(root, planSetId) { write(join(root, CONFIR
 export function markE2ERetry(root, planSetId) { write(join(root, RETRY), { plan_set_id: planSetId, at: new Date().toISOString() }); }
 // The user chose fix at E2E_BLOCKED: the next route sends their words plus the blocked evidence to the implementation tickets.
 export function markE2EFix(root, planSetId, feedback) { write(join(root, FIX), { plan_set_id: planSetId, feedback: String(feedback ?? ''), at: new Date().toISOString() }); }
+// True when the final E2E record belongs to this plan set: a decision the e2e-test runner asks then belongs to the correction.
+export function finalE2EActive(root, planSetId) { const record = read(join(root, RECORD)); return Boolean(planSetId && record && record.plan_set_id === planSetId); }
+// The user's verbatim words plus each answered question and chosen option, as structured text for the correction.
+export function e2eDecisionFeedback(text, questions = [], choices = null) {
+  const picked = Array.isArray(choices) ? choices : choices && typeof choices === 'object' ? Object.entries(choices).map(([question_id, v]) => (typeof v === 'string' ? { question_id, option_id: v } : { question_id, ...v })) : [];
+  const lines = (questions || []).map((q) => {
+    const choice = picked.find((c) => c?.question_id === q.question_id);
+    const option = (q.options || []).find((o) => o.id === choice?.option_id);
+    return `- question ${q.question_id}: ${q.title ?? q.question ?? ''}\n  chosen: ${option ? `${option.id} (${option.label ?? ''}) consequence: ${option.consequence ?? ''}` : choice?.text ?? choice?.option_id ?? '(none declared)'}`;
+  });
+  return `${String(text ?? '')}\n\nRunner question decision:\n${lines.join('\n')}`;
+}
 export function countE2ERound(root, planSetId) { const all = read(join(root, ROUNDS)) || {}, key = `e2e:${planSetId}`; write(join(root, ROUNDS), { ...all, [key]: (all[key] || 0) + 1 }); }
 export function resetE2ERounds(root, planSetId) { const all = read(join(root, ROUNDS)) || {}; delete all[`e2e:${planSetId}`]; write(join(root, ROUNDS), all); }
 
@@ -62,7 +74,10 @@ export async function finalE2ERoute({ root, state, planSetId, deps = {} }) {
   const mine = record && record.plan_set_id === planSetId && record.target_commit === target && record.tactical_execution_id === tactical.execution_id;
   const retry = read(join(root, RETRY))?.plan_set_id === planSetId;
   const fix = read(join(root, FIX));
-  if (onE2E && mine && !retry) return evaluate({ root, planSetId, doc, e2e, tactical, deps, fix: fix?.plan_set_id === planSetId ? fix : null });
+  // The runner's own question in a final E2E is a decision about how to change the implementation: it is asked as a stage question, and the answer goes to the correction (reply -> markE2EFix).
+  const fixMarked = fix?.plan_set_id === planSetId;
+  if (onE2E && mine && !retry && !fixMarked && ['waiting', 'action_required'].includes(e2e?.status) && e2e.code === 'USER_DECISION_REQUIRED') return null;
+  if (onE2E && mine && !retry) return evaluate({ root, planSetId, doc, e2e, tactical, deps, fix: fixMarked ? fix : null });
   if (mine && !retry && e2e?.status === 'completed' && e2e.code === 'OK') return { kind: 'proceed' };
   return launchRequest({ root, planSetId, doc, state, tactical, target, deps });
 }

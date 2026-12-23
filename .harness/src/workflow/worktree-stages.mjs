@@ -233,7 +233,8 @@ export function isSupersededRevision(stages, stageId) {
   // OK after it; that wait is then outdated, so approving the correction is not refused and e2e-test can run again.
   if (stageId === 'e2e-test') {
     const code = stages?.['tactical-code'];
-    return waiting && entry.code === 'IMPLEMENTATION_REVISION_REQUIRED' && isCurrentStage(code)
+    const decisionWait = Boolean(entry && ['waiting', 'action_required'].includes(entry.status) && entry.code === 'USER_DECISION_REQUIRED');
+    return (waiting && entry.code === 'IMPLEMENTATION_REVISION_REQUIRED' || decisionWait) && isCurrentStage(code)
       && timeOf(code.finished_at) > timeOf(entry.finished_at || entry.updated_at);
   }
   const source = stages?.[designApprovalSource(stageId)];
