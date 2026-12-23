@@ -49,6 +49,8 @@ test('a ticket is done when every biz_id passes; without requirements.json the r
   assert.equal(ticketDone(ticket('t1', ['BIZ-01', 'BIZ-02']), reqs({ 'BIZ-01': true, 'BIZ-02': false })), false);
   assert.equal(ticketDone(ticket('t1', ['BIZ-01', 'BIZ-02']), reqs({ 'BIZ-01': true, 'BIZ-02': true })), true);
   assert.equal(ticketDone(ticket('t1', ['BIZ-01']), null), null);
+  // The final e2e ticket has no BIZ items: it is not done until its implementation commit.
+  assert.equal(ticketDone(ticket('e2e', []), reqs({ 'BIZ-01': true })), false);
 });
 
 test('planDependencies prefers tickets.json', async () => {

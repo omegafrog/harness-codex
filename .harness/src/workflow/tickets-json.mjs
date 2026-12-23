@@ -84,6 +84,8 @@ export const readRequirementsJson = (root, planSetId) => readJson(join(root, req
 // True when every biz_id has passes:true. Returns null when requirements.json is absent.
 export function ticketDone(ticket, requirements) {
   if (!requirements || !Array.isArray(requirements.items)) return null;
+  // A ticket without BIZ items (the final `e2e` ticket) is completed only by its implementation commit, never vacuously.
+  if (!ticket.biz_ids?.length) return false;
   const passes = new Map(requirements.items.map((item) => [item.id, item.passes === true]));
   return ticket.biz_ids.every((id) => passes.get(id) === true);
 }
