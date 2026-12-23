@@ -37,7 +37,7 @@ export function validate(json, { path = TICKETS_JSON, requirements = null } = {}
     else if (ids.has(ticket.id)) invalid(where, `id ${ticket.id} is used twice`, 'give each ticket its own id');
     ids.add(ticket.id);
     if (!nonEmpty(ticket.title)) invalid(where, 'title is missing', 'write a one-line title');
-    if (!stringList(ticket.biz_ids) || !ticket.biz_ids.length) invalid(where, 'biz_ids is not a non-empty list of BIZ ids', 'list the BIZ ids this ticket implements');
+    if (!stringList(ticket.biz_ids) || (!ticket.biz_ids.length && ticket.id !== 'e2e')) invalid(where, 'biz_ids is not a non-empty list of BIZ ids', 'list the BIZ ids this ticket implements');
     if (!stringList(ticket.depends_on)) invalid(where, 'depends_on is not a list of ticket ids', 'give depends_on as a list (empty when none)');
     if (ticket.provides !== undefined && (!stringList(ticket.provides))) invalid(where, 'provides is not a list of non-empty contract names', 'list the exact names of the public contracts this ticket creates or changes (empty list when none)');
     if (!stringList(ticket.done_when) || !ticket.done_when.length) invalid(where, 'done_when is not a non-empty list', 'list the observable completion conditions');

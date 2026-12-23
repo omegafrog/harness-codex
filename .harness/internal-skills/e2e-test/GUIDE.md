@@ -5,7 +5,7 @@ model_tier: execution
 
 먼저 [공통 검증 정책](references/verification-policy.md)을 적용한다. implement-wrapper가 split plan set의 최종 검증으로 호출하면 모든 split plan 구현·개별 검증·통합이 끝난 뒤 feature-level E2E를 한 번 실행한다. 개별 plan 구현 중에는 실행하지 않는다. 승인된 시나리오와 oracle을 사용하며, plan/test contract에 정의된 시나리오와 충돌하면 실행 전에 근거 있는 수정안을 제시한다. Runner는 테스트/source를 수정하지 않는다. 그 밖의 독립 작업에서는 명시된 E2E 요청 또는 저비용 검사로 판정할 수 없는 승인된 critical cross-boundary 위험에 대해서만 실행한다.
 
-implement-wrapper의 최종 E2E는 전체 통합 코드 리뷰 pass 뒤 caller가 작성·제시한 시나리오의 명시적 사용자 실행 승인을 요구한다. runner는 승인된 시나리오·대상 commit·실행 조건과 실제 답변 참조를 확인하고, 누락되거나 달라졌으면 서버/인프라를 시작하지 않고 `USER_DECISION_REQUIRED`를 반환한다. 이전 계획 승인이나 구현 진행 지시는 실행 승인을 대신하지 않는다. 실패·timeout·환경 차단·cleanup 실패 뒤에는 증거 수집과 소유 자원 정리만 수행하고 중단한다. caller도 코드·테스트·profile을 자동 수정하거나 자동 재실행하지 않고 사용자에게 결과와 제안 조치의 승인을 요청한다. 단 증거로 테스트 코드 자체의 결함이 확정된 실패는 [테스트 코드 결함 빠른 경로](references/test-defect-fast-path.md)를 따른다.
+최종 E2E의 실행 승인은 plan 승인이 맡는다. 승인된 `docs/plans/<plan-set-id>/e2e-scenarios.json`(계약: `.harness/schemas/e2e-scenarios.schema.json`, 검증: `.harness/src/workflow/e2e-scenarios.mjs`의 `validateE2EScenarios`)이 시나리오·oracle·trial 수·통과 규칙을 정하며, 실행 단계에서 사용자에게 같은 승인을 다시 묻지 않는다. runner는 대상 commit과 시나리오 파일이 plan 승인 이후 바뀌지 않았는지, 실행할 `purpose: "e2e"` profile의 서비스 목록이 시나리오 `environment.services`와 같은지 확인하고, 파일이 바뀌었거나 서비스가 다르면 서버/인프라를 시작하지 않고 `USER_DECISION_REQUIRED`를 반환한다. 실패·timeout·환경 차단·cleanup 실패 뒤에는 증거 수집과 소유 자원 정리만 수행하고 중단한다. caller도 코드·테스트·profile을 자동 수정하거나 자동 재실행하지 않고 사용자에게 결과와 제안 조치의 승인을 요청한다. 단 증거로 테스트 코드 자체의 결함이 확정된 실패는 [테스트 코드 결함 빠른 경로](references/test-defect-fast-path.md)를 따른다.
 
 E2E는 호출자와 대화를 공유하지 않는 fresh `e2e_test_runner`가 실행한다. `e2e-test` stage는 호출자가 이 profile의 fresh native 서브에이전트를 시작하므로 아래 절차를 직접 수행하고 다른 runner를 호출하지 않는다. 입력의 `approved_e2e_request` artifact에서 대상 commit, 시나리오, profile, timeout과 실제 승인 답을 읽고 확인한다. 결과를 공통 stage result로 반환하고 receipt, 실패 증거와 cleanup 결과를 artifact로 보존한다. 통과 반환에는 `e2e_receipt` 종류로 실제 harness-exec receipt와 `e2e_cleanup` 종류로 `runtime/e2e/<run_id>/cleanup.json`에 `{"status":"passed"}` 및 정리 근거가 담긴 session JSON을 포함한다. 실패 시 `runtime/e2e/<run_id>/failure.json`에 `status`, `profile_id`, `target_commit`, 각 시나리오의 관찰·기대·근거를 담은 `failures`를 기록하고, 같은 폴더에 실제 receipt의 동일한 복사본 `receipt.json`을 보존한다. stage 결과에는 `e2e_failure`와 원본 `e2e_receipt` artifact를 함께 반환하며 통과로 반환하지 않는다. 호출자는 `harness-native-stage.mjs start`로 stage를 예약하고 fresh `e2e_test_runner` 서브에이전트를 호출해 결과를 기다린 뒤 `finish`로 정본 결과를 검증한다. 활성 worktree의 절대 `workspace_root`를 확정하고 `<workspace_root>/.harness/agents/testing-guidance.md`를 먼저 읽는다. 값이 없거나 실행기가 활성 worktree 경로에서 명령을 실행할 수 없으면 테스트하지 않고 blocker로 보고한다.
 
@@ -33,6 +33,15 @@ Caller와 runner는 [실패 재발 방지](references/failure-learning.md)를 �
 
 6. cleanup hook 결과를 확인한다. 실행 전 경로와 `.io` 증거, 새 workflow 산출물은 보존하고 소유한 임시 파일은 제거한다. `preserved`를 검토해 미확인 임시 파일이 남았거나 cleanup이 실패하면 `inconclusive`로 보고하고 해당 경로를 명시한다.
 7. Git 변경사항을 기록해 테스트 산출물이 tracked/staged 상태가 아닌지 확인한다. 테스트 runner는 `git add`, `git commit`, `git push`, merge를 실행하지 않는다.
+
+## 시나리오 실행과 판정
+
+1. 실행 전 `e2e-scenarios.json`을 `validateE2EScenarios`로 검증한다. 실패하면 실행하지 않고 반환한다. profile은 한 번만 실행한다. 시나리오별 k번의 trial은 `e2e` ticket이 구현한 테스트 코드 안에서 돈다.
+2. 실행 뒤 `runtime/e2e/<run_id>/results.json`(`run_id`, `target_commit`, `scenarios[].trials[].oracles[]` = `{ id, kind, verdict: pass|fail|needs_judgement, evidence, output_ref? }`)을 읽는다. 시나리오·trial·oracle이 빠졌거나 모양이 틀리면 해당 시나리오는 실패다. deterministic·invariant verdict는 코드가 계산한 값을 그대로 쓰며 runner가 바꾸지 않는다.
+3. `needs_judgement`인 rubric oracle은 runner가 `output_ref`의 실제 출력·transcript를 시나리오의 `rubric_items`와 `reference_facts`에 비춰 항목마다 yes/no로 판정한다. 각 판정에 출력에서 그대로 인용한 근거 구간을 적는다. 인용할 근거가 없으면 no다. 각 항목을 새로 읽는 두 번째 판정으로 한 번 더 판정하고, 두 판정이 다르면 그 항목은 fail이며 `judge_instability`로 보고한다.
+4. 시나리오는 모든 trial의 deterministic·invariant oracle이 pass이고, trial×항목 전체에서 rubric yes 비율이 `pass_rule.rubric_min_rate` 이상일 때 통과한다. 한 trial의 invariant 실패는 비율로 상쇄하지 않는다.
+5. 시나리오별 판정과 `requirement_ids`를 `failure.json`/receipt에 적고(최종 E2E의 `failure.json`은 `{ status, profile_id, target_commit, classification: "product" | "test_defect" | "environment", failures: [ { scenario_id, requirement_ids, status: "fail", test_defect: true|false, observed, expected, evidence } ] }`이며 runner가 이 모양으로 실패를 담당 ticket에 되돌린다; 환경·인프라 때문에 판정하지 못했으면 `classification: "environment"`), 항목별 판정·인용·두 번째 판정·불안정 여부를 `runtime/e2e/<run_id>/judgements.json`에 기록한다. 실패 시나리오의 소유 ticket은 `ownerTicketsForScenario`로 찾는다. 실패 학습·테스트 코드 결함 빠른 경로·cleanup 규칙은 그대로 적용한다.
+
 
 ## 결과 보고
 

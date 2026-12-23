@@ -99,6 +99,7 @@ ${needs ? `선행 ticket: \`${needs}\`.` : '없음'}
 
 - 위 표의 테스트가 통과한다.
 `;
+const E2E_SCENARIOS = (planSetId) => ({ schema_version: 1, plan_set_id: planSetId, environment: { profile_id: 'local', services: [] }, scenarios: [{ id: 'E2E-1', title: '회원이 글을 쓴다', requirement_ids: ['BIZ-01', 'BIZ-02', 'INV-01', 'INV-02', 'AC-01'], actor: '회원', preconditions: [], steps: [{ action: 'POST', target: '/posts' }], oracles: [{ id: 'O-1', kind: 'deterministic', check: 'GET /posts', expect: '글이 목록에 보인다' }], trials: 1, pass_rule: { invariants: 'all_trials', deterministic: 'all_trials' }, budget: { timeout_ms: 60000 } }], uncovered: [] });
 const INDEX = `# Plan set
 
 | ticket | 요약 | 컨텍스트·BIZ | 의존성 |
@@ -384,7 +385,8 @@ async function ticketFlow(t, { batch = false } = {}) {
   refused(prepare('--stage-id', 'tracker-publish', '--publication-approved', 'true', '--approval-answer', APPROVAL), /tracker-publish cannot start before to-ticket/);
 
   }
-  const index = batch ? INDEX.replace('| auth-visitor-check |\n', '| 없음 |\n') : INDEX;
+  const base = batch ? INDEX.replace('| auth-visitor-check |\n', '| 없음 |\n') : INDEX;
+  const index = base + '| [e2e](e2e.md) | 최종 E2E | 인증·BIZ-01 | auth-visitor-check, post-write |\n';
   // to-ticket splits the settled design into tickets per context and business activity, reviewed by a fresh reviewer.
   const otherPlan = 'docs/specs/other-plan/tactical-design.md';
   await mkdir(join(workspace, otherPlan, '..'), { recursive: true });
@@ -401,7 +403,7 @@ async function ticketFlow(t, { batch = false } = {}) {
   assert.match(treeGit('status', '--porcelain', '--untracked-files=all'), /\?\? docs\/specs\/other-plan\/tactical-design\.md/);
   await rm(join(workspace, otherPlan));
   const plans = join('docs/plans', planSetId);
-  for (const [name, content] of [['plans.md', index], ['auth-visitor-check.md', TICKET('방문자 확인', '인증', 'BIZ-01', 'INV-01')], ['post-write.md', TICKET('게시글 작성', '커뮤니티', 'BIZ-02', 'INV-02, AC-01', batch ? null : 'auth-visitor-check')], ['tickets.json', JSON.stringify({ schema_version: 1, plan_set_id: planSetId, tickets: [{ id: 'auth-visitor-check', title: '방문자 확인', biz_ids: ['BIZ-01'], depends_on: [], done_when: ['방문자를 확인한다'], application_services: ['AS-01'] }, { id: 'post-write', title: '게시글 작성', biz_ids: ['BIZ-02'], depends_on: batch ? [] : ['auth-visitor-check'], done_when: ['게시글을 작성한다'], application_services: ['AS-02'] }] })]]) {
+  for (const [name, content] of [['plans.md', index], ['auth-visitor-check.md', TICKET('방문자 확인', '인증', 'BIZ-01', 'INV-01')], ['e2e.md', TICKET('최종 E2E', '인증', 'E2E', 'E2E-1', 'auth-visitor-check`, `post-write')], ['e2e-scenarios.json', JSON.stringify(E2E_SCENARIOS(planSetId))], ['post-write.md', TICKET('게시글 작성', '커뮤니티', 'BIZ-02', 'INV-02, AC-01', batch ? null : 'auth-visitor-check')], ['tickets.json', JSON.stringify({ schema_version: 1, plan_set_id: planSetId, tickets: [{ id: 'auth-visitor-check', title: '방문자 확인', biz_ids: ['BIZ-01'], depends_on: [], done_when: ['방문자를 확인한다'], application_services: ['AS-01'] }, { id: 'post-write', title: '게시글 작성', biz_ids: ['BIZ-02'], depends_on: batch ? [] : ['auth-visitor-check'], done_when: ['게시글을 작성한다'], application_services: ['AS-02'] }, { id: 'e2e', title: '최종 E2E', biz_ids: ['BIZ-01'], depends_on: ['auth-visitor-check', 'post-write'], done_when: ['E2E 시나리오를 실행한다'], application_services: [] }] })]]) {
     await mkdir(join(workspace, plans), { recursive: true });
     await writeFile(join(workspace, plans, name), content);
   }
@@ -428,7 +430,7 @@ async function ticketFlow(t, { batch = false } = {}) {
   const finished = JSON.parse(finishStage(ticketStage).stdout);
   assert.equal(finished.status, 'completed', JSON.stringify(finished));
   assert.notEqual(treeGit('rev-parse', 'HEAD').trim(), before);
-  assert.deepEqual(treeGit('show', '--name-only', '--format=', 'HEAD').trim().split('\n').sort(), [`${plans}/auth-visitor-check.md`, `${plans}/plans.md`, `${plans}/post-write.md`, `${plans}/tickets.json`], 'only the ticket documents are committed');
+  assert.deepEqual(treeGit('show', '--name-only', '--format=', 'HEAD').trim().split('\n').sort(), [`${plans}/auth-visitor-check.md`, `${plans}/e2e-scenarios.json`, `${plans}/e2e.md`, `${plans}/plans.md`, `${plans}/post-write.md`, `${plans}/tickets.json`], 'only the ticket documents are committed');
   assert.equal(treeGit('status', '--porcelain', '--untracked-files=all').trim(), '', 'the ticket documents are project-owned and visible to Git once committed');
 
   if (batch) {

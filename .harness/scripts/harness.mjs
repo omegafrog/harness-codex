@@ -20,6 +20,7 @@ import { keptLateGapDecision, lateQuestionsWorkerFeedback, verifiedLateGapQuesti
 import { highGapRefs } from '../src/workflow/requirements-document-gate.mjs';
 import { incompleteRetryDecision, normalizeIncompleteRecord } from '../src/workflow/incomplete-retry.mjs';
 import { clearDeferredGaps, planOfExecution, recordDeferredGap, readDeferredGaps } from '../src/workflow/deferred-design-gaps.mjs';
+import { E2E_CONFIRM, E2E_FAILED, finalE2ERoute, recordE2EConfirmation, resetE2ERounds } from '../src/workflow/final-e2e-route.mjs';
 import { describeReopenAsk, ownerStageChoices } from '../src/workflow/stage-reopen.mjs';
 import { nextReadyTicketForRunner } from '../src/workflow/tickets-json.mjs';
 import { FRONTEND_DESIGN_OWNER, awaitsFrontendDesign, frontendDesignCompleted } from '../src/workflow/frontend-design-handoff.mjs';
@@ -285,8 +286,11 @@ function frontendTicketStep(state) {
 }
 
 function afterFinish(stageId, finished) {
+  // A revision the user asked for during this run goes first; next applies it now that the stage stopped.
+  if (readJson(deferredRevisionPath)?.args && readState()?.stages?.[stageId]?.status !== 'running') return next();
   const failedEntry = readState()?.stages?.[stageId];
   if (failedEntry?.status === 'failed' && ['EXECUTION_ERROR', 'ARTIFACT_WRITE_FAILED'].includes(failedEntry.code)) return retryFailedResult(stageId, failedEntry);
+  if (stageId === 'e2e-test') return next(); // the final E2E route (pass, correction or ask) lives in next()
   for (const path of [repairsPath, gateRepairsPath]) {
     const repairs = readJson(path);
     if (repairs?.[stageId]) { delete repairs[stageId]; writeJson(path, repairs); }
@@ -892,8 +896,17 @@ async function next() {
   // A frontend ticket stage is outside SEQUENCE: afterFinish routes it (frontendTicketStep) instead of restarting at discover.
   if (FRONTEND_TICKET_STAGES.includes(stageId) && isCurrentStage(entry)) return afterFinish(stageId, entry);
   // The last ticket is done and approved with nothing left to launch: run the completion check instead of asking again.
-  if (stageId === 'tactical-code' && isCurrentStage(entry)) {
-    const completion = await completeLastTicket({ root, state, pending: readJson(pendingPath), ask, recover, resolveCommandContext });
+  // The final E2E is routed whatever it ended with (pass, product failure, test defect or blocked).
+  if ((stageId === 'tactical-code' && isCurrentStage(entry)) || (stageId === 'e2e-test' && ['completed', 'blocked', 'failed', 'waiting'].includes(entry?.status) && !entry.stale)) {
+    let planSet = null;
+    try { planSet = resolveCommandContext({ root }).plan_set_id; } catch { /* not a linked worktree */ }
+    const e2e = [E2E_CONFIRM, E2E_FAILED, 'E2E_BLOCKED'].includes(readJson(pendingPath)?.code) ? null : await finalE2ERoute({ root, state, planSetId: planSet, deps: { nextReady: nextReadyTicketForRunner, readyFrontend: readyFrontendTickets } });
+    if (e2e?.kind === 'ask') { const { kind, ...pendingAsk } = e2e; return ask(pendingAsk); }
+    if (e2e?.kind === 'recover') return recover(e2e.code, e2e.why, e2e.next);
+    if (e2e?.kind === 'launch') return launch(e2e.stage, e2e.args);
+  }
+  if ((stageId === 'tactical-code' || stageId === 'e2e-test') && isCurrentStage(entry)) {
+    const completion = await completeLastTicket({ root, state: { ...state, current_stage: 'tactical-code' }, pending: readJson(pendingPath), ask, recover, resolveCommandContext });
     if (completion) return completion;
   }
   const following = followingMain(stageId);
@@ -1238,6 +1251,16 @@ async function reply(rawArgs) {
     for (const key of Object.keys(attempts)) if (key === `${asked.stage_id}:REVIEW_REQUIRED` || key.startsWith(`${asked.stage_id}:REVIEW_REQUIRED:`)) delete attempts[key];
     writeJson(autonomousRecoveryPath, attempts);
     return autonomousRecovery(asked.stage_id, entry, { ...asked, review_request: storedResultOf(entry).review_request }, []) || recover('LAUNCH_FAILED', 'The independent review could not be relaunched.');
+  }
+  if ([E2E_CONFIRM, E2E_FAILED, 'E2E_BLOCKED'].includes(asked?.code)) {
+    const declared = replyOf(args);
+    const intent = declared.intent === 'choices' ? declared.choices?.[0]?.option_id : declared.intent;
+    if (!['run', 'retry', 'stop'].includes(intent)) return recover('REPLY_INTENT_REQUIRED', 'This decision takes --intent run, retry or stop.', 'Ask the user again, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent <run|retry|stop>`.');
+    writeLastReply({ at: new Date().toISOString(), asked, reply: declared, handled_as: { status: intent, stage_id: asked.stage_id } });
+    try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ }
+    if (intent === 'stop') return recover('STOPPED_BY_USER', 'The user stopped the final E2E route.', 'Tell the user the workflow is paused; when they want to continue, run `node .harness/scripts/harness.mjs next`.');
+    if (asked.code === E2E_CONFIRM) recordE2EConfirmation(root, asked.plan_set_id); else if (asked.code === E2E_FAILED) resetE2ERounds(root, asked.plan_set_id);
+    return next();
   }
   if (asked?.code === 'GATE_REPAIR_EXHAUSTED') {
     const intent = replyOf(args).intent;

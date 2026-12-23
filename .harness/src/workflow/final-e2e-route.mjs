@@ -1,0 +1,104 @@
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { E2E_TICKET_ID, e2eScenariosPath, ownerTicketsForScenario, readE2EScenarios } from './e2e-scenarios.mjs';
+import { lastTicketApproved } from './last-ticket-completion.mjs';
+
+// The final E2E route: at the approved last ticket, run e2e-test against HEAD before the workflow completes; a failed run
+// goes back to the owning tickets (at most MAX_E2E_ROUNDS per plan set), then the user decides.
+export const MAX_E2E_ROUNDS = 3;
+export const E2E_CONFIRM = 'E2E_CONFIRM';
+export const E2E_FAILED = 'E2E_FAILED';
+const RECORD = '.io/runtime/orchestrator/e2e-final.json';
+const ROUNDS = '.io/runtime/orchestrator/e2e-correction-rounds.json';
+const CONFIRMED = '.io/runtime/orchestrator/e2e-confirmed.json';
+const read = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
+const write = (path, value) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`); };
+const sha = (text) => createHash('sha256').update(text).digest('hex');
+const head = (root) => execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+const dirty = (root, file) => { try { return execFileSync('git', ['status', '--porcelain', '--', file], { cwd: root, encoding: 'utf8' }).trim() !== ''; } catch { return false; } };
+const names = (value) => (Array.isArray(value) ? value.map((v) => (typeof v === 'string' ? v : v?.name)) : value && typeof value === 'object' ? Object.keys(value) : null);
+const ask = (code, summary, choices, extra = {}) => ({ kind: 'ask', stage_id: 'tactical-code', status: 'blocked', code, summary, choices, instruction: 'Tell the user in Korean what is asked, then run `reply` with the user\'s verbatim words and the chosen option.', ...extra });
+
+function plansOf(root, planSetId) {
+  const dir = join(root, 'docs/plans', planSetId);
+  try { return readdirSync(dir).filter((f) => /\.md$/.test(f)).map((f) => ({ id: f.replace(/\.md$/, ''), body: readFileSync(join(dir, f), 'utf8') })); } catch { return []; }
+}
+function latestFailure(root) {
+  const base = join(root, '.io/runtime/e2e');
+  try {
+    const runs = readdirSync(base).filter((d) => existsSync(join(base, d, 'failure.json'))).map((d) => ({ d, t: statSync(join(base, d, 'failure.json')).mtimeMs })).sort((a, b) => b.t - a.t);
+    return runs[0] ? { path: `runtime/e2e/${runs[0].d}/failure.json`, json: read(join(base, runs[0].d, 'failure.json')) } : null;
+  } catch { return null; }
+}
+
+export function recordE2EConfirmation(root, planSetId) { write(join(root, CONFIRMED), { plan_set_id: planSetId, target_commit: head(root), at: new Date().toISOString() }); }
+export function resetE2ERounds(root, planSetId) { const all = read(join(root, ROUNDS)) || {}; delete all[`e2e:${planSetId}`]; write(join(root, ROUNDS), all); }
+
+export async function finalE2ERoute({ root, state, planSetId, deps = {} }) {
+  const tactical = state?.stages?.['tactical-code'], e2e = state?.stages?.['e2e-test'];
+  const onE2E = state?.current_stage === 'e2e-test';
+  if (!planSetId || !(state?.current_stage === 'tactical-code' || onE2E) || !lastTicketApproved(tactical)) return null;
+  if (!onE2E && ((deps.nextReady || (() => ''))(root, planSetId) || (deps.readyFrontend || (() => []))(root, planSetId).length)) return null;
+  if (onE2E && e2e?.status === 'running') return null;
+  const doc = await readE2EScenarios(root, planSetId);
+  if (!doc) return { kind: 'recover', code: 'E2E_SCENARIOS_MISSING', why: `docs/plans/${planSetId}/e2e-scenarios.json is missing, so the workflow cannot complete without an E2E decision. Reopening to-ticket for it was not automated: published tickets and their approvals would be invalidated.`, next: 'Tell the user in Korean that the plan set has no E2E scenarios; add e2e-scenarios.json and the `e2e` ticket (keeping existing tickets and statuses) through to-ticket, then run `node .harness/scripts/harness.mjs next`.' };
+  if (doc.__invalid) return { kind: 'recover', code: 'E2E_SCENARIOS_INVALID', why: `e2e-scenarios.json cannot be read: ${doc.__invalid}`, next: 'Fix the scenarios file, then run `node .harness/scripts/harness.mjs next`.' };
+  const target = (deps.head || head)(root);
+  const record = read(join(root, RECORD));
+  const mine = record && record.plan_set_id === planSetId && record.target_commit === target && record.tactical_execution_id === tactical.execution_id;
+  if (onE2E && mine) return evaluate({ root, planSetId, doc, e2e, tactical, deps });
+  if (mine && e2e?.status === 'completed' && e2e.code === 'OK') return { kind: 'proceed' };
+  return launchRequest({ root, planSetId, doc, state, tactical, target, deps });
+}
+
+function launchRequest({ root, planSetId, doc, state, target, tactical, deps }) {
+  const execPath = join(root, '.harness/agents/execution.json');
+  const manifest = existsSync(execPath) ? readFileSync(execPath, 'utf8') : '';
+  const profile = (read(execPath)?.profiles || {})[doc.environment.profile_id];
+  const confirmed = read(join(root, CONFIRMED));
+  const ok = confirmed?.plan_set_id === planSetId && confirmed.target_commit === target;
+  const services = names(profile?.services);
+  const mismatch = services && [...services].sort().join() !== [...doc.environment.services].sort().join();
+  const changed = (deps.scenariosChanged || ((r, p) => dirty(r, e2eScenariosPath(p))))(root, planSetId);
+  if (!ok && (mismatch || changed)) {
+    const why = [mismatch ? `실행 프로파일 ${doc.environment.profile_id}의 서비스(${services.join(', ')})가 시나리오 환경(${doc.environment.services.join(', ')})과 다릅니다.` : '', changed ? '계획 승인 이후 e2e-scenarios.json이 바뀌었습니다.' : ''].filter(Boolean).join(' ');
+    return ask(E2E_CONFIRM, `최종 E2E를 실행하기 전에 확인이 필요합니다. ${why} 실행할까요, 중단할까요?`, ['run', 'stop'], { plan_set_id: planSetId });
+  }
+  const publication = state.stages?.['to-ticket']?.publication;
+  const answer = deps.approvalAnswer ?? publication?.approval_answer;
+  const timeout = profile?.timeout_ms ?? doc.scenarios.reduce((s, x) => s + (x.budget?.timeout_ms || 0), 0);
+  const request = { target_commit: target, profile_id: doc.environment.profile_id, scenarios: doc.scenarios.map((s) => s.id),
+    use_cases: [...new Set(doc.scenarios.flatMap((s) => s.requirement_ids || []))], timeout_ms: timeout, manifest_sha256: sha(manifest),
+    approval_answer: answer, approval_basis: 'plan' };
+  const rel = `runtime/e2e/requests/final-${planSetId}-${target.slice(0, 12)}.json`;
+  write(join(root, '.io', rel), request);
+  write(join(root, RECORD), { plan_set_id: planSetId, target_commit: target, tactical_execution_id: tactical.execution_id, request_path: rel, requested_at: new Date().toISOString() });
+  return { kind: 'launch', stage: 'e2e-test', args: ['--e2e-request', rel] };
+}
+
+function evaluate({ root, planSetId, doc, e2e }) {
+  if (e2e?.status === 'completed' && e2e.code === 'OK') return { kind: 'proceed' };
+  const failure = latestFailure(root);
+  const evidence = JSON.stringify(failure?.json ?? e2e?.result ?? e2e ?? {}).slice(0, 4000);
+  const items = failure?.json && (failure.json.failures || failure.json.scenarios);
+  const failing = Array.isArray(items) ? items.filter((f) => f && !['pass', 'passed'].includes(f.status || f.verdict)) : [];
+  const environment = !failure || failure.json?.classification === 'environment' || failure.json?.environment_failure === true || !failing.length;
+  if (environment) return ask('E2E_BLOCKED', `최종 E2E가 환경 문제나 차단으로 끝났습니다. 근거: ${evidence.slice(0, 600)} 다시 시도할까요, 중단할까요?`, ['retry', 'stop'], { plan_set_id: planSetId, evidence, e2e_blocked: true });
+  const plans = plansOf(root, planSetId);
+  const tickets = (deps0(root, planSetId));
+  const owners = new Set();
+  for (const f of failing) {
+    const id = f.scenario_id || f.id;
+    if (f.test_defect === true || f.classification === 'test_defect' || f.owner === E2E_TICKET_ID) owners.add(E2E_TICKET_ID);
+    else for (const o of ownerTicketsForScenario(doc, id, plans, tickets)) owners.add(o);
+  }
+  if (!owners.size) owners.add(E2E_TICKET_ID);
+  const rounds = read(join(root, ROUNDS)) || {}, key = `e2e:${planSetId}`, count = (rounds[key] || 0) + 1;
+  if (count > MAX_E2E_ROUNDS) return ask(E2E_FAILED, `최종 E2E가 ${MAX_E2E_ROUNDS}번 보정한 뒤에도 실패했습니다. 실패 시나리오: ${failing.map((f) => f.scenario_id || f.id).join(', ')}. 다시 시도할까요, 중단할까요?`, ['retry', 'stop'], { plan_set_id: planSetId, evidence });
+  write(join(root, ROUNDS), { ...rounds, [key]: count });
+  const feedback = `${evidence}\nfailure.json: ${failure.path}`.slice(0, 4000 + 200);
+  return { kind: 'launch', stage: 'tactical-code', args: ['--plan', [...owners].join(','), '--feedback', feedback] };
+}
+function deps0(root, planSetId) { return read(join(root, 'docs/plans', planSetId, 'tickets.json')); }

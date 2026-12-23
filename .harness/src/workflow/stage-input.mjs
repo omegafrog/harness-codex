@@ -991,7 +991,10 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     const profile = manifest.profiles?.[request.profile_id];
     if (profile?.purpose !== 'e2e' || profile.timeout_ms !== request.timeout_ms) throw new Error('E2E request does not match the execution profile');
     const orchestratorId = orchestratorSession?.session_id || codexSessionId;
-    if (!orchestratorId || !await userSaidAfter({ root, text: request.approval_answer, sessionId: orchestratorId, provider })) throw new Error('E2E request approval was not recorded');
+    // The final E2E runs on the plan approval: the recorded publication approval (transcript-checked when it was given) is its approval.
+    const planApproved = request.approval_basis === 'plan' && state?.stages?.['to-ticket']?.publication?.status === 'approved'
+      && state.stages['to-ticket'].publication.approval_answer === request.approval_answer;
+    if (!planApproved && (!orchestratorId || !await userSaidAfter({ root, text: request.approval_answer, sessionId: orchestratorId, provider }))) throw new Error('E2E request approval was not recorded');
     // The current request supersedes any approval reference inherited during a retry.
     // The previous execution input remains available as historical evidence.
     for (let index = input_refs.length - 1; index >= 0; index -= 1) {

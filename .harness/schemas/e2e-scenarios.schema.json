@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "E2E scenarios (docs/plans/<plan-set-id>/e2e-scenarios.json)",
+  "type": "object",
+  "required": ["schema_version", "plan_set_id", "environment", "scenarios", "uncovered"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": 1 },
+    "plan_set_id": { "type": "string", "minLength": 1 },
+    "environment": {
+      "type": "object", "required": ["profile_id", "services"], "additionalProperties": false,
+      "properties": { "profile_id": { "type": "string", "minLength": 1 }, "services": { "type": "array", "items": { "type": "string", "minLength": 1 } }, "notes": { "type": "string" } }
+    },
+    "scenarios": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "requirement_ids", "actor", "preconditions", "steps", "oracles", "trials", "pass_rule", "budget"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^E2E-\\d+$" },
+          "title": { "type": "string", "minLength": 1 },
+          "requirement_ids": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+          "actor": { "type": "string", "minLength": 1 },
+          "preconditions": { "type": "array", "items": { "type": "string" } },
+          "steps": { "type": "array", "minItems": 1, "items": { "type": "object", "required": ["action", "target"], "properties": { "action": { "type": "string" }, "target": { "type": "string" } } } },
+          "oracles": {
+            "type": "array", "minItems": 1,
+            "items": {
+              "type": "object", "required": ["id", "kind", "check", "expect"], "additionalProperties": false,
+              "properties": {
+                "id": { "type": "string" }, "kind": { "enum": ["deterministic", "invariant", "rubric"] }, "check": { "type": "string" }, "expect": { "type": "string" },
+                "rubric_items": { "type": "array", "items": { "type": "object", "required": ["id", "question", "from"], "properties": { "id": { "type": "string" }, "question": { "type": "string" }, "from": { "type": "string" } } } },
+                "reference_facts": { "type": "array", "items": { "type": "string" } }
+              }
+            }
+          },
+          "trials": { "type": "integer", "minimum": 1 },
+          "pass_rule": { "type": "object", "required": ["invariants", "deterministic"], "properties": { "invariants": { "const": "all_trials" }, "deterministic": { "const": "all_trials" }, "rubric_min_rate": { "type": "number", "minimum": 0, "maximum": 1 } } },
+          "budget": { "type": "object", "required": ["timeout_ms"], "properties": { "timeout_ms": { "type": "integer", "minimum": 1 }, "model_calls": { "type": "integer", "minimum": 0 } } }
+        }
+      }
+    },
+    "uncovered": { "type": "array", "items": { "type": "object", "required": ["requirement_id", "reason"], "properties": { "requirement_id": { "type": "string" }, "reason": { "type": "string", "minLength": 1 } } } }
+  },
+  "$defs": {
+    "results": {
+      "title": "runtime/e2e/<run_id>/results.json, written by the e2e ticket's test code",
+      "type": "object", "required": ["run_id", "target_commit", "scenarios"],
+      "properties": {
+        "run_id": { "type": "string" }, "target_commit": { "type": "string" },
+        "scenarios": { "type": "array", "items": { "type": "object", "required": ["id", "trials"], "properties": { "id": { "type": "string" }, "trials": { "type": "array", "items": { "type": "object", "required": ["trial", "oracles"], "properties": { "trial": { "type": "integer", "minimum": 1 }, "oracles": { "type": "array", "items": { "type": "object", "required": ["id", "kind", "verdict", "evidence"], "properties": { "id": { "type": "string" }, "kind": { "enum": ["deterministic", "invariant", "rubric"] }, "verdict": { "enum": ["pass", "fail", "needs_judgement"] }, "evidence": { "type": "string" }, "output_ref": { "type": "string" } } } } } } } } } }
+      }
+    }
+  }
+}

@@ -7,6 +7,7 @@ import { assertActiveReviewAdmission, updateReviewAttempt, inspectActiveReviewAt
 import { normalizeReviewContent, reviewDelta } from './review-delta.mjs';
 import { planSetStructureFindings, tacticalCopyFindings, copyTacticalRows, requirementOwnershipFindings } from './plan-set-structure.mjs';
 import { applicationServiceErrors, readRequirementsJson, readTicketsJson, ticketsJsonPath, validate as validateTickets } from './tickets-json.mjs';
+import { E2E_TICKET_ID, readE2EScenarios, validateE2EScenarios, e2eScenariosPath } from './e2e-scenarios.mjs';
 import { sessionDirectory, sessionOutputPath, stageExecutionPaths } from './session-output.mjs';
 import { resolveStageDocument, resolveStageSessionDocument, stageDocumentDrafts } from './stage-documents.mjs';
 import { readSkillSessionJson } from './stage-runtime.mjs';
@@ -34,6 +35,18 @@ export async function assertPlanIssueDrafts({ root, plans, session = sessionDire
   requireValue(!missing.length, `to-ticket must save a GitHub Issue draft for the plan set and every plan in the session directory before completing; missing or empty: ${missing.join(', ')}`);
 }
 // Mechanical defects of a tactical-flow plan set are rejected together before an attempt exists, so they cost no review round.
+export async function e2eContractFindings({ root, planSetId, tickets }) {
+  const findings = [], path = e2eScenariosPath(planSetId);
+  const doc = await readE2EScenarios(root, planSetId);
+  const requirements = await readRequirementsJson(root, planSetId).catch(() => null);
+  if (!doc) findings.push(`${path} is missing; write the E2E scenarios from requirements.json`);
+  else if (doc.__invalid) findings.push(`${path} is not valid JSON: ${doc.__invalid}`);
+  else findings.push(...validateE2EScenarios(doc, { requirementIds: (requirements?.items ?? []).map((item) => item.id), planSetId }).errors);
+  const list = tickets.tickets ?? [], e2e = list.find((ticket) => ticket.id === E2E_TICKET_ID);
+  if (!e2e) findings.push(`tickets.json has no \`${E2E_TICKET_ID}\` ticket; add the final E2E ticket`);
+  else for (const ticket of list) if (ticket.id !== E2E_TICKET_ID && !(e2e.depends_on ?? []).includes(ticket.id)) findings.push(`the \`${E2E_TICKET_ID}\` ticket must depend on every feature ticket; ${ticket.id} is missing`);
+  return findings;
+}
 export async function planStructureFindings({ root, snapshot, executionId }) {
   const tactical = [TACTICAL_DESIGN_DOCUMENT, LEGACY_TACTICAL_DESIGN_DOCUMENT].map((name) => `docs/specs/${snapshot.plan_set_id}/${name}`);
   const designPath = tactical.find((path) => snapshot.design_paths.includes(path));
@@ -56,6 +69,7 @@ export async function planStructureFindings({ root, snapshot, executionId }) {
     const planIds = new Set(snapshot.plans.map((plan) => plan.id));
     for (const ticket of tickets.tickets ?? []) if (ticket?.id && !planIds.has(ticket.id)) findings.push(`tickets.json ticket ${ticket.id} has no ${snapshot.base}/${ticket.id}.md`);
   }
+  if (tickets) findings.push(...(await e2eContractFindings({ root, planSetId: snapshot.plan_set_id, tickets })));
   return findings;
 }
 
