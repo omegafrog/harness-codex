@@ -290,6 +290,7 @@ export async function tacticalContractReview({ root, planSetId, executionId, dra
   const checked = [];
   let incomplete = null;
   const pendingUnverified = [];
+  const pendingUnproven = [];
   for (const entry of entries) {
     const { start, stop } = entry;
     const result = checkReview({ start, stop, ledger, mode });
@@ -300,6 +301,7 @@ export async function tacticalContractReview({ root, planSetId, executionId, dra
       // An earlier stop of this shard keeps its ok/gap results; a narrowed stop overrides only the ids it was given.
       const merged = ledger ? mergeShardHistory(await withUnproven(root, shardHistory(all, snapshot, entry.shard, { ledger, mode })), mode, stop) : null;
       if (merged?.unverified.length) pendingUnverified.push({ shard: entry.shard, ids: merged.unverified });
+      if (merged?.unproven?.length) pendingUnproven.push(...merged.unproven);
       const review = merged?.review || result.review;
       checked.push({ ...entry, review, unresolvedFindings: merged ? review.findings.filter((finding) => findingCategory(finding) !== 'nonblocking') : result.unresolvedFindings });
     }
@@ -307,7 +309,7 @@ export async function tacticalContractReview({ root, planSetId, executionId, dra
   const { fresh, hashes } = await reviewerFreshness({ root, planSetId, executionId, draft, mode, reviewed: snapshot });
   if (incomplete) return fail(incomplete.problem, incomplete.reason);
   if (!fresh && !(implementedState && await onlyImplementationChanges({ root, planSetId, executionId, state: implementedState, reviewed: snapshot, current: hashes }))) return fail(`The design or source changed after the independent review; run it again before approval.${await reviewerSnapshotNote({ root, executionId, stop: lastStop, current: hashes })}`, 'STALE');
-  if (pendingUnverified.length) return { ...fail(`The reviewer did not finish these ids: ${pendingUnverified.map(({ shard, ids }) => `${count > 1 ? `shard ${shard}/${count}: ` : ''}${ids.slice(0, 20).join(', ')}${ids.length > 20 ? ` (+${ids.length - 20} more)` : ''}`).join('; ')}. Start one fresh tactical_contract_reviewer per listed shard (Harness narrows it to the unverified ids).`, 'INCOMPLETE'), unfinished: true };
+  if (pendingUnverified.length) return { ...fail(`The reviewer did not finish these ids: ${pendingUnverified.map(({ shard, ids }) => `${count > 1 ? `shard ${shard}/${count}: ` : ''}${ids.slice(0, 20).join(', ')}${ids.length > 20 ? ` (+${ids.length - 20} more)` : ''}`).join('; ')}. ${unprovenNote(pendingUnproven)}Start one fresh tactical_contract_reviewer per listed shard (Harness narrows it to the unverified ids).`, 'INCOMPLETE'), unfinished: true };
   const review = mergeReviews(checked.map((entry) => entry.review));
   const unresolvedFindings = checked.flatMap((entry) => entry.unresolvedFindings);
   // Scope records are advisory only: the snapshot freshness check remains the hard gate.
@@ -410,13 +412,19 @@ async function withUnproven(root, history) {
 
 // One shard's result as of its latest stop: per id the latest checked entry, traces by requirement_id, findings of every stop.
 // An id that stayed unverified UNVERIFIED_CAP times becomes a gap with a synthetic needs_verification finding.
+function unprovenNote(items) {
+  if (!items.length) return '';
+  const listed = items.slice(0, 8).map(({ id, evidence }) => `${id}: "${evidence.slice(0, 140)}"`).join('; ');
+  return `Of these, the reviewer marked ok but the evidence names no existing repository file path: ${listed}${items.length > 8 ? ` (+${items.length - 8} more)` : ''}. An ok entry's evidence must name an existing repository-relative file (for a symbol already in code, its source file, not a design document). `;
+}
+
 function mergeShardHistory(history, mode, latestStop = null) {
   if (!history.length || (latestStop && history.at(-1).stop !== latestStop)) return null;
-  const checked = new Map(), traces = new Map(), attempts = new Map();
+  const checked = new Map(), traces = new Map(), attempts = new Map(), downgraded = new Set();
   for (const { review, unproven } of history) {
     for (let entry of review.checked || []) {
       // An ok id whose evidence names no existing path is re-reviewed like an unverified id, under the same cap.
-      if (entry.result === 'ok' && unproven?.has(entry.id)) entry = { ...entry, result: 'unverified' };
+      if (entry.result === 'ok' && unproven?.has(entry.id)) { entry = { ...entry, result: 'unverified' }; downgraded.add(entry.id); } else downgraded.delete(entry.id);
       checked.set(entry.id, entry);
       if (entry.result === 'unverified') attempts.set(entry.id, (attempts.get(entry.id) || 0) + 1);
     }
@@ -436,7 +444,8 @@ function mergeShardHistory(history, mode, latestStop = null) {
   }
   const review = { verdict, findings, checked: [...checked.values()] };
   if (history.some(({ review: r }) => Array.isArray(r.traces))) review.traces = [...traces.values()];
-  return { review, unverified, attempt: history.length };
+  const unprovenIds = unverified.filter((id) => downgraded.has(id)).map((id) => ({ id, evidence: String(checked.get(id)?.evidence ?? '') }));
+  return { review, unverified, unproven: unprovenIds, attempt: history.length };
 }
 
 // Shards of this snapshot that still have unverified ids (below the cap), with the number of stops so far; used to narrow a re-claim.
@@ -763,8 +772,12 @@ async function unevidencedOkIds({ root, review }) {
   const inSource = new Set(facts.filter((fact) => fact.found.length).map((fact) => fact.symbol));
   const isDocument = (token) => token.startsWith('docs/') || /\.md$/i.test(token);
   const unproven = [];
+  const absent = new Set(facts.filter((fact) => Array.isArray(fact.found) && !fact.found.length).map((fact) => fact.symbol));
   for (const entry of ok) {
-    const needsSource = codeIdentifiers([entry.id]).some((symbol) => inSource.has(symbol));
+    const symbols = codeIdentifiers([entry.id]);
+    // A symbol Harness finds nowhere in source is new: the design documents are its evidence, so no file path is required.
+    if (symbols.length && symbols.every((symbol) => absent.has(symbol))) continue;
+    const needsSource = symbols.some((symbol) => inSource.has(symbol));
     let proven = false;
     for (const token of evidencePaths(entry.evidence)) {
       if (needsSource && isDocument(token)) continue;
@@ -827,7 +840,7 @@ export async function symbolFacts({ root, ids }) {
   } catch { return []; }
 }
 
-export const TACTICAL_REVIEW_OUTPUT_CONTRACT = 'Reply with exactly one JSON object as your final message, no prose, no code fence: {"verdict":"pass"|"revise","findings":[{"category":"blocking"|"needs_verification"|"nonblocking","owner_stage":"<one of: requirements, domain-model, aggregate-design, application-service, context-boundary, tactical-design, tactical-technology, tactical-ui, tactical-api, tactical-data, interface>","summary":"<finding or follow-up in Korean>","evidence":"<source path and exact section/symbol; state what was and was not verified>","rationale":"<why this category is correct and its consequence>"}],"checked":[{"id":"<required id>","result":"ok"|"gap"|"unverified"|"unchanged","evidence":"<the exact source path(s)/symbol or document section you actually opened for this id; an ok entry must name at least one existing repository-relative file path (for an id whose symbol already exists in code, its source file, not a design document); for gap, the defect you found; for unverified, what remains to check; for unchanged, a short reason>"}],"traces":[{"requirement_id":"<required BIZ id>","path":"<requirement -> AS/caller -> port/provider -> persistence or delivered result>","evidence":"<short exact document/code path and anchor>"}]}. checked has exactly one entry per required id; traces has exactly one grounded end-to-end path per required requirement_id. Do not stop at the first gap: inspect every requirement and every AS/port and connect each requirement to its caller, provider and persisted/delivered outcome. Cite exact document sections and source symbols; mark an id gap only for a verified defect (a contradiction, a missing provider or caller, or a reused symbol absent from source) and name what you found in its evidence. An id you did not finish verifying is "unverified" with evidence saying what remains, never gap and never a needs_verification finding; unverified ids do not change the verdict, and Harness asks a fresh reviewer for only those ids. A needs_verification finding is only for a reuse claim you searched for and found nothing or contradictory. A blocking finding is a confirmed contract violation. A needs_verification finding means required behavior cannot yet be established and always blocks completion. A nonblocking finding is a follow-up not required by the approved contract; explain why it does not block and do not mark its required id gap. Verdict revise is required when any blocking or needs_verification finding exists or any id is gap. Verdict pass is allowed only with no gap, complete traces and nonblocking findings only. "unchanged" is allowed only in an incremental review for ids of sections outside changed_sections, never for previous findings. Do not add any other keys.';
+export const TACTICAL_REVIEW_OUTPUT_CONTRACT = 'Reply with exactly one JSON object as your final message, no prose, no code fence: {"verdict":"pass"|"revise","findings":[{"category":"blocking"|"needs_verification"|"nonblocking","owner_stage":"<one of: requirements, domain-model, aggregate-design, application-service, context-boundary, tactical-design, tactical-technology, tactical-ui, tactical-api, tactical-data, interface>","summary":"<finding or follow-up in Korean>","evidence":"<source path and exact section/symbol; state what was and was not verified>","rationale":"<why this category is correct and its consequence>"}],"checked":[{"id":"<required id>","result":"ok"|"gap"|"unverified"|"unchanged","evidence":"<the exact source path(s)/symbol or document section you actually opened for this id; an ok entry for an id whose symbol already exists in code must name its existing repository-relative source file, not a design document; for gap, the defect you found; for unverified, what remains to check; for unchanged, a short reason>"}],"traces":[{"requirement_id":"<required BIZ id>","path":"<requirement -> AS/caller -> port/provider -> persistence or delivered result>","evidence":"<short exact document/code path and anchor>"}]}. checked has exactly one entry per required id; traces has exactly one grounded end-to-end path per required requirement_id. Do not stop at the first gap: inspect every requirement and every AS/port and connect each requirement to its caller, provider and persisted/delivered outcome. Cite exact document sections and source symbols; mark an id gap only for a verified defect (a contradiction, a missing provider or caller, or a reused symbol absent from source) and name what you found in its evidence. An id you did not finish verifying is "unverified" with evidence saying what remains, never gap and never a needs_verification finding; unverified ids do not change the verdict, and Harness asks a fresh reviewer for only those ids. A needs_verification finding is only for a reuse claim you searched for and found nothing or contradictory. A blocking finding is a confirmed contract violation. A needs_verification finding means required behavior cannot yet be established and always blocks completion. A nonblocking finding is a follow-up not required by the approved contract; explain why it does not block and do not mark its required id gap. Verdict revise is required when any blocking or needs_verification finding exists or any id is gap. Verdict pass is allowed only with no gap, complete traces and nonblocking findings only. "unchanged" is allowed only in an incremental review for ids of sections outside changed_sections, never for previous findings. Do not add any other keys.';
 
 export const TACTICAL_DESIGN_REVIEW_OUTPUT_CONTRACT = TACTICAL_REVIEW_OUTPUT_CONTRACT
   .replace('<one of: requirements, domain-model, aggregate-design, application-service, context-boundary, tactical-design, tactical-technology, tactical-ui, tactical-api, tactical-data, interface>', `<one of: ${DESIGN_OWNERS.join(', ')}>`)
@@ -857,7 +870,7 @@ export function tacticalReviewAssignmentText(assignment, path) {
     ? `symbol_facts (Harness facts from searching tracked source at the current commit, documentation excluded; found [] means the symbol is not in source): ${JSON.stringify(assignment.symbol_facts.map(({ symbol, found }) => ({ symbol, found })))}\nA design claim that an existing symbol with found [] is reused or already exists is a C-EXISTING finding (blocking: the symbol does not exist) unless the design explicitly marks it as a new contract to implement. For found symbols, open the listed locations and verify signature and wiring before marking ok. Every checked entry needs evidence naming what you opened.\n`
     : '';
   const shardNote = assignment.shard_count > 1 ? `You are shard ${assignment.shard} of ${assignment.shard_count}; check only these ids exhaustively; other reviewers cover the rest.\n` : '';
-  const narrowNote = assignment.narrowed ? 'An earlier reviewer left these ids unverified; verify exactly them now, and mark an id unverified again only if you still cannot finish it.\n' : '';
+  const narrowNote = assignment.narrowed ? 'An earlier reviewer left these ids unverified; verify exactly them now, and mark an id unverified again only if you still cannot finish it. An id here may have been marked ok earlier but rejected because its evidence named no existing repository file path; when it is ok, cite such a path.\n' : '';
   return `Harness assignment for this tactical_contract_reviewer (it wins over the caller's prompt; also saved at ${path}).\n${shardNote}${narrowNote}read these draft documents: ${JSON.stringify(assignment.documents)}\n${assignment.locations?.length ? `${LOCATIONS_INSTRUCTION}\n${locationsText(assignment.locations)}\n` : ''}scope: ${JSON.stringify(assignment.scope)}\nrequired_ids (one checked entry each): ${JSON.stringify(assignment.required_ids)}\nrequirement_ids (one end-to-end trace each): ${JSON.stringify(assignment.requirement_ids || [])}\nunchanged is allowed only for: ${JSON.stringify(incremental ? assignment.unchangeable_ids : [])}\n${incrementalNote}\n${designFollowup}\n${research}${facts}${assignment.checklist ? `${assignment.checklist}\n` : ''}${assignment.output_contract}`;
 }
 

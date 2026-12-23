@@ -38,6 +38,13 @@ test('reviewer results for the same snapshot carry over to a later execution', a
     assert.equal(gate.unfinished, true);
     assert.notEqual(gate.reason, 'MISSING');
     assert.match(gate.message, /shard 5\/5: P1/);
+    // An ok whose evidence names no existing file is reported with its evidence as the cause.
+    const ghost = run('g5', hash, 5, 'P1', 'ok', { narrowed: true, at: '2026-01-02T00:00:00Z' });
+    ghost[1].result = JSON.stringify({ verdict: 'pass', findings: [], checked: [{ id: 'P1', result: 'ok', evidence: 'GhostPort.java handles it' }], traces: [] });
+    await write('B', ghost);
+    const unproven = await tacticalContractReview(args);
+    assert.equal(unproven.reason, 'INCOMPLETE');
+    assert.match(unproven.message, /marked ok but the evidence names no existing repository file path: P1: "GhostPort\.java handles it"/);
     await write('B', run('b5', hash, 5, 'P1', 'ok', { narrowed: true, at: '2026-01-02T00:00:00Z' }));
     assert.equal((await tacticalContractReview(args)).reason, 'PASS');
     // A result for a different snapshot is ignored.

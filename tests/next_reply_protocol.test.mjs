@@ -1013,6 +1013,32 @@ test('a worker-repairable finish refusal past the repair cap ends in a user ask 
   assert.equal(harness(workspace, ['next']).kind, 'ask', 'the ask persists instead of a recover loop');
 });
 
+test('a fresh run repeating the identical gate rejection asks before the cap, a different rejection relaunches', async (t) => {
+  const { workspace } = await consumerWorkflow(t, REQUEST);
+  const first = harness(workspace, ['next']);
+  assert.equal(bindAs(workspace, first.execution_id).status, 0);
+  const io = join(workspace, '.io/runtime');
+  await writeFile(join(io, 'executions', first.execution_id, 'output.json'), '{}');
+  const second = harness(workspace, ['next']);
+  assert.equal(second.kind, 'spawn', JSON.stringify(second));
+  assert.equal(bindAs(workspace, second.execution_id).status, 0);
+  const lastPath = join(io, 'orchestrator/next-gate-last.json');
+  const last = JSON.parse(await readFile(lastPath, 'utf8'));
+  assert.ok(last[first.stage_id]);
+  const outputOf = (id) => join(io, 'executions', id, 'output.json');
+  // A different stored rejection means the new one is not a repeat: relaunch.
+  await writeFile(lastPath, JSON.stringify({ [first.stage_id]: 'another rejection' }));
+  await writeFile(outputOf(second.execution_id), '{}');
+  const third = harness(workspace, ['next']);
+  assert.equal(third.kind, 'spawn', JSON.stringify(third));
+  assert.equal(bindAs(workspace, third.execution_id).status, 0);
+  await writeFile(outputOf(third.execution_id), '{}');
+  const asked = harness(workspace, ['next']);
+  assert.equal(asked.kind, 'ask', JSON.stringify(asked));
+  assert.equal(asked.code, 'GATE_REPAIR_EXHAUSTED');
+  assert.equal(asked.repeated, true);
+});
+
 test('an invalid submitted result is retried with its schema errors instead of repeating runner recovery', async (t) => {
   const { workspace } = await consumerWorkflow(t, REQUEST);
   const first = harness(workspace, ['next']);

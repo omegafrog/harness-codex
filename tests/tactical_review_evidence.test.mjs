@@ -66,6 +66,8 @@ test('checked evidence is required for new admissions and must name an existing 
     const byDesign = await run([{ id: 'RealPort', result: 'ok', evidence: 'docs/specs/set/requirements.md' }], real);
     assert.equal(byDesign.reason, 'INCOMPLETE');
     assert.equal((await run([{ id: 'RealPort', result: 'ok', evidence: 'RealPort.java:1' }], real)).ok, true);
+    // A symbol found nowhere in source is new: the design is its evidence, so no file path is required.
+    assert.equal((await run([{ id: 'NewlyDesignedPort', result: 'ok', evidence: '설계 102행이 신규 포트로 명시' }], { required_ids: ['NewlyDesignedPort'], checked_evidence: true })).ok, true);
     // Korean particles glued to a path do not hide it; abbreviated paths resolve against tracked files.
     for (const evidence of ['real.js:3-9와 확인', 'real.js:3를 열람', 'real.js:3에서', 'RealPort.java:14가 있음']) assert.equal((await run([{ id: 'AS-01', result: 'ok', evidence }], { checked_evidence: true })).ok, true, evidence);
     assert.equal((await run([{ id: 'AS-01', result: 'ok', evidence: 'src/svc/.../rag/Applied.java:7-42와' }], { checked_evidence: true })).ok, true);

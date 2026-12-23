@@ -54,6 +54,11 @@ const repairsPath = join(io, 'runtime/orchestrator/next-repairs.json');
 const RECHECK_KEY = 'requirements-recheck';
 const cappedPath = join(io, 'runtime/orchestrator/next-capped.json');
 const gateRepairsPath = join(io, 'runtime/orchestrator/next-gate-repairs.json');
+const gateLastPath = join(io, 'runtime/orchestrator/next-gate-last.json');
+function clearGateLast(stageId) {
+  const last = readJson(gateLastPath);
+  if (stageId && last?.[stageId] !== undefined) { delete last[stageId]; writeJson(gateLastPath, last); }
+}
 const autonomousRecoveryPath = join(io, 'runtime/orchestrator/next-autonomous-recovery.json');
 const lastReplyPath = join(io, 'runtime/orchestrator/last-reply.json');
 const SEQUENCE = [...PRE_SPEC_STAGES, ...TACTICAL_DESIGN_STAGES.filter((id) => !PRE_SPEC_STAGES.includes(id)), ...TACTICAL_IMPLEMENTATION_STAGES];
@@ -278,13 +283,17 @@ async function relaunchAfterGate(stageId, executionId, out) {
   const attempt = await tacticalAttemptOf(stageId, readState()?.stages?.[stageId] ?? { execution_id: executionId });
   const count = attempt?.capped ? MAX_WORKER_REPAIRS + 1 : attempt?.progress ? 1 : (repairs[stageId] || 0) + 1;
   const summary = gateSummary(out);
-  if (count > MAX_WORKER_REPAIRS) {
-    logFailureDetail(root, { code: 'GATE_REPAIR_EXHAUSTED', stage_id: stageId, summary });
-    return ask({ stage_id: stageId, code: 'GATE_REPAIR_EXHAUSTED', execution_id: executionId, failure_class: FAILURE_CLASS.USER_DECISION, summary: `${stageId} 단계의 결과가 게이트 검사를 통과하지 못했습니다(새 실행으로 ${MAX_WORKER_REPAIRS}회 재시도). 마지막 거절: ${summary}${Array.isArray(out.late_titles) && out.late_titles.length ? ` 마지막으로 거절된 질문: ${out.late_titles.join('; ')}` : ''}`, questions: [{ question_id: 'gate-repair', title: '이 단계를 어떻게 할까요?', options: [{ id: 'retry', label: '피드백을 반영해 다시 시도' }, { id: 'stop', label: '중단' }] }], instruction: 'Show the summary and both options in Korean, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent retry` or `node .harness/scripts/harness.mjs reply --text <verbatim> --intent stop`.' });
+  const lastGate = readJson(gateLastPath) || {};
+  const repeated = count <= MAX_WORKER_REPAIRS && count >= 2 && lastGate[stageId] === summary && !attempt?.progress;
+  if (count > MAX_WORKER_REPAIRS || repeated) {
+    logFailureDetail(root, { code: 'GATE_REPAIR_EXHAUSTED', stage_id: stageId, summary, ...(repeated ? { repeated: true } : {}) });
+    const asked = ({ stage_id: stageId, code: 'GATE_REPAIR_EXHAUSTED', execution_id: executionId, failure_class: FAILURE_CLASS.USER_DECISION, summary: `${stageId} 단계의 결과가 게이트 검사를 통과하지 못했습니다(새 실행으로 ${MAX_WORKER_REPAIRS}회 재시도). 마지막 거절: ${summary}${Array.isArray(out.late_titles) && out.late_titles.length ? ` 마지막으로 거절된 질문: ${out.late_titles.join('; ')}` : ''}`, questions: [{ question_id: 'gate-repair', title: '이 단계를 어떻게 할까요?', options: [{ id: 'retry', label: '피드백을 반영해 다시 시도' }, { id: 'stop', label: '중단' }] }], instruction: 'Show the summary and both options in Korean, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent retry` or `node .harness/scripts/harness.mjs reply --text <verbatim> --intent stop`.' });
+    return repeated ? ask({ ...asked, repeated: true, summary: `${stageId} 단계의 새 실행이 직전과 똑같은 게이트 거절을 반복했습니다(${count - 1}회 재시도 후). 단계 작업이 아니라 Harness 검사 쪽 문제일 수 있어 재시도를 멈췄습니다. 거절: ${summary}` }) : ask(asked);
   }
   const failed = native(['fail', '--execution-id', executionId, '--reason', `gate rejected: ${summary}`]);
   if (!failed.ok && readState()?.stages?.[stageId]?.status === 'running') return recover('GATE_RELAUNCH_FAILED', `${stageId}'s rejected execution could not be closed: ${failed.out?.message || failed.error}`);
   writeJson(gateRepairsPath, { ...repairs, [stageId]: attempt?.progress ? 0 : count });
+  writeJson(gateLastPath, { ...lastGate, [stageId]: summary });
   const feedback = `The previous attempt of this stage was rejected by the Harness gate: ${summary}${out.feedback_path ? ` The persisted rejection is in ${out.feedback_path}; read it and correct every finding before returning.` : ''}`;
   return launch(stageId, ['--feedback', feedback]);
 }
@@ -308,6 +317,7 @@ function afterFinish(stageId, finished) {
     const repairs = readJson(path);
     if (repairs?.[stageId]) { delete repairs[stageId]; writeJson(path, repairs); }
     clearCapped(cappedPath, stageId);
+    clearGateLast(stageId);
     if (stageId !== 'requirements' && repairs?.[RECHECK_KEY]) { delete repairs[RECHECK_KEY]; writeJson(path, repairs); }
   }
   const state = readState();
@@ -1300,7 +1310,7 @@ async function reply(rawArgs) {
     writeLastReply({ at: new Date().toISOString(), asked, reply: replyOf(args), handled_as: { status: intent, stage_id: asked.stage_id } });
     try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ }
     const repairs = readJson(gateRepairsPath) || {};
-    if (intent === 'retry') { writeJson(gateRepairsPath, { ...repairs, [asked.stage_id]: 0 }); return next(); }
+    if (intent === 'retry') { writeJson(gateRepairsPath, { ...repairs, [asked.stage_id]: 0 }); clearGateLast(asked.stage_id); return next(); }
     if (readState()?.stages?.[asked.stage_id]?.status === 'running') native(['fail', '--execution-id', asked.execution_id, '--reason', 'user stopped after gate repair exhausted']);
     return recover('STOPPED_BY_USER', `${asked.stage_id} was stopped by the user after repeated gate rejections.`, 'Tell the user the workflow is paused; when they want to continue, run `node .harness/scripts/harness.mjs next`.');
   }
@@ -1374,6 +1384,7 @@ async function reply(rawArgs) {
       const repairs = readJson(path);
       if (answered && repairs?.[answered]) { delete repairs[answered]; writeJson(path, repairs); }
       if (answered) clearCapped(cappedPath, answered);
+      if (answered) clearGateLast(answered);
     }
     return launched(run.out);
   }
