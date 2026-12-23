@@ -1,0 +1,12 @@
+#!/bin/sh
+# Lints the staged snapshot (not the working tree, which may hold other unstaged work) with eslint.config.mjs.
+# Enable once per checkout: git config core.hooksPath .githooks
+root=$(git rev-parse --show-toplevel) || exit 1
+eslint="$root/node_modules/.bin/eslint"
+if [ ! -x "$eslint" ]; then echo "pre-commit: run npm install first (eslint is a devDependency); commit refused." >&2; exit 1; fi
+staged=$(git diff --cached --name-only --diff-filter=ACMR -- '*.mjs' '*.js')
+[ -z "$staged" ] && exit 0
+snapshot=$(mktemp -d) || exit 1
+trap 'rm -rf "$snapshot"' EXIT
+git checkout-index -a --prefix="$snapshot/" || exit 1
+cd "$snapshot" && "$eslint" --no-config-lookup -c "$root/eslint.config.mjs" .harness/src .harness/scripts .claude/harness/scripts bin || { echo "pre-commit: Harness lint failed (see above); commit refused." >&2; exit 1; }
