@@ -1,6 +1,7 @@
 import { lstat, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
+import { parseWorktreeRecord } from './worktrees.mjs';
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 
@@ -88,4 +89,11 @@ export async function findExecutionInput(root, executionId) {
   if (input.execution_id !== executionId || match.path.split('/')[2] !== input.skill) throw new Error('Execution input identity mismatch');
   parsed.set(key, { stamp, input });
   return { ...match, input: structuredClone(input) };
+}
+
+// The plan set of an execution: the input context, else the worktree record the input points to (older inputs carry no plan_set_id).
+export async function planSetIdOf(input) {
+  if (input?.context?.plan_set_id) return input.context.plan_set_id;
+  const path = input?.context?.worktree_ref || join(input?.session_directory || '', 'worktree.json');
+  return readFile(path, 'utf8').then((text) => parseWorktreeRecord(text).plan_set_id || undefined).catch(() => undefined);
 }

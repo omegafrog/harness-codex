@@ -7,7 +7,7 @@
 import { spawnSync } from 'node:child_process';
 import { followingStage } from '../src/workflow/following-stage.mjs';
 import { FAILURE_CLASS, WORKER_REPAIRABLE, logFailureDetail, orchestratorFailure } from '../src/workflow/orchestrator-failure.mjs';
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PRE_SPEC_STAGES, canonicalStageId, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES, designApprovalTarget, isCurrentStage, legacyMergedStages, mergedStageId } from '../src/workflow/worktree-stages.mjs';
@@ -275,6 +275,34 @@ function finishRefusalOf(finished) {
     try { const parsed = JSON.parse(text); if (parsed?.code) return parsed; } catch { /* not JSON */ }
   }
   return null;
+}
+
+// A stage hook that threw leaves its dispatch record as harness_error (claude-stage-dispatch.recordHookError).
+const DISPATCH_DIRECTORIES = ['runtime/claude-dispatch', 'runtime/codex-dispatch'];
+function hookErrorOf(executionId) {
+  for (const directory of DISPATCH_DIRECTORIES) {
+    const dir = join(root, '.io', directory);
+    let names = [];
+    try { names = readdirSync(dir).filter((name) => name.endsWith('.json')); } catch { continue; }
+    for (const name of names) {
+      const record = readJson(join(dir, name));
+      if (record?.status === 'harness_error' && record.execution_id === executionId) return record.envelope || { error: 'unknown' };
+    }
+  }
+  return null;
+}
+
+// A retry after a Harness defect acknowledges it so the same error is not reported again.
+function acknowledgeHookError(executionId) {
+  for (const directory of DISPATCH_DIRECTORIES) {
+    const dir = join(root, '.io', directory);
+    try {
+      for (const name of readdirSync(dir).filter((item) => item.endsWith('.json'))) {
+        const record = readJson(join(dir, name));
+        if (record?.status === 'harness_error' && record.execution_id === executionId) writeJson(join(dir, name), { ...record, status: 'harness_error_acknowledged' });
+      }
+    } catch { /* none */ }
+  }
 }
 
 async function relaunchAfterGate(stageId, executionId, out) {
@@ -737,6 +765,11 @@ async function next() {
           assignment_path: assignmentPath, receive_command: bound.out.receive_command,
           instruction: 'Send the exact assignment_path and receive_command to this worker with followup_task, then wait and run next again.' });
       }
+    }
+    const hookError = hookErrorOf(executionId);
+    if (hookError) {
+      logFailureDetail(root, { code: 'HARNESS_DEFECT', stage_id: stageId, summary: hookError.error });
+      return ask({ stage_id: stageId, code: 'GATE_REPAIR_EXHAUSTED', harness_defect: true, execution_id: executionId, failure_class: FAILURE_CLASS.USER_DECISION, summary: `Harness 내부 오류로 ${stageId} 단계의 결과를 처리하지 못했습니다. 단계 작업 문제가 아니라 Harness 결함이라 재시도하지 않고 멈췄습니다. 오류: ${hookError.error}`, questions: [{ question_id: 'gate-repair', title: '이 단계를 어떻게 할까요?', options: [{ id: 'retry', label: '다시 시도' }, { id: 'stop', label: '중단' }] }], instruction: 'Show the summary and both options in Korean, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent retry` or `node .harness/scripts/harness.mjs reply --text <verbatim> --intent stop`.' });
     }
     const executionDir = join(io, 'runtime/executions', executionId);
     const outputPath = join(executionDir, 'output.json');
@@ -1310,7 +1343,7 @@ async function reply(rawArgs) {
     writeLastReply({ at: new Date().toISOString(), asked, reply: replyOf(args), handled_as: { status: intent, stage_id: asked.stage_id } });
     try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ }
     const repairs = readJson(gateRepairsPath) || {};
-    if (intent === 'retry') { writeJson(gateRepairsPath, { ...repairs, [asked.stage_id]: 0 }); clearGateLast(asked.stage_id); return next(); }
+    if (intent === 'retry') { acknowledgeHookError(asked.execution_id); writeJson(gateRepairsPath, { ...repairs, [asked.stage_id]: 0 }); clearGateLast(asked.stage_id); return next(); }
     if (readState()?.stages?.[asked.stage_id]?.status === 'running') native(['fail', '--execution-id', asked.execution_id, '--reason', 'user stopped after gate repair exhausted']);
     return recover('STOPPED_BY_USER', `${asked.stage_id} was stopped by the user after repeated gate rejections.`, 'Tell the user the workflow is paused; when they want to continue, run `node .harness/scripts/harness.mjs next`.');
   }

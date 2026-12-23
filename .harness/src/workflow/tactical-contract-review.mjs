@@ -649,11 +649,7 @@ async function executionReviewInfo(root, executionId) {
   const { findExecutionInput } = await import('./execution-input.mjs');
   const found = await findExecutionInput(root, executionId).catch(() => null);
   // The plan set is in the input context, or else in the worktree record the input points to (the same lookup as the SubagentStart hook).
-  let planSetId = found?.input.context?.plan_set_id;
-  if (!planSetId && found) {
-    const { parseWorktreeRecord } = await import('./worktrees.mjs');
-    planSetId = await readFile(found.input.context?.worktree_ref || join(found.input.session_directory || '', 'worktree.json'), 'utf8').then((text) => parseWorktreeRecord(text).plan_set_id).catch(() => undefined);
-  }
+  const planSetId = found ? await (await import('./execution-input.mjs')).planSetIdOf(found.input) : undefined;
   return { ledger: found?.input.context?.tactical_contract_review_ledger === true, mode: found?.input.skill === 'tactical-design' ? 'design' : 'interface', planSetId };
 }
 

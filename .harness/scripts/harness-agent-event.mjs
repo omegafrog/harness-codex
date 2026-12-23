@@ -67,7 +67,13 @@ try {
   if (stageDirectory) {
     const stage = stageModule;
     if (await claimEvent(join(event.cwd, '.io', stageDirectory), { hook_event_name: stage.claimKey(event, event.cwd), agent_id: 'stage' })) {
-      const handled = event.hook_event_name === 'SubagentStart' ? await stage.bindStageWorker(event, stageDirectory) : await stage.finishStageWorker(event, stageDirectory);
+      let handled;
+      try { handled = event.hook_event_name === 'SubagentStart' ? await stage.bindStageWorker(event, stageDirectory) : await stage.finishStageWorker(event, stageDirectory); }
+      catch (error) {
+        // Fail visibly: the dispatch is marked harness_error so `next` reports a Harness defect instead of relaunching the stage.
+        await stage.recordHookError(event, error, stageDirectory).catch(() => null);
+        throw error;
+      }
       if (handled) {
         await recordNativeStageObservation(event.cwd, event).catch(() => false);
         const output = handled.additionalContext ? { hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: handled.additionalContext } } : handled.block ? { decision: 'block', reason: handled.block } : null;
@@ -129,11 +135,8 @@ try {
     const { input } = await findExecutionInput(root, executionId);
     if (input.skill !== 'interface' && !(input.skill === 'tactical-design' && input.context?.tactical_design_review_required === true)) throw new Error('Tactical contract reviewer belongs only to tactical-design or interface');
     const { recordTacticalContractSnapshot } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
-    let planSetId = input.context?.plan_set_id;
-    if (!planSetId) {
-      const { parseWorktreeRecord } = await import('../../.harness/src/workflow/worktrees.mjs');
-      planSetId = await readFile(input.context?.worktree_ref || join(input.session_directory || '', 'worktree.json'), 'utf8').then((text) => parseWorktreeRecord(text).plan_set_id).catch(() => undefined);
-    }
+    const { planSetIdOf } = await import('../../.harness/src/workflow/execution-input.mjs');
+    const planSetId = await planSetIdOf(input);
     record.contract_snapshot = await recordTacticalContractSnapshot({ root, planSetId, executionId, session, mode: input.skill === 'tactical-design' ? 'design' : 'interface' });
     if (await forkedTranscript(event.agent_transcript_path)) record.forked = true;
     // The rule check comes first: fixing a rule changes the design and would make a contract review of it stale.
@@ -207,11 +210,8 @@ try {
       const root = typeof event.cwd === 'string' ? event.cwd : process.cwd();
       const { findExecutionInput } = await import('../../.harness/src/workflow/execution-input.mjs');
       const { input } = await findExecutionInput(root, executionId);
-      let planSetId = input.context?.plan_set_id;
-      if (!planSetId) {
-        const { parseWorktreeRecord } = await import('../../.harness/src/workflow/worktrees.mjs');
-        planSetId = await readFile(input.context?.worktree_ref || join(input.session_directory || '', 'worktree.json'), 'utf8').then((text) => parseWorktreeRecord(text).plan_set_id).catch(() => undefined);
-      }
+      const { planSetIdOf } = await import('../../.harness/src/workflow/execution-input.mjs');
+      const planSetId = await planSetIdOf(input);
       if (planSetId) {
         const { invariantDecisionAssignment, invariantDecisionAssignmentText, claimDecisionShard } = await import('../../.harness/src/workflow/invariant-decision-assignment.mjs');
         const full = await invariantDecisionAssignment({ root, planSetId, executionId });
@@ -240,11 +240,8 @@ try {
       const root = typeof event.cwd === 'string' ? event.cwd : process.cwd();
       const { findExecutionInput } = await import('../../.harness/src/workflow/execution-input.mjs');
       const { input } = await findExecutionInput(root, executionId);
-      let planSetId = input.context?.plan_set_id;
-      if (!planSetId) {
-        const { parseWorktreeRecord } = await import('../../.harness/src/workflow/worktrees.mjs');
-        planSetId = await readFile(input.context?.worktree_ref || join(input.session_directory || '', 'worktree.json'), 'utf8').then((text) => parseWorktreeRecord(text).plan_set_id).catch(() => undefined);
-      }
+      const { planSetIdOf } = await import('../../.harness/src/workflow/execution-input.mjs');
+      const planSetId = await planSetIdOf(input);
       if (planSetId) {
         const { snapshotPlanSet } = await import('../../.harness/src/workflow/plan-review.mjs');
         const { startPlanTicketReview } = await import('../../.harness/src/workflow/plan-ticket-review.mjs');
