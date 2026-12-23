@@ -74,3 +74,41 @@ test('checked evidence is required for new admissions and must name an existing 
     assert.equal((await run([{ id: 'AS-01', result: 'ok', evidence: 'src/svc/.../rag/Missing.java:7' }], { checked_evidence: true })).reason, 'INCOMPLETE');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test('checked_paths reviewers are proven by structured paths only; legacy prose stays; send-back names ids', async () => {
+  const { reviewerSendBack } = await import('../.harness/src/workflow/tactical-contract-review.mjs');
+  const root = await mkdtemp(join(tmpdir(), 'checked-paths-'));
+  try {
+    execFileSync('git', ['init', '-q', root]);
+    await mkdir(join(root, 'docs/specs/set'), { recursive: true });
+    await writeFile(join(root, 'docs/specs/set/requirements.md'), 'req');
+    await writeFile(join(root, 'real.js'), 'class RealPort {}\n');
+    execFileSync('git', ['-C', root, 'add', '.']);
+    await writeExecutionInput(root, { execution_id: 'data', skill: 'interface', context: { plan_set_id: 'set', tactical_contract_review_required: true, tactical_contract_review_ledger: true } }, 'set');
+    const args = { root, planSetId: 'set', executionId: 'data' };
+    const hash = await tacticalContractSnapshot(args);
+    const path = join(root, '.io/runtime/executions/data/subagents.jsonl');
+    const events = (checked, start) => {
+      const ev = (name, extra = {}) => ({ event: name, agent_id: 'f', session_id: 's', agent_type: 'tactical_contract_reviewer', contract_snapshot: hash, ...(name === 'SubagentStop' ? { provenance_verified: true } : {}), ...extra });
+      return [ev('SubagentStart', { scope_mode: 'full', required_ids: [start.id ?? 'AS-01'], requirement_ids: [], unchangeable_ids: [], checked_evidence: true, checked_paths: true, ...start.fields }),
+        ev('SubagentStop', { result: JSON.stringify({ verdict: 'pass', findings: [], checked, traces: [] }) })];
+    };
+    const run = async (checked, start = {}) => {
+      await mkdir(join(root, '.io/runtime/executions/data'), { recursive: true });
+      const [a, b] = events(checked, { id: start.id, fields: { ...start.fields } });
+      await writeFile(path, [a, b].map((e) => JSON.stringify(e)).join('\n') + '\n');
+      return { review: await tacticalContractReview(args), sendBack: await reviewerSendBack({ root, executionId: 'data', start: a, stop: b }) };
+    };
+    assert.equal((await run([{ id: 'AS-01', result: 'ok', evidence: 'x', paths: ['real.js'] }])).review.ok, true);
+    const prose = await run([{ id: 'AS-01', result: 'ok', evidence: 'real.js:3', paths: [] }]);
+    assert.equal(prose.review.ok, false, 'prose is not read');
+    assert.match(prose.sendBack, /AS-01/);
+    assert.equal((await run([{ id: 'AS-01', result: 'ok', evidence: 'x' }])).review.reason, 'INCOMPLETE', 'paths required');
+    assert.match((await run([{ id: 'AS-01', result: 'ok', evidence: 'x' }])).sendBack, /rejected/);
+    assert.equal((await run([{ id: 'AS-01', result: 'ok', evidence: 'x', paths: ['docs/specs/set/requirements.md'] }])).review.ok, true, 'non-symbol id may cite a design document');
+    assert.equal((await run([{ id: 'RealPort', result: 'ok', evidence: 'x', paths: ['docs/specs/set/requirements.md'] }], { id: 'RealPort' })).review.ok, false, 'symbol in source needs a source file');
+    assert.equal((await run([{ id: 'RealPort', result: 'ok', evidence: 'x', paths: ['real.js'] }], { id: 'RealPort' })).sendBack, null);
+    assert.equal((await run([{ id: 'NewPort', result: 'ok', evidence: 'x', paths: [] }], { id: 'NewPort' })).review.ok, true, 'new symbol needs no path');
+    assert.equal((await run([{ id: 'AS-01', result: 'ok', evidence: 'real.js:3' }], { fields: { checked_paths: false } })).review.ok, true, 'legacy prose');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

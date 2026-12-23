@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { appendFile, lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { assertWorkspaceTarget } from '../../.harness/src/eval/case-workspace.mjs';
@@ -173,6 +173,7 @@ try {
       record.known_requirement_ids = assignment.known_requirement_ids;
       record.required_ids = assignment.required_ids;
       record.checked_evidence = true;
+      record.checked_paths = true;
       record.requirement_ids = assignment.requirement_ids;
       record.unchangeable_ids = assignment.unchangeable_ids;
       record.shard = shard;
@@ -310,6 +311,27 @@ try {
       stopBlock = (await ticketStopCheck({ root: workspace, executionId, directory: join(session, 'runtime/executions', executionId), result: record.result }))?.block || null;
     } catch { /* the check never breaks the hook */ }
     if (stopBlock) await appendFile(path, `${JSON.stringify({ event: 'TicketSentBack', agent_id: record.agent_id, agent_type: record.agent_type, recorded_at: new Date().toISOString() })}\n`, { flag: 'a', mode: 0o600 });
+  }
+  if (!stopBlock && record.agent_type === 'tactical_contract_reviewer' && record.event === 'SubagentStop') {
+    // A checked_paths reviewer whose reply is invalid or leaves ok ids unproven is sent back in place, at most twice. Never breaks the hook.
+    try {
+      const events = (await readFile(path, 'utf8')).split('\n').filter(Boolean).map((line) => JSON.parse(line));
+      const start = events.findLast((e) => e.agent_type === record.agent_type && e.event === 'SubagentStart' && e.agent_id === record.agent_id);
+      if (start?.checked_paths === true && start.denied !== true) {
+        const { reviewerSendBack, MAX_REVIEW_SEND_BACKS } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
+        const workspace = basename(session) === '.io' ? dirname(session) : (typeof event.cwd === 'string' ? event.cwd : process.cwd());
+        const reason = await reviewerSendBack({ root: workspace, executionId, start, stop: record });
+        if (reason) {
+          const countPath = join(session, 'runtime/executions', executionId, 'reviewer-send-backs.json');
+          const counts = (() => { try { return JSON.parse(readFileSync(countPath, 'utf8')) || {}; } catch { return {}; } })();
+          if ((counts[record.agent_id] || 0) < MAX_REVIEW_SEND_BACKS) {
+            counts[record.agent_id] = (counts[record.agent_id] || 0) + 1;
+            await writeFile(countPath, `${JSON.stringify(counts, null, 2)}\n`, { mode: 0o600 });
+            stopBlock = reason;
+          }
+        }
+      }
+    } catch { /* the check never breaks the hook */ }
   }
   if (stopBlock) await new Promise((resolve) => process.stdout.write(`${JSON.stringify({ decision: 'block', reason: stopBlock })}\n`, resolve));
   if (record.agent_type === 'tactical_contract_reviewer' && record.event === 'SubagentStop') {

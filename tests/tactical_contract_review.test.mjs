@@ -455,7 +455,7 @@ for (const mode of ['design', 'interface']) {
         assert.equal(out.status, 0, out.stderr);
       };
       const args = { root, planSetId: 'set', executionId, mode };
-      const answer = (assignment, verdict, result) => JSON.stringify({ verdict, findings: verdict === 'revise' ? [{ owner_stage: 'requirements', dependency_gap: 'g BIZ-02' }] : [], checked: assignment.required_ids.map((id) => ({ id, result: result(id), evidence: 'src/a.mjs:1' })), traces: assignment.requirement_ids.map((requirement_id) => ({ requirement_id, path: 'p', evidence: 'e' })) });
+      const answer = (assignment, verdict, result) => JSON.stringify({ verdict, findings: verdict === 'revise' ? [{ owner_stage: 'requirements', dependency_gap: 'g BIZ-02' }] : [], checked: assignment.required_ids.map((id) => ({ id, result: result(id), paths: ["src/a.mjs"], evidence: 'src/a.mjs:1' })), traces: assignment.requirement_ids.map((requirement_id) => ({ requirement_id, path: 'p', evidence: 'e' })) });
       const first = await tacticalReviewAssignment(args);
       assert.equal(first.requirement_ids.length, 3);
       hook('SubagentStart', 'a1');

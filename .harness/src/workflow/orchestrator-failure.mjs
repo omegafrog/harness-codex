@@ -33,3 +33,15 @@ export function logFailureDetail(root, detail) {
 }
 
 export const orchestratorFailure = (failureClass, fields = {}) => ({ ...fields, failure_class: failureClass, next: FAILURE_NEXT[failureClass] });
+
+// A JavaScript programming error (or an unloadable module) inside Harness: running the same command again fails the same way.
+export const isProgrammingError = (error) => error instanceof ReferenceError || error instanceof TypeError || error instanceof SyntaxError || error instanceof RangeError || error?.code === 'ERR_MODULE_NOT_FOUND';
+
+// The user-decision output for such an error. It is not an ask() with a pending question file: nothing is answerable, and a
+// stale pending file would have the next `next` replay it instead of failing visibly.
+export function harnessDefectAsk(error) {
+  const text = `${error?.name || 'Error'}: ${error?.message}`;
+  return { kind: 'ask', code: 'HARNESS_DEFECT', failure_class: FAILURE_CLASS.USER_DECISION,
+    summary: `Harness 내부 코드 오류로 진행할 수 없습니다. 같은 명령을 다시 실행해도 같은 오류가 나므로 재시도하지 않고 멈췄습니다. Harness를 고친 뒤 다시 진행해야 합니다. 오류: ${text}`,
+    instruction: 'Show the summary to the user in Korean and stop. Do not run next again until Harness is fixed.' };
+}

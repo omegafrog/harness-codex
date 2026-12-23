@@ -6,7 +6,7 @@
 // (launch, answer, bind, finish) and never reads the meaning of the user's words.
 import { spawnSync } from 'node:child_process';
 import { followingStage } from '../src/workflow/following-stage.mjs';
-import { FAILURE_CLASS, WORKER_REPAIRABLE, logFailureDetail, orchestratorFailure } from '../src/workflow/orchestrator-failure.mjs';
+import { FAILURE_CLASS, WORKER_REPAIRABLE, harnessDefectAsk, isProgrammingError, logFailureDetail, orchestratorFailure } from '../src/workflow/orchestrator-failure.mjs';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1508,6 +1508,7 @@ try {
 } catch (error) {
   const failure = error.code === 'TICKET_READINESS_FAILED'
     ? { kind: 'recover', code: error.code, reason: error.message, next: 'Resolve the tracker readiness error, then run `node .harness/scripts/harness.mjs next`.' }
+    : isProgrammingError(error) ? (logFailureDetail(root, { code: 'HARNESS_DEFECT', summary: `${error.name}: ${error.message}`, stack: String(error.stack || '').split('\n').slice(0, 5) }), harnessDefectAsk(error))
     : recover('INTERNAL', error.message);
   process.stdout.write(`${JSON.stringify(failure)}\n`);
   process.exit(1);

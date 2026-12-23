@@ -406,7 +406,7 @@ function shardHistory(events, snapshot, shard, { ledger, mode }) {
 
 // Marks each history item of a checked-evidence reviewer with the ok ids whose evidence names no existing path.
 async function withUnproven(root, history) {
-  for (const item of history) if (item.start?.checked_evidence === true) item.unproven = new Set(await unevidencedOkIds({ root, review: item.review }));
+  for (const item of history) if (item.start?.checked_evidence === true) item.unproven = new Set(await unevidencedOkIds({ root, review: item.review, structured: item.start.checked_paths === true }));
   return history;
 }
 
@@ -414,8 +414,9 @@ async function withUnproven(root, history) {
 // An id that stayed unverified UNVERIFIED_CAP times becomes a gap with a synthetic needs_verification finding.
 function unprovenNote(items) {
   if (!items.length) return '';
+  const paths = items.some((item) => item.paths === true);
   const listed = items.slice(0, 8).map(({ id, evidence }) => `${id}: "${evidence.slice(0, 140)}"`).join('; ');
-  return `Of these, the reviewer marked ok but the evidence names no existing repository file path: ${listed}${items.length > 8 ? ` (+${items.length - 8} more)` : ''}. An ok entry's evidence must name an existing repository-relative file (for a symbol already in code, its source file, not a design document). `;
+  return `Of these, the reviewer marked ok but ${paths ? 'paths lists' : 'the evidence names'} no existing repository file path: ${listed}${items.length > 8 ? ` (+${items.length - 8} more)` : ''}. An ok entry's ${paths ? 'paths' : 'evidence'} must name an existing repository-relative file (for a symbol already in code, its source file, not a design document). `;
 }
 
 function mergeShardHistory(history, mode, latestStop = null) {
@@ -444,7 +445,7 @@ function mergeShardHistory(history, mode, latestStop = null) {
   }
   const review = { verdict, findings, checked: [...checked.values()] };
   if (history.some(({ review: r }) => Array.isArray(r.traces))) review.traces = [...traces.values()];
-  const unprovenIds = unverified.filter((id) => downgraded.has(id)).map((id) => ({ id, evidence: String(checked.get(id)?.evidence ?? '') }));
+  const unprovenIds = unverified.filter((id) => downgraded.has(id)).map((id) => ({ id, evidence: String(checked.get(id)?.evidence ?? ''), paths: history.at(-1)?.start?.checked_paths === true }));
   return { review, unverified, unproven: unprovenIds, attempt: history.length };
 }
 
@@ -661,7 +662,7 @@ function ledgerProblem(review, start) {
   const byId = new Map();
   const invalid = [];
   for (const entry of review.checked) {
-    if (!entry || Object.keys(entry).sort().join(',') !== (start.checked_evidence === true ? 'evidence,id,result' : 'id,result') || (start.checked_evidence === true && (typeof entry.evidence !== 'string' || !entry.evidence.trim())) || typeof entry.id !== 'string' || !['ok', 'gap', 'unverified', 'unchanged'].includes(entry.result) || (entry.result === 'unverified' && start.checked_evidence !== true) || (entry.result === 'unchanged' && !unchangeable.has(entry.id))) invalid.push(entry?.id ?? JSON.stringify(entry));
+    if (!entry || Object.keys(entry).sort().join(',') !== (start.checked_paths === true ? 'evidence,id,paths,result' : start.checked_evidence === true ? 'evidence,id,result' : 'id,result') || (start.checked_paths === true && (!Array.isArray(entry.paths) || entry.paths.some((p) => typeof p !== 'string'))) || (start.checked_evidence === true && (typeof entry.evidence !== 'string' || !entry.evidence.trim())) || typeof entry.id !== 'string' || !['ok', 'gap', 'unverified', 'unchanged'].includes(entry.result) || (entry.result === 'unverified' && start.checked_evidence !== true) || (entry.result === 'unchanged' && !unchangeable.has(entry.id))) invalid.push(entry?.id ?? JSON.stringify(entry));
     else byId.set(entry.id, entry.result);
   }
   if (invalid.length) return `invalid result for ${invalid.join(', ')} ('unchanged' only for ids of unchanged sections in an incremental review).`;
@@ -752,7 +753,7 @@ export function evidencePaths(evidence) {
 
 // An ok id needs evidence naming a path that exists. When Harness finds the id's code symbol in source, that path must be a
 // source file (not docs/ or Markdown): a reuse claim is verified in code, not by citing the design that makes it.
-async function unevidencedOkIds({ root, review }) {
+async function unevidencedOkIds({ root, review, structured = false }) {
   let tracked = null;
   const files = async () => tracked ??= (await exec('git', ['ls-files', '-z'], { cwd: root, maxBuffer: 64 * 1024 * 1024 }).then((r) => r.stdout.split('\0'), () => [])).filter(Boolean);
   let names = null;
@@ -775,7 +776,7 @@ async function unevidencedOkIds({ root, review }) {
     if (symbols.length && symbols.every((symbol) => absent.has(symbol))) continue;
     const needsSource = symbols.some((symbol) => inSource.has(symbol));
     let proven = false;
-    for (const token of evidencePaths(entry.evidence)) {
+    for (const token of structured ? (Array.isArray(entry.paths) ? entry.paths.filter((p) => typeof p === 'string').map((p) => p.trim().replace(/^\.\//, '')) : []) : evidencePaths(entry.evidence)) {
       if (needsSource && isDocument(token)) continue;
       if (!token.startsWith('/') && !token.split('/').includes('..') && existsSync(join(root, token))) { proven = true; break; }
       if (!token.includes('/') && (await basenames()).has(token)) { proven = true; break; }
@@ -784,6 +785,22 @@ async function unevidencedOkIds({ root, review }) {
     if (!proven) unproven.push(entry.id);
   }
   return unproven;
+}
+
+export const MAX_REVIEW_SEND_BACKS = 2;
+// For a checked_paths reviewer's stop: the reason to send it back in place, or null when its reply is valid and every ok id is proven.
+export async function reviewerSendBack({ root, executionId, start, stop }) {
+  if (start?.checked_paths !== true) return null;
+  const { ledger, mode } = await executionReviewInfo(root, executionId);
+  const checked = checkReview({ start, stop, ledger, mode });
+  if (checked.problem) {
+    // Only a reply whose problem the reviewer can repair is sent back; invalid provenance or JSON is a plain failure.
+    if (checked.reason !== 'INCOMPLETE' && checked.reason !== 'INVALID') return null;
+    return `Harness: your reply was rejected: ${checked.problem} Reply again with exactly one corrected JSON object: each checked entry has id, result, evidence and paths (an array of repository-relative file paths you opened).`;
+  }
+  const unproven = await unevidencedOkIds({ root, review: checked.review, structured: true });
+  if (!unproven.length) return null;
+  return `Harness: these ok ids have no proof in paths: ${unproven.join(', ')}. For each, list in paths at least one existing repository-relative file you opened (for a code symbol already in source, a source file, not docs/ or .md; a symbol new in the design may list the design document), or mark the id unverified. Reply again with the complete corrected JSON object.`;
 }
 
 // A type name: starts upper case, has a lower-case letter and a second upper-case letter (VectorSearchPort, BM25SearchPort).
@@ -836,7 +853,7 @@ export async function symbolFacts({ root, ids }) {
   } catch { return []; }
 }
 
-export const TACTICAL_REVIEW_OUTPUT_CONTRACT = 'Reply with exactly one JSON object as your final message, no prose, no code fence: {"verdict":"pass"|"revise","findings":[{"category":"blocking"|"needs_verification"|"nonblocking","owner_stage":"<one of: requirements, domain-model, aggregate-design, application-service, context-boundary, tactical-design, tactical-technology, tactical-ui, tactical-api, tactical-data, interface>","summary":"<finding or follow-up in Korean>","evidence":"<source path and exact section/symbol; state what was and was not verified>","rationale":"<why this category is correct and its consequence>"}],"checked":[{"id":"<required id>","result":"ok"|"gap"|"unverified"|"unchanged","evidence":"<the exact source path(s)/symbol or document section you actually opened for this id; an ok entry for an id whose symbol already exists in code must name its existing repository-relative source file, not a design document; for gap, the defect you found; for unverified, what remains to check; for unchanged, a short reason>"}],"traces":[{"requirement_id":"<required BIZ id>","path":"<requirement -> AS/caller -> port/provider -> persistence or delivered result>","evidence":"<short exact document/code path and anchor>"}]}. checked has exactly one entry per required id; traces has exactly one grounded end-to-end path per required requirement_id. Do not stop at the first gap: inspect every requirement and every AS/port and connect each requirement to its caller, provider and persisted/delivered outcome. Cite exact document sections and source symbols; mark an id gap only for a verified defect (a contradiction, a missing provider or caller, or a reused symbol absent from source) and name what you found in its evidence. An id you did not finish verifying is "unverified" with evidence saying what remains, never gap and never a needs_verification finding; unverified ids do not change the verdict, and Harness asks a fresh reviewer for only those ids. A needs_verification finding is only for a reuse claim you searched for and found nothing or contradictory. A blocking finding is a confirmed contract violation. A needs_verification finding means required behavior cannot yet be established and always blocks completion. A nonblocking finding is a follow-up not required by the approved contract; explain why it does not block and do not mark its required id gap. Verdict revise is required when any blocking or needs_verification finding exists or any id is gap. Verdict pass is allowed only with no gap, complete traces and nonblocking findings only. "unchanged" is allowed only in an incremental review for ids of sections outside changed_sections, never for previous findings. Do not add any other keys.';
+export const TACTICAL_REVIEW_OUTPUT_CONTRACT = 'Reply with exactly one JSON object as your final message, no prose, no code fence: {"verdict":"pass"|"revise","findings":[{"category":"blocking"|"needs_verification"|"nonblocking","owner_stage":"<one of: requirements, domain-model, aggregate-design, application-service, context-boundary, tactical-design, tactical-technology, tactical-ui, tactical-api, tactical-data, interface>","summary":"<finding or follow-up in Korean>","evidence":"<source path and exact section/symbol; state what was and was not verified>","rationale":"<why this category is correct and its consequence>"}],"checked":[{"id":"<required id>","result":"ok"|"gap"|"unverified"|"unchanged","paths":["<repository-relative file path you opened for this id>"],"evidence":"<the exact source path(s)/symbol or document section you actually opened for this id; an ok entry for an id whose symbol already exists in code must name its existing repository-relative source file, not a design document; for gap, the defect you found; for unverified, what remains to check; for unchanged, a short reason>"}],"traces":[{"requirement_id":"<required BIZ id>","path":"<requirement -> AS/caller -> port/provider -> persistence or delivered result>","evidence":"<short exact document/code path and anchor>"}]}. checked has exactly one entry per required id; traces has exactly one grounded end-to-end path per required requirement_id. Do not stop at the first gap: inspect every requirement and every AS/port and connect each requirement to its caller, provider and persisted/delivered outcome. Cite exact document sections and source symbols; mark an id gap only for a verified defect (a contradiction, a missing provider or caller, or a reused symbol absent from source) and name what you found in its evidence. An id you did not finish verifying is "unverified" with evidence saying what remains, never gap and never a needs_verification finding; unverified ids do not change the verdict, and Harness asks a fresh reviewer for only those ids. A needs_verification finding is only for a reuse claim you searched for and found nothing or contradictory. A blocking finding is a confirmed contract violation. A needs_verification finding means required behavior cannot yet be established and always blocks completion. A nonblocking finding is a follow-up not required by the approved contract; explain why it does not block and do not mark its required id gap. Verdict revise is required when any blocking or needs_verification finding exists or any id is gap. Verdict pass is allowed only with no gap, complete traces and nonblocking findings only. "unchanged" is allowed only in an incremental review for ids of sections outside changed_sections, never for previous findings. Do not add any other keys. Each checked entry also lists paths, the repository-relative files you opened for that id: an ok entry for an id whose code symbol already exists in source lists at least one existing source file (not under docs/ and not .md); an ok entry for any other id lists at least one existing file (a design document is allowed); a code symbol that does not exist in source yet (new in the design) may list the design document; paths may be empty for gap, unverified or unchanged. evidence stays prose for humans; Harness reads only paths.';
 
 export const TACTICAL_DESIGN_REVIEW_OUTPUT_CONTRACT = TACTICAL_REVIEW_OUTPUT_CONTRACT
   .replace('<one of: requirements, domain-model, aggregate-design, application-service, context-boundary, tactical-design, tactical-technology, tactical-ui, tactical-api, tactical-data, interface>', `<one of: ${DESIGN_OWNERS.join(', ')}>`)
