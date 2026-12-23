@@ -1036,6 +1036,9 @@ try {
       // ADR-016 D14: to-ticket completes only with a valid tickets.json.
       const { evaluateTicketsJsonGate } = await import('../../.harness/src/workflow/tickets-json.mjs');
       const ticketsGate = await evaluateTicketsJsonGate({ root, input, envelope: raw, planSetId });
+      const { addendumGate } = await import('../../.harness/src/workflow/e2e-addendum.mjs');
+      const addendum = addendumGate({ root, planSetId });
+      if (addendum && !addendum.ok) deterministicFailures.push({ gate: 'e2e_addendum_check', stage: addendum.stage, errors: addendum.errors, instruction: 'E2E addendum: existing ticket documents and tickets.json entries must stay unchanged. Restore them, then submit again.' });
       if (ticketsGate && !ticketsGate.ok) {
         deterministicFailures.push({ gate: 'tickets_json_check', stage: ticketsGate.stage, errors: ticketsGate.errors, instruction: `Stage to-ticket must leave a valid docs/plans/${planSetId}/tickets.json. Fix every finding, then submit again.` });
       }

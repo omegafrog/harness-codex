@@ -20,13 +20,15 @@ function executionBlock(workspace) {
 
 export async function preparePublicationDrafts({ root, planSetId }) {
   const snapshot = await snapshotPlanSet({ root, planSetId });
-  const review = await inspectPlanSet({ root, planSetId, phase: 'planning' });
+  const review = (await (await import('../workflow/e2e-addendum.mjs')).addendumScopedReview({ root, planSetId })) ?? await inspectPlanSet({ root, planSetId, phase: 'planning' });
   if (review.status !== 'pass' || !snapshot.execution_workspace) throw Object.assign(new Error('Publication bodies require a reviewed plan set and canonical execution workspace'), { code: 'PUBLICATION_NOT_READY' });
   // GitHub needs an Issue body; a local-markdown plan is already its own ticket.
   const config = parseYaml(await readFile(join(root, '.harness/harness.yaml'), 'utf8').catch(() => ''));
   if (config.tracker?.mode !== 'github') return [];
   const drafts = [];
-  for (const planId of ['@parent', ...snapshot.plans.map((plan) => plan.id)]) {
+  // E2E addendum: only the new `e2e` draft exists; old sessions may hold no drafts for the published tickets.
+  const scoped = (await import('../workflow/e2e-addendum.mjs')).addendumActive(root, planSetId);
+  for (const planId of scoped ? ['e2e'] : ['@parent', ...snapshot.plans.map((plan) => plan.id)]) {
     const source = sessionOutputPath(root, `runtime/to-ticket/drafts/${planId === '@parent' ? 'parent' : planId}.md`, { create: false });
     let body = await readFile(source, 'utf8');
     if (!body.trim()) throw new Error(`Publication draft body is empty: ${planId}`);
@@ -97,7 +99,8 @@ export async function inspectPublication({ root, planSetId, run = defaultRun, fr
   }
   // A reviewed plan revision may retire IDs. Keep their Issues in the historical
   // receipt; never infer retirement from absence alone or silently close tracker work.
-  const missingPlans = [...previous.keys()].filter((id) => !drafts.some((draft) => draft.plan_id === id));
+  const scoped = (await import('../workflow/e2e-addendum.mjs')).addendumActive(root, planSetId);
+  const missingPlans = scoped ? [] : [...previous.keys()].filter((id) => !drafts.some((draft) => draft.plan_id === id));
   if (missingPlans.length) throw new Error(`Previously published plans cannot be removed during reconciliation without an approved retirement record: ${missingPlans.join(', ')}`);
   const items = [];
   for (const draft of drafts) {

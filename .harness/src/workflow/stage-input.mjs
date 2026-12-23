@@ -107,6 +107,7 @@ async function visualReviewCoversImplementation({ root, reviewInput, planId, imp
   return false;
 }
 import { revisionAllowed } from './revision-codes.mjs';
+import { readAddendum } from './e2e-addendum.mjs';
 const REVISION_TARGETS = { SPEC_REVISION_REQUIRED: 'requirements', PLAN_REVISION_REQUIRED: 'to-ticket', IMPLEMENTATION_REVISION_REQUIRED: 'implement-wrapper' };
 
 // The recorded requirement id diff is a one-time note: it counts only while no run of the stage has started since it was recorded.
@@ -1094,6 +1095,8 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   if (requirementsApproval?.execution_id && requirementsApproval.answer) input.context.requirements_approval = requirementsApproval;
   if (designApproval?.execution_id && designApproval.answer) input.context.design_approval = designApproval;
   if (stageId === 'to-ticket') {
+    const addendum = readAddendum(root); // runner-owned marker: structured flag instead of parsing feedback text
+    if (addendum?.plan_set_id && (!plan_set_id || addendum.plan_set_id === plan_set_id)) input.context.e2e_addendum = { plan_set_id: addendum.plan_set_id, existing_ticket_ids: addendum.existing_ticket_ids, base_ref: addendum.base_ref };
     const designFollowups = await collectDesignFollowups({ root, session: taskSession, state });
     if (designFollowups.length) input.context.design_followups = designFollowups;
   }

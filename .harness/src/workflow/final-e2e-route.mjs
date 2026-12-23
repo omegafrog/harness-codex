@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { E2E_TICKET_ID, e2eScenariosPath, ownerTicketsForScenario, readE2EScenarios } from './e2e-scenarios.mjs';
+import { addendumDue } from './e2e-addendum.mjs';
 import { lastTicketApproved } from './last-ticket-completion.mjs';
 
 // The final E2E route: at the approved last ticket, run e2e-test against HEAD before the workflow completes; a failed run
@@ -43,6 +44,7 @@ export async function finalE2ERoute({ root, state, planSetId, deps = {} }) {
   if (!onE2E && ((deps.nextReady || (() => ''))(root, planSetId) || (deps.readyFrontend || (() => []))(root, planSetId).length)) return null;
   if (onE2E && e2e?.status === 'running') return null;
   const doc = await readE2EScenarios(root, planSetId);
+  if (!doc && addendumDue({ root, state, planSetId, nextReady: deps.nextReady })) return { kind: 'addendum', planSetId };
   if (!doc) return { kind: 'recover', code: 'E2E_SCENARIOS_MISSING', why: `docs/plans/${planSetId}/e2e-scenarios.json is missing, so the workflow cannot complete without an E2E decision. Reopening to-ticket for it was not automated: published tickets and their approvals would be invalidated.`, next: 'Tell the user in Korean that the plan set has no E2E scenarios; add e2e-scenarios.json and the `e2e` ticket (keeping existing tickets and statuses) through to-ticket, then run `node .harness/scripts/harness.mjs next`.' };
   if (doc.__invalid) return { kind: 'recover', code: 'E2E_SCENARIOS_INVALID', why: `e2e-scenarios.json cannot be read: ${doc.__invalid}`, next: 'Fix the scenarios file, then run `node .harness/scripts/harness.mjs next`.' };
   const target = (deps.head || head)(root);

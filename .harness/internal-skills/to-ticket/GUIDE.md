@@ -48,3 +48,12 @@ plan 문서는 ticket별로 [섹션 단위 읽기](../domain-model/references/sc
 - 구조 점검이 통과하면 `begin`은 ticket review가 필요한 ticket이 있을 때 시작할 `plan_ticket_reviewer` 수를 알려 주며 attempt를 만들지 않는다. 그 수만큼 helper를 병렬로 시작하고 모두 끝나길 기다린 뒤 `begin`을 다시 실행한다. 그다음 평소처럼 `plan_reviewer`를 시작한다.
 
 to-ticket 작업자는 구조 검사 finding(요구 소유권 중복·누락 id, tactical-design.md와 다른 행)을 자신의 문서에서 직접 고친다. 리뷰를 시작할 수 있는데 failed나 PLAN_REVISION_REQUIRED를 반환하면 `receive`가 거부한다.
+
+## E2E 추가(addendum)
+
+입력 `context.e2e_addendum`이 있으면 final E2E 규칙 이전에 구현된 plan set에 E2E만 덧붙이는 모드다. 이때만 다음을 따른다.
+
+- `docs/plans/<plan-set-id>/e2e-scenarios.json`과 `e2e` ticket(plan 문서, `tickets.json` 항목, `plans.md` 행)만 작성한다.
+- `e2e` ticket은 기존 모든 ticket에 의존한다(`depends_on`에 `context.e2e_addendum.existing_ticket_ids` 전체).
+- 기존 ticket 문서와 `tickets.json`의 기존 항목은 절대 바꾸지 않는다. 바뀌면 stage gate(`e2e_addendum_check`)가 `base_ref` 대비 비교해 실패시킨다.
+- 발행은 러너가 `e2e` issue만 만들어 기존 parent 아래 child로 연결한다. 기존 issue와 parent 본문은 수정하지 않는다.

@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PRE_SPEC_STAGES, canonicalStageId, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES, designApprovalTarget, isCurrentStage, legacyMergedStages, mergedStageId } from '../src/workflow/worktree-stages.mjs';
+import { addendumDue, addendumFeedback, reopenForAddendum } from '../src/workflow/e2e-addendum.mjs';
 import { publicationDone, publishAfterApproval } from '../src/workflow/runner-publication.mjs';
 import { resolveCommandContext } from '../src/workflow/cli-context.mjs';
 import { recheckRequirementsBeforeApproval, requirementsDefaults, requirementsRecheckFeedback } from '../src/workflow/requirements-document-gate.mjs';
@@ -136,6 +137,12 @@ function readyTicketOf(state) {
 
 const REVALIDATION = 'design_review_revalidation';
 const REVALIDATION_FEEDBACK = 'The design-freeze check found that the independently reviewed design or source no longer matches. Recheck the current inputs and obtain a fresh independent review before approval.';
+
+// E2E addendum: reopen through the event log, then launch to-ticket with the marker the stage input reads.
+async function launchE2EAddendum(planSetId) {
+  await reopenForAddendum({ root, planSetId });
+  return launch('to-ticket', ['--feedback', addendumFeedback(planSetId)]);
+}
 
 function launch(stageId, extra = []) {
   if (stageId === 'tactical-code' && !extra.some((arg) => ['--plan', '--feedback', '--answer'].includes(arg))) {
@@ -674,6 +681,11 @@ async function next() {
     if (pending?.code === WORKTREE_CHOICE) return { kind: 'ask', ...pending };
     return recover('NO_WORKFLOW', `${statePath} does not exist.`, 'Run `node .harness/scripts/harness.mjs next --request <the user\'s verbatim request>`.');
   }
+  if (state.status === 'completed') {
+    let planSet = null;
+    try { planSet = resolveCommandContext({ root }).plan_set_id; } catch { /* not a linked worktree */ }
+    if (addendumDue({ root, state, planSetId: planSet, nextReady: nextReadyTicketForRunner })) return launchE2EAddendum(planSet);
+  }
   if (state.status === 'completed') return quickFixOutcome(state.current_stage, state.stages?.[state.current_stage], storedResultOf(state.stages?.[state.current_stage])) ?? { kind: 'done' };
   const stageId = state.current_stage;
   const entry = state.stages?.[stageId];
@@ -902,6 +914,7 @@ async function next() {
     try { planSet = resolveCommandContext({ root }).plan_set_id; } catch { /* not a linked worktree */ }
     const e2e = [E2E_CONFIRM, E2E_FAILED, 'E2E_BLOCKED'].includes(readJson(pendingPath)?.code) ? null : await finalE2ERoute({ root, state, planSetId: planSet, deps: { nextReady: nextReadyTicketForRunner, readyFrontend: readyFrontendTickets } });
     if (e2e?.kind === 'ask') { const { kind, ...pendingAsk } = e2e; return ask(pendingAsk); }
+    if (e2e?.kind === 'addendum') return launchE2EAddendum(e2e.planSetId);
     if (e2e?.kind === 'recover') return recover(e2e.code, e2e.why, e2e.next);
     if (e2e?.kind === 'launch') return launch(e2e.stage, e2e.args);
   }

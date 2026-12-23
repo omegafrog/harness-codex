@@ -4,17 +4,22 @@
 const TO_TICKET = 'to-ticket';
 const LEGACY = 'tracker-publish';
 
+// E2E addendum: publication.addendum carries its own status, valid only for the addendum to-ticket execution.
+const addendumStatus = (entry) => { const a = entry?.publication?.addendum; return a && a.to_ticket_execution_id && a.to_ticket_execution_id === entry.execution_id ? a.status : null; };
+
 export function publicationDone(stages) {
   const legacy = stages?.[LEGACY];
   if (legacy?.status === 'completed' && legacy.code === 'OK' && !legacy.stale) return true;
   const entry = stages?.[TO_TICKET];
   const publication = entry?.publication;
+  if (addendumStatus(entry) === 'completed') return !entry.stale; // E2E addendum: the old record stays for the existing tickets
   return Boolean(entry && !entry.stale && publication?.status === 'completed'
     && publication.to_ticket_execution_id === entry.execution_id);
 }
 
 export function publicationApproved(stages) {
   const entry = stages?.[TO_TICKET];
+  if (addendumStatus(entry) === 'approved') return !entry.stale;
   return Boolean(entry && !entry.stale && entry.publication?.status === 'approved'
     && entry.publication.to_ticket_execution_id === entry.execution_id);
 }
@@ -78,7 +83,7 @@ async function updateToTicket(root, change) {
 
 // The user's transcript-verified publication approval: recorded on to-ticket, nothing is launched.
 export async function recordPublicationApproval(root, { answer, now = new Date().toISOString() }) {
-  await updateToTicket(root, (entry) => ({ ...entry, publication: { status: 'approved', to_ticket_execution_id: entry.execution_id, approval_answer: answer, approved_at: now } }));
+  await updateToTicket(root, (entry) => entry.publication?.addendum ? { ...entry, publication: { ...entry.publication, approval_answer: answer, addendum: { ...entry.publication.addendum, status: 'approved', to_ticket_execution_id: entry.execution_id, approval_answer: answer, approved_at: now } } } : { ...entry, publication: { status: 'approved', to_ticket_execution_id: entry.execution_id, approval_answer: answer, approved_at: now } });
 }
 
 // `next` runs this after an approved, unfinished publication: null when nothing is due, an ask on failure, else published.
@@ -86,6 +91,7 @@ export async function publishAfterApproval({ root, state, planSetId, deps = {} }
   const stages = state?.stages;
   if (!publicationApproved(stages) || publicationDone(stages)) return null;
   const executionId = stages[TO_TICKET].execution_id;
+  if (stages[TO_TICKET].publication?.addendum) return publishAddendumStep({ root, planSetId, deps });
   const out = await runPublication({ root, planSetId, toTicketExecutionId: executionId, deps });
   if (!out.ok) {
     await updateToTicket(root, (entry) => ({ ...entry, publication: { ...entry.publication, last_error: out.gate_error, events: [...(entry.publication?.events || []), ...out.events] } }));
@@ -93,4 +99,19 @@ export async function publishAfterApproval({ root, state, planSetId, deps = {} }
   }
   await updateToTicket(root, (entry) => ({ ...entry, publication: { ...out.record, approval_answer: entry.publication?.approval_answer ?? null, events: [...(entry.publication?.events || []), ...out.events] } }));
   return { published: true, record: out.record };
+}
+
+// E2E addendum: only the `e2e` Issue is published; the carried record of the existing tickets is kept.
+async function publishAddendumStep({ root, planSetId, deps }) {
+  const { publishAddendum } = await import('../tracker/e2e-addendum-publication.mjs');
+  const { clearAddendum } = await import('./e2e-addendum.mjs');
+  try {
+    const issue = await (deps.publishAddendum || publishAddendum)({ root, planSetId, deps: deps.tracker });
+    await updateToTicket(root, (entry) => ({ ...entry, publication: { ...entry.publication, published_issues: [...(entry.publication.published_issues || []).filter((i) => i.plan_id !== issue.plan_id), { plan_id: issue.plan_id, url: issue.url }], addendum: { ...entry.publication.addendum, status: 'completed', to_ticket_execution_id: entry.execution_id, issue, completed_at: new Date().toISOString() } } }));
+    clearAddendum(root);
+    return { published: true, record: { status: 'completed', addendum: true } };
+  } catch (error) {
+    const gate_error = { code: 'PUBLICATION_FAILED', why: `E2E addendum publication for ${planSetId} failed: ${error.message}`, fix: 'Resolve the tracker error, then run `next` again to retry.' };
+    return { kind: 'ask', stage_id: TO_TICKET, status: 'blocked', code: gate_error.code, gate_error, summary: gate_error.why, questions: [], instruction: `Tell the user in Korean why the E2E addendum publication failed and how to fix it (${gate_error.fix}), then run \`next\` again.` };
+  }
 }
