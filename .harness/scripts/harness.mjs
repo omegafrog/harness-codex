@@ -103,9 +103,12 @@ function native(args) {
 // ADR-016 D4: the orchestrator sees a failure class and a short next step; code and why go to the failure-detail log.
 const USER_DECISION_CODES = new Set(['NO_WORKFLOW', 'STOPPED_BY_USER', 'REPLY_INTENT_REQUIRED', 'ANSWER_FAILED', 'REPLY_NOT_USER_WORDS', 'REPLY_NOT_FROM_USER']);
 const followingMain = (stageId) => followingStage(SEQUENCE, stageId);
+const REPLY_CALL_CODES = new Set(['REPLY_FLAGS_CONFLICT', 'CHOICES_REQUIRED', 'REPLY_REVISE_WITH_OPEN_QUESTIONS']);
 const recover = (code, why, next) => {
   logFailureDetail(root, { code, why, next });
   const cls = USER_DECISION_CODES.has(code) || (code === 'WORKER_FAILED' && next) ? FAILURE_CLASS.USER_DECISION : FAILURE_CLASS.RUNNER_RECOVER;
+  // A malformed reply call is the orchestrator's own mistake: "run next again" would only repeat the ask, so it gets the fix.
+  if (REPLY_CALL_CODES.has(code)) return { kind: 'recover', ...orchestratorFailure(cls), reason: why, next };
   return { kind: 'recover', ...orchestratorFailure(cls) };
 };
 
@@ -1231,9 +1234,9 @@ async function reply(rawArgs) {
   // transcript ingestion can lag the current turn, and repeated short answers (for example "중단") are valid.
   // A reply carries the user's words once: --text with choices/intent, or --revise-text for a change to a finished stage. Both together, or a
   // revision while questions are open, reached `answer` as an opaque usage error; say what to run instead.
-  if (rawArgs.includes('--text') && rawArgs.includes('--revise-text')) return recover('REPLY_FLAGS_CONFLICT', 'The reply was not recorded: --text and --revise-text were both passed.', 'Pass the user\'s words once. For an open question, even one no option fits: `reply --text <words> --choices \'[{"question_id":"<id>","text":"<the user\'s words for that question>"}]\'` (an option_id may be given together with text).');
+  if (rawArgs.includes('--text') && rawArgs.includes('--revise-text')) return recover('REPLY_FLAGS_CONFLICT', 'The reply was not recorded: --text and --revise-text were both passed.', 'Pass the user\'s words once. To change a finished stage, run only `node .harness/scripts/harness.mjs reply --revise-text <words> --revise-stage <stage>` (no --text). To answer the pending question, run only `node .harness/scripts/harness.mjs reply --text <words> --choices \'[{"question_id":"<id>","text":"<the user\'s words for that question>"}]\'` (an option_id may be given together with text).');
   if (asked?.code === 'STAGE_CANCELLED_RETRY' || (asked?.code === 'CANCELLED' && readState()?.stages?.[asked.stage_id]?.status === 'cancelled')) return replyCancelledStage(asked, rawArgs);
-  if (rawArgs.includes('--revise-text') && asked?.questions?.length) return recover('REPLY_REVISE_WITH_OPEN_QUESTIONS', 'The reply was not recorded: --revise-text changes a finished stage, but this ask still has open questions.', 'Answer the open questions: `reply --text <words> --choices \'[{"question_id":"<id>","option_id":"<id>"} or {"question_id":"<id>","text":"<the user\'s words>"}]\'` with one entry per question.');
+  if (rawArgs.includes('--revise-text') && asked?.questions?.length) return recover('REPLY_REVISE_WITH_OPEN_QUESTIONS', 'The reply was not recorded: --revise-text changes a finished stage, but this ask still has open questions.', 'Answer the open questions: `node .harness/scripts/harness.mjs reply --text <words> --choices \'[{"question_id":"<id>","option_id":"<id>"} or {"question_id":"<id>","text":"<the user\'s words>"}]\'` with one entry per question.');
   const checked = asked?.code === WORKTREE_CHOICE ? { args: rawArgs } : checkedChoices(asked, rawArgs);
   if (checked.error) return checked.error;
   const args = checked.args;
