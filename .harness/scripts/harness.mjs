@@ -293,8 +293,6 @@ function frontendTicketStep(state) {
 }
 
 function afterFinish(stageId, finished) {
-  // A revision the user asked for during this run goes first; next applies it now that the stage stopped.
-  if (readJson(deferredRevisionPath)?.args && readState()?.stages?.[stageId]?.status !== 'running') return next();
   const failedEntry = readState()?.stages?.[stageId];
   if (failedEntry?.status === 'failed' && ['EXECUTION_ERROR', 'ARTIFACT_WRITE_FAILED'].includes(failedEntry.code)) return retryFailedResult(stageId, failedEntry);
   if (stageId === 'e2e-test') return next(); // the final E2E route (pass, correction or ask) lives in next()
