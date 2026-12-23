@@ -4,7 +4,8 @@ import { revisionAllowed } from './revision-codes.mjs';
 // words: it checks only that a matching gate or open question exists and the declared ids are valid; approval quotes are
 // checked downstream against the user's real messages.
 import { designApprovalSource, designTargetBlocker, isCurrentResult, isCurrentStageResult, pendingDesignApproval, PRE_SPEC_STAGES, REQUIREMENTS_REVISION_STAGES, REWIND_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_REVISION_STAGES, TACTICAL_IMPLEMENTATION_STAGES, canonicalStageId } from './worktree-stages.mjs';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { lastTicketApproved } from './last-ticket-completion.mjs';
 import { nextReadyTicketForRunner } from './tickets-json.mjs';
 import { frontendTicketRoute, readyFrontendTickets } from './frontend-ticket-route.mjs';
 import { planOfExecution } from './deferred-design-gaps.mjs';
@@ -160,14 +161,32 @@ export function resolveApproval(state, text, { root = null } = {}) {
 const revisableStages = (state) => [...REQUIREMENTS_REVISION_STAGES, ...TACTICAL_DESIGN_STAGES, ...TACTICAL_IMPLEMENTATION_REVISION_STAGES].filter((id) => state?.stages?.[id]?.execution_id);
 
 // `revise <stage-id>`: the orchestrator names the owning stage; a revision never approves anything.
+// The ticket ids of a tactical-code execution (its batch, or the single plan), read from its recorded input.
+function planIdsOfExecution(root, executionId) {
+  const script = 'const {findExecutionInput}=await import(process.argv[1]); const r=await findExecutionInput(process.argv[2],process.argv[3]); const c=r?.input?.context||{}; process.stdout.write(JSON.stringify(c.plan_ids?.length?c.plan_ids:(c.plan_id?[c.plan_id]:[])));';
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', script, new URL('./execution-input.mjs', import.meta.url).href, root, executionId], { cwd: root, encoding: 'utf8', timeout: 30000 });
+  if (child.error || child.status !== 0) return [];
+  try { const ids = JSON.parse(child.stdout); return Array.isArray(ids) ? ids.filter((id) => typeof id === 'string' && id) : []; } catch { return []; }
+}
+
+// The finished ticket result the runner asks the user to approve: the user may change it instead of approving it.
+const ticketResultPending = (state) => {
+  const entry = state?.stages?.['tactical-code'];
+  return state?.current_stage === 'tactical-code' && entry?.execution_id && entry.status === 'completed' && entry.code === 'OK' && !entry.stale && !lastTicketApproved(entry);
+};
+
 export function resolveRevision(root, text, stageId = null) {
   const state = readWorkflowState(root);
   if (!state?.stages) return { error: '이 worktree에서 workflow 상태를 찾지 못했습니다.' };
-  const stages = revisableStages(state);
+  const pendingTicket = ticketResultPending(state);
+  const stages = [...revisableStages(state), ...(pendingTicket ? ['tactical-code'] : [])];
   // A revision naming a merged stage's old part id (e.g. tactical-data) targets the merged stage (interface).
   if (typeof stageId === 'string') stageId = canonicalStageId(stageId);
   if (!stages.includes(stageId)) return { clarification: `${stageId ? `${stageId} cannot be revised now.` : 'No owning stage was declared.'} Choose the stage that owns the change and declare revise <stage-id>. Stages that can be revised: ${stages.join(', ') || 'none yet'}.`, revisable_stages: stages, revision: true };
-  return { stageId, since: state.stages[stageId].finished_at || state.stages[stageId].started_at, args: ['--stage-id', stageId, '--user-revision', 'true', '--feedback', String(text).trim()], revision: true };
+  // The same ticket(s) run again update-forward from their own result and commit; no approval is recorded.
+  const plan = stageId === 'tactical-code' ? planIdsOfExecution(root, state.stages[stageId].execution_id).join(',') : '';
+  if (stageId === 'tactical-code' && !plan) return { clarification: 'tactical-code의 직전 실행에서 티켓 id를 찾지 못해 이 수정을 시작하지 않았습니다.', revisable_stages: stages.filter((id) => id !== 'tactical-code'), revision: true };
+  return { stageId, since: state.stages[stageId].finished_at || state.stages[stageId].started_at, args: ['--stage-id', stageId, ...(plan ? ['--plan', plan] : []), '--user-revision', 'true', '--feedback', String(text).trim()], revision: true };
 }
 
 // `--revise-stages '[{"stage":"<id>","feedback":"<text>"}]'`: one user revision naming several owner stages. The earliest stage

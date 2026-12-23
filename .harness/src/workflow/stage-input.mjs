@@ -30,7 +30,7 @@ import { assertTicketStartable, isPrerequisiteGapResume, latestRequirementsRevis
 import { assertDesignApproval, assertRequirementsApproval, userSaidAfter } from './user-inputs.mjs';
 
 // 완료된 계획 산출물을 사용자가 고치라고 지시한 경우에만 같은 session으로 다시 연다.
-const USER_REVISION_STAGES = new Set([...REQUIREMENTS_REVISION_STAGES, ...TACTICAL_DESIGN_STAGES, ...TACTICAL_IMPLEMENTATION_REVISION_STAGES, 'implement-wrapper']);
+const USER_REVISION_STAGES = new Set([...REQUIREMENTS_REVISION_STAGES, ...TACTICAL_DESIGN_STAGES, ...TACTICAL_IMPLEMENTATION_REVISION_STAGES, 'implement-wrapper', 'tactical-code']);
 // The stages that run once per plan of the published plan set.
 import { ensureTicketWorktrees, ticketWorktreePaths } from './ticket-batch.mjs';
 import { addTacticalCodeHints } from './tactical-code-hints.mjs';
