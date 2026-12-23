@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { addendumDue, addendumGate, addendumScopedReview, existingTicketsUnchanged, readAddendum, reopenForAddendum } from '../.harness/src/workflow/e2e-addendum.mjs';
+import { addendumDue, addendumGate, addendumScopedReview, existingTicketsUnchanged, readAddendum, reopenForAddendum, ticketSnapshot, isAddendumRetry, countAddendumRetry } from '../.harness/src/workflow/e2e-addendum.mjs';
 import { publicationDone, publicationApproved } from '../.harness/src/workflow/runner-publication.mjs';
 
 const tickets = { schema_version: 1, tickets: [{ id: 'T-1', depends_on: [] }, { id: 'T-2', depends_on: ['T-1'] }] };
@@ -34,7 +34,7 @@ test('addendum is due only when every ticket is done, no scenarios file and no e
 
 test('existing ticket docs or entries changing fails the check; adding e2e passes', async () => {
   const f = await fixture();
-  const args = { root: f.root, planSetId: 'ps', baseRef: f.baseRef };
+  const args = { root: f.root, planSetId: 'ps', marker: { plan_set_id: 'ps', existing_ticket_ids: ['T-1', 'T-2'], snapshot: ticketSnapshot({ root: f.root, planSetId: 'ps' }) } };
   await writeFile(join(f.root, 'docs/plans/ps/e2e.md'), 'e2e\n');
   await writeFile(join(f.root, 'docs/plans/ps/tickets.json'), JSON.stringify({ ...tickets, tickets: [...tickets.tickets, { id: 'e2e', depends_on: ['T-1', 'T-2'] }] }));
   assert.deepEqual(existingTicketsUnchanged(args), []);
@@ -238,4 +238,65 @@ test('REAL: the stuck reopened state launches the addendum to-ticket instead of 
   assert.match(spawnSync('grep', ['-rl', 'e2e_addendum', join(f.workspace, '..', '..'), '--include=input.json'], { encoding: 'utf8' }).stdout, /input\.json/);
   const final = JSON.parse(await readFile(f.statePath, 'utf8')); const fs = final.state || final;
   assert.ok(Object.values(fs.stages).every((entry) => !entry?.stale));
+});
+
+// Gitignored plans: git has nothing, the reopen-time snapshot is the baseline.
+async function ignoredFixture() {
+  const f = await fixture();
+  await writeFile(join(f.root, '.gitignore'), 'docs/plans/\n');
+  f.git('rm', '-rq', '--cached', 'docs/plans'); f.git('add', '-A'); f.git('commit', '-qm', 'ignore');
+  const marker = { plan_set_id: 'ps', existing_ticket_ids: ['T-1', 'T-2'], snapshot: ticketSnapshot({ root: f.root, planSetId: 'ps' }), retries: 0, reopened_at: new Date().toISOString() };
+  await writeFile(join(f.root, ADDENDUM_MARKER), JSON.stringify(marker));
+  return { ...f, marker };
+}
+const withE2e = (f) => writeFile(join(f.root, 'docs/plans/ps/tickets.json'), JSON.stringify({ ...tickets, tickets: [...tickets.tickets, { id: 'e2e', depends_on: ['T-1', 'T-2'] }] }));
+
+test('gitignored plans: only the e2e entry and doc added passes the gate; an edited existing doc fails', async () => {
+  const f = await ignoredFixture();
+  await writeFile(join(f.root, 'docs/plans/ps/e2e.md'), 'e2e\n'); await withE2e(f);
+  assert.equal(addendumGate({ root: f.root, planSetId: 'ps' }).ok, true);
+  await writeFile(join(f.root, 'docs/plans/ps/T-2.md'), 'edited\n');
+  const bad = addendumGate({ root: f.root, planSetId: 'ps' });
+  assert.equal(bad.ok, false); assert.match(JSON.stringify(bad.errors), /T-2\.md/);
+});
+
+test('old-format marker without a snapshot checks only ids against the current tickets.json', async () => {
+  const f = await ignoredFixture();
+  await writeFile(join(f.root, ADDENDUM_MARKER), JSON.stringify({ plan_set_id: 'ps', base_ref: 'deadbeef', existing_ticket_ids: ['T-1', 'T-2'] }));
+  await writeFile(join(f.root, 'docs/plans/ps/T-1.md'), 'edited\n'); await withE2e(f);
+  assert.equal(addendumGate({ root: f.root, planSetId: 'ps' }).ok, true);
+  await writeFile(join(f.root, 'docs/plans/ps/tickets.json'), JSON.stringify({ ...tickets, tickets: [tickets.tickets[0], { id: 'e2e', depends_on: [] }] }));
+  assert.equal(addendumGate({ root: f.root, planSetId: 'ps' }).ok, false);
+  await writeFile(join(f.root, 'docs/plans/ps/tickets.json'), JSON.stringify({ ...tickets, tickets: [...tickets.tickets, { id: 'e2e' }, { id: 'X' }] }));
+  assert.equal(addendumGate({ root: f.root, planSetId: 'ps' }).ok, false);
+});
+
+test('failed addendum to-ticket is retried as the addendum at most twice, then asks E2E_ADDENDUM_FAILED', async () => {
+  const f = await ignoredFixture();
+  const state = { status: 'running', current_stage: 'to-ticket', stages: { 'to-ticket': { status: 'failed', code: 'EXECUTION_ERROR' } } };
+  assert.equal(isAddendumRetry({ root: f.root, state, stageId: 'to-ticket' }), true);
+  assert.equal(isAddendumRetry({ root: f.root, state, stageId: 'interface' }), false);
+  countAddendumRetry(f.root); countAddendumRetry(f.root);
+  assert.equal(readAddendum(f.root).retries, 2);
+});
+
+test('REAL: failed addendum to-ticket relaunches the addendum (never interface), then asks after the bound', async (t) => {
+  const f = await completedConsumer(t);
+  runNext(f.workspace); // reopens and launches the addendum
+  const failState = async () => {
+    const raw = JSON.parse(await readFile(f.statePath, 'utf8')); const st = raw.state || raw;
+    st.stages['to-ticket'] = { ...st.stages['to-ticket'], status: 'failed', code: 'EXECUTION_ERROR', reason: 'gate failed' };
+    st.status = 'running'; st.current_stage = 'to-ticket';
+    await writeFile(f.statePath, JSON.stringify(raw, null, 2) + '\n');
+  };
+  const markerPath = join(f.workspace, ADDENDUM_MARKER);
+  await failState();
+  const run = runNext(f.workspace); const step = JSON.parse(run.out || 'null');
+  assert.ok(step, run.err || run.out);
+  assert.notEqual(step.stage_id ?? step.stage, 'interface', run.out.slice(0, 600));
+  const marker = JSON.parse(await readFile(markerPath, 'utf8'));
+  await writeFile(markerPath, JSON.stringify({ ...marker, retries: 2 }));
+  await failState();
+  const ask = JSON.parse(runNext(f.workspace).out);
+  assert.equal(ask.kind, 'ask'); assert.equal(ask.code, 'E2E_ADDENDUM_FAILED');
 });

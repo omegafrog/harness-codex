@@ -723,7 +723,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     const notFrozen = await designNotFrozen({ root, planSetId: plan_set_id, allowLegacyTechnology: restart && !ticketEntry.stale && !supersededDesignWait });
     if (notFrozen) throw new Error(notFrozen);
   }
-  if (stage.skill === 'to-ticket' && plan_set_id) await (await import('./tactical-contract-review.mjs')).assertCurrentTacticalContractReview({ root, state, planSetId: plan_set_id });
+  if (stage.skill === 'to-ticket' && plan_set_id && !addendumResume) await (await import('./tactical-contract-review.mjs')).assertCurrentTacticalContractReview({ root, state, planSetId: plan_set_id });
   if (restart) {
     const recovered = await existingRestartInput({ root, session: taskSession, planSetId: plan_set_id, previousExecutionId: ticketEntry.execution_id, worktreeRef });
     if (recovered) return recovered;

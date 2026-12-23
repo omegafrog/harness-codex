@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PRE_SPEC_STAGES, canonicalStageId, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES, designApprovalTarget, isCurrentStage, legacyMergedStages, mergedStageId } from '../src/workflow/worktree-stages.mjs';
-import { addendumDue, addendumResumable, reopenForAddendum } from '../src/workflow/e2e-addendum.mjs';
+import { addendumActive, addendumDue, addendumResumable, addendumRetriesLeft, addendumFeedback, readAddendum, countAddendumRetry, reopenForAddendum } from '../src/workflow/e2e-addendum.mjs';
 import { publicationDone, publishAfterApproval } from '../src/workflow/runner-publication.mjs';
 import { resolveCommandContext } from '../src/workflow/cli-context.mjs';
 import { recheckRequirementsBeforeApproval, requirementsDefaults, requirementsRecheckFeedback } from '../src/workflow/requirements-document-gate.mjs';
@@ -155,7 +155,7 @@ function launch(stageId, extra = []) {
   const run = native(['launch', '--stage-id', stageId, ...extra]);
   // A stale design review is revalidated here: the orchestrator may only run harness.mjs, never the launch itself.
   // Bounded: interface never re-enters this branch, and the count resets only when another stage launches.
-  if (!run.ok && stageId !== 'interface' && /DESIGN_NOT_FROZEN:/.test(`${run.out?.message || ''} ${run.stderr || ''}`)) {
+  if (!run.ok && stageId !== 'interface' && !addendumActive(root) && /DESIGN_NOT_FROZEN:/.test(`${run.out?.message || ''} ${run.stderr || ''}`)) {
     const repairs = readJson(repairsPath) || {};
     const count = (repairs[REVALIDATION] || 0) + 1;
     if (count <= MAX_WORKER_REPAIRS) {
@@ -475,7 +475,18 @@ async function continueBoundWorker(stageId, entry, resumed, attempt) {
     instruction: 'The previous attempt made progress, so continue in this same worker: do not spawn another. Send this worker the exact assignment_path, receive_command and the progress text with followup_task, then wait and run next again. The worker must not redo the done items.' });
 }
 
+// A failed addendum to-ticket is relaunched as the addendum (never as a design revalidation); after the bound the user decides.
+function retryFailedAddendum(stageId, entry) {
+  const stored = readJson(entry.result_ref ? resolve(entry.result_session_directory || io, entry.result_ref) : '');
+  const detail = String(stored?.result?.summary || stored?.summary || entry.reason || entry.code).replace(/\s+/g, ' ').slice(0, 900);
+  if (addendumRetriesLeft(root) <= 0) return ask({ stage_id: stageId, code: 'E2E_ADDENDUM_FAILED', summary: `E2E 추가 to-ticket이 재시도 후에도 실패했습니다. 마지막 오류: ${detail}`, instruction: '실패 내용을 한국어로 사용자에게 알리고, 다시 시도할지 다른 방법을 택할지 물어보세요. 이전 단계를 다시 열지 마세요.' });
+  const resumed = launch(stageId, ['--e2e-addendum', 'true', '--feedback', `The previous E2E addendum to-ticket failed: ${detail}. ${addendumFeedback(readAddendum(root).plan_set_id)} Fix the reported gate errors.`]);
+  if (resumed.kind === 'spawn') countAddendumRetry(root);
+  return resumed;
+}
+
 async function retryFailedResult(stageId, entry, explicitResume = false) {
+  if (stageId === 'to-ticket' && addendumActive(root)) return retryFailedAddendum(stageId, entry);
   const repairs = readJson(repairsPath) || {};
   const stored = readJson(entry.result_ref ? resolve(entry.result_session_directory || io, entry.result_ref) : '');
   // D4: an attempt that made progress does not consume the budget; the absolute per-ticket cap still ends in an ask.
