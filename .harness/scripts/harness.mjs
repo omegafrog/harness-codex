@@ -33,6 +33,7 @@ import { parseWorkflowTimingOptions, recordWorkflowUserWait, setWorkflowTimingPr
 import { QUICK_FIX_STAGE, isQuickFixRequest, quickFixNeedsFullFlow, quickFixOutcome } from '../src/workflow/quick-fix.mjs';
 import { continuationText, evaluateAttempt, mayContinueWorker, recordContinuation, producedNothing } from '../src/workflow/tactical-progress.mjs';
 import { TAKEOVER_NEEDS_USER_NEXT, clearCapped, readCapped, recordCapped, takeoverAllowed } from '../src/workflow/takeover-cap.mjs';
+import { completeLastTicket } from '../src/workflow/last-ticket-next.mjs';
 import { userSpokeSince } from '../src/workflow/user-inputs.mjs';
 import { orchestratorCapabilities } from '../src/workflow/orchestrator-capabilities.mjs';
 
@@ -890,6 +891,11 @@ async function next() {
   }
   // A frontend ticket stage is outside SEQUENCE: afterFinish routes it (frontendTicketStep) instead of restarting at discover.
   if (FRONTEND_TICKET_STAGES.includes(stageId) && isCurrentStage(entry)) return afterFinish(stageId, entry);
+  // The last ticket is done and approved with nothing left to launch: run the completion check instead of asking again.
+  if (stageId === 'tactical-code' && isCurrentStage(entry)) {
+    const completion = await completeLastTicket({ root, state, pending: readJson(pendingPath), ask, recover, resolveCommandContext });
+    if (completion) return completion;
+  }
   const following = followingMain(stageId);
   // A finished stage that needs approval asks again until the following stage starts, even if the pending ask was lost.
   // For to-ticket, awaiting approval means its publication is not done.

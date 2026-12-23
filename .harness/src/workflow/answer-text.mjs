@@ -144,7 +144,7 @@ export function resolveApproval(state, text, { root = null } = {}) {
           const route = context.plan_set_id ? frontendTicketRoute({ state, readyFrontend: readyFrontendTickets(root, context.plan_set_id),
             planOf: (id) => stages[id]?.execution_id ? planOfExecution(root, stages[id].execution_id) : null }) : null;
           if (route) return { stageId: route.stageId, args: ['--stage-id', route.stageId, ...route.args], approval: 'stage' };
-          return { acknowledged: true, stageId: current, next: 'Approval received. No ready ticket remains; inspect the current workflow context and run its completion gate when every ticket is complete.' };
+          return { acknowledged: true, completion: true, stageId: current, since: stages['tactical-code']?.finished_at || stages['tactical-code']?.started_at, next: 'Approval recorded. No ready ticket remains; run `node .harness/scripts/harness.mjs next` and the runner runs the workflow completion check itself.' };
         } catch (error) { return { error: `Could not determine the next workflow step after approval: ${error.message}` }; }
       }
       const next = TACTICAL_IMPLEMENTATION_STAGES[implementationIndex + 1];

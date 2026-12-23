@@ -366,6 +366,14 @@ async function withAnswerText(args) {
     await recordPublicationApproval(root, { answer: text });
     return { result: { status: 'approved', stage_id: 'to-ticket', approval: 'publication', next: 'Publication approval recorded. Run `node .harness/scripts/harness.mjs next` to publish and continue.' } };
   }
+  // The last tactical-code ticket's approval is checked against the transcript like any approval and recorded; `next` then runs the completion check.
+  if (target.acknowledged && target.completion) {
+    const { inspectUserReply, describeReplySearch, approvalRefusal } = await import('../../.harness/src/workflow/user-inputs.mjs');
+    const checked = await inspectUserReply({ root, text, since: target.since, allowPlainReply: true });
+    if (!checked.matched) throw approvalRefusal('Approval answer was not recorded', describeReplySearch(checked.search, { gate: 'the last ticket finished' }), checked.search);
+    await (await import('../../.harness/src/workflow/last-ticket-completion.mjs')).recordLastTicketApproval(root, { answer: text });
+    return { result: { status: 'approved', stage_id: target.stageId, approval: 'completion', next: target.next } };
+  }
   if (target.acknowledged) return { result: { status: 'approved', stage_id: target.stageId, next: target.next } };
   return { args: [...target.args, ...(stageIndex < 0 ? rest : rest.filter((_, position) => position !== stageIndex && position !== stageIndex + 1))], ...(target.notice ? { notice: target.notice } : {}) };
 }
