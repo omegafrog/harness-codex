@@ -301,7 +301,9 @@ function frontendTicketStep(state) {
 function afterFinish(stageId, finished) {
   const failedEntry = readState()?.stages?.[stageId];
   if (failedEntry?.status === 'failed' && ['EXECUTION_ERROR', 'ARTIFACT_WRITE_FAILED'].includes(failedEntry.code)) return retryFailedResult(stageId, failedEntry);
-  if (stageId === 'e2e-test') return next(); // the final E2E route (pass, correction or ask) lives in next()
+  // The final E2E route (pass, correction or ask) lives in next(); a runner question in a final E2E is left to the route's
+  // null (see finalE2ERoute) and asked below like any stage question, or next() and this call would loop forever.
+  if (stageId === 'e2e-test' && !(['waiting', 'action_required'].includes(finished?.status) && finished.code === 'USER_DECISION_REQUIRED')) return next();
   for (const path of [repairsPath, gateRepairsPath]) {
     const repairs = readJson(path);
     if (repairs?.[stageId]) { delete repairs[stageId]; writeJson(path, repairs); }
