@@ -31,8 +31,9 @@ export function failedWorker({ root, entry }) {
   const record = records.find((item) => item.execution_id === entry.execution_id && item.status === 'bound' && item.agent_id === entry.native_agent_id);
   if (!record) {
     // The worker's final result was refused and not repairable: the dispatch record is failed while the stage still runs.
-    const returned = records.some((item) => item.execution_id === entry.execution_id && item.status === 'failed' && item.agent_id === entry.native_agent_id);
-    return returned ? { reason: 'Worker returned a result Harness could not accept', recordFailure: async () => {} } : null;
+    const returned = records.find((item) => item.execution_id === entry.execution_id && item.status === 'failed' && item.agent_id === entry.native_agent_id);
+    const refusal = returned?.envelope && (returned.envelope.errors_text || returned.envelope.error || returned.envelope.next);
+    return returned ? { reason: 'Worker returned a result Harness could not accept', rejected_result: { errors: refusal || null }, recordFailure: async () => {} } : null;
   }
   const path = workerTranscriptPath({ root, sessionId: record.session_id, agentId: record.agent_id });
   const error = path && transcriptApiError(path);

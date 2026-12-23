@@ -523,6 +523,9 @@ export async function finishStageWorker(event, directory = STAGE_DISPATCH_DIRECT
   if (open.length) return repair(pendingSubagentsReason(open), SUBAGENT_PENDING);
   const received = runNative(root, ['receive', '--execution-id', record.execution_id, '--agent-id', event.agent_id], { input: submission });
   if (received.status !== 0) {
+    // A schema refusal is the worker's to fix: block its stop and send it the exact errors, so the same worker rewrites its JSON.
+    const refusal = [received.out, received.err].find((item) => item?.code === 'FORMAT_ERROR' || item?.status === 'format_error');
+    if (refusal) return repair(`Harness refused your final JSON because it does not match your schema (${refusal.schema_path || 'schema_path'}): ${clipText(refusal.errors_text || JSON.stringify(refusal.errors || refusal.error || ''), 1500)}. Reply with the whole corrected JSON object as your final message.`, 'FORMAT_ERROR');
     const envelope = await envelopeOf(received, record);
     await save({ ...record, status: 'failed', envelope });
     return { recorded: envelope };

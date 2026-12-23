@@ -4,6 +4,13 @@ import { join } from 'node:path';
 export const MAX_WORKER_REPAIRS = 3;
 export const DEAD_WORKER_QUIET_MS = 60 * 1000;
 export const DEAD_WORKER_FEEDBACK = 'The previous worker of this stage ended on an API error (for example a usage limit) and recorded no result. Continue from the committed documents and the previous input, and keep any answers already given.';
+
+// Feedback for the relaunched worker: why the previous one failed, plus its own original task feedback so a correction task is not lost.
+export function workerFailureFeedback({ failure, original }) {
+  const task = typeof original === 'string' && original ? `\n\nThe previous attempt's own task feedback (still to do):\n${original.slice(0, 4000)}` : '';
+  if (failure?.rejected_result) return `The previous worker's final result was refused by Harness and nothing was recorded.${failure.rejected_result.errors ? ` Refusal: ${String(failure.rejected_result.errors).replace(/\s+/g, ' ').slice(0, 1500)}` : ''} Return one JSON object that matches your stage schema exactly (the envelope with schema_version, skill, status, code, result), as your final message.${task}`;
+  return `${DEAD_WORKER_FEEDBACK}${task}`;
+}
 export const nextLaunchPath = (root, executionId) => join(root, '.io', 'runtime/next-launch', `${executionId}.json`);
 
 export function workerTranscriptQuiet(path) {

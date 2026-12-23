@@ -25,7 +25,7 @@ import { E2E_CONFIRM, E2E_FAILED, countE2ERound, finalE2ERoute, markE2ERetry, re
 import { describeReopenAsk, ownerStageChoices } from '../src/workflow/stage-reopen.mjs';
 import { nextReadyTicketForRunner } from '../src/workflow/tickets-json.mjs';
 import { FRONTEND_DESIGN_OWNER, awaitsFrontendDesign, frontendDesignCompleted } from '../src/workflow/frontend-design-handoff.mjs';
-import { DEAD_WORKER_FEEDBACK, MAX_WORKER_REPAIRS, nextLaunchPath, turnEndedFeedback, turnEndedNudgeRecord, turnEndedNudgeText } from '../src/workflow/stage-worker-policy.mjs';
+import { DEAD_WORKER_FEEDBACK, MAX_WORKER_REPAIRS, nextLaunchPath, workerFailureFeedback, turnEndedFeedback, turnEndedNudgeRecord, turnEndedNudgeText } from '../src/workflow/stage-worker-policy.mjs';
 import { callerConversation, defaultRecoveryProvider, loadRecoveryPort } from '../src/providers/workflow-recovery.mjs';
 import { readExecutionInput } from '../src/workflow/stage-runtime.mjs';
 import { decideFrontendBlock, frontendTicketRoute, readyFrontendTickets } from '../src/workflow/frontend-ticket-route.mjs';
@@ -231,8 +231,10 @@ function conversation({ forNext = false } = {}) {
 // A worker that only ended its turn hit no API error: the next worker reads its last message and why receive refused it,
 // not a usage-limit story that tells it nothing about the stage (to-ticket was relaunched 21 times with that text).
 function workerEndFeedback(entry, failure) {
-  if (!failure?.turn_ended) return DEAD_WORKER_FEEDBACK;
-  const refused = readJson(join(io, 'runtime/executions', String(entry?.execution_id || ''), 'transcript-result-rejected.json'))?.why;
+  const executionDir = join(io, 'runtime/executions', String(entry?.execution_id || ''));
+  const original = readJson(join(executionDir, 'feedback.json'))?.feedback;
+  if (!failure?.turn_ended) return workerFailureFeedback({ failure, original });
+  const refused = readJson(join(executionDir, 'transcript-result-rejected.json'))?.why;
   return `${turnEndedFeedback(failure.last_message)}${refused ? ` receive refused its last submission: ${String(refused).replace(/\s+/g, ' ').slice(0, 600)}` : ''}`;
 }
 
