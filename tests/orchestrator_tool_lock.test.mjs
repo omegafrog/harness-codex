@@ -23,7 +23,7 @@ async function worktree({ harness = true } = {}) {
   await writeFile(join(root, '.io/runtime/orchestrator/hook-sessions/s'), '');
   await writeFile(join(root, '.io/runtime/orchestrator/state.json'), JSON.stringify({ status: 'running' }));
   await writeFile(join(root, '.io/runtime/next-launch/exec-1.json'), JSON.stringify({ execution_id: 'exec-1', stage_id: 'domain-model', agent_profile: 'workflow_stage' }));
-  await writeFile(join(root, '.io/runtime/orchestrator/next-pending.json'), JSON.stringify({ kind: 'ask', artifacts: ['docs/model.md'] }));
+  await writeFile(join(root, '.io/runtime/orchestrator/next-pending.json'), 'null\n');
   return root;
 }
 const decide = (root, tool, input, extra = {}) => writeGuardDecision({ hook_event_name: 'PreToolUse', session_id: 's', cwd: root, tool_name: tool, tool_use_id: 'c', tool_input: input, ...extra }, env);
@@ -104,7 +104,8 @@ test('other orchestrator tools are refused with one line', async () => {
     assert.equal(decide(root, 'Bash', bash('node .harness/scripts/harness-context.mjs --entry')), null);
     assert.equal(decide(root, 'Grep', { pattern: 'x' }), TOOL_LOCK_REASON);
     assert.equal(decide(root, 'Read', { file_path: 'src/app.js' }), TOOL_LOCK_REASON);
-    assert.equal(decide(root, 'Read', { file_path: join(root, 'docs/model.md') }), null, 'artifact listed by the pending ask');
+    // A pending ask frees the session (see the test below), so the pending-artifact read is no longer a lock exception.
+    assert.equal(decide(root, 'Read', { file_path: join(root, 'docs/model.md') }), TOOL_LOCK_REASON);
     const saved = join(homedir(), '.claude/projects/-proj/s/tool-results/out.txt');
     assert.equal(decide(root, 'Read', { file_path: saved }), null, 'the session\'s own saved tool output');
     assert.equal(decide(root, 'Read', { file_path: saved.replace('/s/', '/other/') }), TOOL_LOCK_REASON);
@@ -193,5 +194,24 @@ test('the orchestrator may read, probe the environment and talk to the user but 
       'tee x', 'echo hi > x', 'echo hi >> x', 'find . -exec rm {} ;', 'find . -delete', 'cat $(ls)', 'cat `ls`', 'cat /etc/passwd', 'cat ../../x',
       'cat foo > bar', 'echo $(rm -rf x)', 'cat a && rm b', 'docker run ubuntu', 'docker rm x', 'graphify build'];
     for (const command of blocked) assert.equal(decide(root, 'Bash', bash(command)), TOOL_LOCK_REASON, command);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('the lock governs only while Harness drives: free with a pending ask or a waiting/blocked/stopped status', async () => {
+  const root = await worktree();
+  try {
+    const dir = join(root, '.io/runtime/orchestrator');
+    assert.equal(decide(root, 'Read', { file_path: 'src/app.js' }), TOOL_LOCK_REASON);
+    await writeFile(join(dir, 'next-pending.json'), JSON.stringify({ kind: 'ask', code: 'E2E_BLOCKED' }));
+    assert.equal(decide(root, 'Read', { file_path: 'src/app.js' }), null);
+    assert.equal(decide(root, 'Bash', bash('rm x')), null);
+    await writeFile(join(dir, 'next-pending.json'), 'null\n');
+    for (const status of ['waiting', 'blocked', 'stopped']) {
+      await writeFile(join(dir, 'state.json'), JSON.stringify({ status }));
+      assert.equal(decide(root, 'Read', { file_path: 'src/app.js' }), null, status);
+    }
+    await writeFile(join(dir, 'state.json'), JSON.stringify({ status: 'running' }));
+    await rm(join(dir, 'next-pending.json'));
+    assert.equal(decide(root, 'Read', { file_path: 'src/app.js' }), TOOL_LOCK_REASON);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

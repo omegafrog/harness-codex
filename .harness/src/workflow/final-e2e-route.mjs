@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { E2E_TICKET_ID, e2eScenariosPath, ownerTicketsForScenario, readE2EScenarios } from './e2e-scenarios.mjs';
 import { addendumDue } from './e2e-addendum.mjs';
@@ -13,6 +13,8 @@ export const E2E_CONFIRM = 'E2E_CONFIRM';
 export const E2E_FAILED = 'E2E_FAILED';
 const RECORD = '.io/runtime/orchestrator/e2e-final.json';
 const ROUNDS = '.io/runtime/orchestrator/e2e-correction-rounds.json';
+const RETRY_FEEDBACK = 'User chose retry after an environment block; prepare the environment per the GUIDE and run again.';
+const RETRY = '.io/runtime/orchestrator/e2e-retry.json';
 const CONFIRMED = '.io/runtime/orchestrator/e2e-confirmed.json';
 const read = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 const write = (path, value) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`); };
@@ -35,6 +37,8 @@ function latestFailure(root) {
 }
 
 export function recordE2EConfirmation(root, planSetId) { write(join(root, CONFIRMED), { plan_set_id: planSetId, target_commit: head(root), at: new Date().toISOString() }); }
+// The user chose retry at E2E_BLOCKED: the next route launches a fresh e2e-test run instead of re-evaluating the blocked result.
+export function markE2ERetry(root, planSetId) { write(join(root, RETRY), { plan_set_id: planSetId, at: new Date().toISOString() }); }
 export function resetE2ERounds(root, planSetId) { const all = read(join(root, ROUNDS)) || {}; delete all[`e2e:${planSetId}`]; write(join(root, ROUNDS), all); }
 
 export async function finalE2ERoute({ root, state, planSetId, deps = {} }) {
@@ -50,8 +54,9 @@ export async function finalE2ERoute({ root, state, planSetId, deps = {} }) {
   const target = (deps.head || head)(root);
   const record = read(join(root, RECORD));
   const mine = record && record.plan_set_id === planSetId && record.target_commit === target && record.tactical_execution_id === tactical.execution_id;
-  if (onE2E && mine) return evaluate({ root, planSetId, doc, e2e, tactical, deps });
-  if (mine && e2e?.status === 'completed' && e2e.code === 'OK') return { kind: 'proceed' };
+  const retry = read(join(root, RETRY))?.plan_set_id === planSetId;
+  if (onE2E && mine && !retry) return evaluate({ root, planSetId, doc, e2e, tactical, deps });
+  if (mine && !retry && e2e?.status === 'completed' && e2e.code === 'OK') return { kind: 'proceed' };
   return launchRequest({ root, planSetId, doc, state, tactical, target, deps });
 }
 
@@ -77,7 +82,9 @@ function launchRequest({ root, planSetId, doc, state, target, tactical, deps }) 
   const rel = `runtime/e2e/requests/final-${planSetId}-${target.slice(0, 12)}.json`;
   write(join(root, '.io', rel), request);
   write(join(root, RECORD), { plan_set_id: planSetId, target_commit: target, tactical_execution_id: tactical.execution_id, request_path: rel, requested_at: new Date().toISOString() });
-  return { kind: 'launch', stage: 'e2e-test', args: ['--e2e-request', rel] };
+  const retried = existsSync(join(root, RETRY));
+  if (retried) { try { unlinkSync(join(root, RETRY)); } catch { /* best effort */ } }
+  return { kind: 'launch', stage: 'e2e-test', args: ['--e2e-request', rel, ...(retried ? ['--feedback', RETRY_FEEDBACK] : [])] };
 }
 
 function evaluate({ root, planSetId, doc, e2e }) {

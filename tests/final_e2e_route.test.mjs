@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { finalE2ERoute } from '../.harness/src/workflow/final-e2e-route.mjs';
+import { finalE2ERoute, markE2ERetry } from '../.harness/src/workflow/final-e2e-route.mjs';
 
 const doc = { schema_version: 1, environment: { profile_id: 'p1', services: ['web'] }, scenarios: [
   { id: 'E2E-1', title: 't', actor: 'a', requirement_ids: ['REQ-1'], budget: { timeout_ms: 1000 } },
@@ -72,6 +72,19 @@ test('an environment failure asks without a loop', async () => {
   await f.route();
   await fail(f.root, { classification: 'environment', failures: [] });
   assert.equal((await f.route(onE2E(f.state, { status: 'blocked', code: 'BLOCKED' }))).code, 'E2E_BLOCKED');
+});
+
+test('a user retry after an environment block launches a fresh e2e-test run once', async () => {
+  const f = await fixture();
+  await f.route();
+  await fail(f.root, { classification: 'environment', failures: [] });
+  const blocked = onE2E(f.state, { status: 'blocked', code: 'BLOCKED' });
+  assert.equal((await f.route(blocked)).code, 'E2E_BLOCKED');
+  markE2ERetry(f.root, 'ps');
+  const out = await f.route(blocked);
+  assert.equal(out.kind, 'launch'); assert.equal(out.stage, 'e2e-test');
+  assert.equal(out.args[0], '--e2e-request'); assert.equal(out.args[2], '--feedback'); assert.match(out.args[3], /retry/);
+  assert.equal((await f.route(blocked)).code, 'E2E_BLOCKED', 'the retry is consumed by the launch');
 });
 
 test('services differing from the execution profile ask first', async () => {

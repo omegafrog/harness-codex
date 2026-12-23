@@ -21,7 +21,7 @@ import { keptLateGapDecision, lateQuestionsWorkerFeedback, verifiedLateGapQuesti
 import { highGapRefs } from '../src/workflow/requirements-document-gate.mjs';
 import { incompleteRetryDecision, normalizeIncompleteRecord } from '../src/workflow/incomplete-retry.mjs';
 import { clearDeferredGaps, planOfExecution, recordDeferredGap, readDeferredGaps } from '../src/workflow/deferred-design-gaps.mjs';
-import { E2E_CONFIRM, E2E_FAILED, finalE2ERoute, recordE2EConfirmation, resetE2ERounds } from '../src/workflow/final-e2e-route.mjs';
+import { E2E_CONFIRM, E2E_FAILED, finalE2ERoute, markE2ERetry, recordE2EConfirmation, resetE2ERounds } from '../src/workflow/final-e2e-route.mjs';
 import { describeReopenAsk, ownerStageChoices } from '../src/workflow/stage-reopen.mjs';
 import { nextReadyTicketForRunner } from '../src/workflow/tickets-json.mjs';
 import { FRONTEND_DESIGN_OWNER, awaitsFrontendDesign, frontendDesignCompleted } from '../src/workflow/frontend-design-handoff.mjs';
@@ -1286,7 +1286,7 @@ async function reply(rawArgs) {
     writeLastReply({ at: new Date().toISOString(), asked, reply: declared, handled_as: { status: intent, stage_id: asked.stage_id } });
     try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ }
     if (intent === 'stop') return recover('STOPPED_BY_USER', 'The user stopped the final E2E route.', 'Tell the user the workflow is paused; when they want to continue, run `node .harness/scripts/harness.mjs next`.');
-    if (asked.code === E2E_CONFIRM) recordE2EConfirmation(root, asked.plan_set_id); else if (asked.code === E2E_FAILED) resetE2ERounds(root, asked.plan_set_id);
+    if (asked.code === E2E_CONFIRM) recordE2EConfirmation(root, asked.plan_set_id); else if (asked.code === E2E_FAILED) resetE2ERounds(root, asked.plan_set_id); else if (intent === 'retry') markE2ERetry(root, asked.plan_set_id);
     return next();
   }
   if (asked?.code === 'GATE_REPAIR_EXHAUSTED') {

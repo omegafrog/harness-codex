@@ -278,9 +278,11 @@ function lineInvokesOrchestrator(entry) {
 export function isOrchestratorSession(event, root) {
   const id = event?.session_id;
   if (typeof id !== 'string' || !id) return false;
-  // Only a running workflow is governed; once it completes, fails or is cancelled the session is free again.
+  // Only a workflow Harness is actively driving is governed. While it waits for the user's answer (a pending ask, or status
+  // waiting/blocked/stopped) or after it completes, fails or is cancelled, the session is free again.
   const state = readJson(join(root, '.io/runtime/orchestrator/state.json'));
-  if (!['created', 'running', 'waiting', 'blocked'].includes(state?.status)) return false;
+  if (!['created', 'running'].includes(state?.status)) return false;
+  if (readJson(join(root, '.io/runtime/orchestrator/next-pending.json'))) return false;
   if (state.orchestrator_session_id === id) return true;
   const safe = /^[A-Za-z0-9_.-]+$/.test(id) && id !== '.' && id !== '..';
   const marker = safe ? join(root, '.io/runtime/orchestrator/hook-sessions', id) : null;
