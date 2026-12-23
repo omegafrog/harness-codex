@@ -603,6 +603,7 @@ export function dependencyRewind(stage, entry, context = {}) {
 export const ENVIRONMENT_BLOCK_CODES = new Set(['ENVIRONMENT_UNAVAILABLE']);
 export function environmentRetry(stage, entry) {
   if (!stage || entry?.status !== 'blocked' || !ENVIRONMENT_BLOCK_CODES.has(entry.code) || entry.stale) return null;
+  if (stage === 'e2e-test') return { steps: ['node .harness/scripts/harness.mjs next'], why: `${stage} is blocked (${entry.code}). The runner owns the final E2E retry: it asks the user retry/stop via E2E_BLOCKED and relaunches with the approved request. Do not launch e2e-test directly (it needs the runner's approved --e2e-request).` };
   return { steps: [launchCommand(stage, "--feedback '<what changed in the environment, and any user instruction given meanwhile>'")], why: `${stage} is blocked (${entry.code}). Relaunch it with --feedback: it runs its workspace preflight again. Do not start another stage, do not use --user-revision or --restart, and do not tell the user to wait. Report to the user only if the relaunch fails again with the same cause.` };
 }
 

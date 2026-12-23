@@ -142,3 +142,14 @@ test('requirement-mapped owners are capped at the batch limit, most recent first
   const out = await failRoute(f, { scenario_id: 'E2E-1', status: 'fail', observed: 'app down' });
   assert.deepEqual(out.args[1].split(','), ['T-6', 'T-5', 'T-4']);
 });
+
+test('a failure.json older than the current e2e run is ignored: blocked run asks E2E_BLOCKED instead of launching a correction', async () => {
+  const f = await fixture();
+  await f.route();
+  await fail(f.root, { failures: [{ id: 'E2E-1', status: 'failed' }] });
+  const { utimes } = await import('node:fs/promises');
+  const old = new Date(Date.now() - 3600_000);
+  await utimes(join(f.root, '.io/runtime/e2e/r1/failure.json'), old, old);
+  const out = await f.route(onE2E(f.state, { status: 'blocked', code: 'ENVIRONMENT_UNAVAILABLE', started_at: new Date().toISOString() }));
+  assert.equal(out.code, 'E2E_BLOCKED');
+});

@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { constants as fsConstants } from 'node:fs';
+import { copyFile, lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { readHarnessLock } from './lock.mjs';
 import { HARNESS_LOCK_PATH } from './config-location.mjs';
@@ -42,4 +44,30 @@ export async function provisionWorktreeRuntime(sourceRoot, targetRoot) {
     await retireProjectHooks(targetRoot);
     await (await import('./update.mjs')).syncInstalledClaudeHook(targetRoot);
   }
+}
+
+const GUIDANCE_FILES = ['.harness/agents/implementation-guidance.md', '.harness/agents/testing-guidance.md'];
+const gitOut = (cwd, ...args) => new Promise((resolve, reject) => execFile('git', args, { cwd }, (e, out) => (e ? reject(e) : resolve(out.trim()))));
+// Linked worktrees do not receive gitignored project guidance; copy it from the primary checkout, never overwriting.
+export async function restoreWorktreeGuidance(root) {
+  const restored = [];
+  let primary;
+  try {
+    const common = await gitOut(root, 'rev-parse', '--path-format=absolute', '--git-common-dir');
+    const gitDir = await gitOut(root, 'rev-parse', '--path-format=absolute', '--git-dir');
+    if (common === gitDir) return restored;
+    primary = dirname(common);
+  } catch { return restored; }
+  for (const rel of GUIDANCE_FILES) {
+    try {
+      const target = join(root, rel);
+      if (await lstat(target).then(() => true, () => false)) continue;
+      const source = join(primary, rel);
+      if (!(await lstat(source)).isFile()) continue;
+      await mkdir(dirname(target), { recursive: true });
+      await copyFile(source, target, fsConstants.COPYFILE_EXCL);
+      restored.push(rel);
+    } catch (error) { if (!['ENOENT', 'EEXIST'].includes(error?.code)) throw error; }
+  }
+  return restored;
 }

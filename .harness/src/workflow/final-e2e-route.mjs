@@ -29,10 +29,10 @@ function plansOf(root, planSetId) {
   const dir = join(root, 'docs/plans', planSetId);
   try { return readdirSync(dir).filter((f) => /\.md$/.test(f)).map((f) => ({ id: f.replace(/\.md$/, ''), body: readFileSync(join(dir, f), 'utf8') })); } catch { return []; }
 }
-function latestFailure(root) {
+function latestFailure(root, since = null) {
   const base = join(root, '.io/runtime/e2e');
   try {
-    const runs = readdirSync(base).filter((d) => existsSync(join(base, d, 'failure.json'))).map((d) => ({ d, t: statSync(join(base, d, 'failure.json')).mtimeMs })).sort((a, b) => b.t - a.t);
+    const runs = readdirSync(base).filter((d) => existsSync(join(base, d, 'failure.json'))).map((d) => ({ d, t: statSync(join(base, d, 'failure.json')).mtimeMs })).filter((r) => since === null || r.t >= since).sort((a, b) => b.t - a.t);
     return runs[0] ? { path: `runtime/e2e/${runs[0].d}/failure.json`, json: read(join(base, runs[0].d, 'failure.json')) } : null;
   } catch { return null; }
 }
@@ -91,7 +91,9 @@ function launchRequest({ root, planSetId, doc, state, target, tactical, deps }) 
 
 function evaluate({ root, planSetId, doc, e2e, deps = {} }) {
   if (e2e?.status === 'completed' && e2e.code === 'OK') return { kind: 'proceed' };
-  const failure = latestFailure(root);
+  const startedAt = Date.parse(e2e?.started_at);
+  // A failure.json older than this run belongs to a previous run; this run produced none.
+  const failure = latestFailure(root, Number.isFinite(startedAt) ? startedAt : null);
   const evidence = JSON.stringify(failure?.json ?? e2e?.result ?? e2e ?? {}).slice(0, 4000);
   const items = failure?.json && (failure.json.failures || failure.json.scenarios);
   const failing = Array.isArray(items) ? items.filter((f) => f && !['pass', 'passed'].includes(f.status || f.verdict)) : [];

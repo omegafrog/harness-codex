@@ -38,6 +38,7 @@ import { TAKEOVER_NEEDS_USER_NEXT, clearCapped, readCapped, recordCapped, takeov
 import { completeLastTicket } from '../src/workflow/last-ticket-next.mjs';
 import { userSpokeSince } from '../src/workflow/user-inputs.mjs';
 import { orchestratorCapabilities } from '../src/workflow/orchestrator-capabilities.mjs';
+import { restoreWorktreeGuidance } from '../src/installer/worktree-runtime.mjs';
 
 const USAGE = `Usage: node .harness/scripts/harness.mjs next [--review | --take-over | --transfer-owner | --cancel-current | --cancel-execution <execution-id> | --request '<verbatim>' [--plan-set-id <slug>]] | reply --text '<verbatim>' (--intent approve|recommended|unblock|ui_apply|ui_hold | --choices '[{"question_id":"<id>","option_id":"<id>"}]') | reply --revise-text '<verbatim>' --revise-stage <stage-id>`;
 const HELP = {
@@ -1396,6 +1397,7 @@ try {
   try { timing = command === 'next' ? parseWorkflowTimingOptions(rawArgs) : { args: rawArgs, mode: null, timingOnly: false }; }
   catch (error) { process.stderr.write(error.message + '\n'); process.exit(2); }
   const { args } = timing;
+  if (command === 'next') { try { await restoreWorktreeGuidance(root); } catch { /* best effort */ } }
   const endDispatch = command === 'next' ? startWorkflowSpan(root, 'next_to_spawn') : null;
   if (command === '--help' || (['next', 'reply'].includes(command) && args.length === 1 && args[0] === '--help')) {
     process.stdout.write(`${command === '--help' ? `${HELP.next}\n\n${HELP.reply}` : HELP[command]}\n`);
