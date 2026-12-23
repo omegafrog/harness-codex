@@ -409,6 +409,20 @@ test('approval is refused for a current revision result on any stage, not only t
   assert.equal(resolveApproval(done, 'ㅇㅇ').error, undefined);
 });
 
+test('a final E2E revision wait is superseded only by a later completed tactical-code result', async () => {
+  const { resolveApproval } = await import('../.harness/src/workflow/answer-text.mjs');
+  const { isSupersededRevision } = await import('../.harness/src/workflow/worktree-stages.mjs');
+  const shape = (codeFinished) => ({ current_stage: 'tactical-code', stages: {
+    'e2e-test': { status: 'waiting', code: 'IMPLEMENTATION_REVISION_REQUIRED', result_ref: 'r.json', finished_at: '2026-12-02T10:00:00Z' },
+    'tactical-code': { status: 'completed', code: 'OK', finished_at: codeFinished } } });
+  const later = shape('2026-12-02T11:00:00Z');
+  assert.equal(isSupersededRevision(later.stages, 'e2e-test'), true);
+  assert.equal(resolveApproval(later, 'ㅇㅇ').error?.includes('e2e-test') ?? false, false);
+  const earlier = shape('2026-12-02T09:00:00Z');
+  assert.equal(isSupersededRevision(earlier.stages, 'e2e-test'), false);
+  assert.match(resolveApproval(earlier, 'ㅇㅇ').error, /e2e-test.*IMPLEMENTATION_REVISION_REQUIRED/);
+});
+
 test('a revision result older than its stale mark is reported stale, not as a live block', async () => {
   const { finishNext, compactContext } = await import('../.harness/src/workflow/stage-cli.mjs');
   const stale = { status: 'action_required', code: 'PLAN_REVISION_REQUIRED', summary: '계획 수정 필요', finished_at: '2026-11-29T00:00:00Z', stale: { marked_at: '2026-12-02T00:00:00Z' } };

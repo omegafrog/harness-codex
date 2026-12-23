@@ -228,9 +228,16 @@ export const isCurrentResult = (entry) => !entry?.stale || timeOf(entry.finished
 // it blocks nothing, and the target starts over after the user approves the new design result.
 export function isSupersededRevision(stages, stageId) {
   const entry = stages?.[stageId];
+  const waiting = Boolean(entry && ['waiting', 'action_required'].includes(entry.status) && REVISION_CODES.includes(entry.code));
+  // A failed final E2E waits on IMPLEMENTATION_REVISION_REQUIRED until the tactical-code correction it triggered completes
+  // OK after it; that wait is then outdated, so approving the correction is not refused and e2e-test can run again.
+  if (stageId === 'e2e-test') {
+    const code = stages?.['tactical-code'];
+    return waiting && entry.code === 'IMPLEMENTATION_REVISION_REQUIRED' && isCurrentStage(code)
+      && timeOf(code.finished_at) > timeOf(entry.finished_at || entry.updated_at);
+  }
   const source = stages?.[designApprovalSource(stageId)];
-  return Boolean(entry && ['waiting', 'action_required'].includes(entry.status) && REVISION_CODES.includes(entry.code)
-    && isCurrentStage(source) && timeOf(source.finished_at) > timeOf(entry.finished_at || entry.updated_at));
+  return waiting && isCurrentStage(source) && timeOf(source.finished_at) > timeOf(entry.finished_at || entry.updated_at);
 }
 export const isCurrentStageResult = (stages, stageId) => isCurrentResult(stages?.[stageId]) && !isSupersededRevision(stages, stageId);
 export function designTargetBlocker(stages, sourceId) {
