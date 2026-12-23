@@ -103,7 +103,7 @@ function native(args) {
 // ADR-016 D4: the orchestrator sees a failure class and a short next step; code and why go to the failure-detail log.
 const USER_DECISION_CODES = new Set(['NO_WORKFLOW', 'STOPPED_BY_USER', 'REPLY_INTENT_REQUIRED', 'ANSWER_FAILED', 'REPLY_NOT_USER_WORDS', 'REPLY_NOT_FROM_USER']);
 const followingMain = (stageId) => followingStage(SEQUENCE, stageId);
-const REPLY_CALL_CODES = new Set(['REPLY_FLAGS_CONFLICT', 'CHOICES_REQUIRED', 'REPLY_REVISE_WITH_OPEN_QUESTIONS']);
+const REPLY_CALL_CODES = new Set(['REPLY_FLAGS_CONFLICT', 'CHOICES_REQUIRED', 'REPLY_REVISE_WITH_OPEN_QUESTIONS', 'REPLY_INTENT_REQUIRED']);
 const recover = (code, why, next) => {
   logFailureDetail(root, { code, why, next });
   const cls = USER_DECISION_CODES.has(code) || (code === 'WORKER_FAILED' && next) ? FAILURE_CLASS.USER_DECISION : FAILURE_CLASS.RUNNER_RECOVER;

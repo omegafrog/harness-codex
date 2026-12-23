@@ -80,6 +80,7 @@ test('a user retry after an environment block launches a fresh e2e-test run once
   await fail(f.root, { classification: 'environment', failures: [] });
   const blocked = onE2E(f.state, { status: 'blocked', code: 'BLOCKED' });
   assert.equal((await f.route(blocked)).code, 'E2E_BLOCKED');
+  assert.match((await f.route(blocked)).instruction, /harness\.mjs reply --text .* --intent <chosen option>.* retry, stop/, 'the ask names the exact reply command');
   markE2ERetry(f.root, 'ps');
   const out = await f.route(blocked);
   assert.equal(out.kind, 'launch'); assert.equal(out.stage, 'e2e-test');

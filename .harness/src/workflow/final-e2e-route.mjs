@@ -22,7 +22,7 @@ const sha = (text) => createHash('sha256').update(text).digest('hex');
 const head = (root) => execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
 const dirty = (root, file) => { try { return execFileSync('git', ['status', '--porcelain', '--', file], { cwd: root, encoding: 'utf8' }).trim() !== ''; } catch { return false; } };
 const names = (value) => (Array.isArray(value) ? value.map((v) => (typeof v === 'string' ? v : v?.name)) : value && typeof value === 'object' ? Object.keys(value) : null);
-const ask = (code, summary, choices, extra = {}) => ({ kind: 'ask', stage_id: 'tactical-code', status: 'blocked', code, summary, choices, instruction: 'Tell the user in Korean what is asked, then run `reply` with the user\'s verbatim words and the chosen option.', ...extra });
+const ask = (code, summary, choices, extra = {}) => ({ kind: 'ask', stage_id: 'tactical-code', status: 'blocked', code, summary, choices, instruction: `Tell the user in Korean what is asked, then run \`node .harness/scripts/harness.mjs reply --text '<the user's verbatim words>' --intent <chosen option>\` with one of: ${choices.join(', ')}.`, ...extra });
 
 function plansOf(root, planSetId) {
   const dir = join(root, 'docs/plans', planSetId);
