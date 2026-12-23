@@ -52,12 +52,12 @@ export function changedSinceBaseline(root, baselinePath) {
 
 // Changed paths since start that some other stage owns, each with its owner stages. No baseline (an execution started
 // before this check existed) means nothing is judged.
-export function unownedStageChanges(root, skill, planSetId, baselinePath) {
+export function unownedStageChanges(root, skill, planSetId, baselinePath, options) {
   let baseline;
   try { baseline = JSON.parse(readFileSync(baselinePath, 'utf8')).files || {}; } catch { return []; }
   const unowned = [];
   for (const [path, hash] of Object.entries(changedFiles(root))) {
-    if (baseline[path] === hash || isStageDocumentTarget(skill, planSetId, path)
+    if (baseline[path] === hash || isStageDocumentTarget(skill, planSetId, path, options)
       || (TACTICAL_DESIGN_STAGES.includes(skill) && path === `docs/specs/${planSetId}/requirements.md`)) continue;
     const owners = DOCUMENT_STAGES.filter((stage) => stage !== skill && isStageDocumentTarget(stage, planSetId, path));
     if (owners.length) unowned.push({ path, owner_stages: owners });

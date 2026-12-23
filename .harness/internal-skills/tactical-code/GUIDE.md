@@ -15,6 +15,8 @@ workflow 시작 시점과 현재 `HEAD`, branch, dirty status를 확인하고 �
 
 구현과 단위 검증에 필요한 환경은 프로젝트의 `EXEC.md`와 실제 빌드 설정을 확인하고 준비할 수 있는 부분을 직접 준비한다. 비밀값·승인처럼 사용자만 할 수 있는 작업이나 근거가 없어 결정할 수 없는 항목만 구체적인 이유와 필요한 조치를 전달한다. 테스트는 `context.known_test_commands`, `.harness/agents/EXEC.md`, 문서에 적힌 명령 순서로 시도한다. 전역 도구가 없는 것은 환경이 없는 것이 아니다. `.venv`·`node_modules`·빌드 wrapper와 의존성 선언을 찾아 준비한다. 실행한 테스트 명령과 결과는 모두 `result.test_runs`에 그대로 적는다. 시도한 명령이 모두 실행되지 않을 때만 각 오류를 적어 `blocked/ENVIRONMENT_UNAVAILABLE`을 반환한다. `.harness/agents/execution.json`은 명시적 사용자 흐름 E2E의 profile이므로 일반 구현·단위 검증을 위해 빈 파일을 만들거나 사용자에게 준비를 요구하지 않는다. E2E를 실제로 준비할 때는 해당 profile과 실행 조건을 검증한다.
 
+`.harness/agents/EXEC.md`의 E2E 실행 절(이미지·포트·readiness·정리)은 `e2e` ticket만 갱신할 수 있고, 다른 ticket은 이 파일을 바꾸지 않는다.
+
 ## 구현
 
 - 기존 모델·public API·규칙 소유자를 재사용하고 ticket이 정한 순서로 작은 변경을 한다: ticket의 강제 위치(Value Object·Aggregate Root 메서드·Domain Service)에 규칙을 구현하고, Application Service가 호출 순서와 transaction 경계를 지키며, `api.md`가 정한 entry와 `data.md`가 정한 저장을 연결한다. ticket이 인용한 outbound 인터페이스는 정해진 위치에 시그니처와 실패 계약을 지키는 구현체를 두고, 조립 위치에서 Application Service에 연결한다. 계약의 데이터 매핑과 공유 트랜잭션을 적용하고, 재사용으로 확정한 구현·조립은 같은 계약을 따른다. 한 규칙을 여러 계층에 복제하지 않는다.

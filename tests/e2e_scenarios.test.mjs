@@ -42,3 +42,13 @@ test('results shape is checked against the scenarios', () => {
   results.scenarios[0].trials.pop();
   assert.equal(validateE2EResults(results, d).ok, false);
 });
+
+test('tactical-code may change EXEC.md only for the e2e ticket', async () => {
+  const { isStageDocumentTarget } = await import('../.harness/src/workflow/stage-documents.mjs');
+  const exec = '.harness/agents/EXEC.md';
+  assert.equal(isStageDocumentTarget('tactical-code', 'p', exec, { planIds: ['e2e'] }), true);
+  assert.equal(isStageDocumentTarget('tactical-code', 'p', exec, { planIds: ['T-01', 'e2e'] }), true);
+  assert.equal(isStageDocumentTarget('tactical-code', 'p', exec, { planIds: ['T-01'] }), false);
+  assert.equal(isStageDocumentTarget('tactical-code', 'p', exec), false);
+  assert.equal(isStageDocumentTarget('tactical-technology', 'p', exec), true);
+});

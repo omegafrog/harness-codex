@@ -969,10 +969,11 @@ try {
     // A draft outside the stage's own documents is a worker mistake: return it to the same worker as one gate rejection.
     const rejectSubmission = (error) => rejectDraft({ gate: 'stage_document_submission_check', stage: input.skill, errors: [{ code: error.submission.code, message: error.message }],
       instruction: `${error.message}. Fix this in your draft root or result, then submit again.` });
-    const unowned = await unownedStageDrafts(root, input.skill, planSetId, id).catch((error) => { if (!error.submission) throw error; return rejectSubmission(error); });
+    const ownershipPlanIds = input.context?.plan_ids || (input.context?.plan_id ? [input.context.plan_id] : []);
+    const unowned = await unownedStageDrafts(root, input.skill, planSetId, id, { planIds: ownershipPlanIds }).catch((error) => { if (!error.submission) throw error; return rejectSubmission(error); });
     if (unowned.length) await rejectDraft({ gate: 'stage_document_ownership_check', stage: input.skill, errors: unowned.map((item) => withFix({ code: 'UNOWNED_STAGE_DOCUMENT', why: `${item.path} is owned by stage ${item.owner_stages.join(', ') || 'none'}`, fix: `Delete ${item.path} from your draft root`, ...item })), instruction: unownedDraftInstruction(input.skill, unowned) });
     // ADR-016 D2: documents written directly since start must be this stage's own.
-    const changedElsewhere = unownedStageChanges(root, input.skill, planSetId, join(paths.directory, 'document-baseline.json'));
+    const changedElsewhere = unownedStageChanges(root, input.skill, planSetId, join(paths.directory, 'document-baseline.json'), { planIds: ownershipPlanIds });
     if (changedElsewhere.length) await rejectDraft({ gate: 'stage_document_ownership_check', stage: input.skill,
       errors: changedElsewhere.map((item) => withFix({ code: 'UNOWNED_STAGE_DOCUMENT', why: `${item.path} changed during this stage but is owned by stage ${item.owner_stages.join(', ')}`, fix: `Restore ${item.path} to its state before this stage, keep the change inside the documents stage ${input.skill} owns, or return blocked / DEPENDENCY_INCOMPLETE with owner_stage ${item.owner_stages[0]}`, ...item })),
       instruction: `Stage ${input.skill} changed documents owned by other stages: ${changedElsewhere.map((item) => item.path).join(', ')}. Restore them, then submit again.` });

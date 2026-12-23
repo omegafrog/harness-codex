@@ -363,7 +363,8 @@ function stageDocumentDecision(root, targets, executionId, contentFor) {
     const { path } = target;
     if (!inside(root, path) || inside(join(root, '.io'), path)) continue;
     const logical = relative(root, path);
-    if (running.some((skill) => documents.isStageDocumentTarget(skill, planSetId, logical))) {
+    // The ticket is unknown here; the finish check lets only the `e2e` ticket keep a tactical-code change to EXEC.md.
+    if (running.some((skill) => documents.isStageDocumentTarget(skill, planSetId, logical)) || (running.includes('tactical-code') && logical === '.harness/agents/EXEC.md')) {
       const error = structure?.writeStructureError(logical, contentFor(target));
       if (error) return structure.writeStructureReason(error);
       if (requirementsJson?.isRequirementsJsonPath(logical)) {
