@@ -740,7 +740,7 @@ export async function tacticalReviewAssignment({ root, planSetId, executionId, m
 
 // Path-like tokens of an evidence string: they contain a "/" or end in a file extension; a trailing :line, #anchor, quote or punctuation is dropped.
 export function evidencePaths(evidence) {
-  return String(evidence || '').split(/[\s,;()[\]{}<>"'`]+/)
+  return (String(evidence || '').match(/[A-Za-z0-9_@+\-.\/#~]+/g) || [])
     .map((token) => token.replace(/#.*$/, '').replace(/(?::\d+(?:-\d+)?)+$/, '').replace(/[.:]+$/, ''))
     .filter((token) => token && (token.includes('/') || /\.[A-Za-z][A-Za-z0-9]{0,7}$/.test(token)));
 }
@@ -749,7 +749,15 @@ export function evidencePaths(evidence) {
 // source file (not docs/ or Markdown): a reuse claim is verified in code, not by citing the design that makes it.
 async function unevidencedOkIds({ root, review }) {
   let tracked = null;
-  const basenames = async () => tracked ??= new Set((await exec('git', ['ls-files', '-z'], { cwd: root, maxBuffer: 64 * 1024 * 1024 }).then((r) => r.stdout.split('\0'), () => [])).filter(Boolean).map((p) => basename(p)));
+  const files = async () => tracked ??= (await exec('git', ['ls-files', '-z'], { cwd: root, maxBuffer: 64 * 1024 * 1024 }).then((r) => r.stdout.split('\0'), () => [])).filter(Boolean);
+  let names = null;
+  const basenames = async () => names ??= new Set((await files()).map((p) => basename(p)));
+  const abbreviated = async (token) => {
+    const at = token.indexOf('/.../');
+    if (at < 0) return false;
+    const head = token.slice(0, at + 1), tail = token.slice(at + 4);
+    return (await files()).some((p) => p.startsWith(head) && p.endsWith(tail) && p.length >= head.length + tail.length);
+  };
   const ok = review.checked.filter((entry) => entry.result === 'ok');
   const facts = await symbolFacts({ root, ids: ok.map((entry) => entry.id) });
   const inSource = new Set(facts.filter((fact) => fact.found.length).map((fact) => fact.symbol));
@@ -762,6 +770,7 @@ async function unevidencedOkIds({ root, review }) {
       if (needsSource && isDocument(token)) continue;
       if (!token.startsWith('/') && !token.split('/').includes('..') && existsSync(join(root, token))) { proven = true; break; }
       if (!token.includes('/') && (await basenames()).has(token)) { proven = true; break; }
+      if (await abbreviated(token)) { proven = true; break; }
     }
     if (!proven) unproven.push(entry.id);
   }
@@ -818,7 +827,7 @@ export async function symbolFacts({ root, ids }) {
   } catch { return []; }
 }
 
-export const TACTICAL_REVIEW_OUTPUT_CONTRACT = 'Reply with exactly one JSON object as your final message, no prose, no code fence: {"verdict":"pass"|"revise","findings":[{"category":"blocking"|"needs_verification"|"nonblocking","owner_stage":"<one of: requirements, domain-model, aggregate-design, application-service, context-boundary, tactical-design, tactical-technology, tactical-ui, tactical-api, tactical-data, interface>","summary":"<finding or follow-up in Korean>","evidence":"<source path and exact section/symbol; state what was and was not verified>","rationale":"<why this category is correct and its consequence>"}],"checked":[{"id":"<required id>","result":"ok"|"gap"|"unverified"|"unchanged","evidence":"<the exact source path(s)/symbol or document section you actually opened for this id; for gap, the defect you found; for unverified, what remains to check; for unchanged, a short reason>"}],"traces":[{"requirement_id":"<required BIZ id>","path":"<requirement -> AS/caller -> port/provider -> persistence or delivered result>","evidence":"<short exact document/code path and anchor>"}]}. checked has exactly one entry per required id; traces has exactly one grounded end-to-end path per required requirement_id. Do not stop at the first gap: inspect every requirement and every AS/port and connect each requirement to its caller, provider and persisted/delivered outcome. Cite exact document sections and source symbols; mark an id gap only for a verified defect (a contradiction, a missing provider or caller, or a reused symbol absent from source) and name what you found in its evidence. An id you did not finish verifying is "unverified" with evidence saying what remains, never gap and never a needs_verification finding; unverified ids do not change the verdict, and Harness asks a fresh reviewer for only those ids. A needs_verification finding is only for a reuse claim you searched for and found nothing or contradictory. A blocking finding is a confirmed contract violation. A needs_verification finding means required behavior cannot yet be established and always blocks completion. A nonblocking finding is a follow-up not required by the approved contract; explain why it does not block and do not mark its required id gap. Verdict revise is required when any blocking or needs_verification finding exists or any id is gap. Verdict pass is allowed only with no gap, complete traces and nonblocking findings only. "unchanged" is allowed only in an incremental review for ids of sections outside changed_sections, never for previous findings. Do not add any other keys.';
+export const TACTICAL_REVIEW_OUTPUT_CONTRACT = 'Reply with exactly one JSON object as your final message, no prose, no code fence: {"verdict":"pass"|"revise","findings":[{"category":"blocking"|"needs_verification"|"nonblocking","owner_stage":"<one of: requirements, domain-model, aggregate-design, application-service, context-boundary, tactical-design, tactical-technology, tactical-ui, tactical-api, tactical-data, interface>","summary":"<finding or follow-up in Korean>","evidence":"<source path and exact section/symbol; state what was and was not verified>","rationale":"<why this category is correct and its consequence>"}],"checked":[{"id":"<required id>","result":"ok"|"gap"|"unverified"|"unchanged","evidence":"<the exact source path(s)/symbol or document section you actually opened for this id; an ok entry must name at least one existing repository-relative file path (for an id whose symbol already exists in code, its source file, not a design document); for gap, the defect you found; for unverified, what remains to check; for unchanged, a short reason>"}],"traces":[{"requirement_id":"<required BIZ id>","path":"<requirement -> AS/caller -> port/provider -> persistence or delivered result>","evidence":"<short exact document/code path and anchor>"}]}. checked has exactly one entry per required id; traces has exactly one grounded end-to-end path per required requirement_id. Do not stop at the first gap: inspect every requirement and every AS/port and connect each requirement to its caller, provider and persisted/delivered outcome. Cite exact document sections and source symbols; mark an id gap only for a verified defect (a contradiction, a missing provider or caller, or a reused symbol absent from source) and name what you found in its evidence. An id you did not finish verifying is "unverified" with evidence saying what remains, never gap and never a needs_verification finding; unverified ids do not change the verdict, and Harness asks a fresh reviewer for only those ids. A needs_verification finding is only for a reuse claim you searched for and found nothing or contradictory. A blocking finding is a confirmed contract violation. A needs_verification finding means required behavior cannot yet be established and always blocks completion. A nonblocking finding is a follow-up not required by the approved contract; explain why it does not block and do not mark its required id gap. Verdict revise is required when any blocking or needs_verification finding exists or any id is gap. Verdict pass is allowed only with no gap, complete traces and nonblocking findings only. "unchanged" is allowed only in an incremental review for ids of sections outside changed_sections, never for previous findings. Do not add any other keys.';
 
 export const TACTICAL_DESIGN_REVIEW_OUTPUT_CONTRACT = TACTICAL_REVIEW_OUTPUT_CONTRACT
   .replace('<one of: requirements, domain-model, aggregate-design, application-service, context-boundary, tactical-design, tactical-technology, tactical-ui, tactical-api, tactical-data, interface>', `<one of: ${DESIGN_OWNERS.join(', ')}>`)

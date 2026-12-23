@@ -12,6 +12,10 @@ test('code identifiers come from CamelCase types and methods after a dot, never 
   assert.deepEqual(evidencePaths('src/a/B.java:12-30, `C.py`#x and prose.'), ['src/a/B.java', 'C.py']);
 });
 
+test('evidencePaths ends a token at any non-path character such as Hangul', () => {
+  assert.deepEqual(evidencePaths('src/a/B.java:7-42와 Foo.java:14가 Bar.java:9-35를 x.py:3에'), ['src/a/B.java', 'Foo.java', 'Bar.java', 'x.py']);
+});
+
 test('symbol facts report found and missing symbols, ignoring documentation', async () => {
   const root = await mkdtemp(join(tmpdir(), 'symbol-facts-'));
   try {
@@ -35,6 +39,8 @@ test('checked evidence is required for new admissions and must name an existing 
     await mkdir(join(root, 'docs/specs/set'), { recursive: true });
     await writeFile(join(root, 'docs/specs/set/requirements.md'), 'req');
     await writeFile(join(root, 'real.js'), 'x');
+    await mkdir(join(root, 'src/svc/deep/rag'), { recursive: true });
+    await writeFile(join(root, 'src/svc/deep/rag/Applied.java'), 'class Applied {}');
     await writeFile(join(root, 'RealPort.java'), 'interface RealPort {}');
     execFileSync('git', ['-C', root, 'add', '.']);
     await writeExecutionInput(root, { execution_id: 'data', skill: 'interface', context: { plan_set_id: 'set', tactical_contract_review_required: true, tactical_contract_review_ledger: true } }, 'set');
@@ -60,5 +66,9 @@ test('checked evidence is required for new admissions and must name an existing 
     const byDesign = await run([{ id: 'RealPort', result: 'ok', evidence: 'docs/specs/set/requirements.md' }], real);
     assert.equal(byDesign.reason, 'INCOMPLETE');
     assert.equal((await run([{ id: 'RealPort', result: 'ok', evidence: 'RealPort.java:1' }], real)).ok, true);
+    // Korean particles glued to a path do not hide it; abbreviated paths resolve against tracked files.
+    for (const evidence of ['real.js:3-9와 확인', 'real.js:3를 열람', 'real.js:3에서', 'RealPort.java:14가 있음']) assert.equal((await run([{ id: 'AS-01', result: 'ok', evidence }], { checked_evidence: true })).ok, true, evidence);
+    assert.equal((await run([{ id: 'AS-01', result: 'ok', evidence: 'src/svc/.../rag/Applied.java:7-42와' }], { checked_evidence: true })).ok, true);
+    assert.equal((await run([{ id: 'AS-01', result: 'ok', evidence: 'src/svc/.../rag/Missing.java:7' }], { checked_evidence: true })).reason, 'INCOMPLETE');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
