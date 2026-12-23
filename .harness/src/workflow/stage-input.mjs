@@ -884,7 +884,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     // The runner relaunches a completed requirements stage whose document fails the current rules (recheck before approval).
     const requirementsRecheck = stageId === 'requirements' && previous?.status === 'completed' && previous.result_ref && !(await recheckRequirementsBeforeApproval({ root, state })).ok;
     const prerequisiteGapResume = stageId === 'tactical-code' && planId && previous?.status === 'completed' && previous.code === 'OK' && await isPrerequisiteGapResume({ root, planSetId: plan_set_id, planId });
-    if (!interrupted && !(addendumResume || requirementsRecheck || prerequisiteGapResume || reviewWaiting || revisionWaiting || userRevisionWaiting || crossStageRevision || standaloneE2eRetry || frontendCorrection || (previous?.status === 'blocked' && previous.result_ref))) throw new Error('Feedback requires a failed, cancelled, review, matching revision, blocked, or confirmed interrupted stage');
+    if (!interrupted && !(addendumResume || requirementsRecheck || prerequisiteGapResume || reviewWaiting || revisionWaiting || userRevisionWaiting || crossStageRevision || standaloneE2eRetry || finalE2eCorrection || frontendCorrection || (previous?.status === 'blocked' && previous.result_ref))) throw new Error('Feedback requires a failed, cancelled, review, matching revision, blocked, or confirmed interrupted stage');
     if (lostInput && !interrupted) throw lostInput;
     if (lostInput && PLAN_STAGES.has(stageId) && planId === null) throw new Error(`${lostInput.message}; pass --plan <ticket-id> to resume ${stageId}`);
     if (previousInput && (!matchesPriorStage(previousInput, stageId, stage.skill) || previousInput.workspace_root !== root || previousInput.session_directory !== taskSession || previousInput.context?.worktree_ref !== worktreeRef)) throw new Error('Feedback target does not match stage state');
@@ -892,7 +892,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       const previousSession = await resolveSkillSession(root, previous.result_session_directory || session);
       if (previousSession !== taskSession) throw new Error('Feedback target belongs to a different worktree session');
       const previousReturn = await readSkillSessionJson({ root, session_directory: taskSession, path: `${prefix}/return.json` });
-      await validateSkillReturn({ root, input: previousInput, envelope: previousReturn, reopening: Boolean(addendumResume || requirementsRecheck || userRevisionWaiting || (crossStageRevision && previous.status === 'completed' && previous.code === 'OK')) });
+      await validateSkillReturn({ root, input: previousInput, envelope: previousReturn, reopening: Boolean(addendumResume || requirementsRecheck || userRevisionWaiting || finalE2eCorrection || (crossStageRevision && previous.status === 'completed' && previous.code === 'OK')) });
       if (previousReturn.result_ref !== previous.result_ref || previousReturn.code !== previous.code || ((reviewWaiting || revisionWaiting) && previousReturn.status !== 'action_required')) throw new Error('Feedback target does not match stage state');
     }
     // E2E 2026-12-08 finding 12: every same-stage relaunch of a failed, cancelled or blocked execution (gate repair, unblock,
