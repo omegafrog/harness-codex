@@ -257,6 +257,7 @@ function isHarnessSource(root) {
   try { return statSync(join(root, 'bin/harness-install.mjs')).isFile(); } catch { return false; }
 }
 
+const CLAUDE_SKILL_INVOCATION = /<command-name>\/?orchestrator<\/command-name>/;
 const SKILL_TOKEN = /(?:^|[\s\[("'])[$/]orchestrator(?![\w-])|<name>orchestrator<\/name>|<command-name>\/?orchestrator<\/command-name>/;
 function contentText(content) {
   if (typeof content === 'string') return content;
@@ -271,6 +272,9 @@ function lineInvokesOrchestrator(entry) {
   const user = entry.type === 'user' || entry.message?.role === 'user' || entry.payload?.role === 'user';
   if (!user) return false;
   const text = contentText(entry.message?.content ?? entry.payload?.content ?? entry.content ?? entry.message);
+  // Claude Code invokes a skill as a slash command or the Skill tool; `$orchestrator` in its prompt text is only a mention
+  // (often written by another agent), not an invocation. Codex invokes skills with `$name` in the user's text.
+  if (entry.message && !entry.payload) return CLAUDE_SKILL_INVOCATION.test(text);
   return SKILL_TOKEN.test(text);
 }
 
@@ -283,7 +287,7 @@ export function isOrchestratorSession(event, root) {
   const state = readJson(join(root, '.io/runtime/orchestrator/state.json'));
   if (!['created', 'running'].includes(state?.status)) return false;
   if (readJson(join(root, '.io/runtime/orchestrator/next-pending.json'))) return false;
-  if (state.orchestrator_session_id === id) return true;
+  // Owning the workflow (having run next) is not enough: only a session that invoked the orchestrator skill is governed.
   const safe = /^[A-Za-z0-9_.-]+$/.test(id) && id !== '.' && id !== '..';
   const marker = safe ? join(root, '.io/runtime/orchestrator/hook-sessions', id) : null;
   if (marker) { try { statSync(marker); return true; } catch { /* not marked */ } }

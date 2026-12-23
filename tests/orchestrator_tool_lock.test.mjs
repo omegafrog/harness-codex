@@ -24,6 +24,9 @@ async function worktree({ harness = true } = {}) {
   await writeFile(join(root, '.io/runtime/orchestrator/state.json'), JSON.stringify({ status: 'running' }));
   await writeFile(join(root, '.io/runtime/next-launch/exec-1.json'), JSON.stringify({ execution_id: 'exec-1', stage_id: 'domain-model', agent_profile: 'workflow_stage' }));
   await writeFile(join(root, '.io/runtime/orchestrator/next-pending.json'), 'null\n');
+  // Session 's' invoked the orchestrator skill (recorded marker).
+  await mkdir(join(root, '.io/runtime/orchestrator/hook-sessions'), { recursive: true });
+  await writeFile(join(root, '.io/runtime/orchestrator/hook-sessions/s'), '');
   return root;
 }
 const decide = (root, tool, input, extra = {}) => writeGuardDecision({ hook_event_name: 'PreToolUse', session_id: 's', cwd: root, tool_name: tool, tool_use_id: 'c', tool_input: input, ...extra }, env);
@@ -160,7 +163,10 @@ test('only sessions started through the orchestrator skill are governed', async 
     assert.equal(decide(root, 'Agent', { prompt: 'anything', subagent_type: 'x' }, { session_id: 'plain' }), null);
     assert.equal(decide(root, 'Edit', { file_path: join(root, 'src/app.js') }, { session_id: 'plain' }), null);
     const tp = (name, lines) => { const p = join(root, name); return writeFile(p, lines.map((l) => JSON.stringify(l)).join('\n') + '\nnot json\n').then(() => p); };
-    const a = await tp('a.jsonl', [{ type: 'user', message: { role: 'user', content: '$orchestrator 계속해' } }]);
+    // In Claude Code a `$orchestrator` mention in the prompt is not an invocation; the slash command is.
+    const m = await tp('m.jsonl', [{ type: 'user', message: { role: 'user', content: 'You are the Harness orchestrator ($orchestrator skill); run next' } }]);
+    assert.equal(decide(root, 'Bash', ls, { session_id: 'sm', transcript_path: m }), null);
+    const a = await tp('a.jsonl', [{ type: 'user', message: { role: 'user', content: '<command-name>/orchestrator</command-name> 계속해' } }]);
     assert.equal(decide(root, 'Bash', ls, { session_id: 'sa', transcript_path: a }), TOOL_LOCK_REASON);
     assert.equal(decide(root, 'Bash', ls, { session_id: 'sa' }), TOOL_LOCK_REASON);
     const c = await tp('c.jsonl', [{ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '[$orchestrator 계속해](S1)' }] } }]);
@@ -170,7 +176,8 @@ test('only sessions started through the orchestrator skill are governed', async 
       { type: 'user', message: { role: 'user', content: 'what is the orchestrator doing' } }]);
     assert.equal(decide(root, 'Bash', ls, { session_id: 'sd', transcript_path: d }), null);
     await writeFile(join(root, '.io/runtime/orchestrator/state.json'), JSON.stringify({ orchestrator_session_id: 'se', status: 'running' }));
-    assert.equal(decide(root, 'Bash', ls, { session_id: 'se' }), TOOL_LOCK_REASON);
+    assert.equal(decide(root, 'Bash', ls, { session_id: 'se' }), null, 'owning the workflow without invoking the skill is not governed');
+    assert.equal(decide(root, 'Bash', ls, { session_id: 's' }), TOOL_LOCK_REASON);
     for (const status of ['completed', 'cancelled', 'failed']) {
       await writeFile(join(root, '.io/runtime/orchestrator/state.json'), JSON.stringify({ orchestrator_session_id: 'se', status }));
       assert.equal(decide(root, 'Bash', ls, { session_id: 'se' }), null);
