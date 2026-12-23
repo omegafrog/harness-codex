@@ -37,6 +37,7 @@ test('scenarios without a receipt launch e2e-test with a request built from the 
   const req = JSON.parse(await readFile(join(f.root, '.io', out.args[1]), 'utf8'));
   assert.deepEqual([req.scenarios, req.use_cases, req.timeout_ms, req.approval_answer, req.approval_basis, req.profile_id], [['E2E-1', 'E2E-2'], ['REQ-1', 'REQ-2'], 3000, '승인합니다', 'plan', 'p1']);
   assert.equal(req.target_commit, f.git('rev-parse', 'HEAD').trim());
+  assert.equal(req.manifest_path, '.harness/agents/execution.json');
 });
 
 test('a passing e2e-test proceeds to completion', async () => {

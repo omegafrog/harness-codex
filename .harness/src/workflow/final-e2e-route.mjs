@@ -72,7 +72,7 @@ function launchRequest({ root, planSetId, doc, state, target, tactical, deps }) 
   const answer = deps.approvalAnswer ?? publication?.approval_answer;
   const timeout = profile?.timeout_ms ?? doc.scenarios.reduce((s, x) => s + (x.budget?.timeout_ms || 0), 0);
   const request = { target_commit: target, profile_id: doc.environment.profile_id, scenarios: doc.scenarios.map((s) => s.id),
-    use_cases: [...new Set(doc.scenarios.flatMap((s) => s.requirement_ids || []))], timeout_ms: timeout, manifest_sha256: sha(manifest),
+    use_cases: [...new Set(doc.scenarios.flatMap((s) => s.requirement_ids || []))], timeout_ms: timeout, manifest_path: '.harness/agents/execution.json', manifest_sha256: sha(manifest),
     approval_answer: answer, approval_basis: 'plan' };
   const rel = `runtime/e2e/requests/final-${planSetId}-${target.slice(0, 12)}.json`;
   write(join(root, '.io', rel), request);
