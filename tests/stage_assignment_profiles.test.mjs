@@ -267,8 +267,8 @@ test('tactical design delegates only invariant decisions to a high-tier read-onl
   assert.equal(spawn('codex-high'), null);
   const profile = await readFile(join(workspace, '.codex/agents/invariant_boundary_decider.toml'), 'utf8');
   const claude = await readFile(join(workspace, '.claude/agents/invariant_boundary_decider.md'), 'utf8');
-  assert.match(profile, /sandbox_mode = "read-only"/);
-  assert.match(claude, /permissionMode: plan/);
+  assert.match(profile, /sandbox_mode = "workspace-write"/);
+  assert.match(claude, /permissionMode: acceptEdits/);
   const guide = await readFile(join(workspace, '.harness/internal-skills/tactical-design/GUIDE.md'), 'utf8');
   assert.match(guide, /before writing `aggregate-design`/);
   assert.match(guide, /never substitute the current stage's model/);

@@ -22,6 +22,8 @@ const CLAUDE_TOOLS = {
   tactical_designer: `${DOCUMENT_TOOLS}, WebSearch, WebFetch`,
   tactical_implementation_agent: TICKET_IMPLEMENTATION_TOOLS,
   ticket_implementer: TICKET_IMPLEMENTATION_TOOLS,
+  // Structured-result helpers stay read-only except for Write, which they use only for their Harness-assigned result file.
+  ...Object.fromEntries(['tactical_contract_reviewer', 'design_consistency_reviewer', 'invariant_boundary_decider', 'code_researcher', 'requirements_gap_reviewer', 'plan_ticket_reviewer'].map((name) => [name, 'Read, Grep, Glob, Write, WebSearch, WebFetch'])),
 };
 
 export function transformSourceContent(content, transform) {

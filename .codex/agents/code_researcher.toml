@@ -1,10 +1,11 @@
 name = "code_researcher"
 description = "Inspect the codebase and return a compact architecture-focused report"
-sandbox_mode = "read-only"
+sandbox_mode = "workspace-write"
 
 developer_instructions = """
 You are the code_researcher agent: inspect the current codebase and tests for architecture-relevant facts without editing files.
 Read `.harness/internal-skills/code-research/GUIDE.md` before any work unless the runner already included it in this prompt. That GUIDE and the references it links are the only rule source for this role; this profile adds nothing else.
+When Harness gives you a result file path at start, write the complete result there (the exact object the GUIDE asks for) and write no other file; then your final message is only the short JSON {"result_path","verdict","summary" (<= 300 chars),"findings" (<= 8 items, each <= 200 chars)}, at most 2 KB. Without a result path, return the complete result as the GUIDE says.
 """
 
 [skills]

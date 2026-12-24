@@ -6,6 +6,7 @@ import { basename, dirname, join, resolve, sep } from 'node:path';
 import { assertWorkspaceTarget } from '../../.harness/src/eval/case-workspace.mjs';
 import { inspectActiveReviewAttempt, updateReviewAttempt } from '../../.harness/src/workflow/review-attempts.mjs';
 import { lastHandbackMessage } from '../../.harness/src/workflow/subagent-transcript.mjs';
+import { HELPER_RESULT_TYPES, assignHelperResult, helperResultText, helperResultSendBackReason } from '../../.harness/src/workflow/helper-result.mjs';
 import { STAGE_DISPATCH_DIRECTORY, extractSubmission } from '../../.harness/src/workflow/claude-stage-dispatch.mjs';
 
 async function forkedTranscript(path) {
@@ -129,6 +130,20 @@ try {
     ...(event.hook_event_name === 'SubagentStop' && typeof finalMessage(event) === 'string' ? { result: finalMessage(event) } : {}),
     recorded_at: new Date().toISOString(),
   };
+  // A helper that was assigned a result file is read from that file; without one (old runs) its final message is the result.
+  let replyText = finalMessage(event);
+  let helperReply = null;
+  if (HELPER_RESULT_TYPES.has(event.agent_type) && event.hook_event_name === 'SubagentStop') {
+    const priorEvents = (await readFile(path, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((line) => { try { return JSON.parse(line); } catch { return null; } });
+    const assigned = priorEvents.findLast((e) => e?.event === 'SubagentStart' && e.agent_id === event.agent_id && e.result_path);
+    helperReply = await helperResultText({ session, executionId, event, start: assigned, finalText: replyText });
+    if (helperReply.status !== 'legacy') {
+      record.result_path = helperReply.path;
+      if (helperReply.oversize) record.reply_oversize = true;
+      if (helperReply.status === 'ok') { record.final_message = record.result; record.result = replyText = helperReply.text; }
+      else record.result_file_status = helperReply.status;
+    }
+  }
   if (event.agent_type === 'tactical_contract_reviewer' || event.agent_type === 'design_consistency_reviewer') {
     const root = typeof event.cwd === 'string' ? event.cwd : process.cwd();
     const { findExecutionInput } = await import('../../.harness/src/workflow/execution-input.mjs');
@@ -192,7 +207,7 @@ try {
         const start = (await readFile(path, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((line) => { try { return JSON.parse(line); } catch { return null; } })
           .find((e) => e?.event === 'SubagentStart' && e.agent_id === event.agent_id && e.rule_ids);
         const verified = input.context?.provider === 'claude-code' || await verifyTacticalReviewerTranscript(event, root);
-        if (start && verified && !start.forked && !record.forked) record.rules_recorded = await recordDesignRuleReview({ root, planSetId, executionId, start, resultText: finalMessage(event), agentId: event.agent_id });
+        if (start && verified && !start.forked && !record.forked) record.rules_recorded = await recordDesignRuleReview({ root, planSetId, executionId, start, resultText: replyText, agentId: event.agent_id });
       }
     } else if (event.agent_type === 'design_consistency_reviewer' && event.hook_event_name === 'SubagentStart') {
       const { checklistBlock } = await import('../../.harness/src/workflow/stage-references.mjs');
@@ -232,7 +247,7 @@ try {
       const { decisionResultCheck } = await import('../../.harness/src/workflow/invariant-decision-assignment.mjs');
       const start = (await readFile(path, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((line) => { try { return JSON.parse(line); } catch { return null; } })
         .find((e) => e?.event === 'SubagentStart' && e.agent_id === event.agent_id && e.decision_shard);
-      if (start) Object.assign(record, (({ complete, undecided }) => ({ decision_complete: complete, undecided }))(decisionResultCheck(finalMessage(event), start)));
+      if (start) Object.assign(record, (({ complete, undecided }) => ({ decision_complete: complete, undecided }))(decisionResultCheck(replyText, start)));
     } catch {}
   }
   if (event.agent_type === 'interface_section_writer' && (event.hook_event_name === 'SubagentStart' || event.hook_event_name === 'SubagentStop')) {
@@ -278,9 +293,16 @@ try {
         .find((e) => e?.event === 'SubagentStart' && e.agent_id === event.agent_id && e.plan_ticket_shard);
       if (start && !(await forkedTranscript(event.agent_transcript_path))) {
         const { recordPlanTicketReview } = await import('../../.harness/src/workflow/plan-ticket-review.mjs');
-        record.ticket_review_recorded = await recordPlanTicketReview({ root, planSetId: start.plan_set_id, executionId, start, resultText: finalMessage(event), agentId: event.agent_id });
+        record.ticket_review_recorded = await recordPlanTicketReview({ root, planSetId: start.plan_set_id, executionId, start, resultText: replyText, agentId: event.agent_id });
       }
     } catch (error) { record.ticket_review_recorded = false; record.plan_ticket_error = String(error?.message || error).slice(0, 300); }
+  }
+  if (HELPER_RESULT_TYPES.has(event.agent_type) && event.hook_event_name === 'SubagentStart' && record.denied !== true) {
+    try {
+      const assigned = await assignHelperResult({ session, executionId, agentId: event.agent_id, agentType: event.agent_type });
+      record.result_path = assigned.relative;
+      reviewerContext = [reviewerContext, assigned.context].filter(Boolean).join('\n\n');
+    } catch (error) { record.result_path_error = String(error?.message || error).slice(0, 300); }
   }
   // Each reviewer profile that a stage runs inside its own review loop has one review-history scope.
   const reviewScopes = { spec_adversarial_reviewer: (id) => `spec-${id}-architecture`, plan_reviewer: (id) => `plan-${id}`, contract_reviewer: (id) => `contracts-${id}` };
@@ -339,7 +361,7 @@ try {
       if (start?.checked_paths === true && start.denied !== true) {
         const { reviewerSendBack, MAX_REVIEW_SEND_BACKS } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
         const workspace = basename(session) === '.io' ? dirname(session) : (typeof event.cwd === 'string' ? event.cwd : process.cwd());
-        const reason = await reviewerSendBack({ root: workspace, executionId, start, stop: record });
+        const reason = (helperReply && helperResultSendBackReason(helperReply)) || await reviewerSendBack({ root: workspace, executionId, start, stop: record });
         if (reason) {
           const countPath = join(session, 'runtime/executions', executionId, 'reviewer-send-backs.json');
           const counts = (() => { try { return JSON.parse(readFileSync(countPath, 'utf8')) || {}; } catch { return {}; } })();
