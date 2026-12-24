@@ -458,7 +458,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   if (stageId === 'tracker-publish') throw new Error('tracker-publish has been removed: the runner publishes after the user approves the completed to-ticket (ADR-016 D3c)');
   // Forward rewind: the owner named by a later stage's blocked / DEPENDENCY_INCOMPLETE result is relaunched with that gap as its
   // feedback. The state claim marks downstream results stale in the same transaction that starts the owner.
-  let reopenPlan = null;
+  let reopenPlan = null, scopeReported = {};
   // `--plan a,b,c` is a tactical-code batch; a resumed run of the same first ticket inherits it from its previous input.
   let batch = [], previousContext = null, isFrontendTicket = false;
   if (planId?.includes(',')) {
@@ -505,8 +505,10 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     const recorded = recordedPlanSet ? unreadRequirementIdDiff(await readStampedRequirementIdDiff({ root, planSetId: recordedPlanSet }), priorEntry) : null;
     const answered = staleMark.blocked_stage === stageId && staleMark.reason !== 'user_revision' && typeof ownerResult?.summary === 'string' && ownerResult.summary.trim();
     const handback = answered ? { owner_answer: ownerResult.summary.trim().slice(0, 1500), handback_gap: state.reopen_counts?.[reopenPairKey(stageId, canonicalStageId(staleMark.owner_stage))]?.gaps?.at(-1) } : {};
+    scopeReported = { ...reported, ...(recorded ? { changed_ids: recorded.changed_ids, added_ids: recorded.added_ids } : {}) };
     feedback = staleFeedback(stageId, { ...staleMark, ...handback, ...reported, ...(recorded ? { removed_ids: [...new Set([...reported.removed_ids, ...recorded.removed_ids])], changed_ids: recorded.changed_ids, added_ids: recorded.added_ids } : {}) });
   }
+  if (staleMark?.reopen_scope && feedback !== null && !feedback.includes('Reopen scope:')) feedback += `\n\n${(await import('./reopen-scope.mjs')).scopeFeedback(staleMark.reopen_scope)}`;
   const plannedExecutionId = `${stageId}-${randomUUID()}`;
   if (staleMark && feedback !== null && ['tactical-design', 'interface', 'to-ticket'].includes(stageId) && /^[0-9a-f]{40}$/.test(String(priorEntry?.document_commit_sha ?? ''))) {
     const planSetForNote = await readFile(join(session, 'worktree.json'), 'utf8').then((text) => parseWorktreeRecord(text).plan_set_id).catch(() => null);
@@ -1124,6 +1126,11 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     const { readLedger } = await import('./ticket-ledger.mjs');
     const findings = settledFindings(await readHandbackFindings({ root, input, ownerId: requiredCommit }), plan_set_id ? readLedger({ root, planSetId: plan_set_id, ticketId: requiredCommit }) : null);
     if (findings.length) input.context.handback_findings = { [requiredCommit]: findings };
+  }
+  // Reopen scope: the owner rerun carries it from the reopen plan, a downstream rerun from its stale mark (plus ids the owner changed).
+  if (reopenPlan?.reopen_scope || staleMark?.reopen_scope) {
+    const { mergeScope } = await import('./reopen-scope.mjs');
+    input.context.reopen_scope = mergeScope(reopenPlan?.reopen_scope || staleMark.reopen_scope, staleMark ? [...(scopeReported.changed_ids || []), ...(scopeReported.added_ids || [])] : []);
   }
   if (staleMark) {
     input.context.revalidation_mark = staleMark.reopened_for;

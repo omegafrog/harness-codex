@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { declaredNames, distinctiveMethod, esc, ID_TOKEN } from './design-names.mjs';
+import { downgradeOutOfScope } from './reopen-scope.mjs';
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile, lstat, stat, readFile, readdir, readlink, realpath } from 'node:fs/promises';
@@ -347,28 +349,12 @@ export function reviewShardSlice({ required_ids = [], requirement_ids = [] }, k,
   return { required_ids: ids, requirement_ids: requirement_ids.filter((_, i) => i % n === k - 1) };
 }
 
+export { declaredNames, distinctiveMethod };
 export const CALLER_CAP_PER_ID = 8;
 export const CALLER_TOTAL_CAP = 120;
-const ID_TOKEN = /(?<![A-Za-z0-9_-])[A-Z][A-Z0-9]{0,7}-\d+[A-Za-z0-9]*(?![A-Za-z0-9_-])/g;
-const esc = (v) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-// Names a row declares for an id: "Type.method" and *Port/*Service type names on the lines that carry the id.
-export function declaredNames(lines, id) {
-  const re = new RegExp(`(?<![A-Za-z0-9_-])${esc(id)}(?![A-Za-z0-9_-])`);
-  const names = new Set();
-  for (const line of lines) {
-    if (!re.test(line) || (line.match(ID_TOKEN)?.[0] !== id)) continue;
-    // Only the row's first service/port name is its own declaration; later names are collaborators it calls.
-    for (const m of [line.match(/\b([A-Z][A-Za-z0-9]*(?:Service|Port|Gateway|Repository))(?:\.([a-z][A-Za-z0-9]*))?/)].filter(Boolean)) names.add(m[2] ? `${m[1]}.${m[2]}` : m[1]);
-    if (names.size) break;
-  }
-  return [...names];
-}
 
 // Deterministic caller rows per id: lines of the design documents whose own id (first id token) differs from the reviewed id
 // and that name the id or one of its declared names. Line numbers and caller ids only; the reviewer reads the lines itself.
-const GENERIC_METHODS = new Set(['find', 'save', 'search', 'get', 'evaluate', 'start', 'run', 'handle', 'execute', 'process']);
-export const distinctiveMethod = (m) => !GENERIC_METHODS.has(m) && (m.length >= 10 || (m.match(/[A-Z]/g) || []).length >= 2);
 
 export async function callerLocations({ documents, ids }) {
   const texts = [];
@@ -778,6 +764,7 @@ function checkReview({ start, stop, ledger, mode }) {
   const legacyLedger = ledger && !Array.isArray(start.requirement_ids);
   const owners = new Set(mode === 'design' ? DESIGN_OWNERS : ['requirements', 'domain-model', 'aggregate-design', 'application-service', 'context-boundary', 'tactical-design', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'interface']);
   if (!review || Object.keys(review).sort().join(',') !== (ledger ? legacyLedger ? 'checked,findings,verdict' : 'checked,findings,traces,verdict' : 'findings,verdict') || !['pass', 'revise'].includes(review.verdict) || !Array.isArray(review.findings) || review.findings.some((finding) => !validTacticalFinding(finding, owners))) return bad('The independent reviewer returned an invalid verdict; run it again.');
+  if (Array.isArray(start.reopen_scope_ids)) review = downgradeOutOfScope(review, start.reopen_scope_ids);
   const unresolvedFindings = review.findings.filter((finding) => findingCategory(finding) !== 'nonblocking');
   if ((review.verdict === 'pass' && unresolvedFindings.length) || (review.verdict === 'revise' && !unresolvedFindings.length)) return bad('The independent reviewer returned a verdict inconsistent with its blocking or needs-verification findings.');
   const incomplete = ledger ? ledgerProblem(review, start) : null;
@@ -910,13 +897,19 @@ export async function tacticalReviewAssignment({ root, planSetId, executionId, m
     for (const id of ids) { required.push(id); if (stable) unchangeable.push(id); }
   }
   const previous = scope.previous_findings.map((_, index) => `P${index + 1}`);
-  const required_ids = [...new Set([...required, ...previous])];
+  // A scoped reopen rerun reviews only the scope ids; the other rows are carried unchanged.
+  const reopen_scope_ids = await reopenScopeIds({ root, executionId });
+  // Rows the worker changed outside the scope (found live, so a reviewer started before submission sees them) are reviewed too.
+  const scope_extensions = reopen_scope_ids ? await scopeExtensions({ root, executionId }) : [];
+  const inScope = new Set([...(reopen_scope_ids || []), ...scope_extensions.map((e) => e.id).filter(Boolean)]);
+  const required_ids = [...new Set([...(reopen_scope_ids ? required.filter((id) => inScope.has(id)) : required), ...previous])];
+  if (reopen_scope_ids) for (const id of required) if (!inScope.has(id)) unchangeable.push(id);
   const contract = mode === 'design' ? TACTICAL_DESIGN_REVIEW_OUTPUT_CONTRACT : TACTICAL_REVIEW_OUTPUT_CONTRACT;
   const output_contract = incremental ? incrementalContract(contract) : contract;
   const checklist = checklistBlock(root, mode === 'design' ? 'tactical-design' : 'interface').join('\n');
   const code_research = await codeResearchHints({ root, executionId });
   const symbol_facts = withFacts ? await symbolFacts({ root, ids: required_ids }) : [];
-  return { documents, scope, required_ids, unchangeable_ids: [...new Set(unchangeable)], requirement_ids, known_requirement_ids, checklist, output_contract, ...(code_research.length ? { code_research } : {}), ...(symbol_facts.length ? { symbol_facts } : {}) };
+  return { ...(reopen_scope_ids ? { reopen_scope_ids } : {}), ...(scope_extensions.length ? { scope_extensions } : {}), documents, scope, required_ids, unchangeable_ids: [...new Set(unchangeable)], requirement_ids, known_requirement_ids, checklist, output_contract, ...(code_research.length ? { code_research } : {}), ...(symbol_facts.length ? { symbol_facts } : {}) };
 }
 
 // Path-like tokens of an evidence string: they contain a "/" or end in a file extension; a trailing :line, #anchor, quote or punctuation is dropped.
@@ -1067,9 +1060,10 @@ export function tacticalReviewAssignmentText(assignment, path) {
     ? `symbol_facts (Harness facts from searching tracked source at the current commit, documentation excluded; found [] means the symbol is not in source): ${JSON.stringify(assignment.symbol_facts.map(({ symbol, found }) => ({ symbol, found })))}\nA design claim that an existing symbol with found [] is reused or already exists is a C-EXISTING finding (blocking: the symbol does not exist) unless the design explicitly marks it as a new contract to implement. For found symbols, open the listed locations and verify signature and wiring before marking ok. Every checked entry needs evidence naming what you opened.\n`
     : '';
   const shardNote = assignment.shard_count > 1 ? `You are shard ${assignment.shard} of ${assignment.shard_count}; check only these ids exhaustively; other reviewers cover the rest.\n` : '';
+  const extensionNote = assignment.scope_extensions?.length ? `The stage worker changed these rows outside the reopen scope (id @location: its declared reason):\n${assignment.scope_extensions.map((e) => `${e.id || '(no id)'}${e.where ? ` @${e.where}` : ''}: ${e.reason}`).join('\n')}\nConfirm each is needed to close the reopen gap; report an unneeded one as a finding with code SCOPE_EXTENSION_UNNEEDED.\n` : '';
   const narrowNote = assignment.narrowed ? 'An earlier reviewer left these ids unverified; verify exactly them now, and mark an id unverified again only if you still cannot finish it. An id here may have been marked ok earlier but rejected because its evidence named no existing repository file path; when it is ok, cite such a path.\n' : '';
   const carriedNote = assignment.carried_ids?.length ? `${assignment.carried_ids.length} other ids were carried from earlier verified reviews of unchanged design lines and are out of scope; do not check them.\n` : '';
-  return `Harness assignment for this tactical_contract_reviewer (it wins over the caller's prompt; an identical copy is saved at ${path} for Harness: do not read it, everything is here).\n${shardNote}${narrowNote}${carriedNote}read these draft documents: ${JSON.stringify(assignment.documents)}\n${indexNote(assignment.documents)}${assignment.locations?.length ? `${LOCATIONS_INSTRUCTION}\n${locationsText(assignment.locations)}\n` : ''}${callerText(assignment.caller_locations)}scope: ${JSON.stringify(assignment.scope)}\nrequired_ids (one checked entry each): ${JSON.stringify(assignment.required_ids)}\nrequirement_ids (one end-to-end trace each): ${JSON.stringify(assignment.requirement_ids || [])}\nunchanged is allowed only for: ${JSON.stringify(incremental ? assignment.unchangeable_ids : [])}\n${incrementalNote}\n${designFollowup}\n${research}${facts}${assignment.checklist ? `${assignment.checklist}\n` : ''}${assignment.output_contract}`;
+  return `Harness assignment for this tactical_contract_reviewer (it wins over the caller's prompt; an identical copy is saved at ${path} for Harness: do not read it, everything is here).\n${shardNote}${narrowNote}${carriedNote}${extensionNote}read these draft documents: ${JSON.stringify(assignment.documents)}\n${indexNote(assignment.documents)}${assignment.locations?.length ? `${LOCATIONS_INSTRUCTION}\n${locationsText(assignment.locations)}\n` : ''}${callerText(assignment.caller_locations)}scope: ${JSON.stringify(assignment.scope)}\nrequired_ids (one checked entry each): ${JSON.stringify(assignment.required_ids)}\nrequirement_ids (one end-to-end trace each): ${JSON.stringify(assignment.requirement_ids || [])}\nunchanged is allowed only for: ${JSON.stringify(incremental ? assignment.unchangeable_ids : [])}\n${incrementalNote}\n${designFollowup}\n${research}${facts}${assignment.checklist ? `${assignment.checklist}\n` : ''}${assignment.output_contract}`;
 }
 
 // The findings of the latest independent review of an execution, without the freshness checks: the runner uses them only to
@@ -1184,6 +1178,30 @@ const FINDING_LIMIT = 400;
 
 // The upstream gaps of a reopened execution as previous findings, or null when the input has no `context.reopen`.
 // The gap text is in the blocked stage's result (`dependency_gap_result` input ref), plus any `context.pending_gaps` for this skill.
+async function reopenScopeIds({ root, executionId }) {
+  const { findExecutionInput } = await import('./execution-input.mjs');
+  const ids = (await findExecutionInput(root, executionId).catch(() => null))?.input?.context?.reopen_scope?.ids;
+  return Array.isArray(ids) && ids.length ? ids : null;
+}
+// Rows changed outside the reopen scope, computed live against the execution's start baseline, each with the reason the
+// worker declared in scope_extensions (written beside the execution input at result receipt) when there is one; [] when none.
+async function scopeExtensions({ root, executionId }) {
+  try {
+    const { findExecutionInput, executionInputAbsolutePath } = await import('./execution-input.mjs');
+    const { reopenScopeViolations, scopeExtensionsFile } = await import('./reopen-scope.mjs');
+    const input = (await findExecutionInput(root, executionId))?.input;
+    let declared = [];
+    try { declared = JSON.parse(await readFile(join(dirname(await executionInputAbsolutePath(root, executionId)), scopeExtensionsFile), 'utf8')); } catch { /* none declared yet */ }
+    const reasons = new Map((Array.isArray(declared) ? declared : []).map((e) => [e.id, e.reason]));
+    const out = new Map();
+    for (const v of reopenScopeViolations({ root, input, baselinePath: join(root, '.io/runtime/executions', executionId, 'document-baseline.json') })) {
+      const key = v.id || `section ${v.section}`;
+      if (!out.has(key)) out.set(key, { ...(v.id ? { id: v.id } : {}), where: `${v.path}:${v.line}`, reason: reasons.get(v.id) || 'no reason declared yet' });
+    }
+    for (const [id, reason] of reasons) if (!out.has(id)) out.set(id, { id, reason });
+    return [...out.values()];
+  } catch { return []; }
+}
 async function reopenGaps({ root, executionId }) {
   const { findExecutionInput } = await import('./execution-input.mjs');
   const found = await findExecutionInput(root, executionId).catch(() => null);

@@ -191,6 +191,7 @@ try {
       record.scope_mode = assignment.scope.review_mode === 'incremental' ? 'incremental' : assignment.scope.mode;
       record.known_requirement_ids = assignment.known_requirement_ids;
       record.required_ids = assignment.required_ids;
+      if (assignment.reopen_scope_ids) record.reopen_scope_ids = assignment.reopen_scope_ids;
       record.checked_evidence = true;
       record.checked_paths = true;
       record.requirement_ids = assignment.requirement_ids;

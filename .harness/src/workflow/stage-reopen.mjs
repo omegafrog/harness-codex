@@ -7,6 +7,7 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { isDeepStrictEqual, promisify } from 'node:util';
+import { parseWorktreeRecord } from './worktrees.mjs';
 
 // Forward rewind. A stage that returns blocked / DEPENDENCY_INCOMPLETE names the earlier stage that owns the gap
 // (`result.owner_stage`). The runner reopens that owner without rolling anything back: documents and artifacts stay, the owner
@@ -658,8 +659,20 @@ export async function resolveReopen({ root, session, state, ownerStage: namedOwn
   for (const item of gaps) if (item.owner_stage !== ownerStage && rerunOrder.includes(item.owner_stage) && !pending[item.owner_stage]?.includes(item.gap)) (pending[item.owner_stage] ||= []).push(item.gap);
   const blockedInput = blockedStage === WORKTREE_STAGE.TACTICAL_CODE ? await (await import('./execution-input.mjs')).findExecutionInput(root, blockedExecutionId).catch((error) => { if (error.code === 'ENOENT') return null; throw error; }) : null;
   const blockedPlan = blockedInput?.input?.context?.plan_id;
-  const stale = { owner_stage: ownerStage, blocked_stage: blockedStage, reopened_for: blockedExecutionId, rerun_order: rerunOrder, marked_at: new Date().toISOString(), ...(Object.keys(pending).length ? { pending_gaps: pending } : {}), ...(blockedPlan ? { blocked_plan_id: blockedPlan } : {}) };
-  return { owner_stage: ownerStage, blocked_stage: blockedStage, blocked_execution_id: blockedExecutionId, blocked_result_ref: blocked.result_ref, blocked_result_base: resultSession === session ? 'session' : 'control_session', mark: [...mark, blockedStage], stale, gap, feedback: reopenFeedback({ ownerStage, blockedStage, blockedExecutionId, gap, rerunOrder, gaps }) };
+  // Reopen scope: the rerun of a design owner may change only the gap rows and their direct callers/callees (null scope: no lock).
+  let reopenScope = null, scopeNote = '';
+  if (['requirements', 'tactical-design', 'interface'].includes(ownerStage)) {
+    const rs = await import('./reopen-scope.mjs');
+    const planSet = await readFile(join(session, 'worktree.json'), 'utf8').then((text) => parseWorktreeRecord(text).plan_set_id).catch(() => null);
+    if (planSet) {
+      const docs = (await import('./tactical-contract-review.mjs')).tacticalContractDocuments(planSet);
+      const texts = await rs.readDocuments(Object.fromEntries(docs.map((d) => [d, join(root, d)])));
+      const found = rs.computeReopenScope({ gapTexts: [gap, ...gaps.map((item) => item.gap)], gapIds: gaps.flatMap((item) => gapIds(item.gap)), texts });
+      if (found) { reopenScope = { ids: found.ids, reason: found.reason }; scopeNote = `\n\n${rs.scopeFeedback(reopenScope)}`; }
+    }
+  }
+  const stale = { owner_stage: ownerStage, blocked_stage: blockedStage, reopened_for: blockedExecutionId, rerun_order: rerunOrder, marked_at: new Date().toISOString(), ...(Object.keys(pending).length ? { pending_gaps: pending } : {}), ...(blockedPlan ? { blocked_plan_id: blockedPlan } : {}), ...(reopenScope ? { reopen_scope: reopenScope } : {}) };
+  return { owner_stage: ownerStage, blocked_stage: blockedStage, blocked_execution_id: blockedExecutionId, blocked_result_ref: blocked.result_ref, blocked_result_base: resultSession === session ? 'session' : 'control_session', mark: [...mark, blockedStage], stale, gap, ...(reopenScope ? { reopen_scope: reopenScope } : {}), feedback: reopenFeedback({ ownerStage, blockedStage, blockedExecutionId, gap, rerunOrder, gaps }) + scopeNote };
 }
 
 // The stale stages of a state, in flow order; empty when nothing is stale.
