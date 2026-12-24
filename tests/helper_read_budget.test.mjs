@@ -10,7 +10,7 @@ async function workspace() {
   await mkdir(join(root, '.io'), { recursive: true });
   await writeFile(join(root, '.io/worktree.json'), JSON.stringify({ schema_version: 1, state: 'active', workspace: root, session_directory: join(root, '.io') }));
   const big = join(root, 'a.txt');
-  await writeFile(big, 'x'.repeat(99) + '\n'.repeat(1)).then(() => writeFile(big, ('y'.repeat(99) + '\n').repeat(1000)));
+  await writeFile(big, 'x'.repeat(99) + '\n'.repeat(1)).then(() => writeFile(big, ('y'.repeat(99) + '\n').repeat(100)));
   return { root, big };
 }
 const read = (root, file, extra = {}, input = {}) => ({ hook_event_name: 'PreToolUse', session_id: 's', cwd: root, tool_name: 'Read', tool_input: { file_path: file, ...input }, ...extra });

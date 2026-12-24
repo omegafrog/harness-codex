@@ -88,13 +88,35 @@ export function documentIndexLines(files, { threshold = INDEX_THRESHOLD_BYTES } 
 
 const TEXT_DOCUMENT = /\.(md|markdown|txt|json|jsonl|ya?ml|puml|csv|log|xml|html?)$/i;
 
+// The Read tool refuses a range over 25,000 tokens. Estimate: ASCII about 3 characters a token, other characters (Korean)
+// about 1.5 tokens each, plus the line-number prefix; calibrated on refused reads of Korean design tables.
+export const READ_RANGE_TOKENS = 21000;
+const lineTokens = (line) => { let other = 0; for (const ch of line) if (ch.charCodeAt(0) > 127) other++; return (line.length - other) / 3 + other * 1.5 + 3; };
+const DEFAULT_READ_LINES = 2000;
+
+export function oversizedRangeDenial(path, input) {
+  let text;
+  try { text = readFileSync(path, 'utf8'); } catch { return null; }
+  const lines = text.split('\n');
+  const from = Math.max(1, Number(input?.offset) || 1);
+  const count = Math.max(1, Number(input?.limit) || DEFAULT_READ_LINES);
+  const last = Math.min(lines.length, from + count - 1);
+  let tokens = 0, fit = from - 1;
+  for (let n = from; n <= last; n++) {
+    tokens += lineTokens(lines[n - 1]);
+    if (tokens <= READ_RANGE_TOKENS) fit = n;
+  }
+  if (tokens <= READ_RANGE_TOKENS) return null;
+  if (fit < from) return `Harness: line ${from} of ${path} alone is over one Read; find what you need in it with grep -n instead.`;
+  return `Harness: lines ${from}-${last} of ${path} are about ${Math.round(tokens)} tokens, over one Read. Read offset ${from} limit ${fit - from + 1} (lines ${from}-${fit}) now, then continue from line ${fit + 1} only if you need more.`;
+}
+
 export function largeReadDenial(path, input) {
-  if (input?.offset != null || input?.limit != null) return null;
   // Only text documents: images, PDFs and notebooks are read whole by design.
   if (!TEXT_DOCUMENT.test(path)) return null;
   let size;
   try { size = statSync(path).size; } catch { return null; }
-  if (size <= READ_DENY_BYTES) return null;
+  if (input?.offset != null || input?.limit != null || size <= READ_DENY_BYTES) return size > READ_RANGE_TOKENS ? oversizedRangeDenial(path, input) : null;
   const info = /\.(md|markdown)$/i.test(path) ? ensureDocumentIndexFile(path) : null;
   const where = info ? `Read its section index at ${info.index_path} (or \`grep -n '^#' ${path}\`)` : /\.(md|markdown)$/i.test(path) ? `Read its section index with \`grep -n '^#' ${path}\`` : 'Find the part you need with grep -n';
   return `Harness: ${path} is ${Math.round(size / 1024)} KB. ${where} and read only the sections you need with offset/limit.`;
