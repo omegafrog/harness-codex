@@ -448,6 +448,24 @@ export function largeReadDecision(event, env = process.env) {
   return largeReadDenial(file, event.tool_input);
 }
 
+// A Read, Grep or Glob on a path that does not exist: answer with the nearest folder that does and what it holds, so the agent
+// picks the real name instead of guessing again.
+const PATH_INPUT = { Read: 'file_path', Grep: 'path', Glob: 'path' };
+export function missingPathDecision(event, env = process.env) {
+  const key = PATH_INPUT[event?.tool_name], raw = key ? event.tool_input?.[key] : null;
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  const cwd = typeof event.cwd === 'string' && isAbsolute(event.cwd) ? event.cwd : process.cwd();
+  if (!env.HARNESS_STAGE_EXECUTION_ID && !(event.agent_id && workflowWorktreeOf(cwd))) return null;
+  const target = resolve(cwd, raw);
+  if (existsSync(target)) return null;
+  let dir = dirname(target);
+  while (!existsSync(dir) && dirname(dir) !== dir) dir = dirname(dir);
+  let names = [];
+  try { names = readdirSync(dir, { withFileTypes: true }).filter((entry) => !entry.name.startsWith('.')).map((entry) => entry.isDirectory() ? `${entry.name}/` : entry.name).sort(); } catch {}
+  const shown = names.slice(0, 40).join(', ') + (names.length > 40 ? `, and ${names.length - 40} more` : '');
+  return `Harness: ${raw} does not exist. The nearest existing folder, ${dir}, holds: ${shown || 'nothing visible'}. Take the real name from this list or find it with Glob; do not guess another path.`;
+}
+
 // Structured-result helpers are read-only reviewers that may write exactly one file: their Harness-assigned result under
 // runtime/executions/<id>/helper-results/. Any other file write is refused.
 export const RESULT_FILE_HELPERS = ['tactical_contract_reviewer', 'design_consistency_reviewer', 'invariant_boundary_decider', 'code_researcher', 'requirements_gap_reviewer', 'plan_ticket_reviewer'];
@@ -545,9 +563,12 @@ function budgetTarget(event, env) {
 function usedBytes(file) {
   try { return Number(JSON.parse(readFileSync(file, 'utf8')).bytes) || 0; } catch { return 0; }
 }
+// The rest of the agent's own start context (start-context.mjs): part of its assignment, not reading.
+const ownStartContextRead = (event) => event?.tool_name === 'Read' && typeof event.agent_id === 'string' && typeof event.tool_input?.file_path === 'string'
+  && event.tool_input.file_path.replaceAll('\\', '/').endsWith(`/start-context/${event.agent_id}.md`);
 export function helperReadBudgetDecision(event, env = process.env) {
   try {
-    if (!BUDGET_DENIED_TOOLS.includes(event?.tool_name)) return null;
+    if (!BUDGET_DENIED_TOOLS.includes(event?.tool_name) || ownStartContextRead(event)) return null;
     const file = budgetTarget(event, env);
     if (file && usedBytes(file) >= READ_BUDGET_BYTES) return `Harness: read budget reached (about ${Math.round(READ_BUDGET_BYTES / 1024)} KB read). Stop reading, write the result now from what you verified, and mark every id not yet verified as unverified (Harness reassigns those). Writing your result file is still allowed.`;
   } catch { /* unmeasurable: allow */ }
@@ -556,7 +577,7 @@ export function helperReadBudgetDecision(event, env = process.env) {
 // PostToolUse: add the byte length of the tool's real output to the helper's running total.
 export function recordHelperToolOutput(event, env = process.env) {
   try {
-    if (event?.hook_event_name !== 'PostToolUse' || event.tool_response === undefined) return;
+    if (event?.hook_event_name !== 'PostToolUse' || event.tool_response === undefined || ownStartContextRead(event)) return;
     const file = budgetTarget(event, env);
     if (!file) return;
     const response = typeof event.tool_response === 'string' ? event.tool_response : JSON.stringify(event.tool_response);
@@ -571,6 +592,8 @@ export function writeGuardDecision(event, env = process.env, options = {}) {
   if (toolLock) return toolLock;
   const overBudget = helperReadBudgetDecision(event, env);
   if (overBudget) return overBudget;
+  const missing = missingPathDecision(event, env);
+  if (missing) return missing;
   if (event.tool_name === 'Read') return largeReadDecision(event, env);
   const helperWrite = helperWriteDecision(event, env);
   if (helperWrite) return helperWrite;
@@ -628,6 +651,14 @@ export async function markInterruptedReviews(interrupted) {
   }
 }
 
+// ripgrep refuses a pattern with an escaped newline unless multiline is on ("the literal \\n is not allowed"), and the agent
+// then spends a turn retrying. Turn it on for a read-only Grep whose pattern asks for a newline.
+export function grepInputFix(event) {
+  const input = event?.tool_input;
+  if (event?.hook_event_name !== 'PreToolUse' || event.tool_name !== 'Grep' || typeof input?.pattern !== 'string' || input.multiline) return null;
+  return /(?:^|[^\\])(?:\\\\)*\\n/.test(input.pattern) ? { ...input, multiline: true } : null;
+}
+
 export async function runWriteGuardHook() {
   try {
     let text = '';
@@ -636,8 +667,8 @@ export async function runWriteGuardHook() {
     const event = JSON.parse(text);
     if (event?.hook_event_name === 'PostToolUse') { recordHelperToolOutput(event); return; }
     const reason = writeGuardDecision(event, process.env, { interrupted });
-    const updatedInput = null;
-    if (reason || updatedInput) process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...(reason ? { permissionDecision: 'deny', permissionDecisionReason: reason } : { updatedInput }) } })}\n`);
+    const updatedInput = reason ? null : grepInputFix(event);
+    if (reason || updatedInput) process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...(reason ? { permissionDecision: 'deny', permissionDecisionReason: reason } : { permissionDecision: 'allow', updatedInput }) } })}\n`);
     if (!reason && !updatedInput && event?.agent_id) {
       const notice = await import('../../.harness/src/workflow/compaction-boundary.mjs').then((module) => module.pendingCompactionNotice(event), () => null);
       if (notice) process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: notice } })}\n`);

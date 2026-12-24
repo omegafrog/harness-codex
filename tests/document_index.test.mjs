@@ -14,7 +14,7 @@ test('index handles repeated headings, fences and caps', () => {
   assert.match(text, /^L1-2 .*KB # Top$/m);
   assert.match(text, /## A #2/);
   assert.doesNotMatch(text, /not heading/);
-  assert.match(text, /\+1 deeper sections: grep -n '\^#' d\.md/);
+  assert.match(text, /\+1 deeper sections: search '\^#' in d\.md with Grep/);
   const many = documentIndex(Array.from({ length: 2000 }, (_, i) => `## Section number ${i}\nbody`).join('\n'));
   const capped = renderDocumentIndex(many, { path: 'm.md' });
   assert.ok(capped.length < 6300);
@@ -61,7 +61,10 @@ test('the large-read guard leaves images and other binary files alone', async ()
   writeFileSync(join(dir, 'shot.png'), Buffer.alloc(300 * 1024));
   writeFileSync(join(dir, 'big.json'), 'x'.repeat(300 * 1024));
   assert.equal(largeReadDenial(join(dir, 'shot.png'), {}), null);
-  assert.match(largeReadDenial(join(dir, 'big.json'), {}), /grep -n/);
+  assert.match(largeReadDenial(join(dir, 'big.json'), {}), /Grep tool/);
+  assert.doesNotMatch(largeReadDenial(join(dir, 'big.json'), {}), /Read offset/);
+  writeFileSync(join(dir, 'big.log'), 'y'.repeat(200).concat('\n').repeat(1500));
+  assert.match(largeReadDenial(join(dir, 'big.log'), {}), /Read offset 1 limit \d+/);
 });
 
 test('a structured-result helper may write only its helper-results file', async () => {

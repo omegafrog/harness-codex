@@ -2,7 +2,8 @@
 // above its auto-compact window; a block postpones that compaction, it does not cancel it. So a Harness sub-agent keeps its
 // context while it is inside a unit of work and is compacted at the first boundary after it passed the soft limit:
 //   PreCompact        blocks below the soft limit and inside a unit; allows at a recorded boundary or at the hard limit
-//   PreToolUse        tells the worker once that a compaction is waiting and which command records its boundary
+//   PreToolUse        tells the worker once that a compaction is waiting and which command records its boundary (a helper
+//                     without a shell is only told to finish)
 //   unit-done command / a rejected submission that goes back to the same worker   record the boundary
 // The main session is never blocked: its stage Agent runs in the foreground, so it only compacts between stages.
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -72,11 +73,22 @@ export function compactionDecision(event, harnessAgents) {
 }
 
 // The one-time notice for a worker whose compaction is waiting, or null.
-export function pendingCompactionNotice({ cwd: root, agent_id: agentId }) {
+// False when the agent's Claude profile lists its tools without Bash (a read-only helper): it cannot run the unit-done command.
+function hasShell(root, agentType) {
+  if (!SAFE_ID.test(agentType || '')) return true;
+  let text;
+  try { text = readFileSync(join(root, '.claude/agents', `${agentType}.md`), 'utf8'); } catch { return true; }
+  const tools = /^tools:\s*(.*)$/m.exec(text.split(/^---\s*$/m)[1] || '')?.[1];
+  return tools == null || /\bBash\b/.test(tools);
+}
+
+export function pendingCompactionNotice({ cwd: root, agent_id: agentId, agent_type: agentType }) {
   if (!agentId || !isWorkflow(root)) return null;
   const record = readRecord(root, agentId);
   if (record?.state !== 'pending' || record.notified) return null;
   writeRecord(root, agentId, { ...record, notified: true });
+  // A helper without a shell has one unit, its assignment: it only needs to finish without re-reading.
+  if (!hasShell(root, agentType)) return `Harness: your context is large (${record.tokens} tokens). Finish your assignment from what you have already read, without re-reading files, and submit your result. Run no command: you have no shell.`;
   return `Harness: your context is large (${record.tokens} tokens) and will be compacted at your next task boundary. Finish the unit you are in (one document, one acceptance criterion with its check, one E2E use case, one ticket) and do not stop in the middle. If units remain, then run: node .harness/scripts/harness-compaction.mjs unit-done --agent-id ${agentId} - and continue with the next unit. If this is the last unit, just submit.`;
 }
 

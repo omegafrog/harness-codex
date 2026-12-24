@@ -92,3 +92,15 @@ test('only a workflow worktree gets an orchestrator window, and a user value is 
   await syncClaudeOrchestratorHook(root, { noBackup: true });
   assert.equal((await settings()).autoCompactWindow, undefined);
 });
+
+test('a helper without a shell is not told to run the unit-done command', async (t) => {
+  const { root, event, size, decide } = await fixture(t);
+  await mkdir(join(root, '.claude/agents'), { recursive: true });
+  await writeFile(join(root, '.claude/agents/tactical_contract_reviewer.md'), '---\nname: tactical_contract_reviewer\ntools: Read, Grep, Glob, Write\n---\nbody\n');
+  await size(120000);
+  const helper = { ...event, agent_type: 'tactical_contract_reviewer' };
+  assert.ok(compactionDecision({ ...helper }, [...FRESH_AGENT_TYPES, 'tactical_contract_reviewer']).block);
+  const notice = pendingCompactionNotice(helper);
+  assert.match(notice, /no shell/);
+  assert.doesNotMatch(notice, /unit-done/);
+});

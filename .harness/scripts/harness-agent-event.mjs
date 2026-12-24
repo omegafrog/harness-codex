@@ -418,7 +418,12 @@ try {
       await recordTacticalReviewOnStop({ root: typeof event.cwd === 'string' ? event.cwd : process.cwd(), executionId, start, stop: record });
     } catch {}
   }
-  if (reviewerContext) await new Promise((resolve) => process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: reviewerContext } })}\n`, resolve));
+  if (reviewerContext) {
+    // Over about 10 KB Claude Code shows the agent only a preview of this context; keep the rest in a file with its exact Reads.
+    const { fitStartContext } = await import('../../.harness/src/workflow/start-context.mjs');
+    const context = fitStartContext(reviewerContext, { dir: join(session, 'runtime/executions', executionId, 'start-context'), agentId: event.agent_id });
+    await new Promise((resolve) => process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: context } })}\n`, resolve));
+  }
 } catch (error) {
   // A failed attempt must not block a later valid delivery of the same event.
   if (claimedMarker) await rm(claimedMarker, { force: true });
