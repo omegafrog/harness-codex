@@ -165,21 +165,25 @@ try {
       // Harness, not the caller's prompt, hands the reviewer its documents, scope and the ids it must mark.
       const { tacticalReviewAssignment, tacticalReviewAssignmentText, shardAssignment, claimReviewShard, reviewShardCount, unverifiedShards, shardSettlement, allShardsSettled, completeShards, standingFindings, reviewerDenialReason } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
       const fullAssignment = await tacticalReviewAssignment({ root, planSetId, executionId, mode: input.skill === 'tactical-design' ? 'design' : 'interface', withFacts: false });
-      const shardCount = reviewShardCount(fullAssignment.required_ids);
+      const reviewMode = input.skill === 'tactical-design' ? 'design' : 'interface';
+      // Ids whose design lines are unchanged since an earlier verified ok are carried and left out of the shards.
+      const { carriedAssignment } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
+      const { plan, assignment: shardable } = await carriedAssignment({ root, planSetId, executionId, mode: reviewMode, assignment: fullAssignment, snapshot: record.contract_snapshot });
+      const shardCount = reviewShardCount(shardable.required_ids);
       // A shard whose reviewer left ids unverified is re-claimed with only those ids.
       const pending = await unverifiedShards({ root, executionId, snapshot: record.contract_snapshot }).catch(() => new Map());
       const { settled, second } = await shardSettlement({ root, executionId, snapshot: record.contract_snapshot }).catch(() => ({ settled: new Set(), second: new Set() }));
       const allSettled = allShardsSettled({ settled, shardCount, pending });
-      const shard = allSettled ? null : await claimReviewShard({ session, executionId, snapshot: record.contract_snapshot, agentId: event.agent_id, shardCount, done: [...settled, ...second], second: [...second], prefer: [...pending].map(([k, value]) => ({ shard: k, attempt: value.attempt })) });
+      const shard = allSettled || plan.carried_all ? null : await claimReviewShard({ session, executionId, snapshot: record.contract_snapshot, agentId: event.agent_id, shardCount, done: [...settled, ...second], second: [...second], prefer: [...pending].map(([k, value]) => ({ shard: k, attempt: value.attempt })) });
       if (shard === null) {
         record.denied = true;
         const complete = await completeShards({ root, executionId, snapshot: record.contract_snapshot }).catch(() => new Set());
         const allResults = Array.from({ length: shardCount }, (_, i) => i + 1).every((k) => complete.has(k)) && !(pending.size > 0);
-        const standing = allResults ? await standingFindings({ root, executionId, snapshot: record.contract_snapshot }) : [];
-        const reason = reviewerDenialReason({ allResults, standing });
+        const standing = allResults && !plan.carried_all ? await standingFindings({ root, executionId, snapshot: record.contract_snapshot }) : [];
+        const reason = reviewerDenialReason({ carriedAll: plan.carried_all, allResults, standing });
         reviewerContext = `No review shard is assigned to you, so do not review anything. End immediately and reply exactly ${JSON.stringify({ verdict: 'incomplete', findings: [], reason })}`;
       } else {
-      const assignment = await shardAssignment({ root, assignment: fullAssignment, shard, shardCount, only: pending.get(shard)?.ids ?? null });
+      const assignment = await shardAssignment({ root, assignment: shardable, shard, shardCount, only: pending.get(shard)?.ids ?? null });
       const assignmentRelative = `runtime/executions/${executionId}/tactical-review-assignment${shardCount > 1 ? `-${shard}` : ''}.json`;
       await assertWorkspaceTarget(session, assignmentRelative);
       const assignmentPath = join(session, assignmentRelative);
@@ -192,6 +196,8 @@ try {
       record.requirement_ids = assignment.requirement_ids;
       record.unchangeable_ids = assignment.unchangeable_ids;
       record.shard = shard;
+      record.id_digests = plan.digests;
+      if (plan.carried_ids.length || plan.carried_traces.length) Object.assign(record, { carried_ids: plan.carried_ids, carried_checked: plan.carried_checked, carried_traces: plan.carried_traces });
       record.shard_count = shardCount;
       if (assignment.narrowed) record.narrowed = true;
       reviewerContext = tacticalReviewAssignmentText(assignment, assignmentPath);

@@ -10,6 +10,7 @@ import { canonicalStageId } from './worktree-stages.mjs';
 import { publicationDone } from './runner-publication.mjs';
 import { readContextDesign, clean, names } from './domain-model-gate.mjs';
 import { checklistBlock } from './stage-references.mjs';
+import { idDigests } from './id-input-digest.mjs';
 import { readStampedRequirementIdDiff } from './requirements-id-diff.mjs';
 import { documentLocations, locationsText, LOCATIONS_INSTRUCTION } from './id-locations.mjs';
 import { documentIndexLines } from './document-index.mjs';
@@ -285,6 +286,19 @@ export async function tacticalContractReview({ root, planSetId, executionId, dra
   const carried = snapshot ? await carriedReviewerEvents({ root, executionId, snapshot }) : [];
   const all = [...carried, ...events];
   const lastStop = ownStop || all.findLast((e) => e.event === 'SubagentStop');
+  if (!lastStop) {
+    // Every id may be carried from earlier verified reviews: then no reviewer is needed and the carried results are the review.
+    const full = snapshot ? await tacticalReviewAssignment({ root, planSetId, executionId, mode, withFacts: false }).catch(() => null) : null;
+    const plan = full ? await carryPlan({ root, planSetId, executionId, mode, assignment: full, snapshot }) : null;
+    if (plan?.carried_all) {
+      const { fresh, hashes } = await reviewerFreshness({ root, planSetId, executionId, draft, mode, reviewed: snapshot });
+      if (!fresh) return fail(`The design or source changed after the independent review; run it again before approval.`, 'STALE');
+      const review = { verdict: 'pass', findings: [], checked: plan.carried_checked, traces: plan.carried_traces };
+      const stop = { agent_id: 'carried', session_id: 'carried', contract_snapshot: snapshot, recorded_at: new Date().toISOString(), result: JSON.stringify({ ...review, carried_all: true }) };
+      await recordReview({ root, planSetId, executionId, draft, mode, stop, review, carriedIds: [...plan.carried_ids, ...plan.carried_traces.map((t) => t.requirement_id)], carriedAll: true }).catch(() => {});
+      return { ok: true, reason: 'PASS', findings: [], carried_all: true };
+    }
+  }
   if (!lastStop) return fail(`Run a fresh independent tactical_contract_reviewer before completing this stage. harness-contract-review.mjs is not the tactical review path.`, 'MISSING');
   const { entries, count } = shardEntries(all, snapshot);
   const missing = Array.from({ length: count }, (_, i) => i + 1).filter((k) => !entries.some((entry) => entry.shard === k));
@@ -313,11 +327,11 @@ export async function tacticalContractReview({ root, planSetId, executionId, dra
   if (incomplete) return fail(incomplete.problem, incomplete.reason);
   if (!fresh && !(implementedState && await onlyImplementationChanges({ root, planSetId, executionId, state: implementedState, reviewed: snapshot, current: hashes }))) return fail(`The design or source changed after the independent review; run it again before approval.${await reviewerSnapshotNote({ root, executionId, stop: lastStop, current: hashes })}`, 'STALE');
   if (pendingUnverified.length) return { ...fail(`The reviewer did not finish these ids: ${pendingUnverified.map(({ shard, ids }) => `${count > 1 ? `shard ${shard}/${count}: ` : ''}${ids.slice(0, 20).join(', ')}${ids.length > 20 ? ` (+${ids.length - 20} more)` : ''}`).join('; ')}. ${unprovenNote(pendingUnproven)}Start one fresh tactical_contract_reviewer per listed shard (Harness narrows it to the unverified ids).`, 'INCOMPLETE'), unfinished: true };
-  const review = mergeReviews(checked.map((entry) => entry.review));
+  const { review, carried: carriedIds } = withCarried(mergeReviews(checked.map((entry) => entry.review)), checked.map((entry) => entry.start));
   const unresolvedFindings = checked.flatMap((entry) => entry.unresolvedFindings);
   // Scope records are advisory only: the snapshot freshness check remains the hard gate.
   // Design and interface reviews keep independent records because they review different document sets.
-  await recordReview({ root, planSetId, executionId, draft, mode, stop: count > 1 ? { ...lastStop, result: JSON.stringify(review) } : lastStop, review }).catch(() => {});
+  await recordReview({ root, planSetId, executionId, draft, mode, stop: count > 1 || carriedIds.length ? { ...lastStop, result: JSON.stringify(review) } : lastStop, review, carriedIds }).catch(() => {});
   if (review.verdict !== 'pass') return { ...fail(`Independent review found unresolved implementation contracts: ${JSON.stringify(unresolvedFindings)}`, 'REVISE', unresolvedFindings), followups: review.findings.filter((finding) => findingCategory(finding) === 'nonblocking') };
   return { ok: true, reason: 'PASS', findings: review.findings.filter((finding) => findingCategory(finding) === 'nonblocking') };
 }
@@ -609,6 +623,101 @@ function mergeReviews(reviews) {
   return merged;
 }
 
+// ---- Per-id carry across snapshots -------------------------------------------------------------------------------
+// An id whose own design lines (one-hop closure, see id-input-digest.mjs) and symbol facts are unchanged keeps an earlier ok.
+// Only results of snapshots other than the current one are used, so the remaining ids (and shard numbers) stay stable while
+// the current snapshot's reviewers report. Any doubt, or an error, carries nothing.
+const INCOMPLETE_TRACE = /(?:missing|gap|unknown|미정|누락|끊김)/i;
+const carriable = (id) => typeof id === 'string' && !/^P\d+$/.test(id);
+
+// Digest of every required and requirement id of an assignment at the current documents and source.
+export async function assignmentDigests({ root, planSetId, executionId, assignment }) {
+  const documents = {};
+  for (const [logical, file] of Object.entries(assignment.documents || {})) documents[logical] = await readFile(file, 'utf8').catch(() => '');
+  const requirements = `docs/specs/${planSetId}/requirements.md`;
+  if (!(requirements in documents)) documents[requirements] = await readStageDocument(root, requirements, executionId).catch(() => '') ?? '';
+  const required = (assignment.required_ids || []).filter(carriable);
+  const reqs = [...new Set([...(assignment.known_requirement_ids || []), ...(assignment.requirement_ids || [])])];
+  const facts = await symbolFacts({ root, ids: required });
+  const factsById = Object.fromEntries(required.map((id) => [id, codeIdentifiers([id]).map((symbol) => facts.find((fact) => fact.symbol === symbol)).filter(Boolean).map(({ symbol, found }) => ({ symbol, found }))]));
+  const needles = [...required, ...reqs, ...codeIdentifiers(required)];
+  return idDigests({ ids: [...required, ...reqs], documents, needles, facts: factsById, unchangeable: assignment.unchangeable_ids || [], hash: digest });
+}
+
+// The latest valid result of every id and requirement trace from reviewer stops of snapshots other than `snapshot`,
+// across every execution (current included), oldest first. Each keeps the digests its start recorded.
+async function priorReviewResults({ root, snapshot, ledger, mode }) {
+  const base = sessionOutputPath(root, 'runtime/executions', { create: false });
+  const pairs = [];
+  for (const name of await readdir(base).catch(() => [])) {
+    const log = await readFile(join(base, name, 'subagents.jsonl'), 'utf8').catch(() => '');
+    const events = liveReviewerEvents(log.split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }).filter((e) => e.agent_type === 'tactical_contract_reviewer'));
+    events.forEach((stop, index) => {
+      if (stop.event !== 'SubagentStop' || stop.contract_snapshot === snapshot) return;
+      const start = events.slice(0, index).findLast((e) => e.event === 'SubagentStart' && e.agent_id === stop.agent_id);
+      if (start?.id_digests && typeof start.id_digests === 'object' && start.checked_evidence === true) pairs.push({ start, stop, order: pairs.length });
+    });
+  }
+  pairs.sort((a, b) => String(a.stop.recorded_at || '').localeCompare(String(b.stop.recorded_at || '')) || a.order - b.order);
+  const byId = new Map(), byRequirement = new Map();
+  for (const { start, stop } of pairs) {
+    const result = checkReview({ start, stop, ledger, mode });
+    if (result.problem) continue;
+    for (const entry of result.review.checked || []) if (entry.result !== 'unchanged') byId.set(entry.id, { entry, start });
+    for (const trace of result.review.traces || []) byRequirement.set(trace.requirement_id, { trace, start });
+  }
+  return { byId, byRequirement };
+}
+
+// The assignment without what earlier verified reviews already settled. Never throws; `carried_all` means no reviewer is needed.
+export async function carryPlan({ root, planSetId, executionId, mode = 'interface', assignment, snapshot }) {
+  const none = { digests: {}, carried_ids: [], carried_checked: [], carried_traces: [], required_ids: assignment.required_ids, requirement_ids: assignment.requirement_ids, carried_all: false };
+  try {
+    const { ledger } = await executionReviewInfo(root, executionId);
+    if (!ledger || !snapshot) return none;
+    const digests = await assignmentDigests({ root, planSetId, executionId, assignment });
+    const { byId, byRequirement } = await priorReviewResults({ root, snapshot, ledger, mode });
+    const candidates = (assignment.required_ids || []).filter((id) => carriable(id) && digests[id] && byId.get(id)?.entry.result === 'ok' && byId.get(id).start.id_digests[id] === digests[id]);
+    const unproven = new Set(await unevidencedOkIds({ root, review: { checked: candidates.map((id) => byId.get(id).entry) } }));
+    const carried_checked = candidates.filter((id) => !unproven.has(id)).map((id) => { const { id: i, result, evidence } = byId.get(id).entry; return { id: i, result, evidence }; });
+    const carried = new Set(carried_checked.map((entry) => entry.id));
+    const carried_traces = [];
+    for (const requirement of assignment.requirement_ids || []) {
+      const prior = byRequirement.get(requirement);
+      if (!prior || !digests[requirement] || prior.start.id_digests[requirement] !== digests[requirement] || INCOMPLETE_TRACE.test(prior.trace.path)) continue;
+      const text = `${prior.trace.path}\n${prior.trace.evidence}`;
+      const cited = Object.keys(digests).filter((id) => id !== requirement && text.includes(id) && new RegExp(`(?<![A-Za-z0-9_-])${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_-])`).test(text));
+      if (cited.every((id) => prior.start.id_digests[id] === digests[id])) carried_traces.push({ requirement_id: requirement, path: prior.trace.path, evidence: prior.trace.evidence });
+    }
+    const doneRequirements = new Set(carried_traces.map((trace) => trace.requirement_id));
+    const required_ids = (assignment.required_ids || []).filter((id) => !carried.has(id));
+    const requirement_ids = (assignment.requirement_ids || []).filter((id) => !doneRequirements.has(id));
+    return { digests, carried_ids: [...carried], carried_checked, carried_traces, required_ids, requirement_ids, carried_all: !required_ids.length && !requirement_ids.length && (carried.size > 0 || doneRequirements.size > 0) };
+  } catch { return none; }
+}
+
+// carryPlan applied to a full assignment: what the shards are cut from.
+export async function carriedAssignment(args) {
+  const plan = await carryPlan(args);
+  const { assignment } = args;
+  return { plan, assignment: plan.carried_ids.length || plan.carried_traces.length ? { ...assignment, required_ids: plan.required_ids, requirement_ids: plan.requirement_ids, carried_ids: plan.carried_ids } : assignment };
+}
+
+// Carried ok entries and traces recorded on the starts of the current snapshot's reviewers, merged into the review for audit and coverage.
+function withCarried(review, starts) {
+  const checked = new Map((review.checked || []).map((entry) => [entry.id, entry]));
+  const traces = new Map((review.traces || []).map((trace) => [trace.requirement_id, trace]));
+  const carried = [];
+  for (const start of starts) {
+    for (const entry of start?.carried_checked || []) if (!checked.has(entry.id)) { checked.set(entry.id, entry); carried.push(entry.id); }
+    for (const trace of start?.carried_traces || []) if (!traces.has(trace.requirement_id)) { traces.set(trace.requirement_id, trace); carried.push(trace.requirement_id); }
+  }
+  if (!carried.length) return { review, carried: [] };
+  const merged = { ...review, checked: [...checked.values()] };
+  if (Array.isArray(review.traces) || traces.size) merged.traces = [...traces.values()];
+  return { review: merged, carried: [...new Set(carried)] };
+}
+
 // Claims a review shard for a starting reviewer: the lowest unclaimed shard, created atomically per snapshot.
 // Returns null (deny) when nothing is claimable: settled shards are not re-run on an unchanged snapshot.
 const STALE_CLAIM_MS = 15 * 60 * 1000;
@@ -678,9 +787,9 @@ function checkReview({ start, stop, ledger, mode }) {
 
 // Scope records are advisory only: the snapshot freshness check remains the hard gate.
 // Design and interface reviews keep independent records because they review different document sets.
-async function recordReview({ root, planSetId, executionId, draft, mode, stop, review }) {
+async function recordReview({ root, planSetId, executionId, draft, mode, stop, review, carriedIds = [], carriedAll = false }) {
   const at = stop.timestamp || stop.recorded_at || new Date().toISOString();
-  const common = { root, planSetId, contractSnapshot: stop.contract_snapshot, verdict: review.verdict, findings: review.findings, at };
+  const common = { root, planSetId, contractSnapshot: stop.contract_snapshot, verdict: review.verdict, findings: review.findings, at, carriedIds, carriedAll };
   if (mode === 'design') await recordTacticalDesignReview({ ...common, executionId, reviewId: `${stop.agent_id}:${stop.session_id}:${digest(stop.result)}` });
   else await recordTacticalReviewSections({ ...common, executionId: draft ? executionId : null, snapshotExecutionId: executionId });
 }
@@ -959,7 +1068,8 @@ export function tacticalReviewAssignmentText(assignment, path) {
     : '';
   const shardNote = assignment.shard_count > 1 ? `You are shard ${assignment.shard} of ${assignment.shard_count}; check only these ids exhaustively; other reviewers cover the rest.\n` : '';
   const narrowNote = assignment.narrowed ? 'An earlier reviewer left these ids unverified; verify exactly them now, and mark an id unverified again only if you still cannot finish it. An id here may have been marked ok earlier but rejected because its evidence named no existing repository file path; when it is ok, cite such a path.\n' : '';
-  return `Harness assignment for this tactical_contract_reviewer (it wins over the caller's prompt; an identical copy is saved at ${path} for Harness: do not read it, everything is here).\n${shardNote}${narrowNote}read these draft documents: ${JSON.stringify(assignment.documents)}\n${indexNote(assignment.documents)}${assignment.locations?.length ? `${LOCATIONS_INSTRUCTION}\n${locationsText(assignment.locations)}\n` : ''}${callerText(assignment.caller_locations)}scope: ${JSON.stringify(assignment.scope)}\nrequired_ids (one checked entry each): ${JSON.stringify(assignment.required_ids)}\nrequirement_ids (one end-to-end trace each): ${JSON.stringify(assignment.requirement_ids || [])}\nunchanged is allowed only for: ${JSON.stringify(incremental ? assignment.unchangeable_ids : [])}\n${incrementalNote}\n${designFollowup}\n${research}${facts}${assignment.checklist ? `${assignment.checklist}\n` : ''}${assignment.output_contract}`;
+  const carriedNote = assignment.carried_ids?.length ? `${assignment.carried_ids.length} other ids were carried from earlier verified reviews of unchanged design lines and are out of scope; do not check them.\n` : '';
+  return `Harness assignment for this tactical_contract_reviewer (it wins over the caller's prompt; an identical copy is saved at ${path} for Harness: do not read it, everything is here).\n${shardNote}${narrowNote}${carriedNote}read these draft documents: ${JSON.stringify(assignment.documents)}\n${indexNote(assignment.documents)}${assignment.locations?.length ? `${LOCATIONS_INSTRUCTION}\n${locationsText(assignment.locations)}\n` : ''}${callerText(assignment.caller_locations)}scope: ${JSON.stringify(assignment.scope)}\nrequired_ids (one checked entry each): ${JSON.stringify(assignment.required_ids)}\nrequirement_ids (one end-to-end trace each): ${JSON.stringify(assignment.requirement_ids || [])}\nunchanged is allowed only for: ${JSON.stringify(incremental ? assignment.unchangeable_ids : [])}\n${incrementalNote}\n${designFollowup}\n${research}${facts}${assignment.checklist ? `${assignment.checklist}\n` : ''}${assignment.output_contract}`;
 }
 
 // The findings of the latest independent review of an execution, without the freshness checks: the runner uses them only to
@@ -1057,7 +1167,7 @@ async function incrementalImpact({ root, planSetId, executionId, mode, previous 
 const normalizedFinding = (finding) => `${findingCategory(finding)} ${String(finding?.owner_stage || '')} ${String(finding?.summary || finding?.dependency_gap || '').toLowerCase().replace(/\s+/g, ' ').trim()}`;
 const sameFinding = (a, b) => normalizedFinding(a) === normalizedFinding(b);
 
-export async function recordTacticalDesignReview({ root, planSetId, executionId, contractSnapshot, reviewId, verdict, findings = [], at }) {
+export async function recordTacticalDesignReview({ root, planSetId, executionId, contractSnapshot, reviewId, verdict, findings = [], at, carriedIds = [], carriedAll = false }) {
   const current = await currentSections({ root, planSetId, executionId, mode: 'design' });
   const path = designRecordPath(root, planSetId, executionId);
   let previous = null;
@@ -1067,7 +1177,7 @@ export async function recordTacticalDesignReview({ root, planSetId, executionId,
   const prior = Array.isArray(previous?.findings) ? previous.findings : [];
   const recurrence = findings.map((finding) => ({ ...finding, recurrence: prior.some((item) => sameFinding(item, finding)) ? 'recurring' : 'new' }));
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, JSON.stringify({ plan_set_id: planSetId, execution_id: executionId, review_id: reviewId, contract_snapshot: contractSnapshot, reviewed_at: at, verdict, findings: recurrence.map(({ recurrence: _recurrence, ...finding }) => finding), recurrence, ...current }));
+  await writeFile(path, JSON.stringify({ plan_set_id: planSetId, execution_id: executionId, review_id: reviewId, contract_snapshot: contractSnapshot, reviewed_at: at, verdict, findings: recurrence.map(({ recurrence: _recurrence, ...finding }) => finding), recurrence, ...(carriedIds.length ? { carried_ids: carriedIds } : {}), ...(carriedAll ? { carried_all: true } : {}), ...current }));
 }
 
 const FINDING_LIMIT = 400;
@@ -1128,11 +1238,11 @@ export async function tacticalDesignReviewScope(args) {
   return (await designScope(args)).scope;
 }
 
-export async function recordTacticalReviewSections({ root, planSetId, executionId = null, snapshotExecutionId = executionId, contractSnapshot = null, verdict, findings = [], at }) {
+export async function recordTacticalReviewSections({ root, planSetId, executionId = null, snapshotExecutionId = executionId, contractSnapshot = null, verdict, findings = [], at, carriedIds = [], carriedAll = false }) {
   const sections = await currentSections({ root, planSetId, executionId, mode: 'interface' });
   const path = recordPath(root, planSetId);
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, JSON.stringify({ plan_set_id: planSetId, execution_id: snapshotExecutionId, contract_snapshot: contractSnapshot, reviewed_at: at, verdict, findings: findings.map((finding) => ({ ...finding })), ...sections }));
+  await writeFile(path, JSON.stringify({ plan_set_id: planSetId, execution_id: snapshotExecutionId, contract_snapshot: contractSnapshot, reviewed_at: at, verdict, findings: findings.map((finding) => ({ ...finding })), ...(carriedIds.length ? { carried_ids: carriedIds } : {}), ...(carriedAll ? { carried_all: true } : {}), ...sections }));
 }
 
 // The scope handed to the reviewer in its assignment. Any doubt (no or unreadable record, no per-path map, changed
