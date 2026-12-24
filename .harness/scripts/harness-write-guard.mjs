@@ -528,42 +528,50 @@ export function helperWriteDecision(event, env = process.env) {
   return null;
 }
 
-// Review helpers get a Read budget: a running estimate of bytes read, kept per helper under runtime/helper-read-budget/.
+// Review helpers get a read budget: the real size of every tool output, recorded per helper under runtime/helper-read-budget/ by
+// the PostToolUse hook. Once the recorded total reaches the budget, PreToolUse denies every further reading tool.
 export const READ_BUDGET_BYTES = 300 * 1024;
 const BUDGET_REVIEWERS = ['tactical_contract_reviewer', 'design_consistency_reviewer', 'requirements_gap_reviewer', 'plan_ticket_reviewer'];
+const BUDGET_DENIED_TOOLS = ['Read', 'Grep', 'Glob', 'Bash', 'WebFetch', 'WebSearch'];
+function budgetTarget(event, env) {
+  const cwd = typeof event.cwd === 'string' && isAbsolute(event.cwd) ? event.cwd : process.cwd();
+  const helper = helperIdentity(event, env, cwd);
+  if (!helper || !BUDGET_REVIEWERS.includes(helper.agent_type)) return null;
+  const root = workspaceRootOf(env, cwd);
+  const id = event.agent_id || event.session_id;
+  if (!root || typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(id)) return null;
+  return join(root, '.io/runtime/helper-read-budget', `${id}.json`);
+}
+function usedBytes(file) {
+  try { return Number(JSON.parse(readFileSync(file, 'utf8')).bytes) || 0; } catch { return 0; }
+}
 export function helperReadBudgetDecision(event, env = process.env) {
   try {
-    const file = event?.tool_input?.file_path;
-    if (typeof file !== 'string' || !isAbsolute(file)) return null;
-    const cwd = typeof event.cwd === 'string' && isAbsolute(event.cwd) ? event.cwd : process.cwd();
-    const helper = helperIdentity(event, env, cwd);
-    if (!helper || !BUDGET_REVIEWERS.includes(helper.agent_type)) return null;
-    const root = workspaceRootOf(env, cwd);
-    const id = event.agent_id || event.session_id;
-    if (!root || typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(id)) return null;
-    const { size } = statSync(file);
-    let bytes = size;
-    const { offset, limit } = event.tool_input;
-    if ((offset != null || limit != null) && size > 0) {
-      const lines = readFileSync(file, 'utf8').split('\n').length;
-      const count = Number.isFinite(Number(limit)) && Number(limit) > 0 ? Number(limit) : lines;
-      bytes = Math.min(size, Math.round(count * (size / lines)));
-    }
-    const budgetFile = join(root, '.io/runtime/helper-read-budget', `${id}.json`);
-    let used = 0;
-    try { used = Number(JSON.parse(readFileSync(budgetFile, 'utf8')).bytes) || 0; } catch { /* first read */ }
-    if (used + bytes > READ_BUDGET_BYTES) return `Harness: read budget reached (about ${Math.round(READ_BUDGET_BYTES / 1024)} KB read). Stop reading, write the result now from what you verified, and mark every id not yet verified as unverified (Harness reassigns those). Writing your result file is still allowed.`;
-    mkdirSync(dirname(budgetFile), { recursive: true });
-    writeFileSync(budgetFile, JSON.stringify({ bytes: used + bytes }));
+    if (!BUDGET_DENIED_TOOLS.includes(event?.tool_name)) return null;
+    const file = budgetTarget(event, env);
+    if (file && usedBytes(file) >= READ_BUDGET_BYTES) return `Harness: read budget reached (about ${Math.round(READ_BUDGET_BYTES / 1024)} KB read). Stop reading, write the result now from what you verified, and mark every id not yet verified as unverified (Harness reassigns those). Writing your result file is still allowed.`;
   } catch { /* unmeasurable: allow */ }
   return null;
+}
+// PostToolUse: add the byte length of the tool's real output to the helper's running total.
+export function recordHelperToolOutput(event, env = process.env) {
+  try {
+    if (event?.hook_event_name !== 'PostToolUse' || event.tool_response === undefined) return;
+    const file = budgetTarget(event, env);
+    if (!file) return;
+    const response = typeof event.tool_response === 'string' ? event.tool_response : JSON.stringify(event.tool_response);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify({ bytes: usedBytes(file) + Buffer.byteLength(response ?? '') }));
+  } catch { /* unmeasurable: ignore */ }
 }
 
 export function writeGuardDecision(event, env = process.env, options = {}) {
   if (event?.hook_event_name !== 'PreToolUse') return null;
   const toolLock = orchestratorToolLockDecision(event, env);
   if (toolLock) return toolLock;
-  if (event.tool_name === 'Read') return largeReadDecision(event, env) || helperReadBudgetDecision(event, env);
+  const overBudget = helperReadBudgetDecision(event, env);
+  if (overBudget) return overBudget;
+  if (event.tool_name === 'Read') return largeReadDecision(event, env);
   const helperWrite = helperWriteDecision(event, env);
   if (helperWrite) return helperWrite;
   const tool = event.tool_name;
@@ -626,6 +634,7 @@ export async function runWriteGuardHook() {
     for await (const chunk of process.stdin) text += chunk;
     const interrupted = [];
     const event = JSON.parse(text);
+    if (event?.hook_event_name === 'PostToolUse') { recordHelperToolOutput(event); return; }
     const reason = writeGuardDecision(event, process.env, { interrupted });
     const updatedInput = null;
     if (reason || updatedInput) process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...(reason ? { permissionDecision: 'deny', permissionDecisionReason: reason } : { updatedInput }) } })}\n`);

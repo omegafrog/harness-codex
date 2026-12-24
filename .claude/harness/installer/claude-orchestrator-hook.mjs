@@ -13,6 +13,7 @@ const SUBAGENT_EVENTS = ['SubagentStart', 'SubagentStop'];
 const GUARD_EVENTS = ['PreToolUse'];
 // PostToolUse(Agent) hands a dispatched stage worker's recorded result to the orchestrator as a compact envelope.
 const RESULT_EVENTS = ['PostToolUse'];
+// PostToolUse('*') runs the write guard's recorder, which counts a review helper's real tool output against its read budget.
 // PreCompact postpones a Harness sub-agent's auto-compaction to the end of its current unit of work.
 const COMPACT_EVENTS = ['PreCompact'];
 const EVENTS = [...SUBAGENT_EVENTS, ...GUARD_EVENTS, ...RESULT_EVENTS, ...COMPACT_EVENTS];
@@ -47,7 +48,7 @@ const PREVIOUS_ORCHESTRATOR_WINDOWS = [150000];
 // The handlers Harness owns under each event: [matcher, hook] pairs.
 const expectedHandlers = (event) => SUBAGENT_EVENTS.includes(event) ? [{ matcher: undefined, hook: claudeSubagentHook() }]
   : COMPACT_EVENTS.includes(event) ? [{ matcher: 'auto', hook: { type: 'command', command: `node "\${CLAUDE_PROJECT_DIR}/.harness/scripts/${COMPACT_SCRIPT}" hook`, timeout: 10 } }]
-  : RESULT_EVENTS.includes(event) ? [{ matcher: 'Agent', hook: resultHook() }]
+  : RESULT_EVENTS.includes(event) ? [{ matcher: 'Agent', hook: resultHook() }, { matcher: WRITE_GUARD_MATCHER, hook: claudeWriteGuardHook() }]
   : [{ matcher: WRITE_GUARD_MATCHER, hook: claudeWriteGuardHook() }, { matcher: 'Agent', hook: admissionHook() }];
 
 async function readSettings(root) {

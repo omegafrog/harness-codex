@@ -209,7 +209,7 @@ test('installed Claude consumer registers the guard, Doctor sees a missing or st
     const settingsPath = join(root, '.claude/settings.local.json');
     const settings = JSON.parse(await readFile(settingsPath, 'utf8'));
     assert.deepEqual(settings.hooks.PreToolUse, [{ matcher: '*', hooks: [{ type: 'command', command: 'node "${CLAUDE_PROJECT_DIR}/.harness/scripts/harness-write-guard.mjs"', timeout: 10 }] }, { matcher: 'Agent', hooks: [{ type: 'command', command: 'HARNESS_NATIVE_ADMISSION=1 node "${CLAUDE_PROJECT_DIR}/.claude/harness/scripts/harness-agent-admission.mjs"', timeout: 600 }] }]);
-    assert.deepEqual(settings.hooks.PostToolUse, [{ matcher: 'Agent', hooks: [{ type: 'command', command: 'node "${CLAUDE_PROJECT_DIR}/.claude/harness/scripts/harness-agent-result.mjs"', timeout: 30 }] }], 'the stage result hook registers beside the guard');
+    assert.deepEqual(settings.hooks.PostToolUse, [{ matcher: 'Agent', hooks: [{ type: 'command', command: 'node "${CLAUDE_PROJECT_DIR}/.claude/harness/scripts/harness-agent-result.mjs"', timeout: 30 }] }, { matcher: '*', hooks: [{ type: 'command', command: 'node "${CLAUDE_PROJECT_DIR}/.harness/scripts/harness-write-guard.mjs"', timeout: 10 }] }], 'the stage result hook registers beside the guard, with the read-budget recorder');
     for (const event of ['SubagentStart', 'SubagentStop']) assert.equal(settings.hooks[event][0].hooks[0].timeout, 600, `${event} waits for finish`);
     assert.equal((await inspectClaudeOrchestratorHook(root)).valid, true);
     const codes = async () => (await runDoctor({ root, sourceRoot })).diagnostics.map((item) => item.code);

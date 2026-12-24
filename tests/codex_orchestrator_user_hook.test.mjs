@@ -63,7 +63,7 @@ test('installed consumers retire the old startup scripts and registrations while
   for (const path of retired) assert.equal(existsSync(join(root, path)), false);
   const originalClaude = await json(claudeSettings);
   // PostToolUse is no longer only retired: the Agent result hook (the stage envelope) is registered there and is Harness-owned.
-  const resultHook = [{ matcher: 'Agent', hooks: [{ type: 'command', command: 'node "${CLAUDE_PROJECT_DIR}/.claude/harness/scripts/harness-agent-result.mjs"', timeout: 30 }] }];
+  const resultHook = [{ matcher: 'Agent', hooks: [{ type: 'command', command: 'node "${CLAUDE_PROJECT_DIR}/.claude/harness/scripts/harness-agent-result.mjs"', timeout: 30 }] }, { matcher: '*', hooks: [{ type: 'command', command: 'node "${CLAUDE_PROJECT_DIR}/.harness/scripts/harness-write-guard.mjs"', timeout: 10 }] }];
   assert.deepEqual(originalClaude.hooks.PostToolUse, resultHook);
   for (const event of startupEvents.filter((name) => name !== 'PostToolUse')) assert.equal(originalClaude.hooks[event], undefined);
 
