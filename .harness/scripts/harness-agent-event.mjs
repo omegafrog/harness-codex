@@ -141,7 +141,7 @@ try {
       record.result_path = helperReply.path;
       if (helperReply.oversize) record.reply_oversize = true;
       if (helperReply.status === 'ok') { record.final_message = record.result; record.result = replyText = helperReply.text; }
-      else record.result_file_status = helperReply.status;
+      else record.result_file_status = helperReply.file_status ? `${helperReply.file_status}_final_message_used` : helperReply.status;
     }
   }
   if (event.agent_type === 'tactical_contract_reviewer' || event.agent_type === 'design_consistency_reviewer') {

@@ -52,7 +52,7 @@ test('a missing result file is recorded and the final message stays the result; 
   fire('SubagentStart', 'a1');
   fire('SubagentStop', 'a1', { last_assistant_message: 'short' });
   const missing = records().at(-1);
-  assert.equal(missing.result_file_status, 'missing');
+  assert.equal(missing.result_file_status, 'missing_final_message_used');
   assert.equal(missing.result, 'short');
   fire('SubagentStop', 'legacy', { last_assistant_message: 'old complete reply' });
   const legacy = records().at(-1);
@@ -78,4 +78,19 @@ test('an invalid JSON file and an oversize final message are flagged by the shar
   assert.equal((await helperResultText({ session, executionId, event, start: { result_path: '../x.json' }, finalText: '{}' })).status, 'unsafe');
   assert.equal((await helperResultText({ session, executionId, event, start: {}, finalText: '{}' })).status, 'legacy');
   assert.ok(HELPER_RESULT_TYPES.has('tactical_contract_reviewer') && !HELPER_RESULT_TYPES.has('plan_reviewer'));
+});
+
+test('a helper that could not write its result file but returned the complete result is accepted, not sent back', async (t) => {
+  const { fire, records } = setup(t);
+  fire('SubagentStart', 'a2');
+  const full = JSON.stringify({ verdict: 'pass', findings: [], checked: [{ id: 'AS-01', result: 'ok', evidence: 'x', paths: ['src/A.java'] }] });
+  fire('SubagentStop', 'a2', { last_assistant_message: full });
+  const stop = records().at(-1);
+  assert.equal(stop.result, full);
+  assert.equal(stop.result_file_status, 'missing_final_message_used');
+  const reply = await helperResultText({ session: '/nonexistent', executionId, event: { agent_id: 'a2', agent_type: 'tactical_contract_reviewer' }, start: { result_path: helperResultRelative({ executionId, agentId: 'a2', agentType: 'tactical_contract_reviewer' }) }, finalText: full });
+  assert.equal(reply.status, 'final_message');
+  assert.equal(helperResultSendBackReason(reply), null);
+  const short = await helperResultText({ session: '/nonexistent', executionId, event: { agent_id: 'a2', agent_type: 'tactical_contract_reviewer' }, start: { result_path: helperResultRelative({ executionId, agentId: 'a2', agentType: 'tactical_contract_reviewer' }) }, finalText: '{"result_path":"x","verdict":"pass"}' });
+  assert.equal(short.status, 'missing');
 });
