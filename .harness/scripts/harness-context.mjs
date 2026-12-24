@@ -110,7 +110,8 @@ try {
   if (state?.orchestrator_provider !== 'codex' && stageId && entry?.status === 'running' && entry.native_managed && !entry.result_ref) {
     const dispatch = await import(new URL('../../.harness/src/workflow/claude-stage-dispatch.mjs', import.meta.url).href);
     const currentSession = routing?.session_id ?? await (await import(new URL('../../.harness/src/workflow/startup-state.mjs', import.meta.url))).currentClaudeSession(ctx.root).catch(() => null);
-    if (!recoveryNext && !foreign && dispatch.deadWorkerOfStage({ root: ctx.root, state, stage: stageId, currentSessionId: currentSession })) recoveryNext = `${stageId}: run node .harness/scripts/harness.mjs next and follow its kind; next recovers this stage itself (ADR-016 D10). Do not fail, dispatch or inspect anything first.`;
+    if (!recoveryNext && !foreign && dispatch.deadWorkerOfStage({ root: ctx.root, state, stage: stageId, currentSessionId: currentSession })?.usage_limit) recoveryNext = `${stageId}: its worker stopped on a usage limit. When the limit has reset, run node .harness/scripts/harness.mjs next: it continues the same worker (kind resume). Do not fail the execution or start a new worker.`
+    else if (!recoveryNext && !foreign && dispatch.deadWorkerOfStage({ root: ctx.root, state, stage: stageId, currentSessionId: currentSession })) recoveryNext = `${stageId}: run node .harness/scripts/harness.mjs next and follow its kind; next recovers this stage itself (ADR-016 D10). Do not fail, dispatch or inspect anything first.`;
     // A worker that Claude Code ran in the background already finished: Harness recorded its result, and the completion notice carries only the raw JSON.
     const recorded = recoveryNext ? null : dispatch.recordedEnvelopeOfStage({ root: ctx.root, state, stage: stageId });
     if (recorded) {

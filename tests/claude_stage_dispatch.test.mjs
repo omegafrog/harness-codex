@@ -429,7 +429,8 @@ test('a Claude orchestrator is told once to dispatch launch commands as Agent ca
 
 // ---- a worker that ended on an API error ------------------------------------------------------------------------------------
 
-const API_ERROR_ROW = { type: 'assistant', error: 'rate_limit', isApiErrorMessage: true, message: { model: '<synthetic>', role: 'assistant', content: [{ type: 'text', text: "You've hit your limit · resets 9pm (Asia/Seoul)" }] } };
+const API_ERROR_ROW = { type: 'assistant', error: 'server_error', isApiErrorMessage: true, message: { model: '<synthetic>', role: 'assistant', content: [{ type: 'text', text: 'API Error: 500 Internal server error' }] } };
+const LIMIT_ROW = { type: 'assistant', error: 'rate_limit', isApiErrorMessage: true, message: { model: '<synthetic>', role: 'assistant', content: [{ type: 'text', text: "You've hit your 5-hour limit · resets 7:20pm (Asia/Seoul)" }] } };
 const NORMAL_ROW = { type: 'assistant', message: { model: 'claude-sonnet-5-5', role: 'assistant', content: [{ type: 'text', text: '문서를 쓰는 중입니다.' }] } };
 
 // The worker transcript of a dispatch record, under a projects directory that the hook events point at with `transcript_path`.
@@ -524,7 +525,7 @@ test('a final message that is only an API error text, without a transcript, is n
   const { hooks } = flow;
   const call = hooks.admit('harness-stage: discover');
   hooks.start('agent-text');
-  assert.equal(hooks.stop('agent-text', "You've hit your 5-hour limit").stdout, '');
+  assert.equal(hooks.stop('agent-text', "API Error: 500 Internal server error").stdout, '');
   assert.equal((await flow.state()).stages['discover'].status, 'failed');
   assert.equal(JSON.parse(hooks.result(call.toolUseId).content[0].text).code, 'WORKER_API_ERROR');
   // Ordinary prose that is not an API error still gets the repair request.
@@ -604,4 +605,59 @@ test('envelopeOf never hands the orchestrator a gate code (ADR-016 D4)', async (
   const ok = await envelopeOf({ status: 0, out: { status: 'completed', code: 'OK', stage_id: 'to-ticket', execution_id: 'exec-1', result: {} } }, record);
   assert.equal(ok.code, 'OK');
   noGateCode(ok);
+});
+
+test('a worker that stopped on a usage limit is paused with its execution kept, not failed', async (t) => {
+  const flow = await claudeFlow(t);
+  const { hooks } = flow;
+  const call = hooks.admit('harness-stage: discover');
+  const id = executionOf(call.updated.prompt);
+  hooks.start('agent-limit');
+  const { file } = await workerTranscript(flow, 'agent-limit', [NORMAL_ROW, LIMIT_ROW]);
+  const stopped = hooks.stop('agent-limit', "You've hit your 5-hour limit", { agent_transcript_path: file });
+  assert.equal(stopped.status, 0, stopped.stderr);
+  assert.equal(stopped.stdout, '');
+  const stage = (await flow.state()).stages['discover'];
+  assert.equal(stage.status, 'running');
+  assert.equal(stage.execution_id, id);
+  const record = await dispatchRecord(flow, call.toolUseId);
+  assert.equal(record.status, 'paused_limit');
+  assert.equal(record.agent_id, 'agent-limit');
+  assert.ok(record.paused_at);
+  const envelope = JSON.parse(hooks.result(call.toolUseId).content[0].text);
+  assert.equal(envelope.status, 'paused');
+  assert.equal(envelope.code, 'WORKER_USAGE_LIMIT');
+  assert.equal(envelope.agent_id, 'agent-limit');
+  assert.match(envelope.next, /harness\.mjs next: it continues this same worker/);
+});
+
+test('usageLimitError tells usage and rate limits from other API errors', async () => {
+  const { usageLimitError } = await import('../.harness/src/workflow/claude-stage-dispatch.mjs');
+  assert.equal(usageLimitError({ message: 'x', error: 'rate_limit' }), true);
+  assert.equal(usageLimitError({ message: "You've hit your 5-hour limit · resets 7:20pm" }), true);
+  assert.equal(usageLimitError({ message: 'Agent terminated early (error type rate_limit, HTTP 429)' }), true);
+  assert.equal(usageLimitError({ message: "You've hit your limit", error: 'server_error' }), false, 'the structured field decides');
+  assert.equal(usageLimitError({ message: 'API Error: 500', error: 'server_error' }), false);
+  assert.equal(usageLimitError({ message: 'Overloaded' }), false);
+  assert.equal(usageLimitError(null), false);
+});
+
+test('resuming a usage-limited worker binds its record again and keeps the execution', async (t) => {
+  const flow = await claudeFlow(t);
+  const { hooks } = flow;
+  const call = hooks.admit('harness-stage: discover');
+  const id = executionOf(call.updated.prompt);
+  hooks.start('agent-limit2');
+  const { file } = await workerTranscript(flow, 'agent-limit2', [NORMAL_ROW, LIMIT_ROW]);
+  hooks.stop('agent-limit2', "You've hit your 5-hour limit", { agent_transcript_path: file });
+  assert.equal((await dispatchRecord(flow, call.toolUseId)).status, 'paused_limit');
+  const { resumePausedWorker } = await import('../.harness/src/providers/claude-recovery.mjs');
+  const state = await flow.state();
+  const resumed = await resumePausedWorker({ root: flow.workspace, entry: state.stages.discover, stageId: 'discover' });
+  assert.equal(resumed.agent_id, 'agent-limit2');
+  const record = await dispatchRecord(flow, call.toolUseId);
+  assert.equal(record.status, 'bound');
+  assert.ok(record.resumed_at);
+  assert.equal(record.envelope, undefined);
+  assert.equal((await flow.state()).stages.discover.execution_id, id);
 });

@@ -222,3 +222,16 @@ test('the lock governs only while Harness drives: free with a pending ask or a w
     assert.equal(decide(root, 'Read', { file_path: 'src/app.js' }), TOOL_LOCK_REASON);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test('after a resume next the orchestrator may continue only that worker with SendMessage', async () => {
+  const root = await worktree();
+  try {
+    assert.equal(decide(root, 'SendMessage', { to: 'agent-1', message: 'go' }), TOOL_LOCK_REASON, 'no resume yet');
+    assert.equal(decide(root, 'ToolSearch', { query: 'select:SendMessage' }), TOOL_LOCK_REASON, 'no resume yet');
+    await writeFile(join(root, '.io/runtime/orchestrator/next-resume.json'), JSON.stringify({ execution_id: 'exec-1', agent_id: 'agent-1' }));
+    assert.equal(decide(root, 'SendMessage', { to: 'agent-1', message: 'go' }), null);
+    assert.equal(decide(root, 'ToolSearch', { query: 'select:SendMessage' }), null);
+    assert.equal(decide(root, 'SendMessage', { to: 'agent-2', message: 'go' }), TOOL_LOCK_REASON);
+    assert.equal(decide(root, 'ToolSearch', { query: 'select:WebFetch' }), TOOL_LOCK_REASON);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

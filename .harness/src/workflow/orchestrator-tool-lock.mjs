@@ -241,6 +241,12 @@ export function lastSpawn(root) {
   return launched?.execution_id ? { subagent_type: launched.agent_profile, prompt: `harness-execution: ${launched.execution_id}` } : null;
 }
 
+// The worker the last `next` told the orchestrator to continue (kind 'resume'), or null.
+export function lastResume(root) {
+  const resume = readJson(join(root, '.io/runtime/orchestrator/next-resume.json'));
+  return resume?.agent_id ? resume : null;
+}
+
 function pendingArtifacts(root) {
   const pending = readJson(join(root, '.io/runtime/orchestrator/next-pending.json'));
   const list = Array.isArray(pending?.artifacts) ? pending.artifacts : [];
@@ -343,6 +349,12 @@ export function orchestratorToolLockDecision(event, env = process.env) {
     if (/^\s*harness-stage:/.test(prompt)) return null; // legacy stage dispatch stays allowed
     const spawn = lastSpawn(root);
     return spawn && input.subagent_type === spawn.subagent_type && prompt.trim() === spawn.prompt ? null : TOOL_LOCK_REASON;
+  }
+  if (tool === 'ToolSearch' || tool === 'SendMessage') {
+    const resume = lastResume(root);
+    if (resume && tool === 'ToolSearch' && /^\s*select:SendMessage\s*$/.test(String(input.query ?? ''))) return null;
+    if (resume && tool === 'SendMessage' && [input.to, input.recipient, input.agent_id].includes(resume.agent_id)) return null;
+    return TOOL_LOCK_REASON;
   }
   if (READ_TOOLS.includes(tool) && typeof input.file_path === 'string') {
     const path = isAbsolute(input.file_path) ? input.file_path : resolve(root, input.file_path);

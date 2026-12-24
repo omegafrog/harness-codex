@@ -118,6 +118,8 @@ const recover = (code, why, next) => {
   return { kind: 'recover', ...orchestratorFailure(cls) };
 };
 
+const RESUME_MESSAGE = 'Your run stopped on a usage limit that has now reset. Continue your stage from where you stopped: your draft documents, helper results and reviews are intact. Do not start over. End with the complete stage result JSON as your final message.';
+
 function spawnOf(launched) {
   return { kind: 'spawn', execution_id: launched.execution_id, stage_id: launched.stage_id, subagent_type: launched.agent_profile, model: launched.binding?.model ?? null, effort: launched.binding?.reasoning_effort ?? null, prompt: `harness-execution: ${launched.execution_id}`,
     ...(launched.binding?.provider === 'codex' ? { instruction: 'Call spawn_agent with agent_type=subagent_type, fork_turns=none, model, reasoning_effort=effort and message=prompt. Immediately run node .harness/scripts/harness.mjs next --bind-worker <returned-worker-path>. Send its assignment_path and receive_command to that same worker with followup_task, then wait. If that worker was already spawned, bind it instead of spawning another. A fresh-context hook denial started nothing; retry spawn with fork_turns=none.' } : {}) };
@@ -129,6 +131,7 @@ function workerReturn(fields = {}) {
 
 function launched(result) {
   writeJson(nextLaunchPath(root, result.execution_id), result);
+  rmSync(join(io, 'runtime/orchestrator/next-resume.json'), { force: true });
   try { writeFileSync(pendingPath, 'null\n'); } catch { /* no pending ask */ }
   return spawnOf(result);
 }
@@ -754,6 +757,14 @@ async function next() {
   if (entry?.status === 'running') {
     const executionId = entry.execution_id;
     const port = await loadRecoveryPort(state.orchestrator_provider);
+    // A worker paused on a usage limit keeps its execution: continue the same worker, never launch a new one.
+    const resumed = port?.resumePausedWorker ? await port.resumePausedWorker({ root, entry, stageId, parentSessionId: entry.native_agent_session_id || state.orchestrator_session_id }) : null;
+    if (resumed) {
+      const resume = { kind: 'resume', execution_id: executionId, stage_id: stageId, agent_id: resumed.agent_id, message: RESUME_MESSAGE,
+        instruction: 'Continue the same worker: load the SendMessage tool if it is deferred (ToolSearch "select:SendMessage"), then SendMessage to agent_id with message. Wait for its completion notice, then run node .harness/scripts/harness.mjs next. Do not start a new worker.' };
+      writeJson(join(io, 'runtime/orchestrator/next-resume.json'), { execution_id: executionId, agent_id: resumed.agent_id, at: new Date().toISOString() });
+      return resume;
+    }
     if (!entry.native_agent_id && port?.findUnboundWorker) {
       const agentId = await port.findUnboundWorker({ root, state, entry });
       if (agentId) {

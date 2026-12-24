@@ -44,3 +44,16 @@ export function failedWorker({ root, entry }) {
   if (record.agent_returned_at) return { reason: 'Worker ended without recording a result', recordFailure };
   return null;
 }
+
+// A worker paused on a usage limit: flips its dispatch record back to bound so the same worker continues and its stop is recorded normally.
+export async function resumePausedWorker({ root, entry, stageId = null, parentSessionId = null, currentSessionId = null }) {
+  const record = readRecords(root).find((item) => item.execution_id === entry.execution_id && item.status === 'paused_limit' && item.agent_id);
+  if (!record) {
+    // A worker whose hooks did not run before the limit: its bound record and transcript still show the usage limit, so it is continued, not failed.
+    const dead = stageId && deadWorkerOfStage({ root, state: { stages: { [stageId]: entry } }, stage: stageId, parentSessionId, currentSessionId });
+    return dead?.usage_limit ? { agent_id: dead.record.agent_id } : null;
+  }
+  const { envelope: _envelope, agent_returned_at: _returned, ...rest } = record;
+  await writeRecord(root, { ...rest, status: 'bound', resumed_at: new Date().toISOString() });
+  return { agent_id: record.agent_id };
+}

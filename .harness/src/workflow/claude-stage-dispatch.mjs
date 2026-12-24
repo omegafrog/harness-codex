@@ -213,6 +213,15 @@ export function transcriptApiError(path) {
   } catch { return null; }
 }
 
+// A usage limit or request rate limit (HTTP 429) is not a failure: the worker is paused and continued after the reset.
+// Decided from the structured `error` field when the row has one, else from the message wording. No other API error counts.
+export function usageLimitError(apiError) {
+  if (!apiError) return false;
+  const structured = typeof apiError.error === 'string' && apiError.error.trim() ? apiError.error : null;
+  if (structured) return /rate[_ -]?limit|\b429\b/i.test(structured);
+  return /rate[_ -]?limit|\bHTTP 429\b|\bhit your\b[^\n]{0,40}\blimit\b|usage limit/i.test(String(apiError.message ?? ''));
+}
+
 // Whether the bound worker of `record` is provably dead. Safe by construction: a live worker is never reported dead.
 // Dead needs all of: an API error as the worker's last assistant entry; a transcript quiet for DEAD_WORKER_QUIET_MS;
 // a dispatching session that is not the current one, or whose Agent call already returned.
@@ -225,7 +234,7 @@ export function deadWorkerEvidence({ root, record, currentSessionId = null, tran
   let quiet;
   try { quiet = now - statSync(path).mtimeMs; } catch { return null; }
   if (quiet <= DEAD_WORKER_QUIET_MS) return null;
-  return { reason: `Worker ended on an API error: ${clipText(error.message, 300)}`, message: error.message, transcript: path };
+  return { reason: `Worker ended on an API error: ${clipText(error.message, 300)}`, message: error.message, transcript: path, ...(usageLimitError(error) ? { usage_limit: true } : {}) };
 }
 
 const readStateSync = (root) => { try { return JSON.parse(readFileSync(join(sessionOf(root), 'runtime/orchestrator/state.json'), 'utf8')); } catch { return null; } };
@@ -253,9 +262,20 @@ export function recordedEnvelopeOfStage({ root, state = readStateSync(root), sta
   const entry = state?.stages?.[stage];
   if (!entry || entry.status !== 'running' || !entry.native_managed || !SAFE_ID.test(entry.execution_id || '')) return null;
   const records = readRecords(root).filter((item) => item.execution_id === entry.execution_id);
-  if (records.some((item) => item.status === 'bound' || item.status === 'dispatched')) return null;
+  if (records.some((item) => item.status === 'bound' || item.status === 'dispatched' || item.status === 'paused_limit')) return null;
   const latest = records.filter((item) => item.envelope).sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))[0];
   return latest ? { ...latest.envelope, agent_id: latest.agent_id } : null;
+}
+
+export const WORKER_USAGE_LIMIT = 'WORKER_USAGE_LIMIT';
+export const workerUsageLimitEnvelope = (record, message) => ({ status: 'paused', code: WORKER_USAGE_LIMIT, stage_id: record.stage_id, execution_id: record.execution_id, agent_id: record.agent_id, error: clipText(message, 400),
+  next: 'When the usage limit has reset, run node .harness/scripts/harness.mjs next: it continues this same worker.' });
+
+// Pauses the worker on a usage limit: the execution stays, the record waits as paused_limit until `next` continues the same worker.
+async function pauseWorkerOnUsageLimit(root, record, message, { directory = STAGE_DISPATCH_DIRECTORY } = {}) {
+  const envelope = workerUsageLimitEnvelope(record, message);
+  await writeRecord(root, { ...record, status: 'paused_limit', paused_at: new Date().toISOString(), paused_message: clipText(message, 400), envelope }, directory);
+  return envelope;
 }
 
 export const workerApiErrorEnvelope =(record, message) => ({ status: 'error', code: WORKER_API_ERROR, stage_id: record.stage_id, execution_id: record.execution_id, error: clipText(message, 400), next: DISPATCH_AGAIN });
@@ -328,6 +348,10 @@ export async function admitStageDispatch(event) {
   let launchArgs = call.args;
   const dead = call.stage && !call.args.includes('--take-over') ? deadWorkerOfStage({ root, stage: call.stage, currentSessionId: event.session_id, transcriptPath: event.transcript_path }) : null;
   if (dead) {
+    if (dead.usage_limit) {
+      const paused = await pauseWorkerOnUsageLimit(root, dead.record, dead.message);
+      return { deny: `The worker is paused on a usage limit, not failed. ${paused.next}` };
+    }
     if (await failWorkerOnApiError(root, dead.record, dead.message, { keepOnError: true }) && !launchArgs.includes('--feedback')) launchArgs = [...launchArgs, '--feedback', DEAD_WORKER_FEEDBACK];
   }
   // A launch that never got its worker (no agent bound, no dispatch record) left the stage `running` with nobody on it:
@@ -519,7 +543,7 @@ export async function finishStageWorker(event, directory = STAGE_DISPATCH_DIRECT
   }
   // An API error (usage limit, overload) ended the worker: it cannot answer a repair request, so the execution is failed here.
   const ended = submission ? null : transcriptApiError(event.agent_transcript_path || workerTranscriptPath({ root, sessionId: record.session_id, agentId: event.agent_id, transcriptPath: event.transcript_path })) ?? (API_ERROR_MESSAGE.test(message) ? { message: message.trim() } : null);
-  if (ended) return { recorded: await failWorkerOnApiError(root, record, ended.message, { directory }) };
+  if (ended) return { recorded: usageLimitError(ended) ? await pauseWorkerOnUsageLimit(root, record, ended.message, { directory }) : await failWorkerOnApiError(root, record, ended.message, { directory }) };
   const transcriptOpen = unfinishedTranscriptSubagents({ transcriptPath: event.agent_transcript_path || workerTranscriptPath({ root, sessionId: record.session_id, agentId: event.agent_id, transcriptPath: event.transcript_path }), agentId: event.agent_id });
   const open = [...transcriptOpen];
   if (!submission) return repair(`Your final message holds no JSON object. Reply with exactly one JSON object that matches your schema (schema_path) as your whole final message.${open.length ? ` ${pendingSubagentsReason(open)}` : ''}`, open.length ? SUBAGENT_PENDING : undefined);
@@ -584,7 +608,8 @@ export async function stageResultOutput(event) {
     // so that the next dispatch of the stage can tell that this call is over.
     const path = workerTranscriptPath({ root, sessionId: record.session_id, agentId: record.agent_id, transcriptPath: event.transcript_path });
     const ended = path && transcriptApiError(path);
-    if (ended) record = { ...record, envelope: await failWorkerOnApiError(root, record, ended.message), status: 'failed' };
+    if (ended && usageLimitError(ended)) record = { ...record, envelope: await pauseWorkerOnUsageLimit(root, record, ended.message), status: 'paused_limit' };
+    else if (ended) record = { ...record, envelope: await failWorkerOnApiError(root, record, ended.message), status: 'failed' };
     else await writeRecord(root, record = { ...record, agent_returned_at: new Date().toISOString() });
   }
   const envelope = record.envelope || { status: 'no_result', stage_id: record.stage_id, execution_id: record.execution_id, error: record.error || 'The worker ended without a recorded result.', next: `Check ${NATIVE} inspect --execution-id ${record.execution_id}. If the worker is gone and recorded nothing: ${NATIVE} fail --execution-id ${record.execution_id} --reason '<cause>', then dispatch the stage again with --feedback.` };
