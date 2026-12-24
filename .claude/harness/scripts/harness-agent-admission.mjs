@@ -59,7 +59,7 @@ try {
     process.exit(0);
   }
   // A stage worker's code research, persona and gap review run on their configured binding, not on the worker's inherited or passed model.
-  const BOUND_SKILLS = { invariant_boundary_decider: 'invariant-boundary-decision', code_researcher: 'code-research', stakeholder_persona: 'stakeholder-persona', requirements_gap_reviewer: 'requirements-gap-review', tactical_contract_reviewer: 'tactical-contract-review', design_consistency_reviewer: 'design-consistency-review' };
+  const BOUND_SKILLS = { interface_section_writer: 'interface-section-writer', invariant_boundary_decider: 'invariant-boundary-decision', code_researcher: 'code-research', stakeholder_persona: 'stakeholder-persona', requirements_gap_reviewer: 'requirements-gap-review', tactical_contract_reviewer: 'tactical-contract-review', design_consistency_reviewer: 'design-consistency-review' };
   if (Object.hasOwn(BOUND_SKILLS, type) && native && (event.agent_id || type === 'tactical_contract_reviewer' || type === 'design_consistency_reviewer')) {
     const { resolveSkillBinding } = await import('../../../.harness/src/workflow/stage-runtime.mjs');
     const { model, reasoning_effort: effort } = await resolveSkillBinding({ root: native.root, skill: BOUND_SKILLS[type], executionProvider: 'claude-code', helper: true });

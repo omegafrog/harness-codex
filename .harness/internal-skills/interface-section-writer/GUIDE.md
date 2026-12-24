@@ -1,0 +1,28 @@
+---
+model_tier: high_performance
+---
+<!-- 내부 workflow 전용. 사용자 공개 스킬로 등록하지 않는다. -->
+
+# interface-section-writer
+
+One fresh helper writes one section of the `interface` stage. The stage worker only coordinates; it does not read section GUIDEs or whole design documents.
+
+## Input
+
+The prompt names `workspace_root`, `execution_id` and `section` (`tactical-technology`, `tactical-ui`, `tactical-api` or `tactical-data`). Harness adds an `<interface-section-assignment>` block: GUIDE and references per section, the target document (canonical and draft path), stage feedback with any change note or delta file, upstream input refs, and earlier sections' document paths with short summaries. Anything else you need, read from the workspace.
+
+## Do
+
+1. Read your section's GUIDE and its references; do that section's work at the [design granularity](../tactical-contract-review/references/design-granularity.md). Read an earlier section's document only where your section depends on it. A frontend handoff that tactical-ui records stays the input of the later sections.
+2. Continue from the existing document, never start over. If feedback has `Upstream documents changed since your previous completion`, use its listed old and new sections and ids first, verify the affected rows and their dependencies, and keep verified unaffected rows. If it says `Upstream document scope is incomplete`, re-read the upstream documents and check every dependent part.
+3. Run the section self-check ([rule](../discover/GUIDE.md#how-this-stage-runs)). A finding owned by an earlier section of the interface stage, or by tactical-design, is not yours to fix: report it.
+4. Run the reuse check for every port, class, method or path your document calls existing/reused/extended: search the code once per name (`rg`), read the match. An absent name or different signature is rewritten as new (which AS or ticket creates it, and where).
+5. Write only your section's document, at the draft path when the assignment gives one (and `.harness/agents/EXEC.md` for tactical-technology where its GUIDE says so). Do not start other helpers.
+
+## Reply
+
+One JSON object, at most 2 KB, nothing else:
+
+`{"section":"tactical-ui","status":"done|blocked","document":"docs/implementation/<id>/ui.md","summary":"<= 600 chars","findings":[{"owner_stage":"tactical-technology|tactical-design","gap":"..."}],"names_checked":["name: result"]}`
+
+`document` is the canonical relative path. `findings` is empty when there is none.

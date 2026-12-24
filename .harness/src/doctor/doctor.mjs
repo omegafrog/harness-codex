@@ -118,6 +118,8 @@ async function inspectExecutionAssets(root, diagnostics, sourceCheckout) {
     '.codex/agents/plan_ticket_reviewer.toml',
     '.harness/internal-skills/design-consistency-review/GUIDE.md',
     '.codex/agents/design_consistency_reviewer.toml',
+    '.codex/agents/interface_section_writer.toml',
+    '.harness/internal-skills/interface-section-writer/GUIDE.md',
     '.codex/agents/requirements_gap_reviewer.toml',
     ...['discover', 'requirements'].map((name) => `.harness/internal-skills/${name}/GUIDE.md`),
     '.harness/internal-skills/requirements-fix/references/template.md',

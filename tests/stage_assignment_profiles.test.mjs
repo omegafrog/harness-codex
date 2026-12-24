@@ -317,7 +317,7 @@ test('every role the fresh-agent hook binds gets the hook binding from the helpe
   const root = await scratch(t), plain = await scratch(t);
   await mkdir(join(root, '.io'), { recursive: true });
   await writeFile(join(root, '.io/worktree.json'), '{}');
-  for (const dir of [root, plain]) for (const [skill, tier] of Object.entries({ 'code-research': 'low', 'stakeholder-persona': 'low', 'requirements-gap-review': 'low', 'tactical-contract-review': 'high', 'design-consistency-review': 'high', 'plan-review': 'low', 'invariant-boundary-decision': 'high' })) {
+  for (const dir of [root, plain]) for (const [skill, tier] of Object.entries({ 'code-research': 'low', 'interface-section-writer': 'high', 'stakeholder-persona': 'low', 'requirements-gap-review': 'low', 'tactical-contract-review': 'high', 'design-consistency-review': 'high', 'plan-review': 'low', 'invariant-boundary-decision': 'high' })) {
     await mkdir(join(dir, `.harness/internal-skills/${skill}`), { recursive: true });
     await writeFile(join(dir, `.harness/internal-skills/${skill}/GUIDE.md`), `---\nmodel_tier: ${tier}_performance\n---\n# x\n`);
   }
@@ -325,7 +325,7 @@ test('every role the fresh-agent hook binds gets the hook binding from the helpe
   for (const dir of [root, plain]) await writeFile(join(dir, '.harness/harness.yaml'), config);
   const worker = { provider: 'codex', model: 'worker-m', reasoning_effort: 'xhigh' };
   const roles = Object.entries(HELPER_SKILLS);
-  assert.equal(roles.length, 8);
+  assert.equal(roles.length, 9);
   for (const [agent_type, skill] of roles) {
     const hook = helperBinding(agent_type, root);
     const own = await resolveSkillBinding({ root: plain, skill, executionProvider: 'codex', workflowBinding: worker, helper: true });

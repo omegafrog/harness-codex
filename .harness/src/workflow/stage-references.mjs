@@ -31,7 +31,8 @@ export const STAGE_REFERENCES = {
   'tactical-technology': [{ path: `${SKILLS}/tactical-technology/references/template.md` }],
   'tactical-api': [{ path: `${SKILLS}/tactical-api/references/template.md` }],
   'tactical-data': [{ path: `${SKILLS}/tactical-data/references/template.md` }],
-  interface: ['tactical-technology', 'tactical-api', 'tactical-data'].map((name) => ({ path: `${SKILLS}/${name}/references/template.md` })),
+  // The section writers get the section templates (interface_section_writer); the coordinator does not read them.
+  interface: [],
 };
 
 const headingOf = (line) => { const match = /^(#{1,6})[ \t]+\S/.exec(line); return match ? match[1].length : 0; };

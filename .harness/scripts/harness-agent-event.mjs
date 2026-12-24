@@ -235,6 +235,25 @@ try {
       if (start) Object.assign(record, (({ complete, undecided }) => ({ decision_complete: complete, undecided }))(decisionResultCheck(finalMessage(event), start)));
     } catch {}
   }
+  if (event.agent_type === 'interface_section_writer' && (event.hook_event_name === 'SubagentStart' || event.hook_event_name === 'SubagentStop')) {
+    // Harness hands the section writer its documents, feedback and earlier sections' outputs; the prompt only names the section. Never breaks the hook.
+    try {
+      const root = typeof event.cwd === 'string' ? event.cwd : process.cwd();
+      const mod = await import('../../.harness/src/workflow/interface-section-assignment.mjs');
+      if (event.hook_event_name === 'SubagentStop') Object.assign(record, mod.sectionReplyCheck(finalMessage(event)));
+      else {
+        const { findExecutionInput, planSetIdOf } = await import('../../.harness/src/workflow/execution-input.mjs');
+        const { input } = await findExecutionInput(root, executionId);
+        const planSetId = await planSetIdOf(input);
+        if (planSetId) {
+          const events = (await readFile(path, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((line) => { try { return JSON.parse(line); } catch { return null; } }).filter(Boolean);
+          const assignment = mod.interfaceSectionAssignment({ planSetId, input, events, executionId, root });
+          record.interface_sections = assignment.sections.map((s) => s.section);
+          reviewerContext = mod.interfaceSectionAssignmentText(assignment);
+        }
+      }
+    } catch (error) { record.interface_section_error = String(error?.message || error).slice(0, 300); }
+  }
   if (event.agent_type === 'plan_ticket_reviewer' && event.hook_event_name === 'SubagentStart') {
     // Harness hands the ticket reviewer its share of the pending tickets. Never breaks the hook.
     try {

@@ -1,0 +1,47 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { FRESH_AGENT_TYPES, HELPER_SKILLS } from '../.harness/scripts/harness-fresh-agent.mjs';
+import { interfaceSectionAssignment, interfaceSectionAssignmentText, sectionReplyCheck } from '../.harness/src/workflow/interface-section-assignment.mjs';
+import { referenceBlocks } from '../.harness/src/workflow/stage-references.mjs';
+
+const url = (p) => new URL(`../${p}`, import.meta.url);
+
+test('interface_section_writer is wired as a fresh high-performance helper', () => {
+  assert.ok(FRESH_AGENT_TYPES.includes('interface_section_writer'));
+  assert.equal(HELPER_SKILLS.interface_section_writer, 'interface-section-writer');
+  assert.match(readFileSync(url('.harness/internal-skills/interface-section-writer/GUIDE.md'), 'utf8'), /model_tier: high_performance/);
+  assert.ok(existsSync(url('.codex/agents/interface_section_writer.toml')));
+  assert.match(readFileSync(url('.claude/harness/scripts/harness-agent-admission.mjs'), 'utf8'), /interface_section_writer: 'interface-section-writer'/);
+  assert.match(readFileSync(url('.harness/src/doctor/doctor.mjs'), 'utf8'), /agents\/interface_section_writer\.toml/);
+  assert.match(readFileSync(url('.harness/src/workflow/execution-audit.mjs'), 'utf8'), /interface_section_writer/);
+});
+
+test('the injected assignment carries documents, feedback and earlier summaries; replies are validated', () => {
+  const events = [{ event: 'SubagentStop', agent_type: 'interface_section_writer', section_result: { section: 'tactical-technology', document: 'docs/implementation/p1/technology.md', summary: 'stack fixed' } }];
+  const a = interfaceSectionAssignment({ planSetId: 'p1', executionId: 'e1', input: { feedback_path: 'runtime/executions/e1/feedback.json', context: { document_draft_root: '/d' } }, events });
+  const text = interfaceSectionAssignmentText(a);
+  assert.match(text, /tactical-api: GUIDE .*tactical-api\/GUIDE\.md.*docs\/implementation\/p1\/api\.md; draft \/d\/docs\/implementation\/p1\/api\.md/);
+  assert.match(text, /feedback.json/);
+  assert.match(text, /tactical-technology: docs\/implementation\/p1\/technology\.md - stack fixed/);
+  assert.equal(sectionReplyCheck('{"section":"tactical-ui","status":"done","document":"docs/implementation/p1/ui.md","summary":"s"}').section_reply_ok, true);
+  assert.equal(sectionReplyCheck('not json').section_reply_ok, false);
+  assert.equal(sectionReplyCheck('{"section":"other","status":"done","document":"x"}').section_reply_ok, false);
+});
+
+test('the coordinator no longer gets the section templates inlined', async () => {
+  const blocks = await referenceBlocks(new URL('..', import.meta.url).pathname, 'interface');
+  assert.doesNotMatch(JSON.stringify(blocks), /tactical-api\/references\/template/);
+});
+
+test('without a feedback_path in the input, the execution feedback file is found under the session directory', async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const root = mkdtempSync(join(tmpdir(), 'isw-'));
+  mkdirSync(join(root, '.io/runtime/executions/interface-e2'), { recursive: true });
+  writeFileSync(join(root, '.io/runtime/executions/interface-e2/feedback.json'), '{"feedback":"x"}');
+  const a = interfaceSectionAssignment({ planSetId: 'p1', executionId: 'interface-e2', root, input: { workspace_root: root, context: {} } });
+  assert.equal(a.feedback_path, join(root, '.io/runtime/executions/interface-e2/feedback.json'));
+  assert.equal(interfaceSectionAssignment({ planSetId: 'p1', executionId: 'interface-e3', root, input: { context: {} } }).feedback_path, null);
+});

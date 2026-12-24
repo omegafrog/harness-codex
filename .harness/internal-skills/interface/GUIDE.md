@@ -13,32 +13,16 @@ The interface flow (ADR-016 D3c), after tactical-design. It does the work of the
 
 ## How this stage runs
 
-Run the sections below in order in one execution: `tactical-technology`, `tactical-ui`, `tactical-api`, `tactical-data`. Each section names the old stage whose work it does; read "this stage" in a section as that section and "the next stage" as the next section. Documents already written (also by an earlier execution of this stage) are input: continue from them, never start over.
+You coordinate; each section runs in its own fresh `interface_section_writer` helper so no single context holds all four. Start one writer per section, in order, each waiting for the previous: `tactical-technology`, `tactical-ui`, `tactical-api`, `tactical-data`. The prompt carries only `workspace_root`, `execution_id` and the section name; Harness injects the section GUIDE, references, target document, feedback (including any change note or delta file), upstream refs and earlier sections' outputs. Do not read the section GUIDEs or whole design documents yourself. Documents already written (also by an earlier execution of this stage) are input: the writer continues from them.
 
-After each section, follow the [section self-check rule](../discover/GUIDE.md#how-this-stage-runs). A finding whose `owner_stage` names an earlier section of this stage is yours to fix now; one naming a tactical-design section is returned as `owner_stage: tactical-design`. The finish runs the design-freeze check and every section's checks again on the whole document set, then delegates to `tactical_contract_reviewer` and `design_consistency_reviewer` as the `tactical-data` section says.
+Each writer replies with one short JSON ([contract](../interface-section-writer/GUIDE.md)). A finding whose `owner_stage` names an earlier section of this stage: start a fresh writer for that section with the finding in the prompt, then rerun the later sections that depend on it. One naming a tactical-design section is returned as `owner_stage: tactical-design`.
 
-When feedback contains `Upstream documents changed since your previous completion`, start from the existing four documents. Use the listed old and new sections (including deletions) and ids to find affected rows and verify their dependencies. Preserve verified unaffected rows. If feedback says `Upstream document scope is incomplete`, or the hint does not establish the full impact, re-read the relevant upstream documents and check every dependent section before editing. Finish still checks the whole set.
+When feedback contains `Upstream documents changed since your previous completion` or `Upstream document scope is incomplete`, the writers handle it from the feedback; pass the feedback path in each prompt.
 
-Before returning, run the reuse check for every section: collect each port, class, method or path the four documents call existing/reused/extended, search the code for each once (`rg`) and read the match. A name that is absent or has a different signature is rewritten as new (which AS or ticket creates it, and where); a match is checked against the designed call. List the names checked and the result in the summary, one line each.
+After the last writer, run the design-freeze check and delegate to `tactical_contract_reviewer` and `design_consistency_reviewer` as the old `tactical-data` stage did (the writers do not review). Then answer every row of the assignment's `<checklist>` block ([checklist](../tactical-contract-review/references/checklist.md)); nothing outside it sends work back.
+
+Reuse check: list the names the writers report as checked, with the result, one line each, in the summary.
 
 All sections' results go in the same single result.
 
-## Section `tactical-technology`
-
-Do the work of [tactical-technology](../tactical-technology/GUIDE.md) with its [references](../tactical-technology/references/).
-
-## Section `tactical-ui`
-
-Do the work of [tactical-ui](../tactical-ui/GUIDE.md) with its [references](../tactical-ui/references/). A frontend handoff it records stays the input of the later sections.
-
-## Section `tactical-api`
-
-Do the work of [tactical-api](../tactical-api/GUIDE.md) with its [references](../tactical-api/references/).
-
-## Section `tactical-data`
-
-Do the work of [tactical-data](../tactical-data/GUIDE.md) with its [references](../tactical-data/references/), including the reviews it requests before completion.
-
-These sections stay at the [design granularity](../tactical-contract-review/references/design-granularity.md).
-
-Before returning, answer every row of the assignment's `<checklist>` block ([checklist](../tactical-contract-review/references/checklist.md)) across all three sections; nothing outside it sends work back.
+These sections stay at the [design granularity](../tactical-contract-review/references/design-granularity.md). Section GUIDEs, for the writers: [tactical-technology](../tactical-technology/GUIDE.md), [tactical-ui](../tactical-ui/GUIDE.md), [tactical-api](../tactical-api/GUIDE.md), [tactical-data](../tactical-data/GUIDE.md).

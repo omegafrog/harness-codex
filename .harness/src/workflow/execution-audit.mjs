@@ -24,7 +24,7 @@ const FRESH_AGENT_TYPES = new Set([
   'implementation_agent', 'invariant_boundary_decider', 'knowledge_claim_extractor', 'knowledge_principle_reviewer',
   'knowledge_principle_synthesizer', 'knowledge_source_researcher', 'plan_reviewer', 'plan_ticket_reviewer', 'pr_author', 'requirements_gap_reviewer',
   'spec_adversarial_reviewer', 'spec_reviewer', 'stakeholder_persona', 'standards_reviewer',
-  'tactical_contract_reviewer', 'design_consistency_reviewer', 'tactical_designer', 'tactical_implementation_agent', 'ticket_implementer', 'to_ticket', 'workflow_stage', 'workflow_stage_solo',
+  'tactical_contract_reviewer', 'design_consistency_reviewer', 'interface_section_writer', 'tactical_designer', 'tactical_implementation_agent', 'ticket_implementer', 'to_ticket', 'workflow_stage', 'workflow_stage_solo',
 ]);
 
 const codexHome = () => resolve(process.env.CODEX_HOME || join(homedir(), '.codex'));
