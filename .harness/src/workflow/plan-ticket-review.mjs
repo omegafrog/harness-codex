@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { sessionOutputPath } from './session-output.mjs';
 import { normalizeQuoteText } from './design-consistency-sweep.mjs';
+import { createdText, implementedTicketFacts } from './implemented-tickets.mjs';
 import { ticketCarry } from './plan-ticket-carry.mjs';
 import { documentLocations, locationsText, LOCATIONS_INSTRUCTION } from './id-locations.mjs';
 import { LEGACY_TACTICAL_DESIGN_DOCUMENT, TACTICAL_DESIGN_DOCUMENT } from './worktree-stages.mjs';
@@ -150,6 +151,10 @@ export async function planTicketAssignment({ root, snapshot, shard }) {
     const earlier = earlierFindingsOf(await readResult(root, snapshot.plan_set_id, ticket.id));
     if (earlier.length) ticket.earlier_findings = earlier.map((f) => ({ severity: f.severity, description: clip(f.description, 600), evidence: clip(f.evidence, 300) }));
   }
+  for (const fact of implementedTicketFacts({ root, planSetId: snapshot.plan_set_id, ticketIds: tickets.map((t) => t.id) })) {
+    const ticket = tickets.find((t) => t.id === fact.ticket);
+    if (ticket) ticket.implemented = { commits: fact.commits, created: fact.created };
+  }
   const cited = [...new Set(tickets.flatMap((ticket) => ticket.content.match(CITED_ID) || []))].sort(byId);
   const base = `docs/specs/${snapshot.plan_set_id}`;
   const tactical = snapshot.design_paths.find((path) => [TACTICAL_DESIGN_DOCUMENT, LEGACY_TACTICAL_DESIGN_DOCUMENT].some((name) => path === `${base}/${name}`));
@@ -162,6 +167,7 @@ export async function planTicketAssignment({ root, snapshot, shard }) {
 
 export function planTicketAssignmentText(assignment, path) {
   const tickets = assignment.tickets.map((ticket) => `--- ticket ${ticket.id} (${ticket.path}) ---\n${ticket.content}`
+    + (ticket.implemented ? `\nAlready implemented in this workflow (commits ${ticket.implemented.commits.join(', ')}), which created: ${createdText(ticket.implemented.created)}. These files exist because of that implementation: check that the ticket describes them as existing code to keep or extend, and do not report their existence as a conflict.` : '')
     + (ticket.earlier_findings?.length ? `\nEarlier blocking findings on ${ticket.id}, claims of another reviewer and not facts: check each against the current ticket and documents, report it again only if it still holds, with evidence; also do the normal review.\n${ticket.earlier_findings.map((f) => `  - [${f.severity}] ${f.description}${f.evidence ? ` (evidence: ${f.evidence})` : ''}`).join('\n')}` : '')).join('\n');
   return `Harness assignment for this plan_ticket_reviewer (it completes the caller's prompt). Rules: ${assignment.guide}, section "Ticket review (plan_ticket_reviewer)".\n`
     + `Review only these tickets of plan set ${assignment.plan_set_id} (share ${assignment.shard} of ${assignment.shard_count}; other shares go to other reviewers); an identical copy is saved at ${path} for Harness: do not read it, everything is here.\n`

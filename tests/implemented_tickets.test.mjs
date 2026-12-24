@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import test from 'node:test';
+import { createdText, implementedTicketFacts, implementedTicketsNote } from '../.harness/src/workflow/implemented-tickets.mjs';
+import { planTicketAssignment, planTicketAssignmentText } from '../.harness/src/workflow/plan-ticket-review.mjs';
+
+test('implemented ticket facts reach the reviewer assignment', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'impl-'));
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
+  const put = (path, text = 'x') => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };
+  git('init', '-q'); git('config', 'user.email', 'a@b.c'); git('config', 'user.name', 'a');
+  put('a.sql'); put('b.sql'); put('gone.sql'); git('add', '.'); git('commit', '-qm', 'tactical-code: demo/T-1');
+  put('c.java'); put('src/d/e.java'); put('a.sql', 'changed'); git('add', '.'); git('commit', '-qm', 'tactical-code: demo/T-1,T-2');
+  rmSync(join(root, 'gone.sql'));
+  put('l.java'); put('.io/runtime/tickets/demo/T-3.json', JSON.stringify({ ticket: 'T-3', status: 'completed', landed_paths: ['l.java', 'missing.java'] }));
+  const facts = implementedTicketFacts({ root, planSetId: 'demo' });
+  assert.deepEqual(facts.map((f) => f.ticket), ['T-1', 'T-2'], 'a ledger alone names no created file');
+  assert.deepEqual(facts[0].created, { './': ['a.sql', 'b.sql', 'c.java'], 'src/d/': ['e.java'] }, 'created files only, deleted ones dropped');
+  assert.equal(facts[0].commits.length, 2);
+  assert.deepEqual(facts[1].created, { './': ['c.java'], 'src/d/': ['e.java'] });
+  assert.equal(createdText(facts[1].created), './{c.java}; src/d/{e.java}');
+  assert.deepEqual(implementedTicketFacts({ root, planSetId: 'demo', ticketIds: ['T-9'] }), []);
+  assert.match(implementedTicketsNote, /never as new files/);
+  const snapshot = { plan_set_id: 'demo', design_paths: [], plans: ['T-1', 'T-4'].map((id) => ({ id, path: `docs/plans/demo/${id}.md`, body: 'body' })) };
+  const assignment = await planTicketAssignment({ root, snapshot, shard: { ids: ['T-1', 'T-4'], number: 1, count: 1 } });
+  const text = planTicketAssignmentText(assignment, '/tmp/x');
+  assert.equal(text.match(/Already implemented in this workflow/g).length, 1);
+  assert.ok(text.includes(`(commits ${facts[0].commits.join(', ')}), which created: ./{a.sql, b.sql, c.java}; src/d/{e.java}. These files exist because of that implementation`), text);
+});

@@ -184,17 +184,26 @@ export async function recordTicketFinish({ root, planSetId, input, raw, executio
   return decisions;
 }
 
-// Files of the ticket's earlier implementation commits (`tactical-code: <plan set>/<ticket>[,<ticket>]`).
-export function committedPaths({ root, planSetId, ticketId }) {
+// Earlier implementation commits (`tactical-code: <plan set>/<ticket>[,<ticket>]`): [{ sha, tickets, files }].
+// added: only the files each commit created.
+export function tacticalCommits({ root, planSetId, added = false }) {
   try {
     const prefix = `tactical-code: ${planSetId}/`;
-    const paths = new Set();
-    for (const entry of git(root, ['log', '--name-only', '--format=%x01%s', '--fixed-strings', `--grep=${prefix}`]).split('\x01').filter(Boolean)) {
-      const [subject, ...files] = entry.split('\n').filter(Boolean);
-      if (subject.startsWith(prefix) && subject.slice(prefix.length).split(',').map((id) => id.trim()).includes(ticketId)) for (const file of files) paths.add(file);
+    const commits = [];
+    for (const entry of git(root, ['log', '--name-only', ...(added ? ['--diff-filter=A'] : []), '--format=%x01%h%x02%s', '--fixed-strings', `--grep=${prefix}`]).split('\x01').filter(Boolean)) {
+      const [head, ...files] = entry.split('\n').filter(Boolean);
+      const [sha, subject = ''] = head.split('\x02');
+      if (subject.startsWith(prefix)) commits.push({ sha, tickets: subject.slice(prefix.length).split(',').map((id) => id.trim()), files });
     }
-    return [...paths];
+    return commits;
   } catch { return []; }
+}
+
+// Files of the ticket's earlier implementation commits.
+export function committedPaths({ root, planSetId, ticketId }) {
+  const paths = new Set();
+  for (const commit of tacticalCommits({ root, planSetId })) if (commit.tickets.includes(ticketId)) for (const file of commit.files) paths.add(file);
+  return [...paths];
 }
 
 function statusPaths(cwd, scope = null) {

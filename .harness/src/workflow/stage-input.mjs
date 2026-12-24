@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { createdText, implementedTicketFacts, implementedTicketsNote } from './implemented-tickets.mjs';
 import { recheckRequirementsBeforeApproval } from './requirements-document-gate.mjs';
 import { copyFile, lstat, mkdir, readFile, realpath, rename, rm, readdir, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -1112,6 +1113,10 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     if (addendum?.plan_set_id && (!plan_set_id || addendum.plan_set_id === plan_set_id)) input.context.e2e_addendum = { plan_set_id: addendum.plan_set_id, existing_ticket_ids: addendum.existing_ticket_ids, base_ref: addendum.base_ref };
     const designFollowups = await collectDesignFollowups({ root, session: taskSession, state });
     if (designFollowups.length) input.context.design_followups = designFollowups;
+    if (plan_set_id) {
+      const tickets = implementedTicketFacts({ root, planSetId: plan_set_id });
+      if (tickets.length) input.context.implemented_tickets = { note: implementedTicketsNote, tickets: tickets.map(({ ticket, commits, created }) => ({ ticket, commits, created: createdText(created) })) };
+    }
   }
   if (frontendDesignHandoff) input.context.frontend_direction_approval = tacticalUiDirectionRecorded
     ? { answer: approvalAnswer, source: { stage_id: 'interface', execution_id: tacticalUiFlowDecision.execution_id, question_id: tacticalUiFlowDecision.question_id } }
