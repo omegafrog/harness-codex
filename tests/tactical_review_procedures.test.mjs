@@ -1,0 +1,68 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { checkReview, callerLabels } from '../.harness/src/workflow/tactical-contract-review.mjs';
+
+const start = (extra = {}) => ({ event: 'SubagentStart', agent_id: 'a', session_id: 's', contract_snapshot: 'x', required_ids: ['AS-19', 'AS-20'], requirement_ids: [], known_requirement_ids: [], checked_evidence: true, checked_paths: true, checked_procedures: true, unchangeable_ids: [], ...extra });
+const entry = (id, extra = {}) => ({ id, result: 'ok', paths: ['a.py'], evidence: 'a.py:1', flow: [{ value: 'settings', from: 'step 1' }], ...extra });
+const finding = (summary, extra = {}) => ({ category: 'blocking', owner_stage: 'tactical-design', summary, evidence: 'e', rationale: 'r', ...extra });
+const run = (review, s = start(), mode = 'interface') => checkReview({ start: s, stop: { session_id: 's', provenance_verified: true, contract_snapshot: 'x', result: JSON.stringify({ traces: [], ...review }) }, ledger: true, mode });
+
+test('valid flow and calls pass', () => {
+  const r = run({ verdict: 'pass', findings: [], checked: [entry('AS-19', { calls: [{ at: 'D1:4 AS-20', match: 'yes' }] }), entry('AS-20')] }, start({ caller_labels: { 'AS-19': ['D1:4 AS-20'] } }));
+  assert.equal(r.problem, undefined);
+});
+
+test('missing or malformed flow on an AS entry is invalid', () => {
+  const { flow, ...bare } = entry('AS-19');
+  assert.match(run({ verdict: 'pass', findings: [], checked: [bare, entry('AS-20')] }).problem, /AS-19 needs a non-empty flow/);
+  assert.match(run({ verdict: 'pass', findings: [], checked: [entry('AS-19', { flow: [] }), entry('AS-20')] }).problem, /non-empty flow/);
+  assert.match(run({ verdict: 'pass', findings: [], checked: [entry('AS-19', { flow: [{ value: 'x', from: 'somewhere' }] }), entry('AS-20')] }).problem, /invalid flow item/);
+});
+
+test('ok with from none is invalid and gap needs a [C-FLOW] finding naming the id', () => {
+  const none = { flow: [{ value: 'target ServiceSettings', from: 'none' }] };
+  assert.match(run({ verdict: 'pass', findings: [], checked: [entry('AS-19', none), entry('AS-20')] }).problem, /marked ok but a flow value has from "none"/);
+  assert.match(run({ verdict: 'revise', findings: [finding('unrelated problem')], checked: [entry('AS-19', { ...none, result: 'gap' }), entry('AS-20')] }).problem, /no blocking finding/);
+  const ok = run({ verdict: 'revise', findings: [finding('[C-FLOW] AS-19 reads ServiceSettings no one produces')], checked: [entry('AS-19', { ...none, result: 'gap' }), entry('AS-20')] });
+  assert.equal(ok.problem, undefined);
+  assert.equal(ok.unresolvedFindings.length, 1);
+});
+
+test('blocking [C-FLOW] without a none record is downgraded to nonblocking', () => {
+  const r = run({ verdict: 'revise', findings: [finding('[C-FLOW] AS-19 settings missing')], checked: [entry('AS-19'), entry('AS-20')] });
+  assert.equal(r.problem, undefined);
+  assert.equal(r.review.verdict, 'pass');
+  assert.equal(r.review.findings[0].category, 'nonblocking');
+  assert.match(r.review.findings[0].rationale, /no procedure record/);
+});
+
+test('calls must cover every caller label; no needs a [C-CALL] finding and cannot be ok', () => {
+  const s = start({ caller_labels: { 'AS-19': ['D1:4 AS-20', 'D1:9 AS-21'] } });
+  assert.match(run({ verdict: 'pass', findings: [], checked: [entry('AS-19'), entry('AS-20')] }, s).problem, /needs calls/);
+  assert.match(run({ verdict: 'pass', findings: [], checked: [entry('AS-19', { calls: [{ at: 'D1:4 AS-20', match: 'yes' }] }), entry('AS-20')] }, s).problem, /do not cover D1:9 AS-21/);
+  const no = [{ at: 'D1:4 AS-20', match: 'no: passes id not name' }, { at: 'D1:9 AS-21', match: 'yes' }];
+  assert.match(run({ verdict: 'pass', findings: [], checked: [entry('AS-19', { calls: no }), entry('AS-20')] }, s).problem, /marked ok but a call has match "no"/);
+  assert.match(run({ verdict: 'revise', findings: [finding('unrelated problem')], checked: [entry('AS-19', { calls: no, result: 'gap' }), entry('AS-20')] }, s).problem, /no blocking finding/);
+  assert.equal(run({ verdict: 'revise', findings: [finding('[C-CALL] AS-19 receives id, not name')], checked: [entry('AS-19', { calls: no, result: 'gap' }), entry('AS-20')] }, s).problem, undefined);
+});
+
+test('unchanged entries are exempt', () => {
+  const r = run({ verdict: 'pass', findings: [], checked: [{ id: 'AS-19', result: 'unchanged', paths: [], evidence: 'same' }, entry('AS-20')] }, start({ scope_mode: 'incremental', unchangeable_ids: ['AS-19'] }));
+  assert.equal(r.problem, undefined);
+});
+
+test('interface blocking on a tactical-design owner naming only design-passed unchanged ids is downgraded', () => {
+  const s = start({ design_passed_ids: ['AS-19'] });
+  const checked = [entry('AS-19'), entry('AS-20')];
+  const r = run({ verdict: 'revise', findings: [finding('AS-19 contradicts the port', { evidence: 'AS-19 row' })], checked }, s, 'interface');
+  assert.equal(r.review.findings[0].category, 'nonblocking');
+  assert.match(r.review.findings[0].rationale, /passed tactical-design review, unchanged/);
+  const kept = run({ verdict: 'revise', findings: [finding('AS-19 contradicts the port'), finding('AS-19 vs interface doc', { owner_stage: 'interface' })], checked: [entry('AS-19', { result: 'gap' }), entry('AS-20')] }, s, 'interface');
+  assert.equal(kept.review.findings[1].category, 'blocking');
+  const other = run({ verdict: 'revise', findings: [finding('AS-20 broken')], checked: [entry('AS-19'), entry('AS-20', { result: 'gap' })] }, s, 'interface');
+  assert.equal(other.review.findings[0].category, 'blocking');
+});
+
+test('callerLabels matches the assignment labels', () => {
+  assert.deepEqual(callerLabels({ 'AS-19': [{ path: '/a', line: 4, caller_id: 'AS-20' }, { path: '/b', line: 2, caller_id: 'P1' }] }), { 'AS-19': ['D1:4 AS-20', 'D2:2 P1'] });
+});

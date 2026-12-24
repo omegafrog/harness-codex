@@ -632,7 +632,7 @@ export async function assignmentDigests({ root, planSetId, executionId, assignme
 
 // The latest valid result of every id and requirement trace from reviewer stops of snapshots other than `snapshot`,
 // across every execution (current included), oldest first. Each keeps the digests its start recorded.
-async function priorReviewResults({ root, snapshot, ledger, mode }) {
+async function priorReviewResults({ root, snapshot, ledger, mode, onlyMode = null }) {
   const base = sessionOutputPath(root, 'runtime/executions', { create: false });
   const pairs = [];
   for (const name of await readdir(base).catch(() => [])) {
@@ -641,7 +641,7 @@ async function priorReviewResults({ root, snapshot, ledger, mode }) {
     events.forEach((stop, index) => {
       if (stop.event !== 'SubagentStop' || stop.contract_snapshot === snapshot) return;
       const start = events.slice(0, index).findLast((e) => e.event === 'SubagentStart' && e.agent_id === stop.agent_id);
-      if (start?.id_digests && typeof start.id_digests === 'object' && start.checked_evidence === true) pairs.push({ start, stop, order: pairs.length });
+      if (start?.id_digests && typeof start.id_digests === 'object' && start.checked_evidence === true && (!onlyMode || start.review_mode === onlyMode)) pairs.push({ start, stop, order: pairs.length });
     });
   }
   pairs.sort((a, b) => String(a.stop.recorded_at || '').localeCompare(String(b.stop.recorded_at || '')) || a.order - b.order);
@@ -756,7 +756,87 @@ export async function claimReviewShard({ session, executionId, snapshot, agentId
 
 // The one validation of a reviewer result, shared by the finish gate and the record written when the reviewer stops.
 // Returns the parsed review, or `problem` with its `reason`. Snapshot freshness is checked by the gate only.
-function checkReview({ start, stop, ledger, mode }) {
+const AS_ID = /^AS-\d+$/;
+const FLOW_FROM = /^(?:input|none|step \d+|[^\s:]+:\d+)$/;
+const idsIn = (text) => String(text || '').match(/\b[A-Z]{2,}-\d+\b/g) || [];
+const tagged = (finding, tag) => String(finding?.summary || '').trimStart().startsWith(`[${tag}]`);
+const flowNone = (entry) => Array.isArray(entry?.flow) && entry.flow.some((item) => item?.from === 'none');
+const callsNo = (entry) => Array.isArray(entry?.calls) && entry.calls.some((item) => typeof item?.match === 'string' && item.match.startsWith('no'));
+
+// Procedure records for C-FLOW (AS flow) and C-CALL (caller coverage); returns a message or null. Unchanged entries are exempt.
+function procedureProblem(review, start) {
+  if (!Array.isArray(review.checked)) return null;
+  const labels = start.caller_labels && typeof start.caller_labels === 'object' ? start.caller_labels : {};
+  const blocking = (tag, id) => review.findings.some((f) => findingCategory(f) === 'blocking' && tagged(f, tag) && String(f.summary).includes(id));
+  for (const entry of review.checked) {
+    if (!entry || entry.result === 'unchanged') continue;
+    if (AS_ID.test(entry.id)) {
+      const flow = entry.flow;
+      if (!Array.isArray(flow) || !flow.length) return `${entry.id} needs a non-empty flow: [{value, from}] listing every value its steps use or return and where it is produced (C-FLOW).`;
+      const badItem = flow.find((item) => !item || Object.keys(item).sort().join(',') !== 'from,value' || typeof item.value !== 'string' || !item.value.trim() || typeof item.from !== 'string' || !FLOW_FROM.test(item.from));
+      if (badItem) return `${entry.id} has an invalid flow item ${JSON.stringify(badItem)}; from is "input", "step <n>", "<path>:<line>" or "none".`;
+      if (flowNone(entry)) {
+        if (entry.result === 'ok') return `${entry.id} is marked ok but a flow value has from "none"; mark it gap with a blocking "[C-FLOW]" finding naming ${entry.id}.`;
+        if (!blocking('C-FLOW', entry.id)) return `${entry.id} has a flow value from "none" but no blocking finding whose summary starts "[C-FLOW]" and names ${entry.id}.`;
+      }
+    }
+    const want = Array.isArray(labels[entry.id]) ? labels[entry.id] : [];
+    if (want.length) {
+      const calls = entry.calls;
+      if (!Array.isArray(calls)) return `${entry.id} needs calls: [{at, match}] covering ${want.join(', ')} (C-CALL).`;
+      const bad = calls.find((item) => !item || Object.keys(item).sort().join(',') !== 'at,match' || typeof item.at !== 'string' || typeof item.match !== 'string' || !(item.match === 'yes' || /^no: \S/.test(item.match)));
+      if (bad) return `${entry.id} has an invalid calls item ${JSON.stringify(bad)}; match is "yes" or "no: <what differs>".`;
+      const missing = want.filter((label) => !calls.some((item) => item.at === label));
+      if (missing.length) return `${entry.id} calls do not cover ${missing.join(', ')}.`;
+      if (callsNo(entry)) {
+        if (entry.result === 'ok') return `${entry.id} is marked ok but a call has match "no"; mark it gap with a blocking "[C-CALL]" finding naming ${entry.id}.`;
+        if (!blocking('C-CALL', entry.id)) return `${entry.id} has a call with match "no" but no blocking finding whose summary starts "[C-CALL]" and names ${entry.id}.`;
+      }
+    }
+  }
+  return null;
+}
+
+// A blocking finding is only a verdict through a procedure record; one judgment per row that passed design review unchanged.
+function downgradeProcedures(review, start, mode) {
+  if (!Array.isArray(review.findings)) return review;
+  const checked = Array.isArray(review.checked) ? review.checked : [];
+  const recorded = (tag, summary) => checked.some((entry) => entry && String(summary).includes(entry.id) && (tag === 'C-FLOW' ? flowNone(entry) : callsNo(entry)));
+  const passed = new Set(mode === 'interface' && Array.isArray(start.design_passed_ids) ? start.design_passed_ids : []);
+  let changed = false;
+  const findings = review.findings.map((finding) => {
+    if (findingCategory(finding) !== 'blocking') return finding;
+    const note = (text) => { changed = true; return { ...finding, category: 'nonblocking', rationale: `${finding.rationale} (${text})` }; };
+    for (const tag of ['C-FLOW', 'C-CALL']) if (tagged(finding, tag) && !recorded(tag, finding.summary)) return note('no procedure record');
+    if (canonicalStageId(finding.owner_stage) === 'tactical-design') {
+      const ids = [...new Set(idsIn(`${finding.summary} ${finding.evidence}`))];
+      if (ids.length && ids.every((id) => passed.has(id))) return note('passed tactical-design review, unchanged');
+    }
+    return finding;
+  });
+  if (!changed) return review;
+  const next = { ...review, findings };
+  const open = findings.some((f) => findingCategory(f) !== 'nonblocking');
+  if (!open && review.verdict === 'revise' && !checked.some((e) => e?.result === 'gap' || e?.result === 'unverified')) next.verdict = 'pass';
+  return next;
+}
+
+// Ids of `ids` that passed an earlier design-mode review and whose design digest is unchanged now.
+export async function designPassedIds({ root, snapshot, ledger, ids, digests }) {
+  try {
+    const { byId } = await priorReviewResults({ root, snapshot, ledger, mode: 'design', onlyMode: 'design' });
+    return ids.filter((id) => { const prior = byId.get(id); return prior?.entry.result === 'ok' && digests?.[id] && prior.start.id_digests[id] === digests[id]; });
+  } catch { return []; }
+}
+
+// Exact caller labels per id ("D1:426 AS-20"), the same labels the assignment text shows.
+export function callerLabels(callers) {
+  const entries = Object.entries(callers || {});
+  const paths = [...new Set(entries.flatMap(([, list]) => list.map((c) => c.path)))];
+  return Object.fromEntries(entries.map(([id, list]) => [id, list.map((c) => `D${paths.indexOf(c.path) + 1}:${c.line} ${c.caller_id}`)]));
+}
+
+export function checkReview({ start, stop, ledger, mode }) {
   const bad = (problem, reason = 'INVALID') => ({ problem, reason });
   if (!start || !start.agent_id || !start.session_id || start.session_id !== stop.session_id || start.forked || stop.forked || stop.provenance_verified !== true || !start.contract_snapshot || start.contract_snapshot !== stop.contract_snapshot) return bad('The independent reviewer was not fresh or the reviewed design/source changed during review; run it again.', 'UNVERIFIED');
   let review; try { review = JSON.parse(stop.result); } catch { return bad('The independent reviewer returned invalid JSON; run it again.'); }
@@ -764,6 +844,7 @@ function checkReview({ start, stop, ledger, mode }) {
   const legacyLedger = ledger && !Array.isArray(start.requirement_ids);
   const owners = new Set(mode === 'design' ? DESIGN_OWNERS : ['requirements', 'domain-model', 'aggregate-design', 'application-service', 'context-boundary', 'tactical-design', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'interface']);
   if (!review || Object.keys(review).sort().join(',') !== (ledger ? legacyLedger ? 'checked,findings,verdict' : 'checked,findings,traces,verdict' : 'findings,verdict') || !['pass', 'revise'].includes(review.verdict) || !Array.isArray(review.findings) || review.findings.some((finding) => !validTacticalFinding(finding, owners))) return bad('The independent reviewer returned an invalid verdict; run it again.');
+  if (start.checked_procedures === true) review = downgradeProcedures(review, start, mode);
   if (Array.isArray(start.reopen_scope_ids)) review = downgradeOutOfScope(review, start.reopen_scope_ids);
   const unresolvedFindings = review.findings.filter((finding) => findingCategory(finding) !== 'nonblocking');
   if ((review.verdict === 'pass' && unresolvedFindings.length) || (review.verdict === 'revise' && !unresolvedFindings.length)) return bad('The independent reviewer returned a verdict inconsistent with its blocking or needs-verification findings.');
@@ -824,10 +905,12 @@ function ledgerProblem(review, start) {
   const byId = new Map();
   const invalid = [];
   for (const entry of review.checked) {
-    if (!entry || Object.keys(entry).sort().join(',') !== (start.checked_paths === true ? 'evidence,id,paths,result' : start.checked_evidence === true ? 'evidence,id,result' : 'id,result') || (start.checked_paths === true && (!Array.isArray(entry.paths) || entry.paths.some((p) => typeof p !== 'string'))) || (start.checked_evidence === true && (typeof entry.evidence !== 'string' || !entry.evidence.trim())) || typeof entry.id !== 'string' || !['ok', 'gap', 'unverified', 'unchanged'].includes(entry.result) || (entry.result === 'unverified' && start.checked_evidence !== true) || (entry.result === 'unchanged' && !unchangeable.has(entry.id))) invalid.push(entry?.id ?? JSON.stringify(entry));
+    if (!entry || Object.keys(entry).filter((k) => k !== 'flow' && k !== 'calls').sort().join(',') !== (start.checked_paths === true ? 'evidence,id,paths,result' : start.checked_evidence === true ? 'evidence,id,result' : 'id,result') || (start.checked_paths === true && (!Array.isArray(entry.paths) || entry.paths.some((p) => typeof p !== 'string'))) || (start.checked_evidence === true && (typeof entry.evidence !== 'string' || !entry.evidence.trim())) || typeof entry.id !== 'string' || !['ok', 'gap', 'unverified', 'unchanged'].includes(entry.result) || (entry.result === 'unverified' && start.checked_evidence !== true) || (entry.result === 'unchanged' && !unchangeable.has(entry.id))) invalid.push(entry?.id ?? JSON.stringify(entry));
     else byId.set(entry.id, entry.result);
   }
   if (invalid.length) return `invalid result for ${invalid.join(', ')} ('unchanged' only for ids of unchanged sections in an incremental review).`;
+  const procedure = start.checked_procedures === true ? procedureProblem(review, start) : null;
+  if (procedure) return procedure;
   const missing = required.filter((id) => !byId.has(id));
   if (missing.length) return `missing ids ${missing.join(', ')}.`;
   const gaps = [...byId.values()].includes('gap');
@@ -1021,7 +1104,7 @@ export async function symbolFacts({ root, ids }) {
   } catch { return []; }
 }
 
-export const TACTICAL_REVIEW_OUTPUT_CONTRACT = 'Reply with exactly one JSON object as your final message, no prose, no code fence: {"verdict":"pass"|"revise","findings":[{"category":"blocking"|"needs_verification"|"nonblocking","owner_stage":"<one of: requirements, domain-model, aggregate-design, application-service, context-boundary, tactical-design, tactical-technology, tactical-ui, tactical-api, tactical-data, interface>","summary":"<finding or follow-up in Korean>","evidence":"<source path and exact section/symbol; state what was and was not verified>","rationale":"<why this category is correct and its consequence>"}],"checked":[{"id":"<required id>","result":"ok"|"gap"|"unverified"|"unchanged","paths":["<repository-relative file path you opened for this id>"],"evidence":"<the exact source path(s)/symbol or document section you actually opened for this id; an ok entry for an id whose symbol already exists in code must name its existing repository-relative source file, not a design document; for gap, the defect you found; for unverified, what remains to check; for unchanged, a short reason>"}],"traces":[{"requirement_id":"<required BIZ id>","path":"<requirement -> AS/caller -> port/provider -> persistence or delivered result>","evidence":"<short exact document/code path and anchor>"}]}. checked has exactly one entry per required id; traces has exactly one grounded end-to-end path per required requirement_id. Do not stop at the first gap: inspect every requirement and every AS/port and connect each requirement to its caller, provider and persisted/delivered outcome. Cite exact document sections and source symbols; mark an id gap only for a verified defect (a contradiction, a missing provider or caller, or a reused symbol absent from source) and name what you found in its evidence. An id you did not finish verifying is "unverified" with evidence saying what remains, never gap and never a needs_verification finding; unverified ids do not change the verdict, and Harness asks a fresh reviewer for only those ids. A needs_verification finding is only for a reuse claim you searched for and found nothing or contradictory. A blocking finding is a confirmed contract violation. A needs_verification finding means required behavior cannot yet be established and always blocks completion. A nonblocking finding is a follow-up not required by the approved contract; explain why it does not block and do not mark its required id gap. Verdict revise is required when any blocking or needs_verification finding exists or any id is gap. Verdict pass is allowed only with no gap, complete traces and nonblocking findings only. "unchanged" is allowed only in an incremental review for ids of sections outside changed_sections, never for previous findings. Do not add any other keys. Each checked entry also lists paths, the repository-relative files you opened for that id: an ok entry for an id whose code symbol already exists in source lists at least one existing source file (not under docs/ and not .md); an ok entry for any other id lists at least one existing file (a design document is allowed); a code symbol that does not exist in source yet (new in the design) may list the design document; paths may be empty for gap, unverified or unchanged. evidence stays prose for humans; Harness reads only paths.';
+export const TACTICAL_REVIEW_OUTPUT_CONTRACT = 'Reply with exactly one JSON object as your final message, no prose, no code fence: {"verdict":"pass"|"revise","findings":[{"category":"blocking"|"needs_verification"|"nonblocking","owner_stage":"<one of: requirements, domain-model, aggregate-design, application-service, context-boundary, tactical-design, tactical-technology, tactical-ui, tactical-api, tactical-data, interface>","summary":"<finding or follow-up in Korean>","evidence":"<source path and exact section/symbol; state what was and was not verified>","rationale":"<why this category is correct and its consequence>"}],"checked":[{"id":"<required id>","result":"ok"|"gap"|"unverified"|"unchanged","paths":["<repository-relative file path you opened for this id>"],"evidence":"<the exact source path(s)/symbol or document section you actually opened for this id; an ok entry for an id whose symbol already exists in code must name its existing repository-relative source file, not a design document; for gap, the defect you found; for unverified, what remains to check; for unchanged, a short reason>"}],"traces":[{"requirement_id":"<required BIZ id>","path":"<requirement -> AS/caller -> port/provider -> persistence or delivered result>","evidence":"<short exact document/code path and anchor>"}]}. Procedures (Harness validates them): every checked entry of an Application Service id (AS-<n>) that is not unchanged also has "flow":[{"value":"<each value/object the steps use or return>","from":"input"|"step <n>"|"<path>:<line>"|"none"}], e.g. {"value":"target ServiceSettings","from":"step 2"}; "none" means nothing produces it, so the entry cannot be ok and needs a blocking finding whose summary starts "[C-FLOW]" and names the id. An id listed in caller_locations also has "calls":[{"at":"<exact label, e.g. D1:426 AS-20>","match":"yes"|"no: <what differs>"}] covering every listed label; a "no" cannot be ok and needs a blocking finding starting "[C-CALL]" naming the id. A [C-FLOW]/[C-CALL] blocking finding without such a record is downgraded to nonblocking. checked has exactly one entry per required id; traces has exactly one grounded end-to-end path per required requirement_id. Do not stop at the first gap: inspect every requirement and every AS/port and connect each requirement to its caller, provider and persisted/delivered outcome. Cite exact document sections and source symbols; mark an id gap only for a verified defect (a contradiction, a missing provider or caller, or a reused symbol absent from source) and name what you found in its evidence. An id you did not finish verifying is "unverified" with evidence saying what remains, never gap and never a needs_verification finding; unverified ids do not change the verdict, and Harness asks a fresh reviewer for only those ids. A needs_verification finding is only for a reuse claim you searched for and found nothing or contradictory. A blocking finding is a confirmed contract violation. A needs_verification finding means required behavior cannot yet be established and always blocks completion. A nonblocking finding is a follow-up not required by the approved contract; explain why it does not block and do not mark its required id gap. Verdict revise is required when any blocking or needs_verification finding exists or any id is gap. Verdict pass is allowed only with no gap, complete traces and nonblocking findings only. "unchanged" is allowed only in an incremental review for ids of sections outside changed_sections, never for previous findings. Do not add any other keys. Each checked entry also lists paths, the repository-relative files you opened for that id: an ok entry for an id whose code symbol already exists in source lists at least one existing source file (not under docs/ and not .md); an ok entry for any other id lists at least one existing file (a design document is allowed); a code symbol that does not exist in source yet (new in the design) may list the design document; paths may be empty for gap, unverified or unchanged. evidence stays prose for humans; Harness reads only paths.';
 
 export const TACTICAL_DESIGN_REVIEW_OUTPUT_CONTRACT = TACTICAL_REVIEW_OUTPUT_CONTRACT
   .replace('<one of: requirements, domain-model, aggregate-design, application-service, context-boundary, tactical-design, tactical-technology, tactical-ui, tactical-api, tactical-data, interface>', `<one of: ${DESIGN_OWNERS.join(', ')}>`)

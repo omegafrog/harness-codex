@@ -167,7 +167,7 @@ try {
       const fullAssignment = await tacticalReviewAssignment({ root, planSetId, executionId, mode: input.skill === 'tactical-design' ? 'design' : 'interface', withFacts: false });
       const reviewMode = input.skill === 'tactical-design' ? 'design' : 'interface';
       // Ids whose design lines are unchanged since an earlier verified ok are carried and left out of the shards.
-      const { carriedAssignment } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
+      const { carriedAssignment, designPassedIds, callerLabels } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
       const { plan, assignment: shardable } = await carriedAssignment({ root, planSetId, executionId, mode: reviewMode, assignment: fullAssignment, snapshot: record.contract_snapshot });
       const shardCount = reviewShardCount(shardable.required_ids);
       // A shard whose reviewer left ids unverified is re-claimed with only those ids.
@@ -194,10 +194,14 @@ try {
       if (assignment.reopen_scope_ids) record.reopen_scope_ids = assignment.reopen_scope_ids;
       record.checked_evidence = true;
       record.checked_paths = true;
+      record.checked_procedures = true;
+      record.review_mode = reviewMode;
+      record.caller_labels = callerLabels(assignment.caller_locations);
       record.requirement_ids = assignment.requirement_ids;
       record.unchangeable_ids = assignment.unchangeable_ids;
       record.shard = shard;
       record.id_digests = plan.digests;
+      if (reviewMode === 'interface') record.design_passed_ids = await designPassedIds({ root, snapshot: record.contract_snapshot, ledger: true, ids: shardable.required_ids, digests: plan.digests });
       if (plan.carried_ids.length || plan.carried_traces.length) Object.assign(record, { carried_ids: plan.carried_ids, carried_checked: plan.carried_checked, carried_traces: plan.carried_traces });
       record.shard_count = shardCount;
       if (assignment.narrowed) record.narrowed = true;
