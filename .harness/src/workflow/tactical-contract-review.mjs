@@ -771,27 +771,47 @@ const failNone = (entry) => hasVal(entry, 'failures', 'handled', (v) => v === 'n
 const existMissing = (entry) => hasVal(entry, 'existing', 'found', (v) => v === 'missing');
 const callsNo = (entry) => Array.isArray(entry?.calls) && entry.calls.some((item) => typeof item?.match === 'string' && item.match.startsWith('no'));
 
-// Procedure records for C-FLOW (AS flow) and C-CALL (caller coverage); returns a message or null. Unchanged entries are exempt.
+// The records one non-unchanged checked entry needs; the validator and the assignment skeleton both read this.
+export function symbolFoundFor(assignment) {
+  return Object.fromEntries(assignment.required_ids.map((id) => [id, Object.fromEntries((assignment.symbol_facts || []).filter((f) => codeIdentifiers([id]).includes(f.symbol)).map((f) => [f.symbol, f.found]))]).filter(([, v]) => Object.keys(v).length));
+}
+export function requiredRecords(start, id) {
+  const labels = start.caller_labels && typeof start.caller_labels === 'object' ? start.caller_labels : {};
+  const facts = start.symbol_found && typeof start.symbol_found === 'object' ? start.symbol_found : {};
+  const own = facts[id] && typeof facts[id] === 'object' ? facts[id] : {};
+  const as = AS_ID.test(id);
+  const two = procLevel(start) === 2;
+  return { flow: as, state: as && two, failures: as && two, existing: two ? Object.keys(own) : [], calls: Array.isArray(labels[id]) ? labels[id] : [] };
+}
+
+// Procedure records for C-FLOW (AS flow) and C-CALL (caller coverage); returns every problem (one per line) or null. Unchanged entries are exempt.
 function procedureProblem(review, start) {
   if (!Array.isArray(review.checked)) return null;
-  const labels = start.caller_labels && typeof start.caller_labels === 'object' ? start.caller_labels : {};
+  const facts = start.symbol_found && typeof start.symbol_found === 'object' ? start.symbol_found : {};
+  const all = Object.assign({}, ...Object.values(facts).filter((v) => v && typeof v === 'object'));
   const blocking = (tag, id) => review.findings.some((f) => findingCategory(f) === 'blocking' && tagged(f, tag) && String(f.summary).includes(id));
+  const problems = [];
   for (const entry of review.checked) {
     if (!entry || entry.result === 'unchanged') continue;
-    if (AS_ID.test(entry.id)) {
-      const flow = entry.flow;
-      if (!Array.isArray(flow) || !flow.length) return `${entry.id} needs a non-empty flow: [{value, from}] listing every value its steps use or return and where it is produced (C-FLOW).`;
-      const badItem = flow.find((item) => !item || Object.keys(item).sort().join(',') !== 'from,value' || typeof item.value !== 'string' || !item.value.trim() || typeof item.from !== 'string' || !FLOW_FROM.test(item.from));
-      if (badItem) return `${entry.id} has an invalid flow item ${JSON.stringify(badItem)}; from is "input", "step <n>", "<path>:<line>" or "none".`;
-      if (flowNone(entry)) {
-        if (entry.result === 'ok') return `${entry.id} is marked ok but a flow value has from "none"; mark it gap with a blocking "[C-FLOW]" finding naming ${entry.id}.`;
-        if (!blocking('C-FLOW', entry.id)) return `${entry.id} has a flow value from "none" but no blocking finding whose summary starts "[C-FLOW]" and names ${entry.id}.`;
-      }
+    const need = requiredRecords(start, entry.id);
+    const add = (p) => { if (p) problems.push(p); };
+    if (need.flow) {
+      add((() => {
+        const flow = entry.flow;
+        if (!Array.isArray(flow) || !flow.length) return `${entry.id} needs a non-empty flow: [{value, from}] listing every value its steps use or return and where it is produced (C-FLOW).`;
+        const badItem = flow.find((item) => !item || Object.keys(item).sort().join(',') !== 'from,value' || typeof item.value !== 'string' || !item.value.trim() || typeof item.from !== 'string' || !FLOW_FROM.test(item.from));
+        if (badItem) return `${entry.id} has an invalid flow item ${JSON.stringify(badItem)}; from is "input", "step <n>", "<path>:<line>" or "none".`;
+        if (flowNone(entry)) {
+          if (entry.result === 'ok') return `${entry.id} is marked ok but a flow value has from "none"; mark it gap with a blocking "[C-FLOW]" finding naming ${entry.id}.`;
+          if (!blocking('C-FLOW', entry.id)) return `${entry.id} has a flow value from "none" but no blocking finding whose summary starts "[C-FLOW]" and names ${entry.id}.`;
+        }
+        return null;
+      })());
     }
     if (procLevel(start) === 2) {
-      const list = (field, keys, ok, hint, tag, isNone, need) => {
+      const list = (field, keys, ok, hint, tag, isNone, needed) => {
         const arr = entry[field];
-        if (!Array.isArray(arr)) return need ? `${entry.id} needs ${field}: [{${keys.join(', ')}}] (${tag}); ${hint}.` : null;
+        if (!Array.isArray(arr)) return needed ? `${entry.id} needs ${field}: [{${keys.join(', ')}}] (${tag}); ${hint}.` : null;
         const badItem = arr.find((item) => !item || Object.keys(item).sort().join(',') !== [...keys].sort().join(',') || keys.some((k) => typeof item[k] !== 'string' || !item[k].trim()) || !ok(item));
         if (badItem) return `${entry.id} has an invalid ${field} item ${JSON.stringify(badItem)}; ${hint}.`;
         if (isNone(entry)) {
@@ -800,32 +820,27 @@ function procedureProblem(review, start) {
         }
         return null;
       };
-      let problem = null;
-      if (AS_ID.test(entry.id)) {
-        problem = list('state', ['change', 'by'], (i) => BY.test(i.by), 'by is "Model.method", "step <n>", "<path>:<line>" or "none"; [] only if the row changes no state', 'C-STATE', stateNone, true)
-          || list('failures', ['port', 'handled'], () => true, 'handled is the named failure plus what happens to existing state with "<path>:<line>", or "none"; [] only if the row calls no port', 'C-FAIL', failNone, true);
-      }
-      const facts = start.symbol_found && typeof start.symbol_found === 'object' ? start.symbol_found : {};
-      const own = facts[entry.id] && typeof facts[entry.id] === 'object' ? facts[entry.id] : {};
-      const all = Object.assign({}, ...Object.values(facts).filter((v) => v && typeof v === 'object'));
-      problem = problem || list('existing', ['symbol', 'found'], (i) => FOUND.test(i.found) && !(/:\d+$/.test(i.found) && Array.isArray(all[i.symbol]) && !all[i.symbol].length), 'found is "<source path>:<line>" (never for a symbol whose symbol_facts says found []), "new" or "missing"', 'C-EXISTING', existMissing, Object.keys(own).length > 0);
-      if (problem) return problem;
+      if (need.state) add(list('state', ['change', 'by'], (i) => BY.test(i.by), 'by is "Model.method", "step <n>", "<path>:<line>" or "none"; [] only if the row changes no state', 'C-STATE', stateNone, true));
+      if (need.failures) add(list('failures', ['port', 'handled'], () => true, 'handled is the named failure plus what happens to existing state with "<path>:<line>", or "none"; [] only if the row calls no port', 'C-FAIL', failNone, true));
+      add(list('existing', ['symbol', 'found'], (i) => FOUND.test(i.found) && !(/:\d+$/.test(i.found) && Array.isArray(all[i.symbol]) && !all[i.symbol].length), 'found is "<source path>:<line>" (never for a symbol whose symbol_facts says found []), "new" or "missing"', 'C-EXISTING', existMissing, need.existing.length > 0));
     }
-    const want = Array.isArray(labels[entry.id]) ? labels[entry.id] : [];
+    const want = need.calls;
     if (want.length) {
       const calls = entry.calls;
-      if (!Array.isArray(calls)) return `${entry.id} needs calls: [{at, match}] covering ${want.join(', ')} (C-CALL).`;
-      const bad = calls.find((item) => !item || Object.keys(item).sort().join(',') !== 'at,match' || typeof item.at !== 'string' || typeof item.match !== 'string' || !(item.match === 'yes' || /^no: \S/.test(item.match)));
-      if (bad) return `${entry.id} has an invalid calls item ${JSON.stringify(bad)}; match is "yes" or "no: <what differs>".`;
-      const missing = want.filter((label) => !calls.some((item) => item.at === label));
-      if (missing.length) return `${entry.id} calls do not cover ${missing.join(', ')}.`;
-      if (callsNo(entry)) {
-        if (entry.result === 'ok') return `${entry.id} is marked ok but a call has match "no"; mark it gap with a blocking "[C-CALL]" finding naming ${entry.id}.`;
-        if (!blocking('C-CALL', entry.id)) return `${entry.id} has a call with match "no" but no blocking finding whose summary starts "[C-CALL]" and names ${entry.id}.`;
+      if (!Array.isArray(calls)) add(`${entry.id} needs calls: [{at, match}] covering ${want.join(', ')} (C-CALL).`);
+      else {
+        const bad = calls.find((item) => !item || Object.keys(item).sort().join(',') !== 'at,match' || typeof item.at !== 'string' || typeof item.match !== 'string' || !(item.match === 'yes' || /^no: \S/.test(item.match)));
+        const missing = want.filter((label) => !calls.some((item) => item?.at === label));
+        if (bad) add(`${entry.id} has an invalid calls item ${JSON.stringify(bad)}; match is "yes" or "no: <what differs>".`);
+        else if (missing.length) add(`${entry.id} calls do not cover ${missing.join(', ')}.`);
+        else if (callsNo(entry)) {
+          if (entry.result === 'ok') add(`${entry.id} is marked ok but a call has match "no"; mark it gap with a blocking "[C-CALL]" finding naming ${entry.id}.`);
+          else if (!blocking('C-CALL', entry.id)) add(`${entry.id} has a call with match "no" but no blocking finding whose summary starts "[C-CALL]" and names ${entry.id}.`);
+        }
       }
     }
   }
-  return null;
+  return problems.length ? problems.join('\n') : null;
 }
 
 // A blocking finding is only a verdict through a procedure record; one judgment per row that passed design review unchanged.
@@ -1149,15 +1164,23 @@ const incrementalContract = (contract) => contract
 const isIncremental = (scope) => scope.mode === 'incremental' || scope.review_mode === 'incremental';
 const bizIds = (text) => [...new Set(String(text || '').match(/\bBIZ-\d{2}\b/g) || [])].sort();
 
-// One short label per document instead of repeating its absolute path on every caller line.
-const callerText = (callers) => {
-  const entries = Object.entries(callers || {});
-  if (!entries.length) return '';
-  const paths = [...new Set(entries.flatMap(([, list]) => list.map((c) => c.path)))];
-  const label = (path) => `D${paths.indexOf(path) + 1}`;
-  return `caller_locations (rows of other ids that name an id below or its declared method/port; read those lines and check C-CALL: each input the caller passes must match the input and steps the callee row declares):\n${paths.map((path) => `${label(path)}=${path}`).join('\n')}\n${entries.map(([id, list]) => `${id}: ${list.map((c) => `${label(c.path)}:${c.line} ${c.caller_id}`).join(', ')}`).join('\n')}\n`;
-};
-
+// Records to fill per required id, derived from requiredRecords (the validator's own rule) and grouped by identical need.
+const RECORD_FORMS = 'forms: from = input | step <n> [note] | <path>:<line> [note] | none; by = Model.method | step <n> | <path>:<line> | none; handled = <failure + effect> <path>:<line> | none; found = <path>:<line> | new | missing; match = yes | no: <diff>. Unchanged ids need no record. A "none"/"missing"/"no" value needs result gap plus a blocking [C-FLOW|C-STATE|C-FAIL|C-EXISTING|C-CALL] finding naming the id.';
+export function recordsToFill(assignment) {
+  const callers = assignment.caller_locations || {};
+  const start = { checked_procedures: 2, caller_labels: callerLabels(callers), symbol_found: symbolFoundFor(assignment) };
+  const groups = new Map();
+  for (const id of assignment.required_ids || []) {
+    const n = requiredRecords(start, id);
+    const own = [n.flow && 'flow', n.state && 'state', n.failures && 'failures'].filter(Boolean).join(', ');
+    const spec = [own, n.calls.length && `calls ${n.calls.join(' | ')}`, n.existing.length && `existing ${n.existing.join(', ')}`].filter(Boolean).join('; ');
+    if (spec) groups.set(spec, [...(groups.get(spec) || []), id]);
+  }
+  if (!groups.size) return '';
+  const paths = [...new Set(Object.values(callers).flatMap((list) => list.map((c) => c.path)))];
+  return `caller_locations (rows of other ids that name an id below or its declared method/port; read those lines and check C-CALL: each input the caller passes must match the input and steps the callee row declares):\n${paths.map((path, i) => `D${i + 1}=${path}`).join('\n')}\nrecords to fill (one entry per id; calls items are {at: "<label>", match}; ${RECORD_FORMS})\n${[...groups].map(([spec, ids]) => `${ids.join(', ')}: ${spec}`).join('\n')}\n`;
+}
+const callerText = recordsToFill;
 export function tacticalReviewAssignmentText(assignment, path) {
   const incremental = isIncremental(assignment.scope);
   const incrementalNote = incremental
@@ -1177,7 +1200,7 @@ export function tacticalReviewAssignmentText(assignment, path) {
   const extensionNote = assignment.scope_extensions?.length ? `The stage worker changed these rows outside the reopen scope (id @location: its declared reason):\n${assignment.scope_extensions.map((e) => `${e.id || '(no id)'}${e.where ? ` @${e.where}` : ''}: ${e.reason}`).join('\n')}\nConfirm each is needed to close the reopen gap; report an unneeded one as a finding with code SCOPE_EXTENSION_UNNEEDED.\n` : '';
   const narrowNote = assignment.narrowed ? 'An earlier reviewer left these ids unverified; verify exactly them now, and mark an id unverified again only if you still cannot finish it. An id here may have been marked ok earlier but rejected because its evidence named no existing repository file path; when it is ok, cite such a path.\n' : '';
   const carriedNote = assignment.carried_ids?.length ? `${assignment.carried_ids.length} other ids were carried from earlier verified reviews of unchanged design lines and are out of scope; do not check them.\n` : '';
-  return `Harness assignment for this tactical_contract_reviewer (it wins over the caller's prompt; an identical copy is saved at ${path} for Harness: do not read it, everything is here).\n${shardNote}${narrowNote}${carriedNote}${extensionNote}read these draft documents: ${JSON.stringify(assignment.documents)}\n${indexNote(assignment.documents)}${assignment.locations?.length ? `${LOCATIONS_INSTRUCTION}\n${locationsText(assignment.locations)}\n` : ''}${callerText(assignment.caller_locations)}scope: ${JSON.stringify(assignment.scope)}\nrequired_ids (one checked entry each): ${JSON.stringify(assignment.required_ids)}\nrequirement_ids (one end-to-end trace each): ${JSON.stringify(assignment.requirement_ids || [])}\nunchanged is allowed only for: ${JSON.stringify(incremental ? assignment.unchangeable_ids : [])}\n${incrementalNote}\n${designFollowup}\n${research}${facts}${assignment.checklist ? `${assignment.checklist}\n` : ''}${assignment.output_contract}`;
+  return `Harness assignment for this tactical_contract_reviewer (it wins over the caller's prompt; an identical copy is saved at ${path} for Harness: do not read it, everything is here).\n${shardNote}${narrowNote}${carriedNote}${extensionNote}read these draft documents: ${JSON.stringify(assignment.documents)}\n${indexNote(assignment.documents)}${assignment.locations?.length ? `${LOCATIONS_INSTRUCTION}\n${locationsText(assignment.locations)}\n` : ''}${callerText(assignment)}scope: ${JSON.stringify(assignment.scope)}\nrequired_ids (one checked entry each): ${JSON.stringify(assignment.required_ids)}\nrequirement_ids (one end-to-end trace each): ${JSON.stringify(assignment.requirement_ids || [])}\nunchanged is allowed only for: ${JSON.stringify(incremental ? assignment.unchangeable_ids : [])}\n${incrementalNote}\n${designFollowup}\n${research}${facts}${assignment.checklist ? `${assignment.checklist}\n` : ''}${assignment.output_contract}`;
 }
 
 // The findings of the latest independent review of an execution, without the freshness checks: the runner uses them only to

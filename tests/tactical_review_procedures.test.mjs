@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkReview, callerLabels } from '../.harness/src/workflow/tactical-contract-review.mjs';
+import { checkReview, callerLabels, recordsToFill, symbolFoundFor } from '../.harness/src/workflow/tactical-contract-review.mjs';
 
 const start = (extra = {}) => ({ event: 'SubagentStart', agent_id: 'a', session_id: 's', contract_snapshot: 'x', required_ids: ['AS-19', 'AS-20'], requirement_ids: [], known_requirement_ids: [], checked_evidence: true, checked_paths: true, checked_procedures: true, unchangeable_ids: [], ...extra });
 const entry = (id, extra = {}) => ({ id, result: 'ok', paths: ['a.py'], evidence: 'a.py:1', flow: [{ value: 'settings', from: 'step 1' }], ...extra });
@@ -95,10 +95,10 @@ for (const [field, tag, none, bad] of [
 }
 
 test('C-EXISTING: required with symbol_facts, path invalid for found [], missing needs finding', () => {
-  const s = start2({ symbol_found: { 'AS-19': { 'Repo.save': ['src/r.py:3'] }, 'AS-20': { 'Gone.run': [] } } });
+  const s = start2({ symbol_found: { 'AS-19': { 'SettingsRepository': ['src/r.py:3'] }, 'AS-20': { 'Gone.run': [] } } });
   const mk = (a, b, extra) => [entry2('AS-19', a), entry2('AS-20', b)].map((e) => ({ ...e, ...extra?.[e.id] }));
   assert.match(pass2(mk({}, {}), s).problem, /AS-19 needs existing/);
-  const good = { existing: [{ symbol: 'Repo.save', found: 'src/r.py:3' }] };
+  const good = { existing: [{ symbol: 'SettingsRepository', found: 'src/r.py:3' }] };
   assert.match(pass2(mk(good, { existing: [{ symbol: 'Gone.run', found: 'src/g.py:1' }] }), s).problem, /invalid existing item/);
   assert.equal(pass2(mk(good, { existing: [{ symbol: 'Gone.run', found: 'new' }] }), s).problem, undefined);
   const missing = { existing: [{ symbol: 'Gone.run', found: 'missing' }] };
@@ -110,4 +110,37 @@ test('C-EXISTING: required with symbol_facts, path invalid for found [], missing
 test('v2 unchanged entries are exempt', () => {
   const r = pass2([{ id: 'AS-19', result: 'unchanged', paths: [], evidence: 'same' }, entry2('AS-20')], start2({ scope_mode: 'incremental', unchangeable_ids: ['AS-19'] }));
   assert.equal(r.problem, undefined);
+});
+
+const asg = {
+  required_ids: ['AS-19', 'AS-20', 'SettingsRepository'],
+  caller_locations: { 'AS-19': [{ path: '/a.md', line: 4, caller_id: 'AS-20' }, { path: '/b.md', line: 2, caller_id: 'AS-21' }], 'SettingsRepository': [{ path: '/a.md', line: 9, caller_id: 'AS-19' }] },
+  symbol_facts: [{ symbol: 'SettingsRepository', found: ['src/r.py:3'] }],
+};
+const startOf = () => start2({ required_ids: asg.required_ids, caller_labels: callerLabels(asg.caller_locations), symbol_found: symbolFoundFor(asg) });
+const fromSkeleton = (skip) => asg.required_ids.map((id) => {
+  const labels = callerLabels(asg.caller_locations)[id] || [];
+  const e = entry2(id, labels.length ? { calls: labels.map((at) => ({ at, match: 'yes' })) } : {});
+  if (id === 'SettingsRepository') { delete e.flow; delete e.state; delete e.failures; e.existing = [{ symbol: 'SettingsRepository', found: 'src/r.py:3' }]; }
+  if (skip && skip[0] === id) delete e[skip[1]];
+  return e;
+});
+
+test('records skeleton lists exactly what the validator requires', () => {
+  const text = recordsToFill(asg);
+  assert.match(text, /AS-19: flow, state, failures; calls D1:4 AS-20 \| D2:2 AS-21/);
+  assert.match(text, /AS-20: flow, state, failures/);
+  assert.match(text, /SettingsRepository: calls D1:9 AS-19; existing SettingsRepository/);
+  assert.equal(pass2(fromSkeleton(), startOf()).problem, undefined);
+  for (const drop of [['AS-19', 'flow'], ['AS-19', 'state'], ['AS-19', 'failures'], ['AS-19', 'calls'], ['AS-20', 'flow'], ['SettingsRepository', 'calls'], ['SettingsRepository', 'existing']]) {
+    assert.ok(pass2(fromSkeleton(drop), startOf()).problem, `dropping ${drop} must fail`);
+  }
+});
+
+test('rejection lists every problem at once', () => {
+  const checked = fromSkeleton(['AS-19', 'flow']).map((e) => (e.id === 'AS-20' ? (({ state, ...r }) => r)(e) : e)).map((e) => (e.id === 'SettingsRepository' ? (({ calls, ...r }) => r)(e) : e));
+  const problem = pass2(checked, startOf()).problem;
+  assert.match(problem, /AS-19 needs a non-empty flow/);
+  assert.match(problem, /AS-20 needs state/);
+  assert.match(problem, /SettingsRepository needs calls/);
 });

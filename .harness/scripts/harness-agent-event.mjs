@@ -167,7 +167,7 @@ try {
       const fullAssignment = await tacticalReviewAssignment({ root, planSetId, executionId, mode: input.skill === 'tactical-design' ? 'design' : 'interface', withFacts: false });
       const reviewMode = input.skill === 'tactical-design' ? 'design' : 'interface';
       // Ids whose design lines are unchanged since an earlier verified ok are carried and left out of the shards.
-      const { carriedAssignment, designPassedIds, callerLabels, codeIdentifiers } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
+      const { carriedAssignment, designPassedIds, callerLabels, symbolFoundFor } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
       const { plan, assignment: shardable } = await carriedAssignment({ root, planSetId, executionId, mode: reviewMode, assignment: fullAssignment, snapshot: record.contract_snapshot });
       const shardCount = reviewShardCount(shardable.required_ids);
       // A shard whose reviewer left ids unverified is re-claimed with only those ids.
@@ -195,7 +195,7 @@ try {
       record.checked_evidence = true;
       record.checked_paths = true;
       record.checked_procedures = 2;
-      record.symbol_found = Object.fromEntries(assignment.required_ids.map((id) => [id, Object.fromEntries((assignment.symbol_facts || []).filter((f) => codeIdentifiers([id]).includes(f.symbol)).map((f) => [f.symbol, f.found]))]).filter(([, v]) => Object.keys(v).length));
+      record.symbol_found = symbolFoundFor(assignment);
       record.review_mode = reviewMode;
       record.caller_labels = callerLabels(assignment.caller_locations);
       record.requirement_ids = assignment.requirement_ids;

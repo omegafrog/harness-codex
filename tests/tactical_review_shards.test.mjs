@@ -180,7 +180,7 @@ test('a callee shard carries caller rows from other shards, capped, and C-CALL a
     assert.equal(a.caller_locations['AS-14'].length, 8);
     assert.deepEqual(a.caller_locations['AS-14'][0], { path: file, line: 3, caller_id: 'AS-20' });
     assert.equal(a.caller_locations['AS-20'], undefined);
-    assert.match(tacticalReviewAssignmentText({ ...a, output_contract: '' }, 'p'), /caller_locations[\s\S]*C-CALL[\s\S]*AS-14: D1:3 AS-20/);
+    assert.match(tacticalReviewAssignmentText({ ...a, output_contract: '' }, 'p'), /caller_locations[\s\S]*C-CALL[\s\S]*AS-14: flow, state, failures; calls D1:3 AS-20/);
     assert.ok(checklistBlock(process.cwd(), 'tactical-design').some((l) => l.startsWith('- C-CALL:')));
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
