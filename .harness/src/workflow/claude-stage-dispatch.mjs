@@ -440,8 +440,12 @@ export function extractSubmission(message) {
 
 
 // The repair message that sends an interface or tactical-design worker back to run its own fresh reviewer before finishing again.
-function reviewRepairReason(review) {
-  return `Finish refused: the ${review.agent_profile} review of this execution is missing or stale. Dispatch a fresh ${review.agent_profile} subagent yourself now (the main session cannot). Give it workspace_root, plan_set_id and execution_id ${review.execution_id}; its prompt needs nothing more, because Harness injects the assignment (review.documents ${JSON.stringify(review.documents ?? [])}${review.scope ? `, review.scope ${JSON.stringify(review.scope)}` : ''}, required ids) when the reviewer starts. Output contract: ${review.output_contract} Wait until it stops; Harness records its JSON. If it returns revise, close the findings your stage owns or return blocked / DEPENDENCY_INCOMPLETE naming the earliest owner. Then reply again with your complete stage result JSON as your final message.`;
+async function reviewRepairReason(review, { root, planSetId, mode }) {
+  const { reviewStartPlan, reviewStartText } = await import('./review-start-line.mjs');
+  // The contract reviewer's documents, scope, ids and output contract are injected at its start; only the count and order are said here.
+  const plan = review.agent_profile === 'tactical_contract_reviewer' ? await reviewStartPlan({ root, planSetId, executionId: review.execution_id, mode })
+    : { text: reviewStartText({ ruleCheckPending: 1, shardsToStart: [] }) };
+  return `Finish refused: the ${review.agent_profile} review of this execution is missing or stale. ${plan.text} Start them yourself (the main session cannot), each with workspace_root, plan_set_id and execution_id ${review.execution_id} only; Harness injects the rest. Wait until they stop; Harness records their JSON. If one returns revise, close the findings your stage owns or return blocked / DEPENDENCY_INCOMPLETE naming the earliest owner. Then reply again with your complete stage result JSON as your final message.`;
 }
 
 function repairReason(run) {
@@ -545,7 +549,7 @@ export async function finishStageWorker(event, directory = STAGE_DISPATCH_DIRECT
       next: `Dispatch the fresh tactical_contract_reviewer with the supplied binding and review context. Harness injects the assignment (documents, scope, required ids) into the reviewer when it starts, so its prompt needs only workspace_root, plan_set_id and execution_id. harness-contract-review.mjs is not the tactical review path. After it stops, run ${NATIVE} finish --execution-id ${record.execution_id}. If it reports REVISE, resume the original worker using Agent resume=${record.agent_id} with prompt harness-contract-resume; where the Agent tool has no resume, send the original worker (agent ${record.agent_id}) the message "harness-contract-resume: reply again with your complete stage result JSON as your final message" instead. Harness records that final message and returns the review findings to the worker itself. Do not modify its draft, relay findings, or run receive or finish for it yourself. ${assignment.output_contract}` };
     // E2E 2026-12-09 finding 25: the D9 tool lock lets the orchestrator spawn only what `next` named, so the review is not
     // handed to it; the still-running worker is sent back to dispatch the fresh reviewer itself and submit again.
-    return repair(reviewRepairReason(envelope.review), undefined, { review: true });
+    return repair(await reviewRepairReason(envelope.review, { root, planSetId, mode: design ? 'design' : 'interface' }), undefined, { review: true });
   }
   if (directory === STAGE_DISPATCH_DIRECTORY && canonicalStageId(record.stage_id) === 'interface' && finished.out?.status === 'gate_error' && finished.out.gate === 'design_consistency_check' && ['MISSING', 'STALE', 'INVALID', 'UNVERIFIED'].includes(finished.out.errors?.[0]?.reason)) {
     const { findExecutionInput, planSetIdOf } = await import('./execution-input.mjs');
@@ -558,10 +562,10 @@ export async function finishStageWorker(event, directory = STAGE_DISPATCH_DIRECT
     const envelope = { status: 'review_dispatch_required', code: 'REVIEW_REQUIRED', stage_id: record.stage_id, execution_id: record.execution_id, review: { agent_profile: 'design_consistency_reviewer', workspace_root: root, plan_set_id: planSetId, execution_id: record.execution_id, binding, documents, output_contract: 'Reply with exactly one JSON object as your final message, no prose, no code fence: {"conflicts":[...]} as specified by the design-consistency-review GUIDE.' }, next: `Dispatch the fresh design_consistency_reviewer with the supplied binding and review context. Pass it review.documents (the exact absolute paths of this execution's draft documents) and have it read those files, not the canonical docs/ files. After it stops, run ${NATIVE} finish --execution-id ${record.execution_id}.` };
     // E2E 2026-12-09 finding 25: the D9 tool lock lets the orchestrator spawn only what `next` named, so the review is not
     // handed to it; the still-running worker is sent back to dispatch the fresh reviewer itself and submit again.
-    return repair(reviewRepairReason(envelope.review), undefined, { review: true });
+    return repair(await reviewRepairReason(envelope.review, { root, planSetId, mode: 'interface' }), undefined, { review: true });
   }
   // A rule check that is only missing is a review to start, not a mistake of the worker.
-  if (finished.out?.gate === 'design_rule_check' && finished.out.errors?.every((item) => item.code === 'DESIGN_RULES_UNCHECKED')) return repair(repairReason(finished), undefined, { review: true });
+  if (finished.out?.gate === 'design_rule_check' && finished.out.errors?.every((item) => item.code === 'DESIGN_RULES_UNCHECKED')) return repair(`${repairReason(finished)} Start the design_consistency_reviewer(s) named there first and wait for them; do not start tactical_contract_reviewer yet.`, undefined, { review: true });
   if (repairable(finished)) return repair(repairReason(finished));
   const envelope = await envelopeOf(finished, record);
   await save({ ...record, status: finished.status === 0 && envelope.code ? 'finished' : finished.status === 0 ? 'handoff' : 'failed', envelope });

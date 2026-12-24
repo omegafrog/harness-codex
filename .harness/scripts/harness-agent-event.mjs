@@ -159,7 +159,8 @@ try {
       ? await (await import('../../.harness/src/workflow/design-rule-check.mjs')).designRuleRejection({ root, planSetId, executionId }).catch(() => null) : null;
     if (openRules) {
       record.denied = true;
-      const reason = `The rule check of this design is not finished, so no contract review is assigned yet. Your caller: ${openRules.instruction}`;
+      const next = await (await import('../../.harness/src/workflow/review-start-line.mjs')).reviewStartPlan({ root, planSetId, executionId, mode: 'design' }).then((p) => p.text).catch(() => '');
+      const reason = `The rule check of this design is not finished, so no contract review is assigned yet. Your caller: ${openRules.instruction}${next ? ` Next step: ${next}` : ''}`;
       reviewerContext = `No review shard is assigned to you, so do not review anything. End immediately and reply exactly ${JSON.stringify({ verdict: 'incomplete', findings: [], reason })}`;
     } else if (event.agent_type === 'tactical_contract_reviewer' && event.hook_event_name === 'SubagentStart' && input.context?.tactical_contract_review_ledger === true) {
       // Harness, not the caller's prompt, hands the reviewer its documents, scope and the ids it must mark.
@@ -180,7 +181,8 @@ try {
         const complete = await completeShards({ root, executionId, snapshot: record.contract_snapshot }).catch(() => new Set());
         const allResults = Array.from({ length: shardCount }, (_, i) => i + 1).every((k) => complete.has(k)) && !(pending.size > 0);
         const standing = allResults && !plan.carried_all ? await standingFindings({ root, executionId, snapshot: record.contract_snapshot }) : [];
-        const reason = reviewerDenialReason({ carriedAll: plan.carried_all, allResults, standing });
+        const next = await (await import('../../.harness/src/workflow/review-start-line.mjs')).reviewStartPlan({ root, planSetId, executionId, mode: reviewMode }).then((p) => p.text).catch(() => '');
+        const reason = `${reviewerDenialReason({ carriedAll: plan.carried_all, allResults, standing })}${next ? ` Next step: ${next}` : ''}`;
         reviewerContext = `No review shard is assigned to you, so do not review anything. End immediately and reply exactly ${JSON.stringify({ verdict: 'incomplete', findings: [], reason })}`;
       } else {
       const assignment = await shardAssignment({ root, assignment: shardable, shard, shardCount, only: pending.get(shard)?.ids ?? null });
