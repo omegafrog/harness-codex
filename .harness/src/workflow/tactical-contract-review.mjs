@@ -610,7 +610,7 @@ function mergeReviews(reviews) {
 }
 
 // ---- Per-id carry across snapshots -------------------------------------------------------------------------------
-// An id whose own design lines (one-hop closure, see id-input-digest.mjs) and symbol facts are unchanged keeps an earlier ok.
+// An id whose own design lines (plus lines of the requirements they cite, see id-input-digest.mjs) and symbol facts are unchanged keeps an earlier ok.
 // Only results of snapshots other than the current one are used, so the remaining ids (and shard numbers) stay stable while
 // the current snapshot's reviewers report. Any doubt, or an error, carries nothing.
 const INCOMPLETE_TRACE = /(?:missing|gap|unknown|미정|누락|끊김)/i;
@@ -627,7 +627,7 @@ export async function assignmentDigests({ root, planSetId, executionId, assignme
   const facts = await symbolFacts({ root, ids: required });
   const factsById = Object.fromEntries(required.map((id) => [id, codeIdentifiers([id]).map((symbol) => facts.find((fact) => fact.symbol === symbol)).filter(Boolean).map(({ symbol, found }) => ({ symbol, found }))]));
   const needles = [...required, ...reqs, ...codeIdentifiers(required)];
-  return idDigests({ ids: [...required, ...reqs], documents, needles, facts: factsById, unchangeable: assignment.unchangeable_ids || [], hash: digest });
+  return idDigests({ ids: [...required, ...reqs], documents, needles, links: reqs, facts: factsById, unchangeable: assignment.unchangeable_ids || [], hash: digest });
 }
 
 // The latest valid result of every id and requirement trace from reviewer stops of snapshots other than `snapshot`,

@@ -15,7 +15,9 @@ function tableHeader(lines, index) {
 // ids: required ids and requirement ids to digest. needles: every id or symbol name whose mention on a line links it to another id.
 // documents: { path: text }. facts: { id: [symbol facts] }. unchangeable: ids of unchanged sections.
 // One-hop closure: lines holding the id, lines holding any other needle that appears on those lines, and the table headers of the id's own lines.
-export function idDigests({ ids, documents, needles = [], facts = {}, unchangeable = [], hash }) {
+// links: the needles a line may link through (default every needle). A caller row that names the id is an own line anyway;
+// a callee row's own change re-reviews the callee, whose reviewer checks its callers through caller_locations (C-CALL).
+export function idDigests({ ids, documents, needles = [], links = null, facts = {}, unchangeable = [], hash }) {
   const entries = Object.entries(documents).map(([path, text]) => ({ path, lines: String(text ?? '').split('\n').map((l) => l.trimEnd()) }));
   const needleList = [...new Set([...needles, ...ids])].map((needle) => ({ needle, re: wordRe(needle) }));
   const lineSets = new Map(); // needle -> per document Set of line indexes
@@ -24,6 +26,7 @@ export function idDigests({ ids, documents, needles = [], facts = {}, unchangeab
     return lineSets.get(needle.needle);
   };
   const frozen = new Set(unchangeable);
+  const linkSet = links ? new Set(links) : null;
   const out = {};
   for (const id of ids) {
     const own = needleList.find((n) => n.needle === id) || { needle: id, re: wordRe(id) };
@@ -33,7 +36,7 @@ export function idDigests({ ids, documents, needles = [], facts = {}, unchangeab
       if (!ownLines[d].size) return;
       const picked = new Set(ownLines[d]);
       const linked = new Set();
-      for (const i of ownLines[d]) for (const other of needleList) if (other !== own && other.re.test(lines[i])) linked.add(other);
+      for (const i of ownLines[d]) for (const other of needleList) if (other !== own && (!linkSet || linkSet.has(other.needle)) && other.re.test(lines[i])) linked.add(other);
       for (const other of linked) for (const i of linesOf(other)[d]) picked.add(i);
       const header = new Set();
       for (const i of ownLines[d]) for (const h of tableHeader(lines, i)) header.add(h);

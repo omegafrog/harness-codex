@@ -26,6 +26,13 @@ test('digest ignores an unrelated line and follows own, referenced and table-hea
   assert.equal(header['AS-1'], before['AS-1']);
 });
 
+test('digest with requirement-only links ignores a linked design id line', () => {
+  const d = (lines) => idDigests({ ids: ['AS-1'], documents: { 'd.md': doc(lines) }, needles: ['AS-1', 'AS-9', 'BIZ-1'], links: ['BIZ-1'], hash })['AS-1'];
+  const lines = ['AS-1 calls AS-9 and BIZ-1', 'AS-9 row', 'BIZ-1 rule'];
+  assert.equal(d(['AS-1 calls AS-9 and BIZ-1', 'AS-9 row changed', 'BIZ-1 rule']), d(lines));
+  assert.notEqual(d(['AS-1 calls AS-9 and BIZ-1', 'AS-9 row', 'BIZ-1 rule changed']), d(lines));
+});
+
 test('digest follows symbol facts and unchangeable membership', () => {
   const d = (facts, unchangeable) => idDigests({ ids: ['AS-1'], documents: { 'd.md': 'AS-1' }, facts: { 'AS-1': facts }, unchangeable, hash })['AS-1'];
   assert.notEqual(d([{ symbol: 'A', found: ['x:1'] }], []), d([], []));
