@@ -144,3 +144,22 @@ test('rejection lists every problem at once', () => {
   assert.match(problem, /AS-20 needs state/);
   assert.match(problem, /SettingsRepository needs calls/);
 });
+
+test('a by in the project language and an n/a call pass', () => {
+  assert.equal(pass2([entry2('AS-19', { state: [{ change: '근거 기록', by: 'RuntimeTurn.근거판정기록 / RuntimeTurnRepository.save (T1)' }] }), entry2('AS-20')]).problem, undefined);
+  const s = start({ caller_labels: { 'AS-19': ['D1:4 AS-20', 'D2:7 DocumentPort'] } });
+  const calls = [{ at: 'D1:4 AS-20', match: 'yes' }, { at: 'D2:7 DocumentPort', match: 'n/a: the port row only declares what AS-19 uses' }];
+  assert.equal(run({ verdict: 'pass', findings: [], checked: [entry('AS-19', { calls }), entry('AS-20')] }, s).problem, undefined);
+  assert.match(run({ verdict: 'pass', findings: [], checked: [entry('AS-19', { calls: [calls[0], { at: 'D2:7 DocumentPort', match: 'n/a' }] }), entry('AS-20')] }, s).problem, /invalid calls item/);
+});
+
+test('a requirement, rule or prose line that mentions an id is not its caller', async () => {
+  const { mkdtempSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { callerLocations } = await import('../.harness/src/workflow/tactical-contract-review.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'callers-'));
+  writeFileSync(join(dir, 'd.md'), ['| AS-02 | 검색 | x |', '| BIZ-02 | AS-02 가 답한다 |', '평가 자료 승인은 AS-02 결과를 본다', '| AS-07 | AS-02 를 부른다 |', '| SearchPort | AS-02 가 쓴다 |'].join('\n'));
+  const out = await callerLocations({ documents: { d: join(dir, 'd.md') }, ids: ['AS-02'] });
+  assert.deepEqual(out['AS-02'].map((c) => c.caller_id), ['AS-07']);
+});

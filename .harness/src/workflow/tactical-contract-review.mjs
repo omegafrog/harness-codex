@@ -384,7 +384,11 @@ export async function callerLocations({ documents, ids }) {
         const declares = own && declared.includes(own[2] ? `${own[1]}.${own[2]}` : own[1]);
         // A row without its own id token (e.g. a port row) is attributed to the nearest id above it, else its type name.
         if (declares || owner === id) return;
-        const caller_id = owner || (own ? own[1] : first.trim().slice(0, 40) || null);
+        // Only a row that can call: an Application Service row or a port/service/repository/gateway row. A requirement, rule
+        // or prose line that mentions the id (BIZ-02, a BC name, a Korean heading) calls nothing, and asking the reviewer to
+        // record it only sent correct reviews back.
+        if (owner ? !AS_ID.test(owner) : !own) return;
+        const caller_id = owner || own[1];
         if (caller_id) cands.push({ tier, path, line: i + 1, caller_id });
       });
     }
@@ -763,7 +767,8 @@ const idsIn = (text) => String(text || '').match(/\b[A-Z]{2,}-\d+\b/g) || [];
 const tagged = (finding, tag) => String(finding?.summary || '').trimStart().startsWith(`[${tag}]`);
 const flowNone = (entry) => Array.isArray(entry?.flow) && entry.flow.some((item) => item?.from === 'none');
 const procLevel = (start) => start.checked_procedures === 2 ? 2 : start.checked_procedures === true ? 1 : 0;
-const BY = /^(?:(?:step \d+|[^\s:]+:\d+|[A-Za-z_]\w*(?:\.\w+)+)(?:\s.*)?|none)$/;
+// Model and method names may be written in the project's language (RuntimeTurn.근거판정기록), so Model.method takes any letters.
+const BY = /^(?:(?:step \d+|[^\s:]+:\d+|[\p{L}_][\p{L}\p{N}_]*(?:\.[\p{L}\p{N}_]+)+)(?:\s.*)?|none)$/u;
 const FOUND = /^(?:(?:new|[^\s:]+:\d+)(?:\s.*)?|missing)$/;
 const hasVal = (entry, field, key, bad) => Array.isArray(entry?.[field]) && entry[field].some((item) => typeof item?.[key] === 'string' && bad(item[key]));
 const stateNone = (entry) => hasVal(entry, 'state', 'by', (v) => v === 'none');
@@ -829,9 +834,9 @@ function procedureProblem(review, start) {
       const calls = entry.calls;
       if (!Array.isArray(calls)) add(`${entry.id} needs calls: [{at, match}] covering ${want.join(', ')} (C-CALL).`);
       else {
-        const bad = calls.find((item) => !item || Object.keys(item).sort().join(',') !== 'at,match' || typeof item.at !== 'string' || typeof item.match !== 'string' || !(item.match === 'yes' || /^no: \S/.test(item.match)));
+        const bad = calls.find((item) => !item || Object.keys(item).sort().join(',') !== 'at,match' || typeof item.at !== 'string' || typeof item.match !== 'string' || !(item.match === 'yes' || /^(?:no|n\/a): \S/.test(item.match)));
         const missing = want.filter((label) => !calls.some((item) => item?.at === label));
-        if (bad) add(`${entry.id} has an invalid calls item ${JSON.stringify(bad)}; match is "yes" or "no: <what differs>".`);
+        if (bad) add(`${entry.id} has an invalid calls item ${JSON.stringify(bad)}; match is "yes", "no: <what differs>" or "n/a: <why that line is not a call of this id>".`);
         else if (missing.length) add(`${entry.id} calls do not cover ${missing.join(', ')}.`);
         else if (callsNo(entry)) {
           if (entry.result === 'ok') add(`${entry.id} is marked ok but a call has match "no"; mark it gap with a blocking "[C-CALL]" finding naming ${entry.id}.`);
@@ -1165,7 +1170,7 @@ const isIncremental = (scope) => scope.mode === 'incremental' || scope.review_mo
 const bizIds = (text) => [...new Set(String(text || '').match(/\bBIZ-\d{2}\b/g) || [])].sort();
 
 // Records to fill per required id, derived from requiredRecords (the validator's own rule) and grouped by identical need.
-const RECORD_FORMS = 'forms: from = input | step <n> [note] | <path>:<line> [note] | none; by = Model.method | step <n> | <path>:<line> | none; handled = <failure + effect> <path>:<line> | none; found = <path>:<line> | new | missing; match = yes | no: <diff>. Unchanged ids need no record. A "none"/"missing"/"no" value needs result gap plus a blocking [C-FLOW|C-STATE|C-FAIL|C-EXISTING|C-CALL] finding naming the id.';
+const RECORD_FORMS = 'forms: from = input | step <n> [note] | <path>:<line> [note] | none; by = Model.method | step <n> | <path>:<line> | none; handled = <failure + effect> <path>:<line> | none; found = <path>:<line> | new | missing; match = yes | no: <diff> | n/a: <why the line is no call>. Unchanged ids need no record. A "none"/"missing"/"no" value needs result gap plus a blocking [C-FLOW|C-STATE|C-FAIL|C-EXISTING|C-CALL] finding naming the id.';
 export function recordsToFill(assignment) {
   const callers = assignment.caller_locations || {};
   const start = { checked_procedures: 2, caller_labels: callerLabels(callers), symbol_found: symbolFoundFor(assignment) };
