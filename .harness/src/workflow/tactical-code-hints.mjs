@@ -12,13 +12,14 @@ import { GAP_LINE } from './prerequisite-gaps.mjs';
 const run = promisify(execFile);
 export const PRIOR_RESEARCH_ITEM = 3000, PRIOR_RESEARCH_TOTAL = 9000, PRIOR_RESEARCH_COUNT = 3, CHANGED_CAP = 30;
 export const HELPER_BRIEF_PATH = '.harness/internal-skills/tactical-code/helper-brief.md';
-export const PRIOR_RESEARCH_NOTE = 'UNVERIFIED hints from earlier executions of this ticket: spot-check them against the code. Skip a fresh code_researcher when hints are present and changed_since touches nothing the ticket will change; otherwise research only the changed paths (changed_since "unknown": research normally).';
+export const PRIOR_RESEARCH_NOTE = 'UNVERIFIED hints from earlier executions of this ticket: spot-check them against the code. Skip a fresh code_researcher when hints are present and changed_since touches nothing the ticket will change; otherwise research only the changed paths (changed_since "unknown": research normally). A last changed_since element like "+N more files" means the list is truncated: research the listed paths and run `git diff --name-only <inspected_commit>..HEAD` for the rest instead of researching everything.';
 
 async function changedSince(root, commit) {
   if (!commit) return 'unknown';
   try {
     const { stdout } = await run('git', ['diff', '--name-only', `${commit}`, 'HEAD', '--'], { cwd: root, maxBuffer: 8 * 1024 * 1024 });
-    return stdout.split('\n').filter(Boolean).slice(0, CHANGED_CAP);
+    const files = stdout.split('\n').filter(Boolean);
+    return files.length > CHANGED_CAP ? [...files.slice(0, CHANGED_CAP), `+${files.length - CHANGED_CAP} more files`] : files;
   } catch { return 'unknown'; }
 }
 

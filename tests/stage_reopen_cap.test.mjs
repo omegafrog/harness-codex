@@ -132,6 +132,8 @@ test('stale feedback names requirement ids the requirements result removed or na
   assert.match(staleFeedback('tactical-api', stale), /IDs removed from requirements: INV-41, AC-11\./);
   assert.match(staleFeedback('tactical-api', stale), /IDs narrowed in requirements: INV-57\./);
   assert.doesNotMatch(staleFeedback('tactical-api', { ...stale, removed_ids: [], narrowed_ids: [] }), /IDs removed/);
+  assert.match(staleFeedback('tactical-api', { ...stale, removed_ids: [], narrowed_ids: [] }), /may list the changed sections and a delta file/);
+  assert.doesNotMatch(staleFeedback('tactical-api', stale), /delta file/);
 });
 
 test('requirements-fix and gap-review guides carry the scope-cut rules', async () => {

@@ -47,6 +47,16 @@ test('prior code research: same plan only, newest first, capped, changed_since f
   assert.equal(four[0].inspected_commit, first);
 });
 
+test('prior code research: a long changed list ends with an explicit marker', async (t) => {
+  const { root, first } = await fixture(t);
+  for (let i = 0; i < 33; i++) await writeFile(join(root, `f${i}.js`), 'x');
+  git(root, 'add', '-A'); git(root, 'commit', '-qm', 'many');
+  await record(root, 'e1', 'rag', [['2026-01-01T00:00:00Z', `old\n**Inspected commit:** ${first}`]]);
+  const [hint] = await priorCodeResearch({ root, state: { stages: { 'tactical-code': { execution_id: 'e9', attempts: [{ execution_id: 'e1' }] } } }, planSetId: 'set', planId: 'rag', currentExecutionId: 'e9' });
+  assert.equal(hint.changed_since.length, 31);
+  assert.match(hint.changed_since.at(-1), /^\+\d+ more files$/);
+});
+
 test('prior code research: failures yield no hints, batch is per ticket, brief attached', async (t) => {
   const { root } = await fixture(t);
   assert.deepEqual(await priorCodeResearch({ root, state: null, planSetId: 'set', planId: 'rag', currentExecutionId: 'x' }), []);

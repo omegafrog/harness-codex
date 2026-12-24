@@ -57,19 +57,30 @@ export async function captureRequirementInputScope({ root, planSetId, inputRefs 
 }
 
 export function requirementIdDigests(text) {
-  const items = new Map();
-  let id = null;
-  let lines = [];
-  const flush = () => { if (id && !items.has(id)) items.set(id, digest(lines.join('\n').replace(/\s+/g, ' ').trim())); };
-  let fenced = false;
+  const chunks = new Map();
+  let id = null, lines = [], endLevel = 0, headingLevel = 0;
+  // A repeated id adds to the same item, so later occurrences count too.
+  const flush = () => { if (id) chunks.set(id, [...(chunks.get(id) || []), lines.join('\n')]); id = null; lines = []; };
+  let fence = null;
   for (const line of String(text ?? '').split('\n')) {
-    if (/^\s*(```|~~~)/.test(line)) { fenced = !fenced; if (id) lines.push(line); continue; }
-    const match = fenced ? null : ITEM.exec(line);
-    if (match || (!fenced && HEADING.test(line))) { flush(); id = match ? match[1] : null; lines = match ? [line] : []; continue; }
+    const marker = /^\s{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+      if (id) lines.push(line);
+      continue;
+    }
+    if (marker) { fence = marker[1]; if (id) lines.push(line); continue; }
+    const heading = /^\s{0,3}(#{1,6})\s/.exec(line);
+    const level = heading ? heading[1].length : 0;
+    if (heading) headingLevel = level;
+    const match = ITEM.exec(line);
+    if (match) { flush(); id = match[1]; lines = [line]; endLevel = heading ? level : headingLevel; continue; }
+    // A heading ends an id item only at the same or a higher level than the item's own (or its enclosing heading).
+    if (heading && id && level <= endLevel) flush();
     if (id) lines.push(line);
   }
   flush();
-  return Object.fromEntries(items);
+  return Object.fromEntries([...chunks].map(([key, parts]) => [key, digest(parts.map((part) => part.replace(/\s+/g, ' ').trim()).join('\n'))]));
 }
 
 export function diffRequirementIds(previous, current) {
@@ -91,9 +102,14 @@ export async function recordRequirementIds({ root, planSetId, text }) {
   const path = recordPath(root, planSetId);
   let prior = null;
   try { const parsed = JSON.parse(await readFile(path, 'utf8')); if (isMap(parsed?.current)) prior = parsed; } catch { /* no usable record: no diff */ }
-  if (prior && JSON.stringify(prior.current) === JSON.stringify(current)) return;
+  // The file hashes (same sha256 of the text as the review's contract hashes) let a reader prove the diff spans exactly its two versions.
+  const current_sha256 = digest(String(text));
+  const sameIds = prior && JSON.stringify(prior.current) === JSON.stringify(current);
+  if (sameIds && prior.current_sha256 === current_sha256) return;
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, JSON.stringify({ plan_set_id: planSetId, current, previous: prior ? prior.current : null, diff: prior ? diffRequirementIds(prior.current, current) : null, recorded_at: new Date().toISOString() }));
+  // Same ids, edited text: the kept diff is still true for the new text, so only the end hash moves.
+  if (sameIds) { await writeFile(path, JSON.stringify({ ...prior, current_sha256 })); return; }
+  await writeFile(path, JSON.stringify({ plan_set_id: planSetId, current, previous: prior ? prior.current : null, diff: prior ? diffRequirementIds(prior.current, current) : null, previous_sha256: prior?.current_sha256 ?? null, current_sha256, recorded_at: new Date().toISOString() }));
 }
 
 // The recorded diff, or null when there is no usable record or no previous map.
@@ -111,7 +127,7 @@ export async function readStampedRequirementIdDiff({ root, planSetId }) {
     if (!diff || !isMap(parsed.current) || !isMap(parsed.previous)) return null;
     const list = (value) => (Array.isArray(value) ? value.filter((id) => typeof id === 'string' && /^[A-Z]+-\d+$/.test(id)) : []);
     const recordedAt = typeof parsed.recorded_at === 'string' && Number.isFinite(Date.parse(parsed.recorded_at)) ? parsed.recorded_at : (await stat(path)).mtime.toISOString();
-    return { removed_ids: list(diff.removed_ids), changed_ids: list(diff.changed_ids), added_ids: list(diff.added_ids), recorded_at: recordedAt };
+    return { removed_ids: list(diff.removed_ids), changed_ids: list(diff.changed_ids), added_ids: list(diff.added_ids), recorded_at: recordedAt, previous_sha256: typeof parsed.previous_sha256 === 'string' ? parsed.previous_sha256 : null, current_sha256: typeof parsed.current_sha256 === 'string' ? parsed.current_sha256 : null };
   } catch { return null; }
 }
 

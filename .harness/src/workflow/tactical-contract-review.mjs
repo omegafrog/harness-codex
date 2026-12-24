@@ -10,6 +10,7 @@ import { canonicalStageId } from './worktree-stages.mjs';
 import { publicationDone } from './runner-publication.mjs';
 import { readContextDesign, clean, names } from './domain-model-gate.mjs';
 import { checklistBlock } from './stage-references.mjs';
+import { readStampedRequirementIdDiff } from './requirements-id-diff.mjs';
 import { documentLocations, locationsText, LOCATIONS_INSTRUCTION } from './id-locations.mjs';
 
 const exec = promisify(execFile);
@@ -870,7 +871,7 @@ const bizIds = (text) => [...new Set(String(text || '').match(/\bBIZ-\d{2}\b/g) 
 export function tacticalReviewAssignmentText(assignment, path) {
   const incremental = isIncremental(assignment.scope);
   const incrementalNote = incremental
-    ? 'This review is incremental: check only the changed parts. Re-check each previous finding, read the changed_sections and follow their downstream impact. Do not re-read or re-research unchanged source or unchanged sections; mark their ids "unchanged".'
+    ? 'This review is incremental: check only the changed parts. Re-check each previous finding, read the changed_sections and follow their downstream impact; when changed_requirement_ids is present, also review the AS and interface rows that cite those ids. Do not re-read or re-research unchanged source or unchanged sections; mark their ids "unchanged".'
     : '';
   const designFollowup = assignment.scope.mode === 'design' && assignment.scope.previous_findings?.length
     ? 'For every prior finding, explicitly re-check whether it is resolved against current documents and changed downstream impact. If it remains, investigate the premise behind the earlier finding and the attempted correction; state the evidence and why the prior approach did not resolve it. Do not treat repetition as proof that the finding is invalid.'
@@ -947,7 +948,17 @@ async function incrementalImpact({ root, planSetId, executionId, mode, previous 
     if (digest(JSON.stringify(reviewed)) !== previous.contract_snapshot) return null;
     const current = await tacticalContractHashes({ root, planSetId, executionId, mode });
     const sectioned = sectionedDocuments(planSetId, mode);
-    if (Object.keys({ ...reviewed, ...current }).some((key) => !sectioned.includes(key) && (reviewed[key] ?? null) !== (current[key] ?? null))) return null;
+    const forcing = Object.keys({ ...reviewed, ...current }).filter((key) => !sectioned.includes(key) && (reviewed[key] ?? null) !== (current[key] ?? null));
+    let changed_requirement_ids = [];
+    if (forcing.length) {
+      // Only requirements.md changed and its recorded id diff is newer than the review: the changed ids are the scope.
+      if (forcing.some((key) => key !== REQUIREMENTS(planSetId))) return null;
+      const diff = await readStampedRequirementIdDiff({ root, planSetId });
+      // The diff must span exactly the reviewed requirements.md and the current one; a record without hashes means a full review.
+      if (!diff || !diff.previous_sha256 || diff.previous_sha256 !== reviewed[REQUIREMENTS(planSetId)] || diff.current_sha256 !== current[REQUIREMENTS(planSetId)]) return null;
+      changed_requirement_ids = [...new Set([...diff.changed_ids, ...diff.added_ids, ...diff.removed_ids])].sort();
+      if (!changed_requirement_ids.length) return null;
+    }
     const changed_sections = [], affected = new Set(bizIds(JSON.stringify(previous.findings)));
     let total = 0, all = false;
     for (const path of sectioned) {
@@ -964,7 +975,8 @@ async function incrementalImpact({ root, planSetId, executionId, mode, previous 
       }
     }
     if (changed_sections.length * 2 > total) return null;
-    return { changed_sections, affected: all ? null : [...affected] };
+    for (const id of changed_requirement_ids) if (/^BIZ-\d{2}$/.test(id)) affected.add(id);
+    return { changed_sections, changed_requirement_ids, affected: all ? null : [...affected] };
   } catch { return null; }
 }
 
@@ -1035,7 +1047,7 @@ async function designScope({ root, planSetId, executionId = null }) {
   const recurring_findings = previous.recurrence
     .filter((finding) => finding?.recurrence === 'recurring')
     .map((finding) => ({ ...finding, gap: String(finding.summary || finding.dependency_gap || '').trim().slice(0, FINDING_LIMIT) }));
-  return { scope: { mode: 'design', review_mode: impact ? 'incremental' : 'full', changed_sections: impact?.changed_sections || [], previous_findings: previousFindings(previous.findings), recurring_findings, previous_review_at: previous.reviewed_at }, affected: impact?.affected ?? null };
+  return { scope: { mode: 'design', review_mode: impact ? 'incremental' : 'full', changed_sections: impact?.changed_sections || [], ...(impact?.changed_requirement_ids?.length ? { changed_requirement_ids: impact.changed_requirement_ids } : {}), previous_findings: previousFindings(previous.findings), recurring_findings, previous_review_at: previous.reviewed_at }, affected: impact?.affected ?? null };
 }
 
 export async function tacticalDesignReviewScope(args) {
@@ -1058,7 +1070,7 @@ async function interfaceScope({ root, planSetId, executionId = null }) {
   const base = { previous_findings: previousFindings(previous.findings), previous_review_at: previous.reviewed_at };
   const impact = await incrementalImpact({ root, planSetId, executionId, mode: 'interface', previous });
   if (!impact) return { scope: { ...fullScope(), ...base }, affected: null };
-  return { scope: { mode: 'incremental', changed_sections: impact.changed_sections, ...base }, affected: impact.affected };
+  return { scope: { mode: 'incremental', changed_sections: impact.changed_sections, ...(impact.changed_requirement_ids.length ? { changed_requirement_ids: impact.changed_requirement_ids } : {}), ...base }, affected: impact.affected };
 }
 
 export async function tacticalContractReviewScope(args) {

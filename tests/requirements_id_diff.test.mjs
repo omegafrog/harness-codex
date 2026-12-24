@@ -84,3 +84,15 @@ test('input scope expands a directory ref into sorted files and still reads a pl
   assert.equal(scope.files[0].sha256, (await import('node:crypto')).createHash('sha256').update('covers AC-2').digest('hex'));
   assert.deepEqual(scope.ids, ['AC-2', 'BIZ-1', 'INV-3']);
 });
+
+test('id items own subheadings, repeated ids and long fences', () => {
+  const base = (body, again = 'again') => `# R\n\n## A\n### AC-12 Title\nlead\n#### Detail\n${body}\n### AC-13 Other\nx\n\n## B\n### AC-12 Title\n${again}\n\n## C\n- BIZ-1: a\n\`\`\`\`md\n\`\`\`\n- BIZ-2: fake\n\`\`\`\n\`\`\`\`\nafter\n## D\nout\n`;
+  const a = requirementIdDigests(base('one')), b = requirementIdDigests(base('two'));
+  assert.deepEqual(diffRequirementIds(a, b), { removed_ids: [], changed_ids: ['AC-12'], added_ids: [] });
+  const c = requirementIdDigests(base('one', 'changed second'));
+  assert.deepEqual(diffRequirementIds(a, c).changed_ids, ['AC-12'], 'a repeated id counts');
+  assert.ok(!('BIZ-2' in a), 'a shorter fence inside a longer one is text');
+  const d = requirementIdDigests(base('one').replace('after', 'after more'));
+  assert.notEqual(a['BIZ-1'], d['BIZ-1'], 'text after the fence stays in the list item');
+  assert.equal(requirementIdDigests(base('one').replace('out', 'changed'))['BIZ-1'], a['BIZ-1'], 'a higher heading ends the item');
+});
