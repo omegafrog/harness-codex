@@ -452,11 +452,80 @@ export function largeReadDecision(event, env = process.env) {
 // runtime/executions/<id>/helper-results/. Any other file write is refused.
 export const RESULT_FILE_HELPERS = ['tactical_contract_reviewer', 'design_consistency_reviewer', 'invariant_boundary_decider', 'code_researcher', 'requirements_gap_reviewer', 'plan_ticket_reviewer'];
 const HELPER_RESULT_PATH = /[\\/]runtime[\\/]executions[\\/][A-Za-z0-9][A-Za-z0-9_-]*[\\/]helper-results[\\/][^\\/]+\.(json|txt)$/;
-export function helperWriteDecision(event) {
-  if (!event?.agent_id || !RESULT_FILE_HELPERS.includes(event.agent_type) || !FILE_TOOLS.includes(event.tool_name)) return null;
-  const paths = directWritePaths(event.tool_name, event.tool_input || {});
-  if (event.tool_name === 'Write' && paths.length === 1 && isAbsolute(paths[0]) && HELPER_RESULT_PATH.test(paths[0]) && !paths[0].split(/[\\/]/).includes('..')) return null;
-  return `Harness: ${event.agent_type} is read-only. Write only the complete result to the result file path Harness gave you at start (runtime/executions/<id>/helper-results/...), with the Write tool; do not create or edit any other file.`;
+const HELPER_RECENT_MS = 48 * 3600 * 1000;
+function workspaceRootOf(env, cwd) {
+  let root = canonical(env.HARNESS_WORKSPACE_ROOT || cwd);
+  while (!existsSync(join(root, '.io/worktree.json'))) {
+    const parent = dirname(root);
+    if (parent === root) return null;
+    root = parent;
+  }
+  return root;
+}
+
+// Identify a structured-result helper: Claude names it by agent_type; Codex sends no agent_type, so its thread id (agent_id, else
+// session_id) is looked up among the SubagentStart records, through runtime/helper-threads.json or a scan of recent executions.
+function helperIdentity(event, env, cwd) {
+  const ids = [event.agent_id, event.session_id].filter((id) => typeof id === 'string' && id);
+  const byType = event.agent_id && RESULT_FILE_HELPERS.includes(event.agent_type);
+  if (!ids.length) return null;
+  let found = null;
+  try {
+    const root = workspaceRootOf(env, cwd);
+    if (root) {
+      const session = join(root, '.io');
+      const toResult = (entry) => ({ agent_type: entry.agent_type, result_path: typeof entry.result_path === 'string' && entry.result_path ? (isAbsolute(entry.result_path) ? entry.result_path : join(session, entry.result_path)) : null });
+      let index = {};
+      try { index = JSON.parse(readFileSync(join(session, 'runtime/helper-threads.json'), 'utf8')) || {}; } catch { /* missing index: scan */ }
+      for (const id of ids) if (Object.hasOwn(index, id) && index[id]?.agent_type) { found = toResult(index[id]); break; }
+      if (!found) {
+        const base = join(session, 'runtime/executions');
+        const logs = [];
+        for (const name of readdirSync(base)) {
+          try { const file = join(base, name, 'subagents.jsonl'); const mtime = statSync(file).mtimeMs; if (Date.now() - mtime < HELPER_RECENT_MS) logs.push({ file, mtime }); } catch { /* no log */ }
+        }
+        logs.sort((x, y) => y.mtime - x.mtime);
+        scan: for (const { file } of logs) {
+          const records = readFileSync(file, 'utf8').split('\n').flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } });
+          for (const id of ids) {
+            const start = records.findLast((r) => r?.event === 'SubagentStart' && r.agent_id === id && r.agent_type);
+            if (start) { found = toResult(start); break scan; }
+          }
+        }
+      }
+    }
+  } catch { /* unreadable records: no helper identified */ }
+  if (found && !RESULT_FILE_HELPERS.includes(found.agent_type)) found = null;
+  if (byType) return { agent_type: event.agent_type, result_path: found?.agent_type === event.agent_type ? found.result_path : null };
+  return found;
+}
+
+export function helperWriteDecision(event, env = process.env) {
+  const tool = event?.tool_name;
+  const isFileTool = FILE_TOOLS.includes(tool);
+  if (!isFileTool && !SHELL_TOOLS.includes(tool)) return null;
+  const { cwd, executionCwd, command, input } = toolContext(event);
+  const helper = helperIdentity(event, env, cwd);
+  if (!helper) return null;
+  const expected = helper.result_path ? canonical(helper.result_path) : null;
+  const deny = `Harness: ${helper.agent_type} is read-only. Write only the complete result to ${helper.result_path || 'the result file path Harness gave you at start (runtime/executions/<id>/helper-results/...)'}; do not create or edit any other file.`;
+  const writes = [];
+  if (isFileTool) {
+    if (!['Write', 'apply_patch'].includes(tool)) return deny;
+    for (const raw of directWritePaths(tool, input)) {
+      if (tool === 'Write' && !isAbsolute(raw)) return deny;
+      writes.push({ raw, cwd });
+    }
+  } else if (typeof command === 'string') {
+    writes.push(...shellWrites(command, { cwd: executionCwd }));
+    for (const raw of patchFiles(command)) writes.push({ raw, cwd: executionCwd });
+  }
+  for (const { raw, cwd: base } of writes) {
+    if (!base && !isAbsolute(raw)) continue;
+    const path = canonical(resolveHome(raw, base || cwd));
+    if (expected ? path !== expected : !HELPER_RESULT_PATH.test(path)) return deny;
+  }
+  return null;
 }
 
 export function writeGuardDecision(event, env = process.env, options = {}) {
@@ -464,7 +533,7 @@ export function writeGuardDecision(event, env = process.env, options = {}) {
   const toolLock = orchestratorToolLockDecision(event, env);
   if (toolLock) return toolLock;
   if (event.tool_name === 'Read') return largeReadDecision(event, env);
-  const helperWrite = helperWriteDecision(event);
+  const helperWrite = helperWriteDecision(event, env);
   if (helperWrite) return helperWrite;
   const tool = event.tool_name;
   const isFileTool = FILE_TOOLS.includes(tool);

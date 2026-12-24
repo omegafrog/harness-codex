@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { appendFile, lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { appendFile, lstat, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { assertWorkspaceTarget } from '../../.harness/src/eval/case-workspace.mjs';
 import { inspectActiveReviewAttempt, updateReviewAttempt } from '../../.harness/src/workflow/review-attempts.mjs';
@@ -342,6 +342,18 @@ try {
     else record.admitted = false;
   }
   await appendFile(path, `${JSON.stringify(record)}\n`, { flag: 'a', mode: 0o600 });
+  if (record.event === 'SubagentStart' && record.result_path) {
+    // Codex write-guard events carry only the helper's thread id; this index lets the guard find its result file without scanning.
+    try {
+      const indexPath = join(session, 'runtime/helper-threads.json');
+      let index = {};
+      try { index = JSON.parse(await readFile(indexPath, 'utf8')) || {}; } catch { /* first helper */ }
+      index[event.agent_id] = { agent_type: event.agent_type, result_path: record.result_path, execution_id: executionId };
+      const temporary = `${indexPath}.${process.pid}.tmp`;
+      await writeFile(temporary, `${JSON.stringify(index)}\n`, { mode: 0o600 });
+      await rename(temporary, indexPath);
+    } catch { /* the guard falls back to scanning subagents.jsonl */ }
+  }
   // A ticket implementer that ends its turn with an item of its ticket missing is sent back at once (ticket-stop-check.mjs).
   // After the record: a check the hook timeout kills once left five reports unrecorded, and integration read an older one.
   let stopBlock = null;

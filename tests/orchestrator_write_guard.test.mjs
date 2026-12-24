@@ -340,3 +340,44 @@ test('a ticket implementer works only in its ticket worktree, also through a scr
     assert.equal(run(script), null);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test('a Codex structured-result helper thread may write only its recorded result file', async () => {
+  const root = await workflowWorkspace();
+  try {
+    await mkdir(join(root, '.harness/scripts'), { recursive: true });
+    await copyFile(guardScript, join(root, '.harness/scripts/harness-write-guard.mjs'));
+    await symlink(join(sourceRoot, '.harness/src'), join(root, '.harness/src'));
+    await mkdir(join(root, '.codex/scripts'), { recursive: true });
+    await copyFile(join(sourceRoot, '.codex/scripts/harness-write-guard.mjs'), join(root, '.codex/scripts/harness-write-guard.mjs'));
+    const exec = join(root, '.io/runtime/executions/exec-1');
+    await mkdir(exec, { recursive: true });
+    const result = 'runtime/executions/exec-1/helper-results/h1.json';
+    const abs = join(root, '.io', result);
+    await writeFile(join(exec, 'subagents.jsonl'), `${JSON.stringify({ event: 'SubagentStart', agent_id: 'thread-h1', session_id: 's-1', agent_type: 'code_researcher', result_path: result })}\n`);
+    const helper = (tool, input) => pre(root, tool, input, { session_id: 'thread-h1' });
+    const check = () => {
+      assert.equal(decide(root, 'apply_patch', { command: patch(`*** Add File: ${abs}`, '+{}') }, noStage, { session_id: 'thread-h1' }), null);
+      assert.match(decide(root, 'apply_patch', { command: patch('*** Update File: docs/a.md', '@@', '-a', '+b') }, noStage, { session_id: 'thread-h1' }), new RegExp(`read-only.*${result}`));
+      assert.equal(decide(root, 'Bash', { command: `cat > ${abs} <<'EOF'\n{}\nEOF` }, noStage, { session_id: 'thread-h1' }), null);
+      assert.match(decide(root, 'exec_command', { cmd: 'echo x > docs/a.md' }, noStage, { session_id: 'thread-h1' }), /read-only/);
+      assert.match(decide(root, 'Bash', { command: `echo x > ${abs}.other.json` }, noStage, { session_id: 'thread-h1' }), /read-only/);
+      assert.equal(decide(root, 'Bash', { command: 'rg foo src' }, noStage, { session_id: 'thread-h1' }), null);
+      assert.equal(decide(root, 'apply_patch', { command: patch('*** Update File: src/App.java', '@@', '-a', '+b') }, noStage, { session_id: 'other' }) !== null, true, 'unknown thread keeps the main-session behavior');
+      assert.equal(decide(root, 'Bash', { command: 'rg foo' }, noStage, { session_id: 'other' }), null);
+      assert.equal(writeGuardDecision(helper('Write', {})), null);
+    };
+    check(); // scan of subagents.jsonl
+    await writeFile(join(root, '.io/runtime/helper-threads.json'), JSON.stringify({ 'thread-h1': { agent_type: 'code_researcher', result_path: result, execution_id: 'exec-1' } }));
+    await rm(join(exec, 'subagents.jsonl'));
+    check(); // on-disk index
+    // Claude-shaped event with a recorded path: only that exact file.
+    const claude = (path) => writeGuardDecision({ ...pre(root, 'Write', { file_path: path, content: '{}' }), agent_id: 'thread-h1', agent_type: 'code_researcher' });
+    assert.equal(claude(abs), null);
+    assert.match(claude(join(root, '.io/runtime/executions/exec-1/helper-results/h2.json')), /read-only/);
+    assert.match(writeGuardDecision({ ...pre(root, 'Edit', { file_path: abs, old_string: 'a', new_string: 'b' }), agent_id: 'thread-h1', agent_type: 'code_researcher' }), /read-only/);
+    // Installed user hook command.
+    const run = (event) => spawnSync('sh', ['-c', codexWriteGuardHook().command], { cwd: root, input: JSON.stringify(event), encoding: 'utf8', env: noStage });
+    assert.equal(run(pre(root, 'apply_patch', { command: patch(`*** Add File: ${abs}`, '+{}') }, { session_id: 'thread-h1' })).stdout, '');
+    assert.equal(JSON.parse(run(pre(root, 'apply_patch', { command: patch('*** Add File: docs/a.md', '+x') }, { session_id: 'thread-h1' })).stdout).hookSpecificOutput.permissionDecision, 'deny');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
