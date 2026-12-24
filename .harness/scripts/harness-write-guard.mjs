@@ -25,7 +25,7 @@
 // touch and `sh -c` scripts whose target is a literal path. It cannot see what a script, interpreter or tool writes
 // (`node x.js`, `python -c`, formatters, `git apply`, `patch`, MCP file tools) or a target built from variables.
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, writeFileSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -528,11 +528,42 @@ export function helperWriteDecision(event, env = process.env) {
   return null;
 }
 
+// Review helpers get a Read budget: a running estimate of bytes read, kept per helper under runtime/helper-read-budget/.
+export const READ_BUDGET_BYTES = 300 * 1024;
+const BUDGET_REVIEWERS = ['tactical_contract_reviewer', 'design_consistency_reviewer', 'requirements_gap_reviewer', 'plan_ticket_reviewer'];
+export function helperReadBudgetDecision(event, env = process.env) {
+  try {
+    const file = event?.tool_input?.file_path;
+    if (typeof file !== 'string' || !isAbsolute(file)) return null;
+    const cwd = typeof event.cwd === 'string' && isAbsolute(event.cwd) ? event.cwd : process.cwd();
+    const helper = helperIdentity(event, env, cwd);
+    if (!helper || !BUDGET_REVIEWERS.includes(helper.agent_type)) return null;
+    const root = workspaceRootOf(env, cwd);
+    const id = event.agent_id || event.session_id;
+    if (!root || typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(id)) return null;
+    const { size } = statSync(file);
+    let bytes = size;
+    const { offset, limit } = event.tool_input;
+    if ((offset != null || limit != null) && size > 0) {
+      const lines = readFileSync(file, 'utf8').split('\n').length;
+      const count = Number.isFinite(Number(limit)) && Number(limit) > 0 ? Number(limit) : lines;
+      bytes = Math.min(size, Math.round(count * (size / lines)));
+    }
+    const budgetFile = join(root, '.io/runtime/helper-read-budget', `${id}.json`);
+    let used = 0;
+    try { used = Number(JSON.parse(readFileSync(budgetFile, 'utf8')).bytes) || 0; } catch { /* first read */ }
+    if (used + bytes > READ_BUDGET_BYTES) return `Harness: read budget reached (about ${Math.round(READ_BUDGET_BYTES / 1024)} KB read). Stop reading, write the result now from what you verified, and mark every id not yet verified as unverified (Harness reassigns those). Writing your result file is still allowed.`;
+    mkdirSync(dirname(budgetFile), { recursive: true });
+    writeFileSync(budgetFile, JSON.stringify({ bytes: used + bytes }));
+  } catch { /* unmeasurable: allow */ }
+  return null;
+}
+
 export function writeGuardDecision(event, env = process.env, options = {}) {
   if (event?.hook_event_name !== 'PreToolUse') return null;
   const toolLock = orchestratorToolLockDecision(event, env);
   if (toolLock) return toolLock;
-  if (event.tool_name === 'Read') return largeReadDecision(event, env);
+  if (event.tool_name === 'Read') return largeReadDecision(event, env) || helperReadBudgetDecision(event, env);
   const helperWrite = helperWriteDecision(event, env);
   if (helperWrite) return helperWrite;
   const tool = event.tool_name;
