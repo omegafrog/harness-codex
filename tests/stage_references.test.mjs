@@ -43,6 +43,11 @@ test('discover and domain-model prompts carry their always-needed references wit
   assert.doesNotMatch(model, /legacy-template/);
   for (const stage of Object.keys(STAGE_REFERENCES)) {
     const blocks = referenceBlocks(repo, stage);
+    if (stage === 'interface') {
+      assert.deepEqual(blocks, [], 'interface coordinator gets no template references');
+      assert.ok(checklistBlock(repo, 'interface').some((b) => b.includes('<checklist')), 'but keeps the checklist block');
+      continue;
+    }
     assert.ok(blocks.length, `${stage} is inlined`);
     assert.ok(Buffer.byteLength(blocks.join('\n')) <= MAX_INLINED_REFERENCE_BYTES + 1024, stage);
   }

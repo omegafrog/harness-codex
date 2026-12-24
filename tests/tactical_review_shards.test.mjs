@@ -1,3 +1,4 @@
+import { checklistBlock } from '../.harness/src/workflow/stage-references.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
@@ -165,5 +166,34 @@ test('a shard assignment lists the line ranges of its ids in the documents', asy
     const assignment = await shardAssignment({ root: dir, assignment: { documents, required_ids: ['AS-1'], requirement_ids: [], unchangeable_ids: [], scope: {} } });
     assert.deepEqual(assignment.locations, [{ path: file, ranges: [{ from: 2, to: 5, heading: 'A', ids: ['AS-1'] }] }]);
     assert.match(tacticalReviewAssignmentText({ ...assignment, output_contract: '' }, 'p'), /Read only these line ranges[\s\S]*2-5/);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('a callee shard carries caller rows from other shards, capped, and C-CALL appears in text and checklist', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'review-callers-'));
+  try {
+    const file = join(dir, 'tactical-design.md');
+    const callers = Array.from({ length: 12 }, (_, i) => `| AS-${20 + i} | RunStartApplicationService.start | passes searchDocumentIds to RulebookSearchEvaluationApplicationService.searchForEvaluation |`);
+    await writeFile(file, ['# T', '| AS-14 | RulebookSearchEvaluationApplicationService.searchForEvaluation | allowedDocuments |', ...callers, ''].join('\n'));
+    const ids = ['AS-14', ...callers.map((_, i) => `AS-${20 + i}`)];
+    const a = await shardAssignment({ root: dir, assignment: { documents: { d: file }, required_ids: ids, requirement_ids: [], unchangeable_ids: [], scope: {} }, shard: 1, shardCount: 1 });
+    assert.equal(a.caller_locations['AS-14'].length, 8);
+    assert.deepEqual(a.caller_locations['AS-14'][0], { path: file, line: 3, caller_id: 'AS-20' });
+    assert.equal(a.caller_locations['AS-20'], undefined);
+    assert.match(tacticalReviewAssignmentText({ ...a, output_contract: '' }, 'p'), /caller_locations[\s\S]*C-CALL[\s\S]*AS-14: .*:3 \(AS-20\)/);
+    assert.ok(checklistBlock(process.cwd(), 'tactical-design').some((l) => l.startsWith('- C-CALL:')));
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('a port row calling the bare distinctive method survives the cap over rows that only mention the id', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'review-bridge-'));
+  try {
+    const file = join(dir, 'tactical-design.md');
+    const noise = Array.from({ length: 10 }, (_, i) => `| AS-${30 + i} | Other.thing | after AS-14 completes |`);
+    await writeFile(file, ['# T', '| AS-14 | RulebookSearchEvaluationApplicationService.searchForEvaluation | allowedDocuments |', ...noise, '| SearchPort | searchForEvaluation(question, mode, searchDocumentIds) |', ''].join('\n'));
+    const a = await shardAssignment({ root: dir, assignment: { documents: { d: file }, required_ids: ['AS-14'], requirement_ids: [], unchangeable_ids: [], scope: {} } });
+    const list = a.caller_locations['AS-14'];
+    assert.equal(list.length, 8);
+    assert.deepEqual(list[0], { path: file, line: 13, caller_id: 'SearchPort' });
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

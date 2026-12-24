@@ -333,6 +333,68 @@ export function reviewShardSlice({ required_ids = [], requirement_ids = [] }, k,
   return { required_ids: ids, requirement_ids: requirement_ids.filter((_, i) => i % n === k - 1) };
 }
 
+export const CALLER_CAP_PER_ID = 8;
+export const CALLER_TOTAL_CAP = 120;
+const ID_TOKEN = /(?<![A-Za-z0-9_-])[A-Z][A-Z0-9]{0,7}-\d+[A-Za-z0-9]*(?![A-Za-z0-9_-])/g;
+const esc = (v) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// Names a row declares for an id: "Type.method" and *Port/*Service type names on the lines that carry the id.
+export function declaredNames(lines, id) {
+  const re = new RegExp(`(?<![A-Za-z0-9_-])${esc(id)}(?![A-Za-z0-9_-])`);
+  const names = new Set();
+  for (const line of lines) {
+    if (!re.test(line) || (line.match(ID_TOKEN)?.[0] !== id)) continue;
+    // Only the row's first service/port name is its own declaration; later names are collaborators it calls.
+    for (const m of [line.match(/\b([A-Z][A-Za-z0-9]*(?:Service|Port|Gateway|Repository))(?:\.([a-z][A-Za-z0-9]*))?/)].filter(Boolean)) names.add(m[2] ? `${m[1]}.${m[2]}` : m[1]);
+    if (names.size) break;
+  }
+  return [...names];
+}
+
+// Deterministic caller rows per id: lines of the design documents whose own id (first id token) differs from the reviewed id
+// and that name the id or one of its declared names. Line numbers and caller ids only; the reviewer reads the lines itself.
+const GENERIC_METHODS = new Set(['find', 'save', 'search', 'get', 'evaluate', 'start', 'run', 'handle', 'execute', 'process']);
+export const distinctiveMethod = (m) => !GENERIC_METHODS.has(m) && (m.length >= 10 || (m.match(/[A-Z]/g) || []).length >= 2);
+
+export async function callerLocations({ documents, ids }) {
+  const texts = [];
+  for (const file of Object.values(documents || {})) {
+    const text = await readFile(file, 'utf8').catch(() => null);
+    if (text !== null) texts.push({ path: file, lines: text.split('\n') });
+  }
+  const out = {}; let total = 0;
+  const all = texts.flatMap((t) => t.lines);
+  for (const id of ids) {
+    const declared = declaredNames(all, id);
+    const methods = declared.filter((n) => n.includes('.'));
+    const bare = [...new Set(methods.map((n) => n.split('.')[1]).filter(distinctiveMethod))];
+    const types = [...new Set(declared.map((n) => n.split('.')[0]))];
+    const word = (n) => `(?<![A-Za-z0-9_-])${esc(n)}(?![A-Za-z0-9_-])`;
+    const idRe = new RegExp(word(id));
+    const methodRe = new RegExp([...methods.map(word), ...bare.map((m) => `(?<![A-Za-z0-9_])${esc(m)}\\(`)].join('|') || '(?!)');
+    const typeRe = new RegExp(types.map(word).join('|') || '(?!)');
+    const cands = [];
+    for (const { path, lines } of texts) {
+      lines.forEach((line, i) => {
+        const tier = methodRe.test(line) ? 0 : typeRe.test(line) ? 1 : idRe.test(line) ? 2 : -1;
+        if (tier < 0) return;
+        const first = line.startsWith('|') ? line.split('|')[1] || '' : line;
+        const owner = first.match(ID_TOKEN)?.[0] ?? (line.startsWith('|') ? null : line.match(ID_TOKEN)?.[0]);
+        const own = line.match(/\b([A-Z][A-Za-z0-9]*(?:Service|Port|Gateway|Repository))(?:\.([a-z][A-Za-z0-9]*))?/);
+        const declares = own && declared.includes(own[2] ? `${own[1]}.${own[2]}` : own[1]);
+        // A row without its own id token (e.g. a port row) is attributed to the nearest id above it, else its type name.
+        if (declares || owner === id) return;
+        const caller_id = owner || (own ? own[1] : first.trim().slice(0, 40) || null);
+        if (caller_id) cands.push({ tier, path, line: i + 1, caller_id });
+      });
+    }
+    const list = cands.map((c, n) => ({ ...c, n })).sort((x, y) => x.tier - y.tier || x.n - y.n)
+      .slice(0, Math.max(0, Math.min(CALLER_CAP_PER_ID, CALLER_TOTAL_CAP - total))).map(({ path, line, caller_id }) => ({ path, line, caller_id }));
+    if (list.length) { out[id] = list; total += list.length; }
+  }
+  return out;
+}
+
 // The assignment narrowed to one shard. N=1 returns the whole assignment unchanged apart from its symbol facts.
 export async function shardAssignment({ root, assignment, shard = 1, shardCount = 1, only = null }) {
   const full = reviewShardSlice(assignment, shard, shardCount);
@@ -342,7 +404,8 @@ export async function shardAssignment({ root, assignment, shard = 1, shardCount 
   const symbol_facts = await symbolFacts({ root, ids: slice.required_ids });
   const locations = await documentLocations({ documents: assignment.documents, ids: [...slice.required_ids, ...slice.requirement_ids] });
   const { symbol_facts: _all, ...rest } = assignment;
-  return { ...rest, ...slice, unchangeable_ids: assignment.unchangeable_ids.filter((id) => own.has(id)), ...(shardCount > 1 ? { shard, shard_count: shardCount } : {}), ...(Array.isArray(only) ? { narrowed: true } : {}), ...(locations.length ? { locations } : {}), ...(symbol_facts.length ? { symbol_facts } : {}) };
+  const caller_locations = await callerLocations({ documents: assignment.documents, ids: slice.required_ids });
+  return { ...rest, ...slice, ...(Object.keys(caller_locations).length ? { caller_locations } : {}), unchangeable_ids: assignment.unchangeable_ids.filter((id) => own.has(id)), ...(shardCount > 1 ? { shard, shard_count: shardCount } : {}), ...(Array.isArray(only) ? { narrowed: true } : {}), ...(locations.length ? { locations } : {}), ...(symbol_facts.length ? { symbol_facts } : {}) };
 }
 
 // Latest reviewer stop per shard for one contract snapshot; a start record without shard fields is shard 1 of 1 (legacy).
@@ -870,6 +933,10 @@ const incrementalContract = (contract) => contract
 const isIncremental = (scope) => scope.mode === 'incremental' || scope.review_mode === 'incremental';
 const bizIds = (text) => [...new Set(String(text || '').match(/\bBIZ-\d{2}\b/g) || [])].sort();
 
+const callerText = (callers) => Object.keys(callers || {}).length
+  ? `caller_locations (rows of other ids that name an id below or its declared method/port; read those lines and check C-CALL: each input the caller passes must match the input and steps the callee row declares):\n${Object.entries(callers).map(([id, list]) => `${id}: ${list.map((c) => `${c.path}:${c.line} (${c.caller_id})`).join(', ')}`).join('\n')}\n`
+  : '';
+
 export function tacticalReviewAssignmentText(assignment, path) {
   const incremental = isIncremental(assignment.scope);
   const incrementalNote = incremental
@@ -887,7 +954,7 @@ export function tacticalReviewAssignmentText(assignment, path) {
     : '';
   const shardNote = assignment.shard_count > 1 ? `You are shard ${assignment.shard} of ${assignment.shard_count}; check only these ids exhaustively; other reviewers cover the rest.\n` : '';
   const narrowNote = assignment.narrowed ? 'An earlier reviewer left these ids unverified; verify exactly them now, and mark an id unverified again only if you still cannot finish it. An id here may have been marked ok earlier but rejected because its evidence named no existing repository file path; when it is ok, cite such a path.\n' : '';
-  return `Harness assignment for this tactical_contract_reviewer (it wins over the caller's prompt; also saved at ${path}).\n${shardNote}${narrowNote}read these draft documents: ${JSON.stringify(assignment.documents)}\n${indexNote(assignment.documents)}${assignment.locations?.length ? `${LOCATIONS_INSTRUCTION}\n${locationsText(assignment.locations)}\n` : ''}scope: ${JSON.stringify(assignment.scope)}\nrequired_ids (one checked entry each): ${JSON.stringify(assignment.required_ids)}\nrequirement_ids (one end-to-end trace each): ${JSON.stringify(assignment.requirement_ids || [])}\nunchanged is allowed only for: ${JSON.stringify(incremental ? assignment.unchangeable_ids : [])}\n${incrementalNote}\n${designFollowup}\n${research}${facts}${assignment.checklist ? `${assignment.checklist}\n` : ''}${assignment.output_contract}`;
+  return `Harness assignment for this tactical_contract_reviewer (it wins over the caller's prompt; also saved at ${path}).\n${shardNote}${narrowNote}read these draft documents: ${JSON.stringify(assignment.documents)}\n${indexNote(assignment.documents)}${assignment.locations?.length ? `${LOCATIONS_INSTRUCTION}\n${locationsText(assignment.locations)}\n` : ''}${callerText(assignment.caller_locations)}scope: ${JSON.stringify(assignment.scope)}\nrequired_ids (one checked entry each): ${JSON.stringify(assignment.required_ids)}\nrequirement_ids (one end-to-end trace each): ${JSON.stringify(assignment.requirement_ids || [])}\nunchanged is allowed only for: ${JSON.stringify(incremental ? assignment.unchangeable_ids : [])}\n${incrementalNote}\n${designFollowup}\n${research}${facts}${assignment.checklist ? `${assignment.checklist}\n` : ''}${assignment.output_contract}`;
 }
 
 // The findings of the latest independent review of an execution, without the freshness checks: the runner uses them only to
