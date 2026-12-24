@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -48,7 +48,7 @@ test('a deleted section is reported from the old file, not mapped to a surviving
   writeFileSync(join(dir, spec), '## Retained\nAS-1\n');
   git(dir, 'commit', '-qam', 'delete section');
   const note = await designChangeNote({ root: dir, planSetId: 'ps', sinceSha: base });
-  assert.match(note, /before sections \[## Retired\]; after sections \[\]; ids \[AS-2\]/);
+  assert.match(note, /sections \[## Retired\]; ids \[AS-2\]/);
   assert.doesNotMatch(note, /## Retained/);
 });
 
@@ -58,7 +58,7 @@ test('one hunk can cover multiple sections on both sides, including renamed head
   git(dir, 'commit', '-qam', 'modify two sections');
   assert.equal(git(dir, 'diff', '--unified=0', base, 'HEAD').split('\n').filter((line) => line.startsWith('@@')).length, 1);
   const note = await designChangeNote({ root: dir, planSetId: 'ps', sinceSha: base });
-  assert.match(note, /before sections \[## Old Alpha, ## Old Beta\]; after sections \[## New Alpha, ## New Beta\]/);
+  assert.match(note, /## Old Alpha; ## Old Beta; ## New Alpha; ## New Beta/);
 });
 
 test('whole-document deletion retains previous sections and ids', async () => {
@@ -66,38 +66,78 @@ test('whole-document deletion retains previous sections and ids', async () => {
   rmSync(join(dir, spec));
   git(dir, 'commit', '-qam', 'delete document');
   const note = await designChangeNote({ root: dir, planSetId: 'ps', sinceSha: base });
-  assert.match(note, /tactical-design\.md \(deleted\): before sections \[## Alpha, ## Beta\]; after sections \[\]; ids \[AS-1, AS-2\]/);
+  assert.match(note, /tactical-design\.md \(deleted\): sections \[## Alpha; ## Beta\]; ids \[AS-1, AS-2\]/);
 });
 
-test('content before any heading falls back to full reading', async () => {
+test('content before any heading is reported as the preamble', async () => {
   const { dir, base } = repo('old preamble\n# Title\n');
   writeFileSync(join(dir, spec), 'new preamble\n# Title\n');
   git(dir, 'commit', '-qam', 'change preamble');
-  assert.match(await designChangeNote({ root: dir, planSetId: 'ps', sinceSha: base }), fallback);
+  const note = await designChangeNote({ root: dir, planSetId: 'ps', sinceSha: base });
+  assert.match(note, /\(preamble\)/);
+  assert.doesNotMatch(note, fallback);
 });
 
-test('a large UTF-8 note falls back without truncating the instruction', async () => {
+test('a large heading is clipped and the note stays small', async () => {
   const { dir, base } = repo(`## ${'한'.repeat(600)}\nold\n`);
   writeFileSync(join(dir, spec), `## ${'글'.repeat(600)}\nnew\n`);
   git(dir, 'commit', '-qam', 'change large heading');
   const note = await designChangeNote({ root: dir, planSetId: 'ps', sinceSha: base });
-  assert.match(note, fallback);
-  assert.doesNotMatch(note, /before sections/);
-  assert.ok(Buffer.byteLength(note) <= 3000);
+  assert.doesNotMatch(note, fallback);
+  assert.ok(Buffer.byteLength(note) <= 4000);
 });
 
-test('fenced markdown headings do not introduce a section', async () => {
-  const { dir, base } = repo('## Real\n~~~md\n## Fake\nold\n~~~\n');
-  writeFileSync(join(dir, spec), '## Real\n~~~md\n## Fake\nnew\n~~~\n');
+test('headings inside a fence do not introduce a section; a change inside a mermaid fence maps to the enclosing section', async () => {
+  const { dir, base } = repo('## Real\n```mermaid\n## Fake\nold\n```\n');
+  writeFileSync(join(dir, spec), '## Real\n```mermaid\n## Fake\nnew\n```\n');
   git(dir, 'commit', '-qam', 'change example');
   const note = await designChangeNote({ root: dir, planSetId: 'ps', sinceSha: base });
-  assert.match(note, /before sections \[## Real\]; after sections \[## Real\]/);
-  assert.doesNotMatch(note, /## Fake/);
+  assert.match(note, /sections \[## Real\]/);
+  assert.doesNotMatch(note, /## Fake\]|; ## Fake/);
 });
 
-test('duplicate headings require a full read because the heading name is ambiguous', async () => {
-  const { dir, base } = repo('## Repeated\nold\n## Repeated\nunchanged\n');
-  writeFileSync(join(dir, spec), '## Repeated\nnew\n## Repeated\nunchanged\n');
-  git(dir, 'commit', '-qam', 'change ambiguous heading');
-  assert.match(await designChangeNote({ root: dir, planSetId: 'ps', sinceSha: base }), fallback);
+test('repeated ### headings under different ## keep their path and never fall back', async () => {
+  const doc = (v) => `## A\n### Application Service\n${v}\n## B\n### Application Service\nsame\n`;
+  const { dir, base } = repo(doc('old'));
+  writeFileSync(join(dir, spec), doc('new'));
+  git(dir, 'commit', '-qam', 'change one');
+  const note = await designChangeNote({ root: dir, planSetId: 'ps', sinceSha: base });
+  assert.match(note, /## A > ### Application Service/);
+  assert.doesNotMatch(note, /## B/);
+});
+
+test('non-Markdown files are one (file) section', async () => {
+  const { dir, base } = repo();
+  writeFileSync(join(dir, 'docs/specs/ps/a.puml'), '@startuml\nAS-7 -> b\n@enduml\n');
+  writeFileSync(join(dir, 'docs/specs/ps/b.json'), '{"a":1}\n');
+  git(dir, 'add', '-A'); git(dir, 'commit', '-qm', 'files');
+  const note = await designChangeNote({ root: dir, planSetId: 'ps', sinceSha: base });
+  assert.match(note, /a\.puml \(added\): sections \[\(file\)\]; ids \[AS-7\]/);
+  assert.match(note, /b\.json \(added\)/);
+});
+
+test('more than 20 sections: capped in the note, complete in the delta file, mode 0600', async () => {
+  const doc = (v) => Array.from({ length: 30 }, (_, i) => `## S${i}\nAS-${i + 1} ${v}\n`).join('');
+  const { dir, base } = repo(doc('old'));
+  writeFileSync(join(dir, spec), doc('new'));
+  git(dir, 'commit', '-qam', 'change all');
+  const note = await designChangeNote({ root: dir, planSetId: 'ps', sinceSha: base, executionId: 'x-1' });
+  assert.ok(Buffer.byteLength(note) <= 4000);
+  assert.match(note, /\+\d+ more in the delta file/);
+  const path = join(dir, '.io/runtime/executions/x-1/upstream-delta.md');
+  assert.ok(note.includes(path));
+  const delta = readFileSync(path, 'utf8');
+  assert.match(delta, /Section: ## S29\n- AS-30 old\n\+ AS-30 new/);
+  assert.equal(statSync(path).mode & 0o777, 0o600);
+});
+
+test('delta file over budget keeps whole sections in order and lists the rest', async () => {
+  const big = (v) => `## One\n${`${v} line\n`.repeat(30000)}## Two\n${v}\n`;
+  const { dir, base } = repo(big('old'));
+  writeFileSync(join(dir, spec), big('new'));
+  git(dir, 'commit', '-qam', 'big');
+  await designChangeNote({ root: dir, planSetId: 'ps', sinceSha: base, executionId: 'x-2' });
+  const delta = readFileSync(join(dir, '.io/runtime/executions/x-2/upstream-delta.md'), 'utf8');
+  assert.ok(Buffer.byteLength(delta) <= 400 * 1024 + 1024);
+  assert.match(delta, /not shown: .*One.*; read them in the document/s);
 });

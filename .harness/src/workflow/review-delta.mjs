@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { sessionOutputPath } from './session-output.mjs';
+import { linesSections } from './document-change-map.mjs';
 
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 export function normalizeReviewContent(path, content) {
@@ -9,23 +10,10 @@ export function normalizeReviewContent(path, content) {
   return Buffer.from(content.toString('utf8').replace(/^(---\r?\n[\s\S]*?\r?\n---\r?\n)/, (frontmatter) => frontmatter.replace(/^status:[ \t]*[^\r\n]*\r?\n/gm, '')));
 }
 
-function sections(text) {
-  const parts = []; let current = '', fence = null;
-  for (const line of text.match(/[^\n]*\n|[^\n]+$/g) || []) {
-    const marker = line.match(/^\s{0,3}(`{3,}|~{3,})/);
-    if (marker && (!fence || marker[1][0] === fence[0] && marker[1].length >= fence.length)) fence = fence ? null : marker[1];
-    if (!fence && /^#{1,6}\s/.test(line)) { if (current) parts.push(current); current = ''; }
-    current += line;
-  }
-  if (current) parts.push(current);
-  const seen = new Set(), result = new Map();
-  for (const part of parts) {
-    if (!part) continue;
-    const heading = part.match(/^#{1,6}\s+[^\n]*/)?.[0] || '(preamble)';
-    if (seen.has(heading)) return null;
-    seen.add(heading);
-    result.set(heading, part);
-  }
+function sections(path, text) {
+  const { lines, names } = linesSections(path, text);
+  const result = new Map();
+  lines.forEach((line, index) => result.set(names[index], result.has(names[index]) ? `${result.get(names[index])}\n${line}` : line));
   return result;
 }
 
@@ -42,15 +30,11 @@ export async function reviewDelta({ root, inputs, previousInputs, readContent = 
     let previous;
     try { previous = await readFile(sessionOutputPath(root, `runtime/reviews/content/${previousInputs[path]}`)); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
-    if (!previous || digest(previous) !== previousInputs[path] || !path.endsWith('.md')) {
-      changed.push({ path, scope: 'full_file', reason: 'Prior content unavailable or not Markdown' });
+    if (!previous || digest(previous) !== previousInputs[path]) {
+      changed.push({ path, scope: 'full_file', reason: 'Prior content unavailable' });
       continue;
     }
-    const before = sections(previous.toString('utf8')), after = sections(content.toString('utf8'));
-    if (!before || !after) {
-      changed.push({ path, scope: 'full_file', reason: 'Ambiguous repeated headings' });
-      continue;
-    }
+    const before = sections(path, previous.toString('utf8')), after = sections(path, content.toString('utf8'));
     const headings = [...new Set([...before.keys(), ...after.keys()])];
     changed.push({ path, scope: 'sections', sections: headings.filter((heading) => before.get(heading) !== after.get(heading)).map((heading) => ({ heading, before: before.get(heading) ?? null, after: after.get(heading) ?? null })) });
   }

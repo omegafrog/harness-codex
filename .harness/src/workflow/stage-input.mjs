@@ -507,9 +507,10 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     const handback = answered ? { owner_answer: ownerResult.summary.trim().slice(0, 1500), handback_gap: state.reopen_counts?.[reopenPairKey(stageId, canonicalStageId(staleMark.owner_stage))]?.gaps?.at(-1) } : {};
     feedback = staleFeedback(stageId, { ...staleMark, ...handback, ...reported, ...(recorded ? { removed_ids: [...new Set([...reported.removed_ids, ...recorded.removed_ids])], changed_ids: recorded.changed_ids, added_ids: recorded.added_ids } : {}) });
   }
+  const plannedExecutionId = `${stageId}-${randomUUID()}`;
   if (staleMark && feedback !== null && ['tactical-design', 'interface', 'to-ticket'].includes(stageId) && /^[0-9a-f]{40}$/.test(String(priorEntry?.document_commit_sha ?? ''))) {
     const planSetForNote = await readFile(join(session, 'worktree.json'), 'utf8').then((text) => parseWorktreeRecord(text).plan_set_id).catch(() => null);
-    const scopeNote = planSetForNote ? await designChangeNote({ root, planSetId: planSetForNote, sinceSha: priorEntry.document_commit_sha }).catch(() => '') : '';
+    const scopeNote = planSetForNote ? await designChangeNote({ root, planSetId: planSetForNote, sinceSha: priorEntry.document_commit_sha, executionId: plannedExecutionId }).catch(() => '') : '';
     if (scopeNote) feedback = `${feedback}\n\n${scopeNote}`;
   }
   if (stageId === 'to-ticket' && feedback !== null && !restart) {
@@ -1019,7 +1020,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     const { validatePlanReviewAdmission } = await import('./plan-review.mjs');
     plan_review_admission = await validatePlanReviewAdmission({ root, planSetId: plan_set_id, admission: await readSkillSessionJson({ root, session_directory: session, path: reviewAdmissionRef }) });
   }
-  const execution_id = `${stage.id}-${randomUUID()}`;
+  const execution_id = stage.id === stageId ? plannedExecutionId : `${stage.id}-${randomUUID()}`;
   if (review_admission || plan_review_admission) input_refs.push({ base: 'control_session', path: reviewAdmissionRef });
   // The independently completed design is not a declared predecessor of interface. Carry its
   // actual artifact and result across the handoff, including later interface retries.
