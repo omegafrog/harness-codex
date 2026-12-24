@@ -66,3 +66,48 @@ test('interface blocking on a tactical-design owner naming only design-passed un
 test('callerLabels matches the assignment labels', () => {
   assert.deepEqual(callerLabels({ 'AS-19': [{ path: '/a', line: 4, caller_id: 'AS-20' }, { path: '/b', line: 2, caller_id: 'P1' }] }), { 'AS-19': ['D1:4 AS-20', 'D2:2 P1'] });
 });
+
+const start2 = (extra = {}) => start({ checked_procedures: 2, ...extra });
+const entry2 = (id, extra = {}) => entry(id, { state: [{ change: 'status->CLOSED', by: 'Order.close' }], failures: [{ port: 'PaymentPort.charge', handled: 'Declined keeps OPEN d.md:8' }], ...extra });
+const pass2 = (checked, s = start2()) => run({ verdict: 'pass', findings: [], checked }, s);
+
+test('v2 valid records pass; v1 starts ignore the new fields', () => {
+  assert.equal(pass2([entry2('AS-19'), entry2('AS-20', { state: [], failures: [] })]).problem, undefined);
+  assert.equal(run({ verdict: 'pass', findings: [], checked: [entry('AS-19'), entry('AS-20')] }).problem, undefined);
+});
+
+for (const [field, tag, none, bad] of [
+  ['state', 'C-STATE', { state: [{ change: 'x', by: 'none' }] }, { state: [{ change: 'x', by: 'somewhere' }] }],
+  ['failures', 'C-FAIL', { failures: [{ port: 'P.f', handled: 'none' }] }, { failures: [{ port: 'P.f' }] }],
+]) {
+  test(`${tag}: missing, malformed, none`, () => {
+    const { [field]: _gone, ...bare } = entry2('AS-19');
+    assert.match(pass2([bare, entry2('AS-20')]).problem, new RegExp(`AS-19 needs ${field}`));
+    assert.match(pass2([entry2('AS-19', bad), entry2('AS-20')]).problem, new RegExp(`invalid ${field} item`));
+    assert.match(pass2([entry2('AS-19', none), entry2('AS-20')]).problem, /marked ok but/);
+    assert.match(run({ verdict: 'revise', findings: [finding('unrelated')], checked: [entry2('AS-19', { ...none, result: 'gap' }), entry2('AS-20')] }, start2()).problem, /no blocking finding/);
+    const ok = run({ verdict: 'revise', findings: [finding(`[${tag}] AS-19 gap`)], checked: [entry2('AS-19', { ...none, result: 'gap' }), entry2('AS-20')] }, start2());
+    assert.equal(ok.problem, undefined);
+    const down = run({ verdict: 'revise', findings: [finding(`[${tag}] AS-19 gap`)], checked: [entry2('AS-19'), entry2('AS-20')] }, start2());
+    assert.equal(down.review.findings[0].category, 'nonblocking');
+    assert.match(down.review.findings[0].rationale, /no procedure record/);
+  });
+}
+
+test('C-EXISTING: required with symbol_facts, path invalid for found [], missing needs finding', () => {
+  const s = start2({ symbol_found: { 'AS-19': { 'Repo.save': ['src/r.py:3'] }, 'AS-20': { 'Gone.run': [] } } });
+  const mk = (a, b, extra) => [entry2('AS-19', a), entry2('AS-20', b)].map((e) => ({ ...e, ...extra?.[e.id] }));
+  assert.match(pass2(mk({}, {}), s).problem, /AS-19 needs existing/);
+  const good = { existing: [{ symbol: 'Repo.save', found: 'src/r.py:3' }] };
+  assert.match(pass2(mk(good, { existing: [{ symbol: 'Gone.run', found: 'src/g.py:1' }] }), s).problem, /invalid existing item/);
+  assert.equal(pass2(mk(good, { existing: [{ symbol: 'Gone.run', found: 'new' }] }), s).problem, undefined);
+  const missing = { existing: [{ symbol: 'Gone.run', found: 'missing' }] };
+  assert.match(pass2(mk(good, missing), s).problem, /marked ok but/);
+  assert.match(run({ verdict: 'revise', findings: [finding('x')], checked: mk(good, { ...missing, result: 'gap' }) }, s).problem, /no blocking finding/);
+  assert.equal(run({ verdict: 'revise', findings: [finding('[C-EXISTING] AS-20 Gone.run absent')], checked: mk(good, { ...missing, result: 'gap' }) }, s).problem, undefined);
+});
+
+test('v2 unchanged entries are exempt', () => {
+  const r = pass2([{ id: 'AS-19', result: 'unchanged', paths: [], evidence: 'same' }, entry2('AS-20')], start2({ scope_mode: 'incremental', unchangeable_ids: ['AS-19'] }));
+  assert.equal(r.problem, undefined);
+});
