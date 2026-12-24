@@ -761,15 +761,16 @@ export async function claimReviewShard({ session, executionId, snapshot, agentId
 // The one validation of a reviewer result, shared by the finish gate and the record written when the reviewer stops.
 // Returns the parsed review, or `problem` with its `reason`. Snapshot freshness is checked by the gate only.
 const AS_ID = /^AS-\d+$/;
-// A record value starts with its form and may add a short note after a space; none/missing stay exact words.
-const FLOW_FROM = /^(?:(?:input|step \d+|[^\s:]+:\d+)(?:\s.*)?|none)$/;
+// A record value starts with its form and may add a short note or more names after a space or , ; / ·; none/missing stay exact words.
+const FLOW_FROM = /^(?:(?:input|step \d+|[^\s:,;]+:\d+)(?:[\s,;/·].*)?|none)$/u;
 const idsIn = (text) => String(text || '').match(/\b[A-Z]{2,}-\d+\b/g) || [];
 const tagged = (finding, tag) => String(finding?.summary || '').trimStart().startsWith(`[${tag}]`);
 const flowNone = (entry) => Array.isArray(entry?.flow) && entry.flow.some((item) => item?.from === 'none');
 const procLevel = (start) => start.checked_procedures === 2 ? 2 : start.checked_procedures === true ? 1 : 0;
-// Model and method names may be written in the project's language (RuntimeTurn.근거판정기록), so Model.method takes any letters.
-const BY = /^(?:(?:step \d+|[^\s:]+:\d+|[\p{L}_][\p{L}\p{N}_]*(?:\.[\p{L}\p{N}_]+)+)(?:\s.*)?|none)$/u;
-const FOUND = /^(?:(?:new|[^\s:]+:\d+)(?:\s.*)?|missing)$/;
+// Model and method names may be written in the project's language, with spaces in the model name (RuntimeTurn.근거판정기록,
+// 평가 자료.원문대조승인), so Model.method takes any letters and a model of up to four words.
+const BY = /^(?:(?:step \d+|[^\s:,;]+:\d+|[\p{L}_][\p{L}\p{N}_]*(?: [\p{L}\p{N}_]+){0,3}(?:\.[\p{L}\p{N}_]+)+)(?:[\s,;/·].*)?|none)$/u;
+const FOUND = /^(?:(?:new|[^\s:,;]+:\d+)(?:[\s,;/·].*)?|missing)$/u;
 const hasVal = (entry, field, key, bad) => Array.isArray(entry?.[field]) && entry[field].some((item) => typeof item?.[key] === 'string' && bad(item[key]));
 const stateNone = (entry) => hasVal(entry, 'state', 'by', (v) => v === 'none');
 const failNone = (entry) => hasVal(entry, 'failures', 'handled', (v) => v === 'none');

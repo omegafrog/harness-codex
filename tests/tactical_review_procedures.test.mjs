@@ -163,3 +163,10 @@ test('a requirement, rule or prose line that mentions an id is not its caller', 
   const out = await callerLocations({ documents: { d: join(dir, 'd.md') }, ids: ['AS-02'] });
   assert.deepEqual(out['AS-02'].map((c) => c.caller_id), ['AS-07']);
 });
+
+test('a by may list several methods', () => {
+  assert.equal(pass2([entry2('AS-19', { state: [{ change: 'x', by: 'RulebookIndexRepository.publish, RulebookRegistrationRepository.completePreparation, CatalogPreparationOutbox.append' }] }), entry2('AS-20')]).problem, undefined);
+  assert.equal(pass2([entry2('AS-19', { state: [{ change: 'x', by: 'Run.시작; Run.완료' }] }), entry2('AS-20')]).problem, undefined);
+  assert.equal(pass2([entry2('AS-19', { state: [{ change: 'x', by: '평가 자료.원문대조승인 / EvaluationCaseRepository.save' }] }), entry2('AS-20')]).problem, undefined);
+  assert.match(pass2([entry2('AS-19', { state: [{ change: 'x', by: 'somewhere' }] }), entry2('AS-20')]).problem, /invalid state item/);
+});
