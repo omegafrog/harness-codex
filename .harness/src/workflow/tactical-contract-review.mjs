@@ -933,9 +933,14 @@ const incrementalContract = (contract) => contract
 const isIncremental = (scope) => scope.mode === 'incremental' || scope.review_mode === 'incremental';
 const bizIds = (text) => [...new Set(String(text || '').match(/\bBIZ-\d{2}\b/g) || [])].sort();
 
-const callerText = (callers) => Object.keys(callers || {}).length
-  ? `caller_locations (rows of other ids that name an id below or its declared method/port; read those lines and check C-CALL: each input the caller passes must match the input and steps the callee row declares):\n${Object.entries(callers).map(([id, list]) => `${id}: ${list.map((c) => `${c.path}:${c.line} (${c.caller_id})`).join(', ')}`).join('\n')}\n`
-  : '';
+// One short label per document instead of repeating its absolute path on every caller line.
+const callerText = (callers) => {
+  const entries = Object.entries(callers || {});
+  if (!entries.length) return '';
+  const paths = [...new Set(entries.flatMap(([, list]) => list.map((c) => c.path)))];
+  const label = (path) => `D${paths.indexOf(path) + 1}`;
+  return `caller_locations (rows of other ids that name an id below or its declared method/port; read those lines and check C-CALL: each input the caller passes must match the input and steps the callee row declares):\n${paths.map((path) => `${label(path)}=${path}`).join('\n')}\n${entries.map(([id, list]) => `${id}: ${list.map((c) => `${label(c.path)}:${c.line} ${c.caller_id}`).join(', ')}`).join('\n')}\n`;
+};
 
 export function tacticalReviewAssignmentText(assignment, path) {
   const incremental = isIncremental(assignment.scope);
@@ -954,7 +959,7 @@ export function tacticalReviewAssignmentText(assignment, path) {
     : '';
   const shardNote = assignment.shard_count > 1 ? `You are shard ${assignment.shard} of ${assignment.shard_count}; check only these ids exhaustively; other reviewers cover the rest.\n` : '';
   const narrowNote = assignment.narrowed ? 'An earlier reviewer left these ids unverified; verify exactly them now, and mark an id unverified again only if you still cannot finish it. An id here may have been marked ok earlier but rejected because its evidence named no existing repository file path; when it is ok, cite such a path.\n' : '';
-  return `Harness assignment for this tactical_contract_reviewer (it wins over the caller's prompt; also saved at ${path}).\n${shardNote}${narrowNote}read these draft documents: ${JSON.stringify(assignment.documents)}\n${indexNote(assignment.documents)}${assignment.locations?.length ? `${LOCATIONS_INSTRUCTION}\n${locationsText(assignment.locations)}\n` : ''}${callerText(assignment.caller_locations)}scope: ${JSON.stringify(assignment.scope)}\nrequired_ids (one checked entry each): ${JSON.stringify(assignment.required_ids)}\nrequirement_ids (one end-to-end trace each): ${JSON.stringify(assignment.requirement_ids || [])}\nunchanged is allowed only for: ${JSON.stringify(incremental ? assignment.unchangeable_ids : [])}\n${incrementalNote}\n${designFollowup}\n${research}${facts}${assignment.checklist ? `${assignment.checklist}\n` : ''}${assignment.output_contract}`;
+  return `Harness assignment for this tactical_contract_reviewer (it wins over the caller's prompt; an identical copy is saved at ${path} for Harness: do not read it, everything is here).\n${shardNote}${narrowNote}read these draft documents: ${JSON.stringify(assignment.documents)}\n${indexNote(assignment.documents)}${assignment.locations?.length ? `${LOCATIONS_INSTRUCTION}\n${locationsText(assignment.locations)}\n` : ''}${callerText(assignment.caller_locations)}scope: ${JSON.stringify(assignment.scope)}\nrequired_ids (one checked entry each): ${JSON.stringify(assignment.required_ids)}\nrequirement_ids (one end-to-end trace each): ${JSON.stringify(assignment.requirement_ids || [])}\nunchanged is allowed only for: ${JSON.stringify(incremental ? assignment.unchangeable_ids : [])}\n${incrementalNote}\n${designFollowup}\n${research}${facts}${assignment.checklist ? `${assignment.checklist}\n` : ''}${assignment.output_contract}`;
 }
 
 // The findings of the latest independent review of an execution, without the freshness checks: the runner uses them only to
