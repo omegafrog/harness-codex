@@ -12,6 +12,7 @@ import { readContextDesign, clean, names } from './domain-model-gate.mjs';
 import { checklistBlock } from './stage-references.mjs';
 import { readStampedRequirementIdDiff } from './requirements-id-diff.mjs';
 import { documentLocations, locationsText, LOCATIONS_INSTRUCTION } from './id-locations.mjs';
+import { documentIndexLines } from './document-index.mjs';
 
 const exec = promisify(execFile);
 const digest = (v) => createHash('sha256').update(v).digest('hex');
@@ -47,6 +48,7 @@ async function sourceHash(root, path) {
 
 // Bind the review to effective design documents and actual checked-out source bytes, including untracked source.
 // Documentation and Harness runtime are excluded from the source set; design documents are hashed separately.
+const indexNote = (documents) => { const text = documentIndexLines(Object.values(documents || {})); return text ? `${text}\n` : ''; };
 export function tacticalContractDocuments(planSetId) {
   if (!ID.test(planSetId || '')) throw new Error('Invalid plan set for tactical contract review');
   return [`docs/specs/${planSetId}/requirements.md`, `docs/specs/${planSetId}/tactical-design.md`, `docs/specs/${planSetId}/domain-model.md`, `docs/implementation/${planSetId}/technology.md`, `docs/implementation/${planSetId}/api.md`, `docs/implementation/${planSetId}/data.md`, `docs/implementation/${planSetId}/ui.md`, `docs/implementation/${planSetId}/ui-handoff.md`, 'CONTEXT.md', 'CONTEXT-MAP.md'];
@@ -885,7 +887,7 @@ export function tacticalReviewAssignmentText(assignment, path) {
     : '';
   const shardNote = assignment.shard_count > 1 ? `You are shard ${assignment.shard} of ${assignment.shard_count}; check only these ids exhaustively; other reviewers cover the rest.\n` : '';
   const narrowNote = assignment.narrowed ? 'An earlier reviewer left these ids unverified; verify exactly them now, and mark an id unverified again only if you still cannot finish it. An id here may have been marked ok earlier but rejected because its evidence named no existing repository file path; when it is ok, cite such a path.\n' : '';
-  return `Harness assignment for this tactical_contract_reviewer (it wins over the caller's prompt; also saved at ${path}).\n${shardNote}${narrowNote}read these draft documents: ${JSON.stringify(assignment.documents)}\n${assignment.locations?.length ? `${LOCATIONS_INSTRUCTION}\n${locationsText(assignment.locations)}\n` : ''}scope: ${JSON.stringify(assignment.scope)}\nrequired_ids (one checked entry each): ${JSON.stringify(assignment.required_ids)}\nrequirement_ids (one end-to-end trace each): ${JSON.stringify(assignment.requirement_ids || [])}\nunchanged is allowed only for: ${JSON.stringify(incremental ? assignment.unchangeable_ids : [])}\n${incrementalNote}\n${designFollowup}\n${research}${facts}${assignment.checklist ? `${assignment.checklist}\n` : ''}${assignment.output_contract}`;
+  return `Harness assignment for this tactical_contract_reviewer (it wins over the caller's prompt; also saved at ${path}).\n${shardNote}${narrowNote}read these draft documents: ${JSON.stringify(assignment.documents)}\n${indexNote(assignment.documents)}${assignment.locations?.length ? `${LOCATIONS_INSTRUCTION}\n${locationsText(assignment.locations)}\n` : ''}scope: ${JSON.stringify(assignment.scope)}\nrequired_ids (one checked entry each): ${JSON.stringify(assignment.required_ids)}\nrequirement_ids (one end-to-end trace each): ${JSON.stringify(assignment.requirement_ids || [])}\nunchanged is allowed only for: ${JSON.stringify(incremental ? assignment.unchangeable_ids : [])}\n${incrementalNote}\n${designFollowup}\n${research}${facts}${assignment.checklist ? `${assignment.checklist}\n` : ''}${assignment.output_contract}`;
 }
 
 // The findings of the latest independent review of an execution, without the freshness checks: the runner uses them only to

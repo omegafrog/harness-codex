@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { stageExecutionPaths } from './session-output.mjs';
 
+import { documentIndexLines } from './document-index.mjs';
 export const INTERFACE_SECTIONS = ['tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data'];
 const TARGETS = { 'tactical-technology': 'technology.md', 'tactical-ui': 'ui.md', 'tactical-api': 'api.md', 'tactical-data': 'data.md' };
 const SKILLS = '.harness/internal-skills';
@@ -56,6 +57,7 @@ export function interfaceSectionAssignment({ planSetId, input, events = [], exec
     feedback_path: feedbackPath,
     input_refs: input?.input_refs || input?.context?.input_refs || null,
     earlier: earlierSectionOutputs(events, executionId),
+    large_documents: root ? documentIndexLines(sections.flatMap((s) => [join(root, s.document), s.draft && join(root, s.draft)].filter(Boolean))) : '',
   };
 }
 
@@ -65,6 +67,7 @@ export function interfaceSectionAssignmentText(a) {
     ...a.sections.map((s) => `- ${s.section}: GUIDE ${s.guide}; references ${s.references}; document ${s.document}${s.draft ? `; draft ${s.draft}` : ''}`),
     `Stage feedback and change note/delta: ${a.feedback_path || 'none'}`,
     `Upstream input refs: ${a.input_refs ? JSON.stringify(a.input_refs).slice(0, 1500) : 'none'}`,
+    ...(a.large_documents ? [a.large_documents] : []),
     'Earlier sections (path and summary; read the document only when your section depends on it):',
     ...(a.earlier.length ? a.earlier.map((r) => `- ${r.section}: ${r.document} - ${r.summary}`) : ['- none yet']),
     'Start from the section GUIDE and the shared contract in `.harness/internal-skills/interface-section-writer/GUIDE.md`.',

@@ -29,6 +29,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSyn
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { largeReadDenial } from '../src/workflow/document-index.mjs';
 import { orchestratorToolLockDecision } from '../src/workflow/orchestrator-tool-lock.mjs';
 
 // Without the liveness module (a partial install) every claimed reviewer counts as live, which keeps the lock as it was.
@@ -438,10 +439,33 @@ function ticketWorktreeDecision(event, { isFileTool, cwd, executionCwd, command,
 // `options.interrupted` receives the plan reviews whose lock was released because their reviewer vanished.
 export const ORCHESTRATOR_ONLY_REASON = 'Harness: only the main orchestrator runs harness-native-stage.mjs launch and answer; nothing was run. A subagent must not start stages: finish your own work and return your result as your final message.';
 
+// A Harness stage worker or helper (stage execution env or a sub-agent inside a workflow worktree) must not read a huge file whole.
+export function largeReadDecision(event, env = process.env) {
+  const file = event.tool_input?.file_path;
+  if (typeof file !== 'string' || !isAbsolute(file)) return null;
+  const cwd = typeof event.cwd === 'string' && isAbsolute(event.cwd) ? event.cwd : process.cwd();
+  if (!env.HARNESS_STAGE_EXECUTION_ID && !(event.agent_id && workflowWorktreeOf(cwd))) return null;
+  return largeReadDenial(file, event.tool_input);
+}
+
+// Structured-result helpers are read-only reviewers that may write exactly one file: their Harness-assigned result under
+// runtime/executions/<id>/helper-results/. Any other file write is refused.
+export const RESULT_FILE_HELPERS = ['tactical_contract_reviewer', 'design_consistency_reviewer', 'invariant_boundary_decider', 'code_researcher', 'requirements_gap_reviewer', 'plan_ticket_reviewer'];
+const HELPER_RESULT_PATH = /[\\/]runtime[\\/]executions[\\/][A-Za-z0-9][A-Za-z0-9_-]*[\\/]helper-results[\\/][^\\/]+\.(json|txt)$/;
+export function helperWriteDecision(event) {
+  if (!event?.agent_id || !RESULT_FILE_HELPERS.includes(event.agent_type) || !FILE_TOOLS.includes(event.tool_name)) return null;
+  const paths = directWritePaths(event.tool_name, event.tool_input || {});
+  if (event.tool_name === 'Write' && paths.length === 1 && isAbsolute(paths[0]) && HELPER_RESULT_PATH.test(paths[0]) && !paths[0].split(/[\\/]/).includes('..')) return null;
+  return `Harness: ${event.agent_type} is read-only. Write only the complete result to the result file path Harness gave you at start (runtime/executions/<id>/helper-results/...), with the Write tool; do not create or edit any other file.`;
+}
+
 export function writeGuardDecision(event, env = process.env, options = {}) {
   if (event?.hook_event_name !== 'PreToolUse') return null;
   const toolLock = orchestratorToolLockDecision(event, env);
   if (toolLock) return toolLock;
+  if (event.tool_name === 'Read') return largeReadDecision(event, env);
+  const helperWrite = helperWriteDecision(event);
+  if (helperWrite) return helperWrite;
   const tool = event.tool_name;
   const isFileTool = FILE_TOOLS.includes(tool);
   if (!isFileTool && !SHELL_TOOLS.includes(tool)) return null;

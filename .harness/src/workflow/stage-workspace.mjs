@@ -3,6 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { workspaceDocumentIndex } from './document-index.mjs';
 import { inspectWorkspace } from '../../scripts/workspace-preflight-core.mjs';
 
 const SPEC_DOCUMENTS = ['stakeholder-analysis.md', 'requirements.md', 'domain-links.json', 'tactical-design.md'];
@@ -30,8 +31,10 @@ export async function stageWorkspace(root, planSetId, { compact = false } = {}) 
   }
   const largest = Object.entries(areas).sort((a, b) => b[1] - a[1]).slice(0, 20);
   const absent = paths.filter((path) => !existsSync(join(root, path)));
+  const document_index = workspaceDocumentIndex(root, paths);
   return {
     preflight: { valid, ...(valid ? {} : { reason }) },
+    ...(Object.keys(document_index).length ? { document_index } : {}),
     head: git('rev-parse', 'HEAD').trim() || null,
     documents: compact ? { absent } : { existing: paths.filter((path) => existsSync(join(root, path))), absent, adrs },
     source: compact ? { tracked_files: source.length } : { tracked_files: source.length, areas: Object.fromEntries(largest) },
