@@ -28,8 +28,8 @@
 - 경계 양끝: 서비스·컨텍스트 경계를 넘는 호출은 제공하는 쪽의 API·port와 호출하는 쪽의 client·adapter를 각각 어느 ticket이 구현하는지 정하고, 그 ticket의 `모듈·API 등록`에 이름으로 적는다. 호출하는 ticket이 제공하는 쪽에서 받는 저장 필드(식별자·범위·위치 등)는 제공하는 ticket이 저장·반환한다고 적는다. 어느 ticket도 소유하지 않는 끝을 남기지 않는다.
 - 의존 순서: 호출하는 Application Service 메서드의 통합 결정과 컨텍스트 경계의 코드 의존 방향을 따른다. 상류 컨텍스트가 공개하는 API·이벤트를 만드는 ticket이 그것을 쓰는 하류 ticket보다 먼저다. 하류가 소유하는 port와 조립 adapter는 상류 공개 API ticket에 의존한다. 즉시 일관성(`CON-xx`의 동기 확인·호출)은 쓰는 쪽이 제공하는 쪽에 의존한다. 순환 의존은 만들지 않고 의존하는 ticket은 `의존성` 절과 index에 선행 ticket ID로 적는다.
 - UI가 필요하면 화면 구현 ticket을 만들고 YAML frontmatter에 `frontend: true`를 넣는다. 이 ticket은 필요한 backend ticket에 의존하고 design artifact와 화면 구현·visual review 완료 기준을 포함한다. backend 규칙과 API 구현을 이 ticket에 넣지 않아 visual review 전에 선행 ticket에서 사용할 수 있게 한다. 업무 규칙 소유권은 backend ticket에 두고 UI ticket은 표현·상호작용과 응답 표시를 검증한다. 구현과 visual review는 발행 뒤 독립 `frontend-design` workflow가 수행한다. UI가 없는 ticket에는 이 표시를 넣지 않는다. 완료 기준에 실제 브라우저 확대(예: 200%) 확인이 있으면 같은 frontmatter에 `requires_real_zoom: true`를 넣는다. 이 키가 visual review 시작 점검에 headed display를 요구하는 명시적 신호이며, 기준 문구에 `200%`나 `확대`가 있다는 사실만으로는 요구되지 않는다. 확대 문구를 인용하지만 headed 확인이 필요 없으면 `requires_real_zoom: false`를 넣는다.
-- 규칙 소유: 모든 BIZ·INV·EX·AC는 정확히 한 ticket이 소유하며(INV·EX·AC의 중복·누락·미정의 ID는 runner가 리뷰 전에 확인한다) `소유 규칙과 검증` 표에 강제 위치와 검증 테스트를 적는다. 규칙의 강제 메서드, Application Service의 호출 순서와 트랜잭션 경계, 컨텍스트 경계의 데이터 소유·허용 의존·강제 방식은 원문대로 옮기고 줄이거나 바꾸지 않는다.
-- 구현에 필요한 outbound 인터페이스의 사용 메서드·시그니처·실패 계약, 구현체와 인터페이스·구현 파일, 구체 기술 선언, 조립 위치, 데이터 매핑과 트랜잭션 공유를 `의존한 결정`에 `data.md` 행을 인용해 전달한다. 호출하지 않는 인터페이스는 ticket에 넣지 않는다.
+- 규칙 소유: 모든 BIZ·INV·EX·AC는 정확히 한 ticket이 소유하며(INV·EX·AC의 중복·누락·미정의 ID는 runner가 리뷰 전에 확인한다) `소유 규칙과 검증` 표에 강제 위치와 검증 테스트를 적는다. 규칙의 강제 메서드, Application Service의 호출 순서와 트랜잭션 경계, 컨텍스트 경계, outbound 인터페이스와 인프라 바인딩 같은 설계 행은 ticket에 복사하지 않고 `## 설계 참조`에 이름으로 적는다. 경계 강제 검사 테스트는 ticket 고유이므로 `소유 규칙과 검증`에 `경계 <BC>` 행으로 남긴다. 구현자와 리뷰어는 runner가 현재 설계에서 읽어 준 행을 쓴다.
+- 구현에 필요한 outbound 인터페이스와 인프라 바인딩은 `## 설계 참조`에 `- 인터페이스 <이름>`으로 가리킨다. `의존한 결정`에는 기술·API·데이터 결정의 요지만 적고 설계 행 원문은 옮기지 않는다. 호출하지 않는 인터페이스는 ticket에 넣지 않는다.
 - feature ticket에는 E2E를 넣지 않는다. 대신 요구사항에서 `docs/plans/<plan-set-id>/e2e-scenarios.json`을 작성한다(계약: `.harness/schemas/e2e-scenarios.schema.json`). 시나리오는 `requirements.json`의 모든 item id를 `requirement_ids`로 덮거나 `uncovered`에 이유를 적는다. 요구사항에 화면이 있으면 ui 문서의 route를 `steps.target`에 쓴다. 에이전트·LLM 출력 같은 비결정 동작은 먼저 invariant(허용 문서 안의 출처, 스키마 유효, 금지 내용 부재, 지연 상한)로 쓰고, 그다음에야 요구사항의 AC에서 가져온 rubric 항목(`from`에 AC/BIZ id)과 `reference_facts`로 쓴다. invariant·rubric이 있는 시나리오는 `trials`를 2 이상으로 하고 rubric이 있으면 `pass_rule.rubric_min_rate`를 정한다. 그리고 마지막에 plan id `e2e` ticket 하나를 `tickets.json`(`biz_ids`는 빈 목록 허용)과 `plans.md`에 추가하며 모든 feature ticket에 의존시킨다. 이 ticket은 시나리오 id별 E2E 테스트 코드, `purpose: "e2e"` execution.json profile과 EXEC·Docker 인프라, 그리고 시나리오·trial·oracle별 verdict(deterministic·invariant는 코드가 계산한 pass|fail, rubric은 판정할 원문 출력 `output_ref`와 `needs_judgement`)를 `runtime/e2e/<run_id>/results.json`에 쓰는 writer만 구현한다. 시나리오는 id로 인용하고 본문에 복사하지 않아 ticket 토큰 한도를 지킨다. `e2e` ticket도 E2E를 직접 실행하지 않는다. 실행은 모든 ticket 구현 뒤 `e2e-test` stage가 한 번 하며 시나리오 승인은 plan 승인에 포함된다(실행 환경이 바뀌면 다시 승인). 단위·회귀 검증은 직접 실행하는 기본 CLI 명령으로 기록하고 완료 gate는 별도 기록한다.
 
 분할 결과를 바탕으로 canonical ticket 문서를 작성하고 독립 리뷰를 요청한다. 설계와 결정 문서만으로 필수 결정을 내릴 수 없을 때는 그 결정만 사용자에게 묻는다. 발행 승인은 전체 계획과 독립 리뷰가 끝난 뒤 orchestrator가 사용자에게 요청한다.
@@ -40,7 +40,7 @@
 
 같은 디렉터리에 `docs/plans/<plan-set-id>/tickets.json`도 작성한다: `{ "schema_version": 1, "plan_set_id": "<plan-set-id>", "tickets": [{ "id", "title", "biz_ids": [], "depends_on": [], "done_when": [], "provides": [], "application_services": [] }] }`. `application_services`는 이 ticket이 구현하는 전술 설계 Application Service id(`AS-nn`)다(호출만 하면 넣지 않고, 없으면 빈 배열). 설계의 모든 AS id는 정확히 한 ticket에 속한다. `provides`는 모든 ticket에 쓴다: 이 ticket의 코드가 다른 ticket을 위해 만들거나 바꾸는 공개 계약(port·Repository·진입점/endpoint·`Type.method` 형태의 공개 메서드)의 이름을 ticket 본문에 쓴 철자 그대로 적는다(없으면 빈 배열). runner가 tactical-code의 선행 ticket 미비 반려를 이 목록과 대조한다. `id`는 ticket 파일의 `plan_id`, `depends_on`은 `의존성` 열과 같은 ID, `biz_ids`는 ticket이 다루는 BIZ ID이며 모든 BIZ가 어느 ticket에든 속해야 한다. `done_when`은 관찰 가능한 완료 조건이다. `completed` finish는 이 파일이 없거나 `tickets-json.mjs` 검사를 통과하지 못하면 `tickets_json_check` gate로 거부된다.
 
-`harness-plan-review.mjs begin`은 구조를 먼저 검사해 어긋나면 round를 쓰지 않고 전부 거부한다: index는 빈 줄 없는 표 하나(`의존성` 열, ticket마다 한 행), 의존 칸은 ticket ID 목록 또는 `없음`, 각 ticket의 `## 의존성`은 같은 목록을 담은 `선행 ticket:` 한 줄(첫 문장), 순환 금지. tactical flow의 계획 세트는 ticket 표의 `AS-xx` 행(설계 표와 머리글이 같은 열)과 인터페이스 `시그니처`가 `tactical-design.md`와 같은지도 검사하므로, 설계가 바뀌면 바뀐 행을 옮긴 모든 ticket을 갱신한다.
+`harness-plan-review.mjs begin`은 구조를 먼저 검사해 어긋나면 round를 쓰지 않고 전부 거부한다: index는 빈 줄 없는 표 하나(`의존성` 열, ticket마다 한 행), 의존 칸은 ticket ID 목록 또는 `없음`, 각 ticket의 `## 의존성`은 같은 목록을 담은 `선행 ticket:` 한 줄(첫 문장), 순환 금지. `## 설계 참조`가 있는 ticket은 참조가 현재 `tactical-design.md`·`data.md`의 행을 찾는지, `tickets.json`의 `application_services` AS가 모두 참조됐는지 검사한다. 설계가 바뀌어 ticket을 고칠 때는 복사한 설계 행을 참조로 바꾸고 구현 사실·status는 바꾸지 않는다. `## 설계 참조`가 없는 옛 ticket은 기존처럼 복사한 행이 설계와 같은지 검사한다.
 
 ticket은 아래 모양을 따른다. 한국어로 쓰고 ID·경로·명령은 원형을 유지한다. 해당 사항이 없는 절에는 `해당 없음 — 이유`를 적는다.
 
@@ -71,12 +71,16 @@ status: planned
 | INV-01 | 본문은 1000자 이하다 | `본문.create()` (커뮤니티 업무 규칙) | `test/community/post.test.mjs` — 1001자 본문은 거부한다 |
 | EX-01 | 방문자는 글을 쓸 수 없다 | AS-01 `writePost()` 호출 순서 1 | `test/community/write.test.mjs` — 방문자의 작성은 거부한다 |
 | AC-01 | 회원이 쓴 글이 목록에 보인다 | AS-01 | `test/community/write.test.mjs` — 작성한 글이 목록에 나온다 |
+| 경계 인증 | 인증 내부 table·Repository를 쓰지 않는다 | 커뮤니티 모듈 의존 | `test/boundary/community.test.mjs` — 인증의 table·Repository를 import하지 않는다 |
 
-## 컨텍스트 경계
+## 설계 참조
 
-| 상대 컨텍스트 | 방향 | 허용 의존 | 데이터 소유 | 경계 강제 검사 |
-|---|---|---|---|---|
-| 인증 | 커뮤니티가 하류 | 인증이 공개한 `방문자 확인` API만 쓴다. 내부 타입을 넘기지 않는다 | 커뮤니티는 자기 table만 접근한다 | `test/boundary/community.test.mjs` — 인증의 table·Repository를 import하지 않는다 |
+설계 원문은 옮기지 않고 행 이름만 적는다. 한 줄에 하나, 뒤에 ` — 이유`를 붙여도 된다.
+
+- AS-01
+- 인터페이스 PostRepository
+- 규칙 INV-01
+- 경계 인증
 
 ## 읽기 범위
 
@@ -89,7 +93,6 @@ status: planned
 - 기술(`technology.md`): Node 20, `node --test`로 실행한다
 - API(`api.md`): `POST /posts`
 - 데이터(`data.md`): `posts` table, migration 포함
-- 인프라 바인딩(`data.md`, 커뮤니티 / `PostRepository`): `writePost()`가 호출하는 `save(post: Post): PostId`, 저장 실패 시 `PostWriteFailed`. `src/community/application/post-repository.ts`의 인터페이스를 `src/community/infra/sql-post-repository.ts`의 `SqlPostRepository`가 구현하고 `src/server.ts`의 `wireCommunity`에서 조립한다. PostgreSQL `INSERT`의 `posts(id, author_id, body)`에 매핑하고 AS-01이 시작한 client를 공유한다.
 - UI: 해당 없음 — 서버 전용 요청
 
 ## 의존성
@@ -104,7 +107,7 @@ status: planned
 ## 완료 기준
 
 - `소유 규칙과 검증` 표의 모든 테스트가 있고 통과한다.
-- `컨텍스트 경계`의 경계 강제 검사가 통과한다.
+- `소유 규칙과 검증`의 경계 강제 검사가 통과한다.
 - `필요한 비테스트 검증`을 실행했고 결과를 보고했다.
 - 이 ticket의 변경만 한 commit으로 남는다.
 

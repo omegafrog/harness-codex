@@ -54,7 +54,10 @@ export async function planStructureFindings({ root, snapshot, executionId }) {
   const index = (await safeFile(root, `${snapshot.base}/plans.md`, executionId)).content.toString('utf8');
   const findings = planSetStructureFindings({ index, plans: snapshot.plans });
   const design = (await safeFile(root, designPath, executionId)).content.toString('utf8');
-  findings.push(...tacticalCopyFindings({ design, plans: snapshot.plans }));
+  const referenced = await readTicketsJson(root, snapshot.plan_set_id);
+  const applicationServices = Object.fromEntries((referenced?.tickets ?? []).map((ticket) => [ticket.id, ticket.application_services ?? []]));
+  const data = await safeFile(root, `docs/implementation/${snapshot.plan_set_id}/data.md`, executionId).then((file) => file.content.toString('utf8'), (error) => (error.code === 'ENOENT' ? '' : Promise.reject(error)));
+  findings.push(...tacticalCopyFindings({ design, data, plans: snapshot.plans, applicationServices }));
   const requirements = await safeFile(root, `docs/specs/${snapshot.plan_set_id}/requirements.md`, executionId).then((file) => file.content.toString('utf8'), (error) => (error.code === 'ENOENT' ? '' : Promise.reject(error)));
   // ADR-016 D14: tickets.json, when present, must validate against requirements.json and name only written plan files.
   const tickets = await readTicketsJson(root, snapshot.plan_set_id);

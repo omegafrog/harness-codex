@@ -1152,6 +1152,18 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   const { stageWorkspace } = await import('./stage-workspace.mjs');
   // tactical-code reads the ticket and the code it names; the GUIDE uses no document, decision record or source-area list.
   input.context.workspace = await stageWorkspace(root, plan_set_id, { compact: input.skill === 'tactical-code' });
+  // A ticket that names design rows in `## 설계 참조` gets them from the current design, not from copies in the ticket.
+  if (input.skill === 'tactical-code' && plan_set_id) {
+    const { designRowsForTicket } = await import('./design-refs.mjs');
+    const ids = batch.length ? batch : planId ? [planId] : [];
+    const parts = [];
+    for (const id of ids) {
+      const body = await readFile(join(root, 'docs/plans', plan_set_id, `${id}.md`), 'utf8').catch(() => null);
+      const rows = body === null ? null : await designRowsForTicket({ root, planSetId: plan_set_id, body });
+      if (rows !== null) parts.push(ids.length > 1 ? `## ${id}\n\n${rows}` : rows);
+    }
+    if (parts.length) input.context.design_rows = parts.join('\n\n');
+  }
   // The persona binding the GUIDE would otherwise look up with one command; left out when it cannot be resolved.
   if (PERSONA_STAGES.includes(input.skill)) {
     try {

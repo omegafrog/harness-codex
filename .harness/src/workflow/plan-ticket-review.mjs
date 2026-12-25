@@ -1,6 +1,7 @@
 // Per-ticket review of a plan set. The independent plan review reads one consolidated admission, which cannot carry every
 // ticket in full; plan_ticket_reviewer helpers each review a few tickets against the requirements and the tactical design,
 // and their results are kept per ticket so they carry across executions while a ticket and the design lines about it stay unchanged.
+import { designRowsForTicket } from './design-refs.mjs';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -155,6 +156,10 @@ export async function planTicketAssignment({ root, snapshot, shard }) {
     const ticket = tickets.find((t) => t.id === fact.ticket);
     if (ticket) ticket.implemented = { commits: fact.commits, created: fact.created };
   }
+  for (const ticket of tickets) {
+    const rows = await designRowsForTicket({ root, planSetId: snapshot.plan_set_id, body: ticket.content });
+    if (rows) ticket.design_rows = rows;
+  }
   const cited = [...new Set(tickets.flatMap((ticket) => ticket.content.match(CITED_ID) || []))].sort(byId);
   const base = `docs/specs/${snapshot.plan_set_id}`;
   const tactical = snapshot.design_paths.find((path) => [TACTICAL_DESIGN_DOCUMENT, LEGACY_TACTICAL_DESIGN_DOCUMENT].some((name) => path === `${base}/${name}`));
@@ -168,6 +173,7 @@ export async function planTicketAssignment({ root, snapshot, shard }) {
 export function planTicketAssignmentText(assignment, path) {
   const tickets = assignment.tickets.map((ticket) => `--- ticket ${ticket.id} (${ticket.path}) ---\n${ticket.content}`
     + (ticket.implemented ? `\nAlready implemented in this workflow (commits ${ticket.implemented.commits.join(', ')}), which created: ${createdText(ticket.implemented.created)}. These files exist because of that implementation: check that the ticket describes them as existing code to keep or extend, and do not report their existence as a conflict.` : '')
+    + (ticket.design_rows ? `\nDesign rows the ticket references in 설계 참조 (current design text, resolved by Harness): check that the references are the right ones for what the ticket implements; do not compare them with copies.\n${ticket.design_rows}` : '')
     + (ticket.earlier_findings?.length ? `\nEarlier blocking findings on ${ticket.id}, claims of another reviewer and not facts: check each against the current ticket and documents, report it again only if it still holds, with evidence; also do the normal review.\n${ticket.earlier_findings.map((f) => `  - [${f.severity}] ${f.description}${f.evidence ? ` (evidence: ${f.evidence})` : ''}`).join('\n')}` : '')).join('\n');
   return `Harness assignment for this plan_ticket_reviewer (it completes the caller's prompt). Rules: ${assignment.guide}, section "Ticket review (plan_ticket_reviewer)".\n`
     + `Review only these tickets of plan set ${assignment.plan_set_id} (share ${assignment.shard} of ${assignment.shard_count}; other shares go to other reviewers); an identical copy is saved at ${path} for Harness: do not read it, everything is here.\n`
@@ -176,7 +182,7 @@ export function planTicketAssignmentText(assignment, path) {
     + (assignment.locations.length ? `${LOCATIONS_INSTRUCTION}\n${locationsText(assignment.locations)}\n` : '')
     + (assignment.decision_documents.length ? `Other design documents, to consult only where a ticket depends on them: ${JSON.stringify(assignment.decision_documents)}\n` : '')
     + 'Return only one JSON object {"verdict":"pass"|"revise"|"incomplete","findings":[{"ticket","severity","description","evidence"}]} with no markdown fence or prose. '
-    + 'When the approved documents (requirements, tactical design, technology/ui/api/data) disagree with each other on what a ticket needs, also when the ticket copies one of them, add `"design_statements":[{"path","quote"},{"path","quote"}]` to that finding with the disagreeing sentences copied verbatim: Harness then gives it to the design stage. Report every such disagreement you see for the tickets in this pass. '
+    + 'When the approved documents (requirements, tactical design, technology/ui/api/data) disagree with each other on what a ticket needs, also when the referenced design rows of a ticket disagree with another document, add `"design_statements":[{"path","quote"},{"path","quote"}]` to that finding with the disagreeing sentences copied verbatim: Harness then gives it to the design stage. Report every such disagreement you see for the tickets in this pass. '
     + 'Every finding names its `ticket` (one of the tickets above). Use `incomplete` only when you could not read what the review needs; never report "could not review" as a finding.';
 }
 

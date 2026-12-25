@@ -1,6 +1,7 @@
 // Deterministic structure check of a draft plan set (the `plans.md` index and its ticket documents), run before a plan
 // review attempt is admitted. It reads table cells, ticket IDs and the dependency declaration only; never meaning.
 import { requirementIdDigests } from './requirements-id-diff.mjs';
+import { hasDesignReferences, referenceFindings } from './design-refs.mjs';
 
 const DEPENDENCY_HEADER = /^(의존성|dependencies|depends on)$/i;
 const DECLARATION = /^\s*(?:[-*]\s+)?\**선행 (?:ticket|티켓)\**\s*:\**(.*)$/;
@@ -8,9 +9,9 @@ const NONE = '없음';
 
 export const dependencySection = (text) => /^##\s+의존성[^\n]*\n([\s\S]*?)(?=^##\s|(?![\s\S]))/m.exec(text)?.[1];
 
-const withoutFences = (text) => text.replace(/\r/g, '').replace(/^\s*(```|~~~)[\s\S]*?^\s*\1[^\n]*$/gm, (block) => block.replace(/[^\n]+/g, ''));
-const cellsOf = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).map((cell) => cell.trim());
-const isSeparator = (line) => line !== undefined && cellsOf(line).every((cell) => /^:?-+:?$/.test(cell));
+export const withoutFences = (text) => text.replace(/\r/g, '').replace(/^\s*(```|~~~)[\s\S]*?^\s*\1[^\n]*$/gm, (block) => block.replace(/[^\n]+/g, ''));
+export const cellsOf = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).map((cell) => cell.trim());
+export const isSeparator = (line) => line !== undefined && cellsOf(line).every((cell) => /^:?-+:?$/.test(cell));
 const plain = (value) => value.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/<[^>]*>/g, ' ').replace(/[`*]/g, '').trim();
 // The ticket IDs of a dependency value: ID-shaped tokens. `없음` and punctuation carry none.
 const idsIn = (value) => [...new Set([...plain(value).matchAll(/[A-Za-z0-9][A-Za-z0-9._-]*/g)].map(([token]) => token.replace(/[._-]+$/, '')))];
@@ -20,7 +21,7 @@ const rowId = (cell = '') => {
 };
 
 // Contiguous runs of `|` lines.
-function tableBlocks(text) {
+export function tableBlocks(text) {
   const blocks = [];
   let block = null;
   withoutFences(text).split('\n').forEach((line, number) => {
@@ -122,7 +123,7 @@ export function planSetStructureFindings({ index, plans }) {
 const normalized = (value = '') => value.replace(/<\/?(?:br|ul|ol|li|code|p|b|strong|em|i)\s*\/?>/gi, ' ')
   .replace(/\[([^\]]*)\]\([^)\s]*\)/g, '$1').replace(/\\\|/g, '|').replace(/`|\*\*/g, '')
   .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/->/g, '→').replace(/\s+/g, ' ').trim();
-const compact = (value) => normalized(value).replace(/ /g, '');
+export const compact = (value) => normalized(value).replace(/ /g, '');
 
 function headedTables(text) {
   return tableBlocks(text).filter((block) => isSeparator(block.lines[1])).map((block) => ({
@@ -163,6 +164,7 @@ function signatures(cell) {
 // Harness copies a ticket's Application Service cells from the design when the design has exactly one row for that AS id.
 // Only differing, non-signature columns that the design table also has are replaced, with the design's original cell text.
 export function copyTacticalRows({ design, body }) {
+  if (hasDesignReferences(body)) return { body, copied: [] };
   const services = new Map();
   for (const block of tableBlocks(design).filter((item) => isSeparator(item.lines[1]))) {
     const headers = cellsOf(block.lines[0]).map(compact);
@@ -202,7 +204,8 @@ export function copyTacticalRows({ design, body }) {
 }
 
 // Ticket rows copied from the tactical design: Application Service rows and outbound interface signatures.
-export function tacticalCopyFindings({ design, plans }) {
+export function tacticalCopyFindings({ design, data = '', plans, applicationServices = {} }) {
+  const application = applicationServices;
   const services = new Map();
   const interfaces = new Map();
   for (const { headers, rows } of headedTables(design)) {
@@ -219,6 +222,8 @@ export function tacticalCopyFindings({ design, plans }) {
   const findings = [];
   const copy = 'copy the row from tactical-design.md verbatim';
   for (const { id: ticket, body } of plans) {
+    // A ticket with `## 설계 참조` names design rows instead of copying them: its references are checked, not copies.
+    if (hasDesignReferences(body)) { findings.push(...referenceFindings({ ticket, body, design, data, application })); continue; }
     for (const { headers, rows } of headedTables(body)) {
       const nameAt = headers.indexOf('인터페이스');
       const signatureAt = headers.indexOf('시그니처');
