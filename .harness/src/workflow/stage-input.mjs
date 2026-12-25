@@ -33,7 +33,7 @@ import { assertDesignApproval, assertRequirementsApproval, userSaidAfter } from 
 // 완료된 계획 산출물을 사용자가 고치라고 지시한 경우에만 같은 session으로 다시 연다.
 const USER_REVISION_STAGES = new Set([...REQUIREMENTS_REVISION_STAGES, ...TACTICAL_DESIGN_STAGES, ...TACTICAL_IMPLEMENTATION_REVISION_STAGES, 'implement-wrapper', 'tactical-code']);
 // The stages that run once per plan of the published plan set.
-import { ensureTicketWorktrees, ticketMoveConflicts, ticketWorktreePaths } from './ticket-batch.mjs';
+import { ensureTicketWorktrees, ticketMoveConflicts, ticketWorktreePaths, ticketWorktreeStatus } from './ticket-batch.mjs';
 import { addTacticalCodeHints } from './tactical-code-hints.mjs';
 const PLAN_STAGES = new Set(['implement-wrapper', 'tactical-code', 'frontend-implementation', 'frontend-visual-review']);
 
@@ -1263,6 +1263,8 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       const moved = ticketMoveConflicts(root, execution_id);
       const stuck = Object.fromEntries(Object.entries(moved).filter(([id]) => ids.includes(id)));
       if (Object.keys(stuck).length) input.context.worktree_move_conflicts = stuck;
+      const worktreeStatus = ticketWorktreeStatus(root, execution_id, input.context.ticket_worktrees || {}, refresh);
+      if (Object.keys(worktreeStatus).length) input.context.ticket_worktree_status = worktreeStatus;
     }
     const ownerGaps = await takeOwnerGaps({ root, planSetId: plan_set_id, ids });
     if (Object.keys(ownerGaps).length) {

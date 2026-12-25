@@ -158,6 +158,24 @@ const MOVE_CONFLICTS_FILE = '.move-conflicts.json';
 export function ticketMoveConflicts(root, executionId) {
   try { return JSON.parse(readFileSync(join(root, TICKET_WORKTREE_DIRECTORY, executionId, MOVE_CONFLICTS_FILE), 'utf8')); } catch { return {}; }
 }
+const MOVED_FILE = '.moved.json';
+// What a coordinator needs to know about each ticket worktree without opening it: HEAD, whether it was moved to the workspace HEAD, uncommitted file names, and the ticket document change stat.
+export function ticketWorktreeStatus(root, executionId, paths, refresh = {}) {
+  let moved = {};
+  try { moved = JSON.parse(readFileSync(join(root, TICKET_WORKTREE_DIRECTORY, executionId, MOVED_FILE), 'utf8')); } catch { /* none */ }
+  const status = {};
+  for (const [id, path] of Object.entries(paths)) {
+    try {
+      const files = git(path, ['status', '--porcelain', '--untracked-files=all']).split('\n').filter((line) => line && !/^.. "?\.(git|io)(\/|"|$)/.test(line)).map((line) => line.slice(3));
+      const entry = { path, head: git(path, ['rev-parse', 'HEAD']).trim(), moved_to_workspace_head: Boolean(moved[id]), uncommitted_files: files.slice(0, 30) };
+      if (moved[id]) entry.moved_from = moved[id].from;
+      if (files.length > 30) entry.uncommitted_files_omitted = files.length - 30;
+      if (refresh[id]) { try { entry.ticket_refresh_diff_stat = git(path, ['diff', '--stat', refresh[id].since_commit, 'HEAD', '--', refresh[id].ticket_path]).trim().split('\n').slice(0, 5).join('\n'); } catch { /* unknown commit */ } }
+      status[id] = entry;
+    } catch { /* worktree unreadable */ }
+  }
+  return status;
+}
 // Bring a reused ticket worktree to the workspace HEAD keeping its uncommitted work; returns null when moved or left alone, else the conflicting files.
 function moveTicketWorktreeToHead(root, path, planKey, executionId) {
   try {
@@ -209,17 +227,25 @@ export function ensureTicketWorktrees(root, executionId, planIds, planSetId = nu
   writeFileSync(join(directory, executionId, PLAN_SET_FILE), planSetId || '');
   const paths = ticketWorktreePaths(root, executionId, planIds);
   const conflicts = {};
+  const moves = {};
   for (const path of Object.values(paths)) {
     if (existsSync(join(path, '.git'))) {
       const planKey = basename(path);
+      let before = null;
+      try { before = git(path, ['rev-parse', 'HEAD']).trim(); } catch { /* unreadable */ }
       const conflict = moveTicketWorktreeToHead(root, path, planKey, executionId);
       if (conflict) conflicts[planKey] = conflict;
+      else if (before) {
+        try { const after = git(path, ['rev-parse', 'HEAD']).trim(); if (after !== before) moves[planKey] = { from: before, to: after }; } catch { /* unreadable */ }
+      }
       continue;
     }
     mkdirSync(dirname(path), { recursive: true });
     git(root, ['worktree', 'prune']);
     git(root, ['worktree', 'add', '--detach', path, 'HEAD']);
   }
+  if (Object.keys(moves).length) writeFileSync(join(directory, executionId, MOVED_FILE), JSON.stringify(moves));
+  else rmSync(join(directory, executionId, MOVED_FILE), { force: true });
   const conflictFile = join(directory, executionId, MOVE_CONFLICTS_FILE);
   if (Object.keys(conflicts).length) writeFileSync(conflictFile, JSON.stringify(conflicts));
   else rmSync(conflictFile, { force: true });

@@ -230,3 +230,22 @@ test('a reused ticket worktree moves to the workspace HEAD keeping its work, or 
   assert.deepEqual(ticketMoveConflicts(root, 'run-2').clash.files, ['g.txt']);
   assert.equal(ticketMoveConflicts(root, 'run-2').dirty, undefined);
 });
+
+test('ticketWorktreeStatus reports path, head, moved flag and uncommitted files', async (t) => {
+  const { ticketWorktreeStatus } = await import('../.harness/src/workflow/ticket-batch.mjs');
+  const root = await mkdtemp(join(tmpdir(), 'ticket-status-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
+  git('init', '-q'); git('config', 'user.email', 'a@b'); git('config', 'user.name', 'a');
+  await writeFile(join(root, '.gitignore'), '.io/\n'); await writeFile(join(root, 'f.txt'), 'x\n');
+  git('add', '-A'); git('commit', '-qm', 'one');
+  const paths = ensureTicketWorktrees(root, 'run-1', ['a'], 'set-1');
+  await writeFile(join(paths.a, 'new.txt'), 'n\n');
+  await writeFile(join(root, 'f.txt'), 'y\n'); git('commit', '-qam', 'two');
+  const paths2 = ensureTicketWorktrees(root, 'run-1', ['a'], 'set-1');
+  const status = ticketWorktreeStatus(root, 'run-1', paths2);
+  assert.equal(status.a.path, paths2.a);
+  assert.equal(status.a.head, git('rev-parse', 'HEAD').trim());
+  assert.equal(status.a.moved_to_workspace_head, true);
+  assert.deepEqual(status.a.uncommitted_files, ['new.txt']);
+});

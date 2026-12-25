@@ -110,4 +110,5 @@ test('a ticket batch gets one handoff file per ticket with absolute worktree, ti
   assert.ok(text.includes(joinPath(worktrees.b, 'docs/plans/set/b.md')));
   assert.ok(text.includes(`\`${root}/.venv/bin/python -m pytest tests/new_test.py\``), 'an environment only the workspace has is called by its absolute path');
   assert.ok(text.includes(joinPath(root, '.harness/internal-skills/tactical-code/GUIDE.md')));
+  assert.match(text, /full test task of each module \(build unit\) you changed/);
 });
