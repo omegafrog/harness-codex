@@ -904,7 +904,12 @@ async function next() {
     }
     const saved = readJson(nextLaunchPath(root, executionId));
     if (saved) return spawnOf(saved);
-    if (state.orchestrator_provider !== 'codex') return recover('NO_WORKER', `${stageId} is running without a worker and was not launched by harness.mjs.`);
+    if (state.orchestrator_provider !== 'codex') {
+      // `start` claimed the stage but the process died before the launch was stored: the worker was never spawned, so rebuild its launch.
+      const record = native(['spawn-record', '--execution-id', executionId]);
+      if (record.ok && record.out?.status === 'launched') return launched(record.out);
+      return recover('NO_WORKER', `${stageId} is running without a worker and was not launched by harness.mjs: ${record.error || 'no launch record'}`);
+    }
     let input;
     try { input = await readExecutionInput({ root, execution_id: executionId }); }
     catch (error) { return recover('WORKER_INPUT_UNAVAILABLE', error.message); }

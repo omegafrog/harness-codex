@@ -378,7 +378,7 @@ async function withAnswerText(args) {
   return { args: [...target.args, ...(stageIndex < 0 ? rest : rest.filter((_, position) => position !== stageIndex && position !== stageIndex + 1))], ...(target.notice ? { notice: target.notice } : {}) };
 }
 
-const NATIVE_STAGE_USAGE = 'Usage: harness-native-stage.mjs launch --stage-id STAGE [prepare options] | answer --text \'<reply>\' [--choices JSON | --intent approve|recommended] | start|inspect|reconcile|recover-interrupted|bind|receive|finish|fail|cancel --execution-id ID [--agent-id ID] [--reason TEXT] (run inside the workflow worktree; --root and --worktree-ref are found automatically). Prepare options: see harness-prepare-input.mjs --help';
+const NATIVE_STAGE_USAGE = 'Usage: harness-native-stage.mjs launch --stage-id STAGE [prepare options] | answer --text \'<reply>\' [--choices JSON | --intent approve|recommended] | start|spawn-record|inspect|reconcile|recover-interrupted|bind|receive|finish|fail|cancel --execution-id ID [--agent-id ID] [--reason TEXT] (run inside the workflow worktree; --root and --worktree-ref are found automatically). Prepare options: see harness-prepare-input.mjs --help';
 if (['--help', '-h'].includes(process.argv[2])) { process.stdout.write(`${NATIVE_STAGE_USAGE}\n`); process.exit(0); }
 try {
   const [requestedAction, ...rest] = process.argv.slice(2), opts = {};
@@ -406,7 +406,7 @@ try {
     if (!args[i]?.startsWith('--') || !['root', 'worktree-ref', 'execution-id', 'reason', 'agent-id', 'repair-binding', 'allow-late-questions', 'late-questions-as-defaults'].includes(key) || !args[i + 1] || Object.hasOwn(opts, key)) throw new Error('Invalid native stage arguments');
     opts[key] = args[i + 1];
   }
-  if (!['start', 'inspect', 'reconcile', 'recover-interrupted', 'bind', 'receive', 'draft-ready', 'bind-writer', 'write-documents', 'finish', 'fail', 'cancel'].includes(action) || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(opts['execution-id'] || '')) throw new Error('Usage: harness-native-stage.mjs launch --stage-id STAGE [prepare options] | start|inspect|reconcile|recover-interrupted|bind|receive|draft-ready|bind-writer|write-documents|finish|fail|cancel --execution-id ID [--agent-id ID] [--reason TEXT] (run inside the workflow worktree; --root and --worktree-ref are found automatically)');
+  if (!['start', 'spawn-record', 'inspect', 'reconcile', 'recover-interrupted', 'bind', 'receive', 'draft-ready', 'bind-writer', 'write-documents', 'finish', 'fail', 'cancel'].includes(action) || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(opts['execution-id'] || '')) throw new Error('Usage: harness-native-stage.mjs launch --stage-id STAGE [prepare options] | start|spawn-record|inspect|reconcile|recover-interrupted|bind|receive|draft-ready|bind-writer|write-documents|finish|fail|cancel --execution-id ID [--agent-id ID] [--reason TEXT] (run inside the workflow worktree; --root and --worktree-ref are found automatically)');
   errorContext.executionId = opts['execution-id'];
   // ADR-016 D2: stage workers write their owned documents directly; the document writer and its actions are gone.
   if (['draft-ready', 'bind-writer', 'write-documents'].includes(action)) throw new Error(`${action} was removed: stage workers write their own documents directly and no document writer exists. Run node .harness/scripts/harness.mjs next for the next step.`);
@@ -469,8 +469,6 @@ try {
     const { prepareStageBrowserEnvironment, releaseStageBrowserEnvironment } = await import('../../.harness/src/workflow/browser-environment.mjs');
     const agentProfile = await stageAgentProfile({ root, profile, skill: input.skill, provider: binding.provider });
     const browserEnvironment = await prepareStageBrowserEnvironment({ root, input, profile: agentProfile, provider: binding.provider, executionDirectory: paths.directory, startCommand: nativeCommand('start', id) });
-    try { await recordExecutionState({ root, input, binding, status: 'running', nativeClaim: true }); }
-    catch (error) { if (browserEnvironment) await releaseStageBrowserEnvironment(paths.directory); throw error; }
     const started = { execution_id: id, workspace: root, input_path: await executionInputAbsolutePath(root, id), guide: join(root, guide), schema_path: paths.files.schema, output_path: paths.files.raw, agent_profile: agentProfile, sandbox, binding,
       ...(requirementsDraft ? { document_draft_root: requirementsDraft.root, requirements_draft_path: requirementsDraft.path } : {}),
       ...(stageCovers(input.skill, 'requirements-fix') && input.context?.previous_document_draft_root ? { previous_document_draft_root: input.context.previous_document_draft_root } : {}),
@@ -479,6 +477,14 @@ try {
       ...(existsSync(paths.files.feedback) ? { feedback_path: paths.files.feedback } : {}),
       ...(requirementsMigrated ? { requirements_migrated: requirementsMigrated } : {}),
     };
+    // The record is stored before the running claim: a process that dies after the claim leaves `next` able to spawn the worker from it.
+    const startedRef = `runtime/executions/${id}/started.json`;
+    const startedPath = join(session, startedRef);
+    await assertWorkspaceTarget(session, startedRef);
+    await mkdir(dirname(startedPath), { recursive: true, mode: 0o700 });
+    await writeFile(startedPath, `${JSON.stringify(started)}\n`, { mode: 0o600 });
+    try { await recordExecutionState({ root, input, binding, status: 'running', nativeClaim: true }); }
+    catch (error) { if (browserEnvironment) await releaseStageBrowserEnvironment(paths.directory); throw error; }
     // A Codex worker would read the GUIDE, input, schema and references one call at a time; one assignment file holds them.
     if (binding.provider === 'codex') {
       try {
@@ -522,6 +528,27 @@ try {
       } catch { /* the worker reads the files by their paths */ }
     }
     process.stdout.write(`${JSON.stringify(verbose ? started : compactStarted(started, { executionId: id }))}\n`);
+  } else if (action === 'spawn-record') {
+    // Read-only: hands `next` the launch record of a stage whose `start` claimed it but whose process died before the launch was stored.
+    const flowState = await readSkillSessionJson({ root, session_directory: input.context?.control_session_directory || session, path: input.context?.workflow_ref ? 'runtime/orchestrator/workflow.json' : 'runtime/orchestrator/state.json' });
+    const stages = legacyMergedStages((flowState.state || flowState).stages || {});
+    const recordStageId = input.context?.stage_id || input.skill;
+    const entry = stages[recordStageId];
+    if (!entry || entry.execution_id !== id || entry.status !== 'running' || !entry.native_managed) throw new Error('spawn-record needs this execution to be the stage\'s running native execution');
+    if (entry.native_agent_id) throw new Error('spawn-record refused: a worker is already bound to this execution');
+    if (existsSync(paths.files.raw)) throw new Error('spawn-record refused: the execution already has output');
+    let record = null;
+    try { record = JSON.parse(await readFile(join(session, `runtime/executions/${id}/started.json`), 'utf8')); } catch { /* an older Harness did not store it */ }
+    if (!record?.binding) {
+      const guide = [`.harness/internal-skills/${input.skill}/GUIDE.md`, `.codex/skills/${input.skill}/SKILL.md`, `.claude/skills/${input.skill}/SKILL.md`].find((path) => existsSync(join(root, path)));
+      if (!guide) throw new Error(`Skill instruction is missing: ${input.skill}`);
+      const { profile, sandbox } = await resolveAgentSandbox({ root, input, workflow, stage });
+      const agentProfile = await stageAgentProfile({ root, profile, skill: input.skill, provider: binding.provider });
+      record = { execution_id: id, workspace: root, input_path: await executionInputAbsolutePath(root, id), guide: join(root, guide), schema_path: paths.files.schema, output_path: paths.files.raw, agent_profile: agentProfile, sandbox, binding,
+        ...(existsSync(paths.files.answers) ? { answers_path: paths.files.answers } : {}),
+        ...(existsSync(paths.files.feedback) ? { feedback_path: paths.files.feedback } : {}) };
+    }
+    process.stdout.write(`${JSON.stringify(launchResult({ prepared: { input }, started: record }))}\n`);
   } else {
     const state = await readSkillSessionJson({ root, session_directory: input.context?.control_session_directory || session, path: input.context?.workflow_ref ? 'runtime/orchestrator/workflow.json' : 'runtime/orchestrator/state.json' });
     // A pre-ADR-016 D3 stage id still names the merged stage that now holds its running execution.
