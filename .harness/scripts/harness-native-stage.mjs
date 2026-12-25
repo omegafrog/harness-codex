@@ -799,6 +799,15 @@ try {
         process.stdout.write(`${JSON.stringify(formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose, errors: format.errors }))}\n`);
         process.exit(1);
       }
+      if (input.skill === 'frontend-implement') {
+        const { frontendSelfCheckErrors } = await import('../../.harness/src/workflow/frontend-self-check.mjs');
+        const selfErrors = frontendSelfCheckErrors(JSON.parse(text));
+        if (selfErrors.length) {
+          const rejection = formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose, errors: selfErrors.map((message) => ({ path: '$.result.self_check', rule: 'frontend_self_check', expected: 'complete self_check', value: null, message })) });
+          process.stdout.write(`${JSON.stringify({ ...rejection, gate: 'frontend_self_check', why: selfErrors[0], next: [selfErrors[0], rejection.receive_command].filter(Boolean) })}\n`);
+          process.exit(1);
+        }
+      }
       // The worker is present (standard input): the review and decider gates of `finish` run now, so it repairs in place instead of a relaunch.
       // to-ticket's give-up check also reads a result taken from the ended worker's transcript: the runner then resumes
       // that same Codex worker with the rejection (turn-ended nudge) instead of accepting the give-up.
@@ -948,6 +957,11 @@ try {
     const { dependencyOwnerErrors, ownFindingHandbackErrors, staleStages, ticketOwnerErrors } = await import('../../.harness/src/workflow/stage-reopen.mjs');
     const ownerErrors = dependencyOwnerErrors({ skill: input.skill, raw }) || await ticketOwnerErrors({ root, input, raw }) || await ownFindingHandbackErrors({ root, input, raw });
     if (ownerErrors) { process.stdout.write(`${JSON.stringify(formatErrorResult({ ...formatDetails, errors: ownerErrors }))}\n`); process.exit(1); }
+    if (input.skill === 'frontend-implement') {
+      const { frontendSelfCheckErrors } = await import('../../.harness/src/workflow/frontend-self-check.mjs');
+      const selfErrors = frontendSelfCheckErrors(raw);
+      if (selfErrors.length) { process.stdout.write(`${JSON.stringify({ ...formatErrorResult({ ...formatDetails, errors: selfErrors.map((message) => ({ path: '$.result.self_check', rule: 'frontend_self_check', expected: 'complete self_check', value: null, message })) }), gate: 'frontend_self_check', why: selfErrors[0] })}\n`); process.exit(1); }
+    }
     // Snapshot the coverage before any rejection, so a later submission or run can carry it after the worker rewrote its output.
     let carried = null;
     if (input.skill === 'tactical-design' && raw.result && planSetId) {

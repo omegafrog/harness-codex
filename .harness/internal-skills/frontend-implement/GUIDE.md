@@ -55,7 +55,7 @@ model_tier: implementation
 8. typography, spacing, borders, surfaces를 tokens에 맞춰 조정한다.
 9. project에 설정된 lint/typecheck/test를 실행한다.
 10. project에 design-system lint가 설정돼 있으면 실행한다.
-11. 반환 전에 `../frontend-visual-review/references/criteria.md`와 `../frontend-visual-review/vendor/frontend-design-deslop/references/slop-checklist.md`로 390/768/1280/1440 폭에서 같은 검토 데이터(긴 한국어 이름, 긴 ID, 빈 값, 200행, 빈/오류/느린 응답)로 자가 점검하고, `sh .harness/internal-skills/frontend-visual-review/vendor/impeccable/impeccable detect --json <url 또는 file>`을 한 번 실행한다. 실패한 항목은 고치고 점검한 내용을 보고한다.
+11. 반환 전에 `../frontend-visual-review/references/criteria.md`와 `../frontend-visual-review/vendor/frontend-design-deslop/references/slop-checklist.md`로 390/768/1280/1440 폭에서 같은 검토 데이터(긴 한국어 이름, 긴 ID, 빈 값, 200행, 빈/오류/느린 응답)로 자가 점검하고, `sh .harness/internal-skills/frontend-visual-review/vendor/impeccable/impeccable detect --json <url 또는 file>`을 한 번 실행한다. 실패한 항목은 고치고 점검한 내용을 보고한다. 점검 결과는 `result.self_check`(`widths`, `data_states`[`long_korean_name`·`long_id`·`empty_value`·`rows_200`·`empty_list`·`error_response`·`slow_response`], `impeccable_detect_ran`, `fixed`, `not_run`)에 담는다. 390/768/1280/1440 폭, 일곱 데이터 상태, impeccable 실행이 하나라도 빠지거나 `not_run`이 비어 있지 않으면 Harness가 결과를 되돌려 보낸다. 브라우저를 띄울 수 없으면 실패한 점검을 밝혀 blocked/ENVIRONMENT_UNAVAILABLE로 반환한다.
 12. 수정 파일과 검증 결과를 보고한다.
 
 ## Layout robustness

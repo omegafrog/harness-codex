@@ -534,6 +534,18 @@
         }
       }
     },
+    "self_check": {
+      "type": "object",
+      "description": "frontend-implement only: the self-check of GUIDE step 11 on the running screen.",
+      "required": ["widths", "data_states", "impeccable_detect_ran", "fixed", "not_run"],
+      "properties": {
+        "widths": { "type": "array", "items": { "type": "integer" } },
+        "data_states": { "type": "array", "items": { "type": "string", "enum": ["long_korean_name", "long_id", "empty_value", "rows_200", "empty_list", "error_response", "slow_response"] } },
+        "impeccable_detect_ran": { "type": "boolean" },
+        "fixed": { "type": "array", "items": { "type": "string" } },
+        "not_run": { "type": "array", "items": { "type": "object", "required": ["check", "reason"], "properties": { "check": { "type": "string" }, "reason": { "type": "string" } } } }
+      }
+    },
     "test_runs": {
       "type": "array",
       "description": "tactical-code and interface only: each test command you ran, exactly as typed from the workspace root. passed or failed: it ran. not_runnable: the environment did not let it start, with the error in notes. The runner hands commands that ran to the next worker.",
