@@ -112,4 +112,5 @@ test('a ticket batch gets one handoff file per ticket with absolute worktree, ti
   assert.ok(text.includes(joinPath(root, '.harness/internal-skills/tactical-code/GUIDE.md')));
   assert.match(text, /full test task of each module \(build unit\) you changed/);
   assert.match(text, /Report an item as `remaining` only when you cannot do it here/);
+  assert.match(text, /list in your report every changed ticket line with its state/);
 });
