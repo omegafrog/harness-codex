@@ -17,14 +17,20 @@ const esc = (v) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const word = (n) => new RegExp(`(?<![A-Za-z0-9_-])${esc(n)}(?![A-Za-z0-9_-])`);
 const lines = (text) => { const l = String(text ?? '').split(/\r?\n/); if (l.at(-1) === '') l.pop(); return l; };
 
-// The key of a table row: its first cell's id, else its first declared service/port name. null for any other line.
+const ENDPOINT = /^\s*`?((?:GET|POST|PUT|PATCH|DELETE) \/[^\s`|]*)`?\s*$/;
+const cellKey = (cell) => {
+  const id = cell.match(ROW_ID)?.[0];
+  if (id) return id;
+  const own = cell.match(NAME);
+  return own ? (own[2] ? `${own[1]}.${own[2]}` : own[1]) : null;
+};
+// The key of a table row: its first cell's id, else its first declared service/port name, else an HTTP endpoint "METHOD /path"
+// in the first cell, else the id/name of the second cell (infra binding rows start with the context name). null for any other line.
 export function rowKeyOf(line) {
   if (!line.startsWith('|') || /^\|\s*:?-{2,}/.test(line)) return null;
-  const first = line.split('|')[1] || '';
-  const id = first.match(ROW_ID)?.[0];
-  if (id) return id;
-  const own = first.match(NAME);
-  return own ? (own[2] ? `${own[1]}.${own[2]}` : own[1]) : null;
+  const cells = line.split('|');
+  const first = cells[1] || '';
+  return cellKey(first) || first.match(ENDPOINT)?.[1] || cellKey(cells[2] || '');
 }
 
 export async function readDocuments(documents) {
@@ -79,8 +85,8 @@ export const mergeScope = (scope, extraIds = []) => scope ? { ...scope, ids: [..
 
 export const SCOPE_EXTENSION_MAX = 10;
 export const SCOPE_EXTENSION_REASON_MIN = 20;
-const EXTENSION_ID = new RegExp(`^(?:${ROW_ID.source}|[A-Z][A-Za-z0-9]*(?:Service|Port|Gateway|Repository)(?:\\.[a-z][A-Za-z0-9]*)?)$`);
-// scope_extensions of a completed result: [{ id, reason }] with a row id or declared name and a reason of at least 20 chars. Returns { extensions, errors }.
+const EXTENSION_ID = new RegExp(`^(?:${ROW_ID.source}|[A-Z][A-Za-z0-9]*(?:Service|Port|Gateway|Repository)(?:\\.[a-z][A-Za-z0-9]*)?|(?:GET|POST|PUT|PATCH|DELETE) /[^\\s\\x60|]*)$`);
+// scope_extensions of a completed result: [{ id, reason }] with a row id, declared name or endpoint `METHOD /path` and a reason of at least 20 chars. Returns { extensions, errors }.
 export function scopeExtensionsOf(raw) {
   const list = raw?.result?.scope_extensions;
   if (list === undefined || list === null) return { extensions: [], errors: [] };
@@ -88,14 +94,14 @@ export function scopeExtensionsOf(raw) {
   if (!Array.isArray(list)) return { extensions: [], errors: ['scope_extensions must be an array of { id, reason }'] };
   if (list.length > SCOPE_EXTENSION_MAX) errors.push(`scope_extensions has ${list.length} entries; at most ${SCOPE_EXTENSION_MAX} are allowed. Keep the out-of-scope problems as "out of scope: ..." in the summary`);
   list.slice(0, SCOPE_EXTENSION_MAX).forEach((e, i) => {
-    if (!e || typeof e.id !== 'string' || !EXTENSION_ID.test(e.id)) errors.push(`scope_extensions[${i}].id must be a row id (e.g. AS-02) or a declared name (e.g. OrderService.place)`);
+    if (!e || typeof e.id !== 'string' || !EXTENSION_ID.test(e.id.trim().replace(/^`|`$/g, ''))) errors.push(`scope_extensions[${i}].id must be a row id (e.g. AS-02), a declared name (e.g. OrderService.place) or an endpoint (e.g. GET /api/v1/items)`);
     if (!e || typeof e.reason !== 'string' || e.reason.trim().length < SCOPE_EXTENSION_REASON_MIN) errors.push(`scope_extensions[${i}].reason must say in at least ${SCOPE_EXTENSION_REASON_MIN} characters why closing the gap needs this row`);
   });
-  return { extensions: errors.length ? [] : list.map(({ id, reason }) => ({ id, reason: reason.trim() })), errors };
+  return { extensions: errors.length ? [] : list.map(({ id, reason }) => ({ id: id.trim().replace(/^`|`$/g, ''), reason: reason.trim() })), errors };
 }
 export const scopeExtensionsFile = 'scope-extensions.json';
 
-export const scopeFeedback = (scope) => scope?.ids?.length ? `Reopen scope: edit these rows and sections: ${scope.ids.slice(0, SCOPE_LIST_CAP).join(', ')}${scope.ids.length > SCOPE_LIST_CAP ? ` (+${scope.ids.length - SCOPE_LIST_CAP} more in context.reopen_scope)` : ''}. New rows for new ids are allowed. If closing the gap truly needs a row outside this scope, edit it and list it in scope_extensions as { id, reason } with why (a reviewer checks each one). Otherwise do not edit it; write the problem in your result summary as "out of scope: ...". Harness refuses any other out-of-scope change.` : '';
+export const scopeFeedback = (scope) => scope?.ids?.length ? `Reopen scope: edit these rows and sections: ${scope.ids.slice(0, SCOPE_LIST_CAP).join(', ')}${scope.ids.length > SCOPE_LIST_CAP ? ` (+${scope.ids.length - SCOPE_LIST_CAP} more in context.reopen_scope)` : ''}. New rows for new ids are allowed. If closing the gap truly needs a row outside this scope, edit it and list it in scope_extensions as { id, reason } (id is a row id, a declared name, or an endpoint "METHOD /path") with why (a reviewer checks each one). Otherwise do not edit it; write the problem in your result summary as "out of scope: ...". Harness refuses any other out-of-scope change.` : '';
 
 // Violations of a scoped rerun in one document: changed rows whose key is outside scope and not new, and changed other lines in
 // sections that hold no scoped or new row. Lines are compared as multisets, so a moved line is not a change.

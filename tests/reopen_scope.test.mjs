@@ -61,3 +61,25 @@ test('scopeExtensionsOf accepts valid entries and rejects a short reason, a bad 
   assert.ok(scopeExtensionsOf({ result: { scope_extensions: many } }).errors.length);
   assert.match(scopeFeedback({ ids: ['AS-1'] }), /scope_extensions/);
 });
+
+test('rowKeyOf: binding row keys on its second cell, endpoint row on METHOD /path', async () => {
+  const { rowKeyOf } = await import('../.harness/src/workflow/reopen-scope.mjs');
+  assert.equal(rowKeyOf('| adventure-runtime | SessionRepository | find(x) |'), 'SessionRepository');
+  assert.equal(rowKeyOf('| `GET /internal/v1/rulebooks` | x |'), 'GET /internal/v1/rulebooks');
+});
+
+test('gate: binding row in scope by second cell accepted; endpoint row refused unless extended', () => {
+  const doc = ['## Bindings', '| ctx | port | note |', '|---|---|---|', '| adventure-runtime | SessionRepository | find(a) |', '', '## Endpoints', '| endpoint | note |', '|---|---|', '| `GET /internal/v1/rulebooks` | list |'];
+  const swap = (a, b) => doc.map((l) => l === a ? b : l).join('\n');
+  const scope = { ids: ['AS-03', 'SessionRepository'] };
+  assert.deepEqual(scopeViolations({ scope, path: 'data.md', before: doc.join('\n'), after: swap(doc[3], '| adventure-runtime | SessionRepository | find(b) |') }), []);
+  const after = swap(doc[8], '| `GET /internal/v1/rulebooks` | list v2 |');
+  assert.ok(scopeViolations({ scope, path: 'api.md', before: doc.join('\n'), after }).some((v) => v.id === 'GET /internal/v1/rulebooks'));
+  assert.deepEqual(scopeViolations({ scope: mergeScope(scope, ['GET /internal/v1/rulebooks']), path: 'api.md', before: doc.join('\n'), after }), []);
+});
+
+test('scopeExtensionsOf accepts an endpoint id', () => {
+  const r = scopeExtensionsOf({ result: { scope_extensions: [{ id: 'GET /internal/v1/rulebooks', reason: 'x'.repeat(25) }] } });
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.extensions[0].id, 'GET /internal/v1/rulebooks');
+});
