@@ -24,10 +24,10 @@ test('ambiguous AS row is unchanged', () => {
   assert.deepEqual(out.copied, []);
 });
 
-test('signature columns are not touched', () => {
+test('signature columns are copied from the design when it has exactly one row for the id', () => {
   const d = '| ID | 호출순서 | 인터페이스 | 시그니처 |\n|---|---|---|---|\n| AS-01 | 1 | Port | a(): void |\n';
   const body = '| ID | 호출순서 | 인터페이스 | 시그니처 |\n|---|---|---|---|\n| AS-01 | 1 | Port | b(): void |\n';
-  assert.equal(copyTacticalRows({ design: d, body }).body, body);
+  assert.equal(copyTacticalRows({ design: d, body }).body, d);
 });
 
 test('more than 20 findings are written per ticket', async () => {

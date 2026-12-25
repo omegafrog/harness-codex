@@ -15,6 +15,7 @@ export const isSeparator = (line) => line !== undefined && cellsOf(line).every((
 const plain = (value) => value.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/<[^>]*>/g, ' ').replace(/[`*]/g, '').trim();
 // The ticket IDs of a dependency value: ID-shaped tokens. `없음` and punctuation carry none.
 const idsIn = (value) => [...new Set([...plain(value).matchAll(/[A-Za-z0-9][A-Za-z0-9._-]*/g)].map(([token]) => token.replace(/[._-]+$/, '')))];
+const note = (_label, code, why, path, line) => ({ gate: 'plan_set_structure', code, why, path, line });
 const rowId = (cell = '') => {
   const target = /\]\((?:\.\/)?([^()/#]+)\.md(?:#[^)]*)?\)/.exec(cell)?.[1];
   return target ?? (/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(plain(cell)) ? plain(cell) : null);
@@ -32,12 +33,12 @@ export function tableBlocks(text) {
   return blocks;
 }
 
-function readIndex(index, known, findings) {
+function readIndex(index, known, findings, notes = []) {
   const listed = new Map();
   const tables = [];
   for (const block of tableBlocks(index)) {
     if (!isSeparator(block.lines[1])) {
-      findings.push(`plans.md line ${block.line}: ${block.lines.length} table row(s) are outside any table (no header and separator); keep every ticket row in the one index table without blank lines: ${block.lines.map((line) => line.trim().slice(0, 80)).join(' / ')}`);
+      notes.push(note('plans.md', 'INDEX_ROWS_OUTSIDE_TABLE', `${block.lines.length} table row(s) are outside any table (no header and separator): ${block.lines.map((line) => line.trim().slice(0, 80)).join(' / ')}`, 'plans.md', block.line));
       continue;
     }
     const column = cellsOf(block.lines[0]).findIndex((cell) => DEPENDENCY_HEADER.test(plain(cell)));
@@ -53,7 +54,9 @@ function readIndex(index, known, findings) {
   const scores = Array.from({ length: width }, (_, at) => at === column ? -1 : rows.filter((cells) => known.has(rowId(cells[at]))).length);
   const ticketColumn = Math.max(0, scores.indexOf(Math.max(...scores)));
   for (const cells of rows) {
-    const id = rowId(cells[ticketColumn]);
+    // Any cell that holds a known ticket ID names the row's ticket; only a row with no known ticket and no ID-shaped cell is blocking.
+    let id = rowId(cells[ticketColumn]);
+    if (!known.has(id)) id = cells.flatMap((cell, at) => (at === column ? [] : [rowId(cell), ...idsIn(cell)])).find((candidate) => known.has(candidate)) ?? id;
     if (!id) { findings.push(`plans.md index row has no ticket ID in its ticket column: | ${cells.join(' | ').slice(0, 120)} |`); continue; }
     if (listed.has(id)) { findings.push(`plans.md lists ticket ${id} more than once`); continue; }
     if (!known.has(id)) findings.push(`plans.md lists ticket ${id}, but ${id}.md does not exist in the plan set`);
@@ -96,22 +99,22 @@ function cycles(graph) {
   return found;
 }
 
-export function planSetStructureFindings({ index, plans }) {
+export function planSetStructureFindings({ index, plans, notes = [] }) {
   const findings = [];
   const known = new Set(plans.map((plan) => plan.id));
-  const listed = readIndex(index, known, findings);
+  const listed = readIndex(index, known, findings, notes);
   const graph = new Map();
   for (const [id, needs] of listed) for (const need of needs) if (!known.has(need)) findings.push(`plans.md: ticket ${id} depends on ${need}, which is not a ticket of the plan set`);
   for (const { id, body } of plans) {
     if (!listed.has(id)) findings.push(`ticket ${id}.md is not listed in the plans.md index table`);
     const { ids, problem } = declaredDependencies(body);
-    if (problem) findings.push(`${id}.md ${problem}`);
+    if (problem) notes.push(note('', 'DEPENDENCY_DECLARATION_SHAPE', `${id}.md ${problem}`, `${id}.md`));
     for (const need of ids ?? []) if (!known.has(need)) findings.push(`${id}.md 의존성 names ${need}, which is not a ticket of the plan set`);
     const indexed = listed.get(id);
     if (ids && indexed) {
       const onlyIndex = indexed.filter((need) => !ids.includes(need));
       const onlyTicket = ids.filter((need) => !indexed.includes(need));
-      if (onlyIndex.length || onlyTicket.length) findings.push(`dependencies of ${id} disagree: only in plans.md [${onlyIndex.join(', ')}], only in ${id}.md [${onlyTicket.join(', ')}]`);
+      if (onlyIndex.length || onlyTicket.length) notes.push(note(`${id}.md`, 'DEPENDENCIES_DISAGREE', `dependencies of ${id} disagree: only in plans.md [${onlyIndex.join(', ')}], only in ${id}.md [${onlyTicket.join(', ')}]`, `${id}.md`));
     }
     graph.set(id, [...new Set([...(indexed ?? []), ...(ids ?? [])])].filter((need) => known.has(need)));
   }
@@ -161,7 +164,7 @@ function signatures(cell) {
   });
 }
 
-// Harness copies a ticket's Application Service cells from the design when the design has exactly one row for that AS id.
+// Harness copies a ticket's Application Service cells and interface signature cells from the design when the design has exactly one row for that AS id.
 // Only differing, non-signature columns that the design table also has are replaced, with the design's original cell text.
 export function copyTacticalRows({ design, body }) {
   if (hasDesignReferences(body)) return { body, copied: [] };
@@ -198,6 +201,36 @@ export function copyTacticalRows({ design, body }) {
       if (!columns.length) return;
       lines[at] = `| ${cells.join(' | ')} |`;
       copied.push({ id, columns });
+    });
+  }
+  // Interface signature cells: copied from the design when it has exactly one row for the interface and a ticket method differs.
+  const interfaces = new Map();
+  for (const block of tableBlocks(design).filter((item) => isSeparator(item.lines[1]))) {
+    const headers = cellsOf(block.lines[0]).map(compact);
+    const nameAt = headers.indexOf('인터페이스'), signatureAt = headers.indexOf('시그니처');
+    if (nameAt < 0 || signatureAt < 0) continue;
+    for (const line of block.lines.slice(2)) {
+      const cells = cellsOf(line);
+      const name = compact(cells[nameAt] ?? '');
+      interfaces.set(name, [...(interfaces.get(name) ?? []), cells[signatureAt] ?? '']);
+    }
+  }
+  for (const block of tableBlocks(body).filter((item) => isSeparator(item.lines[1]))) {
+    const headers = cellsOf(block.lines[0]).map(compact);
+    const nameAt = headers.indexOf('인터페이스'), signatureAt = headers.indexOf('시그니처');
+    if (nameAt < 0 || signatureAt < 0) continue;
+    block.lines.slice(2).forEach((raw, offset) => {
+      const cells = cellsOf(raw);
+      const name = compact(cells[nameAt] ?? '');
+      const designed = interfaces.get(name);
+      if (designed?.length !== 1 || signatureAt >= cells.length) return;
+      const wanted = signatures(designed[0]);
+      if (!wanted.length) return;
+      const same = signatures(cells[signatureAt]).every((method) => wanted.some((candidate) => candidate.name === method.name && candidate.params === method.params && candidate.result === method.result));
+      if (same) return;
+      cells[signatureAt] = designed[0];
+      lines[block.line - 1 + 2 + offset] = `| ${cells.join(' | ')} |`;
+      copied.push({ id: name, columns: ['시그니처'] });
     });
   }
   return { body: lines.join('\n'), copied };
@@ -312,4 +345,86 @@ export function requirementOwnershipFindings({ requirements, plans, tickets = nu
   const unknown = [...owners.keys()].filter((id) => !defined.includes(id));
   if (unknown.length) findings.push(`ids owned by a ticket but not defined in requirements.md: ${unknown.join(', ')}`);
   return findings;
+}
+
+// Batch 1 repairs: Harness writes what it already knows instead of refusing how it is written.
+// A blank line inside the index table splits it; the rows around it are joined again.
+export function repairIndexTable(index) {
+  const lines = index.split('\n');
+  const fenced = withoutFences(index).split('\n');
+  const out = [];
+  let removed = 0;
+  lines.forEach((line, at) => {
+    if (!line.trim() && fenced[at] === line) {
+      const before = out.length ? out[out.length - 1] : '';
+      const after = lines.slice(at + 1).find((next) => next.trim());
+      if (before.trim().startsWith('|') && after?.trim().startsWith('|')) { removed += 1; return; }
+    }
+    out.push(line);
+  });
+  return { index: out.join('\n'), removed };
+}
+
+const idList = (ids) => (ids.length ? ids.join(', ') : NONE);
+
+// Rewrites the `선행 ticket:` declaration of one ticket body to `ids`; the rest of the body is kept.
+export function writeDependencyLine(body, ids) {
+  const line = `선행 ticket: ${idList(ids)}`;
+  const lines = body.split('\n');
+  const start = lines.findIndex((item) => /^##\s+의존성/.test(item));
+  if (start < 0) return `${body.replace(/\s*$/, '')}\n\n## 의존성\n\n${line}\n`;
+  let end = lines.findIndex((item, at) => at > start && /^##\s/.test(item));
+  if (end < 0) end = lines.length;
+  const found = [];
+  for (let at = start + 1; at < end; at += 1) if (DECLARATION.test(lines[at])) found.push(at);
+  if (!found.length) {
+    const rest = lines.slice(start + 1, end).filter((item) => item.trim() && plain(item).replace(/\.$/, '') !== NONE);
+    lines.splice(start + 1, end - start - 1, '', line, ...(rest.length ? ['', ...rest] : []), '');
+    return lines.join('\n');
+  }
+  const drop = new Set(found.slice(1));
+  // List items under a declaration with an empty value belong to it.
+  for (const at of found) if (!DECLARATION.exec(lines[at])[1].trim()) for (let next = at + 1; next < end && /^\s*[-*]\s+/.test(lines[next]); next += 1) drop.add(next);
+  lines[found[0]] = line;
+  return lines.filter((_, at) => !drop.has(at)).join('\n');
+}
+
+// Writes the dependency lists: tickets.json `depends_on` when it names the ticket, else the ticket's own declaration, else the index.
+// Returns the changed index text and ticket bodies; a dependency on a missing ticket or a cycle is left for the blocking check.
+export function repairDependencies({ index, plans, dependsOn = new Map() }) {
+  const known = new Set(plans.map((plan) => plan.id));
+  const repaired = [];
+  const lines = index.split('\n');
+  const rows = new Map();
+  for (const block of tableBlocks(index)) {
+    if (!isSeparator(block.lines[1])) continue;
+    const column = cellsOf(block.lines[0]).findIndex((cell) => DEPENDENCY_HEADER.test(plain(cell)));
+    if (column < 0) continue;
+    const body = block.lines.slice(2).map((raw, offset) => ({ at: block.line - 1 + 2 + offset, cells: cellsOf(raw) }));
+    const width = Math.max(0, ...body.map((row) => row.cells.length));
+    const scores = Array.from({ length: width }, (_, at) => at === column ? -1 : body.filter((row) => known.has(rowId(row.cells[at]))).length);
+    const ticketColumn = Math.max(0, scores.indexOf(Math.max(...scores)));
+    for (const row of body) {
+      const id = rowId(row.cells[ticketColumn]);
+      if (known.has(id) && !rows.has(id)) rows.set(id, { ...row, column });
+    }
+  }
+  const bodies = [];
+  for (const plan of plans) {
+    const declared = declaredDependencies(plan.body);
+    const row = rows.get(plan.id);
+    const desired = dependsOn.has(plan.id) ? dependsOn.get(plan.id) : declared.ids ?? (row ? idsIn(row.cells[row.column] ?? '') : null);
+    if (!desired) continue;
+    if (!declared.ids || declared.ids.join() !== [...desired].join()) {
+      const next = writeDependencyLine(plan.body, desired);
+      if (next !== plan.body) { bodies.push({ id: plan.id, body: next }); repaired.push(`Harness wrote the \`선행 ticket:\` line of ${plan.id}.md: ${idList(desired)}`); }
+    }
+    if (row && idsIn(row.cells[row.column] ?? '').join() !== [...desired].join()) {
+      const cells = [...row.cells];
+      cells[row.column] = idList(desired);
+      lines[row.at] = `| ${cells.join(' | ')} |`;
+      repaired.push(`Harness wrote the plans.md 의존성 cell of ${plan.id}: ${idList(desired)}`);
+    }
+  }
+  return { index: lines.join('\n'), bodies, repaired };
 }

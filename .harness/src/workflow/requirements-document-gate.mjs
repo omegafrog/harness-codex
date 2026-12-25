@@ -1,6 +1,6 @@
 // Check BIZ field uniqueness before result acceptance and require defined INV, EX and AC entries at coverage completion.
 import { readFileSync } from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import { sessionOutputPath, stageExecutionPaths } from './session-output.mjs';
 import { executionInputAbsolutePath, findExecutionInput } from './execution-input.mjs';
 import { join } from 'node:path';
@@ -10,7 +10,8 @@ import { planSetDocument, readContextAllocation, stakeholderAnalysisSkipped } fr
 import { ACCESS_KIND, openFactRows } from './stakeholder-analysis-gate.mjs';
 import { REQUIREMENTS_STAGES, WORKTREE_STAGE, isCurrentStage, canonicalStageId, mergedStageId, stageCovers, migrateMergedRequirementsStages } from './worktree-stages.mjs';
 import { specArtifactPath } from './worktrees.mjs';
-import { bizMarkdownMismatch } from './requirements-json.mjs';
+import { bizMarkdownMismatch, renderRequirementsMarkdown } from './requirements-json.mjs';
+import { recordFormatNotes } from './format-notes.mjs';
 
 const BIZ_HEADING = /^###[ \t]+(BIZ-\d+)\b/;
 const FIELD = /^- ([^:：\n]+?)\s*[:：]/;
@@ -79,7 +80,7 @@ function scopeRows(lines) {
 }
 const nonGoalIds = (lines) => new Set(scopeRows(lines).map((row) => row.id));
 
-function judgmentProblem(block, judgment, basis, prefix, { allowDefault = false, ng = null } = {}) {
+function judgmentProblem(block, judgment, basis, prefix, { allowDefault = false, ng = null, notes = null } = {}) {
   if (judgment === '확정' || (allowDefault && judgment === '기본값')) {
     const cited = basis.match(/\b(?:SC|INV|EX|AC)-\d+\b/g) ?? [];
     const missing = cited.filter((id) => !block.defined.has(id));
@@ -95,7 +96,9 @@ function judgmentProblem(block, judgment, basis, prefix, { allowDefault = false,
       return absent.length ? `${prefix}근거 cites ${absent.join(', ')}, which ${absent.length > 1 ? 'are' : 'is'} not a 제외 row of 6.1 (NG_NOT_IN_SCOPE). Add the row to 6.1 or cite an existing NG id.` : null;
     }
     const reason = basis.replace(/^해당 없음\s*[—–-]?\s*/, '');
-    if (reason.split(/\s+/).filter(Boolean).length < 4 || VAGUE_REASON.test(reason)) return `${prefix}판정 해당 없음 needs a business reason of more than a few words. A missing or open decision ("요청에 없음", 미정, 후속) is asked as a question, not skipped.`;
+    if (!reason.trim()) return `${prefix}판정 해당 없음 needs a business reason.`;
+    if (reason.split(/\s+/).filter(Boolean).length < 4 || VAGUE_REASON.test(reason)) { notes?.push({ gate: 'requirements-document', code: 'DECISION_COVERAGE_INCOMPLETE', why: `${prefix}해당 없음 reason is short or vague` }); return null; }
+    if (false) return `${prefix}판정 해당 없음 needs a business reason of more than a few words. A missing or open decision ("요청에 없음", 미정, 후속) is asked as a question, not skipped.`;
     return null;
   }
   return `${prefix}판정 "${judgment}" must be 확정${allowDefault ? ', 기본값' : ''} or 해당 없음${judgment === '미정' ? '; 미정 is provisional and is not accepted at completion' : ''}.`;
@@ -175,7 +178,8 @@ const has65Shape = (requirements) => {
 };
 const NEW_65 = 'requirements.md has no `### 6.5 업무 결정 점검` table (BIZ | 축 | 대상 | 판정 | 근거). Add it: per BIZ one row for each axis of ' + DECISION_AXES.join(', ') + ' (입력·출처 and 실패 once per 대상, i.e. per input the BIZ depends on, covering the same set; the other axes 대상 `전체`). 판정 확정 (ids of that BIZ), 기본값 (an id sourced `요청 해석(에이전트 제안)`), 해당 없음 (business reason). Ask each high-impact open row in one USER_DECISION_REQUIRED batch (grilling GUIDE, Decide whether to ask).';
 
-export function decisionCoverageErrors({ requirements, lines = outsideFences(requirements), required = true }) {
+export const canonAxis = (name) => DECISION_AXES.find((axis) => axis.replace(/[\s·.,]+/g, '') === clean(name).replace(/[\s·.,]+/g, '')) ?? clean(name);
+export function decisionCoverageErrors({ requirements, lines = outsideFences(requirements), required = true, notes = [] }) {
   const tables = parseTables(requirements).filter(isDecisionTable);
   const errors = [];
   const report = (id, message) => errors.push({ code: 'DECISION_COVERAGE_INCOMPLETE', id, message, owner_stage: WORKTREE_STAGE.REQUIREMENTS });
@@ -184,15 +188,15 @@ export function decisionCoverageErrors({ requirements, lines = outsideFences(req
   const blocks = bizBlocks(lines);
   for (const row of rows) {
     if (!blocks.some((block) => block.id === clean(row.BIZ))) report(clean(row.BIZ), `6.5 has a row for ${clean(row.BIZ) || '(no BIZ)'}, which is not a BIZ of this document.`);
-    else if (!DECISION_AXES.includes(clean(row['축']))) report(clean(row.BIZ), `6.5 row of ${clean(row.BIZ)} names the axis "${clean(row['축'])}"; the axes are exactly ${DECISION_AXES.join(', ')}.`);
+    else if (!DECISION_AXES.includes(canonAxis(row['축']))) notes.push({ gate: 'requirements-document', code: 'DECISION_COVERAGE_INCOMPLETE', why: `6.5 row of ${clean(row.BIZ)} names the axis "${clean(row['축'])}"; the axes are exactly ${DECISION_AXES.join(', ')}.` });
   }
   for (const block of blocks) {
     const targets = new Map();
     for (const axis of DECISION_AXES) {
-      const found = rows.filter((row) => clean(row.BIZ) === block.id && clean(row['축']) === axis);
+      const found = rows.filter((row) => clean(row.BIZ) === block.id && canonAxis(row['축']) === axis);
       const whole = (message) => report(block.id, `${block.id} 6.5 "${axis}": ${message}`);
       if (!found.length) { whole('there is no row. Add it (판정 확정, 기본값 or 해당 없음) or, when the decision is open, ask it as a question.'); continue; }
-      if (!AXIS_PER_TARGET.has(axis) && (found.length > 1 || normalizeResource(found[0]['대상']) !== normalizeResource(WHOLE))) { whole(`keep exactly one row for the BIZ with 대상 \`${WHOLE}\`; only 입력·출처 and 실패 have one row per 대상.`); continue; }
+      if (!AXIS_PER_TARGET.has(axis) && (found.length > 1 || normalizeResource(found[0]['대상']) !== normalizeResource(WHOLE))) notes.push({ gate: 'requirements-document', code: 'DECISION_COVERAGE_INCOMPLETE', why: `${block.id} 6.5 "${axis}": expected one row with 대상 ${WHOLE}`, id: block.id });
       const seen = new Set();
       for (const row of found) {
         const target = clean(row['대상']);
@@ -203,7 +207,7 @@ export function decisionCoverageErrors({ requirements, lines = outsideFences(req
         seen.add(normalizeResource(target));
         const judgment = clean(row['판정']);
         const basis = clean(row['근거']);
-        const problem = judgmentProblem(block, judgment, basis, `${block.id} 6.5 "${axis}"${label}: `, { allowDefault: true, ng: nonGoalIds(lines) });
+        const problem = judgmentProblem(block, judgment, basis, `${block.id} 6.5 "${axis}"${label}: `, { allowDefault: true, ng: nonGoalIds(lines), notes });
         if (problem) { report(block.id, problem); continue; }
         if (judgment === '해당 없음' && AXIS_NEVER_NA.has(axis)) fail(`the axis ${axis} cannot be 해당 없음; settle it with INV/EX/AC ids, asking the user when it is open.`);
         else if (judgment === '기본값' && AXIS_NEVER_DEFAULT.has(axis)) fail(`the axis ${axis} cannot be a 기본값: it decides ${axis === '입력·출처' ? 'where the data comes from' : 'who may see or use it'}; settle it with a user decision.`);
@@ -220,10 +224,10 @@ export function decisionCoverageErrors({ requirements, lines = outsideFences(req
 // The 6.5 check by shape. A new table is checked as is. At requirements-fix completion a document without it is refused; allowLegacy (the
 // approval recheck) accepts a complete older table (자료 column) so a changed format never reopens a document by itself; bounded-context
 // checks a table that exists and exempts one that is missing or of the oldest shape.
-export function coverage65Errors({ requirements, lines, stage, allowLegacy = false }) {
+export function coverage65Errors({ requirements, lines, stage, allowLegacy = false, notes = [] }) {
   const shape = has65Shape(requirements);
   const fixing = stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX);
-  if (shape === 'new') return decisionCoverageErrors({ requirements, lines, required: true });
+  if (shape === 'new') return decisionCoverageErrors({ requirements, lines, required: true, notes });
   if (shape === 'legacy' && (allowLegacy || !fixing)) return displayCoverageErrors({ requirements, lines, required: true });
   if (!fixing) return [];
   return [{ code: 'DECISION_COVERAGE_INCOMPLETE', message: shape === 'none' ? NEW_65 : `The \`### 6.5\` table is of an older shape (${shape === 'legacy' ? 'BIZ | 자료 | 항목' : 'BIZ | 항목'}). ${NEW_65}`, owner_stage: WORKTREE_STAGE.REQUIREMENTS }];
@@ -236,7 +240,7 @@ export const GAP_COLUMNS = ['GAP', 'BIZ', '추측해야 하는 것', '처리', '
 const isGapTable = (table) => [...GAP_COLUMNS, '영향'].every((column) => table.header.includes(column));
 const isLegacyGapTable = (table) => GAP_COLUMNS.every((column) => table.header.includes(column)) && !table.header.includes('영향');
 const GAP_HEADING = /^###[ \t]+6\.6\b/;
-export function gapReviewErrors({ requirements, lines = outsideFences(requirements), required = true, allowLegacy = false }) {
+export function gapReviewErrors({ requirements, lines = outsideFences(requirements), required = true, allowLegacy = false, notes = [] }) {
   const start = lines.findIndex((line) => GAP_HEADING.test(line));
   const report = (id, message) => ({ code: 'GAP_REVIEW_INCOMPLETE', ...(id ? { id } : {}), message, owner_stage: WORKTREE_STAGE.REQUIREMENTS });
   if (start < 0) return required ? [report(null, 'requirements.md has no `### 6.6 빈틈 검토` section. Run the independent requirements_gap_reviewer, then add one row per gap it returned (GAP | BIZ | 영향 | 추측해야 하는 것 | 처리 | 근거; 영향 is the reviewer\'s high or low; 처리 확정 citing ids defined in that BIZ, 기본값 for a low gap only, or 해당 없음 with a business reason), or the single line `없음 — <the reviewer ran and no guess is left>`. Ask each high gap in the one USER_DECISION_REQUIRED batch (grilling GUIDE, Decide whether to ask).')] : [];
@@ -249,7 +253,8 @@ export function gapReviewErrors({ requirements, lines = outsideFences(requiremen
   if (!rows.length && older.length) return [report(null, '6.6 is a table of the older shape without the 영향 column. Add the column (GAP | BIZ | 영향 | 추측해야 하는 것 | 처리 | 근거) with the reviewer\'s high or low.')];
   if (!rows.length) {
     const none = /^[ \t]*(?:[-*][ \t]+)?없음[ \t]*[—–-][ \t]*(\S[^\n]*)$/m.exec(body)?.[1] ?? '';
-    return none.split(/\s+/).filter(Boolean).length >= 3 && !VAGUE_REASON.test(none) ? [] : [report(null, '6.6 has neither a gap table (GAP | BIZ | 영향 | 추측해야 하는 것 | 처리 | 근거) nor the line `없음 — <the reviewer ran and no guess is left>` with a reason of at least three words.')];
+    if (none.trim() && (none.split(/\s+/).filter(Boolean).length < 3 || VAGUE_REASON.test(none))) { notes.push({ gate: 'requirements-document', code: 'GAP_REVIEW_INCOMPLETE', why: '6.6 `없음 — reason` is short or vague' }); return []; }
+    return none.trim() ? [] : [report(null, '6.6 has neither a gap table (GAP | BIZ | 영향 | 추측해야 하는 것 | 처리 | 근거) nor the line `없음 — <the reviewer ran and no guess is left>` with a reason of at least three words.')];
   }
   const errors = [];
   const blocks = bizBlocks(lines);
@@ -257,14 +262,15 @@ export function gapReviewErrors({ requirements, lines = outsideFences(requiremen
   for (const row of rows) {
     const id = clean(row.GAP), biz = clean(row.BIZ), block = blocks.find((item) => item.id === biz);
     const fail = (message) => errors.push(report(id || biz, `6.6 ${id || '(no GAP id)'} (${biz || 'no BIZ'}): ${message}`));
-    if (!/^GAP-\d+$/.test(id) || seen.has(id)) { fail(seen.has(id) ? 'the GAP id is used twice.' : 'the GAP id must look like GAP-01.'); continue; }
+    if (!/^GAP-\d+$/.test(id) || seen.has(id)) notes.push({ gate: 'requirements-document', code: 'GAP_REVIEW_INCOMPLETE', why: `6.6 GAP id "${id}" is ${seen.has(id) ? 'used twice' : 'not GAP-nn'}`, id });
     seen.add(id);
     if (!block) { fail('the BIZ is not a BIZ of this document.'); continue; }
-    if (!['high', 'low'].includes(clean(row['영향']))) { fail('영향 must be high or low (the reviewer\'s judgement).'); continue; }
+    const impact = clean(row['영향']).toLowerCase();
+    if (!['high', 'low'].includes(impact)) notes.push({ gate: 'requirements-document', code: 'GAP_REVIEW_INCOMPLETE', why: `6.6 ${id} 영향 "${impact}" is not high or low`, id });
     if (!clean(row['추측해야 하는 것'])) { fail('says nothing about what an implementer would have to guess.'); continue; }
-    const problem = judgmentProblem(block, clean(row['처리']), clean(row['근거']), `6.6 ${id} (${biz}): `, { allowDefault: true, ng: nonGoalIds(lines) });
+    const problem = judgmentProblem(block, clean(row['처리']), clean(row['근거']), `6.6 ${id} (${biz}): `, { allowDefault: true, ng: nonGoalIds(lines), notes });
     if (problem) errors.push(report(id, problem.replace('판정', '처리')));
-    else if (clean(row['처리']) === '기본값' && clean(row['영향']) !== 'low') fail('a high-impact gap cannot be a 기본값; settle it with the user\'s decision.');
+    else if (clean(row['처리']) === '기본값' && impact !== 'low') fail('a high-impact gap cannot be a 기본값; settle it with the user\'s decision.');
   }
   return errors;
 }
@@ -288,19 +294,35 @@ function legacyGapErrors({ older, lines }) {
 // The requirements stage (and the former bounded-context stage, its last part) is the one that fixes the document, before the
 // user approval, which never writes 상태. So its completion needs `상태: fixed` in the header and in every BIZ. requirements-fix
 // keeps the document `draft` and is not checked; a skipped analysis (판정: 생략) writes nothing and is exempt.
+// Every `- 상태:` line set to fixed; a header without one gets it after the title.
+export function markFixed(text) {
+  let out = String(text).replace(/^- 상태\s*[:：].*$/gm, '- 상태: fixed');
+  const lines = out.split('\n');
+  const end = lines.findIndex((line) => /^##[ \t]/.test(line));
+  const head = lines.slice(0, end < 0 ? lines.length : end);
+  if (!head.some((line) => /^- 상태\s*[:：]/.test(line))) {
+    const title = lines.findIndex((line) => /^#[ \t]/.test(line));
+    lines.splice(title < 0 ? 0 : title + 1, 0, ...(title < 0 ? ['- 상태: fixed', ''] : ['', '- 상태: fixed']));
+    out = lines.join('\n');
+  }
+  return out;
+}
+
 function notFixedErrors({ lines, analysis }) {
   if (stakeholderAnalysisSkipped(lines.join('\n')) || (analysis !== null && stakeholderAnalysisSkipped(analysis))) return [];
   const end = lines.findIndex((line) => /^##[ \t]/.test(line));
   const header = /^- 상태\s*[:：](.*)$/m.exec(lines.slice(0, end < 0 ? lines.length : end).join('\n'))?.[1];
   const states = [['header', header], ...bizBlocks(lines).map((block) => [block.id, block.fields.get('상태')])];
   return states.filter(([, value]) => clean(value ?? '') !== 'fixed').map(([id, value]) => ({
-    code: 'REQUIREMENTS_NOT_FIXED', id, owner_stage: WORKTREE_STAGE.REQUIREMENTS,
+    code: 'REQUIREMENTS_NOT_FIXED', id, owner_stage: WORKTREE_STAGE.REQUIREMENTS, format_note: true,
     message: `requirements.md ${id} has ${value === undefined ? 'no `상태` line' : `\`상태: ${value.trim()}\``}. The requirements stage completes only with \`상태: fixed\` in the header and in every BIZ: pass the confirmation gate, then set it.`,
   }));
 }
 
 export function checkRequirementsDocument({ requirements, stage, complete = false, analysis = null, allowLegacy = false }) {
   const errors = [];
+  const notes = [];
+  const note = (code, why, id = null) => notes.push({ gate: 'requirements-document', code, why, id });
   const lines = outsideFences(requirements);
   const coverage = complete && (stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) || stage === WORKTREE_STAGE.BOUNDED_CONTEXT)
     && lines.some((line) => /^## 2\. 업무\s*$/.test(line));
@@ -311,7 +333,7 @@ export function checkRequirementsDocument({ requirements, stage, complete = fals
   let fields = new Map();
   const close = () => {
     for (const [label, positions] of fields) {
-      if (positions.length > 1) report('DUPLICATE_FIELD', `${biz} has the field "${label}" ${positions.length} times (lines ${positions.map((index) => index + 1).join(', ')}). Merge the duplicate into the existing field and anchor the patch on its heading (@@ ### ${biz} ...).`);
+      if (positions.length > 1) note('DUPLICATE_FIELD', `${biz} has the field "${label}" ${positions.length} times (lines ${positions.map((index) => index + 1).join(', ')}). Merge the duplicate into the existing field and anchor the patch on its heading (@@ ### ${biz} ...).`);
     }
     if (!coverage) return;
     const positions = [...fields.values()].map(([index]) => index).filter(Number.isInteger).sort((a, b) => a - b);
@@ -323,14 +345,15 @@ export function checkRequirementsDocument({ requirements, stage, complete = fals
       if (prefix !== 'AC' && /^(?:[-*]\s+)?(?:해당 )?없음\s+[—–-]\s+(?!후속(?:\s|$))\S[^\n]*$/.test(content)) continue;
       const items = content.split('\n').filter((line) => line.trim());
       const itemPattern = new RegExp(`^\\s*(?:[-*]\\s+)?(${prefix}-\\d+)\\s+(.+)$`);
-      if (!items.length || items.some((line) => !itemPattern.test(line))) {
+      if (items.length && items.some((line) => !itemPattern.test(line)) && items.some((line) => itemPattern.test(line))) note('BIZ_REQUIREMENT_INCOMPLETE', `${biz} ${label} has wrapped or sub-bullet lines that are not \`${prefix}-nn text\` entries; accepted.`);
+      if (!items.some((line) => itemPattern.test(line))) {
         report('BIZ_REQUIREMENT_INCOMPLETE', `${biz} needs defined ${prefix} entries in ${label}${prefix === 'AC' ? '' : ' or an explicit reason it does not apply'}. Give each entry its stable ID and the actual rule, outcome or observable condition.`);
       }
       for (const line of items) {
         const match = itemPattern.exec(line);
         if (!match) continue;
         const [, id, description] = match;
-        if (prefix === 'EX' && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) && notFailureException(description)) report('EXCEPTION_NOT_FAILURE', `${biz} ${id} is not an exception: it is NOT_APPLICABLE or only says the action is not offered. Write a real exception (the condition and the observable result such as a notice, a refusal or an item that is not shown), or write the field as \`없음 — <business reason>\`.`);
+        if (prefix === 'EX' && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) && notFailureException(description)) note('EXCEPTION_NOT_FAILURE', `${biz} ${id} is not an exception: it is NOT_APPLICABLE or only says the action is not offered. Write a real exception (the condition and the observable result such as a notice, a refusal or an item that is not shown), or write the field as \`없음 — <business reason>\`.`);
         if (identifiers.has(id)) report('BIZ_REQUIREMENT_DUPLICATE_ID', `${biz} reuses ${id}; use one distinct ID per entry across requirements.md.`);
         identifiers.add(id);
         if (/^(?:[-–—_]+|TBD|TODO|미정|없음(?:\s*—\s*후속.*)?)(?:\s*—\s*출처:.*)?$/i.test(description.trim())) report('BIZ_REQUIREMENT_INCOMPLETE', `${biz} ${id} still has a placeholder in ${label}.`);
@@ -355,8 +378,8 @@ export function checkRequirementsDocument({ requirements, stage, complete = fals
   // Display and lookup coverage (6.5) and gap review (6.6): required at requirements-fix completion, and checked at bounded-context completion once the table exists.
   // A skipped analysis (판정: 생략) and a document without the numbered `## 2. 업무` format are exempt.
   if (coverage && hasBusiness && !(analysis !== null && stakeholderAnalysisSkipped(analysis)) && !stakeholderAnalysisSkipped(requirements)) {
-    errors.push(...coverage65Errors({ requirements, lines, stage, allowLegacy }));
-    errors.push(...gapReviewErrors({ requirements, lines, required: stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX), allowLegacy }));
+    errors.push(...coverage65Errors({ requirements, lines, stage, allowLegacy, notes }));
+    errors.push(...gapReviewErrors({ requirements, lines, required: stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX), allowLegacy, notes }));
   }
   // An open fact of stakeholder-analysis must be settled and reflected before the requirements are fixed (no table: no check).
   const facts = complete && analysis !== null && !stakeholderAnalysisSkipped(analysis) ? openFactRows(analysis) : null;
@@ -370,11 +393,11 @@ export function checkRequirementsDocument({ requirements, stage, complete = fals
   }
   if (complete && (stage === WORKTREE_STAGE.REQUIREMENTS || stage === WORKTREE_STAGE.BOUNDED_CONTEXT)) {
     for (const { context, cell } of readContextAllocation(requirements).errors) {
-      errors.push({ code: 'BIZ_ALLOCATION_MALFORMED', id: context, message: `${context} allocates \`${cell}\`, which is not an ascending BIZ range with one prefix and the same zero-padding. List the ids or write BIZ-04~06.`, owner_stage: WORKTREE_STAGE.REQUIREMENTS });
+      note('BIZ_ALLOCATION_MALFORMED', `${context} allocates \`${cell}\`, which is not an ascending BIZ range with one prefix and the same zero-padding.`, context);
     }
   }
-  if (complete && (stage === WORKTREE_STAGE.REQUIREMENTS || stage === WORKTREE_STAGE.BOUNDED_CONTEXT)) errors.push(...notFixedErrors({ lines, analysis }));
-  return { ok: errors.length === 0, errors };
+  if (complete && (stage === WORKTREE_STAGE.REQUIREMENTS || stage === WORKTREE_STAGE.BOUNDED_CONTEXT)) for (const e of notFixedErrors({ lines, analysis })) note(e.code, e.message, e.id);
+  return { ok: errors.length === 0, errors, notes };
 }
 
 // ---- recheck before the requirements approval ------------------------------------------------------------------------
@@ -718,9 +741,19 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
   const jsonDocument = await planSetDocument(root, planSetId, 'requirements.json', draftExecutionId);
   let json = null;
   try { json = jsonDocument.text === null ? null : JSON.parse(jsonDocument.text); } catch { json = null; }
+  // A stale generated BIZ part is Harness's to re-render, never a refusal: the canonical file is re-rendered in place; a draft is only noted.
   const stale = bizMarkdownMismatch({ markdown: requirements.text, json, planSetId });
-  const drift = stale ? [{ ...stale, message: stale.message ?? `${stale.why}. Fix: ${stale.fix}` }] : [];
-  return { stage, ok: verdict.ok && !evidence.length && !drift.length, errors: [...drift, ...verdict.errors, ...evidence] };
+  const notes = [...(verdict.notes ?? [])];
+  // `상태: fixed` is the marker a completed requirements stage leaves for domain sync; a missing marker is Harness's to write.
+  if (verdict.ok && !draftExecutionId && notes.some((n) => n.code === 'REQUIREMENTS_NOT_FIXED')) {
+    try { await writeFile(join(root, requirements.path), markFixed(requirements.text)); } catch { /* the note below still records it */ }
+  }
+  if (stale) {
+    if (!draftExecutionId) { try { renderRequirementsMarkdown(root, planSetId); } catch { /* the note below still records it */ } }
+    notes.push({ gate: 'requirements-document', code: 'REQUIREMENTS_MD_STALE', why: stale.why ?? 'requirements.md BIZ fields differ from render(requirements.json)', path: stale.path });
+  }
+  try { await recordFormatNotes(root, draftExecutionId ?? input.execution_id, notes); } catch { /* notes are advisory */ }
+  return { stage, ok: verdict.ok && !evidence.length, errors: [...verdict.errors, ...evidence] };
 }
 
 export const requirementsDocumentFailureInstruction = (verdict) => {

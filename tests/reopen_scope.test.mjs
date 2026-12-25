@@ -91,3 +91,9 @@ test('a plans ticket naming a scoped id may change its prose; one naming none an
   assert.ok(scopeViolations({ scope, path: 'docs/plans/p/b.md', before: ticket('old', '- AS-09'), after: ticket('new prose', '- AS-09') }).length);
   assert.ok(scopeViolations({ scope, path: 'docs/implementation/p/a.md', before: ticket('old', '- AS-03'), after: ticket('new prose', '- AS-03') }).length);
 });
+
+test('invalid scope_extensions entries are reported but ignored, valid ones kept', () => {
+  const r = scopeExtensionsOf({ result: { scope_extensions: [{ id: 'AS-02', reason: 'x'.repeat(25) }, { id: 'AS-03', reason: 'short' }] } });
+  assert.deepEqual(r.extensions.map((e) => e.id), ['AS-02']);
+  assert.equal(r.errors.length, 1);
+});

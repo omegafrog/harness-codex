@@ -93,11 +93,15 @@ export function scopeExtensionsOf(raw) {
   const errors = [];
   if (!Array.isArray(list)) return { extensions: [], errors: ['scope_extensions must be an array of { id, reason }'] };
   if (list.length > SCOPE_EXTENSION_MAX) errors.push(`scope_extensions has ${list.length} entries; at most ${SCOPE_EXTENSION_MAX} are allowed. Keep the out-of-scope problems as "out of scope: ..." in the summary`);
+  const valid = [];
   list.slice(0, SCOPE_EXTENSION_MAX).forEach((e, i) => {
+    const before = errors.length;
     if (!e || typeof e.id !== 'string' || !EXTENSION_ID.test(e.id.trim().replace(/^`|`$/g, ''))) errors.push(`scope_extensions[${i}].id must be a row id (e.g. AS-02), a declared name (e.g. OrderService.place) or an endpoint (e.g. GET /api/v1/items)`);
     if (!e || typeof e.reason !== 'string' || e.reason.trim().length < SCOPE_EXTENSION_REASON_MIN) errors.push(`scope_extensions[${i}].reason must say in at least ${SCOPE_EXTENSION_REASON_MIN} characters why closing the gap needs this row`);
+    if (errors.length === before) valid.push({ id: e.id.trim().replace(/^`|`$/g, ''), reason: e.reason.trim() });
   });
-  return { extensions: errors.length ? [] : list.map(({ id, reason }) => ({ id: id.trim().replace(/^`|`$/g, ''), reason: reason.trim() })), errors };
+  // Invalid entries are ignored (the errors are advisory notes); the valid ones still extend the scope.
+  return { extensions: valid, errors };
 }
 export const scopeExtensionsFile = 'scope-extensions.json';
 

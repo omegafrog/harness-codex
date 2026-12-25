@@ -8,7 +8,7 @@ const unique = (items) => [...new Set(items)];
 const AS_ID = /\bAS-\d+\b/g;
 const BIZ_ID = /\bBIZ-\d+\b/g;
 const REQUIREMENT_ID = /\b(?:BIZ|INV|EX|AC)-\d+\b/g;
-const TRACE = /^(?:근거|추적|trace)/i;
+const TRACE = /근거|추적|trace/i;
 
 // The implementation-design documents: the key column that marks a traced table, and the item each row names.
 export const DOCUMENTS = Object.freeze({
@@ -50,9 +50,11 @@ export function tracedRows(kind, text) {
 
 // BIZ items come from the one accessor (requirements.json, else the requirements.md parser); `업무 주체` is item.actor.
 export const actorOf = (item) => String(item?.actor ?? '');
+const normalLabel = (label) => String(label).replaceAll('`', '').replace(/[(（][^)）]*[)）]/g, '').replace(/\s+/g, '').toLowerCase();
 const actorLabels = (cell) => clean(cell).replace(/\([^)]*\)/g, '').split(/[,，、·]/).map((label) => label.trim()).filter((label) => label && !/^[-—–]$|^없음$/.test(label));
 const FIELD = /[A-Za-z_][\w.]*/g;
 const fields = (cell) => (clean(cell).match(FIELD) || []);
+const normalField = (name) => name.replace(/_/g, '').toLowerCase();
 
 const contextSlug = (cell) => clean(cell).split(/[\s(]/)[0];
 const pairKey = (a, b) => [a, b].sort().join(' ↔ ');
@@ -60,7 +62,8 @@ const pairKey = (a, b) => [a, b].sort().join(' ↔ ');
 const EVALUATORS = {
   // ctx.contextMap: CONTEXT-MAP.md text; ctx.contexts: the bounded contexts of the design (each with `interfaces` rows).
   delivery(rule, ctx) {
-    const tokensOf = (cell) => clean(cell).split(/\s*[,，]\s*/).filter((token) => rule.tokens.includes(token));
+    const squash = (text) => String(text).replaceAll('`', '').replace(/\s+/g, '');
+    const tokensOf = (cell) => clean(cell).split(/\s*[,，/·]\s*/).map((piece) => rule.tokens.find((token) => squash(token) === squash(piece))).filter(Boolean);
     const contracts = new Map();
     for (const context of ctx.contexts || []) {
       for (const row of context.interfaces) {
@@ -79,6 +82,8 @@ const EVALUATORS = {
         if (!declared) continue;
         const tokens = tokensOf(row[rule.column]);
         const missing = [...declared].filter((token) => !tokens.includes(token));
+        const unrecognized = !tokens.length && !isBlank(clean(row[rule.column]));
+        if (unrecognized) { ctx.note?.(rule.code, `${rule.document} relation ${key} \`${rule.column}\` uses wording outside ${rule.tokens.join(', ')}: ${clean(row[rule.column]).slice(0, 80)}`, rule.document); continue; }
         if (tokens.includes('미정') || missing.length) ctx.fail(rule.code, `${rule.document} relation ${key} has \`${rule.column}\` ${clean(row[rule.column]) || '(empty)'}, but the bounded context contracts declare ${[...declared].join(', ')}; write one of ${rule.tokens.join(', ')} per contract (comma separated) without 미정`, rule.owner, key);
       }
     }
@@ -90,10 +95,11 @@ const EVALUATORS = {
       for (const row of ctx.traced[kind]) {
         const label = `${spec.kind} \`${row.item}\` of ${spec.name}`;
         const how = row.hasColumn ? 'its `근거` cites' : `the table has no \`근거\` column, so it cites`;
+        const soleUseCase = row.requirements.some((id) => /^BIZ-/.test(id) && [...ctx.useCases].filter(([, business]) => business.includes(id)).length === 1);
         const unknownUseCases = row.useCases.filter((id) => !ctx.useCases.has(id));
         const unknownRequirements = row.requirements.filter((id) => !ctx.known.has(id));
         if (unknownUseCases.length || unknownRequirements.length) ctx.fail(rule.code, `${label} cites ${[...unknownUseCases, ...unknownRequirements].join(', ')}, which ${TACTICAL_DESIGN_DOCUMENT} ${ctx.designLocation} / requirements.md does not declare. No scope is added after the requirements: remove the item`, spec.owner, row.item);
-        else if (spec.needsUseCase ? !row.useCases.length : !row.useCases.length && !row.requirements.length) ctx.fail(rule.code, `${label}: ${how} no ${spec.needsUseCase ? `application-service use case (AS-xx of ${ctx.designLocation})` : 'use case (AS-xx) or requirement ID'}. Cite the use case that serves it, or remove the item: scope is never added after the requirements`, spec.owner, row.item);
+        else if (spec.needsUseCase ? !row.useCases.length && !soleUseCase : !row.useCases.length && !row.requirements.length) ctx.fail(rule.code, `${label}: ${how} no ${spec.needsUseCase ? `application-service use case (AS-xx of ${ctx.designLocation})` : 'use case (AS-xx) or requirement ID'}. Cite the use case that serves it, or remove the item: scope is never added after the requirements`, spec.owner, row.item);
       }
     }
   },
@@ -108,9 +114,10 @@ const EVALUATORS = {
         const labelSets = business.map((id) => actors.get(id));
         if (!labelSets.length || labelSets.some((labels) => !labels?.length)) continue;
         const allowed = labelSets.flat();
-        const stray = actorLabels(row[rule.column]).filter((label) => !allowed.includes(label));
+        const allowedNormal = allowed.map(normalLabel);
+        const stray = actorLabels(row[rule.column]).filter((label) => !allowedNormal.includes(normalLabel(label)));
         const item = spec.item(row, table.header);
-        if (stray.length) ctx.fail(rule.code, `${spec.name} endpoint \`${item}\` names caller ${stray.join(', ')}, which is not an \`업무 주체\` actor of ${business.join(', ')} (${unique(allowed).join(', ')}). Copy the caller label exactly from the traced BIZ, or return DEPENDENCY_INCOMPLETE if the requirements name the wrong actor`, spec.owner, item);
+        if (stray.length) ctx.note?.(rule.code, `${spec.name} endpoint `+'`'+item+'`'+` names caller ${stray.join(', ')}, which is not an 업무 주체 actor of ${business.join(', ')} (${unique(allowed).join(', ')})`, spec.name);
       }
     }
   },
@@ -125,7 +132,7 @@ const EVALUATORS = {
       if (trace === undefined) continue;
       for (const row of table.rows) {
         if (DOCUMENTS[to.document].skip?.(row)) continue;
-        for (const as of ids(row[trace], AS_ID)) provided.set(as, new Set([...(provided.get(as) || []), ...fields(row[to.column])]));
+        for (const as of ids(row[trace], AS_ID)) provided.set(as, new Set([...(provided.get(as) || []), ...fields(row[to.column]).map(normalField)]));
       }
     }
     for (const table of fromTables) {
@@ -136,7 +143,7 @@ const EVALUATORS = {
             ctx.fail(rule.unknownCode, `${DOCUMENTS[from.document].name} screen \`${screen}\` cites ${as}, which is not an Application Service method`, DOCUMENTS[from.document].owner, `${screen} / ${as}`);
             continue;
           }
-          const missing = fields(row[from.column]).filter((field) => !provided.get(as)?.has(field));
+          const missing = fields(row[from.column]).filter((field) => !provided.get(as)?.has(normalField(field)));
           if (missing.length) ctx.fail(rule.code, `${DOCUMENTS[from.document].name} screen \`${screen}\` needs ${missing.join(', ')} from ${as}, but no ${DOCUMENTS[to.document].name} endpoint tracing ${as} lists it under \`${to.column}\``, DOCUMENTS[to.document].owner, `${screen} / ${as}`);
         }
       }

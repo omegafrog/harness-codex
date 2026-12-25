@@ -43,9 +43,10 @@ test('one BIZ list parser expands ranges and rejects malformed ones for both gat
   for (const [kind, allocation] of Object.entries(cells)) {
     const text = document({ allocation });
     const consumer = readContextAllocation(text); // the domain-model gate's allocation path
-    const producer = checkRequirementsDocument({ requirements: text, stage: 'requirements', complete: true }).errors.filter((error) => error.code === 'BIZ_ALLOCATION_MALFORMED');
-    assert.deepEqual(producer.map((error) => error.id), consumer.errors.map((error) => error.context), kind);
-    assert.ok(producer.every((error) => error.owner_stage === 'requirements'));
+    const verdict = checkRequirementsDocument({ requirements: text, stage: 'requirements', complete: true });
+    assert.deepEqual(verdict.errors.filter((error) => error.code === 'BIZ_ALLOCATION_MALFORMED'), [], 'a malformed range is a format note, not a refusal');
+    const producer = verdict.notes.filter((note) => note.code === 'BIZ_ALLOCATION_MALFORMED');
+    assert.deepEqual(producer.map((note) => note.id), consumer.errors.map((error) => error.context), kind);
     if (kind === 'good') assert.deepEqual([...consumer.contexts], [['posting', ['BIZ-01', 'BIZ-02', 'BIZ-03']], ['moderation', ['BIZ-04', 'BIZ-05', 'BIZ-06']]]);
     else assert.equal(producer.length, 2);
   }

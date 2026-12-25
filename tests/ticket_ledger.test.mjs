@@ -76,3 +76,11 @@ test('restore after HEAD moved applies 3-way; a real conflict is reported and le
   assert.equal(git(other, 'status', '--porcelain'), '');
   assert.ok(git(other, 'rev-parse', checkpointRef(P, T)));
 });
+
+test('normalizePlanId fixes case, .md suffix and path prefix but not an unknown id', async () => {
+  const { normalizePlanId } = await import('../.harness/src/workflow/ticket-ledger.mjs');
+  const ids = ['T-01', 'T-02'];
+  assert.equal(normalizePlanId('docs/plans/set/t-01.md', ids), 'T-01');
+  assert.equal(normalizePlanId('`T-02`', ids), 'T-02');
+  assert.equal(normalizePlanId('T-09', ids), 'T-09');
+});

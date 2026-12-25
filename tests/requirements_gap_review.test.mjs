@@ -33,12 +33,14 @@ test('6.6 is required at requirements-fix completion: a table of judged rows or 
   assert.deepEqual(codes(bad('GAP-01', 'BIZ-01', 'low', '추측', '확정', '요청 원문')), ['GAP_REVIEW_INCOMPLETE'], 'no id cited');
   assert.deepEqual(codes(bad('GAP-01', 'BIZ-01', 'low', '추측', '확정', 'INV-09')), ['GAP_REVIEW_INCOMPLETE'], 'an id of nowhere');
   assert.deepEqual(codes(bad('GAP-01', 'BIZ-09', 'low', '추측', '확정', 'INV-01')), ['GAP_REVIEW_INCOMPLETE'], 'not a BIZ of the document');
-  assert.deepEqual(codes(bad('GAP-01', 'BIZ-01', 'low', '추측', '해당 없음', '요청에 없음')), ['GAP_REVIEW_INCOMPLETE'], 'the 6.5 reason rules apply');
+  const noted = (verdict, code, why) => { assert.deepEqual(verdict.errors, []); assert.ok(verdict.notes.some((note) => note.code === code && why.test(note.why)), `${code} ${why}`); };
+  noted(bad('GAP-01', 'BIZ-01', 'low', '추측', '해당 없음', '요청에 없음'), 'DECISION_COVERAGE_INCOMPLETE', /short or vague/); // the 6.5 reason wording is a note; an empty reason still blocks
   assert.deepEqual(codes(bad('GAP-01', 'BIZ-01', 'low', '추측', '미정', 'INV-01')), ['GAP_REVIEW_INCOMPLETE'], 'only 확정, 기본값 or 해당 없음');
   assert.deepEqual(codes(bad('GAP-01', 'BIZ-01', 'high', '추측', '기본값', 'INV-03')), ['GAP_REVIEW_INCOMPLETE'], '기본값 only for low');
-  assert.deepEqual(codes(bad('GAP-01', 'BIZ-01', 'medium', '추측', '확정', 'INV-01')), ['GAP_REVIEW_INCOMPLETE'], '영향 is high or low');
-  assert.deepEqual(codes(bad('1', 'BIZ-01', 'low', '추측', '확정', 'INV-01')), ['GAP_REVIEW_INCOMPLETE'], 'GAP id shape');
-  assert.deepEqual(codes(check(doc(gapTable(['GAP-01', 'BIZ-01', 'low', '추측', '확정', 'INV-01'], ['GAP-01', 'BIZ-01', 'low', '또 추측', '확정', 'INV-01'])))), ['GAP_REVIEW_INCOMPLETE'], 'a GAP id is used once');
+  noted(bad('GAP-01', 'BIZ-01', 'medium', '추측', '확정', 'INV-01'), 'GAP_REVIEW_INCOMPLETE', /not high or low/);
+  noted(bad('1', 'BIZ-01', 'low', '추측', '확정', 'INV-01'), 'GAP_REVIEW_INCOMPLETE', /not GAP-nn/);
+  noted(check(doc(gapTable(['GAP-01', 'BIZ-01', 'low', '추측', '확정', 'INV-01'], ['GAP-01', 'BIZ-01', 'low', '또 추측', '확정', 'INV-01']))), 'GAP_REVIEW_INCOMPLETE', /used twice/);
+  assert.equal(bad('GAP-01', 'BIZ-01', 'low', '', '확정', 'INV-01').errors.length, 1, 'a row that names no guess still blocks');
   assert.deepEqual(codes(check(doc('\n### 6.6 빈틈 검토\n\n없음\n'))), ['GAP_REVIEW_INCOMPLETE'], 'a bare 없음 has no reason');
   assert.match(bad('GAP-01', 'BIZ-01', 'low', '추측', '확정', 'INV-09').errors[0].message, /6\.6 GAP-01 \(BIZ-01\)/);
 });

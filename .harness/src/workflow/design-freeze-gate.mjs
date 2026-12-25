@@ -23,6 +23,7 @@ import { clean, ids, isBlank, outsideFences, parseTables, rowCells, rowsOf, sect
 import { EXTERNAL, names, planSetDocument, readContextDesign, stakeholderAnalysisSkipped, unique } from './domain-model-gate.mjs';
 import { bizItems as readBizItems, parseBizMarkdown } from './requirements-json.mjs';
 import { DOCUMENTS, actorOf, checkTraceability } from './traceability.mjs';
+import { recordFormatNotes } from './format-notes.mjs';
 import { sessionOutputPath } from './session-output.mjs';
 import { TACTICAL_DESIGN_DOCUMENT, WORKTREE_STAGE, canonicalStageId } from './worktree-stages.mjs';
 
@@ -42,7 +43,12 @@ const UNDECIDED = /^(?:미정|미확정|해당 없음|TBD|TODO|unknown|pending|n
 const STACK_AREAS = ['runtime', 'language-build', 'server-api', 'ui', 'storage', 'storage-access', 'migration', 'transactions', 'outbound', 'unit-test-tool', 'unit-test-cli'];
 export const STACK_COLUMNS = ['항목', '판정', '결정·근거'];
 
-function checkTechnology(technology, required, fail) {
+
+const slugOf = (value) => String(value ?? '').replaceAll('`', '').trim().toLowerCase().replace(/[\s_]+/g, '-');
+const STATUS_ALIASES = new Map([['SETTLED', 'SETTLED'], ['확정', 'SETTLED'], ['NOT_APPLICABLE', 'NOT_APPLICABLE'], ['NA', 'NOT_APPLICABLE'], ['N/A', 'NOT_APPLICABLE'], ['해당_없음', 'NOT_APPLICABLE'], ['UNRESOLVED', 'UNRESOLVED'], ['UNDECIDED', 'UNRESOLVED'], ['미정', 'UNRESOLVED']]);
+const statusOf = (value) => STATUS_ALIASES.get(String(value ?? '').replaceAll('`', '').trim().replace(/[\s-]+/g, '_').toUpperCase()) ?? null;
+
+function checkTechnology(technology, required, fail, note) {
   const report = (code, message, area) => fail(code, message, WORKTREE_STAGE.TACTICAL_TECHNOLOGY, area);
   const rows = rowsOf(technology, ...STACK_COLUMNS);
   if (!rows.length) {
@@ -50,29 +56,41 @@ function checkTechnology(technology, required, fail) {
     return;
   }
   for (const area of STACK_AREAS) {
-    const matches = rows.filter((row) => clean(row['항목']) === area);
+    const matches = rows.filter((row) => slugOf(clean(row['항목'])) === area);
     const row = matches[0];
-    const status = clean(row?.['판정']);
     const decision = clean(row?.['결정·근거']);
-    if (matches.length !== 1 || isBlank(decision) || UNDECIDED.test(decision) || (status !== 'SETTLED' && (status !== 'NOT_APPLICABLE' || required.has(area)))) {
+    const status = statusOf(clean(row?.['판정']));
+    if (row && !status && !isBlank(decision)) note('TECHNOLOGY_COVERAGE_INCOMPLETE', `technology.md 판정 for ${area} is not SETTLED or NOT_APPLICABLE: ${clean(row['판정']).slice(0, 40)}`, 'technology.md');
+    else if (row && clean(row['항목']) !== area && matches.length === 1) note('TECHNOLOGY_COVERAGE_INCOMPLETE', `technology.md 항목 for ${area} is spelled ${clean(row['항목'])}`, 'technology.md');
+    if (matches.length !== 1 || isBlank(decision) || UNDECIDED.test(decision) || status === 'UNRESOLVED' || (status === 'NOT_APPLICABLE' && required.has(area))) {
       report('TECHNOLOGY_COVERAGE_INCOMPLETE', `technology.md must give one concrete decision for ${area}, or a reasoned NOT_APPLICABLE where the frozen design does not require it`, area);
     }
   }
 }
 
 
-function checkBindings(contexts, data, fail) {
+// A key ignores backticks, parenthetical glosses (`SearchPort (검색)`), spaces and case, on the design side and the data.md side alike.
+const normalKey = (value) => String(value ?? '').replaceAll('`', '').replace(/[(（][^)）]*[)）]/g, '').replace(/\s+/g, '').toLowerCase();
+const bindingKey = (context, port) => JSON.stringify([normalKey(context), normalKey(port)]);
+
+function checkBindings(contexts, data, fail, note) {
   const report = (code, message, id) => fail(code, message, WORKTREE_STAGE.TACTICAL_DATA, id);
-  const key = (context, port) => JSON.stringify([clean(context), clean(port)]);
+  const key = bindingKey;
   const label = (context, port) => `${clean(context)} / ${clean(port)}`;
-  const ports = new Map(contexts.flatMap(({ id, interfaces }) => interfaces.map((row) => [key(id, row['인터페이스']), { row, label: label(id, row['인터페이스']) }])));
+  const ports = new Map();
+  for (const { id, interfaces } of contexts) for (const row of interfaces) {
+    const k = key(id, row['인터페이스']);
+    if (ports.has(k)) ports.get(k).ambiguous = true;
+    else ports.set(k, { row, label: label(id, row['인터페이스']), ambiguous: false });
+  }
   const lines = outsideFences(data || '');
   const start = lines.findIndex((line) => line.trim() === '## 인프라 바인딩');
   const end = lines.findIndex((line, index) => index > start && /^#{1,2}[ \t]+/.test(line));
   const section = start < 0 ? '' : lines.slice(start + 1, end < 0 ? undefined : end).join('\n');
   const rows = rowsOf(section, '컨텍스트', '인터페이스');
   if (!ports.size && !rows.length) {
-    if (!/^-[ \t]+판정:[ \t]*해당 없음[ \t]*[—–-][ \t]*\S/m.test(section)) report('INFRASTRUCTURE_BINDING_MISSING', 'data.md must explain why no outbound interface applies under `## 인프라 바인딩`');
+    if (!/해당 없음[ \t]*[—–:-]?[ \t]*\S/.test(section)) report('INFRASTRUCTURE_BINDING_MISSING', 'data.md must explain why no outbound interface applies under `## 인프라 바인딩`');
+    else if (!/^-[ \t]+판정:[ \t]*해당 없음[ \t]*[—–-][ \t]*\S/m.test(section)) note('INFRASTRUCTURE_BINDING_MISSING', 'the no-outbound-interface line is not written as `- 판정: 해당 없음 — <reason>`', 'data.md');
     return;
   }
   const seen = new Set();
@@ -88,22 +106,24 @@ function checkBindings(contexts, data, fail) {
       continue;
     }
     seen.add(id);
-    const missing = [...PORT_CONTRACT, ...BINDING_FIELDS].filter((field) => {
+    const missing = BINDING_FIELDS.filter((field) => {
       const value = clean(row[field]);
       if (isBlank(value) || /^(?:미정|TBD|TODO)(?:\s|$|[—–-])/i.test(value)) return true;
-      if (/^(?:해당 )?없음(?:\s|$|[—–-])/.test(value)) return !['데이터 매핑', '트랜잭션 공유'].includes(field) || !NOT_APPLICABLE.test(value);
+      if (/^(?:해당 )?없음(?:\s|$|[—–-])/.test(value)) {
+        if (!['데이터 매핑', '트랜잭션 공유'].includes(field)) return true;
+        if (!NOT_APPLICABLE.test(value)) note('INFRASTRUCTURE_BINDING_INCOMPLETE', `${field} of ${port.label} says 없음 without the form \`해당 없음 — <reason>\``, 'data.md');
+        return false;
+      }
       if (['인터페이스 경로', '구현체 경로'].includes(field)) {
         const path = row[field].replaceAll('`', '').trim();
-        return /^(?:\/|[a-z]:)|[\\*?]|\/$/i.test(path) || path.split('/').includes('..');
+        if (/^(?:\/|[a-z]:)|[\\*?]|\/$/i.test(path) || path.split('/').includes('..')) note('INFRASTRUCTURE_BINDING_INCOMPLETE', `${field} of ${port.label} is not a plain relative path: ${path.slice(0, 80)}`, 'data.md');
       }
       return false;
     });
-    const mismatched = PORT_CONTRACT.filter((field) => !missing.includes(field) && row[field].replaceAll('`', '') !== port.row[field].replaceAll('`', ''));
     if (missing.length) report('INFRASTRUCTURE_BINDING_INCOMPLETE', `data.md must settle ${missing.join(', ')} for this interface`, port.label);
-    // The expected cell comes from the tactical design, so the worker can see the value it must copy into data.md.
-    const clip = (value) => { const text = String(value).replaceAll('`', ''); return text.length > 160 ? `${text.slice(0, 160)}…` : text; };
-    const detail = mismatched.map((field) => `${field} (expected: "${clip(port.row[field])}", found: "${clip(row[field])}")`).join('; ');
-    if (mismatched.length) report('INFRASTRUCTURE_BINDING_MISMATCH', `data.md must preserve the tactical interface contract for ${mismatched.join(', ')}: ${detail}`, port.label);
+    // The four contract cells are copied from the tactical design by Harness; what still differs is only noted.
+    const differing = PORT_CONTRACT.filter((field) => stripTicks(row[field]) !== stripTicks(port.row[field]));
+    if (differing.length) note('INFRASTRUCTURE_BINDING_MISMATCH', `data.md ${differing.join(', ')} of ${port.label} differ from the tactical design interface row${port.ambiguous ? ' (declared more than once)' : ''}`, 'data.md');
   }
   for (const [id, port] of ports) {
     if (!seen.has(id)) report('INFRASTRUCTURE_BINDING_MISSING', 'data.md must bind this interface under `## 인프라 바인딩`', port.label);
@@ -119,11 +139,11 @@ const stripTicks = (value) => String(value ?? '').replaceAll('`', '');
 // Returns { text, filled: [{ id, field }] }; text is the input itself when nothing changes.
 export function syncInfrastructureBindings(data, contexts) {
   const text = String(data ?? '');
-  const key = (context, port) => JSON.stringify([clean(context), clean(port)]);
+  const key = bindingKey;
   const declared = new Map();
   for (const { id, interfaces } of contexts || []) for (const row of interfaces || []) {
     const k = key(id, row['인터페이스']);
-    declared.set(k, declared.has(k) ? null : row);
+    if (!declared.has(k)) declared.set(k, { row, id: `${clean(id)} / ${clean(row['인터페이스'])}` });
   }
   const eol = text.includes('\r\n') ? '\r\n' : '\n';
   const lines = text.split(/\r?\n/);
@@ -143,14 +163,13 @@ export function syncInfrastructureBindings(data, contexts) {
   }
   const bindings = targets.filter(({ header }) => header.includes('컨텍스트') && header.includes('인터페이스'));
   const rowKey = ({ line, header }) => { const cells = rowCells(lines[line]); return key(cells[header.indexOf('컨텍스트')], cells[header.indexOf('인터페이스')]); };
-  const counts = new Map();
-  for (const target of bindings) { const k = rowKey(target); counts.set(k, (counts.get(k) || 0) + 1); }
   const filled = [];
   const next = [...lines];
   for (const target of bindings) {
     const k = rowKey(target);
-    const port = declared.get(k);
-    if (!port || counts.get(k) !== 1) continue;
+    const declaredPort = declared.get(k);
+    if (!declaredPort) continue;
+    const port = declaredPort.row;
     const parts = lines[target.line].split(/(?<!\\)\|/);
     const trailing = /(?<!\\)\|\s*$/.test(lines[target.line]);
     const cellCount = trailing ? parts.length - 2 : parts.length - 1;
@@ -161,14 +180,13 @@ export function syncInfrastructureBindings(data, contexts) {
       const wanted = port[field];
       if (column < 0 || column >= cellCount || isBlank(wanted) || stripTicks(cells[column]) === stripTicks(wanted)) continue;
       parts[column + 1] = ` ${String(wanted).replace(/\r?\n/g, ' ').replaceAll('|', '\\|')} `;
-      filled.push({ id: label(k), field });
+      filled.push({ id: declaredPort.id, field });
       changed = true;
     }
     if (changed) next[target.line] = parts.join('|');
   }
   return filled.length ? { text: next.join(eol), filled } : { text, filled: [] };
 }
-function label(k) { const [context, port] = JSON.parse(k); return `${context} / ${port}`; }
 
 // The runner-side application: rewrites data.md (the execution draft when one exists, else the workspace file) before the gate compares it.
 // Anything it cannot locate or write leaves the document alone, so the gate reports the mismatch as before.
@@ -194,11 +212,13 @@ export async function syncWorkspaceInfrastructureBindings({ root, planSetId, dra
   }
 }
 
-export function checkDesignFreeze({ requirements, tacticalDesign, documents = {}, frontendApproved = false, bizItems = null }) {
+export function checkDesignFreeze({ requirements, tacticalDesign, documents = {}, frontendApproved = false, bizItems = null, root = null, executionId = null }) {
   const items = bizItems ?? parseBizMarkdown(requirements);
   const errors = [];
   // The part owner stays as a hidden sort key, so findings keep the section order inside a merged stage.
   const fail = (code, message, owner_stage, id) => { const error = { code, message, ...(id ? { id } : {}), owner_stage: canonicalStageId(owner_stage) }; Object.defineProperty(error, 'part', { value: owner_stage }); errors.push(error); };
+  const notes = [];
+  const note = (code, why, path) => { notes.push({ gate: 'design-freeze', code, why, ...(path ? { path } : {}) }); };
   const known = new Set([...String(requirements).matchAll(/^\s*(?:[-*]\s+|#{3}\s+)((?:BIZ|INV|EX|AC)-\d+)\b/gm)].map((match) => match[1]));
   for (const item of items) for (const id of [item.id, ...[...item.exceptions ?? [], ...item.done_when ?? []].map((entry) => /^(?:EX|AC)-\d+/.exec(entry)?.[0])]) if (id) known.add(id);
   const contexts = readContextDesign(tacticalDesign);
@@ -212,7 +232,7 @@ export function checkDesignFreeze({ requirements, tacticalDesign, documents = {}
   const owner = (kind) => DOCUMENTS[kind].owner;
 
   // 1. Every item of an implementation-design document traces to an existing use case and requirement.
-  const ctx = { documents, items, useCases, known, designLocation, fail };
+  const ctx = { documents, items, useCases, known, designLocation, fail, note };
   const traced = checkTraceability(ctx, ['design-item-cites']);
   if (documents.technology !== undefined) {
     const uiApplicable = frontendApproved || traced.ui.length > 0;
@@ -228,7 +248,7 @@ export function checkDesignFreeze({ requirements, tacticalDesign, documents = {}
     }
     if (application.some((row) => /\bT\d+\s*:/.test(clean(row['트랜잭션 경계'])))) required.add('transactions');
     if (contexts?.some(({ interfaces }) => interfaces.length > 0)) required.add('outbound');
-    checkTechnology(documents.technology, required, fail);
+    checkTechnology(documents.technology, required, fail, note);
   }
 
   // 2. Every BIZ that an external system does not own alone has a use case, and a user-facing BIZ has an endpoint or screen.
@@ -251,7 +271,8 @@ export function checkDesignFreeze({ requirements, tacticalDesign, documents = {}
   }
   // 3. Cross-document links: endpoint callers are BIZ actors, screen fields appear in endpoint responses.
   checkTraceability(ctx, ['api-caller-actor', 'ui-response-fields']);
-  if (contexts) checkBindings(contexts, documents.data, fail);
+  if (contexts) checkBindings(contexts, documents.data, fail, note);
+  recordFormatNotes(root, executionId, notes);
   const order = [WORKTREE_STAGE.TACTICAL_DESIGN, WORKTREE_STAGE.INTERFACE, WORKTREE_STAGE.TACTICAL_TECHNOLOGY, WORKTREE_STAGE.TACTICAL_UI, WORKTREE_STAGE.TACTICAL_API, WORKTREE_STAGE.TACTICAL_DATA];
   return { ok: errors.length === 0, errors: errors.sort((a, b) => order.indexOf(a.part ?? a.owner_stage) - order.indexOf(b.part ?? b.owner_stage)) };
 }
@@ -271,13 +292,23 @@ async function implementationDocument(root, planSetId, name, draftExecutionId) {
 // has nothing to trace.
 const OUT_OF_SCOPE = /범위\s*밖|범위를\s*벗어나|비목표|out[- ]of[- ]scope|non-?goal/i;
 
-export function checkApiPlaceholders(api) {
-  return outsideFences(api || '').flatMap((line, index) => PLACEHOLDER.test(line) && !OUT_OF_SCOPE.test(line)
-    ? [{ code: 'PLACEHOLDER_REMAINS', message: `api.md line ${index + 1} still holds an undecided placeholder (unknown, TBD, 미정): ${clean(line).slice(0, 120)}. Settle it with a concrete contract, ask the user for a business decision, or return DEPENDENCY_INCOMPLETE for the earlier owner.`, id: `line ${index + 1}`, owner_stage: API_FREEZE_STAGE }]
-    : []);
+// Only a table cell that is exactly a placeholder blocks (a required field value left undecided); a mention in prose is noted.
+const PLACEHOLDER_CELL = /^(?:TBD|TODO|unknown|미정|미확정)$/i;
+export function checkApiPlaceholders(api, { root = null, executionId = null } = {}) {
+  const notes = [];
+  const errors = outsideFences(api || '').flatMap((line, index) => {
+    if (!PLACEHOLDER.test(line) || OUT_OF_SCOPE.test(line)) return [];
+    const cells = /^\s*\|/.test(line) ? rowCells(line).map((cell) => clean(cell).replaceAll('`', '').trim()) : [];
+    if (cells.some((cell) => PLACEHOLDER_CELL.test(cell))) return [{ code: 'PLACEHOLDER_REMAINS', message: `api.md line ${index + 1} still holds an undecided placeholder (unknown, TBD, 미정): ${clean(line).slice(0, 120)}. Settle it with a concrete contract, ask the user for a business decision, or return DEPENDENCY_INCOMPLETE for the earlier owner.`, id: `line ${index + 1}`, owner_stage: API_FREEZE_STAGE }];
+    notes.push({ gate: 'design-freeze', code: 'PLACEHOLDER_REMAINS', why: `api.md mentions a placeholder word: ${clean(line).slice(0, 120)}`, path: 'api.md', line: index + 1 });
+    return [];
+  });
+  recordFormatNotes(root, executionId, notes);
+  return errors;
 }
 
 export async function checkWorkspaceDesignFreeze({ root, planSetId, requireTechnology = false, allowLegacyTechnology = false, draftExecutionId, only = null, syncBindings = false }) {
+  const executionId = draftExecutionId ?? null;
   const synced = syncBindings && !only ? await syncWorkspaceInfrastructureBindings({ root, planSetId, draftExecutionId }) : { filled: [] };
   const document = (name) => planSetDocument(root, planSetId, name, draftExecutionId);
   const analysis = await document('stakeholder-analysis.md');
@@ -301,12 +332,12 @@ export async function checkWorkspaceDesignFreeze({ root, planSetId, requireTechn
   const delivery = checkContextDelivery(await readContextMap(root, draftExecutionId), readContextDesign(tacticalDesign.text));
   if (only) {
     const { data, technology: ignored, ...rest } = documents;
-    const verdict = checkDesignFreeze({ requirements: requirements.text, tacticalDesign: tacticalDesign.text, documents: rest, frontendApproved, bizItems: biz });
-    const errors = [...verdict.errors.filter((error) => (error.part ?? error.owner_stage) !== WORKTREE_STAGE.TACTICAL_DATA), ...(only === API_FREEZE_STAGE ? checkApiPlaceholders(documents.api) : []), ...delivery];
+    const verdict = checkDesignFreeze({ requirements: requirements.text, tacticalDesign: tacticalDesign.text, documents: rest, frontendApproved, bizItems: biz, root, executionId });
+    const errors = [...verdict.errors.filter((error) => (error.part ?? error.owner_stage) !== WORKTREE_STAGE.TACTICAL_DATA), ...(only === API_FREEZE_STAGE ? checkApiPlaceholders(documents.api, { root, executionId }) : []), ...delivery];
     return { ok: errors.length === 0, errors };
   }
-  const verdict = checkDesignFreeze({ requirements: requirements.text, tacticalDesign: tacticalDesign.text, documents, frontendApproved, bizItems: biz });
-  const errors = [...delivery, ...verdict.errors, ...(requireTechnology ? checkApiPlaceholders(documents.api) : [])];
+  const verdict = checkDesignFreeze({ requirements: requirements.text, tacticalDesign: tacticalDesign.text, documents, frontendApproved, bizItems: biz, root, executionId });
+  const errors = [...delivery, ...verdict.errors, ...(requireTechnology ? checkApiPlaceholders(documents.api, { root, executionId }) : [])];
   return { ok: errors.length === 0, errors, ...(synced.filled.length ? { synced_bindings: synced.filled } : {}) };
 }
 
@@ -343,7 +374,7 @@ export async function assertDesignFreezeGate(options) {
 // to-ticket splits a frozen design: it starts only while the gate passes on the current documents.
 export async function designNotFrozen({ root, planSetId, allowLegacyTechnology = false }) {
   if (!planSetId) return null;
-  const verdict = await checkWorkspaceDesignFreeze({ root, planSetId, allowLegacyTechnology });
+  const verdict = await checkWorkspaceDesignFreeze({ root, planSetId, allowLegacyTechnology, syncBindings: true });
   if (verdict.ok) return null;
   // ADR-016 D4: this refusal reaches the orchestrator, so the gate codes go to the failure-detail log only.
   const { logFailureDetail } = await import('./orchestrator-failure.mjs');

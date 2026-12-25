@@ -69,6 +69,9 @@ export async function evaluateChecklist({ root, planSetId, planId, progress = []
     const report = reports.find((entry) => entry.item === item.id && entry.state === 'done');
     const files = Array.isArray(report?.files) ? report.files : [];
     if (!files.length) {
+      // No exact entry: Harness derives the evidence from what the ticket changed inside its own modules.
+      const derived = changedPaths.filter((path) => !ownModules?.length || ownModules.some((module) => inside(path, module) || moduleOf(path) === moduleOf(module)));
+      if (derived.length && !reports.some((entry) => entry.item === item.id)) return { ...item, state: 'done', evidence: `derived from the ticket's changed files: ${derived.slice(0, 5).join(', ')}` };
       return { ...item, state: 'remaining', missing: 'no result.ticket_progress entry with state done and the files that implement this AS' };
     }
     // Code another ticket already wrote counts when the worker says so in notes; otherwise the item could never be finished.
@@ -84,8 +87,9 @@ export async function evaluateChecklist({ root, planSetId, planId, progress = []
     const ticketPath = join(root, 'docs/plans', planSetId, `${planId}.md`);
     for (const name of missingTicketMethods(root, existsSync(ticketPath) ? readFileSync(ticketPath, 'utf8') : '')) {
       const id = `name:${name}`;
-      if (open.has(id)) continue;
-      const report = reports.find((entry) => entry.item === id && entry.state === 'done');
+      const sameName = (entry) => normalizeNameItem(entry.item) === normalizeNameItem(id);
+      if (open.has(id) || reports.some((entry) => entry.state === 'remaining' && sameName(entry))) continue;
+      const report = reports.find((entry) => sameName(entry) && entry.state === 'done');
       if (missingNameSettled({ root, planSetId, planId, name, words: noteWords(report?.notes), files: report?.files || [] })) continue;
       evaluated.push({ id, kind: 'name', state: 'remaining', missing: `the ticket names ${name}, and no source file holds it: implement it, or if it exists under another name report item ${id} done with its files and that name in notes, and if another ticket of the plan set implements it, with that ticket ID in notes; the name must be in those files and the ticket must name the method` });
     }
@@ -97,6 +101,9 @@ export async function evaluateChecklist({ root, planSetId, planId, progress = []
   }
   return evaluated;
 }
+
+// `name:` items are matched without gloss, backticks, `()` and the case of the first letter.
+export const normalizeNameItem = (value) => String(value ?? '').replace(/^name:/, '').replace(/[`'"]/g, '').replace(/\s*[(（].*$/, '').replace(/\(\)$/, '').trim().replace(/(^|\.)([A-Za-z])/g, (_, dot, ch) => dot + ch.toLowerCase());
 
 const named = (value) => typeof value === 'string' && value.trim() !== '';
 

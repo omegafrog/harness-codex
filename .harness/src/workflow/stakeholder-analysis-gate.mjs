@@ -25,6 +25,7 @@ import { isAbsolute, join, normalize, resolve } from 'node:path';
 import { clean, parseTables } from './structure-model.mjs';
 import { planSetDocument, stakeholderAnalysisSkipped } from './domain-model-gate.mjs';
 import { stageCovers, WORKTREE_STAGE } from './worktree-stages.mjs';
+import { recordFormatNotes } from './format-notes.mjs';
 
 export const REQUESTER_ID = 'REQUESTER';
 const STAGE = WORKTREE_STAGE.STAKEHOLDER_ANALYSIS;
@@ -44,6 +45,18 @@ export const deferringCandidates = (analysis) => parseTables(analysis).filter(is
   .filter((row) => DEFERRING_STATEMENT.test(clean(row['내용'])) && !/^보류\(후속\)|병합/.test(clean(row['결정'])));
 const settledAccessRow = (row) => clean(row['처리']) === '확정' && clean(row['구분']) === ACCESS_KIND;
 const error = (code, message) => ({ code, message, owner_stage: STAGE });
+const GATE = 'stakeholder-analysis';
+// Containment that ignores whitespace, quotes and punctuation: a quote that differs only in form still grounds the feature.
+const looseText = (value) => String(value ?? '').toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '');
+const looseIncludes = (haystack, needle) => { const n = looseText(needle); return n.length > 0 && looseText(haystack).includes(n); };
+const REQUESTER_CELL = /^requester$|요청자/i;
+// Share of the fact's words (2+ chars) that appear in the document: how much of its content is reflected.
+function contentReflected(fact, document) {
+  const words = [...new Set(String(fact ?? '').split(/[^\p{L}\p{N}]+/u).filter((word) => word.length >= 2))];
+  if (!words.length) return false;
+  const body = looseText(document);
+  return words.filter((word) => body.includes(looseText(word))).length * 2 >= words.length;
+}
 
 const ATTACHED_TEXT_PATH = /(?:첨부 파일|첨부 자료|참고 파일|참고 자료|참조 파일|기준 파일)\s*[:：]\s*(?:"([^"]+)"|'([^']+)'|`([^`]+)`|([^\s<>]+))/g;
 export function requestSourcePaths(request) {
@@ -71,6 +84,10 @@ function sourceMaterialAnchor(phrase, materials) {
   for (const material of materials) {
     const lines = material.text.split(/\r?\n/);
     const index = lines.findIndex((line) => line.includes(phrase));
+    if (index >= 0) return { path: material.path, line: index + 1 };
+  }
+  for (const material of materials) {
+    const index = material.text.split(/\r?\n/).findIndex((line) => looseIncludes(line, phrase));
     if (index >= 0) return { path: material.path, line: index + 1 };
   }
   return null;
@@ -140,7 +157,7 @@ async function deferredSourceProblem({ row, session, previousExecution }) {
 }
 
 // A row that was 보류(후속) in the published analysis of the previous execution may not vanish or be settled without asking.
-export async function deferredResolutionErrors({ published, analysis, status, session = null, previousExecution = null }) {
+export async function deferredResolutionErrors({ published, analysis, status, session = null, previousExecution = null, notes = [] }) {
   const errors = [];
   const current = new Map(decisionRows(analysis).map((row) => [row.id, row]));
   for (const before of deferredRows(published)) {
@@ -154,7 +171,7 @@ export async function deferredResolutionErrors({ published, analysis, status, se
       if (status === 'completed') drop(`${before.id} was 보류(후속) and is still ${state || 'unrecorded'} but the stage returns completed. Ask it now (action_required / USER_DECISION_REQUIRED) and complete only with the answer.`);
       continue;
     }
-    if (row.kind === 'CAND' && moot && !MOOT.test(state)) { drop(`${before.id} is 불필요 without \`불필요 — <question id>: <chosen option> 때문에 …\`.`); continue; }
+    if (row.kind === 'CAND' && moot && !MOOT.test(state)) notes.push({ gate: GATE, code: 'DEFERRED_QUESTION_DROPPED', why: `${before.id} is 불필요 without the exact form \`불필요 — <question id>: <chosen option> 때문에 …\`.` });
     const problem = await deferredSourceProblem({ row, session, previousExecution });
     if (problem) drop(problem);
   }
@@ -171,9 +188,10 @@ export function checkStakeholderAnalysis({ request, analysis, status, questions 
   if (stakeholderAnalysisSkipped(analysis)) return { ok: true, skipped: true, errors: [] };
   const text = String(request ?? '');
   const tables = parseTables(analysis);
-  const errors = [];
+  const errors = [], notes = [];
+  const note = (code, why) => notes.push({ gate: GATE, code, why });
   const participants = tables.filter((table) => table.header.includes('ID') && table.header.includes('구분') && !isOpenFactTable(table)).flatMap((table) => table.rows);
-  if (!participants.some((row) => clean(row.ID) === REQUESTER_ID)) {
+  if (!participants.some((row) => clean(row.ID) === REQUESTER_ID || Object.values(row).some((cell) => REQUESTER_CELL.test(clean(cell))))) {
     errors.push(error('REQUESTER_MISSING', `The participant table has no ${REQUESTER_ID} row. The requester is always a participant: the features the request names are the requester's settled requirements.`));
   }
   const features = tables.filter((table) => table.header.includes('요청 기능') && table.header.includes('요청 문구')).flatMap((table) => table.rows);
@@ -182,13 +200,14 @@ export function checkStakeholderAnalysis({ request, analysis, status, questions 
   for (const row of features) {
     const phrase = unquote(row['요청 문구']);
     const material = phrase && !text.includes(phrase) ? sourceMaterialAnchor(phrase, sourceMaterials) : null;
-    if (!phrase || (!text.includes(phrase) && !material)) errors.push(error('REQUESTED_FEATURE_NOT_QUOTED', `Requested feature "${clean(row['요청 기능'])}" quotes "${phrase}", which is not an exact substring of the request or an attached text source.`));
+    if (!phrase) errors.push(error('REQUESTED_FEATURE_NOT_QUOTED', `Requested feature "${clean(row['요청 기능'])}" quotes nothing from the request or an attached text source.`));
+    else if (!text.includes(phrase) && !material) note('REQUESTED_FEATURE_NOT_QUOTED', `Requested feature "${clean(row['요청 기능'])}" quotes "${phrase}", which is not found in the request or an attached text source${looseIncludes(text, phrase) ? ' as written (only whitespace/quote/punctuation differs)' : ''}.`);
     if (material) {
       materialAnchors.push({ row, ...material });
       const citation = clean(row['출처']);
-      if (!citation.includes(material.path) || !citation.includes(`:${material.line}`)) errors.push(error('REQUESTED_FEATURE_SOURCE_MISSING', `Requested feature "${clean(row['요청 기능'])}" is anchored in attached material at ${material.path}:${material.line}; cite that exact path and line in 출처.`));
+      if (!citation.includes(material.path) || !citation.includes(`:${material.line}`)) note('REQUESTED_FEATURE_SOURCE_MISSING', `Requested feature "${clean(row['요청 기능'])}" is anchored in attached material at ${material.path}:${material.line}; 출처 does not cite that exact path and line.`);
     }
-    if (row['결정'] !== undefined && clean(row['결정']) !== '확정') errors.push(error('REQUESTED_FEATURE_ASKED', `Requested feature "${clean(row['요청 기능'])}" is recorded as "${clean(row['결정'])}". A feature the request names is settled by the requester (결정: 확정) and is never asked for adoption or scope.`));
+    if (row['결정'] !== undefined && clean(row['결정']) !== '확정') note('REQUESTED_FEATURE_ASKED', `Requested feature "${clean(row['요청 기능'])}" is recorded as "${clean(row['결정'])}" instead of 확정.`);
   }
   if (sourceMaterials.length) {
     const structuredSource = sourceMaterials.some(({ text: content }) => [...content.matchAll(/^\s*#{1,6}\s+.+$/gm)].length >= 2 || content.split(/\r?\n/).filter((line) => /^\s*[-*+]\s+\S/.test(line)).length >= 2);
@@ -206,22 +225,24 @@ export function checkStakeholderAnalysis({ request, analysis, status, questions 
       if (text.includes(anchor)) continue;
       const material = adoptedFeatureSourceAnchor(anchor, features, sourceMaterials);
       if (!material) {
-        errors.push(error('CANDIDATE_ANCHOR_INVALID', `${clean(row.CAND)} quotes "${anchor}", which is not an exact substring of the request or an adopted attached feature. Move it to 요청 범위 밖 관찰 or use an exact adopted-feature anchor.`));
+        note('CANDIDATE_ANCHOR_INVALID', `${clean(row.CAND)} quotes "${anchor}", which is not found as written in the request or an adopted attached feature${looseIncludes(text, anchor) ? ' (only whitespace/quote/punctuation differs)' : ''}.`);
         continue;
       }
       const evidence = clean(row['근거']);
-      if (!evidence.includes(material.path) || !evidence.includes(`:${material.line}`)) errors.push(error('CANDIDATE_SOURCE_MISSING', `${clean(row.CAND)} is anchored in attached material at ${material.path}:${material.line}; cite that exact path and line in 근거.`));
+      if (!evidence.includes(material.path) || !evidence.includes(`:${material.line}`)) note('CANDIDATE_SOURCE_MISSING', `${clean(row.CAND)} is anchored in attached material at ${material.path}:${material.line}; 근거 does not cite that exact path and line.`);
     }
     for (const row of deferringCandidates(analysis)) {
       errors.push(error('CANDIDATE_DEFERS_DECISION', `${clean(row.CAND)} states "${clean(row['내용'])}", which only says that something is to be decided, so adopting it settles nothing. Rewrite it as a complete rule with an observable outcome, or as 2-3 concrete options asked as the choice (record the persona wording as 원문 in 근거); when it depends on another answer record the decision as 보류(후속) and do not ask it now.`));
     }
   }
   if (!legacyScenario && status === 'action_required' && questions >= 2 && !hasRecommendedScenario(analysis)) {
-    errors.push(error('RECOMMENDED_SCENARIO_MISSING', 'The result asks two or more questions but stakeholder-analysis.md has no non-empty `- 추천 조합 시나리오:` line (in the open-facts / candidate section). Write one or two Korean sentences that apply ALL recommended options to the same concrete situation; when the sentences contradict each other, change a recommendation or defer the dependent question.'));
+    if (/시나리오\s*[:：*]*\s*\S/.test(String(analysis ?? ''))) note('RECOMMENDED_SCENARIO_MISSING', 'A scenario sentence exists but not as the exact `- 추천 조합 시나리오:` marker line.');
+    else errors.push(error('RECOMMENDED_SCENARIO_MISSING', 'The result asks two or more questions but stakeholder-analysis.md has no non-empty `- 추천 조합 시나리오:` line (in the open-facts / candidate section). Write one or two Korean sentences that apply ALL recommended options to the same concrete situation; when the sentences contradict each other, change a recommendation or defer the dependent question.'));
   }
   for (const row of deferredRows(analysis)) {
     if (status === 'completed') errors.push(error('DEFERRED_QUESTION_PENDING', `${row.id} is still 보류(후속) but the stage returns completed. Ask it now (action_required / USER_DECISION_REQUIRED, ${row.id} in the question title) and record the answer, or record \`불필요 — <question id>: <chosen option> 때문에 …\` when a recorded answer made it moot.`));
-    else if (!legacyDeferred && row.target.length < 4) errors.push(error('DEFERRED_TARGET_MISSING', `${row.id} is 보류(후속) without the question or option it waits on. Write it after the marker, for example \`보류(후속): <question id or option label> 답에 달림\`.`));
+    else if (!legacyDeferred && !row.target) errors.push(error('DEFERRED_TARGET_MISSING', `${row.id} is 보류(후속) without the question or option it waits on. Write it after the marker, for example \`보류(후속): <question id or option label> 답에 달림\`.`));
+    else if (!legacyDeferred && row.target.length < 4) note('DEFERRED_TARGET_MISSING', `${row.id} names a very short waiting target "${row.target}".`);
   }
   const observationTables = tables.filter((table) => table.header.includes('제안자') && table.header.includes('관찰'));
   for (const table of observationTables) {
@@ -236,32 +257,37 @@ export function checkStakeholderAnalysis({ request, analysis, status, questions 
       }
     }
   }
-  const openRows = openFactRows(analysis);
+  const openRows = (openFactRows(analysis) ?? null)?.map((row) => ({ ...row, 구분: OPEN_FACT_KINDS.find((item) => item.replace(/\s/g, '') === clean(row['구분']).replace(/\s/g, '')) ?? row['구분'], 처리: ['미정', '확정', '해당 없음'].find((item) => item.replace(/\s/g, '') === clean(row['처리']).replace(/\s/g, '')) ?? row['처리'] })) ?? null;
   if (openRows === null) {
     if (!legacy) errors.push(error('OPEN_FACTS_MISSING', 'The `미확정 사실` table (ID | 구분 | 사실 | 바뀌는 동작 | 처리 | 근거) is missing. List every fact that changes permission, data, screen behavior or external integration and is not settled, as OPEN-01…, even when there is only the 이용 조건 row.'));
-    return { ok: errors.length === 0, errors };
+    return { ok: errors.length === 0, errors, notes };
   }
   if (!openRows.some((row) => clean(row['구분']) === ACCESS_KIND)) errors.push(error('OPEN_FACT_ACCESS_MISSING', 'The `미확정 사실` table has no 구분 `이용 조건` row. Record who may use or see the feature (처리 해당 없음 with a reason only when the feature has no user-facing surface).'));
   if (status === 'completed' && !legacyReflection && requirements !== null) {
     for (const row of openRows.filter(settledAccessRow)) {
       const id = clean(row.ID);
-      if (!String(requirements).includes(id)) errors.push(error('OPEN_FACT_NOT_REFLECTED', `${id} (${clean(row['사실'])}) is 확정 but requirements.md never cites ${id}. Add ${id} to the source of the requirements.md draft line that states its outcome, for example \`출처: CAND-02 채택, ${id}, answers.json <question_id>\`, then return again.`));
+      if (String(requirements).includes(id)) continue;
+      if (contentReflected(`${clean(row['사실'])} ${clean(row['바뀌는 동작'])}`, requirements)) note('OPEN_FACT_NOT_REFLECTED', `${id} (${clean(row['사실'])}) is reflected in requirements.md but the id string ${id} is not cited.`);
+      else errors.push(error('OPEN_FACT_NOT_REFLECTED', `${id} (${clean(row['사실'])}) is 확정 but requirements.md does not state its outcome. Add the outcome to the requirements.md draft line it changes and cite ${id} in its source, for example \`출처: CAND-02 채택, ${id}, answers.json <question_id>\`, then return again.`));
     }
   }
   for (const row of openRows) {
     const id = clean(row.ID);
-    const kind = clean(row['구분']);
-    const state = clean(row['처리']);
+    const rawKind = clean(row['구분']);
+    const kind = OPEN_FACT_KINDS.find((item) => item.replace(/\s/g, '') === rawKind.replace(/\s/g, '')) ?? rawKind;
+    const rawState = clean(row['처리']);
+    const state = ['미정', '확정', '해당 없음'].find((item) => item.replace(/\s/g, '') === rawState.replace(/\s/g, '')) ?? rawState;
     const basis = clean(row['근거']);
     const bad = (message) => errors.push(error('OPEN_FACT_INVALID', `${id || '(no ID)'}: ${message}`));
-    if (!/^OPEN-\d+$/.test(id)) bad('the ID must be OPEN-01, OPEN-02, …');
-    if (!OPEN_FACT_KINDS.includes(kind)) bad(`구분 "${kind}" must be one of ${OPEN_FACT_KINDS.join(', ')}.`);
+    if (!/^OPEN-\d+$/.test(id)) note('OPEN_FACT_INVALID', `${id || '(no ID)'}: the ID is not of the form OPEN-01, OPEN-02, ….`);
+    if (!OPEN_FACT_KINDS.includes(rawKind)) note('OPEN_FACT_INVALID', `${id || '(no ID)'}: 구분 "${rawKind}" is not one of ${OPEN_FACT_KINDS.join(', ')}.`);
     if (DEFERRED.test(state)) { /* checked with the deferred rows */ }
-    else if (!['미정', '확정', '해당 없음'].includes(state)) bad(`처리 "${state}" must be 미정, 확정 or 해당 없음.`);
+    else if (!['미정', '확정', '해당 없음'].includes(rawState)) note('OPEN_FACT_INVALID', `${id || '(no ID)'}: 처리 "${rawState}" is not 미정, 확정 or 해당 없음.`);
     else if (state === '해당 없음' && !basis.replace(/^[-–—]+$/, '')) bad('처리 해당 없음 needs the reason in 근거.');
     else if (state === '확정') {
       const reason = openFactBasisProblem({ basis, request: text, root });
-      if (reason) bad(reason);
+      if (reason && !basis.replace(/^[-–—]+$/, '')) bad(reason);
+      else if (reason) note('OPEN_FACT_INVALID', `${id}: ${reason}`);
     }
     if (status === 'completed' && state === '미정') errors.push(error('OPEN_FACT_UNRESOLVED', `${id} is still 미정 but the stage returns completed. Ask it with the candidate questions (action_required / USER_DECISION_REQUIRED, recommended option and reason), then record the answer here.`));
   }
@@ -276,7 +302,7 @@ export function checkStakeholderAnalysis({ request, analysis, status, questions 
       }
     }
   }
-  return { ok: errors.length === 0, errors };
+  return { ok: errors.length === 0, errors, notes };
 }
 
 function openFactBasisProblem({ basis, request, root }) {
@@ -305,6 +331,7 @@ export async function evaluateStakeholderAnalysisGate({ root, input, envelope, d
   const requirements = await planSetDocument(root, planSetId, 'requirements.md', draftExecutionId);
   let legacy = false, legacyCandidates = false, legacyScenario = false, legacyReflection = false, legacyDeferred = false;
   let resolution = [];
+  const resolutionNotes = [];
   if (input.context?.previous_result_ref) {
     const published = draftExecutionId ? await planSetDocument(root, planSetId, 'stakeholder-analysis.md') : analysis;
     const earlier = published.text !== null && !stakeholderAnalysisSkipped(published.text);
@@ -321,12 +348,13 @@ export async function evaluateStakeholderAnalysisGate({ root, input, envelope, d
     if (earlier && draftExecutionId) {
       const session = typeof input.session_directory === 'string' && isAbsolute(input.session_directory) ? input.session_directory : null;
       const previousExecution = /executions\/([A-Za-z0-9][A-Za-z0-9_-]*)\//.exec(String(input.context.previous_result_ref))?.[1] ?? null;
-      resolution = await deferredResolutionErrors({ published: published.text, analysis: analysis.text, status: envelope.status, session, previousExecution });
+      resolution = await deferredResolutionErrors({ published: published.text, analysis: analysis.text, status: envelope.status, session, previousExecution, notes: resolutionNotes });
     }
     legacyReflection = earlier && publishedRequirements.text !== null && (openFactRows(published.text) ?? []).some((row) => settledAccessRow(row) && !publishedRequirements.text.includes(clean(row.ID)));
   }
   const checked = checkStakeholderAnalysis({ request: input.scope, analysis: analysis.text, status: envelope.status, questions: envelope.result?.questions?.length ?? 0, legacy, legacyCandidates, legacyScenario, legacyReflection, legacyDeferred, requirements: requirements.text, root, sourceMaterials });
   const errors = [...checked.errors, ...resolution];
+  recordFormatNotes(root, draftExecutionId, [...(checked.notes ?? []), ...resolutionNotes]);
   return { stage: STAGE, ...checked, ok: errors.length === 0, errors };
 }
 

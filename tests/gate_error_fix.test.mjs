@@ -31,7 +31,7 @@ test('real gate failures carry a registered code and a concrete fix location', a
   const cases = [
     ['stakeholder', checkStakeholderAnalysis({ request: 'x', analysis: '', status: 'completed' }).errors, 'stakeholder-analysis.md'],
     ['tactical', checkTacticalDesign({ requirements: '', tacticalDesign: '' }).errors, 'tactical-design.md'],
-    ['api placeholder', checkApiPlaceholders('a TBD'), 'api.md'],
+    ['api placeholder', checkApiPlaceholders('| a |\n|---|\n| TBD |'), 'api.md'],
     ['requirements 6.5', displayCoverageErrors({ requirements: '' }), 'requirements.md'],
     ['relative link', await brokenRelativeLinks({ root, path: 'tactical-design.md', text: '[x](missing.md)' }), 'tactical-design.md'],
     ['system targets', (await evaluateSystemTargetsComplete({ root, ticketId: 'T-1' })).violations, 'docs/'],
@@ -45,8 +45,8 @@ test('real gate failures carry a registered code and a concrete fix location', a
       assert.ok(error.fix.includes(location), `${label}: fix ${error.fix} does not name ${location}`);
     }
   }
-  const placeholder = withFix(checkApiPlaceholders('a TBD')[0]);
-  assert.match(placeholder.fix, /api\.md at line 1/);
+  const placeholder = withFix(checkApiPlaceholders('| a |\n|---|\n| TBD |')[0]);
+  assert.match(placeholder.fix, /api\.md at line 3/);
 });
 
 test('gateErrorResult hands the worker errors with fix and keeps recovery.next as an alias', () => {

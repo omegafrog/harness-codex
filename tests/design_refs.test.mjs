@@ -86,3 +86,12 @@ test('stage input builder renders current rows from the plan set files', async (
   assert.match(rows, /AS-99/);
   assert.equal(await designRowsForTicket({ root, planSetId: 'p', body: '# t\n' }), null);
 });
+
+test('references are read without their spelling and a missing AS line is added', async () => {
+  const { parseDesignRefs, addMissingReferences } = await import('../.harness/src/workflow/design-refs.mjs');
+  const body = '# t\n\n## 설계 참조\n\n- `as-3`\n- 인터페이스 `SearchPort` (검색)\n- 규칙 inv-35 — note\n\n## 완료 기준\n\n- x\n';
+  assert.deepEqual(parseDesignRefs(body), ['AS-3', '인터페이스 SearchPort', '규칙 INV-35']);
+  const added = addMissingReferences(body, ['AS-3', 'AS-4']);
+  assert.match(added, /- 규칙 inv-35 — note\n- AS-4\n\n## 완료 기준/);
+  assert.equal(addMissingReferences(body, ['AS-3']), null);
+});

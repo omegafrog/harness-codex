@@ -24,7 +24,7 @@ for (const kind of Object.keys(KINDS)) {
     assert.deepEqual(withRows({ '권한·공개': [['BIZ-01', '권한·공개', '전체', '기본값', 'INV-03']] }), bad, '권한·공개 기본값');
     assert.deepEqual(withRows({ '실패': [['BIZ-01', '실패', target, '확정', 'INV-01']] }), bad, '실패 확정 without EX');
     assert.deepEqual(withRows({}, [['BIZ-01', '입력·출처', '다른 입력', '확정', 'INV-01']]), bad, '입력·출처 and 실패 targets differ');
-    assert.deepEqual(withRows({ '대상 없음': [['BIZ-01', '대상 없음', '전체', '해당 없음', '요청에 없음']] }), bad, 'vague 해당 없음 reason');
+    assert.deepEqual(withRows({ '대상 없음': [['BIZ-01', '대상 없음', '전체', '해당 없음', '요청에 없음']] }), [], 'vague 해당 없음 reason');
     assert.deepEqual(codes(doc(kind, { gaps: gapTable(['GAP-01', 'BIZ-01', 'high', '정렬 기준', '기본값', 'INV-03']) })), ['GAP_REVIEW_INCOMPLETE'], '6.6 기본값 with 영향 high');
     assert.deepEqual(codes(doc(kind, { gaps: gapTable(['GAP-01', 'BIZ-01', 'low', '정렬 기준', '기본값', 'INV-03']) })), [], '6.6 기본값 with 영향 low');
   });

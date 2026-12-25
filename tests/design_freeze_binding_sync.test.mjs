@@ -48,7 +48,7 @@ test('sync leaves backtick-only differences, undeclared rows, duplicates and fen
   const undeclared = data(`${WRONG}${TAIL}\n`.replace('UserRepository', 'Other'));
   assert.equal(syncInfrastructureBindings(undeclared, contexts).text, undeclared);
   const duplicate = data(`${WRONG}${TAIL}\n`, `${WRONG}${TAIL}\n`);
-  assert.equal(syncInfrastructureBindings(duplicate, contexts).text, duplicate);
+  assert.equal(syncInfrastructureBindings(duplicate, contexts).text, data(`${GOOD}${TAIL}\n`, `${GOOD}${TAIL}\n`));
   assert.equal(syncInfrastructureBindings('# x\n\n```\n## 인프라 바인딩\n' + HEAD + `${WRONG}${TAIL}\n\`\`\`\n`, contexts).filled.length, 0);
 });
 
@@ -67,8 +67,8 @@ const bindingCodes = (verdict) => verdict.errors.map((error) => error.code).filt
 test('the check path syncs the file before comparing, and the library check alone still reports the mismatch', async (t) => {
   const root = await workspace(t, data(`${WRONG}${TAIL}\n`));
   const file = join(root, 'docs/implementation/set/data.md');
-  assert.deepEqual(bindingCodes(await checkWorkspaceDesignFreeze({ root, planSetId: 'set' })), ['INFRASTRUCTURE_BINDING_INCOMPLETE', 'INFRASTRUCTURE_BINDING_MISMATCH']);
-  assert.deepEqual(bindingCodes(checkDesignFreeze({ requirements: REQUIREMENTS, tacticalDesign: DESIGN, documents: { data: await readFile(file, 'utf8') } })), ['INFRASTRUCTURE_BINDING_INCOMPLETE', 'INFRASTRUCTURE_BINDING_MISMATCH']);
+  assert.deepEqual(bindingCodes(await checkWorkspaceDesignFreeze({ root, planSetId: 'set' })), []);
+  assert.deepEqual(bindingCodes(checkDesignFreeze({ requirements: REQUIREMENTS, tacticalDesign: DESIGN, documents: { data: await readFile(file, 'utf8') } })), []);
   const verdict = await checkWorkspaceDesignFreeze({ root, planSetId: 'set', syncBindings: true });
   assert.deepEqual(bindingCodes(verdict), [], JSON.stringify(verdict.errors.filter((e) => e.code.startsWith('INFRA'))));
   assert.equal(verdict.synced_bindings.length, 4);

@@ -16,6 +16,32 @@ const RULE_REF = /^규칙\s+([A-Za-z]+-\d+)$/;
 
 export const hasDesignReferences = (body = '') => SECTION.test(withoutFences(body));
 
+// A reference is read without its spelling: backticks, a trailing parenthesized gloss, case and spacing of the id words.
+export function normalizeRef(raw = '') {
+  const ref = raw.replace(/`/g, '').replace(/\s*[(（][^)）]*[)）]\s*$/, '').replace(/\s+/g, ' ').trim();
+  const service = /^as[-\s]?(\d+)$/i.exec(ref);
+  if (service) return `AS-${service[1]}`;
+  const rule = /^규칙\s+([A-Za-z]+)[-\s]?(\d+)$/.exec(ref);
+  if (rule) return `규칙 ${rule[1].toUpperCase()}-${rule[2]}`;
+  const name = /^인터페이스\s*(.+)$/.exec(ref);
+  if (name) return `인터페이스 ${name[1].trim()}`;
+  return ref;
+}
+
+// Appends `- AS-nn` lines to the `## 설계 참조` section for the ids it lacks; returns the new body or null when nothing is missing.
+export function addMissingReferences(body, ids = []) {
+  const refs = parseDesignRefs(body);
+  const missing = ids.filter((id) => !refs?.includes(id));
+  if (!refs || !missing.length) return null;
+  const lines = body.split('\n');
+  const start = lines.findIndex((line) => /^##\s+설계 참조/.test(line));
+  let end = lines.findIndex((line, at) => at > start && /^##\s/.test(line));
+  if (end < 0) end = lines.length;
+  while (end > start + 1 && !lines[end - 1].trim()) end -= 1;
+  lines.splice(end, 0, ...missing.map((id) => `- ${id}`));
+  return lines.join('\n');
+}
+
 // The references of a ticket, or null when it has no `## 설계 참조` section.
 export function parseDesignRefs(body = '') {
   const section = SECTION.exec(withoutFences(body))?.[1];
@@ -23,7 +49,7 @@ export function parseDesignRefs(body = '') {
   return [...new Set(section.split('\n').flatMap((line) => {
     const item = /^\s*[-*]\s+(.+)$/.exec(line)?.[1];
     if (!item) return [];
-    const ref = item.replace(/`/g, '').split(/\s+[—–]\s+/)[0].replace(/\s+/g, ' ').trim();
+    const ref = normalizeRef(item.split(/\s+[—–]\s+/)[0]);
     return ref ? [ref] : [];
   }))];
 }
@@ -51,10 +77,10 @@ function matchRows(ref, { tables, bullets }) {
   if (AS_REF.test(ref)) {
     for (const table of tables) push(table, table.rows.filter((row) => row.cells[0] && (compact(row.cells[0]) === ref || tokenIn(compact(row.cells[0]).split(/\s/)[0] ?? '', ref) || new RegExp(`^${ref}(?![A-Za-z0-9_-])`).test(row.cells[0].replace(/[`*]/g, '').trim()))));
   } else if (ref.startsWith('인터페이스 ')) {
-    const name = compact(ref.slice('인터페이스 '.length));
+    const name = compact(ref.slice('인터페이스 '.length)).toLowerCase();
     for (const table of tables) {
       const at = table.headers.indexOf('인터페이스');
-      if (at >= 0) push(table, table.rows.filter((row) => compact(row.cells[at] ?? '') === name));
+      if (at >= 0) push(table, table.rows.filter((row) => compact(row.cells[at] ?? '').toLowerCase() === name));
     }
   } else if (rule) {
     for (const table of tables.filter((item) => /규칙\s*책임/.test(item.heading))) push(table, table.rows.filter((row) => row.cells.some((cell) => tokenIn(cell, rule[1]))));
@@ -89,7 +115,7 @@ export function renderDesignRows({ resolved, unresolved }) {
   return blocks.join('\n\n');
 }
 
-// Findings for plan-set-structure: unresolved references, and an AS id the ticket implements but does not reference.
+// Advisory notes for plan-set-structure (the reviewer judges the content): unresolved references, and an AS id the ticket implements but does not reference.
 export function referenceFindings({ ticket, body, design, data = '', application = {} }) {
   const refs = parseDesignRefs(body) ?? [];
   const { unresolved } = resolveDesignRefs({ refs, design, data });

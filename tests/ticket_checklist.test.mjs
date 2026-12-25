@@ -36,8 +36,9 @@ test('as items need reported files that changed inside own modules; done_when fo
   const root = fixture({ tickets: [{ id: 'T1', application_services: ['AS-1'], done_when: ['x'] }] });
   const run = (progress, changedPaths, ownModules) => evaluateChecklist({ ...base(root), progress, changedPaths, ownModules });
   const state = (items) => Object.fromEntries(items.map((i) => [i.id, i.state]));
-  // A change in the ticket's modules is no evidence for an AS the worker did not name.
-  assert.deepEqual(state(await run([], ['src/a.mjs'], ['src'])), { 'test:tests/a.test.mjs': 'done', 'as:AS-1': 'remaining', 'done_when:1': 'remaining' });
+  // Without an exact entry Harness derives the evidence from the ticket's changed files inside its modules.
+  assert.deepEqual(state(await run([], ['src/a.mjs'], ['src'])), { 'test:tests/a.test.mjs': 'done', 'as:AS-1': 'done', 'done_when:1': 'done' });
+  assert.equal((await run([], ['lib/a.mjs'], ['src'])).find((i) => i.id === 'as:AS-1').state, 'remaining');
   assert.deepEqual(state(await run([], [], null)),{ 'test:tests/a.test.mjs': 'done', 'as:AS-1': 'remaining', 'done_when:1': 'remaining' });
   const ok = { ticket: 'T1', item: 'as:AS-1', state: 'done', files: ['src/a.mjs'] };
   const done = await run([ok], ['src/a.mjs'], ['src']);

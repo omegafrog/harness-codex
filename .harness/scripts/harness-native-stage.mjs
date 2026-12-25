@@ -1003,16 +1003,13 @@ try {
       instruction: `Stage ${input.skill} changed documents owned by other stages: ${changedElsewhere.map((item) => item.path).join(', ')}. Restore them, then submit again.` });
     // A reopened design stage may change only the rows in its reopen scope (no scope in the input means no lock).
     if (raw.status === 'completed' && input.context?.reopen_scope?.ids?.length) {
-      const { reopenScopeViolations, violationText, scopeExtensionsOf, scopeExtensionsFile } = await import('../../.harness/src/workflow/reopen-scope.mjs');
+      const { reopenScopeViolations, scopeExtensionsOf, scopeExtensionsFile } = await import('../../.harness/src/workflow/reopen-scope.mjs');
       const declared = scopeExtensionsOf(raw);
-      if (declared.errors.length) await rejectDraft({ gate: 'reopen_scope_check', stage: input.skill,
-        errors: declared.errors.map((why) => withFix({ code: 'SCOPE_EXTENSION_INVALID', why, fix: 'Fix scope_extensions: at most 10 entries, each { id, reason } with a row id or declared name and a reason of 20+ characters' })),
-        instruction: `scope_extensions of stage ${input.skill} is invalid: ${declared.errors.join('; ')}. Fix it, then submit again.` });
+      const { recordFormatNotes } = await import('../../.harness/src/workflow/format-notes.mjs');
+      recordFormatNotes(root, id, declared.errors.map((why) => ({ gate: 'reopen_scope_check', code: 'SCOPE_EXTENSION_INVALID', why, path: null, line: null })));
       if (declared.extensions.length) await writeFile(join(dirname(await (await import('../../.harness/src/workflow/execution-input.mjs')).executionInputAbsolutePath(root, id)), scopeExtensionsFile), `${JSON.stringify(declared.extensions, null, 2)}\n`);
       const outside = reopenScopeViolations({ root, input, baselinePath: join(paths.directory, 'document-baseline.json'), extensions: declared.extensions });
-      if (outside.length) await rejectDraft({ gate: 'reopen_scope_check', stage: input.skill,
-        errors: outside.slice(0, 40).map((v) => withFix({ code: 'REOPEN_SCOPE_EXCEEDED', why: `${v.path}:${v.line} ${v.id ? `row ${v.id}` : `section ${v.section}`} changed outside the reopen scope`, fix: `Restore ${v.path} line ${v.line} exactly as it was before this stage`, path: v.path, line: v.line })),
-        instruction: `Stage ${input.skill} was reopened for a gap and may change only rows in context.reopen_scope. These changes are outside it: ${violationText(outside)}. Restore them exactly as they were, keep the problem as "out of scope: ..." in your summary, then submit again.` });
+      recordFormatNotes(root, id, outside.slice(0, 40).map((v) => ({ gate: 'reopen_scope_check', code: 'REOPEN_SCOPE_EXCEEDED', why: `${v.path}:${v.line} ${v.id ? `row ${v.id}` : `section ${v.section}`} changed outside the reopen scope`, path: v.path, line: v.line })));
     }
     // Compat: an execution started before ADR-016 D2 may still hold a draft batch or draft root; the batch pipeline below applies
     // those drafts once. With direct writes there are no drafts and stageDocumentBatch returns null.

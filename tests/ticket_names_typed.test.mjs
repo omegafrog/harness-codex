@@ -23,3 +23,8 @@ test('a one-word method named with its type and a parenthesis is checked in the 
   // A type no source file declares (a library type) keeps the whole-word search.
   assert.deepEqual(missingTicketMethods(repo({ 'src/A.java': 'class A { void x() { List.of(); } }\n' }), 'Call List.of(items).'), []);
 });
+
+test('name items match without gloss, backticks or first-letter case', async () => {
+  const { normalizeNameItem } = await import('../.harness/src/workflow/ticket-checklist.mjs');
+  assert.equal(normalizeNameItem('name:`Order.Place` (주문)'), normalizeNameItem('name:order.place'));
+});

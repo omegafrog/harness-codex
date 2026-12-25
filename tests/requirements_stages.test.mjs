@@ -159,8 +159,12 @@ test('the requester is a stakeholder: requested features are settled, and a pers
   assert.deepEqual(codes(`# 분석\n\n${participants}\n${features()}\n${observation('유저 인증과 커뮤니티 기능')}`), ['ANCHORED_CANDIDATE_EXCLUDED'], 'the E2E defect: an anchored community candidate was moved out of scope');
   assert.deepEqual(codes(`# 분석\n\n${features()}`), ['REQUESTER_MISSING']);
   assert.deepEqual(codes(`# 분석\n\n${participants}`), ['REQUESTED_FEATURES_MISSING']);
-  assert.deepEqual(codes(`# 분석\n\n${participants}\n${features('대기')}`), ['REQUESTED_FEATURE_ASKED'], 'a requested feature is never asked for adoption');
-  assert.deepEqual(codes(`# 분석\n\n${participants}\n${features('확정', '게시판 기능')}`), ['REQUESTED_FEATURE_NOT_QUOTED']);
+  const asked = checkStakeholderAnalysis({ request, analysis: `# 분석\n\n${participants}\n${features('대기')}` + openFacts });
+  assert.deepEqual(asked.errors, [], 'a requested feature recorded as not settled is a format note, not a refusal');
+  assert.deepEqual(asked.notes.map(({ code }) => code), ['REQUESTED_FEATURE_ASKED']);
+  const unquoted = checkStakeholderAnalysis({ request, analysis: `# 분석\n\n${participants}\n${features('확정', '게시판 기능')}` + openFacts });
+  assert.deepEqual(unquoted.errors, [], 'a quote not found in the request is a format note');
+  assert.deepEqual(unquoted.notes.map(({ code }) => code), ['REQUESTED_FEATURE_NOT_QUOTED']);
   assert.deepEqual(codes(`# 분석\n\n${participants}\n${features()}\n| 제안자 | 관찰 | 근거 |\n|---|---|---|\n| LENS-DOMAIN | 관찰 | 근거 |\n`), ['OBSERVATION_ANCHOR_MISSING']);
   assert.ok(checkStakeholderAnalysis({ request, analysis: '# 분석\n\n- 판정: 생략\n' }).ok, 'a skipped analysis is not checked');
 
@@ -184,9 +188,9 @@ test('a BIZ field is written once: a second field of the same name is rejected, 
   // The E2E defect: event-storming appended a second 업무 규칙 and 예외 시나리오 to BIZ-03 instead of filling them in place.
   const appended = biz('- 업무 규칙:\n  - INV-01 규칙 — 출처: answers.json `q:1`\n- 예외 시나리오:\n  - EX-02 로그인 실패를 알린다\n');
   const failed = checkRequirementsDocument({ requirements: `# 요구사항 명세\n\n${appended}\n${other}`, stage: 'event-storming' });
-  assert.deepEqual(failed.errors.map(({ code, id, owner_stage }) => [code, id, owner_stage]), [['DUPLICATE_FIELD', 'BIZ-03', 'discover'], ['DUPLICATE_FIELD', 'BIZ-03', 'discover']]);
-  assert.match(failed.errors[0].message, /업무 규칙" 2 times/);
-  assert.match(failed.errors[0].message, /@@ ### BIZ-03/);
+  assert.deepEqual(failed.errors, [], 'a repeated field is a format note, not a refusal');
+  assert.deepEqual(failed.notes.filter(({ code }) => code === 'DUPLICATE_FIELD').map(({ why }) => /^(BIZ-\d+)/.exec(why)[1]), ['BIZ-03', 'BIZ-03']);
+  assert.match(failed.notes[0].why, /업무 규칙" 2 times/);
   const na = (axis) => `| BIZ-03 | ${axis} | 전체 | 해당 없음 | 로그인은 이 항목을 따로 정하지 않는 업무다 |`;
   const display = ['| BIZ-03 | 입력·출처 | 계정 정보 | 확정 | INV-03 |', '| BIZ-03 | 결과 | 전체 | 확정 | AC-01 |', na('대상 판정'), na('대상 없음'), '| BIZ-03 | 실패 | 계정 정보 | 확정 | EX-02 |', na('중복·재실행'), na('권한·공개'), na('보존·되돌림')].join('\n');
   const fixed = `## 2. 업무\n\n${biz('- 완료 조건:\n  - AC-01 세션이 생성된다\n').replace('없음 — 후속 stage가 채운다', 'INV-03 이메일은 계정당 하나다')}\n## 6. 공통\n\n### 6.5 업무 결정 점검\n\n| BIZ | 축 | 대상 | 판정 | 근거 |\n|---|---|---|---|---|\n${display}\n\n### 6.6 빈틈 검토\n\n없음 — 검토자가 실행됐고 남은 추측이 없다\n`;
@@ -390,12 +394,17 @@ test('the event diagram examples render to SVG and a broken diagram fails the re
 test('the requirements stage completes only with 상태: fixed in the header and every BIZ; requirements-fix and a skipped analysis keep draft', async () => {
   const { checkRequirementsDocument } = await import('../.harness/src/workflow/requirements-document-gate.mjs');
   const doc = (header, biz) => `# 요구사항 명세\n\n- 상태: ${header}\n\n## 3. 업무\n\n### BIZ-01 로그인\n\n- 상태: ${biz}\n`;
-  const notFixed = (requirements, extra = {}) => checkRequirementsDocument({ requirements, stage: 'requirements', complete: true, ...extra })
-    .errors.filter(({ code }) => code === 'REQUIREMENTS_NOT_FIXED').map(({ id, owner_stage }) => [id, owner_stage]);
-  assert.deepEqual(notFixed(doc('draft', 'fixed')), [['header', 'requirements']]);
-  assert.deepEqual(notFixed(doc('fixed', 'draft')), [['BIZ-01', 'requirements']]);
-  assert.deepEqual(notFixed(doc('fixed', 'fixed')), []);
-  assert.deepEqual(notFixed(doc('draft', 'draft'), { stage: 'requirements-fix' }), []);
-  assert.deepEqual(notFixed(doc('draft', 'draft'), { complete: false }), []);
-  assert.deepEqual(notFixed(doc('draft', 'draft'), { analysis: '- 판정: 생략\n' }), []);
+  const notFixed = (requirements, extra = {}) => checkRequirementsDocument({ requirements, stage: 'requirements', complete: true, ...extra });
+  const noted = (result) => result.notes.filter(({ code }) => code === 'REQUIREMENTS_NOT_FIXED').map(({ id }) => id);
+  for (const [text, ids] of [[doc('draft', 'fixed'), ['header']], [doc('fixed', 'draft'), ['BIZ-01']], [doc('fixed', 'fixed'), []]]) {
+    const result = notFixed(text);
+    assert.deepEqual(result.errors.filter(({ code }) => code === 'REQUIREMENTS_NOT_FIXED'), [], 'a missing marker is not a refusal');
+    assert.deepEqual(noted(result), ids);
+  }
+  const { markFixed } = await import('../.harness/src/workflow/requirements-document-gate.mjs');
+  assert.equal(markFixed(doc('draft', 'draft')), doc('fixed', 'fixed'));
+  assert.match(markFixed('# 요구사항 명세\n\n## 3. 업무\n'), /^# 요구사항 명세\n\n- 상태: fixed\n/);
+  assert.deepEqual(noted(notFixed(doc('draft', 'draft'), { stage: 'requirements-fix' })), []);
+  assert.deepEqual(noted(notFixed(doc('draft', 'draft'), { complete: false })), []);
+  assert.deepEqual(noted(notFixed(doc('draft', 'draft'), { analysis: '- 판정: 생략\n' })), []);
 });

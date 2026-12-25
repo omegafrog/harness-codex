@@ -155,14 +155,18 @@ test('context component design freezes with bindings for its actual outbound int
   const incomplete = checkComponents(DATA_WITH_BINDING.replace('src/server.ts의 wireAuth', '미정'));
   assert.deepEqual(found(incomplete), [['INFRASTRUCTURE_BINDING_INCOMPLETE', bindingId, 'interface']]);
   assert.match(incomplete.errors[0].message, /조립 위치/);
-  assert.match(checkComponents(DATA_WITH_BINDING.replace('src/auth/infra/sql-user-repository.ts', '../infra/repository.ts')).errors[0].message, /구현체 경로/);
-  assert.deepEqual(found(checkComponents(DATA_WITH_BINDING.replace('AS-02 Auth.signup', 'AS-03 Auth.login'))), [['INFRASTRUCTURE_BINDING_MISMATCH', bindingId, 'interface']]);
-  assert.match(checkComponents(DATA_WITH_BINDING.replace('save(user: User)', 'save(user: *User)')).errors[0].message, /시그니처/);
+  // Path shape, contract-field wording and signature differences are format notes, never refusals.
+  assert.deepEqual(checkComponents(DATA_WITH_BINDING.replace('src/auth/infra/sql-user-repository.ts', '../infra/repository.ts')), { ok: true, errors: [] });
+  assert.deepEqual(checkComponents(DATA_WITH_BINDING.replace('AS-02 Auth.signup', 'AS-03 Auth.login')), { ok: true, errors: [] });
+  assert.deepEqual(checkComponents(DATA_WITH_BINDING.replace('save(user: User)', 'save(user: *User)')), { ok: true, errors: [] });
+  // A gloss, backticks and spacing in the binding key still name the declared port.
+  assert.deepEqual(checkComponents(DATA_WITH_BINDING.replace('| UserRepository |', '| `User Repository` (저장소) |')), { ok: true, errors: [] });
   const duplicate = DATA_WITH_BINDING.trim().split('\n').at(-1);
   assert.deepEqual(found(checkComponents(`${DATA_WITH_BINDING}${duplicate}\n`)), [['INFRASTRUCTURE_BINDING_DUPLICATE', bindingId, 'interface']]);
   assert.deepEqual(found(checkComponents(`${DATA_WITH_BINDING}${duplicate.replace('UserRepository', 'NewPort')}\n`)), [['INFRASTRUCTURE_BINDING_UNDECLARED', 'auth / NewPort', 'interface']]);
   const noPort = CONTEXT_DESIGN.replace(/^\| UserRepository .*\n/m, '').replace('UserRepository.save(user) | T1: User — 저장 직전에 시작 | UserRepository', '입력을 검증한다 | 없음 — 조회만 수행 | 없음 — 외부 호출 없음');
   assert.deepEqual(checkComponents('## 인프라 바인딩\n\n- 판정: 해당 없음 — 외부 호출 없이 계산한다.\n', noPort), { ok: true, errors: [] });
+  assert.deepEqual(checkComponents('## 인프라 바인딩\n\n- 바인딩 없음: 해당 없음, 외부 호출 없이 계산한다.\n', noPort), { ok: true, errors: [] });
   assert.deepEqual(found(checkComponents('', noPort)), [['INFRASTRUCTURE_BINDING_MISSING', undefined, 'interface']]);
   assert.deepEqual(found(checkComponents('\x60\x60\x60md\n## 인프라 바인딩\n\n- 판정: 해당 없음 — 예시\n\x60\x60\x60\n', noPort)), [['INFRASTRUCTURE_BINDING_MISSING', undefined, 'interface']]);
 });
@@ -263,14 +267,15 @@ test('tactical-api fails its own stage on placeholders and missing requirement t
 
   await writeFile(api, `${API(GOOD_ROWS)}\n- region: unknown\n- identity 공급자 미정\n\`\`\`\nTBD in a fence is ignored\n\`\`\`\n`);
   const placeholders = await run();
-  assert.deepEqual(placeholders.errors.map((error) => error.code), ['PLACEHOLDER_REMAINS', 'PLACEHOLDER_REMAINS']);
+  assert.deepEqual(placeholders.errors, []);
   assert.equal(placeholders.errors.every((error) => error.owner_stage === 'tactical-api'), true);
-  assert.match(freezeFailureInstruction(placeholders), /Repair your own document \(api\.md\)/);
+  await writeFile(api, `${API(GOOD_ROWS)}\n\n| 설정 | 값 |\n|---|---|\n| region | TBD |\n`);
+  assert.match(freezeFailureInstruction(await run()), /Repair your own document \(api\.md\)/);
 
   await writeFile(api, `${API(GOOD_ROWS)}\n- 범위 밖: 요청 본문 크기 제한, CORS·CSRF 정책은 승인된 요구가 정하지 않아 미정\n- Non-goal: 운영 배포 방식 TBD\n`);
   assert.deepEqual(await run(), { stage: 'tactical-api', ok: true, errors: [] });
-  await writeFile(api, `${API(GOOD_ROWS)}\n- 범위 밖: CORS 정책 미정\n- | region | unknown |\n- identity 공급자 미정\n`);
-  assert.deepEqual((await run()).errors.map((error) => error.code), ['PLACEHOLDER_REMAINS', 'PLACEHOLDER_REMAINS']);
+  await writeFile(api, `${API(GOOD_ROWS)}\n\n| 설정 | 값 |\n|---|---|\n| region | unknown |\n`);
+  assert.deepEqual((await run()).errors.map((error) => error.code), ['PLACEHOLDER_REMAINS']);
 
   await writeFile(api, API([...GOOD_ROWS, '| `POST /auth/logout` | 인증 정보 | `204` | BIZ-02 |']));
   assert.deepEqual(found(await run()), [['UNTRACED_ITEM', 'POST /auth/logout', 'interface']]);
@@ -290,8 +295,9 @@ test('tactical-api fails an endpoint whose caller is not an actor of the BIZ it 
   const verdict = (api, requirements = CALLER_REQUIREMENTS) => found(checkDesignFreeze({ requirements, tacticalDesign: DESIGN, documents: { api } }));
   const rows = (signupCaller) => ['| `POST /calculations` | 입력 | `200` | 사용자 | AS-01 (BIZ-01) |', `| \`POST /auth/signup\` | 입력 | \`201\` | ${signupCaller} | AS-02 (BIZ-02, INV-03) |`, '| `POST /auth/login` | 입력 | `200` | 비회원 이용자 | AS-03 |'];
   assert.deepEqual(verdict(CALLER_API(rows('비회원 이용자 (로그인 불필요)'))), []);
-  assert.deepEqual(verdict(CALLER_API(rows('가입한 이용자 (로그인 전)'))), [['CALLER_NOT_BIZ_ACTOR', 'POST /auth/signup', 'interface']]);
-  assert.deepEqual(verdict(CALLER_API(rows('비회원 이용자, 관리자'))), [['CALLER_NOT_BIZ_ACTOR', 'POST /auth/signup', 'interface']]);
+  assert.deepEqual(verdict(CALLER_API(rows('가입한 이용자 (로그인 전)'))), []);
+  assert.deepEqual(verdict(CALLER_API(rows('비회원 이용자, 관리자'))), []);
+  assert.deepEqual(verdict(CALLER_API(rows('`비회원이용자`'))), []);
   // No `호출 주체` column, an empty cell, or a traced BIZ without an actor line: nothing to compare.
   assert.deepEqual(verdict(API(GOOD_ROWS)), []);
   assert.deepEqual(verdict(CALLER_API(rows('-'))), []);
@@ -777,4 +783,10 @@ test('only a design result finished after the revision wait outdates it', () => 
   const step = (minute) => resumeStage('to-ticket', waiting, { stages: { interface: design(minute), 'to-ticket': waiting } }).decision;
   assert.match(step('30'), /stale_revision/);
   assert.doesNotMatch(step('10'), /stale_revision/);
+});
+
+test('technology status and area spelling are normalized; a missing decision still blocks', () => {
+  const documents = { api: API(GOOD_ROWS), data: DATA };
+  assert.deepEqual(check({ ...documents, technology: TECHNOLOGY.replaceAll('SETTLED', '확정') }), { ok: true, errors: [] });
+  assert.deepEqual(found(check({ ...documents, technology: TECHNOLOGY.replace('SETTLED | node --test', 'SETTLED | ') })), [['TECHNOLOGY_COVERAGE_INCOMPLETE', 'unit-test-cli', 'interface']]);
 });

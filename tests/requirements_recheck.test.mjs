@@ -56,7 +56,9 @@ async function waiting(t, text) {
 test('the gate accepts a document that bounded-context altered legitimately and refuses one fixed under older rules', () => {
   const check = (requirements, analysis = null) => checkRequirementsDocument({ requirements, stage: 'requirements-fix', complete: true, analysis }).errors.map(({ code }) => code);
   assert.deepEqual(check(document()), [], 'fixed status and the 1.1 table pass');
-  assert.deepEqual([...new Set(check(OLD))].sort(), ['DECISION_COVERAGE_INCOMPLETE', 'EXCEPTION_NOT_FAILURE', 'GAP_REVIEW_INCOMPLETE']);
+  assert.deepEqual([...new Set(check(OLD))].sort(), ['DECISION_COVERAGE_INCOMPLETE', 'GAP_REVIEW_INCOMPLETE']);
+  const oldNotes = checkRequirementsDocument({ requirements: OLD, stage: 'requirements-fix', complete: true }).notes.map(({ code }) => code);
+  assert.ok(oldNotes.includes('EXCEPTION_NOT_FAILURE'), 'an exception that is not a failure is a format note');
   assert.deepEqual(check(OLD.replace('## 2. 업무', '## 2. 이벤트 흐름')), [], 'an unnumbered document is exempt');
   assert.deepEqual(check(document({ gaps: '', display: '' }), '# 분석\n\n- 판정: 생략\n'), [], 'a skipped analysis is exempt');
 });

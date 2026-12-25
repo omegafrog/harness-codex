@@ -10,6 +10,7 @@ import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { LEGACY_TACTICAL_DESIGN_DOCUMENT, TACTICAL_DESIGN_DOCUMENT, TACTICAL_DESIGN_STAGES, WORKTREE_STAGE, canonicalStageId, mergedStageId, stageCovers } from './worktree-stages.mjs';
 import { specArtifactPath } from './worktrees.mjs';
 import { bizItems as readBizItems } from './requirements-json.mjs';
+import { recordFormatNotes } from './format-notes.mjs';
 
 // Section N of an older numbered tactical-design.md was filled by the Nth stage of the flow that then ran; section 7 is decision
 // history. The former `## 3. Domain Service` section now belongs to aggregate-design, which absorbed the domain-service stage.
@@ -113,6 +114,15 @@ const linesOf = (value) => {
   return text.split(/<br\s*\/?>/i).map(clean);
 };
 const methodName = (value) => clean(value).split('(')[0].split('.').at(-1).trim();
+// One normalization for port keys and model names: no backticks, no parenthetical gloss, no spaces.
+const plainKey = (value) => clean(value).replace(/`/g, '').replace(/[(（][^)）]*[)）]/g, '').replace(/\s+/g, '');
+const calledMethods = (value) => [...clean(value).matchAll(/([\p{L}\p{N}_$.]+)\s*\(/gu)].map((match) => match[1].split('.').at(-1));
+const declaresAnyMethod = (model, cell) => {
+  const called = calledMethods(cell);
+  if (!called.length) return declaresMethod(model, cell);
+  const declared = linesOf(model['메서드']).map(methodName);
+  return called.some((name) => declared.includes(name));
+};
 const declaresMethod = (model, method) => methodName(method) !== '' && linesOf(model['메서드']).some((line) => methodName(line) === methodName(method));
 const RULE_COVERAGE_MESSAGES = {
   RULE_COVERAGE_MISSING: 'result.rule_coverage needs one entry for each approved rule',
@@ -129,8 +139,9 @@ const domainModel = (row) => /^(?:Entity|VO|Value Object|Domain Service)$/.test(
 const needsClassDiagram = (context) => context.models.some((row) => /^(?:Entity|VO|Value Object)$/.test(kindOf(row)));
 const classDiagramPath = (id, extension) => `diagrams/${id}.class.${extension}`;
 
-function checkContextDesign(requirements, contexts, items = null) {
+function checkContextDesign(requirements, contexts, items = null, notes = []) {
   const errors = [];
+  const note = (code, why) => notes.push({ gate: 'domain-model-gate', code, why });
   const fail = (owner, code, message, id) => errors.push({ code, message, ...(id ? { id } : {}), owner_stage: owner });
   const modelFailure = (...args) => fail(WORKTREE_STAGE.DOMAIN_MODEL, ...args);
   const aggregateFailure = (...args) => fail(WORKTREE_STAGE.AGGREGATE_DESIGN, ...args);
@@ -165,13 +176,18 @@ function checkContextDesign(requirements, contexts, items = null) {
       const valueObject = /^(VO|Value Object)$/.test(kindOf(row));
       const typedFields = valueObject ? fields.filter((item) => !/^포함 위치\s*[—–-]\s*\S/.test(item)) : fields;
       const identity = clean(row['식별자']);
-      if ((entity && (!identity || !fields.some((field) => field.split(':')[0].trim() === identity)))
-        || ((entity || valueObject) && (!typedFields.length || !typedFields.every((field) => /^[^:]+:\s*\S.*\s[—–-]\s\S/.test(field))))) {
+      const identityKey = plainKey(identity);
+      const identityField = fields.some((field) => { const key = plainKey(field.split(':')[0]); return key && (key === identityKey || key.includes(identityKey) || identityKey.includes(key)); });
+      if ((entity && (!identityKey || !identityField)) || ((entity || valueObject) && !typedFields.length)) {
         modelFailure('MODEL_FIELDS_INCOMPLETE', `${name} needs named, typed fields or values with descriptions, including identity for an Entity`, name);
+      } else if ((entity || valueObject) && !typedFields.every((field) => /^[^:]+:\s*\S.*\s[—–-]\s\S/.test(field))) {
+        note('MODEL_FIELDS_SHAPE', `${name}: write each field as \`name: type — description\``);
       }
       const methods = linesOf(row['메서드']);
-      if ((entity || kindOf(row) === 'Domain Service' || externalModel(row)) && (!methods.length || !methods.every((method) => methodSignature.test(method)))) {
+      if ((entity || kindOf(row) === 'Domain Service' || externalModel(row)) && !methods.length) {
         fail(kindOf(row) === 'Domain Service' ? WORKTREE_STAGE.AGGREGATE_DESIGN : WORKTREE_STAGE.DOMAIN_MODEL, 'MODEL_METHOD_MISSING', `${name} must declare method signatures with inputs and results`, name);
+      } else if ((entity || kindOf(row) === 'Domain Service' || externalModel(row)) && !methods.every((method) => methodSignature.test(method))) {
+        note('MODEL_METHOD_SHAPE', `${name}: write each method as \`name(inputs) → result\``);
       }
     }
 
@@ -188,29 +204,35 @@ function checkContextDesign(requirements, contexts, items = null) {
     for (const [name, row] of localModels) {
       if (kindOf(row) === 'Entity' && entityMembership.get(name) !== 1) aggregateFailure('ENTITY_AGGREGATE_INVALID', `${name} must belong to exactly one Aggregate in ${id}`, name);
     }
+    // The diagram file is checked where files can be read (CLASS_DIAGRAM_ARTIFACT_INVALID); only the link spelling is noted here.
     if (needsClassDiagram(context) && !section.includes(`](${classDiagramPath(id, 'puml')})`)) {
-      aggregateFailure('CLASS_DIAGRAM_MISSING', `${id} must link its class diagram source`, id);
+      note('CLASS_DIAGRAM_LINK', `${id}: link the class diagram source as ](${classDiagramPath(id, 'puml')})`);
     }
 
     for (const row of mappings) {
       const name = clean(row['소유 모델']);
-      const model = localModels.get(name);
+      const model = localModels.get(name) || [...localModels].find(([key]) => bareModelName(key) === bareModelName(name))?.[1];
       const ruleIds = ids(row['규칙'], RULE_ID);
-      const [rule] = ruleIds;
+      const [firstRule] = ruleIds;
+      const rule = firstRule;
       const ruleFailure = aggregateFailure;
-      if (ruleIds.length !== 1 || !rules.includes(rule)) ruleFailure('RULE_UNKNOWN', `${id} needs one approved rule ID per responsibility row`, rule || id);
-      if (ruleOwners.has(rule)) ruleFailure('RULE_OWNER_DUPLICATE', `${rule} has more than one responsibility row`, rule);
-      if (rule) ruleOwners.add(rule);
-      if (!model || !clean(row['규칙']).replace(RULE_ID, '').trim().replace(/^[-–—:]+$/, '') || !/requirements\.md|answers\.json/.test(row['근거'])) {
-        ruleFailure('RULE_RESPONSIBILITY_INCOMPLETE', `${rule || id} needs a declared local owner, the rule text and its approved source`, rule || id);
+      if (!ruleIds.length) ruleFailure('RULE_UNKNOWN', `${id} needs an approved rule ID in each responsibility row`, id);
+      for (const ruleId of ruleIds) {
+        if (!rules.includes(ruleId)) ruleFailure('RULE_UNKNOWN', `${ruleId} is not an approved rule`, ruleId);
+        if (ruleOwners.has(ruleId)) ruleFailure('RULE_OWNER_DUPLICATE', `${ruleId} has more than one responsibility row`, ruleId);
+        ruleOwners.add(ruleId);
       }
-      if (!model || noBehavior(row['담당 메서드']) || !declaresMethod(model, row['담당 메서드'])) {
+      if (!model || !clean(row['규칙']).replace(RULE_ID, '').trim().replace(/^[-–—:]+$/, '')) {
+        ruleFailure('RULE_RESPONSIBILITY_INCOMPLETE', `${rule || id} needs a declared local owner and the rule text`, rule || id);
+      }
+      if (isBlank(row['근거']) || !/requirements\.md|answers\.json/.test(row['근거'])) note('RULE_SOURCE', `${rule || id}: cite the approved source (requirements.md or answers.json) in 근거`);
+      if (!model || noBehavior(row['담당 메서드']) || !declaresAnyMethod(model, row['담당 메서드'])) {
         ruleFailure('RULE_METHOD_UNKNOWN', `${rule || id} must name a method declared by ${name || 'its model'}`, rule || id);
       }
     }
 
     for (const row of interfaces) {
-      const name = clean(row['인터페이스']);
+      const name = plainKey(row['인터페이스']);
       if (ports.has(name) || ['인터페이스', '시그니처', '소유 위치', '사용 메서드', '실패 계약'].some((column) => noBehavior(row[column]))) serviceFailure('INTERFACE_INCOMPLETE', `${id} needs a distinct interface with signature, ownership, consumers and a failure contract`, name || id);
       ports.set(name, row);
     }
@@ -226,8 +248,10 @@ function checkContextDesign(requirements, contexts, items = null) {
     for (const row of application) {
       const [as] = ids(row.AS, AS_ID);
       const items = parseBizList(row['업무']).ids;
-      if (clean(row.AS) !== as || appIds.has(as) || !methodSignature.test(clean(row['메서드'])) || noBehavior(row['호출 순서']) || !items.length) {
+      if (!as || appIds.has(as) || isBlank(row['메서드']) || noBehavior(row['호출 순서']) || !items.length) {
         serviceFailure('APPLICATION_METHOD_INCOMPLETE', `${id} needs a unique AS ID, method, BIZ and composed calls`, as || id);
+      } else if (clean(row.AS) !== as || !methodSignature.test(clean(row['메서드']))) {
+        note('APPLICATION_METHOD_SHAPE', `${as}: write the AS cell as the bare id and the method as \`name(inputs) → result\``);
       }
       appIds.add(as);
       for (const item of items) {
@@ -235,12 +259,16 @@ function checkContextDesign(requirements, contexts, items = null) {
         else covered.add(item);
       }
       const transaction = clean(row['트랜잭션 경계']);
-      if (!/^없음\s*[—–-]\s*\S/.test(transaction) && !linesOf(row['트랜잭션 경계']).every((line) => {
+      const noTransaction = /^(해당 )?없음/.test(transaction);
+      const reasoned = noTransaction && clean(transaction.replace(/^(해당 )?없음/, '')).replace(/^[\s—–:-]+/, '') !== '';
+      const writes = (line) => [...localAggregates].some((aggregate) => aggregate && line.includes(aggregate));
+      if (isBlank(transaction) || (noTransaction ? !reasoned : !linesOf(row['트랜잭션 경계']).every(writes))) serviceFailure('TRANSACTION_INCOMPLETE', `${as} needs one local write Aggregate, begin, commit and rollback for each transaction, or a reason for no transaction`, as);
+      else if (noTransaction ? !/^없음\s*[—–-]\s*\S/.test(transaction) : !linesOf(row['트랜잭션 경계']).every((line) => {
         const [, written, steps] = /^T\d+:\s*(.+?)\s+[—–-]\s+(.+)$/.exec(line) || [];
         return localAggregates.has(written) && /시작.+커밋.+롤백/.test(steps);
-      })) serviceFailure('TRANSACTION_INCOMPLETE', `${as} needs one local write Aggregate, begin, commit and rollback for each transaction, or a reason for no transaction`, as);
+      })) note('TRANSACTION_SHAPE', `${as}: write each transaction as \`T<n>: <Aggregate> — 시작 … 커밋 … 롤백\``);
       if (isBlank(row['사용 인터페이스'])) serviceFailure('INTERFACE_USAGE_MISSING', `${as} must list its interfaces or state why none is needed`, as);
-      for (const name of names(row['사용 인터페이스']).filter((item) => !noBehavior(item))) {
+      for (const name of names(row['사용 인터페이스']).filter((item) => !noBehavior(item)).map(plainKey)) {
         if (!ports.has(name) || !ids(ports.get(name)['사용 메서드'], AS_ID).includes(as)) serviceFailure('INTERFACE_UNDECLARED', `${as} uses ${name} without a matching local interface contract`, as);
         if (!usedPorts.has(name)) usedPorts.set(name, new Set());
         usedPorts.get(name).add(as);
@@ -259,9 +287,9 @@ function checkContextDesign(requirements, contexts, items = null) {
   return errors;
 }
 
-export function checkTacticalDesign({ requirements, tacticalDesign, bizItems = null }) {
+export function checkTacticalDesign({ requirements, tacticalDesign, bizItems = null, notes = [] }) {
   const contexts = readContextDesign(tacticalDesign);
-  if (contexts) return result(checkContextDesign(requirements, contexts, bizItems));
+  if (contexts) return result(checkContextDesign(requirements, contexts, bizItems, notes));
   const errors = [];
   let owner = stageOfSection(1);
   const fail = (code, message, id) => errors.push({ code, message, ...(id ? { id } : {}), owner_stage: owner });
@@ -414,7 +442,9 @@ export async function checkWorkspaceTacticalDesign({ root, planSetId, stage = FI
     if (Object.keys(sections(tacticalDesign.text)).length || !/^## 2\. 업무\s*$/m.test(requirements.text)) return { ok: true, skipped: true, errors: [] };
     return result([{ code: 'CONTEXT_DESIGN_FORMAT_MISSING', message: `${TACTICAL_DESIGN_DOCUMENT} must use the Context component template and its marker`, owner_stage: canonicalStageId(WORKTREE_STAGE.DOMAIN_MODEL) }]);
   }
-  const { errors } = checkTacticalDesign({ requirements: requirements.text, tacticalDesign: tacticalDesign.text, bizItems: readBizItems(root, planSetId, { markdown: requirements.text }) });
+  const notes = [];
+  const { errors } = checkTacticalDesign({ requirements: requirements.text, tacticalDesign: tacticalDesign.text, bizItems: readBizItems(root, planSetId, { markdown: requirements.text }), notes });
+  recordFormatNotes(root, draftExecutionId, notes.map((item) => ({ ...item, path: tacticalDesign.path })));
   const diagrams = stage === WORKTREE_STAGE.AGGREGATE_DESIGN || stage === FINAL_TACTICAL_STAGE ? (contexts || []).filter(needsClassDiagram) : [];
   for (const context of diagrams) {
     const source = await document(classDiagramPath(context.id, 'puml'));
@@ -454,6 +484,8 @@ export function checkRuleCoverage({ requirements, contexts, coverage }) {
   const found = new Map();
   const report = (code, rule, detail = rule) => found.set(code, [...(found.get(code) || []), { rule, detail }]);
   const seen = new Set();
+  // result.rule_coverage copies the document's 규칙 책임 rows: a rule that has a row there is covered by that row.
+  const documented = new Set(contexts.flatMap((context) => (context.rules ?? []).flatMap((row) => ids(row['규칙'], RULE_ID))));
   for (const entry of Array.isArray(coverage) ? coverage : []) {
     const rule = clean(entry?.rule_id);
     if (!approved.includes(rule)) { report('RULE_COVERAGE_RULE_UNKNOWN', rule || '(empty)'); continue; }
@@ -463,12 +495,13 @@ export function checkRuleCoverage({ requirements, contexts, coverage }) {
     if (!context) { report('RULE_COVERAGE_CONTEXT_UNKNOWN', rule, `${rule} → ${clean(entry.context)}`); continue; }
     const model = context.models.find((row) => clean(row['모델']) === clean(entry.model))
       || context.models.find((row) => bareModelName(row['모델']) === bareModelName(entry.model));
+    if (documented.has(rule)) continue;
     if (!model) { report('RULE_COVERAGE_MODEL_UNKNOWN', rule, `${rule} → ${context.id}/${clean(entry.model)}`); continue; }
     if (noBehavior(entry.method) || !declaresMethod(model, entry.method)) {
       report('RULE_COVERAGE_METHOD_UNKNOWN', rule, `${rule} → ${context.id}/${clean(entry.model)}.${methodName(entry.method)}`);
     }
   }
-  for (const rule of approved) if (!seen.has(rule)) report('RULE_COVERAGE_MISSING', rule);
+  for (const rule of approved) if (!seen.has(rule) && !documented.has(rule)) report('RULE_COVERAGE_MISSING', rule);
   return [...found].map(([code, items]) => ({
     code, id: unique(items.map((item) => item.rule)).join(', '), owner_stage: canonicalStageId(WORKTREE_STAGE.DOMAIN_MODEL),
     message: `${RULE_COVERAGE_MESSAGES[code]}: ${unique(items.map((item) => item.detail)).join(', ')}`,

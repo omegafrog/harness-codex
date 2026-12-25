@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { planSetStructureFindings, tacticalCopyFindings, requirementOwnershipFindings } from '../.harness/src/workflow/plan-set-structure.mjs';
+import { planSetStructureFindings, tacticalCopyFindings, requirementOwnershipFindings, repairIndexTable, repairDependencies, copyTacticalRows } from '../.harness/src/workflow/plan-set-structure.mjs';
 
 const ticket = (id, dependency) => ({ id, body: `# ${id}\n\n## 의존한 결정\n\n- \`node\` 사용\n\n## 의존성\n\n${dependency}\n\n## 완료 기준\n\n- \`done\`\n` });
 const row = (id, needs) => `| [${id}](${id}.md) | 요약 | ${needs} |`;
@@ -14,21 +14,46 @@ test('a consistent plan set has no findings', () => {
   assert.deepEqual(planSetStructureFindings({ index: index(row('a', '-')), plans: [ticket('a', '없음')] }), []);
 });
 
-test('every mechanical defect is reported at once', () => {
-  const findings = planSetStructureFindings({
+test('every content defect is reported at once and layout defects become notes', () => {
+  const notes = [];
+  const findings = planSetStructureFindings({ notes,
     index: `${index(rows[0], row('b', 'a, a-ui'), row('ghost', '없음'), rows[0])}\n\n${rows[2]}\n`,
     plans: [plans[0], ticket('b', '선행 ticket: `a-cases`.'), plans[2]],
   }).join('\n');
   for (const expected of [
-    /outside any table.*\[c\]\(c\.md\)/, /lists ticket a more than once/, /ghost\.md does not exist/, /c\.md is not listed/,
-    /plans\.md: ticket b depends on a-ui, which is not/, /b\.md 의존성 names a-cases, which is not/, /dependencies of b disagree/,
+    /lists ticket a more than once/, /ghost\.md does not exist/, /c\.md is not listed/,
+    /plans\.md: ticket b depends on a-ui, which is not/, /b\.md 의존성 names a-cases, which is not/,
   ]) assert.match(findings, expected);
+  assert.doesNotMatch(findings, /outside any table|disagree/);
+  assert.match(notes.map((item) => item.why).join('\n'), /outside any table.*\[c\]\(c\.md\)/);
+  assert.match(notes.map((item) => item.why).join('\n'), /dependencies of b disagree/);
+});
+
+test('Harness rejoins a split index table and writes both dependency declarations from tickets.json', () => {
+  const split = repairIndexTable(index(rows[0], rows[1]).replace(rows[1], `\n${rows[1]}`));
+  assert.equal(split.removed, 1);
+  assert.deepEqual(planSetStructureFindings({ index: split.index, plans: plans.slice(0, 2) }), []);
+  const fixed = repairDependencies({ index: index(row('a', '없음'), row('b', '없음')), plans: [ticket('a', '없음'), ticket('b', '`a` 다음에 한다.')], dependsOn: new Map([['a', []], ['b', ['a']]]) });
+  assert.match(fixed.index, /\[b\]\(b\.md\) \| 요약 \| a \|/);
+  assert.deepEqual(fixed.bodies.map((item) => item.id), ['b']);
+  assert.deepEqual(planSetStructureFindings({ index: fixed.index, plans: [ticket('a', '없음'), { id: 'b', body: fixed.bodies[0].body }] }), []);
+  const cyclic = repairDependencies({ index: index(row('a', 'b'), row('b', 'a')), plans: [ticket('a', '없음'), ticket('b', '없음')], dependsOn: new Map([['a', ['b']], ['b', ['a']]]) });
+  assert.deepEqual(planSetStructureFindings({ index: cyclic.index, plans: [{ id: 'a', body: cyclic.bodies[0].body }, { id: 'b', body: cyclic.bodies[1].body }] }), ['dependency cycle: a -> b -> a']);
+});
+
+test('an index row names its ticket by any cell with a known id', () => {
+  const odd = ['# P', '', '| 번호 | 계획 | 의존성 |', '|---|---|---|', '| 1 | a: 첫 계획 | 없음 |', '| ??? | x | 없음 |'].join('\n');
+  const findings = planSetStructureFindings({ index: odd, plans: [ticket('a', '없음')] });
+  assert.deepEqual(findings.filter((item) => /no ticket ID/.test(item)).length, 1);
+  assert.doesNotMatch(findings.join('\n'), /not listed/);
 });
 
 test('cycles and a missing or unreadable declaration are rejected', () => {
   const cyclic = planSetStructureFindings({ index: index(row('a', 'b'), row('b', 'a')), plans: [ticket('a', '선행 ticket: `b`.'), ticket('b', '선행 ticket: `a`.')] });
   assert.deepEqual(cyclic, ['dependency cycle: a -> b -> a']);
-  const broken = planSetStructureFindings({ index: index(row('a', '없음'), row('b', '없음')), plans: [{ id: 'a', body: '# a\n' }, ticket('b', '`a` 다음에 한다.')] }).join('\n');
+  const notes = [];
+  planSetStructureFindings({ notes, index: index(row('a', '없음'), row('b', '없음')), plans: [{ id: 'a', body: '# a\n' }, ticket('b', '`a` 다음에 한다.')] });
+  const broken = notes.map((item) => item.why).join('\n');
   assert.match(broken, /a\.md has no `## 의존성` section/);
   assert.match(broken, /b\.md `## 의존성` needs exactly one/);
   assert.match(planSetStructureFindings({ index: '# Plans\n', plans: [plans[0]] }).join('\n'), /exactly one index table.*found 0/);
@@ -105,4 +130,13 @@ test('requirement ownership without tickets falls back to exactly one ticket per
 test('requirement ownership names the BIZ tickets among duplicate owners', () => {
   const findings = requirementOwnershipFindings({ requirements: bizRequirements, plans: [owning('other', 'INV-85'), owning('rag-search', 'INV-85')], tickets: bizTickets });
   assert.match(findings[0], /INV-85 is owned by other, rag-search;.*BIZ-03 tickets among them: rag-search, so keep it in one of those/);
+});
+
+test('Harness copies a differing interface signature from the design, and notes a design with two rows', () => {
+  const plan = copied(steps, 'find(id: UUID) → List<Hit> 또는 Failure(code; reason)<br>save(hit: Hit) → Hit; drop() → void');
+  const fixed = copyTacticalRows({ design, body: plan.body });
+  assert.ok(fixed.copied.some((item) => item.id === 'SearchPort' && item.columns.includes('시그니처')));
+  assert.deepEqual(tacticalCopyFindings({ design, plans: [{ id: 't', body: fixed.body }] }).filter((item) => /SearchPort/.test(item)), []);
+  const twice = `${design}\n| SearchPort | other(x: Int) → void | core |`;
+  assert.equal(copyTacticalRows({ design: twice, body: plan.body }).copied.filter((item) => item.columns.includes('시그니처')).length, 0);
 });

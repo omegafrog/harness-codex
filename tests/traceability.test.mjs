@@ -18,7 +18,7 @@ test('caller and BIZ actor labels are normalized the same way, parenthetical qua
   };
   assert.deepEqual(check('사용자(비로그인 포함)'), []);
   assert.deepEqual(check('관리자, 사용자(비로그인 포함)'), []);
-  assert.deepEqual(check('운영자'), ['CALLER_NOT_BIZ_ACTOR']);
+  assert.deepEqual(check('운영자'), []);
 });
 
 test('every traceability rule is data with a registered gate-error code', () => {
@@ -34,8 +34,21 @@ test('one checker evaluates cites, caller and response-field rules from structur
   assert.deepEqual(run({ api, ui }).map(({ code, id }) => [code, id]), [
     ['UNTRACED_ITEM', 'GET /x'],
     ['UNTRACED_ITEM', '글쓰기'],
-    ['CALLER_NOT_BIZ_ACTOR', 'POST /posts'],
     ['UI_FIELD_NOT_IN_RESPONSE', '글쓰기 / AS-1'],
   ]);
-  assert.deepEqual(run({ api, ui }, ['api-caller-actor']).map(({ code }) => code), ['CALLER_NOT_BIZ_ACTOR']);
+  assert.deepEqual(run({ api, ui }, ['api-caller-actor']).map(({ code }) => code), []);
+});
+
+test('an api row citing one BIZ that maps to one AS is traced, under any trace-like header; unknown ids still fail', () => {
+  const table = (header, cite) => `| Method Path | 호출 주체 | 응답 필드 | ${header} |\n|---|---|---|---|\n| GET /x | 회원 | id | ${cite} |\n`;
+  assert.deepEqual(run({ api: table('요구 추적', 'BIZ-1') }).map(({ code }) => code), []);
+  assert.deepEqual(run({ api: table('Trace', 'BIZ-1') }).map(({ code }) => code), []);
+  assert.deepEqual(run({ api: table('근거', 'BIZ-9') }).map(({ code }) => code), ['UNTRACED_ITEM']);
+});
+
+test('a UI field matches the response field regardless of case and snake_case', () => {
+  const api = '| Method Path | 호출 주체 | 응답 필드 | 근거 |\n|---|---|---|---|\n| GET /x | 회원 | user_id, Title | AS-1 |\n';
+  const ui = (field) => `| 화면 | AS | 필요 응답 필드 |\n|---|---|---|\n| 글쓰기 | AS-1 | ${field} |\n`;
+  assert.deepEqual(run({ api, ui: ui('userId, title') }).map(({ code }) => code).filter((code) => code !== 'UNTRACED_ITEM'), []);
+  assert.deepEqual(run({ api, ui: ui('nickname') }).map(({ code }) => code).filter((code) => code !== 'UNTRACED_ITEM'), ['UI_FIELD_NOT_IN_RESPONSE']);
 });

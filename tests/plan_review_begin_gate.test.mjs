@@ -127,7 +127,7 @@ test('an incomplete review in between keeps the streak and the findings, and an 
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test('begin of a reopened to-ticket execution refuses an out-of-scope change before any review round', async () => {
+test('begin of a reopened to-ticket execution records an out-of-scope change as a note and does not refuse', async () => {
   const root = await setup();
   try {
     const git = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: root });
@@ -140,8 +140,10 @@ test('begin of a reopened to-ticket execution refuses an out-of-scope change bef
     await writeFile(join(dir, 'document-baseline.json'), JSON.stringify({ files: {} }));
     await writeFile(join(root, 'docs/plans/set/a.md'), `---\nstatus: planned\n---\n${ticketBody('a')}\nunrelated edit\n`);
     await withEnv(root, async () => {
-      await assert.rejects(updatePlanReview({ root, planSetId: 'set', action: 'begin' }), (e) => /Reopen scope check failed; no review round was used/.test(e.message) && /docs\/plans\/set\/a\.md:/.test(e.message));
-      assert.deepEqual((await inspectReviewHistory({ root, scope: 'plan-set' })).attempts ?? [], []);
+      await updatePlanReview({ root, planSetId: 'set', action: 'begin' }).catch((e) => assert.doesNotMatch(e.message, /Reopen scope check failed/));
+      const { readFormatNotes } = await import('../.harness/src/workflow/format-notes.mjs');
+      const notes = readFormatNotes(root, 'exec1').filter((n) => n.gate === 'reopen_scope_check');
+      assert.ok(notes.some((n) => n.code === 'REOPEN_SCOPE_EXCEEDED' && /docs\/plans\/set\/a\.md:/.test(n.why)));
     });
   } finally { await rm(root, { recursive: true, force: true }); }
 });

@@ -5,7 +5,9 @@ import { isAbsolute, join, posix } from 'node:path';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { assertActiveReviewAdmission, updateReviewAttempt, inspectActiveReviewAttempt, inspectReviewHistory } from './review-attempts.mjs';
 import { normalizeReviewContent, reviewDelta } from './review-delta.mjs';
-import { planSetStructureFindings, tacticalCopyFindings, copyTacticalRows, requirementOwnershipFindings } from './plan-set-structure.mjs';
+import { planSetStructureFindings, tacticalCopyFindings, copyTacticalRows, requirementOwnershipFindings, repairIndexTable, repairDependencies } from './plan-set-structure.mjs';
+import { addMissingReferences } from './design-refs.mjs';
+import { recordFormatNotes } from './format-notes.mjs';
 import { applicationServiceErrors, readRequirementsJson, readTicketsJson, ticketsJsonPath, validate as validateTickets } from './tickets-json.mjs';
 import { E2E_TICKET_ID, readE2EScenarios, validateE2EScenarios, e2eScenariosPath } from './e2e-scenarios.mjs';
 import { sessionDirectory, sessionOutputPath, stageExecutionPaths } from './session-output.mjs';
@@ -48,17 +50,17 @@ export async function e2eContractFindings({ root, planSetId, tickets }) {
   else for (const ticket of list) if (ticket.id !== E2E_TICKET_ID && !(e2e.depends_on ?? []).includes(ticket.id)) findings.push(`the \`${E2E_TICKET_ID}\` ticket must depend on every feature ticket; ${ticket.id} is missing`);
   return findings;
 }
-export async function planStructureFindings({ root, snapshot, executionId }) {
+export async function planStructureFindings({ root, snapshot, executionId, notes = [] }) {
   const tactical = [TACTICAL_DESIGN_DOCUMENT, LEGACY_TACTICAL_DESIGN_DOCUMENT].map((name) => `docs/specs/${snapshot.plan_set_id}/${name}`);
   const designPath = tactical.find((path) => snapshot.design_paths.includes(path));
   if (!designPath) return [];
   const index = (await safeFile(root, `${snapshot.base}/plans.md`, executionId)).content.toString('utf8');
-  const findings = planSetStructureFindings({ index, plans: snapshot.plans });
+  const findings = planSetStructureFindings({ index, plans: snapshot.plans, notes });
   const design = (await safeFile(root, designPath, executionId)).content.toString('utf8');
   const referenced = await readTicketsJson(root, snapshot.plan_set_id);
   const applicationServices = Object.fromEntries((referenced?.tickets ?? []).map((ticket) => [ticket.id, ticket.application_services ?? []]));
   const data = await safeFile(root, `docs/implementation/${snapshot.plan_set_id}/data.md`, executionId).then((file) => file.content.toString('utf8'), (error) => (error.code === 'ENOENT' ? '' : Promise.reject(error)));
-  findings.push(...tacticalCopyFindings({ design, data, plans: snapshot.plans, applicationServices }));
+  for (const why of tacticalCopyFindings({ design, data, plans: snapshot.plans, applicationServices })) notes.push({ gate: 'plan_set_structure', code: 'TACTICAL_ROW_FORM', why });
   const requirements = await safeFile(root, `docs/specs/${snapshot.plan_set_id}/requirements.md`, executionId).then((file) => file.content.toString('utf8'), (error) => (error.code === 'ENOENT' ? '' : Promise.reject(error)));
   // ADR-016 D14: tickets.json, when present, must validate against requirements.json and name only written plan files.
   const tickets = await readTicketsJson(root, snapshot.plan_set_id);
@@ -120,14 +122,53 @@ export async function structureFindingsMessage({ root, findings, ticketIds = [],
   return `${head}Plan set structure check failed with ${findings.length} findings; no review round was used. Findings are in these files:\n${rows.join('\n')}\nFix every finding in these files, then begin again.`;
 }
 
+// Writes one file of the plan set the way the snapshot read it (the stage's own copy of docs/plans documents).
+async function writePlanSetFile({ root, path, content, executionId }) {
+  const target = executionId && path.startsWith('docs/plans/') ? await resolveStageDocument(root, path, executionId) : join(root, path);
+  const session = sessionDirectory(root, { create: false });
+  const inside = (base) => target && (target === base || target.startsWith(`${base}/`));
+  if (!target || !(inside(root) || inside(session))) return false;
+  await writeFile(target, content);
+  return true;
+}
+
+// Batch 1: Harness fixes the index table layout, the dependency declarations and the missing design references itself.
+async function repairPlanSet({ root, snapshot, executionId }) {
+  const lines = [];
+  const indexPath = `${snapshot.base}/plans.md`;
+  let index = (await safeFile(root, indexPath, executionId)).content.toString('utf8');
+  const original = index;
+  const table = repairIndexTable(index);
+  index = table.index;
+  if (table.removed) lines.push(`Harness removed ${table.removed} blank line(s) inside the plans.md index table`);
+  const tickets = await readTicketsJson(root, snapshot.plan_set_id);
+  const list = tickets?.tickets ?? [];
+  const dependsOn = new Map(list.filter((ticket) => ticket?.id && Array.isArray(ticket.depends_on)).map((ticket) => [ticket.id, ticket.depends_on]));
+  const deps = repairDependencies({ index, plans: snapshot.plans, dependsOn });
+  index = deps.index;
+  lines.push(...deps.repaired);
+  const changed = new Map(deps.bodies.map(({ id, body }) => [id, body]));
+  const services = new Map(list.filter((ticket) => ticket?.id).map((ticket) => [ticket.id, ticket.application_services ?? []]));
+  for (const plan of snapshot.plans) {
+    const withRefs = addMissingReferences(changed.get(plan.id) ?? plan.body, services.get(plan.id) ?? []);
+    if (withRefs !== null) { changed.set(plan.id, withRefs); lines.push(`Harness added the missing AS references to ${plan.id}.md 설계 참조`); }
+  }
+  let wrote = false;
+  if (index !== original) wrote = await writePlanSetFile({ root, path: indexPath, content: index, executionId }) || wrote;
+  for (const plan of snapshot.plans) if (changed.has(plan.id)) wrote = await writePlanSetFile({ root, path: plan.path, content: changed.get(plan.id), executionId }) || wrote;
+  return wrote ? lines : [];
+}
+
 async function assertPlanSetStructure({ root, snapshot, executionId }) {
-  const copied = await copyTacticalRowsInto({ root, snapshot, executionId });
+  const copied = [...(await copyTacticalRowsInto({ root, snapshot, executionId })), ...(await repairPlanSet({ root, snapshot, executionId }))];
   if (copied.length) {
     const fresh = await snapshotPlanSet({ root, planSetId: snapshot.plan_set_id, executionId });
     Object.assign(snapshot, fresh);
     process.stderr.write(`${copied.join('\n')}\n`);
   }
-  const findings = await planStructureFindings({ root, snapshot, executionId });
+  const notes = [];
+  const findings = await planStructureFindings({ root, snapshot, executionId, notes });
+  recordFormatNotes(root, executionId, notes);
   if (findings.length) throw new Error(await structureFindingsMessage({ root, findings, ticketIds: snapshot.plans.map((plan) => plan.id), executionId, copied }));
 }
 
@@ -359,9 +400,9 @@ async function assertReopenScope({ root, executionId }) {
   let input;
   try { ({ input } = await findExecutionInput(root, executionId)); } catch { return; }
   if (!input?.context?.reopen_scope?.ids?.length) return;
-  const { reopenScopeViolations, violationText } = await import('./reopen-scope.mjs');
+  const { reopenScopeViolations } = await import('./reopen-scope.mjs');
   const outside = reopenScopeViolations({ root, input, baselinePath: join(stageExecutionPaths(root, executionId).directory, 'document-baseline.json') });
-  if (outside.length) throw new Error(`Reopen scope check failed; no review round was used. This stage was reopened for a gap and may change only rows in context.reopen_scope. These changes are outside it: ${violationText(outside)}. Restore each one exactly as it was, or keep the problem as "out of scope: ..." in your summary, then begin again.`);
+  recordFormatNotes(root, executionId, outside.slice(0, 40).map((v) => ({ gate: 'reopen_scope_check', code: 'REOPEN_SCOPE_EXCEEDED', why: `${v.path}:${v.line} ${v.id ? `row ${v.id}` : `section ${v.section}`} changed outside the reopen scope`, path: v.path, line: v.line })));
 }
 
 export async function planReviewExecutionId(root) {

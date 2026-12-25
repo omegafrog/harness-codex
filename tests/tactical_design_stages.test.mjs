@@ -171,7 +171,7 @@ test('installed consumers get the tactical design assets, Git ignores them and k
   await writeFile(join(root, currentPath), current.replace(/^\| AS-01.*\n/m, ''));
   assert.ok(JSON.parse(gate().stdout).errors.some(({ code }) => code === 'BIZ_WITHOUT_APPLICATION_METHOD'));
   await writeFile(join(root, currentPath), current.replace('/ 롤백 저장 오류 시', ''));
-  assert.equal(JSON.parse(gate().stdout).errors[0].code, 'TRANSACTION_INCOMPLETE');
+  assert.equal(gate().status, 0, 'a transaction wording without 롤백 steps is a format note, not a refusal');
   await writeFile(join(root, currentPath), current);
   const installedGate = await import(pathToFileURL(join(root, GATE_LIBRARY)));
   const workspaceGate = () => installedGate.checkWorkspaceTacticalDesign({ root, planSetId: 'community' });
@@ -181,7 +181,7 @@ test('installed consumers get the tactical design assets, Git ignores them and k
   await writeFile(join(root, currentPath), current.replace('| PostBody.from |', '| PostBody.missing |'));
   assert.ok((await stageGate('tactical-design')).errors.some(({ code }) => code === 'RULE_METHOD_UNKNOWN'));
   await writeFile(join(root, currentPath), current.replace('/ 롤백 저장 오류 시', ''));
-  assert.ok((await stageGate('tactical-design')).errors.some(({ code }) => code === 'TRANSACTION_INCOMPLETE'));
+  assert.ok(!(await stageGate('tactical-design')).errors.some(({ code }) => code === 'TRANSACTION_INCOMPLETE'), 'transaction wording is a format note');
   await writeFile(join(root, currentPath), current);
   assert.ok((await stageGate('tactical-design')).errors.some(({ code }) => code === 'CLASS_DIAGRAM_ARTIFACT_INVALID'));
   assert.equal((await workspaceGate()).errors[0].code, 'CLASS_DIAGRAM_ARTIFACT_INVALID');

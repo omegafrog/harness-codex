@@ -233,9 +233,18 @@ export function foreignTicketPaths(root, planSetId, assigned, completedIds, requ
 
 // Batch gate shared by `receive` (the worker can still repair) and `finish`: completed_plan_ids and commit_request must name
 // the same integrated work. Returns { gate, errors, instruction } or null.
+export function normalizePlanId(id, planIds) {
+  if (typeof id !== 'string' || planIds.includes(id)) return id;
+  const bare = id.trim().replace(/^.*[\\/]/, '').replace(/\.md$/i, '').replace(/[`'"]/g, '');
+  return planIds.find((plan) => plan === bare) || planIds.find((plan) => plan.toLowerCase() === bare.toLowerCase()) || id;
+}
+
 export function ticketBatchRejection({ root, input, raw, decisions = null }) {
   const planIds = input.context.plan_ids, planSetId = input.context.plan_set_id;
-  const done = raw.result?.completed_plan_ids || [], paths = raw.result?.commit_request?.paths;
+  const paths = raw.result?.commit_request?.paths;
+  // Spelling of a plan id (case, `.md` suffix, path prefix) is Harness's to fix; an id matching no plan stays refused.
+  if (Array.isArray(raw.result?.completed_plan_ids)) raw.result.completed_plan_ids = raw.result.completed_plan_ids.map((id) => normalizePlanId(id, planIds));
+  const done = raw.result?.completed_plan_ids || [];
   const reject = (code, message, instruction) => ({ gate: 'ticket_batch_check', errors: [{ code, message }], ...(instruction ? { instruction } : {}) });
   if ((!done.length && !raw.result?.deferred_tickets?.length) || done.some((plan) => !planIds.includes(plan))) return reject('COMPLETED_PLAN_IDS_INVALID', `result.completed_plan_ids must list the integrated tickets out of ${planIds.join(', ')}`);
   let uncommitted = uncommittedBatchPlans(root, planSetId, done, paths);
