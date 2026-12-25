@@ -141,3 +141,24 @@ test('delta file over budget keeps whole sections in order and lists the rest', 
   assert.ok(Buffer.byteLength(delta) <= 400 * 1024 + 1024);
   assert.match(delta, /not shown: .*One.*; read them in the document/s);
 });
+
+test('a long table row with one changed cell is one ~ line with only that change', async () => {
+  const filler = (n) => Array.from({ length: n }, (_, i) => `word${i}`).join(' ');
+  const row = (v) => `| AS-9 | ${filler(60)} | ${filler(30)} ${v} ${filler(30)} | ${filler(40)} |`;
+  const doc = (v) => `## Sec\n${row(v)}\n| short | old |\n`.replace('| old |', `| ${v} |`) + `${v === 'old' ? 'gone line' : 'new line'}\n`;
+  const { dir, base } = repo(doc('old'));
+  writeFileSync(join(dir, spec), doc('new'));
+  git(dir, 'commit', '-qam', 'cell');
+  await designChangeNote({ root: dir, planSetId: 'ps', sinceSha: base, executionId: 'x-3' });
+  const delta = readFileSync(join(dir, '.io/runtime/executions/x-3/upstream-delta.md'), 'utf8');
+  const line = delta.split('\n').find((l) => l.startsWith('~ '));
+  assert.ok(line.startsWith('~ AS-9: c3: '));
+  assert.match(line, /\[-old-\] \{\+new\+\}/);
+  assert.ok(line.length < 200);
+  assert.ok(!delta.includes('word10 word11'));
+  assert.match(delta, /- \| short \| old \|/);
+  assert.match(delta, /\+ \| short \| new \|/);
+  assert.match(delta, /- gone line/);
+  assert.match(delta, /\+ new line/);
+  assert.match(delta, /"~ <row key>: "/);
+});

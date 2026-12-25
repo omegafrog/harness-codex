@@ -41,8 +41,130 @@ function patchPath(header, prefix) {
 
 const clip = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
+const LONG_LINE = 300;
+const CONTEXT_WORDS = 3;
+const PAIR_MIN_OVERLAP = 0.5;
+const PAIR_BUDGET = 250000;
+const CELL_SPLIT = /(?<!\\)\|/;
+const words = (text) => text.split(/\s+/).filter(Boolean);
+
+function tableCells(line) {
+  const text = line.trim();
+  if (!text.startsWith('|')) return null;
+  return text.replace(/^\|/, '').replace(/\|$/, '').split(CELL_SPLIT).map((cell) => cell.trim());
+}
+
+function overlap(a, b) {
+  const counts = new Map();
+  for (const w of a) counts.set(w, (counts.get(w) ?? 0) + 1);
+  let common = 0;
+  for (const w of b) { const n = counts.get(w); if (n) { common++; counts.set(w, n - 1); } }
+  return common / Math.max(a.length, b.length, 1);
+}
+
+// Word diff as [kind, word] ops (kind: '=', '-', '+'); LCS over the span between the common prefix and suffix.
+function wordOps(a, b) {
+  let lo = 0;
+  while (lo < a.length && lo < b.length && a[lo] === b[lo]) lo++;
+  let ea = a.length, eb = b.length;
+  while (ea > lo && eb > lo && a[ea - 1] === b[eb - 1]) { ea--; eb--; }
+  const midA = a.slice(lo, ea), midB = b.slice(lo, eb);
+  const ops = a.slice(0, lo).map((w) => ['=', w]);
+  if (midA.length * midB.length > 4_000_000) {
+    ops.push(...midA.map((w) => ['-', w]), ...midB.map((w) => ['+', w]));
+  } else {
+    const width = midB.length + 1;
+    const table = new Uint32Array((midA.length + 1) * width);
+    for (let i = midA.length - 1; i >= 0; i--) {
+      for (let j = midB.length - 1; j >= 0; j--) {
+        table[i * width + j] = midA[i] === midB[j] ? table[(i + 1) * width + j + 1] + 1 : Math.max(table[(i + 1) * width + j], table[i * width + j + 1]);
+      }
+    }
+    let i = 0, j = 0;
+    while (i < midA.length || j < midB.length) {
+      if (i < midA.length && j < midB.length && midA[i] === midB[j]) { ops.push(['=', midA[i]]); i++; j++; }
+      else if (i < midA.length && (j === midB.length || table[(i + 1) * width + j] >= table[i * width + j + 1])) ops.push(['-', midA[i++]]);
+      else ops.push(['+', midB[j++]]);
+    }
+  }
+  ops.push(...a.slice(ea).map((w) => ['=', w]));
+  return ops;
+}
+
+// Compact inline form: [-old words-]{+new words+} with a few unchanged words around each change.
+function inlineDiff(a, b) {
+  const ops = wordOps(a, b);
+  if (!ops.some(([kind]) => kind !== '=')) return '';
+  const keep = new Array(ops.length).fill(false);
+  ops.forEach(([kind], index) => {
+    if (kind === '=') return;
+    for (let k = Math.max(0, index - CONTEXT_WORDS); k <= Math.min(ops.length - 1, index + CONTEXT_WORDS); k++) keep[k] = true;
+  });
+  const parts = [];
+  let index = 0;
+  while (index < ops.length) {
+    if (!keep[index]) { if (parts.length && parts.at(-1) !== '…') parts.push('…'); while (index < ops.length && !keep[index]) index++; continue; }
+    if (ops[index][0] === '=') { parts.push(ops[index++][1]); continue; }
+    const kind = ops[index][0];
+    const run = [];
+    while (index < ops.length && ops[index][0] === kind) run.push(ops[index++][1]);
+    parts.push(kind === '-' ? `[-${run.join(' ')}-]` : `{+${run.join(' ')}+}`);
+  }
+  return parts.join(' ');
+}
+
+function changedLine(oldLine, newLine) {
+  const oldCells = tableCells(oldLine), newCells = tableCells(newLine);
+  const key = clip((newCells ?? words(newLine))[0]?.replace(/\s+/g, ' ') ?? '', 80);
+  if (oldCells && newCells && oldCells.length === newCells.length) {
+    const changes = [];
+    oldCells.forEach((cell, index) => {
+      if (cell === newCells[index]) return;
+      changes.push(`c${index + 1}: ${inlineDiff(words(cell), words(newCells[index]))}`);
+    });
+    if (changes.length) return `~ ${key}: ${changes.join(' | ')}`;
+  }
+  const diff = inlineDiff(words(oldLine), words(newLine));
+  return diff ? `~ ${key}: ${diff}` : null;
+}
+
+// Pairs each long removed line with the added line of the same first table cell, else the most similar one.
+function pairLines(removed, added) {
+  const pairs = new Map();
+  const taken = new Set();
+  const longAdded = added.map((line, index) => ({ line, index })).filter((item) => item.line.length > LONG_LINE);
+  const firstCell = (line) => (tableCells(line) ?? [])[0];
+  const byKey = new Map();
+  for (const item of longAdded) { const k = firstCell(item.line); if (k) (byKey.get(k) ?? byKey.set(k, []).get(k)).push(item); }
+  const longRemoved = removed.map((line, index) => ({ line, index })).filter((item) => item.line.length > LONG_LINE);
+  const similar = longRemoved.length * longAdded.length <= PAIR_BUDGET;
+  for (const item of longRemoved) {
+    const tokens = words(item.line);
+    const candidates = (byKey.get(firstCell(item.line)) ?? []).filter((c) => !taken.has(c.index));
+    const pool = candidates.length ? candidates : similar ? longAdded.filter((c) => !taken.has(c.index)) : [];
+    let best = null, bestScore = 0;
+    for (const c of pool) {
+      const score = overlap(tokens, words(c.line));
+      if (score > bestScore) { best = c; bestScore = score; }
+    }
+    if (best && bestScore >= PAIR_MIN_OVERLAP && best.line !== item.line) {
+      const text = changedLine(item.line, best.line);
+      if (text) { pairs.set(item.index, text); taken.add(best.index); }
+    }
+  }
+  return { pairs, taken };
+}
+
+function sectionLines(removed, added) {
+  const { pairs, taken } = pairLines(removed, added);
+  const lines = [];
+  removed.forEach((line, index) => lines.push(pairs.has(index) ? pairs.get(index) : `- ${line}`));
+  added.forEach((line, index) => { if (!taken.has(index)) lines.push(`+ ${line}`); });
+  return lines.join('\n');
+}
+
 function deltaMarkdown(maps, sinceSha) {
-  const head = `# Upstream delta since ${sinceSha.slice(0, 7)}\n\nRemoved lines start with "- ", added lines with "+ ". Grouped by file, then section path.\n`;
+  const head = `# Upstream delta since ${sinceSha.slice(0, 7)}\n\nRemoved lines start with "- ", added lines with "+ ". A long line changed in place (e.g. one table row) is one "~ <row key>: " line that shows only the changed words as [-old-]{+new+} with a few words of context ("…" between distant changes); table rows are diffed per cell and name the cell as c<column number>. Grouped by file, then section path.\n`;
   let size = Buffer.byteLength(head);
   const out = [head];
   const omitted = [];
@@ -50,7 +172,7 @@ function deltaMarkdown(maps, sinceSha) {
     const fileHead = `\n## ${map.path} (${map.status})\n`;
     let opened = false;
     for (const { section, removed, added } of map.sections) {
-      const block = `\nSection: ${section}\n${removed.map((l) => `- ${l}`).join('\n')}${removed.length && added.length ? '\n' : ''}${added.map((l) => `+ ${l}`).join('\n')}\n`;
+      const block = `\nSection: ${section}\n${sectionLines(removed, added)}\n`;
       const bytes = Buffer.byteLength(block) + (opened ? 0 : Buffer.byteLength(fileHead));
       if (omitted.length || size + bytes > MAX_DELTA_BYTES) { omitted.push(`${map.path}: ${section}`); continue; }
       if (!opened) { out.push(fileHead); opened = true; }
