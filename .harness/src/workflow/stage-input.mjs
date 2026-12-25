@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { createdText, implementedTicketFacts, implementedTicketsNote } from './implemented-tickets.mjs';
+import { createdText, implementedTicketFacts, implementedTicketsNote, omittedTicketsNote, scopeImplementedTickets } from './implemented-tickets.mjs';
 import { recheckRequirementsBeforeApproval } from './requirements-document-gate.mjs';
 import { copyFile, lstat, mkdir, readFile, realpath, rename, rm, readdir, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -1108,14 +1108,14 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   else if (['frontend-design-brief', 'frontend-implementation', 'frontend-visual-review'].includes(stageId)) input.context.agent_profile = stage.role;
   if (requirementsApproval?.execution_id && requirementsApproval.answer) input.context.requirements_approval = requirementsApproval;
   if (designApproval?.execution_id && designApproval.answer) input.context.design_approval = designApproval;
+  let implementedFacts = [];
   if (stageId === 'to-ticket') {
     const addendum = readAddendum(root); // runner-owned marker: structured flag instead of parsing feedback text
     if (addendum?.plan_set_id && (!plan_set_id || addendum.plan_set_id === plan_set_id)) input.context.e2e_addendum = { plan_set_id: addendum.plan_set_id, existing_ticket_ids: addendum.existing_ticket_ids, base_ref: addendum.base_ref };
     const designFollowups = await collectDesignFollowups({ root, session: taskSession, state });
     if (designFollowups.length) input.context.design_followups = designFollowups;
     if (plan_set_id) {
-      const tickets = implementedTicketFacts({ root, planSetId: plan_set_id });
-      if (tickets.length) input.context.implemented_tickets = { note: implementedTicketsNote, tickets: tickets.map(({ ticket, commits, created }) => ({ ticket, commits, created: createdText(created) })) };
+      implementedFacts = implementedTicketFacts({ root, planSetId: plan_set_id });
     }
   }
   if (frontendDesignHandoff) input.context.frontend_direction_approval = tacticalUiDirectionRecorded
@@ -1136,6 +1136,11 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   if (reopenPlan?.reopen_scope || staleMark?.reopen_scope) {
     const { mergeScope } = await import('./reopen-scope.mjs');
     input.context.reopen_scope = mergeScope(reopenPlan?.reopen_scope || staleMark.reopen_scope, staleMark ? [...(scopeReported.changed_ids || []), ...(scopeReported.added_ids || [])] : []);
+  }
+  if (implementedFacts.length) {
+    const { tickets, omitted } = scopeImplementedTickets({ root, planSetId: plan_set_id, facts: implementedFacts, scope: input.context.reopen_scope });
+    const note = omitted ? `${implementedTicketsNote} ${omittedTicketsNote(omitted, plan_set_id)}` : implementedTicketsNote;
+    input.context.implemented_tickets = { note, ...(omitted ? { omitted } : {}), ...(tickets.length ? { tickets: tickets.map(({ ticket, commits, created }) => ({ ticket, commits, created: createdText(created) })) } : {}) };
   }
   if (staleMark) {
     input.context.revalidation_mark = staleMark.reopened_for;

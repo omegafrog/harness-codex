@@ -1,7 +1,7 @@
 // Tickets whose code was already implemented earlier in this workflow (commits `tactical-code: <plan set>/<ticket>[,<ticket>]`).
 // After a design reopen the to-ticket writer and the ticket reviewer get the files those commits created, so a rewritten
 // ticket keeps and extends them instead of asking to create them again. Implemented code is never invalidated.
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { tacticalCommits } from './ticket-ledger.mjs';
 
@@ -33,3 +33,22 @@ export function implementedTicketFacts({ root, planSetId, ticketIds = null }) {
 }
 
 export const createdText = (created) => Object.entries(created).map(([folder, names]) => `${folder}{${names.join(', ')}}`).join('; ');
+
+const esc = (v) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const word = (n) => new RegExp(`(?<![A-Za-z0-9_-])${esc(n)}(?![A-Za-z0-9_-])`);
+
+// With a reopen scope keep only tickets whose document or recorded facts name a scope id or name as a whole word. -> { tickets, omitted }
+export function scopeImplementedTickets({ root, planSetId, facts, scope }) {
+  const ids = (scope?.ids || []).filter(Boolean);
+  if (!ids.length) return { tickets: facts, omitted: 0 };
+  const res = ids.map(word);
+  const tickets = facts.filter((fact) => {
+    let doc = '';
+    try { doc = readFileSync(join(root, 'docs', 'plans', planSetId, `${fact.ticket}.md`), 'utf8'); } catch { /* no document: facts only */ }
+    const text = `${doc}\n${fact.ticket}\n${createdText(fact.created)}`;
+    return res.some((re) => re.test(text));
+  });
+  return { tickets, omitted: facts.length - tickets.length };
+}
+
+export const omittedTicketsNote = (omitted, planSetId) => `${omitted} other implemented ticket(s) are unaffected by the reopen scope and omitted here; read their facts with git log --grep "tactical-code: ${planSetId}/" --name-status (tacticalCommits in ticket-ledger.mjs) if needed.`;

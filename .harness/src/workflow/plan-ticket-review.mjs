@@ -4,12 +4,12 @@
 import { designRowsForTicket } from './design-refs.mjs';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { sessionOutputPath } from './session-output.mjs';
 import { normalizeQuoteText } from './design-consistency-sweep.mjs';
 import { createdText, implementedTicketFacts } from './implemented-tickets.mjs';
-import { ticketCarry } from './plan-ticket-carry.mjs';
+import { committedText, ticketCarry } from './plan-ticket-carry.mjs';
 import { documentLocations, locationsText, LOCATIONS_INSTRUCTION } from './id-locations.mjs';
 import { LEGACY_TACTICAL_DESIGN_DOCUMENT, TACTICAL_DESIGN_DOCUMENT } from './worktree-stages.mjs';
 
@@ -141,6 +141,45 @@ export async function claimPlanTicketShard({ session, executionId, agentId, shar
   return (again < 0 ? 0 : again) + 1;
 }
 
+const MAX_DIFF_BYTES = 12000;
+// Changed lines between two ticket texts: the common head and tail are dropped, 2 lines of context are kept.
+export function ticketDiff(before, after, maxBytes = MAX_DIFF_BYTES) {
+  const a = before.split('\n'); const b = after.split('\n');
+  let head = 0; while (head < a.length && head < b.length && a[head] === b[head]) head += 1;
+  let tail = 0; while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail += 1;
+  if (head === a.length && head === b.length) return '';
+  const ctx = a.slice(Math.max(0, head - 2), head).map((l) => `  ${l}`);
+  const out = [...ctx, ...a.slice(head, a.length - tail).map((l) => `- ${l}`), ...b.slice(head, b.length - tail).map((l) => `+ ${l}`),
+    ...a.slice(a.length - tail, a.length - tail + 2).map((l) => `  ${l}`)].join('\n');
+  return Buffer.byteLength(out) > maxBytes ? `${Buffer.from(out).subarray(0, maxBytes).toString('utf8')}\n(diff cut at ${maxBytes} bytes; read the ticket for the rest)` : out;
+}
+
+const NAME = /\b[A-Z][A-Za-z0-9]*(?:Service|Port|Gateway|Repository|Controller|Adapter|Handler|Policy|Factory|Client|Entity|Aggregate)\b(?:\.[a-z][A-Za-z0-9]*)?|\b[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)+(?:\.[a-z][A-Za-z0-9]*)?\b/g;
+const ENDPOINT = /\b(?:GET|POST|PUT|PATCH|DELETE)\s+\/[\w\-./{}:]*/g;
+const sectionOf = (text, title) => new RegExp(`^##[ \\t]+${title}[^\\n]*\\n([\\s\\S]*?)(?=^##[ \\t]|(?![\\s\\S]))`, 'm').exec(text)?.[1] ?? '';
+const MAX_OWNERS_PER_NAME = 8;
+// Names, endpoints, owned paths and owned ids mapped to the tickets that name them, so a reviewer need not search the tickets.
+export function ownersIndex(plans) {
+  const maps = { paths: new Map(), names: new Map(), endpoints: new Map(), ids: new Map() };
+  const add = (map, key, id) => { if (!map.has(key)) map.set(key, new Set()); map.get(key).add(id); };
+  for (const plan of plans) {
+    const body = String(plan.body ?? '');
+    for (const line of sectionOf(body, '읽기 범위').split('\n')) {
+      if (!/^\s*[-*]\s*(?:\*\*)?\s*소유/.test(line)) continue;
+      const ticks = [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
+      for (const t of ticks) for (const part of t.split(/[;,]/)) { const path = part.trim().replace(/^\.\//, ''); if (path) add(maps.paths, path, plan.id); }
+    }
+    for (const name of body.match(NAME) || []) add(maps.names, name, plan.id);
+    for (const endpoint of body.match(ENDPOINT) || []) add(maps.endpoints, endpoint.replace(/\s+/g, ' '), plan.id);
+    for (const id of sectionOf(body, '소유 규칙과 검증').match(/\b(?:AS|INV|EX|AC)-\d+\b/g) || []) add(maps.ids, id, plan.id);
+  }
+  const out = {};
+  for (const [kind, map] of Object.entries(maps)) {
+    out[kind] = Object.fromEntries([...map].filter(([, set]) => kind === 'ids' || set.size <= MAX_OWNERS_PER_NAME).sort(([x], [y]) => (x < y ? -1 : 1)).map(([key, set]) => [key, [...set].sort(byId)]));
+  }
+  return out;
+}
+
 export async function planTicketAssignment({ root, snapshot, shard }) {
   const shards = Array.isArray(shard) ? [shard] : null;
   const ids = shards ? shard : shard.ids;
@@ -149,7 +188,14 @@ export async function planTicketAssignment({ root, snapshot, shard }) {
   const tickets = snapshot.plans.filter((plan) => ids.includes(plan.id)).sort((a, b) => byId(a.id, b.id))
     .map((plan) => ({ id: plan.id, path: plan.path, content: plan.body }));
   for (const ticket of tickets) {
-    const earlier = earlierFindingsOf(await readResult(root, snapshot.plan_set_id, ticket.id));
+    const previous = await readResult(root, snapshot.plan_set_id, ticket.id);
+    const earlier = earlierFindingsOf(previous);
+    if (previous?.verdict === 'revise' && (previous.findings ?? []).length) {
+      const plan = snapshot.plans.find((item) => item.id === ticket.id);
+      const digest = previous.inputs?.[plan.path];
+      const before = digest ? committedText(root, plan.path, digest) : null;
+      ticket.follow_up = { diff: before === null ? null : ticketDiff(before, plan.body ?? '') };
+    }
     if (earlier.length) ticket.earlier_findings = earlier.map((f) => ({ severity: f.severity, description: clip(f.description, 600), evidence: clip(f.evidence, 300) }));
   }
   for (const fact of implementedTicketFacts({ root, planSetId: snapshot.plan_set_id, ticketIds: tickets.map((t) => t.id) })) {
@@ -174,10 +220,16 @@ export function planTicketAssignmentText(assignment, path) {
   const tickets = assignment.tickets.map((ticket) => `--- ticket ${ticket.id} (${ticket.path}) ---\n${ticket.content}`
     + (ticket.implemented ? `\nAlready implemented in this workflow (commits ${ticket.implemented.commits.join(', ')}), which created: ${createdText(ticket.implemented.created)}. These files exist because of that implementation: check that the ticket describes them as existing code to keep or extend, and do not report their existence as a conflict.` : '')
     + (ticket.design_rows ? `\nDesign rows the ticket references in 설계 참조 (current design text, resolved by Harness): check that the references are the right ones for what the ticket implements; do not compare them with copies.\n${ticket.design_rows}` : '')
-    + (ticket.earlier_findings?.length ? `\nEarlier blocking findings on ${ticket.id}, claims of another reviewer and not facts: check each against the current ticket and documents, report it again only if it still holds, with evidence; also do the normal review.\n${ticket.earlier_findings.map((f) => `  - [${f.severity}] ${f.description}${f.evidence ? ` (evidence: ${f.evidence})` : ''}`).join('\n')}` : '')).join('\n');
+    + (ticket.earlier_findings?.length ? `\nEarlier blocking findings on ${ticket.id}, claims of another reviewer and not facts: check each against the current ticket and documents, report it again only if it still holds, with evidence${ticket.follow_up && ticket.follow_up.diff !== null ? "" : "; also do the normal review"}.\n${ticket.earlier_findings.map((f) => `  - [${f.severity}] ${f.description}${f.evidence ? ` (evidence: ${f.evidence})` : ''}`).join('\n')}` : '')).join('\n');
+  const followUp = assignment.tickets.filter((ticket) => ticket.follow_up);
+  const followText = followUp.length ? `Follow-up review of ${followUp.map((t) => t.id).join(', ')}. This is a follow-up review. Check whether each previous finding is resolved and review the changed lines and what they affect; do not re-review unchanged parts of the ticket unless a change makes them wrong.\n`
+    + followUp.map((t) => (t.follow_up.diff === null ? `Ticket ${t.id}: the previous ticket text could not be recovered, so no diff is given.`
+      : `Ticket ${t.id} changed since the previous review (- removed, + added):\n${t.follow_up.diff || '(no change in the ticket text; only the design documents may have changed)'}`)).join('\n') + '\n' : '';
+  const ownersText = assignment.owners_path ? `To find which ticket owns or produces a path, name or endpoint, search ${assignment.owners_path} for that key (a JSON map of paths, names, endpoints and ids to ticket ids) with one Grep instead of searching the tickets.\n` : '';
   return `Harness assignment for this plan_ticket_reviewer (it completes the caller's prompt). Rules: ${assignment.guide}, section "Ticket review (plan_ticket_reviewer)".\n`
     + `Review only these tickets of plan set ${assignment.plan_set_id} (share ${assignment.shard} of ${assignment.shard_count}; other shares go to other reviewers); an identical copy is saved at ${path} for Harness: do not read it, everything is here.\n`
     + `Tickets (inline, drafts included):\n${tickets}\n`
+    + followText + ownersText
     + `Ids cited by these tickets: ${JSON.stringify(assignment.ids)}.\n`
     + (assignment.locations.length ? `${LOCATIONS_INSTRUCTION}\n${locationsText(assignment.locations)}\n` : '')
     + (assignment.decision_documents.length ? `Other design documents, to consult only where a ticket depends on them: ${JSON.stringify(assignment.decision_documents)}\n` : '')
@@ -198,6 +250,11 @@ export async function startPlanTicketReview({ root, session, executionId, planSe
   const number = await claimPlanTicketShard({ session, executionId, agentId, shards, key, stillPending: second.length ? second : status.pending });
   const assignment = await planTicketAssignment({ root, snapshot, shard: { ids: shards[number - 1], number, count: shards.length } });
   const relative = `runtime/executions/${executionId}/plan-ticket-review-${number}.json`;
+  const ownersRelative = `runtime/executions/${executionId}/plan-ticket-owners.json`;
+  await assertWorkspaceTarget(session, ownersRelative);
+  const ownersText = `${JSON.stringify(ownersIndex(snapshot.plans), null, 1)}\n`;
+  if (await readFile(join(session, ownersRelative), 'utf8').catch(() => null) !== ownersText) await mkdir(join(session, dirname(ownersRelative)), { recursive: true }).then(() => writeFile(join(session, ownersRelative), ownersText, { mode: 0o600 }));
+  assignment.owners_path = join(session, ownersRelative);
   await assertWorkspaceTarget(session, relative);
   await writeFile(join(session, relative), `${JSON.stringify(assignment, null, 2)}\n`, { mode: 0o600 });
   return {
