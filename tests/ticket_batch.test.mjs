@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ensureTicketWorktrees, integrateTicketWorktree, removeTicketReceipts, removeTicketWorktrees, uncommittedBatchPlans } from '../.harness/src/workflow/ticket-batch.mjs';
+import { ensureTicketWorktrees, ticketMoveConflicts, integrateTicketWorktree, removeTicketReceipts, removeTicketWorktrees, uncommittedBatchPlans } from '../.harness/src/workflow/ticket-batch.mjs';
 
 test('ticket worktrees integrate changes, keep user edits and apply nothing on a conflict', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'ticket-batch-'));
@@ -202,4 +202,31 @@ test('a completed ticket with an empty receipt is committed only when an earlier
   git('commit', '-q', '--allow-empty', '-m', 'tactical-code: ps1/A,C');
   assert.deepEqual(uncommittedBatchPlans(root, 'ps1', ['A', 'B'], []), ['B'], 'B has no receipt');
   assert.deepEqual(uncommittedBatchPlans(root, 'ps2', ['A'], []), ['A']);
+});
+
+test('a reused ticket worktree moves to the workspace HEAD keeping its work, or stays with the conflict reported', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'ticket-move-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+  git('init', '-q'); git('config', 'user.email', 'a@b'); git('config', 'user.name', 'a');
+  await writeFile(join(root, '.gitignore'), '.io/\n'); await writeFile(join(root, 'f.txt'), 'a\nb\nc\nd\ne\nf\ng\n'); await writeFile(join(root, 'g.txt'), 'g\n');
+  git('add', '-A'); git('commit', '-qm', 'base');
+  const old = git('rev-parse', 'HEAD');
+  const first = ensureTicketWorktrees(root, 'run-1', ['clean', 'dirty', 'clash'], 'set-1');
+  await writeFile(join(first.dirty, 'f.txt'), 'a\nb\nc\nd\ne\nf\nG\n'); await writeFile(join(first.dirty, 'new.txt'), 'n\n');
+  await writeFile(join(first.clash, 'g.txt'), 'mine\n'); await writeFile(join(first.clash, 'extra.txt'), 'x\n');
+  await writeFile(join(root, 'f.txt'), 'A\nb\nc\nd\ne\nf\ng\n'); await writeFile(join(root, 'g.txt'), 'theirs\n');
+  git('commit', '-qam', 'moved on');
+  const head = git('rev-parse', 'HEAD');
+  const wt = (path, ...args) => execFileSync('git', args, { cwd: path, encoding: 'utf8' }).trim();
+  const paths = ensureTicketWorktrees(root, 'run-2', ['clean', 'dirty', 'clash'], 'set-1');
+  assert.equal(wt(paths.clean, 'rev-parse', 'HEAD'), head);
+  assert.equal(wt(paths.dirty, 'rev-parse', 'HEAD'), head);
+  assert.equal(await readFile(join(paths.dirty, 'f.txt'), 'utf8'), 'A\nb\nc\nd\ne\nf\nG\n');
+  assert.equal(await readFile(join(paths.dirty, 'new.txt'), 'utf8'), 'n\n');
+  assert.equal(wt(paths.clash, 'rev-parse', 'HEAD'), old);
+  assert.equal(await readFile(join(paths.clash, 'g.txt'), 'utf8'), 'mine\n');
+  assert.equal(await readFile(join(paths.clash, 'extra.txt'), 'utf8'), 'x\n');
+  assert.deepEqual(ticketMoveConflicts(root, 'run-2').clash.files, ['g.txt']);
+  assert.equal(ticketMoveConflicts(root, 'run-2').dirty, undefined);
 });

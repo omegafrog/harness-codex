@@ -154,6 +154,48 @@ function adoptTicketWorktrees(root, other, executionId, planIds, planSetId) {
 // Called only for the execution that is now running: a workflow worktree runs one tactical-code execution at a time,
 // so every other batch directory is stale. Existing worktrees of this execution are kept with their work;
 // a stale worktree of the same plan set and a requested plan is moved in with its uncommitted work, the rest is snapshotted before removal.
+const MOVE_CONFLICTS_FILE = '.move-conflicts.json';
+export function ticketMoveConflicts(root, executionId) {
+  try { return JSON.parse(readFileSync(join(root, TICKET_WORKTREE_DIRECTORY, executionId, MOVE_CONFLICTS_FILE), 'utf8')); } catch { return {}; }
+}
+// Bring a reused ticket worktree to the workspace HEAD keeping its uncommitted work; returns null when moved or left alone, else the conflicting files.
+function moveTicketWorktreeToHead(root, path, planKey, executionId) {
+  try {
+    const head = git(root, ['rev-parse', 'HEAD']).trim();
+    const old = git(path, ['rev-parse', 'HEAD']).trim();
+    if (head === old) return null;
+    const dirty = dirtyWorktree(path);
+    const ancestor = (() => { try { git(root, ['merge-base', '--is-ancestor', old, head]); return true; } catch { return false; } })();
+    if (!dirty) { if (ancestor) git(path, ['checkout', '--detach', head]); return null; }
+    const dir = mkdtempSync(join(tmpdir(), 'ticket-move-'));
+    let snapshot;
+    try {
+      const run = (args) => execFileSync('git', ['--no-optional-locks', ...args], { cwd: path, encoding: 'utf8', env: { ...process.env, GIT_INDEX_FILE: join(dir, 'index') }, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+      run(['read-tree', 'HEAD']);
+      run(['add', '-A', '--', '.', ':(exclude).io', ':(exclude).git']);
+      snapshot = run(['-c', 'user.name=harness', '-c', 'user.email=harness@localhost', 'commit-tree', run(['write-tree']), '-p', 'HEAD', '-m', 'Ticket worktree move snapshot']);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+    git(root, ['update-ref', `refs/harness/ticket-recovery/${executionId}/${planKey}-move`, snapshot]);
+    const files = git(path, ['diff', '--name-only', old, snapshot]).split('\n').filter(Boolean);
+    const restore = () => {
+      try { git(path, ['reset', '--hard', '-q']); git(path, ['clean', '-fdq', '-e', '.io']); git(path, ['checkout', '--detach', '--force', snapshot]); git(path, ['reset', '-q', '--mixed', old]); } catch { /* snapshot ref keeps the work */ }
+    };
+    try {
+      git(path, ['checkout', '--detach', '--force', head]);
+      git(path, ['clean', '-fdq', '-e', '.io']);
+      const patch = git(path, ['diff', '--binary', old, snapshot], 'buffer');
+      execFileSync('git', ['apply', '--3way'], { cwd: path, input: patch, stdio: ['pipe', 'pipe', 'pipe'] });
+      git(path, ['reset', '-q']);
+      return null;
+    } catch {
+      let conflicts = [];
+      try { conflicts = git(path, ['diff', '--name-only', '--diff-filter=U']).split('\n').filter(Boolean); } catch { /* none */ }
+      restore();
+      return { base: old, head, files: conflicts.length ? conflicts : files };
+    }
+  } catch { return null; }
+}
+
 export function ensureTicketWorktrees(root, executionId, planIds, planSetId = null) {
   const directory = join(root, TICKET_WORKTREE_DIRECTORY);
   if (existsSync(directory)) {
@@ -166,12 +208,21 @@ export function ensureTicketWorktrees(root, executionId, planIds, planSetId = nu
   mkdirSync(join(directory, executionId), { recursive: true });
   writeFileSync(join(directory, executionId, PLAN_SET_FILE), planSetId || '');
   const paths = ticketWorktreePaths(root, executionId, planIds);
+  const conflicts = {};
   for (const path of Object.values(paths)) {
-    if (existsSync(join(path, '.git'))) continue;
+    if (existsSync(join(path, '.git'))) {
+      const planKey = basename(path);
+      const conflict = moveTicketWorktreeToHead(root, path, planKey, executionId);
+      if (conflict) conflicts[planKey] = conflict;
+      continue;
+    }
     mkdirSync(dirname(path), { recursive: true });
     git(root, ['worktree', 'prune']);
     git(root, ['worktree', 'add', '--detach', path, 'HEAD']);
   }
+  const conflictFile = join(directory, executionId, MOVE_CONFLICTS_FILE);
+  if (Object.keys(conflicts).length) writeFileSync(conflictFile, JSON.stringify(conflicts));
+  else rmSync(conflictFile, { force: true });
   return paths;
 }
 
