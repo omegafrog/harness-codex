@@ -417,7 +417,9 @@ async function ticketFlow(t, { batch = false } = {}) {
     assert.ok(snapshot.design_paths.includes(`docs/specs/${planSetId}/tactical-design.md`) && snapshot.design_paths.includes(`docs/implementation/${planSetId}/data.md`));
     assert.ok(Object.keys(snapshot.inputs).every((path) => !/product-spec|architecture-spec/.test(path)));
     await writeFile(join(workspace, plans, 'plans.md'), index.replace('| [post-write]', '\n| [post-write]'));
-    await assert.rejects(planReview.updatePlanReview({ root: workspace, planSetId, action: 'begin' }), /no review round was used[\s\S]*outside any table[\s\S]*post-write\.md is not listed/);
+    // A blank line that splits the index table is form, not content: begin rejoins the table itself and goes on to the ticket reviews.
+    await assert.rejects(planReview.updatePlanReview({ root: workspace, planSetId, action: 'begin' }), /needs a ticket review of every ticket first; no review round was used/);
+    assert.ok(!(await readFile(join(workspace, plans, 'plans.md'), 'utf8')).includes('\n\n| [post-write]'), 'begin rejoined the split index table');
     await writeFile(join(workspace, plans, 'plans.md'), index);
     await seedTicketReviews(workspace, planSetId);
     const admission = await planReview.updatePlanReview({ root: workspace, planSetId, action: 'begin' });
