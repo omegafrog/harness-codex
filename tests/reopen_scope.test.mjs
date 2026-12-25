@@ -83,3 +83,11 @@ test('scopeExtensionsOf accepts an endpoint id', () => {
   assert.deepEqual(r.errors, []);
   assert.equal(r.extensions[0].id, 'GET /internal/v1/rulebooks');
 });
+
+test('a plans ticket naming a scoped id may change its prose; one naming none and other doc kinds keep the row/section rules', () => {
+  const scope = { ids: ['AS-03'] };
+  const ticket = (scopeLine, ref) => ['# t', '', '## 설계 참조', ref, '', '## 범위', scopeLine].join('\n');
+  assert.deepEqual(scopeViolations({ scope, path: 'docs/plans/p/a.md', before: ticket('old', '- AS-03'), after: ticket('new prose', '- AS-03') }), []);
+  assert.ok(scopeViolations({ scope, path: 'docs/plans/p/b.md', before: ticket('old', '- AS-09'), after: ticket('new prose', '- AS-09') }).length);
+  assert.ok(scopeViolations({ scope, path: 'docs/implementation/p/a.md', before: ticket('old', '- AS-03'), after: ticket('new prose', '- AS-03') }).length);
+});

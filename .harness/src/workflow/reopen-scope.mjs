@@ -105,9 +105,11 @@ export const scopeFeedback = (scope) => scope?.ids?.length ? `Reopen scope: edit
 
 // Violations of a scoped rerun in one document: changed rows whose key is outside scope and not new, and changed other lines in
 // sections that hold no scoped or new row. Lines are compared as multisets, so a moved line is not a change.
+// A ticket document (docs/plans/) that names any in-scope id or name anywhere (before or after) is tied to the gap: all its lines are in scope.
 export function scopeViolations({ scope, path, before, after }) {
   const S = new Set(scope?.ids || []);
   if (!S.size) return [];
+  if (/^docs\/plans\//.test(path) && [...S].some((id) => word(id).test(String(before ?? '')) || word(id).test(String(after ?? '')))) return [];
   const oldL = lines(before), newL = lines(after);
   const count = (ls) => ls.reduce((m, l) => m.set(l, (m.get(l) || 0) + 1), new Map());
   const oldCount = count(oldL), newCount = count(newL);

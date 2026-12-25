@@ -12,6 +12,7 @@ import { sessionDirectory, sessionOutputPath, stageExecutionPaths } from './sess
 import { resolveStageDocument, resolveStageSessionDocument, stageDocumentDrafts } from './stage-documents.mjs';
 import { readSkillSessionJson } from './stage-runtime.mjs';
 import { parseWorktreeRecord, resolveExecutionWorkspace } from './worktrees.mjs';
+import { findExecutionInput } from './execution-input.mjs';
 import { parseYaml } from '../eval/yaml.mjs';
 import { LEGACY_TACTICAL_DESIGN_DOCUMENT, TACTICAL_DESIGN_DOCUMENT } from './worktree-stages.mjs';
 import { requiresTicketReviews, ticketReviewStatus, pendingTicketsMessage, planTicketShards, openTicketFindings, openTicketFindingsMessage } from './plan-ticket-review.mjs';
@@ -352,6 +353,17 @@ export async function captureReviewSnapshotAtLaunch({ root, planSetId }) {
   return { refreshed: true, attempt_id: active.attempt_id, changed_paths: Object.keys({ ...active.inputs, ...snapshot.inputs }).filter((key) => active.inputs[key] !== snapshot.inputs[key]).sort() };
 }
 
+// A reopened to-ticket stage may change only its reopen scope; the submission gate refuses the rest, so refuse it before a review round is spent.
+async function assertReopenScope({ root, executionId }) {
+  if (!EXECUTION_ID.test(executionId || '')) return;
+  let input;
+  try { ({ input } = await findExecutionInput(root, executionId)); } catch { return; }
+  if (!input?.context?.reopen_scope?.ids?.length) return;
+  const { reopenScopeViolations, violationText } = await import('./reopen-scope.mjs');
+  const outside = reopenScopeViolations({ root, input, baselinePath: join(stageExecutionPaths(root, executionId).directory, 'document-baseline.json') });
+  if (outside.length) throw new Error(`Reopen scope check failed; no review round was used. This stage was reopened for a gap and may change only rows in context.reopen_scope. These changes are outside it: ${violationText(outside)}. Restore each one exactly as it was, or keep the problem as "out of scope: ..." in your summary, then begin again.`);
+}
+
 export async function planReviewExecutionId(root) {
   const executionId = process.env.HARNESS_STAGE_EXECUTION_ID;
   if (executionId) {
@@ -377,6 +389,7 @@ export async function updatePlanReview({ root, planSetId, action, attemptId, rev
     snapshot = await snapshotPlanSet({ root, planSetId, executionId });
     await assertPlanIssueDrafts({ root, plans: snapshot.plans, executionId });
     await assertPlanSetStructure({ root, snapshot, executionId });
+    await assertReopenScope({ root, executionId });
     requireValue(EXECUTION_ID.test(executionId || ''), EXECUTION_CONTEXT_REQUIRED);
     if (requiresTicketReviews(snapshot)) {
       ticketStatus = await ticketReviewStatus({ root, snapshot });

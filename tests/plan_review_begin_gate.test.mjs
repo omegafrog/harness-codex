@@ -126,3 +126,22 @@ test('an incomplete review in between keeps the streak and the findings, and an 
     });
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test('begin of a reopened to-ticket execution refuses an out-of-scope change before any review round', async () => {
+  const root = await setup();
+  try {
+    const git = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: root });
+    git('add', '.'); git('commit', '-qm', 'base');
+    const { writeExecutionInput } = await import('../.harness/src/workflow/execution-input.mjs');
+    const { stageExecutionPaths } = await import('../.harness/src/workflow/session-output.mjs');
+    await writeExecutionInput(root, { execution_id: 'exec1', skill: 'to-ticket', context: { plan_set_id: 'set', reopen_scope: { ids: ['AS-03'] } } }, 'set');
+    const dir = stageExecutionPaths(root, 'exec1', { create: true }).directory;
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, 'document-baseline.json'), JSON.stringify({ files: {} }));
+    await writeFile(join(root, 'docs/plans/set/a.md'), `---\nstatus: planned\n---\n${ticketBody('a')}\nunrelated edit\n`);
+    await withEnv(root, async () => {
+      await assert.rejects(updatePlanReview({ root, planSetId: 'set', action: 'begin' }), (e) => /Reopen scope check failed; no review round was used/.test(e.message) && /docs\/plans\/set\/a\.md:/.test(e.message));
+      assert.deepEqual((await inspectReviewHistory({ root, scope: 'plan-set' })).attempts ?? [], []);
+    });
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
