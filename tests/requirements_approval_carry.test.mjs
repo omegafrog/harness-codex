@@ -2,7 +2,7 @@ import './support/trusted-codex-home.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -11,6 +11,7 @@ import { checkRequirementsDocument } from '../.harness/src/workflow/requirements
 import { carryRequirementsApproval, REQUIREMENTS_FINGERPRINT_VERSION, requirementsFingerprint } from '../.harness/src/workflow/requirements-approval-carry.mjs';
 import { assertRequirementsApproval } from '../.harness/src/workflow/user-inputs.mjs';
 import { carriedRequirementsApproval, finishNext } from '../.harness/src/workflow/stage-cli.mjs';
+import { codexTranscript } from './support/codex-user-prompt.mjs';
 import { consumerWorkflow } from './support/consumer-workflow.mjs';
 
 const document = ({ allocation = ['BIZ-01, BIZ-02, BIZ-03', 'BIZ-04, BIZ-05, BIZ-06'], inv = '게시글은 작성자만 삭제한다.' } = {}) => `# 요구사항 명세
@@ -245,5 +246,34 @@ test('the installed merged requirements terminal transition carries exact conten
       assert.equal(recorded.requirements_approval_carried, undefined);
       await assert.rejects(installedAssert({ root: workspace, state: recorded, stage: 'tactical-design', planSetId }), /Requirements approval answer was not recorded/);
     }
+  }
+});
+
+test('next launches the stage after a carried requirements approval instead of asking again, with or without a pending ask', async (t) => {
+  const { workspace } = await consumerWorkflow(t, '게시글 삭제');
+  const statePath = join(workspace, '.io/runtime/orchestrator/state.json');
+  const pendingPath = join(workspace, '.io/runtime/orchestrator/next-pending.json');
+  const original = JSON.parse(await readFile(statePath, 'utf8'));
+  const sessionId = JSON.parse(await readFile(join(workspace, '.io/worktree.json'), 'utf8')).agent_sessions.orchestrator.session_id;
+  await codexTranscript(workspace, sessionId);
+  for (const pending of [false, true]) {
+    const state = structuredClone(original);
+    state.current_stage = 'requirements';
+    state.status = 'waiting';
+    for (const id of ['discover', 'grill', 'requirements-grill', 'interface']) state.stages[id] = { ...state.stages[id], execution_id: `${id}-1`, status: 'completed', code: 'OK' };
+    await mkdir(join(workspace, '.io/runtime/executions/requirements-2'), { recursive: true });
+    await writeFile(join(workspace, '.io/runtime/executions/requirements-2/result.json'), JSON.stringify({ schema_version: 1, skill: 'requirements', status: 'completed', code: 'OK', summary: 'carried summary', artifacts: [], questions: [] }));
+    state.stages.requirements = { execution_id: 'requirements-2', status: 'completed', code: 'OK', finished_at: '2026-12-01T10:00:00.000Z', result_ref: 'runtime/executions/requirements-2/result.json' };
+    state.stages['tactical-design'] = { execution_id: 'design-1', status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', requirements_approval: 'requirements-1' };
+    state.requirements_approval_carried = { from_execution: 'requirements-1', to_execution: 'requirements-2', basis: 'content_unchanged', fingerprint_version: REQUIREMENTS_FINGERPRINT_VERSION, at: '2026-12-01T10:00:00.000Z' };
+    await writeFile(statePath, JSON.stringify(state));
+    await writeFile(pendingPath, pending ? JSON.stringify({ stage_id: 'requirements', status: 'completed', code: 'OK', questions: [], instruction: 'approval', asked_at: '2026-12-01T10:01:00.000Z' }) : 'null\n');
+    const run = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness.mjs'), 'next'], { cwd: workspace, encoding: 'utf8', env: { ...process.env, CODEX_THREAD_ID: sessionId } });
+    const out = JSON.parse(run.stdout);
+    // The blocked design-1 has no prepared input in this fixture, so the launch itself stops at INPUT_NOT_FOUND: what is
+    // checked is that next went on to tactical-design and did not ask the approval again.
+    assert.notEqual(out.kind, 'ask', run.stdout.slice(0, 600));
+    assert.equal(out.stage_id, 'tactical-design', run.stdout.slice(0, 600));
+    assert.equal(JSON.parse(await readFile(pendingPath, 'utf8')), null);
   }
 });

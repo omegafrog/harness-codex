@@ -15,14 +15,14 @@ import { addendumActive, addendumDue, addendumResumable, addendumRetriesLeft, ad
 import { publicationDone, publishAfterApproval } from '../src/workflow/runner-publication.mjs';
 import { resolveCommandContext } from '../src/workflow/cli-context.mjs';
 import { recheckRequirementsBeforeApproval, requirementsDefaults, requirementsRecheckFeedback } from '../src/workflow/requirements-document-gate.mjs';
-import { compactQuestions, continuesWithoutApproval } from '../src/workflow/stage-cli.mjs';
+import { carriedRequirementsApproval, compactQuestions, continuesWithoutApproval } from '../src/workflow/stage-cli.mjs';
 import { revisableStageIds, waitingQuestions } from '../src/workflow/answer-text.mjs';
 import { keptLateGapDecision, lateQuestionsWorkerFeedback, verifiedLateGapQuestions } from '../src/workflow/question-convergence.mjs';
 import { highGapRefs } from '../src/workflow/requirements-document-gate.mjs';
 import { incompleteRetryDecision, normalizeIncompleteRecord } from '../src/workflow/incomplete-retry.mjs';
 import { clearDeferredGaps, planOfExecution, recordDeferredGap, readDeferredGaps } from '../src/workflow/deferred-design-gaps.mjs';
 import { E2E_CONFIRM, E2E_FAILED, countE2ERound, finalE2ERoute, e2eDecisionFeedback, finalE2EActive, markE2EFix, markE2ERetry, recordE2EConfirmation, resetE2ERounds } from '../src/workflow/final-e2e-route.mjs';
-import { describeReopenAsk, ownerStageChoices } from '../src/workflow/stage-reopen.mjs';
+import { describeReopenAsk, ownerStageChoices, staleStages } from '../src/workflow/stage-reopen.mjs';
 import { nextReadyTicketForRunner } from '../src/workflow/tickets-json.mjs';
 import { FRONTEND_DESIGN_OWNER, awaitsFrontendDesign, frontendDesignCompleted } from '../src/workflow/frontend-design-handoff.mjs';
 import { DEAD_WORKER_FEEDBACK, MAX_WORKER_REPAIRS, nextLaunchPath, workerFailureFeedback, turnEndedFeedback, turnEndedNudgeRecord, turnEndedNudgeText } from '../src/workflow/stage-worker-policy.mjs';
@@ -338,6 +338,19 @@ function frontendTicketStep(state) {
   return route ? launch(route.stageId, route.args) : null;
 }
 
+// The rerun normalized to the content the user approved: the approval carries, so nothing is asked. The stage that follows
+// starts (earliest stale stage, else tactical-design) with the requirements worker's summary as its feedback; a successful
+// launch also clears a pending approval ask saved for this execution.
+function launchAfterCarriedApproval(state, stageId, entry, fallbackSummary = '') {
+  if (!(mergedStageId(stageId) === 'requirements' && isCurrentStage(entry) && entry.status === 'completed' && entry.code === 'OK' && carriedRequirementsApproval(state)?.to_execution === entry.execution_id)) return null;
+  const stored = readJson(entry.result_ref ? resolve(entry.result_session_directory || io, entry.result_ref) : '');
+  const summary = (stored?.result || stored || {}).summary ?? fallbackSummary ?? '';
+  const out = launch(staleStages(state)[0] ?? 'tactical-design', summary ? ['--feedback', `The requirements rerun changed nothing the user approved. Requirements worker summary: ${summary}`] : []);
+  // A failed launch must not leave the superseded approval ask to be served again.
+  if (out.kind !== 'spawn' && readJson(pendingPath)?.stage_id === 'requirements') { try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ } }
+  return out;
+}
+
 function afterFinish(stageId, finished) {
   const failedEntry = readState()?.stages?.[stageId];
   if (failedEntry?.status === 'failed' && ['EXECUTION_ERROR', 'ARTIFACT_WRITE_FAILED'].includes(failedEntry.code)) return retryFailedResult(stageId, failedEntry);
@@ -398,6 +411,8 @@ function afterFinish(stageId, finished) {
       return launch(stageId, ['--feedback', requirementsRecheckFeedback(recheck)]);
     }
   }
+  const carried = launchAfterCarriedApproval(state, stageId, entry, finished.result?.summary);
+  if (carried) return carried;
   const stored = readJson(entry?.result_ref ? resolve(entry.result_session_directory || io, entry.result_ref) : '');
   const result = stored?.result || stored || finished.result || {};
   const quickOutcome = quickFixOutcome(stageId, entry, result);
@@ -925,6 +940,8 @@ async function next() {
   // unblock ask for it is re-derived here.
   const handoff = ['interface', FRONTEND_DESIGN_OWNER].includes(stageId) ? frontendDesignStep(state) : null;
   if (handoff) return handoff;
+  const carriedLaunch = launchAfterCarriedApproval(state, stageId, entry);
+  if (carriedLaunch) return carriedLaunch;
   const pending = readJson(pendingPath);
   if (pending?.batch && pending.stage_id === stageId) return { kind: 'ask', ...pending, instruction: batchInstruction(stageId, pending.batch.index, pending.batch.total, pending.questions || [], true) };
   // An older tactical-code worker could block solely on the now-optional E2E manifest. Recheck the full workspace
