@@ -14,8 +14,7 @@
 // - every BIZ that an external system does not own alone has an `AS-xx` use case, and, when the BIZ has a user actor and the
 //   plan set declares endpoints or screens, at least one endpoint or screen that cites it or one of its use cases.
 // A missing UI/API/storage table means the surface is not applicable. Contextual judgement belongs to the stage GUIDEs.
-import { readFile, rename, stat, writeFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { checkContextDelivery, readContextMap } from './domain-model-gate.mjs';
@@ -36,8 +35,9 @@ const PLACEHOLDER = /(?<![\w-])(?:TBD|TODO)(?![\w-])|(?:[:|]\s*)unknown(?![\w"'-
 const AS_ID = /\bAS-\d+\b/g;
 const USER_ACTOR = /사용자|이용자|회원|고객|방문자|작성자|관리자/;
 const BIZ_ID = /\bBIZ-\d+\b/g;
-const PORT_CONTRACT = ['시그니처', '소유 위치', '사용 메서드', '실패 계약'];
-const BINDING_FIELDS = ['인터페이스 경로', '구현체', '구현체 경로', '기술·구현 선언', '조립 위치', '데이터 매핑', '트랜잭션 공유'];
+// data.md records storage and mapping per interface; the port contract (signature, owner, used methods, failure contract) lives only in tactical-design.md.
+// Older columns (시그니처, 인터페이스 경로, 구현체, 구현체 경로, 조립 위치 …) are ignored when present.
+const BINDING_FIELDS = ['기술·구현 선언', '데이터 매핑', '트랜잭션 공유'];
 const NOT_APPLICABLE = /^해당 없음\s*[—–-]\s*\S/;
 const UNDECIDED = /^(?:미정|미확정|해당 없음|TBD|TODO|unknown|pending|n\/a)(?:[\s:—–-]|$)/i;
 const STACK_AREAS = ['runtime', 'language-build', 'server-api', 'ui', 'storage', 'storage-access', 'migration', 'transactions', 'outbound', 'unit-test-tool', 'unit-test-cli'];
@@ -114,101 +114,12 @@ function checkBindings(contexts, data, fail, note) {
         if (!NOT_APPLICABLE.test(value)) note('INFRASTRUCTURE_BINDING_INCOMPLETE', `${field} of ${port.label} says 없음 without the form \`해당 없음 — <reason>\``, 'data.md');
         return false;
       }
-      if (['인터페이스 경로', '구현체 경로'].includes(field)) {
-        const path = row[field].replaceAll('`', '').trim();
-        if (/^(?:\/|[a-z]:)|[\\*?]|\/$/i.test(path) || path.split('/').includes('..')) note('INFRASTRUCTURE_BINDING_INCOMPLETE', `${field} of ${port.label} is not a plain relative path: ${path.slice(0, 80)}`, 'data.md');
-      }
       return false;
     });
     if (missing.length) report('INFRASTRUCTURE_BINDING_INCOMPLETE', `data.md must settle ${missing.join(', ')} for this interface`, port.label);
-    // The four contract cells are copied from the tactical design by Harness; what still differs is only noted.
-    const differing = PORT_CONTRACT.filter((field) => stripTicks(row[field]) !== stripTicks(port.row[field]));
-    if (differing.length) note('INFRASTRUCTURE_BINDING_MISMATCH', `data.md ${differing.join(', ')} of ${port.label} differ from the tactical design interface row${port.ambiguous ? ' (declared more than once)' : ''}`, 'data.md');
   }
   for (const [id, port] of ports) {
     if (!seen.has(id)) report('INFRASTRUCTURE_BINDING_MISSING', 'data.md must bind this interface under `## 인프라 바인딩`', port.label);
-  }
-}
-
-const BINDING_HEADING = '## 인프라 바인딩';
-const stripTicks = (value) => String(value ?? '').replaceAll('`', '');
-
-// The PORT_CONTRACT cells of data.md are a mechanical copy of the tactical design's interface row, so Harness writes them instead of the worker.
-// Only rows whose (컨텍스트, 인터페이스) match one declared interface exactly once are rewritten, and only those cells that differ from the design
-// (a paraphrase, `-`, 미정 or empty). Every other column, undeclared or duplicate rows, fences and the rest of the document stay byte-identical.
-// Returns { text, filled: [{ id, field }] }; text is the input itself when nothing changes.
-export function syncInfrastructureBindings(data, contexts) {
-  const text = String(data ?? '');
-  const key = bindingKey;
-  const declared = new Map();
-  for (const { id, interfaces } of contexts || []) for (const row of interfaces || []) {
-    const k = key(id, row['인터페이스']);
-    if (!declared.has(k)) declared.set(k, { row, id: `${clean(id)} / ${clean(row['인터페이스'])}` });
-  }
-  const eol = text.includes('\r\n') ? '\r\n' : '\n';
-  const lines = text.split(/\r?\n/);
-  let fenced = false;
-  const open = lines.map((line) => { if (/^\s*```/.test(line)) { fenced = !fenced; return false; } return !fenced; });
-  const start = lines.findIndex((line, index) => open[index] && line.trim() === BINDING_HEADING);
-  if (start < 0) return { text, filled: [] };
-  let end = lines.findIndex((line, index) => index > start && open[index] && /^#{1,2}[ \t]+/.test(line));
-  if (end < 0) end = lines.length;
-  const targets = [];
-  for (let i = start + 1; i < end; i += 1) {
-    if (!open[i] || !/^\s*\|/.test(lines[i]) || !open[i + 1] || !/^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1] || '')) continue;
-    const header = rowCells(lines[i]).map(clean);
-    i += 2;
-    for (; i < end && open[i] && /^\s*\|/.test(lines[i]); i += 1) targets.push({ line: i, header });
-    i -= 1;
-  }
-  const bindings = targets.filter(({ header }) => header.includes('컨텍스트') && header.includes('인터페이스'));
-  const rowKey = ({ line, header }) => { const cells = rowCells(lines[line]); return key(cells[header.indexOf('컨텍스트')], cells[header.indexOf('인터페이스')]); };
-  const filled = [];
-  const next = [...lines];
-  for (const target of bindings) {
-    const k = rowKey(target);
-    const declaredPort = declared.get(k);
-    if (!declaredPort) continue;
-    const port = declaredPort.row;
-    const parts = lines[target.line].split(/(?<!\\)\|/);
-    const trailing = /(?<!\\)\|\s*$/.test(lines[target.line]);
-    const cellCount = trailing ? parts.length - 2 : parts.length - 1;
-    const cells = rowCells(lines[target.line]);
-    let changed = false;
-    for (const field of PORT_CONTRACT) {
-      const column = target.header.indexOf(field);
-      const wanted = port[field];
-      if (column < 0 || column >= cellCount || isBlank(wanted) || stripTicks(cells[column]) === stripTicks(wanted)) continue;
-      parts[column + 1] = ` ${String(wanted).replace(/\r?\n/g, ' ').replaceAll('|', '\\|')} `;
-      filled.push({ id: declaredPort.id, field });
-      changed = true;
-    }
-    if (changed) next[target.line] = parts.join('|');
-  }
-  return filled.length ? { text: next.join(eol), filled } : { text, filled: [] };
-}
-
-// The runner-side application: rewrites data.md (the execution draft when one exists, else the workspace file) before the gate compares it.
-// Anything it cannot locate or write leaves the document alone, so the gate reports the mismatch as before.
-export async function syncWorkspaceInfrastructureBindings({ root, planSetId, draftExecutionId }) {
-  try {
-    const tacticalDesign = await planSetDocument(root, planSetId, TACTICAL_DESIGN_DOCUMENT, draftExecutionId);
-    if (tacticalDesign.text === null) return { filled: [] };
-    const path = `docs/implementation/${planSetId}/data.md`;
-    await assertWorkspaceTarget(root, path);
-    const { resolveStageDocument } = await import('./stage-documents.mjs');
-    const file = await resolveStageDocument(root, path, draftExecutionId);
-    if (!file) return { filled: [] };
-    const current = await readFile(file, 'utf8');
-    const synced = syncInfrastructureBindings(current, readContextDesign(tacticalDesign.text));
-    if (!synced.filled.length) return { filled: [] };
-    const mode = (await stat(file)).mode & 0o777;
-    const temporary = `${file}.${randomUUID()}.sync`;
-    await writeFile(temporary, synced.text, { flag: 'wx', mode });
-    await rename(temporary, file);
-    return { filled: synced.filled };
-  } catch (error) {
-    return { filled: [], error: error.message };
   }
 }
 
@@ -307,9 +218,8 @@ export function checkApiPlaceholders(api, { root = null, executionId = null } = 
   return errors;
 }
 
-export async function checkWorkspaceDesignFreeze({ root, planSetId, requireTechnology = false, allowLegacyTechnology = false, draftExecutionId, only = null, syncBindings = false }) {
+export async function checkWorkspaceDesignFreeze({ root, planSetId, requireTechnology = false, allowLegacyTechnology = false, draftExecutionId, only = null }) {
   const executionId = draftExecutionId ?? null;
-  const synced = syncBindings && !only ? await syncWorkspaceInfrastructureBindings({ root, planSetId, draftExecutionId }) : { filled: [] };
   const document = (name) => planSetDocument(root, planSetId, name, draftExecutionId);
   const analysis = await document('stakeholder-analysis.md');
   if (analysis.text !== null && stakeholderAnalysisSkipped(analysis.text)) return { ok: true, skipped: true, errors: [] };
@@ -338,7 +248,7 @@ export async function checkWorkspaceDesignFreeze({ root, planSetId, requireTechn
   }
   const verdict = checkDesignFreeze({ requirements: requirements.text, tacticalDesign: tacticalDesign.text, documents, frontendApproved, bizItems: biz, root, executionId });
   const errors = [...delivery, ...verdict.errors, ...(requireTechnology ? checkApiPlaceholders(documents.api, { root, executionId }) : [])];
-  return { ok: errors.length === 0, errors, ...(synced.filled.length ? { synced_bindings: synced.filled } : {}) };
+  return { ok: errors.length === 0, errors };
 }
 
 export async function evaluateDesignFreezeGate({ root, input, envelope, draftExecutionId }) {
@@ -346,7 +256,7 @@ export async function evaluateDesignFreezeGate({ root, input, envelope, draftExe
   const planSetId = input?.context?.plan_set_id;
   // ADR-016 D4: the full cross-document check runs only at the finish of interface; part checks run on demand.
   if (stage !== FREEZE_STAGE || envelope?.status !== 'completed' || !planSetId) return null;
-  return { stage, ...(await checkWorkspaceDesignFreeze({ root, planSetId, requireTechnology: true, draftExecutionId, syncBindings: true })) };
+  return { stage, ...(await checkWorkspaceDesignFreeze({ root, planSetId, requireTechnology: true, draftExecutionId })) };
 }
 
 export function freezeFailureInstruction(verdict) {
@@ -374,7 +284,7 @@ export async function assertDesignFreezeGate(options) {
 // to-ticket splits a frozen design: it starts only while the gate passes on the current documents.
 export async function designNotFrozen({ root, planSetId, allowLegacyTechnology = false }) {
   if (!planSetId) return null;
-  const verdict = await checkWorkspaceDesignFreeze({ root, planSetId, allowLegacyTechnology, syncBindings: true });
+  const verdict = await checkWorkspaceDesignFreeze({ root, planSetId, allowLegacyTechnology });
   if (verdict.ok) return null;
   // ADR-016 D4: this refusal reaches the orchestrator, so the gate codes go to the failure-detail log only.
   const { logFailureDetail } = await import('./orchestrator-failure.mjs');
