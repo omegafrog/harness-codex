@@ -51,6 +51,14 @@ test('reviewerSendBack reads the saved shard assignment for unverified ids', asy
 test('the assignment text puts assigned ids and their places before the scope', () => {
   const text = tacticalReviewAssignmentText({ ...assignment, scope: { mode: 'design', reopen_gap: 'GAP-TEXT' } }, 'p');
   assert.ok(text.indexOf('Your assigned ids') < text.indexOf('GAP-TEXT'));
-  assert.ok(text.indexOf('AS-23: design rows') < text.indexOf('GAP-TEXT'));
+  assert.match(text, /Your assigned ids \(judge every one[^)]*\): AS-13, AS-23\n/);
+  assert.doesNotMatch(text, /design rows/);
+});
+
+test('unverifiedReadList makes paths relative, dedupes and caps each category', () => {
+  const ranges = Array.from({ length: 6 }, (_, i) => ({ from: i + 1, to: i + 2, ids: ['AS-01'] }));
+  const a = { locations: [{ path: '/w/tree/docs/d.md', ranges: [...ranges, ranges[0]] }], caller_locations: {}, symbol_facts: [] };
+  const [line] = unverifiedReadList(a, ['AS-01']);
+  assert.equal(line, 'AS-01: design rows docs/d.md:1-2, docs/d.md:2-3, docs/d.md:3-4, docs/d.md:4-5 (+2 more)');
 });
 

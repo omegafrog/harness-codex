@@ -1118,12 +1118,21 @@ async function readShardAssignment({ root, executionId, shard }) {
 }
 
 // Where to read for each id a reviewer left unverified: its design rows, caller rows and the code Harness found for it.
+const READ_LIST_CAP = 4;
+function repoRelative(p) {
+  const m = typeof p === 'string' && p.startsWith('/') ? /^.*?\/((?:docs|src)\/.*)$/.exec(p) : null;
+  return m ? m[1] : p;
+}
+function capped(items) {
+  const unique = [...new Set(items)];
+  return unique.length > READ_LIST_CAP ? `${unique.slice(0, READ_LIST_CAP).join(', ')} (+${unique.length - READ_LIST_CAP} more)` : unique.join(', ');
+}
 export function unverifiedReadList(assignment, ids) {
   return ids.map((id) => {
-    const rows = (assignment.locations || []).flatMap((d) => (d.ranges || []).filter((r) => (r.ids || []).includes(id)).map((r) => `${d.path}:${r.from}-${r.to}`));
-    const callers = (assignment.caller_locations?.[id] || []).map((c) => `${c.path}:${c.line}${c.caller_id ? ` (${c.caller_id})` : ''}`);
-    const code = (assignment.symbol_facts || []).filter((f) => f.id === id || codeIdentifiers([id]).includes(f.symbol)).flatMap((f) => f.found || []);
-    const parts = [rows.length && `design rows ${rows.join(', ')}`, callers.length && `caller rows ${callers.join(', ')}`, code.length && `code ${code.join(', ')}`].filter(Boolean);
+    const rows = (assignment.locations || []).flatMap((d) => (d.ranges || []).filter((r) => (r.ids || []).includes(id)).map((r) => `${repoRelative(d.path)}:${r.from}-${r.to}`));
+    const callers = (assignment.caller_locations?.[id] || []).map((c) => `${repoRelative(c.path)}:${c.line}${c.caller_id ? ` (${c.caller_id})` : ''}`);
+    const code = (assignment.symbol_facts || []).filter((f) => f.id === id || codeIdentifiers([id]).includes(f.symbol)).flatMap((f) => (f.found || []).map(repoRelative));
+    const parts = [rows.length && `design rows ${capped(rows)}`, callers.length && `caller rows ${capped(callers)}`, code.length && `code ${capped(code)}`].filter(Boolean);
     return `${id}: ${parts.join('; ') || 'find its row in the design documents'}`;
   });
 }
@@ -1235,7 +1244,7 @@ const callerText = recordsToFill;
 // The ids this reviewer must judge, with where to read each, ahead of the reopen scope and other context.
 function assignedFirst(assignment) {
   const ids = assignment.required_ids || [];
-  return ids.length ? `Your assigned ids (judge exactly these first; read their places before anything else):\n${unverifiedReadList(assignment, ids).join('\n')}\n` : '';
+  return ids.length ? `Your assigned ids (judge every one; the line ranges for each are in the locations below): ${ids.join(', ')}\n` : '';
 }
 export function tacticalReviewAssignmentText(assignment, path) {
   const incremental = isIncremental(assignment.scope);
