@@ -853,6 +853,20 @@ try {
         }
         }
       }
+      // A blocked / DEPENDENCY_INCOMPLETE result that names no valid earlier owner would be refused by `finish` after the worker
+      // ended; every stage learns it here while it can still correct the result.
+      if (input.skill !== 'tactical-code') {
+        const { dependencyOwnerErrors, ticketOwnerErrors, ownFindingHandbackErrors } = await import('../../.harness/src/workflow/stage-reopen.mjs');
+        let submittedRaw = null;
+        try { submittedRaw = JSON.parse(text); } catch { /* a malformed submission is judged by the schema check */ }
+        const ownerErrors = submittedRaw && (dependencyOwnerErrors({ skill: input.skill, raw: submittedRaw }) || await ticketOwnerErrors({ root, input, raw: submittedRaw }) || await ownFindingHandbackErrors({ root, input, raw: submittedRaw }));
+        if (ownerErrors) {
+          const rejection = formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose, errors: ownerErrors });
+          const why = ownerErrors.map((error) => error.expected).join('; ');
+          process.stdout.write(`${JSON.stringify({ ...rejection, gate: 'dependency_owner_check', why, next: [why, rejection.receive_command].filter(Boolean) })}\n`);
+          process.exit(1);
+        }
+      }
       // A tactical-code worker that gives up its own tickets, or claims one whose checklist is not finished, learns it here while
       // it can still continue; `finish` checks the same after the worker ended, which costs a whole new worker. A result taken
       // from the transcript of a worker that ended its turn is judged too: the runner then resumes that same worker.
