@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { designRuleRejection, designRules, designRuleStatus, designRuleLine, recordDesignRuleReview, ruleShards, startDesignRuleReview } from '../.harness/src/workflow/design-rule-check.mjs';
+import { missingDesignRules, ruleLineRanges, designRuleRejection, designRules, designRuleStatus, designRuleLine, recordDesignRuleReview, ruleShards, startDesignRuleReview } from '../.harness/src/workflow/design-rule-check.mjs';
 import { ownedFinding } from '../.harness/src/workflow/plan-ticket-review.mjs';
 
 const REQUIREMENTS = '- EX-11 [SC-06] a failed search makes the whole question unavailable\n- EX-12 [SC-06] missing evidence is recorded\n- INV-01 only an admin runs it\n- INV-99 never cited\n';
@@ -23,7 +23,8 @@ const ids = (rules) => rules.map((rule) => rule.id);
 const run = { planSetId: 'set', executionId: 'e1' };
 const start = (root, agentId, executionId = 'e1') => startDesignRuleReview({ root, session: join(root, '.io'), planSetId: 'set', executionId, agentId });
 const notes = (started, conflicts) => Object.entries(started.fields.rule_statements).map(([id, keys]) => ({ id, says: Object.fromEntries(keys.map((key) => [key, 'noted'])), differs: [], verdict: conflicts.some((item) => item.id === id) ? 'conflict' : 'same' }));
-const stop = (root, started, agentId, conflicts, executionId = 'e1') => recordDesignRuleReview({ root, planSetId: 'set', executionId, agentId, start: started.fields, resultText: typeof conflicts === 'string' ? conflicts : JSON.stringify({ rules: notes(started, conflicts), conflicts }) });
+const stop = async (root, started, agentId, conflicts, executionId = 'e1') => { await appendFile(join(root, '.io/runtime/executions', executionId, 'subagents.jsonl'), `${JSON.stringify({ event: 'SubagentStop', agent_id: agentId })}\n`); return stopped(root, started, agentId, conflicts, executionId); };
+const stopped = (root, started, agentId, conflicts, executionId = 'e1') => recordDesignRuleReview({ root, planSetId: 'set', executionId, agentId, start: started.fields, resultText: typeof conflicts === 'string' ? conflicts : JSON.stringify({ rules: notes(started, conflicts), conflicts }) });
 const statement = (quote) => ({ path: DESIGN_PATH, owner_stage: 'tactical-design', ref: 'row', quote });
 const EX11 = { id: 'EX-11', kind: 'contradiction', statements: [statement('only that question and condition is unavailable'), statement('every condition of the question is unavailable (EX-11)')], recorded_decision: null, user_decision_needed: false, options: [] };
 
@@ -167,4 +168,29 @@ test('rules that became open again for the same text get their own shares', asyn
   await stop(root, one, 'b', []);
   await rm(join(root, '.io/runtime/reviews/design-rules-set'), { recursive: true });
   assert.deepEqual((await start(root, 'c')).fields.rule_ids, ['EX-11', 'EX-12', 'INV-01']);
+});
+
+test('a share whose reviewer still runs is not handed out again, and is open once that reviewer stopped', async (t) => {
+  const root = await setup(t);
+  const [first, second] = await Promise.all([start(root, 'a'), start(root, 'b')]);
+  const winners = [first, second].filter((started) => started.fields.rule_ids.length);
+  assert.equal(winners.length, 1);
+  const loser = [first, second].find((started) => !started.fields.rule_ids.length);
+  assert.match(loser.context, /being reviewed by running reviewers[\s\S]*End immediately/);
+  const winnerId = first === winners[0] ? 'a' : 'b';
+  await appendFile(join(root, '.io/runtime/executions/e1/subagents.jsonl'), `${JSON.stringify({ event: 'SubagentStop', agent_id: winnerId })}\n`);
+  assert.ok((await start(root, 'c')).fields.rule_ids.length > 0);
+});
+
+test('a reply that leaves rules out is reported with the missing ids and their start-context lines', async (t) => {
+  const root = await setup(t);
+  const started = await start(root, 'a');
+  const all = notes(started, []);
+  const partial = JSON.stringify({ rules: all.slice(0, 1), conflicts: [] });
+  const missing = missingDesignRules({ start: started.fields, resultText: partial });
+  assert.deepEqual(missing, started.fields.rule_ids.slice(1));
+  assert.deepEqual(missingDesignRules({ start: started.fields, resultText: JSON.stringify({ rules: all, conflicts: [] }) }), []);
+  const ranges = ruleLineRanges({ text: started.context, ids: missing });
+  assert.equal(ranges.length, missing.length);
+  assert.ok(ranges.every((r) => r.from <= r.to));
 });

@@ -3,7 +3,7 @@
 // the design passed until a ticket put them side by side. Harness collects the statements; fresh design_consistency_reviewer helpers
 // judge them, and results are kept per rule, so only rules whose statements changed are judged again.
 import { createHash, randomUUID } from 'node:crypto';
-import { link, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { link, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readStageDocument } from './stage-documents.mjs';
 import { sessionOutputPath } from './session-output.mjs';
@@ -108,18 +108,51 @@ const openRules = ({ rules, pending, conflicts }) => {
   return rules.filter((rule) => ids.has(rule.id));
 };
 
+const CLAIM_LIVE_MS = 20 * 60 * 1000;
+// A reviewer that claimed a share and has not stopped yet (no SubagentStop in the execution's log) is still working on it.
+async function runningReviewers({ session, executionId }) {
+  const rows = (await readFile(join(session, 'runtime/executions', executionId, 'subagents.jsonl'), 'utf8').catch(() => '')).split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } });
+  const stopped = new Set(rows.filter((row) => row.event === 'SubagentStop').map((row) => row.agent_id));
+  return (agentId) => !stopped.has(agentId);
+}
+
 // First every share once; then, for a reviewer that replaces a lost one or gives a second opinion, the open share with the fewest claims.
-async function claimShard({ directory, agentId, shards, open }) {
+// A share whose claimant is still running is never handed out again: null when no share is free.
+async function claimShard({ directory, agentId, shards, open, session, executionId }) {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const waiting = new Set(open);
   const claimable = shards.map((ids, i) => i + 1).filter((n) => shards[n - 1].some((id) => waiting.has(id)));
+  const running = await runningReviewers({ session, executionId });
+  const claimants = async (n) => (await readdir(directory).catch(() => [])).filter((name) => name.startsWith(`shard-${n}-`));
+  // A claim older than CLAIM_LIVE_MS whose reviewer never stopped (crashed, lost) no longer holds its share.
+  const holder = async (name) => {
+    const file = join(directory, name);
+    const fresh = await stat(file).then((s) => Date.now() - s.mtimeMs < CLAIM_LIVE_MS, () => false);
+    const owner = fresh ? JSON.parse(await readFile(file, 'utf8').catch(() => '{}')).agent_id : null;
+    return owner && owner !== agentId && running(owner) ? owner : null;
+  };
+  const busy = new Set();
+  for (const n of claimable) {
+    for (const name of await claimants(n)) if (await holder(name)) busy.add(n);
+  }
   for (let round = 1; round <= 50; round += 1) {
     for (const n of claimable) {
-      try { await writeFile(join(directory, `shard-${n}-${round}.json`), JSON.stringify({ agent_id: agentId }), { flag: 'wx', mode: 0o600 }); return n; }
-      catch (error) { if (error.code !== 'EEXIST') throw error; }
+      if (busy.has(n)) continue;
+      try { await writeFile(join(directory, `shard-${n}-${round}.json`), JSON.stringify({ agent_id: agentId }), { flag: 'wx', mode: 0o600 }); }
+      catch (error) { if (error.code === 'EEXIST') continue; throw error; }
+      // Another hook process may have claimed the same share a moment earlier: the lowest round of a share that has a running claimant wins.
+      const earlier = [];
+      for (const name of await claimants(n)) {
+        const m = /-(\d+)\.json$/.exec(name);
+        if (!m || Number(m[1]) >= round) continue;
+        const owner = await holder(name);
+        if (owner) earlier.push(owner);
+      }
+      if (!earlier.length) return n;
+      busy.add(n);
     }
   }
-  return claimable[0] ?? 1;
+  return null;
 }
 
 // SubagentStart in tactical-design: { fields, context } for the hook record and the reviewer.
@@ -135,7 +168,8 @@ export async function startDesignRuleReview({ root, session, executionId, planSe
     key = `${text}-${round}`;
     shards = await roundShards(directory, `${key}.json`, () => ruleShards(open));
   }
-  const number = await claimShard({ directory: join(directory, key), agentId, shards, open: open.map((rule) => rule.id) });
+  const number = await claimShard({ directory: join(directory, key), agentId, shards, open: open.map((rule) => rule.id), session, executionId });
+  if (number === null) return { fields: { rule_ids: [], rule_digests: {} }, context: `Every open rule is being reviewed by running reviewers, so do not review anything. End immediately and reply exactly ${JSON.stringify({ rules: [], conflicts: [] })}` };
   const waiting = new Set(open.map((rule) => rule.id));
   const wanted = new Set(shards[number - 1].filter((id) => waiting.has(id)));
   const mine = status.rules.filter((rule) => wanted.has(rule.id));
@@ -249,4 +283,27 @@ export async function designRuleRejection({ root, planSetId, executionId }) {
     'After that run the tactical_contract_reviewer helpers on the final design and submit again.',
   ].join(' ');
   return { gate: 'design_rule_check', stage: 'tactical-design', errors, instruction };
+}
+
+// Assigned rule ids a reply leaves unreviewed: not in `rules`, or lacking a `says` entry for one of its statement keys.
+export function missingDesignRules({ start, resultText }) {
+  const ids = Array.isArray(start?.rule_ids) ? start.rule_ids : [];
+  if (!ids.length || !start.rule_statements) return [];
+  const fenced = /^\s*```(?:json)?\s*\n([\s\S]*?)\n```\s*$/.exec(String(resultText ?? ''));
+  const parsed = parseRuleOutput(fenced ? fenced[1] : resultText, true);
+  const by = new Map(parsed.rules.map((item) => [ids.find((id) => mention(id).test(String(item?.id ?? ''))), item]));
+  return ids.filter((id) => !(parsed.ok && start.rule_statements[id]?.every((key) => typeof by.get(id)?.says?.[key] === 'string' && by.get(id).says[key].trim())));
+}
+
+// The line ranges of the start-context file (1-based, inclusive) that hold each rule's "## ID" block.
+export function ruleLineRanges({ text, ids }) {
+  const lines = String(text ?? '').split('\n');
+  return ids.flatMap((id) => {
+    const from = lines.findIndex((line) => line === `## ${id}`);
+    if (from < 0) return [];
+    let to = lines.findIndex((line, i) => i > from && /^## /.test(line));
+    to = to < 0 ? lines.length : to;
+    while (to > from + 1 && !lines[to - 1].trim()) to -= 1;
+    return [{ id, from: from + 1, to }];
+  });
 }

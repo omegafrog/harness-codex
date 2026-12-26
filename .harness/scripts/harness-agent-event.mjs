@@ -121,6 +121,7 @@ try {
   const prior = await lstat(path).catch((error) => error.code === 'ENOENT' ? null : Promise.reject(error));
   if (prior && (!prior.isFile() || prior.isSymbolicLink() || prior.nlink !== 1)) throw new Error('Unsafe subagent event log');
   let reviewerContext = null;
+  let designStopBlock = null;
   const record = {
     event: event.hook_event_name,
     session_id: event.session_id,
@@ -173,7 +174,9 @@ try {
       const settled = await range.rangeGateState({ root, planSetId, executionId, bundles, events: logged.filter((e) => e.event !== 'RangeCoverage'), coverage: logged.filter((e) => e.agent_type === 'range_review_coverage') });
       const open = new Set([...settled.missing, ...settled.gaps.map((g) => g.k), ...settled.invalid.map((i) => i.k)]);
       for (const b of bundles) if (!open.has(b.k)) done.push(b.k);
-      const shard = await claimReviewShard({ session, executionId, snapshot: record.contract_snapshot, agentId: event.agent_id, shardCount: bundles.length, done, second: [], prefer: [] });
+      // claimReviewShard hands shard 1 to anyone when there is at most one: no bundle, or a settled single bundle, is not handed out.
+      const claimed = bundles.length ? await claimReviewShard({ session, executionId, snapshot: record.contract_snapshot, agentId: event.agent_id, shardCount: bundles.length, done, second: [], prefer: [] }) : null;
+      const shard = claimed !== null && bundles[claimed - 1] && !done.includes(claimed) ? claimed : null;
       if (shard === null) {
         record.denied = true;
         reviewerContext = `No review bundle is assigned to you, so do not review anything. End immediately and reply exactly ${JSON.stringify({ verdict: 'incomplete', findings: [], reason: 'Every review bundle of the current design already has a reviewer or a recorded result.' })}`;
@@ -249,6 +252,26 @@ try {
           .find((e) => e?.event === 'SubagentStart' && e.agent_id === event.agent_id && e.rule_ids);
         const verified = input.context?.provider === 'claude-code' || await verifyTacticalReviewerTranscript(event, root);
         if (start && verified && !start.forked && !record.forked) record.rules_recorded = await recordDesignRuleReview({ root, planSetId, executionId, start, resultText: replyText, agentId: event.agent_id });
+        // A reply that leaves assigned rules out goes back to the same reviewer (at most twice) instead of to a new one. Never breaks the hook.
+        if (start && verified && !start.forked && !record.forked) {
+          try {
+            const { missingDesignRules, ruleLineRanges } = await import('../../.harness/src/workflow/design-rule-check.mjs');
+            const { MAX_REVIEW_SEND_BACKS } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
+            const missing = missingDesignRules({ start, resultText: replyText });
+            const countPath = join(session, 'runtime/executions', executionId, 'reviewer-send-backs.json');
+            const counts = (() => { try { return JSON.parse(readFileSync(countPath, 'utf8')) || {}; } catch { return {}; } })();
+            if (missing.length && (counts[event.agent_id] || 0) < MAX_REVIEW_SEND_BACKS) {
+              counts[event.agent_id] = (counts[event.agent_id] || 0) + 1;
+              await writeFile(countPath, `${JSON.stringify(counts, null, 2)}\n`, { mode: 0o600 });
+              const { startContextPath } = await import('../../.harness/src/workflow/start-context.mjs');
+              const file = startContextPath(join(session, 'runtime/executions', executionId, 'start-context'), event.agent_id);
+              const where = ruleLineRanges({ text: await readFile(file, 'utf8').catch(() => ''), ids: missing }).map((r) => `${r.id}: lines ${r.from}-${r.to}`).join('; ');
+              const { subagentShellCalls } = await import('../../.harness/src/workflow/subagent-transcript.mjs');
+              const cut = (subagentShellCalls(event.agent_transcript_path) || []).some((call) => call.truncated);
+              designStopBlock = `Your reply leaves out or does not fully judge these assigned rules: ${missing.join(', ')}.${cut ? ' An earlier read of your assignment was cut off ("tokens truncated"); output that is cut off does not count as read.' : ''}${where ? ` They are in ${file} (${where}): read each range with one call and no output cap smaller than the range.` : ''} Then reply again with the complete JSON for ALL your assigned rules, every rule with every one of its keys.`;
+            }
+          } catch { /* the check never breaks the hook */ }
+        }
       }
     } else if (event.agent_type === 'design_consistency_reviewer' && event.hook_event_name === 'SubagentStart') {
       const { checklistBlock } = await import('../../.harness/src/workflow/stage-references.mjs');
@@ -402,7 +425,7 @@ try {
   }
   // A ticket implementer that ends its turn with an item of its ticket missing is sent back at once (ticket-stop-check.mjs).
   // After the record: a check the hook timeout kills once left five reports unrecorded, and integration read an older one.
-  let stopBlock = null;
+  let stopBlock = designStopBlock;
   if (record.agent_type === 'ticket_implementer' && record.event === 'SubagentStop') {
     try {
       const { ticketStopCheck } = await import('../../.harness/src/workflow/ticket-stop-check.mjs');

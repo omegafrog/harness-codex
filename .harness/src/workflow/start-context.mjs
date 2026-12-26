@@ -4,10 +4,10 @@
 // exact Reads that cover it.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { readRanges } from './document-index.mjs';
 
 export const START_CONTEXT_BYTES = 9000;
 const NOTE_BYTES = 1200;
+export const START_RANGE_BYTES = 8000;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 
 export const startContextPath = (dir, agentId) => join(dir, `${agentId}.md`);
@@ -21,6 +21,13 @@ export function fitStartContext(text, { dir, agentId }) {
   const path = startContextPath(dir, agentId);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   writeFileSync(path, text, { mode: 0o600 });
-  const reads = readRanges(lines, head + 1).map(({ offset, limit }) => `Read offset ${offset} limit ${limit}`);
-  return `${lines.slice(0, head).join('\n')}\n\n[Harness: your assignment continues. Its lines ${head + 1}-${lines.length} are in ${path} and are part of it. Read them now, before anything else, with exactly: ${reads.join('; ')}. These Reads do not count against your read budget.]`;
+  const ranges = [];
+  for (let from = head; from < lines.length;) {
+    let to = from, bytes = Buffer.byteLength(lines[from]) + 1;
+    while (to + 1 < lines.length && bytes + Buffer.byteLength(lines[to + 1]) + 1 <= START_RANGE_BYTES) bytes += Buffer.byteLength(lines[++to]) + 1;
+    ranges.push([from + 1, to + 1]);
+    from = to + 1;
+  }
+  const list = ranges.map(([a, b]) => `Read offset ${a} limit ${b - a + 1} (sed -n '${a},${b}p')`).join('; ');
+  return `${lines.slice(0, head).join('\n')}\n\n[Harness: your assignment continues. Its lines ${head + 1}-${lines.length} are in ${path} and are part of it. Read them now, before anything else, one call per range, with no output cap smaller than the range: ${list}. An output that is cut off ("tokens truncated") does not count as read: read that range again in smaller parts.]`;
 }
