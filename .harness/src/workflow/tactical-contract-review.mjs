@@ -328,7 +328,7 @@ export async function tacticalContractReview({ root, planSetId, executionId, dra
   const { fresh, hashes } = await reviewerFreshness({ root, planSetId, executionId, draft, mode, reviewed: snapshot });
   if (incomplete) return fail(incomplete.problem, incomplete.reason);
   if (!fresh && !(implementedState && await onlyImplementationChanges({ root, planSetId, executionId, state: implementedState, reviewed: snapshot, current: hashes }))) return fail(`The design or source changed after the independent review; run it again before approval.${await reviewerSnapshotNote({ root, executionId, stop: lastStop, current: hashes })}`, 'STALE');
-  if (pendingUnverified.length) return { ...fail(`The reviewer did not finish these ids: ${pendingUnverified.map(({ shard, ids }) => `${count > 1 ? `shard ${shard}/${count}: ` : ''}${ids.slice(0, 20).join(', ')}${ids.length > 20 ? ` (+${ids.length - 20} more)` : ''}`).join('; ')}. ${unprovenNote(pendingUnproven)}Start one fresh tactical_contract_reviewer per listed shard (Harness narrows it to the unverified ids).`, 'INCOMPLETE'), unfinished: true };
+  if (pendingUnverified.length) return { ...fail(`The reviewer did not finish these ids: ${pendingUnverified.map(({ shard, ids }) => `${count > 1 ? `shard ${shard}/${count}: ` : ''}${ids.slice(0, 20).join(', ')}${ids.length > 20 ? ` (+${ids.length - 20} more)` : ''}`).join('; ')}. ${unprovenNote(pendingUnproven)}Do not end the stage: start one fresh tactical_contract_reviewer per listed shard now; Harness narrows it to exactly the listed unverified ids. Only when a fresh reviewer has returned the same id unverified ${UNVERIFIED_CAP} times may you stop, and then report the stage as blocked with the ids listed, not as failed.`, 'INCOMPLETE'), unfinished: true };
   const { review, carried: carriedIds } = withCarried(mergeReviews(checked.map((entry) => entry.review)), checked.map((entry) => entry.start));
   const unresolvedFindings = checked.flatMap((entry) => entry.unresolvedFindings);
   // Scope records are advisory only: the snapshot freshness check remains the hard gate.
@@ -798,7 +798,8 @@ function procedureProblem(review, start) {
   const blocking = (tag, id) => review.findings.some((f) => findingCategory(f) === 'blocking' && tagged(f, tag) && String(f.summary).includes(id));
   const problems = [];
   for (const entry of review.checked) {
-    if (!entry || entry.result === 'unchanged') continue;
+    // An unverified entry claims no procedure: demanding records for it only made reviewers invent them.
+    if (!entry || entry.result === 'unchanged' || entry.result === 'unverified') continue;
     const need = requiredRecords(start, entry.id);
     const add = (p) => { if (p) problems.push(p); };
     if (need.flow) {
@@ -1108,6 +1109,28 @@ async function unevidencedOkIds({ root, review, structured = false }) {
 }
 
 export const MAX_REVIEW_SEND_BACKS = 2;
+
+async function readShardAssignment({ root, executionId, shard }) {
+  for (const name of [`tactical-review-assignment-${shard}.json`, 'tactical-review-assignment.json']) {
+    try { return JSON.parse(await readFile(sessionOutputPath(root, `runtime/executions/${executionId}/${name}`, { create: false }), 'utf8')); } catch { /* try the next name */ }
+  }
+  return null;
+}
+
+// Where to read for each id a reviewer left unverified: its design rows, caller rows and the code Harness found for it.
+export function unverifiedReadList(assignment, ids) {
+  return ids.map((id) => {
+    const rows = (assignment.locations || []).flatMap((d) => (d.ranges || []).filter((r) => (r.ids || []).includes(id)).map((r) => `${d.path}:${r.from}-${r.to}`));
+    const callers = (assignment.caller_locations?.[id] || []).map((c) => `${c.path}:${c.line}${c.caller_id ? ` (${c.caller_id})` : ''}`);
+    const code = (assignment.symbol_facts || []).filter((f) => f.id === id || codeIdentifiers([id]).includes(f.symbol)).flatMap((f) => f.found || []);
+    const parts = [rows.length && `design rows ${rows.join(', ')}`, callers.length && `caller rows ${callers.join(', ')}`, code.length && `code ${code.join(', ')}`].filter(Boolean);
+    return `${id}: ${parts.join('; ') || 'find its row in the design documents'}`;
+  });
+}
+
+export function unverifiedSendBack({ assignment, ids }) {
+  return `Harness: you left these ids unverified: ${ids.join(', ')}. Open the places below and judge each id from what you read (ok with the files you opened in paths, or gap with the defect you found); do not return unverified for a place you have not opened.\n${unverifiedReadList(assignment, ids).join('\n')}`;
+}
 // For a checked_paths reviewer's stop: the reason to send it back in place, or null when its reply is valid and every ok id is proven.
 export async function reviewerSendBack({ root, executionId, start, stop }) {
   if (start?.checked_paths !== true) return null;
@@ -1119,6 +1142,11 @@ export async function reviewerSendBack({ root, executionId, start, stop }) {
     return `Harness: your reply was rejected: ${checked.problem} Reply again with exactly one corrected JSON object: each checked entry has id, result, evidence and paths (an array of repository-relative file paths you opened).`;
   }
   const unproven = await unevidencedOkIds({ root, review: checked.review, structured: true });
+  const left = (checked.review.checked || []).filter((e) => e?.result === 'unverified').map((e) => e.id);
+  if (left.length) {
+    const assignment = await readShardAssignment({ root, executionId, shard: start.shard });
+    if (assignment) return unverifiedSendBack({ assignment, ids: left });
+  }
   if (!unproven.length) return null;
   return `Harness: these ok ids have no proof in paths: ${unproven.join(', ')}. For each, list in paths at least one existing repository-relative file you opened (for a code symbol already in source, a source file, not docs/ or .md; a symbol new in the design may list the design document), or mark the id unverified. Reply again with the complete corrected JSON object.`;
 }
@@ -1204,6 +1232,11 @@ export function recordsToFill(assignment) {
   return `caller_locations (rows of other ids that name an id below or its declared method/port; read those lines and check C-CALL: each input the caller passes must match the input and steps the callee row declares):\n${paths.map((path, i) => `D${i + 1}=${path}`).join('\n')}\nrecords to fill (one entry per id; calls items are {at: "<label>", match}; ${RECORD_FORMS})\n${[...groups].map(([spec, ids]) => `${ids.join(', ')}: ${spec}`).join('\n')}\n`;
 }
 const callerText = recordsToFill;
+// The ids this reviewer must judge, with where to read each, ahead of the reopen scope and other context.
+function assignedFirst(assignment) {
+  const ids = assignment.required_ids || [];
+  return ids.length ? `Your assigned ids (judge exactly these first; read their places before anything else):\n${unverifiedReadList(assignment, ids).join('\n')}\n` : '';
+}
 export function tacticalReviewAssignmentText(assignment, path) {
   const incremental = isIncremental(assignment.scope);
   const incrementalNote = incremental
@@ -1223,7 +1256,7 @@ export function tacticalReviewAssignmentText(assignment, path) {
   const extensionNote = assignment.scope_extensions?.length ? `The stage worker changed these rows outside the reopen scope (id @location: its declared reason):\n${assignment.scope_extensions.map((e) => `${e.id || '(no id)'}${e.where ? ` @${e.where}` : ''}: ${e.reason}`).join('\n')}\nConfirm each is needed to close the reopen gap; report an unneeded one as a finding with code SCOPE_EXTENSION_UNNEEDED.\n` : '';
   const narrowNote = assignment.narrowed ? 'An earlier reviewer left these ids unverified; verify exactly them now, and mark an id unverified again only if you still cannot finish it. An id here may have been marked ok earlier but rejected because its evidence named no existing repository file path; when it is ok, cite such a path.\n' : '';
   const carriedNote = assignment.carried_ids?.length ? `${assignment.carried_ids.length} other ids were carried from earlier verified reviews of unchanged design lines and are out of scope; do not check them.\n` : '';
-  return `Harness assignment for this tactical_contract_reviewer (it wins over the caller's prompt; an identical copy is saved at ${path} for Harness: do not read it, everything is here).\n${shardNote}${narrowNote}${carriedNote}${extensionNote}read these draft documents: ${JSON.stringify(assignment.documents)}\n${indexNote(assignment.documents)}${assignment.locations?.length ? `${LOCATIONS_INSTRUCTION}\n${locationsText(assignment.locations)}\n` : ''}${callerText(assignment)}scope: ${JSON.stringify(assignment.scope)}\nrequired_ids (one checked entry each): ${JSON.stringify(assignment.required_ids)}\nrequirement_ids (one end-to-end trace each): ${JSON.stringify(assignment.requirement_ids || [])}\nunchanged is allowed only for: ${JSON.stringify(incremental ? assignment.unchangeable_ids : [])}\n${incrementalNote}\n${designFollowup}\n${research}${facts}${assignment.checklist ? `${assignment.checklist}\n` : ''}${assignment.output_contract}`;
+  return `Harness assignment for this tactical_contract_reviewer (it wins over the caller's prompt; an identical copy is saved at ${path} for Harness: do not read it, everything is here).\n${shardNote}${narrowNote}${assignedFirst(assignment)}${carriedNote}${extensionNote}read these draft documents: ${JSON.stringify(assignment.documents)}\n${indexNote(assignment.documents)}${assignment.locations?.length ? `${LOCATIONS_INSTRUCTION}\n${locationsText(assignment.locations)}\n` : ''}${callerText(assignment)}scope: ${JSON.stringify(assignment.scope)}\nrequired_ids (one checked entry each): ${JSON.stringify(assignment.required_ids)}\nrequirement_ids (one end-to-end trace each): ${JSON.stringify(assignment.requirement_ids || [])}\nunchanged is allowed only for: ${JSON.stringify(incremental ? assignment.unchangeable_ids : [])}\n${incrementalNote}\n${designFollowup}\n${research}${facts}${assignment.checklist ? `${assignment.checklist}\n` : ''}${assignment.output_contract}`;
 }
 
 // The findings of the latest independent review of an execution, without the freshness checks: the runner uses them only to
