@@ -1,6 +1,6 @@
 import { readSkillSessionJson, resolveSkillSession } from './stage-runtime.mjs';
 import { canonicalStageId, stageCovers, REWIND_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES, WORKTREE_STAGE, isCurrentStage } from './worktree-stages.mjs';
-import { launchCommand } from './stage-cli.mjs';
+import { launchCommand, carriedRequirementsApproval } from './stage-cli.mjs';
 import { FRONTEND_DESIGN_OWNER } from './frontend-design-handoff.mjs';
 import { boundedGaps, deferredSetOf } from './deferred-design-gaps.mjs';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
@@ -245,6 +245,48 @@ function assertReopenAllowed({ state, blockedStage, ownerStage, blockedExecution
   }
 }
 
+// tactical-design blocked on requirements for ids whose requirement already decides the result: refused so the worker fixes its design.
+// (1) the latest design-rule review (stored per rule) records, for every cited id, a conflict whose statements are one requirement
+// statement (ref R) against design statements only; (2) every cited id was already named by an earlier tactical-design>requirements
+// handback and that requirements rerun finished with the approval carried (content unchanged). Ids, records and state only.
+export async function requirementsDecidedErrors({ root, input, raw, state: given }) {
+  try {
+    if (input?.skill !== WORKTREE_STAGE.TACTICAL_DESIGN || raw?.status !== 'blocked' || raw?.code !== 'DEPENDENCY_INCOMPLETE') return null;
+    const owner = raw.result?.owner_stage;
+    if (typeof owner !== 'string' || canonicalStageId(owner) !== WORKTREE_STAGE.REQUIREMENTS) return null;
+    const cited = gapIds(raw.result.dependency_gap).filter((id) => /^(?:INV|EX|AC|BIZ|SC)-\d+$/.test(id));
+    const planSetId = input.context?.plan_set_id;
+    if (!cited.length || !SAFE_ID.test(String(planSetId))) return null;
+    const path = '$.result.owner_stage';
+    const { designRuleStatus } = await import('./design-rule-check.mjs');
+    const status = await designRuleStatus({ root, planSetId, executionId: input.execution_id });
+    const requirementsPath = `docs/specs/${planSetId}/requirements.md`;
+    const decided = cited.map((id) => {
+      const found = status.conflicts.find((item) => item.rule.id === id);
+      const statements = found?.conflicts?.flatMap((conflict) => conflict.statements ?? []) ?? [];
+      const sideR = (item) => item.ref === 'R' || item.path === requirementsPath;
+      const rs = statements.filter(sideR); const ds = statements.filter((item) => !sideR(item));
+      return rs.length === 1 && ds.length && rs[0].quote ? { id, says: rs[0].quote, design: [...new Set(ds.map((item) => item.ref))] } : null;
+    });
+    if (decided.every(Boolean)) {
+      const lines = decided.map((item) => `${item.id}: requirements say "${item.says}"; fix design rows ${item.design.join(', ')}`).join('; ');
+      return [{ path, rule: 'dependency', expected: `not ${owner}: requirements already decide ${cited.join(', ')}, and the design-rule review found the design differs from them. Fix the design rows in this stage (${lines}).`, value: owner }];
+    }
+    let state = given;
+    if (!state) {
+      const control = await resolveSkillSession(root, input.context?.control_session_directory || input.session_directory);
+      state = await readSkillSessionJson({ root, session_directory: control, path: 'runtime/orchestrator/state.json' }).catch(() => null);
+    }
+    const prior = state?.reopen_counts?.[reopenPairKey(WORKTREE_STAGE.TACTICAL_DESIGN, WORKTREE_STAGE.REQUIREMENTS)];
+    const earlier = new Set((prior?.gap_ids ?? []).filter((_, at) => prior.executions?.[at] !== input.execution_id).flat());
+    const stage = state?.stages?.[WORKTREE_STAGE.REQUIREMENTS];
+    if (!cited.every((id) => earlier.has(id)) || !carriedRequirementsApproval(state) || !stage?.result_ref) return null;
+    const result = await readSkillSessionJson({ root, session_directory: stage.result_session_directory || await resolveSkillSession(root, input.context?.control_session_directory || input.session_directory), path: stage.result_ref }).catch(() => null);
+    const summary = String(result?.result?.summary ?? result?.summary ?? '').replace(/\s+/g, ' ').trim().slice(0, 600);
+    return [{ path, rule: 'dependency', expected: `not ${owner}: ${cited.join(', ')} already went to requirements and it finished with the requirements unchanged${summary ? ` (requirements summary: "${summary}")` : ''}. Settle it in this stage's design.`, value: owner }];
+  } catch { return null; }
+}
+
 // A tactical-code block whose owner_ticket is a LATER ticket that depends on the blocked one and lists foreign_paths: that ticket's
 // uncommitted files break this ticket's verification, so the runner parks them. Returns null when the result is not that shape.
 export async function parkHandback({ root, input, raw }) {
@@ -282,6 +324,7 @@ export async function ticketOwnerErrors({ root, input, raw }) {
       return [{ path: '$.result.owner_stage', rule: 'dependency', expected: `not to-ticket: the runner verified that every prerequisite ticket is completed (${mine.map((ticket) => `${ticket.plan_id} <- ${ticket.depends_on.join(', ') || 'none'}`).join('; ')}). A prerequisite ticket missing from context.plan_ids is expected. If a completed prerequisite's code lacks something the ticket calls, name owner_stage tactical-code with that owner_ticket; if the design lacks a contract or rule id the ticket cites, name the design stage together with that name in result.missing_contracts; otherwise implement the ticket`, value: 'to-ticket' }];
     }
   }
+  if (input.skill === WORKTREE_STAGE.TACTICAL_DESIGN) { const decided = await requirementsDecidedErrors({ root, input, raw }); if (decided) return decided; }
   if (input.skill === 'to-ticket' && raw?.status === 'blocked' && raw?.code === 'DEPENDENCY_INCOMPLETE' && typeof raw.result?.owner_stage === 'string' && raw.result.owner_stage !== 'to-ticket' && raw.result.owner_stage !== WORKTREE_STAGE.TACTICAL_CODE) return toTicketHandbackErrors({ root, input, raw });
   if (input.skill === WORKTREE_STAGE.TACTICAL_CODE && raw?.status === 'blocked' && raw?.code === 'DEPENDENCY_INCOMPLETE' && typeof raw.result?.owner_stage === 'string' && raw.result.owner_stage !== WORKTREE_STAGE.TACTICAL_CODE && raw.result.owner_stage !== 'to-ticket') return designHandbackErrors({ root, input, raw });
   // A tactical-code block that names neither an owner stage nor an owner ticket hands nothing to anyone: it is the

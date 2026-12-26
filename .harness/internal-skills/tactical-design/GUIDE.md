@@ -140,3 +140,5 @@ ticket 이름, `AS-nn`별 담당 ticket, ticket 순서는 쓰지 않는다. `to-
 큰 계획 문서는 처음부터 끝까지 읽지 말고 [섹션 단위 읽기](../domain-model/references/scoped-reading.md)로 배정 범위만 읽는다.
 
 요구사항이 `CONTEXT-MAP.md`·`CONTEXT.md`의 경계 선언이나 기존 코드와 충돌하면 경계를 다시 그려 피하지 말고 충돌 원문을 인용해 `owner_stage: requirements-fix` 빈틈 하나를 보고한다.
+
+런타임은 요구사항이 이미 결정한 id를 인용한 `requirements` 되돌림을 거절하고 그 설계 행을 이 단계에서 고치게 되돌려 보낸다.

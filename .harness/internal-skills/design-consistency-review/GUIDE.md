@@ -17,7 +17,7 @@ model_tier: low_performance
 
 - 규칙마다 요구사항과 각 설계 문장을, 그리고 설계 문장끼리 대조한다: 발생 조건, 영향을 받는 단위(예: 질문 전체인지 그 질문의 한 조건인지), 결과(예: 기록 없이 거부인지 실패로 기록인지), 주체, 순서, 수치.
 - 두 문장을 함께 구현할 수 없을 때만 `contradiction`으로 적는다. 더 짧거나 표현이 다르거나 규칙의 일부만 말하는 문장은 충돌이 아니다.
-- 충돌마다 `id`에 규칙 id를 쓰고, 요구사항이 답을 정했으면 `recorded_decision`에 그 문장을, `user_decision_needed`에 `false`를 적는다. 요구사항 문장의 `owner_stage`는 `requirements`, 설계 문장은 `tactical-design`이고 `ref`는 줄 번호나 행 이름이다. 설계가 명시된 요구사항과 다른 발견은 요구사항 빈틈이 아니라 검토 대상 설계 stage 소유다.
+- 충돌마다 `id`에 규칙 id를 쓰고, 요구사항이 답을 정했으면 `recorded_decision`에 그 문장을, `user_decision_needed`에 `false`를 적는다. 요구사항 문장의 `owner_stage`는 `requirements`, 설계 문장은 `tactical-design`이고 `ref`는 줄 번호나 행 이름이다.
 - 규칙마다 `says`(문장별로 그 문장만 말하는 내용), `differs`(단위·결과·주체·순서·수치가 다른 문장 쌍), `verdict` 순서로 적는다. 차이를 먼저 찾고, 함께 구현할 수 있는지는 그다음에 판단한다.
 - 첫 충돌에서 멈추지 않고 배정된 규칙을 모두 본다. 반환은 `{"rules":[…],"conflicts":[…]}`이며, 문장 하나라도 `says`가 빠진 규칙은 검토하지 않은 것으로 처리된다.
 
