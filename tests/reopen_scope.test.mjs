@@ -97,3 +97,27 @@ test('invalid scope_extensions entries are reported but ignored, valid ones kept
   assert.deepEqual(r.extensions.map((e) => e.id), ['AS-02']);
   assert.equal(r.errors.length, 1);
 });
+
+test('final return validation accepts scope_extensions only for a reopened stage', async () => {
+  const { validateSkillReturn } = await import('../.harness/src/workflow/stage-runtime.mjs');
+  const { mkdtemp, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const tmp = await mkdtemp(join(tmpdir(), 'scope-ext-'));
+  const { execFileSync } = await import('node:child_process');
+  execFileSync('git', ['init', '-q', tmp]);
+  const root = tmp;
+  await (await import('node:fs/promises')).cp(join(process.cwd(), '.harness/schemas'), join(tmp, '.harness/schemas'), { recursive: true });
+  const session = join(tmp, '.io');
+  await (await import('node:fs/promises')).mkdir(session);
+  try {
+    const base = { schema_version: 1, execution_id: 'ext-1', skill: 'requirements-fix', workspace_root: root, session_directory: session, scope: 'x', input_refs: [] };
+    const result = { schema_version: 1, execution_id: 'ext-1', skill: 'requirements-fix', status: 'failed', code: 'ARTIFACT_WRITE_FAILED', summary: 'cannot write', artifacts: [], questions: [], review_request: null, owner_stage: null, dependency_gap: null, scope_extensions: [{ id: 'AS-09', reason: 'closing the gap needs this row outside the scope' }] };
+    const envelope = { schema_version: 1, execution_id: 'ext-1', skill: 'requirements-fix', status: 'failed', code: 'ARTIFACT_WRITE_FAILED', result_ref: null, result };
+    const reopened = { ...base, context: { reopen_scope: { ids: ['AS-01'] } } };
+    assert.equal((await validateSkillReturn({ root, input: reopened, envelope })).valid, true);
+    await assert.rejects(validateSkillReturn({ root, input: base, envelope }), /scope_extensions/);
+    const bad = { ...envelope, result: { ...result, scope_extensions: [{ id: 'AS-09', reason: 'short' }] } };
+    await assert.rejects(validateSkillReturn({ root, input: reopened, envelope: bad }), /reason/);
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});

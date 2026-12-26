@@ -46,6 +46,13 @@ function addStatusCodeDescription(schema, description) {
   return schema;
 }
 
+// One definition of the optional reopen-scope extension rows, shared by the worker schema and the final return validation.
+export function addScopeExtensions(resultSchema, input) {
+  if (!input?.context?.reopen_scope?.ids?.length) return resultSchema;
+  resultSchema.properties.scope_extensions = { type: 'array', description: 'Optional rows outside the reopen scope that closing the gap needs (at most 10).', items: { type: 'object', additionalProperties: false, required: ['id', 'reason'], properties: { id: { type: 'string', minLength: 1 }, reason: { type: 'string', minLength: 20 } } } };
+  return resultSchema;
+}
+
 export async function writeOutputSchema({ root, input, prefix, path, provider = 'codex' }) {
   // Provider-specific schema changes are not allowed to fork the shared result contract.
   await loadProvider(provider);
@@ -60,7 +67,7 @@ export async function writeOutputSchema({ root, input, prefix, path, provider = 
   const resultSchema = flow === 'workflow-compose' ? 'workflow-compose-result.schema.json' : `flows/${['spec-review', 'plan-review'].includes(flow) ? flow : 'common'}.schema.json`;
   schema.properties.result = JSON.parse(await readFile(join(directory, resultSchema), 'utf8'));
   const result = schema.properties.result.properties;
-  if (input.context?.reopen_scope?.ids?.length) result.scope_extensions = { type: 'array', description: 'Optional rows outside the reopen scope that closing the gap needs (at most 10).', items: { type: 'object', additionalProperties: false, required: ['id', 'reason'], properties: { id: { type: 'string', minLength: 1 }, reason: { type: 'string', minLength: 20 } } } };
+  addScopeExtensions(schema.properties.result, input);
   // question.schema.json is the canonical question contract; flow result schemas only own the array constraints.
   if (result.questions) result.questions.items = JSON.parse(await readFile(join(directory, 'question.schema.json'), 'utf8'));
   delete result.execution_id;
