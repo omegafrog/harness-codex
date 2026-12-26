@@ -19,7 +19,10 @@ try {
   const control = input.context?.control_session_directory || input.session_directory;
   const document = await readSkillSessionJson({ root, session_directory: control, path: input.context?.workflow_ref ? 'runtime/orchestrator/workflow.json' : 'runtime/orchestrator/state.json' });
   const stage = (document.state || document).stages?.[input.context?.stage_id || input.skill];
-  if (stage?.status !== 'running' || !stage.native_managed || stage.execution_id !== input.execution_id || stage.native_agent_id !== opts['agent-id']) throw new Error('Native command does not match the bound running subagent');
+  if (stage?.status !== 'running' || !stage.native_managed || stage.execution_id !== input.execution_id) throw new Error('Native command does not match the bound running subagent');
+  const bound = stage.native_agent_id;
+  // A helper the bound worker spawned has an id nested under the worker's own id.
+  if (typeof bound !== 'string' || !bound || (bound !== opts['agent-id'] && !opts['agent-id'].startsWith(`${bound}/`))) throw new Error(`Native command does not match the bound running subagent: bound ${bound}, got ${opts['agent-id']}`);
   const env = { ...process.env, HARNESS_SESSION_DIR: input.session_directory, HARNESS_CONTROL_SESSION_DIR: control, HARNESS_STAGE_EXECUTION_ID: input.execution_id, HARNESS_WORKSPACE_ROOT: root, HARNESS_PROVIDER_ID: input.context?.provider || 'codex', HARNESS_REVIEW_EXECUTION_ID: input.execution_id, HARNESS_REVIEW_TICKET_ID: input.context?.plan_set_id || '' };
   // A browser stage's start recorded a short private directory: Chromium's sockets do not fit under the session path.
   const { readStageBrowserEnvironment, stageBrowserVariables } = await import('../../.harness/src/workflow/browser-environment.mjs');

@@ -61,6 +61,13 @@ test('an installed stage honors an explicit model and effort and refuses a misma
   const command = exec(workspace, 'harness-native-command.mjs', ['--root', workspace, '--execution-id', launched.execution_id, '--agent-id', agent, '--', process.execPath, '-e', 'process.stdout.write("ok")']);
   assert.equal(command.status, 0, command.stderr);
   assert.equal(command.stdout, 'ok');
+  const asAgent = (id) => exec(workspace, 'harness-native-command.mjs', ['--root', workspace, '--execution-id', launched.execution_id, '--agent-id', id, '--', process.execPath, '-e', 'process.stdout.write("ok")']);
+  assert.equal(asAgent(`${agent}/api`).status, 0);
+  for (const other of [`${agent}x`, `${agent}x/api`, 'other-worker', `${agent}/`.slice(0, -1) + '2']) {
+    const refused = asAgent(other);
+    assert.notEqual(refused.status, 0, other);
+    assert.match(refused.stderr, /does not match the bound running subagent: bound bound-worker, got /);
+  }
   await submitStage({ stage, started: launched }, SKIPPED(specPath('stakeholder-analysis.md')));
   const head = treeGit('rev-parse', 'HEAD');
   const missing = refusal(runPrinted(workspace, launched.next.finish), 'MODEL_BINDING_UNVERIFIED');
