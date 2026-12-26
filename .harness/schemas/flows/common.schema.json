@@ -537,11 +537,13 @@
     "self_check": {
       "type": "object",
       "description": "frontend-implement only: the self-check of GUIDE step 11 on the running screen.",
-      "required": ["widths", "data_states", "impeccable_detect_ran", "fixed", "not_run"],
+      "required": ["widths", "data_states", "impeccable_detect_ran", "fixed", "not_run", "screenshots", "video"],
       "properties": {
         "widths": { "type": "array", "items": { "type": "integer" } },
         "data_states": { "type": "array", "items": { "type": "string", "enum": ["long_korean_name", "long_id", "empty_value", "rows_200", "empty_list", "error_response", "slow_response"] } },
         "impeccable_detect_ran": { "type": "boolean" },
+        "screenshots": { "type": "array", "description": "File paths of the saved screenshots, named <state>-<width>.png, at least 1440 and 390.", "items": { "type": "string" } },
+        "video": { "type": "string", "description": "File path of the recorded video of the main user flow." },
         "fixed": { "type": "array", "items": { "type": "string" } },
         "not_run": { "type": "array", "items": { "type": "object", "required": ["check", "reason"], "properties": { "check": { "type": "string" }, "reason": { "type": "string" } } } }
       }

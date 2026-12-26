@@ -801,7 +801,7 @@ try {
       }
       if (input.skill === 'frontend-implement') {
         const { frontendSelfCheckErrors } = await import('../../.harness/src/workflow/frontend-self-check.mjs');
-        const selfErrors = frontendSelfCheckErrors(JSON.parse(text));
+        const selfErrors = frontendSelfCheckErrors(JSON.parse(text), { directory: input.context?.evidence_directory || join(paths.directory, 'evidence') });
         if (selfErrors.length) {
           const rejection = formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose, errors: selfErrors.map((message) => ({ path: '$.result.self_check', rule: 'frontend_self_check', expected: 'complete self_check', value: null, message })) });
           process.stdout.write(`${JSON.stringify({ ...rejection, gate: 'frontend_self_check', why: selfErrors[0], next: [selfErrors[0], rejection.receive_command].filter(Boolean) })}\n`);
@@ -959,7 +959,7 @@ try {
     if (ownerErrors) { process.stdout.write(`${JSON.stringify(formatErrorResult({ ...formatDetails, errors: ownerErrors }))}\n`); process.exit(1); }
     if (input.skill === 'frontend-implement') {
       const { frontendSelfCheckErrors } = await import('../../.harness/src/workflow/frontend-self-check.mjs');
-      const selfErrors = frontendSelfCheckErrors(raw);
+      const selfErrors = frontendSelfCheckErrors(raw, { directory: input.context?.evidence_directory || join(paths.directory, 'evidence') });
       if (selfErrors.length) { process.stdout.write(`${JSON.stringify({ ...formatErrorResult({ ...formatDetails, errors: selfErrors.map((message) => ({ path: '$.result.self_check', rule: 'frontend_self_check', expected: 'complete self_check', value: null, message })) }), gate: 'frontend_self_check', why: selfErrors[0] })}\n`); process.exit(1); }
     }
     // Snapshot the coverage before any rejection, so a later submission or run can carry it after the worker rewrote its output.
@@ -1308,6 +1308,7 @@ try {
       ? (await import('../../.harness/src/workflow/requirements-document-gate.mjs')).requirementsDefaults({ root, planSetId: input.context?.plan_set_id }) : [];
     const designApprovalNeeded = updated ? Boolean((await import('../../.harness/src/workflow/worktree-stages.mjs')).designApprovalTarget((updated.state || updated).stages, errorContext.stageId)) : true;
     const finished = compactFinished({ envelope, designApprovalNeeded, quickFix: input.skill === QUICK_FIX_STAGE && isQuickFixRequest(input.scope), stageId: errorContext.stageId, executionId: id, staleOrder, requirementsPresent, requirementsRecheck, requirementsDefaults, priorApprovalAt: updated ? priorRequirementsApproval(updated.state || updated) : null, requirementsApprovalCarried: updated ? carriedRequirementsApproval(updated.state || updated) : null, session, provider: binding.provider });
-    process.stdout.write(`${JSON.stringify(verbose ? { status: envelope.status, code: envelope.code, result_ref: envelope.result_ref, result: envelope.result, ...(staleOrder?.length ? { stale_stages: staleOrder } : {}) } : handBack(root, finished))}\n`);
+    const evidence = input.skill === 'frontend-implement' && envelope.status === 'completed' ? (await import('../../.harness/src/workflow/frontend-self-check.mjs')).frontendEvidence(envelope, { directory: input.context?.evidence_directory || join(paths.directory, 'evidence') }) : null;
+    process.stdout.write(`${JSON.stringify(verbose ? { status: envelope.status, code: envelope.code, result_ref: envelope.result_ref, result: envelope.result, ...(staleOrder?.length ? { stale_stages: staleOrder } : {}) } : { ...handBack(root, finished), ...(evidence ? { evidence } : {}) })}\n`);
   }
 } catch (error) { writeError(process.stderr, error, errorContext); process.exitCode = 2; }

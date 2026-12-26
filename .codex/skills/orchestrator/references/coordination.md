@@ -28,3 +28,4 @@ workflow가 없는 primary checkout에서는 사용자 요청 원문을 `node .h
 - `--intent unblock` 답은 현재 ask에 대한 사용자의 새 답이어야 한다. ask 이전 답을 재사용하면 runner가 `REPLY_NOT_FROM_USER`로 거부한다. transcript를 읽을 수 없으면(owner 세션·파일 없음 등) 거부하지 않고 수락하되 last-reply에 `verification.unverified`로 남긴다.
 - 이미 저장된 답을 바꾸거나 끝난 stage에 사용자의 실제 답을 적용할 때는 `reply --revise-text '<사용자 답 원문>' --revise-stage <stage-id>`를 쓴다.
 - 사용자 문서의 문구를 찾으려고 파일을 grep·read하지 않는다. 제품 코드·테스트·Spec·계획·계약의 편집과 Git 작업은 소유 stage와 실행기에 맡긴다.
+- frontend-implementation이 끝나면 stage 완료 출력의 `evidence`(스크린샷과 영상 경로)를 사용자 보고에 링크로 보여 준다.
