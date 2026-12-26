@@ -276,19 +276,19 @@ export function coverageSendBack({ gaps, bundlePath, chunks = [], truncated = fa
 }
 
 const resultFile = (root, planSetId, digest) => sessionOutputPath(root, `runtime/range-review-results/${planSetId}/${digest}.json`);
-export async function recordRangeResult({ root, planSetId, digest, executionId, review }) {
+export async function recordRangeResult({ root, planSetId, digest, executionId, review, contractSnapshot = null }) {
   const file = resultFile(root, planSetId, digest);
   await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-  await writeFile(file, `${JSON.stringify({ digest, execution_id: executionId, verdict: review.verdict, findings: review.findings, recorded_at: new Date().toISOString() })}\n`, { mode: 0o600 });
+  await writeFile(file, `${JSON.stringify({ digest, execution_id: executionId, verdict: review.verdict, findings: review.findings, contract_snapshot: contractSnapshot ?? null, recorded_at: new Date().toISOString() })}\n`, { mode: 0o600 });
 }
 export async function hasRangeResult({ root, planSetId, digest }) { return (await carriedResult(root, planSetId, digest)) !== null; }
 async function carriedResult(root, planSetId, digest) {
-  try { return JSON.parse(await readFile(resultFile(root, planSetId, digest), 'utf8')); } catch { return null; }
+  try { const r = JSON.parse(await readFile(resultFile(root, planSetId, digest), 'utf8')); return r.verdict === 'pass' ? r : null; } catch { return null; }
 }
 
 // The gate state of the current bundles. `events` are the live reviewer events of this execution; `coverage` the RangeCoverage
 // records. Every bundle needs a reviewer stop that passed the read check, or a recorded result for identical excerpt digests.
-export async function rangeGateState({ root, planSetId, executionId, bundles, events, coverage = [] }) {
+export async function rangeGateState({ root, planSetId, executionId, bundles, events, coverage = [], currentSnapshot = null }) {
   const missing = [], gaps = [], invalid = [], carried = [], reviews = [];
   const cov = new Map(coverage.map((c) => [c.agent_id, c]));
   const starts = new Map(events.filter((e) => e.event === 'SubagentStart' && e.range_bundle_digest).map((e) => [e.agent_id, e]));
@@ -303,7 +303,8 @@ export async function rangeGateState({ root, planSetId, executionId, bundles, ev
       if (c?.coverage === 'gap') { gap ||= c; continue; }
       ok = { ...checked, stop, start, coverage: c?.coverage || 'unknown' }; break;
     }
-    if (ok) { reviews.push({ k: b.k, ...ok }); await recordRangeResult({ root, planSetId, digest: b.digest, executionId, review: ok.review }).catch(() => {}); continue; }
+    if (ok && ok.review.verdict === 'revise' && currentSnapshot && ok.start.contract_snapshot !== currentSnapshot) { missing.push(b.k); continue; }
+    if (ok) { reviews.push({ k: b.k, ...ok }); await recordRangeResult({ root, planSetId, digest: b.digest, executionId, review: ok.review, contractSnapshot: ok.stop.contract_snapshot }).catch(() => {}); continue; }
     const prior = await carriedResult(root, planSetId, b.digest);
     if (prior) { carried.push(b.k); reviews.push({ k: b.k, review: { verdict: prior.verdict, findings: prior.findings }, carried: true }); continue; }
     if (problem && problem.reason === 'UNVERIFIED') invalid.push({ k: b.k, ...problem });

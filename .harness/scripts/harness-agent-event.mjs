@@ -171,7 +171,7 @@ try {
       const done = [];
       // A bundle is settled by an earlier result for the same digest or by a valid, completely read stop of this execution; a bundle whose reviewer stopped without one is handed out again.
       const logged = (await readFile(join(session, 'runtime/executions', executionId, 'subagents.jsonl'), 'utf8').catch(() => '')).split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } });
-      const settled = await range.rangeGateState({ root, planSetId, executionId, bundles, events: logged.filter((e) => e.event !== 'RangeCoverage'), coverage: logged.filter((e) => e.agent_type === 'range_review_coverage') });
+      const settled = await range.rangeGateState({ root, planSetId, executionId, bundles, events: logged.filter((e) => e.event !== 'RangeCoverage'), coverage: logged.filter((e) => e.agent_type === 'range_review_coverage'), currentSnapshot: record.contract_snapshot });
       const open = new Set([...settled.missing, ...settled.gaps.map((g) => g.k), ...settled.invalid.map((i) => i.k)]);
       for (const b of bundles) if (!open.has(b.k)) done.push(b.k);
       // claimReviewShard hands shard 1 to anyone when there is at most one: no bundle, or a settled single bundle, is not handed out.

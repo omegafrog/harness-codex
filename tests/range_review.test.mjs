@@ -108,8 +108,8 @@ test('gate: missing bundle listed, blocking finding gives revise, carried by dig
   assert.equal(state.blocking.length, 1);
   assert.equal(state.review.verdict, 'revise');
   const again = await rangeGateState({ root, planSetId: 'p', executionId: 'e2', bundles, events: [] });
-  assert.deepEqual(again.carried, [bundles[0].k]);
-  assert.equal(again.blocking.length, 1);
+  assert.deepEqual(again.carried, []);
+  assert.deepEqual(again.missing, bundles.map((b) => b.k));
   const bad = checkRangeReview({ root, start: events[0], stop: { ...events[1], result: JSON.stringify({ verdict: 'revise', findings: [{ ...finding, evidence: 'nope.md:1' }] }) } });
   assert.ok(bad.problem);
 });
@@ -149,4 +149,32 @@ test('read chunks are contiguous and bounded except single long lines', () => {
     const size = Buffer.byteLength(lines.slice(a - 1, b).join('\n')) + 1;
     assert.ok(a === b || size <= READ_CHUNK_BYTES);
   });
+});
+
+test('gate: only pass is carried across executions; revise re-reviews once the contract snapshot changed', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'rr-root-'));
+  writeFileSync(join(root, 'a.md'), 'x\n');
+  const bundles = buildBundlesFromText(texts()).slice(0, 2);
+  const ev = (b, id, result) => [
+    { event: 'SubagentStart', agent_id: id, agent_type: 'tactical_contract_reviewer', session_id: 's', contract_snapshot: 'c', range_bundle_digest: b.digest },
+    { event: 'SubagentStop', agent_id: id, agent_type: 'tactical_contract_reviewer', session_id: 's', contract_snapshot: 'c', provenance_verified: true, result: JSON.stringify(result) },
+  ];
+  const finding = { category: 'blocking', owner_stage: 'interface', summary: 's', evidence: 'a.md:1', rationale: 'r' };
+  const events = [...ev(bundles[0], 'p1', { verdict: 'pass', findings: [] }), ...ev(bundles[1], 'r1', { verdict: 'revise', findings: [finding] })];
+  const same = await rangeGateState({ root, planSetId: 'q', executionId: 'e', bundles, events, currentSnapshot: 'c' });
+  assert.deepEqual(same.missing, []);
+  assert.equal(same.blocking.length, 1);
+  const changed = await rangeGateState({ root, planSetId: 'q', executionId: 'e', bundles, events, currentSnapshot: 'd' });
+  assert.deepEqual(changed.missing, [bundles[1].k]);
+  const later = await rangeGateState({ root, planSetId: 'q', executionId: 'e2', bundles, events: [], currentSnapshot: 'd' });
+  assert.deepEqual(later.carried, [bundles[0].k]);
+  assert.deepEqual(later.missing, [bundles[1].k]);
+});
+
+test('claim: a revise bundle is claimable again under a new snapshot directory', async () => {
+  const { claimReviewShard } = await import('../.harness/src/workflow/tactical-contract-review.mjs');
+  const session = mkdtempSync(join(tmpdir(), 'rr-sess-'));
+  const args = { session, executionId: 'e', shardCount: 2, done: [1], second: [], prefer: [] };
+  assert.equal(await claimReviewShard({ ...args, snapshot: 'c', agentId: 'a' }), 2);
+  assert.equal(await claimReviewShard({ ...args, snapshot: 'd', agentId: 'b' }), 2);
 });

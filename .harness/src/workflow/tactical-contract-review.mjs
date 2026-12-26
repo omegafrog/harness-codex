@@ -282,7 +282,8 @@ async function rangeReviewGate({ root, planSetId, executionId, draft, implemente
   const documents = await tacticalContractReviewDocuments({ root, planSetId, executionId, mode });
   const bundles = await range.buildBundles({ documents });
   const coverage = log.split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }).filter((e) => e.agent_type === 'range_review_coverage');
-  const state = await range.rangeGateState({ root, planSetId, executionId, bundles, events, coverage });
+  const currentSnapshot = await tacticalContractSnapshot({ root, planSetId, executionId, mode }).catch(() => null);
+  const state = await range.rangeGateState({ root, planSetId, executionId, bundles, events, coverage, currentSnapshot });
   const list = (ks) => ks.join(', ');
   if (state.invalid.length) { const first = state.invalid[0]; return fail(`[review bundle ${first.k}/${bundles.length}] ${first.problem}`, first.reason); }
   if (state.gaps.length) return { ...fail(`Review bundles ${list(state.gaps.map((g) => g.k))} of ${bundles.length} were not read completely (${state.gaps.map((g) => `bundle ${g.k}: lines ${g.gaps.map(([a, b]) => `${a}-${b}`).join(', ')}`).join('; ')}); start one fresh tactical_contract_reviewer per listed bundle, in parallel.`, 'INCOMPLETE'), unfinished: true };
