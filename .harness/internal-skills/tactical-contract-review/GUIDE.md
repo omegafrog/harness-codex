@@ -59,4 +59,4 @@ model_tier: low_performance
 
 ## interface 모드: 묶음 검토
 
-Harness가 배정한 묶음 파일 하나(BC별 Application Service·사용 인터페이스·data 절, 나머지 계약 문서는 제목 절 단위로 나눈 것이며 맨 앞 목차는 읽기 확인에서 제외)를 첫 줄부터 끝 줄까지 읽는다(나눠 읽어도 된다). 판단에 필요한 코드는 직접 열어 확인한다. 최종 답변은 `{"verdict","findings"}`만 담은 JSON 객체 하나이며 `checked`는 쓰지 않는다. Harness는 실행 기록으로 읽은 줄을 확인해 안 읽은 범위를 돌려보낸다. blocking finding의 `evidence`에는 존재하는 저장소 경로를 적는다.
+Harness가 배정한 묶음 파일 하나(BC별 Application Service·사용 인터페이스·data 절, 나머지 계약 문서는 제목 절 단위로 나눈 것이며 맨 앞 목차는 읽기 확인에서 제외)를 첫 줄부터 끝 줄까지 읽는다(나눠 읽어도 된다). 문서만 보고 판단하며 코드는 열지 않는다. 기존 코드와의 재사용·적합성은 검토하지 않는다(구현 단계가 맞춘다). 최종 답변은 `{"verdict","findings"}`만 담은 JSON 객체 하나이며 `checked`는 쓰지 않는다. Harness는 실행 기록으로 읽은 줄을 확인해 안 읽은 범위를 돌려보낸다. blocking finding의 `evidence`에는 존재하는 저장소 경로를 적는다.

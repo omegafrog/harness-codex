@@ -16,13 +16,13 @@ The prompt names `workspace_root`, `execution_id` and `section` (`tactical-techn
 1. Read your section's GUIDE and its references; do that section's work at the [design granularity](../tactical-contract-review/references/design-granularity.md). Read an earlier section's document only where your section depends on it. A frontend handoff that tactical-ui records stays the input of the later sections.
 2. Continue from the existing document, never start over. If feedback has `Upstream documents changed since your previous completion`, use its listed old and new sections and ids first, verify the affected rows and their dependencies, and keep verified unaffected rows. If it says `Upstream document scope is incomplete`, re-read the upstream documents and check every dependent part.
 3. Run the section self-check ([rule](../discover/GUIDE.md#how-this-stage-runs)). A finding owned by an earlier section of the interface stage, or by tactical-design, is not yours to fix: report it. When two tactical-design rows your section depends on disagree (for example a caller passes a different input than the callee row declares), do not pick one: report a finding with `owner_stage` `tactical-design` naming both rows and their lines.
-4. Run the reuse check for every port, class, method or path your document calls existing/reused/extended: search the code once per name (`rg`), read the match. An absent name or different signature is rewritten as new (which AS or ticket creates it, and where).
+4. Write contracts only. Read the project's stack and conventions (build and dependency files, migration and entry-point layout) where your section's GUIDE asks, but do not search code to verify individual ports, classes, methods or paths. Do not label a component existing, reused or extended, and do not claim a signature matches code; reconciling a contract with existing code is the implementation stage's work.
 5. Write only your section's document, at the draft path when the assignment gives one (and `.harness/agents/EXEC.md` for tactical-technology where its GUIDE says so). Do not start other helpers.
 
 ## Reply
 
 One JSON object, at most 2 KB, nothing else:
 
-`{"section":"tactical-ui","status":"done|blocked","document":"docs/implementation/<id>/ui.md","summary":"<= 600 chars","findings":[{"owner_stage":"tactical-technology|tactical-design","gap":"..."}],"names_checked":["name: result"]}`
+`{"section":"tactical-ui","status":"done|blocked","document":"docs/implementation/<id>/ui.md","summary":"<= 600 chars","findings":[{"owner_stage":"tactical-technology|tactical-design","gap":"..."}]}`
 
 `document` is the canonical relative path. `findings` is empty when there is none.

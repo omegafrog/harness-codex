@@ -8,7 +8,7 @@ import { documentIndex } from './document-index.mjs';
 import { sessionOutputPath } from './session-output.mjs';
 import { checklistBlock } from './stage-references.mjs';
 import { subagentShellCommands } from './subagent-transcript.mjs';
-import { evidencePaths, symbolFacts, validTacticalFinding } from './tactical-contract-review.mjs';
+import { evidencePaths, validTacticalFinding } from './tactical-contract-review.mjs';
 
 export const BUNDLE_MAX_BYTES = 120 * 1024;
 const OWNERS = new Set(['requirements', 'domain-model', 'aggregate-design', 'application-service', 'context-boundary', 'tactical-design', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'interface']);
@@ -184,19 +184,15 @@ export async function writeBundles({ root, executionId, bundles }) {
   return bundles;
 }
 
-export const RANGE_OUTPUT_CONTRACT = 'Reply with exactly one JSON object as your final message, no prose, no code fence: {"verdict":"pass"|"revise","findings":[{"category":"blocking"|"nonblocking","owner_stage":"<one of: requirements, domain-model, aggregate-design, application-service, context-boundary, tactical-design, tactical-technology, tactical-ui, tactical-api, tactical-data, interface>","summary":"<finding in Korean>","evidence":"<repository path:line you opened, e.g. docs/x.md:12 src/a.ts:4>","rationale":"<why it is a defect and its consequence>"}]}. A blocking finding is a confirmed contract violation (a contradiction, a missing provider or caller, a reused symbol absent from source) and its evidence names an existing repository path. Verdict revise exactly when a blocking finding exists. Add no other keys.';
+export const RANGE_OUTPUT_CONTRACT = 'Reply with exactly one JSON object as your final message, no prose, no code fence: {"verdict":"pass"|"revise","findings":[{"category":"blocking"|"nonblocking","owner_stage":"<one of: requirements, domain-model, aggregate-design, application-service, context-boundary, tactical-design, tactical-technology, tactical-ui, tactical-api, tactical-data, interface>","summary":"<finding in Korean>","evidence":"<document path:line you read, e.g. docs/x.md:12>","rationale":"<why it is a defect and its consequence>"}]}. A blocking finding is a confirmed contract violation (a contradiction, a missing provider or caller) and its evidence names an existing document path. Verdict revise exactly when a blocking finding exists. Add no other keys.';
 
 export async function rangeAssignmentText({ root, bundle, count }) {
-  const names = [...new Set(bundle.text.match(/\b[A-Z][A-Za-z0-9]*(?:Port|Service|Repository|Gateway)\b/g) || [])].slice(0, 60);
-  const facts = await symbolFacts({ root, ids: names }).catch(() => []);
-  const compact = facts.map((f) => `${f.symbol}=${f.found.length ? f.found.join(',') : 'not in source'}`).join('; ');
   return [
     `Harness assignment for this tactical_contract_reviewer (interface range review, bundle ${bundle.k} of ${count}: ${bundle.label}).`,
     bundle.reference?.length ? `Approved in earlier stages and not part of the bundle: ${bundle.reference.join(', ')}. Open the referenced sections only when a contract in your bundle depends on them.` : '',
-    `Bundle file: ${bundle.path} (${bundle.bytes} bytes, ${bundle.lines} lines). Read it completely from its first line to its last line with any command, in parts if you like; Harness checks that every line was read. The first lines are a table of contents of the other documents (not checked); excerpts start with "=== <path>:<from>-<to> (<heading>)". Open source code as needed to verify the contracts. Return only findings.`,
-    compact ? `symbol_facts (reference only, from tracked source): ${compact}` : '',
+    `Bundle file: ${bundle.path} (${bundle.bytes} bytes, ${bundle.lines} lines). Read it completely from its first line to its last line with any command, in parts if you like; Harness checks that every line was read. The first lines are a table of contents of the other documents (not checked); excerpts start with "=== <path>:<from>-<to> (<heading>)". Do not open source code. Return only findings.`,
     ...checklistBlock(root, 'interface').join('\n').split('\n').filter((l) => !/caller_locations|`(?:calls|flow|state|failures|existing):/.test(l)),
-    'Also check by reading code that call inputs match their callee, every used value has a producer, state changes have an owner, port failures are handled and reused symbols exist with the stated signature; report each defect as a finding with the row id in brackets. Do not fill any per-id record.',
+    'Also check across the documents only, without opening code, that call inputs match the callee contracts, every used value has a producer, state changes have an owner and port failures are handled; report each defect as a finding with the row id in brackets. Do not fill any per-id record.',
     RANGE_OUTPUT_CONTRACT,
   ].filter(Boolean).join('\n');
 }
