@@ -16,7 +16,7 @@ import { publicationDone, publishAfterApproval } from '../src/workflow/runner-pu
 import { resolveCommandContext } from '../src/workflow/cli-context.mjs';
 import { recheckRequirementsBeforeApproval, requirementsDefaults, requirementsRecheckFeedback } from '../src/workflow/requirements-document-gate.mjs';
 import { carriedRequirementsApproval, compactQuestions, continuesWithoutApproval } from '../src/workflow/stage-cli.mjs';
-import { revisableStageIds, waitingQuestions } from '../src/workflow/answer-text.mjs';
+import { resolveRevision, revisableStageIds, waitingQuestions } from '../src/workflow/answer-text.mjs';
 import { keptLateGapDecision, lateQuestionsWorkerFeedback, verifiedLateGapQuestions } from '../src/workflow/question-convergence.mjs';
 import { highGapRefs } from '../src/workflow/requirements-document-gate.mjs';
 import { incompleteRetryDecision, normalizeIncompleteRecord } from '../src/workflow/incomplete-retry.mjs';
@@ -1317,13 +1317,15 @@ function cancelledStageAsk(base) {
   return ask({ ...base, code: 'STAGE_CANCELLED_RETRY', questions: [{ question_id: 'cancelled-stage', title: '취소된 단계를 다시 실행할까요?', options: [{ id: 'retry', label: '다시 실행' }, { id: 'stop', label: '중단' }] }], instruction: CANCELLED_INSTRUCTION });
 }
 
-const CANCELLED_INSTRUCTION = 'This stage was cancelled; it cannot be approved. Show the summary in Korean, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent retry|stop`. retry relaunches the stage with its pending reopen context; stop keeps the workflow paused.';
+const CANCELLED_INSTRUCTION = 'This stage was cancelled; it cannot be approved. Show the summary in Korean, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent retry|stop`. retry relaunches the stage with its pending reopen context; stop keeps the workflow paused. When the user asks to change what this stage does, run `node .harness/scripts/harness.mjs reply --revise-text <verbatim> --revise-stage <this stage-id>` instead: it relaunches the stage with that request as its work.';
 
 async function replyCancelledStage(asked, args) {
   const declared = replyOf(args);
   const entry = readState()?.stages?.[asked.stage_id];
+  // A revision of the cancelled stage itself relaunches it as a user revision, so the request reaches the worker as its work.
+  const revision = declared.intent === 'revise' && declared.revise_stage === asked.stage_id && typeof declared.text === 'string' && declared.text.trim();
   const intent = declared.intent === 'choices' ? declared.choices?.find((choice) => choice.question_id === 'cancelled-stage')?.option_id
-    : declared.intent === 'revise' && declared.revise_stage === asked.stage_id ? 'retry' : declared.intent;
+    : revision ? 'retry' : declared.intent;
   if (!['retry', 'stop'].includes(intent)) return recover('REPLY_INTENT_REQUIRED', 'A cancelled stage takes --intent retry or --intent stop; approve is not available.', 'Ask the user again, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent retry|stop`.');
   let verification = null;
   if (intent === 'retry') {
@@ -1334,6 +1336,9 @@ async function replyCancelledStage(asked, args) {
   writeLastReply({ at: new Date().toISOString(), asked, reply: declared, handled_as: { status: intent, stage_id: asked.stage_id, ...(verification ? { verification } : {}) } });
   try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ }
   if (intent === 'stop') return recover('STOPPED_BY_USER', `${asked.stage_id} stays cancelled; the user paused the workflow.`, 'Tell the user the workflow is paused; when they want to continue, run `node .harness/scripts/harness.mjs next`.');
+  // A stage that takes revisions relaunches as one; any other stage is retried with the request as its feedback.
+  const target = revision ? resolveRevision(root, declared.text, asked.stage_id) : null;
+  if (target?.args) return launch(asked.stage_id, target.args.slice(2));
   const original = entry?.execution_id ? readJson(join(io, 'runtime/executions', entry.execution_id, 'feedback.json'))?.feedback : null;
   const feedback = `${typeof original === 'string' && original ? `${original}\n\n` : ''}The previous execution was cancelled. The user asked to retry: ${declared.text ?? ''}`;
   return launch(asked.stage_id, ['--feedback', feedback]);
