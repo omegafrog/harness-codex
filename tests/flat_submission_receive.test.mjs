@@ -79,3 +79,27 @@ test('receive refuses a blocked result naming its own stage as owner and accepts
     assert.equal(earlier.status, 0, earlier.stdout + earlier.stderr);
   }, 'tactical-design');
 });
+
+const failedExecution = { schema_version: 1, skill: 'tactical-design', status: 'failed', code: 'EXECUTION_ERROR', summary: 's', artifacts: [], questions: [], review_request: null, owner_stage: null, dependency_gap: null, rule_coverage: null };
+
+test('receive refuses failed / EXECUTION_ERROR while the completion check reports errors the stage owns, then accepts after 3 refusals', async () => {
+  await withStage(async ({ receive }) => {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const refused = receive(failedExecution);
+      assert.notEqual(refused.status, 0, refused.stdout + refused.stderr);
+      assert.match(refused.stdout, /own_check_errors_failed_submission/);
+      assert.match(refused.stdout, /failed is not accepted for errors you own/);
+      assert.match(refused.stdout, /DOCUMENT_MISSING/);
+    }
+    const accepted = receive(failedExecution);
+    assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
+  }, 'tactical-design');
+});
+
+test('receive accepts failed / EXECUTION_ERROR when the completion check passes', async () => {
+  await withStage(async ({ receive, root }) => {
+    await writeFile(join(root, 'docs/specs/example/stakeholder-analysis.md'), '판정: 생략\n');
+    const accepted = receive(failedExecution);
+    assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
+  }, 'tactical-design');
+});

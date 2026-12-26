@@ -394,6 +394,7 @@ async function withAnswerText(args) {
   return { args: [...target.args, ...(stageIndex < 0 ? rest : rest.filter((_, position) => position !== stageIndex && position !== stageIndex + 1))], ...(target.notice ? { notice: target.notice } : {}) };
 }
 
+const OWN_ERROR_FAILED_LIMIT = 3;
 const NATIVE_STAGE_USAGE = 'Usage: harness-native-stage.mjs launch --stage-id STAGE [prepare options] | answer --text \'<reply>\' [--choices JSON | --intent approve|recommended] | start|spawn-record|inspect|reconcile|recover-interrupted|bind|receive|finish|fail|cancel --execution-id ID [--agent-id ID] [--reason TEXT] (run inside the workflow worktree; --root and --worktree-ref are found automatically). Prepare options: see harness-prepare-input.mjs --help';
 if (['--help', '-h'].includes(process.argv[2])) { process.stdout.write(`${NATIVE_STAGE_USAGE}\n`); process.exit(0); }
 try {
@@ -865,6 +866,28 @@ try {
           const why = ownerErrors.map((error) => error.expected).join('; ');
           process.stdout.write(`${JSON.stringify({ ...rejection, gate: 'dependency_owner_check', why, next: [why, rejection.receive_command].filter(Boolean) })}\n`);
           process.exit(1);
+        }
+      }
+      // A worker may not end as failed over check errors its own stage owns: the completion check runs on the current documents and,
+      // when it reports errors owned by this stage, the live worker fixes them and submits completed. Accepted after OWN_ERROR_FAILED_LIMIT refusals.
+      {
+        let failedRaw = null;
+        try { failedRaw = JSON.parse(text); } catch { /* a malformed submission is judged by the schema check */ }
+        if (failedRaw?.status === 'failed' && failedRaw.code === 'EXECUTION_ERROR' && planSetId) {
+          const { evaluateTacticalDesignGate } = await import('../../.harness/src/workflow/domain-model-gate.mjs');
+          const { mergedStageId } = await import('../../.harness/src/workflow/worktree-stages.mjs');
+          const verdict = await evaluateTacticalDesignGate({ root, input: { ...input, context: { ...input.context, plan_set_id: planSetId } }, envelope: { status: 'completed', code: 'OK' }, draftExecutionId: id }).catch(() => null);
+          const own = verdict && !verdict.ok ? verdict.errors.filter((error) => !error.owner_stage || mergedStageId(error.owner_stage) === mergedStageId(input.skill)) : [];
+          const counter = join(paths.directory, 'own-error-failed-refusals.json');
+          const refused = own.length ? await readFile(counter, 'utf8').then((value) => Number(JSON.parse(value).count) || 0, () => 0) : 0;
+          if (own.length && refused < OWN_ERROR_FAILED_LIMIT) {
+            await writeFile(counter, `${JSON.stringify({ count: refused + 1 })}\n`);
+            const why = 'These check errors are this stage\'s to fix: fix them in this execution and submit completed; failed is not accepted for errors you own.';
+            const rejection = formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose,
+              errors: own.map((error) => ({ path: '$.status', rule: 'dependency', expected: 'completed after fixing the check errors', value: error.code, message: `${error.code}: ${error.message}` })) });
+            process.stdout.write(`${JSON.stringify({ ...rejection, gate: 'own_check_errors_failed_submission', why, next: [why, rejection.receive_command].filter(Boolean) })}\n`);
+            process.exit(1);
+          }
         }
       }
       // A tactical-code worker that gives up its own tickets, or claims one whose checklist is not finished, learns it here while
