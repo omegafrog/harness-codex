@@ -264,6 +264,8 @@ test('design mode: assignments carry same-execution findings, use the trace ledg
     const next = await tacticalReviewAssignment(args);
     assert.equal(next.scope.previous_findings.length, 1);
     assert.deepEqual(next.required_ids.filter((id) => /^P\d+$/.test(id)), ['P1']);
+    assert.ok(!(next.symbol_facts || []).some((f) => /^P\d+$/.test(f.symbol)), 'P1 is not a symbol');
+    assert.match((await import('../.harness/src/workflow/tactical-contract-review.mjs')).tacticalReviewAssignmentText(next, '/x'), /previous finding P1: .*P1 is not a design row or symbol/);
     assert.ok(next.scope.recurring_findings.length === 0, 'the first observation is new, not automatically recurring');
     assert.match((await import('../.harness/src/workflow/tactical-contract-review.mjs')).tacticalReviewAssignmentText(next, 'assignment.json'), /investigate the premise/);
     // Re-reading the same stop is idempotent; only a distinct fresh reviewer can create recurrence evidence.

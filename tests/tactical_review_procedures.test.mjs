@@ -16,7 +16,8 @@ test('missing or malformed flow on an AS entry is invalid', () => {
   const { flow, ...bare } = entry('AS-19');
   assert.match(run({ verdict: 'pass', findings: [], checked: [bare, entry('AS-20')] }).problem, /AS-19 needs a non-empty flow/);
   assert.match(run({ verdict: 'pass', findings: [], checked: [entry('AS-19', { flow: [] }), entry('AS-20')] }).problem, /non-empty flow/);
-  assert.match(run({ verdict: 'pass', findings: [], checked: [entry('AS-19', { flow: [{ value: 'x', from: 'somewhere' }] }), entry('AS-20')] }).problem, /invalid flow item/);
+  assert.match(run({ verdict: 'pass', findings: [], checked: [entry('AS-19', { flow: [{ value: 'x', from: '' }] }), entry('AS-20')] }).problem, /invalid flow item/);
+  assert.doesNotMatch(run({ verdict: 'pass', findings: [], checked: [entry('AS-19', { flow: [{ value: 'public state', from: 'SessionRepository.find' }] }), entry('AS-20')] }).problem || '', /invalid flow item/);
 });
 
 test('ok with from none is invalid and gap needs a [C-FLOW] finding naming the id', () => {

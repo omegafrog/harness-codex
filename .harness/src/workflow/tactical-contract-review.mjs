@@ -790,7 +790,7 @@ export async function claimReviewShard({ session, executionId, snapshot, agentId
 // Returns the parsed review, or `problem` with its `reason`. Snapshot freshness is checked by the gate only.
 const AS_ID = /^AS-\d+$/;
 // A record value starts with its form and may add a short note or more names after a space or , ; / ·; none/missing stay exact words.
-const FLOW_FROM = /^(?:(?:input|step \d+|[^\s:,;]+:\d+)(?:[\s,;/·].*)?|none)$/u;
+const FLOW_FROM = /^(?:(?:input|step \d+|[^\s:,;]+:\d+|[A-Za-z_][\w-]*(?:[.#:][\w-]+)*(?:\(\))?)(?:[\s,;/·].*)?|none)$/u;
 const idsIn = (text) => String(text || '').match(/\b[A-Z]{2,}-\d+\b/g) || [];
 const tagged = (finding, tag) => String(finding?.summary || '').trimStart().startsWith(`[${tag}]`);
 const flowNone = (entry) => Array.isArray(entry?.flow) && entry.flow.some((item) => item?.from === 'none');
@@ -835,7 +835,7 @@ function procedureProblem(review, start) {
         const flow = entry.flow;
         if (!Array.isArray(flow) || !flow.length) return `${entry.id} needs a non-empty flow: [{value, from}] listing every value its steps use or return and where it is produced (C-FLOW).`;
         const badItem = flow.find((item) => !item || Object.keys(item).sort().join(',') !== 'from,value' || typeof item.value !== 'string' || !item.value.trim() || typeof item.from !== 'string' || !FLOW_FROM.test(item.from));
-        if (badItem) return `${entry.id} has an invalid flow item ${JSON.stringify(badItem)}; from is "input", "step <n>", "<path>:<line>" or "none".`;
+        if (badItem) return `${entry.id} has an invalid flow item ${JSON.stringify(badItem)}; from is "input", "step <n>", "<path>:<line>", a named provider such as "SessionRepository.find", or "none".`;
         if (flowNone(entry)) {
           if (entry.result === 'ok') return `${entry.id} is marked ok but a flow value has from "none"; mark it gap with a blocking "[C-FLOW]" finding naming ${entry.id}.`;
           if (!blocking('C-FLOW', entry.id)) return `${entry.id} has a flow value from "none" but no blocking finding whose summary starts "[C-FLOW]" and names ${entry.id}.`;
@@ -1272,7 +1272,8 @@ const callerText = recordsToFill;
 // The ids this reviewer must judge, with where to read each, ahead of the reopen scope and other context.
 function assignedFirst(assignment) {
   const ids = assignment.required_ids || [];
-  return ids.length ? `Your assigned ids (judge every one; the line ranges for each are in the locations below): ${ids.join(', ')}\n` : '';
+  const prev = (assignment.scope?.previous_findings || []).map((f, i) => `previous finding P${i + 1}: ${typeof f === 'string' ? f : (f?.gap || f?.dependency_gap || f?.summary || JSON.stringify(f))} — judge whether the current design resolves it; P${i + 1} is not a design row or symbol (no C-EXISTING or source evidence is needed for it; give result ok or defect with design-line evidence).`);
+  return (ids.length ? `Your assigned ids (judge every one; the line ranges for each are in the locations below): ${ids.join(', ')}\n` : '') + (prev.length ? `${prev.join('\n')}\n` : '');
 }
 export function tacticalReviewAssignmentText(assignment, path) {
   const incremental = isIncremental(assignment.scope);
