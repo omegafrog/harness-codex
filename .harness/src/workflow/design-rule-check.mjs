@@ -307,3 +307,37 @@ export function ruleLineRanges({ text, ids }) {
     return [{ id, from: from + 1, to }];
   });
 }
+
+// Per assigned rule, exactly what a reply gets wrong: absent, `says` keys it lacks (with the start-context line and an excerpt), keys the rule does not have.
+export function designRuleReplyProblems({ start, resultText, startContextText }) {
+  const ids = Array.isArray(start?.rule_ids) ? start.rule_ids : [];
+  if (!ids.length || !start.rule_statements) return [];
+  const fenced = /^\s*```(?:json)?\s*\n([\s\S]*?)\n```\s*$/.exec(String(resultText ?? ''));
+  const parsed = parseRuleOutput(fenced ? fenced[1] : resultText, true);
+  const by = new Map(parsed.rules.map((item) => [ids.find((id) => mention(id).test(String(item?.id ?? ''))), item]));
+  const lines = String(startContextText ?? '').split('\n');
+  return ids.flatMap((id) => {
+    const keys = start.rule_statements[id] ?? [];
+    const item = parsed.ok ? by.get(id) : undefined;
+    if (!item) return [{ id, absent: true, missing: [], extra: [] }];
+    const says = item.says && typeof item.says === 'object' ? item.says : {};
+    const from = lines.findIndex((line) => line === `## ${id}`);
+    const missing = keys.filter((key) => !(typeof says[key] === 'string' && says[key].trim())).map((key) => {
+      const at = from < 0 ? -1 : lines.findIndex((line, i) => i > from && (line.startsWith(`${key}: `) || line.startsWith(`${key} [`)));
+      const text = at < 0 ? '' : lines[at].replace(/^\S+(?: \[[^\]]*\])?: /, '');
+      return { key, line: at < 0 ? null : at + 1, excerpt: text.length > 120 ? `${text.slice(0, 119)}…` : text };
+    });
+    const extra = Object.keys(says).filter((key) => !keys.includes(key));
+    return missing.length || extra.length ? [{ id, absent: false, missing, extra, keys }] : [];
+  });
+}
+
+export function designRuleProblemText(problems, file) {
+  return problems.map((p) => {
+    if (p.absent) return `${p.id}: not in your reply`;
+    const parts = [];
+    if (p.missing.length) parts.push(`says has no entry for ${p.missing.map((m) => `${m.key}${m.line ? ` (${file ? `${file} ` : ''}line ${m.line}: "${m.excerpt}")` : ''}`).join(', ')}`);
+    if (p.extra.length) parts.push(`${p.extra.join(', ')} ${p.extra.length > 1 ? 'are not statements' : 'is not a statement'} of ${p.id}; use exactly the keys ${p.keys.join(', ')}`);
+    return `${p.id}: ${parts.join('; ')}`;
+  }).join('\n');
+}

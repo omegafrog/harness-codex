@@ -4,7 +4,7 @@ import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/pro
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { missingDesignRules, ruleLineRanges, designRuleRejection, designRules, designRuleStatus, designRuleLine, recordDesignRuleReview, ruleShards, startDesignRuleReview } from '../.harness/src/workflow/design-rule-check.mjs';
+import { designRuleReplyProblems, designRuleProblemText, missingDesignRules, ruleLineRanges, designRuleRejection, designRules, designRuleStatus, designRuleLine, recordDesignRuleReview, ruleShards, startDesignRuleReview } from '../.harness/src/workflow/design-rule-check.mjs';
 import { ownedFinding } from '../.harness/src/workflow/plan-ticket-review.mjs';
 
 const REQUIREMENTS = '- EX-11 [SC-06] a failed search makes the whole question unavailable\n- EX-12 [SC-06] missing evidence is recorded\n- INV-01 only an admin runs it\n- INV-99 never cited\n';
@@ -193,4 +193,23 @@ test('a reply that leaves rules out is reported with the missing ids and their s
   const ranges = ruleLineRanges({ text: started.context, ids: missing });
   assert.equal(ranges.length, missing.length);
   assert.ok(ranges.every((r) => r.from <= r.to));
+});
+
+test('reply problems name the absent rule, the missing key with its line and excerpt, and the extra key', async (t) => {
+  const root = await setup(t);
+  const started = await start(root, 'a');
+  const [first, ...rest] = started.fields.rule_ids;
+  const all = notes(started, []);
+  const keys = started.fields.rule_statements[first];
+  const dropped = keys.at(-1);
+  const edited = all.map((n) => (n.id === first ? { ...n, says: { ...Object.fromEntries(Object.entries(n.says).filter(([k]) => k !== dropped)), D245: 'x' } } : n)).filter((n) => n.id === first);
+  const problems = designRuleReplyProblems({ start: started.fields, resultText: JSON.stringify({ rules: edited, conflicts: [] }), startContextText: started.context });
+  const p = problems.find((x) => x.id === first);
+  assert.deepEqual(p.missing.map((m) => m.key), [dropped]);
+  assert.ok(p.missing[0].line > 0 && p.missing[0].excerpt.length > 0 && p.missing[0].excerpt.length <= 120);
+  assert.deepEqual(p.extra, ['D245']);
+  const text = designRuleProblemText(problems, 'ctx.md');
+  assert.match(text, new RegExp(`${first}: says has no entry for ${dropped} \\(ctx.md line ${p.missing[0].line}`));
+  assert.match(text, new RegExp(`D245 is not a statement of ${first}; use exactly the keys R`));
+  if (rest.length) assert.match(text, new RegExp(`${rest[0]}: not in your reply`));
 });

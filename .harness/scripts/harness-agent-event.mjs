@@ -255,7 +255,7 @@ try {
         // A reply that leaves assigned rules out goes back to the same reviewer (at most twice) instead of to a new one. Never breaks the hook.
         if (start && verified && !start.forked && !record.forked) {
           try {
-            const { missingDesignRules, ruleLineRanges } = await import('../../.harness/src/workflow/design-rule-check.mjs');
+            const { missingDesignRules, ruleLineRanges, designRuleReplyProblems, designRuleProblemText } = await import('../../.harness/src/workflow/design-rule-check.mjs');
             const { MAX_REVIEW_SEND_BACKS } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
             const missing = missingDesignRules({ start, resultText: replyText });
             const countPath = join(session, 'runtime/executions', executionId, 'reviewer-send-backs.json');
@@ -265,10 +265,12 @@ try {
               await writeFile(countPath, `${JSON.stringify(counts, null, 2)}\n`, { mode: 0o600 });
               const { startContextPath } = await import('../../.harness/src/workflow/start-context.mjs');
               const file = startContextPath(join(session, 'runtime/executions', executionId, 'start-context'), event.agent_id);
-              const where = ruleLineRanges({ text: await readFile(file, 'utf8').catch(() => ''), ids: missing }).map((r) => `${r.id}: lines ${r.from}-${r.to}`).join('; ');
+              const contextText = await readFile(file, 'utf8').catch(() => '');
+              const problemText = designRuleProblemText(designRuleReplyProblems({ start, resultText: replyText, startContextText: contextText }), file);
+              const where = ruleLineRanges({ text: contextText, ids: missing }).map((r) => `${r.id}: lines ${r.from}-${r.to}`).join('; ');
               const { subagentShellCalls } = await import('../../.harness/src/workflow/subagent-transcript.mjs');
               const cut = (subagentShellCalls(event.agent_transcript_path) || []).some((call) => call.truncated);
-              designStopBlock = `Your reply leaves out or does not fully judge these assigned rules: ${missing.join(', ')}.${cut ? ' An earlier read of your assignment was cut off ("tokens truncated"); output that is cut off does not count as read.' : ''}${where ? ` They are in ${file} (${where}): read each range with one call and no output cap smaller than the range.` : ''} Then reply again with the complete JSON for ALL your assigned rules, every rule with every one of its keys.`;
+              designStopBlock = `Your reply leaves out or does not fully judge these assigned rules: ${missing.join(', ')}.${problemText ? `\n${problemText}\n` : ''}${cut ? ' An earlier read of your assignment was cut off ("tokens truncated"); output that is cut off does not count as read.' : ''}${where ? ` They are in ${file} (${where}): read each range with one call and no output cap smaller than the range.` : ''} Then reply again with the complete JSON for ALL your assigned rules, every rule with every one of its keys.`;
             }
           } catch { /* the check never breaks the hook */ }
         }
