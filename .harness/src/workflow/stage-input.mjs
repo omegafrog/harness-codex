@@ -1,3 +1,4 @@
+import { composeFeedbackChain } from './feedback-chain.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { createdText, implementedTicketFacts, implementedTicketsNote, omittedTicketsNote, scopeImplementedTickets } from './implemented-tickets.mjs';
 import { recheckRequirementsBeforeApproval } from './requirements-document-gate.mjs';
@@ -1136,10 +1137,18 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     const findings = settledFindings(await readHandbackFindings({ root, input, ownerId: requiredCommit }), plan_set_id ? readLedger({ root, planSetId: plan_set_id, ticketId: requiredCommit }) : null);
     if (findings.length) input.context.handback_findings = { [requiredCommit]: findings };
   }
+  // Unresolved reasons accumulate: earlier attempts' feedback and scope since the stage's last completed attempt reach this attempt too.
+  let inboundFeedback = feedback;
+  let chainScope = reopenPlan?.reopen_scope || staleMark?.reopen_scope || null;
+  if (feedback !== null && priorEntry) {
+    const chained = await composeFeedbackChain({ root, entry: priorEntry, feedback, scope: chainScope });
+    feedback = chained.feedback;
+    chainScope = chained.scope;
+  }
   // Reopen scope: the owner rerun carries it from the reopen plan, a downstream rerun from its stale mark (plus ids the owner changed).
-  if (reopenPlan?.reopen_scope || staleMark?.reopen_scope) {
+  if (chainScope) {
     const { mergeScope } = await import('./reopen-scope.mjs');
-    input.context.reopen_scope = mergeScope(reopenPlan?.reopen_scope || staleMark.reopen_scope, staleMark ? [...(scopeReported.changed_ids || []), ...(scopeReported.added_ids || [])] : []);
+    input.context.reopen_scope = mergeScope(chainScope, staleMark ? [...(scopeReported.changed_ids || []), ...(scopeReported.added_ids || [])] : []);
   }
   if (implementedFacts.length) {
     const { tickets, omitted } = scopeImplementedTickets({ root, planSetId: plan_set_id, facts: implementedFacts, scope: input.context.reopen_scope });
@@ -1296,7 +1305,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   await mkdir(paths.directory, { recursive: true });
   if (Array.isArray(answer)) await writeFile(paths.files.answers, JSON.stringify(answer, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
   if (interruptedAnswers) await copyFile(interruptedAnswers, paths.files.answers).catch((error) => { if (error.code !== 'ENOENT') throw error; });
-  if (feedback !== null) await writeFile(paths.files.feedback, JSON.stringify({ feedback }, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+  if (feedback !== null) await writeFile(paths.files.feedback, JSON.stringify({ feedback, inbound: inboundFeedback, ...(input.context.reopen_scope ? { reopen_scope: input.context.reopen_scope } : {}) }, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
   const storedInput = storedStageInput(input);
   return { input: storedInput, path, session_directory: taskSession, execution_directory: paths.directory, ...(answer !== null ? { answer } : {}) };
 }

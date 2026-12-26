@@ -321,12 +321,13 @@ async function relaunchAfterGate(stageId, executionId, out) {
     const asked = ({ stage_id: stageId, code: 'GATE_REPAIR_EXHAUSTED', execution_id: executionId, failure_class: FAILURE_CLASS.USER_DECISION, summary: `${stageId} 단계의 결과가 게이트 검사를 통과하지 못했습니다(새 실행으로 ${MAX_WORKER_REPAIRS}회 재시도). 마지막 거절: ${summary}${Array.isArray(out.late_titles) && out.late_titles.length ? ` 마지막으로 거절된 질문: ${out.late_titles.join('; ')}` : ''}`, questions: [{ question_id: 'gate-repair', title: '이 단계를 어떻게 할까요?', options: [{ id: 'retry', label: '피드백을 반영해 다시 시도' }, { id: 'stop', label: '중단' }] }], instruction: 'Show the summary and both options in Korean, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent retry` or `node .harness/scripts/harness.mjs reply --text <verbatim> --intent stop`.' });
     return repeated ? ask({ ...asked, repeated: true, summary: `${stageId} 단계의 새 실행이 직전과 똑같은 게이트 거절을 반복했습니다(${count - 1}회 재시도 후). 단계 작업이 아니라 Harness 검사 쪽 문제일 수 있어 재시도를 멈췄습니다. 거절: ${summary}` }) : ask(asked);
   }
+  const boundEntry = { ...(readState()?.stages?.[stageId] ?? {}) };
   const failed = native(['fail', '--execution-id', executionId, '--reason', `gate rejected: ${summary}`]);
   if (!failed.ok && readState()?.stages?.[stageId]?.status === 'running') return recover('GATE_RELAUNCH_FAILED', `${stageId}'s rejected execution could not be closed: ${failed.out?.message || failed.error}`);
   writeJson(gateRepairsPath, { ...repairs, [stageId]: attempt?.progress ? 0 : count });
   writeJson(gateLastPath, { ...lastGate, [stageId]: summary });
   const feedback = `The previous attempt of this stage was rejected by the Harness gate: ${summary}${out.feedback_path ? ` The persisted rejection is in ${out.feedback_path}; read it and correct every finding before returning.` : ''}`;
-  return launch(stageId, ['--feedback', feedback]);
+  return continueBoundWorker(stageId, boundEntry, launch(stageId, ['--feedback', feedback]), attempt, { gateRejected: true });
 }
 
 function frontendTicketStep(state) {
@@ -521,9 +522,11 @@ async function tacticalAttemptOf(stageId, entry, resultCommit = null) {
 
 // ADR-017 D3: a progressing attempt continues in the same bound worker. The new execution is bound to that worker and the
 // orchestrator sends it the assignment with followup_task instead of spawning; a dead worker or an exhausted continuation budget spawns fresh.
-async function continueBoundWorker(stageId, entry, resumed, attempt) {
+async function continueBoundWorker(stageId, entry, resumed, attempt, { gateRejected = false } = {}) {
   const agentId = entry.native_agent_id;
-  if (resumed.kind !== 'spawn' || (resumed.stage_id ?? stageId) !== stageId || !attempt || !mayContinueWorker(attempt, agentId)) return resumed;
+  if (resumed.kind !== 'spawn' || (resumed.stage_id ?? stageId) !== stageId) return resumed;
+  // A gate-rejected attempt goes back to its bound worker when the recovery port says it is alive (the repair cap is already applied by the caller).
+  if (gateRejected ? !agentId : (!attempt || !mayContinueWorker(attempt, agentId))) return resumed;
   const state = readState();
   const port = await loadRecoveryPort(state?.orchestrator_provider);
   if (!port?.failedWorker) return resumed;
@@ -531,6 +534,12 @@ async function continueBoundWorker(stageId, entry, resumed, attempt) {
   const bound = native(['bind', '--execution-id', resumed.execution_id, '--agent-id', agentId]);
   const assignmentPath = join(io, 'runtime/executions', resumed.execution_id, 'assignment.md');
   if (!bound.ok || !bound.out?.receive_command || !existsSync(assignmentPath)) return resumed;
+  if (gateRejected) {
+    const gateFeedback = readJson(join(io, 'runtime/executions', resumed.execution_id, 'feedback.json'))?.feedback ?? '';
+    return workerReturn({ stage_id: stageId, execution_id: resumed.execution_id, agent_id: agentId, assignment_path: assignmentPath, receive_command: bound.out.receive_command,
+      progress: gateFeedback,
+      instruction: 'The Harness gate rejected this worker\'s result, and the worker is still alive: do not spawn another. Send this worker the exact assignment_path, receive_command and the progress text (the gate errors and the earlier unresolved feedback) with followup_task, then wait and run next again. The worker repairs its own output in place.' });
+  }
   recordContinuation({ root, key: attempt.key, agentId });
   return workerReturn({ stage_id: stageId, execution_id: resumed.execution_id, agent_id: agentId, assignment_path: assignmentPath, receive_command: bound.out.receive_command,
     progress: continuationText({ root, planSetId: attempt.planSetId, ticketId: attempt.ticketId }),

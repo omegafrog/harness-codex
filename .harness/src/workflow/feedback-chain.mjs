@@ -1,0 +1,43 @@
+import { readFile } from 'node:fs/promises';
+import { stageExecutionPaths } from './session-output.mjs';
+import { mergeScope, scopeFeedback } from './reopen-scope.mjs';
+
+export const CHAIN_NEWEST_CAP = 3000;
+export const CHAIN_OLDER_CAP = 600;
+export const CHAIN_TOTAL_CAP = 8000;
+
+const isCompleted = (attempt) => attempt?.status === 'completed' && (attempt.code ?? 'OK') === 'OK';
+
+// Unresolved reasons of a stage: the inbound feedback and reopen scope of every earlier attempt since its last completed attempt.
+// Returns { feedback, scope } for the attempt being prepared; no wording is interpreted.
+export async function composeFeedbackChain({ root, entry, feedback, scope }) {
+  const attempts = [...(Array.isArray(entry?.attempts) ? entry.attempts : []), ...(entry ? [entry] : [])].filter((a) => a?.execution_id);
+  const chain = [];
+  for (const attempt of attempts.reverse()) {
+    if (isCompleted(attempt)) break;
+    if (!chain.some((c) => c.execution_id === attempt.execution_id)) chain.push(attempt);
+  }
+  const seen = new Set([String(feedback ?? '').trim()]);
+  const lines = [];
+  let scopeOut = scope ?? null;
+  let used = 0;
+  for (const attempt of chain) {
+    const file = stageExecutionPaths(root, attempt.execution_id).files.feedback;
+    const stored = JSON.parse(await readFile(file, 'utf8').catch(() => 'null'));
+    if (!stored) continue;
+    if (stored.reopen_scope?.ids?.length) scopeOut = scopeOut ? mergeScope(scopeOut, stored.reopen_scope.ids) : { ...stored.reopen_scope, ids: [...new Set(stored.reopen_scope.ids)] };
+    const text = String(stored.inbound ?? stored.feedback ?? '').trim();
+    if (!text || seen.has(text)) continue;
+    seen.add(text);
+    const cap = lines.length === 0 ? CHAIN_NEWEST_CAP : CHAIN_OLDER_CAP;
+    const room = Math.max(0, Math.min(cap, CHAIN_TOTAL_CAP - used));
+    const shown = text.length <= room ? text : `${text.slice(0, room)}... (trimmed; full text in ${file})`;
+    used += Math.min(text.length, room);
+    lines.push(`- Attempt ${attempt.execution_id} (${attempt.status}${attempt.code ? ` / ${attempt.code}` : ''}) was given:\n${shown}`);
+  }
+  if (!lines.length && scopeOut === scope) return { feedback, scope };
+  const added = scopeOut && scopeOut !== scope && !feedback.includes(scopeFeedback(scopeOut)) ? `\n\n${scopeFeedback(scopeOut)}` : '';
+  const body = lines.length ? `\n\nUnresolved earlier feedback of this stage (attempts since its last completed attempt, newest first). Resolve these too:\n${lines.join('\n')}` : '';
+  return { feedback: `${feedback}${body}${added}`, scope: scopeOut };
+}
+
