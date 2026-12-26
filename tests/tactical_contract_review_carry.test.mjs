@@ -104,3 +104,29 @@ test('carryPlan carries only unchanged ok ids whose evidence still holds, and ac
     assert.deepEqual(all.required_ids, []);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test('carryPlan carries under equal review criteria and nothing once a criteria file changed or an old start lacks them', async () => {
+  const root = await fixture('# Req\nAS-1 one\n');
+  try {
+    const crit = join(root, '.harness/internal-skills/tactical-contract-review');
+    await mkdir(join(crit, 'references'), { recursive: true });
+    await writeFile(join(crit, 'GUIDE.md'), 'guide\n');
+    await writeFile(join(crit, 'references/checklist.md'), 'rows\n');
+    const args = { root, planSetId: 'set', executionId: 'B' };
+    const full = await tacticalReviewAssignment({ ...args, mode: 'interface', withFacts: false });
+    const assignment = { ...full, required_ids: ['AS-1'], requirement_ids: [], known_requirement_ids: [], unchangeable_ids: [] };
+    await mkdir(join(root, '.io/runtime/executions/A'), { recursive: true });
+    const record = async (id_digests) => {
+      const b = { agent_id: 'a1', session_id: 's', agent_type: 'tactical_contract_reviewer', contract_snapshot: 'old-snapshot', recorded_at: '2026-01-01T00:00:00Z' };
+      await writeFile(join(root, '.io/runtime/executions/A/subagents.jsonl'), [{ ...b, event: 'SubagentStart', scope_mode: 'full', checked_evidence: true, required_ids: ['AS-1'], requirement_ids: [], unchangeable_ids: [], shard: 1, shard_count: 1, id_digests },
+        { ...b, event: 'SubagentStop', provenance_verified: true, result: JSON.stringify({ verdict: 'pass', findings: [], checked: [{ id: 'AS-1', result: 'ok', evidence: 'docs/specs/set/requirements.md' }], traces: [] }) }].map(JSON.stringify).join('\n') + '\n');
+    };
+    const old = await assignmentDigests({ ...args, assignment });
+    await record(old);
+    assert.deepEqual((await carryPlan({ ...args, assignment, snapshot: 'cur' })).carried_ids, ['AS-1']);
+    await writeFile(join(crit, 'references/checklist.md'), 'rows plus C-GRANULARITY\n');
+    assert.deepEqual((await carryPlan({ ...args, assignment, snapshot: 'cur' })).carried_ids, []);
+    await record({ 'AS-1': createHash('sha256').update('x').digest('hex') });
+    assert.deepEqual((await carryPlan({ ...args, assignment, snapshot: 'cur' })).carried_ids, []);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

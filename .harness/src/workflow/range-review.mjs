@@ -276,14 +276,15 @@ export function coverageSendBack({ gaps, bundlePath, chunks = [], truncated = fa
 }
 
 const resultFile = (root, planSetId, digest) => sessionOutputPath(root, `runtime/range-review-results/${planSetId}/${digest}.json`);
+import { reviewCriteriaDigest } from './review-criteria-digest.mjs';
 export async function recordRangeResult({ root, planSetId, digest, executionId, review, contractSnapshot = null }) {
   const file = resultFile(root, planSetId, digest);
   await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-  await writeFile(file, `${JSON.stringify({ digest, execution_id: executionId, verdict: review.verdict, findings: review.findings, contract_snapshot: contractSnapshot ?? null, recorded_at: new Date().toISOString() })}\n`, { mode: 0o600 });
+  await writeFile(file, `${JSON.stringify({ digest, execution_id: executionId, verdict: review.verdict, findings: review.findings, contract_snapshot: contractSnapshot ?? null, criteria_digest: await reviewCriteriaDigest(root), recorded_at: new Date().toISOString() })}\n`, { mode: 0o600 });
 }
 export async function hasRangeResult({ root, planSetId, digest }) { return (await carriedResult(root, planSetId, digest)) !== null; }
 async function carriedResult(root, planSetId, digest) {
-  try { const r = JSON.parse(await readFile(resultFile(root, planSetId, digest), 'utf8')); return r.verdict === 'pass' ? r : null; } catch { return null; }
+  try { const r = JSON.parse(await readFile(resultFile(root, planSetId, digest), 'utf8')); return r.verdict === 'pass' && r.criteria_digest === await reviewCriteriaDigest(root) ? r : null; } catch { return null; }
 }
 
 // The gate state of the current bundles. `events` are the live reviewer events of this execution; `coverage` the RangeCoverage

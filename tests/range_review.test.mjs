@@ -178,3 +178,20 @@ test('claim: a revise bundle is claimable again under a new snapshot directory',
   assert.equal(await claimReviewShard({ ...args, snapshot: 'c', agentId: 'a' }), 2);
   assert.equal(await claimReviewShard({ ...args, snapshot: 'd', agentId: 'b' }), 2);
 });
+
+test('range carry needs equal review criteria', async () => {
+  const { mkdirSync } = await import('node:fs');
+  const root = mkdtempSync(join(tmpdir(), 'rr-crit-'));
+  const dir = join(root, '.harness/internal-skills/tactical-contract-review');
+  mkdirSync(join(dir, 'references'), { recursive: true });
+  writeFileSync(join(dir, 'GUIDE.md'), 'g\n');
+  writeFileSync(join(dir, 'references/checklist.md'), 'c\n');
+  writeFileSync(join(root, 'a.md'), 'x\n');
+  const bundles = buildBundlesFromText(texts()).slice(0, 1);
+  const start = { event: 'SubagentStart', agent_id: 'p1', agent_type: 'tactical_contract_reviewer', session_id: 's', contract_snapshot: 'c', range_bundle_digest: bundles[0].digest };
+  const stop = { event: 'SubagentStop', agent_id: 'p1', agent_type: 'tactical_contract_reviewer', session_id: 's', contract_snapshot: 'c', provenance_verified: true, result: JSON.stringify({ verdict: 'pass', findings: [] }) };
+  await rangeGateState({ root, planSetId: 'z', executionId: 'e', bundles, events: [start, stop] });
+  assert.deepEqual((await rangeGateState({ root, planSetId: 'z', executionId: 'e2', bundles, events: [] })).carried, [bundles[0].k]);
+  writeFileSync(join(dir, 'references/checklist.md'), 'c changed\n');
+  assert.deepEqual((await rangeGateState({ root, planSetId: 'z', executionId: 'e3', bundles, events: [] })).carried, []);
+});

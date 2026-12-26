@@ -13,6 +13,7 @@ import { publicationDone } from './runner-publication.mjs';
 import { readContextDesign, clean, names } from './domain-model-gate.mjs';
 import { checklistBlock } from './stage-references.mjs';
 import { idDigests } from './id-input-digest.mjs';
+import { reviewCriteriaDigest } from './review-criteria-digest.mjs';
 import { readStampedRequirementIdDiff } from './requirements-id-diff.mjs';
 import { documentLocations, locationsText, LOCATIONS_INSTRUCTION } from './id-locations.mjs';
 import { documentIndexLines } from './document-index.mjs';
@@ -659,7 +660,9 @@ export async function assignmentDigests({ root, planSetId, executionId, assignme
   const facts = await symbolFacts({ root, ids: required });
   const factsById = Object.fromEntries(required.map((id) => [id, codeIdentifiers([id]).map((symbol) => facts.find((fact) => fact.symbol === symbol)).filter(Boolean).map(({ symbol, found }) => ({ symbol, found }))]));
   const needles = [...required, ...reqs, ...codeIdentifiers(required)];
-  return idDigests({ ids: [...required, ...reqs], documents, needles, links: reqs, facts: factsById, unchangeable: assignment.unchangeable_ids || [], hash: digest });
+  // The review criteria are mixed into every digest: changed criteria (or an older start without it) make no earlier result carriable.
+  const criteria = await reviewCriteriaDigest(root);
+  return idDigests({ ids: [...required, ...reqs], documents, needles, links: reqs, facts: factsById, unchangeable: assignment.unchangeable_ids || [], hash: (text) => digest(`criteria:${criteria}\n${text}`) });
 }
 
 // The latest valid result of every id and requirement trace from reviewer stops of snapshots other than `snapshot`,
