@@ -43,8 +43,8 @@ test('checked evidence is required for new admissions and must name an existing 
     await writeFile(join(root, 'src/svc/deep/rag/Applied.java'), 'class Applied {}');
     await writeFile(join(root, 'RealPort.java'), 'interface RealPort {}');
     execFileSync('git', ['-C', root, 'add', '.']);
-    await writeExecutionInput(root, { execution_id: 'data', skill: 'interface', context: { plan_set_id: 'set', tactical_contract_review_required: true, tactical_contract_review_ledger: true } }, 'set');
-    const args = { root, planSetId: 'set', executionId: 'data' };
+    await writeExecutionInput(root, { execution_id: 'data', skill: 'tactical-design', context: { plan_set_id: 'set', tactical_contract_review_required: true, tactical_contract_review_ledger: true } }, 'set');
+    const args = { root, planSetId: 'set', executionId: 'data', mode: 'design' };
     const hash = await tacticalContractSnapshot(args);
     const path = join(root, '.io/runtime/executions/data/subagents.jsonl');
     const run = async (checked, start = {}) => {
@@ -84,8 +84,8 @@ test('checked_paths reviewers are proven by structured paths only; legacy prose 
     await writeFile(join(root, 'docs/specs/set/requirements.md'), 'req');
     await writeFile(join(root, 'real.js'), 'class RealPort {}\n');
     execFileSync('git', ['-C', root, 'add', '.']);
-    await writeExecutionInput(root, { execution_id: 'data', skill: 'interface', context: { plan_set_id: 'set', tactical_contract_review_required: true, tactical_contract_review_ledger: true } }, 'set');
-    const args = { root, planSetId: 'set', executionId: 'data' };
+    await writeExecutionInput(root, { execution_id: 'data', skill: 'tactical-design', context: { plan_set_id: 'set', tactical_contract_review_required: true, tactical_contract_review_ledger: true } }, 'set');
+    const args = { root, planSetId: 'set', executionId: 'data', mode: 'design' };
     const hash = await tacticalContractSnapshot(args);
     const path = join(root, '.io/runtime/executions/data/subagents.jsonl');
     const events = (checked, start) => {
