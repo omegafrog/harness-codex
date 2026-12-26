@@ -422,7 +422,7 @@ try {
         const workspace = basename(session) === '.io' ? dirname(session) : (typeof event.cwd === 'string' ? event.cwd : process.cwd());
         const checked = range.checkRangeReview({ root: workspace, start, stop: record });
         const cov = range.rangeCoverageOf({ transcriptPath: event.agent_transcript_path, bundlePath: start.range_bundle_path, total: start.range_bundle_lines, tocLines: start.range_bundle_toc_lines || 0 });
-        const reason = checked.problem ? (checked.reason === 'UNVERIFIED' ? null : checked.problem) : (!cov.unknown && cov.gaps.length ? range.coverageSendBack({ gaps: cov.gaps, bundlePath: start.range_bundle_path }) : null);
+        const reason = checked.problem ? (checked.reason === 'UNVERIFIED' ? null : checked.problem) : (!cov.unknown && cov.gaps.length ? range.coverageSendBack({ gaps: cov.gaps, bundlePath: start.range_bundle_path, chunks: cov.chunks, truncated: cov.truncated }) : null);
         let status = cov.unknown ? 'unknown' : cov.unmeasured ? 'unmeasured' : 'complete';
         if (reason) {
           const countPath = join(session, 'runtime/executions', executionId, 'reviewer-send-backs.json');

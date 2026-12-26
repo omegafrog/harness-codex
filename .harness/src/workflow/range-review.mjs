@@ -1,13 +1,13 @@
 // Range-bundle review of the interface-mode tactical_contract_reviewer: Harness cuts the design documents into per-context
 // bundles, a reviewer reads one bundle completely and returns findings only. Design mode never uses this module.
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { documentIndex } from './document-index.mjs';
 import { sessionOutputPath } from './session-output.mjs';
 import { checklistBlock } from './stage-references.mjs';
-import { subagentShellCommands } from './subagent-transcript.mjs';
+import { subagentShellCalls } from './subagent-transcript.mjs';
 import { evidencePaths, validTacticalFinding } from './tactical-contract-review.mjs';
 
 export const BUNDLE_MAX_BYTES = 120 * 1024;
@@ -186,11 +186,28 @@ export async function writeBundles({ root, executionId, bundles }) {
 
 export const RANGE_OUTPUT_CONTRACT = 'Reply with exactly one JSON object as your final message, no prose, no code fence: {"verdict":"pass"|"revise","findings":[{"category":"blocking"|"nonblocking","owner_stage":"<one of: requirements, domain-model, aggregate-design, application-service, context-boundary, tactical-design, tactical-technology, tactical-ui, tactical-api, tactical-data, interface>","summary":"<finding in Korean>","evidence":"<document path:line you read, e.g. docs/x.md:12>","rationale":"<why it is a defect and its consequence>"}]}. A blocking finding is a confirmed contract violation (a contradiction, a missing provider or caller) and its evidence names an existing document path. Verdict revise exactly when a blocking finding exists. Add no other keys.';
 
+export const READ_CHUNK_BYTES = 12 * 1024;
+// Consecutive 1-based line ranges of at most READ_CHUNK_BYTES each; a single longer line is its own range.
+export function readChunks(text) {
+  const lines = String(text).split('\n');
+  if (lines.at(-1) === '') lines.pop();
+  const chunks = [];
+  let from = 1; let size = 0;
+  lines.forEach((line, i) => {
+    const n = bytes(line) + 1;
+    if (i + 1 > from && size + n > READ_CHUNK_BYTES) { chunks.push([from, i]); from = i + 1; size = 0; }
+    size += n;
+  });
+  if (lines.length) chunks.push([from, lines.length]);
+  return chunks;
+}
+const rangesText = (rs) => rs.map(([a, b]) => `${a}-${b}`).join(', ');
+
 export async function rangeAssignmentText({ root, bundle, count }) {
   return [
     `Harness assignment for this tactical_contract_reviewer (interface range review, bundle ${bundle.k} of ${count}: ${bundle.label}).`,
     bundle.reference?.length ? `Approved in earlier stages and not part of the bundle: ${bundle.reference.join(', ')}. Open the referenced sections only when a contract in your bundle depends on them.` : '',
-    `Bundle file: ${bundle.path} (${bundle.bytes} bytes, ${bundle.lines} lines). Read it completely from its first line to its last line with any command, in parts if you like; Harness checks that every line was read. The first lines are a table of contents of the other documents (not checked); excerpts start with "=== <path>:<from>-<to> (<heading>)". Do not open source code. Return only findings.`,
+    `Bundle file: ${bundle.path} (${bundle.bytes} bytes, ${bundle.lines} lines). Read it completely with exactly one \`sed -n 'A,Bp' ${bundle.path}\` call per range, in order, A-B being: ${rangesText(readChunks(bundle.text ?? ''))}. The tool cuts off long outputs; a read whose output was cut off ("truncated output") does not count as read, and Harness checks that every line was read. The first lines are a table of contents of the other documents (not checked); excerpts start with "=== <path>:<from>-<to> (<heading>)". Do not open source code. Return only findings.`,
     ...checklistBlock(root, 'interface').join('\n').split('\n').filter((l) => !/caller_locations|`(?:calls|flow|state|failures|existing):/.test(l)),
     'Also check across the documents only, without opening code, that call inputs match the callee contracts, every used value has a producer, state changes have an owner and port failures are handled; report each defect as a finding with the row id in brackets. Do not fill any per-id record.',
     RANGE_OUTPUT_CONTRACT,
@@ -217,9 +234,12 @@ export function readCoverage({ commands, bundlePath, total, tocLines = 0 }) {
   if (!Array.isArray(commands)) return { unknown: true, gaps: [], unmeasured: false };
   const covered = new Set();
   let unmeasured = false;
+  let truncated = false;
   const mark = (a, b) => { for (let l = Math.max(1, a); l <= Math.min(total, b); l += 1) covered.add(l); };
   const rel = bundlePath.split('/').slice(-3).join('/');
-  for (const cmd of commands) {
+  for (const call of commands) {
+    const cmd = typeof call === 'string' ? call : call.command;
+    if (typeof call !== 'string' && call.truncated) { if (cmd.includes(bundlePath) || cmd.includes(rel)) truncated = true; continue; }
     if (!cmd.includes(bundlePath) && !cmd.includes(rel)) continue;
     let m;
     if (/\b(?:python3?|node|perl|ruby)\b/.test(cmd)) { unmeasured = true; mark(1, total); continue; }
@@ -239,14 +259,20 @@ export function readCoverage({ commands, bundlePath, total, tocLines = 0 }) {
     if (covered.has(l)) continue;
     if (gaps.length && gaps.at(-1)[1] === l - 1) gaps.at(-1)[1] = l; else gaps.push([l, l]);
   }
-  return { unknown: false, gaps, unmeasured };
+  return { unknown: false, gaps, unmeasured, truncated };
 }
 
 export function rangeCoverageOf({ transcriptPath, bundlePath, total, tocLines = 0 }) {
-  return readCoverage({ commands: subagentShellCommands(transcriptPath), bundlePath, total, tocLines });
+  const cov = readCoverage({ commands: subagentShellCalls(transcriptPath), bundlePath, total, tocLines });
+  try { cov.chunks = readChunks(readFileSync(bundlePath, 'utf8')); } catch { cov.chunks = []; }
+  return cov;
 }
-export function coverageSendBack({ gaps, bundlePath }) {
-  return `Harness: you have not read lines ${gaps.map(([a, b]) => `${a}-${b}`).join(', ')} of ${bundlePath}. Read them and reply again with the complete JSON object.`;
+export function coverageSendBack({ gaps, bundlePath, chunks = [], truncated = false }) {
+  const head = `Harness: you have not read lines ${rangesText(gaps)} of ${bundlePath}.`;
+  const cut = truncated ? ' The output of earlier reads was cut off by the tool, and a cut-off output does not count as read.' : '';
+  const parts = chunks.filter(([a, b]) => gaps.some(([x, y]) => a <= y && b >= x));
+  const how = parts.length ? ` Read exactly these ranges, one \`sed -n 'A,Bp' ${bundlePath}\` call each: ${rangesText(parts)}.` : '';
+  return `${head}${cut}${how} Read them and reply again with the complete JSON object.`;
 }
 
 const resultFile = (root, planSetId, digest) => sessionOutputPath(root, `runtime/range-review-results/${planSetId}/${digest}.json`);

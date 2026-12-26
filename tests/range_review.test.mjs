@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { BUNDLE_MAX_BYTES, buildBundlesFromText, readCoverage, coverageSendBack, rangeCoverageOf, rangeAssignmentText, checkRangeReview, rangeGateState } from '../.harness/src/workflow/range-review.mjs';
+import { BUNDLE_MAX_BYTES, READ_CHUNK_BYTES, readChunks, buildBundlesFromText, readCoverage, coverageSendBack, rangeCoverageOf, rangeAssignmentText, checkRangeReview, rangeGateState } from '../.harness/src/workflow/range-review.mjs';
 
 const texts = () => ({
   'docs/tactical-design.md': '# T\n## BC Order\n### 도메인 모델\nOrderAggregate AS-1 BIZ-01\n### Application Service\nPlaceOrderService AS-2\n## BC Pay\n### Application Service\nPayPort AS-3\n## 연결\nlink text\n',
@@ -112,4 +112,41 @@ test('gate: missing bundle listed, blocking finding gives revise, carried by dig
   assert.equal(again.blocking.length, 1);
   const bad = checkRangeReview({ root, start: events[0], stop: { ...events[1], result: JSON.stringify({ verdict: 'revise', findings: [{ ...finding, evidence: 'nope.md:1' }] }) } });
   assert.ok(bad.problem);
+});
+
+test('truncated read output covers nothing and the send-back names smaller ranges', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rr-'));
+  const bundle = join(dir, 'review-bundles', '1.md');
+  mkdirSync(join(dir, 'review-bundles'));
+  writeFileSync(bundle, `${Array.from({ length: 40 }, (_, i) => `${i}${'k'.repeat(2000)}`).join('\n')}\n`);
+  const row = (payload) => JSON.stringify({ type: 'response_item', payload });
+  const call = (id, cmd) => row({ type: 'function_call', call_id: id, name: 'shell', arguments: JSON.stringify({ cmd }) });
+  const out = (id, output) => row({ type: 'function_call_output', call_id: id, output });
+  const codex = (marker) => {
+    const f = join(dir, `x${marker ? 1 : 0}.jsonl`);
+    writeFileSync(f, [call('a', `sed -n '1,20p' ${bundle}`), out('a', marker ? [{ type: 'input_text', text: 'Warning: truncated output (original token count: 27076)\n…17076 tokens truncated…' }] : 'ok'), call('b', `sed -n '21,40p' ${bundle}`), out('b', 'ok')].join('\n'));
+    return f;
+  };
+  assert.deepEqual(rangeCoverageOf({ transcriptPath: codex(false), bundlePath: bundle, total: 40 }).gaps, []);
+  const cut = rangeCoverageOf({ transcriptPath: codex(true), bundlePath: bundle, total: 40 });
+  assert.deepEqual(cut.gaps, [[1, 20]]);
+  assert.equal(cut.truncated, true);
+  const msg = coverageSendBack({ gaps: cut.gaps, bundlePath: bundle, chunks: cut.chunks, truncated: cut.truncated });
+  assert.match(msg, /cut off by the tool/);
+  assert.match(msg, /1-6, 7-12/);
+  const claude = join(dir, 'c.jsonl');
+  writeFileSync(claude, [JSON.stringify({ message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: `cat ${bundle}` } }] } }), JSON.stringify({ message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: '<persisted-output>\nOutput too large (90KB).' }] } })].join('\n'));
+  assert.equal(rangeCoverageOf({ transcriptPath: claude, bundlePath: bundle, total: 40 }).gaps.length, 1);
+});
+
+test('read chunks are contiguous and bounded except single long lines', () => {
+  const lines = [...Array.from({ length: 200 }, (_, i) => `row ${i} ${'x'.repeat(i * 7)}`), 'y'.repeat(READ_CHUNK_BYTES * 2), 'tail'];
+  const chunks = readChunks(`${lines.join('\n')}\n`);
+  assert.equal(chunks[0][0], 1);
+  assert.equal(chunks.at(-1)[1], lines.length);
+  chunks.forEach(([a, b], i) => {
+    if (i) assert.equal(a, chunks[i - 1][1] + 1);
+    const size = Buffer.byteLength(lines.slice(a - 1, b).join('\n')) + 1;
+    assert.ok(a === b || size <= READ_CHUNK_BYTES);
+  });
 });
