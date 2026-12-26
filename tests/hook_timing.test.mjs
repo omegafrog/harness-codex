@@ -94,7 +94,7 @@ test('the installed PreToolUse hooks record invocations and duration only when H
   assert.equal(JSON.parse(run(codexFreshAgentHook(), spawnEvent('all'), { HARNESS_HOOK_TIMING: '1' }).stdout).hookSpecificOutput.permissionDecision, 'deny');
   assert.equal((await logRows(root)).at(-1).hook, 'fresh-agent');
   for (const path of ['.harness/src/observability/hook-timing.mjs', '.harness/src/wrapper/review-recurrence.mjs', `.io/${HOOK_TIMING_LOG}`]) execFileSync('git', ['-C', root, 'check-ignore', '-v', path]);
-  assert.equal(execFileSync('git', ['-C', root, 'status', '--short', '--untracked-files=all'], { encoding: 'utf8' }).trim(), '');
+  assert.equal(execFileSync('git', ['-C', root, 'status', '--short', '--untracked-files=all'], { encoding: 'utf8' }).split('\n').filter((row) => row.trim() && row.slice(3) !== '.gitignore').join('\n'), '', 'only the managed .gitignore block shows');
 });
 
 test('hook timing is summarized per hook, optionally since a start time', () => {

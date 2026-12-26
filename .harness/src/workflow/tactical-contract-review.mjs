@@ -956,11 +956,28 @@ function ledgerProblem(review, start) {
   if (!Array.isArray(review.checked)) return 'checked must be an array.';
   const byId = new Map();
   const invalid = [];
+  const wantKeys = (start.checked_paths === true ? 'evidence,id,paths,result' : start.checked_evidence === true ? 'evidence,id,result' : 'id,result').split(',');
+  const problemOf = (entry) => {
+    const id = entry?.id ?? JSON.stringify(entry);
+    if (!entry || typeof entry !== 'object') return `${id}: entry must be an object with exactly {${wantKeys.join(', ')}}.`;
+    const keys = Object.keys(entry).filter((k) => !['flow', 'calls', 'state', 'failures', 'existing'].includes(k));
+    const missingKeys = wantKeys.filter((k) => !keys.includes(k));
+    const extraKeys = keys.filter((k) => !wantKeys.includes(k));
+    if (missingKeys.length || extraKeys.length) return `${id}: ${[missingKeys.length ? `missing keys ${missingKeys.join(', ')}` : '', extraKeys.length ? `extra keys ${extraKeys.join(', ')}` : ''].filter(Boolean).join('; ')}; entries need exactly {${wantKeys.join(', ')}}.`;
+    if (start.checked_paths === true && (!Array.isArray(entry.paths) || entry.paths.some((p) => typeof p !== 'string'))) return `${id}: paths must be an array of strings.`;
+    if (start.checked_evidence === true && (typeof entry.evidence !== 'string' || !entry.evidence.trim())) return `${id}: evidence must be a non-empty string.`;
+    if (typeof entry.id !== 'string') return `${id}: id must be a string.`;
+    if (!['ok', 'gap', 'unverified', 'unchanged'].includes(entry.result)) return `${id}: result must be ok, gap or unverified.`;
+    if (entry.result === 'unverified' && start.checked_evidence !== true) return `${id}: result 'unverified' is not allowed in this review.`;
+    if (entry.result === 'unchanged' && !unchangeable.has(entry.id)) return `${id}: result 'unchanged' is allowed only for ids of unchanged sections in an incremental review.`;
+    return null;
+  };
   for (const entry of review.checked) {
-    if (!entry || Object.keys(entry).filter((k) => !['flow', 'calls', 'state', 'failures', 'existing'].includes(k)).sort().join(',') !== (start.checked_paths === true ? 'evidence,id,paths,result' : start.checked_evidence === true ? 'evidence,id,result' : 'id,result') || (start.checked_paths === true && (!Array.isArray(entry.paths) || entry.paths.some((p) => typeof p !== 'string'))) || (start.checked_evidence === true && (typeof entry.evidence !== 'string' || !entry.evidence.trim())) || typeof entry.id !== 'string' || !['ok', 'gap', 'unverified', 'unchanged'].includes(entry.result) || (entry.result === 'unverified' && start.checked_evidence !== true) || (entry.result === 'unchanged' && !unchangeable.has(entry.id))) invalid.push(entry?.id ?? JSON.stringify(entry));
+    const problem = problemOf(entry);
+    if (problem) invalid.push(problem);
     else byId.set(entry.id, entry.result);
   }
-  if (invalid.length) return `invalid result for ${invalid.join(', ')} ('unchanged' only for ids of unchanged sections in an incremental review).`;
+  if (invalid.length) return `invalid checked entries: ${invalid.join(' ')}`;
   const procedure = procLevel(start) ? procedureProblem(review, start) : null;
   if (procedure) return procedure;
   const missing = required.filter((id) => !byId.has(id));

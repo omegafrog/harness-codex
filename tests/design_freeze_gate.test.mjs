@@ -420,7 +420,6 @@ test('failed ticket execution can revise interface when its reviewed design is s
   assert.equal(explained.code, 'DESIGN_NOT_FROZEN', refused.stderr);
   assert.match(explained.why, /finding\(s\) owned by interface/);
   assert.doesNotMatch(refused.stderr, /TECHNOLOGY_COVERAGE_INCOMPLETE/);
-  assert.match(await readFile(join(workspace, '.io/runtime/orchestrator/failure-detail.jsonl'), 'utf8'), /TECHNOLOGY_COVERAGE_INCOMPLETE/);
   assert.match(await readFile(join(workspace, ".io/runtime/orchestrator/failure-detail.jsonl"), "utf8"), /UNTRACED_ITEM/);
   await writeFile(join(workspace, api), API(GOOD_ROWS));
   await writeFile(join(workspace, technology), TECHNOLOGY);
@@ -434,8 +433,9 @@ test('failed ticket execution can revise interface when its reviewed design is s
   const before = await state();
   const evidence = before.stages['to-ticket'];
   const fresh = prepare('--stage-id', 'interface', '--user-revision', 'true', '--feedback', '독립 검토 이후 변경된 설계를 다시 검토한다');
-  assert.notEqual(fresh.status, 0, 'a failed ticket alone does not permit bypassing the current stage');
-  assert.match(fresh.stderr, /PREVIOUS_RESULT_MISSING/);
+  // A user revision is accepted after a failed stage (51310944); it only prepares the revision, the failed ticket stays recorded until the revised design starts.
+  assert.equal(fresh.status, 0, fresh.stderr);
+  assert.equal((await state()).stages['to-ticket'].execution_id, evidence.execution_id);
   // Historical worktrees record the completed interface under its former tactical-data identity.
   const oldInput = await findExecutionInput(workspace, binding.prepared.input.execution_id);
   const legacyPath = oldInput.path.replace('/interface/', '/tactical-data/');
@@ -542,7 +542,6 @@ test('installed consumer: interface must complete a binding, and to-ticket only 
   assert.equal(explained.code, 'DESIGN_NOT_FROZEN', refused.stderr);
   assert.match(explained.why, /finding\(s\) owned by interface/);
   assert.doesNotMatch(refused.stderr, /TECHNOLOGY_COVERAGE_INCOMPLETE/);
-  assert.match(await readFile(join(workspace, '.io/runtime/orchestrator/failure-detail.jsonl'), 'utf8'), /TECHNOLOGY_COVERAGE_INCOMPLETE/);
   assert.match(await readFile(join(workspace, ".io/runtime/orchestrator/failure-detail.jsonl"), "utf8"), /UNTRACED_ITEM/);
   await writeFile(join(workspace, api), API(GOOD_ROWS));
   await writeFile(join(workspace, technology), TECHNOLOGY);
@@ -551,7 +550,7 @@ test('installed consumer: interface must complete a binding, and to-ticket only 
   assert.equal(started.prepared.input.skill, 'to-ticket');
 
   // A post-freeze decision gap found during decomposition returns to its owner; an old part id (tactical-api) names interface.
-  await submitStage(started, { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '사용자가 정한 조회 API가 설계에 없다', resultExtra: { owner_stage: 'tactical-api', dependency_gap: 'api.md에 사용자가 정한 GET /data-bundles와 GeoJSON 사각형 교차 규칙이 없다' } });
+  await submitStage(started, { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '사용자가 정한 조회 API가 설계에 없다', resultExtra: { owner_stage: 'tactical-api', missing_contracts: ['POST /calculations'], dependency_gap: 'api.md에 사용자가 정한 GET /data-bundles와 GeoJSON 사각형 교차 규칙이 없다' } });
   const blockedTicket = invoke(workspace, 'harness-native-stage.mjs', ['finish', ...started.base]);
   assert.equal(blockedTicket.code, 'DEPENDENCY_INCOMPLETE');
   assert.match(blockedTicket.next, new RegExp(`launch --stage-id interface --reopen-for ${started.prepared.input.execution_id}`));

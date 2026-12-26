@@ -249,6 +249,13 @@ test('coverage ledger: required ids, unchanged rules, old shape, and the Subagen
     const mixed = all(); mixed[2].result = 'unchanged'; mixed[3].result = 'unchanged';
     assert.equal((await run({ verdict: 'pass', findings: [], checked: mixed, traces: [] }, inc)).ok, true);
     const bad = all(); bad[0].result = 'unchanged';
+    assert.match((await run({ verdict: 'pass', findings: [], checked: bad, traces: [] }, inc)).message, /AS-01: result 'unchanged' is allowed only for ids of unchanged sections in an incremental review/);
+    const wrongKeys = all(); wrongKeys[0] = { ...wrongKeys[0], note: 'x' };
+    const keyMessage = (await run({ verdict: 'pass', findings: [], checked: wrongKeys, traces: [] }, { checked_paths: true })).message;
+    assert.match(keyMessage, /AS-01: missing keys evidence, paths; extra keys note; entries need exactly \{evidence, id, paths, result\}/);
+    assert.doesNotMatch(keyMessage, /unchanged/);
+    const badPaths = all().map((e) => ({ ...e, evidence: 'e', paths: 'a.md' }));
+    assert.match((await run({ verdict: 'pass', findings: [], checked: badPaths, traces: [] }, { checked_paths: true })).message, /AS-01: paths must be an array of strings/);
     assert.equal((await run({ verdict: 'pass', findings: [], checked: bad, traces: [] }, inc)).reason, 'INCOMPLETE');
     const verification = { category: 'needs_verification', owner_stage: 'application-service', summary: 'Required persistence path cannot be confirmed', evidence: 'data.md § persistence; source symbol not found', rationale: 'This is required behavior and unknown evidence cannot establish it.' };
     const blocking = all(); blocking[0].result = 'gap';

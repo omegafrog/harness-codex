@@ -12,7 +12,8 @@ import { snapshotStageDocuments } from '../.harness/src/workflow/stage-document-
 
 const body = (extra = '') => `---\nstatus: planned\n---\n# a\n\n## 의존한 결정\n\n- \`node\` 사용\n\n## 의존성\n\n선행 ticket: 없음.\n\n## 완료 기준\n\n- \`done\`\n${extra}`;
 const DESIGN = '| AS id | method |\n|---|---|\n| AS-01 | A.a() |\n| AS-02 | A.b() |\n';
-const ticketsJson = (services) => JSON.stringify({ schema_version: 1, plan_set_id: 'set', tickets: [{ id: 'a', title: 't', biz_ids: ['BIZ-01'], depends_on: [], done_when: ['done'], application_services: services }] });
+const ticketsJson = (services) => JSON.stringify({ schema_version: 1, plan_set_id: 'set', tickets: [{ id: 'a', title: 't', biz_ids: ['BIZ-01'], depends_on: [], done_when: ['done'], application_services: services }, { id: 'e2e', title: 'e2e', biz_ids: [], depends_on: ['a'], done_when: ['done'], application_services: [] }] });
+const SCENARIOS = JSON.stringify({ schema_version: 1, plan_set_id: 'set', environment: { profile_id: 'p', services: ['app'] }, scenarios: [{ id: 'E2E-01', title: 't', actor: 'user', requirement_ids: ['BIZ-01'], preconditions: [], steps: [{ action: 'open', target: 'page' }], trials: 1, budget: { timeout_ms: 1000 }, oracles: [{ id: 'O1', kind: 'deterministic', check: 'c', expect: 'e' }], pass_rule: { invariants: 'all_trials', deterministic: 'all_trials' } }], uncovered: [] });
 const input = { skill: 'to-ticket', execution_id: 'exec1' };
 const blocked = { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', result: { owner_stage: 'tactical-design' } };
 const setup = async (t, services = ['AS-01', 'AS-02']) => {
@@ -22,9 +23,11 @@ const setup = async (t, services = ['AS-01', 'AS-02']) => {
   for (const dir of ['docs/plans/set', 'docs/specs/set', '.codex', '.harness', '.io/runtime/executions/exec1']) await mkdir(join(root, dir), { recursive: true });
   await writeFile(join(root, 'docs/specs/set/requirements.md'), '# requirements\n');
   await writeFile(join(root, 'docs/specs/set/tactical-design.md'), DESIGN);
-  await writeFile(join(root, 'docs/plans/set/plans.md'), ['# Plans', '', '| 계획 ID | 제목 | 의존성 |', '|---|---|---|', '| [a](a.md) | 요약 | 없음 |', '', '설명 문장.'].join('\n'));
+  await writeFile(join(root, 'docs/plans/set/plans.md'), ['# Plans', '', '| 계획 ID | 제목 | 의존성 |', '|---|---|---|', '| [a](a.md) | 요약 | 없음 |', '| [e2e](e2e.md) | 요약 | a |', '', '설명 문장.'].join('\n'));
   await writeFile(join(root, 'docs/plans/set/a.md'), body());
   await writeFile(join(root, 'docs/plans/set/tickets.json'), ticketsJson(services));
+  await writeFile(join(root, 'docs/plans/set/e2e-scenarios.json'), SCENARIOS);
+  await writeFile(join(root, 'docs/plans/set/e2e.md'), body().replace('# a', '# e2e').replace('선행 ticket: 없음.', '선행 ticket: a.'));
   snapshotStageDocuments(root, join(root, '.io/runtime/executions/exec1/document-baseline.json'));
   return root;
 };

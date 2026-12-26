@@ -1,18 +1,26 @@
 // A consumer project with a prepared workflow worktree, driven the way the orchestrator drives each stage:
 // prepare, start, bind, the stage writes its documents, finish. Shared by the tests of the pre-spec flow.
+import { callerLabels, requiredRecords, symbolFoundFor } from '../../.harness/src/workflow/tactical-contract-review.mjs';
 import { parseRequirements, readContextDesign } from '../../.harness/src/workflow/domain-model-gate.mjs';
 import { SOLO_STAGE_SKILLS } from '../../.harness/src/workflow/stage-runtime.mjs';
 import { designApprovalCovers, designApprovalSource, isCurrentStage } from '../../.harness/src/workflow/worktree-stages.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { updateProject } from '../../.harness/src/installer/update.mjs';
 import { codexUserPrompt } from './codex-user-prompt.mjs';
+
+// Procedure records (flow, state, failures, existing, calls) the validator asks of a non-unchanged entry, all satisfied.
+const procedure = (assignment, id) => {
+  const need = requiredRecords({ checked_procedures: 2, caller_labels: callerLabels(assignment.caller_locations || {}), symbol_found: symbolFoundFor(assignment) }, id);
+  const found = Object.fromEntries((assignment.symbol_facts || []).map((fact) => [fact.symbol, fact.found[0] || 'new']));
+  return { flow: [{ value: 'fixture value', from: 'input' }], state: [], failures: [], existing: need.existing.map((symbol) => ({ symbol, found: found[symbol] })), calls: need.calls.map((at) => ({ at, match: 'yes' })) };
+};
 
 // The tactical reviewer's coverage ledger: every id the Harness-written assignment requires, marked ok.
 export async function reviewLedger(workspace, executionId, result) {
@@ -22,7 +30,7 @@ export async function reviewLedger(workspace, executionId, result) {
     // Evidence names a path that exists: the source location Harness found for the id's symbol, else a workspace document.
     const found = new Map((assignment.symbol_facts || []).filter((fact) => fact.found.length).map((fact) => [fact.symbol, fact.found[0]]));
     const evidence = (id) => [...found].find(([symbol]) => id.includes(symbol.split('.')[0]))?.[1] || 'CONTEXT.md';
-    return { ...result, checked: assignment.required_ids.map((id, index) => ({ id, result: result.verdict === 'revise' && index === 0 ? 'gap' : 'ok', evidence: evidence(id) })), traces: (assignment.requirement_ids || []).map((requirement_id) => ({ requirement_id, path: `${requirement_id} -> fixture caller -> fixture outcome`, evidence: 'consumer workflow fixture' })) };
+    return { ...result, checked: assignment.required_ids.map((id, index) => ({ id, result: result.verdict === 'revise' && index === 0 ? 'gap' : 'ok', evidence: evidence(id), paths: [evidence(id)], ...procedure(assignment, id) })), traces: (assignment.requirement_ids || []).map((requirement_id) => ({ requirement_id, path: `${requirement_id} -> fixture caller -> fixture outcome`, evidence: 'consumer workflow fixture' })) };
   } catch { return result; }
 }
 import { protectLocalInstallArtifacts } from '../../.harness/src/installer/local-exclude.mjs';
@@ -63,24 +71,40 @@ export const gitIn = (root) => (...args) => execFileSync('git', ['-C', root, ...
 // The same consumer with Claude Code as the agent provider and orchestrator (models opus/sonnet), for the hook-driven stage path.
 export const CLAUDE_SETUP = SETUP.replace(/codex/g, 'claude-code').replace(/claude-code-(high|implementation|execution|light)/g, (_, tier) => ({ high: 'opus', implementation: 'sonnet', execution: 'sonnet', light: 'haiku' })[tier]).replace('reasoning_effort: minimal', 'reasoning_effort: low');
 
+const preparedPrimaries = new Map();
+function preparedPrimary(provider) {
+  if (preparedPrimaries.has(provider)) return preparedPrimaries.get(provider);
+  const template = mkdtempSync(join(tmpdir(), 'consumer-template-'));
+  process.on('exit', () => rmSync(template, { recursive: true, force: true }));
+  const primary = join(template, 'main');
+  mkdirSync(primary);
+  const git = gitIn(primary);
+  execFileSync('git', ['init', '-q', '-b', 'main', primary]);
+  git('config', 'user.name', 'Stage test'); git('config', 'user.email', 'test@example.test');
+  const ready = (async () => {
+    await protectLocalInstallArtifacts(primary, sourceRoot);
+    await updateProject({ sourceRoot, targetRoot: primary, initialize: true });
+    await writeFile(join(primary, '.harness/harness.yaml'), provider === 'claude-code' ? CLAUDE_SETUP : SETUP);
+    await writeFile(join(primary, '.harness/context-budget.json'), '{"schema_version":1,"context_window_tokens":10000,"max_plan_tokens":6000,"handoff_reserve_tokens":2000}\n');
+    for (const path of ['.harness/agents/EXEC.md', '.harness/agents/execution.json', 'CONTEXT.md', 'CONTEXT-MAP.md', 'docs/contracts/product.md', 'docs/contracts/architecture.md', 'docs/contracts/manifest.json', 'docs/contracts/architecture.html']) {
+      await mkdir(join(primary, path, '..'), { recursive: true }); await writeFile(join(primary, path), '');
+    }
+    await writeFile(join(primary, 'app.txt'), 'baseline\n');
+    git('add', 'app.txt', '.gitignore', 'docs', '.harness/agents', 'CONTEXT.md', 'CONTEXT-MAP.md');
+    git('commit', '-qm', 'baseline');
+    return primary;
+  })();
+  preparedPrimaries.set(provider, ready);
+  return ready;
+}
+
 export async function consumerWorkflow(t, request, { provider = 'codex' } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'requirements-stage-'));
   const primary = join(directory, 'main');
   t.after(() => rm(directory, { recursive: true, force: true }));
-  await mkdir(primary);
+  // The installed, configured and committed primary repo is built once per process and provider, then copied; compose runs per case.
+  cpSync(await preparedPrimary(provider), primary, { recursive: true, verbatimSymlinks: true });
   const git = gitIn(primary);
-  execFileSync('git', ['init', '-q', '-b', 'main', primary]);
-  git('config', 'user.name', 'Stage test'); git('config', 'user.email', 'test@example.test');
-  await protectLocalInstallArtifacts(primary, sourceRoot);
-  await updateProject({ sourceRoot, targetRoot: primary, initialize: true });
-  await writeFile(join(primary, '.harness/harness.yaml'), provider === 'claude-code' ? CLAUDE_SETUP : SETUP);
-  await writeFile(join(primary, '.harness/context-budget.json'), '{"schema_version":1,"context_window_tokens":10000,"max_plan_tokens":6000,"handoff_reserve_tokens":2000}\n');
-  for (const path of ['.harness/agents/EXEC.md', '.harness/agents/execution.json', 'CONTEXT.md', 'CONTEXT-MAP.md', 'docs/contracts/product.md', 'docs/contracts/architecture.md', 'docs/contracts/manifest.json', 'docs/contracts/architecture.html']) {
-    await mkdir(join(primary, path, '..'), { recursive: true }); await writeFile(join(primary, path), '');
-  }
-  await writeFile(join(primary, 'app.txt'), 'baseline\n');
-  git('add', 'app.txt', '.gitignore', 'docs', '.harness/agents', 'CONTEXT.md', 'CONTEXT-MAP.md');
-  git('commit', '-qm', 'baseline');
   const invoke = (cwd, script, args = [], input) => {
     const result = spawnSync(process.execPath, [join(cwd, '.harness/scripts', script), ...args], { cwd, encoding: 'utf8', input });
     assert.equal(result.status, 0, result.stderr || result.stdout);

@@ -38,7 +38,10 @@ test('an implementer that ends its turn with a ticket item missing is sent back,
   assert.doesNotMatch(sent.block, /name:recordFailure/);
 
   const unfiled = await check(line([]));
-  assert.match(unfiled.block, /as:AS-01: no result.ticket_progress entry/, 'an AS without its files');
+  assert.match(unfiled.block, /name:planRetry/, 'the changed files already satisfy the AS, so only the named method is missing');
+  assert.doesNotMatch(unfiled.block, /as:AS-01/);
+  const noFiles = await check(line([{ item: 'as:AS-01', state: 'done' }]));
+  assert.match(noFiles.block, /as:AS-01: no result.ticket_progress entry with state done and the files/, 'a done AS entry without files');
 
   assert.equal(await check(line([{ item: 'as:AS-01', state: 'done', files: ['src/Evidence.java'] }, { item: 'name:planRetry', state: 'remaining', notes: 'the retry policy is not decided in the design' }])), null,
     'an item the implementer declares remaining with what stops it ends the turn');
