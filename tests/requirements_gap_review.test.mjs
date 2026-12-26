@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkRequirementsDocument, evaluateRequirementsDocumentGate } from '../.harness/src/workflow/requirements-document-gate.mjs';
+import { answersFingerprint, checkRequirementsDocument, evaluateRequirementsDocumentGate } from '../.harness/src/workflow/requirements-document-gate.mjs';
 import { finishNext } from '../.harness/src/workflow/stage-cli.mjs';
 import { STAGE_REFERENCES, MAX_INLINED_REFERENCE_BYTES, referenceBlocks } from '../.harness/src/workflow/stage-references.mjs';
 import { SOLO_STAGE_SKILLS } from '../.harness/src/workflow/stage-runtime.mjs';
@@ -137,9 +137,10 @@ test('runner evidence: the hook record shows the reviewer ran and every gap it r
   assert.equal((await gate(settleWith('요청 해석(에이전트 제안)'))).ok, false, 'the author\'s own sentence does not settle it');
   await write('.io/runtime/executions/rf-1/decision-answers.json', JSON.stringify([{ question_id: 'rf-1:4', answer: '주문 시스템 기록 (A)' }]));
   // With answers in the chain the verify run is required too (recorded after the answer).
-  const verifyRun = () => [{ event: 'SubagentStart', agent_id: 'v1', agent_type: 'requirements_gap_reviewer' }, { event: 'SubagentStop', agent_id: 'v1', agent_type: 'requirements_gap_reviewer', result: JSON.stringify({ unsupported: [], conflicts: [] }), recorded_at: '2999-01-01T00:00:00.000Z' }];
+  const AFP1 = answersFingerprint(new Map([['rf-1:4', '주문 시스템 기록 (A)']]));
+  const verifyRun = () => [{ event: 'SubagentStart', agent_id: 'v1', agent_type: 'requirements_gap_reviewer' }, { event: 'SubagentStop', agent_id: 'v1', agent_type: 'requirements_gap_reviewer', result: JSON.stringify({ unsupported: [], conflicts: [] }), answers_fingerprint: AFP1 }];
   assert.equal((await gate(settleWith('rf-1:4'))).ok, false, 'answers exist but no verify run is recorded');
-  const verifyInputError = [{ event: 'SubagentStart', agent_id: 'v1', agent_type: 'requirements_gap_reviewer' }, { event: 'SubagentStop', agent_id: 'v1', agent_type: 'requirements_gap_reviewer', result: JSON.stringify({ input_error: { mode: 'verify', path: '/wrong/answers.json', reason: 'ENOENT' } }), recorded_at: '2999-01-01T00:00:00.000Z' }];
+  const verifyInputError = [{ event: 'SubagentStart', agent_id: 'v1', agent_type: 'requirements_gap_reviewer' }, { event: 'SubagentStop', agent_id: 'v1', agent_type: 'requirements_gap_reviewer', result: JSON.stringify({ input_error: { mode: 'verify', path: '/wrong/answers.json', reason: 'ENOENT' } }), answers_fingerprint: AFP1 }];
   await record(...reviewer(unanswered), ...verifyInputError);
   assert.match((await gate(settleWith('rf-1:4'))).errors[0].message, /verify run could not read its supplied input path \/wrong\/answers\.json/);
   await record(...reviewer(unanswered), ...verifyRun());
@@ -189,15 +190,16 @@ test('an unreadable verify input remains a verify failure and a later corrected 
   });
   await write('docs/specs/community/requirements.md', userText);
   await write('.io/runtime/executions/rf-verify/answers.json', JSON.stringify([{ question_id: 'rf-verify:1', answer: '주문 시스템 기록 (A)' }]));
-  const stop = (result, recorded_at) => ({ event: 'SubagentStop', agent_id: 'reviewer', agent_type: 'requirements_gap_reviewer', result: JSON.stringify(result), recorded_at });
+  const AFPV = answersFingerprint(new Map([['rf-verify:1', '주문 시스템 기록 (A)']]));
+  const stop = (result, verifies) => ({ event: 'SubagentStop', agent_id: 'reviewer', agent_type: 'requirements_gap_reviewer', result: JSON.stringify(result), ...(verifies ? { answers_fingerprint: AFPV } : {}) });
   const record = async (...events) => write('.io/runtime/executions/rf-verify/subagents.jsonl', `${events.map((event) => JSON.stringify(event)).join('\n')}\n`);
   const review = reviewed('lookup', { over: { '입력·출처': { answered: false, impact: 'high' } } });
   const gate = () => evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements', execution_id: 'rf-verify', context: { plan_set_id: 'community' } }, envelope: { status: 'completed', code: 'OK' } });
-  await record(stop(review, '2026-01-01T00:00:00.000Z'), stop({ input_error: { mode: 'verify', path: '/missing/answers.json', reason: 'ENOENT' } }, '2999-01-01T00:00:00.000Z'));
+  await record(stop(review), stop({ input_error: { mode: 'verify', path: '/missing/answers.json', reason: 'ENOENT' } }, true));
   const failed = await gate();
   assert.equal(failed.ok, false);
   assert.match(failed.errors[0].message, /verify run could not read its supplied input path \/missing\/answers\.json/);
-  await record(stop(review, '2026-01-01T00:00:00.000Z'), stop({ unsupported: [], conflicts: [] }, '2999-01-01T00:00:00.000Z'));
+  await record(stop(review), stop({ unsupported: [], conflicts: [] }, true));
   assert.equal((await gate()).ok, true, 'a later valid verify run supersedes the input error');
 });
 
@@ -410,7 +412,7 @@ test('a requirements stage that returns blocked INPUT_MISSING without the record
   await write('.io/community/requirements/rf-m/input.json', JSON.stringify(input));
   await write('docs/specs/community/requirements.md', doc(NONE));
   await write('.io/runtime/executions/rf-m/document-drafts/workspace/docs/specs/community/requirements.md', doc(NONE));
-  const reviewer = (id, result) => [{ event: 'SubagentStart', agent_id: id, agent_type: 'requirements_gap_reviewer' }, { event: 'SubagentStop', agent_id: id, agent_type: 'requirements_gap_reviewer', recorded_at: new Date(Date.now() + 60000).toISOString(), result: JSON.stringify(result) }];
+  const reviewer = (id, result) => [{ event: 'SubagentStart', agent_id: id, agent_type: 'requirements_gap_reviewer' }, { event: 'SubagentStop', agent_id: id, agent_type: 'requirements_gap_reviewer', ...(result.unsupported ? { answers_fingerprint: answersFingerprint(new Map([['rf-m:1', '예']])) } : {}), result: JSON.stringify(result) }];
   await log({ event: 'SubagentStart', agent_id: 'w1', agent_type: 'workflow_stage' }, ...reviewer('r1', output()));
   await write('.io/runtime/executions/rf-m/answers.json', JSON.stringify([{ question_id: 'rf-m:1', answer: '예' }]));
   const gate = (envelope) => evaluateRequirementsDocumentGate({ root, input, envelope, draftExecutionId: 'rf-m' });
@@ -425,4 +427,20 @@ test('a requirements stage that returns blocked INPUT_MISSING without the record
   assert.equal(await gate({ status: 'blocked', code: 'TOOL_UNAVAILABLE' }), null, 'other blocks pass through');
   await log({ event: 'SubagentStart', agent_id: 'w1', agent_type: 'workflow_stage' }, ...reviewer('r1', output()), ...reviewer('r2', { unsupported: [], conflicts: [] }));
   assert.equal(await gate({ status: 'blocked', code: 'INPUT_MISSING' }), null, 'with complete reviewer evidence an INPUT_MISSING block is a real block');
+});
+
+test('gap-rows helper writes exactly the non-미정 6.5 keys the gate matches', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gap-rows-'));
+  try {
+    const list = rows('lookup').concat([['BIZ-01', '결과', '추가', '미정', '-']]);
+    const draft = join(dir, 'requirements.md');
+    await writeFile(draft, doc(undefined, table65(list)));
+    const out = join(dir, 'sub', 'rows.json');
+    const run = spawnSync(process.execPath, [join(sourceRoot, '.harness/scripts/harness-requirements.mjs'), 'gap-rows', '--draft', draft, '--out', out], { encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    const written = JSON.parse(await readFile(out, 'utf8')).rows;
+    const expected = rows('lookup').map(([b, axis, target]) => ({ biz: b, axis, target }));
+    assert.deepEqual(written, expected);
+    assert.equal(JSON.parse(run.stdout).count, expected.length);
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });

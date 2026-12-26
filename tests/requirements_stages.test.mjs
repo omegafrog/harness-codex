@@ -408,3 +408,13 @@ test('the requirements stage completes only with 상태: fixed in the header and
   assert.deepEqual(noted(notFixed(doc('draft', 'draft'), { complete: false })), []);
   assert.deepEqual(noted(notFixed(doc('draft', 'draft'), { analysis: '- 판정: 생략\n' })), []);
 });
+
+test('a user revision of a completed requirements execution carries no old draft root or result ref; the guide says it is not a resume', async () => {
+  const input = await read('.harness/src/workflow/stage-input.mjs');
+  assert.match(input, /committedRequirements = stageId === 'requirements' && userRevision && previous\?\.status === 'completed'/);
+  assert.match(input, /emptyFailure \|\| staleTicketBlock \|\| committedRequirements \? null/);
+  assert.match(input, /stageId === 'requirements' && !committedRequirements && previousInput/);
+  const guide = await read('.harness/internal-skills/requirements/GUIDE.md');
+  assert.match(guide, /사용자 수정은 재개가 아니다/);
+  assert.match(guide, /Only on resume[^\n]*previous_document_draft_root/);
+});

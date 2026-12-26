@@ -1,0 +1,64 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { chmod, readdir, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { updateProject } from '../.harness/src/installer/update.mjs';
+import { protectLocalInstallArtifacts } from '../.harness/src/installer/local-exclude.mjs';
+import { withDecisionContext } from './support/decision-question.mjs';
+
+async function withStage(fn) {
+  const parent = await mkdtemp(join(tmpdir(), 'spec-author-runner-'));
+  const primary = join(parent, 'project'), root = join(parent, 'worktree'), bin = join(parent, 'bin');
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  try {
+    await mkdir(primary); await mkdir(bin);
+    git(primary, 'init', '-q');
+    await writeFile(join(primary, 'app.txt'), 'project-owned\n');
+    git(primary, 'add', 'app.txt'); git(primary, '-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-qm', 'init');
+    git(primary, 'worktree', 'add', '-qb', 'spec-test', root);
+    const sourceRoot = fileURLToPath(new URL('../', import.meta.url));
+    await protectLocalInstallArtifacts(root, sourceRoot);
+    await updateProject({ sourceRoot, targetRoot: root, initialize: true, noBackup: true });
+    await (await import('node:fs/promises')).mkdir(join(root, '.harness'), { recursive: true });
+    await writeFile(join(root, '.harness/harness.yaml'), 'agents:\n  provider: claude-code\n  claude-code:\n    high_performance_model: opus\n    high_performance_reasoning_effort: low\n    low_performance_model: sonnet\n    low_performance_reasoning_effort: low\n');
+    const session = join(root, '.io'), ref = join(session, 'worktree.json'), id = 'grilling-runner-test';
+    await mkdir(join(session, 'runtime/executions', id), { recursive: true });
+    await writeFile(ref, JSON.stringify({ schema_version: 1, worktree_id: 'a77aaa03-329c-4d59-b4c5-269746a893f2', workspace: root, common: await realpath(join(primary, '.git')), git_dir: await realpath(git(root, 'rev-parse', '--absolute-git-dir')), return_root: primary, session_directory: session, branch: 'spec-test', state: 'active', plan_set_id: 'example' }));
+    const { writeExecutionInput } = await import(`file://${join(root, '.harness/src/workflow/execution-input.mjs')}`);
+    await writeExecutionInput(root, { schema_version: 1, execution_id: id, skill: 'grilling', scope: '계산기', input_refs: [], context: { worktree_ref: ref, stage_id: 'grilling', provider: 'claude-code' } }, 'example');
+    const native = join(root, '.harness/scripts/harness-native-stage.mjs');
+    const base = ['--root', root, '--worktree-ref', ref, '--execution-id', id];
+    const start = JSON.parse(execFileSync(process.execPath, [native, 'start', ...base], { cwd: root, encoding: 'utf8' }));
+    assert.equal(start.binding.provider, 'claude-code');
+    execFileSync(process.execPath, [native, 'bind', ...base, '--agent-id', 'claude-agent'], { cwd: root });
+    await mkdir(join(root, 'docs/specs/example'), { recursive: true });
+    await writeFile(join(root, 'docs/specs/example/product-spec.md'), '# Product\n');
+    const q = withDecisionContext({ question_id: 'question', title: '계속할까요?', decision_kind: null, options: [{ id: 'yes', label: '예', consequence: '계속', evidence: [] }, { id: 'no', label: '아니요', consequence: '대기', evidence: [] }], recommended_option_id: 'yes', rationale: '결정 필요' });
+    const flat = { schema_version: 1, skill: 'grilling', status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '진행 중', artifacts: [], questions: [q], review_request: null, owner_stage: null, dependency_gap: null };
+    const receive = (value) => spawnSync(process.execPath, [native, 'receive', ...base, '--agent-id', 'claude-agent'], { cwd: root, encoding: 'utf8', input: JSON.stringify(value) });
+    await fn({ flat, receive, native, base, root });
+  } finally { await rm(parent, { recursive: true, force: true }); }
+}
+
+test('a flat submission whose keys all belong to result is accepted and stored wrapped', async () => {
+  await withStage(async ({ flat, receive, native, base, root }) => {
+    const received = receive(flat);
+    assert.equal(received.status, 0, received.stdout + received.stderr);
+    const dir = join(root, '.io/runtime/executions/grilling-runner-test');
+    const stored = (await Promise.all((await readdir(dir)).filter((name) => name.endsWith('.json')).map(async (name) => { try { return JSON.parse(await readFile(join(dir, name), 'utf8')); } catch { return null; } }))).find((value) => value?.result?.questions);
+    assert.ok(stored, 'the wrapped submission is stored');
+    assert.equal(stored.result.questions[0].title, '계속할까요?');
+    assert.equal(stored.summary, undefined);
+  });
+});
+
+test('a flat submission with an unknown key is still refused as FORMAT_ERROR', async () => {
+  await withStage(async ({ flat, receive }) => {
+    const received = receive({ ...flat, surprise: 1 });
+    assert.notEqual(received.status, 0);
+    assert.match(received.stdout, /FORMAT_ERROR/);
+  });
+});

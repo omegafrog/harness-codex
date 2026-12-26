@@ -362,6 +362,11 @@ try {
     } else if (attempt.native_review) throw new Error('Native reviewer event does not match the claimed reviewer');
     else record.admitted = false;
   }
+  if (event.agent_type === 'requirements_gap_reviewer' && event.hook_event_name === 'SubagentStop') {
+    // Content fingerprints of the draft and answers at the reviewer's stop: the gate reuses a review for a BIZ whose content did not change.
+    const { reviewerStopExtras } = await import('../../.harness/src/workflow/requirements-document-gate.mjs');
+    Object.assign(record, await reviewerStopExtras({ root: typeof event.cwd === 'string' ? event.cwd : process.cwd(), executionId }));
+  }
   await appendFile(path, `${JSON.stringify(record)}\n`, { flag: 'a', mode: 0o600 });
   if (record.event === 'SubagentStart' && record.result_path) {
     // Codex write-guard events carry only the helper's thread id; this index lets the guard find its result file without scanning.

@@ -1,10 +1,11 @@
 import './support/trusted-codex-home.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { evaluateRequirementsDocumentGate, requirementsDefaults } from '../.harness/src/workflow/requirements-document-gate.mjs';
+import { answersFingerprint, changedBizIds, evaluateRequirementsDocumentGate, requirementsDefaults, requirementsFingerprints } from '../.harness/src/workflow/requirements-document-gate.mjs';
 import { compactFinished } from '../.harness/src/workflow/stage-cli.mjs';
 
 const ITEMS = ['입력·출처', '결과', '대상 판정', '대상 없음', '실패', '중복·재실행', '권한·공개', '보존·되돌림'];
@@ -28,13 +29,14 @@ const NONE = '\n### 6.6 빈틈 검토\n\n없음 — 검토자가 실행됐고 �
 const doc = (extra = '', empty) => `# 요구사항 명세\n\n- 상태: fixed\n\n## 2. 업무\n\n${BIZ}\n## 6. 공통\n\n### 6.1 범위·비목표\n\n- 포함: 정산\n${display(empty)}${extra || NONE}`;
 const ROWS = ITEMS.map((item) => ({ biz: 'BIZ-01', axis: item, target: resourceOf(item), answered: true, why: '답한다' }));
 const FUTURE = '2999-01-01T00:00:00.000Z';
+const AFP = answersFingerprint(new Map([['rf-1:1', '확정된 거래만 센다']]));
 
 async function setup(t) {
   const root = await mkdtemp(join(tmpdir(), 'verify-defaults-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const plan = 'settle';
   const write = async (path, text) => { await mkdir(join(root, path, '..'), { recursive: true }); await writeFile(join(root, path), text); };
-  const stops = (...results) => write('.io/runtime/executions/rf-1/subagents.jsonl', `${results.map(({ result, at }, index) => JSON.stringify({ event: 'SubagentStop', agent_id: `r${index}`, agent_type: 'requirements_gap_reviewer', result: JSON.stringify(result), ...(at ? { recorded_at: at } : {}) })).join('\n')}\n`);
+  const stops = (...results) => write('.io/runtime/executions/rf-1/subagents.jsonl', `${results.map(({ result, at, fp }, index) => JSON.stringify({ event: 'SubagentStop', agent_id: `r${index}`, agent_type: 'requirements_gap_reviewer', result: JSON.stringify(result), ...(at ? { recorded_at: at } : {}), ...(fp ? { answers_fingerprint: fp } : {}) })).join('\n')}\n`);
   const answer = () => write('.io/runtime/executions/rf-1/decision-answers.json', JSON.stringify([{ question_id: 'rf-1:1', answer: '확정된 거래만 센다' }]));
   const gate = async (requirements) => {
     await write(`docs/specs/${plan}/requirements.md`, requirements);
@@ -53,24 +55,24 @@ test('verify run is required after the latest answer and its findings must be fi
   const none = await gate(doc());
   assert.equal(none.ok, false);
   assert.match(messages(none), /must verify the result once in mode verify/);
-  await stops({ result: main }, { result: { unsupported: [], conflicts: [] }, at: '2000-01-01T00:00:00.000Z' });
-  assert.equal((await gate(doc())).ok, false, 'a verify run older than the latest answer does not count');
-  await stops({ result: main }, { result: { unsupported: [], conflicts: [] }, at: FUTURE });
+  await stops({ result: main }, { result: { unsupported: [], conflicts: [] }, fp: 'other-answers' });
+  assert.equal((await gate(doc())).ok, false, 'a verify run of other answers does not count');
+  await stops({ result: main }, { result: { unsupported: [], conflicts: [] }, fp: AFP });
   assert.equal((await gate(doc())).ok, true, 'a clean verify run after the answer');
-  await stops({ result: main }, { result: 'not json at all', at: FUTURE });
+  await stops({ result: main }, { result: 'not json at all', fp: AFP });
   assert.equal((await gate(doc())).ok, false, 'invalid JSON is no verify run');
 
   const unsupported = { unsupported: [{ id: 'INV-01', quote: '확정된 거래만 센다', why: '답에 없는 조건' }], conflicts: [] };
-  await stops({ result: main }, { result: unsupported, at: FUTURE });
+  await stops({ result: main }, { result: unsupported, fp: AFP });
   assert.match(messages(await gate(doc())), /attributed to a user answer that the answer does not say/);
   const fixed = doc().replace('INV-01 정산은 확정된 거래만 센다', 'INV-01 정산은 거래를 센다');
   assert.equal((await gate(fixed)).ok, true, 'the unsupported quote is gone');
 
   const conflict = { unsupported: [], conflicts: [{ ids: ['INV-01', 'INV-02'], quotes: ['확정된 거래만 센다', '마감 뒤에는 수정할 수 없다'], why: '충돌' }] };
-  await stops({ result: main }, { result: conflict, at: FUTURE });
+  await stops({ result: main }, { result: conflict, fp: AFP });
   assert.match(messages(await gate(doc())), /cannot both hold/);
   assert.equal((await gate(doc().replace('INV-02 마감 뒤에는 수정할 수 없다', 'INV-02 마감 뒤에는 관리자만 수정한다'))).ok, true, 'one quote removed');
-  await stops({ result: main }, { result: { unsupported: [], conflicts: [{ ids: ['INV-01'], quotes: [], why: '충돌' }] }, at: FUTURE });
+  await stops({ result: main }, { result: { unsupported: [], conflicts: [{ ids: ['INV-01'], quotes: [], why: '충돌' }] }, fp: AFP });
   assert.equal((await gate(doc())).ok, false, 'a conflict without quotes cannot be shown fixed');
 });
 
@@ -152,4 +154,138 @@ test('requirementsDefaults shows each rule once across decisions, gaps, hotspots
   const list = requirementsDefaults({ root, planSetId: plan });
   const shown = list.flatMap((line) => line.match(/\b(?:INV|EX)-\d+\b/g) ?? []);
   assert.deepEqual(shown, ['INV-02'], list.join('\n'));
+});
+
+test('answers of attempts older than the latest user revision do not demand a verify run', async (t) => {
+  const { root, write, stops, gate } = await setup(t);
+  const state = (revStart) => write('.io/runtime/orchestrator/state.json', JSON.stringify({ stages: { 'requirements-fix': { attempts: [{ execution_id: 'old-1', started_at: '2000-01-01T00:00:00.000Z' }, { execution_id: 'rf-1', started_at: revStart }] } } }));
+  await state('2001-01-01T00:00:00.000Z');
+  await write('.io/settle/requirements/rf-1/input.json', JSON.stringify({ skill: 'requirements', execution_id: 'rf-1', context: { user_revision: true } }));
+  await write('.io/runtime/executions/old-1/decision-answers.json', JSON.stringify([{ question_id: 'old-1:1', answer: '확정된 거래만 센다' }]));
+  await stops({ result: main });
+  assert.equal((await gate(doc())).ok, true, 'old chain answers are ignored');
+  await write('.io/runtime/executions/rf-1/decision-answers.json', JSON.stringify([{ question_id: 'rf-1:1', answer: '확정된 거래만 센다' }]));
+  assert.match(messages(await gate(doc())), /must verify the result once in mode verify/);
+});
+
+// Two BIZ: BIZ-02 is BIZ-01 with its own ids, so a revision can change one of them.
+const renumber = (text) => text.replace(/BIZ-01/g, 'BIZ-02').replace(/(INV|EX|AC|SC)-0(\d)/g, '$1-1$2').replace(/rf-1:1/g, 'rf-1:2');
+const two = (rule = '정산은 확정된 거래만 센다', rule2 = '정산은 확정된 거래만 센다') => {
+  const one = doc().replace('정산은 확정된 거래만 센다', rule);
+  const biz2 = renumber(BIZ).replace('정산은 확정된 거래만 센다', rule2);
+  const rows2 = display().split('\n').filter((line) => line.startsWith('| BIZ-01')).map(renumber).join('\n');
+  return one.replace('## 6. 공통', `${biz2}\n## 6. 공통`).replace(/(\| BIZ-01 \| 보존·되돌림[^\n]*\n)/, `$1${rows2}\n`);
+};
+const ROWS2 = ROWS.map((row) => ({ ...row, biz: 'BIZ-02' }));
+const chainSetup = async (t) => {
+  const ctx = await setup(t);
+  await ctx.write('.io/runtime/orchestrator/state.json', JSON.stringify({ stages: { 'requirements-fix': { attempts: [{ execution_id: 'old-1' }, { execution_id: 'rf-1' }] } } }));
+  await ctx.write('.io/settle/requirements/rf-1/input.json', JSON.stringify({ skill: 'requirements', execution_id: 'rf-1', context: { user_revision: true } }));
+  const log = (id, ...records) => ctx.write(`.io/runtime/executions/${id}/subagents.jsonl`, `${records.map((r) => JSON.stringify({ event: 'SubagentStop', agent_id: 'r', agent_type: 'requirements_gap_reviewer', ...r, result: JSON.stringify(r.result) })).join('\n')}\n`);
+  return { ...ctx, log };
+};
+
+test('a revision changing only BIZ-02 needs a review of BIZ-02 only; BIZ-01 reuses an earlier fingerprinted review', async (t) => {
+  const { log, gate } = await chainSetup(t);
+  const before = two();
+  await log('old-1', { result: { rows: [...ROWS, ...ROWS2], gaps: [], missing_inputs: [] }, fingerprints: requirementsFingerprints(before) });
+  const after = two('정산은 확정된 거래만 센다', '정산은 취소된 거래도 센다');
+  const fp = requirementsFingerprints(after);
+  assert.equal(fp.biz['BIZ-01'], requirementsFingerprints(before).biz['BIZ-01']);
+  assert.notEqual(fp.biz['BIZ-02'], requirementsFingerprints(before).biz['BIZ-02']);
+  await log('rf-1', { result: { rows: ROWS2, gaps: [], missing_inputs: [] }, fingerprints: fp });
+  assert.equal((await gate(after)).ok, true, messages(await gate(after)));
+  // (b) BIZ-01 changed too: its rows are missing from the new review and the old fingerprint no longer matches
+  const both = two('정산은 확정된 거래만 센다 (수정)', '정산은 취소된 거래도 센다');
+  await log('rf-1', { result: { rows: ROWS2, gaps: [], missing_inputs: [] }, fingerprints: requirementsFingerprints(both) });
+  const verdict = await gate(both);
+  assert.equal(verdict.ok, false);
+  assert.match(messages(verdict), /BIZ-01/);
+});
+
+test('an earlier review without fingerprints supplies nothing: a full review is required', async (t) => {
+  const { log, gate } = await chainSetup(t);
+  const after = two('정산은 확정된 거래만 센다', '정산은 취소된 거래도 센다');
+  await log('old-1', { result: { rows: [...ROWS, ...ROWS2], gaps: [], missing_inputs: [] } });
+  await log('rf-1', { result: { rows: ROWS2, gaps: [], missing_inputs: [] }, fingerprints: requirementsFingerprints(after) });
+  const verdict = await gate(after);
+  assert.equal(verdict.ok, false);
+  assert.match(messages(verdict), /BIZ-01/);
+});
+
+test('a verify run counts only for the same answers fingerprint', async (t) => {
+  const { stops, answer, gate } = await setup(t);
+  await answer();
+  const verify = { unsupported: [], conflicts: [] };
+  await stops({ result: main }, { result: verify, fp: answersFingerprint(new Map([['rf-1:1', '다른 답']])) });
+  assert.equal((await gate(doc())).ok, false);
+  await stops({ result: main }, { result: verify, fp: AFP });
+  assert.equal((await gate(doc())).ok, true);
+});
+
+test('gap-rows with an execution id writes only the changed BIZ rows', async (t) => {
+  const { root, log, write } = await chainSetup(t);
+  const before = two();
+  await log('old-1', { result: { rows: [...ROWS, ...ROWS2], gaps: [], missing_inputs: [] }, fingerprints: requirementsFingerprints(before) });
+  const after = two('정산은 확정된 거래만 센다', '정산은 취소된 거래도 센다');
+  await write('draft.md', after);
+  const run = (...extra) => spawnSync(process.execPath, [join(process.cwd(), '.harness/scripts/harness-requirements.mjs'), 'gap-rows', '--draft', join(root, 'draft.md'), '--out', join(root, 'rows.json'), ...extra], { encoding: 'utf8' });
+  const scoped = run('--execution-id', 'rf-1', '--root', root);
+  assert.equal(scoped.status, 0, scoped.stderr);
+  const written = JSON.parse(await readFile(join(root, 'rows.json'), 'utf8'));
+  assert.equal(written.scope, 'changed');
+  assert.deepEqual(written.changed_biz, ['BIZ-02']);
+  assert.ok(written.rows.length > 0 && written.rows.every((row) => row.biz === 'BIZ-02'));
+  assert.equal(run().status, 0);
+  const all = JSON.parse(await readFile(join(root, 'rows.json'), 'utf8'));
+  assert.equal(all.scope, 'all');
+  assert.ok(all.rows.some((row) => row.biz === 'BIZ-01'));
+});
+
+// gap-review-accepted.json: the final document's fingerprints and per-BIZ review items, written when the gate passes.
+const OPEN_ROWS = (biz) => ROWS.map((row) => ({ ...row, biz, answered: row.axis === OPEN ? false : true, impact: 'high' }));
+const acceptedFor = (text) => ({ fingerprints: requirementsFingerprints(text), biz: { 'BIZ-01': { rows: OPEN_ROWS('BIZ-01'), gaps: [], missing_inputs: [] }, 'BIZ-02': { rows: OPEN_ROWS('BIZ-02'), gaps: [], missing_inputs: [] } } });
+
+test('a BIZ unchanged since the accepted record is reused without per-row checks, whatever the stop-time fingerprint', async (t) => {
+  const { root, log, gate, write } = await chainSetup(t);
+  const before = two();
+  // the reviewer's stop-time fingerprint differs from the accepted document (the worker edited it afterwards)
+  await log('old-1', { result: { rows: [...ROWS, ...ROWS2], gaps: [], missing_inputs: [] }, fingerprints: requirementsFingerprints(two('정산은 다르다')) });
+  await write('.io/runtime/executions/old-1/gap-review-accepted.json', JSON.stringify(acceptedFor(before)));
+  const after = two('정산은 확정된 거래만 센다', '정산은 취소된 거래도 센다');
+  await log('rf-1', { result: { rows: ROWS2, gaps: [], missing_inputs: [] }, fingerprints: requirementsFingerprints(after) });
+  // BIZ-01's 6.5 row is 확정 citing a question of an older chain that has no answer now: the checks are skipped for it
+  const verdict = await gate(after);
+  assert.equal(verdict.ok, true, messages(verdict));
+  const record = JSON.parse(await readFile(join(root, '.io/runtime/executions/rf-1/gap-review-accepted.json'), 'utf8'));
+  assert.deepEqual(record.fingerprints, requirementsFingerprints(after));
+  assert.deepEqual(Object.keys(record.biz).sort(), ['BIZ-01', 'BIZ-02']);
+  assert.equal(record.biz['BIZ-01'].rows.length, ROWS.length);
+  assert.equal(record.biz['BIZ-02'].rows.length, ROWS2.length);
+  // BIZ-01 changed: it is no longer reused
+  const both = two('정산은 확정된 거래만 센다 (수정)', '정산은 취소된 거래도 센다');
+  await log('rf-1', { result: { rows: ROWS2, gaps: [], missing_inputs: [] }, fingerprints: requirementsFingerprints(both) });
+  assert.equal((await gate(both)).ok, false);
+});
+
+test('with nothing changed since the accepted record the chain owes no new review', async (t) => {
+  const { log, gate, write } = await chainSetup(t);
+  const before = two();
+  await log('old-1', { result: { rows: [...ROWS, ...ROWS2], gaps: [], missing_inputs: [] } });
+  await write('.io/runtime/executions/old-1/gap-review-accepted.json', JSON.stringify(acceptedFor(before)));
+  assert.equal((await gate(before)).ok, true);
+  const verdict = await gate(two('정산은 확정된 거래만 센다', '정산은 취소된 거래도 센다'));
+  assert.equal(verdict.ok, false, 'a changed BIZ still needs a review');
+  assert.match(messages(verdict), /older than the latest reopen/);
+});
+
+test('a gate pass writes gap-review-accepted.json; changedBizIds leaves out BIZ matching it', async (t) => {
+  const { root, stops, gate } = await setup(t);
+  await stops({ result: main });
+  assert.equal((await gate(doc())).ok, true);
+  const record = JSON.parse(await readFile(join(root, '.io/runtime/executions/rf-1/gap-review-accepted.json'), 'utf8'));
+  assert.deepEqual(record.fingerprints, requirementsFingerprints(doc()));
+  assert.equal(record.biz['BIZ-01'].rows.length, ROWS.length);
+  assert.deepEqual(await changedBizIds({ root, executionId: 'rf-1', requirements: doc() }), []);
+  assert.deepEqual(await changedBizIds({ root, executionId: 'rf-1', requirements: doc().replace('거래가 없으면', '거래가 0건이면') }), ['BIZ-01']);
 });

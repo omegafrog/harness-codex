@@ -13,6 +13,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { lastAssistantText, lastHandbackMessage } from './subagent-transcript.mjs';
+import { transcriptUsage } from './claude-transcript-usage.mjs';
 import { recordUnitBoundary } from './compaction-boundary.mjs';
 import { additionalRejectionsText, clipText, formatErrorsText, gateErrorsText } from './gate-rejection-clip.mjs';
 import { buildAssignment, inlineSchema } from './stage-assignment.mjs';
@@ -592,6 +593,15 @@ export async function finishStageWorker(event, directory = STAGE_DISPATCH_DIRECT
   if (finished.out?.gate === 'design_rule_check' && finished.out.errors?.every((item) => item.code === 'DESIGN_RULES_UNCHECKED')) return repair(`${repairReason(finished)} Start the design_consistency_reviewer(s) named there first and wait for them; do not start tactical_contract_reviewer yet.`, undefined, { review: true });
   if (repairable(finished)) return repair(repairReason(finished));
   const envelope = await envelopeOf(finished, record);
+  try {
+    const usage = transcriptUsage(event.agent_transcript_path || workerTranscriptPath({ root, sessionId: record.session_id, agentId: event.agent_id, transcriptPath: event.transcript_path }));
+    if (usage) {
+      envelope.usage = usage;
+      const usageDir = join(sessionOf(root), 'runtime', 'executions', record.execution_id);
+      await mkdir(usageDir, { recursive: true });
+      await writeFile(join(usageDir, 'usage.json'), JSON.stringify(usage, null, 2));
+    }
+  } catch { /* usage is advisory */ }
   await save({ ...record, status: finished.status === 0 && envelope.code ? 'finished' : finished.status === 0 ? 'handoff' : 'failed', envelope });
   return { recorded: envelope };
 }

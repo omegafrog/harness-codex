@@ -16,7 +16,7 @@ import { publicationDone, publishAfterApproval } from '../src/workflow/runner-pu
 import { resolveCommandContext } from '../src/workflow/cli-context.mjs';
 import { recheckRequirementsBeforeApproval, requirementsDefaults, requirementsRecheckFeedback } from '../src/workflow/requirements-document-gate.mjs';
 import { compactQuestions, continuesWithoutApproval } from '../src/workflow/stage-cli.mjs';
-import { waitingQuestions } from '../src/workflow/answer-text.mjs';
+import { revisableStageIds, waitingQuestions } from '../src/workflow/answer-text.mjs';
 import { keptLateGapDecision, lateQuestionsWorkerFeedback, verifiedLateGapQuestions } from '../src/workflow/question-convergence.mjs';
 import { highGapRefs } from '../src/workflow/requirements-document-gate.mjs';
 import { incompleteRetryDecision, normalizeIncompleteRecord } from '../src/workflow/incomplete-retry.mjs';
@@ -554,7 +554,7 @@ async function retryFailedResult(stageId, entry, explicitResume = false) {
 }
 
 import { isRevisionCode, revisionAllowed } from '../src/workflow/revision-codes.mjs';
-const APPROVAL_INSTRUCTION = 'Show the summary in Korean, then run `node .harness/scripts/harness.mjs reply --text <verbatim> (--intent approve | --revise-text <verbatim> --revise-stage <stage-id>)`.';
+const APPROVAL_INSTRUCTION = 'Show the summary in Korean, then run `node .harness/scripts/harness.mjs reply --text <verbatim> (--intent approve | --revise-text <verbatim> --revise-stage <stage-id>)`. Valid stage ids are listed in `revisable_stages` of this result.';
 // E2E 2026-12-09 finding 16: a completed requirements approval ask carries the decisions made without asking (defaults_ko),
 // computed from the canonical document each time the ask is returned, so a re-shown ask is never stale.
 function withRequirementsDefaults(pending, state) {
@@ -566,7 +566,7 @@ function withRequirementsDefaults(pending, state) {
   let defaults = [];
   try { defaults = requirementsDefaults({ root, planSetId: planSetId ?? state.stages?.['workflow-compose']?.plan_set_id }); } catch { defaults = []; }
   if (!defaults.length) return { ...rest, instruction: APPROVAL_INSTRUCTION };
-  return { ...rest, defaults_ko: defaults, instruction: `Show the summary in Korean together with every defaults_ko line verbatim under the heading "묻지 않고 정한 것" (${defaults.length} decision(s) made without asking the user; say the user may change any of them), then ask for approval and run \`node .harness/scripts/harness.mjs reply --text <verbatim> (--intent approve | --revise-text <verbatim> --revise-stage <stage-id>)\`.` };
+  return { ...rest, defaults_ko: defaults, instruction: `Show the summary in Korean together with every defaults_ko line verbatim under the heading "묻지 않고 정한 것" (${defaults.length} decision(s) made without asking the user; say the user may change any of them), then ask for approval and run \`node .harness/scripts/harness.mjs reply --text <verbatim> (--intent approve | --revise-text <verbatim> --revise-stage <stage-id>)\`. Valid stage ids are listed in \`revisable_stages\` of this result.` };
 }
 
 // E2E defect #9: the questions go out at most QUESTION_BATCH at a time, so one ask fits one AskUserQuestion call and stays
@@ -1518,6 +1518,7 @@ try {
   else if (command === 'next' && flag('--request')) { await rebindOrchestrator(caller); result = (timing.mode === null ? await pendingRequest(flag('--request')) : null) ?? (readState() ? await next() : await startRequest(flag('--request'), flag('--plan-set-id'), timing.mode)); }
   else if (command === 'reply' && (args.includes('--text') || args.includes('--revise-text'))) { await rebindOrchestrator(caller); result = await reply(args); }
   else { process.stderr.write(`${USAGE}\n`); process.exit(2); }
+  if (result?.kind === 'ask') { const revisable_stages = revisableStageIds(root); if (revisable_stages.length) result = { ...result, revisable_stages }; }
   result = { ...guardRecover(result), conversation: conversation({ forNext: command === 'next' }), capabilities: result.kind === 'done' && result.workspace ? orchestratorCapabilities(result.workspace) : orchestratorCapabilities(root, readState()) };
   if (result.kind === 'spawn') endDispatch?.({ execution_id: result.execution_id, stage: result.stage_id });
   process.stdout.write(`${JSON.stringify(result)}\n`);

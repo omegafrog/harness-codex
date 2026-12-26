@@ -15,6 +15,7 @@ Read the drafted requirements as someone who must build and test exactly this, w
 The caller gives you paths, not a pasted requirements document:
 
 - `workspace_root`, exact `input_path`, and exact `requirements_draft_path` for the current execution. Read the user's request verbatim from `input.scope`. The draft path must be under this execution's `document_draft_root`; never substitute the canonical `docs/specs/.../requirements.md`.
+- Optional `rows_path`: JSON `{"rows":[{biz, axis, target}]}` generated from the draft's non-`미정` 6.5 rows. When given, review mode returns exactly one `rows` entry per listed key, copying `biz`, `axis` and `target` verbatim, and no other rows. When `rows_path` has `"scope":"changed"`, judge only the listed rows and report `gaps` and `missing_inputs` only for `changed_biz`, but still check each changed rule against the unchanged statements of the other BIZ and report such a contradiction under the changed BIZ.
 - Read the `BIZ` sections and common sections, including provisional `### 6.5 업무 결정 점검`, directly from that draft. Read `## 7. 출처 기록` rows for cited IDs from the same file. Preserve every quotation exactly.
 - `answers_path` when supplied, plus exact answer references in `input.context.upstream[].answers_refs`. Read only those named files; never search a session or `.io` directory.
 - In verify mode, use actual answers from `answers_path` or those exact answer refs. Match their question IDs to the corresponding questions and option effects in the exact referenced result. Do not infer an effect from the answer text or invent one. The caller may include question/effect metadata only if the supplied references do not contain it.
@@ -51,7 +52,7 @@ Only when the caller names `mode: verify`. Compare each chosen answer with the d
 
 ## Output
 
-Review mode: exactly one JSON object, no markdown fence and no prose. If an input path cannot be read, use only the `input_error` object defined above with `mode: review`. Otherwise, in `rows`, return exactly one entry for every non-`미정` row of the current 6.5 and no other entries. The tuple `(biz, axis, target)` must match that row exactly (`전체` as `target` for the whole-BIZ axes). Do not merge rows that share a BIZ or axis but have different targets:
+Review mode: exactly one JSON object, no markdown fence and no prose. If an input path cannot be read, use only the `input_error` object defined above with `mode: review`. Otherwise, when `rows_path` is given, read it and return exactly one `rows` entry per listed key (biz, axis, target copied verbatim) and no others; else in `rows`, return exactly one entry for every non-`미정` row of the current 6.5 and no other entries. The tuple `(biz, axis, target)` must match that row exactly (`전체` as `target` for the whole-BIZ axes). Do not merge rows that share a BIZ or axis but have different targets:
 
 ```json
 {

@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readFile, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { declaredAnswers, resolveApproval, resolveRevision } from '../.harness/src/workflow/answer-text.mjs';
+import { declaredAnswers, resolveApproval, resolveRevision, revisableStageIds } from '../.harness/src/workflow/answer-text.mjs';
 import { codexUserPrompt } from './support/codex-user-prompt.mjs';
 import { consumerWorkflow, stakeholderAnalysisDocument } from './support/consumer-workflow.mjs';
 import { withDecisionContext } from './support/decision-question.mjs';
@@ -154,8 +154,9 @@ test('a revision reopens only the stage the orchestrator names; otherwise the re
     const refused = resolveRevision(workspace, '문구를 바꿔 줘', stage);
     assert.equal(refused.args, undefined, String(stage));
     assert.deepEqual(refused.revisable_stages, ['discover', 'requirements']);
-    assert.match(refused.clarification, /requirements/);
+    assert.match(refused.clarification, /Stages that can be revised: discover, requirements\./);
   }
+  assert.deepEqual(revisableStageIds(workspace), ['discover', 'requirements']);
   assert.equal(resolveApproval({ stages }, '네').approval, 'requirements');
   assert.match(resolveApproval({ stages: {} }, '승인합니다').error, /No stage is waiting/);
 });

@@ -930,7 +930,9 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     const noEvidence = (sessionDirectory, ref) => readSkillSessionJson({ root, session_directory: sessionDirectory, path: ref })
       .then((stored) => stageId === 'tactical-code' && ['blocked', 'failed'].includes(stored?.status), () => false);
     const staleTicketBlock = !crossStageRevision && stageId === 'tactical-code' && ['blocked', 'failed'].includes(previous?.status);
-    const priorResult = emptyFailure || staleTicketBlock ? null : crossStageRevision ? transition.result_ref : previous.result_ref || (interrupted ? previousInput?.context?.previous_result_ref : null);
+    // A user revision of a completed (committed) requirements execution starts from the canonical document, not from the old execution's draft or result.
+    const committedRequirements = stageId === 'requirements' && userRevision && previous?.status === 'completed';
+    const priorResult = emptyFailure || staleTicketBlock || committedRequirements ? null : crossStageRevision ? transition.result_ref : previous.result_ref || (interrupted ? previousInput?.context?.previous_result_ref : null);
     if (previousInput) {
       const previousPath = (await findExecutionInput(root, previous.execution_id)).path;
       // The earlier attempts' own input and result refs are not carried again: this attempt names only its direct predecessor,
@@ -938,6 +940,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       const inherited = [];
       for (const ref of previousInput.input_refs) {
         if (ref?.kind === 'previous_execution_input') continue;
+        if (committedRequirements && ref?.kind === 'previous_execution_result') continue;
         if (ref?.kind === 'previous_execution_result' && ref.base === 'session' && (await producedNothing(taskSession, ref.path) || await noEvidence(taskSession, ref.path))) continue;
         inherited.push(ref);
       }
@@ -949,7 +952,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       const reviewEvents = `${prefix}/subagents.jsonl`;
       if (await lstat(join(taskSession, reviewEvents)).then((info) => info.isFile() && !info.isSymbolicLink(), (error) => error.code === 'ENOENT' ? false : Promise.reject(error))) input_refs.push({ base: 'session', path: reviewEvents, kind: 'previous_review_events' });
     }
-    const previousDraftRoot = stageId === 'requirements' && previousInput && previous.execution_id
+    const previousDraftRoot = stageId === 'requirements' && !committedRequirements && previousInput && previous.execution_id
       ? join(root, '.io', 'runtime', 'executions', previous.execution_id, 'document-drafts', 'workspace')
       : null;
     const previousRequirementsPath = plan_set_id ? `docs/specs/${plan_set_id}/requirements.md` : null;

@@ -23,6 +23,22 @@ import { writeImplementationCheckpoint } from '../../.harness/src/workflow/stage
 import { legacyMergedStages, mergedStageId, preSpecOrderViolation, tacticalImplementationOrderViolation, stageCovers } from '../../.harness/src/workflow/worktree-stages.mjs';
 import { callerConversation, isOrchestratorConversation, orchestratorOf, workerEndedOutcome } from '../../.harness/src/workflow/worker-outcome.mjs';
 import { receiveAgentMatches, CODEX_RESEND, CODEX_WAIT, TAKEOVER_FEEDBACK, codexTaskName, contextCommand, launchCommand, compactFinished, workerHandBack, priorRequirementsApproval, carriedRequirementsApproval, compactStarted, extractVerbose, foreignRunningStage, formatErrorResult, gateErrorResult, launchAttemptDirectory, launchChildError, launchResult, compactPrepared, nativeCommand, nativeReceiveCommand, outputMissingResult, receiveRecoveryError, takeoverStep, writeError } from '../../.harness/src/workflow/stage-cli.mjs';
+// A submission with the result fields flattened beside the envelope is unambiguous when no `result` exists and every
+// other key is a property of the schema's `result` object: wrap it instead of refusing for format alone.
+function wrapFlatSubmission(text, schema) {
+  let value;
+  try { value = JSON.parse(text); } catch { return text; }
+  const resultSchema = schema?.properties?.result;
+  if (!value || typeof value !== 'object' || Array.isArray(value) || 'result' in value || !schema?.required?.includes('result') || !resultSchema?.properties) return text;
+  const envelope = ['schema_version', 'skill', 'status', 'code'];
+  const rest = Object.keys(value).filter((key) => !envelope.includes(key));
+  if (!rest.length || !rest.every((key) => key in resultSchema.properties)) return text;
+  const result = Object.fromEntries(rest.map((key) => [key, value[key]]));
+  for (const key of envelope) if (key in resultSchema.properties && key in value) result[key] = value[key];
+  const wrapped = Object.fromEntries(envelope.filter((key) => key in value).map((key) => [key, value[key]]));
+  return JSON.stringify({ ...wrapped, result });
+}
+
 // A runner-launched execution finished by its own worker returns only the hand-back; harness.mjs sets HARNESS_RUNNER_FINISH.
 const handBack = (root, finished) => (!process.env.HARNESS_RUNNER_FINISH && existsSync(nextLaunchPath(root, finished.execution_id)) ? workerHandBack(finished) : finished);
 import { nextLaunchPath } from '../src/workflow/claude-stage-dispatch.mjs';
@@ -790,7 +806,7 @@ try {
       // `received` must mean the envelope is usable, not merely that bytes were saved.
       const schema = await readSkillSessionJson({ root, session_directory: session, path: paths.refs.schema });
       let format;
-      try { const parsed = JSON.parse(text); const cancel = workerCancelErrors(parsed) || disallowedRevisionErrors(input.context?.stage_id || input.skill, parsed) || inputMissingErrors(parsed, root) || await unverifiedBindingErrors({ root, state, current, binding, value: parsed }); format = cancel ? { valid: false, errors: cancel } : validateOutputFormat(parsed, schema); }
+      try { text = wrapFlatSubmission(text, schema); const parsed = JSON.parse(text); const cancel = workerCancelErrors(parsed) || disallowedRevisionErrors(input.context?.stage_id || input.skill, parsed) || inputMissingErrors(parsed, root) || await unverifiedBindingErrors({ root, state, current, binding, value: parsed }); format = cancel ? { valid: false, errors: cancel } : validateOutputFormat(parsed, schema); }
       catch (error) {
         if (!(error instanceof SyntaxError)) throw error;
         format = { valid: false, errors: [{ path: '$', rule: 'json', expected: 'valid JSON', value: null, message: error.message }] };
