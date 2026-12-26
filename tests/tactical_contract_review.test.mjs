@@ -202,98 +202,6 @@ test('review scope is incremental only when a previous record exists and the cha
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test('coverage ledger: required ids, unchanged rules, old shape, and the SubagentStart assignment', async () => {
-  const { spawnSync } = await import('node:child_process');
-  const { readFile } = await import('node:fs/promises');
-  const { sessionOutputPath } = await import('../.harness/src/workflow/session-output.mjs');
-  const root = await mkdtemp(join(tmpdir(), 'tactical-ledger-'));
-  try {
-    execFileSync('git', ['init', '-q', root]);
-    await mkdir(join(root, 'docs/specs/set'), { recursive: true });
-    await mkdir(join(root, 'docs/implementation/set'), { recursive: true });
-    const design = (b) => ['# D', '<!-- tactical-design: context-components-v1 -->',
-      ...['alpha', 'beta'].map((c) => `## BC ${c}\n\n| AS | 메서드 | 업무 | 호출 순서 | 트랜잭션 경계 | 사용 인터페이스 |\n| --- | --- | --- | --- | --- | --- |\n| AS-${c === 'alpha' ? '01' : '02'} | m | w | s | t | - |\n\n| 인터페이스 | 시그니처 | 소유 위치 | 사용 메서드 | 실패 계약 |\n| --- | --- | --- | --- | --- |\n| ${c}Port | sig | loc | m | f | ${c === b ? 'x' : ''}`)].join('\n');
-    await writeFile(join(root, 'docs/specs/set/requirements.md'), 'req');
-    await writeFile(join(root, 'docs/specs/set/tactical-design.md'), design(''));
-    await writeFile(join(root, 'docs/implementation/set/technology.md'), '## T\nx');
-    const checklistPath = '.harness/internal-skills/tactical-contract-review/references/checklist.md';
-    await mkdir(join(root, checklistPath, '..'), { recursive: true });
-    await writeFile(join(root, checklistPath), await readFile(new URL(`../${checklistPath}`, import.meta.url), 'utf8'));
-    const args = { root, planSetId: 'set', executionId: 'data' };
-    const { tacticalReviewAssignment } = await import('../.harness/src/workflow/tactical-contract-review.mjs');
-    const assignment = await tacticalReviewAssignment(args);
-    assert.equal(assignment.checklist, (await import('../.harness/src/workflow/stage-references.mjs')).checklistBlock(root, 'interface').join('\n'));
-    assert.match(assignment.checklist, /- C-TRACE: /);
-    assert.deepEqual(assignment.required_ids, ['AS-01', 'alphaPort', 'AS-02', 'betaPort']);
-    await writeExecutionInput(root, { execution_id: 'data', skill: 'interface', context: { plan_set_id: 'set', tactical_contract_review_required: true, tactical_contract_review_ledger: true } }, 'set');
-    const hash = await tacticalContractSnapshot(args);
-    const path = join(root, '.io/runtime/executions/data/subagents.jsonl');
-    const run = async (result, start = {}) => {
-      const ev = (name, extra = {}) => ({ event: name, agent_id: 'f', session_id: 's', agent_type: 'tactical_contract_reviewer', contract_snapshot: hash, ...(name === 'SubagentStop' ? { provenance_verified: true } : {}), ...extra });
-      await mkdir(join(root, '.io/runtime/executions/data'), { recursive: true });
-      await writeFile(path, [ev('SubagentStart', { scope_mode: 'full', required_ids: assignment.required_ids, requirement_ids: assignment.requirement_ids, unchangeable_ids: [], ...start }), ev('SubagentStop', { result: JSON.stringify(result) })].map(JSON.stringify).join('\n') + '\n');
-      return tacticalContractReview(args);
-    };
-    const all = (result = 'ok') => assignment.required_ids.map((id) => ({ id, result }));
-    assert.equal((await run({ verdict: 'pass', findings: [], checked: all(), traces: [] })).ok, true);
-    assert.equal((await run({ verdict: 'pass', findings: [], checked: all() }, { scope_mode: 'full', required_ids: assignment.required_ids, requirement_ids: undefined, unchangeable_ids: [] })).ok, true, 'a pre-trace ledger execution keeps its original shape and gate');
-    const missing = await run({ verdict: 'pass', findings: [], checked: all().slice(1), traces: [] });
-    assert.equal(missing.reason, 'INCOMPLETE');
-    assert.match(missing.message, /AS-01/);
-    const gap = all(); gap[0].result = 'gap';
-    assert.equal((await run({ verdict: 'pass', findings: [], checked: gap, traces: [] })).reason, 'INCOMPLETE');
-    assert.equal((await run({ verdict: 'revise', findings: [{ owner_stage: 'tactical-data', dependency_gap: 'g' }], checked: all(), traces: [] })).reason, 'INCOMPLETE');
-    assert.equal((await run({ verdict: 'pass', findings: [], checked: all('unchanged'), traces: [] })).reason, 'INCOMPLETE', 'unchanged in full mode');
-    assert.equal((await run({ verdict: 'pass', findings: [], checked: all() })).reason, 'INVALID', 'ledger requires checked and traces keys');
-    const inc = { scope_mode: 'incremental', unchangeable_ids: ['AS-02', 'betaPort'] };
-    const mixed = all(); mixed[2].result = 'unchanged'; mixed[3].result = 'unchanged';
-    assert.equal((await run({ verdict: 'pass', findings: [], checked: mixed, traces: [] }, inc)).ok, true);
-    const bad = all(); bad[0].result = 'unchanged';
-    assert.match((await run({ verdict: 'pass', findings: [], checked: bad, traces: [] }, inc)).message, /AS-01: result 'unchanged' is allowed only for ids of unchanged sections in an incremental review/);
-    const wrongKeys = all(); wrongKeys[0] = { ...wrongKeys[0], note: 'x' };
-    const keyMessage = (await run({ verdict: 'pass', findings: [], checked: wrongKeys, traces: [] }, { checked_paths: true })).message;
-    assert.match(keyMessage, /AS-01: missing keys evidence, paths; extra keys note; entries need exactly \{evidence, id, paths, result\}/);
-    assert.doesNotMatch(keyMessage, /unchanged/);
-    const badPaths = all().map((e) => ({ ...e, evidence: 'e', paths: 'a.md' }));
-    assert.match((await run({ verdict: 'pass', findings: [], checked: badPaths, traces: [] }, { checked_paths: true })).message, /AS-01: paths must be an array of strings/);
-    assert.equal((await run({ verdict: 'pass', findings: [], checked: bad, traces: [] }, inc)).reason, 'INCOMPLETE');
-    const verification = { category: 'needs_verification', owner_stage: 'application-service', summary: 'Required persistence path cannot be confirmed', evidence: 'data.md § persistence; source symbol not found', rationale: 'This is required behavior and unknown evidence cannot establish it.' };
-    const blocking = all(); blocking[0].result = 'gap';
-    assert.equal((await run({ verdict: 'revise', findings: [verification], checked: blocking, traces: [] })).reason, 'REVISE', 'needs-verification remains a hard gate');
-    const { tacticalContractFindings } = await import('../.harness/src/workflow/tactical-contract-review.mjs');
-    assert.equal((await tacticalContractFindings({ root, executionId: 'data' }))[0].dependency_gap, verification.summary, 'repair receives a normalized unresolved item');
-    assert.equal((await run({ verdict: 'pass', findings: [verification], checked: all(), traces: [] })).reason, 'INVALID', 'unknown required behavior can never pass');
-    const advisory = { category: 'nonblocking', owner_stage: 'application-service', summary: 'Consider documenting the retry rationale', evidence: 'tactical-design.md § AS-01', rationale: 'No approved requirement depends on this explanation, and runtime behavior is complete.' };
-    const passedWithAdvisory = await run({ verdict: 'pass', findings: [advisory], checked: all(), traces: [] });
-    assert.equal(passedWithAdvisory.ok, true, 'nonblocking follow-ups do not weaken the gate');
-    assert.deepEqual(passedWithAdvisory.findings, [advisory], 'successful review still returns its advisory');
-    const stored = await tacticalContractReviewScope(args);
-    assert.equal(stored.previous_findings[0].category, 'nonblocking', 'review scope preserves classification');
-    assert.deepEqual(await tacticalContractFindings({ root, executionId: 'data' }), [], 'a nonblocking follow-up never triggers stage repair');
-    // Executions prepared before the ledger keep the old shape.
-    await rm(join(root, '.io/set/interface/data/input.json'), { force: true });
-    await writeExecutionInput(root, { execution_id: 'data', skill: 'interface', context: { plan_set_id: 'set', tactical_contract_review_required: true } }, 'set');
-    assert.equal((await run({ verdict: 'pass', findings: [] })).ok, true);
-    assert.equal((await run({ verdict: 'pass', findings: [], checked: all() })).reason, 'INVALID');
-    // The hook injects the assignment at SubagentStart.
-    await rm(join(root, '.io/set/interface/data/input.json'), { force: true });
-    await writeExecutionInput(root, { execution_id: 'data', skill: 'interface', context: { plan_set_id: 'set', tactical_contract_review_required: true, tactical_contract_review_ledger: true } }, 'set');
-    await rm(path, { force: true });
-    await mkdir(join(root, '.io/runtime/executions/data'), { recursive: true });
-    const out = spawnSync('node', [join(process.cwd(), '.harness/scripts/harness-agent-event.mjs')], { cwd: root, encoding: 'utf8', input: JSON.stringify({ hook_event_name: 'SubagentStart', session_id: 's', agent_id: 'a1', agent_type: 'tactical_contract_reviewer', cwd: root }), env: { ...process.env, HARNESS_SESSION_DIR: join(root, '.io'), HARNESS_STAGE_EXECUTION_ID: 'data' } });
-    assert.equal(out.status, 0, out.stderr);
-    const context = JSON.parse(out.stdout).hookSpecificOutput;
-    assert.equal(context.hookEventName, 'SubagentStart');
-    assert.match(context.additionalContext, /tactical-review-assignment\.json/);
-    assert.match(context.additionalContext, /AS-02/);
-    const file = JSON.parse(await readFile(join(root, '.io/runtime/executions/data/tactical-review-assignment.json'), 'utf8'));
-    assert.deepEqual(file.required_ids, assignment.required_ids);
-    const started = JSON.parse((await readFile(path, 'utf8')).trim());
-    assert.match(started.scope_mode, /^(full|incremental)$/);
-    assert.deepEqual(started.required_ids, assignment.required_ids);
-    void sessionOutputPath;
-  } finally { await rm(root, { recursive: true, force: true }); }
-});
 
 test('reviewer assignments list only existing documents while the snapshot keeps hashing absent ones', async () => {
   const { tacticalContractReviewDocuments, tacticalReviewAssignment } = await import('../.harness/src/workflow/tactical-contract-review.mjs');
@@ -452,7 +360,7 @@ test('after publication only the credited ticket commits may change source under
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-for (const mode of ['design', 'interface']) {
+for (const mode of ['design']) {
   test(`${mode} mode: a stopped revise review makes the next one incremental without a finish`, async () => {
     const { spawnSync } = await import('node:child_process');
     const { tacticalReviewAssignment, tacticalReviewAssignmentText } = await import('../.harness/src/workflow/tactical-contract-review.mjs');

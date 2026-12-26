@@ -162,6 +162,26 @@ try {
       const next = await (await import('../../.harness/src/workflow/review-start-line.mjs')).reviewStartPlan({ root, planSetId, executionId, mode: 'design' }).then((p) => p.text).catch(() => '');
       const reason = `The rule check of this design is not finished, so no contract review is assigned yet. Your caller: ${openRules.instruction}${next ? ` Next step: ${next}` : ''}`;
       reviewerContext = `No review shard is assigned to you, so do not review anything. End immediately and reply exactly ${JSON.stringify({ verdict: 'incomplete', findings: [], reason })}`;
+    } else if (event.agent_type === 'tactical_contract_reviewer' && event.hook_event_name === 'SubagentStart' && input.context?.tactical_contract_review_ledger === true && input.skill !== 'tactical-design') {
+      // Interface mode: one range bundle per reviewer; Harness writes the bundle file and the reviewer reads it completely.
+      const range = await import('../../.harness/src/workflow/range-review.mjs');
+      const { tacticalContractReviewDocuments, claimReviewShard } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
+      const bundles = await range.writeBundles({ root, executionId, bundles: await range.buildBundles({ documents: await tacticalContractReviewDocuments({ root, planSetId, executionId, mode: 'interface' }) }) });
+      const done = [];
+      // A bundle is settled by an earlier result for the same digest or by a valid, completely read stop of this execution; a bundle whose reviewer stopped without one is handed out again.
+      const logged = (await readFile(join(session, 'runtime/executions', executionId, 'subagents.jsonl'), 'utf8').catch(() => '')).split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } });
+      const settled = await range.rangeGateState({ root, planSetId, executionId, bundles, events: logged.filter((e) => e.event !== 'RangeCoverage'), coverage: logged.filter((e) => e.agent_type === 'range_review_coverage') });
+      const open = new Set([...settled.missing, ...settled.gaps.map((g) => g.k), ...settled.invalid.map((i) => i.k)]);
+      for (const b of bundles) if (!open.has(b.k)) done.push(b.k);
+      const shard = await claimReviewShard({ session, executionId, snapshot: record.contract_snapshot, agentId: event.agent_id, shardCount: bundles.length, done, second: [], prefer: [] });
+      if (shard === null) {
+        record.denied = true;
+        reviewerContext = `No review bundle is assigned to you, so do not review anything. End immediately and reply exactly ${JSON.stringify({ verdict: 'incomplete', findings: [], reason: 'Every review bundle of the current design already has a reviewer or a recorded result.' })}`;
+      } else {
+        const b = bundles[shard - 1];
+        Object.assign(record, { range_bundle: b.k, range_bundle_digest: b.digest, range_bundle_path: b.path, range_bundle_lines: b.lines, range_bundle_toc_lines: b.toc_lines, shard, shard_count: bundles.length, review_mode: 'interface' });
+        reviewerContext = await range.rangeAssignmentText({ root, bundle: b, count: bundles.length });
+      }
     } else if (event.agent_type === 'tactical_contract_reviewer' && event.hook_event_name === 'SubagentStart' && input.context?.tactical_contract_review_ledger === true) {
       // Harness, not the caller's prompt, hands the reviewer its documents, scope and the ids it must mark.
       const { tacticalReviewAssignment, tacticalReviewAssignmentText, shardAssignment, claimReviewShard, reviewShardCount, unverifiedShards, shardSettlement, allShardsSettled, completeShards, standingFindings, reviewerDenialReason } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
@@ -396,7 +416,25 @@ try {
     try {
       const events = (await readFile(path, 'utf8')).split('\n').filter(Boolean).map((line) => JSON.parse(line));
       const start = events.findLast((e) => e.agent_type === record.agent_type && e.event === 'SubagentStart' && e.agent_id === record.agent_id);
-      if (start?.checked_paths === true && start.denied !== true) {
+      if (start?.range_bundle_digest && start.denied !== true) {
+        const range = await import('../../.harness/src/workflow/range-review.mjs');
+        const { MAX_REVIEW_SEND_BACKS } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
+        const workspace = basename(session) === '.io' ? dirname(session) : (typeof event.cwd === 'string' ? event.cwd : process.cwd());
+        const checked = range.checkRangeReview({ root: workspace, start, stop: record });
+        const cov = range.rangeCoverageOf({ transcriptPath: event.agent_transcript_path, bundlePath: start.range_bundle_path, total: start.range_bundle_lines, tocLines: start.range_bundle_toc_lines || 0 });
+        const reason = checked.problem ? (checked.reason === 'UNVERIFIED' ? null : checked.problem) : (!cov.unknown && cov.gaps.length ? range.coverageSendBack({ gaps: cov.gaps, bundlePath: start.range_bundle_path }) : null);
+        let status = cov.unknown ? 'unknown' : cov.unmeasured ? 'unmeasured' : 'complete';
+        if (reason) {
+          const countPath = join(session, 'runtime/executions', executionId, 'reviewer-send-backs.json');
+          const counts = (() => { try { return JSON.parse(readFileSync(countPath, 'utf8')) || {}; } catch { return {}; } })();
+          if ((counts[record.agent_id] || 0) < MAX_REVIEW_SEND_BACKS) {
+            counts[record.agent_id] = (counts[record.agent_id] || 0) + 1;
+            await writeFile(countPath, `${JSON.stringify(counts, null, 2)}\n`, { mode: 0o600 });
+            stopBlock = reason;
+          } else if (!cov.unknown && cov.gaps.length) status = 'gap';
+        }
+        if (!stopBlock) await appendFile(path, `${JSON.stringify({ event: 'RangeCoverage', agent_type: 'range_review_coverage', agent_id: record.agent_id, coverage: status, gaps: cov.gaps || [], recorded_at: new Date().toISOString() })}\n`, { flag: 'a', mode: 0o600 });
+      } else if (start?.checked_paths === true && start.denied !== true) {
         const { reviewerSendBack, MAX_REVIEW_SEND_BACKS } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
         const workspace = basename(session) === '.io' ? dirname(session) : (typeof event.cwd === 'string' ? event.cwd : process.cwd());
         const reason = (helperReply && helperResultSendBackReason(helperReply)) || await reviewerSendBack({ root: workspace, executionId, start, stop: record });

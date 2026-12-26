@@ -403,9 +403,7 @@ test('failed ticket execution can revise interface when its reviewed design is s
   assert.equal(exhausted.status, 'repair_exhausted');
   const persisted = JSON.parse(await readFile(exhausted.feedback_path, 'utf8'));
   assert.equal(persisted.gate_rejections.at(-1).errors[0].reason, 'UNVERIFIED', 'Codex reviewer without a readable transcript is rejected');
-  await hook('SubagentStart');
-  await hook('SubagentStop', { verdict: 'pass', findings: [] });
-  await passDesignReviews(binding.prepared.input.execution_id); // the design consistency sweep runs on the same snapshot
+  await passDesignReviews(binding.prepared.input.execution_id); // re-hands the bundle whose reviewer stopped unverified and reviews the rest; the consistency sweep runs on the same snapshot
   assert.equal(invoke(workspace, 'harness-native-stage.mjs', ['finish', ...binding.base]).code, 'OK');
   assert.equal(invoke(workspace, 'harness-design-freeze-check.mjs', ['--workspace-root', workspace]).ok, true, 'the installed command agrees with the runner');
 
@@ -525,9 +523,7 @@ test('installed consumer: interface must complete a binding, and to-ticket only 
   assert.equal(exhausted.status, 'repair_exhausted');
   const persisted = JSON.parse(await readFile(exhausted.feedback_path, 'utf8'));
   assert.equal(persisted.gate_rejections.at(-1).errors[0].reason, 'UNVERIFIED', 'Codex reviewer without a readable transcript is rejected');
-  await hook('SubagentStart');
-  await hook('SubagentStop', { verdict: 'pass', findings: [] });
-  await passDesignReviews(binding.prepared.input.execution_id); // the design consistency sweep runs on the same snapshot
+  await passDesignReviews(binding.prepared.input.execution_id); // re-hands the bundle whose reviewer stopped unverified and reviews the rest; the consistency sweep runs on the same snapshot
   assert.equal(invoke(workspace, 'harness-native-stage.mjs', ['finish', ...binding.base]).code, 'OK');
   assert.equal(invoke(workspace, 'harness-design-freeze-check.mjs', ['--workspace-root', workspace]).ok, true, 'the installed command agrees with the runner');
 

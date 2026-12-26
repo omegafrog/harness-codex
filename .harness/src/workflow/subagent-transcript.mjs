@@ -27,3 +27,32 @@ export function lastHandbackMessage(path) {
   } catch { /* an unreadable transcript is the same as no message */ }
   return '';
 }
+
+// Shell command strings a subagent ran, in order, from either transcript shape: Claude `tool_use` Bash blocks (input.command)
+// and Codex rollout rows (function_call / custom_tool_call whose arguments or input carry cmd/command). Null when unreadable.
+export function subagentShellCommands(path) {
+  if (typeof path !== 'string' || !path) return null;
+  let rows;
+  try { rows = readFileSync(path, 'utf8').split('\n').filter(Boolean); } catch { return null; }
+  const out = [];
+  const fromArgs = (raw) => {
+    let v = raw;
+    if (typeof v === 'string') { try { v = JSON.parse(v); } catch { return typeof raw === 'string' && raw.trim() ? raw : null; } }
+    if (v && typeof v === 'object') { const c = v.cmd ?? v.command; return Array.isArray(c) ? c.join(' ') : typeof c === 'string' ? c : null; }
+    return typeof v === 'string' ? v : null;
+  };
+  for (const line of rows) {
+    let row; try { row = JSON.parse(line); } catch { continue; }
+    const content = row.message?.content;
+    if (Array.isArray(content)) {
+      for (const block of content) if (block?.type === 'tool_use' && block.name === 'Bash' && typeof block.input?.command === 'string') out.push(block.input.command);
+      continue;
+    }
+    const p = row.payload && typeof row.payload === 'object' ? row.payload : row;
+    if (p.type === 'function_call' || p.type === 'custom_tool_call') {
+      const cmd = fromArgs(p.arguments ?? p.input);
+      if (cmd) out.push(cmd);
+    }
+  }
+  return out;
+}

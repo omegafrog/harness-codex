@@ -19,7 +19,7 @@ Each writer replies with one short JSON ([contract](../interface-section-writer/
 
 When feedback contains `Upstream documents changed since your previous completion` or `Upstream document scope is incomplete`, the writers handle it from the feedback; pass the feedback path in each prompt.
 
-After the last writer, run the design-freeze check and delegate to `tactical_contract_reviewer` and `design_consistency_reviewer` as the old `tactical-data` stage did (the writers do not review). Then answer every row of the assignment's `<checklist>` block ([checklist](../tactical-contract-review/references/checklist.md)); nothing outside it sends work back.
+After the last writer, run the design-freeze check and delegate to `tactical_contract_reviewer` and `design_consistency_reviewer` as the old `tactical-data` stage did (the writers do not review). Review runs per bundle: start one fresh `tactical_contract_reviewer` per range bundle in parallel (the count is in the assignment or the gate message); Harness assigns each its bundle, and when the gate lists missing bundles, rerun only those. Then answer every row of the assignment's `<checklist>` block ([checklist](../tactical-contract-review/references/checklist.md)); nothing outside it sends work back.
 
 Reuse check: list the names the writers report as checked, with the result, one line each, in the summary.
 

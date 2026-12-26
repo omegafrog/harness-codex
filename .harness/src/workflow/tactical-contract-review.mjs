@@ -275,6 +275,32 @@ export async function onlyImplementationChanges({ root, planSetId, executionId, 
   return true;
 }
 
+// Interface mode: every range bundle of the current design needs a reviewer stop that read it completely, or an identical earlier result.
+async function rangeReviewGate({ root, planSetId, executionId, draft, implementedState, events, ownStop, log, fail }) {
+  const range = await import('./range-review.mjs');
+  const mode = 'interface';
+  const documents = await tacticalContractReviewDocuments({ root, planSetId, executionId, mode });
+  const bundles = await range.buildBundles({ documents });
+  const coverage = log.split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }).filter((e) => e.agent_type === 'range_review_coverage');
+  const state = await range.rangeGateState({ root, planSetId, executionId, bundles, events, coverage });
+  const list = (ks) => ks.join(', ');
+  if (state.invalid.length) { const first = state.invalid[0]; return fail(`[review bundle ${first.k}/${bundles.length}] ${first.problem}`, first.reason); }
+  if (state.gaps.length) return { ...fail(`Review bundles ${list(state.gaps.map((g) => g.k))} of ${bundles.length} were not read completely (${state.gaps.map((g) => `bundle ${g.k}: lines ${g.gaps.map(([a, b]) => `${a}-${b}`).join(', ')}`).join('; ')}); start one fresh tactical_contract_reviewer per listed bundle, in parallel.`, 'INCOMPLETE'), unfinished: true };
+  if (state.missing.length) {
+    const none = !events.some((e) => e.event === 'SubagentStop');
+    return { ...fail(`${none ? 'Run a fresh independent tactical_contract_reviewer before completing this stage. ' : ''}Review bundles ${list(state.missing)} of ${bundles.length} have no reviewer for the current design; start one fresh tactical_contract_reviewer per listed bundle, in parallel.`, 'MISSING'), unfinished: true };
+  }
+  const snapshot = ownStop?.contract_snapshot ?? state.reviews.find((r) => r.stop)?.stop.contract_snapshot ?? null;
+  if (snapshot) {
+    const { fresh, hashes } = await reviewerFreshness({ root, planSetId, executionId, draft, mode, reviewed: snapshot });
+    if (!fresh && !(implementedState && await onlyImplementationChanges({ root, planSetId, executionId, state: implementedState, reviewed: snapshot, current: hashes }))) return fail('The design or source changed after the independent review; run it again before approval.', 'STALE');
+  }
+  const lastStop = state.reviews.findLast((r) => r.stop)?.stop;
+  if (lastStop) await recordReview({ root, planSetId, executionId, draft, mode, stop: { ...lastStop, result: JSON.stringify(state.review) }, review: state.review }).catch(() => {});
+  if (state.blocking.length) return { ...fail(`Independent review found unresolved implementation contracts: ${JSON.stringify(state.blocking)}`, 'REVISE', state.blocking) };
+  return { ok: true, reason: 'PASS', findings: state.findings.filter((f) => findingCategory(f) === 'nonblocking') };
+}
+
 export async function tacticalContractReview({ root, planSetId, executionId, draft = true, implementedState = null }) {
   const fail = (message, reason = 'INVALID', findings = []) => ({ ok: false, message, reason, findings });
   if (!ID.test(executionId || '')) return fail('The tactical contract review execution is missing.');
@@ -283,6 +309,7 @@ export async function tacticalContractReview({ root, planSetId, executionId, dra
   const events = liveReviewerEvents(log.split('\n').filter(Boolean).map(JSON.parse).filter((e) => e.agent_type === 'tactical_contract_reviewer'));
   const ownStop = events.findLast((e) => e.event === 'SubagentStop');
   const { ledger, mode } = await executionReviewInfo(root, executionId);
+  if (ledger && mode === 'interface') return rangeReviewGate({ root, planSetId, executionId, draft, implementedState, events, ownStop, log, fail });
   // Reviewer results for the same snapshot from earlier executions count; the freshness check below stays the hard gate.
   const snapshot = ownStop?.contract_snapshot ?? await tacticalContractSnapshot({ root, planSetId, executionId, mode }).catch(() => null);
   const carried = snapshot ? await carriedReviewerEvents({ root, executionId, snapshot }) : [];
@@ -908,7 +935,7 @@ export function checkReview({ start, stop, ledger, mode }) {
 
 // Scope records are advisory only: the snapshot freshness check remains the hard gate.
 // Design and interface reviews keep independent records because they review different document sets.
-async function recordReview({ root, planSetId, executionId, draft, mode, stop, review, carriedIds = [], carriedAll = false }) {
+export async function recordReview({ root, planSetId, executionId, draft, mode, stop, review, carriedIds = [], carriedAll = false }) {
   const at = stop.timestamp || stop.recorded_at || new Date().toISOString();
   const common = { root, planSetId, contractSnapshot: stop.contract_snapshot, verdict: review.verdict, findings: review.findings, at, carriedIds, carriedAll };
   if (mode === 'design') await recordTacticalDesignReview({ ...common, executionId, reviewId: `${stop.agent_id}:${stop.session_id}:${digest(stop.result)}` });
@@ -919,7 +946,7 @@ async function recordReview({ root, planSetId, executionId, draft, mode, stop, r
 // An invalid or incomplete review writes nothing.
 export async function recordTacticalReviewOnStop({ root, executionId, start, stop }) {
   const { ledger, mode, planSetId } = await executionReviewInfo(root, executionId);
-  if (!planSetId) return;
+  if (!planSetId || start?.range_bundle_digest) return;
   const { review, problem } = checkReview({ start, stop, ledger, mode });
   if (problem) return;
   if (!(start?.shard_count > 1)) return recordReview({ root, planSetId, executionId, draft: true, mode, stop, review });
@@ -933,7 +960,7 @@ export async function recordTacticalReviewOnStop({ root, executionId, start, sto
 }
 
 function findingCategory(finding) { return finding?.category || 'blocking'; }
-function validTacticalFinding(finding, owners) {
+export function validTacticalFinding(finding, owners) {
   if (!finding || typeof finding.owner_stage !== 'string' || !(owners.has(finding.owner_stage) || owners.has(canonicalStageId(finding.owner_stage)))) return false;
   const keys = Object.keys(finding).sort().join(',');
   // Old execution results remain blocking by definition; a legacy finding can never be silently reclassified.
@@ -942,7 +969,7 @@ function validTacticalFinding(finding, owners) {
   return ['evidence', 'rationale', 'summary'].every((key) => typeof finding[key] === 'string' && finding[key].trim().length > 0);
 }
 
-async function executionReviewInfo(root, executionId) {
+export async function executionReviewInfo(root, executionId) {
   const { findExecutionInput } = await import('./execution-input.mjs');
   const found = await findExecutionInput(root, executionId).catch(() => null);
   // The plan set is in the input context, or else in the worktree record the input points to (the same lookup as the SubagentStart hook).

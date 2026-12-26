@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -212,14 +212,25 @@ export async function consumerWorkflow(t, request, { provider = 'codex' } = {}) 
   async function passDesignReviews(executionId, followups = [], only = null) {
     const reviews = [['design_consistency_reviewer', { conflicts: [] }], ['tactical_contract_reviewer', { verdict: 'pass', findings: followups }]];
     for (const [agentType, verdict] of reviews.filter(([type]) => !only || type === only)) {
-      const reviewer = randomUUID(), parent = randomUUID(), sessions = join(process.env.CODEX_HOME, 'sessions');
-      await mkdir(sessions, { recursive: true });
-      const transcript = join(sessions, `rollout-fixture-${reviewer}.jsonl`);
-      await writeFile(transcript, JSON.stringify({ type: 'session_meta', payload: { id: reviewer, cwd: workspace, parent_thread_id: parent, source: { subagent: { thread_spawn: { parent_thread_id: parent, depth: 2, agent_role: agentType } } } } }) + '\n');
-      for (const event of ['SubagentStart', 'SubagentStop']) {
-        if (event === 'SubagentStop' && agentType === 'design_consistency_reviewer') Object.assign(verdict, await ruleVerdicts(executionId, reviewer));
-        const hook = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-agent-event.mjs')], { cwd: workspace, encoding: 'utf8', env: { ...process.env, HARNESS_STAGE_EXECUTION_ID: executionId, HARNESS_SESSION_DIR: join(workspace, '.io') }, input: JSON.stringify({ hook_event_name: event, session_id: 'fixture-review-session', agent_id: reviewer, agent_type: agentType, agent_transcript_path: transcript, cwd: workspace, ...(event === 'SubagentStop' ? { last_assistant_message: JSON.stringify(await reviewLedger(workspace, executionId, verdict)) } : {}) }) });
-        assert.equal(hook.status, 0, hook.stderr);
+      for (let again = 0; again < 12; again += 1) {
+        let rangeStart = null, denied = false;
+        const reviewer = randomUUID(), parent = randomUUID(), sessions = join(process.env.CODEX_HOME, 'sessions');
+        await mkdir(sessions, { recursive: true });
+        const transcript = join(sessions, `rollout-fixture-${reviewer}.jsonl`);
+        await writeFile(transcript, JSON.stringify({ type: 'session_meta', payload: { id: reviewer, cwd: workspace, parent_thread_id: parent, source: { subagent: { thread_spawn: { parent_thread_id: parent, depth: 2, agent_role: agentType } } } } }) + '\n');
+        for (const event of ['SubagentStart', 'SubagentStop']) {
+          if (event === 'SubagentStop' && agentType === 'design_consistency_reviewer') Object.assign(verdict, await ruleVerdicts(executionId, reviewer));
+          const hook = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-agent-event.mjs')], { cwd: workspace, encoding: 'utf8', env: { ...process.env, HARNESS_STAGE_EXECUTION_ID: executionId, HARNESS_SESSION_DIR: join(workspace, '.io') }, input: JSON.stringify({ hook_event_name: event, session_id: 'fixture-review-session', agent_id: reviewer, agent_type: agentType, agent_transcript_path: transcript, cwd: workspace, ...(event === 'SubagentStop' ? { last_assistant_message: JSON.stringify(await reviewLedger(workspace, executionId, verdict)) } : {}) }) });
+          assert.equal(hook.status, 0, hook.stderr);
+          if (event === 'SubagentStart') {
+            const log = await readFile(join(workspace, '.io/runtime/executions', executionId, 'subagents.jsonl'), 'utf8').catch(() => '');
+            const started = log.split('\n').filter(Boolean).map((line) => JSON.parse(line)).find((entry) => entry.agent_id === reviewer && entry.event === 'SubagentStart');
+            rangeStart = started?.range_bundle_path ? started : null; denied = started?.denied === true;
+            // A range reviewer reads its whole bundle file, as the hook's read check expects.
+            if (rangeStart) await appendFile(transcript, JSON.stringify({ type: 'response_item', payload: { type: 'function_call', name: 'shell', arguments: JSON.stringify({ cmd: `cat ${rangeStart.range_bundle_path}` }) } }) + '\n');
+          }
+        }
+        if (!rangeStart || denied) break;
       }
     }
   }

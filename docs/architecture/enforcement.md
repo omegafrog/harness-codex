@@ -18,6 +18,7 @@
 | stage 완료 gate | `finish`가 산출물·소유권·문서 gate를 검사하고 실패를 같은 작업자에게 `gate_error`로 돌려준다 | `.harness/src/workflow/stage-gates.mjs`, `stage-lifecycle.mjs`, `requirements-document-gate.mjs`, `stakeholder-analysis-gate.mjs`, `domain-model-gate.mjs`, `design-freeze-gate.mjs`, `.harness/src/gates/` |
 | 러너 guard | 실행 위치, stage 순서, 중단 stage 이어받기, commit, 이벤트 기록을 러너가 정한다 | `.harness/src/workflow/cli-context.mjs`, `stage-takeover.mjs`, `stage-commit.mjs`, `.harness/scripts/harness-native-stage.mjs` |
 | 결정적 리뷰 검사 | 리뷰 결과·범위·재시도를 구조로 검사한다 | `.harness/src/workflow/spec-review.mjs`, `plan-review.mjs`, `contract-review.mjs`, `tactical-contract-review.mjs`, `review-attempts.mjs`, `.harness/src/wrapper/` |
+| tactical contract review (interface 모드) | 러너가 설계를 범위 묶음으로 나눠 reviewer마다 하나를 배정하고, 실행 기록에서 묶음 읽기 범위를 확인해 안 읽은 줄을 돌려보낸다. 결과는 `{verdict, findings}` 모양이며 blocking finding은 존재하는 근거 경로를 가져야 한다. 스냅샷마다 모든 묶음에 검토가 있어야 하고, 같은 묶음 digest의 이전 결과는 이어받는다. id 장부(`checked`)는 design 모드에서만 쓴다 | `.harness/src/workflow/range-review.mjs`, `tactical-contract-review.mjs`, `.harness/scripts/harness-agent-event.mjs` |
 | 의미적 리뷰 | 구조 검사가 잡지 못하는 의도 오해, 과잉 설계, 누락 기능을 독립 리뷰어가 본다 | `.harness/internal-skills/*/GUIDE.md`, `.harness/agents/` |
 | 설치·Doctor | 설치·갱신이 hook과 runner를 맞추고 Doctor가 어긋남을 보고한다 | `.harness/src/installer/`, `.harness/src/doctor/` |
 
