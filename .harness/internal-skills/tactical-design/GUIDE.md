@@ -21,7 +21,7 @@ After each section, use the execution ID in your assignment with `--execution-id
 
 ## Section `domain-model`
 
-모든 section에서 Value Object·Domain Service·Application Service·포트를 포함한 새 메서드 이름은 영어 camelCase로 쓴다. 이미 있는 이름은 바꾸지 않는다([작성 기준](../domain-model/references/template.md)).
+모든 section에서 모델 이름은 영어 PascalCase(한국어 용어는 설명)로, Value Object·Domain Service·Application Service·포트를 포함한 새 메서드 이름은 영어 camelCase로 쓴다. 이미 있는 이름은 바꾸지 않는다([작성 기준](../domain-model/references/template.md)).
 
 `bounded-context`가 확정한 요구사항을 BC별 도메인 모델로 옮긴다. [공통 절차](../domain-model/references/deepening.md)에 따라 입력의 준비 상태를 확인한 뒤 [전술 설계 템플릿](../domain-model/references/template.md)의 모델 표를 채운다.
 

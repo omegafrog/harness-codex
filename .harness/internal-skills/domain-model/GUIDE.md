@@ -9,7 +9,7 @@ model_tier: low_performance
 
 `bounded-context`가 확정한 요구사항을 BC별 도메인 모델로 옮긴다. [공통 절차](references/deepening.md)에 따라 입력의 준비 상태를 확인한 뒤 [전술 설계 템플릿](references/template.md)의 모델 표를 채운다.
 
-새 메서드 이름은 영어 camelCase로 쓴다. 이미 있는 이름은 바꾸지 않는다([작성 기준](references/template.md)).
+모델 이름은 영어 PascalCase로(한국어 용어는 설명에), 새 메서드 이름은 영어 camelCase로 쓴다. 이미 있는 이름은 바꾸지 않는다([작성 기준](references/template.md)).
 
 1. 요청 원문, 확정된 `requirements.md`의 BIZ·INV·EX·AC·이벤트·SD·BC, 적용된 사용자 답변, `CONTEXT.md`와 `CONTEXT-MAP.md`, 기존 프로젝트 모델·연결된 ADR을 읽는다. 앞 단계가 확정한 BC 경계와 용어를 사용한다.
 2. `context.workspace.source`에 추적된 소스가 있으면 직접 검색하지 않고 [code-research](../code-research/GUIDE.md)를 읽기 전용 `code_researcher`에게 맡겨 현행 소유 모델, 상태, 강제 메서드, Repository, 트랜잭션을 확인한다. 기존 소유자 확장을 먼저 판단하고 실제 코드와 승인 target을 구분한다. 조사 내역은 전술 설계 본문에 옮기지 않는다. 설계 판단을 이해하는 데 필요한 기존 제약이나 현재 구현과의 차이만 간결히 기록한다.

@@ -519,3 +519,16 @@ test('a rerun carries the rules it leaves out from the previous coverage before 
   assert.equal(merge(null, null), null);
   assert.deepEqual(check(merge(null, [])), [['RULE_COVERAGE_MISSING', 'INV-001, INV-002, EX-001']]);
 });
+
+test('a model table row must be named by one English PascalCase identifier; methods and descriptions stay free', () => {
+  const document = (name) => `# 전술 설계\n\n${CONTEXT_DESIGN_MARKER}\n\n## BC calculator\n\n| 모델 | 종류 | 업무 | 식별자 | 필드·구성 값 | 메서드 |\n|---|---|---|---|---|---|\n| ${name} | Value Object | BIZ-01 | 없음 | <ul><li>value: 값 — 계산 결과</li></ul> | <ul><li>markFailed(입력 개념) → 결과 — 실패 확정</li></ul> |\n`;
+  const nameErrors = (name) => run(document(name)).errors.filter((error) => error.code === 'MODEL_NAME_NOT_ENGLISH');
+  for (const name of ['평가 자료 후보', 'CalcResult (계산 결과)', '`계산결과`', 'Calc Result', 'calcResult']) {
+    const [error] = nameErrors(name);
+    assert.ok(error, `${name} is refused`);
+    assert.equal(error.owner_stage, DOMAIN_MODEL);
+    assert.match(error.message, /BC|calculator/);
+    assert.match(error.message, /English PascalCase; put the Korean term in the description/);
+  }
+  for (const name of ['CalcResult', '`CalcResult`', 'Money2']) assert.deepEqual(nameErrors(name), [], `${name} is accepted`);
+});

@@ -38,6 +38,7 @@ export const names = (value) => clean(value).replace(/[(（][^)）]*[)）]/g, ''
 const field = (row, pattern) => { const key = Object.keys(row).find((name) => pattern.test(name)); return key === undefined ? '' : row[key]; };
 
 export const CONTEXT_DESIGN_MARKER = '<!-- tactical-design: context-components-v1 -->';
+const ENGLISH_MODEL_NAME = /^[A-Z][A-Za-z0-9]*$/;
 const BIZ_ID = /\bBIZ-\d+\b/g;
 const AS_ID = /\bAS-\d+\b/g;
 
@@ -171,6 +172,7 @@ function checkContextDesign(requirements, contexts, items = null, notes = []) {
       const name = clean(row['모델']);
       if (!name || localModels.has(name) || !(domainModel(row) || externalModel(row))) modelFailure('MODEL_INVALID', `${id} must name each model once with a valid model type`, name || id);
       localModels.set(name, row);
+      if (name && !ENGLISH_MODEL_NAME.test(name)) modelFailure('MODEL_NAME_NOT_ENGLISH', `${id}: model "${name}" is not an English PascalCase identifier; model names are English PascalCase; put the Korean term in the description`, name);
       const entity = kindOf(row) === 'Entity';
       const fields = linesOf(row['필드·구성 값']);
       const valueObject = /^(VO|Value Object)$/.test(kindOf(row));
