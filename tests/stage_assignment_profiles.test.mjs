@@ -328,3 +328,23 @@ test('the assignment names the absolute ref bases and inlines the reopen depende
     assert.match(text, /<dependency_gap_result path="[^"]+\/wt\/\.io\/runtime\/executions\/x-1\/result\.json">\n[^\n]*GAP-RESULT-MARKER/);
   }
 });
+
+test('a user revision puts the request text in the assignment as this execution work, and no block appears without it', async (t) => {
+  const dir = await scratch(t);
+  const make = (context) => ({ execution_id: 'rev-prompt', skill: 'tactical-design', scope: 's', context: { stage_id: 'tactical-design', ...context }, input_refs: [] });
+  const feedbackPath = join(dir, 'feedback.json');
+  await writeFile(feedbackPath, JSON.stringify({ feedback: 'REVISION-REQUEST-MARKER rename every cell', inbound: {} }));
+  const build = async (input, extra) => {
+    const inputPath = join(dir, 'input.json'), schemaPath = join(dir, 'return.schema.json');
+    await writeFile(inputPath, JSON.stringify(input));
+    await writeOutputSchema({ root: sourceRoot, input, prefix: 'runtime/executions/rev-prompt', path: schemaPath, provider: 'claude-code' });
+    const launched = { stage_id: 'tactical-design', execution_id: 'rev-prompt', guide: join(sourceRoot, '.harness/internal-skills/tactical-design/GUIDE.md'), input_path: inputPath, schema_path: schemaPath, ...extra };
+    return ['claude-code', 'codex'].map((provider) => buildAssignment(sourceRoot, launched, { provider }));
+  };
+  for (const text of await build(make({ user_revision: true }), { feedback_path: feedbackPath })) {
+    assert.match(text, /User revision — .*REVISION-REQUEST-MARKER rename every cell/);
+    assert.match(text, /before starting any reviewer/);
+  }
+  for (const text of await build(make({}), { feedback_path: feedbackPath })) assert.doesNotMatch(text, /User revision —/);
+  for (const text of await build(make({ user_revision: true }), { feedback_path: join(dir, 'missing.json') })) assert.doesNotMatch(text, /User revision —/);
+});

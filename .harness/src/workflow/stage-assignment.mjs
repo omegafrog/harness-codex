@@ -5,7 +5,7 @@ import { stageCovers } from './worktree-stages.mjs';
 // runtime/executions/<id>/assignment.md, which `start` writes. The paths stay for links and for the parts left out.
 import { constants, readFileSync } from 'node:fs';
 import { mkdir, open } from 'node:fs/promises';
-import { isAbsolute, join, relative } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { stripSkillDeclaration } from './skill-declaration.mjs';
 import { checklistBlock, referenceBlocks } from './stage-references.mjs';
@@ -59,6 +59,18 @@ function gapResultBlock(input, bases) {
   return [`<dependency_gap_result path="${path}"${cut ? ` truncated="first ${GAP_RESULT_LIMIT} of ${text.length} characters; read the rest by this absolute path"` : ''}>`, cut ? text.slice(0, GAP_RESULT_LIMIT) : text, '</dependency_gap_result>'];
 }
 
+const USER_REVISION_LIMIT = 3000;
+
+// A reopened stage's request is this execution's work; the feedback file alone only lists it as a path, which workers read and skip.
+function userRevisionBlock(root, input, launched) {
+  if (input.context?.user_revision !== true || !launched.feedback_path) return null;
+  let request;
+  try { request = JSON.parse(readFileSync(resolve(root, launched.feedback_path), 'utf8'))?.feedback; } catch { return null; }
+  if (typeof request !== 'string' || !request.trim()) return null;
+  const text = request.trim(), clipped = text.length > USER_REVISION_LIMIT ? `${text.slice(0, USER_REVISION_LIMIT)} ... (clipped; the full request is in feedback_path)` : text;
+  return `User revision — the user reopened this stage with this request; doing it is this execution's work: ${clipped}\nApply it to every place it covers in the documents before starting any reviewer, even when that touches many rows; a submission without it is not complete. Gate errors and reviewer findings come in addition to it, never instead.`;
+}
+
 export function buildAssignment(root, launched, { provider = 'claude-code', helpers = [], deciderCount = 0, reviewLine = '', deciderLine = '' } = {}) {
   const codex = provider === 'codex';
   const guide = stripSkillDeclaration(readFileSync(launched.guide, 'utf8')).trim();
@@ -77,6 +89,7 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
   const controlBase = input.context?.control_session_directory || sessionBase;
   const refBases = [`\`base: workspace\` = ${root}`, ...(sessionBase ? [`\`base: session\` = ${sessionBase}`] : []), ...(controlBase && controlBase !== sessionBase ? [`\`base: control_session\` = ${controlBase}`] : [])];
   const gapBlock = gapResultBlock(input, { workspace: root, session: sessionBase, control_session: controlBase });
+  const revisionBlock = userRevisionBlock(root, input, launched);
   const lines = [
     `Run the Harness stage \`${launched.stage_id}\`.`,
     `- workspace_root: ${root} (guide, input_path and schema_path below are relative to it)`,
@@ -96,6 +109,7 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
     ...(codex && reviewLine ? [`${reviewLine}.`] : []),
     ...(codex && deciderLine ? [deciderLine] : []),
     ...(codex && !deciderLine && deciderCount > 0 ? [`When you decide boundaries, start ${deciderCount} invariant_boundary_decider helper${deciderCount > 1 ? 's' : ''} in parallel; Harness hands each its share of the rule ids.`] : []),
+    ...(revisionBlock ? ['', revisionBlock] : []),
     '',
     'The guide, input and schema are included below in full except where the schema says otherwise: do not read those files again.' + (codex ? ' A block marked not-inlined is not in this file: read its file when you need it. Read this file whole with a single `cat`. If the tool truncates the output, read the missing portions in line ranges until the entire assignment is available; one line (the input JSON) can be longer than the output limit, so read such a line by byte ranges (`tail -c +<start> <file> | head -c 8000`, advancing `<start>` by 8000) until its end; truncation alone is not INPUT_MISSING or ENVIRONMENT_UNAVAILABLE. A `truncated output` warning means only that one command was cut, not that your context is full: read a large document by its headings (`grep -n "^#"`) and line ranges (`sed -n`); its size is never a reason to return blocked, INPUT_MISSING or DEPENDENCY_INCOMPLETE.' : '') + (references.length ? ' The `<reference>` blocks below hold the references this stage always needs (only the sections it uses where a file is long): references included below must not be read again' + (codex ? ', except a `not-inlined` reference, which you read by its path when the GUIDE step that needs it begins.' : '.') : '') + ' Relative links in the guide resolve from its directory. `context.workspace` in the input already holds the workspace check, the document paths and the source overview. In your first turn read every document and guide reference you need in parallel, by these paths. Documents listed in `context.workspace.document_index` are large: read their index file, then only the sections you need with line ranges (Read offset/limit, or `sed -n`); never read such a document whole.' + (launched.document_draft_root ? ' Write completed documents under document_draft_root at their canonical relative paths.' : ''),
     codex
