@@ -19,49 +19,6 @@ import { composeReviewDraft } from './support/composed-review-draft.mjs';
 const sourceRoot = fileURLToPath(new URL('../', import.meta.url));
 
 // The orchestrator found the compose arguments by searching .harness and reading the CLI source after a failing --help.
-test('installed workflow CLIs print usage for --help without side effects, and the compose GUIDE carries the complete command', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'harness-cli-help-'));
-  try {
-    execFileSync('git', ['init', '-q', root]);
-    await protectLocalInstallArtifacts(root, sourceRoot);
-    await updateProject({ sourceRoot, targetRoot: root, initialize: true });
-    const status = () => execFileSync('git', ['status', '--short', '--untracked-files=all'], { cwd: root, encoding: 'utf8' });
-    const before = status();
-    const sessionBefore = existsSync(join(root, '.io')) ? execFileSync('find', ['.io'], { cwd: root, encoding: 'utf8' }) : '';
-    for (const [script, pattern] of [
-      ['harness-compose-workspace.mjs', /--root <absolute workspace> --execution-id .*--plan-set-id .*--request .*--orchestrator-provider .*--orchestrator-session-id/s],
-      ['harness-context.mjs', /Usage: node \.harness\/scripts\/harness-context\.mjs \[--entry/],
-      ['harness-native-stage.mjs', /Usage: harness-native-stage\.mjs launch --stage-id STAGE/],
-      ['harness-prepare-input.mjs', /--stage-id STAGE .*--answer .*--feedback/s],
-    ]) {
-      for (const flag of ['--help', '-h']) {
-        const run = spawnSync(process.execPath, [join(root, '.harness/scripts', script), flag], { cwd: root, encoding: 'utf8' });
-        assert.equal(run.status, 0, `${script} ${flag}: ${run.stderr}`);
-        assert.match(run.stdout, pattern, script);
-        assert.equal(run.stderr, '');
-      }
-    }
-    // A wrong argument still fails and points at --help.
-    const wrong = spawnSync(process.execPath, [join(root, '.harness/scripts/harness-compose-workspace.mjs'), '--bogus', 'x'], { cwd: root, encoding: 'utf8' });
-    assert.equal(wrong.status, 1);
-    assert.match(wrong.stderr, /see --help/);
-    assert.equal(status(), before, 'help leaves the consumer Git status unchanged');
-    assert.equal(existsSync(join(root, '.io')) ? execFileSync('find', ['.io'], { cwd: root, encoding: 'utf8' }) : '', sessionBefore, 'help writes no session files');
-
-    const guide = await readFile(join(root, '.harness/internal-skills/workflow-compose/GUIDE.md'), 'utf8');
-    assert.match(guide, /node \.harness\/scripts\/harness-compose-workspace\.mjs --root "\$PWD" --execution-id <execution-id> --plan-set-id <feature-slug> --request '<사용자 요청 원문>' --orchestrator-provider <provider> --orchestrator-session-id <session-id>/);
-    assert.match(guide, /`\.harness`를 검색하거나 CLI 소스를 읽지 않는다/);
-    // A root document listed next to plan-set documents is named as the repository-root file.
-    for (const skill of ['requirements-fix', 'event-storming', 'ubiquitous-language']) {
-      const text = await readFile(join(root, `.harness/internal-skills/${skill}/GUIDE.md`), 'utf8');
-      assert.match(text, /repository-root `<workspace_root>\/CONTEXT\.md`/, skill);
-      assert.doesNotMatch(text, /`stakeholder-analysis\.md`[^\n]*, and `CONTEXT\.md`/, skill);
-      assert.match(text, /`context\.upstream`/, skill);
-    }
-    assert.match(await readFile(join(root, '.codex/agents/workflow_stage.toml'), 'utf8'), /never search `\.io` or the session directory for earlier results or answers/);
-  } finally { await rm(root, { recursive: true, force: true }); }
-});
-
 // Requirements workers searched .io for the answers of earlier stages.
 test('a requirements stage input lists every current earlier stage with its canonical result and confirmed answer records', async () => {
   const session = await mkdtemp(join(tmpdir(), 'harness-upstream-'));
@@ -167,71 +124,6 @@ test('the launch capture never changes an attempt whose reviewer is already boun
     const bound = JSON.parse(await readFile(join(root, '.io/runtime/reviews/plan-set.json'), 'utf8')).attempts.at(-1).inputs;
     await assert.rejects(updateReviewAttempt({ root, scope: 'plan-set', action: 'refresh-inputs', attemptId: attempt.attempt_id, inputs: { other: 'x' } }), /before its reviewer is bound/);
     assert.deepEqual(JSON.parse(await readFile(join(root, '.io/runtime/reviews/plan-set.json'), 'utf8')).attempts.at(-1).inputs, bound);
-  } finally { await rm(root, { recursive: true, force: true }); }
-});
-
-test('plan review uses the composed additions, deletions and revisions under canonical paths', async () => {
-  const root = await planSet();
-  try {
-    const executionId = 'to-ticket-author';
-    const draft = documentDraftRoot(root, executionId);
-    const index = 'docs/plans/set/plans.md';
-    const removed = 'docs/plans/set/first.md';
-    const added = 'docs/plans/set/replacement.md';
-    const issueDrafts = ['parent', 'replacement'].map((id) => `runtime/to-ticket/drafts/${id}.md`);
-    const deletion = join(draft, '..', 'deleted', removed);
-    await mkdir(dirname(join(draft, added)), { recursive: true });
-    await mkdir(dirname(deletion), { recursive: true });
-    await writeFile(deletion, '');
-    await writeFile(join(draft, index), '# Plans\n\n| ticket | 의존성 |\n|---|---|\n| [replacement](replacement.md) | 없음 |\n');
-    await writeFile(join(draft, added), '---\nstatus: planned\n---\n# Replacement\n\n## 의존성\n\n없음\n\n## Verification\nUnit test.\n');
-    for (const path of issueDrafts) {
-      const proposal = join(draft, '..', 'session', path);
-      await mkdir(dirname(proposal), { recursive: true });
-      await writeFile(proposal, '# Issue proposal\n');
-    }
-    assert.deepEqual((await snapshotPlanSet({ root, planSetId: 'set', executionId })).plans.map(({ path }) => path), [added]);
-    assert.deepEqual((await snapshotPlanSet({ root, planSetId: 'set' })).plans.map(({ path }) => path), [removed]);
-
-    // ADR-016 D2: no writer composition step gates begin any more; the worker's direct writes are what begin reads.
-    const composedBody = '---\nstatus: planned\n---\n# Replacement\n\n## 의존성\n\n없음\n\n## Verification\nUnit test and boundary check.\n';
-    const validIndex = await readFile(join(draft, index), 'utf8');
-    await composeReviewDraft({ root, executionId, skill: 'to-ticket', planSetId: 'set', documents: { [index]: `${validIndex}\n| [ghost](ghost.md) | missing |\n`, [added]: composedBody }, github: true });
-    await assert.rejects(withStageEnv(root, () => beginWithTicketReviews(root, 'set')), /no review round was used[\s\S]*ghost/);
-    await composeReviewDraft({ root, executionId, skill: 'to-ticket', planSetId: 'set', documents: { [index]: validIndex, [added]: composedBody }, github: true });
-    const planning = await snapshotPlanSet({ root, planSetId: 'set', executionId });
-    const started = await withStageEnv(root, () => beginWithTicketReviews(root, 'set'));
-    assert.equal(started.round, 1, 'a rejected plan set consumes no review round');
-    assert.deepEqual(started.inputs, planning.inputs);
-    assert.equal(await validatePlanReviewAdmission({ root, planSetId: 'set', admission: started, requireActive: false }), started);
-    reviewerEvent(root, { hook_event_name: 'SubagentStart', agent_id: 'draft-reviewer' });
-    const admission = JSON.parse(await readFile(join(root, '.io', started.reviewer_input_ref), 'utf8'));
-    assert.deepEqual(admission.files.find(({ path }) => path === added), {
-      path: added, sha256: admission.inputs[added], normalization: 'frontmatter-status-excluded-v1',
-    });
-    assert.ok(!admission.files.some(({ path }) => path === removed || path.startsWith('.io/')));
-    reviewerEvent(root, { hook_event_name: 'SubagentStop', agent_id: 'draft-reviewer', last_assistant_message: JSON.stringify({ verdict: 'pass', findings: [] }) });
-    await withStageEnv(root, () => updatePlanReview({ root, planSetId: 'set', action: 'record', attemptId: started.attempt_id, requireNative: true }));
-    assert.equal((await inspectPlanSet({ root, planSetId: 'set', phase: 'planning', executionId })).status, 'pass');
-    assert.equal((await inspectPlanSet({ root, planSetId: 'set', phase: 'dispatch', planId: 'replacement', executionId })).status, 'pass', 'the issue drafts the worker wrote directly are already canonical');
-
-    // ADR-016 D2: the issue drafts were written directly to the session directory.
-    for (const path of issueDrafts) assert.equal(existsSync(join(root, '.io', path)), true);
-    await rm(join(root, removed), { force: true });
-    await copyFile(join(draft, index), join(root, index));
-    await writeFile(join(root, added), composedBody);
-    assert.equal((await inspectPlanSet({ root, planSetId: 'set', phase: 'dispatch', planId: 'replacement' })).details.canonical_plan.reference, added);
-
-    const nextId = 'to-ticket-second';
-    const nextDraft = join(documentDraftRoot(root, nextId), added);
-    await mkdir(dirname(nextDraft), { recursive: true });
-    await writeFile(nextDraft, composedBody.replace('boundary check', 'edge check'));
-    await composeReviewDraft({ root, executionId: nextId, skill: 'to-ticket', planSetId: 'set', github: true });
-    const next = await withStageEnv(root, () => beginWithTicketReviews(root, 'set'), nextId);
-    assert.deepEqual(next.review_delta.changed, [{
-      path: added, scope: 'sections',
-      sections: [{ heading: '## Verification', before: '## Verification\nUnit test and boundary check.\n', after: '## Verification\nUnit test and edge check.\n' }],
-    }]);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

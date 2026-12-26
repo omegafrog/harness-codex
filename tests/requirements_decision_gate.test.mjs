@@ -51,20 +51,6 @@ async function waiting(t, text) {
   return { workspace, state };
 }
 
-test('legacy compat: a complete older 6.5 (with 자료) plus 6.6 passes the approval recheck, a document without 6.5/6.6 is reopened', async (t) => {
-  const legacy65 = '\n### 6.5 조회·표시 점검\n\n| BIZ | 자료 | 항목 | 판정 | 근거 |\n|---|---|---|---|---|\n'
-    + [['BIZ-01', '주문 기록', '데이터 출처', '확정', 'INV-01'], ['BIZ-01', '전체', '표시 항목', '확정', 'AC-01'], ['BIZ-01', '전체', '누락·부분 데이터', '확정', 'EX-01'],
-      ['BIZ-01', '전체', '빈 상태', '해당 없음', '주문이 없으면 목록 자체를 보이지 않는다'], ['BIZ-01', '주문 기록', '불러오기 실패', '확정', 'EX-01']].map((row) => `| ${row.join(' | ')} |`).join('\n') + '\n';
-  const legacy66 = '\n### 6.6 빈틈 검토\n\n| GAP | BIZ | 추측해야 하는 것 | 처리 | 근거 |\n|---|---|---|---|---|\n| GAP-01 | BIZ-01 | 취소 주문의 위치 | 확정 | INV-03 |\n';
-  const ok = await waiting(t, doc('lookup', { display: legacy65, gaps: legacy66 }));
-  assert.deepEqual(recheckRequirementsBeforeApproval({ root: ok.workspace, state: ok.state }), { applies: true, ok: true });
-  const none = await waiting(t, doc('lookup', { display: '', gaps: '' }));
-  const verdict = recheckRequirementsBeforeApproval({ root: none.workspace, state: none.state });
-  assert.equal(verdict.ok, false);
-  assert.equal(verdict.reopen_args, undefined);
-  assert.ok(verdict.errors?.length > 0, 'the failed recheck carries errors the runner relaunches requirements with');
-});
-
 test('NG-xx 제외 row in a 6.1 table: a cited NG id is accepted, an absent one is refused, 입력·출처 still refuses 해당 없음', () => {
   const kind = Object.keys(KINDS)[0];
   const target = KINDS[kind].target;

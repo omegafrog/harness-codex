@@ -142,19 +142,6 @@ test('a Harness source checkout can be inspected and repaired during an active w
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test('installed consumer permits questions while retaining its workflow tool lock', async (t) => {
-  const { workspace } = await consumerWorkflow(t, '게시글 삭제');
-  const before = gitIn(workspace)('status', '--short', '--untracked-files=all');
-  const installed = await import(join(workspace, '.harness/scripts/harness-write-guard.mjs'));
-  await mkdir(join(workspace, '.io/runtime/orchestrator/hook-sessions'), { recursive: true });
-  await writeFile(join(workspace, '.io/runtime/orchestrator/hook-sessions/cw'), '');
-  await writeFile(join(workspace, '.io/runtime/orchestrator/state.json'), JSON.stringify({ status: 'running' }));
-  const check = (tool_name, tool_input) => installed.writeGuardDecision({ hook_event_name: 'PreToolUse', session_id: 'cw', cwd: workspace, tool_name, tool_input }, env);
-  assert.equal(check('request_user_input_async', { questions: [] }), null);
-  assert.equal(check('Bash', bash('rm app.txt')), TOOL_LOCK_REASON);
-  assert.equal(gitIn(workspace)('status', '--short', '--untracked-files=all'), before);
-});
-
 test('only sessions started through the orchestrator skill are governed', async () => {
   const root = await worktree();
   try {

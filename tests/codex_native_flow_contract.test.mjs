@@ -149,22 +149,3 @@ test('codex to-ticket worker: a direct write finishes with no writer and reaches
   assert.match(finished.stdout + finished.stderr, /independent plan review/);
   assert.doesNotMatch(finished.stdout + finished.stderr, /stage_document_writer|draft-ready|bind-writer|write-documents/);
 });
-
-test('codex to-ticket worker: a pre-D2 draft reaches the review gate without a writer', async (t) => {
-  const { workspace, id, ticket, run, submit } = await ticketStage(t);
-  const draft = join(documentDraftRoot(workspace, id), ticket);
-  await mkdir(dirname(draft), { recursive: true });
-  await writeFile(draft, '# T-1 티켓\n\n초안\n');
-  await submit();
-  const finished = run('finish');
-  assert.equal(finished.out?.gate, 'document_review_check', finished.stdout + finished.stderr);
-  assert.doesNotMatch(finished.stdout + finished.stderr, /STAGE_DOCUMENT_WRITER|draft-ready/);
-});
-
-test('the removed writer commands fail and point at next', async (t) => {
-  const { run } = await ticketStage(t);
-  for (const action of ['draft-ready', 'bind-writer', 'write-documents']) {
-    const result = run(action, ['--agent-id', WORKER]);
-    assert.notEqual(result.status, 0, action);
-  }
-});

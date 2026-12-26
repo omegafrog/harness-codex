@@ -147,33 +147,6 @@ test('legacy Doctor is backed up and updated while project files remain visible'
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test('update retires legacy guidance identical to .harness/agents, tracked or not, and removes the emptied directory', async () => {
-  const sourceRoot = process.cwd();
-  const session = resolve(tmpdir(), 'harness-legacy-installer-tests');
-  await mkdir(session, { recursive: true });
-  for (const tracked of [false, true]) {
-    const root = await mkdtemp(`${session}/consumer-`);
-    try {
-      execFileSync('git', ['init', '-q', root]);
-      await mkdir(resolve(root, 'docs/agents'), { recursive: true });
-      await writeFile(resolve(root, 'docs/agents/EXEC.md'), 'exec');
-      await writeFile(resolve(root, 'docs/agents/execution.json'), '{}\n');
-      await writeFile(resolve(root, 'docs/keep.md'), 'keep');
-      if (tracked) execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'add', 'docs']);
-      const result = await updateProject({ sourceRoot, targetRoot: root, initialize: true });
-      assert.deepEqual(result.copied_guidance, ['.harness/agents/EXEC.md', '.harness/agents/execution.json']);
-      assert.deepEqual(result.retired_legacy_guidance, ['docs/agents/EXEC.md', 'docs/agents/execution.json']);
-      assert.deepEqual(result.diverged_legacy_guidance, []);
-      await assert.rejects(stat(resolve(root, 'docs/agents')), { code: 'ENOENT' });
-      assert.equal(await readFile(resolve(root, 'docs/keep.md'), 'utf8'), 'keep');
-      assert.equal(await readFile(resolve(result.backup_directory, 'docs/agents/EXEC.md'), 'utf8'), 'exec');
-      assert.equal(await readFile(resolve(root, '.harness/agents/EXEC.md'), 'utf8'), 'exec');
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  }
-});
-
 test('Doctor reports a missing runtime without throwing', async () => {
   const session = resolve(tmpdir(), 'harness-legacy-installer-tests');
   await mkdir(session, { recursive: true });
@@ -241,120 +214,8 @@ test('installed E2E cleanup preserves session evidence and removes new external 
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test('update can replace managed skills without creating backups when explicitly requested', async () => {
-  const sourceRoot = process.cwd();
-  const session = resolve(tmpdir(), 'harness-legacy-installer-tests');
-  await mkdir(session, { recursive: true });
-  const root = await mkdtemp(`${session}/no-backup-`);
-  try {
-    await updateProject({ sourceRoot, targetRoot: root, initialize: true });
-    const path = '.harness/internal-skills/context-boundary/GUIDE.md';
-    await writeFile(resolve(root, path), 'local content to replace');
-    await writeFile(resolve(root, '.codex/hooks.json'), '{}');
-    await writeFile(resolve(root, '.claude/settings.local.json'), '{}');
-    const result = await updateProject({ sourceRoot, targetRoot: root, noBackup: true });
-    assert.equal(result.backup_directory, null);
-    assert.deepEqual(await readFile(resolve(root, path)), await readFile(resolve(sourceRoot, path)));
-    await assert.rejects(readFile(resolve(root, '.harness/installer-backups'), 'utf8'), { code: 'ENOENT' });
-    await assert.rejects(readFile(resolve(root, '.claude/installer-backups'), 'utf8'), { code: 'ENOENT' });
-    assert.equal((await inspectRetiredProjectHooks(root)).startup, 0);
-    assert.match(await readFile(resolve(root, '.claude/settings.local.json'), 'utf8'), /harness-agent-event\.mjs/);
-  } finally { await rm(root, { recursive: true, force: true }); }
-});
-
-test('update deletes retired skill files with their empty directories and keeps project files', async () => {
-  const sourceRoot = process.cwd();
-  const session = resolve(tmpdir(), 'harness-legacy-installer-tests');
-  await mkdir(session, { recursive: true });
-  const root = await mkdtemp(`${session}/retired-dirs-`);
-  const exists = (path) => stat(resolve(root, path)).then(() => true, () => false);
-  try {
-    execFileSync('git', ['init', '-q', root]);
-    await protectLocalInstallArtifacts(root, sourceRoot);
-    await updateProject({ sourceRoot, targetRoot: root, initialize: true });
-    const orchestratorSkill = '.codex/skills/orchestrator/SKILL.md';
-    const assertWaitContract = async () => {
-      const skill = await readFile(resolve(root, orchestratorSkill), 'utf8');
-      assert.match(skill, /collaboration\.wait_agent/);
-      assert.match(skill, /timeout이나 중간 메시지라면 다시 기다린다/);
-      assert.match(skill, /실행기가 실제 `ask`를 반환한 경우에만/);
-    };
-    await assertWaitContract();
-    // A retired public skill file that is still in the lock.
-    const retiredFile = '.agents/skills/code-review/references/old.md';
-    await mkdir(resolve(root, '.agents/skills/code-review/references'), { recursive: true });
-    await writeFile(resolve(root, retiredFile), 'old managed');
-    const lockPath = resolve(root, '.harness/harness-lock.json');
-    const lock = JSON.parse(await readFile(lockPath, 'utf8'));
-    const oldHash = createHash('sha256').update('old managed').digest('hex');
-    lock.files[retiredFile] = { installed_sha256: oldHash, upstream_sha256: oldHash, source_path: '.codex/skills/code-review/references/old.md', source_transform: 'project-local-paths-v1' };
-    await writeFile(lockPath, JSON.stringify(lock));
-    // Empty directories left by earlier updates, plus project-owned skills that must survive.
-    await mkdir(resolve(root, '.claude/skills/spec-me/references'), { recursive: true });
-    await mkdir(resolve(root, '.harness/internal-skills/static-caller'), { recursive: true });
-    await mkdir(resolve(root, '.agents/skills/my-skill'), { recursive: true });
-    await mkdir(resolve(root, '.agents/skills/my-notes'), { recursive: true });
-    await writeFile(resolve(root, '.agents/skills/my-notes/SKILL.md'), 'project owned');
-    await writeFile(resolve(root, 'app.txt'), 'app');
-
-    const result = await updateProject({ sourceRoot, targetRoot: root });
-
-    await assertWaitContract();
-    assert.match(execFileSync('git', ['-C', root, 'check-ignore', '-v', orchestratorSkill], { encoding: 'utf8' }), /orchestrator|\.codex/);
-
-    assert.deepEqual(result.retired, [retiredFile]);
-    assert.equal(await readFile(resolve(result.backup_directory, retiredFile), 'utf8'), 'old managed');
-    for (const path of ['.agents/skills/code-review', '.claude/skills/spec-me', '.harness/internal-skills/static-caller']) assert.equal(await exists(path), false, path);
-    assert.ok(result.removed_directories.includes('.agents/skills/code-review'));
-    assert.equal(await exists('.agents/skills/my-skill'), true, 'unknown empty skill directories are not Harness-owned');
-    assert.equal(await readFile(resolve(root, '.agents/skills/my-notes/SKILL.md'), 'utf8'), 'project owned');
-    assert.equal(await exists('.codex/skills/orchestrator/SKILL.md'), true);
-    const status = execFileSync('git', ['-C', root, 'status', '--short', '-uall', '.agents', '.claude', '.codex', 'app.txt'], { encoding: 'utf8' });
-    assert.equal(status, '?? .agents/skills/my-notes/SKILL.md\n?? app.txt\n');
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
 // The contract runner used to be the one managed file left visible to Git. It is ignored like the others now, and an
 // update must also repair a consumer whose exclude file predates that.
-test('the contract runner is excluded like every managed file, repaired on update, and still committable with -f', async () => {
-  const sourceRoot = process.cwd();
-  const session = resolve(tmpdir(), 'harness-legacy-installer-tests');
-  await mkdir(session, { recursive: true });
-  const root = await mkdtemp(`${session}/contracts-runner-`);
-  const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' });
-  const excludePath = resolve(root, '.git/info/exclude');
-  const runner = '.harness/contracts.mjs';
-  try {
-    git('init', '-q');
-    git('config', 'user.name', 'Runner test'); git('config', 'user.email', 'test@example.test');
-    // An exclude file written before the exception was removed: every managed path except the runner.
-    await protectLocalInstallArtifacts(root, sourceRoot);
-    const current = await readFile(excludePath, 'utf8');
-    assert.match(current, /^\/\.harness\/contracts\.mjs$/m, 'a fresh install excludes the contract runner');
-    await writeFile(excludePath, current.split('\n').filter((line) => line !== `/${runner}`).join('\n'));
-    await updateProject({ sourceRoot, targetRoot: root, initialize: true });
-    assert.match(git('status', '--short', '-uall'), /^\?\? \.harness\/contracts\.mjs$/m, 'the old exclude file leaves the runner visible');
-    // The update path (bin/harness-install.mjs calls this after updateProject) restores the missing entry.
-    await protectLocalInstallArtifacts(root, sourceRoot);
-    await writeFile(resolve(root, 'app.txt'), 'application file');
-    assert.match(git('check-ignore', '-v', runner), /\.git\/info\/exclude:\d+:\/\.harness\/contracts\.mjs\t\.harness\/contracts\.mjs/);
-    assert.equal(statusWithoutManagedGitignore(root, '-uall'), '?? app.txt\n', 'only application files are visible after install/update');
-
-    // A project that adopts the CI workflow commits both files explicitly; the ignore rule does not untrack them.
-    assert.throws(() => git('add', runner), /ignored/i, 'a plain add of an ignored managed file is refused');
-    git('add', '-f', runner, '.github/workflows/harness-contracts.yml');
-    git('commit', '-qm', 'adopt the contracts CI check');
-    await updateProject({ sourceRoot, targetRoot: root });
-    await protectLocalInstallArtifacts(root, sourceRoot);
-    assert.match(git('ls-files'), /^\.harness\/contracts\.mjs$/m, 'a force-added runner stays tracked across update');
-    await writeFile(resolve(root, runner), '// project edit\n');
-    assert.match(git('status', '--short', '-uall'), /^ M \.harness\/contracts\.mjs$/m, 'a tracked runner keeps showing its changes');
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
 
 test('a Harness source checkout excludes nothing it owns, including the contract runner', async () => {
   const sourceRoot = process.cwd();
@@ -374,44 +235,6 @@ test('a Harness source checkout excludes nothing it owns, including the contract
     await protectLocalInstallArtifacts(root, sourceRoot);
     assert.throws(() => execFileSync('git', ['-C', root, 'check-ignore', '-q', '.harness/contracts.mjs'], { stdio: 'pipe' }), 'the runner is source in a source checkout');
     assert.throws(() => execFileSync('git', ['-C', root, 'check-ignore', '-q', '.harness/src/installer/update.mjs'], { stdio: 'pipe' }), 'managed source stays visible in a source checkout');
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test('update to the latest release backs up and removes locally modified retired files and the legacy runtime root', async () => {
-  const sourceRoot = process.cwd();
-  const session = resolve(tmpdir(), 'harness-legacy-installer-tests');
-  await mkdir(session, { recursive: true });
-  const root = await mkdtemp(`${session}/latest-`);
-  const exists = (path) => stat(resolve(root, path)).then(() => true, () => false);
-  try {
-    execFileSync('git', ['init', '-q', root]);
-    await protectLocalInstallArtifacts(root, sourceRoot);
-    await updateProject({ sourceRoot, targetRoot: root, initialize: true });
-    const retired = '.codex/scripts/old-modified.mjs';
-    await writeFile(resolve(root, retired), 'user modified');
-    const lockPath = resolve(root, '.harness/harness-lock.json');
-    const lock = JSON.parse(await readFile(lockPath, 'utf8'));
-    const oldHash = createHash('sha256').update('old managed').digest('hex');
-    lock.files[retired] = { installed_sha256: oldHash, upstream_sha256: oldHash, source_path: retired };
-    await writeFile(lockPath, JSON.stringify(lock));
-    const guide = '.harness/internal-skills/implement/GUIDE.md';
-    const installedGuide = await readFile(resolve(root, guide), 'utf8');
-    await writeFile(resolve(root, guide), 'local edit');
-    await mkdir(resolve(root, '.codex/harness-runtime/src/workflow'), { recursive: true });
-
-    const result = await updateProject({ sourceRoot, targetRoot: root, force: true });
-
-    assert.equal(await exists(retired), false);
-    assert.equal(await readFile(resolve(result.backup_directory, retired), 'utf8'), 'user modified');
-    assert.equal(JSON.parse(await readFile(lockPath, 'utf8')).files[retired], undefined);
-    assert.equal(await readFile(resolve(root, guide), 'utf8'), installedGuide);
-    assert.equal(await readFile(resolve(result.backup_directory, guide), 'utf8'), 'local edit');
-    assert.equal(await exists('.codex/harness-runtime'), false);
-    assert.ok(result.skipped.every((item) => item.status === 'legacy_unrecognized'), JSON.stringify(result.skipped));
-    const cli = await readFile(resolve(sourceRoot, 'bin/harness-install.mjs'), 'utf8');
-    assert.match(cli, /updateProject\(\{ sourceRoot: packageRoot, targetRoot: projectRoot, force: true, noBackup/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

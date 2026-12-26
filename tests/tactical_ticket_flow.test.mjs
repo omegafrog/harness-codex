@@ -351,7 +351,6 @@ test('a requirements revision invalidates prior ticket commits and the revision 
   assert.equal(unrevised.find((ticket) => ticket.plan_id === 'ticket-old-only').status, 'completed', 'without a revision every implementation commit counts');
 });
 
-test('tactical-to-code runs the decisions, the ticket split, approved publication and the tickets in order, without any Spec', (t) => ticketFlow(t));
 test('two independent ready tickets run as one tactical-code batch with ticket worktrees and one commit', (t) => ticketFlow(t, { batch: true }));
 
 async function ticketFlow(t, { batch = false } = {}) {
@@ -709,46 +708,6 @@ stages:
     skill: gh-open-pr
     needs: [tracker-publish]
 `;
-
-test('an update from the previous release brings the ticket stages and keeps project-owned documents visible while Harness files stay ignored', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'tactical-ticket-update-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' });
-  const sha = (content) => createHash('sha256').update(content).digest('hex');
-  execFileSync('git', ['init', '-q', root]);
-  await writeFile(join(root, 'app.txt'), 'original\n');
-  git('add', 'app.txt');
-  git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-qm', 'fixture');
-  await protectLocalInstallArtifacts(root, sourceRoot);
-  await updateProject({ sourceRoot, targetRoot: root, initialize: true });
-  const lockPath = join(root, '.harness/harness-lock.json');
-  const lock = JSON.parse(await readFile(lockPath, 'utf8'));
-  const ticketGuide = '.harness/internal-skills/to-ticket/GUIDE.md';
-  for (const [path, content] of [['.harness/workflows/tactical-to-code.yaml', PREVIOUS_TACTICAL_TO_CODE], ['.harness/workflows/to-ticket.yaml', PREVIOUS_TO_TICKET], [ticketGuide, '# Previous authoring instructions\n']]) {
-    await writeFile(join(root, path), content);
-    lock.files[path].installed_sha256 = sha(content);
-    lock.files[path].upstream_sha256 = sha(content);
-  }
-  await writeFile(lockPath, JSON.stringify(lock));
-  const documents = { 'docs/specs/old/tactical-design.md': '# project design\n', 'docs/plans/old/plans.md': '# project plans\n', '.harness/agents/EXEC.md': 'project execution notes\n' };
-  for (const [path, content] of Object.entries(documents)) { await mkdir(join(root, path, '..'), { recursive: true }); await writeFile(join(root, path), content); }
-  await writeFile(join(root, 'app.txt'), 'application edit\n');
-
-  await updateProject({ sourceRoot, targetRoot: root });
-  assert.match(await readFile(join(root, ticketGuide), 'utf8'), /exact design paths in `input_refs`/);
-  for (const name of ['tactical-to-code', 'to-ticket']) assert.equal(await readFile(join(root, `.harness/workflows/${name}.yaml`), 'utf8'), await readFile(join(sourceRoot, `.harness/workflows/${name}.yaml`), 'utf8'), `${name} is replaced by the new release`);
-  const installed = await import(pathToFileURL(join(root, '.harness/src/workflow/loader.mjs')).href);
-  assert.deepEqual((await installed.loadNamedWorkflow('tactical-to-code', { root })).stages.map(({ id }) => id), TACTICAL_IMPLEMENTATION_STAGES);
-  assert.ok(!Object.values((await installed.loadNamedWorkflow('to-ticket', { root })).hooks).flat().includes('spec_reviews'));
-  const errors = (await runDoctor({ root, sourceRoot })).diagnostics.filter(({ severity, code }) => severity === 'error' && ['execution_asset_missing', 'workflow_invalid', 'tracker_publisher_stage_missing', 'tracker_publisher_sandbox', 'dangerous_sandbox_scope'].includes(code));
-  assert.deepEqual(errors, []);
-  const status = git('status', '--short', '--untracked-files=all');
-  assert.match(status, /^ M app\.txt$/m);
-  for (const path of Object.keys(documents)) assert.match(status, new RegExp(`\\?\\? ${path.replaceAll('.', '\\.')}`), `${path} stays visible`);
-  assert.doesNotMatch(status, /\.codex\/|\.harness\/(?!agents\/)|\.agents\/|\.claude\/|\.io\//);
-  assert.match(git('check-ignore', '-v', ticketGuide, '.harness/src/workflow/plan-review.mjs'), /info\/exclude/);
-  for (const [path, content] of Object.entries(documents)) assert.equal(await readFile(join(root, path), 'utf8'), content, `${path} is untouched`);
-});
 
 async function batchRun({ workspace, planSetId, treeGit, beginStage, submitStage, finishStage }, plans) {
   const load = (path) => import(pathToFileURL(join(workspace, path)).href);

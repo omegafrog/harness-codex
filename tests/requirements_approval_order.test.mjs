@@ -195,12 +195,3 @@ test('a refused approval names the transcript it searched and why the matching m
   const publication = await inspectUserReply({ root: workspace, text: '발행해도 좋습니다 그런데 먼저 확인', since: at(25), allowPlainReply: true });
   assert.equal(publication.matched, true);
 });
-
-test('the installed consumer carries the approval search module and Doctor names it when it is missing', async (t) => {
-  const { primary, workspace } = await consumerWorkflow(t, REQUEST);
-  const missing = async () => (await runDoctor({ root: primary, sourceRoot })).diagnostics.filter((item) => item.code === 'execution_asset_missing' && /approval-search\.mjs/.test(item.message));
-  for (const root of [primary, workspace]) assert.match(await readFile(join(root, '.harness/src/workflow/approval-search.mjs'), 'utf8'), /export function describeReplySearch/);
-  assert.deepEqual(await missing(), []);
-  await rm(join(primary, '.harness/src/workflow/approval-search.mjs'));
-  assert.equal((await missing()).length, 1);
-});

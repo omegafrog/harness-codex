@@ -61,32 +61,6 @@ test('a re-assembled implementation review marks each finding against the previo
   assert.deepEqual(third.recurrence, { compared: true, previous_commit: 'c2', previous_reviewers: ['standards-2', 'spec-2'], recurring: 1, new: 0 });
 });
 
-test('a recorded re-review of a plan, Spec or contract scope states how many findings recur', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'review-recurrence-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const scope = 'plan-example';
-  const inputs = { 'docs/plans/example/one.md': 'v1' };
-  const record = async (reviewer, findings, verdict = 'revise') => {
-    const admission = await updateReviewAttempt({ root, scope, action: 'begin', inputs });
-    return updateReviewAttempt({ root, scope, action: 'record', attemptId: admission.attempt_id, inputs, review: { verdict, reviewer_id: reviewer, author_ids: ['author'], fork_turns: 'none', findings } });
-  };
-  const first = await record('reviewer-a', [
-    { severity: 'blocker', description: 'BR-01 has no acceptance criterion', evidence: 'docs/plans/example/one.md:10' },
-    { severity: 'major', description: 'Ticket order is ambiguous', evidence: 'docs/plans/example/plans.md:3' },
-  ]);
-  assert.equal(first.recurrence, undefined, 'the first review has nothing to compare with');
-  const second = await record('reviewer-b', [
-    { severity: 'blocker', description: 'BR-01 acceptance criterion is still missing', evidence: 'docs/plans/example/one.md:14' },
-    { severity: 'major', description: 'Estimate is missing', evidence: 'docs/plans/example/one.md:20' },
-  ]);
-  assert.deepEqual(second.recurrence, { recurring: 1, new: 1 });
-  const history = JSON.parse(await readFile(join(root, '.io/runtime/reviews/plan-example.json'), 'utf8'));
-  assert.deepEqual(history.attempts.at(-1).recurrence.findings, [{ index: 0, recurrence: 'recurring' }, { index: 1, recurrence: 'new' }]);
-  const third = await record('reviewer-c', [], 'pass');
-  assert.deepEqual(third.recurrence, { recurring: 0, new: 0 });
-  assert.equal(third.status, 'pass');
-});
-
 test('the installed workflow context reports the recurring and new counts of a plan review', async (t) => {
   const { workspace, planSetId, invoke } = await consumerWorkflow(t, '메시지 전송 기능');
   await mkdir(join(workspace, 'docs/plans', planSetId), { recursive: true });

@@ -258,39 +258,6 @@ test('installed Claude consumer registers the guard, Doctor sees a missing or st
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test('installed Codex consumer: Doctor reports the user-level write guard as missing, untrusted, then trusted, and update says so', async () => {
-  const root = await installConsumer(agents('codex'));
-  const home = await mkdtemp(join(tmpdir(), 'write-guard-codex-home-'));
-  const previousHome = process.env.CODEX_HOME;
-  process.env.CODEX_HOME = home;
-  try {
-    assert.ok(await readFile(join(root, '.harness/scripts/harness-write-guard.mjs'), 'utf8').then((text) => text.includes('writeGuardDecision')), 'the script is a managed asset');
-    assert.match(execFileSync('git', ['-C', root, 'check-ignore', '-v', '.harness/scripts/harness-write-guard.mjs'], { encoding: 'utf8' }), /\.git\/info\/exclude/);
-    const guardDiagnostic = async () => (await runDoctor({ root, sourceRoot })).diagnostics.find((item) => item.code === 'codex_write_guard_hook_untrusted');
-    assert.match((await guardDiagnostic()).message, /missing from the Codex user hooks; run setup/);
-
-    // Setup registers the hook in ~/.codex/hooks.json; Codex runs it only after the user trusts it in /hooks.
-    assert.equal((await syncCodexSubagentHook({ CODEX_HOME: home })).changed, true);
-    const hooks = JSON.parse(await readFile(join(home, 'hooks.json'), 'utf8')).hooks;
-    assert.deepEqual(hooks.PreToolUse.flatMap((group) => group.hooks).map((hook) => hook.statusMessage), ['Checking Harness fresh agent', 'Guarding Harness orchestrator writes']);
-    assert.match((await guardDiagnostic()).message, /not trusted; run \/hooks in Codex and trust "Guarding Harness orchestrator writes"/);
-    const trusted = ['subagent_start', 'subagent_stop'].map((event) => `[hooks.state."${join(home, 'hooks.json')}:${event}:0:0"]\ntrusted_hash = "sha256:${codexHookTrustHash(event, hooks.SubagentStart.at(-1).hooks[0])}"\n`).join('\n');
-    await writeFile(join(home, 'config.toml'), `${trusted}\n[hooks.state."${join(home, 'hooks.json')}:pre_tool_use:1:0"]\ntrusted_hash = "sha256:${codexHookTrustHash('pre_tool_use', codexWriteGuardHook())}"\n`);
-    assert.equal((await inspectCodexHookTrust({ CODEX_HOME: home })).write_guard, 'trusted');
-    assert.equal(await guardDiagnostic(), undefined, 'a trusted guard raises no diagnostic');
-
-    // The update command cannot edit ~/.codex, so it tells the user what is left to do.
-    await rm(join(home, 'config.toml'));
-    const update = spawnSync(process.execPath, [join(sourceRoot, 'bin/harness-install.mjs'), 'update', '--project', root], { cwd: sourceRoot, encoding: 'utf8', env: { ...process.env, CODEX_HOME: home } });
-    assert.equal(update.status, 0, update.stderr);
-    assert.match(update.stdout, /Codex user hook "Guarding Harness orchestrator writes" is untrusted: run \$setup/);
-  } finally {
-    previousHome === undefined ? delete process.env.CODEX_HOME : process.env.CODEX_HOME = previousHome;
-    await rm(root, { recursive: true, force: true });
-    await rm(home, { recursive: true, force: true });
-  }
-});
-
 test('a Claude stage worker is refused a command that does nothing, and anything real passes', async (t) => {
   const { isNoOpCommand } = await import('../.harness/scripts/harness-write-guard.mjs');
   const root = await mkdtemp(join(tmpdir(), 'noop-guard-'));

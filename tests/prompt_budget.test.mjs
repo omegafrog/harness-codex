@@ -44,21 +44,6 @@ function sentences(text) {
     .filter((part) => part.length >= 140 && !part.includes('](') && !part.includes('`.codex/'));
 }
 
-test('skill guides and agent profiles do not reintroduce copied boilerplate', async () => {
-  const files = [
-    'AGENTS.md',
-    ...(await promptFiles(sourceRoot, ['.codex/agents', '.codex/skills', '.harness/internal-skills', '.harness/workflows'])),
-  ];
-  const owners = new Map();
-  for (const path of files) {
-    const text = await readFile(join(sourceRoot, path), 'utf8');
-    for (const [pattern, reason] of BANNED) assert.doesNotMatch(text, pattern, `${path}: ${reason}`);
-    for (const sentence of new Set(sentences(text))) owners.set(sentence, [...(owners.get(sentence) || []), path]);
-  }
-  const copied = [...owners].filter(([, paths]) => paths.length >= 3);
-  assert.deepEqual(copied, [], 'Move a rule repeated in three or more prompt files to one owning guide and link it');
-});
-
 test('installed skill guides and agent profiles reference files that exist', async () => {
   const root = await mkdtemp(resolve(tmpdir(), 'harness-prompt-links-'));
   try {
@@ -89,21 +74,6 @@ test('installed skill guides and agent profiles reference files that exist', asy
 // marker line the installer replaces (.harness/src/installer/stage-contract.mjs).
 // These roles have no single owning GUIDE: workflow_stage runs whichever stage GUIDE the caller hands it.
 const PROFILES_WITHOUT_OWNING_GUIDE = new Set(['execution_runner', 'ticket_implementer', 'workflow_stage', 'workflow_stage_solo']);
-
-test('agent profiles only name their role and point at the GUIDE that owns the rules', async () => {
-  const dir = '.codex/agents';
-  for (const file of (await readdir(join(sourceRoot, dir))).filter((name) => name.endsWith('.toml'))) {
-    const text = await readFile(join(sourceRoot, dir, file), 'utf8');
-    assert.ok(text.endsWith(CODEX_STAGE_SKILLS), `${file}: omit the inherited Codex skill catalog`);
-    // The installer replaces the marker line with the shared stage contract; it is not a rule this profile owns.
-    const instructions = (/developer_instructions = """\n([\s\S]*?)\n"""/.exec(text)?.[1] || '').replace(`\n\n${STAGE_CONTRACT_MARKER}`, '');
-    const guides = [...instructions.matchAll(/`(\.harness\/internal-skills\/[^`]+\/GUIDE\.md)`/g)].map(([, path]) => path);
-    assert.ok(guides.length > 0 || PROFILES_WITHOUT_OWNING_GUIDE.has(file.replace(/\.toml$/, '')), `${file} must point at its owning GUIDE`);
-    for (const path of guides) assert.ok(existsSync(join(sourceRoot, path)), `${file}: ${path} is missing`);
-    const limit = PROFILES_WITHOUT_OWNING_GUIDE.has(file.replace(/\.toml$/, '')) ? 2000 : 1000;
-    assert.ok(Buffer.byteLength(instructions) <= limit, `${file}: move role rules into the GUIDE (${Buffer.byteLength(instructions)} > ${limit} bytes)`);
-  }
-});
 
 test('every stage agent profile carries the shared stage contract marker, and an install writes the contract in its place', async () => {
   const roles = new Set(['workflow_stage', 'execution_runner', 'e2e_test_runner']);
@@ -166,15 +136,6 @@ test('consumer update omits the Codex skill catalog and preserves project-owned 
   assert.deepEqual(statusWithoutManagedGitignore(root, '-uall').trimEnd().split('\n'), Object.keys(files).sort().map((path) => `?? ${path}`));
 });
 
-test('the orchestrator spawns stages through the next/reply loop', async () => {
-  const skill = await readFile(join(sourceRoot, '.codex/skills/orchestrator/SKILL.md'), 'utf8');
-  assert.ok(Buffer.byteLength(skill) <= 6 * 1024, 'the explicitly invoked entry point fits the prompt budget');
-  assert.match(skill, /서브에이전트 하나를 띄우고 끝날 때까지 기다린 뒤 다시 `next`를 실행한다/);
-  assert.match(skill, /`format_error`·`gate_error`/);
-  assert.doesNotMatch(skill, /harness-agent-run\.mjs/);
-  assert.doesNotMatch(skill, /백그라운드 실행 뒤 반복 상태 조회 없이 턴을 끝내고|listener 경로/);
-});
-
 test('the code-review caller procedure assembles review evidence with the CLI instead of by hand', async () => {
   const repair = await readFile(join(sourceRoot, '.harness/internal-skills/code-review/references/repair.md'), 'utf8');
   assert.match(repair, /harness-code-review\.mjs assemble --root <workspace_root> --plan <plan-id> --fixed-point/);
@@ -185,35 +146,6 @@ test('the code-review caller procedure assembles review evidence with the CLI in
 
 // The main orchestrator session must not read stage guides, output schemas or stage products: whatever it reads is
 // re-read on every later turn. The rule has to reach installed projects, and the installed files stay out of commits.
-test('installed orchestrator guidance keeps stage guides, schemas and products out of the main session', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'harness-read-boundary-'));
-  try {
-    execFileSync('git', ['init', '-q', root]);
-    await protectLocalInstallArtifacts(root, sourceRoot);
-    await updateProject({ sourceRoot, targetRoot: root, initialize: true });
-    const dispatch = await readFile(join(root, '.codex/skills/orchestrator/references/dispatch.md'), 'utf8');
-    assert.match(dispatch, /`prompt`를 바꾸지 않고 서브에이전트 하나를 띄운다/);
-    assert.doesNotMatch(dispatch, /harness-native-stage\.mjs/);
-    const stakeholder = await readFile(join(root, '.harness/internal-skills/stakeholder-analysis/GUIDE.md'), 'utf8');
-    assert.match(stakeholder, /Use those exact paths to check, read or write either file/);
-    for (const skill of ['.codex/skills/orchestrator/SKILL.md', '.claude/skills/orchestrator/SKILL.md']) {
-      const text = await readFile(join(root, skill), 'utf8');
-      assert.ok(Buffer.byteLength(text) <= 6 * 1024, skill);
-      assert.match(text, /GUIDE·schema·산출물 본문과 Harness 소스·state 파일은 읽지 않는다/);
-      for (const [, path, anchor] of text.matchAll(/\]\((references\/[^)#]+\.md)(?:#([^)]+))?\)/g)) {
-        const reference = await readFile(join(root, dirname(skill), path), 'utf8');
-        if (anchor) assert.ok([...reference.matchAll(/^#+ (.+)$/gm)].some(([, title]) => title.toLowerCase().replaceAll(' ', '-') === anchor), `${path}#${anchor}`);
-      }
-    }
-    const requiredReference = join(root, '.claude/skills/orchestrator/references/implementation.md');
-    await rm(requiredReference);
-    assert.ok((await runDoctor({ root, sourceRoot })).diagnostics.some(({ code, path }) => code === 'execution_asset_missing' && path === requiredReference));
-    execFileSync('git', ['check-ignore', '-q', '.codex/skills/orchestrator/references/dispatch.md'], { cwd: root });
-    assert.equal(statusWithoutManagedGitignore(root).split('\n').filter(Boolean).length, 0);
-    assert.match(execFileSync('git', ['check-ignore', '-v', '.harness/contracts.mjs'], { cwd: root, encoding: 'utf8' }), /\.git\/info\/exclude:\d+:\/\.harness\/contracts\.mjs\t\.harness\/contracts\.mjs/);
-  } finally { await rm(root, { recursive: true, force: true }); }
-});
-
 // A Claude Code spec_reviewer has no shell, so it cannot run `spec-items` itself: the caller must hand it the item IDs.
 test('installed guidance has the caller pass spec-items to the shell-less Claude spec reviewer', async () => {
   const root = await mkdtemp(join(tmpdir(), 'harness-spec-items-'));

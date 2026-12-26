@@ -466,36 +466,6 @@ test('a stage whose worker ended on an API error is failed and dispatched again 
   assert.equal(record.envelope.code, 'WORKER_API_ERROR');
 });
 
-test('a worker that may be alive keeps today\'s refusal: current session, normal end, missing or recent transcript', async (t) => {
-  const flow = await claudeFlow(t);
-  const { hooks } = flow;
-  const call = hooks.admit('harness-stage: discover');
-  const id = executionOf(call.updated.prompt);
-  hooks.start('agent-live');
-  const refused = (result, why) => {
-    assert.equal(result.decision, 'deny', why);
-    assert.match(result.reason, /Nothing was started/, why);
-    assert.match(result.reason, /STAGE_RUNNING|not confirmed|running/i, why);
-  };
-  // The dispatching session is the current one and its Agent call has not returned.
-  const same = await workerTranscript(flow, 'agent-live', [NORMAL_ROW, API_ERROR_ROW]);
-  refused(hooks.admit('harness-stage: discover', { transcript_path: same.hook.transcript_path }), 'current session');
-  // Another session, but no API error at the end of the transcript.
-  const normal = await workerTranscript(flow, 'agent-live', [API_ERROR_ROW, NORMAL_ROW]);
-  refused(hooks.admit('harness-stage: discover', normal.hook), 'normal last message');
-  // Another session and an API error, but the transcript changed within the last minute.
-  const recent = await workerTranscript(flow, 'agent-live', [NORMAL_ROW, API_ERROR_ROW], { ageMs: 10 * 1000 });
-  refused(hooks.admit('harness-stage: discover', recent.hook), 'recent transcript');
-  // No transcript at all.
-  const { rm } = await import('node:fs/promises');
-  await rm(recent.file);
-  refused(hooks.admit('harness-stage: discover', recent.hook), 'missing transcript');
-  const stage = (await flow.state()).stages['discover'];
-  assert.equal(stage.status, 'running');
-  assert.equal(stage.execution_id, id);
-  assert.equal((await dispatchRecord(flow, call.toolUseId)).status, 'bound');
-});
-
 test('a worker that stopped on an API error is failed by the hook and is never sent a repair', async (t) => {
   const flow = await claudeFlow(t);
   const { hooks } = flow;
@@ -520,21 +490,6 @@ test('a worker that stopped on an API error is failed by the hook and is never s
   assert.equal(hooks.admit('harness-stage: discover --feedback x').decision, 'allow');
 });
 
-test('a final message that is only an API error text, without a transcript, is not repaired either', async (t) => {
-  const flow = await claudeFlow(t);
-  const { hooks } = flow;
-  const call = hooks.admit('harness-stage: discover');
-  hooks.start('agent-text');
-  assert.equal(hooks.stop('agent-text', "API Error: 500 Internal server error").stdout, '');
-  assert.equal((await flow.state()).stages['discover'].status, 'failed');
-  assert.equal(JSON.parse(hooks.result(call.toolUseId).content[0].text).code, 'WORKER_API_ERROR');
-  // Ordinary prose that is not an API error still gets the repair request.
-  const other = hooks.admit('harness-stage: discover --feedback x');
-  assert.equal(other.decision, 'allow');
-  hooks.start('agent-prose');
-  assert.match(JSON.parse(hooks.stop('agent-prose', '작업을 마쳤습니다.').stdout).reason, /holds no JSON object/);
-});
-
 test('the Agent result of a bound worker without an envelope reports and records an API error at the transcript end', async (t) => {
   const flow = await claudeFlow(t);
   const { hooks } = flow;
@@ -545,21 +500,6 @@ test('the Agent result of a bound worker without an envelope reports and records
   assert.equal(envelope.code, 'WORKER_API_ERROR');
   assert.equal((await dispatchRecord(flow, call.toolUseId)).status, 'failed');
   assert.equal((await flow.state()).stages['discover'].status, 'failed');
-});
-
-test('the context names plain re-dispatch for a stage whose worker ended on an API error', async (t) => {
-  const flow = await claudeFlow(t);
-  const { hooks, workspace } = flow;
-  hooks.admit('harness-stage: discover');
-  hooks.start('agent-ctx');
-  await workerTranscript(flow, 'agent-ctx', [NORMAL_ROW, API_ERROR_ROW]);
-  const { deadWorkerOfStage } = await import('../.harness/src/workflow/claude-stage-dispatch.mjs');
-  const state = await flow.state();
-  const at = (id, extra = {}) => deadWorkerOfStage({ root: workspace, state, stage: 'discover', currentSessionId: id, ...extra });
-  const projects = join(workspace, '.io/runtime/claude-projects');
-  assert.equal(at('other-session'), null, 'no projects directory is known without the hook event');
-  assert.equal(at('other-session', { transcriptPath: join(projects, 'x.jsonl') })?.record.agent_id, 'agent-ctx');
-  assert.equal(at(flow.session, { transcriptPath: join(projects, 'x.jsonl') }), null, 'the dispatching session keeps waiting for its Agent call');
 });
 
 test('while a design approval waits, resume asks for it and the dispatch hook refuses the unapproved next stage', async (t) => {

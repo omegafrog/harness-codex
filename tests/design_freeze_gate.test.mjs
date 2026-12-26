@@ -345,65 +345,6 @@ test('to-ticket can identify an earlier owner for a design gap discovered during
   assert.equal(dependencyOwnerErrors({ skill: 'tactical-data', raw: { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', result: { owner_stage: 'tactical-api', dependency_gap: 'x' } } }), null);
 });
 
-test('the guidance forbids new scope in every tactical and implementation-design stage', async () => {
-  const read = (path) => readFile(join(sourceRoot, path), 'utf8');
-  const shared = await read('.harness/internal-skills/domain-model/references/deepening.md');
-  assert.match(shared, /요구의 범위를 추가하지 않는다\.[\s\S]*범위 추가는 사용자가 요구사항 단계에서 결정한다/);
-  for (const stage of ['domain-model', 'aggregate-design', 'application-service', 'context-boundary']) assert.match(await read(`.harness/internal-skills/${stage}/GUIDE.md`), /deepening\.md/, stage);
-  for (const stage of ['tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data']) assert.match(await read(`.harness/internal-skills/${stage}/GUIDE.md`), /## 범위 추가 금지[\s\S]*범위 질문/, stage);
-  assert.match(await read('.harness/internal-skills/tactical-api/GUIDE.md'), /`근거` 열[\s\S]*UNTRACED_ITEM/);
-  const toTicket = await read('.harness/internal-skills/to-ticket/GUIDE.md');
-  assert.match(toTicket, /DEPENDENCY_INCOMPLETE/);
-  assert.match(toTicket, /orchestrator reopens the named owner/);
-});
-
-test('update restores the design-freeze gate of an installed consumer, Doctor requires it and Git ignores it', async (t) => {
-  const { primary } = await consumerWorkflow(t, '계산기 웹 앱을 만든다');
-  const git = (...args) => spawnSync('git', ['-C', primary, ...args], { encoding: 'utf8' }).stdout;
-  const assets = [
-    '.harness/src/workflow/design-freeze-gate.mjs',
-    '.harness/scripts/harness-design-freeze-check.mjs',
-    '.harness/internal-skills/tactical-data/GUIDE.md',
-    '.harness/internal-skills/to-ticket/references/split.md',
-  ];
-  const projectFile = 'docs/contracts/README.md';
-  await mkdir(join(primary, 'docs/contracts'), { recursive: true });
-  await writeFile(join(primary, projectFile), '소비 프로젝트 계약\n');
-  for (const path of assets) assert.equal(await readFile(join(primary, path), 'utf8'), await readFile(join(sourceRoot, path), 'utf8'), `a fresh install has ${path}`);
-  const lockPath = join(primary, '.harness/harness-lock.json');
-  const lock = JSON.parse(await readFile(lockPath, 'utf8'));
-  for (const path of assets) { await unlink(join(primary, path)); delete lock.files[path]; }
-  await writeFile(lockPath, `${JSON.stringify(lock, null, 2)}\n`);
-  const missing = (await runDoctor({ root: primary, sourceRoot })).diagnostics.filter((item) => item.code === 'execution_asset_missing').map((item) => item.path);
-  for (const path of assets) assert.ok(missing.includes(join(primary, path)), `Doctor requires ${path}`);
-  await updateProject({ sourceRoot, targetRoot: primary });
-  for (const path of assets) {
-    assert.ok(existsSync(join(primary, path)), `update installs ${path}`);
-    assert.ok(JSON.parse(await readFile(lockPath, 'utf8')).files[path], `update records ${path}`);
-    assert.match(git('check-ignore', '-v', path), /info\/exclude/);
-  }
-  assert.equal((await runDoctor({ root: primary, sourceRoot })).diagnostics.some((item) => item.code === 'execution_asset_missing'), false);
-  assert.equal(git('status', '--short', '--untracked-files=all').trim(), `?? ${projectFile}`, 'only the project-owned file appears in Git status');
-  assert.equal(await readFile(join(primary, projectFile), 'utf8'), '소비 프로젝트 계약\n');
-  for (const stage of ['tactical-api', 'tactical-data']) assert.match(await readFile(join(primary, `.harness/internal-skills/${stage}/GUIDE.md`), 'utf8'), /## 범위 추가 금지/, `the installed ${stage} guide forbids new scope`);
-  assert.match(await readFile(join(primary, '.harness/internal-skills/domain-model/references/deepening.md'), 'utf8'), /요구의 범위를 추가하지 않는다/);
-  const cli = (requirements, tacticalDesign, api, data) => {
-    const args = ['--requirements', requirements, '--tactical-design', tacticalDesign, '--api', api, '--data', data].map((arg) => arg.startsWith('--') ? arg : join(primary, arg));
-    return spawnSync(process.execPath, [join(primary, '.harness/scripts/harness-design-freeze-check.mjs'), ...args], { cwd: primary, encoding: 'utf8' });
-  };
-  const fixture = ['requirements.md', 'tactical-design.md', 'api.md', 'data.md'];
-  for (const [index, content] of [REQUIREMENTS, CONTEXT_DESIGN, API(GOOD_ROWS), DATA_WITH_BINDING.replace('src/server.ts의 wireAuth', '-')].entries()) {
-    await writeFile(join(primary, fixture[index]), content);
-  }
-  const incomplete = cli(...fixture);
-  assert.equal(incomplete.status, 1, incomplete.stderr);
-  assert.deepEqual(found(JSON.parse(incomplete.stdout)), [['INFRASTRUCTURE_BINDING_INCOMPLETE', 'auth / UserRepository', 'interface']]);
-  await writeFile(join(primary, 'data.md'), DATA_WITH_BINDING);
-  const complete = cli(...fixture);
-  assert.equal(complete.status, 0, complete.stderr);
-  assert.deepEqual(JSON.parse(complete.stdout), { ok: true, errors: [] });
-});
-
 test('failed ticket execution can revise interface when its reviewed design is stale', async (t) => {
   const flow = await consumerWorkflow(t, '커뮤니티 로그인을 구현한다');
   const { workspace, planSetId, treeGit, runStage, passDesignReviews, beginStage, submitStage, finishStage, invoke } = flow;

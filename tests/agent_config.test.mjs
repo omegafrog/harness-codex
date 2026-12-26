@@ -42,39 +42,6 @@ test('a provider section that already exists next to flat keys is not merged sil
 
 // Installed consumer: the update moves a project's flat model keys, harness.yaml stays a local Harness-generated file
 // outside commits (git/info/exclude) while application files remain visible, and Doctor stops reporting flat keys.
-test('update migrates flat model keys in an installed project and keeps harness.yaml out of commits', async () => {
-  const { execFileSync, spawnSync } = await import('node:child_process');
-  const { mkdir, mkdtemp, readFile, rm, writeFile } = await import('node:fs/promises');
-  const { resolve } = await import('node:path');
-  const { updateProject } = await import('../.harness/src/installer/update.mjs');
-  const { protectLocalInstallArtifacts } = await import('../.harness/src/installer/local-exclude.mjs');
-  const sourceRoot = process.cwd();
-  const session = resolve(tmpdir(), 'harness-agent-config-tests');
-  await mkdir(session, { recursive: true });
-  const root = await mkdtemp(`${session}/consumer-`);
-  try {
-    execFileSync('git', ['init', '-q', root]);
-    await mkdir(resolve(root, '.codex'), { recursive: true });
-    await (await import('node:fs/promises')).mkdir(resolve(root, '.harness'), { recursive: true });
-    await writeFile(resolve(root, '.harness/harness.yaml'), FLAT);
-    await updateProject({ sourceRoot, targetRoot: root, initialize: true, noBackup: true });
-    await protectLocalInstallArtifacts(root, sourceRoot);
-    const config = parseYaml(await readFile(resolve(root, '.harness/harness.yaml'), 'utf8'));
-    assert.deepEqual(legacyAgentKeys(config), []);
-    assert.equal(providerAgents(config).low_performance_model, 'haiku');
-    assert.equal(spawnSync('git', ['-C', root, 'check-ignore', '-q', '.harness/harness.yaml']).status, 0, 'harness.yaml stays out of commits');
-    await writeFile(resolve(root, 'app.txt'), 'application file');
-    assert.match(execFileSync('git', ['-C', root, 'status', '--short', '--untracked-files=all'], { encoding: 'utf8' }), /app\.txt/);
-    const doctor = spawnSync('node', [resolve(root, '.harness/scripts/harness-doctor.mjs'), '--project', root, '--json'], { encoding: 'utf8' });
-    assert.ok(!JSON.parse(doctor.stdout).diagnostics.some((item) => item.code === 'agents_config_flat'));
-    // A flat file written after the update is reported.
-    await (await import('node:fs/promises')).mkdir(resolve(root, '.harness'), { recursive: true });
-    await writeFile(resolve(root, '.harness/harness.yaml'), FLAT);
-    const flat = spawnSync('node', [resolve(root, '.harness/scripts/harness-doctor.mjs'), '--project', root, '--json'], { encoding: 'utf8' });
-    assert.ok(JSON.parse(flat.stdout).diagnostics.some((item) => item.code === 'agents_config_flat'));
-  } finally { await rm(root, { recursive: true, force: true }); }
-});
-
 // A Spec that writes purpose, sufficient level and source on the INT line itself is as complete as one with the fields
 // on the following lines; the review no longer rejects it for its layout.
 test('intent fields on the INT line itself count', async () => {

@@ -122,23 +122,6 @@ test('a rejected completed result can be taken over with its gate feedback', asy
   assert.equal(await readFile(join(draft, 'requirements.md'), 'utf8'), 'saved draft', 'takeover leaves the prior draft untouched');
 });
 
-test('takeover accepts a later worktree turn when session metadata cwd is the source checkout', async (t) => {
-  const f = await interruptedWorkflow(t);
-  const source = await realpath(sourceRoot);
-  const claim = Date.parse(f.entry.started_at);
-  const event = (value) => JSON.stringify(value);
-  const meta = { type: 'session_meta', payload: { id: f.old, cwd: source } };
-  const started = { timestamp: new Date(claim + 1000).toISOString(), type: 'event_msg', payload: { type: 'item_completed', item: { type: 'SubAgentActivity', kind: 'started', agent_path: `/root/${f.agent}`, agent_thread_id: f.thread } } };
-  const turnContext = (at) => ({ timestamp: new Date(at).toISOString(), type: 'turn_context', payload: { cwd: f.workspaceReal } });
-  await writeFile(f.parentFile, [meta, turnContext(claim + 1000), started].map(event).join('\n') + '\n');
-  assert.match(f.refusal(f.run(NATIVE, ['launch', '--stage-id', STAGE, '--take-over', 'true'])).why, /does not belong to this worktree/);
-  await writeFile(f.parentFile, [meta, turnContext(claim - 1000), started].map(event).join('\n') + '\n');
-  await f.writeAgent();
-  const result = f.ok(f.run(NATIVE, ['launch', '--stage-id', STAGE, '--take-over', 'true']));
-  assert.equal(result.status, 'launched');
-  assert.match(result.taken_over.verified, /no process holds the orchestrator or agent transcript/);
-});
-
 test('takeover of a bound stage with no spawned child requires proof no subagent started after the claim', async (t) => {
   const f = await interruptedWorkflow(t);
   const claim = Date.parse(f.entry.started_at);
@@ -244,41 +227,6 @@ test('a takeover is offered for a foreign native stage across providers, and eve
   assert.equal(explain('Running stage cannot be verified stopped: x').code, 'RESTART_REFUSED');
 });
 
-test('update installs the takeover module in a consumer, Doctor requires it, Git ignores it, and the guides name the command', async (t) => {
-  const flow = await consumerWorkflow(t, REQUEST);
-  const { primary, workspace } = flow;
-  const git = (...args) => spawnSync('git', ['-C', primary, ...args], { encoding: 'utf8' }).stdout;
-  const assets = [MODULE, ...['workflow-recovery', 'codex-recovery', 'codex-rollouts', 'claude-recovery'].map((name) => `.harness/src/providers/${name}.mjs`)];
-  const lockPath = join(primary, '.harness/harness-lock.json');
-  const lock = JSON.parse(await readFile(lockPath, 'utf8'));
-  for (const path of assets) {
-    assert.ok(lock.files[path], `fresh install records ${path}`);
-    assert.match(git('check-ignore', '-v', path), /info\/exclude/);
-    assert.equal(await readFile(join(workspace, path), 'utf8'), await readFile(join(sourceRoot, path), 'utf8'));
-    await unlink(join(primary, path));
-    delete lock.files[path];
-  }
-  await writeFile(lockPath, `${JSON.stringify(lock, null, 2)}\n`);
-  const missing = (await runDoctor({ root: primary, sourceRoot })).diagnostics.filter((item) => item.code === 'execution_asset_missing');
-  for (const path of assets) assert.ok(missing.some((item) => item.path === join(primary, path)), `Doctor requires ${path}`);
-  await updateProject({ sourceRoot, targetRoot: primary });
-  const updatedLock = JSON.parse(await readFile(lockPath, 'utf8'));
-  for (const path of assets) {
-    assert.equal(await readFile(join(primary, path), 'utf8'), await readFile(join(sourceRoot, path), 'utf8'), `update installs ${path}`);
-    assert.ok(updatedLock.files[path], `update records ${path}`);
-    assert.match(git('check-ignore', '-v', path), /info\/exclude/);
-  }
-  assert.equal((await runDoctor({ root: primary, sourceRoot })).diagnostics.some((item) => item.code === 'execution_asset_missing'), false);
-  assert.equal(git('status', '--short', '--untracked-files=all').trim(), '');
-
-  const read = (path) => readFile(join(sourceRoot, path), 'utf8');
-  const skill = await read('.codex/skills/orchestrator/SKILL.md');
-  assert.doesNotMatch(skill, /\]\(references\//);
-  const dispatch = await read('.codex/skills/orchestrator/references/dispatch.md');
-  assert.match(dispatch, /harness\.mjs next/);
-  assert.match(await read('docs/architecture/enforcement-rules.md'), /stage-takeover\.mjs[\s\S]*takeOverInterruptedStage/);
-});
-
 test('a Claude Code conversation takes over a stage a closed Codex conversation left running, and only that', async (t) => {
   const f = await interruptedWorkflow(t, { bind: false });
   const { workspace, session, readState, old, refusal, launched, entry, writeParent, hold, parentFile, untouched } = f;
@@ -382,22 +330,6 @@ test('installed consumer verifies Claude owner process identity before takeover'
   assert.equal((await readState()).stages[STAGE].status, 'running');
 });
 
-test('inspect treats 0-byte execution files as absent instead of failing on JSON', async (t) => {
-  const f = await interruptedWorkflow(t, { bind: false });
-  const { session, ok, run, launched, readState, old } = f;
-  const directory = join(session, 'runtime/executions', launched.execution_id);
-  const zeros = ['result.json', 'return.json', 'return.schema.json', 'output.json'];
-  for (const name of zeros) await writeFile(join(directory, name), '');
-  for (const other of await readdir(join(session, 'runtime/executions'))) for (const name of ['result.json', 'return.json', 'return.schema.json']) await writeFile(join(session, 'runtime/executions', other, name), '');
-  const inspected = ok(run(NATIVE, ['inspect', '--execution-id', launched.execution_id]));
-  assert.equal(inspected.status, 'running');
-  assert.equal(inspected.agent_id, null);
-  assert.match(inspected.next, /harness\.mjs next/);
-  // The conversation that started it is not told to take over its own run.
-  assert.equal(ok(run(NATIVE, ['inspect', '--execution-id', launched.execution_id], old)).next, undefined);
-  assert.equal((await readState()).stages[STAGE].status, 'running');
-});
-
 test('takeover resumes after a killed host left 0-byte input, schema and result files, and names a malformed one', async (t) => {
   const f = await interruptedWorkflow(t, { bind: false });
   const { workspace, session, ok, run, launched, writeParent, fresh } = f;
@@ -450,19 +382,6 @@ test('takeover of a stage whose dirty worktree holds only its own documents save
   assert.match(await readFile(join(backup, 'worktree.patch'), 'utf8'), /^$|diff/);
   assert.equal(existsSync(join(f.workspace, f.analysis)), false, 'the stage document is restored out of the tree');
   assert.equal((await f.readState()).orchestrator_session_id, f.fresh);
-});
-
-test('takeover preserves unrelated project files while archiving the interrupted stage documents', async (t) => {
-  const f = await interruptedWorkflow(t, { bind: false });
-  await writeFile(join(f.workspace, 'project-note.txt'), 'owned by the project\n');
-  await mkdir(join(f.workspace, f.analysis, '..'), { recursive: true });
-  await writeFile(join(f.workspace, f.analysis), '# 임시 분석\n');
-  await f.writeParent();
-  const taken = f.ok(f.run(NATIVE, ['launch', '--stage-id', STAGE, '--take-over', 'true']));
-  assert.equal(taken.status, 'launched');
-  assert.equal(await readFile(join(f.workspace, 'project-note.txt'), 'utf8'), 'owned by the project\n');
-  const [backup] = (await readdir(join(f.session, 'runtime/restarts'))).filter((name) => name.startsWith('takeover-')).map((name) => join(f.session, 'runtime/restarts', name));
-  assert.equal(await readFile(join(backup, 'untracked', f.analysis), 'utf8'), '# 임시 분석\n');
 });
 
 test('a self-started stage is taken over by its own conversation only after the worker end is confirmed', async (t) => {

@@ -70,7 +70,7 @@ node .harness/scripts/harness-workflow-complete.mjs --root /absolute/project --w
 
 Capture starting HEAD for every run. Completion gate reads canonical review/plan/E2E/tracker records itself; caller-supplied outcome/evidence state cannot override them. It runs declared `before_complete`/contract hooks and journals under `runtime/workflow-completion/`. CI must be configured as a required status check to block merges; local completion gate is separate. Contract workflow compares PR head to base and push to prior commit.
 
-Workflow consumer regression: `node --import ./tests/support/isolated-codex-home.mjs --test tests/intent_and_excess_guidance.test.mjs tests/plan_review_spec_paths.test.mjs tests/spec_author_runner.test.mjs tests/tactical_ticket_flow.test.mjs`. This uses fixture consumers and does not prove live-model E2E.
+Workflow consumer regression: `node --import ./tests/support/isolated-codex-home.mjs --test tests/intent_and_excess_guidance.test.mjs tests/plan_review_spec_paths.test.mjs tests/tactical_ticket_flow.test.mjs`. This uses fixture consumers and does not prove live-model E2E.
 
 ## Tracker 공통 lifecycle 명령
 

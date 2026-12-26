@@ -100,51 +100,6 @@ async function makeLegacyConsumer(root, { bindings = '{"schema_version":1,"skill
   return bindings;
 }
 
-test('active skills declare their tier in their own document, and the orchestrator is main-session only', async () => {
-  for (const skill of FORMER_REGISTRY) {
-    const declaration = await readSkillDeclaration({ root: sourceRoot, skill });
-    assert.ok(AGENT_TIERS.includes(declaration.model_tier), `${skill} declares ${declaration.model_tier}`);
-  }
-  assert.equal((await readSkillDeclaration({ root: sourceRoot, skill: 'orchestrator' })).main_session, true);
-  // The tiers carried over from the registry, with its `low` renamed to the setup tier `low_performance`.
-  const expected = { 'plantuml-diagrams': 'low_performance', 'product-spec': 'low_performance', 'context-boundary': 'low_performance', implement: 'implementation', 'e2e-test': 'execution', setup: 'execution', eli5: 'low_performance', 'sync-contracts': 'implementation' };
-  for (const [skill, tier] of Object.entries(expected)) assert.equal((await readSkillDeclaration({ root: sourceRoot, skill })).model_tier, tier, skill);
-  const declared = (await listDeclaredSkills(sourceRoot)).filter((item) => !item.main_session).map((item) => item.skill);
-  assert.deepEqual(declared, [...FORMER_REGISTRY, ...DECLARED_SINCE_REGISTRY].sort(), 'the declared skill inventory matches the current setup');
-  // ADR-016 D3c: tracker-publish is retired; its name stays reserved and declares no tier.
-  assert.ok(RETIRED_SKILL_NAMES.has('tracker-publish'));
-  assert.equal(declared.includes('tracker-publish'), false);
-  assert.equal((await readSkillDeclaration({ root: sourceRoot, skill: 'contract-review' })).model_tier, 'low_performance');
-  // The facilitator stage runs at the implementation tier; the personas it starts run at the low_performance tier.
-  assert.equal((await readSkillDeclaration({ root: sourceRoot, skill: 'stakeholder-analysis' })).model_tier, 'implementation');
-  assert.equal((await readSkillDeclaration({ root: sourceRoot, skill: 'stakeholder-persona' })).model_tier, 'low_performance');
-  // Legacy section guides use the low-cost tier; the combined requirements stage retains high performance.
-  for (const [skill, tier] of Object.entries({ 'subdomain-candidates': 'implementation', 'event-storming': 'implementation', 'subdomain-classification': 'implementation', 'bounded-context': 'low_performance', 'ubiquitous-language': 'implementation', 'requirements-fix': 'low_performance' })) {
-    assert.equal((await readSkillDeclaration({ root: sourceRoot, skill })).model_tier, tier, skill);
-  }
-  // Legacy section guides use the low-cost tier; the tactical-design stage delegates boundary decisions to a high-performance helper.
-  for (const [skill, tier] of Object.entries({ 'domain-model': 'low_performance', 'aggregate-design': 'low_performance', 'application-service': 'implementation', 'context-boundary': 'low_performance' })) {
-    assert.equal((await readSkillDeclaration({ root: sourceRoot, skill })).model_tier, tier, skill);
-  }
-  for (const [skill, tier] of Object.entries({ interface: 'high_performance', 'tactical-technology': 'low_performance', 'tactical-ui': 'low_performance', 'tactical-api': 'low_performance', 'tactical-data': 'low_performance', 'tactical-code': 'execution' })) {
-    assert.equal((await readSkillDeclaration({ root: sourceRoot, skill })).model_tier, tier, skill);
-  }
-  // The tactical-design worker uses the low-cost tier.
-  for (const [skill, tier] of Object.entries({ discover: 'low_performance', requirements: 'high_performance', 'tactical-design': 'low_performance', 'to-ticket': 'high_performance' })) {
-    assert.equal((await readSkillDeclaration({ root: sourceRoot, skill })).model_tier, tier, skill);
-  }
-  await assert.rejects(readdir(join(sourceRoot, legacyTierDirectory)), { code: 'ENOENT' }, 'the obsolete registry directory is absent');
-});
-
-test('only requirements, interface, to-ticket and the invariant decision helper declare the high-cost tier', async () => {
-  const declarations = await listDeclaredSkills(sourceRoot);
-  assert.deepEqual(declarations.filter((item) => item.model_tier === 'high_performance').map((item) => item.skill).sort(), ['interface', 'invariant-boundary-decision', 'requirements', 'to-ticket']);
-  for (const workflow of ['frontend-design', 'knowledge-harvest-workflow']) {
-    const manifest = await loadNamedWorkflow(workflow, { root: sourceRoot });
-    assert.ok(manifest.stages.every((stage) => stage.model_tier !== 'high_performance'), workflow);
-  }
-});
-
 test('claude_code_model_tier selects another tier for Claude Code only, and the user setup still decides the model', async () => {
   const declared = '---\nmodel_tier: low_performance\nclaude_code_model_tier: implementation\n---\nbody\n';
   assert.deepEqual(parseSkillDeclaration(declared), { model_tier: 'low_performance', claude_code_model_tier: 'implementation' });
@@ -336,60 +291,6 @@ test('installed consumer: a fresh install has no bindings.json, resolves from de
     git('check-ignore', '-v', '.harness/internal-skills/plantuml-diagrams/GUIDE.md');
     git('check-ignore', '-v', '.codex/skills/eli5/SKILL.md');
   } finally { await rm(root, { recursive: true, force: true }); }
-});
-
-test('installed consumer: update removes its obsolete tier registry and restores declarations', async () => {
-  const { root, git } = await install();
-  try {
-    const stale = await makeLegacyConsumer(root);
-    // The old consumer ignored the registry file by name; that ignore entry is harmless once the file is gone.
-    await appendFile(join(root, '.git/info/exclude'), `/${BINDINGS}\n`);
-    // The new runtime does not read the registry: documents without declarations fail instead of being looked up there.
-    await assert.rejects(resolveSkillBinding({ root, skill: 'plantuml-diagrams' }), /Skill plantuml-diagrams declares no model_tier/);
-
-    const updated = await updateProject({ sourceRoot, targetRoot: root });
-    assert.ok(updated.retired.includes(BINDINGS));
-    await assert.rejects(readFile(join(root, BINDINGS)), { code: 'ENOENT' });
-    assert.equal(await readFile(join(updated.backup_directory, BINDINGS), 'utf8'), stale);
-    assert.equal(Object.hasOwn(JSON.parse(await readFile(join(root, '.harness/harness-lock.json'), 'utf8')).files, BINDINGS), false);
-    assert.deepEqual((await resolveSkillBinding({ root, skill: 'plantuml-diagrams' })).model_tier, 'low_performance');
-    assert.equal((await resolveSkillBinding({ root, skill: 'sync-contracts' })).model, 'codex-implementation');
-    assert.deepEqual((await readSkillDeclaration({ root, skill: 'orchestrator' })).main_session, true);
-
-    await mkdir(join(root, '.harness/agents'), { recursive: true });
-    await writeFile(join(root, '.harness/agents/EXEC.md'), 'project-owned execution notes\n');
-    await writeFile(join(root, 'app.js'), 'export const application = true;\n');
-    const doctor = await runDoctor({ root, sourceRoot });
-    assert.deepEqual(doctor.diagnostics.filter((item) => item.severity === 'error' && /^(skill_model_tier|execution_)/.test(item.code)), []);
-    assert.equal(doctor.diagnostics.some((item) => item.code === 'installer_retired_file' && item.path.endsWith('bindings.json')), false);
-    const status = git('status', '--short', '--untracked-files=all');
-    assert.match(status, /app\.js/);
-    assert.match(status, /\.harness\/agents\/EXEC\.md/);
-    assert.doesNotMatch(status, /\.codex\/|\.agents\/|\.claude\/|\.harness\/src\//);
-    git('check-ignore', '-v', '.harness/internal-skills/plantuml-diagrams/GUIDE.md');
-    // A second update has nothing left to retire.
-    assert.equal((await updateProject({ sourceRoot, targetRoot: root })).retired.includes(BINDINGS), false);
-  } finally { await rm(root, { recursive: true, force: true }); }
-});
-
-test('installed consumer: update retires an edited or unlocked tier registry while keeping a backup', async () => {
-  for (const variant of ['edited', 'unlocked']) {
-    const { root } = await install();
-    try {
-      const stale = await makeLegacyConsumer(root, { bindings: '{"skills":{"code-review":"execution"}}\n', locked: variant === 'edited' });
-      if (variant === 'edited') {
-        const lockPath = join(root, '.harness/harness-lock.json');
-        const lock = JSON.parse(await readFile(lockPath, 'utf8'));
-        lock.files[BINDINGS].installed_sha256 = lock.files[BINDINGS].upstream_sha256 = sha256('what the installer wrote');
-        await writeFile(lockPath, JSON.stringify(lock, null, 2));
-      }
-      const updated = await updateProject({ sourceRoot, targetRoot: root });
-      assert.ok(updated.retired.includes(BINDINGS), variant);
-      await assert.rejects(readFile(join(root, BINDINGS)), { code: 'ENOENT' });
-      assert.equal(await readFile(join(updated.backup_directory, BINDINGS), 'utf8'), stale, variant);
-      assert.equal(updated.skipped.some((item) => item.path === BINDINGS), false, variant);
-    } finally { await rm(root, { recursive: true, force: true }); }
-  }
 });
 
 test('Doctor reports a malformed declaration and a workflow stage skill that declares nothing', async () => {

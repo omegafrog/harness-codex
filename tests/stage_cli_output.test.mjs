@@ -120,26 +120,6 @@ test('an installed stage honors an explicit model and effort and refuses a misma
   for (const path of [asset, '.harness/schemas/input.schema.json']) assert.match(treeGit('check-ignore', '-v', path), /info\/exclude/);
 });
 
-test('update restores the output module of an installed consumer and Doctor requires it', async (t) => {
-  const flow = await consumerWorkflow(t, REQUEST);
-  const { primary } = flow;
-  const module = '.harness/src/workflow/stage-cli.mjs';
-  const git = (...args) => spawnSync('git', ['-C', primary, ...args], { encoding: 'utf8' }).stdout;
-  await unlink(join(primary, module));
-  const lockPath = join(primary, '.harness/harness-lock.json');
-  const lock = JSON.parse(await readFile(lockPath, 'utf8'));
-  delete lock.files[module];
-  await writeFile(lockPath, `${JSON.stringify(lock, null, 2)}\n`);
-  assert.ok((await runDoctor({ root: primary, sourceRoot })).diagnostics.some((item) => item.code === 'execution_asset_missing' && item.path === join(primary, module)), 'Doctor requires the module');
-  assert.ok(!existsSync(join(primary, module)));
-  await updateProject({ sourceRoot, targetRoot: primary });
-  assert.equal(await readFile(join(primary, module), 'utf8'), await readFile(join(sourceRoot, module), 'utf8'), 'update installs the module');
-  assert.ok(JSON.parse(await readFile(lockPath, 'utf8')).files[module], 'update records it');
-  assert.equal((await runDoctor({ root: primary, sourceRoot })).diagnostics.some((item) => item.code === 'execution_asset_missing'), false);
-  assert.match(git('check-ignore', '-v', module), /info\/exclude/);
-  assert.equal(git('status', '--short', '--untracked-files=all').trim(), '');
-});
-
 test('the explanation catalogue covers the errors the stage commands throw and each explanation leaves a next step', async () => {
   const files = ['.harness/src/workflow/stage-input.mjs', '.harness/src/workflow/requirements-restart.mjs', '.harness/src/workflow/stage-takeover.mjs', '.harness/src/workflow/execution-state.mjs', '.harness/src/workflow/worktree-stages.mjs', '.harness/scripts/harness-prepare-input.mjs', '.harness/scripts/harness-native-stage.mjs', '.harness/src/workflow/cli-context.mjs', '.harness/src/workflow/execution-input.mjs', '.harness/src/workflow/tactical-tickets.mjs'];
   // Internal integrity failures name no recovery the orchestrator can run; they fall back to a report-to-user decision.

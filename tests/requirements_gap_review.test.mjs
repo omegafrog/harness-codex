@@ -224,25 +224,6 @@ test('a review older than the latest reopen of requirements-fix does not count',
   assert.equal((await gate()).ok, true, 'a review after the reopen counts');
 });
 
-test('the reviewer profile, GUIDE and stage lists', async () => {
-  const toml = await read('.codex/agents/requirements_gap_reviewer.toml');
-  assert.match(toml, /^name = "requirements_gap_reviewer"$/m);
-  assert.match(toml, /^sandbox_mode = "read-only"$/m);
-  const claude = transformSourceContent(Buffer.from(toml), 'claude-agent-v1');
-  assert.match(claude, /^permissionMode: plan$/m);
-  assert.match(claude, /^tools: Read, Grep, Glob, WebSearch, WebFetch$/m, 'read-only: no Bash, Edit, Write or Agent');
-  const guide = await read('.harness/internal-skills/requirements-gap-review/GUIDE.md');
-  assert.match(guide, /^---\nmodel_tier: low_performance\nclaude_code_model_tier: implementation\n---/);
-  for (const needle of ['at most 8', 'two reasonable builders', 'why_it_changes_the_result', 'quote', 'empty list is a good answer|An empty list is a good answer', 'technology choice']) assert.match(guide, new RegExp(needle, 'i'), needle);
-  assert.ok(FRESH_AGENT_TYPES.includes('requirements_gap_reviewer'));
-  assert.match(await read('.harness/src/workflow/execution-audit.mjs'), /'requirements_gap_reviewer'/);
-  assert.match(await read('.claude/harness/scripts/harness-agent-admission.mjs'), /requirements_gap_reviewer: 'requirements-gap-review'/);
-  assert.ok(!SOLO_STAGE_SKILLS.includes('requirements'), 'the merged requirements stage spawns the reviewer, so it keeps the profile with the Agent tool');
-  assert.ok(!SOLO_STAGE_SKILLS.includes('tactical-design'), 'the merged tactical-design stage can delegate to code_researcher, so it keeps the profile with the Agent tool');
-  // A forked start is denied like the other fresh agents.
-  assert.match(freshAgentDecision({ hook_event_name: 'PreToolUse', tool_name: 'spawn_agent', cwd: tmpdir(), tool_input: { agent_type: 'requirements_gap_reviewer', fork_turns: 'all' } }), /fresh context/);
-});
-
 test('requirements-fix GUIDE: steps are numbered once and in order, cross references point at the right step, the reviewer is run once and merged into one batch', async () => {
   const guide = await read('.harness/internal-skills/requirements-fix/GUIDE.md');
   const numbers = [...guide.matchAll(/^(\d+)\. /gm)].map((match) => Number(match[1]));

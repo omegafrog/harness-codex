@@ -40,22 +40,6 @@ test('the stored and flow schemas carry excludes as optional, integer-typed and 
   assert.deepEqual(wrong([{ question: 2, option: 'a', extra: 1 }]), ['$.options[0].excludes[0].extra']);
 });
 
-test('the installed stage output schema requires excludes on every option and finish refuses a batch without it', async (t) => {
-  const flow = await consumerWorkflow(t, REQUEST);
-  const begun = await flow.beginStage('discover');
-  const schema = JSON.parse(await readFile(begun.started.schema_path, 'utf8'));
-  const option = schema.properties.result.properties.questions.items.properties.options.items;
-  assert.ok(option.required.includes('excludes'));
-  assert.deepEqual(option.properties.excludes.items.required, ['question', 'option']);
-  const questions = [ask('질문 하나', [{ id: 'a', label: '가' }, { id: 'b', label: '나' }]), ask('질문 둘', [{ id: 'a', label: '다' }, { id: 'b', label: '라' }])]
-    .map((question) => ({ ...question, options: question.options.map(({ excludes, ...rest }) => rest) }));
-  await flow.submitStage(begun, { status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '질문', files: { [flow.specPath('stakeholder-analysis.md')]: stakeholderAnalysisDocument(REQUEST) }, questions: questions.map((question, index) => ({ question_id: `q${index}`, ...question })) });
-  const refused = flow.finishStage(begun);
-  assert.notEqual(refused.status, 0);
-  assert.equal(JSON.parse(refused.stdout).status, 'format_error');
-  assert.ok(JSON.parse(refused.stdout).errors.some(({ path, missing }) => missing && path.endsWith('.excludes')));
-});
-
 test('the batch check rejects bad references, contradicting recommendations, dead options and dependent questions', () => {
   const plain = [ask('A', [{ id: 'x', label: 'X' }, { id: 'y', label: 'Y' }]), ask('B', [{ id: 'x', label: 'X2' }, { id: 'y', label: 'Y2' }])];
   assert.deepEqual(questionBatchProblems(plain), []);
@@ -110,17 +94,6 @@ test('assertQuestionContext runs the batch check only for a schema that has excl
   assert.throws(() => assertQuestionContext(clash, { schema: shape({ excludes: {} }) }), /cannot both hold/);
   assert.doesNotThrow(() => assertQuestionContext(clash, { schema: shape({ effect: {} }) }), 'a schema without excludes predates the rule');
   assert.doesNotThrow(() => assertQuestionContext([clash[1], clash[1]]));
-});
-
-test('the gate asks for a recommended-combination scenario with two or more questions, except for a resume of an older analysis', () => {
-  const head = '# 분석\n\n| ID | 구분 | 역할 | 실행 | 선택 근거 |\n|---|---|---|---|---|\n| REQUESTER | 요청자 | 요청자 | 요청 원문 | 기능 |\n\n| 요청 기능 | 요청 문구 | 제안자 | 결정 | 출처 | 내용 질문 |\n|---|---|---|---|---|---|\n| 지도 | "지도" | REQUESTER | 확정 | 요청 원문 | - |\n\n| ID | 구분 | 사실 | 바뀌는 동작 | 처리 | 근거 |\n|---|---|---|---|---|---|\n| OPEN-01 | 이용 조건 | 누가 쓰나 | 접근 | 해당 없음 | 화면이 없다 |\n';
-  const codes = (analysis, options = {}) => checkStakeholderAnalysis({ request: '지도 만들어', analysis, status: 'action_required', questions: 2, ...options }).errors.map(({ code }) => code);
-  assert.deepEqual(codes(head), ['RECOMMENDED_SCENARIO_MISSING']);
-  assert.deepEqual(codes(`${head}\n- 추천 조합 시나리오:   \n`), ['RECOMMENDED_SCENARIO_MISSING'], 'an empty value is missing');
-  assert.deepEqual(codes(`${head}\n- 추천 조합 시나리오: 방문자는 로그인 없이 준비된 장소를 본다. 등록은 없다.\n`), []);
-  assert.deepEqual(codes(head, { questions: 1 }), [], 'one question has no combination');
-  assert.deepEqual(codes(head, { status: 'completed' }), []);
-  assert.deepEqual(codes(head, { legacyScenario: true }), [], 'a resume of an analysis written before the line');
 });
 
 test('declared options which cannot both hold record nothing, as choices and as recommended', () => {

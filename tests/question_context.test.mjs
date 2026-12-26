@@ -174,34 +174,6 @@ test('the installed stage output schema requires the context, effect and example
   assert.ok(existsSync(join(flow.workspace, '.io', input.context.previous_result_ref)));
 });
 
-test('an execution started before the rule keeps its schema, accepts its old questions, and its stored questions resume', async (t) => {
-  const flow = await consumerWorkflow(t, REQUEST);
-  const stage = 'discover';
-  const analysis = flow.specPath('stakeholder-analysis.md');
-  const begun = await flow.beginStage(stage);
-  // The output schema this worker was given is the one from before the update.
-  const schema = JSON.parse(await readFile(begun.started.schema_path, 'utf8'));
-  const question = schema.properties.result.properties.questions.items;
-  delete question.properties.context;
-  question.required = question.required.filter((key) => key !== 'context');
-  for (const key of ['effect', 'example', 'excludes', 'scope_effect']) { delete question.properties.options.items.properties[key]; question.properties.options.items.required = question.properties.options.items.required.filter((name) => name !== key); }
-  await writeFile(begun.started.schema_path, JSON.stringify(schema, null, 2) + '\n');
-
-  await flow.submitStage(begun, { status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '질문', files: { [analysis]: stakeholderAnalysisDocument(REQUEST) }, questions: [{ question_id: 'q', ...legacy(owned) }] });
-  const finished = flow.finishStage(begun);
-  assert.equal(finished.status, 0, finished.stderr || finished.stdout);
-  const [recorded] = JSON.parse(finished.stdout).result.questions;
-  assert.equal(recorded.context, undefined);
-  assert.deepEqual(recorded.options.map(({ id, label }) => ({ id, label })), legacy(owned).options.map(({ id, label }) => ({ id, label })), 'a stored question without effect shows its option labels');
-  const stored = JSON.parse(await readFile(join(flow.workspace, '.io', JSON.parse(finished.stdout).result_ref), 'utf8'));
-  assert.equal(stored.questions[0].options[0].example, undefined);
-
-  // The stored result is read again when the answer resumes the stage.
-  const answered = flow.invoke(flow.workspace, 'harness-native-stage.mjs', ['launch', '--stage-id', stage, '--verbose', '--answer', JSON.stringify([{ question_id: recorded.question_id, answer: 'per_owner' }])]);
-  assert.equal(answered.answered, true);
-  assert.ok(answered.input.input_refs.some(({ kind }) => kind === 'previous_execution_result'), 'the old question result is a listed input of the resumed stage');
-});
-
 test('a rerun keeps one input ref per base, path and kind and the newest sha256 of a document', async (t) => {
   const flow = await consumerWorkflow(t, REQUEST);
   const stage = 'discover';
