@@ -797,7 +797,9 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   // The user may also redirect a stage that is waiting on its own question: the instruction replaces that question,
   // and the stage resumes in the same conversation with it instead of an answer.
   const userRevisionWaiting = userRevision && previous?.result_ref && (previous.status === 'completed' && previous.code === 'OK' || previous.status === 'waiting' && (['USER_DECISION_REQUIRED', 'REVIEW_REQUIRED'].includes(previous.code) || Object.hasOwn(REVISION_TARGETS, previous.code) && (!revisionAllowed(stageId, previous.code) || REVISION_TARGETS[previous.code] === stageId)));
-  if (userRevision && !userRevisionWaiting) throw new Error('User revision requires a completed stage or one waiting on its question or review');
+  // A stage the user paused, or one that failed, is redirected the same way: it relaunches as an interrupted stage with the request as its work.
+  const userRevisionInterrupted = userRevision && ['failed', 'cancelled'].includes(previous?.status) && Boolean(previous.execution_id);
+  if (userRevision && !userRevisionWaiting && !userRevisionInterrupted) throw new Error('User revision requires a completed, failed or cancelled stage, or one waiting on its question or review');
   if (userRevision && Object.values(state.stages).some((item) => item?.status === 'running')) throw new Error('User revision cannot start while another stage is running');
   if (requirementsRevision) markRequirementsRevision(structuredClone(state), stageId, previous.execution_id, null, null, revisionDirectives ?? {});
   let conversation = {};

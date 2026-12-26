@@ -155,7 +155,7 @@ test('the explanation catalogue covers the errors the stage commands throw and e
     ['Previous stage has no usable result: requirements-fix is failed without a recorded result', 'PREVIOUS_RESULT_MISSING'],
     ['Dependency incomplete: requirements-fix', 'DEPENDENCY_INCOMPLETE'],
     ['User revision cannot start while another stage is running', 'USER_REVISION_REFUSED'],
-    ['User revision requires a completed stage or one waiting on its question', 'USER_REVISION_REFUSED'],
+    ['User revision requires a completed, failed or cancelled stage, or one waiting on its question', 'USER_REVISION_REFUSED'],
     ['Native stage must be bound to the actual subagent ID', 'NOT_BOUND'],
     ['The active independent review belongs to a different stage execution', 'REVIEW_EXECUTION_MISMATCH'],
     ['Native subagent binding mismatch', 'BIND_MISMATCH'],
