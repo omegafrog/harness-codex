@@ -1,4 +1,5 @@
 import { composeFeedbackChain } from './feedback-chain.mjs';
+import { carriedRevisionFeedback } from './revision-carry.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { createdText, implementedTicketFacts, implementedTicketsNote, omittedTicketsNote, scopeImplementedTickets } from './implemented-tickets.mjs';
 import { recheckRequirementsBeforeApproval } from './requirements-document-gate.mjs';
@@ -958,7 +959,12 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       : null;
     const previousRequirementsPath = plan_set_id ? `docs/specs/${plan_set_id}/requirements.md` : null;
     const hasPreviousRequirementsDraft = Boolean(previousDraftRoot && previousRequirementsPath && await lstat(join(previousDraftRoot, previousRequirementsPath)).then((info) => info.isFile() && !info.isSymbolicLink(), (error) => error.code === 'ENOENT' ? false : Promise.reject(error)));
-    conversation = { ...(userRevision ? { user_revision: true } : {}), ...(failedTicketDesignRevision ? { contract_revalidation_from: previous.execution_id } : {}), ...(outOfWorkflowStage ? { out_of_workflow_stage: outOfWorkflowStage } : {}), ...(hasPreviousRequirementsDraft ? { previous_document_draft_root: previousDraftRoot } : {}), ...(priorResult && (interrupted || previous?.status === 'blocked') ? { previous_result_note: PREVIOUS_RESULT_NOTE } : {}), ...(repairReceipt ? { e2e_failure_receipt: repairReceipt, e2e_repair_approval: approvalAnswer } : {}), ...(testDefectFailure ? { e2e_test_defect_failure: testDefectFailure } : {}), ...(priorResult ? { previous_result_ref: priorResult } : {}), ...(interrupted && !reopenPlan && previousInput?.context?.reopen?.reason === 'dependency_gap' ? { reopen: { ...previousInput.context.reopen, resumed: true } } : {}) };
+    // A relaunch (retry, automatic relaunch, take-over) of an interrupted user revision keeps the revision: the predecessor carried
+    // user_revision and no later execution has completed OK, because a completed predecessor would not be interrupted.
+    const carriedFeedback = await carriedRevisionFeedback({ userRevision, interrupted, previousInput, stageId, revisionStages: USER_REVISION_STAGES, feedback, readPreviousFeedback: () => readSkillSessionJson({ root, session_directory: taskSession, path: `runtime/executions/${previous.execution_id}/feedback.json` }) });
+    const carriedRevision = carriedFeedback !== null;
+    if (carriedRevision) feedback = carriedFeedback;
+    conversation = { ...(userRevision || carriedRevision ? { user_revision: true } : {}), ...(failedTicketDesignRevision ? { contract_revalidation_from: previous.execution_id } : {}), ...(outOfWorkflowStage ? { out_of_workflow_stage: outOfWorkflowStage } : {}), ...(hasPreviousRequirementsDraft ? { previous_document_draft_root: previousDraftRoot } : {}), ...(priorResult && (interrupted || previous?.status === 'blocked') ? { previous_result_note: PREVIOUS_RESULT_NOTE } : {}), ...(repairReceipt ? { e2e_failure_receipt: repairReceipt, e2e_repair_approval: approvalAnswer } : {}), ...(testDefectFailure ? { e2e_test_defect_failure: testDefectFailure } : {}), ...(priorResult ? { previous_result_ref: priorResult } : {}), ...(interrupted && !reopenPlan && previousInput?.context?.reopen?.reason === 'dependency_gap' ? { reopen: { ...previousInput.context.reopen, resumed: true } } : {}) };
   }
   let deferredAnswers = null;
   if (!userRevision && !staleMark && previous?.status === 'waiting' && (previous.code === 'USER_DECISION_REQUIRED' || previous.code === 'REVIEW_REQUIRED' && answer !== null)) {
