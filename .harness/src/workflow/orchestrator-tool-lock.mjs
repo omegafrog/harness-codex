@@ -11,6 +11,8 @@ import { isAbsolute, join, relative, resolve } from 'node:path';
 import { isHarnessWorktree } from './claude-stage-dispatch.mjs';
 
 export const TOOL_LOCK_REASON = 'Run `node .harness/scripts/harness.mjs next`.';
+export const PAUSE_LOCK_REASON = 'Run node .harness/scripts/harness.mjs next --pause to stop the current stage, or harness.mjs next to continue.';
+const NATIVE_STOP = /harness-native-stage\.mjs\s+(?:cancel|fail)(?:\s|$)/;
 const SHELL_TOOLS = ['Bash', 'exec_command', 'shell_command'];
 const SPAWN_TOOLS = ['Agent', 'Task'];
 const QUESTION_TOOLS = ['AskUserQuestion', 'request_user_input', 'request_user_input_async', 'functions.request_user_input_async'];
@@ -36,7 +38,7 @@ function harnessPatchPaths(root, text) {
   return paths.length > 0 && paths.every((path) => harnessOwnedPath(root, path));
 }
 // The orchestrator skill's entry step (read-only `harness-context.mjs --entry`) stays allowed so a fresh session can orient.
-const HARNESS_COMMAND = /^\s*node\s+(?:\.\/)?\.harness\/scripts\/(?:harness\.mjs\s+(?:--help\s*$|next(?:\s*$|\s+--(?:help|review|take-over|transfer-owner|cancel-current)\s*$|\s+--bind-worker\s+\/root\/[A-Za-z0-9_-]+\s*$|\s+--cancel-execution\s+[a-z0-9-]+\s*$|\s+--timing\s+(?:on|off)(?:\s+--timing-only)?\s*$|\s+--request\s)|reply(?:\s|$))|harness-context\.mjs\s+--entry\s*$)/;
+const HARNESS_COMMAND = /^\s*node\s+(?:\.\/)?\.harness\/scripts\/(?:harness\.mjs\s+(?:--help\s*$|next(?:\s*$|\s+--(?:help|review|take-over|transfer-owner|cancel-current|pause)\s*$|\s+--bind-worker\s+\/root\/[A-Za-z0-9_-]+\s*$|\s+--cancel-execution\s+[a-z0-9-]+\s*$|\s+--timing\s+(?:on|off)(?:\s+--timing-only)?\s*$|\s+--request\s)|reply(?:\s|$))|harness-context\.mjs\s+--entry\s*$)/;
 // A shell metacharacter outside quotes would chain another command after next/reply.
 const CHAINED = /[;&|`\n]|\$\(|[<>]/;
 
@@ -342,7 +344,8 @@ export function orchestratorToolLockDecision(event, env = process.env) {
   }
   if (SHELL_TOOLS.includes(tool)) {
     const command = Array.isArray(input.command) ? input.command.join(' ') : input.command ?? input.cmd;
-    return isAllowedShell(command, root, event.session_id) ? null : TOOL_LOCK_REASON;
+    if (isAllowedShell(command, root, event.session_id)) return null;
+    return typeof command === 'string' && NATIVE_STOP.test(command) ? PAUSE_LOCK_REASON : TOOL_LOCK_REASON;
   }
   if (SPAWN_TOOLS.includes(tool)) {
     const prompt = typeof input.prompt === 'string' ? input.prompt : '';

@@ -40,7 +40,7 @@ import { userSpokeSince } from '../src/workflow/user-inputs.mjs';
 import { orchestratorCapabilities } from '../src/workflow/orchestrator-capabilities.mjs';
 import { restoreWorktreeGuidance } from '../src/installer/worktree-runtime.mjs';
 
-const USAGE = `Usage: node .harness/scripts/harness.mjs next [--review | --take-over | --transfer-owner | --cancel-current | --cancel-execution <execution-id> | --request '<verbatim>' [--plan-set-id <slug>]] | reply --text '<verbatim>' (--intent approve|recommended|unblock|ui_apply|ui_hold | --choices '[{"question_id":"<id>","option_id":"<id>"}]') | reply --revise-text '<verbatim>' --revise-stage <stage-id>`;
+const USAGE = `Usage: node .harness/scripts/harness.mjs next [--review | --take-over | --transfer-owner | --cancel-current | --pause | --cancel-execution <execution-id> | --request '<verbatim>' [--plan-set-id <slug>]] | reply --text '<verbatim>' (--intent approve|recommended|unblock|ui_apply|ui_hold | --choices '[{"question_id":"<id>","option_id":"<id>"}]') | reply --revise-text '<verbatim>' --revise-stage <stage-id>`;
 const HELP = {
   next: `${USAGE}\n\nTiming: next --request '<verbatim>' --timing on|off sets timing for a new workflow worktree. Inside an existing workflow, next --timing on|off --timing-only changes timing without advancing or answering anything. Timing defaults off.\n\nFor a Codex spawn, call spawn_agent with fork_turns none and the supplied prompt, model and effort. Immediately run next --bind-worker <returned-worker-path>; pass its assignment_path and receive_command to that worker with followup_task, then wait. If a worker was already spawned but not bound, bind that same worker; do not spawn another. If worker retries are exhausted, there is no pending question: after the user requests resumption, use next --take-over. The runner checks whether the previous worker has ended before launching again. A refused takeover must not be bypassed. When the workflow waits on the user (approval or question) under another orchestrator provider and the user explicitly asked to continue here, use next --transfer-owner; it is refused while a stage worker is running.`,
   reply: `${USAGE}\n\nreply --text answers a currently pending question; use its declared intent or choices. When no question is pending, it does not apply the user's words. To request a change to a finished stage, use the existing reply --revise-text <verbatim> --revise-stage <stage-id> path; the runner verifies the user reply and stage state.`,
@@ -682,6 +682,29 @@ async function takeoverCapGate(stageId) {
   return {};
 }
 
+// The user asked to stop: cancel the running native stage without relaunching it. `next` then shows the cancelled-stage retry/stop ask.
+async function pauseStage(caller = null) {
+  const state = readState();
+  const stageId = state?.current_stage;
+  const entry = state?.stages?.[stageId];
+  if (process.env.HARNESS_STAGE_EXECUTION_ID) return { kind: 'recover', code: 'WORKER_NOT_ORCHESTRATOR', reason: 'A worker conversation cannot pause the workflow.', next: 'Return the result to the orchestrator.' };
+  if (!state) return { kind: 'paused', code: 'NOTHING_RUNNING', instruction: 'No workflow is active. Tell the user in Korean that nothing is running.' };
+  const activeCaller = caller || await callerConversation(root);
+  if (!activeCaller?.sessionId || activeCaller.sessionId !== state.orchestrator_session_id || activeCaller.provider !== (state.orchestrator_provider || defaultRecoveryProvider)) {
+    return { kind: 'recover', code: 'PAUSE_NOT_OWNER', stage_id: stageId, reason: 'Only the conversation that owns this workflow may pause it; nothing was changed.', next: 'Run `node .harness/scripts/harness.mjs next` to inspect the workflow.' };
+  }
+  if (entry?.status !== 'running' || !entry.native_managed || !entry.execution_id) {
+    return { kind: 'paused', code: 'NOTHING_RUNNING', stage_id: stageId || null, instruction: 'No stage is running, so nothing was changed. Tell the user in Korean that nothing is running.' };
+  }
+  const run = native(['cancel', '--execution-id', entry.execution_id, '--reason', 'Paused by the user']);
+  if (!run.ok) return { kind: 'recover', code: 'PAUSE_REFUSED', stage_id: stageId, execution_id: entry.execution_id, reason: run.error || 'The running stage could not be cancelled.', next: 'Run `node .harness/scripts/harness.mjs next` to inspect the current run.' };
+  // Save the retry/stop ask so the next `next` shows it instead of relaunching the cancelled stage.
+  cancelledStageAsk({ stage_id: stageId, status: 'cancelled', code: 'CANCELLED', summary: '사용자가 단계를 일시중지했습니다.', artifacts: [] });
+  const worker = entry.native_agent_id || null;
+  return { kind: 'paused', stage_id: stageId, execution_id: entry.execution_id, worker,
+    instruction: `The stage is cancelled and will not be relaunched. ${worker ? `Stop the worker named in worker (${worker}) with the provider's interrupt or close tool. ` : ''}Tell the user in Korean that the stage is paused, then end the turn. Do not run \`node .harness/scripts/harness.mjs next\` until the user asks to continue; then \`next\` shows the cancelled-stage question (retry or stop) and the user's continue goes through \`reply --intent retry\`.` };
+}
+
 async function takeOver(cancelExecutionId, cancelCurrent = false, caller = null) {
   const state = readState();
   const stageId = state?.current_stage;
@@ -711,7 +734,7 @@ async function takeOver(cancelExecutionId, cancelCurrent = false, caller = null)
   if ((cancelCurrent || target) && target !== entry.execution_id) {
     return { kind: 'recover', code: 'CANCEL_EXECUTION_MISMATCH', stage_id: stageId, execution_id: entry.execution_id,
       reason: 'The supplied execution ID does not match the current execution.',
-      next: 'If the user asked to cancel the current unclaimed execution, run `node .harness/scripts/harness.mjs next --cancel-current`.' };
+      next: 'If the user asked to cancel the current unclaimed execution and start it again, run `node .harness/scripts/harness.mjs next --cancel-current` (it relaunches the stage). If the user asked only to stop, run `node .harness/scripts/harness.mjs next --pause`.' };
   }
   const capGate = await takeoverCapGate(stageId);
   if (capGate.refusal) return capGate.refusal;
@@ -1532,6 +1555,7 @@ try {
       : 'Return to the recorded provider and run `node .harness/scripts/harness.mjs next`. If the user explicitly asked to continue here, run `node .harness/scripts/harness.mjs next --transfer-owner`.' };
   else if (command === 'next' && args.length === 2 && args[0] === '--bind-worker' && /^\/root\/[a-zA-Z0-9_-]+$/.test(args[1])) result = await bindWorker(args[1]);
   else if (command === 'next' && args.length === 2 && args[0] === '--cancel-execution' && /^[a-z0-9-]+$/.test(args[1])) result = await takeOver(args[1], false, caller);
+  else if (command === 'next' && args.length === 1 && args[0] === '--pause') result = await pauseStage(caller);
   else if (command === 'next' && args.length === 1 && args[0] === '--cancel-current') result = await takeOver(null, true, caller);
   else if (command === 'next' && args.length === 1 && args[0] === '--transfer-owner') {
     const moved = await (await import('../src/workflow/execution-state.mjs')).transferWorkflowController({ root, caller });

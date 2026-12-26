@@ -18,6 +18,7 @@ test('continues only an unbound stage launched after a direct worker returned in
   const event = { hook_event_name: 'Stop', cwd: root, session_id: 'session', turn_id: 'turn', transcript_path: transcript };
   assert.equal(continuation(event)?.decision, 'block');
   // A damaged line left by a crash earlier in the session does not turn the guard off.
+  rmSync(join(dir, 'stop-hook-blocks.json')); // a repeat block needs a next/reply call in between (tests/user_pause.test.mjs)
   writeFileSync(transcript, `${'\0'.repeat(64)}\n{"truncated\n${JSON.stringify(row)}`);
   assert.equal(continuation(event)?.decision, 'block');
   rmSync(join(dir, 'stop-hook-blocks.json'));
@@ -42,6 +43,7 @@ test('continues only an unbound stage launched after a direct worker returned in
   rmSync(join(root, '.io/runtime/executions/requirements-1/result.json'));
   // stop_hook_active stays blocked for a bound worker, until the per-turn cap.
   const active = { ...event, stop_hook_active: true };
+  rmSync(join(dir, 'stop-hook-blocks.json'), { force: true });
   assert.equal(continuation(active)?.decision, 'block');
   writeFileSync(join(dir, 'stop-hook-blocks.json'), JSON.stringify({ session_id: 'session', turn_id: 'turn', count: 30 }));
   assert.equal(continuation(active), null);

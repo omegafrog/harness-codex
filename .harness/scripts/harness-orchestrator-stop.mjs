@@ -7,15 +7,29 @@ import { join } from 'node:path';
 const read = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 
 const MAX_BLOCKS = 30;
+const PAUSE_HINT = ' If the user asked to stop, run node .harness/scripts/harness.mjs next --pause instead.';
+// True only when this turn's transcript shows a `harness.mjs next|reply` tool call after `since`; an unreadable transcript counts as not run, so the hook does not block again.
+function ranNextSince(event, since) {
+  try {
+    const after = Date.parse(since);
+    const rows = readFileSync(event.transcript_path, 'utf8').split('\n').filter(Boolean).map((line) => { try { return JSON.parse(line); } catch { return null; } }).filter(Boolean);
+    return rows.some((row) => row.payload?.internal_chat_message_metadata_passthrough?.turn_id === event.turn_id
+      && ['function_call', 'custom_tool_call'].includes(row.payload?.type)
+      && Date.parse(row.timestamp) > after
+      && /harness\.mjs\s+(?:next|reply)\b/.test(String(row.payload.arguments ?? row.payload.input ?? '')));
+  } catch { return false; }
+}
+
 // Counts blocks per (session, turn); only the current turn's entry is kept. Any file problem fails open (never blocks past the cap logic).
 function countBlock(event, base) {
   try {
     const file = join(base, 'stop-hook-blocks.json');
     const prev = read(file);
+    if (prev?.session_id === event.session_id && prev?.turn_id === event.turn_id && prev.last_block_at && !ranNextSince(event, prev.last_block_at)) return false;
     const count = prev?.session_id === event.session_id && prev?.turn_id === event.turn_id ? (Number(prev.count) || 0) : 0;
     if (count >= MAX_BLOCKS) return false;
     mkdirSync(base, { recursive: true });
-    writeFileSync(file, JSON.stringify({ session_id: event.session_id, turn_id: event.turn_id, count: count + 1 }));
+    writeFileSync(file, JSON.stringify({ session_id: event.session_id, turn_id: event.turn_id, count: count + 1, last_block_at: new Date().toISOString() }));
     return true;
   } catch { return false; }
 }
@@ -32,9 +46,9 @@ function stopBound(event, base) {
   if (read(join(dir, 'result.json'))) return null;
   const submitted = Boolean(read(join(dir, 'output.json')));
   if (!countBlock(event, base)) return null;
-  return { decision: 'block', reason: submitted
+  return { decision: 'block', reason: (submitted
     ? 'The worker submitted output.json but the stage result is not recorded yet. Do not send a status message. Run node .harness/scripts/harness.mjs next and follow the returned kind.'
-    : 'The stage has no submitted result yet. Do not send a status message. Run node .harness/scripts/harness.mjs next and follow the returned kind: it says wait while the worker is still running, and relaunches the stage when the worker ended without a result.' };
+    : 'The stage has no submitted result yet. Do not send a status message. Run node .harness/scripts/harness.mjs next and follow the returned kind: it says wait while the worker is still running, and relaunches the stage when the worker ended without a result.') + PAUSE_HINT };
 }
 
 // Codex records the reason of an earlier block as a user message of the same turn; it is not the user speaking.
@@ -62,7 +76,7 @@ export function continuation(event) {
   const started = Date.parse(stage.started_at), returned = Date.parse(turn[worker].timestamp);
   if (!Number.isFinite(started) || !Number.isFinite(returned) || started < returned) return null;
   if (!countBlock(event, base)) return null;
-  return { decision: 'block', reason: 'Harness started a new stage after a worker returned, but no worker is bound. Run node .harness/scripts/harness.mjs next and follow the returned kind. Continue until ask, done, or an actual blocker.' };
+  return { decision: 'block', reason: 'Harness started a new stage after a worker returned, but no worker is bound. Run node .harness/scripts/harness.mjs next and follow the returned kind. Continue until ask, done, or an actual blocker.' + PAUSE_HINT };
 }
 
 if (process.argv[1]?.endsWith('harness-orchestrator-stop.mjs')) {
