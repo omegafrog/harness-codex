@@ -3,7 +3,7 @@
 // A sparse caller prompt then never turns into "inputs were not provided" gaps owned by requirements.
 import { codeResearchHints, tacticalContractReviewDocuments } from './tactical-contract-review.mjs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
 import { sessionOutputPath } from './session-output.mjs';
@@ -16,6 +16,68 @@ export const DECISION_SHARD_SIZE = 20;
 const decidable = (ids) => ids.filter((id) => !id.startsWith('BIZ-'));
 export const decisionShardCount = (ruleIds) => Math.max(1, Math.ceil(decidable(ruleIds).length / DECISION_SHARD_SIZE));
 
+const sha = (text) => createHash('sha256').update(text).digest('hex');
+const indentOf = (line) => line.length - line.trimStart().length;
+const HEADING = /^(#{1,6})\s+(.*)$/;
+const RULE_ITEM = /^\s*(?:(?:[-*+]|\d+\.|\|)\s*)?(?:\*\*)?(?:AC|INV|EX)-\d+/;
+const HISTORY_ITEM = /^\s*(?:[-*+]\s+|#{1,6}\s+)(?:\*\*)?(?:출처\s*[·ㆍ・/]\s*)?변경 이력/;
+
+// Marks a list item (or heading) matched by `starts` together with its deeper-indented (or sub-heading) lines.
+function blockLines(lines, starts) {
+  const marked = new Set();
+  lines.forEach((line, i) => {
+    if (!starts.test(line)) return;
+    const level = HEADING.exec(line)?.[1].length;
+    marked.add(i);
+    for (let j = i + 1; j < lines.length; j += 1) {
+      const next = HEADING.exec(lines[j])?.[1].length;
+      if (level ? next && next <= level : next || (lines[j].trim() && indentOf(lines[j]) <= indentOf(line))) break;
+      marked.add(j);
+    }
+  });
+  return marked;
+}
+
+// One digest per rule id, over what that rule's decision depends on: the requirements lines stating or mentioning it, the
+// text of the BIZ section stating it (without other rules' and AC lines and the change history, so one changed criterion
+// only outdates the rules it names), and the domain-model lines mentioning it.
+export function ruleDigests({ requirements, domain, ids }) {
+  const req = String(requirements ?? '').split(/\r?\n/);
+  const model = String(domain ?? '').split(/\r?\n/);
+  const history = blockLines(req, HISTORY_ITEM);
+  const items = blockLines(req, RULE_ITEM);
+  const owner = []; let block = null;
+  req.forEach((line, i) => {
+    const heading = HEADING.exec(line);
+    if (heading && block && heading[1].length <= block.level) block = null;
+    const biz = heading && /\bBIZ-\d+\b/.exec(heading[2]);
+    if (biz) block = { level: heading[1].length, lines: [] };
+    owner[i] = block;
+    if (block && !items.has(i) && !history.has(i) && line.trim()) block.lines.push(line.trimEnd());
+  });
+  return Object.fromEntries(ids.map((id) => {
+    const mention = new RegExp(`(?<![A-Za-z0-9_-])${id}(?![A-Za-z0-9_-])`);
+    const stated = []; const blocks = new Set();
+    req.forEach((line, i) => {
+      if (history.has(i) || !mention.test(line)) return;
+      stated.push(line.trimEnd());
+      for (let j = i + 1; j < req.length && req[j].trim() && !HEADING.test(req[j]) && indentOf(req[j]) > indentOf(line); j += 1) stated.push(req[j].trimEnd());
+      const start = RULE_ITEM.exec(line)?.[0];
+      if (start?.endsWith(id) && owner[i]) blocks.add(owner[i]);
+    });
+    return [id, sha(JSON.stringify([stated, [...blocks].map((b) => b.lines), model.filter((line) => mention.test(line)).map((line) => line.trimEnd())]))];
+  }));
+}
+
+export const reusedDecisionsRef = (executionId) => `runtime/executions/${executionId}/reused-decisions.json`;
+
+// The ids this execution took over from earlier ones whose inputs are still the same. A rule changed since (the worker
+// edited domain-model.md) no longer matches and goes to a decider again.
+async function reusedIds(root, executionId, digests) {
+  const stored = await readFile(sessionOutputPath(root, reusedDecisionsRef(executionId), { create: false }), 'utf8').then(JSON.parse).catch(() => null);
+  return new Set(Object.entries(stored?.rule_digests || {}).filter(([id, digest]) => digests[id] === digest).map(([id]) => id));
+}
+
 export async function invariantDecisionAssignment({ root, planSetId, executionId, shard = 1, shardCount }) {
   const documents = await tacticalContractReviewDocuments({ root, planSetId, executionId, mode: 'design' }).catch(() => ({}));
   const requirements = await readStageDocument(root, `docs/specs/${planSetId}/requirements.md`, executionId).catch(() => null);
@@ -23,12 +85,17 @@ export async function invariantDecisionAssignment({ root, planSetId, executionId
   const input_hash = createHash('sha256').update(String(requirements ?? '')).update('\0').update(String(domain ?? '')).digest('hex');
   const all = [...new Set(String(requirements || '').match(RULE_ID) || [])]
     .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
-  const count = shardCount ?? decisionShardCount(all);
-  const rule_ids = decidable(all).slice((shard - 1) * DECISION_SHARD_SIZE, shard * DECISION_SHARD_SIZE);
+  const digests = ruleDigests({ requirements, domain, ids: decidable(all) });
+  const reused = await reusedIds(root, executionId, digests);
+  const remaining = decidable(all).filter((id) => !reused.has(id));
+  // A decider started although nothing remains is deciding again on purpose: it gets every rule.
+  const open = remaining.length ? remaining : decidable(all);
+  const count = shardCount ?? decisionShardCount(open);
+  const rule_ids = open.slice((shard - 1) * DECISION_SHARD_SIZE, shard * DECISION_SHARD_SIZE);
   const code_research = await codeResearchHints({ root, executionId });
   const biz_ids = all.filter((id) => id.startsWith('BIZ-'));
   const locations = await documentLocations({ documents, ids: [...rule_ids, ...biz_ids] });
-  return { documents, ...(locations.length ? { locations } : {}), input_hash, rule_ids, biz_ids, shard, shard_count: count, ...(code_research.length ? { code_research } : {}) };
+  return { documents, ...(locations.length ? { locations } : {}), input_hash, digests, remaining_ids: remaining, rule_ids, biz_ids, shard, shard_count: count, ...(code_research.length ? { code_research } : {}) };
 }
 
 const readLog = async (session, executionId) => (await readFile(join(session, 'runtime/executions', executionId, 'subagents.jsonl'), 'utf8').catch(() => ''))
@@ -99,22 +166,40 @@ export function invariantDecisionAssignmentText(assignment) {
     + research;
 }
 
-// Decisions of an earlier execution whose deciders read the same requirements and domain-model text (same input hash) and
-// whose every share has a complete stop. Returns { execution_id, decisions, gaps } or null.
-export async function reusableDecisions({ root, executionId, inputHash }) {
-  if (!inputHash) return null;
+// Decisions of earlier executions that still hold. With per-rule digests: every decision or requirements gap of a complete
+// stop whose rule digest equals the current one (the latest wins). Executions without per-rule digests are reused only as a
+// whole, when their deciders read the same requirements and domain-model text (input hash) and every share has a complete
+// stop. Returns { execution_id, decisions, gaps, reused_rule_ids?, rule_digests? } or null.
+export async function reusableDecisions({ root, executionId, inputHash, digests = {} }) {
   const base = sessionOutputPath(root, 'runtime/executions', { create: false });
-  let best = null;
+  const byRule = new Map();
+  let whole = null;
   for (const name of await readdir(base).catch(() => [])) {
     if (name === executionId) continue;
-    const log = (await readFile(join(base, name, 'subagents.jsonl'), 'utf8').catch(() => '')).split('\n').filter(Boolean)
-      .flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }).filter((e) => e.agent_type === 'invariant_boundary_decider');
-    const starts = log.filter((e) => e.event === 'SubagentStart' && e.decision_shard && e.decision_input_hash === inputHash);
-    if (!starts.length) continue;
-    const count = starts.filter((s) => s.decision_shard_count).at(-1)?.decision_shard_count ?? 1;
+    const log = (await readLog(dirname(dirname(base)), name)).filter((e) => e.agent_type === 'invariant_boundary_decider');
+    const starts = log.filter((e) => e.event === 'SubagentStart' && e.decision_shard);
+    for (const stop of log.filter((e) => e.event === 'SubagentStop' && e.decision_complete === true)) {
+      const start = starts.findLast((s) => s.agent_id === stop.agent_id);
+      const parsed = start?.decision_rule_digests && parseJson(stop.result);
+      if (!parsed) continue;
+      const at = String(stop.recorded_at || '');
+      const found = new Map();
+      for (const [kind, entries] of [['decisions', parsed.decisions], ['gaps', parsed.gaps]]) {
+        for (const entry of Array.isArray(entries) ? entries : []) {
+          const id = entry?.rule_id;
+          if (!digests[id] || start.decision_rule_digests[id] !== digests[id] || (kind === 'gaps' && entry.owner_stage !== 'requirements')) continue;
+          if (!found.has(id)) found.set(id, { at, execution_id: name, decisions: [], gaps: [] });
+          found.get(id)[kind].push(entry);
+        }
+      }
+      for (const [id, value] of found) if (!byRule.has(id) || at >= byRule.get(id).at) byRule.set(id, value);
+    }
+    const legacy = starts.filter((s) => !s.decision_rule_digests && inputHash && s.decision_input_hash === inputHash);
+    if (!legacy.length) continue;
+    const count = legacy.filter((s) => s.decision_shard_count).at(-1)?.decision_shard_count ?? 1;
     const decisions = []; const gaps = []; let complete = true;
     for (let k = 1; k <= count && complete; k += 1) {
-      const ids = new Set(starts.filter((s) => s.decision_shard === k).map((s) => s.agent_id));
+      const ids = new Set(legacy.filter((s) => s.decision_shard === k).map((s) => s.agent_id));
       const stop = log.findLast((e) => e.event === 'SubagentStop' && ids.has(e.agent_id) && e.decision_complete === true);
       const parsed = stop && parseJson(stop.result);
       if (!parsed) { complete = false; break; }
@@ -122,7 +207,16 @@ export async function reusableDecisions({ root, executionId, inputHash }) {
       gaps.push(...(Array.isArray(parsed.gaps) ? parsed.gaps : []));
     }
     const at = String(log.at(-1)?.recorded_at || '');
-    if (complete && (!best || at > best.at)) best = { at, execution_id: name, decisions, gaps };
+    if (complete && (!whole || at > whole.at)) whole = { at, execution_id: name, decisions, gaps };
   }
-  return best && { execution_id: best.execution_id, decisions: best.decisions, gaps: best.gaps };
+  const current = Object.keys(digests);
+  if (whole && (!current.length || current.some((id) => !byRule.has(id)))) {
+    const { at, ...found } = whole;
+    return current.length ? { ...found, reused_rule_ids: current, rule_digests: digests } : found;
+  }
+  if (!byRule.size) return null;
+  const ids = current.filter((id) => byRule.has(id));
+  const entries = ids.map((id) => byRule.get(id));
+  return { execution_id: entries.reduce((a, b) => (b.at > a.at ? b : a)).execution_id, decisions: entries.flatMap((e) => e.decisions), gaps: entries.flatMap((e) => e.gaps),
+    reused_rule_ids: ids, rule_digests: Object.fromEntries(ids.map((id) => [id, digests[id]])) };
 }

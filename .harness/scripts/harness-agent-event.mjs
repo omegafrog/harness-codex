@@ -302,6 +302,7 @@ try {
         record.rule_ids = assignment.rule_ids;
         record.biz_ids = assignment.biz_ids;
         record.decision_input_hash = full.input_hash;
+        record.decision_rule_digests = Object.fromEntries(assignment.rule_ids.map((id) => [id, assignment.digests[id]]));
         record.decision_shard = shard;
         record.decision_shard_count = assignment.shard_count;
         reviewerContext = invariantDecisionAssignmentText(assignment);
@@ -313,6 +314,7 @@ try {
       const { decisionResultCheck } = await import('../../.harness/src/workflow/invariant-decision-assignment.mjs');
       const start = (await readFile(path, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((line) => { try { return JSON.parse(line); } catch { return null; } })
         .find((e) => e?.event === 'SubagentStart' && e.agent_id === event.agent_id && e.decision_shard);
+      if (start?.decision_rule_digests) record.decision_rule_digests = start.decision_rule_digests;
       if (start) Object.assign(record, (({ complete, undecided }) => ({ decision_complete: complete, undecided }))(decisionResultCheck(replyText, start)));
     } catch {}
   }

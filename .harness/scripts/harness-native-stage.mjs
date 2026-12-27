@@ -514,16 +514,24 @@ try {
         let deciderCount = 0, deciderLine = '';
         if (input.skill === 'tactical-design' && planSetId) {
           try {
-            const { invariantDecisionAssignment } = await import('../../.harness/src/workflow/invariant-decision-assignment.mjs');
+            const { invariantDecisionAssignment, decisionShardCount } = await import('../../.harness/src/workflow/invariant-decision-assignment.mjs');
             const assigned = await invariantDecisionAssignment({ root, planSetId, executionId: id });
             deciderCount = assigned.shard_count;
-            // Unchanged requirements and domain model: the earlier execution's complete decisions are handed over instead of new deciders.
-            const reusable = await (await import('../../.harness/src/workflow/invariant-decision-assignment.mjs')).reusableDecisions({ root, executionId: id, inputHash: assigned.input_hash });
+            // Rules whose inputs are unchanged keep the earlier executions' complete decisions; deciders cover only the rest.
+            const { reusableDecisions, reusedDecisionsRef } = await import('../../.harness/src/workflow/invariant-decision-assignment.mjs');
+            const reusable = await reusableDecisions({ root, executionId: id, inputHash: assigned.input_hash, digests: assigned.digests });
             if (reusable) {
-              const reusedPath = join(session, 'runtime/executions', id, 'reused-decisions.json');
+              const reusedPath = join(session, reusedDecisionsRef(id));
               await mkdir(dirname(reusedPath), { recursive: true, mode: 0o700 });
               await writeFile(reusedPath, `${JSON.stringify(reusable, null, 2)}\n`, { mode: 0o600 });
-              deciderLine = `Invariant boundary decisions for the unchanged requirements and domain model are in ${reusedPath}; use them and do not start invariant_boundary_decider helpers unless you change domain-model.`;
+              const reused = new Set(reusable.reused_rule_ids || []);
+              const rest = Object.keys(assigned.digests).filter((ruleId) => !reused.has(ruleId));
+              if (!rest.length) {
+                deciderLine = `Invariant boundary decisions for the unchanged requirements and domain model are in ${reusedPath}; use them and do not start invariant_boundary_decider helpers unless you change domain-model.`;
+              } else {
+                deciderCount = decisionShardCount(rest);
+                deciderLine = `Invariant boundary decisions for ${[...reused].join(', ')} are already made (their requirements and domain-model text is unchanged) and are in ${reusedPath}; use them. When you decide boundaries, start ${deciderCount} invariant_boundary_decider helper${deciderCount > 1 ? 's' : ''} in parallel; they cover only the other ids: ${rest.join(', ')}.`;
+              }
             }
           } catch {}
         }

@@ -29,7 +29,7 @@ test('the invariant decider gets the design documents and rule ids from Harness,
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-import { decisionShardCount, claimDecisionShard, decisionResultCheck, invariantDecisionCoverage, DECISION_SHARD_SIZE } from '../.harness/src/workflow/invariant-decision-assignment.mjs';
+import { decisionShardCount, claimDecisionShard, decisionResultCheck, invariantDecisionCoverage, reusableDecisions, reusedDecisionsRef, DECISION_SHARD_SIZE } from '../.harness/src/workflow/invariant-decision-assignment.mjs';
 const mk = mkdtemp; const mkd = mkdir; const wf = writeFile;
 const j = join; const nt = test; const as = assert;
 
@@ -65,4 +65,35 @@ nt('invariantDecisionCoverage reads the latest start and complete stops', async 
   await wf(j(session, 'runtime/executions/e/subagents.jsonl'), lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
   as.deepEqual(await invariantDecisionCoverage({ session, executionId: 'e' }), { started: true, shard_count: 2, missing: [2], undecided: { 2: ['INV-30'] } });
   as.equal((await invariantDecisionCoverage({ session, executionId: 'none' })).started, false);
+});
+
+nt('a changed acceptance criterion outdates only the rules it names; other rules keep their decisions', async () => {
+  const root = await mk(j(tmpdir(), 'rule-reuse-'));
+  execFileSync('git', ['init', '-q', root]);
+  await mkd(j(root, 'docs/specs/set'), { recursive: true });
+  const requirements = (criterion, history) => `# req\n### BIZ-01 chat\n- 업무 목적: chat\n- 업무 규칙:\n  - INV-01 one\n  - INV-02 two\n- 예외 시나리오:\n  - EX-01 retry\n- 완료 조건:\n  - AC-01 [INV-02]: ${criterion}\n- 출처·변경 이력:\n  - ${history}\n`;
+  await wf(j(root, 'docs/specs/set/requirements.md'), requirements('old', 'first'));
+  await writeExecutionInput(root, { execution_id: 'one', skill: 'tactical-design', context: { plan_set_id: 'set' } }, 'set');
+  const before = await invariantDecisionAssignment({ root, planSetId: 'set', executionId: 'one' });
+  const session = j(root, '.io');
+  const d = (o) => ({ agent_type: 'invariant_boundary_decider', agent_id: 'a', ...o });
+  await mkd(j(session, 'runtime/executions/one'), { recursive: true });
+  await wf(j(session, 'runtime/executions/one/subagents.jsonl'), [
+    d({ event: 'SubagentStart', decision_shard: 1, decision_shard_count: 1, decision_input_hash: before.input_hash, decision_rule_digests: before.digests }),
+    d({ event: 'SubagentStop', decision_complete: true, recorded_at: '1', result: JSON.stringify({ decisions: [{ rule_id: 'INV-01' }, { rule_id: 'INV-02' }], gaps: [{ rule_id: 'EX-01', owner_stage: 'requirements' }] }) }),
+  ].map((l) => JSON.stringify(l)).join('\n') + '\n');
+
+  await wf(j(root, 'docs/specs/set/requirements.md'), requirements('new', 'second'));
+  await writeExecutionInput(root, { execution_id: 'two', skill: 'tactical-design', context: { plan_set_id: 'set' } }, 'set');
+  const next = await invariantDecisionAssignment({ root, planSetId: 'set', executionId: 'two' });
+  const found = await reusableDecisions({ root, executionId: 'two', inputHash: next.input_hash, digests: next.digests });
+  as.deepEqual(found.reused_rule_ids, ['EX-01', 'INV-01']);
+  as.deepEqual(found.decisions, [{ rule_id: 'INV-01' }]);
+  as.deepEqual(found.gaps.map((g) => g.rule_id), ['EX-01']);
+  await mkd(j(session, 'runtime/executions/two'), { recursive: true });
+  await wf(j(session, reusedDecisionsRef('two')), JSON.stringify(found));
+  as.deepEqual((await invariantDecisionAssignment({ root, planSetId: 'set', executionId: 'two' })).rule_ids, ['INV-02']);
+  // The worker then names a reused rule in domain-model: it is decided again.
+  await wf(j(root, 'docs/specs/set/domain-model.md'), '| Chat | INV-01 |\n');
+  as.deepEqual((await invariantDecisionAssignment({ root, planSetId: 'set', executionId: 'two' })).rule_ids, ['INV-01', 'INV-02']);
 });
