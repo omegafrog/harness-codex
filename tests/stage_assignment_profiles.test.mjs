@@ -350,7 +350,14 @@ test('a user revision puts the request text in the assignment as this execution 
 });
 
 test('a design stage assignment indexes the headings of its documents and locates the ids a user revision names', async (t) => {
-  const root = await scratch(t);
+  // A consumer worktree as it really is: linked, with the plan set only in its record, never in the stage input.
+  const primary = await scratch(t), root = join(primary, 'linked');
+  const git = (...args) => assert.equal(spawnSync('git', ['-C', primary, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args]).status, 0, args.join(' '));
+  git('init', '-q');
+  git('commit', '-qm', 'base', '--allow-empty');
+  git('worktree', 'add', '-qb', 'feature/test', root);
+  await mkdir(join(root, '.io'), { recursive: true });
+  await writeFile(join(root, '.io/worktree.json'), JSON.stringify({ plan_set_id: 'p1' }));
   await mkdir(join(root, 'docs/specs/p1'), { recursive: true });
   await writeFile(join(root, 'docs/specs/p1/requirements.md'), '# Req\n\n## Rules\n\nBIZ-001 rule\n\n## Other\n\nx\n');
   await writeFile(join(root, 'docs/specs/p1/tactical-design.md'), `# Design\n\n## Order\n\n\`\`\`\n## not a heading\n\`\`\`\n\n### Detail\n\n${Array.from({ length: 400 }, (_, i) => `#### Deep ${i}`).join('\n')}\n`);
@@ -361,7 +368,7 @@ test('a design stage assignment indexes the headings of its documents and locate
     await writeFile(join(root, 'input.json'), JSON.stringify({ context }));
     return buildAssignment(root, { stage_id, execution_id: 'e1', guide: join(root, 'guide.md'), input_path: join(root, 'input.json'), schema_path: join(root, 'schema.json'), feedback_path: 'feedback.json' });
   };
-  const text = await launch('tactical-design', { plan_set_id: 'p1', user_revision: true });
+  const text = await launch('tactical-design', { user_revision: true });
   const index = text.slice(text.indexOf('<document_index>'), text.indexOf('</document_index>'));
   assert.match(index, /shift after your own edits/);
   assert.match(index, /docs\/specs\/p1\/requirements\.md \(9 lines\)\n {2}1-9 # Req\n {2}3-6 ## Rules\n {2}7-9 ## Other\n/);
@@ -369,7 +376,9 @@ test('a design stage assignment indexes the headings of its documents and locate
   assert.doesNotMatch(index, /not a heading|Deep 1|domain-model/);
   assert.match(index, /requirements\.md: 3-6 \(Rules\) \[BIZ-001\]/);
   assert.doesNotMatch(index, /EX-999/);
-  assert.doesNotMatch(await launch('tactical-design', { plan_set_id: 'p1' }), /Where the ids/);
-  assert.doesNotMatch(await launch('tactical-code', { plan_set_id: 'p1' }), /<document_index>/);
-  assert.doesNotMatch(await launch('interface', { plan_set_id: 'p1' }), /<document_index>/, 'no interface document exists yet');
+  assert.doesNotMatch(await launch('tactical-design', {}), /Where the ids/);
+  assert.doesNotMatch(await launch('tactical-code', {}), /<document_index>/);
+  assert.doesNotMatch(await launch('interface', {}), /<document_index>/, 'no interface document exists yet');
+  await rm(join(root, '.io/worktree.json'));
+  assert.doesNotMatch(await launch('tactical-design', {}), /<document_index>/, 'no plan set, no index');
 });

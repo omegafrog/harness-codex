@@ -7,6 +7,7 @@ import { constants, readFileSync } from 'node:fs';
 import { mkdir, open } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
+import { cliContext } from './cli-context.mjs';
 import { stripSkillDeclaration } from './skill-declaration.mjs';
 import { headingRanges, idLocations, locationsText } from './id-locations.mjs';
 import { checklistBlock, referenceBlocks } from './stage-references.mjs';
@@ -86,8 +87,14 @@ const INDEXED_DOCUMENTS = {
 const INDEX_LINE_LIMIT = 300, CODEX_INDEX_LINE_LIMIT = 120;
 const ID_TOKEN = /(?<![A-Za-z0-9_-])[A-Z]{1,8}(?:-[A-Z0-9]+)*-\d+(?![A-Za-z0-9_-])/g;
 
+// Real stage inputs carry no plan_set_id; it comes from the worktree record. cliContext rather than resolveCommandContext:
+// the latter rejects a caller whose cwd is not the worktree, which would silently drop the index.
+function workspacePlanSetId(root) {
+  try { return cliContext(root).plan_set_id; } catch { return null; }
+}
+
 function documentIndexBlock(root, input, launched, request, limit) {
-  const planSetId = input.context?.plan_set_id;
+  const planSetId = input.context?.plan_set_id || workspacePlanSetId(root);
   const stages = Object.keys(INDEXED_DOCUMENTS).filter((stage) => stageCovers(launched.stage_id, stage));
   if (!planSetId || !stages.length) return null;
   const documents = stages.flatMap((stage) => INDEXED_DOCUMENTS[stage](planSetId)).flatMap((path) => {
