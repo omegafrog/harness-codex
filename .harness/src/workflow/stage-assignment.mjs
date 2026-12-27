@@ -32,7 +32,24 @@ export function inlineSchema(schema) {
   // Keys a stage rarely returns are one line each; their full description stays in schema_path.
   if (result?.owner_stage?.description) result.owner_stage.description = 'Earliest earlier stage whose output is missing, set with blocked/DEPENDENCY_INCOMPLETE; null otherwise. Full rule: properties.result.properties.owner_stage in schema_path.';
   if (result?.artifact_contents) result.artifact_contents = { type: 'array', description: 'Optional; leave it out unless the GUIDE asks for new text reports. Shape: properties.result.properties.artifact_contents in schema_path.' };
+  // Prose is most of the schema's size; only the descriptions stating a rule the keywords cannot (and the pointers above) stay.
+  compactSchema(copy, new Set([copy.properties?.status, result?.owner_stage, result?.dependency_gap, result?.questions, result?.review_request, result?.artifact_contents]));
   return copy;
+}
+
+const SCHEMA_NOTE = 'Compact result schema: most descriptions are left out and every object takes only its listed properties; if a Harness error names a constraint not shown here, the full schema is at schema_path.';
+const SCHEMA_MAPS = ['properties', 'patternProperties', '$defs', 'definitions'];
+const SCHEMA_CHILDREN = ['items', 'additionalProperties', 'contains', 'not', 'if', 'then', 'else', 'anyOf', 'oneOf', 'allOf', 'prefixItems'];
+
+// Visits schema nodes only, so a property that is itself named `title` or `description` stays.
+function compactSchema(node, described) {
+  if (Array.isArray(node)) { for (const item of node) compactSchema(item, described); return; }
+  if (!node || typeof node !== 'object') return;
+  for (const key of ['$comment', 'examples', 'title']) delete node[key];
+  if (!described.has(node)) delete node.description;
+  if (node.properties && node.additionalProperties === false) delete node.additionalProperties;
+  for (const key of SCHEMA_MAPS) for (const child of Object.values(node[key] ?? {})) compactSchema(child, described);
+  for (const key of SCHEMA_CHILDREN) compactSchema(node[key], described);
 }
 
 // The user's request text (`scope`) is left out of the prompt copy of these stages' input: they work from the published ticket the
@@ -50,11 +67,20 @@ const NOT_INLINED = 'read it when the GUIDE step that needs it begins';
 const GAP_RESULT_LIMIT = 6000;
 
 // A reopened stage reads the dependency-gap result of the blocked run; it is inlined so the worker need not resolve its base.
-function gapResultBlock(input, bases) {
+function gapResultPath(input, bases) {
   const ref = (input.input_refs || []).find((item) => item?.kind === 'dependency_gap_result');
   const base = ref && bases[ref.base || 'workspace'];
-  if (!base || typeof ref.path !== 'string') return null;
-  const path = join(base, ref.path);
+  return base && typeof ref.path === 'string' ? join(base, ref.path) : null;
+}
+
+// The whole result, unclipped; '' when it cannot be read.
+function gapContent(input, bases) {
+  try { return readFileSync(gapResultPath(input, bases), 'utf8'); } catch { return ''; }
+}
+
+function gapResultBlock(input, bases) {
+  const path = gapResultPath(input, bases);
+  if (!path) return null;
   let text;
   try { text = readFileSync(path, 'utf8'); } catch { return [`<dependency_gap_result path="${path}" not-inlined="the file could not be read; read it by this absolute path"/>`]; }
   const cut = text.length > GAP_RESULT_LIMIT;
@@ -93,31 +119,69 @@ function workspacePlanSetId(root) {
   try { return cliContext(root).plan_set_id; } catch { return null; }
 }
 
-function documentIndexBlock(root, input, launched, request, limit) {
-  const planSetId = input.context?.plan_set_id || workspacePlanSetId(root);
-  const stages = Object.keys(INDEXED_DOCUMENTS).filter((stage) => stageCovers(launched.stage_id, stage));
-  if (!planSetId || !stages.length) return null;
-  const documents = stages.flatMap((stage) => INDEXED_DOCUMENTS[stage](planSetId)).flatMap((path) => {
+// The documents at their canonical paths, the execution's draft copy first when it has one.
+function readDocuments(root, launched, paths) {
+  return paths.flatMap((path) => {
     const draft = launched.document_draft_root ? join(launched.document_draft_root, path) : null;
     for (const [shown, file] of [...(draft ? [[draft, draft]] : []), [path, join(root, path)]]) {
-      try { const text = readFileSync(file, 'utf8'); return [{ path: shown, text, headings: headingRanges(text) }]; } catch {}
+      try { return [{ path: shown, text: readFileSync(file, 'utf8') }]; } catch {}
     }
     return [];
   });
+}
+
+function documentIndexBlock(root, input, launched, limit) {
+  const planSetId = input.context?.plan_set_id || workspacePlanSetId(root);
+  const stages = Object.keys(INDEXED_DOCUMENTS).filter((stage) => stageCovers(launched.stage_id, stage));
+  if (!planSetId || !stages.length) return null;
+  const documents = readDocuments(root, launched, stages.flatMap((stage) => INDEXED_DOCUMENTS[stage](planSetId)))
+    .map((d) => ({ ...d, headings: headingRanges(d.text) }));
   if (!documents.length) return null;
   // Deepest headings go first; `##` and above are always listed.
   let depth = 6;
   const count = () => documents.reduce((n, d) => n + d.headings.filter((h) => h.level <= depth).length, 0);
   for (const next of [3, 2]) if (count() > limit) depth = next;
   const index = documents.flatMap((d) => [`${d.path} (${d.text.replace(/\n$/, '').split('\n').length} lines)`, ...d.headings.filter((h) => h.level <= depth).map((h) => `  ${h.from}-${h.to} ${'#'.repeat(h.level)} ${h.title.slice(0, 80)}`)]);
-  const ids = [...new Set(request?.match(ID_TOKEN) ?? [])];
-  const found = ids.length ? documents.map((d) => idLocations({ text: d.text, ids, path: d.path })).filter((d) => d.ranges.length) : [];
   return [
     '<document_index>',
     "Read these documents by the line ranges below (`sed -n 'FROM,TOp' <path>`) instead of searching or reading whole files; ranges are as of the start and shift after your own edits.",
     ...index,
-    ...(found.length ? ['Where the ids the user request names occur:', locationsText(found)] : []),
     '</document_index>',
+  ];
+}
+
+// What a gap reopen asks for is in the blocked run's gap fields, not in the rest of its result.
+function gapText(text) {
+  try {
+    const value = JSON.parse(text), holder = value?.dependency_gap ? value : value?.result;
+    if (holder?.dependency_gap) return JSON.stringify([holder.dependency_gap, holder.scope_extensions ?? []]);
+  } catch {}
+  return text;
+}
+
+const FOCUS_ID_LIMIT = 40, FOCUS_LOCATION_LIMIT = 1500;
+const REQUIREMENTS_DOCUMENTS = (id) => ['md', 'json'].map((type) => `docs/specs/${id}/requirements.${type}`);
+
+// A reopened stage has a narrow task; without this a worker reads its references and documents whole, and every later call re-sends them.
+function focusBlock(root, input, launched, gap, request) {
+  if (gap === null && !request) return null;
+  const ids = [...new Set([gap === null ? '' : gapText(gap), request ?? ''].join('\n').match(ID_TOKEN) ?? [])].slice(0, FOCUS_ID_LIMIT);
+  const planSetId = input.context?.plan_set_id || workspacePlanSetId(root);
+  const requirements = stageCovers(launched.stage_id, 'requirements');
+  const indexed = Object.keys(INDEXED_DOCUMENTS).filter((stage) => stageCovers(launched.stage_id, stage));
+  let paths = !planSetId ? [] : requirements ? REQUIREMENTS_DOCUMENTS(planSetId) : indexed.flatMap((stage) => INDEXED_DOCUMENTS[stage](planSetId));
+  if (!paths.length) paths = Object.keys(input.context?.workspace?.document_index ?? {});
+  const locations = !ids.length ? [] : readDocuments(root, launched, paths).map((d) => idLocations({ text: d.text, ids, path: d.path })).filter((d) => d.ranges.length)
+    .map((d) => { const line = locationsText([d]); return line.length > FOCUS_LOCATION_LIMIT ? `${line.slice(0, line.lastIndexOf(';', FOCUS_LOCATION_LIMIT))}; ... (more; search these ids in this file)` : line; });
+  const what = gap !== null && request ? 'the dependency gap and the user request' : gap !== null ? 'the dependency gap' : 'the user request';
+  return [
+    '<focus>',
+    `This is a reopen for a narrow reason. Change only what ${what} covers; gate errors and reviewer findings still apply.`,
+    ...(ids.length ? [`Ids named: ${ids.join(', ')}`] : []),
+    ...(locations.length ? ["Where they occur (line ranges as of the start; `sed -n 'FROM,TOp' <path>`):", ...locations] : []),
+    'Follow the GUIDE sections for the steps you perform (if the GUIDE is not inlined, read only those sections, by the headings listed). Read references only for the items you change. Do not read whole reference files or dump whole documents or JSON up front.',
+    ...(requirements ? ['The requirements references (template.md, coverage.md) apply to the changed items only.'] : []),
+    '</focus>',
   ];
 }
 
@@ -135,13 +199,16 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
   helpers = helpers.filter((helper) => named.includes(helper.agent_type));
   // The workspace root is written once; the files the prompt already includes are given relative to it.
   const inRoot = (path) => { const below = relative(root, path); return below && !below.startsWith('..') && !isAbsolute(below) ? below : path; };
-  const sessionBase = input.session_directory || null;
+  // A stored input can name only the control session; a top-level stage's session is that one.
+  const sessionBase = input.session_directory || input.context?.control_session_directory || null;
   const controlBase = input.context?.control_session_directory || sessionBase;
   const refBases = [`\`base: workspace\` = ${root}`, ...(sessionBase ? [`\`base: session\` = ${sessionBase}`] : []), ...(controlBase && controlBase !== sessionBase ? [`\`base: control_session\` = ${controlBase}`] : [])];
   const gapBlock = gapResultBlock(input, { workspace: root, session: sessionBase, control_session: controlBase });
+  const gap = (input.input_refs || []).some((item) => item?.kind === 'dependency_gap_result') ? gapContent(input, { workspace: root, session: sessionBase, control_session: controlBase }) : null;
   const request = userRevisionRequest(root, input, launched);
+  const focus = focusBlock(root, input, launched, gap, request);
   const revisionBlock = userRevisionBlock(request);
-  const indexBlock = documentIndexBlock(root, input, launched, request, codex ? CODEX_INDEX_LINE_LIMIT : INDEX_LINE_LIMIT);
+  const indexBlock = documentIndexBlock(root, input, launched, codex ? CODEX_INDEX_LINE_LIMIT : INDEX_LINE_LIMIT);
   const lines = [
     `Run the Harness stage \`${launched.stage_id}\`.`,
     `- workspace_root: ${root} (guide, input_path and schema_path below are relative to it)`,
@@ -162,16 +229,17 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
     ...(codex && deciderLine ? [deciderLine] : []),
     ...(codex && !deciderLine && deciderCount > 0 ? [`When you decide boundaries, start ${deciderCount} invariant_boundary_decider helper${deciderCount > 1 ? 's' : ''} in parallel; Harness hands each its share of the rule ids.`] : []),
     ...(revisionBlock ? ['', revisionBlock] : []),
+    ...(focus ? ['', ...focus] : []),
     ...(indexBlock ? ['', ...indexBlock] : []),
     '',
-    'The guide, input and schema are included below in full except where the schema says otherwise: do not read those files again.' + (codex ? ' A block marked not-inlined is not in this file: read its file when you need it. Read this file whole with a single `cat`. If the tool truncates the output, read the missing portions in line ranges until the entire assignment is available; one line (the input JSON) can be longer than the output limit, so read such a line by byte ranges (`tail -c +<start> <file> | head -c 8000`, advancing `<start>` by 8000) until its end; truncation alone is not INPUT_MISSING or ENVIRONMENT_UNAVAILABLE. A `truncated output` warning means only that one command was cut, not that your context is full: read a large document by its headings (`grep -n "^#"`) and line ranges (`sed -n`); its size is never a reason to return blocked, INPUT_MISSING or DEPENDENCY_INCOMPLETE.' : '') + (references.length ? ' The `<reference>` blocks below hold the references this stage always needs (only the sections it uses where a file is long): references included below must not be read again' + (codex ? ', except a `not-inlined` reference, which you read by its path when the GUIDE step that needs it begins.' : '.') : '') + ' Relative links in the guide resolve from its directory. `context.workspace` in the input already holds the workspace check, the document paths and the source overview. In your first turn read every document and guide reference you need in parallel, by these paths. Documents listed in `context.workspace.document_index` are large: read their index file, then only the sections you need with line ranges (Read offset/limit, or `sed -n`); never read such a document whole.' + (launched.document_draft_root ? ' Write completed documents under document_draft_root at their canonical relative paths.' : ''),
+    'The guide, input and schema are included below in full except where the schema says otherwise: do not read those files again.' + (codex ? ' A block marked not-inlined is not in this file: read its file when you need it. Read this file whole with a single `cat`. If the tool truncates the output, read the missing portions in line ranges until the entire assignment is available; one line (the input JSON) can be longer than the output limit, so read such a line by byte ranges (`tail -c +<start> <file> | head -c 8000`, advancing `<start>` by 8000) until its end; truncation alone is not INPUT_MISSING or ENVIRONMENT_UNAVAILABLE. A `truncated output` warning means only that one command was cut, not that your context is full: read a large document by its headings (`grep -n "^#"`) and line ranges (`sed -n`); its size is never a reason to return blocked, INPUT_MISSING or DEPENDENCY_INCOMPLETE.' : '') + (references.length ? ' The `<reference>` blocks below hold the references this stage always needs (only the sections it uses where a file is long): references included below must not be read again' + (codex ? ', except a `not-inlined` reference, which you read by its path when the GUIDE step that needs it begins.' : '.') : '') + ' Relative links in the guide resolve from its directory. `context.workspace` in the input already holds the workspace check, the document paths and the source overview.' + (focus ? ' In your first turn read only what the `<focus>` block calls for, in parallel.' : ' In your first turn read every document and guide reference you need in parallel, by these paths.') + ' Documents listed in `context.workspace.document_index` are large: read their index file, then only the sections you need with line ranges (Read offset/limit, or `sed -n`); never read such a document whole.' + (launched.document_draft_root ? ' Write completed documents under document_draft_root at their canonical relative paths.' : ''),
     codex
       ? 'Submission: pipe the one JSON object that matches the schema to the exact `receive_command` above (if the caller later sends you another agent_id and receive_command, use those), on standard input (a quoted heredoc), and wait for `received` before replying. If it answers NOT_BOUND, the caller has not bound you yet: run the same command again after a short wait. If Harness answers with format or gate errors, fix only what they name (read the feedback file when one is given) and submit again to the same command. Run any Harness command yourself; never ask the caller to run one.'
       : 'Submission: there is no receive command and you do not bind or finish anything. Your final message must be exactly one JSON object that matches the schema, with no prose around it. Harness records it when you stop and runs the gates itself. If it answers with format or gate errors you continue: fix only what they name (read the feedback file when one is given) and reply again with the whole corrected JSON object. Run any Harness command yourself; never ask the caller to run one.',
     '', '<guide>', guide, '</guide>',
     '', '<input>', JSON.stringify(input), '</input>',
     ...(gapBlock ? ['', ...gapBlock] : []),
-    '', '<schema>', JSON.stringify(schema), '</schema>',
+    '', SCHEMA_NOTE, '<schema>', JSON.stringify(schema), '</schema>',
     ...(references.length ? ['', ...references] : []),
     ...(checklist.length ? ['', ...checklist] : []),
     '', codex

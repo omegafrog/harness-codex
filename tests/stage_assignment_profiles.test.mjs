@@ -107,6 +107,10 @@ test('the prompt copy of the schema keeps the status pairing once and shortens r
   assert.ok(storedKeys.artifact_contents.items, 'the stored schema still validates the item shape');
   assert.deepEqual(storedKeys.status.enum, keys.status.enum, 'the allowed values stay in the prompt copy');
   assert.deepEqual(stored.required, prompt.required);
+  assert.equal(keys.summary.minLength, 1);
+  assert.equal(keys.artifacts.items.properties.base.enum.length, 3);
+  assert.equal(keys.artifacts.items.description, undefined);
+  assert.equal(prompt.properties.result.additionalProperties, undefined, 'stated once in the note above the schema');
 });
 
 test('the tactical-code prompt carries the implementation principle, leaves out the request text and gives the header paths relative to the workspace root', async (t) => {
@@ -326,6 +330,7 @@ test('the assignment names the absolute ref bases and inlines the reopen depende
     const text = buildAssignment(dir, launched, { provider });
     assert.ok(text.includes(`\`base: workspace\` = ${dir}`) && text.includes(`\`base: session\` = ${session}`), provider);
     assert.match(text, /<dependency_gap_result path="[^"]+\/wt\/\.io\/runtime\/executions\/x-1\/result\.json">\n[^\n]*GAP-RESULT-MARKER/);
+    assert.match(text, /<focus>\n.*Change only what the dependency gap covers/);
   }
 });
 
@@ -374,9 +379,13 @@ test('a design stage assignment indexes the headings of its documents and locate
   assert.match(index, /docs\/specs\/p1\/requirements\.md \(9 lines\)\n {2}1-9 # Req\n {2}3-6 ## Rules\n {2}7-9 ## Other\n/);
   assert.match(index, /## Order\n {2}9-\d+ ### Detail\n/);
   assert.doesNotMatch(index, /not a heading|Deep 1|domain-model/);
-  assert.match(index, /requirements\.md: 3-6 \(Rules\) \[BIZ-001\]/);
-  assert.doesNotMatch(index, /EX-999/);
-  assert.doesNotMatch(await launch('tactical-design', {}), /Where the ids/);
+  const focus = text.slice(text.indexOf('<focus>'), text.indexOf('</focus>'));
+  assert.match(focus, /Ids named: BIZ-001, EX-999/);
+  assert.match(focus, /requirements\.md: 3-6 \(Rules\) \[BIZ-001\]/);
+  assert.match(focus, /Do not read whole reference files/);
+  assert.doesNotMatch(focus, /template\.md/);
+  assert.match(await launch('requirements', { user_revision: true }), /template\.md, coverage\.md\) apply to the changed items only/);
+  assert.doesNotMatch(await launch('tactical-design', {}), /<focus>/);
   assert.doesNotMatch(await launch('tactical-code', {}), /<document_index>/);
   assert.doesNotMatch(await launch('interface', {}), /<document_index>/, 'no interface document exists yet');
   await rm(join(root, '.io/worktree.json'));
