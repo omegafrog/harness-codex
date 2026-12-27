@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
 import { sessionOutputPath } from './session-output.mjs';
 import { readStageDocument } from './stage-documents.mjs';
+import { splitRequirements } from './requirements-review.mjs';
 import { documentLocations, locationsText, LOCATIONS_INSTRUCTION } from './id-locations.mjs';
 
 const RULE_ID = /\b(?:BIZ|INV|EX)-\d+\b/g;
@@ -40,9 +41,10 @@ function blockLines(lines, starts) {
 
 // One digest per rule id, over what that rule's decision depends on: the requirements lines stating or mentioning it, the
 // text of the BIZ section stating it (without other rules' and AC lines and the change history, so one changed criterion
-// only outdates the rules it names), and the domain-model lines mentioning it.
+// only outdates the rules it names), and the domain-model lines mentioning it. Review records and source suffixes are
+// removed first, so the combined and the split layout give the same digest and a review-only change outdates nothing.
 export function ruleDigests({ requirements, domain, ids }) {
-  const req = String(requirements ?? '').split(/\r?\n/);
+  const req = splitRequirements(String(requirements ?? '').replace(/\r\n/g, '\n')).requirements.split('\n');
   const model = String(domain ?? '').split(/\r?\n/);
   const history = blockLines(req, HISTORY_ITEM);
   const items = blockLines(req, RULE_ITEM);

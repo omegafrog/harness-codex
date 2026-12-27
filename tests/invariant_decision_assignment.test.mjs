@@ -31,7 +31,8 @@ test('the invariant decider gets the design documents and rule ids from Harness,
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-import { decisionShardCount, claimDecisionShard, decisionResultCheck, invariantDecisionCoverage, reusableDecisions, reusedDecisionsRef, DECISION_SHARD_SIZE } from '../.harness/src/workflow/invariant-decision-assignment.mjs';
+import { decisionShardCount, claimDecisionShard, decisionResultCheck, invariantDecisionCoverage, reusableDecisions, reusedDecisionsRef, ruleDigests, DECISION_SHARD_SIZE } from '../.harness/src/workflow/invariant-decision-assignment.mjs';
+import { splitRequirements } from '../.harness/src/workflow/requirements-review.mjs';
 const mk = mkdtemp; const mkd = mkdir; const wf = writeFile;
 const j = join; const nt = test; const as = assert;
 
@@ -121,4 +122,17 @@ nt('a decider started before the domain-model self-check passes gets no rule', a
     as.doesNotMatch(late, /No rule is assigned to you/);
     as.match(late, /INV-1/);
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+nt('rule digests ignore review records and layout, but follow the rule text', () => {
+  const combined = ({ rule = 'one', source = '질문 1', gap = '없음' } = {}) => `# req\n### BIZ-01 chat\n- 업무 목적: chat — 출처: ${source}\n- 업무 규칙:\n  - INV-01 ${rule} — 출처: ${source}\n  - INV-02 two\n\n| ID | 내용 |\n| --- | --- |\n| EX-01 | retry — 출처: ${source} |\n\n## 6. 점검\n### 6.5 업무 결정 점검\n- INV-01 확인\n### 6.6 빈틈 검토\n| INV-01 | ${gap} |\n## 7. 출처 기록\n| ID | 출처 |\n| --- | --- |\n| INV-01 | ${source} |\n`;
+  const digests = (requirements) => ruleDigests({ requirements, domain: '', ids: ['INV-01', 'INV-02', 'EX-01'] });
+  const before = digests(combined());
+  const split = splitRequirements(combined()).requirements;
+  as.doesNotMatch(split, /출처|6\.6/);
+  as.deepEqual(digests(split), before);
+  as.deepEqual(digests(combined().replace(/\n/g, '\r\n')), before);
+  as.deepEqual(digests(combined({ source: '질문 9', gap: '새 빈틈 INV-02 EX-01' })), before);
+  const changed = digests(combined({ rule: 'changed' }));
+  as.notEqual(changed['INV-01'], before['INV-01']);
 });
