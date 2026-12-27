@@ -148,6 +148,39 @@ export async function recordExecutionState(transition) {
   return recorded;
 }
 
+// Reverses the `cancel` transition of an execution that had already submitted output.json, so finish can record it.
+export async function restoreCancelledExecution({ root, input, executionId }) {
+  const session = await resolveSkillSession(root, input.context?.control_session_directory || input.session_directory);
+  const directory = 'runtime/orchestrator';
+  const releaseLock = await acquireStateLock(join(session, directory, '.state.lock'));
+  try {
+    let workflow;
+    try { workflow = await readSkillSessionJson({ root, session_directory: session, path: `${directory}/workflow.json` }); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    const state = workflow?.state || await readSkillSessionJson({ root, session_directory: session, path: `${directory}/state.json` });
+    const [stage, entry] = Object.entries(state.stages || {}).find(([, item]) => item.execution_id === executionId) || [];
+    const workflowStage = input.context?.parent_stage_id || stage;
+    if (!entry || state.current_stage !== workflowStage) throw new Error('The execution is not the current execution of its stage');
+    if (entry.status !== 'cancelled' || entry.code !== 'CANCELLED' || !entry.native_managed) throw new Error('Only a cancelled native execution can be restored');
+    try { await readFile(join(session, 'runtime/executions', executionId, 'output.json')); }
+    catch { throw new Error('The cancelled execution has no submitted output.json'); }
+    if (Object.values(state.stages).some((item) => item.status === 'running')) throw new Error('Another stage is running');
+    const staleBefore = staleSnapshot(state.stages);
+    const restored = { ...entry, status: 'running', code: null, reason: null, result_ref: null, updated_at: new Date().toISOString() };
+    delete restored.finished_at;
+    delete restored.native_finished;
+    state.stages = { ...state.stages, [stage]: restored };
+    state.status = 'running';
+    state.updated_at = restored.updated_at;
+    const stateOnly = !input.context?.workflow_ref;
+    if (!stateOnly) workflow.state = state;
+    await writeProjectedState(join(session, directory, stateOnly ? 'state.json' : 'workflow.json'), stateOnly ? state : workflow, { reason: `${stage}:restored` });
+    await appendStageEventsBestEffort(session, transitionEvents({ stage, entry: restored, state, before: staleBefore, nativeAgentBound: false, blockedExecutionId: null }));
+    if (input.context?.plan_ids) ensureTicketWorktrees(root, executionId, input.context.plan_ids, input.context.plan_set_id);
+    await refreshWorkflowProgress({ matching_workflow_count: 1, matching_workflows: [{ session_directory: session }], issues: [], codex_session_id: state.codex_session_id || null }, 'StageRuntime');
+  } finally { await releaseLock(); }
+}
+
 async function recordTransition({ root, input, binding, status, code = null, result_ref = null, reason = null, nativeClaim = false, nativeAgentId = null, nativeAgentRebindVerified = false, nativeTerminalAgentId = null, instruction_delivery = null, recoverFromExecutionId = null, beforeTransition = null, documentCommit = null }) {
   if (nativeAgentId !== null && (typeof nativeAgentId !== 'string' || !/^(?:\/root\/)?[A-Za-z0-9][A-Za-z0-9._:\/-]{0,248}$/.test(nativeAgentId))) throw new Error('Invalid native subagent ID');
   const session = await resolveSkillSession(root, input.context?.control_session_directory || input.session_directory);

@@ -35,7 +35,7 @@ workflow가 없는 primary checkout에서는 사용자 요청 원문을 그대�
 
 사용자가 다른 provider(예: claude-code)가 소유한 workflow를 승인·질문 대기 중에 이 대화에서 이어가라고 명시적으로 요청할 때만 `node .harness/scripts/harness.mjs next --transfer-owner`를 실행한다. 단계 worker가 실행 중이면 쓰지 않는다. `TRANSFER_REFUSED`가 나오면 `reason`을 한국어로 알린다.
 
-사용자가 실행 중인 단계를 멈추거나 일시중지하라고 하면 `node .harness/scripts/harness.mjs next --pause`를 실행한다(`--cancel-current`는 단계를 다시 시작하므로 쓰지 않는다). 반환된 `instruction`대로 worker를 중단하고 한국어로 알린 뒤 턴을 끝낸다.
+사용자가 실행 중인 단계를 멈추거나 일시중지하라고 하면 `node .harness/scripts/harness.mjs next --pause`를 실행한다(`--cancel-current`는 단계를 다시 시작하므로 쓰지 않는다). 반환된 `instruction`대로 처리(이미 제출된 결과가 있으면 `RESULT_RECORDED`로 기록만 되고 중단할 worker는 없다)하고 한국어로 알린 뒤 턴을 끝낸다.
 
 종료 증거가 없고 사용자가 해당 실행을 명시적으로 중단하고 다시 시작하라고 요청하면, `node .harness/scripts/harness.mjs next --cancel-current`를 실행한다. 실행기는 현재 execution ID를 읽고 잠금 안에서 같은 실행인지 다시 확인한다. 실행기가 해당 ID에 worker가 할당되지 않았음을 확인한 후 기존 작업 파일을 유지하며 같은 단계를 다시 시작한다.
 

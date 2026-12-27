@@ -396,7 +396,7 @@ async function withAnswerText(args) {
 }
 
 const OWN_ERROR_FAILED_LIMIT = 3;
-const NATIVE_STAGE_USAGE = 'Usage: harness-native-stage.mjs launch --stage-id STAGE [prepare options] | answer --text \'<reply>\' [--choices JSON | --intent approve|recommended] | start|spawn-record|inspect|reconcile|recover-interrupted|bind|receive|finish|fail|cancel --execution-id ID [--agent-id ID] [--reason TEXT] (run inside the workflow worktree; --root and --worktree-ref are found automatically). Prepare options: see harness-prepare-input.mjs --help';
+const NATIVE_STAGE_USAGE = 'Usage: harness-native-stage.mjs launch --stage-id STAGE [prepare options] | answer --text \'<reply>\' [--choices JSON | --intent approve|recommended] | start|spawn-record|inspect|reconcile|recover-interrupted|bind|receive|finish|fail|cancel|restore-submitted --execution-id ID [--agent-id ID] [--reason TEXT] (run inside the workflow worktree; --root and --worktree-ref are found automatically). Prepare options: see harness-prepare-input.mjs --help';
 if (['--help', '-h'].includes(process.argv[2])) { process.stdout.write(`${NATIVE_STAGE_USAGE}\n`); process.exit(0); }
 try {
   const [requestedAction, ...rest] = process.argv.slice(2), opts = {};
@@ -424,7 +424,7 @@ try {
     if (!args[i]?.startsWith('--') || !['root', 'worktree-ref', 'execution-id', 'reason', 'agent-id', 'repair-binding', 'allow-late-questions', 'late-questions-as-defaults'].includes(key) || !args[i + 1] || Object.hasOwn(opts, key)) throw new Error('Invalid native stage arguments');
     opts[key] = args[i + 1];
   }
-  if (!['start', 'spawn-record', 'inspect', 'reconcile', 'recover-interrupted', 'bind', 'receive', 'draft-ready', 'bind-writer', 'write-documents', 'finish', 'fail', 'cancel'].includes(action) || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(opts['execution-id'] || '')) throw new Error('Usage: harness-native-stage.mjs launch --stage-id STAGE [prepare options] | start|spawn-record|inspect|reconcile|recover-interrupted|bind|receive|draft-ready|bind-writer|write-documents|finish|fail|cancel --execution-id ID [--agent-id ID] [--reason TEXT] (run inside the workflow worktree; --root and --worktree-ref are found automatically)');
+  if (!['start', 'spawn-record', 'inspect', 'reconcile', 'recover-interrupted', 'bind', 'receive', 'draft-ready', 'bind-writer', 'write-documents', 'finish', 'fail', 'cancel', 'restore-submitted'].includes(action) || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(opts['execution-id'] || '')) throw new Error('Usage: harness-native-stage.mjs launch --stage-id STAGE [prepare options] | start|spawn-record|inspect|reconcile|recover-interrupted|bind|receive|draft-ready|bind-writer|write-documents|finish|fail|cancel --execution-id ID [--agent-id ID] [--reason TEXT] (run inside the workflow worktree; --root and --worktree-ref are found automatically)');
   errorContext.executionId = opts['execution-id'];
   // ADR-016 D2: stage workers write their owned documents directly; the document writer and its actions are gone.
   if (['draft-ready', 'bind-writer', 'write-documents'].includes(action)) throw new Error(`${action} was removed: stage workers write their own documents directly and no document writer exists. Run node .harness/scripts/harness.mjs next for the next step.`);
@@ -593,6 +593,14 @@ try {
       const designApprovalNeeded = Boolean((await import('../../.harness/src/workflow/worktree-stages.mjs')).designApprovalTarget((state.state || state).stages, stageId));
       const replay = compactFinished({ envelope, hookDown: hookWasDown(root, id), designApprovalNeeded, quickFix: input.skill === QUICK_FIX_STAGE && isQuickFixRequest(input.scope), stageId, executionId: id, staleOrder: stale, requirementsPresent, requirementsRecheck, requirementsDefaults, priorApprovalAt: priorRequirementsApproval(state.state || state), requirementsApprovalCarried: carriedRequirementsApproval(state.state || state), session, provider: binding.provider });
       process.stdout.write(`${JSON.stringify(verbose ? { status: envelope.status, code: envelope.code, result_ref: envelope.result_ref, result: envelope.result, ...(stale?.length ? { stale_stages: stale } : {}) } : handBack(root, replay))}\n`);
+      process.exit(0);
+    }
+    if (action === 'restore-submitted') {
+      // Runner only: it follows the user's verified retry; the result still passes every finish gate afterwards.
+      if (process.env.HARNESS_RUNNER_FINISH !== '1') throw new Error('restore-submitted is run by harness.mjs reply only');
+      const { restoreCancelledExecution } = await import('../../.harness/src/workflow/execution-state.mjs');
+      await restoreCancelledExecution({ root, input, executionId: id });
+      process.stdout.write(`${JSON.stringify({ status: 'running', execution_id: id, restored: true })}\n`);
       process.exit(0);
     }
     if (current?.status !== 'running' || current.execution_id !== id || !current.native_managed) throw new Error('Native stage is not running for this execution');

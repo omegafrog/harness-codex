@@ -686,7 +686,28 @@ async function takeoverCapGate(stageId) {
   return {};
 }
 
-// The user asked to stop: cancel the running native stage without relaunching it. `next` then shows the cancelled-stage retry/stop ask.
+const hasSubmittedOutput = (executionId) => existsSync(join(io, 'runtime/executions', executionId, 'output.json'));
+
+// Records an already submitted result through the normal finish gates without any follow-on launch (no next/afterFinish).
+function finishSubmitted(stageId, executionId) {
+  const keptLateQuestions = keptLateGapDecision(readJson(lastReplyPath), stageId, executionId);
+  return native(['finish', '--execution-id', executionId, ...(keptLateQuestions ? ['--allow-late-questions', 'true'] : [])]);
+}
+
+function finishRefusalText(finished) {
+  const refused = finishRefusalOf(finished) || finished.out || {};
+  const detail = refused.error || refused.why || refused.errors_text || (refused.errors && JSON.stringify(refused.errors)) || refused.instruction || refused.message || finished.error || '';
+  return `${refused.code || refused.status || 'FINISH_FAILED'}: ${detail}`.slice(0, 1500);
+}
+
+function resultRecorded(stageId, executionId, out) {
+  try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ }
+  return { kind: 'paused', code: 'RESULT_RECORDED', stage_id: stageId, execution_id: executionId, result_status: out?.status ?? null, result_code: out?.code ?? null,
+    instruction: 'The submitted result was recorded and nothing else was started. Tell the user this in Korean, and run `node .harness/scripts/harness.mjs next` only when the user asks to continue.' };
+}
+
+// The user asked to stop: record a submitted result, or cancel the running native stage without relaunching it; `next` then shows the
+// cancelled-stage retry/stop ask.
 async function pauseStage(caller = null) {
   const state = readState();
   const stageId = state?.current_stage;
@@ -700,12 +721,22 @@ async function pauseStage(caller = null) {
   if (entry?.status !== 'running' || !entry.native_managed || !entry.execution_id) {
     return { kind: 'paused', code: 'NOTHING_RUNNING', stage_id: stageId || null, instruction: 'No stage is running, so nothing was changed. Tell the user in Korean that nothing is running.' };
   }
-  const run = native(['cancel', '--execution-id', entry.execution_id, '--reason', 'Paused by the user']);
-  if (!run.ok) return { kind: 'recover', code: 'PAUSE_REFUSED', stage_id: stageId, execution_id: entry.execution_id, reason: run.error || 'The running stage could not be cancelled.', next: 'Run `node .harness/scripts/harness.mjs next` to inspect the current run.' };
+  // A submitted result is finished work: record it (finish only, so nothing is launched) instead of cancelling it away.
+  let refusal = null;
+  if (hasSubmittedOutput(entry.execution_id)) {
+    const finished = finishSubmitted(stageId, entry.execution_id);
+    if (finished.ok) return resultRecorded(stageId, entry.execution_id, finished.out);
+    refusal = finishRefusalText(finished);
+  }
+  // A refused finish may already have closed the execution as failed; only a running one can be cancelled.
+  if (readState()?.stages?.[stageId]?.status === 'running') {
+    const run = native(['cancel', '--execution-id', entry.execution_id, '--reason', 'Paused by the user']);
+    if (!run.ok) return { kind: 'recover', code: 'PAUSE_REFUSED', stage_id: stageId, execution_id: entry.execution_id, reason: run.error || 'The running stage could not be cancelled.', next: 'Run `node .harness/scripts/harness.mjs next` to inspect the current run.' };
+  }
   // Save the retry/stop ask so the next `next` shows it instead of relaunching the cancelled stage.
-  cancelledStageAsk({ stage_id: stageId, status: 'cancelled', code: 'CANCELLED', summary: '사용자가 단계를 일시중지했습니다.', artifacts: [] });
+  cancelledStageAsk({ stage_id: stageId, status: 'cancelled', code: 'CANCELLED', summary: `사용자가 단계를 일시중지했습니다.${refusal ? ` 제출된 결과는 기록이 거부되었습니다: ${refusal}` : ''}`, artifacts: [] });
   const worker = entry.native_agent_id || null;
-  return { kind: 'paused', stage_id: stageId, execution_id: entry.execution_id, worker,
+  return { kind: 'paused', stage_id: stageId, execution_id: entry.execution_id, worker, ...(refusal ? { refusal } : {}),
     instruction: `The stage is cancelled and will not be relaunched. ${worker ? `Stop the worker named in worker (${worker}) with the provider's interrupt or close tool. ` : ''}Tell the user in Korean that the stage is paused, then end the turn. Do not run \`node .harness/scripts/harness.mjs next\` until the user asks to continue; then \`next\` shows the cancelled-stage question (retry or stop) and the user's continue goes through \`reply --intent retry\`.` };
 }
 
@@ -1009,6 +1040,8 @@ async function next() {
     if (stageId === 'tactical-code' && entry?.status === 'waiting' && entry.code === 'IMPLEMENTATION_REVISION_REQUIRED') return incompleteTicketAsk(pending);
     if (entry?.status === 'cancelled') return cancelledStageAsk(pending);
   }
+  // A retry ask saved before the result was seen does not name it; rebuild it once from the saved fields.
+  if (pending?.code === 'STAGE_CANCELLED_RETRY' && pending.stage_id === stageId && entry?.status === 'cancelled' && entry.code === 'CANCELLED' && !String(pending.instruction || '').includes('retry records it first') && hasSubmittedOutput(entry.execution_id)) return cancelledStageAsk(pending);
   // A blocked ask saved before finding 11 carries the old approve instruction; re-derive it from the saved fields.
   // E2E 2026-12-09 finding 21: a saved unblock ask for a reopenable owner (saved before the fix) is cleared and the owner reopens.
   if (pending && (pending.unblock || isUnblockAsk(pending)) && !pending.reopen && pending.stage_id === stageId) {
@@ -1318,7 +1351,11 @@ async function verifyUserReply(asked, declared, { what, gate, intents, code }) {
 }
 
 function cancelledStageAsk(base) {
-  return ask({ ...base, code: 'STAGE_CANCELLED_RETRY', questions: [{ question_id: 'cancelled-stage', title: '취소된 단계를 다시 실행할까요?', options: [{ id: 'retry', label: '다시 실행' }, { id: 'stop', label: '중단' }] }], instruction: CANCELLED_INSTRUCTION });
+  const entry = readState()?.stages?.[base.stage_id];
+  const submitted = entry?.status === 'cancelled' && entry.code === 'CANCELLED' && entry.execution_id && hasSubmittedOutput(entry.execution_id);
+  const note = '제출된 결과가 남아 있습니다. 다시 실행을 선택하면 새 작업 없이 그 결과의 기록을 먼저 시도합니다.';
+  if (submitted && !String(base.summary || '').includes(note)) base = { ...base, summary: `${base.summary ? `${base.summary} ` : ''}${note}` };
+  return ask({ ...base, code: 'STAGE_CANCELLED_RETRY', questions: [{ question_id: 'cancelled-stage', title: '취소된 단계를 다시 실행할까요?', options: [{ id: 'retry', label: '다시 실행' }, { id: 'stop', label: '중단' }] }], instruction: submitted ? `${CANCELLED_INSTRUCTION} A submitted result exists: retry records it first and launches no worker unless the record is refused.` : CANCELLED_INSTRUCTION });
 }
 
 const CANCELLED_INSTRUCTION = 'This stage was cancelled; it cannot be approved. Show the summary in Korean, then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent retry|stop`. retry relaunches the stage with its pending reopen context; stop keeps the workflow paused. When the user asks to change what this stage does, run `node .harness/scripts/harness.mjs reply --revise-text <verbatim> --revise-stage <this stage-id>` instead: it relaunches the stage with that request as its work.';
@@ -1343,8 +1380,22 @@ async function replyCancelledStage(asked, args) {
   // A stage that takes revisions relaunches as one; any other stage is retried with the request as its feedback.
   const target = revision ? resolveRevision(root, declared.text, asked.stage_id) : null;
   if (target?.args) return launch(asked.stage_id, target.args.slice(2));
+  // Retrying a cancelled execution that had submitted records that work first. A revision wants changed work instead.
+  let refusal = null;
+  if (!revision && entry?.status === 'cancelled' && entry.code === 'CANCELLED' && entry.execution_id && hasSubmittedOutput(entry.execution_id)) {
+    const restored = native(['restore-submitted', '--execution-id', entry.execution_id]);
+    if (restored.ok) {
+      const finished = finishSubmitted(asked.stage_id, entry.execution_id);
+      if (finished.ok) return resultRecorded(asked.stage_id, entry.execution_id, finished.out);
+      refusal = finishRefusalText(finished);
+      if (readState()?.stages?.[asked.stage_id]?.status === 'running') {
+        const run = native(['cancel', '--execution-id', entry.execution_id, '--reason', 'The submitted result was refused']);
+        if (!run.ok) return recover('FINISH_FAILED', run.out?.message || run.error);
+      }
+    } else refusal = finishRefusalText(restored);
+  }
   const original = entry?.execution_id ? readJson(join(io, 'runtime/executions', entry.execution_id, 'feedback.json'))?.feedback : null;
-  const feedback = `${typeof original === 'string' && original ? `${original}\n\n` : ''}The previous execution was cancelled. The user asked to retry: ${declared.text ?? ''}`;
+  const feedback = `${typeof original === 'string' && original ? `${original}\n\n` : ''}${refusal ? `The previous execution's submitted result could not be recorded: ${refusal}\n\n` : ''}The previous execution was cancelled. The user asked to retry: ${declared.text ?? ''}`;
   return launch(asked.stage_id, ['--feedback', feedback]);
 }
 

@@ -47,8 +47,8 @@ function stopBound(event, base) {
   const submitted = Boolean(read(join(dir, 'output.json')));
   if (!countBlock(event, base)) return null;
   return { decision: 'block', reason: (submitted
-    ? 'The worker submitted output.json but the stage result is not recorded yet. Do not send a status message. Run node .harness/scripts/harness.mjs next and follow the returned kind.'
-    : 'The stage has no submitted result yet. Do not send a status message. Run node .harness/scripts/harness.mjs next and follow the returned kind: it says wait while the worker is still running, and relaunches the stage when the worker ended without a result.') + PAUSE_HINT };
+    ? 'The worker submitted output.json but the stage result is not recorded yet. Do not send a status message. Run node .harness/scripts/harness.mjs next, which records the result, and follow the returned kind. If the user asked to stop after this stage, run node .harness/scripts/harness.mjs next --pause instead: it records the submitted result and starts nothing.'
+    : 'The stage has no submitted result yet. Do not send a status message. Run node .harness/scripts/harness.mjs next and follow the returned kind: it says wait while the worker is still running, and relaunches the stage when the worker ended without a result.') + (submitted ? '' : PAUSE_HINT) };
 }
 
 // Codex records the reason of an earlier block as a user message of the same turn; it is not the user speaking.

@@ -756,6 +756,11 @@ const RULES = [
     }
     return { code: 'NOT_RUNNING', why: `Execution ${id} is not the running native stage of this workflow: it was never started, was replaced, or the ID was mistyped.`, next: [`${CONTEXT} shows the current stage and its execution_id`, `To run a stage: ${launchCommand('<stage-id>')} and use the execution_id it prints`] };
   } },
+  { re: /^(The execution is not the current execution of its stage|Only a cancelled native execution can be restored|The cancelled execution has no submitted output\.json|restore-submitted is run by harness\.mjs reply only)/, explain: () => ({
+    code: 'RESTORE_REFUSED',
+    why: 'A cancelled execution is restored only by harness.mjs reply, while it is still its stage\'s current cancelled execution and its submitted output.json exists.',
+    next: [`${CONTEXT} shows the current stage and its status`, 'If the user asked to retry, pass their reply to harness.mjs reply --intent retry; do not run restore-submitted yourself'],
+  }) },
   { re: /^Previous stage has no usable result(?:: (\S+) is (\w+)(?:\/(\w+))?)?/, explain: ({ m, state, stage }) => {
     const last = m[1] || state?.current_stage;
     const entry = entryOf(state, last) ?? (m[2] ? { status: m[2], code: m[3] } : null);
