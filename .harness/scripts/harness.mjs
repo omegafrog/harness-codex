@@ -1346,7 +1346,11 @@ async function replyCancelledStage(asked, args) {
 }
 
 async function reply(rawArgs) {
-  const asked = readJson(pendingPath);
+  let asked = readJson(pendingPath);
+  // A revision of another stage is not an answer to a cancelled stage's retry question: it takes the path a revision with no ask takes.
+  const cancelledAsk = asked?.code === 'STAGE_CANCELLED_RETRY' || (asked?.code === 'CANCELLED' && readState()?.stages?.[asked.stage_id]?.status === 'cancelled');
+  const reviseElsewhere = cancelledAsk && rawArgs.includes('--revise-text') && rawArgs.includes('--revise-stage') && replyOf(rawArgs).revise_stage !== asked.stage_id;
+  if (reviseElsewhere) asked = null;
   if (asked?.code === 'REVIEW_REQUIRED' && !asked.questions?.length && rawArgs.includes('--intent') && rawArgs[rawArgs.indexOf('--intent') + 1] === 'approve') return { kind: 'recover', code: 'REVIEW_UNRESOLVED', reason: 'An unresolved internal review cannot be approved as a completed design.', next: 'Run `node .harness/scripts/harness.mjs next --review` to inspect the review.' };
   if (!asked && !rawArgs.includes('--revise-text')) return { kind: 'recover', code: 'ANSWER_FAILED', reason: 'There is no pending question for this reply. The user\'s text was not recorded as an answer.', next: 'Run `node .harness/scripts/harness.mjs next` to inspect the current execution. For a user-requested change to a finished stage use the existing `reply --revise-text` path.' };
   // A reply is an explicit user response to the persisted pending ask. Do not inspect historical transcript wording here:
@@ -1354,7 +1358,7 @@ async function reply(rawArgs) {
   // A reply carries the user's words once: --text with choices/intent, or --revise-text for a change to a finished stage. Both together, or a
   // revision while questions are open, reached `answer` as an opaque usage error; say what to run instead.
   if (rawArgs.includes('--text') && rawArgs.includes('--revise-text')) return recover('REPLY_FLAGS_CONFLICT', 'The reply was not recorded: --text and --revise-text were both passed.', 'Pass the user\'s words once. To change a finished stage, run only `node .harness/scripts/harness.mjs reply --revise-text <words> --revise-stage <stage>` (no --text). To answer the pending question, run only `node .harness/scripts/harness.mjs reply --text <words> --choices \'[{"question_id":"<id>","text":"<the user\'s words for that question>"}]\'` (an option_id may be given together with text).');
-  if (asked?.code === 'STAGE_CANCELLED_RETRY' || (asked?.code === 'CANCELLED' && readState()?.stages?.[asked.stage_id]?.status === 'cancelled')) return replyCancelledStage(asked, rawArgs);
+  if (cancelledAsk && !reviseElsewhere) return replyCancelledStage(asked, rawArgs);
   if (rawArgs.includes('--revise-text') && asked?.questions?.length) return recover('REPLY_REVISE_WITH_OPEN_QUESTIONS', 'The reply was not recorded: --revise-text changes a finished stage, but this ask still has open questions.', 'Answer the open questions: `node .harness/scripts/harness.mjs reply --text <words> --choices \'[{"question_id":"<id>","option_id":"<id>"} or {"question_id":"<id>","text":"<the user\'s words>"}]\'` with one entry per question.');
   const checked = asked?.code === WORKTREE_CHOICE ? { args: rawArgs } : checkedChoices(asked, rawArgs);
   if (checked.error) return checked.error;

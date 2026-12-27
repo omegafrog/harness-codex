@@ -992,6 +992,20 @@ test('revise-text on the cancelled stage itself retries it, and stop keeps the w
   assert.equal(out.stage_id, 'tactical-design');
 });
 
+test('revise-text naming another stage is accepted while a cancelled stage waits on its retry question', async (t) => {
+  const { workspace } = await cancelledReopenedOwner(t);
+  assert.equal(harness(workspace, ['next']).code, 'STAGE_CANCELLED_RETRY');
+  const words = '요구사항을 더 잘게 나눠줘';
+  await codexUserPrompt(workspace, words, { prefix: '' });
+  const out = harness(workspace, ['reply', '--revise-text', words, '--revise-stage', 'requirements']);
+  assert.equal(out.kind, 'spawn', JSON.stringify(out).slice(0, 600));
+  assert.equal(out.stage_id, 'requirements');
+  const findFile = (name) => spawnSync('find', [join(workspace, '..', '..'), '-path', `*${out.execution_id}/${name}`], { encoding: 'utf8' }).stdout.split('\n')[0];
+  assert.match(JSON.parse(await readFile(findFile('feedback.json'), 'utf8')).feedback, /요구사항을 더 잘게 나눠줘/);
+  const pending = JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/next-pending.json'), 'utf8').catch(() => 'null'));
+  assert.notEqual(pending?.stage_id, 'tactical-design', JSON.stringify(pending));
+});
+
 test('stop on a cancelled stage pauses without relaunching', async (t) => {
   const { workspace } = await cancelledReopenedOwner(t);
   harness(workspace, ['next']);
