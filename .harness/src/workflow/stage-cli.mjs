@@ -324,7 +324,7 @@ const revisionShowStep = (code, stageId) => `${stageId ? `${stageId} returned` :
 // Stages whose completion runs on to the next stage without a per-stage approval (tactical design/implementation, discover before requirements).
 export const continuesWithoutApproval = (stageId) => TACTICAL_DESIGN_STAGES.includes(stageId) || ['interface', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data'].includes(stageId) || (REQUIREMENTS_STAGES.includes(stageId) && stageId !== 'requirements');
 
-export function finishNext({ status, code, stageId, executionId, ownerStage = null, staleOrder = null, requirementsPresent = true, requirementsRecheck = null, requirementsDefaults = [], priorApprovalAt = null, requirementsApprovalCarried = null, designApprovalNeeded = true, designBlocker = null, provider = 'codex', staleResult = false, hasQuestions = false, quickFix = false }) {
+export function finishNext({ hookDown = false, status, code, stageId, executionId, ownerStage = null, staleOrder = null, requirementsPresent = true, requirementsRecheck = null, requirementsDefaults = [], priorApprovalAt = null, requirementsApprovalCarried = null, designApprovalNeeded = true, designBlocker = null, provider = 'codex', staleResult = false, hasQuestions = false, quickFix = false }) {
   const call = (stage, extra = '') => stageCall(provider, stage, extra);
   if (quickFix && stageId === 'diagnosing-bugs' && status === 'completed' && code === 'OK') return 'Quick fix complete. Report the actual scoped verification; do not publish, push, merge, or start another stage.';
   if (stageId === 'diagnosing-bugs' && status === 'blocked' && code === 'FULL_WORKFLOW_REQUIRED') return 'The current change needs the standard workflow. Run node .harness/scripts/harness.mjs next to begin discovery without bypassing its approvals.';
@@ -362,20 +362,22 @@ export function finishNext({ status, code, stageId, executionId, ownerStage = nu
   const revision = revisionAllowed(stageId, code) ? { SPEC_REVISION_REQUIRED: 'requirements', PLAN_REVISION_REQUIRED: 'to-ticket', IMPLEMENTATION_REVISION_REQUIRED: 'implement-wrapper' }[code] : null;
   if (revision && staleResult) return staleRevisionStep(code, stageId, call(stageId));
   if (revision) return `${revisionShowStep(code, stageId)} Then return to its owner: ${call(revision, revision === 'implement-wrapper' ? '--plan <plan-id>' : "--feedback '<the user's answer or the settled revision>'")}`.trim();
+  // The running Codex process itself is broken: a relaunch inside it would fail the same way.
+  if (hookDown && status === 'blocked' && code === 'ENVIRONMENT_UNAVAILABLE') return `Do not relaunch ${stageId} in this session and start no more helpers. Tell the user in Korean that Codex stopped running the Harness subagent hook (hooks.json or its trust changed after this Codex process started) and ask them to restart the Codex session. After the restart: ${call(stageId, "--feedback 'Codex session restarted'")}`;
   if (status === 'blocked' && ENVIRONMENT_BLOCK_CODES.has(code)) return `${environmentRetry(stageId, { status, code }).steps[0]} (the stage re-runs its preflight; report to the user only if it is blocked again by the same cause)`;
   if (status === 'blocked') return `Report the unblock condition in result.summary to the user; once resolved: ${call(stageId, "--feedback '<how it was resolved>'")}`;
   if (status === 'failed' || status === 'cancelled') return `Report the cause; do not rerun automatically. If the user wants to continue: ${call(stageId, FEEDBACK_ARG)}`;
   return `Resolve ${executionId} per the orchestrator skill.`;
 }
 
-export function compactFinished({ envelope, stageId, executionId, staleOrder = null, requirementsPresent = true, requirementsRecheck = null, requirementsDefaults = [], priorApprovalAt = null, requirementsApprovalCarried = null, designApprovalNeeded = true, resultPath = null, session = null, provider = 'codex', quickFix = false }) {
+export function compactFinished({ envelope, hookDown = false, stageId, executionId, staleOrder = null, requirementsPresent = true, requirementsRecheck = null, requirementsDefaults = [], priorApprovalAt = null, requirementsApprovalCarried = null, designApprovalNeeded = true, resultPath = null, session = null, provider = 'codex', quickFix = false }) {
   return {
     status: envelope.status,
     code: envelope.code,
     execution_id: executionId,
     result_ref: envelope.result_ref,
     result: compactResult(envelope.result, { session }),
-    next: finishNext({ status: envelope.status, code: envelope.code, stageId, executionId, ownerStage: envelope.result?.owner_stage || null, staleOrder, requirementsPresent, requirementsRecheck, requirementsDefaults, priorApprovalAt, requirementsApprovalCarried, designApprovalNeeded, provider, quickFix, hasQuestions: Boolean(envelope.result?.questions?.length) }),
+    next: finishNext({ hookDown, status: envelope.status, code: envelope.code, stageId, executionId, ownerStage: envelope.result?.owner_stage || null, staleOrder, requirementsPresent, requirementsRecheck, requirementsDefaults, priorApprovalAt, requirementsApprovalCarried, designApprovalNeeded, provider, quickFix, hasQuestions: Boolean(envelope.result?.questions?.length) }),
     ...(requirementsDefaults.length && !(requirementsRecheck?.applies && !requirementsRecheck.ok) ? { defaults_ko: requirementsDefaults } : {}),
   };
 }

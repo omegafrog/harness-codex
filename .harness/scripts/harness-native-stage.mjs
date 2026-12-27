@@ -1,8 +1,9 @@
 #!/usr/bin/env node
+import { hookWasDown } from '../../.harness/src/workflow/hook-liveness.mjs';
 import { completedPlanIds, removeTicketReceipts } from '../src/workflow/ticket-batch.mjs';
 import { withFix } from '../src/workflow/gate-error.mjs';
 import { constants, existsSync, statSync } from 'node:fs';
-import { copyFile, lstat, mkdir, open, readFile, rename, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, open, readFile, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { assertWorkspaceTarget } from '../../.harness/src/eval/case-workspace.mjs';
 import { spawnSync } from 'node:child_process';
@@ -582,7 +583,7 @@ try {
       const requirementsRecheck = okRequirements ? (await import('../../.harness/src/workflow/requirements-document-gate.mjs')).recheckRequirementsBeforeApproval({ root, state: state.state || state }) : null;
       const requirementsDefaults = okRequirements ? (await import('../../.harness/src/workflow/requirements-document-gate.mjs')).requirementsDefaults({ root, planSetId: input.context?.plan_set_id }) : [];
       const designApprovalNeeded = Boolean((await import('../../.harness/src/workflow/worktree-stages.mjs')).designApprovalTarget((state.state || state).stages, stageId));
-      const replay = compactFinished({ envelope, designApprovalNeeded, quickFix: input.skill === QUICK_FIX_STAGE && isQuickFixRequest(input.scope), stageId, executionId: id, staleOrder: stale, requirementsPresent, requirementsRecheck, requirementsDefaults, priorApprovalAt: priorRequirementsApproval(state.state || state), requirementsApprovalCarried: carriedRequirementsApproval(state.state || state), session, provider: binding.provider });
+      const replay = compactFinished({ envelope, hookDown: hookWasDown(root, id), designApprovalNeeded, quickFix: input.skill === QUICK_FIX_STAGE && isQuickFixRequest(input.scope), stageId, executionId: id, staleOrder: stale, requirementsPresent, requirementsRecheck, requirementsDefaults, priorApprovalAt: priorRequirementsApproval(state.state || state), requirementsApprovalCarried: carriedRequirementsApproval(state.state || state), session, provider: binding.provider });
       process.stdout.write(`${JSON.stringify(verbose ? { status: envelope.status, code: envelope.code, result_ref: envelope.result_ref, result: envelope.result, ...(stale?.length ? { stale_stages: stale } : {}) } : handBack(root, replay))}\n`);
       process.exit(0);
     }
@@ -816,139 +817,164 @@ try {
         process.stdout.write(`${JSON.stringify(formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose, errors: format.errors }))}\n`);
         process.exit(1);
       }
-      if (input.skill === 'frontend-implement') {
-        const { frontendSelfCheckErrors } = await import('../../.harness/src/workflow/frontend-self-check.mjs');
-        const selfErrors = frontendSelfCheckErrors(JSON.parse(text), { directory: input.context?.evidence_directory || join(paths.directory, 'evidence') });
-        if (selfErrors.length) {
-          const rejection = formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose, errors: selfErrors.map((message) => ({ path: '$.result.self_check', rule: 'frontend_self_check', expected: 'complete self_check', value: null, message })) });
-          process.stdout.write(`${JSON.stringify({ ...rejection, gate: 'frontend_self_check', why: selfErrors[0], next: [selfErrors[0], rejection.receive_command].filter(Boolean) })}\n`);
-          process.exit(1);
-        }
+      // A Codex process that stopped running the subagent hook records no helper, so no review can ever be counted.
+      let unrecorded = [];
+      if (binding.provider === 'codex') {
+        const { resolveNativeCodexThread } = await import('../../.harness/src/workflow/native-context.mjs');
+        const { unrecordedChildAgents } = await import('../../.harness/src/workflow/hook-liveness.mjs');
+        const parentSessionId = current.native_agent_session_id || (state.state || state).orchestrator_session_id;
+        const workerThreadId = await resolveNativeCodexThread({ root, parentSessionId, stage: { ...current, stage_id: input.context?.stage_id || input.skill } }).catch(() => null);
+        unrecorded = await unrecordedChildAgents({ root, executionId: id, workerThreadId, since: current.started_at });
       }
-      // The worker is present (standard input): the review and decider gates of `finish` run now, so it repairs in place instead of a relaunch.
-      // to-ticket's give-up check also reads a result taken from the ended worker's transcript: the runner then resumes
-      // that same Codex worker with the rejection (turn-ended nudge) instead of accepting the give-up.
-      if ((!source || input.skill === 'to-ticket') && binding.provider === 'codex' && ['tactical-design', 'interface', 'to-ticket'].includes(input.skill) && planSetId) {
-        if (input.skill === 'to-ticket') {
-          const { planSubmissionGate } = await import('../../.harness/src/workflow/plan-submission-gate.mjs');
-          const gate = (await planSubmissionGate({ root, planSetId, input, raw: JSON.parse(text) })).rejection;
+      const submittedResult = unrecorded.length ? JSON.parse(text) : null;
+      const hookDown = submittedResult?.status === 'blocked' && submittedResult.code === 'ENVIRONMENT_UNAVAILABLE';
+      if (unrecorded.length && !hookDown) {
+        const { HOOK_NOT_RUNNING_GATE, HOOK_NOT_RUNNING_INSTRUCTION } = await import('../../.harness/src/workflow/hook-liveness.mjs');
+        const listed = unrecorded.slice(0, 5).map(({ id: childId, role }) => `${childId} (${role || 'no role'})`).join(', ');
+        const why = `Unrecorded helpers: ${listed}. ${HOOK_NOT_RUNNING_INSTRUCTION}`;
+        const rejection = formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose, errors: [{ path: '$', rule: 'dependency', expected: HOOK_NOT_RUNNING_INSTRUCTION, value: null, message: why }] });
+        process.stdout.write(`${JSON.stringify({ ...rejection, gate: HOOK_NOT_RUNNING_GATE, why, next: [why, rejection.receive_command].filter(Boolean) })}\n`);
+        process.exit(1);
+      }
+      // The accepted environment block skips the gates below: each asks for evidence that only the hook could record.
+      if (!hookDown) {
+        if (input.skill === 'frontend-implement') {
+          const { frontendSelfCheckErrors } = await import('../../.harness/src/workflow/frontend-self-check.mjs');
+          const selfErrors = frontendSelfCheckErrors(JSON.parse(text), { directory: input.context?.evidence_directory || join(paths.directory, 'evidence') });
+          if (selfErrors.length) {
+            const rejection = formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose, errors: selfErrors.map((message) => ({ path: '$.result.self_check', rule: 'frontend_self_check', expected: 'complete self_check', value: null, message })) });
+            process.stdout.write(`${JSON.stringify({ ...rejection, gate: 'frontend_self_check', why: selfErrors[0], next: [selfErrors[0], rejection.receive_command].filter(Boolean) })}\n`);
+            process.exit(1);
+          }
+        }
+        // The worker is present (standard input): the review and decider gates of `finish` run now, so it repairs in place instead of a relaunch.
+        // to-ticket's give-up check also reads a result taken from the ended worker's transcript: the runner then resumes
+        // that same Codex worker with the rejection (turn-ended nudge) instead of accepting the give-up.
+        if ((!source || input.skill === 'to-ticket') && binding.provider === 'codex' && ['tactical-design', 'interface', 'to-ticket'].includes(input.skill) && planSetId) {
+          if (input.skill === 'to-ticket') {
+            const { planSubmissionGate } = await import('../../.harness/src/workflow/plan-submission-gate.mjs');
+            const gate = (await planSubmissionGate({ root, planSetId, input, raw: JSON.parse(text) })).rejection;
+            if (gate) {
+              const rejection = formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose, errors: gate.errors });
+              process.stdout.write(`${JSON.stringify({ ...rejection, gate: gate.gate, why: gate.instruction, next: [gate.instruction, rejection.receive_command].filter(Boolean) })}\n`);
+              process.exit(1);
+            }
+          } else {
+          const { tacticalSubmissionGate, tacticalReviewRequired, CODEX_REVIEW_INSTRUCTION } = await import('../../.harness/src/workflow/tactical-submission-gate.mjs');
+          const submitted = JSON.parse(text);
+          let gate = null;
+          if (binding.provider === 'codex' && tacticalReviewRequired(input) && submitted.status === 'action_required' && submitted.code === 'REVIEW_REQUIRED') gate = { gate: 'tactical_review_in_execution', stage: input.skill, errors: [{ code: 'REVIEW_REQUIRED_NOT_ALLOWED', message: 'A Codex worker finishes its own tactical review; it does not hand REVIEW_REQUIRED back.' }], instruction: CODEX_REVIEW_INSTRUCTION };
+          else {
+            gate = (await tacticalSubmissionGate({ root, session, planSetId, executionId: id, input, raw: submitted, phase: 'early' })).rejection
+              || (await tacticalSubmissionGate({ root, session, planSetId, executionId: id, input, raw: submitted, phase: 'review' }).catch(() => ({ rejection: null }))).rejection
+              || (await tacticalSubmissionGate({ root, session, planSetId, executionId: id, input, raw: submitted, phase: 'consistency' }).catch(() => ({ rejection: null }))).rejection;
+          }
           if (gate) {
             const rejection = formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose, errors: gate.errors });
             process.stdout.write(`${JSON.stringify({ ...rejection, gate: gate.gate, why: gate.instruction, next: [gate.instruction, rejection.receive_command].filter(Boolean) })}\n`);
             process.exit(1);
           }
-        } else {
-        const { tacticalSubmissionGate, tacticalReviewRequired, CODEX_REVIEW_INSTRUCTION } = await import('../../.harness/src/workflow/tactical-submission-gate.mjs');
-        const submitted = JSON.parse(text);
-        let gate = null;
-        if (binding.provider === 'codex' && tacticalReviewRequired(input) && submitted.status === 'action_required' && submitted.code === 'REVIEW_REQUIRED') gate = { gate: 'tactical_review_in_execution', stage: input.skill, errors: [{ code: 'REVIEW_REQUIRED_NOT_ALLOWED', message: 'A Codex worker finishes its own tactical review; it does not hand REVIEW_REQUIRED back.' }], instruction: CODEX_REVIEW_INSTRUCTION };
-        else {
-          gate = (await tacticalSubmissionGate({ root, session, planSetId, executionId: id, input, raw: submitted, phase: 'early' })).rejection
-            || (await tacticalSubmissionGate({ root, session, planSetId, executionId: id, input, raw: submitted, phase: 'review' }).catch(() => ({ rejection: null }))).rejection
-            || (await tacticalSubmissionGate({ root, session, planSetId, executionId: id, input, raw: submitted, phase: 'consistency' }).catch(() => ({ rejection: null }))).rejection;
+          }
         }
-        if (gate) {
-          const rejection = formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose, errors: gate.errors });
-          process.stdout.write(`${JSON.stringify({ ...rejection, gate: gate.gate, why: gate.instruction, next: [gate.instruction, rejection.receive_command].filter(Boolean) })}\n`);
-          process.exit(1);
+        // A blocked / DEPENDENCY_INCOMPLETE result that names no valid earlier owner would be refused by `finish` after the worker
+        // ended; every stage learns it here while it can still correct the result.
+        if (input.skill !== 'tactical-code') {
+          const { dependencyOwnerErrors, ticketOwnerErrors, ownFindingHandbackErrors } = await import('../../.harness/src/workflow/stage-reopen.mjs');
+          let submittedRaw = null;
+          try { submittedRaw = JSON.parse(text); } catch { /* a malformed submission is judged by the schema check */ }
+          const ownerErrors = submittedRaw && (dependencyOwnerErrors({ skill: input.skill, raw: submittedRaw }) || await ticketOwnerErrors({ root, input, raw: submittedRaw }) || await ownFindingHandbackErrors({ root, input, raw: submittedRaw }));
+          if (ownerErrors) {
+            const rejection = formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose, errors: ownerErrors });
+            const why = ownerErrors.map((error) => error.expected).join('; ');
+            process.stdout.write(`${JSON.stringify({ ...rejection, gate: 'dependency_owner_check', why, next: [why, rejection.receive_command].filter(Boolean) })}\n`);
+            process.exit(1);
+          }
         }
+        // A worker may not end as failed over check errors its own stage owns: the completion check runs on the current documents and,
+        // when it reports errors owned by this stage, the live worker fixes them and submits completed. Accepted after OWN_ERROR_FAILED_LIMIT refusals.
+        {
+          let failedRaw = null;
+          try { failedRaw = JSON.parse(text); } catch { /* a malformed submission is judged by the schema check */ }
+          if (failedRaw?.status === 'failed' && failedRaw.code === 'EXECUTION_ERROR' && planSetId) {
+            const { evaluateTacticalDesignGate } = await import('../../.harness/src/workflow/domain-model-gate.mjs');
+            const { mergedStageId } = await import('../../.harness/src/workflow/worktree-stages.mjs');
+            const verdict = await evaluateTacticalDesignGate({ root, input: { ...input, context: { ...input.context, plan_set_id: planSetId } }, envelope: { status: 'completed', code: 'OK' }, draftExecutionId: id }).catch(() => null);
+            const own = verdict && !verdict.ok ? verdict.errors.filter((error) => !error.owner_stage || mergedStageId(error.owner_stage) === mergedStageId(input.skill)) : [];
+            const counter = join(paths.directory, 'own-error-failed-refusals.json');
+            const refused = own.length ? await readFile(counter, 'utf8').then((value) => Number(JSON.parse(value).count) || 0, () => 0) : 0;
+            if (own.length && refused < OWN_ERROR_FAILED_LIMIT) {
+              await writeFile(counter, `${JSON.stringify({ count: refused + 1 })}\n`);
+              const why = 'These check errors are this stage\'s to fix: fix them in this execution and submit completed; failed is not accepted for errors you own.';
+              const rejection = formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose,
+                errors: own.map((error) => ({ path: '$.status', rule: 'dependency', expected: 'completed after fixing the check errors', value: error.code, message: `${error.code}: ${error.message}` })) });
+              process.stdout.write(`${JSON.stringify({ ...rejection, gate: 'own_check_errors_failed_submission', why, next: [why, rejection.receive_command].filter(Boolean) })}\n`);
+              process.exit(1);
+            }
+          }
         }
-      }
-      // A blocked / DEPENDENCY_INCOMPLETE result that names no valid earlier owner would be refused by `finish` after the worker
-      // ended; every stage learns it here while it can still correct the result.
-      if (input.skill !== 'tactical-code') {
-        const { dependencyOwnerErrors, ticketOwnerErrors, ownFindingHandbackErrors } = await import('../../.harness/src/workflow/stage-reopen.mjs');
-        let submittedRaw = null;
-        try { submittedRaw = JSON.parse(text); } catch { /* a malformed submission is judged by the schema check */ }
-        const ownerErrors = submittedRaw && (dependencyOwnerErrors({ skill: input.skill, raw: submittedRaw }) || await ticketOwnerErrors({ root, input, raw: submittedRaw }) || await ownFindingHandbackErrors({ root, input, raw: submittedRaw }));
-        if (ownerErrors) {
-          const rejection = formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose, errors: ownerErrors });
-          const why = ownerErrors.map((error) => error.expected).join('; ');
-          process.stdout.write(`${JSON.stringify({ ...rejection, gate: 'dependency_owner_check', why, next: [why, rejection.receive_command].filter(Boolean) })}\n`);
-          process.exit(1);
+        // A tactical-code worker that gives up its own tickets, or claims one whose checklist is not finished, learns it here while
+        // it can still continue; `finish` checks the same after the worker ended, which costs a whole new worker. A result taken
+        // from the transcript of a worker that ended its turn is judged too: the runner then resumes that same worker.
+        if (input.skill === 'tactical-code' && planSetId) {
+          const submitted = JSON.parse(text);
+          const { dependencyOwnerErrors, ticketOwnerErrors } = await import('../../.harness/src/workflow/stage-reopen.mjs');
+          const { environmentBlockRejection } = await import('../../.harness/src/workflow/test-commands.mjs');
+          const environment = environmentBlockRejection({ root, raw: submitted });
+          let errors = dependencyOwnerErrors({ skill: input.skill, raw: submitted }) || await ticketOwnerErrors({ root, input, raw: submitted }), gate = 'ticket_own_work_check', why = errors?.map((error) => error.expected).join('; ');
+          if (environment) { errors = [{ path: '$.result.test_runs', rule: 'dependency', expected: environment.message, value: null, message: environment.message }]; gate = environment.gate; why = `${environment.message}. ${environment.instruction}`; }
+          if (!errors) {
+            const { unexplainedFindings } = await import('../../.harness/src/workflow/handback-gaps.mjs');
+            const silent = unexplainedFindings({ input, raw: submitted });
+            const { handbackReviewRejection } = await import('../../.harness/src/workflow/handback-review.mjs');
+            const spawnFailed = async () => {
+              const { loadRecoveryPort } = await import('../../.harness/src/providers/workflow-recovery.mjs');
+              const state = JSON.parse(await readFile(join(session, 'runtime/orchestrator/state.json'), 'utf8'));
+              return await (await loadRecoveryPort(state.orchestrator_provider))?.spawnAgentFailed?.({ root, state, entry: current }) ?? null;
+            };
+            const review = silent.length ? { gate: 'handback_findings_check', message: `no reason is given for the open findings ${silent.map(({ id, text }) => `${id} (${text})`).join('; ')}`, instruction: 'Finish them, or report each in result.ticket_progress with state remaining and, in notes, what is done, what is left and which document sentence or code stands in the way. The next run starts from these notes.' }
+              : await (await import('../../.harness/src/workflow/prerequisite-gaps.mjs')).droppedGapRejection({ root, input, raw: submitted })
+                ?? await (await import('../../.harness/src/workflow/deferral-owners.mjs')).deferralOwnerRejection({ root, input, raw: submitted })
+                ?? await handbackReviewRejection({ root, input, raw: submitted, spawnFailed: await spawnFailed().catch(() => null) });
+            if (review) { errors = [{ path: '$.result', rule: 'dependency', expected: review.message, value: null, message: review.message }]; gate = review.gate; why = `${review.message}. ${review.instruction}`; }
+          }
+          if (!errors && submitted.status === 'completed' && submitted.code === 'OK') {
+            const { recordTicketFinish, ticketBatchRejection } = await import('../../.harness/src/workflow/ticket-ledger.mjs');
+            const { checklistRejection } = await import('../../.harness/src/workflow/ticket-checklist.mjs');
+            const decisions = await recordTicketFinish({ root, planSetId, input, raw: submitted, executionId: id, record: false });
+            const open = decisions.filter((decision) => !decision.ok);
+            const batch = input.context?.plan_ids ? ticketBatchRejection({ root, input, raw: submitted, decisions }) : null;
+            if (batch) {
+              errors = batch.errors.map(({ message }) => ({ path: '$.result', rule: 'dependency', expected: message, value: null, message })); gate = batch.gate; why = [batch.errors[0].message, batch.instruction].filter(Boolean).join('. ');
+            } else if (open.length) {
+              const { message, instruction } = checklistRejection(open);
+              errors = [{ path: '$.result.ticket_progress', rule: 'dependency', expected: message, value: null, message }]; gate = 'ticket_checklist_check'; why = instruction;
+            } else if (submitted.result?.commit_request) {
+              const { assertNewFilesRequested } = await import('../../.harness/src/workflow/stage-commit.mjs');
+              const omitted = await assertNewFilesRequested(root, input, submitted.result.commit_request.paths || [], submitted.result.completed_plan_ids).then(() => null, (error) => { if (!error.omittedFiles) throw error; return error; });
+              if (omitted) { errors = [{ path: '$.result.commit_request.paths', rule: 'dependency', expected: omitted.message, value: null, message: omitted.message }]; gate = 'commit_request_completeness_check'; why = omitted.message; }
+            }
+          }
+          if (errors) {
+            const rejection = formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose, errors });
+            process.stdout.write(`${JSON.stringify({ ...rejection, gate, why, next: [why, rejection.receive_command].filter(Boolean) })}\n`);
+            process.exit(1);
+          }
         }
-      }
-      // A worker may not end as failed over check errors its own stage owns: the completion check runs on the current documents and,
-      // when it reports errors owned by this stage, the live worker fixes them and submits completed. Accepted after OWN_ERROR_FAILED_LIMIT refusals.
-      {
-        let failedRaw = null;
-        try { failedRaw = JSON.parse(text); } catch { /* a malformed submission is judged by the schema check */ }
-        if (failedRaw?.status === 'failed' && failedRaw.code === 'EXECUTION_ERROR' && planSetId) {
-          const { evaluateTacticalDesignGate } = await import('../../.harness/src/workflow/domain-model-gate.mjs');
-          const { mergedStageId } = await import('../../.harness/src/workflow/worktree-stages.mjs');
-          const verdict = await evaluateTacticalDesignGate({ root, input: { ...input, context: { ...input.context, plan_set_id: planSetId } }, envelope: { status: 'completed', code: 'OK' }, draftExecutionId: id }).catch(() => null);
-          const own = verdict && !verdict.ok ? verdict.errors.filter((error) => !error.owner_stage || mergedStageId(error.owner_stage) === mergedStageId(input.skill)) : [];
-          const counter = join(paths.directory, 'own-error-failed-refusals.json');
-          const refused = own.length ? await readFile(counter, 'utf8').then((value) => Number(JSON.parse(value).count) || 0, () => 0) : 0;
-          if (own.length && refused < OWN_ERROR_FAILED_LIMIT) {
-            await writeFile(counter, `${JSON.stringify({ count: refused + 1 })}\n`);
-            const why = 'These check errors are this stage\'s to fix: fix them in this execution and submit completed; failed is not accepted for errors you own.';
-            const rejection = formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose,
-              errors: own.map((error) => ({ path: '$.status', rule: 'dependency', expected: 'completed after fixing the check errors', value: error.code, message: `${error.code}: ${error.message}` })) });
-            process.stdout.write(`${JSON.stringify({ ...rejection, gate: 'own_check_errors_failed_submission', why, next: [why, rejection.receive_command].filter(Boolean) })}\n`);
+        if (input.skill === 'interface' && planSetId) {
+          const { documentedCommandRejection } = await import('../../.harness/src/workflow/test-commands.mjs');
+          const technology = await readFile(join(root, 'docs/implementation', planSetId, 'technology.md'), 'utf8').catch(() => '');
+          const rejected = documentedCommandRejection({ technology, raw: JSON.parse(text) });
+          if (rejected) {
+            const rejection = formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose, errors: [{ path: '$.result.test_runs', rule: 'dependency', expected: rejected.message, value: null, message: rejected.message }] });
+            const why = `${rejected.message}. ${rejected.instruction}`;
+            process.stdout.write(`${JSON.stringify({ ...rejection, gate: rejected.gate, why, next: [why, rejection.receive_command].filter(Boolean) })}\n`);
             process.exit(1);
           }
         }
       }
-      // A tactical-code worker that gives up its own tickets, or claims one whose checklist is not finished, learns it here while
-      // it can still continue; `finish` checks the same after the worker ended, which costs a whole new worker. A result taken
-      // from the transcript of a worker that ended its turn is judged too: the runner then resumes that same worker.
-      if (input.skill === 'tactical-code' && planSetId) {
-        const submitted = JSON.parse(text);
-        const { dependencyOwnerErrors, ticketOwnerErrors } = await import('../../.harness/src/workflow/stage-reopen.mjs');
-        const { environmentBlockRejection } = await import('../../.harness/src/workflow/test-commands.mjs');
-        const environment = environmentBlockRejection({ root, raw: submitted });
-        let errors = dependencyOwnerErrors({ skill: input.skill, raw: submitted }) || await ticketOwnerErrors({ root, input, raw: submitted }), gate = 'ticket_own_work_check', why = errors?.map((error) => error.expected).join('; ');
-        if (environment) { errors = [{ path: '$.result.test_runs', rule: 'dependency', expected: environment.message, value: null, message: environment.message }]; gate = environment.gate; why = `${environment.message}. ${environment.instruction}`; }
-        if (!errors) {
-          const { unexplainedFindings } = await import('../../.harness/src/workflow/handback-gaps.mjs');
-          const silent = unexplainedFindings({ input, raw: submitted });
-          const { handbackReviewRejection } = await import('../../.harness/src/workflow/handback-review.mjs');
-          const spawnFailed = async () => {
-            const { loadRecoveryPort } = await import('../../.harness/src/providers/workflow-recovery.mjs');
-            const state = JSON.parse(await readFile(join(session, 'runtime/orchestrator/state.json'), 'utf8'));
-            return await (await loadRecoveryPort(state.orchestrator_provider))?.spawnAgentFailed?.({ root, state, entry: current }) ?? null;
-          };
-          const review = silent.length ? { gate: 'handback_findings_check', message: `no reason is given for the open findings ${silent.map(({ id, text }) => `${id} (${text})`).join('; ')}`, instruction: 'Finish them, or report each in result.ticket_progress with state remaining and, in notes, what is done, what is left and which document sentence or code stands in the way. The next run starts from these notes.' }
-            : await (await import('../../.harness/src/workflow/prerequisite-gaps.mjs')).droppedGapRejection({ root, input, raw: submitted })
-              ?? await (await import('../../.harness/src/workflow/deferral-owners.mjs')).deferralOwnerRejection({ root, input, raw: submitted })
-              ?? await handbackReviewRejection({ root, input, raw: submitted, spawnFailed: await spawnFailed().catch(() => null) });
-          if (review) { errors = [{ path: '$.result', rule: 'dependency', expected: review.message, value: null, message: review.message }]; gate = review.gate; why = `${review.message}. ${review.instruction}`; }
-        }
-        if (!errors && submitted.status === 'completed' && submitted.code === 'OK') {
-          const { recordTicketFinish, ticketBatchRejection } = await import('../../.harness/src/workflow/ticket-ledger.mjs');
-          const { checklistRejection } = await import('../../.harness/src/workflow/ticket-checklist.mjs');
-          const decisions = await recordTicketFinish({ root, planSetId, input, raw: submitted, executionId: id, record: false });
-          const open = decisions.filter((decision) => !decision.ok);
-          const batch = input.context?.plan_ids ? ticketBatchRejection({ root, input, raw: submitted, decisions }) : null;
-          if (batch) {
-            errors = batch.errors.map(({ message }) => ({ path: '$.result', rule: 'dependency', expected: message, value: null, message })); gate = batch.gate; why = [batch.errors[0].message, batch.instruction].filter(Boolean).join('. ');
-          } else if (open.length) {
-            const { message, instruction } = checklistRejection(open);
-            errors = [{ path: '$.result.ticket_progress', rule: 'dependency', expected: message, value: null, message }]; gate = 'ticket_checklist_check'; why = instruction;
-          } else if (submitted.result?.commit_request) {
-            const { assertNewFilesRequested } = await import('../../.harness/src/workflow/stage-commit.mjs');
-            const omitted = await assertNewFilesRequested(root, input, submitted.result.commit_request.paths || [], submitted.result.completed_plan_ids).then(() => null, (error) => { if (!error.omittedFiles) throw error; return error; });
-            if (omitted) { errors = [{ path: '$.result.commit_request.paths', rule: 'dependency', expected: omitted.message, value: null, message: omitted.message }]; gate = 'commit_request_completeness_check'; why = omitted.message; }
-          }
-        }
-        if (errors) {
-          const rejection = formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose, errors });
-          process.stdout.write(`${JSON.stringify({ ...rejection, gate, why, next: [why, rejection.receive_command].filter(Boolean) })}\n`);
-          process.exit(1);
-        }
-      }
-      if (input.skill === 'interface' && planSetId) {
-        const { documentedCommandRejection } = await import('../../.harness/src/workflow/test-commands.mjs');
-        const technology = await readFile(join(root, 'docs/implementation', planSetId, 'technology.md'), 'utf8').catch(() => '');
-        const rejected = documentedCommandRejection({ technology, raw: JSON.parse(text) });
-        if (rejected) {
-          const rejection = formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose, errors: [{ path: '$.result.test_runs', rule: 'dependency', expected: rejected.message, value: null, message: rejected.message }] });
-          const why = `${rejected.message}. ${rejected.instruction}`;
-          process.stdout.write(`${JSON.stringify({ ...rejection, gate: rejected.gate, why, next: [why, rejection.receive_command].filter(Boolean) })}\n`);
-          process.exit(1);
-        }
-      }
+      const { hookDownMarker, HOOK_NOT_RUNNING_GATE } = await import('../../.harness/src/workflow/hook-liveness.mjs');
+      if (hookDown) await writeFile(hookDownMarker(root, id), `${JSON.stringify({ gate: HOOK_NOT_RUNNING_GATE, children: unrecorded.slice(0, 5) })}\n`, { mode: 0o600 });
+      else await rm(hookDownMarker(root, id), { force: true });
       await assertWorkspaceTarget(session, paths.refs.raw);
       const file = await open(paths.files.raw, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
       try {
@@ -1355,7 +1381,7 @@ try {
     const requirementsDefaults = requirementsPresent && input.skill === 'requirements' && envelope.status === 'completed' && envelope.code === 'OK'
       ? (await import('../../.harness/src/workflow/requirements-document-gate.mjs')).requirementsDefaults({ root, planSetId: input.context?.plan_set_id }) : [];
     const designApprovalNeeded = updated ? Boolean((await import('../../.harness/src/workflow/worktree-stages.mjs')).designApprovalTarget((updated.state || updated).stages, errorContext.stageId)) : true;
-    const finished = compactFinished({ envelope, designApprovalNeeded, quickFix: input.skill === QUICK_FIX_STAGE && isQuickFixRequest(input.scope), stageId: errorContext.stageId, executionId: id, staleOrder, requirementsPresent, requirementsRecheck, requirementsDefaults, priorApprovalAt: updated ? priorRequirementsApproval(updated.state || updated) : null, requirementsApprovalCarried: updated ? carriedRequirementsApproval(updated.state || updated) : null, session, provider: binding.provider });
+    const finished = compactFinished({ envelope, hookDown: hookWasDown(root, id), designApprovalNeeded, quickFix: input.skill === QUICK_FIX_STAGE && isQuickFixRequest(input.scope), stageId: errorContext.stageId, executionId: id, staleOrder, requirementsPresent, requirementsRecheck, requirementsDefaults, priorApprovalAt: updated ? priorRequirementsApproval(updated.state || updated) : null, requirementsApprovalCarried: updated ? carriedRequirementsApproval(updated.state || updated) : null, session, provider: binding.provider });
     const evidence = input.skill === 'frontend-implement' && envelope.status === 'completed' ? (await import('../../.harness/src/workflow/frontend-self-check.mjs')).frontendEvidence(envelope, { directory: input.context?.evidence_directory || join(paths.directory, 'evidence') }) : null;
     process.stdout.write(`${JSON.stringify(verbose ? { status: envelope.status, code: envelope.code, result_ref: envelope.result_ref, result: envelope.result, ...(staleOrder?.length ? { stale_stages: staleOrder } : {}) } : { ...handBack(root, finished), ...(evidence ? { evidence } : {}) })}\n`);
   }

@@ -9,7 +9,7 @@ import { updateProject } from '../.harness/src/installer/update.mjs';
 import { protectLocalInstallArtifacts } from '../.harness/src/installer/local-exclude.mjs';
 import { withDecisionContext } from './support/decision-question.mjs';
 
-async function withStage(fn, stageSkill = 'grilling') {
+async function withStage(fn, stageSkill = 'grilling', { provider = 'claude-code', agentId = 'claude-agent' } = {}) {
   const parent = await mkdtemp(join(tmpdir(), 'spec-author-runner-'));
   const primary = join(parent, 'project'), root = join(parent, 'worktree'), bin = join(parent, 'bin');
   const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
@@ -23,12 +23,12 @@ async function withStage(fn, stageSkill = 'grilling') {
     await protectLocalInstallArtifacts(root, sourceRoot);
     await updateProject({ sourceRoot, targetRoot: root, initialize: true, noBackup: true });
     await (await import('node:fs/promises')).mkdir(join(root, '.harness'), { recursive: true });
-    await writeFile(join(root, '.harness/harness.yaml'), 'agents:\n  provider: claude-code\n  claude-code:\n    high_performance_model: opus\n    high_performance_reasoning_effort: low\n    low_performance_model: sonnet\n    low_performance_reasoning_effort: low\n    implementation_model: sonnet\n    implementation_reasoning_effort: low\n');
+    await writeFile(join(root, '.harness/harness.yaml'), `agents:\n  provider: ${provider}\n  ${provider}:\n    high_performance_model: ${provider === 'codex' ? 'gpt-6-luna' : 'opus'}\n    high_performance_reasoning_effort: low\n    low_performance_model: ${provider === 'codex' ? 'gpt-6-luna' : 'sonnet'}\n    low_performance_reasoning_effort: low\n    implementation_model: ${provider === 'codex' ? 'gpt-6-luna' : 'sonnet'}\n    implementation_reasoning_effort: low\n`);
     const session = join(root, '.io'), ref = join(session, 'worktree.json'), id = 'grilling-runner-test';
     await mkdir(join(session, 'runtime/executions', id), { recursive: true });
     await writeFile(ref, JSON.stringify({ schema_version: 1, worktree_id: 'a77aaa03-329c-4d59-b4c5-269746a893f2', workspace: root, common: await realpath(join(primary, '.git')), git_dir: await realpath(git(root, 'rev-parse', '--absolute-git-dir')), return_root: primary, session_directory: session, branch: 'spec-test', state: 'active', plan_set_id: 'example' }));
     const { writeExecutionInput } = await import(`file://${join(root, '.harness/src/workflow/execution-input.mjs')}`);
-    await writeExecutionInput(root, { schema_version: 1, execution_id: id, skill: stageSkill, scope: '계산기', input_refs: [], context: { worktree_ref: ref, stage_id: stageSkill, provider: 'claude-code' } }, 'example');
+    await writeExecutionInput(root, { schema_version: 1, execution_id: id, skill: stageSkill, scope: '계산기', input_refs: [], context: { worktree_ref: ref, stage_id: stageSkill, provider } }, 'example');
     if (stageSkill === 'tactical-design') {
       await mkdir(join(session, 'runtime/orchestrator'), { recursive: true });
       const done = { status: 'completed', code: 'OK', result_ref: 'r' };
@@ -37,13 +37,13 @@ async function withStage(fn, stageSkill = 'grilling') {
     const native = join(root, '.harness/scripts/harness-native-stage.mjs');
     const base = ['--root', root, '--worktree-ref', ref, '--execution-id', id];
     const start = JSON.parse(execFileSync(process.execPath, [native, 'start', ...base], { cwd: root, encoding: 'utf8' }));
-    assert.equal(start.binding.provider, 'claude-code');
-    execFileSync(process.execPath, [native, 'bind', ...base, '--agent-id', 'claude-agent'], { cwd: root });
+    assert.equal(start.binding.provider, provider);
+    execFileSync(process.execPath, [native, 'bind', ...base, '--agent-id', agentId], { cwd: root });
     await mkdir(join(root, 'docs/specs/example'), { recursive: true });
     await writeFile(join(root, 'docs/specs/example/product-spec.md'), '# Product\n');
     const q = withDecisionContext({ question_id: 'question', title: '계속할까요?', decision_kind: null, options: [{ id: 'yes', label: '예', consequence: '계속', evidence: [] }, { id: 'no', label: '아니요', consequence: '대기', evidence: [] }], recommended_option_id: 'yes', rationale: '결정 필요' });
     const flat = { schema_version: 1, skill: 'grilling', status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '진행 중', artifacts: [], questions: [q], review_request: null, owner_stage: null, dependency_gap: null };
-    const receive = (value) => spawnSync(process.execPath, [native, 'receive', ...base, '--agent-id', 'claude-agent'], { cwd: root, encoding: 'utf8', input: JSON.stringify(value) });
+    const receive = (value) => spawnSync(process.execPath, [native, 'receive', ...base, '--agent-id', agentId], { cwd: root, encoding: 'utf8', input: JSON.stringify(value) });
     await fn({ flat, receive, native, base, root });
   } finally { await rm(parent, { recursive: true, force: true }); }
 }
@@ -102,4 +102,50 @@ test('receive accepts failed / EXECUTION_ERROR when the completion check passes'
     const accepted = receive(failedExecution);
     assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
   }, 'tactical-design');
+});
+
+test('receive stops a Codex worker whose helpers the subagent hook did not record, then accepts its environment block', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'codex-home-')), saved = { CODEX_HOME: process.env.CODEX_HOME, CODEX_THREAD_ID: process.env.CODEX_THREAD_ID };
+  const parent = '019b0000-0000-7000-8000-000000000000', worker = '019b0000-0000-7000-8000-000000000001';
+  Object.assign(process.env, { CODEX_HOME: home, CODEX_THREAD_ID: parent });
+  try {
+    await withStage(async ({ receive, root, flat, native, base }) => {
+      const now = new Date(), pad = (value) => String(value).padStart(2, '0');
+      const day = join(home, 'sessions', String(now.getFullYear()), pad(now.getMonth() + 1), pad(now.getDate()));
+      await mkdir(day, { recursive: true });
+      const cwd = await realpath(root);
+      const rollout = (id, payload) => writeFile(join(day, `rollout-x-${id}.jsonl`), `${JSON.stringify({ type: 'session_meta', payload: { id, cwd, ...payload } })}\n`, { mode: 0o600 });
+      const child = (id, age, depth = 2, parentId = worker) => rollout(id, { timestamp: new Date(Date.now() - age).toISOString(), parent_thread_id: parentId, source: { subagent: { thread_spawn: { parent_thread_id: parentId, depth, agent_role: 'contract_reviewer' } } } });
+      await rollout(parent, { timestamp: now.toISOString() });
+      await child(worker, 0, 1, parent);
+      // Move the stage start into the past so that the helpers can be older than the default grace.
+      const hourAgo = new Date(now.getTime() - 3600_000).toISOString();
+      for (const name of await readdir(join(root, '.io'), { recursive: true })) {
+        if (!name.endsWith('.json')) continue;
+        const path = join(root, '.io', name), content = await readFile(path, 'utf8');
+        if (content.includes('"started_at"')) await writeFile(path, content.replace(/("started_at":\s*")[^"]*/g, `$1${hourAgo}`));
+      }
+      await child('recorded-child', 120_000); await child('unrecorded-old', 120_000); await child('unrecorded-new', 0);
+      const dir = join(root, '.io/runtime/executions/grilling-runner-test');
+      await writeFile(join(dir, 'subagents.jsonl'), `${JSON.stringify({ event: 'SubagentStart', agent_id: 'recorded-child' })}\n`);
+
+      const stopped = receive(flat);
+      assert.equal(stopped.status, 1, stopped.stdout + stopped.stderr);
+      const rejection = JSON.parse(stopped.stdout);
+      assert.equal(rejection.gate, 'subagent_hook_not_running');
+      assert.match(rejection.why, /unrecorded-old \(contract_reviewer\)/);
+      assert.doesNotMatch(rejection.why, /unrecorded-new|recorded-child/);
+
+      const blocked = receive({ ...flat, status: 'blocked', code: 'ENVIRONMENT_UNAVAILABLE', summary: 'subagent hook not running', questions: [] });
+      assert.equal(blocked.status, 0, blocked.stdout + blocked.stderr);
+      // The fixture's product spec belongs to another stage, which finish would report on its own.
+      await rm(join(root, 'docs/specs/example/product-spec.md'));
+      const finished = spawnSync(process.execPath, [native, 'finish', ...base], { cwd: root, encoding: 'utf8' });
+      assert.match(finished.stdout, /ask them to restart the Codex session/, finished.stdout + finished.stderr);
+      assert.equal(JSON.parse(await readFile(join(dir, 'hook-liveness.json'), 'utf8')).gate, 'subagent_hook_not_running');
+    }, 'grilling', { provider: 'codex', agentId: worker });
+  } finally {
+    for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    await rm(home, { recursive: true, force: true });
+  }
 });

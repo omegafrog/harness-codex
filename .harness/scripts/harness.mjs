@@ -470,7 +470,8 @@ function unresolvedInternalReview(stageId, entry, summary) {
 }
 function autonomousRecovery(stageId, entry, result, questions) {
   if (questions?.length || !entry?.execution_id || !entry.result_ref) return null;
-  const environment = entry.status === 'blocked' && entry.code === 'ENVIRONMENT_UNAVAILABLE';
+  // A Codex session that stopped running the Harness subagent hook needs the user to restart it; a relaunch in the same session fails again.
+  const environment = entry.status === 'blocked' && entry.code === 'ENVIRONMENT_UNAVAILABLE' && readJson(join(io, 'runtime/executions', entry.execution_id, 'hook-liveness.json'))?.gate !== 'subagent_hook_not_running';
   const modelBinding = stageId === 'tactical-code' && entry.status === 'blocked' && entry.code === 'MODEL_BINDING_UNAVAILABLE';
   const inputMissing = entry.status === 'blocked' && entry.code === 'INPUT_MISSING';
   const incomplete = stageId === 'tactical-code' && entry.status === 'waiting' && entry.code === 'IMPLEMENTATION_REVISION_REQUIRED';
