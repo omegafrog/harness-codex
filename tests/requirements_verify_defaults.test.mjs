@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { answersFingerprint, changedBizIds, evaluateRequirementsDocumentGate, requirementsDefaults, requirementsFingerprints } from '../.harness/src/workflow/requirements-document-gate.mjs';
+import { answersFingerprint, changedBizIds, evaluateRequirementsDocumentGate, recordApprovedRequirementsDefaults, requirementsDefaults, requirementsFingerprints } from '../.harness/src/workflow/requirements-document-gate.mjs';
 import { compactFinished } from '../.harness/src/workflow/stage-cli.mjs';
 
 const ITEMS = ['입력·출처', '결과', '대상 판정', '대상 없음', '실패', '중복·재실행', '권한·공개', '보존·되돌림'];
@@ -116,6 +116,30 @@ test('requirementsDefaults lists 기본값 decisions and the completion output c
   const empty = compactFinished({ envelope, stageId: 'requirements', executionId: 'bc-1', requirementsPresent: true, requirementsDefaults: [] });
   assert.equal('defaults_ko' in empty, false);
   assert.doesNotMatch(empty.next, /묻지 않고 정한 것/);
+});
+
+test('a later requirements approval lists only defaults that are new or changed since the approved set', async (t) => {
+  const { root, plan, write } = await setup(t);
+  const path = `docs/specs/${plan}/requirements.md`;
+  await write(path, doc());
+  const first = requirementsDefaults({ root, planSetId: plan });
+  assert.equal(first.length, 1);
+  assert.equal(first.unchanged_count, 0);
+  recordApprovedRequirementsDefaults({ root, planSetId: plan });
+
+  const same = requirementsDefaults({ root, planSetId: plan });
+  assert.deepEqual([...same], []);
+  assert.equal(same.unchanged_count, 1);
+  const envelope = { status: 'completed', code: 'OK', result: {} };
+  const out = compactFinished({ envelope, stageId: 'requirements', executionId: 'bc-2', requirementsPresent: true, requirementsDefaults: same });
+  assert.equal('defaults_ko' in out, false);
+  assert.equal(out.defaults_unchanged_count, 1);
+  assert.match(out.next, /1 identical decision\(s\).*already approved and are omitted/);
+
+  await write(path, doc().replace('마감 뒤에는 수정할 수 없다', '마감 뒤에는 관리자만 수정한다'));
+  const changed = requirementsDefaults({ root, planSetId: plan });
+  assert.deepEqual([...changed], ['에이전트가 임의로 정한 규칙: INV-02 마감 뒤에는 관리자만 수정한다']);
+  assert.equal(changed.unchanged_count, 0);
 });
 
 test('requirementsDefaults drops an agent hotspot whose target rule was later settled by a user answer', async (t) => {

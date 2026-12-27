@@ -141,7 +141,7 @@ try {
   const next = recoveryNext || (foreign ? takeoverStep(foreign) : handoffNext || revalidationNext);
   if (entryMode) {
     const resuming = routing.decision_hint === 'resume_candidate' && routing.session_verified;
-    output({ ...routing, capabilities: orchestratorCapabilities(ctx.root, state), next: (!routing.pending_ask && resuming && next) || routing.next, ...(resuming && next && requirementsDefaults.length ? { defaults_ko: requirementsDefaults } : {}) });
+    output({ ...routing, capabilities: orchestratorCapabilities(ctx.root, state), next: (!routing.pending_ask && resuming && next) || routing.next, ...(resuming && next && requirementsDefaults.unchanged_count ? { defaults_unchanged_count: requirementsDefaults.unchanged_count } : {}), ...(resuming && next && requirementsDefaults.length ? { defaults_ko: requirementsDefaults } : {}) });
   } else {
     const stages = Object.fromEntries(Object.entries(state?.stages || {}).map(([id, stage]) => {
       const result = stage.result_ref ? read(join(ctx.root, '.io', stage.result_ref)) : null;
@@ -169,6 +169,7 @@ try {
       stages,
       // Take a plan's ticket from here: Issue numbers do not follow the plan order.
       ...(requirementsDefaults.length ? { defaults_ko: requirementsDefaults } : {}),
+      ...(requirementsDefaults.unchanged_count ? { defaults_unchanged_count: requirementsDefaults.unchanged_count } : {}),
       plan_tickets: planTickets,
       ready_tickets: readyTickets,
       plans, implementation_reviews: reviews,

@@ -1,5 +1,5 @@
 // Check BIZ field uniqueness before result acceptance and require defined INV, EX and AC entries at coverage completion.
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { sessionOutputPath, stageExecutionPaths } from './session-output.mjs';
@@ -794,7 +794,27 @@ async function gapReviewEvidenceRun({ root, executionId, requirements, planSetId
 // ---- the defaults the user was never asked about -----------------------------------------------------------------------------
 // Every 기본값 of 6.5 and 6.6, as the lines the approval request shows verbatim under "묻지 않고 정한 것", plus the subdomain boundaries and
 // classes recorded as the agent's interpretation. Read from the canonical document; [] when there is none.
+// What the user approved last time, as line digests per plan set: a later approval shows only new or changed lines.
+const approvedDefaultsPath = (root, planSetId) => join(root, '.io/runtime/orchestrator', `requirements-approved-defaults-${String(planSetId).replace(/[^A-Za-z0-9._-]/g, '_')}.json`);
+const lineDigest = (line) => createHash('sha256').update(line).digest('hex');
+
+export function recordApprovedRequirementsDefaults({ root, planSetId }) {
+  const path = approvedDefaultsPath(root, planSetId);
+  mkdirSync(join(path, '..'), { recursive: true });
+  writeFileSync(path, `${JSON.stringify(allRequirementsDefaults({ root, planSetId }).map(lineDigest))}\n`);
+}
+
+// The lines still to show. `unchanged_count` (non-enumerable, so the list stays a plain list) is how many were left out as already approved.
 export function requirementsDefaults({ root, planSetId }) {
+  const all = allRequirementsDefaults({ root, planSetId });
+  let approved = [];
+  try { approved = JSON.parse(readFileSync(approvedDefaultsPath(root, planSetId), 'utf8')); } catch { /* nothing approved yet */ }
+  const known = new Set(Array.isArray(approved) ? approved : []);
+  const changed = all.filter((line) => !known.has(lineDigest(line)));
+  return Object.defineProperty(changed, 'unchanged_count', { value: all.length - changed.length });
+}
+
+function allRequirementsDefaults({ root, planSetId }) {
   const requirements = planSetId ? read(join(root, specArtifactPath(planSetId, 'requirements.md'))) : null;
   if (requirements === null) return [];
   const lines = outsideFences(requirements);

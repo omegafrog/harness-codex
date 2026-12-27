@@ -271,6 +271,10 @@ async function recordTransition({ root, input, binding, status, code = null, res
       if (claudeHost && claudeHost.sessionId === orchestratorSessionId) entry.claude_host = claudeHost;
       if (rewindTree) entry.revalidation_tree = rewindTree;
       if (nativeClaim && stage === WORKTREE_STAGE.TACTICAL_DESIGN && input.context?.requirements_approval?.execution_id) entry.requirements_approval = input.context.requirements_approval.execution_id;
+      if (nativeClaim && stage === WORKTREE_STAGE.TACTICAL_DESIGN && input.context?.requirements_approval?.execution_id) {
+        // Best effort: without the record the next approval simply shows every default again.
+        try { (await import('./requirements-document-gate.mjs')).recordApprovedRequirementsDefaults({ root, planSetId: input.context.plan_set_id }); } catch { /* keep the approval */ }
+      }
       const carried = state.requirements_approval_carried;
       if (stage === WORKTREE_STAGE.TACTICAL_DESIGN && !input.context?.requirements_approval?.execution_id && isCurrentRequirementsCarry(carried) && carried.to_execution && carried.to_execution === state.stages?.[WORKTREE_STAGE.REQUIREMENTS]?.execution_id && carried.from_execution === previous?.requirements_approval) entry.requirements_approval = carried.to_execution;
       if (nativeClaim && input.context?.design_approval?.execution_id) entry.design_approval = input.context.design_approval;

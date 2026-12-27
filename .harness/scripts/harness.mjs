@@ -583,15 +583,18 @@ const APPROVAL_INSTRUCTION = 'Show the summary in Korean, then run `node .harnes
 // E2E 2026-12-09 finding 16: a completed requirements approval ask carries the decisions made without asking (defaults_ko),
 // computed from the canonical document each time the ask is returned, so a re-shown ask is never stale.
 function withRequirementsDefaults(pending, state) {
-  const { defaults_ko: _stale, ...rest } = pending;
+  const { defaults_ko: _stale, defaults_unchanged_count: _count, ...rest } = pending;
   const entry = state?.stages?.[pending.stage_id];
   if (mergedStageId(pending.stage_id) !== 'requirements' || entry?.status !== 'completed' || (entry.code ?? 'OK') !== 'OK' || rest.questions?.length || rest.unblock || rest.batch) return rest;
   let planSetId = null;
   try { planSetId = resolveCommandContext({ root }).plan_set_id; } catch { /* not a linked worktree */ }
   let defaults = [];
   try { defaults = requirementsDefaults({ root, planSetId: planSetId ?? state.stages?.['workflow-compose']?.plan_set_id }); } catch { defaults = []; }
-  if (!defaults.length) return { ...rest, instruction: APPROVAL_INSTRUCTION };
-  return { ...rest, defaults_ko: defaults, instruction: `Show the summary in Korean together with every defaults_ko line verbatim under the heading "묻지 않고 정한 것" (${defaults.length} decision(s) made without asking the user; say the user may change any of them), then ask for approval and run \`node .harness/scripts/harness.mjs reply --text <verbatim> (--intent approve | --revise-text <verbatim> --revise-stage <stage-id>)\`. Valid stage ids are listed in \`revisable_stages\` of this result.` };
+  const unchanged = defaults.unchanged_count ?? 0;
+  const omitted = unchanged ? `${unchanged} identical decision(s) made without asking were already approved and are omitted; tell the user that and that they may still change any of them. ` : '';
+  const counted = unchanged ? { defaults_unchanged_count: unchanged } : {};
+  if (!defaults.length) return { ...rest, ...counted, instruction: `${omitted}${APPROVAL_INSTRUCTION}` };
+  return { ...rest, ...counted, defaults_ko: defaults, instruction: `${omitted}Show the summary in Korean together with every defaults_ko line verbatim under the heading "묻지 않고 정한 것" (${defaults.length} decision(s) made without asking the user; say the user may change any of them), then ask for approval and run \`node .harness/scripts/harness.mjs reply --text <verbatim> (--intent approve | --revise-text <verbatim> --revise-stage <stage-id>)\`. Valid stage ids are listed in \`revisable_stages\` of this result.` };
 }
 
 // E2E defect #9: the questions go out at most QUESTION_BATCH at a time, so one ask fits one AskUserQuestion call and stays
