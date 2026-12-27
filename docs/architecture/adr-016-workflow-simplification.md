@@ -74,6 +74,7 @@ ADR-015의 "새 stage·상태 값 추가 금지"는 유지한다. 이 ADR은 sta
 
 - BIZ 항목을 `docs/specs/<plan-set-id>/requirements.json`에 구조로 둔다. 필드: `id`, `actor`, `trigger`, `response`, `exceptions[]`, `done_when[]`, `context`, `passes`. 이 구조는 Kiro EARS의 WHEN/THEN/SHALL을 필드로 나눈 것이다.
 - `requirements.md`는 이 파일에서 생성한 읽기용 문서이고, 직접 수정하지 않는다.
+- 업무별 읽기 문서 `docs/specs/<plan-set-id>/biz/`(`BIZ-nn.md`, `README.md`)도 Harness 생성본이다. `requirements`·`tactical-design`·`interface` 완료 커밋이 함께 갱신하고, `node .harness/scripts/harness-biz-view.mjs --plan-set-id <id>`로 다시 만든다. 직접 수정하지 않는다.
 - 근거: Anthropic 장기 실행 하네스는 모델이 Markdown보다 JSON을 덜 함부로 고친다는 이유로 기능 목록을 JSON으로 둔다.
 - `passes`는 처음에 모두 `false`다. 쓰기 가드는 `tactical-code`와 `e2e-test` 작업자에게만 이 필드의 변경을 허용하고, 다른 필드는 바꾸지 못하게 한다. 항목을 지우는 것도 막는다.
 - 티켓은 `tactical-code` 실행이 completed/OK이고 그 커밋이 HEAD에 있거나(요구사항이 개정됐으면 최신 개정 기준), 연결된 BIZ id가 모두 `passes: true`이면 완료다.
