@@ -393,6 +393,30 @@ test('a design stage assignment indexes the headings of its documents and locate
   assert.doesNotMatch(await launch('tactical-design', {}), /<document_index>/, 'no plan set, no index');
 });
 
+test('a focused run lists reference line ranges instead of reference text or whole-file pointers', async (t) => {
+  const dir = await scratch(t);
+  const references = '.harness/internal-skills/requirements-fix/references';
+  await mkdir(join(dir, references), { recursive: true });
+  await writeFile(join(dir, references, 'template.md'), '# T\n\n```\n## Shape\nTEMPLATE-BODY\n```\n');
+  await writeFile(join(dir, references, 'coverage.md'), '# C\n\n### Rules (`INV`)\nCOVERAGE-BODY\n\n### Other\nx\n');
+  await writeFile(join(dir, 'GUIDE.md'), `# G\n\n${'guide line\n'.repeat(2000)}`);
+  await writeFile(join(dir, 'schema.json'), '{}');
+  await writeFile(join(dir, 'feedback.json'), JSON.stringify({ feedback: 'change INV-44' }));
+  const launch = async (provider, context) => {
+    await writeFile(join(dir, 'input.json'), JSON.stringify({ context }));
+    return buildAssignment(dir, { stage_id: 'requirements', execution_id: 'e1', guide: join(dir, 'GUIDE.md'), input_path: join(dir, 'input.json'), schema_path: join(dir, 'schema.json'), feedback_path: 'feedback.json' }, { provider });
+  };
+  for (const provider of ['claude-code', 'codex']) {
+    const text = await launch(provider, { user_revision: true });
+    assert.match(text, /<reference_index path="[^"]+template\.md" shows="every heading">\n {2}1-3 # T\n {2}4-6 ## Shape\n<\/reference_index>/, provider);
+    assert.match(text, /<reference_index path="[^"]+coverage\.md" shows="sections naming the focused ids">\n {2}3-5 ### Rules \(`INV`\)\n<\/reference_index>/, provider);
+    assert.doesNotMatch(text, /TEMPLATE-BODY|COVERAGE-BODY|<reference path=/, provider);
+    const normal = await launch(provider, {});
+    assert.doesNotMatch(normal, /<reference_index|only the ranges for the steps/, provider);
+  }
+  assert.match(await launch('codex', { user_revision: true }), /read the first range, then only the ranges for the steps you perform/);
+});
+
 test('guide read ranges cover the whole guide and each fits one read', () => {
   const guide = ['# Guide', '## A', 'a'.repeat(300), '## Long', ...Array(30).fill('b'.repeat(100)), '## Z', 'z'].join('\n') + '\n';
   const lines = guide.split('\n'), ranges = guideReadRanges(guide, 1000);

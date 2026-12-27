@@ -10,7 +10,7 @@ import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { cliContext } from './cli-context.mjs';
 import { stripSkillDeclaration } from './skill-declaration.mjs';
 import { headingRanges, idLocations, locationsText } from './id-locations.mjs';
-import { checklistBlock, referenceBlocks } from './stage-references.mjs';
+import { STAGE_REFERENCES, checklistBlock, referenceBlocks } from './stage-references.mjs';
 
 // The result schema a worker needs while it asks nothing: the two large shapes it rarely uses are named and left in the file.
 // Stages that ask by design keep the question shape inline: the worker would otherwise spend a call reading it.
@@ -192,7 +192,7 @@ function focusBlock(root, input, launched, gap, request) {
   const locations = !ids.length ? [] : readDocuments(root, launched, paths).map((d) => idLocations({ text: d.text, ids, path: d.path })).filter((d) => d.ranges.length)
     .map((d) => { const line = locationsText([d]); return line.length > FOCUS_LOCATION_LIMIT ? `${line.slice(0, line.lastIndexOf(';', FOCUS_LOCATION_LIMIT))}; ... (more; search these ids in this file)` : line; });
   const what = gap !== null && request ? 'the dependency gap and the user request' : gap !== null ? 'the dependency gap' : 'the user request';
-  return [
+  const lines = [
     '<focus>',
     `This is a reopen for a narrow reason. Change only what ${what} covers; gate errors and reviewer findings still apply.`,
     ...(ids.length ? [`Ids named: ${ids.join(', ')}`] : []),
@@ -201,6 +201,30 @@ function focusBlock(root, input, launched, gap, request) {
     ...(requirements ? ['The requirements references (template.md, coverage.md) apply to the changed items only.'] : []),
     '</focus>',
   ];
+  return { lines, ids };
+}
+
+// A focused run gets no reference text and no whole-file pointer, only line ranges to open: the sections whose heading names the
+// kind of a focused id (`INV` of INV-44) or whose text names the id, else every heading. Headings inside code fences count,
+// because the templates draw the document shape in a fence.
+function referenceIndexBlocks(root, stage, ids) {
+  const kinds = [...new Set(ids.map((id) => id.replace(/-\d+$/, '').split('-')[0]))];
+  const word = (values) => values.length ? new RegExp(`(?<![A-Za-z0-9_-])(?:${values.join('|')})(?![A-Za-z0-9_])`) : null;
+  const byKind = word(kinds), byId = word(ids);
+  return (STAGE_REFERENCES[stage] ?? []).flatMap(({ path }) => {
+    let text;
+    try { text = readFileSync(join(root, path), 'utf8'); } catch { return []; }
+    const lines = text.replace(/\n$/, '').split('\n');
+    const headings = headingRanges(lines.map((line) => (/^\s*(```|~~~)/.test(line) ? '' : line)).join('\n'));
+    // Each entry ends before the next heading, so no entry stands for the whole file.
+    const sections = headings.map((h, k) => ({ ...h, to: (headings[k + 1]?.from ?? lines.length + 1) - 1 }));
+    const relevant = ids.length ? sections.filter((s) => byKind.test(s.title) || byId.test(lines.slice(s.from - 1, s.to).join('\n'))) : [];
+    return [
+      `<reference_index path="${path}" shows="${relevant.length ? 'sections naming the focused ids' : 'every heading'}">`,
+      ...(relevant.length ? relevant : sections).map((s) => `  ${s.from}-${s.to} ${'#'.repeat(s.level)} ${s.title.slice(0, 80)}`),
+      '</reference_index>',
+    ];
+  });
 }
 
 const GUIDE_NOTE = '{guide-note}';
@@ -211,7 +235,7 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
   const input = JSON.parse(readFileSync(launched.input_path, 'utf8'));
   if (TICKET_DRIVEN_STAGES.has(launched.stage_id)) delete input.scope;
   const schema = inlineSchema(JSON.parse(readFileSync(launched.schema_path, 'utf8')));
-  const references = referenceBlocks(root, launched.stage_id);
+  let references = referenceBlocks(root, launched.stage_id);
   const checklist = checklistBlock(root, launched.stage_id);
   // List only the helper types this stage's own guide, references or checklist name: an unrelated type invites a worker to start it,
   // and every started helper takes one of the limited agent threads.
@@ -227,6 +251,8 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
   const gap = (input.input_refs || []).some((item) => item?.kind === 'dependency_gap_result') ? gapContent(input, { workspace: root, session: sessionBase, control_session: controlBase }) : null;
   const request = userRevisionRequest(root, input, launched);
   const focus = focusBlock(root, input, launched, gap, request);
+  if (focus) references = [];
+  const referenceIndex = focus ? referenceIndexBlocks(root, launched.stage_id, focus.ids) : [];
   const revisionBlock = userRevisionBlock(request);
   const indexBlock = documentIndexBlock(root, input, launched, codex ? CODEX_INDEX_LINE_LIMIT : INDEX_LINE_LIMIT);
   const lines = [
@@ -249,10 +275,10 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
     ...(codex && deciderLine ? [deciderLine] : []),
     ...(codex && !deciderLine && deciderCount > 0 ? [`When you decide boundaries, start ${deciderCount} invariant_boundary_decider helper${deciderCount > 1 ? 's' : ''} in parallel, only after domain-model passes its section self-check; Harness hands each its share of the rule ids.`] : []),
     ...(revisionBlock ? ['', revisionBlock] : []),
-    ...(focus ? ['', ...focus] : []),
+    ...(focus ? ['', ...focus.lines] : []),
     ...(indexBlock ? ['', ...indexBlock] : []),
     '',
-    'The guide, input and schema are included below in full except where the schema says otherwise: do not read those files again.' + (codex ? ' A block marked not-inlined is not in this file: read its file when you need it. Read this file whole with a single `cat`. If the tool truncates the output, read the missing portions in line ranges until the entire assignment is available; one line (the input JSON) can be longer than the output limit, so read such a line by byte ranges (`tail -c +<start> <file> | head -c 8000`, advancing `<start>` by 8000) until its end; truncation alone is not INPUT_MISSING or ENVIRONMENT_UNAVAILABLE. A `truncated output` warning means only that one command was cut, not that your context is full: read a large document by its headings (`grep -n "^#"`) and line ranges (`sed -n`); its size is never a reason to return blocked, INPUT_MISSING or DEPENDENCY_INCOMPLETE.' : '') + (references.length ? ' The `<reference>` blocks below hold the references this stage always needs (only the sections it uses where a file is long): references included below must not be read again' + (codex ? ', except a `not-inlined` reference, which you read by its path when the GUIDE step that needs it begins.' : '.') : '') + ' Relative links in the guide resolve from its directory. `context.workspace` in the input already holds the workspace check, the document paths and the source overview.' + (focus ? ' In your first turn read only what the `<focus>` block calls for, in parallel.' : ' In your first turn read every document and guide reference you need in parallel, by these paths.') + ' Documents listed in `context.workspace.document_index` are large: read their index file, then only the sections you need with line ranges (Read offset/limit, or `sed -n`); never read such a document whole.' + (launched.document_draft_root ? ' Write completed documents under document_draft_root at their canonical relative paths.' : ''),
+    'The guide, input and schema are included below in full except where the schema says otherwise: do not read those files again.' + (codex ? ' A block marked not-inlined is not in this file: read its file when you need it. Read this file whole with a single `cat`. If the tool truncates the output, read the missing portions in line ranges until the entire assignment is available; one line (the input JSON) can be longer than the output limit, so read such a line by byte ranges (`tail -c +<start> <file> | head -c 8000`, advancing `<start>` by 8000) until its end; truncation alone is not INPUT_MISSING or ENVIRONMENT_UNAVAILABLE. A `truncated output` warning means only that one command was cut, not that your context is full: read a large document by its headings (`grep -n "^#"`) and line ranges (`sed -n`); its size is never a reason to return blocked, INPUT_MISSING or DEPENDENCY_INCOMPLETE.' : '') + (references.length ? ' The `<reference>` blocks below hold the references this stage always needs (only the sections it uses where a file is long): references included below must not be read again' + (codex ? ', except a `not-inlined` reference, which you read by its path when the GUIDE step that needs it begins.' : '.') : '') + (referenceIndex.length ? " The `<reference_index>` blocks below list line ranges of this stage's references: open only the sections for the items you are changing (`sed -n 'FROM,TOp' <path>`)" + (codex ? '' : ' or Read with offset/limit') + ', never a whole reference file.' : '') + ' Relative links in the guide resolve from its directory. `context.workspace` in the input already holds the workspace check, the document paths and the source overview.' + (focus ? ' In your first turn read only what the `<focus>` block calls for, in parallel.' : ' In your first turn read every document and guide reference you need in parallel, by these paths.') + ' Documents listed in `context.workspace.document_index` are large: read their index file, then only the sections you need with line ranges (Read offset/limit, or `sed -n`); never read such a document whole.' + (launched.document_draft_root ? ' Write completed documents under document_draft_root at their canonical relative paths.' : ''),
     codex
       ? 'Submission: pipe the one JSON object that matches the schema to the exact `receive_command` above (if the caller later sends you another agent_id and receive_command, use those), on standard input (a quoted heredoc), and wait for `received` before replying. If it answers NOT_BOUND, the caller has not bound you yet: run the same command again after a short wait. If Harness answers with format or gate errors, fix only what they name (read the feedback file when one is given) and submit again to the same command. Run any Harness command yourself; never ask the caller to run one.'
       : 'Submission: there is no receive command and you do not bind or finish anything. Your final message must be exactly one JSON object that matches the schema, with no prose around it. Harness records it when you stop and runs the gates itself. If it answers with format or gate errors you continue: fix only what they name (read the feedback file when one is given) and reply again with the whole corrected JSON object. Run any Harness command yourself; never ask the caller to run one.',
@@ -261,6 +287,7 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
     ...(gapBlock ? ['', ...gapBlock] : []),
     '', SCHEMA_NOTE, '<schema>', JSON.stringify(schema), '</schema>',
     ...(references.length ? ['', ...references] : []),
+    ...(referenceIndex.length ? ['', ...referenceIndex] : []),
     ...(checklist.length ? ['', ...checklist] : []),
     '', codex
       ? 'After your last document write, submit with the receive_command; make no tool call that does nothing (no `echo`, `true` or other no-op command) before it.'
@@ -281,7 +308,7 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
   // The guide is the largest block; a worker reads it from its file, section by section, guided by this outline of its headings.
   const ranges = guideReadRanges(readFileSync(launched.guide, 'utf8'));
   const outline = ranges.map((r, i) => `  ${i + 1}. lines ${r.from}-${r.to}${r.headings.length ? `: ${r.headings.join('; ')}` : ''}`);
-  const guidePointer = `<guide path="${launched.guide}" not-inlined="read the guide from its file: these ranges in order, one range per call with sed -n, never together with another file or command; then do its steps in the order it gives.${GUIDE_NOTE}">\n${outline.join('\n')}\n</guide>`;
+  const guidePointer = `<guide path="${launched.guide}" not-inlined="read the guide from its file: ${focus ? 'read the first range, then only the ranges for the steps you perform, in order' : 'these ranges in order'}, one range per call with sed -n, never together with another file or command; then do ${focus ? 'those' : 'its'} steps in the order it gives.${GUIDE_NOTE}">\n${outline.join('\n')}\n</guide>`;
   // Said only for the blocks that stayed in this file.
   const finish = (value) => {
     const kept = ['input', 'schema'].filter((tag) => value.includes(`\n<${tag}>\n`));
