@@ -383,11 +383,20 @@ for (const mode of ['design']) {
       const hook = (hook_event_name, agent_id, last_assistant_message) => {
         const out = spawnSync('node', [join(process.cwd(), '.harness/scripts/harness-agent-event.mjs')], { cwd: root, encoding: 'utf8', input: JSON.stringify({ hook_event_name, session_id: 's', agent_id, agent_type: 'tactical_contract_reviewer', cwd: root, last_assistant_message }), env: { ...process.env, HARNESS_SESSION_DIR: join(root, '.io'), HARNESS_STAGE_EXECUTION_ID: executionId } });
         assert.equal(out.status, 0, out.stderr);
+        return out.stdout;
       };
       const args = { root, planSetId: 'set', executionId, mode };
       const answer = (assignment, verdict, result) => JSON.stringify({ verdict, findings: verdict === 'revise' ? [{ owner_stage: 'requirements', dependency_gap: 'g BIZ-02' }] : [], checked: assignment.required_ids.map((id) => ({ id, result: result(id), paths: ["src/a.mjs"], evidence: 'src/a.mjs:1', ...(/^AS-/.test(id) && result(id) !== 'unchanged' ? { flow: [{ value: 'v', from: 'input' }], state: [], failures: [] } : {}) })), traces: assignment.requirement_ids.map((requirement_id) => ({ requirement_id, path: 'p', evidence: 'e' })) });
       const first = await tacticalReviewAssignment(args);
       assert.equal(first.requirement_ids.length, 3);
+      assert.match(hook('SubagentStart', 'a0'), /already exists and holds every slot/);
+      const resultFile = join(root, '.io/runtime/executions/e1/helper-results/a0.json');
+      const template = JSON.parse(await readFile(resultFile, 'utf8'));
+      assert.deepEqual(template.checked.map((e) => e.id), first.required_ids);
+      const reply = JSON.parse(hook('SubagentStop', 'a0', '{"result_path":"p","summary":"s","findings":[]}'));
+      assert.equal(reply.decision, 'block');
+      for (const id of first.required_ids) assert.match(reply.reason, new RegExp(`\\n${id}: unfilled`));
+      assert.doesNotMatch(reply.reason, /Run a fresh reviewer/);
       hook('SubagentStart', 'a1');
       hook('SubagentStop', 'a1', answer(first, 'revise', (id) => (id === first.required_ids[0] ? 'gap' : 'ok')));
       await put('docs/specs/set/tactical-design.md', design('changed'));

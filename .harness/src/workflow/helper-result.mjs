@@ -44,7 +44,9 @@ function completeFinalMessage(agentType, finalText) {
 // legacy (no path assigned: use the final message), ok (file text), final_message (no usable file, but the final message
 // is the complete result), missing, invalid, unsafe.
 export async function helperResultText(args) {
-  const reply = await readHelperResult(args);
+  let reply = await readHelperResult(args);
+  // A prefilled file nobody touched counts as not written.
+  if (reply.status === 'ok' && args.start?.result_template === createHash('sha256').update(reply.text).digest('hex') && completeFinalMessage(args.event?.agent_type, args.finalText)) reply = { path: reply.path, status: 'missing' };
   if (['missing', 'invalid'].includes(reply.status) && completeFinalMessage(args.event?.agent_type, args.finalText)) {
     const { oversize, ...rest } = reply; void oversize;
     return { ...rest, status: 'final_message', file_status: reply.status };

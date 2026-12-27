@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkReview, callerLabels, recordsToFill, symbolFoundFor } from '../.harness/src/workflow/tactical-contract-review.mjs';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { UNFILLED, callerLocations, checkReview, callerLabels, recordsToFill, reviewResultTemplate, symbolFoundFor } from '../.harness/src/workflow/tactical-contract-review.mjs';
 
 const start = (extra = {}) => ({ event: 'SubagentStart', agent_id: 'a', session_id: 's', contract_snapshot: 'x', required_ids: ['AS-19', 'AS-20'], requirement_ids: [], known_requirement_ids: [], checked_evidence: true, checked_paths: true, checked_procedures: true, unchangeable_ids: [], ...extra });
 const entry = (id, extra = {}) => ({ id, result: 'ok', paths: ['a.py'], evidence: 'a.py:1', flow: [{ value: 'settings', from: 'step 1' }], ...extra });
@@ -184,4 +187,68 @@ test('row ids, method steps, bare D refs and a noted yes are accepted and normal
 test('every invalid item of every row and the missing ids are listed at once', () => {
   const problem = pass2([entry2('AS-19', { state: [{ change: 'x', by: 'somewhere' }, { change: 'y', by: 'in the service' }, { change: 'z', by: '' }] })]).problem;
   for (const text of ['somewhere', 'in the service', '"change":"z"', 'missing ids AS-20']) assert.ok(problem.includes(text), text);
+});
+
+const prefilled = (s) => ({ ...s, result_template: 'digest' });
+const filled = () => ({ verdict: 'pass', findings: [], checked: [entry('AS-19', { calls: [{ at: 'D1:4 AS-20', match: 'yes' }] }), entry('AS-20')], traces: [] });
+
+test('the template holds every demanded slot and prefills no judgement', () => {
+  const s = start({ required_ids: ['AS-19', 'P'], requirement_ids: ['BIZ-01'], caller_labels: { 'AS-19': ['D1:4 AS-20'] }, checked_procedures: 2, symbol_found: { P: { 'P.save': ['src/P.java:3'], 'P.drop': [] } } });
+  const t = JSON.parse(reviewResultTemplate(s));
+  assert.equal(t.verdict, UNFILLED);
+  assert.deepEqual(t.findings, []);
+  assert.deepEqual(t.checked[0], { id: 'AS-19', result: UNFILLED, evidence: UNFILLED, paths: [UNFILLED], flow: [{ value: UNFILLED, from: UNFILLED }], state: [{ change: UNFILLED, by: UNFILLED }], failures: [{ port: UNFILLED, handled: UNFILLED }], calls: [{ at: 'D1:4 AS-20', match: UNFILLED }] });
+  assert.deepEqual(t.checked[1].existing, [{ symbol: 'P.save', found: 'src/P.java:3' }, { symbol: 'P.drop', found: UNFILLED }]);
+  assert.deepEqual(t.traces, [{ requirement_id: 'BIZ-01', path: UNFILLED, evidence: UNFILLED }]);
+});
+
+test('an untouched or partly filled template is rejected with every unfilled id listed once', () => {
+  const s = prefilled(start({ requirement_ids: ['BIZ-01'], caller_labels: { 'AS-19': ['D1:4 AS-20'] } }));
+  const check = (review) => checkReview({ start: s, stop: { session_id: 's', provenance_verified: true, contract_snapshot: 'x', result: JSON.stringify(review) }, ledger: true, mode: 'design' });
+  const template = JSON.parse(reviewResultTemplate(s));
+  const untouched = check(template);
+  assert.equal(untouched.reason, 'INCOMPLETE');
+  for (const head of ['verdict:', 'AS-19:', 'AS-20:', 'BIZ-01:']) assert.equal(untouched.detail.split('\n').filter((line) => line.startsWith(head)).length, 1, head);
+  assert.doesNotMatch(untouched.detail, /Run a fresh reviewer/);
+  assert.match(untouched.problem, /Run a fresh reviewer again\.$/);
+  const partly = check({ ...filled(), checked: [filled().checked[0], template.checked[1]], traces: [{ requirement_id: 'BIZ-01', path: 'a -> b', evidence: 'a.py:1' }] });
+  assert.match(partly.detail, /AS-20: unfilled result, evidence/);
+  assert.doesNotMatch(partly.detail, /AS-19|BIZ-01|missing/);
+  const skipped = check({ ...filled(), checked: [filled().checked[0], { ...template.checked[1], result: 'unverified', evidence: 'not read', paths: [] }], traces: [{ requirement_id: 'BIZ-01', path: 'a -> b', evidence: 'a.py:1' }] });
+  assert.equal(skipped.problem, undefined);
+});
+
+test('pass with a blocking finding becomes revise; revise is never turned into pass', () => {
+  const r = run({ verdict: 'pass', findings: [finding('AS-19 broken')], checked: [entry('AS-19'), entry('AS-20')] });
+  assert.equal(r.review.verdict, 'revise');
+  assert.match(run({ verdict: 'revise', findings: [], checked: [entry('AS-19'), entry('AS-20')] }).problem, /inconsistent/);
+});
+
+test('arrays, extra keys and source paths without a line are accepted, and every problem is listed at once', () => {
+  const s = start({ checked_procedures: 2, caller_labels: { 'AS-19': ['D1:4 AS-20'] }, symbol_found: { 'AS-20': { 'P.save': ['src/a/P.java:3'] } } });
+  const more = { state: [['save', 'src/a/P.java']], failures: [{ port: 'none', handled: 'none needed', note: 'x' }] };
+  const checked = [entry('AS-19', { ...more, flow: [['v', 'input']], calls: [['D1:4 AS-20', 'yes']] }), entry('AS-20', { ...more, existing: [{ symbol: 'P.save', found: 'a/P.java' }] })];
+  const r = run({ verdict: 'pass', findings: [], checked }, s);
+  assert.doesNotMatch(r.problem || '', /invalid (flow|state|calls|existing)|do not cover/);
+  assert.equal(JSON.parse(JSON.stringify(checked)).length, 2);
+  const bad = run({ verdict: 'pass', findings: [], checked: [entry('AS-19', { flow: [] })] }, start({ requirement_ids: ['BIZ-01'] })).detail;
+  assert.match(bad, /AS-19 needs a non-empty flow/);
+  assert.match(bad, /missing ids AS-20/);
+  assert.match(bad, /missing end-to-end traces for BIZ-01/);
+});
+
+test('a port row without an id token is not listed as its own caller, and old labels still validate', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'callers-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const design = join(dir, 'd.md');
+  await writeFile(design, '| SearchPort | find() |\n| UsePort | calls SearchPort |\n');
+  const found = await callerLocations({ documents: { design }, ids: ['SearchPort'] });
+  assert.deepEqual(found.SearchPort.map((c) => c.caller_id), ['UsePort']);
+  const old = run({ verdict: 'pass', findings: [], checked: [entry('AS-19', { calls: [{ at: 'D1:1 AS-19', match: 'yes' }] }), entry('AS-20')] }, start({ caller_labels: { 'AS-19': ['D1:1 AS-19'] } }));
+  assert.equal(old.problem, undefined);
+});
+
+test('a revise whose only tagged finding has no record says which finding was downgraded', () => {
+  const r = run({ verdict: 'revise', findings: [finding('[C-EXISTING] AS-19 cannot be reused')], checked: [entry2('AS-19', { result: 'gap' }), entry2('AS-20')] }, start2());
+  assert.match(r.problem, /"\[C-EXISTING\] AS-19 cannot be reused" counts as nonblocking/);
 });

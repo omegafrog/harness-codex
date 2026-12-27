@@ -412,7 +412,7 @@ export async function callerLocations({ documents, ids }) {
         const own = line.match(/\b([A-Z][A-Za-z0-9]*(?:Service|Port|Gateway|Repository))(?:\.([a-z][A-Za-z0-9]*))?/);
         const declares = own && declared.includes(own[2] ? `${own[1]}.${own[2]}` : own[1]);
         // A row without its own id token (e.g. a port row) is attributed to the nearest id above it, else its type name.
-        if (declares || owner === id) return;
+        if (declares || owner === id || (!owner && own?.[1] === id)) return; // a row is not its own caller
         // Only a row that can call: an Application Service row or a port/service/repository/gateway row. A requirement, rule
         // or prose line that mentions the id (BIZ-02, a BC name, a Korean heading) calls nothing, and asking the reviewer to
         // record it only sent correct reviews back.
@@ -702,7 +702,11 @@ async function priorReviewResults({ root, snapshot, ledger, mode, onlyMode = nul
   for (const { start, stop } of pairs) {
     const result = checkReview({ start, stop, ledger, mode });
     if (result.problem) continue;
-    for (const entry of result.review.checked || []) if (entry.result !== 'unchanged') byId.set(entry.id, { entry, start });
+    const open = result.raisedVerdict ? result.unresolvedFindings.map((finding) => JSON.stringify(finding)) : [];
+    const named = (id) => open.some((text) => new RegExp(`(?<![A-Za-z0-9_-])${esc(id)}(?![A-Za-z0-9_-])`).test(text));
+    // A raised review whose findings name none of its ids proves no id ok.
+    const unnamed = open.length && !(result.review.checked || []).some((entry) => named(entry.id));
+    for (const entry of result.review.checked || []) if (entry.result !== 'unchanged' && !(entry.result === 'ok' && (unnamed || named(entry.id)))) byId.set(entry.id, { entry, start });
     for (const trace of result.review.traces || []) byRequirement.set(trace.requirement_id, { trace, start });
   }
   return { byId, byRequirement };
@@ -843,6 +847,66 @@ export function requiredRecords(start, id) {
   return { flow: as, state: as && two, failures: as && two, existing: two ? Object.keys(own) : [], calls: Array.isArray(labels[id]) ? labels[id] : [] };
 }
 
+// Result file written ahead for a design-mode shard reviewer: every slot it must judge, none of them judged.
+export const UNFILLED = '__FILL__';
+const RECORD_KEYS = { flow: ['value', 'from'], calls: ['at', 'match'], state: ['change', 'by'], failures: ['port', 'handled'], existing: ['symbol', 'found'] };
+const blank = (keys, known = {}) => Object.fromEntries(keys.map((key) => [key, known[key] ?? UNFILLED]));
+export function reviewResultTemplate(start) {
+  const checked = (start.required_ids || []).map((id) => {
+    const need = requiredRecords(start, id);
+    const entry = { id, result: UNFILLED, evidence: UNFILLED, paths: [UNFILLED] };
+    for (const field of ['flow', 'state', 'failures']) if (need[field]) entry[field] = [blank(RECORD_KEYS[field])];
+    if (need.calls.length) entry.calls = need.calls.map((at) => blank(RECORD_KEYS.calls, { at }));
+    if (need.existing.length) entry.existing = need.existing.map((symbol) => blank(RECORD_KEYS.existing, { symbol, found: start.symbol_found[id][symbol]?.[0] }));
+    return entry;
+  });
+  const traces = (start.requirement_ids || []).map((requirement_id) => ({ requirement_id, path: UNFILLED, evidence: UNFILLED }));
+  return `${JSON.stringify({ verdict: UNFILLED, findings: [], checked, traces }, null, 2)}\n`;
+}
+export const reviewTemplateInstruction = (path) => `The result file ${path} already exists and holds every slot you must fill (it replaces "write the file from scratch"): read it, then edit it in place while you read the source. Replace every "${UNFILLED}" with your own judgement. flow, state and failures hold one empty item: give one item per value, change or port (state and failures may be []). calls[].at is already set. existing[].found, where set, is what Harness found in source: correct it if it is wrong. An entry you mark unverified or unchanged needs only result, evidence and paths. A file with any "${UNFILLED}" left is rejected.`;
+
+const unfilledIn = (value, at = '') => value === UNFILLED ? [at]
+  : Array.isArray(value) ? value.flatMap((item, i) => unfilledIn(item, `${at}[${(typeof item === 'object' && (item?.at ?? item?.symbol)) || i}]`))
+    : value && typeof value === 'object' ? Object.entries(value).flatMap(([key, item]) => unfilledIn(item, at ? `${at}.${key}` : key)) : [];
+
+// Removes what a template reviewer need not fill, then splits off the entries and traces still holding unfilled slots.
+function splitUnfilled(review) {
+  const lines = [], ids = new Set(), requirements = new Set();
+  if (review?.verdict === UNFILLED) lines.push('verdict: unfilled.');
+  const keep = (list, key, seen) => !Array.isArray(list) ? list : list.filter((item) => {
+    if (key === 'id' && (item?.result === 'unverified' || item?.result === 'unchanged')) {
+      for (const field of Object.keys(RECORD_KEYS)) delete item[field];
+      if (Array.isArray(item.paths)) item.paths = item.paths.filter((path) => path !== UNFILLED);
+    }
+    const slots = unfilledIn(item);
+    if (!slots.length) return true;
+    seen.add(item?.[key]);
+    lines.push(`${item?.[key]}: unfilled ${slots.join(', ')}.`);
+    return false;
+  });
+  const checked = keep(review?.checked, 'id', ids), traces = keep(review?.traces, 'requirement_id', requirements);
+  return { lines, ids, requirements, rest: lines.length ? { ...review, checked, traces } : review };
+}
+
+// Unambiguous shape slips are read as meant: a two-element array for a two-key item, and a source path without its line.
+const BARE_PATH = /^(?!docs\/)[^\s:,;]*\/[^\s:,;]*\.(?!md(?![A-Za-z0-9]))[A-Za-z0-9]+(?=$|[\s,;·])/u;
+function normalizeRecords(review, start) {
+  if (!Array.isArray(review?.checked)) return;
+  const found = Object.assign({}, ...Object.values(start.symbol_found || {}).filter((v) => v && typeof v === 'object'));
+  for (const entry of review.checked) {
+    for (const [field, keys] of Object.entries(RECORD_KEYS)) {
+      if (!Array.isArray(entry?.[field])) continue;
+      entry[field] = entry[field].map((item) => Array.isArray(item) && item.length === 2 ? { [keys[0]]: item[0], [keys[1]]: item[1] } : item);
+    }
+    for (const item of Array.isArray(entry?.existing) ? entry.existing : []) {
+      const path = typeof item?.found === 'string' ? item.found.match(BARE_PATH)?.[0] : null;
+      const hit = path && found[item.symbol]?.find((location) => location.replace(/:\d+$/, '') === path || location.replace(/:\d+$/, '').endsWith(`/${path}`));
+      if (hit) item.found = item.found.replace(path, hit);
+    }
+  }
+}
+const hasKeys = (item, keys) => Boolean(item) && keys.every((key) => Object.hasOwn(item, key));
+
 // Procedure records for C-FLOW (AS flow) and C-CALL (caller coverage); returns every problem (one per line) or null. Unchanged entries are exempt.
 function procedureProblem(review, start) {
   if (!Array.isArray(review.checked)) return null;
@@ -859,7 +923,7 @@ function procedureProblem(review, start) {
       add((() => {
         const flow = entry.flow;
         if (!Array.isArray(flow) || !flow.length) return `${entry.id} needs a non-empty flow: [{value, from}] listing every value its steps use or return and where it is produced (C-FLOW).`;
-        const badItems = flow.filter((item) => !item || Object.keys(item).sort().join(',') !== 'from,value' || typeof item.value !== 'string' || !item.value.trim() || typeof item.from !== 'string' || !FLOW_FROM.test(item.from));
+        const badItems = flow.filter((item) => !hasKeys(item, RECORD_KEYS.flow) || typeof item.value !== 'string' || !item.value.trim() || typeof item.from !== 'string' || !FLOW_FROM.test(item.from));
         if (badItems.length) return badItems.map((item) => `${entry.id} has an invalid flow item ${JSON.stringify(item)}; from is "input", "step <n>", "<path>:<line>", a named provider such as "SessionRepository.find", or "none".`).join('\n');
         if (flowNone(entry)) {
           if (entry.result === 'ok') return `${entry.id} is marked ok but a flow value has from "none"; mark it gap with a blocking "[C-FLOW]" finding naming ${entry.id}.`;
@@ -872,7 +936,7 @@ function procedureProblem(review, start) {
       const list = (field, keys, ok, hint, tag, isNone, needed) => {
         const arr = entry[field];
         if (!Array.isArray(arr)) return needed ? `${entry.id} needs ${field}: [{${keys.join(', ')}}] (${tag}); ${hint}.` : null;
-        const badItems = arr.filter((item) => !item || Object.keys(item).sort().join(',') !== [...keys].sort().join(',') || keys.some((k) => typeof item[k] !== 'string' || !item[k].trim()) || !ok(item));
+        const badItems = arr.filter((item) => !hasKeys(item, keys) || keys.some((k) => typeof item[k] !== 'string' || !item[k].trim()) || !ok(item));
         if (badItems.length) return badItems.map((item) => `${entry.id} has an invalid ${field} item ${JSON.stringify(item)}; ${hint}.`).join('\n');
         if (isNone(entry)) {
           if (entry.result === 'ok') return `${entry.id} is marked ok but a ${field} item records "none"/"missing"; mark it gap with a blocking "[${tag}]" finding naming ${entry.id}.`;
@@ -880,9 +944,9 @@ function procedureProblem(review, start) {
         }
         return null;
       };
-      if (need.state) add(list('state', ['change', 'by'], (i) => BY.test(i.by), 'by is "Model.method", "step <n>", "<path>:<line>" or "none"; [] only if the row changes no state', 'C-STATE', stateNone, true));
+      if (need.state) add(list('state', ['change', 'by'], (i) => BY.test(i.by) || BARE_PATH.test(i.by), 'by is "Model.method", "step <n>", "<path>:<line>" or "none"; [] only if the row changes no state', 'C-STATE', stateNone, true));
       if (need.failures) add(list('failures', ['port', 'handled'], () => true, 'handled is the named failure plus what happens to existing state with "<path>:<line>", or "none"; [] only if the row calls no port', 'C-FAIL', failNone, true));
-      add(list('existing', ['symbol', 'found'], (i) => FOUND.test(i.found) && !(/:\d+$/.test(i.found) && Array.isArray(all[i.symbol]) && !all[i.symbol].length), 'found is "<source path>:<line>" (never for a symbol whose symbol_facts says found []), "new" or "missing"', 'C-EXISTING', existMissing, need.existing.length > 0));
+      add(list('existing', ['symbol', 'found'], (i) => (FOUND.test(i.found) || BARE_PATH.test(i.found)) && !((/:\d+$/.test(i.found) || BARE_PATH.test(i.found)) && Array.isArray(all[i.symbol]) && !all[i.symbol].length), 'found is "<source path>:<line>" (never for a symbol whose symbol_facts says found []), "new" or "missing"', 'C-EXISTING', existMissing, need.existing.length > 0));
     }
     const want = need.calls;
     if (want.length) {
@@ -897,7 +961,7 @@ function procedureProblem(review, start) {
           const named = ref ? want.filter((label) => label.split(' ')[0] === ref) : [];
           if (named.length === 1) item.at = named[0];
         }
-        const valid = (item) => item && Object.keys(item).sort().join(',') === 'at,match' && typeof item.at === 'string' && typeof item.match === 'string' && (item.match === 'yes' || /^(?:no|n\/a): \S/.test(item.match));
+        const valid = (item) => hasKeys(item, RECORD_KEYS.calls) && typeof item.at === 'string' && typeof item.match === 'string' && (item.match === 'yes' || /^(?:no|n\/a): \S/.test(item.match));
         // A malformed item that stands for no wanted caller and reports no difference covers nothing and blocks nothing.
         const bad = calls.filter((item) => !valid(item) && (want.includes(item?.at) || String(item?.match).startsWith('no')));
         const missing = want.filter((label) => !calls.some((item) => item?.at === label));
@@ -956,17 +1020,29 @@ export function checkReview({ start, stop, ledger, mode }) {
   const bad = (problem, reason = 'INVALID') => ({ problem, reason });
   if (!start || !start.agent_id || !start.session_id || start.session_id !== stop.session_id || start.forked || stop.forked || stop.provenance_verified !== true || !start.contract_snapshot || start.contract_snapshot !== stop.contract_snapshot) return bad('The independent reviewer was not fresh or the reviewed design/source changed during review; run it again.', 'UNVERIFIED');
   let review; try { review = JSON.parse(stop.result); } catch { return bad('The independent reviewer returned invalid JSON; run it again.'); }
+  const template = Boolean(start.result_template);
+  const split = template ? splitUnfilled(review) : { lines: [], ids: new Set(), requirements: new Set(), rest: review };
+  review = split.rest;
+  normalizeRecords(review, start);
+  const unfinished = split.lines.length > 0;
   // Executions prepared before the coverage ledger keep the two-key shape.
   const legacyLedger = ledger && !Array.isArray(start.requirement_ids);
   const owners = new Set(mode === 'design' ? DESIGN_OWNERS : ['requirements', 'domain-model', 'aggregate-design', 'application-service', 'context-boundary', 'tactical-design', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'interface']);
-  if (!review || Object.keys(review).sort().join(',') !== (ledger ? legacyLedger ? 'checked,findings,verdict' : 'checked,findings,traces,verdict' : 'findings,verdict') || !['pass', 'revise'].includes(review.verdict) || !Array.isArray(review.findings) || review.findings.some((finding) => !validTacticalFinding(finding, owners))) return bad('The independent reviewer returned an invalid verdict; run it again.');
+  if (!review || Object.keys(review).sort().join(',') !== (ledger ? legacyLedger ? 'checked,findings,verdict' : 'checked,findings,traces,verdict' : 'findings,verdict') || ![...(unfinished ? [UNFILLED] : []), 'pass', 'revise'].includes(review.verdict) || !Array.isArray(review.findings) || review.findings.some((finding) => !validTacticalFinding(finding, owners))) return bad('The independent reviewer returned an invalid verdict; run it again.');
   if (procLevel(start)) review = downgradeProcedures(review, start, mode);
   if (Array.isArray(start.reopen_scope_ids)) review = downgradeOutOfScope(review, start.reopen_scope_ids);
   const unresolvedFindings = review.findings.filter((finding) => findingCategory(finding) !== 'nonblocking');
-  if ((review.verdict === 'pass' && unresolvedFindings.length) || (review.verdict === 'revise' && !unresolvedFindings.length)) return bad('The independent reviewer returned a verdict inconsistent with its blocking or needs-verification findings.');
-  const incomplete = ledger ? ledgerProblem(review, start) : null;
-  if (incomplete) return bad(`The reviewer's coverage ledger is incomplete: ${incomplete} Run a fresh reviewer again.`, 'INCOMPLETE');
-  return { review, unresolvedFindings };
+  // Only the safe direction: a pass that carries an open finding is a revise; a revise is never turned into a pass.
+  const raisedVerdict = review.verdict === 'pass' && unresolvedFindings.length > 0;
+  if (raisedVerdict) review = { ...review, verdict: 'revise' };
+  const unrecorded = review.findings.filter((finding) => String(finding.rationale).endsWith('(no procedure record)')).map((finding) => `\nThe blocking finding "${finding.summary}" counts as nonblocking: its procedure tag has no matching record. In the checked entry of the id it names, record what you found ("none" in flow, state or failures, a match starting "no" in calls, "missing" in existing), or remove the tag from the summary if the finding is not about that record.`);
+  const inconsistent = review.verdict === 'revise' && !unresolvedFindings.length ? `The independent reviewer returned a verdict inconsistent with its blocking or needs-verification findings.${unrecorded.join('')}` : null;
+  const judged = unfinished ? { ...start, required_ids: (start.required_ids || []).filter((id) => !split.ids.has(id)), requirement_ids: Array.isArray(start.requirement_ids) ? start.requirement_ids.filter((id) => !split.requirements.has(id)) : start.requirement_ids } : start;
+  const incomplete = ledger ? ledgerProblem(review, judged, { raisedVerdict, unfinished }) : null;
+  const open = [...split.lines, incomplete].filter(Boolean).join('\n');
+  if (open) { const detail = `The reviewer's coverage ledger is incomplete:${open.includes('\n') ? '\n' : ' '}${groupedProblems(open)}${inconsistent ? `\n${inconsistent}` : ''}`; return { ...bad(`${detail} Run a fresh reviewer again.`, 'INCOMPLETE'), detail, partial: review }; }
+  if (inconsistent) return bad(inconsistent);
+  return { review, unresolvedFindings, raisedVerdict };
 }
 
 // Scope records are advisory only: the snapshot freshness check remains the hard gate.
@@ -1014,7 +1090,7 @@ export async function executionReviewInfo(root, executionId) {
 }
 
 // Returns a message naming what is wrong with the `checked` ledger, or null when it is complete and consistent with the verdict.
-function ledgerProblem(review, start) {
+function ledgerProblem(review, start, { raisedVerdict = false, unfinished = false } = {}) {
   const required = Array.isArray(start.required_ids) ? start.required_ids : [];
   const unchangeable = new Set(start.scope_mode === 'incremental' && Array.isArray(start.unchangeable_ids) ? start.unchangeable_ids : []);
   if (!Array.isArray(review.checked)) return 'checked must be an array.';
@@ -1045,29 +1121,43 @@ function ledgerProblem(review, start) {
   const listed = new Set(review.checked.map((entry) => entry?.id));
   const missing = required.filter((id) => !listed.has(id));
   const all = [invalid.length ? `invalid checked entries: ${invalid.join(' ')}` : '', procedure, missing.length ? `missing ids ${missing.join(', ')}.` : ''].filter(Boolean);
-  if (all.length) return all.join('\n');
   const gaps = [...byId.values()].includes('gap');
   const unverified = [...byId.values()].includes('unverified');
-  if (review.verdict === 'pass' && gaps) return 'verdict pass while an id is marked gap.';
-  if (review.verdict === 'revise' && !gaps && !unverified) return 'verdict revise while no id is marked gap.';
-  if (!Array.isArray(start.requirement_ids)) return null; // Legacy ledger admission had no requirement_ids or trace contract.
-  const requiredRequirements = start.requirement_ids;
-  if (!Array.isArray(review.traces)) return 'traces must be an array with one end-to-end path per required requirement.';
-  const traces = new Map();
-  for (const trace of review.traces) {
-    if (!trace || Object.keys(trace).sort().join(',') !== 'evidence,path,requirement_id'
-      || typeof trace.requirement_id !== 'string' || typeof trace.path !== 'string' || !trace.path.trim()
-      || typeof trace.evidence !== 'string' || !trace.evidence.trim()) return 'each trace needs requirement_id, path and evidence.';
-    traces.set(trace.requirement_id, trace);
+  // The verdict is compared with the entries only once every entry is readable.
+  if (!unfinished && !invalid.length && !missing.length) {
+    if (review.verdict === 'pass' && gaps) all.push('verdict pass while an id is marked gap.');
+    if (review.verdict === 'revise' && !raisedVerdict && !gaps && !unverified) all.push('verdict revise while no id is marked gap.');
   }
-  const missingTraces = requiredRequirements.filter((id) => !traces.has(id));
-  if (missingTraces.length) return `missing end-to-end traces for ${missingTraces.join(', ')}.`;
+  const done = () => all.length ? all.join('\n') : null;
+  if (!Array.isArray(start.requirement_ids)) return done(); // Legacy ledger admission had no requirement_ids or trace contract.
+  const requiredRequirements = start.requirement_ids;
+  if (!Array.isArray(review.traces)) { all.push('traces must be an array with one end-to-end path per required requirement.'); return done(); }
+  const traces = new Map(), badTraces = [];
+  for (const trace of review.traces) {
+    if (!hasKeys(trace, ['evidence', 'path', 'requirement_id'])
+      || typeof trace.requirement_id !== 'string' || typeof trace.path !== 'string' || !trace.path.trim()
+      || typeof trace.evidence !== 'string' || !trace.evidence.trim()) badTraces.push(trace?.requirement_id ?? JSON.stringify(trace));
+    else traces.set(trace.requirement_id, trace);
+  }
+  if (badTraces.length) all.push(`each trace needs requirement_id, path and evidence (${badTraces.join(', ')}).`);
+  const missingTraces = requiredRequirements.filter((id) => !traces.has(id) && !badTraces.includes(id));
+  if (missingTraces.length) all.push(`missing end-to-end traces for ${missingTraces.join(', ')}.`);
   // An incremental review requires only the affected traces; others are accepted when requirements.md has the id.
   const known = Array.isArray(start.known_requirement_ids) ? start.known_requirement_ids : requiredRequirements;
   const extraTraces = [...traces.keys()].filter((id) => !requiredRequirements.includes(id) && !known.includes(id));
-  if (extraTraces.length) return `traces contain unknown requirement ids ${extraTraces.join(', ')}.`;
-  if (review.verdict === 'pass' && [...traces.values()].some((trace) => /(?:missing|gap|unknown|미정|누락|끊김)/i.test(trace.path))) return 'verdict pass while a trace describes an incomplete path.';
-  return null;
+  if (extraTraces.length) all.push(`traces contain unknown requirement ids ${extraTraces.join(', ')}.`);
+  if (review.verdict === 'pass' && [...traces.values()].some((trace) => /(?:missing|gap|unknown|미정|누락|끊김)/i.test(trace.path))) all.push('verdict pass while a trace describes an incomplete path.');
+  return done();
+}
+
+// One block per id or requirement, so the reviewer sees all of its slots together.
+function groupedProblems(text) {
+  const groups = new Map();
+  for (const line of text.split('\n')) {
+    const key = line.match(/^([^\s:]+(?: [^\s:]+)*?)(?=: | needs | has | is marked | calls )/)?.[1] ?? '';
+    groups.set(key, [...(groups.get(key) || []), line]);
+  }
+  return [...groups.values()].flat().join('\n');
 }
 
 // What Harness hands the reviewer at start, independent of the caller's prompt: documents, scope, every id it must mark, and the output shape.
@@ -1211,7 +1301,10 @@ export async function reviewerSendBack({ root, executionId, start, stop }) {
   if (checked.problem) {
     // Only a reply whose problem the reviewer can repair is sent back; invalid provenance or JSON is a plain failure.
     if (checked.reason !== 'INCOMPLETE' && checked.reason !== 'INVALID') return null;
-    return `Harness: your reply was rejected: ${checked.problem} Reply again with exactly one corrected JSON object: each checked entry has id, result, evidence and paths (an array of repository-relative file paths you opened).`;
+    const entries = (Array.isArray(checked.partial?.checked) ? checked.partial.checked : []).filter((e) => e?.result === 'ok' && typeof e.id === 'string');
+    const unproven = entries.length ? await unevidencedOkIds({ root, review: { checked: entries }, structured: true }) : [];
+    const how = start.result_path ? `Open the source, fill exactly these slots in ${start.result_path}, then end with the short JSON.` : 'Open the source, fill exactly these slots, and reply again with exactly one corrected JSON object.';
+    return `Harness: your reply was rejected: ${checked.detail || checked.problem.replace(/; run it again\.$/, '.')}${unproven.length ? `\nthese ok ids have no proof in paths: ${unproven.join(', ')}.` : ''}\n${how} Each checked entry has id, result, evidence and paths (an array of repository-relative file paths you opened).`;
   }
   const unproven = await unevidencedOkIds({ root, review: checked.review, structured: true });
   const left = (checked.review.checked || []).filter((e) => e?.result === 'unverified').map((e) => e.id);

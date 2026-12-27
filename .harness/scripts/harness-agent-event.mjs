@@ -383,6 +383,16 @@ try {
       if (gap) reviewerContext = [reopenGapContext(gap), reviewerContext].filter(Boolean).join('\n\n');
     }
       reviewerContext = [reviewerContext, assigned.context].filter(Boolean).join('\n\n');
+      if (record.agent_type === 'tactical_contract_reviewer' && record.review_mode === 'design' && record.required_ids) {
+        // Every slot to judge is written ahead; if that fails the reviewer writes the whole file as before.
+        try {
+          const { reviewResultTemplate, reviewTemplateInstruction } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
+          const template = reviewResultTemplate(record);
+          await writeFile(assigned.absolute, template, { mode: 0o600, flag: 'wx' });
+          record.result_template = createHash('sha256').update(template).digest('hex');
+          reviewerContext = `${reviewerContext}\n\n${reviewTemplateInstruction(assigned.absolute)}`;
+        } catch (error) { record.result_template_error = String(error?.message || error).slice(0, 300); }
+      }
     } catch (error) { record.result_path_error = String(error?.message || error).slice(0, 300); }
   }
   // Each reviewer profile that a stage runs inside its own review loop has one review-history scope.
@@ -477,7 +487,10 @@ try {
       } else if (start?.checked_paths === true && start.denied !== true) {
         const { reviewerSendBack, MAX_REVIEW_SEND_BACKS } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
         const workspace = basename(session) === '.io' ? dirname(session) : (typeof event.cwd === 'string' ? event.cwd : process.cwd());
-        const reason = (helperReply && helperResultSendBackReason(helperReply)) || await reviewerSendBack({ root: workspace, executionId, start, stop: record });
+        const replyReason = helperReply && helperResultSendBackReason(helperReply);
+        // With a readable result, an oversize message and the review problems go back together.
+        const reviewReason = replyReason && helperReply.status !== 'ok' ? null : await reviewerSendBack({ root: workspace, executionId, start, stop: record });
+        const reason = [replyReason, reviewReason].filter(Boolean).join('\n') || null;
         if (reason) {
           const countPath = join(session, 'runtime/executions', executionId, 'reviewer-send-backs.json');
           const counts = (() => { try { return JSON.parse(readFileSync(countPath, 'utf8')) || {}; } catch { return {}; } })();
