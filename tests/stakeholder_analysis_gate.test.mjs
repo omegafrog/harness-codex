@@ -8,7 +8,7 @@ import { checkRequirementsDocument, evaluateRequirementsDocumentGate } from '../
 import { finishNext } from '../.harness/src/workflow/stage-cli.mjs';
 
 const request = '$orchestrator 커뮤니티 기능 만들어. 게시글을 쓸 수 있어야 해.';
-const base = '# 분석\n\n| ID | 구분 | 역할 | 실행 | 선택 근거 |\n|---|---|---|---|---|\n| REQUESTER | 요청자 | 요청자 | 요청 원문 | 기능 |\n\n| 요청 기능 | 요청 문구 | 제안자 | 결정 | 출처 | 내용 질문 |\n|---|---|---|---|---|---|\n| 커뮤니티 | "커뮤니티 기능" | REQUESTER | 확정 | 요청 원문 | - |\n';
+const base = '# 분석\n\n- 토론 생략: high 쟁점 없음\n\n| ID | 구분 | 역할 | 실행 | 선택 근거 |\n|---|---|---|---|---|\n| REQUESTER | 요청자 | 요청자 | 요청 원문 | 기능 |\n\n| 요청 기능 | 요청 문구 | 제안자 | 결정 | 출처 | 내용 질문 |\n|---|---|---|---|---|---|\n| 커뮤니티 | "커뮤니티 기능" | REQUESTER | 확정 | 요청 원문 | - |\n';
 const header = '\n### 미확정 사실\n\n| ID | 구분 | 사실 | 바뀌는 동작 | 처리 | 근거 |\n|---|---|---|---|---|---|\n';
 const row = (id, kind, state, basis = '') => `| ${id} | ${kind} | 사실 | 동작 | ${state} | ${basis} |\n`;
 const doc = (...rows) => base + header + rows.join('');
@@ -57,14 +57,17 @@ test('an access unknown filed as an observation is rejected only when the table 
   assert.deepEqual(codes(base + misfiled, { status: 'completed', legacy: true }), []);
 });
 
+// The same analysis as published before the discussion section existed.
+const earlier = (text) => text.replace('- 토론 생략: high 쟁점 없음\n\n', '');
 test('a resume of an analysis published without the table passes; a new or table-bearing one does not', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'open-facts-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const planSetId = '20260101-community';
   await mkdir(join(root, 'docs/specs', planSetId), { recursive: true });
   const verdict = (context) => evaluateStakeholderAnalysisGate({ root, input: { skill: 'stakeholder-analysis', scope: request, context: { plan_set_id: planSetId, ...context } }, envelope: { status: 'completed', code: 'OK' } });
-  await writeFile(join(root, 'docs/specs', planSetId, 'stakeholder-analysis.md'), base);
+  await writeFile(join(root, 'docs/specs', planSetId, 'stakeholder-analysis.md'), earlier(base));
   assert.equal((await verdict({ previous_result_ref: 'runtime/executions/e1/result.json' })).ok, true, 'legacy resume');
+  await writeFile(join(root, 'docs/specs', planSetId, 'stakeholder-analysis.md'), base);
   assert.deepEqual((await verdict({})).errors.map(({ code }) => code), ['OPEN_FACTS_MISSING'], 'a new execution');
   await writeFile(join(root, 'docs/specs', planSetId, 'stakeholder-analysis.md'), doc(access));
   assert.equal((await verdict({})).ok, true);

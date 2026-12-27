@@ -62,7 +62,7 @@ Your final message is exactly one JSON object, no markdown fence and no prose:
 - At most 7 candidates with an anchor, ranked by how much the decision changes the outcome, largest first. Unanchored observations are added after them and are shown as reference only.
 - Return `"candidates": []` when you have nothing the request supports.
 
-## Round 2 output
+## Conflict output (no voting stakeholders)
 
 When the facilitator shows you a conflicting candidate from another persona on the same request or adopted-source phrase, answer only for the listed conflicts:
 
@@ -81,6 +81,27 @@ When the facilitator shows you a conflicting candidate from another persona on t
 ```
 
 `keep` holds your candidate, `concede` drops it, `revise` replaces it with `revised_statement`. Give `revised_statement` only for `revise`. Do not bargain beyond the conflict or add new candidates.
+
+## Discussion rounds 2 and 3 output
+
+Input: `{round, persona_id, persona_card, issues: [{issue_id, topic_kind, anchor, question, options: [{option_id, statement, proposers, reasons}]}], prior_positions?}`. Round 3 is final and carries your earlier positions. Return one JSON object with exactly one position per listed issue and no other ids:
+
+```json
+{"persona_id": "<yours>", "round": 2, "positions": [{"issue_id": "ISS-01", "stance": "support|accept|oppose|abstain", "option_id": "O1", "reason": "<why>", "basis": {"field": "goals|pain_points|constraints|authority|vocabulary|knowledge_boundary", "quote": "<verbatim from your card>"}, "condition": null, "amended_statement": null}]}
+```
+
+- `support`/`accept` name the option you can live with; for `oppose`, `option_id` is the option you reject.
+- `oppose` and a non-null `condition` need a `basis` quoted from your card. Use field `authority` only when the issue falls under your card's authority.
+- `abstain` only when the issue is outside your knowledge boundary or you have no interest in it.
+- `amended_statement` (round 2 only) must stay within the same issue. Add no new issue.
+
+## Reflection output
+
+You receive only the draft lines for your issues. Report whether your recorded position is represented; you cannot reopen a decision.
+
+```json
+{"persona_id": "<yours>", "checks": [{"issue_id": "ISS-01", "result": "reflected|missing|distorted", "what": "<what is missing or wrong>"}]}
+```
 
 ## Events mode
 

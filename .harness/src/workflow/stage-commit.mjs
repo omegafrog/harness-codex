@@ -265,6 +265,12 @@ export async function commitWorkflowDocuments({ root, input, rawPath, domainPath
     throw new Error('Domain sync paths already have staged changes');
   }
   paths.push(...domainPaths);
+  // Stakeholder cards the user approved in this plan set are saved by the stage and land with its documents.
+  if (envelope.status === 'completed' && stageCovers(input.skill, 'stakeholder-analysis') && input.session_directory) {
+    const { committableCardPaths } = await import('../stakeholders/discussion.mjs');
+    const analysis = await readFile(join(root, `docs/specs/${planSetId}/stakeholder-analysis.md`), 'utf8').catch(() => '');
+    paths.push(...await committableCardPaths(root, analysis, join(input.session_directory, 'runtime/stakeholders', planSetId, 'cards.json')));
+  }
   // The per-business reading view is generated from these documents, so it lands in the same commit.
   if (envelope.status === 'completed' && (tactical || input.skill === 'interface' || stageCovers(input.skill, 'requirements-fix'))) {
     // A reading view is a convenience: a generator failure warns and never fails the stage's commit.

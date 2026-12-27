@@ -6,8 +6,10 @@ import { dirname, join } from 'node:path';
 import { checkStakeholderAnalysis, evaluateStakeholderAnalysisGate } from '../.harness/src/workflow/stakeholder-analysis-gate.mjs';
 
 const request = '$orchestrator 지도에 장소를 보여 주는 기능 만들어줘';
-const base = '# 분석\n\n| ID | 구분 | 역할 | 실행 | 선택 근거 |\n|---|---|---|---|---|\n| REQUESTER | 요청자 | 요청자 | 요청 원문 | 기능 |\n\n| 요청 기능 | 요청 문구 | 제안자 | 결정 | 출처 | 내용 질문 |\n|---|---|---|---|---|---|\n| 지도 | "지도에 장소를 보여 주는 기능" | REQUESTER | 확정 | 요청 원문 | - |\n';
+const base = '# 분석\n\n- 토론 생략: 참여자 제안 전부 제외 (e0:1)\n\n| ID | 구분 | 역할 | 실행 | 선택 근거 |\n|---|---|---|---|---|\n| REQUESTER | 요청자 | 요청자 | 요청 원문 | 기능 |\n\n| 요청 기능 | 요청 문구 | 제안자 | 결정 | 출처 | 내용 질문 |\n|---|---|---|---|---|---|\n| 지도 | "지도에 장소를 보여 주는 기능" | REQUESTER | 확정 | 요청 원문 | - |\n';
 const open = '\n### 미확정 사실\n\n| ID | 구분 | 사실 | 바뀌는 동작 | 처리 | 근거 |\n|---|---|---|---|---|---|\n| OPEN-01 | 이용 조건 | 이용 주체 | 권한 | 확정 | 요청 원문 "지도에 장소를 보여 주는 기능" |\n';
+// The same analysis as published before the discussion section existed.
+const earlier = (text) => text.replace('- 토론 생략: 참여자 제안 전부 제외 (e0:1)\n\n', '');
 const candidates = (...rows) => `\n## 4. 후보 요구사항\n\n| CAND | 제안자 | 종류 | 내용 | 요청 앵커 | 근거 | 결정 | 결정 출처 |\n|---|---|---|---|---|---|---|---|\n${rows.map(([id, decision, source = '']) => `| ${id} | LENS-DOMAIN | 업무 규칙 | 위치 정보가 없는 항목은 나타나지 않는다 | "장소" | 근거 | ${decision} | ${source} |`).join('\n')}\n`;
 const analysis = (...rows) => base + open + candidates(...rows);
 const codes = (text, options = {}) => checkStakeholderAnalysis({ request, analysis: text, status: 'completed', ...options }).errors.map(({ code }) => code);
@@ -41,7 +43,7 @@ async function workspace(t) {
   };
   return { root, planSetId, write, answered, verdict };
 }
-const published = analysis(['CAND-01', '채택', '`e1:1`'], ['CAND-03', '보류(후속): 1번 질문의 장소 등록 여부 답에 달림']);
+const published = earlier(analysis(['CAND-01', '채택', '`e1:1`'], ['CAND-03', '보류(후속): 1번 질문의 장소 등록 여부 답에 달림']));
 
 test('a deferred row cannot vanish or be settled without a recorded answer about it', async (t) => {
   const { planSetId, write, answered, verdict } = await workspace(t);
@@ -70,12 +72,13 @@ test('a deferred row cannot vanish or be settled without a recorded answer about
 });
 
 test('only a resume of a published analysis compares against it', async (t) => {
-  const { planSetId, write, verdict } = await workspace(t);
+  const { planSetId, write, answered, verdict } = await workspace(t);
+  await answered('e0', [{ question_id: 'e0:1', title: '참여자 제안', options: [] }], [{ question_id: 'e0:1', answer: '전부 제외' }]);
   await write(`docs/specs/${planSetId}/stakeholder-analysis.md`, published);
   const dropped = analysis(['CAND-01', '채택', '`e1:1`']);
   assert.deepEqual(await verdict(dropped, { previous: null }), [], 'a first execution has nothing deferred before it');
   // A published deferral without a waiting target predates the rule: it still has to be asked, but needs no target.
-  await write(`docs/specs/${planSetId}/stakeholder-analysis.md`, analysis(['CAND-03', '보류(후속)']));
+  await write(`docs/specs/${planSetId}/stakeholder-analysis.md`, earlier(analysis(['CAND-03', '보류(후속)'])));
   assert.deepEqual(await verdict(analysis(['CAND-03', '보류(후속)']), { status: 'action_required' }), []);
   assert.deepEqual(await verdict(analysis(['CAND-03', '보류']), { status: 'action_required' }), ['DEFERRED_QUESTION_DROPPED']);
 });
@@ -83,7 +86,7 @@ test('only a resume of a published analysis compares against it', async (t) => {
 test('an OPEN row that was deferred is settled with a recorded answer or as moot, like a candidate', async (t) => {
   const { planSetId, write, answered, verdict } = await workspace(t);
   const deferredOpen = base + open + '| OPEN-02 | 데이터 | 장소 출처 | 화면 | 보류(후속) | 1번 질문의 답에 달림 |\n' + candidates(['CAND-01', '채택', '`e1:1`']);
-  await write(`docs/specs/${planSetId}/stakeholder-analysis.md`, deferredOpen);
+  await write(`docs/specs/${planSetId}/stakeholder-analysis.md`, earlier(deferredOpen));
   await answered('e1', [{ question_id: 'e1:1', title: '장소를 등록하는가', options: [{ id: 'a', label: '표시만 보기' }] }], [{ question_id: 'e1:1', answer: 'a' }]);
   await answered('e2', [{ question_id: 'e2:1', title: 'OPEN-02 장소는 어디서 오는가', options: [] }], [{ question_id: 'e2:1', answer: '고정 데이터' }]);
   const withOpen = (state, basis) => base + open + `| OPEN-02 | 데이터 | 장소 출처 | 화면 | ${state} | ${basis} |\n` + candidates(['CAND-01', '채택', '`e1:1`']);

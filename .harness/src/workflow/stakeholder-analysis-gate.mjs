@@ -19,10 +19,11 @@
 //   `불필요 — <question id>: <chosen option> 때문에 …` citing the recorded answer that makes it moot (DEFERRED_QUESTION_DROPPED).
 // Contextual judgement (which phrases are features, which candidates restate the request, and what to decompose from a
 // cited source) belongs to the stage GUIDE.
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { lstat, readFile } from 'node:fs/promises';
 import { isAbsolute, join, normalize, resolve } from 'node:path';
 import { clean, parseTables } from './structure-model.mjs';
+import { SKIP_LINE, checkDiscussion } from '../stakeholders/discussion.mjs';
 import { planSetDocument, stakeholderAnalysisSkipped } from './domain-model-gate.mjs';
 import { stageCovers, WORKTREE_STAGE } from './worktree-stages.mjs';
 import { recordFormatNotes } from './format-notes.mjs';
@@ -122,6 +123,17 @@ const readJson = async (path) => { try { return JSON.parse(await readFile(path, 
 const normalizeText = (value) => String(value ?? '').replace(/[\s`'"“”‘’]/g, '').toLowerCase();
 
 // The recorded answer and question behind a question id (`<execution-id>:<n>`); { answer: null } when no answer is recorded.
+// Answered questions the analysis cites, looked up before the synchronous checks.
+async function recordedAnswers(session, text) {
+  if (typeof session !== 'string' || !isAbsolute(session)) return null;
+  const found = new Map();
+  for (const id of new Set(String(text).match(/[A-Za-z][A-Za-z0-9_-]*:\d+/g) ?? [])) {
+    const entry = await recordedQuestion(session, id);
+    if (entry.answer) found.set(id, entry);
+  }
+  return (id) => found.get(id) ?? null;
+}
+
 async function recordedQuestion(session, id) {
   const execution = id.slice(0, id.lastIndexOf(':'));
   if (!SAFE_EXECUTION.test(execution)) return { answer: null };
@@ -185,12 +197,17 @@ export const SCENARIO_LINE = /^\s*[-*]\s*추천 조합 시나리오\s*:[ \t]*(\S
 export const hasRecommendedScenario = (analysis) => SCENARIO_LINE.test(String(analysis ?? ''));
 
 // `legacyScenario` exempts a resumed analysis written before the `추천 조합 시나리오` line existed.
-export function checkStakeholderAnalysis({ request, analysis, status, questions = 0, legacy = false, legacyCandidates = false, legacyScenario = false, legacyReflection = false, legacyDeferred = false, requirements = null, root = null, sourceMaterials = [] }) {
+export function checkStakeholderAnalysis({ request, analysis, status, questions = 0, legacy = false, legacyCandidates = false, legacyScenario = false, legacyReflection = false, legacyDeferred = false, requirements = null, root = null, discussion = null, sourceMaterials = [], requireDiscussion = false, questionList = null, recorded = null }) {
   if (stakeholderAnalysisSkipped(analysis)) return { ok: true, skipped: true, errors: [] };
   const text = String(request ?? '');
   const tables = parseTables(analysis);
   const errors = [], notes = [];
   const note = (code, why) => notes.push({ gate: GATE, code, why });
+  const pending = pendingParticipants(analysis);
+  if (!pending.length) {
+    const candidates = tables.filter(isCandidateTable).flatMap((table) => table.rows).length;
+    for (const found of checkDiscussion({ tables, status, root, ledger: discussion, analysis, required: requireDiscussion, candidates, questions: questionList, recorded })) errors.push(error(found.code, found.message));
+  }
   const participants = tables.filter((table) => table.header.includes('ID') && table.header.includes('구분') && !isOpenFactTable(table)).flatMap((table) => table.rows);
   if (!participants.some((row) => clean(row.ID) === REQUESTER_ID || Object.values(row).some((cell) => REQUESTER_CELL.test(clean(cell))))) {
     errors.push(error('REQUESTER_MISSING', `The participant table has no ${REQUESTER_ID} row. The requester is always a participant: the features the request names are the requester's settled requirements.`));
@@ -214,6 +231,18 @@ export function checkStakeholderAnalysis({ request, analysis, status, questions 
     const structuredSource = sourceMaterials.some(({ text: content }) => [...content.matchAll(/^\s*#{1,6}\s+.+$/gm)].length >= 2 || content.split(/\r?\n/).filter((line) => /^\s*[-*+]\s+\S/.test(line)).length >= 2);
     if (structuredSource && features.length === 1 && broadGoal(features[0]['요청 기능'])) errors.push(error('REQUESTED_FEATURES_UNDECOMPOSED', `"${clean(features[0]['요청 기능'])}" is only a broad goal, while the attached source has multiple sections or items. Keep the goal in the request context, split its concrete capabilities into separate REQUESTER / 확정 rows, and anchor each row to an exact quote with the attached path and line.`));
     if (structuredSource && !materialAnchors.length) errors.push(error('REQUESTED_FEATURES_NOT_EXTRACTED', 'The request names attached source material with multiple sections or items, but no requested feature is anchored in it. Extract concrete capabilities from that source before asking about unresolved content.'));
+  }
+  if (pending.length) {
+    // Participant approval: the stage asks before the rest of the document exists, so only what exists is checked.
+    if (status !== 'action_required') errors.push(error('PARTICIPANT_NOT_APPROVED', `승인 대기 참여자(${pending.map((row) => clean(row.ID)).join(', ')})가 있으면 완료할 수 없습니다.`));
+    for (const row of pending) {
+      const id = clean(row.ID);
+      if (!clean(row['선택 근거']) || clean(row['선택 근거']) === 'UNKNOWN') errors.push(error('PARTICIPANT_NOT_APPROVED', `${id}: 선택 근거에 근거 인용이나 경로를 적어야 합니다.`));
+      if (status === 'action_required' && questionList && !questionList.some((question) => String(question?.title ?? '').split(/[^A-Za-z0-9_-]+/).includes(id))) {
+        errors.push(error('QUESTION_MISSING', `${id}: 승인 질문이 없습니다(제목에 ${id}).`));
+      }
+    }
+    return { ok: errors.length === 0, errors, notes };
   }
   if (!legacyCandidates) {
     const candidateRows = tables.filter(isCandidateTable).flatMap((table) => table.rows);
@@ -319,6 +348,16 @@ function openFactBasisProblem({ basis, request, root }) {
 }
 
 // The runner's verdict when stakeholder-analysis returns its questions or completes; null when the check does not apply.
+// Written by harness-stakeholder-discussion.mjs; a later execution has none and is checked from the recorded tables.
+const pendingParticipants = (analysis) => parseTables(analysis).filter((table) => table.header.includes('ID') && table.header.includes('승인'))
+  .flatMap((table) => table.rows).filter((row) => String(row['승인']).trim() === '대기');
+
+// One ledger per plan set: plan sets of one session must not read each other's discussion.
+function discussionLedger(session, planSetId) {
+  if (typeof session !== 'string' || !isAbsolute(session) || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(planSetId)) return null;
+  try { return JSON.parse(readFileSync(join(session, 'runtime', 'stakeholders', planSetId, 'discussion.json'), 'utf8')); } catch { return null; }
+}
+
 export async function evaluateStakeholderAnalysisGate({ root, input, envelope, draftExecutionId }) {
   const planSetId = input?.context?.plan_set_id;
   // ADR-016 D3a: the merged discover stage runs stakeholder-analysis as its first part, so its gate applies there too.
@@ -332,10 +371,15 @@ export async function evaluateStakeholderAnalysisGate({ root, input, envelope, d
   const requirements = await planSetDocument(root, planSetId, 'requirements.md', draftExecutionId);
   let legacy = false, legacyCandidates = false, legacyScenario = false, legacyReflection = false, legacyDeferred = false;
   let resolution = [];
+  let requireDiscussion = true;
   const resolutionNotes = [];
   if (input.context?.previous_result_ref) {
     const published = draftExecutionId ? await planSetDocument(root, planSetId, 'stakeholder-analysis.md') : analysis;
-    const earlier = published.text !== null && !stakeholderAnalysisSkipped(published.text);
+    // A publication that only proposed participants, or one already in the discussion format, is not an earlier-format
+    // analysis: it earns no legacy exemption.
+    const newFormat = (text) => SKIP_LINE.test(text) || parseTables(text).some((table) => table.header.includes('ID') && table.header.includes('승인'));
+    const earlier = published.text !== null && !stakeholderAnalysisSkipped(published.text) && !pendingParticipants(published.text).length && !newFormat(published.text);
+    requireDiscussion = !earlier;
     legacy = earlier && openFactRows(published.text) === null;
     // An analysis written before the deferring-statement rule keeps the candidates it already has.
     legacyCandidates = earlier && deferringCandidates(published.text).length > 0;
@@ -355,7 +399,9 @@ export async function evaluateStakeholderAnalysisGate({ root, input, envelope, d
     const publishedText = joinRequirements(publishedRequirements.text, (await planSetDocument(root, planSetId, REQUIREMENTS_REVIEW_DOCUMENT, publishedRequirements === requirements ? draftExecutionId : undefined)).text);
     legacyReflection = earlier && publishedText !== null && (openFactRows(published.text) ?? []).some((row) => settledAccessRow(row) && !publishedText.includes(clean(row.ID)));
   }
-  const checked = checkStakeholderAnalysis({ request: input.scope, analysis: analysis.text, status: envelope.status, questions: envelope.result?.questions?.length ?? 0, legacy, legacyCandidates, legacyScenario, legacyReflection, legacyDeferred, requirements: requirements.text, root, sourceMaterials });
+  const checked = checkStakeholderAnalysis({ request: input.scope, analysis: analysis.text, status: envelope.status, questions: envelope.result?.questions?.length ?? 0, legacy, legacyCandidates, legacyScenario, legacyReflection, legacyDeferred, requirements: requirements.text, root, discussion: discussionLedger(input.session_directory, planSetId), sourceMaterials, requireDiscussion,
+    questionList: envelope.result?.questions ?? [],
+    recorded: await recordedAnswers(input.session_directory, analysis.text) });
   const errors = [...checked.errors, ...resolution];
   recordFormatNotes(root, draftExecutionId, [...(checked.notes ?? []), ...resolutionNotes]);
   return { stage: STAGE, ...checked, ok: errors.length === 0, errors };

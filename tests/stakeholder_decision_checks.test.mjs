@@ -13,7 +13,7 @@ import { withDecisionContext } from './support/decision-question.mjs';
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
 const request = '$orchestrator 지도 기능 만들어. 핀을 올릴 수 있어야 해.';
-const head = '# 분석\n\n| ID | 구분 | 역할 | 실행 | 선택 근거 |\n|---|---|---|---|---|\n| REQUESTER | 요청자 | 요청자 | 요청 원문 | 기능 |\n\n| 요청 기능 | 요청 문구 | 제안자 | 결정 | 출처 | 내용 질문 |\n|---|---|---|---|---|---|\n| 지도 | "지도 기능" | REQUESTER | 확정 | 요청 원문 | |\n\n### 미확정 사실\n\n| ID | 구분 | 사실 | 바뀌는 동작 | 처리 | 근거 |\n|---|---|---|---|---|---|\n| OPEN-01 | 이용 조건 | 누가 쓰나 | 접근 | 확정 | 요청 원문 "지도 기능" |\n\n### 후보\n\n| CAND | 제안자 | 종류 | 내용 | 요청 앵커 | 근거 | 결정 | 결정 출처 |\n|---|---|---|---|---|---|---|---|\n';
+const head = '# 분석\n\n- 토론 생략: 참여자 제안 전부 제외 (e0:1)\n\n| ID | 구분 | 역할 | 실행 | 선택 근거 |\n|---|---|---|---|---|\n| REQUESTER | 요청자 | 요청자 | 요청 원문 | 기능 |\n\n| 요청 기능 | 요청 문구 | 제안자 | 결정 | 출처 | 내용 질문 |\n|---|---|---|---|---|---|\n| 지도 | "지도 기능" | REQUESTER | 확정 | 요청 원문 | |\n\n### 미확정 사실\n\n| ID | 구분 | 사실 | 바뀌는 동작 | 처리 | 근거 |\n|---|---|---|---|---|---|\n| OPEN-01 | 이용 조건 | 누가 쓰나 | 접근 | 확정 | 요청 원문 "지도 기능" |\n\n### 후보\n\n| CAND | 제안자 | 종류 | 내용 | 요청 앵커 | 근거 | 결정 | 결정 출처 |\n|---|---|---|---|---|---|---|---|\n';
 const cand = (id, statement, decision = '대기') => `| ${id} | LENS-DOMAIN | 목표 | ${statement} | "지도 기능" | 근거 | ${decision} | |\n`;
 const codes = (analysis, options = {}) => checkStakeholderAnalysis({ request, analysis, status: 'action_required', questions: 1, ...options }).errors.map(({ code }) => code);
 
@@ -26,6 +26,8 @@ test('a candidate that only defers the decision is rejected for a new analysis',
   assert.deepEqual(codes(head + cand('CAND-01', '완료 상태를 정한다'), { legacyCandidates: true }), [], 'an older analysis keeps its candidates');
 });
 
+// The same analysis as published before the discussion section existed.
+const earlier = (text) => text.replace('- 토론 생략: 참여자 제안 전부 제외 (e0:1)\n\n', '');
 test('a resume keeps the deferring candidates the published analysis already had; a new analysis does not', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'defer-gate-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -34,6 +36,7 @@ test('a resume keeps the deferring candidates the published analysis already had
   const verdict = (context) => evaluateStakeholderAnalysisGate({ root, input: { skill: 'stakeholder-analysis', scope: request, context: { plan_set_id: planSetId, ...context } }, envelope: { status: 'action_required', code: 'USER_DECISION_REQUIRED', result: { questions: [{}] } } });
   await writeFile(join(root, 'docs/specs', planSetId, 'stakeholder-analysis.md'), head + cand('CAND-01', '완료 상태를 정한다'));
   assert.deepEqual((await verdict({})).errors.map(({ code }) => code), ['CANDIDATE_DEFERS_DECISION']);
+  await writeFile(join(root, 'docs/specs', planSetId, 'stakeholder-analysis.md'), earlier(head + cand('CAND-01', '완료 상태를 정한다')));
   assert.equal((await verdict({ previous_result_ref: 'runtime/executions/e1/result.json' })).ok, true);
   await writeFile(join(root, 'docs/specs', planSetId, 'stakeholder-analysis.md'), head + cand('CAND-01', '핀은 올린 사람만 지울 수 있다'));
   assert.equal((await verdict({ previous_result_ref: 'runtime/executions/e1/result.json' })).ok, true);
