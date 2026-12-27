@@ -663,6 +663,20 @@ function recordedNextOf(state, stage) {
 }
 
 const RULES = [
+  {
+    re: /FIXED_INPUT_DRIFT: (\S+) already differed from HEAD .*/,
+    explain: ({ m, message }) => ({ code: 'FIXED_INPUT_DRIFT', why: message, next: [
+      `Inspect the leftover difference: git diff HEAD -- ${m[1]}`,
+      `It predates this stage. If the committed content is correct, restore it (git checkout HEAD -- ${m[1]}); if the workspace content is wanted, return the change to requirements. Then run this stage again.`,
+    ] }),
+  },
+  {
+    re: /COMMITTED_DOCUMENT_DIVERGED: (.+) differs from commit (\w+)/,
+    explain: ({ m, message }) => ({ code: 'COMMITTED_DOCUMENT_DIVERGED', why: message, next: [
+      `Inspect the difference: git diff ${m[2]} -- ${m[1].replaceAll(',', '')}`,
+      'Do not start the next stage until the workspace and the commit hold the same content; report this as a Harness defect.',
+    ] }),
+  },
   { re: /^Only tactical-code takes a ticket batch/, explain: ({ stage }) => ({ code: 'INVALID_ARGUMENT', why: 'Only the tactical-code stage accepts several tickets in one launch.', next: [`Launch ${stage || 'this stage'} with a single ticket, or launch tactical-code for the batch.`] }) },
   { re: /^Duplicate ticket in the batch/, explain: ({ stage }) => ({ code: 'INVALID_ARGUMENT', why: 'The ticket batch lists the same ticket twice.', next: [`Repeat ${launchCommand(stage || '<stage-id>')} with each ticket id once.`] }) },
   { re: /^No implementation ticket is ready/, explain: () => ({ code: 'TICKET_ORDER', why: 'Every ticket is done, blocked by a dependency or not in a startable status.', next: ['Check tracker statuses and ticket dependencies, then launch a ticket whose prerequisites are complete or report that none is ready.'] }) },

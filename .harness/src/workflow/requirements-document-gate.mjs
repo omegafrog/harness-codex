@@ -11,7 +11,7 @@ import { planSetDocument, readContextAllocation, stakeholderAnalysisSkipped } fr
 import { ACCESS_KIND, openFactRows } from './stakeholder-analysis-gate.mjs';
 import { REQUIREMENTS_STAGES, WORKTREE_STAGE, isCurrentStage, canonicalStageId, mergedStageId, stageCovers, migrateMergedRequirementsStages } from './worktree-stages.mjs';
 import { specArtifactPath } from './worktrees.mjs';
-import { bizMarkdownMismatch, renderRequirementsMarkdown } from './requirements-json.mjs';
+import { REQUIREMENTS_RENDER_COMMAND, bizHandEdits, bizMarkdownMismatch, renderRequirementsMarkdown } from './requirements-json.mjs';
 import { recordFormatNotes } from './format-notes.mjs';
 
 const BIZ_HEADING = /^###[ \t]+(BIZ-\d+)\b/;
@@ -879,7 +879,8 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
   const jsonDocument = await planSetDocument(root, planSetId, 'requirements.json', draftExecutionId);
   let json = null;
   try { json = jsonDocument.text === null ? null : JSON.parse(jsonDocument.text); } catch { json = null; }
-  // A stale generated BIZ part is Harness's to re-render, never a refusal: the canonical file is re-rendered in place; a draft is only noted.
+  // A BIZ part that only lags behind requirements.json is Harness's to re-render, never a refusal: the canonical file is
+  // re-rendered in place; a draft is only noted. A draft that changed those lines by hand is refused: rendering would drop the edit.
   const stale = bizMarkdownMismatch({ markdown: requirements.text, json, planSetId });
   const notes = [...(verdict.notes ?? [])];
   // `상태: fixed` is the marker a completed requirements stage leaves for domain sync; a missing marker is Harness's to write.
@@ -891,7 +892,16 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
     notes.push({ gate: 'requirements-document', code: 'REQUIREMENTS_MD_STALE', why: stale.why ?? 'requirements.md BIZ fields differ from render(requirements.json)', path: stale.path });
   }
   try { await recordFormatNotes(root, draftExecutionId ?? input.execution_id, notes); } catch { /* notes are advisory */ }
-  return { stage, ok: verdict.ok && !evidence.length, errors: [...verdict.errors, ...evidence] };
+  const handEdits = [];
+  if (stale && draftExecutionId) {
+    const shown = spawnSync('git', ['show', `HEAD:${requirements.path}`], { cwd: root, encoding: 'utf8', timeout: 15000, maxBuffer: 64 * 1024 * 1024 });
+    const edits = bizHandEdits({ markdown: requirements.text, before: shown.status === 0 ? shown.stdout : null, json });
+    if (edits.length) {
+      handEdits.push({ code: 'REQUIREMENTS_MD_HAND_EDIT', owner_stage: WORKTREE_STAGE.REQUIREMENTS, path: requirements.path,
+        message: `${requirements.path}: ${edits.map(({ id, field }) => `${id} field ${field}`).join(', ')} changed in the rendered markdown but not in ${jsonDocument.path}. Edit those item fields in ${jsonDocument.path}, not the BIZ lines of requirements.md; requirements.md is regenerated from it (\`${REQUIREMENTS_RENDER_COMMAND(planSetId)}\`).` });
+    }
+  }
+  return { stage, ok: verdict.ok && !evidence.length && !handEdits.length, errors: [...verdict.errors, ...evidence, ...handEdits] };
 }
 
 export const requirementsDocumentFailureInstruction = (verdict) => {

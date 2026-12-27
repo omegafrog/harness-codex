@@ -148,6 +148,24 @@ export const isTacticalClassDiagram = (path, planSetId) => {
 };
 const decisionDocument = /^docs\/adr\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9][A-Za-z0-9._-]*\.md$/;
 
+// A difference from HEAD that was already there when the execution started is not this stage's change.
+async function assertFixedInputChangedByExecution(root, input, path) {
+  if (!input.execution_id) return;
+  const changed = changedSinceBaseline(root, join(root, '.io/runtime/executions', input.execution_id, 'document-baseline.json'));
+  if (!changed || changed.includes(path)) return;
+  const commit = await git(root, 'log', '-1', '--format=%h "%s"', '--', path);
+  throw new Error(`FIXED_INPUT_DRIFT: ${path} already differed from HEAD when ${input.skill} started; last commit ${commit || 'none'}. ${input.skill} did not change it.`);
+}
+
+// What Harness committed must be what the workspace holds: a later rewrite would blame the next stage for the difference.
+export async function assertCommittedDocumentsCurrent(root, commit) {
+  if (!commit) return;
+  const files = (await git(root, 'diff-tree', '--no-commit-id', '--name-only', '-r', '-z', commit)).split('\0').filter(Boolean);
+  if (!files.length) return;
+  const differing = (await git(root, 'diff', '--name-only', commit, '--', ...files)).split('\n').filter(Boolean);
+  if (differing.length) throw new Error(`COMMITTED_DOCUMENT_DIVERGED: ${differing.join(', ')} differs from commit ${commit.slice(0, 9)}`);
+}
+
 export async function assertTacticalRequirementsReadOnly(root, input) {
   const planSetId = input?.context?.plan_set_id;
   if (!TACTICAL_DESIGN_STAGES.includes(input?.skill) || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(planSetId || '')) return;
@@ -161,6 +179,7 @@ export async function assertTacticalRequirementsReadOnly(root, input) {
   }
   // An already-started numbered design keeps the deepening behavior of its original workflow.
   if (!documents.some((text) => readContextDesign(text) !== null) && documents.some((text) => Object.keys(sections(text)).length)) return;
+  await assertFixedInputChangedByExecution(root, input, requirements);
   throw new Error(`Tactical design reads ${requirements} as fixed input. Return the requirement change to requirements; workspace changes were preserved.`);
 }
 
@@ -212,6 +231,12 @@ export async function commitWorkflowDocuments({ root, input, rawPath, domainPath
   if (stageCovers(input.skill, 'requirements-fix') && envelope.status === 'completed') {
     const { recordRequirementIds } = await import('./requirements-id-diff.mjs');
     await recordRequirementIds({ root, planSetId, text: await readFile(join(root, `docs/specs/${planSetId}/requirements.md`), 'utf8').catch(() => null) }).catch(() => {});
+  }
+  // The requirements gate rewrites the canonical requirements.md (BIZ render, fixed status). Do it before the commit, so
+  // that recording the stage afterwards writes nothing new.
+  if (envelope.status === 'completed') {
+    const { evaluateRequirementsDocumentGate } = await import('./requirements-document-gate.mjs');
+    await evaluateRequirementsDocumentGate({ root, input, envelope });
   }
   const requirements = `docs/specs/${planSetId}/requirements.md`;
   const artifacts = new Set((envelope.result?.artifacts || []).filter((item) => item.base === 'workspace' && typeof item.path === 'string').map((item) => item.path));

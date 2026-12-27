@@ -7,7 +7,7 @@ import { validate, render, passesWriteError, parseBizMarkdown, syncBizMarkdown, 
 import { checkDesignFreeze } from '../.harness/src/workflow/design-freeze-gate.mjs';
 import { readFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
-import { bizBlocks, checkRequirementsDocument } from '../.harness/src/workflow/requirements-document-gate.mjs';
+import { bizBlocks, checkRequirementsDocument, evaluateRequirementsDocumentGate } from '../.harness/src/workflow/requirements-document-gate.mjs';
 import { GATE_ERROR_CODES } from '../.harness/src/workflow/gate-error.mjs';
 import { writeStructureError } from '../.harness/src/workflow/write-structure.mjs';
 import { isStageDocumentTarget } from '../.harness/src/workflow/stage-documents.mjs';
@@ -147,5 +147,26 @@ test('migration creates requirements.json once with passes false; bizItems and t
     execFileSync(process.execPath, [join(process.cwd(), '.harness/scripts/harness-requirements.mjs'), 'render', '--plan-set-id', 'ps-1', '--root', root]);
     assert.match(await readFile(join(root, 'docs/specs/ps-1/requirements.md'), 'utf8'), /- 응답: 글이 저장되고 알림이 간다/);
     assert.equal(renderRequirementsMarkdown(root, 'ps-1').changed, false);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('a receive rejects a BIZ edit made only in the draft requirements.md and accepts a json-only change', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'biz-hand-edit-'));
+  const git = (...args) => execFileSync('git', ['-C', root, '-c', 'user.name=T', '-c', 'user.email=t@example.test', ...args], { encoding: 'utf8' });
+  try {
+    await mkdir(join(root, 'docs/specs/ps-1'), { recursive: true });
+    const md = join(root, 'docs/specs/ps-1/requirements.md');
+    const committed = syncBizMarkdown(LEGACY_MD, doc([item(1)]));
+    await writeFile(md, committed);
+    await writeFile(join(root, PATH), JSON.stringify(doc([item(1)])));
+    git('init', '-q'); git('add', '.'); git('commit', '-qm', 'base');
+    const run = async () => (await evaluateRequirementsDocumentGate({ root, draftExecutionId: 'exec-1', input: { skill: 'requirements', execution_id: 'exec-1', context: { plan_set_id: 'ps-1' } }, envelope: { status: 'action_required' } }))
+      .errors.filter((error) => error.code === 'REQUIREMENTS_MD_HAND_EDIT');
+    await writeFile(md, committed.replace('- 응답: 글이 저장된다', '- 응답: 손으로 고침'));
+    const [error] = await run();
+    assert.match(error.message, /BIZ-01 field response.*requirements\.json/);
+    await writeFile(md, committed);
+    await writeFile(join(root, PATH), JSON.stringify(doc([item(1, { response: '글이 게시된다' })])));
+    assert.deepEqual(await run(), []);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

@@ -233,6 +233,18 @@ export function bizMarkdownMismatch({ markdown, json, planSetId }) {
   return gateError({ code: 'REQUIREMENTS_MD_STALE', path, ...(drift ? { id: drift } : {}), why: `${path}: the BIZ fields (${OWNED_FIELDS.join(', ')})${drift ? ` of ${drift}` : ''} differ from render(requirements.json); requirements.md is generated from requirements.json`, fix: `Edit docs/specs/${planSetId}/requirements.json, then run \`${REQUIREMENTS_RENDER_COMMAND(planSetId)}\`; never edit those requirements.md lines by hand` });
 }
 
+// BIZ fields a draft changed by hand: they differ from the committed text `before` and from render(requirements.json), so
+// rendering would silently discard them. A field that only lags behind a json change is not one.
+export function bizHandEdits({ markdown, before, json }) {
+  if (!Array.isArray(json?.items) || markdown === null || markdown === undefined) return [];
+  const byId = (text) => new Map(parseBizMarkdown(text).map((item) => [item.id, item]));
+  const previous = byId(before ?? '');
+  const rendered = byId(syncBizMarkdown(markdown, json));
+  return parseBizMarkdown(markdown).flatMap((item) => Object.keys(item)
+    .filter((field) => field !== 'id' && !same(item[field], previous.get(item.id)?.[field]) && !same(item[field], rendered.get(item.id)?.[field]))
+    .map((field) => ({ id: item.id, field })));
+}
+
 // Writes the generated BIZ part of requirements.md. Returns { changed, errors }.
 export function renderRequirementsMarkdown(root, planSetId) {
   const json = readRequirementsJson(root, planSetId);

@@ -4,7 +4,9 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { commitWorkflowDocuments, migrateLegacyTacticalDesign, restartDocuments } from '../.harness/src/workflow/stage-commit.mjs';
+import { assertCommittedDocumentsCurrent, assertTacticalRequirementsReadOnly, commitWorkflowDocuments, migrateLegacyTacticalDesign, restartDocuments } from '../.harness/src/workflow/stage-commit.mjs';
+import { snapshotStageDocuments } from '../.harness/src/workflow/stage-document-ownership.mjs';
+import { explainError } from '../.harness/src/workflow/stage-cli.mjs';
 import { LEGACY_TACTICAL_DESIGN_DOCUMENT, PRE_SPEC_STAGES, REQUIREMENTS_STAGES, TACTICAL_DESIGN_DOCUMENT, TACTICAL_DESIGN_STAGES, currentTacticalDesignPath } from '../.harness/src/workflow/worktree-stages.mjs';
 
 // Workflow-owned documents are committed by their stage; unrelated project files stay visible and uncommitted.
@@ -296,4 +298,37 @@ test('migrateLegacyTacticalDesign renames only a legacy plan set document as git
     await assert.rejects(migrateLegacyTacticalDesign({ root: linked.root, planSetId: 'set' }), /regular file/);
     await assert.rejects(migrateLegacyTacticalDesign({ root, planSetId: '../set' }), /Invalid plan_set_id/);
   } finally { for (const directory of directories) await rm(directory, { recursive: true, force: true }); }
+});
+
+test('a requirements commit holds what the workspace holds, and a leftover fixed-input diff is not blamed on tactical design', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'commit-consistency-'));
+  const git = (...args) => execFileSync('git', ['-C', root, '-c', 'user.name=T', '-c', 'user.email=t@example.test', ...args], { encoding: 'utf8' }).trim();
+  try {
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.name', 'T'); git('config', 'user.email', 't@example.test');
+    await writeFile(join(root, '.gitignore'), '.io/\n');
+    git('add', '.'); git('commit', '-qm', 'base');
+    await mkdir(join(root, 'docs/specs/set'), { recursive: true });
+    const requirements = 'docs/specs/set/requirements.md';
+    const item = { id: 'BIZ-01', context: '게시판', actor: '회원', trigger: '제출', response: 'json 응답', exceptions: ['없음 — 조회'], done_when: ['AC-01 저장'], passes: false };
+    await writeFile(join(root, 'docs/specs/set/requirements.json'), JSON.stringify({ schema_version: 1, plan_set_id: 'set', items: [item] }));
+    await writeFile(join(root, requirements), '# 요구사항 명세\n\n## 2. 업무\n\n### BIZ-01\n\n- 응답: 낡은 값\n');
+    const raw = join(root, '.git', 'raw.json');
+    await writeFile(raw, JSON.stringify({ status: 'completed' }));
+    const commit = await commitWorkflowDocuments({ root, input: { skill: 'requirements', context: { plan_set_id: 'set' } }, rawPath: raw });
+    assert.match(await readFile(join(root, requirements), 'utf8'), /json 응답/);
+    await assertCommittedDocumentsCurrent(root, commit);
+    await writeFile(join(root, requirements), '# rewritten after the commit\n');
+    await assert.rejects(assertCommittedDocumentsCurrent(root, commit), (error) => explainError(error, {}).code === 'COMMITTED_DOCUMENT_DIVERGED' && error.message.includes(requirements));
+
+    const input = { skill: 'tactical-design', execution_id: 'exec-1', context: { plan_set_id: 'set' } };
+    const baseline = join(root, '.io/runtime/executions/exec-1/document-baseline.json');
+    snapshotStageDocuments(root, baseline);
+    await assert.rejects(assertTacticalRequirementsReadOnly(root, input), (error) => {
+      const explained = explainError(error, {});
+      return explained.code === 'FIXED_INPUT_DRIFT' && error.message.includes(requirements) && error.message.includes('requirements: set');
+    });
+    await writeFile(join(root, requirements), '# changed by this stage\n');
+    await assert.rejects(assertTacticalRequirementsReadOnly(root, input), /^Error: Tactical design reads .* as fixed input/);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });

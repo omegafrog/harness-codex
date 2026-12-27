@@ -1370,6 +1370,7 @@ try {
       await recordExecutionState({ root, input, binding, status: 'failed', code: 'EXECUTION_ERROR', reason: error.message, nativeTerminalAgentId: current.native_agent_id || null });
       throw error;
     }
+    await (await import('../../.harness/src/workflow/stage-commit.mjs')).assertCommittedDocumentsCurrent(root, documentCommit);
     if (envelope.status === 'completed') await clearUntrackedBaseline(root, input);
     await (await import('../../.harness/src/workflow/question-convergence.mjs')).recordPendingQuestionRound(root, input, convergenceForCommit);
     const updated = envelope.status === 'completed' ? await readSkillSessionJson({ root, session_directory: input.context?.control_session_directory || session, path: input.context?.workflow_ref ? 'runtime/orchestrator/workflow.json' : 'runtime/orchestrator/state.json' }).catch(() => null) : null;
