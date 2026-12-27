@@ -472,3 +472,36 @@ test('dependency gap reopen: the reviewer is told the gap and its ids, and compl
   assert.equal((await judge({ closed: true, ids: ids(true).slice(0, 1) })).length, 1, 'a named id left out is not closed');
   assert.deepEqual(await judge({ closed: true, ids: ids(true) }), []);
 });
+
+test('draft and verify run through the native wrapper in one call each and never overwrite the draft', async (t) => {
+  const { workspace, specPath } = await consumerWorkflow(t, '게시글 조회 기능');
+  const run = (script, args) => spawnSync(process.execPath, [join(workspace, '.harness/scripts', script), ...args], { cwd: workspace, encoding: 'utf8' });
+  const launched = JSON.parse(run('harness-native-stage.mjs', ['launch', '--stage-id', 'discover']).stdout);
+  const id = launched.execution_id, agent = 'bound-worker';
+  const bind = spawnSync(launched.next.bind.replace('<agent_id>', agent), { cwd: workspace, encoding: 'utf8', shell: true });
+  assert.equal(bind.status, 0, bind.stderr);
+  const requirements = join(workspace, specPath('requirements.md'));
+  await mkdir(join(requirements, '..'), { recursive: true });
+  await writeFile(requirements, doc(undefined, table65(rows('lookup'))));
+  const wrapped = (...args) => run('harness-native-command.mjs', ['--root', workspace, '--execution-id', id, '--agent-id', agent, '--', process.execPath, '.harness/scripts/harness-requirements.mjs', ...args, '--execution-id', id]);
+
+  const first = wrapped('draft');
+  assert.equal(first.status, 0, first.stderr);
+  const { draft } = JSON.parse(first.stdout);
+  assert.ok(draft.requirements_md.includes(join(id, 'document-drafts', 'workspace')));
+  await writeFile(draft.requirements_md, `${await readFile(draft.requirements_md, 'utf8')}\n<!-- edited -->\n`);
+  assert.deepEqual(JSON.parse(wrapped('draft').stdout).created, []);
+  assert.match(await readFile(draft.requirements_md, 'utf8'), /<!-- edited -->/);
+
+  const report = JSON.parse(wrapped('verify').stdout);
+  assert.deepEqual(Object.keys(report.checks).filter((key) => key !== 'render'), ['requirements-fix', 'bounded-context']);
+  assert.ok(report.gap_rows.out.endsWith(join(id, 'gap-review-rows.json')));
+  assert.equal(JSON.parse(await readFile(report.gap_rows.out, 'utf8')).rows.length, report.gap_rows.count);
+  assert.ok(report.gap_rows.count > 0);
+  assert.equal(report.domain_sync_proposal.present, false);
+  assert.match(report.next, /--no-domain-change/);
+
+  const declared = JSON.parse(wrapped('verify', '--no-domain-change').stdout);
+  assert.equal(declared.domain_sync_proposal.present, true);
+  assert.deepEqual(JSON.parse(await readFile(declared.domain_sync_proposal.path, 'utf8')), { schema_version: 1, links: {}, changes: [] });
+});
