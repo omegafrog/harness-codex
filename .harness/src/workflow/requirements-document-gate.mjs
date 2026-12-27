@@ -706,7 +706,19 @@ export async function carriedGapReview({ root, executionId, requirements = null 
     return carried;
   } catch { return null; }
 }
-// The BIZ ids of a draft that no earlier review of the execution's stage covers with unchanged content (all of them without a usable record).
+// Whether finish asks this chain for no further main review: it already has one, or the accepted record is carried.
+export async function gapReviewCovered({ root, executionId, requirements }) {
+  if (!validId(executionId)) return false;
+  try {
+    const { chainIds } = await stageExecutionIds(root, executionId);
+    const records = [];
+    for (const id of chainIds) records.push({ id, items: await readJsonLines(sessionOutputPath(root, `runtime/executions/${id}/subagents.jsonl`, { create: false })) ?? [] });
+    if (mainReviews(records, chainIds).some(({ review }) => !isVerifyOutput(review) && Array.isArray(review?.rows))) return true;
+    return Boolean(await carriedGapReview({ root, executionId, requirements }));
+  } catch { return false; }
+}
+// The BIZ ids of a draft that no earlier review of the execution's stage settles with unchanged content (all of them without a usable
+// record). A review that left a row of the BIZ unanswered does not settle it; the accepted record, which passed finish, does.
 export async function changedBizIds({ root, executionId, requirements }) {
   const all = [...new Set(decisionRows(requirements).filter((row) => row.judgment !== '미정').map((row) => row.biz))];
   if (!validId(executionId)) return all;
@@ -715,7 +727,8 @@ export async function changedBizIds({ root, executionId, requirements }) {
     const records = [];
     for (const id of ids) records.push({ id, items: await readJsonLines(sessionOutputPath(root, `runtime/executions/${id}/subagents.jsonl`, { create: false })) ?? [] });
     const mains = mainReviews(records, chainIds), fingerprints = requirementsFingerprints(requirements), accepted = await newestAccepted(root, ids);
-    return all.filter((biz) => !unchangedSinceAccepted(accepted, fingerprints, biz) && !reusableReview(biz, fingerprints, mains));
+    const answered = (biz) => reusableReview(biz, fingerprints, mains)?.review.rows.every((row) => clean(row?.biz) !== biz || row.answered !== false) ?? false;
+    return all.filter((biz) => !unchangedSinceAccepted(accepted, fingerprints, biz) && !answered(biz));
   } catch { return all; }
 }
 

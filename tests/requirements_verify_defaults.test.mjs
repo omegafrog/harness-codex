@@ -313,3 +313,47 @@ test('a gate pass writes gap-review-accepted.json; changedBizIds leaves out BIZ 
   assert.deepEqual(await changedBizIds({ root, executionId: 'rf-1', requirements: doc() }), []);
   assert.deepEqual(await changedBizIds({ root, executionId: 'rf-1', requirements: doc().replace('거래가 없으면', '거래가 0건이면') }), ['BIZ-01']);
 });
+
+const rowsCli = (root, draft, ...extra) => spawnSync(process.execPath, [join(process.cwd(), '.harness/scripts/harness-requirements.mjs'), 'gap-rows', '--draft', join(root, draft), '--out', join(root, 'rows.json'), ...extra], { encoding: 'utf8' });
+const rowsFile = async (root) => JSON.parse(await readFile(join(root, 'rows.json'), 'utf8'));
+
+test('an unanswered review keeps only its BIZ in scope, and the answered rerun passes finish', async (t) => {
+  const { root, log, gate, write } = await chainSetup(t);
+  const before = two();
+  await log('old-1', { result: { rows: [...ROWS, ...ROWS2], gaps: [], missing_inputs: [] } });
+  await write('.io/runtime/executions/old-1/gap-review-accepted.json', JSON.stringify(acceptedFor(before)));
+  const after = two('정산은 확정된 거래만 센다', '정산은 취소된 거래도 센다');
+  await write('draft.md', after);
+  assert.equal(rowsCli(root, 'draft.md', '--execution-id', 'none-1', '--root', root).status, 0);
+  const unanswered = { result: { rows: ROWS2.map((row) => ({ ...row, answered: false, impact: 'high' })), gaps: [], missing_inputs: [] }, fingerprints: requirementsFingerprints(after) };
+  await log('rf-1', unanswered);
+  assert.deepEqual(await changedBizIds({ root, executionId: 'rf-1', requirements: after }), ['BIZ-02']);
+  const run = rowsCli(root, 'draft.md', '--execution-id', 'rf-1', '--root', root);
+  assert.equal(run.status, 0, run.stderr);
+  const scoped = await rowsFile(root);
+  assert.deepEqual([scoped.scope, scoped.changed_biz], ['changed', ['BIZ-02']]);
+  assert.equal(scoped.rows.length, ROWS2.length);
+  assert.equal((await gate(after)).ok, false);
+  await log('rf-1', unanswered, { result: { rows: ROWS2, gaps: [], missing_inputs: [] }, fingerprints: requirementsFingerprints(after) });
+  const verdict = await gate(after);
+  assert.equal(verdict.ok, true, messages(verdict));
+});
+
+test('nothing left to review writes empty rows and needs no reviewer; a first run lists all; paths are in the rows file', async (t) => {
+  const { root, log, write } = await chainSetup(t);
+  await write('requirements.md', two());
+  const first = JSON.parse(rowsCli(root, 'requirements.md', '--execution-id', 'rf-1', '--root', root).stdout);
+  assert.deepEqual([first.scope, first.reviewer_needed], ['all', true]);
+  assert.equal((await rowsFile(root)).requirements_draft_path, join(root, 'requirements.md'));
+  assert.equal('requirements_review_path' in await rowsFile(root), false);
+
+  await log('rf-1', { result: { rows: [...ROWS, ...ROWS2], gaps: [], missing_inputs: [] }, fingerprints: requirementsFingerprints(two()) });
+  const again = JSON.parse(rowsCli(root, 'requirements.md', '--execution-id', 'rf-1', '--root', root).stdout);
+  assert.deepEqual([again.scope, again.count, again.reviewer_needed], ['changed', 0, false]);
+  const written = await rowsFile(root);
+  assert.deepEqual([written.scope, written.changed_biz, written.rows], ['changed', [], []]);
+
+  await write('requirements-review.md', '');
+  rowsCli(root, 'requirements.md');
+  assert.equal((await rowsFile(root)).requirements_review_path, join(root, 'requirements-review.md'));
+});

@@ -23,7 +23,7 @@ import { documentDraftRoot } from '../src/workflow/stage-documents.mjs';
 import { cliContext } from '../src/workflow/cli-context.mjs';
 import { sectionErrors } from './harness-check.mjs';
 
-const { changedBizIds, gapReviewRows } = documentGate;
+const { changedBizIds, gapReviewRows, gapReviewCovered } = documentGate;
 
 const [command, ...rest] = process.argv.slice(2);
 const option = (name) => { const index = rest.indexOf(`--${name}`); return index >= 0 ? rest[index + 1] : undefined; };
@@ -35,11 +35,15 @@ async function writeGapRows({ draft, out, executionId, root }) {
   const all = gapReviewRows(text);
   // With an execution id only the BIZ without a reusable earlier review (unchanged content fingerprint) are listed.
   const changed = executionId ? await changedBizIds({ root, executionId, requirements: text }) : null;
-  const scoped = changed && changed.length && changed.length < new Set(all.map((row) => row.biz)).size;
+  // Nothing left to review is an empty list, not "all", but only when finish does not still ask this chain for a review.
+  const scoped = Boolean(changed && all.length && changed.length < new Set(all.map((row) => row.biz)).size
+    && (changed.length || await gapReviewCovered({ root, executionId, requirements: text })));
   const rows = scoped ? all.filter((row) => changed.includes(row.biz)) : all;
+  // A reviewer given only rows_path still learns which two files hold the document.
+  const paths = { requirements_draft_path: resolve(draft), ...(existsSync(review) ? { requirements_review_path: resolve(review) } : {}) };
   mkdirSync(dirname(out), { recursive: true });
-  writeFileSync(out, `${JSON.stringify(scoped ? { scope: 'changed', changed_biz: changed, rows } : { scope: 'all', rows }, null, 2)}\n`);
-  return { scope: scoped ? 'changed' : 'all', count: rows.length, out };
+  writeFileSync(out, `${JSON.stringify({ scope: scoped ? 'changed' : 'all', ...paths, ...(scoped ? { changed_biz: changed } : {}), rows }, null, 2)}\n`);
+  return { scope: scoped ? 'changed' : 'all', count: rows.length, out, ...paths, reviewer_needed: !(scoped && !changed.length) };
 }
 
 function createDraft(root, input, executionId) {
@@ -131,10 +135,11 @@ async function verify({ root, input, executionId, draft, noDomainChange, final }
   const present = existsSync(proposal);
   const failed = Object.keys(checks).filter((key) => checks[key].length);
   const next = [
-    failed.length ? `Fix the errors of ${failed.join(', ')} in the draft (BIZ fields in requirements.json) and run verify again. bounded-context errors are expected until that section is written.` : 'Checks pass. Run the gap review with rows_path = gap_rows.out unless a review already covers these rows.',
+    failed.length ? `Fix the errors of ${failed.join(', ')} in the draft (BIZ fields in requirements.json) and run verify again. bounded-context errors are expected until that section is written.`
+      : gapRows.reviewer_needed ? 'Checks pass. Run the gap review with rows_path = gap_rows.out unless a review already covers these rows.' : 'Checks pass. No gap review reviewer is needed: earlier reviews cover every BIZ (a verify-mode run after user answers is still owed).',
     ...(present ? [] : [`${proposal} is missing and bounded-context completion needs it: write it, or if no common definition changes run verify with --no-domain-change.`]),
   ].join(' ');
-  const report = { command: 'verify', draft: draft.paths, rendered_changed: renderedChanged, gap_rows: { count: gapRows.count, out: gapRows.out }, checks, domain_sync_proposal: { path: proposal, present }, next };
+  const report = { command: 'verify', draft: draft.paths, rendered_changed: renderedChanged, gap_rows: { scope: gapRows.scope, count: gapRows.count, out: gapRows.out, requirements_draft_path: gapRows.requirements_draft_path, requirements_review_path: gapRows.requirements_review_path, reviewer_needed: gapRows.reviewer_needed }, checks, domain_sync_proposal: { path: proposal, present }, next };
   if (!final) {
     console.log(JSON.stringify(report));
     return failed.length ? 1 : 0;
