@@ -55,6 +55,7 @@ test('installed skill guides and agent profiles reference files that exist', asy
     const broken = [];
     for (const path of files) {
       const text = await readFile(join(root, path), 'utf8');
+      if (path.includes('/vendor/')) continue; // third-party text, shipped verbatim
       const prose = path.endsWith('.md') ? outsideFences(text).join('\n') : text;
       for (const [, link] of prose.matchAll(/\]\(([^)\s#]+)(?:#[^)]*)?\)/g)) {
         if (/^(https?|mailto):/.test(link) || link.includes('<')) continue;

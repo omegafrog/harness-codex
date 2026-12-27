@@ -40,8 +40,9 @@ The Harness checks the browser environment when this stage starts, before you ex
 9. 스타일 기준: brief가 가리키는, 없으면 가장 가까운 기존 route의 같은 서비스 화면을 최소 하나 열어 같은 viewport에서 캡처하고 새 화면 옆에 두어 색, spacing, type, radius, component 모양을 비교한다.
 10. 검토 데이터: app에 없으면 source를 고치지 않고 Playwright route interception 또는 app 자체의 fixture/mock 계층으로 직접 주입한다. 40자 이상 한국어 이름, 끊김 없는 긴 ID, 빈 값, 200행, 빈 목록, 오류 응답, 1초 넘는 느린 응답을 넣고 각각 확인한다.
 11. 서드파티 검사:
+    - [Impeccable 사용 규칙](../frontend-design/impeccable.md)을 읽고 `context`를 실행한 뒤 `../frontend-design/vendor/impeccable/reference/critique.md`(`critique-rubric.md` 포함)와 `audit.md`를 review 방법으로 쓴다. 읽기 전용이다. 하위 agent를 만들지 않고 순차로 평가하며, report·snapshot 저장(`critique-storage`), 사용자 질문, 후속 수정 command는 실행하지 않는다. 구현자의 self-check나 판정을 근거로 삼지 않는다. P0/P1은 기존 correction finding으로 보고하고 P2 이하는 기록만 한다. criteria.md의 판정은 그대로 적용한다.
     - `.harness/internal-skills/frontend-visual-review/vendor/frontend-design-deslop/SKILL.md`를 읽고 audit 부분만 적용한다: `.harness/internal-skills/frontend-visual-review/vendor/frontend-design-deslop/references/slop-checklist.md` 전체, 그리고 `references/accessibility.md`, `components.md`, `layout.md`, `typography.md`를 검토 참고로 쓴다. discovery/design 단계는 실행하지 않고, 사용자에게 질문하지 않고, DESIGN.md를 쓰지 않고, code를 수정하지 않는다.
-    - 각 viewport에서 `node .harness/scripts/harness-native-command.mjs ... -- sh .harness/internal-skills/frontend-visual-review/vendor/impeccable/impeccable detect --json <url 또는 file>`을 실행하고 출력을 evidence에 기록한다(launcher는 실행 비트가 없을 수 있어 항상 `sh`로 호출; 첫 실행은 network로 engine을 받는다). 기존 기준 화면에도 같은 detector hit이 있으면 서비스 고유 스타일이므로 finding이 아니다. detector를 실행할 수 없으면 unreviewed items에 밝히고 계속한다.
+    - 각 viewport에서 `node .harness/scripts/harness-native-command.mjs ... -- node .harness/scripts/harness-impeccable.mjs detect --json <url 또는 file>`을 실행하고 출력을 evidence에 기록한다(첫 실행은 network로 engine을 받는다). 기존 기준 화면에도 같은 detector hit이 있으면 서비스 고유 스타일이므로 finding이 아니다. detector를 실행할 수 없으면 unreviewed items에 밝히고 계속한다.
 12. 종료 시 이 run이 시작한 process와 임시 artifact를 정리하고 git status를 확인한다.
 
 핵심 화면 screenshot의 route / state / viewport를 간단한 evidence index로 기록한다. 결과에 실제 확인한 범위와 확인하지 못한 적용 가능 상태를 구분해 남긴다. 인계에 필요한 evidence는 정리 대상 임시 산출물과 구분한다.

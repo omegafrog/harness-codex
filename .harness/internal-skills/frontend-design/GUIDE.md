@@ -40,11 +40,21 @@ model_tier: low_performance
 2. 사용자 제공 Figma frame, screenshot, design reference
 3. 사용자가 Figwright/Figma-first를 요구했는지와 target Figma file 정보
 4. ticket-scoped Product Spec이 명시되어 있으면 해당 요구사항
-5. `docs/design/DESIGN.md`가 있으면 project visual language
+5. 프로젝트의 DESIGN.md(기본 `docs/design/DESIGN.md`)와 PRODUCT.md
 6. 기존 frontend source, design tokens, shared components, Storybook
 7. 외부 reference discovery를 할 수 있는 web/browser/design 도구
 
 현재 구현은 target behavior의 근거가 아니라 current-state evidence다.
+
+## Phase 0 — Impeccable context
+
+[Impeccable 사용 규칙](impeccable.md)을 읽고 `context`를 실행한다. 읽는 playbook 경로는 모두 `vendor/impeccable/reference/` 아래다.
+
+1. 제품 사실(PRODUCT.md)이 없으면 `init.md`를 따라 만든다. 승인된 requirements.md, CONTEXT.md, stakeholder card, code에서 추론하고 추론할 수 없는 것만 `action_required`로 묻는다.
+2. 시각 시스템은 있는데 DESIGN.md가 없으면 `document.md`의 scan 절차로 기록한다.
+3. 기존 시각 세계 안의 작업은 `shape.md`, 새롭거나 교체하는 시각 세계(사용자 요청 시에만)는 `new-work.md`를 따른다. 화면에서 mode를 고르고 해당 `mode-persuade.md`/`mode-operate.md`/`mode-read.md`를 읽는다(experience는 `new-work.md`의 안내를 따른다).
+
+결정은 별도 shape 문서가 아니라 아래 Phase 3 brief에 담는다. 이 단계에서 PRODUCT.md나 DESIGN.md를 만들었으면 `completed` 결과의 `commit_request`에 그 파일만 담는다.
 
 ## Phase 1 — Current UI inventory
 
@@ -86,7 +96,7 @@ model_tier: low_performance
 
 ## Phase 2.5 — 시각 스타일 선택 질문
 
-이번 요청에서 특정 스타일을 이미 지정했으면 그 결정을 사용한다. 그렇지 않으면 `docs/design/DESIGN.md`, 기존 UI, 토큰과 공유 컴포넌트에서 제품에 실제로 존재하는 시각 스타일을 조사해 이름, 적용 화면(예: 관리자), 팔레트와 주요 특징을 사용자에게 보여 주고 선택하게 한다. 기존 스타일 선택은 일반 선택 질문으로 하며, 선택한 스타일을 같은 제품 영역의 이후 기능에도 재사용한다. 기능마다 새 스타일을 만들거나 임의로 기존 스타일을 고르지 않는다. 기존 스타일이 없거나 사용자가 새 스타일을 원할 때만 아래 새 스타일 후보 절차를 실행한다.
+이번 요청에서 특정 스타일을 이미 지정했으면 그 결정을 사용한다. 그렇지 않으면 DESIGN.md, 기존 UI, 토큰과 공유 컴포넌트에서 제품에 실제로 존재하는 시각 스타일을 조사해 이름, 적용 화면(예: 관리자), 팔레트와 주요 특징을 사용자에게 보여 주고 선택하게 한다. 기존 스타일 선택은 일반 선택 질문으로 하며, 선택한 스타일을 같은 제품 영역의 이후 기능에도 재사용한다. 기능마다 새 스타일을 만들거나 임의로 기존 스타일을 고르지 않는다. 기존 스타일이 없거나 사용자가 새 스타일을 원할 때만 아래 새 스타일 후보 절차를 실행한다.
 
 1. Phase 2 reference에 근거해 서로 뚜렷이 다른 스타일 후보 2~4개를 정한다. 후보마다 id(`^[a-z0-9][a-z0-9-]*$`), 짧은 이름, 대표 reference, 밀도·타이포그래피·surface·강조색의 차이를 정한다.
 2. 이번 기능의 같은 핵심 화면 하나를 후보별 정적 mock으로 만든다. 콘텐츠와 구조는 같게 두고 스타일만 바꾼다. mock은 CSS와 이미지(data URI)를 inline으로 포함하고 외부 네트워크 자원을 쓰지 않으며 `<meta name="viewport" content="width=device-width, initial-scale=1">`를 넣는다. 파일은 product source가 아니라 session에만 쓴다. `harness-session-output.mjs --path`로 `runtime/executions/<execution_id>/style-options/options.json`(`{"screen": "<핵심 화면>", "options": [{"id", "label", "summary"}]}`)과 `runtime/executions/<execution_id>/style-options/<option_id>/mock.html`의 경로를 받는다.
@@ -115,13 +125,14 @@ model_tier: low_performance
 - WCAG 2.2 AA를 목표로 한 semantic control/name, keyboard/focus, contrast, non-color status, zoom/reflow, reduced-motion 기대사항과 예외. 실제 브라우저 확대 검증이 필요하면 brief에 `requires_real_zoom: true`를 단독 한 줄로 쓴다. 이 줄이 headed display를 요구하는 명시적 신호이며 visual review 시작 점검이 읽는다. 신호 없이 문구로 쓸 때는 `브라우저를 200%로 확대`처럼 대상과 배율을 함께 명시하고, 일반 화면 확대나 이미지 확대와 구분한다. `200%`나 `확대`라는 단어만으로는 신호가 아니다. 확대 문구를 인용하지만 headed 확인이 필요 없으면 `requires_real_zoom: false`를 쓴다.
 - 대표 콘텐츠와 좁은 화면에서 확인할 stress case (긴 한국어 label/value, dense content 등 대상 화면에 해당하는 항목)
 - Explicit anti-patterns
+- Impeccable mode(persuade/operate/read/experience)와 구현·review가 읽을 playbook 파일명(필요한 것만)
 - Acceptance scenarios
 - 화면마다 적용되는 `frontend-visual-review/references/criteria.md`의 criteria id(해당 없으면 n/a와 이유)와, acceptance criteria로서의 검토 데이터(긴 텍스트, 행 수, 빈 값/오류/느린 응답)
 - UI copy inventory and microcopy budget
 
 ### Default anti-patterns
 
-Product context가 명시적으로 요구하지 않는 한 다음을 피한다.
+[우선순위](impeccable.md#우선순위)의 가장 낮은 단계다. Product context, 프로젝트 design system, impeccable playbook이 다르게 정하지 않는 한 다음을 피한다.
 
 - app UI를 marketing landing page처럼 만드는 oversized hero
 - 의미 없는 gradient / glow / blob

@@ -11,8 +11,10 @@ Do not edit anything under this directory. To update, re-copy the files from ups
 
 ## impeccable
 
-- Source: https://github.com/pbakaus/impeccable (`skill/scripts/`, repository root LICENSE and NOTICE.md)
-- Commit: e5dff61ece40654c2c8e7eb0b8149eab3c3b25f7
-- License: Apache-2.0 (`impeccable/LICENSE`, `impeccable/NOTICE.md`)
-- Files: `impeccable/impeccable` (launcher), `impeccable.cmd`, `VERSION`, `engine-checksums.txt`, LICENSE, NOTICE.md
-- The launcher downloads a checksum-verified engine binary to `~/.impeccable` on first run (network needed). Run it as `sh <path>/impeccable ...` because installed copies may lack the executable bit.
+- Source: https://github.com/pbakaus/impeccable (`.agents/skills/impeccable/`, repository root LICENSE and NOTICE.md)
+- Commit: 6e7765487e0753ba4ac7fd9cd8af6b6086e7d78a (skill 4.13.21, engine 0.1.56)
+- License: Apache-2.0 (`../../frontend-design/vendor/impeccable/LICENSE`, `NOTICE.md`)
+- Location: `.harness/internal-skills/frontend-design/vendor/impeccable/`, one copy for every frontend stage, verbatim. Harness adds only LICENSE, NOTICE.md and `.gitattributes`.
+- The `.agents` build is used: its text is provider neutral, while the `.claude` build adds a command prefix and provider tool names.
+- Run through `node .harness/scripts/harness-impeccable.mjs <verb>`; usage and deviations are in `../../frontend-design/impeccable.md`.
+- The launcher downloads a checksum-verified engine binary to `~/.impeccable` on first run (network needed).
