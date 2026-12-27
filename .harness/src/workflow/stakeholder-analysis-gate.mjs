@@ -26,6 +26,7 @@ import { clean, parseTables } from './structure-model.mjs';
 import { planSetDocument, stakeholderAnalysisSkipped } from './domain-model-gate.mjs';
 import { stageCovers, WORKTREE_STAGE } from './worktree-stages.mjs';
 import { recordFormatNotes } from './format-notes.mjs';
+import { joinRequirements, REQUIREMENTS_REVIEW_DOCUMENT } from './requirements-review.mjs';
 
 export const REQUESTER_ID = 'REQUESTER';
 const STAGE = WORKTREE_STAGE.STAKEHOLDER_ANALYSIS;
@@ -350,7 +351,9 @@ export async function evaluateStakeholderAnalysisGate({ root, input, envelope, d
       const previousExecution = /executions\/([A-Za-z0-9][A-Za-z0-9_-]*)\//.exec(String(input.context.previous_result_ref))?.[1] ?? null;
       resolution = await deferredResolutionErrors({ published: published.text, analysis: analysis.text, status: envelope.status, session, previousExecution, notes: resolutionNotes });
     }
-    legacyReflection = earlier && publishedRequirements.text !== null && (openFactRows(published.text) ?? []).some((row) => settledAccessRow(row) && !publishedRequirements.text.includes(clean(row.ID)));
+    // A settled id may be cited only in the records or source suffixes kept in the review file.
+    const publishedText = joinRequirements(publishedRequirements.text, (await planSetDocument(root, planSetId, REQUIREMENTS_REVIEW_DOCUMENT, publishedRequirements === requirements ? draftExecutionId : undefined)).text);
+    legacyReflection = earlier && publishedText !== null && (openFactRows(published.text) ?? []).some((row) => settledAccessRow(row) && !publishedText.includes(clean(row.ID)));
   }
   const checked = checkStakeholderAnalysis({ request: input.scope, analysis: analysis.text, status: envelope.status, questions: envelope.result?.questions?.length ?? 0, legacy, legacyCandidates, legacyScenario, legacyReflection, legacyDeferred, requirements: requirements.text, root, sourceMaterials });
   const errors = [...checked.errors, ...resolution];

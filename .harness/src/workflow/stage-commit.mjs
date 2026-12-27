@@ -8,6 +8,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { readContextDesign, sections } from './domain-model-gate.mjs';
+import { joinRequirements, REQUIREMENTS_REVIEW_DOCUMENT } from './requirements-review.mjs';
 import { LEGACY_TACTICAL_DESIGN_DOCUMENT, PRE_SPEC_STAGES, TACTICAL_DESIGN_DOCUMENT, TACTICAL_DESIGN_STAGES, stageCovers } from './worktree-stages.mjs';
 
 const git = async (root, ...args) => (await promisify(execFile)('git', args, { cwd: root, encoding: 'utf8' })).stdout.trim();
@@ -170,7 +171,11 @@ export async function assertTacticalRequirementsReadOnly(root, input) {
   const planSetId = input?.context?.plan_set_id;
   if (!TACTICAL_DESIGN_STAGES.includes(input?.skill) || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(planSetId || '')) return;
   const requirements = `docs/specs/${planSetId}/requirements.md`;
-  if (!await git(root, 'status', '--porcelain', '--untracked-files=all', '--', requirements)) return;
+  const changed = [];
+  for (const path of [requirements, `docs/specs/${planSetId}/${REQUIREMENTS_REVIEW_DOCUMENT}`]) {
+    if (await git(root, 'status', '--porcelain', '--untracked-files=all', '--', path)) changed.push(path);
+  }
+  if (!changed.length) return;
   const documents = [];
   for (const path of tacticalDesignDocuments(planSetId)) {
     await assertWorkspaceTarget(root, path);
@@ -179,8 +184,8 @@ export async function assertTacticalRequirementsReadOnly(root, input) {
   }
   // An already-started numbered design keeps the deepening behavior of its original workflow.
   if (!documents.some((text) => readContextDesign(text) !== null) && documents.some((text) => Object.keys(sections(text)).length)) return;
-  await assertFixedInputChangedByExecution(root, input, requirements);
-  throw new Error(`Tactical design reads ${requirements} as fixed input. Return the requirement change to requirements; workspace changes were preserved.`);
+  for (const path of changed) await assertFixedInputChangedByExecution(root, input, path);
+  throw new Error(`Tactical design reads ${changed.join(', ')} as fixed input. Return the requirement change to requirements; workspace changes were preserved.`);
 }
 
 // What a restart of the stage restores. Requirement stages own the whole plan set. A tactical stage owns only the tactical
@@ -230,7 +235,10 @@ export async function commitWorkflowDocuments({ root, input, rawPath, domainPath
   if (envelope.status !== 'completed' && !deepening) return null;
   if (stageCovers(input.skill, 'requirements-fix') && envelope.status === 'completed') {
     const { recordRequirementIds } = await import('./requirements-id-diff.mjs');
-    await recordRequirementIds({ root, planSetId, text: await readFile(join(root, `docs/specs/${planSetId}/requirements.md`), 'utf8').catch(() => null) }).catch(() => {});
+    const read = (name) => readFile(join(root, `docs/specs/${planSetId}/${name}`), 'utf8').catch(() => null);
+    const fileText = await read('requirements.md');
+    // Per-id digests cover the joined content; the file hash stays that of requirements.md, as the review records it.
+    await recordRequirementIds({ root, planSetId, text: joinRequirements(fileText, await read(REQUIREMENTS_REVIEW_DOCUMENT)), fileText }).catch(() => {});
   }
   // The requirements gate rewrites the canonical requirements.md (BIZ render, fixed status). Do it before the commit, so
   // that recording the stage afterwards writes nothing new.

@@ -10,6 +10,7 @@ import { parseBizList, readContextAllocation } from '../.harness/src/workflow/do
 import { checkRequirementsDocument } from '../.harness/src/workflow/requirements-document-gate.mjs';
 import { carryRequirementsApproval, REQUIREMENTS_FINGERPRINT_VERSION, requirementsFingerprint } from '../.harness/src/workflow/requirements-approval-carry.mjs';
 import { assertRequirementsApproval } from '../.harness/src/workflow/user-inputs.mjs';
+import { writeSplitRequirements } from '../.harness/src/workflow/requirements-review.mjs';
 import { carriedRequirementsApproval, finishNext } from '../.harness/src/workflow/stage-cli.mjs';
 import { codexTranscript } from './support/codex-user-prompt.mjs';
 import { consumerWorkflow } from './support/consumer-workflow.mjs';
@@ -215,6 +216,27 @@ test('same-execution reuse and explicit approval refuse edits or removal after r
   await assert.doesNotReject(check());
   fixed.requirements_fingerprint = stored;
   await rm(path);
+  await assert.rejects(check(), /Fixed requirements document changed/);
+});
+
+test('approval accepts a split unchanged requirements document and refuses a change in either file', async (t) => {
+  const { workspace, planSetId, specPath } = await consumerWorkflow(t, '게시글 삭제');
+  const path = join(workspace, specPath('requirements.md'));
+  const reviewPath = join(workspace, specPath('requirements-review.md'));
+  const approved = `${document()}${decision('작성자만 삭제 가능 — 출처: 사용자 답변')}\n## 7. 기록\n\n- 삭제 권한을 확인했다.\n`;
+  await mkdir(join(path, '..'), { recursive: true });
+  assert.equal(writeSplitRequirements(workspace, planSetId, approved), true);
+  const [md, review] = [await readFile(path, 'utf8'), await readFile(reviewPath, 'utf8')];
+  assert.doesNotMatch(md, /출처/);
+  const state = await rerun(approved, approved);
+  state.stages['tactical-design'].requirements_approval = state.stages.requirements.execution_id;
+  delete state.stages['tactical-design'].stale;
+  const check = () => assertRequirementsApproval({ root: workspace, state, stage: 'tactical-design', planSetId });
+  await assert.doesNotReject(check());
+  await writeFile(path, md.replace('작성자만 삭제 가능', '운영자도 삭제 가능'));
+  await assert.rejects(check(), /Fixed requirements document changed/);
+  await writeFile(path, md);
+  await writeFile(reviewPath, review.replace('사용자 답변', '추정'));
   await assert.rejects(check(), /Fixed requirements document changed/);
 });
 

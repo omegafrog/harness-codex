@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { planSetDocument } from './domain-model-gate.mjs';
+import { joinRequirements, REQUIREMENTS_REVIEW_DOCUMENT } from './requirements-review.mjs';
 import { isHarnessUpdateRequest, orchestratorRequest } from './request-routing.mjs';
 import { designApprovalCovers, designApprovalSource, isCurrentStage, TACTICAL_DESIGN_STAGES } from './worktree-stages.mjs';
 import { acceptableOrchestratorCwds } from './worktrees.mjs';
@@ -250,7 +251,8 @@ export async function assertRequirementsApproval({ root, state, stage, planSetId
   if (!planSetId || !TACTICAL_DESIGN_STAGES.includes(stage)) return;
   const fixed = state.stages?.requirements;
   const design = state.stages?.['tactical-design'];
-  const { text } = await planSetDocument(root, planSetId, 'requirements.md');
+  // The stored fingerprint covers the joined document, so both files are read.
+  const text = joinRequirements((await planSetDocument(root, planSetId, 'requirements.md')).text, (await planSetDocument(root, planSetId, REQUIREMENTS_REVIEW_DOCUMENT)).text);
   const current = isCurrentStage(fixed) && fixed.execution_id && fixed.finished_at;
   const stored = fixed?.requirements_fingerprint;
   const fingerprint = stored?.version === REQUIREMENTS_FINGERPRINT_VERSION ? requirementsFingerprint(text) : null;

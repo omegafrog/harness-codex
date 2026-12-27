@@ -96,14 +96,14 @@ const recordPath = (root, planSetId) => sessionOutputPath(root, `runtime/tactica
 const isMap = (value) => value && typeof value === 'object' && !Array.isArray(value) && Object.values(value).every((item) => typeof item === 'string');
 
 // Called when requirements-fix completes. An unchanged completion keeps the earlier record, so its diff is not lost before downstream stages read it.
-export async function recordRequirementIds({ root, planSetId, text }) {
+export async function recordRequirementIds({ root, planSetId, text, fileText = text }) {
   if (text === null || text === undefined) return;
   const current = requirementIdDigests(String(text));
   const path = recordPath(root, planSetId);
   let prior = null;
   try { const parsed = JSON.parse(await readFile(path, 'utf8')); if (isMap(parsed?.current)) prior = parsed; } catch { /* no usable record: no diff */ }
   // The file hashes (same sha256 of the text as the review's contract hashes) let a reader prove the diff spans exactly its two versions.
-  const current_sha256 = digest(String(text));
+  const current_sha256 = digest(String(fileText));
   const sameIds = prior && JSON.stringify(prior.current) === JSON.stringify(current);
   if (sameIds && prior.current_sha256 === current_sha256) return;
   await mkdir(dirname(path), { recursive: true });
