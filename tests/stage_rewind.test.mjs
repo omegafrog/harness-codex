@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { PRE_SPEC_STAGES, canonicalStageId, legacyMergedStages, REWIND_STAGES, TACTICAL_DESIGN_STAGES, isCurrentStage, nextRequiredPreSpecStage, preSpecOrderViolation, tacticalImplementationOrderViolation } from '../.harness/src/workflow/worktree-stages.mjs';
-import { dependencyOwnerErrors, resolveReopen } from '../.harness/src/workflow/stage-reopen.mjs';
+import { dependencyOwnerErrors, markUserRevisionDownstream, resolveReopen } from '../.harness/src/workflow/stage-reopen.mjs';
 import { consumerWorkflow, SETUP, sourceRoot } from './support/consumer-workflow.mjs';
 import { updateProject } from '../.harness/src/installer/update.mjs';
 import { runDoctor } from '../.harness/src/doctor/doctor.mjs';
@@ -87,6 +87,36 @@ test('implementation-stage design gap reopens its owner and revalidates publishe
   assert.deepEqual(result.stale.rerun_order, ['interface', ...result.mark]);
   assert.match(result.feedback, /vector storage contract/);
   assert.equal(dependencyOwnerErrors({ skill: 'tactical-code', raw: { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', result: { owner_stage: 'interface', dependency_gap: 'missing contract' } } }), null);
+});
+
+test('a later stage finished before the blocked stage reran is outdated: the reopen reruns it instead of refusing', async (t) => {
+  const { workspace } = await consumerWorkflow(t, REQUEST);
+  const executionId = 'design-gap';
+  const state = { current_stage: 'tactical-design', stages: {
+    requirements: { ...done },
+    'tactical-design': { execution_id: executionId, status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', started_at: '2026-01-02T00:00:00.000Z', result_ref: `runtime/executions/${executionId}/result.json` },
+    interface: { ...done, finished_at: '2026-01-01T00:00:00.000Z' },
+  } };
+  const directory = join(workspace, '.io/runtime/executions', executionId);
+  await mkdir(directory, { recursive: true });
+  await writeFile(join(directory, 'result.json'), JSON.stringify({ owner_stage: 'requirements', dependency_gap: 'EX-1 and AC-2 disagree.' }));
+  const reopen = () => resolveReopen({ root: workspace, session: join(workspace, '.io'), state, ownerStage: 'requirements', blockedExecutionId: executionId });
+  const result = await reopen();
+  assert.deepEqual(result.mark, ['tactical-design', 'interface']);
+  assert.deepEqual(result.stale.rerun_order, ['requirements', 'tactical-design', 'interface']);
+  state.stages.interface.finished_at = '2026-01-03T00:00:00.000Z';
+  await assert.rejects(reopen(), (error) => /interface has already started/.test(error.message));
+});
+
+test('a user revision of tactical design marks every finished later stage stale and keeps existing marks', () => {
+  const earlier = stale('interface', 'tactical-code', ['interface', 'to-ticket', 'tactical-code']);
+  const state = { stages: { 'tactical-design': { ...done }, interface: { ...done }, 'to-ticket': { ...done, stale: earlier } } };
+  markUserRevisionDownstream(state, 'tactical-design', 'design-revision', '2026-01-02T00:00:00.000Z');
+  assert.equal(state.stages.interface.stale.reason, 'user_revision');
+  assert.equal(state.stages.interface.stale.reopened_for, 'design-revision');
+  assert.deepEqual(state.stages.interface.stale.rerun_order, ['tactical-design', 'interface']);
+  assert.equal(state.stages['to-ticket'].stale, earlier);
+  assert.equal(state.stages['tactical-design'].stale, undefined);
 });
 
 test('a stale blocked implementation does not prevent its interface from reopening tactical design', async (t) => {

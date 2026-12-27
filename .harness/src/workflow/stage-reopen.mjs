@@ -164,6 +164,17 @@ export function markRequirementsRevision(state, stage, previousExecutionId, exec
   }
 }
 
+// A user revision of a design stage outdates every finished later stage in REOPEN_FLOW: it reruns after the revised stage.
+// Stages already stale keep their mark.
+export function markUserRevisionDownstream(state, stage, executionId, now) {
+  const stages = state.stages || {};
+  const index = REOPEN_FLOW.indexOf(stage);
+  if (index < 0) return;
+  const affected = REOPEN_FLOW.slice(index + 1).filter((id) => stages[id] && !stages[id].stale);
+  const rerunOrder = [stage, ...affected];
+  for (const id of affected) stages[id] = { ...stages[id], stale: { owner_stage: stage, blocked_stage: affected.at(-1), reopened_for: executionId, rerun_order: rerunOrder, marked_at: now, reason: 'user_revision' } };
+}
+
 // Validates the user's multi-stage revision request `[{stage, feedback}]` and returns it in rerun order. `eligible` lists the
 // stages the user may revise now. Single-stage requests do not use this; they keep the --stage-id / --feedback path.
 export function parseRevisionDirectives(request, eligible) {
@@ -679,7 +690,12 @@ export async function resolveReopen({ root, session, state, ownerStage: namedOwn
   const counts = (id) => stages[id]?.stale ? false : PUBLICATION_STAGES.includes(id) ? Boolean(stages[id] && stages[id].status !== 'completed')
     : id === WORKTREE_STAGE.TO_TICKET ? isCurrentStage(stages[id])
     : Boolean(stages[id] && !stages[id].stale);
-  const started = blockedStage === WORKTREE_STAGE.TACTICAL_CODE ? null : [...REWIND_STAGES.slice(blockedIndex + 1), ...PUBLICATION_STAGES].find(counts);
+  // A later stage that finished before the blocked stage last started was built on the blocked stage's older output (the
+  // user revised the blocked stage after it): it is not a current result, and the reopen reruns it after the blocked stage.
+  const blockedStart = Date.parse(blocked.started_at || '');
+  const outdated = (id) => Number.isFinite(blockedStart) && stages[id]?.status === 'completed' && !stages[id].stale && Date.parse(stages[id].finished_at || stages[id].updated_at || '') < blockedStart;
+  const laterOutdated = blockedStage === WORKTREE_STAGE.TACTICAL_CODE ? [] : REWIND_STAGES.slice(blockedIndex + 1).filter(outdated);
+  const started = blockedStage === WORKTREE_STAGE.TACTICAL_CODE ? null : [...REWIND_STAGES.slice(blockedIndex + 1), ...PUBLICATION_STAGES].find((id) => counts(id) && !outdated(id));
   if (started) throw refusal(`Reopen refused: ${started} has already started`, `A current downstream result (${started}) is still active. Reopen or invalidate it through the recorded dependency chain before changing its inputs.`, [], 'Use the latest blocked execution that names the exact owner; preserve the publication and implementation history for reconciliation.');
   const resultSession = await resolveSkillSession(root, blocked.result_session_directory || session);
   const result = await readSkillSessionJson({ root, session_directory: resultSession, path: blocked.result_ref });
@@ -691,7 +707,7 @@ export async function resolveReopen({ root, session, state, ownerStage: namedOwn
   if (!isCurrentStage(stages[ownerStage])) throw refusal(`Reopen refused: ${ownerStage} is ${describe(stages[ownerStage])}`, 'The owner is reopened from a finished, current result. A stage that is stale or unfinished is run through the normal order instead.', [launchCommand(ownerStage)]);
   const between = REOPEN_FLOW.slice(ownerIndex + 1, blockedIndex);
   const mark = between.filter((id) => stages[id]?.status === 'completed' && stages[id].code === 'OK');
-  const rerunOrder = [ownerStage, ...between.filter((id) => stages[id]), blockedStage];
+  const rerunOrder = [ownerStage, ...between.filter((id) => stages[id]), blockedStage, ...laterOutdated];
   const gap = (typeof result.dependency_gap === 'string' && result.dependency_gap.trim()) || result.summary;
   assertReopenAllowed({ state, blockedStage, ownerStage, blockedExecutionId, allowRepeated, gap, command: launchCommand(ownerStage, `--reopen-for ${blockedExecutionId} --allow-repeated-reopen true`) });
   const deferredItems = deferredSet ? boundedGaps(deferredSet.entries.filter((entry) => entry.execution_id !== blockedExecutionId)).map((entry) => ({ owner_stage: canonicalStageId(entry.owner_stage), gap: entry.gap })) : [];
@@ -715,7 +731,7 @@ export async function resolveReopen({ root, session, state, ownerStage: namedOwn
     }
   }
   const stale = { owner_stage: ownerStage, blocked_stage: blockedStage, reopened_for: blockedExecutionId, rerun_order: rerunOrder, marked_at: new Date().toISOString(), ...(Object.keys(pending).length ? { pending_gaps: pending } : {}), ...(blockedPlan ? { blocked_plan_id: blockedPlan } : {}), ...(reopenScope ? { reopen_scope: reopenScope } : {}) };
-  return { owner_stage: ownerStage, blocked_stage: blockedStage, blocked_execution_id: blockedExecutionId, blocked_result_ref: blocked.result_ref, blocked_result_base: resultSession === session ? 'session' : 'control_session', mark: [...mark, blockedStage], stale, gap, ...(reopenScope ? { reopen_scope: reopenScope } : {}), feedback: reopenFeedback({ ownerStage, blockedStage, blockedExecutionId, gap, rerunOrder, gaps }) + scopeNote };
+  return { owner_stage: ownerStage, blocked_stage: blockedStage, blocked_execution_id: blockedExecutionId, blocked_result_ref: blocked.result_ref, blocked_result_base: resultSession === session ? 'session' : 'control_session', mark: [...mark, blockedStage, ...laterOutdated], stale, gap, ...(reopenScope ? { reopen_scope: reopenScope } : {}), feedback: reopenFeedback({ ownerStage, blockedStage, blockedExecutionId, gap, rerunOrder, gaps }) + scopeNote };
 }
 
 // The stale stages of a state, in flow order; empty when nothing is stale.

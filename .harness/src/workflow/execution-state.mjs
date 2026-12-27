@@ -9,8 +9,8 @@ import { currentClaudeHost, refreshWorkflowProgress } from './startup-state.mjs'
 import { parseWorktreeRecord, recordWorkflowSession, recordWorktreeStage } from './worktrees.mjs';
 import { defaultRecoveryProvider, loadRecoveryPort } from '../providers/workflow-recovery.mjs';
 import { writeProjectedState } from './state-projection.mjs';
-import { REQUIREMENTS_REVISION_STAGES, WORKTREE_STAGE, legacyMergedStages, mergedStageId, preSpecOrderViolation, tacticalImplementationOrderViolation } from './worktree-stages.mjs';
-import { clearReopenCounts, markRequirementsRevision, recordReopen, resolveReopen, retainUnchangedStages, revalidationTree } from './stage-reopen.mjs';
+import { REQUIREMENTS_REVISION_STAGES, TACTICAL_DESIGN_STAGES, WORKTREE_STAGE, legacyMergedStages, mergedStageId, preSpecOrderViolation, tacticalImplementationOrderViolation } from './worktree-stages.mjs';
+import { clearReopenCounts, markRequirementsRevision, markUserRevisionDownstream, recordReopen, resolveReopen, retainUnchangedStages, revalidationTree } from './stage-reopen.mjs';
 import { assertDesignApproval, assertRequirementsApproval } from './user-inputs.mjs';
 import { assertTacticalDesignGate, planSetDocument } from './domain-model-gate.mjs';
 import { carryRequirementsApproval, isCurrentRequirementsCarry } from './requirements-approval-carry.mjs';
@@ -246,6 +246,8 @@ async function recordTransition({ root, input, binding, status, code = null, res
       await assertDesignApproval({ root, state, stage, planSetId: input.context?.plan_set_id, approval: input.context?.design_approval });
       const revision = input.context?.user_revision && REQUIREMENTS_REVISION_STAGES.includes(stage);
       if (revision) markRequirementsRevision(state, stage, input.context.requirements_revision_from, input.execution_id, now, input.context.revision_directives ?? {});
+      // A user revision of a later design stage outdates every finished stage after it the same way.
+      else if (input.context?.user_revision && [...TACTICAL_DESIGN_STAGES, WORKTREE_STAGE.INTERFACE].includes(stage)) markUserRevisionDownstream(state, stage, input.execution_id, now);
       if (!revision && previous?.stale && input.context?.revalidation_mark !== previous.stale.reopened_for) throw new Error('Stale execution input: prepare the stage again to revalidate the current upstream result');
       const reopen = input.context?.reopen;
       // A relaunch of an interrupted reopened owner keeps the reopen and stale marks already recorded.
