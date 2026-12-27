@@ -171,3 +171,17 @@ test('a by may list several methods', () => {
   assert.equal(pass2([entry2('AS-19', { state: [{ change: 'x', by: '평가 자료.원문대조승인 / EvaluationCaseRepository.save' }] }), entry2('AS-20')]).problem, undefined);
   assert.match(pass2([entry2('AS-19', { state: [{ change: 'x', by: 'somewhere' }] }), entry2('AS-20')]).problem, /invalid state item/);
 });
+
+test('row ids, method steps, bare D refs and a noted yes are accepted and normalized', () => {
+  const s = start({ caller_labels: { 'AS-19': ['D1:102 DocumentPort'] } });
+  const state = ['AS-25.recoverInterruptedPreparation', 'AS-25', 'step retryFailedPreparation 3-4', 'D1:102'].map((by) => ({ change: 'x', by }));
+  const calls = [{ at: 'D1:102', match: 'yes: the input is passed' }];
+  const out = pass2([entry2('AS-19', { state, calls }), entry2('AS-20', { flow: [{ value: 'v', from: 'AS-25.복구' }] })], start2({ caller_labels: s.caller_labels }));
+  assert.equal(out.problem, undefined);
+  assert.deepEqual(out.review.checked[0].calls, [{ at: 'D1:102 DocumentPort', match: 'yes' }]);
+});
+
+test('every invalid item of every row and the missing ids are listed at once', () => {
+  const problem = pass2([entry2('AS-19', { state: [{ change: 'x', by: 'somewhere' }, { change: 'y', by: 'in the service' }, { change: 'z', by: '' }] })]).problem;
+  for (const text of ['somewhere', 'in the service', '"change":"z"', 'missing ids AS-20']) assert.ok(problem.includes(text), text);
+});

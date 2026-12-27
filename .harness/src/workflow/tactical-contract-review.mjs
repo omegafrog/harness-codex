@@ -793,14 +793,17 @@ export async function claimReviewShard({ session, executionId, snapshot, agentId
 // Returns the parsed review, or `problem` with its `reason`. Snapshot freshness is checked by the gate only.
 const AS_ID = /^AS-\d+$/;
 // A record value starts with its form and may add a short note or more names after a space or , ; / ·; none/missing stay exact words.
-const FLOW_FROM = /^(?:(?:input|step \d+|[^\s:,;]+:\d+|[A-Za-z_][\w-]*(?:[.#:][\w-]+)*(?:\(\))?)(?:[\s,;/·].*)?|none)$/u;
+// A place a record value may name: a step (optionally of a named method), a path or D<n> document line, or a design row id with an optional member.
+const PLACE = String.raw`(?:steps? (?:[\p{L}_][\p{L}\p{N}_]* )?\d+(?:-\d+)?|[^\s:,;]+:\d+(?:-\d+)?|[A-Z]{1,5}-\d+(?:\.[\p{L}\p{N}_]+)*(?:\(\))?)`;
+const TAIL = String.raw`(?:[\s,;/·].*)?`;
+const FLOW_FROM = new RegExp(String.raw`^(?:(?:input|${PLACE}|[\p{L}_][\p{L}\p{N}_-]*(?:[.#:][\p{L}\p{N}_-]+)*(?:\(\))?)${TAIL}|none)$`, 'u');
 const idsIn = (text) => String(text || '').match(/\b[A-Z]{2,}-\d+\b/g) || [];
 const tagged = (finding, tag) => String(finding?.summary || '').trimStart().startsWith(`[${tag}]`);
 const flowNone = (entry) => Array.isArray(entry?.flow) && entry.flow.some((item) => item?.from === 'none');
 const procLevel = (start) => start.checked_procedures === 2 ? 2 : start.checked_procedures === true ? 1 : 0;
 // Model and method names may be written in the project's language, with spaces in the model name (RuntimeTurn.근거판정기록,
 // 평가 자료.원문대조승인), so Model.method takes any letters and a model of up to four words.
-const BY = /^(?:(?:step \d+|[^\s:,;]+:\d+|[\p{L}_][\p{L}\p{N}_]*(?: [\p{L}\p{N}_]+){0,3}(?:\.[\p{L}\p{N}_]+)+)(?:[\s,;/·].*)?|none)$/u;
+const BY = new RegExp(String.raw`^(?:(?:${PLACE}|[\p{L}_][\p{L}\p{N}_]*(?: [\p{L}\p{N}_]+){0,3}(?:\.[\p{L}\p{N}_]+)+(?:\(\))?)${TAIL}|none)$`, 'u');
 const FOUND = /^(?:(?:new|[^\s:,;]+:\d+)(?:[\s,;/·].*)?|missing)$/u;
 const hasVal = (entry, field, key, bad) => Array.isArray(entry?.[field]) && entry[field].some((item) => typeof item?.[key] === 'string' && bad(item[key]));
 const stateNone = (entry) => hasVal(entry, 'state', 'by', (v) => v === 'none');
@@ -837,8 +840,8 @@ function procedureProblem(review, start) {
       add((() => {
         const flow = entry.flow;
         if (!Array.isArray(flow) || !flow.length) return `${entry.id} needs a non-empty flow: [{value, from}] listing every value its steps use or return and where it is produced (C-FLOW).`;
-        const badItem = flow.find((item) => !item || Object.keys(item).sort().join(',') !== 'from,value' || typeof item.value !== 'string' || !item.value.trim() || typeof item.from !== 'string' || !FLOW_FROM.test(item.from));
-        if (badItem) return `${entry.id} has an invalid flow item ${JSON.stringify(badItem)}; from is "input", "step <n>", "<path>:<line>", a named provider such as "SessionRepository.find", or "none".`;
+        const badItems = flow.filter((item) => !item || Object.keys(item).sort().join(',') !== 'from,value' || typeof item.value !== 'string' || !item.value.trim() || typeof item.from !== 'string' || !FLOW_FROM.test(item.from));
+        if (badItems.length) return badItems.map((item) => `${entry.id} has an invalid flow item ${JSON.stringify(item)}; from is "input", "step <n>", "<path>:<line>", a named provider such as "SessionRepository.find", or "none".`).join('\n');
         if (flowNone(entry)) {
           if (entry.result === 'ok') return `${entry.id} is marked ok but a flow value has from "none"; mark it gap with a blocking "[C-FLOW]" finding naming ${entry.id}.`;
           if (!blocking('C-FLOW', entry.id)) return `${entry.id} has a flow value from "none" but no blocking finding whose summary starts "[C-FLOW]" and names ${entry.id}.`;
@@ -850,8 +853,8 @@ function procedureProblem(review, start) {
       const list = (field, keys, ok, hint, tag, isNone, needed) => {
         const arr = entry[field];
         if (!Array.isArray(arr)) return needed ? `${entry.id} needs ${field}: [{${keys.join(', ')}}] (${tag}); ${hint}.` : null;
-        const badItem = arr.find((item) => !item || Object.keys(item).sort().join(',') !== [...keys].sort().join(',') || keys.some((k) => typeof item[k] !== 'string' || !item[k].trim()) || !ok(item));
-        if (badItem) return `${entry.id} has an invalid ${field} item ${JSON.stringify(badItem)}; ${hint}.`;
+        const badItems = arr.filter((item) => !item || Object.keys(item).sort().join(',') !== [...keys].sort().join(',') || keys.some((k) => typeof item[k] !== 'string' || !item[k].trim()) || !ok(item));
+        if (badItems.length) return badItems.map((item) => `${entry.id} has an invalid ${field} item ${JSON.stringify(item)}; ${hint}.`).join('\n');
         if (isNone(entry)) {
           if (entry.result === 'ok') return `${entry.id} is marked ok but a ${field} item records "none"/"missing"; mark it gap with a blocking "[${tag}]" finding naming ${entry.id}.`;
           if (!blocking(tag, entry.id)) return `${entry.id} has a ${field} item recorded "none"/"missing" but no blocking finding whose summary starts "[${tag}]" and names ${entry.id}.`;
@@ -867,11 +870,21 @@ function procedureProblem(review, start) {
       const calls = entry.calls;
       if (!Array.isArray(calls)) add(`${entry.id} needs calls: [{at, match}] covering ${want.join(', ')} (C-CALL).`);
       else {
-        const bad = calls.find((item) => !item || Object.keys(item).sort().join(',') !== 'at,match' || typeof item.at !== 'string' || typeof item.match !== 'string' || !(item.match === 'yes' || /^(?:no|n\/a): \S/.test(item.match)));
+        // Name each wanted caller by its label: a bare "D<n>:<line>" means that label, and a note after "yes" changes nothing.
+        for (const item of calls) {
+          if (typeof item?.match === 'string' && /^yes\s*(?:$|[:;,.(—-])/.test(item.match)) item.match = 'yes';
+          if (typeof item?.at !== 'string' || want.includes(item.at)) continue;
+          const ref = item.at.trim().match(/^D\d+:\d+/)?.[0];
+          const named = ref ? want.filter((label) => label.split(' ')[0] === ref) : [];
+          if (named.length === 1) item.at = named[0];
+        }
+        const valid = (item) => item && Object.keys(item).sort().join(',') === 'at,match' && typeof item.at === 'string' && typeof item.match === 'string' && (item.match === 'yes' || /^(?:no|n\/a): \S/.test(item.match));
+        // A malformed item that stands for no wanted caller and reports no difference covers nothing and blocks nothing.
+        const bad = calls.filter((item) => !valid(item) && (want.includes(item?.at) || String(item?.match).startsWith('no')));
         const missing = want.filter((label) => !calls.some((item) => item?.at === label));
-        if (bad) add(`${entry.id} has an invalid calls item ${JSON.stringify(bad)}; match is "yes", "no: <what differs>" or "n/a: <why that line is not a call of this id>".`);
-        else if (missing.length) add(`${entry.id} calls do not cover ${missing.join(', ')}.`);
-        else if (callsNo(entry)) {
+        for (const item of bad) add(`${entry.id} has an invalid calls item ${JSON.stringify(item)}; match is "yes", "no: <what differs>" or "n/a: <why that line is not a call of this id>".`);
+        if (missing.length) add(`${entry.id} calls do not cover ${missing.join(', ')}.`);
+        if (!bad.length && !missing.length && callsNo(entry)) {
           if (entry.result === 'ok') add(`${entry.id} is marked ok but a call has match "no"; mark it gap with a blocking "[C-CALL]" finding naming ${entry.id}.`);
           else if (!blocking('C-CALL', entry.id)) add(`${entry.id} has a call with match "no" but no blocking finding whose summary starts "[C-CALL]" and names ${entry.id}.`);
         }
@@ -1009,11 +1022,11 @@ function ledgerProblem(review, start) {
     if (problem) invalid.push(problem);
     else byId.set(entry.id, entry.result);
   }
-  if (invalid.length) return `invalid checked entries: ${invalid.join(' ')}`;
   const procedure = procLevel(start) ? procedureProblem(review, start) : null;
-  if (procedure) return procedure;
-  const missing = required.filter((id) => !byId.has(id));
-  if (missing.length) return `missing ids ${missing.join(', ')}.`;
+  const listed = new Set(review.checked.map((entry) => entry?.id));
+  const missing = required.filter((id) => !listed.has(id));
+  const all = [invalid.length ? `invalid checked entries: ${invalid.join(' ')}` : '', procedure, missing.length ? `missing ids ${missing.join(', ')}.` : ''].filter(Boolean);
+  if (all.length) return all.join('\n');
   const gaps = [...byId.values()].includes('gap');
   const unverified = [...byId.values()].includes('unverified');
   if (review.verdict === 'pass' && gaps) return 'verdict pass while an id is marked gap.';
