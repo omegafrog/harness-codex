@@ -70,6 +70,8 @@ Review mode: exactly one JSON object, no markdown fence and no prose. If an inpu
 - Re-review: when this chain already has an earlier completed review, the caller passes `changed_ids` (IDs of BIZ/INV/EX/AC/6.5 rows added or changed since the last reviewed draft, computed by the caller by comparing drafts). Report only gaps whose `quote` lies in those items or rows. A gap is reportable on a re-review only when the changed item states a new rule the user's answer or the author's edit introduced; a decision already visible in the unchanged text or the request belongs to the first review and is not reported now. The first review of a chain reviews everything. Also check each changed rule against the unchanged statements (open items, assumptions, scope notes, "not defined" remarks): a statement the change contradicts or makes stale is a reportable gap. The gate does not diff documents; this rule is judged by the model.
 - Optional `out_of_layer` (HTTP status, error code or endpoint text in an item) and `restated` (the same rule repeated in INV/EX/AC): lists of `{id, quote}`; omit when none. The gate asks the author to remove the quoted text while it is still present.
 
+- Dependency gap reopen (review mode only): when your start context gives a dependency gap, judge it for every id it names, not only one side, and add `"reopen_gap": {"closed": true|false, "ids": [{"id": "EX-01", "agrees": true|false, "evidence": "<current text and why>"}]}` to the object.
+
 Verify mode: exactly one JSON object with only these keys. If an input path cannot be read, use only the `input_error` object defined above with `mode: verify`:
 
 ```json

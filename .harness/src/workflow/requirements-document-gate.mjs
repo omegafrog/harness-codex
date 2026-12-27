@@ -13,6 +13,7 @@ import { REQUIREMENTS_STAGES, WORKTREE_STAGE, isCurrentStage, canonicalStageId, 
 import { specArtifactPath } from './worktrees.mjs';
 import { REQUIREMENTS_RENDER_COMMAND, bizHandEdits, bizMarkdownMismatch, renderRequirementsMarkdown } from './requirements-json.mjs';
 import { recordFormatNotes } from './format-notes.mjs';
+import { readSkillSessionJson } from './stage-runtime.mjs';
 
 const BIZ_HEADING = /^###[ \t]+(BIZ-\d+)\b/;
 const FIELD = /^- ([^:：\n]+?)\s*[:：]/;
@@ -514,6 +515,37 @@ export async function reviewerStopExtras({ root, executionId }) {
   } catch { return {}; }
 }
 const validId = (id) => typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(id);
+// The dependency gap this requirements execution was reopened for, with the rule ids it names; null when it is not a gap reopen.
+export async function reopenGap({ root, executionId }) {
+  try {
+    const { input } = await findExecutionInput(root, executionId);
+    const ref = (input.input_refs || []).filter((item) => item?.kind === 'dependency_gap_result').at(-1);
+    if (!ref) return null;
+    const directory = ref.base === 'control_session' ? input.context?.control_session_directory || input.session_directory : input.session_directory;
+    const blocked = await readSkillSessionJson({ root, session_directory: directory, path: ref.path });
+    const text = (blocked?.result ?? blocked)?.dependency_gap;
+    if (typeof text !== 'string' || !text.trim()) return null;
+    const ids = [...new Set(text.match(/\b(?:BIZ|INV|EX|AC|SC)-\d+\b/g) ?? [])];
+    return ids.length ? { text: text.trim(), ids } : null;
+  } catch { return null; }
+}
+
+export function reopenGapContext({ text, ids }) {
+  return [`This requirements run was reopened by a dependency gap. Gap text (verbatim):\n${text}`,
+    `Ids it names: ${ids.join(', ')}.`,
+    'In review mode, read the current text of each named id in requirements.md and judge whether the gap is closed: every named rule agrees with the others for the case the gap describes. A gap closed on one side only (one rule changed, another named rule still contradicting it) is a blocking finding.',
+    'Add to your JSON answer: "reopen_gap": {"closed": true|false, "ids": [{"id": "<named id>", "agrees": true|false, "evidence": "<current text of that id and why>"}]}.'].join('\n');
+}
+
+// Why the latest review does not show the reopen gap closed for every named id; null when it does.
+function reopenGapProblem(gap, review) {
+  const judged = review?.reopen_gap;
+  if (!judged || typeof judged !== 'object') return 'returned no "reopen_gap" judgement';
+  const listed = Array.isArray(judged.ids) ? judged.ids : [];
+  const open = gap.ids.filter((id) => !listed.some((entry) => entry?.id === id && entry.agrees === true));
+  return judged.closed === true && !open.length ? null : `did not judge the gap closed${open.length ? ` (not agreeing: ${open.join(', ')})` : ''}`;
+}
+
 async function stageExecutionIds(root, executionId) {
   let order = [], provider = null;
   for (const name of ['workflow.json', 'state.json']) {
@@ -672,7 +704,8 @@ async function gapReviewEvidenceRun({ root, executionId, requirements, planSetId
   // The current execution's own record is left out: a later review of the same execution (a follow-up) must still be applied in full.
   const acceptedRecord = await newestAccepted(root, ids.filter((id) => id !== executionId));
   const allBiz = Object.keys(finalFingerprints.biz);
-  if (!chainMains.length && acceptedRecord && allBiz.every((biz) => unchangedSinceAccepted(acceptedRecord, finalFingerprints, biz))) {
+  const gapReopen = await reopenGap({ root, executionId });
+  if (!gapReopen && !chainMains.length && acceptedRecord && allBiz.every((biz) => unchangedSinceAccepted(acceptedRecord, finalFingerprints, biz))) {
     // Nothing changed since the last accepted document: no new review is owed in this chain.
     sink.accepted = { fingerprints: finalFingerprints, biz: Object.fromEntries(allBiz.map((biz) => [biz, acceptedRecord.biz[biz]])) };
     return [];
@@ -692,6 +725,8 @@ async function gapReviewEvidenceRun({ root, executionId, requirements, planSetId
   const gapRows = start < 0 ? [] : parseTables(lines.slice(start + 1, end < 0 ? lines.length : end).join('\n')).filter((table) => isGapTable(table) || isLegacyGapTable(table)).flatMap((table) => table.rows);
   const shown = decisionRows(requirements);
   const errors = [];
+  const unclosed = gapReopen && reopenGapProblem(gapReopen, review);
+  if (unclosed) errors.push(...error(`This requirements run was reopened by a dependency gap and the last ${GAP_REVIEWER} ${unclosed}. Make the rules the gap names (${gapReopen.ids.join(', ')}) agree for the case it describes, then start a fresh ${GAP_REVIEWER}. Gap: ${gapReopen.text}`));
   // Each BIZ is judged by the latest review of the chain unless an earlier review recorded the same content fingerprint for it.
   const fingerprints = finalFingerprints;
   const supplier = new Map();
@@ -888,7 +923,7 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
     committed = shown.status === 0 ? shown.stdout : null;
   }
   const unchanged = committed !== null && committed === requirements.text;
-  const reviewed = complete && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) && verdict.ok && !unchanged && !gapReviewExempt(requirements.text, analysis.text);
+  const reviewed = complete && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) && verdict.ok && (!unchanged || await reopenGap({ root, executionId: input.execution_id })) && !gapReviewExempt(requirements.text, analysis.text);
   const detail = reviewed ? await gapReviewEvidenceDetail({ root, executionId: input.execution_id, requirements: requirements.text, planSetId, draftExecutionId }) : { errors: [], accepted: null };
   const evidence = detail.errors;
   // The gate passes: remember the final document's fingerprints and the review items of each BIZ for later reuse.

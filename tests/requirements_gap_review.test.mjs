@@ -4,8 +4,10 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { answersFingerprint, checkRequirementsDocument, evaluateRequirementsDocumentGate } from '../.harness/src/workflow/requirements-document-gate.mjs';
+import { join, resolve } from 'node:path';
+import { answersFingerprint, checkRequirementsDocument, evaluateRequirementsDocumentGate, gapReviewEvidenceErrors } from '../.harness/src/workflow/requirements-document-gate.mjs';
+import { findExecutionInput } from '../.harness/src/workflow/execution-input.mjs';
+import { resolveSkillSession } from '../.harness/src/workflow/stage-runtime.mjs';
 import { finishNext } from '../.harness/src/workflow/stage-cli.mjs';
 import { STAGE_REFERENCES, MAX_INLINED_REFERENCE_BYTES, referenceBlocks } from '../.harness/src/workflow/stage-references.mjs';
 import { SOLO_STAGE_SKILLS } from '../.harness/src/workflow/stage-runtime.mjs';
@@ -424,4 +426,49 @@ test('gap-rows helper writes exactly the non-미정 6.5 keys the gate matches', 
     assert.deepEqual(written, expected);
     assert.equal(JSON.parse(run.stdout).count, expected.length);
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('dependency gap reopen: the reviewer is told the gap and its ids, and completion needs every named id judged agreeing', async (t) => {
+  const flow = await consumerWorkflow(t, '게시글 삭제 기능을 추가해줘');
+  const { workspace, specPath, runStage } = flow;
+  const analysis = specPath('stakeholder-analysis.md');
+  const requirements = specPath('requirements.md');
+  await runStage('discover', { files: { [analysis]: '# Stakeholder 분석\n\n- 판정: 생략\n- 근거: 기존 업무 안의 변경\n' }, artifacts: [{ path: analysis, kind: 'stakeholder_analysis' }], summary: '생략 판정' });
+  const begun = await flow.beginStage('requirements');
+  const executionId = begun.prepared.input.execution_id;
+  await mkdir(join(workspace, '.io/runtime/claude-dispatch'), { recursive: true, mode: 0o700 });
+  const statePath = join(workspace, '.io/runtime/orchestrator/state.json');
+  const state = JSON.parse(await readFile(statePath, 'utf8'));
+  state.orchestrator_provider = 'claude-code';
+  await writeFile(statePath, JSON.stringify(state));
+  const found = await findExecutionInput(workspace, executionId);
+  const start = (id) => {
+    const result = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-agent-event.mjs')], { cwd: workspace, encoding: 'utf8', input: JSON.stringify({ hook_event_name: 'SubagentStart', session_id: state.orchestrator_session_id, cwd: workspace, agent_id: id, agent_type: 'requirements_gap_reviewer' }) });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  assert.doesNotMatch(start('plain'), /dependency gap|reopen_gap/, 'not a reopen: nothing added');
+
+  const gapText = 'EX-52 keeps the previous version, but AC-83 says it is not searchable';
+  const session = await resolveSkillSession(workspace, found.input.session_directory);
+  await mkdir(resolve(workspace, session, 'gap'), { recursive: true });
+  await writeFile(resolve(workspace, session, 'gap/result.json'), JSON.stringify({ status: 'blocked', result: { dependency_gap: gapText } }));
+  const inputPath = join(found.workspace, found.path);
+  await writeFile(inputPath, JSON.stringify({ ...found.input, input_refs: [...found.input.input_refs, { kind: 'dependency_gap_result', base: 'session', path: 'gap/result.json' }] }));
+  const context = start('reopened');
+  assert.ok(context.includes(gapText));
+  assert.match(context, /Ids it names: EX-52, AC-83\./);
+
+  await mkdir(join(workspace, requirements, '..'), { recursive: true });
+  await writeFile(join(workspace, analysis), '# Stakeholder 분석\n\n- 판정: 실행\n');
+  await writeFile(join(workspace, requirements), doc(NONE));
+  const judge = async (reopen_gap) => {
+    await writeFile(join(workspace, '.io/runtime/executions', executionId, 'subagents.jsonl'), `${[{ event: 'SubagentStart', agent_id: 'r', agent_type: 'requirements_gap_reviewer' }, { event: 'SubagentStop', agent_id: 'r', agent_type: 'requirements_gap_reviewer', result: JSON.stringify(output(reopen_gap ? { reopen_gap } : {})) }].map((event) => JSON.stringify(event)).join('\n')}\n`);
+    return (await gapReviewEvidenceErrors({ root: workspace, executionId, requirements: doc(NONE), planSetId: state.plan_set_id })).filter(({ message }) => /reopened by a dependency gap/.test(message));
+  };
+  const ids = (ac) => [{ id: 'EX-52', agrees: true, evidence: 'x' }, { id: 'AC-83', agrees: ac, evidence: 'y' }];
+  assert.match((await judge())[0].message, /no "reopen_gap" judgement[\s\S]*start a fresh requirements_gap_reviewer/);
+  assert.match((await judge({ closed: false, ids: ids(false) }))[0].message, /not agreeing: AC-83/);
+  assert.equal((await judge({ closed: true, ids: ids(true).slice(0, 1) })).length, 1, 'a named id left out is not closed');
+  assert.deepEqual(await judge({ closed: true, ids: ids(true) }), []);
 });

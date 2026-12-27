@@ -369,6 +369,11 @@ try {
     try {
       const assigned = await assignHelperResult({ session, executionId, agentId: event.agent_id, agentType: event.agent_type });
       record.result_path = assigned.relative;
+    if (event.agent_type === 'requirements_gap_reviewer') {
+      const { reopenGap, reopenGapContext } = await import('../../.harness/src/workflow/requirements-document-gate.mjs');
+      const gap = await reopenGap({ root: typeof event.cwd === 'string' ? event.cwd : process.cwd(), executionId });
+      if (gap) reviewerContext = [reopenGapContext(gap), reviewerContext].filter(Boolean).join('\n\n');
+    }
       reviewerContext = [reviewerContext, assigned.context].filter(Boolean).join('\n\n');
     } catch (error) { record.result_path_error = String(error?.message || error).slice(0, 300); }
   }
