@@ -183,6 +183,13 @@ test('the review records move to requirements-review.md and join back to the sam
   assert.equal(joinRequirements(split.requirements, split.review), full);
   assert.equal(splitRequirements(split.requirements, split.review).requirements, split.requirements);
 
+  const elsewhere = '# 요구사항\n\n## 1. 서브도메인 후보\n\n| SD-01 | 근거 — 출처: 요청 원문 | fixed |\n\n### 1.1 바운디드 컨텍스트\n\n| board | 수명이 일치한다. 출처: BIZ-01, CONTEXT-MAP.md | 출처 연결 |\n\n### 1.2 분류\n\n경계를 유지한다 — 출처: 요청 해석\n\n- 범위를 다룬다 — 출처: 요청 원문\n\n| 상태 | 출처 |\n';
+  const moved = splitRequirements(elsewhere);
+  assert.doesNotMatch(moved.requirements, /출처:/);
+  assert.match(moved.requirements, /\| 출처 연결 \|[\s\S]*\| 상태 \| 출처 \|/);
+  assert.equal(joinRequirements(moved.requirements, moved.review), elsewhere);
+  assert.deepEqual(splitRequirements(moved.requirements, moved.review), moved);
+
   const root = await mkdtemp(join(tmpdir(), 'review-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'docs/specs/ps-1'), { recursive: true });

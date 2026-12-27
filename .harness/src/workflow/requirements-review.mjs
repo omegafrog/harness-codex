@@ -14,7 +14,9 @@ const MOVED = [
   ['66', /^###[ \t]+6\.6(?!\d)/, /^(?:###[ \t]+6\.(?:[7-9]|\d{2})|##[ \t]+(?:[7-9]|\d{2})\.)/],
   ['7', /^##[ \t]+7\.[ \t]*출처 기록\s*$/, /^##[ \t]+(?:[89]|\d{2})\./],
 ];
-const SUFFIX = /[ \t]*[—–][ \t]*출처[ \t]*[:：].*$/;
+// A suffix starts at "출처:" after a dash, or directly after a finished sentence, and runs to the end of its line or table
+// cell. "출처" used as a word of the requirement, or a "출처" table column, has neither separator and stays.
+const SUFFIX = /(?:[ \t]*[—–][ \t]*|(?<=[.。!?])[ \t]+)출처[ \t]*[:：].*$/;
 const DEFINED = /^[ \t]*(?:[-*][ \t]+|\d+[.)][ \t]+)?(?:(?:업무 규칙|예외 시나리오|완료 조건|정상 시나리오)[ \t]*[:：][ \t]*)?((?:SC|INV|EX|AC)-\d+)\b/;
 
 // Every line with its heading scope, outside code fences: visit returns the line to keep, or null to drop it.
