@@ -14,6 +14,7 @@ import { specArtifactPath } from './worktrees.mjs';
 import { REQUIREMENTS_RENDER_COMMAND, bizHandEdits, bizMarkdownMismatch, renderRequirementsMarkdown } from './requirements-json.mjs';
 import { joinRequirements, readFullRequirements, requirementsReviewPath, splitRequirements, writeSplitRequirements, REQUIREMENTS_REVIEW_DOCUMENT } from './requirements-review.mjs';
 import { recordFormatNotes } from './format-notes.mjs';
+import { requirementsFingerprint, sameFingerprint } from './requirements-approval-carry.mjs';
 import { readSkillSessionJson } from './stage-runtime.mjs';
 
 const BIZ_HEADING = /^###[ \t]+(BIZ-\d+)\b/;
@@ -498,19 +499,25 @@ export function requirementsFingerprints(requirements) {
 const NO_ID_GLOBAL = /\b(?:INV|EX|AC)-\d+\b/g;
 // The answers of a chain as a fingerprint: the same answers give the same value whatever the files' times.
 export const answersFingerprint = (answers) => sha([...answers].map(([id, answer]) => `${id}\u0000${answer}`).sort().join('\n'));
+// The joined requirements.md + requirements-review.md of the execution's draft (canonical without one); null without a plan set.
+async function currentRequirements(root, executionId) {
+  const { input } = await findExecutionInput(root, executionId);
+  let path = input.context?.requirements_draft_path;
+  if (!path) {
+    const planSetId = await planSetIdOf(input);
+    const { resolveStageDocument } = await import('./stage-documents.mjs');
+    path = planSetId ? await resolveStageDocument(root, specArtifactPath(planSetId, 'requirements.md'), executionId) : null;
+  }
+  if (!path) return null;
+  const review = await readFile(join(dirname(path), REQUIREMENTS_REVIEW_DOCUMENT), 'utf8').catch(() => null);
+  return joinRequirements(await readFile(path, 'utf8'), review);
+}
 // What the subagent hook adds to a requirements_gap_reviewer SubagentStop record: the fingerprints of the execution's current draft and
 // the chain's answers fingerprint. {} when anything cannot be computed.
 export async function reviewerStopExtras({ root, executionId }) {
   try {
-    const { input } = await findExecutionInput(root, executionId);
-    let path = input.context?.requirements_draft_path;
-    if (!path) {
-      const planSetId = await planSetIdOf(input);
-      const { resolveStageDocument } = await import('./stage-documents.mjs');
-      path = planSetId ? await resolveStageDocument(root, specArtifactPath(planSetId, 'requirements.md'), executionId) : null;
-    }
-    const review = path ? await readFile(join(dirname(path), REQUIREMENTS_REVIEW_DOCUMENT), 'utf8').catch(() => null) : null;
-    const fingerprints = path ? requirementsFingerprints(joinRequirements(await readFile(path, 'utf8'), review)) : null;
+    const requirements = await currentRequirements(root, executionId);
+    const fingerprints = requirements === null ? null : requirementsFingerprints(requirements);
     const { chainIds } = await stageExecutionIds(root, executionId);
     const answers = await chainAnswers(root, chainIds);
     return { ...(fingerprints ? { fingerprints } : {}), ...(answers.size ? { answers_fingerprint: answersFingerprint(answers) } : {}) };
@@ -659,12 +666,46 @@ async function newestAccepted(root, ids) {
   for (const id of [...ids].reverse()) {
     try {
       const record = JSON.parse(await readFile(sessionOutputPath(root, `runtime/executions/${id}/gap-review-accepted.json`, { create: false }), 'utf8'));
-      if (record?.fingerprints?.biz && typeof record.fingerprints.common === 'string') return record;
+      if (record?.fingerprints?.biz && typeof record.fingerprints.common === 'string') return { ...record, execution_id: id };
     } catch { /* absent or unreadable: try an earlier attempt */ }
   }
   return null;
 }
 const unchangedSinceAccepted = (accepted, fingerprints, biz) => Boolean(accepted && fingerprints.biz[biz] && accepted.fingerprints.common === fingerprints.common && accepted.fingerprints.biz[biz] === fingerprints.biz[biz] && accepted.biz?.[biz]);
+// Whether the last accepted review still covers this document, so that no reviewer is owed (only asked while the current chain has no
+// main review). `content_unchanged`: the whole-document fingerprint of the approval carry equals the recorded one; a record without
+// it, or user answers awaiting a verify run, never carry this way, and a dependency-gap reopen needs a recorded closed reopen_gap for
+// its ids. `biz_unchanged`: every BIZ and the common part equal the record (never under such a reopen).
+function carryBasis({ accepted, requirements, gapReopen, answered }) {
+  if (!accepted) return null;
+  if (!answered && sameFingerprint(accepted.requirements_fingerprint, requirementsFingerprint(requirements)) && (!gapReopen || !reopenGapProblem(gapReopen, accepted))) return 'content_unchanged';
+  const fingerprints = requirementsFingerprints(requirements);
+  return !gapReopen && Object.keys(fingerprints.biz).every((biz) => unchangedSinceAccepted(accepted, fingerprints, biz)) ? 'biz_unchanged' : null;
+}
+async function recordCarry(root, executionId, carried) {
+  try { await writeFile(sessionOutputPath(root, `runtime/executions/${executionId}/gap-review-carried.json`), JSON.stringify(carried)); } catch { /* a note for the reader; the gate decides again from the accepted record */ }
+}
+const carriedFrom = (accepted, basis) => ({ source_execution_id: accepted.execution_id, basis, requirements_fingerprint: accepted.requirements_fingerprint ?? null });
+// For callers that tell the worker before completion (verify): {source_execution_id, basis, requirements_fingerprint} and
+// gap-review-carried.json when no reviewer is needed for the current draft, else null. `requirements` is the joined text.
+export async function carriedGapReview({ root, executionId, requirements = null }) {
+  if (!validId(executionId)) return null;
+  try {
+    const text = requirements ?? await currentRequirements(root, executionId);
+    if (text === null) return null;
+    const { ids, chainIds } = await stageExecutionIds(root, executionId);
+    const records = [];
+    for (const id of chainIds) records.push({ id, items: await readJsonLines(sessionOutputPath(root, `runtime/executions/${id}/subagents.jsonl`, { create: false })) ?? [] });
+    if (mainReviews(records, chainIds).some(({ review }) => !isVerifyOutput(review))) return null;
+    if ((await chainAnswers(root, chainIds)).size) return null;
+    const accepted = await newestAccepted(root, ids.filter((id) => id !== executionId));
+    const basis = carryBasis({ accepted, requirements: text, gapReopen: await reopenGap({ root, executionId }), answered: false });
+    if (!basis) return null;
+    const carried = carriedFrom(accepted, basis);
+    await recordCarry(root, executionId, carried);
+    return carried;
+  } catch { return null; }
+}
 // The BIZ ids of a draft that no earlier review of the execution's stage covers with unchanged content (all of them without a usable record).
 export async function changedBizIds({ root, executionId, requirements }) {
   const all = [...new Set(decisionRows(requirements).filter((row) => row.judgment !== '미정').map((row) => row.biz))];
@@ -681,12 +722,13 @@ export async function changedBizIds({ root, executionId, requirements }) {
 export const gapReviewEvidenceErrors = async (args) => (await gapReviewEvidenceDetail(args)).errors;
 // {errors, accepted}: accepted (only without errors) is the gap-review-accepted.json content for the final document.
 export async function gapReviewEvidenceDetail(args) {
-  const sink = { accepted: null };
+  const sink = { accepted: null, carried: null };
   const errors = await gapReviewEvidenceRun(args, sink);
-  return { errors, accepted: errors.length ? null : sink.accepted };
+  return { errors, accepted: errors.length ? null : sink.accepted, carried: errors.length ? null : sink.carried };
 }
 async function gapReviewEvidenceRun({ root, executionId, requirements, planSetId = null, draftExecutionId = null }, sink) {
-  const error = (message) => [{ code: 'GAP_REVIEW_INCOMPLETE', message, owner_stage: WORKTREE_STAGE.REQUIREMENTS }];
+  // `review: missing` marks errors that mean no usable review exists yet, so callers need not read the message.
+  const error = (message, review = 'findings') => [{ code: 'GAP_REVIEW_INCOMPLETE', message, review, owner_stage: WORKTREE_STAGE.REQUIREMENTS }];
   if (!validId(executionId)) return [];
   const records = [];
   const { ids, chainIds, provider, revision } = await stageExecutionIds(root, executionId);
@@ -699,7 +741,7 @@ async function gapReviewEvidenceRun({ root, executionId, requirements, planSetId
   // No hook log at all. On Claude Code the worker itself is always recorded when the hook runs, so a missing log means the reviewer
   // cannot have been seen: refuse. Codex stays lenient only when no log exists (its hook may be untrusted or absent, which the
   // runner reports elsewhere), and so does a run whose provider is unknown.
-  if (!logged) return provider === 'claude-code' ? error(`No subagent hook log exists for this requirements-fix (provider ${provider}), so the independent ${GAP_REVIEWER} run cannot be confirmed. Run the gap review (GUIDE step 7) with Agent subagent_type ${GAP_REVIEWER}; the hook records it.`) : [];
+  if (!logged) return provider === 'claude-code' ? error(`No subagent hook log exists for this requirements-fix (provider ${provider}), so the independent ${GAP_REVIEWER} run cannot be confirmed. Run the gap review (GUIDE step 7) with Agent subagent_type ${GAP_REVIEWER}; the hook records it.`, 'missing') : [];
   const stops = mainReviews(records, chainIds);
   const paths = () => reviewerPaths({ root, executionId, ids: chainIds, planSetId, draftExecutionId });
   const mains = stops.filter(({ review }) => !isVerifyOutput(review));
@@ -709,12 +751,14 @@ async function gapReviewEvidenceRun({ root, executionId, requirements, planSetId
   const acceptedRecord = await newestAccepted(root, ids.filter((id) => id !== executionId));
   const allBiz = Object.keys(finalFingerprints.biz);
   const gapReopen = await reopenGap({ root, executionId });
-  if (!gapReopen && !chainMains.length && acceptedRecord && allBiz.every((biz) => unchangedSinceAccepted(acceptedRecord, finalFingerprints, biz))) {
+  const basis = chainMains.length ? null : carryBasis({ accepted: acceptedRecord, requirements, gapReopen, answered: (await chainAnswers(root, chainIds)).size > 0 });
+  if (basis) {
     // Nothing changed since the last accepted document: no new review is owed in this chain.
-    sink.accepted = { fingerprints: finalFingerprints, biz: Object.fromEntries(allBiz.map((biz) => [biz, acceptedRecord.biz[biz]])) };
+    sink.accepted = { fingerprints: finalFingerprints, biz: Object.fromEntries(allBiz.map((biz) => [biz, acceptedRecord.biz[biz]])), requirements_fingerprint: requirementsFingerprint(requirements), ...(acceptedRecord.reopen_gap ? { reopen_gap: acceptedRecord.reopen_gap } : {}) };
+    sink.carried = carriedFrom(acceptedRecord, basis);
     return [];
   }
-  if (!chainMains.length) return error((mains.length ? `The only recorded ${GAP_REVIEWER} runs are older than the latest reopen or revision of requirements-fix. Run the independent gap review again (GUIDE step 7).` : `The subagent hook recorded no finished ${GAP_REVIEWER} for this stage. Run the independent gap review (GUIDE step 7) once, with the exact input_path and current requirements_draft_path, before completing.`) + await paths());
+  if (!chainMains.length) return error((mains.length ? `The only recorded ${GAP_REVIEWER} runs are older than the latest reopen or revision of requirements-fix. Run the independent gap review again (GUIDE step 7).` : `The subagent hook recorded no finished ${GAP_REVIEWER} for this stage. Run the independent gap review (GUIDE step 7) once, with the exact input_path and current requirements_draft_path, before completing.`) + await paths(), 'missing');
   const { review } = chainMains.at(-1);
   const answers = await chainAnswers(root, chainIds);
   const latestGaps = review?.gaps;
@@ -810,7 +854,7 @@ async function gapReviewEvidenceRun({ root, executionId, requirements, planSetId
   sink.accepted = { fingerprints: fingerprints, biz: Object.fromEntries(allBiz.map((biz) => {
     const source = judged(biz), mine = (list) => (Array.isArray(list) ? list : []).filter((item) => own(item, biz));
     return [biz, { rows: mine(source.rows), gaps: mine(source.gaps), missing_inputs: mine(missingOf(source)) }];
-  })) };
+  })), requirements_fingerprint: requirementsFingerprint(requirements), ...(gapReopen && !unclosed ? { reopen_gap: review.reopen_gap } : {}) };
   // After the user's answers were applied the same reviewer must have verified them once (mode verify): text attributed to an answer the
   // answer does not say, and statements that cannot both hold. The run must carry the fingerprint of the chain's current answers, and each finding must be fixed.
   if (answers.size) {
@@ -939,6 +983,7 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
   const detail = reviewed ? await gapReviewEvidenceDetail({ root, executionId: input.execution_id, requirements: requirements.text, planSetId, draftExecutionId }) : { errors: [], accepted: null };
   const evidence = detail.errors;
   // The gate passes: remember the final document's fingerprints and the review items of each BIZ for later reuse.
+  if (detail.carried && verdict.ok) await recordCarry(root, input.execution_id, detail.carried);
   if (detail.accepted && verdict.ok) {
     try { await writeFile(sessionOutputPath(root, `runtime/executions/${input.execution_id}/gap-review-accepted.json`), JSON.stringify(detail.accepted)); } catch { /* reuse is an optimization */ }
   }

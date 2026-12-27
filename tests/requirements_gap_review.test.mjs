@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { answersFingerprint, checkRequirementsDocument, evaluateRequirementsDocumentGate, gapReviewEvidenceErrors } from '../.harness/src/workflow/requirements-document-gate.mjs';
+import { answersFingerprint, carriedGapReview, checkRequirementsDocument, evaluateRequirementsDocumentGate, gapReviewEvidenceErrors } from '../.harness/src/workflow/requirements-document-gate.mjs';
 import { findExecutionInput } from '../.harness/src/workflow/execution-input.mjs';
 import { resolveSkillSession } from '../.harness/src/workflow/stage-runtime.mjs';
 import { finishNext } from '../.harness/src/workflow/stage-cli.mjs';
@@ -504,4 +504,49 @@ test('draft and verify run through the native wrapper in one call each and never
   const declared = JSON.parse(wrapped('verify', '--no-domain-change').stdout);
   assert.equal(declared.domain_sync_proposal.present, true);
   assert.deepEqual(JSON.parse(await readFile(declared.domain_sync_proposal.path, 'utf8')), { schema_version: 1, links: {}, changes: [] });
+
+  const executionDirectory = join(declared.domain_sync_proposal.path, '..');
+  const records = () => Promise.all(['gap-review-accepted.json', 'format-notes.jsonl'].map((name) => readFile(join(executionDirectory, name), 'utf8').catch(() => null)));
+  const before = await records();
+  const finalRun = wrapped('verify', '--final');
+  const final = JSON.parse(finalRun.stdout);
+  assert.equal(final.ready, false, finalRun.stderr);
+  assert.equal(finalRun.status, 1);
+  assert.equal(final.gap_review.status, 'missing');
+  assert.equal(final.gap_review.carry, null);
+  assert.ok(final.errors.length > 0);
+  assert.ok(final.receive_command.includes(`receive --execution-id ${id} --agent-id '${agent}'`));
+  assert.deepEqual(await records(), before);
+});
+
+test('an accepted gap review carries to a later run whose content fingerprint is equal, without a new reviewer', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'gap-review-carry-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const write = async (path, text) => { await mkdir(join(root, path, '..'), { recursive: true }); await writeFile(join(root, path), text); };
+  const saved = async (id, name) => JSON.parse(await readFile(join(root, `.io/runtime/executions/${id}/${name}`), 'utf8'));
+  const gate = (id) => evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements', execution_id: id, context: { plan_set_id: 'community' } }, envelope: { status: 'completed', code: 'OK' } });
+  await write('.io/runtime/orchestrator/state.json', JSON.stringify({ orchestrator_provider: 'codex', stages: { requirements: { execution_id: 'rf-2', attempts: [{ execution_id: 'rf-1' }] } } }));
+  const input = (id, context) => write(`.io/community/requirements/${id}/input.json`, JSON.stringify({ schema_version: 1, execution_id: id, skill: 'requirements', context: { stage_id: 'requirements', plan_set_id: 'community', ...context } }));
+  await input('rf-1', {});
+  await input('rf-2', { user_revision: true });
+  await write('docs/specs/community/requirements.md', doc(NONE));
+  await write('.io/runtime/executions/rf-1/subagents.jsonl', `${JSON.stringify({ event: 'SubagentStop', agent_id: 'r', agent_type: 'requirements_gap_reviewer', result: JSON.stringify(output()) })}\n`);
+  assert.equal((await gate('rf-1')).ok, true);
+  const accepted = await saved('rf-1', 'gap-review-accepted.json');
+  assert.match(accepted.requirements_fingerprint.digest, /^[0-9a-f]{64}$/);
+  const carry = () => carriedGapReview({ root, executionId: 'rf-2', requirements: doc(NONE) });
+  const record = (value) => write('.io/runtime/executions/rf-1/gap-review-accepted.json', JSON.stringify(value));
+  // Only the whole-document fingerprint can carry here: the per-BIZ ones are made to differ.
+  const stale = { ...accepted, fingerprints: { ...accepted.fingerprints, common: 'x' } };
+  await record(stale);
+  assert.deepEqual(await carry(), { source_execution_id: 'rf-1', basis: 'content_unchanged', requirements_fingerprint: accepted.requirements_fingerprint });
+  assert.equal((await saved('rf-2', 'gap-review-carried.json')).source_execution_id, 'rf-1');
+  assert.equal((await gate('rf-2')).ok, true, 'the gate owes no new review');
+  assert.equal(await carriedGapReview({ root, executionId: 'rf-2', requirements: `${doc(NONE)}\n추가 문장\n` }), null, 'changed content');
+  const { requirements_fingerprint: omitted, ...older } = stale;
+  await record(older);
+  assert.equal(await carry(), null, 'an older record has no document fingerprint');
+  await record(stale);
+  await write('.io/runtime/executions/rf-2/answers.json', JSON.stringify([{ question_id: 'rf-2:1', answer: '예' }]));
+  assert.equal(await carry(), null, 'user answers need the verify run');
 });

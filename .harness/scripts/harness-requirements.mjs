@@ -3,19 +3,27 @@
 // Usage: node .harness/scripts/harness-requirements.mjs render --plan-set-id <id> [--root <dir>]
 //        node .harness/scripts/harness-requirements.mjs gap-rows --draft <requirements.md> --out <json path> [--execution-id <id> --root <dir>]
 //        node .harness/scripts/harness-requirements.mjs draft --execution-id <id> [--root <dir>]
-//        node .harness/scripts/harness-requirements.mjs verify --execution-id <id> [--no-domain-change] [--root <dir>]
+//        node .harness/scripts/harness-requirements.mjs verify --execution-id <id> [--no-domain-change] [--final] [--root <dir>]
 // draft creates the execution's requirements draft from the previous draft or the canonical files (never overwrites).
 // verify renders that draft, writes the gap review rows and runs the requirements-fix and bounded-context checks in one call.
+// --final also runs the requirements gates that receive/finish run (without keeping their records) and says whether they pass.
 import { migrateRequirementsJson, renderRequirementsMarkdown, requirementsJsonPath } from '../src/workflow/requirements-json.mjs';
 
-import { copyFileSync, existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { joinRequirements, REQUIREMENTS_REVIEW_DOCUMENT, requirementsReviewPath } from '../src/workflow/requirements-review.mjs';
-import { changedBizIds, gapReviewRows } from '../src/workflow/requirements-document-gate.mjs';
+import * as documentGate from '../src/workflow/requirements-document-gate.mjs';
+import { evaluateStakeholderAnalysisGate } from '../src/workflow/stakeholder-analysis-gate.mjs';
+import { FORMAT_NOTES_FILE } from '../src/workflow/format-notes.mjs';
+import { sessionOutputPath, stageExecutionPaths } from '../src/workflow/session-output.mjs';
+import { nativeReceiveCommand } from '../src/workflow/stage-cli.mjs';
+import { readSkillSessionJson } from '../src/workflow/stage-runtime.mjs';
 import { findExecutionInput } from '../src/workflow/execution-input.mjs';
 import { documentDraftRoot } from '../src/workflow/stage-documents.mjs';
 import { cliContext } from '../src/workflow/cli-context.mjs';
 import { sectionErrors } from './harness-check.mjs';
+
+const { changedBizIds, gapReviewRows } = documentGate;
 
 const [command, ...rest] = process.argv.slice(2);
 const option = (name) => { const index = rest.indexOf(`--${name}`); return index >= 0 ? rest[index + 1] : undefined; };
@@ -55,7 +63,56 @@ function createDraft(root, input, executionId) {
   return { planSetId, root: draftRoot, created, paths: { requirements_md: join(draftRoot, markdown), requirements_json: existsSync(join(draftRoot, json)) ? join(draftRoot, json) : null } };
 }
 
-async function verify({ root, input, executionId, draft, noDomainChange }) {
+// The gates record accepted gap reviews and format notes; a check before submission must leave both as they were.
+async function withoutGateRecords(root, executionId, run) {
+  const files = [
+    sessionOutputPath(root, `runtime/executions/${executionId}/gap-review-accepted.json`, { create: false }),
+    sessionOutputPath(root, `runtime/executions/${executionId}/gap-review-carried.json`, { create: false }),
+    join(stageExecutionPaths(root, executionId, { create: false }).directory, FORMAT_NOTES_FILE),
+  ].map((path) => ({ path, before: existsSync(path) ? readFileSync(path) : null }));
+  try { return await run(); } finally {
+    for (const { path, before } of files) {
+      if (before !== null) writeFileSync(path, before);
+      else rmSync(path, { force: true });
+    }
+  }
+}
+
+async function receiveCommand(root, input, executionId) {
+  try {
+    const session_directory = input.context?.control_session_directory || input.session_directory;
+    const document = await readSkillSessionJson({ root, session_directory, path: input.context?.workflow_ref ? 'runtime/orchestrator/workflow.json' : 'runtime/orchestrator/state.json' });
+    const stage = (document.state || document).stages?.[input.context?.stage_id || input.skill];
+    return stage?.execution_id === executionId && stage.native_agent_id ? nativeReceiveCommand(executionId, stage.native_agent_id) : null;
+  } catch { return null; }
+}
+
+async function submissionReport({ root, input, executionId, draft }) {
+  const { planSetId } = draft;
+  const review = join(draft.root, requirementsReviewPath(planSetId));
+  const requirements = joinRequirements(readFileSync(draft.paths.requirements_md, 'utf8'), existsSync(review) ? readFileSync(review, 'utf8') : null);
+  const gateInput = { ...input, context: { ...input.context, plan_set_id: planSetId } };
+  const args = { root, input: gateInput, envelope: { status: 'completed', code: 'OK' }, draftExecutionId: executionId };
+  return withoutGateRecords(root, executionId, async () => {
+    const { errors: evidence, accepted, carried } = await documentGate.gapReviewEvidenceDetail({ root, executionId, requirements, planSetId, draftExecutionId: executionId });
+    const carry = carried ?? await documentGate.carriedGapReview?.({ root, executionId, requirements }) ?? null;
+    const errors = [];
+    for (const evaluate of [evaluateStakeholderAnalysisGate, documentGate.evaluateRequirementsDocumentGate]) {
+      const verdict = await evaluate(args);
+      if (verdict && !verdict.ok) errors.push(...verdict.errors);
+    }
+    const owed = errors.some(({ code }) => code === 'GAP_REVIEW_INCOMPLETE');
+    const status = carry ? 'carried'
+      // No errors and no accepted record: no hook log to judge (the gate is lenient there), so no review is confirmed.
+      : !evidence.length ? (accepted ? 'accepted' : 'missing')
+      : evidence.some((item) => item.review === 'missing') ? 'missing'
+      : 'findings_open';
+    // Evidence the gate did not ask for (unchanged document, or other errors come first) is still reported as the review status.
+    return { gap_review: { status, carry, required_by_gate: owed, open: evidence.map(({ message }) => message) }, errors };
+  });
+}
+
+async function verify({ root, input, executionId, draft, noDomainChange, final }) {
   const { planSetId } = draft;
   const checks = {};
   let renderedChanged = false;
@@ -77,8 +134,18 @@ async function verify({ root, input, executionId, draft, noDomainChange }) {
     failed.length ? `Fix the errors of ${failed.join(', ')} in the draft (BIZ fields in requirements.json) and run verify again. bounded-context errors are expected until that section is written.` : 'Checks pass. Run the gap review with rows_path = gap_rows.out unless a review already covers these rows.',
     ...(present ? [] : [`${proposal} is missing and bounded-context completion needs it: write it, or if no common definition changes run verify with --no-domain-change.`]),
   ].join(' ');
-  console.log(JSON.stringify({ command: 'verify', draft: draft.paths, rendered_changed: renderedChanged, gap_rows: { count: gapRows.count, out: gapRows.out }, checks, domain_sync_proposal: { path: proposal, present }, next }));
-  return failed.length ? 1 : 0;
+  const report = { command: 'verify', draft: draft.paths, rendered_changed: renderedChanged, gap_rows: { count: gapRows.count, out: gapRows.out }, checks, domain_sync_proposal: { path: proposal, present }, next };
+  if (!final) {
+    console.log(JSON.stringify(report));
+    return failed.length ? 1 : 0;
+  }
+  const submission = await submissionReport({ root, input, executionId, draft });
+  const ready = !failed.length && present && !submission.errors.length;
+  const receive = await receiveCommand(root, input, executionId);
+  console.log(JSON.stringify({ ...report, gap_review: submission.gap_review, ready, errors: submission.errors, receive_command: receive,
+    next: ready ? 'The requirements gates pass: write the stage output and submit it; receive_command is what receives it.'
+      : `Not ready: fix errors${failed.length ? `, the errors of ${failed.join(', ')}` : ''}${present ? '' : ', the missing domain-sync-proposal.json'} and run verify --final again.` }));
+  return ready ? 0 : 1;
 }
 if (command === 'gap-rows') {
   const draft = option('draft'); const out = option('out');
@@ -94,11 +161,11 @@ if (command === 'draft' || command === 'verify') {
     const { input } = await findExecutionInput(root, executionId);
     const draft = createDraft(root, input, executionId);
     if (command === 'draft') { console.log(JSON.stringify({ command, draft: draft.paths, created: draft.created })); process.exit(0); }
-    process.exit(await verify({ root, input, executionId, draft, noDomainChange: rest.includes('--no-domain-change') }));
+    process.exit(await verify({ root, input, executionId, draft, noDomainChange: rest.includes('--no-domain-change'), final: rest.includes('--final') }));
   } catch (error) { console.error(JSON.stringify({ command, error: error.message })); process.exit(2); }
 }
 if (command !== 'render' || !planSetId) {
-  console.error('Usage: node .harness/scripts/harness-requirements.mjs render --plan-set-id <id> [--root <dir>]\n       node .harness/scripts/harness-requirements.mjs gap-rows --draft <requirements.md> --out <json path>\n       node .harness/scripts/harness-requirements.mjs draft|verify --execution-id <id> [--root <dir>]');
+  console.error('Usage: node .harness/scripts/harness-requirements.mjs render --plan-set-id <id> [--root <dir>]\n       node .harness/scripts/harness-requirements.mjs gap-rows --draft <requirements.md> --out <json path>\n       node .harness/scripts/harness-requirements.mjs draft|verify --execution-id <id> [--final] [--root <dir>]');
   process.exit(2);
 }
 const result = renderRequirementsMarkdown(option('root') ?? process.cwd(), planSetId);
