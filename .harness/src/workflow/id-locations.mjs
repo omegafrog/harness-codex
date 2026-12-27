@@ -15,6 +15,15 @@ function headings(lines) {
   return out;
 }
 
+// Every heading outside code fences with the line range of its section (up to the next heading of the same or a higher level).
+export function headingRanges(text) {
+  const lines = String(text ?? '').replace(/\n$/, '').split('\n'), hs = headings(lines);
+  return hs.map((h, k) => {
+    const next = hs.slice(k + 1).find((x) => x.level <= h.level);
+    return { from: h.line, to: next ? next.line - 1 : lines.length, level: h.level, title: h.title };
+  });
+}
+
 function sectionOf(hs, n, total) {
   let k = -1;
   for (let i = 0; i < hs.length && hs[i].line <= n; i++) k = i;

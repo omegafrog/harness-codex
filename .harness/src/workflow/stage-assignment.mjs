@@ -8,6 +8,7 @@ import { mkdir, open } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { stripSkillDeclaration } from './skill-declaration.mjs';
+import { headingRanges, idLocations, locationsText } from './id-locations.mjs';
 import { checklistBlock, referenceBlocks } from './stage-references.mjs';
 
 // The result schema a worker needs while it asks nothing: the two large shapes it rarely uses are named and left in the file.
@@ -61,14 +62,56 @@ function gapResultBlock(input, bases) {
 
 const USER_REVISION_LIMIT = 3000;
 
-// A reopened stage's request is this execution's work; the feedback file alone only lists it as a path, which workers read and skip.
-function userRevisionBlock(root, input, launched) {
+// The request a reopened stage got, unclipped; null when this execution is not a user revision.
+function userRevisionRequest(root, input, launched) {
   if (input.context?.user_revision !== true || !launched.feedback_path) return null;
   let request;
   try { request = JSON.parse(readFileSync(resolve(root, launched.feedback_path), 'utf8'))?.feedback; } catch { return null; }
-  if (typeof request !== 'string' || !request.trim()) return null;
-  const text = request.trim(), clipped = text.length > USER_REVISION_LIMIT ? `${text.slice(0, USER_REVISION_LIMIT)} ... (clipped; the full request is in feedback_path)` : text;
+  return typeof request === 'string' && request.trim() ? request.trim() : null;
+}
+
+// A reopened stage's request is this execution's work; the feedback file alone only lists it as a path, which workers read and skip.
+function userRevisionBlock(text) {
+  if (!text) return null;
+  const clipped = text.length > USER_REVISION_LIMIT ? `${text.slice(0, USER_REVISION_LIMIT)} ... (clipped; the full request is in feedback_path)` : text;
   return `User revision — the user reopened this stage with this request; doing it is this execution's work: ${clipped}\nApply it to every place it covers in the documents before starting any reviewer, even when that touches many rows; a submission without it is not complete. Gate errors and reviewer findings come in addition to it, never instead.`;
+}
+
+// The design documents these stages edit are large; without their headings a worker spends many calls searching for sections.
+const INDEXED_DOCUMENTS = {
+  'tactical-design': (id) => [`docs/specs/${id}/requirements.md`, `docs/specs/${id}/tactical-design.md`, `docs/specs/${id}/domain-model.md`],
+  interface: (id) => ['technology', 'ui', 'api', 'data'].map((name) => `docs/implementation/${id}/${name}.md`),
+};
+// A Codex assignment has to be read whole, so its index is shorter.
+const INDEX_LINE_LIMIT = 300, CODEX_INDEX_LINE_LIMIT = 120;
+const ID_TOKEN = /(?<![A-Za-z0-9_-])[A-Z]{1,8}(?:-[A-Z0-9]+)*-\d+(?![A-Za-z0-9_-])/g;
+
+function documentIndexBlock(root, input, launched, request, limit) {
+  const planSetId = input.context?.plan_set_id;
+  const stages = Object.keys(INDEXED_DOCUMENTS).filter((stage) => stageCovers(launched.stage_id, stage));
+  if (!planSetId || !stages.length) return null;
+  const documents = stages.flatMap((stage) => INDEXED_DOCUMENTS[stage](planSetId)).flatMap((path) => {
+    const draft = launched.document_draft_root ? join(launched.document_draft_root, path) : null;
+    for (const [shown, file] of [...(draft ? [[draft, draft]] : []), [path, join(root, path)]]) {
+      try { const text = readFileSync(file, 'utf8'); return [{ path: shown, text, headings: headingRanges(text) }]; } catch {}
+    }
+    return [];
+  });
+  if (!documents.length) return null;
+  // Deepest headings go first; `##` and above are always listed.
+  let depth = 6;
+  const count = () => documents.reduce((n, d) => n + d.headings.filter((h) => h.level <= depth).length, 0);
+  for (const next of [3, 2]) if (count() > limit) depth = next;
+  const index = documents.flatMap((d) => [`${d.path} (${d.text.replace(/\n$/, '').split('\n').length} lines)`, ...d.headings.filter((h) => h.level <= depth).map((h) => `  ${h.from}-${h.to} ${'#'.repeat(h.level)} ${h.title.slice(0, 80)}`)]);
+  const ids = [...new Set(request?.match(ID_TOKEN) ?? [])];
+  const found = ids.length ? documents.map((d) => idLocations({ text: d.text, ids, path: d.path })).filter((d) => d.ranges.length) : [];
+  return [
+    '<document_index>',
+    "Read these documents by the line ranges below (`sed -n 'FROM,TOp' <path>`) instead of searching or reading whole files; ranges are as of the start and shift after your own edits.",
+    ...index,
+    ...(found.length ? ['Where the ids the user request names occur:', locationsText(found)] : []),
+    '</document_index>',
+  ];
 }
 
 export function buildAssignment(root, launched, { provider = 'claude-code', helpers = [], deciderCount = 0, reviewLine = '', deciderLine = '' } = {}) {
@@ -89,7 +132,9 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
   const controlBase = input.context?.control_session_directory || sessionBase;
   const refBases = [`\`base: workspace\` = ${root}`, ...(sessionBase ? [`\`base: session\` = ${sessionBase}`] : []), ...(controlBase && controlBase !== sessionBase ? [`\`base: control_session\` = ${controlBase}`] : [])];
   const gapBlock = gapResultBlock(input, { workspace: root, session: sessionBase, control_session: controlBase });
-  const revisionBlock = userRevisionBlock(root, input, launched);
+  const request = userRevisionRequest(root, input, launched);
+  const revisionBlock = userRevisionBlock(request);
+  const indexBlock = documentIndexBlock(root, input, launched, request, codex ? CODEX_INDEX_LINE_LIMIT : INDEX_LINE_LIMIT);
   const lines = [
     `Run the Harness stage \`${launched.stage_id}\`.`,
     `- workspace_root: ${root} (guide, input_path and schema_path below are relative to it)`,
@@ -110,6 +155,7 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
     ...(codex && deciderLine ? [deciderLine] : []),
     ...(codex && !deciderLine && deciderCount > 0 ? [`When you decide boundaries, start ${deciderCount} invariant_boundary_decider helper${deciderCount > 1 ? 's' : ''} in parallel; Harness hands each its share of the rule ids.`] : []),
     ...(revisionBlock ? ['', revisionBlock] : []),
+    ...(indexBlock ? ['', ...indexBlock] : []),
     '',
     'The guide, input and schema are included below in full except where the schema says otherwise: do not read those files again.' + (codex ? ' A block marked not-inlined is not in this file: read its file when you need it. Read this file whole with a single `cat`. If the tool truncates the output, read the missing portions in line ranges until the entire assignment is available; one line (the input JSON) can be longer than the output limit, so read such a line by byte ranges (`tail -c +<start> <file> | head -c 8000`, advancing `<start>` by 8000) until its end; truncation alone is not INPUT_MISSING or ENVIRONMENT_UNAVAILABLE. A `truncated output` warning means only that one command was cut, not that your context is full: read a large document by its headings (`grep -n "^#"`) and line ranges (`sed -n`); its size is never a reason to return blocked, INPUT_MISSING or DEPENDENCY_INCOMPLETE.' : '') + (references.length ? ' The `<reference>` blocks below hold the references this stage always needs (only the sections it uses where a file is long): references included below must not be read again' + (codex ? ', except a `not-inlined` reference, which you read by its path when the GUIDE step that needs it begins.' : '.') : '') + ' Relative links in the guide resolve from its directory. `context.workspace` in the input already holds the workspace check, the document paths and the source overview. In your first turn read every document and guide reference you need in parallel, by these paths. Documents listed in `context.workspace.document_index` are large: read their index file, then only the sections you need with line ranges (Read offset/limit, or `sed -n`); never read such a document whole.' + (launched.document_draft_root ? ' Write completed documents under document_draft_root at their canonical relative paths.' : ''),
     codex

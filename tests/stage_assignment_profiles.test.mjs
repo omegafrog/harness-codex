@@ -348,3 +348,28 @@ test('a user revision puts the request text in the assignment as this execution 
   for (const text of await build(make({}), { feedback_path: feedbackPath })) assert.doesNotMatch(text, /User revision —/);
   for (const text of await build(make({ user_revision: true }), { feedback_path: join(dir, 'missing.json') })) assert.doesNotMatch(text, /User revision —/);
 });
+
+test('a design stage assignment indexes the headings of its documents and locates the ids a user revision names', async (t) => {
+  const root = await scratch(t);
+  await mkdir(join(root, 'docs/specs/p1'), { recursive: true });
+  await writeFile(join(root, 'docs/specs/p1/requirements.md'), '# Req\n\n## Rules\n\nBIZ-001 rule\n\n## Other\n\nx\n');
+  await writeFile(join(root, 'docs/specs/p1/tactical-design.md'), `# Design\n\n## Order\n\n\`\`\`\n## not a heading\n\`\`\`\n\n### Detail\n\n${Array.from({ length: 400 }, (_, i) => `#### Deep ${i}`).join('\n')}\n`);
+  await writeFile(join(root, 'guide.md'), 'guide');
+  await writeFile(join(root, 'schema.json'), '{}');
+  await writeFile(join(root, 'feedback.json'), JSON.stringify({ feedback: 'BIZ-001을 고쳐라; EX-999 too' }));
+  const launch = async (stage_id, context) => {
+    await writeFile(join(root, 'input.json'), JSON.stringify({ context }));
+    return buildAssignment(root, { stage_id, execution_id: 'e1', guide: join(root, 'guide.md'), input_path: join(root, 'input.json'), schema_path: join(root, 'schema.json'), feedback_path: 'feedback.json' });
+  };
+  const text = await launch('tactical-design', { plan_set_id: 'p1', user_revision: true });
+  const index = text.slice(text.indexOf('<document_index>'), text.indexOf('</document_index>'));
+  assert.match(index, /shift after your own edits/);
+  assert.match(index, /docs\/specs\/p1\/requirements\.md \(9 lines\)\n {2}1-9 # Req\n {2}3-6 ## Rules\n {2}7-9 ## Other\n/);
+  assert.match(index, /## Order\n {2}9-\d+ ### Detail\n/);
+  assert.doesNotMatch(index, /not a heading|Deep 1|domain-model/);
+  assert.match(index, /requirements\.md: 3-6 \(Rules\) \[BIZ-001\]/);
+  assert.doesNotMatch(index, /EX-999/);
+  assert.doesNotMatch(await launch('tactical-design', { plan_set_id: 'p1' }), /Where the ids/);
+  assert.doesNotMatch(await launch('tactical-code', { plan_set_id: 'p1' }), /<document_index>/);
+  assert.doesNotMatch(await launch('interface', { plan_set_id: 'p1' }), /<document_index>/, 'no interface document exists yet');
+});
