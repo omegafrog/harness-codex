@@ -2,6 +2,7 @@
 // ADR-016 D3a self-check: `node .harness/scripts/harness-check.mjs --section <old-stage-id> [--plan-set-id <id>]`.
 // Runs the document checks the old stage's finish ran, reusing the gate functions, and prints a JSON list of
 // { code, why, fix }. Exits 1 when the list is not empty. `--section <merged-id>` runs every part's checks.
+import { joinRequirements, REQUIREMENTS_REVIEW_DOCUMENT } from '../src/workflow/requirements-review.mjs';
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { checkRequirementsDocument } from '../src/workflow/requirements-document-gate.mjs';
@@ -10,6 +11,7 @@ import { findExecutionInput } from '../src/workflow/execution-input.mjs';
 import { withFix } from '../src/workflow/gate-error.mjs';
 import { checkWorkspaceTacticalDesign, FINAL_TACTICAL_STAGE } from '../src/workflow/domain-model-gate.mjs';
 import { WORKTREE_STAGE, TACTICAL_DESIGN_PARTS, stagePartsOf } from '../src/workflow/worktree-stages.mjs';
+import { recordSectionCheck } from '../src/workflow/section-check-record.mjs';
 import { cliContext } from '../src/workflow/cli-context.mjs';
 
 const read = async (path) => { try { return await readFile(path, 'utf8'); } catch (error) { if (error.code === 'ENOENT') return null; throw error; } };
@@ -17,7 +19,7 @@ const read = async (path) => { try { return await readFile(path, 'utf8'); } catc
 export async function sectionErrors({ root, section, planSetId, request = null, draftRoot = null, draftExecutionId = null }) {
   const dir = join(root, 'docs/specs', planSetId);
   const document = async (name) => (draftRoot ? await read(join(draftRoot, 'docs/specs', planSetId, name)) : null) ?? await read(join(dir, name));
-  const requirements = await document('requirements.md');
+  const requirements = joinRequirements(await document('requirements.md'), await document(REQUIREMENTS_REVIEW_DOCUMENT));
   const analysis = await document('stakeholder-analysis.md');
   const errors = [];
   for (const part of stagePartsOf(section)) {
@@ -65,6 +67,7 @@ async function main(argv) {
     return 2;
   }
   const errors = await sectionErrors({ root, section, planSetId, request, draftRoot: input?.context?.document_draft_root ?? null, draftExecutionId: input?.context?.document_draft_root ? executionId : null });
+  if (!errors.length && executionId) await recordSectionCheck(root, executionId, section).catch((error) => process.stderr.write(`Cannot record the passed section check: ${error.message}\n`));
   process.stdout.write(`${JSON.stringify(errors, null, 2)}\n`);
   return errors.length ? 1 : 0;
 }

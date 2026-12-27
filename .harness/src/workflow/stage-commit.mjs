@@ -240,8 +240,10 @@ export async function commitWorkflowDocuments({ root, input, rawPath, domainPath
   }
   const requirements = `docs/specs/${planSetId}/requirements.md`;
   const artifacts = new Set((envelope.result?.artifacts || []).filter((item) => item.base === 'workspace' && typeof item.path === 'string').map((item) => item.path));
-  const paths = (deepening ? [requirements, ...tacticalDesignDocuments(planSetId)]
-    : tactical ? [requirements, ...tacticalDesignDocuments(planSetId), ...PROJECT_DOCUMENTS[input.skill]]
+  // Review records split out of requirements.md (requirements-review.md) move with it when a render migrates an old plan set.
+  const requirementsReview = `docs/specs/${planSetId}/requirements-review.md`;
+  const paths = (deepening ? [requirements, requirementsReview, ...tacticalDesignDocuments(planSetId)]
+    : tactical ? [requirements, requirementsReview, ...tacticalDesignDocuments(planSetId), ...PROJECT_DOCUMENTS[input.skill]]
       : owned(planSetId)).filter((path) => !LISTED_PROJECT_DOCUMENTS[input.skill]?.includes(path) || artifacts.has(path));
   if (tactical && !deepening) {
     for (const path of artifacts) {
@@ -255,6 +257,15 @@ export async function commitWorkflowDocuments({ root, input, rawPath, domainPath
     throw new Error('Domain sync paths already have staged changes');
   }
   paths.push(...domainPaths);
+  // The per-business reading view is generated from these documents, so it lands in the same commit.
+  if (envelope.status === 'completed' && (tactical || input.skill === 'interface' || stageCovers(input.skill, 'requirements-fix'))) {
+    // A reading view is a convenience: a generator failure warns and never fails the stage's commit.
+    try {
+      const { writeBizView } = await import('./biz-view.mjs');
+      const view = writeBizView(root, planSetId);
+      paths.push(...[...view.files, ...view.removed].filter((path) => !paths.some((item) => path.startsWith(`${item}/`))));
+    } catch (error) { process.stderr.write(`Harness: the business reading view was not regenerated: ${error.message}\n`); }
+  }
   const changed = (await git(root, 'status', '--porcelain', '-z', '--untracked-files=all', '--', ...paths)).split('\0').filter(Boolean);
   if (!changed.length) return null;
   // `present` is staged as the working tree has it. A document that already left both the working tree and the index (the

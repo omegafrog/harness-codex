@@ -120,6 +120,8 @@ export function isStageDocumentTarget(skill, planSetId, path, { planIds = [] } =
   const spec = `docs/specs/${planSetId}/`;
   // ADR-016 D5: requirements.json belongs with requirements.md; tactical-code and e2e-test may write it for `passes` only
   // (the write guard's passesWriteError holds them to that field).
+  // The review record of requirements.md belongs with it.
+  if (path === `${spec}requirements-review.md`) return isStageDocumentTarget(skill, planSetId, `${spec}requirements.md`);
   if (path === `${spec}requirements.json`) {
     return ['tactical-code', 'e2e-test'].includes(skill) || isStageDocumentTarget(skill, planSetId, `${spec}requirements.md`);
   }

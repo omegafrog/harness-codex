@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { invariantDecisionAssignment, invariantDecisionAssignmentText } from '../.harness/src/workflow/invariant-decision-assignment.mjs';
 import { writeExecutionInput } from '../.harness/src/workflow/execution-input.mjs';
+import { recordSectionCheck } from '../.harness/src/workflow/section-check-record.mjs';
+import { fileURLToPath } from 'node:url';
 
 test('the invariant decider gets the design documents and rule ids from Harness, not only from its caller', async () => {
   const root = await mkdtemp(join(tmpdir(), 'invariant-assignment-'));
@@ -96,4 +98,27 @@ nt('a changed acceptance criterion outdates only the rules it names; other rules
   // The worker then names a reused rule in domain-model: it is decided again.
   await wf(j(root, 'docs/specs/set/domain-model.md'), '| Chat | INV-01 |\n');
   as.deepEqual((await invariantDecisionAssignment({ root, planSetId: 'set', executionId: 'two' })).rule_ids, ['INV-01', 'INV-02']);
+});
+
+nt('a decider started before the domain-model self-check passes gets no rule', async () => {
+  const root = await mk(join(tmpdir(), 'invariant-early-'));
+  try {
+    execFileSync('git', ['init', '-q', root]);
+    await mkd(j(root, 'docs/specs/set'), { recursive: true });
+    await wf(j(root, 'docs/specs/set/requirements.md'), '# req\n- INV-1 x\n');
+    await wf(j(root, 'docs/specs/set/tactical-design.md'), '# design');
+    await writeExecutionInput(root, { execution_id: 'td', skill: 'tactical-design', context: { plan_set_id: 'set' } }, 'set');
+    const session = j(root, '.io');
+    await mkd(session, { recursive: true });
+    const hook = fileURLToPath(new URL('../.harness/scripts/harness-agent-event.mjs', import.meta.url));
+    const start = (agentId) => execFileSync(process.execPath, [hook], {
+      cwd: root, encoding: 'utf8', env: { ...process.env, HARNESS_STAGE_EXECUTION_ID: 'td', HARNESS_SESSION_DIR: session },
+      input: JSON.stringify({ hook_event_name: 'SubagentStart', agent_id: agentId, agent_type: 'invariant_boundary_decider', session_id: 's', cwd: root }),
+    });
+    as.match(start('early'), /No rule is assigned to you/);
+    await recordSectionCheck(root, 'td', 'domain-model');
+    const late = start('late');
+    as.doesNotMatch(late, /No rule is assigned to you/);
+    as.match(late, /INV-1/);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });

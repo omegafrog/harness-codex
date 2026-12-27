@@ -10,6 +10,7 @@ import { migrateRequirementsJson, renderRequirementsMarkdown, requirementsJsonPa
 
 import { copyFileSync, existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { joinRequirements, REQUIREMENTS_REVIEW_DOCUMENT, requirementsReviewPath } from '../src/workflow/requirements-review.mjs';
 import { changedBizIds, gapReviewRows } from '../src/workflow/requirements-document-gate.mjs';
 import { findExecutionInput } from '../src/workflow/execution-input.mjs';
 import { documentDraftRoot } from '../src/workflow/stage-documents.mjs';
@@ -21,7 +22,8 @@ const option = (name) => { const index = rest.indexOf(`--${name}`); return index
 const planSetId = option('plan-set-id');
 
 async function writeGapRows({ draft, out, executionId, root }) {
-  const text = readFileSync(draft, 'utf8');
+  const review = join(dirname(draft), REQUIREMENTS_REVIEW_DOCUMENT);
+  const text = joinRequirements(readFileSync(draft, 'utf8'), existsSync(review) ? readFileSync(review, 'utf8') : null);
   const all = gapReviewRows(text);
   // With an execution id only the BIZ without a reusable earlier review (unchanged content fingerprint) are listed.
   const changed = executionId ? await changedBizIds({ root, executionId, requirements: text }) : null;
@@ -40,7 +42,7 @@ function createDraft(root, input, executionId) {
   // A resumed execution continues from the prior draft, never from the older canonical file.
   const sources = [input.context?.previous_document_draft_root, root].filter(Boolean);
   const created = [];
-  for (const path of [markdown, json]) {
+  for (const path of [markdown, json, requirementsReviewPath(planSetId)]) {
     const target = join(draftRoot, path);
     const source = sources.map((base) => join(base, path)).find((file) => existsSync(file));
     if (existsSync(target) || !source) continue;

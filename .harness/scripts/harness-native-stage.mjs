@@ -527,10 +527,10 @@ try {
               const reused = new Set(reusable.reused_rule_ids || []);
               const rest = Object.keys(assigned.digests).filter((ruleId) => !reused.has(ruleId));
               if (!rest.length) {
-                deciderLine = `Invariant boundary decisions for the unchanged requirements and domain model are in ${reusedPath}; use them and do not start invariant_boundary_decider helpers unless you change domain-model.`;
+                deciderLine = `Invariant boundary decisions for the unchanged requirements and domain model are in ${reusedPath}; use them and do not start invariant_boundary_decider helpers unless you change domain-model, and then only after domain-model passes its section self-check.`;
               } else {
                 deciderCount = decisionShardCount(rest);
-                deciderLine = `Invariant boundary decisions for ${[...reused].join(', ')} are already made (their requirements and domain-model text is unchanged) and are in ${reusedPath}; use them. When you decide boundaries, start ${deciderCount} invariant_boundary_decider helper${deciderCount > 1 ? 's' : ''} in parallel; they cover only the other ids: ${rest.join(', ')}.`;
+                deciderLine = `Invariant boundary decisions for ${[...reused].join(', ')} are already made (their requirements and domain-model text is unchanged) and are in ${reusedPath}; use them. When you decide boundaries, start ${deciderCount} invariant_boundary_decider helper${deciderCount > 1 ? 's' : ''} in parallel, only after domain-model passes its section self-check; they cover only the other ids: ${rest.join(', ')}.`;
               }
             }
           } catch {}

@@ -1,5 +1,7 @@
 # requirements-fix coverage checklist
 
+6.5·6.6 표는 `requirements-review.md`에 둔다(이전 plan set은 `requirements.md`에 있을 수 있다).
+
 `requirements-fix`가 인터뷰 전과 인계 전에 `requirements.md`의 BIZ와 공통 섹션을 확인하는 목록이다. `bounded-context`는 요구사항을 확정하기 전에 전체를 확인한다.
 
 - `SETTLED`는 요청·채택 후보·사용자 답변·해결된 hotspot이나 근거를 기록한 합리적인 기본값으로 정해진 항목이다.

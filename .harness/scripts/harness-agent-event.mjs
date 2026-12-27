@@ -294,7 +294,14 @@ try {
       const { input } = await findExecutionInput(root, executionId);
       const { planSetIdOf } = await import('../../.harness/src/workflow/execution-input.mjs');
       const planSetId = await planSetIdOf(input);
-      if (planSetId) {
+      const { domainModelChecked } = await import('../src/workflow/section-check-record.mjs');
+      if (planSetId && input.skill === 'tactical-design' && !(await domainModelChecked(root, executionId))) {
+        // No shard is claimed, so the decider started after the check gets the same share.
+        record.denied = true;
+        record.decision_refused = 'DOMAIN_MODEL_NOT_CHECKED';
+        const reason = `invariant_boundary_decider was started too early: this execution has no passing domain-model section self-check. Your caller: run node .harness/scripts/harness-check.mjs --section domain-model --execution-id ${executionId}, fix what it prints until it passes, then start the decider again.`;
+        reviewerContext = `No rule is assigned to you, so do not read or decide anything. End immediately and reply exactly ${JSON.stringify({ decisions: [], gaps: [], reason })}`;
+      } else if (planSetId) {
         const { invariantDecisionAssignment, invariantDecisionAssignmentText, claimDecisionShard } = await import('../../.harness/src/workflow/invariant-decision-assignment.mjs');
         const full = await invariantDecisionAssignment({ root, planSetId, executionId });
         const shard = await claimDecisionShard({ session, executionId, agentId: event.agent_id, shardCount: full.shard_count });

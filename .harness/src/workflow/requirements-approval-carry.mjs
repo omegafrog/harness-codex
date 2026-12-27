@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { joinRequirements, requirementsReviewPath } from './requirements-review.mjs';
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { parseBizList } from './domain-model-gate.mjs';
@@ -142,7 +143,8 @@ async function approvedFingerprint({ root, attempt, planSetId }) {
   const sha = await approvedDocumentCommit({ root, attempt, planSetId });
   if (!sha) return null;
   const text = await git(root, 'show', `${sha}:docs/specs/${planSetId}/requirements.md`).catch(() => null);
-  return requirementsFingerprint(text);
+  const review = await git(root, 'show', `${sha}:${requirementsReviewPath(planSetId)}`).catch(() => null);
+  return requirementsFingerprint(joinRequirements(text, review));
 }
 
 // On a completed bounded-context run: store the fingerprint and carry the user's approval when the approved attempt's

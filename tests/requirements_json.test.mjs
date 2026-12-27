@@ -11,6 +11,7 @@ import { bizBlocks, checkRequirementsDocument, evaluateRequirementsDocumentGate 
 import { GATE_ERROR_CODES } from '../.harness/src/workflow/gate-error.mjs';
 import { writeStructureError } from '../.harness/src/workflow/write-structure.mjs';
 import { isStageDocumentTarget } from '../.harness/src/workflow/stage-documents.mjs';
+import { joinRequirements, readFullRequirements, splitRequirements, writeSplitRequirements } from '../.harness/src/workflow/requirements-review.mjs';
 import { writeGuardDecision } from '../.harness/scripts/harness-write-guard.mjs';
 
 const item = (n, extra = {}) => ({ id: `BIZ-0${n}`, context: '게시판', actor: '회원: 글을 쓸 수 있다', trigger: '회원이 글을 제출한다', response: '글이 저장된다', exceptions: [`EX-0${n} 제목이 비면 거절된다`], done_when: [`AC-0${n} 저장된 글이 목록에 보인다`], passes: false, ...extra });
@@ -169,4 +170,26 @@ test('a receive rejects a BIZ edit made only in the draft requirements.md and ac
     await writeFile(join(root, PATH), JSON.stringify(doc([item(1, { response: '글이 게시된다' })])));
     assert.deepEqual(await run(), []);
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('the review records move to requirements-review.md and join back to the same text', async (t) => {
+  const full = ['# 요구사항', '', '## 2. 업무', '', '### BIZ-01 글 등록', '- INV-01: 제목이 있다 — 출처: 사용자 답변', '',
+    '## 6. 공통', '', '### 6.5 업무 결정 점검', '', '| BIZ | 축 |', '|---|---|', '| BIZ-01 | 결과 |', '',
+    '### 6.6 빈틈 검토', '', '없음', '', '### 6.7 추가', '', '없음', '', '## 7. 출처 기록', '', '| ID | 출처 | 참조 |', '|---|---|---|', '| INV-01 | 사용자 답변 | - |', ''].join('\n');
+  const split = splitRequirements(full);
+  assert.doesNotMatch(split.requirements, /6\.5|6\.6|출처/);
+  assert.match(split.requirements, /6\.7/);
+  assert.match(split.review, /6\.5[\s\S]*6\.6[\s\S]*## 7\. 출처 기록[\s\S]*BIZ-01 :: INV-01 :: - :: — 출처: 사용자 답변/);
+  assert.equal(joinRequirements(split.requirements, split.review), full);
+  assert.equal(splitRequirements(split.requirements, split.review).requirements, split.requirements);
+
+  const root = await mkdtemp(join(tmpdir(), 'review-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, 'docs/specs/ps-1'), { recursive: true });
+  await writeFile(join(root, 'docs/specs/ps-1/requirements.md'), full);
+  assert.equal(writeSplitRequirements(root, 'ps-1'), true);
+  assert.equal(writeSplitRequirements(root, 'ps-1'), false);
+  assert.equal(readFullRequirements(root, 'ps-1'), full);
+  assert.equal(isStageDocumentTarget('requirements', 'ps-1', 'docs/specs/ps-1/requirements-review.md'), true);
+  assert.equal(isStageDocumentTarget('tactical-code', 'ps-1', 'docs/specs/ps-1/requirements-review.md'), false);
 });

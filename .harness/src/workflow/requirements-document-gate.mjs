@@ -1,10 +1,10 @@
 // Check BIZ field uniqueness before result acceptance and require defined INV, EX and AC entries at coverage completion.
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { sessionOutputPath, stageExecutionPaths } from './session-output.mjs';
 import { executionInputAbsolutePath, findExecutionInput, planSetIdOf } from './execution-input.mjs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { clean, outsideFences, parseTables, rowCells } from './structure-model.mjs';
 import { planSetDocument, readContextAllocation, stakeholderAnalysisSkipped } from './domain-model-gate.mjs';
@@ -12,6 +12,7 @@ import { ACCESS_KIND, openFactRows } from './stakeholder-analysis-gate.mjs';
 import { REQUIREMENTS_STAGES, WORKTREE_STAGE, isCurrentStage, canonicalStageId, mergedStageId, stageCovers, migrateMergedRequirementsStages } from './worktree-stages.mjs';
 import { specArtifactPath } from './worktrees.mjs';
 import { REQUIREMENTS_RENDER_COMMAND, bizHandEdits, bizMarkdownMismatch, renderRequirementsMarkdown } from './requirements-json.mjs';
+import { joinRequirements, readFullRequirements, requirementsReviewPath, splitRequirements, writeSplitRequirements, REQUIREMENTS_REVIEW_DOCUMENT } from './requirements-review.mjs';
 import { recordFormatNotes } from './format-notes.mjs';
 import { readSkillSessionJson } from './stage-runtime.mjs';
 
@@ -421,7 +422,7 @@ export function recheckRequirementsBeforeApproval({ root, state, planSetId: give
   const planSetId = given || stages['workflow-compose']?.plan_set_id || (() => { try { return JSON.parse(readFileSync(join(root, '.io/worktree.json'), 'utf8')).plan_set_id; } catch { return null; } })();
   if (!root || !planSetId || mergedStageId(state.current_stage) !== WORKTREE_STAGE.REQUIREMENTS || !isCurrentStage(fixed) || !fixed.execution_id) return { applies: false };
   if ((!design?.stale && (design?.execution_id || design?.attempts?.length || design?.requirements_approval || design?.migrated_from))) return { applies: false };
-  const requirements = read(join(root, specArtifactPath(planSetId, 'requirements.md')));
+  const requirements = readFullRequirements(root, planSetId);
   if (requirements === null) return { applies: false };
   const analysis = read(join(root, specArtifactPath(planSetId, 'stakeholder-analysis.md')));
   const { errors } = checkRequirementsDocument({ requirements, stage: WORKTREE_STAGE.REQUIREMENTS_FIX, complete: true, analysis, allowLegacy: true });
@@ -491,7 +492,7 @@ export function requirementsFingerprints(requirements) {
     const cited = [...new Set([...text.matchAll(NO_ID_GLOBAL)].map((match) => match[0]))].sort().map((cite) => `${cite}=${definition(cite)}`);
     biz[id] = sha(squash([text, ...rows, '--', ...gaps, '--', ...cited].join('\n')));
   }
-  const from = lines.findIndex((line) => /^###[ \t]+6\.1\b/.test(line)), to = lines.findIndex((line, index) => index > from && /^###[ \t]+6\.5\b/.test(line));
+  const from = lines.findIndex((line) => /^###[ \t]+6\.1\b/.test(line)), to = lines.findIndex((line, index) => index > from && /^(?:###[ \t]+6\.[5-9]\b|##[ \t])/.test(line));
   return { common: sha(squash(from < 0 ? '' : lines.slice(from, to < 0 ? lines.length : to).join('\n'))), biz };
 }
 const NO_ID_GLOBAL = /\b(?:INV|EX|AC)-\d+\b/g;
@@ -508,7 +509,8 @@ export async function reviewerStopExtras({ root, executionId }) {
       const { resolveStageDocument } = await import('./stage-documents.mjs');
       path = planSetId ? await resolveStageDocument(root, specArtifactPath(planSetId, 'requirements.md'), executionId) : null;
     }
-    const fingerprints = path ? requirementsFingerprints(await readFile(path, 'utf8')) : null;
+    const review = path ? await readFile(join(dirname(path), REQUIREMENTS_REVIEW_DOCUMENT), 'utf8').catch(() => null) : null;
+    const fingerprints = path ? requirementsFingerprints(joinRequirements(await readFile(path, 'utf8'), review)) : null;
     const { chainIds } = await stageExecutionIds(root, executionId);
     const answers = await chainAnswers(root, chainIds);
     return { ...(fingerprints ? { fingerprints } : {}), ...(answers.size ? { answers_fingerprint: answersFingerprint(answers) } : {}) };
@@ -614,6 +616,8 @@ async function reviewerPaths({ root, executionId, ids, planSetId, draftExecution
       const { resolveStageDocument } = await import('./stage-documents.mjs');
       const draft = await resolveStageDocument(root, specArtifactPath(planSetId, 'requirements.md'), draftExecutionId);
       if (draft) parts.push(`requirements_draft_path ${draft}`);
+      const review = await resolveStageDocument(root, requirementsReviewPath(planSetId), draftExecutionId);
+      if (review && existsSync(review)) parts.push(`requirements_review_path ${review}`);
     } catch { /* an unsafe draft is refused by the finish checks */ }
   }
   const answers = ids.map((id) => stageExecutionPaths(root, id).files.answers).filter((path) => { try { return readFileSync(path) && true; } catch { return false; } });
@@ -850,7 +854,7 @@ export function requirementsDefaults({ root, planSetId }) {
 }
 
 function allRequirementsDefaults({ root, planSetId }) {
-  const requirements = planSetId ? read(join(root, specArtifactPath(planSetId, 'requirements.md'))) : null;
+  const requirements = planSetId ? readFullRequirements(root, planSetId) : null;
   if (requirements === null) return [];
   const lines = outsideFences(requirements);
   const blocks = bizBlocks(lines);
@@ -902,8 +906,11 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
   // (E2E finding 13): send it back to run it. Structural: based only on the recorded reviewer evidence.
   const declinedReviewer = envelope?.status === 'blocked' && ['PERMISSION_REQUIRED', 'INPUT_MISSING'].includes(envelope?.code) && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX);
   if (!REQUIREMENTS_STAGES.includes(stage) || !planSetId || !(declinedReviewer || ['completed', 'action_required'].includes(envelope?.status))) return null;
-  const requirements = await planSetDocument(root, planSetId, 'requirements.md', draftExecutionId);
-  if (requirements.text === null) return null;
+  const markdown = await planSetDocument(root, planSetId, 'requirements.md', draftExecutionId);
+  if (markdown.text === null) return null;
+  const review = await planSetDocument(root, planSetId, REQUIREMENTS_REVIEW_DOCUMENT, draftExecutionId);
+  // Every check reads the full text; writes and the render comparison use requirements.md alone.
+  const requirements = { path: markdown.path, text: joinRequirements(markdown.text, review.text) };
   if (declinedReviewer) {
     const missing = gapReviewExempt(requirements.text, null) ? [] : await gapReviewEvidenceErrors({ root, executionId: input.execution_id, requirements: requirements.text, planSetId, draftExecutionId });
     if (!missing.length) return null;
@@ -919,10 +926,15 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
   // A requirements.md identical to the committed one was already gap-reviewed when it was committed: a no-change run owes no new review.
   let committed = null;
   if (complete) {
-    const shown = spawnSync('git', ['show', `HEAD:${specArtifactPath(planSetId, 'requirements.md')}`], { cwd: root, encoding: 'utf8', timeout: 15000, maxBuffer: 64 * 1024 * 1024 });
-    committed = shown.status === 0 ? shown.stdout : null;
+    const head = (path) => {
+      const shown = spawnSync('git', ['show', `HEAD:${path}`], { cwd: root, encoding: 'utf8', timeout: 15000, maxBuffer: 64 * 1024 * 1024 });
+      return shown.status === 0 ? shown.stdout : null;
+    };
+    const text = head(markdown.path);
+    committed = text === null ? null : JSON.stringify(splitRequirements(text, head(review.path)));
   }
-  const unchanged = committed !== null && committed === requirements.text;
+  // Compared in the split layout, so that moving the records alone owes no new review.
+  const unchanged = committed !== null && committed === JSON.stringify(splitRequirements(markdown.text, review.text));
   const reviewed = complete && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) && verdict.ok && (!unchanged || await reopenGap({ root, executionId: input.execution_id })) && !gapReviewExempt(requirements.text, analysis.text);
   const detail = reviewed ? await gapReviewEvidenceDetail({ root, executionId: input.execution_id, requirements: requirements.text, planSetId, draftExecutionId }) : { errors: [], accepted: null };
   const evidence = detail.errors;
@@ -936,21 +948,25 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
   try { json = jsonDocument.text === null ? null : JSON.parse(jsonDocument.text); } catch { json = null; }
   // A BIZ part that only lags behind requirements.json is Harness's to re-render, never a refusal: the canonical file is
   // re-rendered in place; a draft is only noted. A draft that changed those lines by hand is refused: rendering would drop the edit.
-  const stale = bizMarkdownMismatch({ markdown: requirements.text, json, planSetId });
+  const stale = bizMarkdownMismatch({ markdown: markdown.text, json, planSetId });
   const notes = [...(verdict.notes ?? [])];
   // `상태: fixed` is the marker a completed requirements stage leaves for domain sync; a missing marker is Harness's to write.
   if (verdict.ok && !draftExecutionId && notes.some((n) => n.code === 'REQUIREMENTS_NOT_FIXED')) {
-    try { await writeFile(join(root, requirements.path), markFixed(requirements.text)); } catch { /* the note below still records it */ }
+    try { await writeFile(join(root, requirements.path), markFixed(markdown.text)); } catch { /* the note below still records it */ }
   }
   if (stale) {
     if (!draftExecutionId) { try { renderRequirementsMarkdown(root, planSetId); } catch { /* the note below still records it */ } }
     notes.push({ gate: 'requirements-document', code: 'REQUIREMENTS_MD_STALE', why: stale.why ?? 'requirements.md BIZ fields differ from render(requirements.json)', path: stale.path });
   }
+  // The canonical finish moves records that are still in requirements.md into requirements-review.md.
+  if (verdict.ok && !draftExecutionId) {
+    try { writeSplitRequirements(root, planSetId); } catch { /* readers accept either layout */ }
+  }
   try { await recordFormatNotes(root, draftExecutionId ?? input.execution_id, notes); } catch { /* notes are advisory */ }
   const handEdits = [];
   if (stale && draftExecutionId) {
     const shown = spawnSync('git', ['show', `HEAD:${requirements.path}`], { cwd: root, encoding: 'utf8', timeout: 15000, maxBuffer: 64 * 1024 * 1024 });
-    const edits = bizHandEdits({ markdown: requirements.text, before: shown.status === 0 ? shown.stdout : null, json });
+    const edits = bizHandEdits({ markdown: markdown.text, before: shown.status === 0 ? shown.stdout : null, json });
     if (edits.length) {
       handEdits.push({ code: 'REQUIREMENTS_MD_HAND_EDIT', owner_stage: WORKTREE_STAGE.REQUIREMENTS, path: requirements.path,
         message: `${requirements.path}: ${edits.map(({ id, field }) => `${id} field ${field}`).join(', ')} changed in the rendered markdown but not in ${jsonDocument.path}. Edit those item fields in ${jsonDocument.path}, not the BIZ lines of requirements.md; requirements.md is regenerated from it (\`${REQUIREMENTS_RENDER_COMMAND(planSetId)}\`).` });

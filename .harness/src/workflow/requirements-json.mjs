@@ -1,5 +1,6 @@
 // ADR-016 D5: the BIZ items of a plan set live in docs/specs/<plan-set-id>/requirements.json; requirements.md renders from it.
 // validate() and the passes guard return { code, why, fix } errors. The gates read BIZ items through bizItems() (D5b).
+import { stripSourceSuffixes, writeSplitRequirements } from './requirements-review.mjs';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gateError } from './gate-error.mjs';
@@ -225,7 +226,9 @@ export const REQUIREMENTS_RENDER_COMMAND = (planSetId) => `node .harness/scripts
 // D5 finish check: requirements.md's BIZ fields must equal render(requirements.json). Returns one gate error or null.
 export function bizMarkdownMismatch({ markdown, json, planSetId }) {
   if (!Array.isArray(json?.items) || markdown === null || markdown === undefined) return null;
-  const synced = syncBizMarkdown(markdown, json);
+  // Source suffixes live in requirements.json and requirements-review.md: they are never part of the comparison.
+  const synced = stripSourceSuffixes(syncBizMarkdown(markdown, json));
+  markdown = stripSourceSuffixes(markdown);
   if (synced === markdown) return null;
   const before = new Map(parseBizMarkdown(markdown).map((item) => [item.id, JSON.stringify(item)]));
   const drift = parseBizMarkdown(synced).find((item) => before.get(item.id) !== JSON.stringify(item))?.id;
@@ -238,8 +241,9 @@ export function bizMarkdownMismatch({ markdown, json, planSetId }) {
 export function bizHandEdits({ markdown, before, json }) {
   if (!Array.isArray(json?.items) || markdown === null || markdown === undefined) return [];
   const byId = (text) => new Map(parseBizMarkdown(text).map((item) => [item.id, item]));
-  const previous = byId(before ?? '');
-  const rendered = byId(syncBizMarkdown(markdown, json));
+  const previous = byId(stripSourceSuffixes(before ?? ''));
+  const rendered = byId(stripSourceSuffixes(syncBizMarkdown(markdown, json)));
+  markdown = stripSourceSuffixes(markdown);
   return parseBizMarkdown(markdown).flatMap((item) => Object.keys(item)
     .filter((field) => field !== 'id' && !same(item[field], previous.get(item.id)?.[field]) && !same(item[field], rendered.get(item.id)?.[field]))
     .map((field) => ({ id: item.id, field })));
@@ -253,9 +257,8 @@ export function renderRequirementsMarkdown(root, planSetId) {
   const errors = validate(json, { path: requirementsJsonPath(planSetId) });
   const path = join(root, `docs/specs/${planSetId}/requirements.md`);
   const before = existsSync(path) ? readFileSync(path, 'utf8') : '# 요구사항 명세\n\n## 2. 업무\n\n';
-  const after = syncBizMarkdown(before, json);
-  if (after !== before) writeFileSync(path, after);
-  return { changed: after !== before, errors };
+  const changed = writeSplitRequirements(root, planSetId, syncBizMarkdown(before, json)) || !existsSync(path);
+  return { changed, errors };
 }
 
 // D5 migration, once per plan set: requirements.md has BIZ items and requirements.json does not exist. Every item starts
@@ -270,7 +273,6 @@ export function migrateRequirementsJson(root, planSetId) {
   if (!items.length) return null;
   const json = { schema_version: REQUIREMENTS_JSON_SCHEMA_VERSION, plan_set_id: planSetId, items };
   writeFileSync(jsonPath, `${JSON.stringify(json, null, 2)}\n`);
-  const synced = syncBizMarkdown(markdown, json);
-  if (synced !== markdown) writeFileSync(mdPath, synced);
+  writeSplitRequirements(root, planSetId, syncBizMarkdown(markdown, json));
   return { path: requirementsJsonPath(planSetId), items: items.length, invalid: validate(json).length };
 }

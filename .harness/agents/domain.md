@@ -14,6 +14,7 @@
 
 - 용어는 먼저 `CONTEXT.md`에서 확인한다.
 - 현행/폐기·대체 관계를 확인하고 historical Spec이나 코드 이름을 active alias로 재등록하지 않는다. 호환 식별자는 실제 소비자와 경계·제거 조건을 남겨 구분한다.
+- `requirements-review.md`는 `requirements.md`의 검토 기록(6.5·6.6·7, 줄별 출처)을 담는 sibling 문서다. 호환: 이 절을 `requirements.md`에 그대로 가진 소비자 plan set은 계속 읽히며 다음 렌더링·완료 검사가 옮긴다. 제거 조건: 그런 plan set이 남지 않았을 때 `requirements-review.mjs`의 옮기기 경로를 없앤다.
 - 대체 구현의 범위에 소비자 이전과 구형 코드·경로·export·config·fixture 정리를 포함한다.
 - 설계자는 기존 glossary와 바뀐 개념의 의미·책임·identity·lifecycle을 비교해 정의 보정·rename·분리/통합·폐기 필요를 먼저 제안한다. 확정된 모델의 용어 변경은 함께 반영하고, 의미가 미확정이면 해당 설계 topic에서 해결한다. 사용자의 명시적인 용어 변경 요청을 선행 조건으로 삼지 않는다.
 - 경계는 `CONTEXT-MAP.md`를 본다.

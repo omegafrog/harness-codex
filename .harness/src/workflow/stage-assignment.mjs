@@ -62,6 +62,24 @@ export const ASSIGNMENT_FILE = 'assignment.md';
 // Codex also agent_id and receive_command. The Claude text is the original worker prompt, unchanged.
 // A Codex worker reads the file through an exec tool that cuts long output, so the file is sized to be read whole by one `cat`.
 export const CODEX_ASSIGNMENT_BUDGET_CHARS = 24000;
+// One exec output is cut well above this, so a guide range of at most this size is read whole.
+export const GUIDE_RANGE_CHARS = 12000;
+
+// Consecutive line ranges covering the whole guide: whole sections where they fit, a longer section split by lines.
+export function guideReadRanges(text, limit = GUIDE_RANGE_CHARS) {
+  const lines = String(text).replace(/\n$/, '').split('\n'), heads = headingRanges(text);
+  const size = (from, to) => lines.slice(from - 1, to).join('\n').length + 1;
+  const starts = [...new Set([1, ...heads.map((h) => h.from)])];
+  const ranges = [];
+  starts.forEach((start, i) => {
+    const end = (starts[i + 1] ?? lines.length + 1) - 1, last = ranges.at(-1);
+    if (last && size(last.from, end) <= limit) { last.to = end; return; }
+    let from = start;
+    for (let n = start + 1; n <= end; n += 1) if (size(from, n) > limit) { ranges.push({ from, to: n - 1 }); from = n; }
+    ranges.push({ from, to: end });
+  });
+  return ranges.map((r) => ({ ...r, headings: heads.filter((h) => h.from >= r.from && h.from <= r.to && h.level <= 3).map((h) => `${'#'.repeat(h.level)} ${h.title}`) }));
+}
 const NOT_INLINED = 'read it when the GUIDE step that needs it begins';
 
 const GAP_RESULT_LIMIT = 6000;
@@ -185,6 +203,8 @@ function focusBlock(root, input, launched, gap, request) {
   ];
 }
 
+const GUIDE_NOTE = '{guide-note}';
+
 export function buildAssignment(root, launched, { provider = 'claude-code', helpers = [], deciderCount = 0, reviewLine = '', deciderLine = '' } = {}) {
   const codex = provider === 'codex';
   const guide = stripSkillDeclaration(readFileSync(launched.guide, 'utf8')).trim();
@@ -227,7 +247,7 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
     ...(codex && helpers.length ? ['Helper agents: pass exactly these values to spawn_agent, for every start of that agent_type (including reviewers started before completion). Call `spawn_agent` as a direct tool call, not from inside `exec`. These values are the explicit override that the tool description asks for, so set `model` and `reasoning_effort` exactly as listed even though the tool says to omit them by default. If `spawn_agent` fails with an agent thread limit, wait for a running helper to finish with `wait_agent` and start the next one afterwards; a thread limit is not an environment block. When a helper has returned its final result and you have read it, close it with `close_agent` if that tool is available to you, so finished helpers do not occupy threads; skip this when the tool is not offered. Do not return ENVIRONMENT_UNAVAILABLE unless a `spawn_agent` call itself failed for another reason; quote its error in the summary.', ...helpers.map((helper) => `- agent_type "${helper.agent_type}", fork_turns "${helper.fork_turns}", model "${helper.model}", reasoning_effort "${helper.reasoning_effort}"`)] : []),
     ...(codex && reviewLine ? [`${reviewLine}.`] : []),
     ...(codex && deciderLine ? [deciderLine] : []),
-    ...(codex && !deciderLine && deciderCount > 0 ? [`When you decide boundaries, start ${deciderCount} invariant_boundary_decider helper${deciderCount > 1 ? 's' : ''} in parallel; Harness hands each its share of the rule ids.`] : []),
+    ...(codex && !deciderLine && deciderCount > 0 ? [`When you decide boundaries, start ${deciderCount} invariant_boundary_decider helper${deciderCount > 1 ? 's' : ''} in parallel, only after domain-model passes its section self-check; Harness hands each its share of the rule ids.`] : []),
     ...(revisionBlock ? ['', revisionBlock] : []),
     ...(focus ? ['', ...focus] : []),
     ...(indexBlock ? ['', ...indexBlock] : []),
@@ -251,18 +271,25 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
   const pointer = (tag, path) => `<${tag} path="${path}" not-inlined="read this file before the step that needs it"/>`;
   const shrink = (text, pairs) => {
     for (const [open, close, replacement, least = 3000] of pairs) {
-      if (text.length <= CODEX_ASSIGNMENT_BUDGET_CHARS) break;
+      // Leaves room for the sentence finish() adds to the guide pointer.
+      if (text.length <= CODEX_ASSIGNMENT_BUDGET_CHARS - 200) break;
       const from = text.indexOf(open), to = text.indexOf(close, from);
       if (from >= 0 && to - from > least) text = text.slice(0, from) + replacement + text.slice(to + close.length);
     }
     return text;
   };
   // The guide is the largest block; a worker reads it from its file, section by section, guided by this outline of its headings.
-  const guideFile = readFileSync(launched.guide, 'utf8').split('\n');
-  const outline = guideFile.flatMap((line, i) => (/^#{1,3} \S/.test(line) ? [`  line ${i + 1}: ${line}`] : []));
-  const guidePointer = `<guide path="${launched.guide}" not-inlined="read the guide from its file; its headings are listed here, so read the part for the step you are on (for example with sed -n) and do the steps in the order the guide gives">\n${outline.join('\n')}\n</guide>`;
+  const ranges = guideReadRanges(readFileSync(launched.guide, 'utf8'));
+  const outline = ranges.map((r, i) => `  ${i + 1}. lines ${r.from}-${r.to}${r.headings.length ? `: ${r.headings.join('; ')}` : ''}`);
+  const guidePointer = `<guide path="${launched.guide}" not-inlined="read the guide from its file: these ranges in order, one range per call with sed -n, never together with another file or command; then do its steps in the order it gives.${GUIDE_NOTE}">\n${outline.join('\n')}\n</guide>`;
+  // Said only for the blocks that stayed in this file.
+  const finish = (value) => {
+    const kept = ['input', 'schema'].filter((tag) => value.includes(`\n<${tag}>\n`));
+    const note = kept.length ? ` The ${kept.join(' and ')} ${kept.length > 1 ? 'are' : 'is'} already in this file: do not read ${kept.map((tag) => `${tag}_path`).join(' or ')}${kept.includes('schema') ? ' unless the schema itself sends you there' : ''}.` : '';
+    return value.replace(GUIDE_NOTE, () => note);
+  };
   const pairs = [['<guide>', '</guide>', guidePointer, 12000], ['<input>', '</input>', pointer('input', launched.input_path)], ...(stageCovers(launched.stage_id, ASKING_STAGES) ? [] : [['<schema>', '</schema>', pointer('schema', launched.schema_path)]])];
-  if (!references.length) return shrink(lines.join('\n'), pairs);
+  if (!references.length) return finish(shrink(lines.join('\n'), pairs));
   // Over budget: the largest inlined reference becomes a path pointer, until the file fits or none is left to demote.
   const entries = [];
   for (let i = 0; i < references.length; i += 3) entries.push({ open: references[i], body: references[i + 1], inlined: true });
@@ -275,7 +302,7 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
     largest.inlined = false;
     text = compose();
   }
-  return shrink(text, pairs);
+  return finish(shrink(text, pairs));
 }
 
 // Writes the assignment next to the execution's other files (owner-only, never through a link) and returns its absolute path.

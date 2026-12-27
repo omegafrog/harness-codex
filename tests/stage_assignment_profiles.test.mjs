@@ -10,7 +10,7 @@ import { STAGE_CONTRACT } from '../.harness/src/installer/stage-contract.mjs';
 import { FRESH_AGENT_TYPES, HELPER_SKILLS, freshAgentDecision, helperBinding, helperSpawnBindings } from '../.harness/scripts/harness-fresh-agent.mjs';
 import { SOLO_STAGE_SKILLS, resolveSkillBinding, stageAgentProfile } from '../.harness/src/workflow/stage-runtime.mjs';
 import { checklistBlock } from '../.harness/src/workflow/stage-references.mjs';
-import { CODEX_ASSIGNMENT_BUDGET_CHARS, buildAssignment, inlineSchema, writeAssignmentFile } from '../.harness/src/workflow/stage-assignment.mjs';
+import { CODEX_ASSIGNMENT_BUDGET_CHARS, buildAssignment, inlineSchema, writeAssignmentFile, guideReadRanges } from '../.harness/src/workflow/stage-assignment.mjs';
 import { writeOutputSchema } from '../.harness/src/workflow/output-schema.mjs';
 import { spawnInstruction } from '../.harness/src/workflow/stage-cli.mjs';
 import { consumerWorkflow, sourceRoot } from './support/consumer-workflow.mjs';
@@ -180,7 +180,8 @@ test('a Codex start writes one 0600 assignment file with the Claude worker conte
   assert.deepEqual(helperSpawnBindings(tmpdir()), [], 'unreadable bindings are omitted');
   // A large guide is a path pointer with its heading outline in the Codex file; Claude keeps it whole.
   assert.ok(claude.includes('<guide>') && !text.includes('<guide>'));
-  assert.match(text, /<guide path="[^"]+" not-inlined=[^>]*>\n  line \d+: #/);
+  assert.match(text, /<guide path="[^"]+" not-inlined=[^>]*>\n  1\. lines 1-\d+: #/);
+  assert.match(text, /do not read input_path or schema_path/);
   const body = (value) => value.slice(value.indexOf('<input>'), value.lastIndexOf('\n\n'));
   // Codex sizes the assignment for one read and may leave references as path-only `not-inlined` entries; guide, input and schema are shared.
   const shared = (value) => body(value).slice(0, body(value).indexOf('<reference path='));
@@ -390,4 +391,16 @@ test('a design stage assignment indexes the headings of its documents and locate
   assert.doesNotMatch(await launch('interface', {}), /<document_index>/, 'no interface document exists yet');
   await rm(join(root, '.io/worktree.json'));
   assert.doesNotMatch(await launch('tactical-design', {}), /<document_index>/, 'no plan set, no index');
+});
+
+test('guide read ranges cover the whole guide and each fits one read', () => {
+  const guide = ['# Guide', '## A', 'a'.repeat(300), '## Long', ...Array(30).fill('b'.repeat(100)), '## Z', 'z'].join('\n') + '\n';
+  const lines = guide.split('\n'), ranges = guideReadRanges(guide, 1000);
+  assert.equal(ranges[0].from, 1);
+  assert.equal(ranges.at(-1).to, lines.length - 1);
+  ranges.forEach((r, i) => {
+    if (i) assert.equal(r.from, ranges[i - 1].to + 1);
+    assert.ok(lines.slice(r.from - 1, r.to).join('\n').length < 1000);
+  });
+  assert.deepEqual(ranges[0].headings, ['# Guide', '## A']);
 });

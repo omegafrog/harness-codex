@@ -13,6 +13,7 @@ import { REQUIREMENTS_REVISION_STAGES, TACTICAL_DESIGN_STAGES, WORKTREE_STAGE, l
 import { clearReopenCounts, markRequirementsRevision, markUserRevisionDownstream, recordReopen, resolveReopen, retainUnchangedStages, revalidationTree } from './stage-reopen.mjs';
 import { assertDesignApproval, assertRequirementsApproval } from './user-inputs.mjs';
 import { assertTacticalDesignGate, planSetDocument } from './domain-model-gate.mjs';
+import { joinRequirements, REQUIREMENTS_REVIEW_DOCUMENT } from './requirements-review.mjs';
 import { carryRequirementsApproval, isCurrentRequirementsCarry } from './requirements-approval-carry.mjs';
 import { assertStageDomainSync } from '../domain/sync.mjs';
 import { assertDesignFreezeGate } from './design-freeze-gate.mjs';
@@ -298,7 +299,8 @@ async function recordTransition({ root, input, binding, status, code = null, res
     }
     if ([WORKTREE_STAGE.REQUIREMENTS, WORKTREE_STAGE.BOUNDED_CONTEXT].includes(stage) && status === 'completed' && code === 'OK' && input.context?.plan_set_id) {
       // The user's approval stays valid when the rerun's requirements.md normalizes to the complete approved document.
-      const { text } = await planSetDocument(root, input.context.plan_set_id, 'requirements.md').catch(() => ({ text: null }));
+      const document = async (name) => (await planSetDocument(root, input.context.plan_set_id, name).catch(() => ({ text: null }))).text;
+      const text = joinRequirements(await document('requirements.md'), await document(REQUIREMENTS_REVIEW_DOCUMENT));
       await carryRequirementsApproval({ root, state, entry, text, executionId: input.execution_id, planSetId: input.context.plan_set_id, now });
     }
     state.stages = { ...state.stages, [stage]: entry };
