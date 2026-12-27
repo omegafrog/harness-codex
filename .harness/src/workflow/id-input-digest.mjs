@@ -14,9 +14,10 @@ function tableHeader(lines, index) {
 
 // ids: required ids and requirement ids to digest. needles: every id or symbol name whose mention on a line links it to another id.
 // documents: { path: text }. facts: { id: [symbol facts] }. unchangeable: ids of unchanged sections.
-// One-hop closure: lines holding the id, lines holding any other needle that appears on those lines, and the table headers of the id's own lines.
-// links: the needles a line may link through (default every needle). A caller row that names the id is an own line anyway;
-// a callee row's own change re-reviews the callee, whose reviewer checks its callers through caller_locations (C-CALL).
+// Lines holding the id and the table headers of those lines, plus (one hop) lines holding any needle of `links` that appears on them.
+// links: default every needle. tactical-contract-review passes none, so editing one row does not re-review its requirement's
+// other rows. A caller row that names the id is an own line anyway; a callee row's own change re-reviews the callee, whose
+// reviewer checks its callers through caller_locations (C-CALL). A requirement id keeps every line citing it for its trace.
 export function idDigests({ ids, documents, needles = [], links = null, facts = {}, unchangeable = [], hash }) {
   const entries = Object.entries(documents).map(([path, text]) => ({ path, lines: String(text ?? '').split('\n').map((l) => l.trimEnd()) }));
   const needleList = [...new Set([...needles, ...ids])].map((needle) => ({ needle, re: wordRe(needle) }));

@@ -227,13 +227,14 @@ try {
       record.unchangeable_ids = assignment.unchangeable_ids;
       record.shard = shard;
       record.id_digests = plan.digests;
+      record.id_digest_version = (await import('../../.harness/src/workflow/tactical-contract-review.mjs')).ID_DIGEST_VERSION;
       if (reviewMode === 'interface') {
         // Compare with design-mode digests: those reviews saw only the tactical design documents, not the interface ones.
-        const { assignmentDigests, tacticalDesignReviewDocuments } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
+        const { assignmentDigestSets, tacticalDesignReviewDocuments } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
         const keep = new Set(tacticalDesignReviewDocuments(planSetId));
         const designAssignment = { ...shardable, documents: Object.fromEntries(Object.entries(shardable.documents || {}).filter(([path]) => keep.has(path))) };
-        const designDigests = await assignmentDigests({ root, planSetId, executionId, assignment: designAssignment }).catch(() => ({}));
-        record.design_passed_ids = await designPassedIds({ root, snapshot: record.contract_snapshot, ledger: true, ids: shardable.required_ids, digests: designDigests });
+        const designDigests = await assignmentDigestSets({ root, planSetId, executionId, assignment: designAssignment }).catch(() => ({}));
+        record.design_passed_ids = await designPassedIds({ root, snapshot: record.contract_snapshot, ledger: true, ids: shardable.required_ids, ...designDigests });
       }
       if (plan.carried_ids.length || plan.carried_traces.length) Object.assign(record, { carried_ids: plan.carried_ids, carried_checked: plan.carried_checked, carried_traces: plan.carried_traces });
       record.shard_count = shardCount;

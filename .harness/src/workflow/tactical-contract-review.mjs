@@ -643,14 +643,31 @@ function mergeReviews(reviews) {
 }
 
 // ---- Per-id carry across snapshots -------------------------------------------------------------------------------
-// An id whose own design lines (plus lines of the requirements they cite, see id-input-digest.mjs) and symbol facts are unchanged keeps an earlier ok.
+// An id whose own design lines (every line naming it, see id-input-digest.mjs) and symbol facts are unchanged keeps an earlier ok.
 // Only results of snapshots other than the current one are used, so the remaining ids (and shard numbers) stay stable while
 // the current snapshot's reviewers report. Any doubt, or an error, carries nothing.
 const INCOMPLETE_TRACE = /(?:missing|gap|unknown|미정|누락|끊김)/i;
 const carriable = (id) => typeof id === 'string' && !/^P\d+$/.test(id);
 
+// Recorded on each reviewer start beside id_digests. A start without it used version 1, which also digested every line
+// of the requirement ids cited on the id's own lines.
+export const ID_DIGEST_VERSION = 2;
+
+// Whether `id` has the same inputs now as when `start` was recorded, comparing with the formula that start used. A version 1
+// match implies equal version 2 content, since version 1 covers a superset of the lines. Unknown versions never match.
+function sameInputs(start, id, { digests, legacy }) {
+  const version = start.id_digest_version ?? 1;
+  const current = version === ID_DIGEST_VERSION ? digests : version === 1 ? legacy : null;
+  return Boolean(current?.[id]) && start.id_digests[id] === current[id];
+}
+
 // Digest of every required and requirement id of an assignment at the current documents and source.
-export async function assignmentDigests({ root, planSetId, executionId, assignment }) {
+export async function assignmentDigests(args) {
+  return (await assignmentDigestSets(args)).digests;
+}
+
+// The same in the current formula (`digests`) and in version 1 (`legacy`), for comparing with older starts.
+export async function assignmentDigestSets({ root, planSetId, executionId, assignment }) {
   const documents = {};
   for (const [logical, file] of Object.entries(assignment.documents || {})) documents[logical] = await readFile(file, 'utf8').catch(() => '');
   const requirements = `docs/specs/${planSetId}/requirements.md`;
@@ -662,7 +679,8 @@ export async function assignmentDigests({ root, planSetId, executionId, assignme
   const needles = [...required, ...reqs, ...codeIdentifiers(required)];
   // The review criteria are mixed into every digest: changed criteria (or an older start without it) make no earlier result carriable.
   const criteria = await reviewCriteriaDigest(root);
-  return idDigests({ ids: [...required, ...reqs], documents, needles, links: reqs, facts: factsById, unchangeable: assignment.unchangeable_ids || [], hash: (text) => digest(`criteria:${criteria}\n${text}`) });
+  const of = (links) => idDigests({ ids: [...required, ...reqs], documents, needles, links, facts: factsById, unchangeable: assignment.unchangeable_ids || [], hash: (text) => digest(`criteria:${criteria}\n${text}`) });
+  return { digests: of([]), legacy: of(reqs) };
 }
 
 // The latest valid result of every id and requirement trace from reviewer stops of snapshots other than `snapshot`,
@@ -696,19 +714,20 @@ export async function carryPlan({ root, planSetId, executionId, mode = 'interfac
   try {
     const { ledger } = await executionReviewInfo(root, executionId);
     if (!ledger || !snapshot) return none;
-    const digests = await assignmentDigests({ root, planSetId, executionId, assignment });
+    const sets = await assignmentDigestSets({ root, planSetId, executionId, assignment });
+    const { digests } = sets;
     const { byId, byRequirement } = await priorReviewResults({ root, snapshot, ledger, mode });
-    const candidates = (assignment.required_ids || []).filter((id) => carriable(id) && digests[id] && byId.get(id)?.entry.result === 'ok' && byId.get(id).start.id_digests[id] === digests[id]);
+    const candidates = (assignment.required_ids || []).filter((id) => carriable(id) && byId.get(id)?.entry.result === 'ok' && sameInputs(byId.get(id).start, id, sets));
     const unproven = new Set(await unevidencedOkIds({ root, review: { checked: candidates.map((id) => byId.get(id).entry) } }));
     const carried_checked = candidates.filter((id) => !unproven.has(id)).map((id) => { const { id: i, result, evidence } = byId.get(id).entry; return { id: i, result, evidence }; });
     const carried = new Set(carried_checked.map((entry) => entry.id));
     const carried_traces = [];
     for (const requirement of assignment.requirement_ids || []) {
       const prior = byRequirement.get(requirement);
-      if (!prior || !digests[requirement] || prior.start.id_digests[requirement] !== digests[requirement] || INCOMPLETE_TRACE.test(prior.trace.path)) continue;
+      if (!prior || !sameInputs(prior.start, requirement, sets) || INCOMPLETE_TRACE.test(prior.trace.path)) continue;
       const text = `${prior.trace.path}\n${prior.trace.evidence}`;
       const cited = Object.keys(digests).filter((id) => id !== requirement && text.includes(id) && new RegExp(`(?<![A-Za-z0-9_-])${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_-])`).test(text));
-      if (cited.every((id) => prior.start.id_digests[id] === digests[id])) carried_traces.push({ requirement_id: requirement, path: prior.trace.path, evidence: prior.trace.evidence });
+      if (cited.every((id) => sameInputs(prior.start, id, sets))) carried_traces.push({ requirement_id: requirement, path: prior.trace.path, evidence: prior.trace.evidence });
     }
     const doneRequirements = new Set(carried_traces.map((trace) => trace.requirement_id));
     const required_ids = (assignment.required_ids || []).filter((id) => !carried.has(id));
@@ -919,10 +938,10 @@ function downgradeProcedures(review, start, mode) {
 }
 
 // Ids of `ids` that passed an earlier design-mode review and whose design digest is unchanged now.
-export async function designPassedIds({ root, snapshot, ledger, ids, digests }) {
+export async function designPassedIds({ root, snapshot, ledger, ids, digests, legacy }) {
   try {
     const { byId } = await priorReviewResults({ root, snapshot, ledger, mode: 'design', onlyMode: 'design' });
-    return ids.filter((id) => { const prior = byId.get(id); return prior?.entry.result === 'ok' && digests?.[id] && prior.start.id_digests[id] === digests[id]; });
+    return ids.filter((id) => { const prior = byId.get(id); return prior?.entry.result === 'ok' && sameInputs(prior.start, id, { digests, legacy }); });
   } catch { return []; }
 }
 

@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { idDigests } from '../.harness/src/workflow/id-input-digest.mjs';
-import { assignmentDigests, carryPlan, carriedAssignment, reviewShardCount, tacticalReviewAssignment, tacticalContractSnapshot, tacticalContractReview } from '../.harness/src/workflow/tactical-contract-review.mjs';
+import { assignmentDigests, assignmentDigestSets, designPassedIds, ID_DIGEST_VERSION, carryPlan, carriedAssignment, reviewShardCount, tacticalReviewAssignment, tacticalContractSnapshot, tacticalContractReview } from '../.harness/src/workflow/tactical-contract-review.mjs';
 import { writeExecutionInput } from '../.harness/src/workflow/execution-input.mjs';
 
 const hash = (v) => createHash('sha256').update(v).digest('hex');
@@ -128,5 +128,58 @@ test('carryPlan carries under equal review criteria and nothing once a criteria 
     assert.deepEqual((await carryPlan({ ...args, assignment, snapshot: 'cur' })).carried_ids, []);
     await record({ 'AS-1': createHash('sha256').update('x').digest('hex') });
     assert.deepEqual((await carryPlan({ ...args, assignment, snapshot: 'cur' })).carried_ids, []);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('per-row edit re-reviews the row, the ids it names and the requirement trace; version 1 starts carry only by the old formula', async () => {
+  const rows = (two = 'two', three = 'three calls AS-1') => `# Req\n| id | rule |\n| -- | ---- |\n| AS-1 | BIZ-1 one |\n| AS-2 | BIZ-1 ${two} |\n| AS-3 | BIZ-1 ${three} |\n`;
+  const root = await fixture(rows());
+  try {
+    const args = { root, planSetId: 'set', executionId: 'B' };
+    const full = await tacticalReviewAssignment({ ...args, mode: 'interface', withFacts: false });
+    const ids = ['AS-1', 'AS-2', 'AS-3'];
+    const assignment = { ...full, required_ids: ids, requirement_ids: ['BIZ-1'], known_requirement_ids: ['BIZ-1'], unchangeable_ids: [] };
+    const req = join(root, 'docs/specs/set/requirements.md');
+    const before = await assignmentDigestSets({ ...args, assignment });
+    const changed = async (text) => {
+      await writeFile(req, text);
+      const after = await assignmentDigests({ ...args, assignment });
+      return [...ids, 'BIZ-1'].filter((id) => after[id] !== before.digests[id]);
+    };
+    assert.deepEqual(await changed(rows('two edited')), ['AS-2', 'BIZ-1']);
+    // A row naming AS-1 is one of AS-1's own lines.
+    assert.deepEqual(await changed(rows('two', 'three edited, calls AS-1')), ['AS-1', 'AS-3', 'BIZ-1']);
+
+    await mkdir(join(root, '.io/runtime/executions/A'), { recursive: true });
+    const record = async (id_digests, version, mode = 'interface') => {
+      const b = { agent_id: 'a1', session_id: 's', agent_type: 'tactical_contract_reviewer', contract_snapshot: 'old-snapshot', recorded_at: '2026-01-01T00:00:00Z' };
+      const ev = 'docs/specs/set/requirements.md';
+      await writeFile(join(root, '.io/runtime/executions/A/subagents.jsonl'), [{ ...b, event: 'SubagentStart', scope_mode: 'full', review_mode: mode, checked_evidence: true, required_ids: ids, requirement_ids: ['BIZ-1'], unchangeable_ids: [], shard: 1, shard_count: 1, id_digests, ...(version ? { id_digest_version: version } : {}) },
+        { ...b, event: 'SubagentStop', provenance_verified: true, result: JSON.stringify({ verdict: 'pass', findings: [], checked: ids.map((id) => ({ id, result: 'ok', evidence: ev })), traces: [{ requirement_id: 'BIZ-1', path: 'AS-1 > AS-2', evidence: ev }] }) }].map(JSON.stringify).join('\n') + '\n');
+    };
+    const carried = async () => {
+      const plan = await carryPlan({ ...args, assignment, snapshot: 'cur' });
+      return [...plan.carried_ids, ...plan.carried_traces.map((t) => t.requirement_id)];
+    };
+    const passed = async () => designPassedIds({ root, snapshot: 'cur', ledger: true, ids, ...await assignmentDigestSets({ ...args, assignment }) });
+
+    await writeFile(req, rows());
+    await record(before.legacy);
+    assert.deepEqual(await carried(), [...ids, 'BIZ-1']);
+    await record(before.legacy, undefined, 'design');
+    assert.deepEqual(await passed(), ids);
+    await writeFile(req, rows('two edited'));
+    assert.deepEqual(await carried(), []);
+    assert.deepEqual(await passed(), []);
+
+    // The same edit under a current-version start keeps the siblings.
+    await record(before.digests, ID_DIGEST_VERSION);
+    assert.deepEqual(await carried(), ['AS-1', 'AS-3']);
+    // A version that does not fit the recorded digests, or an unknown one, carries nothing.
+    await writeFile(req, rows());
+    for (const [digests, version] of [[before.legacy, ID_DIGEST_VERSION], [before.digests, undefined], [before.digests, 99]]) {
+      await record(digests, version);
+      assert.deepEqual(await carried(), []);
+    }
   } finally { await rm(root, { recursive: true, force: true }); }
 });
