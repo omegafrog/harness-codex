@@ -1,4 +1,5 @@
 import { stageCovers } from './worktree-stages.mjs';
+import { RERUN_FEEDBACK } from './answer-text.mjs';
 // The worker assignment both providers give a stage worker in one piece: its GUIDE, input, schema and the references the
 // stage always needs are fixed by the launch, so reading them one by one would cost a turn each and the file tool's line
 // numbers. Claude Code receives it as the Agent prompt (claude-stage-dispatch.mjs); Codex reads it from
@@ -118,6 +119,7 @@ function userRevisionRequest(root, input, launched) {
 // A reopened stage's request is this execution's work; the feedback file alone only lists it as a path, which workers read and skip.
 function userRevisionBlock(text) {
   if (!text) return null;
+  if (text === RERUN_FEEDBACK) return `${RERUN_FEEDBACK} Do not edit a document up front: run the section self-checks and start the reviewers on the current text, then change only what a self-check, a gate or a reviewer names. If nothing is named, submit the documents as they are.`;
   const clipped = text.length > USER_REVISION_LIMIT ? `${text.slice(0, USER_REVISION_LIMIT)} ... (clipped; the full request is in feedback_path)` : text;
   return `User revision — the user reopened this stage with this request; doing it is this execution's work: ${clipped}\nApply it to every place it covers in the documents before starting any reviewer, even when that touches many rows; a submission without it is not complete. Gate errors and reviewer findings come in addition to it, never instead.`;
 }
@@ -194,7 +196,7 @@ function focusBlock(root, input, launched, gap, request) {
   const what = gap !== null && request ? 'the dependency gap and the user request' : gap !== null ? 'the dependency gap' : 'the user request';
   const lines = [
     '<focus>',
-    `This is a reopen for a narrow reason. Change only what ${what} covers; gate errors and reviewer findings still apply.`,
+    request === RERUN_FEEDBACK && gap === null ? 'No change was requested. Change only what a self-check, a gate or a reviewer names.' : `This is a reopen for a narrow reason. Change only what ${what} covers; gate errors and reviewer findings still apply.`,
     ...(ids.length ? [`Ids named: ${ids.join(', ')}`] : []),
     ...(locations.length ? ["Where they occur (line ranges as of the start; `sed -n 'FROM,TOp' <path>`):", ...locations] : []),
     'Follow the GUIDE sections for the steps you perform (if the GUIDE is not inlined, read only those sections, by the headings listed). Read references only for the items you change. Do not read whole reference files or dump whole documents or JSON up front.',

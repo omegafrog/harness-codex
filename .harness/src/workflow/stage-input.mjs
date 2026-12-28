@@ -1,4 +1,5 @@
 import { composeFeedbackChain } from './feedback-chain.mjs';
+import { RERUN_FEEDBACK } from './answer-text.mjs';
 import { carriedRevisionFeedback } from './revision-carry.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { createdText, implementedTicketFacts, implementedTicketsNote, omittedTicketsNote, scopeImplementedTickets } from './implemented-tickets.mjs';
@@ -946,8 +947,10 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       const previousPath = (await findExecutionInput(root, previous.execution_id)).path;
       // The earlier attempts' own input and result refs are not carried again: this attempt names only its direct predecessor,
       // and an earlier failure that produced nothing is dropped for the reason above.
+      // A plain rerun also leaves out the gap an interrupted reopen was given (see feedback-chain.mjs).
       const inherited = [];
       for (const ref of previousInput.input_refs) {
+        if (feedback === RERUN_FEEDBACK && ref?.kind?.startsWith('dependency_gap_')) continue;
         if (ref?.kind === 'previous_execution_input') continue;
         if (committedRequirements && ref?.kind === 'previous_execution_result') continue;
         if (ref?.kind === 'previous_execution_result' && ref.base === 'session' && (await producedNothing(taskSession, ref.path) || await noEvidence(taskSession, ref.path))) continue;
@@ -971,7 +974,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     const carriedFeedback = await carriedRevisionFeedback({ userRevision, interrupted, previousInput, stageId, revisionStages: USER_REVISION_STAGES, feedback, readPreviousFeedback: () => readSkillSessionJson({ root, session_directory: taskSession, path: `runtime/executions/${previous.execution_id}/feedback.json` }) });
     const carriedRevision = carriedFeedback !== null;
     if (carriedRevision) feedback = carriedFeedback;
-    conversation = { ...(userRevision || carriedRevision ? { user_revision: true } : {}), ...(failedTicketDesignRevision ? { contract_revalidation_from: previous.execution_id } : {}), ...(outOfWorkflowStage ? { out_of_workflow_stage: outOfWorkflowStage } : {}), ...(hasPreviousRequirementsDraft ? { previous_document_draft_root: previousDraftRoot } : {}), ...(priorResult && (interrupted || previous?.status === 'blocked') ? { previous_result_note: PREVIOUS_RESULT_NOTE } : {}), ...(repairReceipt ? { e2e_failure_receipt: repairReceipt, e2e_repair_approval: approvalAnswer } : {}), ...(testDefectFailure ? { e2e_test_defect_failure: testDefectFailure } : {}), ...(priorResult ? { previous_result_ref: priorResult } : {}), ...(interrupted && !reopenPlan && previousInput?.context?.reopen?.reason === 'dependency_gap' ? { reopen: { ...previousInput.context.reopen, resumed: true } } : {}) };
+    conversation = { ...(userRevision || carriedRevision ? { user_revision: true } : {}), ...(failedTicketDesignRevision ? { contract_revalidation_from: previous.execution_id } : {}), ...(outOfWorkflowStage ? { out_of_workflow_stage: outOfWorkflowStage } : {}), ...(hasPreviousRequirementsDraft ? { previous_document_draft_root: previousDraftRoot } : {}), ...(priorResult && (interrupted || previous?.status === 'blocked') ? { previous_result_note: PREVIOUS_RESULT_NOTE } : {}), ...(repairReceipt ? { e2e_failure_receipt: repairReceipt, e2e_repair_approval: approvalAnswer } : {}), ...(testDefectFailure ? { e2e_test_defect_failure: testDefectFailure } : {}), ...(priorResult ? { previous_result_ref: priorResult } : {}), ...(interrupted && !reopenPlan && feedback !== RERUN_FEEDBACK && previousInput?.context?.reopen?.reason === 'dependency_gap' ? { reopen: { ...previousInput.context.reopen, resumed: true } } : {}) };
   }
   let deferredAnswers = null, mockAccepted = null;
   if (!userRevision && !staleMark && previous?.status === 'waiting' && (previous.code === 'USER_DECISION_REQUIRED' || previous.code === 'REVIEW_REQUIRED' && answer !== null)) {

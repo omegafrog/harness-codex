@@ -1,6 +1,7 @@
 import './support/trusted-codex-home.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { RERUN_FEEDBACK } from '../.harness/src/workflow/answer-text.mjs';
 import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -352,6 +353,11 @@ test('a user revision puts the request text in the assignment as this execution 
     assert.match(text, /before starting any reviewer/);
   }
   for (const text of await build(make({}), { feedback_path: feedbackPath })) assert.doesNotMatch(text, /User revision —/);
+  await writeFile(feedbackPath, JSON.stringify({ feedback: RERUN_FEEDBACK }));
+  for (const text of await build(make({ user_revision: true }), { feedback_path: feedbackPath })) {
+    assert.match(text, /Do not edit a document up front/);
+    assert.doesNotMatch(text, /User revision —|narrow reason/, 'a plain rerun asks for no change');
+  }
   for (const text of await build(make({ user_revision: true }), { feedback_path: join(dir, 'missing.json') })) assert.doesNotMatch(text, /User revision —/);
 });
 

@@ -1038,6 +1038,12 @@ test('after the continuation rounds run out, the ask names reply --revise-stage 
   const asked = harness(workspace, ['next']);
   assert.doesNotMatch(JSON.stringify(asked), /"stage_id":"requirements"/, JSON.stringify(asked).slice(0, 400));
   assert.match(asked.instruction ?? '', /--revise-stage interface/, JSON.stringify(asked).slice(0, 400));
+  const statePath = join(workspace, '.io/runtime/orchestrator/state.json');
+  const stagesOf = async () => { const state = JSON.parse(await readFile(statePath, 'utf8')); return (state.state ?? state).stages; };
+  const { findExecutionInput } = await import('../.harness/src/workflow/execution-input.mjs');
+  const before = (await stagesOf()).interface;
+  const old = await findExecutionInput(workspace, before.execution_id);
+  await writeFile(join(workspace, old.path), JSON.stringify({ ...old.input, input_refs: [...old.input.input_refs, { base: 'session', path: before.result_ref, kind: 'dependency_gap_result' }] }));
   const words = '이어서 마무리해';
   await codexUserPrompt(workspace, words, { prefix: '' });
   const out = harness(workspace, ['reply', '--revise-text', words, '--revise-stage', 'interface', '--rerun', 'true']);
@@ -1047,6 +1053,8 @@ test('after the continuation rounds run out, the ask names reply --revise-stage 
   const state = JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8'));
   const { feedback } = JSON.parse(await readFile(join(workspace, '.io/runtime/executions', (state.state ?? state).stages.interface.execution_id, 'feedback.json'), 'utf8'));
   assert.ok(feedback.startsWith(RERUN_FEEDBACK) && !feedback.includes(words), feedback);
+  const { input } = await findExecutionInput(workspace, (await stagesOf()).interface.execution_id);
+  assert.ok(input.input_refs.length && !input.input_refs.some((ref) => ref.kind.startsWith('dependency_gap_')), 'a plain rerun is not given the gap of an earlier reopen');
 });
 
 const UI_HEAD = '| 화면 | AS | 필요 응답 필드 | 근거 |\n|---|---|---|---|\n';
