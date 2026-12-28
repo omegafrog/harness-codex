@@ -227,7 +227,7 @@ test('next spawns the first stage with the execution token prompt', async (t) =>
   assert.ok(step.subagent_type && step.model);
   assert.match(step.instruction, /fork_turns=none/);
   assert.match(step.instruction, /task_name=task_name/);
-  assert.equal(step.task_name, `discover_${step.execution_id.slice(-8)}`, 'one name per execution, so no earlier worker answers to it');
+  assert.equal(step.task_name, step.execution_id.replaceAll('-', '_'), 'one name per execution, so no earlier worker answers to it');
   assert.match(step.instruction, /next --bind-worker/);
   assert.match(step.instruction, /assignment_path and receive_command/);
   assert.equal((await state(workspace)).stages.discover.status, 'running');

@@ -151,7 +151,7 @@ test('a Codex start writes one 0600 assignment file with the Claude worker conte
   for (const part of ['<guide path=', '<input>', '<schema>', '<reference path=']) assert.ok(text.includes(part), part);
   assert.ok(text.includes(`- execution_id: ${launched.execution_id}`));
   const taskName = launched.next.spawn.match(/task_name: "([a-z0-9_]+)"/)[1];
-  assert.match(taskName, /^discover_[a-z0-9]+$/);
+  assert.match(taskName, /^discover_run_\d{3}_[g-z]{3}$/);
   assert.equal(launched.task_name, undefined, 'the task name is only in next.spawn');
   const receive = `node .harness/scripts/harness-native-stage.mjs receive --execution-id ${launched.execution_id} --agent-id '/root/${taskName}'`;
   assert.ok(text.includes(`- agent_id: /root/${taskName}\n- receive_command: ${receive}\n`));

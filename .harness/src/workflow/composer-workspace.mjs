@@ -1,3 +1,4 @@
+import { newId } from './harness-ids.mjs';
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createWorkflowWorktree, adoptWorkflowWorktree, isLinkedWorktree, recordWorktreeOutcome, parseWorktreeRecord, recordWorkflowSession } from './worktrees.mjs';
@@ -9,11 +10,11 @@ import { parseYaml } from '../eval/yaml.mjs';
 import { isHarnessUpdateRequest } from './request-routing.mjs';
 import { setWorkflowTimingPreference } from '../observability/workflow-timing.mjs';
 
-export async function createComposerWorkspace({ root, plan_set_id, request, execution_id, orchestrator_session_id = null, orchestrator_provider = null, workflow_binding = null, workflow_timing = null }) {
+export async function createComposerWorkspace({ root, plan_set_id, request, execution_id = null, orchestrator_session_id = null, orchestrator_provider = null, workflow_binding = null, workflow_timing = null }) {
   if (workflow_timing !== null && !['on', 'off'].includes(workflow_timing)) throw new Error('Expected timing on or off');
   if (typeof request !== 'string' || !request.trim()) throw new Error('Initial request is required');
   if (isHarnessUpdateRequest(request)) throw new Error('Harness update is maintenance: use .harness/internal-skills/harness-maintenance/GUIDE.md; do not create a workflow');
-  if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(execution_id || '')) throw new Error('Execution ID is required');
+  if (execution_id !== null && !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(execution_id)) throw new Error('Invalid execution ID');
   if (typeof plan_set_id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(plan_set_id)) throw new Error('Explicit plan_set_id is required');
   if ((orchestrator_session_id !== null && !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(orchestrator_session_id)) || (orchestrator_provider !== null && !['codex', 'claude-code'].includes(orchestrator_provider)) || Boolean(orchestrator_session_id) !== Boolean(orchestrator_provider)) throw new Error('Invalid orchestrator provider session');
   if (workflow_binding && orchestrator_provider && workflow_binding.provider !== orchestrator_provider) throw new Error('Workflow binding provider must match the current orchestrator provider');
@@ -25,6 +26,7 @@ export async function createComposerWorkspace({ root, plan_set_id, request, exec
     ? await adoptWorkflowWorktree({ workspace_root: root, feature_name: plan_set_id, workflow_binding })
     : await createWorkflowWorktree({ workspace_root: root, feature_name: plan_set_id, workflow_binding });
   try {
+    execution_id ??= newId({ root: record.workspace, stage: 'workflow-compose' });
     if (workflow_timing !== null) setWorkflowTimingPreference(record.workspace, workflow_timing);
     const storedInput = {
       schema_version: 1, execution_id, skill: 'workflow-compose', scope: request, input_refs: [],

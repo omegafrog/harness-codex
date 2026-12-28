@@ -665,7 +665,7 @@ async function compose(request, planSetId, timing = null) {
   const caller = await callerConversation(root).catch(() => null);
   if (!caller?.sessionId) return recover('NO_WORKFLOW', 'The orchestrator session id is unknown, so the workflow cannot be composed.', 'Tell the user the workflow could not start; when they want to retry, run `node .harness/scripts/harness.mjs next`.');
   const script = join(dirname(fileURLToPath(import.meta.url)), 'harness-compose-workspace.mjs');
-  const run = spawnSync(process.execPath, [script, '--root', root, '--execution-id', `compose-${Date.now()}`, '--plan-set-id', planSetId || 'workflow', '--request', request, '--orchestrator-provider', caller.provider || defaultRecoveryProvider, '--orchestrator-session-id', caller.sessionId, ...(timing === null ? [] : ['--timing', timing])], { cwd: root, encoding: 'utf8', env: process.env });
+  const run = spawnSync(process.execPath, [script, '--root', root, '--plan-set-id', planSetId || 'workflow', '--request', request, '--orchestrator-provider', caller.provider || defaultRecoveryProvider, '--orchestrator-session-id', caller.sessionId, ...(timing === null ? [] : ['--timing', timing])], { cwd: root, encoding: 'utf8', env: process.env });
   let out = null;
   try { out = JSON.parse(run.stdout.trim().split('\n').pop()); } catch { /* not JSON */ }
   if (run.status !== 0 || !out?.workspace) return recover('COMPOSE_FAILED', (run.stderr || run.stdout || '').trim().slice(-2000));

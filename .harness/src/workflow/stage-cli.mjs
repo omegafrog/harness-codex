@@ -1,3 +1,4 @@
+import { codexTaskName } from './harness-ids.mjs';
 import { SCREEN_MOCK, pagesInTitle } from './screen-mock.mjs';
 import { isCurrentRequirementsCarry } from './requirements-approval-carry.mjs';
 // What the stage commands print for the orchestrator (harness-prepare-input.mjs, harness-native-stage.mjs,
@@ -44,10 +45,7 @@ export function receiveAgentMatches({ bound, given, provider, stageId, execution
   return provider === 'codex' && Boolean(threadId) && bound === threadId && given === `/root/${codexTaskName(stageId, executionId)}`;
 }
 
-export function codexTaskName(stageId, executionId) {
-  const clean = (value) => String(value).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-  return `${clean(stageId) || 'stage'}_${clean(executionId).replaceAll('_', '').slice(-8)}`;
-}
+export { codexTaskName };
 
 // How the orchestrator starts a stage's worker. A Codex start that omits `fork_turns: "none"` (or forks the parent history)
 // is denied by the Harness fresh-agent hook before anything starts, so the instruction states it in the launch result.

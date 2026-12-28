@@ -50,7 +50,8 @@ if (gitRoot.status !== 0) {
 if (gitRoot.status !== 0 || resolve(gitRoot.stdout.trim()) !== root) throw new Error(`--root must be the repository root: ${root}`);
 if (options['--start']) {
   const { sessionOutputPath } = await import('../../.harness/src/workflow/session-output.mjs');
-  options['--answers'] = sessionOutputPath(root, `runtime/setup/${randomUUID()}/answers.json`);
+  const { newId } = await import('../../.harness/src/workflow/harness-ids.mjs');
+  options['--answers'] = sessionOutputPath(root, `runtime/setup/${newId({ root, stage: 'setup', kind: 'answers' })}/answers.json`);
   await writeFile(options['--answers'], '{"answers":{}}\n', { flag: 'wx', mode: 0o600 });
 }
 const native = Boolean(options['--answers']);
@@ -66,7 +67,7 @@ if (native) {
   const output = await import(new URL('../../.harness/src/workflow/session-output.mjs', import.meta.url).href);
   const input = resolve(root, options['--answers']);
   const answerRef = relative(output.sessionDirectory(root), input).split(sep).join('/');
-  if (!/^runtime\/setup\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/answers\.json$/i.test(answerRef)) throw new Error('Setup answers must belong to a unique setup session');
+  if (!/^runtime\/setup\/(?:setup-answers-\d{3,}-[a-z]{3}|[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\/answers\.json$/i.test(answerRef)) throw new Error('Setup answers must belong to a unique setup session');
   output.sessionOutputPath(root, answerRef);
   answerPath = input;
   document = JSON.parse(await readFile(input, 'utf8'));

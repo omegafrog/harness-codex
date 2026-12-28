@@ -294,6 +294,8 @@ stage 실행은 `.codex/skills/orchestrator/references/dispatch.md`에 따라 na
 
 구성된 workflow의 입력과 실행 ID는 `harness-native-stage.mjs launch`(입력 준비 `harness-prepare-input.mjs`와 예약 `start`를 한 번에 실행)가 생성한다. 출력은 기본이 compact이고 `--verbose`가 전체 입력·결과를 출력하며, 모든 오류는 `why`와 `next` 또는 `user_decision`을 가진 JSON 하나다. 최초 workflow-compose의 worktree는 `harness-compose-workspace.mjs`가 준비한다.
 
+식별자 형식은 `<스테이지>-<종류>[-<대상>]-<번호>[-<확인 글자>]`다(예: 실행 `tactical-design-run-001-kmt`, 도우미 결과 파일 `tactical-design-result-code-researcher-01.txt`). `node .harness/scripts/harness-id.mjs explain <id>`가 스테이지·종류·위치를 알려 주고, `kinds`가 종류 목록을, `new --stage <stage>`가 새 식별자를 낸다. 에이전트가 직접 짓지 않는다.
+
 
 workflow-compose 진입의 worktree 생성은 `harness-compose-workspace.mjs`가 기존 lifecycle 코드로 수행한다. 생성된 작업 위치와 session 출력만 이후 stage의 쓰기 경로가 되며, agent는 `context.worktree_ref`의 정본 기록을 읽고 preflight·문서 작업을 수행한다.
 

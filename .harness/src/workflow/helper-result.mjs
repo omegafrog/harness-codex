@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { chmod, lstat, mkdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { claimHelper, helperFileId } from './harness-ids.mjs';
 
 // Helpers whose full structured reply would otherwise land in the parent worker's context. plan_reviewer is not listed:
 // its final message is itself the bound review-attempt contract. stakeholder_persona replies are small candidate lists.
@@ -10,7 +11,8 @@ const TEXT_RESULT_TYPES = new Set(['code_researcher']);
 export const HELPER_FINAL_MESSAGE_LIMIT = 4096;
 
 const key = (agentId) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,80}$/.test(agentId) ? agentId : `agent-${createHash('sha256').update(String(agentId)).digest('hex').slice(0, 24)}`;
-export const helperResultRelative = ({ executionId, agentId, agentType }) => `runtime/executions/${executionId}/helper-results/${key(agentId)}.${TEXT_RESULT_TYPES.has(agentType) ? 'txt' : 'json'}`;
+// The name says the stage, that it is a result, and whose; an execution of an older version keeps the agent id as the name.
+export const helperResultRelative = ({ session, executionId, agentId, agentType }) => `runtime/executions/${executionId}/helper-results/${helperFileId({ executionDirectory: join(session, 'runtime/executions', executionId), agentId, kind: 'result' }) ?? key(agentId)}.${TEXT_RESULT_TYPES.has(agentType) ? 'txt' : 'json'}`;
 
 export function helperResultInstruction({ path, agentType }) {
   const body = TEXT_RESULT_TYPES.has(agentType) ? 'the complete report exactly as the GUIDE asks, as plain text' : 'the complete result object exactly as the GUIDE asks, as one JSON object';
@@ -25,7 +27,8 @@ export function helperResultInstruction({ path, agentType }) {
 
 // Creates the directory and returns the session-relative path plus the instruction for the helper.
 export async function assignHelperResult({ session, executionId, agentId, agentType }) {
-  const relative = helperResultRelative({ executionId, agentId, agentType });
+  claimHelper({ executionDirectory: join(session, 'runtime/executions', executionId), agentId, agentType });
+  const relative = helperResultRelative({ session, executionId, agentId, agentType });
   const absolute = join(session, relative);
   await mkdir(dirname(absolute), { recursive: true, mode: 0o700 });
   return { relative, absolute, context: helperResultInstruction({ path: absolute, agentType }) };
@@ -58,7 +61,7 @@ async function readHelperResult({ session, executionId, event, start, finalText 
   const oversize = typeof finalText === 'string' && Buffer.byteLength(finalText) > HELPER_FINAL_MESSAGE_LIMIT;
   if (!start?.result_path) return { status: 'legacy' };
   const base = { path: start.result_path, ...(oversize ? { oversize: true } : {}) };
-  const expected = helperResultRelative({ executionId, agentId: event.agent_id, agentType: event.agent_type });
+  const expected = helperResultRelative({ session, executionId, agentId: event.agent_id, agentType: event.agent_type });
   if (start.result_path !== expected) return { ...base, status: 'unsafe' };
   const absolute = join(session, expected);
   const info = await lstat(absolute).catch(() => null);

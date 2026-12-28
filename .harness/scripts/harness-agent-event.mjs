@@ -585,7 +585,7 @@ try {
   if (reviewerContext) {
     // Over about 10 KB Claude Code shows the agent only a preview of this context; keep the rest in a file with its exact Reads.
     const { fitStartContext } = await import('../../.harness/src/workflow/start-context.mjs');
-    const context = fitStartContext(reviewerContext, { dir: join(session, 'runtime/executions', executionId, 'start-context'), agentId: event.agent_id });
+    const context = fitStartContext(reviewerContext, { dir: join(session, 'runtime/executions', executionId, 'start-context'), agentId: event.agent_id, agentType: event.agent_type });
     await new Promise((resolve) => process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: context } })}\n`, resolve));
   }
 } catch (error) {

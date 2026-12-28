@@ -5,16 +5,16 @@ model_tier: low_performance
 
 primary checkout에서는 orchestrator가 선택한 main 기준 commit에서 새 worktree를 생성한다. 사용자가 기존 linked worktree를 선택해 그 위치에서 다시 호출하면 `harness-compose-workspace.mjs`가 해당 worktree를 연결한다. 새 workflow를 시작할 때 현재 위치가 linked worktree여도 `primary_workspace_root`를 `--root`로 전달해 primary checkout에서 새 worktree를 만든다. 준비 상태와 결과를 검증·기록한다. 준비 명령의 입력은 원본 요청과 실행 식별자이며, worktree 참조는 생성 후 산출물이다. setup의 session 출력은 원본 workspace에 둘 수 있으며 compose 실행 입력은 선택된 worktree에 기록한다.
 
-새 workflow는 새로운 execution ID로 호출한다. 현재 위치가 기존 linked worktree이면 반환된 workspace가 현재 위치와 같은지 확인하고 새 worktree가 추가되지 않았는지 확인한다. 현재 worktree에 다른 workflow 기록이 있으면 보존하고 멈춘다. primary checkout에서 새로 생성할 때는 아래 검증을 사용한다. 생성 직전 Git에 등록된 worktree 목록을 확인하고, 이번 명령이 직접 반환한 `execution_id`와 `worktree_ref`가 입력 및 결과 기록과 일치하며 반환된 worktree가 생성 전 목록에 없음을 확인한다. 환경에 `HARNESS_WORKFLOW_BINDING`이 지정됐다면 반환된 정본 `worktree.json`의 binding이 같은지도 확인한다. 기존 결과 파일만 읽어 새 생성으로 처리하지 않는다. 불일치나 생성 실패는 그대로 보고하고 기존 worktree를 보존한다.
+새 workflow의 execution ID는 Harness가 만들어 출력한다. 직접 지어 전달하지 않는다. 현재 위치가 기존 linked worktree이면 반환된 workspace가 현재 위치와 같은지 확인하고 새 worktree가 추가되지 않았는지 확인한다. 현재 worktree에 다른 workflow 기록이 있으면 보존하고 멈춘다. primary checkout에서 새로 생성할 때는 아래 검증을 사용한다. 생성 직전 Git에 등록된 worktree 목록을 확인하고, 이번 명령이 직접 반환한 `execution_id`와 `worktree_ref`가 입력 및 결과 기록과 일치하며 반환된 worktree가 생성 전 목록에 없음을 확인한다. 환경에 `HARNESS_WORKFLOW_BINDING`이 지정됐다면 반환된 정본 `worktree.json`의 binding이 같은지도 확인한다. 기존 결과 파일만 읽어 새 생성으로 처리하지 않는다. 불일치나 생성 실패는 그대로 보고하고 기존 worktree를 보존한다.
 
 선택적으로 `HARNESS_WORKFLOW_BINDING='{"provider":"codex","model":"gpt-6-luna","reasoning_effort":"medium"}'`를 메인 orchestrator 실행 환경에 지정할 수 있다. compose는 이를 정본 `worktree.json`에 기록하고 모든 stage와 재개에 적용한다. 생략하면 프로젝트의 `.harness/harness.yaml` binding을 사용한다. binding의 provider는 현재 orchestrator provider와 같아야 하고 model도 그 provider의 모델이어야 한다. 각 실행은 현재 CLI의 provider를 사용한다.
 
 ## 준비 명령
 
-현재 workspace를 cwd로 두고 아래 명령 하나를 실행한다. 인자를 찾기 위해 `.harness`를 검색하거나 CLI 소스를 읽지 않는다. 인자 확인이 필요하면 `node .harness/scripts/harness-compose-workspace.mjs --help`를 실행한다(부작용 없음). `<provider>`와 `<session-id>`는 `node .harness/scripts/harness-context.mjs --entry` 출력의 `provider`(`codex` 또는 `claude-code`)와 `session_id`이고, `<execution-id>`는 이번 호출용 새 ID(예: `compose-<UTC 시각>`), 요청은 호출어 뒤의 사용자 원문을 shell quoting한 값이다.
+현재 workspace를 cwd로 두고 아래 명령 하나를 실행한다. 인자를 찾기 위해 `.harness`를 검색하거나 CLI 소스를 읽지 않는다. 인자 확인이 필요하면 `node .harness/scripts/harness-compose-workspace.mjs --help`를 실행한다(부작용 없음). `<provider>`와 `<session-id>`는 `node .harness/scripts/harness-context.mjs --entry` 출력의 `provider`(`codex` 또는 `claude-code`)와 `session_id`이고, 요청은 호출어 뒤의 사용자 원문을 shell quoting한 값이다.
 
 ```bash
-node .harness/scripts/harness-compose-workspace.mjs --root "$PWD" --execution-id <execution-id> --plan-set-id <feature-slug> --request '<사용자 요청 원문>' --orchestrator-provider <provider> --orchestrator-session-id <session-id>
+node .harness/scripts/harness-compose-workspace.mjs --root "$PWD" --plan-set-id <feature-slug> --request '<사용자 요청 원문>' --orchestrator-provider <provider> --orchestrator-session-id <session-id>
 ```
 
 출력은 stdout의 JSON 한 줄(`execution_id`, `worktree_ref` 등)이며 실패는 stderr의 JSON `error`와 종료 코드 1이다.

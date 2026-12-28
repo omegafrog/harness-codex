@@ -88,7 +88,7 @@ test('a deficient fixed document: the approval is not recorded and every route p
 
   // The direct route: the approval launch is refused, nothing is recorded, and the next step is harness.mjs next only.
   const refusal = await assertRequirementsApproval({ root: workspace, state, stage: 'tactical-design', planSetId: flow.planSetId, approval: { execution_id: state.stages.requirements.execution_id, answer: '승인합니다' } }).catch((error) => error);
-  assert.match(refusal.message, /Requirements recheck required before approval: requirements requirements-[0-9a-f-]+/);
+  assert.match(refusal.message, /Requirements recheck required before approval: requirements requirements-run-\d+-[g-z]{3} /);
   assert.match(refusal.message, /node \.harness\/scripts\/harness\.mjs next/);
   assert.doesNotMatch(refusal.message, /--reopen-for|--stage-id/);
   assert.match(refusal.message, /DECISION_COVERAGE_INCOMPLETE/);

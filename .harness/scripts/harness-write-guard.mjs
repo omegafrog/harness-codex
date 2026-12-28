@@ -27,8 +27,9 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, writeFileSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { startContextPath } from '../src/workflow/start-context.mjs';
 import { largeReadDenial } from '../src/workflow/document-index.mjs';
 import { orchestratorToolLockDecision } from '../src/workflow/orchestrator-tool-lock.mjs';
 
@@ -565,7 +566,7 @@ function usedBytes(file) {
 }
 // The rest of the agent's own start context (start-context.mjs): part of its assignment, not reading.
 const ownStartContextRead = (event) => event?.tool_name === 'Read' && typeof event.agent_id === 'string' && typeof event.tool_input?.file_path === 'string'
-  && event.tool_input.file_path.replaceAll('\\', '/').endsWith(`/start-context/${event.agent_id}.md`);
+  && basename(dirname(event.tool_input.file_path)) === 'start-context' && startContextPath(dirname(event.tool_input.file_path), event.agent_id) === event.tool_input.file_path;
 export function helperReadBudgetDecision(event, env = process.env) {
   try {
     if (!BUDGET_DENIED_TOOLS.includes(event?.tool_name) || ownStartContextRead(event)) return null;

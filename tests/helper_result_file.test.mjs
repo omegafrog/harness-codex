@@ -63,7 +63,7 @@ test('a missing result file is recorded and the final message stays the result; 
 test('an invalid JSON file and an oversize final message are flagged by the shared reader', async (t) => {
   const { session } = setup(t);
   const event = { agent_id: 'r1', agent_type: 'tactical_contract_reviewer' };
-  const relative = helperResultRelative({ executionId, agentId: 'r1', agentType: event.agent_type });
+  const relative = helperResultRelative({ session, executionId, agentId: 'r1', agentType: event.agent_type });
   mkdirSync(join(session, 'runtime/executions/exec-1/helper-results'), { recursive: true });
   const start = { result_path: relative };
   assert.equal((await helperResultText({ session, executionId, event, start, finalText: '{}' })).status, 'missing');
@@ -88,9 +88,9 @@ test('a helper that could not write its result file but returned the complete re
   const stop = records().at(-1);
   assert.equal(stop.result, full);
   assert.equal(stop.result_file_status, 'missing_final_message_used');
-  const reply = await helperResultText({ session: '/nonexistent', executionId, event: { agent_id: 'a2', agent_type: 'tactical_contract_reviewer' }, start: { result_path: helperResultRelative({ executionId, agentId: 'a2', agentType: 'tactical_contract_reviewer' }) }, finalText: full });
+  const reply = await helperResultText({ session: '/nonexistent', executionId, event: { agent_id: 'a2', agent_type: 'tactical_contract_reviewer' }, start: { result_path: helperResultRelative({ session: '/nonexistent', executionId, agentId: 'a2', agentType: 'tactical_contract_reviewer' }) }, finalText: full });
   assert.equal(reply.status, 'final_message');
   assert.equal(helperResultSendBackReason(reply), null);
-  const short = await helperResultText({ session: '/nonexistent', executionId, event: { agent_id: 'a2', agent_type: 'tactical_contract_reviewer' }, start: { result_path: helperResultRelative({ executionId, agentId: 'a2', agentType: 'tactical_contract_reviewer' }) }, finalText: '{"result_path":"x","verdict":"pass"}' });
+  const short = await helperResultText({ session: '/nonexistent', executionId, event: { agent_id: 'a2', agent_type: 'tactical_contract_reviewer' }, start: { result_path: helperResultRelative({ session: '/nonexistent', executionId, agentId: 'a2', agentType: 'tactical_contract_reviewer' }) }, finalText: '{"result_path":"x","verdict":"pass"}' });
   assert.equal(short.status, 'missing');
 });

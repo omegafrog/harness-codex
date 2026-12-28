@@ -2,6 +2,7 @@
 // Codex PreToolUse hook: refuse to start an agent that Harness requires to be fresh with a forked conversation.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { codexTaskName } from '../src/workflow/harness-ids.mjs';
 
 export const FRESH_AGENT_TYPES = [
   'code_researcher', 'contract_reviewer', 'diagram_creator', 'e2e_test_runner', 'execution_runner',
@@ -136,10 +137,8 @@ export function ticketMessageDecision(event) {
 }
 
 // While a stage execution runs, the orchestrator must wait for its worker with the full wait (no short polling) and must not
-// message the worker (send_message does not start a worker whose turn ended; followup_task does). Task names mirror codexTaskName in stage-cli.mjs.
+// message the worker (send_message does not start a worker whose turn ended; followup_task does).
 export const WAIT_TIMEOUT_MS = 600000;
-const TASK_CLEAN = (value) => String(value).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-const taskName = (stageId, executionId) => `${TASK_CLEAN(stageId) || 'stage'}_${TASK_CLEAN(executionId).replaceAll('_', '').slice(-8)}`;
 
 // The running stages of the workspace whose orchestrator state (.io/runtime/orchestrator) the event's cwd sits in: [{ stage, taskName }].
 export function runningStageWorkers(cwd) {
@@ -154,7 +153,7 @@ export function runningStageWorkers(cwd) {
         const state = file === 'workflow.json' ? parsed.state : parsed;
         return Object.entries(state?.stages || {})
           .filter(([, entry]) => entry?.status === 'running' && entry.execution_id)
-          .map(([stage, entry]) => ({ stage, taskName: taskName(stage, entry.execution_id) }));
+          .map(([stage, entry]) => ({ stage, taskName: codexTaskName(stage, entry.execution_id) }));
       } catch { return []; }
     }
     const parent = dirname(directory);
