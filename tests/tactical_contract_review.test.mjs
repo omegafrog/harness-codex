@@ -389,7 +389,7 @@ for (const mode of ['design']) {
       const answer = (assignment, verdict, result) => JSON.stringify({ verdict, findings: verdict === 'revise' ? [{ owner_stage: 'requirements', dependency_gap: 'g BIZ-02' }] : [], checked: assignment.required_ids.map((id) => ({ id, result: result(id), paths: ["src/a.mjs"], evidence: 'src/a.mjs:1', ...(/^AS-/.test(id) && result(id) !== 'unchanged' ? { flow: [{ value: 'v', from: 'input' }], state: [], failures: [] } : {}) })), traces: assignment.requirement_ids.map((requirement_id) => ({ requirement_id, path: 'p', evidence: 'e' })) });
       const first = await tacticalReviewAssignment(args);
       assert.equal(first.requirement_ids.length, 3);
-      assert.match(hook('SubagentStart', 'a0'), /already exists and holds every slot/);
+      assert.match(hook('SubagentStart', 'a0'), /already exists with every slot still empty/);
       const resultFile = join(root, '.io/runtime/executions/e1/helper-results/a0.json');
       const template = JSON.parse(await readFile(resultFile, 'utf8'));
       assert.deepEqual(template.checked.map((e) => e.id), first.required_ids);

@@ -247,6 +247,7 @@ try {
       record.known_requirement_ids = assignment.known_requirement_ids;
       record.required_ids = assignment.required_ids;
       if (assignment.reopen_scope_ids) record.reopen_scope_ids = assignment.reopen_scope_ids;
+      record.criteria_digest = await (await import('../../.harness/src/workflow/review-criteria-digest.mjs')).reviewCriteriaDigest(root);
       record.checked_evidence = true;
       record.checked_paths = true;
       record.checked_procedures = 2;
@@ -269,7 +270,22 @@ try {
       if (plan.carried_ids.length || plan.carried_traces.length) Object.assign(record, { carried_ids: plan.carried_ids, carried_checked: plan.carried_checked, carried_traces: plan.carried_traces });
       record.shard_count = shardCount;
       if (assignment.narrowed) record.narrowed = true;
-      reviewerContext = tacticalReviewAssignmentText(assignment, assignmentPath);
+      let bundle = null;
+      if (reviewMode === 'design') {
+        // One file with everything these ids need. If it cannot be built, the reviewer looks the lines up as before.
+        try {
+          const { designReviewBundle, bundleRanges } = await import('../../.harness/src/workflow/design-review-bundle.mjs');
+          const granularity = await readFile(join(root, '.harness/internal-skills/tactical-contract-review/references/design-granularity.md'), 'utf8').catch(() => '');
+          const { text } = await designReviewBundle({ root, assignment, preface: tacticalReviewAssignmentText(assignment, assignmentPath, { preface: true, granularity }) });
+          const relative = `runtime/executions/${executionId}/review-bundles/design${shardCount > 1 ? `-${shard}` : ''}.md`;
+          await assertWorkspaceTarget(session, relative);
+          await mkdir(join(session, `runtime/executions/${executionId}/review-bundles`), { recursive: true, mode: 0o700 });
+          await writeFile(join(session, relative), text, { mode: 0o600 });
+          bundle = { path: join(session, relative), ranges: bundleRanges(text) };
+          record.review_bundle = relative;
+        } catch (error) { record.review_bundle_error = String(error?.message || error).slice(0, 300); }
+      }
+      reviewerContext = tacticalReviewAssignmentText(assignment, assignmentPath, { bundle });
       }
     }
     if (event.agent_type === 'design_consistency_reviewer' && input.skill === 'tactical-design') {

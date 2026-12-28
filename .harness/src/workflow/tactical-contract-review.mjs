@@ -506,6 +506,8 @@ export function liveReviewerEvents(events) {
 export async function carriedReviewerEvents({ root, executionId, snapshot }) {
   const safe = (v) => String(v).replace(/[^A-Za-z0-9._-]/g, '_');
   const base = sessionOutputPath(root, 'runtime/executions', { create: false });
+  // The same design judged by other criteria is not reviewed yet. A start that recorded no criteria counts as other criteria.
+  const criteria = await reviewCriteriaDigest(root);
   const out = [];
   for (const name of await readdir(base).catch(() => [])) {
     if (name === executionId || !existsSync(join(base, name, 'review-shards', safe(snapshot)))) continue;
@@ -514,7 +516,8 @@ export async function carriedReviewerEvents({ root, executionId, snapshot }) {
       try { const e = JSON.parse(line); if (e.agent_type === 'tactical_contract_reviewer' && e.contract_snapshot === snapshot) out.push(e); } catch {}
     }
   }
-  return liveReviewerEvents(out.map((e, i) => ({ e, i })).sort((x, y) => String(x.e.recorded_at || '').localeCompare(String(y.e.recorded_at || '')) || x.i - y.i).map(({ e }) => e));
+  const other = new Set(criteria === 'absent' ? [] : out.filter((e) => e.event === 'SubagentStart' && e.criteria_digest !== criteria).map((e) => e.agent_id));
+  return liveReviewerEvents(out.filter((e) => !other.has(e.agent_id)).map((e, i) => ({ e, i })).sort((x, y) => String(x.e.recorded_at || '').localeCompare(String(y.e.recorded_at || '')) || x.i - y.i).map(({ e }) => e));
 }
 
 function shardEntries(events, snapshot) {
@@ -926,7 +929,7 @@ export function reviewResultTemplate(start) {
   const traces = (start.requirement_ids || []).map((requirement_id) => ({ requirement_id, path: UNFILLED, evidence: UNFILLED }));
   return `${JSON.stringify({ verdict: UNFILLED, findings: [], checked, traces }, null, 2)}\n`;
 }
-export const reviewTemplateInstruction = (path) => `The result file ${path} already exists and holds every slot you must fill (it replaces "write the file from scratch"): read it, then edit it in place while you read the source. Replace every "${UNFILLED}" with your own judgement. flow, state and failures hold one empty item: give one item per value, change or port (state and failures may be []). calls[].at is already set. existing[].found, where set, is what Harness found in source: correct it if it is wrong. An entry you mark unverified or unchanged needs only result, evidence and paths. A file with any "${UNFILLED}" left is rejected.`;
+export const reviewTemplateInstruction = (path) => `The result file ${path} already exists with every slot still empty. Judge every id first, then write that file once, in a single call that replaces it with the complete object. Do not open or print it, before or after: "records to fill" lists its slots, and Harness checks it when you finish and names whatever is missing. flow, state and failures take one item per value, change or port (state and failures may be []). existing[].found is the location in symbol_facts unless you saw that it is wrong. An entry you mark unverified or unchanged needs only result, evidence and paths. A file with any "${UNFILLED}" left is rejected.`;
 
 const unfilledIn = (value, at = '') => value === UNFILLED ? [at]
   : Array.isArray(value) ? value.flatMap((item, i) => unfilledIn(item, `${at}[${(typeof item === 'object' && (item?.at ?? item?.symbol)) || i}]`))
@@ -1477,7 +1480,14 @@ function assignedFirst(assignment) {
 }
 // One line per topic, so that a long start context is cut between topics and the reply shape stays in the part shown first.
 const contractLines = (contract) => String(contract).replace(/ (?=Procedures \(Harness validates|When the assignment says so \(procedures|"none"\/"missing" cannot be ok|checked has exactly one entry|An id you did not finish|A needs_verification finding is only|Each checked entry also lists paths)/g, '\n');
-export function tacticalReviewAssignmentText(assignment, path) {
+// Reading, looking up and writing are one step each: every further call re-sends all that was read before it.
+const bundleInstruction = ({ path, ranges }) => [
+  'Work in three steps:',
+  `1. Read all of ${path}, which holds the criteria, the records to fill, your design rows, the rows that call them, the requirement lines and the source declarations. Send these commands together in one turn, each with an output limit of at least 10000 tokens: sed -n '${ranges[0].join(',')}p' on that path${ranges.length > 1 ? `, and the same for ${ranges.slice(1).map((r) => r.join(',')).join(' ; ')}` : ''}.`,
+  '2. Judge every id from it. Open a design document or search source only for something a judgement depends on and the file does not show; collect all such lookups and send them together in one turn.',
+  '3. Write the complete result file once.',
+].join('\n');
+export function tacticalReviewAssignmentText(assignment, path, { bundle = null, preface = false, granularity = '' } = {}) {
   const incremental = isIncremental(assignment.scope);
   const incrementalNote = incremental
     ? 'This review is incremental: check only the changed parts. Re-check each previous finding, read the changed_sections and follow their downstream impact; when changed_requirement_ids is present, also review the AS and interface rows that cite those ids. Do not re-read or re-research unchanged source or unchanged sections; mark their ids "unchanged".'
@@ -1496,7 +1506,11 @@ export function tacticalReviewAssignmentText(assignment, path) {
   const extensionNote = assignment.scope_extensions?.length ? `The stage worker changed these rows outside the reopen scope (id @location: its declared reason):\n${assignment.scope_extensions.map((e) => `${e.id || '(no id)'}${e.where ? ` @${e.where}` : ''}: ${e.reason}`).join('\n')}\nConfirm each is needed to close the reopen gap; report an unneeded one as a finding with code SCOPE_EXTENSION_UNNEEDED.\n` : '';
   const narrowNote = assignment.narrowed ? 'An earlier reviewer left these ids unverified; verify exactly them now, and mark an id unverified again only if you still cannot finish it. An id here may have been marked ok earlier but rejected because its evidence named no existing repository file path; when it is ok, cite such a path.\n' : '';
   const carriedNote = assignment.carried_ids?.length ? `${assignment.carried_ids.length} other ids were carried from earlier verified reviews of unchanged design lines and are out of scope; do not check them.\n` : '';
-  return `Harness assignment for this tactical_contract_reviewer (it wins over the caller's prompt; an identical copy is saved at ${path} for Harness: do not read it, everything is here).\n${contractLines(assignment.output_contract)}\n${shardNote}${narrowNote}${assignedFirst(assignment)}${carriedNote}${extensionNote}${assignment.scope.mode === 'design' ? `${DESIGN_DUTY_TEXT}\n` : ''}read these draft documents: ${JSON.stringify(assignment.documents)}\n${indexNote(assignment.documents)}${assignment.locations?.length ? `${LOCATIONS_INSTRUCTION}\n${locationsText(assignment.locations)}\n` : ''}${callerText(assignment)}scope: ${JSON.stringify(assignment.scope)}\nrequired_ids (one checked entry each): ${JSON.stringify(assignment.required_ids)}\nrequirement_ids (one end-to-end trace each): ${JSON.stringify(assignment.requirement_ids || [])}\nunchanged is allowed only for: ${JSON.stringify(incremental ? assignment.unchangeable_ids : [])}\n${incrementalNote}\n${designFollowup}\n${research}${facts}${assignment.checklist ? `${assignment.checklist}\n` : ''}`.trimEnd();
+  const own = `required_ids (one checked entry each): ${JSON.stringify(assignment.required_ids)}\nrequirement_ids (one end-to-end trace each): ${JSON.stringify(assignment.requirement_ids || [])}\nunchanged is allowed only for: ${JSON.stringify(incremental ? assignment.unchangeable_ids : [])}`;
+  // A design reviewer gets its reading in one file: `preface` is the start of that file, `bundle` the assignment that points to it.
+  if (preface) return ['=== how to judge', DESIGN_DUTY_TEXT, `scope: ${JSON.stringify(assignment.scope)}`, own.split('\n').at(-1), incrementalNote, designFollowup, assignment.checklist, granularity.trim(), '=== records', callerText(assignment), research, facts].filter(Boolean).map((part) => part.trimEnd()).join('\n');
+  if (bundle) return `Harness assignment for this tactical_contract_reviewer (it wins over the caller's prompt).\n${contractLines(assignment.output_contract)}\n${shardNote}${narrowNote}${assignedFirst(assignment).replace('; the line ranges for each are in the locations below', '')}${carriedNote}${extensionNote}requirement_ids (one end-to-end trace each): ${JSON.stringify(assignment.requirement_ids || [])}\n${bundleInstruction(bundle)}`.trimEnd();
+  return `Harness assignment for this tactical_contract_reviewer (it wins over the caller's prompt; an identical copy is saved at ${path} for Harness: do not read it, everything is here).\n${contractLines(assignment.output_contract)}\n${shardNote}${narrowNote}${assignedFirst(assignment)}${carriedNote}${extensionNote}${assignment.scope.mode === 'design' ? `${DESIGN_DUTY_TEXT}\n` : ''}read these draft documents: ${JSON.stringify(assignment.documents)}\n${indexNote(assignment.documents)}${assignment.locations?.length ? `${LOCATIONS_INSTRUCTION}\n${locationsText(assignment.locations)}\n` : ''}${callerText(assignment)}scope: ${JSON.stringify(assignment.scope)}\n${own}\n${incrementalNote}\n${designFollowup}\n${research}${facts}${assignment.checklist ? `${assignment.checklist}\n` : ''}`.trimEnd();
 }
 
 // The findings of the latest independent review of an execution, without the freshness checks: the runner uses them only to
