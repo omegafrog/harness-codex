@@ -4,7 +4,7 @@
 import { readFile, readdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { designRuleStatus, judgedRulesSince, ruleShards } from './design-rule-check.mjs';
-import { addFindings, changesOf, designLedgerPath, readDocumentTexts, newLedger, settleLedger, writeLedger } from './review-ledger.mjs';
+import { addFindings, changesOf, designLedgerPath, readDocumentTexts, newLedger, settleLedger, underCriteria, writeLedger } from './review-ledger.mjs';
 import { reviewCriteriaDigest } from './review-criteria-digest.mjs';
 import { sessionOutputPath } from './session-output.mjs';
 
@@ -41,9 +41,7 @@ async function carriedLedger({ root, planSetId, executionId, texts }) {
   let prior = null;
   for (const { path } of found) { const ledger = await readJson(path); if (ledger?.version === 1 && ledger.baseline?.[design]) { prior = ledger; break; } }
   if (!prior || changeBytes(prior.baseline, texts) > CARRY_MAX_CHANGE_BYTES) return null;
-  const criteria = await reviewCriteriaDigest(root);
-  if (prior.criteria_digest ? prior.criteria_digest !== criteria : !(await sameCriteriaAsBefore({ root, planSetId, executionId }))) return null;
-  const ledger = { ...prior, criteria_digest: criteria, execution_id: executionId, carried_round: prior.round, opened_at: new Date().toISOString() };
+  const ledger = { ...underCriteria(prior, await reviewCriteriaDigest(root)), execution_id: executionId, carried_round: prior.round, opened_at: new Date().toISOString() };
   delete ledger.stop;
   // This execution has not corrected these findings yet: its first recheck may still be followed by one more correction.
   for (const f of ledger.findings) if (f.status === 'open') f.rechecks = -1;
@@ -56,12 +54,6 @@ async function carriedLedger({ root, planSetId, executionId, texts }) {
 export async function reviewedUnderOtherCriteria({ root, executionId }) {
   const ledger = await readJson(designLedgerPath(root, executionId));
   return Boolean(ledger?.criteria_digest) && ledger.criteria_digest !== await reviewCriteriaDigest(root);
-}
-// A ledger without a criteria digest: per-id results carry over only under unchanged criteria, so one that does proves them unchanged.
-async function sameCriteriaAsBefore(args) {
-  const { carryPlan, tacticalContractSnapshot, tacticalReviewAssignment } = await import('./tactical-contract-review.mjs');
-  const plan = await carryPlan({ ...args, mode: 'design', assignment: await tacticalReviewAssignment({ ...args, mode: 'design', withFacts: false }), snapshot: await tacticalContractSnapshot({ ...args, mode: 'design' }) });
-  return plan.carried_ids.length > 0;
 }
 
 // The ledger of this execution. It is created as soon as the contract review covers the current text (called when a reviewer stops,

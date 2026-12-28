@@ -11,6 +11,7 @@ import { LEGACY_TACTICAL_DESIGN_DOCUMENT, TACTICAL_DESIGN_DOCUMENT, TACTICAL_DES
 import { specArtifactPath } from './worktrees.mjs';
 import { bizItems as readBizItems } from './requirements-json.mjs';
 import { recordFormatNotes } from './format-notes.mjs';
+import { committedText, oversizedRows } from './design-row-size.mjs';
 
 // Section N of an older numbered tactical-design.md was filled by the Nth stage of the flow that then ran; section 7 is decision
 // history. The former `## 3. Domain Service` section now belongs to aggregate-design, which absorbed the domain-service stage.
@@ -447,6 +448,9 @@ export async function checkWorkspaceTacticalDesign({ root, planSetId, stage = FI
   const notes = [];
   const { errors } = checkTacticalDesign({ requirements: requirements.text, tacticalDesign: tacticalDesign.text, bizItems: readBizItems(root, planSetId, { markdown: requirements.text }), notes });
   recordFormatNotes(root, draftExecutionId, notes.map((item) => ({ ...item, path: tacticalDesign.path })));
+  // Without a draft and without a committed text nothing tells which rows are new, so none is judged.
+  const before = contexts && (await committedText(root, tacticalDesign.path) ?? (draftExecutionId ? (await planSetDocument(root, planSetId, TACTICAL_DESIGN_DOCUMENT)).text ?? '' : null));
+  if (typeof before === 'string') errors.push(...oversizedRows({ before, text: tacticalDesign.text }));
   const diagrams = stage === WORKTREE_STAGE.AGGREGATE_DESIGN || stage === FINAL_TACTICAL_STAGE ? (contexts || []).filter(needsClassDiagram) : [];
   for (const context of diagrams) {
     const source = await document(classDiagramPath(context.id, 'puml'));

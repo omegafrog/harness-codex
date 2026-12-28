@@ -18,11 +18,17 @@ const sha = (value) => createHash('sha256').update(value).digest('hex');
 
 export function ledgerPath(root, planSetId) { return sessionOutputPath(root, join('runtime/range-review-results', planSetId, 'ledger.json')); }
 export const designLedgerPath = (root, executionId) => sessionOutputPath(root, join('runtime/executions', executionId, 'design-ledger.json'));
-// null for absent, unreadable or other-criteria data: the caller then runs one full review.
+// Changed review criteria do not undo a passed review: what passed stays passed, later changes are judged by the new criteria, and
+// a finding still open is judged once more even on unchanged text. Voiding the ledger here made every Harness update cost a full review.
+export function underCriteria(ledger, criteria) {
+  if (ledger.criteria_digest === criteria) return ledger;
+  return { ...ledger, criteria_digest: criteria, findings: ledger.findings.map((f) => (f.status === 'open' ? { ...f, rejudge: true } : f)) };
+}
+// null for absent or unreadable data: the caller then runs one full review.
 export function readLedger(root, planSetId, criteria) {
   try {
     const l = JSON.parse(readFileSync(ledgerPath(root, planSetId), 'utf8'));
-    return l?.version === 1 && l.criteria_digest === criteria && l.baseline && Array.isArray(l.findings) ? l : null;
+    return l?.version === 1 && l.baseline && Array.isArray(l.findings) ? underCriteria(l, criteria) : null;
   } catch { return null; }
 }
 export async function writeLedger(root, planSetId, ledger, options = {}) {
@@ -179,12 +185,12 @@ export function ledgerState(ledger, texts, executionId) {
   const { owners, upstreamPath } = profileOf(ledger.mode);
   const base = { open, changes, mode: ledger.mode, execution_id: ledger.execution_id };
   const upstreamChanged = [...changes.removed, ...changes.added].some((s) => upstreamPath(s.path));
-  const upstream = open.filter((f) => !owners.has(f.owner_stage) && !f.dispute?.pending && (f.execution_id === executionId || !(upstreamChanged || relevantlyChanged(f, changes, texts))));
+  const upstream = open.filter((f) => !owners.has(f.owner_stage) && !f.dispute?.pending && !f.rejudge && (f.execution_id === executionId || !(upstreamChanged || relevantlyChanged(f, changes, texts))));
   if (upstream.length) return { action: 'upstream', ...base, upstream };
-  const stopped = open.filter((f) => f.rechecks >= 1 && f.stopped_execution === executionId && !f.dispute?.pending);
+  const stopped = open.filter((f) => f.rechecks >= 1 && f.stopped_execution === executionId && !f.dispute?.pending && !f.rejudge);
   if (stopped.length) return { action: 'stopped', ...base, stopped };
   // A reviewer runs for any change, so it answers every open finding: a fix may sit on a line the finding never cited.
-  const targets = changed ? open : open.filter((f) => f.dispute?.pending);
+  const targets = changed ? open : open.filter((f) => f.dispute?.pending || f.rejudge);
   if (!changed && !targets.length) return { action: open.length ? 'open' : 'pass', ...base };
   return { action: 'recheck', ...base, targets };
 }
@@ -259,6 +265,7 @@ export function applyRecheck(ledger, { reviews, texts, executionId }) {
     if (!f) continue;
     f.answer = { reason: answer.reason, evidence: answer.evidence };
     if (f.dispute) f.dispute.pending = false;
+    delete f.rejudge;
     if (answer.status === 'resolved') f.status = 'closed';
     else { f.rechecks += 1; f.stopped_execution = executionId; f.lines = [...citedLines(answer.evidence, texts), ...f.lines.filter((l) => (texts[l.path] || '').split('\n').includes(l.text))]; }
   }

@@ -40,11 +40,19 @@ test('upstream findings end the execution without review; the next one rechecks 
   assert.equal(ledgerState(ledger, edited, 'e2').action, 'recheck');
 });
 
-test('one dispute per finding; the baseline persists; other criteria or old data force a full review', async () => {
+test('one dispute per finding; the baseline persists; other criteria keep what passed and judge open findings again', async () => {
   const root = mkdtempSync(join(tmpdir(), 'ledger-'));
   assert.equal(readLedger(root, 'p', 'c1'), null);
   await writeLedger(root, 'p', make());
-  assert.equal(readLedger(root, 'p', 'c2'), null);
+  const other = readLedger(root, 'p', 'c2');
+  assert.deepEqual([other.criteria_digest, other.baseline], ['c2', BASE]);
+  const state = ledgerState(other, BASE, 'e2');
+  assert.deepEqual([state.action, state.targets.map((f) => f.id)], ['recheck', ['F1']], 'an open finding is judged by the new criteria without an edit');
+  applyRecheck(other, { reviews: [{ answers: [{ id: 'F1', status: 'open', reason: 'r', evidence: 'docs/data.md:2' }], findings: [] }], texts: BASE, executionId: 'e2' });
+  assert.notEqual(ledgerState(other, BASE, 'e3').action, 'recheck', 'and only once');
+  await writeLedger(root, 'p', { ...make(), findings: [] });
+  assert.equal(ledgerState(readLedger(root, 'p', 'c2'), BASE, 'e2').action, 'pass', 'a passed review stays passed');
+  await writeLedger(root, 'p', make());
   assert.deepEqual(readLedger(root, 'p', 'c1').baseline, BASE);
   const args = { root, planSetId: 'p', id: 'F1', reason: 'declared elsewhere', evidence: 'docs/data.md:2' };
   await disputeFinding(args);

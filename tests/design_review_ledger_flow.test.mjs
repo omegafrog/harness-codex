@@ -200,7 +200,7 @@ test('a reopened design starts with one recheck of its changes and of the gap; t
   } finally { f.done(); }
 });
 
-test('a design that changed widely, or under other review criteria, is reviewed in full again', async () => {
+test('only a design that changed widely is reviewed in full again; other review criteria judge the changes alone', async () => {
   const f = await setup();
   try {
     f.rules('E1', f.start('E1', RULE));
@@ -211,11 +211,36 @@ test('a design that changed widely, or under other review criteria, is reviewed 
     assert.equal(await f.gate('E2'), null, 'a rerun of a reviewed, unchanged text needs no reviewer');
     f.edit('logs the call.', `logs the call. ${Array.from({ length: 6000 }, (_, n) => `step ${n} runs.`).join(' ')}`);
     assert.ok(f.start('E2', CONTRACT).record.required_ids.length > 0);
-    await f.execution('E3');
+  } finally { f.done(); }
+});
+
+test('after a Harness update that changes the criteria, a passed design needs no reviewer and an edit costs one', async () => {
+  const f = await setup();
+  try {
+    f.rules('E1', f.start('E1', RULE));
+    await f.contract('E1', f.start('E1', CONTRACT));
+    assert.equal(await f.gate('E1'), null);
     writeFileSync(join(f.root, '.harness/internal-skills/tactical-contract-review/GUIDE.md'), 'other criteria');
-    assert.equal(await designRecheckLine({ root: f.root, planSetId: 'set', executionId: 'E3' }), null);
-    const full = f.start('E3', CONTRACT).record;
-    assert.deepEqual([full.scope_mode, full.unchangeable_ids], ['design', []], 'a full round lets no reviewer answer unchanged');
+    await f.execution('E2');
+    assert.equal(await f.gate('E2'), null);
+    f.edit('logs the call.', 'logs each call.');
+    assert.deepEqual((await f.plan('E2')).shardsToStart, [1]);
+    const agent = f.recheck('E2', {});
+    assert.match(agent.bundle, /after .*logs each call/);
+    assert.equal(await f.gate('E2'), null);
+    assert.ok(f.records('E2').every((e) => !e.required_ids?.length), 'no per-id review ran');
+  } finally { f.done(); }
+});
+
+test('a finding still open under older criteria is judged again without an edit', async () => {
+  const f = await setup();
+  try {
+    f.rules('E1', f.start('E1', RULE));
+    await f.contract('E1', f.start('E1', CONTRACT), [finding('requirements')]);
+    writeFileSync(join(f.root, '.harness/internal-skills/tactical-contract-review/GUIDE.md'), 'other criteria');
+    await f.execution('E2');
+    f.recheck('E2', { F1: 'resolved' });
+    assert.equal(await f.gate('E2'), null);
   } finally { f.done(); }
 });
 
