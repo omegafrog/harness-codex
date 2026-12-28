@@ -814,8 +814,9 @@ function withCarried(review, starts) {
 // Claims a review shard for a starting reviewer: the lowest unclaimed shard, created atomically per snapshot.
 // Returns null (deny) when nothing is claimable: settled shards are not re-run on an unchanged snapshot.
 const STALE_CLAIM_MS = 15 * 60 * 1000;
-export async function claimReviewShard({ session, executionId, snapshot, agentId, shardCount, prefer = [], done = [], second = [] }) {
-  if (!(shardCount > 1)) return 1;
+export async function claimReviewShard({ session, executionId, snapshot, agentId, shardCount, prefer = [], done = [], second = [], single = false }) {
+  // `single`: one range bundle is claimed like several, so a second reviewer never reads the bundle another one is reading.
+  if (!(shardCount > 1) && !(single && shardCount === 1)) return 1;
   const safe = (v) => String(v).replace(/[^A-Za-z0-9._-]/g, '_');
   const dir = join(session, 'runtime/executions', executionId, 'review-shards', safe(snapshot));
   const mine = (k) => join(dir, `${k}.${safe(agentId)}`);

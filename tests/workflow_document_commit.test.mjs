@@ -332,3 +332,24 @@ test('a requirements commit holds what the workspace holds, and a leftover fixed
     await assert.rejects(assertTacticalRequirementsReadOnly(root, input), /^Error: Tactical design reads .* as fixed input/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test('the screen stage commits ui.md, other stages of its skill do not, and to-ticket takes one left uncommitted', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ui-commit-'));
+  const git = (...args) => execFileSync('git', ['-C', root, '-c', 'user.name=T', '-c', 'user.email=t@example.test', ...args], { encoding: 'utf8' }).trim();
+  try {
+    git('init', '-q', '-b', 'main'); git('config', 'user.name', 'T'); git('config', 'user.email', 't@example.test');
+    git('commit', '-q', '--allow-empty', '-m', 'base');
+    await mkdir(join(root, 'docs/implementation/set'), { recursive: true });
+    const ui = join(root, 'docs/implementation/set/ui.md');
+    await writeFile(ui, 'one\n'); await writeFile(join(root, 'other.txt'), 'x\n');
+    await writeFile(join(root, 'raw.json'), JSON.stringify({ status: 'completed' }));
+    const run = (skill, stage_id) => commitWorkflowDocuments({ root, input: { skill, context: { plan_set_id: 'set', stage_id } }, rawPath: join(root, 'raw.json') });
+    assert.equal(await run('frontend-design', 'frontend-design'), null);
+    await run('frontend-design', 'frontend-design-brief');
+    assert.equal(git('show', '--name-only', '--format=%s', 'HEAD'), 'frontend-design-brief: set\n\ndocs/implementation/set/ui.md');
+    assert.equal(await run('frontend-design', 'frontend-design-brief'), null);
+    await writeFile(ui, 'two\n');
+    await run('to-ticket', 'to-ticket');
+    assert.equal(git('show', '--name-only', '--format=%s', 'HEAD'), 'to-ticket: set\n\ndocs/implementation/set/ui.md');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

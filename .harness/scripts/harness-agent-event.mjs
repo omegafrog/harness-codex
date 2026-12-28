@@ -193,12 +193,11 @@ try {
       const settled = recheck ? null : await range.rangeGateState({ root, planSetId, executionId, bundles, events: reviewEvents, coverage });
       const open = new Set(recheck ? recheck.pending : [...settled.missing, ...settled.gaps.map((g) => g.k), ...settled.invalid.map((i) => i.k)]);
       for (const b of bundles) if (!open.has(b.k)) done.push(b.k);
-      // claimReviewShard hands shard 1 to anyone when there is at most one: no bundle, or a settled single bundle, is not handed out.
-      const claimed = bundles.length ? await claimReviewShard({ session, executionId, snapshot: record.contract_snapshot, agentId: event.agent_id, shardCount: bundles.length, done, second: [], prefer: [] }) : null;
+      const claimed = bundles.length ? await claimReviewShard({ session, executionId, snapshot: record.contract_snapshot, agentId: event.agent_id, shardCount: bundles.length, done, second: [], prefer: [], single: true }) : null;
       const shard = claimed !== null && bundles[claimed - 1] && !done.includes(claimed) ? claimed : null;
       if (shard === null) {
         record.denied = true;
-        reviewerContext = `No review bundle is assigned to you, so do not review anything. End immediately and reply exactly ${JSON.stringify({ verdict: 'incomplete', findings: [], reason: mismatched.length ? 'Method signatures disagree between the documents; the stage gate lists them and they are fixed before any review.' : 'Nothing in the current design needs another reviewer; finish the stage to see the gate result.' })}`;
+        reviewerContext = `No review bundle is assigned to you, so do not review anything. End immediately and reply exactly ${JSON.stringify({ verdict: 'incomplete', findings: [], reason: mismatched.length ? 'Method signatures disagree between the documents; the stage gate lists them and they are fixed before any review.' : 'Every review bundle of the current design is settled or already with another reviewer; wait for the reviewers that run, then submit the stage result.' })}`;
       } else {
         const b = bundles[shard - 1];
         Object.assign(record, { range_bundle: b.k, range_bundle_digest: b.digest, range_bundle_path: b.path, range_bundle_lines: b.lines, range_bundle_toc_lines: b.toc_lines, shard, shard_count: bundles.length, review_mode: designLedger ? 'design' : 'interface' });

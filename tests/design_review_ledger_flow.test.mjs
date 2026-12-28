@@ -213,3 +213,19 @@ test('a design that changed widely, or under other review criteria, is reviewed 
     assert.equal(await designRecheckLine({ root: f.root, planSetId: 'set', executionId: 'E3' }), null);
   } finally { f.done(); }
 });
+
+test('a single review bundle goes to one reviewer: a second one is turned away while the first reads, and may start when it ended without a result', async () => {
+  const f = await setup();
+  try {
+    f.rules('E1', f.start('E1', RULE));
+    await f.contract('E1', f.start('E1', CONTRACT));
+    await f.execution('E2');
+    f.edit('saves twice (INV-01).', 'saves once (INV-01).');
+    const first = f.start('E2', CONTRACT);
+    assert.equal(first.record.shard, 1);
+    assert.equal(f.start('E2', CONTRACT).record.denied, true);
+    assert.throws(() => f.stop('E2', first, { verdict: 'incomplete', findings: [], reason: 'stopped' }), /invalid result/);
+    try { f.stop('E2', first, { verdict: 'incomplete', findings: [], reason: 'stopped' }); } catch { /* it ends anyway */ }
+    assert.equal(f.start('E2', CONTRACT).record.shard, 1);
+  } finally { f.done(); }
+});

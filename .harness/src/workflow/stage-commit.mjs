@@ -138,7 +138,8 @@ const stageDocuments = (skill, id) => TACTICAL_IMPLEMENTATION_DOCUMENTS[skill]?.
 const WORKFLOW_DOCUMENTS = {
   ...Object.fromEntries(PRE_SPEC_STAGES.map((skill) => [skill, (id) => stageDocuments(skill, id)])),
   ...TACTICAL_IMPLEMENTATION_DOCUMENTS,
-  'to-ticket': (id) => [`docs/plans/${id}`],
+  // Screens an earlier Harness left uncommitted land with the tickets cut from them; to-ticket itself never edits ui.md.
+  'to-ticket': (id) => [`docs/plans/${id}`, `docs/implementation/${id}/ui.md`],
   'sync-contracts': () => ['docs/contracts'],
 };
 
@@ -223,7 +224,9 @@ export async function migrateLegacyTacticalDesign({ root, planSetId }) {
 }
 
 export async function commitWorkflowDocuments({ root, input, rawPath, domainPaths = [] }) {
-  const owned = WORKFLOW_DOCUMENTS[input?.skill];
+  // The screen stage runs the frontend-design skill, which other stages share: its documents are found by the stage.
+  const owner = input?.context?.stage_id === 'frontend-design-brief' ? 'frontend-design-brief' : input?.skill;
+  const owned = WORKFLOW_DOCUMENTS[owner];
   const planSetId = input?.context?.plan_set_id;
   if (!owned || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(planSetId || '')) return null;
   await assertTacticalRequirementsReadOnly(root, input);
@@ -294,7 +297,7 @@ export async function commitWorkflowDocuments({ root, input, rawPath, domainPath
   try {
     if (present.length) await git(root, 'add', '-A', '--', ...present);
     // A pathspec commit takes only these documents; anything else in the index stays staged for its owner.
-    await git(root, 'commit', '-m', `${input.skill}: ${planSetId}`, '--', ...present, ...departed);
+    await git(root, 'commit', '-m', `${owner}: ${planSetId}`, '--', ...present, ...departed);
   } catch (error) {
     if (domainPaths.length) await git(root, 'reset', '-q', 'HEAD', '--', ...domainPaths);
     throw error;

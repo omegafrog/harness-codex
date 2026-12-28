@@ -539,9 +539,9 @@ try {
         if (planSetId && (input.skill === 'tactical-design' ? input.context?.tactical_design_review_required === true : input.skill === 'interface' && input.context?.tactical_contract_review_required)) {
           try {
             const mode = input.skill === 'tactical-design' ? 'design' : 'interface';
-            const { reviewStartPlan, reviewStartText } = await import('../../.harness/src/workflow/review-start-line.mjs');
+            const { interfaceReviewLine, reviewStartPlan, reviewStartText } = await import('../../.harness/src/workflow/review-start-line.mjs');
             // The rule check has its own line below; this one is the contract reviewers only.
-            reviewLine = `Independent review: ${reviewStartText({ ruleCheckPending: 0, shardsToStart: (await reviewStartPlan({ root, planSetId, executionId: id, mode })).shardsToStart })}`;
+            reviewLine = mode === 'interface' ? await interfaceReviewLine({ root, planSetId, executionId: id }) : `Independent review: ${reviewStartText({ ruleCheckPending: 0, shardsToStart: (await reviewStartPlan({ root, planSetId, executionId: id, mode })).shardsToStart })}`;
           } catch {}
         }
         if (planSetId && input.skill === 'tactical-design' && input.context?.tactical_design_review_required === true) {

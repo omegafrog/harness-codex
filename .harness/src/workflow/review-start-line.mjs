@@ -1,6 +1,8 @@
 // The exact reviewers a tactical-design or interface worker must start now, all in one parallel round: how many design_consistency_reviewers
 // and how many tactical_contract_reviewers for which shards. One source for the Codex launch line, the Claude repair message and the denial texts.
-import { carriedAssignment, completeShards, reviewShardCount, tacticalContractSnapshot, tacticalReviewAssignment } from './tactical-contract-review.mjs';
+import { readFile } from 'node:fs/promises';
+import { sessionOutputPath } from './session-output.mjs';
+import { carriedAssignment, completeShards, reviewShardCount, tacticalContractReviewDocuments, tacticalContractSnapshot, tacticalReviewAssignment } from './tactical-contract-review.mjs';
 import { designRuleStatus, ruleShards } from './design-rule-check.mjs';
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -23,7 +25,41 @@ export async function designRecheckLine({ root, planSetId, executionId }) {
   return `Independent review: the last reviewed text of this design is the baseline, so only what you change is reviewed. ${open.length ? `Open findings to close with your edits:\n${open.map((f) => `- ${f.id} (${f.owner_stage}): ${f.summary}`).join('\n')}\n` : ''}Make all edits first, in every place that states the changed contract or rule, and run the section self-checks. Then start exactly 1 tactical_contract_reviewer and no design_consistency_reviewer: Harness hands it the changed sentences, the rules they state and the open findings. Do not edit while it runs. Fix what it reports in one batch and start one more only if you edited`;
 }
 
+// The interface review runs per bundle: the open findings and changed sentences since the last reviewed text, or the whole text when there is none.
+async function interfaceReview({ root, planSetId, executionId }) {
+  const range = await import('./range-review.mjs');
+  const book = await import('./review-ledger.mjs');
+  const { reviewCriteriaDigest } = await import('./review-criteria-digest.mjs');
+  const documents = await tacticalContractReviewDocuments({ root, planSetId, executionId, mode: 'interface' });
+  const texts = await book.readDocumentTexts(documents);
+  const log = await readFile(sessionOutputPath(root, `runtime/executions/${executionId}/subagents.jsonl`), 'utf8').catch((error) => { if (error.code === 'ENOENT') return ''; throw error; });
+  const logged = log.split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } });
+  const events = logged.filter((e) => e.event !== 'RangeCoverage'), coverage = logged.filter((e) => e.agent_type === 'range_review_coverage');
+  const ledger = await book.ensureLedger({ root, planSetId, executionId, criteria: await reviewCriteriaDigest(root), events, coverage });
+  if (ledger) {
+    const { pending } = await book.settleLedger({ root, planSetId, executionId, ledger, texts, events, coverage, checkStop: range.checkRangeReview, maxBytes: range.BUNDLE_MAX_BYTES });
+    return { ledger, pending };
+  }
+  const state = await range.rangeGateState({ root, planSetId, executionId, bundles: await range.buildBundles({ documents }), events, coverage });
+  return { ledger: null, pending: [...new Set([...state.missing, ...state.gaps.map((g) => g.k), ...state.invalid.map((i) => i.k)])].sort((a, b) => a - b) };
+}
+
+const REST = 'If the gate then lists review bundles without a reviewer, start one per listed bundle.';
+// What an interface worker reads at launch. Its edits come after this line, so it never states a count they would change.
+export async function interfaceReviewLine({ root, planSetId, executionId }) {
+  const { ledger, pending } = await interfaceReview({ root, planSetId, executionId });
+  if (!ledger) return `Independent review: after all edits, start ${plural(Math.max(1, pending.length), 'tactical_contract_reviewer')} in parallel; Harness assigns each its bundle. Wait until all of them stop. ${REST}`;
+  const open = ledger.findings.filter((f) => f.status === 'open');
+  return `Independent review: only what changed since the last reviewed text is reviewed. ${open.length ? `Open findings:\n${open.map((f) => `- ${f.id} (${f.owner_stage}): ${f.summary}`).join('\n')}\n` : ''}After all edits, start exactly 1 tactical_contract_reviewer: Harness hands it the changed sentences and the open findings. ${REST}`;
+}
+
 export async function reviewStartPlan({ root, planSetId, executionId, mode }) {
+  if (mode === 'interface') {
+    try {
+      const { pending } = await interfaceReview({ root, planSetId, executionId });
+      return { ruleCheckPending: 0, shardsToStart: pending, text: reviewStartText({ ruleCheckPending: 0, shardsToStart: pending }) };
+    } catch { return { ruleCheckPending: 0, shardsToStart: null, text: `Start one tactical_contract_reviewer; Harness assigns its bundle. ${REST}` }; }
+  }
   let ruleCheckPending = 0;
   if (mode === 'design') {
     const { ensureDesignLedger, settleDesignLedger } = await import('./design-review-ledger.mjs');
