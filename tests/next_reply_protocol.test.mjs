@@ -1139,8 +1139,8 @@ test('migration: an old brief reruns once in update mode, later only the affecte
 test('an update of the frontend design is sent back to the same worker until its brief covers every listed change', async (t) => {
   const flow = await designConsumer(t);
   const { workspace, planSetId, statePath } = flow;
-  const receive = async (id, content) => {
-    await flow.submitStage({ stage: 'frontend-design-brief', started: { execution_id: id } }, { resultExtra: { skill: 'frontend-design', artifact_contents: [{ name: 'frontend-design.md', kind: 'frontend_design_brief', content }] } });
+  const receive = async (id, content, artifacts = []) => {
+    await flow.submitStage({ stage: 'frontend-design-brief', started: { execution_id: id } }, { resultExtra: { skill: 'frontend-design', artifacts, artifact_contents: [{ name: 'frontend-design.md', kind: 'frontend_design_brief', content }] } });
     const output = join(workspace, '.io/runtime/executions', id, 'output.json');
     const input = await readFile(output, 'utf8');
     await rm(output);
@@ -1167,11 +1167,11 @@ test('an update of the frontend design is sent back to the same worker until its
   assert.deepEqual(list.entries.map((entry) => entry.source), ['AS-01']);
   list.entries[0].brief_quote = '검색 결과마다 순위를 함께 보여 준다.';
   await writeFile(listPath, JSON.stringify(list));
-  // The worker also saved the same brief to its artifact file: the result is recorded, not refused.
+  // The worker also saved the same brief to its artifact file and listed it: the result is recorded, not refused.
   const saved = join(workspace, '.io/runtime/executions', update.execution_id, 'artifacts/frontend-design.md');
   await mkdir(join(saved, '..'), { recursive: true });
   await writeFile(saved, brief);
-  assert.equal((await receive(update.execution_id, brief)).status, 'received');
+  assert.equal((await receive(update.execution_id, brief, [{ base: 'session', path: `runtime/executions/${update.execution_id}/artifacts/frontend-design.md`, kind: 'frontend_design_brief' }])).status, 'received');
   const finished = flow.invoke(workspace, 'harness-native-stage.mjs', ['finish', '--execution-id', update.execution_id]);
   assert.equal(finished.status, 'completed', JSON.stringify(finished).slice(0, 600));
 });

@@ -7,7 +7,7 @@ import { stageExecutionPaths } from './session-output.mjs';
 
 // What a frontend design still owes: every rule, service and screen row that changed since the last design accepted by this
 // check. The worker fills one entry per change; code only checks that the quoted brief text exists, never what it means.
-const LIST = 'design-changes.json', BASE = 'design-base.json';
+const LIST = 'design-changes.json', BASE = 'design-base.json', DRAFT = 'design-brief-draft.md';
 const ID = /\b(?:BIZ|AC|AS|EX|INV)-\d+/g;
 const NEW_ID = /^(?:BIZ|AC|AS)-/;
 const MIN_QUOTE = 8;
@@ -83,6 +83,18 @@ const finishedDesigns = (root, entry) => [entry, ...[...(entry?.attempts || [])]
     return brief ? [{ attempt, paths, brief: join(paths.session, brief.path) }] : [];
   });
 
+// A later attempt that passed this check but ended without a recorded result: its brief and answers are not made again.
+function unrecordedDesign(root, entry) {
+  for (const attempt of [entry, ...[...(entry?.attempts || [])].reverse()]) {
+    if (!attempt?.execution_id) continue;
+    if (attempt.status === 'completed') return null;
+    let paths; try { paths = stageExecutionPaths(root, attempt.execution_id, { create: false }); } catch { continue; }
+    const content = readJson(paths.files.raw)?.result?.artifact_contents?.find((item) => item?.kind === 'frontend_design_brief')?.content;
+    if (content && readJson(join(paths.directory, BASE))?.accepted) return { execution_id: attempt.execution_id, content, entries: readJson(join(paths.directory, LIST))?.entries || [] };
+  }
+  return null;
+}
+
 // The last design whose result passed this check. Designs older than the check: an update made without a change list proves
 // nothing, so the newest one written without feedback counts, with the documents committed when it was made.
 export function designBaseline({ root, planSetId, entry }) {
@@ -105,13 +117,20 @@ export function prepareDesignUpdate({ root, planSetId, executionId, entry }) {
   const texts = currentTexts(root, planSetId);
   const base = designBaseline({ root, planSetId, entry });
   const { entries, newIds } = base ? designChanges(base.texts, texts) : { entries: [], newIds: [] };
-  writeJson(join(directory, BASE), { accepted: false, texts, entries, previous: base && { execution_id: base.execution_id, ui: base.texts.ui, brief: base.brief } });
+  writeJson(join(directory, BASE), { accepted: false, texts, entries: structuredClone(entries), previous: base && { execution_id: base.execution_id, ui: base.texts.ui, brief: base.brief } });
   if (!entries.length && !newIds.length) return null;
   const newest = finishedDesigns(root, entry)[0];
-  const path = join(directory, LIST);
+  const path = join(directory, LIST), draft = join(directory, DRAFT);
+  // The worker edits a copy: the brief of a finished execution is a recorded result and must not change.
+  const carried = unrecordedDesign(root, entry);
+  writeFileSync(draft, carried?.content ?? readText(newest.brief), { mode: 0o600 });
+  const key = (item) => `${item.source}\n${item.sentence}`;
+  const answers = new Map((carried?.entries || []).map((item) => [key(item), item]));
+  for (const item of entries) { const answer = answers.get(key(item)); if (answer) Object.assign(item, { brief_quote: String(answer.brief_quote ?? ''), reason: String(answer.reason ?? '') }); }
+  const open = entries.filter((item) => !item.brief_quote && !item.reason).length;
   writeJson(path, { changed_since: base.execution_id, new_ids: newIds, entries });
   const screens = [...new Set(entries.flatMap((item) => item.screens))];
-  return `Changes the design must cover: ${path} lists ${entries.length} change(s) since ${base.execution_id}, the last design that covered all its sources${newest.attempt.execution_id !== base.execution_id ? ` (the later ${newest.attempt.execution_id} did not prove that it did)` : ''}. ${screens.length ? `Screens: ${screens.join(', ')}. ` : ''}This list, not any id list above, decides what to revisit. Read it first, then edit the latest brief ${newest.brief} and leave the text that no change touches as it is. For each entry put into the brief what the user sees or does because of that sentence, then fill the entry: brief_quote = the exact brief text that states it, or, when the sentence changes nothing on screen, reason = why. Keep every value, condition and state the sentence names. Quoting text the previous brief already had also needs a reason. Never copy the list or its answers into the brief.${newIds.length ? ' new_ids have no screen yet: add one to ui.md only where a user needs it.' : ''} Harness checks every entry when you submit.`;
+  return `Changes the design must cover: ${path} lists ${entries.length} change(s) since ${base.execution_id}, the last design that covered all its sources${newest.attempt.execution_id !== base.execution_id ? ` (the later ${newest.attempt.execution_id} did not prove that it did)` : ''}. ${screens.length ? `Screens: ${screens.join(', ')}. ` : ''}This list, not any id list above, decides what to revisit. ${carried ? `The draft and ${entries.length - open} answer(s) come from ${carried.execution_id}, which passed this check but could not be recorded: read the draft once against the list, correct only what is wrong or open, and submit it. ` : 'Read it first. '}Edit only ${draft}, a copy of the latest brief, never a file of another execution; leave the text that no change touches as it is, and submit its whole text as artifact_contents with artifacts empty. The Impeccable context of Phase 0 applies to an update too. For each ${carried ? 'open ' : ''}entry put into the brief what the user sees or does because of that sentence, then fill the entry: brief_quote = the exact brief text that states it, or, when the sentence changes nothing on screen, reason = why. Keep every value, condition and state the sentence names. Quoting text the previous brief already had also needs a reason. Never copy the list or its answers into the brief.${newIds.length ? ' new_ids have no screen yet: add one to ui.md only where a user needs it.' : ''} Harness checks every entry when you submit.`;
 }
 
 // At submission: null when acceptable, otherwise what the same worker must complete.

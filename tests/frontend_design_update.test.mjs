@@ -102,6 +102,25 @@ test('a brief is sent back until every change is quoted from it or explained, an
   assert.equal(p.start('d4', completed('d3', '2026-01-03T00:00:00Z', [first])), null);
 });
 
+test('the worker edits its own copy, and a checked brief whose recording failed is taken over with its answers', async (t) => {
+  const p = await project(t);
+  await p.docs();
+  p.start('d1', null); p.submit('d1', OLD_BRIEF); await p.design('d1', OLD_BRIEF);
+  const first = completed('d1', '2026-01-01T00:00:00Z');
+  await p.docs({ req: REQ.replace('결과를 본다.', '결과를 본다. 원본 청크 내용과 순위를 본다.') });
+  const draft = (id) => readFile(join(p.root, `.io/runtime/executions/${id}/design-brief-draft.md`), 'utf8');
+  p.start('d2', first);
+  assert.equal(await draft('d2'), OLD_BRIEF);
+  const brief = `${OLD_BRIEF}결과 화면은 청크 원문과 순위를 보여 준다.\n`;
+  await p.fill('d2', () => ({ brief_quote: '청크 원문과 순위를 보여 준다' }));
+  assert.equal(p.submit('d2', brief), null);
+  await p.put('.io/runtime/executions/d2/output.json', JSON.stringify(submission(brief)));
+  const failed = { status: 'failed', execution_id: 'd2' };
+  assert.match(p.start('d3', { status: 'cancelled', execution_id: 'd2b', attempts: [first, failed] }), /1 answer\(s\) come from d2/);
+  assert.equal(await draft('d3'), brief);
+  assert.equal(p.submit('d3', brief), null);
+});
+
 test('a screen row the design itself changes in ui.md must be in the brief too; a result without a brief is not checked', async (t) => {
   const p = await project(t);
   await p.docs();

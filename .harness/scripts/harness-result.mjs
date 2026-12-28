@@ -105,6 +105,8 @@ try {
         await assertWorkspaceTarget(session, relative);
         await writeFile(join(session, relative), item.content, { flag: 'wx', mode: 0o600 });
       }
+      // A worker that also listed the file names one artifact, not two.
+      envelope.result.artifacts = envelope.result.artifacts.filter((artifact) => !(artifact?.base === 'session' && artifact.path === relative));
       envelope.result.artifacts.push({ base: 'session', path: relative, kind: item.kind, sha256: null });
     }
     delete envelope.result.artifact_contents;
