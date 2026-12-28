@@ -1,0 +1,111 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { designChanges, designUpdateOwed, designUpdateRejection, prepareDesignUpdate } from '../.harness/src/workflow/frontend-design-update.mjs';
+
+const HEAD = '| 화면 | AS | 필요 응답 필드 | 근거 |\n|---|---|---|---|\n';
+const REQ = '# R\n\n- **AC-01** 결과를 본다.\n- **AC-02** 실험을 비교한다.\n';
+const TD = '# D\n\n| AS-01 | show results |\n| AS-02 | compare |\n';
+const UI = `${HEAD}| 결과 | AS-01 | \`status\` | AC-01 |\n| 실험 | AS-02 | \`passRate\` | AC-02 |\n`;
+const OLD_BRIEF = '결과 화면은 실행 상태를 보여 준다.\n실험 화면은 통과 비율을 비교한다.\n';
+const submission = (content) => ({ status: 'completed', code: 'OK', result: { artifact_contents: content ? [{ name: 'frontend-design.md', kind: 'frontend_design_brief', content }] : [] } });
+
+async function project(t) {
+  const root = await mkdtemp(join(tmpdir(), 'design-update-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const put = async (path, text) => { await mkdir(dirname(join(root, path)), { recursive: true }); await writeFile(join(root, path), text); };
+  const docs = async ({ req = REQ, td = TD, ui = UI } = {}) => { await put('docs/specs/p/requirements.md', req); await put('docs/specs/p/tactical-design.md', td); await put('docs/implementation/p/ui.md', ui); };
+  const git = (args, date) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { stdio: 'ignore', env: { ...process.env, GIT_COMMITTER_DATE: date, GIT_AUTHOR_DATE: date } });
+  const design = async (id, brief, feedback) => {
+    const dir = `.io/runtime/executions/${id}`;
+    await put(`${dir}/artifacts/frontend-design.md`, brief);
+    await put(`${dir}/result.json`, JSON.stringify({ artifacts: [{ base: 'session', path: `runtime/executions/${id}/artifacts/frontend-design.md`, kind: 'frontend_design_brief' }] }));
+    if (feedback) await put(`${dir}/feedback.json`, JSON.stringify({ feedback }));
+  };
+  const listPath = (id) => join(root, `.io/runtime/executions/${id}/design-changes.json`);
+  const list = async (id) => JSON.parse(await readFile(listPath(id), 'utf8'));
+  const fill = async (id, answer) => { const value = await list(id); value.entries = value.entries.map((entry) => ({ ...entry, ...answer(entry) })); await writeFile(listPath(id), JSON.stringify(value)); };
+  const start = (executionId, entry) => prepareDesignUpdate({ root, planSetId: 'p', executionId, entry });
+  const submit = (executionId, content) => designUpdateRejection({ root, planSetId: 'p', executionId, raw: submission(content) });
+  return { root, put, docs, git, design, list, fill, start, submit };
+}
+const completed = (id, started, attempts = []) => ({ status: 'completed', execution_id: id, started_at: started, updated_at: started, attempts });
+
+test('a change list names only what changed behind the screens, one entry per rule', () => {
+  const { entries, newIds } = designChanges({ requirements: REQ, design: TD, ui: UI }, {
+    requirements: REQ.replace('결과를 본다.', '결과를 본다. 원본 청크 내용과 순위를 본다.') + '- **AC-03** 새 기준.\n',
+    design: TD.replace('compare |', 'compare; report token cost |'), ui: UI.replace('`passRate`', '`passRate`; 토큰 합으로 비용을 비교한다.'),
+  });
+  assert.deepEqual(entries.map((entry) => entry.source), ['ui.md: 실험', 'AC-01', 'AS-02']);
+  assert.match(entries[1].sentence, /원본 청크/);
+  assert.deepEqual(entries[1].screens, ['결과']);
+  assert.match(entries[2].sentence, /line\(s\) 4/);
+  assert.deepEqual(newIds, ['AC-03']);
+});
+
+test('a design older than the check is compared with the documents committed when it was made, not with an unproven later update', async (t) => {
+  const p = await project(t);
+  p.git(['init', '-q']);
+  await p.docs();
+  p.git(['add', 'docs']); p.git(['commit', '-qm', 'old'], '2026-01-01T00:00:00Z');
+  await p.docs({ req: REQ.replace('결과를 본다.', '결과를 본다. 원본 청크 내용과 순위를 본다.') });
+  p.git(['commit', '-qam', 'new'], '2026-01-05T00:00:00Z');
+  await p.design('d-old', OLD_BRIEF);
+  await p.design('d-update', OLD_BRIEF, 'Update mode: compare it yourself');
+  const old = completed('d-old', '2026-01-02T00:00:00Z'), update = completed('d-update', '2026-01-06T00:00:00Z', [old]);
+  const owed = (entry) => designUpdateOwed({ root: p.root, planSetId: 'p', entry });
+  assert.equal(owed(update), true);
+  assert.equal(owed(old), false);
+  const note = p.start('d-now', update);
+  assert.match(note, /since d-old/);
+  assert.match(note, /d-update/);
+  assert.deepEqual((await p.list('d-now')).entries.map((entry) => entry.source), ['AC-01']);
+  // Redone once: a design started under the check is judged at submission, never by this rule.
+  await p.design('d-now', OLD_BRIEF, 'x');
+  assert.equal(owed(completed('d-now', '2026-01-07T00:00:00Z', [update])), false);
+});
+
+test('a brief is sent back until every change is quoted from it or explained, and only an accepted one becomes the next baseline', async (t) => {
+  const p = await project(t);
+  await p.docs();
+  assert.equal(p.start('d1', null), null);
+  assert.equal(p.submit('d1', OLD_BRIEF), null);
+  await p.design('d1', OLD_BRIEF);
+  const first = completed('d1', '2026-01-01T00:00:00Z');
+  assert.equal(p.start('same', first), null);
+
+  await p.docs({ req: REQ.replace('결과를 본다.', '결과를 본다. 원본 청크 내용과 순위를 본다.') });
+  assert.match(p.start('d2', first), /Screens: 결과\./);
+  assert.match(p.submit('d2', OLD_BRIEF).problems[0], /AC-01: neither/);
+  await p.fill('d2', () => ({ brief_quote: '결과 화면은 원본 청크를 보여 준다.' }));
+  assert.match(p.submit('d2', OLD_BRIEF).problems[0], /not text of the submitted brief/);
+  await p.fill('d2', () => ({ brief_quote: '결과 화면은 실행 상태를 보여 준다.' }));
+  assert.match(p.submit('d2', OLD_BRIEF).problems[0], /already in the previous brief/);
+
+  // The rejected design is not a baseline: the same change is still owed by the next one.
+  await p.design('d2', OLD_BRIEF, 'x');
+  assert.match(p.start('d3', completed('d2', '2026-01-02T00:00:00Z', [first])), /since d1/);
+  const brief = `${OLD_BRIEF}결과 화면은 청크 원문과 순위를 단계별로 보여 준다.\n`;
+  // Dropping entries from the file does not drop them from the check.
+  await writeFile(join(p.root, '.io/runtime/executions/d3/design-changes.json'), JSON.stringify({ entries: [] }));
+  assert.equal(p.submit('d3', brief).problems.length, 1);
+  await p.fill('d3', () => ({ brief_quote: '청크 원문과 순위를  단계별로' }));
+  assert.equal(p.submit('d3', brief), null);
+  await p.design('d3', brief, 'x');
+  assert.equal(p.start('d4', completed('d3', '2026-01-03T00:00:00Z', [first])), null);
+});
+
+test('a screen row the design itself changes in ui.md must be in the brief too; a result without a brief is not checked', async (t) => {
+  const p = await project(t);
+  await p.docs();
+  p.start('d1', null); p.submit('d1', OLD_BRIEF); await p.design('d1', OLD_BRIEF);
+  p.start('d2', completed('d1', '2026-01-01T00:00:00Z'));
+  await p.docs({ ui: UI.replace('`passRate`', '`passRate`; 토큰 합으로 비용을 비교한다.') });
+  assert.equal(p.submit('d2', null), null);
+  assert.match(p.submit('d2', OLD_BRIEF).problems[0], /ui\.md: 실험/);
+  await p.fill('d2', () => ({ reason: '화면 문구가 그대로다.' }));
+  assert.equal(p.submit('d2', OLD_BRIEF), null);
+});

@@ -20,6 +20,7 @@ model_tier: low_performance
 - `docs/implementation/<plan-set-id>/ui.md`에 [템플릿](references/ui-template.md)의 `| 화면 | AS | 필요 응답 필드 | 근거 |` 표를 쓴다. 기기 지정이 없으면 데스크톱 웹만 대상으로 한다. 기존 `ui-handoff.md`는 수정하지 않는다.
 - 정해진 스타일과 기존 `DESIGN.md`는 유지한다. 정해진 스타일이 없을 때만 스타일을 묻는다.
 - Update mode: feedback에 `Update mode`가 있으면 바뀐 ID의 화면만 고친다. 스타일과 영향 없는 절은 byte 단위로 그대로 두고 스타일 질문을 하지 않는다. 갱신한 브리프 전체를 다시 제출한다.
+- 바뀐 항목 목록: feedback이 `design-changes.json`을 주면 먼저 읽는다. 항목마다 그 문장 때문에 사용자가 화면에서 보거나 하는 것을 브리프에 쓰고, 그 브리프 문장을 `brief_quote`에 그대로 옮긴다. 화면에 영향이 없으면 `reason`에 이유를 쓴다. 이전 브리프에 이미 있던 문장으로 답할 때는 그 문장이 바뀐 내용을 어떻게 담는지도 `reason`에 쓴다. `ui.md`의 응답 필드 이름만 옮기지 말고 화면에 보이는 모습으로 쓴다. `AS-xx` 항목은 적힌 줄을 `tactical-design.md`에서 읽고, 화면에 영향이 있으면 `ui.md` 행도 함께 고친다. 제출할 때 실행기가 모든 항목을 확인한다.
 
 ## Scope
 

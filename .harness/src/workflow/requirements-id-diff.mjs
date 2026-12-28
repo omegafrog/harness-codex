@@ -56,7 +56,7 @@ export async function captureRequirementInputScope({ root, planSetId, inputRefs 
   return { ids: [...ids].sort(), files };
 }
 
-export function requirementIdDigests(text) {
+function requirementChunks(text) {
   const chunks = new Map();
   let id = null, lines = [], endLevel = 0, headingLevel = 0;
   // A repeated id adds to the same item, so later occurrences count too.
@@ -80,7 +80,14 @@ export function requirementIdDigests(text) {
     if (id) lines.push(line);
   }
   flush();
-  return Object.fromEntries([...chunks].map(([key, parts]) => [key, digest(parts.map((part) => part.replace(/\s+/g, ' ').trim()).join('\n'))]));
+  return Object.fromEntries(chunks);
+}
+
+// The text of each requirement item by its id.
+export const requirementItems = (text) => Object.fromEntries(Object.entries(requirementChunks(text)).map(([key, parts]) => [key, parts.join('\n')]));
+
+export function requirementIdDigests(text) {
+  return Object.fromEntries(Object.entries(requirementChunks(text)).map(([key, parts]) => [key, digest(parts.map((part) => part.replace(/\s+/g, ' ').trim()).join('\n'))]));
 }
 
 export function diffRequirementIds(previous, current) {

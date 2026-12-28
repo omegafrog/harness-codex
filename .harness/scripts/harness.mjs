@@ -25,6 +25,7 @@ import { clearDeferredGaps, planOfExecution, recordDeferredGap, readDeferredGaps
 import { E2E_CONFIRM, E2E_FAILED, countE2ERound, finalE2ERoute, e2eDecisionFeedback, finalE2EActive, markE2EFix, markE2ERetry, recordE2EConfirmation, resetE2ERounds } from '../src/workflow/final-e2e-route.mjs';
 import { describeReopenAsk, ownerStageChoices, staleStages } from '../src/workflow/stage-reopen.mjs';
 import { nextReadyTicketForRunner } from '../src/workflow/tickets-json.mjs';
+import { designUpdateOwed } from '../src/workflow/frontend-design-update.mjs';
 import { FRONTEND_DESIGN_OWNER, awaitsFrontendDesign, frontendDesignCompleted } from '../src/workflow/frontend-design-handoff.mjs';
 import { frontendDesignAffectedScreens, frontendDesignChanges, frontendDesignScreenDiff, screenList, frontendDesignSnapshot } from '../src/workflow/frontend-design-freshness.mjs';
 import { DEAD_WORKER_FEEDBACK, MAX_WORKER_REPAIRS, nextLaunchPath, workerFailureFeedback, turnEndedFeedback, turnEndedNudgeRecord, turnEndedNudgeText } from '../src/workflow/stage-worker-policy.mjs';
@@ -1150,7 +1151,7 @@ function designFirst(stageId, extra) {
   if (!existsSync(resolve(root, 'docs/specs', planSetId, 'tactical-design.md'))) return null;
   const record = readJson(designRecordPath);
   const made = record && (record.held || (isCurrentStage(brief) && record.execution_id === brief.execution_id));
-  if (made && !frontendDesignChanges(record, frontendDesignSnapshot({ root, planSetId })).length) return null;
+  if (made && !frontendDesignChanges(record, frontendDesignSnapshot({ root, planSetId })).length && !designUpdateOwed({ root, planSetId, entry: brief })) return null;
   writeJson(designRecordPath, { ...(record || { ids: null }), held: false, deferred: { stageId, extra } });
   return launch(FRONTEND_DESIGN_OWNER);
 }

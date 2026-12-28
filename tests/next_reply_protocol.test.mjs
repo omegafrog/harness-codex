@@ -1073,9 +1073,9 @@ async function designConsumer(t, { brief, interfaceEntry } = {}) {
     try { feedback = readFileSync(join(workspace, '.io/runtime/executions', id, 'feedback.json'), 'utf8'); } catch { /* no feedback */ }
     return readFileSync(await executionInputAbsolutePath(workspace, id), 'utf8') + feedback;
   };
-  const completeBrief = async (spawn, ui) => {
+  const completeBrief = async (spawn, ui, content = null) => {
     assert.equal(bindAs(workspace, spawn.execution_id).status, 0);
-    await flow.submitStage({ stage: 'frontend-design-brief', started: { execution_id: spawn.execution_id } }, { files: ui ? { [uiPath]: ui } : {}, resultExtra: { skill: 'frontend-design' } });
+    await flow.submitStage({ stage: 'frontend-design-brief', started: { execution_id: spawn.execution_id } }, { files: ui ? { [uiPath]: ui } : {}, resultExtra: { skill: 'frontend-design', ...(content ? { artifact_contents: [{ name: 'frontend-design.md', kind: 'frontend_design_brief', content }] } : {}) } });
     flow.invoke(workspace, 'harness-native-stage.mjs', ['finish', '--execution-id', spawn.execution_id]);
   };
   // The old brief and the old-layout interface are real executions, followed by no design record.
@@ -1134,6 +1134,40 @@ test('migration: an old brief reruns once in update mode, later only the affecte
   await flow.completeBrief(update, uiRows('title, rank'));
   const rerun = nextSpawn(workspace, 'interface');
   assert.match(await flow.assignment(rerun.execution_id), /Changed screens: 검색\. Unchanged screens: 목록\./);
+});
+
+test('an update of the frontend design is sent back to the same worker until its brief covers every listed change', async (t) => {
+  const flow = await designConsumer(t);
+  const { workspace, planSetId, statePath } = flow;
+  const receive = async (id, content) => {
+    await flow.submitStage({ stage: 'frontend-design-brief', started: { execution_id: id } }, { resultExtra: { skill: 'frontend-design', artifact_contents: [{ name: 'frontend-design.md', kind: 'frontend_design_brief', content }] } });
+    const output = join(workspace, '.io/runtime/executions', id, 'output.json');
+    const input = await readFile(output, 'utf8');
+    await rm(output);
+    const agent = JSON.parse(await readFile(statePath, 'utf8')).stages['frontend-design-brief'].native_agent_id;
+    const run = spawnSync(process.execPath, ['.harness/scripts/harness-native-stage.mjs', 'receive', '--execution-id', id, '--agent-id', agent], { cwd: workspace, encoding: 'utf8', input });
+    return JSON.parse(run.stdout || run.stderr);
+  };
+  const first = nextSpawn(workspace, 'frontend-design-brief');
+  assert.equal(bindAs(workspace, first.execution_id).status, 0);
+  await flow.put(`docs/implementation/${planSetId}/ui.md`, uiRows('title'));
+  assert.equal((await receive(first.execution_id, '검색 화면은 제목을 보여 준다.')).status, 'received');
+  flow.invoke(workspace, 'harness-native-stage.mjs', ['finish', '--execution-id', first.execution_id]);
+  const waiting = nextSpawn(workspace, 'interface');
+  await flow.put(`docs/specs/${planSetId}/tactical-design.md`, designRows('search, shows rank'));
+  flow.invoke(workspace, 'harness-native-stage.mjs', ['cancel', '--execution-id', waiting.execution_id, '--reason', 'paused by the user']);
+  const update = nextSpawn(workspace, 'frontend-design-brief');
+  const listPath = join(workspace, '.io/runtime/executions', update.execution_id, 'design-changes.json');
+  assert.ok((await flow.assignment(update.execution_id)).includes(listPath));
+  assert.equal(bindAs(workspace, update.execution_id).status, 0);
+  const brief = '검색 화면은 제목을 보여 준다. 검색 결과마다 순위를 함께 보여 준다.';
+  const refused = await receive(update.execution_id, brief);
+  assert.equal(refused.gate, 'frontend_design_changes', JSON.stringify(refused).slice(0, 600));
+  const list = JSON.parse(await readFile(listPath, 'utf8'));
+  assert.deepEqual(list.entries.map((entry) => entry.source), ['AS-01']);
+  list.entries[0].brief_quote = '검색 결과마다 순위를 함께 보여 준다.';
+  await writeFile(listPath, JSON.stringify(list));
+  assert.equal((await receive(update.execution_id, brief)).status, 'received');
 });
 
 test('a contract finding about ui.md recorded for the retired tactical-ui stage reaches the frontend design stage', async (t) => {

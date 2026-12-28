@@ -578,6 +578,8 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   // A tactical design stage blocked on missing or invalidated earlier work lets the user revise the earlier, completed stage.
   const blockedByEarlierFlowStage = last?.status === 'blocked' && TACTICAL_DESIGN_STAGES.includes(lastStage) && PRE_SPEC_STAGES.indexOf(stageId) >= 0 && PRE_SPEC_STAGES.indexOf(stageId) < PRE_SPEC_STAGES.indexOf(lastStage);
   const frontendDesignHandoff = stageId === 'frontend-design-brief' && lastStage === 'interface' && last?.status === 'blocked' && last.code === 'DEPENDENCY_INCOMPLETE' && last.result_ref;
+  // The design runs in front of interface and to-ticket, so an attempt of those that the user cancelled hands nothing over to it.
+  const designBeforeCancelled = stageId === 'frontend-design-brief' && ['interface', 'to-ticket'].includes(lastStage) && last?.status === 'cancelled';
   const tacticalUiFlowDecision = frontendDesignHandoff ? await recordedTacticalUiFlowDecision({ root, session, entry: last }) : null;
   const transcriptDirectionRecorded = frontendDesignHandoff && await userSaidAfter({ root, text: approvalAnswer, since: state.stages['workflow-compose'].started_at || state.stages['workflow-compose'].finished_at });
   const tacticalUiDirectionRecorded = tacticalUiFlowDecision && approvalAnswer === tacticalUiFlowDecision.answer;
@@ -663,7 +665,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   const incompleteTicketRetry = finalE2eCorrection || stageId === 'tactical-code' && lastStage === stageId && last?.status === 'waiting' && last.code === 'IMPLEMENTATION_REVISION_REQUIRED';
   const quickFixEscalation = stageId === PRE_SPEC_STAGES[0] && isQuickFixRequest(prepared.scope) && quickFixNeedsFullFlow(lastStage, last);
   if (quickFixEscalation) input_refs.push({ base: 'session', path: last.result_ref, kind: 'quick_fix_scope_assessment' });
-  if (!quickFixEscalation && !reopenPlan && !frontendDesignHandoff && !deferredFrontend && !frontendCorrection && !reopensCompletedWork && !standaloneE2eRetry && !incompleteTicketRetry && last && (lastStage !== stageId || Object.hasOwn(REVISION_TARGETS, last.code) && revisionAllowed(lastStage, last.code))) {
+  if (!quickFixEscalation && !reopenPlan && !frontendDesignHandoff && !designBeforeCancelled && !deferredFrontend && !frontendCorrection && !reopensCompletedWork && !standaloneE2eRetry && !incompleteTicketRetry && last && (lastStage !== stageId || Object.hasOwn(REVISION_TARGETS, last.code) && revisionAllowed(lastStage, last.code))) {
     if (!last.result_ref || !['completed', 'waiting'].includes(last.status)) throw new Error(`Previous stage has no usable result: ${lastStage} is ${last.status}${last.code ? `/${last.code}` : ''}${last.result_ref ? '' : ' without a recorded result'}`);
     const allowed = revisionAllowed(lastStage, last.code) ? REVISION_TARGETS : {};
     if (allowed[last.code] && allowed[last.code] !== stageId) throw new Error(`Revision must return to ${allowed[last.code]}`);
@@ -1326,6 +1328,11 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   await mkdir(paths.directory, { recursive: true });
   if (Array.isArray(answer)) await writeFile(paths.files.answers, JSON.stringify(answer, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
   if (interruptedAnswers) await copyFile(interruptedAnswers, paths.files.answers).catch((error) => { if (error.code !== 'ENOENT') throw error; });
+  if (stageId === 'frontend-design-brief' && plan_set_id) {
+    const { prepareDesignUpdate } = await import('./frontend-design-update.mjs');
+    const owed = prepareDesignUpdate({ root, planSetId: plan_set_id, executionId: execution_id, entry: state?.stages?.[stageId] });
+    if (owed) feedback = [feedback, owed].filter(Boolean).join('\n\n');
+  }
   if (feedback !== null) await writeFile(paths.files.feedback, JSON.stringify({ feedback, inbound: inboundFeedback, ...(input.context.reopen_scope ? { reopen_scope: input.context.reopen_scope } : {}) }, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
   const storedInput = storedStageInput(input);
   return { input: storedInput, path, session_directory: taskSession, execution_directory: paths.directory, ...(answer !== null ? { answer } : {}) };
