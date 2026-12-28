@@ -93,6 +93,10 @@ test('a brief is sent back until every change is quoted from it or explained, an
   await writeFile(join(p.root, '.io/runtime/executions/d3/design-changes.json'), JSON.stringify({ entries: [] }));
   assert.equal(p.submit('d3', brief).problems.length, 1);
   await p.fill('d3', () => ({ brief_quote: '청크 원문과 순위를  단계별로' }));
+  assert.match(p.submit('d3', `${brief}- 1. AC-01 — brief_quote: 청크 원문과 순위를 단계별로`).problems[0], /change list itself/);
+  await p.put('.io/runtime/executions/d3/artifacts/frontend-design.md', 'an earlier draft');
+  assert.match(p.submit('d3', brief).problems[0], /differs from the submitted brief/);
+  await p.put('.io/runtime/executions/d3/artifacts/frontend-design.md', brief);
   assert.equal(p.submit('d3', brief), null);
   await p.design('d3', brief, 'x');
   assert.equal(p.start('d4', completed('d3', '2026-01-03T00:00:00Z', [first])), null);

@@ -111,7 +111,7 @@ export function prepareDesignUpdate({ root, planSetId, executionId, entry }) {
   const path = join(directory, LIST);
   writeJson(path, { changed_since: base.execution_id, new_ids: newIds, entries });
   const screens = [...new Set(entries.flatMap((item) => item.screens))];
-  return `Changes the design must cover: ${path} lists ${entries.length} change(s) since ${base.execution_id}, the last design that covered all its sources${newest.attempt.execution_id !== base.execution_id ? ` (the later ${newest.attempt.execution_id} did not prove that it did)` : ''}. ${screens.length ? `Screens: ${screens.join(', ')}. ` : ''}This list, not any id list above, decides what to revisit. Read it first, then edit the latest brief ${newest.brief} and leave the text that no change touches as it is. For each entry put into the brief what the user sees or does because of that sentence, then fill the entry: brief_quote = the exact brief text that states it, or, when the sentence changes nothing on screen, reason = why. Quoting text the previous brief already had also needs a reason.${newIds.length ? ' new_ids have no screen yet: add one to ui.md only where a user needs it.' : ''} Harness checks every entry when you submit.`;
+  return `Changes the design must cover: ${path} lists ${entries.length} change(s) since ${base.execution_id}, the last design that covered all its sources${newest.attempt.execution_id !== base.execution_id ? ` (the later ${newest.attempt.execution_id} did not prove that it did)` : ''}. ${screens.length ? `Screens: ${screens.join(', ')}. ` : ''}This list, not any id list above, decides what to revisit. Read it first, then edit the latest brief ${newest.brief} and leave the text that no change touches as it is. For each entry put into the brief what the user sees or does because of that sentence, then fill the entry: brief_quote = the exact brief text that states it, or, when the sentence changes nothing on screen, reason = why. Keep every value, condition and state the sentence names. Quoting text the previous brief already had also needs a reason. Never copy the list or its answers into the brief.${newIds.length ? ' new_ids have no screen yet: add one to ui.md only where a user needs it.' : ''} Harness checks every entry when you submit.`;
 }
 
 // At submission: null when acceptable, otherwise what the same worker must complete.
@@ -120,6 +120,10 @@ export function designUpdateRejection({ root, planSetId, executionId, raw }) {
   const content = (raw.result?.artifact_contents || []).find((item) => item?.kind === 'frontend_design_brief')?.content;
   if (!content) return null;
   const { directory } = stageExecutionPaths(root, executionId);
+  // `finish` refuses to replace an artifact file; the worker that wrote it can still make both texts equal.
+  const name = raw.result.artifact_contents.find((item) => item?.kind === 'frontend_design_brief').name;
+  const file = join(directory, 'artifacts', String(name).replace(/[\\/]/g, '_'));
+  if (existsSync(file) && readText(file) !== content) return { path: file, problems: [`${file} differs from the submitted brief`], instruction: `Make ${file} and the submitted content the same text, then submit again.` };
   const stored = readJson(join(directory, BASE));
   if (!stored) return null;
   const path = join(directory, LIST);
@@ -133,6 +137,8 @@ export function designUpdateRejection({ root, planSetId, executionId, raw }) {
     const have = new Set(list.entries.map(key));
     const added = [...now, ...(stored.entries || [])].filter((item) => !have.has(key(item)) && have.add(key(item)));
     if (added.length) { list.entries.push(...added); writeJson(path, list); }
+    // A copy of the answers in the brief would match every quote without describing a screen.
+    if (content.includes('brief_quote')) return { path, problems: ['the brief contains the change list itself'], instruction: `Remove the change list and its answers from the brief; they belong only in ${path}. Describe the screens in the brief, then submit again.` };
     const brief = flat(content), before = flat(readText(stored.previous.brief || ''));
     // A row this execution rewrote replaces the sentence listed at launch.
     const live = new Set(now.map(key));

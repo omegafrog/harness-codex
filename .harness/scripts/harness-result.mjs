@@ -79,7 +79,14 @@ try {
     const batch = await readAuthoredBatch(opts.root, input.execution_id);
     const items = envelope.result.artifact_contents;
     if (!Array.isArray(items) || items.length > 32) throw new Error('Invalid inline artifacts');
-    if (items.length && !batch && (!profile || !/^sandbox_mode\s*=\s*"read-only"\s*$/m.test(await readFile(join(opts.root, '.codex/agents', `${profile}.toml`), 'utf8')))) throw new Error('Inline artifacts require a stage document receipt');
+    // A worker may have saved the same text to its artifact file itself: nothing is left to write, so no batch names it.
+    const saved = new Set();
+    for (const item of items) {
+      if (typeof item?.name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(item.name) || typeof item.content !== 'string') continue;
+      await assertWorkspaceTarget(session, `${prefix}/artifacts/${item.name}`);
+      if (await readFile(join(session, prefix, 'artifacts', item.name), 'utf8').catch(() => null) === item.content) saved.add(item.name);
+    }
+    if (items.some((item) => !saved.has(item?.name)) && !batch && (!profile || !/^sandbox_mode\s*=\s*"read-only"\s*$/m.test(await readFile(join(opts.root, '.codex/agents', `${profile}.toml`), 'utf8')))) throw new Error('Inline artifacts require a stage document receipt');
     const names = new Set();
     for (const item of items) {
       if (!item || Object.keys(item).sort().join(',') !== 'content,kind,name' || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(item.name || '') || item.name === '.' || item.name === '..' || names.has(item.name) || typeof item.kind !== 'string' || !item.kind.trim() || typeof item.content !== 'string' || Buffer.byteLength(item.content) > 1024 * 1024) throw new Error('Invalid inline artifact');
@@ -89,7 +96,8 @@ try {
     for (const item of items) {
       const relative = `${prefix}/artifacts/${item.name}`;
       await assertWorkspaceTarget(session, relative);
-      if (batch) {
+      if (saved.has(item.name)) { /* already in place */ }
+      else if (batch) {
         if (!batch.entries.some(({ base, path, content }) => base === 'session' && path === relative
             && content === Buffer.from(item.content).toString('base64'))) throw new Error(`Inline artifact does not match its stage writer batch: ${relative}`);
       } else {

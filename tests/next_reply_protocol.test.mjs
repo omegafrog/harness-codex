@@ -1167,7 +1167,13 @@ test('an update of the frontend design is sent back to the same worker until its
   assert.deepEqual(list.entries.map((entry) => entry.source), ['AS-01']);
   list.entries[0].brief_quote = '검색 결과마다 순위를 함께 보여 준다.';
   await writeFile(listPath, JSON.stringify(list));
+  // The worker also saved the same brief to its artifact file: the result is recorded, not refused.
+  const saved = join(workspace, '.io/runtime/executions', update.execution_id, 'artifacts/frontend-design.md');
+  await mkdir(join(saved, '..'), { recursive: true });
+  await writeFile(saved, brief);
   assert.equal((await receive(update.execution_id, brief)).status, 'received');
+  const finished = flow.invoke(workspace, 'harness-native-stage.mjs', ['finish', '--execution-id', update.execution_id]);
+  assert.equal(finished.status, 'completed', JSON.stringify(finished).slice(0, 600));
 });
 
 test('a contract finding about ui.md recorded for the retired tactical-ui stage reaches the frontend design stage', async (t) => {
