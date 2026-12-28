@@ -4,6 +4,8 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { composeFeedbackChain } from '../.harness/src/workflow/feedback-chain.mjs';
+import { reopenFeedback } from '../.harness/src/workflow/stage-reopen.mjs';
+import { RERUN_FEEDBACK } from '../.harness/src/workflow/answer-text.mjs';
 import { stageExecutionPaths } from '../.harness/src/workflow/session-output.mjs';
 
 const root = mkdtempSync(join(tmpdir(), 'chain-'));
@@ -31,4 +33,18 @@ test('a completed attempt resets the chain; duplicates are dropped; older text i
   assert.match(out.feedback, /new reason/);
   assert.match(out.feedback, /trimmed; full text in .*s-long\/feedback\.json/);
   assert.equal(out.scope, null);
+});
+
+test('a plain rerun drops the gap Harness reopened the stage for but keeps what the user wrote', async () => {
+  const gap = reopenFeedback({ ownerStage: 'tactical-design', blockedStage: 'interface', blockedExecutionId: 'i-1', gap: 'AS-15 lacks a field', rerunOrder: ['tactical-design', 'interface'] });
+  store('s-gap', { feedback: gap, inbound: gap, reopen_scope: { ids: ['AS-15'], reason: 'r' } });
+  store('s-user', { feedback: 'show the source chunk', inbound: 'show the source chunk' });
+  const entry = { execution_id: 's-gap', status: 'cancelled', code: 'CANCELLED', attempts: [{ execution_id: 's-user', status: 'cancelled', code: 'CANCELLED' }] };
+  const rerun = await composeFeedbackChain({ root, entry, feedback: RERUN_FEEDBACK, scope: null });
+  assert.match(rerun.feedback, /show the source chunk/);
+  assert.doesNotMatch(rerun.feedback, /AS-15/);
+  assert.equal(rerun.scope, null);
+  const revision = await composeFeedbackChain({ root, entry, feedback: 'rename the screen', scope: null });
+  assert.match(revision.feedback, /AS-15 lacks a field/);
+  assert.deepEqual(revision.scope.ids, ['AS-15']);
 });

@@ -122,9 +122,10 @@ const changedIdsNote = (stale) => {
 };
 
 // The note a reopened owner receives as its feedback. It is internal agent input, so it is English.
+export const REWIND_NOTE = 'Upstream rewind: ';
 const gapLines = (gaps) => gaps.map((item) => `- [${item.owner_stage}] ${item.gap}`).join('\n');
 export const reopenFeedback = ({ ownerStage, blockedStage, blockedExecutionId, gap, rerunOrder, gaps = [] }) => [
-  `Upstream rewind: ${blockedStage} (execution ${blockedExecutionId}) returned blocked / DEPENDENCY_INCOMPLETE naming ${ownerStage} as the owner of a gap.`,
+  `${REWIND_NOTE}${blockedStage} (execution ${blockedExecutionId}) returned blocked / DEPENDENCY_INCOMPLETE naming ${ownerStage} as the owner of a gap.`,
   `Gap: ${gap}`,
   ...(gaps.length ? [`The same review found these gaps, tagged by owner stage. Close the ones tagged ${ownerStage} now; each later owner receives its own gaps when it is re-run in this pass, so do not change another owner's output:\n${gapLines(gaps)}\n`] : []),
   `Its result is listed in the input as dependency_gap_result; read it, but re-check the gap against the current documents before acting on it.`,
