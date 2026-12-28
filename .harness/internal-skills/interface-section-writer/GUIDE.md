@@ -9,7 +9,7 @@ One fresh helper writes one section of the `interface` stage. The stage worker o
 
 ## Input
 
-The prompt names `workspace_root`, `execution_id` and `section` (`tactical-technology`, `tactical-api` or `tactical-data`, or `fix`). Harness adds an `<interface-section-assignment>` block: GUIDE and references per section, the target document (canonical and draft path), stage feedback with any change note or delta file, upstream input refs, and earlier sections' document paths with short summaries. Anything else you need, read from the workspace.
+The prompt names `workspace_root`, `execution_id` and `section` (`tactical-technology`, `tactical-api` or `tactical-data`, `fix` or `update`). Harness adds an `<interface-section-assignment>` block: GUIDE and references per section, the target document (canonical and draft path), stage feedback with any change note or delta file, upstream input refs, and earlier sections' document paths with short summaries. Anything else you need, read from the workspace.
 
 ## Do
 
@@ -19,7 +19,9 @@ The prompt names `workspace_root`, `execution_id` and `section` (`tactical-techn
 4. When fixing a finding or reopen feedback, rewrite the affected cell or row so it states the current contract in the fewest words; remove text the fix makes obsolete; do not append an explanation of the fix. Write contracts only; no current-code analysis or replacement/migration steps (the implementation stage does that). Read the project's stack and conventions (build and dependency files, migration and entry-point layout) where your section's GUIDE asks, but do not search code to verify individual ports, classes, methods or paths. Do not label a component existing, reused or extended, and do not claim a signature matches code; reconciling a contract with existing code is the implementation stage's work.
 Section `fix`: resolve every item in `<interface-fix-assignment>` together, editing any document it lists as editable, limited to what the findings need; reply with `"section":"fix"` and `document` naming the edited paths.
 
-5. Write only your section's document, at the draft path when the assignment gives one (and `.harness/agents/EXEC.md` for tactical-technology where its GUIDE says so). Do not start other helpers.
+Section `update`: make the requested or upstream change in all three documents in one pass, limited to the rows it concerns, as `<interface-section-assignment>` says; reply with `"section":"update"` and `document` naming the edited paths. Run the self-check of each section whose document you edited.
+
+5. Write only your section's document (`fix` and `update`: the documents listed for you), at the draft path when the assignment gives one (and `.harness/agents/EXEC.md` for tactical-technology where its GUIDE says so). Do not start other helpers.
 
 ## Reply
 

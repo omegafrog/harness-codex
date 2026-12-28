@@ -32,6 +32,13 @@ export function documentedTestCommands(technology) {
   return [...new Set([...row.matchAll(/`([^`]+)`/g)].map((match) => plain(match[1])).filter((command) => command.includes(' ')))];
 }
 
+const covers = (ran, command) => plain(ran) === command || plain(ran).startsWith(`${command} `);
+// Documented commands that nobody has yet shown to run in this worktree.
+export function unknownTestCommands(root, commands) {
+  const known = knownTestCommands(root);
+  return commands.filter((command) => !known.some((entry) => covers(entry.command, command)));
+}
+
 const reject = (gate, message, instruction) => ({ gate, message, instruction });
 
 // A tactical-code worker that says the environment is missing shows what it tried, the commands known to run here included.
@@ -48,11 +55,12 @@ export function environmentBlockRejection({ root, raw }) {
 }
 
 // Tickets copy the test commands of technology.md, so the interface stage runs them once before it hands them on.
-// Extra arguments may narrow the run. A project without runnable code yet says so in notes.
-export function documentedCommandRejection({ technology, raw }) {
+// A command that already ran in this worktree is not run again. Extra arguments may narrow the run. A project without runnable code yet says so in notes.
+export function documentedCommandRejection({ technology, raw, root = null }) {
   if (raw?.status !== 'completed' || raw.code !== 'OK') return null;
   const tried = runs(raw);
-  const open = documentedTestCommands(technology).filter((command) => !tried.some((run) => (plain(run.command) === command || plain(run.command).startsWith(`${command} `)) && (run.outcome !== 'not_runnable' || plain(run.notes))));
+  const documented = documentedTestCommands(technology);
+  const open = (root ? unknownTestCommands(root, documented) : documented).filter((command) => !tried.some((run) => covers(run.command, command) && (run.outcome !== 'not_runnable' || plain(run.notes))));
   if (!open.length) return null;
   return reject('test_command_check', `The unit-test-cli row of technology.md holds commands not shown to run here: ${open.map((command) => `\`${command}\``).join(', ')}`,
     'Run each one in the workspace exactly as written; arguments that narrow it to one test may follow. When it cannot start, replace it in technology.md and .harness/agents/EXEC.md with a command that does. Report every command in result.test_runs with outcome passed, failed or not_runnable. Keep a not_runnable command only when the code or infrastructure it needs does not exist yet, and say which in notes.');

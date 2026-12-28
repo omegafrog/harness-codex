@@ -29,6 +29,13 @@ test('an environment block needs the tried commands, the known ones included', (
   assert.equal(environmentBlockRejection({ root: dir, raw: { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', result: {} } }), null);
 });
 
+test('a documented command that already ran in this worktree is not asked for again', (t) => {
+  const dir = root(t), technology = '| unit-test-cli | SETTLED | `npm test`; `uv run pytest` |\n';
+  recordTestCommands({ root: dir, executionId: 'e1', raw: { result: { test_runs: [{ command: 'npm test -- a', outcome: 'passed' }] } } });
+  const { message } = documentedCommandRejection({ technology, root: dir, raw: { status: 'completed', code: 'OK', result: {} } });
+  assert.match(message, /uv run pytest/); assert.doesNotMatch(message, /npm test/);
+});
+
 test('interface shows that each documented test command starts', () => {
   const technology = '| 항목 | 판정 | 근거 |\n| unit-test-cli | SETTLED | `cd src && ./gradlew test`; Python `python -m pytest`, `src/infra/compose.yaml` |\n';
   assert.deepEqual(documentedTestCommands(technology), ['cd src && ./gradlew test', 'python -m pytest']);

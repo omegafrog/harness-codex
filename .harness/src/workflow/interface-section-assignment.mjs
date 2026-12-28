@@ -10,6 +10,10 @@ const TARGETS = { 'tactical-technology': 'technology.md', 'tactical-api': 'api.m
 // The documents the interface stage owns; a fix may edit any of them.
 export const INTERFACE_DOCUMENTS = Object.values(TARGETS);
 export const FIX_SECTION = 'fix';
+// One writer for a small change to documents that were already reviewed: one writer per section would read the same inputs three times.
+export const UPDATE_SECTION = 'update';
+export const UPDATE_DELTA_MAX_BYTES = 20_000;
+const freezeCommand = (root, executionId) => `node .harness/scripts/harness-design-freeze-check.mjs --workspace-root ${root} --execution-id ${executionId}`;
 const SKILLS = '.harness/internal-skills';
 const SUMMARY_LIMIT = 600;
 
@@ -25,7 +29,7 @@ export function parseSectionReply(text) {
   if (start < 0 || end <= start) return null;
   try {
     const value = JSON.parse(raw.slice(start, end + 1));
-    return value && [...INTERFACE_SECTIONS, FIX_SECTION].includes(value.section) ? value : null;
+    return value && [...INTERFACE_SECTIONS, FIX_SECTION, UPDATE_SECTION].includes(value.section) ? value : null;
   } catch { return null; }
 }
 
@@ -55,6 +59,7 @@ export function interfaceSectionAssignment({ planSetId, input, events = [], exec
   });
   return {
     sections,
+    freeze_command: root && executionId ? freezeCommand(root, executionId) : null,
     draft_root: draftRoot,
     exec_document: '.harness/agents/EXEC.md',
     feedback_path: feedbackPath,
@@ -101,6 +106,8 @@ export function interfaceSectionAssignmentText(a) {
   const lines = ['<interface-section-assignment>',
     'Your section is the one named in your prompt. Read only that row and the files it lists; write only that row\'s document (draft path when present) and, for tactical-technology when its GUIDE says so, `.harness/agents/EXEC.md` under the same draft root.',
     ...a.sections.map((s) => `- ${s.section}: GUIDE ${s.guide}; references ${s.references}; document ${s.document}${s.draft ? `; draft ${s.draft}` : ''}`),
+    'If your prompt names section "update": make the whole change in all of these documents in one pass. This replaces the one-section rule. Read the feedback and the delta file it names, take the open findings from <interface-fix-assignment>, find the rows they concern with `rg` and edit only those. Read a section GUIDE only when you add a row to its document. Reply with section "update" and `document` naming the edited paths.',
+    ...(a.freeze_command ? [`Sections tactical-data, update and fix end with the design-freeze check, which also fills contract cells of data.md: \`${a.freeze_command}\`. Finish only when it prints ok: true, or report what an earlier stage owns.`] : []),
     `Stage feedback and change note/delta: ${a.feedback_path || 'none'}`,
     `Upstream input refs: ${a.input_refs ? JSON.stringify(a.input_refs).slice(0, 1500) : 'none'}`,
     ...(a.large_documents ? [a.large_documents] : []),

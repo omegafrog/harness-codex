@@ -1,6 +1,7 @@
 // The exact reviewers a tactical-design or interface worker must start now, all in one parallel round: how many design_consistency_reviewers
 // and how many tactical_contract_reviewers for which shards. One source for the Codex launch line, the Claude repair message and the denial texts.
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
+import { join } from 'node:path';
 import { sessionOutputPath } from './session-output.mjs';
 import { carriedAssignment, completeShards, reviewShardCount, tacticalContractReviewDocuments, tacticalContractSnapshot, tacticalReviewAssignment } from './tactical-contract-review.mjs';
 import { RERUN_FEEDBACK } from './answer-text.mjs';
@@ -46,18 +47,35 @@ async function interfaceReview({ root, planSetId, executionId }) {
   return { ledger: null, pending: [...new Set([...state.missing, ...state.gaps.map((g) => g.k), ...state.invalid.map((i) => i.k)])].sort((a, b) => a - b) };
 }
 
+// Work that a refused submission used to name one item at a time, told before the first submission.
+async function interfaceFollowUp({ root, planSetId }) {
+  const { documentedTestCommands, unknownTestCommands } = await import('./test-commands.mjs');
+  const technology = await readFile(join(root, 'docs/implementation', planSetId, 'technology.md'), 'utf8').catch(() => '');
+  const commands = unknownTestCommands(root, documentedTestCommands(technology));
+  return `When every contract reviewer has ended without a blocking finding, start the 1 design_consistency_reviewer at once; do not submit first.${commands.length ? ` While reviewers run, run each of these test commands once (arguments that narrow it to one test may follow) and report it in result.test_runs: ${commands.map((command) => `\`${command}\``).join(', ')}.` : ''}`;
+}
+
+// A reviewed text and a small upstream change: one writer does it. An upstream change of unknown size is not small.
+async function interfaceWriterLine({ root, executionId, feedback }) {
+  const { UPDATE_DELTA_MAX_BYTES } = await import('./interface-section-assignment.mjs');
+  if (/Upstream document scope is incomplete/.test(String(feedback))) return '';
+  const size = await stat(sessionOutputPath(root, `runtime/executions/${executionId}/upstream-delta.md`)).then((info) => info.size, () => 0);
+  return size > UPDATE_DELTA_MAX_BYTES ? '' : 'Writers: the documents are already written and reviewed and the upstream change is small, so start exactly 1 interface_section_writer with section "update" for all documents, not one per section.\n';
+}
+
 const REST = 'If the gate then lists review bundles without a reviewer, start one per listed bundle.';
 // What an interface worker reads at launch. Its edits come after this line, so it never states a count they would change.
 export async function interfaceReviewLine({ root, planSetId, executionId, feedback = null }) {
   const { ledger, pending } = await interfaceReview({ root, planSetId, executionId });
+  const followUp = await interfaceFollowUp({ root, planSetId });
   // A plain rerun: Harness adds a change note to the feedback when an upstream document changed, so this exact text means nothing did.
   if (feedback === RERUN_FEEDBACK && !ledger?.findings.some((f) => f.status === 'open')) {
     const reviewers = !ledger ? `start ${plural(Math.max(1, pending.length), 'tactical_contract_reviewer')} in parallel (Harness assigns each its bundle)` : pending.length ? 'start exactly 1 tactical_contract_reviewer' : 'start no tactical_contract_reviewer';
-    return `This is a rerun without any requested change: start no interface_section_writer and edit no document. Run the design-freeze check, ${reviewers}, then submit; the gate asks for the design_consistency_reviewer. Start a fix writer only for what a gate names`;
+    return `This is a rerun without any requested change: start no interface_section_writer and edit no document. Run \`node .harness/scripts/harness-design-freeze-check.mjs --workspace-root ${root} --execution-id ${executionId}\`, then ${reviewers}. ${followUp} Start a fix writer only for what a gate names`;
   }
-  if (!ledger) return `Independent review: after all edits, start ${plural(Math.max(1, pending.length), 'tactical_contract_reviewer')} in parallel; Harness assigns each its bundle. Wait until all of them stop. ${REST}`;
+  if (!ledger) return `Independent review: after all edits, start ${plural(Math.max(1, pending.length), 'tactical_contract_reviewer')} in parallel; Harness assigns each its bundle. Wait until all of them stop. ${REST} ${followUp}`;
   const open = ledger.findings.filter((f) => f.status === 'open');
-  return `Independent review: only what changed since the last reviewed text is reviewed. ${open.length ? `Open findings:\n${open.map((f) => `- ${f.id} (${f.owner_stage}): ${f.summary}`).join('\n')}\n` : ''}After all edits, start exactly 1 tactical_contract_reviewer: Harness hands it the changed sentences and the open findings. ${REST}`;
+  return `${await interfaceWriterLine({ root, executionId, feedback })}Independent review: only what changed since the last reviewed text is reviewed. ${open.length ? `Open findings:\n${open.map((f) => `- ${f.id} (${f.owner_stage}): ${f.summary}`).join('\n')}\n` : ''}After all edits, start exactly 1 tactical_contract_reviewer: Harness hands it the changed sentences and the open findings. ${REST} ${followUp}`;
 }
 
 export async function reviewStartPlan({ root, planSetId, executionId, mode }) {

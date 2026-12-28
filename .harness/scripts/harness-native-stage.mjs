@@ -877,6 +877,11 @@ try {
         // The worker is present (standard input): the review and decider gates of `finish` run now, so it repairs in place instead of a relaunch.
         // to-ticket's give-up check also reads a result taken from the ended worker's transcript: the runner then resumes
         // that same Codex worker with the rejection (turn-ended nudge) instead of accepting the give-up.
+        const documentedCommands = async (raw) => {
+          const { documentedCommandRejection } = await import('../../.harness/src/workflow/test-commands.mjs');
+          const technology = await readFile(join(root, 'docs/implementation', planSetId, 'technology.md'), 'utf8').catch(() => '');
+          return documentedCommandRejection({ technology, raw, root });
+        };
         if ((!source || input.skill === 'to-ticket') && binding.provider === 'codex' && ['tactical-design', 'interface', 'to-ticket'].includes(input.skill) && planSetId) {
           if (input.skill === 'to-ticket') {
             const { planSubmissionGate } = await import('../../.harness/src/workflow/plan-submission-gate.mjs');
@@ -896,6 +901,9 @@ try {
               || (await tacticalSubmissionGate({ root, session, planSetId, executionId: id, input, raw: submitted, phase: 'review' }).catch(() => ({ rejection: null }))).rejection
               || (await tacticalSubmissionGate({ root, session, planSetId, executionId: id, input, raw: submitted, phase: 'consistency' }).catch(() => ({ rejection: null }))).rejection;
           }
+          // Name every missing piece at once: a missing test run used to be told only after the reviewers had finished.
+          const commands = gate && input.skill === 'interface' ? await documentedCommands(submitted) : null;
+          if (commands) gate = { ...gate, errors: [...gate.errors, { path: '$.result.test_runs', message: commands.message }], instruction: `${gate.instruction} Also: ${commands.message}. ${commands.instruction}` };
           if (gate) {
             const rejection = formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose, errors: gate.errors });
             process.stdout.write(`${JSON.stringify({ ...rejection, gate: gate.gate, why: gate.instruction, next: [gate.instruction, rejection.receive_command].filter(Boolean) })}\n`);
@@ -992,9 +1000,7 @@ try {
           }
         }
         if (input.skill === 'interface' && planSetId) {
-          const { documentedCommandRejection } = await import('../../.harness/src/workflow/test-commands.mjs');
-          const technology = await readFile(join(root, 'docs/implementation', planSetId, 'technology.md'), 'utf8').catch(() => '');
-          const rejected = documentedCommandRejection({ technology, raw: JSON.parse(text) });
+          const rejected = await documentedCommands(JSON.parse(text));
           if (rejected) {
             const rejection = formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose, errors: [{ path: '$.result.test_runs', rule: 'dependency', expected: rejected.message, value: null, message: rejected.message }] });
             const why = `${rejected.message}. ${rejected.instruction}`;
