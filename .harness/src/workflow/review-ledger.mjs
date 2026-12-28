@@ -8,10 +8,16 @@ import { fileURLToPath } from 'node:url';
 import { sessionOutputPath } from './session-output.mjs';
 
 export const STAGE_OWNERS = new Set(['tactical-technology', 'tactical-api', 'tactical-data', 'interface']);
+// The sections tactical-design owns itself; only requirements.md is upstream of it.
+const DESIGN_OWNERS = new Set(['domain-model', 'aggregate-design', 'application-service', 'context-boundary', 'tactical-design']);
+const profileOf = (mode) => mode === 'design'
+  ? { owners: DESIGN_OWNERS, upstreamPath: (path) => path.endsWith('/requirements.md') }
+  : { owners: STAGE_OWNERS, upstreamPath: (path) => !path.startsWith('docs/implementation/') };
 const RELATED_MAX_BYTES = 40 * 1024;
 const sha = (value) => createHash('sha256').update(value).digest('hex');
 
 export function ledgerPath(root, planSetId) { return sessionOutputPath(root, join('runtime/range-review-results', planSetId, 'ledger.json')); }
+export const designLedgerPath = (root, executionId) => sessionOutputPath(root, join('runtime/executions', executionId, 'design-ledger.json'));
 // null for absent, unreadable or other-criteria data: the caller then runs one full review.
 export function readLedger(root, planSetId, criteria) {
   try {
@@ -19,10 +25,10 @@ export function readLedger(root, planSetId, criteria) {
     return l?.version === 1 && l.criteria_digest === criteria && l.baseline && Array.isArray(l.findings) ? l : null;
   } catch { return null; }
 }
-export async function writeLedger(root, planSetId, ledger) {
-  const path = ledgerPath(root, planSetId);
+export async function writeLedger(root, planSetId, ledger, options = {}) {
+  const path = ledger.mode === 'design' ? designLedgerPath(root, ledger.execution_id) : ledgerPath(root, planSetId);
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, `${JSON.stringify(ledger, null, 2)}\n`, { mode: 0o600 });
+  await writeFile(path, `${JSON.stringify(ledger, null, 2)}\n`, { mode: 0o600, ...options });
 }
 
 // Segments are sentences, list items or table-row clauses, so one edit in a very long row stays small.
@@ -111,11 +117,13 @@ export async function settleLedger({ root, planSetId, executionId, ledger, texts
 // The coordinator-facing instruction for open findings; no reviewer is started for any of these.
 export function findingsMessage(state, planSetId) {
   const list = (items) => JSON.stringify(items.map((f) => ({ id: f.id, owner_stage: f.owner_stage, summary: f.summary, evidence: f.evidence, rationale: f.rationale, ...(f.answer ? { recheck_reason: f.answer.reason } : {}) })));
-  const own = state.open.filter((f) => STAGE_OWNERS.has(f.owner_stage));
-  const dispute = `To dispute a finding once, with evidence: node .harness/src/workflow/review-ledger.mjs dispute --plan-set-id ${planSetId} --finding <id> --reason "<why>" --evidence <path:line>.`;
-  if (state.action === 'upstream') return `Open findings belong to an upstream stage, so no further review round runs now. ${own.length ? `Finish one correction pass (one interface_section_writer with section "fix") for this stage's findings ${own.map((f) => f.id).join(', ')}, then r` : 'R'}eturn blocked with all upstream findings at once. ${dispute} Upstream findings: ${list(state.upstream)}`;
-  if (state.action === 'stopped') return `Findings are still open after one correction and recheck, so there is no third round. Hand each to its owner stage (blocked with owner_stage / dependency_gap); if the owner is this stage, ask the user through the stage's question path. Still open: ${list(state.stopped)}`;
-  return `Independent review found unresolved implementation contracts. Give all of them to one interface_section_writer with section "fix", once; the gate then rechecks only the changed lines. ${dispute} Open findings: ${list(state.open)}`;
+  const design = state.mode === 'design';
+  const own = state.open.filter((f) => profileOf(state.mode).owners.has(f.owner_stage));
+  const fix = design ? 'one batch of edits in your draft' : 'one interface_section_writer with section "fix"';
+  const dispute = `To dispute a finding once, with evidence: node .harness/src/workflow/review-ledger.mjs dispute --plan-set-id ${planSetId}${design ? ` --execution-id ${state.execution_id}` : ''} --finding <id> --reason "<why>" --evidence <path:line>.`;
+  if (state.action === 'upstream') return `Open findings belong to an upstream stage, so no further review round runs now. ${own.length ? `Finish one correction pass (${fix}) for this stage's findings ${own.map((f) => f.id).join(', ')}, then r` : 'R'}eturn blocked with all upstream findings at once. ${dispute} Upstream findings: ${list(state.upstream)}`;
+  if (state.action === 'stopped') return `Findings are still open after one correction and recheck, so there is no third round. Hand each to its owner stage (blocked with owner_stage / dependency_gap); if the owner is this stage, ask the user through the stage's question path${design ? ' (action_required / USER_DECISION_REQUIRED)' : ''}. Still open: ${list(state.stopped)}`;
+  return `Independent review found unresolved implementation contracts. ${design ? 'Fix all of them together in your draft, once; for a rule, requirements.md decides and every place that states the rule must agree' : 'Give all of them to one interface_section_writer with section "fix", once'}; then only the changed lines are rechecked. ${dispute} Open findings: ${list(state.open)}`;
 }
 
 function without(from, other) {
@@ -133,6 +141,8 @@ export function changesOf(baseline, current) {
   return { removed, added };
 }
 const methodsIn = (text) => String(text).replaceAll('`', '').match(/\b[A-Z][A-Za-z0-9]*\.[a-z][A-Za-z0-9]*(?=\()/g) || [];
+// Type names of two words or more: a contract table keeps the port and its method in separate cells.
+const typesIn = (text) => String(text).match(/\b(?:[A-Z][a-z0-9]+){2,}\b/g) || [];
 const idsIn = (text) => String(text).match(/\b[A-Z][A-Z0-9]*-\d+\b/g) || [];
 export const namesIn = (text) => [...new Set([...methodsIn(text), ...idsIn(text)])];
 
@@ -166,15 +176,17 @@ export function ledgerState(ledger, texts, executionId) {
   const open = openFindings(ledger);
   const changed = changes.added.length + changes.removed.length > 0;
   // Upstream findings end this execution without another review; a later execution rechecks them once an upstream document changed.
-  const upstreamChanged = [...changes.removed, ...changes.added].some((s) => !s.path.startsWith('docs/implementation/'));
-  const upstream = open.filter((f) => !STAGE_OWNERS.has(f.owner_stage) && !f.dispute?.pending && (f.execution_id === executionId || !(upstreamChanged || relevantlyChanged(f, changes, texts))));
-  if (upstream.length) return { action: 'upstream', open, upstream, changes };
+  const { owners, upstreamPath } = profileOf(ledger.mode);
+  const base = { open, changes, mode: ledger.mode, execution_id: ledger.execution_id };
+  const upstreamChanged = [...changes.removed, ...changes.added].some((s) => upstreamPath(s.path));
+  const upstream = open.filter((f) => !owners.has(f.owner_stage) && !f.dispute?.pending && (f.execution_id === executionId || !(upstreamChanged || relevantlyChanged(f, changes, texts))));
+  if (upstream.length) return { action: 'upstream', ...base, upstream };
   const stopped = open.filter((f) => f.rechecks >= 1 && f.stopped_execution === executionId && !f.dispute?.pending);
-  if (stopped.length) return { action: 'stopped', open, stopped, changes };
+  if (stopped.length) return { action: 'stopped', ...base, stopped };
   // A reviewer runs for any change, so it answers every open finding: a fix may sit on a line the finding never cited.
   const targets = changed ? open : open.filter((f) => f.dispute?.pending);
-  if (!changed && !targets.length) return { action: open.length ? 'open' : 'pass', open, changes };
-  return { action: 'recheck', open, targets, changes };
+  if (!changed && !targets.length) return { action: open.length ? 'open' : 'pass', ...base };
+  return { action: 'recheck', ...base, targets };
 }
 
 // Recheck bundles: open findings with their cited lines, changed segments before and after, and related unchanged segments.
@@ -192,9 +204,20 @@ export function recheckBundles({ state, texts, maxBytes }) {
   const candidates = Object.entries(texts).flatMap(([path, text]) => segmentsOf(text).map((s) => ({ path, ...s }))).filter((s) => !changedTexts.has(`${s.path}\n${s.text}`));
   const byMethod = candidates.filter((s) => methodsIn(s.text).some((m) => methods.has(m)));
   const byId = candidates.filter((s) => !byMethod.includes(s) && idsIn(s.text).some((i) => ids.has(i)));
+  const types = new Set([...changes.added, ...changes.removed, ...targets.map((f) => ({ text: `${f.summary} ${f.rationale}` }))].flatMap((s) => typesIn(s.text)));
+  const near = new Set([...byMethod, ...byId]); const users = new Map();
+  for (const s of candidates) if (!near.has(s)) for (const type of new Set(typesIn(s.text))) if (types.has(type)) users.set(type, [...(users.get(type) || []), s]);
+  // The rarest type first: it says most about the change.
+  const byType = [...new Set([...users.values()].sort((a, b) => a.length - b.length).flat())];
   const related = []; let used = 0; let omitted = 0;
-  for (const s of [...byMethod, ...byId]) { const size = Buffer.byteLength(rel(s)) + 1; if (used + size > RELATED_MAX_BYTES) omitted++; else { related.push(`related ${rel(s)}`); used += size; } }
+  for (const s of [...byMethod, ...byId, ...byType]) { const size = Buffer.byteLength(rel(s)) + 1; if (used + size > RELATED_MAX_BYTES) omitted++; else { related.push(`related ${rel(s)}`); used += size; } }
   if (omitted) related.push(`(${omitted} further related lines omitted; search the reference documents if needed)`);
+  // A changed sentence about a rule or criterion is judged against the requirement itself.
+  if (state.mode === 'design') {
+    const stated = new Set([...changes.added, ...changes.removed].flatMap((s) => idsIn(s.text)).filter((id) => /^(?:INV|EX|AC)-/.test(id)));
+    const rules = Object.entries(texts).filter(([path]) => path.endsWith('/requirements.md')).flatMap(([path, text]) => text.split('\n').flatMap((line, i) => stated.has(/^\s*[-*]\s+\**((?:INV|EX|AC)-\d+)\b/.exec(line)?.[1]) ? [`requirement ${path}:${i + 1}: ${line.trim()}`] : []));
+    related.unshift(...rules);
+  }
   const parts = []; let part = { lines: [], bytes: 0, ids: [] };
   [...findingText.map((t, i) => ({ t, id: targets[i].id })), ...changeText.map((t) => ({ t })), ...related.map((t) => ({ t }))].forEach(({ t, id }) => {
     const size = Buffer.byteLength(t) + 1;
@@ -224,8 +247,8 @@ export function applyRecheck(ledger, { reviews, texts, executionId }) {
   return ledger;
 }
 
-export async function disputeFinding({ root, planSetId, id, reason, evidence }) {
-  const ledger = JSON.parse(await readFile(ledgerPath(root, planSetId), 'utf8'));
+export async function disputeFinding({ root, planSetId, executionId = null, id, reason, evidence }) {
+  const ledger = JSON.parse(await readFile(executionId ? designLedgerPath(root, executionId) : ledgerPath(root, planSetId), 'utf8'));
   const f = ledger.findings.find((x) => x.id === id && x.status === 'open');
   if (!f) throw new Error(`No open finding ${id}`);
   if (f.dispute) throw new Error(`Finding ${id} was already disputed once`);
@@ -236,7 +259,7 @@ export async function disputeFinding({ root, planSetId, id, reason, evidence }) 
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url) && process.argv[2] === 'dispute') {
-  const flag = (name) => process.argv[process.argv.indexOf(`--${name}`) + 1];
-  await disputeFinding({ root: process.cwd(), planSetId: flag('plan-set-id'), id: flag('finding'), reason: flag('reason'), evidence: flag('evidence') })
+  const flag = (name) => process.argv.includes(`--${name}`) ? process.argv[process.argv.indexOf(`--${name}`) + 1] : undefined;
+  await disputeFinding({ root: process.cwd(), planSetId: flag('plan-set-id'), executionId: flag('execution-id'), id: flag('finding'), reason: flag('reason'), evidence: flag('evidence') })
     .then((f) => console.log(`Dispute recorded for ${f.id}; run the gate again to have it rechecked.`), (e) => { console.error(e.message); process.exitCode = 1; });
 }

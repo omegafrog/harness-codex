@@ -177,12 +177,12 @@ test('tactical-design finish needs a design review when flagged, accepts it afte
       const refused = finishStage(design);
       assert.equal(refused.status, 1, refused.stdout);
       const out = JSON.parse(refused.stdout);
-      assert.equal(out.gate, 'design_rule_check', 'the rules are compared before the contract review');
+      assert.equal(out.gate, 'tactical_design_review', 'both reviews of the round are asked for at once');
       assert.equal(out.errors[0].code, 'DESIGN_RULES_UNCHECKED');
       const advisory = { category: 'nonblocking', owner_stage: 'application-service', summary: 'Document the reason this path remains a follow-up', evidence: 'tactical-design.md § BC posts; method PostService.delete', rationale: 'The approved deletion contract is already complete and does not require this documentation.' };
       await passDesignReviews(executionId, [advisory], 'tactical_contract_reviewer');
       const early = (await readFile(join(workspace, '.io/runtime/executions', executionId, 'subagents.jsonl'), 'utf8')).split('\n').filter(Boolean).map((line) => JSON.parse(line)).find((entry) => entry.event === 'SubagentStart');
-      assert.equal(early.denied, true, 'a contract review before the rule check gets no share');
+      assert.notEqual(early.denied, true, 'the contract review runs beside the rule check');
       assert.equal(JSON.parse(finishStage(design).stdout).gate, 'design_rule_check');
       await passDesignReviews(executionId, [advisory]);
       const accepted = finishStage(design);

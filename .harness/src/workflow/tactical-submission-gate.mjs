@@ -1,7 +1,9 @@
+import { designSignatureMismatches, signatureMessage } from './signature-check.mjs';
+import { readDocumentTexts } from './review-ledger.mjs';
 // The tactical review and invariant decision gates of a tactical-design / interface submission. `finish` runs them as the hard
 // backstop after the worker ended; `receive` runs them while the worker is still present, so it repairs in place instead of
 // a new execution restarting the worker and every helper. Returns { rejection, review }: rejection is null when acceptable.
-import { tacticalContractReview, tacticalContractDocuments } from './tactical-contract-review.mjs';
+import { tacticalContractReview, tacticalContractReviewDocuments, tacticalContractDocuments } from './tactical-contract-review.mjs';
 import { invariantDecisionCoverage } from './invariant-decision-assignment.mjs';
 import { resolveStageDocument } from './stage-documents.mjs';
 import { designRuleRejection } from './design-rule-check.mjs';
@@ -37,18 +39,20 @@ export async function tacticalSubmissionGate({ root, session, planSetId, executi
     const instruction = `${missing.running ? 'A design_consistency_reviewer is still running: wait until it ends, and start another one only if you changed a document after it started.' : 'Start 1 fresh design_consistency_reviewer on the current documents and wait until it ends.'} Do not edit a document while it runs. Fix what it reports in your own documents, then submit the same result again.`;
     return { review: null, rejection: { gate: 'design_consistency_check', stage, errors: [{ code: missing.reason, reason: missing.reason, message: missing.message }], instruction } };
   }
-  // Before the contract review: fixing a rule changes the design, which would make that review stale.
   if (stage === 'tactical-design') {
-    const rejection = await designRuleRejection({ root, planSetId, executionId });
-    if (rejection) return { rejection, review: null };
+    const message = await designSignatureProblem({ root, planSetId, executionId });
+    if (message) return { review: null, rejection: { gate: 'design_signature_check', stage, errors: [{ code: 'DESIGN_SIGNATURE_MISMATCH', reason: 'REVISE', message }], instruction: 'Fix every listed line in one batch, then run the reviewers and submit again.' } };
   }
+  // Rule check and contract review are one round: both are reported together so that one fix covers them.
   const review = await tacticalContractReview({ root, planSetId, executionId });
-  if (review.ok) return { rejection: null, review };
+  // Once the first round is complete its ledger holds the rule conflicts too.
+  const rules = stage === 'tactical-design' && !review.ledger ? await designRuleRejection({ root, planSetId, executionId }) : null;
+  if (review.ok) return rules ? { rejection: rules, review: null } : { rejection: null, review };
   if (stage === 'tactical-design') {
-    const instruction = review.reason === 'REVISE'
+    const instruction = review.ledger ? 'Follow the gate message. Start only the reviewers it names; no design_consistency_reviewer and no full review runs again in this execution. After the one fix and recheck, return requirements findings as blocked / DEPENDENCY_INCOMPLETE with owner_stage requirements, all in one dependency_gap.' : review.reason === 'REVISE'
       ? `Fix the findings owned by tactical-design sections (requirements.md is not yours) in your draft, then finish again; a fresh tactical_contract_reviewer runs again on the changed draft. Messaging a reviewer that already finished does not clear its finding; if a shard has had only one full reviewer on this snapshot, one fresh tactical_contract_reviewer may give a second opinion for a finding you believe is wrong. If a finding is owned by requirements, do not edit: return blocked / DEPENDENCY_INCOMPLETE with owner_stage requirements and the dependency_gap. Findings: ${JSON.stringify(review.findings)}`
       : 'Run the fresh tactical_contract_reviewer (mode design) on the current tactical-design draft and source, with only workspace_root, plan_set_id and execution_id in its prompt. If you change the draft afterwards the review is STALE and must run again. harness-contract-review.mjs is not the tactical review path.';
-    return { review, rejection: { gate: 'tactical_design_review', stage, errors: [{ code: 'TACTICAL_DESIGN_REVIEW_REQUIRED', message: review.message, reason: review.reason, findings: review.findings }], instruction } };
+    return { review, rejection: { gate: 'tactical_design_review', stage, errors: [...(rules?.errors || []), { code: 'TACTICAL_DESIGN_REVIEW_REQUIRED', message: review.message, reason: review.reason, findings: review.findings }], instruction: rules ? `${rules.instruction} ${instruction}` : instruction } };
   }
   const dataPath = tacticalContractDocuments(planSetId).find((path) => path.endsWith('/data.md'));
   const effectiveData = dataPath ? await resolveStageDocument(root, dataPath, executionId) : null;
@@ -57,3 +61,10 @@ export async function tacticalSubmissionGate({ root, session, planSetId, executi
 
 // What a Codex worker still present must do instead of returning REVIEW_REQUIRED to the runner (it can start helpers itself).
 export const CODEX_REVIEW_INSTRUCTION = 'Do not return action_required / REVIEW_REQUIRED: you can start tactical_contract_reviewer helpers yourself. Finish the review in this execution: start the reviewers the assignment names (and any the gate names), fix your own findings, re-review the changed draft, then submit completed, or blocked with the owner of a verified finding.';
+
+// Method disagreements inside tactical-design.md, found by code before any reviewer is used.
+export async function designSignatureProblem({ root, planSetId, executionId }) {
+  const documents = await tacticalContractReviewDocuments({ root, planSetId, executionId, mode: 'design' });
+  const found = designSignatureMismatches(await readDocumentTexts(documents));
+  return found.length ? signatureMessage(found) : null;
+}

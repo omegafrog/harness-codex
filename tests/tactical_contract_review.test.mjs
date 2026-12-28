@@ -255,7 +255,7 @@ test('design mode: assignments carry same-execution findings, use the trace ledg
       const ev = (name, extra = {}) => ({ event: name, agent_id: agentId, session_id: 's', agent_type: 'tactical_contract_reviewer', contract_snapshot: hash, ...(name === 'SubagentStop' ? { provenance_verified: true } : {}), ...extra });
       await mkdir(join(root, '.io/runtime/executions/dsg'), { recursive: true });
       await writeFile(path, [ev('SubagentStart', { scope_mode: 'design', required_ids: assignment.required_ids, requirement_ids: assignment.requirement_ids, unchangeable_ids: [] }), ev('SubagentStop', { result: JSON.stringify(result) })].map(JSON.stringify).join('\n') + '\n');
-      return tacticalContractReview({ root, planSetId: 'set', executionId: 'dsg' });
+      return tacticalContractReview({ root, planSetId: 'set', executionId: 'dsg', firstRound: true });
     };
     const all = (result = 'ok') => assignment.required_ids.map((id) => ({ id, result }));
     assert.equal((await run({ verdict: 'revise', findings: [{ owner_stage: 'tactical-data', dependency_gap: 'g' }], checked: all(), traces: [] })).reason, 'INVALID', 'a later stage cannot own a design finding');
@@ -399,6 +399,8 @@ for (const mode of ['design']) {
       assert.doesNotMatch(reply.reason, /Run a fresh reviewer/);
       hook('SubagentStart', 'a1');
       hook('SubagentStop', 'a1', answer(first, 'revise', (id) => (id === first.required_ids[0] ? 'gap' : 'ok')));
+      // tactical-design keeps a findings ledger after a complete first round; without it (a round still open) per-id results carry over.
+      if (isDesign) await rm(join(root, '.io/runtime/executions/e1/design-ledger.json'));
       await put('docs/specs/set/tactical-design.md', design('changed'));
       const next = await tacticalReviewAssignment(args);
       assert.deepEqual(next.scope.changed_sections, ['tactical-design.md: BC alpha']);

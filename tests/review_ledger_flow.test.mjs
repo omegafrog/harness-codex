@@ -105,3 +105,18 @@ test('signature mismatches start no reviewer and are handed to the fix writer', 
     assert.match(f.start('E1', 'interface_section_writer').text, /OrderPort\.save \(returns\)/);
   } finally { rmSync(f.root, { recursive: true, force: true }); }
 });
+
+test('reviewers read the feedback and recorded answers of this stage revision, in the first round and in the recheck', async () => {
+  const f = await setup();
+  try {
+    const dir = join(f.root, '.io/runtime/executions/E1');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'feedback.json'), JSON.stringify({ feedback: '비용은 토큰 수로 비교한다' }));
+    writeFileSync(join(dir, 'answers.json'), JSON.stringify([{ question_id: 'Q1', answer: '환산하지 않음' }]));
+    const first = f.start('E1');
+    assert.match(first.text, /<user-decisions>\n비용은 토큰 수로 비교한다\nRecorded answers: .*환산하지 않음.*\n<\/user-decisions>/);
+    f.stop('E1', first.agent, { verdict: 'revise', findings: [finding('tactical-data')] });
+    f.edit(DATA, 'keeps the total', 'keeps the total in tokens');
+    assert.match(f.start('E1').text, /This is a recheck[\s\S]*<user-decisions>/);
+  } finally { rmSync(f.root, { recursive: true, force: true }); }
+});

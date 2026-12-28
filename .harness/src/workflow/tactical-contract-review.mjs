@@ -277,6 +277,26 @@ export async function onlyImplementationChanges({ root, planSetId, executionId, 
 }
 
 // Interface mode: every range bundle of the current design needs a reviewer stop that read it completely, or an identical earlier result.
+const unreadText = (gaps) => gaps.map((g) => `bundle ${g.k}: lines ${g.gaps.map(([a, b]) => `${a}-${b}`).join(', ')}`).join('; ');
+function recheckProblem({ settled: { bundles, pending, gaps, invalid } }) {
+  const fail = (message, reason) => ({ ok: false, message, reason, findings: [] });
+  if (invalid.length) return fail(`[recheck bundle ${invalid[0].k}/${bundles.length}] ${invalid[0].problem}`, invalid[0].reason);
+  if (gaps.length) return fail(`Recheck bundles were not read completely (${unreadText(gaps)}); start one fresh tactical_contract_reviewer per listed bundle.`, 'INCOMPLETE');
+  // A recheck is never `unfinished`: a blocked result may leave it to the next execution.
+  return fail(`Changed lines or disputes need a recheck: start ${pending.length} fresh tactical_contract_reviewer (recheck bundles ${pending.join(', ')} of ${bundles.length}). If this stage is returning blocked for an upstream finding, return blocked now without this review.`, 'MISSING');
+}
+
+// tactical-design after its first round: the ledger alone decides (design-review-ledger.mjs).
+async function designLedgerGate({ root, planSetId, executionId, ledger }) {
+  const { settleDesignLedger } = await import('./design-review-ledger.mjs');
+  const { findingsMessage } = await import('./review-ledger.mjs');
+  const settled = await settleDesignLedger({ root, planSetId, executionId, ledger });
+  if (settled.state.action === 'recheck') return { ...recheckProblem({ settled }), ledger: true };
+  const open = settled.state.open.map(({ category, owner_stage, summary, evidence, rationale }) => ({ category, owner_stage, summary, evidence, rationale }));
+  if (open.length) return { ok: false, message: findingsMessage(settled.state, planSetId), reason: 'REVISE', findings: open, ledger: true };
+  return { ok: true, reason: 'PASS', findings: ledger.notes || [], ledger: true };
+}
+
 async function rangeReviewGate({ root, planSetId, executionId, draft, implementedState, events, ownStop, log, fail }) {
   const range = await import('./range-review.mjs');
   const mode = 'interface';
@@ -288,14 +308,13 @@ async function rangeReviewGate({ root, planSetId, executionId, draft, implemente
   const mismatches = signatureMismatches(texts);
   if (mismatches.length) return fail(signatureMessage(mismatches), 'REVISE');
   const list = (ks) => ks.join(', ');
-  const unread = (gaps) => gaps.map((g) => `bundle ${g.k}: lines ${g.gaps.map(([a, b]) => `${a}-${b}`).join(', ')}`).join('; ');
   const criteria = await reviewCriteriaDigest(root);
   let ledger = await book.ensureLedger({ root, planSetId, executionId, criteria, events, coverage });
   if (!ledger) {
     const bundles = await range.buildBundles({ documents });
     const state = await range.rangeGateState({ root, planSetId, executionId, bundles, events, coverage });
     if (state.invalid.length) { const first = state.invalid[0]; return fail(`[review bundle ${first.k}/${bundles.length}] ${first.problem}`, first.reason); }
-    if (state.gaps.length) return { ...fail(`Review bundles ${list(state.gaps.map((g) => g.k))} of ${bundles.length} were not read completely (${unread(state.gaps)}); start one fresh tactical_contract_reviewer per listed bundle, in parallel.`, 'INCOMPLETE'), unfinished: true };
+    if (state.gaps.length) return { ...fail(`Review bundles ${list(state.gaps.map((g) => g.k))} of ${bundles.length} were not read completely (${unreadText(state.gaps)}); start one fresh tactical_contract_reviewer per listed bundle, in parallel.`, 'INCOMPLETE'), unfinished: true };
     if (state.missing.length) {
       const none = !events.some((e) => e.event === 'SubagentStop');
       return { ...fail(`${none ? 'Run a fresh independent tactical_contract_reviewer before completing this stage. ' : ''}Review bundles ${list(state.missing)} of ${bundles.length} have no reviewer for the current design; start one fresh tactical_contract_reviewer per listed bundle, in parallel.`, 'MISSING'), unfinished: true };
@@ -309,13 +328,8 @@ async function rangeReviewGate({ root, planSetId, executionId, draft, implemente
     ledger = await book.writeFirstLedger({ root, planSetId, executionId, criteria, texts, state });
   }
   const settled = await book.settleLedger({ root, planSetId, executionId, ledger, texts, events, coverage, checkStop: range.checkRangeReview, maxBytes: range.BUNDLE_MAX_BYTES });
-  const { state, bundles } = settled;
-  if (state.action === 'recheck') {
-    if (settled.invalid.length) { const first = settled.invalid[0]; return fail(`[recheck bundle ${first.k}/${bundles.length}] ${first.problem}`, first.reason); }
-    if (settled.gaps.length) return fail(`Recheck bundles were not read completely (${unread(settled.gaps)}); start one fresh tactical_contract_reviewer per listed bundle.`, 'INCOMPLETE');
-    // A recheck is never `unfinished`: a blocked result may leave it to the next execution.
-    return fail(`Changed lines or disputes need a recheck: start ${settled.pending.length || bundles.length} fresh tactical_contract_reviewer (recheck bundles ${list(settled.pending)} of ${bundles.length}). If this stage is returning blocked for an upstream finding, return blocked now without this review.`, 'MISSING');
-  }
+  const { state } = settled;
+  if (state.action === 'recheck') return recheckProblem({ settled });
   // After completion the reviewed snapshot, source included, must still hold. During the stage the ledger follows the documents
   // itself, and an execution that needed no reviewer has no snapshot of its own.
   if (!draft && ownStop?.contract_snapshot) {
@@ -328,7 +342,8 @@ async function rangeReviewGate({ root, planSetId, executionId, draft, implemente
   return { ok: true, reason: 'PASS', findings: ledger.notes || [] };
 }
 
-export async function tacticalContractReview({ root, planSetId, executionId, draft = true, implementedState = null }) {
+// `firstRound` asks for the per-id result of the first design round only, without the ledger built from it.
+export async function tacticalContractReview({ root, planSetId, executionId, draft = true, implementedState = null, firstRound = false }) {
   const fail = (message, reason = 'INVALID', findings = []) => ({ ok: false, message, reason, findings });
   if (!ID.test(executionId || '')) return fail('The tactical contract review execution is missing.');
   const path = sessionOutputPath(root, `runtime/executions/${executionId}/subagents.jsonl`, { create: false });
@@ -336,6 +351,10 @@ export async function tacticalContractReview({ root, planSetId, executionId, dra
   const events = liveReviewerEvents(log.split('\n').filter(Boolean).map(JSON.parse).filter((e) => e.agent_type === 'tactical_contract_reviewer'));
   const ownStop = events.findLast((e) => e.event === 'SubagentStop');
   const { ledger, mode } = await executionReviewInfo(root, executionId);
+  if (ledger && mode === 'design' && !firstRound) {
+    const findings = await (await import('./design-review-ledger.mjs')).ensureDesignLedger({ root, planSetId, executionId });
+    if (findings) return designLedgerGate({ root, planSetId, executionId, ledger: findings });
+  }
   if (ledger && mode === 'interface') return rangeReviewGate({ root, planSetId, executionId, draft, implementedState, events, ownStop, log, fail });
   // Reviewer results for the same snapshot from earlier executions count; the freshness check below stays the hard gate.
   const snapshot = ownStop?.contract_snapshot ?? await tacticalContractSnapshot({ root, planSetId, executionId, mode }).catch(() => null);
@@ -919,6 +938,7 @@ function normalizeRecords(review, start) {
   if (!Array.isArray(review?.checked)) return;
   const found = Object.assign({}, ...Object.values(start.symbol_found || {}).filter((v) => v && typeof v === 'object'));
   for (const entry of review.checked) {
+    if (typeof entry?.result === 'string') entry.result = entry.result.trim().toLowerCase().replace(/\.$/, '');
     for (const [field, keys] of Object.entries(RECORD_KEYS)) {
       if (!Array.isArray(entry?.[field])) continue;
       entry[field] = entry[field].map((item) => Array.isArray(item) && item.length === 2 ? { [keys[0]]: item[0], [keys[1]]: item[1] } : item);
@@ -992,7 +1012,10 @@ function procedureProblem(review, start) {
         const missing = want.filter((label) => !calls.some((item) => item?.at === label));
         for (const item of bad) add(`${entry.id} has an invalid calls item ${JSON.stringify(item)}; match is "yes", "no: <what differs>" or "n/a: <why that line is not a call of this id>".`);
         if (missing.length) add(`${entry.id} calls do not cover ${missing.join(', ')}.`);
-        if (!bad.length && !missing.length && callsNo(entry)) {
+        // A blocking finding that names the calling row already reports the mismatch, whichever id it was filed under.
+        const reported = (item) => (String(item.at).match(/\b[A-Z]+-\d+\b/g) || []).some((caller) => blocking('C-CALL', caller));
+        const unreported = calls.filter((item) => String(item?.match).startsWith('no') && !reported(item));
+        if (!bad.length && !missing.length && callsNo(entry) && unreported.length) {
           if (entry.result === 'ok') add(`${entry.id} is marked ok but a call has match "no"; mark it gap with a blocking "[C-CALL]" finding naming ${entry.id}.`);
           else if (!blocking('C-CALL', entry.id)) add(`${entry.id} has a call with match "no" but no blocking finding whose summary starts "[C-CALL]" and names ${entry.id}.`);
         }

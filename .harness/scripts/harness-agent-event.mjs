@@ -155,27 +155,32 @@ try {
     const planSetId = await planSetIdOf(input);
     record.contract_snapshot = await recordTacticalContractSnapshot({ root, planSetId, executionId, session, mode: input.skill === 'tactical-design' ? 'design' : 'interface' });
     if (await forkedTranscript(event.agent_transcript_path)) record.forked = true;
-    // The rule check comes first: fixing a rule changes the design and would make a contract review of it stale.
-    const openRules = event.agent_type === 'tactical_contract_reviewer' && event.hook_event_name === 'SubagentStart' && input.skill === 'tactical-design' && input.context?.tactical_design_review_required === true
-      ? await (await import('../../.harness/src/workflow/design-rule-check.mjs')).designRuleRejection({ root, planSetId, executionId }).catch(() => null) : null;
-    if (openRules) {
+    // The rule check and the contract review run side by side; only disagreements code can read hold reviewers back.
+    const mismatched = event.hook_event_name === 'SubagentStart' && input.skill === 'tactical-design'
+      ? await (await import('../../.harness/src/workflow/tactical-submission-gate.mjs')).designSignatureProblem({ root, planSetId, executionId }).catch(() => null) : null;
+    const { ensureDesignLedger } = await import('../../.harness/src/workflow/design-review-ledger.mjs');
+    const designLedger = event.hook_event_name === 'SubagentStart' && input.skill === 'tactical-design' && input.context?.tactical_contract_review_ledger === true
+      ? await ensureDesignLedger({ root, planSetId, executionId }).catch(() => null) : null;
+    if (designLedger && event.agent_type === 'design_consistency_reviewer') {
       record.denied = true;
-      const next = await (await import('../../.harness/src/workflow/review-start-line.mjs')).reviewStartPlan({ root, planSetId, executionId, mode: 'design' }).then((p) => p.text).catch(() => '');
-      const reason = `The rule check of this design is not finished, so no contract review is assigned yet. Your caller: ${openRules.instruction}${next ? ` Next step: ${next}` : ''}`;
-      reviewerContext = `No review shard is assigned to you, so do not review anything. End immediately and reply exactly ${JSON.stringify({ verdict: 'incomplete', findings: [], reason })}`;
-    } else if (event.agent_type === 'tactical_contract_reviewer' && event.hook_event_name === 'SubagentStart' && input.context?.tactical_contract_review_ledger === true && input.skill !== 'tactical-design') {
-      // Interface mode: one range bundle per reviewer; Harness writes the bundle file and the reviewer reads it completely.
+      reviewerContext = `No rule is assigned to you, so do not review anything. End immediately and reply exactly ${JSON.stringify({ rules: [], conflicts: [], reason: 'The rule check of this execution is done. Changed sentences are rechecked by one tactical_contract_reviewer; submit the stage result to see what is left.' })}`;
+    } else if (mismatched) {
+      record.denied = true;
+      const reason = `No review is assigned yet. Your caller: ${mismatched}`;
+      reviewerContext = `Nothing is assigned to you for review, so do not review anything. End immediately and reply exactly ${JSON.stringify({ verdict: 'incomplete', findings: [], reason })}`;
+    } else if (event.agent_type === 'tactical_contract_reviewer' && event.hook_event_name === 'SubagentStart' && input.context?.tactical_contract_review_ledger === true && (input.skill !== 'tactical-design' || designLedger)) {
+      // tactical-design after its first round: only the recheck bundle of its ledger. Interface mode: one range bundle per reviewer; Harness writes the bundle file and the reviewer reads it completely.
       const range = await import('../../.harness/src/workflow/range-review.mjs');
       const { tacticalContractReviewDocuments, claimReviewShard } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
       const book = await import('../../.harness/src/workflow/review-ledger.mjs');
-      const documents = await tacticalContractReviewDocuments({ root, planSetId, executionId, mode: 'interface' });
+      const documents = await tacticalContractReviewDocuments({ root, planSetId, executionId, mode: designLedger ? 'design' : 'interface' });
       const texts = await book.readDocumentTexts(documents);
-      const mismatched = (await import('../../.harness/src/workflow/signature-check.mjs')).signatureMismatches(texts);
+      const mismatched = designLedger ? [] : (await import('../../.harness/src/workflow/signature-check.mjs')).signatureMismatches(texts);
       const done = [];
       // A bundle is settled by an earlier result for the same digest or by a valid, completely read stop of this execution; a bundle whose reviewer stopped without one is handed out again.
       const logged = (await readFile(join(session, 'runtime/executions', executionId, 'subagents.jsonl'), 'utf8').catch(() => '')).split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } });
       const reviewEvents = logged.filter((e) => e.event !== 'RangeCoverage'); const coverage = logged.filter((e) => e.agent_type === 'range_review_coverage');
-      const ledger = await book.ensureLedger({ root, planSetId, executionId, criteria: await (await import('../../.harness/src/workflow/review-criteria-digest.mjs')).reviewCriteriaDigest(root), events: reviewEvents, coverage });
+      const ledger = designLedger || await book.ensureLedger({ root, planSetId, executionId, criteria: await (await import('../../.harness/src/workflow/review-criteria-digest.mjs')).reviewCriteriaDigest(root), events: reviewEvents, coverage });
       const recheck = ledger ? await book.settleLedger({ root, planSetId, executionId, ledger, texts, events: reviewEvents, coverage, checkStop: range.checkRangeReview, maxBytes: range.BUNDLE_MAX_BYTES }) : null;
       const bundles = mismatched.length ? [] : await range.writeBundles({ root, executionId, bundles: recheck ? recheck.bundles : await range.buildBundles({ documents }) });
       const settled = recheck ? null : await range.rangeGateState({ root, planSetId, executionId, bundles, events: reviewEvents, coverage });
@@ -189,10 +194,10 @@ try {
         reviewerContext = `No review bundle is assigned to you, so do not review anything. End immediately and reply exactly ${JSON.stringify({ verdict: 'incomplete', findings: [], reason: mismatched.length ? 'Method signatures disagree between the documents; the stage gate lists them and they are fixed before any review.' : 'Nothing in the current design needs another reviewer; finish the stage to see the gate result.' })}`;
       } else {
         const b = bundles[shard - 1];
-        Object.assign(record, { range_bundle: b.k, range_bundle_digest: b.digest, range_bundle_path: b.path, range_bundle_lines: b.lines, range_bundle_toc_lines: b.toc_lines, shard, shard_count: bundles.length, review_mode: 'interface' });
+        Object.assign(record, { range_bundle: b.k, range_bundle_digest: b.digest, range_bundle_path: b.path, range_bundle_lines: b.lines, range_bundle_toc_lines: b.toc_lines, shard, shard_count: bundles.length, review_mode: designLedger ? 'design' : 'interface' });
         if (b.recheck) Object.assign(record, { range_recheck: `${executionId}:${ledger.round}`, recheck_ids: b.finding_ids });
         await book.saveReviewedTexts(root, executionId, record.contract_snapshot, texts);
-        reviewerContext = await range.rangeAssignmentText({ root, bundle: b, count: bundles.length });
+        reviewerContext = await range.rangeAssignmentText({ root, bundle: b, count: bundles.length, mode: record.review_mode });
       }
     } else if (event.agent_type === 'tactical_contract_reviewer' && event.hook_event_name === 'SubagentStart' && input.context?.tactical_contract_review_ledger === true) {
       // Harness, not the caller's prompt, hands the reviewer its documents, scope and the ids it must mark.
@@ -253,7 +258,8 @@ try {
     }
     if (event.agent_type === 'design_consistency_reviewer' && input.skill === 'tactical-design') {
       const { startDesignRuleReview, recordDesignRuleReview } = await import('../../.harness/src/workflow/design-rule-check.mjs');
-      if (event.hook_event_name === 'SubagentStart') {
+      if (event.hook_event_name === 'SubagentStart' && record.denied) { /* answered above */ }
+      else if (event.hook_event_name === 'SubagentStart') {
         const started = await startDesignRuleReview({ root, session, executionId, planSetId, agentId: event.agent_id });
         Object.assign(record, started.fields);
         reviewerContext = started.context;
@@ -280,7 +286,7 @@ try {
               const where = ruleLineRanges({ text: contextText, ids: missing }).map((r) => `${r.id}: lines ${r.from}-${r.to}`).join('; ');
               const { subagentShellCalls } = await import('../../.harness/src/workflow/subagent-transcript.mjs');
               const cut = (subagentShellCalls(event.agent_transcript_path) || []).some((call) => call.truncated);
-              designStopBlock = `Your reply leaves out or does not fully judge these assigned rules: ${missing.join(', ')}.${problemText ? `\n${problemText}\n` : ''}${cut ? ' An earlier read of your assignment was cut off ("tokens truncated"); output that is cut off does not count as read.' : ''}${where ? ` They are in ${file} (${where}): read each range with one call and no output cap smaller than the range.` : ''} Then reply again with the complete JSON for ALL your assigned rules, every rule with every one of its keys.`;
+              designStopBlock = `${start.result_template ? `Fill only the missing slots in your result file ${join(session, start.result_path)} and keep what is already there; do not send the whole JSON again. ` : ''}Your reply leaves out or does not fully judge these assigned rules: ${missing.join(', ')}.${problemText ? `\n${problemText}\n` : ''}${cut ? ' An earlier read of your assignment was cut off ("tokens truncated"); output that is cut off does not count as read.' : ''}${where ? ` They are in ${file} (${where}): read each range with one call and no output cap smaller than the range.` : ''} Then reply again with the complete JSON for ALL your assigned rules, every rule with every one of its keys.`;
             }
           } catch { /* the check never breaks the hook */ }
         }
@@ -403,6 +409,14 @@ try {
           reviewerContext = `${reviewerContext}\n\n${reviewTemplateInstruction(assigned.absolute)}`;
         } catch (error) { record.result_template_error = String(error?.message || error).slice(0, 300); }
       }
+      if (record.agent_type === 'design_consistency_reviewer' && record.rule_ids?.length && record.rule_statements) {
+        try {
+          const template = (await import('../../.harness/src/workflow/design-rule-check.mjs')).ruleResultTemplate(record);
+          await writeFile(assigned.absolute, template, { mode: 0o600, flag: 'wx' });
+          record.result_template = createHash('sha256').update(template).digest('hex');
+          reviewerContext = `${reviewerContext}\n\nThe result file ${assigned.absolute} already holds every rule and statement key as an empty slot. Fill the slots in that file and add any conflicts to "conflicts"; do not drop or rename a slot.`;
+        } catch (error) { record.result_template_error = String(error?.message || error).slice(0, 300); }
+      }
     } catch (error) { record.result_path_error = String(error?.message || error).slice(0, 300); }
   }
   // Each reviewer profile that a stage runs inside its own review loop has one review-history scope.
@@ -523,6 +537,20 @@ try {
       const { recordTacticalReviewOnStop } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
       await recordTacticalReviewOnStop({ root: typeof event.cwd === 'string' ? event.cwd : process.cwd(), executionId, start, stop: record });
     } catch {}
+  }
+  // The last reviewer of the first tactical-design round to stop closes that round while its text is still the reviewed one.
+  if (record.event === 'SubagentStop' && !stopBlock && !designStopBlock && ['tactical_contract_reviewer', 'design_consistency_reviewer'].includes(record.agent_type)) {
+    try {
+      const root = typeof event.cwd === 'string' ? event.cwd : process.cwd();
+      const { findExecutionInput, planSetIdOf } = await import('../../.harness/src/workflow/execution-input.mjs');
+      const { input } = await findExecutionInput(root, executionId);
+      if (input.skill === 'tactical-design' && input.context?.tactical_contract_review_ledger === true) await (await import('../../.harness/src/workflow/design-review-ledger.mjs')).ensureDesignLedger({ root, planSetId: await planSetIdOf(input), executionId });
+    } catch { /* the gate closes the round later */ }
+  }
+  // Every reviewer that was given work also reads what the user decided, so that a decision is not reported as a defect.
+  if (reviewerContext && !record.denied && !/^No(thing is assigned| review| rule)/.test(reviewerContext) && /_reviewer$/.test(event.agent_type)) {
+    const { userDecisionsBlock } = await import('../../.harness/src/workflow/user-decisions.mjs');
+    reviewerContext = [reviewerContext, await userDecisionsBlock({ session, executionId })].filter(Boolean).join('\n\n');
   }
   if (reviewerContext) {
     // Over about 10 KB Claude Code shows the agent only a preview of this context; keep the rest in a file with its exact Reads.

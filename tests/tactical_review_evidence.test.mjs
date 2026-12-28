@@ -51,7 +51,7 @@ test('checked evidence is required for new admissions and must name an existing 
       const ev = (name, extra = {}) => ({ event: name, agent_id: 'f', session_id: 's', agent_type: 'tactical_contract_reviewer', contract_snapshot: hash, ...(name === 'SubagentStop' ? { provenance_verified: true } : {}), ...extra });
       await mkdir(join(root, '.io/runtime/executions/data'), { recursive: true });
       await writeFile(path, [ev('SubagentStart', { scope_mode: 'full', required_ids: ['AS-01'], requirement_ids: [], unchangeable_ids: [], ...start }), ev('SubagentStop', { result: JSON.stringify({ verdict: 'pass', findings: [], checked, traces: [] }) })].map(JSON.stringify).join('\n') + '\n');
-      return tacticalContractReview(args);
+      return tacticalContractReview({ ...args, firstRound: true });
     };
     assert.equal((await run([{ id: 'AS-01', result: 'ok' }])).ok, true, 'legacy shape stays accepted');
     assert.equal((await run([{ id: 'AS-01', result: 'ok' }], { checked_evidence: true })).reason, 'INCOMPLETE');
@@ -97,7 +97,7 @@ test('checked_paths reviewers are proven by structured paths only; legacy prose 
       await mkdir(join(root, '.io/runtime/executions/data'), { recursive: true });
       const [a, b] = events(checked, { id: start.id, fields: { ...start.fields } });
       await writeFile(path, [a, b].map((e) => JSON.stringify(e)).join('\n') + '\n');
-      return { review: await tacticalContractReview(args), sendBack: await reviewerSendBack({ root, executionId: 'data', start: a, stop: b }) };
+      return { review: await tacticalContractReview({ ...args, firstRound: true }), sendBack: await reviewerSendBack({ root, executionId: 'data', start: a, stop: b }) };
     };
     assert.equal((await run([{ id: 'AS-01', result: 'ok', evidence: 'x', paths: ['real.js'] }])).review.ok, true);
     const prose = await run([{ id: 'AS-01', result: 'ok', evidence: 'real.js:3', paths: [] }]);

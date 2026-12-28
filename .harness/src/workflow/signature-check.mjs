@@ -68,7 +68,10 @@ export function signaturesOf(markdown) {
         if (!arrow) continue;
         const params = parseParams(m[3].slice(0, end));
         const returns = parseReturns(arrow[1]);
-        if (params || returns) out.push({ key: `${owner}.${m[2]}`, params, returns, line: index + 1, text: segment.trim().replaceAll('\u0001', '|') });
+        // The parameter count is known whenever every part is `name: type`, even when a type is prose.
+        const parts = m[3].slice(0, end).trim() ? splitTop(m[3].slice(0, end), /,/y) : [];
+        const arity = parts.every((part) => /^\s*[a-z][A-Za-z0-9_]*\s*:\s*\S/.test(part)) ? parts.length : null;
+        if (params || returns || arity !== null) out.push({ key: `${owner}.${m[2]}`, params, returns, arity, line: index + 1, text: segment.trim().replaceAll('\u0001', '|') });
       }
     }
   });
@@ -93,7 +96,7 @@ export function signatureMismatches(texts) {
         const overloaded = [left, right].some((side) => new Set(side.map((s) => JSON.stringify(s.params))).size > 1);
         for (const r of right) {
           const peers = overloaded ? left.filter((l) => l.params && r.params && l.params.length === r.params.length) : left;
-          if (!peers.length || peers.some((l) => JSON.stringify(l[kind]) === JSON.stringify(r[kind]))) continue;
+          if (!peers.length || !r[kind] || peers.some((l) => JSON.stringify(l[kind]) === JSON.stringify(r[kind]))) continue;
           const l = peers[0];
           out.push({ method: key, kind, left: { path: l.path, line: l.line, text: l.text }, right: { path: r.path, line: r.line, text: r.text } });
         }
@@ -104,4 +107,38 @@ export function signatureMismatches(texts) {
 }
 export function signatureMessage(mismatches) {
   return `Design documents declare different signatures for the same method. Fix all of them in one pass before any contract reviewer starts:\n${mismatches.map((m) => `- ${m.method} (${m.kind}): ${m.left.path}:${m.left.line} "${m.left.text}" vs ${m.right.path}:${m.right.line} "${m.right.text}"`).join('\n')}`;
+}
+
+const ARGUMENT = /^[a-z][A-Za-z0-9]*(?:\.[a-z][A-Za-z0-9]*)*$/;
+// Disagreements inside tactical-design.md. A different parameter count between declarations is read as an overload;
+// a call counts only when it passes more plain names than the one parameter count the method declares (fewer may be an abbreviated mention).
+export function designSignatureMismatches(texts) {
+  const out = [];
+  for (const [path, text] of Object.entries(texts)) {
+    if (path.split('/').at(-1) !== 'tactical-design.md') continue;
+    const byKey = new Map();
+    for (const s of signaturesOf(text)) byKey.set(s.key, [...(byKey.get(s.key) || []), { ...s, path }]);
+    // A row id such as AS-15 names the same method as the owner declared in that row.
+    const lines = decode(text).split('\n');
+    for (const [key, all] of [...byKey]) for (const s of all) {
+      const id = /^\s*\|\s*([A-Z]+-\d+)\s*\|/.exec(lines[s.line - 1]);
+      if (id) byKey.set(`${id[1]}.${key.split('.')[1]}`, [...(byKey.get(`${id[1]}.${key.split('.')[1]}`) || []), s]);
+    }
+    for (const [key, all] of byKey) {
+      for (const kind of ['params', 'returns']) {
+        const parsed = all.filter((s) => s.params && s[kind]);
+        const clash = parsed.flatMap((l, i) => parsed.slice(i + 1).filter((r) => l.params.length === r.params.length && JSON.stringify(l[kind]) !== JSON.stringify(r[kind])).map((r) => [l, r]))[0];
+        if (clash) out.push({ method: key, kind, left: clash[0], right: clash[1] });
+      }
+    }
+    lines.forEach((line, index) => {
+      for (const m of line.matchAll(/(?<![A-Za-z0-9_.])([A-Z][A-Za-z0-9]*(?:-\d+)?)\.([a-z][A-Za-z0-9]*)\(([^()]*)\)(?!\s*(?:→|->))/g)) {
+        const key = `${m[1]}.${m[2]}`; const declared = byKey.get(key);
+        if (!declared || declared.some((s) => s.arity === null) || new Set(declared.map((s) => s.arity)).size !== 1 || !m[3].trim()) continue;
+        const args = m[3].split(',').map((a) => a.trim());
+        if (args.every((a) => ARGUMENT.test(a)) && args.length > declared[0].arity) out.push({ method: key, kind: 'call', left: declared[0], right: { path, line: index + 1, text: m[0] } });
+      }
+    });
+  }
+  return out;
 }

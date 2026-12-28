@@ -62,3 +62,13 @@ test('one dispute per finding; the baseline persists; other criteria or old data
   await writeLedger(root, 'p', { old: true });
   assert.equal(readLedger(root, 'p', 'c1'), null);
 });
+
+test('a changed port row brings the lines that use the port, although the table keeps port and method in separate cells', () => {
+  const path = 'docs/specs/set/tactical-design.md';
+  const text = (results) => `| AnswerCheckPort | verify(draft: String) → ${results} |\n| AS-05 | calls AnswerCheckPort and publishes a passed answer |\n| AS-06 | unrelated |\n`;
+  const ledger = { ...newLedger({ criteria: null, texts: { [path]: text('repair 또는 hold') }, executionId: 'e', findings: [{ category: 'blocking', owner_stage: 'application-service', summary: 'AnswerCheckPort cannot return a pass', evidence: `${path}:1`, rationale: 'r' }] }), mode: 'design', execution_id: 'e' };
+  const texts = { [path]: text('pass 또는 repair 또는 hold') };
+  const [bundle] = recheckBundles({ state: ledgerState(ledger, texts, 'e'), texts, maxBytes: 100000 });
+  assert.match(bundle.text, /related .*AS-05/);
+  assert.doesNotMatch(bundle.text, /AS-06/);
+});
