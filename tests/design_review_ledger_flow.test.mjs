@@ -9,7 +9,7 @@ import test from 'node:test';
 import { writeExecutionInput } from '../.harness/src/workflow/execution-input.mjs';
 import { tacticalSubmissionGate } from '../.harness/src/workflow/tactical-submission-gate.mjs';
 import { RULE_SHARD_RULES } from '../.harness/src/workflow/design-rule-check.mjs';
-import { reviewStartPlan } from '../.harness/src/workflow/review-start-line.mjs';
+import { designRecheckLine, reviewStartPlan } from '../.harness/src/workflow/review-start-line.mjs';
 import { reviewLedger } from './support/consumer-workflow.mjs';
 
 const HOOK = join(process.cwd(), '.harness/scripts/harness-agent-event.mjs');
@@ -22,6 +22,7 @@ async function setup() {
   execFileSync('git', ['init', '-q', root]);
   for (const d of ['docs/specs/set', '.harness/internal-skills/tactical-contract-review/references']) mkdirSync(join(root, d), { recursive: true });
   writeFileSync(join(root, 'CONTEXT.md'), '# C\n');
+  writeFileSync(join(root, '.harness/internal-skills/tactical-contract-review/GUIDE.md'), 'criteria');
   writeFileSync(join(root, 'docs/specs/set/requirements.md'), '# R\n\n## BIZ-01\n\n- BIZ-01 orders\n- INV-01 an order is saved once\n- INV-02 a failed order is kept\n');
   writeFileSync(join(root, DESIGN), '# D\n<!-- tactical-design: context-components-v1 -->\n## BC alpha\n\n| AS | 메서드 | 업무 | 호출 순서 | 트랜잭션 경계 | 사용 인터페이스 |\n| --- | --- | --- | --- | --- | --- |\n| AS-01 | OrderService.save | BIZ-01 | saves twice (INV-01). keeps a failed order (INV-02). logs the call. | t | - |\n');
   const hook = (id, name, agent, type, message) => {
@@ -104,7 +105,7 @@ test('nothing runs on unchanged findings; still open after one fix and recheck s
   } finally { f.done(); }
 });
 
-test('a requirements finding ends the round as blocked; the next execution reviews only what no longer fits', async () => {
+test('a requirements finding ends the round as blocked; the next execution rechecks only the changed requirement', async () => {
   const f = await setup();
   try {
     f.rules('E1', f.start('E1', RULE));
@@ -113,9 +114,13 @@ test('a requirements finding ends the round as blocked; the next execution revie
     assert.equal(f.start('E1', CONTRACT).record.denied, true);
     assert.equal(await f.gate('E1', { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE' }), null);
     await f.execution('E2');
-    const plan = await f.plan('E2');
-    assert.equal(plan.ruleCheckPending, 0, 'judged rules are kept');
-    assert.deepEqual(plan.shardsToStart, [1]);
+    assert.deepEqual((await f.plan('E2')).shardsToStart, [], 'nothing changed yet');
+    const requirements = join(f.root, 'docs/specs/set/requirements.md');
+    writeFileSync(requirements, readFileSync(requirements, 'utf8').replace('a failed order is kept', 'a failed order is kept and returned'));
+    const agent = f.recheck('E2', { F1: 'resolved' });
+    assert.match(agent.bundle, /after .*kept and returned/);
+    assert.equal(f.start('E2', RULE).record.denied, true, 'the recheck compares the rule itself');
+    assert.equal(await f.gate('E2'), null);
   } finally { f.done(); }
 });
 
@@ -169,5 +174,42 @@ test('a contract review that ends before the rule check opens the ledger; a late
     f.edit('saves twice', 'saves once');
     f.recheck('E1', { F1: 'resolved' });
     assert.equal(await f.gate('E1'), null);
+  } finally { f.done(); }
+});
+
+test('a reopened design starts with one recheck of its changes and of the gap; the first miss may be corrected once more', async () => {
+  const f = await setup();
+  try {
+    f.rules('E1', f.start('E1', RULE));
+    await f.contract('E1', f.start('E1', CONTRACT));
+    assert.equal(await f.gate('E1'), null);
+    writeFileSync(join(f.root, '.io/gap.json'), JSON.stringify({ dependency_gap: 'AS-01 cannot return a failure' }));
+    await writeExecutionInput(f.root, { execution_id: 'E2', skill: 'tactical-design', context: { ...context, reopen: { owner_stage: 'tactical-design' } }, input_refs: [{ base: 'session', path: 'gap.json', kind: 'dependency_gap_result' }] }, 'set');
+    mkdirSync(join(f.root, '.io/runtime/executions/E2'), { recursive: true });
+    const line = await designRecheckLine({ root: f.root, planSetId: 'set', executionId: 'E2' });
+    assert.match(line, /F1 \(tactical-design\): \[REOPEN\] AS-01 cannot return a failure[\s\S]*exactly 1 tactical_contract_reviewer/);
+    assert.match((await f.gate('E2')).errors[0].message, /REOPEN/, 'an untouched gap is not reviewed, it is returned');
+    f.edit('saves twice (INV-01).', 'saves once (INV-01).');
+    const agent = f.recheck('E2', { F1: 'open' });
+    assert.match(agent.bundle, /requirement .*INV-01/);
+    f.edit('saves once (INV-01).', 'saves once (INV-01), else returns SaveFailure.');
+    f.recheck('E2', { F1: 'resolved' });
+    assert.equal(await f.gate('E2'), null);
+    assert.ok(f.records('E2').every((e) => !e.required_ids?.length), 'no per-id review ran');
+  } finally { f.done(); }
+});
+
+test('a design that changed widely, or under other review criteria, is reviewed in full again', async () => {
+  const f = await setup();
+  try {
+    f.rules('E1', f.start('E1', RULE));
+    await f.contract('E1', f.start('E1', CONTRACT));
+    await f.execution('E2');
+    assert.ok(await designRecheckLine({ root: f.root, planSetId: 'set', executionId: 'E2' }));
+    f.edit('logs the call.', `logs the call. ${Array.from({ length: 6000 }, (_, n) => `step ${n} runs.`).join(' ')}`);
+    assert.ok(f.start('E2', CONTRACT).record.required_ids.length > 0);
+    await f.execution('E3');
+    writeFileSync(join(f.root, '.harness/internal-skills/tactical-contract-review/GUIDE.md'), 'other criteria');
+    assert.equal(await designRecheckLine({ root: f.root, planSetId: 'set', executionId: 'E3' }), null);
   } finally { f.done(); }
 });

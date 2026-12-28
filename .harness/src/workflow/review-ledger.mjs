@@ -216,6 +216,10 @@ export function recheckBundles({ state, texts, maxBytes }) {
   if (state.mode === 'design') {
     const stated = new Set([...changes.added, ...changes.removed].flatMap((s) => idsIn(s.text)).filter((id) => /^(?:INV|EX|AC)-/.test(id)));
     const rules = Object.entries(texts).filter(([path]) => path.endsWith('/requirements.md')).flatMap(([path, text]) => text.split('\n').flatMap((line, i) => stated.has(/^\s*[-*]\s+\**((?:INV|EX|AC)-\d+)\b/.exec(line)?.[1]) ? [`requirement ${path}:${i + 1}: ${line.trim()}`] : []));
+    // The rule is stated in more than one place; the reviewer compares them all.
+    const shown = new Set(related);
+    const places = candidates.filter((s) => idsIn(s.text).some((id) => stated.has(id)) && !s.path.endsWith('/requirements.md')).map((s) => `related ${rel(s)}`).filter((line) => !shown.has(line));
+    for (const line of places) { const size = Buffer.byteLength(line) + 1; if (used + size > RELATED_MAX_BYTES * 1.5) break; related.push(line); used += size; }
     related.unshift(...rules);
   }
   const parts = []; let part = { lines: [], bytes: 0, ids: [] };

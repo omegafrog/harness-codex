@@ -14,6 +14,15 @@ export function reviewStartText({ ruleCheckPending, shardsToStart }) {
   return `Start ${steps.join(' and ')}${together} and start no more. Wait until all of them stop, then fix everything they report in one batch.`;
 }
 
+// What a tactical-design worker reads at launch when it continues from an already reviewed text; null when a full first round is due.
+export async function designRecheckLine({ root, planSetId, executionId }) {
+  const { ensureDesignLedger } = await import('./design-review-ledger.mjs');
+  const ledger = await ensureDesignLedger({ root, planSetId, executionId }).catch(() => null);
+  if (!ledger) return null;
+  const open = ledger.findings.filter((f) => f.status === 'open');
+  return `Independent review: the last reviewed text of this design is the baseline, so only what you change is reviewed. ${open.length ? `Open findings to close with your edits:\n${open.map((f) => `- ${f.id} (${f.owner_stage}): ${f.summary}`).join('\n')}\n` : ''}Make all edits first, in every place that states the changed contract or rule, and run the section self-checks. Then start exactly 1 tactical_contract_reviewer and no design_consistency_reviewer: Harness hands it the changed sentences, the rules they state and the open findings. Do not edit while it runs. Fix what it reports in one batch and start one more only if you edited`;
+}
+
 export async function reviewStartPlan({ root, planSetId, executionId, mode }) {
   let ruleCheckPending = 0;
   if (mode === 'design') {

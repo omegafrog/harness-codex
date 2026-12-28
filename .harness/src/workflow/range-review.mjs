@@ -205,7 +205,7 @@ const rangesText = (rs) => rs.map(([a, b]) => `${a}-${b}`).join(', ');
 
 const RECHECK_INSTRUCTIONS = [
   'This is a recheck. The bundle holds only open findings, the lines changed since the last review ("before"/"after") and related lines, each as path:line. Do not re-review unchanged text.',
-  'Answer every finding id in the bundle: "resolved" only when the current lines remove the defect, or when the coordinator\'s dispute is correct; otherwise "open". Add new findings only about the changed lines.',
+  'Answer every finding id in the bundle: "resolved" only when the current lines remove the defect, or when the coordinator\'s dispute is correct; otherwise "open". Add new findings only about the changed lines. Where a "requirement" line is shown, every changed and related line that states the same rule must agree with it.',
   'Return only one JSON object, no other keys: {"verdict":"pass"|"revise","findings":[{"category":"blocking"|"nonblocking","owner_stage":"<stage>","summary":"<Korean>","evidence":"<path:line>","rationale":"<why>"}],"answers":[{"id":"F1","status":"resolved"|"open","reason":"<why>","evidence":"<path:line>"}]}. The verdict is "pass" exactly when there is no blocking new finding and no open answer.',
 ];
 export async function rangeAssignmentText({ root, bundle, count, mode = 'interface' }) {
