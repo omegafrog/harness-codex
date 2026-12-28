@@ -1,7 +1,7 @@
 // Harness-side assignment for interface_section_writer. The coordinator's prompt names only workspace_root,
 // execution_id and the section; the SubagentStart hook adds everything else, so the coordinator never reads section GUIDEs.
 import { join } from 'node:path';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { stageExecutionPaths } from './session-output.mjs';
 
 import { documentIndexLines } from './document-index.mjs';
@@ -65,8 +65,17 @@ export function interfaceSectionAssignment({ planSetId, input, events = [], exec
     feedback_path: feedbackPath,
     input_refs: input?.input_refs || input?.context?.input_refs || null,
     earlier: earlierSectionOutputs(events, executionId),
+    old_technology: oldTechnology(root, sections),
     large_documents: root ? documentIndexLines(sections.flatMap((s) => [join(root, s.document), s.draft && join(root, s.draft)].filter(Boolean))) : '',
   };
+}
+
+// technology.md used to have one row per Application Service, which collected processing logic. The next writer that owns the document converts it once.
+const OLD_TECHNOLOGY = /^## (?:구성요소별 결정|선택·비교)[ \t]*$/m;
+function oldTechnology(root, sections) {
+  const { document, draft } = sections.find((s) => s.section === 'tactical-technology');
+  const file = [draft, root && join(root, document)].find((path) => path && existsSync(path));
+  try { return Boolean(file) && OLD_TECHNOLOGY.test(readFileSync(file, 'utf8')); } catch { return false; }
 }
 
 // Whether a fix may still have work that no ledger lists: consistency conflicts, or gaps a writer reported about a section of this stage.
@@ -108,6 +117,7 @@ export function interfaceSectionAssignmentText(a) {
     ...a.sections.map((s) => `- ${s.section}: GUIDE ${s.guide}; references ${s.references}; document ${s.document}${s.draft ? `; draft ${s.draft}` : ''}`),
     'If your prompt names section "update": make the whole change in all of these documents in one pass. This replaces the one-section rule. Read the feedback and the delta file it names, take the open findings from <interface-fix-assignment>, find the rows they concern with `rg` and edit only those. Read a section GUIDE only when you add a row to its document. Reply with section "update" and `document` naming the edited paths.',
     ...(a.freeze_command ? [`Sections tactical-data, update and fix end with the design-freeze check, which also fills contract cells of data.md: \`${a.freeze_command}\`. Finish only when it prints ok: true, or report what an earlier stage owns.`] : []),
+    ...(a.old_technology ? ['technology.md still has its old form. If your section is tactical-technology or update, convert it once: replace `## 선택·비교` and `## 구성요소별 결정` with the `## 사용 기술` table of the tactical-technology template, one row per technology. Leave out call order, classes, methods, transaction and failure handling. If such text decides a business result that tactical-design.md does not state, report it as a tactical-design finding instead of dropping it silently.'] : []),
     `Stage feedback and change note/delta: ${a.feedback_path || 'none'}`,
     `Upstream input refs: ${a.input_refs ? JSON.stringify(a.input_refs).slice(0, 1500) : 'none'}`,
     ...(a.large_documents ? [a.large_documents] : []),

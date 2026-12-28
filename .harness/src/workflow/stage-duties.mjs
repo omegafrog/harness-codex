@@ -20,7 +20,7 @@ export const STAGE_DUTIES = Object.freeze({
     'screen-data': 'a value the user must see or enter has no screen',
   },
   interface: {
-    technology: 'a required engine, library, execution method or command is not chosen or not usable',
+    technology: 'a technology or command the design needs is not chosen, has no reason or alternatives, or is not usable',
     'external-contract': 'a contract with a client or another service is missing or contradicts the design',
     'screen-data': 'a value a screen needs is supplied by no response',
     storage: 'data that must be kept has no store, retention, publication or transaction decision',

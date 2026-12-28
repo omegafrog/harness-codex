@@ -13,7 +13,7 @@ model_tier: low_performance
 
 사용자 요청, `CONTEXT.md`, 완료된 tactical design 산출물을 확인한다. 먼저 현행 저장소의 runtime, framework, dependency, 테스트 명령, 배포·운영 안내를 [code-research](../code-research/GUIDE.md)로 `code_researcher`에게 맡겨 조사한다. 사용 중인 stack은 유효한 후보로 포함한다. 이미 요구를 충족하는 기술 결정은 재사용하고 불필요한 선택은 만들지 않는다.
 
-`.harness/internal-skills/technology-selection/GUIDE.md`의 기준 도출·후보 비교·공신력 있는 근거·불확실성 구분 원칙을 적용한다. 실행 환경이 달라지거나 운영 책임·비용·보안·데이터 제어·성능이 달라지는 중요 선택만 다룬다. 기존 stack을 유지하면 체크리스트 행에 근거와 예외를 적는다. 자료로 판정할 수 없는 중요한 선택만 한국어 한 묶음의 질문으로 반환한다. 답변을 요구하지 않은 기본값으로 기록하지 않는다.
+`.harness/internal-skills/technology-selection/GUIDE.md`의 기준 도출·후보 비교·공신력 있는 근거·불확실성 구분 원칙을 적용한다. 실행 환경이 달라지거나 운영 책임·비용·보안·데이터 제어·성능이 달라지는 중요 선택만 다룬다. 기존 stack을 유지하면 그 이유를 `사용 기술` 행에 한 줄로 적는다. 자료로 판정할 수 없는 중요한 선택만 한국어 한 묶음의 질문으로 반환한다. 답변을 요구하지 않은 기본값으로 기록하지 않는다.
 
 ## 구현 기술 결정과 면담 완료 조건
 
@@ -22,16 +22,16 @@ model_tier: low_performance
 - 애플리케이션 runtime과 버전 범위, 구현 언어 및 module/build/package 도구.
 - 적용되는 서버/API와 UI의 framework 또는 의도적으로 framework를 사용하지 않는 방식, 실행·개발 명령.
 - 영속 저장소와 database engine, 접근 client/driver 또는 ORM, migration 도구, transaction 방식. 저장하지 않는 경우 그 이유.
-- 필요할 때 외부 통신·메시징 등 outbound 연동 구현에 필요한 라이브러리와 조립 제약.
+- 필요할 때 외부 통신·메시징 등 outbound 연동에 쓸 라이브러리.
 - 구현에 사용할 단위 테스트 도구와 실제 실행 CLI, 필요 인프라와 실행 전제.
 
 기존 프로젝트의 유효한 기술·명시된 사용자 선택을 우선 재사용한다. 근거 있는 일반 엔지니어링 선택과 명시적 위임은 사용자 선택인 것처럼 쓰지 않고 출처와 이유를 구별한다. UI/API/data 저장을 무조건 추가하지 않는다. 적용 여부가 불분명하면 관련 요구와 전술 설계부터 확인하고, 필요한 범위 여부가 여전히 불명확하면 질문한다. 구현에 필요한 항목을 단순히 `미정`으로 둔 채 `completed/OK`를 반환하지 않는다.
 
 필수 체크리스트를 coverage로 삼아 [grill-with-docs](../grill-with-docs/GUIDE.md)를 batch mode로 실행한다. 질문 전 그 GUIDE와 `references/how-to-grill.md`를 읽고, 모든 항목을 `SETTLED`, `PARTIAL`, `UNRESOLVED`, `NOT_APPLICABLE`로 분류한다. 독립적인 미결정을 한 묶음으로 모으고, 호환되는 stack 조합과 근거·추천을 제시한다. 사용자의 재질문·이의·미확정 제안은 수용으로 간주하지 말고 답하거나 조사한 뒤 결정이 해소될 때까지 필요한 후속 질문을 반복한다. 명시적 위임은 존중하며 이미 정해진 선택을 반복 확인하지 않는다. 영역이 모두 `SETTLED` 또는 근거 있는 `NOT_APPLICABLE`이고 충돌·차단 질문이 없어야 면담과 stage를 완료한다. 이 stage의 문서 소유 범위는 아래 산출물 규칙을 그대로 따른다.
 
-컨텍스트별 Application Service가 사용하는 outbound 인터페이스를 확인해, 필요한 저장·외부 통신·메시징·트랜잭션의 구현 기술과 재사용할 기존 도구를 결정한다. 인터페이스의 코드 위치·구현체·조립은 `tactical-data`가 정하므로 그 결정에 필요한 기술과 기존 조립 관례를 `technology.md`에 남긴다.
+전술 설계의 처리와 outbound 인터페이스를 훑어, 필요한데 아직 정하지 않은 엔진·미들웨어·라이브러리·도구가 있는지 찾는다. 예를 들어 분석·검색·변환 단계가 있으면 runtime뿐 아니라 그 일을 할 구체 엔진도 정한다. 이미 쓰는 기술은 dependency 선언에서 버전을 확인한다.
 
-공통 stack 표만으로 완료를 판단하지 않는다. 각 Application Service의 실제 처리와 인터페이스를 따라 구현에 필요한 기능별 엔진·라이브러리·실행 방식과 의존성 버전을 식별하고 확정한다. 예를 들어 분석·검색·변환 단계가 있다면 runtime이나 프로세스 호출 방식뿐 아니라 그 안에서 동작할 구체 구현도 정한다. 기존 구현을 재사용한다고 결정할 때는 관련 코드와 dependency 선언을 확인해 요구된 입력·출력과 실행 환경을 실제로 충족하는지 검증한다. 확인되지 않은 구현은 기존 사실로 쓰지 말고 필요한 신규 구현 또는 확장과 그 기술 결정을 남긴다. 각 결정은 관련 AS나 인터페이스와 연결해 짧게 기록하고, 적용되지 않는 기술을 추가하거나 모든 기능에 장황한 근거를 반복하지 않는다.
+이 문서는 어떤 기술을 왜 쓰고 대안이 무엇이었는지만 정한다. 호출 순서, 클래스·메서드, 처리 절차, 트랜잭션 경계, 실패 처리는 전술 설계가 이미 정했으므로 다시 적지 않는다. 그 내용이 틀렸거나 빠졌으면 이 문서에 보충하지 말고 그 단계의 빈틈으로 보고한다.
 
 ## 범위 추가 금지
 
@@ -39,7 +39,7 @@ model_tier: low_performance
 
 ## 산출물
 
-문서는 [템플릿](references/template.md)의 절 목록을 그대로 유지해 채운다. 현재 결정만 적고 재검토·재확인 서술, 변경 없음 메모, 변경 이력, 상류 변경 해설, 조사한 저장소의 commit hash는 쓰지 않는다. 새 주제나 AS는 기존 표의 행으로 더하고 새 `##` 절을 만들지 않는다. 재실행은 행을 제자리에서 고치고 더는 해당하지 않는 행을 삭제한다. `docs/implementation/<plan-set-id>/technology.md`에 체크리스트의 적용 판정과 확정된 stack 및 버전 범위, 실제 실행·검증 명령과 전제, 필요한 후보, 요구 기준, 출처/확인일, 선택 근거·결정 주체, 수용한 단점을 한국어로 기록한다. 구현에 필수인 미결정은 면담에서 해소하며, 비차단 불확실성은 명시한다. 계획 ID는 현재 worktree의 canonical `plan_set_id`를 사용한다. 필요하고 확인된 실행 방법 또는 infrastructure 전제가 달라질 때만 project-owned `.harness/agents/EXEC.md`의 관련 지침도 갱신한다. `unit-test-cli`에 적는 테스트 명령은 이 workspace에서 직접 한 번 실행해 본다(한 테스트로 좁혀도 된다). 실행되지 않는 명령은 적지 않고 실제로 실행되는 명령으로 바꾼다. 그 명령과 필요한 준비를 `.harness/agents/EXEC.md`에도 적고, 결과를 `result.test_runs`에 적는다. 필요한 코드나 인프라가 아직 없어 실행할 수 없는 명령만 `not_runnable`과 이유로 남긴다. 실행기가 완료 시 이 두 stage-owned 문서 경로만 자동 commit한다. 다른 파일을 수정하지 않는다.
+문서는 [템플릿](references/template.md)의 절 목록을 그대로 유지해 채운다. 현재 결정만 적고 재검토·재확인 서술, 변경 없음 메모, 변경 이력, 상류 변경 해설, 조사한 저장소의 commit hash는 쓰지 않는다. 새 기술은 기존 표의 행으로 더하고 새 `##` 절을 만들지 않는다. 재실행은 필요한 기술·버전·명령이 바뀔 때만 그 행을 고친다. 설계의 로직만 바뀌었으면 이 문서를 고치지 않는다. `docs/implementation/<plan-set-id>/technology.md`에 체크리스트의 적용 판정과 확정된 stack 및 버전 범위, 실제 실행·검증 명령과 전제, 쓰는 기술마다 용도, 고른 이유, 대안과 안 쓴 이유, 감수할 단점, 출처/확인일을 한국어로 기록한다. 구현에 필수인 미결정은 면담에서 해소하며, 비차단 불확실성은 명시한다. 계획 ID는 현재 worktree의 canonical `plan_set_id`를 사용한다. 필요하고 확인된 실행 방법 또는 infrastructure 전제가 달라질 때만 project-owned `.harness/agents/EXEC.md`의 관련 지침도 갱신한다. `unit-test-cli`에 적는 테스트 명령은 이 workspace에서 직접 한 번 실행해 본다(한 테스트로 좁혀도 된다). 실행되지 않는 명령은 적지 않고 실제로 실행되는 명령으로 바꾼다. 그 명령과 필요한 준비를 `.harness/agents/EXEC.md`에도 적고, 결과를 `result.test_runs`에 적는다. 필요한 코드나 인프라가 아직 없어 실행할 수 없는 명령만 `not_runnable`과 이유로 남긴다. 실행기가 완료 시 이 두 stage-owned 문서 경로만 자동 commit한다. 다른 파일을 수정하지 않는다.
 
 Freeze가 읽는 표의 열 이름은 `항목 | 판정 | 결정·근거`다. `runtime`, `language-build`, `server-api`, `ui`, `storage`, `storage-access`, `migration`, `transactions`, `outbound`, `unit-test-tool`, `unit-test-cli`를 각각 한 행에 적는다. `SETTLED` 행에는 구체 결정과 근거를, `NOT_APPLICABLE` 행에는 적용되지 않는 이유를 적는다. 저장소 엔진은 `storage`에, 접근 client/driver/ORM 또는 파일 접근 방식은 `storage-access`에 적는다. 선언한 outbound 포트가 저장소 포트뿐이면 `outbound`에 해당 포트가 재사용할 저장 기술을 기록한다. 테스트 CLI는 모듈·인자까지 실제로 실행할 명령을 적는다. 서버/API 또는 UI를 framework 없이 구현하는 경우에도 구현 방식과 실행 명령을 `SETTLED`로 기록한다.
 

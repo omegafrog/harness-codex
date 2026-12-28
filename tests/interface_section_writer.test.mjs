@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { FRESH_AGENT_TYPES, HELPER_SKILLS } from '../.harness/scripts/harness-fresh-agent.mjs';
 import { interfaceSectionAssignment, interfaceSectionAssignmentText, sectionReplyCheck } from '../.harness/src/workflow/interface-section-assignment.mjs';
 import { referenceBlocks } from '../.harness/src/workflow/stage-references.mjs';
@@ -50,4 +52,17 @@ test('without a feedback_path in the input, the execution feedback file is found
   const a = interfaceSectionAssignment({ planSetId: 'p1', executionId: 'interface-e2', root, input: { workspace_root: root, context: {} } });
   assert.equal(a.feedback_path, join(root, '.io/runtime/executions/interface-e2/feedback.json'));
   assert.equal(interfaceSectionAssignment({ planSetId: 'p1', executionId: 'interface-e3', root, input: { context: {} } }).feedback_path, null);
+});
+
+test('a technology.md in the old per-component form is converted once by the writer that owns it', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'old-technology-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = join(root, 'docs/implementation/p1/technology.md');
+  mkdirSync(dirname(file), { recursive: true });
+  const text = () => interfaceSectionAssignmentText(interfaceSectionAssignment({ planSetId: 'p1', executionId: 'interface-e9', root, input: { context: {} } }));
+  assert.doesNotMatch(text(), /old form/);
+  writeFileSync(file, '# 구현 기술 결정\n\n## 구성요소별 결정\n');
+  assert.match(text(), /old form[\s\S]*사용 기술[\s\S]*tactical-design finding/);
+  writeFileSync(file, '# 구현 기술 결정\n\n## 사용 기술\n');
+  assert.doesNotMatch(text(), /old form/);
 });

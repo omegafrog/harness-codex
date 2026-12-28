@@ -737,6 +737,14 @@ test('only a design result finished after the revision wait outdates it', () => 
   assert.doesNotMatch(step('10'), /stale_revision/);
 });
 
+test('every technology of technology.md states its reason and alternatives; a document without the table still passes', () => {
+  const documents = { api: API(GOOD_ROWS), data: DATA };
+  const table = (reason, alternative) => `${TECHNOLOGY}\n## 사용 기술\n\n| 기술·버전 | 용도 | 고른 이유 | 대안과 안 쓴 이유 | 감수할 단점 | 출처/확인일 |\n|---|---|---|---|---|---|\n| pg 8 | 저장 | ${reason} | ${alternative} | - | - |\n`;
+  assert.deepEqual(check({ ...documents, technology: TECHNOLOGY }), { ok: true, errors: [] });
+  assert.deepEqual(check({ ...documents, technology: table('이미 쓰는 드라이버', '기존 기술로 충족') }), { ok: true, errors: [] });
+  assert.deepEqual(found(check({ ...documents, technology: table('', '미정') })), [['TECHNOLOGY_COVERAGE_INCOMPLETE', 'pg 8', 'interface']]);
+});
+
 test('technology status and area spelling are normalized; a missing decision still blocks', () => {
   const documents = { api: API(GOOD_ROWS), data: DATA };
   assert.deepEqual(check({ ...documents, technology: TECHNOLOGY.replaceAll('SETTLED', '확정') }), { ok: true, errors: [] });
