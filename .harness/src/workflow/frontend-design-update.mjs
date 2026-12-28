@@ -114,10 +114,32 @@ export function designBaseline({ root, planSetId, entry }) {
   return texts.requirements === null || texts.design === null ? null : { execution_id: old.attempt.execution_id, texts, brief: old.brief };
 }
 
+// A design the user wants written again stays that way through a cancelled or failed attempt.
+function freshPending(root, entry) {
+  for (const attempt of [entry, ...[...(entry?.attempts || [])].reverse()]) {
+    if (!attempt?.execution_id) continue;
+    if (attempt.status === 'completed') return false;
+    try { if (readJson(join(stageExecutionPaths(root, attempt.execution_id, { create: false }).directory, BASE))?.fresh) return true; } catch { /* no such execution */ }
+  }
+  return false;
+}
+
+// The earlier brief is not a source. Every statement of ui.md is listed, so writing again cannot lose what a screen must show.
+function prepareFreshDesign({ root, directory, texts, entry }) {
+  const none = { requirements: '', design: '', ui: '' };
+  const { entries } = designChanges(none, { ...none, ui: texts.ui });
+  const latest = finishedDesigns(root, entry)[0];
+  const path = join(directory, LIST);
+  writeJson(join(directory, BASE), { accepted: false, fresh: true, prepared_at: new Date().toISOString(), texts, entries, previous: { execution_id: null, ui: '', brief: null }, latest_brief: null });
+  writeJson(path, { changed_since: null, new_ids: [], entries, other_screens: [] });
+  return `The user asked for a new brief: write it from scratch in the per-screen form of the guide, from requirements.md, tactical-design.md, ui.md and the existing frontend. This overrides any instruction above to update or keep an earlier brief. ${latest ? `Take from the earlier brief (${latest.brief}) only the visual style the user already chose and where that choice was made; do not ask about style again, copy no other text, and never edit that file. ` : ''}Phase 0 applies: use Impeccable before you write and record its decisions in ${join(directory, IMPECCABLE_USE)}. ${path} lists the ${entries.length} statement(s) of ui.md the brief must cover: after writing, fill each entry with brief_quote = the exact brief text that covers it, or, when nothing of it is visible, reason = why. Keep every value, condition and state a statement names, and do not copy the list into the brief. Submit the whole text as artifact_contents with artifacts empty.`;
+}
+
 // At launch: stores what the design is made from and lists the changes. Returns the text for the worker, or null.
-export function prepareDesignUpdate({ root, planSetId, executionId, entry }) {
+export function prepareDesignUpdate({ root, planSetId, executionId, entry, fresh = false }) {
   const { directory } = stageExecutionPaths(root, executionId);
   const texts = currentTexts(root, planSetId);
+  if (fresh || freshPending(root, entry)) return prepareFreshDesign({ root, directory, texts, entry });
   const base = designBaseline({ root, planSetId, entry });
   const { entries, newIds } = base ? designChanges(base.texts, texts) : { entries: [], newIds: [] };
   const newest = finishedDesigns(root, entry)[0];

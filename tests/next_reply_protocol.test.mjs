@@ -1184,6 +1184,25 @@ test('an update of the frontend design is sent back to the same worker until its
   assert.equal((await receive(update.execution_id, brief, [{ base: 'session', path: `runtime/executions/${update.execution_id}/artifacts/frontend-design.md`, kind: 'frontend_design_brief' }])).status, 'received');
   const finished = flow.invoke(workspace, 'harness-native-stage.mjs', ['finish', '--execution-id', update.execution_id]);
   assert.equal(finished.status, 'completed', JSON.stringify(finished).slice(0, 600));
+
+  // The user has the design written again: the words reach the worker, the earlier brief is no source, and the result is recorded.
+  const next = nextSpawn(workspace, 'interface');
+  flow.invoke(workspace, 'harness-native-stage.mjs', ['cancel', '--execution-id', next.execution_id, '--reason', 'paused by the user']);
+  const words = '브리프를 처음부터 다시 만들어';
+  await codexUserPrompt(workspace, words, { prefix: '' });
+  const again = harness(workspace, ['reply', '--revise-text', words, '--revise-stage', 'frontend-design-brief', '--from-scratch', 'true']);
+  assert.equal(again.kind, 'spawn', JSON.stringify(again).slice(0, 900));
+  assert.equal(again.stage_id, 'frontend-design-brief');
+  const given = await flow.assignment(again.execution_id);
+  assert.ok(given.includes(words) && given.includes('write it from scratch'));
+  assert.equal(bindAs(workspace, again.execution_id).status, 0);
+  const againList = join(workspace, '.io/runtime/executions', again.execution_id, 'design-changes.json');
+  const statements = JSON.parse(await readFile(againList, 'utf8'));
+  for (const entry of statements.entries) entry.brief_quote = entry.screens[0] === '검색' ? '검색 화면은 제목을 보여 준다' : '목록 화면은 이름을 보여 준다';
+  await writeFile(againList, JSON.stringify(statements));
+  await useImpeccable(again.execution_id, '검색 화면은 제목을 보여 준다.');
+  assert.equal((await receive(again.execution_id, titled + listed)).status, 'received');
+  assert.equal(flow.invoke(workspace, 'harness-native-stage.mjs', ['finish', '--execution-id', again.execution_id]).status, 'completed');
 });
 
 test('a contract finding about ui.md recorded for the retired tactical-ui stage reaches the frontend design stage', async (t) => {

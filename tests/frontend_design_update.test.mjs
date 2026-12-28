@@ -223,3 +223,23 @@ test('a brief written before the per-screen layout can still be updated in its o
   await p.fill('d2', () => ({ brief_quote: '결과 화면은 순위도 보여 준다' }));
   assert.equal(p.submit('d2', `${legacy}결과 화면은 순위도 보여 준다.\n`), null);
 });
+
+test('a brief written from scratch ignores the earlier one but must cover every statement of ui.md, also after a cancelled attempt', async (t) => {
+  const p = await project(t);
+  await p.docs();
+  const legacy = '# 브리프\n\n낡은 설명.\n';
+  p.start('d1', null); p.submit('d1', OLD_BRIEF); await p.design('d1', legacy);
+  const first = completed('d1', '2026-01-01T00:00:00Z');
+  const fresh = (id, entry, on = true) => prepareDesignUpdate({ root: p.root, planSetId: 'p', executionId: id, entry, fresh: on });
+  assert.match(fresh('d2', first), /from scratch[\s\S]*lists the 2 statement/);
+  // The user's wish survives a cancelled attempt.
+  assert.match(fresh('d3', { status: 'cancelled', execution_id: 'd2', attempts: [first] }, false), /from scratch/);
+  const problems = p.submit('d3', legacy).problems.join('\n');
+  assert.match(problems, /ui\.md: 결과: neither/);
+  assert.match(problems, /0 sections titled "화면: 결과"/);
+  await p.fill('d3', (entry) => ({ brief_quote: entry.screens[0] === '결과' ? '실행 상태를 보여 준다' : '통과 비율을 비교한다' }));
+  assert.equal(p.submit('d3', OLD_BRIEF), null);
+  await p.design('d3', OLD_BRIEF, 'x');
+  // The new brief is the next baseline, and later updates are ordinary ones.
+  assert.match(fresh('d4', completed('d3', '2026-01-03T00:00:00Z', [first]), false), /No source of the design changed since d3/);
+});

@@ -1475,6 +1475,22 @@ async function replyCancelledStage(asked, args) {
   return launch(asked.stage_id, ['--feedback', feedback]);
 }
 
+// The user asks to change the screen design, or (--from-scratch true) to write it again without the earlier brief.
+async function reviseFrontendDesign(rawArgs) {
+  const declared = replyOf(rawArgs), at = rawArgs.indexOf('--from-scratch');
+  if (at >= 0 && rawArgs[at + 1] !== 'true') return recover('REPLY_INTENT_REQUIRED', '--from-scratch takes only the value true.', 'Pass `--from-scratch true` when the user wants the brief written again without the earlier one; leave it out for a change.');
+  const state = readState(), entry = state?.stages?.[FRONTEND_DESIGN_OWNER];
+  if (!entry?.execution_id || !String(declared.text || '').trim()) return recover('REVISION_REFUSED', 'There is no frontend design to revise, or the user\'s words are missing.', 'Run `node .harness/scripts/harness.mjs next`.');
+  const running = Object.entries(state.stages).find(([, item]) => item?.status === 'running')?.[0];
+  if (running) return recover('REVISION_REFUSED', `${running} is still running.`, 'Wait until it ends or cancel it at the user\'s request, then pass the same words again.');
+  const asked = { stage_id: FRONTEND_DESIGN_OWNER, asked_at: entry.finished_at || entry.updated_at };
+  const checked = await verifyUserReply(asked, declared, { what: 'revision', gate: `${FRONTEND_DESIGN_OWNER} finished`, intents: 'revise', code: 'REVISION_REPLY_UNVERIFIED' });
+  if (checked.refusal) return checked.refusal;
+  writeLastReply({ at: new Date().toISOString(), asked, reply: declared, handled_as: { status: 'revise', stage_id: FRONTEND_DESIGN_OWNER, ...(checked.verification ? { verification: checked.verification } : {}) } });
+  try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ }
+  return launch(FRONTEND_DESIGN_OWNER, ['--feedback', declared.text, ...(at >= 0 ? ['--design-fresh', 'true'] : [])]);
+}
+
 async function reply(rawArgs) {
   let asked = readJson(pendingPath);
   // A revision of another stage is not an answer to a cancelled stage's retry question: it takes the path a revision with no ask takes.
@@ -1488,6 +1504,7 @@ async function reply(rawArgs) {
   // A reply carries the user's words once: --text with choices/intent, or --revise-text for a change to a finished stage. Both together, or a
   // revision while questions are open, reached `answer` as an opaque usage error; say what to run instead.
   if (rawArgs.includes('--text') && rawArgs.includes('--revise-text')) return recover('REPLY_FLAGS_CONFLICT', 'The reply was not recorded: --text and --revise-text were both passed.', 'Pass the user\'s words once. To change a finished stage, run only `node .harness/scripts/harness.mjs reply --revise-text <words> --revise-stage <stage>` (no --text). To answer the pending question, run only `node .harness/scripts/harness.mjs reply --text <words> --choices \'[{"question_id":"<id>","text":"<the user\'s words for that question>"}]\'` (an option_id may be given together with text).');
+  if (rawArgs.includes('--revise-text') && replyOf(rawArgs).revise_stage === FRONTEND_DESIGN_OWNER && (cancelledAsk || !asked?.questions?.length)) return reviseFrontendDesign(rawArgs);
   if (cancelledAsk && !reviseElsewhere) return replyCancelledStage(asked, rawArgs);
   if (rawArgs.includes('--revise-text') && asked?.questions?.length) return recover('REPLY_REVISE_WITH_OPEN_QUESTIONS', 'The reply was not recorded: --revise-text changes a finished stage, but this ask still has open questions.', 'Answer the open questions: `node .harness/scripts/harness.mjs reply --text <words> --choices \'[{"question_id":"<id>","option_id":"<id>"} or {"question_id":"<id>","text":"<the user\'s words>"}]\'` with one entry per question.');
   const checked = asked?.code === WORKTREE_CHOICE ? { args: rawArgs } : checkedChoices(asked, rawArgs);

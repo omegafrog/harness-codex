@@ -432,7 +432,8 @@ async function queueRunningAnswers(session, executionId, answer) {
   } finally { await rm(lock, { recursive: true }); }
 }
 
-export async function prepareStageInput({ root, session, worktreeRef = null, workflowRef, stageId, codexSessionId, orchestratorSession = null, answer = null, feedback = null, reviewAdmissionRef = null, publicationApproved = false, requirementsApproved = false, designApproved = false, restart = false, userRevision = false, revisionDirectives = null, planId = null, repairReceipt = null, approvalAnswer = null, e2eRequest = null, testDefectFailure = null, reopenFor = null, allowRepeatedReopen = false, requestedStageBinding = null, e2eAddendum = false }) {
+export async function prepareStageInput({ root, session, worktreeRef = null, workflowRef, stageId, codexSessionId, orchestratorSession = null, answer = null, feedback = null, reviewAdmissionRef = null, publicationApproved = false, requirementsApproved = false, designApproved = false, restart = false, userRevision = false, revisionDirectives = null, planId = null, repairReceipt = null, approvalAnswer = null, e2eRequest = null, testDefectFailure = null, reopenFor = null, allowRepeatedReopen = false, requestedStageBinding = null, e2eAddendum = false, designFresh = false }) {
+  if (designFresh && (stageId !== 'frontend-design-brief' || feedback === null)) throw new Error('design-fresh applies only to frontend-design-brief with the user\'s request as feedback');
   if (stageId === 'e2e-test' && !e2eRequest) throw new Error(answer !== null ? "E2E stage requires an approved request; a final E2E decision is not answered on e2e-test. Pass the user's answer with `node .harness/scripts/harness.mjs reply --text '<verbatim>' --choices ...`: the runner routes it to the correction" : 'E2E stage requires an approved request');
   if (stageId !== 'e2e-test' && e2eRequest) throw new Error('E2E request applies only to e2e-test');
   if (userRevision && (feedback === null || !USER_REVISION_STAGES.has(stageId))) throw new Error('User revision requires feedback for a requirements revision stage, a tactical design stage, a pre-publication tactical implementation stage, to-ticket or implement-wrapper');
@@ -1330,7 +1331,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   if (interruptedAnswers) await copyFile(interruptedAnswers, paths.files.answers).catch((error) => { if (error.code !== 'ENOENT') throw error; });
   if (stageId === 'frontend-design-brief' && plan_set_id) {
     const { prepareDesignUpdate } = await import('./frontend-design-update.mjs');
-    const owed = prepareDesignUpdate({ root, planSetId: plan_set_id, executionId: execution_id, entry: state?.stages?.[stageId] });
+    const owed = prepareDesignUpdate({ root, planSetId: plan_set_id, executionId: execution_id, entry: state?.stages?.[stageId], fresh: designFresh });
     if (owed) feedback = [feedback, owed].filter(Boolean).join('\n\n');
   }
   if (feedback !== null) await writeFile(paths.files.feedback, JSON.stringify({ feedback, inbound: inboundFeedback, ...(input.context.reopen_scope ? { reopen_scope: input.context.reopen_scope } : {}) }, null, 2) + '\n', { flag: 'wx', mode: 0o600 });

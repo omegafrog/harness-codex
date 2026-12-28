@@ -178,7 +178,7 @@ const ticketResultPending = (state) => {
 // The stage ids `reply --revise-stage` accepts now (same list resolveRevision validates against).
 export function revisableStageIds(root) {
   const state = readWorkflowState(root);
-  return state?.stages ? [...revisableStages(state), ...(ticketResultPending(state) ? ['tactical-code'] : [])] : [];
+  return state?.stages ? [...revisableStages(state), ...(state.stages['frontend-design-brief']?.execution_id ? ['frontend-design-brief'] : []), ...(ticketResultPending(state) ? ['tactical-code'] : [])] : [];
 }
 
 export function resolveRevision(root, text, stageId = null) {
