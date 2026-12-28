@@ -210,7 +210,7 @@ export async function consumerWorkflow(t, request, { provider = 'codex' } = {}) 
     return start ? { rules: Object.entries(start.rule_statements).map(([id, keys]) => ({ id, says: Object.fromEntries(keys.map((key) => [key, 'noted'])), differs: [], verdict: 'same' })) } : {};
   }
   async function passDesignReviews(executionId, followups = [], only = null) {
-    const reviews = [['design_consistency_reviewer', { conflicts: [] }], ['tactical_contract_reviewer', { verdict: 'pass', findings: followups }]];
+    const reviews = [['tactical_contract_reviewer', { verdict: 'pass', findings: followups }], ['design_consistency_reviewer', { conflicts: [] }]];
     for (const [agentType, verdict] of reviews.filter(([type]) => !only || type === only)) {
       for (let again = 0; again < 12; again += 1) {
         let rangeStart = null, denied = false;

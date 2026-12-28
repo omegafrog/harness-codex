@@ -1,7 +1,7 @@
 import { readFile, writeFile, rm } from 'node:fs/promises';
 import { readStageDocument } from './stage-documents.mjs';
 import { sessionOutputPath } from './session-output.mjs';
-import { reviewerFreshness, reviewerSnapshotNote, executionFrontendBriefFiles } from './tactical-contract-review.mjs';
+import { liveReviewerEvents, reviewerFreshness, reviewerSnapshotNote, executionFrontendBriefFiles } from './tactical-contract-review.mjs';
 import { canonicalStageId } from './worktree-stages.mjs';
 
 // Read-only sweep over the frozen design documents. The reviewer lists places where two design statements disagree, cite the
@@ -98,7 +98,7 @@ export async function resetDesignSweep(root) {
 async function freshReviewerOutput({ root, planSetId, executionId, draft }) {
   const fail = (message, reason) => ({ ok: false, reason, message });
   const log = await readFile(sessionOutputPath(root, `runtime/executions/${executionId}/subagents.jsonl`, { create: false }), 'utf8').catch((e) => { if (e.code === 'ENOENT') return ''; throw e; });
-  const events = log.split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((e) => e.agent_type === 'design_consistency_reviewer');
+  const events = liveReviewerEvents(log.split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((e) => e.agent_type === 'design_consistency_reviewer'));
   const stopIndex = events.findLastIndex((e) => e.event === 'SubagentStop');
   const stop = events[stopIndex];
   if (!stop) return fail('Run a fresh independent design_consistency_reviewer before completing interface.', 'MISSING');
@@ -137,7 +137,7 @@ export async function designConsistencyMissing({ root, planSetId, executionId })
   const problem = fresh.ok ? parseSweepOutput(fresh.raw) : fresh;
   if (problem.ok) return null;
   const log = await readFile(sessionOutputPath(root, `runtime/executions/${executionId}/subagents.jsonl`, { create: false }), 'utf8').catch(() => '');
-  const events = log.split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((e) => e.agent_type === 'design_consistency_reviewer');
+  const events = liveReviewerEvents(log.split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((e) => e.agent_type === 'design_consistency_reviewer'));
   const last = events.findLast((e) => e.event === 'SubagentStart');
   const running = Boolean(last) && !events.some((e) => e.event === 'SubagentStop' && e.agent_id === last.agent_id);
   return { reason: problem.reason, message: problem.message, running };

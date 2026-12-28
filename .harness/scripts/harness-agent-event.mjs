@@ -9,6 +9,10 @@ import { lastHandbackMessage } from '../../.harness/src/workflow/subagent-transc
 import { HELPER_RESULT_TYPES, assignHelperResult, helperResultText, helperResultSendBackReason } from '../../.harness/src/workflow/helper-result.mjs';
 import { STAGE_DISPATCH_DIRECTORY, extractSubmission } from '../../.harness/src/workflow/claude-stage-dispatch.mjs';
 
+// Interface only: whether the contract review still has something to say about the current documents. An error never holds a reviewer back.
+async function contractReviewOpen(args) {
+  try { return !(await (await import('../../.harness/src/workflow/tactical-contract-review.mjs')).tacticalContractReview(args)).ok; } catch { return false; }
+}
 async function forkedTranscript(path) {
   if (typeof path !== 'string' || !path) return false;
   const first = (await readFile(path, 'utf8').catch(() => '')).split('\n', 1)[0];
@@ -294,6 +298,11 @@ try {
           } catch { /* the check never breaks the hook */ }
         }
       }
+    } else if (event.agent_type === 'design_consistency_reviewer' && event.hook_event_name === 'SubagentStart' && input.skill === 'interface' && input.context?.tactical_contract_review_ledger === true && await contractReviewOpen({ root, planSetId, executionId })) {
+      // Every contract correction would make this review stale, so it runs last, on the documents that passed.
+     
+      record.denied = true;
+      reviewerContext = `Nothing is assigned to you for review, so do not review anything. End immediately and reply exactly ${JSON.stringify({ conflicts: [], reason: 'Not reviewed: the contract review of these documents has not passed yet. Your caller: finish it first and submit the stage result; the gate asks for this reviewer when it is due.' })}`;
     } else if (event.agent_type === 'design_consistency_reviewer' && event.hook_event_name === 'SubagentStart') {
       const { checklistBlock } = await import('../../.harness/src/workflow/stage-references.mjs');
       // Harness hands the reviewer the execution's effective documents (drafts included), so it never guesses them or waits for its caller.
@@ -487,6 +496,20 @@ try {
       stopBlock = (await ticketStopCheck({ root: workspace, executionId, directory: join(session, 'runtime/executions', executionId), result: record.result }))?.block || null;
     } catch { /* the check never breaks the hook */ }
     if (stopBlock) await appendFile(path, `${JSON.stringify({ event: 'TicketSentBack', agent_id: record.agent_id, agent_type: record.agent_type, recorded_at: new Date().toISOString() })}\n`, { flag: 'a', mode: 0o600 });
+  }
+  if (record.agent_type === 'interface_section_writer' && record.event === 'SubagentStop') {
+    // Signatures that disagree are repaired by the writer that still has the section in mind, before any reviewer starts. Once per writer.
+    try {
+      const countPath = join(session, 'runtime/executions', executionId, 'reviewer-send-backs.json');
+      const counts = (() => { try { return JSON.parse(readFileSync(countPath, 'utf8')) || {}; } catch { return {}; } })();
+      if (!counts[record.agent_id]) {
+        const root = typeof event.cwd === 'string' ? event.cwd : process.cwd();
+        const { findExecutionInput, planSetIdOf } = await import('../../.harness/src/workflow/execution-input.mjs');
+        const { input } = await findExecutionInput(root, executionId);
+        stopBlock = await (await import('../../.harness/src/workflow/interface-section-assignment.mjs')).sectionSignatureSendBack({ root, planSetId: await planSetIdOf(input), executionId, replyText: finalMessage(event) });
+        if (stopBlock) await writeFile(countPath, `${JSON.stringify({ ...counts, [record.agent_id]: 1 }, null, 2)}\n`, { mode: 0o600 });
+      }
+    } catch { /* the check never breaks the hook */ }
   }
   if (!stopBlock && record.agent_type === 'tactical_contract_reviewer' && record.event === 'SubagentStop') {
     // A checked_paths reviewer whose reply is invalid or leaves ok ids unproven is sent back in place, at most twice. Never breaks the hook.

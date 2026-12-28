@@ -30,7 +30,8 @@ async function setup() {
     root, edit: (path, a, b) => { const t = readFileSync(join(root, path), 'utf8'); assert.ok(t.includes(a)); writeFileSync(join(root, path), t.replace(a, b)); },
     execution: (id) => writeExecutionInput(root, { execution_id: id, skill: 'interface', context }, 'set'),
     start: (id, type = 'tactical_contract_reviewer') => { const agent = `a${++n}`; return { agent, text: hook(id, 'SubagentStart', agent, type).hookSpecificOutput.additionalContext }; },
-    stop: (id, agent, reply) => { const out = hook(id, 'SubagentStop', agent, 'tactical_contract_reviewer', JSON.stringify(reply)); assert.notEqual(out?.decision, 'block', out?.reason);
+    write: (id, reply, agent = f.start(id, 'interface_section_writer').agent) => ({ agent, out: hook(id, 'SubagentStop', agent, 'interface_section_writer', JSON.stringify({ document: DATA, summary: 's', findings: [], status: 'done', ...reply })) }),
+    stop: (id, agent, reply, type = 'tactical_contract_reviewer') => { const out = hook(id, 'SubagentStop', agent, type, JSON.stringify(reply)); assert.notEqual(out?.decision, 'block', out?.reason);
       // The test has no agent transcript, which is what the hook verifies the reviewer's provenance from.
       const log = join(root, `.io/runtime/executions/${id}/subagents.jsonl`); writeFileSync(log, readFileSync(log, 'utf8').replaceAll('"provenance_verified":false', '"provenance_verified":true')); },
     gate: async (id, status = 'completed') => { const input = { skill: 'interface', context }; const raw = status === 'blocked' ? { status, code: 'DEPENDENCY_INCOMPLETE' } : { status, code: 'OK' };
@@ -118,5 +119,46 @@ test('reviewers read the feedback and recorded answers of this stage revision, i
     f.stop('E1', first.agent, { verdict: 'revise', findings: [finding('tactical-data')] });
     f.edit(DATA, 'keeps the total', 'keeps the total in tokens');
     assert.match(f.start('E1').text, /This is a recheck[\s\S]*<user-decisions>/);
+  } finally { rmSync(f.root, { recursive: true, force: true }); }
+});
+
+test('the writer repairs a signature mismatch of its own document before it ends, once; an upstream finding lets it end', async () => {
+  const f = await setup();
+  try {
+    f.edit(DESIGN, '- AS-2 lists orders', '- OrderPort.save(id: OrderId) → Saved');
+    f.edit(DATA, '- list port serves AS-2', '- OrderPort.save(id: OrderId) → Stored');
+    assert.notEqual(f.write('E1', { section: 'tactical-api' }).out?.decision, 'block', 'data.md is a later section');
+    assert.notEqual(f.write('E1', { section: 'tactical-data', findings: [{ owner_stage: 'tactical-design', gap: 'Saved lacks a failure' }] }).out?.decision, 'block');
+    const { agent, out } = f.write('E1', { section: 'tactical-data' });
+    assert.equal(out.decision, 'block');
+    assert.match(out.reason, /OrderPort\.save \(returns\)/);
+    assert.notEqual(f.write('E1', { section: 'tactical-data' }, agent).out?.decision, 'block');
+  } finally { rmSync(f.root, { recursive: true, force: true }); }
+});
+
+test('a fix writer started for nonblocking findings only, or before the round is complete, is told to end at once', async () => {
+  const f = await setup();
+  try {
+    const nothing = /there is nothing to correct/;
+    assert.doesNotMatch(f.start('E1', 'interface_section_writer').text, nothing);
+    fullReview(f, 'E1', [{ ...finding('tactical-data'), category: 'nonblocking' }]);
+    assert.match(f.start('E1', 'interface_section_writer').text, nothing);
+    // A gap a writer reported about a section of this stage is work no reviewer lists.
+    f.write('E1', { section: 'tactical-data', findings: [{ owner_stage: 'tactical-technology', gap: 'g' }] });
+    assert.doesNotMatch(f.start('E1', 'interface_section_writer').text, nothing);
+  } finally { rmSync(f.root, { recursive: true, force: true }); }
+});
+
+test('the consistency review starts only after the contract review passed, and a refused one is no result', async () => {
+  const f = await setup();
+  try {
+    const type = 'design_consistency_reviewer';
+    const early = f.start('E1', type);
+    assert.match(early.text, /contract review of these documents has not passed yet/);
+    const { designConsistencyMissing } = await import('../.harness/src/workflow/design-consistency-sweep.mjs');
+    f.stop('E1', early.agent, { conflicts: [] }, type);
+    assert.equal((await designConsistencyMissing({ root: f.root, planSetId: 'set', executionId: 'E1' })).reason, 'MISSING');
+    fullReview(f, 'E1', []);
+    assert.doesNotMatch(f.start('E1', type).text, /has not passed yet/);
   } finally { rmSync(f.root, { recursive: true, force: true }); }
 });
