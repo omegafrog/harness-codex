@@ -9,7 +9,7 @@ import { updateProject } from '../.harness/src/installer/update.mjs';
 import { protectLocalInstallArtifacts } from '../.harness/src/installer/local-exclude.mjs';
 import { withDecisionContext } from './support/decision-question.mjs';
 
-async function withStage(fn, stageSkill = 'grilling', { provider = 'claude-code', agentId = 'claude-agent' } = {}) {
+async function withStage(fn, stageSkill = 'grilling', { provider = 'claude-code', agentId = 'claude-agent', request = null } = {}) {
   const parent = await mkdtemp(join(tmpdir(), 'spec-author-runner-'));
   const primary = join(parent, 'project'), root = join(parent, 'worktree'), bin = join(parent, 'bin');
   const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
@@ -28,7 +28,8 @@ async function withStage(fn, stageSkill = 'grilling', { provider = 'claude-code'
     await mkdir(join(session, 'runtime/executions', id), { recursive: true });
     await writeFile(ref, JSON.stringify({ schema_version: 1, worktree_id: 'a77aaa03-329c-4d59-b4c5-269746a893f2', workspace: root, common: await realpath(join(primary, '.git')), git_dir: await realpath(git(root, 'rev-parse', '--absolute-git-dir')), return_root: primary, session_directory: session, branch: 'spec-test', state: 'active', plan_set_id: 'example' }));
     const { writeExecutionInput } = await import(`file://${join(root, '.harness/src/workflow/execution-input.mjs')}`);
-    await writeExecutionInput(root, { schema_version: 1, execution_id: id, skill: stageSkill, scope: '계산기', input_refs: [], context: { worktree_ref: ref, stage_id: stageSkill, provider } }, 'example');
+    await writeExecutionInput(root, { schema_version: 1, execution_id: id, skill: stageSkill, scope: '계산기', input_refs: [], context: { worktree_ref: ref, stage_id: stageSkill, provider, ...(request ? { user_revision: true } : {}) } }, 'example');
+    if (request) await writeFile(join(session, 'runtime/executions', id, 'feedback.json'), JSON.stringify({ schema_version: 1, feedback: request }));
     if (stageSkill === 'tactical-design') {
       await mkdir(join(session, 'runtime/orchestrator'), { recursive: true });
       const done = { status: 'completed', code: 'OK', result_ref: 'r' };
@@ -94,6 +95,16 @@ test('receive refuses failed / EXECUTION_ERROR while the completion check report
     const accepted = receive(failedExecution);
     assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
   }, 'tactical-design');
+});
+
+test('receive takes a failed result that names unfinished items of the user request, and says so when none is named', async () => {
+  await withStage(async ({ receive }) => {
+    const silent = receive({ ...failedExecution, request_items: [] });
+    assert.notEqual(silent.status, 0, silent.stdout + silent.stderr);
+    assert.match(silent.stdout, /not_done in result\.request_items/);
+    const honest = receive({ ...failedExecution, request_items: [{ item: 'AS-01', status: 'not_done', reason: '시간 안에 끝내지 못함' }] });
+    assert.equal(honest.status, 0, honest.stdout + honest.stderr);
+  }, 'tactical-design', { request: 'AS-01을 줄인다' });
 });
 
 test('receive accepts failed / EXECUTION_ERROR when the completion check passes', async () => {

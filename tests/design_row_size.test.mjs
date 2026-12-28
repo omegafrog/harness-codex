@@ -35,4 +35,9 @@ test('the workspace gate compares with the last commit', async (t) => {
   assert.equal(await codes(), 0);
   put('docs/specs/set/tactical-design.md', doc(big + 50));
   assert.equal(await codes(), 1);
+  put('docs/specs/set/tactical-design.md', doc(100)); git('commit', '-qam', 'b');
+  put('docs/specs/set/tactical-design.md', doc(big));
+  assert.equal(await codes(), 0, 'the row is back as it was committed before');
+  put('docs/specs/set/tactical-design.md', doc(big - 10));
+  assert.equal(await codes(), 1, 'a rewritten large row is new');
 });

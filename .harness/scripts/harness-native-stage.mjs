@@ -926,12 +926,16 @@ try {
             const { evaluateTacticalDesignGate } = await import('../../.harness/src/workflow/domain-model-gate.mjs');
             const { mergedStageId } = await import('../../.harness/src/workflow/worktree-stages.mjs');
             const verdict = await evaluateTacticalDesignGate({ root, input: { ...input, context: { ...input.context, plan_set_id: planSetId } }, envelope: { status: 'completed', code: 'OK' }, draftExecutionId: id }).catch(() => null);
-            const own = verdict && !verdict.ok ? verdict.errors.filter((error) => !error.owner_stage || mergedStageId(error.owner_stage) === mergedStageId(input.skill)) : [];
+            // A worker that says which items of the user's request it could not finish has told the truth; it is not sent back.
+            const { unfinishedItems, userRequest } = await import('../../.harness/src/workflow/request-items.mjs');
+            const request = await userRequest({ session, executionId: id, input });
+            const honest = request !== null && unfinishedItems(failedRaw).length > 0;
+            const own = !honest && verdict && !verdict.ok ? verdict.errors.filter((error) => !error.owner_stage || mergedStageId(error.owner_stage) === mergedStageId(input.skill)) : [];
             const counter = join(paths.directory, 'own-error-failed-refusals.json');
             const refused = own.length ? await readFile(counter, 'utf8').then((value) => Number(JSON.parse(value).count) || 0, () => 0) : 0;
             if (own.length && refused < OWN_ERROR_FAILED_LIMIT) {
               await writeFile(counter, `${JSON.stringify({ count: refused + 1 })}\n`);
-              const why = 'These check errors are this stage\'s to fix: fix them in this execution and submit completed; failed is not accepted for errors you own.';
+              const why = 'These check errors are this stage\'s to fix: fix them in this execution and submit completed; failed is not accepted for errors you own.' + (request === null ? '' : ' If you cannot finish what the user asked, submit failed again with those items as not_done in result.request_items; that is accepted.');
               const rejection = formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose,
                 errors: own.map((error) => ({ path: '$.status', rule: 'dependency', expected: 'completed after fixing the check errors', value: error.code, message: `${error.code}: ${error.message}` })) });
               process.stdout.write(`${JSON.stringify({ ...rejection, gate: 'own_check_errors_failed_submission', why, next: [why, rejection.receive_command].filter(Boolean) })}\n`);

@@ -13,7 +13,7 @@ import { assertSingleProvider, configuredProvider, parseWorkflowBinding } from '
 import { providerAgents, tierSettingKeys } from './agent-config.mjs';
 import { readSkillDeclaration } from './skill-declaration.mjs';
 import { parseWorktreeRecord, resolveExecutionWorkspace } from './worktrees.mjs';
-import { addScopeExtensions } from './output-schema.mjs';
+import { addRequestItems, addScopeExtensions } from './output-schema.mjs';
 import { currentTacticalDesignPath } from './worktree-stages.mjs';
 import { QUICK_FIX_STAGE, FULL_WORKFLOW_REQUIRED, assertQuickFixTestEvidence, isQuickFixRequest } from './quick-fix.mjs';
 
@@ -358,7 +358,7 @@ export async function validateSkillReturn({ root, input, envelope, reopening = f
   if (envelope.result_ref === null) {
     requireValue(envelope.status === 'failed' && envelope.code === 'ARTIFACT_WRITE_FAILED', 'Only artifact-write failures may omit result_ref');
     if (envelope.result) {
-      const failureSchema = addScopeExtensions(await json(join(root, SCHEMAS, flowSchema)), input);
+      const failureSchema = addRequestItems(addScopeExtensions(await json(join(root, SCHEMAS, flowSchema)), input), input);
       validate(envelope.result, failureSchema);
       for (const key of ['execution_id', 'skill', 'status', 'code']) requireValue(envelope.result[key] === envelope[key], `Return result ${key} mismatch`);
     }
@@ -370,7 +370,7 @@ export async function validateSkillReturn({ root, input, envelope, reopening = f
   // A stage may hand the independent review to its caller, which dispatches the reviewer for the waiting stage.
   const callerDispatchesReviewer = true;
   requireValue(callerDispatchesReviewer || !(input.skill === 'to-ticket' && (result.review_request?.skill === 'plan-review' || envelope.code === 'REVIEW_REQUIRED')), 'to-ticket must complete its independent plan-review loop internally');
-  const resultSchema = addScopeExtensions(await json(join(root, SCHEMAS, flowSchema)), input);
+  const resultSchema = addRequestItems(addScopeExtensions(await json(join(root, SCHEMAS, flowSchema)), input), input);
   const schemaResult = structuredClone(result);
   if (schemaResult.review_request) {
     const request = schemaResult.review_request;

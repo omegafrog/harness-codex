@@ -24,7 +24,7 @@ const DEEPENING = '.harness/internal-skills/domain-model/references/deepening.md
 const GATE = '.harness/scripts/harness-domain-model-check.mjs';
 const GATE_LIBRARY = '.harness/src/workflow/domain-model-gate.mjs';
 const README_PATH = 'README.md';
-const TACTICAL_TIERS = { 'tactical-design': 'low_performance' };
+const TACTICAL_TIERS = { 'tactical-design': 'high_performance' };
 const read = (path) => readFile(join(sourceRoot, path), 'utf8');
 
 test('the tactical stages follow the requirements flow in one ordered list, and the orchestrator, the map, the README and every guide agree on it', async () => {

@@ -5,12 +5,14 @@ import { readDocumentTexts } from './review-ledger.mjs';
 import { tacticalContractReview, tacticalContractReviewDocuments, tacticalContractDocuments } from './tactical-contract-review.mjs';
 import { invariantDecisionCoverage } from './invariant-decision-assignment.mjs';
 import { resolveStageDocument } from './stage-documents.mjs';
+import { requestItemsRejection } from './request-items.mjs';
 import { designRuleRejection } from './design-rule-check.mjs';
 import { designConsistencyMissing, firstConsistencyRevision, sweepReviseInstruction } from './design-consistency-sweep.mjs';
 
 export const tacticalReviewRequired = (input) => input.skill === 'tactical-design' ? input.context?.tactical_design_review_required === true : input.skill === 'interface' && Boolean(input.context?.tactical_contract_review_required);
 
-// phase 'early': an unfinished review behind a DEPENDENCY_INCOMPLETE gap, and unfinished decider shares (tactical-design).
+// phase 'early': an unfinished review behind a DEPENDENCY_INCOMPLETE gap, unfinished decider shares and
+// unfinished items of the user's request (tactical-design).
 // phase 'review': the completed submission's review result.
 // phase 'consistency' (receive only, after 'review' passed): interface still lacks a consistency review of its current documents;
 // `finish` would only notice it after the worker ended and restart the whole stage.
@@ -29,7 +31,7 @@ export async function tacticalSubmissionGate({ root, session, planSetId, executi
         return { review: null, rejection: { gate: 'invariant_boundary_decision', stage, errors: [{ code: 'INVARIANT_DECISION_UNFINISHED', message: `Invariant boundary decider shares are unfinished: ${detail} of ${coverage.shard_count}.` }], instruction: `Start one fresh invariant_boundary_decider per unfinished share (shares ${coverage.missing.join(', ')}) in parallel; Harness hands each its share. A decider gap about its own unfinished reading is not a design gap. Fill the Aggregate and rule-owner tables from the complete decisions, then submit again.` } };
       }
     }
-    return { rejection: null, review: null };
+    return { rejection: await requestItemsRejection({ root, session, planSetId, executionId, input, raw }), review: null };
   }
   if (!(raw.status === 'completed' && raw.code === 'OK' && tacticalReviewRequired(input))) return { rejection: null, review: null };
   if (phase === 'consistency') {

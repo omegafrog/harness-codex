@@ -245,7 +245,7 @@ export function launchResult({ prepared, started }) {
 // hashes, the commit request the runner consumed and empty arrays.
 // Questions are shown from the output itself (compactQuestions), so the orchestrator never opens the result file.
 export function compactResult(result = {}, { session = null } = {}) {
-  const { schema_version, execution_id, skill, status, code, summary, artifacts, questions, review_request, unplanned_additions, commit_request, commit_sha, owner_stage, dependency_gap, rule_coverage, ...extra } = result;
+  const { schema_version, execution_id, skill, status, code, summary, artifacts, questions, review_request, unplanned_additions, commit_request, commit_sha, owner_stage, dependency_gap, rule_coverage, request_items, ...extra } = result;
   const out = {};
   if (summary !== undefined) out.summary = clip(summary, 4000);
   out.artifacts = (Array.isArray(artifacts) ? artifacts : []).map(({ base, path, kind }) => ({ kind, path, ...(base && base !== 'workspace' ? { base } : {}) }));
@@ -259,6 +259,11 @@ export function compactResult(result = {}, { session = null } = {}) {
   if (dependency_gap) out.dependency_gap = clip(dependency_gap, 2000);
   // The gate has checked every entry, so the count is all the caller needs.
   if (Array.isArray(rule_coverage)) out.rule_coverage_count = rule_coverage.length;
+  // What the user asked for and did not get is shown whole; the rest is a count.
+  if (Array.isArray(request_items)) {
+    const open = request_items.filter((entry) => entry.status === 'not_done');
+    out.request_items = { total: request_items.length, ...(open.length ? { not_done: open.map(({ item, reason }) => clip(`${item}: ${reason ?? ''}`, 300)), tell_user: 'Show the user these unfinished items of their request.' } : {}) };
+  }
   for (const [key, value] of Object.entries(extra)) {
     const size = sizeOf(value);
     out[key] = size <= 1200 ? value : `<omitted ${size} bytes; use --verbose to print it>`;

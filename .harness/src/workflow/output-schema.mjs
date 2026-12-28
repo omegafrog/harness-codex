@@ -53,6 +53,13 @@ export function addScopeExtensions(resultSchema, input) {
   return resultSchema;
 }
 
+// A user revision of the tactical design reports each thing the user asked for (request-items.mjs).
+export function addRequestItems(resultSchema, input) {
+  if (input?.skill !== 'tactical-design' || input.context?.user_revision !== true) return resultSchema;
+  resultSchema.properties.request_items = { type: ['array', 'null'], description: 'Each separate thing the user asked for in this revision, and its state. already_met and not_done need a reason. null when no change was requested.', items: { type: 'object', additionalProperties: false, required: ['item', 'status', 'reason'], properties: { item: { type: 'string', minLength: 1 }, status: { type: 'string', enum: ['done', 'already_met', 'not_done'] }, reason: { type: ['string', 'null'] } } } };
+  return resultSchema;
+}
+
 export async function writeOutputSchema({ root, input, prefix, path, provider = 'codex' }) {
   // Provider-specific schema changes are not allowed to fork the shared result contract.
   await loadProvider(provider);
@@ -68,6 +75,8 @@ export async function writeOutputSchema({ root, input, prefix, path, provider = 
   schema.properties.result = JSON.parse(await readFile(join(directory, resultSchema), 'utf8'));
   const result = schema.properties.result.properties;
   addScopeExtensions(schema.properties.result, input);
+  addRequestItems(schema.properties.result, input);
+  if (result.request_items) schema.properties.result.required.push('request_items');
   // question.schema.json is the canonical question contract; flow result schemas only own the array constraints.
   if (result.questions) result.questions.items = JSON.parse(await readFile(join(directory, 'question.schema.json'), 'utf8'));
   delete result.execution_id;
@@ -172,6 +181,11 @@ export async function writeOutputSchema({ root, input, prefix, path, provider = 
     if (flow === 'tactical-design' && !existing.properties?.result?.properties?.rule_coverage) {
       delete outputSchema.properties.result.properties.rule_coverage;
       outputSchema.properties.result.required = outputSchema.properties.result.required.filter((key) => key !== 'rule_coverage');
+    }
+    // The same for request_items.
+    if (outputSchema.properties.result.properties.request_items && !existing.properties?.result?.properties?.request_items) {
+      delete outputSchema.properties.result.properties.request_items;
+      outputSchema.properties.result.required = outputSchema.properties.result.required.filter((key) => key !== 'request_items');
     }
     if (isDeepStrictEqual(existing, outputSchema)) return;
     const beforeDocumentWriter = structuredClone(outputSchema);

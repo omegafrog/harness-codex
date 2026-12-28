@@ -117,12 +117,15 @@ function userRevisionRequest(root, input, launched) {
   return typeof request === 'string' && request.trim() ? request.trim() : null;
 }
 
+// request-items.mjs checks the list at receive.
+const REQUEST_ITEMS_LINE = 'Work through the request one item at a time (a row it names is one item) and list every item in `result.request_items`: `done`, `already_met` or `not_done`, the last two with a reason. completed / OK is accepted only without `not_done`; if you cannot finish an item, submit failed / EXECUTION_ERROR with it as `not_done`, which Harness accepts and shows the user.';
+
 // A reopened stage's request is this execution's work; the feedback file alone only lists it as a path, which workers read and skip.
-function userRevisionBlock(text) {
+function userRevisionBlock(text, skill) {
   if (!text) return null;
   if (text === RERUN_FEEDBACK) return `${RERUN_FEEDBACK} Do not edit a document up front: run the section self-checks and start the reviewers this assignment asks for on the current text, then change only what a self-check, a gate or a reviewer names. If nothing is named, submit the documents as they are.`;
   const clipped = text.length > USER_REVISION_LIMIT ? `${text.slice(0, USER_REVISION_LIMIT)} ... (clipped; the full request is in feedback_path)` : text;
-  return `User revision — the user reopened this stage with this request; doing it is this execution's work: ${clipped}\nApply it to every place it covers in the documents before starting any reviewer, even when that touches many rows; a submission without it is not complete. Gate errors and reviewer findings come in addition to it, never instead.`;
+  return `User revision — the user reopened this stage with this request; doing it is this execution's work: ${clipped}\nApply it to every place it covers in the documents before starting any reviewer, even when that touches many rows; a submission without it is not complete. Gate errors and reviewer findings come in addition to it, never instead.${skill === 'tactical-design' ? `\n${REQUEST_ITEMS_LINE}` : ''}`;
 }
 
 // The design documents these stages edit are large; without their headings a worker spends many calls searching for sections.
@@ -256,7 +259,7 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
   const focus = focusBlock(root, input, launched, gap, request);
   if (focus) references = [];
   const referenceIndex = focus ? referenceIndexBlocks(root, launched.stage_id, focus.ids) : [];
-  const revisionBlock = userRevisionBlock(request);
+  const revisionBlock = userRevisionBlock(request, input.skill);
   const indexBlock = documentIndexBlock(root, input, launched, codex ? CODEX_INDEX_LINE_LIMIT : INDEX_LINE_LIMIT);
   const lines = [
     `Run the Harness stage \`${launched.stage_id}\`.`,

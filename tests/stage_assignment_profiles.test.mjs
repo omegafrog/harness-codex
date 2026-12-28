@@ -242,7 +242,7 @@ test('tactical design delegates only invariant decisions to a high-tier read-onl
   const { workspace } = await consumerWorkflow(t, '기록을 저장한다');
   const worker = await resolveSkillBinding({ root: workspace, skill: 'tactical-design' });
   const helper = await resolveSkillBinding({ root: workspace, skill: 'invariant-boundary-decision', helper: true, workflowBinding: { provider: 'codex', model: 'wrong', reasoning_effort: 'low' } });
-  assert.deepEqual([worker.model_tier, worker.model], ['low_performance', 'codex-light']);
+  assert.deepEqual([worker.model_tier, worker.model], ['high_performance', 'codex-high']);
   assert.deepEqual([helper.model_tier, helper.model], ['high_performance', 'codex-high']);
   assert.deepEqual(helperBinding('invariant_boundary_decider', workspace), { model: 'codex-high', reasoning_effort: 'high' });
   const spawn = (model) => freshAgentDecision({ hook_event_name: 'PreToolUse', tool_name: 'spawn_agent', cwd: workspace, tool_input: { agent_type: 'invariant_boundary_decider', fork_turns: 'none', model, reasoning_effort: 'high' } });
@@ -344,6 +344,7 @@ test('a user revision puts the request text in the assignment as this execution 
   const build = async (input, extra) => {
     const inputPath = join(dir, 'input.json'), schemaPath = join(dir, 'return.schema.json');
     await writeFile(inputPath, JSON.stringify(input));
+    await rm(schemaPath, { force: true }); // each build is another execution
     await writeOutputSchema({ root: sourceRoot, input, prefix: 'runtime/executions/rev-prompt', path: schemaPath, provider: 'claude-code' });
     const launched = { stage_id: 'tactical-design', execution_id: 'rev-prompt', guide: join(sourceRoot, '.harness/internal-skills/tactical-design/GUIDE.md'), input_path: inputPath, schema_path: schemaPath, ...extra };
     return ['claude-code', 'codex'].map((provider) => buildAssignment(sourceRoot, launched, { provider }));
@@ -351,6 +352,7 @@ test('a user revision puts the request text in the assignment as this execution 
   for (const text of await build(make({ user_revision: true }), { feedback_path: feedbackPath })) {
     assert.match(text, /User revision — .*REVISION-REQUEST-MARKER rename every cell/);
     assert.match(text, /before starting any reviewer/);
+    assert.match(text, /result\.request_items/);
   }
   for (const text of await build(make({}), { feedback_path: feedbackPath })) assert.doesNotMatch(text, /User revision —/);
   await writeFile(feedbackPath, JSON.stringify({ feedback: RERUN_FEEDBACK }));

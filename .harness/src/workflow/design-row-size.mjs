@@ -10,7 +10,7 @@ const exec = promisify(execFile);
 export const DESIGN_ROW_MAX_BYTES = 3000;
 const OWNERS = { '도메인 모델': WORKTREE_STAGE.DOMAIN_MODEL, 'Application Service': WORKTREE_STAGE.APPLICATION_SERVICE, '사용 인터페이스': WORKTREE_STAGE.APPLICATION_SERVICE };
 
-function rowsOf(text) {
+export function designRows(text) {
   let context = '', section = '';
   return String(text).split('\n').flatMap((line, i) => {
     if (/^## /.test(line)) { context = line.slice(3).trim(); section = ''; } else if (/^### /.test(line)) section = line.slice(4).trim();
@@ -20,11 +20,13 @@ function rowsOf(text) {
   });
 }
 
-// `before` is the last committed text; '' for a first design.
-export function oversizedRows({ before = '', text }) {
+// `before` is the last committed text; '' for a first design. `earlier` are older committed texts: putting a row back word for
+// word is a restore, not growth.
+export function oversizedRows({ before = '', text, earlier = [] }) {
   const known = new Map();
-  for (const row of rowsOf(before)) known.set(row.key, Math.max(known.get(row.key) || 0, row.bytes));
-  return rowsOf(text).filter((row) => row.bytes > DESIGN_ROW_MAX_BYTES && row.bytes > (known.get(row.key) || 0)).map((row) => {
+  for (const row of designRows(before)) known.set(row.key, Math.max(known.get(row.key) || 0, row.bytes));
+  const past = new Set(earlier.flatMap((old) => designRows(old).map((row) => `${row.key}\n${row.text}`)));
+  return designRows(text).filter((row) => row.bytes > DESIGN_ROW_MAX_BYTES && row.bytes > (known.get(row.key) || 0) && !past.has(`${row.key}\n${row.text}`)).map((row) => {
     const old = known.get(row.key) || 0;
     const limit = Math.max(DESIGN_ROW_MAX_BYTES, old);
     return {
@@ -35,6 +37,12 @@ export function oversizedRows({ before = '', text }) {
 }
 
 // The committed text of a document; null when git does not hold it.
-export async function committedText(root, path) {
-  return exec('git', ['show', `HEAD:./${path}`], { cwd: root, maxBuffer: 64 * 1024 * 1024, timeout: 15000 }).then(({ stdout }) => stdout, () => null);
+export async function committedText(root, path, commit = 'HEAD') {
+  return exec('git', ['show', `${commit}:./${path}`], { cwd: root, maxBuffer: 64 * 1024 * 1024, timeout: 15000 }).then(({ stdout }) => stdout, () => null);
+}
+
+// The last texts the document had before the current commit, newest first.
+export async function earlierTexts(root, path, limit = 10) {
+  const log = await exec('git', ['log', `-n${limit + 1}`, '--format=%H', '--', path], { cwd: root, timeout: 15000 }).then(({ stdout }) => stdout.split('\n').filter(Boolean).slice(1), () => []);
+  return (await Promise.all(log.map((commit) => committedText(root, path, commit)))).filter((text) => text !== null);
 }

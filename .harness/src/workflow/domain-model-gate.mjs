@@ -11,7 +11,7 @@ import { LEGACY_TACTICAL_DESIGN_DOCUMENT, TACTICAL_DESIGN_DOCUMENT, TACTICAL_DES
 import { specArtifactPath } from './worktrees.mjs';
 import { bizItems as readBizItems } from './requirements-json.mjs';
 import { recordFormatNotes } from './format-notes.mjs';
-import { committedText, oversizedRows } from './design-row-size.mjs';
+import { committedText, earlierTexts, oversizedRows } from './design-row-size.mjs';
 
 // Section N of an older numbered tactical-design.md was filled by the Nth stage of the flow that then ran; section 7 is decision
 // history. The former `## 3. Domain Service` section now belongs to aggregate-design, which absorbed the domain-service stage.
@@ -290,16 +290,19 @@ function checkContextDesign(requirements, contexts, items = null, notes = []) {
   return errors;
 }
 
-export function checkTacticalDesign({ requirements, tacticalDesign, bizItems = null, notes = [] }) {
+export const checkTacticalDesign = (input) => result(tacticalDesignErrors(input));
+
+// The errors with the section that owns each; `result` turns every section into the one public stage.
+function tacticalDesignErrors({ requirements, tacticalDesign, bizItems = null, notes = [] }) {
   const contexts = readContextDesign(tacticalDesign);
-  if (contexts) return result(checkContextDesign(requirements, contexts, bizItems, notes));
+  if (contexts) return checkContextDesign(requirements, contexts, bizItems, notes);
   const errors = [];
   let owner = stageOfSection(1);
   const fail = (code, message, id) => errors.push({ code, message, ...(id ? { id } : {}), owner_stage: owner });
   const { business, rules } = parseRequirements(requirements, bizItems);
   const parts = sections(tacticalDesign);
   NUMBERED_SECTION_STAGES.forEach((stage, index) => { if (!parts[index + 1]) errors.push({ code: 'SECTION_MISSING', message: `${TACTICAL_DESIGN_DOCUMENT} has no \`## ${index + 1}.\` section; ${stage} must have filled it`, owner_stage: stage }); });
-  if (errors.length) return result(errors);
+  if (errors.length) return errors;
 
   // 1. Every BIZ maps to a model or an external-system marker, and every INV and EX to an owning model.
   const models = new Set(rowsOf(parts[1], '모델', '종류').map((row) => clean(row['모델'])).filter(Boolean));
@@ -379,7 +382,7 @@ export function checkTacticalDesign({ requirements, tacticalDesign, bizItems = n
     const pair = `${clean(row['상류 BC'])} → ${clean(row['하류 BC'])}`;
     if (!boundaryPairs.has(pair)) fail('INTEGRATION_BOUNDARY_MISSING', `${clean(row['INT'])} (${pair}) has no matching context-boundary decision`, clean(row['INT']));
   }
-  return result(errors);
+  return errors;
 }
 
 // The earliest stage comes first: the stage to reopen is the first one a finding names.
@@ -446,11 +449,13 @@ export async function checkWorkspaceTacticalDesign({ root, planSetId, stage = FI
     return result([{ code: 'CONTEXT_DESIGN_FORMAT_MISSING', message: `${TACTICAL_DESIGN_DOCUMENT} must use the Context component template and its marker`, owner_stage: canonicalStageId(WORKTREE_STAGE.DOMAIN_MODEL) }]);
   }
   const notes = [];
-  const { errors } = checkTacticalDesign({ requirements: requirements.text, tacticalDesign: tacticalDesign.text, bizItems: readBizItems(root, planSetId, { markdown: requirements.text }), notes });
+  const errors = tacticalDesignErrors({ requirements: requirements.text, tacticalDesign: tacticalDesign.text, bizItems: readBizItems(root, planSetId, { markdown: requirements.text }), notes });
   recordFormatNotes(root, draftExecutionId, notes.map((item) => ({ ...item, path: tacticalDesign.path })));
   // Without a draft and without a committed text nothing tells which rows are new, so none is judged.
   const before = contexts && (await committedText(root, tacticalDesign.path) ?? (draftExecutionId ? (await planSetDocument(root, planSetId, TACTICAL_DESIGN_DOCUMENT)).text ?? '' : null));
-  if (typeof before === 'string') errors.push(...oversizedRows({ before, text: tacticalDesign.text }));
+  if (typeof before === 'string' && oversizedRows({ before, text: tacticalDesign.text }).length) {
+    errors.push(...oversizedRows({ before, text: tacticalDesign.text, earlier: await earlierTexts(root, tacticalDesign.path) }));
+  }
   const diagrams = stage === WORKTREE_STAGE.AGGREGATE_DESIGN || stage === FINAL_TACTICAL_STAGE ? (contexts || []).filter(needsClassDiagram) : [];
   for (const context of diagrams) {
     const source = await document(classDiagramPath(context.id, 'puml'));
@@ -461,7 +466,8 @@ export async function checkWorkspaceTacticalDesign({ root, planSetId, stage = FI
   if (stage === FINAL_TACTICAL_STAGE) errors.push(...await brokenRelativeLinks({ root, path: tacticalDesign.path, text: tacticalDesign.text }));
   // Cross-document traceability rules run at stage finish only; a section self-check (crossDocument: false) is per-document.
   if (stage === FINAL_TACTICAL_STAGE && crossDocument) errors.push(...checkContextDelivery(await readContextMap(root, draftExecutionId), contexts));
-  return result(stage === FINAL_TACTICAL_STAGE ? errors : errors.filter((error) => error.owner_stage === stage));
+  // A section check shows what this and the earlier sections own; what a later section still has to write is not an error yet.
+  return result(stage === FINAL_TACTICAL_STAGE ? errors : errors.filter((error) => stageOrder(error.owner_stage) <= stageOrder(stage)));
 }
 
 // A relative markdown link `[text](path)` of the design document must name an existing file. URLs, anchors and code are ignored,

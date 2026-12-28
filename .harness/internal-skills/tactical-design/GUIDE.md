@@ -1,5 +1,5 @@
 ---
-model_tier: low_performance
+model_tier: high_performance
 ---
 <!-- 내부 workflow 전용. 사용자 공개 스킬로 등록하지 않는다. -->
 
@@ -146,7 +146,7 @@ ticket 이름, `AS-nn`별 담당 ticket, ticket 순서는 쓰지 않는다. `to-
 3. 검토자가 모두 끝날 때까지 문서를 고치지 않는다.
 4. 열린 지적을 한꺼번에 고친다. 비차단 지적만을 이유로 고치지 않는다. 지적이 틀렸다면 게이트가 알려 준 명령으로 근거를 붙여 한 번 이의를 낸다.
 5. 고쳤으면 자체 점검을 다시 통과시키고, 게이트나 assignment가 알려 준 수만큼 재검토자를 시작한다. 재검토는 바뀐 문장과 열린 지적만 본다. 그 뒤에도 열려 있으면 더 검토하지 않고 게이트 지시대로 반환한다.
-6. `receive`로 제출한다. 거절되면 이 실행 안에서 이름 붙은 것만 고쳐 다시 제출한다. Codex 작업자는 `action_required / REVIEW_REQUIRED`를 반환하지 않으며, 자체 점검 오류를 `failed / EXECUTION_ERROR`로 제출하지 않는다.
+6. `receive`로 제출한다. 거절되면 이 실행 안에서 이름 붙은 것만 고쳐 다시 제출한다. Codex 작업자는 `action_required / REVIEW_REQUIRED`를 반환하지 않으며, 자체 점검 오류를 `failed / EXECUTION_ERROR`로 제출하지 않는다. 다만 사용자가 요청한 변경을 다 끝내지 못했으면 끝낸 척하지 않는다. `result.request_items`에 `not_done`과 이유를 적어 `failed / EXECUTION_ERROR`로 제출하면 받아들인다.
 
 - 규칙 충돌은 요구사항이 기준이다. 그 규칙을 말하는 모든 곳(규칙 책임 표, 모델·메서드 설명, AS 호출 순서, 포트 계약, id를 적지 않은 설명 포함)을 같은 내용으로 맞춘다.
 - 발견이나 reopen 피드백을 고칠 때는 영향받는 칸·행을 다시 써서 현재 계약을 가장 적은 말로 적는다. 고침으로 낡은 문장은 지우고, 고침을 설명하는 문장을 덧붙이지 않는다.
