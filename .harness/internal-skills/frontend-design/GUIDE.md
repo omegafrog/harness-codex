@@ -19,7 +19,7 @@ model_tier: high_performance
 - 범위 추가 금지: 모든 화면은 BIZ/INV/EX/AC와 `AS-xx`에 추적되어야 한다. 범위 질문도 하지 않는다. 요구를 덮을 use case가 없으면 `owner_stage: tactical-design`의 `blocked/DEPENDENCY_INCOMPLETE`를 반환한다.
 - `docs/implementation/<plan-set-id>/ui.md`에 [템플릿](references/ui-template.md)의 `| 화면 | AS | 필요 응답 필드 | 근거 |` 표를 쓴다. 기기 지정이 없으면 데스크톱 웹만 대상으로 한다. 기존 `ui-handoff.md`는 수정하지 않는다.
 - 정해진 스타일과 기존 `DESIGN.md`는 유지한다. 정해진 스타일이 없을 때만 스타일을 묻는다.
-- Update mode: feedback에 `Update mode`가 있으면 바뀐 ID의 화면만 고친다. 스타일과 영향 없는 절은 byte 단위로 그대로 두고 스타일 질문을 하지 않는다. 갱신한 브리프 전체를 다시 제출한다.
+- Update mode: feedback에 `Update mode`가 있으면 바뀐 ID의 화면만 고친다. 바뀐 내용은 그 화면의 절 안에서 고치고 더는 맞지 않는 문장은 지운다. 갱신을 설명하는 절을 새로 만들지 않는다. 스타일과 영향 없는 절은 그대로 두고 스타일 질문을 하지 않는다. 고친 브리프 전체를 다시 제출한다.
 - 바뀐 항목 목록: feedback이 `design-changes.json`을 주면 먼저 읽는다. 항목마다 그 문장 때문에 사용자가 화면에서 보거나 하는 것을 브리프에 쓰고, 그 브리프 문장을 `brief_quote`에 그대로 옮긴다. 화면에 영향이 없으면 `reason`에 이유를 쓴다. 이전 브리프에 이미 있던 문장으로 답할 때는 그 문장이 바뀐 내용을 어떻게 담는지도 `reason`에 쓴다. `ui.md`의 응답 필드 이름만 옮기지 말고 화면에 보이는 모습으로 쓴다. `AS-xx` 항목은 적힌 줄을 `tactical-design.md`에서 읽고, 화면에 영향이 있으면 `ui.md` 행도 함께 고친다. 문장이 말하는 값·조건·상태를 빠뜨리지 않는다. 목록과 답은 브리프에 옮기지 않는다. 제출할 때 실행기가 모든 항목을 확인한다.
 
 ## Scope
@@ -148,6 +148,12 @@ model_tier: high_performance
 - Acceptance scenarios
 - 화면마다 적용되는 `frontend-visual-review/references/criteria.md`의 criteria id(해당 없으면 n/a와 이유)와, acceptance criteria로서의 검토 데이터(긴 텍스트, 행 수, 빈 값/오류/느린 응답)
 - UI copy inventory and microcopy budget
+
+`frontend-design-brief`의 브리프는 공통 절과 화면별 절로 나눈다.
+
+- 목표, 스타일, 공통 배치·구성 규칙, 접근성처럼 여러 화면에 똑같이 적용되는 내용은 공통 절에 한 번만 쓴다.
+- `ui.md` 표의 화면마다 `### 화면: <ui.md의 화면 이름 그대로>` 절을 정확히 하나 둔다. 그 화면의 배치, 보여 주는 값, 조작, 상태와 오류, 인수 시나리오는 모두 이 절에 쓴다. 다른 절에서 되풀이하지 않는다.
+- 제출할 때 실행기가 화면마다 절이 하나인지, 갱신이면 새 공통 절이 생기거나 변경과 관련 없는 화면의 절이 바뀌지 않았는지 확인한다. 화면별 절이 없는 이전 형식의 브리프를 갱신할 때는 그 형식을 유지한다.
 
 ### Default anti-patterns
 

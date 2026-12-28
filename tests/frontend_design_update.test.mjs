@@ -11,7 +11,9 @@ const HEAD = '| 화면 | AS | 필요 응답 필드 | 근거 |\n|---|---|---|---|
 const REQ = '# R\n\n- **AC-01** 결과를 본다.\n- **AC-02** 실험을 비교한다.\n';
 const TD = '# D\n\n| AS-01 | show results |\n| AS-02 | compare |\n';
 const UI = `${HEAD}| 결과 | AS-01 | \`status\` | AC-01 |\n| 실험 | AS-02 | \`passRate\` | AC-02 |\n`;
-const OLD_BRIEF = '결과 화면은 실행 상태를 보여 준다.\n실험 화면은 통과 비율을 비교한다.\n';
+const OLD_BRIEF = '# 브리프\n\n## 목표\n관리자가 평가를 본다.\n\n### 화면: 결과\n결과 화면은 실행 상태를 보여 준다.\n\n### 화면: 실험\n실험 화면은 통과 비율을 비교한다.\n';
+// An update writes into the section of the screen it concerns.
+const within = (brief, screen, text) => brief.replace(`### 화면: ${screen}\n`, `### 화면: ${screen}\n${text}\n`);
 const submission = (content) => ({ status: 'completed', code: 'OK', result: { artifact_contents: content ? [{ name: 'frontend-design.md', kind: 'frontend_design_brief', content }] : [] } });
 
 async function project(t) {
@@ -86,7 +88,7 @@ test('a brief is sent back until every change is quoted from it or explained, an
   assert.equal(p.submit('d1', OLD_BRIEF), null);
   await p.design('d1', OLD_BRIEF);
   const first = completed('d1', '2026-01-01T00:00:00Z');
-  assert.equal(p.start('same', first), null);
+  assert.match(p.start('same', first), /No source of the design changed since d1/);
 
   await p.docs({ req: REQ.replace('결과를 본다.', '결과를 본다. 원본 청크 내용과 순위를 본다.') });
   assert.match(p.start('d2', first), /Screens: 결과\./);
@@ -99,7 +101,7 @@ test('a brief is sent back until every change is quoted from it or explained, an
   // The rejected design is not a baseline: the same change is still owed by the next one.
   await p.design('d2', OLD_BRIEF, 'x');
   assert.match(p.start('d3', completed('d2', '2026-01-02T00:00:00Z', [first])), /since d1/);
-  const brief = `${OLD_BRIEF}결과 화면은 청크 원문과 순위를 단계별로 보여 준다.\n`;
+  const brief = within(OLD_BRIEF, '결과', '결과 화면은 청크 원문과 순위를 단계별로 보여 준다.');
   // Dropping entries from the file does not drop them from the check.
   await writeFile(join(p.root, '.io/runtime/executions/d3/design-changes.json'), JSON.stringify({ entries: [] }));
   assert.equal(p.submit('d3', brief).problems.length, 1);
@@ -110,7 +112,7 @@ test('a brief is sent back until every change is quoted from it or explained, an
   await p.put('.io/runtime/executions/d3/artifacts/frontend-design.md', brief);
   assert.equal(p.submit('d3', brief), null);
   await p.design('d3', brief, 'x');
-  assert.equal(p.start('d4', completed('d3', '2026-01-03T00:00:00Z', [first])), null);
+  assert.match(p.start('d4', completed('d3', '2026-01-03T00:00:00Z', [first])), /No source of the design changed since d3/);
 });
 
 test('the worker edits its own copy, and a checked brief whose recording failed is taken over with its answers', async (t) => {
@@ -122,7 +124,7 @@ test('the worker edits its own copy, and a checked brief whose recording failed 
   const draft = (id) => readFile(join(p.root, `.io/runtime/executions/${id}/design-brief-draft.md`), 'utf8');
   p.start('d2', first);
   assert.equal(await draft('d2'), OLD_BRIEF);
-  const brief = `${OLD_BRIEF}결과 화면은 청크 원문과 순위를 보여 준다.\n`;
+  const brief = within(OLD_BRIEF, '결과', '결과 화면은 청크 원문과 순위를 보여 준다.');
   await p.fill('d2', () => ({ brief_quote: '청크 원문과 순위를 보여 준다' }));
   assert.equal(p.submit('d2', brief), null);
   await p.put('.io/runtime/executions/d2/output.json', JSON.stringify(submission(brief)));
@@ -183,4 +185,41 @@ test('an accepted design is not reopened to use Impeccable; only a later change 
   const note = p.start('d2', first);
   assert.match(note, /Screens: 결과\./);
   assert.doesNotMatch(note, /every screen/);
+});
+
+test('a brief has one section per screen, and an update changes only the sections its changes concern', async (t) => {
+  const p = await project(t);
+  await p.docs();
+  p.start('d1', null);
+  assert.match(p.submit('d1', '결과 화면은 실행 상태를 보여 준다.').problems.join('\n'), /0 sections titled "화면: 결과"[\s\S]*0 sections titled "화면: 실험"/);
+  assert.match(p.submit('d1', `${OLD_BRIEF}\n### 화면: 결과\n또 다른 설명\n\n### 화면: 없는 화면\nx\n`).problems.join('\n'), /2 sections titled "화면: 결과"[\s\S]*없는 화면" names no screen/);
+  assert.equal(p.submit('d1', OLD_BRIEF), null);
+  await p.design('d1', OLD_BRIEF);
+  const first = completed('d1', '2026-01-01T00:00:00Z');
+  await p.docs({ req: REQ.replace('결과를 본다.', '결과를 본다. 순위를 본다.') });
+  p.start('d2', first);
+  const ranked = within(OLD_BRIEF, '결과', '결과 화면은 순위를 보여 준다.');
+  await p.fill('d2', () => ({ brief_quote: '결과 화면은 순위를 보여 준다' }));
+  assert.match(p.submit('d2', `${ranked}\n## 갱신 범위\n순위를 추가했다.\n`).problems.join('\n'), /adds no section of its own \("갱신 범위"\)/);
+  const both = within(ranked, '실험', '실험 화면도 바꿨다.');
+  assert.match(p.submit('d2', both).problems.join('\n'), /"화면: 실험" changed, but no listed change/);
+  const path = join(p.root, '.io/runtime/executions/d2/design-changes.json');
+  const declared = await p.list('d2');
+  await writeFile(path, JSON.stringify({ ...declared, other_screens: [{ screen: '실험', reason: '피드백이 요청했다.' }] }));
+  assert.equal(p.submit('d2', both), null);
+  await writeFile(path, JSON.stringify(declared));
+  assert.equal(p.submit('d2', ranked), null);
+});
+
+test('a brief written before the per-screen layout can still be updated in its own shape', async (t) => {
+  const p = await project(t);
+  await p.docs();
+  const legacy = '# 브리프\n\n결과 화면은 실행 상태를 보여 준다.\n';
+  p.start('d1', null); p.submit('d1', OLD_BRIEF); await p.design('d1', legacy);
+  await p.docs({ req: REQ.replace('결과를 본다.', '결과를 본다. 순위를 본다.') });
+  const note = p.start('d2', completed('d1', '2026-01-01T00:00:00Z'));
+  assert.match(note, /never add a section about the update/);
+  assert.doesNotMatch(note, /one section per screen/);
+  await p.fill('d2', () => ({ brief_quote: '결과 화면은 순위도 보여 준다' }));
+  assert.equal(p.submit('d2', `${legacy}결과 화면은 순위도 보여 준다.\n`), null);
 });

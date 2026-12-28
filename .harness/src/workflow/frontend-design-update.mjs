@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { hasScreenSections, sectionProblems } from './brief-sections.mjs';
 import { IMPECCABLE_USE, impeccableProblems } from './impeccable-use.mjs';
 import { requirementItems } from './requirements-id-diff.mjs';
 import { segmentsOf } from './review-ledger.mjs';
@@ -122,7 +123,7 @@ export function prepareDesignUpdate({ root, planSetId, executionId, entry }) {
   const newest = finishedDesigns(root, entry)[0];
   const previous = base && { execution_id: base.execution_id, ui: base.texts.ui, brief: base.brief };
   writeJson(join(directory, BASE), { accepted: false, prepared_at: new Date().toISOString(), texts, entries: structuredClone(entries), previous, latest_brief: newest?.brief ?? null });
-  if (!entries.length && !newIds.length) return null;
+  if (!base) return null;
   const path = join(directory, LIST), draft = join(directory, DRAFT);
   // The worker edits a copy: the brief of a finished execution is a recorded result and must not change.
   const carried = unrecordedDesign(root, entry);
@@ -131,9 +132,12 @@ export function prepareDesignUpdate({ root, planSetId, executionId, entry }) {
   const answers = new Map((carried?.entries || []).map((item) => [key(item), item]));
   for (const item of entries) { const answer = answers.get(key(item)); if (answer) Object.assign(item, { brief_quote: String(answer.brief_quote ?? ''), reason: String(answer.reason ?? '') }); }
   const open = entries.filter((item) => !item.brief_quote && !item.reason).length;
-  writeJson(path, { changed_since: base.execution_id, new_ids: newIds, entries });
+  writeJson(path, { changed_since: base.execution_id, new_ids: newIds, entries, other_screens: [] });
   const screens = [...new Set(entries.flatMap((item) => item.screens))];
-  return `Changes the design must cover: ${path} lists ${entries.length} change(s)${open < entries.length ? `, ${entries.length - open} already answered (recheck only those whose quoted text you change)` : ''} since ${base.execution_id}, the last design that covered all its sources${newest.attempt.execution_id !== base.execution_id ? ` (the later ${newest.attempt.execution_id} did not prove that it did)` : ''}. ${screens.length ? `Screens: ${screens.join(', ')}. ` : ''}This list, not any id list above, decides what to revisit. ${carried ? `The draft and ${entries.length - open} answer(s) come from ${carried.execution_id}, which passed this check but could not be recorded: read the draft once against the list, correct only what is wrong or open, and submit it. ` : 'Read it first. '}Edit only ${draft}, a copy of the latest brief, never a file of another execution; leave the text that no change touches as it is, and submit its whole text as artifact_contents with artifacts empty. Phase 0 applies to an update too: use Impeccable before you edit and record its decisions in ${join(directory, IMPECCABLE_USE)}, as the guide says. For each ${carried ? 'open ' : ''}entry put into the brief what the user sees or does because of that sentence, then fill the entry: brief_quote = the exact brief text that states it, or, when the sentence changes nothing on screen, reason = why. Keep every value, condition and state the sentence names. Quoting text the previous brief already had also needs a reason. Never copy the list or its answers into the brief.${newIds.length ? ' new_ids have no screen yet: add one to ui.md only where a user needs it.' : ''} Harness checks every entry when you submit.`;
+  const place = `Change the sentences where they stand and delete those that are no longer true; never add a section about the update.${hasScreenSections(readText(draft)) ? ` Keep one section per screen. Sections of screens no change concerns stay as they are; when the feedback asks for another screen, add {"screen": "<name>", "reason": "<why>"} to other_screens in ${path}.` : ''}`;
+  const copy = `Edit only ${draft}, a copy of the latest brief, never a file of another execution; leave the text that no change touches as it is, and submit its whole text as artifact_contents with artifacts empty. ${place} Phase 0 applies to an update too: use Impeccable before you edit and record its decisions in ${join(directory, IMPECCABLE_USE)}, as the guide says.`;
+  if (!entries.length && !newIds.length) return `No source of the design changed since ${base.execution_id}; do only what the feedback asks. ${copy}`;
+  return `Changes the design must cover: ${path} lists ${entries.length} change(s)${open < entries.length ? `, ${entries.length - open} already answered (recheck only those whose quoted text you change)` : ''} since ${base.execution_id}, the last design that covered all its sources${newest.attempt.execution_id !== base.execution_id ? ` (the later ${newest.attempt.execution_id} did not prove that it did)` : ''}. ${screens.length ? `Screens: ${screens.join(', ')}. ` : ''}This list, not any id list above, decides what to revisit. ${carried ? `The draft and ${entries.length - open} answer(s) come from ${carried.execution_id}, which passed this check but could not be recorded: read the draft once against the list, correct only what is wrong or open, and submit it. ` : 'Read it first. '}${copy} For each ${carried ? 'open ' : ''}entry put into the brief what the user sees or does because of that sentence, then fill the entry: brief_quote = the exact brief text that states it, or, when the sentence changes nothing on screen, reason = why. Keep every value, condition and state the sentence names. Quoting text the previous brief already had also needs a reason. Never copy the list or its answers into the brief.${newIds.length ? ' new_ids have no screen yet: add one to ui.md only where a user needs it.' : ''} Harness checks every entry when you submit.`;
 }
 
 // At submission: null when acceptable, otherwise what the same worker must complete.
@@ -174,10 +178,21 @@ export function designUpdateRejection({ root, planSetId, executionId, raw }) {
     }));
   }
   const listed = problems.length;
+  // Briefs older than the per-screen layout keep their shape; a new brief and every update of a sectioned one are held to it.
+  const latest = stored.latest_brief ? readText(stored.latest_brief) : '';
+  const rows = screenRows(texts.ui);
+  if (stored.prepared_at && rows.size && (!latest || hasScreenSections(latest))) {
+    const list = readJson(path), oldRows = screenRows(stored.previous?.ui ?? '');
+    const affected = [...(list?.entries || []).flatMap((item) => item.screens || []),
+      ...[...rows].filter(([name, cells]) => JSON.stringify(cells) !== JSON.stringify(oldRows.get(name))).map(([name]) => name),
+      ...(Array.isArray(list?.other_screens) ? list.other_screens : []).filter((item) => flat(item?.reason)).map((item) => item.screen)];
+    problems.push(...sectionProblems({ brief: content, previous: latest || null, screens: [...rows.keys()], affected }));
+  }
+  const placed = problems.length;
   // An execution started before this check has no start time and is not asked for proof.
-  if (stored.prepared_at) problems.push(...impeccableProblems({ root, directory, content, previousBrief: stored.latest_brief ? readText(stored.latest_brief) : '', since: stored.prepared_at }));
+  if (stored.prepared_at) problems.push(...impeccableProblems({ root, directory, content, previousBrief: latest, since: stored.prepared_at }));
   if (problems.length) {
-    const steps = [listed ? `Complete ${path} (${listed} open)` : '', problems.length > listed ? `use Impeccable as Phase 0 of the guide says and record it in ${join(directory, IMPECCABLE_USE)}` : ''].filter(Boolean).join('; ');
+    const steps = [listed ? `Complete ${path} (${listed} open)` : '', placed > listed ? 'put every statement into the one section of its screen' : '', problems.length > placed ? `use Impeccable as Phase 0 of the guide says and record it in ${join(directory, IMPECCABLE_USE)}` : ''].filter(Boolean).join('; ');
     return { path, problems, instruction: `${steps[0].toUpperCase()}${steps.slice(1)}. Fix everything together with the brief in one batch, then submit the whole brief again.` };
   }
   // The specs as they were read at launch, ui.md as this design leaves it: the starting point of the next comparison.
