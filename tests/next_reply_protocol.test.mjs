@@ -1148,11 +1148,12 @@ test('an update of the frontend design is sent back to the same worker until its
     const run = spawnSync(process.execPath, ['.harness/scripts/harness-native-stage.mjs', 'receive', '--execution-id', id, '--agent-id', agent], { cwd: workspace, encoding: 'utf8', input });
     return JSON.parse(run.stdout || run.stderr);
   };
-  const titled = '### 화면: 검색\n검색 화면은 제목을 보여 준다.', listed = '\n\n### 화면: 목록\n목록 화면은 이름을 보여 준다.\n';
+  const titled = '### 화면: 검색\n검색 화면은 제목을 보여 준다. 검색 입력을 맨 위에 둔다. 제목이 앞선다. 결과가 없으면 표 자리에 알린다.', listed = '\n\n### 화면: 목록\n목록 화면은 이름을 보여 준다. 이름 열을 처음에 둔다. 이름을 굵게 쓴다. 실패하면 행을 남긴다.\n';
   // The proof a designer leaves when it used Impeccable; the wrapper itself writes the log line.
+  const SCREEN_QUOTES = { 검색: { layout: '검색 입력을 맨 위에 둔다.', emphasis: '제목이 앞선다.', states: '결과가 없으면 표 자리에 알린다.' }, 목록: { layout: '이름 열을 처음에 둔다.', emphasis: '이름을 굵게 쓴다.', states: '실패하면 행을 남긴다.' } };
   const useImpeccable = async (id, quote) => {
     const rule = async (playbook) => ({ playbook, rule_quote: (await readFile(join(workspace, '.harness/internal-skills/frontend-design/vendor/impeccable/reference', playbook), 'utf8')).split('\n').find((line) => line.length > 60 && !line.startsWith('#')).trim(), brief_quote: quote, reason: 'kept' });
-    await writeFile(join(workspace, '.io/runtime/executions', id, 'impeccable-use.json'), JSON.stringify({ decisions: [await rule('shape.md'), await rule('mode-operate.md')] }));
+    await writeFile(join(workspace, '.io/runtime/executions', id, 'impeccable-use.json'), JSON.stringify({ decisions: [await rule('shape.md'), await rule('mode-operate.md'), ...(await Promise.all(Object.entries(SCREEN_QUOTES).flatMap(([screen, quotes]) => Object.entries(quotes).map(async ([aspect, text]) => ({ ...(await rule('mode-operate.md')), screen, aspect, brief_quote: text, reason: `${text} ${screen}` })))))] }));
     await writeFile(join(workspace, '.io/runtime/impeccable-runs.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), verb: 'context', status: 0 })}\n`, { flag: 'a' });
   };
   const first = nextSpawn(workspace, 'frontend-design-brief');

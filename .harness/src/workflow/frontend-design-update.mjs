@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { hasScreenSections, sectionProblems } from './brief-sections.mjs';
-import { IMPECCABLE_USE, impeccableProblems } from './impeccable-use.mjs';
+import { briefSections, hasScreenSections, sectionProblems } from './brief-sections.mjs';
+import { IMPECCABLE_USE, impeccableProblems, screenSlots } from './impeccable-use.mjs';
 import { requirementItems } from './requirements-id-diff.mjs';
 import { segmentsOf } from './review-ledger.mjs';
 import { stageExecutionPaths } from './session-output.mjs';
@@ -132,7 +132,8 @@ function prepareFreshDesign({ root, directory, texts, entry }) {
   const path = join(directory, LIST);
   writeJson(join(directory, BASE), { accepted: false, fresh: true, prepared_at: new Date().toISOString(), texts, entries, previous: { execution_id: null, ui: '', brief: null }, latest_brief: null });
   writeJson(path, { changed_since: null, new_ids: [], entries, other_screens: [] });
-  return `The user asked for a new brief: write it from scratch in the per-screen form of the guide, from requirements.md, tactical-design.md, ui.md and the existing frontend. This overrides any instruction above to update or keep an earlier brief. ${latest ? `Take from the earlier brief (${latest.brief}) only the visual style the user already chose and where that choice was made; do not ask about style again, copy no other text, and never edit that file. ` : ''}Phase 0 applies: use Impeccable before you write and record its decisions in ${join(directory, IMPECCABLE_USE)}. ${path} lists the ${entries.length} statement(s) of ui.md the brief must cover: after writing, fill each entry with brief_quote = the exact brief text that covers it, or, when nothing of it is visible, reason = why. Keep every value, condition and state a statement names, and do not copy the list into the brief. Submit the whole text as artifact_contents with artifacts empty.`;
+  writeJson(join(directory, IMPECCABLE_USE), { decisions: screenSlots([...screenRows(texts.ui).keys()]) });
+  return `The user asked for a new brief: write it from scratch in the per-screen form of the guide, from requirements.md, tactical-design.md, ui.md and the existing frontend. This overrides any instruction above to update or keep an earlier brief. ${latest ? `Take from the earlier brief (${latest.brief}) only the visual style the user already chose and where that choice was made; do not ask about style again, copy no other text, and never edit that file. ` : ''}Phase 0 applies: use Impeccable before you write. ${join(directory, IMPECCABLE_USE)} holds one slot per screen for layout, emphasis and states: settle those decisions with the playbooks first, screen by screen, then write each section from them, and fill every slot. ${path} lists the ${entries.length} statement(s) of ui.md the brief must cover: after writing, fill each entry with brief_quote = the exact brief text that covers it, or, when nothing of it is visible, reason = why. Keep every value, condition and state a statement names, and do not copy the list into the brief. Submit the whole text as artifact_contents with artifacts empty.`;
 }
 
 // At launch: stores what the design is made from and lists the changes. Returns the text for the worker, or null.
@@ -212,7 +213,10 @@ export function designUpdateRejection({ root, planSetId, executionId, raw }) {
   }
   const placed = problems.length;
   // An execution started before this check has no start time and is not asked for proof.
-  if (stored.prepared_at) problems.push(...impeccableProblems({ root, directory, content, previousBrief: latest, since: stored.prepared_at }));
+  const old = new Map(briefSections(latest).screens.map((item) => [item.name, item.text]));
+  const sections = latest && !old.size ? [] : briefSections(content).screens.filter((item) => old.get(item.name) !== item.text).map((item) => ({ ...item, isNew: !old.has(item.name) }));
+  const required = (readJson(path)?.entries || []).map((item) => item.brief_quote);
+  if (stored.prepared_at) problems.push(...impeccableProblems({ root, directory, content, previousBrief: latest, since: stored.prepared_at, sections, required }));
   if (problems.length) {
     const steps = [listed ? `Complete ${path} (${listed} open)` : '', placed > listed ? 'put every statement into the one section of its screen' : '', problems.length > placed ? `use Impeccable as Phase 0 of the guide says and record it in ${join(directory, IMPECCABLE_USE)}` : ''].filter(Boolean).join('; ');
     return { path, problems, instruction: `${steps[0].toUpperCase()}${steps.slice(1)}. Fix everything together with the brief in one batch, then submit the whole brief again.` };

@@ -66,13 +66,21 @@ model_tier: high_performance
 2. 시각 시스템은 있는데 DESIGN.md가 없으면 `document.md`의 scan 절차로 기록한다.
 3. 기존 시각 세계 안의 작업은 `shape.md`, 새롭거나 교체하는 시각 세계(사용자 요청 시에만)는 `new-work.md`를 따른다. 화면에서 mode를 고르고 해당 `mode-persuade.md`/`mode-operate.md`/`mode-read.md`를 읽는다(experience는 `new-work.md`의 안내를 따른다).
 
-4. `frontend-design-brief`에서는 신규·갱신 모두, 브리프를 쓰기 전에 `vendor/impeccable/SKILL.md`, 위에서 고른 작업 playbook(`shape.md` 또는 `new-work.md`)과 mode playbook을 읽는다. 화면 결정에 실제로 적용한 규칙을 실행 폴더의 `impeccable-use.json`(`.io/runtime/executions/<execution_id>/impeccable-use.json`)에 적는다. 작업 playbook과 mode playbook에서 각각 하나 이상 적는다.
+4. `frontend-design-brief`에서는 신규·갱신 모두, 브리프를 쓰기 전에 `vendor/impeccable/SKILL.md`, 위에서 고른 작업 playbook(`shape.md` 또는 `new-work.md`)과 mode playbook을 읽는다. 화면 결정에 실제로 적용한 규칙을 실행 폴더의 `impeccable-use.json`(`.io/runtime/executions/<execution_id>/impeccable-use.json`)에 적는다. 작업 playbook과 mode playbook에서 각각 하나 이상 적는다. 배치는 `layout.md`, 상태는 `harden.md`도 읽고 정한다.
 
    ```json
-   {"decisions":[{"playbook":"mode-operate.md","rule_quote":"playbook 원문 그대로","brief_quote":"그 규칙으로 정한 브리프 문장 그대로","reason":""}]}
+   {"decisions":[{"screen":"ui.md의 화면 이름","aspect":"layout","playbook":"mode-operate.md","rule_quote":"playbook 원문 그대로","brief_quote":"그 규칙으로 정한 브리프 문장 그대로","reason":"이 화면의 작업·자료 때문에 그렇게 정한 이유"}]}
    ```
 
-   이전 브리프에 이미 있던 문장이면 규칙을 적용해도 그대로 두는 이유를 `reason`에 쓴다. 제출할 때 실행기가 `context` 실행 기록과 두 인용문이 실제로 있는지 확인한다. 이 기록은 브리프에 옮기지 않는다.
+   새로 쓰는 화면 절마다 아래 세 가지를 먼저 정하고, 그 결정으로 절을 쓴다. 다 쓴 브리프에 규칙을 나중에 끼워 맞추지 않는다.
+
+   - `layout`: 사용자가 읽고 일하는 순서, 함께 묶을 것과 떼어 놓을 것, 목록이면 열의 순서와 기본 정렬, 좁은 창에서 바뀌는 구조
+   - `emphasis`: 이 화면에서 가장 먼저 보일 값이나 조작 하나, 뒤로 물리거나 접어 둘 것
+   - `states`: 이 화면에서 실제로 생기는 상태마다 무엇이 어느 자리에서 어떻게 바뀌고 무엇이 남는지
+
+   `brief_quote`는 그 화면의 절 안에 있는 문장이어야 한다. `ui.md`가 요구하는 값을 옮긴 문장은 결정이 아니므로 `design-changes.json`의 답으로 쓴 문장과 따로 쓴다. 여러 화면에 똑같은 문장이나 이유를 쓰지 않는다. 똑같이 적용할 규칙은 공통 절에 둔다. 요구에 없는 기능을 만들지 않는다. 갱신에서는 고친 화면 절마다 하나 이상 적는다. 화면별 절이 없는 이전 형식의 브리프에는 `screen`과 `aspect`를 쓰지 않는다.
+
+   반려된 `rule_quote`를 고칠 때는 인용문만 바꾸지 말고 그 규칙이 정말 그 결정으로 이어지는지 다시 보고, 아니면 브리프 문장을 고친다. 이전 브리프에 이미 있던 문장이면 규칙을 적용해도 그대로 두는 이유를 `reason`에 쓴다. 제출할 때 실행기가 `context` 실행 기록과 두 인용문이 실제로 있는지 확인한다. 이 기록은 브리프에 옮기지 않는다.
 
 결정은 별도 shape 문서가 아니라 아래 Phase 3 brief에 담는다. 이 단계에서 PRODUCT.md나 DESIGN.md를 만들었으면 `completed` 결과의 `commit_request`에 그 파일만 담는다.
 
