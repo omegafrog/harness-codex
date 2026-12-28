@@ -65,6 +65,14 @@ model_tier: low_performance
 2. 시각 시스템은 있는데 DESIGN.md가 없으면 `document.md`의 scan 절차로 기록한다.
 3. 기존 시각 세계 안의 작업은 `shape.md`, 새롭거나 교체하는 시각 세계(사용자 요청 시에만)는 `new-work.md`를 따른다. 화면에서 mode를 고르고 해당 `mode-persuade.md`/`mode-operate.md`/`mode-read.md`를 읽는다(experience는 `new-work.md`의 안내를 따른다).
 
+4. `frontend-design-brief`에서는 신규·갱신 모두, 브리프를 쓰기 전에 `vendor/impeccable/SKILL.md`, 위에서 고른 작업 playbook(`shape.md` 또는 `new-work.md`)과 mode playbook을 읽는다. 화면 결정에 실제로 적용한 규칙을 실행 폴더의 `impeccable-use.json`(`.io/runtime/executions/<execution_id>/impeccable-use.json`)에 적는다. 작업 playbook과 mode playbook에서 각각 하나 이상 적는다.
+
+   ```json
+   {"decisions":[{"playbook":"mode-operate.md","rule_quote":"playbook 원문 그대로","brief_quote":"그 규칙으로 정한 브리프 문장 그대로","reason":""}]}
+   ```
+
+   이전 브리프에 이미 있던 문장이면 규칙을 적용해도 그대로 두는 이유를 `reason`에 쓴다. 제출할 때 실행기가 `context` 실행 기록과 두 인용문이 실제로 있는지 확인한다. 이 기록은 브리프에 옮기지 않는다.
+
 결정은 별도 shape 문서가 아니라 아래 Phase 3 brief에 담는다. 이 단계에서 PRODUCT.md나 DESIGN.md를 만들었으면 `completed` 결과의 `commit_request`에 그 파일만 담는다.
 
 ## Phase 1 — Current UI inventory

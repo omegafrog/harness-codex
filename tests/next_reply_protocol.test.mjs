@@ -1148,8 +1148,16 @@ test('an update of the frontend design is sent back to the same worker until its
     const run = spawnSync(process.execPath, ['.harness/scripts/harness-native-stage.mjs', 'receive', '--execution-id', id, '--agent-id', agent], { cwd: workspace, encoding: 'utf8', input });
     return JSON.parse(run.stdout || run.stderr);
   };
+  // The proof a designer leaves when it used Impeccable; the wrapper itself writes the log line.
+  const useImpeccable = async (id, quote) => {
+    const rule = async (playbook) => ({ playbook, rule_quote: (await readFile(join(workspace, '.harness/internal-skills/frontend-design/vendor/impeccable/reference', playbook), 'utf8')).split('\n').find((line) => line.length > 60 && !line.startsWith('#')).trim(), brief_quote: quote, reason: 'kept' });
+    await writeFile(join(workspace, '.io/runtime/executions', id, 'impeccable-use.json'), JSON.stringify({ decisions: [await rule('shape.md'), await rule('mode-operate.md')] }));
+    await writeFile(join(workspace, '.io/runtime/impeccable-runs.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), verb: 'context', status: 0 })}\n`, { flag: 'a' });
+  };
   const first = nextSpawn(workspace, 'frontend-design-brief');
   assert.equal(bindAs(workspace, first.execution_id).status, 0);
+  assert.equal((await receive(first.execution_id, '검색 화면은 제목을 보여 준다.')).gate, 'frontend_design_changes');
+  await useImpeccable(first.execution_id, '검색 화면은 제목을 보여 준다.');
   await flow.put(`docs/implementation/${planSetId}/ui.md`, uiRows('title'));
   assert.equal((await receive(first.execution_id, '검색 화면은 제목을 보여 준다.')).status, 'received');
   flow.invoke(workspace, 'harness-native-stage.mjs', ['finish', '--execution-id', first.execution_id]);
@@ -1167,6 +1175,7 @@ test('an update of the frontend design is sent back to the same worker until its
   assert.deepEqual(list.entries.map((entry) => entry.source), ['AS-01']);
   list.entries[0].brief_quote = '검색 결과마다 순위를 함께 보여 준다.';
   await writeFile(listPath, JSON.stringify(list));
+  await useImpeccable(update.execution_id, '검색 결과마다 순위를 함께 보여 준다.');
   // The worker also saved the same brief to its artifact file and listed it: the result is recorded, not refused.
   const saved = join(workspace, '.io/runtime/executions', update.execution_id, 'artifacts/frontend-design.md');
   await mkdir(join(saved, '..'), { recursive: true });

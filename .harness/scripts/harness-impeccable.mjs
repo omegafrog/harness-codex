@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { recordImpeccableRun } from '../src/workflow/impeccable-use.mjs';
 
 const ALLOWED_VERBS = ['context', 'detect', 'doctor', 'signals', 'surface-brief', 'design-sidecar', 'design-compact', 'build-phase',
   'component-review', 'shot', 'measure', 'first-viewport', 'motion-capture', 'comp-spec', 'comp-diff', 'embed-prompt', 'detect-csp',
@@ -31,4 +32,5 @@ const result = spawnSync(windows ? 'cmd.exe' : 'sh', [...(windows ? ['/d', '/s',
   },
 });
 if (result.error) console.error(`harness-impeccable: ${result.error.message}`);
+recordImpeccableRun(join(dirname(fileURLToPath(import.meta.url)), '../..'), { verb: args[0], status: result.status ?? 1 });
 process.exit(result.status ?? 1);

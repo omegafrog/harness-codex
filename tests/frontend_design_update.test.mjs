@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { appendFileSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -29,8 +30,18 @@ async function project(t) {
   const list = async (id) => JSON.parse(await readFile(listPath(id), 'utf8'));
   const fill = async (id, answer) => { const value = await list(id); value.entries = value.entries.map((entry) => ({ ...entry, ...answer(entry) })); await writeFile(listPath(id), JSON.stringify(value)); };
   const start = (executionId, entry) => prepareDesignUpdate({ root, planSetId: 'p', executionId, entry });
-  const submit = (executionId, content) => designUpdateRejection({ root, planSetId: 'p', executionId, raw: submission(content) });
-  return { root, put, docs, git, design, list, fill, start, submit };
+  const submit = (executionId, content) => { if (content) useImpeccable(root, executionId, '결과 화면은 실행 상태를 보여 준다.'); return bare(executionId, content); };
+  const bare = (executionId, content) => designUpdateRejection({ root, planSetId: 'p', executionId, raw: submission(content) });
+  return { root, put, docs, git, design, list, fill, start, submit, bare };
+}
+const SKILL_REF = '.harness/internal-skills/frontend-design/vendor/impeccable/reference';
+const RULES = Object.fromEntries(['shape.md', 'mode-operate.md'].map((name) => [name, readFileSync(join(SKILL_REF, name), 'utf8').split('\n').find((line) => line.length > 60 && !line.startsWith('#')).trim()]));
+// What a designer that used Impeccable leaves behind: the wrapper's run log and its decisions.
+function useImpeccable(root, id, quote, { run = true, reason = 'r' } = {}) {
+  mkdirSync(join(root, SKILL_REF), { recursive: true });
+  for (const name of Object.keys(RULES)) copyFileSync(join(SKILL_REF, name), join(root, SKILL_REF, name));
+  if (run) appendFileSync(join(root, '.io/runtime/impeccable-runs.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), verb: 'context', status: 0 })}\n`);
+  writeFileSync(join(root, `.io/runtime/executions/${id}/impeccable-use.json`), JSON.stringify({ decisions: Object.entries(RULES).map(([playbook, rule_quote]) => ({ playbook, rule_quote, brief_quote: quote, reason })) }));
 }
 const completed = (id, started, attempts = []) => ({ status: 'completed', execution_id: id, started_at: started, updated_at: started, attempts });
 
@@ -131,4 +142,56 @@ test('a screen row the design itself changes in ui.md must be in the brief too; 
   assert.match(p.submit('d2', OLD_BRIEF).problems[0], /ui\.md: 실험/);
   await p.fill('d2', () => ({ reason: '화면 문구가 그대로다.' }));
   assert.equal(p.submit('d2', OLD_BRIEF), null);
+});
+
+test('a brief needs a context run of this execution and playbook rules that exist, for a new design and an update alike', async (t) => {
+  const p = await project(t);
+  await p.docs();
+  p.start('d1', null);
+  const quote = '결과 화면은 실행 상태를 보여 준다.';
+  assert.match(p.bare('d1', OLD_BRIEF).problems.join('\n'), /Impeccable was not used[\s\S]*impeccable-use\.json is missing/);
+  useImpeccable(p.root, 'd1', quote, { run: false });
+  assert.deepEqual(p.bare('d1', OLD_BRIEF).problems.length, 1);
+  await p.put('.io/runtime/impeccable-runs.jsonl', `${JSON.stringify({ at: '2020-01-01T00:00:00Z', verb: 'context', status: 0 })}\n`);
+  assert.match(p.bare('d1', OLD_BRIEF).problems[0], /was not used/);
+  useImpeccable(p.root, 'd1', '브리프에 없는 문장이다.');
+  assert.match(p.bare('d1', OLD_BRIEF).problems[0], /not text of the submitted brief/);
+  const use = join(p.root, '.io/runtime/executions/d1/impeccable-use.json');
+  await writeFile(use, JSON.stringify({ decisions: [{ playbook: 'mode-operate.md', rule_quote: 'a rule that this playbook never states', brief_quote: quote }, { playbook: '../../x.md', rule_quote: 'x', brief_quote: quote }] }));
+  assert.match(p.bare('d1', OLD_BRIEF).problems.join('\n'), /not text of that playbook[\s\S]*no such playbook[\s\S]*no decision from shape\.md/);
+  useImpeccable(p.root, 'd1', quote);
+  assert.equal(p.bare('d1', OLD_BRIEF), null);
+  await p.design('d1', OLD_BRIEF);
+  await p.docs({ req: REQ.replace('결과를 본다.', '결과를 본다. 순위를 본다.') });
+  p.start('d2', completed('d1', '2026-01-01T00:00:00Z'));
+  await p.fill('d2', () => ({ reason: '이미 보인다.' }));
+  useImpeccable(p.root, 'd2', quote, { reason: '' });
+  assert.match(p.bare('d2', OLD_BRIEF).problems[0], /already in the previous brief/);
+});
+
+test('a checked brief made without Impeccable is reworked once and keeps what it had proven', async (t) => {
+  const p = await project(t);
+  await p.docs();
+  p.start('d1', null); p.submit('d1', OLD_BRIEF); await p.design('d1', OLD_BRIEF);
+  const first = completed('d1', '2026-01-01T00:00:00Z');
+  await p.docs({ req: REQ.replace('결과를 본다.', '결과를 본다. 순위를 본다.') });
+  p.start('d2', first);
+  const brief = `${OLD_BRIEF}결과 화면은 검색 순위를 보여 준다.\n`;
+  await p.fill('d2', () => ({ brief_quote: '검색 순위를 보여 준다' }));
+  assert.equal(p.submit('d2', brief), null);
+  await p.design('d2', brief, 'x');
+  const basePath = '.io/runtime/executions/d2/design-base.json';
+  const { impeccable, ...older } = JSON.parse(await readFile(join(p.root, basePath), 'utf8'));
+  assert.equal(impeccable, true);
+  await p.put(basePath, JSON.stringify(older));
+  const second = completed('d2', '2026-01-02T00:00:00Z', [first]);
+  const owed = (entry) => designUpdateOwed({ root: p.root, planSetId: 'p', entry });
+  assert.equal(owed(second), true);
+  assert.match(p.start('d3', second), /without Impeccable/);
+  assert.equal(await readFile(join(p.root, '.io/runtime/executions/d3/design-brief-draft.md'), 'utf8'), brief);
+  // Losing the proven fact in the rework is caught; keeping it passes, and the rework is not repeated.
+  assert.match(p.submit('d3', OLD_BRIEF).problems[0], /AC-01/);
+  assert.equal(p.submit('d3', brief), null);
+  await p.design('d3', brief, 'x');
+  assert.equal(owed(completed('d3', '2026-01-03T00:00:00Z', [second])), false);
 });
