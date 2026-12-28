@@ -167,22 +167,31 @@ try {
       // Interface mode: one range bundle per reviewer; Harness writes the bundle file and the reviewer reads it completely.
       const range = await import('../../.harness/src/workflow/range-review.mjs');
       const { tacticalContractReviewDocuments, claimReviewShard } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
-      const bundles = await range.writeBundles({ root, executionId, bundles: await range.buildBundles({ documents: await tacticalContractReviewDocuments({ root, planSetId, executionId, mode: 'interface' }) }) });
+      const book = await import('../../.harness/src/workflow/review-ledger.mjs');
+      const documents = await tacticalContractReviewDocuments({ root, planSetId, executionId, mode: 'interface' });
+      const texts = await book.readDocumentTexts(documents);
+      const mismatched = (await import('../../.harness/src/workflow/signature-check.mjs')).signatureMismatches(texts);
       const done = [];
       // A bundle is settled by an earlier result for the same digest or by a valid, completely read stop of this execution; a bundle whose reviewer stopped without one is handed out again.
       const logged = (await readFile(join(session, 'runtime/executions', executionId, 'subagents.jsonl'), 'utf8').catch(() => '')).split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } });
-      const settled = await range.rangeGateState({ root, planSetId, executionId, bundles, events: logged.filter((e) => e.event !== 'RangeCoverage'), coverage: logged.filter((e) => e.agent_type === 'range_review_coverage'), currentSnapshot: record.contract_snapshot });
-      const open = new Set([...settled.missing, ...settled.gaps.map((g) => g.k), ...settled.invalid.map((i) => i.k)]);
+      const reviewEvents = logged.filter((e) => e.event !== 'RangeCoverage'); const coverage = logged.filter((e) => e.agent_type === 'range_review_coverage');
+      const ledger = await book.ensureLedger({ root, planSetId, executionId, criteria: await (await import('../../.harness/src/workflow/review-criteria-digest.mjs')).reviewCriteriaDigest(root), events: reviewEvents, coverage });
+      const recheck = ledger ? await book.settleLedger({ root, planSetId, executionId, ledger, texts, events: reviewEvents, coverage, checkStop: range.checkRangeReview, maxBytes: range.BUNDLE_MAX_BYTES }) : null;
+      const bundles = mismatched.length ? [] : await range.writeBundles({ root, executionId, bundles: recheck ? recheck.bundles : await range.buildBundles({ documents }) });
+      const settled = recheck ? null : await range.rangeGateState({ root, planSetId, executionId, bundles, events: reviewEvents, coverage });
+      const open = new Set(recheck ? recheck.pending : [...settled.missing, ...settled.gaps.map((g) => g.k), ...settled.invalid.map((i) => i.k)]);
       for (const b of bundles) if (!open.has(b.k)) done.push(b.k);
       // claimReviewShard hands shard 1 to anyone when there is at most one: no bundle, or a settled single bundle, is not handed out.
       const claimed = bundles.length ? await claimReviewShard({ session, executionId, snapshot: record.contract_snapshot, agentId: event.agent_id, shardCount: bundles.length, done, second: [], prefer: [] }) : null;
       const shard = claimed !== null && bundles[claimed - 1] && !done.includes(claimed) ? claimed : null;
       if (shard === null) {
         record.denied = true;
-        reviewerContext = `No review bundle is assigned to you, so do not review anything. End immediately and reply exactly ${JSON.stringify({ verdict: 'incomplete', findings: [], reason: 'Every review bundle of the current design already has a reviewer or a recorded result.' })}`;
+        reviewerContext = `No review bundle is assigned to you, so do not review anything. End immediately and reply exactly ${JSON.stringify({ verdict: 'incomplete', findings: [], reason: mismatched.length ? 'Method signatures disagree between the documents; the stage gate lists them and they are fixed before any review.' : 'Nothing in the current design needs another reviewer; finish the stage to see the gate result.' })}`;
       } else {
         const b = bundles[shard - 1];
         Object.assign(record, { range_bundle: b.k, range_bundle_digest: b.digest, range_bundle_path: b.path, range_bundle_lines: b.lines, range_bundle_toc_lines: b.toc_lines, shard, shard_count: bundles.length, review_mode: 'interface' });
+        if (b.recheck) Object.assign(record, { range_recheck: `${executionId}:${ledger.round}`, recheck_ids: b.finding_ids });
+        await book.saveReviewedTexts(root, executionId, record.contract_snapshot, texts);
         reviewerContext = await range.rangeAssignmentText({ root, bundle: b, count: bundles.length });
       }
     } else if (event.agent_type === 'tactical_contract_reviewer' && event.hook_event_name === 'SubagentStart' && input.context?.tactical_contract_review_ledger === true) {
@@ -341,6 +350,7 @@ try {
           const assignment = mod.interfaceSectionAssignment({ planSetId, input, events, executionId, root });
           record.interface_sections = assignment.sections.map((s) => s.section);
           reviewerContext = mod.interfaceSectionAssignmentText(assignment);
+          reviewerContext += `\n${await mod.interfaceFixText({ root, planSetId, executionId, events, draftRoot: input?.context?.document_draft_root || null })}`;
         }
       }
     } catch (error) { record.interface_section_error = String(error?.message || error).slice(0, 300); }

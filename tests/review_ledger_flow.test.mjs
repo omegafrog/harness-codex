@@ -1,0 +1,107 @@
+// The interface review loop through the real subagent hook and the submission gate: review, one fix, recheck, blocked.
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { writeExecutionInput } from '../.harness/src/workflow/execution-input.mjs';
+import { tacticalSubmissionGate } from '../.harness/src/workflow/tactical-submission-gate.mjs';
+
+const HOOK = join(process.cwd(), '.harness/scripts/harness-agent-event.mjs');
+const DESIGN = 'docs/specs/set/tactical-design.md'; const DATA = 'docs/implementation/set/data.md';
+const context = { plan_set_id: 'set', tactical_contract_review_required: true, tactical_contract_review_ledger: true };
+
+async function setup() {
+  const root = mkdtempSync(join(tmpdir(), 'ledger-flow-'));
+  execFileSync('git', ['init', '-q', root]);
+  for (const d of ['docs/specs/set', 'docs/implementation/set']) mkdirSync(join(root, d), { recursive: true });
+  writeFileSync(join(root, 'docs/specs/set/requirements.md'), '# R\n\n- AC-1 order is saved\n');
+  writeFileSync(join(root, DESIGN), '# Design\n\n## BIZ-1\n\n- AS-1 saves the order through the order port\n- AS-2 lists orders\n');
+  writeFileSync(join(root, DATA), '# Data\n\n## Ports\n\n- order port keeps the total for AS-1\n- list port serves AS-2\n');
+  let n = 0;
+  const hook = (executionId, name, agent, type, message) => {
+    const out = spawnSync(process.execPath, [HOOK], { cwd: root, encoding: 'utf8', input: JSON.stringify({ hook_event_name: name, session_id: 's', agent_id: agent, agent_type: type, cwd: root, ...(message ? { last_assistant_message: message } : {}) }),
+      env: { ...process.env, HARNESS_SESSION_DIR: join(root, '.io'), HARNESS_STAGE_EXECUTION_ID: executionId } });
+    assert.equal(out.status, 0, out.stderr);
+    return out.stdout ? JSON.parse(out.stdout) : null;
+  };
+  const f = {
+    root, edit: (path, a, b) => { const t = readFileSync(join(root, path), 'utf8'); assert.ok(t.includes(a)); writeFileSync(join(root, path), t.replace(a, b)); },
+    execution: (id) => writeExecutionInput(root, { execution_id: id, skill: 'interface', context }, 'set'),
+    start: (id, type = 'tactical_contract_reviewer') => { const agent = `a${++n}`; return { agent, text: hook(id, 'SubagentStart', agent, type).hookSpecificOutput.additionalContext }; },
+    stop: (id, agent, reply) => { const out = hook(id, 'SubagentStop', agent, 'tactical_contract_reviewer', JSON.stringify(reply)); assert.notEqual(out?.decision, 'block', out?.reason);
+      // The test has no agent transcript, which is what the hook verifies the reviewer's provenance from.
+      const log = join(root, `.io/runtime/executions/${id}/subagents.jsonl`); writeFileSync(log, readFileSync(log, 'utf8').replaceAll('"provenance_verified":false', '"provenance_verified":true')); },
+    gate: async (id, status = 'completed') => { const input = { skill: 'interface', context }; const raw = status === 'blocked' ? { status, code: 'DEPENDENCY_INCOMPLETE' } : { status, code: 'OK' };
+      for (const phase of status === 'blocked' ? ['early'] : ['early', 'review']) { const r = await tacticalSubmissionGate({ root, session: join(root, '.io'), planSetId: 'set', executionId: id, input, raw, phase }); if (r.rejection) return r.rejection.errors[0]; }
+      return null; },
+    bundle: (id) => readFileSync(join(root, `.io/runtime/executions/${id}/review-bundles/1.md`), 'utf8'),
+  };
+  await f.execution('E1');
+  return f;
+}
+const finding = (owner_stage) => ({ category: 'blocking', owner_stage, summary: 'AS-1 total differs', evidence: `${DATA}:5`, rationale: 'no currency' });
+// Runs the first full review; the finding goes into the first bundle.
+function fullReview(f, id, findings) {
+  for (let i = 0; i < 5; i++) {
+    const { agent, text } = f.start(id);
+    if (/No review bundle/.test(text)) return i;
+    const own = i === 0 ? findings : [];
+    f.stop(id, agent, { verdict: own.length ? 'revise' : 'pass', findings: own });
+  }
+}
+const recheck = (f, id, status, id1 = 'F1') => { const { agent, text } = f.start(id); assert.match(text, /This is a recheck/); f.stop(id, agent, { verdict: status === 'open' ? 'revise' : 'pass', findings: [], answers: [{ id: id1, status, reason: 'r', evidence: `${DATA}:5` }] }); };
+
+test('a correction made before anyone asked the gate gets the findings and only a recheck, then passes', async () => {
+  const f = await setup();
+  try {
+    fullReview(f, 'E1', [finding('tactical-data')]);
+    assert.match(f.start('E1', 'interface_section_writer').text, /F1 \(tactical-data\): AS-1 total differs/);
+    f.edit(DATA, 'keeps the total', 'keeps the total and currency');
+    recheck(f, 'E1', 'resolved');
+    assert.doesNotMatch(f.bundle('E1'), /list port serves/);
+    assert.equal(await f.gate('E1'), null);
+    assert.match(f.start('E1').text, /No review bundle/);
+  } finally { rmSync(f.root, { recursive: true, force: true }); }
+});
+
+test('an unchanged finding starts no reviewer; still open after one fix, even on an uncited line, stops the loop', async () => {
+  const f = await setup();
+  try {
+    fullReview(f, 'E1', [finding('tactical-data')]);
+    assert.match((await f.gate('E1')).message, /section "fix"/);
+    assert.match(f.start('E1').text, /No review bundle/);
+    f.edit(DATA, 'list port serves', 'list port returns pages to');
+    recheck(f, 'E1', 'open');
+    assert.match((await f.gate('E1')).message, /no third round/);
+    assert.match(f.start('E1').text, /No review bundle/);
+    assert.equal(await f.gate('E1', 'blocked'), null);
+  } finally { rmSync(f.root, { recursive: true, force: true }); }
+});
+
+test('an upstream finding returns blocked without a new review; the next execution rechecks after any upstream change', async () => {
+  const f = await setup();
+  try {
+    fullReview(f, 'E1', [finding('tactical-design')]);
+    f.edit(DATA, 'list port serves', 'list port returns pages to');
+    assert.match(f.start('E1').text, /No review bundle/);
+    assert.match((await f.gate('E1')).message, /return blocked|Return blocked/i);
+    assert.equal(await f.gate('E1', 'blocked'), null);
+    await f.execution('E2');
+    f.edit(DESIGN, 'AS-2 lists orders', 'AS-2 lists orders with a page size');
+    recheck(f, 'E2', 'resolved');
+    assert.equal(await f.gate('E2'), null);
+  } finally { rmSync(f.root, { recursive: true, force: true }); }
+});
+
+test('signature mismatches start no reviewer and are handed to the fix writer', async () => {
+  const f = await setup();
+  try {
+    f.edit(DESIGN, '- AS-2 lists orders', '- OrderPort.save(id: OrderId) → Saved');
+    f.edit(DATA, '- list port serves AS-2', '- OrderPort.save(id: OrderId) → Stored');
+    assert.match(f.start('E1').text, /signatures disagree/);
+    assert.match((await f.gate('E1')).message, /OrderPort\.save \(returns\)/);
+    assert.match(f.start('E1', 'interface_section_writer').text, /OrderPort\.save \(returns\)/);
+  } finally { rmSync(f.root, { recursive: true, force: true }); }
+});

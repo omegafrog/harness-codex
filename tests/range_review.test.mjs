@@ -151,7 +151,7 @@ test('read chunks are contiguous and bounded except single long lines', () => {
   });
 });
 
-test('gate: only pass is carried across executions; revise re-reviews once the contract snapshot changed', async () => {
+test('gate: only pass is carried across executions; an unchanged revise bundle keeps its result when the snapshot changes', async () => {
   const root = mkdtempSync(join(tmpdir(), 'rr-root-'));
   writeFileSync(join(root, 'a.md'), 'x\n');
   const bundles = buildBundlesFromText(texts()).slice(0, 2);
@@ -165,7 +165,8 @@ test('gate: only pass is carried across executions; revise re-reviews once the c
   assert.deepEqual(same.missing, []);
   assert.equal(same.blocking.length, 1);
   const changed = await rangeGateState({ root, planSetId: 'q', executionId: 'e', bundles, events, currentSnapshot: 'd' });
-  assert.deepEqual(changed.missing, [bundles[1].k]);
+  assert.deepEqual(changed.missing, []);
+  assert.equal(changed.blocking.length, 1);
   const later = await rangeGateState({ root, planSetId: 'q', executionId: 'e2', bundles, events: [], currentSnapshot: 'd' });
   assert.deepEqual(later.carried, [bundles[0].k]);
   assert.deepEqual(later.missing, [bundles[1].k]);

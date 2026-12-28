@@ -281,26 +281,51 @@ async function rangeReviewGate({ root, planSetId, executionId, draft, implemente
   const range = await import('./range-review.mjs');
   const mode = 'interface';
   const documents = await tacticalContractReviewDocuments({ root, planSetId, executionId, mode });
-  const bundles = await range.buildBundles({ documents });
   const coverage = log.split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }).filter((e) => e.agent_type === 'range_review_coverage');
-  const currentSnapshot = await tacticalContractSnapshot({ root, planSetId, executionId, mode }).catch(() => null);
-  const state = await range.rangeGateState({ root, planSetId, executionId, bundles, events, coverage, currentSnapshot });
+  const book = await import('./review-ledger.mjs');
+  const texts = await book.readDocumentTexts(documents);
+  const { signatureMismatches, signatureMessage } = await import('./signature-check.mjs');
+  const mismatches = signatureMismatches(texts);
+  if (mismatches.length) return fail(signatureMessage(mismatches), 'REVISE');
   const list = (ks) => ks.join(', ');
-  if (state.invalid.length) { const first = state.invalid[0]; return fail(`[review bundle ${first.k}/${bundles.length}] ${first.problem}`, first.reason); }
-  if (state.gaps.length) return { ...fail(`Review bundles ${list(state.gaps.map((g) => g.k))} of ${bundles.length} were not read completely (${state.gaps.map((g) => `bundle ${g.k}: lines ${g.gaps.map(([a, b]) => `${a}-${b}`).join(', ')}`).join('; ')}); start one fresh tactical_contract_reviewer per listed bundle, in parallel.`, 'INCOMPLETE'), unfinished: true };
-  if (state.missing.length) {
-    const none = !events.some((e) => e.event === 'SubagentStop');
-    return { ...fail(`${none ? 'Run a fresh independent tactical_contract_reviewer before completing this stage. ' : ''}Review bundles ${list(state.missing)} of ${bundles.length} have no reviewer for the current design; start one fresh tactical_contract_reviewer per listed bundle, in parallel.`, 'MISSING'), unfinished: true };
+  const unread = (gaps) => gaps.map((g) => `bundle ${g.k}: lines ${g.gaps.map(([a, b]) => `${a}-${b}`).join(', ')}`).join('; ');
+  const criteria = await reviewCriteriaDigest(root);
+  let ledger = await book.ensureLedger({ root, planSetId, executionId, criteria, events, coverage });
+  if (!ledger) {
+    const bundles = await range.buildBundles({ documents });
+    const state = await range.rangeGateState({ root, planSetId, executionId, bundles, events, coverage });
+    if (state.invalid.length) { const first = state.invalid[0]; return fail(`[review bundle ${first.k}/${bundles.length}] ${first.problem}`, first.reason); }
+    if (state.gaps.length) return { ...fail(`Review bundles ${list(state.gaps.map((g) => g.k))} of ${bundles.length} were not read completely (${unread(state.gaps)}); start one fresh tactical_contract_reviewer per listed bundle, in parallel.`, 'INCOMPLETE'), unfinished: true };
+    if (state.missing.length) {
+      const none = !events.some((e) => e.event === 'SubagentStop');
+      return { ...fail(`${none ? 'Run a fresh independent tactical_contract_reviewer before completing this stage. ' : ''}Review bundles ${list(state.missing)} of ${bundles.length} have no reviewer for the current design; start one fresh tactical_contract_reviewer per listed bundle, in parallel.`, 'MISSING'), unfinished: true };
+    }
+    const first = state.reviews.find((r) => r.stop)?.stop ?? null;
+    const snapshot = ownStop?.contract_snapshot ?? first?.contract_snapshot ?? null;
+    if (snapshot) {
+      const { fresh, hashes } = await reviewerFreshness({ root, planSetId, executionId, draft, mode, reviewed: snapshot });
+      if (!fresh && !(implementedState && await onlyImplementationChanges({ root, planSetId, executionId, state: implementedState, reviewed: snapshot, current: hashes }))) return fail('The design or source changed after the independent review; run it again before approval.', 'STALE');
+    }
+    ledger = await book.writeFirstLedger({ root, planSetId, executionId, criteria, texts, state });
   }
-  const snapshot = ownStop?.contract_snapshot ?? state.reviews.find((r) => r.stop)?.stop.contract_snapshot ?? null;
-  if (snapshot) {
-    const { fresh, hashes } = await reviewerFreshness({ root, planSetId, executionId, draft, mode, reviewed: snapshot });
-    if (!fresh && !(implementedState && await onlyImplementationChanges({ root, planSetId, executionId, state: implementedState, reviewed: snapshot, current: hashes }))) return fail('The design or source changed after the independent review; run it again before approval.', 'STALE');
+  const settled = await book.settleLedger({ root, planSetId, executionId, ledger, texts, events, coverage, checkStop: range.checkRangeReview, maxBytes: range.BUNDLE_MAX_BYTES });
+  const { state, bundles } = settled;
+  if (state.action === 'recheck') {
+    if (settled.invalid.length) { const first = settled.invalid[0]; return fail(`[recheck bundle ${first.k}/${bundles.length}] ${first.problem}`, first.reason); }
+    if (settled.gaps.length) return fail(`Recheck bundles were not read completely (${unread(settled.gaps)}); start one fresh tactical_contract_reviewer per listed bundle.`, 'INCOMPLETE');
+    // A recheck is never `unfinished`: a blocked result may leave it to the next execution.
+    return fail(`Changed lines or disputes need a recheck: start ${settled.pending.length || bundles.length} fresh tactical_contract_reviewer (recheck bundles ${list(settled.pending)} of ${bundles.length}). If this stage is returning blocked for an upstream finding, return blocked now without this review.`, 'MISSING');
   }
-  const lastStop = state.reviews.findLast((r) => r.stop)?.stop;
-  if (lastStop) await recordReview({ root, planSetId, executionId, draft, mode, stop: { ...lastStop, result: JSON.stringify(state.review) }, review: state.review }).catch(() => {});
-  if (state.blocking.length) return { ...fail(`Independent review found unresolved implementation contracts: ${JSON.stringify(state.blocking)}`, 'REVISE', state.blocking) };
-  return { ok: true, reason: 'PASS', findings: state.findings.filter((f) => findingCategory(f) === 'nonblocking') };
+  // After completion the reviewed snapshot, source included, must still hold. During the stage the ledger follows the documents
+  // itself, and an execution that needed no reviewer has no snapshot of its own.
+  if (!draft && ownStop?.contract_snapshot) {
+    const { fresh, hashes } = await reviewerFreshness({ root, planSetId, executionId, draft, mode, reviewed: ownStop.contract_snapshot });
+    if (!fresh && !(implementedState && await onlyImplementationChanges({ root, planSetId, executionId, state: implementedState, reviewed: ownStop.contract_snapshot, current: hashes }))) return fail('The design or source changed after the independent review; run it again before approval.', 'STALE');
+  }
+  const review = { verdict: state.open.length ? 'revise' : 'pass', findings: [...state.open.map((f) => ({ category: f.category, owner_stage: f.owner_stage, summary: f.summary, evidence: f.evidence, rationale: f.rationale })), ...(ledger.notes || [])] };
+  if (ledger.stop) await recordReview({ root, planSetId, executionId, draft, mode, stop: { ...ledger.stop, result: JSON.stringify(review) }, review }).catch(() => {});
+  if (state.open.length) return fail(book.findingsMessage(state, planSetId), 'REVISE', review.findings.filter((f) => findingCategory(f) !== 'nonblocking'));
+  return { ok: true, reason: 'PASS', findings: ledger.notes || [] };
 }
 
 export async function tacticalContractReview({ root, planSetId, executionId, draft = true, implementedState = null }) {

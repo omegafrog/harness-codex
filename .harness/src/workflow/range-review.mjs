@@ -203,6 +203,11 @@ export function readChunks(text) {
 }
 const rangesText = (rs) => rs.map(([a, b]) => `${a}-${b}`).join(', ');
 
+const RECHECK_INSTRUCTIONS = [
+  'This is a recheck. The bundle holds only open findings, the lines changed since the last review ("before"/"after") and related lines, each as path:line. Do not re-review unchanged text.',
+  'Answer every finding id in the bundle: "resolved" only when the current lines remove the defect, or when the coordinator\'s dispute is correct; otherwise "open". Add new findings only about the changed lines.',
+  'Return only one JSON object, no other keys: {"verdict":"pass"|"revise","findings":[{"category":"blocking"|"nonblocking","owner_stage":"<stage>","summary":"<Korean>","evidence":"<path:line>","rationale":"<why>"}],"answers":[{"id":"F1","status":"resolved"|"open","reason":"<why>","evidence":"<path:line>"}]}. The verdict is "pass" exactly when there is no blocking new finding and no open answer.',
+];
 export async function rangeAssignmentText({ root, bundle, count }) {
   return [
     `Harness assignment for this tactical_contract_reviewer (interface range review, bundle ${bundle.k} of ${count}: ${bundle.label}).`,
@@ -210,7 +215,7 @@ export async function rangeAssignmentText({ root, bundle, count }) {
     `Bundle file: ${bundle.path} (${bundle.bytes} bytes, ${bundle.lines} lines). Read it completely with exactly one \`sed -n 'A,Bp' ${bundle.path}\` call per range, in order, A-B being: ${rangesText(readChunks(bundle.text ?? ''))}. The tool cuts off long outputs; a read whose output was cut off ("truncated output") does not count as read, and Harness checks that every line was read. The first lines are a table of contents of the other documents (not checked); excerpts start with "=== <path>:<from>-<to> (<heading>)". Do not open source code. Return only findings.`,
     ...checklistBlock(root, 'interface').join('\n').split('\n').filter((l) => !/caller_locations|`(?:calls|flow|state|failures|existing):/.test(l)),
     'Also check across the documents only, without opening code, that call inputs match the callee contracts, every used value has a producer, state changes have an owner and port failures are handled; report each defect as a finding with the row id in brackets. Do not fill any per-id record.',
-    RANGE_OUTPUT_CONTRACT,
+    ...(bundle.recheck ? RECHECK_INSTRUCTIONS : [RANGE_OUTPUT_CONTRACT]),
   ].filter(Boolean).join('\n');
 }
 
@@ -219,13 +224,19 @@ export function checkRangeReview({ root, start, stop }) {
   const bad = (problem, reason = 'INVALID') => ({ problem, reason });
   if (!start || !start.agent_id || !start.session_id || start.session_id !== stop.session_id || start.forked || stop.forked || stop.provenance_verified !== true || !start.contract_snapshot || start.contract_snapshot !== stop.contract_snapshot) return bad(`The independent reviewer provenance could not be verified; run a fresh reviewer.`, 'UNVERIFIED');
   let review; try { review = JSON.parse(stop.result); } catch { return bad('The independent reviewer returned invalid JSON; run it again.'); }
-  if (!review || Object.keys(review).sort().join(',') !== 'findings,verdict' || !['pass', 'revise'].includes(review.verdict) || !Array.isArray(review.findings)) return bad('The independent reviewer returned an invalid result shape; run it again.');
+  if (!review || Object.keys(review).sort().join(',') !== (start.recheck_ids ? 'answers,findings,verdict' : 'findings,verdict') || !['pass', 'revise'].includes(review.verdict) || !Array.isArray(review.findings)) return bad('The independent reviewer returned an invalid result shape; run it again.');
   for (const f of review.findings) {
     if (!validTacticalFinding(f, OWNERS) || !['blocking', 'nonblocking'].includes(f.category)) return bad('The independent reviewer returned an invalid finding; run it again.');
     if (f.category === 'blocking' && !evidencePaths(f.evidence).some((p) => existsSync(join(root, p)))) return bad(`A blocking finding names no existing repository path in its evidence: ${f.summary}`);
   }
   const blocking = review.findings.filter((f) => f.category === 'blocking');
-  if ((review.verdict === 'pass') === (blocking.length > 0)) return bad('The independent reviewer returned a verdict inconsistent with its findings; run it again.');
+  let open = 0;
+  if (start.recheck_ids) {
+    const answers = Array.isArray(review.answers) ? review.answers : [];
+    if (answers.length !== start.recheck_ids.length || !start.recheck_ids.every((id) => answers.some((a) => a?.id === id && ['resolved', 'open'].includes(a.status) && a.reason && a.evidence))) return bad(`Answer every finding id (${start.recheck_ids.join(', ')}) exactly once with status, reason and evidence.`);
+    open = answers.filter((a) => a.status === 'open').length;
+  }
+  if ((review.verdict === 'pass') === (blocking.length + open > 0)) return bad('The independent reviewer returned a verdict inconsistent with its findings; run it again.');
   return { review, unresolvedFindings: blocking };
 }
 
@@ -289,7 +300,7 @@ async function carriedResult(root, planSetId, digest) {
 
 // The gate state of the current bundles. `events` are the live reviewer events of this execution; `coverage` the RangeCoverage
 // records. Every bundle needs a reviewer stop that passed the read check, or a recorded result for identical excerpt digests.
-export async function rangeGateState({ root, planSetId, executionId, bundles, events, coverage = [], currentSnapshot = null }) {
+export async function rangeGateState({ root, planSetId, executionId, bundles, events, coverage = [] }) {
   const missing = [], gaps = [], invalid = [], carried = [], reviews = [];
   const cov = new Map(coverage.map((c) => [c.agent_id, c]));
   const starts = new Map(events.filter((e) => e.event === 'SubagentStart' && e.range_bundle_digest).map((e) => [e.agent_id, e]));
@@ -304,7 +315,6 @@ export async function rangeGateState({ root, planSetId, executionId, bundles, ev
       if (c?.coverage === 'gap') { gap ||= c; continue; }
       ok = { ...checked, stop, start, coverage: c?.coverage || 'unknown' }; break;
     }
-    if (ok && ok.review.verdict === 'revise' && currentSnapshot && ok.start.contract_snapshot !== currentSnapshot) { missing.push(b.k); continue; }
     if (ok) { reviews.push({ k: b.k, ...ok }); await recordRangeResult({ root, planSetId, digest: b.digest, executionId, review: ok.review, contractSnapshot: ok.stop.contract_snapshot }).catch(() => {}); continue; }
     const prior = await carriedResult(root, planSetId, b.digest);
     if (prior) { carried.push(b.k); reviews.push({ k: b.k, review: { verdict: prior.verdict, findings: prior.findings }, carried: true }); continue; }

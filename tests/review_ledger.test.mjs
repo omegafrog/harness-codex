@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { signatureMismatches } from '../.harness/src/workflow/signature-check.mjs';
+import { newLedger, ledgerState, recheckBundles, applyRecheck, disputeFinding, writeLedger, readLedger, openFindings } from '../.harness/src/workflow/review-ledger.mjs';
+
+const docs = (design, data) => ({ 'docs/tactical-design.md': design, 'docs/data.md': data });
+const check = (a, b) => signatureMismatches(docs(`- OrderPort.save(${a}\n`, `- OrderPort.save(${b}\n`));
+
+test('signatures: equal, reordered alternatives, mismatch, unparsable', () => {
+  assert.deepEqual(check('id: OrderId) → Saved 또는 Rejected', '`id`: `OrderId`) -> Rejected · Saved'), []);
+  assert.deepEqual(check('id: OrderId) → Saved', 'id: OrderId) → Stored').map((m) => m.kind), ['returns']);
+  assert.deepEqual(check('id: OrderId, at: Instant) → Saved', 'id: OrderId) → Saved').map((m) => m.kind), ['params']);
+  assert.deepEqual(check('the order id) → whatever it saves', 'id: OrderId) → Saved'), []);
+});
+
+const BASE = docs('## S\nOrderService AS-1 calls OrderPort.save(id)\n\nunrelated paragraph one\n', '## D\nOrderPort.save(id) stores AS-1\n\nunrelated table text\n');
+const finding = (owner_stage = 'tactical-data') => ({ category: 'blocking', owner_stage, summary: 'AS-1 OrderPort.save(id) return differs', evidence: 'docs/data.md:2', rationale: 'r' });
+const make = (owner) => newLedger({ criteria: 'c1', texts: BASE, findings: [finding(owner)], executionId: 'e1' });
+const edited = docs(BASE['docs/tactical-design.md'], BASE['docs/data.md'].replace('stores AS-1', 'stores AS-1 and returns Saved'));
+const answer = (status) => ({ answers: [{ id: 'F1', status, reason: 'why', evidence: 'docs/data.md:2' }], findings: [] });
+
+test('an unchanged finding stays open without a reviewer, and survives another reviewer pass', () => {
+  const ledger = make();
+  assert.equal(ledgerState(ledger, BASE, 'e1').action, 'open');
+  applyRecheck(ledger, { reviews: [{ answers: [], findings: [] }], texts: BASE, executionId: 'e1' });
+  assert.equal(openFindings(ledger).length, 1);
+});
+
+test('recheck bundle holds changed and related lines only; resolved closes, second open stops', () => {
+  const ledger = make();
+  const state = ledgerState(ledger, edited, 'e1');
+  assert.equal(state.action, 'recheck');
+  const [bundle] = recheckBundles({ state, texts: edited, maxBytes: 100000 });
+  assert.match(bundle.text, /after docs\/data\.md:2/);
+  assert.doesNotMatch(bundle.text, /unrelated/);
+  const solved = applyRecheck(make(), { reviews: [answer('resolved')], texts: edited, executionId: 'e1' });
+  assert.equal(ledgerState(solved, edited, 'e1').action, 'pass');
+  applyRecheck(ledger, { reviews: [answer('open')], texts: edited, executionId: 'e1' });
+  assert.equal(ledgerState(ledger, edited, 'e1').action, 'stopped');
+  assert.notEqual(ledgerState(ledger, edited, 'e2').action, 'stopped');
+});
+
+test('upstream findings end the execution without review; the next one rechecks after the change', () => {
+  const ledger = make('tactical-design');
+  assert.equal(ledgerState(ledger, edited, 'e1').action, 'upstream');
+  assert.equal(ledgerState(ledger, edited, 'e2').action, 'recheck');
+});
+
+test('one dispute per finding; the baseline persists; other criteria or old data force a full review', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'ledger-'));
+  assert.equal(readLedger(root, 'p', 'c1'), null);
+  await writeLedger(root, 'p', make());
+  assert.equal(readLedger(root, 'p', 'c2'), null);
+  assert.deepEqual(readLedger(root, 'p', 'c1').baseline, BASE);
+  const args = { root, planSetId: 'p', id: 'F1', reason: 'declared elsewhere', evidence: 'docs/data.md:2' };
+  await disputeFinding(args);
+  assert.equal(ledgerState(readLedger(root, 'p', 'c1'), BASE, 'e1').action, 'recheck');
+  await assert.rejects(disputeFinding(args), /already disputed/);
+  await writeLedger(root, 'p', { old: true });
+  assert.equal(readLedger(root, 'p', 'c1'), null);
+});

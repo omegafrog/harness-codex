@@ -7,6 +7,9 @@ import { stageExecutionPaths } from './session-output.mjs';
 import { documentIndexLines } from './document-index.mjs';
 export const INTERFACE_SECTIONS = ['tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data'];
 const TARGETS = { 'tactical-technology': 'technology.md', 'tactical-ui': 'ui.md', 'tactical-api': 'api.md', 'tactical-data': 'data.md' };
+// The documents the interface stage owns; a fix may edit any of them.
+export const INTERFACE_DOCUMENTS = Object.values(TARGETS);
+export const FIX_SECTION = 'fix';
 const SKILLS = '.harness/internal-skills';
 const SUMMARY_LIMIT = 600;
 
@@ -22,7 +25,7 @@ export function parseSectionReply(text) {
   if (start < 0 || end <= start) return null;
   try {
     const value = JSON.parse(raw.slice(start, end + 1));
-    return value && INTERFACE_SECTIONS.includes(value.section) ? value : null;
+    return value && [...INTERFACE_SECTIONS, FIX_SECTION].includes(value.section) ? value : null;
   } catch { return null; }
 }
 
@@ -59,6 +62,30 @@ export function interfaceSectionAssignment({ planSetId, input, events = [], exec
     earlier: earlierSectionOutputs(events, executionId),
     large_documents: root ? documentIndexLines(sections.flatMap((s) => [join(root, s.document), s.draft && join(root, s.draft)].filter(Boolean))) : '',
   };
+}
+
+// Every open finding of this stage (or signature mismatch) with its cited lines, for the one correction pass.
+export async function interfaceFixText({ root, planSetId, executionId, events = [], draftRoot }) {
+  const { ensureLedger, openFindings, readDocumentTexts, STAGE_OWNERS } = await import('./review-ledger.mjs');
+  const { reviewCriteriaDigest } = await import('./review-criteria-digest.mjs');
+  const { signatureMismatches, signatureMessage } = await import('./signature-check.mjs');
+  const { tacticalContractReviewDocuments } = await import('./tactical-contract-review.mjs');
+  const ledger = await ensureLedger({ root, planSetId, executionId, criteria: await reviewCriteriaDigest(root), events: events.filter((e) => e.agent_type === 'tactical_contract_reviewer'), coverage: events.filter((e) => e.agent_type === 'range_review_coverage') });
+  let texts = {};
+  try { texts = await readDocumentTexts(await tacticalContractReviewDocuments({ root, planSetId, executionId, mode: 'interface' })); } catch {}
+  const mismatches = signatureMismatches(texts);
+  const open = ledger ? openFindings(ledger).filter((f) => STAGE_OWNERS.has(f.owner_stage)) : [];
+  const cited = (evidence) => [...String(evidence || '').matchAll(/([\w./-]+\.md):(\d+)/g)].flatMap(([, file, n]) => {
+    const path = Object.keys(texts).find((p) => p === file || p.endsWith(`/${file}`) || file.endsWith(`/${p}`));
+    return path ? [`    ${path}:${n}: ${(texts[path].split('\n')[Number(n) - 1] || '').slice(0, 600)}`] : [];
+  });
+  return ['<interface-fix-assignment>',
+    'If your prompt names section "fix": resolve every item below in one pass, editing only what they need. This replaces the one-section rule; reply with section "fix".',
+    `Editable documents (under ${draftRoot || 'the workspace root'}): ${INTERFACE_DOCUMENTS.map((d) => `docs/implementation/${planSetId}/${d}`).join(', ')}`,
+    ...open.flatMap((f) => [`- ${f.id} (${f.owner_stage}): ${f.summary} | ${f.rationale || ''} | evidence ${f.evidence}`, ...cited(f.evidence)]),
+    ...(mismatches.length ? [signatureMessage(mismatches)] : []),
+    ...(open.length || mismatches.length ? [] : ['- no open findings']),
+    '</interface-fix-assignment>'].join('\n');
 }
 
 export function interfaceSectionAssignmentText(a) {

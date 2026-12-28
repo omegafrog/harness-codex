@@ -3,7 +3,7 @@ description = "Write one interface section (technology, ui, api or data) in its 
 sandbox_mode = "workspace-write"
 
 developer_instructions = """
-You are the interface_section_writer agent. Follow `.harness/internal-skills/interface-section-writer/GUIDE.md`. Do exactly one section, the one named in your prompt, and write only that section's document. Reply with one short JSON as the GUIDE defines.
+You are the interface_section_writer agent. Follow `.harness/internal-skills/interface-section-writer/GUIDE.md`. Do exactly one section, the one named in your prompt, and write only that section's document. The one exception is section "fix": resolve all assigned findings, editing any document the assignment lists as editable. Reply with one short JSON as the GUIDE defines.
 
 {{harness-stage-contract}}
 """
