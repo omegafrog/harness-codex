@@ -35,9 +35,11 @@ export async function unrecordedChildAgents({ root, executionId, workerThreadId,
     const log = join(input.session_directory, 'runtime/executions', executionId, 'subagents.jsonl');
     let text = '';
     try { text = readFileSync(log, 'utf8'); } catch (error) { if (error.code !== 'ENOENT') return []; }
-    const recorded = new Set(text.split('\n').flatMap((line) => {
-      try { const entry = JSON.parse(line); return entry.event === 'SubagentStart' ? [entry.agent_id] : []; } catch { return []; }
-    }));
+    const entries = text.split('\n').flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } });
+    const recorded = new Set(entries.filter((entry) => entry.event === 'SubagentStart').map((entry) => entry.agent_id));
+    // An event recorded after a helper started proves that Codex still runs the hook: only that helper's own start hook failed or ran out of
+    // time. Its review does not count, and the review gate asks for the one that is missing.
+    const lastRecorded = Math.max(0, ...entries.map((entry) => Date.parse(entry.recorded_at) || 0));
     const sessions = join(resolve(process.env.CODEX_HOME || join(process.env.HOME || '', '.codex')), 'sessions');
     const started = Date.parse(since);
     const from = Number.isFinite(started) ? Math.max(started, now - 30 * DAY_MS) : now - DAY_MS;
@@ -53,7 +55,7 @@ export async function unrecordedChildAgents({ root, executionId, workerThreadId,
           const spawn = metadata?.source?.subagent?.thread_spawn;
           if (spawn?.depth !== 2 || spawn.parent_thread_id !== workerThreadId || metadata.parent_thread_id !== workerThreadId) continue;
           const at = Date.parse(metadata.timestamp);
-          if (!(at >= from && at < now - graceMs) || recorded.has(metadata.id)) continue;
+          if (!(at >= from && at < now - graceMs) || recorded.has(metadata.id) || lastRecorded > at) continue;
           found.push({ id: metadata.id, role: spawn.agent_role || metadata.agent_role || null });
           if (found.length >= MAX_FOUND) return found;
         } catch { /* one unreadable rollout says nothing about the others */ }

@@ -46,3 +46,15 @@ test('Codex user migration retires only the old startup hook and backs up the or
   assert.equal(await readFile(config, 'utf8'), '# keep trust settings\n');
   assert.equal((await syncCodexSubagentHook(env, { retireStartupOnly: true })).changed, false);
 });
+
+test('a subagent hook registered with the earlier 10 second limit is kept, so its trust stays valid; a new one gets the longer limit', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'codex-hook-limit-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const env = { CODEX_HOME: home }, path = join(home, 'hooks.json');
+  await syncCodexSubagentHook(env);
+  const hooks = (await json(path)).hooks;
+  assert.equal(hooks.SubagentStart[0].hooks[0].timeout, 30);
+  for (const event of ['SubagentStart', 'SubagentStop']) hooks[event][0].hooks[0].timeout = 10;
+  await writeFile(path, JSON.stringify({ hooks }));
+  assert.equal((await syncCodexSubagentHook(env)).changed, false);
+});

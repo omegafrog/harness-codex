@@ -16,8 +16,8 @@ import { addendumActive, addendumDue, addendumResumable, addendumRetriesLeft, ad
 import { publicationDone, publishAfterApproval } from '../src/workflow/runner-publication.mjs';
 import { resolveCommandContext } from '../src/workflow/cli-context.mjs';
 import { recheckRequirementsBeforeApproval, requirementsDefaults, requirementsRecheckFeedback } from '../src/workflow/requirements-document-gate.mjs';
-import { carriedRequirementsApproval, compactQuestions, continuesWithoutApproval } from '../src/workflow/stage-cli.mjs';
-import { resolveRevision, revisableStageIds, waitingQuestions } from '../src/workflow/answer-text.mjs';
+import { carriedRequirementsApproval, codexTaskName, compactQuestions, continuesWithoutApproval } from '../src/workflow/stage-cli.mjs';
+import { RERUN_FEEDBACK, resolveRevision, revisableStageIds, waitingQuestions } from '../src/workflow/answer-text.mjs';
 import { keptLateGapDecision, lateQuestionsWorkerFeedback, verifiedLateGapQuestions } from '../src/workflow/question-convergence.mjs';
 import { highGapRefs } from '../src/workflow/requirements-document-gate.mjs';
 import { incompleteRetryDecision, normalizeIncompleteRecord } from '../src/workflow/incomplete-retry.mjs';
@@ -42,7 +42,7 @@ import { userSpokeSince } from '../src/workflow/user-inputs.mjs';
 import { orchestratorCapabilities } from '../src/workflow/orchestrator-capabilities.mjs';
 import { restoreWorktreeGuidance } from '../src/installer/worktree-runtime.mjs';
 
-const USAGE = `Usage: node .harness/scripts/harness.mjs next [--review | --take-over | --transfer-owner | --cancel-current | --pause | --cancel-execution <execution-id> | --request '<verbatim>' [--plan-set-id <slug>]] | reply --text '<verbatim>' (--intent approve|recommended|unblock|ui_apply|ui_hold | --choices '[{"question_id":"<id>","option_id":"<id>"}]') | reply --revise-text '<verbatim>' --revise-stage <stage-id> [--rerun true]`;
+const USAGE = `Usage: node .harness/scripts/harness.mjs next [--review | --take-over | --transfer-owner | --cancel-current | --pause | --cancel-execution <execution-id> | --request '<verbatim>' [--plan-set-id <slug>]] | reply --text '<verbatim>' (--intent approve|recommended|unblock|ui_apply|ui_hold | --choices '[{"question_id":"<id>","option_id":"<id>"}]') | reply --revise-text '<verbatim>' --revise-stage <stage-id> [--rerun true]. --rerun true also goes with --intent unblock`;
 const HELP = {
   next: `${USAGE}\n\nTiming: next --request '<verbatim>' --timing on|off sets timing for a new workflow worktree. Inside an existing workflow, next --timing on|off --timing-only changes timing without advancing or answering anything. Timing defaults off.\n\nFor a Codex spawn, call spawn_agent with fork_turns none and the supplied prompt, model and effort. Immediately run next --bind-worker <returned-worker-path>; pass its assignment_path and receive_command to that worker with followup_task, then wait. If a worker was already spawned but not bound, bind that same worker; do not spawn another. If worker retries are exhausted, there is no pending question: after the user requests resumption, use next --take-over. The runner checks whether the previous worker has ended before launching again. A refused takeover must not be bypassed. When the workflow waits on the user (approval or question) under another orchestrator provider and the user explicitly asked to continue here, use next --transfer-owner; it is refused while a stage worker is running.`,
   reply: `${USAGE}\n\nreply --text answers a currently pending question; use its declared intent or choices. When no question is pending, it does not apply the user's words. To request a change to a finished stage, use the existing reply --revise-text <verbatim> --revise-stage <stage-id> path; the runner verifies the user reply and stage state. Add --rerun true when the user only wants the stage run again and names no change to its result; their words are then not handed to the stage as design input.`,
@@ -125,7 +125,7 @@ const RESUME_MESSAGE = 'Your run stopped on a usage limit that has now reset. Co
 
 function spawnOf(launched) {
   return { kind: 'spawn', execution_id: launched.execution_id, stage_id: launched.stage_id, subagent_type: launched.agent_profile, model: launched.binding?.model ?? null, effort: launched.binding?.reasoning_effort ?? null, prompt: `harness-execution: ${launched.execution_id}`,
-    ...(launched.binding?.provider === 'codex' ? { instruction: 'Call spawn_agent with agent_type=subagent_type, fork_turns=none, model, reasoning_effort=effort and message=prompt. Immediately run node .harness/scripts/harness.mjs next --bind-worker <returned-worker-path>. Send its assignment_path and receive_command to that same worker with followup_task, then wait. If that worker was already spawned, bind it instead of spawning another. A fresh-context hook denial started nothing; retry spawn with fork_turns=none.' } : {}) };
+    ...(launched.binding?.provider === 'codex' ? { task_name: codexTaskName(launched.stage_id, launched.execution_id), instruction: 'Call spawn_agent with task_name=task_name, agent_type=subagent_type, fork_turns=none, model, reasoning_effort=effort and message=prompt. Immediately run node .harness/scripts/harness.mjs next --bind-worker <returned-worker-path>. Send its assignment_path and receive_command to that same worker with followup_task, then wait. If that worker was already spawned, bind it instead of spawning another. Never send this execution to an agent with another name: it belongs to an earlier execution. A fresh-context hook denial started nothing; retry spawn with fork_turns=none.' } : {}) };
 }
 
 function workerReturn(fields = {}) {
@@ -1595,7 +1595,7 @@ async function reply(rawArgs) {
       if (['spawn', 'recover'].includes(reopened?.kind)) return reopened;
       if (reopened?.reopen) return ask(describeReopenAsk({ ...asked, questions: [], unblock: true, reopen: reopened.reopen, execution_id: blockedEntry.execution_id, instruction: UNBLOCK_INSTRUCTION }, storedResultOf(blockedEntry)));
     }
-    return launch(asked.stage_id, ['--feedback', `The user resolved the block (${asked.code}): ${declared.text ?? ''}`]);
+    return launch(asked.stage_id, ['--feedback', declared.rerun ? RERUN_FEEDBACK : `The user resolved the block (${asked.code}): ${declared.text ?? ''}`]);
   }
   const declared = replyOf(args);
   if (asked?.batch && (asked.questions || []).length > 1 && declared.choices === null && !declared.revise_stage && declared.intent !== 'recommended') {

@@ -110,16 +110,17 @@ const USER_REVISION_LIMIT = 3000;
 
 // The request a reopened stage got, unclipped; null when this execution is not a user revision.
 function userRevisionRequest(root, input, launched) {
-  if (input.context?.user_revision !== true || !launched.feedback_path) return null;
+  if (!launched.feedback_path) return null;
   let request;
   try { request = JSON.parse(readFileSync(resolve(root, launched.feedback_path), 'utf8'))?.feedback; } catch { return null; }
+  if (input.context?.user_revision !== true && request !== RERUN_FEEDBACK) return null;
   return typeof request === 'string' && request.trim() ? request.trim() : null;
 }
 
 // A reopened stage's request is this execution's work; the feedback file alone only lists it as a path, which workers read and skip.
 function userRevisionBlock(text) {
   if (!text) return null;
-  if (text === RERUN_FEEDBACK) return `${RERUN_FEEDBACK} Do not edit a document up front: run the section self-checks and start the reviewers on the current text, then change only what a self-check, a gate or a reviewer names. If nothing is named, submit the documents as they are.`;
+  if (text === RERUN_FEEDBACK) return `${RERUN_FEEDBACK} Do not edit a document up front: run the section self-checks and start the reviewers this assignment asks for on the current text, then change only what a self-check, a gate or a reviewer names. If nothing is named, submit the documents as they are.`;
   const clipped = text.length > USER_REVISION_LIMIT ? `${text.slice(0, USER_REVISION_LIMIT)} ... (clipped; the full request is in feedback_path)` : text;
   return `User revision — the user reopened this stage with this request; doing it is this execution's work: ${clipped}\nApply it to every place it covers in the documents before starting any reviewer, even when that touches many rows; a submission without it is not complete. Gate errors and reviewer findings come in addition to it, never instead.`;
 }

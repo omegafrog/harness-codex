@@ -44,6 +44,11 @@ test('a plain rerun drops the gap Harness reopened the stage for but keeps what 
   assert.match(rerun.feedback, /show the source chunk/);
   assert.doesNotMatch(rerun.feedback, /AS-15/);
   assert.equal(rerun.scope, null);
+  store('s-rerun', { feedback: RERUN_FEEDBACK, inbound: RERUN_FEEDBACK });
+  const later = await composeFeedbackChain({ root, entry: { execution_id: 's-rerun', status: 'blocked', code: 'ENVIRONMENT_UNAVAILABLE', attempts: [...entry.attempts, { execution_id: 's-gap', status: 'cancelled', code: 'CANCELLED' }] }, feedback: 'The user resolved the block', scope: null });
+  assert.match(later.feedback, /show the source chunk/);
+  assert.doesNotMatch(later.feedback, /AS-15|asked to run this stage again/, 'the rerun ended that gap, also for the attempts after it');
+  assert.equal(later.scope, null);
   const revision = await composeFeedbackChain({ root, entry, feedback: 'rename the screen', scope: null });
   assert.match(revision.feedback, /AS-15 lacks a field/);
   assert.deepEqual(revision.scope.ids, ['AS-15']);

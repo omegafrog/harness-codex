@@ -17,7 +17,7 @@ export function codexSubagentHook() {
     // Inside a stage HARNESS_WORKSPACE_ROOT names the workspace; in the main orchestrator session the cwd is the worktree.
     command: `sh -c 'f="\${HARNESS_WORKSPACE_ROOT:-.}/.codex/scripts/harness-agent-event.mjs"; [ -f "$f" ] && exec node "$f"; exit 0'`,
     statusMessage: SUBAGENT_STATUS,
-    timeout: 10,
+    timeout: 30,
   };
 }
 
@@ -60,8 +60,10 @@ const compatibleHook = (handler, desired) => {
   const legacy = desired.command
     .replace('f="${HARNESS_WORKSPACE_ROOT:-.}/.codex/scripts/', 'r="${HARNESS_WORKSPACE_ROOT:-.}"; f="$r/.codex/scripts/')
     .replace('f="$r/.codex/scripts/', 'd="$r/.harness/scripts"; [ -d "$d" ] || d="$r/.codex/scripts"; f="$d/');
-  return [desired.command, legacy].some((command) =>
-    codexHookTrustHash('', handler) === codexHookTrustHash('', { ...desired, command }));
+  // A subagent hook registered with the earlier 10 second limit stays as it is: rewriting it would switch the hook off until it is trusted again.
+  const timeouts = desired.statusMessage === SUBAGENT_STATUS ? [desired.timeout, 10] : [desired.timeout];
+  return [desired.command, legacy].some((command) => timeouts.some((timeout) =>
+    codexHookTrustHash('', handler) === codexHookTrustHash('', { ...desired, command, timeout })));
 };
 
 export async function syncCodexSubagentHook(env = process.env, { retireStartupOnly = false } = {}) {

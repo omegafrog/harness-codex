@@ -18,6 +18,7 @@ import { reviewCriteriaDigest } from './review-criteria-digest.mjs';
 import { readStampedRequirementIdDiff } from './requirements-id-diff.mjs';
 import { documentLocations, locationsText, LOCATIONS_INSTRUCTION } from './id-locations.mjs';
 import { documentIndexLines } from './document-index.mjs';
+import { sourceDigests } from './source-digest-cache.mjs';
 
 const exec = promisify(execFile);
 const digest = (v) => createHash('sha256').update(v).digest('hex');
@@ -138,14 +139,10 @@ async function tacticalContractHashes({ root, planSetId, executionId = null, mod
   }
   const { stdout } = await exec('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root, encoding: 'buffer', maxBuffer: 16 * 1024 * 1024 });
   const files = [...new Set(stdout.toString().split('\0').filter(Boolean))].filter((path) => (!/^(?:docs|\.harness|\.codex|\.claude|\.io)\//.test(path) || /^docs\/adr\//.test(path)) && !['CONTEXT.md', 'CONTEXT-MAP.md'].includes(path)).sort();
-  // Bound concurrent file reads without weakening snapshot freshness or changing map order.
-  // Recompute at each check; a file can change between independent reviewer events.
-  const concurrency = 8;
-  for (let index = 0; index < files.length; index += concurrency) {
-    const batch = files.slice(index, index + concurrency);
-    const digests = await Promise.all(batch.map((path) => sourceHash(root, path)));
-    for (const [offset, path] of batch.entries()) hashes[`source:${path}`] = digests[offset];
-  }
+  // Every check looks at every file again (a file can change between independent reviewer events); only the bytes of a file whose stat is
+  // unchanged are not read again.
+  const digests = await sourceDigests({ root, paths: files, compute: (path) => sourceHash(root, path) });
+  for (const path of files) hashes[`source:${path}`] = digests.get(path);
   return hashes;
 }
 
@@ -730,22 +727,40 @@ export async function assignmentDigestSets({ root, planSetId, executionId, assig
   return { digests: of([]), legacy: of(reqs) };
 }
 
-// The latest valid result of every id and requirement trace from reviewer stops of snapshots other than `snapshot`,
-// across every execution (current included), oldest first. Each keeps the digests its start recorded.
-async function priorReviewResults({ root, snapshot, ledger, mode, onlyMode = null }) {
-  const base = sessionOutputPath(root, 'runtime/executions', { create: false });
+// A reviewer hook handles one event in its own short process and asks for the same facts several times. It turns this reuse on; a longer
+// process always looks again.
+let eventFacts = null;
+export function reuseFactsForThisEvent() { eventFacts ??= new Map(); }
+function eventFact(key, compute) {
+  if (!eventFacts) return compute();
+  if (!eventFacts.has(key)) eventFacts.set(key, compute());
+  return eventFacts.get(key);
+}
+
+// Every reviewer stop with the start that recorded its digests, across every execution (current included), oldest first.
+async function reviewerPairs(base) {
   const pairs = [];
   for (const name of await readdir(base).catch(() => [])) {
     const log = await readFile(join(base, name, 'subagents.jsonl'), 'utf8').catch(() => '');
-    const events = liveReviewerEvents(log.split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }).filter((e) => e.agent_type === 'tactical_contract_reviewer'));
+    if (!log.includes('"id_digests"')) continue;
+    const events = liveReviewerEvents(log.split('\n').filter((line) => line.includes('"tactical_contract_reviewer"')).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }).filter((e) => e.agent_type === 'tactical_contract_reviewer'));
     events.forEach((stop, index) => {
-      if (stop.event !== 'SubagentStop' || stop.contract_snapshot === snapshot) return;
+      if (stop.event !== 'SubagentStop') return;
       const start = events.slice(0, index).findLast((e) => e.event === 'SubagentStart' && e.agent_id === stop.agent_id);
-      if (start?.id_digests && typeof start.id_digests === 'object' && start.checked_evidence === true && (!onlyMode || start.review_mode === onlyMode)) pairs.push({ start, stop, order: pairs.length });
+      if (start?.id_digests && typeof start.id_digests === 'object' && start.checked_evidence === true) pairs.push({ start, stop, order: pairs.length });
     });
   }
-  pairs.sort((a, b) => String(a.stop.recorded_at || '').localeCompare(String(b.stop.recorded_at || '')) || a.order - b.order);
+  return pairs.sort((a, b) => String(a.stop.recorded_at || '').localeCompare(String(b.stop.recorded_at || '')) || a.order - b.order);
+}
+
+// The latest valid result of every id and requirement trace from reviewer stops of snapshots other than `snapshot`,
+// across every execution (current included), oldest first. Each keeps the digests its start recorded.
+// With `sets` (the current digests) nothing is judged when no start matches any of them: then no result can carry.
+async function priorReviewResults({ root, snapshot, ledger, mode, onlyMode = null, sets = null }) {
+  const base = sessionOutputPath(root, 'runtime/executions', { create: false });
+  const pairs = (await eventFact(`pairs:${base}`, () => reviewerPairs(base))).filter(({ start, stop }) => stop.contract_snapshot !== snapshot && (!onlyMode || start.review_mode === onlyMode));
   const byId = new Map(), byRequirement = new Map();
+  if (sets && !pairs.some(({ start }) => Object.keys(start.id_digests).some((id) => sameInputs(start, id, sets)))) return { byId, byRequirement };
   for (const { start, stop } of pairs) {
     const result = checkReview({ start, stop, ledger, mode });
     if (result.problem) continue;
@@ -767,7 +782,7 @@ export async function carryPlan({ root, planSetId, executionId, mode = 'interfac
     if (!ledger || !snapshot) return none;
     const sets = await assignmentDigestSets({ root, planSetId, executionId, assignment });
     const { digests } = sets;
-    const { byId, byRequirement } = await priorReviewResults({ root, snapshot, ledger, mode });
+    const { byId, byRequirement } = await priorReviewResults({ root, snapshot, ledger, mode, sets });
     const candidates = (assignment.required_ids || []).filter((id) => carriable(id) && byId.get(id)?.entry.result === 'ok' && sameInputs(byId.get(id).start, id, sets));
     const unproven = new Set(await unevidencedOkIds({ root, review: { checked: candidates.map((id) => byId.get(id).entry) } }));
     const carried_checked = candidates.filter((id) => !unproven.has(id)).map((id) => { const { id: i, result, evidence } = byId.get(id).entry; return { id: i, result, evidence }; });
@@ -1393,7 +1408,10 @@ const stem = (path) => basename(path).replace(/\.[^.]*$/, '');
 
 // Harness-computed facts: where each identifier is found in tracked source. A "Type.method" counts only in the type's own
 // file (file name = type name). Never throws; an error yields no facts.
-export async function symbolFacts({ root, ids }) {
+export function symbolFacts({ root, ids }) {
+  return eventFact(`symbols:${root}:${JSON.stringify(ids)}`, () => findSymbolFacts({ root, ids }));
+}
+async function findSymbolFacts({ root, ids }) {
   try {
     const symbols = codeIdentifiers(ids);
     if (!symbols.length) return [];
@@ -1656,7 +1674,10 @@ async function latestDesignRecord(root, planSetId, executionId) {
 async function designScope({ root, planSetId, executionId = null }) {
   const previous = await latestDesignRecord(root, planSetId, executionId);
   if (!previous || previous.plan_set_id !== planSetId || typeof previous.contract_snapshot !== 'string' || typeof previous.reviewed_at !== 'string' || !Array.isArray(previous.findings) || !Array.isArray(previous.recurrence) || !previous.documents || typeof previous.documents !== 'object') return { scope: fullDesignScope(), affected: null };
-  const impact = await incrementalImpact({ root, planSetId, executionId, mode: 'design', previous });
+  // With the findings ledger, per-id shards run only when no earlier review holds (other criteria, a wide change, or none yet). Narrowing them to
+  // the changed sections would let every reviewer answer "unchanged" without judging anything.
+  const { ledger } = await executionReviewInfo(root, executionId);
+  const impact = ledger ? null : await incrementalImpact({ root, planSetId, executionId, mode: 'design', previous });
   const recurring_findings = previous.recurrence
     .filter((finding) => finding?.recurrence === 'recurring')
     .map((finding) => ({ ...finding, gap: String(finding.summary || finding.dependency_gap || '').trim().slice(0, FINDING_LIMIT) }));

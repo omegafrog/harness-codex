@@ -136,6 +136,15 @@ test('receive stops a Codex worker whose helpers the subagent hook did not recor
       assert.match(rejection.why, /unrecorded-old \(contract_reviewer\)/);
       assert.doesNotMatch(rejection.why, /unrecorded-new|recorded-child/);
 
+      // An event recorded after the helper started shows that the hook runs; only that helper's start was missed.
+      const log = await readFile(join(dir, 'subagents.jsonl'), 'utf8');
+      await writeFile(join(dir, 'subagents.jsonl'), `${log}${JSON.stringify({ event: 'SubagentStop', agent_id: 'unrecorded-old', recorded_at: new Date().toISOString() })}\n`);
+      const { unrecordedChildAgents } = await import('../.harness/src/workflow/hook-liveness.mjs');
+      const missed = () => unrecordedChildAgents({ root, executionId: 'grilling-runner-test', workerThreadId: worker, since: hourAgo });
+      assert.deepEqual(await missed(), []);
+      await writeFile(join(dir, 'subagents.jsonl'), log);
+      assert.deepEqual((await missed()).map(({ id }) => id), ['unrecorded-old']);
+
       const blocked = receive({ ...flat, status: 'blocked', code: 'ENVIRONMENT_UNAVAILABLE', summary: 'subagent hook not running', questions: [] });
       assert.equal(blocked.status, 0, blocked.stdout + blocked.stderr);
       // The fixture's product spec belongs to another stage, which finish would report on its own.

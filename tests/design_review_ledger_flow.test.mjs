@@ -9,6 +9,7 @@ import test from 'node:test';
 import { writeExecutionInput } from '../.harness/src/workflow/execution-input.mjs';
 import { tacticalSubmissionGate } from '../.harness/src/workflow/tactical-submission-gate.mjs';
 import { RULE_SHARD_RULES } from '../.harness/src/workflow/design-rule-check.mjs';
+import { RERUN_FEEDBACK } from '../.harness/src/workflow/answer-text.mjs';
 import { designRecheckLine, reviewStartPlan } from '../.harness/src/workflow/review-start-line.mjs';
 import { reviewLedger } from './support/consumer-workflow.mjs';
 
@@ -206,11 +207,15 @@ test('a design that changed widely, or under other review criteria, is reviewed 
     await f.contract('E1', f.start('E1', CONTRACT));
     await f.execution('E2');
     assert.ok(await designRecheckLine({ root: f.root, planSetId: 'set', executionId: 'E2' }));
+    assert.match(await designRecheckLine({ root: f.root, planSetId: 'set', executionId: 'E2', feedback: RERUN_FEEDBACK }), /start no reviewer/);
+    assert.equal(await f.gate('E2'), null, 'a rerun of a reviewed, unchanged text needs no reviewer');
     f.edit('logs the call.', `logs the call. ${Array.from({ length: 6000 }, (_, n) => `step ${n} runs.`).join(' ')}`);
     assert.ok(f.start('E2', CONTRACT).record.required_ids.length > 0);
     await f.execution('E3');
     writeFileSync(join(f.root, '.harness/internal-skills/tactical-contract-review/GUIDE.md'), 'other criteria');
     assert.equal(await designRecheckLine({ root: f.root, planSetId: 'set', executionId: 'E3' }), null);
+    const full = f.start('E3', CONTRACT).record;
+    assert.deepEqual([full.scope_mode, full.unchangeable_ids], ['design', []], 'a full round lets no reviewer answer unchanged');
   } finally { f.done(); }
 });
 

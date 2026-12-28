@@ -163,7 +163,8 @@ try {
     const { findExecutionInput } = await import('../../.harness/src/workflow/execution-input.mjs');
     const { input } = await findExecutionInput(root, executionId);
     if (input.skill !== 'interface' && !(input.skill === 'tactical-design' && input.context?.tactical_design_review_required === true)) throw new Error('Tactical contract reviewer belongs only to tactical-design or interface');
-    const { recordTacticalContractSnapshot } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
+    const { recordTacticalContractSnapshot, reuseFactsForThisEvent } = await import('../../.harness/src/workflow/tactical-contract-review.mjs');
+    reuseFactsForThisEvent();
     const { planSetIdOf } = await import('../../.harness/src/workflow/execution-input.mjs');
     const planSetId = await planSetIdOf(input);
     record.contract_snapshot = await recordTacticalContractSnapshot({ root, planSetId, executionId, session, mode: input.skill === 'tactical-design' ? 'design' : 'interface' });

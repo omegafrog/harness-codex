@@ -363,7 +363,7 @@ test('after publication only the credited ticket commits may change source under
 });
 
 for (const mode of ['design']) {
-  test(`${mode} mode: a stopped revise review makes the next one incremental without a finish`, async () => {
+  test(`${mode} mode: a stopped revise review is followed up without a finish`, async () => {
     const { spawnSync } = await import('node:child_process');
     const { tacticalReviewAssignment, tacticalReviewAssignmentText } = await import('../.harness/src/workflow/tactical-contract-review.mjs');
     const root = await mkdtemp(join(tmpdir(), 'tactical-incremental-'));
@@ -403,13 +403,19 @@ for (const mode of ['design']) {
       if (isDesign) await rm(join(root, '.io/runtime/executions/e1/design-ledger.json'));
       await put('docs/specs/set/tactical-design.md', design('changed'));
       const next = await tacticalReviewAssignment(args);
-      assert.deepEqual(next.scope.changed_sections, ['tactical-design.md: BC alpha']);
-      assert.deepEqual(next.requirement_ids, ['BIZ-01', 'BIZ-02']);
-      assert.match(tacticalReviewAssignmentText(next, 'a.json'), /incremental/i);
-      assert.ok(!next.unchangeable_ids.some((id) => id === 'AS-01' || /^P\d+$/.test(id)), 'changed ids and previous findings stay checked');
+      if (isDesign) {
+        // What this round already verified is carried per id; the rest is judged, never waved through as unchanged.
+        assert.deepEqual([next.scope.review_mode, next.scope.changed_sections, next.unchangeable_ids], ['full', [], []]);
+        assert.equal(next.requirement_ids.length, 3);
+      } else {
+        assert.deepEqual(next.scope.changed_sections, ['tactical-design.md: BC alpha']);
+        assert.deepEqual(next.requirement_ids, ['BIZ-01', 'BIZ-02']);
+        assert.match(tacticalReviewAssignmentText(next, 'a.json'), /incremental/i);
+        assert.ok(!next.unchangeable_ids.some((id) => id === 'AS-01' || /^P\d+$/.test(id)), 'changed ids and previous findings stay checked');
+      }
       hook('SubagentStart', 'a2');
       const unchanged = (id) => (next.unchangeable_ids.includes(id) ? 'unchanged' : 'ok');
-      assert.ok(next.required_ids.some((id) => unchanged(id) === 'unchanged'), JSON.stringify(next.required_ids));
+      assert.equal(next.required_ids.some((id) => unchanged(id) === 'unchanged'), !isDesign, JSON.stringify(next.required_ids));
       hook('SubagentStop', 'a2', answer(next, 'pass', unchanged));
       const gate = await tacticalContractReview({ root, planSetId: 'set', executionId });
       assert.equal(gate.ok, true, JSON.stringify(gate));

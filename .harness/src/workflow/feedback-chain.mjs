@@ -13,7 +13,7 @@ const isCompleted = (attempt) => attempt?.status === 'completed' && (attempt.cod
 // Unresolved reasons of a stage: the inbound feedback and reopen scope of every earlier attempt since its last completed attempt.
 // Returns { feedback, scope } for the attempt being prepared; no wording is interpreted.
 // A plain rerun (RERUN_FEEDBACK) drops the gaps Harness reopened the stage for: a gap that is still real is reported again by the
-// stage that needs it. Feedback the user wrote is always kept.
+// stage that needs it. That also holds for later attempts of the same rerun. Feedback the user wrote is always kept.
 export async function composeFeedbackChain({ root, entry, feedback, scope }) {
   const attempts = [...(Array.isArray(entry?.attempts) ? entry.attempts : []), ...(entry ? [entry] : [])].filter((a) => a?.execution_id);
   const chain = [];
@@ -25,11 +25,14 @@ export async function composeFeedbackChain({ root, entry, feedback, scope }) {
   const lines = [];
   let scopeOut = scope ?? null;
   let used = 0;
+  let rerun = feedback === RERUN_FEEDBACK;
   for (const attempt of chain) {
     const file = stageExecutionPaths(root, attempt.execution_id).files.feedback;
     const stored = JSON.parse(await readFile(file, 'utf8').catch(() => 'null'));
     if (!stored) continue;
-    if (feedback === RERUN_FEEDBACK && String(stored.inbound ?? stored.feedback ?? '').startsWith(REWIND_NOTE)) continue;
+    const inbound = String(stored.inbound ?? stored.feedback ?? '');
+    if (inbound === RERUN_FEEDBACK) { rerun = true; continue; }
+    if (rerun && inbound.startsWith(REWIND_NOTE)) continue;
     if (stored.reopen_scope?.ids?.length) scopeOut = scopeOut ? mergeScope(scopeOut, stored.reopen_scope.ids) : { ...stored.reopen_scope, ids: [...new Set(stored.reopen_scope.ids)] };
     const text = String(stored.inbound ?? stored.feedback ?? '').trim();
     if (!text || seen.has(text)) continue;

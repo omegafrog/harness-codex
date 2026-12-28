@@ -548,7 +548,7 @@ try {
         if (planSetId && input.skill === 'tactical-design' && input.context?.tactical_design_review_required === true) {
           const { designRuleLine } = await import('../../.harness/src/workflow/design-rule-check.mjs');
           const { designRecheckLine } = await import('../../.harness/src/workflow/review-start-line.mjs');
-          reviewLine = await designRecheckLine({ root, planSetId, executionId: id }).catch(() => null)
+          reviewLine = await designRecheckLine({ root, planSetId, executionId: id, feedback: await readFile(paths.files.feedback, 'utf8').then((text) => JSON.parse(text).feedback, () => null) }).catch(() => null)
             ?? [await designRuleLine({ root, planSetId, executionId: id }).catch(() => ''), reviewLine].filter(Boolean).join('.\n');
         }
         const text = buildAssignment(root, { ...started, stage_id: stageId, agent_id: agentId, receive_command: nativeReceiveCommand(id, agentId) }, { provider: 'codex', helpers: helperSpawnBindings(root), deciderCount, reviewLine, deciderLine });
