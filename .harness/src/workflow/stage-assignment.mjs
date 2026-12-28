@@ -232,7 +232,7 @@ function referenceIndexBlocks(root, stage, ids) {
 
 const GUIDE_NOTE = '{guide-note}';
 
-export function buildAssignment(root, launched, { provider = 'claude-code', helpers = [], deciderCount = 0, reviewLine = '', deciderLine = '' } = {}) {
+export function buildAssignment(root, launched, { provider = 'claude-code', helpers = [], deciderCount = 0, reviewLine = '', deciderLine = '', researchLine = '' } = {}) {
   const codex = provider === 'codex';
   const guide = stripSkillDeclaration(readFileSync(launched.guide, 'utf8')).trim();
   const input = JSON.parse(readFileSync(launched.input_path, 'utf8'));
@@ -277,6 +277,7 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
     ...(codex && reviewLine ? [`${reviewLine}.`] : []),
     ...(codex && deciderLine ? [deciderLine] : []),
     ...(codex && !deciderLine && deciderCount > 0 ? [`When you decide boundaries, start ${deciderCount} invariant_boundary_decider helper${deciderCount > 1 ? 's' : ''} in parallel, only after domain-model passes its section self-check; Harness hands each its share of the rule ids.`] : []),
+    ...(researchLine ? [researchLine] : []),
     ...(revisionBlock ? ['', revisionBlock] : []),
     ...(focus ? ['', ...focus.lines] : []),
     ...(indexBlock ? ['', ...indexBlock] : []),

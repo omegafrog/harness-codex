@@ -15,13 +15,13 @@ const key = (agentId) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,80}$/.test(agentId) ? agen
 export const helperResultRelative = ({ session, executionId, agentId, agentType }) => `runtime/executions/${executionId}/helper-results/${helperFileId({ executionDirectory: join(session, 'runtime/executions', executionId), agentId, kind: 'result' }) ?? key(agentId)}.${TEXT_RESULT_TYPES.has(agentType) ? 'txt' : 'json'}`;
 
 export function helperResultInstruction({ path, agentType }) {
-  const body = TEXT_RESULT_TYPES.has(agentType) ? 'the complete report exactly as the GUIDE asks, as plain text' : 'the complete result object exactly as the GUIDE asks, as one JSON object';
+  const body = TEXT_RESULT_TYPES.has(agentType) ? 'the complete report exactly as the GUIDE asks, as plain text' : 'the complete result object exactly as your assignment asks, as one JSON object';
   return [
-    'Harness result file contract (it overrides the GUIDE\'s instruction on how to return, not on what to return):',
+    'Harness result file contract (it decides how you return and wins over any "reply with" or "final message" wording below or in the GUIDE; they say what to return):',
     `1. Write ${body} to this file with your file-writing tool, and write to no other file: ${path}`,
     `2. Your final message is then only this short JSON, at most 2 KB, without a markdown fence or prose: {"result_path":${JSON.stringify(path)},"verdict":<your verdict, when the result has one>,"summary":"<= 300 characters","findings":["<= 8 items, each <= 200 characters"]}`,
     'Harness reads the file, not the final message. Do not repeat file content in the final message.',
-    'If you have no file-writing tool, skip both steps and return the complete result as your final message, as the GUIDE says.',
+    'If you have no file-writing tool, skip both steps and return the complete result as your final message.',
   ].join('\n');
 }
 

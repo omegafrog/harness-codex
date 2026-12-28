@@ -45,6 +45,13 @@ export async function sectionErrors({ root, section, planSetId, request = null, 
   return errors.map(({ code, why, fix, owner_stage }) => ({ code, why, fix, ...(owner_stage ? { owner_stage } : {}) }));
 }
 
+// The sections of a merged stage whose self-check fails on the current text.
+export async function failingSections({ stageId, ...args }) {
+  const failing = [];
+  for (const section of stagePartsOf(stageId)) if ((await sectionErrors({ ...args, section })).length) failing.push(section);
+  return failing;
+}
+
 async function main(argv) {
   const arg = (name) => { const index = argv.indexOf(name); return index >= 0 ? argv[index + 1] : null; };
   const section = arg('--section');

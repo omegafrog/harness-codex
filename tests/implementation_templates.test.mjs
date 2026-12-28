@@ -49,7 +49,7 @@ test('requirements-fix keeps unsaid derived behavior out of confirmed requiremen
   assert.match(read('requirements-fix/references/template.md'), /### 6\.7 사용자가 말하지 않은 추가 동작[\s\S]*\| 권장 \|/);
   assert.match(read('requirements-fix/GUIDE.md'), /글자 그대로 읽으면[\s\S]*6\.7[\s\S]*CONTEXT-MAP\.md/);
   assert.match(read('requirements-gap-review/GUIDE.md'), /owner_stage: requirements-fix/);
-  assert.match(read('tactical-contract-review/GUIDE.md'), /requirements-fix/);
+  assert.match(read('tactical-contract-review/GUIDE.md'), /`requirements`로 적고 두 문장을 그대로 인용/);
   for (const d of ['tactical-data', 'tactical-api', 'application-service', 'domain-model', 'context-boundary']) assert.match(read(`${d}/GUIDE.md`), /owner_stage: requirements-fix/, d);
 });
 

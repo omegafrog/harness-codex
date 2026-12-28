@@ -214,10 +214,11 @@ export async function rangeAssignmentText({ root, bundle, count, mode = 'interfa
     `Harness assignment for this tactical_contract_reviewer (${mode} range review, bundle ${bundle.k} of ${count}: ${bundle.label}).`,
     bundle.reference?.length ? `Approved in earlier stages and not part of the bundle: ${bundle.reference.join(', ')}. Open the referenced sections only when a contract in your bundle depends on them.` : '',
     `Bundle file: ${bundle.path} (${bundle.bytes} bytes, ${bundle.lines} lines). Read it completely with exactly one \`sed -n 'A,Bp' ${bundle.path}\` call per range, in order, A-B being: ${rangesText(readChunks(bundle.text ?? ''))}. The tool cuts off long outputs; a read whose output was cut off ("truncated output") does not count as read, and Harness checks that every line was read. The first lines are a table of contents of the other documents (not checked); excerpts start with "=== <path>:<from>-<to> (<heading>)". Do not open source code. Return only findings.`,
+    // Before the checklist: the end of a long start context is only in a file.
+    ...(bundle.recheck ? RECHECK_INSTRUCTIONS : [RANGE_OUTPUT_CONTRACT]),
     ...checklistBlock(root, mode === 'design' ? 'tactical-design' : 'interface').join('\n').split('\n').filter((l) => !/caller_locations|`(?:calls|flow|state|failures|existing):/.test(l)),
     'Also check across the documents only, without opening code, that a call gives the callee what it needs in meaning and time, every used value has a producer, state changes have an owner and port failures are handled; report each defect as a finding with the row id in brackets. Do not fill any per-id record.',
     FINDING_DUTY_TEXT,
-    ...(bundle.recheck ? RECHECK_INSTRUCTIONS : [RANGE_OUTPUT_CONTRACT]),
   ].filter(Boolean).join('\n');
 }
 

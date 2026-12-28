@@ -175,7 +175,15 @@ try {
     // After the first round only the rules nobody judged yet are handed out.
     const openRuleIds = designLedger && event.agent_type === 'design_consistency_reviewer'
       ? (await (await import('../../.harness/src/workflow/design-review-ledger.mjs')).settleDesignLedger({ root, planSetId, executionId, ledger: designLedger })).openRules : null;
-    if (openRuleIds && !openRuleIds.length) {
+    // A review of a text whose self-check fails is spent on lines that change next. The checks take well under a second, so they run here on the text as it is now.
+    const failing = event.hook_event_name === 'SubagentStart' && input.context?.self_check_before_review === true
+      ? await (await import('../../.harness/scripts/harness-check.mjs')).failingSections({ root, planSetId, stageId: input.skill, draftRoot: input.context.document_draft_root ?? null, draftExecutionId: input.context.document_draft_root ? executionId : null }).catch(() => []) : [];
+    if (failing.length) {
+      record.denied = true;
+      record.review_refused = 'SECTION_CHECK_FAILED';
+      const reason = `${event.agent_type} was started too early: the self-check of these sections fails on the current text: ${failing.join(', ')}. Your caller: run node .harness/scripts/harness-check.mjs --section <section> --execution-id ${executionId} for each, fix what it prints, finish all edits, then start the reviewers again.`;
+      reviewerContext = `Nothing is assigned to you, so do not read or review anything. End immediately and reply exactly ${JSON.stringify(event.agent_type === 'design_consistency_reviewer' ? { rules: [], conflicts: [], reason } : { verdict: 'incomplete', findings: [], reason })}`;
+    } else if (openRuleIds && !openRuleIds.length) {
       record.denied = true;
       reviewerContext = `No rule is assigned to you, so do not review anything. End immediately and reply exactly ${JSON.stringify({ rules: [], conflicts: [], reason: 'The rule check of this execution is done. Changed sentences are rechecked by one tactical_contract_reviewer; submit the stage result to see what is left.' })}`;
     } else if (event.agent_type === 'tactical_contract_reviewer' && event.hook_event_name === 'SubagentStart' && input.context?.tactical_contract_review_ledger === true && (input.skill !== 'tactical-design' || designLedger)) {
@@ -332,6 +340,20 @@ try {
     }
     if (event.hook_event_name === 'SubagentStop') record.provenance_verified = input.context?.provider === 'claude-code' || await verifyTacticalReviewerTranscript(event, root);
   }
+  if (event.agent_type === 'code_researcher' && event.hook_event_name === 'SubagentStart') {
+    // Never breaks the hook: without an answer the research runs.
+    try {
+      const root = typeof event.cwd === 'string' ? event.cwd : process.cwd();
+      const { findExecutionInput, planSetIdOf } = await import('../../.harness/src/workflow/execution-input.mjs');
+      const { input } = await findExecutionInput(root, executionId);
+      const reason = input.skill === 'tactical-design' ? await (await import('../../.harness/src/workflow/design-code-research.mjs')).researchRefusal({ root, session, planSetId: await planSetIdOf(input), executionId }) : null;
+      if (reason) {
+        record.denied = true;
+        record.research_refused = 'NO_CHANGE_REQUESTED';
+        reviewerContext = `Nothing is assigned to you, so do not read or search anything. End immediately and reply exactly: ${reason}`;
+      }
+    } catch {}
+  }
   if (event.agent_type === 'invariant_boundary_decider' && event.hook_event_name === 'SubagentStart') {
     // Harness, not only the caller's prompt, hands the decider its documents and rule ids. Never breaks the hook.
     try {
@@ -428,7 +450,8 @@ try {
       const gap = await reopenGap({ root: typeof event.cwd === 'string' ? event.cwd : process.cwd(), executionId });
       if (gap) reviewerContext = [reopenGapContext(gap), reviewerContext].filter(Boolean).join('\n\n');
     }
-      reviewerContext = [reviewerContext, assigned.context].filter(Boolean).join('\n\n');
+      // Where and how to answer comes first: the end of a long start context is only in a file, and reviewers that skipped it lost their result.
+      let resultNote = assigned.context;
       if (record.agent_type === 'tactical_contract_reviewer' && record.review_mode === 'design' && record.required_ids) {
         // Every slot to judge is written ahead; if that fails the reviewer writes the whole file as before.
         try {
@@ -436,7 +459,7 @@ try {
           const template = reviewResultTemplate(record);
           await writeFile(assigned.absolute, template, { mode: 0o600, flag: 'wx' });
           record.result_template = createHash('sha256').update(template).digest('hex');
-          reviewerContext = `${reviewerContext}\n\n${reviewTemplateInstruction(assigned.absolute)}`;
+          resultNote += `\n${reviewTemplateInstruction(assigned.absolute)}`;
         } catch (error) { record.result_template_error = String(error?.message || error).slice(0, 300); }
       }
       if (record.agent_type === 'design_consistency_reviewer' && record.rule_ids?.length && record.rule_statements) {
@@ -444,9 +467,10 @@ try {
           const template = (await import('../../.harness/src/workflow/design-rule-check.mjs')).ruleResultTemplate(record);
           await writeFile(assigned.absolute, template, { mode: 0o600, flag: 'wx' });
           record.result_template = createHash('sha256').update(template).digest('hex');
-          reviewerContext = `${reviewerContext}\n\nThe result file ${assigned.absolute} already holds every rule and statement key as an empty slot. Fill the slots in that file and add any conflicts to "conflicts"; do not drop or rename a slot.`;
+          resultNote += `\nThe result file ${assigned.absolute} already holds every rule and statement key as an empty slot. Fill the slots in that file and add any conflicts to "conflicts"; do not drop or rename a slot.`;
         } catch (error) { record.result_template_error = String(error?.message || error).slice(0, 300); }
       }
+      reviewerContext = [resultNote, reviewerContext].filter(Boolean).join('\n\n');
     } catch (error) { record.result_path_error = String(error?.message || error).slice(0, 300); }
   }
   // Each reviewer profile that a stage runs inside its own review loop has one review-history scope.

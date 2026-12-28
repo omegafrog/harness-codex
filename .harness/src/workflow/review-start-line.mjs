@@ -23,7 +23,7 @@ export async function designRecheckLine({ root, planSetId, executionId, feedback
   const ledger = await ensureDesignLedger({ root, planSetId, executionId }).catch(() => null);
   if (!ledger) return null;
   const open = ledger.findings.filter((f) => f.status === 'open');
-  if (feedback === RERUN_FEEDBACK && !open.length) return 'Independent review: the current text is already reviewed under the current criteria, so start no reviewer. Only if a self-check or a gate makes you edit, start exactly 1 tactical_contract_reviewer after all edits: Harness hands it the changed sentences';
+  if (feedback === RERUN_FEEDBACK && !open.length) return 'Independent review: the current text is already reviewed and unchanged, so start no reviewer. Only if a self-check or a gate makes you edit, start exactly 1 tactical_contract_reviewer after all edits: Harness hands it the changed sentences';
   return `Independent review: the last reviewed text of this design is the baseline, so only what you change is reviewed. ${open.length ? `Open findings to close with your edits:\n${open.map((f) => `- ${f.id} (${f.owner_stage}): ${f.summary}`).join('\n')}\n` : ''}Make all edits first, in every place that states the changed contract or rule, and run the section self-checks. Then start exactly 1 tactical_contract_reviewer and no design_consistency_reviewer: Harness hands it the changed sentences, the rules they state and the open findings. Do not edit while it runs. Fix what it reports in one batch and start one more only if you edited`;
 }
 

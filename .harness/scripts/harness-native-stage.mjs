@@ -549,9 +549,10 @@ try {
           const { designRuleLine } = await import('../../.harness/src/workflow/design-rule-check.mjs');
           const { designRecheckLine } = await import('../../.harness/src/workflow/review-start-line.mjs');
           reviewLine = await designRecheckLine({ root, planSetId, executionId: id, feedback: await readFile(paths.files.feedback, 'utf8').then((text) => JSON.parse(text).feedback, () => null) }).catch(() => null)
-            ?? [await designRuleLine({ root, planSetId, executionId: id }).catch(() => ''), reviewLine].filter(Boolean).join('.\n');
+            ?? ['Order: make all edits and pass the self-check of all four sections first; Harness turns away a reviewer started while one of them fails. Then start every reviewer below in one round', await designRuleLine({ root, planSetId, executionId: id }).catch(() => ''), reviewLine.replace(/\.$/, '')].filter(Boolean).join('.\n');
         }
-        const text = buildAssignment(root, { ...started, stage_id: stageId, agent_id: agentId, receive_command: nativeReceiveCommand(id, agentId) }, { provider: 'codex', helpers: helperSpawnBindings(root), deciderCount, reviewLine, deciderLine });
+        const researchLine = planSetId && input.skill === 'tactical-design' ? await (await import('../../.harness/src/workflow/design-code-research.mjs')).designResearchLine({ root, session, planSetId, executionId: id }) : '';
+        const text = buildAssignment(root, { ...started, stage_id: stageId, agent_id: agentId, receive_command: nativeReceiveCommand(id, agentId) }, { provider: 'codex', helpers: helperSpawnBindings(root), deciderCount, reviewLine, deciderLine, researchLine });
         started.assignment_path = await writeAssignmentFile({ session, executionId: id, directory: paths.directory, text });
         started.task_name = taskName;
       } catch { /* the worker reads the files by their paths */ }
