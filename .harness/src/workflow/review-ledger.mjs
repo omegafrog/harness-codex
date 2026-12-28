@@ -189,6 +189,21 @@ export function ledgerState(ledger, texts, executionId) {
   return { action: 'recheck', ...base, targets };
 }
 
+// The full table rows that define these type names, and the names their rows are built from (one level), within a fixed budget:
+// a row that names a result is judged against what the result contains.
+const DEFINITION_MAX_BYTES = 16 * 1024;
+export function definitionLines(texts, names) {
+  const rows = new Map();
+  for (const [path, text] of Object.entries(texts)) text.split('\n').forEach((line, i) => {
+    const name = /^\s*\|\s*`?([A-Z][A-Za-z0-9]*)`?\s*\|\s*(?:Value Object|Entity|Domain Service|외부 시스템)/.exec(line)?.[1];
+    if (name && !rows.has(name)) rows.set(name, `definition ${path}:${i + 1}: ${line.trim()}`);
+  });
+  const direct = [...names].filter((name) => rows.has(name));
+  const parts = direct.flatMap((name) => typesIn(rows.get(name))).filter((name) => rows.has(name));
+  let used = 0;
+  return [...new Set([...direct, ...parts])].map((name) => rows.get(name)).filter((line) => { const size = Buffer.byteLength(line) + 1; if (used + size > DEFINITION_MAX_BYTES) return false; used += size; return true; });
+}
+
 // Recheck bundles: open findings with their cited lines, changed segments before and after, and related unchanged segments.
 export function recheckBundles({ state, texts, maxBytes }) {
   const { changes, targets } = state;
@@ -222,6 +237,8 @@ export function recheckBundles({ state, texts, maxBytes }) {
     for (const line of places) { const size = Buffer.byteLength(line) + 1; if (used + size > RELATED_MAX_BYTES * 1.5) break; related.push(line); used += size; }
     related.unshift(...rules);
   }
+  // A finding may name the result only through the line it cites.
+  related.unshift(...definitionLines(texts, new Set([...types, ...targets.flatMap((f) => f.lines.flatMap((l) => typesIn(l.text)))])));
   const parts = []; let part = { lines: [], bytes: 0, ids: [] };
   [...findingText.map((t, i) => ({ t, id: targets[i].id })), ...changeText.map((t) => ({ t })), ...related.map((t) => ({ t }))].forEach(({ t, id }) => {
     const size = Buffer.byteLength(t) + 1;

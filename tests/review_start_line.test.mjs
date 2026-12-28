@@ -3,6 +3,7 @@ import test from 'node:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { RERUN_FEEDBACK } from '../.harness/src/workflow/answer-text.mjs';
 import { reviewCriteriaDigest } from '../.harness/src/workflow/review-criteria-digest.mjs';
 import { newLedger, readDocumentTexts, writeLedger } from '../.harness/src/workflow/review-ledger.mjs';
 import { interfaceReviewLine, reviewStartPlan, reviewStartText } from '../.harness/src/workflow/review-start-line.mjs';
@@ -34,6 +35,11 @@ test('interface starts one reviewer for its open findings and changes, however m
     const finding = { category: 'blocking', owner_stage: 'interface', summary: 'the port cannot pass', evidence: 'docs/implementation/set/data.md:1', rationale: 'r' };
     await writeLedger(root, 'set', newLedger({ criteria: await reviewCriteriaDigest(root), texts, findings: [finding], executionId: 'before' }));
     assert.match(await interfaceReviewLine(args), /F1 \(interface\): the port cannot pass[\s\S]*start exactly 1 tactical_contract_reviewer:/);
+    assert.match(await interfaceReviewLine({ ...args, feedback: RERUN_FEEDBACK }), /F1 \(interface\)/, 'an open finding is work, also in a rerun');
+    await writeLedger(root, 'set', newLedger({ criteria: await reviewCriteriaDigest(root), texts, findings: [], executionId: 'before' }));
+    assert.match(await interfaceReviewLine({ ...args, feedback: RERUN_FEEDBACK }), /start no interface_section_writer.*start no tactical_contract_reviewer/);
+    assert.doesNotMatch(await interfaceReviewLine({ ...args, feedback: `${RERUN_FEEDBACK}\n\nUpstream documents changed since your previous completion` }), /start no interface_section_writer/);
+    await writeLedger(root, 'set', newLedger({ criteria: await reviewCriteriaDigest(root), texts, findings: [finding], executionId: 'before' }));
     writeFileSync(join(root, 'docs/implementation/set/data.md'), '# data\n- the port can pass.\n');
     assert.deepEqual((await reviewStartPlan({ ...args, mode: 'interface' })).shardsToStart, [1]);
   } finally { rmSync(root, { recursive: true, force: true }); }

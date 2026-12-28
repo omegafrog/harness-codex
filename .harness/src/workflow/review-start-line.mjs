@@ -3,6 +3,7 @@
 import { readFile } from 'node:fs/promises';
 import { sessionOutputPath } from './session-output.mjs';
 import { carriedAssignment, completeShards, reviewShardCount, tacticalContractReviewDocuments, tacticalContractSnapshot, tacticalReviewAssignment } from './tactical-contract-review.mjs';
+import { RERUN_FEEDBACK } from './answer-text.mjs';
 import { designRuleStatus, ruleShards } from './design-rule-check.mjs';
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -46,8 +47,13 @@ async function interfaceReview({ root, planSetId, executionId }) {
 
 const REST = 'If the gate then lists review bundles without a reviewer, start one per listed bundle.';
 // What an interface worker reads at launch. Its edits come after this line, so it never states a count they would change.
-export async function interfaceReviewLine({ root, planSetId, executionId }) {
+export async function interfaceReviewLine({ root, planSetId, executionId, feedback = null }) {
   const { ledger, pending } = await interfaceReview({ root, planSetId, executionId });
+  // A plain rerun: Harness adds a change note to the feedback when an upstream document changed, so this exact text means nothing did.
+  if (feedback === RERUN_FEEDBACK && !ledger?.findings.some((f) => f.status === 'open')) {
+    const reviewers = !ledger ? `start ${plural(Math.max(1, pending.length), 'tactical_contract_reviewer')} in parallel (Harness assigns each its bundle)` : pending.length ? 'start exactly 1 tactical_contract_reviewer' : 'start no tactical_contract_reviewer';
+    return `This is a rerun without any requested change: start no interface_section_writer and edit no document. Run the design-freeze check, ${reviewers}, then submit; the gate asks for the design_consistency_reviewer. Start a fix writer only for what a gate names`;
+  }
   if (!ledger) return `Independent review: after all edits, start ${plural(Math.max(1, pending.length), 'tactical_contract_reviewer')} in parallel; Harness assigns each its bundle. Wait until all of them stop. ${REST}`;
   const open = ledger.findings.filter((f) => f.status === 'open');
   return `Independent review: only what changed since the last reviewed text is reviewed. ${open.length ? `Open findings:\n${open.map((f) => `- ${f.id} (${f.owner_stage}): ${f.summary}`).join('\n')}\n` : ''}After all edits, start exactly 1 tactical_contract_reviewer: Harness hands it the changed sentences and the open findings. ${REST}`;

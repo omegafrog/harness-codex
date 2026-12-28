@@ -1,3 +1,4 @@
+import { DESIGN_DUTY_TEXT } from './stage-duties.mjs';
 import { createHash } from 'node:crypto';
 import { declaredNames, distinctiveMethod, esc, ID_TOKEN } from './design-names.mjs';
 import { downgradeOutOfScope } from './reopen-scope.mjs';
@@ -309,9 +310,6 @@ async function rangeReviewGate({ root, planSetId, executionId, draft, implemente
   const coverage = log.split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }).filter((e) => e.agent_type === 'range_review_coverage');
   const book = await import('./review-ledger.mjs');
   const texts = await book.readDocumentTexts(documents);
-  const { signatureMismatches, signatureMessage } = await import('./signature-check.mjs');
-  const mismatches = signatureMismatches(texts);
-  if (mismatches.length) return fail(signatureMessage(mismatches), 'REVISE');
   const list = (ks) => ks.join(', ');
   const criteria = await reviewCriteriaDigest(root);
   let ledger = await book.ensureLedger({ root, planSetId, executionId, criteria, events, coverage });
@@ -1476,7 +1474,7 @@ export function tacticalReviewAssignmentText(assignment, path) {
   const extensionNote = assignment.scope_extensions?.length ? `The stage worker changed these rows outside the reopen scope (id @location: its declared reason):\n${assignment.scope_extensions.map((e) => `${e.id || '(no id)'}${e.where ? ` @${e.where}` : ''}: ${e.reason}`).join('\n')}\nConfirm each is needed to close the reopen gap; report an unneeded one as a finding with code SCOPE_EXTENSION_UNNEEDED.\n` : '';
   const narrowNote = assignment.narrowed ? 'An earlier reviewer left these ids unverified; verify exactly them now, and mark an id unverified again only if you still cannot finish it. An id here may have been marked ok earlier but rejected because its evidence named no existing repository file path; when it is ok, cite such a path.\n' : '';
   const carriedNote = assignment.carried_ids?.length ? `${assignment.carried_ids.length} other ids were carried from earlier verified reviews of unchanged design lines and are out of scope; do not check them.\n` : '';
-  return `Harness assignment for this tactical_contract_reviewer (it wins over the caller's prompt; an identical copy is saved at ${path} for Harness: do not read it, everything is here).\n${shardNote}${narrowNote}${assignedFirst(assignment)}${carriedNote}${extensionNote}read these draft documents: ${JSON.stringify(assignment.documents)}\n${indexNote(assignment.documents)}${assignment.locations?.length ? `${LOCATIONS_INSTRUCTION}\n${locationsText(assignment.locations)}\n` : ''}${callerText(assignment)}scope: ${JSON.stringify(assignment.scope)}\nrequired_ids (one checked entry each): ${JSON.stringify(assignment.required_ids)}\nrequirement_ids (one end-to-end trace each): ${JSON.stringify(assignment.requirement_ids || [])}\nunchanged is allowed only for: ${JSON.stringify(incremental ? assignment.unchangeable_ids : [])}\n${incrementalNote}\n${designFollowup}\n${research}${facts}${assignment.checklist ? `${assignment.checklist}\n` : ''}${assignment.output_contract}`;
+  return `Harness assignment for this tactical_contract_reviewer (it wins over the caller's prompt; an identical copy is saved at ${path} for Harness: do not read it, everything is here).\n${shardNote}${narrowNote}${assignedFirst(assignment)}${carriedNote}${extensionNote}${assignment.scope.mode === 'design' ? `${DESIGN_DUTY_TEXT}\n` : ''}read these draft documents: ${JSON.stringify(assignment.documents)}\n${indexNote(assignment.documents)}${assignment.locations?.length ? `${LOCATIONS_INSTRUCTION}\n${locationsText(assignment.locations)}\n` : ''}${callerText(assignment)}scope: ${JSON.stringify(assignment.scope)}\nrequired_ids (one checked entry each): ${JSON.stringify(assignment.required_ids)}\nrequirement_ids (one end-to-end trace each): ${JSON.stringify(assignment.requirement_ids || [])}\nunchanged is allowed only for: ${JSON.stringify(incremental ? assignment.unchangeable_ids : [])}\n${incrementalNote}\n${designFollowup}\n${research}${facts}${assignment.checklist ? `${assignment.checklist}\n` : ''}${assignment.output_contract}`;
 }
 
 // The findings of the latest independent review of an execution, without the freshness checks: the runner uses them only to

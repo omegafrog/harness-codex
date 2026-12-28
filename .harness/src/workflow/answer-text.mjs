@@ -183,7 +183,10 @@ export function revisableStageIds(root) {
   return state?.stages ? [...revisableStages(state), ...(state.stages['frontend-design-brief']?.execution_id ? ['frontend-design-brief'] : []), ...(ticketResultPending(state) ? ['tactical-code'] : [])] : [];
 }
 
-export function resolveRevision(root, text, stageId = null) {
+// A request only to run a stage again is not design input: the stage gets this text instead of the user's words.
+export const RERUN_FEEDBACK = 'The user asked to run this stage again. No change to the documents was requested.';
+
+export function resolveRevision(root, text, stageId = null, { rerun = false } = {}) {
   const state = readWorkflowState(root);
   if (!state?.stages) return { error: '이 worktree에서 workflow 상태를 찾지 못했습니다.' };
   const pendingTicket = ticketResultPending(state);
@@ -194,7 +197,7 @@ export function resolveRevision(root, text, stageId = null) {
   // The same ticket(s) run again update-forward from their own result and commit; no approval is recorded.
   const plan = stageId === 'tactical-code' ? planIdsOfExecution(root, state.stages[stageId].execution_id).join(',') : '';
   if (stageId === 'tactical-code' && !plan) return { clarification: 'tactical-code의 직전 실행에서 티켓 id를 찾지 못해 이 수정을 시작하지 않았습니다.', revisable_stages: stages.filter((id) => id !== 'tactical-code'), revision: true };
-  return { stageId, since: state.stages[stageId].finished_at || state.stages[stageId].started_at, args: ['--stage-id', stageId, ...(plan ? ['--plan', plan] : []), '--user-revision', 'true', '--feedback', String(text).trim()], revision: true };
+  return { stageId, since: state.stages[stageId].finished_at || state.stages[stageId].started_at, args: ['--stage-id', stageId, ...(plan ? ['--plan', plan] : []), '--user-revision', 'true', '--feedback', rerun ? RERUN_FEEDBACK : String(text).trim()], revision: true };
 }
 
 // `--revise-stages '[{"stage":"<id>","feedback":"<text>"}]'`: one user revision naming several owner stages. The earliest stage

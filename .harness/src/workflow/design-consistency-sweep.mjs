@@ -19,6 +19,8 @@ const DESIGN_PATH = /^(?:docs\/(?:specs|implementation)\/[A-Za-z0-9][A-Za-z0-9._
 const sameKeys = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).sort().join(',') === [...keys].sort().join(',');
 const nonEmpty = (value) => typeof value === 'string' && value.trim().length > 0;
 
+const ownerOf = (stage) => stage === 'requirements-fix' ? 'requirements' : stage;
+
 export const normalizeQuoteText = (text) => String(text).replace(/\s+/g, ' ').trim();
 
 // A conflict is undecided when the reviewer asks for a user choice or records no decision to apply.
@@ -26,7 +28,9 @@ export const isUndecided = (conflict) => conflict.user_decision_needed === true 
 
 // Shape check for one conflict. Returns a reason string when malformed, or null when well formed.
 export function conflictShapeProblem(conflict) {
-  if (!sameKeys(conflict, CONFLICT_KEYS)) return 'MALFORMED';
+  // `owner_stage` and `duty` name whose duty is unfulfilled; replies recorded before them have neither.
+  const { owner_stage: _owner, duty: _duty, ...core } = conflict && typeof conflict === 'object' ? conflict : {};
+  if (!sameKeys(core, CONFLICT_KEYS)) return 'MALFORMED';
   if (!nonEmpty(conflict.id) || !CONFLICT_KINDS.includes(conflict.kind)) return 'MALFORMED';
   if (typeof conflict.user_decision_needed !== 'boolean') return 'MALFORMED';
   if (conflict.recorded_decision !== null && typeof conflict.recorded_decision !== 'string') return 'MALFORMED';
@@ -53,7 +57,7 @@ export function verifyConflicts(conflicts, documents, { ownerStages = DESIGN_OWN
     const shape = conflictShapeProblem(conflict);
     if (shape) { dropped.push({ id: conflict?.id ?? null, reason: shape }); continue; }
     const problem = conflict.statements.map((statement) => {
-      if (!ownerStages.includes(statement.owner_stage)) return 'UNKNOWN_OWNER_STAGE';
+      if (!ownerStages.includes(ownerOf(statement.owner_stage))) return 'UNKNOWN_OWNER_STAGE';
       if (!briefPaths.includes(statement.path) && (!DESIGN_PATH.test(statement.path) || statement.path.includes('..'))) return 'PATH_NOT_DESIGN_DOCUMENT';
       const text = documents[statement.path];
       if (typeof text !== 'string') return 'DOCUMENT_MISSING';
@@ -112,7 +116,8 @@ async function freshReviewerOutput({ root, planSetId, executionId, draft }) {
 // Instruction for a REVISE sweep. When every conflicting statement is owned by a section of the interface stage itself, a hand-back
 // would return to this stage, so it applies the decisions itself; otherwise the earliest owner outside this stage gets them.
 export function sweepReviseInstruction(conflicts) {
-  const owners = conflicts.flatMap((conflict) => conflict.statements.map((statement) => statement.owner_stage));
+  // The stage that must change something, where the reviewer named it; a quoted statement alone may be the one that is right.
+  const owners = conflicts.flatMap((conflict) => conflict.owner_stage ? [conflict.owner_stage] : conflict.statements.map((statement) => statement.owner_stage)).map(ownerOf);
   const upstream = owners.filter((owner) => canonicalStageId(owner) !== 'interface').sort((a, b) => DESIGN_OWNER_STAGES.indexOf(a) - DESIGN_OWNER_STAGES.indexOf(b));
   if (upstream.length === 0) return 'Every conflict is owned by this stage\'s own documents, so do not hand it back. Apply all recorded decisions in this stage\'s own documents in one batch, then run fresh tactical_contract_reviewer(s) for the changed design and a fresh design_consistency_reviewer, then finish this stage again.';
   return `Do not edit the design. Return blocked / DEPENDENCY_INCOMPLETE with owner_stage set to ${upstream[0]}, the earliest owner among the conflicts that is not a section of this stage, and put every recorded decision of the conflicts in one dependency_gap batch for that owner.`;
@@ -141,6 +146,20 @@ export async function designConsistencyMissing({ root, planSetId, executionId })
   const last = events.findLast((e) => e.event === 'SubagentStart');
   const running = Boolean(last) && !events.some((e) => e.event === 'SubagentStop' && e.agent_id === last.agent_id);
   return { reason: problem.reason, message: problem.message, running };
+}
+
+// The verified, already decided conflicts of the first consistency review of this execution that found any, or null. Later ones, and
+// conflicts the user must decide, stay with the sweep of `finish`, which counts its rounds.
+export async function firstConsistencyRevision({ root, planSetId, executionId }) {
+  const fresh = await freshReviewerOutput({ root, planSetId, executionId, draft: true });
+  const parsed = fresh.ok ? parseSweepOutput(fresh.raw) : fresh;
+  if (!parsed.ok || !parsed.conflicts.length) return null;
+  const log = await readFile(sessionOutputPath(root, `runtime/executions/${executionId}/subagents.jsonl`, { create: false }), 'utf8').catch(() => '');
+  const found = log.split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((e) => e.event === 'SubagentStop' && e.agent_type === 'design_consistency_reviewer' && (parseSweepOutput(e.result).conflicts || []).length);
+  if (found.length > 1) return null;
+  const briefFiles = await executionFrontendBriefFiles({ root, executionId }).catch(() => ({}));
+  const { conflicts } = verifyConflicts(parsed.conflicts, await documentTexts(root, planSetId, executionId, true, parsed.conflicts, briefFiles), { briefPaths: Object.keys(briefFiles) });
+  return conflicts.length && !conflicts.some(isUndecided) ? conflicts : null;
 }
 
 // Run one sweep round over the current design. Returns { ok, reason, message, conflicts, dropped }.

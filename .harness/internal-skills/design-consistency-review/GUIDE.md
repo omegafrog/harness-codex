@@ -31,13 +31,15 @@ model_tier: low_performance
 - `wrong_citation`: 한 문서가 다른 문서의 결정·식별자·절을 인용하지만 실제 내용과 다르다.
 - `decision_not_propagated`: 문서에 이미 기록된 결정이 이를 적용해야 할 다른 문서에 반영되지 않았다.
 
+충돌은 어느 단계가 자기 책임을 끝내지 못했을 때만 보고한다([단계별 책임](../tactical-contract-review/references/design-granularity.md#단계별-책임), 책임 id는 배정에 있다). 충돌마다 `owner_stage`(고쳐야 할 가장 앞선 단계, 맞는 진술의 단계가 아니다)와 `duty`(그 단계가 끝내지 못한 책임 id)를 적는다. 데이터가 빠졌다고 보고하기 전에 그 결과 이름을 정의한 행을 먼저 읽는다. 정의에 있으면 다른 행이 덜 나열해도 충돌이 아니다. 고쳐야 할 곳은 모든 문서에서 찾아 한 충돌의 `statements`에 모두 적는다.
+
 각 발견에는 충돌하는 진술을 `statements`에 적는다. `quote`는 해당 문서에서 그대로 복사한 문장이어야 한다(공백 차이는 허용되지만 글자는 같아야 한다). 문서에 없는 문장을 만들거나 바꿔 쓰면 발견 전체가 버려진다. `owner_stage`는 그 진술을 고쳐야 할 가장 앞선 소유 단계다: `requirements-fix`, `bounded-context`, `domain-model`, `aggregate-design`, `application-service`, `context-boundary`, `tactical-technology`, `tactical-ui`, `tactical-api`, `tactical-data` 중 하나.
 
 이미 결정이 기록된 충돌은 `recorded_decision`에 그 결정을 한 문장으로 적고 `user_decision_needed`를 `false`로 둔다. 기록된 결정이 없어 사용자가 골라야 하는 충돌은 `recorded_decision`을 `null`로 두고 `user_decision_needed`를 `true`로 둔 뒤 `options`에 선택지마다 `label`(짧은 이름)과 `effect`(그 선택이 문서를 어떻게 바꾸는지)를 적는다.
 
 최종 답변은 코드 블록이나 설명 없이 아래 형식의 JSON 객체 하나다. 충돌이 없으면 `{"conflicts":[]}`다.
 
-`{"conflicts":[{"id":"c1","kind":"contradiction","statements":[{"path":"docs/implementation/<plan_set_id>/api.md","owner_stage":"tactical-api","ref":"API 섹션 3","quote":"..."}],"recorded_decision":null,"user_decision_needed":true,"options":[{"label":"...","effect":"..."}]}]}`
+`{"conflicts":[{"id":"c1","kind":"contradiction","statements":[{"path":"docs/implementation/<plan_set_id>/api.md","owner_stage":"tactical-api","ref":"API 섹션 3","quote":"..."}],"recorded_decision":null,"user_decision_needed":true,"options":[{"label":"...","effect":"..."}],"owner_stage":"tactical-api","duty":"external-contract"}]}`
 
 발견 하나에는 해결할 불일치 하나만 담고 같은 문제를 중복해 적지 않는다. 요구사항에 없는 새 기능이나 선택적 개선은 보고하지 않는다. 호출자가 기록·수정·재검토를 맡으며, 리뷰어는 다른 에이전트를 호출하지 않는다.
 

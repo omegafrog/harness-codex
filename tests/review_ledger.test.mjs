@@ -3,18 +3,9 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { signatureMismatches } from '../.harness/src/workflow/signature-check.mjs';
-import { newLedger, ledgerState, recheckBundles, applyRecheck, disputeFinding, writeLedger, readLedger, openFindings } from '../.harness/src/workflow/review-ledger.mjs';
+import { newLedger, ledgerState, recheckBundles, definitionLines, applyRecheck, disputeFinding, writeLedger, readLedger, openFindings } from '../.harness/src/workflow/review-ledger.mjs';
 
 const docs = (design, data) => ({ 'docs/tactical-design.md': design, 'docs/data.md': data });
-const check = (a, b) => signatureMismatches(docs(`- OrderPort.save(${a}\n`, `- OrderPort.save(${b}\n`));
-
-test('signatures: equal, reordered alternatives, mismatch, unparsable', () => {
-  assert.deepEqual(check('id: OrderId) → Saved 또는 Rejected', '`id`: `OrderId`) -> Rejected · Saved'), []);
-  assert.deepEqual(check('id: OrderId) → Saved', 'id: OrderId) → Stored').map((m) => m.kind), ['returns']);
-  assert.deepEqual(check('id: OrderId, at: Instant) → Saved', 'id: OrderId) → Saved').map((m) => m.kind), ['params']);
-  assert.deepEqual(check('the order id) → whatever it saves', 'id: OrderId) → Saved'), []);
-});
 
 const BASE = docs('## S\nOrderService AS-1 calls OrderPort.save(id)\n\nunrelated paragraph one\n', '## D\nOrderPort.save(id) stores AS-1\n\nunrelated table text\n');
 const finding = (owner_stage = 'tactical-data') => ({ category: 'blocking', owner_stage, summary: 'AS-1 OrderPort.save(id) return differs', evidence: 'docs/data.md:2', rationale: 'r' });
@@ -71,4 +62,12 @@ test('a changed port row brings the lines that use the port, although the table 
   const [bundle] = recheckBundles({ state: ledgerState(ledger, texts, 'e'), texts, maxBytes: 100000 });
   assert.match(bundle.text, /related .*AS-05/);
   assert.doesNotMatch(bundle.text, /AS-06/);
+});
+
+test('a recheck shows the full definition of a named result and of what it is built from', () => {
+  const design = docs('| StageResults | Value Object | <ul><li>stages: StageMeasure</li></ul> |\n| StageMeasure | Value Object | <ul><li>tokens</li><li>tool usage</li></ul> |\n| StagePort | getResults(id) → StageResults(tokens) | read |\n', 'StagePort.getResults(id) returns StageResults with tool usage\n');
+  assert.deepEqual(definitionLines(design, new Set(['StageResults'])).map((line) => line.split('|')[1].trim()), ['StageResults', 'StageMeasure']);
+  const ledger = newLedger({ criteria: 'c1', texts: design, findings: [{ ...finding(), summary: 'the results lack tool usage', evidence: 'docs/tactical-design.md:3' }], executionId: 'e1' });
+  const after = { ...design, 'docs/data.md': 'StagePort.getResults(id) returns StageResults\n' };
+  assert.match(recheckBundles({ state: ledgerState(ledger, after, 'e2'), texts: after, maxBytes: 1e6 })[0].text, /definition .*StageMeasure .*tool usage/);
 });

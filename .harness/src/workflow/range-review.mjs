@@ -1,5 +1,6 @@
 // Range-bundle review of the interface-mode tactical_contract_reviewer: Harness cuts the design documents into per-context
 // bundles, a reviewer reads one bundle completely and returns findings only. Design mode never uses this module.
+import { FINDING_DUTY_TEXT } from './stage-duties.mjs';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -184,7 +185,7 @@ export async function writeBundles({ root, executionId, bundles }) {
   return bundles;
 }
 
-export const RANGE_OUTPUT_CONTRACT = 'Reply with exactly one JSON object as your final message, no prose, no code fence: {"verdict":"pass"|"revise","findings":[{"category":"blocking"|"nonblocking","owner_stage":"<one of: requirements, domain-model, aggregate-design, application-service, context-boundary, tactical-design, tactical-technology, tactical-ui, tactical-api, tactical-data, interface>","summary":"<finding in Korean>","evidence":"<document path:line you read, e.g. docs/x.md:12>","rationale":"<why it is a defect and its consequence>"}]}. A blocking finding is a confirmed contract violation (a contradiction, a missing provider or caller) and its evidence names an existing document path. Verdict revise exactly when a blocking finding exists. Add no other keys.';
+export const RANGE_OUTPUT_CONTRACT = 'Reply with exactly one JSON object as your final message, no prose, no code fence: {"verdict":"pass"|"revise","findings":[{"category":"blocking"|"nonblocking","owner_stage":"<one of: requirements, domain-model, aggregate-design, application-service, context-boundary, tactical-design, tactical-technology, tactical-ui, tactical-api, tactical-data, interface>","summary":"<finding in Korean>","evidence":"<document path:line you read, e.g. docs/x.md:12>","rationale":"<why it is a defect and its consequence>"}]}. A blocking finding is a confirmed contract violation (a contradiction, a missing provider or caller) and its evidence names an existing document path. A blocking finding also has the key "duty" described above. Verdict revise exactly when a blocking finding exists. Add no other keys.';
 
 export const READ_CHUNK_BYTES = 12 * 1024;
 // Consecutive 1-based line ranges of at most READ_CHUNK_BYTES each; a single longer line is its own range.
@@ -205,8 +206,8 @@ const rangesText = (rs) => rs.map(([a, b]) => `${a}-${b}`).join(', ');
 
 const RECHECK_INSTRUCTIONS = [
   'This is a recheck. The bundle holds only open findings, the lines changed since the last review ("before"/"after") and related lines, each as path:line. Do not re-review unchanged text.',
-  'Answer every finding id in the bundle: "resolved" only when the current lines remove the defect, or when the coordinator\'s dispute is correct; otherwise "open". Add new findings only about the changed lines. Where a "requirement" line is shown, every changed and related line that states the same rule must agree with it.',
-  'Return only one JSON object, no other keys: {"verdict":"pass"|"revise","findings":[{"category":"blocking"|"nonblocking","owner_stage":"<stage>","summary":"<Korean>","evidence":"<path:line>","rationale":"<why>"}],"answers":[{"id":"F1","status":"resolved"|"open","reason":"<why>","evidence":"<path:line>"}]}. The verdict is "pass" exactly when there is no blocking new finding and no open answer.',
+  'Answer every finding id in the bundle: "resolved" only when the current lines remove the defect, or when the coordinator\'s dispute is correct; otherwise "open". Answer "resolved" as well when the finding breaks no duty of its owner stage. Add new findings only about the changed lines. A "definition" line is the full row that defines a name used in the findings or changes; read it before you call data missing. A "before" line with no "after" line is a deletion: report it when a duty was fulfilled only there. Where a "requirement" line is shown, every changed and related line that states the same rule must agree with it.',
+  'Return only one JSON object, no other keys: {"verdict":"pass"|"revise","findings":[{"category":"blocking"|"nonblocking","owner_stage":"<stage>","summary":"<Korean>","evidence":"<path:line>","rationale":"<why>","duty":"<id, blocking only>"}],"answers":[{"id":"F1","status":"resolved"|"open","reason":"<why>","evidence":"<path:line>"}]}. The verdict is "pass" exactly when there is no blocking new finding and no open answer.',
 ];
 export async function rangeAssignmentText({ root, bundle, count, mode = 'interface' }) {
   return [
@@ -214,7 +215,8 @@ export async function rangeAssignmentText({ root, bundle, count, mode = 'interfa
     bundle.reference?.length ? `Approved in earlier stages and not part of the bundle: ${bundle.reference.join(', ')}. Open the referenced sections only when a contract in your bundle depends on them.` : '',
     `Bundle file: ${bundle.path} (${bundle.bytes} bytes, ${bundle.lines} lines). Read it completely with exactly one \`sed -n 'A,Bp' ${bundle.path}\` call per range, in order, A-B being: ${rangesText(readChunks(bundle.text ?? ''))}. The tool cuts off long outputs; a read whose output was cut off ("truncated output") does not count as read, and Harness checks that every line was read. The first lines are a table of contents of the other documents (not checked); excerpts start with "=== <path>:<from>-<to> (<heading>)". Do not open source code. Return only findings.`,
     ...checklistBlock(root, mode === 'design' ? 'tactical-design' : 'interface').join('\n').split('\n').filter((l) => !/caller_locations|`(?:calls|flow|state|failures|existing):/.test(l)),
-    'Also check across the documents only, without opening code, that call inputs match the callee contracts, every used value has a producer, state changes have an owner and port failures are handled; report each defect as a finding with the row id in brackets. Do not fill any per-id record.',
+    'Also check across the documents only, without opening code, that a call gives the callee what it needs in meaning and time, every used value has a producer, state changes have an owner and port failures are handled; report each defect as a finding with the row id in brackets. Do not fill any per-id record.',
+    FINDING_DUTY_TEXT,
     ...(bundle.recheck ? RECHECK_INSTRUCTIONS : [RANGE_OUTPUT_CONTRACT]),
   ].filter(Boolean).join('\n');
 }

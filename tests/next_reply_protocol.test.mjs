@@ -1040,9 +1040,13 @@ test('after the continuation rounds run out, the ask names reply --revise-stage 
   assert.match(asked.instruction ?? '', /--revise-stage interface/, JSON.stringify(asked).slice(0, 400));
   const words = '이어서 마무리해';
   await codexUserPrompt(workspace, words, { prefix: '' });
-  const out = harness(workspace, ['reply', '--revise-text', words, '--revise-stage', 'interface']);
+  const out = harness(workspace, ['reply', '--revise-text', words, '--revise-stage', 'interface', '--rerun', 'true']);
   assert.equal(out.kind, 'spawn', JSON.stringify(out).slice(0, 400));
   assert.equal(out.stage_id, 'interface');
+  const { RERUN_FEEDBACK } = await import('../.harness/src/workflow/answer-text.mjs');
+  const state = JSON.parse(await readFile(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8'));
+  const { feedback } = JSON.parse(await readFile(join(workspace, '.io/runtime/executions', (state.state ?? state).stages.interface.execution_id, 'feedback.json'), 'utf8'));
+  assert.ok(feedback.startsWith(RERUN_FEEDBACK) && !feedback.includes(words), feedback);
 });
 
 const UI_HEAD = '| 화면 | AS | 필요 응답 필드 | 근거 |\n|---|---|---|---|\n';

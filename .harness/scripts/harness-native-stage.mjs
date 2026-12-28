@@ -317,7 +317,7 @@ const REPLY_USAGE = `harness.mjs reply --text '<the user's reply>' [--choices '[
 function answerArguments(args) {
   // `answer --revise-text '<reply>' --revise-stage <stage-id>` replaces what a finished stage was given (see answer-text.mjs resolveRevision).
   if (args.includes('--revise-text')) {
-    if (args.filter((argument, index) => index % 2 === 0 && argument.startsWith('--')).some((argument) => !['--revise-text', '--revise-stage', '--stage-binding'].includes(argument)) || args.length > 6) throw new Error(`Usage: ${REPLY_USAGE}`);
+    if (args.filter((argument, index) => index % 2 === 0 && argument.startsWith('--')).some((argument) => !['--revise-text', '--revise-stage', '--rerun', '--stage-binding'].includes(argument)) || args.length > 8) throw new Error(`Usage: ${REPLY_USAGE}`);
     return args;
   }
   const textIndex = args.indexOf('--text');
@@ -348,17 +348,18 @@ async function withAnswerText(args) {
   const text = args[index + 1];
   if (typeof text !== 'string' || !text.trim()) throw new Error('The reply for --answer-text must not be empty');
   const option = (name) => { const at = args.findIndex((argument, position) => position % 2 === 0 && argument === name); return { at, value: at < 0 ? null : args[at + 1] ?? null }; };
-  const intent = option('--intent'), choices = option('--choices'), owner = option('--revise-stage');
-  const used = [index, ...[intent, choices, owner].map(({ at }) => at).filter((at) => at >= 0)];
+  const intent = option('--intent'), choices = option('--choices'), owner = option('--revise-stage'), rerun = option('--rerun');
+  const used = [index, ...[intent, choices, owner, rerun].map(({ at }) => at).filter((at) => at >= 0)];
   const rest = args.filter((_, position) => !used.some((at) => position === at || position === at + 1));
   const stageIndex = rest.findIndex((argument, position) => position % 2 === 0 && argument === '--stage-id');
   const named = stageIndex < 0 ? null : rest[stageIndex + 1];
   const { REPLY_INTENTS, resolveReplyTarget, resolveRevision } = await import('../../.harness/src/workflow/answer-text.mjs');
   if (intent.at >= 0 && (revisionIndex >= 0 || !REPLY_INTENTS.includes(intent.value))) throw new Error(`--intent must be ${REPLY_INTENTS.join(' or ')} and goes only with a reply`);
   if (choices.at >= 0 && (revisionIndex >= 0 || intent.at >= 0 || !choices.value)) throw new Error('--choices needs a JSON value and goes only with a reply without --intent');
+  if (rerun.at >= 0 && (revisionIndex < 0 || rerun.value !== 'true')) throw new Error(`Usage: ${REPLY_USAGE}`);
   if (owner.at >= 0 && revisionIndex < 0) throw new Error('--revise-stage goes only with --revise-text');
   const { root } = resolveCommandContext();
-  const target = revisionIndex >= 0 ? resolveRevision(root, text, owner.value) : resolveReplyTarget(root, text, { intent: intent.value, choices: choices.value });
+  const target = revisionIndex >= 0 ? resolveRevision(root, text, owner.value, { rerun: rerun.at >= 0 }) : resolveReplyTarget(root, text, { intent: intent.value, choices: choices.value });
   const refuse = (message, next) => Object.assign(new Error(message), { explained: { error: message, code: 'ANSWER_REFUSED', why: message, next } });
   if (target.error) throw refuse(target.error, [contextCommand(), `To replace an answer already stored for a finished stage with the user's real reply: node .harness/scripts/harness.mjs reply --revise-text '<the user reply>' --revise-stage <stage-id>`]);
   if (named && target.stageId && !target.revision && named !== target.stageId) throw refuse(`${target.stageId} is the stage waiting for this reply, not ${named}.`, [`Pass the reply without naming a stage: node .harness/scripts/${REPLY_USAGE}`]);
@@ -541,7 +542,7 @@ try {
             const mode = input.skill === 'tactical-design' ? 'design' : 'interface';
             const { interfaceReviewLine, reviewStartPlan, reviewStartText } = await import('../../.harness/src/workflow/review-start-line.mjs');
             // The rule check has its own line below; this one is the contract reviewers only.
-            reviewLine = mode === 'interface' ? await interfaceReviewLine({ root, planSetId, executionId: id }) : `Independent review: ${reviewStartText({ ruleCheckPending: 0, shardsToStart: (await reviewStartPlan({ root, planSetId, executionId: id, mode })).shardsToStart })}`;
+            reviewLine = mode === 'interface' ? await interfaceReviewLine({ root, planSetId, executionId: id, feedback: await readFile(paths.files.feedback, 'utf8').then((text) => JSON.parse(text).feedback, () => null) }) : `Independent review: ${reviewStartText({ ruleCheckPending: 0, shardsToStart: (await reviewStartPlan({ root, planSetId, executionId: id, mode })).shardsToStart })}`;
           } catch {}
         }
         if (planSetId && input.skill === 'tactical-design' && input.context?.tactical_design_review_required === true) {

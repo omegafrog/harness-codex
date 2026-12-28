@@ -22,12 +22,12 @@ async function setup() {
   let n = 0;
   const hook = (executionId, name, agent, type, message) => {
     const out = spawnSync(process.execPath, [HOOK], { cwd: root, encoding: 'utf8', input: JSON.stringify({ hook_event_name: name, session_id: 's', agent_id: agent, agent_type: type, cwd: root, ...(message ? { last_assistant_message: message } : {}) }),
-      env: { ...process.env, HARNESS_SESSION_DIR: join(root, '.io'), HARNESS_STAGE_EXECUTION_ID: executionId } });
+      env: { ...process.env, HARNESS_SAME_STOP_MS: '0', HARNESS_SESSION_DIR: join(root, '.io'), HARNESS_STAGE_EXECUTION_ID: executionId } });
     assert.equal(out.status, 0, out.stderr);
     return out.stdout ? JSON.parse(out.stdout) : null;
   };
   const f = {
-    root, edit: (path, a, b) => { const t = readFileSync(join(root, path), 'utf8'); assert.ok(t.includes(a)); writeFileSync(join(root, path), t.replace(a, b)); },
+    root, hook, edit: (path, a, b) => { const t = readFileSync(join(root, path), 'utf8'); assert.ok(t.includes(a)); writeFileSync(join(root, path), t.replace(a, b)); },
     execution: (id) => writeExecutionInput(root, { execution_id: id, skill: 'interface', context }, 'set'),
     start: (id, type = 'tactical_contract_reviewer') => { const agent = `a${++n}`; return { agent, text: hook(id, 'SubagentStart', agent, type).hookSpecificOutput.additionalContext }; },
     write: (id, reply, agent = f.start(id, 'interface_section_writer').agent) => ({ agent, out: hook(id, 'SubagentStop', agent, 'interface_section_writer', JSON.stringify({ document: DATA, summary: 's', findings: [], status: 'done', ...reply })) }),
@@ -42,7 +42,7 @@ async function setup() {
   await f.execution('E1');
   return f;
 }
-const finding = (owner_stage) => ({ category: 'blocking', owner_stage, summary: 'AS-1 total differs', evidence: `${DATA}:5`, rationale: 'no currency' });
+const finding = (owner_stage) => ({ category: 'blocking', owner_stage, duty: owner_stage === 'tactical-design' ? 'data-kind' : 'storage', summary: 'AS-1 total differs', evidence: `${DATA}:5`, rationale: 'no currency' });
 // Runs the first full review; the finding goes into the first bundle.
 function fullReview(f, id, findings) {
   for (let i = 0; i < 5; i++) {
@@ -96,17 +96,6 @@ test('an upstream finding returns blocked without a new review; the next executi
   } finally { rmSync(f.root, { recursive: true, force: true }); }
 });
 
-test('signature mismatches start no reviewer and are handed to the fix writer', async () => {
-  const f = await setup();
-  try {
-    f.edit(DESIGN, '- AS-2 lists orders', '- OrderPort.save(id: OrderId) → Saved');
-    f.edit(DATA, '- list port serves AS-2', '- OrderPort.save(id: OrderId) → Stored');
-    assert.match(f.start('E1').text, /signatures disagree/);
-    assert.match((await f.gate('E1')).message, /OrderPort\.save \(returns\)/);
-    assert.match(f.start('E1', 'interface_section_writer').text, /OrderPort\.save \(returns\)/);
-  } finally { rmSync(f.root, { recursive: true, force: true }); }
-});
-
 test('reviewers read the feedback and recorded answers of this stage revision, in the first round and in the recheck', async () => {
   const f = await setup();
   try {
@@ -119,20 +108,6 @@ test('reviewers read the feedback and recorded answers of this stage revision, i
     f.stop('E1', first.agent, { verdict: 'revise', findings: [finding('tactical-data')] });
     f.edit(DATA, 'keeps the total', 'keeps the total in tokens');
     assert.match(f.start('E1').text, /This is a recheck[\s\S]*<user-decisions>/);
-  } finally { rmSync(f.root, { recursive: true, force: true }); }
-});
-
-test('the writer repairs a signature mismatch of its own document before it ends, once; an upstream finding lets it end', async () => {
-  const f = await setup();
-  try {
-    f.edit(DESIGN, '- AS-2 lists orders', '- OrderPort.save(id: OrderId) → Saved');
-    f.edit(DATA, '- list port serves AS-2', '- OrderPort.save(id: OrderId) → Stored');
-    assert.notEqual(f.write('E1', { section: 'tactical-api' }).out?.decision, 'block', 'data.md is a later section');
-    assert.notEqual(f.write('E1', { section: 'tactical-data', findings: [{ owner_stage: 'tactical-design', gap: 'Saved lacks a failure' }] }).out?.decision, 'block');
-    const { agent, out } = f.write('E1', { section: 'tactical-data' });
-    assert.equal(out.decision, 'block');
-    assert.match(out.reason, /OrderPort\.save \(returns\)/);
-    assert.notEqual(f.write('E1', { section: 'tactical-data' }, agent).out?.decision, 'block');
   } finally { rmSync(f.root, { recursive: true, force: true }); }
 });
 
@@ -160,5 +135,40 @@ test('the consistency review starts only after the contract review passed, and a
     assert.equal((await designConsistencyMissing({ root: f.root, planSetId: 'set', executionId: 'E1' })).reason, 'MISSING');
     fullReview(f, 'E1', []);
     assert.doesNotMatch(f.start('E1', type).text, /has not passed yet/);
+  } finally { rmSync(f.root, { recursive: true, force: true }); }
+});
+
+test('a blocking finding without a stage duty goes back once and then no longer blocks', async () => {
+  const f = await setup();
+  try {
+    const { duty: _duty, ...bare } = finding('tactical-data');
+    const { agent, text } = f.start('E1');
+    assert.match(text, /did each stage finish its own duties/);
+    const reply = JSON.stringify({ verdict: 'revise', findings: [bare] });
+    const sent = f.hook('E1', 'SubagentStop', agent, 'tactical_contract_reviewer', reply);
+    assert.equal(sent.decision, 'block');
+    assert.match(sent.reason, /name no unfulfilled duty/);
+    f.stop('E1', agent, { verdict: 'revise', findings: [bare] });
+    fullReview(f, 'E1', []);
+    assert.equal(await f.gate('E1'), null);
+  } finally { rmSync(f.root, { recursive: true, force: true }); }
+});
+
+test('the first consistency conflict is judged before any fix: an upstream owner ends the stage, and a conflict without a duty is dropped', async () => {
+  const f = await setup();
+  try {
+    fullReview(f, 'E1', []);
+    const statements = [{ path: DATA, owner_stage: 'tactical-data', ref: 'Ports', quote: 'order port keeps the total for AS-1' }];
+    const conflict = { id: 'c1', kind: 'contradiction', statements, recorded_decision: 'the order is saved', user_decision_needed: false, options: [], owner_stage: 'tactical-design', duty: 'business-result' };
+    const consistency = async () => (await tacticalSubmissionGate({ root: f.root, session: join(f.root, '.io'), planSetId: 'set', executionId: 'E1', input: { skill: 'interface', context }, raw: { status: 'completed', code: 'OK' }, phase: 'consistency' })).rejection;
+    assert.equal((await consistency()).errors[0].code, 'MISSING');
+    const first = f.start('E1', 'design_consistency_reviewer');
+    f.stop('E1', first.agent, { conflicts: [conflict] }, 'design_consistency_reviewer');
+    assert.match((await consistency()).instruction, /Do not edit the design\. Return blocked .*tactical-design/);
+    const second = f.start('E1', 'design_consistency_reviewer');
+    const bare = JSON.stringify({ conflicts: [{ ...conflict, duty: 'field-type' }] });
+    assert.equal(f.hook('E1', 'SubagentStop', second.agent, 'design_consistency_reviewer', bare).decision, 'block');
+    f.stop('E1', second.agent, JSON.parse(bare), 'design_consistency_reviewer');
+    assert.equal(await consistency(), null);
   } finally { rmSync(f.root, { recursive: true, force: true }); }
 });

@@ -1,4 +1,3 @@
-import { designSignatureMismatches, signatureMessage } from './signature-check.mjs';
 import { readDocumentTexts } from './review-ledger.mjs';
 // The tactical review and invariant decision gates of a tactical-design / interface submission. `finish` runs them as the hard
 // backstop after the worker ended; `receive` runs them while the worker is still present, so it repairs in place instead of
@@ -7,7 +6,7 @@ import { tacticalContractReview, tacticalContractReviewDocuments, tacticalContra
 import { invariantDecisionCoverage } from './invariant-decision-assignment.mjs';
 import { resolveStageDocument } from './stage-documents.mjs';
 import { designRuleRejection } from './design-rule-check.mjs';
-import { designConsistencyMissing } from './design-consistency-sweep.mjs';
+import { designConsistencyMissing, firstConsistencyRevision, sweepReviseInstruction } from './design-consistency-sweep.mjs';
 
 export const tacticalReviewRequired = (input) => input.skill === 'tactical-design' ? input.context?.tactical_design_review_required === true : input.skill === 'interface' && Boolean(input.context?.tactical_contract_review_required);
 
@@ -35,13 +34,14 @@ export async function tacticalSubmissionGate({ root, session, planSetId, executi
   if (!(raw.status === 'completed' && raw.code === 'OK' && tacticalReviewRequired(input))) return { rejection: null, review: null };
   if (phase === 'consistency') {
     const missing = stage === 'interface' ? await designConsistencyMissing({ root, planSetId, executionId }) : null;
-    if (!missing) return { rejection: null, review: null };
-    const instruction = `${missing.running ? 'A design_consistency_reviewer is still running: wait until it ends, and start another one only if you changed a document after it started.' : 'Start 1 fresh design_consistency_reviewer on the current documents and wait until it ends.'} Do not edit a document while it runs. Fix what it reports in your own documents, then submit the same result again.`;
+    if (!missing) {
+      // The first conflicts are settled here, before anything is edited: an upstream cause must not cost corrections downstream first.
+      const conflicts = stage === 'interface' ? await firstConsistencyRevision({ root, planSetId, executionId }) : null;
+      if (!conflicts) return { rejection: null, review: null };
+      return { review: null, rejection: { gate: 'design_consistency_check', stage, errors: [{ code: 'REVISE', reason: 'REVISE', message: 'Documents contradict a decision that is already recorded.', conflicts }], instruction: sweepReviseInstruction(conflicts) } };
+    }
+    const instruction = `${missing.running ? 'A design_consistency_reviewer is still running: wait until it ends, and start another one only if you changed a document after it started.' : 'Start 1 fresh design_consistency_reviewer on the current documents and wait until it ends.'} Do not edit a document while it runs, and do not act on its reply yourself: submit the same result again, and this gate names the conflicts to fix and their owner.`;
     return { review: null, rejection: { gate: 'design_consistency_check', stage, errors: [{ code: missing.reason, reason: missing.reason, message: missing.message }], instruction } };
-  }
-  if (stage === 'tactical-design') {
-    const message = await designSignatureProblem({ root, planSetId, executionId });
-    if (message) return { review: null, rejection: { gate: 'design_signature_check', stage, errors: [{ code: 'DESIGN_SIGNATURE_MISMATCH', reason: 'REVISE', message }], instruction: 'Fix every listed line in one batch, then run the reviewers and submit again.' } };
   }
   // Rule check and contract review are one round: both are reported together so that one fix covers them.
   const review = await tacticalContractReview({ root, planSetId, executionId });
@@ -61,10 +61,3 @@ export async function tacticalSubmissionGate({ root, session, planSetId, executi
 
 // What a Codex worker still present must do instead of returning REVIEW_REQUIRED to the runner (it can start helpers itself).
 export const CODEX_REVIEW_INSTRUCTION = 'Do not return action_required / REVIEW_REQUIRED: you can start tactical_contract_reviewer helpers yourself. Finish the review in this execution: start the reviewers the assignment names (and any the gate names), fix your own findings, re-review the changed draft, then submit completed, or blocked with the owner of a verified finding.';
-
-// Method disagreements inside tactical-design.md, found by code before any reviewer is used.
-export async function designSignatureProblem({ root, planSetId, executionId }) {
-  const documents = await tacticalContractReviewDocuments({ root, planSetId, executionId, mode: 'design' });
-  const found = designSignatureMismatches(await readDocumentTexts(documents));
-  return found.length ? signatureMessage(found) : null;
-}

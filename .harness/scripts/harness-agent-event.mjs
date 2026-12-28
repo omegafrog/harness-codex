@@ -57,6 +57,15 @@ async function claimEvent(directory, event) {
   try { await writeFile(marker, '', { flag: 'wx', mode: 0o600 }); claimedMarker = marker; return true; } catch (error) { if (error.code === 'EEXIST') return false; throw error; }
 }
 
+// A reviewer sent back for a missing duty may answer with the same words (or only change its result file). That is its next reply,
+// unlike the concurrent duplicate call of one stop, which arrives at once.
+const SAME_STOP_MS = Number(process.env.HARNESS_SAME_STOP_MS ?? 3000);
+async function repeatsSentBackReply(path, event) {
+  if (event.hook_event_name !== 'SubagentStop') return false;
+  const stops = (await readFile(path, 'utf8').catch(() => '')).split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }).filter((e) => e.event === 'SubagentStop' && e.agent_id === event.agent_id);
+  return Boolean(stops.at(-1)?.no_duty) && Date.now() - Date.parse(stops.at(-1).recorded_at) >= SAME_STOP_MS;
+}
+
 try {
   let text = '';
   for await (const chunk of process.stdin) text += chunk;
@@ -117,7 +126,7 @@ try {
     process.exit(0);
   }
   if (!session || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(executionId || '')) throw new Error('Harness execution session is unavailable');
-  if (!await claimEvent(join(session, 'runtime/executions', executionId), event)) process.exit(0);
+  if (!await claimEvent(join(session, 'runtime/executions', executionId), event) && !await repeatsSentBackReply(join(session, 'runtime/executions', executionId, 'subagents.jsonl'), event)) process.exit(0);
   const relative = `runtime/executions/${executionId}/subagents.jsonl`;
   await assertWorkspaceTarget(session, relative);
   const path = join(session, relative);
@@ -159,9 +168,6 @@ try {
     const planSetId = await planSetIdOf(input);
     record.contract_snapshot = await recordTacticalContractSnapshot({ root, planSetId, executionId, session, mode: input.skill === 'tactical-design' ? 'design' : 'interface' });
     if (await forkedTranscript(event.agent_transcript_path)) record.forked = true;
-    // The rule check and the contract review run side by side; only disagreements code can read hold reviewers back.
-    const mismatched = event.hook_event_name === 'SubagentStart' && input.skill === 'tactical-design'
-      ? await (await import('../../.harness/src/workflow/tactical-submission-gate.mjs')).designSignatureProblem({ root, planSetId, executionId }).catch(() => null) : null;
     const { ensureDesignLedger } = await import('../../.harness/src/workflow/design-review-ledger.mjs');
     const designLedger = event.hook_event_name === 'SubagentStart' && input.skill === 'tactical-design' && input.context?.tactical_contract_review_ledger === true
       ? await ensureDesignLedger({ root, planSetId, executionId }).catch(() => null) : null;
@@ -171,10 +177,6 @@ try {
     if (openRuleIds && !openRuleIds.length) {
       record.denied = true;
       reviewerContext = `No rule is assigned to you, so do not review anything. End immediately and reply exactly ${JSON.stringify({ rules: [], conflicts: [], reason: 'The rule check of this execution is done. Changed sentences are rechecked by one tactical_contract_reviewer; submit the stage result to see what is left.' })}`;
-    } else if (mismatched) {
-      record.denied = true;
-      const reason = `No review is assigned yet. Your caller: ${mismatched}`;
-      reviewerContext = `Nothing is assigned to you for review, so do not review anything. End immediately and reply exactly ${JSON.stringify({ verdict: 'incomplete', findings: [], reason })}`;
     } else if (event.agent_type === 'tactical_contract_reviewer' && event.hook_event_name === 'SubagentStart' && input.context?.tactical_contract_review_ledger === true && (input.skill !== 'tactical-design' || designLedger)) {
       // tactical-design after its first round: only the recheck bundle of its ledger. Interface mode: one range bundle per reviewer; Harness writes the bundle file and the reviewer reads it completely.
       const range = await import('../../.harness/src/workflow/range-review.mjs');
@@ -182,14 +184,13 @@ try {
       const book = await import('../../.harness/src/workflow/review-ledger.mjs');
       const documents = await tacticalContractReviewDocuments({ root, planSetId, executionId, mode: designLedger ? 'design' : 'interface' });
       const texts = await book.readDocumentTexts(documents);
-      const mismatched = designLedger ? [] : (await import('../../.harness/src/workflow/signature-check.mjs')).signatureMismatches(texts);
       const done = [];
       // A bundle is settled by an earlier result for the same digest or by a valid, completely read stop of this execution; a bundle whose reviewer stopped without one is handed out again.
       const logged = (await readFile(join(session, 'runtime/executions', executionId, 'subagents.jsonl'), 'utf8').catch(() => '')).split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } });
       const reviewEvents = logged.filter((e) => e.event !== 'RangeCoverage'); const coverage = logged.filter((e) => e.agent_type === 'range_review_coverage');
       const ledger = designLedger || await book.ensureLedger({ root, planSetId, executionId, criteria: await (await import('../../.harness/src/workflow/review-criteria-digest.mjs')).reviewCriteriaDigest(root), events: reviewEvents, coverage });
       const recheck = ledger ? await book.settleLedger({ root, planSetId, executionId, ledger, texts, events: reviewEvents, coverage, checkStop: range.checkRangeReview, maxBytes: range.BUNDLE_MAX_BYTES }) : null;
-      const bundles = mismatched.length ? [] : await range.writeBundles({ root, executionId, bundles: recheck ? recheck.bundles : await range.buildBundles({ documents }) });
+      const bundles = await range.writeBundles({ root, executionId, bundles: recheck ? recheck.bundles : await range.buildBundles({ documents }) });
       const settled = recheck ? null : await range.rangeGateState({ root, planSetId, executionId, bundles, events: reviewEvents, coverage });
       const open = new Set(recheck ? recheck.pending : [...settled.missing, ...settled.gaps.map((g) => g.k), ...settled.invalid.map((i) => i.k)]);
       for (const b of bundles) if (!open.has(b.k)) done.push(b.k);
@@ -197,7 +198,7 @@ try {
       const shard = claimed !== null && bundles[claimed - 1] && !done.includes(claimed) ? claimed : null;
       if (shard === null) {
         record.denied = true;
-        reviewerContext = `No review bundle is assigned to you, so do not review anything. End immediately and reply exactly ${JSON.stringify({ verdict: 'incomplete', findings: [], reason: mismatched.length ? 'Method signatures disagree between the documents; the stage gate lists them and they are fixed before any review.' : 'Every review bundle of the current design is settled or already with another reviewer; wait for the reviewers that run, then submit the stage result.' })}`;
+        reviewerContext = `No review bundle is assigned to you, so do not review anything. End immediately and reply exactly ${JSON.stringify({ verdict: 'incomplete', findings: [], reason: 'Every review bundle of the current design is settled or already with another reviewer; wait for the reviewers that run, then submit the stage result.' })}`;
       } else {
         const b = bundles[shard - 1];
         Object.assign(record, { range_bundle: b.k, range_bundle_digest: b.digest, range_bundle_path: b.path, range_bundle_lines: b.lines, range_bundle_toc_lines: b.toc_lines, shard, shard_count: bundles.length, review_mode: designLedger ? 'design' : 'interface' });
@@ -309,7 +310,24 @@ try {
       const documents = await designConsistencyReviewDocuments({ root, planSetId, executionId, mode: input.skill === 'tactical-design' ? 'design' : 'interface' }).catch(() => ({}));
       record.documents = Object.keys(documents);
       const assigned = Object.keys(documents).length ? `Harness assignment for this design_consistency_reviewer (it completes the caller's prompt): read these effective documents of the execution under review, drafts included, and compare only these: ${JSON.stringify(documents)}. Do not search .io for other drafts and do not wait for the caller to name documents.` : '';
-      reviewerContext = [assigned, ...checklistBlock(root, 'design-consistency-review')].filter(Boolean).join('\n') || null;
+      const { CONFLICT_DUTY_TEXT } = await import('../../.harness/src/workflow/stage-duties.mjs');
+      reviewerContext = [assigned, CONFLICT_DUTY_TEXT, ...checklistBlock(root, 'design-consistency-review')].filter(Boolean).join('\n') || null;
+    }
+    if (event.hook_event_name === 'SubagentStop' && typeof record.result === 'string') {
+      // A finding counts as blocking only when it names the unfulfilled duty of its owner stage (stage-duties.mjs).
+      const logged = (await readFile(path, 'utf8').catch(() => '')).split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } });
+      const start = logged.findLast((e) => e.event === 'SubagentStart' && e.agent_id === event.agent_id);
+      const conflicts = event.agent_type === 'design_consistency_reviewer' && input.skill === 'interface';
+      if (start && start.denied !== true && (conflicts || start.range_bundle_digest)) {
+        const { dutySendBack, judgeConflictDuties, judgeFindingDuties } = await import('../../.harness/src/workflow/stage-duties.mjs');
+        const judged = (conflicts ? judgeConflictDuties : judgeFindingDuties)(record.result);
+        if (judged.missing.length && !logged.some((e) => e.event === 'SubagentStop' && e.agent_id === event.agent_id && e.no_duty)) {
+          designStopBlock = dutySendBack(judged.missing);
+          // Not a result yet: the gates read the next reply of this reviewer.
+          record.no_duty = record.result;
+          record.result = JSON.stringify({ sent_back: 'NO_STAGE_DUTY' });
+        } else record.result = judged.text;
+      }
     }
     if (event.hook_event_name === 'SubagentStop') record.provenance_verified = input.context?.provider === 'claude-code' || await verifyTacticalReviewerTranscript(event, root);
   }
@@ -495,20 +513,6 @@ try {
       stopBlock = (await ticketStopCheck({ root: workspace, executionId, directory: join(session, 'runtime/executions', executionId), result: record.result }))?.block || null;
     } catch { /* the check never breaks the hook */ }
     if (stopBlock) await appendFile(path, `${JSON.stringify({ event: 'TicketSentBack', agent_id: record.agent_id, agent_type: record.agent_type, recorded_at: new Date().toISOString() })}\n`, { flag: 'a', mode: 0o600 });
-  }
-  if (record.agent_type === 'interface_section_writer' && record.event === 'SubagentStop') {
-    // Signatures that disagree are repaired by the writer that still has the section in mind, before any reviewer starts. Once per writer.
-    try {
-      const countPath = join(session, 'runtime/executions', executionId, 'reviewer-send-backs.json');
-      const counts = (() => { try { return JSON.parse(readFileSync(countPath, 'utf8')) || {}; } catch { return {}; } })();
-      if (!counts[record.agent_id]) {
-        const root = typeof event.cwd === 'string' ? event.cwd : process.cwd();
-        const { findExecutionInput, planSetIdOf } = await import('../../.harness/src/workflow/execution-input.mjs');
-        const { input } = await findExecutionInput(root, executionId);
-        stopBlock = await (await import('../../.harness/src/workflow/interface-section-assignment.mjs')).sectionSignatureSendBack({ root, planSetId: await planSetIdOf(input), executionId, replyText: finalMessage(event) });
-        if (stopBlock) await writeFile(countPath, `${JSON.stringify({ ...counts, [record.agent_id]: 1 }, null, 2)}\n`, { mode: 0o600 });
-      }
-    } catch { /* the check never breaks the hook */ }
   }
   if (!stopBlock && record.agent_type === 'tactical_contract_reviewer' && record.event === 'SubagentStop') {
     // A checked_paths reviewer whose reply is invalid or leaves ok ids unproven is sent back in place, at most twice. Never breaks the hook.

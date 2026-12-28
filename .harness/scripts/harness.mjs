@@ -42,10 +42,10 @@ import { userSpokeSince } from '../src/workflow/user-inputs.mjs';
 import { orchestratorCapabilities } from '../src/workflow/orchestrator-capabilities.mjs';
 import { restoreWorktreeGuidance } from '../src/installer/worktree-runtime.mjs';
 
-const USAGE = `Usage: node .harness/scripts/harness.mjs next [--review | --take-over | --transfer-owner | --cancel-current | --pause | --cancel-execution <execution-id> | --request '<verbatim>' [--plan-set-id <slug>]] | reply --text '<verbatim>' (--intent approve|recommended|unblock|ui_apply|ui_hold | --choices '[{"question_id":"<id>","option_id":"<id>"}]') | reply --revise-text '<verbatim>' --revise-stage <stage-id>`;
+const USAGE = `Usage: node .harness/scripts/harness.mjs next [--review | --take-over | --transfer-owner | --cancel-current | --pause | --cancel-execution <execution-id> | --request '<verbatim>' [--plan-set-id <slug>]] | reply --text '<verbatim>' (--intent approve|recommended|unblock|ui_apply|ui_hold | --choices '[{"question_id":"<id>","option_id":"<id>"}]') | reply --revise-text '<verbatim>' --revise-stage <stage-id> [--rerun true]`;
 const HELP = {
   next: `${USAGE}\n\nTiming: next --request '<verbatim>' --timing on|off sets timing for a new workflow worktree. Inside an existing workflow, next --timing on|off --timing-only changes timing without advancing or answering anything. Timing defaults off.\n\nFor a Codex spawn, call spawn_agent with fork_turns none and the supplied prompt, model and effort. Immediately run next --bind-worker <returned-worker-path>; pass its assignment_path and receive_command to that worker with followup_task, then wait. If a worker was already spawned but not bound, bind that same worker; do not spawn another. If worker retries are exhausted, there is no pending question: after the user requests resumption, use next --take-over. The runner checks whether the previous worker has ended before launching again. A refused takeover must not be bypassed. When the workflow waits on the user (approval or question) under another orchestrator provider and the user explicitly asked to continue here, use next --transfer-owner; it is refused while a stage worker is running.`,
-  reply: `${USAGE}\n\nreply --text answers a currently pending question; use its declared intent or choices. When no question is pending, it does not apply the user's words. To request a change to a finished stage, use the existing reply --revise-text <verbatim> --revise-stage <stage-id> path; the runner verifies the user reply and stage state.`,
+  reply: `${USAGE}\n\nreply --text answers a currently pending question; use its declared intent or choices. When no question is pending, it does not apply the user's words. To request a change to a finished stage, use the existing reply --revise-text <verbatim> --revise-stage <stage-id> path; the runner verifies the user reply and stage state. Add --rerun true when the user only wants the stage run again and names no change to its result; their words are then not handed to the stage as design input.`,
 };
 const NATIVE = join(dirname(fileURLToPath(import.meta.url)), 'harness-native-stage.mjs');
 const root = process.cwd();
@@ -606,7 +606,7 @@ async function retryFailedResult(stageId, entry, explicitResume = false) {
 }
 
 import { isRevisionCode, revisionAllowed } from '../src/workflow/revision-codes.mjs';
-const APPROVAL_INSTRUCTION = 'Show the summary in Korean, then run `node .harness/scripts/harness.mjs reply --text <verbatim> (--intent approve | --revise-text <verbatim> --revise-stage <stage-id>)`. Valid stage ids are listed in `revisable_stages` of this result.';
+const APPROVAL_INSTRUCTION = 'Show the summary in Korean, then run `node .harness/scripts/harness.mjs reply --text <verbatim> (--intent approve | --revise-text <verbatim> --revise-stage <stage-id>)`. Valid stage ids are listed in `revisable_stages` of this result. Add `--rerun true` when the user only wants the stage run again and names no change to its result.';
 // E2E 2026-12-09 finding 16: a completed requirements approval ask carries the decisions made without asking (defaults_ko),
 // computed from the canonical document each time the ask is returned, so a re-shown ask is never stale.
 function withRequirementsDefaults(pending, state) {
@@ -1369,7 +1369,7 @@ function replyOf(args) {
   const value = (flag) => { const at = args.indexOf(flag); return at >= 0 ? args[at + 1] ?? null : null; };
   let choices = value('--choices');
   try { choices = choices === null ? null : JSON.parse(choices); } catch { /* kept verbatim */ }
-  return { text: value('--text') ?? value('--revise-text'), intent: value('--intent') ?? (choices !== null ? 'choices' : value('--revise-stage') ? 'revise' : null), choices, revise_stage: value('--revise-stage') };
+  return { text: value('--text') ?? value('--revise-text'), intent: value('--intent') ?? (choices !== null ? 'choices' : value('--revise-stage') ? 'revise' : null), choices, revise_stage: value('--revise-stage'), ...(value('--rerun') === 'true' ? { rerun: true } : {}) };
 }
 
 // `recommended` on a question batch means the recommended option of each question in that batch, not of every open question.
@@ -1453,7 +1453,7 @@ async function replyCancelledStage(asked, args) {
   try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ }
   if (intent === 'stop') return recover('STOPPED_BY_USER', `${asked.stage_id} stays cancelled; the user paused the workflow.`, 'Tell the user the workflow is paused; when they want to continue, run `node .harness/scripts/harness.mjs next`.');
   // A stage that takes revisions relaunches as one; any other stage is retried with the request as its feedback.
-  const target = revision ? resolveRevision(root, declared.text, asked.stage_id) : null;
+  const target = revision ? resolveRevision(root, declared.text, asked.stage_id, { rerun: declared.rerun === true }) : null;
   if (target?.args) return launch(asked.stage_id, target.args.slice(2));
   // Retrying a cancelled execution that had submitted records that work first. A revision wants changed work instead.
   let refusal = null;
