@@ -443,6 +443,13 @@ test('failed ticket execution can revise interface when its reviewed design is s
   // A user revision is accepted after a failed stage (51310944); it only prepares the revision, the failed ticket stays recorded until the revised design starts.
   assert.equal(fresh.status, 0, fresh.stderr);
   assert.equal((await state()).stages['to-ticket'].execution_id, evidence.execution_id);
+  // A later stage the user cancelled left no result; that must not lock the stages before it either.
+  const kept = await readFile(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8'), paused = JSON.parse(kept);
+  Object.assign(paused.stages['to-ticket'], { status: 'cancelled', code: 'CANCELLED', result_ref: null });
+  await writeFile(join(workspace, '.io/runtime/orchestrator/state.json'), JSON.stringify(paused));
+  const afterCancel = prepare('--stage-id', 'interface', '--user-revision', 'true', '--feedback', '독립 검토 이후 변경된 설계를 다시 검토한다');
+  assert.equal(afterCancel.status, 0, afterCancel.stderr);
+  await writeFile(join(workspace, '.io/runtime/orchestrator/state.json'), kept);
   // Historical worktrees record the completed interface under its former tactical-data identity.
   const oldInput = await findExecutionInput(workspace, binding.prepared.input.execution_id);
   const legacyPath = oldInput.path.replace('/interface/', '/tactical-data/');

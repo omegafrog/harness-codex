@@ -655,7 +655,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   }
   const reopensCompletedWork = contractRevalidation || addendumResume || userRevision && target?.result_ref
     && (requirementsRevision && !(last?.code === 'ENVIRONMENT_UNAVAILABLE' || last?.code === 'DEPENDENCY_INCOMPLETE')
-      || target.status === 'completed' && target.code === 'OK' && (last?.status === 'completed' && last.code === 'OK' || last?.status === 'waiting' && lastStage !== stageId || blockedByEarlierFlowStage || Boolean(outOfWorkflowStage) || failedTicketDesignRevision || last?.status === 'failed' && lastStage !== stageId || stageId === 'implement-wrapper' && lastStage === 'e2e-test' && ['failed', 'blocked', 'waiting'].includes(last?.status)));
+      || target.status === 'completed' && target.code === 'OK' && (last?.status === 'completed' && last.code === 'OK' || last?.status === 'waiting' && lastStage !== stageId || blockedByEarlierFlowStage || Boolean(outOfWorkflowStage) || failedTicketDesignRevision || ['failed', 'cancelled'].includes(last?.status) && lastStage !== stageId || stageId === 'implement-wrapper' && lastStage === 'e2e-test' && ['failed', 'blocked', 'waiting'].includes(last?.status)));
   // A final E2E (plan-approved request, no implement-wrapper) that finds a product defect returns to tactical-code, never implement-wrapper.
   let finalE2eCorrection = false;
   if (stageId === 'tactical-code' && lastStage === 'e2e-test' && (['waiting', 'action_required'].includes(last?.status) && ['IMPLEMENTATION_REVISION_REQUIRED', 'USER_DECISION_REQUIRED'].includes(last.code) || last?.status === 'blocked' && last.code === 'ENVIRONMENT_UNAVAILABLE') && last.result_ref
