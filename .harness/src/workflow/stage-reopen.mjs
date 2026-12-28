@@ -138,7 +138,7 @@ export const reopenFeedback = ({ ownerStage, blockedStage, blockedExecutionId, g
 export const staleFeedback = (stage, stale) => `Upstream changed: ${stale.owner_stage} was reopened ${stale.reason === 'user_revision' ? 'for the user’s revision' : `for ${stale.blocked_stage}`} and has been completed again, so your previous result is stale. Read the current upstream documents and results, then update your existing output forward: keep every decision that still holds, change only what the upstream change requires, and do not start from scratch. Return completed/OK only when your output matches the current upstream; if it needs a decision the upstream does not settle, return the block or question your guide specifies.${stale.pending_gaps?.[stage]?.length ? `\n\nGaps recorded for ${stage} when ${stale.owner_stage} was reopened (re-check each against the current documents; close only these):\n${stale.pending_gaps[stage].map((gap) => `- ${gap}`).join('\n')}${scopeHint(...stale.pending_gaps[stage])}` : ''}${changedIdsNote(stale)}${changedIdsNote(stale) ? '' : '\n\nA later note in this feedback may list the changed sections and a delta file; when it does, start from it.'}${stale.owner_answer ? `\n\nYou handed this gap back to ${stale.owner_stage}: ${stale.handback_gap ?? '(not recorded)'}\n${stale.owner_stage} re-ran and completed with this answer, verbatim:\n${stale.owner_answer}\nRead its answer before acting. If it says the gap is settled upstream or is yours to settle, settle it in your own document in this run; handing the same gap back to ${stale.owner_stage} again is refused after the reopen limit and goes to the user.` : ''}${typeof stale.directives === 'string' && stale.directives.trim() ? `\n\nThe user's instruction for this stage, verbatim:\n${stale.directives}` : ''}`;
 
 // A blocked result that must name its owner: the stages whose DEPENDENCY_INCOMPLETE can mean "an earlier stage's output is
-// missing or insufficient". tactical-ui also names frontend-design-brief when it hands off to the independent frontend-design workflow.
+// missing or insufficient". interface names frontend-design-brief for a gap in the screen design (tactical-ui is the retired old id).
 // subdomain-candidates is included: a requested feature without content to cut a BIZ from names stakeholder-analysis.
 // bounded-context is included: a boundary that needs a requirement the document lacks names requirements-fix as its owner.
 // to-ticket may discover a post-freeze gap while splitting (for example, a user decision recorded after tactical-data passed).
@@ -223,12 +223,12 @@ export function dependencyOwnerErrors({ skill, raw }) {
   const owner = raw.result?.owner_stage;
   // Implementation can also be blocked by an external dependency or a prior ticket rather than a design-stage gap.
   if (skill === WORKTREE_STAGE.TACTICAL_CODE && (owner === null || owner === undefined)) return null;
-  const earlier = [...REOPEN_FLOW.slice(0, REOPEN_FLOW.indexOf(skill)).filter((id) => REWIND_STAGES.includes(id)), ...(stageCovers(skill, WORKTREE_STAGE.TACTICAL_UI) ? [FRONTEND_DESIGN_OWNER] : [])];
+  const earlier = [...REOPEN_FLOW.slice(0, REOPEN_FLOW.indexOf(skill)).filter((id) => REWIND_STAGES.includes(id)), ...(skill === 'interface' || skill === WORKTREE_STAGE.TACTICAL_UI ? [FRONTEND_DESIGN_OWNER] : [])];
   // tactical-code may hand a gap back to a completed dependency ticket; ticketOwnerErrors checks owner_ticket.
   if (skill === WORKTREE_STAGE.TACTICAL_CODE && owner === skill && raw.result.dependency_gap?.trim()) return null;
   const expected = `an earlier stage id (${earlier.join(', ')}) naming the earliest stage that owns the gap, plus dependency_gap describing what is missing`;
   // An owner named with a merged stage's old part id (e.g. tactical-api) means the merged stage (interface).
-  if (typeof owner === 'string' && earlier.includes(canonicalStageId(owner))) {
+  if (typeof owner === 'string' && earlier.includes(owner === 'tactical-ui' ? FRONTEND_DESIGN_OWNER : canonicalStageId(owner))) {
     if (typeof raw.result.dependency_gap === 'string' && raw.result.dependency_gap.trim()) return null;
     return [{ path: '$.result.dependency_gap', rule: 'required', expected: 'a non-empty description of the gap: what the owner stage must add or change', value: raw.result.dependency_gap ?? null, ...(raw.result.dependency_gap === undefined ? { missing: true } : {}) }];
   }

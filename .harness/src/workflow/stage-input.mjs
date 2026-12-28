@@ -581,7 +581,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   const tacticalUiFlowDecision = frontendDesignHandoff ? await recordedTacticalUiFlowDecision({ root, session, entry: last }) : null;
   const transcriptDirectionRecorded = frontendDesignHandoff && await userSaidAfter({ root, text: approvalAnswer, since: state.stages['workflow-compose'].started_at || state.stages['workflow-compose'].finished_at });
   const tacticalUiDirectionRecorded = tacticalUiFlowDecision && approvalAnswer === tacticalUiFlowDecision.answer;
-  if (frontendDesignHandoff && !transcriptDirectionRecorded && !tacticalUiDirectionRecorded) {
+  if (frontendDesignHandoff && approvalAnswer && !transcriptDirectionRecorded && !tacticalUiDirectionRecorded) {
     const error = 'Frontend direction answer was not recorded';
     throw Object.assign(new Error(error), { explained: { error, code: 'USER_DECISION_REQUIRED', why: 'A UI handoff needs the user’s recorded decision on the screens and flow.', user_decision: 'Agree on the screens and flow with the user, then pass the actual reply via --approval-answer. If UI is deferred, resume tactical-ui with the user’s reply via --feedback.' } });
   }
@@ -892,7 +892,9 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     // The runner relaunches a completed requirements stage whose document fails the current rules (recheck before approval).
     const requirementsRecheck = stageId === 'requirements' && previous?.status === 'completed' && previous.result_ref && !(await recheckRequirementsBeforeApproval({ root, state })).ok;
     const prerequisiteGapResume = stageId === 'tactical-code' && planId && previous?.status === 'completed' && previous.code === 'OK' && await isPrerequisiteGapResume({ root, planSetId: plan_set_id, planId });
-    if (!interrupted && !(addendumResume || requirementsRecheck || prerequisiteGapResume || reviewWaiting || revisionWaiting || userRevisionWaiting || crossStageRevision || standaloneE2eRetry || finalE2eCorrection || frontendCorrection || (previous?.status === 'blocked' && previous.result_ref))) throw new Error('Feedback requires a failed, cancelled, review, matching revision, blocked, or confirmed interrupted stage');
+    // The runner relaunches a completed screen design stage in update mode when its recorded inputs changed.
+    const designUpdate = stageId === 'frontend-design-brief' && previous?.status === 'completed' && previous.result_ref;
+    if (!interrupted && !(addendumResume || designUpdate || requirementsRecheck || prerequisiteGapResume || reviewWaiting || revisionWaiting || userRevisionWaiting || crossStageRevision || standaloneE2eRetry || finalE2eCorrection || frontendCorrection || (previous?.status === 'blocked' && previous.result_ref))) throw new Error('Feedback requires a failed, cancelled, review, matching revision, blocked, or confirmed interrupted stage');
     if (lostInput && !interrupted) throw lostInput;
     if (lostInput && PLAN_STAGES.has(stageId) && planId === null) throw new Error(`${lostInput.message}; pass --plan <ticket-id> to resume ${stageId}`);
     if (previousInput && (!matchesPriorStage(previousInput, stageId, stage.skill) || previousInput.workspace_root !== root || previousInput.session_directory !== taskSession || previousInput.context?.worktree_ref !== worktreeRef)) throw new Error('Feedback target does not match stage state');
@@ -1044,11 +1046,22 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     const briefSession = await resolveSkillSession(root, brief.result_session_directory || session);
     const result = await readSkillSessionJson({ root, session_directory: briefSession, path: brief.result_ref });
     const artifacts = (result.artifacts || []).filter((item) => item.base === 'session' && item.kind === 'frontend_design_brief');
-    if (result.status !== 'completed' || result.code !== 'OK' || artifacts.length !== 1) throw new Error('Completed frontend-design-brief result must contain one frontend_design_brief artifact');
+    if (result.status !== 'completed' || result.code !== 'OK' || artifacts.length > 1) throw new Error('Completed frontend-design-brief result must contain at most one frontend_design_brief artifact');
     const base = briefSession === taskSession ? 'session' : 'control_session';
     producer_result_refs['frontend-design-brief'] = { base, path: brief.result_ref };
-    if (!input_refs.some((item) => item.base === base && item.path === artifacts[0].path)) input_refs.push({ ...artifacts[0], base });
+    if (artifacts[0] && !input_refs.some((item) => item.base === base && item.path === artifacts[0].path)) input_refs.push({ ...artifacts[0], base });
   }
+  // A refreshed brief replaces the one the interface result carried, also when interface did not have to run again.
+  const currentBriefRefs = async (interfaceResult) => {
+    const brief = state.stages?.['frontend-design-brief'];
+    const fallback = () => interfaceResult.artifacts.filter((item) => item.kind === 'frontend_design_brief');
+    if (!frontendDesignCompleted(state)) return fallback();
+    const briefSession = await resolveSkillSession(root, brief.result_session_directory || session);
+    const current = await readSkillSessionJson({ root, session_directory: briefSession, path: brief.result_ref }).catch(() => null);
+    if (!current) return fallback();
+    const base = briefSession === taskSession ? 'session' : 'control_session';
+    return (current.artifacts || []).filter((item) => item.kind === 'frontend_design_brief').map((item) => ({ ...item, base }));
+  };
   if (stageId === 'to-ticket' && plan_set_id) {
     const { planDesignPaths } = await import('./plan-review.mjs');
     for (const path of await planDesignPaths({ root, planSetId: plan_set_id })) {
@@ -1057,7 +1070,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     const ui = state.stages?.['interface'];
     if (ui?.status === 'completed' && ui.code === 'OK' && ui.result_ref) {
       const result = await readSkillSessionJson({ root, session_directory: taskSession, path: ui.result_ref });
-      input_refs.push(...result.artifacts.filter((item) => item.kind === 'frontend_design_brief'));
+      input_refs.push(...await currentBriefRefs(result));
     }
   }
   if (PLAN_STAGES.has(stageId) && !planId && (!stageId.startsWith('frontend-') || state.stages?.['interface'])) throw new Error(`${stageId} needs the assigned ticket or plan`);
@@ -1075,7 +1088,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       const ui = state.stages?.['interface'];
       if (ui?.status === 'completed' && ui.code === 'OK' && ui.result_ref && (frontendTicket || stageId !== 'tactical-code')) {
         const result = await readSkillSessionJson({ root, session_directory: taskSession, path: ui.result_ref });
-        input_refs.push(...result.artifacts.filter((item) => item.kind === 'frontend_design_brief'));
+        input_refs.push(...await currentBriefRefs(result));
       }
     }
   }

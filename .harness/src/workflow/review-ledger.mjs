@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sessionOutputPath } from './session-output.mjs';
 
-export const STAGE_OWNERS = new Set(['tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'interface']);
+export const STAGE_OWNERS = new Set(['tactical-technology', 'tactical-api', 'tactical-data', 'interface']);
 const RELATED_MAX_BYTES = 40 * 1024;
 const sha = (value) => createHash('sha256').update(value).digest('hex');
 

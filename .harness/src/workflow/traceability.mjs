@@ -14,7 +14,7 @@ const TRACE = /근거|추적|trace/i;
 export const DOCUMENTS = Object.freeze({
   api: { name: 'api.md', owner: WORKTREE_STAGE.TACTICAL_API, key: (header) => header.some((name) => /method/i.test(name) && /path/i.test(name)), item: (row, header) => clean(row[header.find((name) => /method/i.test(name) && /path/i.test(name))]), kind: 'API endpoint', needsUseCase: true },
   data: { name: 'data.md', owner: WORKTREE_STAGE.TACTICAL_DATA, key: (header) => header.includes('저장 상태'), item: (row) => `${clean(row['소유 컨텍스트'] || '')} ${clean(row['저장 상태'])}`.trim(), kind: 'stored entity', skip: (row) => /^(?:없음|해당 없음)(?:\s|$|[—–-])/.test(clean(row['저장 상태'])) || isBlank(row['저장 상태']) },
-  ui: { name: 'ui.md', legacy: 'ui-handoff.md', owner: WORKTREE_STAGE.TACTICAL_UI, key: (header) => header.includes('화면'), item: (row) => clean(row['화면']), kind: 'screen' },
+  ui: { name: 'ui.md', legacy: 'ui-handoff.md', owner: WORKTREE_STAGE.FRONTEND_DESIGN_BRIEF, key: (header) => header.includes('화면'), item: (row) => clean(row['화면']), kind: 'screen' },
 });
 
 // The rule table. `kind` selects the evaluator; everything else is the rule's data.

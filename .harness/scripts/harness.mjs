@@ -4,6 +4,7 @@
 //   node .harness/scripts/harness.mjs reply --text '<verbatim>' (--intent approve|recommended|unblock|ui_apply|ui_hold|retry|stop | --choices '[{"question_id":"<id>","option_id":"<id>"}]')
 // Each prints one JSON object of kind spawn | ask | wait | recover | done. It composes the existing stage runner
 // (launch, answer, bind, finish) and never reads the meaning of the user's words.
+import { resolveReplyTarget } from '../src/workflow/answer-text.mjs';
 import { spawnSync } from 'node:child_process';
 import { followingStage } from '../src/workflow/following-stage.mjs';
 import { FAILURE_CLASS, WORKER_REPAIRABLE, harnessDefectAsk, isProgrammingError, logFailureDetail, orchestratorFailure } from '../src/workflow/orchestrator-failure.mjs';
@@ -25,6 +26,7 @@ import { E2E_CONFIRM, E2E_FAILED, countE2ERound, finalE2ERoute, e2eDecisionFeedb
 import { describeReopenAsk, ownerStageChoices, staleStages } from '../src/workflow/stage-reopen.mjs';
 import { nextReadyTicketForRunner } from '../src/workflow/tickets-json.mjs';
 import { FRONTEND_DESIGN_OWNER, awaitsFrontendDesign, frontendDesignCompleted } from '../src/workflow/frontend-design-handoff.mjs';
+import { frontendDesignAffectedScreens, frontendDesignChanges, frontendDesignScreenDiff, screenList, frontendDesignSnapshot } from '../src/workflow/frontend-design-freshness.mjs';
 import { DEAD_WORKER_FEEDBACK, MAX_WORKER_REPAIRS, nextLaunchPath, workerFailureFeedback, turnEndedFeedback, turnEndedNudgeRecord, turnEndedNudgeText } from '../src/workflow/stage-worker-policy.mjs';
 import { callerConversation, defaultRecoveryProvider, loadRecoveryPort } from '../src/providers/workflow-recovery.mjs';
 import { readExecutionInput } from '../src/workflow/stage-runtime.mjs';
@@ -49,6 +51,7 @@ const NATIVE = join(dirname(fileURLToPath(import.meta.url)), 'harness-native-sta
 const root = process.cwd();
 const io = join(root, '.io');
 const statePath = join(io, 'runtime/orchestrator/state.json');
+const designRecordPath = join(io, 'runtime/orchestrator/frontend-design-record.json');
 const pendingPath = join(io, 'runtime/orchestrator/next-pending.json');
 const repairsPath = join(io, 'runtime/orchestrator/next-repairs.json');
 const RECHECK_KEY = 'requirements-recheck';
@@ -156,7 +159,30 @@ async function launchE2EAddendum(planSetId) {
   return launch('to-ticket', ['--e2e-addendum', 'true']);
 }
 
-function launch(stageId, extra = []) {
+function launch(stageId, extra = [], { designChecked = false } = {}) {
+  if (!designChecked && ['interface', 'to-ticket'].includes(stageId)) {
+    const diverted = designFirst(stageId, extra);
+    if (diverted) return diverted;
+  }
+  const staleByDesign = readState()?.stages?.[stageId]?.stale?.owner_stage === FRONTEND_DESIGN_OWNER;
+  const screenChanges = staleByDesign && !extra.some((arg) => ['--feedback', '--answer'].includes(arg)) ? readJson(designRecordPath)?.screen_changes : null;
+  if (screenChanges) extra = [...extra, '--feedback', `The frontend design was updated. ${screenList(screenChanges)} Redo only the work of the changed screens.`];
+  // The update note names what changed, so the design worker touches only the affected screens.
+  let designBefore = null;
+  if (stageId === FRONTEND_DESIGN_OWNER) {
+    const state = readState();
+    const planSetId = designPlanSetId(state);
+    if (planSetId) {
+      designBefore = frontendDesignSnapshot({ root, planSetId });
+      const previous = state.stages[FRONTEND_DESIGN_OWNER];
+      if (previous?.status === 'completed' && !extra.includes('--feedback')) {
+        const record = readJson(designRecordPath);
+        const changed = record?.ids ? frontendDesignChanges(record, designBefore) : [];
+        const affected = frontendDesignAffectedScreens(record?.screens ? record : designBefore, changed);
+        extra = [...extra, '--feedback', `Update mode: a frontend design already exists (${previous.result_ref || 'see ui.md'}). ${changed.length ? `Changed or new ids: ${changed.join(', ')}.` : 'Compare it with the current requirements and tactical design.'} ${affected.length ? `Affected screens: ${affected.join(', ')}. ` : ''}Change only the affected screens (add one only for a new id that needs it), keep the settled style and every unaffected section byte-identical, and do not ask about style.`];
+      }
+    }
+  }
   if (stageId === 'tactical-code' && !extra.some((arg) => ['--plan', '--feedback', '--answer'].includes(arg))) {
     const ticket = readyTicketOf(readState());
     // Tickets deferred to a design stage are not startable; when nothing else is, that stage reopens with every deferred gap.
@@ -165,6 +191,7 @@ function launch(stageId, extra = []) {
     extra = [...extra, '--plan', ticket];
   }
   const run = native(['launch', '--stage-id', stageId, ...extra]);
+  if (designBefore && run.ok) writeJson(designRecordPath, { ...designBefore, deferred: readJson(designRecordPath)?.deferred ?? null, blocked_execution_id: readJson(designRecordPath)?.blocked_execution_id ?? null, execution_id: readState()?.stages?.[FRONTEND_DESIGN_OWNER]?.execution_id ?? null });
   // A stale design review is revalidated here: the orchestrator may only run harness.mjs, never the launch itself.
   // Bounded: interface never re-enters this branch, and the count resets only when another stage launches.
   if (!run.ok && stageId !== 'interface' && !addendumActive(root) && /DESIGN_NOT_FROZEN:/.test(`${run.out?.message || ''} ${run.stderr || ''}`)) {
@@ -1107,18 +1134,64 @@ async function next() {
 // interface resumes with 'frontend-design-brief completed'. Returns null when the handoff does not apply or the brief runs.
 const FRONTEND_DESIGN_HANDOFF = 'FRONTEND_DESIGN_HANDOFF';
 const FRONTEND_DESIGN_INSTRUCTION = 'Show the summary and the question in Korean and wait for the user; never answer or pick screens yourself. Then run `node .harness/scripts/harness.mjs reply --text <the user\'s verbatim answer> --intent ui_apply` when the user applies UI and named the core screens and flows (that text becomes the brief\'s approval answer), `--intent ui_hold` when the user holds UI (no user-facing screens this run; no frontend-design-brief attempt is needed, interface records UI as not applied and completes the other sections), or `--intent stop` to pause.';
+// Live state records no plan set on workflow-compose; the linked worktree names it.
+function designPlanSetId(state) {
+  try { const id = resolveCommandContext({ root }).plan_set_id; if (id) return id; } catch { /* not a linked worktree */ }
+  return state?.stages?.['workflow-compose']?.plan_set_id;
+}
+
+// The frontend design runs before interface and to-ticket whenever it is missing or screen-relevant upstream content changed
+// since it was made. The launch it replaced is remembered and replayed once the design completes.
+function designFirst(stageId, extra) {
+  const state = readState();
+  const planSetId = designPlanSetId(state);
+  const brief = state?.stages?.[FRONTEND_DESIGN_OWNER];
+  if (!planSetId || !isCurrentStage(state.stages['tactical-design']) || brief?.status === 'running') return null;
+  if (!existsSync(resolve(root, 'docs/specs', planSetId, 'tactical-design.md'))) return null;
+  const record = readJson(designRecordPath);
+  const made = record && (record.held || (isCurrentStage(brief) && record.execution_id === brief.execution_id));
+  if (made && !frontendDesignChanges(record, frontendDesignSnapshot({ root, planSetId })).length) return null;
+  writeJson(designRecordPath, { ...(record || { ids: null }), held: false, deferred: { stageId, extra } });
+  return launch(FRONTEND_DESIGN_OWNER);
+}
+
+function resumeAfterDesign(state, record) {
+  const planSetId = designPlanSetId(state);
+  const current = frontendDesignSnapshot({ root, planSetId });
+  const { stageId, extra } = record.deferred;
+  const screens = frontendDesignScreenDiff(record.screens, current.screens);
+  writeJson(designRecordPath, { ...record, cited: current.cited, screen_changes: screens, deferred: null });
+  if (current.ui !== record.ui) {
+    // Tickets and screens built from the earlier design are not current.
+    const marked = ['to-ticket', 'frontend-implementation', 'frontend-visual-review'].filter((id) => isCurrentStage(state.stages[id]));
+    for (const id of marked) state.stages[id] = { ...state.stages[id], stale: { owner_stage: FRONTEND_DESIGN_OWNER, blocked_stage: marked.at(-1), reopened_for: record.execution_id, rerun_order: [FRONTEND_DESIGN_OWNER, ...marked], marked_at: new Date().toISOString() } };
+    if (marked.length) writeJson(statePath, state);
+  }
+  if (isCurrentStage(state.stages.interface) && current.ui_data !== record.ui_data) {
+    return launch('interface', ['--feedback', 'The data the screens in ui.md need changed. ' + screenList(screens) + ' Update the API and data design to supply it; do not edit ui.md.'], { designChecked: true });
+  }
+  return launch(stageId, extra, { designChecked: true });
+}
+
 function frontendDesignStep(state) {
+  const brief = state?.stages?.[FRONTEND_DESIGN_OWNER];
+  const record = readJson(designRecordPath);
+  if (record?.deferred && isCurrentStage(brief) && record.execution_id === brief.execution_id) return resumeAfterDesign(state, record);
   const iface = state?.stages?.interface;
   const stored = iface?.result_ref ? readJson(resolve(iface.result_session_directory || io, iface.result_ref)) : null;
   if (!awaitsFrontendDesign({ entry: iface, result: stored })) return null;
-  if (frontendDesignCompleted(state)) return launch('interface', ['--feedback', 'frontend-design-brief completed']);
-  const brief = state.stages[FRONTEND_DESIGN_OWNER];
   if (brief?.status === 'running') return null;
-  const briefEnded = ['failed', 'cancelled', 'completed'].includes(brief?.status);
   const result = stored?.result || stored || {};
+  if (frontendDesignCompleted(state) && record?.blocked_execution_id === iface.execution_id) return launch('interface', ['--feedback', 'frontend-design-brief completed'], { designChecked: true });
+  const briefEnded = ['failed', 'cancelled', 'completed'].includes(brief?.status);
+  // interface hands a gap in the screen design back to this stage without asking; only a failed design attempt asks.
+  if (!briefEnded || frontendDesignCompleted(state)) {
+    writeJson(designRecordPath, { ...(record || { ids: null }), blocked_execution_id: iface.execution_id, deferred: { stageId: 'interface', extra: ['--feedback', 'frontend-design-brief completed'] } });
+    return launch(FRONTEND_DESIGN_OWNER, result.summary && brief?.status === 'completed' ? ['--feedback', `interface needs this from the screen design: ${result.summary}`] : []);
+  }
   return ask({
     stage_id: 'interface', status: 'blocked', code: FRONTEND_DESIGN_HANDOFF, brief_attempt_ended: briefEnded,
-    summary: `interface 단계가 화면 설계(frontend-design workflow의 brief)를 기다립니다.${result.summary ? ` ${result.summary}` : ''}${briefEnded ? ` 이전 frontend-design-brief 시도는 ${brief.status} 상태로 끝났습니다.` : ''}`,
+    summary: `interface 단계가 화면 설계를 기다립니다.${result.summary ? ` ${result.summary}` : ''} 이전 frontend-design-brief 시도는 ${brief.status} 상태로 끝났습니다.`,
     questions: [{ question_id: 'frontend-design-handoff', title: '이번 실행에서 UI를 적용할까요, 보류할까요?', options: [
       { id: 'ui_apply', label: 'UI 적용(핵심 화면·흐름을 말해 주세요)' },
       { id: 'ui_hold', label: 'UI 보류(화면 없이 진행)' },
@@ -1142,7 +1215,9 @@ function replyFrontendDesign(asked, args) {
   try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ }
   if (intent === 'stop') return recover('STOPPED_BY_USER', 'interface stays blocked on the frontend-design handoff; the user paused the workflow.', 'Tell the user the workflow is paused; when they want to continue, run `node .harness/scripts/harness.mjs next`.');
   if (intent === 'ui_apply') return launch(FRONTEND_DESIGN_OWNER, ['--approval-answer', declared.text ?? '']);
-  return launch('interface', ['--feedback', declared.text ?? '']);
+  const planSetId = designPlanSetId(state);
+  if (planSetId) writeJson(designRecordPath, { ...frontendDesignSnapshot({ root, planSetId }), held: true, execution_id: null, deferred: null });
+  return launch('interface', ['--feedback', declared.text ?? ''], { designChecked: true });
 }
 
 const UNBLOCK_INSTRUCTION = 'Show the summary (the unblock condition) in Korean and wait for the user; then run `node .harness/scripts/harness.mjs reply --text <verbatim> --intent unblock` with the user\'s words on how it was resolved, or `node .harness/scripts/harness.mjs reply --text <verbatim> --intent stop` to pause.';
@@ -1519,6 +1594,18 @@ async function reply(rawArgs) {
       try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ }
       markE2EFix(root, planSetId, e2eDecisionFeedback(declared.text, asked.questions, declared.choices));
       return next();
+    }
+  }
+  // Native answer launches the approved next stage itself. The screen design goes first, and the deferred launch
+  // carries the approval arguments, so the approval is verified and recorded when that stage starts.
+  if (replyOf(args).intent === 'approve') {
+    const target = resolveReplyTarget(root, declared.text, { intent: 'approve' });
+    const [, stageId, ...extra] = target.args || [];
+    const diverted = ['interface', 'to-ticket'].includes(stageId) ? designFirst(stageId, extra) : null;
+    if (diverted) {
+      writeLastReply({ at: new Date().toISOString(), asked, reply: declared, handled_as: { status: 'launched', stage_id: diverted.stage_id } });
+      try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ }
+      return diverted;
     }
   }
   const run = native(['answer', ...batchAnswerArgs(asked, args)]);

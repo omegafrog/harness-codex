@@ -263,11 +263,14 @@ export async function snapshotPlanSet({ root, planSetId, executionId } = {}) {
   const state = hasState ? await readSkillSessionJson({ root, session_directory: session, path: 'runtime/orchestrator/state.json' }) : null;
   const ui = state?.stages?.['interface'];
   if (ui?.status === 'completed' && ui.code === 'OK' && ui.result_ref) {
-    const result = await readSkillSessionJson({ root, session_directory: session, path: ui.result_ref });
+    const brief = state.stages['frontend-design-brief'];
+    const refreshed = brief?.status === 'completed' && brief.code === 'OK' && brief.result_ref
+      ? await readSkillSessionJson({ root, session_directory: session, path: brief.result_ref }).catch(() => null) : null;
+    const result = refreshed ?? await readSkillSessionJson({ root, session_directory: session, path: ui.result_ref });
     for (const artifact of result.artifacts.filter((item) => item.base === 'session' && item.kind === 'frontend_design_brief')) {
       const path = `.io/${artifact.path}`;
       const file = await safeFile(root, path);
-      requireValue(file.sha256 === artifact.sha256, 'Frontend design brief changed after tactical-ui completed');
+      requireValue(file.sha256 === artifact.sha256, 'Frontend design brief changed after its design stage completed');
       designPaths.push(path);
     }
   }

@@ -759,41 +759,32 @@ test('an invalid submitted result is retried with its schema errors instead of r
 });
 
 // E2E 2026-12-09 finding 17: interface blocked on the frontend-design handoff gets the runner's own ask, not a generic unblock.
-async function interfaceAwaitingDesign(t) {
+async function interfaceAwaitingDesign(t, owner = 'frontend-design-brief') {
   const { TACTICAL_DESIGN_STAGES } = await import('../.harness/src/workflow/worktree-stages.mjs');
   const flow = await consumerWorkflow(t, '게시글 작성 웹 앱을 만든다');
   const statePath = join(flow.workspace, '.io/runtime/orchestrator/state.json');
   const saved = JSON.parse(await readFile(statePath, 'utf8'));
   for (const stage of TACTICAL_DESIGN_STAGES) saved.stages[stage] = { status: 'completed', code: 'OK', merged_duties: true, result_ref: `runtime/executions/${stage}/result.json` };
   await writeFile(statePath, JSON.stringify(saved));
-  await flow.runStage('interface', { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '화면 설계 필요', resultExtra: { owner_stage: 'frontend-design-brief', dependency_gap: '화면 설계 brief가 없다' }, expectCommit: false });
+  await flow.runStage('interface', { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', summary: '화면 설계 필요', resultExtra: { owner_stage: owner, dependency_gap: '화면 설계 brief가 없다' }, expectCommit: false });
   return { ...flow, statePath };
 }
 
-test('a frontend-design handoff block asks ui_apply or ui_hold; apply launches the brief with the verbatim answer, hold after a failed brief resumes interface', async (t) => {
+test('interface waiting for screen design launches the brief without asking; only a failed brief asks, and hold resumes interface', async (t) => {
   const flow = await interfaceAwaitingDesign(t);
   const { workspace } = flow;
-  const asked = harness(workspace, ['next']);
-  assert.equal(asked.kind, 'ask', JSON.stringify(asked));
-  assert.equal(asked.code, 'FRONTEND_DESIGN_HANDOFF');
-  assert.equal(asked.unblock, undefined);
-  assert.deepEqual(asked.questions[0].options.map((o) => o.id), ['ui_apply', 'ui_hold']);
-  assert.match(asked.instruction, /--intent ui_apply/);
-  assert.match(asked.instruction, /--intent ui_hold/);
-  assert.doesNotMatch(asked.instruction, /only after/);
-  assert.equal(asked.questions[0].options[1].label, 'UI 보류(화면 없이 진행)');
-  const direction = '게시글 입력과 등록 흐름 승인';
-  await codexUserPrompt(workspace, direction);
-  const brief = harness(workspace, ['reply', '--text', direction, '--intent', 'ui_apply']);
+  const brief = harness(workspace, ['next']);
   assert.equal(brief.kind, 'spawn', JSON.stringify(brief));
   assert.equal(brief.stage_id, 'frontend-design-brief');
   assert.equal(bindAs(workspace, brief.execution_id).status, 0);
-  const input = JSON.parse(await readFile(join(workspace, '.io/runtime/executions', brief.execution_id, 'input.json'), 'utf8').catch(() => 'null'));
-  if (input) assert.match(JSON.stringify(input), /게시글 입력과 등록 흐름 승인/);
   flow.invoke(workspace, 'harness-native-stage.mjs', ['fail', '--execution-id', brief.execution_id, '--reason', 'Confirmed provider failure']);
   const again = harness(workspace, ['next']);
   assert.equal(again.code, 'FRONTEND_DESIGN_HANDOFF', JSON.stringify(again));
   assert.equal(again.brief_attempt_ended, true);
+  assert.deepEqual(again.questions[0].options.map((o) => o.id), ['ui_apply', 'ui_hold']);
+  assert.match(again.instruction, /--intent ui_apply/);
+  assert.match(again.instruction, /--intent ui_hold/);
+  assert.equal(again.questions[0].options[1].label, 'UI 보류(화면 없이 진행)');
   const deferral = 'ui는 넘어가 지금';
   await codexUserPrompt(workspace, deferral);
   const resumed = harness(workspace, ['reply', '--text', deferral, '--intent', 'ui_hold']);
@@ -1052,4 +1043,100 @@ test('after the continuation rounds run out, the ask names reply --revise-stage 
   const out = harness(workspace, ['reply', '--revise-text', words, '--revise-stage', 'interface']);
   assert.equal(out.kind, 'spawn', JSON.stringify(out).slice(0, 400));
   assert.equal(out.stage_id, 'interface');
+});
+
+const UI_HEAD = '| 화면 | AS | 필요 응답 필드 | 근거 |\n|---|---|---|---|\n';
+const uiRows = (title) => `# UI\n\n${UI_HEAD}| 검색 | AS-01 | ${title} | BIZ-01 |\n| 목록 | AS-02 | name | BIZ-02 |\n`;
+const designRows = (search) => `# D\n\n| AS-01 | ${search} | BIZ-01 |\n| AS-02 | list | BIZ-02 |\n`;
+
+// Shaped like the live consumer: no plan set recorded on workflow-compose, a brief older than any design record, an old-layout interface.
+async function designConsumer(t, { brief, interfaceEntry } = {}) {
+  const { TACTICAL_DESIGN_STAGES } = await import('../.harness/src/workflow/worktree-stages.mjs');
+  const flow = await consumerWorkflow(t, '게시글 검색 웹 앱을 만든다');
+  const { workspace } = flow;
+  const statePath = join(workspace, '.io/runtime/orchestrator/state.json');
+  // One real execution supplies the recorded input and return that the later stages are given here.
+  await flow.runStage('discover', { status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', resultExtra: { owner_stage: 'requirements', dependency_gap: 'fixture' }, expectCommit: false });
+  const saved = JSON.parse(await readFile(statePath, 'utf8'));
+  delete saved.stages['workflow-compose'].plan_set_id;
+  const done = { ...(saved.stages.discover || saved.stages[saved.current_stage]), status: 'completed', code: 'OK', merged_duties: true };
+  for (const stage of ['requirements', ...TACTICAL_DESIGN_STAGES, 'tactical-design']) saved.stages[stage] = done;
+  saved.current_stage = 'tactical-design';
+  await writeFile(statePath, JSON.stringify(saved));
+  const { planSetId } = flow;
+  const put = async (path, text) => { await mkdir(join(workspace, path, '..'), { recursive: true }); await writeFile(join(workspace, path), text); };
+  await put(`docs/specs/${planSetId}/tactical-design.md`, designRows('search'));
+  const uiPath = `docs/implementation/${planSetId}/ui.md`;
+  const { executionInputAbsolutePath } = await import('../.harness/src/workflow/execution-input.mjs');
+  const assignment = async (id) => {
+    let feedback = '';
+    try { feedback = readFileSync(join(workspace, '.io/runtime/executions', id, 'feedback.json'), 'utf8'); } catch { /* no feedback */ }
+    return readFileSync(await executionInputAbsolutePath(workspace, id), 'utf8') + feedback;
+  };
+  const completeBrief = async (spawn, ui) => {
+    assert.equal(bindAs(workspace, spawn.execution_id).status, 0);
+    await flow.submitStage({ stage: 'frontend-design-brief', started: { execution_id: spawn.execution_id } }, { files: ui ? { [uiPath]: ui } : {}, resultExtra: { skill: 'frontend-design' } });
+    flow.invoke(workspace, 'harness-native-stage.mjs', ['finish', '--execution-id', spawn.execution_id]);
+  };
+  // The old brief and the old-layout interface are real executions, followed by no design record.
+  const submit = async (stage, spawn) => {
+    assert.equal(bindAs(workspace, spawn.execution_id).status, 0);
+    await flow.submitStage({ stage, started: { execution_id: spawn.execution_id } }, {});
+    await flow.passDesignReviews(spawn.execution_id);
+    flow.invoke(workspace, 'harness-native-stage.mjs', ['finish', '--execution-id', spawn.execution_id]);
+  };
+  if (brief) await completeBrief(nextSpawn(workspace, 'frontend-design-brief'), uiRows('title'));
+  if (interfaceEntry) {
+    await submit('interface', nextSpawn(workspace, 'interface'));
+    await rm(join(workspace, '.io/runtime/orchestrator/frontend-design-record.json'), { force: true });
+  }
+  return { ...flow, statePath, planSetId, put, assignment, completeBrief };
+}
+
+const nextSpawn = (workspace, stage) => {
+  const out = harness(workspace, ['next']);
+  assert.equal(out.kind, 'spawn', JSON.stringify(out));
+  assert.equal(out.stage_id, stage, JSON.stringify(out));
+  return out;
+};
+
+for (const [name, ui] of [['applies', uiRows('title')], ['does not apply', null]]) {
+  test(`frontend design runs after tactical design and before interface, and resumes it without asking when UI ${name}`, async (t) => {
+    const flow = await designConsumer(t);
+    await flow.completeBrief(nextSpawn(flow.workspace, 'frontend-design-brief'), ui);
+    nextSpawn(flow.workspace, 'interface');
+  });
+}
+
+test('migration: an old brief reruns once in update mode, later only the affected screens are revisited, and a UI finding is handed back', async (t) => {
+  const flow = await designConsumer(t, { brief: true, interfaceEntry: true });
+  const { workspace, planSetId, statePath } = flow;
+  assert.equal(harness(workspace, ['next']).kind, 'ask');
+  await codexUserPrompt(workspace, '승인', { prefix: '' });
+  const migrated = harness(workspace, ['reply', '--text', '승인', '--intent', 'approve']);
+  assert.equal(migrated.stage_id, 'frontend-design-brief', JSON.stringify(migrated));
+  assert.match(await flow.assignment(migrated.execution_id), /Update mode/);
+  await flow.completeBrief(migrated, uiRows('title'));
+  const carried = nextSpawn(workspace, 'to-ticket');
+  assert.doesNotMatch(await flow.assignment(carried.execution_id), /data the screens in ui.md need changed/);
+  flow.invoke(workspace, 'harness-native-stage.mjs', ['fail', '--execution-id', carried.execution_id, '--reason', 'Confirmed provider failure']);
+
+  const saved = JSON.parse(await readFile(statePath, 'utf8'));
+  delete saved.stages['to-ticket'];
+  saved.current_stage = 'interface';
+  await writeFile(statePath, JSON.stringify(saved));
+  await flow.put(`docs/specs/${planSetId}/tactical-design.md`, designRows('search, shows rank'));
+  assert.equal(harness(workspace, ['next']).kind, 'ask');
+  await codexUserPrompt(workspace, '승인', { prefix: '' });
+  const update = harness(workspace, ['reply', '--text', '승인', '--intent', 'approve']);
+  assert.equal(update.stage_id, 'frontend-design-brief', JSON.stringify(update));
+  assert.match(await flow.assignment(update.execution_id), /Affected screens: 검색\./);
+  await flow.completeBrief(update, uiRows('title, rank'));
+  const rerun = nextSpawn(workspace, 'interface');
+  assert.match(await flow.assignment(rerun.execution_id), /Changed screens: 검색\. Unchanged screens: 목록\./);
+});
+
+test('a contract finding about ui.md recorded for the retired tactical-ui stage reaches the frontend design stage', async (t) => {
+  const { workspace } = await interfaceAwaitingDesign(t, 'tactical-ui');
+  nextSpawn(workspace, 'frontend-design-brief');
 });

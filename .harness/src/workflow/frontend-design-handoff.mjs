@@ -6,6 +6,6 @@ export const frontendDesignHandoffNext = (call) => `interface is waiting for the
 export const FRONTEND_DESIGN_OWNER = 'frontend-design-brief';
 // The recorded interface entry is that handoff when it is blocked/DEPENDENCY_INCOMPLETE and its result names frontend-design-brief (or, from older results, no owner stage).
 export const awaitsFrontendDesign = ({ entry, result }) => entry?.status === 'blocked' && entry.code === 'DEPENDENCY_INCOMPLETE' && !entry.stale && Boolean(entry.result_ref)
-  && [null, undefined, '', FRONTEND_DESIGN_OWNER].includes(result?.owner_stage ?? result?.result?.owner_stage);
+  && [null, undefined, '', 'tactical-ui', FRONTEND_DESIGN_OWNER].includes(result?.owner_stage ?? result?.result?.owner_stage);
 
 export const frontendDesignCompleted = (state) => { const brief = state?.stages?.['frontend-design-brief']; return brief?.status === 'completed' && brief.code === 'OK' && Boolean(brief.result_ref); };

@@ -128,7 +128,7 @@ try {
   const revalidationNext = entry?.status === 'completed' && entry.code === 'OK' && (staleOrder.length || awaitingApproval || awaitingDesign || (state?.status === 'waiting' && !continuesWithoutApproval(stageId)))
     ? finishNext({ status: entry.status, code: entry.code, stageId, executionId: entry.execution_id, staleOrder, requirementsPresent: Boolean(awaitingApproval), requirementsRecheck, requirementsDefaults, priorApprovalAt: priorRequirementsApproval(state), requirementsApprovalCarried: carriedRequirementsApproval(state), designApprovalNeeded: awaitingDesign, designBlocker, provider: state?.orchestrator_provider || 'codex' })
     : null;
-  // A tactical-ui already blocked on the frontend-design handoff is resumed from the entry summary: say what to run, not just that it can resume.
+  // An interface already blocked on the frontend-design handoff is resumed from the entry summary: say what to run, not just that it can resume.
   let handoffNext = null;
   if (stageId === 'interface' && entry?.status === 'blocked' && entry.result_ref) {
     const handoff = await import(new URL('../../.harness/src/workflow/frontend-design-handoff.mjs', import.meta.url).href);

@@ -11,6 +11,16 @@ model_tier: low_performance
 
 `context.stage_id`가 `frontend-design-brief`이면 이 독립 workflow의 design 단계만 수행한다. 시각 방향이 정해지지 않았으면 Phase 2.5의 스타일 선택 질문을 `action_required/USER_DECISION_REQUIRED`로 반환하고 멈춘다. 방향이 정해졌으면 Phase 1–3과 필요한 Phase 3.5를 마친 뒤 `result.artifact_contents`에 `{name: "frontend-design.md", kind: "frontend_design_brief", content: "<디자인 결정·근거와 Phase 3의 필수 목차>"}` 하나를 넣는다. 작성 에이전트가 한국어 brief를 완성하면 실행기가 session artifact를 저장하고 경로를 기록한다. 이 단계에서는 Phase 4 이후를 수행하지 않는다. 전체 workflow의 구현과 visual review는 ticket 발행 뒤 별도 stage로 이어진다.
 
+## UI 적용 여부와 `ui.md` (`frontend-design-brief`)
+
+이 stage는 UI 설계 전체(적용 여부, 화면·흐름, `ui.md`, 디자인 브리프)를 소유하며 `interface` 앞에서 실행된다. 배정된 BIZ/AC/AS 관련 요구·설계 절만 읽는다.
+
+- 적용 여부: 원 요청, 완료된 tactical design, `requirements.md`, 기존 UI/routes로 판단한다. 사용자가 UI를 제외·보류했거나 확정 use case와 현재 구조가 UI를 필요로 하지 않으면 `summary`에 근거를 적고 artifact와 `ui.md` 없이 `completed/OK`로 끝낸다. 단순 미언급은 근거가 아니다. 판단할 수 없으면 [질문 형식](../grilling/GUIDE.md#ask-questions-the-user-can-answer)으로 `action_required/USER_DECISION_REQUIRED`를 반환한다.
+- 범위 추가 금지: 모든 화면은 BIZ/INV/EX/AC와 `AS-xx`에 추적되어야 한다. 범위 질문도 하지 않는다. 요구를 덮을 use case가 없으면 `owner_stage: tactical-design`의 `blocked/DEPENDENCY_INCOMPLETE`를 반환한다.
+- `docs/implementation/<plan-set-id>/ui.md`에 [템플릿](references/ui-template.md)의 `| 화면 | AS | 필요 응답 필드 | 근거 |` 표를 쓴다. 기기 지정이 없으면 데스크톱 웹만 대상으로 한다. 기존 `ui-handoff.md`는 수정하지 않는다.
+- 정해진 스타일과 기존 `DESIGN.md`는 유지한다. 정해진 스타일이 없을 때만 스타일을 묻는다.
+- Update mode: feedback에 `Update mode`가 있으면 바뀐 ID의 화면만 고친다. 스타일과 영향 없는 절은 byte 단위로 그대로 두고 스타일 질문을 하지 않는다. 갱신한 브리프 전체를 다시 제출한다.
+
 ## Scope
 
 다음 작업에 사용한다.

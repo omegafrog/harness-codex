@@ -5,6 +5,8 @@ export const RETIRED_ASSET_PATHS = new Set([
   '.codex/agents/tracker_publisher.toml',
   '.claude/agents/tracker_publisher.md',
   '.harness/internal-skills/tracker-publish/GUIDE.md',
+  '.harness/internal-skills/tactical-ui/GUIDE.md',
+  '.harness/internal-skills/tactical-ui/references/template.md',
   '.codex/internal-skills/tracker-publish/GUIDE.md',
   '.codex/internal-skills/beads/GUIDE.md',
   '.codex/internal-skills/to-ticket/references/beads.md',

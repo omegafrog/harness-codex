@@ -97,7 +97,6 @@ export const MERGED_STAGE_PARTS = Object.freeze({
   // ADR-016 D3c: one interface stage does the four former tactical implementation decision stages' sections in order.
   [WORKTREE_STAGE.INTERFACE]: Object.freeze([
     WORKTREE_STAGE.TACTICAL_TECHNOLOGY,
-    WORKTREE_STAGE.TACTICAL_UI,
     WORKTREE_STAGE.TACTICAL_API,
     WORKTREE_STAGE.TACTICAL_DATA,
   ]),
@@ -110,7 +109,9 @@ export const stagePartsOf = (id) => MERGED_STAGE_PARTS[id] ?? [id];
 // The merged stage an old requirements stage id belongs to, or the id itself.
 // True when `stage` is one of `ids` or a merged stage with a part in `ids`: one place for skill-keyed checks.
 export const stageCovers = (stage, ids) => stagePartsOf(stage).some((id) => (typeof ids === 'string' ? [ids] : [...ids]).includes(id)) || (typeof ids === 'string' ? ids === stage : [...ids].includes(stage));
-export const mergedStageId = (id) => Object.entries(MERGED_STAGE_PARTS).find(([, parts]) => parts.includes(id))?.[0] ?? id;
+// Retired part ids that no merged stage lists any more but saved state still carries.
+const RETIRED_PART_STAGES = Object.freeze({ 'tactical-ui': 'interface' });
+export const mergedStageId = (id) => Object.entries(MERGED_STAGE_PARTS).find(([, parts]) => parts.includes(id))?.[0] ?? RETIRED_PART_STAGES[id] ?? id;
 
 // Reads a stage map written with the old requirements ids under the merged ids. A merged stage is completed only when
 // every part is current; then it carries the last part's execution (so requirements approval records, which name the

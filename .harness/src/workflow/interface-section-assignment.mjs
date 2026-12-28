@@ -5,8 +5,8 @@ import { existsSync } from 'node:fs';
 import { stageExecutionPaths } from './session-output.mjs';
 
 import { documentIndexLines } from './document-index.mjs';
-export const INTERFACE_SECTIONS = ['tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data'];
-const TARGETS = { 'tactical-technology': 'technology.md', 'tactical-ui': 'ui.md', 'tactical-api': 'api.md', 'tactical-data': 'data.md' };
+export const INTERFACE_SECTIONS = ['tactical-technology', 'tactical-api', 'tactical-data'];
+const TARGETS = { 'tactical-technology': 'technology.md', 'tactical-api': 'api.md', 'tactical-data': 'data.md' };
 // The documents the interface stage owns; a fix may edit any of them.
 export const INTERFACE_DOCUMENTS = Object.values(TARGETS);
 export const FIX_SECTION = 'fix';

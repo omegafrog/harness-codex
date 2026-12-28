@@ -138,6 +138,7 @@ export function isStageDocumentTarget(skill, planSetId, path, { planIds = [] } =
   }
   // interface (ADR-016 D3c) owns the union of its parts' documents.
   if (stageCovers(skill, 'tactical-technology') && (path === `${implementation}technology.md` || path === '.harness/agents/EXEC.md')) return true;
+  if (['frontend-design', 'frontend-design-brief'].includes(skill) && path === `${implementation}ui.md`) return true;
   if (['ui', 'api', 'data'].some((name) => stageCovers(skill, `tactical-${name}`) && path === `${implementation}${name}.md`)) return true;
   if (skill === 'tactical-code' && (path === '.harness/agents/EXEC.md' || path === '.harness/agents/execution.json') && planIds.includes('e2e')) return true;
   if (skill === 'to-ticket') return path.startsWith(`docs/plans/${planSetId}/`);
@@ -148,16 +149,16 @@ export function isStageDocumentTarget(skill, planSetId, path, { planIds = [] } =
 export function stageDocumentPolicy(skill, planSetId) {
   return isStageDocumentTarget(skill, planSetId, `docs/specs/${planSetId}/requirements.md`)
     || TACTICAL_DESIGN_STAGES.includes(skill)
-    || ['interface', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'to-ticket', 'sync-contracts'].includes(skill);
+    || ['frontend-design', 'frontend-design-brief', 'interface', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'to-ticket', 'sync-contracts'].includes(skill);
 }
 
-export const DOCUMENT_STAGES = [...new Set([...REQUIREMENTS_STAGES, ...TACTICAL_DESIGN_STAGES, ...TACTICAL_IMPLEMENTATION_STAGES, 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'to-ticket', 'sync-contracts'])];
+export const DOCUMENT_STAGES = [...new Set([...REQUIREMENTS_STAGES, ...TACTICAL_DESIGN_STAGES, ...TACTICAL_IMPLEMENTATION_STAGES, 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'to-ticket', 'sync-contracts', 'frontend-design-brief'])];
 
 // Drafts the stage may not publish, each with the stages that own its path (finish turns these into one gate rejection).
 export async function unownedStageDrafts(root, skill, planSetId, executionId, options) {
   const unowned = [];
   for (const { path } of await stageDocumentDrafts(root, executionId)) {
-    if (!isStageDocumentTarget(skill, planSetId, path, options)) unowned.push({ path, owner_stages: DOCUMENT_STAGES.filter((stage) => stage !== skill && isStageDocumentTarget(stage, planSetId, path)) });
+    if (!isStageDocumentTarget(skill, planSetId, path, options)) unowned.push({ path, owner_stages: DOCUMENT_STAGES.filter((stage) => stage !== skill && !(skill === 'frontend-design' && stage === 'frontend-design-brief') && isStageDocumentTarget(stage, planSetId, path)) });
   }
   for (const path of await draftFiles(root, executionId, 'session')) {
     if (skill !== 'to-ticket' || !issueDraftPath.test(path)) unowned.push({ path: `session/${path}`, owner_stages: skill !== 'to-ticket' && issueDraftPath.test(path) ? ['to-ticket'] : [] });

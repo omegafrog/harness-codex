@@ -199,7 +199,7 @@ test('a table without the 근거 column leaves every endpoint and stored entity 
 test('a stored entity and a screen must cite a use case or a requirement that exists', () => {
   const data = DATA.replace('AS-02, INV-03', 'AS-42');
   const ui = '| 화면 | 근거 |\n|---|---|\n| 로그인 | AS-03 |\n| 설정 | - |\n';
-  assert.deepEqual(found(check({ data, ui })), [['UNTRACED_ITEM', '설정', 'interface'], ['REQUIREMENT_UNCOVERED', 'BIZ-01', 'interface'], ['UNTRACED_ITEM', '사용자 인증 사용자', 'interface']]);
+  assert.deepEqual(found(check({ data, ui })), [['UNTRACED_ITEM', '설정', 'frontend-design-brief'], ['REQUIREMENT_UNCOVERED', 'BIZ-01', 'frontend-design-brief'], ['UNTRACED_ITEM', '사용자 인증 사용자', 'interface']]);
 });
 
 test('a BIZ without a use case is REQUIREMENT_UNCOVERED owned by tactical-design, unless an external system owns it alone', () => {
@@ -625,11 +625,11 @@ test('installed consumer: approving the design relaunches a to-ticket whose revi
 const FIELD_API = (loginFields) => `# API\n\n| Method / path | 요청 | 성공 응답 | 응답 필드 | 근거 |\n|---|---|---|---|---|\n| \`POST /calculations\` | 입력 | \`200\` | \`result\` | AS-01 (BIZ-01) |\n| \`POST /auth/signup\` | 입력 | \`201\` | \`userId\` | AS-02 (BIZ-02, INV-03) |\n| \`POST /auth/login\` | 입력 | \`200\` | ${loginFields} | AS-03 |\n`;
 const FIELD_UI = (as = 'AS-03') => `# UI\n\n| 화면 | AS | 필요 응답 필드 | 근거 |\n|---|---|---|---|\n| 계산 | AS-01 | \`result\` | AS-01 |\n| 로그인 | ${as} | \`token\`, \`user.name\` | AS-03 |\n`;
 
-test('tactical-api fails a UI field no endpoint of the same AS returns, tactical-ui owns an unknown AS, and either missing column skips', () => {
+test('tactical-api fails a UI field no endpoint of the same AS returns, frontend design owns an unknown AS, and either missing column skips', () => {
   const verdict = (api, ui) => found(checkDesignFreeze({ requirements: REQUIREMENTS, tacticalDesign: DESIGN, documents: { api, ui } }));
   assert.deepEqual(verdict(FIELD_API('`token`, `user.name`'), FIELD_UI()), []);
   assert.deepEqual(verdict(FIELD_API('`token`'), FIELD_UI()), [['UI_FIELD_NOT_IN_RESPONSE', '로그인 / AS-03', 'interface']]);
-  assert.deepEqual(verdict(FIELD_API('`token`, `user.name`'), FIELD_UI('AS-09')), [['UI_FIELD_UNKNOWN_AS', '로그인 / AS-09', 'interface']]);
+  assert.deepEqual(verdict(FIELD_API('`token`, `user.name`'), FIELD_UI('AS-09')), [['UI_FIELD_UNKNOWN_AS', '로그인 / AS-09', 'frontend-design-brief']]);
   assert.deepEqual(verdict(API(GOOD_ROWS), FIELD_UI()), [], 'legacy api.md without 응답 필드');
   assert.deepEqual(verdict(FIELD_API('`token`'), '| 화면 | 근거 |\n|---|---|\n| 로그인 | AS-03 |\n'), [], 'legacy ui-handoff.md without the field table');
 });

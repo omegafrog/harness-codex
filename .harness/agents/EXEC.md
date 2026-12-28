@@ -276,7 +276,7 @@ codex exec --json --model gpt-6-luna -c 'model_reasoning_effort="medium"' -c 'ap
 
 Resume invocation evidence and stage identity are recorded as specified in the checklist above; do not build resume argv from a previous shell's environment.
 
-사용자가 이번 실행에서 UI를 보류하거나 승인한 계획에 UI 변경이 없으면 `tactical-ui`에서 적용 여부만 기록한 뒤 `tactical-api`와 `tactical-data`를 진행한다. UI가 포함되면 핵심 화면·흐름에 대한 사용자 결정을 기록한 후 독립 frontend design을 시작한다. 설치 소비자의 보류·인계 회귀는 `node --import ./tests/support/isolated-codex-home.mjs --test tests/tactical_implementation_stages.test.mjs`로 검사한다.
+사용자가 이번 실행에서 UI를 보류하거나 승인한 계획에 UI 변경이 없으면 `frontend-design-brief`에서 적용 여부만 기록한 뒤 `tactical-api`와 `tactical-data`를 진행한다. UI가 포함되면 핵심 화면·흐름에 대한 사용자 결정을 기록한 후 독립 frontend design을 시작한다. 설치 소비자의 보류·인계 회귀는 `node --import ./tests/support/isolated-codex-home.mjs --test tests/tactical_implementation_stages.test.mjs`로 검사한다.
 
 로그·stderr·마지막 응답·프로세스 종료 코드·artifact snapshot/cleanup 결과는 Harness source session의 `runtime/e2e/<run_id>/`에 단계별로 보존한다. 생성 worktree의 정본 `.io`와 최종 source·Spec·계획·계약·다이어그램은 테스트 산출물로 보존한다. 임의 timeout으로 살아 있는 workflow를 끊지 않고, 명시된 제한이 만료되면 timeout으로 보고하며 자동 재시도하지 않는다.
 

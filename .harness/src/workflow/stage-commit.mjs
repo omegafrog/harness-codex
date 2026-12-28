@@ -128,10 +128,11 @@ const LISTED_PROJECT_DOCUMENTS = {
 const TACTICAL_IMPLEMENTATION_DOCUMENTS = {
   'tactical-technology': (id) => [`docs/implementation/${id}/technology.md`, '.harness/agents/EXEC.md'],
   'tactical-ui': (id) => [`docs/implementation/${id}/ui.md`],
+  'frontend-design-brief': (id) => [`docs/implementation/${id}/ui.md`],
   'tactical-api': (id) => [`docs/implementation/${id}/api.md`],
   'tactical-data': (id) => [`docs/implementation/${id}/data.md`],
   // ADR-016 D3c: interface owns the union of its parts' documents.
-  interface: (id) => ['technology', 'ui', 'api', 'data'].map((name) => `docs/implementation/${id}/${name}.md`).concat('.harness/agents/EXEC.md'),
+  interface: (id) => ['technology', 'api', 'data'].map((name) => `docs/implementation/${id}/${name}.md`).concat('.harness/agents/EXEC.md'),
 };
 const stageDocuments = (skill, id) => TACTICAL_IMPLEMENTATION_DOCUMENTS[skill]?.(id) || [`docs/specs/${id}`, ...(PROJECT_DOCUMENTS[skill] || [])];
 const WORKFLOW_DOCUMENTS = {

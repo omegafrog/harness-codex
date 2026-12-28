@@ -28,7 +28,7 @@ stakeholder-analysis → subdomain-candidates → ubiquitous-language
   ↓
 tactical-design → tactical-design.md
   ↓
-tactical-to-code: interface (tactical-technology · tactical-ui · tactical-api · tactical-data sections)
+tactical-to-code: frontend-design-brief (UI) -> interface (tactical-technology · tactical-api · tactical-data sections)
   → to-ticket → (사용자 승인 후 runner 발행) → tactical-code (ticket별)
   ↓
 gh-open-pr → 사용자 Merge

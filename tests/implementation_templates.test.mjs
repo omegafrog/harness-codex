@@ -27,11 +27,11 @@ test('design-granularity reference exists, is linked from the reviewer and desig
   }
 });
 
-test('scoped-reading reference exists, is linked from the nine stage GUIDEs, and has both headings', () => {
+test('scoped-reading reference exists, is linked from the eight stage GUIDEs, and has both headings', () => {
   const ref = readFileSync(`${SKILLS}/domain-model/references/scoped-reading.md`, 'utf8');
   assert.match(ref, /^## full read/m);
   assert.match(ref, /^## scoped read/m);
-  for (const name of ['domain-model', 'aggregate-design', 'application-service', 'context-boundary', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data', 'requirements-fix', 'to-ticket']) {
+  for (const name of ['domain-model', 'aggregate-design', 'application-service', 'context-boundary', 'tactical-technology', 'tactical-api', 'tactical-data', 'requirements-fix', 'to-ticket']) {
     assert.match(readFileSync(`${SKILLS}/${name}/GUIDE.md`, 'utf8'), /scoped-reading\.md/, name);
   }
 });

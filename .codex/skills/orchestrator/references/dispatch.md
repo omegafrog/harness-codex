@@ -12,7 +12,7 @@ stage 실행은 `node .harness/scripts/harness.mjs next`가 정한다. orchestra
 
 ## UI 적용과 보류
 
-`tactical-ui`가 화면 설계를 요구하면 실행기가 독립 `frontend-design` workflow로 인계한다. 보류·적용 여부를 묻는 `ask`는 사용자 답을 그대로 `reply`로 넘긴다.
+실행기는 `interface`나 `to-ticket`을 시작하기 전에 `frontend-design-brief`가 없거나 낡았으면(화면이 인용한 요구·설계 행의 digest 변경, 새 UI 관련 ID) 먼저 실행한 뒤 원래 stage를 이어서 시작한다. UI 적용 여부, `ui.md`, 디자인 브리프는 이 stage가 소유한다. 보류·적용 여부를 묻는 `ask`는 사용자 답을 그대로 `reply`로 넘긴다.
 
 ## 상위 stage 되돌아가기
 

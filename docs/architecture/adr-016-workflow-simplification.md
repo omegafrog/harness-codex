@@ -47,7 +47,7 @@ ADR-015의 "새 stage·상태 값 추가 금지"는 유지한다. 이 ADR은 sta
 | `discover` | stakeholder-analysis, subdomain-candidates, ubiquitous-language, event-storming, subdomain-classification | 질문 |
 | `requirements` | requirements-fix, bounded-context | 질문, 요구사항 승인 |
 | `tactical-design` | domain-model, aggregate-design, application-service, context-boundary | 없음 |
-| `interface` | tactical-technology, tactical-ui, tactical-api, tactical-data | 설계 확정 승인 |
+| `interface` | tactical-technology, tactical-api, tactical-data (UI는 앞선 `frontend-design-brief`가 소유; 2026-12-28 변경) | 설계 확정 승인 |
 | `to-ticket` | to-ticket, tracker-publish | 발행 확인 |
 | `tactical-code` | 그대로 | — |
 

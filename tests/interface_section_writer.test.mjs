@@ -24,7 +24,9 @@ test('the injected assignment carries documents, feedback and earlier summaries;
   assert.match(text, /tactical-api: GUIDE .*tactical-api\/GUIDE\.md.*docs\/implementation\/p1\/api\.md; draft \/d\/docs\/implementation\/p1\/api\.md/);
   assert.match(text, /feedback.json/);
   assert.match(text, /tactical-technology: docs\/implementation\/p1\/technology\.md - stack fixed/);
-  assert.equal(sectionReplyCheck('{"section":"tactical-ui","status":"done","document":"docs/implementation/p1/ui.md","summary":"s"}').section_reply_ok, true);
+  assert.equal(sectionReplyCheck('{"section":"tactical-data","status":"done","document":"docs/implementation/p1/data.md","summary":"s"}').section_reply_ok, true);
+  // ui.md belongs to frontend design: interface has no UI section.
+  assert.equal(sectionReplyCheck('{"section":"tactical-ui","status":"done","document":"docs/implementation/p1/ui.md","summary":"s"}').section_reply_ok, false);
   assert.equal(sectionReplyCheck('not json').section_reply_ok, false);
   assert.equal(sectionReplyCheck('{"section":"other","status":"done","document":"x"}').section_reply_ok, false);
 });

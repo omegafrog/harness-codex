@@ -462,7 +462,7 @@ export async function validateSkillReturn({ root, input, envelope, reopening = f
     }
   }
   if (input.context?.stage_id === 'frontend-design-brief' && envelope.status === 'completed') {
-    requireValue(result.artifacts.filter((item) => item.base === 'session' && item.kind === 'frontend_design_brief').length === 1, 'Frontend design must return one session frontend_design_brief artifact');
+    requireValue(result.artifacts.filter((item) => item.base === 'session' && item.kind === 'frontend_design_brief').length <= 1, 'Frontend design returns at most one session frontend_design_brief artifact (none when no UI applies or UI is held)');
   }
   if (input.skill === 'interface' && envelope.status === 'completed') {
     const design = input.input_refs.filter((item) => item.kind === 'frontend_design_brief');

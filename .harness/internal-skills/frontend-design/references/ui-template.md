@@ -1,6 +1,6 @@
 # ui.md 템플릿
 
-`docs/implementation/<plan-set-id>/ui.md`는 tactical-ui가 소유하는 화면 추적표다. UI가 적용될 때만 쓴다. 표의 열 이름은 실행기의 검증 계약이다. 사용자 문서인 `ui-handoff.md`는 이 문서로 대신하지 않고 수정하지 않는다.
+`docs/implementation/<plan-set-id>/ui.md`는 frontend-design-brief가 소유하는 화면 추적표다. UI가 적용될 때만 쓴다. 표의 열 이름은 실행기의 검증 계약이다. 사용자 문서인 `ui-handoff.md`는 이 문서로 대신하지 않고 수정하지 않는다.
 
 ```markdown
 # UI 화면

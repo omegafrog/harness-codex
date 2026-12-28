@@ -185,7 +185,7 @@ export async function consumerWorkflow(t, request, { provider = 'codex' } = {}) 
     const result = { ...coverage, schema_version: 1, skill: stage, status, code, summary, artifacts: artifacts.map(({ path, kind }) => ({ base: 'workspace', path, kind })), questions, review_request: null, owner_stage: null, dependency_gap: null, ...resultExtra, ...(commit_request ? { commit_request } : stage === 'tactical-code' ? { commit_request: null } : {}) };
     // A Codex launch leaves the output path to assignment.md; it is always runtime/executions/<id>/output.json.
     const outputPath = started.output_path ?? join(workspace, '.io/runtime/executions', started.execution_id, 'output.json');
-    await writeFile(outputPath, JSON.stringify({ schema_version: 1, skill: stage, status, code, result }));
+    await writeFile(outputPath, JSON.stringify({ schema_version: 1, skill: result.skill, status, code, result }));
   }
 
   // Every approved rule bound to the first declared method of the written design; a design without contexts gets none.
