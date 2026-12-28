@@ -161,7 +161,10 @@ try {
     const { ensureDesignLedger } = await import('../../.harness/src/workflow/design-review-ledger.mjs');
     const designLedger = event.hook_event_name === 'SubagentStart' && input.skill === 'tactical-design' && input.context?.tactical_contract_review_ledger === true
       ? await ensureDesignLedger({ root, planSetId, executionId }).catch(() => null) : null;
-    if (designLedger && event.agent_type === 'design_consistency_reviewer') {
+    // After the first round only the rules nobody judged yet are handed out.
+    const openRuleIds = designLedger && event.agent_type === 'design_consistency_reviewer'
+      ? (await (await import('../../.harness/src/workflow/design-review-ledger.mjs')).settleDesignLedger({ root, planSetId, executionId, ledger: designLedger })).openRules : null;
+    if (openRuleIds && !openRuleIds.length) {
       record.denied = true;
       reviewerContext = `No rule is assigned to you, so do not review anything. End immediately and reply exactly ${JSON.stringify({ rules: [], conflicts: [], reason: 'The rule check of this execution is done. Changed sentences are rechecked by one tactical_contract_reviewer; submit the stage result to see what is left.' })}`;
     } else if (mismatched) {
@@ -260,7 +263,7 @@ try {
       const { startDesignRuleReview, recordDesignRuleReview } = await import('../../.harness/src/workflow/design-rule-check.mjs');
       if (event.hook_event_name === 'SubagentStart' && record.denied) { /* answered above */ }
       else if (event.hook_event_name === 'SubagentStart') {
-        const started = await startDesignRuleReview({ root, session, executionId, planSetId, agentId: event.agent_id });
+        const started = await startDesignRuleReview({ root, session, executionId, planSetId, agentId: event.agent_id, only: openRuleIds });
         Object.assign(record, started.fields);
         reviewerContext = started.context;
       } else {

@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { writeExecutionInput } from '../.harness/src/workflow/execution-input.mjs';
 import { tacticalSubmissionGate } from '../.harness/src/workflow/tactical-submission-gate.mjs';
+import { RULE_SHARD_RULES } from '../.harness/src/workflow/design-rule-check.mjs';
 import { reviewStartPlan } from '../.harness/src/workflow/review-start-line.mjs';
 import { reviewLedger } from './support/consumer-workflow.mjs';
 
@@ -127,6 +128,46 @@ test('a disputed finding gets one recheck without an edit', async () => {
     const out = spawnSync(process.execPath, [join(process.cwd(), '.harness/src/workflow/review-ledger.mjs'), ...command, '--finding', 'F1', '--reason', 'the user decided it', '--evidence', `${DESIGN}:7`], { cwd: f.root, encoding: 'utf8' });
     assert.equal(out.status, 0, out.stderr);
     assert.match(f.recheck('E1', { F1: 'resolved' }).bundle, /disputed by the coordinator: the user decided it/);
+    assert.equal(await f.gate('E1'), null);
+  } finally { f.done(); }
+});
+
+test('rules the first round left unjudged do not cost a second full review: each is judged once and joins the ledger', async () => {
+  const f = await setup();
+  try {
+    // The draft touches more rules than one reviewer takes, the worker was told to start one rule reviewer.
+    const more = Array.from({ length: RULE_SHARD_RULES + 1 }, (_, n) => `INV-${n + 10}`);
+    const requirements = join(f.root, 'docs/specs/set/requirements.md');
+    writeFileSync(requirements, `${readFileSync(requirements, 'utf8')}${more.map((id) => `- ${id} rule ${id} holds\n`).join('')}`);
+    f.edit('logs the call.', `logs the call. ${more.map((id) => `keeps ${id}.`).join(' ')}`);
+    const contract = f.start('E1', CONTRACT); const rule = f.start('E1', RULE);
+    assert.ok(Object.keys(rule.record.rule_statements).length <= RULE_SHARD_RULES);
+    f.rules('E1', rule);
+    await f.contract('E1', contract, [finding('application-service')]);
+    const plan = await f.plan('E1');
+    assert.deepEqual([plan.ruleCheckPending, plan.shardsToStart], [1, []]);
+    assert.match((await f.gate('E1')).errors[0].message, /Rules not judged yet: .*INV-\d+/);
+    // The worker fixes first and starts both kinds: the contract reviewer gets the changed lines, the rule reviewer only the rest.
+    f.edit('saves twice (INV-01).', 'saves once (INV-01), else returns SaveFailure.');
+    const rest = f.start('E1', RULE);
+    assert.ok(!rest.record.denied);
+    assert.deepEqual(Object.keys(rest.record.rule_statements).filter((id) => rule.record.rule_statements[id]), []);
+    f.recheck('E1', { F1: 'resolved' });
+    f.rules('E1', rest);
+    assert.equal(await f.gate('E1'), null);
+    assert.equal(f.start('E1', RULE).record.denied, true, 'every rule was judged once');
+  } finally { f.done(); }
+});
+
+test('a contract review that ends before the rule check opens the ledger; a later rule conflict joins it', async () => {
+  const f = await setup();
+  try {
+    const contract = f.start('E1', CONTRACT); const rule = f.start('E1', RULE);
+    await f.contract('E1', contract);
+    f.rules('E1', rule, 'INV-01');
+    assert.match((await f.gate('E1')).errors[0].message, /RULE INV-01/);
+    f.edit('saves twice', 'saves once');
+    f.recheck('E1', { F1: 'resolved' });
     assert.equal(await f.gate('E1'), null);
   } finally { f.done(); }
 });

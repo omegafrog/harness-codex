@@ -291,7 +291,11 @@ async function designLedgerGate({ root, planSetId, executionId, ledger }) {
   const { settleDesignLedger } = await import('./design-review-ledger.mjs');
   const { findingsMessage } = await import('./review-ledger.mjs');
   const settled = await settleDesignLedger({ root, planSetId, executionId, ledger });
-  if (settled.state.action === 'recheck') return { ...recheckProblem({ settled }), ledger: true };
+  // Rules the first round left unjudged are judged first, so that one fix covers their conflicts too.
+  const rules = settled.ruleReviewers && !['upstream', 'stopped'].includes(settled.state.action)
+    ? `Rules not judged yet: ${settled.openRules.join(', ')}. Start ${settled.ruleReviewers} fresh design_consistency_reviewer in parallel (Harness hands each its rules)` : '';
+  if (settled.state.action === 'recheck') { const problem = recheckProblem({ settled }); return { ...problem, message: rules ? `${rules}, together with the reviewer named next. ${problem.message}` : problem.message, ledger: true }; }
+  if (rules) return { ok: false, message: `${rules} and wait for them before you edit${settled.state.open.length ? '; then fix their conflicts and the open findings in one batch' : ''}.`, reason: 'MISSING', findings: [], ledger: true };
   const open = settled.state.open.map(({ category, owner_stage, summary, evidence, rationale }) => ({ category, owner_stage, summary, evidence, rationale }));
   if (open.length) return { ok: false, message: findingsMessage(settled.state, planSetId), reason: 'REVISE', findings: open, ledger: true };
   return { ok: true, reason: 'PASS', findings: ledger.notes || [], ledger: true };

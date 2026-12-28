@@ -156,10 +156,20 @@ async function claimShard({ directory, agentId, shards, open, session, execution
   return null;
 }
 
-// SubagentStart in tactical-design: { fields, context } for the hook record and the reviewer.
-export async function startDesignRuleReview({ root, session, executionId, planSetId, agentId }) {
+// The judgements this execution recorded after `since`, whatever text they were made on: { rule id: verdict and conflicts }.
+export async function judgedRulesSince({ root, planSetId, executionId, ids, since }) {
+  const out = {};
+  for (const id of ids) {
+    const result = await readResult(root, planSetId, id);
+    if (result?.execution_id === executionId && result.recorded_at > since && ['ok', 'conflict'].includes(result.verdict)) out[id] = result;
+  }
+  return out;
+}
+
+// SubagentStart in tactical-design: { fields, context } for the hook record and the reviewer. `only`: the rules the ledger still waits for.
+export async function startDesignRuleReview({ root, session, executionId, planSetId, agentId, only = null }) {
   const status = await designRuleStatus({ root, planSetId, executionId });
-  const open = openRules(status);
+  const open = only ? status.pending.filter((rule) => only.includes(rule.id)) : openRules(status);
   if (!open.length) return { fields: { rule_ids: [], rule_digests: {} }, context: `No rule is waiting for a review, so do not review anything. End immediately and reply exactly ${JSON.stringify({ rules: [], conflicts: [] })}` };
   const text = sha(JSON.stringify(status.rules.map((rule) => [rule.id, rule.digest]))).slice(0, 16);
   const directory = join(session, 'runtime/executions', executionId, 'design-rule-rounds');

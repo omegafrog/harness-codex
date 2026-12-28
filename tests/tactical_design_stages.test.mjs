@@ -183,7 +183,7 @@ test('tactical-design finish needs a design review when flagged, accepts it afte
       await passDesignReviews(executionId, [advisory], 'tactical_contract_reviewer');
       const early = (await readFile(join(workspace, '.io/runtime/executions', executionId, 'subagents.jsonl'), 'utf8')).split('\n').filter(Boolean).map((line) => JSON.parse(line)).find((entry) => entry.event === 'SubagentStart');
       assert.notEqual(early.denied, true, 'the contract review runs beside the rule check');
-      assert.equal(JSON.parse(finishStage(design).stdout).gate, 'design_rule_check');
+      assert.match(JSON.parse(finishStage(design).stdout).errors[0].message, /Rules not judged yet/, 'only the rule check is left');
       await passDesignReviews(executionId, [advisory]);
       const accepted = finishStage(design);
       assert.equal(accepted.status, 0, accepted.stdout || accepted.stderr);

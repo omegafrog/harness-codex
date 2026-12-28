@@ -20,8 +20,8 @@ export async function reviewStartPlan({ root, planSetId, executionId, mode }) {
     const { ensureDesignLedger, settleDesignLedger } = await import('./design-review-ledger.mjs');
     const ledger = await ensureDesignLedger({ root, planSetId, executionId }).catch(() => null);
     if (ledger) {
-      const { pending } = await settleDesignLedger({ root, planSetId, executionId, ledger });
-      return { ruleCheckPending: 0, shardsToStart: pending, text: reviewStartText({ ruleCheckPending: 0, shardsToStart: pending }) };
+      const { pending, ruleReviewers } = await settleDesignLedger({ root, planSetId, executionId, ledger });
+      return { ruleCheckPending: ruleReviewers, shardsToStart: pending, text: reviewStartText({ ruleCheckPending: ruleReviewers, shardsToStart: pending }) };
     }
     try {
       const { pending } = await designRuleStatus({ root, planSetId, executionId });
