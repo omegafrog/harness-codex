@@ -9,7 +9,7 @@ model_tier: high_performance
 
 ## Purpose
 
-The interface flow (ADR-016 D3c), after tactical-design. It does the work of the former stages tactical-technology, tactical-api and tactical-data, one section each, and fills `docs/implementation/<id>/technology.md`, `api.md`, `data.md` (and `.harness/agents/EXEC.md` where the technology section says so). UI is not decided or designed here: `frontend-design-brief` runs before this stage and owns `ui.md` and the design brief. Read `ui.md` (when present) as input: api.md must supply every field it needs, and the cross-document checks keep verifying its fields against API/AS. Never edit it; if it needs something the design cannot supply, return the owner stage (`tactical-design` or `frontend-design-brief`) with `dependency_gap`.
+The interface flow (ADR-016 D3c), after tactical-design. It does the work of the former stages tactical-technology, tactical-api and tactical-data, one section each, and fills `docs/implementation/<id>/technology.md`, `api.md`, `data.md` (and `.harness/agents/EXEC.md` where the technology section says so). UI is not decided or designed here: `frontend-design-brief` runs before this stage and owns `ui.md`; how the screens look is decided when their tickets are built. Read `ui.md` (when present) as input: api.md must supply every field it needs, and the cross-document checks keep verifying its fields against API/AS. Never edit it; if it needs something the design cannot supply, return the owner stage (`tactical-design` or `frontend-design-brief`) with `dependency_gap`.
 
 ## How this stage runs
 

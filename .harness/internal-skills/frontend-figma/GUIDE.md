@@ -38,7 +38,7 @@ Figwright의 upstream `figma-build` / `figma-codegen` guide가 사용자 전역 
 
 upstream skill이 없어도 이 adapter만으로 동작해야 한다. 반대로 upstream skill이 있더라도 이 harness의 역할 경계(Figma write는 design 단계만, application write는 implementation 단계만, reviewer는 read-only)가 우선한다.
 
-## Mode A — Design brief/reference → Figma
+## Mode A — Design direction/reference → Figma
 
 `frontend_designer`가 사용한다.
 
@@ -67,7 +67,7 @@ native node를 만들기 전에 현재 Figma file의 system을 읽는다.
 
 1. existing Figma component / variable / style
 2. existing project component / token values
-3. design brief의 명시 값
+3. ticket과 `shape`에서 정한 명시 값
 4. 일관된 scale에서 새 값 생성
 
 기존 값이 있는데 임의의 hex/px를 만들지 않는다.
@@ -98,7 +98,7 @@ Reference가 이미지라면 Codex가 hierarchy/layout/density/typography/action
 - spacing rhythm
 - typography hierarchy
 - primary action emphasis
-- reference image/design brief와의 방향 일치
+- reference image/`shape`에서 정한 방향과의 방향 일치
 
 문제가 있으면 Figma를 수정하고 screenshot을 다시 확인한다.
 
@@ -109,7 +109,7 @@ implementation agent에 다음을 전달한다.
 - Figwright 사용 여부
 - claimed Figma file name/session identity
 - authoritative root frame/node id
-- design brief
+- ticket과 `ui.md`
 - reused Figma components/variables/styles
 - newly created design-system assets, if any
 - Figma screenshot evidence
@@ -178,7 +178,7 @@ pixel-perfect duplication 자체가 목표는 아니다. responsive/runtime cons
 - Figma write가 실패했는데 결과를 검증할 수 없음
 
 사용자가 Figma-first를 명시적으로 요구했다면 임의로 code-first 구현을 계속하지 않는다.
-Figma가 optional인 일반 `frontend-design` 요청이면 design brief를 유지한 채 code-first fallback으로 진행할 수 있다.
+Figma가 optional인 일반 `frontend-design` 요청이면 정한 방향을 유지한 채 code-first fallback으로 진행할 수 있다.
 
 ## Boundary
 

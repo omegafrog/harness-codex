@@ -865,15 +865,6 @@ try {
             process.exit(1);
           }
         }
-        if (input.context?.stage_id === 'frontend-design-brief' && planSetId) {
-          const { designUpdateRejection } = await import('../../.harness/src/workflow/frontend-design-update.mjs');
-          const owed = designUpdateRejection({ root, planSetId, executionId: id, raw: JSON.parse(text) });
-          if (owed) {
-            const rejection = formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose, errors: owed.problems.map((message) => ({ path: '$.result.artifact_contents', rule: 'frontend_design_changes', expected: 'every listed change covered', value: null, message })) });
-            process.stdout.write(`${JSON.stringify({ ...rejection, gate: 'frontend_design_changes', why: owed.instruction, next: [owed.instruction, rejection.receive_command].filter(Boolean) })}\n`);
-            process.exit(1);
-          }
-        }
         // The worker is present (standard input): the review and decider gates of `finish` run now, so it repairs in place instead of a relaunch.
         // to-ticket's give-up check also reads a result taken from the ended worker's transcript: the runner then resumes
         // that same Codex worker with the rejection (turn-ended nudge) instead of accepting the give-up.

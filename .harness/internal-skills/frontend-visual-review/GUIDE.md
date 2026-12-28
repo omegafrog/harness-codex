@@ -12,7 +12,8 @@ source code를 수정하지 않는다.
 ## Inputs
 
 - absolute `workspace_root`
-- settled frontend design brief
+- 게시된 ticket(인수 기준)과 `ui.md`(화면이 보여 줄 값). 독립 실행이면 사용자 요청과 합의된 화면·흐름
+- 프로젝트의 PRODUCT.md, DESIGN.md(있을 때)와 기존 화면
 - optional Figwright handoff: file/session identity and authoritative root node id
 - exact route(s) and user flow
 - acceptance scenarios
@@ -22,7 +23,7 @@ source code를 수정하지 않는다.
 
 The Harness checks the browser environment when this stage starts, before you exist. The `start` result may carry `browser_environment_path`.
 
-- Preflight: the role's network access (`[sandbox_workspace_write] network_access = true`), a Chromium that launches headless with a short private `TMPDIR`, and, when the ticket, design brief or review feedback explicitly requires real browser zoom, a display plus a Chromium that launches headed on it. The explicit form is the structured signal `requires_real_zoom: true` (ticket frontmatter key, a line of the design brief, or a field of the feedback); `requires_real_zoom: false` declares that the text needs no headed zoom even if it quotes a zoom phrase. Without the signal only a scaled phrase counts (for example, `browser zoom at 200%`, `200% zoom`, `zoom to 200%`, `확대 200%`, or `브라우저를 200%로 확대`). A bare percentage, unscaled browser-zoom mention, generic `zoom`/`확대`, or image/chart magnification does not require headed Chromium. If the criterion needs real zoom but carries no signal or phrase, the start cannot know it: report that to the caller instead of treating a headless check as the zoom check. A failed check never reaches you: `start` returns `ENVIRONMENT_UNAVAILABLE` with the failing check and its fix, and no worker is spawned.
+- Preflight: the role's network access (`[sandbox_workspace_write] network_access = true`), a Chromium that launches headless with a short private `TMPDIR`, and, when the ticket or review feedback explicitly requires real browser zoom, a display plus a Chromium that launches headed on it. The explicit form is the structured signal `requires_real_zoom: true` (ticket frontmatter key or a field of the feedback); `requires_real_zoom: false` declares that the text needs no headed zoom even if it quotes a zoom phrase. Without the signal only a scaled phrase counts (for example, `browser zoom at 200%`, `200% zoom`, `zoom to 200%`, `확대 200%`, or `브라우저를 200%로 확대`). A bare percentage, unscaled browser-zoom mention, generic `zoom`/`확대`, or image/chart magnification does not require headed Chromium. If the criterion needs real zoom but carries no signal or phrase, the start cannot know it: report that to the caller instead of treating a headless check as the zoom check. A failed check never reaches you: `start` returns `ENVIRONMENT_UNAVAILABLE` with the failing check and its fix, and no worker is spawned.
 - Short `TMPDIR`: a long session path (`.io/...`) breaks Chromium's `SingletonSocket`, so the Harness records a short directory (`/tmp/hb-*`) in the file at `browser_environment_path` (`tmpdir`, `executable`, `headed`, `env`). Commands you run through `node .harness/scripts/harness-native-command.mjs ... -- <command>` already carry it as `TMPDIR`, `TMP` and `TEMP`, and `DISPLAY` when the review is headed. Launch the browser and Playwright through that command. The stage contract's `<session directory>/tmp` rule does not apply to the browser process; do not override its `TMPDIR`. Screenshots, traces, reports and logs still go under the session directory, and the Harness removes the short directory when the stage ends.
 - Real zoom: when the acceptance criteria require 200% zoom, use the headed Chromium and apply the browser's own zoom (the keyboard shortcut through the X display), then confirm it took effect (`window.devicePixelRatio` and `innerWidth` change, for example 1 → 2 and 1440 → 720) and check overflow and focus there. A narrower CSS viewport, `deviceScaleFactor` or CDP page scale is not real zoom; report it as an equivalent check, never as the zoom criterion passing.
 - If the environment fails after a successful preflight, return `blocked/ENVIRONMENT_UNAVAILABLE` and name the failing check and a concrete fix. Do not request `danger-full-access`, skip the criterion, or substitute a headless approximation without saying so.
@@ -33,14 +34,14 @@ The Harness checks the browser environment when this stage starts, before you ex
 2. `.harness/agents/EXEC.md`와 대상 frontend의 실행 지침을 읽는다.
 3. 기존 project command로 필요한 app/server를 시작한다. 실행 방법을 추측해 repository 설정을 바꾸지 않는다.
 4. 실제 browser automation/screenshot capability를 사용한다. Playwright가 project 또는 environment에 준비되어 있으면 우선 사용한다. 위 Browser environment의 `TMPDIR`과 `DISPLAY`를 그대로 쓴다.
-5. design brief의 primary user flow를 실제로 수행한다.
-6. viewport는 기본으로 390, 768, 1280, 1440 폭을 모두 확인한다(brief가 따로 지정하면 그에 따른다). 각 viewport에서 `document.documentElement.scrollWidth`와 `innerWidth`를 측정해 기록한다. 실제 zoom은 명시적으로 요구될 때만 확인한다.
+5. ticket의 primary user flow를 실제로 수행하고, `ui.md`의 해당 행이 요구하는 값이 모두 보이는지 확인한다.
+6. viewport는 기본으로 390, 768, 1280, 1440 폭을 모두 확인한다(ticket이 따로 지정하면 그에 따른다). 각 viewport에서 `document.documentElement.scrollWidth`와 `innerWidth`를 측정해 기록한다. 실제 zoom은 명시적으로 요구될 때만 확인한다.
 7. Figwright handoff가 있으면 `.harness/internal-skills/frontend-figma/GUIDE.md`의 Mode C를 적용해 authoritative Figma root node의 `get_screenshot` 결과와 같은 state/viewport의 browser screenshot을 비교한다.
 8. 각 핵심 화면과 중요한 interaction state에서 실제 render를 시각적으로 검사한다.
-9. 스타일 기준: brief가 가리키는, 없으면 가장 가까운 기존 route의 같은 서비스 화면을 최소 하나 열어 같은 viewport에서 캡처하고 새 화면 옆에 두어 색, spacing, type, radius, component 모양을 비교한다.
+9. 스타일 기준: 가장 가까운 기존 route의 같은 서비스 화면을 최소 하나 열어 같은 viewport에서 캡처하고 새 화면 옆에 두어 색, spacing, type, radius, component 모양을 비교한다.
 10. 검토 데이터: app에 없으면 source를 고치지 않고 Playwright route interception 또는 app 자체의 fixture/mock 계층으로 직접 주입한다. 40자 이상 한국어 이름, 끊김 없는 긴 ID, 빈 값, 200행, 빈 목록, 오류 응답, 1초 넘는 느린 응답을 넣고 각각 확인한다.
 11. 서드파티 검사:
-    - [Impeccable 사용 규칙](../frontend-design/impeccable.md)을 읽고 `context`를 실행한 뒤 `../frontend-design/vendor/impeccable/reference/critique.md`(`critique-rubric.md` 포함)와 `audit.md`를 review 방법으로 쓴다. 읽기 전용이다. 하위 agent를 만들지 않고 순차로 평가하며, report·snapshot 저장(`critique-storage`), 사용자 질문, 후속 수정 command는 실행하지 않는다. 구현자의 self-check나 판정을 근거로 삼지 않는다. P0/P1은 기존 correction finding으로 보고하고 P2 이하는 기록만 한다. criteria.md의 판정은 그대로 적용한다.
+    - [Impeccable 사용 규칙](../frontend-design/impeccable.md)을 읽고 `context`를 실행한 뒤 `../frontend-design/vendor/impeccable/reference/critique.md`(`critique-rubric.md` 포함)와 `audit.md`를 review 방법으로 쓴다. 읽기 전용이다. 이 단계가 만든 agent와 분리된 `critique`의 독립 평가다. Assessment A(디자인 검토)를 실제 화면으로 먼저 끝낸 뒤 detector 결과를 본다. 화면마다 이 제품에 맞는 구성인지, 핵심 작업과 읽는 순서가 드러나는지, 상태가 구별되는지를 판단하고 아무 제품에나 쓸 수 있는 구성이면 지적한다. 하위 agent를 만들지 않고 순차로 평가하며, report·snapshot 저장(`critique-storage`), 사용자 질문, 후속 수정 command는 실행하지 않는다. 구현자의 self-check나 판정을 근거로 삼지 않는다. P0/P1은 기존 correction finding으로 보고하고 P2 이하는 기록만 한다. criteria.md의 판정은 그대로 적용한다.
     - `.harness/internal-skills/frontend-visual-review/vendor/frontend-design-deslop/SKILL.md`를 읽고 audit 부분만 적용한다: `.harness/internal-skills/frontend-visual-review/vendor/frontend-design-deslop/references/slop-checklist.md` 전체, 그리고 `references/accessibility.md`, `components.md`, `layout.md`, `typography.md`를 검토 참고로 쓴다. discovery/design 단계는 실행하지 않고, 사용자에게 질문하지 않고, DESIGN.md를 쓰지 않고, code를 수정하지 않는다.
     - 각 viewport에서 `node .harness/scripts/harness-native-command.mjs ... -- node .harness/scripts/harness-impeccable.mjs detect --json <url 또는 file>`을 실행하고 출력을 evidence에 기록한다(첫 실행은 network로 engine을 받는다). 기존 기준 화면에도 같은 detector hit이 있으면 서비스 고유 스타일이므로 finding이 아니다. detector를 실행할 수 없으면 unreviewed items에 밝히고 계속한다.
 12. 종료 시 이 run이 시작한 process와 임시 artifact를 정리하고 git status를 확인한다.
@@ -127,7 +128,7 @@ DOM snapshot이나 accessibility tree만 보고 visual pass를 선언하지 않�
 - Slop/copy 항목(P 그룹, S8)은 기본 MINOR이며, primary task를 첫 viewport 아래로 밀거나 오해를 유발하면 MAJOR.
 - MINOR: polish 수준의 일관성/spacing/visual refinement.
 
-취향만 다른 문제는 MINOR를 넘기지 않는다. design brief와 user goal을 기준으로 판단한다.
+취향만 다른 문제는 MINOR를 넘기지 않는다. ticket의 인수 기준, 기존 시각 기준과 user goal을 기준으로 판단한다.
 
 ## Completion output
 

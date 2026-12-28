@@ -76,7 +76,8 @@ export async function tacticalContractReviewDocuments({ root, planSetId, executi
   return documents;
 }
 
-// The frontend design briefs named by the execution input's input_refs: { artifact.path: absolute file }.
+// Screens have no design brief any more; executions prepared while they had one still name it, and their review must stay valid.
+// The briefs named by the execution input's input_refs: { artifact.path: absolute file }.
 export async function executionFrontendBriefFiles({ root, executionId }) {
   const files = {};
   if (!executionId) return files;
@@ -92,7 +93,7 @@ export async function executionFrontendBriefFiles({ root, executionId }) {
   return files;
 }
 
-// Documents the design consistency reviewer reads: the interface contract documents plus the frontend design brief.
+// Documents the design consistency reviewer reads: the interface contract documents plus such a brief when the execution names one.
 // An unreadable brief is left out, so the assignment is what it was without one.
 export async function designConsistencyReviewDocuments({ root, planSetId, executionId, mode = 'interface' }) {
   const documents = await tacticalContractReviewDocuments({ root, planSetId, executionId, mode });
@@ -216,8 +217,8 @@ export async function unchangedDesignRecheck({ root, planSetId, source }) {
     const oldResult = await read(prior.result_ref), newResult = await read(source.result_ref);
     const briefs = (result) => (result.artifacts || []).filter((a) => a.base === 'session' && a.kind === 'frontend_design_brief').map(({ path, sha256 }) => ({ path, sha256 }));
     const oldBriefs = briefs(oldResult), newBriefs = briefs(newResult);
-    if (oldBriefs.length !== 1 || JSON.stringify(oldBriefs) !== JSON.stringify(newBriefs) || !/^[a-f0-9]{64}$/.test(oldBriefs[0].sha256 || '')) return null;
-    if (digest(await readFile(sessionOutputPath(root, oldBriefs[0].path, { create: false }))) !== oldBriefs[0].sha256) return null;
+    if (oldBriefs.length > 1 || JSON.stringify(oldBriefs) !== JSON.stringify(newBriefs) || oldBriefs.some((item) => !/^[a-f0-9]{64}$/.test(item.sha256 || ''))) return null;
+    if (oldBriefs.length && digest(await readFile(sessionOutputPath(root, oldBriefs[0].path, { create: false }))) !== oldBriefs[0].sha256) return null;
     const events = (await readFile(sessionOutputPath(root, `runtime/executions/${prior.execution_id}/subagents.jsonl`, { create: false }), 'utf8')).trim().split('\n').map(JSON.parse).filter((e) => e.agent_type === 'tactical_contract_reviewer');
     const stop = events.findLast((e) => e.event === 'SubagentStop');
     const start = events.findLast((e) => e.event === 'SubagentStart' && e.agent_id === stop?.agent_id);

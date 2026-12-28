@@ -73,4 +73,4 @@
 
 - 없음.
 
-**Frontend design stage** (`frontend-design-brief`): tactical-design 뒤, interface 앞에서 UI 적용 여부, `ui.md`, 디자인 브리프를 소유하는 stage. 화면이 인용한 요구·설계 행의 digest가 바뀌거나 새 UI 관련 ID가 생기면 낡은 것(stale)으로 보고 update mode로 다시 실행한다.
+**Frontend design stage** (`frontend-design-brief`): tactical-design 뒤, interface 앞에서 UI 적용 여부와 `ui.md`(화면과 화면마다 보여 줄 값)를 소유하는 stage. 디자인 브리프는 만들지 않으며, 화면의 모습은 `frontend-implementation`이 impeccable 흐름으로 정한다. 화면이 인용한 요구·설계 행의 digest가 바뀌거나 새 UI 관련 ID가 생기면 낡은 것(stale)으로 보고 update mode로 다시 실행한다.

@@ -25,8 +25,8 @@
 
 | 공식 | Harness 단계 | 이유 |
 | --- | --- | --- |
-| `serve-question` 결정 페이지 | Phase 2.5의 mock 질문을 `action_required`로 반환. shape의 확인도 미정 결정만 같은 방식으로 묻는다 | worker는 대화형 서버를 유지할 수 없다 |
-| 하위 agent(critique, finish 등) | 호출하지 않는다. `reference/degraded/`의 대체 절차나 문서의 순차 절차를 따른다 | 단계 worker는 중첩 agent를 만들지 않는다 |
+| `serve-question` 결정 페이지 | [mock 질문](references/style-options.md)을 `action_required`로 반환. shape의 확인도 미정 결정만 같은 방식으로 묻는다 | worker는 대화형 서버를 유지할 수 없다 |
+| 하위 agent(critique, finish 등) | 호출하지 않는다. 독립 `critique`는 별도 agent인 `frontend-visual-review`가 맡고, 나머지는 `reference/degraded/`의 대체 절차나 문서의 순차 절차를 따른다 | 단계 worker는 중첩 agent를 만들지 않는다 |
 | live mode, `pin` | 사용하지 않는다 | 장기 실행 서버, public skill 생성 |
 | design hook 설치, hook 설치 제안 | 설치하지 않고 제안은 무시한다. 정해진 시점에 `detect`를 실행한다 | Harness hook과 충돌한다 |
 | `context`가 출력하는 `MANUAL_DETECTOR_REQUIRED`의 launcher 직접 실행 명령 | 그 명령 대신 `node .harness/scripts/harness-impeccable.mjs detect ...`를 실행한다 | 설치본 launcher에는 실행 권한이 없고, 직접 실행하면 wrapper의 telemetry/update 차단이 빠진다 |

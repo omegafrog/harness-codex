@@ -1073,9 +1073,9 @@ async function designConsumer(t, { brief, interfaceEntry } = {}) {
     try { feedback = readFileSync(join(workspace, '.io/runtime/executions', id, 'feedback.json'), 'utf8'); } catch { /* no feedback */ }
     return readFileSync(await executionInputAbsolutePath(workspace, id), 'utf8') + feedback;
   };
-  const completeBrief = async (spawn, ui, content = null) => {
+  const completeBrief = async (spawn, ui) => {
     assert.equal(bindAs(workspace, spawn.execution_id).status, 0);
-    await flow.submitStage({ stage: 'frontend-design-brief', started: { execution_id: spawn.execution_id } }, { files: ui ? { [uiPath]: ui } : {}, resultExtra: { skill: 'frontend-design', ...(content ? { artifact_contents: [{ name: 'frontend-design.md', kind: 'frontend_design_brief', content }] } : {}) } });
+    await flow.submitStage({ stage: 'frontend-design-brief', started: { execution_id: spawn.execution_id } }, { files: ui ? { [uiPath]: ui } : {}, resultExtra: { skill: 'frontend-design' } });
     flow.invoke(workspace, 'harness-native-stage.mjs', ['finish', '--execution-id', spawn.execution_id]);
   };
   // The old brief and the old-layout interface are real executions, followed by no design record.
@@ -1136,74 +1136,24 @@ test('migration: an old brief reruns once in update mode, later only the affecte
   assert.match(await flow.assignment(rerun.execution_id), /Changed screens: 검색\. Unchanged screens: 목록\./);
 });
 
-test('an update of the frontend design is sent back to the same worker until its brief covers every listed change', async (t) => {
+test('the screen stage leaves only ui.md, and the words of a user who has it revised reach its worker', async (t) => {
   const flow = await designConsumer(t);
-  const { workspace, planSetId, statePath } = flow;
-  const receive = async (id, content, artifacts = []) => {
-    await flow.submitStage({ stage: 'frontend-design-brief', started: { execution_id: id } }, { resultExtra: { skill: 'frontend-design', artifacts, artifact_contents: [{ name: 'frontend-design.md', kind: 'frontend_design_brief', content }] } });
-    const output = join(workspace, '.io/runtime/executions', id, 'output.json');
-    const input = await readFile(output, 'utf8');
-    await rm(output);
-    const agent = JSON.parse(await readFile(statePath, 'utf8')).stages['frontend-design-brief'].native_agent_id;
-    const run = spawnSync(process.execPath, ['.harness/scripts/harness-native-stage.mjs', 'receive', '--execution-id', id, '--agent-id', agent], { cwd: workspace, encoding: 'utf8', input });
-    return JSON.parse(run.stdout || run.stderr);
-  };
-  const titled = '### 화면: 검색\n검색 화면은 제목을 보여 준다. 검색 입력을 맨 위에 둔다. 제목이 앞선다. 결과가 없으면 표 자리에 알린다.', listed = '\n\n### 화면: 목록\n목록 화면은 이름을 보여 준다. 이름 열을 처음에 둔다. 이름을 굵게 쓴다. 실패하면 행을 남긴다.\n';
-  // The proof a designer leaves when it used Impeccable; the wrapper itself writes the log line.
-  const SCREEN_QUOTES = { 검색: { layout: '검색 입력을 맨 위에 둔다.', emphasis: '제목이 앞선다.', states: '결과가 없으면 표 자리에 알린다.' }, 목록: { layout: '이름 열을 처음에 둔다.', emphasis: '이름을 굵게 쓴다.', states: '실패하면 행을 남긴다.' } };
-  const useImpeccable = async (id, quote) => {
-    const rule = async (playbook) => ({ playbook, rule_quote: (await readFile(join(workspace, '.harness/internal-skills/frontend-design/vendor/impeccable/reference', playbook), 'utf8')).split('\n').find((line) => line.length > 60 && !line.startsWith('#')).trim(), brief_quote: quote, reason: 'kept' });
-    await writeFile(join(workspace, '.io/runtime/executions', id, 'impeccable-use.json'), JSON.stringify({ decisions: [await rule('shape.md'), await rule('mode-operate.md'), ...(await Promise.all(Object.entries(SCREEN_QUOTES).flatMap(([screen, quotes]) => Object.entries(quotes).map(async ([aspect, text]) => ({ ...(await rule('mode-operate.md')), screen, aspect, brief_quote: text, reason: `${text} ${screen}` })))))] }));
-    await writeFile(join(workspace, '.io/runtime/impeccable-runs.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), verb: 'context', status: 0 })}\n`, { flag: 'a' });
-  };
-  const first = nextSpawn(workspace, 'frontend-design-brief');
-  assert.equal(bindAs(workspace, first.execution_id).status, 0);
-  assert.equal((await receive(first.execution_id, titled + listed)).gate, 'frontend_design_changes');
-  await useImpeccable(first.execution_id, '검색 화면은 제목을 보여 준다.');
-  await flow.put(`docs/implementation/${planSetId}/ui.md`, uiRows('title'));
-  assert.equal((await receive(first.execution_id, titled + listed)).status, 'received');
-  flow.invoke(workspace, 'harness-native-stage.mjs', ['finish', '--execution-id', first.execution_id]);
+  const { workspace, statePath } = flow;
+  await flow.completeBrief(nextSpawn(workspace, 'frontend-design-brief'), uiRows('title'));
   const waiting = nextSpawn(workspace, 'interface');
-  await flow.put(`docs/specs/${planSetId}/tactical-design.md`, designRows('search, shows rank'));
+  assert.doesNotMatch(await flow.assignment(waiting.execution_id), /frontend_design_brief/);
   flow.invoke(workspace, 'harness-native-stage.mjs', ['cancel', '--execution-id', waiting.execution_id, '--reason', 'paused by the user']);
-  const update = nextSpawn(workspace, 'frontend-design-brief');
-  const listPath = join(workspace, '.io/runtime/executions', update.execution_id, 'design-changes.json');
-  assert.ok((await flow.assignment(update.execution_id)).includes(listPath));
-  assert.equal(bindAs(workspace, update.execution_id).status, 0);
-  const brief = `${titled} 검색 결과마다 순위를 함께 보여 준다.${listed}`;
-  const refused = await receive(update.execution_id, brief);
-  assert.equal(refused.gate, 'frontend_design_changes', JSON.stringify(refused).slice(0, 600));
-  const list = JSON.parse(await readFile(listPath, 'utf8'));
-  assert.deepEqual(list.entries.map((entry) => entry.source), ['AS-01']);
-  list.entries[0].brief_quote = '검색 결과마다 순위를 함께 보여 준다.';
-  await writeFile(listPath, JSON.stringify(list));
-  await useImpeccable(update.execution_id, '검색 결과마다 순위를 함께 보여 준다.');
-  // The worker also saved the same brief to its artifact file and listed it: the result is recorded, not refused.
-  const saved = join(workspace, '.io/runtime/executions', update.execution_id, 'artifacts/frontend-design.md');
-  await mkdir(join(saved, '..'), { recursive: true });
-  await writeFile(saved, brief);
-  assert.equal((await receive(update.execution_id, brief, [{ base: 'session', path: `runtime/executions/${update.execution_id}/artifacts/frontend-design.md`, kind: 'frontend_design_brief' }])).status, 'received');
-  const finished = flow.invoke(workspace, 'harness-native-stage.mjs', ['finish', '--execution-id', update.execution_id]);
-  assert.equal(finished.status, 'completed', JSON.stringify(finished).slice(0, 600));
-
-  // The user has the design written again: the words reach the worker, the earlier brief is no source, and the result is recorded.
-  const next = nextSpawn(workspace, 'interface');
-  flow.invoke(workspace, 'harness-native-stage.mjs', ['cancel', '--execution-id', next.execution_id, '--reason', 'paused by the user']);
-  const words = '브리프를 처음부터 다시 만들어';
+  const words = '검색 화면에 순위도 보여 줘';
   await codexUserPrompt(workspace, words, { prefix: '' });
-  const again = harness(workspace, ['reply', '--revise-text', words, '--revise-stage', 'frontend-design-brief', '--from-scratch', 'true']);
-  assert.equal(again.kind, 'spawn', JSON.stringify(again).slice(0, 900));
-  assert.equal(again.stage_id, 'frontend-design-brief');
-  const given = await flow.assignment(again.execution_id);
-  assert.ok(given.includes(words) && given.includes('write it from scratch'));
-  assert.equal(bindAs(workspace, again.execution_id).status, 0);
-  const againList = join(workspace, '.io/runtime/executions', again.execution_id, 'design-changes.json');
-  const statements = JSON.parse(await readFile(againList, 'utf8'));
-  for (const entry of statements.entries) entry.brief_quote = entry.screens[0] === '검색' ? '검색 화면은 제목을 보여 준다' : '목록 화면은 이름을 보여 준다';
-  await writeFile(againList, JSON.stringify(statements));
-  await useImpeccable(again.execution_id, '검색 화면은 제목을 보여 준다.');
-  assert.equal((await receive(again.execution_id, titled + listed)).status, 'received');
-  assert.equal(flow.invoke(workspace, 'harness-native-stage.mjs', ['finish', '--execution-id', again.execution_id]).status, 'completed');
+  const again = harness(workspace, ['reply', '--revise-text', words, '--revise-stage', 'frontend-design-brief']);
+  assert.equal(again.stage_id, 'frontend-design-brief', JSON.stringify(again).slice(0, 900));
+  assert.ok((await flow.assignment(again.execution_id)).includes(words));
+  await flow.completeBrief(again, uiRows('title, rank'));
+  assert.equal(JSON.parse(await readFile(statePath, 'utf8')).stages['frontend-design-brief'].status, 'completed');
+  // A revision the user asked for is shown to them before the next stage.
+  assert.equal(harness(workspace, ['next']).kind, 'ask');
+  await codexUserPrompt(workspace, '승인', { prefix: '' });
+  assert.equal(harness(workspace, ['reply', '--text', '승인', '--intent', 'approve']).stage_id, 'interface');
 });
 
 test('a contract finding about ui.md recorded for the retired tactical-ui stage reaches the frontend design stage', async (t) => {

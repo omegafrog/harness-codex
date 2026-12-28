@@ -432,8 +432,7 @@ async function queueRunningAnswers(session, executionId, answer) {
   } finally { await rm(lock, { recursive: true }); }
 }
 
-export async function prepareStageInput({ root, session, worktreeRef = null, workflowRef, stageId, codexSessionId, orchestratorSession = null, answer = null, feedback = null, reviewAdmissionRef = null, publicationApproved = false, requirementsApproved = false, designApproved = false, restart = false, userRevision = false, revisionDirectives = null, planId = null, repairReceipt = null, approvalAnswer = null, e2eRequest = null, testDefectFailure = null, reopenFor = null, allowRepeatedReopen = false, requestedStageBinding = null, e2eAddendum = false, designFresh = false }) {
-  if (designFresh && (stageId !== 'frontend-design-brief' || feedback === null)) throw new Error('design-fresh applies only to frontend-design-brief with the user\'s request as feedback');
+export async function prepareStageInput({ root, session, worktreeRef = null, workflowRef, stageId, codexSessionId, orchestratorSession = null, answer = null, feedback = null, reviewAdmissionRef = null, publicationApproved = false, requirementsApproved = false, designApproved = false, restart = false, userRevision = false, revisionDirectives = null, planId = null, repairReceipt = null, approvalAnswer = null, e2eRequest = null, testDefectFailure = null, reopenFor = null, allowRepeatedReopen = false, requestedStageBinding = null, e2eAddendum = false }) {
   if (stageId === 'e2e-test' && !e2eRequest) throw new Error(answer !== null ? "E2E stage requires an approved request; a final E2E decision is not answered on e2e-test. Pass the user's answer with `node .harness/scripts/harness.mjs reply --text '<verbatim>' --choices ...`: the runner routes it to the correction" : 'E2E stage requires an approved request');
   if (stageId !== 'e2e-test' && e2eRequest) throw new Error('E2E request applies only to e2e-test');
   if (userRevision && (feedback === null || !USER_REVISION_STAGES.has(stageId))) throw new Error('User revision requires feedback for a requirements revision stage, a tactical design stage, a pre-publication tactical implementation stage, to-ticket or implement-wrapper');
@@ -686,7 +685,8 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       if (matching.length >= 2) throw new Error('Revision repeated without changed evidence; inspect and report before retrying');
     }
     const planSetId = priorInput.context?.plan_set_id;
-    input_refs.push(...priorResult.artifacts.filter((artifact) => !(stageId === 'to-ticket' && planSetId && artifact.base === 'workspace' && artifact.path?.startsWith(`docs/plans/${planSetId}/`))));
+    // A brief recorded by an earlier screen stage is not passed on; the screens are described by ui.md only.
+    input_refs.push(...priorResult.artifacts.filter((artifact) => !(lastStage === 'frontend-design-brief' && artifact.kind === 'frontend_design_brief') && !(stageId === 'to-ticket' && planSetId && artifact.base === 'workspace' && artifact.path?.startsWith(`docs/plans/${planSetId}/`))));
     producer_result_refs[lastStage] = { base: 'session', path: last.result_ref };
     transition = { from_stage: lastStage, code: last.code, result_ref: last.result_ref, summary: priorResult.summary };
   }
@@ -1042,29 +1042,18 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   }
   const execution_id = stage.id === stageId ? plannedExecutionId : `${stage.id}-${randomUUID()}`;
   if (review_admission || plan_review_admission) input_refs.push({ base: 'control_session', path: reviewAdmissionRef });
-  // The independently completed design is not a declared predecessor of interface. Carry its
-  // actual artifact and result across the handoff, including later interface retries.
+  // The independently completed screen stage is not a declared predecessor of interface. Carry its
+  // result across the handoff, including later interface retries.
   if (stageId === 'interface' && frontendDesignCompleted(state)) {
     const brief = state.stages['frontend-design-brief'];
     const briefSession = await resolveSkillSession(root, brief.result_session_directory || session);
     const result = await readSkillSessionJson({ root, session_directory: briefSession, path: brief.result_ref });
-    const artifacts = (result.artifacts || []).filter((item) => item.base === 'session' && item.kind === 'frontend_design_brief');
-    if (result.status !== 'completed' || result.code !== 'OK' || artifacts.length > 1) throw new Error('Completed frontend-design-brief result must contain at most one frontend_design_brief artifact');
+    if (result.status !== 'completed' || result.code !== 'OK') throw new Error('Completed frontend-design-brief result does not match its recorded status');
     const base = briefSession === taskSession ? 'session' : 'control_session';
     producer_result_refs['frontend-design-brief'] = { base, path: brief.result_ref };
-    if (artifacts[0] && !input_refs.some((item) => item.base === base && item.path === artifacts[0].path)) input_refs.push({ ...artifacts[0], base });
   }
-  // A refreshed brief replaces the one the interface result carried, also when interface did not have to run again.
-  const currentBriefRefs = async (interfaceResult) => {
-    const brief = state.stages?.['frontend-design-brief'];
-    const fallback = () => interfaceResult.artifacts.filter((item) => item.kind === 'frontend_design_brief');
-    if (!frontendDesignCompleted(state)) return fallback();
-    const briefSession = await resolveSkillSession(root, brief.result_session_directory || session);
-    const current = await readSkillSessionJson({ root, session_directory: briefSession, path: brief.result_ref }).catch(() => null);
-    if (!current) return fallback();
-    const base = briefSession === taskSession ? 'session' : 'control_session';
-    return (current.artifacts || []).filter((item) => item.kind === 'frontend_design_brief').map((item) => ({ ...item, base }));
-  };
+  // Screens have no separate design brief. A plan set whose interface finished while they still had one keeps reading it.
+  const legacyBriefRefs = (interfaceResult) => interfaceResult.artifacts.filter((item) => item.kind === 'frontend_design_brief');
   if (stageId === 'to-ticket' && plan_set_id) {
     const { planDesignPaths } = await import('./plan-review.mjs');
     for (const path of await planDesignPaths({ root, planSetId: plan_set_id })) {
@@ -1073,7 +1062,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     const ui = state.stages?.['interface'];
     if (ui?.status === 'completed' && ui.code === 'OK' && ui.result_ref) {
       const result = await readSkillSessionJson({ root, session_directory: taskSession, path: ui.result_ref });
-      input_refs.push(...await currentBriefRefs(result));
+      input_refs.push(...legacyBriefRefs(result));
     }
   }
   if (PLAN_STAGES.has(stageId) && !planId && (!stageId.startsWith('frontend-') || state.stages?.['interface'])) throw new Error(`${stageId} needs the assigned ticket or plan`);
@@ -1087,12 +1076,15 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       const frontendTicket = await assertFrontendTicketOrder({ root, session: taskSession, state, stageId, planSetId: plan_set_id, planId });
       isFrontendTicket = Boolean(frontendTicket);
       if (frontendTicket && batch.length) throw new Error(`Frontend ticket ${planId} cannot be part of a batch`);
-      // A backend ticket's tactical-code never reads the frontend design brief: it only commits the frontend stages' result.
+      // A backend ticket's tactical-code never reads the screen design: it only commits the frontend stages' result.
       const ui = state.stages?.['interface'];
       if (ui?.status === 'completed' && ui.code === 'OK' && ui.result_ref && (frontendTicket || stageId !== 'tactical-code')) {
         const result = await readSkillSessionJson({ root, session_directory: taskSession, path: ui.result_ref });
-        input_refs.push(...await currentBriefRefs(result));
+        input_refs.push(...legacyBriefRefs(result));
       }
+      // The screens a frontend ticket builds and is reviewed against: what each must show. How they look is decided while building.
+      const screens = `docs/implementation/${plan_set_id}/ui.md`;
+      if (frontendTicket && await readFile(join(root, screens)).then(() => true, () => false) && !input_refs.some((item) => item.base === 'workspace' && item.path === screens)) input_refs.push({ base: 'workspace', path: screens });
     }
   }
   if (stageId === 'tactical-code' && !batch.length && previousContext?.plan_ids && !reopenPlan && previousContext.plan_id === planId) batch = previousContext.plan_ids;
@@ -1329,11 +1321,6 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   await mkdir(paths.directory, { recursive: true });
   if (Array.isArray(answer)) await writeFile(paths.files.answers, JSON.stringify(answer, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
   if (interruptedAnswers) await copyFile(interruptedAnswers, paths.files.answers).catch((error) => { if (error.code !== 'ENOENT') throw error; });
-  if (stageId === 'frontend-design-brief' && plan_set_id) {
-    const { prepareDesignUpdate } = await import('./frontend-design-update.mjs');
-    const owed = prepareDesignUpdate({ root, planSetId: plan_set_id, executionId: execution_id, entry: state?.stages?.[stageId], fresh: designFresh });
-    if (owed) feedback = [feedback, owed].filter(Boolean).join('\n\n');
-  }
   if (feedback !== null) await writeFile(paths.files.feedback, JSON.stringify({ feedback, inbound: inboundFeedback, ...(input.context.reopen_scope ? { reopen_scope: input.context.reopen_scope } : {}) }, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
   const storedInput = storedStageInput(input);
   return { input: storedInput, path, session_directory: taskSession, execution_directory: paths.directory, ...(answer !== null ? { answer } : {}) };

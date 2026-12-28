@@ -18,7 +18,7 @@ stages:
   - id: frontend-implementation
     role: frontend_implementation_agent
     skill: frontend-implement
-    model_tier: implementation
+    model_tier: high_performance
     needs: [frontend-design-brief]
     gates: []
   - id: frontend-visual-review

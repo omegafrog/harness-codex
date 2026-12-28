@@ -25,7 +25,6 @@ import { clearDeferredGaps, planOfExecution, recordDeferredGap, readDeferredGaps
 import { E2E_CONFIRM, E2E_FAILED, countE2ERound, finalE2ERoute, e2eDecisionFeedback, finalE2EActive, markE2EFix, markE2ERetry, recordE2EConfirmation, resetE2ERounds } from '../src/workflow/final-e2e-route.mjs';
 import { describeReopenAsk, ownerStageChoices, staleStages } from '../src/workflow/stage-reopen.mjs';
 import { nextReadyTicketForRunner } from '../src/workflow/tickets-json.mjs';
-import { designUpdateOwed } from '../src/workflow/frontend-design-update.mjs';
 import { FRONTEND_DESIGN_OWNER, awaitsFrontendDesign, frontendDesignCompleted } from '../src/workflow/frontend-design-handoff.mjs';
 import { frontendDesignAffectedScreens, frontendDesignChanges, frontendDesignScreenDiff, screenList, frontendDesignSnapshot } from '../src/workflow/frontend-design-freshness.mjs';
 import { DEAD_WORKER_FEEDBACK, MAX_WORKER_REPAIRS, nextLaunchPath, workerFailureFeedback, turnEndedFeedback, turnEndedNudgeRecord, turnEndedNudgeText } from '../src/workflow/stage-worker-policy.mjs';
@@ -167,7 +166,7 @@ function launch(stageId, extra = [], { designChecked = false } = {}) {
   }
   const staleByDesign = readState()?.stages?.[stageId]?.stale?.owner_stage === FRONTEND_DESIGN_OWNER;
   const screenChanges = staleByDesign && !extra.some((arg) => ['--feedback', '--answer'].includes(arg)) ? readJson(designRecordPath)?.screen_changes : null;
-  if (screenChanges) extra = [...extra, '--feedback', `The frontend design was updated. ${screenList(screenChanges)} Redo only the work of the changed screens.`];
+  if (screenChanges) extra = [...extra, '--feedback', `The screens in ui.md were updated. ${screenList(screenChanges)} Redo only the work of the changed screens.`];
   // The update note names what changed, so the design worker touches only the affected screens.
   let designBefore = null;
   if (stageId === FRONTEND_DESIGN_OWNER) {
@@ -180,7 +179,7 @@ function launch(stageId, extra = [], { designChecked = false } = {}) {
         const record = readJson(designRecordPath);
         const changed = record?.ids ? frontendDesignChanges(record, designBefore) : [];
         const affected = frontendDesignAffectedScreens(record?.screens ? record : designBefore, changed);
-        extra = [...extra, '--feedback', `Update mode: a frontend design already exists (${previous.result_ref || 'see ui.md'}). ${changed.length ? `Changed or new ids: ${changed.join(', ')}.` : 'Compare it with the current requirements and tactical design.'} ${affected.length ? `Affected screens: ${affected.join(', ')}. ` : ''}Change only the affected screens (add one only for a new id that needs it), keep the settled style and every unaffected section byte-identical, and do not ask about style.`];
+        extra = [...extra, '--feedback', `Update mode: ui.md already lists the screens. ${changed.length ? `Changed or new ids: ${changed.join(', ')}.` : 'Compare it with the current requirements and tactical design.'} ${affected.length ? `Affected screens: ${affected.join(', ')}. ` : ''}Change only the affected rows (add one only for a new id that needs a screen) and keep every other row byte-identical.`];
       }
     }
   }
@@ -1134,7 +1133,7 @@ async function next() {
 // The runner asks the user to apply UI (agree the core screens and flows) or hold it; once frontend-design-brief completed OK,
 // interface resumes with 'frontend-design-brief completed'. Returns null when the handoff does not apply or the brief runs.
 const FRONTEND_DESIGN_HANDOFF = 'FRONTEND_DESIGN_HANDOFF';
-const FRONTEND_DESIGN_INSTRUCTION = 'Show the summary and the question in Korean and wait for the user; never answer or pick screens yourself. Then run `node .harness/scripts/harness.mjs reply --text <the user\'s verbatim answer> --intent ui_apply` when the user applies UI and named the core screens and flows (that text becomes the brief\'s approval answer), `--intent ui_hold` when the user holds UI (no user-facing screens this run; no frontend-design-brief attempt is needed, interface records UI as not applied and completes the other sections), or `--intent stop` to pause.';
+const FRONTEND_DESIGN_INSTRUCTION = 'Show the summary and the question in Korean and wait for the user; never answer or pick screens yourself. Then run `node .harness/scripts/harness.mjs reply --text <the user\'s verbatim answer> --intent ui_apply` when the user applies UI and named the core screens and flows (that text becomes the approval answer of the screen stage), `--intent ui_hold` when the user holds UI (no user-facing screens this run; no frontend-design-brief attempt is needed, interface records UI as not applied and completes the other sections), or `--intent stop` to pause.';
 // Live state records no plan set on workflow-compose; the linked worktree names it.
 function designPlanSetId(state) {
   try { const id = resolveCommandContext({ root }).plan_set_id; if (id) return id; } catch { /* not a linked worktree */ }
@@ -1151,7 +1150,7 @@ function designFirst(stageId, extra) {
   if (!existsSync(resolve(root, 'docs/specs', planSetId, 'tactical-design.md'))) return null;
   const record = readJson(designRecordPath);
   const made = record && (record.held || (isCurrentStage(brief) && record.execution_id === brief.execution_id));
-  if (made && !frontendDesignChanges(record, frontendDesignSnapshot({ root, planSetId })).length && !designUpdateOwed({ root, planSetId, entry: brief })) return null;
+  if (made && !frontendDesignChanges(record, frontendDesignSnapshot({ root, planSetId })).length) return null;
   writeJson(designRecordPath, { ...(record || { ids: null }), held: false, deferred: { stageId, extra } });
   return launch(FRONTEND_DESIGN_OWNER);
 }
@@ -1188,7 +1187,7 @@ function frontendDesignStep(state) {
   // interface hands a gap in the screen design back to this stage without asking; only a failed design attempt asks.
   if (!briefEnded || frontendDesignCompleted(state)) {
     writeJson(designRecordPath, { ...(record || { ids: null }), blocked_execution_id: iface.execution_id, deferred: { stageId: 'interface', extra: ['--feedback', 'frontend-design-brief completed'] } });
-    return launch(FRONTEND_DESIGN_OWNER, result.summary && brief?.status === 'completed' ? ['--feedback', `interface needs this from the screen design: ${result.summary}`] : []);
+    return launch(FRONTEND_DESIGN_OWNER, result.summary && brief?.status === 'completed' ? ['--feedback', `interface needs this from ui.md: ${result.summary}`] : []);
   }
   return ask({
     stage_id: 'interface', status: 'blocked', code: FRONTEND_DESIGN_HANDOFF, brief_attempt_ended: briefEnded,
@@ -1475,12 +1474,11 @@ async function replyCancelledStage(asked, args) {
   return launch(asked.stage_id, ['--feedback', feedback]);
 }
 
-// The user asks to change the screen design, or (--from-scratch true) to write it again without the earlier brief.
+// The user asks to change which screens there are or what they must show.
 async function reviseFrontendDesign(rawArgs) {
-  const declared = replyOf(rawArgs), at = rawArgs.indexOf('--from-scratch');
-  if (at >= 0 && rawArgs[at + 1] !== 'true') return recover('REPLY_INTENT_REQUIRED', '--from-scratch takes only the value true.', 'Pass `--from-scratch true` when the user wants the brief written again without the earlier one; leave it out for a change.');
+  const declared = replyOf(rawArgs);
   const state = readState(), entry = state?.stages?.[FRONTEND_DESIGN_OWNER];
-  if (!entry?.execution_id || !String(declared.text || '').trim()) return recover('REVISION_REFUSED', 'There is no frontend design to revise, or the user\'s words are missing.', 'Run `node .harness/scripts/harness.mjs next`.');
+  if (!entry?.execution_id || !String(declared.text || '').trim()) return recover('REVISION_REFUSED', 'There are no screens to revise, or the user\'s words are missing.', 'Run `node .harness/scripts/harness.mjs next`.');
   const running = Object.entries(state.stages).find(([, item]) => item?.status === 'running')?.[0];
   if (running) return recover('REVISION_REFUSED', `${running} is still running.`, 'Wait until it ends or cancel it at the user\'s request, then pass the same words again.');
   const asked = { stage_id: FRONTEND_DESIGN_OWNER, asked_at: entry.finished_at || entry.updated_at };
@@ -1488,7 +1486,7 @@ async function reviseFrontendDesign(rawArgs) {
   if (checked.refusal) return checked.refusal;
   writeLastReply({ at: new Date().toISOString(), asked, reply: declared, handled_as: { status: 'revise', stage_id: FRONTEND_DESIGN_OWNER, ...(checked.verification ? { verification: checked.verification } : {}) } });
   try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ }
-  return launch(FRONTEND_DESIGN_OWNER, ['--feedback', declared.text, ...(at >= 0 ? ['--design-fresh', 'true'] : [])]);
+  return launch(FRONTEND_DESIGN_OWNER, ['--feedback', declared.text]);
 }
 
 async function reply(rawArgs) {
@@ -1619,6 +1617,16 @@ async function reply(rawArgs) {
   if (replyOf(args).intent === 'approve') {
     const target = resolveReplyTarget(root, declared.text, { intent: 'approve' });
     const [, stageId, ...extra] = target.args || [];
+    // A screen revision accepted while interface was cancelled or never finished: interface is next, not to-ticket.
+    const current = readState();
+    if (asked?.stage_id === FRONTEND_DESIGN_OWNER && [undefined, 'to-ticket'].includes(stageId) && frontendDesignCompleted(current) && !isCurrentStage(current.stages.interface)) {
+      const accepted = await verifyUserReply(asked, declared, { what: 'approval', gate: `${FRONTEND_DESIGN_OWNER} finished`, intents: 'approve', code: 'APPROVAL_REPLY_UNVERIFIED' });
+      if (accepted.refusal) return accepted.refusal;
+      const started = launch('interface');
+      writeLastReply({ at: new Date().toISOString(), asked, reply: declared, handled_as: { status: 'launched', stage_id: started.stage_id ?? 'interface', ...(accepted.verification ? { verification: accepted.verification } : {}) } });
+      if (started.kind === 'spawn') { try { writeFileSync(pendingPath, 'null\n'); } catch { /* none */ } }
+      return started;
+    }
     const diverted = ['interface', 'to-ticket'].includes(stageId) ? designFirst(stageId, extra) : null;
     if (diverted) {
       writeLastReply({ at: new Date().toISOString(), asked, reply: declared, handled_as: { status: 'launched', stage_id: diverted.stage_id } });
