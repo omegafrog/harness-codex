@@ -52,6 +52,11 @@ async function carriedLedger({ root, planSetId, executionId, texts }) {
   for (const f of ledger.findings.slice(known)) f.rechecks = -1;
   return ledger;
 }
+// Whether an execution's design review was judged by other criteria than the installed ones; false when it has no recorded criteria.
+export async function reviewedUnderOtherCriteria({ root, executionId }) {
+  const ledger = await readJson(designLedgerPath(root, executionId));
+  return Boolean(ledger?.criteria_digest) && ledger.criteria_digest !== await reviewCriteriaDigest(root);
+}
 // A ledger without a criteria digest: per-id results carry over only under unchanged criteria, so one that does proves them unchanged.
 async function sameCriteriaAsBefore(args) {
   const { carryPlan, tacticalContractSnapshot, tacticalReviewAssignment } = await import('./tactical-contract-review.mjs');

@@ -155,6 +155,8 @@ try {
       record.result_path = helperReply.path;
       if (helperReply.oversize) record.reply_oversize = true;
       if (helperReply.status === 'ok') { record.final_message = record.result; record.result = replyText = helperReply.text; }
+      const earlier = event.agent_type === 'tactical_contract_reviewer' ? priorEvents.findLast((e) => e?.event === 'SubagentStop' && e.agent_id === event.agent_id) : null;
+      if (earlier) record.result = replyText = (await import('../../.harness/src/workflow/tactical-contract-review.mjs')).keepFindingOwners(earlier.result, record.result);
       else record.result_file_status = helperReply.file_status ? `${helperReply.file_status}_final_message_used` : helperReply.status;
     }
   }
@@ -207,7 +209,7 @@ try {
       const shard = claimed !== null && bundles[claimed - 1] && !done.includes(claimed) ? claimed : null;
       if (shard === null) {
         record.denied = true;
-        reviewerContext = `No review bundle is assigned to you, so do not review anything. End immediately and reply exactly ${JSON.stringify({ verdict: 'incomplete', findings: [], reason: 'Every review bundle of the current design is settled or already with another reviewer; wait for the reviewers that run, then submit the stage result.' })}`;
+        reviewerContext = `No review bundle is assigned to you, so do not review anything. End immediately and reply exactly ${JSON.stringify({ verdict: 'incomplete', findings: [], reason: recheck && recheck.state.action !== 'recheck' ? `Start no more reviewers. ${recheck.state.open.length ? book.findingsMessage(recheck.state, planSetId) : 'The reviewed text has no open finding: submit the stage result.'}` : 'Every review bundle of the current design is settled or already with another reviewer; start no more, wait for the reviewers that run, then submit the stage result.' })}`;
       } else {
         const b = bundles[shard - 1];
         Object.assign(record, { range_bundle: b.k, range_bundle_digest: b.digest, range_bundle_path: b.path, range_bundle_lines: b.lines, range_bundle_toc_lines: b.toc_lines, shard, shard_count: bundles.length, review_mode: designLedger ? 'design' : 'interface' });
@@ -281,7 +283,7 @@ try {
           await assertWorkspaceTarget(session, relative);
           await mkdir(join(session, `runtime/executions/${executionId}/review-bundles`), { recursive: true, mode: 0o700 });
           await writeFile(join(session, relative), text, { mode: 0o600 });
-          bundle = { path: join(session, relative), ranges: bundleRanges(text) };
+          bundle = { path: join(session, relative), ranges: bundleRanges(text), tokens: Math.ceil(Buffer.byteLength(text) / 3000) * 1000 };
           record.review_bundle = relative;
         } catch (error) { record.review_bundle_error = String(error?.message || error).slice(0, 300); }
       }

@@ -804,7 +804,11 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   const userRevisionWaiting = userRevision && previous?.result_ref && (previous.status === 'completed' && previous.code === 'OK' || previous.status === 'waiting' && (['USER_DECISION_REQUIRED', 'REVIEW_REQUIRED'].includes(previous.code) || Object.hasOwn(REVISION_TARGETS, previous.code) && (!revisionAllowed(stageId, previous.code) || REVISION_TARGETS[previous.code] === stageId)));
   // A stage the user paused, or one that failed, is redirected the same way: it relaunches as an interrupted stage with the request as its work.
   const userRevisionInterrupted = userRevision && ['failed', 'cancelled'].includes(previous?.status) && Boolean(previous.execution_id);
-  if (userRevision && !userRevisionWaiting && !userRevisionInterrupted) throw new Error('User revision requires a completed, failed or cancelled stage, or one waiting on its question or review');
+  // A design blocked on an earlier stage by a review whose criteria have changed since: nothing shows the block still holds, so the
+  // user may have the design reviewed again instead of reopening the earlier stage for it. Every other block keeps its owner first.
+  const outdatedReviewBlock = userRevision && previous?.status === 'blocked' && previous.code === 'DEPENDENCY_INCOMPLETE' && Boolean(previous.result_ref)
+    && stageId === 'tactical-design' && await (await import('./design-review-ledger.mjs')).reviewedUnderOtherCriteria({ root, executionId: previous.execution_id });
+  if (userRevision && !userRevisionWaiting && !userRevisionInterrupted && !outdatedReviewBlock) throw new Error('User revision requires a completed, failed or cancelled stage, or one waiting on its question or review');
   if (userRevision && Object.values(state.stages).some((item) => item?.status === 'running')) throw new Error('User revision cannot start while another stage is running');
   if (requirementsRevision) markRequirementsRevision(structuredClone(state), stageId, previous.execution_id, null, null, revisionDirectives ?? {});
   let conversation = {};
@@ -943,7 +947,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     const staleTicketBlock = !crossStageRevision && stageId === 'tactical-code' && ['blocked', 'failed'].includes(previous?.status);
     // A user revision of a completed (committed) requirements execution starts from the canonical document, not from the old execution's draft or result.
     const committedRequirements = stageId === 'requirements' && userRevision && previous?.status === 'completed';
-    const priorResult = emptyFailure || staleTicketBlock || committedRequirements ? null : crossStageRevision ? transition.result_ref : previous.result_ref || (interrupted ? previousInput?.context?.previous_result_ref : null);
+    const priorResult = outdatedReviewBlock || emptyFailure || staleTicketBlock || committedRequirements ? null : crossStageRevision ? transition.result_ref : previous.result_ref || (interrupted ? previousInput?.context?.previous_result_ref : null);
     if (previousInput) {
       const previousPath = (await findExecutionInput(root, previous.execution_id)).path;
       // The earlier attempts' own input and result refs are not carried again: this attempt names only its direct predecessor,

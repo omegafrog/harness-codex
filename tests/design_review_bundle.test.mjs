@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { bundleRanges, DESIGN_BUNDLE_RANGE_BYTES } from '../.harness/src/workflow/design-review-bundle.mjs';
 import { writeExecutionInput } from '../.harness/src/workflow/execution-input.mjs';
-import { carriedReviewerEvents } from '../.harness/src/workflow/tactical-contract-review.mjs';
+import { carriedReviewerEvents, checkReview, keepFindingOwners } from '../.harness/src/workflow/tactical-contract-review.mjs';
 
 const HOOK = join(process.cwd(), '.harness/scripts/harness-agent-event.mjs');
 const SKILL = '.harness/internal-skills/tactical-contract-review';
@@ -87,4 +87,37 @@ test('a review of the same design counts in a later run only under the same revi
   assert.ok((await carried()).some((e) => e.agent_id === agent));
   f.put(`${SKILL}/GUIDE.md`, 'other criteria');
   assert.deepEqual(await carried(), []);
+});
+
+test('a reused symbol that exists but does not fit the design can be recorded, so its finding is not sent back', () => {
+  const start = { agent_id: 'a', session_id: 's', contract_snapshot: 'x', required_ids: ['RunPort'], requirement_ids: [], checked_evidence: true, checked_paths: true, checked_procedures: 2, caller_labels: {}, symbol_found: { RunPort: { RunPort: ['src/RunPort.java:3'] } } };
+  const finding = { category: 'blocking', owner_stage: 'application-service', summary: '[C-EXISTING] RunPort drops the search scope', evidence: 'src/RunPort.java:3', rationale: 'r' };
+  const run = (found, over = {}) => checkReview({ start, stop: { session_id: 's', contract_snapshot: 'x', provenance_verified: true, result: JSON.stringify({ verdict: 'revise', findings: [finding], traces: [], checked: [{ id: 'RunPort', result: 'gap', evidence: 'e', paths: ['src/RunPort.java'], existing: [{ symbol: 'RunPort', found }], ...over }] }) }, ledger: true, mode: 'design' });
+  const good = run('unfit: src/RunPort.java:3 takes no search scope');
+  assert.equal(good.problem, undefined);
+  assert.equal(good.unresolvedFindings[0].category, 'blocking');
+  assert.match(run('src/RunPort.java:3').problem, /unfit: <path>:<line>/);
+  assert.match(run('unfit: it differs').problem, /invalid existing item/);
+  assert.match(run('unfit: src/RunPort.java:3 takes no search scope', { result: 'ok' }).problem, /marked ok/);
+});
+
+test('a finding sent back for its form keeps the owner stage it was first given', () => {
+  const reply = (summary, owner_stage) => JSON.stringify({ verdict: 'revise', findings: [{ category: 'blocking', owner_stage, summary, evidence: 'e', rationale: 'r' }] });
+  const owner = (before, after) => JSON.parse(keepFindingOwners(before, after)).findings[0].owner_stage;
+  assert.equal(owner(reply('[C-EXISTING] RunPort drops the scope', 'application-service'), reply('[C-REQCONFLICT] RunPort drops the scope', 'requirements')), 'application-service');
+  assert.equal(owner(reply('[C-EXISTING] RunPort drops the scope', 'application-service'), reply('[C-REQCONFLICT] INV-01 contradicts INV-02', 'requirements')), 'requirements');
+  assert.equal(owner(reply('[C-EXISTING] RunPort drops the scope', 'nobody'), reply('[C-EXISTING] RunPort drops the scope', 'application-service')), 'application-service');
+  assert.equal(keepFindingOwners('not json', 'x'), 'x');
+});
+
+test('a block counts as outdated only when the review behind it used other criteria', async (t) => {
+  const { reviewedUnderOtherCriteria } = await import('../.harness/src/workflow/design-review-ledger.mjs');
+  const { reviewCriteriaDigest } = await import('../.harness/src/workflow/review-criteria-digest.mjs');
+  const f = await setup(t);
+  const ask = () => reviewedUnderOtherCriteria({ root: f.root, executionId: 'E1' });
+  assert.equal(await ask(), false, 'no recorded review');
+  f.put('.io/runtime/executions/E1/design-ledger.json', JSON.stringify({ version: 1, criteria_digest: await reviewCriteriaDigest(f.root) }));
+  assert.equal(await ask(), false);
+  f.put(`${SKILL}/GUIDE.md`, 'other criteria');
+  assert.equal(await ask(), true);
 });

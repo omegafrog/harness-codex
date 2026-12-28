@@ -14,7 +14,7 @@ export function reviewStartText({ ruleCheckPending, shardsToStart }) {
   if (shardsToStart.length) steps.push(`exactly ${plural(shardsToStart.length, 'tactical_contract_reviewer')} (review shard${shardsToStart.length === 1 ? '' : 's'} ${shardsToStart.join(', ')}; Harness assigns each its shard)`);
   if (!steps.length) return 'No reviewer is needed; submit your complete result again.';
   const together = steps.length > 1 ? ' together as one review round' : ' in parallel';
-  return `Start ${steps.join(' and ')}${together} and start no more. Wait until all of them stop, then fix everything they report in one batch.`;
+  return `Start ${steps.join(' and ')}${together} and start no more. Wait until all of them stop, then fix everything they report in one batch.${shardsToStart.length ? ' Only if you edited after they stopped, start exactly 1 more tactical_contract_reviewer: it rechecks every changed line. Start none when a finding is owned by an earlier stage; submit instead.' : ''}`;
 }
 
 // What a tactical-design worker reads at launch when it continues from an already reviewed text; null when a full first round is due.
