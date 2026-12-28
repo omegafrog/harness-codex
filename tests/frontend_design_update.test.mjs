@@ -169,29 +169,18 @@ test('a brief needs a context run of this execution and playbook rules that exis
   assert.match(p.bare('d2', OLD_BRIEF).problems[0], /already in the previous brief/);
 });
 
-test('a checked brief made without Impeccable is reworked once and keeps what it had proven', async (t) => {
+test('an accepted design is not reopened to use Impeccable; only a later change reaches it', async (t) => {
   const p = await project(t);
   await p.docs();
   p.start('d1', null); p.submit('d1', OLD_BRIEF); await p.design('d1', OLD_BRIEF);
-  const first = completed('d1', '2026-01-01T00:00:00Z');
-  await p.docs({ req: REQ.replace('결과를 본다.', '결과를 본다. 순위를 본다.') });
-  p.start('d2', first);
-  const brief = `${OLD_BRIEF}결과 화면은 검색 순위를 보여 준다.\n`;
-  await p.fill('d2', () => ({ brief_quote: '검색 순위를 보여 준다' }));
-  assert.equal(p.submit('d2', brief), null);
-  await p.design('d2', brief, 'x');
-  const basePath = '.io/runtime/executions/d2/design-base.json';
+  const basePath = '.io/runtime/executions/d1/design-base.json';
   const { impeccable, ...older } = JSON.parse(await readFile(join(p.root, basePath), 'utf8'));
   assert.equal(impeccable, true);
   await p.put(basePath, JSON.stringify(older));
-  const second = completed('d2', '2026-01-02T00:00:00Z', [first]);
-  const owed = (entry) => designUpdateOwed({ root: p.root, planSetId: 'p', entry });
-  assert.equal(owed(second), true);
-  assert.match(p.start('d3', second), /without Impeccable/);
-  assert.equal(await readFile(join(p.root, '.io/runtime/executions/d3/design-brief-draft.md'), 'utf8'), brief);
-  // Losing the proven fact in the rework is caught; keeping it passes, and the rework is not repeated.
-  assert.match(p.submit('d3', OLD_BRIEF).problems[0], /AC-01/);
-  assert.equal(p.submit('d3', brief), null);
-  await p.design('d3', brief, 'x');
-  assert.equal(owed(completed('d3', '2026-01-03T00:00:00Z', [second])), false);
+  const first = completed('d1', '2026-01-01T00:00:00Z');
+  assert.equal(designUpdateOwed({ root: p.root, planSetId: 'p', entry: first }), false);
+  await p.docs({ req: REQ.replace('결과를 본다.', '결과를 본다. 순위를 본다.') });
+  const note = p.start('d2', first);
+  assert.match(note, /Screens: 결과\./);
+  assert.doesNotMatch(note, /every screen/);
 });

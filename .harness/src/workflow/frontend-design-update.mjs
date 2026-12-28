@@ -84,12 +84,6 @@ const finishedDesigns = (root, entry) => [entry, ...[...(entry?.attempts || [])]
     return brief ? [{ attempt, paths, brief: join(paths.session, brief.path) }] : [];
   });
 
-// A checked design whose brief was written before Impeccable had to be proven: it is reworked once.
-const withoutImpeccable = (made) => {
-  const base = made && readJson(join(made.paths.directory, BASE));
-  return base?.accepted && !base.impeccable ? base : null;
-};
-
 // A later attempt that passed this check but ended without a recorded result: its brief and answers are not made again.
 function unrecordedDesign(root, entry) {
   for (const attempt of [entry, ...[...(entry?.attempts || [])].reverse()]) {
@@ -126,17 +120,9 @@ export function prepareDesignUpdate({ root, planSetId, executionId, entry }) {
   const base = designBaseline({ root, planSetId, entry });
   const { entries, newIds } = base ? designChanges(base.texts, texts) : { entries: [], newIds: [] };
   const newest = finishedDesigns(root, entry)[0];
-  const redo = withoutImpeccable(newest);
-  const earlier = redo ? readJson(join(newest.paths.directory, LIST))?.entries || [] : [];
-  // A rework may move any text, so what the reworked brief had proven stays owed, with its answers as a start.
-  const changedSources = new Set(entries.map((item) => item.source));
-  const owedAgain = earlier.filter((item) => !changedSources.has(item.source));
-  entries.push(...owedAgain.map((item) => ({ ...item })));
   const previous = base && { execution_id: base.execution_id, ui: base.texts.ui, brief: base.brief };
-  // Answers are judged against the brief the reworked one was compared with, not against its own text.
-  if (redo && owedAgain.length) Object.assign(previous, { ui: redo.previous?.ui ?? previous.ui, brief: redo.previous?.brief ?? previous.brief });
-  writeJson(join(directory, BASE), { accepted: false, prepared_at: new Date().toISOString(), texts, entries: entries.map((item) => ({ ...item, brief_quote: '', reason: '' })), previous, latest_brief: newest?.brief ?? null });
-  if (!entries.length && !newIds.length && !redo) return null;
+  writeJson(join(directory, BASE), { accepted: false, prepared_at: new Date().toISOString(), texts, entries: structuredClone(entries), previous, latest_brief: newest?.brief ?? null });
+  if (!entries.length && !newIds.length) return null;
   const path = join(directory, LIST), draft = join(directory, DRAFT);
   // The worker edits a copy: the brief of a finished execution is a recorded result and must not change.
   const carried = unrecordedDesign(root, entry);
@@ -144,11 +130,10 @@ export function prepareDesignUpdate({ root, planSetId, executionId, entry }) {
   const key = (item) => `${item.source}\n${item.sentence}`;
   const answers = new Map((carried?.entries || []).map((item) => [key(item), item]));
   for (const item of entries) { const answer = answers.get(key(item)); if (answer) Object.assign(item, { brief_quote: String(answer.brief_quote ?? ''), reason: String(answer.reason ?? '') }); }
-  const reworkNote = redo ? `The latest brief was written without Impeccable. Rework the layout, hierarchy, density, state and copy decisions of every screen in it with the Impeccable playbooks; this widens the update to all screens and lifts the byte-identical limit for the decisions you change. Keep the chosen style, the scope and every fact the list below proves; after rewording a quoted sentence, update its brief_quote. ` : '';
   const open = entries.filter((item) => !item.brief_quote && !item.reason).length;
   writeJson(path, { changed_since: base.execution_id, new_ids: newIds, entries });
   const screens = [...new Set(entries.flatMap((item) => item.screens))];
-  return `${reworkNote}Changes the design must cover: ${path} lists ${entries.length} change(s)${open < entries.length ? `, ${entries.length - open} already answered (recheck only those whose quoted text you change)` : ''} since ${base.execution_id}, the last design that covered all its sources${newest.attempt.execution_id !== base.execution_id ? ` (the later ${newest.attempt.execution_id} did not prove that it did)` : ''}. ${screens.length ? `Screens: ${screens.join(', ')}. ` : ''}This list, not any id list above, decides what to revisit. ${carried ? `The draft and ${entries.length - open} answer(s) come from ${carried.execution_id}, which passed this check but could not be recorded: read the draft once against the list, correct only what is wrong or open, and submit it. ` : 'Read it first. '}Edit only ${draft}, a copy of the latest brief, never a file of another execution; leave the text that no change touches as it is, and submit its whole text as artifact_contents with artifacts empty. Phase 0 applies to an update too: use Impeccable before you edit and record its decisions in ${join(directory, IMPECCABLE_USE)}, as the guide says. For each ${carried ? 'open ' : ''}entry put into the brief what the user sees or does because of that sentence, then fill the entry: brief_quote = the exact brief text that states it, or, when the sentence changes nothing on screen, reason = why. Keep every value, condition and state the sentence names. Quoting text the previous brief already had also needs a reason. Never copy the list or its answers into the brief.${newIds.length ? ' new_ids have no screen yet: add one to ui.md only where a user needs it.' : ''} Harness checks every entry when you submit.`;
+  return `Changes the design must cover: ${path} lists ${entries.length} change(s)${open < entries.length ? `, ${entries.length - open} already answered (recheck only those whose quoted text you change)` : ''} since ${base.execution_id}, the last design that covered all its sources${newest.attempt.execution_id !== base.execution_id ? ` (the later ${newest.attempt.execution_id} did not prove that it did)` : ''}. ${screens.length ? `Screens: ${screens.join(', ')}. ` : ''}This list, not any id list above, decides what to revisit. ${carried ? `The draft and ${entries.length - open} answer(s) come from ${carried.execution_id}, which passed this check but could not be recorded: read the draft once against the list, correct only what is wrong or open, and submit it. ` : 'Read it first. '}Edit only ${draft}, a copy of the latest brief, never a file of another execution; leave the text that no change touches as it is, and submit its whole text as artifact_contents with artifacts empty. Phase 0 applies to an update too: use Impeccable before you edit and record its decisions in ${join(directory, IMPECCABLE_USE)}, as the guide says. For each ${carried ? 'open ' : ''}entry put into the brief what the user sees or does because of that sentence, then fill the entry: brief_quote = the exact brief text that states it, or, when the sentence changes nothing on screen, reason = why. Keep every value, condition and state the sentence names. Quoting text the previous brief already had also needs a reason. Never copy the list or its answers into the brief.${newIds.length ? ' new_ids have no screen yet: add one to ui.md only where a user needs it.' : ''} Harness checks every entry when you submit.`;
 }
 
 // At submission: null when acceptable, otherwise what the same worker must complete.
@@ -200,12 +185,10 @@ export function designUpdateRejection({ root, planSetId, executionId, raw }) {
   return null;
 }
 
-// True for the latest design when it is redone once: it was checked without proof of Impeccable, or it is an update older than
-// this check while changes since the last proven design remain.
+// True for a design update made before this check existed while changes since the last proven design remain: it is redone once.
 export function designUpdateOwed({ root, planSetId, entry }) {
   const [latest] = finishedDesigns(root, entry);
-  if (!latest || latest.attempt.execution_id !== entry?.execution_id) return false;
-  if (existsSync(join(latest.paths.directory, BASE))) return Boolean(withoutImpeccable(latest));
+  if (!latest || latest.attempt.execution_id !== entry?.execution_id || existsSync(join(latest.paths.directory, BASE))) return false;
   const base = designBaseline({ root, planSetId, entry });
   return Boolean(base) && base.execution_id !== entry.execution_id && designChanges(base.texts, currentTexts(root, planSetId)).entries.length > 0;
 }

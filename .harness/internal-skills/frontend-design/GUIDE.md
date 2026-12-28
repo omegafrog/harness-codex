@@ -1,5 +1,5 @@
 ---
-model_tier: low_performance
+model_tier: high_performance
 ---
 # frontend-design
 
