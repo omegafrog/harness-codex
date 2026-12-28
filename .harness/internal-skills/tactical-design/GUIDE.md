@@ -139,7 +139,7 @@ ticket 이름, `AS-nn`별 담당 ticket, ticket 순서는 쓰지 않는다. `to-
 
 ## Review and submission
 
-독립 검토는 네 섹션을 모두 마친 뒤 한 번 거친다. 몇 명을 시작할지는 assignment의 `Independent review:`·`Rule check:` 줄과 게이트의 답만 정한다. 수를 직접 계산하지 않는다.
+독립 검토는 네 섹션을 모두 마친 뒤 한 번 거친다. 몇 명을 시작할지는 assignment의 `Independent review:`·`Rule check:` 줄, `context-boundary` 자체 점검이 알려 준 수, 게이트의 답만 정한다. 수를 직접 계산하지 않는다.
 
 1. 모든 편집을 끝내고 네 섹션의 자체 점검을 통과시킨다. 점검이 실패하는 동안 시작한 검토자는 Harness가 돌려보낸다.
 2. assignment가 알려 준 검토자를 한 번에 병렬로 시작한다. 시작하지 말라고 적혀 있으면 이 단계를 건너뛰고 제출한다. `fork_turns: none`과 assignment에 적힌 `model`·`reasoning_effort`를 쓰고, 프롬프트에는 `workspace_root`, `plan_set_id`, `execution_id`만 적는다. 문서·범위·id는 Harness가 준다. Claude Code stage 작업자는 검토자를 시작하지 않고 `completed/OK`를 제출한다. 실행기가 이어서 검토를 시작시킨다.

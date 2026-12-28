@@ -8,7 +8,8 @@ import { addFindings, changesOf, designLedgerPath, readDocumentTexts, newLedger,
 import { reviewCriteriaDigest } from './review-criteria-digest.mjs';
 import { sessionOutputPath } from './session-output.mjs';
 
-// Above this much changed text a recheck saves little and the per-id procedures of the first review are worth their cost.
+// Above this much newly written text the per-id procedures of the first review are worth their cost. Deleted text does not count: only
+// a recheck shows the reviewer what was deleted, so a design that was cut down must not lose that comparison to a full review.
 export const CARRY_MAX_CHANGE_BYTES = 60 * 1024;
 
 const readJson = async (path) => { try { return JSON.parse(await readFile(path, 'utf8')); } catch { return null; } };
@@ -21,7 +22,7 @@ const conflictFinding = ({ rule, conflicts }, designPath) => ({
   rationale: `Requirement: ${rule.requirement} | Conflict: ${(conflicts || []).flatMap((item) => item.statements || []).map((s) => `${s.ref}: "${s.quote}"`).join(' <> ')}`,
 });
 
-const changeBytes = (baseline, texts) => { const { added, removed } = changesOf(baseline, texts); return [...added, ...removed].reduce((n, s) => n + Buffer.byteLength(s.text), 0); };
+const changeBytes = (baseline, texts) => changesOf(baseline, texts).added.reduce((n, s) => n + Buffer.byteLength(s.text), 0);
 
 // The gap that reopened this execution, as an open finding, so that the recheck also answers whether it is closed.
 async function reopenFinding({ root, executionId, design }) {

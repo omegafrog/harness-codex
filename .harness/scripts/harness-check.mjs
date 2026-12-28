@@ -76,6 +76,11 @@ async function main(argv) {
   const errors = await sectionErrors({ root, section, planSetId, request, draftRoot: input?.context?.document_draft_root ?? null, draftExecutionId: input?.context?.document_draft_root ? executionId : null });
   if (!errors.length && executionId) await recordSectionCheck(root, executionId, section).catch((error) => process.stderr.write(`Cannot record the passed section check: ${error.message}\n`));
   process.stdout.write(`${JSON.stringify(errors, null, 2)}\n`);
+  // The launch line cannot know how much the worker will change; after the last section check the number of reviewers is known.
+  if (!errors.length && executionId && section === WORKTREE_STAGE.CONTEXT_BOUNDARY && input?.skill === 'tactical-design') {
+    const plan = await (await import('../src/workflow/review-start-line.mjs')).reviewStartPlan({ root, planSetId, executionId, mode: 'design' }).catch(() => null);
+    if (plan?.shardsToStart?.length > 1) process.stderr.write(`Review after all edits: ${plan.text}\n`);
+  }
   return errors.length ? 1 : 0;
 }
 

@@ -232,6 +232,24 @@ test('after a Harness update that changes the criteria, a passed design needs no
   } finally { f.done(); }
 });
 
+test('cutting a large design down is rechecked against the deleted text, and the last section check names the reviewers', async () => {
+  const f = await setup();
+  try {
+    const long = Array.from({ length: 12000 }, (_, n) => `step ${n} calls OrderPort.`).join(' ');
+    f.edit('logs the call.', `logs the call. ${long}`);
+    f.rules('E1', f.start('E1', RULE));
+    await f.contract('E1', f.start('E1', CONTRACT));
+    await f.execution('E2');
+    f.edit(long, 'calls OrderPort.');
+    const { shardsToStart, text } = await f.plan('E2');
+    assert.ok(shardsToStart.length > 1);
+    assert.match(text, new RegExp(`exactly ${shardsToStart.length} tactical_contract_reviewers`));
+    const agent = f.start('E2', CONTRACT);
+    assert.match(agent.text, /This is a recheck/);
+    assert.match(agent.bundle, /before .*step 0 calls/);
+  } finally { f.done(); }
+});
+
 test('a finding still open under older criteria is judged again without an edit', async () => {
   const f = await setup();
   try {
