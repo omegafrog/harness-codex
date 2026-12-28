@@ -857,6 +857,13 @@ try {
       // The accepted environment block skips the gates below: each asks for evidence that only the hook could record.
       if (!hookDown) {
         if (input.skill === 'frontend-implement') {
+          const { screenMockErrors } = await import('../../.harness/src/workflow/screen-mock.mjs');
+          const mockErrors = screenMockErrors(input, JSON.parse(text));
+          if (mockErrors.length) {
+            const rejection = formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose, errors: mockErrors.map((message) => ({ path: '$.status', rule: 'screen_mock', expected: 'a screen_mock question', value: null, message })) });
+            process.stdout.write(`${JSON.stringify({ ...rejection, gate: 'screen_mock', why: mockErrors[0], next: [mockErrors[0], rejection.receive_command].filter(Boolean) })}\n`);
+            process.exit(1);
+          }
           const { frontendSelfCheckErrors } = await import('../../.harness/src/workflow/frontend-self-check.mjs');
           const selfErrors = frontendSelfCheckErrors(JSON.parse(text), { directory: input.context?.evidence_directory || join(paths.directory, 'evidence') });
           if (selfErrors.length) {
@@ -1055,6 +1062,9 @@ try {
     const ownerErrors = dependencyOwnerErrors({ skill: input.skill, raw }) || await ticketOwnerErrors({ root, input, raw }) || await ownFindingHandbackErrors({ root, input, raw });
     if (ownerErrors) { process.stdout.write(`${JSON.stringify(formatErrorResult({ ...formatDetails, errors: ownerErrors }))}\n`); process.exit(1); }
     if (input.skill === 'frontend-implement') {
+      const { screenMockErrors } = await import('../../.harness/src/workflow/screen-mock.mjs');
+      const mockErrors = screenMockErrors(input, raw);
+      if (mockErrors.length) { process.stdout.write(`${JSON.stringify({ ...formatErrorResult({ ...formatDetails, errors: mockErrors.map((message) => ({ path: '$.status', rule: 'screen_mock', expected: 'a screen_mock question', value: null, message })) }), gate: 'screen_mock', why: mockErrors[0] })}\n`); process.exit(1); }
       const { frontendSelfCheckErrors } = await import('../../.harness/src/workflow/frontend-self-check.mjs');
       const selfErrors = frontendSelfCheckErrors(raw, { directory: input.context?.evidence_directory || join(paths.directory, 'evidence') });
       if (selfErrors.length) { process.stdout.write(`${JSON.stringify({ ...formatErrorResult({ ...formatDetails, errors: selfErrors.map((message) => ({ path: '$.result.self_check', rule: 'frontend_self_check', expected: 'complete self_check', value: null, message })) }), gate: 'frontend_self_check', why: selfErrors[0] })}\n`); process.exit(1); }

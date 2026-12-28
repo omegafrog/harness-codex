@@ -50,12 +50,25 @@ model_tier: high_performance
 
 1. **`context`**: 한 번 실행한다. PRODUCT.md가 없으면 `init.md`, 기존 화면은 있는데 DESIGN.md가 없으면 `document.md`를 따라 `docs/design/`에 만든다. 요구사항, CONTEXT.md, 코드로 추론하고 추론한 내용은 표시한다. 추론할 수 없는 중요한 사실만 3의 질문에 함께 묻는다.
 2. **현재 화면 조사**: ticket 화면의 route/component tree, shared UI, 토큰, 배치 관례를 코드와 실제 화면에서 확인한 뒤 방향을 정한다. Figwright handoff가 있으면 target file/root node를 확인하고 design context와 component/token/icon mapping을 수집한다.
-3. **`shape`**: `shape.md`와 화면에 맞는 mode playbook(`mode-operate.md` 등)을 읽고, 화면마다 사용자의 핵심 작업, 읽는 순서, 가장 먼저 보일 것, 상태별 모습을 정한다. 코드·요구·기존 화면으로 정해지는 것은 묻지 않고 정한다. 결과가 크게 달라지는 결정이 남았을 때만 코드를 쓰기 전에 `action_required/USER_DECISION_REQUIRED`로 한 번에 묶어 묻고 멈춘다([질문 형식](../grilling/GUIDE.md#ask-questions-the-user-can-answer)). 답을 받아 다시 실행되면 그 답으로 이어 가고 같은 것을 다시 묻지 않는다. 시각 기준이 없거나 사용자가 새 스타일을 원하면 [새 시각 스타일 고르기](../frontend-design/references/style-options.md)를 따른다.
+3. **`shape`**: `shape.md`와 화면에 맞는 mode playbook(`mode-operate.md` 등)을 읽고, 화면마다 사용자의 핵심 작업, 읽는 순서, 가장 먼저 보일 것, 상태별 모습을 정한다. 코드·요구·기존 화면으로 정해지는 것은 묻지 않고 정한다. 시각 기준이 없거나 사용자가 새 스타일을 원하면 [새 시각 스타일 고르기](../frontend-design/references/style-options.md)를 먼저 따른다. `context.screen_mock.status`가 `required`이거나 ticket 없는 독립 실행에서 아직 승인받지 않았으면 [HTML 시안](#html-시안)을 보여 주고 멈춘다. `accepted`이면 `pages`의 승인된 시안과 답변에 적힌 말대로 4로 간다.
 4. **만들기**: UI를 처음 고치기 직전에 `craft-floor.md`를 읽는다. 기존 화면에 더하는 일은 `new-work.md`의 Extend an existing surface를, 새 화면은 같은 문서의 해당 절을 따른다. 배치가 어려우면 `layout.md`, 오류·빈 값·긴 텍스트가 범위면 `harden.md`를 읽는다. 큰 구조, 기존 component 연결, interaction과 상태, 확정된 viewport 범위, typography·spacing·surface 순으로 만든다.
 5. **`polish`**: 실제 화면을 띄워 보며 `polish.md`를 이 작업 범위에만 적용한다.
 6. project에 설정된 lint/typecheck/test와 design-system lint를 실행한다.
 7. 반환 전에 `../frontend-visual-review/references/criteria.md`와 `../frontend-visual-review/vendor/frontend-design-deslop/references/slop-checklist.md`로 390/768/1280/1440 폭에서 같은 검토 데이터(긴 한국어 이름, 긴 ID, 빈 값, 200행, 빈/오류/느린 응답)로 자가 점검하고, `node .harness/scripts/harness-impeccable.mjs detect --json <url 또는 file>`을 한 번 실행한다. 실패한 항목은 고치고 점검한 내용을 보고한다. 점검 결과는 `result.self_check`(`widths`, `data_states`[`long_korean_name`·`long_id`·`empty_value`·`rows_200`·`empty_list`·`error_response`·`slow_response`], `impeccable_detect_ran`, `fixed`, `not_run`, `screenshots`, `video`)에 담는다. 자가 점검 중 주요 상태의 스크린샷을 `<state>-<width>.png`(예: `main-1440.png`, `main-390.png`)로 1440과 390 폭에서 `context.evidence_directory`(없으면 `mkdir -p`)에 저장하고(주 화면은 두 폭 모두 필수, 파일명에 `-1440`/`-390`이 있어야 한다), 주요 사용자 흐름을 Playwright `recordVideo`로 30초 이내 영상 하나로 같은 디렉터리에 녹화해 경로를 `result.self_check.screenshots`/`video`에 적는다. 이 파일은 사용자에게 보여 줄 증거이므로 이미지와 영상을 다시 읽지 않는다(토큰 낭비). 스크린샷이 없거나 1440/390이 빠지거나 영상이 없거나 비어 있으면 Harness가 결과를 되돌려 보낸다. 390/768/1280/1440 폭, 일곱 데이터 상태, impeccable 실행이 하나라도 빠지거나 `not_run`이 비어 있지 않으면 Harness가 결과를 되돌려 보낸다. 브라우저를 띄울 수 없으면 실패한 점검을 밝혀 blocked/ENVIRONMENT_UNAVAILABLE로 반환한다.
 8. 수정 파일, 검증 결과와 3에서 정한 방향(화면마다 한두 문장)을 `summary`에 보고한다. 별도 디자인 문서는 만들지 않는다.
+
+## HTML 시안
+
+제품 코드를 쓰기 전에 사용자가 브라우저로 열어 볼 시안을 만들고 확인받는다. 시안은 확인용이며 제품 코드나 `docs/`에 두지 않는다.
+
+- 파일: `node .harness/scripts/harness-session-output.mjs --root <workspace_root> --path runtime/executions/<execution_id>/screen-mock/index.html`로 받은 경로에 쓴다. ticket의 화면이 여럿이면 한 파일에서 화면을 전환한다.
+- 내용: 이 ticket이 만들거나 바꾸는 화면만 넣는다. 기존 화면을 바꾸는 일이면 주변의 기존 부분도 실제 모습대로 그려 바뀌는 위치가 보이게 한다. 프로젝트의 색·글꼴·간격 token 값과 기존 component 모양을 그대로 쓴다. `ui.md`가 요구한 값을 현실적인 한국어 예시로 모두 채운다.
+- 상태: 화면마다 기본, 빈 값, 오류, 불러오는 중처럼 ticket에 해당하는 상태를 전환하는 작은 도구 막대를 화면 바깥에 둔다. 클릭 흐름, 입력 처리, 서버 연결은 만들지 않는다.
+- 형식: CSS·이미지·script를 모두 파일 안에 넣고 외부 네트워크 자원을 쓰지 않는다. `<meta name="viewport" content="width=device-width, initial-scale=1">`를 넣고 창 크기를 줄여도 깨지지 않게 한다.
+- 확인: 브라우저로 1440 폭에서 한 번 캡처해 빈 화면·잘림·가로 overflow가 없는지 직접 보고 고친다. 전체 폭·상태 자가 점검과 영상은 시안에 하지 않는다.
+- 질문: `action_required/USER_DECISION_REQUIRED`와 `decision_kind: screen_mock` 질문 하나를 반환한다. `title`에 시안의 절대 경로를 적는다. `rationale`에는 화면마다 가장 먼저 보이는 것과 그 이유를 한 문장씩 적는다. 선택지는 `build`("이 시안대로 만든다", 추천)와 `revise`("시안을 고쳐 다시 본다")이다. 결과가 크게 다른 배치가 실제로 맞설 때만 `build-a`·`build-b`처럼 나누고 시안에서 둘을 전환해 보게 한다. 시안으로 정할 수 없는 중요한 결정만 같은 묶음에 별도 질문으로 넣는다([질문 형식](../grilling/GUIDE.md#ask-questions-the-user-can-answer)).
+- 시안 질문의 `self_check`는 빈 목록, `false`, 빈 문자열로 채운다.
+- 답이 `revise`이면 이전 실행의 시안을 새 실행 경로로 복사해 말한 부분만 고치고 다시 묻는다. 이미 답한 것은 다시 묻지 않는다.
 
 ## Layout robustness
 
@@ -88,7 +101,7 @@ screenshot에 보이는 증상을 숨기기 위한 viewport-specific magic numbe
 - new shared components, if any
 - validation commands and results
 - assumptions
-- 3에서 정한 방향과 받은 사용자 답
+- 3에서 정한 방향, 승인된 시안과 달라진 점(있을 때)과 받은 사용자 답
 - unresolved blockers
 
 이 skill은 commit, tracker update, PR 생성, visual acceptance 판정을 하지 않는다.

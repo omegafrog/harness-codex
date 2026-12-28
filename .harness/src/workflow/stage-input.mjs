@@ -973,7 +973,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     if (carriedRevision) feedback = carriedFeedback;
     conversation = { ...(userRevision || carriedRevision ? { user_revision: true } : {}), ...(failedTicketDesignRevision ? { contract_revalidation_from: previous.execution_id } : {}), ...(outOfWorkflowStage ? { out_of_workflow_stage: outOfWorkflowStage } : {}), ...(hasPreviousRequirementsDraft ? { previous_document_draft_root: previousDraftRoot } : {}), ...(priorResult && (interrupted || previous?.status === 'blocked') ? { previous_result_note: PREVIOUS_RESULT_NOTE } : {}), ...(repairReceipt ? { e2e_failure_receipt: repairReceipt, e2e_repair_approval: approvalAnswer } : {}), ...(testDefectFailure ? { e2e_test_defect_failure: testDefectFailure } : {}), ...(priorResult ? { previous_result_ref: priorResult } : {}), ...(interrupted && !reopenPlan && previousInput?.context?.reopen?.reason === 'dependency_gap' ? { reopen: { ...previousInput.context.reopen, resumed: true } } : {}) };
   }
-  let deferredAnswers = null;
+  let deferredAnswers = null, mockAccepted = null;
   if (!userRevision && !staleMark && previous?.status === 'waiting' && (previous.code === 'USER_DECISION_REQUIRED' || previous.code === 'REVIEW_REQUIRED' && answer !== null)) {
     deferredAnswers = await readSkillSessionJson({ root, session_directory: taskSession, path: `runtime/executions/${previous.execution_id}/deferred-answers.json` }).catch((error) => { if (error.code === 'ENOENT') return null; throw error; });
     if (deferredAnswers && (!Array.isArray(deferredAnswers) || deferredAnswers.some((entry) => !entry || Object.keys(entry).sort().join(',') !== 'answer,question_id' || typeof entry.question_id !== 'string' || !entry.question_id.trim() || typeof entry.answer !== 'string' || !entry.answer.trim()) || new Set(deferredAnswers.map((entry) => entry.question_id)).size !== deferredAnswers.length)) throw new Error('Invalid deferred answers');
@@ -1009,6 +1009,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       return { waiting_for_answers: true, questions, answers: batchAnswers.answers, ...(batchAnswers.clarifications ? { clarifications: batchAnswers.clarifications } : {}) };
     }
     answer = batchAnswers.answers;
+    if (stageId === 'frontend-implementation') mockAccepted = (await import('./screen-mock.mjs')).acceptedMock(result.questions, batchAnswers.answers);
     conversation = { previous_result_ref: previous.result_ref };
   }
   workflowBinding = historicalBinding?.provider === provider ? historicalBinding : null;
@@ -1271,6 +1272,11 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     }
   }
   if ((stageId === 'frontend-implementation' || stageId === 'frontend-visual-review') && planId && plan_set_id) {
+    // The user accepts an HTML mock of the ticket's screens before they are built; the reviewer compares against it.
+    const { SCREEN_MOCK, screenMockState } = await import('./screen-mock.mjs');
+    const mock = screenMockState({ root, session: taskSession, planSetId: plan_set_id, planId, accepted: mockAccepted });
+    if (stageId === 'frontend-implementation' || mock.status === 'accepted') input.context.screen_mock = mock;
+    input.input_refs = [...input.input_refs.filter((ref) => ref.kind !== SCREEN_MOCK), ...(mock.pages ?? []).map((path) => ({ base: 'session', path, kind: SCREEN_MOCK }))];
     const { providerTicketCode, providerTicketCodeNote } = await import('./provider-ticket-code.mjs');
     const readiness = await ticketReadiness({ root, planSetId: plan_set_id }).catch(() => []);
     const code = providerTicketCode({ root, planSetId: plan_set_id, planId, readiness });

@@ -223,9 +223,10 @@
       "enum": [
         "technology",
         "visual_direction",
+        "screen_mock",
         null
       ],
-      "description": "technology for a technical choice (every option then carries evidence citing stored knowledge Claims); visual_direction for a visual style choice (every option then carries desktop and mobile previews and the title names the comparison page); null otherwise."
+      "description": "technology for a technical choice (every option then carries evidence citing stored knowledge Claims); visual_direction for a visual style choice (every option then carries desktop and mobile previews and the title names the comparison page); screen_mock for accepting the HTML mock of a frontend ticket (the title names the mock pages and one option has id revise); null otherwise."
     }
   }
 }

@@ -473,7 +473,7 @@ export async function validateSkillReturn({ root, input, envelope, reopening = f
       // A technology question shows, per option, why it meets each criterion, citing a stored Claim from an authoritative source.
       if (question.decision_kind === 'technology') await assertTechnologyQuestionEvidence(root, question);
       // A visual style question shows real screenshots of each option; any preview must be an image inside the session.
-      if (question.decision_kind === 'visual_direction' || question.options.some((option) => option.previews?.length)) {
+      if (['visual_direction', 'screen_mock'].includes(question.decision_kind) || question.options.some((option) => option.previews?.length)) {
         const { assertQuestionPreviews } = await import('./questions.mjs');
         await assertQuestionPreviews({ session, question });
       }

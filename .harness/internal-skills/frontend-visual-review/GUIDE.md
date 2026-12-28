@@ -13,6 +13,7 @@ source code를 수정하지 않는다.
 
 - absolute `workspace_root`
 - 게시된 ticket(인수 기준)과 `ui.md`(화면이 보여 줄 값). 독립 실행이면 사용자 요청과 합의된 화면·흐름
+- `context.screen_mock.pages`: 사용자가 승인한 HTML 시안(있을 때). 배치·강조·상태가 시안과 다르면 이유가 보고되지 않은 차이를 finding으로 남긴다. 실제 데이터나 기존 component 때문에 생긴 작은 차이는 지적하지 않는다
 - 프로젝트의 PRODUCT.md, DESIGN.md(있을 때)와 기존 화면
 - optional Figwright handoff: file/session identity and authoritative root node id
 - exact route(s) and user flow

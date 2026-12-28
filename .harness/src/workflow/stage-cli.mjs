@@ -1,3 +1,4 @@
+import { SCREEN_MOCK, pagesInTitle } from './screen-mock.mjs';
 import { isCurrentRequirementsCarry } from './requirements-approval-carry.mjs';
 // What the stage commands print for the orchestrator (harness-prepare-input.mjs, harness-native-stage.mjs,
 // harness-context.mjs). The orchestrator's context grows with every byte these print, and a refusal it cannot act on
@@ -137,7 +138,8 @@ export function compactQuestions(questions, { session = null } = {}) {
       title: question.title,
       ...(context.length ? { context } : {}),
       ...(question.decision_kind ? { kind: question.decision_kind } : {}),
-      ...(question.recommended_option_id && question.rationale ? { reason: oneLine(question.rationale) } : {}),
+      ...(question.decision_kind === SCREEN_MOCK ? { mock_pages: pagesInTitle(question.title).map((page) => (session ? join(session, page) : `.io/${page}`)) } : {}),
+      ...(question.recommended_option_id && question.rationale ? { reason: oneLine(question.rationale, question.decision_kind === SCREEN_MOCK ? 600 : 160) } : {}),
       options: (question.options || []).map((option) => ({
         id: option.id,
         label: option.label,

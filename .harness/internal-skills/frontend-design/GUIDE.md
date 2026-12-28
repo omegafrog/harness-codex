@@ -59,7 +59,7 @@ model_tier: high_performance
 | 순서 | impeccable | 맡는 단계 |
 |---|---|---|
 | 1. 제품과 기존 디자인 파악 | `context`, 없으면 `init`·`document` | `frontend-implement` |
-| 2. 방향 정하기 | `shape`: 남은 결정만 사용자에게 묻는다 | `frontend-implement` |
+| 2. 방향 정하기 | `shape`: HTML 시안을 보여 주고 사용자 승인을 받는다 | `frontend-implement` |
 | 3. 만들기 | `new-work`와 mode playbook, `craft-floor` | `frontend-implement` |
 | 4. 마무리 | `polish`, 필요하면 `harden` | `frontend-implement` |
 | 5. 독립 검토 | `critique`, `audit`, `detect` | `frontend-visual-review` |
@@ -67,6 +67,7 @@ model_tier: high_performance
 
 만든 agent가 자기 화면을 판정하지 않는다. 5는 항상 fresh context의 다른 agent가 실제 화면을 보고 한다. 구체적인 순서는 [frontend-implement](../frontend-implement/GUIDE.md), 검토 방법은 [frontend-visual-review](../frontend-visual-review/GUIDE.md), Harness 안에서 공식 사용법과 다른 점은 [Impeccable 사용 규칙](impeccable.md)에 있다.
 
+- 사용자가 시안을 승인하기 전에는 제품 화면을 만들지 않는다. ticket 실행은 Harness가 이를 강제한다. 승인은 수정·재검토 동안 유지되고 ticket 내용이 바뀌면 다시 받는다.
 - orchestrator는 단계를 시작하고 질문을 사용자에게 전달한다. 화면 코드는 직접 쓰지 않는다.
 - 화면이 무엇을 보여 줘야 하는지는 ticket, `ui.md`, 요구사항이 정한다. impeccable은 어떻게 보여 줄지를 정하며 기능을 더하거나 빼지 않는다.
 - 시각 기준이 없거나 사용자가 새 스타일을 원할 때만 [새 시각 스타일 고르기](references/style-options.md)를 쓴다.

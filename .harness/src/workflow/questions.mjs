@@ -1,4 +1,5 @@
 import { stageCovers } from './worktree-stages.mjs';
+import { REVISE, SCREEN_MOCK, pagesInTitle } from './screen-mock.mjs';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
 import { extname, isAbsolute, relative, resolve } from 'node:path';
@@ -342,8 +343,14 @@ export async function assertQuestionPreviews({ session, question }) {
       if (!signature || !signature(await head(target, 12))) throw new Error(`${what} ${preview.path} is not a PNG, JPEG or WebP image`);
     }
   }
+  if (question.decision_kind === SCREEN_MOCK) {
+    if (!question.options.some((option) => option.id === REVISE) || question.recommended_option_id === REVISE) throw new Error(`Screen mock question needs an option with id ${REVISE} and recommends another option`);
+    const pages = pagesInTitle(question.title);
+    if (!pages.length) throw new Error('Screen mock question title must name the HTML mock page');
+    for (const page of pages) await sessionFile(session, page, 'Screen mock page');
+  }
   if (visual) {
-    const pages = [...String(question.title).matchAll(/[^\s"'`<>()[\]]+\.html?\b/g)].map((match) => match[0].replace(/^file:\/\//, '').replace(/^(?:.*\/)?\.io\//, ''));
+    const pages = pagesInTitle(question.title);
     if (!pages.length) throw new Error('Visual direction question title must name the comparison page');
     for (const page of pages) await sessionFile(session, page, 'Comparison page');
   }

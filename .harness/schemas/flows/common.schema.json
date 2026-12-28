@@ -306,9 +306,10 @@
             "enum": [
               "technology",
               "visual_direction",
+              "screen_mock",
               null
             ],
-            "description": "technology for a technical choice (every option then carries evidence citing stored knowledge Claims); visual_direction for a visual style choice (every option then carries desktop and mobile previews and the title names the comparison page); null otherwise."
+            "description": "technology for a technical choice (every option then carries evidence citing stored knowledge Claims); visual_direction for a visual style choice (every option then carries desktop and mobile previews and the title names the comparison page); screen_mock for accepting the HTML mock of a frontend ticket (the title names the mock pages and one option has id revise); null otherwise."
           },
           "gap_ref": {
             "type": "object",
@@ -536,7 +537,7 @@
     },
     "self_check": {
       "type": "object",
-      "description": "frontend-implement only: the self-check of GUIDE step 11 on the running screen.",
+      "description": "frontend-implement only: the self-check of the GUIDE on the running screen; empty lists, false and an empty video when the result only asks a question.",
       "required": ["widths", "data_states", "impeccable_detect_ran", "fixed", "not_run", "screenshots", "video"],
       "properties": {
         "widths": { "type": "array", "items": { "type": "integer" } },
