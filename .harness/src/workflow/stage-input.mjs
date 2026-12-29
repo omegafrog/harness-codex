@@ -1125,7 +1125,9 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     const lastOfKind = new Map();
     input_refs.forEach((ref, index) => { if (latestOnly.has(ref.kind)) lastOfKind.set(ref.kind, index); });
     const kept = input_refs.filter((ref, index) => lastIndex.get(`${ref.base}\u0000${ref.path}\u0000${ref.kind}`) === index && (!latestOnly.has(ref.kind) || lastOfKind.get(ref.kind) === index));
-    input_refs.splice(0, input_refs.length, ...kept);
+    // A reopened discover starts from the user's words and its own ledger: earlier runs and the documents of this workflow are what it decides anew.
+    const fresh = stageId === 'discover' && feedback && !Array.isArray(answer) ? kept.filter((ref) => !['previous_execution_input', 'previous_execution_result', 'answered_question_result'].includes(ref.kind) && !(ref.base === 'workspace' && plan_set_id && ref.path?.startsWith(`docs/specs/${plan_set_id}/`))) : kept;
+    input_refs.splice(0, input_refs.length, ...fresh);
   }
   const input = { schema_version: 1, execution_id, skill: stage.skill, workspace_root: root, session_directory: taskSession, scope: stage.scope, input_refs, context: { ...(codexSessionId ? { codex_session_id: codexSessionId } : {}), ...(orchestratorSession ? { orchestrator_session_id: orchestratorSession.session_id, orchestrator_provider: orchestratorSession.provider } : {}), provider, ...(executionWorkspace ? { execution_workspace: executionWorkspace } : {}), ...(workflowBinding ? { workflow_binding: workflowBinding } : {}), ...(requestedStageBinding ? { requested_stage_binding: requestedStageBinding } : {}), stage_id: stage.id, control_session_directory: session, workflow_ref: workflowRef, ...conversation, ...(documentDraftRoot ? { document_draft_root: documentDraftRoot, requirements_draft_path: join(documentDraftRoot, requirementsPath) } : {}), ...(transition ? { transition } : {}), ...(upstream.length ? { upstream } : {}), ...(Object.keys(producer_result_refs).length ? { producer_result_refs } : {}), ...(worktree_ref ? { worktree_ref } : {}), ...(planId ? { plan_id: planId } : {}), ...(plan_set_id ? { plan_set_id } : {}), ...(checkpointPath ? { checkpoint_path: checkpointPath } : {}), ...(review_admission ? { review_admission } : {}), ...(plan_review_admission ? { plan_review_admission } : {}), conditions: stage.conditions, gates: stage.gates, outputs: stage.outputs } };
   if (e2eRequest) input.context.agent_profile = 'e2e_test_runner';
@@ -1146,7 +1148,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   if (frontendDesignHandoff) input.context.frontend_direction_approval = tacticalUiDirectionRecorded
     ? { answer: approvalAnswer, source: { stage_id: 'interface', execution_id: tacticalUiFlowDecision.execution_id, question_id: tacticalUiFlowDecision.question_id } }
     : { answer: approvalAnswer, source: { stage_id: 'orchestrator_transcript' } };
-  if (requirementsRevision) input.context.requirements_revision_from = previous.execution_id;
+  if (requirementsRevision || input.context.user_revision && REQUIREMENTS_REVISION_STAGES.includes(stageId)) input.context.requirements_revision_from = previous.execution_id;
   if (requirementsRevision && revisionDirectives) input.context.revision_directives = revisionDirectives;
   // The ticket rerun must commit, also when it is resumed after ending unfinished.
   const requiredCommit = reopenPlan?.owner_ticket || (stageId === 'tactical-code' && previousContext?.required_commit === planId && !(previous?.status === 'completed' && previous.code === 'OK') ? planId : null);

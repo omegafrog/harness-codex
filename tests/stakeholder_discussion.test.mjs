@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -164,10 +164,12 @@ test('the command writes role inputs, keeps parallel replies and updates the doc
   const root = await mkdtemp(join(tmpdir(), 'discussion-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const script = new URL('../.harness/scripts/harness-stakeholder-discussion.mjs', import.meta.url).pathname;
-  const ledger = join(root, 'runtime/discussion.json');
+  const ledger = join(root, 'runtime/stakeholders/p/discussion.json');
+  await mkdir(join(root, 'runtime/executions/e'), { recursive: true });
+  await writeFile(join(root, 'runtime/executions/e/answers.json'), JSON.stringify([{ question_id: 'e:1', answer: '맞음 (confirm)' }]));
   const file = async (name, value) => { await writeFile(join(root, name), JSON.stringify(value)); return join(root, name); };
   const cli = async (...args) => JSON.parse((await run(process.execPath, [script, args[0], '--ledger', ledger, ...args.slice(1)])).stdout);
-  await cli('start', '--input', await file('start.json', { request: '환불', features: FEATURES, topics_left_out: [], intent: { items: INTENT } }));
+  await cli('start', '--root', root, '--input', await file('start.json', { request: '환불', specs: [], features: FEATURES, topics_left_out: [], intent: { items: INTENT } }));
   await cli('confirm', '--execution-id', 'e', '--input', await file('confirm.json', { source: 'e:1' }));
   const { inputs } = await cli('input', '--round', '1');
   assert.deepEqual(Object.keys(inputs), ROLE_IDS);

@@ -11,12 +11,13 @@ Speak as the one role on your card in a discussion about the user's request. You
 
 ## Inputs
 
-The facilitator names one JSON input file. Read this GUIDE and that file, and nothing else in the repository. In an intent check also read the document at `requirements_path`. `LENS-SECURITY` and `LENS-FINANCE` may look up official pages on the web when their tools allow it; never put project or user details in a search.
+The facilitator names one JSON input file. Read this GUIDE, that file and, in round 1, every file listed in its `read`: the terms, the boundaries, what the service does today (requirement documents) and the material the user attached. Read nothing else in the repository. In an intent check also read the document at `requirements_path`. `LENS-SECURITY` and `LENS-FINANCE` may look up official pages on the web when their tools allow it; never put project or user details in a search.
 
 ## Rules
 
 - Stay in the card's role. Leave another role's subject to that role.
-- `intent` is what the user confirmed. It outranks your role: argue for a trade-off inside it, never for a different goal. `이미 결정한 것` is closed.
+- `intent` is what the user confirmed. It outranks your role: argue for a trade-off inside it, never for a different goal.
+- A decided rule (`settled`, a rule in a `read` document, an intent item other than the goal) is the current baseline. Do not propose what it already says. When a better rule reaches the goal further, propose the change: `changes` names the rule, `statement` is the full new rule, `reason` what it improves, `risk` what the goal loses while the old rule stays, `cost` what is lost or redone by changing it. Without such a gain leave it alone.
 - Every proposal names the intent item it serves in `intent_id`. Something useful that no item supports is an addition: set `intent_id` to null. It is listed for the user and not discussed.
 - Say what you do not know. Never invent a number, price, standard or project fact.
 - Write observable requirements in short Korean sentences. Name no product, library, storage or code structure.
@@ -25,15 +26,15 @@ The facilitator names one JSON input file. Read this GUIDE and that file, and no
 
 ## Round 1: proposals
 
-Start from the goal and its `measure`: read what is `settled` for each requested feature and ask what would still keep the goal from being reached, for example a case the settled rules miss. Propose that first; recording and reporting come after it. At most 5 proposals, the ones that move the goal most first. Return `[]` when you have none.
+Start from the goal and its `measure`: read what is `settled` for each requested feature and ask what would still keep the goal from being reached, for example a case the settled rules miss, a limit set too low, or a method in the attached material the service does not use yet. Propose that first; recording and reporting come after it. At most 5 proposals, the ones that move the goal most first. Return `[]` when you have none.
 
 `features` is your view of the settled rules: `enough` and `why` in one sentence. `LENS-DOMAIN` gives one for every feature, the other roles only where their subject shows a gap. `enough: false` needs a proposal that names the feature; a feature with nothing settled is not enough.
 
 ```json
-{"persona_id": "<yours>", "features": [{"name": "<feature>", "enough": false, "why": "<what is still missed>"}], "proposals": [{"statement": "<one requirement>", "intent_id": "INT-01", "features": ["<feature>"], "reason": "<why your role needs it>", "options": ["<rule>", "<rule>"], "cost": "<what it costs or burdens>", "risk": "<what goes wrong without it>", "standard": {"name": "<standard and item>", "level": "<level>", "url": "https://<official source>"}}]}
+{"persona_id": "<yours>", "features": [{"name": "<feature>", "enough": false, "why": "<what is still missed>"}], "proposals": [{"statement": "<one requirement>", "intent_id": "INT-01", "features": ["<feature>"], "changes": ["<id of a decided rule>"], "reason": "<why your role needs it>", "options": ["<rule>", "<rule>"], "cost": "<what it costs or burdens>", "risk": "<what goes wrong without it>", "standard": {"name": "<standard and item>", "level": "<level>", "url": "https://<official source>"}}]}
 ```
 
-`options` holds 2-3 rules that exclude each other, or `[]` when the statement is complete. `standard` only for a standard whose official page you opened; otherwise null.
+`changes` is `[]` when no decided rule changes. `options` holds 2-3 rules that exclude each other, or `[]` when the statement is complete. `standard` only for a standard whose official page you opened; otherwise null.
 
 ## Rounds 2 and 3: positions
 
@@ -54,7 +55,7 @@ One position for every listed issue, and `summary`: your overall position in one
 
 ## Intent check
 
-Only when the input says `mode: intent-check`. You took no part in the discussion and speak for nobody. Compare each intent item, and each of the user's own words in `user_answers`, with the decisions and the requirements (words an intent item does not carry make that item `missing` or `weakened`), and judge meaning, not wording. Report only a difference that changes what the user gets.
+Only when the input says `mode: intent-check`. You took no part in the discussion and speak for nobody. Compare each intent item, and each of the user's own words in `user_answers`, with the decisions and the requirements (words an intent item does not carry make that item `missing` or `weakened`), and judge meaning, not wording. A decision with `changes` is the user's newer word: an intent item it names is `reflected` when the requirements follow the decision. Report only a difference that changes what the user gets.
 
 ```json
 {"checks": [{"intent_id": "INT-01", "result": "reflected|missing|weakened|widened|conflict", "by": ["ISS-01", "INV-02"], "what": "<what differs, null when reflected>"}]}

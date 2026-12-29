@@ -1,4 +1,4 @@
-// Refuses helpers of the discover stage until the user has confirmed the intent they would work from. Synchronous: it runs in a tool hook.
+// Refuses helpers of the discover stage until there is something to work from: the confirmed intent for the roles, the user's decisions for a review. Synchronous: it runs in a tool hook.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
@@ -29,6 +29,12 @@ export function unconfirmedIntentDecision(event) {
   try { planSets = readdirSync(base); } catch { return null; }
   const planSet = planSets.find((id) => existsSync(join(found.io, id, 'discover', String(running.execution_id))));
   const ledger = planSet && read(join(base, planSet, 'discussion.json'));
-  if (ledger?.version !== 2 || ledger.intent?.confirmed_by) return null;
+  if (ledger?.version !== 2) return null;
+  if (ledger.intent?.confirmed_by) {
+    if (type !== 'requirements_gap_reviewer') return null;
+    const heard = new Set([...Object.keys(ledger.proposals ?? {}), ...(ledger.absent ?? []).map((item) => item.persona_id)]);
+    if (heard.size >= 4 && !(ledger.issues ?? []).some((issue) => !issue.decision)) return null;
+    return 'Harness: there is no requirements draft to review before the user has decided the issues of the discussion. Nothing was started. Go on with the discussion. This denial is not a stage failure.';
+  }
   return `Harness: ${type} has nothing to work from until the user's answer on the intent is recorded. Nothing was started. When your assignment has answers, record them first with \`harness-stakeholder-discussion.mjs confirm\` (discussion rules, section 0), then run \`input --round 1\` and start the roles; otherwise return the intent questions. This denial is not a stage failure.`;
 }

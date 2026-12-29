@@ -123,12 +123,15 @@ const readJson = async (path) => { try { return JSON.parse(await readFile(path, 
 const normalizeText = (value) => String(value ?? '').replace(/[\s`'"“”‘’]/g, '').toLowerCase();
 
 // The recorded answer and question behind a question id (`<execution-id>:<n>`); { answer: null } when no answer is recorded.
+// `<execution-id>:feedback` is the instruction the user sent instead of an answer.
+const SAID = /[A-Za-z][A-Za-z0-9_-]*:(?:\d+|feedback)\b/g;
+
 // Answered questions the analysis cites, looked up before the synchronous checks.
 async function recordedAnswers(session, text, committed) {
   if (typeof session !== 'string' || !isAbsolute(session)) return null;
   const found = new Map();
-  const settled = new Set(String(committed ?? '').match(/[A-Za-z][A-Za-z0-9_-]*:\d+/g) ?? []);
-  for (const id of new Set(String(text).match(/[A-Za-z][A-Za-z0-9_-]*:\d+/g) ?? [])) {
+  const settled = new Set(String(committed ?? '').match(SAID) ?? []);
+  for (const id of new Set(String(text).match(SAID) ?? [])) {
     const entry = await recordedQuestion(session, id);
     // The answers of a completed run are gone; a source the committed analysis already cites was checked when it was committed.
     if (entry.answer || settled.has(id)) found.set(id, entry);
@@ -140,6 +143,10 @@ async function recordedQuestion(session, id) {
   const execution = id.slice(0, id.lastIndexOf(':'));
   if (!SAFE_EXECUTION.test(execution)) return { answer: null };
   const directory = join(session, 'runtime/executions', execution);
+  if (id.endsWith(':feedback')) {
+    const inbound = (await readJson(join(directory, 'feedback.json')))?.inbound;
+    return { answer: typeof inbound === 'string' && inbound.trim() ? inbound : null, question: null, execution };
+  }
   const answers = await readJson(join(directory, 'decision-answers.json'));
   const entry = Array.isArray(answers) ? answers.find((item) => item?.question_id === id && typeof item.answer === 'string' && item.answer.trim()) : null;
   if (!entry) return { answer: null, execution };
@@ -205,7 +212,7 @@ export function checkStakeholderAnalysis({ request, analysis, status, questions 
   const tables = parseTables(analysis);
   const errors = [], notes = [];
   const note = (code, why) => notes.push({ gate: GATE, code, why });
-  for (const found of checkDiscussion({ ledger: discussion, analysis, status, required: requireDiscussion, published: discussionPublished, questions: questionList, recorded })) errors.push(error(found.code, found.message));
+  for (const found of checkDiscussion({ ledger: discussion, analysis, status, required: requireDiscussion, published: discussionPublished, questions: questionList, recorded })) errors.push({ ...error(found.code, found.message), fix: found.fix });
   const participants = tables.filter((table) => table.header.includes('ID') && table.header.includes('구분') && !isOpenFactTable(table)).flatMap((table) => table.rows);
   if (!participants.some((row) => clean(row.ID) === REQUESTER_ID || Object.values(row).some((cell) => REQUESTER_CELL.test(clean(cell))))) {
     errors.push(error('REQUESTER_MISSING', `The participant table has no ${REQUESTER_ID} row. The requester is always a participant: the features the request names are the requester's settled requirements.`));

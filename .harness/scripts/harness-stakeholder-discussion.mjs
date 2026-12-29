@@ -3,16 +3,18 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { listBaseline, uncoveredChapters, writeBaseline } from '../../.harness/src/stakeholders/baseline.mjs';
 import {
-  CONFIRM_FIRST, ROLES, acceptDifferences, addIssues, checkInput, collectReplies, confirmIntent, intentConfirmed, openFinalRound, openRounds, questionPlan, readLedger, recordCheck, recordDecisions, recordReply, roundInput, setIssues, startDiscussion, updateLedger, writeSections,
+  CONFIRM_FIRST, ROLES, acceptDifferences, addIssues, awaited, checkInput, collectReplies, confirmIntent, decisionText, intentConfirmed, openFinalRound, openRounds, questionPlan, readLedger, recordCheck, recordDecisions, recordReply, roundInput, setIssues, startDiscussion, updateLedger, writeSections,
 } from '../../.harness/src/stakeholders/discussion.mjs';
 
 const USAGE = `Usage: harness-stakeholder-discussion.mjs <command> --ledger <discussion.json>
-  start  --input <{request,features,topics_left_out,intent}.json> [--restart true]
+  sources --root <workspace>           lists the base-branch documents the roles can read
+  start  --root <workspace> --input <{request,specs,attachments,features,topics_left_out,intent}.json> [--restart true]
   confirm --execution-id <id> --input <{source,changes:[{id,text}],handled:[{input,items|why}]}.json> [--restart true]
                                        records the user's answers on the intent
   input  --round 1|2|3                 writes one input file per role and prints the paths
-  collect --round 1|2|3 --execution-id <id>   records the final messages of the roles; run it when they have finished
+  collect --round 1|2|3 --execution-id <id>   waits for the started roles and records their final messages
   reply  --round 1|2|3 --persona <LENS-id> --reply <file>
   issues --input <{issues,not_discussed}.json> | --add true --input <{issues}.json>
   plan                                 what is open and what to ask the user
@@ -41,18 +43,24 @@ async function main() {
     return join(dirname(path), '../../executions', flags['execution-id']);
   };
   // What the user said to this execution: answers to questions and the instruction it was started with. A plain confirmation has nothing to place.
+  const read = (name) => json(join(execution(), name)).catch((error) => { if (error.code === 'ENOENT') return null; throw error; });
+  const userSources = async () => [...(await read('answers.json') ?? []).map((item) => item.question_id), ...((await read('feedback.json'))?.inbound?.trim?.() ? [`${flags['execution-id']}:feedback`] : [])];
   const userWords = async () => {
-    const read = (name) => json(join(execution(), name)).catch((error) => { if (error.code === 'ENOENT') return null; throw error; });
     const answers = (await read('answers.json') ?? []).filter((item) => !/\(confirm\)$/.test(item.answer)).map((item) => ({ input: item.question_id, words: item.answer }));
     const inbound = (await read('feedback.json'))?.inbound;
     return [...answers, ...(typeof inbound === 'string' && inbound.trim() ? [{ input: 'feedback', words: inbound.trim() }] : [])];
   };
+  if (command === 'sources') return print(await listBaseline(resolve(flags.root ?? process.cwd())));
   if (command === 'start') {
     const input = await json(flags.input);
     if (input.intent?.confirmed_by) throw new Error('start takes no confirmed_by; record the user\'s answers with confirm');
-    return print(await change((before) => { const ledger = startDiscussion(before, input, { restart: flags.restart === 'true' }); return { ledger, output: { confirmed: Boolean(ledger.intent.confirmed_by), unknown: ledger.intent.items.filter((item) => item.unknown).map((item) => item.id) } }; }));
+    const { sources, materials } = await writeBaseline({ root: resolve(flags.root ?? process.cwd()), directory: dirname(path), specs: input.specs, attachments: input.attachments });
+    const silent = uncoveredChapters(materials, [...(input.features ?? []), ...(input.topics_left_out ?? [])]);
+    if (silent.length) throw new Error(`Chapters of the attached material that nothing points to. Give each a feature, or a topics_left_out entry with why, whose source is "<path>:<line>" inside the chapter (a table of contents line does not count for its chapter):\n${silent.map((item) => `- ${item}`).join('\n')}`);
+    input.sources = sources;
+    return print(await change((before) => { const ledger = startDiscussion(before, input, { restart: flags.restart === 'true' }); return { ledger, output: { confirmed: Boolean(ledger.intent.confirmed_by), ...(before?.issues?.some((issue) => issue.decision) && !ledger.issues.length ? { decided_before: before.issues.filter((issue) => issue.decision).map((issue) => ({ issue_id: issue.issue_id, name: issue.name, decision: decisionText(issue) })), next: 'the restart cleared these user decisions: carry each into the intent as a decided item' } : {}), unknown: ledger.intent.items.filter((item) => item.unknown).map((item) => item.id) } }; }));
   }
-  if (command === 'confirm') { const input = await json(flags.input); return print(await change(async (before) => ({ ledger: confirmIntent(before, input, { restart: flags.restart === 'true', inputs: await userWords() }), output: { confirmed: true, next: 'write --document, then input --round 1' } }))); }
+  if (command === 'confirm') { const input = await json(flags.input); if (input.source === 'feedback') input.source = `${flags['execution-id']}:feedback`; const sources = await userSources(); return print(await change(async (before) => ({ ledger: confirmIntent(before, input, { restart: flags.restart === 'true', inputs: await userWords(), sources }), output: { confirmed: true, next: 'write --document, then input --round 1' } }))); }
   if (command === 'input') {
     const round = Number(flags.round);
     return print(await change(async (before) => {
@@ -67,9 +75,14 @@ async function main() {
     }));
   }
   if (command === 'collect') {
-    const lines = (await readFile(join(execution(), 'subagents.jsonl'), 'utf8').catch(() => '')).split('\n').filter(Boolean).map((line) => JSON.parse(line));
-    const stops = lines.filter((line) => line.event === 'SubagentStop' && line.agent_type === 'stakeholder_persona' && typeof line.result === 'string');
-    return print(await change((ledger) => { const output = collectReplies(ledger, Number(flags.round), stops); return { ledger, output }; }));
+    const round = Number(flags.round);
+    const messages = async () => (await readFile(join(execution(), 'subagents.jsonl'), 'utf8').catch(() => '')).split('\n').flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } })
+      .filter((line) => line.event === 'SubagentStop' && line.agent_type === 'stakeholder_persona' && typeof line.result === 'string');
+    const until = Date.now() + Math.min(Number(flags.wait ?? 150), 280) * 1000;
+    let stops = await messages();
+    const waiting = async () => { const now = await readLedger(path); if (!now) return false; const { owing, arrived } = awaited(now, round, stops); return arrived < owing; };
+    while (await waiting() && Date.now() < until) { await new Promise((done) => { setTimeout(done, 1000); }); stops = await messages(); }
+    return print(await change((ledger) => { const output = collectReplies(ledger, round, stops); return { ledger, output }; }));
   }
   if (command === 'reply') {
     const raw = await readFile(flags.reply, 'utf8');

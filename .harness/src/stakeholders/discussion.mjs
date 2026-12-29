@@ -30,6 +30,11 @@ const list = (value) => (Array.isArray(value) ? value : []);
 const official = (value) => /^https:\/\/\S+$/.test(squash(value));
 const issueOf = (ledger, id) => list(ledger.issues).find((issue) => issue.issue_id === id);
 const roleName = (id) => ROLES[id]?.name ?? id;
+const RULE_REF = /^[A-Z]{2,}(?:-[A-Z]+)*-\d+$/;
+const refs = (value) => (Array.isArray(value) ? value : String(value ?? '').split(/[\s,]+/)).map(squash).filter(Boolean);
+const proposalOf = (ledger, id) => ROLE_IDS.flatMap((role) => list(ledger.proposals[role])).find((item) => item.proposal_id === id);
+// The decisions an issue may change: what its proposals name in `changes`.
+const changesOf = (ledger, issue) => [...new Set(list(issue?.proposals).flatMap((id) => list(proposalOf(ledger, id)?.changes)))];
 
 export function parseReply(raw) {
   if (typeof raw !== 'string') return raw;
@@ -70,7 +75,7 @@ export function validateFeatures(features) {
 }
 
 // `request` and `features` are what every role reads. A changed intent after proposals exist restarts only on `restart`.
-export function startDiscussion(previous, { request, features, intent, topics_left_out = null }, { restart = false } = {}) {
+export function startDiscussion(previous, { request, features, intent, topics_left_out = null, sources = null }, { restart = false } = {}) {
   const problems = validateIntent(intent);
   if (!optional(request)) problems.push('request is required, verbatim');
   problems.push(...validateFeatures(features));
@@ -81,18 +86,19 @@ export function startDiscussion(previous, { request, features, intent, topics_le
     if (!sameItems(previous.intent, intent)) throw new Error('The intent differs from the one the roles discussed. Pass --restart true only when the user changed it; the discussion then starts again.');
     return { ...previous, intent };
   }
-  return { version: 2, request, features, topics_left_out, intent, ...EMPTY() };
+  return { version: 2, request, features, topics_left_out, ...(sources ? { sources } : {}), intent, ...EMPTY() };
 }
 const EMPTY = () => ({ proposals: {}, extras: [], issues: [], not_discussed: [], replies: [], absent: [], failures: {}, checks: [], feature_views: {}, final_round: false, seen: [] });
 
 // The user's answer to the intent question: items they corrected or filled in, and the answered question that confirms the whole.
 // `inputs` are the user's words this execution received: [{input, words}]. Each must be written into an item or explained, so none is lost.
-export function confirmIntent(ledger, { source, changes = [], handled = [] } = {}, { restart = false, inputs = [] } = {}) {
-  if (Object.keys(ledger.proposals).length && !restart) throw new Error('The roles already discussed this intent; pass --restart true when the user corrected it, and the discussion starts again');
+// `sources`: the answered questions and the instruction this execution received; the confirmation must point at one of them.
+export function confirmIntent(ledger, { source, changes = [], handled = [] } = {}, { restart = false, inputs = [], sources = null } = {}) {
+  if (Object.keys(ledger.proposals).length && !restart && list(changes).length) throw new Error('The roles already discussed this intent; pass --restart true when the user corrected it, and the discussion starts again');
   const changed = new Set(list(changes).map((change) => change?.id));
   const open = inputs.filter(({ input }) => { const entry = list(handled).find((item) => item?.input === input); return !entry || !(list(entry.items).length ? entry.items.every((id) => changed.has(id)) : optional(entry.why)); });
   if (open.length) throw new Error(`These words of the user are not placed. Add to handled {"input", "items": [ids that are in changes]}, or {"input", "why"} when an item already says it or it is not about the intent:\n${open.map(({ input, words }) => `- ${input}: ${words}`).join('\n')}`);
-  if (!/^[A-Za-z][A-Za-z0-9_-]*:\d+$/.test(optional(source) ?? '')) throw new Error('source must be the answered intent question, <execution-id>:<n>');
+  if (!/^[A-Za-z][A-Za-z0-9_-]*:(?:\d+|feedback)$/.test(optional(source) ?? '') || sources && !sources.includes(source) && source !== ledger.intent.confirmed_by) throw new Error(`source must be what the user said to this execution: the answered intent question <execution-id>:<n>, or feedback when they only sent an instruction${sources ? `. Here: ${sources.join(', ') || 'nothing; ask the intent questions'}` : ''}`);
   const items = ledger.intent.items.map((item) => ({ ...item }));
   for (const change of list(changes)) {
     const text = optional(change?.text);
@@ -111,7 +117,7 @@ export function confirmIntent(ledger, { source, changes = [], handled = [] } = {
 
 export const intentConfirmed = (ledger) => Boolean(optional(ledger?.intent?.confirmed_by));
 
-export const CONFIRM_FIRST = 'The user\'s confirmation of the intent is not recorded. With answers in your assignment: run `confirm --input <file>` with {"source": "<execution-id>:<n> of the intent question", "changes": [{"id", "text"}], "handled": [{"input", "items"}]} and --execution-id <id>; it lists the user words you have not placed. Without answers: ask the intent questions.';
+export const CONFIRM_FIRST = 'The user\'s confirmation of the intent is not recorded. With answers in your assignment: run `confirm --input <file>` with {"source": "<execution-id>:<n> of the intent question, or feedback when the user only sent an instruction", "changes": [{"id", "text"}], "handled": [{"input", "items"}]} and --execution-id <id>; it lists the user words you have not placed. Without answers: ask the intent questions.';
 
 // ---- round 1: proposals ----------------------------------------------------------------------------------------------------
 
@@ -123,6 +129,7 @@ export function validateProposals(ledger, persona, raw) {
   const kept = [];
   const extras = [];
   const names = new Set(ledger.features.map((item) => item.name));
+  const decided = new Set([...ledger.features.flatMap((item) => list(item.settled).map((rule) => rule.rule)), ...ledger.intent.items.filter((item) => item.kind !== 'goal').map((item) => item.id), ...list(ledger.sources?.rules)]);
   reply.proposals.forEach((item, index) => {
     const at = `proposal ${index + 1}`;
     const statement = optional(item?.statement);
@@ -136,7 +143,11 @@ export function validateProposals(ledger, persona, raw) {
     if (!intent || item.addition === true) { extras.push({ persona_id: persona, statement, reason }); return; }
     const about = list(item.features).map(squash);
     if (!about.length || about.some((name) => !names.has(name))) problems.push(`${at}: features must name the requested features it changes: ${[...names].join(' | ')}`);
-    kept.push({ ...entry, features: about });
+    const changes = refs(item.changes);
+    const strange = changes.filter((id) => !decided.has(id));
+    if (strange.length) problems.push(`${at}: changes must name decided rules (settled rules, INT items except the goal, rules of the documents in read), not ${strange.join(', ')}`);
+    if (changes.length && (!entry.cost || !entry.risk)) problems.push(`${at}: a change of a decided rule needs risk (what the goal loses when it stays) and cost (what is lost or redone by changing it)`);
+    kept.push({ ...entry, features: about, ...(changes.length ? { changes } : {}) });
   });
   // The domain expert judges every feature against the goal; the others only where their role sees a gap.
   const views = list(reply.features).map((item) => ({ name: squash(item?.name), enough: item?.enough, why: optional(item?.why) }));
@@ -166,13 +177,15 @@ export function setIssues(ledger, { issues, not_discussed = [] }) {
   const place = (id, at) => { if (!all.has(id)) problems.push(`${at}: unknown proposal ${id}`); placed.add(id); };
   const seen = new Set();
   if (list(issues).length > LIMITS.issues) problems.push(`at most ${LIMITS.issues} issues; put the rest in not_discussed with why`);
-  const built = buildIssues(issues, { seen, known, place, problems });
+  const built = buildIssues(issues, { seen, known, place, problems, ledger });
   const rest = list(not_discussed).map((item) => {
     const id = item?.proposal_id;
     place(id, 'not_discussed');
     if (!optional(item?.why)) problems.push(`${id}: why is required`);
     const settled = optional(item?.settled_by);
-    if (settled) for (const ref of settled.split(/[\s,]+/)) if (!/^[A-Z]+-\d+$/.test(ref) || ref.startsWith('INT-') && !known.has(ref)) problems.push(`${id}: settled_by must name confirmed INT items or decided rules, not ${ref}`);
+    const changing = list(proposalOf(ledger, id)?.changes);
+    if (settled && changing.length) problems.push(`${id}: it proposes to change ${changing.join(', ')}, so a decided rule does not answer it; make it an issue`);
+    if (settled) for (const ref of settled.split(/[\s,]+/)) if (!RULE_REF.test(ref) || ref.startsWith('INT-') && !known.has(ref)) problems.push(`${id}: settled_by must name confirmed INT items or decided rules, not ${ref}`);
     if (!settled && !(item?.over_limit === true && list(issues).length >= LIMITS.issues)) problems.push(`${id}: make it an issue. A proposal is left out only with settled_by (the rule by which the user already decided exactly this) or, with ${LIMITS.issues} issues made, over_limit: true. A new detail, permission, record or safeguard inside the intent is what the roles discuss`);
     return { proposal_id: id, why: squash(item?.why), settled_by: settled };
   });
@@ -187,7 +200,7 @@ export function setIssues(ledger, { issues, not_discussed = [] }) {
 const discussedFeatures = (ledger, issues) => { const all = ROLE_IDS.flatMap((id) => list(ledger.proposals[id])); return new Set(issues.flatMap((issue) => issue.proposals).flatMap((id) => all.find((item) => item.proposal_id === id)?.features ?? [])); };
 export const shortFeatures = (ledger) => [...new Set(Object.values(ledger.feature_views ?? {}).flat().filter((view) => !view.enough).map((view) => view.name))];
 
-function buildIssues(issues, { seen, known, place, problems }) {
+function buildIssues(issues, { seen, known, place, problems, ledger }) {
   return list(issues).map((issue) => {
     const id = issue?.issue_id;
     if (!/^ISS-\d{2,}$/.test(id ?? '') || seen.has(id)) problems.push(`${id}: issue_id must be a unique ISS-nn`);
@@ -200,7 +213,9 @@ function buildIssues(issues, { seen, known, place, problems }) {
     const options = list(issue?.options);
     if (options.length < 2 || options.length > 3 || new Set(options.map((o) => o?.option_id)).size !== options.length) problems.push(`${id}: needs 2-3 options with distinct option_id`);
     for (const option of options) for (const field of ['statement', 'gain', 'cost', 'risk']) if (!optional(option?.[field])) problems.push(`${id} ${option?.option_id}: ${field} is required`);
-    return { issue_id: id, name: squash(issue?.name), question: squash(issue?.question), intent_ids: intents, proposals: list(issue?.proposals), options: options.map((o) => ({ option_id: o?.option_id, statement: squash(o?.statement), gain: squash(o?.gain), cost: squash(o?.cost), risk: squash(o?.risk) })) };
+    const changes = changesOf(ledger, issue);
+    if (changes.length && options.filter((o) => o?.keeps === true).length !== 1) problems.push(`${id}: it may change ${changes.join(', ')}; exactly one option keeps the current rule, with "keeps": true`);
+    return { issue_id: id, name: squash(issue?.name), question: squash(issue?.question), intent_ids: intents, proposals: list(issue?.proposals), ...(changes.length ? { changes } : {}), options: options.map((o) => ({ option_id: o?.option_id, ...(o?.keeps === true ? { keeps: true } : {}), statement: squash(o?.statement), gain: squash(o?.gain), cost: squash(o?.cost), risk: squash(o?.risk) })) };
   });
 }
 
@@ -214,7 +229,7 @@ export function addIssues(ledger, { issues }) {
   const placed = new Set();
   const place = (id, at) => { if (!raised.has(id)) problems.push(`${at}: ${id} was not objected to`); placed.add(id); };
   if (ledger.issues.length + list(issues).length > LIMITS.issues) problems.push(`at most ${LIMITS.issues} issues in all`);
-  const built = buildIssues(issues, { seen: new Set(ledger.issues.map((issue) => issue.issue_id)), known: new Set(ledger.intent.items.map((item) => item.id)), place, problems });
+  const built = buildIssues(issues, { seen: new Set(ledger.issues.map((issue) => issue.issue_id)), known: new Set(ledger.intent.items.map((item) => item.id)), place, problems, ledger });
   if (problems.length) throw new Error(problems.join('; '));
   return { ...ledger, issues: [...ledger.issues, ...built.map((issue) => ({ ...issue, added: true }))], not_discussed: ledger.not_discussed.filter((item) => !placed.has(item.proposal_id)) };
 }
@@ -269,13 +284,13 @@ export function roundInput(ledger, persona, round, card = null) {
   if (![1, 2, 3].includes(round)) throw new Error('Rounds are 1, 2 and 3');
   if (!intentConfirmed(ledger)) throw new Error(CONFIRM_FIRST);
   const base = { round, persona_id: persona, ...(card ? { persona_card: card } : {}), intent: ledger.intent.items.map(({ id, kind, text, measure }) => ({ id, kind: INTENT_KINDS[kind], text, ...(measure ? { measure } : {}) })) };
-  if (round === 1) return { ...base, request: ledger.request, features: ledger.features, limits: { proposals: LIMITS.proposals } };
+  if (round === 1) return { ...base, request: ledger.request, ...(ledger.sources ? { read: [...ledger.sources.documents, ...ledger.sources.attachments].map(({ path, file }) => ({ path, file })) } : {}), features: ledger.features, limits: { proposals: LIMITS.proposals } };
   const out = round === 2 ? leftOut(ledger, persona).map((item) => ({ proposal_id: item.proposal_id, statement: ledger.proposals[persona].find((entry) => entry.proposal_id === item.proposal_id).statement, why: item.why, settled_by: item.settled_by })) : [];
   if (!ledger.issues.length) return { ...base, issues: [], ...(out.length ? { left_out: out } : {}) };
   const issues = round === 2 ? ledger.issues : finalIssues(ledger, persona);
   return {
     ...base, ...(out.length ? { left_out: out } : {}), rejections_left: LIMITS.rejections - rejectionsUsed(ledger, persona).length,
-    issues: issues.map(({ issue_id, name, question, intent_ids, options }) => ({ issue_id, name, question, intent_ids, options,
+    issues: issues.map(({ issue_id, name, question, intent_ids, changes, options }) => ({ issue_id, name, question, intent_ids, ...(changes ? { changes } : {}), options,
       ...(round === 3 ? { round2: ROLE_IDS.map((id) => [id, positionIn(ledger, id, issue_id, 2)]).filter(([, p]) => p && p.stance !== 'none').map(([id, p]) => ({ role: roleName(id), you: id === persona, stance: p.stance, option_id: p.option_id, reason: p.reason, ...(p.release ? { release: p.release } : {}) })) } : {}) })),
   };
 }
@@ -351,6 +366,15 @@ export function recordReply(ledger, persona, round, raw) {
   return { status: 'recorded', rejections_used: rejectionsUsed(ledger, persona).length };
 }
 
+// How many roles still owe a message this round, and how many unread messages have arrived. Used to wait once for all of them.
+export function awaited(ledger, round, stops) {
+  const seen = new Set(list(ledger.seen));
+  const done = (id) => isAbsent(ledger, id, round) || (round === 1 ? Boolean(ledger.proposals[id]) : ledger.replies.some((r) => r.persona_id === id && r.round === round));
+  const asked = (id) => round === 1 || (round === 2 ? runsRound2(ledger, id) : finalIssues(ledger, id).length > 0);
+  const owing = ROLE_IDS.filter((id) => asked(id) && !done(id)).length;
+  return { owing, arrived: new Set(stops.filter((stop) => !seen.has(keyOf(stop.result))).map((stop) => stop.agent_id)).size };
+}
+
 // Reads the roles' own final messages from the execution's subagent record, so nobody copies them. `stops`: [{agent_id, result}], oldest first.
 export function collectReplies(ledger, round, stops) {
   const field = round === 1 ? 'proposals' : 'positions';
@@ -416,7 +440,7 @@ export const decisionText = (issue) => {
 
 export const checkInput = (ledger, requirements = null) => ({
   mode: 'intent-check', request: ledger.request, ...(ledger.intent.answers ? { user_answers: ledger.intent.answers } : {}), intent: ledger.intent.items.map(({ id, kind, text, measure }) => ({ id, kind: INTENT_KINDS[kind], text, ...(measure ? { measure } : {}) })),
-  decisions: ledger.issues.map((issue) => ({ issue_id: issue.issue_id, name: issue.name, decision: decisionText(issue) })), requirements_path: requirements,
+  decisions: ledger.issues.map((issue) => ({ issue_id: issue.issue_id, name: issue.name, ...(issue.changes && !issue.options.find((o) => o.option_id === issue.decision?.option_id)?.keeps ? { changes: issue.changes } : {}), decision: decisionText(issue) })), requirements_path: requirements,
 });
 
 export function recordCheck(ledger, raw) {
@@ -454,9 +478,9 @@ function decisionSection(ledger) {
   if (!ledger.issues.length) return '없음 — 토의할 쟁점이 없다.';
   return ledger.issues.map((issue) => {
     const by = ROLE_IDS.map((id) => { const p = finalPosition(ledger, id, issue.issue_id); return `${roleName(id)} ${p ? stanceLine(p) : '불참'}`; }).join(', ');
-    const rows = issue.options.map((o) => `| ${[o.option_id, `${o.statement}${o.amended_by ? ` (${roleName(o.amended_by)}의 수정안)` : ''}`, o.gain, o.cost, o.risk].map(cell).join(' | ')} |`);
+    const rows = issue.options.map((o) => `| ${[o.option_id, `${o.keeps ? '지금 그대로: ' : ''}${o.statement}${o.amended_by ? ` (${roleName(o.amended_by)}의 수정안)` : ''}`, o.gain, o.cost, o.risk].map(cell).join(' | ')} |`);
     return [`### ${issue.issue_id} ${issue.name}`, '', `**결정**: ${decisionText(issue)}`, '', `- 물은 것: ${issue.question}`, `- 의견: ${CLASSES[classifyIssue(ledger, issue)]} (${by})`, `- 관련 의도: ${issue.intent_ids.join(', ')}`,
-      ...(issue.decision ? [`- 출처: ${issue.decision.source}`] : []), '', '| 선택지 | 제안 | 얻는 것 | 비용 | 위험 |', '|---|---|---|---|---|', ...rows].join('\n');
+      ...(issue.changes ? [`- 바꿀 수 있는 기존 결정: ${issue.changes.join(', ')}`] : []), ...(issue.decision ? [`- 출처: ${issue.decision.source}`] : []), '', '| 선택지 | 제안 | 얻는 것 | 비용 | 위험 |', '|---|---|---|---|---|', ...rows].join('\n');
   }).join('\n\n');
 }
 
@@ -528,21 +552,21 @@ export const hasSections = (text) => SECTIONS.every((name) => new RegExp(`^## ${
 // ---- questions and the gate ------------------------------------------------------------------------------------------------
 
 export function questionPlan(ledger) {
-  const item = (issue) => ({ issue_id: issue.issue_id, name: issue.name, question: issue.question, class: CLASSES[classifyIssue(ledger, issue)], intent_ids: issue.intent_ids, options: issue.options,
+  const item = (issue) => ({ issue_id: issue.issue_id, name: issue.name, question: issue.question, class: CLASSES[classifyIssue(ledger, issue)], intent_ids: issue.intent_ids, ...(issue.changes ? { changes: issue.changes } : {}), options: issue.options,
     positions: ROLE_IDS.map((id) => { const p = finalPosition(ledger, id, issue.issue_id); return p && p.stance !== 'none' ? `${roleName(id)}(${id}): ${stanceLine(p)} — ${p.reason}` : null; }).filter(Boolean) });
   const open = ledger.issues.filter((issue) => !issue.decision);
   const agreed = open.filter((issue) => classifyIssue(ledger, issue) === 'agreed');
   return { bundle: agreed.map(item), individual: open.filter((issue) => !agreed.includes(issue)).map(item) };
 }
 
-const QUESTION_REF = /[A-Za-z][A-Za-z0-9_-]*:\d+/g;
+const QUESTION_REF = /[A-Za-z][A-Za-z0-9_-]*:(?:\d+|feedback)\b/g;
 const titleOf = (question) => String(question?.title ?? question?.question ?? '');
 const named = (question, pattern) => titleOf(question).match(pattern) ?? [];
 
 // `recorded(id)`: the answered question of that id, or null. `published`: the earlier version of the document already had the sections.
 export function checkDiscussion({ ledger = null, analysis = '', status, required = false, published = false, questions = null, recorded = null }) {
   const errors = [];
-  const error = (code, message) => errors.push({ code, message });
+  const error = (code, message, fix = 'Use the harness-stakeholder-discussion.mjs command (discussion rules), never an edit by hand; then run `write` and submit again') => errors.push({ code, message, fix });
   if (!ledger) {
     if (required && !(published && hasSections(analysis))) error('DISCUSSION_MISSING', '토의 기록이 없습니다. `harness-stakeholder-discussion.mjs start`로 의도를 기록하고 네 역할의 토의를 진행하세요.');
     return errors;
@@ -558,7 +582,7 @@ export function checkDiscussion({ ledger = null, analysis = '', status, required
     return errors;
   }
   const intentAnswer = answered(ledger.intent.confirmed_by);
-  if (intentAnswer !== true && !intentAnswer.length) error('INTENT_UNCONFIRMED', '의도 확인의 출처가 기록된 답변을 가리키지 않습니다.');
+  if (intentAnswer !== true && !intentAnswer.length) error('INTENT_UNCONFIRMED', '의도 확인의 출처가 기록된 답변을 가리키지 않습니다.', 'Run `confirm --execution-id <id>` again with a valid `source` (its error lists them), empty `changes` and a `why` for each input in `handled`; the discussion is kept. Then run `write` and submit again');
   const missing = openRounds(ledger);
   if (missing.length) { error('ROUND_MISSING', `토의가 끝나지 않았습니다: ${missing.join('; ')}.`); return errors; }
   const { bundle, individual } = questionPlan(ledger);
