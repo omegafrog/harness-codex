@@ -14,7 +14,7 @@ import { specArtifactPath } from './worktrees.mjs';
 import { REQUIREMENTS_RENDER_COMMAND, bizHandEdits, bizMarkdownMismatch, renderRequirementsMarkdown } from './requirements-json.mjs';
 import { bareItems, bareRequirements, convertContextMap, CONTEXT_MAP, subdomainRows, workspaceStrategyErrors } from './strategic-map.mjs';
 import { joinRequirements, readFullRequirements, requirementsReviewPath, splitRequirements, writeSplitRequirements, REQUIREMENTS_REVIEW_DOCUMENT } from './requirements-review.mjs';
-import { AGENT_SOURCE, agentDefaults, decisionKey, defaultErrors, defaultKinds, labelDefaults, mustAsk } from './requirement-defaults.mjs';
+import { AGENT_SOURCE, DEFAULT_KINDS, agentDefaults, decisionKey, defaultErrors, defaultKinds, labelDefaults, mustAsk } from './requirement-defaults.mjs';
 import { recordFormatNotes } from './format-notes.mjs';
 import { requirementsFingerprint, sameFingerprint } from './requirements-approval-carry.mjs';
 import { readSkillSessionJson } from './stage-runtime.mjs';
@@ -489,10 +489,9 @@ const readJsonLines = async (path) => { try { return (await readFile(path, 'utf8
 const sha = (text) => createHash('sha256').update(text).digest('hex');
 const squash = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
 // Per-BIZ and common content fingerprints of a requirements.md: BIZ = its section text, 6.5 rows, 6.6 rows and the definitions of the
-// INV/EX/AC ids it cites; common = sections 6.1-6.4. Whitespace is normalized.
-export function requirementsFingerprints(requirements) {
-  const lines = outsideFences(requirements);
-  const blocks = bizBlocks(lines);
+// INV/EX/AC ids it cites; common = sections 6.1-6.4. Whitespace is normalized. Of a 6.5 or 6.6 row that cites rules only the ids count:
+// an answer that keeps the present text turns 기본값 into 확정 and changes nothing a reviewer judged.
+function bizSections(lines) {
   const sections = new Map();
   let current = null;
   for (const line of lines) {
@@ -500,6 +499,13 @@ export function requirementsFingerprints(requirements) {
     if (heading) { current = []; sections.set(heading[1], current); } else if (current && SECTION_END.test(line)) current = null;
     if (current) current.push(line);
   }
+  return sections;
+}
+const settledBy = (judgment, basis) => { const ids = clean(judgment) === '해당 없음' ? [] : [...new Set(clean(basis).match(NO_ID) ?? [])].sort(); return ids.length ? ids : [clean(judgment), clean(basis)]; };
+export function requirementsFingerprints(requirements) {
+  const lines = outsideFences(requirements);
+  const blocks = bizBlocks(lines);
+  const sections = bizSections(lines);
   const definition = (id) => blocks.map((block) => block.definitions.get(id)).find(Boolean) ?? '';
   const start = lines.findIndex((line) => GAP_HEADING.test(line));
   const end = lines.findIndex((line, index) => index > start && SECTION_END.test(line));
@@ -508,8 +514,8 @@ export function requirementsFingerprints(requirements) {
   const biz = {};
   for (const [id, own] of sections) {
     const text = own.join('\n');
-    const rows = shown.filter((row) => row.biz === id).map((row) => JSON.stringify(row));
-    const gaps = gapRows.filter((row) => clean(row.BIZ) === id).map((row) => JSON.stringify(row));
+    const rows = shown.filter((row) => row.biz === id).map((row) => JSON.stringify([row.axis, row.target, ...settledBy(row.judgment, row.basis)]));
+    const gaps = gapRows.filter((row) => clean(row.BIZ) === id).map((row) => JSON.stringify([Object.entries(row).filter(([key]) => !['처리', '근거', '영향'].includes(key)), ...settledBy(row['처리'], row['근거'])]));
     const cited = [...new Set([...text.matchAll(NO_ID_GLOBAL)].map((match) => match[0]))].sort().map((cite) => `${cite}=${definition(cite)}`);
     biz[id] = sha(squash([text, ...rows, '--', ...gaps, '--', ...cited].join('\n')));
   }
@@ -517,6 +523,54 @@ export function requirementsFingerprints(requirements) {
   return { common: sha(squash(from < 0 ? '' : lines.slice(from, to < 0 ? lines.length : to).join('\n'))), biz };
 }
 const NO_ID_GLOBAL = /\b(?:INV|EX|AC)-\d+\b/g;
+// What a reviewer's row judgement rests on, as { key: digest }: every rule by id, a BIZ by its text outside the rules, and a 6.5 row
+// that cites no rule by its own reason.
+const rowKey = (biz, axis, target) => JSON.stringify([clean(biz), axisOf(axis), normalizeResource(target)]);
+const citedIds = (row) => (row.judgment === '해당 없음' ? [] : row.basis.match(NO_ID) ?? []);
+export function ruleDigests(requirements) {
+  const lines = outsideFences(requirements), digests = {};
+  for (const [id, own] of bizSections(lines)) digests[id] = sha(squash(own.filter((line) => !DEFINED_ID.test(line)).join('\n')));
+  for (const block of bizBlocks(lines)) for (const [id, line] of block.definitions) digests[id] = sha(squash(line.replace(/[ \t]*[—–-]+[ \t]*출처:.*$/, '')));
+  for (const row of decisionRows(requirements)) if (!citedIds(row).length) digests[rowKey(row.biz, row.axis, row.target)] = sha(squash(`${row.judgment} ${row.basis}`));
+  return digests;
+}
+const answeredBy = (row) => [...new Set((Array.isArray(row?.by) ? row.by : [row?.by]).flatMap((id) => clean(id).match(/\b(?:BIZ|SC|INV|EX|AC|NG)-\d+\b/g) ?? []))];
+// The rows of a review that were judged. A row said to be answered names the rule that answers it, and one sentence pasted over rows
+// answered by different rules judges none of them. A review recorded before rows named their rules is taken as it is.
+function judgedRowsOf({ stop, review }, shown) {
+  const list = Array.isArray(review?.rows) ? review.rows : [];
+  if (!stop?.rules) return list;
+  const free = new Set(shown.filter((row) => !citedIds(row).length).map((row) => rowKey(row.biz, row.axis, row.target)));
+  const open = (row) => row?.answered !== true || free.has(rowKey(row?.biz, row?.axis ?? row?.item, row?.target ?? row?.resource));
+  const named = list.filter((row) => !open(row) && answeredBy(row).some((id) => stop.rules[id] || /^(?:SC|NG)-/.test(id)));
+  const pasted = (row) => named.some((other) => other !== row && plain(other.why) === plain(row.why) && !answeredBy(other).some((id) => answeredBy(row).includes(id)));
+  return list.filter((row) => open(row) || (named.includes(row) && plain(row.why) && !pasted(row)));
+}
+// The judgement of a final 6.5 row that still stands: the newest review that judged it answered while the rules it named, and those the
+// row cites, read as they do now.
+function standingRow(row, mains, shown, rules) {
+  for (const main of [...mains].reverse()) {
+    if (!main.stop?.rules) continue;
+    const key = rowKey(row.biz, row.axis, row.target);
+    const found = judgedRowsOf(main, shown).find((item) => item?.answered === true && rowKey(item.biz, item.axis ?? item.item, item.target ?? item.resource) === key);
+    if (!found) continue;
+    const rests = [...new Set([...answeredBy(found), ...citedIds(row), ...(citedIds(row).length ? [] : [key])])];
+    if (rests.every((id) => main.stop.rules[id] && main.stop.rules[id] === rules[id])) return found;
+  }
+  return null;
+}
+// The first classification of a rule holds while its text stays the same: judged again, the same text can get another kind and be asked anew.
+function standingKinds(mains, requirements) {
+  const kinds = new Map();
+  for (const { id, text } of gapReviewDefaults(requirements)) {
+    const digest = sha(text);
+    for (const { stop, review } of mains) {
+      const entry = stop.defaults?.[id] === digest && Array.isArray(review?.defaults) ? review.defaults.find((item) => clean(item?.id) === id && DEFAULT_KINDS.includes(clean(item?.kind))) : null;
+      if (entry) { kinds.set(id, entry); break; }
+    }
+  }
+  return kinds;
+}
 // The answers of a chain as a fingerprint: the same answers give the same value whatever the files' times.
 export const answersFingerprint = (answers) => sha([...answers].map(([id, answer]) => `${id}\u0000${answer}`).sort().join('\n'));
 // The joined requirements.md + requirements-review.md of the execution's draft (canonical without one); null without a plan set.
@@ -541,7 +595,9 @@ export async function reviewerStopExtras({ root, executionId }) {
     const { chainIds } = await stageExecutionIds(root, executionId);
     const answers = await chainAnswers(root, chainIds);
     const defaults = requirements === null ? [] : agentDefaults(bizBlocks(outsideFences(requirements)));
-    return { ...(fingerprints ? { fingerprints } : {}), ...(defaults.length ? { defaults: Object.fromEntries(defaults.map(({ id, text }) => [id, sha(text)])) } : {}), ...(answers.size ? { answers_fingerprint: answersFingerprint(answers) } : {}) };
+    let reviewedBiz = null;
+    try { reviewedBiz = JSON.parse(await readFile(sessionOutputPath(root, `runtime/executions/${executionId}/gap-review-rows.json`, { create: false }), 'utf8')).changed_biz; } catch { /* no rows file: the rows the review returns say what it covered */ }
+    return { ...(fingerprints ? { fingerprints, rules: ruleDigests(requirements) } : {}), ...(Array.isArray(reviewedBiz) ? { reviewed_biz: reviewedBiz } : {}), ...(defaults.length ? { defaults: Object.fromEntries(defaults.map(({ id, text }) => [id, sha(text)])) } : {}), ...(answers.size ? { answers_fingerprint: answersFingerprint(answers) } : {}) };
   } catch { return {}; }
 }
 const validId = (id) => typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(id);
@@ -682,7 +738,7 @@ const mainReviews = (records, chainIds) => records.flatMap(({ id, items }) => it
 // The review that judges the rows of `biz`: the newest main review (any chain) whose recorded fingerprints equal the current ones and
 // that returned rows for it; else null (the latest review of the chain judges it).
 const reusableReview = (biz, fingerprints, mains) => !fingerprints?.biz?.[biz] ? null : [...mains].reverse().find(({ stop, review }) => !isVerifyOutput(review) && Array.isArray(review?.rows) && Array.isArray(review?.gaps)
-  && stop.fingerprints?.common === fingerprints.common && stop.fingerprints?.biz?.[biz] === fingerprints.biz[biz] && review.rows.some((row) => clean(row?.biz) === biz)) ?? null;
+  && stop.fingerprints?.common === fingerprints.common && stop.fingerprints?.biz?.[biz] === fingerprints.biz[biz] && (review.rows.some((row) => clean(row?.biz) === biz) || stop.reviewed_biz?.includes(biz))) ?? null;
 // The newest gap-review-accepted.json among the stage's attempts (state order, any chain), or null.
 async function newestAccepted(root, ids) {
   for (const id of [...ids].reverse()) {
@@ -693,8 +749,8 @@ async function newestAccepted(root, ids) {
   }
   return null;
 }
-// A review recorded before defaults were classified does not settle a BIZ that has some.
-const classified = (record, requirements, biz) => Array.isArray(record?.defaults) || !gapReviewDefaults(requirements).some((item) => item.biz === biz);
+// A review recorded before defaults were classified does not settle a BIZ that has some, unless an earlier one classified them all.
+const classified = (record, requirements, biz, kinds = null) => Array.isArray(record?.defaults) || !gapReviewDefaults(requirements).some((item) => item.biz === biz && !kinds?.has(item.id));
 const unchangedSinceAccepted = (accepted, fingerprints, biz, requirements) => Boolean(accepted && classified(accepted.biz?.[biz], requirements, biz) && fingerprints.biz[biz] && accepted.fingerprints.common === fingerprints.common && accepted.fingerprints.biz[biz] === fingerprints.biz[biz] && accepted.biz?.[biz]);
 // Whether the last accepted review still covers this document, so that no reviewer is owed (only asked while the current chain has no
 // main review). `content_unchanged`: the whole-document fingerprint of the approval carry equals the recorded one; a record without
@@ -755,17 +811,33 @@ async function unclassifiedForUser({ root, executionId, requirements }) {
 }
 // The BIZ ids of a draft that no earlier review of the execution's stage settles with unchanged content (all of them without a usable
 // record). A review that left a row of the BIZ unanswered does not settle it; the accepted record, which passed finish, does.
-export async function changedBizIds({ root, executionId, requirements }) {
-  const all = [...new Set(decisionRows(requirements).filter((row) => row.judgment !== '미정').map((row) => row.biz))];
-  if (!validId(executionId)) return all;
+export const changedBizIds = async (args) => (await gapReviewScope(args)).biz;
+// What the next review has to judge: the BIZ no earlier review settles, their rows without a standing judgement, the agent-decided rules
+// without a kind, and (when recorded) the ids no review has read in their present text.
+export async function gapReviewScope({ root, executionId, requirements }) {
+  const shown = decisionRows(requirements).filter((row) => row.judgment !== '미정');
+  const all = [...new Set(shown.map((row) => row.biz))];
+  const key = ({ biz, axis, target }) => ({ biz, axis: axisOf(axis), target });
+  const whole = { biz: all, rows: shown.map(key), defaults: gapReviewDefaults(requirements), changed_ids: null };
+  if (!validId(executionId)) return whole;
   try {
     const { ids, chainIds } = await stageExecutionIds(root, executionId);
     const records = [];
     for (const id of ids) records.push({ id, items: await readJsonLines(sessionOutputPath(root, `runtime/executions/${id}/subagents.jsonl`, { create: false })) ?? [] });
     const mains = mainReviews(records, chainIds), fingerprints = requirementsFingerprints(requirements), accepted = await newestAccepted(root, ids);
-    const answered = (biz) => { const review = reusableReview(biz, fingerprints, mains)?.review; return Boolean(review && classified(review, requirements, biz) && review.rows.every((row) => clean(row?.biz) !== biz || row.answered !== false)); };
-    return all.filter((biz) => !unchangedSinceAccepted(accepted, fingerprints, biz, requirements) && !answered(biz));
-  } catch { return all; }
+    const kinds = standingKinds(mains, requirements), rules = ruleDigests(requirements);
+    const same = (main, biz) => main.stop.fingerprints?.common === fingerprints.common && main.stop.fingerprints?.biz?.[biz] === fingerprints.biz[biz];
+    // The newest judgement of the row in its present text, whether by the unchanged BIZ or by the unchanged rules it rests on.
+    const judgement = (row) => [...mains].reverse().filter((main) => same(main, row.biz)).flatMap((main) => judgedRowsOf(main, shown)).find((item) => rowKey(item?.biz, item?.axis ?? item?.item, item?.target ?? item?.resource) === rowKey(row.biz, row.axis, row.target)) ?? standingRow(row, mains, shown, rules);
+    const settled = (row) => { const found = judgement(row); return Boolean(found && found.answered !== false); };
+    const answered = (biz) => { const review = reusableReview(biz, fingerprints, mains)?.review; return Boolean(review && classified(review, requirements, biz, kinds) && shown.every((row) => row.biz !== biz || settled(row))); };
+    const biz = all.filter((id) => !unchangedSinceAccepted(accepted, fingerprints, id, requirements) && !answered(id));
+    const read = mains.filter(({ stop }) => stop.rules);
+    return {
+      biz, rows: shown.filter((row) => biz.includes(row.biz) && !settled(row)).map(key), defaults: whole.defaults.filter((item) => biz.includes(item.biz) && !kinds.has(item.id)),
+      changed_ids: read.length ? Object.keys(rules).filter((id) => !id.startsWith('[') && !read.some(({ stop }) => stop.rules[id] === rules[id])) : null,
+    };
+  } catch { return whole; }
 }
 
 export const gapReviewEvidenceErrors = async (args) => (await gapReviewEvidenceDetail(args)).errors;
@@ -843,7 +915,14 @@ async function gapReviewEvidenceRun({ root, executionId, requirements, planSetId
   const rest = (list, source) => (source ?? []).filter((item) => !known.has(clean(item?.biz)));
   const gaps = [...pick('gaps'), ...rest('gaps', review.gaps)];
   const missingInputs = [...checked.flatMap((biz) => (missingOf(judged(biz)) ?? []).filter((item) => own(item, biz))), ...rest('missing', missingOf(review))];
-  const judgedRows = [...pick('rows'), ...rest('rows', review.rows)];
+  const rules = ruleDigests(requirements), kinds = standingKinds(mains, requirements);
+  const stopOf = (source) => mains.find((item) => item.review === source)?.stop;
+  const usable = new Set([...new Set([review, ...supplier.values()])].flatMap((source) => judgedRowsOf({ stop: stopOf(source), review: source }, shown)));
+  const returnedRows = [...pick('rows'), ...rest('rows', review.rows)];
+  const unjudged = new Set(returnedRows.filter((row) => !usable.has(row)).map((row) => rowKey(row?.biz, row?.axis ?? row?.item, row?.target ?? row?.resource)));
+  const judgedRows = returnedRows.filter((row) => usable.has(row));
+  const present = new Set(judgedRows.map((row) => rowKey(row?.biz, row?.axis ?? row?.item, row?.target ?? row?.resource)));
+  for (const row of shown) if (!skip.has(row.biz) && !present.has(rowKey(row.biz, row.axis, row.target))) { const standing = standingRow(row, mains, shown, rules); if (standing) judgedRows.push(standing); }
   for (const biz of new Set(gaps.map((gap) => clean(gap?.biz)))) {
     const returned = gaps.filter((gap) => clean(gap?.biz) === biz);
     const written = gapRows.filter((row) => clean(row.BIZ) === biz);
@@ -868,14 +947,16 @@ async function gapReviewEvidenceRun({ root, executionId, requirements, planSetId
   const malformed = review.rows.filter((row) => !clean(row?.biz));
   if (malformed.length) return error(`${malformed.length} row(s) of the latest ${GAP_REVIEWER} result have no "biz" field (keys used: ${[...new Set(malformed.map((row) => Object.keys(row ?? {}).join('/')))].join('; ')}). Rerun the review and return every row as {"biz","axis","target","answered","impact","why"}.`);
   const reviewed = judgedRows.map((row) => ({ biz: clean(row?.biz), axis: axisOf(row?.axis ?? row?.item), target: normalizeResource(row?.target ?? row?.resource), answered: row?.answered, impact: impactOf(row) }));
-  const reviewKey = ({ biz, axis, target }) => JSON.stringify([clean(biz), axisOf(axis), normalizeResource(target)]);
+  const reviewKey = ({ biz, axis, target }) => rowKey(biz, axis, target);
   const reviewCounts = new Map();
   for (const entry of reviewed) reviewCounts.set(reviewKey(entry), (reviewCounts.get(reviewKey(entry)) ?? 0) + 1);
   // Every final 6.5 row must have been judged by the reviewer. Duplicate or extra review rows change no verdict (duplicates are all
   // checked below, extras match no final row), so they are not rejected: only an unjudged final row is.
   const active = shown.filter((row) => !skip.has(row.biz));
-  for (const row of active) {
-    if (!(reviewCounts.get(reviewKey(row)) > 0)) errors.push(...error(`6.5 ${row.biz} "${row.axis}" (대상 ${row.target}) has no matching row in the latest ${GAP_REVIEWER} result. Review the final 6.5 row; matching requires the same BIZ, axis and target. List the exact keys with \`node .harness/scripts/harness-requirements.mjs gap-rows --draft <requirements.md> --out <json>\`.`));
+  const absent = active.filter((row) => !(reviewCounts.get(reviewKey(row)) > 0));
+  for (const biz of new Set(absent.map((row) => row.biz))) {
+    const own = absent.filter((row) => row.biz === biz), stamped = own.filter((row) => unjudged.has(reviewKey(row)));
+    errors.push(...error(`6.5 ${biz} ${own.map((row) => `"${row.axis}" (대상 ${row.target})`).join(', ')} has no matching row in the latest ${GAP_REVIEWER} result${stamped.length ? `; ${stamped.length} of them came back unjudged (no rule id in \`by\`, or one \`why\` pasted over rows that different rules answer)` : ''}. Review the final 6.5 row(s); matching requires the same BIZ, axis and target. \`verify\` writes exactly the keys still open to the rows file.`));
   }
   // A row the reviewer judged unanswered must now be settled by this chain's own answer, by 해당 없음, or (low only) by 기본값.
   const settled = (row, impact) => {
@@ -893,11 +974,13 @@ async function gapReviewEvidenceRun({ root, executionId, requirements, planSetId
   }
   // The rules the agent decided alone, by the review that judges their BIZ.
   const userSettled = (id) => userSourced(blocks.find((item) => item.definitions.has(id)), id, { answers, revision });
+  const kindsOf = (source) => [...(Array.isArray(source.defaults) ? source.defaults : []).filter((entry) => !kinds.has(clean(entry?.id))), ...kinds.values()];
   const undecided = gapReviewDefaults(requirements).filter(({ biz }) => !skip.has(biz));
   for (const source of new Set(undecided.map(({ biz }) => judged(biz)))) {
     const own = undecided.filter(({ biz }) => judged(biz) === source);
-    const stop = mains.find((item) => item.review === source)?.stop;
-    for (const message of defaultErrors({ defaults: own, entries: source.defaults, reviewed: stop?.defaults, digest: sha, settledByUser: userSettled })) errors.push(...error(message));
+    const seen = stopOf(source)?.defaults, standing = own.filter(({ id }) => kinds.has(id));
+    const reviewed = seen || standing.length ? { ...seen, ...Object.fromEntries(standing.map(({ id, text }) => [id, sha(text)])) } : undefined;
+    for (const message of defaultErrors({ defaults: own, entries: kindsOf(source), reviewed, digest: sha, settledByUser: userSettled })) errors.push(...error(message));
   }
   for (const missing of missingInputs) {
     const biz = clean(missing?.biz), name = normalizeResource(missing?.target ?? missing?.resource);
@@ -910,7 +993,7 @@ async function gapReviewEvidenceRun({ root, executionId, requirements, planSetId
   }
   sink.accepted = { fingerprints: fingerprints, biz: Object.fromEntries(allBiz.map((biz) => {
     const source = judged(biz), mine = (list) => (Array.isArray(list) ? list : []).filter((item) => own(item, biz));
-    return [biz, { rows: mine(source.rows), gaps: mine(source.gaps), missing_inputs: mine(missingOf(source)), ...(Array.isArray(source.defaults) ? { defaults: source.defaults.filter((entry) => blocks.find((item) => item.id === biz)?.definitions.has(clean(entry?.id))) } : {}) }];
+    return [biz, { rows: skip.has(biz) ? mine(source.rows) : mine(judgedRows), gaps: mine(source.gaps), missing_inputs: mine(missingOf(source)), ...(Array.isArray(source.defaults) || kinds.size ? { defaults: kindsOf(source).filter((entry) => blocks.find((item) => item.id === biz)?.definitions.has(clean(entry?.id))) } : {}) }];
   })), requirements_fingerprint: requirementsFingerprint(requirements), ...(gapReopen && !unclosed ? { reopen_gap: review.reopen_gap } : {}) };
   // After the user's answers were applied the same reviewer must have verified them once (mode verify): text attributed to an answer the
   // answer does not say, and statements that cannot both hold. The run must carry the fingerprint of the chain's current answers, and each finding must be fixed.

@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { bizBlocks, changedBizIds, checkRequirementsDocument, evaluateRequirementsDocumentGate, gapReviewDefaults, requirementsDefaults, requirementsFingerprints } from '../.harness/src/workflow/requirements-document-gate.mjs';
+import { bizBlocks, changedBizIds, checkRequirementsDocument, evaluateRequirementsDocumentGate, gapReviewDefaults, gapReviewScope, requirementsDefaults, requirementsFingerprints, ruleDigests } from '../.harness/src/workflow/requirements-document-gate.mjs';
 import { doc as kindDoc, gapTable, reviewed, NONE_66 as NONE } from './support/decision-fixtures.mjs';
 import { writeContextMap } from './support/context-map.mjs';
 
@@ -139,4 +139,77 @@ test('an unchanged document the user asked to run again is classified once; a ru
   const full = `${committed}\n${await readFile(join(root, `docs/specs/${PLAN}/requirements-review.md`), 'utf8')}`;
   await review(full, { defaults: [{ id: 'INV-03', kind: 'display' }] });
   assert.equal((await gate(committed)).ok, true, 'classified, and nothing for the user to decide');
+});
+
+// ---- what a review leaves standing ---------------------------------------------------------------------------------------------
+
+const BY = { '입력·출처': 'INV-01', '결과': 'AC-01', '대상 판정': 'INV-03', '실패': 'EX-01', '중복·재실행': 'INV-04', '권한·공개': 'INV-02' };
+const named = (kind, over = {}) => reviewed(kind).rows.map((row) => ({ ...row, ...(BY[row.axis] ? { by: [BY[row.axis]], why: `${BY[row.axis]}이 ${row.axis}을 정한다` } : {}), ...(over[row.axis] ?? {}) }));
+const digests = (text) => ({ fingerprints: requirementsFingerprints(text), rules: ruleDigests(text), defaults: Object.fromEntries(gapReviewDefaults(text).map(({ id, text: rule }) => [id, sha(rule)])) });
+const stop = (text, result, extra = {}) => JSON.stringify({ event: 'SubagentStop', agent_id: 'r', agent_type: 'requirements_gap_reviewer', ...digests(text), ...extra, result: JSON.stringify({ gaps: [], missing_inputs: [], ...result }) });
+const log = (write, ...records) => write('.io/runtime/executions/rf-1/subagents.jsonl', `${records.join('\n')}\n`);
+
+test('an answer that keeps the present text owes no review, and the same text keeps its first kind', async (t) => {
+  const { root, write, gate } = await setup(t);
+  const text = kindDoc('settlement', { gaps: gapTable(['GAP-01', 'BIZ-01', 'low', '환불 처리', '기본값', 'INV-03']) });
+  const first = stop(text, { rows: named('settlement'), defaults: [{ id: 'INV-03', kind: 'failure' }] });
+  await log(write, first);
+  const answered = text.replace('| 대상 판정 | 전체 | 기본값 |', '| 대상 판정 | 전체 | 확정 |').replace('| 환불 처리 | 기본값 |', '| 환불 처리 | 확정 |');
+  assert.notEqual(answered, text);
+  assert.deepEqual(await gapReviewScope({ root, executionId: 'rf-1', requirements: answered }), { biz: [], rows: [], defaults: [], changed_ids: [] });
+  // Reviewed again anyway, another kind for the same text asks the user nothing new.
+  await log(write, first, stop(text, { rows: named('settlement'), defaults: [{ id: 'INV-03', kind: 'scoring' }] }));
+  assert.equal((await gate(text)).ok, true, messages(await gate(text)));
+  // A new text is classified anew.
+  const changed = text.replace('환불된 거래는 합계에서 뺀다', '환불된 거래도 합계에 넣는다');
+  assert.deepEqual((await gapReviewScope({ root, executionId: 'rf-1', requirements: changed })).defaults.map(({ id }) => id), ['INV-03']);
+  await log(write, first, stop(changed, { rows: named('settlement'), defaults: [{ id: 'INV-03', kind: 'scoring' }] }));
+  assert.match(messages(await gate(changed)), /INV-03 \([^)]+\) without asking/);
+});
+
+test('a changed rule reopens only the rows that rest on it, and the other rows keep their judgement', async (t) => {
+  const { root, write, gate } = await setup(t);
+  const text = kindDoc('settlement', { gaps: NONE });
+  const first = stop(text, { rows: named('settlement'), defaults: [{ id: 'INV-03', kind: 'display' }] });
+  await log(write, first);
+  const changed = text.replace('원장을 읽지 못하면 그 달을 마감하지 않고', '원장을 읽지 못하면 다음 날 다시 읽고');
+  const scope = await gapReviewScope({ root, executionId: 'rf-1', requirements: changed });
+  assert.deepEqual([scope.biz, scope.rows.map(({ axis }) => axis), scope.defaults, scope.changed_ids], [['BIZ-01'], ['실패'], [], ['EX-01']]);
+  await log(write, first, stop(changed, { rows: named('settlement').filter(({ axis }) => axis === '실패') }, { reviewed_biz: ['BIZ-01'] }));
+  const verdict = await gate(changed);
+  assert.equal(verdict.ok, true, messages(verdict));
+  assert.deepEqual((await gapReviewScope({ root, executionId: 'rf-1', requirements: changed })).biz, [], 'nothing left');
+  const accepted = JSON.parse(await readFile(join(root, '.io/runtime/executions/rf-1/gap-review-accepted.json'), 'utf8'));
+  assert.equal(accepted.biz['BIZ-01'].rows.length, 8, 'the record holds every row, reviewed now or before');
+  assert.deepEqual(accepted.biz['BIZ-01'].defaults, [{ id: 'INV-03', kind: 'display' }]);
+});
+
+test('a rule changed without a row resting on it still owes a look for gaps, once', async (t) => {
+  const { root, write } = await setup(t);
+  const text = kindDoc('settlement', { gaps: NONE });
+  const first = stop(text, { rows: named('settlement'), defaults: [{ id: 'INV-03', kind: 'display' }] });
+  await log(write, first);
+  const added = text.replace('- 예외 시나리오:', '  - INV-05 정산서는 월말에 한 번 보낸다 — 출처: answers.json `q:9`\n- 예외 시나리오:');
+  const scope = await gapReviewScope({ root, executionId: 'rf-1', requirements: added });
+  assert.deepEqual([scope.biz, scope.rows, scope.changed_ids], [['BIZ-01'], [], ['INV-05']]);
+  await log(write, first, stop(added, { rows: [] }, { reviewed_biz: ['BIZ-01'] }));
+  assert.deepEqual((await gapReviewScope({ root, executionId: 'rf-1', requirements: added })).biz, []);
+  await log(write, first, stop(added, { rows: [] }, { reviewed_biz: ['BIZ-02'] }));
+  assert.deepEqual((await gapReviewScope({ root, executionId: 'rf-1', requirements: added })).biz, ['BIZ-01'], 'a review of another BIZ does not count');
+});
+
+test('a row that names no rule, or shares a pasted reason with rows other rules answer, is not judged', async (t) => {
+  const { root, write, gate } = await setup(t);
+  const text = kindDoc('settlement', { gaps: NONE });
+  const run = async (over) => { await log(write, stop(text, { rows: named('settlement', over), defaults: [{ id: 'INV-03', kind: 'display' }] })); return gate(text); };
+  assert.equal((await run({})).ok, true, 'rows marked 해당 없음 need no rule');
+  const pasted = { why: '규칙이 이 축을 정한다' };
+  await rm(join(root, '.io/runtime/executions/rf-1/gap-review-accepted.json')); // the pass above settled the document
+  const verdict = await run({ '결과': pasted, '권한·공개': pasted });
+  assert.equal(verdict.errors.length, 1, 'one message for the BIZ');
+  assert.match(messages(verdict), /BIZ-01 "결과" \(대상 전체\), "권한·공개" \(대상 전체\)[\s\S]*2 of them came back unjudged/);
+  assert.deepEqual((await gapReviewScope({ root, executionId: 'rf-1', requirements: text })).rows.map(({ axis }) => axis), ['결과', '권한·공개'], 'only those are asked again');
+  assert.match(messages(await run({ '실패': { by: [] } })), /"실패"[\s\S]*1 of them came back unjudged/);
+  assert.equal((await run({ '실패': { by: ['EX-77'] } })).ok, false, 'an id of nowhere');
+  assert.equal((await run({ '결과': { ...pasted, by: ['AC-01', 'INV-02'] }, '권한·공개': pasted })).ok, true, 'rows the same rule answers may share a reason');
 });

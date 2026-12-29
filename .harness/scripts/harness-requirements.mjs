@@ -23,7 +23,7 @@ import { documentDraftRoot } from '../src/workflow/stage-documents.mjs';
 import { cliContext } from '../src/workflow/cli-context.mjs';
 import { sectionErrors } from './harness-check.mjs';
 
-const { changedBizIds, gapReviewDefaults, gapReviewRows, gapReviewCovered } = documentGate;
+const { gapReviewScope, gapReviewDefaults, gapReviewRows, gapReviewCovered } = documentGate;
 
 const [command, ...rest] = process.argv.slice(2);
 const option = (name) => { const index = rest.indexOf(`--${name}`); return index >= 0 ? rest[index + 1] : undefined; };
@@ -34,17 +34,17 @@ async function writeGapRows({ draft, out, executionId, root }) {
   const text = joinRequirements(readFileSync(draft, 'utf8'), existsSync(review) ? readFileSync(review, 'utf8') : null);
   const all = gapReviewRows(text);
   // With an execution id only the BIZ without a reusable earlier review (unchanged content fingerprint) are listed.
-  const changed = executionId ? await changedBizIds({ root, executionId, requirements: text }) : null;
+  const open = executionId ? await gapReviewScope({ root, executionId, requirements: text }) : null, changed = open?.biz;
   // Nothing left to review is an empty list, not "all", but only when finish does not still ask this chain for a review.
-  const scoped = Boolean(changed && all.length && changed.length < new Set(all.map((row) => row.biz)).size
+  const scoped = Boolean(changed && all.length && (changed.length < new Set(all.map((row) => row.biz)).size || open.rows.length < all.length)
     && (changed.length || await gapReviewCovered({ root, executionId, requirements: text })));
-  const rows = scoped ? all.filter((row) => changed.includes(row.biz)) : all;
-  // The rules the agent decided alone, each to be classified.
-  const defaults = gapReviewDefaults(text).filter(({ biz }) => !scoped || changed.includes(biz));
+  const rows = scoped ? open.rows : all;
+  // The rules the agent decided alone that no review has classified in their present text.
+  const defaults = open && (scoped || changed.length) ? open.defaults : gapReviewDefaults(text);
   // A reviewer given only rows_path still learns which two files hold the document.
   const paths = { requirements_draft_path: resolve(draft), ...(existsSync(review) ? { requirements_review_path: resolve(review) } : {}) };
   mkdirSync(dirname(out), { recursive: true });
-  writeFileSync(out, `${JSON.stringify({ scope: scoped ? 'changed' : 'all', ...paths, ...(scoped ? { changed_biz: changed } : {}), rows, ...(defaults.length ? { defaults } : {}) }, null, 2)}\n`);
+  writeFileSync(out, `${JSON.stringify({ scope: scoped ? 'changed' : 'all', ...paths, ...(scoped ? { changed_biz: changed, ...(open.changed_ids ? { changed_ids: open.changed_ids } : {}) } : {}), rows, ...(defaults.length ? { defaults } : {}) }, null, 2)}\n`);
   return { scope: scoped ? 'changed' : 'all', count: rows.length, out, ...paths, reviewer_needed: !(scoped && !changed.length) };
 }
 
