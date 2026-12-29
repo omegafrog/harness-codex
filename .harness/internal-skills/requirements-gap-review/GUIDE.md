@@ -15,7 +15,7 @@ Read the drafted requirements as someone who must build and test exactly this, w
 The caller gives you paths, not a pasted requirements document:
 
 - `workspace_root`, exact `input_path`, exact `requirements_draft_path` and, when it exists, exact `requirements_review_path` for the current execution. A `rows_path` file also names both (`requirements_draft_path`, `requirements_review_path`). Read the user's request verbatim from `input.scope`. The draft path must be under this execution's `document_draft_root`; never substitute the canonical `docs/specs/.../requirements.md`.
-- Optional `rows_path`: JSON `{"rows":[{biz, axis, target}]}` generated from the draft's non-`미정` 6.5 rows. When given, review mode returns exactly one `rows` entry per listed key, copying `biz`, `axis` and `target` verbatim, and no other rows. When `rows_path` has `"scope":"changed"`, judge only the listed rows and report `gaps` and `missing_inputs` only for `changed_biz`, but still check each changed rule against the unchanged statements of the other BIZ and report such a contradiction under the changed BIZ.
+- Optional `rows_path`: JSON `{"rows":[{biz, axis, target}],"defaults":[{biz, id, text}]}` generated from the draft's non-`미정` 6.5 rows and the rules only the author decided. When given, review mode returns exactly one `rows` entry per listed key, copying `biz`, `axis` and `target` verbatim, and no other rows. When `rows_path` has `"scope":"changed"`, judge only the listed rows and report `gaps` and `missing_inputs` only for `changed_biz`, but still check each changed rule against the unchanged statements of the other BIZ and report such a contradiction under the changed BIZ.
 - Read the `BIZ` sections and common sections from `requirements_draft_path`. Read `### 6.5 업무 결정 점검` (provisional in review mode), `### 6.6 빈틈 검토` and the `## 7. 출처 기록` rows for cited IDs from `requirements-review.md` in the same folder as the draft (`requirements_review_path` when given). An older plan set may still hold them in `requirements.md`; only then read them there. Preserve every quotation exactly.
 - `answers_path` when supplied, plus exact answer references in `input.context.upstream[].answers_refs`. Read only those named files; never search a session or `.io` directory.
 - In verify mode, use actual answers from `answers_path` or those exact answer refs. Match their question IDs to the corresponding questions and option effects in the exact referenced result. Do not infer an effect from the answer text or invent one. The caller may include question/effect metadata only if the supplied references do not contain it.
@@ -25,6 +25,24 @@ Read this GUIDE, the exact input path, the supplied draft path, the review docum
 ## Impact
 
 Rank every finding by the criterion of [Decide whether to ask](../grilling/GUIDE.md#decide-whether-to-ask). `high`: plausible choices give a different user or business outcome and the choice is what the feature fundamentally does or is hard or costly to undo (data source, ownership, retention, deletion; permission or visibility; external dependency; money; an irreversible action; whether a failed delivery or action is retried or dropped; a rule or number that decides who or what is affected). `low`: the outcome differs but is cheap to change later (wording, loading or empty presentation, ordering, layout). A difference nobody can observe is not a finding. Apply the decision test and the unsure rule of that section per gap: if the user later picked the other option, only a display or timing setting to redo is `low`; unsure is `high` only for the listed sensitive kinds, otherwise `low`. One decision is one gap: never split it into several.
+
+### Kind
+
+`kind` says what the decision settles. Give it to every gap, every unanswered row and every entry of `defaults`. Judge the content, not whether the text is sensible; a decision the harness must bring to the user is recognised by its kind, so never pick a milder kind because the choice looks reasonable. Take the first that fits:
+
+| kind | the decision settles |
+|---|---|
+| `scoring` | how something is counted, averaged, scored, passed or judged right, and what is left out of that count |
+| `retention` | what is kept, for how long, or deleted |
+| `automatic` | what the system changes or applies by itself, and whether it may undo a person's choice |
+| `exclusion` | that something a user of the request could expect is not offered or not done |
+| `duplicate` | nothing new: another rule already says it, or another rule gives the same result for a different cause. Name that rule in `covered_by`; of a group, mark all but one |
+| `design` | how it is built (what is stored together, which steps run, what a result object carries), with no outcome a user observes |
+| `failure` | what a user sees when something fails or an entry is refused |
+| `follows` | only what a rule already settled by the user makes necessary; it has no other sensible answer |
+| `display` | wording, order, layout or timing that is cheap to change |
+
+From two unrelated kinds of work: 월별 정산, "취소된 거래는 합계에서 뺀다" is `scoring`; 승인 만료 알림, "보낸 알림 기록은 지우지 않는다" is `retention`, and "메일 서버 오류면 다시 보내 달라고 안내한다" is `failure`.
 
 ## Review mode
 
@@ -37,6 +55,8 @@ Walk every actor, normal step, rule, exception, data item and boundary of each `
 Check separately from unobtainable inputs, for each delivery or action of a `BIZ` (send, write, charge, publish): the delivery or action itself fails; is it retried or dropped? A sentence about an input that cannot be obtained does not answer this. When no sentence says, report it in `gaps`; it needs no 6.5 row of its own and is not a `missing_inputs` entry.
 
 Also name each input a BIZ depends on that has no `입력·출처` or no `실패` row (`missing_inputs`). A row you cannot judge from the text is `answered: false`.
+
+Then classify the rules only the author decided: every `INV`/`EX` whose section 7 row says `요청 해석(에이전트 제안)` and names no user answer or revision, exactly the `defaults` of `rows_path` when given. Return one `defaults` entry per id. This is no gap and does not count toward the cap of gaps.
 
 ## Verify mode
 
@@ -56,9 +76,10 @@ Review mode: exactly one JSON object, no markdown fence and no prose. If an inpu
 
 ```json
 {
-  "rows": [{ "biz": "BIZ-01", "target": "<대상>", "axis": "<축>", "answered": true, "impact": "high|low", "why": "<one sentence>" }],
-  "gaps": [{ "biz": "BIZ-01", "impact": "high|low", "scope": "within|extends", "gap": "<decision left to guesswork>", "why_it_changes_the_result": "<different observable results>", "quote": "<exact phrase>" }],
+  "rows": [{ "biz": "BIZ-01", "target": "<대상>", "axis": "<축>", "answered": true, "impact": "high|low", "kind": "<only when answered is false>", "why": "<one sentence>" }],
+  "gaps": [{ "biz": "BIZ-01", "impact": "high|low", "kind": "<kind>", "scope": "within|extends", "gap": "<decision left to guesswork>", "why_it_changes_the_result": "<different observable results>", "quote": "<exact phrase>" }],
   "missing_inputs": [{ "biz": "BIZ-01", "target": "<input without rows>", "impact": "high|low", "why": "<one sentence>" }],
+  "defaults": [{ "id": "INV-03", "kind": "<kind>", "covered_by": "<only for duplicate: the rule that stays>" }],
   "out_of_layer": [{ "id": "INV-01", "quote": "<exact phrase>" }],
   "restated": [{ "id": "EX-02", "quote": "<exact phrase>" }]
 }

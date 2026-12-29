@@ -24,7 +24,7 @@ const get = (row, column) => row[compact(column)] ?? '';
 export function dataSectionInput({ requirements, design, oldData = null }) {
   const rules = [];
   for (const line of withoutFences(requirements).split('\n')) {
-    const heading = /^###[ \t]+(BIZ-\d+.*)$/.exec(line)?.[1];
+    const heading = /^###[ \t]+(BIZ-\d+.*|공통 규칙[ \t]*)$/.exec(line)?.[1];
     if (heading) rules.push(`\n### ${heading}`);
     else if (/^\s*[-*]\s+(?:INV|EX)-\d+\b/.test(line)) rules.push(line.trim());
   }

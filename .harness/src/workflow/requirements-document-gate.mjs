@@ -14,6 +14,7 @@ import { specArtifactPath } from './worktrees.mjs';
 import { REQUIREMENTS_RENDER_COMMAND, bizHandEdits, bizMarkdownMismatch, renderRequirementsMarkdown } from './requirements-json.mjs';
 import { bareItems, bareRequirements, convertContextMap, CONTEXT_MAP, subdomainRows, workspaceStrategyErrors } from './strategic-map.mjs';
 import { joinRequirements, readFullRequirements, requirementsReviewPath, splitRequirements, writeSplitRequirements, REQUIREMENTS_REVIEW_DOCUMENT } from './requirements-review.mjs';
+import { AGENT_SOURCE, agentDefaults, decisionKey, defaultErrors, defaultKinds, labelDefaults, mustAsk } from './requirement-defaults.mjs';
 import { recordFormatNotes } from './format-notes.mjs';
 import { requirementsFingerprint, sameFingerprint } from './requirements-approval-carry.mjs';
 import { readSkillSessionJson } from './stage-runtime.mjs';
@@ -45,8 +46,22 @@ function decisionSources(lines) {
   return new Map(records.map((row) => [clean(row.ID), `${clean(row['출처'])} ${clean(row['참조'])}`.trim()]).filter(([id]) => id));
 }
 
+// `### 공통 규칙` holds a rule that several BIZ share, once. A BIZ that names its id owns it like a rule of its own.
+const COMMON_RULES = /^###[ \t]+공통 규칙[ \t]*$/;
+function commonRules(lines) {
+  const rules = new Map();
+  let inside = false;
+  for (const line of lines) {
+    if (SECTION_END.test(line)) inside = COMMON_RULES.test(line);
+    const id = inside ? DEFINED_ID.exec(line)?.[1] : null;
+    if (id) rules.set(id, line);
+  }
+  return rules;
+}
+
 export function bizBlocks(lines) {
   const blocks = [];
+  const common = commonRules(lines);
   const sources = decisionSources(lines);
   let current = null;
   for (const line of lines) {
@@ -59,6 +74,7 @@ export function bizBlocks(lines) {
     if (!current) continue;
     const defined = DEFINED_ID.exec(line);
     if (defined) { current.defined.add(defined[1]); current.definitions.set(defined[1], line); }
+    for (const [id, rule] of common) if (new RegExp(`\\b${id}\\b`).test(line) && !current.defined.has(id)) { current.defined.add(id); current.definitions.set(id, rule); }
     const field = FIELD.exec(line);
     if (field) current.field = field[1].trim();
     if (current.field) current.fields.set(current.field, `${current.fields.get(current.field) ?? ''}\n${field ? line.replace(FIELD, '') : line}`);
@@ -67,7 +83,6 @@ export function bizBlocks(lines) {
 }
 
 // The judgement shared by the 6.5 and 6.6 rows: 확정 cites ids defined in that BIZ; 해당 없음 gives a business reason. Returns the problem or null.
-const AGENT_SOURCE = '요청 해석(에이전트 제안)';
 const sourceOf = (block, id) => `${block?.sources?.get(id) ?? ''} ${block?.definitions.get(id) ?? ''}`;
 // 확정 cites ids defined in that BIZ; 기본값 (when allowed) cites ids whose definition is sourced as the agent's own interpretation;
 // 해당 없음 gives a business reason. Returns the problem or null.
@@ -89,7 +104,8 @@ function judgmentProblem(block, judgment, basis, prefix, { allowDefault = false,
   if (judgment === '확정' || (allowDefault && judgment === '기본값')) {
     const cited = basis.match(/\b(?:SC|INV|EX|AC)-\d+\b/g) ?? [];
     const missing = cited.filter((id) => !block.defined.has(id));
-    if (!cited.length) return `${prefix}판정 ${judgment} needs the ids (INV, EX, AC, SC) of this BIZ that settle it in 근거.`;
+    if (!cited.length && judgment === '기본값' && basis.replace(/^[\s—–-]+/, '')) return null;
+    if (!cited.length) return `${prefix}판정 ${judgment} needs the ids (INV, EX, AC, SC) of this BIZ that settle it in 근거${judgment === '기본값' ? ', or the decision itself in one sentence' : ''}.`;
     if (missing.length) return `${prefix}근거 cites ${missing.join(', ')}, which ${missing.length > 1 ? 'are' : 'is'} not defined in ${block.id}.`;
     if (judgment === '기본값' && !cited.some((id) => sourceOf(block, id).includes(AGENT_SOURCE))) return `${prefix}판정 기본값 needs a cited id recorded as \`${AGENT_SOURCE}\` in section 7 출처 기록; a decision the user made is 확정.`;
     return null;
@@ -165,6 +181,7 @@ export function displayCoverageErrors({ requirements, lines = outsideFences(requ
 // 대상 (each input the BIZ depends on) and cover the same set; the other axes have one row with 대상 `전체`. 판정: 확정 (ids of that BIZ),
 // 기본값 (ids whose definition is sourced as the agent's interpretation, listed for the approval), 해당 없음 (business reason),
 // 미정 (provisional, refused at completion). The gate cannot know the true 대상 list; the independent reviewer checks it.
+const NO_ID_ANY = /\b(?:SC|INV|EX|AC)-\d+\b/;
 export const DECISION_AXES = ['입력·출처', '결과', '대상 판정', '대상 없음', '실패', '중복·재실행', '권한·공개', '보존·되돌림'];
 const AXIS_PER_TARGET = new Set(['입력·출처', '실패']);
 const AXIS_NEVER_NA = new Set(['입력·출처', '결과']);
@@ -178,12 +195,14 @@ export const decisionRows = (requirements) => parseTables(requirements).flatMap(
   ? table.rows.map((row) => ({ biz: clean(row.BIZ), axis: clean(row['축']), target: clean(row['대상']), judgment: clean(row['판정']), basis: clean(row['근거']) }))
   : isLegacyDisplay(table) ? table.rows.map((row) => ({ biz: clean(row.BIZ), axis: axisOf(row['항목']), target: clean(row['자료']), judgment: clean(row['판정']), basis: clean(row['근거']) })) : []);
 // The exact (biz, axis, target) keys the gap reviewer must return one `rows` entry for: every non-`미정` 6.5 row, as the gate matches them.
+// The rules the agent decided alone; the reviewer returns one `defaults` entry for each.
+export const gapReviewDefaults = (requirements) => agentDefaults(bizBlocks(outsideFences(requirements)));
 export const gapReviewRows = (requirements) => decisionRows(requirements).filter((row) => row.judgment !== '미정').map(({ biz, axis, target }) => ({ biz, axis: axisOf(axis), target }));
 const has65Shape = (requirements) => {
   const tables = parseTables(requirements);
   return tables.some(isDecisionTable) ? 'new' : tables.some(isLegacyDisplay) ? 'legacy' : tables.some(isDisplayTable) ? 'oldest' : 'none';
 };
-const NEW_65 = 'requirements.md has no `### 6.5 업무 결정 점검` table (BIZ | 축 | 대상 | 판정 | 근거). Add it: per BIZ one row for each axis of ' + DECISION_AXES.join(', ') + ' (입력·출처 and 실패 once per 대상, i.e. per input the BIZ depends on, covering the same set; the other axes 대상 `전체`). 판정 확정 (ids of that BIZ), 기본값 (an id sourced `요청 해석(에이전트 제안)`), 해당 없음 (business reason). Ask each high-impact open row in one USER_DECISION_REQUIRED batch (grilling GUIDE, Decide whether to ask).';
+const NEW_65 = 'requirements.md has no `### 6.5 업무 결정 점검` table (BIZ | 축 | 대상 | 판정 | 근거). Add it: per BIZ one row for each axis of ' + DECISION_AXES.join(', ') + ' (입력·출처 and 실패 once per 대상, i.e. per input the BIZ depends on, covering the same set; the other axes 대상 `전체`). 판정 확정 (ids of that BIZ), 기본값 (the decision in one sentence, or an id sourced `요청 해석(에이전트 제안)`), 해당 없음 (business reason). Ask each high-impact open row in one USER_DECISION_REQUIRED batch (grilling GUIDE, Decide whether to ask).';
 
 export const canonAxis = (name) => DECISION_AXES.find((axis) => axis.replace(/[\s·.,]+/g, '') === clean(name).replace(/[\s·.,]+/g, '')) ?? clean(name);
 export function decisionCoverageErrors({ requirements, lines = outsideFences(requirements), required = true, notes = [] }) {
@@ -218,7 +237,7 @@ export function decisionCoverageErrors({ requirements, lines = outsideFences(req
         if (problem) { report(block.id, problem); continue; }
         if (judgment === '해당 없음' && AXIS_NEVER_NA.has(axis)) fail(`the axis ${axis} cannot be 해당 없음; settle it with INV/EX/AC ids, asking the user when it is open.`);
         else if (judgment === '기본값' && AXIS_NEVER_DEFAULT.has(axis)) fail(`the axis ${axis} cannot be a 기본값: it decides ${axis === '입력·출처' ? 'where the data comes from' : 'who may see or use it'}; settle it with a user decision.`);
-        else if (axis === '실패' && judgment !== '해당 없음' && !(basis.match(/\b(?:SC|INV|EX|AC)-\d+\b/g) ?? []).some((id) => id.startsWith('EX-'))) fail(`판정 ${judgment} needs at least one EX of this BIZ in 근거 (the exception that says what happens when the input cannot be obtained or the action cannot complete).`);
+        else if (axis === '실패' && judgment !== '해당 없음' && !(judgment === '기본값' && !NO_ID_ANY.test(basis)) && !(basis.match(/\b(?:SC|INV|EX|AC)-\d+\b/g) ?? []).some((id) => id.startsWith('EX-'))) fail(`판정 ${judgment} needs at least one EX of this BIZ in 근거 (the exception that says what happens when the input cannot be obtained or the action cannot complete).`);
       }
       if (AXIS_PER_TARGET.has(axis)) targets.set(axis, new Set(found.map((row) => normalizeResource(row['대상'])).filter(Boolean)));
     }
@@ -333,7 +352,7 @@ export function checkRequirementsDocument({ requirements, stage, complete = fals
   const lines = outsideFences(requirements);
   const coverage = complete && (stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) || stage === WORKTREE_STAGE.BOUNDED_CONTEXT)
     && lines.some((line) => /^## 2\. 업무\s*$/.test(line));
-  const identifiers = new Set();
+  const identifiers = new Set(commonRules(lines).keys());
   const report = (code, message) => errors.push({ code, id: biz, message, owner_stage: code === 'DUPLICATE_FIELD' ? canonicalStageId(stage) : WORKTREE_STAGE.REQUIREMENTS_FIX });
   let biz = null;
   let hasBusiness = false;
@@ -521,7 +540,8 @@ export async function reviewerStopExtras({ root, executionId }) {
     const fingerprints = requirements === null ? null : requirementsFingerprints(requirements);
     const { chainIds } = await stageExecutionIds(root, executionId);
     const answers = await chainAnswers(root, chainIds);
-    return { ...(fingerprints ? { fingerprints } : {}), ...(answers.size ? { answers_fingerprint: answersFingerprint(answers) } : {}) };
+    const defaults = requirements === null ? [] : agentDefaults(bizBlocks(outsideFences(requirements)));
+    return { ...(fingerprints ? { fingerprints } : {}), ...(defaults.length ? { defaults: Object.fromEntries(defaults.map(({ id, text }) => [id, sha(text)])) } : {}), ...(answers.size ? { answers_fingerprint: answersFingerprint(answers) } : {}) };
   } catch { return {}; }
 }
 const validId = (id) => typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(id);
@@ -609,7 +629,8 @@ const parseReview = (text) => { try { return JSON.parse(String(text).trim().repl
 const isVerifyOutput = (review) => review?.input_error?.mode === 'verify' || Array.isArray(review?.unsupported) && Array.isArray(review?.conflicts) && !('gaps' in review) && !('rows' in review);
 const plain = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
 // Old reviewer records carry no impact: they count as high.
-const impactOf = (entry) => entry?.impact === 'low' ? 'low' : 'high';
+// What a finding decides outranks the reviewer's own ranking of it.
+const impactOf = (entry) => entry?.impact === 'low' && !mustAsk(entry?.kind) ? 'low' : 'high';
 // A gap without `scope` (older records) is inside the request.
 const scopeOf = (entry) => entry?.scope === 'extends' ? 'extends' : 'within';
 
@@ -672,16 +693,19 @@ async function newestAccepted(root, ids) {
   }
   return null;
 }
-const unchangedSinceAccepted = (accepted, fingerprints, biz) => Boolean(accepted && fingerprints.biz[biz] && accepted.fingerprints.common === fingerprints.common && accepted.fingerprints.biz[biz] === fingerprints.biz[biz] && accepted.biz?.[biz]);
+// A review recorded before defaults were classified does not settle a BIZ that has some.
+const classified = (record, requirements, biz) => Array.isArray(record?.defaults) || !gapReviewDefaults(requirements).some((item) => item.biz === biz);
+const unchangedSinceAccepted = (accepted, fingerprints, biz, requirements) => Boolean(accepted && classified(accepted.biz?.[biz], requirements, biz) && fingerprints.biz[biz] && accepted.fingerprints.common === fingerprints.common && accepted.fingerprints.biz[biz] === fingerprints.biz[biz] && accepted.biz?.[biz]);
 // Whether the last accepted review still covers this document, so that no reviewer is owed (only asked while the current chain has no
 // main review). `content_unchanged`: the whole-document fingerprint of the approval carry equals the recorded one; a record without
 // it, or user answers awaiting a verify run, never carry this way, and a dependency-gap reopen needs a recorded closed reopen_gap for
 // its ids. `biz_unchanged`: every BIZ and the common part equal the record (never under such a reopen).
 function carryBasis({ accepted, requirements, gapReopen, answered }) {
   if (!accepted) return null;
-  if (!answered && sameFingerprint(accepted.requirements_fingerprint, requirementsFingerprint(requirements)) && (!gapReopen || !reopenGapProblem(gapReopen, accepted))) return 'content_unchanged';
   const fingerprints = requirementsFingerprints(requirements);
-  return !gapReopen && Object.keys(fingerprints.biz).every((biz) => unchangedSinceAccepted(accepted, fingerprints, biz)) ? 'biz_unchanged' : null;
+  if (Object.keys(fingerprints.biz).some((biz) => !classified(accepted.biz?.[biz], requirements, biz))) return null;
+  if (!answered && sameFingerprint(accepted.requirements_fingerprint, requirementsFingerprint(requirements)) && (!gapReopen || !reopenGapProblem(gapReopen, accepted))) return 'content_unchanged';
+  return !gapReopen && Object.keys(fingerprints.biz).every((biz) => unchangedSinceAccepted(accepted, fingerprints, biz, requirements)) ? 'biz_unchanged' : null;
 }
 async function recordCarry(root, executionId, carried) {
   try { await writeFile(sessionOutputPath(root, `runtime/executions/${executionId}/gap-review-carried.json`), JSON.stringify(carried)); } catch { /* a note for the reader; the gate decides again from the accepted record */ }
@@ -728,8 +752,8 @@ export async function changedBizIds({ root, executionId, requirements }) {
     const records = [];
     for (const id of ids) records.push({ id, items: await readJsonLines(sessionOutputPath(root, `runtime/executions/${id}/subagents.jsonl`, { create: false })) ?? [] });
     const mains = mainReviews(records, chainIds), fingerprints = requirementsFingerprints(requirements), accepted = await newestAccepted(root, ids);
-    const answered = (biz) => reusableReview(biz, fingerprints, mains)?.review.rows.every((row) => clean(row?.biz) !== biz || row.answered !== false) ?? false;
-    return all.filter((biz) => !unchangedSinceAccepted(accepted, fingerprints, biz) && !answered(biz));
+    const answered = (biz) => { const review = reusableReview(biz, fingerprints, mains)?.review; return Boolean(review && classified(review, requirements, biz) && review.rows.every((row) => clean(row?.biz) !== biz || row.answered !== false)); };
+    return all.filter((biz) => !unchangedSinceAccepted(accepted, fingerprints, biz, requirements) && !answered(biz));
   } catch { return all; }
 }
 
@@ -793,7 +817,7 @@ async function gapReviewEvidenceRun({ root, executionId, requirements, planSetId
   const fingerprints = finalFingerprints;
   const supplier = new Map();
   // A BIZ unchanged since the accepted record is judged by that record and skips every check below.
-  const skip = new Set(allBiz.filter((biz) => unchangedSinceAccepted(acceptedRecord, fingerprints, biz)));
+  const skip = new Set(allBiz.filter((biz) => unchangedSinceAccepted(acceptedRecord, fingerprints, biz, requirements)));
   for (const biz of skip) supplier.set(biz, acceptedRecord.biz[biz]);
   for (const biz of new Set(shown.map((row) => row.biz))) {
     if (skip.has(biz)) continue;
@@ -821,7 +845,7 @@ async function gapReviewEvidenceRun({ root, executionId, requirements, planSetId
     if (scoped < extending) errors.push(...error(`${GAP_REVIEWER} marked ${extending} gap(s) of ${biz || '(no BIZ)'} scope extends (answering them adds a capability the request does not ask for) but 6.6 settles only ${scoped}. Record a 제외 row NG-xx in 6.1 and answer the GAP row with 해당 없음 citing it, or ask one scope question; do not add rules or 기본값 for it.`));
     // The author cannot downgrade a reviewer's high. An extends gap settled by an NG row needs no 확정.
     const high = returned.filter((gap) => impactOf(gap) === 'high' && scopeOf(gap) !== 'extends').length;
-    if (written.filter((row) => clean(row['영향'] ?? 'high') !== 'low').length < high) errors.push(...error(`${GAP_REVIEWER} judged ${high} gap(s) of ${biz || '(no BIZ)'} high impact but 6.6 lists fewer rows with 영향 high. The reviewer's impact stands; ask the user (a recorded answer of this chain settles it).`));
+    if (written.filter((row) => clean(row['영향'] ?? 'high') !== 'low').length < high) errors.push(...error(`${GAP_REVIEWER} judged ${high} gap(s) of ${biz || '(no BIZ)'} high impact but 6.6 lists fewer rows with 영향 high (a gap of kind scoring, retention, automatic or exclusion is always high). The reviewer's finding stands; ask the user (a recorded answer of this chain settles it).`));
   }
   // Layer and restatement findings clear when their quote is gone from the document (same pattern as verify's unsupported).
   const docText = plain(requirements);
@@ -854,7 +878,15 @@ async function gapReviewEvidenceRun({ root, executionId, requirements, planSetId
     if (!exact.length) continue;
     const unanswered = exact.filter((entry) => entry.answered === false);
     const impact = unanswered.some((entry) => entry.impact === 'high') ? 'high' : 'low';
-    if (unanswered.length && !settled(row, impact)) errors.push(...error(`6.5 ${row.biz} "${row.axis}" (대상 ${row.target}): the ${GAP_REVIEWER} judged (impact ${impact}) that the cited sentence does not itself answer the axis and the row is unchanged${impact === 'high' ? '' : ' (a low one may become a 기본값 sourced 요청 해석(에이전트 제안))'}. ${impact === 'high' ? 'Ask the user (one question batch), then settle the row with an id whose definition cites the recorded question id (<execution-id>:<n> of this requirements-fix chain) of that answer or a 사용자 수정 지시 of this reopen, or 해당 없음 with a business reason.' : ''}`));
+    if (unanswered.length && !settled(row, impact)) errors.push(...error(`6.5 ${row.biz} "${row.axis}" (대상 ${row.target}): the ${GAP_REVIEWER} judged (impact ${impact}) that the cited sentence does not itself answer the axis and the row is unchanged${impact === 'high' ? '' : ' (a low one may become a 기본값: the decision in one sentence)'}. ${impact === 'high' ? 'Ask the user (one question batch), then settle the row with an id whose definition cites the recorded question id (<execution-id>:<n> of this requirements-fix chain) of that answer or a 사용자 수정 지시 of this reopen, or 해당 없음 with a business reason.' : ''}`));
+  }
+  // The rules the agent decided alone, by the review that judges their BIZ.
+  const userSettled = (id) => userSourced(blocks.find((item) => item.definitions.has(id)), id, { answers, revision });
+  const undecided = gapReviewDefaults(requirements).filter(({ biz }) => !skip.has(biz));
+  for (const source of new Set(undecided.map(({ biz }) => judged(biz)))) {
+    const own = undecided.filter(({ biz }) => judged(biz) === source);
+    const stop = mains.find((item) => item.review === source)?.stop;
+    for (const message of defaultErrors({ defaults: own, entries: source.defaults, reviewed: stop?.defaults, digest: sha, settledByUser: userSettled })) errors.push(...error(message));
   }
   for (const missing of missingInputs) {
     const biz = clean(missing?.biz), name = normalizeResource(missing?.target ?? missing?.resource);
@@ -867,7 +899,7 @@ async function gapReviewEvidenceRun({ root, executionId, requirements, planSetId
   }
   sink.accepted = { fingerprints: fingerprints, biz: Object.fromEntries(allBiz.map((biz) => {
     const source = judged(biz), mine = (list) => (Array.isArray(list) ? list : []).filter((item) => own(item, biz));
-    return [biz, { rows: mine(source.rows), gaps: mine(source.gaps), missing_inputs: mine(missingOf(source)) }];
+    return [biz, { rows: mine(source.rows), gaps: mine(source.gaps), missing_inputs: mine(missingOf(source)), ...(Array.isArray(source.defaults) ? { defaults: source.defaults.filter((entry) => blocks.find((item) => item.id === biz)?.definitions.has(clean(entry?.id))) } : {}) }];
   })), requirements_fingerprint: requirementsFingerprint(requirements), ...(gapReopen && !unclosed ? { reopen_gap: review.reopen_gap } : {}) };
   // After the user's answers were applied the same reviewer must have verified them once (mode verify): text attributed to an answer the
   // answer does not say, and statements that cannot both hold. The run must carry the fingerprint of the chain's current answers, and each finding must be fixed.
@@ -893,12 +925,13 @@ async function gapReviewEvidenceRun({ root, executionId, requirements, planSetId
 // classes recorded as the agent's interpretation. Read from the canonical document; [] when there is none.
 // What the user approved last time, as line digests per plan set: a later approval shows only new or changed lines.
 const approvedDefaultsPath = (root, planSetId) => join(root, '.io/runtime/orchestrator', `requirements-approved-defaults-${String(planSetId).replace(/[^A-Za-z0-9._-]/g, '_')}.json`);
+const defaultKindsPath = (root, planSetId) => approvedDefaultsPath(root, planSetId).replace('approved-defaults', 'default-kinds');
 const lineDigest = (line) => createHash('sha256').update(line).digest('hex');
 
 export function recordApprovedRequirementsDefaults({ root, planSetId }) {
   const path = approvedDefaultsPath(root, planSetId);
   mkdirSync(join(path, '..'), { recursive: true });
-  writeFileSync(path, `${JSON.stringify(allRequirementsDefaults({ root, planSetId }).map(lineDigest))}\n`);
+  writeFileSync(path, `${JSON.stringify(allRequirementsDefaults({ root, planSetId }).map(({ line }) => lineDigest(line)))}\n`);
 }
 
 // The lines still to show. `unchanged_count` (non-enumerable, so the list stays a plain list) is how many were left out as already approved.
@@ -907,8 +940,10 @@ export function requirementsDefaults({ root, planSetId }) {
   let approved = [];
   try { approved = JSON.parse(readFileSync(approvedDefaultsPath(root, planSetId), 'utf8')); } catch { /* nothing approved yet */ }
   const known = new Set(Array.isArray(approved) ? approved : []);
-  const changed = all.filter((line) => !known.has(lineDigest(line)));
-  return Object.defineProperty(changed, 'unchanged_count', { value: all.length - changed.length });
+  const changed = all.filter(({ line }) => !known.has(lineDigest(line)));
+  let kinds = null;
+  try { kinds = JSON.parse(readFileSync(defaultKindsPath(root, planSetId), 'utf8')); } catch { /* reviewed before kinds existed */ }
+  return Object.defineProperty(labelDefaults(changed, kinds), 'unchanged_count', { value: all.length - changed.length });
 }
 
 function allRequirementsDefaults({ root, planSetId }) {
@@ -923,16 +958,17 @@ function allRequirementsDefaults({ root, planSetId }) {
   // A decision whose target rule was later rewritten from a real user answer is stale text, not a default.
   const userAnswered = (id) => blocks.some((block) => /answers\.json|사용자 답변|사용자 수정 지시/.test(sourceOf(block, id)));
   const out = [];
-  const push = (line) => { if (!/:\s*$/.test(line)) out.push(line); };
-  for (const row of decisionRows(requirements).filter((item) => item.judgment === '기본값')) push(`${row.biz} · ${row.axis}${row.target && row.target !== WHOLE ? ` (${row.target})` : ''}: ${text(blocks.find((b) => b.id === row.biz), fresh(row.basis))}`);
+  // A decision that is no rule is its own sentence. `keys` find its kind.
+  const push = (head, basis, block, ...keys) => { const ids = fresh(basis), shownText = NO_ID_ANY.test(basis) ? text(block, ids) : basis; if (shownText.trim()) out.push({ line: `${head}: ${shownText}`, keys: [...ids, ...keys] }); };
+  for (const row of decisionRows(requirements).filter((item) => item.judgment === '기본값')) push(`${row.biz} · ${row.axis}${row.target && row.target !== WHOLE ? ` (${row.target})` : ''}`, row.basis, blocks.find((b) => b.id === row.biz), decisionKey(row.biz, row.axis, row.target));
   const start = lines.findIndex((line) => GAP_HEADING.test(line));
   const end = lines.findIndex((line, index) => index > start && SECTION_END.test(line));
   for (const row of start < 0 ? [] : parseTables(lines.slice(start + 1, end < 0 ? lines.length : end).join('\n')).flatMap((table) => table.rows)) {
-    if (clean(row['처리']) === '기본값') push(`${clean(row.BIZ)} · ${clean(row['추측해야 하는 것'])}: ${text(blocks.find((b) => b.id === clean(row.BIZ)), fresh(clean(row['근거'])))}`);
+    if (clean(row['처리']) === '기본값') push(`${clean(row.BIZ)} · ${clean(row['추측해야 하는 것'])}`, clean(row['근거']), blocks.find((b) => b.id === clean(row.BIZ)), decisionKey(row.BIZ, row['추측해야 하는 것']));
   }
   // Hotspots of low impact decided without asking (## 5 rows sourced as the agent's interpretation).
   for (const table of parseTables(requirements).filter((item) => item.header.includes('HS') && item.header.includes('결정'))) {
-    for (const row of table.rows) if ((clean(row['출처']).includes(AGENT_SOURCE) || sourceOf(blocks.find((block) => block.id === clean(row['관련 BIZ'])), clean(row.HS)).includes(AGENT_SOURCE)) && !(clean(row['결정']).match(NO_ID) ?? []).some(userAnswered) && (!(clean(row['결정']).match(NO_ID) ?? []).length || fresh(clean(row['결정'])).length)) out.push(`${clean(row['관련 BIZ'])} · ${clean(row['질문'])}: ${clean(row['결정'])}`);
+    for (const row of table.rows) if ((clean(row['출처']).includes(AGENT_SOURCE) || sourceOf(blocks.find((block) => block.id === clean(row['관련 BIZ'])), clean(row.HS)).includes(AGENT_SOURCE)) && !(clean(row['결정']).match(NO_ID) ?? []).some(userAnswered) && (!(clean(row['결정']).match(NO_ID) ?? []).length || fresh(clean(row['결정'])).length)) out.push({ line: `${clean(row['관련 BIZ'])} · ${clean(row['질문'])}: ${clean(row['결정'])}`, keys: clean(row['결정']).match(NO_ID) ?? [] });
   }
   // Subdomain table rows whose boundary or class was not asked (source 요청 해석(에이전트 제안)).
   let contextMap = null;
@@ -941,20 +977,20 @@ function allRequirementsDefaults({ root, planSetId }) {
   for (const table of mapped.length ? [{ rows: mapped }] : parseTables(requirements).filter((item) => item.header.includes('SD') && item.header.includes('상태'))) {
     for (const row of table.rows) {
       const cells = `${Object.entries(row).filter(([name]) => /근거|출처/.test(name)).map(([, value]) => clean(value)).join(' ')} ${blocks.map((block) => sourceOf(block, clean(row.SD))).join(' ')}`;
-      if (cells.includes(AGENT_SOURCE)) out.push(`${clean(row.SD)} ${clean(row['이름'] ?? '')}: 분류 ${clean(row['분류'] ?? '')} (경계·분류를 묻지 않고 정함)`.replace(/\s+/g, ' '));
+      if (cells.includes(AGENT_SOURCE)) out.push({ line: `${clean(row.SD)} ${clean(row['이름'] ?? '')}: 분류 ${clean(row['분류'] ?? '')} (경계·분류를 묻지 않고 정함)`.replace(/\s+/g, ' ') });
     }
   }
   // Rules the agent added on its own (INV/EX recorded in section 7 as the agent's interpretation) and what 6.1 leaves out; a re-approval is not diffed here.
   for (const block of blocks) for (const id of block.definitions.keys()) {
-    if (/^(?:INV|EX)-/.test(id) && sourceOf(block, id).includes(AGENT_SOURCE) && !shown.has(id)) out.push(`에이전트가 임의로 정한 규칙: ${text(block, fresh(id))}`);
+    if (/^(?:INV|EX)-/.test(id) && sourceOf(block, id).includes(AGENT_SOURCE) && !shown.has(id)) out.push({ line: `에이전트가 임의로 정한 규칙: ${text(block, fresh(id))}`, keys: [id] });
   }
   const scope = lines.findIndex((line) => /^###[ \t]+6\.1\b/.test(line));
   const scopeEnd = lines.findIndex((line, index) => index > scope && SECTION_END.test(line));
   for (const line of scope < 0 ? [] : lines.slice(scope + 1, scopeEnd < 0 ? lines.length : scopeEnd)) {
     const excluded = /^[ \t]*[-*][ \t]+제외[ \t]*[:：][ \t]*(.*)$/.exec(line);
-    if (excluded?.[1].trim()) out.push(`이번 범위에서 뺀 것: ${excluded[1].trim()}`);
+    if (excluded?.[1].trim()) out.push({ line: `이번 범위에서 뺀 것: ${excluded[1].trim()}` });
   }
-  for (const row of scopeRows(lines)) out.push(`이번 범위에서 뺀 것: ${row.id} ${row.text}`);
+  for (const row of scopeRows(lines)) out.push({ line: `이번 범위에서 뺀 것: ${row.id} ${row.text}` });
   return out;
 }
 
@@ -1013,6 +1049,7 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
   if (detail.carried && verdict.ok) await recordCarry(root, input.execution_id, detail.carried);
   if (detail.accepted && verdict.ok) {
     try { await writeFile(sessionOutputPath(root, `runtime/executions/${input.execution_id}/gap-review-accepted.json`), JSON.stringify(detail.accepted)); } catch { /* reuse is an optimization */ }
+    if (!draftExecutionId) try { const path = defaultKindsPath(root, planSetId); mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, `${JSON.stringify(defaultKinds(detail.accepted))}\n`); } catch { /* the approval request shows the lines without their kind */ }
   }
   // ADR-016 D5: once requirements.json exists, the BIZ fields of requirements.md are its render.
   const jsonDocument = await planSetDocument(root, planSetId, 'requirements.json', draftExecutionId);

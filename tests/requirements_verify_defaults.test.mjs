@@ -28,6 +28,7 @@ const BIZ = `### BIZ-01 월별 정산 (SD-01)
 const display = (empty = ['확정', 'INV-01']) => `\n### 6.5 업무 결정 점검\n\n| BIZ | 축 | 대상 | 판정 | 근거 |\n|---|---|---|---|---|\n${ITEMS.map((item) => `| BIZ-01 | ${item} | ${resourceOf(item)} | ${item === OPEN ? empty.join(' | ') : `확정 | ${item === '실패' ? 'EX-01' : 'INV-01'}`} |`).join('\n')}\n`;
 const NONE = '\n### 6.6 빈틈 검토\n\n없음 — 검토자가 실행됐고 남은 추측이 없다\n';
 const doc = (extra = '', empty) => `# 요구사항 명세\n\n- 상태: fixed\n\n## 2. 업무\n\n${BIZ}\n## 6. 공통\n\n### 6.1 범위·비목표\n\n- 포함: 정산\n${display(empty)}${extra || NONE}`;
+const DEFAULTS = [{ id: "INV-02", kind: "follows" }];
 const ROWS = ITEMS.map((item) => ({ biz: 'BIZ-01', axis: item, target: resourceOf(item), answered: true, why: '답한다' }));
 const FUTURE = '2999-01-01T00:00:00.000Z';
 const AFP = answersFingerprint(new Map([['rf-1:1', '확정된 거래만 센다']]));
@@ -46,7 +47,7 @@ async function setup(t) {
   };
   return { root, plan, write, stops, answer, gate };
 }
-const main = { rows: ROWS, gaps: [], missing_inputs: [] };
+const main = { rows: ROWS, gaps: [], missing_inputs: [], defaults: DEFAULTS };
 const messages = (verdict) => verdict.errors.map((error) => error.message).join('\n');
 
 test('verify run is required after the latest answer and its findings must be fixed in the document', async (t) => {
@@ -80,7 +81,7 @@ test('verify run is required after the latest answer and its findings must be fi
 
 test('old reviewer records without impact count as high; low may become a 기본값', async (t) => {
   const { stops, gate } = await setup(t);
-  const open = (impact) => ({ rows: ROWS.map((row) => row.axis === OPEN ? { ...row, answered: false, ...(impact ? { impact } : {}) } : row), gaps: [], missing_inputs: [] });
+  const open = (impact) => ({ rows: ROWS.map((row) => row.axis === OPEN ? { ...row, answered: false, ...(impact ? { impact } : {}) } : row), gaps: [], missing_inputs: [], defaults: DEFAULTS });
   const asDefault = doc('', ['기본값', 'INV-02']);
   await stops({ result: open(undefined) });
   assert.equal((await gate(asDefault)).ok, false, 'no impact: high, a 기본값 does not settle it');
@@ -214,16 +215,16 @@ const chainSetup = async (t) => {
 test('a revision changing only BIZ-02 needs a review of BIZ-02 only; BIZ-01 reuses an earlier fingerprinted review', async (t) => {
   const { log, gate } = await chainSetup(t);
   const before = two();
-  await log('old-1', { result: { rows: [...ROWS, ...ROWS2], gaps: [], missing_inputs: [] }, fingerprints: requirementsFingerprints(before) });
+  await log('old-1', { result: { rows: [...ROWS, ...ROWS2], gaps: [], missing_inputs: [], defaults: DEFAULTS }, fingerprints: requirementsFingerprints(before) });
   const after = two('정산은 확정된 거래만 센다', '정산은 취소된 거래도 센다');
   const fp = requirementsFingerprints(after);
   assert.equal(fp.biz['BIZ-01'], requirementsFingerprints(before).biz['BIZ-01']);
   assert.notEqual(fp.biz['BIZ-02'], requirementsFingerprints(before).biz['BIZ-02']);
-  await log('rf-1', { result: { rows: ROWS2, gaps: [], missing_inputs: [] }, fingerprints: fp });
+  await log('rf-1', { result: { rows: ROWS2, gaps: [], missing_inputs: [], defaults: DEFAULTS }, fingerprints: fp });
   assert.equal((await gate(after)).ok, true, messages(await gate(after)));
   // (b) BIZ-01 changed too: its rows are missing from the new review and the old fingerprint no longer matches
   const both = two('정산은 확정된 거래만 센다 (수정)', '정산은 취소된 거래도 센다');
-  await log('rf-1', { result: { rows: ROWS2, gaps: [], missing_inputs: [] }, fingerprints: requirementsFingerprints(both) });
+  await log('rf-1', { result: { rows: ROWS2, gaps: [], missing_inputs: [], defaults: DEFAULTS }, fingerprints: requirementsFingerprints(both) });
   const verdict = await gate(both);
   assert.equal(verdict.ok, false);
   assert.match(messages(verdict), /BIZ-01/);
@@ -232,8 +233,8 @@ test('a revision changing only BIZ-02 needs a review of BIZ-02 only; BIZ-01 reus
 test('an earlier review without fingerprints supplies nothing: a full review is required', async (t) => {
   const { log, gate } = await chainSetup(t);
   const after = two('정산은 확정된 거래만 센다', '정산은 취소된 거래도 센다');
-  await log('old-1', { result: { rows: [...ROWS, ...ROWS2], gaps: [], missing_inputs: [] } });
-  await log('rf-1', { result: { rows: ROWS2, gaps: [], missing_inputs: [] }, fingerprints: requirementsFingerprints(after) });
+  await log('old-1', { result: { rows: [...ROWS, ...ROWS2], gaps: [], missing_inputs: [], defaults: DEFAULTS } });
+  await log('rf-1', { result: { rows: ROWS2, gaps: [], missing_inputs: [], defaults: DEFAULTS }, fingerprints: requirementsFingerprints(after) });
   const verdict = await gate(after);
   assert.equal(verdict.ok, false);
   assert.match(messages(verdict), /BIZ-01/);
@@ -252,7 +253,7 @@ test('a verify run counts only for the same answers fingerprint', async (t) => {
 test('gap-rows with an execution id writes only the changed BIZ rows', async (t) => {
   const { root, log, write } = await chainSetup(t);
   const before = two();
-  await log('old-1', { result: { rows: [...ROWS, ...ROWS2], gaps: [], missing_inputs: [] }, fingerprints: requirementsFingerprints(before) });
+  await log('old-1', { result: { rows: [...ROWS, ...ROWS2], gaps: [], missing_inputs: [], defaults: DEFAULTS }, fingerprints: requirementsFingerprints(before) });
   const after = two('정산은 확정된 거래만 센다', '정산은 취소된 거래도 센다');
   await write('draft.md', after);
   const run = (...extra) => spawnSync(process.execPath, [join(process.cwd(), '.harness/scripts/harness-requirements.mjs'), 'gap-rows', '--draft', join(root, 'draft.md'), '--out', join(root, 'rows.json'), ...extra], { encoding: 'utf8' });
@@ -270,16 +271,16 @@ test('gap-rows with an execution id writes only the changed BIZ rows', async (t)
 
 // gap-review-accepted.json: the final document's fingerprints and per-BIZ review items, written when the gate passes.
 const OPEN_ROWS = (biz) => ROWS.map((row) => ({ ...row, biz, answered: row.axis === OPEN ? false : true, impact: 'high' }));
-const acceptedFor = (text) => ({ fingerprints: requirementsFingerprints(text), biz: { 'BIZ-01': { rows: OPEN_ROWS('BIZ-01'), gaps: [], missing_inputs: [] }, 'BIZ-02': { rows: OPEN_ROWS('BIZ-02'), gaps: [], missing_inputs: [] } } });
+const acceptedFor = (text) => ({ fingerprints: requirementsFingerprints(text), biz: { 'BIZ-01': { rows: OPEN_ROWS('BIZ-01'), gaps: [], missing_inputs: [], defaults: DEFAULTS }, 'BIZ-02': { rows: OPEN_ROWS('BIZ-02'), gaps: [], missing_inputs: [], defaults: DEFAULTS } } });
 
 test('a BIZ unchanged since the accepted record is reused without per-row checks, whatever the stop-time fingerprint', async (t) => {
   const { root, log, gate, write } = await chainSetup(t);
   const before = two();
   // the reviewer's stop-time fingerprint differs from the accepted document (the worker edited it afterwards)
-  await log('old-1', { result: { rows: [...ROWS, ...ROWS2], gaps: [], missing_inputs: [] }, fingerprints: requirementsFingerprints(two('정산은 다르다')) });
+  await log('old-1', { result: { rows: [...ROWS, ...ROWS2], gaps: [], missing_inputs: [], defaults: DEFAULTS }, fingerprints: requirementsFingerprints(two('정산은 다르다')) });
   await write('.io/runtime/executions/old-1/gap-review-accepted.json', JSON.stringify(acceptedFor(before)));
   const after = two('정산은 확정된 거래만 센다', '정산은 취소된 거래도 센다');
-  await log('rf-1', { result: { rows: ROWS2, gaps: [], missing_inputs: [] }, fingerprints: requirementsFingerprints(after) });
+  await log('rf-1', { result: { rows: ROWS2, gaps: [], missing_inputs: [], defaults: DEFAULTS }, fingerprints: requirementsFingerprints(after) });
   // BIZ-01's 6.5 row is 확정 citing a question of an older chain that has no answer now: the checks are skipped for it
   const verdict = await gate(after);
   assert.equal(verdict.ok, true, messages(verdict));
@@ -290,14 +291,14 @@ test('a BIZ unchanged since the accepted record is reused without per-row checks
   assert.equal(record.biz['BIZ-02'].rows.length, ROWS2.length);
   // BIZ-01 changed: it is no longer reused
   const both = two('정산은 확정된 거래만 센다 (수정)', '정산은 취소된 거래도 센다');
-  await log('rf-1', { result: { rows: ROWS2, gaps: [], missing_inputs: [] }, fingerprints: requirementsFingerprints(both) });
+  await log('rf-1', { result: { rows: ROWS2, gaps: [], missing_inputs: [], defaults: DEFAULTS }, fingerprints: requirementsFingerprints(both) });
   assert.equal((await gate(both)).ok, false);
 });
 
 test('with nothing changed since the accepted record the chain owes no new review', async (t) => {
   const { log, gate, write } = await chainSetup(t);
   const before = two();
-  await log('old-1', { result: { rows: [...ROWS, ...ROWS2], gaps: [], missing_inputs: [] } });
+  await log('old-1', { result: { rows: [...ROWS, ...ROWS2], gaps: [], missing_inputs: [], defaults: DEFAULTS } });
   await write('.io/runtime/executions/old-1/gap-review-accepted.json', JSON.stringify(acceptedFor(before)));
   assert.equal((await gate(before)).ok, true);
   const verdict = await gate(two('정산은 확정된 거래만 센다', '정산은 취소된 거래도 센다'));
@@ -322,12 +323,12 @@ const rowsFile = async (root) => JSON.parse(await readFile(join(root, 'rows.json
 test('an unanswered review keeps only its BIZ in scope, and the answered rerun passes finish', async (t) => {
   const { root, log, gate, write } = await chainSetup(t);
   const before = two();
-  await log('old-1', { result: { rows: [...ROWS, ...ROWS2], gaps: [], missing_inputs: [] } });
+  await log('old-1', { result: { rows: [...ROWS, ...ROWS2], gaps: [], missing_inputs: [], defaults: DEFAULTS } });
   await write('.io/runtime/executions/old-1/gap-review-accepted.json', JSON.stringify(acceptedFor(before)));
   const after = two('정산은 확정된 거래만 센다', '정산은 취소된 거래도 센다');
   await write('draft.md', after);
   assert.equal(rowsCli(root, 'draft.md', '--execution-id', 'none-1', '--root', root).status, 0);
-  const unanswered = { result: { rows: ROWS2.map((row) => ({ ...row, answered: false, impact: 'high' })), gaps: [], missing_inputs: [] }, fingerprints: requirementsFingerprints(after) };
+  const unanswered = { result: { rows: ROWS2.map((row) => ({ ...row, answered: false, impact: 'high' })), gaps: [], missing_inputs: [], defaults: DEFAULTS }, fingerprints: requirementsFingerprints(after) };
   await log('rf-1', unanswered);
   assert.deepEqual(await changedBizIds({ root, executionId: 'rf-1', requirements: after }), ['BIZ-02']);
   const run = rowsCli(root, 'draft.md', '--execution-id', 'rf-1', '--root', root);
@@ -336,7 +337,7 @@ test('an unanswered review keeps only its BIZ in scope, and the answered rerun p
   assert.deepEqual([scoped.scope, scoped.changed_biz], ['changed', ['BIZ-02']]);
   assert.equal(scoped.rows.length, ROWS2.length);
   assert.equal((await gate(after)).ok, false);
-  await log('rf-1', unanswered, { result: { rows: ROWS2, gaps: [], missing_inputs: [] }, fingerprints: requirementsFingerprints(after) });
+  await log('rf-1', unanswered, { result: { rows: ROWS2, gaps: [], missing_inputs: [], defaults: DEFAULTS }, fingerprints: requirementsFingerprints(after) });
   const verdict = await gate(after);
   assert.equal(verdict.ok, true, messages(verdict));
 });
@@ -349,7 +350,7 @@ test('nothing left to review writes empty rows and needs no reviewer; a first ru
   assert.equal((await rowsFile(root)).requirements_draft_path, join(root, 'requirements.md'));
   assert.equal('requirements_review_path' in await rowsFile(root), false);
 
-  await log('rf-1', { result: { rows: [...ROWS, ...ROWS2], gaps: [], missing_inputs: [] }, fingerprints: requirementsFingerprints(two()) });
+  await log('rf-1', { result: { rows: [...ROWS, ...ROWS2], gaps: [], missing_inputs: [], defaults: DEFAULTS }, fingerprints: requirementsFingerprints(two()) });
   const again = JSON.parse(rowsCli(root, 'requirements.md', '--execution-id', 'rf-1', '--root', root).stdout);
   assert.deepEqual([again.scope, again.count, again.reviewer_needed], ['changed', 0, false]);
   const written = await rowsFile(root);
