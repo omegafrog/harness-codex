@@ -69,9 +69,9 @@ test('a resume of an analysis published without the table passes; a new or table
   await writeFile(join(root, 'docs/specs', planSetId, 'stakeholder-analysis.md'), earlier(base));
   assert.equal((await verdict({ previous_result_ref: 'runtime/executions/e1/result.json' })).ok, true, 'legacy resume');
   await writeFile(join(root, 'docs/specs', planSetId, 'stakeholder-analysis.md'), base);
-  assert.deepEqual((await verdict({})).errors.map(({ code }) => code), ['OPEN_FACTS_MISSING'], 'a new execution');
+  assert.deepEqual((await verdict({})).errors.map(({ code }) => code), ['DISCUSSION_MISSING', 'OPEN_FACTS_MISSING'], 'a new execution');
   await writeFile(join(root, 'docs/specs', planSetId, 'stakeholder-analysis.md'), doc(access));
-  assert.equal((await verdict({})).ok, true);
+  assert.deepEqual((await verdict({})).errors.map(({ code }) => code), ['DISCUSSION_MISSING']);
   await writeFile(join(root, 'docs/specs', planSetId, 'stakeholder-analysis.md'), doc(access, row('OPEN-02', '권한', '미정')));
   assert.deepEqual((await verdict({ previous_result_ref: 'runtime/executions/e1/result.json' })).errors.map(({ code }) => code), ['OPEN_FACT_UNRESOLVED']);
 });

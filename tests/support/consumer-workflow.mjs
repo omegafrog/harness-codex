@@ -14,6 +14,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { updateProject } from '../../.harness/src/installer/update.mjs';
 import { codexUserPrompt } from './codex-user-prompt.mjs';
+import { stakeholderAnalysisSkipped } from '../../.harness/src/workflow/domain-model-gate.mjs';
+import { withDiscussion } from './discussion.mjs';
 
 // Procedure records (flow, state, failures, existing, calls) the validator asks of a non-unchanged entry, all satisfied.
 const procedure = (assignment, id) => {
@@ -65,7 +67,7 @@ const STAGE_PROFILES = { 'to-ticket': 'to_ticket', 'tactical-code': 'tactical_im
 export const MODELS = { implementation: 'codex-implementation', execution: 'codex-execution', high_performance: 'codex-high', low_performance: 'codex-light' };
 // A stakeholder-analysis.md that passes the runner's check: the requester is a participant and the requested feature is
 // recorded as the requester's settled requirement, quoted from the request.
-export const stakeholderAnalysisDocument = (request, feature = request) => `# Stakeholder 분석\n\n> ${request}\n\n## 3. 참여자\n\n- 토론 생략: high 쟁점 없음\n\n| ID | 구분 | 역할 | 실행 | 선택 근거 |\n|---|---|---|---|---|\n| REQUESTER | 요청자 | 요청자 | 요청 원문 | 요청에 적은 기능은 요청자가 정한 요구사항이다 |\n| LENS-DOMAIN | 전문가 관점 | 도메인 전문가 | 실행 | 기본 관점 |\n\n### 요청 기능\n\n| 요청 기능 | 요청 문구 | 제안자 | 결정 | 출처 | 내용 질문 |\n|---|---|---|---|---|---|\n| ${feature} | "${feature}" | REQUESTER | 확정 | 요청 원문 | - |\n\n### 미확정 사실\n\n| ID | 구분 | 사실 | 바뀌는 동작 | 처리 | 근거 |\n|---|---|---|---|---|---|\n| OPEN-01 | 이용 조건 | 이용 주체와 로그인 여부 | 권한 검사 | 해당 없음 | 사용자 화면이 없는 검증용 요청이다 |\n\n- 추천 조합 시나리오: 추천 선택지를 모두 같은 상황에 적용해도 서로 모순되지 않는다.\n`;
+export const stakeholderAnalysisDocument = (request, feature = request) => `# Stakeholder 분석\n\n> ${request}\n\n## 3. 참여자\n\n| ID | 구분 | 역할 | 실행 | 선택 근거 |\n|---|---|---|---|---|\n| REQUESTER | 요청자 | 요청자 | 요청 원문 | 요청에 적은 기능은 요청자가 정한 요구사항이다 |\n| LENS-DOMAIN | 전문가 관점 | 도메인 전문가 | 실행 | 기본 관점 |\n\n### 요청 기능\n\n| 요청 기능 | 요청 문구 | 제안자 | 결정 | 출처 | 내용 질문 |\n|---|---|---|---|---|---|\n| ${feature} | "${feature}" | REQUESTER | 확정 | 요청 원문 | - |\n\n### 미확정 사실\n\n| ID | 구분 | 사실 | 바뀌는 동작 | 처리 | 근거 |\n|---|---|---|---|---|---|\n| OPEN-01 | 이용 조건 | 이용 주체와 로그인 여부 | 권한 검사 | 해당 없음 | 사용자 화면이 없는 검증용 요청이다 |\n\n- 추천 조합 시나리오: 추천 선택지를 모두 같은 상황에 적용해도 서로 모순되지 않는다.\n`;
 export const gitIn = (root) => (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' });
 
 // The same consumer with Claude Code as the agent provider and orchestrator (models opus/sonnet), for the hook-driven stage path.
@@ -169,7 +171,8 @@ export async function consumerWorkflow(t, request, { provider = 'codex' } = {}) 
     const target = sole && done ? worktrees[sole] : workspace;
     for (const [path, content] of Object.entries(files)) {
       await mkdir(join(target, path, '..'), { recursive: true });
-      await writeFile(join(target, path), content);
+      const discussed = path.endsWith('/stakeholder-analysis.md') && !stakeholderAnalysisSkipped(content);
+      await writeFile(join(target, path), discussed ? withDiscussion(join(workspace, '.io'), path.split('/').at(-2), content) : content);
     }
     if (target !== workspace && Object.keys(files).length) {
       const integrated = spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness-ticket-integrate.mjs'), '--root', workspace, '--worktree', target], { cwd: workspace, encoding: 'utf8' });

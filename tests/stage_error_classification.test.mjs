@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { consumerWorkflow, stakeholderAnalysisDocument } from './support/consumer-workflow.mjs';
+import { withDiscussion } from './support/discussion.mjs';
 import { explainError } from '../.harness/src/workflow/stage-cli.mjs';
 
 const write = async (path, value) => {
@@ -48,7 +49,7 @@ test('a direct write to a document another stage owns is a gate rejection to the
   const stage = flow.specDirectory + '/stakeholder-analysis.md';
   const foreign = `docs/implementation/${flow.planSetId}/technology.md`;
   const run = (action, args = []) => spawnSync(process.execPath, [join(flow.workspace, '.harness/scripts/harness-native-stage.mjs'), action, ...base, ...args], { cwd: flow.workspace, encoding: 'utf8' });
-  await write(join(flow.workspace, stage), stakeholderAnalysisDocument(flow.request));
+  await write(join(flow.workspace, stage), withDiscussion(join(flow.workspace, '.io'), flow.planSetId, stakeholderAnalysisDocument(flow.request)));
   await write(join(flow.workspace, foreign), '# technology\n');
   await flow.submitStage({ stage: 'discover', started }, { artifacts: [{ path: stage, kind: 'stakeholder_analysis' }] });
   const rejected = run('finish');

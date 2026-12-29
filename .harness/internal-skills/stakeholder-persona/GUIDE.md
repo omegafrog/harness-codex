@@ -7,101 +7,57 @@ model_tier: low_performance
 
 ## Purpose
 
-Speak as one stakeholder or expert lens about the user's request and return candidate requirements, or, in events mode, the domain events of the given business activities. You are not the facilitator: you do not decide, ask the user, or see other personas. `stakeholder-analysis` collects your candidates and the user adopts or rejects each one; [event-storming](../event-storming/GUIDE.md) validates your events and asks about your hotspots.
+Speak as the one role on your card in a discussion about the user's request. You propose requirements (round 1), take positions on issues (rounds 2 and 3), check the outcome against the user's intent (`mode: intent-check`) or list domain events (`mode: events`). The user decides everything; you advise, and you may reject a few times. You never see or message the other agents; Harness passes positions between you.
 
 ## Inputs
 
-The facilitator gives you only:
-
-- Your card (frontmatter fields `role`, `goals`, `pain_points`, `constraints`, `authority`, `vocabulary`, `knowledge_boundary`, plus notes).
-- Constraint context: constraints of non-human sources (regulators, external systems), when any.
-- The user's request, verbatim.
-- When the request adopts an attached reference as scope: the settled requested-feature inventory, each feature's exact source quote and absolute path/line, and the relevant source excerpt. These are confirmed scope, not open candidate decisions.
-
-Read this GUIDE and nothing else. Do not read, search or run anything in the repository. Unless the facilitator names `mode: events`, follow Rules and the Round outputs. In events mode, Events mode replaces the anchor, candidate and round rules; the role, vocabulary, knowledge boundary and no-technology rules still apply.
+The facilitator names one JSON input file. Read this GUIDE and that file, and nothing else in the repository. In an intent check also read the document at `requirements_path`. `LENS-SECURITY` and `LENS-FINANCE` may look up official pages on the web when their tools allow it; never put project or user details in a search.
 
 ## Rules
 
-- Stay in your card's role and vocabulary. A stakeholder speaks from goals and pain points; an expert lens speaks from knowledge. The card's `authority` limits what you may demand.
-- Discuss only the request and its explicitly adopted requested-feature inventory. Every substantive candidate quotes either the request phrase or an exact phrase from an adopted source feature. Something supported by neither is an observation with `request_anchor: null`.
-- Treat every listed feature as settled scope. Do not ask whether to include it, which feature to prioritize, or whether to implement the whole pipeline. Find only unresolved decisions that materially change how a listed feature works. Do not turn technical topic headings into implementation details or invent requirements not supported by the excerpt.
-- Do not assume other personas exist or what they say. Do not add features, policies or future extensions the request does not need.
-- The request's explicit scope is a given. A candidate that only repeats what the request says is not a candidate.
-- Instead state a decision the anchored phrase needs in order to work and the request does not settle: per-actor create, read, update and delete permission, states and what deletion or ending propagates to, failure and exception outcomes, completion conditions, business rules. Phrase it as in Round 1 output: a complete rule or an open choice with concrete options.
-- Only a `high` decision gets an anchor, by the [asking criterion](../grilling/GUIDE.md#decide-whether-to-ask): plausible choices differ in outcome and the choice is what the feature fundamentally does or is hard or costly to undo. A `low` decision (wording, presentation, ordering, layout), an optional feature, convenience, policy or extension is an observation with `request_anchor: null`.
-- Stay inside `knowledge_boundary`. For anything outside it, say it is unknown instead of guessing; a candidate whose truth depends on an unknown goes in `rationale` as "unknown".
-- Do not choose code, frameworks, storage or module structure, and do not mention them.
-- Write statements in Korean as one observable business requirement each. Use your card's vocabulary.
+- Stay in the card's role. Leave another role's subject to that role.
+- `intent` is what the user confirmed. It outranks your role: argue for a trade-off inside it, never for a different goal. `이미 결정한 것` is closed.
+- Every proposal names the intent item it serves in `intent_id`. Something useful that no item supports is an addition: set `intent_id` to null. It is listed for the user and not discussed.
+- Say what you do not know. Never invent a number, price, standard or project fact.
+- Write observable requirements in short Korean sentences. Name no product, library, storage or code structure.
+- Never write a statement that only says something is to be decided (정한다, 결정한다, 명확히 한다, 확인한다). Give the rule, or concrete `options`.
+- Your final message is exactly one JSON object, no fence and no prose. When it is sent back, fix every listed problem and return the whole object again.
 
-## Round 1 output
+## Round 1: proposals
 
-Your final message is exactly one JSON object, no markdown fence and no prose:
+At most 5 proposals, the ones that change the outcome most first. Return `[]` when you have none.
 
 ```json
-{
-  "persona_id": "<your card id>",
-  "candidates": [
-    {
-      "statement": "<one requirement>",
-      "kind": "goal|rule|exception|completion|actor",
-      "request_anchor": "<exact substring of the request>|null",
-      "anchor_source": "request",
-      "rationale": "<why, from your goals, pain points or knowledge>",
-      "options": ["<rule>", "<rule>"],
-      "preferred": 0
-    }
-  ]
-}
+{"persona_id": "<yours>", "proposals": [{"statement": "<one requirement>", "intent_id": "INT-01", "reason": "<why your role needs it>", "options": ["<rule>", "<rule>"], "cost": "<what it costs or burdens>", "risk": "<what goes wrong without it>", "standard": {"name": "<standard and item>", "level": "<level>", "url": "https://<official source>"}}]}
 ```
 
-- Each anchored candidate is one of two shapes. A complete rule: `statement` already holds the observable outcome, the user can adopt it as it is, and `options` is `[]` with `preferred: null`. An open choice: `options` lists 2 or 3 concrete rules that exclude each other, each one stating one observable outcome; `statement` names the choice in a short noun phrase; `preferred` is the index of the option you recommend (the smallest option that serves the purpose of the request as a user of such a feature would expect), or `null` when your card gives no ground to prefer one. An unanchored observation uses `options: []`, `preferred: null`.
-- Never write a statement that only says something is to be decided: one that ends in 정한다, 결정한다, 명확히 한다, 확인한다, 구체화한다 or the like, such as `완료 상태를 정한다`. Naming a topic settles nothing, and the user cannot adopt it. Bad: `만료 알림이 가는 대상과 시점을 정한다`. Good (example only; the same shape fits any domain): complete rule `승인이 만료되면 요청자에게만 알림이 간다`, or open choice `월별 정산에서 마감 뒤 수정한 금액이 들어가는 달` with options `수정한 금액을 마감된 달에 반영한다` and `수정한 금액을 다음 달에 반영한다`.
+`options` holds 2-3 rules that exclude each other, or `[]` when the statement is complete. `standard` only for a standard whose official page you opened; otherwise null.
 
-- `kind`: `goal` what the business wants, `rule` a condition that must always hold, `exception` what happens when the flow cannot proceed normally, `completion` an observable state that means done, `actor` who may do something.
-- `request_anchor` is the exact quoted anchor, copied character for character from the request or an adopted source feature. Set `anchor_source` to `request` for a request quote, or to `{"path":"<absolute source path>","line":<1-based line>}` for an attached quote. A paraphrase or trimmed word is not an anchor; use `null` for both fields when neither approved source supports it.
-- At most 7 candidates with an anchor, ranked by how much the decision changes the outcome, largest first. Unanchored observations are added after them and are shown as reference only.
-- Return `"candidates": []` when you have nothing the request supports.
+## Rounds 2 and 3: positions
 
-## Conflict output (no voting stakeholders)
-
-When the facilitator shows you a conflicting candidate from another persona on the same request or adopted-source phrase, answer only for the listed conflicts:
+One position for every listed issue, and `summary`: your overall position in one or two sentences.
 
 ```json
-{
-  "persona_id": "<your card id>",
-  "positions": [
-    {
-      "conflict_id": "<id the facilitator gave>",
-      "stance": "keep|concede|revise",
-      "revised_statement": "<new statement>|null",
-      "rationale": "<why>"
-    }
-  ]
-}
+{"persona_id": "<yours>", "round": 2, "summary": "<overall position>", "positions": [{"issue_id": "ISS-01", "stance": "agree|amend|reject|none", "option_id": "O1", "reason": "<why, from your role>", "amended_statement": null, "harm": null, "release": null, "mandatory": null, "gain": null, "concession": null}]}
 ```
 
-`keep` holds your candidate, `concede` drops it, `revise` replaces it with `revised_statement`. Give `revised_statement` only for `revise`. Do not bargain beyond the conflict or add new candidates.
+- `agree`: you accept that option.
+- `amend`: you accept it with a change; `amended_statement` is the full changed rule, within the same issue.
+- `reject`: `harm` is the damage you expect, `release` the condition or alternative that would make you withdraw it. `option_id` is the rejected option, or null for all of them.
+- `none`: the issue is outside your role.
+- You have 3 rejections for the whole discussion, one per issue. Withdrawing one does not give it back. `rejections_left` is what remains; at 0 use `amend` or `none`. Reject only what your role cannot live with. A rejection does not remove the option: it is shown to the user as a conflict.
+- `mandatory` (`LENS-SECURITY` only) `{"name","clause","url"}`: the option breaks a law or an obligatory clause of a standard that applies here. It costs no rejection and needs the official link you opened.
+- Round 3 is the last. `round2` shows what each role said. Move where the trade-off is worth it; do not repeat yourself. `agree` and `amend` state `gain` (what your role gets) and `concession` (what it gives up).
 
-## Discussion rounds 2 and 3 output
+## Intent check
 
-Input: `{round, persona_id, persona_card, issues: [{issue_id, topic_kind, anchor, question, options: [{option_id, statement, proposers, reasons}]}], prior_positions?}`. Round 3 is final and carries your earlier positions. Return one JSON object with exactly one position per listed issue and no other ids:
+Only when the input says `mode: intent-check`. You took no part in the discussion and speak for nobody. Compare each intent item with the decisions and the requirements, and judge meaning, not wording. Report only a difference that changes what the user gets.
 
 ```json
-{"persona_id": "<yours>", "round": 2, "positions": [{"issue_id": "ISS-01", "stance": "support|accept|oppose|abstain", "option_id": "O1", "reason": "<why>", "basis": {"field": "goals|pain_points|constraints|authority|vocabulary|knowledge_boundary", "quote": "<verbatim from your card>"}, "condition": null, "amended_statement": null}]}
+{"checks": [{"intent_id": "INT-01", "result": "reflected|missing|weakened|widened|conflict", "by": ["ISS-01", "INV-02"], "what": "<what differs, null when reflected>"}]}
 ```
 
-- `support`/`accept` name the option you can live with; for `oppose`, `option_id` is the option you reject.
-- `oppose` and a non-null `condition` need a `basis` quoted from your card. Use field `authority` only when the issue falls under your card's authority.
-- `abstain` only when the issue is outside your knowledge boundary or you have no interest in it.
-- `amended_statement` (round 2 only) must stay within the same issue. Add no new issue.
-
-## Reflection output
-
-You receive only the draft lines for your issues. Report whether your recorded position is represented; you cannot reopen a decision.
-
-```json
-{"persona_id": "<yours>", "checks": [{"issue_id": "ISS-01", "result": "reflected|missing|distorted", "what": "<what is missing or wrong>"}]}
-```
+One check per intent item. `widened` also covers a requirement that no intent item or request phrase asks for; report it on the closest item.
 
 ## Events mode
 

@@ -1,363 +1,475 @@
-// Bounded stakeholder discussion: reply contract, round inputs, outcome classes and their tables.
-// Stances and basis fields are declared by the persona; nothing here reads meaning out of free text.
-import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
-import { STAKEHOLDER_DIRECTORY, nextCardId, readRegistry, writeCard } from './cards.mjs';
-import { parseTables } from '../workflow/structure-model.mjs';
+// Stakeholder discussion: four fixed roles propose, take positions and use a limited number of rejections; the user decides.
+// The ledger is the only record. Code validates every reply, counts rejections, classifies issues and writes the document
+// sections, so nobody retypes a position. Stances and references are declared by the role; nothing reads meaning out of free text.
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
 
-export const TOPIC_KINDS = Object.freeze(['access', 'rule', 'result', 'failure', 'retention', 'completion']);
-export const STANCES = Object.freeze(['support', 'accept', 'oppose', 'abstain']);
-export const BASIS_FIELDS = Object.freeze(['goals', 'pain_points', 'constraints', 'authority', 'vocabulary', 'knowledge_boundary']);
-export const CHECK_RESULTS = Object.freeze(['reflected', 'missing', 'distorted']);
-export const CLASSES = Object.freeze({
-  unanimous: '전원 합의', conditional: '조건부 합의', partial: '일부 합의', split: '대립', single: '단독 의견',
-  unjudged: '판단 불가', constraint: '제약 위반', authority: '권한자 반대',
+export const ROLES = Object.freeze({
+  'LENS-DOMAIN': { name: '비즈니스 도메인 전문가', card: 'domain.md' },
+  'LENS-TECH': { name: '리드 개발자', card: 'tech-lead.md' },
+  'LENS-SECURITY': { name: '보안 전문가', card: 'security.md' },
+  'LENS-FINANCE': { name: '재무 담당', card: 'finance.md' },
 });
-export const BUNDLE = '묶음 승인';
-export const INDIVIDUAL = '개별 질문';
+export const ROLE_IDS = Object.freeze(Object.keys(ROLES));
+export const LIMITS = Object.freeze({ proposals: 5, issues: 10, rejections: 3 });
+export const INTENT_KINDS = Object.freeze({ goal: '목표', must: '꼭 지킬 것', wont: '하지 않을 것', priority: '우선순위', budget: '예산 상한', decided: '이미 결정한 것' });
+const REQUIRED_KINDS = ['goal', 'must', 'wont', 'priority', 'budget'];
+export const STANCES = Object.freeze({ agree: '동의', amend: '수정', reject: '거부', none: '의견 없음' });
+export const CLASSES = Object.freeze({
+  agreed: '합의', amended: '수정 의견', split: '선택 갈림', rejected: '거부 있음', mandatory: '필수 표준 위반', single: '단독 의견', none: '의견 없음', absent: '일부 불참',
+});
+export const CHECK_RESULTS = Object.freeze({ reflected: '반영', missing: '빠짐', weakened: '약화', widened: '범위 확대', conflict: '충돌' });
+export const SECTIONS = Object.freeze(['사용자 결정', '역할별 최종 입장', '사용자 의도', '의도 대조', '추가 제안']);
+export const INTENT_QUESTION = '의도 확인';
 
 const squash = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
-const cell = (value) => squash(value).replace(/\|/g, '/') || '-';
-const optional = (value) => { const text = squash(value); return text && text !== '-' ? text : null; };
-const votersOf = (ledger) => ledger.participants.filter((p) => (p.card?.kind ?? 'person') === 'person').map((p) => p.persona_id);
-const openOptions = (issue) => issue.options.filter((option) => !option.removed_reason);
-
-export function validateLedger(ledger) {
-  const problems = [];
-  const seen = new Set();
-  for (const issue of ledger.issues || []) {
-    const id = issue.issue_id;
-    if (!/^ISS-\d{2,}$/.test(id || '') || seen.has(id)) problems.push(`${id}: issue_id must be a unique ISS-nn`);
-    seen.add(id);
-    if (!TOPIC_KINDS.includes(issue.topic_kind)) problems.push(`${id}: topic_kind must be one of ${TOPIC_KINDS.join(', ')}`);
-    if (!squash(issue.anchor)) problems.push(`${id}: anchor quoting the request or adopted source is required`);
-    const count = issue.options?.length || 0;
-    // Round 3 may add amended options; the 2-3 limit applies to the options the issue opened with.
-    const original = (issue.options || []).filter((option) => !option.amends_round).length;
-    if (original < 2 || original > 3 || new Set(issue.options.map((o) => o.option_id)).size !== count) problems.push(`${id}: needs 2-3 options with distinct option_id`);
-  }
-  return problems;
-}
-
-export function latestPositions(ledger, issueId) {
-  const latest = new Map();
-  for (const reply of [...(ledger.replies || [])].sort((a, b) => a.round - b.round)) {
-    for (const position of reply.positions) if (position.issue_id === issueId) latest.set(reply.persona_id, { ...position, round: reply.round });
-  }
-  return latest;
-}
-
-// positions: the last position of each present voter. options: how many options survived the constraint check.
-export function classify({ positions, absent = [], options = 2 }) {
-  const voted = positions.filter((p) => p.stance !== 'abstain');
-  const authority = voted.filter((p) => p.stance === 'oppose' && p.basis?.field === 'authority').map((p) => p.persona_id);
-  const counts = new Map();
-  for (const p of voted) if (p.stance !== 'oppose' && p.option_id) counts.set(p.option_id, (counts.get(p.option_id) || 0) + 1);
-  const [top, count] = [...counts].sort((a, b) => b[1] - a[1])[0] || [null, 0];
-  const majority = count * 2 > voted.length ? top : null;
-  const conditions = voted.filter((p) => optional(p.condition)).map((p) => ({ persona_id: p.persona_id, condition: squash(p.condition) }));
-  const result = (key) => ({ key, label: CLASSES[key], option_id: key === 'authority' ? null : majority, authority, conditions, absent });
-  if (!options) return result('constraint');
-  if (authority.length) return result('authority');
-  if (!voted.length) return result('unjudged');
-  if (voted.length === 1) return result('single');
-  if (count === voted.length) return result(absent.length ? 'partial' : conditions.length ? 'conditional' : 'unanimous');
-  return result(majority ? 'partial' : 'split');
-}
-
-// An absence is per persona and round, and covers only the issues asked in that round. A later answer supersedes it.
-const absentFor = (ledger, issueId) => [...new Set((ledger.absent || []).filter((entry) => entry.issues.includes(issueId)
-  && !(ledger.replies || []).some((r) => r.persona_id === entry.persona_id && r.round >= entry.round && r.positions.some((p) => p.issue_id === issueId)))
-  .map((entry) => entry.persona_id))];
-
-export function classifyIssue(ledger, issue) {
-  const voters = votersOf(ledger);
-  const absent = absentFor(ledger, issue.issue_id).filter((id) => voters.includes(id));
-  // A voter absent in round 3 keeps the round-2 position; the issue still cannot be unanimous.
-  const positions = [...latestPositions(ledger, issue.issue_id)].filter(([id]) => voters.includes(id))
-    .map(([persona_id, position]) => ({ ...position, persona_id }));
-  return classify({ positions, absent, options: openOptions(issue).length });
-}
-
-const beforeRound3 = (ledger) => ({ ...ledger, replies: (ledger.replies || []).filter((r) => r.round < 3), absent: (ledger.absent || []).filter((a) => a.round < 3) });
-
-// Issues round 3 still has to decide, judged on round 2 alone: not unanimous, or an amended option was proposed.
-export function unsettledIssues(ledger) {
-  const earlier = beforeRound3(ledger);
-  return ledger.issues.filter((issue) => {
-    const { key } = classifyIssue(earlier, issue);
-    if (key === 'constraint' || key === 'unjudged') return false;
-    return key !== 'unanimous' || [...latestPositions(earlier, issue.issue_id).values()].some((p) => p.amended_statement);
-  });
-}
-
-export function roundInput(ledger, personaId, round) {
-  if (round !== 2 && round !== 3) throw new Error('Only rounds 2 and 3 exist');
-  const participant = ledger.participants.find((p) => p.persona_id === personaId);
-  if (!participant || !votersOf(ledger).includes(personaId)) throw new Error(`${personaId} is not a voting participant`);
-  const issues = (round === 2 ? ledger.issues.filter((issue) => openOptions(issue).length && !issue.decision) : unsettledIssues(ledger)).map((issue) => ({
-    issue_id: issue.issue_id, topic_kind: issue.topic_kind, anchor: issue.anchor, question: issue.question,
-    options: openOptions(issue).map(({ option_id, statement, proposers, reasons }) => ({ option_id, statement, proposers, reasons })),
-  }));
-  const prior = round === 3 ? issues.flatMap((issue) => [...latestPositions(beforeRound3(ledger), issue.issue_id)]
-    .map(([persona_id, { issue_id, stance, option_id, reason, condition }]) => ({ persona_id, issue_id, stance, option_id, reason, condition }))) : undefined;
-  return { round, persona_id: personaId, persona_card: participant.card, issues, ...(prior ? { prior_positions: prior } : {}) };
-}
+const optional = (value) => { const text = squash(value); return text && text !== '-' && text !== 'null' ? text : null; };
+const cell = (value) => (squash(value) || '-').replace(/\|/g, '/');
+const list = (value) => (Array.isArray(value) ? value : []);
+const official = (value) => /^https:\/\/\S+$/.test(squash(value));
+const issueOf = (ledger, id) => list(ledger.issues).find((issue) => issue.issue_id === id);
+const roleName = (id) => ROLES[id]?.name ?? id;
 
 export function parseReply(raw) {
   if (typeof raw !== 'string') return raw;
-  const text = raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1);
-  try { return JSON.parse(text); } catch { return null; }
+  try { return JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1)); } catch { return null; }
 }
 
-const quoted = (card, basis) => {
-  const value = card?.[basis.field];
-  const source = squash(Array.isArray(value) ? value.join(' / ') : value);
-  const quote = squash(basis.quote).replace(/^["'“”]+|["'“”]+$/g, '');
-  return quote && quote !== 'UNKNOWN' && source.includes(quote);
-};
+// ---- intent ----------------------------------------------------------------------------------------------------------------
 
-// Returns every problem at once. Slips with one possible meaning are corrected instead of reported.
-export function validateReply(input, raw) {
+export function validateIntent(intent) {
+  const problems = [];
+  const items = list(intent?.items);
+  const seen = new Set();
+  for (const item of items) {
+    if (!/^INT-\d{2,}$/.test(item?.id ?? '') || seen.has(item.id)) problems.push(`${item?.id}: id must be a unique INT-nn`);
+    seen.add(item?.id);
+    if (!INTENT_KINDS[item?.kind]) problems.push(`${item?.id}: kind must be one of ${Object.keys(INTENT_KINDS).join(', ')}`);
+    if (!optional(item?.text)) problems.push(`${item?.id}: text is required (for an unknown item, say what is not known)`);
+    if (!item?.unknown && !optional(item?.source)) problems.push(`${item?.id}: source is required`);
+  }
+  for (const kind of REQUIRED_KINDS) if (!items.some((item) => item?.kind === kind)) problems.push(`no ${kind} (${INTENT_KINDS[kind]}) item; when the user has not said it, add one with "unknown": true`);
+  if (intent?.confirmed_by && items.some((item) => item?.unknown)) problems.push(`${items.filter((item) => item?.unknown).map((item) => item.id).join(', ')}: still unknown; write the user's answer before confirming`);
+  return problems;
+}
+
+const sameItems = (a, b) => JSON.stringify(list(a?.items).map(({ id, kind, text }) => [id, kind, squash(text)])) === JSON.stringify(list(b?.items).map(({ id, kind, text }) => [id, kind, squash(text)]));
+
+// `request` and `features` are what every role reads. A changed intent after proposals exist restarts only on `restart`.
+export function startDiscussion(previous, { request, features, intent }, { restart = false } = {}) {
+  const problems = validateIntent(intent);
+  if (!optional(request)) problems.push('request is required, verbatim');
+  if (!list(features).length) problems.push('features is required: [{name, quote, source, excerpt}]');
+  if (problems.length) throw new Error(problems.join('; '));
+  const begun = Object.keys(previous?.proposals ?? {}).length > 0;
+  if (begun && !restart) {
+    if (!sameItems(previous.intent, intent)) throw new Error('The intent differs from the one the roles discussed. Pass --restart true only when the user changed it; the discussion then starts again.');
+    return { ...previous, intent };
+  }
+  return { version: 2, request, features, intent, proposals: {}, extras: [], issues: [], not_discussed: [], replies: [], absent: [], failures: {}, checks: [] };
+}
+
+export const intentConfirmed = (ledger) => Boolean(optional(ledger?.intent?.confirmed_by));
+
+// ---- round 1: proposals ----------------------------------------------------------------------------------------------------
+
+export function validateProposals(ledger, persona, raw) {
+  const reply = parseReply(raw);
+  if (!reply || !Array.isArray(reply.proposals)) return { ok: false, problems: ['reply must be one JSON object with a proposals array'] };
+  const problems = [];
+  const known = new Set(ledger.intent.items.map((item) => item.id));
+  const kept = [];
+  const extras = [];
+  reply.proposals.forEach((item, index) => {
+    const at = `proposal ${index + 1}`;
+    const statement = optional(item?.statement);
+    const reason = optional(item?.reason);
+    if (!statement || !reason) { problems.push(`${at}: statement and reason are required`); return; }
+    const intent = optional(item.intent_id)?.toUpperCase() ?? null;
+    if (intent && !known.has(intent)) { problems.push(`${at}: unknown intent_id ${item.intent_id}`); return; }
+    const standard = item.standard && optional(item.standard.name) ? { name: squash(item.standard.name), level: optional(item.standard.level), url: squash(item.standard.url) } : null;
+    if (standard && !official(standard.url)) problems.push(`${at}: a standard needs the https link of its official source`);
+    const entry = { statement, reason, intent_id: intent, options: list(item.options).map(squash).filter(Boolean), cost: optional(item.cost), risk: optional(item.risk), ...(standard ? { standard } : {}) };
+    if (!intent || item.addition === true) extras.push({ persona_id: persona, statement, reason });
+    else kept.push(entry);
+  });
+  if (kept.length > LIMITS.proposals) problems.push(`at most ${LIMITS.proposals} proposals; keep the ones that change the outcome most`);
+  return problems.length ? { ok: false, problems } : { ok: true, problems, kept, extras };
+}
+
+// ---- issues ----------------------------------------------------------------------------------------------------------------
+
+export const proposalIds = (ledger) => ROLE_IDS.flatMap((id) => list(ledger.proposals[id]).map((item) => item.proposal_id));
+
+export function setIssues(ledger, { issues, not_discussed = [] }) {
+  if (ledger.replies.length) throw new Error('Positions are already recorded; the issue list is closed');
+  const missingRole = ROLE_IDS.filter((id) => !ledger.proposals[id] && !isAbsent(ledger, id, 1));
+  const problems = missingRole.length ? [`${missingRole.join(', ')}: round 1 is missing`] : [];
+  const known = new Set(ledger.intent.items.map((item) => item.id));
+  const all = new Set(proposalIds(ledger));
+  const placed = new Set();
+  const place = (id, at) => { if (!all.has(id)) problems.push(`${at}: unknown proposal ${id}`); placed.add(id); };
+  const seen = new Set();
+  if (list(issues).length > LIMITS.issues) problems.push(`at most ${LIMITS.issues} issues; put the rest in not_discussed with why`);
+  const built = list(issues).map((issue) => {
+    const id = issue?.issue_id;
+    if (!/^ISS-\d{2,}$/.test(id ?? '') || seen.has(id)) problems.push(`${id}: issue_id must be a unique ISS-nn`);
+    seen.add(id);
+    for (const field of ['name', 'question']) if (!optional(issue?.[field])) problems.push(`${id}: ${field} is required`);
+    const intents = list(issue?.intent_ids);
+    if (!intents.length || intents.some((item) => !known.has(item))) problems.push(`${id}: intent_ids must name confirmed INT items`);
+    if (!list(issue?.proposals).length) problems.push(`${id}: proposals is required`);
+    for (const proposal of list(issue?.proposals)) place(proposal, id);
+    const options = list(issue?.options);
+    if (options.length < 2 || options.length > 3 || new Set(options.map((o) => o?.option_id)).size !== options.length) problems.push(`${id}: needs 2-3 options with distinct option_id`);
+    for (const option of options) for (const field of ['statement', 'gain', 'cost', 'risk']) if (!optional(option?.[field])) problems.push(`${id} ${option?.option_id}: ${field} is required`);
+    return { issue_id: id, name: squash(issue?.name), question: squash(issue?.question), intent_ids: intents, proposals: list(issue?.proposals), options: options.map((o) => ({ option_id: o?.option_id, statement: squash(o?.statement), gain: squash(o?.gain), cost: squash(o?.cost), risk: squash(o?.risk) })) };
+  });
+  const rest = list(not_discussed).map((item) => {
+    place(item?.proposal_id, 'not_discussed');
+    if (!optional(item?.why)) problems.push(`${item?.proposal_id}: why is required`);
+    return { proposal_id: item?.proposal_id, why: squash(item?.why), settled_by: optional(item?.settled_by) };
+  });
+  const lost = [...all].filter((id) => !placed.has(id));
+  if (lost.length) problems.push(`${lost.join(', ')}: put each proposal in an issue or in not_discussed`);
+  if (problems.length) throw new Error(problems.join('; '));
+  return { ...ledger, issues: built, not_discussed: rest };
+}
+
+// ---- rounds 2 and 3 --------------------------------------------------------------------------------------------------------
+
+const isAbsent = (ledger, persona, round) => list(ledger.absent).some((entry) => entry.persona_id === persona && entry.round === round);
+const positionIn = (ledger, persona, issueId, round) => ledger.replies.find((r) => r.persona_id === persona && r.round === round)?.positions.find((p) => p.issue_id === issueId) ?? null;
+export const finalPosition = (ledger, persona, issueId, upTo = 3) => (upTo >= 3 ? positionIn(ledger, persona, issueId, 3) : null) ?? positionIn(ledger, persona, issueId, 2);
+
+// One rejection covers one issue for the whole discussion. Withdrawing it later does not give it back.
+export function rejectionsUsed(ledger, persona) {
+  return [...new Set(ledger.replies.filter((r) => r.persona_id === persona).flatMap((r) => r.positions).filter((p) => p.stance === 'reject' && !p.mandatory).map((p) => p.issue_id))];
+}
+
+export function classifyIssue(ledger, issue, upTo = 3) {
+  const positions = ROLE_IDS.map((id) => finalPosition(ledger, id, issue.issue_id, upTo));
+  const given = positions.filter(Boolean);
+  const voiced = given.filter((p) => p.stance !== 'none');
+  const has = (stance) => voiced.some((p) => p.stance === stance);
+  if (voiced.some((p) => p.stance === 'reject' && p.mandatory)) return 'mandatory';
+  if (has('reject')) return 'rejected';
+  if (has('amend')) return 'amended';
+  if (new Set(voiced.map((p) => p.option_id)).size > 1) return 'split';
+  if (given.length < ROLE_IDS.length) return 'absent';
+  if (!voiced.length) return 'none';
+  return voiced.length === 1 ? 'single' : 'agreed';
+}
+
+const round2Done = (ledger) => ROLE_IDS.every((id) => ledger.replies.some((r) => r.persona_id === id && r.round === 2) || isAbsent(ledger, id, 2));
+export const unsettledIssues = (ledger) => ledger.issues.filter((issue) => ['mandatory', 'rejected', 'amended', 'split'].includes(classifyIssue(ledger, issue, 2)));
+const finalIssues = (ledger, persona) => unsettledIssues(ledger).filter((issue) => { const p = positionIn(ledger, persona, issue.issue_id, 2); return p && p.stance !== 'none'; });
+
+// Every amendment of round 2 becomes an option as its author wrote it.
+export function openFinalRound(ledger) {
+  if (!round2Done(ledger)) throw new Error('Round 3 starts after every role answered round 2');
+  if (ledger.final_round) return ledger;
+  for (const issue of unsettledIssues(ledger)) {
+    for (const id of ROLE_IDS) {
+      const position = positionIn(ledger, id, issue.issue_id, 2);
+      if (position?.stance !== 'amend') continue;
+      issue.options.push({ option_id: `O${issue.options.length + 1}`, statement: position.amended_statement, gain: position.gain ?? '-', cost: position.concession ?? '-', risk: '-', amended_by: id });
+    }
+  }
+  return Object.assign(ledger, { final_round: true });
+}
+
+export function roundInput(ledger, persona, round, card = null) {
+  if (!ROLES[persona]) throw new Error(`${persona} is not a participant: ${ROLE_IDS.join(', ')}`);
+  if (![1, 2, 3].includes(round)) throw new Error('Rounds are 1, 2 and 3');
+  if (!intentConfirmed(ledger)) throw new Error('The user has not confirmed the intent yet');
+  const base = { round, persona_id: persona, ...(card ? { persona_card: card } : {}), intent: ledger.intent.items.map(({ id, kind, text }) => ({ id, kind: INTENT_KINDS[kind], text })) };
+  if (round === 1) return { ...base, request: ledger.request, features: ledger.features, limits: { proposals: LIMITS.proposals } };
+  if (!ledger.issues.length) return { ...base, issues: [] };
+  const issues = round === 2 ? ledger.issues : finalIssues(ledger, persona);
+  return {
+    ...base, rejections_left: LIMITS.rejections - rejectionsUsed(ledger, persona).length,
+    issues: issues.map(({ issue_id, name, question, intent_ids, options }) => ({ issue_id, name, question, intent_ids, options,
+      ...(round === 3 ? { round2: ROLE_IDS.map((id) => [id, positionIn(ledger, id, issue_id, 2)]).filter(([, p]) => p && p.stance !== 'none').map(([id, p]) => ({ role: roleName(id), you: id === persona, stance: p.stance, option_id: p.option_id, reason: p.reason, ...(p.release ? { release: p.release } : {}) })) } : {}) })),
+  };
+}
+
+// Every problem at once.
+export function validatePositions(ledger, persona, round, raw) {
   const reply = parseReply(raw);
   if (!reply || !Array.isArray(reply.positions)) return { ok: false, problems: ['reply must be one JSON object with a positions array'] };
+  const asked = round === 2 ? ledger.issues : finalIssues(ledger, persona);
   const problems = [];
-  const lower = (value) => squash(value).toLowerCase();
-  if (reply.persona_id && squash(reply.persona_id) !== input.persona_id) problems.push(`persona_id must be ${input.persona_id}`);
-  if (reply.round != null && Number(reply.round) !== input.round) problems.push(`round must be ${input.round}`);
   const positions = [];
   const seen = new Set();
   for (const item of reply.positions) {
-    const issue = input.issues.find((i) => lower(i.issue_id) === lower(item?.issue_id));
+    const issue = asked.find((entry) => entry.issue_id === squash(item?.issue_id).toUpperCase());
     if (!issue) { problems.push(`unknown issue_id ${item?.issue_id}`); continue; }
     const id = issue.issue_id;
     if (seen.has(id)) { problems.push(`${id}: exactly one position per issue`); continue; }
     seen.add(id);
-    const stance = lower(item.stance);
-    if (!STANCES.includes(stance)) { problems.push(`${id}: stance must be one of ${STANCES.join(', ')}`); continue; }
-    const option = issue.options.find((o) => lower(o.option_id) === lower(item.option_id));
-    if (stance !== 'abstain' && optional(item.option_id) && !option) problems.push(`${id}: unknown option_id ${item.option_id}`);
-    if (['support', 'accept'].includes(stance) && !optional(item.option_id)) problems.push(`${id}: ${stance} needs an option_id`);
-    const reason = optional(item.reason);
-    if (!reason) problems.push(`${id}: reason is required`);
-    const condition = stance === 'abstain' ? null : optional(item.condition);
-    const amended = stance === 'abstain' || input.round === 3 ? null : optional(item.amended_statement);
-    const field = lower(item.basis?.field);
-    let basis = BASIS_FIELDS.includes(field) ? { field, quote: squash(item.basis.quote) } : null;
-    if (basis && !quoted(input.persona_card, basis)) basis = null;
-    if (stance === 'abstain' && basis && !['knowledge_boundary', 'goals'].includes(basis.field)) problems.push(`${id}: abstain is only for outside knowledge_boundary or no interest`);
-    if ((stance === 'oppose' || condition) && !basis) problems.push(`${id}: ${stance === 'oppose' ? 'oppose' : 'a condition'} needs a basis {field, quote} quoted verbatim from the card`);
-    positions.push({ issue_id: id, stance, option_id: stance === 'abstain' ? null : option?.option_id ?? null, reason, basis, condition, amended_statement: amended });
+    const stance = squash(item.stance).toLowerCase();
+    if (!STANCES[stance]) { problems.push(`${id}: stance must be one of ${Object.keys(STANCES).join(', ')}`); continue; }
+    const wanted = optional(item.option_id)?.toUpperCase() ?? null;
+    const option = issue.options.find((o) => o.option_id.toUpperCase() === wanted);
+    if (wanted && !option) problems.push(`${id}: unknown option_id ${item.option_id}`);
+    if (stance === 'agree' && !option) problems.push(`${id}: agree needs an option_id`);
+    const position = { issue_id: id, stance, option_id: stance === 'none' ? null : option?.option_id ?? null };
+    const need = (field, why) => { const value = optional(item[field]); if (!value) problems.push(`${id}: ${why} needs ${field}`); else position[field] = value; };
+    need('reason', STANCES[stance]);
+    if (stance === 'amend') need('amended_statement', 'amend');
+    if (stance === 'reject') { need('harm', 'reject'); need('release', 'reject'); }
+    if (round === 3 && ['agree', 'amend'].includes(stance)) { need('gain', 'the final round'); need('concession', 'the final round'); }
+    if (stance === 'reject' && item.mandatory) {
+      const { name, clause, url } = item.mandatory;
+      if (persona !== 'LENS-SECURITY') problems.push(`${id}: only LENS-SECURITY may report a mandatory standard`);
+      else if (!optional(name) || !optional(clause) || !official(url)) problems.push(`${id}: mandatory needs name, clause and the https link of the official text; without them use an ordinary rejection`);
+      else position.mandatory = { name: squash(name), clause: squash(clause), url: squash(url) };
+    }
+    positions.push(position);
   }
-  for (const issue of input.issues) if (!seen.has(issue.issue_id)) problems.push(`${issue.issue_id}: position is missing`);
-  return problems.length ? { ok: false, problems } : { ok: true, problems, reply: { persona_id: input.persona_id, round: input.round, positions } };
+  for (const issue of asked) if (!seen.has(issue.issue_id)) problems.push(`${issue.issue_id}: position is missing`);
+  const used = new Set(rejectionsUsed(ledger, persona));
+  const fresh = positions.filter((p) => p.stance === 'reject' && !p.mandatory && !used.has(p.issue_id));
+  const left = LIMITS.rejections - used.size;
+  if (fresh.length > left) problems.push(`${fresh.map((p) => p.issue_id).join(', ')}: ${fresh.length} new rejections but ${left} left; keep the most important and use amend or none for the rest`);
+  if (!optional(reply.summary)) problems.push('summary is required: your overall position in one or two sentences');
+  return problems.length ? { ok: false, problems } : { ok: true, problems, reply: { persona_id: persona, round, summary: squash(reply.summary), positions } };
 }
 
-export function validateReflection(personaId, issueIds, raw) {
-  const reply = parseReply(raw);
-  if (!reply || !Array.isArray(reply.checks)) return { ok: false, problems: ['reply must be one JSON object with a checks array'] };
+// First failure: every problem goes back to the same agent. Second failure: the role is absent for that round.
+export function recordReply(ledger, persona, round, raw) {
+  if (!ROLES[persona]) throw new Error(`${persona} is not a participant`);
+  const result = round === 1 ? validateProposals(ledger, persona, raw) : validatePositions(ledger, persona, round, raw);
+  if (!result.ok) {
+    const key = `${persona}:${round}`;
+    ledger.failures[key] = (ledger.failures[key] || 0) + 1;
+    if (ledger.failures[key] < 2) return { status: 'retry', problems: result.problems };
+    if (!isAbsent(ledger, persona, round)) ledger.absent.push({ persona_id: persona, round });
+    return { status: 'absent', problems: result.problems };
+  }
+  ledger.absent = ledger.absent.filter((entry) => entry.persona_id !== persona || entry.round !== round);
+  if (round === 1) {
+    if (ledger.issues.length) throw new Error('The issue list is already made; round 1 is closed');
+    ledger.proposals[persona] = result.kept.map((item, index) => ({ proposal_id: `${persona}-${index + 1}`, ...item }));
+    ledger.extras = [...ledger.extras.filter((item) => item.persona_id !== persona), ...result.extras];
+    return { status: 'recorded', proposals: ledger.proposals[persona].map(({ proposal_id, statement }) => ({ proposal_id, statement })), extras: result.extras.length };
+  }
+  if (round === 2 && ledger.final_round) throw new Error('Round 3 has started; round 2 is closed');
+  ledger.replies = [...ledger.replies.filter((r) => r.persona_id !== persona || r.round !== round), result.reply];
+  return { status: 'recorded', rejections_used: rejectionsUsed(ledger, persona).length };
+}
+
+// What is still missing before the user can decide.
+export function openRounds(ledger) {
+  const missing = [];
+  for (const id of ROLE_IDS) {
+    if (!ledger.proposals[id] && !isAbsent(ledger, id, 1)) missing.push(`${id}: 1라운드`);
+    if (!ledger.issues.length) continue;
+    if (!ledger.replies.some((r) => r.persona_id === id && r.round === 2) && !isAbsent(ledger, id, 2)) missing.push(`${id}: 2라운드`);
+    else if (round2Done(ledger) && finalIssues(ledger, id).length && !ledger.replies.some((r) => r.persona_id === id && r.round === 3) && !isAbsent(ledger, id, 3)) missing.push(`${id}: 3라운드`);
+  }
+  const placed = new Set([...ledger.issues.flatMap((issue) => issue.proposals), ...ledger.not_discussed.map((item) => item.proposal_id)]);
+  const lost = proposalIds(ledger).filter((id) => !placed.has(id));
+  if (lost.length) missing.push(`쟁점으로 정리하지 않은 제안 ${lost.join(', ')}`);
+  return missing;
+}
+
+// ---- decisions and the intent check ----------------------------------------------------------------------------------------
+
+export function recordDecisions(ledger, decisions) {
   const problems = [];
-  if (reply.persona_id && reply.persona_id !== personaId) problems.push(`persona_id must be ${personaId}`);
-  const checks = reply.checks.map((check) => ({ issue_id: squash(check?.issue_id).toUpperCase(), result: squash(check?.result).toLowerCase(), what: optional(check?.what) }));
-  for (const check of checks) {
-    if (!issueIds.includes(check.issue_id)) problems.push(`unknown issue_id ${check.issue_id}`);
-    else if (!CHECK_RESULTS.includes(check.result)) problems.push(`${check.issue_id}: result must be one of ${CHECK_RESULTS.join(', ')}`);
-    else if (check.result !== 'reflected' && !check.what) problems.push(`${check.issue_id}: what is required`);
+  for (const item of list(decisions)) {
+    const issue = issueOf(ledger, item?.issue_id);
+    if (!issue) { problems.push(`unknown issue_id ${item?.issue_id}`); continue; }
+    const option = issue.options.find((o) => o.option_id === item.option_id);
+    if (item.option_id && !option) problems.push(`${item.issue_id}: unknown option_id ${item.option_id}`);
+    if (!option && !optional(item.text)) problems.push(`${item.issue_id}: give option_id, or text with the user's own words`);
+    if (!optional(item.source)) problems.push(`${item.issue_id}: source (the answer's <execution-id>:<n>) is required`);
+    issue.decision = { option_id: option?.option_id ?? null, text: optional(item.text), source: squash(item.source) };
   }
-  for (const id of issueIds) if (checks.filter((c) => c.issue_id === id).length !== 1) problems.push(`${id}: exactly one check is required`);
-  return problems.length ? { ok: false, problems } : { ok: true, problems, reply: { persona_id: personaId, checks } };
+  if (problems.length) throw new Error(problems.join('; '));
+  ledger.checks = []; // a check judges one set of decisions
+  return ledger;
 }
 
-// First failure: return the problems to the same agent. Second failure: the participant is absent.
-export function recordReply(ledger, input, raw) {
-  const result = validateReply(input, raw);
-  const id = input.persona_id;
-  const asked = input.issues.map((issue) => issue.issue_id);
-  if (result.ok) {
-    // A later revision asks only new issues: positions already recorded for other issues stay.
-    const kept = (ledger.replies || []).find((r) => r.persona_id === id && r.round === input.round)?.positions.filter((p) => !asked.includes(p.issue_id)) ?? [];
-    ledger.replies = [...(ledger.replies || []).filter((r) => r.persona_id !== id || r.round !== input.round), { ...result.reply, positions: [...kept, ...result.reply.positions] }];
-    return { status: 'recorded' };
+export const decisionText = (issue) => {
+  if (!issue.decision) return '대기';
+  const option = issue.options.find((o) => o.option_id === issue.decision.option_id);
+  return [option ? `${option.option_id} ${option.statement}` : null, issue.decision.text ? `사용자 문구: "${issue.decision.text}"` : null].filter(Boolean).join(' — ');
+};
+
+export const checkInput = (ledger, requirements = null) => ({
+  mode: 'intent-check', request: ledger.request, intent: ledger.intent.items.map(({ id, kind, text }) => ({ id, kind: INTENT_KINDS[kind], text })),
+  decisions: ledger.issues.map((issue) => ({ issue_id: issue.issue_id, name: issue.name, decision: decisionText(issue) })), requirements_path: requirements,
+});
+
+export function recordCheck(ledger, raw) {
+  const reply = parseReply(raw);
+  if (!reply || !Array.isArray(reply.checks)) return { status: 'retry', problems: ['reply must be one JSON object with a checks array'] };
+  const problems = [];
+  const ids = ledger.intent.items.map((item) => item.id);
+  const checks = reply.checks.map((item) => ({ intent_id: squash(item?.intent_id).toUpperCase(), result: squash(item?.result).toLowerCase(), by: list(item?.by).map(squash).filter(Boolean), what: optional(item?.what) }));
+  for (const item of checks) {
+    if (!ids.includes(item.intent_id)) problems.push(`unknown intent_id ${item.intent_id}`);
+    else if (!CHECK_RESULTS[item.result]) problems.push(`${item.intent_id}: result must be one of ${Object.keys(CHECK_RESULTS).join(', ')}`);
+    else if (item.result !== 'reflected' && !item.what) problems.push(`${item.intent_id}: what is required`);
   }
-  const key = `${id}:${input.round}:${asked.join(',')}`;
-  ledger.failures = { ...ledger.failures, [key]: (ledger.failures?.[key] || 0) + 1 };
-  if (ledger.failures[key] < 2) return { status: 'retry', problems: result.problems };
-  ledger.absent = [...(ledger.absent || []), { persona_id: id, round: input.round, issues: asked }];
-  return { status: 'absent', problems: result.problems };
+  for (const id of ids) if (checks.filter((item) => item.intent_id === id).length !== 1) problems.push(`${id}: exactly one check is required`);
+  if (problems.length) return { status: 'retry', problems };
+  ledger.checks = checks;
+  return { status: 'recorded', open: checks.filter((item) => item.result !== 'reflected') };
 }
 
-export const handlingFor = (key) => (key === 'unanimous' ? BUNDLE : INDIVIDUAL);
+// The user keeps a difference on purpose: `accepted` maps INT ids to the answer that said so.
+export function acceptDifferences(ledger, accepted) {
+  for (const [id, source] of Object.entries(accepted ?? {})) {
+    const check = ledger.checks.find((item) => item.intent_id === id);
+    if (!check || !optional(source)) throw new Error(`${id}: no recorded check, or no answer id`);
+    check.accepted_by = squash(source);
+  }
+  return ledger;
+}
 
-const plain = (value) => String(value ?? '').replace(/;/g, '；');
-const optionText = (option) => `${option.option_id}${option.removed_reason ? `(제거: ${plain(option.removed_reason)})` : ''}: ${plain(option.statement)}`;
+// ---- document --------------------------------------------------------------------------------------------------------------
 
-export function renderTables(ledger) {
-  const issues = ['| ISS | 유형 | 요청 앵커 | 쟁점 | 선택지 | 판정 | 처리 | 사용자 결정 | 결정 출처 |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- |'];
-  const positions = ['| ISS | 라운드 | 참여자 | 입장 | 선택 | 조건 | 근거 필드 | 근거 인용 | 이유 |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- |'];
-  const replies = [...(ledger.replies || [])].sort((a, b) => a.round - b.round);
-  for (const issue of ledger.issues) {
-    const outcome = classifyIssue(ledger, issue);
-    issues.push(`| ${[issue.issue_id, issue.topic_kind, issue.anchor, issue.question, issue.options.map(optionText).join(' ; '),
-      outcome.label, handlingFor(outcome.key), issue.decision, issue.decision_source].map(cell).join(' | ')} |`);
-    for (const reply of replies) {
-      const p = reply.positions.find((item) => item.issue_id === issue.issue_id);
-      if (p) positions.push(`| ${[p.issue_id, reply.round, reply.persona_id, p.stance, p.option_id, p.condition, p.basis?.field, p.basis?.quote, p.reason].map(cell).join(' | ')} |`);
+const stanceLine = (position) => `${STANCES[position.stance]}${position.option_id ? ` ${position.option_id}` : ''}`;
+
+function decisionSection(ledger) {
+  if (!ledger.issues.length) return '없음 — 토의할 쟁점이 없다.';
+  return ledger.issues.map((issue) => {
+    const by = ROLE_IDS.map((id) => { const p = finalPosition(ledger, id, issue.issue_id); return `${roleName(id)} ${p ? stanceLine(p) : '불참'}`; }).join(', ');
+    const rows = issue.options.map((o) => `| ${[o.option_id, `${o.statement}${o.amended_by ? ` (${roleName(o.amended_by)}의 수정안)` : ''}`, o.gain, o.cost, o.risk].map(cell).join(' | ')} |`);
+    return [`### ${issue.issue_id} ${issue.name}`, '', `**결정**: ${decisionText(issue)}`, '', `- 물은 것: ${issue.question}`, `- 의견: ${CLASSES[classifyIssue(ledger, issue)]} (${by})`, `- 관련 의도: ${issue.intent_ids.join(', ')}`,
+      ...(issue.decision ? [`- 출처: ${issue.decision.source}`] : []), '', '| 선택지 | 제안 | 얻는 것 | 비용 | 위험 |', '|---|---|---|---|---|', ...rows].join('\n');
+  }).join('\n\n');
+}
+
+function positionSection(ledger) {
+  return ROLE_IDS.map((id) => {
+    const replies = ledger.replies.filter((r) => r.persona_id === id).sort((a, b) => b.round - a.round);
+    const lines = [`### ${roleName(id)}`, '', `**최종 입장**: ${replies[0]?.summary ?? (ledger.issues.length ? '불참 — 두 번 연속 형식에 맞는 답을 내지 못했다.' : '쟁점으로 다툰 의견이 없다.')}`, ''];
+    if (replies.length) lines.push(`- 거부 사용: ${rejectionsUsed(ledger, id).length}/${LIMITS.rejections}회`);
+    for (const issue of ledger.issues) {
+      const p = finalPosition(ledger, id, issue.issue_id);
+      if (!p) { lines.push(`- ${issue.issue_id} ${issue.name}: 불참`); continue; }
+      lines.push(`- ${issue.issue_id} ${issue.name}: **${stanceLine(p)}** — ${p.reason}`);
+      if (p.amended_statement) lines.push(`  - 수정안: ${p.amended_statement}`);
+      if (p.harm) lines.push(`  - 예상 피해: ${p.harm}`);
+      if (p.release) lines.push(`  - 거부를 푸는 조건: ${p.release}`);
+      if (p.mandatory) lines.push(`  - 필수 표준: [${p.mandatory.name} ${p.mandatory.clause}](${p.mandatory.url})`);
+      if (p.gain) lines.push(`  - 얻는 것: ${p.gain}`);
+      if (p.concession) lines.push(`  - 양보하는 것: ${p.concession}`);
+      if (p.stance !== 'none') lines.push(`  - 사용자 결정: ${decisionText(issue)}`);
     }
-    for (const entry of ledger.absent || []) {
-      if (entry.issues.includes(issue.issue_id)) positions.push(`| ${[issue.issue_id, entry.round, entry.persona_id, '불참', '', '', '', '', '두 번 검증 실패'].map(cell).join(' | ')} |`);
-    }
-  }
-  return `### 쟁점\n\n${issues.join('\n')}\n\n### 입장\n\n${positions.join('\n')}\n`;
+    const standards = list(ledger.proposals[id]).filter((item) => item.standard);
+    if (standards.length) lines.push('', '**제시한 표준**', '', ...standards.map((item) => `- [${item.standard.name}](${item.standard.url})${item.standard.level ? `, 적용 강도 ${item.standard.level}` : ''}: ${item.statement}`));
+    return lines.join('\n');
+  }).join('\n\n');
 }
 
-// Facts each user question must show. The facilitator writes the Korean wording around them.
+function intentSection(ledger) {
+  return ['| INT | 구분 | 내용 | 근거 |', '|---|---|---|---|', ...ledger.intent.items.map((item) => `| ${[item.id, INTENT_KINDS[item.kind], item.text, item.unknown ? '사용자에게 확인' : item.source].map(cell).join(' | ')} |`), '',
+    `- 사용자 확인: ${ledger.intent.confirmed_by ?? '대기'}`].join('\n');
+}
+
+function checkSection(ledger) {
+  if (!ledger.checks.length) return '대기 — 사용자 결정 뒤에 확인한다.';
+  return ['| INT | 결과 | 반영한 곳 | 달라진 점 |', '|---|---|---|---|', ...ledger.checks.map((item) => `| ${[item.intent_id, CHECK_RESULTS[item.result], item.by.join(', '), item.what && item.accepted_by ? `${item.what} (사용자 수용: ${item.accepted_by})` : item.what].map(cell).join(' | ')} |`)].join('\n');
+}
+
+function extraSection(ledger) {
+  const lines = ledger.extras.map((item) => `- ${roleName(item.persona_id)}: ${item.statement} — ${item.reason}`);
+  const statement = (id) => ROLE_IDS.flatMap((role) => list(ledger.proposals[role])).find((item) => item.proposal_id === id)?.statement ?? id;
+  const rest = ledger.not_discussed.map((item) => `- ${roleName(item.proposal_id.replace(/-\d+$/, ''))}: ${statement(item.proposal_id)} — ${item.why}${item.settled_by ? ` (이미 결정: ${item.settled_by})` : ''}`);
+  return [lines.length ? `요청 범위 밖이라 제외했다. 넣으려면 새로 요청한다.\n\n${lines.join('\n')}` : '없음 — 요청 범위를 넓히는 제안이 없다.', ...(rest.length ? [`### 토의하지 않은 제안\n\n${rest.join('\n')}`] : [])].join('\n\n');
+}
+
+export function renderSections(ledger) {
+  const body = { '사용자 결정': decisionSection, '역할별 최종 입장': positionSection, '사용자 의도': intentSection, '의도 대조': checkSection, '추가 제안': extraSection };
+  return SECTIONS.map((name) => `## ${name}\n\n${body[name](ledger)}`).join('\n\n');
+}
+
+// Replaces the sections this file owns and leaves the rest of the document as it is.
+export function writeSections(document, ledger) {
+  const kept = String(document ?? '').split(/^(?=## )/m).filter((part) => !SECTIONS.some((name) => part.split('\n', 1)[0].trim() === `## ${name}`));
+  const head = kept.length && !kept[0].startsWith('## ') ? kept.shift() : '# Stakeholder 토의 결과\n\n';
+  return `${head.trimEnd()}\n\n${renderSections(ledger)}\n\n${kept.join('').trim()}`.trimEnd() + '\n';
+}
+
+export const hasSections = (text) => SECTIONS.every((name) => new RegExp(`^## ${name}[ \\t]*$`, 'm').test(String(text ?? '')));
+
+// ---- questions and the gate ------------------------------------------------------------------------------------------------
+
 export function questionPlan(ledger) {
-  const bundle = [];
-  const individual = [];
-  for (const issue of ledger.issues) {
-    const outcome = classifyIssue(ledger, issue);
-    const latest = [...latestPositions(ledger, issue.issue_id)];
-    const who = (filter) => latest.filter(([, p]) => filter(p)).map(([id]) => id);
-    const item = {
-      issue_id: issue.issue_id, question: issue.question, class: outcome.label,
-      options: openOptions(issue).map((o) => ({ option_id: o.option_id, statement: o.statement, chosen_by: who((p) => p.option_id === o.option_id && p.stance !== 'oppose') })),
-      recommended: ['unanimous', 'conditional', 'partial'].includes(outcome.key) ? outcome.option_id : null,
-      dissent: latest.filter(([, p]) => p.stance === 'oppose' || (outcome.option_id && p.option_id && p.option_id !== outcome.option_id))
-        .map(([persona_id, p]) => ({ persona_id, stance: p.stance, option_id: p.option_id, reason: p.reason })),
-      conditions: outcome.conditions, authority: outcome.authority, absent: outcome.absent,
-      removed: issue.options.filter((o) => o.removed_reason).map((o) => ({ statement: o.statement, reason: o.removed_reason })),
-    };
-    (outcome.key === 'unanimous' ? bundle : individual).push(item);
-  }
-  return { bundle, individual };
+  const item = (issue) => ({ issue_id: issue.issue_id, name: issue.name, question: issue.question, class: CLASSES[classifyIssue(ledger, issue)], intent_ids: issue.intent_ids, options: issue.options,
+    positions: ROLE_IDS.map((id) => { const p = finalPosition(ledger, id, issue.issue_id); return p && p.stance !== 'none' ? `${roleName(id)}(${id}): ${stanceLine(p)} — ${p.reason}` : null; }).filter(Boolean) });
+  const open = ledger.issues.filter((issue) => !issue.decision);
+  const agreed = open.filter((issue) => classifyIssue(ledger, issue) === 'agreed');
+  return { bundle: agreed.map(item), individual: open.filter((issue) => !agreed.includes(issue)).map(item) };
 }
 
-// proposals: [{key, card, notes}]. decisions: {key: {action: 'approve'|'edit'|'remove', card?}}. No decision means not approved.
-// `record`: file that remembers the content of each card this call writes, so the stage commit takes only those.
-export async function saveApprovedCards(root, proposals, decisions, { record = null } = {}) {
-  const written = record ? await readCardRecord(record) : {};
-  const saved = [];
-  const removed = [];
-  for (const proposal of proposals) {
-    const decision = decisions?.[proposal.key];
-    if (!['approve', 'edit'].includes(decision?.action)) { removed.push(proposal.key); continue; }
-    const card = { ...proposal.card, ...(decision.action === 'edit' ? decision.card : {}) };
-    const { cards } = await readRegistry(root);
-    const same = cards.find((entry) => entry.card.role === card.role);
-    const id = same?.card.id ?? await nextCardId(root);
-    if (!same) {
-      const path = await writeCard(root, { ...card, id }, proposal.notes || '', { create: true });
-      written[path] = digest(await readFile(join(root, path)));
-    }
-    saved.push({ key: proposal.key, id, path: `${STAKEHOLDER_DIRECTORY}/${id}.md` });
-  }
-  if (record) {
-    await mkdir(dirname(record), { recursive: true });
-    await writeFile(record, `${JSON.stringify(written, null, 2)}\n`);
-  }
-  return { saved, removed, declined_all: proposals.length > 0 && !saved.length };
-}
-
-const digest = (contents) => createHash('sha256').update(contents).digest('hex');
-const readCardRecord = async (path) => JSON.parse(await readFile(path, 'utf8').catch((error) => { if (error.code === 'ENOENT') return '{}'; throw error; }));
-
-// Of the approved cards, those this plan set's flow wrote and nobody has changed since.
-export async function committableCardPaths(root, analysis, record) {
-  const written = await readCardRecord(record);
-  const paths = [];
-  for (const path of approvedCardPaths(analysis)) {
-    const contents = await readFile(join(root, path)).catch(() => null);
-    if (contents && written[path] === digest(contents)) paths.push(path);
-  }
-  return paths;
-}
-
-// Cards saved for this analysis (approval cell is an answer, not an earlier registration).
-export const approvedCardPaths = (analysis) => parseTables(analysis).filter((t) => t.header.includes('ID') && t.header.includes('승인')).flatMap((t) => t.rows)
-  .filter((row) => squash(row['구분']) === 'stakeholder' && optional(row['승인']) && !['대기', '기존 등록'].includes(squash(row['승인'])) && /^SH-\d+$/.test(squash(row.ID)))
-  .map((row) => `${STAKEHOLDER_DIRECTORY}/${squash(row.ID)}.md`);
-
-// Gate over the recorded tables. Analyses without them (and no ledger) are the earlier format and pass.
-export const SKIP_LINE = /^\s*[-*]\s*토론 생략\s*:[ \t]*(\S.*)$/m;
 const QUESTION_REF = /[A-Za-z][A-Za-z0-9_-]*:\d+/g;
-const ISSUE_REF = /ISS-\d+/g;
 const titleOf = (question) => String(question?.title ?? question?.question ?? '');
-const undecided = (value) => !optional(value) || squash(value).startsWith('대기');
+const named = (question, pattern) => titleOf(question).match(pattern) ?? [];
 
-// `recorded(id)` returns the answered question of that id, or null. `required` marks an analysis this rule applies to.
-export function checkDiscussion({ tables, status, root, ledger = null, analysis = '', required = false, candidates = 0, questions = null, recorded = null }) {
+// `recorded(id)`: the answered question of that id, or null. `published`: the earlier version of the document already had the sections.
+export function checkDiscussion({ ledger = null, analysis = '', status, required = false, published = false, questions = null, recorded = null }) {
   const errors = [];
   const error = (code, message) => errors.push({ code, message });
-  const rowsWith = (...keys) => tables.filter((t) => keys.every((k) => t.header.includes(k))).flatMap((t) => t.rows);
-  const issues = rowsWith('ISS', '판정', '처리');
-  const rows = rowsWith('ISS', '라운드', '참여자', '입장');
-  const participants = rowsWith('ID', '구분').filter((row) => squash(row['구분']) === 'stakeholder');
-  const voters = participants.map((row) => squash(row.ID));
-  if (!issues.length && !rows.length && !ledger?.issues?.length) {
-    if (!required) return errors;
-    const reason = SKIP_LINE.exec(String(analysis))?.[1] ?? '';
-    const removed = /제안\s*전부\s*제외/.test(reason) && !voters.length && (reason.match(QUESTION_REF) ?? []).some((id) => !recorded || recorded(id));
-    // An anchored candidate is a high decision, so it is discussed unless the user removed every proposed participant.
-    if (candidates && !removed) error('DISCUSSION_MISSING', '앵커 후보가 있는데 쟁점이 없습니다. 참여자를 제안해 승인받고 후보를 쟁점으로 토론하세요. 사용자가 제안을 전부 제외했을 때만 `- 토론 생략: 참여자 제안 전부 제외 (<question id>)`로 생략합니다.');
-    else if (!removed && !/high\s*쟁점\s*없음/.test(reason)) error('DISCUSSION_MISSING', '쟁점 표가 없으면 `- 토론 생략: high 쟁점 없음` 또는 `- 토론 생략: 참여자 제안 전부 제외 (<question id>)` 한 줄이 필요합니다.');
+  if (!ledger) {
+    if (required && !(published && hasSections(analysis))) error('DISCUSSION_MISSING', '토의 기록이 없습니다. `harness-stakeholder-discussion.mjs start`로 의도를 기록하고 네 역할의 토의를 진행하세요.');
     return errors;
   }
-  for (const row of participants) {
-    const id = squash(row.ID);
-    if (!optional(row['승인'])) error('PARTICIPANT_NOT_APPROVED', `${id}: 참여자 표의 승인 칸에 기존 등록 또는 사용자 승인 출처를 적어야 합니다.`);
-    else if (root && !existsSync(join(root, STAKEHOLDER_DIRECTORY, `${id}.md`))) error('PARTICIPANT_NOT_APPROVED', `${id}: ${STAKEHOLDER_DIRECTORY} 에 저장된 카드가 없습니다.`);
-  }
-  for (const issue of ledger?.issues || []) {
-    const row = issues.find((r) => squash(r.ISS) === issue.issue_id);
-    if (!row) error('ISSUE_MISSING', `${issue.issue_id}: 쟁점 표에 없습니다.`);
-    else if (squash(row['판정']) !== classifyIssue(ledger, issue).label) error('CLASS_MISMATCH', `${issue.issue_id}: 기록된 응답의 판정은 ${classifyIssue(ledger, issue).label}입니다.`);
-  }
-  if (ledger) {
-    for (const issue of unsettledIssues(ledger)) {
-      const missing = votersOf(ledger).filter((id) => !(ledger.replies || []).some((r) => r.round === 3 && r.persona_id === id && r.positions.some((p) => p.issue_id === issue.issue_id))
-        && !(ledger.absent || []).some((a) => a.round === 3 && a.persona_id === id && a.issues.includes(issue.issue_id)));
-      if (missing.length) error('ROUND3_MISSING', `${issue.issue_id}: 미합의 쟁점인데 ${missing.join(', ')}의 3라운드가 없습니다.`);
+  if (!String(analysis).includes(renderSections(ledger))) error('DISCUSSION_STALE', '문서의 토의 절이 토의 기록과 다릅니다. 손으로 고치지 말고 `harness-stakeholder-discussion.mjs write`로 다시 쓰세요.');
+  const answered = (source) => !recorded || (String(source).match(QUESTION_REF) ?? []).map((ref) => recorded(ref)).filter(Boolean);
+  if (!intentConfirmed(ledger)) {
+    if (status === 'completed') error('INTENT_UNCONFIRMED', '사용자가 의도를 확인하지 않았습니다.');
+    if (status === 'action_required' && questions) {
+      if (!questions.some((question) => titleOf(question).includes(INTENT_QUESTION))) error('QUESTION_MISSING', `의도를 확인하는 질문이 없습니다(제목에 "${INTENT_QUESTION}").`);
+      for (const item of ledger.intent.items.filter((entry) => entry.unknown)) if (!questions.some((question) => named(question, /INT-\d+/g).includes(item.id))) error('QUESTION_MISSING', `${item.id}: 모르는 의도를 묻는 질문이 없습니다(제목에 ${item.id}).`);
     }
+    return errors;
   }
-  const open = [];
-  for (const issue of issues) {
-    const id = squash(issue.ISS);
-    const own = rows.filter((r) => squash(r.ISS) === id).sort((a, b) => Number(a['라운드']) - Number(b['라운드']));
-    const latest = new Map();
-    for (const row of own.filter((r) => squash(r['입장']) !== '불참')) latest.set(squash(row['참여자']), row);
-    const absent = [...new Set(own.filter((row) => squash(row['입장']) === '불참' && !own.some((later) => squash(later['입장']) !== '불참'
-      && squash(later['참여자']) === squash(row['참여자']) && Number(later['라운드']) >= Number(row['라운드']))).map((row) => squash(row['참여자'])))];
-    const options = squash(issue['선택지']).split(' ; ').filter(Boolean);
-    const openCount = options.filter((text) => !/^[^:]*\(제거:/.test(text)).length;
-    const missing = openCount ? voters.filter((v) => !absent.includes(v) && !latest.has(v)) : [];
-    if (missing.length) error('POSITION_MISSING', `${id}: ${missing.join(', ')}의 입장이 없습니다.`);
-    const positions = [...latest].filter(([v]) => voters.includes(v)).map(([persona_id, r]) => ({
-      persona_id, stance: squash(r['입장']), option_id: optional(r['선택']), condition: optional(r['조건']), basis: { field: optional(r['근거 필드']) },
-    }));
-    const computed = classify({ positions, absent, options: options.length ? openCount : 2 });
-    if (squash(issue['판정']) !== computed.label) error('CLASS_MISMATCH', `${id}: 입장 표로 계산한 판정은 ${computed.label}이며 ${squash(issue['판정'])}(으)로 기록되었습니다.`);
-    const handling = handlingFor(computed.key);
-    if (squash(issue['처리']) !== handling) error('ISSUE_HANDLING', `${id}: ${computed.label} 쟁점의 처리는 ${handling}이어야 합니다.`);
-    if (squash(issue['사용자 결정']).startsWith('보류(후속)')) { if (status === 'completed') error('ISSUE_UNDECIDED', `${id}: 보류(후속) 쟁점을 물어야 합니다.`); continue; }
-    if (undecided(issue['사용자 결정'])) open.push({ id, handling });
-    if (status !== 'completed') continue;
-    if (undecided(issue['사용자 결정']) || undecided(issue['결정 출처'])) {
-      error('ISSUE_UNDECIDED', `${id}: ${handling === BUNDLE ? '묶음 승인' : '개별 질문'}에 대한 사용자 결정과 출처가 없습니다.`);
-    } else if (required && recorded) {
-      const cited = (String(issue['결정 출처']).match(QUESTION_REF) ?? []).map((ref) => recorded(ref)).filter(Boolean);
-      if (!cited.some((entry) => !entry.question || titleOf(entry.question).match(ISSUE_REF)?.includes(id))) error('ISSUE_UNDECIDED', `${id}: 결정 출처가 이 쟁점을 물은 답변 기록(<execution-id>:<n>)을 가리키지 않습니다.`);
-    }
+  const intentAnswer = answered(ledger.intent.confirmed_by);
+  if (intentAnswer !== true && !intentAnswer.length) error('INTENT_UNCONFIRMED', '의도 확인의 출처가 기록된 답변을 가리키지 않습니다.');
+  const missing = openRounds(ledger);
+  if (missing.length) { error('ROUND_MISSING', `토의가 끝나지 않았습니다: ${missing.join('; ')}.`); return errors; }
+  const { bundle, individual } = questionPlan(ledger);
+  if (status === 'action_required' && questions) {
+    const titles = questions.map((question) => new Set(named(question, /ISS-\d+/g)));
+    for (const { issue_id } of individual) if (!titles.some((ids) => ids.size === 1 && ids.has(issue_id))) error('QUESTION_MISSING', `${issue_id}: 이 쟁점만 묻는 질문이 없습니다(제목에 ${issue_id}).`);
+    if (bundle.length && !titles.some((ids) => bundle.every(({ issue_id }) => ids.has(issue_id)))) error('QUESTION_MISSING', `${bundle.map((item) => item.issue_id).join(', ')}: 합의한 쟁점을 모두 제목에 담은 묶음 질문 하나가 없습니다.`);
   }
-  if (required && status === 'action_required' && questions) {
-    const named = questions.map((question) => [...new Set(titleOf(question).match(ISSUE_REF) ?? [])]);
-    const individual = open.filter((item) => item.handling === INDIVIDUAL).map((item) => item.id);
-    const bundled = open.filter((item) => item.handling === BUNDLE).map((item) => item.id);
-    for (const id of individual) {
-      if (!named.some((ids) => ids.includes(id) && ids.filter((other) => individual.includes(other) || bundled.includes(other)).length === 1)) error('QUESTION_MISSING', `${id}: 이 쟁점만 묻는 질문이 없습니다(제목에 ${id}).`);
-    }
-    if (bundled.length && !named.some((ids) => bundled.every((id) => ids.includes(id)))) error('QUESTION_MISSING', `${bundled.join(', ')}: 전원 합의 항목을 모두 제목에 담은 묶음 승인 질문 하나가 없습니다.`);
+  if (status !== 'completed') return errors;
+  for (const issue of ledger.issues) {
+    if (!issue.decision) { error('ISSUE_UNDECIDED', `${issue.issue_id}: 사용자 결정이 없습니다.`); continue; }
+    const found = answered(issue.decision.source);
+    if (found !== true && !found.some((entry) => !entry.question || named(entry.question, /ISS-\d+/g).includes(issue.issue_id))) error('ISSUE_UNDECIDED', `${issue.issue_id}: 결정 출처가 이 쟁점을 물은 답변(<execution-id>:<n>)이 아닙니다.`);
   }
+  if (!ledger.checks.length) error('INTENT_CHECK_MISSING', '결정과 요구사항 초안을 사용자 의도와 대조하지 않았습니다.');
+  for (const item of ledger.checks.filter((entry) => entry.result !== 'reflected' && !entry.accepted_by)) error('INTENT_DRIFT', `${item.intent_id}: ${CHECK_RESULTS[item.result]} — ${item.what}. 초안을 고쳐 다시 대조하거나 사용자에게 물으세요.`);
   return errors;
+}
+
+// ---- ledger file -----------------------------------------------------------------------------------------------------------
+
+export const readLedger = async (path) => { try { return JSON.parse(await readFile(path, 'utf8')); } catch (error) { if (error.code === 'ENOENT') return null; throw error; } };
+
+// Replies of parallel roles arrive together: one writer at a time.
+export async function updateLedger(path, change) {
+  await mkdir(dirname(path), { recursive: true });
+  const lock = `${path}.lock`;
+  for (let attempt = 0; ; attempt += 1) {
+    try { await mkdir(lock); break; } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      if (attempt > 100) throw new Error(`${lock} is held by another command; remove it when none is running`);
+      await new Promise((done) => setTimeout(done, 50));
+    }
+  }
+  try {
+    const { ledger, output } = await change(await readLedger(path));
+    await writeFile(path, `${JSON.stringify(ledger, null, 2)}\n`);
+    return output;
+  } finally { await rm(lock, { recursive: true, force: true }); }
 }

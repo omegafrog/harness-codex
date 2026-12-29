@@ -27,7 +27,7 @@ export const EXTERNAL = '외부 시스템';
 const RULE_ID = /\b(?:INV|EX)-\d+\b/g;
 const CON_ID = /\bCON-\d+\b/g;
 // A consistency decision rests on a user decision or on evidence the requirements already carry; an agent proposal alone is not a source.
-const DECISION_SOURCE = /answers\.json|\b(?:INV|EX|AC|BIZ)-\d+\b|요청 원문|CAND-\d+ 채택|사용자 수정 지시|사용자 결정/;
+const DECISION_SOURCE = /answers\.json|\b(?:INV|EX|AC|BIZ)-\d+\b|요청 원문|CAND-\d+ 채택|ISS-\d+|사용자 수정 지시|사용자 결정/;
 
 export const unique = (items) => [...new Set(items)];
 // ADR-016 D4: tables are read through the one structure-model parser; re-exported for the existing importers.

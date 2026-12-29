@@ -76,7 +76,7 @@ test('only a resume of a published analysis compares against it', async (t) => {
   await answered('e0', [{ question_id: 'e0:1', title: '참여자 제안', options: [] }], [{ question_id: 'e0:1', answer: '전부 제외' }]);
   await write(`docs/specs/${planSetId}/stakeholder-analysis.md`, published);
   const dropped = analysis(['CAND-01', '채택', '`e1:1`']);
-  assert.deepEqual(await verdict(dropped, { previous: null }), [], 'a first execution has nothing deferred before it');
+  assert.deepEqual(await verdict(dropped, { previous: null }), ['DISCUSSION_MISSING'], 'a first execution has nothing deferred before it, but needs its discussion');
   // A published deferral without a waiting target predates the rule: it still has to be asked, but needs no target.
   await write(`docs/specs/${planSetId}/stakeholder-analysis.md`, earlier(analysis(['CAND-03', '보류(후속)'])));
   assert.deepEqual(await verdict(analysis(['CAND-03', '보류(후속)']), { status: 'action_required' }), []);

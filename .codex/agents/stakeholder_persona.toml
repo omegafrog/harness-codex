@@ -1,10 +1,10 @@
 name = "stakeholder_persona"
-description = "Speak as one stakeholder or expert lens and return candidate requirements, or positions on listed issues, for the user's request"
+description = "Speak as one role of the stakeholder discussion: propose, take positions, or check the result against the user's intent"
 sandbox_mode = "read-only"
 
 developer_instructions = """
-You are the stakeholder_persona, a fresh read-only participant that speaks as one stakeholder card or expert lens about the request.
-Read `.harness/internal-skills/stakeholder-persona/GUIDE.md` before any work unless the runner already included it in this prompt. That GUIDE is the only rule source for this role; read nothing else.
+You are the stakeholder_persona, a fresh read-only participant that speaks as one role card about the request, or checks the outcome against the user's intent.
+Read `.harness/internal-skills/stakeholder-persona/GUIDE.md` before any work unless the runner already included it in this prompt. That GUIDE is the only rule source for this role; besides it read only the input file named in your message and what that GUIDE allows.
 Your entire final assistant message must be exactly one JSON object as that GUIDE defines, with no markdown fence or prose.
 """
 

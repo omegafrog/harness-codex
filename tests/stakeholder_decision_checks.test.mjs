@@ -35,7 +35,7 @@ test('a resume keeps the deferring candidates the published analysis already had
   await mkdir(join(root, 'docs/specs', planSetId), { recursive: true });
   const verdict = (context) => evaluateStakeholderAnalysisGate({ root, input: { skill: 'stakeholder-analysis', scope: request, context: { plan_set_id: planSetId, ...context } }, envelope: { status: 'action_required', code: 'USER_DECISION_REQUIRED', result: { questions: [{}] } } });
   await writeFile(join(root, 'docs/specs', planSetId, 'stakeholder-analysis.md'), head + cand('CAND-01', '완료 상태를 정한다'));
-  assert.deepEqual((await verdict({})).errors.map(({ code }) => code), ['CANDIDATE_DEFERS_DECISION']);
+  assert.deepEqual((await verdict({})).errors.map(({ code }) => code), ['DISCUSSION_MISSING', 'CANDIDATE_DEFERS_DECISION']);
   await writeFile(join(root, 'docs/specs', planSetId, 'stakeholder-analysis.md'), earlier(head + cand('CAND-01', '완료 상태를 정한다')));
   assert.equal((await verdict({ previous_result_ref: 'runtime/executions/e1/result.json' })).ok, true);
   await writeFile(join(root, 'docs/specs', planSetId, 'stakeholder-analysis.md'), head + cand('CAND-01', '핀은 올린 사람만 지울 수 있다'));
@@ -142,10 +142,9 @@ test('the stage contract and GUIDEs state the new rules', async () => {
   const read = (path) => readFile(join(repo, path), 'utf8');
   const persona = await read('.harness/internal-skills/stakeholder-persona/GUIDE.md');
   assert.match(persona, /"options": \[/);
-  assert.match(persona, /"preferred": 0/);
   assert.match(persona, /Never write a statement that only says something is to be decided/);
   const analysis = await read('.harness/internal-skills/stakeholder-analysis/GUIDE.md') + await read('.harness/internal-skills/stakeholder-analysis/references/ask-and-record.md');
-  for (const part of ['persona_binding', '채택: <option label>', '보류(후속)', 'ONE question']) assert.ok(analysis.includes(part), part);
+  for (const part of ['persona_binding', '보류(후속)', 'Merge questions about the same fact into one']) assert.ok(analysis.includes(part), part);
   const storming = await read('.harness/internal-skills/event-storming/GUIDE.md');
   for (const part of ['persona_binding', 'do not read that file yourself', '직접 입력']) assert.ok(storming.includes(part), part);
   assert.match(await read('docs/architecture/enforcement-rules.md'), /CANDIDATE_DEFERS_DECISION/);

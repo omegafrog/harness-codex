@@ -1,5 +1,6 @@
 import './support/trusted-codex-home.mjs';
 import { stakeholderAnalysisDocument } from './support/consumer-workflow.mjs';
+import { withDiscussion } from './support/discussion.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -176,7 +177,7 @@ test('the merged discover stage writes stakeholder-analysis.md as a workflow sta
   assert.equal(artifactPath, `docs/specs/${planSetId}/stakeholder-analysis.md`);
   await mkdir(join(workspace, 'docs/specs', planSetId), { recursive: true });
   await mkdir(join(workspace, 'docs/domain/stakeholders'), { recursive: true });
-  await writeFile(join(workspace, artifactPath), stakeholderAnalysisDocument(request));
+  await writeFile(join(workspace, artifactPath), withDiscussion(join(workspace, '.io'), planSetId, stakeholderAnalysisDocument(request)));
   await writeFile(join(workspace, 'docs/domain/stakeholders/SH-01.md'), formatCard({ id: 'SH-01', role: '작성자', goals: ['내 글을 지운다'] }));
   const completed = { schema_version: 1, skill: 'discover', status: 'completed', code: 'OK', result: { schema_version: 1, skill: 'discover', status: 'completed', code: 'OK', summary: 'CAND 1건 채택', artifacts: [{ base: 'workspace', path: artifactPath, kind: 'stakeholder_analysis', sha256: '0'.repeat(64) }], questions: [], review_request: null, owner_stage: null, dependency_gap: null } };
   await writeFile(started.output_path, JSON.stringify(completed));

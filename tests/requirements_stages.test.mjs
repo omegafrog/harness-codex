@@ -59,13 +59,11 @@ test('the requirements.md template, the stage guides and the orchestrator agree 
   for (const heading of ['6.1 범위·비목표', '6.2 우선순위·트레이드오프', '6.3 업무 상태·전이', '6.4 E2E 시나리오']) assert.ok(document.includes(heading), heading);
   assert.doesNotMatch(document, /\]\(diagrams\/events\/<name>\.svg\)/, 'the template no longer links a rendered .svg');
 
-  // The persona record keeps only the persona record; the requirements it settles live in requirements.md.
+  // The record keeps the roles' positions and the user's decisions; the requirements they settle live in requirements.md.
   const analysis = await read('.harness/internal-skills/stakeholder-analysis/references/output-template.md');
   assert.doesNotMatch(analysis, /요구사항 초안\n|## 7\./);
-  assert.match(analysis, /## 4\. 후보 요구사항/);
-  assert.match(analysis, /## 5\. 충돌/);
-  assert.match(analysis, /요청 범위 밖 관찰/);
-  assert.match((await read('.harness/internal-skills/stakeholder-analysis/GUIDE.md')) + await read('.harness/internal-skills/stakeholder-analysis/references/ask-and-record.md'), /create `requirements\.md`/);
+  assert.match(analysis, /사용자 결정, 역할별 최종 입장, 사용자 의도, 의도 대조, 추가 제안/);
+  assert.match((await read('.harness/internal-skills/stakeholder-analysis/GUIDE.md')) + await read('.harness/internal-skills/stakeholder-analysis/references/ask-and-record.md'), /`### 요구사항 초안` of `requirements\.md`/);
 
   // Each stage guide links the template, keeps its own boundary and returns through the common contract.
   for (const stage of PART_STAGES.slice(1)) {
@@ -109,7 +107,7 @@ test('the requirements.md template, the stage guides and the orchestrator agree 
   // The user sees which stakeholder each candidate question came from, by role and participant ID.
   const analysisGuide = (await read('.harness/internal-skills/stakeholder-analysis/GUIDE.md')) + await read('.harness/internal-skills/stakeholder-analysis/references/ask-and-record.md');
   assert.match(analysisGuide, /Start each question title with the stakeholders it came from, each by the role and ID of the participant table/);
-  assert.match(analysisGuide, /`\[제안: 도메인 전문가\(LENS-DOMAIN\), 결제 담당자\(SH-01\)\]`/);
+  assert.match(analysisGuide, /`\[제안: 리드 개발자\(LENS-TECH\), 재무 담당\(LENS-FINANCE\)\] ISS-01/);
   const events = await read('.harness/internal-skills/event-storming/GUIDE.md');
   assert.match(events, /`mode: events`/);
   assert.match(events, /`stakeholder_persona`/);
@@ -143,8 +141,7 @@ test('a feedback or recovery run reuses the recorded persona output and the guid
     assert.match(guide, /`context\.previous_result_ref`/);
     assert.match(guide, /`kind: previous_execution_result`/);
   }
-  assert.match(analysis, /A `--feedback`, recovery or takeover run \(the input has[^)]*\) whose `stakeholder-analysis\.md` holds a candidate table normally spawns no persona: reuse those rows and prior result refs\./);
-  assert.match(analysis, /Spawn only a selected persona with no recorded candidates, one whose candidate output is stale under the exception above, or round 2 for a `CONF` the new input opens\./);
+  assert.match(analysis, /never rerun a role whose reply is recorded/);
   assert.match(events, /`--feedback`·복구·인계로 재개한 실행\(입력에[^)]*\)은 `diagrams\/events\/`의 그림에 BIZ마다 흐름이나 `이벤트 없음 — 이유`가 있으면 그 그림과 `## 5`에 남은 열린 질문이 persona 결과다\./);
   assert.match(events, /4·5단계를 건너뛰고 기록된 그림과 이전 결과의 refs를 재사용하며 persona를 시작하지 않는다\./);
   assert.match(events, /흐름이 없는 BIZ가 남았을 때만 그 BIZ의 skeleton만 보내 4단계를 실행한다\./);
@@ -179,8 +176,7 @@ test('the requester is a stakeholder: requested features are settled, and a pers
   assert.match(candidates, /다른 활동의 규칙·예외·정책·상태 전이에 묻힌 동작도 확인한다/);
   assert.match(candidates, /`result\.owner_stage: stakeholder-analysis`/);
   const analysisGuide = (await read('.harness/internal-skills/stakeholder-analysis/GUIDE.md')) + await read('.harness/internal-skills/stakeholder-analysis/references/ask-and-record.md');
-  assert.match(analysisGuide, /This is the only reason a candidate leaves the candidate table/);
-  assert.match(analysisGuide, /`\[제안: 요청자\(REQUESTER\) · 요청 기능: <기능>\]`/);
+  assert.match(analysisGuide, /asking whether a feature the request names is in scope/);
   assert.match(analysisGuide, /split it into distinct, observable capabilities or user outcomes/);
   assert.match(analysisGuide, /do not use the umbrella goal as the only feature/);
 });

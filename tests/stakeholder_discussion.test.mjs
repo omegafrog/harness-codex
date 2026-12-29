@@ -1,317 +1,193 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import {
-  classify, classifyIssue, questionPlan, recordReply, renderTables, roundInput, saveApprovedCards, unsettledIssues, validateReflection, validateReply,
+  ROLE_IDS, acceptDifferences, checkDiscussion, classifyIssue, openFinalRound, openRounds, questionPlan, recordCheck, recordDecisions, recordReply, rejectionsUsed, renderSections, roundInput, setIssues, startDiscussion, validateIntent, writeSections,
 } from '../.harness/src/stakeholders/discussion.mjs';
-import { commitWorkflowDocuments } from '../.harness/src/workflow/stage-commit.mjs';
-import { evaluateRequirementsDocumentGate } from '../.harness/src/workflow/requirements-document-gate.mjs';
-import { checkStakeholderAnalysis, evaluateStakeholderAnalysisGate } from '../.harness/src/workflow/stakeholder-analysis-gate.mjs';
-import './support/trusted-codex-home.mjs';
-import { consumerWorkflow } from './support/consumer-workflow.mjs';
-import { withDecisionContext } from './support/decision-question.mjs';
+import { evaluateStakeholderAnalysisGate } from '../.harness/src/workflow/stakeholder-analysis-gate.mjs';
+import { INTENT, quietDiscussion, reflected, started, withDiscussion } from './support/discussion.mjs';
 
 const run = promisify(execFile);
-const card = (id) => ({ id, kind: 'person', role: `role ${id}`, goals: ['close the order fast'], authority: 'approves refunds', knowledge_boundary: ['tax law'], pain_points: [], constraints: [], vocabulary: [], evidence: [] });
-const ids = ['SH-01', 'SH-02', 'SH-03', 'SH-04'];
-const issue = (issue_id) => ({ issue_id, topic_kind: 'rule', anchor: 'refund an order', question: `question ${issue_id}`,
-  options: ['O1', 'O2'].map((option_id) => ({ option_id, statement: `${option_id} of ${issue_id}`, proposers: ['SH-01'], reasons: ['because'] })) });
-const ledger = (issues) => ({ participants: ids.map((persona_id) => ({ persona_id, card: card(persona_id) })), issues: issues.map(issue), replies: [] });
-const goals = { field: 'goals', quote: 'close the order' };
-const pos = (stance, option_id = null, extra = {}) => ({ stance, option_id, reason: 'why', basis: stance === 'oppose' ? goals : null, condition: null, amended_statement: null, ...extra });
-const yes = (o = 'O1', extra) => pos('support', o, extra);
-const reply = (book, persona, round, byIssue) => {
-  const input = roundInput(book, persona, round);
-  return recordReply(book, input, JSON.stringify({ persona_id: persona, round, positions: input.issues.map((i) => ({ issue_id: i.issue_id, ...byIssue[i.issue_id] })) }));
-};
-const key = (positions, extra) => classify({ positions: positions.map((p, i) => ({ persona_id: ids[i], ...p })), ...extra }).key;
+const [DOMAIN, TECH, SECURITY, FINANCE] = ROLE_IDS;
+const proposal = (extra = {}) => ({ statement: '환불은 하루 안에 끝난다', reason: '이유', intent_id: 'INT-01', options: [], ...extra });
+const option = (option_id) => ({ option_id, statement: `${option_id} 규칙`, gain: '빠르다', cost: '비싸다', risk: '실수' });
+const issue = (n, proposals) => ({ issue_id: `ISS-0${n}`, name: `쟁점 ${n}`, question: `물음 ${n}`, intent_ids: ['INT-01'], proposals, options: [option('O1'), option('O2')] });
+const agree = (option_id = 'O1', extra = {}) => ({ stance: 'agree', option_id, reason: '이유', gain: '얻음', concession: '양보', ...extra });
+const reject = (extra = {}) => ({ stance: 'reject', option_id: 'O1', reason: '이유', harm: '피해', release: '조건', ...extra });
+const none = { stance: 'none', reason: '맡은 일이 아니다' };
 
-test('every outcome class is computed from declared positions', () => {
-  assert.equal(key([yes(), pos('accept', 'O1')]), 'unanimous');
-  assert.equal(key([yes(), yes(), pos('abstain')]), 'unanimous');
-  assert.equal(key([yes(), yes('O1', { condition: 'only within 7 days', basis: goals })]), 'conditional');
-  assert.equal(key([yes(), yes(), yes('O2')]), 'partial');
-  assert.equal(key([yes(), yes(), pos('oppose', 'O1')]), 'partial');
-  assert.equal(key([yes(), yes('O2')]), 'split');
-  assert.equal(key([yes(), pos('oppose', 'O1')]), 'split');
-  assert.equal(key([yes(), pos('abstain')]), 'single');
-  assert.equal(key([pos('abstain'), pos('abstain')]), 'unjudged');
-  assert.equal(key([yes(), yes()], { options: 0 }), 'constraint');
-  assert.equal(key([yes(), yes(), yes(), pos('oppose', 'O1', { basis: { field: 'authority', quote: 'approves refunds' } })]), 'authority');
-  assert.equal(key([yes(), yes()], { absent: ['SH-03'] }), 'partial');
-  assert.equal(key([yes(), yes('O1', { condition: 'c' })], { absent: ['SH-03'] }), 'partial');
+function ledgerWith(count) {
+  const ledger = started();
+  recordReply(ledger, DOMAIN, 1, { proposals: Array.from({ length: Math.min(count, 5) }, () => proposal()) });
+  for (const id of [TECH, SECURITY, FINANCE]) assert.equal(recordReply(ledger, id, 1, { proposals: [] }).status, 'recorded');
+  return setIssues(ledger, { issues: Array.from({ length: count }, (_, i) => issue(i + 1, [`${DOMAIN}-${i + 1}`])) });
+}
+const answer = (ledger, id, round, positions) => recordReply(ledger, id, round, { summary: `${id} 요약`, positions: Object.entries(positions).map(([issue_id, p]) => ({ issue_id, ...p })) });
+const all = (ledger, round, make) => { for (const id of ROLE_IDS) { const out = answer(ledger, id, round, make(id)); assert.equal(out.status, 'recorded', JSON.stringify(out.problems)); } };
+
+test('the intent needs every kind, and an unknown item cannot be confirmed', () => {
+  assert.deepEqual(validateIntent({ items: INTENT }), []);
+  assert.match(validateIntent({ items: INTENT.slice(0, 4) }).join(), /no budget/);
+  const unknown = INTENT.map((item) => (item.kind === 'budget' ? { id: item.id, kind: 'budget', text: '한 달 비용 상한', unknown: true } : item));
+  assert.deepEqual(validateIntent({ items: unknown }), []);
+  assert.match(validateIntent({ items: unknown, confirmed_by: 'e:1' }).join(), /still unknown/);
+  assert.throws(() => roundInput(started('x', null), DOMAIN, 1), /not confirmed/);
 });
 
-test('a condition put to round 3 as an amended option and agreed becomes unanimous', () => {
-  const book = ledger(['ISS-01']);
-  for (const id of ids) reply(book, id, 2, { 'ISS-01': yes('O1', id === 'SH-02' ? { condition: 'within 7 days', basis: goals, amended_statement: 'refund within 7 days' } : {}) });
-  assert.equal(classifyIssue(book, book.issues[0]).key, 'conditional');
-  assert.equal(unsettledIssues(book).length, 1);
-  book.issues[0].options.push({ option_id: 'O3', statement: 'refund within 7 days', proposers: ['SH-02'], reasons: ['why'], amends_round: 2 });
-  assert.equal(roundInput(book, 'SH-01', 3).prior_positions.length, 4);
-  for (const id of ids) reply(book, id, 3, { 'ISS-01': yes('O3') });
-  assert.equal(classifyIssue(book, book.issues[0]).key, 'unanimous');
+test('a changed intent restarts the discussion only on purpose', () => {
+  const ledger = ledgerWith(1);
+  const changed = { request: 'x', features: [{}], intent: { items: INTENT.map((item) => ({ ...item, text: `${item.text}!` })) } };
+  assert.throws(() => startDiscussion(ledger, changed), /restart/);
+  assert.deepEqual(startDiscussion(ledger, changed, { restart: true }).issues, []);
+  assert.equal(startDiscussion(ledger, { request: 'x', features: [{}], intent: ledger.intent }).issues.length, 1);
 });
 
-test('reply contract reports all problems once, then marks the participant absent', () => {
-  const book = ledger(['ISS-01', 'ISS-02']);
-  const input = roundInput(book, 'SH-01', 2);
-  const bad = { persona_id: 'SH-01', round: 2, positions: [{ issue_id: 'ISS-01', stance: 'oppose', option_id: 'O9', reason: '' }, { issue_id: 'ISS-77', stance: 'support' }] };
-  const first = recordReply(book, input, bad);
-  assert.equal(first.status, 'retry');
-  for (const text of ['unknown option_id O9', 'reason is required', 'needs a basis', 'ISS-77', 'ISS-02: position is missing']) assert.ok(first.problems.join('\n').includes(text), text);
-  assert.equal(recordReply(book, input, 'not json').status, 'absent');
-  assert.deepEqual(book.absent, [{ persona_id: 'SH-01', round: 2, issues: ['ISS-01', 'ISS-02'] }]);
+test('proposals are limited, tied to the intent, and additions are set apart', () => {
+  const ledger = started();
+  assert.match(recordReply(ledger, TECH, 1, { proposals: Array(6).fill(proposal()) }).problems.join(), /at most 5/);
+  const saved = recordReply(ledger, TECH, 1, { proposals: [proposal(), proposal({ intent_id: null, statement: '쿠폰도 준다' })] });
+  assert.deepEqual([saved.proposals.length, saved.extras], [1, 1]);
+  assert.match(recordReply(ledger, SECURITY, 1, { proposals: [proposal({ standard: { name: 'ASVS', url: 'blog' } })] }).problems.join(), /official source/);
+  assert.match(recordReply(ledger, FINANCE, 1, { proposals: [proposal({ intent_id: 'INT-99' })] }).problems.join(), /unknown intent_id/);
+  assert.equal(recordReply(ledger, FINANCE, 1, 'not json').status, 'absent');
 });
 
-test('unambiguous slips are accepted', () => {
-  const input = roundInput(ledger(['ISS-01']), 'SH-01', 2);
-  const slip = '```json\n{"round":"2","positions":[{"issue_id":"iss-01","stance":"Support ","option_id":"o1","reason":"r","basis":{"field":"goals","quote":"not on the card"},"condition":""}]}\n```';
-  const result = validateReply(input, slip);
-  assert.equal(result.ok, true, result.problems.join());
-  assert.deepEqual([result.reply.positions[0].option_id, result.reply.positions[0].basis, result.reply.positions[0].condition], ['O1', null, null]);
-  assert.equal(validateReflection('SH-01', ['ISS-01'], { checks: [{ issue_id: 'ISS-01', result: 'reflected' }] }).ok, true);
-  assert.equal(validateReflection('SH-01', ['ISS-01'], { checks: [{ issue_id: 'ISS-01', result: 'distorted' }] }).ok, false);
+test('no proposal is lost when the issues are formed, and there are at most ten', () => {
+  const ledger = started();
+  recordReply(ledger, DOMAIN, 1, { proposals: [proposal(), proposal()] });
+  assert.throws(() => setIssues(ledger, { issues: [] }), /LENS-TECH, LENS-SECURITY, LENS-FINANCE: round 1/);
+  for (const id of [TECH, SECURITY, FINANCE]) recordReply(ledger, id, 1, { proposals: [] });
+  assert.throws(() => setIssues(ledger, { issues: [issue(1, ['LENS-DOMAIN-1'])] }), /LENS-DOMAIN-2: put each proposal/);
+  const done = setIssues(ledger, { issues: [issue(1, ['LENS-DOMAIN-1'])], not_discussed: [{ proposal_id: 'LENS-DOMAIN-2', why: '이미 정했다', settled_by: 'INV-02' }] });
+  assert.match(renderSections(done), /이미 정했다 \(이미 결정: INV-02\)/);
+  assert.throws(() => setIssues(ledger, { issues: Array.from({ length: 11 }, (_, i) => issue(i, ['LENS-DOMAIN-1'])) }), /at most 10/);
 });
 
-const analysis = (book, approval = '사용자 승인 (Q-1)') => ['| ID | 구분 | 역할 | 실행 | 승인 |', '| --- | --- | --- | --- | --- |', '| REQUESTER | 요청자 | 요청자 | - | - |',
-  ...ids.map((id) => `| ${id} | stakeholder | role | 실행 | ${approval} |`), '', renderTables(book)].join('\n');
-const discussionCodes = (text, status = 'completed', discussion = null) => checkStakeholderAnalysis({ request: 'x', analysis: text, status, discussion }).errors.map((e) => e.code)
-  .filter((code) => ['CLASS_MISMATCH', 'ISSUE_HANDLING', 'ISSUE_MISSING', 'ISSUE_UNDECIDED', 'PARTICIPANT_NOT_APPROVED', 'POSITION_MISSING'].includes(code));
-
-test('gate verifies approval, positions, class and the user decision', () => {
-  const book = ledger(['ISS-01', 'ISS-02']);
-  for (const id of ids) reply(book, id, 2, { 'ISS-01': yes(), 'ISS-02': yes(id === 'SH-04' ? 'O2' : 'O1') });
-  assert.deepEqual(discussionCodes(analysis(book), 'action_required', book), []);
-  assert.deepEqual([...new Set(discussionCodes(analysis(book)))], ['ISSUE_UNDECIDED']);
-  for (const item of book.issues) Object.assign(item, { decision: 'O1 채택', decision_source: 'Q-2' });
-  assert.deepEqual(discussionCodes(analysis(book), 'completed', book), []);
-  assert.ok(discussionCodes(analysis(book, '-')).includes('PARTICIPANT_NOT_APPROVED'));
-  assert.ok(discussionCodes(analysis(book).replace('일부 합의', '전원 합의')).includes('CLASS_MISMATCH'));
-  assert.ok(discussionCodes(analysis(book).replace(/\| ISS-01 \| 2 \| SH-03 .*\n/, '')).includes('POSITION_MISSING'));
-  assert.ok(discussionCodes('# old', 'completed', book).includes('ISSUE_MISSING'));
-  assert.deepEqual(discussionCodes(analysis(ledger([]), '-')), [], 'analysis without issue tables stays valid');
-  assert.equal(questionPlan(book).bundle.length, 1);
-  assert.equal(questionPlan(book).individual[0].dissent[0].persona_id, 'SH-04');
+test('each role has three rejections for the whole discussion, and withdrawing one does not return it', () => {
+  const ledger = ledgerWith(4);
+  const four = Object.fromEntries([1, 2, 3, 4].map((n) => [`ISS-0${n}`, reject()]));
+  const refused = answer(ledger, FINANCE, 2, four);
+  assert.equal(refused.status, 'retry');
+  assert.match(refused.problems.join(), /4 new rejections but 3 left/);
+  assert.equal(answer(ledger, FINANCE, 2, { ...four, 'ISS-04': agree() }).status, 'recorded');
+  for (const id of [DOMAIN, TECH, SECURITY]) answer(ledger, id, 2, Object.fromEntries([1, 2, 3, 4].map((n) => [`ISS-0${n}`, agree(n === 4 && id === TECH ? 'O2' : 'O1')])));
+  openFinalRound(ledger);
+  assert.equal(roundInput(ledger, FINANCE, 3).rejections_left, 0);
+  const last = { 'ISS-01': agree(), 'ISS-02': reject(), 'ISS-03': reject() };
+  assert.match(answer(ledger, FINANCE, 3, { ...last, 'ISS-04': reject() }).problems.join(), /1 new rejections but 0 left/);
+  assert.equal(answer(ledger, FINANCE, 3, { ...last, 'ISS-04': agree() }).status, 'recorded');
+  assert.equal(rejectionsUsed(ledger, FINANCE).length, 3);
 });
 
-test('only approved or edited proposals become cards, and declining all is reported', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'cards-'));
-  const proposals = ['a', 'b', 'c'].map((name) => ({ key: name, card: { ...card('x'), id: undefined, role: `role ${name}` } }));
-  const saved = await saveApprovedCards(root, proposals, { a: { action: 'approve' }, b: { action: 'edit', card: { role: 'edited' } }, c: { action: 'remove' } });
-  assert.deepEqual(saved.saved.map((s) => s.path), ['docs/domain/stakeholders/SH-01.md', 'docs/domain/stakeholders/SH-02.md']);
-  assert.match(await readFile(join(root, saved.saved[1].path), 'utf8'), /edited/);
-  assert.equal((await saveApprovedCards(root, proposals.slice(0, 1), { a: { action: 'approve' } })).saved[0].id, 'SH-01');
-  assert.equal((await saveApprovedCards(root, proposals, {})).declined_all, true);
+test('a rejection needs harm and release, and only security may cite a mandatory standard without spending one', () => {
+  const ledger = ledgerWith(1);
+  const mandatory = { name: '개인정보 보호법', clause: '제29조', url: 'https://www.law.go.kr/x' };
+  assert.match(answer(ledger, TECH, 2, { 'ISS-01': { stance: 'reject', reason: 'r' } }).problems.join(), /harm.*release/s);
+  assert.match(answer(ledger, DOMAIN, 2, { 'ISS-01': reject({ mandatory }) }).problems.join(), /only LENS-SECURITY/);
+  assert.match(answer(ledger, SECURITY, 2, { 'ISS-01': reject({ mandatory: { ...mandatory, url: '' } }) }).problems.join(), /official text/);
+  assert.equal(answer(ledger, SECURITY, 2, { 'ISS-01': reject({ mandatory }) }).rejections_used, 0);
+  assert.equal(classifyIssue(ledger, ledger.issues[0]), 'mandatory');
 });
 
-test('CLI records a reply into the ledger', async () => {
+test('only unsettled issues get a final round, with each amendment as an option in its author\'s words', () => {
+  const ledger = ledgerWith(2);
+  assert.throws(() => openFinalRound(ledger), /round 2/);
+  all(ledger, 2, (id) => ({ 'ISS-01': id === FINANCE ? none : agree(), 'ISS-02': id === TECH ? { stance: 'amend', option_id: 'O1', reason: 'r', amended_statement: '이틀 안에 끝난다' } : id === SECURITY ? none : agree() }));
+  assert.deepEqual(openRounds(ledger), [`${DOMAIN}: 3라운드`, `${TECH}: 3라운드`, `${FINANCE}: 3라운드`]);
+  openFinalRound(openFinalRound(ledger));
+  assert.deepEqual(ledger.issues[1].options.map((o) => o.statement), ['O1 규칙', 'O2 규칙', '이틀 안에 끝난다']);
+  assert.deepEqual(roundInput(ledger, SECURITY, 3).issues, [], 'a role without an opinion is not run again');
+  const input = roundInput(ledger, DOMAIN, 3);
+  assert.deepEqual([input.issues.length, input.issues[0].round2.length], [1, 3]);
+  assert.match(answer(ledger, DOMAIN, 3, { 'ISS-02': { stance: 'agree', option_id: 'O3', reason: 'r' } }).problems.join(), /gain.*concession/s);
+  for (const id of [DOMAIN, TECH, FINANCE]) answer(ledger, id, 3, { 'ISS-02': agree('O3') });
+  assert.deepEqual([openRounds(ledger), ledger.issues.map((item) => classifyIssue(ledger, item))], [[], ['agreed', 'agreed']]);
+});
+
+test('the document shows decisions, each role\'s final position and the user\'s value, and keeps the rest', () => {
+  const ledger = ledgerWith(1);
+  all(ledger, 2, (id) => ({ 'ISS-01': id === FINANCE ? reject() : agree() }));
+  openFinalRound(ledger);
+  all(ledger, 3, (id) => ({ 'ISS-01': id === FINANCE ? reject() : agree() }));
+  recordDecisions(ledger, [{ issue_id: 'ISS-01', option_id: 'O2', text: '이틀로 해', source: 'e2:1' }]);
+  const text = writeSections('# 제목\n\n- 상태: 확정\n\n## 요청과 범위\n\n본문\n', ledger);
+  assert.match(text, /\*\*결정\*\*: O2 O2 규칙 — 사용자 문구: "이틀로 해"/);
+  assert.match(text, /### 재무 담당\n\n\*\*최종 입장\*\*: LENS-FINANCE 요약\n\n- 거부 사용: 1\/3회\n- ISS-01 쟁점 1: \*\*거부 O1\*\* — 이유\n  - 예상 피해: 피해\n  - 거부를 푸는 조건: 조건\n  - 사용자 결정: O2/);
+  assert.match(text, /## 요청과 범위\n\n본문\n$/);
+  assert.equal(writeSections(text, ledger), text);
+});
+
+const codes = (options) => checkDiscussion(options).map((item) => item.code);
+const ask = (...titles) => titles.map((title) => ({ title }));
+
+test('the gate asks for the intent first, then one question per disputed issue and one for the agreed ones', () => {
+  const first = started('x', null);
+  const at = (ledger, status, questions) => codes({ ledger, analysis: renderSections(ledger), status, questions });
+  assert.deepEqual(at(first, 'action_required', ask('의도 확인')), []);
+  assert.deepEqual(at(first, 'action_required', ask('ISS-01')), ['QUESTION_MISSING']);
+  assert.deepEqual(at(first, 'completed'), ['INTENT_UNCONFIRMED']);
+  const ledger = ledgerWith(3);
+  assert.deepEqual(at(ledger, 'action_required', ask('ISS-01')), ['ROUND_MISSING']);
+  const positions = (id) => ({ 'ISS-01': agree(), 'ISS-02': agree(), 'ISS-03': agree(id === TECH ? 'O2' : 'O1') });
+  all(ledger, 2, positions); openFinalRound(ledger); all(ledger, 3, (id) => ({ 'ISS-03': positions(id)['ISS-03'] }));
+  assert.deepEqual([questionPlan(ledger).bundle.length, questionPlan(ledger).individual[0].class], [2, '선택 갈림']);
+  assert.deepEqual(at(ledger, 'action_required', ask('ISS-01, ISS-02 묶음', 'ISS-03 선택')), []);
+  assert.deepEqual(at(ledger, 'action_required', ask('ISS-01, ISS-02, ISS-03')), ['QUESTION_MISSING']);
+});
+
+test('completion needs the user\'s decision, an unchanged document and an intent check without drift', () => {
+  const ledger = ledgerWith(1);
+  all(ledger, 2, () => ({ 'ISS-01': agree() }));
+  const recorded = (id) => ({ 'fixture-intent:1': { answer: '맞음' }, 'e2:1': { answer: 'O1', question: { title: 'ISS-01 묶음' } }, 'e2:2': { answer: 'x', question: { title: '다른 질문' } } })[id] ?? null;
+  const done = (analysis = renderSections(ledger)) => codes({ ledger, analysis, status: 'completed', recorded });
+  assert.deepEqual(done(), ['ISSUE_UNDECIDED', 'INTENT_CHECK_MISSING']);
+  recordDecisions(ledger, [{ issue_id: 'ISS-01', option_id: 'O1', source: 'e2:2' }]);
+  assert.ok(done().includes('ISSUE_UNDECIDED'), 'the cited answer must be about the issue');
+  recordDecisions(ledger, [{ issue_id: 'ISS-01', option_id: 'O1', source: 'e2:1' }]);
+  assert.equal(recordCheck(ledger, { checks: reflected(ledger).slice(1) }).status, 'retry');
+  recordCheck(ledger, { checks: reflected(ledger).map((item, i) => (i ? item : { ...item, result: 'weakened', what: '하루가 이틀이 됐다' })) });
+  assert.deepEqual(done(), ['INTENT_DRIFT']);
+  acceptDifferences(ledger, { 'INT-01': 'e2:1' });
+  assert.deepEqual(done(), []);
+  assert.deepEqual(done(renderSections(ledger).replace('**동의 O1**', '**거부 O1**')), ['DISCUSSION_STALE']);
+  assert.deepEqual(codes({ analysis: '# x', status: 'completed', required: true }), ['DISCUSSION_MISSING']);
+  assert.deepEqual(codes({ analysis: renderSections(ledger), status: 'completed', required: true, published: true }), [], 'a committed document stays valid without its ledger');
+});
+
+test('the command writes role inputs, keeps parallel replies and updates the document', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'discussion-'));
-  const [file, answer] = [join(root, 'discussion.json'), join(root, 'reply.json')];
-  await writeFile(file, JSON.stringify(ledger(['ISS-01'])));
-  await writeFile(answer, JSON.stringify({ positions: [{ issue_id: 'ISS-01', ...yes() }] }));
+  t.after(() => rm(root, { recursive: true, force: true }));
   const script = new URL('../.harness/scripts/harness-stakeholder-discussion.mjs', import.meta.url).pathname;
-  await run(process.execPath, [script, 'reply', '--ledger', file, '--round', '2', '--persona', 'SH-01', '--reply', answer]);
-  const { stdout } = await run(process.execPath, [script, 'report', '--ledger', file]);
-  assert.match(stdout, /단독 의견/);
+  const ledger = join(root, 'runtime/discussion.json');
+  const file = async (name, value) => { await writeFile(join(root, name), JSON.stringify(value)); return join(root, name); };
+  const cli = async (...args) => JSON.parse((await run(process.execPath, [script, args[0], '--ledger', ledger, ...args.slice(1)])).stdout);
+  await cli('start', '--input', await file('start.json', { request: '환불', features: [{ name: '환불' }], intent: { items: INTENT, confirmed_by: 'e:1' } }));
+  const { inputs } = await cli('input', '--round', '1');
+  assert.deepEqual(Object.keys(inputs), ROLE_IDS);
+  assert.match(JSON.parse(await readFile(inputs[FINANCE], 'utf8')).persona_card, /재무 담당/);
+  const reply = await file('reply.json', { proposals: [proposal()] });
+  await Promise.all(ROLE_IDS.map((id) => cli('reply', '--round', '1', '--persona', id, '--reply', reply)));
+  assert.equal(Object.keys(JSON.parse(await readFile(ledger, 'utf8')).proposals).length, 4);
+  await cli('issues', '--input', await file('issues.json', { issues: [issue(1, ROLE_IDS.map((id) => `${id}-1`))] }));
+  await cli('write', '--document', join(root, 'doc.md'));
+  assert.match(await readFile(join(root, 'doc.md'), 'utf8'), /### ISS-01 쟁점 1/);
 });
 
-const full = (book, extra = '') => `${analysis(book)}\n${extra}`;
-const gateCodes = (text, options) => checkStakeholderAnalysis({ request: 'x', analysis: text, ...options }).errors.map((e) => e.code)
-  .filter((code) => ['CLASS_MISMATCH', 'POSITION_MISSING', 'ROUND3_MISSING', 'DISCUSSION_MISSING', 'QUESTION_MISSING'].includes(code));
-const invalid = (book, persona, round) => { const input = roundInput(book, persona, round); recordReply(book, input, 'x'); return recordReply(book, input, 'x'); };
-
-test('absence is per round and only for the issues asked in it', () => {
-  const book = ledger(['ISS-01', 'ISS-02']);
-  for (const id of ids) reply(book, id, 2, { 'ISS-01': yes(), 'ISS-02': yes(id === 'SH-04' ? 'O2' : 'O1') });
-  // One slip in round 2 and one in round 3 are not two failures of one round.
-  recordReply(book, roundInput(book, 'SH-02', 2), 'x');
-  assert.equal(recordReply(book, roundInput(book, 'SH-02', 3), 'x').status, 'retry');
-  for (const id of ids.slice(0, 3)) reply(book, id, 3, { 'ISS-02': yes() });
-  assert.equal(invalid(book, 'SH-04', 3).status, 'absent');
-  assert.equal(classifyIssue(book, book.issues[0]).key, 'unanimous');
-  assert.equal(classifyIssue(book, book.issues[1]).key, 'partial', 'round-2 dissent is kept');
-  assert.match(renderTables(book), /\| ISS-02 \| 3 \| SH-04 \| 불참 \|/);
-  assert.deepEqual(gateCodes(full(book), { status: 'action_required', discussion: book }), []);
-});
-
-test('an unsettled issue needs round 3', () => {
-  const book = ledger(['ISS-01']);
-  for (const id of ids) reply(book, id, 2, { 'ISS-01': yes(id === 'SH-04' ? 'O2' : 'O1') });
-  assert.deepEqual(gateCodes(full(book), { status: 'action_required', discussion: book }), ['ROUND3_MISSING']);
-});
-
-test('a skipped discussion needs a stated reason', () => {
-  const codes = (text, extra = {}) => gateCodes(text, { status: 'completed', requireDiscussion: true, ...extra });
-  assert.deepEqual(codes('# a'), ['DISCUSSION_MISSING']);
-  assert.deepEqual(codes('- 토론 생략: high 쟁점 없음'), []);
-  assert.deepEqual(codes('- 토론 생략: 참여자 제안 전부 제외'), ['DISCUSSION_MISSING']);
-  assert.deepEqual(codes('- 토론 생략: 참여자 제안 전부 제외 (e1:1)', { recorded: () => ({}) }), []);
-  const two = `${analysis(ledger([]))}\n- 토론 생략: high 쟁점 없음\n| CAND | 내용 | 결정 |\n|---|---|---|\n| CAND-01 | x | 대기 |`;
-  assert.ok(codes(two).includes('DISCUSSION_MISSING'));
-  const lensOnly = (reason) => `- 토론 생략: ${reason}\n\n| CAND | 내용 | 결정 |\n|---|---|---|\n| CAND-01 | 핀은 올린 사람만 지운다 | 대기 |`;
-  assert.ok(codes(lensOnly('high 쟁점 없음')).includes('DISCUSSION_MISSING'), 'a candidate with no proposed participant cannot skip the discussion');
-  assert.ok(!codes(lensOnly('참여자 제안 전부 제외 (e1:1)'), { recorded: () => ({}) }).includes('DISCUSSION_MISSING'));
-  assert.ok(codes(lensOnly('참여자 제안 전부 제외 (e1:1)'), { recorded: () => null }).includes('DISCUSSION_MISSING'), 'the cited answer must exist');
-  const live = '| ID | 구분 | 역할 | 실행 |\n|---|---|---|---|\n| SH-01 | stakeholder | a | 실행 |';
-  assert.deepEqual(gateCodes(live, { status: 'completed' }), [], 'documents written before the discussion stay valid');
-});
-
-test('open issues are asked one by one, unanimous ones in one question, and options may contain the separator', () => {
-  const book = ledger(['ISS-01', 'ISS-02', 'ISS-03']);
-  book.issues[2].options[1].statement = 'keep ; then delete';
-  for (const id of ids) reply(book, id, 2, { 'ISS-01': yes(), 'ISS-02': yes(), 'ISS-03': yes(id === 'SH-04' ? 'O2' : 'O1') });
-  for (const id of ids) reply(book, id, 3, { 'ISS-03': yes(id === 'SH-04' ? 'O2' : 'O1') });
-  const ask = (titles) => gateCodes(full(book), { status: 'action_required', discussion: book, requireDiscussion: true, questionList: titles.map((title) => ({ title })) });
-  assert.deepEqual(ask(['ISS-01 ISS-02 묶음 승인', 'ISS-03 선택']), []);
-  assert.deepEqual(ask(['ISS-01 묶음 승인', 'ISS-03 선택']), ['QUESTION_MISSING']);
-  assert.deepEqual(ask(['ISS-01 ISS-02 ISS-03 묶음']), ['QUESTION_MISSING']);
-  assert.deepEqual(ask(['ISS-01 ISS-02 묶음 승인']), ['QUESTION_MISSING']);
-});
-
-test('propose, answer, save cards, discuss, ask and complete through the gates and the stage commit', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'discussion-e2e-'));
+test('the stage gate reads the recorded discussion of its plan set', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'discussion-gate-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const session = join(root, '.io');
-  const planSetId = '20260101-refund';
-  const git = (...args) => run('git', ['-C', root, ...args]);
-  await git('init', '-q'); await git('config', 'user.name', 't'); await git('config', 'user.email', 't@example.test');
-  await writeFile(join(root, '.gitignore'), '.io/\n'); await git('add', '.gitignore'); await git('commit', '-qm', 'base');
-  const directory = join(root, 'docs/specs', planSetId);
-  await mkdir(directory, { recursive: true });
-  const request = 'refund an order 기능 만들어';
-  const head = '# 분석\n\n요청 원문: "refund an order 기능 만들어"\n\n### 요청 기능\n\n| 요청 기능 | 요청 문구 | 제안자 | 결정 | 출처 | 내용 |\n|---|---|---|---|---|---|\n| refund an order | "refund an order" | REQUESTER | 확정 | 요청 | 환불 |\n\n'
-    + '| ID | 구분 | 역할 | 실행 | 선택 근거 | 승인 |\n|---|---|---|---|---|---|\n| REQUESTER | 요청자 | 요청자 | 관점 | "refund an order" | - |\n';
-  const rows = (names, approval) => names.map((id) => `| ${id} | stakeholder | role ${id} | 실행 | "refund" | ${approval} |`).join('\n');
-  const evaluate = (envelope, extra = {}) => evaluateStakeholderAnalysisGate({ root, envelope, input: { skill: 'discover', scope: request, session_directory: session, context: { plan_set_id: planSetId, stage_id: 'discover', ...extra } } });
-  const write = (text) => writeFile(join(directory, 'stakeholder-analysis.md'), text);
-  const answer = async (execution, titles) => {
-    const at = join(session, 'runtime/executions', execution);
-    await mkdir(at, { recursive: true });
-    const questions = titles.map((title, i) => ({ question_id: `${execution}:${i + 1}`, title }));
-    await writeFile(join(at, 'result.json'), JSON.stringify({ questions }));
-    await writeFile(join(at, 'decision-answers.json'), JSON.stringify(questions.map((q) => ({ question_id: q.question_id, answer: '승인' }))));
-  };
-
-  // 1. propose
-  await write(head + rows(['PROP-01', 'PROP-02'], '대기'));
-  const proposed = await evaluate({ status: 'action_required', result: { questions: [{ title: 'PROP-01 참여자' }, { title: 'PROP-02 참여자' }] } });
-  assert.deepEqual(proposed.errors, []);
-  assert.equal(await evaluateRequirementsDocumentGate({ root, input: { skill: 'discover', context: { plan_set_id: planSetId } }, envelope: { status: 'action_required' } }), null);
-  assert.ok(!(await evaluate({ status: 'completed' })).ok);
-
-  // 2. publish, answer, save cards
-  await answer('e1', ['PROP-01', 'PROP-02']);
-  const saved = await saveApprovedCards(root, ['PROP-01', 'PROP-02'].map((key) => ({ key, card: { ...card(key), role: `role ${key}` } })), { 'PROP-01': { action: 'approve' }, 'PROP-02': { action: 'approve' } }, { record: join(session, 'runtime/stakeholders', planSetId, 'cards.json') });
-  const voters = saved.saved.map((entry) => entry.id);
-  const resume = { previous_result_ref: 'runtime/executions/e1/result.json' };
-  const bare = head + rows(voters, 'e1:1');
-  await write(bare);
-  const missing = (await evaluate({ status: 'completed' }, resume)).errors.map((e) => e.code);
-  assert.ok(missing.includes('OPEN_FACTS_MISSING') && missing.includes('DISCUSSION_MISSING'), `no legacy exemption: ${missing}`);
-
-  // 3. discussion, questions
-  const book = { participants: voters.map((id) => ({ persona_id: id, card: card(id) })), issues: [issue('ISS-01')], replies: [] };
-  for (const id of voters) reply(book, id, 2, { 'ISS-01': yes() });
-  await mkdir(join(session, 'runtime/stakeholders', planSetId), { recursive: true });
-  await writeFile(join(session, 'runtime/stakeholders', planSetId, 'discussion.json'), JSON.stringify(book));
-  const open = '\n\n### 미확정 사실\n\n| ID | 구분 | 사실 | 바뀌는 동작 | 처리 | 근거 |\n|---|---|---|---|---|---|\n| OPEN-01 | 이용 조건 | 로그인 | 접근 | 확정 | 요청 원문 "refund an order" |\n\n';
-  await write(bare + open + renderTables(book));
-  const asked = await evaluate({ status: 'action_required', result: { questions: [{ title: 'ISS-01 묶음 승인' }] } }, resume);
-  assert.deepEqual(asked.errors, []);
-
-  // 4. completed
-  await answer('e2', ['ISS-01 묶음 승인']);
-  book.issues[0] = { ...book.issues[0], decision: 'O1 채택', decision_source: 'e1:1' };
-  await write(bare + open + renderTables(book));
-  assert.ok((await evaluate({ status: 'completed' }, resume)).errors.some((e) => e.code === 'ISSUE_UNDECIDED'), 'a source that did not ask the issue is refused');
-  book.issues[0].decision_source = 'e2:1';
-  await write(bare + open + renderTables(book));
-  assert.deepEqual((await evaluate({ status: 'completed' }, resume)).errors, []);
-
-  const status = async () => (await git('status', '--porcelain', '--untracked-files=all')).stdout;
-  assert.match(await status(), new RegExp(`docs/domain/stakeholders/${voters[0]}\\.md`));
-  const rawPath = join(session, 'raw.json');
-  await writeFile(rawPath, JSON.stringify({ status: 'completed', code: 'OK' }));
-  await commitWorkflowDocuments({ root, rawPath, input: { skill: 'discover', session_directory: session, context: { plan_set_id: planSetId } } });
-  assert.equal(await status(), '');
-
-  // The user's later edit of a committed card stays theirs.
-  const edited = join(root, 'docs/domain/stakeholders', `${voters[0]}.md`);
-  await writeFile(edited, `${await readFile(edited, 'utf8')}\nuser note\n`);
-  await commitWorkflowDocuments({ root, rawPath, input: { skill: 'discover', session_directory: session, context: { plan_set_id: planSetId } } });
-  assert.match(await status(), new RegExp(`M docs/domain/stakeholders/${voters[0]}\\.md`));
-});
-
-test('an analysis published in the earlier format stays valid when its stage resumes', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'discussion-legacy-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const directory = join(root, 'docs/specs/20260101-old');
-  await mkdir(directory, { recursive: true });
-  await writeFile(join(directory, 'stakeholder-analysis.md'), '# 분석\n\n| ID | 구분 | 역할 | 실행 | 선택 근거 |\n|---|---|---|---|---|\n| REQUESTER | 요청자 | 요청자 | 요청 원문 | 기능 |\n| SH-01 | stakeholder | 운영자 | 실행 | "refund" |\n| SH-02 | stakeholder | 고객 | 실행 | "refund" |\n');
-  const codes = async (context) => (await evaluateStakeholderAnalysisGate({ root, envelope: { status: 'completed' }, input: { skill: 'discover', scope: 'refund an order 기능 만들어', context: { plan_set_id: '20260101-old', ...context } } })).errors.map((e) => e.code);
-  assert.ok((await codes({})).includes('DISCUSSION_MISSING'), 'a new analysis needs the discussion');
-  const resumed = await codes({ previous_result_ref: 'runtime/executions/e1/result.json' });
-  assert.deepEqual(resumed.filter((code) => /DISCUSSION|PARTICIPANT|ROUND3|QUESTION/.test(code)), []);
-});
-
-test('native finish path: propose, answer, save cards through the CLI, discuss, ask, answer and complete', async (t) => {
-  const request = 'refund an order 기능 만들어';
-  const flow = await consumerWorkflow(t, request);
-  const { workspace, specPath, planSetId } = flow;
-  const analysisPath = specPath('stakeholder-analysis.md');
-  const ask = (id, title, options) => withDecisionContext({ question_id: id, title, recommended_option_id: options[0][0], rationale: '근거', decision_kind: null,
-    options: options.map(([optionId, label]) => ({ id: optionId, label, consequence: label, evidence: [], scope_effect: 'within' })) });
-  const head = '# 분석\n\n요청 원문: "refund an order 기능 만들어"\n\n### 요청 기능\n\n| 요청 기능 | 요청 문구 | 제안자 | 결정 | 출처 | 내용 |\n|---|---|---|---|---|---|\n| refund an order | "refund an order" | REQUESTER | 확정 | 요청 | 환불 |\n\n'
-    + '| ID | 구분 | 역할 | 실행 | 선택 근거 | 승인 |\n|---|---|---|---|---|---|\n| REQUESTER | 요청자 | 요청자 | 관점 | "refund an order" | - |\n';
-  const rows = (entries) => entries.map(([id, approval]) => `| ${id} | stakeholder | role ${id} | 실행 | "refund" | ${approval} |`).join('\n');
-
-  // 1. propose
-  const first = await flow.beginStage('discover');
-  await flow.submitStage(first, { status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '참여자 승인', files: { [analysisPath]: head + rows([['PROP-01', '대기'], ['PROP-02', '대기']]) },
-    questions: ['PROP-01', 'PROP-02'].map((id) => ask(id, `${id} 참여자를 승인할까요?`, [['approve', '승인'], ['remove', '제외']])) });
-  const proposed = flow.finishStage(first);
-  assert.equal(proposed.status, 0, proposed.stderr || proposed.stdout);
-  assert.equal(JSON.parse(proposed.stdout).status, 'action_required', proposed.stdout.slice(0, 2000));
-  const asked = JSON.parse(proposed.stdout).result;
-
-  // 2. answer, then the next execution saves the approved cards
-  const second = await flow.beginStage('discover', { extraArgs: ['--answer', JSON.stringify(asked.questions.map((q) => ({ question_id: q.question_id, answer: '승인' })))] });
-  // The session directory as discussion.md tells a stage worker to find it.
-  const session = (await run(process.execPath, [join(workspace, '.harness/scripts/harness-session-output.mjs'), '--root', workspace], { cwd: workspace })).stdout.trim();
-  const ledgerPath = join(session, 'runtime/stakeholders', planSetId, 'discussion.json');
-  await mkdir(join(session, 'runtime/stakeholders', planSetId), { recursive: true });
-  const proposalsPath = join(session, 'runtime/stakeholders', planSetId, 'proposals.json');
-  await writeFile(proposalsPath, JSON.stringify({ proposals: ['PROP-01', 'PROP-02'].map((key) => ({ key, card: { ...card(key), role: `role ${key}` } })), decisions: { 'PROP-01': { action: 'approve' }, 'PROP-02': { action: 'approve' } } }));
-  const { stdout } = await run(process.execPath, [join(workspace, '.harness/scripts/harness-stakeholder-discussion.mjs'), 'participants', '--ledger', ledgerPath, '--input', proposalsPath, '--root', workspace], { cwd: workspace });
-  const voters = JSON.parse(stdout).saved.map((entry) => entry.id);
-
-  // 3. discussion and its question
-  const book = { participants: voters.map((id) => ({ persona_id: id, card: card(id) })), issues: [issue('ISS-01')], replies: [] };
-  for (const id of voters) reply(book, id, 2, { 'ISS-01': yes() });
-  await writeFile(ledgerPath, JSON.stringify(book));
-  const open = '\n\n### 미확정 사실\n\n| ID | 구분 | 사실 | 바뀌는 동작 | 처리 | 근거 |\n|---|---|---|---|---|---|\n| OPEN-01 | 이용 조건 | 로그인 | 접근 | 확정 | 요청 원문 "refund an order" |\n\n- 추천 조합 시나리오: 함께 적용해도 모순 없다.\n';
-  const analysis = head + rows(voters.map((id, i) => [id, asked.questions[i].question_id])) + open + renderTables(book);
-  await flow.submitStage(second, { status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '합의 승인', files: { [analysisPath]: analysis },
-    questions: [ask('ISS-bundle', '전원 합의 ISS-01 을 승인할까요?', [['approve', '전부 승인'], ['each', '항목별로 다시 묻기']])] });
-  const questioned = flow.finishStage(second);
-  assert.equal(questioned.status, 0, questioned.stderr || questioned.stdout);
-  assert.equal(JSON.parse(questioned.stdout).status, 'action_required', questioned.stdout.slice(0, 2000));
-  const agreement = JSON.parse(questioned.stdout).result;
-
-  // 4. answer and complete
-  const questionId = agreement.questions[0].question_id;
-  const third = await flow.beginStage('discover', { extraArgs: ['--answer', JSON.stringify([{ question_id: questionId, answer: '전부 승인' }])] });
-  Object.assign(book.issues[0], { decision: 'O1', decision_source: questionId });
-  const decided = head + rows(voters.map((id, i) => [id, asked.questions[i].question_id])) + open + renderTables(book);
-  await flow.submitStage(third, { files: { [analysisPath]: decided }, artifacts: [{ path: analysisPath, kind: 'stakeholder_analysis' }] });
-  const completed = flow.finishStage(third);
-  assert.equal(completed.status, 0, completed.stderr || completed.stdout);
-  assert.equal(JSON.parse(completed.stdout).status, 'completed', completed.stdout.slice(0, 2000));
-  for (const id of voters) assert.match(flow.treeGit('log', '--name-only', '--format=%s'), new RegExp(`docs/domain/stakeholders/${id}\\.md`));
-  assert.doesNotMatch(flow.treeGit('status', '--short'), /docs\/domain\/stakeholders/);
+  await run('git', ['init', '-q', root]);
+  const planSetId = '20260101-refund', session = join(root, '.io'), path = join(root, 'docs/specs', planSetId, 'stakeholder-analysis.md');
+  const { mkdir } = await import('node:fs/promises');
+  await mkdir(join(path, '..'), { recursive: true });
+  const document = '# 결과\n\n## 요청과 범위\n\n| ID | 구분 | 역할 |\n|---|---|---|\n| REQUESTER | 요청자 | 요청자 |\n\n| 요청 기능 | 요청 문구 | 결정 |\n|---|---|---|\n| 환불 | "환불 기능" | 확정 |\n\n| ID | 구분 | 사실 | 바뀌는 동작 | 처리 | 근거 |\n|---|---|---|---|---|---|\n| OPEN-01 | 이용 조건 | 누가 | 권한 | 확정 | 요청 원문 "환불 기능" |\n';
+  const gate = async (status = 'completed') => (await evaluateStakeholderAnalysisGate({ root, input: { skill: 'discover', scope: '환불 기능', session_directory: session, context: { plan_set_id: planSetId } }, envelope: { status, result: { questions: [] } } })).errors.map((item) => item.code);
+  await writeFile(path, document);
+  assert.deepEqual(await gate(), ['DISCUSSION_MISSING']);
+  await writeFile(path, withDiscussion(session, planSetId, document, quietDiscussion('환불 기능')));
+  assert.deepEqual(await gate(), []);
 });

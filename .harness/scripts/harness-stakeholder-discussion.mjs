@@ -1,48 +1,78 @@
 #!/usr/bin/env node
-// Builds round inputs, records replies and prints the outcome tables from one ledger JSON in the execution folder.
-import { readFile, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+// Runs the stakeholder discussion over one ledger: round inputs, replies, decisions, the intent check and the document sections.
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
-  classifyIssue, questionPlan, recordReply, renderTables, roundInput, saveApprovedCards, validateLedger, validateReflection,
+  ROLES, acceptDifferences, checkInput, openFinalRound, openRounds, questionPlan, readLedger, recordCheck, recordDecisions, recordReply, roundInput, setIssues, startDiscussion, updateLedger, writeSections,
 } from '../../.harness/src/stakeholders/discussion.mjs';
 
-const USAGE = `Usage:
-  harness-stakeholder-discussion.mjs participants --input <proposals+decisions.json> --ledger <discussion.json> [--root <dir>]
-  harness-stakeholder-discussion.mjs input  --ledger <discussion.json> --round 2|3 --persona SH-01
-  harness-stakeholder-discussion.mjs reply  --ledger <discussion.json> --round 2|3 --persona SH-01 --reply <file>
-  harness-stakeholder-discussion.mjs report --ledger <discussion.json>
-  harness-stakeholder-discussion.mjs reflection --persona SH-01 --issues ISS-01,ISS-02 --reply <file>`;
-
+const USAGE = `Usage: harness-stakeholder-discussion.mjs <command> --ledger <discussion.json>
+  start  --input <{request,features,intent}.json> [--restart true]
+  input  --round 1|2|3                 writes one input file per role and prints the paths
+  reply  --round 1|2|3 --persona <LENS-id> --reply <file>
+  issues --input <{issues,not_discussed}.json>
+  plan                                 what is open and what to ask the user
+  decide --input <{decisions}.json>
+  check-input [--requirements <path>]  writes the input file of the intent check
+  check  --reply <file> | --accept <{INT-01: answer id}.json>
+  write  --document <stakeholder-analysis.md>
+`;
+const CARDS = join(dirname(fileURLToPath(import.meta.url)), '../internal-skills/stakeholder-analysis/references/lenses');
 const [command, ...rest] = process.argv.slice(2);
 const flags = {};
 for (let i = 0; i < rest.length; i += 2) flags[rest[i].replace(/^--/, '')] = rest[i + 1];
 const print = (value) => process.stdout.write(typeof value === 'string' ? value : `${JSON.stringify(value, null, 2)}\n`);
+const json = async (path) => JSON.parse(await readFile(path, 'utf8'));
 
 async function main() {
-  if (command === 'participants') {
-    const { proposals, decisions } = JSON.parse(await readFile(flags.input, 'utf8'));
-    if (!flags.ledger) throw new Error('participants needs --ledger <discussion.json>; the saved cards are recorded next to it');
-    return print(await saveApprovedCards(flags.root || process.cwd(), proposals, decisions, { record: join(dirname(flags.ledger), 'cards.json') }));
+  if (!command || !flags.ledger) return print(USAGE);
+  const path = resolve(flags.ledger);
+  const change = (work) => updateLedger(path, async (ledger) => {
+    if (!ledger && command !== 'start') throw new Error('No discussion yet; run start first');
+    return work(ledger);
+  });
+  const file = async (name, value) => { const target = join(dirname(path), name); await mkdir(dirname(target), { recursive: true }); await writeFile(target, `${JSON.stringify(value, null, 1)}\n`); return target; };
+  if (command === 'start') {
+    const input = await json(flags.input);
+    return print(await change((before) => { const ledger = startDiscussion(before, input, { restart: flags.restart === 'true' }); return { ledger, output: { confirmed: Boolean(ledger.intent.confirmed_by), unknown: ledger.intent.items.filter((item) => item.unknown).map((item) => item.id) } }; }));
   }
-  if (command === 'reflection') {
-    const result = validateReflection(flags.persona, String(flags.issues || '').split(',').filter(Boolean), await readFile(flags.reply, 'utf8'));
-    if (!result.ok) process.exitCode = 1;
-    return print(result);
+  if (command === 'input') {
+    const round = Number(flags.round);
+    return print(await change(async (before) => {
+      const ledger = round === 3 ? openFinalRound(before) : before;
+      const inputs = {};
+      for (const [id, role] of Object.entries(ROLES)) {
+        const input = roundInput(ledger, id, round, await readFile(join(CARDS, role.card), 'utf8'));
+        if (round > 1 && !input.issues.length) continue; // nothing to answer: this role is not run
+        inputs[id] = await file(`round-${round}-${id}.json`, input);
+      }
+      return { ledger, output: { inputs } };
+    }));
   }
-  if (!['input', 'reply', 'report'].includes(command)) return print(`${USAGE}\n`);
-  const ledger = JSON.parse(await readFile(flags.ledger, 'utf8'));
-  const problems = validateLedger(ledger);
-  if (problems.length) throw new Error(problems.join('; '));
-  if (command === 'report') {
-    return print(`${renderTables(ledger)}\n### 질문 계획\n\n${JSON.stringify({
-      ...questionPlan(ledger), classes: Object.fromEntries(ledger.issues.map((i) => [i.issue_id, classifyIssue(ledger, i).label])),
-    }, null, 2)}\n`);
+  if (command === 'reply') {
+    const raw = await readFile(flags.reply, 'utf8');
+    return print(await change((ledger) => { const output = recordReply(ledger, flags.persona, Number(flags.round), raw); return { ledger, output }; }));
   }
-  const input = roundInput(ledger, flags.persona, Number(flags.round));
-  if (command === 'input') return print(input);
-  const outcome = recordReply(ledger, input, await readFile(flags.reply, 'utf8'));
-  await writeFile(flags.ledger, `${JSON.stringify(ledger, null, 2)}\n`);
-  return print(outcome);
+  if (command === 'issues') { const input = await json(flags.input); return print(await change((before) => { const ledger = setIssues(before, input); return { ledger, output: { issues: ledger.issues.length } }; })); }
+  if (command === 'decide') { const input = await json(flags.input); return print(await change((ledger) => ({ ledger: recordDecisions(ledger, input.decisions), output: { undecided: ledger.issues.filter((issue) => !issue.decision).map((issue) => issue.issue_id) } }))); }
+  if (command === 'check') {
+    if (flags.accept) { const accepted = await json(flags.accept); return print(await change((ledger) => ({ ledger: acceptDifferences(ledger, accepted), output: { accepted: Object.keys(accepted) } }))); }
+    const raw = await readFile(flags.reply, 'utf8');
+    return print(await change((ledger) => { const output = recordCheck(ledger, raw); return { ledger, output }; }));
+  }
+  const ledger = await readLedger(path);
+  if (!ledger) throw new Error('No discussion yet; run start first');
+  if (command === 'check-input') return print({ input: await file('intent-check.json', checkInput(ledger, flags.requirements ? resolve(flags.requirements) : null)) });
+  if (command === 'plan') return print({ missing: openRounds(ledger), ...questionPlan(ledger) });
+  if (command === 'write') {
+    const target = resolve(flags.document);
+    const before = await readFile(target, 'utf8').catch((error) => { if (error.code === 'ENOENT') return ''; throw error; });
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, writeSections(before, ledger));
+    return print({ written: target });
+  }
+  return print(USAGE);
 }
 
 main().catch((error) => { process.stderr.write(`${error.message}\n`); process.exitCode = 2; });

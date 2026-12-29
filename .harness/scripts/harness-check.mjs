@@ -6,7 +6,7 @@ import { joinRequirements, REQUIREMENTS_REVIEW_DOCUMENT } from '../src/workflow/
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { checkRequirementsDocument } from '../src/workflow/requirements-document-gate.mjs';
-import { checkStakeholderAnalysis } from '../src/workflow/stakeholder-analysis-gate.mjs';
+import { checkStakeholderAnalysis, discussionLedger } from '../src/workflow/stakeholder-analysis-gate.mjs';
 import { findExecutionInput } from '../src/workflow/execution-input.mjs';
 import { withFix } from '../src/workflow/gate-error.mjs';
 import { checkWorkspaceTacticalDesign, FINAL_TACTICAL_STAGE, stakeholderAnalysisSkipped } from '../src/workflow/domain-model-gate.mjs';
@@ -36,7 +36,7 @@ export async function sectionErrors({ root, section, planSetId, request = null, 
     if (part === WORKTREE_STAGE.STAKEHOLDER_ANALYSIS) {
       if (analysis === null) { errors.push({ code: 'DOCUMENT_MISSING', why: 'stakeholder-analysis.md is missing', fix: `Write docs/specs/${planSetId}/stakeholder-analysis.md` }); continue; }
       if (typeof request !== 'string' || !request.trim()) { errors.push({ code: 'REQUEST_MISSING', why: 'The workflow request (the workflow-compose input scope) could not be read, so the analysis cannot be checked against it', fix: 'Run harness-check from the workflow root after workflow-compose has run' }); continue; }
-      const verdict = checkStakeholderAnalysis({ request, analysis, status: 'completed', requirements, root });
+      const verdict = checkStakeholderAnalysis({ request, analysis, status: 'completed', requirements, root, discussion: discussionLedger(join(root, '.io'), planSetId) });
       errors.push(...(verdict.errors ?? []).map((error) => withFix(error, { document: 'stakeholder-analysis.md' })));
       continue;
     }
