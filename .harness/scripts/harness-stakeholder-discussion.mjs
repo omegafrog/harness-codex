@@ -8,7 +8,7 @@ import {
 } from '../../.harness/src/stakeholders/discussion.mjs';
 
 const USAGE = `Usage: harness-stakeholder-discussion.mjs <command> --ledger <discussion.json>
-  start  --input <{request,features,intent}.json> [--restart true]
+  start  --input <{request,features,topics_left_out,intent}.json> [--restart true]
   confirm --execution-id <id> --input <{source,changes:[{id,text}],handled:[{input,items|why}]}.json> [--restart true]
                                        records the user's answers on the intent
   input  --round 1|2|3                 writes one input file per role and prints the paths
@@ -49,6 +49,7 @@ async function main() {
   };
   if (command === 'start') {
     const input = await json(flags.input);
+    if (input.intent?.confirmed_by) throw new Error('start takes no confirmed_by; record the user\'s answers with confirm');
     return print(await change((before) => { const ledger = startDiscussion(before, input, { restart: flags.restart === 'true' }); return { ledger, output: { confirmed: Boolean(ledger.intent.confirmed_by), unknown: ledger.intent.items.filter((item) => item.unknown).map((item) => item.id) } }; }));
   }
   if (command === 'confirm') { const input = await json(flags.input); return print(await change(async (before) => ({ ledger: confirmIntent(before, input, { restart: flags.restart === 'true', inputs: await userWords() }), output: { confirmed: true, next: 'write --document, then input --round 1' } }))); }

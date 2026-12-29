@@ -13,7 +13,9 @@ import { INTENT, quietDiscussion, reflected, started, withDiscussion } from './s
 
 const run = promisify(execFile);
 const [DOMAIN, TECH, SECURITY, FINANCE] = ROLE_IDS;
-const proposal = (extra = {}) => ({ statement: '환불은 하루 안에 끝난다', reason: '이유', intent_id: 'INT-01', options: [], ...extra });
+const proposal = (extra = {}) => ({ statement: '환불은 하루 안에 끝난다', reason: '이유', intent_id: 'INT-01', features: ['환불 기능'], options: [], ...extra });
+const VIEWS = [{ name: '환불 기능', enough: true, why: '결정한 규칙으로 된다' }];
+const FEATURES = [{ name: '환불 기능', source: '요청 원문', settled: [{ rule: 'INV-01', text: '승인자만 환불한다' }] }];
 const option = (option_id) => ({ option_id, statement: `${option_id} 규칙`, gain: '빠르다', cost: '비싸다', risk: '실수' });
 const issue = (n, proposals) => ({ issue_id: `ISS-0${n}`, name: `쟁점 ${n}`, question: `물음 ${n}`, intent_ids: ['INT-01'], proposals, options: [option('O1'), option('O2')] });
 const agree = (option_id = 'O1', extra = {}) => ({ stance: 'agree', option_id, reason: '이유', gain: '얻음', concession: '양보', ...extra });
@@ -22,7 +24,7 @@ const none = { stance: 'none', reason: '맡은 일이 아니다' };
 
 function ledgerWith(count) {
   const ledger = started();
-  recordReply(ledger, DOMAIN, 1, { proposals: Array.from({ length: Math.min(count, 5) }, () => proposal()) });
+  recordReply(ledger, DOMAIN, 1, { features: VIEWS, proposals: Array.from({ length: Math.min(count, 5) }, () => proposal()) });
   for (const id of [TECH, SECURITY, FINANCE]) assert.equal(recordReply(ledger, id, 1, { proposals: [] }).status, 'recorded');
   return setIssues(ledger, { issues: Array.from({ length: count }, (_, i) => issue(i + 1, [`${DOMAIN}-${i + 1}`])) });
 }
@@ -40,10 +42,10 @@ test('the intent needs every kind, and an unknown item cannot be confirmed', () 
 
 test('a changed intent restarts the discussion only on purpose', () => {
   const ledger = ledgerWith(1);
-  const changed = { request: 'x', features: [{}], intent: { items: INTENT.map((item) => ({ ...item, text: `${item.text}!` })) } };
+  const changed = { request: 'x', features: FEATURES, topics_left_out: [], intent: { items: INTENT.map((item) => ({ ...item, text: `${item.text}!` })) } };
   assert.throws(() => startDiscussion(ledger, changed), /restart/);
   assert.deepEqual(startDiscussion(ledger, changed, { restart: true }).issues, []);
-  assert.equal(startDiscussion(ledger, { request: 'x', features: [{}], intent: ledger.intent }).issues.length, 1);
+  assert.equal(startDiscussion(ledger, { request: 'x', features: FEATURES, topics_left_out: [], intent: ledger.intent }).issues.length, 1);
 });
 
 test('proposals are limited, tied to the intent, and additions are set apart', () => {
@@ -58,7 +60,7 @@ test('proposals are limited, tied to the intent, and additions are set apart', (
 
 test('no proposal is lost when the issues are formed, and there are at most ten', () => {
   const ledger = started();
-  recordReply(ledger, DOMAIN, 1, { proposals: [proposal(), proposal()] });
+  recordReply(ledger, DOMAIN, 1, { features: VIEWS, proposals: [proposal(), proposal()] });
   assert.throws(() => setIssues(ledger, { issues: [] }), /LENS-TECH, LENS-SECURITY, LENS-FINANCE: round 1/);
   for (const id of [TECH, SECURITY, FINANCE]) recordReply(ledger, id, 1, { proposals: [] });
   assert.throws(() => setIssues(ledger, { issues: [issue(1, ['LENS-DOMAIN-1'])] }), /LENS-DOMAIN-2: put each proposal/);
@@ -165,11 +167,12 @@ test('the command writes role inputs, keeps parallel replies and updates the doc
   const ledger = join(root, 'runtime/discussion.json');
   const file = async (name, value) => { await writeFile(join(root, name), JSON.stringify(value)); return join(root, name); };
   const cli = async (...args) => JSON.parse((await run(process.execPath, [script, args[0], '--ledger', ledger, ...args.slice(1)])).stdout);
-  await cli('start', '--input', await file('start.json', { request: '환불', features: [{ name: '환불' }], intent: { items: INTENT, confirmed_by: 'e:1' } }));
+  await cli('start', '--input', await file('start.json', { request: '환불', features: FEATURES, topics_left_out: [], intent: { items: INTENT } }));
+  await cli('confirm', '--execution-id', 'e', '--input', await file('confirm.json', { source: 'e:1' }));
   const { inputs } = await cli('input', '--round', '1');
   assert.deepEqual(Object.keys(inputs), ROLE_IDS);
   assert.match(JSON.parse(await readFile(inputs[FINANCE], 'utf8')).persona_card, /재무 담당/);
-  const reply = await file('reply.json', { proposals: [proposal()] });
+  const reply = await file('reply.json', { features: VIEWS, proposals: [proposal()] });
   await Promise.all(ROLE_IDS.map((id) => cli('reply', '--round', '1', '--persona', id, '--reply', reply)));
   assert.equal(Object.keys(JSON.parse(await readFile(ledger, 'utf8')).proposals).length, 4);
   await cli('issues', '--input', await file('issues.json', { issues: [issue(1, ROLE_IDS.map((id) => `${id}-1`))] }));

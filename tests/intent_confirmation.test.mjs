@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { addIssues, checkInput, collectReplies, confirmIntent, intentConfirmed, objected, openFinalRound, openRounds, roundInput, setIssues, writeSections } from '../.harness/src/stakeholders/discussion.mjs';
+import { addIssues, checkInput, collectReplies, confirmIntent, intentConfirmed, objected, openFinalRound, openRounds, recordReply, renderSections, roundInput, setIssues, startDiscussion, validateIntent, writeSections } from '../.harness/src/stakeholders/discussion.mjs';
 import { unconfirmedIntentDecision } from '../.harness/src/stakeholders/start-guard.mjs';
 import { refreshDiscussionSections } from '../.harness/src/workflow/stakeholder-analysis-gate.mjs';
 import { declaredAnswers } from '../.harness/src/workflow/answer-text.mjs';
 import { ownSectionErrors } from '../.harness/src/workflow/output-schema.mjs';
-import { started } from './support/discussion.mjs';
+import { INTENT, started, views } from './support/discussion.mjs';
 
 const unconfirmed = () => { const ledger = structuredClone(started('환불 기능', null)); ledger.intent.items.find((item) => item.kind === 'budget').unknown = true; return ledger; };
 
@@ -78,14 +78,15 @@ test('every word the user gave is placed in the intent or explained, and a corre
   assert.deepEqual(confirmIntent(done, again, { restart: true }).proposals, {});
 });
 
-const proposal = (statement) => ({ statement, intent_id: 'INT-02', reason: '이유', options: [] });
+const proposal = (statement) => ({ statement, intent_id: 'INT-02', features: ['환불 기능'], reason: '이유', options: [] });
+const seen = (id) => (id === 'LENS-DOMAIN' ? { features: views(started()) } : {});
 const issue = (id, proposals) => ({ issue_id: id, name: id, question: '무엇?', intent_ids: ['INT-02'], proposals, options: ['O1', 'O2'].map((option_id) => ({ option_id, statement: option_id, gain: 'g', cost: 'c', risk: 'r' })) });
 const stop = (persona_id, reply) => ({ agent_id: persona_id, result: JSON.stringify({ persona_id, ...reply }) });
 const ROLES4 = ['LENS-DOMAIN', 'LENS-TECH', 'LENS-SECURITY', 'LENS-FINANCE'];
 
 test('a proposal is left out only when it is decided, and its role can bring it back', () => {
   const ledger = started();
-  const round1 = ROLES4.map((id) => stop(id, { proposals: id === 'LENS-SECURITY' ? [proposal('지시문 차단'), proposal('승인자만 환불')] : [] }));
+  const round1 = ROLES4.map((id) => stop(id, { ...seen(id), proposals: id === 'LENS-SECURITY' ? [proposal('지시문 차단'), proposal('승인자만 환불')] : [] }));
   const first = collectReplies(ledger, 1, round1);
   assert.deepEqual([Object.values(first.results).map((item) => item.status), first.missing.length], [Array(4).fill('recorded'), 1]);
   assert.deepEqual(collectReplies(ledger, 1, round1).results, {}, 'a message is recorded once');
@@ -111,9 +112,30 @@ test('a proposal is left out only when it is decided, and its role can bring it 
 
 test('when every proposal is left out, its role still gets the chance to object', () => {
   const ledger = started();
-  collectReplies(ledger, 1, ROLES4.map((id) => stop(id, { proposals: id === 'LENS-TECH' ? [proposal('기록')] : [] })));
+  collectReplies(ledger, 1, ROLES4.map((id) => stop(id, { ...seen(id), proposals: id === 'LENS-TECH' ? [proposal('기록')] : [] })));
   const made = setIssues(ledger, { issues: [], not_discussed: [{ proposal_id: 'LENS-TECH-1', why: '정했다', settled_by: 'INT-02' }] });
   assert.deepEqual(openRounds(made), ['LENS-TECH: 2라운드']);
   collectReplies(made, 2, [stop('LENS-TECH', { round: 2, summary: '동의', positions: [] })]);
   assert.deepEqual(openRounds(made), []);
+});
+
+test('a goal says what gets better, and a feature that falls short of it must be discussed', () => {
+  assert.match(validateIntent({ items: INTENT.map(({ measure, ...item }) => item) }).join(), /what gets better/);
+  const start = (features, topics_left_out = [{ topic: '문맥 압축', source: '자료 10장', why: '이번에는 뺀다' }]) => startDiscussion(null, { request: '검색 개선', features, topics_left_out, intent: { items: INTENT, confirmed_by: 'e:1' } });
+  assert.throws(() => start([{ name: '검색' }]), /settled must list/);
+  assert.throws(() => start([{ name: '검색', settled: [] }], null), /topics_left_out/);
+  const ledger = start([{ name: '검색', settled: [{ rule: 'INV-65', text: '두 검색을 합친다' }] }, { name: '평가', settled: [] }]);
+  const say = (features, proposals) => recordReply(structuredClone(ledger), 'LENS-DOMAIN', 1, { features, proposals });
+  const view = (name, enough) => ({ name, enough, why: '이유' });
+  assert.match(say([view('검색', true)], []).problems.join(), /whether its settled rules reach the goal/);
+  assert.match(say([view('검색', true), view('평가', true)], []).problems.join(), /nothing is settled yet/);
+  assert.match(say([view('검색', false), view('평가', false)], [{ ...proposal('지표를 정한다'), features: ['평가'] }]).problems.join(), /검색: not enough needs a proposal/);
+  assert.match(say([view('검색', true)], [{ ...proposal('x'), features: ['결제'] }]).problems.join(), /must name the requested features/);
+  const proposals = [{ ...proposal('예외 조항도 찾는다'), features: ['검색'] }, { ...proposal('지표를 정한다'), features: ['평가'] }];
+  assert.equal(recordReply(ledger, 'LENS-DOMAIN', 1, { features: [view('검색', false), view('평가', false)], proposals }).status, 'recorded');
+  for (const id of ROLES4.slice(1)) recordReply(ledger, id, 1, { proposals: [] });
+  assert.throws(() => setIssues(ledger, { issues: [issue('ISS-01', ['LENS-DOMAIN-2'])], not_discussed: [{ proposal_id: 'LENS-DOMAIN-1', why: '정했다', settled_by: 'INV-65' }] }), /검색: a role says/);
+  const text = renderSections(setIssues(ledger, { issues: [issue('ISS-01', ['LENS-DOMAIN-1']), issue('ISS-02', ['LENS-DOMAIN-2'])] }));
+  assert.match(text, /\| 검색 \| INV-65 두 검색을 합친다 \| 비즈니스 도메인 전문가: 부족 — 이유 \| ISS-01 \|/);
+  assert.match(text, /넣지 않은 주제\n\n- 문맥 압축 \(자료 10장\) — 이번에는 뺀다/);
 });

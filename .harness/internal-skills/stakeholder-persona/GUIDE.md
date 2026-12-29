@@ -25,10 +25,12 @@ The facilitator names one JSON input file. Read this GUIDE and that file, and no
 
 ## Round 1: proposals
 
-At most 5 proposals, the ones that change the outcome most first. Return `[]` when you have none.
+Start from the goal and its `measure`: read what is `settled` for each requested feature and ask what would still keep the goal from being reached, for example a case the settled rules miss. Propose that first; recording and reporting come after it. At most 5 proposals, the ones that move the goal most first. Return `[]` when you have none.
+
+`features` is your view of the settled rules: `enough` and `why` in one sentence. `LENS-DOMAIN` gives one for every feature, the other roles only where their subject shows a gap. `enough: false` needs a proposal that names the feature; a feature with nothing settled is not enough.
 
 ```json
-{"persona_id": "<yours>", "proposals": [{"statement": "<one requirement>", "intent_id": "INT-01", "reason": "<why your role needs it>", "options": ["<rule>", "<rule>"], "cost": "<what it costs or burdens>", "risk": "<what goes wrong without it>", "standard": {"name": "<standard and item>", "level": "<level>", "url": "https://<official source>"}}]}
+{"persona_id": "<yours>", "features": [{"name": "<feature>", "enough": false, "why": "<what is still missed>"}], "proposals": [{"statement": "<one requirement>", "intent_id": "INT-01", "features": ["<feature>"], "reason": "<why your role needs it>", "options": ["<rule>", "<rule>"], "cost": "<what it costs or burdens>", "risk": "<what goes wrong without it>", "standard": {"name": "<standard and item>", "level": "<level>", "url": "https://<official source>"}}]}
 ```
 
 `options` holds 2-3 rules that exclude each other, or `[]` when the statement is complete. `standard` only for a standard whose official page you opened; otherwise null.
