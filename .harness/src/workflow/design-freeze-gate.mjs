@@ -40,6 +40,8 @@ const BIZ_ID = /\bBIZ-\d+\b/g;
 const BINDING_FIELDS = ['기술·구현 선언', '데이터 매핑', '트랜잭션 공유'];
 const NOT_APPLICABLE = /^해당 없음\s*[—–-]\s*\S/;
 const UNDECIDED = /^(?:미정|미확정|해당 없음|TBD|TODO|unknown|pending|n\/a)(?:[\s:—–-]|$)/i;
+// A published figure has a number, or the entry says why there is none.
+const PUBLISHED = /공개 수치\s*[:：]\s*(?:(?:해당 )?없음\s*[—–-]\s*\S|(?:(?!안 쓴 이유|기대 이득).)*\d)/;
 const NOT_ANY = /^없음\s*[—–-]\s*\S/;
 const STACK_AREAS = ['runtime', 'language-build', 'server-api', 'ui', 'storage', 'storage-access', 'migration', 'transactions', 'outbound', 'unit-test-tool', 'unit-test-cli'];
 export const STACK_COLUMNS = ['항목', '판정', '결정·근거'];
@@ -65,8 +67,10 @@ function technologyEntries(technology) {
     } else if (field === '찾은 범위') {
       entry.searched += ` ${line.trim()}`;
     } else if (field === '대안') {
-      if (/^\s+[-*][ \t]+/.test(line)) entry.alternatives.push(line);
-      else if (entry.alternatives.length) entry.alternatives.push(`${entry.alternatives.pop()} ${line.trim()}`);
+      // A bullet at the first nested level is a candidate; deeper lines are its fields.
+      const indent = /^\s*/.exec(line)[0].length;
+      if (/^\s+[-*][ \t]+/.test(line) && (!entry.alternatives.length || indent <= entry.indent)) { entry.indent = indent; entry.alternatives.push(clean(line)); }
+      else if (entry.alternatives.length) entry.alternatives.push(`${entry.alternatives.pop()} ${clean(line)}`);
     }
   }
   return entries;
@@ -100,6 +104,8 @@ function checkTechnology(technology, required, fail, note) {
     if (isBlank(reason) || UNDECIDED.test(reason)) missing.push('고른 이유');
     if (isBlank(searched)) missing.push('찾은 범위 (the search terms, by task and not by product name, and the product names you found for each kind of candidate)');
     if (!alternatives.some((line) => /https?:\/\//.test(line)) && !NOT_ANY.test(none)) missing.push('대안 (every candidate you compared, each with the link you opened and why it was not chosen; or `- 대안: 없음 — <reason>`)');
+    const bare = alternatives.filter((line) => !/기대 이득\s*[:：]\s*[^\s-]/.test(line) || !/안 쓴 이유\s*[:：]\s*[^\s-]/.test(line) || !PUBLISHED.test(line));
+    if (bare.length) missing.push(`기대 이득, 공개 수치 and 안 쓴 이유 of ${bare.map((line) => line.replace(/^[-\s]+/, '').slice(0, 40)).join(', ')} (what its own documentation says it gains; the published figure with its comparison, conditions and link, or "없음 — <search terms>", or "해당 없음 — <reason>"; then why this requirement does not need or cannot afford that)`);
     if (missing.length) report('TECHNOLOGY_COVERAGE_INCOMPLETE', `technology.md must state for this technology: ${missing.join('; ')}`, name);
   }
 }
