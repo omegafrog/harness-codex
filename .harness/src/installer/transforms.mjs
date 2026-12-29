@@ -26,13 +26,19 @@ const CLAUDE_TOOLS = {
   ...Object.fromEntries(['tactical_contract_reviewer', 'design_consistency_reviewer', 'invariant_boundary_decider', 'code_researcher', 'requirements_gap_reviewer', 'plan_ticket_reviewer'].map((name) => [name, 'Read, Grep, Glob, Write, WebSearch, WebFetch'])),
 };
 
+// Codex cuts what one `exec` script returns to 10,000 tokens and offers no config key for it (tool_output_token_limit does not reach these scripts,
+// Codex CLI 0.180); only the script's first line lifts it. Without this, writers built documents from an eighth of their input.
+export const CODEX_OUTPUT_RULE = 'Tool output: a Codex `exec` script returns only 10,000 tokens and drops the rest unless its first line is `// @exec: {"max_output_tokens": 200000}`. Start every `exec` script with that line and pass no smaller `max_output_tokens` to the commands in it. If an output still says `truncated output`, read the missing part before you rely on it. Select what you read by content, not by cutting lines short.';
+const withOutputRule = (text) => text.replace(/^developer_instructions = """\r?\n/m, (start) => `${start}${CODEX_OUTPUT_RULE}\n\n`);
+
 export function transformSourceContent(content, transform) {
   // Agent profiles carry the stage contract marker; both provider copies receive the contract text in its place.
   // The Claude conversion injects it below, once the profile name is known, so a profile can get its provider-specific variant.
   const source = content.toString('utf8');
   const text = ['project-local-paths-v1', 'codex-assets-v2'].includes(transform) ? injectStageContract(source, { provider: 'codex', profile: /^name = "([^"]*)"$/m.exec(source)?.[1] }) : source;
-  if (transform === 'codex-assets-v2') return text;
-  if (transform === 'project-local-paths-v1') return text.replaceAll('.codex/skills/', '.agents/skills/');
+  const codex = () => withOutputRule(text);
+  if (transform === 'codex-assets-v2') return codex();
+  if (transform === 'project-local-paths-v1') return codex().replaceAll('.codex/skills/', '.agents/skills/');
   if (transform === 'claude-skills-v1') {
     return text.replaceAll('.codex/skills/', '.claude/skills/')
       .replace(/^(---\r?\nname: orchestrator\r?\n)/, '$1disable-model-invocation: true\n');

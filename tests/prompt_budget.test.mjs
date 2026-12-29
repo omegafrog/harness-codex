@@ -11,6 +11,7 @@ import { runDoctor } from '../.harness/src/doctor/doctor.mjs';
 import { protectLocalInstallArtifacts } from '../.harness/src/installer/local-exclude.mjs';
 import { LEGACY_HARNESS_LOCK_PATH } from '../.harness/src/installer/config-location.mjs';
 import { STAGE_CONTRACT, STAGE_CONTRACT_MARKER, STAGE_GATE_RETRY_CONTRACT } from '../.harness/src/installer/stage-contract.mjs';
+import { CODEX_OUTPUT_RULE, transformSourceContent } from '../.harness/src/installer/transforms.mjs';
 import { outsideFences } from '../.harness/src/workflow/domain-model-gate.mjs';
 
 const sourceRoot = resolve('.');
@@ -164,4 +165,12 @@ test('installed guidance has the caller pass spec-items to the shell-less Claude
 test('the stage contract names control_session_directory as the base when the stored input has no session_directory', () => {
   assert.match(STAGE_CONTRACT, /otherwise to `context\.control_session_directory`/);
   assert.match(STAGE_CONTRACT, /A missing `session_directory` is not a missing input/);
+});
+
+test('every Codex helper is told to lift the 10,000-token cut of exec output; Claude profiles are not', async () => {
+  for (const file of (await readdir(join(sourceRoot, '.codex/agents'))).filter((name) => name.endsWith('.toml'))) {
+    const source = await readFile(join(sourceRoot, '.codex/agents', file));
+    for (const transform of ['codex-assets-v2', 'project-local-paths-v1']) assert.ok(String(transformSourceContent(source, transform)).includes(`developer_instructions = """\n${CODEX_OUTPUT_RULE}\n`), file);
+    assert.ok(!String(transformSourceContent(source, 'claude-agent-v1')).includes(CODEX_OUTPUT_RULE), file);
+  }
 });
