@@ -18,7 +18,7 @@ Step of the requirements flow after `subdomain-classification` and before `bound
 ## Inputs
 
 - The user request (`scope` of the execution input), read verbatim.
-- Earlier stages' results and answers: the `context.upstream` refs of the input. Read them; never search `.io` for them.
+- Earlier stages' results: the `context.upstream` refs of the input. What the user decided there is in their documents, which hold the latest decision; never search `.io` for older answers or instructions.
 - The canonical `docs/specs/<plan-set-id>/requirements.md` is source material when starting a new draft. Edit the current execution's draft at `<document_draft_root>/docs/specs/<plan-set-id>/requirements.md`; the independent reviewer receives only that current draft path and must never be pointed at the canonical file.
 - `stakeholder-analysis.md` from the exact workspace document path in the input.
 - The repository-root `<workspace_root>/CONTEXT.md` (not under `docs/specs/`) for the settled terms.
@@ -40,7 +40,7 @@ Step of the requirements flow after `subdomain-classification` and before `bound
 
 1. Work in the active workspace. Return `blocked` when `context.workspace.preflight.valid` is false; take document paths from `context.workspace.documents`. Read the repository-root `CONTEXT.md` directly.
 2. A `판정: 생략` in `stakeholder-analysis.md` ends this stage at once: write nothing, put the skip and its evidence path in the result summary, and return `completed/OK`.
-3. `context.user_revision`, `context.reopen` 또는 `context.revalidation_mark`가 있으면 이전 산출물과 지금의 근거를 대조한다. 사용자 수정은 영향받는 ID의 `## 7. 출처 기록`에 `사용자 수정 지시`와 원문을 기록한다. 나머지 유효한 결정·ID를 보존하고 영향받는 행만 수정한다. 문서를 `draft`로 두고 컨텍스트의 업무·규칙 소유권이 바뀌는지 요약에 적는다.
+3. `context.user_revision`, `context.reopen` 또는 `context.revalidation_mark`가 있으면 이전 산출물과 지금의 근거를 대조한다. 사용자 수정은 영향받는 ID의 `## 7. 출처 기록`에 `사용자 수정 지시`로 기록하고 지시 원문은 옮기지 않는다. 문서에 이미 있는 사용자 결정은 가장 최신 결정이다: 이번 실행의 답변이나 수정 지시 없이 바꾸거나 지우면 실행기가 `USER_DECISION_CHANGED`로 거절한다. 나머지 유효한 결정·ID를 보존하고 영향받는 행만 수정한다. 문서를 `draft`로 두고 컨텍스트의 업무·규칙 소유권이 바뀌는지 요약에 적는다.
 4. On resume, read the previous result and actual answers. If `context.previous_document_draft_root` is present, read that exact prior execution draft and carry its valid decisions into the current execution's `document_draft_root` before review; the current execution draft remains the review and write target. Continue at step 9 when answers exist. Never replace the current draft with the older canonical requirements file.
 5. [coverage 체크리스트](references/coverage.md)의 각 행을 확인한다. 요청·채택 후보·답변의 결정을 근거와 함께 유지한다. 새로 발견한 독립 업무나 누락된 확정 범위는 `subdomain-candidates`, 경계의 근거 또는 승인이 빠진 경우는 `subdomain-classification`을 가장 앞선 소유자로 지정해 `blocked` / `DEPENDENCY_INCOMPLETE`와 `result.dependency_gap`을 반환한다.
 6. `stakeholder-analysis.md`에 `미확정 사실` 표가 있으면 `미정` 행을 이 질문 묶음에 함께 넣고(없으면 이 항목은 건너뛴다), 답을 받으면 그 표의 처리·근거를 `확정`과 `<execution-id>:<n>`으로 고쳐 쓴다. `확정` 행은 영향받는 BIZ의 INV·EX·AC 또는 업무 주체 항목 하나가 OPEN ID를 인용하도록 `requirements.md`에 반영한다. 그 결정의 출처는 `## 7. 출처 기록`에 OPEN ID와 question ID로 한 번 기록한다. 실행기는 `미정` 행과 `이용 조건` `확정` 행의 미반영을 완료 때 거절한다.

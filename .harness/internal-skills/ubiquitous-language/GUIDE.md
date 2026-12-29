@@ -14,7 +14,7 @@ Step of the requirements flow after `subdomain-candidates` and before `event-sto
 ## Inputs
 
 - The user request (`scope` of the execution input), read verbatim.
-- Earlier stages' results and answers: the `context.upstream` refs of the input. Read them; never search `.io` for them.
+- Earlier stages' results: the `context.upstream` refs of the input. What the user decided there is in their documents, which hold the latest decision; never search `.io` for older answers or instructions.
 - `docs/specs/<plan-set-id>/requirements.md`. Its draft `BIZ` text is the source; event flows, classifications and new bounded contexts do not exist yet.
 - `stakeholder-analysis.md` for adopted candidates.
 - The existing repository-root `<workspace_root>/CONTEXT.md` and `<workspace_root>/CONTEXT-MAP.md` (not under `docs/specs/`) for canonical and retired terms and any already established context names.
@@ -34,7 +34,7 @@ Step of the requirements flow after `subdomain-candidates` and before `event-sto
 3. 재개할 때 이전 결과, `requirements.md`, `CONTEXT.md`와 실제 답변을 읽는다. 앞 단계 변경을 검토하는 실행이면 추가·수정된 BIZ의 용어만 4단계부터 검토하고 나머지 용어와 유효한 답변을 보존한다. 대기한 질문을 이어가는 실행에서 답변을 받았으면 6단계로 간다.
 4. Collect the words the document uses for business concepts, actors, states, rules and events. Group the variants. Keep only the words that are used in more than one form for the same thing, or that one word uses for different things, or that are easily confused with a neighboring term. Plain words that nobody can misread get no row.
 5. Compare with `CONTEXT.md` using the [language lifecycle](../domain-modeling/references/language-lifecycle.md), per existing context or provisional BIZ scope. Reuse the current canonical term of that scope when the meaning matches; never use a retired term. A different meaning for an existing term is a definition update or a rename, and it is a question when the choice changes the outcome. Draft the table as `용어 | 뜻 | 쓰지 않을 말`. Apply the [asking criterion](../grilling/GUIDE.md#decide-whether-to-ask): a term whose competing meanings give a `high` difference is a question; a `low` one (a label, a wording) is settled by you with the row's `뜻` ending in `(요청 해석(에이전트 제안))`, and a term with no observable difference is settled silently. Ask the `high` terms in one batch in Korean with concrete options and what each changes, a recommended option (the smallest that serves the request's purpose) and its reason, and return `action_required` / `USER_DECISION_REQUIRED`. With no such term go to step 6.
-6. With the answers, settle the table. A row decided by an answer ends its `뜻` with `(answers.json)`. Write the table into `## 3`.
+6. With the answers, settle the table. A row decided by an answer ends its `뜻` with `(사용자 결정)`. Write the table into `## 3`.
 7. Update only draft expressions whose ambiguity or conflict with a settled term changes their meaning; preserve request quotations and sources. Do not rewrite every sentence for stylistic uniformity. Later stages use the terms when writing new content.
 8. Update `CONTEXT.md` in the consumer's own table format. For each table term that names a business concept, actor, state or rule: add the entry with its established context or provisional BIZ scope, update the definition, or record the replacement in the retired-term table, with `docs/specs/<plan-set-id>/requirements.md` as the source. Put `쓰지 않을 말` into the forbidden terms of the entry. Leave plan-set-only wording, UI copy and code identifiers out. Keep the existing table, order and lifecycle records.
 9. Check before returning: no materially ambiguous or conflicting use remains in the existing draft; each affected term is classified as kept, definition updated, replaced or unresolved, and the `CONTEXT.md` diff matches that classification; no term is unresolved. Return `completed/OK` with `requirements.md` and `CONTEXT.md`.
@@ -45,7 +45,7 @@ Reuse established context ownership where evidence exists. Otherwise mark each n
 
 ## Completion
 
-- `## 3` lists the confusable terms with `용어 | 뜻 | 쓰지 않을 말`, and user-decided rows end with `(answers.json)`.
+- `## 3` lists the confusable terms with `용어 | 뜻 | 쓰지 않을 말`, and user-decided rows end with `(사용자 결정)`.
 - `requirements.md` has no materially ambiguous or conflicting use, and no item gained or lost meaning or source.
 - `CONTEXT.md` carries the settled terms and any replacement records.
 - The runner commits `docs/specs/<plan-set-id>/` and `CONTEXT.md` when this stage completes. `event-storming` uses the terms, and `bounded-context` reconciles their final scope.

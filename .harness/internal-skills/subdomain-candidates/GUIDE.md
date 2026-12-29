@@ -14,7 +14,7 @@ Second step of the requirements flow, after `stakeholder-analysis` and before `u
 ## Inputs
 
 - The user request (`scope` of the execution input), read verbatim.
-- Earlier stages' results and answers: the `context.upstream` refs of the input. Read them; never search `.io` for them.
+- Earlier stages' results: the `context.upstream` refs of the input. What the user decided there is in their documents, which hold the latest decision; never search `.io` for older answers or instructions.
 - `docs/specs/<plan-set-id>/requirements.md` with its `### 요구사항 초안`, and `stakeholder-analysis.md` with its candidate table and decisions.
 - Existing areas, only when present, at the repository root (not under `docs/specs/`): `CONTEXT-MAP.md`, `docs/architecture/domain-model.md` and `CONTEXT.md`.
 - The [requirements.md template](../requirements-fix/references/template.md), which owns the shape of the subdomain table and the `BIZ` sections.
@@ -40,7 +40,7 @@ Second step of the requirements flow, after `stakeholder-analysis` and before `u
 
 ## Questions
 
-Ask only when two plausible groupings of the same request change which work is in scope, not merely how it is arranged. A feature the request names is never such a choice: its inclusion is settled by the requester. Write the questions in Korean in one batch, show what each option includes and excludes, give each a recommended option with a rationale from the request, add the [question format](../grilling/GUIDE.md#ask-questions-the-user-can-answer) (settled scope as context; per option its effect and one concrete work item landing under it as an example), and return `action_required` / `USER_DECISION_REQUIRED`. Record the answer with its `answers.json` source. A grouping preference alone is never a question.
+Ask only when two plausible groupings of the same request change which work is in scope, not merely how it is arranged. A feature the request names is never such a choice: its inclusion is settled by the requester. Write the questions in Korean in one batch, show what each option includes and excludes, give each a recommended option with a rationale from the request, add the [question format](../grilling/GUIDE.md#ask-questions-the-user-can-answer) (settled scope as context; per option its effect and one concrete work item landing under it as an example), and return `action_required` / `USER_DECISION_REQUIRED`. Record the answer with the source `사용자 결정`. A grouping preference alone is never a question.
 
 ## Completion
 

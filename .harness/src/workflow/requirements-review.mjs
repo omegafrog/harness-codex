@@ -2,6 +2,7 @@
 // per-line "— 출처:" suffixes) live in the sibling requirements-review.md. `splitRequirements` moves them there and
 // `joinRequirements` gives every parser the full text again. A plan set that still holds them in requirements.md reads
 // unchanged, and its next render or finish moves them.
+import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -151,6 +152,13 @@ export function joinRequirements(requirements, review) {
 
 export const requirementsReviewPath = (planSetId) => `docs/specs/${planSetId}/${REQUIREMENTS_REVIEW_DOCUMENT}`;
 const readOrNull = (path) => existsSync(path) ? readFileSync(path, 'utf8') : null;
+
+// A file as a commit holds it; null when that commit has none.
+export function committedText(root, path, commit = 'HEAD') {
+  const shown = spawnSync('git', ['show', `${commit}:${path}`], { cwd: root, encoding: 'utf8', timeout: 15000, maxBuffer: 64 * 1024 * 1024 });
+  return shown.status === 0 ? shown.stdout : null;
+}
+export const committedRequirements = (root, planSetId, commit) => joinRequirements(committedText(root, `docs/specs/${planSetId}/requirements.md`, commit), committedText(root, requirementsReviewPath(planSetId), commit));
 
 // The full text of the plan set's canonical documents, or null without a requirements.md.
 export function readFullRequirements(root, planSetId) {

@@ -62,7 +62,7 @@ export function intentIssues(markdown) {
 // 위임은 라우팅 표현이 아니라 사용자가 실제로 답한 기록이 있어야 한다.
 export function decisionsWithoutDelegation(markdown) {
   return markdown.split('\n')
-    .filter((line) => line.trim().startsWith('|') && line.includes('위임') && !line.includes('위임 없음') && !line.includes('answers.json'))
+    .filter((line) => line.trim().startsWith('|') && line.includes('위임') && !line.includes('위임 없음') && !/answers\.json|사용자 결정/.test(line))
     .map((line) => line.split('|')[1]?.trim() || line.trim());
 }
 

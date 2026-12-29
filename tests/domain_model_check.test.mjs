@@ -98,8 +98,8 @@ test('aggregate-design section: every INV and EX has an enforcing behaviour of a
 test('aggregate-design section: a rule that spans Aggregates cites a consistency decision of kind 즉시 or 최종 whose source is not an agent proposal alone', async () => {
   const document = await templateDocument();
   const spanning = '| INV-03 | 게시글, 신고 | `게시글.remove()`, `신고.close()` | CON-01 |';
-  const source = '| 최종 | 분리: 게시글이 삭제된 뒤 신고를 닫는다. 삭제는 신고가 닫히기를 기다리지 않는다 | answers.json `<question_id>` |';
-  const decided = (text) => change(document, source, source.replace('answers.json `<question_id>`', text));
+  const source = '| 최종 | 분리: 게시글이 삭제된 뒤 신고를 닫는다. 삭제는 신고가 닫히기를 기다리지 않는다 | 사용자 결정 |';
+  const decided = (text) => change(document, source, source.replace('사용자 결정', text));
   // No decision: the scope names none, names one that 2.3 does not declare, and no decision lists the rule either.
   failing(change(change(document, spanning, spanning.replace('CON-01', 'Aggregate 안')), '| CON-01 | INV-03 |', '| CON-01 | INV-02 |'), 'CROSS_AGGREGATE_NO_DECISION', AGGREGATE_DESIGN);
   const unknown = failing(change(change(document, spanning, spanning.replace('CON-01', 'CON-09')), '| CON-01 | INV-03 |', '| CON-01 | INV-02 |'), 'CROSS_AGGREGATE_NO_DECISION', AGGREGATE_DESIGN);
@@ -182,7 +182,7 @@ test('contextual DDD judgement is no gate finding: it stays with the stage guide
     'a missing transaction boundary or an unknown consistency in it': [change(document, '| T1: 게시글 | 게시글 | 없음 |\n| AS-02', '| | 게시글 | 없음 |\n| AS-02'), change(document, '| T2: 신고 (CON-01) |', '| T2: 신고 (CON-09) |')],
     'a decision history that is missing a stage or a source': [change(document, '| DEC-01 | domain-model |', '| DEC-01 | integration-design |'), change(document, '| 새 게시물 모델 | `src/community/post.ts:12`, BIZ-01 |', '| 새 게시물 모델 | - |')],
     'an incomplete integration row, or a cross-context decision with none': [change(document, '| 커뮤니티 | 신고 | 없음 | 없음 | 게시글이 삭제됨 | 비동기 이벤트 |', '| 커뮤니티 | 신고 | 없음 | 없음 | 게시글이 삭제됨 | |'), document.replace(/^\| INT-01 .*\n/m, '')],
-    'an eventual decision that spans one Aggregate, or a repeated decision': [change(document, '| 게시글, 신고 | - | 최종 |', '| 게시글 | - | 최종 |'), change(document, '\n\n`일관성`은', '\n| CON-01 | INV-03 | 게시글, 신고 | - | 최종 | 한 번 더 | answers.json `<question_id>` |\n\n`일관성`은')],
+    'an eventual decision that spans one Aggregate, or a repeated decision': [change(document, '| 게시글, 신고 | - | 최종 |', '| 게시글 | - | 최종 |'), change(document, '\n\n`일관성`은', '\n| CON-01 | INV-03 | 게시글, 신고 | - | 최종 | 한 번 더 | 사용자 결정 |\n\n`일관성`은')],
     'an eventual Saga choice that is left blank': change(document, '| CON-01 | Outbox: 삭제와 같은 transaction에 이벤트를 기록한다 |', '| CON-01 | |'),
   };
   for (const [what, variants] of Object.entries(mutations)) for (const variant of [variants].flat()) passes(variant, undefined, what);
@@ -225,7 +225,7 @@ test('the findings come earliest stage first, so the first one names the stage t
   const broken = [
     ['| CON-01 | Outbox: 삭제와 같은 transaction에 이벤트를 기록한다 |', '| - | Outbox: 삭제와 같은 transaction에 이벤트를 기록한다 |'],
     ['| T1: 신고 | 신고 |', '| T1: 신고, 게시글 | 신고 |'],
-    ['answers.json `<question_id>` |\n\n`일관성`은', '요청 해석(에이전트 제안) |\n\n`일관성`은'],
+    ['사용자 결정 |\n\n`일관성`은', '요청 해석(에이전트 제안) |\n\n`일관성`은'],
     ['| BIZ-03 | 신고 | 신고 | 신고를 접수한다 |\n', ''],
   ].reduce((text, [from, to]) => change(text, from, to), document);
   assert.deepEqual(run(broken).errors.map((error) => [error.code, error.owner_stage]), [['BIZ_UNMAPPED', DOMAIN_MODEL], ['DECISION_NO_SOURCE', AGGREGATE_DESIGN], ['MULTI_AGGREGATE_TRANSACTION', APPLICATION_SERVICE], ['SAGA_WITHOUT_EVENTUAL', INTEGRATION_DESIGN]]);
@@ -312,7 +312,7 @@ test('only a stakeholder-analysis that decided to skip lets the gate pass withou
 test('a legacy numbered design retains the final whole-document check', async (t) => {
   const document = await templateDocument();
   const input = (skill, planSetId = 'set') => ({ skill, context: planSetId ? { plan_set_id: planSetId } : {} });
-  const failingDocument = document.replace(/^(\| CON-01 \|.*\| )answers\.json `<question_id>` \|$/m, '$1에이전트 제안 |');
+  const failingDocument = document.replace(/^(\| CON-01 \|.*\| )사용자 결정 \|$/m, '$1에이전트 제안 |');
   assert.notEqual(failingDocument, document);
   const root = await planSetWorkspace(t, { 'requirements.md': REQUIREMENTS, 'tactical-design.md': failingDocument });
 

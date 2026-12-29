@@ -27,7 +27,7 @@ export const EXTERNAL = '외부 시스템';
 const RULE_ID = /\b(?:INV|EX)-\d+\b/g;
 const CON_ID = /\bCON-\d+\b/g;
 // A consistency decision rests on a user decision or on evidence the requirements already carry; an agent proposal alone is not a source.
-const DECISION_SOURCE = /answers\.json|\b(?:INV|EX|AC|BIZ)-\d+\b|요청 원문|CAND-\d+ 채택|사용자 수정 지시/;
+const DECISION_SOURCE = /answers\.json|\b(?:INV|EX|AC|BIZ)-\d+\b|요청 원문|CAND-\d+ 채택|사용자 수정 지시|사용자 결정/;
 
 export const unique = (items) => [...new Set(items)];
 // ADR-016 D4: tables are read through the one structure-model parser; re-exported for the existing importers.
@@ -236,7 +236,7 @@ function checkContextDesign(requirements, contexts, items = null, notes = [], ap
       if (!model || !clean(row['규칙']).replace(RULE_ID, '').trim().replace(/^[-–—:]+$/, '')) {
         ruleFailure('RULE_RESPONSIBILITY_INCOMPLETE', `${rule || id} needs a declared local owner and the rule text`, rule || id);
       }
-      if (isBlank(row['근거']) || !/requirements\.md|answers\.json/.test(row['근거'])) note('RULE_SOURCE', `${rule || id}: cite the approved source (requirements.md or answers.json) in 근거`);
+      if (isBlank(row['근거']) || !/requirements\.md|answers\.json|사용자 결정/.test(row['근거'])) note('RULE_SOURCE', `${rule || id}: cite the approved source (requirements.md or answers.json) in 근거`);
       if (!model || noBehavior(row['담당 메서드']) || !declaresAnyMethod(model, row['담당 메서드'])) {
         ruleFailure('RULE_METHOD_UNKNOWN', `${rule || id} must name a method declared by ${name || 'its model'}`, rule || id);
       }

@@ -81,7 +81,7 @@ Second step of the requirements flow, after `stakeholder-analysis` and before `u
 ### Inputs
 
 - The user request (`scope` of the execution input), read verbatim.
-- Earlier stages' results and answers: the `context.upstream` refs of the input. Read them; never search `.io` for them.
+- Earlier stages' results: the `context.upstream` refs of the input. What the user decided there is in their documents, which hold the latest decision; never search `.io` for older answers or instructions.
 - `docs/specs/<plan-set-id>/requirements.md` with its `### 요구사항 초안`, and `stakeholder-analysis.md` with its candidate table and decisions.
 - Existing areas, only when present, at the repository root (not under `docs/specs/`): `CONTEXT-MAP.md`, `docs/architecture/domain-model.md` and `CONTEXT.md`.
 - The [requirements.md template](../requirements-fix/references/template.md), which owns the shape of the subdomain table and the `BIZ` sections.
@@ -107,7 +107,7 @@ Second step of the requirements flow, after `stakeholder-analysis` and before `u
 
 ### Questions
 
-Ask only when two plausible groupings of the same request change which work is in scope, not merely how it is arranged. A feature the request names is never such a choice: its inclusion is settled by the requester. Write the questions in Korean in one batch, show what each option includes and excludes, give each a recommended option with a rationale from the request, add the [question format](../grilling/GUIDE.md#ask-questions-the-user-can-answer) (settled scope as context; per option its effect and one concrete work item landing under it as an example), and return `action_required` / `USER_DECISION_REQUIRED`. Record the answer with its `answers.json` source. A grouping preference alone is never a question.
+Ask only when two plausible groupings of the same request change which work is in scope, not merely how it is arranged. A feature the request names is never such a choice: its inclusion is settled by the requester. Write the questions in Korean in one batch, show what each option includes and excludes, give each a recommended option with a rationale from the request, add the [question format](../grilling/GUIDE.md#ask-questions-the-user-can-answer) (settled scope as context; per option its effect and one concrete work item landing under it as an example), and return `action_required` / `USER_DECISION_REQUIRED`. Record the answer with the source `사용자 결정`. A grouping preference alone is never a question.
 
 ### Section check
 
@@ -125,7 +125,7 @@ Step of the requirements flow after `subdomain-candidates` and before `event-sto
 ### Inputs
 
 - The user request (`scope` of the execution input), read verbatim.
-- Earlier stages' results and answers: the `context.upstream` refs of the input. Read them; never search `.io` for them.
+- Earlier stages' results: the `context.upstream` refs of the input. What the user decided there is in their documents, which hold the latest decision; never search `.io` for older answers or instructions.
 - `docs/specs/<plan-set-id>/requirements.md`. Its draft `BIZ` text is the source; event flows, classifications and new bounded contexts do not exist yet.
 - `stakeholder-analysis.md` for adopted candidates.
 - The existing repository-root `<workspace_root>/CONTEXT.md` and `<workspace_root>/CONTEXT-MAP.md` (not under `docs/specs/`) for canonical and retired terms and any already established context names.
@@ -145,7 +145,7 @@ Step of the requirements flow after `subdomain-candidates` and before `event-sto
 3. 재개할 때 이전 결과, `requirements.md`, `CONTEXT.md`와 실제 답변을 읽는다. 앞 단계 변경을 검토하는 실행이면 추가·수정된 BIZ의 용어만 4단계부터 검토하고 나머지 용어와 유효한 답변을 보존한다. 대기한 질문을 이어가는 실행에서 답변을 받았으면 6단계로 간다.
 4. Collect the words the document uses for business concepts, actors, states, rules and events. Group the variants. Keep only the words that are used in more than one form for the same thing, or that one word uses for different things, or that are easily confused with a neighboring term. Plain words that nobody can misread get no row.
 5. Compare with `CONTEXT.md` using the [language lifecycle](../domain-modeling/references/language-lifecycle.md), per existing context or provisional BIZ scope. Reuse the current canonical term of that scope when the meaning matches; never use a retired term. A different meaning for an existing term is a definition update or a rename, and it is a question when the choice changes the outcome. Draft the table as `용어 | 뜻 | 쓰지 않을 말`. Apply the [asking criterion](../grilling/GUIDE.md#decide-whether-to-ask): a term whose competing meanings give a `high` difference is a question; a `low` one (a label, a wording) is settled by you with the row's `뜻` ending in `(요청 해석(에이전트 제안))`, and a term with no observable difference is settled silently. Ask the `high` terms in one batch in Korean with concrete options and what each changes, a recommended option (the smallest that serves the request's purpose) and its reason, and return `action_required` / `USER_DECISION_REQUIRED`. With no such term go to step 6.
-6. With the answers, settle the table. A row decided by an answer ends its `뜻` with `(answers.json)`. Write the table into `## 3`.
+6. With the answers, settle the table. A row decided by an answer ends its `뜻` with `(사용자 결정)`. Write the table into `## 3`.
 7. Update only draft expressions whose ambiguity or conflict with a settled term changes their meaning; preserve request quotations and sources. Do not rewrite every sentence for stylistic uniformity. Later stages use the terms when writing new content.
 8. Update `CONTEXT.md` in the consumer's own table format. For each table term that names a business concept, actor, state or rule: add the entry with its established context or provisional BIZ scope, update the definition, or record the replacement in the retired-term table, with `docs/specs/<plan-set-id>/requirements.md` as the source. Put `쓰지 않을 말` into the forbidden terms of the entry. Leave plan-set-only wording, UI copy and code identifiers out. Keep the existing table, order and lifecycle records.
 9. Check before returning: no materially ambiguous or conflicting use remains in the existing draft; each affected term is classified as kept, definition updated, replaced or unresolved, and the `CONTEXT.md` diff matches that classification; no term is unresolved. Return `completed/OK` with `requirements.md` and `CONTEXT.md`.
@@ -157,7 +157,7 @@ Reuse established context ownership where evidence exists. Otherwise mark each n
 ### Section check
 
 Run `node .harness/scripts/harness-check.mjs --section ubiquitous-language` and resolve every error. What the old stage required at completion still holds for this section's documents:
-- `## 3` lists the confusable terms with `용어 | 뜻 | 쓰지 않을 말`, and user-decided rows end with `(answers.json)`.
+- `## 3` lists the confusable terms with `용어 | 뜻 | 쓰지 않을 말`, and user-decided rows end with `(사용자 결정)`.
 - `requirements.md` has no materially ambiguous or conflicting use, and no item gained or lost meaning or source.
 - `CONTEXT.md` carries the settled terms and any replacement records.
 - The runner commits `docs/specs/<plan-set-id>/` and `CONTEXT.md` when this stage completes. `event-storming` uses the terms, and `bounded-context` reconciles their final scope.
@@ -171,7 +171,7 @@ Step of the requirements flow after `ubiquitous-language` and before `subdomain-
 ### Inputs
 
 - The user request (`scope` of the execution input), read verbatim.
-- Earlier stages' results and answers: the `context.upstream` refs of the input. Read them; never search `.io` for them.
+- Earlier stages' results: the `context.upstream` refs of the input. What the user decided there is in their documents, which hold the latest decision; never search `.io` for older answers or instructions.
 - On a resume, read the current input's `context.previous_result_ref` and saved answer refs; read the prior execution's input only when it matters and `input_refs` lists it.
 - `docs/specs/<plan-set-id>/requirements.md` (`BIZ` sections), this plan set's `## 서브도메인` rows of `CONTEXT-MAP.md`, and `stakeholder-analysis.md` (adopted `CAND`s), and the `## 3` term table there for settled vocabulary.
 - The repository-root `<workspace_root>/CONTEXT.md` (not under `docs/specs/`) for settled vocabulary.
@@ -206,7 +206,7 @@ Step of the requirements flow after `ubiquitous-language` and before `subdomain-
 
 Run `node .harness/scripts/harness-check.mjs --section event-storming` and resolve every error. What the old stage required at completion still holds for this section's documents:
 - `requirements.md` holds every settled hotspot decision as an `INV` or `EX`, and no event table, hotspot row or diagram link.
-- Every hotspot answer is recorded as confirmed with its `answers.json` source; no persona ran after the answers.
+- Every hotspot answer is recorded as confirmed with the source `사용자 결정`; no persona ran after the answers.
 - `docs/specs/<plan-set-id>/diagrams/events/` holds the `.puml` files with the flow of every `BIZ` and the cross-subdomain events.
 - The runner commits `docs/specs/<plan-set-id>/` when this stage completes. `subdomain-classification` validates the subdomain boundaries with these diagrams, `ddd-design` and the tactical design stages read the same diagrams instead of running this stage again.
 
@@ -219,7 +219,7 @@ Step of the requirements flow after `event-storming` and before `requirements-fi
 ### Inputs
 
 - The user request (`scope` of the execution input), read verbatim.
-- Earlier stages' results and answers: the `context.upstream` refs of the input. Read them; never search `.io` for them.
+- Earlier stages' results: the `context.upstream` refs of the input. What the user decided there is in their documents, which hold the latest decision; never search `.io` for older answers or instructions.
 - `docs/specs/<plan-set-id>/requirements.md` with its `BIZ` sections, this plan set's `## 서브도메인` rows of `CONTEXT-MAP.md`, the event diagrams under `diagrams/events/`, and `stakeholder-analysis.md`.
 - The rest of `CONTEXT-MAP.md` and `docs/architecture/domain-model.md`, read-only and only when present, for a classification an existing area already carries.
 - The [requirements.md template](../requirements-fix/references/template.md), which owns the subdomain table columns, and the [event diagram reference](../event-storming/references/diagrams.md) for the diagrams a changed set needs.

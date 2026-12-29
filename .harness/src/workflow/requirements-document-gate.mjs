@@ -1,5 +1,5 @@
 // Check BIZ field uniqueness before result acceptance and require defined INV, EX and AC entries at coverage completion.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { sessionOutputPath, stageExecutionPaths } from './session-output.mjs';
@@ -13,8 +13,10 @@ import { REQUIREMENTS_STAGES, WORKTREE_STAGE, isCurrentStage, canonicalStageId, 
 import { specArtifactPath } from './worktrees.mjs';
 import { REQUIREMENTS_RENDER_COMMAND, bizHandEdits, bizMarkdownMismatch, renderRequirementsMarkdown } from './requirements-json.mjs';
 import { bareItems, bareRequirements, convertContextMap, CONTEXT_MAP, subdomainRows, workspaceStrategyErrors } from './strategic-map.mjs';
-import { joinRequirements, readFullRequirements, requirementsReviewPath, splitRequirements, writeSplitRequirements, REQUIREMENTS_REVIEW_DOCUMENT } from './requirements-review.mjs';
-import { AGENT_SOURCE, DEFAULT_KINDS, agentDefaults, decisionKey, defaultErrors, defaultKinds, labelDefaults, mustAsk } from './requirement-defaults.mjs';
+import { settleUserSources } from './stage-answers.mjs';
+import { RERUN_FEEDBACK } from './answer-text.mjs';
+import { committedRequirements, committedText, joinRequirements, readFullRequirements, requirementsReviewPath, splitRequirements, writeSplitRequirements, REQUIREMENTS_REVIEW_DOCUMENT } from './requirements-review.mjs';
+import { AGENT_SOURCE, DEFAULT_KINDS, agentDefaults, USER_SOURCE, decisionKey, defaultErrors, defaultKinds, labelDefaults, mustAsk } from './requirement-defaults.mjs';
 import { recordFormatNotes } from './format-notes.mjs';
 import { requirementsFingerprint, sameFingerprint } from './requirements-approval-carry.mjs';
 import { readSkillSessionJson } from './stage-runtime.mjs';
@@ -632,6 +634,21 @@ function reopenGapProblem(gap, review) {
   return judged.closed === true && !open.length ? null : `did not judge the gap closed${open.length ? ` (not agreeing: ${open.join(', ')})` : ''}`;
 }
 
+// A plain rerun is started as a user revision too, but it carries no word of the user on what to change.
+async function revisedText(root, id) {
+  try {
+    const stored = JSON.parse(await readFile(sessionOutputPath(root, `runtime/executions/${id}/feedback.json`, { create: false }), 'utf8'));
+    return (stored.inbound ?? stored.feedback) !== RERUN_FEEDBACK;
+  } catch { return true; }
+}
+
+// What the documents were judged by: their text and every review recorded so far. A review that arrives later is judged anew.
+async function judgementMark(root, executionId, requirements) {
+  const { ids } = await stageExecutionIds(root, executionId);
+  const records = await Promise.all(ids.map((id) => readFile(sessionOutputPath(root, `runtime/executions/${id}/subagents.jsonl`, { create: false }), 'utf8').catch(() => '')));
+  return sha([requirements, ...records].join('\u0000'));
+}
+
 async function stageExecutionIds(root, executionId) {
   let order = [], provider = null;
   for (const name of ['workflow.json', 'state.json']) {
@@ -650,7 +667,7 @@ async function stageExecutionIds(root, executionId) {
   for (const [index, id] of order.entries()) {
     try {
       const { input } = await findExecutionInput(root, id);
-      if (input.context?.reopen || input.context?.user_revision || input.context?.revalidation_mark) { from = index; revision = Boolean(input.context?.user_revision); }
+      if (input.context?.reopen || input.context?.user_revision || input.context?.revalidation_mark) { from = index; revision = Boolean(input.context?.user_revision) && await revisedText(root, id); }
     } catch { /* no readable input: it cannot move the chain start */ }
   }
   return { ids: order, chainIds: order.slice(from), provider, revision };
@@ -1014,6 +1031,61 @@ async function gapReviewEvidenceRun({ root, executionId, requirements, planSetId
   return errors;
 }
 
+// ---- what the user decided earlier --------------------------------------------------------------------------------------------
+const ruleTexts = (requirements) => {
+  const texts = new Map();
+  for (const block of bizBlocks(outsideFences(requirements))) for (const [id, line] of block.definitions) {
+    if (!texts.has(id)) texts.set(id, line.replace(/^[ \t]*(?:[-*][ \t]+)?/, '').replace(/\s*[—–-]+\s*출처:.*$/, '').trim());
+  }
+  return texts;
+};
+// The rule as far as its meaning goes: no ids it cites, no code names, no spacing or punctuation.
+const meaning = (text) => text.replace(/^[A-Z]+-\d+/, '').replace(/\[[^\]]*\]/g, '').replace(/`[^`]*`/g, '').replace(/\b(?:\d{3}\s+)?[A-Z]{2,}_[A-Z_]+\b/g, '').replace(/[\s\p{P}]+/gu, '');
+// Rules that read differently in `after`, as { id, before, after } with after null for a removed one.
+function changedRules(before, after) {
+  const now = ruleTexts(after), out = [];
+  for (const [id, text] of ruleTexts(before)) {
+    const next = now.get(id) ?? null;
+    if (next === null || meaning(next) !== meaning(text)) out.push({ id, before: text, after: next });
+  }
+  return out;
+}
+
+// A rule the user decided keeps its text until the user says otherwise in this run: an answer the rule cites, or a revision request.
+// Without that word the committed sentence is the latest decision, whatever older instruction a worker came across.
+async function settledDecisionErrors({ root, executionId, planSetId, requirements }) {
+  const committed = committedRequirements(root, planSetId);
+  if (committed === null) return [];
+  const { chainIds, revision } = await stageExecutionIds(root, executionId);
+  if (revision) return [];
+  const answers = await chainAnswers(root, chainIds);
+  const before = bizBlocks(outsideFences(committed)), after = bizBlocks(outsideFences(requirements));
+  const decided = (id) => before.some((block) => { const source = sourceOf(block, id); return USER_SOURCE.test(source) && !source.includes(AGENT_SOURCE); });
+  const answered = (rule) => rule.after === null ? answers.size > 0 : after.some((block) => userSourced(block, rule.id, { answers, revision: false }));
+  return changedRules(committed, requirements).filter((rule) => decided(rule.id) && !answered(rule)).map((rule) => ({
+    code: 'USER_DECISION_CHANGED', owner_stage: WORKTREE_STAGE.REQUIREMENTS,
+    message: `${rule.id} is a decision of the user and ${rule.after === null ? 'was removed' : 'now says something else'}, but this run has no answer or request of the user about it. Restore the committed sentence "${rule.before}", or ask the user with both sentences and cite the question id of the answer as its source.`,
+  }));
+}
+
+// What the user approved last time, as { id: sentence }: the approval request shows each rule that has changed or gone since, old text
+// beside new. Before the first record, the commit that was current when the defaults were approved stands in for it.
+const approvedRulesPath = (root, planSetId) => approvedDefaultsPath(root, planSetId).replace('approved-defaults', 'approved-rules');
+export function requirementsChanges({ root, planSetId }) {
+  const now = planSetId ? readFullRequirements(root, planSetId) : null;
+  if (now === null) return [];
+  let before = null;
+  try { before = Object.entries(JSON.parse(readFileSync(approvedRulesPath(root, planSetId), 'utf8'))).map(([, text]) => `- ${text}`).join('\n'); } catch { /* approved before rules were recorded */ }
+  if (before !== null) before = `### BIZ-00\n${before}`;
+  else {
+    let approvedAt;
+    try { approvedAt = statSync(approvedDefaultsPath(root, planSetId)).mtime.toISOString(); } catch { return []; }
+    const found = spawnSync('git', ['log', '-1', '--format=%H', `--before=${approvedAt}`, '--', `docs/specs/${planSetId}/requirements.md`], { cwd: root, encoding: 'utf8', timeout: 15000 });
+    before = found.status === 0 && found.stdout.trim() ? committedRequirements(root, planSetId, found.stdout.trim()) : null;
+  }
+  return before === null ? [] : changedRules(before, now).map(({ id, before: old, after }) => after === null ? `${id} 삭제 · 이전: ${old}` : `${id} 변경 · 이전: ${old} → 지금: ${after}`);
+}
+
 // ---- the defaults the user was never asked about -----------------------------------------------------------------------------
 // Every 기본값 of 6.5 and 6.6, as the lines the approval request shows verbatim under "묻지 않고 정한 것", plus the subdomain boundaries and
 // classes recorded as the agent's interpretation. Read from the canonical document; [] when there is none.
@@ -1026,6 +1098,7 @@ export function recordApprovedRequirementsDefaults({ root, planSetId }) {
   const path = approvedDefaultsPath(root, planSetId);
   mkdirSync(join(path, '..'), { recursive: true });
   writeFileSync(path, `${JSON.stringify(allRequirementsDefaults({ root, planSetId }).map(({ line }) => lineDigest(line)))}\n`);
+  writeFileSync(approvedRulesPath(root, planSetId), `${JSON.stringify(Object.fromEntries(ruleTexts(readFullRequirements(root, planSetId) ?? '')))}\n`);
 }
 
 // The lines still to show. `unchanged_count` (non-enumerable, so the list stays a plain list) is how many were left out as already approved.
@@ -1050,7 +1123,7 @@ function allRequirementsDefaults({ root, planSetId }) {
   const fresh = (basis) => (basis.match(NO_ID) ?? []).filter((id) => !shown.has(id) && shown.add(id));
   const text = (block, ids) => ids.map((id) => (block?.definitions.get(id) ?? '').replace(/^[ \t]*(?:[-*][ \t]+)?/, '').replace(/\s*[—–-]+\s*출처:.*$/, '').trim()).filter(Boolean).join(' / ');
   // A decision whose target rule was later rewritten from a real user answer is stale text, not a default.
-  const userAnswered = (id) => blocks.some((block) => /answers\.json|사용자 답변|사용자 수정 지시/.test(sourceOf(block, id)));
+  const userAnswered = (id) => blocks.some((block) => USER_SOURCE.test(sourceOf(block, id)));
   const out = [];
   // A decision that is no rule is its own sentence. `keys` find its kind.
   const push = (head, basis, block, ...keys) => { const ids = fresh(basis), shownText = NO_ID_ANY.test(basis) ? text(block, ids) : basis; if (shownText.trim()) out.push({ line: `${head}: ${shownText}`, keys: [...ids, ...keys] }); };
@@ -1117,26 +1190,26 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
   // A requirements.md identical to the committed one was already gap-reviewed when it was committed: a no-change run owes no new review.
   let committed = null;
   if (complete) {
-    const head = (path) => {
-      const shown = spawnSync('git', ['show', `HEAD:${path}`], { cwd: root, encoding: 'utf8', timeout: 15000, maxBuffer: 64 * 1024 * 1024 });
-      return shown.status === 0 ? shown.stdout : null;
-    };
-    const text = head(markdown.path);
-    committed = text === null ? null : JSON.stringify(splitRequirements(text, head(review.path)));
+    const text = committedText(root, markdown.path);
+    committed = text === null ? null : JSON.stringify(splitRequirements(text, committedText(root, review.path)));
   }
   // Compared in the split layout, so that moving the records alone owes no new review.
   const unchanged = committed !== null && committed === JSON.stringify(splitRequirements(markdown.text, review.text));
-  const reviewed = complete && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) && verdict.ok && (!unchanged || await reopenGap({ root, executionId: input.execution_id }) || await unclassifiedForUser({ root, executionId: input.execution_id, requirements: requirements.text })) && !gapReviewExempt(requirements.text, analysis.text);
+  // Finish runs this check again after the commit. The text it settled itself no longer cites the answers it was judged by.
+  const settledPath = sessionOutputPath(root, `runtime/executions/${input.execution_id}/settled-requirements.sha256`, { create: false });
+  const judgedBefore = complete && !draftExecutionId && read(settledPath) === await judgementMark(root, input.execution_id, requirements.text);
+  const reviewed = !judgedBefore && complete && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) && verdict.ok && (!unchanged || await reopenGap({ root, executionId: input.execution_id }) || await unclassifiedForUser({ root, executionId: input.execution_id, requirements: requirements.text })) && !gapReviewExempt(requirements.text, analysis.text);
   const detail = reviewed ? await gapReviewEvidenceDetail({ root, executionId: input.execution_id, requirements: requirements.text, planSetId, draftExecutionId }) : { errors: [], accepted: null };
   const evidence = detail.errors;
+  const overturned = complete && !unchanged && !judgedBefore && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) ? await settledDecisionErrors({ root, executionId: input.execution_id, planSetId, requirements: requirements.text }) : [];
   // A changed requirements document drops the change history and the strategic design sections older documents hold; an unchanged one
   // stays byte for byte, so that its approval and its reviews still hold.
   const current = complete && !unchanged && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) && markdown.text !== null ? bareRequirements(markdown.text) : markdown.text;
   const strategy = complete && !unchanged && stageCovers(stage, WORKTREE_STAGE.BOUNDED_CONTEXT) && !(analysis.text !== null && stakeholderAnalysisSkipped(analysis.text))
     ? workspaceStrategyErrors({ root, planSetId, requirements: markdown.text, business: bizBlocks(outsideFences(markdown.text)).map((block) => block.id), draftExecutionId })
       .map((error) => ({ ...error, owner_stage: WORKTREE_STAGE.REQUIREMENTS })) : [];
-  if (detail.accepted && current !== markdown.text) {
-    const split = splitRequirements(current, review.text), final = joinRequirements(split.requirements, split.review);
+  if (detail.accepted && !unchanged) {
+    const split = splitRequirements(current, review.text), final = settleUserSources(joinRequirements(split.requirements, split.review));
     Object.assign(detail.accepted, { fingerprints: requirementsFingerprints(final), requirements_fingerprint: requirementsFingerprint(final) });
   }
   // The gate passes: remember the final document's fingerprints and the review items of each BIZ for later reuse.
@@ -1172,6 +1245,12 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
       if (json && JSON.stringify(bare) !== JSON.stringify(json)) await writeFile(join(root, jsonDocument.path), `${JSON.stringify(bare, null, 2)}\n`);
     }
     try { writeSplitRequirements(root, planSetId, separated ? bareRequirements(readFileSync(join(root, requirements.path), 'utf8')) : null); } catch { /* readers accept either layout */ }
+    // The answers this run cites are removed with it, so the finished documents only say that the user decided.
+    if (complete && !unchanged && !evidence.length && !overturned.length) for (const path of [requirements.path, requirementsReviewPath(planSetId)]) {
+      const text = read(join(root, path)), settled = settleUserSources(text);
+      if (settled !== text) await writeFile(join(root, path), settled);
+    }
+    if (complete && !unchanged && !judgedBefore && !evidence.length && !overturned.length) await writeFile(settledPath, await judgementMark(root, input.execution_id, readFullRequirements(root, planSetId))).catch(() => {});
   }
   try { await recordFormatNotes(root, draftExecutionId ?? input.execution_id, notes); } catch { /* notes are advisory */ }
   const handEdits = [];
@@ -1183,7 +1262,7 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
         message: `${requirements.path}: ${edits.map(({ id, field }) => `${id} field ${field}`).join(', ')} changed in the rendered markdown but not in ${jsonDocument.path}. Edit those item fields in ${jsonDocument.path}, not the BIZ lines of requirements.md; requirements.md is regenerated from it (\`${REQUIREMENTS_RENDER_COMMAND(planSetId)}\`).` });
     }
   }
-  return { stage, ok: verdict.ok && !evidence.length && !handEdits.length && !strategy.length, errors: [...verdict.errors, ...evidence, ...handEdits, ...strategy] };
+  return { stage, ok: verdict.ok && !evidence.length && !handEdits.length && !strategy.length && !overturned.length, errors: [...verdict.errors, ...overturned, ...evidence, ...handEdits, ...strategy] };
 }
 
 export const requirementsDocumentFailureInstruction = (verdict) => {

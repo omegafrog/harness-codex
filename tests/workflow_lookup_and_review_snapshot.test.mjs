@@ -20,7 +20,7 @@ const sourceRoot = fileURLToPath(new URL('../', import.meta.url));
 
 // The orchestrator found the compose arguments by searching .harness and reading the CLI source after a failing --help.
 // Requirements workers searched .io for the answers of earlier stages.
-test('a requirements stage input lists every current earlier stage with its canonical result and confirmed answer records', async () => {
+test('a requirements stage input lists every current earlier stage with its canonical result, and no answer record', async () => {
   const session = await mkdtemp(join(tmpdir(), 'harness-upstream-'));
   try {
     const answered = 'runtime/executions/discover-a/decision-answers.json';
@@ -32,7 +32,7 @@ test('a requirements stage input lists every current earlier stage with its cano
         attempts: [{ status: 'waiting', code: 'USER_DECISION_REQUIRED', execution_id: 'discover-a', result_ref: 'runtime/executions/discover-a/result.json' }] },
       requirements: { status: 'completed', code: 'OK', execution_id: 'requirements-c', result_ref: 'runtime/executions/requirements-c/result.json' },
     } };
-    const discoverRef = { stage_id: 'discover', execution_id: 'discover-b', result_ref: 'runtime/executions/discover-b/result.json', answers_refs: [answered] };
+    const discoverRef = { stage_id: 'discover', execution_id: 'discover-b', result_ref: 'runtime/executions/discover-b/result.json' };
     const requirementsRef = { stage_id: 'requirements', execution_id: 'requirements-c', result_ref: 'runtime/executions/requirements-c/result.json' };
     assert.deepEqual(await upstreamStageRefs({ root: session, session, state, stageId: 'tactical-design' }), [discoverRef, requirementsRef]);
     assert.deepEqual(await upstreamStageRefs({ root: session, session, state, stageId: 'requirements' }), [discoverRef]);

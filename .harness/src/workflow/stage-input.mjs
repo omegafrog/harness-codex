@@ -1,6 +1,7 @@
 import { newId } from './harness-ids.mjs';
 import { composeFeedbackChain } from './feedback-chain.mjs';
 import { RERUN_FEEDBACK } from './answer-text.mjs';
+import { carriedRefs, isCompleted } from './stage-answers.mjs';
 import { carriedRevisionFeedback } from './revision-carry.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { createdText, implementedTicketFacts, implementedTicketsNote, omittedTicketsNote, scopeImplementedTickets } from './implemented-tickets.mjs';
@@ -152,8 +153,8 @@ async function recordedTacticalUiFlowDecision({ root, session, entry }) {
 export const PREVIOUS_RESULT_NOTE = 'The previous result is evidence of an earlier attempt: its blockers, gate errors and check verdicts were true when that attempt ended, and Harness, the documents or the gate may have changed since. Re-run the check on the current files before relying on any of them or blocking on them again.';
 
 // The requirements and tactical design stages run in a fixed order and each reads the decisions of the stages before it.
-// The runner hands every current (completed/OK, not stale) earlier stage's canonical result and confirmed answer records to
-// the worker, so it does not have to search the session for them. Answers live in the execution that asked the questions.
+// The runner hands every current (completed/OK, not stale) earlier stage's canonical result to the worker, so it does not have to
+// search the session for them. What the user answered there is in that stage's documents (stage-answers.mjs).
 export async function upstreamStageRefs({ root, session, state, stageId }) {
   const index = PRE_SPEC_STAGES.indexOf(stageId);
   if (index <= 0) return [];
@@ -163,14 +164,7 @@ export async function upstreamStageRefs({ root, session, state, stageId }) {
     if (!isCurrentStage(entry) || !entry.result_ref || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(entry.execution_id || '')) continue;
     const entrySession = entry.result_session_directory ? await resolveSkillSession(root, entry.result_session_directory) : session;
     if (entrySession !== session) continue;
-    const answers_refs = [];
-    for (const attempt of [...(entry.attempts || []), entry]) {
-      if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(attempt?.execution_id || '')) continue;
-      const path = `runtime/executions/${attempt.execution_id}/decision-answers.json`;
-      const info = await lstat(join(session, path)).catch((error) => error.code === 'ENOENT' ? null : Promise.reject(error));
-      if (info?.isFile() && !info.isSymbolicLink() && !answers_refs.includes(path)) answers_refs.push(path);
-    }
-    upstream.push({ stage_id: id, execution_id: entry.execution_id, result_ref: entry.result_ref, ...(answers_refs.length ? { answers_refs } : {}) });
+    upstream.push({ stage_id: id, execution_id: entry.execution_id, result_ref: entry.result_ref });
   }
   return upstream;
 }
@@ -829,7 +823,8 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     await validateSkillReturn({ root, input: previousInput, envelope: previousReturn, reopening: true });
     if (previousReturn.result_ref !== previous.result_ref || previousReturn.code !== previous.code) throw new Error('Feedback target does not match stage state');
     const previousPath = (await findExecutionInput(root, previous.execution_id)).path;
-    input_refs.push(...previousInput.input_refs, { base: 'session', path: previousPath.slice('.io/'.length), kind: 'previous_execution_input' }, { base: 'session', path: previous.result_ref, kind: 'previous_execution_result' });
+    const finished = isCompleted(previous);
+    input_refs.push(...carriedRefs(previousInput.input_refs, { completed: finished }), ...(finished ? [] : [{ base: 'session', path: previousPath.slice('.io/'.length), kind: 'previous_execution_input' }]), { base: 'session', path: previous.result_ref, kind: 'previous_execution_result' });
     if (reopenPlan) {
       const blockedPath = (await findExecutionInput(root, reopenPlan.blocked_execution_id)).path;
       input_refs.push({ base: 'session', path: blockedPath.slice('.io/'.length), kind: 'dependency_gap_input' }, { base: reopenPlan.blocked_result_base, path: reopenPlan.blocked_result_ref, kind: 'dependency_gap_result' });
@@ -954,14 +949,14 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       // and an earlier failure that produced nothing is dropped for the reason above.
       // A plain rerun also leaves out the gap an interrupted reopen was given (see feedback-chain.mjs).
       const inherited = [];
-      for (const ref of previousInput.input_refs) {
+      for (const ref of carriedRefs(previousInput.input_refs, { completed: isCompleted(previous) })) {
         if (feedback === RERUN_FEEDBACK && ref?.kind?.startsWith('dependency_gap_')) continue;
         if (ref?.kind === 'previous_execution_input') continue;
         if (committedRequirements && ref?.kind === 'previous_execution_result') continue;
         if (ref?.kind === 'previous_execution_result' && ref.base === 'session' && (await producedNothing(taskSession, ref.path) || await noEvidence(taskSession, ref.path))) continue;
         inherited.push(ref);
       }
-      input_refs.push(...inherited, { base: 'session', path: previousPath.slice('.io/'.length), kind: 'previous_execution_input' });
+      input_refs.push(...inherited, ...(isCompleted(previous) ? [] : [{ base: 'session', path: previousPath.slice('.io/'.length), kind: 'previous_execution_input' }]));
     }
     if (priorResult) input_refs.push({ base: 'session', path: priorResult, kind: 'previous_execution_result' });
     // The review findings are recorded separately from the stage result. Carry them to the repair worker.
@@ -1001,7 +996,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     const result = previousReturn.result || await readSkillSessionJson({ root, session_directory: previousSession, path: previous.result_ref });
     {
       const previousPath = (await findExecutionInput(root, previous.execution_id)).path;
-      input_refs.push(...previousInput.input_refs, { base: 'session', path: previousPath.slice('.io/'.length), kind: 'previous_execution_input' }, { base: 'session', path: previous.result_ref, kind: 'previous_execution_result' });
+      input_refs.push(...carriedRefs(previousInput.input_refs, { completed: false }), { base: 'session', path: previousPath.slice('.io/'.length), kind: 'previous_execution_input' }, { base: 'session', path: previous.result_ref, kind: 'previous_execution_result' });
     }
     let deferred = [];
     if (deferredAnswers) {
@@ -1182,7 +1177,6 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   }
   if (staleMark) {
     input.context.revalidation_mark = staleMark.reopened_for;
-    if (staleMark.reason === 'user_revision') input_refs.push({ base: 'session', path: `runtime/executions/${staleMark.reopened_for}/feedback.json`, kind: 'upstream_user_revision' });
   }
   if (stageId === 'tactical-code') {
     const codeRevision = staleMark?.reason === 'user_revision'

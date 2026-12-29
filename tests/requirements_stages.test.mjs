@@ -54,9 +54,9 @@ test('the requirements.md template, the stage guides and the orchestrator agree 
   assert.doesNotMatch(biz, /변경 이력/, 'a document holds only what is valid now');
   assert.doesNotMatch(biz, /^- (?:시작 조건|응답|이벤트 흐름):/m, 'the purpose and the normal scenario already say these');
   assert.match(biz, /INV-01/); assert.match(biz, /EX-01/); assert.match(biz, /AC-01/);
-  for (const source of ['요청 원문', 'CAND-02 채택', 'answers.json', '요청 해석(에이전트 제안)']) assert.ok(template.includes(source), `source: ${source}`);
+  for (const source of ['요청 원문', 'CAND-02 채택', '사용자 결정', '요청 해석(에이전트 제안)']) assert.ok(template.includes(source), `source: ${source}`);
   for (const heading of ['6.1 범위·비목표', '6.2 우선순위·트레이드오프', '6.3 업무 상태·전이', '6.4 E2E 시나리오']) assert.ok(document.includes(heading), heading);
-  assert.match(document, /\(answers\.json\)/, 'a user-decided term row ends with (answers.json)');
+  assert.match(document, /\(사용자 결정\)/, 'a user-decided term row says so');
   assert.doesNotMatch(document, /\]\(diagrams\/events\/<name>\.svg\)/, 'the template no longer links a rendered .svg');
 
   // The persona record keeps only the persona record; the requirements it settles live in requirements.md.

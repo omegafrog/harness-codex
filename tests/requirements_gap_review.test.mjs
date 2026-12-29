@@ -1,4 +1,5 @@
 import './support/trusted-codex-home.mjs';
+import { settleUserSources } from '../.harness/src/workflow/stage-answers.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -545,7 +546,7 @@ test('an accepted gap review carries to a later run whose content fingerprint is
   assert.equal((await gate('rf-1')).ok, true);
   const accepted = await saved('rf-1', 'gap-review-accepted.json');
   assert.match(accepted.requirements_fingerprint.digest, /^[0-9a-f]{64}$/);
-  const carry = () => carriedGapReview({ root, executionId: 'rf-2', requirements: doc(NONE) });
+  const carry = () => carriedGapReview({ root, executionId: 'rf-2', requirements: settleUserSources(doc(NONE)) });
   const record = (value) => write('.io/runtime/executions/rf-1/gap-review-accepted.json', JSON.stringify(value));
   // Only the whole-document fingerprint can carry here: the per-BIZ ones are made to differ.
   const stale = { ...accepted, fingerprints: { ...accepted.fingerprints, common: 'x' } };

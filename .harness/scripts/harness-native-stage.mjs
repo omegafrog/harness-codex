@@ -1414,6 +1414,7 @@ try {
     if (envelope.status === 'completed') await clearUntrackedBaseline(root, input);
     await (await import('../../.harness/src/workflow/question-convergence.mjs')).recordPendingQuestionRound(root, input, convergenceForCommit);
     const updated = envelope.status === 'completed' ? await readSkillSessionJson({ root, session_directory: input.context?.control_session_directory || session, path: input.context?.workflow_ref ? 'runtime/orchestrator/workflow.json' : 'runtime/orchestrator/state.json' }).catch(() => null) : null;
+    if (updated) await (await import('../../.harness/src/workflow/stage-answers.mjs')).dropSettledAnswers({ root, state: updated.state || updated, stageId: errorContext.stageId, executionId: id });
     const staleOrder = updated ? staleStages(updated.state || updated) : null;
     const requirementsPresent = input.skill !== 'requirements' || Boolean(input.context?.plan_set_id && (await (await import('../../.harness/src/workflow/domain-model-gate.mjs')).planSetDocument(root, input.context.plan_set_id, 'requirements.md')).text !== null);
     await (await import('../../.harness/src/workflow/browser-environment.mjs')).releaseStageBrowserEnvironment(paths.directory);

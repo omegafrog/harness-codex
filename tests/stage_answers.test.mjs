@@ -1,0 +1,141 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { carriedRefs, dropSettledAnswers, settleUserSources } from '../.harness/src/workflow/stage-answers.mjs';
+import { RERUN_FEEDBACK } from '../.harness/src/workflow/answer-text.mjs';
+import { answersFingerprint, evaluateRequirementsDocumentGate, recordApprovedRequirementsDefaults, requirementsChanges } from '../.harness/src/workflow/requirements-document-gate.mjs';
+import { doc, gapTable, reviewed } from './support/decision-fixtures.mjs';
+import { writeContextMap } from './support/context-map.mjs';
+
+const PLAN = 'community', DOC = `docs/specs/${PLAN}/requirements.md`, REVIEW = `docs/specs/${PLAN}/requirements-review.md`;
+const ASKED = 'requirements-run-002-xgr';
+
+async function setup(t) {
+  const root = await mkdtemp(join(tmpdir(), 'stage-answers-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const write = async (path, value) => { await mkdir(join(root, path, '..'), { recursive: true }); await writeFile(join(root, path), typeof value === 'string' ? value : JSON.stringify(value)); };
+  const read = (path) => readFile(join(root, path), 'utf8');
+  const exists = (path) => access(join(root, path)).then(() => true, () => false);
+  const input = (id, context = {}) => write(`.io/${PLAN}/requirements/${id}/input.json`, { schema_version: 1, execution_id: id, skill: 'requirements', context: { stage_id: 'requirements', plan_set_id: PLAN, ...context } });
+  const execution = (id, name, value) => write(`.io/runtime/executions/${id}/${name}`, value);
+  return { root, write, read, exists, input, execution };
+}
+
+test('a new attempt takes over the documents of a completed one, and nothing the user said to it', () => {
+  const refs = ['markdown', 'previous_execution_input', 'previous_execution_result', 'answered_question_result', 'dependency_gap_result', 'upstream_user_revision'].map((kind) => ({ base: 'session', path: kind, kind }));
+  assert.deepEqual(carriedRefs(refs, { completed: true }).map(({ kind }) => kind), ['markdown']);
+  assert.deepEqual(carriedRefs(refs, { completed: false }).map(({ kind }) => kind), ['markdown', 'previous_execution_input', 'previous_execution_result', 'answered_question_result', 'dependency_gap_result']);
+});
+
+test('a completed run removes its answers and requests, and leaves those of a run that is still open or another ticket', async (t) => {
+  const { root, input, execution, exists, read } = await setup(t);
+  const request = { feedback: '근거를 고쳐', inbound: '근거를 고쳐' };
+  for (const [id, context] of [['old', { user_revision: true }], ['asked', { user_revision: true }], ['other', { plan_id: 'b' }], ['last', {}]]) {
+    await input(id, context);
+    for (const name of ['answers.json', 'decision-answers.json', 'pending-answers.json', 'deferred-answers.json']) await execution(id, name, []);
+  }
+  await execution('asked', 'feedback.json', { ...request, gate_rejections: [{ execution_id: 'asked' }] });
+  await execution('last', 'feedback.json', { feedback: 'Upstream changed' });
+  const attempts = [{ execution_id: 'old', status: 'completed', code: 'OK' }, { execution_id: 'asked', status: 'waiting', code: 'USER_DECISION_REQUIRED' }, { execution_id: 'other', status: 'waiting', code: 'USER_DECISION_REQUIRED' }];
+  const drop = (status, code) => dropSettledAnswers({ root, stageId: 'requirements', executionId: 'last', state: { stages: { requirements: { execution_id: 'last', status, code, attempts } } } });
+  assert.deepEqual(await drop('waiting', 'USER_DECISION_REQUIRED'), [], 'an open run still needs them');
+  const removed = await drop('completed', 'OK');
+  assert.equal(removed.length, 9);
+  for (const id of ['asked', 'last']) assert.equal(await exists(`.io/runtime/executions/${id}/answers.json`), false, id);
+  for (const id of ['old', 'other']) assert.equal(await exists(`.io/runtime/executions/${id}/answers.json`), true, `${id} is another run`);
+  assert.deepEqual(JSON.parse(await read('.io/runtime/executions/asked/feedback.json')), { gate_rejections: [{ execution_id: 'asked' }] }, 'the refusals stay for the efficiency report');
+  assert.equal(await exists('.io/runtime/executions/last/feedback.json'), true, 'a note of Harness is no word of the user');
+});
+
+test('a finished document says that the user decided, not where the removed answer was', () => {
+  const uuid = 'requirements-fix-5ec92535-bae8-4976-8b8f-e63b6a9a53f5:2';
+  const text = ['| BIZ-01 | 실패 | 자료 | 확정 | EX-03 (answers.json ' + uuid + ') |', '## 7. 출처 기록', '', '| ID | 출처 | 참조 |', '|---|---|---|',
+    `| INV-01 | 사용자 답변 ${ASKED}:1 | 같은 말을 옮긴 문장 |`, '| INV-02 | 사용자 수정 지시 | 근거를 고쳐 |', '| INV-03 | 요청 해석(에이전트 제안) | 문장을 고름 |', `| INV-04 | CAND-02 채택, OPEN-01, answers.json ${uuid} | - |`,
+    '## 항목별 출처', `- BIZ-02 :: INV-01 :: - :: — 출처: answers.json ${uuid}, answers.json ${uuid}`].join('\n');
+  const settled = settleUserSources(text);
+  assert.equal(settled, ['| BIZ-01 | 실패 | 자료 | 확정 | EX-03 (사용자 결정) |', '## 7. 출처 기록', '', '| ID | 출처 | 참조 |', '|---|---|---|',
+    '| INV-01 | 사용자 결정 | - |', '| INV-02 | 사용자 결정 | - |', '| INV-03 | 요청 해석(에이전트 제안) | 문장을 고름 |', '| INV-04 | 사용자 결정 | CAND-02, OPEN-01 |',
+    '## 항목별 출처', '- BIZ-02 :: INV-01 :: - :: — 출처: 사용자 결정'].join('\n'));
+  assert.equal(settleUserSources(settled), settled);
+});
+
+// The accident this guards against: a rerun with no change asked, a worker that came across an instruction of weeks ago, and a rule the user
+// had since decided otherwise.
+async function committed(t) {
+  const context = await setup(t), { root, write } = context;
+  writeContextMap(root, PLAN);
+  const git = (...args) => { const run = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: root, encoding: 'utf8' }); assert.equal(run.status, 0, run.stderr); };
+  const text = settleUserSources(doc('settlement'));
+  await write(DOC, text);
+  await write('.gitignore', '.io\n');
+  git('init', '-q'); git('add', '-A'); git('commit', '-qm', 'approved');
+  await write('.io/runtime/orchestrator/state.json', { stages: { requirements: { execution_id: 'rf-1', status: 'running', attempts: [{ execution_id: ASKED, status: 'waiting', code: 'USER_DECISION_REQUIRED' }] } } });
+  await context.input(ASKED, { user_revision: true });
+  await context.input('rf-1', {});
+  await context.execution(ASKED, 'feedback.json', { feedback: RERUN_FEEDBACK, inbound: RERUN_FEEDBACK });
+  await context.execution('rf-1', 'subagents.jsonl', `${JSON.stringify({ event: 'SubagentStop', agent_id: 'r', agent_type: 'requirements_gap_reviewer', result: JSON.stringify(reviewed('settlement')) })}\n`);
+  const gate = async (next) => {
+    await write(DOC, next);
+    return evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements', execution_id: 'rf-1', context: { plan_set_id: PLAN } }, envelope: { status: 'completed', code: 'OK' } });
+  };
+  const overturned = (verdict) => verdict.errors.filter(({ code }) => code === 'USER_DECISION_CHANGED').map(({ message }) => message);
+  return { ...context, git, text, gate, overturned };
+}
+const PERMISSION = '정산서는 재무 담당자에게만 보인다', OTHER = '정산서는 모든 직원에게 보인다';
+
+test('a rule the user decided is not changed or removed without a new word of the user', async (t) => {
+  const { text, gate, overturned, execution } = await committed(t);
+  const [message, ...more] = overturned(await gate(text.replace(PERMISSION, OTHER)));
+  assert.equal(more.length, 0);
+  assert.ok(message.includes('INV-02') && message.includes(PERMISSION), message);
+  assert.equal(overturned(await gate(text.replace(`${PERMISSION} — 출처: 사용자 결정`, `${OTHER} — 출처: 사용자 수정 지시`))).length, 1, 'a rerun is no request to change it');
+  assert.match(overturned(await gate(text.split('\n').filter((line) => !line.includes(PERMISSION)).join('\n')))[0], /INV-02[\s\S]*was removed/);
+  assert.deepEqual(overturned(await gate(text.replace(PERMISSION, `[SC-01]  ${PERMISSION}.`))), [], 'ids, spacing and punctuation are no change');
+  assert.deepEqual(overturned(await gate(text.replace('환불된 거래는 합계에서 뺀다', '환불된 거래도 합계에 넣는다'))), [], 'a default of the agent may change');
+  // A real answer about this rule, and only this rule, allows it.
+  await execution(ASKED, 'decision-answers.json', [{ question_id: `${ASKED}:1`, answer: '모든 직원' }]);
+  assert.equal(overturned(await gate(text.replace(PERMISSION, OTHER))).length, 1, 'an answer to another question does not');
+  assert.deepEqual(overturned(await gate(text.replace(`${PERMISSION} — 출처: 사용자 결정`, `${OTHER} — 출처: 사용자 답변 ${ASKED}:1`))), []);
+});
+
+test('a request of the user to change it allows it, and the finished document keeps no trace of the request', async (t) => {
+  const { text, gate, overturned, execution, read } = await committed(t);
+  await execution(ASKED, 'feedback.json', { feedback: '모든 직원에게 보여 줘', inbound: '모든 직원에게 보여 줘' });
+  const next = text.replace(`${PERMISSION} — 출처: 사용자 결정`, `${OTHER} — 출처: 사용자 수정 지시 "모든 직원에게 보여 줘"`);
+  const verdict = await gate(next);
+  assert.deepEqual(overturned(verdict), []);
+  assert.equal(verdict.ok, true, JSON.stringify(verdict.errors));
+  const documents = `${await read(DOC)}${await read(REVIEW)}`;
+  assert.ok(documents.includes(OTHER));
+  assert.doesNotMatch(documents, /사용자 수정 지시|보여 줘/);
+});
+
+test('the check after the commit accepts the document it settled, and judges it anew when a later review arrives', async (t) => {
+  const { root, text, gate, execution, read } = await committed(t);
+  await execution(ASKED, 'decision-answers.json', [{ question_id: `${ASKED}:1`, answer: '모든 직원' }]);
+  const review = (extra) => ({ event: 'SubagentStop', agent_id: 'r', agent_type: 'requirements_gap_reviewer', result: JSON.stringify(extra) });
+  const verified = { ...review({ unsupported: [], conflicts: [] }), answers_fingerprint: answersFingerprint(new Map([[`${ASKED}:1`, '모든 직원']])) };
+  await execution('rf-1', 'subagents.jsonl', `${[review(reviewed('settlement')), verified].map((item) => JSON.stringify(item)).join('\n')}\n`);
+  const verdict = await gate(text.replace(`${PERMISSION} — 출처: 사용자 결정`, `${OTHER} — 출처: 사용자 답변 ${ASKED}:1`));
+  assert.equal(verdict.ok, true, JSON.stringify(verdict.errors));
+  assert.doesNotMatch(`${await read(DOC)}${await read(REVIEW)}`, new RegExp(ASKED));
+  const again = () => evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements', execution_id: 'rf-1', context: { plan_set_id: PLAN } }, envelope: { status: 'completed', code: 'OK' } });
+  assert.equal((await again()).ok, true);
+  await execution('rf-1', 'subagents.jsonl', `${JSON.stringify(review(reviewed('settlement', { gaps: [{ biz: 'BIZ-01', impact: 'high', kind: 'scoring', gap: 'x', why_it_changes_the_result: 'y', quote: 'z' }] })))}\n`);
+  assert.equal((await again()).ok, false);
+});
+
+test('the approval request shows what changed since the last approval beside its old text', async (t) => {
+  const { root, write, text } = await committed(t);
+  assert.deepEqual(requirementsChanges({ root, planSetId: PLAN }), [], 'nothing was approved yet');
+  recordApprovedRequirementsDefaults({ root, planSetId: PLAN });
+  assert.deepEqual(requirementsChanges({ root, planSetId: PLAN }), []);
+  await write(DOC, text.replace(PERMISSION, OTHER).split('\n').filter((line) => !line.includes('INV-04 ')).join('\n'));
+  const changes = requirementsChanges({ root, planSetId: PLAN });
+  assert.equal(changes.length, 2);
+  assert.ok(changes[0].startsWith('INV-02 변경') && changes[0].includes(PERMISSION) && changes[0].includes(OTHER), changes[0]);
+  assert.ok(changes[1].startsWith('INV-04 삭제'), changes[1]);
+});

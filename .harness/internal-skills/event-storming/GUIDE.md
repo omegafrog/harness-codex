@@ -14,7 +14,7 @@ Step of the requirements flow after `ubiquitous-language` and before `subdomain-
 ## Inputs
 
 - The user request (`scope` of the execution input), read verbatim.
-- Earlier stages' results and answers: the `context.upstream` refs of the input. Read them; never search `.io` for them.
+- Earlier stages' results: the `context.upstream` refs of the input. What the user decided there is in their documents, which hold the latest decision; never search `.io` for older answers or instructions.
 - On a resume, read the current input's `context.previous_result_ref` and saved answer refs; read the prior execution's input only when it matters and `input_refs` lists it.
 - `docs/specs/<plan-set-id>/requirements.md` (`BIZ` sections), this plan set's `## 서브도메인` rows of `CONTEXT-MAP.md`, and `stakeholder-analysis.md` (adopted `CAND`s), and the `## 3` term table there for settled vocabulary.
 - The repository-root `<workspace_root>/CONTEXT.md` (not under `docs/specs/`) for settled vocabulary.
@@ -48,7 +48,7 @@ Step of the requirements flow after `ubiquitous-language` and before `subdomain-
 ## Completion
 
 - `requirements.md` holds every settled hotspot decision as an `INV` or `EX`, and no event table, hotspot row or diagram link.
-- Every hotspot answer is recorded as confirmed with its `answers.json` source; no persona ran after the answers.
+- Every hotspot answer is recorded as confirmed with the source `사용자 결정`; no persona ran after the answers.
 - `docs/specs/<plan-set-id>/diagrams/events/` holds the `.puml` files with the flow of every `BIZ` and the cross-subdomain events.
 - The runner commits `docs/specs/<plan-set-id>/` when this stage completes. `subdomain-classification` validates the subdomain boundaries with these diagrams, `ddd-design` and the tactical design stages read the same diagrams instead of running this stage again.
 

@@ -1,4 +1,5 @@
 import './support/trusted-codex-home.mjs';
+import { settleUserSources } from '../.harness/src/workflow/stage-answers.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -285,7 +286,7 @@ test('a BIZ unchanged since the accepted record is reused without per-row checks
   const verdict = await gate(after);
   assert.equal(verdict.ok, true, messages(verdict));
   const record = JSON.parse(await readFile(join(root, '.io/runtime/executions/rf-1/gap-review-accepted.json'), 'utf8'));
-  assert.deepEqual(record.fingerprints, requirementsFingerprints(after));
+  assert.deepEqual(record.fingerprints, requirementsFingerprints(settleUserSources(after)), 'of the document as it is finished');
   assert.deepEqual(Object.keys(record.biz).sort(), ['BIZ-01', 'BIZ-02']);
   assert.equal(record.biz['BIZ-01'].rows.length, ROWS.length);
   assert.equal(record.biz['BIZ-02'].rows.length, ROWS2.length);
@@ -311,10 +312,11 @@ test('a gate pass writes gap-review-accepted.json; changedBizIds leaves out BIZ 
   await stops({ result: main });
   assert.equal((await gate(doc())).ok, true);
   const record = JSON.parse(await readFile(join(root, '.io/runtime/executions/rf-1/gap-review-accepted.json'), 'utf8'));
-  assert.deepEqual(record.fingerprints, requirementsFingerprints(doc()));
+  const finished = settleUserSources(doc());
+  assert.deepEqual(record.fingerprints, requirementsFingerprints(finished));
   assert.equal(record.biz['BIZ-01'].rows.length, ROWS.length);
-  assert.deepEqual(await changedBizIds({ root, executionId: 'rf-1', requirements: doc() }), []);
-  assert.deepEqual(await changedBizIds({ root, executionId: 'rf-1', requirements: doc().replace('거래가 없으면', '거래가 0건이면') }), ['BIZ-01']);
+  assert.deepEqual(await changedBizIds({ root, executionId: 'rf-1', requirements: finished }), []);
+  assert.deepEqual(await changedBizIds({ root, executionId: 'rf-1', requirements: finished.replace('거래가 없으면', '거래가 0건이면') }), ['BIZ-01']);
 });
 
 const rowsCli = (root, draft, ...extra) => spawnSync(process.execPath, [join(process.cwd(), '.harness/scripts/harness-requirements.mjs'), 'gap-rows', '--draft', join(root, draft), '--out', join(root, 'rows.json'), ...extra], { encoding: 'utf8' });

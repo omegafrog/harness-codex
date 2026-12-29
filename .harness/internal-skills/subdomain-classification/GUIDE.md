@@ -14,7 +14,7 @@ Step of the requirements flow after `event-storming` and before `requirements-fi
 ## Inputs
 
 - The user request (`scope` of the execution input), read verbatim.
-- Earlier stages' results and answers: the `context.upstream` refs of the input. Read them; never search `.io` for them.
+- Earlier stages' results: the `context.upstream` refs of the input. What the user decided there is in their documents, which hold the latest decision; never search `.io` for older answers or instructions.
 - `docs/specs/<plan-set-id>/requirements.md` with its `BIZ` sections, this plan set's `## 서브도메인` rows of `CONTEXT-MAP.md`, the event diagrams under `diagrams/events/`, and `stakeholder-analysis.md`.
 - The rest of `CONTEXT-MAP.md` and `docs/architecture/domain-model.md`, read-only and only when present, for a classification an existing area already carries.
 - The [requirements.md template](../requirements-fix/references/template.md), which owns the subdomain table columns, and the [event diagram reference](../event-storming/references/diagrams.md) for the diagrams a changed set needs.

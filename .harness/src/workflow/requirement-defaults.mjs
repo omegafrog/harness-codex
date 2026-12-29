@@ -3,7 +3,9 @@
 import { clean } from './structure-model.mjs';
 
 export const AGENT_SOURCE = '요청 해석(에이전트 제안)';
-const USER_SOURCE = /answers\.json|사용자 답변|사용자 수정 지시/;
+// What a finished document says of everything the user decided; the other forms are those of an open run and of older documents.
+export const USER_DECISION = '사용자 결정';
+export const USER_SOURCE = /answers\.json|사용자 답변|사용자 수정 지시|사용자 결정/;
 const LABELS = {
   scoring: '채점·판정 기준', retention: '보관·삭제', automatic: '자동 변경', exclusion: '기능 제외',
   failure: '실패 처리', follows: '다른 규칙에서 따라 나옴', display: '표시·문구',

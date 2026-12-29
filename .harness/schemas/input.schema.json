@@ -117,7 +117,7 @@
         "agent_profile": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$" },
         "role": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$" },
         "upstream": {
-          "description": "Runner-written refs to every current earlier requirements/tactical design stage: its canonical result and the confirmed decision answers of the executions that asked questions. Paths are relative to session_directory. Workers read these instead of searching the session.",
+          "description": "Runner-written refs to every current earlier requirements/tactical design stage: its canonical result. What the user decided there is in the documents of that stage; answers_refs occurs only in inputs written by an earlier Harness. Paths are relative to session_directory. Workers read these instead of searching the session.",
           "type": "array",
           "items": {
             "type": "object",

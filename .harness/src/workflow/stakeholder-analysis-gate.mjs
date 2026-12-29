@@ -27,7 +27,7 @@ import { SKIP_LINE, checkDiscussion } from '../stakeholders/discussion.mjs';
 import { planSetDocument, stakeholderAnalysisSkipped } from './domain-model-gate.mjs';
 import { stageCovers, WORKTREE_STAGE } from './worktree-stages.mjs';
 import { recordFormatNotes } from './format-notes.mjs';
-import { joinRequirements, REQUIREMENTS_REVIEW_DOCUMENT } from './requirements-review.mjs';
+import { committedText, joinRequirements, REQUIREMENTS_REVIEW_DOCUMENT } from './requirements-review.mjs';
 
 export const REQUESTER_ID = 'REQUESTER';
 const STAGE = WORKTREE_STAGE.STAKEHOLDER_ANALYSIS;
@@ -124,12 +124,14 @@ const normalizeText = (value) => String(value ?? '').replace(/[\s`'"“”‘’
 
 // The recorded answer and question behind a question id (`<execution-id>:<n>`); { answer: null } when no answer is recorded.
 // Answered questions the analysis cites, looked up before the synchronous checks.
-async function recordedAnswers(session, text) {
+async function recordedAnswers(session, text, committed) {
   if (typeof session !== 'string' || !isAbsolute(session)) return null;
   const found = new Map();
+  const settled = new Set(String(committed ?? '').match(/[A-Za-z][A-Za-z0-9_-]*:\d+/g) ?? []);
   for (const id of new Set(String(text).match(/[A-Za-z][A-Za-z0-9_-]*:\d+/g) ?? [])) {
     const entry = await recordedQuestion(session, id);
-    if (entry.answer) found.set(id, entry);
+    // The answers of a completed run are gone; a source the committed analysis already cites was checked when it was committed.
+    if (entry.answer || settled.has(id)) found.set(id, entry);
   }
   return (id) => found.get(id) ?? null;
 }
@@ -401,7 +403,7 @@ export async function evaluateStakeholderAnalysisGate({ root, input, envelope, d
   }
   const checked = checkStakeholderAnalysis({ request: input.scope, analysis: analysis.text, status: envelope.status, questions: envelope.result?.questions?.length ?? 0, legacy, legacyCandidates, legacyScenario, legacyReflection, legacyDeferred, requirements: requirements.text, root, discussion: discussionLedger(input.session_directory, planSetId), sourceMaterials, requireDiscussion,
     questionList: envelope.result?.questions ?? [],
-    recorded: await recordedAnswers(input.session_directory, analysis.text) });
+    recorded: await recordedAnswers(input.session_directory, analysis.text, committedText(root, `docs/specs/${planSetId}/stakeholder-analysis.md`)) });
   const errors = [...checked.errors, ...resolution];
   recordFormatNotes(root, draftExecutionId, [...(checked.notes ?? []), ...resolutionNotes]);
   return { stage: STAGE, ...checked, ok: errors.length === 0, errors };

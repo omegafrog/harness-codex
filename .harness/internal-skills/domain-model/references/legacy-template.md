@@ -18,7 +18,7 @@
 ## 작성 규칙
 
 - ID는 `CON-01`(일관성 결정), `DS-01`(Domain Service), `AS-01`(Application Service), `INT-01`(통합), `DEC-01`(결정 이력)이다. 문서 안에서 번호가 유일하고, 한 번 붙인 ID는 바꾸지 않으며 지운 항목의 번호는 다시 쓰지 않는다. BIZ·INV·EX·AC·HS는 `requirements.md`의 ID를 그대로 쓴다.
-- 모든 결정에 출처를 붙인다: `요청 원문`, `CAND-xx 채택`, `answers.json <question_id>`, `INV-xx`·`EX-xx`·`AC-xx`·`BIZ-xx` 같은 요구 ID, `사용자 수정 지시`, `요청 해석(에이전트 제안)`, 기존 모델은 `file:line`과 확인한 commit. 일관성 결정(`CON-xx`)은 에이전트 제안만으로 출처가 될 수 없다. 일관성은 업무 결정이므로 요구에 근거가 없으면 사용자에게 묻고 `answers.json` 출처를 쓴다.
+- 모든 결정에 출처를 붙인다: `요청 원문`, `CAND-xx 채택`, `사용자 결정`, `INV-xx`·`EX-xx`·`AC-xx`·`BIZ-xx` 같은 요구 ID, `사용자 수정 지시`, `요청 해석(에이전트 제안)`, 기존 모델은 `file:line`과 확인한 commit. 일관성 결정(`CON-xx`)은 에이전트 제안만으로 출처가 될 수 없다. 일관성은 업무 결정이므로 요구에 근거가 없으면 사용자에게 묻고 `answers.json` 출처를 쓴다.
 - 모델링 깊이는 서브도메인 분류가 정한다. `core`는 풍부한 모델, `supporting`은 업무 규칙에 필요한 것만, `generic`은 최소 모델이거나 외부 시스템으로 표시하고 만들지 살지는 정하지 않는다.
 - Entity는 정체성과 생애주기가 있는 것, Value Object는 값이 의미를 갖는 것이다. 기존 소유자를 확장하는 안을 먼저 보고, 새 모델은 기존 소유자가 담지 못하는 이유를 적는다.
 - Aggregate는 함께 지켜야 하는 불변식으로 묶는다. 다른 Aggregate는 ID로만 참조하고 한 transaction은 Aggregate 하나만 바꾼다. BIZ 하나를 Aggregate 하나로 기계적으로 옮기지 않으며 필요 없는 Aggregate를 만들지 않는다. Aggregate가 있으면 Root는 Entity다. 상태와 생애주기가 없는 BC는 Aggregate가 없어도 되며 2.1에 그 이유를 적는다(아래 `Aggregate가 없는 컨텍스트`).
@@ -108,7 +108,7 @@
 
 | CON | 규칙 | 걸친 Aggregate | 조회 전용 Aggregate | 일관성 | 결정 | 근거·출처 |
 |---|---|---|---|---|---|---|
-| CON-01 | INV-03 | 게시글, 신고 | - | 최종 | 분리: 게시글이 삭제된 뒤 신고를 닫는다. 삭제는 신고가 닫히기를 기다리지 않는다 | answers.json `<question_id>` |
+| CON-01 | INV-03 | 게시글, 신고 | - | 최종 | 분리: 게시글이 삭제된 뒤 신고를 닫는다. 삭제는 신고가 닫히기를 기다리지 않는다 | 사용자 결정 |
 
 `일관성`은 `즉시`나 `최종`이다. `즉시`는 같은 컨텍스트의 Aggregate를 한 연산이 함께 바꿀 때 `결정`에 `병합`을 쓰고 `걸친 Aggregate`에 합친 Aggregate 하나만 적는다. `조회 전용 Aggregate`는 연산이 읽기만 하는 Aggregate이며 없으면 `-`다. `최종`은 둘 이상의 Aggregate를 적고 분리를 뜻한다. 각 선택이 업무에 미치는 결과를 `결정`에 적는다.
 
@@ -135,7 +135,7 @@ Domain Service는 `2.2`에서 `Domain Service`로 넘긴 규칙만 맡고 조율
 
 | INT | 상류 BC | 하류 BC | 명령 | 응답 | 이벤트 | 통신 방식 | 일관성 결정 | Saga·Outbox | 근거·출처 |
 |---|---|---|---|---|---|---|---|---|---|
-| INT-01 | 커뮤니티 | 신고 | 없음 | 없음 | 게시글이 삭제됨 | 비동기 이벤트 | CON-01 | Outbox: 삭제와 같은 transaction에 이벤트를 기록한다 | CONTEXT-MAP.md `## 3` 커뮤니티 → 신고, answers.json `<question_id>` |
+| INT-01 | 커뮤니티 | 신고 | 없음 | 없음 | 게시글이 삭제됨 | 비동기 이벤트 | CON-01 | Outbox: 삭제와 같은 transaction에 이벤트를 기록한다 | CONTEXT-MAP.md `## 3` 커뮤니티 → 신고, 사용자 결정 |
 
 `통신 방식`은 업무가 요구하는 동기·비동기 성격이다. broker·프로토콜·프레임워크는 정하지 않는다. `Saga·Outbox`는 `최종`으로 기록한 `CON-xx`가 있는 행에서만 선택하고 선택하지 않으면 `없음 — 이유`를 적는다. 컨텍스트가 다른 Aggregate에 걸친 `즉시` `CON-xx`는 동기 행이 하나 있어야 한다(아래 `일관성 결정과 컨텍스트`).
 
@@ -152,10 +152,10 @@ Domain Service는 `2.2`에서 `Domain Service`로 넘긴 규칙만 맡고 조율
 | DEC | stage | 대상 | 결정 | 비교한 대안 | 출처 |
 |---|---|---|---|---|---|
 | DEC-01 | domain-model | 게시글 | 기존 게시글 모델을 확장한다 | 새 게시물 모델 | `src/community/post.ts:12`, BIZ-01 |
-| DEC-02 | aggregate-design | CON-01 | 게시글과 신고를 분리하고 최종 일관성을 쓴다 | 하나로 병합 | answers.json `<question_id>` |
+| DEC-02 | aggregate-design | CON-01 | 게시글과 신고를 분리하고 최종 일관성을 쓴다 | 하나로 병합 | 사용자 결정 |
 | DEC-03 | aggregate-design | DS-01 | 중복 신고 판정을 Domain Service로 둔다 | 신고 Aggregate에 이력 보관 | INV-04 |
 | DEC-04 | application-service | AS-03 | 신고 닫기를 별도 transaction으로 둔다 | 삭제와 같은 transaction | CON-01 |
-| DEC-05 | integration-design | INT-01 | 이벤트로 전달한다 | 동기 호출 | answers.json `<question_id>`, CONTEXT-MAP.md `## 3` |
+| DEC-05 | integration-design | INT-01 | 이벤트로 전달한다 | 동기 호출 | 사용자 결정, CONTEXT-MAP.md `## 3` |
 ````
 
 ## 일관성 결정과 컨텍스트
