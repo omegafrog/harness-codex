@@ -56,11 +56,13 @@ async function interfaceFollowUp({ root, planSetId }) {
 }
 
 // A reviewed text and a small upstream change: one writer does it. An upstream change of unknown size is not small.
-async function interfaceWriterLine({ root, executionId, feedback }) {
-  const { UPDATE_DELTA_MAX_BYTES } = await import('./interface-section-assignment.mjs');
+async function interfaceWriterLine({ root, planSetId, executionId, feedback }) {
+  const { UPDATE_DELTA_MAX_BYTES, OLD_TECHNOLOGY } = await import('./interface-section-assignment.mjs');
   if (/Upstream document scope is incomplete/.test(String(feedback))) return '';
   const size = await stat(sessionOutputPath(root, `runtime/executions/${executionId}/upstream-delta.md`)).then((info) => info.size, () => 0);
-  return size > UPDATE_DELTA_MAX_BYTES ? '' : 'Writers: the documents are already written and reviewed and the upstream change is small, so start exactly 1 interface_section_writer with section "update" for all documents, not one per section.\n';
+  if (size > UPDATE_DELTA_MAX_BYTES) return '';
+  const old = OLD_TECHNOLOGY.test(await readFile(join(root, 'docs/implementation', planSetId, 'technology.md'), 'utf8').catch(() => ''));
+  return `Writers: the documents are already written and reviewed and the upstream change is small. ${old ? 'technology.md still has its old form: first start 1 interface_section_writer with section "tactical-technology" (task name "technology") to convert it and wait for it. Then start' : 'So start'} exactly 1 interface_section_writer with section "update" for all documents, not one per section.\n`;
 }
 
 const REST = 'If the gate then lists review bundles without a reviewer, start one per listed bundle.';
@@ -75,7 +77,7 @@ export async function interfaceReviewLine({ root, planSetId, executionId, feedba
   }
   if (!ledger) return `Independent review: after all edits, start ${plural(Math.max(1, pending.length), 'tactical_contract_reviewer')} in parallel; Harness assigns each its bundle. Wait until all of them stop. ${REST} ${followUp}`;
   const open = ledger.findings.filter((f) => f.status === 'open');
-  return `${await interfaceWriterLine({ root, executionId, feedback })}Independent review: only what changed since the last reviewed text is reviewed. ${open.length ? `Open findings:\n${open.map((f) => `- ${f.id} (${f.owner_stage}): ${f.summary}`).join('\n')}\n` : ''}After all edits, start exactly 1 tactical_contract_reviewer: Harness hands it the changed sentences and the open findings. ${REST} ${followUp}`;
+  return `${await interfaceWriterLine({ root, planSetId, executionId, feedback })}Independent review: only what changed since the last reviewed text is reviewed. ${open.length ? `Open findings:\n${open.map((f) => `- ${f.id} (${f.owner_stage}): ${f.summary}`).join('\n')}\n` : ''}After all edits, start exactly 1 tactical_contract_reviewer: Harness hands it the changed sentences and the open findings. ${REST} ${followUp}`;
 }
 
 export async function reviewStartPlan({ root, planSetId, executionId, mode }) {

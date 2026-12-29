@@ -5,8 +5,8 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { statedSearchTerms, unsearchedTerms } from '../.harness/src/workflow/search-record.mjs';
-import { subagentSearches } from '../.harness/src/workflow/subagent-transcript.mjs';
+import { statedQuotes, statedSearchTerms, unreadQuotes, unsearchedTerms } from '../.harness/src/workflow/search-record.mjs';
+import { subagentSearches, subagentWebText } from '../.harness/src/workflow/subagent-transcript.mjs';
 
 const script = fileURLToPath(new URL('../.harness/scripts/harness-agent-event.mjs', import.meta.url));
 const executionId = 'interface-e1';
@@ -15,6 +15,9 @@ const entry = (name, searched, none) => `### ${name}\n- 찾은 범위:\n  - 검�
 const jsonl = (rows) => rows.map((row) => JSON.stringify(row)).join('\n');
 const codex = (...queries) => jsonl([{ type: 'event_msg', payload: { type: 'item_completed', item: { type: 'Extension', kind: 'web.search', query: `${queries[0]} ...`, action: { type: 'search', query: null, queries } } } }]);
 const claude = (...queries) => jsonl(queries.map((query) => ({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', name: 'WebSearch', input: { query } }] } })));
+const PAGE = 'L10: Results are filtered *after* the\nL11: 【4†index】 is scanned.';
+const codexPage = (text, tool = 'await tools.web__run({open:[{ref_id:"x"}]})') => jsonl([{ type: 'response_item', payload: { type: 'custom_tool_call', call_id: 'c1', name: 'exec', input: tool } }, { type: 'response_item', payload: { type: 'custom_tool_call_output', call_id: 'c1', output: [{ type: 'input_text', text: JSON.stringify(text) }] } }]);
+const claudePage = (text, name = 'WebFetch') => jsonl([{ message: { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name, input: {} }] } }, { message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: text }] } }]);
 
 function setup(t, before) {
   const root = mkdtempSync(join(tmpdir(), 'search-record-'));
@@ -90,4 +93,27 @@ test('a writer that ran no web search at all is sent back', (t) => {
   fire('SubagentStart');
   put(join(root, DOCUMENT), entry('New', ['new store comparison'], 'New benchmark'));
   assert.match(stop('{}').reason, /holds no web search/);
+});
+
+test('a quoted source sentence must be in the text the web tool returned, not in another tool output', (t) => {
+  const { put, root } = setup(t);
+  const text = (rows) => subagentWebText(put(join(root, 'w.jsonl'), rows));
+  const quote = 'Results are filtered after the index is scanned.';
+  for (const page of [codexPage, claudePage]) assert.deepEqual(unreadQuotes([quote, 'filtered after … is scanned', 'Results are always complete'], text(page(PAGE))), ['Results are always complete']);
+  assert.deepEqual(unreadQuotes([quote], text(codexPage(PAGE, 'cat technology.md'))), [quote]);
+  assert.deepEqual(unreadQuotes([quote], text(claudePage(PAGE, 'Bash'))), [quote]);
+  assert.equal(subagentWebText(join(root, 'none.jsonl')), null);
+  assert.deepEqual(statedQuotes('    - 근거: [a](https://a.example) — "one two"\n    - 채우는 방법: "three"\n    - 근거: [ADR](../adr/1.md) — "four"'), ['one two']);
+});
+
+test('a writer that quotes a page it never read is sent back; the quotes the document already had are not judged', (t) => {
+  const source = (quote) => `### X\n- 고른 이유:\n  - 요구(INV-01)\n    - 근거: [a](https://a.example) — "${quote}"\n`;
+  const { put, root, fire, stop, records } = setup(t, source('An old sentence'));
+  fire('SubagentStart');
+  put(join(root, DOCUMENT), source('An old sentence') + source('Results are filtered after the index') + source('It is always fast'));
+  const sent = stop(codexPage(PAGE));
+  assert.equal(sent.decision, 'block');
+  assert.match(sent.reason, /- "It is always fast"/);
+  assert.doesNotMatch(sent.reason, /An old sentence|filtered after|search terms are not/);
+  assert.deepEqual(records().find((e) => e.event === 'SearchTermsSentBack').quotes, ['It is always fast']);
 });

@@ -71,7 +71,7 @@ export function interfaceSectionAssignment({ planSetId, input, events = [], exec
 }
 
 // technology.md used to have one row per Application Service, which collected processing logic. The next writer that owns the document converts it once.
-const OLD_TECHNOLOGY = /^## (?:구성요소별 결정|선택·비교)[ \t]*$/m;
+export const OLD_TECHNOLOGY = /^## (?:구성요소별 결정|선택·비교)[ \t]*$/m;
 function oldTechnology(root, sections) {
   const { document, draft } = sections.find((s) => s.section === 'tactical-technology');
   const file = [draft, root && join(root, document)].find((path) => path && existsSync(path));

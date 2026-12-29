@@ -30,7 +30,10 @@ function workflowWorktreeRoot(start) {
 }
 
 // The configured { model, reasoning_effort } of a helper type in a workflow worktree, or null when it cannot be read.
-export function helperBinding(agentType, cwd) {
+// The writer of technology.md reads many web pages; a project may give it a stronger model than its other section writers with
+// agents.<provider>.technology_research_model (and _reasoning_effort). Codex hides the message from the hook, so the task name tells.
+export const TECHNOLOGY_TASK = 'technology';
+export function helperBinding(agentType, cwd, taskName = '') {
   try {
     const skill = HELPER_SKILLS[agentType], root = skill && workflowWorktreeRoot(cwd);
     if (!root) return null;
@@ -49,7 +52,8 @@ export function helperBinding(agentType, cwd) {
       }
       return null;
     };
-    const model = value(`${tier}_model`), reasoning_effort = value(`${tier}_reasoning_effort`);
+    const research = agentType === 'interface_section_writer' && String(taskName).includes(TECHNOLOGY_TASK) && value('technology_research_model');
+    const model = research || value(`${tier}_model`), reasoning_effort = (research && value('technology_research_reasoning_effort')) || value(`${tier}_reasoning_effort`);
     return model && reasoning_effort ? { model, reasoning_effort } : null;
   } catch { return null; }
 }
@@ -58,7 +62,9 @@ export function helperBinding(agentType, cwd) {
 export function helperSpawnBindings(cwd) {
   return Object.keys(HELPER_SKILLS).flatMap((agent_type) => {
     const binding = helperBinding(agent_type, cwd);
-    return binding ? [{ agent_type, fork_turns: 'none', ...binding }] : [];
+    const research = binding && agent_type === 'interface_section_writer' ? helperBinding(agent_type, cwd, TECHNOLOGY_TASK) : null;
+    const own = research && (research.model !== binding.model || research.reasoning_effort !== binding.reasoning_effort);
+    return binding ? [{ agent_type, fork_turns: 'none', ...binding }, ...(own ? [{ agent_type, task_name: TECHNOLOGY_TASK, fork_turns: 'none', ...research }] : [])] : [];
   });
 }
 
@@ -67,7 +73,7 @@ export function freshAgentDecision(event) {
   const input = event.tool_input || {};
   if (!FRESH_AGENT_TYPES.includes(input.agent_type)) return null;
   if (input.fork_turns === 'none') {
-    const binding = helperBinding(input.agent_type, event.cwd);
+    const binding = helperBinding(input.agent_type, event.cwd, input.task_name);
     if (!binding || (input.model === binding.model && input.reasoning_effort === binding.reasoning_effort)) return null;
     return `Harness: ${input.agent_type} runs on the binding configured for its own tier, not the caller's. Nothing was started. Call spawn_agent again with fork_turns "none", model "${binding.model}" and reasoning_effort "${binding.reasoning_effort}" (it received model ${input.model ?? 'unset'} and reasoning_effort ${input.reasoning_effort ?? 'unset'}); this denial is not a stage failure, so do not call finish or fail because of it.`;
   }

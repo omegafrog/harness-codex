@@ -42,8 +42,12 @@ const NOT_APPLICABLE = /^해당 없음\s*[—–-]\s*\S/;
 const UNDECIDED = /^(?:미정|미확정|해당 없음|TBD|TODO|unknown|pending|n\/a)(?:[\s:—–-]|$)/i;
 // A published figure has a number, or the entry says why there is none.
 const PUBLISHED = /공개 수치\s*[:：]\s*(?:(?:해당 )?없음\s*[—–-]\s*\S|(?:(?!안 쓴 이유|기대 이득).)*\d)/;
+// A web page with a sentence quoted from it, or a link to a project document such as an ADR.
+const sourced = (text) => /https?:\/\//.test(text) ? /["“][^"“”]{8,}["”]/.test(text) : /\]\([^)\s]+\)/.test(text);
 const NOT_ANY = /^없음\s*[—–-]\s*\S/;
 const STACK_AREAS = ['runtime', 'language-build', 'server-api', 'ui', 'storage', 'storage-access', 'migration', 'transactions', 'outbound', 'unit-test-tool', 'unit-test-cli'];
+// Checklist rows whose technology is compared with alternatives, so an entry of 사용 기술 must say it decides them.
+const ENTRY_AREAS = ['storage', 'storage-access', 'migration', 'outbound'];
 export const STACK_COLUMNS = ['항목', '판정', '결정·근거'];
 // `## 사용 기술`: one `### <technology>` per technology, with its fields as bullets. Documents written before this section existed still pass.
 function technologyEntries(technology) {
@@ -54,23 +58,26 @@ function technologyEntries(technology) {
   let field = null;
   for (const line of start < 0 ? [] : lines.slice(start + 1, end < 0 ? undefined : end)) {
     const heading = /^###[ \t]+(.+)$/.exec(line);
-    if (heading) { entries.push({ name: clean(heading[1]), reason: '', alternatives: [], none: '', searched: '' }); field = null; continue; }
+    if (heading) { entries.push({ name: clean(heading[1]), reasons: [], alternatives: [], none: '', searched: '', areas: [] }); field = null; continue; }
     const entry = entries.at(-1);
     const top = /^[-*][ \t]+(.*)$/.exec(line);
     if (!entry || !(top || /^\s+\S/.test(line))) continue;
     if (top) {
       const [, name, value] = /^([^:：]*)[:：]?(.*)$/.exec(clean(top[1]));
       field = name.trim();
-      if (field === '고른 이유') entry.reason = value.trim();
+      entry.indent = undefined;
+      if (field === '고른 이유' && value.trim()) entry.reasons.push(value.trim());
+      if (field === '맡는 항목') entry.areas = value.split(/[,、·]/).map(slugOf).filter(Boolean);
       if (field === '찾은 범위') entry.searched = value.trim();
       if (field === '대안') entry.none = value.trim();
     } else if (field === '찾은 범위') {
       entry.searched += ` ${line.trim()}`;
-    } else if (field === '대안') {
-      // A bullet at the first nested level is a candidate; deeper lines are its fields.
+    } else if (field === '대안' || field === '고른 이유') {
+      // A bullet at the first nested level is one candidate or one reason; deeper lines belong to it.
+      const list = field === '대안' ? entry.alternatives : entry.reasons;
       const indent = /^\s*/.exec(line)[0].length;
-      if (/^\s+[-*][ \t]+/.test(line) && (!entry.alternatives.length || indent <= entry.indent)) { entry.indent = indent; entry.alternatives.push(clean(line)); }
-      else if (entry.alternatives.length) entry.alternatives.push(`${entry.alternatives.pop()} ${clean(line)}`);
+      if (/^\s+[-*][ \t]+/.test(line) && (entry.indent === undefined || indent <= entry.indent)) { entry.indent = indent; list.push(clean(line)); }
+      else if (list.length) list.push(`${list.pop()} ${clean(line)}`);
     }
   }
   return entries;
@@ -99,9 +106,18 @@ function checkTechnology(technology, required, fail, note) {
       report('TECHNOLOGY_COVERAGE_INCOMPLETE', `technology.md must give one concrete decision for ${area}, or a reasoned NOT_APPLICABLE where the frozen design does not require it`, area);
     }
   }
-  for (const { name, reason, alternatives, none, searched } of technologyEntries(technology)) {
+  const entries = technologyEntries(technology);
+  for (const area of entries.length ? ENTRY_AREAS : []) {
+    const row = rows.find((candidate) => slugOf(clean(candidate['항목'])) === area);
+    if (statusOf(clean(row?.['판정'])) === 'SETTLED' && !entries.some((entry) => entry.areas.includes(area))) report('TECHNOLOGY_COVERAGE_INCOMPLETE', `no technology of 사용 기술 decides ${area}: ${clean(row['결정·근거']).slice(0, 120)}. Give that technology its own ### entry with "- 맡는 항목: ${area}", or add ${area} to the entry that already describes it`, area);
+  }
+  for (const { name, reasons, alternatives, none, searched } of entries) {
     const missing = [];
-    if (isBlank(reason) || UNDECIDED.test(reason)) missing.push('고른 이유');
+    if (!reasons.some((line) => /https?:\/\//.test(line))) missing.push('고른 이유 (one bullet per requirement it meets, in plain words with its ID; under it 채우는 방법: how the feature works and why its limits or figures are enough here; 근거: the link to the section you read, and one sentence of its original text in double quotes)');
+    else {
+      const thin = reasons.filter((line) => !/채우는 방법\s*[:：]\s*[^\s-]/.test(line) || !sourced(line.split(/근거\s*[:：]/).slice(1).join(' ')));
+      if (thin.length) missing.push(`채우는 방법 and 근거 (the link to the section and one sentence of its original text in double quotes; a project document needs only its link) of 고른 이유 ${thin.map((line) => line.replace(/^[-*\s]+/, '').slice(0, 40)).join(', ')}`);
+    }
     if (isBlank(searched)) missing.push('찾은 범위 (the search terms, by task and not by product name, and the product names you found for each kind of candidate)');
     if (!alternatives.some((line) => /https?:\/\//.test(line)) && !NOT_ANY.test(none)) missing.push('대안 (every candidate you compared, each with the link you opened and why it was not chosen; or `- 대안: 없음 — <reason>`)');
     const bare = alternatives.filter((line) => !/기대 이득\s*[:：]\s*[^\s-]/.test(line) || !/안 쓴 이유\s*[:：]\s*[^\s-]/.test(line) || !PUBLISHED.test(line));

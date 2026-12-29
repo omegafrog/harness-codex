@@ -319,6 +319,39 @@ test('every role the fresh-agent hook binds gets the hook binding from the helpe
   }
 });
 
+test('the technology writer runs on its own configured model; the other section writers and projects without the setting do not change', async (t) => {
+  const root = await scratch(t);
+  await mkdir(join(root, '.io'), { recursive: true });
+  await writeFile(join(root, '.io/worktree.json'), '{}');
+  await mkdir(join(root, '.harness/internal-skills/interface-section-writer'), { recursive: true });
+  await writeFile(join(root, '.harness/internal-skills/interface-section-writer/GUIDE.md'), '---\nmodel_tier: high_performance\n---\n# x\n');
+  const base = 'agents:\n  codex:\n    high_performance_model: high-m\n    high_performance_reasoning_effort: medium\n';
+  const write = (extra) => writeFile(join(root, '.harness/harness.yaml'), `${base}${extra}`);
+  const listed = () => helperSpawnBindings(root).map(({ task_name, model, reasoning_effort }) => [task_name, model, reasoning_effort]);
+  await write('');
+  assert.deepEqual(listed(), [[undefined, 'high-m', 'medium']]);
+  await write('    technology_research_model: research-m\n    technology_research_reasoning_effort: high\n');
+  assert.deepEqual(listed(), [[undefined, 'high-m', 'medium'], ['technology', 'research-m', 'high']]);
+  const start = (task_name, model, reasoning_effort) => freshAgentDecision({ hook_event_name: 'PreToolUse', tool_name: 'spawn_agent', cwd: root, tool_input: { agent_type: 'interface_section_writer', task_name, fork_turns: 'none', model, reasoning_effort } });
+  assert.equal(start('technology', 'research-m', 'high'), null);
+  assert.match(start('technology', 'high-m', 'medium'), /model "research-m" and reasoning_effort "high"/);
+  assert.equal(start('api', 'high-m', 'medium'), null);
+  await write('    technology_research_model: research-m\n');
+  await writeFile(join(root, 'input.json'), JSON.stringify({ skill: 'interface', context: {} }));
+  await writeFile(join(root, 'schema.json'), '{"type":"object","properties":{}}');
+  const claude = 'agents:\n  claude-code:\n    high_performance_model: opus\n    high_performance_reasoning_effort: medium\n';
+  const plain = await scratch(t);
+  await mkdir(join(plain, '.harness/internal-skills/interface-section-writer'), { recursive: true });
+  await writeFile(join(plain, '.harness/internal-skills/interface-section-writer/GUIDE.md'), '---\nmodel_tier: high_performance\n---\n# x\n');
+  const resolved = async (technologyResearch) => (await resolveSkillBinding({ root: plain, skill: 'interface-section-writer', executionProvider: 'claude-code', helper: true, technologyResearch })).model;
+  await writeFile(join(plain, '.harness/harness.yaml'), claude);
+  assert.equal(await resolved(true), 'opus');
+  await writeFile(join(plain, '.harness/harness.yaml'), `${claude}    technology_research_model: fable\n`);
+  assert.deepEqual([await resolved(true), await resolved(false)], ['fable', 'opus']);
+  const text = buildAssignment(sourceRoot, { stage_id: 'interface', execution_id: 'x', guide_path: join(sourceRoot, '.harness/internal-skills/interface/GUIDE.md'), guide: join(sourceRoot, '.harness/internal-skills/interface/GUIDE.md'), input_path: join(root, 'input.json'), schema_path: join(root, 'schema.json') }, { provider: 'codex', helpers: helperSpawnBindings(root) });
+  assert.match(text, /- agent_type "interface_section_writer" with task_name "technology", fork_turns "none", model "research-m", reasoning_effort "medium"/);
+});
+
 test('the assignment names the absolute ref bases and inlines the reopen dependency_gap_result', async (t) => {
   const dir = await scratch(t);
   const session = join(dir, 'wt', '.io');

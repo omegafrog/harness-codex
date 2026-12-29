@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 
 const SKILLS = '.harness/internal-skills';
 const REQUIRED = {
-  'tactical-technology': ['## 체크리스트', '## 사용 기술', '## 실행·검증', '항목 | 판정 | 결정·근거', '- 고른 이유:', '- 대안:\n  - [', '- 기대 이득:', '- 안 쓴 이유:'],
+  'tactical-technology': ['## 체크리스트', '## 사용 기술', '## 실행·검증', '항목 | 판정 | 결정·근거', '- 고른 이유:', '- 채우는 방법:', '- 근거:', '- 대안:\n  - [', '- 기대 이득:', '- 안 쓴 이유:'],
   'tactical-api': ['## 적용 범위', '## 공통 규약', '## Endpoint', '## 범위 밖', 'Method / path'],
   'tactical-data': ['## 저장 상태', '## 인프라 바인딩', '## 데이터 전달 계약', 'context-components-v1'],
 };

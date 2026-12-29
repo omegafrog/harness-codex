@@ -94,3 +94,29 @@ export function subagentSearches(path) {
   }
   return [...out];
 }
+
+// The text web searches and opened pages returned to the agent: Claude's WebSearch/WebFetch results, the output of a Codex call that
+// used its web tool. Output of other tools is left out, since it can hold the agent's own document. Null when unreadable.
+export function subagentWebText(path) {
+  if (typeof path !== 'string' || !path) return null;
+  let rows;
+  try { rows = readFileSync(path, 'utf8').split('\n').filter(Boolean); } catch { return null; }
+  const calls = new Set();
+  const out = [];
+  for (const line of rows) {
+    let row; try { row = JSON.parse(line); } catch { continue; }
+    const content = row.message?.content;
+    if (Array.isArray(content)) {
+      for (const block of content) {
+        if (block?.type === 'tool_use' && ['WebSearch', 'WebFetch'].includes(block.name)) calls.add(block.id);
+        else if (block?.type === 'tool_result' && calls.has(block.tool_use_id)) out.push(outputText(block.content));
+      }
+      continue;
+    }
+    const p = row.payload && typeof row.payload === 'object' ? row.payload : row;
+    if (['function_call', 'custom_tool_call'].includes(p.type) && /\bweb__run\b/.test(`${p.name} ${p.arguments ?? p.input}`)) calls.add(p.call_id);
+    else if (['function_call_output', 'custom_tool_call_output'].includes(p.type) && calls.has(p.call_id)) out.push(outputText(p.output));
+  }
+  // Codex numbers page lines (`L12:`), marks links (`【3†text】`) and returns the page as escaped JSON text.
+  return out.join('\n').replace(/\\n/g, '\n').replace(/\\"/g, '"').replace(/^\s*L\d+:/gm, ' ').replace(/【\d+†([^】†]*)[^】]*】/g, '$1');
+}

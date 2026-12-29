@@ -739,8 +739,8 @@ test('only a design result finished after the revision wait outdates it', () => 
 
 test('every technology of technology.md states its reason and linked alternatives; a document without the section still passes', () => {
   const documents = { api: API(GOOD_ROWS), data: DATA };
-  const used = (...lines) => found(check({ ...documents, technology: `${TECHNOLOGY}\n## 사용 기술\n\n### pg 8\n\n${lines.join('\n')}\n\n## 실행·검증\n` }));
-  const reason = '- 고른 이유: 이미 쓰는 저장소의 공식 드라이버';
+  const used = (...lines) => found(check({ ...documents, technology: `${TECHNOLOGY}\n## 사용 기술\n\n### pg 8\n\n- 맡는 항목: storage, storage-access, migration, outbound\n${lines.join('\n')}\n\n## 실행·검증\n` }));
+  const reason = '- 고른 이유:\n  - 주문과 결제를 함께 저장한다(INV-01)\n    - 채우는 방법: 연결 하나로 트랜잭션을 연다.\n    - **근거**: [문서](https://node-postgres.com/features/transactions) — "You must use the same client instance"\n  - 정해 둔 저장소를 쓴다(ADR-004)\n    - 채우는 방법: 공식 드라이버다\n    - 근거: [ADR-004](../../adr/0004.md)';
   const linked = ['- **대안**:',
     '  - [postgres.js](https://github.com/porsager/postgres)\n    - 기대 이득: 준비된 문장을 자동으로 재사용한다\n    - 공개 수치: 없음 — "postgres.js benchmark"\n    - 안 쓴 이유: 질의가 적어 이득이 없다',
     '  - [Prisma](https://www.prisma.io/docs)\n    - 기대 이득: 형식 검사가 되는 질의\n    - 공개 수치: 조회 1.2배(자체 측정, 1만 행) https://www.prisma.io/blog\n    - 안 쓴 이유: 생성 단계가 늘어\n      제외'];
@@ -754,6 +754,11 @@ test('every technology of technology.md states its reason and linked alternative
   assert.deepEqual(used(reason, searched, ...linked.map((line) => line.replace(/공개 수치: .*/, '공개 수치: 빠르다'))), refused, 'a figure has a number or says what was searched');
   assert.deepEqual(used(reason, ...linked), refused, 'where the writer searched is always stated');
   assert.deepEqual(used('- 고른 이유: ', searched, ...linked), refused);
+  assert.deepEqual(used(reason, searched, ...linked, '- 맡는 항목: storage, storage-access').map(([, area]) => area), ['migration', 'outbound'], 'each settled area names its technology');
+  assert.deepEqual(used(reason.replace(/ — ".*"/, ''), searched, ...linked), refused, 'a web source quotes the sentence it rests on');
+  assert.deepEqual(used('- 고른 이유: 이미 쓰는 저장소의 공식 드라이버', searched, ...linked), refused, 'a reason without a source is refused');
+  assert.deepEqual(used(`${reason}\n  - 이 환경에 적합하다`, searched, ...linked), refused, 'every reason has its own source');
+  assert.deepEqual(used('- 고른 이유:\n  - 묶음 질의를 지원한다(INV-01): [문서](https://node-postgres.com)', searched, ...linked), refused, 'a feature name with a link does not say how it meets the requirement');
   assert.deepEqual(used(reason, searched), refused);
   assert.deepEqual(used(reason, searched, '- 대안: 기존 확장 / 별도 서비스'), refused);
   assert.deepEqual(used(reason, searched, '- 대안:', '  - 별도 서비스: 운영 부담', '  - 신규 도입: 불필요'), refused);

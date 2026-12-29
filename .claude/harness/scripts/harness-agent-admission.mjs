@@ -62,7 +62,7 @@ try {
   const BOUND_SKILLS = { interface_section_writer: 'interface-section-writer', invariant_boundary_decider: 'invariant-boundary-decision', code_researcher: 'code-research', stakeholder_persona: 'stakeholder-persona', requirements_gap_reviewer: 'requirements-gap-review', tactical_contract_reviewer: 'tactical-contract-review', design_consistency_reviewer: 'design-consistency-review' };
   if (Object.hasOwn(BOUND_SKILLS, type) && native && (event.agent_id || type === 'tactical_contract_reviewer' || type === 'design_consistency_reviewer')) {
     const { resolveSkillBinding } = await import('../../../.harness/src/workflow/stage-runtime.mjs');
-    const { model, reasoning_effort: effort } = await resolveSkillBinding({ root: native.root, skill: BOUND_SKILLS[type], executionProvider: 'claude-code', helper: true });
+    const { model, reasoning_effort: effort } = await resolveSkillBinding({ root: native.root, skill: BOUND_SKILLS[type], executionProvider: 'claude-code', helper: true, technologyResearch: type === 'interface_section_writer' && /section\b[^\n]{0,20}tactical-technology/i.test(String(tool.prompt)) });
     process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', permissionDecisionReason: 'Harness bound agent model', updatedInput: { ...tool, model, ...(['low', 'medium', 'high', 'xhigh', 'max'].includes(effort) ? { effort } : {}), run_in_background: false } } })}\n`);
     process.exit(0);
   }

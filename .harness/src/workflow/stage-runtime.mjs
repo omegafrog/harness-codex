@@ -90,7 +90,7 @@ function validate(value, schema, path = '$') {
 
 // A skill's tier comes from its own document (see skill-declaration.mjs) and a workflow stage may override it with another
 // setup tier. An explicit stage binding takes priority over the workflow binding and provider setup defaults.
-export async function resolveSkillBinding({ root, skill, workflow = null, stage = null, workflowBinding = null, executionProvider = null, requestedStageBinding = null, helper = false, batch = false }) {
+export async function resolveSkillBinding({ root, skill, workflow = null, stage = null, workflowBinding = null, executionProvider = null, requestedStageBinding = null, helper = false, batch = false, technologyResearch = false }) {
   const declaration = await readSkillDeclaration({ root, skill });
   requireValue(!declaration.main_session, `${skill} runs in the main session and cannot be bound as a subagent`);
   let tier = declaration.model_tier, stageTier = null;
@@ -130,7 +130,9 @@ export async function resolveSkillBinding({ root, skill, workflow = null, stage 
   if (batch && !helper && skill === 'tactical-code') tier = 'high_performance';
   const keys = tierSettingKeys(tier);
   const settings = providerAgents(config, provider);
-  const model = settings[keys.model], effort = settings[keys.reasoning_effort];
+  // The technology writer may have a model of its own; without the setting it runs on its tier.
+  const research = technologyResearch ? settings.technology_research_model : null;
+  const model = research || settings[keys.model], effort = (research && settings.technology_research_reasoning_effort) || settings[keys.reasoning_effort];
   // A helper agent runs on its own tier (what the fresh-agent hook enforces), never on the stage worker's recorded binding.
   const override = helper ? null : requestedStageBinding ? parseWorkflowBinding(requestedStageBinding) : supplied || (recordedBinding?.provider === provider ? parseWorkflowBinding(recordedBinding) : null);
   requireValue(!override || override.provider === provider, 'Execution binding provider mismatch');

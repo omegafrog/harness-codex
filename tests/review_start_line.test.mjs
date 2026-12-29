@@ -43,6 +43,9 @@ test('interface starts one reviewer for its open findings and changes, however m
     const small = await interfaceReviewLine(args);
     assert.match(small, /^Writers: .*exactly 1 interface_section_writer with section "update"/);
     assert.match(small, /start the 1 design_consistency_reviewer at once; do not submit first\. While reviewers run, .*`npm test`/);
+    writeFileSync(join(root, 'docs/implementation/set/technology.md'), '# technology\n## 선택·비교\n| unit-test-cli | SETTLED | `npm test` |\n');
+    assert.match(await interfaceReviewLine(args), /^Writers: .*first start 1 interface_section_writer with section "tactical-technology" .*Then start exactly 1 interface_section_writer with section "update"/, 'an old technology.md is converted by its own writer');
+    writeFileSync(join(root, 'docs/implementation/set/technology.md'), '# technology\n| unit-test-cli | SETTLED | `npm test` |\n');
     writeFileSync(join(root, '.io/runtime/test-commands.json'), JSON.stringify([{ command: 'npm test -- a.test.js', outcome: 'passed' }]));
     assert.doesNotMatch(await interfaceReviewLine(args), /While reviewers run/, 'a command that already ran here is not asked for again');
     writeFileSync(delta, 'x'.repeat(30000));
