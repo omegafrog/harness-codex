@@ -91,8 +91,9 @@ export function parseBizList(value) {
   return { ids: unique(items), errors };
 }
 
-// BC slug → allocated BIZ ids from the bounded-context table of requirements.md, with malformed range cells.
-export function readContextAllocation(requirements) {
+// BC slug → allocated BIZ ids, with malformed range cells: from the bounded-context table an older requirements.md holds, else from the
+// `포함 업무` cells (`community(BIZ-01, BIZ-02), moderation(BIZ-03)`) of the plan set's subdomain rows in CONTEXT-MAP.md.
+export function readContextAllocation(requirements, contextMap = null, planSetId = null) {
   const contexts = new Map();
   const errors = [];
   for (const row of rowsOf(requirements, 'BC', '포함 SD·BIZ', '소유 규칙·데이터')) {
@@ -101,6 +102,14 @@ export function readContextAllocation(requirements) {
     const parsed = parseBizList(row['포함 SD·BIZ']);
     contexts.set(slug, unique([...(contexts.get(slug) || []), ...parsed.ids]));
     for (const cell of parsed.errors) errors.push({ context: slug, cell });
+  }
+  if (contexts.size || !contextMap || !planSetId) return { contexts, errors };
+  for (const row of rowsOf(contextMap, '요구사항', 'SD', '포함 업무').filter((item) => clean(item['요구사항']).includes(`docs/specs/${planSetId}/`))) {
+    for (const [, slug, list] of clean(row['포함 업무']).matchAll(/([a-z][a-z0-9-]*)[ \t]*\(([^()]*)\)/g)) {
+      const parsed = parseBizList(list);
+      contexts.set(slug, unique([...(contexts.get(slug) || []), ...parsed.ids]));
+      for (const cell of parsed.errors) errors.push({ context: slug, cell });
+    }
   }
   return { contexts, errors };
 }
@@ -141,7 +150,7 @@ const domainModel = (row) => /^(?:Entity|VO|Value Object|Domain Service)$/.test(
 const needsClassDiagram = (context) => context.models.some((row) => /^(?:Entity|VO|Value Object)$/.test(kindOf(row)));
 const classDiagramPath = (id, extension) => `diagrams/${id}.class.${extension}`;
 
-function checkContextDesign(requirements, contexts, items = null, notes = []) {
+function checkContextDesign(requirements, contexts, items = null, notes = [], approvedContexts = readContextAllocation(requirements).contexts) {
   const errors = [];
   const note = (code, why) => notes.push({ gate: 'domain-model-gate', code, why });
   const fail = (owner, code, message, id) => errors.push({ code, message, ...(id ? { id } : {}), owner_stage: owner });
@@ -149,7 +158,6 @@ function checkContextDesign(requirements, contexts, items = null, notes = []) {
   const aggregateFailure = (...args) => fail(WORKTREE_STAGE.AGGREGATE_DESIGN, ...args);
   const serviceFailure = (...args) => fail(WORKTREE_STAGE.APPLICATION_SERVICE, ...args);
   const { business, rules } = parseRequirements(requirements, items);
-  const approvedContexts = readContextAllocation(requirements).contexts;
   const covered = new Set();
   const appIds = new Set();
   const ruleOwners = new Set();
@@ -293,9 +301,9 @@ function checkContextDesign(requirements, contexts, items = null, notes = []) {
 export const checkTacticalDesign = (input) => result(tacticalDesignErrors(input));
 
 // The errors with the section that owns each; `result` turns every section into the one public stage.
-function tacticalDesignErrors({ requirements, tacticalDesign, bizItems = null, notes = [] }) {
+function tacticalDesignErrors({ requirements, tacticalDesign, bizItems = null, notes = [], contextMap = null, planSetId = null }) {
   const contexts = readContextDesign(tacticalDesign);
-  if (contexts) return checkContextDesign(requirements, contexts, bizItems, notes);
+  if (contexts) return checkContextDesign(requirements, contexts, bizItems, notes, readContextAllocation(requirements, contextMap, planSetId).contexts);
   const errors = [];
   let owner = stageOfSection(1);
   const fail = (code, message, id) => errors.push({ code, message, ...(id ? { id } : {}), owner_stage: owner });
@@ -449,7 +457,7 @@ export async function checkWorkspaceTacticalDesign({ root, planSetId, stage = FI
     return result([{ code: 'CONTEXT_DESIGN_FORMAT_MISSING', message: `${TACTICAL_DESIGN_DOCUMENT} must use the Context component template and its marker`, owner_stage: canonicalStageId(WORKTREE_STAGE.DOMAIN_MODEL) }]);
   }
   const notes = [];
-  const errors = tacticalDesignErrors({ requirements: requirements.text, tacticalDesign: tacticalDesign.text, bizItems: readBizItems(root, planSetId, { markdown: requirements.text }), notes });
+  const errors = tacticalDesignErrors({ requirements: requirements.text, tacticalDesign: tacticalDesign.text, bizItems: readBizItems(root, planSetId, { markdown: requirements.text }), notes, contextMap: await readContextMap(root, draftExecutionId), planSetId });
   recordFormatNotes(root, draftExecutionId, notes.map((item) => ({ ...item, path: tacticalDesign.path })));
   // Without a draft and without a committed text nothing tells which rows are new, so none is judged.
   const before = contexts && (await committedText(root, tacticalDesign.path) ?? (draftExecutionId ? (await planSetDocument(root, planSetId, TACTICAL_DESIGN_DOCUMENT)).text ?? '' : null));

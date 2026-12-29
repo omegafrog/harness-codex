@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { sessionOutputPath } from '../workflow/session-output.mjs';
+import { bareRequirements, strategicText } from '../workflow/strategic-map.mjs';
 import { domainIndexChanges } from './index.mjs';
 import { readDomainFile, removeDomainIndex, writeDomainFile } from './repository.mjs';
 import { domainDocumentPath, formatDomainDocument } from './schema.mjs';
@@ -93,7 +94,7 @@ export async function planDomainSync(root, planSetId, proposal, { draftExecution
     if (previous && (touched.has(previous) || touched.has(metadata.id))) throw new Error(`Duplicate domain name: ${previous} and ${metadata.id}`);
     activeNames.set(key, metadata.id);
   }
-  verifyLinks(requirements, proposal.links, entries);
+  verifyLinks(`${requirements}\n${strategicText(root, planSetId, draftExecutionId)}`, proposal.links, entries);
   const documents = [...entries.values()];
   validateDomainGraph(documents.filter(({ metadata }) => metadata.kind !== 'stakeholder'), snapshot.contextIds,
     new Set(documents.filter(({ metadata }) => metadata.kind === 'stakeholder').map(({ metadata }) => metadata.id)));
@@ -101,7 +102,7 @@ export async function planDomainSync(root, planSetId, proposal, { draftExecution
   const after = json({ schema_version: 1, links: Object.fromEntries(Object.entries(proposal.links).sort(([a], [b]) => a.localeCompare(b, 'en'))) });
   if (after !== before) changes.push({ path: linksPath, before, after });
   changes.push(...await domainIndexChanges(root, { ...snapshot, documents }));
-  return { schema_version: 1, plan_set_id: planSetId, domain_version: snapshot.version, requirements_sha256: digest(requirements), proposal, changes };
+  return { schema_version: 1, plan_set_id: planSetId, domain_version: snapshot.version, requirements_sha256: digest(bareRequirements(requirements)), proposal, changes };
 }
 
 export async function assertDomainSyncCurrent(root, planSetId) {
@@ -110,7 +111,7 @@ export async function assertDomainSyncCurrent(root, planSetId) {
   const { schema_version: version, links } = JSON.parse(source);
   if (version !== 1) throw new Error('Invalid domain links schema version');
   const snapshot = await loadDomainSnapshot(root);
-  verifyLinks(await readDomainFile(root, specPath(planSetId, 'requirements.md')), links, new Map(snapshot.documents.map((entry) => [entry.metadata.id, entry])));
+  verifyLinks(`${await readDomainFile(root, specPath(planSetId, 'requirements.md'))}\n${strategicText(root, planSetId)}`, links, new Map(snapshot.documents.map((entry) => [entry.metadata.id, entry])));
   const indexes = await domainIndexChanges(root, snapshot);
   if (indexes.length) throw new Error(`Domain index is out of date: ${indexes[0].path}`);
 }

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { checkStakeholderAnalysis, evaluateStakeholderAnalysisGate, readRequestSourceMaterials } from '../.harness/src/workflow/stakeholder-analysis-gate.mjs';
 import { checkRequirementsDocument, evaluateRequirementsDocumentGate } from '../.harness/src/workflow/requirements-document-gate.mjs';
 import { finishNext } from '../.harness/src/workflow/stage-cli.mjs';
+import { writeContextMap } from './support/context-map.mjs';
 
 const request = '$orchestrator 커뮤니티 기능 만들어. 게시글을 쓸 수 있어야 해.';
 const base = '# 분석\n\n- 토론 생략: high 쟁점 없음\n\n| ID | 구분 | 역할 | 실행 | 선택 근거 |\n|---|---|---|---|---|\n| REQUESTER | 요청자 | 요청자 | 요청 원문 | 기능 |\n\n| 요청 기능 | 요청 문구 | 제안자 | 결정 | 출처 | 내용 질문 |\n|---|---|---|---|---|---|\n| 커뮤니티 | "커뮤니티 기능" | REQUESTER | 확정 | 요청 원문 | - |\n';
@@ -90,6 +91,7 @@ test('requirements-fix and bounded-context cannot complete while an open fact is
   const root = await mkdtemp(join(tmpdir(), 'open-facts-req-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const planSetId = '20260101-community';
+  writeContextMap(root, planSetId);
   await mkdir(join(root, 'docs/specs', planSetId), { recursive: true });
   await writeFile(join(root, 'docs/specs', planSetId, 'requirements.md'), requirements('OPEN-01'));
   await writeFile(join(root, 'docs/specs', planSetId, 'stakeholder-analysis.md'), doc(access, row('OPEN-02', '권한', '미정')));

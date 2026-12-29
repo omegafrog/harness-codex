@@ -35,23 +35,28 @@ test('the requirements.md template, the stage guides and the orchestrator agree 
   const template = await read(TEMPLATE);
   const document = fenced(template, 'markdown').find((block) => block.startsWith('# 요구사항 명세'));
   assert.ok(document, 'the template carries the document shape');
-  assert.deepEqual([...document.matchAll(/^## (.+)$/gm)].map((match) => match[1]), ['1. 서브도메인 후보', '2. 업무', '3. 용어', '4. 서브도메인 간 이벤트', '5. hotspot', '6. 공통']);
+  assert.deepEqual([...document.matchAll(/^## (.+)$/gm)].map((match) => match[1]), ['2. 업무', '3. 용어', '5. hotspot', '6. 공통']);
   assert.match(document, /^- 상태: draft \| fixed$/m);
-  assert.match(document, /^\| SD \| 이름 \| 업무 범위 \| 포함 업무 \| 핵심 용어 후보 \| 분리 이유\(가설\) \| 분류 \| 근거 \| 상태 \|$/m);
-  assert.match(document, /^### 1\.1 바운디드 컨텍스트$/m);
-  assert.match(document, /^\| BC \| 포함 SD·BIZ \| 책임 \| 소유 규칙·데이터 \| 근거 \| 비교한 대안 \|$/m);
-  assert.match(document, /\| core \|[^\n]*\| confirmed \|/, 'a confirmed subdomain carries its class');
+  // Subdomains, contexts and the event flow have their own documents; requirements.md only links them.
+  assert.match(document, /\]\(\.\.\/\.\.\/\.\.\/CONTEXT-MAP\.md\)[^\n]*\]\(diagrams\/events\/\)/);
+  assert.doesNotMatch(document, /서브도메인 후보|바운디드 컨텍스트|비교한 대안|도메인 이벤트 \|/);
+  const map1 = fenced(template, 'markdown').find((block) => block.startsWith('## 2. 경계'));
+  const setupMap = await read('.codex/skills/setup/assets/CONTEXT-MAP.md');
+  for (const header of ['| 요구사항 | SD | 이름 | 업무 범위 | 포함 업무 | 분류 | 근거 | 상태 |', '| Context ID | Bounded Context | 책임 | 주 입력 | 주 출력 | 경계 이유 | 상태·기존 기록 | 출처 |']) {
+    assert.ok(map1.includes(header), header);
+    assert.ok(setupMap.includes(header), `a new project's map has the same columns: ${header}`);
+  }
+  assert.match(map1, /\| community\(BIZ-01, BIZ-02\) \| core \|[^\n]*\| confirmed \|/, 'a confirmed subdomain carries its class and the context of its BIZ');
   assert.match(document, /\| 회원 \(커뮤니티\) \|/, 'a term that differs by context has one row per context with the context in the term cell');
   assert.match(document, /^\| 용어 \| 뜻 \| 쓰지 않을 말 \|$/m, 'the term table has exactly three columns');
   const biz = document.slice(document.indexOf('### BIZ-01'), document.indexOf('## 3. 용어'));
-  for (const field of ['상태', '업무 목적', '업무 주체', '참여한 stakeholder', '정상 시나리오', '업무 규칙', '예외 시나리오', '완료 조건', '이벤트 흐름']) assert.match(biz, new RegExp(`^- ${field}:`, 'm'), field);
+  for (const field of ['상태', '업무 목적', '업무 주체', '참여한 stakeholder', '정상 시나리오', '업무 규칙', '예외 시나리오', '완료 조건']) assert.match(biz, new RegExp(`^- ${field}:`, 'm'), field);
   assert.doesNotMatch(biz, /변경 이력/, 'a document holds only what is valid now');
+  assert.doesNotMatch(biz, /^- (?:시작 조건|응답|이벤트 흐름):/m, 'the purpose and the normal scenario already say these');
   assert.match(biz, /INV-01/); assert.match(biz, /EX-01/); assert.match(biz, /AC-01/);
-  assert.match(biz, /\| 순서 \| 행위자 \| 명령 \| 이벤트 ID \| 도메인 이벤트 \| 정책 ID \| 정책 \| 전이 ID \| 상태 전이 \| 공통 ID \| 외부 시스템 \| 근거 \|/);
   for (const source of ['요청 원문', 'CAND-02 채택', 'answers.json', '요청 해석(에이전트 제안)']) assert.ok(template.includes(source), `source: ${source}`);
   for (const heading of ['6.1 범위·비목표', '6.2 우선순위·트레이드오프', '6.3 업무 상태·전이', '6.4 E2E 시나리오']) assert.ok(document.includes(heading), heading);
   assert.match(document, /\(answers\.json\)/, 'a user-decided term row ends with (answers.json)');
-  assert.match(document, /\]\(diagrams\/events\/<name>\.puml\)/, 'the template links the .puml source');
   assert.doesNotMatch(document, /\]\(diagrams\/events\/<name>\.svg\)/, 'the template no longer links a rendered .svg');
 
   // The persona record keeps only the persona record; the requirements it settles live in requirements.md.
@@ -123,7 +128,7 @@ test('the requirements.md template, the stage guides and the orchestrator agree 
 
   // The Product guide and the DDD guide treat requirements.md as a fixed input.
   assert.match(await read('.harness/internal-skills/product-spec/GUIDE.md'), /`상태: fixed`[\s\S]*requirements\.md BIZ-xx/);
-  assert.match(await read('.harness/internal-skills/ddd-design/GUIDE.md'), /requirements\.md` when present/);
+  assert.match(await read('.harness/internal-skills/ddd-design/GUIDE.md'), /diagrams\/events\/` when present/);
   assert.match(await read('.harness/internal-skills/ddd-design/GUIDE.md'), /do not compare the boundaries again/);
 });
 
@@ -140,10 +145,10 @@ test('a feedback or recovery run reuses the recorded persona output and the guid
   }
   assert.match(analysis, /A `--feedback`, recovery or takeover run \(the input has[^)]*\) whose `stakeholder-analysis\.md` holds a candidate table normally spawns no persona: reuse those rows and prior result refs\./);
   assert.match(analysis, /Spawn only a selected persona with no recorded candidates, one whose candidate output is stale under the exception above, or round 2 for a `CONF` the new input opens\./);
-  assert.match(events, /`--feedback`·복구·인계로 재개한 실행\(입력에[^)]*\)은 `requirements\.md`의 BIZ마다 `이벤트 흐름` 표나 `이벤트 없음 — 이유`가 있고 `## 5` hotspot 목록이 있으면 그 표가 persona 결과다\./);
-  assert.match(events, /4·5단계를 건너뛰고 기록된 표와 이전 결과의 refs를 재사용하며 persona를 시작하지 않는다\./);
-  assert.match(events, /표가 없는 BIZ가 남았을 때만 그 BIZ의 skeleton만 보내 4단계를 실행한다\./);
-  assert.match(events, /Rerunning the persona after the user answered or on a feedback\/recovery run that finds the event tables recorded/);
+  assert.match(events, /`--feedback`·복구·인계로 재개한 실행\(입력에[^)]*\)은 `diagrams\/events\/`의 그림에 BIZ마다 흐름이나 `이벤트 없음 — 이유`가 있으면 그 그림과 `## 5`에 남은 열린 질문이 persona 결과다\./);
+  assert.match(events, /4·5단계를 건너뛰고 기록된 그림과 이전 결과의 refs를 재사용하며 persona를 시작하지 않는다\./);
+  assert.match(events, /흐름이 없는 BIZ가 남았을 때만 그 BIZ의 skeleton만 보내 4단계를 실행한다\./);
+  assert.match(events, /Rerunning the persona after the user answered or on a feedback\/recovery run that finds the event diagrams recorded/);
   // Only these two guides start personas; the other requirements stages say that none runs.
   for (const stage of ['subdomain-candidates', 'ubiquitous-language', 'subdomain-classification', 'bounded-context']) assert.match(await read(`.harness/internal-skills/${stage}/GUIDE.md`), /No persona runs/, stage);
 });

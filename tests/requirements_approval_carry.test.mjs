@@ -257,6 +257,8 @@ test('the installed merged requirements terminal transition carries exact conten
     state.stages['tactical-design'] = { execution_id: 'design-1', status: 'completed', code: 'OK', requirements_approval: 'requirements-1', stale: { owner_stage: 'requirements' } };
     await writeFile(statePath, JSON.stringify(state));
     await writeFile(path, text);
+    // The stage commits its documents before the runner records it.
+    for (const args of [['add', '--', specPath('requirements.md')], ['commit', '-qm', label, '--', specPath('requirements.md')]]) assert.equal(spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: workspace }).status, 0);
     const input = { execution_id: 'requirements-2', skill: 'requirements', session_directory: join(workspace, '.io'), context: { stage_id: 'requirements', plan_set_id: planSetId } };
     await recordExecutionState({ root: workspace, input, binding: { provider: 'codex', model: 'test', reasoning_effort: 'low' }, status: 'completed', code: 'OK' });
     const recorded = JSON.parse(await readFile(statePath, 'utf8'));

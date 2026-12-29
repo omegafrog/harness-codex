@@ -4,11 +4,11 @@
 
 ## 요구사항과 승인
 
-`discover` → `requirements` 두 stage가 섹션 `stakeholder-analysis` → `subdomain-candidates` → `ubiquitous-language` → `event-storming` → `subdomain-classification` → `requirements-fix` → `bounded-context` 순서로 채운다. 독립 persona가 낸 요구 후보의 채택은 사용자에게 묻는다. 서브도메인 후보별 독립 업무(BIZ)를 기록하고 용어·이벤트·hotspot을 정리한다. 분류 단계는 경계 후보와 분류를 확인받고 유지안을 선택한 경우에도 경계 결정을 기록한다. `requirements-fix`가 업무 규칙·예외·완료 조건의 빈칸을 채운 뒤 `bounded-context`가 경계를 확정해 `requirements.md`를 `fixed`로 만든다. `ubiquitous-language`는 `CONTEXT.md`, `bounded-context`는 `CONTEXT-MAP.md`를 함께 갱신한다. 이벤트 다이어그램 렌더가 막히면 해당 stage의 차단을 기록하고 환경 복구 뒤 이어간다.
+`discover` → `requirements` 두 stage가 섹션 `stakeholder-analysis` → `subdomain-candidates` → `ubiquitous-language` → `event-storming` → `subdomain-classification` → `requirements-fix` → `bounded-context` 순서로 채운다. 독립 persona가 낸 요구 후보의 채택은 사용자에게 묻는다. 서브도메인 후보별 독립 업무(BIZ)를 기록하고 용어·이벤트·hotspot을 정리한다. 분류 단계는 경계 후보와 분류를 확인받고 유지안을 선택한 경우에도 경계 결정을 기록한다. `requirements-fix`가 업무 규칙·예외·완료 조건의 빈칸을 채운 뒤 `bounded-context`가 경계를 확정해 `requirements.md`를 `fixed`로 만든다. `requirements.md`에는 업무 요구만 두고, 서브도메인·바운디드 컨텍스트는 `CONTEXT-MAP.md`, 이벤트 흐름은 `diagrams/events/*.puml`, 용어의 소속은 `CONTEXT.md`에 둔다. 이벤트 다이어그램 렌더가 막히면 해당 stage의 차단을 기록하고 환경 복구 뒤 이어간다.
 
 `stakeholder-analysis`가 기존 승인 업무 안의 자명한 변경으로 `판정: 생략`이면 나머지 요구사항·전술 설계 stage는 문서 없이 생략 결과를 기록한다. 이해관계자 등록 요청은 `node .harness/scripts/harness-stakeholder.mjs add`로 사용자 소유 카드를 작성하도록 안내한다. worktree에서 사용할 카드는 커밋되어 있어야 한다.
 
-`bounded-context`가 완료되면 결과의 승인 요약(`result.summary`: 업무별 규칙·예외·완료 조건과 서브도메인·바운디드 컨텍스트)과 `requirements.md` 경로를 보여 주고 문서는 열지 않으며 [승인 답변 형식](input.md#사용자-승인-답변-전달)을 안내한다. 사용자가 직접 승인한 뒤에만 그 답 원문을 `approve` 의도로 넘긴다. 실행기는 `bounded-context` 완료 뒤 실제 답이 기록됐는지 확인한다. 그 전에 실행기가 `requirements.md`를 현재 `requirements-fix` 완료 규칙으로 다시 검사하며, 통과하지 못하면 `next`가 승인 대신 `requirements-fix` 재실행을 주므로 사용자에게 한국어 한 문장으로 이유를 알리고 그대로 따른다. 부분 수정 뒤의 재승인은 이전 승인 이후 바뀐 INV·EX만 `바뀐 규칙`으로 보여 주고 전체 문서·규칙 목록·전체 요약은 다시 보여 주지 않는다(실행기 `next`가 diff 명령을 준다). 수정은 [상위 stage 되돌아가기](dispatch.md#상위-stage-되돌아가기)와 사용자 수정 절차의 적용 조건을 따른다.
+`bounded-context`가 완료되면 결과의 승인 요약(`result.summary`: 업무별 규칙·예외·완료 조건과 서브도메인·바운디드 컨텍스트)과 `requirements.md`·`CONTEXT-MAP.md` 경로를 보여 주고 문서는 열지 않으며 [승인 답변 형식](input.md#사용자-승인-답변-전달)을 안내한다. 사용자가 직접 승인한 뒤에만 그 답 원문을 `approve` 의도로 넘긴다. 실행기는 `bounded-context` 완료 뒤 실제 답이 기록됐는지 확인한다. 그 전에 실행기가 `requirements.md`를 현재 `requirements-fix` 완료 규칙으로 다시 검사하며, 통과하지 못하면 `next`가 승인 대신 `requirements-fix` 재실행을 주므로 사용자에게 한국어 한 문장으로 이유를 알리고 그대로 따른다. 부분 수정 뒤의 재승인은 이전 승인 이후 바뀐 INV·EX만 `바뀐 규칙`으로 보여 주고 전체 문서·규칙 목록·전체 요약은 다시 보여 주지 않는다(실행기 `next`가 diff 명령을 준다). 수정은 [상위 stage 되돌아가기](dispatch.md#상위-stage-되돌아가기)와 사용자 수정 절차의 적용 조건을 따른다.
 
 ## 전술 설계
 

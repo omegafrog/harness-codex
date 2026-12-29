@@ -13,16 +13,18 @@ const TACTICAL_TEMPLATE = `${SKILLS}/domain-model/references/template.md`;
 // `shallow` ends the section at the next heading of any level (the requirements header sits above the numbered sections).
 const header = { heading: '^# 요구사항 명세', shallow: true };
 const rules = '^## 작성 규칙';
+// The template's last section: the tables a requirements stage writes into CONTEXT-MAP.md, headings of its fenced example included.
+const MAP_SHAPE = ['^## CONTEXT-MAP\\.md에 쓰는 것', '^## 2\\. 경계', '^## 서브도메인'];
 const requirements = (...sections) => ({ path: REQUIREMENTS_TEMPLATE, sections: [rules, ...sections] });
 const tactical = [{ path: DEEPENING }, { path: TACTICAL_TEMPLATE, omit: ['^## 구형 문서'] }];
 
 export const STAGE_REFERENCES = {
   // discover: stakeholder analysis, subdomain candidates, terms, event storming and classification in one run.
   discover: [{ path: `${SKILLS}/stakeholder-analysis/references/output-template.md` },
-    requirements(header, '^### 요구사항 초안', '^## 1\\. 서브도메인', '^### BIZ-01', '^## 3\\. 용어', '^## 4\\.', '^## 5\\.'),
+    requirements(header, '^### 요구사항 초안', '^### BIZ-01', '^## 3\\. 용어', '^## 5\\.', ...MAP_SHAPE),
     { path: `${SKILLS}/event-storming/references/diagrams.md` }],
   // requirements: fixes requirements.md and the bounded contexts in one run.
-  requirements: [requirements('^## 2\\. 업무', '^## 6\\. 공통', '^### 1\\.1 바운디드 컨텍스트'), { path: COVERAGE }],
+  requirements: [requirements('^## 2\\. 업무', '^## 6\\. 공통', ...MAP_SHAPE), { path: COVERAGE }],
   'domain-model': tactical,
   'aggregate-design': tactical,
   'application-service': tactical,

@@ -2,7 +2,8 @@ import { isCurrentRequirementsCarry, REQUIREMENTS_FINGERPRINT_VERSION, requireme
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { planSetDocument } from './domain-model-gate.mjs';
+import { planSetDocument, readContextMap } from './domain-model-gate.mjs';
+import { approvalText } from './strategic-map.mjs';
 import { joinRequirements, REQUIREMENTS_REVIEW_DOCUMENT } from './requirements-review.mjs';
 import { isHarnessUpdateRequest, orchestratorRequest } from './request-routing.mjs';
 import { designApprovalCovers, designApprovalSource, isCurrentStage, TACTICAL_DESIGN_STAGES } from './worktree-stages.mjs';
@@ -255,7 +256,7 @@ export async function assertRequirementsApproval({ root, state, stage, planSetId
   const text = joinRequirements((await planSetDocument(root, planSetId, 'requirements.md')).text, (await planSetDocument(root, planSetId, REQUIREMENTS_REVIEW_DOCUMENT)).text);
   const current = isCurrentStage(fixed) && fixed.execution_id && fixed.finished_at;
   const stored = fixed?.requirements_fingerprint;
-  const fingerprint = stored?.version === REQUIREMENTS_FINGERPRINT_VERSION ? requirementsFingerprint(text) : null;
+  const fingerprint = stored?.version === REQUIREMENTS_FINGERPRINT_VERSION ? requirementsFingerprint(approvalText(text, await readContextMap(root), planSetId)) : null;
   if (current && stored?.version === REQUIREMENTS_FINGERPRINT_VERSION && !sameFingerprint(stored, fingerprint)) {
     throw new Error(`Fixed requirements document changed after requirements ${fixed.execution_id} finished; restore the verified document or rerun requirements before asking for approval.`);
   }

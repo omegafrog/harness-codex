@@ -10,7 +10,10 @@ export const REQUIREMENTS_JSON = 'requirements.json';
 // The only stages whose workers may change an item's `passes`, and only that field.
 export const PASSES_STAGES = Object.freeze(['tactical-code', 'e2e-test']);
 
-const ITEM_FIELDS = ['id', 'context', 'actor', 'trigger', 'response', 'exceptions', 'done_when', 'passes'];
+const ITEM_FIELDS = ['id', 'context', 'actor', 'exceptions', 'done_when', 'passes'];
+// Older items also repeat the purpose as a start condition and a response; they stay valid until a requirements run drops them.
+const LEGACY_FIELDS = [['trigger', '시작 조건'], ['response', '응답']];
+const KNOWN_FIELDS = [...ITEM_FIELDS, ...LEGACY_FIELDS.map(([field]) => field)];
 const BIZ_ID = /^BIZ-\d+$/;
 const EX_ENTRY = /^EX-\d+\s+\S/;
 const NONE_ENTRY = /^없음\s+[—–-]\s+\S/;
@@ -32,12 +35,12 @@ export function validate(json, { path = REQUIREMENTS_JSON } = {}) {
   json.items.forEach((item, index) => {
     const where = nonEmpty(item?.id) ? item.id : `items[${index}]`;
     if (!item || typeof item !== 'object' || Array.isArray(item)) { add(where, 'the item is not an object', `give the item the fields ${ITEM_FIELDS.join(', ')}`); return; }
-    const extra = Object.keys(item).filter((key) => !ITEM_FIELDS.includes(key));
+    const extra = Object.keys(item).filter((key) => !KNOWN_FIELDS.includes(key));
     if (extra.length) add(where, `the item has unknown field(s) ${extra.join(', ')}`, `keep only ${ITEM_FIELDS.join(', ')}`);
     if (!BIZ_ID.test(item.id ?? '')) add(where, `id ${JSON.stringify(item.id)} is not a BIZ id`, 'give the item an id like BIZ-01');
     else if (ids.has(item.id)) add(where, `id ${item.id} is used twice`, 'give each item its own BIZ id and never reuse a removed one');
     ids.add(item.id);
-    for (const field of ['context', 'actor', 'trigger', 'response']) {
+    for (const field of ['context', 'actor']) {
       if (!nonEmpty(item[field])) add(where, `${field} is missing or empty`, `write ${field} as one non-empty sentence`);
     }
     const entries = (field, pattern, label, allowNone) => {
@@ -68,8 +71,7 @@ export function render(json) {
     '',
     `- 컨텍스트: ${oneLine(item.context)}`,
     `- 업무 주체: ${oneLine(item.actor)}`,
-    `- 시작 조건: ${oneLine(item.trigger)}`,
-    `- 응답: ${oneLine(item.response)}`,
+    ...LEGACY_FIELDS.filter(([field]) => nonEmpty(item[field])).map(([field, label]) => `- ${label}: ${oneLine(item[field])}`),
     '- 예외 시나리오:',
     ...item.exceptions.map((entry) => `  - ${oneLine(entry)}`),
     '- 완료 조건:',
@@ -154,8 +156,7 @@ export function parseBizMarkdown(text) {
       id: block.id,
       context: first('컨텍스트') || /\((SD-\d+)\)/.exec(title)?.[1] || title,
       actor: first('업무 주체'),
-      trigger: first('시작 조건', '정상 시나리오', '업무 목적'),
-      response: first('응답', '정상 시나리오', '업무 목적'),
+      ...Object.fromEntries(LEGACY_FIELDS.map(([field, label]) => [field, first(label)]).filter(([, value]) => value)),
       exceptions: exceptions.length ? exceptions : none ? [none] : [],
       done_when: listEntries(fieldValue(block, '완료 조건'), AC_ENTRY),
       passes: /^true$/i.test(first('통과')),

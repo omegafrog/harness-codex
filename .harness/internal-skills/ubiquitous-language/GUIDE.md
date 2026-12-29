@@ -9,13 +9,13 @@ model_tier: implementation
 
 ## Purpose
 
-Step of the requirements flow after `subdomain-candidates` and before `event-storming`. Settle confusing business terms from the request and candidate activities before event tables and diagrams are written. Record them in `## 3` of `requirements.md` and the project glossary `CONTEXT.md`. Candidate subdomains are not bounded contexts: scope new terms to their BIZ or existing proven context, and mark the scope provisional until `bounded-context` assigns it. No persona runs. Ask only when a meaning changes the outcome.
+Step of the requirements flow after `subdomain-candidates` and before `event-storming`. Settle confusing business terms from the request and candidate activities before event diagrams are written. Record them in `## 3` of `requirements.md` and the project glossary `CONTEXT.md`. Candidate subdomains are not bounded contexts: scope new terms to their BIZ or existing proven context, and mark the scope provisional until `bounded-context` assigns it. No persona runs. Ask only when a meaning changes the outcome.
 
 ## Inputs
 
 - The user request (`scope` of the execution input), read verbatim.
 - Earlier stages' results and answers: the `context.upstream` refs of the input. Read them; never search `.io` for them.
-- `docs/specs/<plan-set-id>/requirements.md`. Its draft `BIZ` text and SD term candidates are the sources; event tables, classifications and new bounded contexts do not exist yet.
+- `docs/specs/<plan-set-id>/requirements.md`. Its draft `BIZ` text is the source; event flows, classifications and new bounded contexts do not exist yet.
 - `stakeholder-analysis.md` for adopted candidates.
 - The existing repository-root `<workspace_root>/CONTEXT.md` and `<workspace_root>/CONTEXT-MAP.md` (not under `docs/specs/`) for canonical and retired terms and any already established context names.
 - [Language lifecycle](../domain-modeling/references/language-lifecycle.md) and the [requirements.md template](../requirements-fix/references/template.md).

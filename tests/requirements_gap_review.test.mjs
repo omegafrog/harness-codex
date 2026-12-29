@@ -17,6 +17,7 @@ import { consumerWorkflow, sourceRoot } from './support/consumer-workflow.mjs';
 
 const read = (path) => readFile(join(sourceRoot, path), 'utf8');
 import { biz, doc as kindDoc, gapTable, reviewed, rows, table65, NONE_66 as NONE } from './support/decision-fixtures.mjs';
+import { writeContextMap } from './support/context-map.mjs';
 
 const doc = (gaps, display) => kindDoc('lookup', { gaps, ...(display ? { display } : {}) });
 const check = (text, stage = 'requirements-fix', analysis = null) => checkRequirementsDocument({ requirements: text, stage, complete: true, analysis });
@@ -58,6 +59,7 @@ test('6.6 has the exemptions of 6.5 and bounded-context checks it only when pres
 
 test('runner evidence: the latest review by time wins even when an older execution is listed after the current one', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'gap-review-order-'));
+  writeContextMap(root, 'community');
   t.after(() => rm(root, { recursive: true, force: true }));
   const plan = 'community';
   const write = async (path, text) => { await mkdir(join(root, path, '..'), { recursive: true }); await writeFile(join(root, path), text); };
@@ -85,6 +87,7 @@ test('runner evidence: the latest review by time wins even when an older executi
 
 test('runner evidence: the hook record shows the reviewer ran and every gap it returned has a row', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'gap-review-'));
+  writeContextMap(root, 'community');
   t.after(() => rm(root, { recursive: true, force: true }));
   const plan = 'community';
   const write = async (path, text) => { await mkdir(join(root, path, '..'), { recursive: true }); await writeFile(join(root, path), text); };
@@ -169,6 +172,7 @@ test('runner evidence: the hook record shows the reviewer ran and every gap it r
 
 test('an unreadable reviewer input is not accepted as an empty review and a corrected run clears it', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'gap-review-input-error-'));
+  writeContextMap(root, 'community');
   t.after(() => rm(root, { recursive: true, force: true }));
   const write = async (path, text) => { await mkdir(join(root, path, '..'), { recursive: true }); await writeFile(join(root, path), text); };
   const gate = () => evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements', execution_id: 'rf-input', context: { plan_set_id: 'community' } }, envelope: { status: 'completed', code: 'OK' } });
@@ -184,6 +188,7 @@ test('an unreadable reviewer input is not accepted as an empty review and a corr
 
 test('an unreadable verify input remains a verify failure and a later corrected verify clears it', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'gap-review-verify-input-error-'));
+  writeContextMap(root, 'community');
   t.after(() => rm(root, { recursive: true, force: true }));
   const write = async (path, text) => { await mkdir(join(root, path, '..'), { recursive: true }); await writeFile(join(root, path), text); };
   const userText = kindDoc('lookup', {
@@ -207,6 +212,7 @@ test('an unreadable verify input remains a verify failure and a later corrected 
 
 test('a review older than the latest reopen of requirements-fix does not count', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'gap-review-since-'));
+  writeContextMap(root, 'community');
   t.after(() => rm(root, { recursive: true, force: true }));
   const plan = 'community';
   const write = async (path, text) => { await mkdir(join(root, path, '..'), { recursive: true }); await writeFile(join(root, path), text); };
@@ -300,6 +306,7 @@ test('Claude Code: the gap reviewer child of the running merged requirements wor
     await mkdir(join(workspace, requirements, '..'), { recursive: true });
     await writeFile(join(workspace, analysis), '# Stakeholder 분석\n\n- 판정: 실행\n');
     await writeFile(join(workspace, requirements), doc(NONE));
+    writeContextMap(workspace, flow.planSetId);
     return evaluateRequirementsDocumentGate({ root: workspace, input: { ...begun.prepared.input, context: { ...begun.prepared.input.context, plan_set_id: flow.planSetId } }, envelope: { status: 'completed', code: 'OK' } });
   };
   // No log recorded the reviewer: Claude fails closed.
@@ -346,6 +353,7 @@ test('Claude Code: the gap reviewer child of the running merged requirements wor
 
 test('runner evidence: scope extends gaps need a 해당 없음 citing an existing NG-xx; old gaps without scope are within; layer findings clear with the quote', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'gap-review-scope-'));
+  writeContextMap(root, 'community');
   t.after(() => rm(root, { recursive: true, force: true }));
   const write = async (path, text) => { await mkdir(join(root, path, '..'), { recursive: true }); await writeFile(join(root, path), text); };
   const stop = (result) => [{ event: 'SubagentStart', agent_id: 'r', agent_type: 'requirements_gap_reviewer' }, { event: 'SubagentStop', agent_id: 'r', agent_type: 'requirements_gap_reviewer', result: JSON.stringify(result) }];
@@ -371,6 +379,7 @@ test('runner evidence: scope extends gaps need a 해당 없음 citing an existin
 
 test('a requirements stage that returns blocked PERMISSION_REQUIRED without the recorded gap review is sent back to run the reviewer', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'gap-review-perm-'));
+  writeContextMap(root, 'community');
   t.after(() => rm(root, { recursive: true, force: true }));
   const write = async (path, text) => { await mkdir(join(root, path, '..'), { recursive: true }); await writeFile(join(root, path), text); };
   const log = (...events) => write('.io/runtime/executions/rf-p/subagents.jsonl', `${events.map((event) => JSON.stringify(event)).join('\n')}\n`);
@@ -388,6 +397,7 @@ test('a requirements stage that returns blocked PERMISSION_REQUIRED without the 
 
 test('a requirements stage that returns blocked INPUT_MISSING without the recorded verify run is sent back with the runner-owned paths (E2E finding 13)', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'gap-review-input-'));
+  writeContextMap(root, 'community');
   t.after(() => rm(root, { recursive: true, force: true }));
   const write = async (path, text) => { await mkdir(join(root, path, '..'), { recursive: true }); await writeFile(join(root, path), text); };
   const log = (...events) => write('.io/runtime/executions/rf-m/subagents.jsonl', `${events.map((event) => JSON.stringify(event)).join('\n')}\n`);
@@ -521,6 +531,7 @@ test('draft and verify run through the native wrapper in one call each and never
 
 test('an accepted gap review carries to a later run whose content fingerprint is equal, without a new reviewer', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'gap-review-carry-'));
+  writeContextMap(root, 'community');
   t.after(() => rm(root, { recursive: true, force: true }));
   const write = async (path, text) => { await mkdir(join(root, path, '..'), { recursive: true }); await writeFile(join(root, path), text); };
   const saved = async (id, name) => JSON.parse(await readFile(join(root, `.io/runtime/executions/${id}/${name}`), 'utf8'));
@@ -553,6 +564,7 @@ test('an accepted gap review carries to a later run whose content fingerprint is
 
 test('a changed requirements document loses the change history of older documents at its finish; an unchanged one stays as approved', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'requirements-history-'));
+  writeContextMap(root, 'community');
   t.after(() => rm(root, { recursive: true, force: true }));
   const path = 'docs/specs/community/requirements.md', git = (...args) => assert.equal(spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: root }).status, 0);
   const text = doc(NONE), heading = text.split('\n').find((line) => /^### BIZ-01/.test(line));

@@ -32,9 +32,10 @@ function bizSections(markdown) {
 function requirementText(item, section) {
   if (!item) return withoutSources(section.lines.join('\n')).trim();
   const value = (text) => withoutSources(String(text ?? '')).trim();
+  const purpose = section.lines.map((line) => /^- 업무 목적[ \t]*[:：][ \t]*(.+)$/.exec(line)?.[1]).find(Boolean);
   const list = (label, entries) => entries?.length ? [`- ${label}:`, ...entries.map((entry) => `  - ${value(entry).replace(/\n/g, '\n    ')}`)] : [];
   return [
-    ...[['컨텍스트', item.context], ['업무 주체', item.actor], ['시작 조건', item.trigger], ['응답', item.response]].map(([label, text]) => `- ${label}: ${value(text)}`),
+    ...[['컨텍스트', item.context], ['업무 목적', purpose], ['업무 주체', item.actor]].filter(([label, text]) => text || label !== '업무 목적').map(([label, text]) => `- ${label}: ${value(text)}`),
     ...list('예외 시나리오', item.exceptions),
     ...list('완료 조건', item.completion),
   ].join('\n');

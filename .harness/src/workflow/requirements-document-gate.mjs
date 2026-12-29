@@ -12,7 +12,8 @@ import { ACCESS_KIND, openFactRows } from './stakeholder-analysis-gate.mjs';
 import { REQUIREMENTS_STAGES, WORKTREE_STAGE, isCurrentStage, canonicalStageId, mergedStageId, stageCovers, migrateMergedRequirementsStages } from './worktree-stages.mjs';
 import { specArtifactPath } from './worktrees.mjs';
 import { REQUIREMENTS_RENDER_COMMAND, bizHandEdits, bizMarkdownMismatch, renderRequirementsMarkdown } from './requirements-json.mjs';
-import { joinRequirements, readFullRequirements, withoutHistory, requirementsReviewPath, splitRequirements, writeSplitRequirements, REQUIREMENTS_REVIEW_DOCUMENT } from './requirements-review.mjs';
+import { bareItems, bareRequirements, convertContextMap, CONTEXT_MAP, subdomainRows, workspaceStrategyErrors } from './strategic-map.mjs';
+import { joinRequirements, readFullRequirements, requirementsReviewPath, splitRequirements, writeSplitRequirements, REQUIREMENTS_REVIEW_DOCUMENT } from './requirements-review.mjs';
 import { recordFormatNotes } from './format-notes.mjs';
 import { requirementsFingerprint, sameFingerprint } from './requirements-approval-carry.mjs';
 import { readSkillSessionJson } from './stage-runtime.mjs';
@@ -934,7 +935,10 @@ function allRequirementsDefaults({ root, planSetId }) {
     for (const row of table.rows) if ((clean(row['출처']).includes(AGENT_SOURCE) || sourceOf(blocks.find((block) => block.id === clean(row['관련 BIZ'])), clean(row.HS)).includes(AGENT_SOURCE)) && !(clean(row['결정']).match(NO_ID) ?? []).some(userAnswered) && (!(clean(row['결정']).match(NO_ID) ?? []).length || fresh(clean(row['결정'])).length)) out.push(`${clean(row['관련 BIZ'])} · ${clean(row['질문'])}: ${clean(row['결정'])}`);
   }
   // Subdomain table rows whose boundary or class was not asked (source 요청 해석(에이전트 제안)).
-  for (const table of parseTables(requirements).filter((item) => item.header.includes('SD') && item.header.includes('상태'))) {
+  let contextMap = null;
+  try { contextMap = readFileSync(join(root, CONTEXT_MAP), 'utf8'); } catch { /* no map: an older document holds the table itself */ }
+  const mapped = subdomainRows(contextMap, planSetId);
+  for (const table of mapped.length ? [{ rows: mapped }] : parseTables(requirements).filter((item) => item.header.includes('SD') && item.header.includes('상태'))) {
     for (const row of table.rows) {
       const cells = `${Object.entries(row).filter(([name]) => /근거|출처/.test(name)).map(([, value]) => clean(value)).join(' ')} ${blocks.map((block) => sourceOf(block, clean(row.SD))).join(' ')}`;
       if (cells.includes(AGENT_SOURCE)) out.push(`${clean(row.SD)} ${clean(row['이름'] ?? '')}: 분류 ${clean(row['분류'] ?? '')} (경계·분류를 묻지 않고 정함)`.replace(/\s+/g, ' '));
@@ -995,9 +999,12 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
   const reviewed = complete && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) && verdict.ok && (!unchanged || await reopenGap({ root, executionId: input.execution_id })) && !gapReviewExempt(requirements.text, analysis.text);
   const detail = reviewed ? await gapReviewEvidenceDetail({ root, executionId: input.execution_id, requirements: requirements.text, planSetId, draftExecutionId }) : { errors: [], accepted: null };
   const evidence = detail.errors;
-  // A changed requirements document drops the change history older documents hold; an unchanged one stays byte for byte, so that its
-  // approval and its reviews still hold.
-  const current = complete && !unchanged && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) && markdown.text !== null ? withoutHistory(markdown.text) : markdown.text;
+  // A changed requirements document drops the change history and the strategic design sections older documents hold; an unchanged one
+  // stays byte for byte, so that its approval and its reviews still hold.
+  const current = complete && !unchanged && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) && markdown.text !== null ? bareRequirements(markdown.text) : markdown.text;
+  const strategy = complete && !unchanged && stageCovers(stage, WORKTREE_STAGE.BOUNDED_CONTEXT) && !(analysis.text !== null && stakeholderAnalysisSkipped(analysis.text))
+    ? workspaceStrategyErrors({ root, planSetId, requirements: markdown.text, business: bizBlocks(outsideFences(markdown.text)).map((block) => block.id), draftExecutionId })
+      .map((error) => ({ ...error, owner_stage: WORKTREE_STAGE.REQUIREMENTS })) : [];
   if (detail.accepted && current !== markdown.text) {
     const split = splitRequirements(current, review.text), final = joinRequirements(split.requirements, split.review);
     Object.assign(detail.accepted, { fingerprints: requirementsFingerprints(final), requirements_fingerprint: requirementsFingerprint(final) });
@@ -1025,7 +1032,15 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
   }
   // The canonical finish moves records that are still in requirements.md into requirements-review.md.
   if (verdict.ok && !draftExecutionId) {
-    try { writeSplitRequirements(root, planSetId, current === markdown.text ? null : withoutHistory(readFileSync(join(root, requirements.path), 'utf8'))); } catch { /* readers accept either layout */ }
+    const separated = !strategy.length && current !== markdown.text;
+    if (separated) {
+      const read = (path) => { try { return readFileSync(join(root, path), 'utf8'); } catch { return null; } };
+      const map = read(CONTEXT_MAP), converted = convertContextMap(map, requirements.text, planSetId);
+      if (converted !== map) await writeFile(join(root, CONTEXT_MAP), converted);
+      const bare = bareItems(json, markdown.text);
+      if (json && JSON.stringify(bare) !== JSON.stringify(json)) await writeFile(join(root, jsonDocument.path), `${JSON.stringify(bare, null, 2)}\n`);
+    }
+    try { writeSplitRequirements(root, planSetId, separated ? bareRequirements(readFileSync(join(root, requirements.path), 'utf8')) : null); } catch { /* readers accept either layout */ }
   }
   try { await recordFormatNotes(root, draftExecutionId ?? input.execution_id, notes); } catch { /* notes are advisory */ }
   const handEdits = [];
@@ -1037,7 +1052,7 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
         message: `${requirements.path}: ${edits.map(({ id, field }) => `${id} field ${field}`).join(', ')} changed in the rendered markdown but not in ${jsonDocument.path}. Edit those item fields in ${jsonDocument.path}, not the BIZ lines of requirements.md; requirements.md is regenerated from it (\`${REQUIREMENTS_RENDER_COMMAND(planSetId)}\`).` });
     }
   }
-  return { stage, ok: verdict.ok && !evidence.length && !handEdits.length, errors: [...verdict.errors, ...evidence, ...handEdits] };
+  return { stage, ok: verdict.ok && !evidence.length && !handEdits.length && !strategy.length, errors: [...verdict.errors, ...evidence, ...handEdits, ...strategy] };
 }
 
 export const requirementsDocumentFailureInstruction = (verdict) => {

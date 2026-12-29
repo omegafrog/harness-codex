@@ -1,5 +1,6 @@
 // Shared fixtures of the tactical design tests: the requirements that the template's example document answers to, and
 // the example itself, cut the way each stage leaves it.
+import { contextMap } from './context-map.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -331,6 +332,6 @@ export async function throughRequirements(flow, request = '게시글 삭제 기�
   const requirements = specPath('requirements.md');
   const analysis = specPath('stakeholder-analysis.md');
   await runStage('discover', { files: { [analysis]: stakeholderAnalysisDocument(request), [requirements]: draft('discover') }, artifacts: [{ path: analysis, kind: 'stakeholder_analysis' }, { path: requirements, kind: 'requirements' }] });
-  await runStage('requirements', { files: { [requirements]: fixedRequirements() }, artifacts: [{ path: requirements, kind: 'requirements' }] });
+  await runStage('requirements', { files: { [requirements]: fixedRequirements(), 'CONTEXT-MAP.md': contextMap(flow.planSetId, ['BIZ-01']) }, artifacts: [{ path: requirements, kind: 'requirements' }] });
   return { requirements, approval: await flow.approveRequirements() };
 }

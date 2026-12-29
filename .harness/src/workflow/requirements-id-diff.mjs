@@ -5,7 +5,8 @@ import { sessionOutputPath } from './session-output.mjs';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { findExecutionInput } from './execution-input.mjs';
 import { mergedStageId } from './worktree-stages.mjs';
-import { joinRequirements, withoutHistory } from './requirements-review.mjs';
+import { joinRequirements } from './requirements-review.mjs';
+import { bareRequirements } from './strategic-map.mjs';
 
 // The runner, not the requirements model, records which requirement ids a requirements-fix completion removed, changed or added.
 // Structural only: an item is a list line or heading that starts with an id, through the next item or heading.
@@ -104,16 +105,16 @@ const recordPath = (root, planSetId) => sessionOutputPath(root, `runtime/tactica
 const isMap = (value) => value && typeof value === 'object' && !Array.isArray(value) && Object.values(value).every((item) => typeof item === 'string');
 
 // Called when requirements-fix completes. An unchanged completion keeps the earlier record, so its diff is not lost before downstream stages read it.
-// `previous` is the committed document: when the earlier record is of exactly that text and only it still had a change history, the
-// earlier digests are taken without it, so dropping the history changes no id.
+// `previous` is the committed document: when the earlier record is of exactly that text and only it still held what a requirements run moves
+// out (change history, strategic design sections), the earlier digests are taken without it, so moving it changes no id.
 export async function recordRequirementIds({ root, planSetId, text, fileText = text, previous = null }) {
   if (text === null || text === undefined) return;
   const current = requirementIdDigests(String(text));
   const path = recordPath(root, planSetId);
   let prior = null;
   try { const parsed = JSON.parse(await readFile(path, 'utf8')); if (isMap(parsed?.current)) prior = parsed; } catch { /* no usable record: no diff */ }
-  const bare = previous?.fileText ? withoutHistory(previous.fileText) : null;
-  if (prior && bare !== null && bare !== previous.fileText && withoutHistory(fileText) === fileText && prior.current_sha256 === digest(previous.fileText)) prior.current = requirementIdDigests(joinRequirements(bare, previous.review));
+  const bare = previous?.fileText ? bareRequirements(previous.fileText) : null;
+  if (prior && bare !== null && bare !== previous.fileText && bareRequirements(fileText) === fileText && prior.current_sha256 === digest(previous.fileText)) prior.current = requirementIdDigests(joinRequirements(bare, previous.review));
   // The file hashes (same sha256 of the text as the review's contract hashes) let a reader prove the diff spans exactly its two versions.
   const current_sha256 = digest(String(fileText));
   const sameIds = prior && JSON.stringify(prior.current) === JSON.stringify(current);

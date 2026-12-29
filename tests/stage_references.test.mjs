@@ -28,8 +28,7 @@ test('a section pattern that matches nothing keeps the whole file; omit drops se
 test('discover and domain-model prompts carry their always-needed references within the cap', () => {
   const events = referenceBlocks(repo, 'discover').join('\n');
   assert.match(events, /<reference path="\.harness\/internal-skills\/requirements-fix\/references\/template\.md">/);
-  assert.match(events, /이벤트 흐름/);
-  assert.match(events, /## 4\. 서브도메인 간 이벤트/);
+  assert.match(events, /\| 요구사항 \| SD \| 이름 \| 업무 범위 \| 포함 업무 \|/, 'the subdomain rows it writes in CONTEXT-MAP.md');
   assert.match(events, /## 5\. hotspot/);
   assert.match(events, /<reference path="\.harness\/internal-skills\/event-storming\/references\/diagrams\.md">/);
   assert.doesNotMatch(events, /## 6\. 공통/, 'only the sections the stage fills');

@@ -9,7 +9,9 @@ import { checkRequirementsDocument } from '../src/workflow/requirements-document
 import { checkStakeholderAnalysis } from '../src/workflow/stakeholder-analysis-gate.mjs';
 import { findExecutionInput } from '../src/workflow/execution-input.mjs';
 import { withFix } from '../src/workflow/gate-error.mjs';
-import { checkWorkspaceTacticalDesign, FINAL_TACTICAL_STAGE } from '../src/workflow/domain-model-gate.mjs';
+import { checkWorkspaceTacticalDesign, FINAL_TACTICAL_STAGE, stakeholderAnalysisSkipped } from '../src/workflow/domain-model-gate.mjs';
+import { workspaceStrategyErrors } from '../src/workflow/strategic-map.mjs';
+import { bizItems } from '../src/workflow/requirements-json.mjs';
 import { WORKTREE_STAGE, TACTICAL_DESIGN_PARTS, stagePartsOf } from '../src/workflow/worktree-stages.mjs';
 import { recordSectionCheck } from '../src/workflow/section-check-record.mjs';
 import { cliContext } from '../src/workflow/cli-context.mjs';
@@ -41,6 +43,10 @@ export async function sectionErrors({ root, section, planSetId, request = null, 
     if (requirements === null) { errors.push({ code: 'DOCUMENT_MISSING', why: 'requirements.md is missing', fix: `Write docs/specs/${planSetId}/requirements.md` }); continue; }
     const verdict = checkRequirementsDocument({ requirements, stage: part, complete: true, analysis });
     errors.push(...verdict.errors.map((error) => withFix(error, { document: 'requirements.md' })));
+    if (part === WORKTREE_STAGE.BOUNDED_CONTEXT && !stakeholderAnalysisSkipped(analysis ?? '')) {
+      const markdown = await document('requirements.md');
+      errors.push(...workspaceStrategyErrors({ root, planSetId, requirements: markdown, business: bizItems(null, null, { markdown }).map((item) => item.id), draftRoot }).map((error) => withFix(error, { document: error.path })));
+    }
   }
   return errors.map(({ code, why, fix, owner_stage }) => ({ code, why, fix, ...(owner_stage ? { owner_stage } : {}) }));
 }

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { answersFingerprint, changedBizIds, evaluateRequirementsDocumentGate, recordApprovedRequirementsDefaults, requirementsDefaults, requirementsFingerprints } from '../.harness/src/workflow/requirements-document-gate.mjs';
 import { compactFinished } from '../.harness/src/workflow/stage-cli.mjs';
+import { writeContextMap } from './support/context-map.mjs';
 
 const ITEMS = ['입력·출처', '결과', '대상 판정', '대상 없음', '실패', '중복·재실행', '권한·공개', '보존·되돌림'];
 const OPEN = '대상 없음';
@@ -33,6 +34,7 @@ const AFP = answersFingerprint(new Map([['rf-1:1', '확정된 거래만 센다']
 
 async function setup(t) {
   const root = await mkdtemp(join(tmpdir(), 'verify-defaults-'));
+  writeContextMap(root, 'settle');
   t.after(() => rm(root, { recursive: true, force: true }));
   const plan = 'settle';
   const write = async (path, text) => { await mkdir(join(root, path, '..'), { recursive: true }); await writeFile(join(root, path), text); };

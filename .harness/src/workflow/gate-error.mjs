@@ -36,6 +36,9 @@ export const GATE_ERROR_CODES = Object.freeze({
   ...codes(null, ['UNOWNED_STAGE_DOCUMENT', 'WRITE_JSON_INVALID', 'WRITE_TABLE_COLUMNS_MISSING']),
   // requirements.json schema and passes guard (ADR-016 D5)
   ...codes('requirements.json', ['REQUIREMENTS_JSON_INVALID', 'REQUIREMENTS_PASSES_FORBIDDEN', 'REQUIREMENTS_ITEM_REMOVED', 'REQUIREMENTS_FIELD_LOCKED']),
+  // strategic-map: what leaves requirements.md must be in its own document (the diagram error carries its own path)
+  BIZ_CONTEXT_MISSING: Object.freeze({ document: MAP }),
+  EVENTS_NOT_IN_DIAGRAM: Object.freeze({ document: null }),
   // tickets.json schema (ADR-016 D14)
   ...codes('tickets.json', ['TICKETS_JSON_INVALID', 'TICKETS_DEPENDENCY_UNKNOWN', 'TICKETS_DEPENDENCY_CYCLE', 'TICKETS_BIZ_UNKNOWN', 'TICKETS_BIZ_UNCOVERED']),
   ...codes('requirements.md', ['REQUIREMENTS_MD_STALE']),
