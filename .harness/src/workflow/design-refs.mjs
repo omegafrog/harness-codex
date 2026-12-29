@@ -2,11 +2,12 @@
 // references and resolves them against the current tactical-design.md and data.md. It reads table cells and ids only.
 //
 // One reference per bullet line (backticks and a trailing ` — note` are ignored):
-//   - AS-14                 rows keyed by that Application Service id (first cell `AS-14` or `AS-14 <name>`)
-//   - 인터페이스 SearchPort   rows whose `인터페이스` column is that name
+//   - AS-14                 rows keyed by that Application Service id (first cell `AS-14` or `AS-14 <name>`), and data architecture decisions of data.md whose `대상` cites it
+//   - 인터페이스 SearchPort   rows whose `인터페이스` column is that name, and stored states of data.md whose `저장 인터페이스` lists it
 //   - 규칙 INV-35            rows of `규칙 책임` tables that cite that id
 //   - 경계 <BC name>         context-boundary rows (a table under a `경계`/`의존 방향` heading, or a bullet there) naming that counterpart
 import { cellsOf, compact, isSeparator, tableBlocks, withoutFences } from './plan-set-structure.mjs';
+import { dataDecisions, decisionLines } from './data-decisions.mjs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -81,6 +82,8 @@ function matchRows(ref, { tables, bullets }) {
     for (const table of tables) {
       const at = table.headers.indexOf('인터페이스');
       if (at >= 0) push(table, table.rows.filter((row) => compact(row.cells[at] ?? '').toLowerCase() === name));
+      const stored = table.headers.indexOf('저장인터페이스');
+      if (stored >= 0) push(table, table.rows.filter((row) => String(row.cells[stored] ?? '').split(/[,、]/).some((cell) => compact(cell.replace(/[(（].*$/, '')).toLowerCase() === name)));
     }
   } else if (rule) {
     for (const table of tables.filter((item) => /규칙\s*책임/.test(item.heading))) push(table, table.rows.filter((row) => row.cells.some((cell) => tokenIn(cell, rule[1]))));
@@ -97,10 +100,17 @@ function matchRows(ref, { tables, bullets }) {
 // Pure: { resolved: [{ ref, source, heading, header_row, rows }], unresolved: [ref] }.
 export function resolveDesignRefs({ refs, design = '', data = '' }) {
   const documents = [sections(design, 'tactical-design.md'), sections(data, 'data.md')];
-  const resolved = [], unresolved = [];
+  const resolved = [], unresolved = [], given = new Set();
+  const decisions = dataDecisions(data);
   for (const ref of refs) {
     const found = documents.flatMap((document) => matchRows(ref, document));
-    if (found.length) resolved.push(...found); else unresolved.push(ref);
+    if (found.length) resolved.push(...found); else { unresolved.push(ref); continue; }
+    // A decision shared by several services of one ticket is given once.
+    for (const decision of AS_REF.test(ref) ? decisions : []) {
+      if (given.has(decision.name) || !tokenIn(decision.fields['대상'] ?? '', ref)) continue;
+      given.add(decision.name);
+      resolved.push({ ref, source: 'data.md', heading: `데이터 아키텍처 § ${decision.name}`, header_row: '', rows: decisionLines(decision) });
+    }
   }
   return { resolved, unresolved };
 }

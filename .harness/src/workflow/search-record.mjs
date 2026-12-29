@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { subagentSearches, subagentWebText } from './subagent-transcript.mjs';
 
 export const MAX_SEARCH_SEND_BACKS = 1;
-// Sections whose writer may edit technology.md. The other writers can run beside it and would see its terms as their own.
-const TECHNOLOGY_WRITERS = ['tactical-technology', 'update', 'fix'];
+// Writers of technology.md and data.md, the documents whose reasons quote web pages. They run one after another; the claims a document held at the start are not theirs.
+const QUOTING_WRITERS = ['tactical-technology', 'tactical-data', 'update', 'fix'];
 const QUOTED = /"([^"\n]+)"|“([^”\n]+)”/g;
 const words = (value) => String(value).normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
 
@@ -41,16 +41,18 @@ export function unsearchedTerms(terms, queries) {
 }
 
 export function technologyClaims({ root, planSetId, draftRoot }) {
-  const path = `docs/implementation/${planSetId}/technology.md`;
-  const file = [draftRoot && join(draftRoot, path), join(root, path)].find((candidate) => candidate && existsSync(candidate));
-  const text = file ? readFileSync(file, 'utf8') : '';
+  const text = ['technology.md', 'data.md'].map((name) => {
+    const path = `docs/implementation/${planSetId}/${name}`;
+    const file = [draftRoot && join(draftRoot, path), join(root, path)].find((candidate) => candidate && existsSync(candidate));
+    return file ? readFileSync(file, 'utf8') : '';
+  }).join('\n');
   return { terms: statedSearchTerms(text), quotes: statedQuotes(text) };
 }
 
 // -> null (nothing to judge) | { terms, quotes, searched }: what the record does not hold. known: the claims the document already had
 // when this writer started.
 export function searchRecordCheck({ section, claims, known, transcriptPath }) {
-  if (!TECHNOLOGY_WRITERS.includes(section) || !known) return null;
+  if (!QUOTING_WRITERS.includes(section) || !known) return null;
   const terms = claims.terms.filter((term) => !known.terms.includes(term));
   const quotes = claims.quotes.filter((quote) => !known.quotes.includes(quote));
   if (!terms.length && !quotes.length) return null;
@@ -61,8 +63,8 @@ export function searchRecordCheck({ section, claims, known, transcriptPath }) {
 export function searchSendBack({ terms, quotes, searched }) {
   const list = (items) => items.map((item) => `- "${item}"`).join('\n');
   return [
-    'Harness compared technology.md with your own web record.',
-    quotes.length && `These quotes under 근거 are not in any text your web tool returned:\n${list(quotes)}\nOpen each source by itself, go to the section (find in page or line position) until its text is shown, and copy one original sentence that supports 채우는 방법. If the page does not say it, correct 채우는 방법 or use a source that does. Opening many pages in one call returns only their first lines.`,
+    'Harness compared the document you wrote with your own web record.',
+    quotes.length && `These quotes under 근거 are not in any text your web tool returned:\n${list(quotes)}\nOpen each source by itself, go to the section (find in page or line position) until its text is shown, and copy one original sentence that supports what you state (채우는 방법, 방식, 보장과 한계). If the page does not say it, correct the statement or use a source that does. Opening many pages in one call returns only their first lines.`,
     terms.length && `These search terms are not in your search record:\n${list(terms)}\n${searched.length ? `Your real searches:\n${list(searched.slice(-40))}` : 'Your record holds no web search.'}\nFor each term, either search it now and update the entry with what you find, or replace it with the search you really ran for that entry. Do not keep "공개 수치: 없음" for a product whose figures you never searched.`,
     'Then send your final JSON reply again.',
   ].filter(Boolean).join('\n');

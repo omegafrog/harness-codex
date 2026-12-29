@@ -117,3 +117,12 @@ test('a writer that quotes a page it never read is sent back; the quotes the doc
   assert.doesNotMatch(sent.reason, /An old sentence|filtered after|search terms are not/);
   assert.deepEqual(records().find((e) => e.event === 'SearchTermsSentBack').quotes, ['It is always fast']);
 });
+
+test('a data.md writer is judged on its quotes the same way', (t) => {
+  const { put, root, fire, stop } = setup(t);
+  fire('SubagentStart');
+  put(join(root, 'docs/implementation/p1/data.md'), '## 데이터 아키텍처\n\n### 문제: 방식\n\n- 근거: [a](https://a.example) — "It is always fast"\n');
+  const sent = stop(codexPage(PAGE), 'tactical-data');
+  assert.equal(sent.decision, 'block');
+  assert.match(sent.reason, /- "It is always fast"/);
+});

@@ -10,11 +10,12 @@
 //   tactical-design.md declares; any BIZ/INV/EX/AC it cites exists in requirements.md;
 // - data.md (rows with a `저장 상태` column) and ui.md (or a legacy ui-handoff.md; rows with a `화면` column): the `근거` column cites an existing
 //   `AS-xx` or requirement ID;
-// - data.md names, for each outbound interface of a context component design, the stored or external data it reaches.
+// - data.md: an interface named beside a stored state is declared by the design, and every data architecture decision has a reason, a guarantee, a source and alternatives.
 // - every BIZ that an external system does not own alone has an `AS-xx` use case, and, when the BIZ has a user actor and the
 //   plan set declares endpoints or screens, at least one endpoint or screen that cites it or one of its use cases.
 // A missing UI/API/storage table means the surface is not applicable. Contextual judgement belongs to the stage GUIDEs.
 import { readFile } from 'node:fs/promises';
+import { dataDecisions } from './data-decisions.mjs';
 import { join } from 'node:path';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { checkContextDelivery, readContextMap } from './domain-model-gate.mjs';
@@ -35,10 +36,6 @@ const PLACEHOLDER = /(?<![\w-])(?:TBD|TODO)(?![\w-])|(?:[:|]\s*)unknown(?![\w"'-
 const AS_ID = /\bAS-\d+\b/g;
 const USER_ACTOR = /사용자|이용자|회원|고객|방문자|작성자|관리자/;
 const BIZ_ID = /\bBIZ-\d+\b/g;
-// data.md says which stored or external data each interface reaches. The port contract and transactions live only in tactical-design.md, the technology in
-// technology.md, classes and paths in the code. Older columns (시그니처, 구현체, 기술·구현 선언, 트랜잭션 공유 …) are ignored when present.
-const BINDING_FIELDS = ['데이터 매핑'];
-const NOT_APPLICABLE = /^해당 없음\s*[—–-]\s*\S/;
 const UNDECIDED = /^(?:미정|미확정|해당 없음|TBD|TODO|unknown|pending|n\/a)(?:[\s:—–-]|$)/i;
 // A published figure has a number, or the entry says why there is none.
 const PUBLISHED = /공개 수치\s*[:：]\s*(?:(?:해당 )?없음\s*[—–-]\s*\S|(?:(?!안 쓴 이유|기대 이득).)*\d)/;
@@ -129,54 +126,26 @@ function checkTechnology(technology, required, fail, note) {
 
 // A key ignores backticks, parenthetical glosses (`SearchPort (검색)`), spaces and case, on the design side and the data.md side alike.
 const normalKey = (value) => String(value ?? '').replaceAll('`', '').replace(/[(（][^)）]*[)）]/g, '').replace(/\s+/g, '').toLowerCase();
-const bindingKey = (context, port) => JSON.stringify([normalKey(context), normalKey(port)]);
-
-function checkBindings(contexts, data, fail, note) {
-  const report = (code, message, id) => fail(code, message, WORKTREE_STAGE.TACTICAL_DATA, id);
-  const key = bindingKey;
-  const label = (context, port) => `${clean(context)} / ${clean(port)}`;
-  const ports = new Map();
-  for (const { id, interfaces } of contexts) for (const row of interfaces) {
-    const k = key(id, row['인터페이스']);
-    if (ports.has(k)) ports.get(k).ambiguous = true;
-    else ports.set(k, { row, label: label(id, row['인터페이스']), ambiguous: false });
+// Stored data is reached through interfaces of the design, and every decision of `## 데이터 아키텍처` says what it is for, how it works and what else was
+// possible. Documents written before the column or the section existed still pass.
+const DECISION_FIELDS = ['대상', '필요한 이유', '방식', '보장과 한계', '근거', '대안'];
+function checkData(contexts, data, fail) {
+  const report = (message, id) => fail('DATA_DECISION_INCOMPLETE', message, WORKTREE_STAGE.TACTICAL_DATA, id);
+  const declared = new Set((contexts ?? []).flatMap(({ interfaces }) => interfaces.map((row) => normalKey(row['인터페이스']))));
+  for (const row of contexts ? rowsOf(data || '', '저장 상태', '저장 인터페이스') : []) {
+    const cell = clean(row['저장 인터페이스']);
+    const id = clean(row['저장 상태']);
+    if (/^(?:해당 )?없음/.test(cell)) { if (!cell.replace(/^(?:해당 )?없음[\s—–:,.-]*/, '')) report('저장 인터페이스 must name an interface of tactical-design.md, or say `해당 없음 — <reason>`', id); continue; }
+    const names = cell.replace(/[(（][^)）]*[)）]/g, '').split(/[,、]/).map((name) => name.trim()).filter(Boolean);
+    if (!names.length || isBlank(cell)) report('저장 인터페이스 must name the interfaces of tactical-design.md that read or write this state', id);
+    for (const name of names) if (!isBlank(name) && !declared.has(normalKey(name))) fail('DATA_INTERFACE_UNDECLARED', `data.md names ${name}, which no interface table of tactical-design.md declares`, WORKTREE_STAGE.TACTICAL_DATA, id);
   }
-  const lines = outsideFences(data || '');
-  const start = lines.findIndex((line) => line.trim() === '## 인프라 바인딩');
-  const end = lines.findIndex((line, index) => index > start && /^#{1,2}[ \t]+/.test(line));
-  const section = start < 0 ? '' : lines.slice(start + 1, end < 0 ? undefined : end).join('\n');
-  const rows = rowsOf(section, '컨텍스트', '인터페이스');
-  if (!ports.size && !rows.length) {
-    if (!/해당 없음[ \t]*[—–:-]?[ \t]*\S/.test(section)) report('INFRASTRUCTURE_BINDING_MISSING', 'data.md must explain why no outbound interface applies under `## 인프라 바인딩`');
-    else if (!/^-[ \t]+판정:[ \t]*해당 없음[ \t]*[—–-][ \t]*\S/m.test(section)) note('INFRASTRUCTURE_BINDING_MISSING', 'the no-outbound-interface line is not written as `- 판정: 해당 없음 — <reason>`', 'data.md');
-    return;
-  }
-  const seen = new Set();
-  for (const row of rows) {
-    const id = key(row['컨텍스트'], row['인터페이스']);
-    const port = ports.get(id);
-    if (!port) {
-      report('INFRASTRUCTURE_BINDING_UNDECLARED', 'data.md binds an interface that the bounded context does not declare', label(row['컨텍스트'], row['인터페이스']));
-      continue;
-    }
-    if (seen.has(id)) {
-      report('INFRASTRUCTURE_BINDING_DUPLICATE', 'data.md specifies more than one binding for the interface', port.label);
-      continue;
-    }
-    seen.add(id);
-    const missing = BINDING_FIELDS.filter((field) => {
-      const value = clean(row[field]);
-      if (isBlank(value) || /^(?:미정|TBD|TODO)(?:\s|$|[—–-])/i.test(value)) return true;
-      if (/^(?:해당 )?없음(?:\s|$|[—–-])/.test(value)) {
-        if (!NOT_APPLICABLE.test(value)) note('INFRASTRUCTURE_BINDING_INCOMPLETE', `${field} of ${port.label} says 없음 without the form \`해당 없음 — <reason>\``, 'data.md');
-        return false;
-      }
-      return false;
-    });
-    if (missing.length) report('INFRASTRUCTURE_BINDING_INCOMPLETE', `data.md must settle ${missing.join(', ')} for this interface`, port.label);
-  }
-  for (const [id, port] of ports) {
-    if (!seen.has(id)) report('INFRASTRUCTURE_BINDING_MISSING', 'data.md must bind this interface under `## 인프라 바인딩`', port.label);
+  for (const { name, fields } of dataDecisions(data)) {
+    const missing = DECISION_FIELDS.filter((field) => isBlank(fields[field]) || UNDECIDED.test(fields[field]));
+    if (fields['대상'] && !/\bAS-\d+\b/.test(fields['대상'])) missing.push('대상 with the AS-xx it applies to');
+    if (fields['근거'] && !sourced(fields['근거'])) missing.push('근거 (the link to the section you read, and one sentence of its original text in double quotes; a project document needs only its link)');
+    if (fields['대안'] && !NOT_ANY.test(fields['대안']) && (!/안 쓴 이유\s*[:：]\s*[^\s-]/.test(fields['대안']) || !/\]\([^)\s]+\)|https?:/.test(fields['대안']))) missing.push('대안 (one bullet per other approach to the same problem, with the link you read, what it gains and 안 쓴 이유; or `- 대안: 없음 — <reason>`)');
+    if (missing.length) report(`data.md must state for this decision: ${missing.join('; ')}`, name);
   }
 }
 
@@ -239,7 +208,7 @@ export function checkDesignFreeze({ requirements, tacticalDesign, documents = {}
   }
   // 3. Cross-document links: endpoint callers are BIZ actors, screen fields appear in endpoint responses.
   checkTraceability(ctx, ['api-caller-actor', 'ui-response-fields']);
-  if (contexts) checkBindings(contexts, documents.data, fail, note);
+  checkData(contexts, documents.data, fail);
   recordFormatNotes(root, executionId, notes);
   const order = [WORKTREE_STAGE.TACTICAL_DESIGN, WORKTREE_STAGE.INTERFACE, WORKTREE_STAGE.TACTICAL_TECHNOLOGY, WORKTREE_STAGE.TACTICAL_UI, WORKTREE_STAGE.TACTICAL_API, WORKTREE_STAGE.TACTICAL_DATA];
   return { ok: errors.length === 0, errors: errors.sort((a, b) => order.indexOf(a.part ?? a.owner_stage) - order.indexOf(b.part ?? b.owner_stage)) };

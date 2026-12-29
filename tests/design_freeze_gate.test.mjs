@@ -114,21 +114,33 @@ const CONTEXT_DESIGN = `# 전술 설계
 |---|---|---|---|---|---|
 | Settlement | 외부 시스템 | BIZ-05 | settlementId | id: SettlementId | settle(input: Settlement) → Result |
 `;
+// The form before data architecture: one row per interface, wide or narrow. It still passes and is converted by the next interface run.
 const DATA_WITH_BINDING = `${DATA}
 ## 인프라 바인딩
 
-| 컨텍스트 | 인터페이스 | 시그니처 | 소유 위치 | 사용 메서드 | 실패 계약 | 인터페이스 경로 | 구현체 | 구현체 경로 | 기술·구현 선언 | 조립 위치 | 데이터 매핑 | 트랜잭션 공유 |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| auth | ${PORT} | src/auth/domain/user-repository.ts | SqlUserRepository | src/auth/infra/sql-user-repository.ts | PostgreSQL INSERT users | src/server.ts의 wireAuth | User.email → users.email, 오류를 호출 실패로 변환 | AS-02의 T1 DbClient 공유 |
+| 컨텍스트 | 인터페이스 | 구현체 | 데이터 매핑 | 트랜잭션 공유 |
+|---|---|---|---|---|
+| auth | UserRepository | SqlUserRepository | User.email → users.email | AS-02의 T1 DbClient 공유 |
 `;
-// Storage and mapping only: the port contract stays in tactical-design.md.
-const DATA_STORAGE_ONLY = `${DATA}
-## 인프라 바인딩
+const DECISION = `### 같은 이메일의 동시 가입을 하나만 받기: 유일성 제약
 
-| 컨텍스트 | 인터페이스 | 데이터 매핑 |
-|---|---|---|
-| auth | ${PORT.split(' | ')[0]} | 가입 사용자 |
+- 대상: 가입 사용자 (AS-02)
+- 필요한 이유: 두 요청이 동시에 확인을 통과하면 사용자가 둘 생긴다(INV-03)
+- 방식: 저장소의 유일성 제약이 두 번째 저장을 거절한다
+- 보장과 한계: 한 저장소 안에서만 보장한다
+- 근거: [Unique constraints](https://example.test/unique) — "ensure that the data contained in a column is unique"
+- 대안:
+  - [직렬화 격리](https://example.test/serializable): 규칙을 넓게 지킨다. 안 쓴 이유: 재시도가 필요한데 한 값의 유일성에는 필요 없다
 `;
+const DATA_ARCHITECTURE = `## 저장 상태
+
+| 소유 컨텍스트 | 저장 상태 | 저장 인터페이스 | 근거 |
+|---|---|---|---|
+| auth | 가입 사용자 | UserRepository | AS-02, INV-03 |
+
+## 데이터 아키텍처
+
+${DECISION}`;
 const check = (documents) => checkDesignFreeze({ requirements: REQUIREMENTS, tacticalDesign: DESIGN, documents });
 const found = (verdict) => verdict.errors.map((error) => [error.code, error.id, error.owner_stage]);
 
@@ -155,29 +167,20 @@ test('freeze requires concrete applicable stack decisions and a reason for omitt
   assert.deepEqual(found(components), ['transactions', 'outbound'].map((area) => ['TECHNOLOGY_COVERAGE_INCOMPLETE', area, 'interface']));
 });
 
-test('context component design freezes with bindings for its actual outbound interfaces', () => {
-  const checkComponents = (data, tacticalDesign = CONTEXT_DESIGN) => checkDesignFreeze({ requirements: REQUIREMENTS, tacticalDesign, documents: { api: API(GOOD_ROWS), data } });
-  const bindingId = 'auth / UserRepository';
-  assert.deepEqual(checkComponents(DATA_WITH_BINDING), { ok: true, errors: [] });
-  assert.deepEqual(found(checkComponents(DATA)), [['INFRASTRUCTURE_BINDING_MISSING', bindingId, 'interface']]);
-  // Storage-only columns pass; the legacy wide table (DATA_WITH_BINDING) still passes with its extra columns ignored.
-  assert.deepEqual(checkComponents(DATA_STORAGE_ONLY), { ok: true, errors: [] });
-  const incomplete = checkComponents(DATA_STORAGE_ONLY.replace('| 가입 사용자 |', '| 미정 |'));
-  assert.deepEqual(found(incomplete), [['INFRASTRUCTURE_BINDING_INCOMPLETE', bindingId, 'interface']]);
-  assert.match(incomplete.errors[0].message, /데이터 매핑/);
-  assert.deepEqual(checkComponents(DATA_WITH_BINDING.replace('src/server.ts의 wireAuth', '미정')), { ok: true, errors: [] });
-  assert.deepEqual(found(checkComponents(DATA_STORAGE_ONLY.replace('| auth | UserRepository |', '| auth | OtherPort |'))), [['INFRASTRUCTURE_BINDING_UNDECLARED', 'auth / OtherPort', 'interface'], ['INFRASTRUCTURE_BINDING_MISSING', bindingId, 'interface']]);
-  // Path shape, contract-field wording and signature differences are format notes, never refusals.
-  // A gloss, backticks and spacing in the binding key still name the declared port.
-  assert.deepEqual(checkComponents(DATA_WITH_BINDING.replace('| UserRepository |', '| `User Repository` (저장소) |')), { ok: true, errors: [] });
-  const duplicate = DATA_WITH_BINDING.trim().split('\n').at(-1);
-  assert.deepEqual(found(checkComponents(`${DATA_WITH_BINDING}${duplicate}\n`)), [['INFRASTRUCTURE_BINDING_DUPLICATE', bindingId, 'interface']]);
-  assert.deepEqual(found(checkComponents(`${DATA_WITH_BINDING}${duplicate.replace('UserRepository', 'NewPort')}\n`)), [['INFRASTRUCTURE_BINDING_UNDECLARED', 'auth / NewPort', 'interface']]);
-  const noPort = CONTEXT_DESIGN.replace(/^\| UserRepository .*\n/m, '').replace('UserRepository.save(user) | T1: User — 저장 직전에 시작 | UserRepository', '입력을 검증한다 | 없음 — 조회만 수행 | 없음 — 외부 호출 없음');
-  assert.deepEqual(checkComponents('## 인프라 바인딩\n\n- 판정: 해당 없음 — 외부 호출 없이 계산한다.\n', noPort), { ok: true, errors: [] });
-  assert.deepEqual(checkComponents('## 인프라 바인딩\n\n- 바인딩 없음: 해당 없음, 외부 호출 없이 계산한다.\n', noPort), { ok: true, errors: [] });
-  assert.deepEqual(found(checkComponents('', noPort)), [['INFRASTRUCTURE_BINDING_MISSING', undefined, 'interface']]);
-  assert.deepEqual(found(checkComponents('\x60\x60\x60md\n## 인프라 바인딩\n\n- 판정: 해당 없음 — 예시\n\x60\x60\x60\n', noPort)), [['INFRASTRUCTURE_BINDING_MISSING', undefined, 'interface']]);
+test('data.md names declared interfaces beside stored states and gives every data architecture decision a reason, a guarantee, a source and alternatives', () => {
+  const checkData = (data) => checkDesignFreeze({ requirements: REQUIREMENTS, tacticalDesign: CONTEXT_DESIGN, documents: { api: API(GOOD_ROWS), data } });
+  const ok = { ok: true, errors: [] };
+  for (const data of [DATA_ARCHITECTURE, DATA, DATA_WITH_BINDING, '## 데이터 아키텍처\n\n- 해당 없음 — 한 트랜잭션으로 충분하다\n']) assert.deepEqual(checkData(data), ok);
+  assert.deepEqual(checkData(DATA_ARCHITECTURE.replace('| UserRepository |', '| `User Repository` (저장소, 읽기) |')), ok, 'a gloss, backticks and spacing still name the declared interface');
+  assert.deepEqual(checkData(DATA_ARCHITECTURE.replace('| UserRepository |', '| 해당 없음, 파일로만 보관한다 |')), ok);
+  assert.deepEqual(found(checkData(DATA_ARCHITECTURE.replace('| UserRepository |', '| UserRepository, OtherPort |'))), [['DATA_INTERFACE_UNDECLARED', '가입 사용자', 'interface']]);
+  assert.deepEqual(found(checkData(DATA_ARCHITECTURE.replace('| UserRepository |', '| - |'))), [['DATA_DECISION_INCOMPLETE', '가입 사용자', 'interface']]);
+  const name = '같은 이메일의 동시 가입을 하나만 받기: 유일성 제약';
+  for (const [from, to, message] of [[/^- 필요한 이유.*\n/m, '', /필요한 이유/], [/^- 보장과 한계.*$/m, '- 보장과 한계: 미정', /보장과 한계/], ['(AS-02)\n- 필', '\n- 필', /AS-xx/], [/ — "ensure.*$/m, '', /double quotes/], ['안 쓴 이유:', '참고:', /안 쓴 이유/], ['](https://example.test/serializable)', ']', /대안/]]) {
+    const verdict = checkData(DATA_ARCHITECTURE.replace(from, to));
+    assert.deepEqual(found(verdict), [['DATA_DECISION_INCOMPLETE', name, 'interface']]);
+    assert.match(verdict.errors[0].message, message);
+  }
 });
 
 test('an endpoint that no use case serves is UNTRACED_ITEM owned by tactical-api', () => {
@@ -382,9 +385,9 @@ test('failed ticket execution can revise interface when its reviewed design is s
   const verdict = JSON.parse(rejected.stdout);
   assert.equal(verdict.gate, 'design_freeze_check');
   assert.equal(verdict.stage, 'interface');
-  assert.deepEqual(found(verdict).sort(), [['INFRASTRUCTURE_BINDING_MISSING', 'auth / UserRepository', 'interface'], ['UNTRACED_ITEM', 'POST /auth/logout', 'interface']]);
+  assert.deepEqual(found(verdict).sort(), [['UNTRACED_ITEM', 'POST /auth/logout', 'interface']]);
   assert.equal((await state()).stages['interface'].status, 'running', 'nothing was recorded');
-  await submitStage(binding, { files: { [technology]: TECHNOLOGY, [api]: API(GOOD_ROWS), [`${impl}/data.md`]: DATA_WITH_BINDING }, summary: '인프라 바인딩 확정' });
+  await submitStage(binding, { files: { [technology]: TECHNOLOGY, [api]: API(GOOD_ROWS), [`${impl}/data.md`]: DATA_ARCHITECTURE }, summary: '데이터 아키텍처 확정' });
   const unreviewed = finishStage(binding);
   assert.equal(JSON.parse(unreviewed.stdout).gate, 'tactical_contract_review', 'a complete-looking contract still requires independent review');
   const reviewers = new Map();
@@ -509,9 +512,9 @@ test('installed consumer: interface must complete a binding, and to-ticket only 
   const verdict = JSON.parse(rejected.stdout);
   assert.equal(verdict.gate, 'design_freeze_check');
   assert.equal(verdict.stage, 'interface');
-  assert.deepEqual(found(verdict).sort(), [['INFRASTRUCTURE_BINDING_MISSING', 'auth / UserRepository', 'interface'], ['UNTRACED_ITEM', 'POST /auth/logout', 'interface']]);
+  assert.deepEqual(found(verdict).sort(), [['UNTRACED_ITEM', 'POST /auth/logout', 'interface']]);
   assert.equal((await state()).stages['interface'].status, 'running', 'nothing was recorded');
-  await submitStage(binding, { files: { [technology]: TECHNOLOGY, [api]: API(GOOD_ROWS), [`${impl}/data.md`]: DATA_WITH_BINDING }, summary: '인프라 바인딩 확정' });
+  await submitStage(binding, { files: { [technology]: TECHNOLOGY, [api]: API(GOOD_ROWS), [`${impl}/data.md`]: DATA_ARCHITECTURE }, summary: '데이터 아키텍처 확정' });
   const unreviewed = finishStage(binding);
   assert.equal(JSON.parse(unreviewed.stdout).gate, 'tactical_contract_review', 'a complete-looking contract still requires independent review');
   const reviewers = new Map();

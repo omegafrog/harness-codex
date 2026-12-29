@@ -73,8 +73,8 @@ export function interfaceSectionAssignment({ planSetId, input, events = [], exec
 
 // technology.md used to have one row per Application Service, which collected processing logic. The next writer that owns the document converts it once.
 export const OLD_TECHNOLOGY = /^## (?:구성요소별 결정|선택·비교)[ \t]*$/m;
-// data.md used to carry classes, wiring, transactions and value paths that tactical-design.md and the code own.
-export const OLD_DATA = /^## (?:조립·migration|데이터 전달 계약)[ \t]*$/m;
+// data.md used to carry classes, wiring, one row per interface and value paths that tactical-design.md and the code own.
+export const OLD_DATA = /^## (?:인프라 바인딩|조립·migration|데이터 전달 계약)[ \t]*$/m;
 function hasOldForm(root, sections, section, pattern) {
   const { document, draft } = sections.find((s) => s.section === section);
   const file = [draft, root && join(root, document)].find((path) => path && existsSync(path));
@@ -121,7 +121,7 @@ export function interfaceSectionAssignmentText(a) {
     'If your prompt names section "update": make the whole change in all of these documents in one pass. This replaces the one-section rule. Read the feedback and the delta file it names, take the open findings from <interface-fix-assignment>, find the rows they concern with `rg` and edit only those. Read a section GUIDE only when you add a row to its document. Reply with section "update" and `document` naming the edited paths.',
     ...(a.freeze_command ? [`Sections tactical-data, update and fix end with the design-freeze check, which only judges and edits nothing: \`${a.freeze_command}\`. Finish only when it prints ok: true, or report what an earlier stage owns.`] : []),
     ...(a.old_technology ? ['technology.md still has its old form. If your section is tactical-technology or update, convert it once: replace `## 선택·비교` and `## 구성요소별 결정` with the `## 사용 기술` section of the tactical-technology template, one heading with bullets per technology. Search the web for real alternatives as its GUIDE says; do not copy the old candidates. Leave out call order, classes, methods, transaction and failure handling. If such text decides a business result that tactical-design.md does not state, report it as a tactical-design finding instead of dropping it silently.'] : []),
-    ...(a.old_data ? ['data.md still has its old form. If your section is tactical-data or update, convert it once to the tactical-data template: shorten `## 저장 상태` to names, keep only `컨텍스트 | 인터페이스 | 데이터 매핑` in `## 인프라 바인딩`, write `## 보존·일관성 제약` from requirements.md (the old document may lack rules), and delete `## 조립·migration` and `## 데이터 전달 계약`. Write the new document whole instead of editing row by row. If deleted text decides a business result, failure outcome or transaction boundary that tactical-design.md does not state, report it as a tactical-design finding instead of dropping it silently.'] : []),
+    ...(a.old_data ? ['data.md still has its old form. If your section is tactical-data or update, convert it once to the tactical-data template: shorten `## 저장 상태` to names and add its `저장 인터페이스` column, collect the data architecture decisions the old text and tactical-design.md hold (locks, isolation, outbox, delivery guarantee, read copies, compensation, recovery) into `## 데이터 아키텍처` with reasons and alternatives as the GUIDE says, write `## 보존·일관성 제약` from requirements.md (the old document may lack rules), and delete `## 인프라 바인딩`, `## 조립·migration` and `## 데이터 전달 계약`. Write the new document whole instead of editing row by row. If deleted text decides a business result, failure outcome or transaction boundary that tactical-design.md does not state, report it as a tactical-design finding instead of dropping it silently.'] : []),
     `Stage feedback and change note/delta: ${a.feedback_path || 'none'}`,
     `Upstream input refs: ${a.input_refs ? JSON.stringify(a.input_refs).slice(0, 1500) : 'none'}`,
     ...(a.large_documents ? [a.large_documents] : []),

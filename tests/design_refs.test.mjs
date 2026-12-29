@@ -95,3 +95,30 @@ test('references are read without their spelling and a missing AS line is added'
   assert.match(added, /- 규칙 inv-35 — note\n- AS-4\n\n## 완료 기준/);
   assert.equal(addMissingReferences(body, ['AS-3']), null);
 });
+
+test('resolve: a stored state is found by its interface, and a decision reaches every service it applies to, once per ticket', () => {
+  const stored = `## 저장 상태
+
+| 소유 컨텍스트 | 저장 상태 | 저장 인터페이스 | 근거 |
+|---|---|---|---|
+| 커뮤니티 | 게시글 | PostRepository (저장), PostQueryPort | AS-01 |
+
+## 데이터 아키텍처
+
+### 동시 수정 충돌: 낙관적 잠금
+
+- 대상: 게시글 (AS-01, AS-02)
+- 필요한 이유: 나중 저장이 앞 수정을 지운다
+- 방식: 버전이 다르면 저장을 거절한다
+- 보장과 한계: 재시도는 호출자가 한다
+- 근거: [문서](https://example.test) — "a long enough quote"
+- 대안: 없음 — 예시
+`;
+  const { resolved } = resolveDesignRefs({ refs: ['AS-01', '인터페이스 PostRepository', 'AS-99'], design, data: stored });
+  assert.equal(resolved.filter((item) => item.source === 'data.md' && item.ref === '인터페이스 PostRepository').length, 1);
+  const decision = resolved.filter((item) => item.heading.includes('낙관적 잠금'));
+  assert.equal(decision.length, 1);
+  assert.match(decision[0].rows.join('\n'), /버전이 다르면[\s\S]*재시도는 호출자가/);
+  assert.doesNotMatch(decision[0].rows.join('\n'), /example\.test|대안/);
+  assert.equal(resolveDesignRefs({ refs: ['AS-99'], design, data: stored.replace('AS-02', 'AS-99') }).unresolved.length, 1, 'a decision alone does not make a service exist');
+});

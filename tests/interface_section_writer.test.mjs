@@ -66,9 +66,9 @@ test('a technology.md in the old per-component form is converted once by the wri
   writeFileSync(file, '# 구현 기술 결정\n\n## 사용 기술\n');
   assert.doesNotMatch(text(), /old form/);
   const data = join(root, 'docs/implementation/p1/data.md');
-  writeFileSync(data, '# 저장 상태와 인프라 바인딩\n\n## 데이터 전달 계약\n');
-  assert.match(text(), /data\.md still has its old form[\s\S]*보존·일관성 제약[\s\S]*tactical-design finding/);
+  writeFileSync(data, '# 저장 상태와 데이터 아키텍처\n\n## 인프라 바인딩\n');
+  assert.match(text(), /data\.md still has its old form[\s\S]*데이터 아키텍처[\s\S]*보존·일관성 제약[\s\S]*tactical-design finding/);
   assert.doesNotMatch(text(), /technology\.md still has its old form/);
-  writeFileSync(data, '# 저장 상태와 인프라 바인딩\n\n## 보존·일관성 제약\n');
+  writeFileSync(data, '# 저장 상태와 데이터 아키텍처\n\n## 보존·일관성 제약\n');
   assert.doesNotMatch(text(), /old form/);
 });
