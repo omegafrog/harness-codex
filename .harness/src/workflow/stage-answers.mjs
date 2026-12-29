@@ -55,6 +55,8 @@ export async function dropSettledAnswers({ root, state, stageId, executionId }) 
 const QUESTION = '`?[a-z][a-z-]*-(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|run-\\d+-[a-z0-9]{3,}):\\d+`?';
 const CITED = new RegExp(`(?:(?:answers\\.json|사용자 답변)[\\s\`]*)?${QUESTION}(?:\\s*,\\s*${QUESTION})*`, 'g');
 const REPEATED = new RegExp(`${USER_DECISION}(?:[\\s,;·]+${USER_DECISION})+`, 'g');
+// A row that also holds a proposal of the agent keeps it; only the words of the user leave.
+const REQUESTED = /사용자 수정 지시(?:\s*[:：]?\s*(?:“[^”]*”|"[^"]*")|\s*[:：]\s*[^.;|]*[^.;|\s])/g;
 const named = (text) => [...new Set(text.match(/\b(?:OPEN|CAND)-\d+\b/g) ?? [])].join(', ');
 export function settleUserSources(text) {
   if (typeof text !== 'string') return text;
@@ -63,7 +65,8 @@ export function settleUserSources(text) {
     if (/^#{1,2}[ \t]/.test(line)) records = /^##[ \t]+7\.[ \t]*출처 기록\s*$/.test(line);
     const row = records ? /^\|([^|]*)\|(.*)\|[ \t]*$/.exec(line) : null;
     if (row && /^[ \t]*[A-Z]+[-:]/.test(row[1]) && !row[2].includes(AGENT_SOURCE) && (USER_SOURCE.test(row[2]) || row[2].match(CITED))) return `|${row[1]}| ${USER_DECISION} | ${named(row[2]) || '-'} |`;
-    const settled = line.replace(CITED, USER_DECISION).replace(/`?answers\.json`?(?:\s*(?:`[^`]*`|<question_id>))?/g, USER_DECISION);
+    const asked = line.replace(REQUESTED, USER_DECISION);
+    const settled = (row ? asked.replaceAll('사용자 수정 지시', USER_DECISION) : asked).replace(CITED, USER_DECISION).replace(/`?answers\.json`?(?:\s*(?:`[^`]*`|<question_id>))?/g, USER_DECISION);
     return (/출처[ \t]*[:：]/.test(settled) && !/^\|/.test(settled) ? settled.replace(/사용자 수정 지시.*$/, USER_DECISION) : settled).replace(REPEATED, USER_DECISION);
   }).join('\n');
 }

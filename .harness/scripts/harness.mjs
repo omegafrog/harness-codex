@@ -15,8 +15,8 @@ import { PRE_SPEC_STAGES, canonicalStageId, TACTICAL_DESIGN_STAGES, TACTICAL_IMP
 import { addendumActive, addendumDue, addendumResumable, addendumRetriesLeft, addendumFeedback, readAddendum, countAddendumRetry, reopenForAddendum } from '../src/workflow/e2e-addendum.mjs';
 import { publicationDone, publishAfterApproval } from '../src/workflow/runner-publication.mjs';
 import { resolveCommandContext } from '../src/workflow/cli-context.mjs';
-import { recheckRequirementsBeforeApproval, requirementsChanges, requirementsDefaults, requirementsRecheckFeedback } from '../src/workflow/requirements-document-gate.mjs';
-import { carriedRequirementsApproval, codexTaskName, compactQuestions, continuesWithoutApproval } from '../src/workflow/stage-cli.mjs';
+import { recheckRequirementsBeforeApproval, requirementsDefaults, requirementsRecheckFeedback } from '../src/workflow/requirements-document-gate.mjs';
+import { carriedRequirementsApproval, changesStep, codexTaskName, compactQuestions, continuesWithoutApproval } from '../src/workflow/stage-cli.mjs';
 import { RERUN_FEEDBACK, resolveRevision, revisableStageIds, waitingQuestions } from '../src/workflow/answer-text.mjs';
 import { keptLateGapDecision, lateQuestionsWorkerFeedback, verifiedLateGapQuestions } from '../src/workflow/question-convergence.mjs';
 import { highGapRefs } from '../src/workflow/requirements-document-gate.mjs';
@@ -615,11 +615,11 @@ function withRequirementsDefaults(pending, state) {
   if (mergedStageId(pending.stage_id) !== 'requirements' || entry?.status !== 'completed' || (entry.code ?? 'OK') !== 'OK' || rest.questions?.length || rest.unblock || rest.batch) return rest;
   let planSetId = null;
   try { planSetId = resolveCommandContext({ root }).plan_set_id; } catch { /* not a linked worktree */ }
-  let defaults = [], changes = [];
+  let defaults = [];
   try { defaults = requirementsDefaults({ root, planSetId: planSetId ?? state.stages?.['workflow-compose']?.plan_set_id }); } catch { defaults = []; }
-  try { changes = requirementsChanges({ root, planSetId: planSetId ?? state.stages?.['workflow-compose']?.plan_set_id }); } catch { changes = []; }
+  const changes = defaults.changes ?? [];
   const unchanged = defaults.unchanged_count ?? 0;
-  const altered = changes.length ? `Show every changes_ko line verbatim under the heading "지난 승인 뒤 바뀐 규칙" before asking for approval (${changes.length} rule(s) changed or removed since the user last approved, old text beside new). ` : '';
+  const altered = changes.length ? `${changesStep(changes)} ` : '';
   const omitted = altered + (unchanged ? `${unchanged} identical decision(s) made without asking were already approved and are omitted; tell the user that and that they may still change any of them. ` : '');
   const counted = { ...(unchanged ? { defaults_unchanged_count: unchanged } : {}), ...(changes.length ? { changes_ko: changes } : {}) };
   if (!defaults.length) return { ...rest, ...counted, instruction: `${omitted}${APPROVAL_INSTRUCTION}` };

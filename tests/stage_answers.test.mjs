@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { carriedRefs, dropSettledAnswers, settleUserSources } from '../.harness/src/workflow/stage-answers.mjs';
 import { RERUN_FEEDBACK } from '../.harness/src/workflow/answer-text.mjs';
-import { answersFingerprint, evaluateRequirementsDocumentGate, recordApprovedRequirementsDefaults, requirementsChanges } from '../.harness/src/workflow/requirements-document-gate.mjs';
+import { answersFingerprint, evaluateRequirementsDocumentGate, recordApprovedRequirementsDefaults, requirementsChanges, requirementsDefaults } from '../.harness/src/workflow/requirements-document-gate.mjs';
+import { compactFinished } from '../.harness/src/workflow/stage-cli.mjs';
 import { doc, gapTable, reviewed } from './support/decision-fixtures.mjs';
 import { writeContextMap } from './support/context-map.mjs';
 
@@ -60,6 +61,9 @@ test('a finished document says that the user decided, not where the removed answ
     '| INV-01 | 사용자 결정 | - |', '| INV-02 | 사용자 결정 | - |', '| INV-03 | 요청 해석(에이전트 제안) | 문장을 고름 |', '| INV-04 | 사용자 결정 | CAND-02, OPEN-01 |',
     '## 항목별 출처', '- BIZ-02 :: INV-01 :: - :: — 출처: 사용자 결정'].join('\n'));
   assert.equal(settleUserSources(settled), settled);
+  const mixed = (source, note) => settleUserSources(`## 7. 출처 기록\n| INV-05 | ${source} | ${note} |`).split('\n')[1];
+  assert.equal(mixed('요청 해석(에이전트 제안)', '문장을 고름; 사용자 수정 지시 “재준비 미뤄”'), '| INV-05 | 요청 해석(에이전트 제안) | 문장을 고름; 사용자 결정 |');
+  assert.equal(mixed('사용자 수정 지시; 요청 해석(에이전트 제안)', '사용자 수정 지시: 계약 쪽이 맞는데. 나머지는 에이전트 제안이다'), '| INV-05 | 사용자 결정; 요청 해석(에이전트 제안) | 사용자 결정. 나머지는 에이전트 제안이다 |');
 });
 
 // The accident this guards against: a rerun with no change asked, a worker that came across an instruction of weeks ago, and a rule the user
@@ -138,4 +142,13 @@ test('the approval request shows what changed since the last approval beside its
   assert.equal(changes.length, 2);
   assert.ok(changes[0].startsWith('INV-02 변경') && changes[0].includes(PERMISSION) && changes[0].includes(OTHER), changes[0]);
   assert.ok(changes[1].startsWith('INV-04 삭제'), changes[1]);
+  // The finish result carries the same list, so the orchestrator neither diffs nor reads the document.
+  const defaults = requirementsDefaults({ root, planSetId: PLAN });
+  assert.deepEqual(defaults.changes, changes);
+  const out = compactFinished({ envelope: { status: 'completed', code: 'OK', result: {} }, stageId: 'requirements', executionId: 'rf-1', requirementsDefaults: defaults, priorApprovalAt: '2026-12-02T08:00:00.000Z' });
+  assert.deepEqual(out.changes_ko, changes);
+  assert.match(out.next, /Show every changes_ko line verbatim/);
+  assert.doesNotMatch(out.next, /Run `git diff/);
+  await write(DOC, `${text.replace('INV-04 ', 'INV-05 새 규칙이다 — 출처: 사용자 결정\n  - INV-04 ')}`);
+  assert.deepEqual(requirementsChanges({ root, planSetId: PLAN }).map((line) => line.slice(0, 9)), ['INV-05 추가']);
 });

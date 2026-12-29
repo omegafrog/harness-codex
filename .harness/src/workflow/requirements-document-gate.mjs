@@ -1044,7 +1044,7 @@ const meaning = (text) => text.replace(/^[A-Z]+-\d+/, '').replace(/\[[^\]]*\]/g,
 // Rules that read differently in `after`, as { id, before, after } with after null for a removed one.
 function changedRules(before, after) {
   const now = ruleTexts(after), out = [];
-  for (const [id, text] of ruleTexts(before)) {
+  for (const [id, text] of before instanceof Map ? before : ruleTexts(before)) {
     const next = now.get(id) ?? null;
     if (next === null || meaning(next) !== meaning(text)) out.push({ id, before: text, after: next });
   }
@@ -1072,18 +1072,26 @@ async function settledDecisionErrors({ root, executionId, planSetId, requirement
 // beside new. Before the first record, the commit that was current when the defaults were approved stands in for it.
 const approvedRulesPath = (root, planSetId) => approvedDefaultsPath(root, planSetId).replace('approved-defaults', 'approved-rules');
 export function requirementsChanges({ root, planSetId }) {
+  return rulesSinceApproval({ root, planSetId }) ?? [];
+}
+// null when there is no approved text to compare with.
+function rulesSinceApproval({ root, planSetId }) {
   const now = planSetId ? readFullRequirements(root, planSetId) : null;
-  if (now === null) return [];
+  if (now === null) return null;
   let before = null;
-  try { before = Object.entries(JSON.parse(readFileSync(approvedRulesPath(root, planSetId), 'utf8'))).map(([, text]) => `- ${text}`).join('\n'); } catch { /* approved before rules were recorded */ }
-  if (before !== null) before = `### BIZ-00\n${before}`;
-  else {
+  try { before = new Map(Object.entries(JSON.parse(readFileSync(approvedRulesPath(root, planSetId), 'utf8')))); } catch { /* approved before rules were recorded */ }
+  if (before === null) {
     let approvedAt;
-    try { approvedAt = statSync(approvedDefaultsPath(root, planSetId)).mtime.toISOString(); } catch { return []; }
+    try { approvedAt = statSync(approvedDefaultsPath(root, planSetId)).mtime.toISOString(); } catch { return null; }
     const found = spawnSync('git', ['log', '-1', '--format=%H', `--before=${approvedAt}`, '--', `docs/specs/${planSetId}/requirements.md`], { cwd: root, encoding: 'utf8', timeout: 15000 });
     before = found.status === 0 && found.stdout.trim() ? committedRequirements(root, planSetId, found.stdout.trim()) : null;
   }
-  return before === null ? [] : changedRules(before, now).map(({ id, before: old, after }) => after === null ? `${id} 삭제 · 이전: ${old}` : `${id} 변경 · 이전: ${old} → 지금: ${after}`);
+  if (before === null) return null;
+  const known = before instanceof Map ? before : ruleTexts(before);
+  return [
+    ...changedRules(before, now).map(({ id, before: old, after }) => after === null ? `${id} 삭제 · 이전: ${old}` : `${id} 변경 · 이전: ${old} → 지금: ${after}`),
+    ...[...ruleTexts(now)].filter(([id]) => !known.has(id)).map(([id, text]) => `${id} 추가 · ${text}`),
+  ];
 }
 
 // ---- the defaults the user was never asked about -----------------------------------------------------------------------------
@@ -1110,7 +1118,9 @@ export function requirementsDefaults({ root, planSetId }) {
   const changed = all.filter(({ line }) => !known.has(lineDigest(line)));
   let kinds = null;
   try { kinds = JSON.parse(readFileSync(defaultKindsPath(root, planSetId), 'utf8')); } catch { /* reviewed before kinds existed */ }
-  return Object.defineProperty(labelDefaults(changed, kinds), 'unchanged_count', { value: all.length - changed.length });
+  let changes = null;
+  try { changes = rulesSinceApproval({ root, planSetId }); } catch { /* no comparison: the approval request falls back to the diff */ }
+  return Object.defineProperties(labelDefaults(changed, kinds), { unchanged_count: { value: all.length - changed.length }, changes: { value: changes } });
 }
 
 function allRequirementsDefaults({ root, planSetId }) {

@@ -169,6 +169,7 @@ try {
       stages,
       // Take a plan's ticket from here: Issue numbers do not follow the plan order.
       ...(requirementsDefaults.length ? { defaults_ko: requirementsDefaults } : {}),
+      ...(requirementsDefaults.changes?.length ? { changes_ko: requirementsDefaults.changes } : {}),
       ...(requirementsDefaults.unchanged_count ? { defaults_unchanged_count: requirementsDefaults.unchanged_count } : {}),
       plan_tickets: planTickets,
       ready_tickets: readyTickets,
