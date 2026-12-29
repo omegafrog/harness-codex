@@ -12,7 +12,7 @@ export const ROLES = Object.freeze({
 });
 export const ROLE_IDS = Object.freeze(Object.keys(ROLES));
 export const LIMITS = Object.freeze({ proposals: 5, issues: 10, rejections: 3 });
-export const INTENT_KINDS = Object.freeze({ goal: '목표', must: '꼭 지킬 것', wont: '하지 않을 것', priority: '우선순위', budget: '예산 상한', decided: '이미 결정한 것' });
+export const INTENT_KINDS = Object.freeze({ goal: '목표', must: '꼭 지킬 것', wont: '하지 않을 것', priority: '우선순위', budget: '운영 비용 상한', decided: '이미 결정한 것' });
 const REQUIRED_KINDS = ['goal', 'must', 'wont', 'priority', 'budget'];
 export const STANCES = Object.freeze({ agree: '동의', amend: '수정', reject: '거부', none: '의견 없음' });
 export const CLASSES = Object.freeze({

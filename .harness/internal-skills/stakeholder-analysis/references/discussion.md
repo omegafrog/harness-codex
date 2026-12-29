@@ -15,7 +15,7 @@ Commands: `node .harness/scripts/harness-stakeholder-discussion.mjs <command> --
 
 ## 0. Intent
 
-Write what the user wants as `INT-nn` items: `goal`, `must`, `wont`, `priority`, `budget` (at least one of each) and `decided` for what the user already decided. Keep it to one page. Each item has `source`: the request quote, the attached `<path>:<line>`, or the recorded decision. What the user has not said gets `"unknown": true`; never fill it with a guess. When `requirements.md` already holds settled rules, summarise them as a few `decided` items.
+Write what the user wants as `INT-nn` items: `goal`, `must`, `wont`, `priority`, `budget` (at least one of each) and `decided` for what the user already decided. Keep it to one page. `budget` is what running the finished service may cost (for example a subscription plan and how much use it must cover), not what building or testing it costs; ask for that. Each item has `source`: the request quote, the attached `<path>:<line>`, or the recorded decision. What the user has not said gets `"unknown": true`; never fill it with a guess. When `requirements.md` already holds settled rules, summarise them as a few `decided` items.
 
 `start --input <file>` with `{"request": "<verbatim>", "features": [{"name","quote","source","excerpt"}], "intent": {"items": [{"id","kind","text","source","unknown"}]}}`, then `write --document <stakeholder-analysis.md>` and return `action_required` / `USER_DECISION_REQUIRED` with:
 
