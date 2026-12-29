@@ -744,12 +744,15 @@ test('every technology of technology.md states its reason and linked alternative
   const linked = ['- **대안**:', '  - [postgres.js](https://github.com/porsager/postgres): 교체 이득이 없어 제외', '  - [Prisma](https://www.prisma.io/docs): 생성 단계가 늘어', '    제외'];
   const refused = [['TECHNOLOGY_COVERAGE_INCOMPLETE', 'pg 8', 'interface']];
   assert.deepEqual(check({ ...documents, technology: TECHNOLOGY }), { ok: true, errors: [] });
-  assert.deepEqual(used(reason, ...linked), []);
-  assert.deepEqual(used('- 고른 이유: ', ...linked), refused);
-  assert.deepEqual(used(reason), refused);
-  assert.deepEqual(used(reason, '- 대안: 기존 확장 / 별도 서비스'), refused);
-  assert.deepEqual(used(reason, '- 대안:', '  - 별도 서비스: 운영 부담', '  - 신규 도입: 불필요'), refused);
-  assert.deepEqual(used(reason, ...linked.slice(0, 2), '- 찾은 범위: npm과 공식 문서. 같은 일을 하는 유지 중인 드라이버가 더 없다'), []);
+  const searched = '- 찾은 범위:\n  - 검색어: "node postgres driver comparison"\n  - 드라이버: postgres.js\n  - ORM: Prisma';
+  assert.deepEqual(used(reason, searched, ...linked), []);
+  assert.deepEqual(used(reason, searched, ...linked.slice(0, 2)), [], 'no number of alternatives is required');
+  assert.deepEqual(used(reason, searched, '- 대안: 없음 — INV-01이 제품을 정했다'), []);
+  assert.deepEqual(used(reason, ...linked), refused, 'where the writer searched is always stated');
+  assert.deepEqual(used('- 고른 이유: ', searched, ...linked), refused);
+  assert.deepEqual(used(reason, searched), refused);
+  assert.deepEqual(used(reason, searched, '- 대안: 기존 확장 / 별도 서비스'), refused);
+  assert.deepEqual(used(reason, searched, '- 대안:', '  - 별도 서비스: 운영 부담', '  - 신규 도입: 불필요'), refused);
 });
 
 test('technology status and area spelling are normalized; a missing decision still blocks', () => {

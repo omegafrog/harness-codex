@@ -83,7 +83,7 @@ test('technology.md asks for technologies with reasons and alternatives, never f
     assert.match(text, /호출 순서, 클래스·메서드, 처리 절차, 트랜잭션 경계, 실패 처리/);
     assert.match(text, /설계의 로직만 바뀌었으면 이 문서를 고치지 않는다/);
   }
-  assert.match(guide, /웹 검색 도구로[\s\S]*대안을 지어내지 말고/);
+  assert.match(guide, /후보 이름을 넣지 않고 할 일로 먼저 검색[\s\S]*정해 둔 개수에서 멈추지 않는다[\s\S]*대안을 지어내지 말고/);
   assert.doesNotMatch(template, /기존 기술로 충족/);
   for (const text of [template, guide]) assert.match(text, /"이미 쓴다"나 "교체해야 한다"만으로/);
 });

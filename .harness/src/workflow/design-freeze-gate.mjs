@@ -40,6 +40,7 @@ const BIZ_ID = /\bBIZ-\d+\b/g;
 const BINDING_FIELDS = ['기술·구현 선언', '데이터 매핑', '트랜잭션 공유'];
 const NOT_APPLICABLE = /^해당 없음\s*[—–-]\s*\S/;
 const UNDECIDED = /^(?:미정|미확정|해당 없음|TBD|TODO|unknown|pending|n\/a)(?:[\s:—–-]|$)/i;
+const NOT_ANY = /^없음\s*[—–-]\s*\S/;
 const STACK_AREAS = ['runtime', 'language-build', 'server-api', 'ui', 'storage', 'storage-access', 'migration', 'transactions', 'outbound', 'unit-test-tool', 'unit-test-cli'];
 export const STACK_COLUMNS = ['항목', '판정', '결정·근거'];
 // `## 사용 기술`: one `### <technology>` per technology, with its fields as bullets. Documents written before this section existed still pass.
@@ -51,7 +52,7 @@ function technologyEntries(technology) {
   let field = null;
   for (const line of start < 0 ? [] : lines.slice(start + 1, end < 0 ? undefined : end)) {
     const heading = /^###[ \t]+(.+)$/.exec(line);
-    if (heading) { entries.push({ name: clean(heading[1]), reason: '', alternatives: [], searched: '' }); field = null; continue; }
+    if (heading) { entries.push({ name: clean(heading[1]), reason: '', alternatives: [], none: '', searched: '' }); field = null; continue; }
     const entry = entries.at(-1);
     const top = /^[-*][ \t]+(.*)$/.exec(line);
     if (!entry || !(top || /^\s+\S/.test(line))) continue;
@@ -60,6 +61,9 @@ function technologyEntries(technology) {
       field = name.trim();
       if (field === '고른 이유') entry.reason = value.trim();
       if (field === '찾은 범위') entry.searched = value.trim();
+      if (field === '대안') entry.none = value.trim();
+    } else if (field === '찾은 범위') {
+      entry.searched += ` ${line.trim()}`;
     } else if (field === '대안') {
       if (/^\s+[-*][ \t]+/.test(line)) entry.alternatives.push(line);
       else if (entry.alternatives.length) entry.alternatives.push(`${entry.alternatives.pop()} ${line.trim()}`);
@@ -91,10 +95,11 @@ function checkTechnology(technology, required, fail, note) {
       report('TECHNOLOGY_COVERAGE_INCOMPLETE', `technology.md must give one concrete decision for ${area}, or a reasoned NOT_APPLICABLE where the frozen design does not require it`, area);
     }
   }
-  for (const { name, reason, alternatives, searched } of technologyEntries(technology)) {
+  for (const { name, reason, alternatives, none, searched } of technologyEntries(technology)) {
     const missing = [];
     if (isBlank(reason) || UNDECIDED.test(reason)) missing.push('고른 이유');
-    if (alternatives.filter((line) => /https?:\/\//.test(line)).length < (isBlank(searched) ? 2 : 0)) missing.push('대안 (two named products or libraries found by web search, each with the link you opened and why it was not chosen; or `- 찾은 범위:` saying where you searched and why there are no more)');
+    if (isBlank(searched)) missing.push('찾은 범위 (the search terms, by task and not by product name, and the product names you found for each kind of candidate)');
+    if (!alternatives.some((line) => /https?:\/\//.test(line)) && !NOT_ANY.test(none)) missing.push('대안 (every candidate you compared, each with the link you opened and why it was not chosen; or `- 대안: 없음 — <reason>`)');
     if (missing.length) report('TECHNOLOGY_COVERAGE_INCOMPLETE', `technology.md must state for this technology: ${missing.join('; ')}`, name);
   }
 }
