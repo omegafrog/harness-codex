@@ -6,7 +6,7 @@ const SKILLS = '.harness/internal-skills';
 const REQUIRED = {
   'tactical-technology': ['## 체크리스트', '## 사용 기술', '## 실행·검증', '항목 | 판정 | 결정·근거', '- 고른 이유:', '- 채우는 방법:', '- 근거:', '- 대안:\n  - [', '- 기대 이득:', '- 안 쓴 이유:'],
   'tactical-api': ['## 적용 범위', '## 공통 규약', '## Endpoint', '## 범위 밖', 'Method / path'],
-  'tactical-data': ['## 저장 상태', '## 인프라 바인딩', '## 데이터 전달 계약', 'context-components-v1'],
+  'tactical-data': ['## 저장 상태', '## 인프라 바인딩', '## 보존·일관성 제약', 'context-components-v1'],
 };
 
 for (const [name, needles] of Object.entries(REQUIRED)) {
@@ -36,10 +36,10 @@ test('scoped-reading reference exists, is linked from the eight stage GUIDEs, an
   }
 });
 
-test('the existing-entry-point table is in the template and referenced by the application-service, reviewer and data GUIDEs', () => {
+test('the existing-entry-point table is in the template and referenced by the application-service and reviewer GUIDEs', () => {
   const template = readFileSync(`${SKILLS}/domain-model/references/template.md`, 'utf8');
   assert.match(template, /^\| 요구사항 \| 기존 진입점 \| 이번 요구가 바꾸는 점 \| 담당 AS \|$/m);
-  for (const name of ['application-service', 'tactical-contract-review', 'tactical-data']) {
+  for (const name of ['application-service', 'tactical-contract-review']) {
     assert.match(readFileSync(`${SKILLS}/${name}/GUIDE.md`, 'utf8'), /기존 진입점/, name);
   }
 });
@@ -71,8 +71,19 @@ test('tactical templates do not ask for types, source paths or migration mechani
   for (const column of ['필드·구성 값', '메서드', '시그니처', '소유 위치', '사용 메서드', '실패 계약', '호출 순서', '트랜잭션 경계']) assert.ok(model.includes(column), column);
   assert.doesNotMatch(model, /필드: 타입|입력·결과 타입|String|UUID|Optional</);
   assert.match(model, /1\.5KB/);
-  assert.match(data, /컬럼 타입.*구현에 넘긴다/);
+  assert.match(data, /컬럼·타입.*구현에 넘긴다/);
   assert.match(granularity, /domain-model\/references\/template\.md/);
+});
+
+test('data.md asks only where data is kept, what each interface reaches and which rules a requirement fixes', () => {
+  const template = readFileSync(`${SKILLS}/tactical-data/references/template.md`, 'utf8');
+  const guide = readFileSync(`${SKILLS}/tactical-data/GUIDE.md`, 'utf8');
+  for (const text of [template, guide]) {
+    assert.match(text, /^\| 컨텍스트 \| 인터페이스 \| 데이터 매핑 \|$/m);
+    assert.doesNotMatch(text, /기술·구현 선언|트랜잭션 공유|데이터 전달 계약|조립·migration|전달 포트/);
+  }
+  assert.match(guide, /트랜잭션 경계[^\n]*\| `tactical-design\.md` \|/);
+  assert.match(guide, /저장소·라이브러리 선택과 이유 \| `technology\.md`/);
 });
 
 test('technology.md asks for technologies with reasons and alternatives, never for logic per Application Service', () => {

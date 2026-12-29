@@ -23,7 +23,7 @@ export const STAGE_DUTIES = Object.freeze({
     technology: 'a technology or command the design needs is not chosen, has no reason or alternatives, or is not usable',
     'external-contract': 'a contract with a client or another service is missing or contradicts the design',
     'screen-data': 'a value a screen needs is supplied by no response',
-    storage: 'data that must be kept has no store, retention, publication or transaction decision',
+    storage: 'data that must be kept has no stored state or owner, or a retention, deletion or consistency rule a requirement fixes is missing',
     'business-result': 'a document states another business result than the approved design',
     failure: 'a failure kind of the design has no outcome at the boundary',
     actor: 'authentication or permission at the boundary is missing or contradicts the design',

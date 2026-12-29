@@ -10,7 +10,7 @@
 //   tactical-design.md declares; any BIZ/INV/EX/AC it cites exists in requirements.md;
 // - data.md (rows with a `저장 상태` column) and ui.md (or a legacy ui-handoff.md; rows with a `화면` column): the `근거` column cites an existing
 //   `AS-xx` or requirement ID;
-// - data.md binds each outbound interface of a context component design to its concrete implementation and wiring.
+// - data.md names, for each outbound interface of a context component design, the stored or external data it reaches.
 // - every BIZ that an external system does not own alone has an `AS-xx` use case, and, when the BIZ has a user actor and the
 //   plan set declares endpoints or screens, at least one endpoint or screen that cites it or one of its use cases.
 // A missing UI/API/storage table means the surface is not applicable. Contextual judgement belongs to the stage GUIDEs.
@@ -35,9 +35,9 @@ const PLACEHOLDER = /(?<![\w-])(?:TBD|TODO)(?![\w-])|(?:[:|]\s*)unknown(?![\w"'-
 const AS_ID = /\bAS-\d+\b/g;
 const USER_ACTOR = /사용자|이용자|회원|고객|방문자|작성자|관리자/;
 const BIZ_ID = /\bBIZ-\d+\b/g;
-// data.md records storage and mapping per interface; the port contract (signature, owner, used methods, failure contract) lives only in tactical-design.md.
-// Older columns (시그니처, 인터페이스 경로, 구현체, 구현체 경로, 조립 위치 …) are ignored when present.
-const BINDING_FIELDS = ['기술·구현 선언', '데이터 매핑', '트랜잭션 공유'];
+// data.md says which stored or external data each interface reaches. The port contract and transactions live only in tactical-design.md, the technology in
+// technology.md, classes and paths in the code. Older columns (시그니처, 구현체, 기술·구현 선언, 트랜잭션 공유 …) are ignored when present.
+const BINDING_FIELDS = ['데이터 매핑'];
 const NOT_APPLICABLE = /^해당 없음\s*[—–-]\s*\S/;
 const UNDECIDED = /^(?:미정|미확정|해당 없음|TBD|TODO|unknown|pending|n\/a)(?:[\s:—–-]|$)/i;
 // A published figure has a number, or the entry says why there is none.
@@ -168,7 +168,6 @@ function checkBindings(contexts, data, fail, note) {
       const value = clean(row[field]);
       if (isBlank(value) || /^(?:미정|TBD|TODO)(?:\s|$|[—–-])/i.test(value)) return true;
       if (/^(?:해당 )?없음(?:\s|$|[—–-])/.test(value)) {
-        if (!['데이터 매핑', '트랜잭션 공유'].includes(field)) return true;
         if (!NOT_APPLICABLE.test(value)) note('INFRASTRUCTURE_BINDING_INCOMPLETE', `${field} of ${port.label} says 없음 without the form \`해당 없음 — <reason>\``, 'data.md');
         return false;
       }

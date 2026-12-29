@@ -125,9 +125,9 @@ const DATA_WITH_BINDING = `${DATA}
 const DATA_STORAGE_ONLY = `${DATA}
 ## 인프라 바인딩
 
-| 컨텍스트 | 인터페이스 | 기술·구현 선언 | 데이터 매핑 | 트랜잭션 공유 |
-|---|---|---|---|---|
-| auth | ${PORT.split(' | ')[0]} | PostgreSQL INSERT users | User.email → users.email | AS-02의 T1 DbClient 공유 |
+| 컨텍스트 | 인터페이스 | 데이터 매핑 |
+|---|---|---|
+| auth | ${PORT.split(' | ')[0]} | 가입 사용자 |
 `;
 const check = (documents) => checkDesignFreeze({ requirements: REQUIREMENTS, tacticalDesign: DESIGN, documents });
 const found = (verdict) => verdict.errors.map((error) => [error.code, error.id, error.owner_stage]);
@@ -162,7 +162,7 @@ test('context component design freezes with bindings for its actual outbound int
   assert.deepEqual(found(checkComponents(DATA)), [['INFRASTRUCTURE_BINDING_MISSING', bindingId, 'interface']]);
   // Storage-only columns pass; the legacy wide table (DATA_WITH_BINDING) still passes with its extra columns ignored.
   assert.deepEqual(checkComponents(DATA_STORAGE_ONLY), { ok: true, errors: [] });
-  const incomplete = checkComponents(DATA_STORAGE_ONLY.replace('User.email → users.email', '미정'));
+  const incomplete = checkComponents(DATA_STORAGE_ONLY.replace('| 가입 사용자 |', '| 미정 |'));
   assert.deepEqual(found(incomplete), [['INFRASTRUCTURE_BINDING_INCOMPLETE', bindingId, 'interface']]);
   assert.match(incomplete.errors[0].message, /데이터 매핑/);
   assert.deepEqual(checkComponents(DATA_WITH_BINDING.replace('src/server.ts의 wireAuth', '미정')), { ok: true, errors: [] });

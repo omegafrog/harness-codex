@@ -57,12 +57,15 @@ async function interfaceFollowUp({ root, planSetId }) {
 
 // A reviewed text and a small upstream change: one writer does it. An upstream change of unknown size is not small.
 async function interfaceWriterLine({ root, planSetId, executionId, feedback }) {
-  const { UPDATE_DELTA_MAX_BYTES, OLD_TECHNOLOGY } = await import('./interface-section-assignment.mjs');
+  const { UPDATE_DELTA_MAX_BYTES, OLD_TECHNOLOGY, OLD_DATA } = await import('./interface-section-assignment.mjs');
   if (/Upstream document scope is incomplete/.test(String(feedback))) return '';
   const size = await stat(sessionOutputPath(root, `runtime/executions/${executionId}/upstream-delta.md`)).then((info) => info.size, () => 0);
   if (size > UPDATE_DELTA_MAX_BYTES) return '';
-  const old = OLD_TECHNOLOGY.test(await readFile(join(root, 'docs/implementation', planSetId, 'technology.md'), 'utf8').catch(() => ''));
-  return `Writers: the documents are already written and reviewed and the upstream change is small. ${old ? 'technology.md still has its old form: first start 1 interface_section_writer with section "tactical-technology" (task name "technology") to convert it and wait for it. Then start' : 'So start'} exactly 1 interface_section_writer with section "update" for all documents, not one per section.\n`;
+  const old = [];
+  for (const [name, section, pattern] of [['technology', 'tactical-technology', OLD_TECHNOLOGY], ['data', 'tactical-data', OLD_DATA]]) {
+    if (pattern.test(await readFile(join(root, 'docs/implementation', planSetId, `${name}.md`), 'utf8').catch(() => ''))) old.push(`${name}.md still has its old form: first start 1 interface_section_writer with section "${section}" (task name "${name}") to convert it and wait for it. `);
+  }
+  return `Writers: the documents are already written and reviewed and the upstream change is small. ${old.length ? `${old.join('')}Then start` : 'So start'} exactly 1 interface_section_writer with section "update" for all documents, not one per section.\n`;
 }
 
 const REST = 'If the gate then lists review bundles without a reviewer, start one per listed bundle.';

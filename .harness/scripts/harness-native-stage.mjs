@@ -1192,7 +1192,7 @@ try {
       const freeze = await evaluateDesignFreezeGate({ root, input, envelope: raw, draftExecutionId: id });
       if (freeze && !freeze.ok) {
         const freezeInstruction = input.skill === 'interface' && input.context?.tactical_contract_review_required
-          ? `${freezeFailureInstruction(freeze)} 이 gate를 통과하면 fresh \`tactical_contract_reviewer\`가 현재 초안과 소스를 검토한다. 그 뒤 data.md를 고치면 리뷰가 STALE이 되므로, 지금 4개 계약 열뿐 아니라 근거 인용(행 번호, 마이그레이션 번호), \`데이터 매핑\` 열의 타입 이름까지 설계 문서와 대조해 한 번에 고친다.`
+          ? `${freezeFailureInstruction(freeze)} 이 gate를 통과하면 fresh \`tactical_contract_reviewer\`가 현재 초안과 소스를 검토한다. 그 뒤 data.md를 고치면 리뷰가 STALE이 되므로, 지금 \`데이터 매핑\`의 대상 이름과 근거 ID까지 설계 문서와 대조해 한 번에 고친다.`
           : freezeFailureInstruction(freeze);
         deterministicFailures.push({ gate: 'design_freeze_check', stage: freeze.stage, errors: freeze.errors, instruction: freezeInstruction });
       }

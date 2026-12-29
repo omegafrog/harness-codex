@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RERUN_FEEDBACK } from '../.harness/src/workflow/answer-text.mjs';
@@ -46,6 +46,10 @@ test('interface starts one reviewer for its open findings and changes, however m
     writeFileSync(join(root, 'docs/implementation/set/technology.md'), '# technology\n## 선택·비교\n| unit-test-cli | SETTLED | `npm test` |\n');
     assert.match(await interfaceReviewLine(args), /^Writers: .*first start 1 interface_section_writer with section "tactical-technology" .*Then start exactly 1 interface_section_writer with section "update"/, 'an old technology.md is converted by its own writer');
     writeFileSync(join(root, 'docs/implementation/set/technology.md'), '# technology\n| unit-test-cli | SETTLED | `npm test` |\n');
+    const dataBefore = readFileSync(join(root, 'docs/implementation/set/data.md'), 'utf8');
+    writeFileSync(join(root, 'docs/implementation/set/data.md'), '# data\n## 데이터 전달 계약\n');
+    assert.match(await interfaceReviewLine(args), /^Writers: .*data\.md still has its old form: first start 1 interface_section_writer with section "tactical-data" .*Then start exactly 1 interface_section_writer with section "update"/);
+    writeFileSync(join(root, 'docs/implementation/set/data.md'), dataBefore);
     writeFileSync(join(root, '.io/runtime/test-commands.json'), JSON.stringify([{ command: 'npm test -- a.test.js', outcome: 'passed' }]));
     assert.doesNotMatch(await interfaceReviewLine(args), /While reviewers run/, 'a command that already ran here is not asked for again');
     writeFileSync(delta, 'x'.repeat(30000));
