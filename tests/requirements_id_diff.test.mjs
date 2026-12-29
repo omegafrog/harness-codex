@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, utimes } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile, readFile, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { requirementIdDigests, diffRequirementIds, recordRequirementIds, readRequirementIdDiff, readStampedRequirementIdDiff, captureRequirementInputScope } from '../.harness/src/workflow/requirements-id-diff.mjs';
@@ -95,4 +95,17 @@ test('id items own subheadings, repeated ids and long fences', () => {
   const d = requirementIdDigests(base('one').replace('after', 'after more'));
   assert.notEqual(a['BIZ-1'], d['BIZ-1'], 'text after the fence stays in the list item');
   assert.equal(requirementIdDigests(base('one').replace('out', 'changed'))['BIZ-1'], a['BIZ-1'], 'a higher heading ends the item');
+});
+
+test('dropping the change history of an older document changes no id', async (t) => {
+  const root = await workspace();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const text = (rule, history = '') => `# r\n\n### BIZ-01 글\n\n- 업무 규칙:\n  - INV-01 하나\n  - INV-02 ${rule}\n${history}\n## 6. 공통\n`;
+  const old = text('둘', '- 출처·변경 이력:\n  - requirements: INV-02를 고침\n');
+  await recordRequirementIds({ root, planSetId: 'p1', text: old });
+  await recordRequirementIds({ root, planSetId: 'p1', text: text('둘'), previous: { fileText: old, review: null } });
+  assert.equal(await readRequirementIdDiff({ root, planSetId: 'p1' }), null);
+  await recordRequirementIds({ root, planSetId: 'p2', text: old });
+  await recordRequirementIds({ root, planSetId: 'p2', text: text('셋'), previous: { fileText: old, review: null } });
+  assert.deepEqual(await readRequirementIdDiff({ root, planSetId: 'p2' }), { removed_ids: [], changed_ids: ['INV-02'], added_ids: [] });
 });

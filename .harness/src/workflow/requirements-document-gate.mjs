@@ -12,7 +12,7 @@ import { ACCESS_KIND, openFactRows } from './stakeholder-analysis-gate.mjs';
 import { REQUIREMENTS_STAGES, WORKTREE_STAGE, isCurrentStage, canonicalStageId, mergedStageId, stageCovers, migrateMergedRequirementsStages } from './worktree-stages.mjs';
 import { specArtifactPath } from './worktrees.mjs';
 import { REQUIREMENTS_RENDER_COMMAND, bizHandEdits, bizMarkdownMismatch, renderRequirementsMarkdown } from './requirements-json.mjs';
-import { joinRequirements, readFullRequirements, requirementsReviewPath, splitRequirements, writeSplitRequirements, REQUIREMENTS_REVIEW_DOCUMENT } from './requirements-review.mjs';
+import { joinRequirements, readFullRequirements, withoutHistory, requirementsReviewPath, splitRequirements, writeSplitRequirements, REQUIREMENTS_REVIEW_DOCUMENT } from './requirements-review.mjs';
 import { recordFormatNotes } from './format-notes.mjs';
 import { requirementsFingerprint, sameFingerprint } from './requirements-approval-carry.mjs';
 import { readSkillSessionJson } from './stage-runtime.mjs';
@@ -824,7 +824,7 @@ async function gapReviewEvidenceRun({ root, executionId, requirements, planSetId
   }
   // Layer and restatement findings clear when their quote is gone from the document (same pattern as verify's unsupported).
   const docText = plain(requirements);
-  for (const [key, what] of [['out_of_layer', 'belongs to another layer (status code, error code, endpoint)'], ['restated', 'repeats a rule already stated elsewhere']]) {
+  for (const [key, what] of [['out_of_layer', 'belongs to another layer (status code, error code, endpoint, a name or setting of the code)'], ['restated', 'repeats a rule already stated elsewhere']]) {
     for (const item of Array.isArray(review[key]) ? review[key] : []) if (plain(item?.quote) && docText.includes(plain(item.quote))) errors.push(...error(`The ${GAP_REVIEWER} found text that ${what} (${clean(item?.id)}: "${plain(item.quote).slice(0, 80)}") and it is still in the document. Remove it.`));
   }
   // A review row without its `biz` field (a mistyped key) can match no final row: say so once, with the keys it used, instead of the
@@ -995,6 +995,13 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
   const reviewed = complete && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) && verdict.ok && (!unchanged || await reopenGap({ root, executionId: input.execution_id })) && !gapReviewExempt(requirements.text, analysis.text);
   const detail = reviewed ? await gapReviewEvidenceDetail({ root, executionId: input.execution_id, requirements: requirements.text, planSetId, draftExecutionId }) : { errors: [], accepted: null };
   const evidence = detail.errors;
+  // A changed requirements document drops the change history older documents hold; an unchanged one stays byte for byte, so that its
+  // approval and its reviews still hold.
+  const current = complete && !unchanged && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) && markdown.text !== null ? withoutHistory(markdown.text) : markdown.text;
+  if (detail.accepted && current !== markdown.text) {
+    const split = splitRequirements(current, review.text), final = joinRequirements(split.requirements, split.review);
+    Object.assign(detail.accepted, { fingerprints: requirementsFingerprints(final), requirements_fingerprint: requirementsFingerprint(final) });
+  }
   // The gate passes: remember the final document's fingerprints and the review items of each BIZ for later reuse.
   if (detail.carried && verdict.ok) await recordCarry(root, input.execution_id, detail.carried);
   if (detail.accepted && verdict.ok) {
@@ -1018,7 +1025,7 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
   }
   // The canonical finish moves records that are still in requirements.md into requirements-review.md.
   if (verdict.ok && !draftExecutionId) {
-    try { writeSplitRequirements(root, planSetId); } catch { /* readers accept either layout */ }
+    try { writeSplitRequirements(root, planSetId, current === markdown.text ? null : withoutHistory(readFileSync(join(root, requirements.path), 'utf8'))); } catch { /* readers accept either layout */ }
   }
   try { await recordFormatNotes(root, draftExecutionId ?? input.execution_id, notes); } catch { /* notes are advisory */ }
   const handEdits = [];

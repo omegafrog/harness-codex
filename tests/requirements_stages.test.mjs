@@ -44,10 +44,11 @@ test('the requirements.md template, the stage guides and the orchestrator agree 
   assert.match(document, /\| 회원 \(커뮤니티\) \|/, 'a term that differs by context has one row per context with the context in the term cell');
   assert.match(document, /^\| 용어 \| 뜻 \| 쓰지 않을 말 \|$/m, 'the term table has exactly three columns');
   const biz = document.slice(document.indexOf('### BIZ-01'), document.indexOf('## 3. 용어'));
-  for (const field of ['상태', '업무 목적', '업무 주체', '참여한 stakeholder', '정상 시나리오', '업무 규칙', '예외 시나리오', '완료 조건', '이벤트 흐름', '출처·변경 이력']) assert.match(biz, new RegExp(`^- ${field}:`, 'm'), field);
+  for (const field of ['상태', '업무 목적', '업무 주체', '참여한 stakeholder', '정상 시나리오', '업무 규칙', '예외 시나리오', '완료 조건', '이벤트 흐름']) assert.match(biz, new RegExp(`^- ${field}:`, 'm'), field);
+  assert.doesNotMatch(biz, /변경 이력/, 'a document holds only what is valid now');
   assert.match(biz, /INV-01/); assert.match(biz, /EX-01/); assert.match(biz, /AC-01/);
   assert.match(biz, /\| 순서 \| 행위자 \| 명령 \| 이벤트 ID \| 도메인 이벤트 \| 정책 ID \| 정책 \| 전이 ID \| 상태 전이 \| 공통 ID \| 외부 시스템 \| 근거 \|/);
-  for (const source of ['요청 원문', 'CAND-01 채택', 'answers.json', '요청 해석(에이전트 제안)']) assert.ok(template.includes(source), `source: ${source}`);
+  for (const source of ['요청 원문', 'CAND-02 채택', 'answers.json', '요청 해석(에이전트 제안)']) assert.ok(template.includes(source), `source: ${source}`);
   for (const heading of ['6.1 범위·비목표', '6.2 우선순위·트레이드오프', '6.3 업무 상태·전이', '6.4 E2E 시나리오']) assert.ok(document.includes(heading), heading);
   assert.match(document, /\(answers\.json\)/, 'a user-decided term row ends with (answers.json)');
   assert.match(document, /\]\(diagrams\/events\/<name>\.puml\)/, 'the template links the .puml source');

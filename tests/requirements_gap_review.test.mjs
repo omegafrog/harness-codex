@@ -550,3 +550,29 @@ test('an accepted gap review carries to a later run whose content fingerprint is
   await write('.io/runtime/executions/rf-2/answers.json', JSON.stringify([{ question_id: 'rf-2:1', answer: '예' }]));
   assert.equal(await carry(), null, 'user answers need the verify run');
 });
+
+test('a changed requirements document loses the change history of older documents at its finish; an unchanged one stays as approved', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'requirements-history-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const path = 'docs/specs/community/requirements.md', git = (...args) => assert.equal(spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: root }).status, 0);
+  const text = doc(NONE), heading = text.split('\n').find((line) => /^### BIZ-01/.test(line));
+  const old = text.replace(heading, () => `${heading}\n\n- 출처·변경 이력:\n  - requirements-fix: 예전 규칙 INV-99를 고침`);
+  assert.notEqual(old, text);
+  await mkdir(join(root, path, '..'), { recursive: true });
+  const finish = async (content) => {
+    await writeFile(join(root, path), content);
+    const verdict = await evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements', execution_id: 'rf-1', context: { plan_set_id: 'community' } }, envelope: { status: 'completed', code: 'OK' } });
+    assert.equal(verdict.ok, true, JSON.stringify(verdict.errors));
+    return readFile(join(root, path), 'utf8');
+  };
+  git('init', '-q');
+  await finish(text); // settles the split layout, so that only the history differs below
+  const split = await readFile(join(root, path), 'utf8');
+  const committed = split.replace(heading, () => `${heading}\n\n- 출처·변경 이력:\n  - requirements-fix: 예전 규칙 INV-99를 고침`);
+  await writeFile(join(root, path), committed);
+  git('add', '-A'); git('commit', '-qm', 'approved');
+  assert.equal(await finish(committed), committed);
+  const changed = await finish(committed.replace('# 요구사항 명세', '# 요구사항 명세\n\n새 설명'));
+  assert.match(changed, /새 설명/);
+  assert.doesNotMatch(changed, /변경 이력|INV-99/);
+});

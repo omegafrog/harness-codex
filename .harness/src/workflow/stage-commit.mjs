@@ -237,18 +237,20 @@ export async function commitWorkflowDocuments({ root, input, rawPath, domainPath
   const tactical = TACTICAL_DESIGN_STAGES.includes(input.skill);
   const deepening = tactical && envelope.status === 'blocked' && envelope.code === 'DEPENDENCY_INCOMPLETE';
   if (envelope.status !== 'completed' && !deepening) return null;
-  if (stageCovers(input.skill, 'requirements-fix') && envelope.status === 'completed') {
-    const { recordRequirementIds } = await import('./requirements-id-diff.mjs');
-    const read = (name) => readFile(join(root, `docs/specs/${planSetId}/${name}`), 'utf8').catch(() => null);
-    const fileText = await read('requirements.md');
-    // Per-id digests cover the joined content; the file hash stays that of requirements.md, as the review records it.
-    await recordRequirementIds({ root, planSetId, text: joinRequirements(fileText, await read(REQUIREMENTS_REVIEW_DOCUMENT)), fileText }).catch(() => {});
-  }
   // The requirements gate rewrites the canonical requirements.md (BIZ render, fixed status). Do it before the commit, so
   // that recording the stage afterwards writes nothing new.
   if (envelope.status === 'completed') {
     const { evaluateRequirementsDocumentGate } = await import('./requirements-document-gate.mjs');
     await evaluateRequirementsDocumentGate({ root, input, envelope });
+  }
+  if (stageCovers(input.skill, 'requirements-fix') && envelope.status === 'completed') {
+    const { recordRequirementIds } = await import('./requirements-id-diff.mjs');
+    const read = (name) => readFile(join(root, `docs/specs/${planSetId}/${name}`), 'utf8').catch(() => null);
+    const fileText = await read('requirements.md');
+    const committed = (name) => git(root, 'show', `HEAD:docs/specs/${planSetId}/${name}`).then((text) => `${text}\n`).catch(() => null);
+    // Per-id digests cover the joined content; the file hash stays that of requirements.md, as the review records it.
+    await recordRequirementIds({ root, planSetId, text: joinRequirements(fileText, await read(REQUIREMENTS_REVIEW_DOCUMENT)), fileText,
+      previous: { fileText: await committed('requirements.md'), review: await committed(REQUIREMENTS_REVIEW_DOCUMENT) } }).catch(() => {});
   }
   const requirements = `docs/specs/${planSetId}/requirements.md`;
   const artifacts = new Set((envelope.result?.artifacts || []).filter((item) => item.base === 'workspace' && typeof item.path === 'string').map((item) => item.path));

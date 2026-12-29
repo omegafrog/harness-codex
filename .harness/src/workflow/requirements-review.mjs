@@ -60,6 +60,17 @@ function stripLine(line, scope, found) {
 export const stripSourceSuffixes = (markdown) => markdown === null || markdown === undefined ? markdown
   : walk(markdown, ({ line, scope, moved, fence }) => moved || fence ? line : stripLine(line, scope));
 
+// Documents hold only what is valid now; Git keeps how they changed. Drops the `출처·변경 이력` field older documents still have.
+export function withoutHistory(markdown) {
+  let dropping = false;
+  return walk(markdown, ({ line, fence }) => {
+    if (fence) dropping = false;
+    else if (/^- (?:출처\s*·\s*)?변경 이력[ \t]*[:：]/.test(line)) { dropping = true; return null; }
+    else if (dropping && line.trim() && !/^\s/.test(line)) dropping = false;
+    return dropping && line.trim() ? null : line;
+  });
+}
+
 function readReview(review) {
   const sections = {}, sources = new Map();
   let listing = false;
