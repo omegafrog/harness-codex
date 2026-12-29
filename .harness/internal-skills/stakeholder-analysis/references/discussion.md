@@ -19,10 +19,10 @@ Write what the user wants as `INT-nn` items: `goal`, `must`, `wont`, `priority`,
 
 `start --input <file>` with `{"request": "<verbatim>", "features": [{"name","quote","source","excerpt"}], "intent": {"items": [{"id","kind","text","source","unknown"}]}}`, then `write --document <stakeholder-analysis.md>` and return `action_required` / `USER_DECISION_REQUIRED` with:
 
-- one question titled `의도 확인 …` that lists the items in its context, options `맞음` and `고칠 내용이 있음` (the user may type the change);
+- one question titled `의도 확인 …` that lists the items in its context, options `맞음` (id `confirm`) and `고칠 내용이 있음` (id `revise`, the user types the change);
 - one question per unknown item, its `INT-nn` in the title, with concrete options.
 
-Ask nothing else in this return. On resume write the answers into the items, set `"confirmed_by": "<execution-id>:<n>"` and run `start` again. After proposals exist, only a user change of the intent restarts the discussion (`--restart true`).
+Ask nothing else in this return. On resume record the answers before anything else: `confirm --input <file>` with `{"source": "<execution-id>:<n>", "changes": [{"id","text"}]}`, one change for every item the user corrected or filled in, then `write`. `source` is the answered `의도 확인` question. A typed correction confirms the rest: write it in and go on with round 1. Ask again only when you cannot tell what to write. A condition the user did not mention (what happens at a limit) is an issue for the roles, not a question now. After proposals exist, only a user change of the intent restarts the discussion (`--restart true`).
 
 ## 1. Proposals
 

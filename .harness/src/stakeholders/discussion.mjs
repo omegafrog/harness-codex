@@ -69,7 +69,28 @@ export function startDiscussion(previous, { request, features, intent }, { resta
   return { version: 2, request, features, intent, proposals: {}, extras: [], issues: [], not_discussed: [], replies: [], absent: [], failures: {}, checks: [] };
 }
 
+// The user's answer to the intent question: items they corrected or filled in, and the answered question that confirms the whole.
+export function confirmIntent(ledger, { source, changes = [] } = {}) {
+  if (Object.keys(ledger.proposals).length) throw new Error('The roles already discussed this intent; when the user changed it, run start with --restart true');
+  if (!/^[A-Za-z][A-Za-z0-9_-]*:\d+$/.test(optional(source) ?? '')) throw new Error('source must be the answered intent question, <execution-id>:<n>');
+  const items = ledger.intent.items.map((item) => ({ ...item }));
+  for (const change of list(changes)) {
+    const text = optional(change?.text);
+    if (!text) throw new Error(`${change?.id}: text is required`);
+    const item = items.find((entry) => entry.id === change.id);
+    if (!item && !change.kind) throw new Error(`${change.id} is not an intent item; give a kind to add it`);
+    if (item) { Object.assign(item, { text, source: optional(change.source) ?? `${source} 사용자 답변` }); delete item.unknown; }
+    else items.push({ id: change.id, kind: change.kind, text, source: optional(change.source) ?? `${source} 사용자 답변` });
+  }
+  const intent = { ...ledger.intent, items, confirmed_by: source };
+  const problems = validateIntent(intent);
+  if (problems.length) throw new Error(problems.join('; '));
+  return { ...ledger, intent };
+}
+
 export const intentConfirmed = (ledger) => Boolean(optional(ledger?.intent?.confirmed_by));
+
+export const CONFIRM_FIRST = 'The user\'s confirmation of the intent is not recorded. With answers in your assignment: run `confirm --input <file>` with {"source": "<execution-id>:<n> of the intent question", "changes": [{"id", "text"}]} for every item the user corrected or filled in. Without answers: ask the intent questions.';
 
 // ---- round 1: proposals ----------------------------------------------------------------------------------------------------
 
@@ -182,7 +203,7 @@ export function openFinalRound(ledger) {
 export function roundInput(ledger, persona, round, card = null) {
   if (!ROLES[persona]) throw new Error(`${persona} is not a participant: ${ROLE_IDS.join(', ')}`);
   if (![1, 2, 3].includes(round)) throw new Error('Rounds are 1, 2 and 3');
-  if (!intentConfirmed(ledger)) throw new Error('The user has not confirmed the intent yet');
+  if (!intentConfirmed(ledger)) throw new Error(CONFIRM_FIRST);
   const base = { round, persona_id: persona, ...(card ? { persona_card: card } : {}), intent: ledger.intent.items.map(({ id, kind, text }) => ({ id, kind: INTENT_KINDS[kind], text })) };
   if (round === 1) return { ...base, request: ledger.request, features: ledger.features, limits: { proposals: LIMITS.proposals } };
   if (!ledger.issues.length) return { ...base, issues: [] };

@@ -4,11 +4,12 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  ROLES, acceptDifferences, checkInput, openFinalRound, openRounds, questionPlan, readLedger, recordCheck, recordDecisions, recordReply, roundInput, setIssues, startDiscussion, updateLedger, writeSections,
+  CONFIRM_FIRST, ROLES, acceptDifferences, checkInput, confirmIntent, intentConfirmed, openFinalRound, openRounds, questionPlan, readLedger, recordCheck, recordDecisions, recordReply, roundInput, setIssues, startDiscussion, updateLedger, writeSections,
 } from '../../.harness/src/stakeholders/discussion.mjs';
 
 const USAGE = `Usage: harness-stakeholder-discussion.mjs <command> --ledger <discussion.json>
   start  --input <{request,features,intent}.json> [--restart true]
+  confirm --input <{source,changes:[{id,text}]}.json>   records the user's answer on the intent
   input  --round 1|2|3                 writes one input file per role and prints the paths
   reply  --round 1|2|3 --persona <LENS-id> --reply <file>
   issues --input <{issues,not_discussed}.json>
@@ -37,6 +38,7 @@ async function main() {
     const input = await json(flags.input);
     return print(await change((before) => { const ledger = startDiscussion(before, input, { restart: flags.restart === 'true' }); return { ledger, output: { confirmed: Boolean(ledger.intent.confirmed_by), unknown: ledger.intent.items.filter((item) => item.unknown).map((item) => item.id) } }; }));
   }
+  if (command === 'confirm') { const input = await json(flags.input); return print(await change((before) => ({ ledger: confirmIntent(before, input), output: { confirmed: true, next: 'write --document, then input --round 1' } }))); }
   if (command === 'input') {
     const round = Number(flags.round);
     return print(await change(async (before) => {
@@ -64,6 +66,7 @@ async function main() {
   const ledger = await readLedger(path);
   if (!ledger) throw new Error('No discussion yet; run start first');
   if (command === 'check-input') return print({ input: await file('intent-check.json', checkInput(ledger, flags.requirements ? resolve(flags.requirements) : null)) });
+  if (command === 'plan' && !intentConfirmed(ledger)) return print({ intent: 'not confirmed', unknown: ledger.intent.items.filter((item) => item.unknown).map((item) => item.id), next: CONFIRM_FIRST });
   if (command === 'plan') return print({ missing: openRounds(ledger), ...questionPlan(ledger) });
   if (command === 'write') {
     const target = resolve(flags.document);

@@ -55,7 +55,7 @@ export function fixFor(error, { document = null } = {}) {
   if (target) parts.push(`Edit ${target}`);
   if (text(error.id)) parts.push(`${parts.length ? 'at' : 'Fix'} ${error.id}`);
   if (error.context) parts.push(`${parts.length ? 'in context' : 'Fix context'} ${error.context}${error.cell ? ` cell ${JSON.stringify(error.cell)}` : ''}`);
-  if (text(error.owner_stage)) parts.push(`(owned by stage ${error.owner_stage}; if that is an earlier stage, return blocked / DEPENDENCY_INCOMPLETE with owner_stage ${error.owner_stage})`);
+  if (text(error.owner_stage)) parts.push(`(owned by ${error.owner_stage}; when that is your stage or a section of its guide, repair it yourself now; only when it is an earlier stage, return blocked / DEPENDENCY_INCOMPLETE with owner_stage ${error.owner_stage})`);
   return parts.join(' ');
 }
 

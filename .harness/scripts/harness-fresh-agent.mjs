@@ -3,6 +3,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { codexTaskName } from '../src/workflow/harness-ids.mjs';
+import { unconfirmedIntentDecision } from '../src/stakeholders/start-guard.mjs';
 
 export const FRESH_AGENT_TYPES = [
   'code_researcher', 'contract_reviewer', 'diagram_creator', 'e2e_test_runner', 'execution_runner',
@@ -201,7 +202,7 @@ export async function runFreshAgentHook() {
     let text = '';
     for await (const chunk of process.stdin) text += chunk;
     const event = JSON.parse(text);
-    const reason = freshAgentDecision(event) ?? ticketLockDecision(event) ?? ticketMessageDecision(event) ?? workerMessageDecision(event);
+    const reason = unconfirmedIntentDecision(event) ?? freshAgentDecision(event) ?? ticketLockDecision(event) ?? ticketMessageDecision(event) ?? workerMessageDecision(event);
     const updatedInput = reason ? null : waitInputFix(event);
     if (reason || updatedInput) process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...(reason ? { permissionDecision: 'deny', permissionDecisionReason: reason } : { permissionDecision: 'allow', updatedInput }) } })}\n`);
   } catch (error) { process.stderr.write(`${error.message}\n`); }

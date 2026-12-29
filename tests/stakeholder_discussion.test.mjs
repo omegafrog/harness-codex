@@ -35,7 +35,7 @@ test('the intent needs every kind, and an unknown item cannot be confirmed', () 
   const unknown = INTENT.map((item) => (item.kind === 'budget' ? { id: item.id, kind: 'budget', text: '한 달 비용 상한', unknown: true } : item));
   assert.deepEqual(validateIntent({ items: unknown }), []);
   assert.match(validateIntent({ items: unknown, confirmed_by: 'e:1' }).join(), /still unknown/);
-  assert.throws(() => roundInput(started('x', null), DOMAIN, 1), /not confirmed/);
+  assert.throws(() => roundInput(started('x', null), DOMAIN, 1), /confirmation of the intent is not recorded/);
 });
 
 test('a changed intent restarts the discussion only on purpose', () => {

@@ -1,4 +1,4 @@
-import { stageCovers } from './worktree-stages.mjs';
+import { stageCovers, stagePartsOf } from './worktree-stages.mjs';
 import { lstat, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
@@ -31,6 +31,13 @@ export function inputMissingErrors(value, root) {
   const paths = [...text.matchAll(/[A-Za-z0-9_.~-]*\/[A-Za-z0-9_./~-]+/g)].map((match) => match[0].replace(/[.,;:)]+$/, ''));
   const missing = paths.some((path) => !existsSync(isAbsolute(path) ? path : join(root, path)));
   return missing ? null : [{ path: '$.code', rule: 'input_missing_unverified', expected: INPUT_MISSING_FEEDBACK, value: 'INPUT_MISSING' }];
+}
+
+// A merged stage does the work of its parts itself, so it cannot wait for one of them.
+export function ownSectionErrors(stage, value) {
+  const owner = value?.result?.owner_stage ?? value?.owner_stage;
+  if (![value?.code, value?.result?.code].includes('DEPENDENCY_INCOMPLETE') || !owner || stagePartsOf(stage).length < 2 || !stageCovers(stage, owner)) return null;
+  return [{ path: '$.result.owner_stage', rule: 'own_section_dependency', expected: `${owner} is the work of this stage (${stage}), not of an earlier one: no other execution will do it. Repair it now, run its section check and submit again.`, value: owner }];
 }
 
 export const MODEL_BINDING_FEEDBACK = 'No spawn_agent call failed in your conversation, so the model binding is not shown to be unavailable. Start the helpers with the exact agent_type/model/reasoning_effort values your assignment lists; return MODEL_BINDING_UNAVAILABLE only after a spawn_agent call fails, quoting its error in summary.';

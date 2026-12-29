@@ -54,6 +54,8 @@ export function declaredAnswers(questions, { choices = null, recommended = false
       const option = hasOption ? optionsOf(question).find((item) => item.id === choice.option_id) : null;
       if (hasOption && !option) return refused(`${JSON.stringify(choice.option_id)} is not an option of ${question.question_id}.`);
       if (!option && !hasText) return refused(`${question.question_id} needs an option_id or a text.`);
+      // "Something must change" without the change leaves the worker to guess it.
+      if (option?.id === 'revise' && !hasText) return refused(`${question.question_id}: option revise needs text with the user's own words for this question; the worker sees nothing else of the reply. When the user has not said what to change, ask them.`);
       // Accepting a screen mock starts the build, so the orchestrator says which it is instead of leaving it to the words.
       if (!option && question.decision_kind === 'screen_mock') return refused(`${question.question_id} shows the user a screen mock: declare option_id revise when they want any change, or the option they accepted, and keep their words in text.`);
       answers.push({ question_id: question.question_id, answer: option ? optionAnswer(option, hasText ? choice.text.trim() : '') : choice.text.trim() });

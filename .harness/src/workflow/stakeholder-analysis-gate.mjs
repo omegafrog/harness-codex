@@ -20,10 +20,10 @@
 // Contextual judgement (which phrases are features, which candidates restate the request, and what to decompose from a
 // cited source) belongs to the stage GUIDE.
 import { existsSync, readFileSync } from 'node:fs';
-import { lstat, readFile } from 'node:fs/promises';
+import { lstat, readFile, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, normalize, resolve } from 'node:path';
 import { clean, parseTables } from './structure-model.mjs';
-import { checkDiscussion, hasSections, intentConfirmed } from '../stakeholders/discussion.mjs';
+import { checkDiscussion, hasSections, intentConfirmed, renderSections, writeSections } from '../stakeholders/discussion.mjs';
 import { planSetDocument, stakeholderAnalysisSkipped } from './domain-model-gate.mjs';
 import { stageCovers, WORKTREE_STAGE } from './worktree-stages.mjs';
 import { recordFormatNotes } from './format-notes.mjs';
@@ -342,6 +342,18 @@ export function discussionLedger(session, planSetId) {
     const ledger = JSON.parse(readFileSync(join(session, 'runtime', 'stakeholders', planSetId, 'discussion.json'), 'utf8'));
     return ledger.version === 2 ? ledger : null;
   } catch { return null; }
+}
+
+// The discussion sections are code's own text: when they differ from the record, code writes them again instead of returning the stage.
+export async function refreshDiscussionSections({ root, input, planSetId, draftExecutionId }) {
+  const ledger = discussionLedger(input?.session_directory, planSetId);
+  if (!ledger) return false;
+  const { resolveStageDocument } = await import('./stage-documents.mjs');
+  const path = await resolveStageDocument(root, `docs/specs/${planSetId}/stakeholder-analysis.md`, draftExecutionId);
+  const text = path && await readFile(path, 'utf8').catch((error) => { if (error.code === 'ENOENT') return null; throw error; });
+  if (!text || !hasSections(text) || text.includes(renderSections(ledger))) return false;
+  await writeFile(path, writeSections(text, ledger));
+  return true;
 }
 
 export async function evaluateStakeholderAnalysisGate({ root, input, envelope, draftExecutionId }) {
