@@ -737,12 +737,19 @@ test('only a design result finished after the revision wait outdates it', () => 
   assert.doesNotMatch(step('10'), /stale_revision/);
 });
 
-test('every technology of technology.md states its reason and alternatives; a document without the table still passes', () => {
+test('every technology of technology.md states its reason and linked alternatives; a document without the section still passes', () => {
   const documents = { api: API(GOOD_ROWS), data: DATA };
-  const table = (reason, alternative) => `${TECHNOLOGY}\n## 사용 기술\n\n| 기술·버전 | 용도 | 고른 이유 | 대안과 안 쓴 이유 | 감수할 단점 | 출처/확인일 |\n|---|---|---|---|---|---|\n| pg 8 | 저장 | ${reason} | ${alternative} | - | - |\n`;
+  const used = (...lines) => found(check({ ...documents, technology: `${TECHNOLOGY}\n## 사용 기술\n\n### pg 8\n\n${lines.join('\n')}\n\n## 실행·검증\n` }));
+  const reason = '- 고른 이유: 이미 쓰는 저장소의 공식 드라이버';
+  const linked = ['- **대안**:', '  - [postgres.js](https://github.com/porsager/postgres): 교체 이득이 없어 제외', '  - [Prisma](https://www.prisma.io/docs): 생성 단계가 늘어', '    제외'];
+  const refused = [['TECHNOLOGY_COVERAGE_INCOMPLETE', 'pg 8', 'interface']];
   assert.deepEqual(check({ ...documents, technology: TECHNOLOGY }), { ok: true, errors: [] });
-  assert.deepEqual(check({ ...documents, technology: table('이미 쓰는 드라이버', '기존 기술로 충족') }), { ok: true, errors: [] });
-  assert.deepEqual(found(check({ ...documents, technology: table('', '미정') })), [['TECHNOLOGY_COVERAGE_INCOMPLETE', 'pg 8', 'interface']]);
+  assert.deepEqual(used(reason, ...linked), []);
+  assert.deepEqual(used('- 고른 이유: ', ...linked), refused);
+  assert.deepEqual(used(reason), refused);
+  assert.deepEqual(used(reason, '- 대안: 기존 확장 / 별도 서비스'), refused);
+  assert.deepEqual(used(reason, '- 대안:', '  - 별도 서비스: 운영 부담', '  - 신규 도입: 불필요'), refused);
+  assert.deepEqual(used(reason, ...linked.slice(0, 2), '- 찾은 범위: npm과 공식 문서. 같은 일을 하는 유지 중인 드라이버가 더 없다'), []);
 });
 
 test('technology status and area spelling are normalized; a missing decision still blocks', () => {

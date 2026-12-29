@@ -13,7 +13,11 @@ model_tier: low_performance
 
 사용자 요청, `CONTEXT.md`, 완료된 tactical design 산출물을 확인한다. 먼저 현행 저장소의 runtime, framework, dependency, 테스트 명령, 배포·운영 안내를 [code-research](../code-research/GUIDE.md)로 `code_researcher`에게 맡겨 조사한다. 사용 중인 stack은 유효한 후보로 포함한다. 이미 요구를 충족하는 기술 결정은 재사용하고 불필요한 선택은 만들지 않는다.
 
-`.harness/internal-skills/technology-selection/GUIDE.md`의 기준 도출·후보 비교·공신력 있는 근거·불확실성 구분 원칙을 적용한다. 실행 환경이 달라지거나 운영 책임·비용·보안·데이터 제어·성능이 달라지는 중요 선택만 다룬다. 기존 stack을 유지하면 그 이유를 `사용 기술` 행에 한 줄로 적는다. 자료로 판정할 수 없는 중요한 선택만 한국어 한 묶음의 질문으로 반환한다. 답변을 요구하지 않은 기본값으로 기록하지 않는다.
+`.harness/internal-skills/technology-selection/GUIDE.md`의 기준 도출·후보 비교·공신력 있는 근거·불확실성 구분 원칙을 적용한다. 실행 환경이 달라지거나 운영 책임·비용·보안·데이터 제어·성능이 달라지는 중요 선택만 사용자에게 묻는다. 이미 쓰는 기술을 유지할 때도 이번 설계의 일을 하는 기술이면 실제 대안과 견준다.
+
+대안은 기억이나 저장소 내용만으로 적지 않는다. 기술마다 웹 검색 도구로 같은 일을 하는 제품·라이브러리를 찾고, 적을 후보의 공식 문서나 저장소를 열어 기능·정확도·성능·라이선스·유지 상태와 요구 충족 여부를 견준다. "이미 쓴다"나 "교체해야 한다"만으로 후보를 떨어뜨리지 않는다. 확인한 링크는 `technology.md`에 바로 적고 `knowledge/`에는 저장하지 않는다. 검색어에는 프로젝트 이름이나 비공개 내용을 넣지 않는다. 견준 결과 다른 후보가 요구에 분명히 더 맞으면 기존 기술이라는 이유로 덮지 말고 질문으로 돌려준다. 웹 검색을 쓸 수 없으면 대안을 지어내지 말고 그 사실을 빈틈으로 보고한다.
+
+자료로 판정할 수 없는 중요한 선택만 한국어 한 묶음의 질문으로 반환한다. 답변을 요구하지 않은 기본값으로 기록하지 않는다.
 
 ## 구현 기술 결정과 면담 완료 조건
 
@@ -39,7 +43,7 @@ model_tier: low_performance
 
 ## 산출물
 
-문서는 [템플릿](references/template.md)의 절 목록을 그대로 유지해 채운다. 현재 결정만 적고 재검토·재확인 서술, 변경 없음 메모, 변경 이력, 상류 변경 해설, 조사한 저장소의 commit hash는 쓰지 않는다. 새 기술은 기존 표의 행으로 더하고 새 `##` 절을 만들지 않는다. 재실행은 필요한 기술·버전·명령이 바뀔 때만 그 행을 고친다. 설계의 로직만 바뀌었으면 이 문서를 고치지 않는다. `docs/implementation/<plan-set-id>/technology.md`에 체크리스트의 적용 판정과 확정된 stack 및 버전 범위, 실제 실행·검증 명령과 전제, 쓰는 기술마다 용도, 고른 이유, 대안과 안 쓴 이유, 감수할 단점, 출처/확인일을 한국어로 기록한다. 구현에 필수인 미결정은 면담에서 해소하며, 비차단 불확실성은 명시한다. 계획 ID는 현재 worktree의 canonical `plan_set_id`를 사용한다. 필요하고 확인된 실행 방법 또는 infrastructure 전제가 달라질 때만 project-owned `.harness/agents/EXEC.md`의 관련 지침도 갱신한다. `unit-test-cli`에 적는 테스트 명령은 이 workspace에서 직접 한 번 실행해 본다(한 테스트로 좁혀도 된다). 실행되지 않는 명령은 적지 않고 실제로 실행되는 명령으로 바꾼다. 그 명령과 필요한 준비를 `.harness/agents/EXEC.md`에도 적고, 결과를 `result.test_runs`에 적는다. 필요한 코드나 인프라가 아직 없어 실행할 수 없는 명령만 `not_runnable`과 이유로 남긴다. 실행기가 완료 시 이 두 stage-owned 문서 경로만 자동 commit한다. 다른 파일을 수정하지 않는다.
+문서는 [템플릿](references/template.md)의 절 목록을 그대로 유지해 채운다. 현재 결정만 적고 재검토·재확인 서술, 변경 없음 메모, 변경 이력, 상류 변경 해설, 조사한 저장소의 commit hash는 쓰지 않는다. 새 기술은 `사용 기술`에 제목 하나로 더하고 새 `##` 절을 만들지 않는다. 재실행은 필요한 기술·버전·명령이 바뀔 때만 그 기술을 고친다. 설계의 로직만 바뀌었으면 이 문서를 고치지 않는다. `docs/implementation/<plan-set-id>/technology.md`에 체크리스트의 적용 판정과 확정된 stack 및 버전 범위, 실제 실행·검증 명령과 전제, 쓰는 기술마다 용도, 고른 이유, 링크가 있는 대안과 안 쓴 이유, 감수할 단점, 확인일을 한국어로 기록한다. 구현에 필수인 미결정은 면담에서 해소하며, 비차단 불확실성은 명시한다. 계획 ID는 현재 worktree의 canonical `plan_set_id`를 사용한다. 필요하고 확인된 실행 방법 또는 infrastructure 전제가 달라질 때만 project-owned `.harness/agents/EXEC.md`의 관련 지침도 갱신한다. `unit-test-cli`에 적는 테스트 명령은 이 workspace에서 직접 한 번 실행해 본다(한 테스트로 좁혀도 된다). 실행되지 않는 명령은 적지 않고 실제로 실행되는 명령으로 바꾼다. 그 명령과 필요한 준비를 `.harness/agents/EXEC.md`에도 적고, 결과를 `result.test_runs`에 적는다. 필요한 코드나 인프라가 아직 없어 실행할 수 없는 명령만 `not_runnable`과 이유로 남긴다. 실행기가 완료 시 이 두 stage-owned 문서 경로만 자동 commit한다. 다른 파일을 수정하지 않는다.
 
 Freeze가 읽는 표의 열 이름은 `항목 | 판정 | 결정·근거`다. `runtime`, `language-build`, `server-api`, `ui`, `storage`, `storage-access`, `migration`, `transactions`, `outbound`, `unit-test-tool`, `unit-test-cli`를 각각 한 행에 적는다. `SETTLED` 행에는 구체 결정과 근거를, `NOT_APPLICABLE` 행에는 적용되지 않는 이유를 적는다. 저장소 엔진은 `storage`에, 접근 client/driver/ORM 또는 파일 접근 방식은 `storage-access`에 적는다. 선언한 outbound 포트가 저장소 포트뿐이면 `outbound`에 해당 포트가 재사용할 저장 기술을 기록한다. 테스트 CLI는 모듈·인자까지 실제로 실행할 명령을 적는다. 서버/API 또는 UI를 framework 없이 구현하는 경우에도 구현 방식과 실행 명령을 `SETTLED`로 기록한다.
 

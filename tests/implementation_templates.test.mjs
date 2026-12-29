@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 
 const SKILLS = '.harness/internal-skills';
 const REQUIRED = {
-  'tactical-technology': ['## 체크리스트', '## 사용 기술', '## 실행·검증', '항목 | 판정 | 결정·근거', '기술·버전 | 용도 | 고른 이유 | 대안과 안 쓴 이유 | 감수할 단점'],
+  'tactical-technology': ['## 체크리스트', '## 사용 기술', '## 실행·검증', '항목 | 판정 | 결정·근거', '- 고른 이유:', '- 대안:\n  - ['],
   'tactical-api': ['## 적용 범위', '## 공통 규약', '## Endpoint', '## 범위 밖', 'Method / path'],
   'tactical-data': ['## 저장 상태', '## 인프라 바인딩', '## 데이터 전달 계약', 'context-components-v1'],
 };
@@ -83,4 +83,7 @@ test('technology.md asks for technologies with reasons and alternatives, never f
     assert.match(text, /호출 순서, 클래스·메서드, 처리 절차, 트랜잭션 경계, 실패 처리/);
     assert.match(text, /설계의 로직만 바뀌었으면 이 문서를 고치지 않는다/);
   }
+  assert.match(guide, /웹 검색 도구로[\s\S]*대안을 지어내지 말고/);
+  assert.doesNotMatch(template, /기존 기술로 충족/);
+  for (const text of [template, guide]) assert.match(text, /"이미 쓴다"나 "교체해야 한다"만으로/);
 });
