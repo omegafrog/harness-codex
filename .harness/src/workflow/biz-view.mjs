@@ -33,9 +33,17 @@ function requirementText(item, section) {
   if (!item) return withoutSources(section.lines.join('\n')).trim();
   const value = (text) => withoutSources(String(text ?? '')).trim();
   const purpose = section.lines.map((line) => /^- 업무 목적[ \t]*[:：][ \t]*(.+)$/.exec(line)?.[1]).find(Boolean);
+  // requirements.json holds the exceptions and completion conditions only; the scenario and the rules are written in requirements.md.
+  const written = (label) => {
+    const start = section.lines.findIndex((line) => new RegExp(`^- ${label}[ \\t]*[:：]`).test(line));
+    if (start < 0) return [];
+    const length = section.lines.slice(start + 1).findIndex((line) => line.trim() && !/^[ \t]/.test(line));
+    return withoutSources(section.lines.slice(start, length < 0 ? undefined : start + 1 + length).join('\n')).trimEnd().split('\n');
+  };
   const list = (label, entries) => entries?.length ? [`- ${label}:`, ...entries.map((entry) => `  - ${value(entry).replace(/\n/g, '\n    ')}`)] : [];
   return [
     ...[['컨텍스트', item.context], ['업무 목적', purpose], ['업무 주체', item.actor]].filter(([label, text]) => text || label !== '업무 목적').map(([label, text]) => `- ${label}: ${value(text)}`),
+    ...['정상 시나리오', '업무 규칙', '공통 규칙'].flatMap(written),
     ...list('예외 시나리오', item.exceptions),
     ...list('완료 조건', item.completion),
   ].join('\n');

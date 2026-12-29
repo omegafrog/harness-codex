@@ -21,7 +21,7 @@ const tactical = [{ path: DEEPENING }, { path: TACTICAL_TEMPLATE, omit: ['^## �
 export const STAGE_REFERENCES = {
   // discover: stakeholder analysis, subdomain candidates, terms, event storming and classification in one run.
   discover: [{ path: `${SKILLS}/stakeholder-analysis/references/output-template.md` },
-    requirements(header, '^### 요구사항 초안', '^### BIZ-01', '^## 3\\. 용어', '^## 5\\.', ...MAP_SHAPE),
+    requirements(header, '^### 요구사항 초안', '^### BIZ-01', '^## 5\\.', ...MAP_SHAPE),
     { path: `${SKILLS}/event-storming/references/diagrams.md` }],
   // requirements: fixes requirements.md and the bounded contexts in one run.
   requirements: [requirements('^## 2\\. 업무', '^## 6\\. 공통', ...MAP_SHAPE), { path: COVERAGE }],

@@ -1,5 +1,5 @@
 // Strategic design has its own documents: CONTEXT-MAP.md holds the subdomains, the contexts and which context owns each BIZ, and
-// docs/specs/<plan-set-id>/diagrams/events/*.puml holds the event flow. requirements.md holds business requirements only. Older plan
+// docs/specs/<plan-set-id>/diagrams/events/*.puml holds the event flow, and CONTEXT.md the terms. requirements.md holds business requirements only. Older plan
 // sets keep those sections in requirements.md; they read unchanged, and the run that changes such a document moves them out.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -10,9 +10,12 @@ import { withoutHistory } from './requirements-review.mjs';
 import { clean, isBlank, parseTables, rowCells } from './structure-model.mjs';
 
 export const CONTEXT_MAP = 'CONTEXT-MAP.md';
+export const GLOSSARY = 'CONTEXT.md';
 const HEADING = '## 서브도메인';
+const TERMS = /^##[ \t]+3\.[ \t]*용어/;
 const COLUMNS = ['요구사항', 'SD', '이름', '업무 범위', '포함 업무', '분류', '근거', '상태'];
-const POINTER = '- 경계와 업무 흐름: [CONTEXT-MAP.md](../../../CONTEXT-MAP.md), [이벤트 그림](diagrams/events/)';
+const FORMER_POINTER = '- 경계와 업무 흐름: [CONTEXT-MAP.md](../../../CONTEXT-MAP.md), [이벤트 그림](diagrams/events/)';
+const POINTER = '- 경계, 업무 흐름, 용어: [CONTEXT-MAP.md](../../../CONTEXT-MAP.md), [이벤트 그림](diagrams/events/), [CONTEXT.md](../../../CONTEXT.md)';
 const specOf = (planSetId) => `docs/specs/${planSetId}/`;
 const has = (table, ...columns) => columns.every((column) => table.header.includes(column));
 const cell = (value) => String(value ?? '').replace(/\s*\n\s*/g, ' ').replaceAll('|', '\\|').trim() || '-';
@@ -54,11 +57,11 @@ const purposes = (lines) => {
   return found;
 };
 
-// requirements.md with business requirements only: no change history, no subdomain, context and event sections, no resolved hotspots, and no
+// requirements.md with business requirements only: no change history, no subdomain, context, event and term sections, no resolved hotspots, and no
 // `시작 조건`·`응답` next to the `업무 목적` that says the same. Idempotent; a current document comes back unchanged.
 export function bareRequirements(requirements) {
   if (typeof requirements !== 'string') return requirements;
-  const text = withoutHistory(requirements);
+  const text = withoutHistory(requirements).split('\n').map((line) => (line === FORMER_POINTER ? POINTER : line)).join('\n');
   const lines = text.split('\n'), withPurpose = purposes(lines), keepHotspots = openHotspot(text);
   const out = [];
   let level = 0, field = false, biz = null, fence = false, dropped = false;
@@ -69,7 +72,7 @@ export function bareRequirements(requirements) {
       field = false;
       if (level && heading[1].length <= level) level = 0;
       biz = heading[1].length <= 3 ? /^BIZ-\d+\b/.exec(heading[2])?.[0] ?? null : biz;
-      if (!level && (/^##[ \t]+1\.[ \t]*서브도메인/.test(line) || /^##[ \t]+4\.[ \t]*서브도메인 간 이벤트/.test(line) || /^###[ \t]+1\.\d/.test(line)
+      if (!level && (/^##[ \t]+1\.[ \t]*서브도메인/.test(line) || /^##[ \t]+4\.[ \t]*서브도메인 간 이벤트/.test(line) || TERMS.test(line) || /^###[ \t]+1\.\d/.test(line)
         || !keepHotspots && /^##[ \t]+5\.[ \t]*hotspot/i.test(line))) level = heading[1].length;
     } else if (!fence && !level) {
       if (biz && (/^- 이벤트 흐름[ \t]*[:：]/.test(line) || withPurpose.has(biz) && /^- (?:시작 조건|응답)[ \t]*[:：]/.test(line))) field = true;
@@ -176,8 +179,21 @@ export function missingFromDiagrams(requirements, diagrams) {
   return [...new Set(missing)];
 }
 
-// Errors of a changed requirements document at completion: every BIZ has one context in CONTEXT-MAP.md, and the diagrams hold every event.
-export function strategyErrors({ requirements, contextMap, diagrams, planSetId, business }) {
+// The terms of an older requirements.md that have no entry of their own in CONTEXT.md: removing the table would lose them.
+export function missingFromGlossary(requirements, glossary) {
+  const lines = String(requirements ?? '').split('\n'), start = lines.findIndex((line) => TERMS.test(line));
+  if (start < 0) return [];
+  const end = lines.findIndex((line, index) => index > start && /^##?[ \t]/.test(line));
+  const terms = parseTables(lines.slice(start + 1, end < 0 ? lines.length : end).join('\n')).filter((table) => has(table, '용어', '뜻')).flatMap((table) => table.rows.map((row) => clean(row['용어'])));
+  // An entry starts its line with the term, whatever list, heading or table shape the project uses; the scope in brackets may differ.
+  const entries = String(glossary ?? '').split('\n').map((line) => line.replace(/^[\s|>#*`-]+/, '').normalize('NFC'));
+  const named = (term) => entries.some((line) => line.startsWith(term) && !/^[\p{L}\p{N}]/u.test(line.slice(term.length)));
+  return terms.filter((term) => !isBlank(term) && !named(term.replace(/[ \t]*\([^)]*\)[ \t]*$/, '').normalize('NFC')));
+}
+
+// Errors of a changed requirements document at completion: every BIZ has one context in CONTEXT-MAP.md, the diagrams hold every event, and
+// CONTEXT.md every term, also of a table the run already took out of the `committed` text.
+export function strategyErrors({ requirements, contextMap, diagrams, planSetId, business, glossary = '', committed = null }) {
   if (!business.length) return [];
   const errors = [];
   const map = convertContextMap(contextMap, requirements, planSetId);
@@ -187,6 +203,8 @@ export function strategyErrors({ requirements, contextMap, diagrams, planSetId, 
   if (wrong.length) errors.push({ code: 'BIZ_CONTEXT_MISSING', id: wrong.join(', '), path: CONTEXT_MAP, message: `${CONTEXT_MAP} must place each BIZ in exactly one context, but ${wrong.map((id) => `${id} has ${owners(id).join(' and ') || 'none'}`).join('; ')}. In \`${HEADING}\`, the rows of ${specOf(planSetId)}requirements.md list the BIZ per context in \`포함 업무\`, for example \`community(BIZ-01, BIZ-02), moderation(BIZ-03)\`.` });
   const missing = missingFromDiagrams(requirements, diagrams);
   if (missing.length) errors.push({ code: 'EVENTS_NOT_IN_DIAGRAM', path: `${specOf(planSetId)}diagrams/events`, message: `The event tables leave requirements.md when this run completes, and ${specOf(planSetId)}diagrams/events does not say these ${missing.length} entries of them yet:\n${missing.map((item) => `- ${item}`).join('\n')}\nWrite each into its SD-xx.events.puml (or cross-subdomain.events.puml) with these words, fix a step or lane the table no longer supports, and check the syntax.` });
+  const terms = [...new Set([requirements, committed].flatMap((text) => missingFromGlossary(text, glossary)))];
+  if (terms.length) errors.push({ code: 'TERMS_NOT_IN_CONTEXT', id: terms.join(', '), path: GLOSSARY, message: `Terms belong to ${GLOSSARY} only, and the \`## 3. 용어\` table leaves requirements.md when this run completes. ${GLOSSARY} has no entry yet for: ${terms.join(', ')}. Add each with its meaning and forbidden words in the format ${GLOSSARY} already uses, and name ${GLOSSARY} in the artifacts.` });
   return errors;
 }
 
@@ -214,6 +232,6 @@ export function workspaceStrategyErrors({ root, planSetId, requirements, busines
   let committed = null;
   try { committed = execFileSync('git', ['show', `HEAD:${specOf(planSetId)}requirements.md`], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 }); } catch { /* not committed yet */ }
   if (committed === requirements) return [];
-  const contextMap = (draftRoot ? readText(join(draftRoot, CONTEXT_MAP)) : null) ?? readText(join(root, CONTEXT_MAP));
-  return strategyErrors({ requirements, contextMap, diagrams: readEventDiagrams(root, planSetId, draftRoot), planSetId, business });
+  const project = (name) => (draftRoot ? readText(join(draftRoot, name)) : null) ?? readText(join(root, name));
+  return strategyErrors({ requirements, committed, contextMap: project(CONTEXT_MAP), glossary: project(GLOSSARY), diagrams: readEventDiagrams(root, planSetId, draftRoot), planSetId, business });
 }

@@ -35,7 +35,7 @@ test('the requirements.md template, the stage guides and the orchestrator agree 
   const template = await read(TEMPLATE);
   const document = fenced(template, 'markdown').find((block) => block.startsWith('# 요구사항 명세'));
   assert.ok(document, 'the template carries the document shape');
-  assert.deepEqual([...document.matchAll(/^## (.+)$/gm)].map((match) => match[1]), ['2. 업무', '3. 용어', '5. hotspot', '6. 공통']);
+  assert.deepEqual([...document.matchAll(/^## (.+)$/gm)].map((match) => match[1]), ['2. 업무', '5. hotspot', '6. 공통']);
   assert.match(document, /^- 상태: draft \| fixed$/m);
   // Subdomains, contexts and the event flow have their own documents; requirements.md only links them.
   assert.match(document, /\]\(\.\.\/\.\.\/\.\.\/CONTEXT-MAP\.md\)[^\n]*\]\(diagrams\/events\/\)/);
@@ -47,16 +47,15 @@ test('the requirements.md template, the stage guides and the orchestrator agree 
     assert.ok(setupMap.includes(header), `a new project's map has the same columns: ${header}`);
   }
   assert.match(map1, /\| community\(BIZ-01, BIZ-02\) \| core \|[^\n]*\| confirmed \|/, 'a confirmed subdomain carries its class and the context of its BIZ');
-  assert.match(document, /\| 회원 \(커뮤니티\) \|/, 'a term that differs by context has one row per context with the context in the term cell');
-  assert.match(document, /^\| 용어 \| 뜻 \| 쓰지 않을 말 \|$/m, 'the term table has exactly three columns');
-  const biz = document.slice(document.indexOf('### BIZ-01'), document.indexOf('## 3. 용어'));
+  assert.doesNotMatch(document, /\| 용어 \|/, 'terms live in CONTEXT.md only');
+  assert.match(document, /\]\(\.\.\/\.\.\/\.\.\/CONTEXT\.md\)/);
+  const biz = document.slice(document.indexOf('### BIZ-01'), document.indexOf('## 5. hotspot'));
   for (const field of ['상태', '업무 목적', '업무 주체', '참여한 stakeholder', '정상 시나리오', '업무 규칙', '예외 시나리오', '완료 조건']) assert.match(biz, new RegExp(`^- ${field}:`, 'm'), field);
   assert.doesNotMatch(biz, /변경 이력/, 'a document holds only what is valid now');
   assert.doesNotMatch(biz, /^- (?:시작 조건|응답|이벤트 흐름):/m, 'the purpose and the normal scenario already say these');
   assert.match(biz, /INV-01/); assert.match(biz, /EX-01/); assert.match(biz, /AC-01/);
   for (const source of ['요청 원문', 'CAND-02 채택', '사용자 결정', '요청 해석(에이전트 제안)']) assert.ok(template.includes(source), `source: ${source}`);
   for (const heading of ['6.1 범위·비목표', '6.2 우선순위·트레이드오프', '6.3 업무 상태·전이', '6.4 E2E 시나리오']) assert.ok(document.includes(heading), heading);
-  assert.match(document, /\(사용자 결정\)/, 'a user-decided term row says so');
   assert.doesNotMatch(document, /\]\(diagrams\/events\/<name>\.svg\)/, 'the template no longer links a rendered .svg');
 
   // The persona record keeps only the persona record; the requirements it settles live in requirements.md.

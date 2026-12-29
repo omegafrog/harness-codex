@@ -224,6 +224,20 @@ export async function migrateLegacyTacticalDesign({ root, planSetId }) {
   return { from: legacy, to: current };
 }
 
+// Each stage drops the renders of its own diagrams: the requirements flow those of the events, a tactical stage the others.
+// A render the stage reported goes too, so that it is never committed; only tracked ones are returned, as removals to commit.
+async function dropRenders(root, planSetId, tactical, strategic, artifacts) {
+  if (!tactical && !strategic) return [];
+  const directory = `docs/specs/${planSetId}/diagrams`;
+  const tracked = new Set((await git(root, 'ls-files', '-z', '--', directory)).split('\0').filter(Boolean));
+  const own = [...new Set([...tracked, ...artifacts])].filter((path) => path.endsWith('.svg') && path.startsWith(`${directory}/`) && path.startsWith(`${directory}/events/`) === strategic && existsSync(join(root, path.replace(/\.svg$/, '.puml'))));
+  for (const path of own) {
+    await assertWorkspaceTarget(root, path);
+    await rm(join(root, path), { force: true });
+  }
+  return own.filter((path) => tracked.has(path));
+}
+
 export async function commitWorkflowDocuments({ root, input, rawPath, domainPaths = [] }) {
   // The screen stage runs the frontend-design skill, which other stages share: its documents are found by the stage.
   const owner = input?.context?.stage_id === 'frontend-design-brief' ? 'frontend-design-brief' : input?.skill;
@@ -263,6 +277,7 @@ export async function commitWorkflowDocuments({ root, input, rawPath, domainPath
   if (tactical && !deepening) {
     for (const path of artifacts) {
       if (!decisionDocument.test(path) && !(stageCovers(input.skill, 'aggregate-design') && isTacticalClassDiagram(path, planSetId))) continue;
+      if (path.endsWith('.svg') && existsSync(join(root, path.replace(/\.svg$/, '.puml')))) continue;
       await assertWorkspaceTarget(root, path);
       if (!(await lstat(join(root, path))).isFile()) throw new Error(`Tactical artifact must be a regular file: ${path}`);
       paths.push(path);
@@ -287,6 +302,8 @@ export async function commitWorkflowDocuments({ root, input, rawPath, domainPath
       paths.push(...[...view.files, ...view.removed].filter((path) => !paths.some((item) => path.startsWith(`${item}/`))));
     } catch (error) { process.stderr.write(`Harness: the business reading view was not regenerated: ${error.message}\n`); }
   }
+  // Only the .puml is kept: a picture an earlier Harness committed beside it stays as it was drawn while its source moves on.
+  if (envelope.status === 'completed') paths.push(...(await dropRenders(root, planSetId, tactical, stageCovers(input.skill, 'requirements-fix') || stageCovers(input.skill, 'event-storming'), artifacts)).filter((path) => !paths.some((item) => path.startsWith(`${item}/`))));
   const changed = (await git(root, 'status', '--porcelain', '-z', '--untracked-files=all', '--', ...paths)).split('\0').filter(Boolean);
   if (!changed.length) return null;
   // `present` is staged as the working tree has it. A document that already left both the working tree and the index (the

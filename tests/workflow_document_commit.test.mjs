@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -174,7 +175,8 @@ test('each tactical stage commits its own design, reported project artifacts, an
     for (const path of [`${diagram}.puml`, `${diagram}.svg`, decision, otherScope, ...untouched]) await writeFile(join(root, path), 'fixture\n');
     await writeFile(join(root, 'docs/specs/set/tactical-design.md'), '# 전술 설계\n\n## 1. 모델 후보\n\n## 2. Aggregate\n');
     assert.match(await run('tactical-design', 'completed', listed('docs/architecture/domain-model.md', 'CONTEXT.md', `${diagram}.puml`, `${diagram}.svg`, decision, otherScope)), /^[0-9a-f]{40}$/);
-    assert.deepEqual(lastFiles(), ['CONTEXT.md', decision, 'docs/architecture/domain-model.md', `${diagram}.puml`, `${diagram}.svg`, 'docs/specs/set/tactical-design.md']);
+    assert.deepEqual(lastFiles(), ['CONTEXT.md', decision, 'docs/architecture/domain-model.md', `${diagram}.puml`, 'docs/specs/set/tactical-design.md'], 'a render beside its source is not committed');
+    assert.equal(existsSync(join(root, `${diagram}.svg`)), false);
     assert.equal(lastSubject(), 'tactical-design: set');
 
     // The merged tactical-design stage owns the context map, but commits it only when its result reports it.
