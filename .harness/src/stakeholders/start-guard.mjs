@@ -1,6 +1,7 @@
 // Refuses helpers of the discover stage until there is something to work from: the confirmed intent for the roles, the user's decisions for a review. Synchronous: it runs in a tool hook.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { LEDGER_VERSION } from './discussion.mjs';
 
 const HELPERS = new Set(['stakeholder_persona', 'requirements_gap_reviewer']);
 const read = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
@@ -29,7 +30,7 @@ export function unconfirmedIntentDecision(event) {
   try { planSets = readdirSync(base); } catch { return null; }
   const planSet = planSets.find((id) => existsSync(join(found.io, id, 'discover', String(running.execution_id))));
   const ledger = planSet && read(join(base, planSet, 'discussion.json'));
-  if (ledger?.version !== 2) return null;
+  if (ledger?.version !== LEDGER_VERSION) return null;
   if (ledger.intent?.confirmed_by) {
     if (type !== 'requirements_gap_reviewer') return null;
     const heard = new Set([...Object.keys(ledger.proposals ?? {}), ...(ledger.absent ?? []).map((item) => item.persona_id)]);

@@ -107,7 +107,7 @@ test('the requirements.md template, the stage guides and the orchestrator agree 
   // The user sees which stakeholder each candidate question came from, by role and participant ID.
   const analysisGuide = (await read('.harness/internal-skills/stakeholder-analysis/GUIDE.md')) + await read('.harness/internal-skills/stakeholder-analysis/references/ask-and-record.md');
   assert.match(analysisGuide, /Start each question title with the stakeholders it came from, each by the role and ID of the participant table/);
-  assert.match(analysisGuide, /`\[제안: 리드 개발자\(LENS-TECH\), 재무 담당\(LENS-FINANCE\)\] ISS-01/);
+  assert.match(analysisGuide, /`\[제안: 요청 해석\(에이전트\)\] OPEN-01/);
   const events = await read('.harness/internal-skills/event-storming/GUIDE.md');
   assert.match(events, /`mode: events`/);
   assert.match(events, /`stakeholder_persona`/);
@@ -176,7 +176,7 @@ test('the requester is a stakeholder: requested features are settled, and a pers
   assert.match(candidates, /다른 활동의 규칙·예외·정책·상태 전이에 묻힌 동작도 확인한다/);
   assert.match(candidates, /`result\.owner_stage: stakeholder-analysis`/);
   const analysisGuide = (await read('.harness/internal-skills/stakeholder-analysis/GUIDE.md')) + await read('.harness/internal-skills/stakeholder-analysis/references/ask-and-record.md');
-  assert.match(analysisGuide, /asking whether a feature the request names is in scope/);
+  assert.match(analysisGuide, /Asking whether something the request itself names is in scope/);
   assert.match(analysisGuide, /split it into distinct, observable capabilities or user outcomes/);
   assert.match(analysisGuide, /do not use the umbrella goal as the only feature/);
 });

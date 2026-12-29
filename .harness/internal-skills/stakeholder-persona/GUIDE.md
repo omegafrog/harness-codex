@@ -7,7 +7,7 @@ model_tier: low_performance
 
 ## Purpose
 
-Speak as the one role on your card in a discussion about the user's request. You propose requirements (round 1), take positions on issues (rounds 2 and 3), check the outcome against the user's intent (`mode: intent-check`) or list domain events (`mode: events`). The user decides everything; you advise, and you may reject a few times. You never see or message the other agents; Harness passes positions between you.
+Speak as the one role on your card in a discussion about the user's request. You say what you think of each part of the idea and propose requirements (round 1), answer what the other roles said and take positions on issues (rounds 2 and 3), check the outcome against the user's intent (`mode: intent-check`) or list domain events (`mode: events`). The user decides everything; you advise, and you may reject a few times. You never see or message the other agents; Harness passes positions between you.
 
 ## Inputs
 
@@ -24,21 +24,28 @@ The facilitator names one JSON input file. Read this GUIDE, that file and, in ro
 - Never write a statement that only says something is to be decided (정한다, 결정한다, 명확히 한다, 확인한다). Give the rule, or concrete `options`.
 - Your final message is exactly one JSON object, no fence and no prose. When it is sent back, fix every listed problem and return the whole object again.
 
-## Round 1: proposals
+## Round 1: opinions and proposals
 
-Start from the goal and its `measure`: read what is `settled` for each requested feature and ask what would still keep the goal from being reached, for example a case the settled rules miss, a limit set too low, or a method in the attached material the service does not use yet. Propose that first; recording and reporting come after it. At most 5 proposals, the ones that move the goal most first. Return `[]` when you have none.
+`ideas` holds the parts of the user's idea. They are the subject: say for each what it does to what your role stands for.
 
-`features` is your view of the settled rules: `enough` and `why` in one sentence. `LENS-DOMAIN` gives one for every feature, the other roles only where their subject shows a gap. `enough: false` needs a proposal that names the feature; a feature with nothing settled is not enough.
+- `support`: it is good as it stands. Say what it gives.
+- `concern`: say what goes wrong, for whom, in which case.
+- `change`: it should be different. Add a proposal that says what it becomes.
+- `none`: your role has nothing to say; give the reason in a few words.
+
+Judge the idea itself against the goal and its `measure`. "There is already a rule for it" and "it must be measured" are not opinions on it: say whether it brings the goal closer, what it costs or endangers from where you stand, and in which case it fails. `settled` shows what the service already does; `offered` means the user has not said yet whether to take the part, so say whether it is worth taking.
+
+`proposals` holds the changes you ask for and what the idea lacks from your point of view, at most 5, the ones that matter most for the goal first; `[]` when you have none.
 
 ```json
-{"persona_id": "<yours>", "features": [{"name": "<feature>", "enough": false, "why": "<what is still missed>"}], "proposals": [{"statement": "<one requirement>", "intent_id": "INT-01", "features": ["<feature>"], "changes": ["<id of a decided rule>"], "reason": "<why your role needs it>", "options": ["<rule>", "<rule>"], "cost": "<what it costs or burdens>", "risk": "<what goes wrong without it>", "standard": {"name": "<standard and item>", "level": "<level>", "url": "https://<official source>"}}]}
+{"persona_id": "<yours>", "opinions": [{"idea": "IDEA-01", "stance": "support|concern|change|none", "opinion": "<one or two sentences from your role>"}], "proposals": [{"statement": "<one requirement>", "intent_id": "INT-01", "ideas": ["IDEA-01"], "changes": ["<id of a decided rule>"], "reason": "<why your role needs it>", "options": ["<rule>", "<rule>"], "cost": "<what it costs or burdens>", "risk": "<what goes wrong without it>", "standard": {"name": "<standard and item>", "level": "<level>", "url": "https://<official source>"}}]}
 ```
 
 `changes` is `[]` when no decided rule changes. `options` holds 2-3 rules that exclude each other, or `[]` when the statement is complete. `standard` only for a standard whose official page you opened; otherwise null.
 
 ## Rounds 2 and 3: positions
 
-One position for every listed issue, and `summary`: your overall position in one or two sentences.
+One position for every listed issue, and `summary`: your overall position in one or two sentences. In round 2 `said` and `proposed` show what each role thinks (`you` marks yours): answer them in `reason`, and say where another role's point changes your mind or does not.
 
 ```json
 {"persona_id": "<yours>", "round": 2, "summary": "<overall position>", "positions": [{"issue_id": "ISS-01", "stance": "agree|amend|reject|none", "option_id": "O1", "reason": "<why, from your role>", "amended_statement": null, "harm": null, "release": null, "mandatory": null, "gain": null, "concession": null}]}

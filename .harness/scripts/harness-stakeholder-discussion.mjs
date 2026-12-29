@@ -1,24 +1,27 @@
 #!/usr/bin/env node
 // Runs the stakeholder discussion over one ledger: round inputs, replies, decisions, the intent check and the document sections.
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listBaseline, uncoveredChapters, writeBaseline } from '../../.harness/src/stakeholders/baseline.mjs';
 import {
-  CONFIRM_FIRST, ROLES, acceptDifferences, addIssues, awaited, checkInput, collectReplies, confirmIntent, decisionText, intentConfirmed, openFinalRound, openRounds, questionPlan, readLedger, recordCheck, recordDecisions, recordReply, roundInput, setIssues, startDiscussion, updateLedger, writeSections,
+  CONFIRM_FIRST, ROLES, acceptDifferences, addIssues, awaited, checkInput, collectReplies, concernsOf, confirmIntent, decisionText, intentConfirmed, openFinalRound, openRounds, questionPlan, readLedger, recordCheck, recordDecisions, recordReply, roundInput, setIssues, startDiscussion, updateLedger, writeSections,
 } from '../../.harness/src/stakeholders/discussion.mjs';
+import { QUESTIONS_FILE, issueQuestions, issueWordingProblems } from '../../.harness/src/stakeholders/issue-questions.mjs';
 
 const USAGE = `Usage: harness-stakeholder-discussion.mjs <command> --ledger <discussion.json>
   sources --root <workspace>           lists the base-branch documents the roles can read
-  start  --root <workspace> --input <{request,specs,attachments,features,topics_left_out,intent}.json> [--restart true]
+  start  --root <workspace> --input <{request,specs,attachments,ideas,topics_left_out,intent}.json> [--restart true]
   confirm --execution-id <id> --input <{source,changes:[{id,text}],handled:[{input,items|why}]}.json> [--restart true]
                                        records the user's answers on the intent
   input  --round 1|2|3                 writes one input file per role and prints the paths
   collect --round 1|2|3 --execution-id <id>   waits for the started roles and records their final messages
   reply  --round 1|2|3 --persona <LENS-id> --reply <file>
-  issues --input <{issues,not_discussed}.json> | --add true --input <{issues}.json>
-  plan                                 what is open and what to ask the user
-  decide --input <{decisions}.json>
+  issues --input <{issues,not_discussed,concerns_settled}.json> | --add true --input <{issues}.json>
+  plan                                 what is open, and what each role stands for
+  ask    --execution-id <id> --input <{recommend:[{issue_id,option_id,why}],bundle_why,individually}.json>
+                                       writes the questions on the issues; the runner puts them into your submission
+  decide --execution-id <id> --input <{decisions}.json>
   check-input [--requirements <path>]  writes the input file of the intent check
   check  --reply <file> | --accept <{INT-01: answer id}.json>
   write  --document <stakeholder-analysis.md>
@@ -55,8 +58,13 @@ async function main() {
     const input = await json(flags.input);
     if (input.intent?.confirmed_by) throw new Error('start takes no confirmed_by; record the user\'s answers with confirm');
     const { sources, materials } = await writeBaseline({ root: resolve(flags.root ?? process.cwd()), directory: dirname(path), specs: input.specs, attachments: input.attachments });
-    const silent = uncoveredChapters(materials, [...(input.features ?? []), ...(input.topics_left_out ?? [])]);
-    if (silent.length) throw new Error(`Chapters of the attached material that nothing points to. Give each a feature, or a topics_left_out entry with why, whose source is "<path>:<line>" inside the chapter (a table of contents line does not count for its chapter):\n${silent.map((item) => `- ${item}`).join('\n')}`);
+    const silent = uncoveredChapters(materials, [...(input.ideas ?? []), ...(input.topics_left_out ?? [])]);
+    if (silent.length) throw new Error(`Chapters of the attached material that nothing points to. Give each an idea, or a topics_left_out entry with why, whose source is "<path>:<line>" inside the chapter (a table of contents line does not count for its chapter):\n${silent.map((item) => `- ${item}`).join('\n')}`);
+    // An idea set down as new although the service has it would be asked again; a chosen document that settles nothing says so.
+    const rules = (input.ideas ?? []).flatMap((item) => item?.settled ?? []).map((rule) => rule?.rule);
+    if (input.specs.length && !rules.length) throw new Error('settled is empty for every idea, yet you chose documents in specs. Read them and give each idea the rules the service already has for it, or drop a document that has none');
+    const strange = rules.filter((rule) => !sources.rules.includes(rule));
+    if (strange.length) throw new Error(`settled names rules that are not in the chosen documents: ${strange.join(', ')}`);
     input.sources = sources;
     return print(await change((before) => { const ledger = startDiscussion(before, input, { restart: flags.restart === 'true' }); return { ledger, output: { confirmed: Boolean(ledger.intent.confirmed_by), ...(before?.issues?.some((issue) => issue.decision) && !ledger.issues.length ? { decided_before: before.issues.filter((issue) => issue.decision).map((issue) => ({ issue_id: issue.issue_id, name: issue.name, decision: decisionText(issue) })), next: 'the restart cleared these user decisions: carry each into the intent as a decided item' } : {}), unknown: ledger.intent.items.filter((item) => item.unknown).map((item) => item.id) } }; }));
   }
@@ -82,14 +90,14 @@ async function main() {
     let stops = await messages();
     const waiting = async () => { const now = await readLedger(path); if (!now) return false; const { owing, arrived } = awaited(now, round, stops); return arrived < owing; };
     while (await waiting() && Date.now() < until) { await new Promise((done) => { setTimeout(done, 1000); }); stops = await messages(); }
-    return print(await change((ledger) => { const output = collectReplies(ledger, round, stops); return { ledger, output }; }));
+    return print(await change((ledger) => { const output = collectReplies(ledger, round, stops); return { ledger, output: { ...output, ...(round === 1 && !output.missing.length ? { concerns: concernsOf(ledger).map(({ id, stance, opinion }) => ({ id, stance, opinion })) } : {}) } }; }));
   }
   if (command === 'reply') {
     const raw = await readFile(flags.reply, 'utf8');
     return print(await change((ledger) => { const output = recordReply(ledger, flags.persona, Number(flags.round), raw); return { ledger, output }; }));
   }
-  if (command === 'issues') { const input = await json(flags.input); return print(await change((before) => { const ledger = flags.add === 'true' ? addIssues(before, input) : setIssues(before, input); return { ledger, output: { issues: ledger.issues.length } }; })); }
-  if (command === 'decide') { const input = await json(flags.input); return print(await change((ledger) => ({ ledger: recordDecisions(ledger, input.decisions), output: { undecided: ledger.issues.filter((issue) => !issue.decision).map((issue) => issue.issue_id) } }))); }
+  if (command === 'issues') { const input = await json(flags.input); return print(await change((before) => { const ledger = flags.add === 'true' ? addIssues(before, input) : setIssues(before, input); const wording = issueWordingProblems(ledger); if (wording.length) throw new Error(wording.join('; ')); return { ledger, output: { issues: ledger.issues.length } }; })); }
+  if (command === 'decide') { const input = await json(flags.input); await rm(join(execution(), QUESTIONS_FILE), { force: true }); return print(await change((ledger) => ({ ledger: recordDecisions(ledger, input.decisions), output: { undecided: ledger.issues.filter((issue) => !issue.decision).map((issue) => issue.issue_id) } }))); }
   if (command === 'check') {
     if (flags.accept) { const accepted = await json(flags.accept); return print(await change((ledger) => ({ ledger: acceptDifferences(ledger, accepted), output: { accepted: Object.keys(accepted) } }))); }
     const raw = await readFile(flags.reply, 'utf8');
@@ -100,6 +108,11 @@ async function main() {
   if (command === 'check-input') return print({ input: await file('intent-check.json', checkInput(ledger, flags.requirements ? resolve(flags.requirements) : null)) });
   if (command === 'plan' && !intentConfirmed(ledger)) return print({ intent: 'not confirmed', unknown: ledger.intent.items.filter((item) => item.unknown).map((item) => item.id), next: CONFIRM_FIRST });
   if (command === 'plan') return print({ missing: openRounds(ledger), ...questionPlan(ledger) });
+  if (command === 'ask') {
+    const questions = issueQuestions(ledger, await json(flags.input), flags['execution-id']);
+    await writeFile(join(execution(), QUESTIONS_FILE), `${JSON.stringify(questions, null, 1)}\n`);
+    return print({ questions: questions.map((item) => item.title), next: 'write --document, then return action_required / USER_DECISION_REQUIRED. The runner adds these questions; put only your own questions on open facts in `questions`, or []' });
+  }
   if (command === 'write') {
     const target = resolve(flags.document);
     const before = await readFile(target, 'utf8').catch((error) => { if (error.code === 'ENOENT') return ''; throw error; });

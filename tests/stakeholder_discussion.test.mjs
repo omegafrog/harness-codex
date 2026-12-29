@@ -9,23 +9,23 @@ import {
   ROLE_IDS, acceptDifferences, checkDiscussion, classifyIssue, openFinalRound, openRounds, questionPlan, recordCheck, recordDecisions, recordReply, rejectionsUsed, renderSections, roundInput, setIssues, startDiscussion, validateIntent, writeSections,
 } from '../.harness/src/stakeholders/discussion.mjs';
 import { evaluateStakeholderAnalysisGate } from '../.harness/src/workflow/stakeholder-analysis-gate.mjs';
-import { INTENT, quietDiscussion, reflected, started, withDiscussion } from './support/discussion.mjs';
+import { INTENT, opinions, quietDiscussion, reflected, started, withDiscussion } from './support/discussion.mjs';
 
 const run = promisify(execFile);
 const [DOMAIN, TECH, SECURITY, FINANCE] = ROLE_IDS;
-const proposal = (extra = {}) => ({ statement: '환불은 하루 안에 끝난다', reason: '이유', intent_id: 'INT-01', features: ['환불 기능'], options: [], ...extra });
-const VIEWS = [{ name: '환불 기능', enough: true, why: '결정한 규칙으로 된다' }];
-const FEATURES = [{ name: '환불 기능', source: '요청 원문', settled: [{ rule: 'INV-01', text: '승인자만 환불한다' }] }];
-const option = (option_id) => ({ option_id, statement: `${option_id} 규칙`, gain: '빠르다', cost: '비싸다', risk: '실수' });
-const issue = (n, proposals) => ({ issue_id: `ISS-0${n}`, name: `쟁점 ${n}`, question: `물음 ${n}`, intent_ids: ['INT-01'], proposals, options: [option('O1'), option('O2')] });
+const proposal = (extra = {}) => ({ statement: '환불은 하루 안에 끝난다', reason: '이유', intent_id: 'INT-01', ideas: ['IDEA-01'], options: [], ...extra });
+const OPINIONS = opinions(started());
+const IDEAS = [{ name: '환불 기능', source: '요청 원문', offered: false, settled: [] }];
+const option = (option_id) => ({ option_id, label: `${option_id} 안`, example: `환불 한 건에 ${option_id}`, statement: `${option_id} 규칙`, gain: `${option_id}가 빠르다`, cost: '비싸다', risk: '실수' });
+const issue = (n, proposals) => ({ issue_id: `ISS-0${n}`, name: `쟁점 ${n}`, question: `물음 ${n}`, intent_ids: ['INT-01'], ideas: ['IDEA-01'], proposals, options: [option('O1'), option('O2')] });
 const agree = (option_id = 'O1', extra = {}) => ({ stance: 'agree', option_id, reason: '이유', gain: '얻음', concession: '양보', ...extra });
 const reject = (extra = {}) => ({ stance: 'reject', option_id: 'O1', reason: '이유', harm: '피해', release: '조건', ...extra });
 const none = { stance: 'none', reason: '맡은 일이 아니다' };
 
 function ledgerWith(count) {
   const ledger = started();
-  recordReply(ledger, DOMAIN, 1, { features: VIEWS, proposals: Array.from({ length: Math.min(count, 5) }, () => proposal()) });
-  for (const id of [TECH, SECURITY, FINANCE]) assert.equal(recordReply(ledger, id, 1, { proposals: [] }).status, 'recorded');
+  recordReply(ledger, DOMAIN, 1, { opinions: OPINIONS, proposals: Array.from({ length: Math.min(count, 5) }, () => proposal()) });
+  for (const id of [TECH, SECURITY, FINANCE]) assert.equal(recordReply(ledger, id, 1, { opinions: OPINIONS, proposals: [] }).status, 'recorded');
   return setIssues(ledger, { issues: Array.from({ length: count }, (_, i) => issue(i + 1, [`${DOMAIN}-${i + 1}`])) });
 }
 const answer = (ledger, id, round, positions) => recordReply(ledger, id, round, { summary: `${id} 요약`, positions: Object.entries(positions).map(([issue_id, p]) => ({ issue_id, ...p })) });
@@ -42,27 +42,27 @@ test('the intent needs every kind, and an unknown item cannot be confirmed', () 
 
 test('a changed intent restarts the discussion only on purpose', () => {
   const ledger = ledgerWith(1);
-  const changed = { request: 'x', features: FEATURES, topics_left_out: [], intent: { items: INTENT.map((item) => ({ ...item, text: `${item.text}!` })) } };
+  const changed = { request: 'x', ideas: IDEAS, topics_left_out: [], intent: { items: INTENT.map((item) => ({ ...item, text: `${item.text}!` })) } };
   assert.throws(() => startDiscussion(ledger, changed), /restart/);
   assert.deepEqual(startDiscussion(ledger, changed, { restart: true }).issues, []);
-  assert.equal(startDiscussion(ledger, { request: 'x', features: FEATURES, topics_left_out: [], intent: ledger.intent }).issues.length, 1);
+  assert.equal(startDiscussion(ledger, { request: 'x', ideas: IDEAS, topics_left_out: [], intent: ledger.intent }).issues.length, 1);
 });
 
 test('proposals are limited, tied to the intent, and additions are set apart', () => {
   const ledger = started();
-  assert.match(recordReply(ledger, TECH, 1, { proposals: Array(6).fill(proposal()) }).problems.join(), /at most 5/);
-  const saved = recordReply(ledger, TECH, 1, { proposals: [proposal(), proposal({ intent_id: null, statement: '쿠폰도 준다' })] });
+  assert.match(recordReply(ledger, TECH, 1, { opinions: OPINIONS, proposals: Array(6).fill(proposal()) }).problems.join(), /at most 5/);
+  const saved = recordReply(ledger, TECH, 1, { opinions: OPINIONS, proposals: [proposal(), proposal({ intent_id: null, statement: '쿠폰도 준다' })] });
   assert.deepEqual([saved.proposals.length, saved.extras], [1, 1]);
-  assert.match(recordReply(ledger, SECURITY, 1, { proposals: [proposal({ standard: { name: 'ASVS', url: 'blog' } })] }).problems.join(), /official source/);
-  assert.match(recordReply(ledger, FINANCE, 1, { proposals: [proposal({ intent_id: 'INT-99' })] }).problems.join(), /unknown intent_id/);
+  assert.match(recordReply(ledger, SECURITY, 1, { opinions: OPINIONS, proposals: [proposal({ standard: { name: 'ASVS', url: 'blog' } })] }).problems.join(), /official source/);
+  assert.match(recordReply(ledger, FINANCE, 1, { opinions: OPINIONS, proposals: [proposal({ intent_id: 'INT-99' })] }).problems.join(), /unknown intent_id/);
   assert.equal(recordReply(ledger, FINANCE, 1, 'not json').status, 'absent');
 });
 
 test('no proposal is lost when the issues are formed, and there are at most ten', () => {
   const ledger = started();
-  recordReply(ledger, DOMAIN, 1, { features: VIEWS, proposals: [proposal(), proposal()] });
+  recordReply(ledger, DOMAIN, 1, { opinions: OPINIONS, proposals: [proposal(), proposal()] });
   assert.throws(() => setIssues(ledger, { issues: [] }), /LENS-TECH, LENS-SECURITY, LENS-FINANCE: round 1/);
-  for (const id of [TECH, SECURITY, FINANCE]) recordReply(ledger, id, 1, { proposals: [] });
+  for (const id of [TECH, SECURITY, FINANCE]) recordReply(ledger, id, 1, { opinions: OPINIONS, proposals: [] });
   assert.throws(() => setIssues(ledger, { issues: [issue(1, ['LENS-DOMAIN-1'])] }), /LENS-DOMAIN-2: put each proposal/);
   const done = setIssues(ledger, { issues: [issue(1, ['LENS-DOMAIN-1'])], not_discussed: [{ proposal_id: 'LENS-DOMAIN-2', why: '이미 정했다', settled_by: 'INV-02' }] });
   assert.match(renderSections(done), /이미 정했다 \(이미 결정: INV-02\)/);
@@ -169,12 +169,12 @@ test('the command writes role inputs, keeps parallel replies and updates the doc
   await writeFile(join(root, 'runtime/executions/e/answers.json'), JSON.stringify([{ question_id: 'e:1', answer: '맞음 (confirm)' }]));
   const file = async (name, value) => { await writeFile(join(root, name), JSON.stringify(value)); return join(root, name); };
   const cli = async (...args) => JSON.parse((await run(process.execPath, [script, args[0], '--ledger', ledger, ...args.slice(1)])).stdout);
-  await cli('start', '--root', root, '--input', await file('start.json', { request: '환불', specs: [], features: FEATURES, topics_left_out: [], intent: { items: INTENT } }));
+  await cli('start', '--root', root, '--input', await file('start.json', { request: '환불', specs: [], ideas: IDEAS, topics_left_out: [], intent: { items: INTENT } }));
   await cli('confirm', '--execution-id', 'e', '--input', await file('confirm.json', { source: 'e:1' }));
   const { inputs } = await cli('input', '--round', '1');
   assert.deepEqual(Object.keys(inputs), ROLE_IDS);
   assert.match(JSON.parse(await readFile(inputs[FINANCE], 'utf8')).persona_card, /재무 담당/);
-  const reply = await file('reply.json', { features: VIEWS, proposals: [proposal()] });
+  const reply = await file('reply.json', { opinions: OPINIONS, proposals: [proposal()] });
   await Promise.all(ROLE_IDS.map((id) => cli('reply', '--round', '1', '--persona', id, '--reply', reply)));
   assert.equal(Object.keys(JSON.parse(await readFile(ledger, 'utf8')).proposals).length, 4);
   await cli('issues', '--input', await file('issues.json', { issues: [issue(1, ROLE_IDS.map((id) => `${id}-1`))] }));

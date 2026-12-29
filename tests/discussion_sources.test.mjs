@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { chaptersOf, listBaseline, uncoveredChapters, writeBaseline } from '../.harness/src/stakeholders/baseline.mjs';
 import { awaited, checkDiscussion, checkInput, confirmIntent, recordDecisions, recordReply, renderSections, roundInput, setIssues } from '../.harness/src/stakeholders/discussion.mjs';
 import { unconfirmedIntentDecision } from '../.harness/src/stakeholders/start-guard.mjs';
-import { INTENT, started, views } from './support/discussion.mjs';
+import { INTENT, opinions, started } from './support/discussion.mjs';
 
 const CLI = resolve('.harness/scripts/harness-stakeholder-discussion.mjs');
 const SPEC = 'docs/specs/search/product-spec.md';
@@ -52,8 +52,10 @@ test('an instruction instead of an answer can confirm the intent, an invented qu
   const id = 'run-9', ledger = '.io/runtime/stakeholders/plan-a/discussion.json';
   put(`.io/runtime/executions/${id}/feedback.json`, JSON.stringify({ inbound: '정답률 95%로 다시 토의' }));
   const run = (command, input, ...more) => { put('in.json', JSON.stringify(input)); return execFileSync('node', [CLI, command, '--ledger', ledger, '--input', 'in.json', ...more], { cwd: root, encoding: 'utf8', stdio: 'pipe' }); };
-  const begin = (source) => run('start', { request: '검색 개선', specs: [SPEC], attachments: [material], features: [{ name: '검색', source: `${material}:5`, settled: [{ rule: 'BR-HR-007', text: '두 번' }] }], topics_left_out: source ? [{ topic: '압축', source, why: '뒤로 미룬다' }] : [], intent: { items: INTENT } }, '--root', root);
+  const begin = (source, settled = [{ rule: 'BR-HR-007', text: '두 번' }]) => run('start', { request: '검색 개선', specs: [SPEC], attachments: [material], ideas: [{ name: '검색', source: `${material}:5`, offered: true, settled }], topics_left_out: source ? [{ topic: '압축', source, why: '뒤로 미룬다' }] : [], intent: { items: INTENT } }, '--root', root);
   assert.throws(() => begin(null), /2\. 압축/);
+  assert.throws(() => begin(`${material}:13`, []), /settled is empty for every idea/);
+  assert.throws(() => begin(`${material}:13`, [{ rule: 'BR-HR-999', text: 'x' }]), /not in the chosen documents: BR-HR-999/);
   begin(`${material}:13`);
   const confirm = (source, extra = {}) => run('confirm', { source, changes: [], handled: [{ input: 'feedback', why: '목표에 있다' }], ...extra }, '--execution-id', id);
   assert.throws(() => confirm(`${id}:1`), /Here: run-9:feedback/);
@@ -66,10 +68,10 @@ test('an instruction instead of an answer can confirm the intent, an invented qu
   assert.match(verdict(() => null)[0].fix, /confirm/);
 });
 
-const reply = (id, proposals = []) => ({ persona_id: id, ...(id === 'LENS-DOMAIN' ? { features: views(started()) } : {}), proposals });
-const change = { statement: '추가 검색은 최대 4회다', intent_id: 'INT-01', features: ['환불 기능'], changes: ['INV-01'], reason: '빠진 규칙을 더 찾는다', risk: '정답률이 오르지 않는다', cost: '답이 느려진다' };
-const option = (option_id, extra) => ({ option_id, statement: option_id, gain: 'g', cost: 'c', risk: 'r', ...extra });
-const issue = (options) => ({ issues: [{ issue_id: 'ISS-01', name: '추가 검색', question: '몇 번?', intent_ids: ['INT-01'], proposals: ['LENS-TECH-1'], options }] });
+const reply = (id, proposals = []) => ({ persona_id: id, opinions: opinions(started()), proposals });
+const change = { statement: '추가 검색은 최대 4회다', intent_id: 'INT-01', ideas: ['IDEA-01'], changes: ['INV-01'], reason: '빠진 규칙을 더 찾는다', risk: '정답률이 오르지 않는다', cost: '답이 느려진다' };
+const option = (option_id, extra) => ({ option_id, label: `${option_id} 안`, example: `환불 한 건에 ${option_id}`, statement: option_id, gain: 'g', cost: 'c', risk: 'r', ...extra });
+const issue = (options) => ({ issues: [{ issue_id: 'ISS-01', name: '추가 검색', question: '몇 번?', intent_ids: ['INT-01'], ideas: ['IDEA-01'], proposals: ['LENS-TECH-1'], options }] });
 
 test('a decided rule can be changed, as an issue in which keeping it is one option', () => {
   const ledger = started();

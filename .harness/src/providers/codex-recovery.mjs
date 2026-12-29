@@ -115,14 +115,15 @@ export async function verifyPreviousRunEnded({ root, state, entry, selfOwned, ca
   return { reason: 'no process holds the orchestrator or agent transcript' };
 }
 
-export async function verifyClaimedWorker({ root, state, entry, agentId }) {
+// `boundAs`: the id the start hook already bound; the claim holds only when both names mean the same worker.
+export async function verifyClaimedWorker({ root, state, entry, agentId, boundAs = null }) {
   const parentSessionId = state.orchestrator_session_id;
   const thread = await resolveNativeCodexThread({ root, parentSessionId, stage: { ...entry, attempts: [], native_agent_id: agentId } });
   const path = thread && await findRollout(sessionsDirectory(), thread);
   if (!path) return false;
   const metadata = await readRolloutMetadata(path);
   const spawn = metadata?.source?.subagent?.thread_spawn;
-  return metadata?.id === thread && metadata.cwd === await realpath(root) &&
+  return (!boundAs || boundAs === thread) && metadata?.id === thread && metadata.cwd === await realpath(root) &&
     metadata.parent_thread_id === parentSessionId && spawn?.parent_thread_id === parentSessionId &&
     spawn.depth === 1 && spawn.agent_path === agentId && Date.parse(metadata.timestamp) >= Date.parse(entry.started_at);
 }

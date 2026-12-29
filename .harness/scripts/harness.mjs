@@ -16,7 +16,7 @@ import { addendumActive, addendumDue, addendumResumable, addendumRetriesLeft, ad
 import { publicationDone, publishAfterApproval } from '../src/workflow/runner-publication.mjs';
 import { resolveCommandContext } from '../src/workflow/cli-context.mjs';
 import { recheckRequirementsBeforeApproval, requirementsDefaults, requirementsRecheckFeedback } from '../src/workflow/requirements-document-gate.mjs';
-import { carriedRequirementsApproval, changesStep, codexTaskName, compactQuestions, continuesWithoutApproval } from '../src/workflow/stage-cli.mjs';
+import { carriedRequirementsApproval, changesStep, codexTaskName, compactQuestions, continuesWithoutApproval, nativeReceiveCommand } from '../src/workflow/stage-cli.mjs';
 import { RERUN_FEEDBACK, resolveRevision, revisableStageIds, waitingQuestions } from '../src/workflow/answer-text.mjs';
 import { keptLateGapDecision, lateQuestionsWorkerFeedback, verifiedLateGapQuestions } from '../src/workflow/question-convergence.mjs';
 import { highGapRefs } from '../src/workflow/requirements-document-gate.mjs';
@@ -826,14 +826,16 @@ async function bindWorker(agentId) {
   const port = await loadRecoveryPort(state?.orchestrator_provider);
   const retry = 'Run `node .harness/scripts/harness.mjs next` to inspect the active execution.';
   let reason = null;
+  // The start hook may have bound this worker first, under its thread id. It still needs its assignment.
+  const boundAs = entry?.native_agent_id && entry.native_agent_id !== agentId ? entry.native_agent_id : null;
   if (entry?.status !== 'running') reason = `The current stage is ${entry?.status || 'missing'}, not running.`;
-  else if (entry.native_agent_id && entry.native_agent_id !== agentId) reason = `The execution is already bound to ${entry.native_agent_id}.`;
+  else if (boundAs && !await port?.verifyClaimedWorker?.({ root, state, entry, agentId, boundAs })) reason = `The execution is already bound to ${entry.native_agent_id}.`;
   else if (!caller.sessionId) reason = 'The calling conversation could not be identified.';
   else if (caller.sessionId !== state.orchestrator_session_id) reason = 'The calling conversation does not own this execution.';
   else if (caller.provider !== state.orchestrator_provider) reason = `The calling provider ${caller.provider || 'unknown'} does not match the execution provider ${state.orchestrator_provider || 'unknown'}.`;
   else if (!await port?.verifyClaimedWorker?.({ root, state, entry, agentId })) reason = `The worker ${agentId} is not verified as a direct child of this execution's conversation.`;
   if (reason) return { kind: 'recover', code: 'WORKER_BIND_REFUSED', reason, next: retry };
-  const run = native(['bind', '--execution-id', entry.execution_id, '--agent-id', agentId]);
+  const run = boundAs ? { ok: true, out: { receive_command: nativeReceiveCommand(entry.execution_id, boundAs) } } : native(['bind', '--execution-id', entry.execution_id, '--agent-id', agentId]);
   if (!run.ok) return { kind: 'recover', code: 'WORKER_BIND_FAILED', reason: run.error, next: retry };
   const assignmentPath = join(io, 'runtime/executions', entry.execution_id, 'assignment.md');
   if (!existsSync(assignmentPath)) return { kind: 'recover', code: 'WORKER_ASSIGNMENT_MISSING', reason: 'The worker assignment file is missing.', next: retry };

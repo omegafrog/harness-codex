@@ -43,6 +43,7 @@ function wrapFlatSubmission(text, schema) {
 // A runner-launched execution finished by its own worker returns only the hand-back; harness.mjs sets HARNESS_RUNNER_FINISH.
 const handBack = (root, finished) => (!process.env.HARNESS_RUNNER_FINISH && existsSync(nextLaunchPath(root, finished.execution_id)) ? workerHandBack(finished) : finished);
 import { nextLaunchPath } from '../src/workflow/claude-stage-dispatch.mjs';
+import { withIssueQuestions } from '../src/stakeholders/issue-questions.mjs';
 import { clipRejection, executionRejectionCount } from '../src/workflow/gate-rejection-clip.mjs';
 
 // What the error output needs to know about this call.
@@ -828,7 +829,7 @@ try {
       // `received` must mean the envelope is usable, not merely that bytes were saved.
       const schema = await readSkillSessionJson({ root, session_directory: session, path: paths.refs.schema });
       let format;
-      try { text = wrapFlatSubmission(text, schema); const parsed = JSON.parse(text); const cancel = workerCancelErrors(parsed) || disallowedRevisionErrors(input.context?.stage_id || input.skill, parsed) || inputMissingErrors(parsed, root) || ownSectionErrors(input.context?.stage_id || input.skill, parsed) || await unverifiedBindingErrors({ root, state, current, binding, value: parsed }); format = cancel ? { valid: false, errors: cancel } : validateOutputFormat(parsed, schema); }
+      try { text = withIssueQuestions(wrapFlatSubmission(text, schema), paths.directory, id); const parsed = JSON.parse(text); const cancel = workerCancelErrors(parsed) || disallowedRevisionErrors(input.context?.stage_id || input.skill, parsed) || inputMissingErrors(parsed, root) || ownSectionErrors(input.context?.stage_id || input.skill, parsed) || await unverifiedBindingErrors({ root, state, current, binding, value: parsed }); format = cancel ? { valid: false, errors: cancel } : validateOutputFormat(parsed, schema); }
       catch (error) {
         if (!(error instanceof SyntaxError)) throw error;
         format = { valid: false, errors: [{ path: '$', rule: 'json', expected: 'valid JSON', value: null, message: error.message }] };

@@ -9,7 +9,7 @@ model_tier: implementation
 
 ## Purpose
 
-First stage of a new feature: four fixed roles discuss the user's request and the user decides. It turns the request into confirmed intent, puts the roles' final positions next to the user's decisions in `stakeholder-analysis.md`, and starts the living spec `requirements.md` from what the user decided. This stage is the facilitator: it runs the roles, forms the issues, asks the user and records the result. It does not write the Product Spec; the stages from `subdomain-candidates` to `requirements-fix` continue the requirements.
+First stage of a new feature: four fixed roles discuss the user's idea, each from its own point of view, and the user decides. It turns the request into confirmed intent, puts the roles' final positions next to the user's decisions in `stakeholder-analysis.md`, and starts the living spec `requirements.md` from what the user decided. This stage is the facilitator: it runs the roles, forms the issues, asks the user and records the result. It does not write the Product Spec; the stages from `subdomain-candidates` to `requirements-fix` continue the requirements.
 
 ## Inputs
 
@@ -24,7 +24,7 @@ First stage of a new feature: four fixed roles discuss the user's request and th
 - Inspecting source or test code, or choosing frameworks, persistence or module structure.
 - Starting the roles before the user confirmed the intent, running any other persona, or answering for a role.
 - Treating a role's position, or agreement among roles, as a user decision.
-- Reopening what the user already decided, or asking whether a feature the request names is in scope. Its content may be asked.
+- Asking whether something the request itself names is in scope; its content may be asked. What only the attached material offers is taken or left by the user in an issue.
 - Treating a broad goal or project label (`RAG 개선`, `검색 고도화`) as the complete feature breakdown when the request cites a source document with concrete capabilities.
 - Writing anything the user has not decided into `requirements.md` or `CONTEXT.md`.
 
@@ -35,9 +35,9 @@ First stage of a new feature: four fixed roles discuss the user's request and th
 3. Skip decision. Skip only when all hold: the request changes behavior inside one use case of an existing approved Product Spec, adds no actor or authority, and conflicts with no existing business rule. When in doubt, run. For a skip, write only `stakeholder-analysis.md` with `판정: 생략`, the reason and the evidence paths, create no `requirements.md`, then return `completed/OK`. The later requirements stages then record the skip without writing and the tactical design stages run as before.
 4. Extract requested features before the discussion. If the request says to improve/build something based on an attached reference, read the referenced text and split it into distinct, observable capabilities or user outcomes; do not use the umbrella goal as the only feature. Keep the original request verbatim in section 1 and treat the broad phrase as goal/context. Record each adopted capability as a `REQUESTER` / `확정` row with its exact source phrase and `<absolute path>:<1-based line>`. Do not turn examples, alternatives or explanations into scope unless the request adopts them. If the source contains unresolved alternatives, ask a feature content question rather than choosing one. If an explicitly named attachment is inaccessible, ask the user for an accessible copy and do not invent the breakdown. Without attached material, list the concrete features named in the request as before.
 5. Write the intent and ask the user to confirm it (discussion rules, section 0). Write `stakeholder-analysis.md` with `요청과 범위` first, then return `action_required` / `USER_DECISION_REQUIRED`. Record facts that change permission, data, screen behavior or external integration as `OPEN-nn` rows; settle a row from the request (`확정`, 근거 `요청 원문 "<exact substring>"`), a recorded answer or an existing document. Keep one `이용 조건` row.
-6. After the confirmation run round 1 and form the issues (section 1). Until step 9 is done, do not read further sections of the stage GUIDE. Use `context.workspace.persona_binding` (model, reasoning effort) of the input; when it is absent, the result of `node .harness/scripts/harness-stage-runtime.mjs binding --root <workspace_root> --skill stakeholder-persona`; on failure return `blocked` / `MODEL_BINDING_UNAVAILABLE`. Start fresh native `stakeholder_persona` subagents (Codex: `spawn_agent` with `fork_turns: "none"` and the `model` and `reasoning_effort` listed for it in the assignment; Claude Code: `Agent` with `subagent_type: stakeholder_persona`).
-7. Run rounds 2 and 3 (sections 2 and 3).
-8. Ask the user (section 4) with the `미정` OPEN rows in the same batch, and return `action_required` / `USER_DECISION_REQUIRED`. Without an open issue or row, go on.
+6. After the confirmation run round 1, in which every role speaks to every part of the idea, and form the issues (discussion rules, section 1). Until step 9 is done, do not read further sections of the stage GUIDE. Use `context.workspace.persona_binding` (model, reasoning effort) of the input; when it is absent, the result of `node .harness/scripts/harness-stage-runtime.mjs binding --root <workspace_root> --skill stakeholder-persona`; on failure return `blocked` / `MODEL_BINDING_UNAVAILABLE`. Start fresh native `stakeholder_persona` subagents (Codex: `spawn_agent` with `fork_turns: "none"` and the `model` and `reasoning_effort` listed for it in the assignment; Claude Code: `Agent` with `subagent_type: stakeholder_persona`).
+7. Run rounds 2 and 3 (discussion rules, sections 2 and 3); without issues there is none.
+8. Ask the user with `plan` and `ask` (discussion rules, section 4), and the `미정` OPEN rows as your own questions in the same return: `action_required` / `USER_DECISION_REQUIRED`. Without an open issue or row, go on.
 9. Record the answers, write the `requirements.md` draft from the decisions only, run the intent check (section 5) and `write`. Then complete.
 
 ## Completion

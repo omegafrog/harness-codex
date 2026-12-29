@@ -23,7 +23,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { lstat, readFile, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, normalize, resolve } from 'node:path';
 import { clean, parseTables } from './structure-model.mjs';
-import { checkDiscussion, hasSections, intentConfirmed, renderSections, writeSections } from '../stakeholders/discussion.mjs';
+import { LEDGER_VERSION, checkDiscussion, hasSections, intentConfirmed, renderSections, writeSections } from '../stakeholders/discussion.mjs';
 import { planSetDocument, stakeholderAnalysisSkipped } from './domain-model-gate.mjs';
 import { stageCovers, WORKTREE_STAGE } from './worktree-stages.mjs';
 import { recordFormatNotes } from './format-notes.mjs';
@@ -347,7 +347,7 @@ export function discussionLedger(session, planSetId) {
   if (typeof session !== 'string' || !isAbsolute(session) || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(planSetId)) return null;
   try {
     const ledger = JSON.parse(readFileSync(join(session, 'runtime', 'stakeholders', planSetId, 'discussion.json'), 'utf8'));
-    return ledger.version === 2 ? ledger : null;
+    return ledger.version === LEDGER_VERSION ? ledger : null;
   } catch { return null; }
 }
 
