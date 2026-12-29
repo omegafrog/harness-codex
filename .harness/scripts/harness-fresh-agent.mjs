@@ -169,15 +169,19 @@ export function runningStageWorkers(cwd) {
   return [];
 }
 
+// A short wait, or one without a timeout (Codex then waits 30 s), only makes the agent poll and resend its context. The wait is
+// lengthened in place instead of refused: a refusal costs one more model call. wait_agent still returns as soon as an agent reports.
+export function waitInputFix(event) {
+  if (event?.hook_event_name !== 'PreToolUse' || !/wait_agent$/.test(event.tool_name || '')) return null;
+  const input = event.tool_input || {};
+  if (input.timeout_ms >= WAIT_TIMEOUT_MS || !runningStageWorkers(event.cwd).length) return null;
+  return { ...input, timeout_ms: WAIT_TIMEOUT_MS };
+}
+
 export function workerMessageDecision(event) {
   if (event?.hook_event_name !== 'PreToolUse') return null;
   const name = event.tool_name || '';
   const input = event.tool_input || {};
-  if (/wait_agent$/.test(name)) {
-    if (typeof input.timeout_ms !== 'number' || input.timeout_ms >= WAIT_TIMEOUT_MS) return null;
-    if (!runningStageWorkers(event.cwd).length) return null;
-    return `Harness: a stage execution is running, so wait_agent must wait once with timeout_ms ${WAIT_TIMEOUT_MS}, not ${input.timeout_ms}. Nothing was waited on. Call wait_agent again with timeout_ms ${WAIT_TIMEOUT_MS} and do not poll; on timeout check list_agents, and if the worker is not running run receive without input or use followup_task. This denial is not a stage failure, so do not call finish or fail because of it.`;
-  }
   if (/send_message$/.test(name)) {
     // A ticket implementer's final report reaches its parent by itself; a message before that only wakes the parent, which then waits again.
     if (event.agent_id && event.agent_type === 'ticket_implementer') return 'Harness: a ticket implementer sends no messages; your parent gets your final report when your turn ends. Nothing was sent. Continue with the ticket and put this into that report. If a decision stops you, end your turn with the report now.';
@@ -198,7 +202,8 @@ export async function runFreshAgentHook() {
     for await (const chunk of process.stdin) text += chunk;
     const event = JSON.parse(text);
     const reason = freshAgentDecision(event) ?? ticketLockDecision(event) ?? ticketMessageDecision(event) ?? workerMessageDecision(event);
-    if (reason) process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } })}\n`);
+    const updatedInput = reason ? null : waitInputFix(event);
+    if (reason || updatedInput) process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...(reason ? { permissionDecision: 'deny', permissionDecisionReason: reason } : { permissionDecision: 'allow', updatedInput }) } })}\n`);
   } catch (error) { process.stderr.write(`${error.message}\n`); }
 }
 
