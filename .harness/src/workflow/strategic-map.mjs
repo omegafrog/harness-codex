@@ -6,6 +6,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseBizList, readContextAllocation } from './domain-model-gate.mjs';
 import { documentDraftRoot } from './stage-documents.mjs';
+import { withoutRuleLinks } from './requirements-layout.mjs';
 import { withoutHistory } from './requirements-review.mjs';
 import { clean, isBlank, parseTables, rowCells } from './structure-model.mjs';
 
@@ -231,7 +232,7 @@ export function strategicText(root, planSetId, draftExecutionId = null) {
 export function workspaceStrategyErrors({ root, planSetId, requirements, business, draftExecutionId = null, draftRoot = draftExecutionId ? documentDraftRoot(root, draftExecutionId) : null }) {
   let committed = null;
   try { committed = execFileSync('git', ['show', `HEAD:${specOf(planSetId)}requirements.md`], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 }); } catch { /* not committed yet */ }
-  if (committed === requirements) return [];
+  if (withoutRuleLinks(committed) === withoutRuleLinks(requirements)) return [];
   const project = (name) => (draftRoot ? readText(join(draftRoot, name)) : null) ?? readText(join(root, name));
   return strategyErrors({ requirements, committed, contextMap: project(CONTEXT_MAP), glossary: project(GLOSSARY), diagrams: readEventDiagrams(root, planSetId, draftRoot), planSetId, business });
 }

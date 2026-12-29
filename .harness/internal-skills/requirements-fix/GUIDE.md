@@ -70,8 +70,7 @@ Step of the requirements flow after `subdomain-classification` and before `bound
 
 재실행(reopen/stale/gap)이면 requirements.md를 [섹션 단위 읽기](../domain-model/references/scoped-reading.md)로 gap이 가리키는 BIZ/INV/EX/AC 블록만 읽는다.
 
-## requirements.json과 BIZ 렌더링
+## requirements.json
 
-- BIZ 항목의 소유 필드는 `requirements.json`에만 작성한다. `requirements.md`의 BIZ 블록 소유 줄은 직접 고치지 않는다.
-- 먼저 이 실행에서 필요한 BIZ 변경을 모두 `requirements.json`에 반영한다. 완료 결과를 제출하기 직전에 `node .harness/scripts/harness-requirements.mjs render --plan-set-id <id>`를 한 번 실행해 기존 `requirements.md`의 생성 관리 BIZ 필드를 제자리에서 갱신한다. 일반 편집 중에는 render를 반복하지 않는다.
-- 사용자의 답을 기다리며 `action_required`를 제출해야 하면 그 제출 직전에 한 번 render한다. 답을 받은 재개 실행은 JSON을 이어서 갱신하고, 다음 제출 직전에 다시 한 번 render한다. 나머지 Markdown 본문은 그대로 보존한다.
+- 업무는 `requirements.md`에만 쓴다. `requirements.json`은 runner가 그 문서에서 만들므로 읽거나 고치지 않는다.
+- 예전 Harness가 만든 문서(규칙이 제목이 아니라 목록인 문서)를 이어서 고칠 때만 예외다. 그 모양을 유지하고, 컨텍스트·업무 주체·예외 시나리오·완료 조건은 `requirements.json`에서 고친 뒤 `node .harness/scripts/harness-requirements.mjs render --plan-set-id <id>`를 실행한다. 사용자가 문서 모양을 바꾸라고 했으면 template의 모양으로 모든 업무를 옮긴다.

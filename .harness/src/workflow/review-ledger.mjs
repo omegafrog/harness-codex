@@ -1,5 +1,6 @@
 // Findings ledger and changed-only recheck for the interface contract review. A blocking finding closes only through a
 // recheck answer after a relevant change or an accepted dispute, never because another reviewer passed.
+import { fieldForm } from './requirements-layout.mjs';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -236,7 +237,7 @@ export function recheckBundles({ state, texts, maxBytes }) {
   // A changed sentence about a rule or criterion is judged against the requirement itself.
   if (state.mode === 'design') {
     const stated = new Set([...changes.added, ...changes.removed].flatMap((s) => idsIn(s.text)).filter((id) => /^(?:INV|EX|AC)-/.test(id)));
-    const rules = Object.entries(texts).filter(([path]) => path.endsWith('/requirements.md')).flatMap(([path, text]) => text.split('\n').flatMap((line, i) => stated.has(/^\s*[-*]\s+\**((?:INV|EX|AC)-\d+)\b/.exec(line)?.[1]) ? [`requirement ${path}:${i + 1}: ${line.trim()}`] : []));
+    const rules = Object.entries(texts).filter(([path]) => path.endsWith('/requirements.md')).flatMap(([path, text]) => fieldForm(text).split('\n').flatMap((line, i) => stated.has(/^\s*[-*]\s+\**((?:INV|EX|AC)-\d+)\b/.exec(line)?.[1]) ? [`requirement ${path}:${i + 1}: ${line.trim()}`] : []));
     // The rule is stated in more than one place; the reviewer compares them all.
     const shown = new Set(related);
     const places = candidates.filter((s) => idsIn(s.text).some((id) => stated.has(id)) && !s.path.endsWith('/requirements.md')).map((s) => `related ${rel(s)}`).filter((line) => !shown.has(line));

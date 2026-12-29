@@ -7,6 +7,7 @@
 // draft creates the execution's requirements draft from the previous draft or the canonical files (never overwrites).
 // verify renders that draft, writes the gap review rows and runs the requirements-fix and bounded-context checks in one call.
 // --final also runs the requirements gates that receive/finish run (without keeping their records) and says whether they pass.
+import { withoutRuleLinks } from '../src/workflow/requirements-layout.mjs';
 import { migrateRequirementsJson, renderRequirementsMarkdown, requirementsJsonPath } from '../src/workflow/requirements-json.mjs';
 
 import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -61,7 +62,9 @@ function createDraft(root, input, executionId) {
     const source = sources.map((base) => join(base, path)).find((file) => existsSync(file));
     if (existsSync(target) || !source) continue;
     mkdirSync(dirname(target), { recursive: true });
-    copyFileSync(source, target);
+    // The worker edits bare ids; the runner links them again when the document is final.
+    if (path === markdown) writeFileSync(target, withoutRuleLinks(readFileSync(source, 'utf8')));
+    else copyFileSync(source, target);
     created.push(path);
   }
   if (!existsSync(join(draftRoot, markdown))) throw new Error(`No ${markdown} to draft from`);
@@ -123,7 +126,7 @@ async function verify({ root, input, executionId, draft, noDomainChange, final }
   const checks = {};
   let renderedChanged = false;
   if (draft.paths.requirements_json) {
-    const rendered = renderRequirementsMarkdown(draft.root, planSetId);
+    const rendered = renderRequirementsMarkdown(draft.root, planSetId, { links: false });
     renderedChanged = rendered.changed;
     if (rendered.errors.length) checks.render = rendered.errors;
   }
@@ -137,7 +140,7 @@ async function verify({ root, input, executionId, draft, noDomainChange, final }
   const present = existsSync(proposal);
   const failed = Object.keys(checks).filter((key) => checks[key].length);
   const next = [
-    failed.length ? `Fix the errors of ${failed.join(', ')} in the draft (BIZ fields in requirements.json) and run verify again. bounded-context errors are expected until that section is written.`
+    failed.length ? `Fix the errors of ${failed.join(', ')} in requirements.md of the draft (an older document without rule headings: its BIZ fields in requirements.json) and run verify again. bounded-context errors are expected until that section is written.`
       : gapRows.reviewer_needed ? 'Checks pass. Run the gap review with rows_path = gap_rows.out unless a review already covers these rows.' : 'Checks pass. No gap review reviewer is needed: earlier reviews cover every BIZ (a verify-mode run after user answers is still owed).',
     ...(present ? [] : [`${proposal} is missing and bounded-context completion needs it: write it, or if no common definition changes run verify with --no-domain-change.`]),
   ].join(' ');

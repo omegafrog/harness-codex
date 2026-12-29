@@ -67,3 +67,19 @@ export const reviewed = (kind, { over = {}, gaps = [], missing = [], defaults = 
   rows: rows(kind).map(([bizId, axis, target]) => ({ biz: bizId, target, axis, answered: true, impact: 'low', why: '문장이 답한다', ...(over[axis] ?? {}) })),
   gaps, missing_inputs: missing, defaults,
 });
+
+// The same document as a new plan set must write it: one heading per rule instead of one list line.
+export function inReaderLayout(text) {
+  const headings = { '업무 규칙': '#### 핵심 규칙', '예외 시나리오': '#### 예외', '완료 조건': '#### 완료 조건', '정상 시나리오': '#### 흐름' };
+  let biz = false;
+  return text.split('\n').flatMap((line) => {
+    if (/^#{1,3}[ \t]/.test(line)) { biz = /^###[ \t]+BIZ-/.test(line); return [line]; }
+    if (!biz) return [line];
+    const [, field, value = ''] = /^- ([^:]+):[ \t]*(.*)$/.exec(line) ?? [];
+    if (field === '업무 목적' || field === '업무 주체') return ['', `**${field.slice(3)}**: ${value}`];
+    if (headings[field]) return ['', headings[field], '', ...(value ? [value] : [])];
+    if (field) return [];
+    const [, id, rule] = /^\s*-?\s*((?:INV|EX|AC)-\d+)[ \t]+(.*)$/.exec(line) ?? [];
+    return id ? ['', `##### ${id} 항목 ${Number(id.split('-')[1])}`, rule] : [line.trim()];
+  }).join('\n');
+}

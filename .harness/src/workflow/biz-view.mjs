@@ -3,6 +3,7 @@
 // stay the source; the view is rewritten from them and never edited. Output depends only on their content.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { isReaderLayout } from './requirements-layout.mjs';
 import { readRequirementsJson } from './requirements-json.mjs';
 import { LEGACY_TACTICAL_DESIGN_DOCUMENT, TACTICAL_DESIGN_DOCUMENT } from './worktree-stages.mjs';
 
@@ -30,6 +31,11 @@ function bizSections(markdown) {
 }
 
 function requirementText(item, section) {
+  // The reader layout is shown as written; a link to a rule of another business leads to requirements.md.
+  if (isReaderLayout(`### ${section.id}\n${section.lines.join('\n')}`)) {
+    const own = new Set(section.lines.map((line) => /^#{4,6}[ \t]+((?:INV|EX|AC)-\d+)\b/.exec(line)?.[1]).filter(Boolean));
+    return section.lines.join('\n').replace(/\[((?:INV|EX|AC)-\d+)\b([^\]]*)\]\((#[^)]*)\)/g, (link, id, name, target) => (own.has(id) ? link : `[${id}${name}](../requirements.md${target})`)).trim();
+  }
   if (!item) return withoutSources(section.lines.join('\n')).trim();
   const value = (text) => withoutSources(String(text ?? '')).trim();
   const purpose = section.lines.map((line) => /^- 업무 목적[ \t]*[:：][ \t]*(.+)$/.exec(line)?.[1]).find(Boolean);

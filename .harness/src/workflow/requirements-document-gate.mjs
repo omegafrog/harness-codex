@@ -12,6 +12,7 @@ import { ACCESS_KIND, openFactRows } from './stakeholder-analysis-gate.mjs';
 import { REQUIREMENTS_STAGES, WORKTREE_STAGE, isCurrentStage, canonicalStageId, mergedStageId, stageCovers, migrateMergedRequirementsStages } from './worktree-stages.mjs';
 import { specArtifactPath } from './worktrees.mjs';
 import { REQUIREMENTS_RENDER_COMMAND, bizHandEdits, bizMarkdownMismatch, renderRequirementsMarkdown } from './requirements-json.mjs';
+import { isReaderLayout, layoutProblems, withoutRuleLinks, withRuleLinks } from './requirements-layout.mjs';
 import { bareItems, bareRequirements, convertContextMap, CONTEXT_MAP, subdomainRows, workspaceStrategyErrors } from './strategic-map.mjs';
 import { settleUserSources } from './stage-answers.mjs';
 import { RERUN_FEEDBACK } from './answer-text.mjs';
@@ -340,7 +341,7 @@ function notFixedErrors({ lines, analysis }) {
   if (stakeholderAnalysisSkipped(lines.join('\n')) || (analysis !== null && stakeholderAnalysisSkipped(analysis))) return [];
   const end = lines.findIndex((line) => /^##[ \t]/.test(line));
   const header = /^- 상태\s*[:：](.*)$/m.exec(lines.slice(0, end < 0 ? lines.length : end).join('\n'))?.[1];
-  const states = [['header', header], ...bizBlocks(lines).map((block) => [block.id, block.fields.get('상태')])];
+  const states = [['header', header], ...bizBlocks(lines).map((block) => [block.id, block.fields.get('상태') ?? header])];
   return states.filter(([, value]) => clean(value ?? '') !== 'fixed').map(([id, value]) => ({
     code: 'REQUIREMENTS_NOT_FIXED', id, owner_stage: WORKTREE_STAGE.REQUIREMENTS, format_note: true,
     message: `requirements.md ${id} has ${value === undefined ? 'no `상태` line' : `\`상태: ${value.trim()}\``}. The requirements stage completes only with \`상태: fixed\` in the header and in every BIZ: pass the confirmation gate, then set it.`,
@@ -1198,13 +1199,15 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
   const verdict = checkRequirementsDocument({ requirements: requirements.text, stage, complete, analysis: analysis.text });
   // Evidence of the independent gap review, for the documents whose 6.6 the gate requires.
   // A requirements.md identical to the committed one was already gap-reviewed when it was committed: a no-change run owes no new review.
-  let committed = null;
+  let committed = null, formerLayout = false;
   if (complete) {
     const text = committedText(root, markdown.path);
-    committed = text === null ? null : JSON.stringify(splitRequirements(text, committedText(root, review.path)));
+    committed = text === null ? null : JSON.stringify(splitRequirements(withoutRuleLinks(text), committedText(root, review.path)));
+    // Without a commit there is no record that tells a new document from an earlier one.
+    formerLayout = text === null ? spawnSync('git', ['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd: root, timeout: 15000 }).status !== 0 : /^###[ \t]+BIZ-\d+/m.test(text) && !isReaderLayout(text);
   }
   // Compared in the split layout, so that moving the records alone owes no new review.
-  const unchanged = committed !== null && committed === JSON.stringify(splitRequirements(markdown.text, review.text));
+  const unchanged = committed !== null && committed === JSON.stringify(splitRequirements(withoutRuleLinks(markdown.text), review.text));
   // Finish runs this check again after the commit. The text it settled itself no longer cites the answers it was judged by.
   const settledPath = sessionOutputPath(root, `runtime/executions/${input.execution_id}/settled-requirements.sha256`, { create: false });
   const judgedBefore = complete && !draftExecutionId && read(settledPath) === await judgementMark(root, input.execution_id, requirements.text);
@@ -1214,7 +1217,11 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
   const overturned = complete && !unchanged && !judgedBefore && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) ? await settledDecisionErrors({ root, executionId: input.execution_id, planSetId, requirements: requirements.text }) : [];
   // A changed requirements document drops the change history and the strategic design sections older documents hold; an unchanged one
   // stays byte for byte, so that its approval and its reviews still hold.
-  const current = complete && !unchanged && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) && markdown.text !== null ? bareRequirements(markdown.text) : markdown.text;
+  const current = complete && !unchanged && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) && markdown.text !== null ? withRuleLinks(bareRequirements(markdown.text)) : markdown.text;
+  // A document an earlier Harness committed with one line per rule may keep that shape; every other one is written in the reader layout.
+  const readable = isReaderLayout(markdown.text);
+  const layout = complete && !unchanged && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) && (readable || !formerLayout) && /^## 2\. 업무\s*$/m.test(markdown.text)
+    ? layoutProblems(markdown.text).map(({ id, why }) => ({ code: 'REQUIREMENTS_LAYOUT', id, path: markdown.path, owner_stage: WORKTREE_STAGE.REQUIREMENTS, message: `${markdown.path}: ${id} ${why}.` })) : [];
   const strategy = complete && !unchanged && stageCovers(stage, WORKTREE_STAGE.BOUNDED_CONTEXT) && !(analysis.text !== null && stakeholderAnalysisSkipped(analysis.text))
     ? workspaceStrategyErrors({ root, planSetId, requirements: markdown.text, business: bizBlocks(outsideFences(markdown.text)).map((block) => block.id), draftExecutionId })
       .map((error) => ({ ...error, owner_stage: WORKTREE_STAGE.REQUIREMENTS })) : [];
@@ -1246,7 +1253,7 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
   }
   // The canonical finish moves records that are still in requirements.md into requirements-review.md.
   if (verdict.ok && !draftExecutionId) {
-    const separated = !strategy.length && current !== markdown.text;
+    const separated = !strategy.length && !layout.length && current !== markdown.text;
     if (separated) {
       const read = (path) => { try { return readFileSync(join(root, path), 'utf8'); } catch { return null; } };
       const map = read(CONTEXT_MAP), converted = convertContextMap(map, requirements.text, planSetId);
@@ -1254,12 +1261,14 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
       const bare = bareItems(json, markdown.text);
       if (json && JSON.stringify(bare) !== JSON.stringify(json)) await writeFile(join(root, jsonDocument.path), `${JSON.stringify(bare, null, 2)}\n`);
     }
-    try { writeSplitRequirements(root, planSetId, separated ? bareRequirements(readFileSync(join(root, requirements.path), 'utf8')) : null); } catch { /* readers accept either layout */ }
+    try { writeSplitRequirements(root, planSetId, separated ? withRuleLinks(bareRequirements(readFileSync(join(root, requirements.path), 'utf8'))) : null); } catch { /* readers accept either layout */ }
     // The answers this run cites are removed with it, so the finished documents only say that the user decided.
     if (complete && !unchanged && !evidence.length && !overturned.length) for (const path of [requirements.path, requirementsReviewPath(planSetId)]) {
       const text = read(join(root, path)), settled = settleUserSources(text);
       if (settled !== text) await writeFile(join(root, path), settled);
     }
+    // The reader layout is the one place its BIZ are written: requirements.json follows it.
+    if (complete && readable && !layout.length) renderRequirementsMarkdown(root, planSetId);
     if (complete && !unchanged && !judgedBefore && !evidence.length && !overturned.length) await writeFile(settledPath, await judgementMark(root, input.execution_id, readFullRequirements(root, planSetId))).catch(() => {});
   }
   try { await recordFormatNotes(root, draftExecutionId ?? input.execution_id, notes); } catch { /* notes are advisory */ }
@@ -1272,7 +1281,7 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
         message: `${requirements.path}: ${edits.map(({ id, field }) => `${id} field ${field}`).join(', ')} changed in the rendered markdown but not in ${jsonDocument.path}. Edit those item fields in ${jsonDocument.path}, not the BIZ lines of requirements.md; requirements.md is regenerated from it (\`${REQUIREMENTS_RENDER_COMMAND(planSetId)}\`).` });
     }
   }
-  return { stage, ok: verdict.ok && !evidence.length && !handEdits.length && !strategy.length && !overturned.length, errors: [...verdict.errors, ...overturned, ...evidence, ...handEdits, ...strategy] };
+  return { stage, ok: verdict.ok && !layout.length && !evidence.length && !handEdits.length && !strategy.length && !overturned.length, errors: [...layout, ...verdict.errors, ...overturned, ...evidence, ...handEdits, ...strategy] };
 }
 
 export const requirementsDocumentFailureInstruction = (verdict) => {

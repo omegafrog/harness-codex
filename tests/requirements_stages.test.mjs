@@ -50,7 +50,8 @@ test('the requirements.md template, the stage guides and the orchestrator agree 
   assert.doesNotMatch(document, /\| 용어 \|/, 'terms live in CONTEXT.md only');
   assert.match(document, /\]\(\.\.\/\.\.\/\.\.\/CONTEXT\.md\)/);
   const biz = document.slice(document.indexOf('### BIZ-01'), document.indexOf('## 5. hotspot'));
-  for (const field of ['상태', '업무 목적', '업무 주체', '참여한 stakeholder', '정상 시나리오', '업무 규칙', '예외 시나리오', '완료 조건']) assert.match(biz, new RegExp(`^- ${field}:`, 'm'), field);
+  for (const heading of ['흐름', '핵심 규칙', '완료 조건', '예외']) assert.match(biz, new RegExp(`^#### ${heading}$`, 'm'), heading);
+  for (const field of ['상태', '통과', '컨텍스트', '참여한 stakeholder']) assert.doesNotMatch(biz, new RegExp(`^- ${field}:`, 'm'), field);
   assert.doesNotMatch(biz, /변경 이력/, 'a document holds only what is valid now');
   assert.doesNotMatch(biz, /^- (?:시작 조건|응답|이벤트 흐름):/m, 'the purpose and the normal scenario already say these');
   assert.match(biz, /INV-01/); assert.match(biz, /EX-01/); assert.match(biz, /AC-01/);
@@ -203,7 +204,7 @@ test('a BIZ field is written once: a second field of the same name is rejected, 
   assert.equal(complete(fixed).ok, true);
   assert.deepEqual(complete(fixed.replace('INV-03 이메일은 계정당 하나다', '없음 — 후속 stage가 채운다')).errors.map(({ code }) => code), ['BIZ_REQUIREMENT_INCOMPLETE', 'DECISION_COVERAGE_INCOMPLETE']);
   assert.equal(complete(fixed.replace('AC-01 세션이 생성된다', 'AC-01 TODO')).ok, false);
-  assert.match(await read(TEMPLATE), /같은 이름의 필드를 BIZ 끝에 새로 덧붙이지 않는다/);
+  assert.match(await read(TEMPLATE), /같은 이름의 절을 BIZ 끝에 새로 덧붙이지 않는다/);
 });
 
 const REQUEST = '게시글 삭제 기능을 추가해줘';

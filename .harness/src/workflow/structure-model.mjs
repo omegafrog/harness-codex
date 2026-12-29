@@ -1,5 +1,7 @@
 // ADR-016 D4: the one parser that reads stage document tables into a structure model.
 // Every gate and the boundary checker read tables through here, so one document is parsed once.
+import { asFieldLines, isReaderLayout } from './requirements-layout.mjs';
+
 const unique = (values) => [...new Set(values)];
 export const clean = (value) => String(value ?? '').replace(/<br\s*\/?>/gi, ' ').replace(/[`*]/g, '').replace(/\s+/g, ' ').trim();
 export const isBlank = (value) => !clean(value) || /^[-–—]$/.test(clean(value));
@@ -9,10 +11,12 @@ export const rowCells = (line) => line.trim().replace(/^\|/, '').replace(/(?<!\\
 
 export const outsideFences = (text) => {
   let fenced = false;
-  return String(text).split(/\r?\n/).map((line) => {
+  const lines = String(text).split(/\r?\n/).map((line) => {
     if (/^\s*```/.test(line)) { fenced = !fenced; return ''; }
     return fenced ? '' : line;
   });
+  // requirements.md gives each rule a heading; its readers want one line per rule.
+  return isReaderLayout(lines.join('\n')) ? asFieldLines(lines) : lines;
 };
 
 function readTables(text) {

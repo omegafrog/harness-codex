@@ -4,6 +4,7 @@ import { stripSourceSuffixes, writeSplitRequirements } from './requirements-revi
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gateError } from './gate-error.mjs';
+import { fieldForm, isReaderLayout, layoutProblems, withRuleLinks } from './requirements-layout.mjs';
 
 export const REQUIREMENTS_JSON_SCHEMA_VERSION = 1;
 export const REQUIREMENTS_JSON = 'requirements.json';
@@ -146,7 +147,7 @@ function markdownBlocks(lines) {
 
 // The legacy parser: BIZ items read from requirements.md. Fields requirements.md lacks fall back to the closest legacy field.
 export function parseBizMarkdown(text) {
-  return markdownBlocks(String(text ?? '').split('\n')).map((block) => {
+  return markdownBlocks(fieldForm(String(text ?? '')).split('\n')).map((block) => {
     const first = (...names) => names.map((name) => fieldValue(block, name).split('\n')[0].trim()).find(Boolean) || '';
     const title = block.heading.replace(BIZ_BLOCK_HEADING, '').trim();
     const exceptionsText = fieldValue(block, '예외 시나리오');
@@ -164,6 +165,12 @@ export function parseBizMarkdown(text) {
   });
 }
 
+// A requirements.md in the reader layout is the one place its BIZ are written: requirements.json is derived from it, and only `passes` is its own.
+export function itemsOfMarkdown(markdown, json, planSetId) {
+  const passes = new Map((json?.items ?? []).map((item) => [item?.id, item?.passes === true]));
+  return { schema_version: REQUIREMENTS_JSON_SCHEMA_VERSION, plan_set_id: planSetId, items: parseBizMarkdown(markdown).map((item) => ({ ...item, passes: passes.get(item.id) ?? false })) };
+}
+
 export function readRequirementsJson(root, planSetId) {
   const path = join(root, requirementsJsonPath(planSetId));
   if (!existsSync(path)) return null;
@@ -174,6 +181,7 @@ export function readRequirementsJson(root, planSetId) {
 // `markdown` (requirements.md text) avoids a re-read and lets a gate pass a draft copy.
 export function bizItems(root, planSetId, { markdown } = {}) {
   const json = root && planSetId ? readRequirementsJson(root, planSetId) : null;
+  if (isReaderLayout(markdown)) return itemsOfMarkdown(markdown, json, planSetId).items;
   if (Array.isArray(json?.items)) return json.items;
   let text = markdown;
   if (text === undefined && root && planSetId) { try { text = readFileSync(join(root, `docs/specs/${planSetId}/requirements.md`), 'utf8'); } catch { text = ''; } }
@@ -226,7 +234,7 @@ export const REQUIREMENTS_RENDER_COMMAND = (planSetId) => `node .harness/scripts
 
 // D5 finish check: requirements.md's BIZ fields must equal render(requirements.json). Returns one gate error or null.
 export function bizMarkdownMismatch({ markdown, json, planSetId }) {
-  if (!Array.isArray(json?.items) || markdown === null || markdown === undefined) return null;
+  if (!Array.isArray(json?.items) || markdown === null || markdown === undefined || isReaderLayout(markdown)) return null;
   // Source suffixes live in requirements.json and requirements-review.md: they are never part of the comparison.
   const synced = stripSourceSuffixes(syncBizMarkdown(markdown, json));
   markdown = stripSourceSuffixes(markdown);
@@ -240,7 +248,7 @@ export function bizMarkdownMismatch({ markdown, json, planSetId }) {
 // BIZ fields a draft changed by hand: they differ from the committed text `before` and from render(requirements.json), so
 // rendering would silently discard them. A field that only lags behind a json change is not one.
 export function bizHandEdits({ markdown, before, json }) {
-  if (!Array.isArray(json?.items) || markdown === null || markdown === undefined) return [];
+  if (!Array.isArray(json?.items) || markdown === null || markdown === undefined || isReaderLayout(markdown)) return [];
   const byId = (text) => new Map(parseBizMarkdown(text).map((item) => [item.id, item]));
   const previous = byId(stripSourceSuffixes(before ?? ''));
   const rendered = byId(stripSourceSuffixes(syncBizMarkdown(markdown, json)));
@@ -251,7 +259,18 @@ export function bizHandEdits({ markdown, before, json }) {
 }
 
 // Writes the generated BIZ part of requirements.md. Returns { changed, errors }.
-export function renderRequirementsMarkdown(root, planSetId) {
+// For the reader layout it links the citations and derives requirements.json instead.
+export function renderRequirementsMarkdown(root, planSetId, { links = true } = {}) {
+  const file = join(root, `docs/specs/${planSetId}/requirements.md`), written = existsSync(file) ? readFileSync(file, 'utf8') : null;
+  if (isReaderLayout(written)) {
+    const next = links ? withRuleLinks(written) : written, target = join(root, requirementsJsonPath(planSetId));
+    const content = `${JSON.stringify(itemsOfMarkdown(next, readRequirementsJson(root, planSetId), planSetId), null, 2)}\n`;
+    const changed = writeSplitRequirements(root, planSetId, next);
+    if (!existsSync(target) || readFileSync(target, 'utf8') !== content) writeFileSync(target, content);
+    const path = `docs/specs/${planSetId}/requirements.md`;
+    const problems = layoutProblems(next).map(({ id, why }) => gateError({ code: 'REQUIREMENTS_LAYOUT', path, id, why: `${path} ${id} ${why}`, fix: `Edit ${id} in ${path} as the template shows` }));
+    return { changed, errors: [...problems, ...(problems.length ? [] : validate(parse(content), { path: requirementsJsonPath(planSetId) }))] };
+  }
   const json = readRequirementsJson(root, planSetId);
   if (!json || !Array.isArray(json.items)) return { changed: false, errors: validate(json, { path: requirementsJsonPath(planSetId) }) };
   // Early stages hold incomplete drafts: sync anyway so requirements.md never drifts, and report what is still invalid.
@@ -272,6 +291,10 @@ export function migrateRequirementsJson(root, planSetId) {
   const markdown = readFileSync(mdPath, 'utf8');
   const items = parseBizMarkdown(markdown).map((item) => ({ ...item, passes: false }));
   if (!items.length) return null;
+  if (isReaderLayout(markdown)) {
+    const { errors } = renderRequirementsMarkdown(root, planSetId, { links: false });
+    return { path: requirementsJsonPath(planSetId), items: items.length, invalid: errors.length };
+  }
   const json = { schema_version: REQUIREMENTS_JSON_SCHEMA_VERSION, plan_set_id: planSetId, items };
   writeFileSync(jsonPath, `${JSON.stringify(json, null, 2)}\n`);
   writeSplitRequirements(root, planSetId, syncBizMarkdown(markdown, json));

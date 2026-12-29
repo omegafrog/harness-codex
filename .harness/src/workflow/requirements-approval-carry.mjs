@@ -1,3 +1,4 @@
+import { withoutRuleLinks } from './requirements-layout.mjs';
 import { execFile } from 'node:child_process';
 import { joinRequirements, requirementsReviewPath } from './requirements-review.mjs';
 import { approvalText, CONTEXT_MAP } from './strategic-map.mjs';
@@ -111,6 +112,7 @@ function canonicalRequirements(text) {
 // Approval binds all substantive document content, including ID-less prose, tables, and code.
 // Only unambiguous allocation notation and row order in the canonical ownership tables are normalized.
 export function requirementsFingerprint(text) {
+  text = withoutRuleLinks(text);
   if (typeof text !== 'string') return null;
   return { version: REQUIREMENTS_FINGERPRINT_VERSION, digest: createHash('sha256').update(JSON.stringify(canonicalRequirements(text))).digest('hex') };
 }

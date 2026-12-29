@@ -1,5 +1,6 @@
 // What the data.md writer needs of requirements.md and tactical-design.md, extracted by Harness. Whole, those documents are more than a writer can keep
 // (one Application Service row alone can be thousands of tokens), and a writer that searched them cited rules it had never seen.
+import { fieldForm } from './requirements-layout.mjs';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -23,7 +24,7 @@ const get = (row, column) => row[compact(column)] ?? '';
 
 export function dataSectionInput({ requirements, design, oldData = null }) {
   const rules = [];
-  for (const line of withoutFences(requirements).split('\n')) {
+  for (const line of fieldForm(withoutFences(requirements)).split('\n')) {
     const heading = /^###[ \t]+(BIZ-\d+.*|공통 규칙[ \t]*)$/.exec(line)?.[1];
     if (heading) rules.push(`\n### ${heading}`);
     else if (/^\s*[-*]\s+(?:INV|EX)-\d+\b/.test(line)) rules.push(line.trim());

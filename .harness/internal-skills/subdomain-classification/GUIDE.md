@@ -49,7 +49,7 @@ Step of the requirements flow after `event-storming` and before `requirements-fi
 
 입력의 `domain_context_pack`이 있으면 필요한 후보부터 확인한다. 상세는 `node .harness/scripts/harness-domain.mjs get <ID>...`로 일괄 조회하고 후보가 부족하면 `discover` 또는 `search`로 범위를 넓힌다. 기존 Subdomain의 분류와 근거를 확인한다. 기존 분류 변경은 사용자에게 확인한다.
 
-## requirements.json과 BIZ 렌더링
+## requirements.json
 
-- BIZ 항목의 소유 필드는 `requirements.json`에 작성한다. `requirements.md`의 BIZ 블록 소유 줄은 직접 고치지 않는다.
-- `requirements.json`을 고친 뒤 `node .harness/scripts/harness-requirements.mjs render --plan-set-id <id>`를 실행해 `requirements.md`를 갱신한다. 두 파일이 어긋나면 finish가 `REQUIREMENTS_MD_STALE`로 거부한다.
+- 업무는 `requirements.md`에만 쓴다. `requirements.json`은 runner가 그 문서에서 만들므로 읽거나 고치지 않는다.
+- 예전 Harness가 만든 문서(규칙이 제목이 아니라 목록인 문서)를 이어서 고칠 때만 예외다. 그 모양을 유지하고, 컨텍스트·업무 주체·예외 시나리오·완료 조건은 `requirements.json`에서 고친 뒤 `node .harness/scripts/harness-requirements.mjs render --plan-set-id <id>`를 실행한다. 사용자가 문서 모양을 바꾸라고 했으면 template의 모양으로 모든 업무를 옮긴다.

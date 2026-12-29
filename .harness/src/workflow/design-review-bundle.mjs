@@ -1,6 +1,7 @@
 // Everything one design reviewer needs to judge its ids, in one file: the rows of the ids, the caller rows, the requirement
 // lines and the source declarations they name. A reviewer that had to look these up itself made 18-41 calls, and every call
 // re-sends all it has read so far. Line numbers are those of the original file, so evidence and caller labels stay valid.
+import { fieldForm } from './requirements-layout.mjs';
 import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
@@ -133,7 +134,7 @@ export async function designReviewBundle({ root, assignment, preface = '' }) {
   const docs = [];
   for (const [logical, file] of Object.entries(assignment.documents || {})) {
     const text = await readFile(file, 'utf8').catch(() => null);
-    if (text !== null) docs.push({ logical, file, lines: text.split('\n'), text });
+    if (text !== null) docs.push({ logical, file, lines: (/(?:^|\/)requirements\.md$/.test(logical) ? fieldForm(text) : text).split('\n'), text });
   }
   let result = null;
   for (const size of SIZES) {

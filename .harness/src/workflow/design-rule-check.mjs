@@ -2,6 +2,7 @@
 // before the design is approved. A contract reviewer judges services and ports, so two statements of one rule that differ inside
 // the design passed until a ticket put them side by side. Harness collects the statements; fresh design_consistency_reviewer helpers
 // judge them, and results are kept per rule, so only rules whose statements changed are judged again.
+import { fieldForm } from './requirements-layout.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { link, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -38,7 +39,7 @@ function excerpts(line, id) {
 
 // [{ id, requirement, statements: [{ line, key, text }], digest }] of the rules the design states at least once.
 export function designRules({ requirements, design }) {
-  const source = String(requirements ?? '').split('\n'); const lines = String(design ?? '').split('\n');
+  const source = fieldForm(String(requirements ?? '')).split('\n'); const lines = String(design ?? '').split('\n');
   const rules = new Map();
   source.forEach((line, i) => {
     const id = /^\s*[-*]\s+\**((?:INV|EX)-\d+)\b/.exec(line)?.[1];

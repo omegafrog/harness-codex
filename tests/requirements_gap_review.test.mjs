@@ -17,7 +17,7 @@ import { FRESH_AGENT_TYPES, freshAgentDecision } from '../.harness/scripts/harne
 import { consumerWorkflow, sourceRoot } from './support/consumer-workflow.mjs';
 
 const read = (path) => readFile(join(sourceRoot, path), 'utf8');
-import { biz, doc as kindDoc, gapTable, reviewed, rows, table65, NONE_66 as NONE } from './support/decision-fixtures.mjs';
+import { biz, doc as kindDoc, gapTable, inReaderLayout, reviewed, rows, table65, NONE_66 as NONE } from './support/decision-fixtures.mjs';
 import { writeContextMap } from './support/context-map.mjs';
 
 const doc = (gaps, display) => kindDoc('lookup', { gaps, ...(display ? { display } : {}) });
@@ -306,7 +306,7 @@ test('Claude Code: the gap reviewer child of the running merged requirements wor
   const gate = async () => {
     await mkdir(join(workspace, requirements, '..'), { recursive: true });
     await writeFile(join(workspace, analysis), '# Stakeholder 분석\n\n- 판정: 실행\n');
-    await writeFile(join(workspace, requirements), doc(NONE));
+    await writeFile(join(workspace, requirements), inReaderLayout(doc(NONE)));
     writeContextMap(workspace, flow.planSetId);
     return evaluateRequirementsDocumentGate({ root: workspace, input: { ...begun.prepared.input, context: { ...begun.prepared.input.context, plan_set_id: flow.planSetId } }, envelope: { status: 'completed', code: 'OK' } });
   };
