@@ -71,3 +71,26 @@ export function subagentShellCalls(path) {
 export function subagentShellCommands(path) {
   return subagentShellCalls(path)?.map((c) => c.command) ?? null;
 }
+
+// Every web search query in order: Claude's WebSearch tool call, Codex's completed web search item. Null when unreadable.
+export function subagentSearches(path) {
+  if (typeof path !== 'string' || !path) return null;
+  let rows;
+  try { rows = readFileSync(path, 'utf8').split('\n').filter(Boolean); } catch { return null; }
+  const out = new Set();
+  const add = (value) => { if (typeof value === 'string' && value.trim()) out.add(value.trim()); };
+  for (const line of rows) {
+    let row; try { row = JSON.parse(line); } catch { continue; }
+    const content = row.message?.content;
+    if (Array.isArray(content)) {
+      for (const block of content) if (block?.type === 'tool_use' && block.name === 'WebSearch') add(block.input?.query);
+      continue;
+    }
+    const p = row.payload && typeof row.payload === 'object' ? row.payload : row;
+    const item = p.item && typeof p.item === 'object' ? p.item : p;
+    if (item.kind !== 'web.search' && !/^web_?search/i.test(item.type || '')) continue;
+    for (const query of [item.action?.query, ...(Array.isArray(item.action?.queries) ? item.action.queries : [])]) add(query);
+    if (!item.action) add(item.query);
+  }
+  return [...out];
+}

@@ -57,13 +57,13 @@ async function claimEvent(directory, event) {
   try { await writeFile(marker, '', { flag: 'wx', mode: 0o600 }); claimedMarker = marker; return true; } catch (error) { if (error.code === 'EEXIST') return false; throw error; }
 }
 
-// A reviewer sent back for a missing duty may answer with the same words (or only change its result file). That is its next reply,
+// A reviewer sent back for a missing duty, or a writer sent back for unsearched terms, may answer with the same words (or only change its result file). That is its next reply,
 // unlike the concurrent duplicate call of one stop, which arrives at once.
 const SAME_STOP_MS = Number(process.env.HARNESS_SAME_STOP_MS ?? 3000);
 async function repeatsSentBackReply(path, event) {
   if (event.hook_event_name !== 'SubagentStop') return false;
   const stops = (await readFile(path, 'utf8').catch(() => '')).split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }).filter((e) => e.event === 'SubagentStop' && e.agent_id === event.agent_id);
-  return Boolean(stops.at(-1)?.no_duty) && Date.now() - Date.parse(stops.at(-1).recorded_at) >= SAME_STOP_MS;
+  return Boolean(stops.at(-1)?.no_duty || stops.at(-1)?.unsearched_terms?.length) && Date.now() - Date.parse(stops.at(-1).recorded_at) >= SAME_STOP_MS;
 }
 
 try {
@@ -411,18 +411,27 @@ try {
       if (start) Object.assign(record, (({ complete, undecided }) => ({ decision_complete: complete, undecided }))(decisionResultCheck(replyText, start)));
     } catch {}
   }
+  let searchBlock = null;
   if (event.agent_type === 'interface_section_writer' && (event.hook_event_name === 'SubagentStart' || event.hook_event_name === 'SubagentStop')) {
     // Harness hands the section writer its documents, feedback and earlier sections' outputs; the prompt only names the section. Never breaks the hook.
     try {
       const root = typeof event.cwd === 'string' ? event.cwd : process.cwd();
       const mod = await import('../../.harness/src/workflow/interface-section-assignment.mjs');
       if (event.hook_event_name === 'SubagentStop') Object.assign(record, mod.sectionReplyCheck(finalMessage(event)));
-      else {
-        const { findExecutionInput, planSetIdOf } = await import('../../.harness/src/workflow/execution-input.mjs');
-        const { input } = await findExecutionInput(root, executionId);
-        const planSetId = await planSetIdOf(input);
-        if (planSetId) {
-          const events = (await readFile(path, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((line) => { try { return JSON.parse(line); } catch { return null; } }).filter(Boolean);
+      const { findExecutionInput, planSetIdOf } = await import('../../.harness/src/workflow/execution-input.mjs');
+      const { input } = await findExecutionInput(root, executionId);
+      const planSetId = await planSetIdOf(input);
+      if (planSetId) {
+        const events = (await readFile(path, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((line) => { try { return JSON.parse(line); } catch { return null; } }).filter(Boolean);
+        const search = await import('../../.harness/src/workflow/search-record.mjs');
+        const terms = search.technologyTerms({ root, planSetId, draftRoot: input?.context?.document_draft_root || null });
+        if (event.hook_event_name === 'SubagentStop') {
+          const known = events.find((e) => e.event === 'SubagentStart' && e.agent_id === event.agent_id)?.technology_search_terms;
+          const checked = search.searchRecordCheck({ section: record.section_result?.section, terms, known, transcriptPath: event.agent_transcript_path });
+          if (checked) record.unsearched_terms = checked.missing;
+          if (checked?.missing.length && events.filter((e) => e.event === 'SearchTermsSentBack' && e.agent_id === event.agent_id).length < search.MAX_SEARCH_SEND_BACKS) searchBlock = search.searchSendBack(checked);
+        } else {
+          record.technology_search_terms = terms;
           const assignment = mod.interfaceSectionAssignment({ planSetId, input, events, executionId, root });
           record.interface_sections = assignment.sections.map((s) => s.section);
           reviewerContext = mod.interfaceSectionAssignmentText(assignment);
@@ -548,7 +557,8 @@ try {
   }
   // A ticket implementer that ends its turn with an item of its ticket missing is sent back at once (ticket-stop-check.mjs).
   // After the record: a check the hook timeout kills once left five reports unrecorded, and integration read an older one.
-  let stopBlock = designStopBlock;
+  let stopBlock = designStopBlock || searchBlock;
+  if (searchBlock) await appendFile(path, `${JSON.stringify({ event: 'SearchTermsSentBack', agent_id: record.agent_id, agent_type: record.agent_type, terms: record.unsearched_terms, recorded_at: new Date().toISOString() })}\n`, { flag: 'a', mode: 0o600 });
   if (record.agent_type === 'ticket_implementer' && record.event === 'SubagentStop') {
     try {
       const { ticketStopCheck } = await import('../../.harness/src/workflow/ticket-stop-check.mjs');
