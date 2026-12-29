@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -114,4 +115,28 @@ test('a review recorded before the classification does not settle a BIZ with age
   delete accepted.biz['BIZ-01'].defaults;
   await writeFile(path, JSON.stringify(accepted));
   assert.deepEqual(await changedBizIds({ root, executionId: 'rf-1', requirements: text }), ['BIZ-01']);
+});
+
+test('an unchanged document the user asked to run again is classified once; a run Harness opened leaves it alone', async (t) => {
+  const { root, write, review, gate } = await setup(t);
+  const text = kindDoc('settlement', { gaps: NONE });
+  await write(`docs/specs/${PLAN}/requirements.md`, text);
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: root });
+  git('init', '-q'); git('add', '.'); git('commit', '-qm', 'x');
+  const { splitRequirements, writeSplitRequirements } = await import('../.harness/src/workflow/requirements-review.mjs');
+  writeSplitRequirements(root, PLAN); git('add', '.'); git('commit', '-qm', 'split', '--allow-empty');
+  const committed = await readFile(join(root, `docs/specs/${PLAN}/requirements.md`), 'utf8');
+  assert.equal(splitRequirements(text, null).requirements, committed);
+  await write('.io/runtime/orchestrator/state.json', JSON.stringify({ orchestrator_provider: 'codex', stages: { requirements: { execution_id: 'rf-1', attempts: [] } } }));
+  const opened = (context) => write('.io/community/requirements/rf-1/input.json', JSON.stringify({ schema_version: 1, execution_id: 'rf-1', skill: 'requirements', context: { stage_id: 'requirements', plan_set_id: PLAN, ...context } }));
+  await write('.io/runtime/executions/rf-1/subagents.jsonl', `${JSON.stringify({ event: 'SubagentStart', agent_id: 'w', agent_type: 'workflow_stage' })}\n`);
+  await opened({});
+  assert.equal((await gate(committed)).ok, true, 'opened by Harness');
+  await opened({ user_revision: true });
+  const asked = await gate(committed);
+  assert.equal(asked.ok, false);
+  assert.match(messages(asked), /Run the independent gap review|gap review/);
+  const full = `${committed}\n${await readFile(join(root, `docs/specs/${PLAN}/requirements-review.md`), 'utf8')}`;
+  await review(full, { defaults: [{ id: 'INV-03', kind: 'display' }] });
+  assert.equal((await gate(committed)).ok, true, 'classified, and nothing for the user to decide');
 });

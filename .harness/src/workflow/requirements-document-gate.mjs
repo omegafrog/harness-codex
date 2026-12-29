@@ -742,6 +742,17 @@ export async function gapReviewCovered({ root, executionId, requirements }) {
     return Boolean(await carriedGapReview({ root, executionId, requirements }));
   } catch { return false; }
 }
+// A run the user asked for owes the classification of the agent-decided rules once, even when it changes nothing: those the user must
+// decide are asked then. A run Harness opened by itself leaves an unchanged, approved document alone.
+async function unclassifiedForUser({ root, executionId, requirements }) {
+  if (!validId(executionId)) return false;
+  try {
+    const { ids, revision } = await stageExecutionIds(root, executionId);
+    if (!revision) return false;
+    const accepted = await newestAccepted(root, ids);
+    return bizBlocks(outsideFences(requirements)).some(({ id }) => !classified(accepted?.biz?.[id], requirements, id));
+  } catch { return false; }
+}
 // The BIZ ids of a draft that no earlier review of the execution's stage settles with unchanged content (all of them without a usable
 // record). A review that left a row of the BIZ unanswered does not settle it; the accepted record, which passed finish, does.
 export async function changedBizIds({ root, executionId, requirements }) {
@@ -1032,7 +1043,7 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
   }
   // Compared in the split layout, so that moving the records alone owes no new review.
   const unchanged = committed !== null && committed === JSON.stringify(splitRequirements(markdown.text, review.text));
-  const reviewed = complete && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) && verdict.ok && (!unchanged || await reopenGap({ root, executionId: input.execution_id })) && !gapReviewExempt(requirements.text, analysis.text);
+  const reviewed = complete && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) && verdict.ok && (!unchanged || await reopenGap({ root, executionId: input.execution_id }) || await unclassifiedForUser({ root, executionId: input.execution_id, requirements: requirements.text })) && !gapReviewExempt(requirements.text, analysis.text);
   const detail = reviewed ? await gapReviewEvidenceDetail({ root, executionId: input.execution_id, requirements: requirements.text, planSetId, draftExecutionId }) : { errors: [], accepted: null };
   const evidence = detail.errors;
   // A changed requirements document drops the change history and the strategic design sections older documents hold; an unchanged one
