@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { stageExecutionPaths } from './session-output.mjs';
 
 import { documentIndexLines } from './document-index.mjs';
+import { writeDataSectionInput } from './section-input.mjs';
 export const INTERFACE_SECTIONS = ['tactical-technology', 'tactical-api', 'tactical-data'];
 const TARGETS = { 'tactical-technology': 'technology.md', 'tactical-api': 'api.md', 'tactical-data': 'data.md' };
 // The documents the interface stage owns; a fix may edit any of them.
@@ -57,8 +58,13 @@ export function interfaceSectionAssignment({ planSetId, input, events = [], exec
     const canonical = interfaceSectionTarget(planSetId, section);
     return { section, guide: `${SKILLS}/${section}/GUIDE.md`, references: `${SKILLS}/${section}/references/`, document: canonical, draft: draftRoot ? join(draftRoot, canonical) : null };
   });
+  const oldData = hasOldForm(root, sections, 'tactical-data', OLD_DATA);
+  const data = sections.find((s) => s.section === 'tactical-data');
+  let dataInput = null;
+  try { dataInput = root ? writeDataSectionInput({ root, planSetId, oldForm: oldData, oldFile: [data.draft, join(root, data.document)].find((path) => path && existsSync(path)) }) : null; } catch { /* the writer reads the documents itself */ }
   return {
     sections,
+    data_input: dataInput,
     freeze_command: root && executionId ? freezeCommand(root, executionId) : null,
     draft_root: draftRoot,
     exec_document: '.harness/agents/EXEC.md',
@@ -66,7 +72,7 @@ export function interfaceSectionAssignment({ planSetId, input, events = [], exec
     input_refs: input?.input_refs || input?.context?.input_refs || null,
     earlier: earlierSectionOutputs(events, executionId),
     old_technology: hasOldForm(root, sections, 'tactical-technology', OLD_TECHNOLOGY),
-    old_data: hasOldForm(root, sections, 'tactical-data', OLD_DATA),
+    old_data: oldData,
     large_documents: root ? documentIndexLines(sections.flatMap((s) => [join(root, s.document), s.draft && join(root, s.draft)].filter(Boolean))) : '',
   };
 }
@@ -122,6 +128,7 @@ export function interfaceSectionAssignmentText(a) {
     ...(a.freeze_command ? [`Sections tactical-data, update and fix end with the design-freeze check, which only judges and edits nothing: \`${a.freeze_command}\`. Finish only when it prints ok: true, or report what an earlier stage owns.`] : []),
     ...(a.old_technology ? ['technology.md still has its old form. If your section is tactical-technology or update, convert it once: replace `## 선택·비교` and `## 구성요소별 결정` with the `## 사용 기술` section of the tactical-technology template, one heading with bullets per technology. Search the web for real alternatives as its GUIDE says; do not copy the old candidates. Leave out call order, classes, methods, transaction and failure handling. If such text decides a business result that tactical-design.md does not state, report it as a tactical-design finding instead of dropping it silently.'] : []),
     ...(a.old_data ? ['data.md still has its old form. If your section is tactical-data or update, convert it once to the tactical-data template: shorten `## 저장 상태` to names and add its `저장 인터페이스` column, collect the data architecture decisions the old text and tactical-design.md hold (locks, isolation, outbox, delivery guarantee, read copies, compensation, recovery) into `## 데이터 아키텍처` with reasons and alternatives as the GUIDE says, write `## 보존·일관성 제약` from requirements.md (the old document may lack rules), and delete `## 인프라 바인딩`, `## 조립·migration` and `## 데이터 전달 계약`. Write the new document whole instead of editing row by row. If deleted text decides a business result, failure outcome or transaction boundary that tactical-design.md does not state, report it as a tactical-design finding instead of dropping it silently.'] : []),
+    ...(a.data_input ? [`If your section is tactical-data, first read all of ${a.data_input.path} (${Math.round(a.data_input.bytes / 1024)} KB; when one read cannot hold it, lines ${a.data_input.reads.map((range) => range.join('-')).join(', ')} in order). It holds the original text of every INV and EX, every interface, every Application Service with its call order and transaction boundary${a.old_data ? ', and what the old data.md may hold beyond them' : ''}. Do not read requirements.md or tactical-design.md${a.old_data ? ' or the old data.md' : ''} whole or by broad search again; look up there only a name this file does not explain, such as the fields of one model.`] : []),
     `Stage feedback and change note/delta: ${a.feedback_path || 'none'}`,
     `Upstream input refs: ${a.input_refs ? JSON.stringify(a.input_refs).slice(0, 1500) : 'none'}`,
     ...(a.large_documents ? [a.large_documents] : []),

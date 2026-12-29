@@ -26,8 +26,8 @@ const CLAUDE_TOOLS = {
   ...Object.fromEntries(['tactical_contract_reviewer', 'design_consistency_reviewer', 'invariant_boundary_decider', 'code_researcher', 'requirements_gap_reviewer', 'plan_ticket_reviewer'].map((name) => [name, 'Read, Grep, Glob, Write, WebSearch, WebFetch'])),
 };
 
-// Codex cuts what one `exec` script returns to 10,000 tokens and offers no config key for it (tool_output_token_limit does not reach these scripts,
-// Codex CLI 0.180); only the script's first line lifts it. Without this, writers built documents from an eighth of their input.
+// Codex cuts one `exec` output to 10,000 tokens twice: when the script returns, which only the script's first line lifts, and when the output enters
+// the model's context, which tool_output_token_limit in .codex/config.toml lifts (codex-orchestrator-config.mjs writes it). Both are needed.
 export const CODEX_OUTPUT_RULE = 'Tool output: a Codex `exec` script returns only 10,000 tokens and drops the rest unless its first line is `// @exec: {"max_output_tokens": 200000}`. Start every `exec` script with that line and pass no smaller `max_output_tokens` to the commands in it. If an output still says `truncated output`, read the missing part before you rely on it. Select what you read by content, not by cutting lines short.';
 const withOutputRule = (text) => text.replace(/^developer_instructions = """\r?\n/m, (start) => `${start}${CODEX_OUTPUT_RULE}\n\n`);
 

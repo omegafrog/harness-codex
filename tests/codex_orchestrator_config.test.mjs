@@ -34,7 +34,7 @@ test('the key goes before the first table and keeps every other line', () => {
 test('a worktree gets the limit once, keeps a user value, and excludes a file it created', async (t) => {
   const root = await fixture(t);
   assert.equal(await syncCodexOrchestratorConfig(root), 'created');
-  assert.equal(await config(root), 'model_auto_compact_token_limit = 100000\ninclude_apps_instructions = false\ninclude_collaboration_mode_instructions = false\n\n[features]\napps = false\nplugins = false\nimage_generation = false\ngoals = false\n');
+  assert.equal(await config(root), 'model_auto_compact_token_limit = 100000\ntool_output_token_limit = 200000\ninclude_apps_instructions = false\ninclude_collaboration_mode_instructions = false\n\n[features]\napps = false\nplugins = false\nimage_generation = false\ngoals = false\n');
   assert.equal(execFileSync('git', ['-C', root, 'status', '--porcelain'], { encoding: 'utf8' }).includes('.codex'), false);
   assert.equal(await syncCodexOrchestratorConfig(root), 'user_value', 'idempotent');
   await writeFile(join(root, '.codex/config.toml'), 'model_auto_compact_token_limit = 400000\n[features]\nhooks = true\n');
@@ -52,7 +52,7 @@ test('an existing untracked config is extended and a tracked one is left alone',
   await mkdir(join(root, '.codex'));
   await writeFile(join(root, '.codex/config.toml'), '[features]\nhooks = true\n');
   assert.equal(await syncCodexOrchestratorConfig(root), 'updated');
-  assert.equal(await config(root), 'model_auto_compact_token_limit = 100000\ninclude_apps_instructions = false\ninclude_collaboration_mode_instructions = false\n\n[features]\napps = false\nplugins = false\nimage_generation = false\ngoals = false\nhooks = true\n');
+  assert.equal(await config(root), 'model_auto_compact_token_limit = 100000\ntool_output_token_limit = 200000\ninclude_apps_instructions = false\ninclude_collaboration_mode_instructions = false\n\n[features]\napps = false\nplugins = false\nimage_generation = false\ngoals = false\nhooks = true\n');
   await rm(join(root, '.codex/config.toml'));
   await writeFile(join(root, '.codex/config.toml'), '[features]\nhooks = true\n');
   execFileSync('git', ['-C', root, 'add', '-f', '.codex/config.toml']);

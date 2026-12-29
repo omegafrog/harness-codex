@@ -21,7 +21,10 @@ export function withCompactLimit(text, tokens = ORCHESTRATOR_COMPACT_TOKENS) {
 // A workflow session and every helper it starts (children inherit the session's config) need no app connectors, plugins,
 // image generation or goals, nor their instructions: each is resent on every model turn of every agent. Measured on a
 // spawned helper: about 12.9k -> 10k first-turn input tokens. A value the user wrote for any of these keys is kept.
-export const LEAN_TOP_LEVEL = { include_apps_instructions: 'false', include_collaboration_mode_instructions: 'false' };
+// tool_output_token_limit: what the model keeps of one tool output (10,000 tokens by default). It works only together with the first line that
+// CODEX_OUTPUT_RULE (transforms.mjs) asks of every exec script; the session log shows the whole output even when the model did not get it.
+export const TOOL_OUTPUT_TOKENS = 200000;
+export const LEAN_TOP_LEVEL = { tool_output_token_limit: String(TOOL_OUTPUT_TOKENS), include_apps_instructions: 'false', include_collaboration_mode_instructions: 'false' };
 export const LEAN_FEATURES = { apps: 'false', plugins: 'false', image_generation: 'false', goals: 'false' };
 const hasTopLevel = (text, key) => new RegExp(`^[ \\t]*${key}[ \\t]*=`, 'm').test(text.slice(0, firstTable(text)));
 const featuresTable = (text) => {

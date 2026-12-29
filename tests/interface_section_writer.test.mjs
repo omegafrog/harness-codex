@@ -72,3 +72,21 @@ test('a technology.md in the old per-component form is converted once by the wri
   writeFileSync(data, '# 저장 상태와 데이터 아키텍처\n\n## 보존·일관성 제약\n');
   assert.doesNotMatch(text(), /old form/);
 });
+
+test('the data.md writer gets every rule, interface and Application Service of the design in one extracted file', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'harness-data-input-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const put = (path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };
+  const assignment = () => interfaceSectionAssignment({ planSetId: 'p1', executionId: 'interface-e9', root, input: { context: {} } });
+  assert.equal(assignment().data_input, null, 'without a design the writer reads the workspace itself');
+  put('docs/specs/p1/requirements.md', '# 요구\n\n### BIZ-01 주문\n\n  - INV-01 [SC-01] 취소된 주문은 지우지 않는다\n  - EX-02 저장이 실패하면 거절한다\n  - AC-01 화면에 보인다\n');
+  put('docs/specs/p1/tactical-design.md', '# 전술 설계\n\n## BC order\n\n| 모델 | 필드·구성 값 |\n|---|---|\n| Order | 긴 필드 설명 |\n\n| AS | 메서드 | 업무 | 호출 순서 | 트랜잭션 경계 | 사용 인터페이스 |\n|---|---|---|---|---|---|\n| AS-01 | place | BIZ-01 | 1. 저장한다 | T1: 주문 | OrderRepository |\n\n| 인터페이스 | 시그니처 | 소유 위치 | 사용 메서드 | 실패 계약 |\n|---|---|---|---|---|\n| OrderRepository | save(a) | order | AS-01.place | 긴 실패 계약 |\n');
+  put('docs/implementation/p1/data.md', '# 저장\n\n## 저장 상태\n\n옛 상태\n\n## 인프라 바인딩\n\n| 컨텍스트 | 인터페이스 | 구현체 | 트랜잭션 공유 |\n|---|---|---|---|\n| order | OrderRepository | JpaOrder | 행 잠금 |\n');
+  const old = assignment();
+  const text = readFileSync(old.data_input.path, 'utf8');
+  for (const needle of ['INV-01 [SC-01] 취소된 주문은 지우지 않는다', 'EX-02 저장이 실패하면', '- OrderRepository — AS-01.place', '- 트랜잭션 경계: T1: 주문', '- 호출 순서: 1. 저장한다', '옛 상태', '- OrderRepository: 행 잠금']) assert.ok(text.includes(needle), needle);
+  assert.doesNotMatch(text, /AC-01|긴 필드|긴 실패 계약|JpaOrder/);
+  assert.ok(interfaceSectionAssignmentText(old).includes(old.data_input.path));
+  put('docs/implementation/p1/data.md', '# 저장\n\n## 저장 상태\n\n새 상태\n');
+  assert.doesNotMatch(readFileSync(assignment().data_input.path, 'utf8'), /새 상태|옛 data\.md/);
+});
