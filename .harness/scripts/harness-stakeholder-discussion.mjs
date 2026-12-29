@@ -4,15 +4,17 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  CONFIRM_FIRST, ROLES, acceptDifferences, checkInput, confirmIntent, intentConfirmed, openFinalRound, openRounds, questionPlan, readLedger, recordCheck, recordDecisions, recordReply, roundInput, setIssues, startDiscussion, updateLedger, writeSections,
+  CONFIRM_FIRST, ROLES, acceptDifferences, addIssues, checkInput, collectReplies, confirmIntent, intentConfirmed, openFinalRound, openRounds, questionPlan, readLedger, recordCheck, recordDecisions, recordReply, roundInput, setIssues, startDiscussion, updateLedger, writeSections,
 } from '../../.harness/src/stakeholders/discussion.mjs';
 
 const USAGE = `Usage: harness-stakeholder-discussion.mjs <command> --ledger <discussion.json>
   start  --input <{request,features,intent}.json> [--restart true]
-  confirm --input <{source,changes:[{id,text}]}.json>   records the user's answer on the intent
+  confirm --execution-id <id> --input <{source,changes:[{id,text}],handled:[{input,items|why}]}.json> [--restart true]
+                                       records the user's answers on the intent
   input  --round 1|2|3                 writes one input file per role and prints the paths
+  collect --round 1|2|3 --execution-id <id>   records the final messages of the roles; run it when they have finished
   reply  --round 1|2|3 --persona <LENS-id> --reply <file>
-  issues --input <{issues,not_discussed}.json>
+  issues --input <{issues,not_discussed}.json> | --add true --input <{issues}.json>
   plan                                 what is open and what to ask the user
   decide --input <{decisions}.json>
   check-input [--requirements <path>]  writes the input file of the intent check
@@ -34,11 +36,22 @@ async function main() {
     return work(ledger);
   });
   const file = async (name, value) => { const target = join(dirname(path), name); await mkdir(dirname(target), { recursive: true }); await writeFile(target, `${JSON.stringify(value, null, 1)}\n`); return target; };
+  const execution = () => {
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(flags['execution-id'] ?? '')) throw new Error('--execution-id <the execution id of your assignment> is required');
+    return join(dirname(path), '../../executions', flags['execution-id']);
+  };
+  // What the user said to this execution: answers to questions and the instruction it was started with. A plain confirmation has nothing to place.
+  const userWords = async () => {
+    const read = (name) => json(join(execution(), name)).catch((error) => { if (error.code === 'ENOENT') return null; throw error; });
+    const answers = (await read('answers.json') ?? []).filter((item) => !/\(confirm\)$/.test(item.answer)).map((item) => ({ input: item.question_id, words: item.answer }));
+    const inbound = (await read('feedback.json'))?.inbound;
+    return [...answers, ...(typeof inbound === 'string' && inbound.trim() ? [{ input: 'feedback', words: inbound.trim() }] : [])];
+  };
   if (command === 'start') {
     const input = await json(flags.input);
     return print(await change((before) => { const ledger = startDiscussion(before, input, { restart: flags.restart === 'true' }); return { ledger, output: { confirmed: Boolean(ledger.intent.confirmed_by), unknown: ledger.intent.items.filter((item) => item.unknown).map((item) => item.id) } }; }));
   }
-  if (command === 'confirm') { const input = await json(flags.input); return print(await change((before) => ({ ledger: confirmIntent(before, input), output: { confirmed: true, next: 'write --document, then input --round 1' } }))); }
+  if (command === 'confirm') { const input = await json(flags.input); return print(await change(async (before) => ({ ledger: confirmIntent(before, input, { restart: flags.restart === 'true', inputs: await userWords() }), output: { confirmed: true, next: 'write --document, then input --round 1' } }))); }
   if (command === 'input') {
     const round = Number(flags.round);
     return print(await change(async (before) => {
@@ -46,17 +59,22 @@ async function main() {
       const inputs = {};
       for (const [id, role] of Object.entries(ROLES)) {
         const input = roundInput(ledger, id, round, await readFile(join(CARDS, role.card), 'utf8'));
-        if (round > 1 && !input.issues.length) continue; // nothing to answer: this role is not run
+        if (round > 1 && !input.issues.length && !input.left_out) continue; // nothing to answer: this role is not run
         inputs[id] = await file(`round-${round}-${id}.json`, input);
       }
       return { ledger, output: { inputs } };
     }));
   }
+  if (command === 'collect') {
+    const lines = (await readFile(join(execution(), 'subagents.jsonl'), 'utf8').catch(() => '')).split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    const stops = lines.filter((line) => line.event === 'SubagentStop' && line.agent_type === 'stakeholder_persona' && typeof line.result === 'string');
+    return print(await change((ledger) => { const output = collectReplies(ledger, Number(flags.round), stops); return { ledger, output }; }));
+  }
   if (command === 'reply') {
     const raw = await readFile(flags.reply, 'utf8');
     return print(await change((ledger) => { const output = recordReply(ledger, flags.persona, Number(flags.round), raw); return { ledger, output }; }));
   }
-  if (command === 'issues') { const input = await json(flags.input); return print(await change((before) => { const ledger = setIssues(before, input); return { ledger, output: { issues: ledger.issues.length } }; })); }
+  if (command === 'issues') { const input = await json(flags.input); return print(await change((before) => { const ledger = flags.add === 'true' ? addIssues(before, input) : setIssues(before, input); return { ledger, output: { issues: ledger.issues.length } }; })); }
   if (command === 'decide') { const input = await json(flags.input); return print(await change((ledger) => ({ ledger: recordDecisions(ledger, input.decisions), output: { undecided: ledger.issues.filter((issue) => !issue.decision).map((issue) => issue.issue_id) } }))); }
   if (command === 'check') {
     if (flags.accept) { const accepted = await json(flags.accept); return print(await change((ledger) => ({ ledger: acceptDifferences(ledger, accepted), output: { accepted: Object.keys(accepted) } }))); }

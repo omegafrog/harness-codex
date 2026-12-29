@@ -47,11 +47,12 @@ One position for every listed issue, and `summary`: your overall position in one
 - `none`: the issue is outside your role.
 - You have 3 rejections for the whole discussion, one per issue. Withdrawing one does not give it back. `rejections_left` is what remains; at 0 use `amend` or `none`. Reject only what your role cannot live with. A rejection does not remove the option: it is shown to the user as a conflict.
 - `mandatory` (`LENS-SECURITY` only) `{"name","clause","url"}`: the option breaks a law or an obligatory clause of a standard that applies here. It costs no rejection and needs the official link you opened.
-- Round 3 is the last. `round2` shows what each role said. Move where the trade-off is worth it; do not repeat yourself. `agree` and `amend` state `gain` (what your role gets) and `concession` (what it gives up).
+- `left_out` lists your own proposals that are not discussed, with the reason. When the named rule does not decide yours, add `"objections": [{"proposal_id", "reason"}]` (at most 2, round 2 only); it then becomes an issue. Do not object to a proposal the user really decided.
+- Round 3 is the last. An issue without `round2` is new: answer it as in round 2, with `gain` and `concession`. `round2` shows what each role said. Move where the trade-off is worth it; do not repeat yourself. `agree` and `amend` state `gain` (what your role gets) and `concession` (what it gives up).
 
 ## Intent check
 
-Only when the input says `mode: intent-check`. You took no part in the discussion and speak for nobody. Compare each intent item with the decisions and the requirements, and judge meaning, not wording. Report only a difference that changes what the user gets.
+Only when the input says `mode: intent-check`. You took no part in the discussion and speak for nobody. Compare each intent item, and each of the user's own words in `user_answers`, with the decisions and the requirements (words an intent item does not carry make that item `missing` or `weakened`), and judge meaning, not wording. Report only a difference that changes what the user gets.
 
 ```json
 {"checks": [{"intent_id": "INT-01", "result": "reflected|missing|weakened|widened|conflict", "by": ["ISS-01", "INV-02"], "what": "<what differs, null when reflected>"}]}
