@@ -17,7 +17,7 @@ const cards = Object.fromEntries(ROLE_IDS.map((id) => [id, `card ${id}`]));
 const option = (id, more = {}) => ({ id, label: `안 ${id}`, rule: `규칙 ${id}`, effect: `효과 ${id}`, example: `예 ${id}`, ...more });
 const picture = (n, more = {}) => ({
   flows: [{ name: '성공', steps: ['C1', 'E1', 'P1', 'C2', 'E2'] }], events: [{ key: 'E1', event: `준비${n}이 끝남`, commands: ['C1'], changes: '검색 가능', refs: [`INV-0${n}`] }, { key: 'E2', event: '알림이 전달됨', commands: ['C2'], changes: '완료를 앎', refs: [`AC-0${n}`] }],
-  commands: [{ key: 'C1', command: '등록한다', actors: ['플레이어'], reads: ['등록 자격'], rules: [`INV-0${n}`], refs: [`INV-0${n}`] }, { key: 'C2', command: '알린다', actors: ['시스템'], reads: [], refs: [`AC-0${n}`] }], policies: [{ key: 'P1', when: 'E1', then: '알린다', command: 'C2', refs: [`AC-0${n}`] }],
+  commands: [{ key: 'C1', command: '등록한다', actors: ['플레이어'], reads: ['등록 자격'], rules: [`INV-0${n}`], refs: [`INV-0${n}`] }, { key: 'C2', command: '알린다', actors: ['시스템'], reads: [], refs: [`AC-0${n}`] }], policies: [{ key: 'P1', when: 'E1', then: '알린다', command: 'C2', rules: [`INV-0${n}`], refs: [`AC-0${n}`] }],
   gaps: [{ case: `준비${n} 중에 삭제`, problem: '되살아날 수 있음', kind: 'missing', refs: [`INV-0${n}`], raised_by: ['LENS-TECH'], options: [option('O1'), option('O2')] }], no_event: [], ...more,
 });
 // What a reader answers to a job, whatever step it is of.
@@ -54,7 +54,7 @@ test('the roles look on their own, one reader per activity merges, and what the 
   const text = stormDocument(storm, parts);
   assert.match(stormReview(storm), /## 정해야 할 빈틈[\s\S]*Q-01[\s\S]*의견 일치[\s\S]*Q-02[\s\S]*의견이 갈림/);
   assert.match(text, /> 플레이어: 등록한다 {2}\n> → \*\*EV-01 준비1이 끝남\*\*/);
-  assert.deepEqual([...new Set(text.match(/^#+ .*/gm).map((line) => line.replace(/BIZ-\d+ .*/, 'BIZ')))], ['# 이벤트 스토밍', '## BIZ', '### 사건', '### 명령', '### 정책', '### 지킬 규칙', '#### CMD-01 등록한다', '#### CMD-03 등록한다'], 'the result only, also while points are open');
+  assert.deepEqual([...new Set(text.match(/^#+ .*/gm).map((line) => line.replace(/BIZ-\d+ .*/, 'BIZ')))], ['# 이벤트 스토밍', '## BIZ', '### 사건', '### 명령', '### 정책', '### 지킬 규칙', '#### CMD-01 등록한다', '#### POL-01 알린다', '#### CMD-03 등록한다', '#### POL-02 알린다'], 'the result only, also while points are open');
   assert.match(text, /\| EV-03 \| 준비2이 끝남 \| CMD-03 \|/);
 });
 
@@ -135,7 +135,7 @@ test('a reply is sent back for a rule nobody names, an unknown rule, a loose key
 test('every line of a rule reaches the command that keeps it, in its own words', () => {
   const parts = activities(spec('\n1. 미공개 정보 공개 금지')), storm = drive(emptyStorm(), parts, ['merge']), [job] = stormJobs(storm, parts, 'merge', cards);
   assert.deepEqual(job.input.lines, { 'INV-01.1': '등록하면 준비', 'INV-01.2': '미공개 정보 공개 금지' });
-  const reply = (rules, policy) => recordStormReply(storm, parts, job, answer(job, { merge: { commands: [{ ...picture(1).commands[0], rules }, picture(1).commands[1]], policies: [{ ...picture(1).policies[0], ...(policy ? { rules: policy } : {}) }] } })).join('\n');
+  const reply = (rules, policy) => recordStormReply(storm, parts, job, answer(job, { merge: { commands: [{ ...picture(1).commands[0], rules }, picture(1).commands[1]], policies: [{ ...picture(1).policies[0], rules: policy ?? ['INV-01.1'] }] } })).join('\n');
   assert.match(reply(['INV-01.1']), /No entry keeps INV-01\.2 "미공개 정보 공개 금지"/, 'the id in refs is not enough');
   assert.match(reply(['INV-01', 'INV-09']), /INV-09 is no key of lines/);
   assert.equal(reply(['INV-01.1'], ['INV-01.2']), '');
@@ -145,20 +145,21 @@ test('every line of a rule reaches the command that keeps it, in its own words',
   assert.deepEqual([stormStep(done, parts), stormJobs(done, parts, 'find', cards).map((item) => item.covers)], ['find', ROLE_IDS.map(() => ['BIZ-01'])], 'a picture of an earlier method is looked for again');
 });
 
-test('the grammar of the method: a policy gives the command after an event, and every path and exception reaches its outcome', () => {
+test('the grammar of the method: a policy is a decision of the requirements, and every path and exception reaches its outcome', () => {
   const parts = activities(spec().replace('#### 완료 조건', '##### EX-01 중복 등록\n- 처리: 거절\n\n#### 완료 조건')), storm = drive(emptyStorm(), parts, ['merge']), [job] = stormJobs(storm, parts, 'merge', cards), base = picture(1);
   const problems = (more) => recordStormReply(storm, parts, job, answer(job, { merge: more })).join('\n');
   assert.match(problems({}), /No event or policy shows what happens in EX-01[\s\S]*No entry keeps EX-01\.1/);
   const refused = { key: 'E3', event: '중복 등록이 거절됨', commands: ['C1'], changes: '등록 안 됨', rules: ['EX-01'], refs: ['EX-01'] }, whole = { events: [...base.events, refused], flows: [...base.flows, { name: '중복', steps: ['C1', 'E3'] }] };
   assert.match(problems({ ...whole, flows: base.flows }), /E3 is in no flow/);
   assert.match(problems({ ...whole, flows: [...whole.flows, { name: '끊김', steps: ['E1', 'C1'] }] }), /끊김 stops before its outcome/);
-  assert.match(problems({ ...whole, policies: [], flows: [{ name: '성공', steps: ['C1', 'E1', 'C2', 'E2'] }, whole.flows[1]] }), /C2 is given by 시스템, but no policy says after which event/);
+  assert.match(problems({ ...whole, policies: [{ ...base.policies[0], rules: [] }] }), /P1 has no rules: a policy is a reaction the requirements decided/);
+  assert.equal(problems({ ...whole, commands: [base.commands[0]], events: [base.events[0], { ...base.events[1], commands: ['C1'] }, refused], policies: [], flows: [{ name: '성공', steps: ['C1', 'E1', 'E2'] }, whole.flows[1]] }), '', 'events may follow each other without a policy');
   assert.match(problems({ ...whole, events: [{ ...base.events[0], commands: [] }, base.events[1], refused] }), /E1: commands must name[\s\S]*or cause/);
   assert.match(problems({ ...whole, events: [base.events[0], refused] }), /C2 leads to no event/);
   assert.match(problems({ ...whole, policies: [{ ...base.policies[0], when: ['E1', 'E9'] }] }), /P1 needs then, and when/);
   assert.equal(problems({ ...whole, policies: [{ ...base.policies[0], when: ['E1', 'E3'] }] }), '');
-  assert.match(stormDocument(storm, parts), /\| POL-01 \| EV-01 준비1이 끝남 \/ EV-03 중복 등록이 거절됨 \| 알린다 \| CMD-02 \|/);
-  assert.match(stormDocument(storm, parts), /> \*정책 POL-01: 알린다\* {2}\n> 시스템: 알린다 {2}\n> → \*\*EV-02/);
+  assert.match(stormDocument(storm, parts), /\| POL-\d+ \| EV-\d+ 준비1이 끝남 \/ EV-\d+ 중복 등록이 거절됨 \| 알린다 \| CMD-\d+ \|/);
+  assert.match(stormDocument(storm, parts), /> \*정책 POL-\d+: 알린다\* {2}\n> 시스템: 알린다 {2}\n> → \*\*EV-\d+ 알림/);
 });
 
 test('a changed activity is told what changed, and every new line has to reach an entry', () => {

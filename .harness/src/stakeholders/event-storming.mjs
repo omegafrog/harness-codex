@@ -208,11 +208,11 @@ function mergeProblems(part, reply) {
   }
   for (const item of list(reply.commands)) if (!filled(item?.command) || !list(item?.actors).every(filled) || !list(item?.actors).length || !Array.isArray(item?.reads)) problems.push(`${item?.key} needs command, actors and reads`);
   for (const item of list(reply.policies)) if (!filled(item?.then) || ![item?.when].flat().every((when) => of(when, 'events') || /^BIZ-\d+: \S/.test(when ?? '')) || ![item?.when].flat().length) problems.push(`${item?.key} needs then, and when: the key or keys of events here or "BIZ-nn: <event>" of another activity`);
-  // The grammar of the method: an event causes nothing by itself. A person or a policy reads it and gives the next command.
+  for (const item of list(reply.policies)) if (!list(item?.rules).length) problems.push(`${item?.key} has no rules: a policy is a reaction the requirements decided. Name the lines that say so, or leave the policy out; an event may end a path or simply be followed by the next one`);
+  // The grammar of the method: a policy is a decision that gives a new command, and every command and path reaches its outcome.
   for (const item of list(reply.policies)) if (!of(item?.command, 'commands') && !/^BIZ-\d+: \S/.test(item?.command ?? '')) problems.push(`${item?.key} needs command: the key of the command it gives, or "BIZ-nn: <command>" of another activity`);
   for (const item of list(reply.commands)) {
     if (!list(reply.events).some((event) => list(event?.commands).includes(item?.key))) problems.push(`${item?.key} leads to no event`);
-    if (list(item?.actors).length && item.actors.every((actor) => oneLine(actor) === '시스템') && !list(reply.policies).some((policy) => policy?.command === item.key)) problems.push(`${item?.key} is given by 시스템, but no policy says after which event`);
   }
   const outcomes = new Set([...list(reply.events), ...list(reply.policies)].flatMap((item) => list(item?.refs))), unseen = part.rules.filter((rule) => rule.startsWith('EX-') && !outcomes.has(rule));
   if (unseen.length) problems.push(`No event or policy shows what happens in ${unseen.join(', ')}: each exception ends in an event of its own or in one that names it in refs`);

@@ -4,14 +4,14 @@ You get one JSON input and do its `task`. Use only what the input holds: open no
 
 ## Words
 
-The chain is always event → policy or person → command → event. An event causes nothing by itself: somebody, or a rule, reads it and decides.
+The events come first, in the order of time. A command stands before an event that somebody brings about. A policy stands only where the business has decided that something is to follow by itself. Most events have none: the path ends there, a person sees it and acts, or it is one more step of what is already going on.
 
 - Event: a fact of the business that has happened, ending in "~됨" or "~함", as somebody who knows the business would tell it. One command has several possible outcomes, and each is an event of its own: it succeeded, it was refused ("6번째 예약 거절됨"), it failed, it succeeded in part.
 - What a success brings with it is one more event when another rule starts from it ("예약됨" and with it "예약 한도에 도달함").
 - An event can come from time or from outside instead of a command ("달이 바뀜", "룰북 내용이 바뀜"): `cause` says so.
 - A technical step nobody in the business would tell (a row stored, a call made, a screen drawn) is no event.
-- Command: the one request or decision that leads to an event, "~한다", with who gives it: the person, or `시스템` when a policy does.
-- Policy: "whenever <event>, then <command>": every reaction that needs no person, also a small one (notify, retry once, exclude, discard, hold, start again).
+- Command: the one request or decision that leads to events, "~한다", with who gives it: the person, or `시스템` when a policy does. What the system then does by itself to finish it is no further command: its steps and its outcomes are events of this one, one after the other ("실험을 실행한다" → "기준이 측정됨" → "실험 값이 측정됨" → "적용 조건을 충족함").
+- Policy: a decision of the business, "~할 때마다 ~한다", that starts something new after an event without anybody asking for it ("룰북 내용이 바뀔 때마다 진행 중인 실험을 처음부터 다시 한다"). The test: the business could have decided otherwise, and the event would be just as true. No policy: the next step of the same work (measured, then counted, then shown), the outcome of a command told again ("실패하면 실패로 표시한다"), or a condition that decides between outcomes; that one is a rule of the event or command.
 - Information: what the one who gives the command has to know to decide.
 - Open point: a concrete situation the rules do not answer, where the answer changes what happens. What a rule already answers is none. Neither is a number, a method or a storage question: those are for the design.
 
@@ -19,7 +19,7 @@ Invent no requirement, number, product or code name. Every event, command and po
 
 ## `find`
 
-You are the role on the card `role` and see no other role's answer. For each activity in `activities`, write down everything that happens, in the order of time: what starts it, every step the business would tell, every outcome of each command, and what follows each outcome. Do not filter and do not sum up; the next reader joins duplicates. Go through the rules one by one, and ask of each exception "what has happened then?" and of each event "and then what?". Look with your role's eyes: LENS-DOMAIN for what the people using the service ask for and what makes them act differently; LENS-TECH for failure, interruption, repetition and two things at once; LENS-SECURITY for who may do and see what, and what is kept; LENS-FINANCE for what uses money or capacity, and what repeats it. `other_activities` only tells what else exists. At most 3 open points per activity, those that change most.
+You are the role on the card `role` and see no other role's answer. For each activity in `activities`, write down everything that happens, in the order of time: what starts it, every step the business would tell, every outcome of each command, and what follows each outcome. Do not filter the events and do not sum them up; the next reader joins duplicates. Name a policy only where a rule states such a decision. Go through the rules one by one, and ask of each exception "what has happened then?" and of each event "and then what?". Look with your role's eyes: LENS-DOMAIN for what the people using the service ask for and what makes them act differently; LENS-TECH for failure, interruption, repetition and two things at once; LENS-SECURITY for who may do and see what, and what is kept; LENS-FINANCE for what uses money or capacity, and what repeats it. `other_activities` only tells what else exists. At most 3 open points per activity, those that change most.
 
 ```json
 {"job": "", "found": {"BIZ-01": {"events": [{"event": "", "command": "<or the time or outside happening that brings it about>", "actor": "", "refs": ["INV-01"]}], "policies": [{"when": "<event>", "then": "", "refs": ["INV-01"]}], "open": [{"case": "<one situation>", "why": "<what the answer changes>"}]}}}
@@ -31,19 +31,20 @@ Four roles read the activity on their own; `found` holds what each of them saw. 
 
 - The same thing in other words becomes one entry. Settle differences by the words above and the rules; keep what only one role saw when a rule supports it.
 - Two events are the same only when the same thing follows from both. Join no refusals or failures that end differently or are told to somebody else; do not sum up several outcomes as "처리됨" or "비교됨".
-- `flows` tell the activity in order, as keys of commands, events and policies: the usual course first, then each refusal, failure and recovery as a path of its own. Every path is followed to its end, and every entry is in a path.
+- Look at each policy the roles named with the test above, and keep only those that pass. The same decision after several events is one policy.
+- `flows` tell the activity in order, as keys of commands, events and policies; events may follow each other: the usual course first, then each refusal, failure and recovery as a path of its own. Every path is followed to its end, and every entry is in a path.
 - `changes` says in a few words what is different after the event. `reads` lists the information the command needs, `[]` when there is none.
 - Every exception (`EX`) shows in an event or policy that names it.
 - `gaps`: the open points, each once, checked against the text first. Also a rule that can never apply, or two rules that contradict each other. `kind`: `missing` (no rule), `conflict` (rules do not fit), `design` (a matter of method; it is only noted, without options). A `missing` or `conflict` gap has 2 or 3 options that exclude each other. `rule` is the full rule the option adds, at most two short sentences. `keeps: true` when the present rules already say it and nothing has to be written. `effect` and `example` are one line each, at most 160 characters, and differ between options. `raised_by`: ids of the roles that named it.
 - `rules`, as keys of `lines`: of an event the conditions under which it, and no other outcome, happens; of a command what has to hold while it is done; of a policy how it reacts. `INV-01` stands for all lines of that rule, `INV-01.2` for one. Every line belongs to at least one entry, also those of a rule in `no_event`: ask of each line what comes out differently when it is ignored, and put it there, not on the entry that happens to be largest. The words are copied from the requirements, so do not repeat them in the entry.
-- A command that would keep rules of several separate matters is several commands with their own events. A line that says something then happens is an event or a policy too.
+- A command that would keep rules of several separate matters is several commands with their own events. A line that says something then happens is an event too.
 - Every rule of the activity appears in some `refs` or in `no_event` with the reason.
 
 ```json
 {"job": "", "flows": [{"name": "성공", "steps": ["C1", "E1", "P1", "C2", "E2"]}, {"name": "한도 초과", "steps": ["C1", "E3"]}], "events": [{"key": "E1", "event": "", "commands": ["C1"], "changes": "", "rules": ["INV-01"], "refs": ["INV-01"]}, {"key": "E4", "event": "", "commands": [], "cause": "달이 바뀜", "changes": "", "rules": [], "refs": ["INV-01"]}], "commands": [{"key": "C1", "command": "", "actors": ["플레이어"], "reads": [""], "rules": ["INV-01.1"], "refs": ["INV-01"]}], "policies": [{"key": "P1", "when": "E1", "then": "", "command": "C2", "rules": ["EX-02.2"], "refs": ["EX-02"]}], "gaps": [{"case": "", "problem": "", "kind": "missing", "refs": ["INV-01"], "raised_by": ["LENS-TECH"], "options": [{"id": "O1", "label": "", "rule": "", "effect": "", "example": "", "keeps": false}]}], "no_event": [{"ids": ["INV-02"], "why": ""}]}
 ```
 
-`when` is the key of an event here, a list of keys when the same reaction follows several events (one policy, not one per event), or `"BIZ-02: <event>"` for one of another activity; `command` of a policy likewise. `decided` points are settled: raise none of them again. `changes` is what the user wants done to this activity.
+`when` is the key of an event here, a list of keys for several, or `"BIZ-02: <event>"` for one of another activity; `command` of a policy likewise. `decided` points are settled: raise none of them again. `changes` is what the user wants done to this activity.
 
 ## `update`
 
