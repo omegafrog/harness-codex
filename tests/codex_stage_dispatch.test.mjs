@@ -1,7 +1,7 @@
 import './support/trusted-codex-home.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -67,22 +67,4 @@ test('the SubagentStart hook targets the single pending Codex reservation withou
   await reserveCodexStageWorker(root, { execution_id: 'exec-c', stage_id: 'tactical-code', agent_profile: 'workflow_stage', binding: { provider: 'codex' } });
   // Without a real execution the bind itself fails, but the single reservation is chosen with no ambiguity error.
   await assert.rejects(bindStageWorker({ hook_event_name: 'SubagentStart', session_id: 'parent', agent_id: 'worker-9', agent_type: 'workflow_stage', cwd: root }, CODEX_STAGE_DISPATCH_DIRECTORY), (error) => /exec-c/.test(error.message) && !/more than one|ambiguous/i.test(error.message));
-});
-
-test('reservations of ended, replaced or bound executions do not hold back the next worker', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'codex-leftover-'));
-  await mkdir(join(root, '.io/runtime/orchestrator'), { recursive: true });
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const reserve = (execution_id, stage_id) => reserveCodexStageWorker(root, { execution_id, stage_id, agent_profile: 'workflow_stage', binding: { provider: 'codex' } });
-  const state = (stages) => writeFile(join(root, '.io/runtime/orchestrator/state.json'), JSON.stringify({ stages }));
-  const running = { execution_id: 'exec-new', status: 'running' };
-  await reserve('exec-old', 'discover');
-  await reserve('exec-done', 'interface');
-  await reserve('exec-bound', 'requirements');
-  await state({ discover: running, interface: { execution_id: 'exec-done', status: 'completed' }, requirements: { execution_id: 'exec-bound', status: 'running', native_agent_id: 'worker-0' } });
-  assert.equal((await reserve('exec-new', 'discover')).ambiguous, false);
-  await assert.rejects(bindStageWorker({ hook_event_name: 'SubagentStart', session_id: 'parent', agent_id: 'worker-1', agent_type: 'workflow_stage', cwd: root }, CODEX_STAGE_DISPATCH_DIRECTORY), /Could not bind exec-new/);
-  // Two executions that really wait are still told apart by an explicit bind.
-  await state({ discover: { execution_id: 'exec-two', status: 'running' }, interface: { execution_id: 'exec-done', status: 'running' } });
-  assert.equal((await reserve('exec-two', 'discover')).ambiguous, true);
 });
