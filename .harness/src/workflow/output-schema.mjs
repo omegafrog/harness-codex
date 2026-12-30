@@ -1,4 +1,4 @@
-import { stageCovers, stagePartsOf } from './worktree-stages.mjs';
+import { MERGED_STAGE_PARTS, mergedStageId, stageCovers } from './worktree-stages.mjs';
 import { lstat, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
@@ -36,7 +36,7 @@ export function inputMissingErrors(value, root) {
 // A merged stage does the work of its parts itself, so it cannot wait for one of them.
 export function ownSectionErrors(stage, value) {
   const owner = value?.result?.owner_stage ?? value?.owner_stage;
-  if (![value?.code, value?.result?.code].includes('DEPENDENCY_INCOMPLETE') || !owner || stagePartsOf(stage).length < 2 || !stageCovers(stage, owner)) return null;
+  if (![value?.code, value?.result?.code].includes('DEPENDENCY_INCOMPLETE') || !owner || !MERGED_STAGE_PARTS[stage] || mergedStageId(owner) !== stage) return null;
   return [{ path: '$.result.owner_stage', rule: 'own_section_dependency', expected: `${owner} is the work of this stage (${stage}), not of an earlier one: no other execution will do it. Repair it now, run its section check and submit again.`, value: owner }];
 }
 

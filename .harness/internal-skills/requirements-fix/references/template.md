@@ -68,7 +68,7 @@
 
 ### 요구사항 초안
 
-`stakeholder-analysis` 직후부터 `subdomain-candidates` 전까지만 있는 임시 절이다. 아래 다섯 줄을 쓰고, `subdomain-candidates`가 BIZ 절로 옮기면서 이 절을 지운다.
+`discover`가 사용자가 결정한 내용을 적어 `requirements`에 넘기는 임시 절이다. `requirements`가 BIZ 절로 옮기면서 이 절을 지운다. 성능·안정성·보안·비용 결정은 `### 공통 규칙`에 쓴다.
 
 - 업무 목적: 요청이 말한 범위
 - 업무 주체: 행위자: 권한

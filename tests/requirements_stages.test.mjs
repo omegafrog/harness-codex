@@ -27,9 +27,7 @@ test('the requirements.md template, the stage guides and the orchestrator agree 
   assert.doesNotMatch(orchestrator, /\]\(references\//);
   assert.doesNotMatch(orchestrator, /먼저 `bounded-context`부터 `--restart-requirements true`/);
   const map = await read('.codex/skills/orchestrator/references/workflow-map.md');
-  assert.ok(map.includes(PART_STAGES.map((stage) => `\`${stage}\``).join(' → ')), 'the workflow map names the flow in order');
-  const positions = PART_STAGES.map((stage) => map.indexOf(`\`${stage}\``));
-  assert.ok(positions.every((position) => position >= 0) && positions.every((position, index) => index === 0 || position > positions[index - 1]), 'the workflow map names the stages in order');
+  for (const flow of [REQUIREMENTS_STAGES, MERGED_STAGE_PARTS.requirements]) assert.ok(map.includes(flow.map((stage) => `\`${stage}\``).join(' → ')), 'the workflow map names the flow in order');
 
   // The template owns the final shape.
   const template = await read(TEMPLATE);
@@ -63,7 +61,7 @@ test('the requirements.md template, the stage guides and the orchestrator agree 
   const analysis = await read('.harness/internal-skills/stakeholder-analysis/references/output-template.md');
   assert.doesNotMatch(analysis, /요구사항 초안\n|## 7\./);
   assert.match(analysis, /사용자 결정, 역할별 최종 입장, 사용자 의도, 의도 대조, 추가 제안/);
-  assert.match((await read('.harness/internal-skills/stakeholder-analysis/GUIDE.md')) + await read('.harness/internal-skills/stakeholder-analysis/references/ask-and-record.md'), /`### 요구사항 초안` of `requirements\.md`/);
+  assert.match((await read('.harness/internal-skills/discover/GUIDE.md')) + await read('.harness/internal-skills/stakeholder-analysis/references/ask-and-record.md'), /`### 요구사항 초안` of `requirements\.md`/);
 
   // Each stage guide links the template, keeps its own boundary and returns through the common contract.
   for (const stage of PART_STAGES.slice(1)) {
@@ -105,7 +103,7 @@ test('the requirements.md template, the stage guides and the orchestrator agree 
   assert.match(context, /mark unspecified details as undecided/);
   assert.match(context, /pattern only when supported by evidence/);
   // The user sees which stakeholder each candidate question came from, by role and participant ID.
-  const analysisGuide = (await read('.harness/internal-skills/stakeholder-analysis/GUIDE.md')) + await read('.harness/internal-skills/stakeholder-analysis/references/ask-and-record.md');
+  const analysisGuide = (await read('.harness/internal-skills/discover/GUIDE.md')) + await read('.harness/internal-skills/stakeholder-analysis/references/ask-and-record.md');
   assert.match(analysisGuide, /Start each question title with the stakeholders it came from, each by the role and ID of the participant table/);
   assert.match(analysisGuide, /`\[제안: 요청 해석\(에이전트\)\] OPEN-01/);
   const events = await read('.harness/internal-skills/event-storming/GUIDE.md');
@@ -135,12 +133,11 @@ test('the requirements.md template, the stage guides and the orchestrator agree 
 test('a feedback or recovery run reuses the recorded persona output and the guides name the markers the runner writes for it', async () => {
   const input = await read('.harness/src/workflow/stage-input.mjs');
   assert.ok(input.includes('previous_result_ref') && input.includes("kind: 'previous_execution_result'"), 'the runner writes both resume markers');
-  const analysis = await read('.harness/internal-skills/stakeholder-analysis/GUIDE.md');
+  const analysis = await read('.harness/internal-skills/discover/GUIDE.md');
   const events = await read('.harness/internal-skills/event-storming/GUIDE.md');
-  for (const guide of [analysis, events]) {
-    assert.match(guide, /`context\.previous_result_ref`/);
-    assert.match(guide, /`kind: previous_execution_result`/);
-  }
+  assert.match(events, /`context\.previous_result_ref`/);
+  assert.match(events, /`kind: previous_execution_result`/);
+  assert.match(analysis, /the ledger holds everything else, so read no earlier input or result/);
   assert.match(analysis, /never rerun a role whose reply is recorded/);
   assert.match(events, /`--feedback`·복구·인계로 재개한 실행\(입력에[^)]*\)은 `diagrams\/events\/`의 그림에 BIZ마다 흐름이나 `이벤트 없음 — 이유`가 있으면 그 그림과 `## 5`에 남은 열린 질문이 persona 결과다\./);
   assert.match(events, /4·5단계를 건너뛰고 기록된 그림과 이전 결과의 refs를 재사용하며 persona를 시작하지 않는다\./);
@@ -175,10 +172,12 @@ test('the requester is a stakeholder: requested features are settled, and a pers
   const candidates = await read('.harness/internal-skills/subdomain-candidates/GUIDE.md');
   assert.match(candidates, /다른 활동의 규칙·예외·정책·상태 전이에 묻힌 동작도 확인한다/);
   assert.match(candidates, /`result\.owner_stage: stakeholder-analysis`/);
-  const analysisGuide = (await read('.harness/internal-skills/stakeholder-analysis/GUIDE.md')) + await read('.harness/internal-skills/stakeholder-analysis/references/ask-and-record.md');
+  const analysisGuide = (await read('.harness/internal-skills/discover/GUIDE.md')) + await read('.harness/internal-skills/stakeholder-analysis/references/ask-and-record.md');
   assert.match(analysisGuide, /Asking whether something the request itself names is in scope/);
-  assert.match(analysisGuide, /split it into distinct, observable capabilities or user outcomes/);
-  assert.match(analysisGuide, /do not use the umbrella goal as the only feature/);
+  assert.match(analysisGuide, /split the idea into its parts once/);
+  assert.match(analysisGuide, /A goal such as `RAG 개선` alone is no part/);
+  // discover does the discussion only; the work of later stages is not in its guide.
+  assert.doesNotMatch(await read('.harness/internal-skills/discover/GUIDE.md'), /hotspot|\.puml|`BIZ|`CAND|gap_reviewer/);
 });
 
 test('a BIZ field is written once: a second field of the same name is rejected, placeholders filled in place pass', async () => {

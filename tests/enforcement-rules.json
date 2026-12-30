@@ -1089,7 +1089,7 @@
       "id": "ENF-063",
       "section": "공통",
       "rule": "stakeholder 후보 요구사항은 요청 원문에 앵커한 것만 사용자가 개별 채택하고, 채택하지 않은 후보는 명세가 되지 않는다",
-      "enforcement": "`.harness/internal-skills/stakeholder-analysis/GUIDE.md`와 `stakeholder-persona/GUIDE.md`의 절차(앵커 부분 문자열 확인, 라운드 1 상호 비공개, 개별 질문), `.harness/scripts/harness-fresh-agent.mjs`가 fork된 persona 시작을 거부, `stage-commit.mjs`가 `docs/specs/<plan-set-id>`만 commit, `harness-stakeholder.mjs`·Doctor `stakeholder_card_invalid`가 카드 형식 검사, `tests/stakeholder_registry.test.mjs`·`tests/workflow_document_commit.test.mjs`",
+      "enforcement": "`.harness/internal-skills/discover/GUIDE.md`와 `stakeholder-persona/GUIDE.md`의 절차(앵커 부분 문자열 확인, 라운드 1 상호 비공개, 개별 질문), `.harness/scripts/harness-fresh-agent.mjs`가 fork된 persona 시작을 거부, `stage-commit.mjs`가 `docs/specs/<plan-set-id>`만 commit, `harness-stakeholder.mjs`·Doctor `stakeholder_card_invalid`가 카드 형식 검사, `tests/stakeholder_registry.test.mjs`·`tests/workflow_document_commit.test.mjs`",
       "control": {
         "kind": "sensor",
         "method": "computational"

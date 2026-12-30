@@ -148,7 +148,9 @@ test('a Codex start writes one 0600 assignment file with the Claude worker conte
   assert.equal(launched.assignment_path, join(workspace, '.io/runtime/executions', launched.execution_id, 'assignment.md'));
   assert.equal((await stat(launched.assignment_path)).mode & 0o777, 0o600);
   const text = await readFile(launched.assignment_path, 'utf8');
-  for (const part of ['<guide path=', '<input>', '<schema>', '<reference path=']) assert.ok(text.includes(part), part);
+  for (const part of ['<guide>', '<input>', '<schema>', '<reference path=']) assert.ok(text.includes(part), part);
+  assert.match(text, /Open a document or a reference only at the GUIDE step that names it/);
+  assert.doesNotMatch(text, /In your first turn read every document|"tracked_files"/, 'the discussion reads step by step and is told of no code');
   assert.ok(text.includes(`- execution_id: ${launched.execution_id}`));
   const taskName = launched.next.spawn.match(/task_name: "([a-z0-9_]+)"/)[1];
   assert.match(taskName, /^discover_run_\d{3}_[g-z]{3}$/);
@@ -163,9 +165,9 @@ test('a Codex start writes one 0600 assignment file with the Claude worker conte
   assert.match(launched.next.spawn, /wait_agent timeout_ms 600000, .*list_agents.*followup_task/);
   // Every configured helper is listed with exactly the values the fresh-agent hook accepts.
   const listed = [...text.matchAll(/^- agent_type "(\w+)", fork_turns "(\w+)", model "([^"]+)", reasoning_effort "([^"]+)"$/gm)];
-  assert.deepEqual(listed.map(([, type]) => type), ['stakeholder_persona', 'requirements_gap_reviewer']);
+  assert.deepEqual(listed.map(([, type]) => type), ['stakeholder_persona']);
   // Only the helper types the stage's own guide names are listed; the rest would invite a worker to take an agent thread.
-  assert.deepEqual(listed.map(([, type]) => type), helperSpawnBindings(workspace).map((helper) => helper.agent_type).filter((type) => ['stakeholder_persona', 'requirements_gap_reviewer'].includes(type)));
+  assert.deepEqual(listed.map(([, type]) => type), helperSpawnBindings(workspace).map((helper) => helper.agent_type).filter((type) => type === 'stakeholder_persona'));
   for (const [, agent_type, fork_turns, model, reasoning_effort] of listed) {
     assert.equal(freshAgentDecision({ hook_event_name: 'PreToolUse', tool_name: 'spawn_agent', cwd: workspace, tool_input: { agent_type, fork_turns, model, reasoning_effort } }), null, agent_type);
   }
@@ -179,10 +181,8 @@ test('a Codex start writes one 0600 assignment file with the Claude worker conte
   assert.ok(claude.includes('there is no receive command'));
   assert.doesNotMatch(buildAssignment(workspace, full, { provider: 'claude-code', helpers: helperSpawnBindings(workspace) }), /Helper agents|spawn_agent values/);
   assert.deepEqual(helperSpawnBindings(tmpdir()), [], 'unreadable bindings are omitted');
-  // A large guide is a path pointer with its heading outline in the Codex file; Claude keeps it whole.
-  assert.ok(claude.includes('<guide>') && !text.includes('<guide>'));
-  assert.match(text, /<guide path="[^"]+" not-inlined=[^>]*>\n  1\. lines 1-\d+: #/);
-  assert.match(text, /do not read input_path or schema_path/);
+  // This guide is small enough to travel whole with both providers.
+  assert.ok(claude.includes('<guide>') && text.includes('<guide>'));
   const body = (value) => value.slice(value.indexOf('<input>'), value.lastIndexOf('\n\n'));
   // Codex sizes the assignment for one read and may leave references as path-only `not-inlined` entries; guide, input and schema are shared.
   const shared = (value) => body(value).slice(0, body(value).indexOf('<reference path='));

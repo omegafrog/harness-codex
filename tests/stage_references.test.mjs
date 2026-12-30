@@ -26,12 +26,10 @@ test('a section pattern that matches nothing keeps the whole file; omit drops se
 });
 
 test('discover and domain-model prompts carry their always-needed references within the cap', () => {
-  const events = referenceBlocks(repo, 'discover').join('\n');
-  assert.match(events, /<reference path="\.harness\/internal-skills\/requirements-fix\/references\/template\.md">/);
-  assert.match(events, /\| 요구사항 \| SD \| 이름 \| 업무 범위 \| 포함 업무 \|/, 'the subdomain rows it writes in CONTEXT-MAP.md');
-  assert.match(events, /## 5\. hotspot/);
-  assert.match(events, /<reference path="\.harness\/internal-skills\/event-storming\/references\/diagrams\.md">/);
-  assert.doesNotMatch(events, /## 6\. 공통/, 'only the sections the stage fills');
+  const discover = referenceBlocks(repo, 'discover').join('\n');
+  assert.match(discover, /<reference path="\.harness\/internal-skills\/requirements-fix\/references\/template\.md">/);
+  assert.match(discover, /### 요구사항 초안/);
+  assert.doesNotMatch(discover, /### BIZ-01|## 5\. hotspot|## 6\. 공통|\| 요구사항 \| SD \||diagrams\.md">|requirements_gap_reviewer/, 'only what the discussion writes');
   const fix = referenceBlocks(repo, 'requirements').join('\n');
   assert.match(fix, /### 6\.5 업무 결정 점검/, 'requirements carries the display coverage table without a read');
   assert.match(fix, /업무 결정 점검 \| `### 6\.5/, 'and its checklist row');
@@ -58,10 +56,10 @@ test('over the cap keeps only the path, a missing file is skipped, and an unlist
   const root = await mkdtemp(join(tmpdir(), 'refs-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   assert.deepEqual(referenceBlocks(root, 'discover'), [], 'no file, no block');
-  const diagrams = '.harness/internal-skills/event-storming/references/diagrams.md';
-  await mkdir(dirname(join(root, diagrams)), { recursive: true });
-  await writeFile(join(root, diagrams), '# D\n\nbody\n');
-  assert.deepEqual(referenceBlocks(root, 'discover'), [`<reference path="${diagrams}">`, '# D\n\nbody', '</reference>']);
+  const shape = '.harness/internal-skills/stakeholder-analysis/references/output-template.md';
+  await mkdir(dirname(join(root, shape)), { recursive: true });
+  await writeFile(join(root, shape), '# D\n\nbody\n');
+  assert.deepEqual(referenceBlocks(root, 'discover'), [`<reference path="${shape}">`, '# D\n\nbody', '</reference>']);
 });
 
 test('each stage gets its checklist rows within 4KB, whatever the reference cap', () => {

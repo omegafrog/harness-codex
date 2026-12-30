@@ -15,7 +15,7 @@ Second stage of the requirements flow (ADR-016 D3), after `discover`. It does th
 
 Run the sections below in order in one execution: `requirements-fix`, `bounded-context`. Each section names the old stage whose work it does; read "the next stage" in a section as the next section. Documents already written (also by an earlier execution of this stage) are input: continue from them, never start over.
 
-After each section, use the execution ID in your assignment with `--execution-id <execution_id>` and follow the [section self-check rule](../discover/GUIDE.md#how-this-stage-runs). The finish runs every section's checks again.
+After each section, run `node .harness/scripts/harness-check.mjs --section <section-id> --execution-id <execution_id>` with the execution ID of your assignment and fix every `{code, why, fix}` it prints before going on. The finish runs every section's checks again.
 
 A later stage may reopen this stage with a `dependency_gap`. Check the gap against `requirements.md` and the recorded answers. If the document already settles it (for example a `BIZ`/`INV` already states the decision and the later stage's own text contradicts it), the later stage's document is what must change: change nothing here, return `completed` / `OK` and name the conflicting later-stage document and wording in `summary`; the runner then runs that stage again. Do not return `SPEC_REVISION_REQUIRED` for a conflict that sits in a later stage's document, because that code asks the user to revise the requirements. Change `requirements.md` only when it really lacks or contradicts the decision. Resolve the gap for every id it names, not only one side: even when you change nothing, the gap review must judge every named rule as agreeing before the stage can finish.
 

@@ -79,13 +79,7 @@ export const REQUIREMENTS_STAGES = Object.freeze([WORKTREE_STAGE.DISCOVER, WORKT
 // ADR-016 D3a: the merged requirements stages and the old stages they replace, in order. A merged stage owns the union of
 // its parts' documents and runs their checks (harness-check --section <part>). The old ids stay readable as aliases.
 export const MERGED_STAGE_PARTS = Object.freeze({
-  [WORKTREE_STAGE.DISCOVER]: Object.freeze([
-    WORKTREE_STAGE.STAKEHOLDER_ANALYSIS,
-    WORKTREE_STAGE.SUBDOMAIN_CANDIDATES,
-    WORKTREE_STAGE.UBIQUITOUS_LANGUAGE,
-    WORKTREE_STAGE.EVENT_STORMING,
-    WORKTREE_STAGE.SUBDOMAIN_CLASSIFICATION,
-  ]),
+  [WORKTREE_STAGE.DISCOVER]: Object.freeze([WORKTREE_STAGE.STAKEHOLDER_ANALYSIS]),
   [WORKTREE_STAGE.REQUIREMENTS]: Object.freeze([WORKTREE_STAGE.REQUIREMENTS_FIX, WORKTREE_STAGE.BOUNDED_CONTEXT]),
   // ADR-016 D3b: one tactical design stage does the four former stages' sections in order.
   [WORKTREE_STAGE.TACTICAL_DESIGN]: Object.freeze([
@@ -110,7 +104,14 @@ export const stagePartsOf = (id) => MERGED_STAGE_PARTS[id] ?? [id];
 // True when `stage` is one of `ids` or a merged stage with a part in `ids`: one place for skill-keyed checks.
 export const stageCovers = (stage, ids) => stagePartsOf(stage).some((id) => (typeof ids === 'string' ? [ids] : [...ids]).includes(id)) || (typeof ids === 'string' ? ids === stage : [...ids].includes(stage));
 // Retired part ids that no merged stage lists any more but saved state still carries.
-const RETIRED_PART_STAGES = Object.freeze({ 'tactical-ui': 'interface' });
+// Business activities, terms and grouping are settled in `requirements`; discover ends with the user's decisions.
+const RETIRED_PART_STAGES = Object.freeze({
+  'tactical-ui': 'interface',
+  [WORKTREE_STAGE.SUBDOMAIN_CANDIDATES]: WORKTREE_STAGE.REQUIREMENTS,
+  [WORKTREE_STAGE.UBIQUITOUS_LANGUAGE]: WORKTREE_STAGE.REQUIREMENTS,
+  [WORKTREE_STAGE.EVENT_STORMING]: WORKTREE_STAGE.REQUIREMENTS,
+  [WORKTREE_STAGE.SUBDOMAIN_CLASSIFICATION]: WORKTREE_STAGE.REQUIREMENTS,
+});
 export const mergedStageId = (id) => Object.entries(MERGED_STAGE_PARTS).find(([, parts]) => parts.includes(id))?.[0] ?? RETIRED_PART_STAGES[id] ?? id;
 
 // Reads a stage map written with the old requirements ids under the merged ids. A merged stage is completed only when

@@ -38,6 +38,7 @@ test('a merged stage cannot wait for its own section, and can hand back to an ea
   const blocked = (owner_stage) => ({ status: 'blocked', code: 'DEPENDENCY_INCOMPLETE', result: { code: 'DEPENDENCY_INCOMPLETE', owner_stage } });
   assert.equal(ownSectionErrors('discover', blocked('stakeholder-analysis'))[0].rule, 'own_section_dependency');
   assert.equal(ownSectionErrors('requirements', blocked('stakeholder-analysis')), null);
+  assert.equal(ownSectionErrors('requirements', blocked('subdomain-candidates'))[0].rule, 'own_section_dependency', 'splitting the work is requirements\' own');
   assert.equal(ownSectionErrors('tactical-code', blocked('tactical-code')), null);
 });
 
