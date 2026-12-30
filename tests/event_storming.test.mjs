@@ -189,6 +189,12 @@ test('the command starts the roles through the worker when no runner exists, tak
   assert.equal(JSON.parse(readFileSync(join(root, '.io/runtime/executions/e1/issue-questions.json'), 'utf8')).length, 1);
   assert.ok(existsSync(result.document));
   put('answers.json', JSON.stringify({ decisions: [{ gap: 'Q-01', option: 'O1', source: 'e1:1' }, { gap: 'Q-02', option: 'O2', source: 'e1:1' }] }));
+  const state = join(root, '.io/runtime/stakeholders/p1/event-storming/storm.json'), before = readFileSync(state, 'utf8'), known = JSON.parse(before);
+  known.answered = [{ id: 'Q-02', biz: 'BIZ-02', case: '삭제', text: '남는다', by: [{ rule: 'INV-02', quote: '등록하면 준비' }] }]; known.gaps = known.gaps.filter((gap) => gap.id !== 'Q-02');
+  writeFileSync(state, JSON.stringify(known)); put('said.json', JSON.stringify({ decisions: [{ gap: 'Q-02', rule: '사라진다' }] }));
+  run('answer', '--input', 'said.json');
+  assert.equal(JSON.parse(readFileSync(state, 'utf8')).gaps.find((gap) => gap.id === 'Q-02').decision.source, 'e1', 'words nobody asked for need no question id');
+  writeFileSync(state, before);
   const back = run('answer', '--input', 'answers.json');
   assert.equal(back.step, 'return');
   assert.equal(back.gap, decidedGaps(root, 'p1'));

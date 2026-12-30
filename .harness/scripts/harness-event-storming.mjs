@@ -55,6 +55,8 @@ async function main() {
   };
   if (command === 'answer') {
     const input = JSON.parse(await readFile(flags.input, 'utf8'));
+    // What the user said without being asked has no question id: the execution that brought it stands for it.
+    if (Array.isArray(input.decisions)) input.decisions = input.decisions.map((item) => ({ ...item, source: item?.source || execution }));
     return print(await change(async (storm) => { const skipped = recordStormAnswers(storm, parts, input); return { ...await outcome(storm), ...(skipped.length ? { skipped_refs: skipped, skipped_why: 'no rule of the present requirements; correct an id you mistyped, otherwise go on' } : {}) }; }));
   }
   if (command === 'write') {
