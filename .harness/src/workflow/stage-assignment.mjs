@@ -9,7 +9,7 @@ import { mkdir, open } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { cliContext } from './cli-context.mjs';
-import { LEDGER_VERSION, carriedDecisions, intentConfirmed, openRounds } from '../stakeholders/discussion.mjs';
+import { LEDGER_VERSION, carriedDecisions, intentConfirmed, intentLines, openRounds } from '../stakeholders/discussion.mjs';
 import { stripSkillDeclaration } from './skill-declaration.mjs';
 import { headingRanges, idLocations, locationsText } from './id-locations.mjs';
 import { STAGE_REFERENCES, checklistBlock, referenceBlocks } from './stage-references.mjs';
@@ -86,10 +86,11 @@ function discussionBlock(input, launched, session, request) {
       : open.length ? `${open.map((issue) => issue.issue_id).join(', ')} wait for the user: record the answers with \`decide\`, or ask (section 4)`
         : 'every issue is decided: record an answer listed below (one that details a decision has `"adds": true`), then the intent check (section 5) and `write`';
   const instructed = input.context?.user_revision === true && request !== RERUN_FEEDBACK;
-  return ['<discussion_record>', 'A discussion of this idea is recorded. Take it over: do not read the attachment or the documents again and do not run `start`.',
+  return ['<discussion_record>', 'A discussion of this idea is recorded. Take it over: do not read the attachment or the documents again and do not run `start`. Read the discussion rules first; the commands below are those of `node .harness/scripts/harness-stakeholder-discussion.mjs`.',
+    ...(instructed ? intentLines(ledger) : []),
     ...[...carriedDecisions(ledger), ...ledger.issues].map((issue) => `- ${issue.issue_id} ${issue.name}: ${issue.decision ? 'decided' : 'open'}`),
     ...(answers.length ? ['Answers of the user not recorded yet:', ...answers.map((item) => `- ${item.question_id}${asked(item.question_id) ? ` (asked: ${asked(item.question_id)})` : ''}: ${item.answer}`)] : []),
-    `Next: ${instructed ? 'the user started this run with an instruction (feedback_path): carry it out. When it changes the intent or asks to discuss again, run `confirm --restart true --execution-id <id> --input <file>`; the file has `source` `feedback`, new items in `changes` (a confirmed item is not written over), the part of the idea they bring in `ideas`, and in `handled` one entry for `feedback` and one for each answer above: the decisions above stay, and only what the change opens is discussed. Otherwise, ' : ''}${next}.`, '</discussion_record>'];
+    `Next: ${instructed ? 'the user started this run with an instruction (feedback_path): carry it out. When it changes the intent or asks to discuss again, run `node .harness/scripts/harness-stakeholder-discussion.mjs confirm --restart true --execution-id <id> --input <file>`; the file has `source` `feedback`, new items in `changes` (a confirmed item is not written over), the part of the idea they bring in `ideas`, and in `handled` one entry for `feedback` and one for each answer above: the decisions above stay, and only what the change opens is discussed. Otherwise, ' : ''}${next}.`, '</discussion_record>'];
 }
 
 export const ASSIGNMENT_FILE = 'assignment.md';

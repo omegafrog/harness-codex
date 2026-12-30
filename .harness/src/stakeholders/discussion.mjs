@@ -87,6 +87,8 @@ export function toConfirm(ledger) {
 }
 
 const opinionLine = (ledger, issue) => `${CLASSES[classifyIssue(ledger, issue)]} (${ROLE_IDS.map((id) => { const p = finalPosition(ledger, id, issue.issue_id); return `${roleName(id)} ${p ? stanceLine(p) : '불참'}`; }).join(', ')})`;
+const nextIntentId = (ledger) => `INT-${String(Math.max(0, ...ledger.intent.items.map((item) => Number(item.id.slice(4)) || 0)) + 1).padStart(2, '0')}`;
+export const intentLines = (ledger) => [...ledger.intent.items.map((item) => `- ${item.id} ${INTENT_KINDS[item.kind]}: ${item.text}`), `- next free id: ${nextIntentId(ledger)}`];
 // The user's decisions outlive a restart: a new discussion builds on them. One is dropped only when the user decides an issue that changes it.
 export function carriedDecisions(ledger) {
   const replaced = new Set(list(ledger?.issues).filter((issue) => issue.decision && !issue.options.find((o) => o.option_id === issue.decision.option_id)?.keeps).flatMap((issue) => list(issue.changes)));
@@ -132,7 +134,7 @@ export function confirmIntent(ledger, { source, changes = [], handled = [], idea
   // What the user confirmed is not written over by something they said later: that is a new item, unless they took the old words back.
   const before = list(confirmedBefore(ledger)?.items);
   const over = list(changes).filter((change) => { const old = before.find((item) => item.id === change?.id && !item.unknown); return old && squash(old.text) !== squash(change.text) && !optional(change.withdrawn); });
-  if (over.length) throw new Error(`${over.map((change) => `${change.id} is confirmed: "${before.find((item) => item.id === change.id).text}"`).join('; ')}. Something new the user wants is a new item with the next free INT-nn and its kind (there may be several goals; say in the text which comes first). Change a confirmed item only when the user took it back, with "withdrawn": "<their words>"`);
+  if (over.length) throw new Error(`${over.map((change) => `${change.id} is confirmed: "${before.find((item) => item.id === change.id).text}"`).join('; ')}. Something new the user wants is a new item, ${nextIntentId(ledger)}, with its kind (there may be several goals; say in the text which comes first). Change a confirmed item only when the user took it back, with "withdrawn": "<their words>"`);
   if (restart && list(changes).length && (list(ledger.issues).some((issue) => issue.decision) || carriedDecisions(ledger).length) && !list(ideas).length && !optional(noNewPart)) throw new Error('The decisions already settle the parts of the idea, so the roles would have nothing to discuss about the change. Add the part it brings to ideas [{name, quote, source, excerpt, offered: false, settled}], or no_new_part with why there is none');
   const items = ledger.intent.items.map((item) => ({ ...item }));
   for (const change of list(changes)) {
