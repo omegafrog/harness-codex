@@ -331,7 +331,7 @@ export async function throughRequirements(flow, request = '게시글 삭제 기�
   const { runStage, specPath } = flow;
   const requirements = specPath('requirements.md');
   const analysis = specPath('stakeholder-analysis.md');
-  await runStage('discover', { files: { [analysis]: stakeholderAnalysisDocument(request), [requirements]: draft('discover') }, artifacts: [{ path: analysis, kind: 'stakeholder_analysis' }, { path: requirements, kind: 'requirements' }] });
+  await runStage('discover', { files: { [analysis]: stakeholderAnalysisDocument(request) }, artifacts: [{ path: analysis, kind: 'stakeholder_analysis' }] });
   await runStage('requirements', { files: { [requirements]: fixedRequirements(), 'CONTEXT-MAP.md': contextMap(flow.planSetId, ['BIZ-01']) }, artifacts: [{ path: requirements, kind: 'requirements' }] });
   return { requirements, approval: await flow.approveRequirements() };
 }

@@ -1163,7 +1163,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   let inboundFeedback = feedback;
   let chainScope = reopenPlan?.reopen_scope || staleMark?.reopen_scope || null;
   if (feedback !== null && priorEntry) {
-    const chained = await composeFeedbackChain({ root, entry: priorEntry, feedback, scope: chainScope });
+    const chained = await composeFeedbackChain({ root, entry: priorEntry, feedback, scope: chainScope, recorded: stageId === 'discover' });
     feedback = chained.feedback;
     chainScope = chained.scope;
   }

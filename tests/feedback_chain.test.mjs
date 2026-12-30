@@ -22,6 +22,16 @@ test('a chain blocked, failed, new attempt carries both earlier reasons and the 
   assert.deepEqual(out.scope.ids.sort(), ['EX-46', 'INV-100']);
 });
 
+test('a stage with its own record does not get an instruction again after it asked the user', async () => {
+  store('d-1', { feedback: 'discuss again', inbound: 'discuss again' });
+  store('d-2', { feedback: 'rejected by the gate', inbound: 'rejected by the gate' });
+  const entry = { execution_id: 'd-2', status: 'failed', attempts: [{ execution_id: 'd-1', status: 'waiting', code: 'USER_DECISION_REQUIRED' }] };
+  const kept = await composeFeedbackChain({ root, entry, feedback: 'x', scope: null, recorded: true });
+  assert.match(kept.feedback, /rejected by the gate/);
+  assert.doesNotMatch(kept.feedback, /discuss again/);
+  assert.match((await composeFeedbackChain({ root, entry, feedback: 'x', scope: null })).feedback, /discuss again/);
+});
+
 test('a completed attempt resets the chain; duplicates are dropped; older text is trimmed with its path', async () => {
   const done = { execution_id: 's-1', status: 'completed', code: 'OK' };
   const entry = { execution_id: 's-2', status: 'failed', attempts: [done] };

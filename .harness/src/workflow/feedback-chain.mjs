@@ -12,13 +12,14 @@ const isCompleted = (attempt) => attempt?.status === 'completed' && (attempt.cod
 
 // Unresolved reasons of a stage: the inbound feedback and reopen scope of every earlier attempt since its last completed attempt.
 // Returns { feedback, scope } for the attempt being prepared; no wording is interpreted.
+// `recorded`: the stage keeps its progress in its own record, so an attempt that ended by asking the user has carried out what it was told.
 // A plain rerun (RERUN_FEEDBACK) drops the gaps Harness reopened the stage for: a gap that is still real is reported again by the
 // stage that needs it. That also holds for later attempts of the same rerun. Feedback the user wrote is always kept.
-export async function composeFeedbackChain({ root, entry, feedback, scope }) {
+export async function composeFeedbackChain({ root, entry, feedback, scope, recorded = false }) {
   const attempts = [...(Array.isArray(entry?.attempts) ? entry.attempts : []), ...(entry ? [entry] : [])].filter((a) => a?.execution_id);
   const chain = [];
   for (const attempt of attempts.reverse()) {
-    if (isCompleted(attempt)) break;
+    if (isCompleted(attempt) || recorded && attempt.status === 'waiting') break;
     if (!chain.some((c) => c.execution_id === attempt.execution_id)) chain.push(attempt);
   }
   const seen = new Set([String(feedback ?? '').trim()]);

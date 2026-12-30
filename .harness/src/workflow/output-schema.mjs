@@ -34,9 +34,10 @@ export function inputMissingErrors(value, root) {
 }
 
 // A merged stage does the work of its parts itself, so it cannot wait for one of them.
+// `tactical-ui` from interface means the screen design, which the frontend design stage owns now.
 export function ownSectionErrors(stage, value) {
   const owner = value?.result?.owner_stage ?? value?.owner_stage;
-  if (![value?.code, value?.result?.code].includes('DEPENDENCY_INCOMPLETE') || !owner || !MERGED_STAGE_PARTS[stage] || mergedStageId(owner) !== stage) return null;
+  if (![value?.code, value?.result?.code].includes('DEPENDENCY_INCOMPLETE') || !owner || owner === 'tactical-ui' || !MERGED_STAGE_PARTS[stage] || mergedStageId(owner) !== stage) return null;
   return [{ path: '$.result.owner_stage', rule: 'own_section_dependency', expected: `${owner} is the work of this stage (${stage}), not of an earlier one: no other execution will do it. Repair it now, run its section check and submit again.`, value: owner }];
 }
 

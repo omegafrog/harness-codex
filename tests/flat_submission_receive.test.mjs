@@ -61,6 +61,16 @@ test('a flat submission whose keys all belong to result is accepted and stored w
   });
 });
 
+test('a question the user could not be shown goes back to the worker at submission', async () => {
+  await withStage(async ({ flat, receive }) => {
+    const bad = structuredClone(flat);
+    bad.questions[0].options[0].excludes = [{ question: 5, option: 'x' }];
+    const received = receive(bad);
+    assert.notEqual(received.status, 0);
+    assert.match(received.stdout, /question_check/);
+  });
+});
+
 test('a flat submission with an unknown key is still refused as FORMAT_ERROR', async () => {
   await withStage(async ({ flat, receive }) => {
     const received = receive({ ...flat, surprise: 1 });

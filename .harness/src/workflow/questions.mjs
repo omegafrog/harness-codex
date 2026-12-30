@@ -1,8 +1,9 @@
 import { stageCovers } from './worktree-stages.mjs';
 import { REVISE, SCREEN_MOCK, pagesInTitle } from './screen-mock.mjs';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
-import { lstat, open, realpath } from 'node:fs/promises';
-import { extname, isAbsolute, relative, resolve } from 'node:path';
+import { lstat, mkdir, open, readFile, realpath, writeFile } from 'node:fs/promises';
+import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
+import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 
 export function identifyQuestions(executionId, questions) {
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(executionId) || !Array.isArray(questions)) throw new Error('Invalid question batch');
@@ -88,6 +89,25 @@ export function assertQuestionContext(questions, { schema = null, skill = null, 
   if (!problems.length && !batch.length) return;
   const exclusion = batch.length ? ' `excludes` of an option lists the options of other questions of this batch (question = 1-based position, option = its id) that cannot hold together with it, so the user is never shown recommended answers that contradict each other. Ask a question that only makes sense under one answer of another question after that answer.' : '';
   throw new Error(`Questions must let the user decide without following your work. ${[...problems, ...batch].join('; ')}. Write context.settled_rules (settled rules that apply, quoted from settled documents or answers; none invented), context.why_now, and for each option its effect (what changes on screen or in behavior) and its example (the same concrete situation applied to this option, for example two pins of one owner on a map). Examples illustrate and are never new requirements. An option names concrete values (never 직접 입력/기타) and the recommended option's reason goes in rationale. Keep each effect, example and why_now to one line and context.settled_rules to at most ${QUESTION_RULES_LIMIT} short rules.${exclusion}`);
+}
+
+// The same check with the pairs that earlier rejected submissions of this execution declared (a small session file, regular file only).
+// `receive` runs it while the worker can still correct its questions, and harness-result again before recording them.
+export async function assertQuestionBatch({ session, executionId, questions, schema = null, ...rest }) {
+  const ref = `runtime/executions/${executionId}/question-excludes-declared.json`, path = join(session, ref);
+  const earlier = await lstat(path).then(async (info) => (info.isFile() && !info.isSymbolicLink() ? JSON.parse(await readFile(path, 'utf8')) : []), (error) => error.code === 'ENOENT' ? [] : Promise.reject(error));
+  const carries = !schema || schema.properties?.result?.properties?.questions?.items?.properties?.options?.items?.properties?.excludes;
+  try { assertQuestionContext(questions, { schema, ...rest, previousExclusions: carries ? earlier : null }); }
+  catch (error) {
+    if (carries) {
+      const kept = [...(Array.isArray(earlier) ? earlier : []), ...declaredExclusions(questions)];
+      const unique = [...new Map(kept.map((pair) => [JSON.stringify(pair), pair])).values()];
+      await assertWorkspaceTarget(session, ref);
+      await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+      await writeFile(path, JSON.stringify(unique) + '\n', { mode: 0o600 });
+    }
+    throw error;
+  }
 }
 
 // Two options of different questions of one batch that cannot both hold are declared with `excludes` ({question: 1-based position in

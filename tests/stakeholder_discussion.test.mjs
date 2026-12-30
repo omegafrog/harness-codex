@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { writeExecutionInput } from '../.harness/src/workflow/execution-input.mjs';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -158,6 +159,8 @@ test('completion needs the user\'s decision, an unchanged document and an intent
   }
   assert.equal(recordCheck(ledger, { checks: reflected(ledger).slice(1) }).status, 'retry');
   recordCheck(ledger, { checks: reflected(ledger).map((item, i) => (i ? item : { ...item, result: 'weakened', what: '하루가 이틀이 됐다' })) });
+  assert.deepEqual(done(), [], 'a decision that limits an intent item is the newer word of the user');
+  assert.equal(recordCheck(ledger, { checks: reflected(ledger).map((item, i) => (i ? item : { ...item, result: 'conflict', what: '환불을 없앴다' })) }).open.length, 1);
   assert.deepEqual(done(), ['INTENT_DRIFT']);
   acceptDifferences(ledger, { 'INT-01': 'e2:1' });
   assert.deepEqual(done(), []);
@@ -186,6 +189,29 @@ test('the command writes role inputs, keeps parallel replies and updates the doc
   await cli('issues', '--input', await file('issues.json', { issues: [issue(1, ROLE_IDS.map((id) => `${id}-1`))] }));
   await cli('write', '--document', join(root, 'doc.md'));
   assert.match(await readFile(join(root, 'doc.md'), 'utf8'), /### ISS-01 쟁점 1/);
+  // With every issue decided, plan says so, and only a run the user started to discuss again may clear the decisions.
+  const decided = JSON.parse(await readFile(ledger, 'utf8'));
+  decided.issues[0].decision = { option_id: 'O1', source: 'e:1' };
+  await writeFile(ledger, JSON.stringify(decided));
+  assert.equal((await cli('plan')).decided[0].issue_id, 'ISS-01');
+  const restart = ['start', '--root', root, '--input', join(root, 'start.json'), '--restart', 'true'];
+  await assert.rejects(cli(...restart), /already decided/);
+  for (const [id, context] of [['retry', {}], ['again', { user_revision: true }]]) {
+    await mkdir(join(root, '.io/runtime/executions', id), { recursive: true });
+    await writeExecutionInput(root, { schema_version: 1, execution_id: id, skill: 'discover', scope: '환불', input_refs: [], context }, 'p');
+  }
+  await assert.rejects(cli(...restart, '--execution-id', 'retry'), /already decided/);
+  assert.equal(JSON.parse(await readFile(ledger, 'utf8')).issues.length, 1, 'nothing was cleared');
+  assert.equal((await cli(...restart, '--execution-id', 'again')).decided_before.length, 1);
+  await writeFile(ledger, JSON.stringify(decided));
+  // The intent check is the checker's own final message: an answer from before the input, or none, is not recorded.
+  const checker = (id, at) => ['SubagentStart', 'SubagentStop'].map((event) => JSON.stringify({ event, agent_id: id, agent_type: 'stakeholder_persona', recorded_at: at, ...(event === 'SubagentStop' ? { result: JSON.stringify({ checks: INTENT.map(({ id: intent_id }) => ({ intent_id, result: 'reflected', by: [], what: null })) }) } : {}) })).join('\n');
+  const log = join(root, 'runtime/executions/e/subagents.jsonl');
+  await cli('check-input');
+  await writeFile(log, `${checker('old', '2020-01-01T00:00:00Z')}\n`);
+  await assert.rejects(cli('check', '--execution-id', 'e', '--wait', '0'), /No answer of an intent checker/);
+  await writeFile(log, `${checker('old', '2020-01-01T00:00:00Z')}\n${checker('new', '2999-01-01T00:00:00Z')}\n`);
+  assert.deepEqual(await cli('check', '--execution-id', 'e', '--wait', '0'), { status: 'recorded', open: [] });
 });
 
 test('the stage gate reads the recorded discussion of its plan set', async (t) => {

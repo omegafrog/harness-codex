@@ -511,6 +511,10 @@ export const checkInput = (ledger) => ({
   decisions: ledger.issues.map((issue) => ({ issue_id: issue.issue_id, name: issue.name, ...(issue.changes && !issue.options.find((o) => o.option_id === issue.decision?.option_id)?.keeps ? { changes: issue.changes } : {}), decision: decisionText(issue) })),
 });
 
+// The user decided after confirming the intent, so a decision that details or limits an intent item is the user's newer word.
+// Only words that arrived nowhere, or a decision that says the opposite, go back to the user.
+const differs = (check) => ['missing', 'conflict'].includes(check.result) && !check.accepted_by;
+
 export function recordCheck(ledger, raw) {
   const reply = parseReply(raw);
   if (!reply || !Array.isArray(reply.checks)) return { status: 'retry', problems: ['reply must be one JSON object with a checks array'] };
@@ -525,7 +529,7 @@ export function recordCheck(ledger, raw) {
   for (const id of ids) if (checks.filter((item) => item.intent_id === id).length !== 1) problems.push(`${id}: exactly one check is required`);
   if (problems.length) return { status: 'retry', problems };
   ledger.checks = checks;
-  return { status: 'recorded', open: checks.filter((item) => item.result !== 'reflected') };
+  return { status: 'recorded', open: checks.filter(differs) };
 }
 
 // The user keeps a difference on purpose: `accepted` maps INT ids to the answer that said so.
@@ -668,7 +672,7 @@ export function checkDiscussion({ ledger = null, analysis = '', status, required
     for (const { source } of list(issue.decision.details)) if (answered(source) !== true && !answered(source).length) error('ISSUE_UNDECIDED', `${issue.issue_id}: 이어서 정한 내용의 출처 ${source}가 기록된 답변을 가리키지 않습니다.`);
   }
   if (!ledger.checks.length) error('INTENT_CHECK_MISSING', '결정을 사용자 의도와 대조하지 않았습니다.');
-  for (const item of ledger.checks.filter((entry) => entry.result !== 'reflected' && !entry.accepted_by)) error('INTENT_DRIFT', `${item.intent_id}: ${CHECK_RESULTS[item.result]} — ${item.what}. 차이를 받아들일지 결정을 바꿀지 사용자에게 물으세요.`);
+  for (const item of ledger.checks.filter(differs)) error('INTENT_DRIFT', `${item.intent_id}: ${CHECK_RESULTS[item.result]} — ${item.what}. 차이를 받아들일지 결정을 바꿀지 사용자에게 물으세요.`);
   return errors;
 }
 

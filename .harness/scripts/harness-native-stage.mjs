@@ -838,6 +838,19 @@ try {
         process.stdout.write(`${JSON.stringify(formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose, errors: format.errors }))}\n`);
         process.exit(1);
       }
+      // A question the user could not be shown is corrected by the worker here; found after it ended, it costs a whole new run.
+      {
+        const submitted = JSON.parse(text), questions = (submitted.result?.questions ?? []).map(({ question_id, ...question }) => question);
+        if (questions.length) {
+          const { assertQuestionBatch } = await import('../../.harness/src/workflow/questions.mjs');
+          const why = await assertQuestionBatch({ session, executionId: id, questions, schema, skill: input.skill, root, request: typeof input.scope === 'string' ? input.scope : null, planSetId: planSetId ?? null }).then(() => null, (error) => error.message);
+          if (why) {
+            const rejection = formatErrorResult({ executionId: id, agentId: current.native_agent_id, schemaPath: paths.files.schema, outputPath: paths.files.raw, verbose, errors: [{ path: '$.result.questions', rule: 'dependency', expected: why, value: null, message: why }] });
+            process.stdout.write(`${JSON.stringify({ ...rejection, gate: 'question_check', why, next: [why, rejection.receive_command].filter(Boolean) })}\n`);
+            process.exit(1);
+          }
+        }
+      }
       // A Codex process that stopped running the subagent hook records no helper, so no review can ever be counted.
       let unrecorded = [];
       if (binding.provider === 'codex') {

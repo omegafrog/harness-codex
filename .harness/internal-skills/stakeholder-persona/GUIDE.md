@@ -62,10 +62,13 @@ One position for every listed issue, and `summary`: your overall position in one
 
 ## Intent check
 
-Only when the input says `mode: intent-check`. You took no part in the discussion and speak for nobody. Compare each intent item, and each of the user's own words in `user_answers`, with the decisions, and judge meaning, not wording. An intent item that no decision touches stands as it is: `reflected`. Words of the user that neither an intent item nor a decision carries make the closest item `missing` or `weakened`. A decision with `changes` is the user's newer word: an intent item it names is `reflected`. Report only a difference that changes what the user gets.
+Only when the input says `mode: intent-check`. You took no part in the discussion and speak for nobody. Compare each intent item, and each of the user's own words in `user_answers`, with the decisions, and judge meaning, not wording. The user made the decisions after confirming the intent, knowing it: they are the newer word. A decision that adds a detail, a condition, a limit or a way of doing it is `reflected`, and so is an item no decision touches.
+
+- `conflict`: a decision makes the item impossible or says the opposite, and does not name the item in `changes`.
+- `missing`: the user's own words are in no intent item and in no decision.
 
 ```json
-{"checks": [{"intent_id": "INT-01", "result": "reflected|missing|weakened|widened|conflict", "by": ["ISS-01"], "what": "<what differs, null when reflected>"}]}
+{"checks": [{"intent_id": "INT-01", "result": "reflected|missing|conflict", "by": ["ISS-01"], "what": "<what differs, null when reflected>"}]}
 ```
 
-One check per intent item. `widened` also covers a decision that adds what no intent item or request phrase asks for; report it on the closest item.
+One check per intent item; missing words go on the closest item.

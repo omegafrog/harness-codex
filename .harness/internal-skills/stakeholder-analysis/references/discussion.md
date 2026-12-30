@@ -11,7 +11,7 @@ Four roles discuss the user's idea, each from its own point of view, and the use
 
 `REQUESTER` is the user: takes no position in the rounds and makes every decision. No other persona runs and no card needs approval. Hand registered `person` cards to nobody; a `constraint-source` card is a constraint you copy into the intent as `must`.
 
-Commands: `node .harness/scripts/harness-stakeholder-discussion.mjs <command> --ledger <ledger> …`. `<ledger>` is `<session_directory>/runtime/stakeholders/<plan_set_id>/discussion.json`, where `<session_directory>` is what `node .harness/scripts/harness-session-output.mjs --root <workspace_root>` prints. Put your own input and reply files in the execution folder.
+Commands: `node .harness/scripts/harness-stakeholder-discussion.mjs <command> …`, run in the workspace; it finds the record of this plan set itself. Put your own input and reply files in the execution folder.
 
 ## Sources
 
@@ -65,6 +65,6 @@ On resume `decide --execution-id <execution_id> --input <file>` with `{"decision
 
 ## 5. Intent check
 
-Run `check-input`, start one fresh `stakeholder_persona` that was not in the discussion, told only that input file path, and run `check --reply <file>`. A result that is not `reflected` means the user's decisions and the confirmed intent differ: ask the user whether to accept the difference or change the decision. Record acceptance with `check --accept <file>` and `{"INT-nn": "<execution-id>:<n>"}`; after a changed decision (`decide`) check once more.
+Run `check-input`, start one fresh `stakeholder_persona` that was not in the discussion, told only that input file path, wait for it, and run `check --execution-id <execution_id>`, which records its final message itself. A decision that details or limits an intent item is the user's newer word and is never asked again. Only what `check` lists under `open` (words that arrived nowhere, or a decision that says the opposite) goes to the user: accept the difference, or change the decision. Record acceptance with `check --accept <file>` and `{"INT-nn": "<execution-id>:<n>"}`; after a changed decision (`decide`) check once more.
 
 `write` last. Never edit the sections it writes by hand.
