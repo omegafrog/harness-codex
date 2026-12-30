@@ -17,7 +17,7 @@ const cards = Object.fromEntries(ROLE_IDS.map((id) => [id, `card ${id}`]));
 const option = (id, more = {}) => ({ id, label: `안 ${id}`, rule: `규칙 ${id}`, effect: `효과 ${id}`, example: `예 ${id}`, ...more });
 const picture = (n, more = {}) => ({
   flows: [{ name: '성공', steps: ['C1', 'E1'] }], events: [{ key: 'E1', event: `준비${n}이 끝남`, commands: ['C1'], changes: '검색 가능', refs: [`INV-0${n}`] }],
-  commands: [{ key: 'C1', command: '등록한다', actors: ['플레이어'], rejected: ['권한 없음'], refs: [`INV-0${n}`] }], policies: [{ key: 'P1', when: 'E1', then: '알린다', refs: [`AC-0${n}`] }],
+  commands: [{ key: 'C1', command: '등록한다', actors: ['플레이어'], rejected: ['권한 없음'], rules: [`INV-0${n}`], refs: [`INV-0${n}`] }], policies: [{ key: 'P1', when: 'E1', then: '알린다', refs: [`AC-0${n}`] }],
   gaps: [{ case: `준비${n} 중에 삭제`, problem: '되살아날 수 있음', kind: 'missing', refs: [`INV-0${n}`], raised_by: ['LENS-TECH'], options: [option('O1'), option('O2')] }], no_event: [], ...more,
 });
 // What a reader answers to a job, whatever step it is of.
@@ -54,7 +54,7 @@ test('the roles look on their own, one reader per activity merges, and what the 
   const text = stormDocument(storm, parts);
   assert.match(stormReview(storm), /## 정해야 할 빈틈[\s\S]*Q-01[\s\S]*의견 일치[\s\S]*Q-02[\s\S]*의견이 갈림/);
   assert.match(text, /> 플레이어: 등록한다 {2}\n> → \*\*EV-01 준비1이 끝남\*\*/);
-  assert.deepEqual([...new Set(text.match(/^#+ .*/gm).map((line) => line.replace(/BIZ-\d+ .*/, 'BIZ')))], ['# 이벤트 스토밍', '## BIZ', '### 사건', '### 명령', '### 정책'], 'the result only, also while points are open');
+  assert.deepEqual([...new Set(text.match(/^#+ .*/gm).map((line) => line.replace(/BIZ-\d+ .*/, 'BIZ')))], ['# 이벤트 스토밍', '## BIZ', '### 사건', '### 명령', '### 정책', '### 지킬 규칙', '#### CMD-01 등록한다', '#### CMD-02 등록한다'], 'the result only, also while points are open');
   assert.match(text, /\| EV-02 \| 준비2이 끝남 \| CMD-02 \|/);
 });
 
@@ -130,6 +130,19 @@ test('a reply is sent back for a rule nobody names, an unknown rule, a loose key
   assert.match(problems({ gaps: [{ ...picture(1).gaps[0], options: [option('O1'), option('O2', { effect: '효과 O1' })] }] }), /share an effect/);
   assert.match(recordStormReply(storm, parts, job, 'no json').join(), /"job": "merge-BIZ-01"/);
   assert.equal(problems({ gaps: [], no_event: [] }), '');
+});
+
+test('every line of a rule reaches the command that keeps it, in its own words', () => {
+  const parts = activities(spec('\n1. 미공개 정보 공개 금지')), storm = drive(emptyStorm(), parts, ['merge']), [job] = stormJobs(storm, parts, 'merge', cards);
+  assert.deepEqual(job.input.lines, { 'INV-01.1': '등록하면 준비', 'INV-01.2': '미공개 정보 공개 금지' });
+  const reply = (rules, policy) => recordStormReply(storm, parts, job, answer(job, { merge: { commands: [{ ...picture(1).commands[0], rules }], policies: [{ ...picture(1).policies[0], ...(policy ? { rules: policy } : {}) }] } })).join('\n');
+  assert.match(reply(['INV-01.1']), /No command or policy keeps INV-01\.2 "미공개 정보 공개 금지"/, 'the id in refs is not enough');
+  assert.match(reply(['INV-01', 'INV-09']), /INV-09 is no key of lines/);
+  assert.equal(reply(['INV-01.1'], ['INV-01.2']), '');
+  assert.match(stormDocument(storm, parts), /#### CMD-01 등록한다\n\n- \*\*INV-01 준비 시작\*\*\n {2}- 등록하면 준비\n\n#### POL-01 알린다\n\n- \*\*INV-01 준비 시작\*\*\n {2}- 미공개 정보 공개 금지/);
+  const done = drive(storm, parts, ['ask']);
+  for (const item of done.activities['BIZ-01'].storm.commands) delete item.rules;
+  assert.deepEqual([stormStep(done, parts), stormJobs(done, parts, 'merge', cards).map((item) => item.name)], ['merge', ['merge-BIZ-01']], 'a picture from before is brought up to date');
 });
 
 test('a changed activity is told what changed, and every new line has to reach an entry', () => {
