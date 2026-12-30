@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { addIssues, checkDiscussion, checkInput, collectReplies, confirmIntent, intentConfirmed, objected, openFinalRound, openRounds, recordReply, renderSections, roundInput, setIssues, toConfirm, startDiscussion, validateIntent, writeSections } from '../.harness/src/stakeholders/discussion.mjs';
+import { addIssues, carriedDecisions, checkDiscussion, checkInput, collectReplies, confirmIntent, intentConfirmed, objected, openFinalRound, openRounds, recordReply, renderSections, roundInput, setIssues, toConfirm, startDiscussion, validateIntent, writeSections } from '../.harness/src/stakeholders/discussion.mjs';
 import { issueQuestions, issueWordingProblems, withIssueQuestions } from '../.harness/src/stakeholders/issue-questions.mjs';
 import { assertQuestionContext } from '../.harness/src/workflow/questions.mjs';
 import { unconfirmedIntentDecision } from '../.harness/src/stakeholders/start-guard.mjs';
@@ -63,6 +63,28 @@ test('no role starts before the intent is confirmed, and differing sections are 
   assert.equal(await refresh(), true);
   assert.match(readFileSync(document, 'utf8'), /사용자 확인: run-1:1[\s\S]*작업자가 쓴 글/);
   assert.equal(await refresh(), false);
+});
+
+test('a discussion started again keeps the decisions of the user and opens only what is new', () => {
+  const ledger = unconfirmed();
+  const budget = ledger.intent.items.find((item) => item.unknown).id;
+  let done = confirmIntent(ledger, { source: 'run-1:1', changes: [{ id: budget, text: '한 달에 총 24시간' }] });
+  const option = (option_id, extra = {}) => ({ option_id, label: option_id, statement: `${option_id} 규칙`, gain: 'g', cost: 'c', risk: 'r', example: 'e', ...extra });
+  done = { ...done, issues: [{ issue_id: 'ISS-01', name: '환불 기간', question: '며칠?', intent_ids: ['INT-01'], ideas: ['IDEA-01'], concerns: [], proposals: [], options: [option('O1'), option('O2')], decision: { option_id: 'O1', source: 'run-1:2' } }] };
+  const idea = { name: '모험 시작', quote: 'q', source: 'feedback', excerpt: 'x', offered: false, settled: [] };
+  const goal = { source: 'run-2:feedback', changes: [{ id: 'INT-90', kind: 'goal', text: '새 목표', measure: '측정' }], ideas: [idea] };
+  assert.throws(() => confirmIntent(done, goal), /restart/);
+  const again = confirmIntent(done, goal, { restart: true });
+  assert.deepEqual([again.issues.length, again.carried.map((issue) => issue.issue_id)], [0, ['ISS-01']]);
+  assert.equal(again.ideas.at(-1).name, '모험 시작');
+  assert.ok(again.ideas[0].settled.some((rule) => rule.rule === 'ISS-01'));
+  assert.equal(roundInput(again, 'LENS-TECH', 1).decided[0].rule, 'ISS-01');
+  assert.match(renderSections(again), /### ISS-01 환불 기간/);
+  assert.equal(checkInput(again).decisions[0].issue_id, 'ISS-01');
+  assert.deepEqual(confirmIntent(again, { ...goal, ideas: [] }, { restart: true }).carried.length, 1, 'a second restart keeps them too');
+  const change = (option_id) => ({ ...again, issues: [{ issue_id: 'ISS-02', name: 'n', question: 'q', intent_ids: ['INT-90'], ideas: [], concerns: [], proposals: [], changes: ['ISS-01'], options: [option('O1', { keeps: true }), option('O2')], decision: { option_id, source: 'run-2:1' } }] });
+  assert.equal(carriedDecisions(change('O1')).length, 1);
+  assert.equal(carriedDecisions(change('O2')).length, 0, 'the newer decision replaces it');
 });
 
 test('every word the user gave is placed in the intent or explained, and a correction can restart the discussion', () => {

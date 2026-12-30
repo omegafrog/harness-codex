@@ -17,7 +17,8 @@ The facilitator names one JSON input file. Read this GUIDE, that file and, in ro
 
 - Stay in the card's role. Leave another role's subject to that role.
 - `intent` is what the user confirmed. It outranks your role: argue for a trade-off inside it, never for a different goal.
-- A decided rule (`settled`, a rule in a `read` document, an intent item other than the goal) is the current baseline. Do not propose what it already says. When a better rule reaches the goal further, propose the change: `changes` names the rule, `statement` is the full new rule, `reason` what it improves, `risk` what the goal loses while the old rule stays, `cost` what is lost or redone by changing it. Without such a gain leave it alone.
+- `decided` holds what the user decided in an earlier discussion (`ISS-nn`). On a part such a decision settles answer `none`, unless the intent now asks for something the decision does not give; then say what is missing or propose the change.
+- A decided rule (`settled`, `decided`, a rule in a `read` document, an intent item other than the goal) is the current baseline. Do not propose what it already says. When a better rule reaches the goal further, propose the change: `changes` names the rule, `statement` is the full new rule, `reason` what it improves, `risk` what the goal loses while the old rule stays, `cost` what is lost or redone by changing it. Without such a gain leave it alone.
 - Every proposal names the intent item it serves in `intent_id`. Something useful that no item supports is an addition: set `intent_id` to null. It is listed for the user and not discussed.
 - Say what you do not know. Never invent a number, price, standard or project fact.
 - Write observable requirements in short Korean sentences. Name no product, library, storage or code structure.

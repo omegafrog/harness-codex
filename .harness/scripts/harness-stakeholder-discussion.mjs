@@ -15,7 +15,7 @@ import { QUESTIONS_FILE, issueQuestions, issueWordingProblems } from '../../.har
 const USAGE = `Usage: harness-stakeholder-discussion.mjs <command> [--ledger <discussion.json>]
   sources --root <workspace>           lists the base-branch documents the roles can read
   start  --root <workspace> --input <{request,specs,attachments,ideas,topics_left_out,intent}.json> [--restart true --execution-id <id>]
-  confirm --execution-id <id> --input <{source,changes:[{id,text}],handled:[{input,items|why}]}.json> [--restart true]
+  confirm --execution-id <id> --input <{source,changes:[{id,text}],handled:[{input,items|why}],ideas}.json> [--restart true]
                                        records the user's answers on the intent
   input  --round 1|2|3                 writes one input file per role and prints the paths
   collect --round 1|2|3 --execution-id <id>   waits for the started roles and records their final messages
@@ -80,12 +80,12 @@ async function main() {
     // An idea set down as new although the service has it would be asked again; a chosen document that settles nothing says so.
     const rules = (input.ideas ?? []).flatMap((item) => item?.settled ?? []).map((rule) => rule?.rule);
     if (input.specs.length && !rules.length) throw new Error('settled is empty for every idea, yet you chose documents in specs. Read them and give each idea the rules the service already has for it, or drop a document that has none');
-    const strange = rules.filter((rule) => !sources.rules.includes(rule));
+    const strange = rules.filter((rule) => !sources.rules.includes(rule) && !/^ISS-\d+$/.test(rule));
     if (strange.length) throw new Error(`settled names rules that are not in the chosen documents: ${strange.join(', ')}`);
     input.sources = sources;
-    return print(await change((before) => { const ledger = startDiscussion(before, input, { restart: flags.restart === 'true' }); return { ledger, output: { confirmed: Boolean(ledger.intent.confirmed_by), ...(before?.issues?.some((issue) => issue.decision) && !ledger.issues.length ? { decided_before: before.issues.filter((issue) => issue.decision).map((issue) => ({ issue_id: issue.issue_id, name: issue.name, decision: decisionText(issue) })), next: 'the restart cleared these user decisions: carry each into the intent as a decided item' } : {}), ask: toConfirm(ledger), ...(!ledger.intent.confirmed_by && !toConfirm(ledger).length ? { ask_nothing: 'The user confirmed every item before. Run confirm with {"source": "earlier", "changes": [], "handled": [...]}, then round 1' } : {}) } }; }));
+    return print(await change((before) => { const ledger = startDiscussion(before, input, { restart: flags.restart === 'true' }); return { ledger, output: { confirmed: Boolean(ledger.intent.confirmed_by), ...(ledger.carried?.length ? { decided_before: ledger.carried.map((issue) => ({ issue_id: issue.issue_id, name: issue.name, decision: decisionText(issue) })), next: 'these decisions stay recorded and every role reads them: do not ask about them again. New issues get the next free ISS-nn' } : {}), ask: toConfirm(ledger), ...(!ledger.intent.confirmed_by && !toConfirm(ledger).length ? { ask_nothing: 'The user confirmed every item before. Run confirm with {"source": "earlier", "changes": [], "handled": [...]}, then round 1' } : {}) } }; }));
   }
-  if (command === 'confirm') { const input = await json(flags.input); if (input.source === 'feedback') input.source = `${flags['execution-id']}:feedback`; const sources = await userSources(); return print(await change(async (before) => ({ ledger: confirmIntent(before, input, { restart: flags.restart === 'true', inputs: await userWords(), sources }), output: { confirmed: true, next: 'write --document, then input --round 1' } }))); }
+  if (command === 'confirm') { const input = await json(flags.input); if (input.source === 'feedback') input.source = `${flags['execution-id']}:feedback`; const sources = await userSources(); return print(await change(async (before) => ({ ledger: confirmIntent(before, input, { restart: flags.restart === 'true', inputs: await userWords(), sources }), output: { confirmed: true, next: 'write --document, then input --round 1. Decisions made before a restart stay recorded; new issues get the next free ISS-nn' } }))); }
   if (command === 'input') {
     const round = Number(flags.round);
     return print(await change(async (before) => {
