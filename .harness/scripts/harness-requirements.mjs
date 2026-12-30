@@ -64,13 +64,15 @@ function createDraft(root, input, executionId) {
   // The document to replace is the committed one: a run that waits leaves its draft in the workspace. While that one is of the former
   // layout, every run gets what the user decided, and a prior draft that is empty or holds the former sentences is not continued.
   const former = formerReference(root, planSetId) ?? (committedRequirements(root, planSetId) === null && isFormerLayout(read(root, markdown)) ? read(root, markdown) : null);
-  const prior = input.context?.previous_document_draft_root, priorText = read(prior, markdown);
+  // A run that asked a question left its draft in the workspace, and its answer starts a run that names no prior draft.
+  const prior = input.context?.previous_document_draft_root ?? (former !== null ? root : null), priorText = read(prior, markdown);
   const continued = former === null || isReaderLayout(priorText ?? '') && !copiedRules(former, priorText).length && !misshapen(priorText);
   // A resumed execution continues from the prior draft, never from the older canonical file.
   const sources = [continued ? prior : null, former === null ? root : null].filter(Boolean);
   if (former !== null) writeFileSync(formerDecisionsPath(root, executionId), formerDecisions(former, decidedByUser(former)));
   if (former !== null && continued) {
-    const map = join(prior, '../../rewrite-map.json');
+    const answered = dirname(input.context?.previous_result_ref ?? '');
+    const map = prior === root ? join(root, '.io', answered, 'rewrite-map.json') : join(prior, '../../rewrite-map.json');
     if (existsSync(map) && !existsSync(rewriteMapPath(root, executionId))) copyFileSync(map, rewriteMapPath(root, executionId));
   }
   for (const path of [markdown, json, requirementsReviewPath(planSetId)]) {

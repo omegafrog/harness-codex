@@ -598,3 +598,25 @@ test('a changed requirements document loses the change history of older document
   assert.match(changed, /새 설명/);
   assert.doesNotMatch(changed, /변경 이력|INV-99/);
 });
+
+test('the answer to a question continues the new document the asking run left in the workspace, not an empty one', async (t) => {
+  const { workspace, specPath } = await consumerWorkflow(t, '정산 마감 기능');
+  const run = (script, args) => spawnSync(process.execPath, [join(workspace, '.harness/scripts', script), ...args], { cwd: workspace, encoding: 'utf8' });
+  const git = (...args) => assert.equal(spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: workspace }).status, 0);
+  const id = JSON.parse(run('harness-native-stage.mjs', ['launch', '--stage-id', 'discover']).stdout).execution_id;
+  const requirements = join(workspace, specPath('requirements.md'));
+  await mkdir(join(requirements, '..'), { recursive: true });
+  await writeFile(requirements, '# 요구사항 명세\n\n## 2. 업무\n\n### BIZ-01 정산 마감 (SD-01)\n\n- 업무 규칙:\n  - INV-01 [SC-01] 취소된 거래는 어떤 경우에도 월말 합계에서 반드시 빼고 계산한다\n');
+  git('add', '-f', requirements); git('commit', '-q', '-m', 'former');
+  const start = () => {
+    const { draft } = JSON.parse(run('harness-requirements.mjs', ['draft', '--execution-id', id]).stdout);
+    return { start: draft.start, file: draft.requirements_md };
+  };
+  const empty = start();
+  assert.equal(empty.start, 'new', 'the committed former document is not continued');
+  await rm(empty.file);
+  await writeFile(requirements, '# 요구사항 명세\n\n## 2. 업무\n\n### BIZ-01 정산 마감 (SD-01)\n\n**목적**: 월말 합계 확정\n\n**주체**\n- 담당자: 마감 요청\n\n#### 흐름\n\n1. 담당자가 마감 요청\n\n#### 핵심 규칙\n\n##### INV-01 취소 거래 제외\n취소 거래 → 합계 제외\n');
+  const next = start();
+  assert.equal(next.start, 'continued');
+  assert.match(await readFile(next.file, 'utf8'), /##### INV-01 취소 거래 제외/);
+});
