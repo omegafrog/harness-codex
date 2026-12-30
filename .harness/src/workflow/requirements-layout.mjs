@@ -137,6 +137,14 @@ export function layoutProblems(text) {
     const id = /^###[ \t]+(BIZ-\d+)\b/.exec(line)?.[1];
     if (id && !marked.some((part) => part.start === at)) problems.push({ id, why: 'does not use the section headings `#### 핵심 규칙`, `#### 완료 조건`, `#### 예외`' });
   }
+  // A heading cut in two, or a line that holds nothing but ids, is a trace of an edit gone wrong.
+  let open = false;
+  for (const [at, line] of lines.entries()) {
+    if (FENCE.test(line)) open = !open;
+    if (open) continue;
+    if (/^#{1,6}[ \t]+[\d.]+[ \t]*$/.test(line)) problems.push({ id: `line ${at + 1}`, why: `is a heading without a title ("${line.trim()}"); put the title back on this line and the text that slipped below it into its entry` });
+    if (/^(?:[A-Z]{2,5}-\d+[ \t,·]*)+$/.test(line.trim())) problems.push({ id: `line ${at + 1}`, why: `holds only an id (${line.trim()}); say what it means there, or cite it in section 7 of requirements-review.md` });
+  }
   for (const rule of marked.flatMap((part) => part.rules)) {
     if (!rule.name) problems.push({ id: rule.id, why: 'has no short name after its id in the heading' });
     if (!joined(lines.slice(rule.at + 1, rule.end))) problems.push({ id: rule.id, why: 'has no text below its heading' });

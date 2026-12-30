@@ -7,13 +7,13 @@
 // draft creates the execution's requirements draft from the previous draft or the canonical files (never overwrites).
 // verify renders that draft, writes the gap review rows and runs the requirements-fix and bounded-context checks in one call.
 // --final also runs the requirements gates that receive/finish run (without keeping their records) and says whether they pass.
-import { isReaderLayout, withoutRuleLinks } from '../src/workflow/requirements-layout.mjs';
+import { isReaderLayout, layoutProblems, withoutRuleLinks } from '../src/workflow/requirements-layout.mjs';
 import { migrateRequirementsJson, renderRequirementsMarkdown, requirementsJsonPath } from '../src/workflow/requirements-json.mjs';
 
 import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { committedRequirements, joinRequirements, REQUIREMENTS_REVIEW_DOCUMENT, requirementsReviewPath } from '../src/workflow/requirements-review.mjs';
-import { copiedRules, formerDecisions, formerDecisionsPath, formerRequest, isFormerLayout, overlaps, rewriteMapPath, wordy } from '../src/workflow/requirements-rewrite.mjs';
+import { copiedRules, formerDecisions, formerDecisionsPath, formerRequest, formProblems, isFormerLayout, misshapen, overlaps, rewriteMapPath, wordy } from '../src/workflow/requirements-rewrite.mjs';
 import { requirementsSkeleton } from '../src/workflow/strategic-map.mjs';
 import * as documentGate from '../src/workflow/requirements-document-gate.mjs';
 import { evaluateStakeholderAnalysisGate } from '../src/workflow/stakeholder-analysis-gate.mjs';
@@ -26,7 +26,7 @@ import { documentDraftRoot } from '../src/workflow/stage-documents.mjs';
 import { cliContext } from '../src/workflow/cli-context.mjs';
 import { sectionErrors } from './harness-check.mjs';
 
-const { gapReviewScope, gapReviewDefaults, gapReviewRows, gapReviewCovered, requirementsRewrite, decidedByUser } = documentGate;
+const { gapReviewScope, gapReviewDefaults, gapReviewRows, gapReviewCovered, requirementsRewrite, decidedByUser, formerReference } = documentGate;
 
 const [command, ...rest] = process.argv.slice(2);
 const option = (name) => { const index = rest.indexOf(`--${name}`); return index >= 0 ? rest[index + 1] : undefined; };
@@ -51,7 +51,7 @@ async function writeGapRows({ draft, out, executionId, root }) {
   const paths = { requirements_draft_path: resolve(draft), ...(existsSync(review) ? { requirements_review_path: resolve(review) } : {}) };
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, `${JSON.stringify({ scope: scoped ? 'changed' : 'all', ...paths, ...(scoped ? { changed_biz: changed, ...(open.changed_ids ? { changed_ids: open.changed_ids } : {}) } : {}), rows, ...(defaults.length ? { defaults } : {}), ...(rewritten.length ? { rewritten } : {}) }, null, 2)}\n`);
-  return { scope: scoped ? 'changed' : 'all', count: rows.length, out, ...paths, reviewer_needed: !(scoped && !changed.length), ...(former ? { rewrite: { map: rewriteMapPath(root, executionId), lost: former.lost, figures_missing: former.figures } } : {}), overlaps: overlaps(text), wordy: wordy(text) };
+  return { scope: scoped ? 'changed' : 'all', count: rows.length, out, ...paths, reviewer_needed: !(scoped && !changed.length), ...(former ? { rewrite: { map: rewriteMapPath(root, executionId), lost: former.lost, figures_missing: former.figures, left_out: former.left_out } } : {}), overlaps: overlaps(text), form: formProblems(text), wordy: wordy(text) };
 }
 
 function createDraft(root, input, executionId) {
@@ -63,10 +63,9 @@ function createDraft(root, input, executionId) {
   const created = [];
   // The document to replace is the committed one: a run that waits leaves its draft in the workspace. While that one is of the former
   // layout, every run gets what the user decided, and a prior draft that is empty or holds the former sentences is not continued.
-  const published = committedRequirements(root, planSetId) ?? read(root, markdown);
-  const former = isFormerLayout(published) ? published : null;
+  const former = formerReference(root, planSetId) ?? (committedRequirements(root, planSetId) === null && isFormerLayout(read(root, markdown)) ? read(root, markdown) : null);
   const prior = input.context?.previous_document_draft_root, priorText = read(prior, markdown);
-  const continued = former === null || isReaderLayout(priorText ?? '') && !copiedRules(former, priorText).length;
+  const continued = former === null || isReaderLayout(priorText ?? '') && !copiedRules(former, priorText).length && !misshapen(priorText);
   // A resumed execution continues from the prior draft, never from the older canonical file.
   const sources = [continued ? prior : null, former === null ? root : null].filter(Boolean);
   if (former !== null) writeFileSync(formerDecisionsPath(root, executionId), formerDecisions(former, decidedByUser(former)));
@@ -173,17 +172,26 @@ async function verify({ root, input, executionId, draft, noDomainChange, final }
     return failed.length ? 1 : 0;
   }
   const submission = await submissionReport({ root, input, executionId, draft });
-  const ready = !failed.length && present && !submission.errors.length;
+  const form = gapRows.form, ready = !failed.length && present && !submission.errors.length && !form.length;
   const receive = await receiveCommand(root, input, executionId);
   console.log(JSON.stringify({ ...report, gap_review: submission.gap_review, ready, errors: submission.errors, receive_command: receive,
     next: ready ? 'The requirements gates pass: write the stage output and submit it; receive_command is what receives it.'
-      : `Not ready: fix errors${failed.length ? `, the errors of ${failed.join(', ')}` : ''}${present ? '' : ', the missing domain-sync-proposal.json'} and run verify --final again.` }));
+      : `Not ready: fix errors${failed.length ? `, the errors of ${failed.join(', ')}` : ''}${present ? '' : ', the missing domain-sync-proposal.json'}${form.length ? ', the entries named in form' : ''} and run verify --final again.` }));
   return ready ? 0 : 1;
 }
 if (command === 'gap-rows') {
   const draft = option('draft'); const out = option('out');
   if (!draft || !out) { console.error('Usage: node .harness/scripts/harness-requirements.mjs gap-rows --draft <requirements.md> --out <json path>'); process.exit(2); }
   console.log(JSON.stringify({ command: 'gap-rows', ...await writeGapRows({ draft, out, executionId: option('execution-id'), root: option('root') ?? process.cwd() }) }));
+  process.exit(0);
+}
+if (command === 'form') {
+  // One activity as soon as it is written, before the next one repeats its mistakes.
+  const executionId = option('execution-id'), biz = option('biz'), root = resolve(option('root') ?? process.cwd());
+  if (!executionId) { console.error('Usage: node .harness/scripts/harness-requirements.mjs form --execution-id <id> [--biz BIZ-01] [--root <dir>]'); process.exit(2); }
+  const { input } = await findExecutionInput(root, executionId);
+  const text = readFileSync(createDraft(root, input, executionId).paths.requirements_md, 'utf8'), form = formProblems(text, { biz });
+  console.log(JSON.stringify({ command, biz, form, layout: layoutProblems(text), wordy: wordy(text), next: form.length ? 'Correct these before writing the next activity.' : 'The form holds. Write the next activity the same way.' }));
   process.exit(0);
 }
 if (command === 'draft' || command === 'verify') {

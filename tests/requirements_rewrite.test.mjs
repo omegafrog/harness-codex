@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { copiedRules, formerDecisions, formerRequest, isFormerLayout, overlaps, rewriteReport, wordy } from '../.harness/src/workflow/requirements-rewrite.mjs';
+import { copiedRules, formProblems, misshapen, leftOut, oneToOne, formerDecisions, formerRequest, isFormerLayout, overlaps, rewriteReport, wordy } from '../.harness/src/workflow/requirements-rewrite.mjs';
 import { layoutProblems, withoutRuleLinks, withRuleLinks } from '../.harness/src/workflow/requirements-layout.mjs';
 import { checkRequirementsDocument } from '../.harness/src/workflow/requirements-document-gate.mjs';
 import { requirementsSkeleton } from '../.harness/src/workflow/strategic-map.mjs';
@@ -129,4 +129,31 @@ test('a document converted from the former sentences is refused, one written ane
   assert.deepEqual(copiedRules(former, now(long(1), long(2), long(3), '마감은 월 1회만 한다')), ['INV-01', 'INV-02', 'INV-03']);
   assert.deepEqual(copiedRules(former, now(long(1), '원장 읽는 중 취소 → 합계 제외', '뺀 이유를 화면에 표시', '마감은 월 1회만 한다')), [], 'one kept sentence is no conversion');
   assert.deepEqual(copiedRules(former, ''), []);
+});
+
+test('a heading cut in two and a line of ids alone are refused', () => {
+  const broken = NOW.replace('## 6. 공통', '## 6.\n공통').replace('취소된 거래 → 합계에서 제외', '취소된 거래 → 합계에서 제외\nOPEN-01');
+  assert.deepEqual(layoutProblems(NOW), []);
+  assert.equal(layoutProblems(broken).filter(({ why }) => /heading without a title|holds only an id/.test(why)).length, 2);
+});
+
+test('completion conditions that mirror the rules are pointed out, a few scenes are not', () => {
+  const doc = (acs) => `## 2. 업무\n\n### BIZ-01 정산 (SD-01)\n\n#### 핵심 규칙\n\n${Array.from({ length: 10 }, (_, i) => `##### INV-${i + 10} 이름\n규칙 ${i}\n`).join('\n')}\n#### 완료 조건\n\n${acs}`;
+  const mirror = Array.from({ length: 10 }, (_, i) => `##### AC-${i + 10} 이름\n확인 ${i}\n- 확인 대상: INV-${i + 10}\n`).join('\n');
+  assert.deepEqual(oneToOne(doc(mirror)), { conditions: 10, entries: 10, single: 10 });
+  assert.equal(oneToOne(doc('##### AC-10 이름\n확인\n- 확인 대상: INV-10, INV-11\n')), null);
+});
+
+test('a rule an agent settled that is gone is named, one that moved is not', () => {
+  assert.deepEqual(leftOut(FORMER, NOW, {}, (id) => id !== 'INV-02'), ['INV-02']);
+  assert.deepEqual(leftOut(FORMER, NOW, { 'INV-02': ['INV-01'] }, (id) => id !== 'INV-02'), []);
+});
+
+test('the form check names full sentences, running flow and actors without their work, and passes the template form', () => {
+  const good = NOW.replace('#### 핵심 규칙', '**주체**\n- 담당자: 정산 마감\n\n#### 흐름\n\n1. 담당자가 마감 요청\n2. 합계 확정\n\n#### 핵심 규칙');
+  assert.deepEqual(formProblems(good), []);
+  assert.equal(misshapen(good), false);
+  const bad = good.replace('- 담당자: 정산 마감', '- 담당자와 관리자').replace('1. 담당자가 마감 요청\n2. 합계 확정', '담당자가 마감을 요청한다. 합계가 확정된다.').replace('취소된 거래 → 합계에서 제외', '취소된 거래는 합계에서 제외한다.');
+  assert.deepEqual([...new Set(formProblems(bad).map(({ id }) => id))].sort(), ['BIZ-01 주체', 'BIZ-01 흐름', 'INV-01']);
+  assert.deepEqual(formProblems(bad, { biz: 'BIZ-02' }), []);
 });

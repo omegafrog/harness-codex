@@ -13,7 +13,7 @@ import { REQUIREMENTS_STAGES, WORKTREE_STAGE, isCurrentStage, canonicalStageId, 
 import { specArtifactPath } from './worktrees.mjs';
 import { REQUIREMENTS_RENDER_COMMAND, bizHandEdits, bizMarkdownMismatch, renderRequirementsMarkdown } from './requirements-json.mjs';
 import { isReaderLayout, layoutProblems, withoutRuleLinks, withRuleLinks } from './requirements-layout.mjs';
-import { copiedRules, isFormerLayout, keepRewrite, readRewriteMap, rewriteReport, settleRewrite } from './requirements-rewrite.mjs';
+import { leftOut, misshapen, copiedRules, isFormerLayout, keepRewrite, readRewriteMap, rewriteReport, settleRewrite } from './requirements-rewrite.mjs';
 import { bareItems, bareRequirements, convertContextMap, CONTEXT_MAP, subdomainRows, workspaceStrategyErrors } from './strategic-map.mjs';
 import { settleUserSources } from './stage-answers.mjs';
 import { RERUN_FEEDBACK } from './answer-text.mjs';
@@ -418,7 +418,7 @@ export function checkRequirementsDocument({ requirements, stage, complete = fals
     if (clean(row['처리']) === '미정') {
       errors.push({ code: 'OPEN_FACT_UNRESOLVED', id, message: `stakeholder-analysis.md ${id} (${clean(row['사실'])}) is still 미정. In the requirements stage return action_required / USER_DECISION_REQUIRED asking it (recommended option and reason), then record the answer in the 미확정 사실 table and as a rule of the affected BIZ in requirements.md. Any other stage returns blocked / DEPENDENCY_INCOMPLETE with owner_stage requirements.`, owner_stage: WORKTREE_STAGE.REQUIREMENTS });
     } else if (clean(row['처리']) === '확정' && clean(row['구분']) === ACCESS_KIND && !lines.join('\n').includes(id)) {
-      errors.push({ code: 'OPEN_FACT_NOT_REFLECTED', id, message: `${id} (${clean(row['사실'])}) is 확정 but requirements.md never cites ${id}. Reflect it as an INV, EX, AC or 업무 주체 entry of the affected BIZ that cites ${id}.`, owner_stage: WORKTREE_STAGE.REQUIREMENTS });
+      errors.push({ code: 'OPEN_FACT_NOT_REFLECTED', id, message: `${id} (${clean(row['사실'])}) is 확정 but requirements.md never cites ${id}. Reflect it in an INV, EX or 업무 주체 entry of the affected BIZ and cite ${id} in the section 7 row of that rule.`, owner_stage: WORKTREE_STAGE.REQUIREMENTS });
     }
   }
   // Every issue the user decided in the discussion arrives in the requirements; the gap reviewer judges whether its meaning did.
@@ -1088,7 +1088,8 @@ async function settledDecisionErrors({ root, executionId, planSetId, requirement
   const committed = committedRequirements(root, planSetId);
   if (committed === null) return [];
   // A new document words every rule anew: what must hold is that each decision is still there, and the reviewer compares the meaning.
-  if (isFormerLayout(committed) && isReaderLayout(requirements)) return [...copiedErrors(committed, requirements), ...requirementsRewrite({ root, executionId, planSetId, requirements }).lost.map(({ id, why }) => ({
+  const reference = formerReference(root, planSetId);
+  if (reference !== null && isReaderLayout(requirements)) return [...copiedErrors(reference, requirements), ...requirementsRewrite({ root, executionId, planSetId, requirements }).lost.map(({ id, why }) => ({
     code: 'REWRITE_RULE_LOST', id, owner_stage: WORKTREE_STAGE.REQUIREMENTS,
     message: `${id} ${why}. Name the entries that carry its content in rewrite-map.json of this execution ({"${id}": ["INV-01"]}), or write the content into one.`,
   }))];
@@ -1114,11 +1115,23 @@ export function decidedByUser(text) {
   const blocks = bizBlocks(outsideFences(text));
   return (id) => blocks.some((block) => USER_SOURCE.test(sourceOf(block, id)));
 }
+// The document the new one is written from: the committed one of the former layout, or the one before it while the committed new one is
+// itself not in the template's form and has to be written again.
+export function formerReference(root, planSetId) {
+  const committed = committedRequirements(root, planSetId);
+  if (isFormerLayout(committed)) return committed;
+  if (committed === null || !misshapen(committed)) return null;
+  const log = spawnSync('git', ['log', '-2', '--format=%H', '--', `docs/specs/${planSetId}/requirements.md`], { cwd: root, encoding: 'utf8', timeout: 15000 });
+  const earlier = log.status === 0 ? log.stdout.trim().split('\n')[1] : null, before = earlier ? committedRequirements(root, planSetId, earlier) : null;
+  return isFormerLayout(before) ? before : null;
+}
 // How the draft carries each rule of a committed document of the former layout; null when there is nothing to rewrite.
 export function requirementsRewrite({ root, executionId, planSetId, requirements }) {
-  const committed = committedRequirements(root, planSetId);
-  if (!isFormerLayout(committed)) return null;
-  return isReaderLayout(requirements) ? rewriteReport({ before: committed, after: requirements, map: readRewriteMap(root, executionId), decided: decidedByUser(committed) }) : { rows: [], lost: [], figures: [] };
+  const committed = formerReference(root, planSetId);
+  if (committed === null) return null;
+  if (!isReaderLayout(requirements)) return { rows: [], lost: [], figures: [], left_out: [] };
+  const map = readRewriteMap(root, executionId), decided = decidedByUser(committed);
+  return { ...rewriteReport({ before: committed, after: requirements, map, decided }), left_out: leftOut(committed, requirements, map, decided) };
 }
 
 // What the user approved last time, as { id: sentence }: the approval request shows each rule that has changed or gone since, old text

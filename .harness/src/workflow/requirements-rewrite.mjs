@@ -98,16 +98,63 @@ export function overlaps(text, { limit = 20 } = {}) {
   return found.sort((a, b) => b.value - a.value).slice(0, limit).map(({ ids }) => ids);
 }
 
-// Entries with a line a reader cannot take in at once: longer than 110 characters, or more than one sentence. A hint as well.
+// The completion conditions mirror the rules: nearly every one checks a single entry and there are about as many as entries. A hint.
+const MIRROR_SHARE = 0.8, MIRROR_MIN = 10;
+export function oneToOne(text) {
+  const all = Object.keys(rules(text)), conditions = all.filter((id) => id.startsWith('AC-')).length, entries = all.length - conditions;
+  const single = (withoutRuleLinks(String(text)).match(/^- 확인 대상:.*$/gm) ?? []).filter((line) => (line.match(/\b(?:INV|EX)-\d+/g) ?? []).length === 1).length;
+  return entries >= MIRROR_MIN && single >= entries * MIRROR_SHARE ? { conditions, entries, single } : null;
+}
+// Former rules the user did not decide that are gone without a word: the writer looks at each once.
+export const leftOut = (before, after, map, decided) => rewriteReport({ before, after, map, decided: (id) => !decided(id) }).lost.map(({ id }) => id);
+
+// Entries with a line a reader cannot take in at once: longer than 110 characters, more than one sentence, or a full sentence. A hint.
 export function wordy(text) {
   if (!isReaderLayout(text)) return [];
   const found = new Set();
   let id = null;
   for (const line of withoutRuleLinks(text).split('\n')) {
     if (/^#{1,6}[ \t]/.test(line)) { id = /^#{4,6}[ \t]+((?:INV|EX|AC)-\d+)\b/.exec(line)?.[1] ?? null; continue; }
-    if (id && !line.trim().startsWith('|') && (line.trim().length > 110 || /[가-힣][.;] +\S/.test(line))) found.add(id);
+    if (id && !line.trim().startsWith('|') && (line.trim().length > 110 || /[가-힣][.;] +\S/.test(line) || /다\.$/.test(line.trim()))) found.add(id);
   }
   return [...found];
+}
+
+// Where the document leaves the template's form, as { id, why }: a reader sees it on every page, so the worker submits none. Content is
+// judged elsewhere; a finished document is never refused for its form.
+export function formProblems(text, { biz = null } = {}) {
+  if (!isReaderLayout(text)) return [];
+  const problems = [], sentences = new Map(), add = (id, why) => problems.push({ id, why });
+  let business = null, section = null, id = null, fence = false;
+  for (const raw of withoutRuleLinks(text).split('\n')) {
+    const line = raw.trim();
+    if (/^```/.test(line)) fence = !fence;
+    if (fence || !line) continue;
+    const heading = /^(#{1,6})[ \t]+(.*)$/.exec(line);
+    if (heading) {
+      if (heading[1].length < 3) business = null;
+      if (heading[1].length === 3) business = /^BIZ-\d+/.exec(heading[2])?.[0] ?? (/^공통 규칙/.test(heading[2]) ? '공통 규칙' : null);
+      if (heading[1].length < 5) { section = heading[1].length === 4 ? heading[2].trim() : null; id = null; }
+      else id = /^(?:INV|EX|AC)-\d+/.exec(heading[2])?.[0] ?? null;
+      continue;
+    }
+    if (!business || biz && business !== biz) continue;
+    if (/^\*\*주체\*\*/.test(line)) { section = '주체'; continue; }
+    if (/^\*\*[^*]+\*\*$/.test(line)) { if (section === '주체') section = null; id = null; continue; }
+    if (/다\.$/.test(line)) { const at = id ?? `${business} ${section ?? '목적'}`; sentences.set(at, line); }
+    if (section === '흐름' && !/^\d+\.[ \t]/.test(line)) add(`${business} 흐름`, 'is running text; write one numbered step per line');
+    if (section === '주체' && (!/^[-*][ \t]+[^:：]+[:：][ \t]*\S/.test(line) || /[;；]/.test(line))) add(`${business} 주체`, 'needs one bullet per actor as `이름: 하는 일`');
+  }
+  for (const at of sentences.keys()) add(at, 'ends as a full sentence (`~한다.`); end on a noun or an action, one condition or result per bullet');
+  const mirror = biz ? null : oneToOne(text);
+  if (mirror) add('완료 조건', `mirror the rules one by one (${mirror.single} conditions check a single entry, ${mirror.entries} entries); keep the scenes that show the activity is done and let each check several rules`);
+  return problems;
+}
+// Written past the template as a whole, not in a few places: such a document is written again instead of patched.
+export function misshapen(text) {
+  if (!isReaderLayout(text)) return false;
+  const entries = Object.keys(rules(text)).filter((id) => !id.startsWith('AC-')).length;
+  return Boolean(oneToOne(text)) || formProblems(text).filter(({ id }) => /^(?:INV|EX)-/.test(id)).length > entries / 2;
 }
 
 // ---- what the user approved before ----------------------------------------------------------------------------------------------
