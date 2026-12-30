@@ -90,7 +90,7 @@ const opinionLine = (ledger, issue) => `${CLASSES[classifyIssue(ledger, issue)]}
 // After a restart the roles discuss only the parts no carried decision settles; the decided ones they read under `decided`.
 export function openIdeas(ledger) {
   const decided = new Set(carriedDecisions(ledger).map((issue) => issue.issue_id));
-  const open = list(ledger.ideas).filter((idea) => !list(idea.settled).some((rule) => decided.has(rule.rule)));
+  const open = list(ledger.ideas).filter((idea) => !idea.discussed && !list(idea.settled).some((rule) => decided.has(rule.rule)));
   return open.length ? open : list(ledger.ideas);
 }
 const nextIntentId = (ledger) => `INT-${String(Math.max(0, ...ledger.intent.items.map((item) => Number(item.id.slice(4)) || 0)) + 1).padStart(2, '0')}`;
@@ -141,7 +141,9 @@ export function confirmIntent(ledger, { source, changes = [], handled = [], idea
   const before = list(confirmedBefore(ledger)?.items);
   const over = list(changes).filter((change) => { const old = before.find((item) => item.id === change?.id && !item.unknown); return old && squash(old.text) !== squash(change.text) && !optional(change.withdrawn); });
   if (over.length) throw new Error(`${over.map((change) => `${change.id} is confirmed: "${before.find((item) => item.id === change.id).text}"`).join('; ')}. Something new the user wants is a new item, ${nextIntentId(ledger)}, with its kind (there may be several goals; say in the text which comes first). Change a confirmed item only when the user took it back, with "withdrawn": "<their words>"`);
-  if (restart && list(changes).length && (list(ledger.issues).some((issue) => issue.decision) || carriedDecisions(ledger).length) && !list(ideas).length && !optional(noNewPart)) throw new Error('The decisions already settle the parts of the idea, so the roles would have nothing to discuss about the change. Add the part it brings to ideas [{name, quote, source, excerpt, offered: false, settled}], or no_new_part with why there is none');
+  // A new goal is discussed as the question how to reach it: what it covers and how it is measured is the user's word, and leaves the roles nothing to propose.
+  const goals = !restart ? [] : list(changes).filter((change) => change?.kind === 'goal' && optional(change.text) && !ledger.intent.items.some((item) => item.id === change.id));
+  if (restart && !goals.length && list(changes).length && (list(ledger.issues).some((issue) => issue.decision) || carriedDecisions(ledger).length) && !list(ideas).length && !optional(noNewPart)) throw new Error('The decisions already settle the parts of the idea, so the roles would have nothing to discuss about the change. Add the part it brings to ideas [{name, quote, source, excerpt, offered: false, settled}], or no_new_part with why there is none');
   const items = ledger.intent.items.map((item) => ({ ...item }));
   // How a goal is seen to be reached is the user's to say: a measure without their words is a guess, and the roles would discuss past the goal.
   const said = [ledger.request, ...list(ledger.intent.answers).map((entry) => entry.words), ...inputs.map((entry) => entry.words)].map(squash);
@@ -171,9 +173,10 @@ export function confirmIntent(ledger, { source, changes = [], handled = [], idea
   const kept = ledger.intent.confirmed_by ? [] : list(earlierWords).filter((entry) => !inputs.some(({ input, words }) => input === entry.input && words === entry.words));
   const intent = { ...rest, items, ...(waiting ? {} : { confirmed_by: source }), ...(!inputs.length && earlierWords ? { answers: earlierWords } : {}), ...(inputs.length ? { answers: [...kept, ...inputs.map((entry) => { const put = list(handled).find((item) => item?.input === entry.input); return { ...entry, placed: list(put?.items).length ? put.items : optional(put?.why) }; })] } : {}) };
   // The parts a carried decision settles are no open question any more; new parts are discussed in full.
+  const finished = list(ledger.issues).length > 0 && ledger.issues.every((issue) => issue.decision);
   const parts = !restart ? ledger.ideas : [
-    ...ledger.ideas.map((idea) => { const rules = list(ledger.issues).filter((issue) => issue.decision && list(issue.ideas).includes(idea.id)).map((issue) => ({ rule: issue.issue_id, text: `사용자 결정: ${issue.name}` })); return rules.length ? { ...idea, settled: [...list(idea.settled), ...rules] } : idea; }),
-    ...list(ideas).map((idea, index) => ({ ...idea, id: `IDEA-${String(ledger.ideas.length + index + 1).padStart(2, '0')}` })),
+    ...ledger.ideas.map((known) => { const idea = finished ? { ...known, discussed: true } : known; const rules = list(ledger.issues).filter((issue) => issue.decision && list(issue.ideas).includes(idea.id)).map((issue) => ({ rule: issue.issue_id, text: `사용자 결정: ${issue.name}` })); return rules.length ? { ...idea, settled: [...list(idea.settled), ...rules] } : idea; }),
+    ...[...goals.map((goal) => ({ name: `달성 방법: ${squash(goal.text)}`, quote: squash(goal.text), source, excerpt: squash(goal.text), offered: false, settled: [], goal: goal.id })), ...list(ideas)].map((idea, index) => ({ ...idea, id: `IDEA-${String(ledger.ideas.length + index + 1).padStart(2, '0')}` })),
   ];
   const problems = [...validateIntent(intent), ...validateIdeas(parts).map((item) => `${item} (run start --restart true with the ideas first)`)];
   if (problems.length) throw new Error(problems.join('; '));
@@ -223,6 +226,10 @@ export function validateProposals(ledger, persona, raw) {
   const silent = [...ideas].filter((id) => opinions.filter((item) => item.idea === id).length !== 1);
   if (silent.length) problems.push(`opinions: give exactly one for each of ${silent.join(', ')}; "none" with the reason when your role has nothing to say`);
   for (const item of opinions) if (item.stance === 'change' && !kept.some((entry) => entry.ideas.includes(item.idea))) problems.push(`${item.idea}: change needs a proposal that names it and says what it becomes; otherwise say concern`);
+  for (const idea of openIdeas(ledger).filter((item) => item.goal)) {
+    const own = opinions.find((item) => item.idea === idea.id);
+    if (own && own.stance !== 'none' && !kept.some((entry) => entry.ideas.includes(idea.id))) problems.push(`${idea.id}: this part asks how to reach ${idea.goal}. Propose at least one concrete way from your role that names it, or answer none with the reason`);
+  }
   if (kept.length > LIMITS.proposals) problems.push(`at most ${LIMITS.proposals} proposals; keep the ones that change the outcome most`);
   const readable = opinions.filter((item, index) => ideas.has(item.idea) && OPINIONS[item.stance] && item.opinion && opinions.findIndex((entry) => entry.idea === item.idea) === index);
   return problems.length ? { ok: false, problems, ...(readable.length ? { partial: { kept: sound.slice(0, LIMITS.proposals), extras, opinions: readable } } : {}) } : { ok: true, problems, kept, extras, opinions };

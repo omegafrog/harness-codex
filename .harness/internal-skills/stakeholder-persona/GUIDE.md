@@ -1,5 +1,5 @@
 ---
-model_tier: low_performance
+model_tier: high_performance
 ---
 <!-- 내부 workflow 전용. 사용자 공개 스킬로 등록하지 않는다. -->
 
@@ -35,6 +35,8 @@ The facilitator names one JSON input file. Read this GUIDE, that file and, in ro
 - `none`: your role has nothing to say; give the reason in a few words.
 
 Judge the idea itself against the goal and its `measure`. "There is already a rule for it" and "it must be measured" are not opinions on it: say whether it brings the goal closer, what it costs or endangers from where you stand, and in which case it fails. `settled` shows what the service already does; `offered` means the user has not said yet whether to take the part, so say whether it is worth taking.
+
+A part with `goal` asks how to reach that goal. The goal, what it covers and its `measure` are the user's decision and not the subject; neither is what to count or report. Propose at least one concrete way from your role: what the service finds, selects, checks or refuses differently, at which moment of use the goal names, and for which case the current rules in `read` fall short. When the `measure` cannot be judged for such a case, propose what counts as right there. `support` without a proposal is no answer to this part.
 
 `proposals` holds the changes you ask for and what the idea lacks from your point of view, at most 5, the ones that matter most for the goal first; `[]` when you have none.
 

@@ -31,7 +31,7 @@ export function classifyQuestions(questions, answeredIds) {
 }
 
 // Pure: decide a continuation's question round. `lateRounds` counts earlier accepted late rounds of this chain.
-export function evaluateQuestionConvergence({ questions, answeredIds, lateRounds = 0, allowLate = false, gapRefs = new Set(), gapRounds = 0 }) {
+export function evaluateQuestionConvergence({ questions, answeredIds, lateRounds = 0, allowLate = false, gapRefs = new Set(), gapRounds = 0, discussed = new Set() }) {
   // A question that names, by its own question_id, a question already answered in this chain re-asks it: refused by id, never by wording.
   const answeredSet = answeredIds instanceof Set ? answeredIds : new Set(answeredIds);
   const reasked = (Array.isArray(questions) ? questions : []).map((question) => question?.question_id).filter((id) => typeof id === 'string' && answeredSet.has(id));
@@ -50,7 +50,8 @@ export function evaluateQuestionConvergence({ questions, answeredIds, lateRounds
   const { followOn } = classified;
   let gapCited = classified.late.filter((question) => gapRefs.has(gapRefKey(question?.gap_ref)));
   if (gapRounds >= GAP_ROUND_LIMIT) gapCited = [];
-  let late = classified.late.filter((question) => !gapCited.includes(question));
+  // An issue the stage's own discussion formed is what the stage exists to ask; no answer precedes it.
+  let late = classified.late.filter((question) => !gapCited.includes(question) && !discussed.has(question?.question_id));
   const nextGapRounds = gapRounds + (gapCited.length ? 1 : 0);
   if (!late.length) return { ok: true, late, followOn, gapCited, lateRounds, gapRounds: nextGapRounds };
   const round = lateRounds + 1;
@@ -172,7 +173,10 @@ export async function evaluateQuestionConvergenceGate({ root, input, envelope, a
   const lateRounds = sameChain && Number.isInteger(stored.late) ? stored.late : 0;
   const gapRounds = sameChain && Number.isInteger(stored.gap) ? stored.gap : 0;
   const gapRefs = questions.some((question) => gapRefKey(question?.gap_ref)) ? await highGapRefs({ root, executionId: input.execution_id }).catch(() => new Set()) : new Set();
-  const verdict = evaluateQuestionConvergence({ questions, answeredIds, lateRounds, allowLate, gapRefs, gapRounds });
+  // Written by the discussion script, never by the worker.
+  const issues = await readJson(() => sessionOutputPath(root, `runtime/executions/${input.execution_id}/issue-questions.json`, { create: false }));
+  const discussed = new Set((Array.isArray(issues) ? issues : []).map((question) => question?.question_id));
+  const verdict = evaluateQuestionConvergence({ questions, answeredIds, lateRounds, allowLate, gapRefs, gapRounds, discussed });
   return { ...verdict, stage: stageId, chain_start: chain.start, previous_late: lateRounds, previous_gap: gapRounds };
 }
 

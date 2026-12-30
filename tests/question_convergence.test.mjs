@@ -265,3 +265,14 @@ test('the question schema and the stage contract carry gap_ref', async () => {
   assert.deepEqual(Object.keys(schema.properties.gap_ref.properties).sort(), ['biz', 'gap']);
   assert.match(STAGE_CONTRACT, /gap_ref/);
 });
+
+test('an issue the discussion script wrote is never a late question; one the worker adds still is', async () => {
+  const root = await workspace();
+  await chain(root, ['e1', 'e2']);
+  await answered(root, 'e2', ['e1:1']);
+  await writeFile(join(root, '.io/runtime/question-convergence/requirements.json'), '{}').catch(() => {});
+  await writeFile(join(root, '.io/runtime/executions/e2/issue-questions.json'), JSON.stringify([{ question_id: 'e2:1' }]));
+  const gate = (ids) => evaluateQuestionConvergenceGate({ root, input: input('e2'), envelope: waiting(ids.map((question_id) => ({ question_id, title: question_id }))) });
+  assert.deepEqual((await gate(['e2:1'])).late, []);
+  assert.deepEqual((await gate(['e2:1', 'e2:2'])).late.map((item) => item.question_id), ['e2:2']);
+});

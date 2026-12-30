@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { addIssues, carriedDecisions, checkDiscussion, checkInput, collectReplies, confirmIntent, intentConfirmed, objected, openFinalRound, openRounds, recordReply, renderSections, roundInput, setIssues, toConfirm, startDiscussion, validateIntent, writeSections } from '../.harness/src/stakeholders/discussion.mjs';
+import { addIssues, carriedDecisions, checkDiscussion, checkInput, collectReplies, confirmIntent, intentConfirmed, objected, openFinalRound, openRounds, recordReply, renderSections, roundInput, setIssues, toConfirm, startDiscussion, validateIntent, writeSections, openIdeas, validateProposals } from '../.harness/src/stakeholders/discussion.mjs';
 import { issueQuestions, issueWordingProblems, withIssueQuestions } from '../.harness/src/stakeholders/issue-questions.mjs';
 import { assertQuestionContext } from '../.harness/src/workflow/questions.mjs';
 import { unconfirmedIntentDecision } from '../.harness/src/stakeholders/start-guard.mjs';
@@ -76,7 +76,15 @@ test('a discussion started again keeps the decisions of the user and opens only 
   assert.throws(() => confirmIntent(done, goal), /restart/);
   assert.throws(() => confirmIntent(done, { ...goal, changes: [{ id: 'INT-01', text: '새 목표' }] }, { restart: true }), /INT-01 is confirmed/);
   assert.equal(confirmIntent(done, { ...goal, changes: [{ id: 'INT-01', text: '새 목표', withdrawn: '그 목표는 취소' }] }, { restart: true }).intent.items[0].text, '새 목표');
-  assert.throws(() => confirmIntent(done, { ...goal, ideas: [] }, { restart: true }), /nothing to discuss/);
+  // A new goal is discussed as how to reach it, also when the worker names no part; what was discussed to the end stays closed.
+  const reach = confirmIntent(done, { ...goal, ideas: [] }, { restart: true });
+  assert.deepEqual(openIdeas(reach).map((item) => [item.goal, item.name]), [['INT-90', '달성 방법: 새 목표']]);
+  const at = openIdeas(reach)[0].id;
+  const say = (stance, proposals) => validateProposals(reach, 'LENS-TECH', { opinions: [{ idea: at, stance, opinion: '의견' }], proposals });
+  assert.match(say('support', []).problems.join(), /how to reach INT-90/);
+  assert.equal(say('none', []).ok, true);
+  assert.equal(say('support', [{ statement: '첫 장면 전에 인물과 장소를 함께 찾는다', intent_id: 'INT-90', ideas: [at], reason: '이유', options: [] }]).ok, true);
+  assert.throws(() => confirmIntent(done, { source: 'run-2:feedback', changes: [{ id: 'INT-91', kind: 'must', text: '새 조건' }] }, { restart: true }), /nothing to discuss/);
   const again = confirmIntent(done, goal, { restart: true });
   assert.deepEqual([again.issues.length, again.carried.map((issue) => issue.issue_id)], [0, ['ISS-01']]);
   assert.equal(again.ideas.at(-1).name, '모험 시작');

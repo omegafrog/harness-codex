@@ -120,8 +120,8 @@ test('one Agent call runs a stage: the hooks launch, bind, record the final mess
   const call = hooks.admit('harness-stage: discover');
   assert.equal(call.decision, 'allow', call.reason);
   assert.equal(call.updated.subagent_type, 'workflow_stage');
-  assert.equal(call.updated.model, 'sonnet');
-  assert.equal(call.updated.effort, 'medium');
+  assert.equal(call.updated.model, 'opus');
+  assert.equal(call.updated.effort, 'high');
   assert.equal(call.updated.run_in_background, false);
   const id = executionOf(call.updated.prompt);
   for (const part of [`workspace_root: ${workspace}`, 'guide: ', 'input_path: ', 'schema_path: ', 'document_draft_root: ', 'There is no receive command']) assert.match(call.updated.prompt, new RegExp(part.replace(/[$()*+.?[\\\]^{|}]/g, '\\$&').replace('There is', 'there is')), part);
@@ -176,9 +176,9 @@ test('one Agent call runs a stage: the hooks launch, bind, record the final mess
   assert.equal(researcher.prompt, 'Find the owners of posts');
   assert.equal(research({}).updated, undefined);
   const persona = (extra, model) => hooks.admit('Interview as persona', { tool_input: { subagent_type: 'stakeholder_persona', description: 'persona', prompt: 'Interview as persona', ...(model ? { model } : {}) }, ...extra });
-  assert.equal(persona({ agent_id: 'agent-real-1', agent_type: 'workflow_stage' }).updated.model, lowTier.low_performance_model);
+  assert.equal(persona({ agent_id: 'agent-real-1', agent_type: 'workflow_stage' }).updated.model, lowTier.high_performance_model);
   const overridden = persona({ agent_id: 'agent-real-1', agent_type: 'workflow_stage' }, 'sonnet').updated;
-  assert.equal(overridden.model, lowTier.low_performance_model, 'the configured binding overrides a passed model');
+  assert.equal(overridden.model, lowTier.high_performance_model, 'the configured binding overrides a passed model');
   assert.equal(overridden.run_in_background, false);
   assert.equal(research({ agent_id: 'agent-real-1', agent_type: 'workflow_stage' }).updated.model, lowTier.low_performance_model);
   assert.equal(persona({}, 'sonnet').updated, undefined, 'a main-session call is not rewritten');
