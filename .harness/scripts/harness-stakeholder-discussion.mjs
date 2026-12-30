@@ -8,8 +8,10 @@ import { RERUN_FEEDBACK } from '../../.harness/src/workflow/answer-text.mjs';
 import { findExecutionInput } from '../../.harness/src/workflow/execution-input.mjs';
 import { listBaseline, uncoveredChapters, writeBaseline } from '../../.harness/src/stakeholders/baseline.mjs';
 import {
-  CONFIRM_FIRST, ROLES, acceptDifferences, addIssues, awaited, checkInput, collectReplies, concernsOf, confirmIntent, decisionText, intentConfirmed, openFinalRound, openRounds, questionPlan, readLedger, recordCheck, recordDecisions, recordReply, roundInput, setIssues, startDiscussion, toConfirm, updateLedger, writeSections,
+  CONFIRM_FIRST, ROLES, acceptDifferences, addIssues, awaited, checkInput, collectReplies, concernsOf, confirmIntent, decisionText, intentConfirmed, openFinalRound, openRounds, owes, questionPlan, readLedger, recordCheck, recordDecisions, recordReply, roundInput, setIssues, startDiscussion, toConfirm, updateLedger, writeSections,
 } from '../../.harness/src/stakeholders/discussion.mjs';
+import { loadRoleRunner } from '../../.harness/src/providers/role-runner.mjs';
+import { runRoles } from '../../.harness/src/stakeholders/run-roles.mjs';
 import { QUESTIONS_FILE, issueQuestions, issueWordingProblems } from '../../.harness/src/stakeholders/issue-questions.mjs';
 
 const USAGE = `Usage: harness-stakeholder-discussion.mjs <command> [--ledger <discussion.json>]
@@ -17,6 +19,7 @@ const USAGE = `Usage: harness-stakeholder-discussion.mjs <command> [--ledger <di
   start  --root <workspace> --input <{request,specs,attachments,ideas,topics_left_out,intent}.json> [--restart true --execution-id <id>]
   confirm --execution-id <id> --input <{source,changes:[{id,text,kind,measure,measure_quote,withdrawn}],handled:[{input,items|why}],ideas}.json> [--restart true]
                                        records the user's answers on the intent
+  run    --round 1|2|3 --execution-id <id>   runs what is still owed of a round and goes on as far as no decision is needed
   input  --round 1|2|3                 writes one input file per role and prints the paths
   collect --round 1|2|3 --execution-id <id>   waits for the started roles and records their final messages
   reply  --round 1|2|3 --persona <LENS-id> --reply <file>
@@ -61,6 +64,74 @@ async function main() {
   };
   const helpers = async () => (await readFile(join(execution(), 'subagents.jsonl'), 'utf8').catch(() => '')).split('\n').flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }).filter((line) => line.agent_type === 'stakeholder_persona');
   const messages = async () => (await helpers()).filter((line) => line.event === 'SubagentStop' && typeof line.result === 'string');
+  const roundFiles = (round) => change(async (before) => {
+    const ledger = round === 3 ? openFinalRound(before) : before;
+    const inputs = {};
+    for (const [id, role] of Object.entries(ROLES)) {
+      const input = roundInput(ledger, id, round, await readFile(join(CARDS, role.card), 'utf8'));
+      if (round > 1 && !input.issues.length && !input.left_out) continue; // nothing to answer: this role is not run
+      inputs[id] = await file(`round-${round}-${id}.json`, input);
+    }
+    return { ledger, output: inputs };
+  });
+  const binding = async () => {
+    try { const root = process.cwd(); return JSON.parse(await readFile(join(root, (await findExecutionInput(root, flags['execution-id'])).path), 'utf8')).context.workspace.persona_binding ?? null; } catch { return null; }
+  };
+  // The binding when this provider can run the roles as processes; null when the worker starts them with its own agent tool.
+  const runner = async () => { const use = flags['execution-id'] ? await binding() : null; return use && await loadRoleRunner(use.provider) ? use : null;
+  };
+  const collected = (ledger, round, stops) => { const output = collectReplies(ledger, round, stops); return { ledger, output: { ...output, ...(round === 1 && !output.missing.length ? { concerns: concernsOf(ledger).map(({ id, stance, opinion }) => ({ id, stance, opinion })) } : {}) } }; };
+  const START = 'start one stakeholder_persona agent per path in `inputs`, each told only its path, then `collect` this round';
+  const planOf = (ledger) => {
+    const missing = openRounds(ledger), plan = questionPlan(ledger), decided = ledger.issues.filter((issue) => issue.decision).map((issue) => ({ issue_id: issue.issue_id, name: issue.name, decision: decisionText(issue) }));
+    const done = ledger.issues.length && !missing.length && !plan.bundle.length && !plan.individual.length;
+    return { missing, ...plan, ...(decided.length ? { decided } : {}), ...(done ? { next: 'Every issue is decided. An answer not recorded yet goes in with decide, which also runs the intent check; do not discuss again' } : !missing.length && ledger.issues.length ? { next: 'ask the user (section 4)' } : {}) };
+  };
+  // One call runs a round from the inputs to the recorded replies, and goes on to the last round when nothing has to be decided in between.
+  const runRound = async (round) => {
+    const inputs = await roundFiles(round), use = await runner();
+    if (!use) return { round, inputs, next: START };
+    let ledgerNow = await readLedger(path);
+    let jobs = Object.entries(inputs).filter(([id]) => owes(ledgerNow, id, round)).map(([id, input]) => ({ name: `${round}-${id}`, persona: id, input }));
+    let output = null;
+    const failed = {};
+    for (let attempt = 1; jobs.length && attempt <= 2; attempt += 1) {
+      const done = await runRoles({ jobs, binding: use, directory: execution() });
+      if (!done) return { round, inputs, next: START };
+      const recorded = await messages();
+      output = await change((ledger) => collected(ledger, round, recorded));
+      jobs = done.flatMap((job) => {
+        const result = output.results[job.persona];
+        delete failed[job.persona];
+        if (job.error) failed[job.persona] = job.error;
+        if (!job.error && result && result.status !== 'retry') return [];
+        return [{ name: job.name, persona: job.persona, input: job.input, ...(job.error ? {} : { sent_back: { problems: result?.problems ?? ['the message was not one JSON object with your persona_id'], text: job.text } }) }];
+      });
+    }
+    ledgerNow = await readLedger(path);
+    const missing = openRounds(ledgerNow);
+    if (jobs.length && missing.some((item) => item.endsWith(`: ${round}라운드`))) return { ...output, missing, not_answered: jobs.map((job) => ({ persona_id: job.persona, ...(failed[job.persona] ? { error: failed[job.persona] } : {}) })), inputs: Object.fromEntries(jobs.map((job) => [job.persona, job.input])), next: START };
+    if (round === 1) return { ...output, missing, next: 'form the issues (section 1) and record them with `issues`' };
+    if (missing.length && missing.every((item) => item.endsWith(': 3라운드'))) return runRound(3);
+    if (missing.length) return { round, missing, next: 'make an issue of each objection with `issues --add true`' };
+    return planOf(ledgerNow);
+  };
+  const CHECKED = 'when `open` is empty the stage is done: return completed/OK (the runner writes the sections). Otherwise section 5';
+  const intentCheck = async () => {
+    const input = await change(async (ledger) => ({ ledger, output: await file('intent-check.json', checkInput(ledger)) }));
+    const use = await runner();
+    let sentBack = null, last = null;
+    for (let attempt = 1; use && attempt <= 2; attempt += 1) {
+      const done = await runRoles({ jobs: [{ name: 'intent-check', input, sent_back: sentBack }], binding: use, directory: execution() });
+      if (!done) break;
+      [last] = done;
+      if (last.error) continue;
+      const output = await change((ledger) => { const result = recordCheck(ledger, last.text); return { ledger, output: result }; });
+      if (output.status !== 'retry') return { intent_check: output, next: CHECKED };
+      sentBack = { problems: output.problems, text: last.text };
+    }
+    return { ...(last?.error ? { error: last.error } : {}), input, next: 'start one fresh stakeholder_persona told only this `input` path, wait for it, then run `check --execution-id <id>`' };
+  };
   if (command === 'sources') return print(await listBaseline(resolve(flags.root ?? process.cwd())));
   if (command === 'start') {
     // Checked before the input: what the roles said and the user decided is continued, and only a run the user started with a new instruction clears decisions.
@@ -85,48 +156,41 @@ async function main() {
     input.sources = sources;
     return print(await change((before) => { const ledger = startDiscussion(before, input, { restart: flags.restart === 'true' }); return { ledger, output: { confirmed: Boolean(ledger.intent.confirmed_by), ...(ledger.carried?.length ? { decided_before: ledger.carried.map((issue) => ({ issue_id: issue.issue_id, name: issue.name, decision: decisionText(issue) })), next: 'these decisions stay recorded and every role reads them: do not ask about them again. New issues get the next free ISS-nn' } : {}), ask: toConfirm(ledger), ...(!ledger.intent.confirmed_by && !toConfirm(ledger).length ? { ask_nothing: 'The user confirmed every item before. Run confirm with {"source": "earlier", "changes": [], "handled": [...]}, then round 1' } : {}) } }; }));
   }
-  if (command === 'confirm') { const input = await json(flags.input); if (input.source === 'feedback') input.source = `${flags['execution-id']}:feedback`; const sources = await userSources(); return print(await change(async (before) => {
+  if (command === 'confirm') { const input = await json(flags.input); if (input.source === 'feedback') input.source = `${flags['execution-id']}:feedback`; const sources = await userSources(); const confirmed = await change(async (before) => {
     const ledger = confirmIntent(before, input, { restart: flags.restart === 'true', inputs: await userWords(), sources });
     if (!intentConfirmed(ledger)) return { ledger, output: { confirmed: false, ask: toConfirm(ledger), next: 'The user has not said how they would see that this goal is reached (measure_quote is missing or not their words). Do not guess it and start no role: write --document and return action_required with one question per item, its INT-nn in the title, that asks what must get better and how they see it, with concrete options from the documents the roles read' } };
-    return { ledger, output: { confirmed: true, next: 'write --document, then input --round 1. Decisions made before a restart stay recorded; new issues get the next free ISS-nn' } };
-  })); }
-  if (command === 'input') {
-    const round = Number(flags.round);
-    return print(await change(async (before) => {
-      const ledger = round === 3 ? openFinalRound(before) : before;
-      const inputs = {};
-      for (const [id, role] of Object.entries(ROLES)) {
-        const input = roundInput(ledger, id, round, await readFile(join(CARDS, role.card), 'utf8'));
-        if (round > 1 && !input.issues.length && !input.left_out) continue; // nothing to answer: this role is not run
-        inputs[id] = await file(`round-${round}-${id}.json`, input);
-      }
-      return { ledger, output: { inputs } };
-    }));
-  }
+    return { ledger, output: { confirmed: true } };
+  });
+  const now = await readLedger(path);
+  // Nothing was said yet about these parts: the roles start at once.
+  return print({ ...confirmed, ...(confirmed.confirmed ? Object.keys(now.proposals).length ? planOf(now) : await runRound(1) : {}) }); }
+  if (command === 'run') return print(await runRound(Number(flags.round)));
+  if (command === 'input') return print({ inputs: await roundFiles(Number(flags.round)) });
   if (command === 'collect') {
     const round = Number(flags.round);
     const until = Date.now() + Math.min(Number(flags.wait ?? 150), 280) * 1000;
     let stops = await messages();
     const waiting = async () => { const now = await readLedger(path); if (!now) return false; const { owing, arrived } = awaited(now, round, stops); return arrived < owing; };
     while (await waiting() && Date.now() < until) { await new Promise((done) => { setTimeout(done, 1000); }); stops = await messages(); }
-    return print(await change((ledger) => { const output = collectReplies(ledger, round, stops); return { ledger, output: { ...output, ...(round === 1 && !output.missing.length ? { concerns: concernsOf(ledger).map(({ id, stance, opinion }) => ({ id, stance, opinion })) } : {}) } }; }));
+    return print(await change((ledger) => collected(ledger, round, stops)));
   }
   if (command === 'reply') {
     const raw = await readFile(flags.reply, 'utf8');
     return print(await change((ledger) => { const output = recordReply(ledger, flags.persona, Number(flags.round), raw); return { ledger, output }; }));
   }
-  if (command === 'issues') { const input = await json(flags.input); return print(await change((before) => { const ledger = flags.add === 'true' ? addIssues(before, input) : setIssues(before, input); const wording = issueWordingProblems(ledger); if (wording.length) throw new Error(wording.join('; ')); return { ledger, output: { issues: ledger.issues.length } }; })); }
-  if (command === 'decide') { const input = await json(flags.input); await rm(join(execution(), QUESTIONS_FILE), { force: true }); return print(await change((ledger) => ({ ledger: recordDecisions(ledger, input.decisions), output: { undecided: ledger.issues.filter((issue) => !issue.decision).map((issue) => issue.issue_id) } }))); }
+  if (command === 'issues') { const input = await json(flags.input); const made = await change((before) => { const ledger = flags.add === 'true' ? addIssues(before, input) : setIssues(before, input); const wording = issueWordingProblems(ledger); if (wording.length) throw new Error(wording.join('; ')); return { ledger, output: { issues: ledger.issues.length } }; }); const open = openRounds(await readLedger(path)); const round = [2, 3].find((n) => open.some((item) => item.endsWith(`: ${n}라운드`))); return print({ ...made, ...(round ? await runRound(round) : planOf(await readLedger(path))) }); }
+  if (command === 'decide') { const input = await json(flags.input); await rm(join(execution(), QUESTIONS_FILE), { force: true }); const made = await change((ledger) => ({ ledger: recordDecisions(ledger, input.decisions), output: { undecided: ledger.issues.filter((issue) => !issue.decision).map((issue) => issue.issue_id) } })); return print({ ...made, ...(made.undecided.length || !flags['execution-id'] ? {} : await intentCheck()) }); }
   if (command === 'check') {
     if (flags.accept) { const accepted = await json(flags.accept); return print(await change((ledger) => ({ ledger: acceptDifferences(ledger, accepted), output: { accepted: Object.keys(accepted) } }))); }
     // The checker's own final message as the hook recorded it, given after the current input was written: nobody copies or writes it.
-    const asked = (await stat(join(dirname(path), 'intent-check.json')).catch(() => { throw new Error('Run check-input first'); })).mtimeMs;
+    const asked = (await stat(join(dirname(path), 'intent-check.json')).catch(async () => { if (await runner()) return { mtimeMs: Date.now() }; throw new Error('Run check-input first'); })).mtimeMs;
     const answer = async () => {
       const lines = await helpers(), fresh = new Set(lines.filter((line) => line.event === 'SubagentStart' && Date.parse(line.recorded_at) > asked).map((line) => line.agent_id));
       return lines.filter((line) => line.event === 'SubagentStop' && fresh.has(line.agent_id) && /"checks"/.test(line.result ?? '')).at(-1);
     };
     const until = Date.now() + Math.min(Number(flags.wait ?? 60), 280) * 1000;
     let reply = await answer();
+    if (!reply && await runner()) return print(await intentCheck());
     while (!reply && Date.now() < until) { await new Promise((done) => { setTimeout(done, 1000); }); reply = await answer(); }
     if (!reply) throw new Error('No answer of an intent checker started after check-input is recorded. Start one fresh stakeholder_persona with the check-input file, wait for it, then run check again');
     const raw = reply.result;
@@ -136,11 +200,7 @@ async function main() {
   if (!ledger) throw new Error('No discussion yet; run start first');
   if (command === 'check-input') return print({ input: await file('intent-check.json', checkInput(ledger)) });
   if (command === 'plan' && !intentConfirmed(ledger)) return print({ intent: 'not confirmed', unknown: ledger.intent.items.filter((item) => item.unknown).map((item) => item.id), next: CONFIRM_FIRST });
-  if (command === 'plan') {
-    const missing = openRounds(ledger), plan = questionPlan(ledger), decided = ledger.issues.filter((issue) => issue.decision).map((issue) => ({ issue_id: issue.issue_id, name: issue.name, decision: decisionText(issue) }));
-    const done = ledger.issues.length && !missing.length && !plan.bundle.length && !plan.individual.length;
-    return print({ missing, ...plan, ...(decided.length ? { decided } : {}), ...(done ? { next: 'Every issue is decided. An answer not recorded yet that details a decision is a decide entry with "adds": true. Then check-input, check and write; do not discuss again' } : {}) });
-  }
+  if (command === 'plan') return print(planOf(ledger));
   if (command === 'ask') {
     const questions = issueQuestions(ledger, await json(flags.input), flags['execution-id']);
     await writeFile(join(execution(), QUESTIONS_FILE), `${JSON.stringify(questions, null, 1)}\n`);

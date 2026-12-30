@@ -127,7 +127,7 @@ const RESUME_MESSAGE = 'Your run stopped on a usage limit that has now reset. Co
 
 function spawnOf(launched) {
   return { kind: 'spawn', execution_id: launched.execution_id, stage_id: launched.stage_id, subagent_type: launched.agent_profile, model: launched.binding?.model ?? null, effort: launched.binding?.reasoning_effort ?? null, prompt: `harness-execution: ${launched.execution_id}`,
-    ...(launched.binding?.provider === 'codex' ? { task_name: codexTaskName(launched.stage_id, launched.execution_id), instruction: 'Call spawn_agent with task_name=task_name, agent_type=subagent_type, fork_turns=none, model, reasoning_effort=effort and message=prompt. Immediately run node .harness/scripts/harness.mjs next --bind-worker <returned-worker-path>. Send its assignment_path and receive_command to that same worker with followup_task, then wait. If that worker was already spawned, bind it instead of spawning another. Never send this execution to an agent with another name: it belongs to an earlier execution. A fresh-context hook denial started nothing; retry spawn with fork_turns=none.' } : {}) };
+    ...(launched.binding?.provider === 'codex' ? { task_name: codexTaskName(launched.stage_id, launched.execution_id), instruction: 'Call spawn_agent with task_name=task_name, agent_type=subagent_type, fork_turns=none, model, reasoning_effort=effort and message=prompt. Immediately run node .harness/scripts/harness.mjs next --bind-worker <returned-worker-path>. Send its assignment_path and receive_command to that same worker with followup_task, then wait with wait_agent timeout_ms 600000. If that worker was already spawned, bind it instead of spawning another. Never send this execution to an agent with another name: it belongs to an earlier execution. A fresh-context hook denial started nothing; retry spawn with fork_turns=none.' } : {}) };
 }
 
 function workerReturn(fields = {}) {
@@ -1031,7 +1031,7 @@ async function next() {
         }
         return recover('RECEIVE_FAILED', received.out?.message || received.error);
       }
-      return { kind: 'wait', execution_id: executionId, stage_id: stageId, instruction: 'The bound worker is still working. Do not end the turn and do not send a status or final message. Wait for the worker with the provider wait tool (for example wait_agent), then run `node .harness/scripts/harness.mjs next` again and follow the returned kind.' };
+      return { kind: 'wait', execution_id: executionId, stage_id: stageId, instruction: 'The bound worker is still working. Do not end the turn and do not send a status or final message. Wait for the worker with the provider wait tool (for example wait_agent with timeout_ms 600000), then run `node .harness/scripts/harness.mjs next` again and follow the returned kind.' };
     }
     const saved = readJson(nextLaunchPath(root, executionId));
     if (saved) return spawnOf(saved);

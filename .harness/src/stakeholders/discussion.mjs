@@ -485,11 +485,14 @@ export function recordReply(ledger, persona, round, raw) {
 }
 
 // How many roles still owe a message this round, and how many unread messages have arrived. Used to wait once for all of them.
+export function owes(ledger, id, round) {
+  const done = () => isAbsent(ledger, id, round) || (round === 1 ? Boolean(ledger.proposals[id]) : ledger.replies.some((r) => r.persona_id === id && r.round === round));
+  const asked = () => round === 1 || (round === 2 ? runsRound2(ledger, id) : finalIssues(ledger, id).length > 0);
+  return asked() && !done();
+}
 export function awaited(ledger, round, stops) {
   const seen = new Set(list(ledger.seen));
-  const done = (id) => isAbsent(ledger, id, round) || (round === 1 ? Boolean(ledger.proposals[id]) : ledger.replies.some((r) => r.persona_id === id && r.round === round));
-  const asked = (id) => round === 1 || (round === 2 ? runsRound2(ledger, id) : finalIssues(ledger, id).length > 0);
-  const owing = ROLE_IDS.filter((id) => asked(id) && !done(id)).length;
+  const owing = ROLE_IDS.filter((id) => owes(ledger, id, round)).length;
   return { owing, arrived: new Set(stops.filter((stop) => !seen.has(keyOf(stop.result))).map((stop) => stop.agent_id)).size };
 }
 

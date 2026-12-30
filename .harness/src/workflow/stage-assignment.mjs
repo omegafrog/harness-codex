@@ -9,7 +9,7 @@ import { mkdir, open } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { cliContext } from './cli-context.mjs';
-import { LEDGER_VERSION, carriedDecisions, intentConfirmed, intentLines, openRounds } from '../stakeholders/discussion.mjs';
+import { LEDGER_VERSION, carriedDecisions, decisionText, intentConfirmed, intentLines, openRounds } from '../stakeholders/discussion.mjs';
 import { stripSkillDeclaration } from './skill-declaration.mjs';
 import { headingRanges, idLocations, locationsText } from './id-locations.mjs';
 import { STAGE_REFERENCES, checklistBlock, referenceBlocks } from './stage-references.mjs';
@@ -72,6 +72,15 @@ function discoverInput(input) {
 }
 
 // Where the recorded discussion stands and what comes next, so a worker that takes it over neither guesses nor starts it again.
+// The sections of the discussion rules that the recorded state still needs; null leaves the worker to read the whole file.
+function discussionRules(sections) {
+  if (!sections) return [];
+  const path = '.harness/internal-skills/stakeholder-analysis/references/discussion.md';
+  const parts = readFileSync(new URL('../../internal-skills/stakeholder-analysis/references/discussion.md', import.meta.url), 'utf8').split(/^(?=## )/m);
+  const chosen = parts.filter((part) => sections.some((section) => part.startsWith(`## ${section}. `)));
+  return [`<discussion_rules path="${path}" sections="${sections.join(', ')}">`, ...chosen.map((part) => part.trim()), '</discussion_rules>'];
+}
+
 function discussionBlock(input, launched, session, request) {
   const read = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
   // The input is kept at <plan set>/<stage>/<execution>/input.json.
@@ -84,13 +93,14 @@ function discussionBlock(input, launched, session, request) {
   const next = !confirmed ? 'the user has not confirmed the intent: record an answer to it with `confirm`, or ask for the confirmation (section 0)'
     : missing.length || !ledger.issues.length ? 'the rounds are not finished: run `plan` and go on from there (sections 1 to 3)'
       : open.length ? `${open.map((issue) => issue.issue_id).join(', ')} wait for the user: record the answers with \`decide\`, or ask (section 4)`
-        : 'every issue is decided: record an answer listed below (one that details a decision has `"adds": true`), then the intent check (section 5) and `write`';
+        : 'every issue is decided: record an answer listed above with `decide`, which also runs the intent check (section 5), and submit';
   const instructed = input.context?.user_revision === true && request !== RERUN_FEEDBACK;
-  return ['<discussion_record>', 'A discussion of this idea is recorded. Take it over: do not read the attachment or the documents again and do not run `start`. Read the discussion rules first; the commands below are those of `node .harness/scripts/harness-stakeholder-discussion.mjs`.',
+  return ['<discussion_record>', 'A discussion of this idea is recorded. Take it over: do not read the attachment or the documents again and do not run `start`. The commands below are those of `node .harness/scripts/harness-stakeholder-discussion.mjs`.',
     ...(instructed ? intentLines(ledger) : []),
-    ...[...carriedDecisions(ledger), ...ledger.issues].map((issue) => `- ${issue.issue_id} ${issue.name}: ${issue.decision ? 'decided' : 'open'}`),
+    // A named issue comes with its rule, so nobody searches the document for it.
+    ...[...carriedDecisions(ledger), ...ledger.issues].map((issue) => `- ${issue.issue_id} ${issue.name}: ${issue.decision ? instructed && String(request).includes(issue.issue_id) ? decisionText(issue) : 'decided' : 'open'}`),
     ...(answers.length ? ['Answers of the user not recorded yet:', ...answers.map((item) => `- ${item.question_id}${asked(item.question_id) ? ` (asked: ${asked(item.question_id)})` : ''}: ${item.answer}`)] : []),
-    `Next: ${instructed ? 'the user started this run with an instruction (feedback_path): carry it out. When it only changes or details a decided issue, record it with `decide` (section 4: `rule` when a sentence of the decided rule is no longer true, `adds` when all of it stays true) and discuss nothing. When it changes the intent or asks to discuss again, run `node .harness/scripts/harness-stakeholder-discussion.mjs confirm --restart true --execution-id <id> --input <file>`; the file has `source` `feedback`, new items in `changes` (a confirmed item is not written over), the part of the idea they bring in `ideas`, and in `handled` one entry for `feedback` and one for each answer above: the decisions above stay, and only what the change opens is discussed. Otherwise, ' : ''}${next}.`, '</discussion_record>'];
+    `Next: ${instructed ? 'the user started this run with an instruction (feedback_path): carry it out. When it only changes or details a decided issue, record it with `decide` (section 4: `rule` when a sentence of the decided rule is no longer true, `adds` when all of it stays true) and discuss nothing. When it changes the intent or asks to discuss again, run `node .harness/scripts/harness-stakeholder-discussion.mjs confirm --restart true --execution-id <id> --input <file>`; the file has `source` `feedback`, new items in `changes` (a confirmed item is not written over), the part of the idea they bring in `ideas`, and in `handled` one entry for `feedback` and one for each answer above: the decisions above stay, and only what the change opens is discussed; read the rest of the discussion rules for it. Otherwise, ' : ''}${next}.`, '</discussion_record>', ...discussionRules(!confirmed ? null : missing.length || !ledger.issues.length ? ['1', '2 and 3', '4', '5'] : ['4', '5'])];
 }
 
 export const ASSIGNMENT_FILE = 'assignment.md';

@@ -19,7 +19,7 @@ Open a file only at the step that names it.
 
 - The user request (`scope` of the execution input), read verbatim. The requester is a stakeholder (`REQUESTER`) and makes every final decision; every feature the request names is already settled.
 - The text the request attaches, and the terms, boundaries and requirement documents of the base branch that the `sources` command lists.
-- [Discussion rules](../stakeholder-analysis/references/discussion.md): commands, limits and rounds. Read them once, before the first discussion command of this execution.
+- [Discussion rules](../stakeholder-analysis/references/discussion.md): commands, limits and rounds. Read them once, before the first discussion command of this execution; when the assignment has a `discussion_rules` block, that block is all you need.
 - [Ask-and-record rules](../stakeholder-analysis/references/ask-and-record.md), read at step 6.
 - The shape of [stakeholder-analysis.md](../stakeholder-analysis/references/output-template.md).
 
@@ -39,10 +39,10 @@ Open a file only at the step that names it.
 2. When the assignment has a `discussion_record`, this run continues it: record the answers or the instruction first and go to the step it names; the ledger holds everything else, so read no earlier input or result. Continue at the first step whose output is not recorded, and never rerun a role whose reply is recorded. An analysis of an earlier format has no ledger: a user instruction to hold the discussion starts one at step 4, and any other change keeps the document as it is.
 3. Skip only when the request changes behavior inside one use case of an approved Product Spec, adds no actor or authority and conflicts with no existing business rule. When in doubt, run. For a skip write only `stakeholder-analysis.md` with `판정: 생략`, the reason and the evidence paths and return `completed/OK`; the later stages record the skip.
 4. Read the request and what it attaches, split the idea into its parts once and write the intent (discussion rules, section 0). The same parts are the rows of the `요청 기능` table: quote the request, or the attachment with `<absolute path>:<1-based line>`. A goal such as `RAG 개선` alone is no part when the material names concrete ones. When an attachment cannot be read, ask for an accessible copy. Write `요청과 범위`, with facts that change permission, data, screen behavior or external integration as `OPEN-nn` rows and one `이용 조건` row; settle a row from the request, a recorded answer or an existing document. Then ask the user to confirm the intent.
-5. After the confirmation run the rounds and form the issues (discussion rules, sections 1 to 3). Use the model and reasoning effort of `context.workspace.persona_binding`; when it is absent, the result of `node .harness/scripts/harness-stage-runtime.mjs binding --root <workspace_root> --skill stakeholder-persona`; on failure return `blocked` / `MODEL_BINDING_UNAVAILABLE`. Codex: `spawn_agent` with `fork_turns: "none"` and the values the assignment lists; Claude Code: `Agent` with `subagent_type: stakeholder_persona`.
+5. After the confirmation run the rounds and form the issues (discussion rules, sections 1 to 3). The commands run the roles. Only when a command returns `inputs` start them yourself, with the model and reasoning effort of `context.workspace.persona_binding` (Codex: `spawn_agent` with `fork_turns: "none"` and the values the assignment lists; Claude Code: `Agent` with `subagent_type: stakeholder_persona`).
 6. Ask the user with `plan` and `ask` (discussion rules, section 4), with the `미정` OPEN rows as your own questions in the same return: `action_required` / `USER_DECISION_REQUIRED`. Without an open issue or row, go on.
-7. Record the answers, run the intent check (section 5) and `write`.
-8. Run `node .harness/scripts/harness-check.mjs --section stakeholder-analysis --execution-id <execution_id>`, fix every `{code, why, fix}` it prints, and return `completed/OK` with `stakeholder-analysis.md`.
+7. Record the answers with `decide`, which also runs the intent check (section 5).
+8. Return `completed/OK` with `stakeholder-analysis.md`. The runner checks the document when you submit; fix every `{code, why, fix}` it returns and submit again.
 
 ## Done when
 

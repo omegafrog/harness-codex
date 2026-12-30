@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
+import test from 'node:test';
+import { promisify } from 'node:util';
+import { roleEnvironment } from '../.harness/src/providers/codex-role-runner.mjs';
+import { loadRoleRunner } from '../.harness/src/providers/role-runner.mjs';
+import { writeExecutionInput } from '../.harness/src/workflow/execution-input.mjs';
+
+const run = promisify(execFile);
+const script = new URL('../.harness/scripts/harness-stakeholder-discussion.mjs', import.meta.url).pathname;
+const INTENT = [['INT-01', 'goal'], ['INT-02', 'must'], ['INT-03', 'wont'], ['INT-04', 'priority'], ['INT-05', 'budget']].map(([id, kind]) => ({ id, kind, text: `${id} 내용`, measure: '확인 방법', source: '요청' }));
+const IDEAS = [{ name: '환불 요청', quote: '환불', source: '요청', excerpt: '환불', offered: false, settled: [] }];
+
+// Stands for `codex exec`: answers as the role of its prompt and logs when it ran. FAKE names what goes wrong.
+const FAKE = `#!/usr/bin/env node
+import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
+let prompt = ''; for await (const chunk of process.stdin) prompt += chunk;
+const input = JSON.parse(prompt.match(/<input>\\n([\\s\\S]*?)\\n<\\/input>/)[1]);
+const id = input.persona_id ?? 'check', round = input.round ?? 0, log = process.env.FAKE_LOG;
+appendFileSync(log, JSON.stringify({ id, round, at: 'start', t: Date.now(), args: process.argv.slice(2), sent_back: prompt.includes('<sent_back>'), document: /<document path="[^"]*">\\n# 용어/.test(prompt) }) + '\\n');
+await new Promise((done) => setTimeout(done, 400));
+if (process.env.FAKE === 'down') { console.error('not logged in'); process.exit(1); }
+let reply = round === 1 ? { persona_id: id, opinions: input.ideas.map(({ id: idea }) => ({ idea, stance: 'support', opinion: '환불이 쉬워진다.' })), proposals: id === 'LENS-DOMAIN' ? [{ statement: '환불은 7일 안에만 받는다.', intent_id: 'INT-01', ideas: ['IDEA-01'], changes: [], reason: '기한이 있어야 한다.', options: [], cost: '늦은 요청은 거절된다.', risk: '기한 없는 요청이 쌓인다.', standard: null }] : [] }
+  : round ? { persona_id: id, round, summary: '동의한다.', positions: input.issues.map(({ issue_id }) => ({ issue_id, stance: 'agree', option_id: round === 2 && id === 'LENS-TECH' ? 'O2' : 'O1', reason: '역할에 맞다.', amended_statement: null, harm: null, release: null, mandatory: null, gain: '얻는 것', concession: '내주는 것' })) }
+  : { checks: input.intent.map((item) => ({ intent_id: item.id, result: 'reflected', by: [], what: null })) };
+let text = JSON.stringify(reply);
+if (process.env.FAKE === 'prose' && id === 'LENS-TECH' && !existsSync(log + '.sent')) { writeFileSync(log + '.sent', ''); text = '생각해 보겠습니다.'; }
+appendFileSync(log, JSON.stringify({ id, round, at: 'end', t: Date.now() }) + '\\n');
+for (const event of [{ type: 'thread.started', thread_id: 't-' + id + round }, { type: 'item.completed', item: { type: 'agent_message', text } }, { type: 'turn.completed', usage: { input_tokens: 10, cached_input_tokens: 4, output_tokens: 2 } }]) console.log(JSON.stringify(event));
+`;
+
+async function workspace(t, provider = 'codex') {
+  const root = await mkdtemp(join(tmpdir(), 'run-roles-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const bin = join(root, 'bin'), log = join(root, 'fake.log'), ledger = join(root, '.io/runtime/stakeholders/p/discussion.json'), executions = join(root, '.io/runtime/executions/e');
+  await mkdir(bin); await mkdir(executions, { recursive: true });
+  await writeFile(join(bin, 'package.json'), '{"type":"module"}');
+  await writeFile(join(bin, 'codex'), FAKE); await chmod(join(bin, 'codex'), 0o755);
+  await run('git', ['init', '-q', root]);
+  await writeFile(join(root, 'CONTEXT.md'), '# 용어\n');
+  await run('git', ['-C', root, 'add', 'CONTEXT.md']);
+  await run('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'base']);
+  await writeExecutionInput(root, { schema_version: 1, execution_id: 'e', skill: 'discover', scope: '환불', input_refs: [], context: { workspace: { persona_binding: { skill: 'stakeholder-persona', provider, model: 'm', reasoning_effort: 'high' } } } }, 'p');
+  await writeFile(join(executions, 'answers.json'), JSON.stringify([{ question_id: 'e:1', answer: '맞음 (confirm)' }]));
+  const file = async (name, value) => { await writeFile(join(root, name), JSON.stringify(value)); return join(root, name); };
+  const cli = async (fake, command, ...args) => JSON.parse((await run(process.execPath, [script, command, '--ledger', ledger, '--execution-id', 'e', ...args], { cwd: root, env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, FAKE_LOG: log, FAKE: fake ?? '' } })).stdout);
+  await cli(null, 'start', '--root', root, '--input', await file('start.json', { request: '환불', specs: [], ideas: IDEAS, topics_left_out: [], intent: { items: INTENT } }));
+  const confirm = async (fake) => cli(fake, 'confirm', '--input', await file('confirm.json', { source: 'e:1' }));
+  const ran = async () => (await readFile(log, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  return { root, cli, file, confirm, ran, executions, ledger: async () => JSON.parse(await readFile(ledger, 'utf8')) };
+}
+const option = (n) => ({ option_id: `O${n}`, label: `안 ${n}`, statement: `환불 규칙 ${n}을 쓴다.`, gain: `이점 ${n}`, cost: `비용 ${n}`, risk: `위험 ${n}`, example: `7일째 요청에 규칙 ${n}을 쓴다.`, takes: [] });
+const ISSUES = { issues: [{ issue_id: 'ISS-01', name: '환불 기한', question: '환불 기한을 어떻게 둘까요?', intent_ids: ['INT-01'], ideas: ['IDEA-01'], concerns: [], proposals: ['LENS-DOMAIN-1'], options: [option(1), option(2)] }], not_discussed: [], concerns_settled: [] };
+
+test('confirm, issues and decide run the roles of every round at once and the intent check', async (t) => {
+  const w = await workspace(t);
+  const first = await w.confirm();
+  assert.deepEqual([first.confirmed, first.missing.filter((item) => /라운드/.test(item)), Object.keys(first.results).length], [true, [], 4], JSON.stringify(first));
+  let log = await w.ran();
+  assert.ok(Math.max(...log.filter((x) => x.at === 'start').map((x) => x.t)) < Math.min(...log.filter((x) => x.at === 'end').map((x) => x.t)), 'the four roles run at the same time');
+  assert.ok(log.filter((x) => x.at === 'start').every((x) => x.document && x.args.includes('read-only') && x.args.includes('hooks')), 'documents are in the prompt; the role reads only and runs no workflow hook');
+  const plan = await w.cli(null, 'issues', '--input', await w.file('issues.json', ISSUES));
+  assert.deepEqual([plan.missing, plan.individual.length + plan.bundle.length], [[], 1], JSON.stringify(plan));
+  log = (await w.ran()).filter((x) => x.at === 'start');
+  assert.deepEqual([1, 2, 3].map((round) => log.filter((x) => x.round === round).length), [4, 4, 4], 'the split choice went on to round 3 without another call');
+  await writeFile(join(w.executions, 'answers.json'), JSON.stringify([{ question_id: 'e:2', answer: 'O1' }]));
+  const decided = await w.cli(null, 'decide', '--input', await w.file('decide.json', { decisions: [{ issue_id: 'ISS-01', option_id: 'O1', source: 'e:2' }] }));
+  assert.deepEqual([decided.undecided, decided.intent_check], [[], { status: 'recorded', open: [] }]);
+  assert.equal((await w.ledger()).checks.length, INTENT.length);
+  const record = (await readFile(join(w.executions, 'subagents.jsonl'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
+  assert.ok(record.filter((line) => line.event === 'SubagentStop').every((line) => line.usage.total_input === 10));
+});
+
+test('a message that is no answer is sent back once, and only that role runs again', async (t) => {
+  const w = await workspace(t);
+  const first = await w.confirm('prose');
+  assert.deepEqual(first.missing.filter((item) => /라운드/.test(item)), [], JSON.stringify(first));
+  const log = (await w.ran()).filter((x) => x.at === 'start');
+  assert.deepEqual([log.length, log.at(-1).id, log.at(-1).sent_back], [5, 'LENS-TECH', true]);
+});
+
+test('without a runner, or when it fails, the worker gets the input files to start the roles itself', async (t) => {
+  const other = await workspace(t, 'claude-code');
+  const handed = await other.confirm();
+  assert.equal(Object.keys(handed.inputs).length, 4);
+  assert.match(handed.next, /stakeholder_persona/);
+  assert.deepEqual(await other.ran(), []);
+  const down = await workspace(t);
+  const failed = await down.confirm('down');
+  assert.deepEqual([Object.keys(failed.inputs).length, failed.not_answered[0].error], [4, 'not logged in']);
+  const again = await down.cli(null, 'run', '--round', '1');
+  assert.deepEqual(again.missing.filter((item) => /라운드/.test(item)), [], 'run goes on where it stopped');
+});
+
+test('a role process does not inherit the conversation of the worker', async () => {
+  assert.deepEqual(roleEnvironment({ PATH: 'x', HOME: 'h', CODEX_HOME: 'c', CODEX_THREAD_ID: '1', HARNESS_SESSION_DIR: '2', CLAUDECODE: '3' }), { PATH: 'x', HOME: 'h', CODEX_HOME: 'c' });
+  assert.equal(await loadRoleRunner('claude-code'), null);
+});
