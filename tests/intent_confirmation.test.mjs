@@ -83,6 +83,15 @@ test('a discussion started again keeps the decisions of the user and opens only 
   assert.ok(again.ideas[0].settled.some((rule) => rule.rule === 'ISS-01'));
   assert.equal(roundInput(again, 'LENS-TECH', 1).decided[0].rule, 'ISS-01');
   assert.match(renderSections(again), /### ISS-01 환불 기간/);
+  // Only the part no decision settles is discussed, and a goal whose measure the user never said is asked before any role starts.
+  assert.deepEqual(roundInput(again, 'LENS-TECH', 1).ideas.map((item) => item.name).includes(ledger.ideas[0].name), false);
+  const words = [{ input: 'feedback', words: '시작할 때 품질을 높여' }], handled = [{ input: 'feedback', items: ['INT-90'] }];
+  const guessed = confirmIntent(done, { ...goal, handled, changes: [{ ...goal.changes[0], measure: 'unknown' }] }, { restart: true, inputs: words });
+  assert.deepEqual([intentConfirmed(guessed), toConfirm(guessed), guessed.carried.length], [false, ['INT-90'], 1]);
+  assert.throws(() => roundInput(guessed, 'LENS-TECH', 1), /not recorded/);
+  const answer = [{ input: 'run-3:1', words: '첫 장면이 시나리오와 맞아야 한다' }];
+  const settled = confirmIntent(guessed, { source: 'run-3:1', handled: [{ input: 'run-3:1', items: ['INT-90'] }], changes: [{ id: 'INT-90', text: '새 목표', measure: '첫 장면이 시나리오와 맞는다', measure_quote: '첫 장면이 시나리오와 맞아야' }] }, { inputs: answer });
+  assert.deepEqual([intentConfirmed(settled), settled.carried.length, settled.intent.answers.length], [true, 1, 2]);
   assert.equal(checkInput(again).decisions[0].issue_id, 'ISS-01');
   assert.deepEqual(confirmIntent(again, { ...goal, ideas: [], no_new_part: '이미 있다' }, { restart: true }).carried.length, 1, 'a second restart keeps them too');
   const change = (option_id) => ({ ...again, issues: [{ issue_id: 'ISS-02', name: 'n', question: 'q', intent_ids: ['INT-90'], ideas: [], concerns: [], proposals: [], changes: ['ISS-01'], options: [option('O1', { keeps: true }), option('O2')], decision: { option_id, source: 'run-2:1' } }] });
