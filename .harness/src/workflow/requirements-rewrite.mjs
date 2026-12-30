@@ -120,6 +120,28 @@ export function wordy(text) {
   return [...found];
 }
 
+// Lines of an activity a reader cannot take in at a glance, as { id, why }. Not a reason to write a whole document again (misshapen).
+export const LINE_LIMIT = 35;
+export function longLines(text, { biz = null } = {}) {
+  if (!isReaderLayout(text)) return [];
+  const found = [];
+  let business = null, id = null, fence = false;
+  for (const raw of withoutRuleLinks(text).split('\n')) {
+    const line = raw.trim();
+    if (/^```/.test(line)) fence = !fence;
+    const heading = /^(#{1,6})[ \t]+(.*)$/.exec(line);
+    if (heading) {
+      if (heading[1].length <= 3) business = heading[1].length === 3 ? /^BIZ-\d+/.exec(heading[2])?.[0] ?? (/^공통 규칙/.test(heading[2]) ? '공통 규칙' : null) : null;
+      id = /^(?:INV|EX|AC)-\d+/.exec(heading[2])?.[0] ?? null;
+      continue;
+    }
+    if (fence || !business || biz && business !== biz || line.startsWith('|') || /^[-*][ \t]+확인 대상/.test(line)) continue;
+    const length = line.replace(/^(?:[-*]|\d+\.)[ \t]+/, '').length;
+    if (length > LINE_LIMIT) found.push({ id: id ?? business, why: `${length} characters in one line ("${line.slice(0, 24)}…"); one fact per line, at most ${LINE_LIMIT}: split conditions and results into bullets, drop nothing` });
+  }
+  return found;
+}
+
 // Where the document leaves the template's form, as { id, why }: a reader sees it on every page, so the worker submits none. Content is
 // judged elsewhere; a finished document is never refused for its form.
 export function formProblems(text, { biz = null } = {}) {

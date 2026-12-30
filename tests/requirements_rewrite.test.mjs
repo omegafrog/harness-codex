@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { copiedRules, formProblems, misshapen, leftOut, oneToOne, formerDecisions, formerRequest, isFormerLayout, overlaps, rewriteReport, wordy } from '../.harness/src/workflow/requirements-rewrite.mjs';
+import { copiedRules, formProblems, longLines, misshapen, leftOut, oneToOne, formerDecisions, formerRequest, isFormerLayout, overlaps, rewriteReport, wordy } from '../.harness/src/workflow/requirements-rewrite.mjs';
 import { layoutProblems, withoutRuleLinks, withRuleLinks } from '../.harness/src/workflow/requirements-layout.mjs';
 import { checkRequirementsDocument } from '../.harness/src/workflow/requirements-document-gate.mjs';
 import { requirementsSkeleton } from '../.harness/src/workflow/strategic-map.mjs';
@@ -156,4 +156,13 @@ test('the form check names full sentences, running flow and actors without their
   const bad = good.replace('- 담당자: 정산 마감', '- 담당자와 관리자').replace('1. 담당자가 마감 요청\n2. 합계 확정', '담당자가 마감을 요청한다. 합계가 확정된다.').replace('취소된 거래 → 합계에서 제외', '취소된 거래는 합계에서 제외한다.');
   assert.deepEqual([...new Set(formProblems(bad).map(({ id }) => id))].sort(), ['BIZ-01 주체', 'BIZ-01 흐름', 'INV-01']);
   assert.deepEqual(formProblems(bad, { biz: 'BIZ-02' }), []);
+});
+
+test('a line over the limit is named by its entry and activity, without making the document one to write again', () => {
+  const long = NOW.replace('취소된 거래 → 합계에서 제외', '마감 기록을 남기지 못함 → 마감하지 않고 사유 표시, 담당자에게 알림, 자동 재시도 없음');
+  assert.notEqual(long, NOW);
+  assert.deepEqual(longLines(NOW), []);
+  assert.deepEqual(longLines(long).map(({ id }) => id), ['INV-01']);
+  assert.deepEqual(longLines(long, { biz: 'BIZ-02' }), []);
+  assert.equal(misshapen(long), false);
 });

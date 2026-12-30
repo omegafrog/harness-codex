@@ -13,7 +13,7 @@ import { migrateRequirementsJson, renderRequirementsMarkdown, requirementsJsonPa
 import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { committedRequirements, joinRequirements, REQUIREMENTS_REVIEW_DOCUMENT, requirementsReviewPath } from '../src/workflow/requirements-review.mjs';
-import { copiedRules, formerDecisions, formerDecisionsPath, formerRequest, formProblems, isFormerLayout, misshapen, overlaps, rewriteMapPath, wordy } from '../src/workflow/requirements-rewrite.mjs';
+import { copiedRules, formerDecisions, formerDecisionsPath, formerRequest, formProblems, isFormerLayout, longLines, misshapen, overlaps, rewriteMapPath, wordy } from '../src/workflow/requirements-rewrite.mjs';
 import { requirementsSkeleton } from '../src/workflow/strategic-map.mjs';
 import * as documentGate from '../src/workflow/requirements-document-gate.mjs';
 import { evaluateStakeholderAnalysisGate } from '../src/workflow/stakeholder-analysis-gate.mjs';
@@ -51,7 +51,7 @@ async function writeGapRows({ draft, out, executionId, root }) {
   const paths = { requirements_draft_path: resolve(draft), ...(existsSync(review) ? { requirements_review_path: resolve(review) } : {}) };
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, `${JSON.stringify({ scope: scoped ? 'changed' : 'all', ...paths, ...(scoped ? { changed_biz: changed, ...(open.changed_ids ? { changed_ids: open.changed_ids } : {}) } : {}), rows, ...(defaults.length ? { defaults } : {}), ...(rewritten.length ? { rewritten } : {}) }, null, 2)}\n`);
-  return { scope: scoped ? 'changed' : 'all', count: rows.length, out, ...paths, reviewer_needed: !(scoped && !changed.length), ...(former ? { rewrite: { map: rewriteMapPath(root, executionId), lost: former.lost, figures_missing: former.figures, left_out: former.left_out } } : {}), overlaps: overlaps(text), form: formProblems(text), wordy: wordy(text) };
+  return { scope: scoped ? 'changed' : 'all', count: rows.length, out, ...paths, reviewer_needed: !(scoped && !changed.length), ...(former ? { rewrite: { map: rewriteMapPath(root, executionId), lost: former.lost, figures_missing: former.figures, left_out: former.left_out } } : {}), overlaps: overlaps(text), form: [...formProblems(text), ...longLines(text)], wordy: wordy(text) };
 }
 
 function createDraft(root, input, executionId) {
@@ -192,7 +192,7 @@ if (command === 'form') {
   const executionId = option('execution-id'), biz = option('biz'), root = resolve(option('root') ?? process.cwd());
   if (!executionId) { console.error('Usage: node .harness/scripts/harness-requirements.mjs form --execution-id <id> [--biz BIZ-01] [--root <dir>]'); process.exit(2); }
   const { input } = await findExecutionInput(root, executionId);
-  const text = readFileSync(createDraft(root, input, executionId).paths.requirements_md, 'utf8'), form = formProblems(text, { biz });
+  const text = readFileSync(createDraft(root, input, executionId).paths.requirements_md, 'utf8'), form = [...formProblems(text, { biz }), ...longLines(text, { biz })];
   console.log(JSON.stringify({ command, biz, form, layout: layoutProblems(text), wordy: wordy(text), next: form.length ? 'Correct these before writing the next activity.' : 'The form holds. Write the next activity the same way.' }));
   process.exit(0);
 }
