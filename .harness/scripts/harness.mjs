@@ -666,6 +666,8 @@ function questionBatch(stageId, state, questions) {
 // E2E 2026-12-08 finding 6: a fresh session that re-runs `next` with the user's answer as its turn text must pass that answer
 // via reply instead of asking again; whether the turn answers the questions is the orchestrator's call, never the runner's.
 const REPLY_CMD = `\`node .harness/scripts/harness.mjs reply --text <verbatim> (--intent recommended | --choices '[{"question_id":"<id>","option_id":"<id>"}]')\``;
+// Without this a wish to have the questions checked again had no visible way in: the relay answered with another stage, or not at all.
+const REDO = ' When the user does not answer but wants the questions checked again or the result behind them changed, pass the words with --revise-text and --revise-stage <stage_id of this ask> instead.';
 function batchInstruction(stageId, index, total, batch, shown) {
   const ids = batch.map((question) => question.question_id).join('\n');
   const same = (asked) => asked?.stage_id === stageId && asked?.batch?.index === index && (asked.questions || []).map((question) => question.question_id).join('\n') === ids;
@@ -673,8 +675,8 @@ function batchInstruction(stageId, index, total, batch, shown) {
   const undeclared = last?.handled_as?.reason === 'no_choices_declared' && same(last.asked)
     ? ' The previous reply was not recorded because it declared no choices; the runner did not judge the user\'s words. Declare one choice per question with --choices.'
     : '';
-  if (!shown) return `Show these questions in Korean (batch ${index} of ${total}; one AskUserQuestion call), then run ${REPLY_CMD} for this batch only.${undeclared}`;
-  return `These questions (batch ${index} of ${total}) were already shown. If this turn's user message answers them, pass it now verbatim: run ${REPLY_CMD} for this batch only, declaring the option id of each question. Show the questions in Korean (one AskUserQuestion call) only when the user has not answered them.${undeclared}`;
+  if (!shown) return `Show these questions in Korean (batch ${index} of ${total}; one AskUserQuestion call), then run ${REPLY_CMD} for this batch only.${undeclared}${REDO}`;
+  return `These questions (batch ${index} of ${total}) were already shown. If this turn's user message answers them, pass it now verbatim: run ${REPLY_CMD} for this batch only, declaring the option id of each question. Show the questions in Korean (one AskUserQuestion call) only when the user has not answered them.${undeclared}${REDO}`;
 }
 
 // E2E 2026-12-08 finding 1 (ADR-016 D1/D7): before any workflow exists the runner owns the worktree choice. `next --request`
@@ -1529,7 +1531,7 @@ async function reply(rawArgs) {
   if (rawArgs.includes('--revise-text') && replyOf(rawArgs).revise_stage === FRONTEND_DESIGN_OWNER && (cancelledAsk || !asked?.questions?.length)) return reviseFrontendDesign(rawArgs);
   if (cancelledAsk && !reviseElsewhere) return replyCancelledStage(asked, rawArgs);
   // Words that change the asking stage itself withdraw its questions: the relaunch asks again whatever is still open.
-  if (rawArgs.includes('--revise-text') && asked?.questions?.length && !(asked.code === 'USER_DECISION_REQUIRED' && replyOf(rawArgs).revise_stage === asked.stage_id)) return recover('REPLY_REVISE_WITH_OPEN_QUESTIONS', 'The reply was not recorded: --revise-text changes a finished stage, but this ask still has open questions.', 'Answer the open questions: `node .harness/scripts/harness.mjs reply --text <words> --choices \'[{"question_id":"<id>","option_id":"<id>"} or {"question_id":"<id>","text":"<the user\'s words>"}]\'` with one entry per question.');
+  if (rawArgs.includes('--revise-text') && asked?.questions?.length && !(asked.code === 'USER_DECISION_REQUIRED' && replyOf(rawArgs).revise_stage === asked.stage_id)) return recover('REPLY_REVISE_WITH_OPEN_QUESTIONS', 'The reply was not recorded: --revise-text changes a finished stage, but this ask still has open questions.', `Words about the questions themselves or about the result behind them (check them again, leave some out, change that result) go to the stage that asks: \`node .harness/scripts/harness.mjs reply --revise-text <words> --revise-stage ${asked.stage_id}\`. It takes its questions back and asks again what is still open. Otherwise answer the open questions: ` + '`node .harness/scripts/harness.mjs reply --text <words> --choices \'[{"question_id":"<id>","option_id":"<id>"} or {"question_id":"<id>","text":"<the user\'s words>"}]\'` with one entry per question.');
   const checked = asked?.code === WORKTREE_CHOICE ? { args: rawArgs } : checkedChoices(asked, rawArgs);
   if (checked.error) return checked.error;
   const args = checked.args;
