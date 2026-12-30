@@ -23,7 +23,7 @@ workflow가 없는 primary checkout에서는 사용자 요청 원문을 `node .h
 
 ## 완료 승인 상세
 
-- 요구사항 stage(stakeholder-analysis~requirements-fix)는 stage별 승인 없이 진행하고 `bounded-context` 완료 후 한 번 승인받는다. 전술 설계와 기술·UI·API·데이터 결정은 `tactical-data` 완료 후 한 번 승인받는다.
+- `discover`가 끝나면 결정 요약과 문서 경로를 보여 주고 멈춘다. 사용자가 진행하라고 해야 `requirements`를 시작한다. `requirements`는 완료 후 한 번 승인받는다. 전술 설계와 기술·UI·API·데이터 결정은 `tactical-data` 완료 후 한 번 승인받는다.
 - 승인은 사용자의 실제 답일 때만 `--intent approve`로 넘긴다. 사용자 대신 답하지 않는다.
 - `--intent unblock` 답은 현재 ask에 대한 사용자의 새 답이어야 한다. ask 이전 답을 재사용하면 runner가 `REPLY_NOT_FROM_USER`로 거부한다. transcript를 읽을 수 없으면(owner 세션·파일 없음 등) 거부하지 않고 수락하되 last-reply에 `verification.unverified`로 남긴다.
 - 이미 저장된 답을 바꾸거나 끝난 stage에 사용자의 실제 답을 적용할 때는 `reply --revise-text '<사용자 답 원문>' --revise-stage <stage-id>`를 쓴다. 사용자가 바꿀 내용 없이 다시 돌려 달라고만 했으면 `--rerun true`를 붙인다(막힌 stage를 다시 돌리는 `--intent unblock`에도 같다). 그 말은 설계 수정 요청으로 전달되지 않는다.

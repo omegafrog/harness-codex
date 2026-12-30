@@ -123,6 +123,13 @@ test('the document shows decisions, each role\'s final position and the user\'s 
   assert.match(text, /### 재무 담당\n\n\*\*최종 입장\*\*: LENS-FINANCE 요약\n\n- 거부 사용: 1\/3회\n- ISS-01 쟁점 1: \*\*거부 O1\*\* — 이유\n  - 예상 피해: 피해\n  - 거부를 푸는 조건: 조건\n  - 사용자 결정: O2/);
   assert.match(text, /## 요청과 범위\n\n본문\n$/);
   assert.equal(writeSections(text, ledger), text);
+  assert.match(text, /- 상태: 결정 대기/, 'the state is the record\'s, not the author\'s: the intent check is still to come');
+  assert.match(text, /- 고르지 않은 안: O1 /);
+  // The numbered sections of the earlier format: what the user settled stays, the replaced discussion goes.
+  const old = writeSections(['# 제목', '', '- 상태: 결정 대기', '', '## 1. 요청 원문', '', '> 원문', '', '## 3. 참여자', '', '| ID | 구분 |', '|---|---|', '| PROP-01 | stakeholder |', '', '### 요청 기능', '', '| 요청 기능 | 요청 문구 |', '|---|---|', '| 환불 | "환불" |', '', '## 4. 후보 요구사항', '', '| CAND | 내용 | 결정 |', '|---|---|---|', '| CAND-01 | 출처 숨김 | 채택 |', '| CAND-02 | 채택하지 않은 안 | 제외 |', '', '## 5. 충돌', '', '없음', ''].join('\n'), ledger);
+  assert.match(old, /> 원문[\s\S]*LENS-FINANCE \| 토의 역할[\s\S]*\| 환불 \| "환불" \|[\s\S]*### 앞서 채택한 규칙[\s\S]*출처 숨김/);
+  assert.doesNotMatch(old, /PROP-01|채택하지 않은 안|## 5\. 충돌/);
+  assert.equal(writeSections(old, ledger), old);
 });
 
 const codes = (options) => checkDiscussion(options).map((item) => item.code);

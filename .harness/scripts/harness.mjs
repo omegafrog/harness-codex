@@ -1123,7 +1123,7 @@ async function next() {
   // E2E 2026-12-09 finding 22: a reopened stage whose following stage is stale (not yet re-run) awaits a new approval too.
   const followingEntry = state.stages?.[following];
   const followingPending = !followingEntry?.status || (Boolean(followingEntry.stale) && followingEntry.status !== 'running');
-  const awaitsApproval = Boolean(designApprovalTarget(state.stages, stageId)) || (isCurrentStage(entry) && !continuesWithoutApproval(stageId) && (stageId === 'to-ticket' ? !publicationDone(state.stages) : followingPending));
+  const awaitsApproval = Boolean(designApprovalTarget(state.stages, stageId)) || (isCurrentStage(entry) && !continuesWithoutApproval(stageId) && (stageId === 'to-ticket' ? !publicationDone(state.stages) : stageId === 'discover' || followingPending)); // discover is current only until requirements starts again
   if (entry?.result_ref && (!isCurrentStage(entry) || awaitsApproval)) return afterFinish(stageId, entry);
   // The following stage starts only after the current one is completed/OK: an unfinished stage without a result (such as a
   // migrated pending merged stage) runs again instead of being skipped.

@@ -326,8 +326,9 @@ const supersededRevisionStep = (code, stageId) => stageId === 'e2e-test'
   : `${stageId}'s ${code} result is outdated because the design it was built on completed again after it (stale_revision). Do not treat its summary as a current conflict and do not ask the user about it. ${stageId} starts again once the user approves the current design result: node .harness/scripts/harness.mjs next`;
 // A revision result is not an approval request: the user has to settle what conflicts, and the reason lives only in result.summary.
 const revisionShowStep = (code, stageId) => `${stageId ? `${stageId} returned` : 'The stage returned'} ${code}, a revision the user must settle (this is not an approval request; do not ask the user to approve and do not treat a plain "yes" as a decision). First show result.summary to the user verbatim in Korean: what conflicts and in which documents. If the summary names a business decision, ask it as a question and wait for the real answer before launching the owner stage with that answer as feedback. If result.summary is empty, say that the stage returned no reason and show result.artifacts and the result path (result_ref) instead of guessing.`;
-// Stages whose completion runs on to the next stage without a per-stage approval (tactical design/implementation, discover before requirements).
-export const continuesWithoutApproval = (stageId) => TACTICAL_DESIGN_STAGES.includes(stageId) || ['interface', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data'].includes(stageId) || (REQUIREMENTS_STAGES.includes(stageId) && stageId !== 'requirements');
+// Stages whose completion runs on to the next stage without a per-stage approval (tactical design/implementation). discover ends with the user's
+// decisions; whether they become requirements now is the user's to say.
+export const continuesWithoutApproval = (stageId) => TACTICAL_DESIGN_STAGES.includes(stageId) || ['interface', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data'].includes(stageId) || (REQUIREMENTS_STAGES.includes(stageId) && !['discover', 'requirements'].includes(stageId));
 
 // What changed since the last approval, compared by the runner; the ask of `harness.mjs next` and the finish result say the same.
 export const changesStep = (changes) => changes.length
@@ -357,8 +358,8 @@ export function finishNext({ hookDown = false, status, code, stageId, executionI
     const sequence = [...TACTICAL_DESIGN_STAGES, ...TACTICAL_IMPLEMENTATION_STAGES];
     return `Continue without asking for stage approval: ${call(sequence[sequence.indexOf(stageId) + 1])}. Show the result summary and artifact paths in Korean.`;
   }
-  // discover runs on without a per-stage approval (user decision 2026-12-07); the single requirements approval follows requirements.
-  if (status === 'completed' && code === 'OK' && REQUIREMENTS_STAGES.includes(stageId) && stageId !== 'requirements') {
+  // An alias of an old requirements part runs on; discover and requirements wait for the user.
+  if (status === 'completed' && code === 'OK' && REQUIREMENTS_STAGES.includes(stageId) && continuesWithoutApproval(stageId)) {
     return `Continue without asking for stage approval: ${call(staleOrder?.[0] ?? REQUIREMENTS_STAGES[REQUIREMENTS_STAGES.indexOf(stageId) + 1])}. Show the result summary and artifact paths in Korean.`;
   }
   if (status === 'completed' && stageId === 'to-ticket') return `Show the user result.summary (the plan set summary) and the plan paths from artifacts, in Korean, and ask whether to publish it. ${APPROVAL_REPLY_INSTRUCTION} ${approvalReply} (the runner then publishes the plan set and records it on to-ticket).`;

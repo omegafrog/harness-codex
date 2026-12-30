@@ -1,6 +1,7 @@
 import './support/trusted-codex-home.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { resolveApproval } from '../.harness/src/workflow/answer-text.mjs';
 import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { assertRequirementsApproval, inspectUserReply } from '../.harness/src/workflow/user-inputs.mjs';
@@ -64,14 +65,14 @@ test('requirements approval is asked once the draft is settled, and a reply sent
 test('only the completion of requirements asks for requirements approval', () => {
   const next = (stageId, fields = {}) => finishNext({ status: 'completed', code: 'OK', stageId, executionId: `${stageId}-1`, ...fields });
   for (const stage of REQUIREMENTS_STAGES.filter((id) => id !== 'requirements')) {
-    assert.doesNotMatch(next(stage), ASK, `${stage} leaves the requirements as a draft`);
+    assert.doesNotMatch(next(stage), /fixed requirements/, `${stage} leaves the requirements as a draft`);
     assert.doesNotMatch(next(stage), /--requirements-approved/);
     assert.match(finishNext({ status: 'action_required', code: 'USER_DECISION_REQUIRED', stageId: stage, executionId: `${stage}-1` }), /Show result\.questions to the user in Korean/);
   }
-  for (const [stage, following] of [['discover', 'requirements']]) {
-    assert.match(next(stage), /harness\.mjs next/, `${stage} continues to ${following}`);
-    assert.doesNotMatch(next(stage), /--intent approve/, `${stage} asks for no stage approval`);
-  }
+  // The discussion ends with the user's decisions; requirements starts only when the user says so.
+  assert.match(next('discover'), /start no stage before it/);
+  const stages = { discover: { status: 'completed', code: 'OK', execution_id: 'd2' }, requirements: { status: 'completed', code: 'OK', execution_id: 'r1' }, 'tactical-design': { status: 'cancelled', execution_id: 't1' } };
+  assert.equal(resolveApproval({ current_stage: 'discover', stages }, '진행해').stageId, 'requirements', 'an older requirements result is not what is approved after a new discussion');
   const ask = next('requirements');
   assert.match(ask, ASK);
   assert.match(ask, /--requirements-approved true --approval-answer/);

@@ -354,7 +354,7 @@ test('next binds a verified Codex worker path and returns its assignment', async
   assert.equal(again.receive_command, result.receive_command);
 });
 
-test('after the worker returns, next finishes it and spawns the next stage', async (t) => {
+test('after the discussion returns, next finishes it and asks before the next stage', async (t) => {
   const { workspace, submitStage, specPath } = await consumerWorkflow(t, REQUEST);
   const analysisPath = specPath('stakeholder-analysis.md');
   const first = harness(workspace, ['next']);
@@ -362,8 +362,11 @@ test('after the worker returns, next finishes it and spawns the next stage', asy
   await submitStage({ stage: first.stage_id, started: first }, { files: { [analysisPath]: stakeholderAnalysisDocument(REQUEST) } });
   const step = harness(workspace, ['next']);
   assert.equal((await state(workspace)).stages.discover.status, 'completed', JSON.stringify(step));
-  assert.equal(step.kind, 'spawn', JSON.stringify(step));
-  assert.notEqual(step.stage_id, 'discover');
+  // The discussion ends with the user's decisions: the runner stops, also when next is repeated, until the user says to go on.
+  assert.deepEqual([step.kind, step.stage_id, harness(workspace, ['next']).kind], ['ask', 'discover', 'ask'], JSON.stringify(step));
+  await codexUserPrompt(workspace, '진행해', { prefix: '' });
+  const following = harness(workspace, ['reply', '--text', '진행해', '--intent', 'approve']);
+  assert.deepEqual([following.kind, following.stage_id], ['spawn', 'requirements'], JSON.stringify(following));
 });
 
 test('a question makes next ask, and a recommended reply spawns the same stage again', async (t) => {

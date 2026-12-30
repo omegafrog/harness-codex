@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { addIssues, carriedDecisions, checkDiscussion, checkInput, collectReplies, confirmIntent, intentConfirmed, objected, openFinalRound, openRounds, recordReply, renderSections, roundInput, setIssues, toConfirm, startDiscussion, validateIntent, writeSections, openIdeas, validateProposals } from '../.harness/src/stakeholders/discussion.mjs';
+import { addIssues, carriedDecisions, checkDiscussion, checkInput, collectReplies, confirmIntent, intentConfirmed, objected, openFinalRound, openRounds, recordReply, renderSections, roundInput, setIssues, toConfirm, startDiscussion, validateIntent, writeSections, openIdeas, validateProposals, recordCheck } from '../.harness/src/stakeholders/discussion.mjs';
 import { issueQuestions, issueWordingProblems, withIssueQuestions } from '../.harness/src/stakeholders/issue-questions.mjs';
 import { assertQuestionContext } from '../.harness/src/workflow/questions.mjs';
 import { unconfirmedIntentDecision } from '../.harness/src/stakeholders/start-guard.mjs';
@@ -91,6 +91,11 @@ test('a discussion started again keeps the decisions of the user and opens only 
   assert.ok(again.ideas[0].settled.some((rule) => rule.rule === 'ISS-01'));
   assert.equal(roundInput(again, 'LENS-TECH', 1).decided[0].rule, 'ISS-01');
   assert.match(renderSections(again), /### ISS-01 환불 기간/);
+  // A conflict an earlier check did not see between the same decision and the same item is answered by that decision.
+  const judge = (state, result) => recordCheck(structuredClone(state), { checks: state.intent.items.map((item) => ({ intent_id: item.id, result: item.id === 'INT-01' ? result : 'reflected', by: ['ISS-01'], what: '다름' })) }).open.length;
+  const passed = structuredClone(done); recordCheck(passed, { checks: done.intent.items.map((item) => ({ intent_id: item.id, result: 'reflected', by: ['ISS-01'], what: null })) });
+  const later = confirmIntent(passed, goal, { restart: true });
+  assert.deepEqual([judge(later, 'conflict'), judge(later, 'missing'), judge(again, 'conflict')], [0, 1, 1]);
   // Only the part no decision settles is discussed, and a goal whose measure the user never said is asked before any role starts.
   assert.deepEqual(roundInput(again, 'LENS-TECH', 1).ideas.map((item) => item.name).includes(ledger.ideas[0].name), false);
   const words = [{ input: 'feedback', words: '시작할 때 품질을 높여' }], handled = [{ input: 'feedback', items: ['INT-90'] }];

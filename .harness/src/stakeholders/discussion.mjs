@@ -117,8 +117,10 @@ export function startDiscussion(previous, { request, ideas, intent, topics_left_
     if (!sameItems(previous.intent, intent)) throw new Error('The intent differs from the one the roles discussed. Pass --restart true only when the user changed it; the discussion then starts again.');
     return previous;
   }
-  return { version: LEDGER_VERSION, request, ideas: ideas.map((item, index) => ({ ...item, id: `IDEA-${String(index + 1).padStart(2, '0')}` })), topics_left_out, ...(sources ? { sources } : {}), ...(confirmed ? { confirmed } : {}), intent, ...EMPTY(), carried: carry(previous) };
+  return { version: LEDGER_VERSION, request, ideas: ideas.map((item, index) => ({ ...item, id: `IDEA-${String(index + 1).padStart(2, '0')}` })), topics_left_out, ...(sources ? { sources } : {}), ...(confirmed ? { confirmed } : {}), intent, ...EMPTY(), carried: carry(previous), checked: checkedIntent(previous) };
 }
+// Intent items an earlier check found kept by the decisions it saw, with their wording then.
+const checkedIntent = (ledger) => ({ ...(ledger?.checked ?? {}), ...Object.fromEntries(list(ledger?.checks).filter((check) => !differs(check)).map((check) => [check.intent_id, list(ledger.intent?.items).find((item) => item.id === check.intent_id)?.text])) });
 const EMPTY = () => ({ proposals: {}, extras: [], issues: [], not_discussed: [], replies: [], absent: [], failures: {}, checks: [], opinions: {}, final_round: false, seen: [] });
 
 // The user's answer to the intent question: items they corrected or filled in, and the answered question that confirms the whole.
@@ -180,7 +182,7 @@ export function confirmIntent(ledger, { source, changes = [], handled = [], idea
   ];
   const problems = [...validateIntent(intent), ...validateIdeas(parts).map((item) => `${item} (run start --restart true with the ideas first)`)];
   if (problems.length) throw new Error(problems.join('; '));
-  return { ...ledger, ...(restart ? { ...EMPTY(), seen: list(ledger.seen), carried: carry(ledger) } : {}), ideas: parts, intent, ...(waiting ? { confirmed: confirmedBefore(ledger) } : { confirmed: { by: source, items } }) };
+  return { ...ledger, ...(restart ? { ...EMPTY(), seen: list(ledger.seen), carried: carry(ledger), checked: checkedIntent(ledger) } : {}), ideas: parts, intent, ...(waiting ? { confirmed: confirmedBefore(ledger) } : { confirmed: { by: source, items } }) };
 }
 
 export const intentConfirmed = (ledger) => Boolean(optional(ledger?.intent?.confirmed_by));
@@ -581,6 +583,15 @@ export function recordCheck(ledger, raw) {
   }
   for (const id of ids) if (checks.filter((item) => item.intent_id === id).length !== 1) problems.push(`${id}: exactly one check is required`);
   if (problems.length) return { status: 'retry', problems };
+  // The user made these decisions knowing this item, and an earlier check compared the same two: a checker who reads them otherwise now is no new question.
+  const carried = new Map(carriedDecisions(ledger).map((issue) => [issue.issue_id, issue]));
+  for (const check of checks) {
+    const text = ledger.intent.items.find((item) => item.id === check.intent_id).text;
+    if (check.result === 'conflict' && check.by.length && check.by.every((id) => carried.has(id)) && ledger.checked?.[check.intent_id] === text) {
+      const { decision } = carried.get(check.by.at(-1));
+      check.accepted_by = list(decision.details).at(-1)?.source ?? decision.source;
+    }
+  }
   ledger.checks = checks;
   return { status: 'recorded', open: checks.filter(differs) };
 }
@@ -603,9 +614,12 @@ function decisionSection(ledger) {
   const shown = [...carriedDecisions(ledger), ...ledger.issues];
   if (!shown.length) return '없음 — 토의할 쟁점이 없다.';
   return shown.map((issue) => {
+    const chosen = issue.decision?.option_id;
+    // A decided issue keeps what was decided; the options not taken are named, not explained again.
+    const rejected = issue.options.filter((o) => o.option_id !== chosen && !(o.amended_by && chosen)).map((o) => `${o.option_id} ${o.label}`);
     const rows = issue.options.map((o) => `| ${[o.option_id, `${o.keeps ? '지금 그대로: ' : ''}${o.statement}${o.amended_by ? ` (${roleName(o.amended_by)}의 수정안)` : ''}`, o.gain, o.cost, o.risk].map(cell).join(' | ')} |`);
     return [`### ${issue.issue_id} ${issue.name}`, '', `**결정**: ${decisionText(issue)}`, '', `- 물은 것: ${issue.question}`, `- 의견: ${issue.by ?? opinionLine(ledger, issue)}`, `- 관련 의도: ${issue.intent_ids.join(', ')}`,
-      ...(issue.changes ? [`- 바꿀 수 있는 기존 결정: ${issue.changes.join(', ')}`] : []), ...(issue.decision ? [`- 출처: ${[issue.decision.source, ...list(issue.decision.details).map((entry) => entry.source)].join(', ')}`] : []), '', '| 선택지 | 제안 | 얻는 것 | 비용 | 위험 |', '|---|---|---|---|---|', ...rows].join('\n');
+      ...(issue.changes ? [`- 바꿀 수 있는 기존 결정: ${issue.changes.join(', ')}`] : []), ...(issue.decision ? [`- 출처: ${[issue.decision.source, ...list(issue.decision.details).map((entry) => entry.source)].join(', ')}`] : []), ...(issue.decision ? (rejected.length ? [`- 고르지 않은 안: ${rejected.join(' / ')}`] : []) : ['', '| 선택지 | 제안 | 얻는 것 | 비용 | 위험 |', '|---|---|---|---|---|', ...rows])].join('\n');
   }).join('\n\n');
 }
 
@@ -613,10 +627,12 @@ function positionSection(ledger) {
   return ROLE_IDS.map((id) => {
     const replies = ledger.replies.filter((r) => r.persona_id === id).sort((a, b) => b.round - a.round);
     const lines = [`### ${roleName(id)}`, '', `**최종 입장**: ${replies[0]?.summary ?? (ledger.issues.length ? '불참 — 두 번 연속 형식에 맞는 답을 내지 못했다.' : '쟁점으로 다툰 의견이 없다.')}`, ''];
+    const outside = [];
     if (replies.length) lines.push(`- 거부 사용: ${rejectionsUsed(ledger, id).length}/${LIMITS.rejections}회`);
     for (const issue of ledger.issues) {
       const p = finalPosition(ledger, id, issue.issue_id);
       if (!p) { lines.push(`- ${issue.issue_id} ${issue.name}: 불참`); continue; }
+      if (p.stance === 'none') { outside.push(issue.issue_id); continue; }
       lines.push(`- ${issue.issue_id} ${issue.name}: **${stanceLine(p)}** — ${p.reason}`);
       if (p.amended_statement) lines.push(`  - 수정안: ${p.amended_statement}`);
       if (p.harm) lines.push(`  - 예상 피해: ${p.harm}`);
@@ -624,8 +640,9 @@ function positionSection(ledger) {
       if (p.mandatory) lines.push(`  - 필수 표준: [${p.mandatory.name} ${p.mandatory.clause}](${p.mandatory.url})`);
       if (p.gain) lines.push(`  - 얻는 것: ${p.gain}`);
       if (p.concession) lines.push(`  - 양보하는 것: ${p.concession}`);
-      if (p.stance !== 'none') lines.push(`  - 사용자 결정: ${decisionText(issue)}`);
+      lines.push(`  - 사용자 결정: ${issue.decision ? issue.decision.option_id ?? '사용자가 직접 정함' : '대기'}`);
     }
+    if (outside.length) lines.push(`- 이 역할과 관계없는 쟁점: ${outside.join(', ')}`);
     const standards = list(ledger.proposals[id]).filter((item) => item.standard);
     if (standards.length) lines.push('', '**제시한 표준**', '', ...standards.map((item) => `- [${item.standard.name}](${item.standard.url})${item.standard.level ? `, 적용 강도 ${item.standard.level}` : ''}: ${item.statement}`));
     return lines.join('\n');
@@ -654,7 +671,10 @@ function ideaTable(ledger) {
   if (!list(ledger.ideas).length) return '';
   const lines = (items) => (items.length ? items.join('<br>').replace(/\|/g, '\\|') : '없음');
   const where = (id) => [...ledger.issues.filter((issue) => list(issue.ideas).includes(id)).map((issue) => issue.issue_id), ...list(ledger.concerns_settled).filter((item) => item.concern.endsWith(`:${id}`)).map((item) => `이미 결정: ${item.settled_by} — ${item.why}`)];
-  const rows = ledger.ideas.map((item) => `| ${item.id} ${cell(item.name)}${item.offered ? ' (자료의 제안)' : ''} | ${lines(item.settled.map((rule) => `${rule.rule} ${squash(rule.text)}`))} | ${lines(opinionsOn(ledger, item.id).map((view) => `${roleName(view.role)}: **${OPINIONS[view.stance]}** — ${view.opinion}`))} | ${lines(where(item.id))} |`);
+  const carried = new Set(carriedDecisions(ledger).map((issue) => issue.issue_id));
+  const rules = (item) => list(item.settled).filter((rule) => !carried.has(rule.rule));
+  const earlier = (item) => list(item.settled).filter((rule) => carried.has(rule.rule)).map((rule) => rule.rule);
+  const rows = ledger.ideas.map((item) => `| ${item.id} ${cell(item.name)}${item.offered ? ' (자료의 제안)' : ''} | ${lines(rules(item).map((rule) => `${rule.rule} ${squash(rule.text)}`))} | ${lines(opinionsOn(ledger, item.id).map((view) => `${roleName(view.role)}: **${OPINIONS[view.stance]}** — ${view.opinion}`).concat(!opinionsOn(ledger, item.id).length && (item.discussed || earlier(item).length) ? ['앞선 토의에서 다룸'] : []))} | ${lines([...where(item.id), ...earlier(item)])} |`);
   const left = list(ledger.topics_left_out).map((item) => `- ${item.topic}${item.source ? ` (${item.source})` : ''} — ${item.why}`);
   return `\n\n### 아이디어별 의견\n\n| 아이디어 | 지금 있는 규칙 | 역할의 의견 | 결정하는 곳 |\n|---|---|---|---|\n${rows.join('\n')}\n\n### 첨부 자료에서 토의하지 않은 주제\n\n${left.join('\n') || '없음'}`;
 }
@@ -664,11 +684,32 @@ export function renderSections(ledger) {
   return SECTIONS.map((name) => `## ${name}\n\n${body[name](ledger)}`).join('\n\n');
 }
 
+const STATE_LINE = /^(- 상태:[ \t]*).*$/m;
+const settledLedger = (ledger) => intentConfirmed(ledger) && !openRounds(ledger).length && ledger.issues.every((issue) => issue.decision) && ledger.checks.length > 0 && !ledger.checks.some(differs);
+
+// A document of the earlier format has numbered sections of its own. What the user settled there stays (requested features, open facts, adopted
+// rules); its participants, dropped candidates, conflicts and notes describe a discussion that this one replaced.
+function requestSection(parts, ledger) {
+  const text = parts.join('');
+  const tables = text.split(/\n(?!\|)/).map((block) => block.trim()).filter((block) => block.startsWith('|')).map((block) => block.split('\n'));
+  const table = (...columns) => tables.find((rows) => columns.every((column) => rows[0].split('|').some((entry) => entry.trim() === column)));
+  const adopted = table('CAND', '내용', '결정');
+  const at = adopted ? adopted[0].split('|').findIndex((entry) => entry.trim() === '결정') : -1;
+  const rules = adopted ? adopted.filter((row, index) => index < 2 || /^채택/.test((row.match(/(?:\\\||[^|])*(?:\||$)/g)?.[at] ?? '').replace(/\|$/, '').trim())) : [];
+  const verdict = text.match(/^- (?:판정|사유|근거):.*$/gm) ?? [];
+  const scenario = settledLedger(ledger) && !/\|\s*미정\s*\|/.test(text) ? null : text.match(/^\s*[-*]\s*추천 조합 시나리오\s*:.*$/m)?.[0]; // it belongs to questions still open
+  const section = (title, rows) => (rows?.length > 2 ? [`### ${title}`, '', ...rows, ''] : []);
+  return ['## 요청과 범위', '', ...(text.match(/^>.*$/gm) ?? String(ledger.request).trim().split('\n').map((line) => `> ${line}`)), '', ...verdict, '', '### 참여자', '', '| ID | 구분 | 역할 | 실행 | 선택 근거 |', '|---|---|---|---|---|',
+    '| REQUESTER | 요청자 | 요청자 | 최종 결정 | 모든 결정을 내린다 |', ...ROLE_IDS.map((id) => `| ${id} | 토의 역할 | ${roleName(id)} | 실행 | 고정 역할 |`), '',
+    ...section('요청 기능', table('요청 기능', '요청 문구')), ...section('미확정 사실', table('ID', '사실', '처리')), ...section('앞서 채택한 규칙', rules), ...(scenario ? [scenario.trim()] : [])].join('\n').trim();
+}
+
 // Replaces the sections this file owns and leaves the rest of the document as it is.
 export function writeSections(document, ledger) {
   const kept = String(document ?? '').split(/^(?=## )/m).filter((part) => !SECTIONS.some((name) => part.split('\n', 1)[0].trim() === `## ${name}`));
   const head = kept.length && !kept[0].startsWith('## ') ? kept.shift() : '# Stakeholder 토의 결과\n\n';
-  return `${head.trimEnd()}\n\n${renderSections(ledger)}\n\n${kept.join('').trim()}`.trimEnd() + '\n';
+  const own = kept.some((part) => /^## \d+\. /.test(part)) ? requestSection(kept, ledger) : kept.join('').trim();
+  return `${head.trimEnd().replace(STATE_LINE, `$1${settledLedger(ledger) ? '확정' : '결정 대기'}`)}\n\n${renderSections(ledger)}\n\n${own}`.trimEnd() + '\n';
 }
 
 export const hasSections = (text) => SECTIONS.every((name) => new RegExp(`^## ${name}[ \\t]*$`, 'm').test(String(text ?? '')));
