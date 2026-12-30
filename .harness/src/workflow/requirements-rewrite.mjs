@@ -1,6 +1,6 @@
 // A document of the former layout is not edited: a new one is written from the discussion result. What the user decided before is handed
 // over as a list, so that it is neither asked again nor lost: every decided id that is gone names the entry that now carries it, and the
-// reviewer gets each beside the ids that hold it now. What only an agent settled stays behind.
+// reviewer gets each beside the ids that hold it now. What only an agent settled is listed apart: it may go, but it is not asked again.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { sessionOutputPath } from './session-output.mjs';
 import { requirementItems } from './requirements-id-diff.mjs';
@@ -39,6 +39,16 @@ export function rewriteReport({ before, after, map = {}, decided = () => true })
   return report;
 }
 
+// The former rules whose long sentence stands in the new document word for word. A few may be right as they were; when at least half are,
+// the document was converted, not written. Returns the ids then, else none.
+const LONG_RULE = 60, COPIED_SHARE = 0.5;
+export function copiedRules(before, after) {
+  const plain = (value) => value.replace(/[\s\p{P}]+/gu, ''), text = plain(withoutRuleLinks(String(after)));
+  const long = Object.entries(rules(before)).filter(([id, value]) => !id.startsWith('AC-') && plain(sentence(value)).length > LONG_RULE);
+  const copied = long.filter(([, value]) => text.includes(plain(sentence(value)))).map(([id]) => id);
+  return copied.length && copied.length >= long.length * COPIED_SHARE ? copied : [];
+}
+
 // ---- what is handed over ----------------------------------------------------------------------------------------------------------
 export const formerDecisionsPath = (root, executionId) => sessionOutputPath(root, `runtime/executions/${executionId}/former-decisions.md`, { create: false });
 // The user's words of the former document: the request, the decided rules by activity, and the exclusions and additions they answered.
@@ -67,13 +77,10 @@ export function formerDecisions(text, decided) {
     if (id) listed.push(id);
     out.push(id ? `- ${id} ${sentence(items[id])}` : line);
   }
-  // A decision may lean on a rule only an agent settled: its text is needed to understand the decision, but it is no decision.
-  const cited = [], known = new Set(listed);
-  for (const queue = [...listed]; queue.length;) for (const id of items[queue.shift()]?.match(/\b(?:INV|EX)-\d+\b/g) ?? []) {
-    if (known.has(id) || !items[id]) continue;
-    known.add(id); cited.push(id); queue.push(id);
-  }
-  if (cited.length) out.push('', '## 위 결정이 가리키는 규칙 (사용자가 정하지 않음, 뜻을 이해하는 데만 쓴다)', '', ...cited.sort().map((id) => `- ${id} ${sentence(items[id])}`));
+  // What an agent settled is no decision of the user, but it was approved with the document and decisions lean on it: asking it again
+  // would only repeat work.
+  const known = new Set(listed), rest = Object.keys(items).filter((id) => /^(?:INV|EX)-\d+$/.test(id) && !known.has(id)).sort();
+  if (rest.length) out.push('', '## 이전 문서에서 에이전트가 정한 규칙 (필요한 것만 담고, 다시 묻지 않는다)', '', ...rest.map((id) => `- ${id} ${sentence(items[id])}`));
   return `${out.join('\n')}\n`;
 }
 

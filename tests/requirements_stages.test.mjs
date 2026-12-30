@@ -235,5 +235,5 @@ test('a user revision of a completed requirements execution carries no old draft
   assert.match(input, /stageId === 'requirements' && !committedRequirements && previousInput/);
   const guide = await read('.harness/internal-skills/requirements/GUIDE.md');
   assert.match(guide, /사용자 수정은 재개가 아니다/);
-  assert.match(guide, /Only on resume[^\n]*previous_document_draft_root/);
+  assert.match(guide, /[Oo]nly on resume[^\n]*previous_document_draft_root/);
 });

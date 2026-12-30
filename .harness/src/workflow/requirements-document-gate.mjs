@@ -13,7 +13,7 @@ import { REQUIREMENTS_STAGES, WORKTREE_STAGE, isCurrentStage, canonicalStageId, 
 import { specArtifactPath } from './worktrees.mjs';
 import { REQUIREMENTS_RENDER_COMMAND, bizHandEdits, bizMarkdownMismatch, renderRequirementsMarkdown } from './requirements-json.mjs';
 import { isReaderLayout, layoutProblems, withoutRuleLinks, withRuleLinks } from './requirements-layout.mjs';
-import { isFormerLayout, keepRewrite, readRewriteMap, rewriteReport, settleRewrite } from './requirements-rewrite.mjs';
+import { copiedRules, isFormerLayout, keepRewrite, readRewriteMap, rewriteReport, settleRewrite } from './requirements-rewrite.mjs';
 import { bareItems, bareRequirements, convertContextMap, CONTEXT_MAP, subdomainRows, workspaceStrategyErrors } from './strategic-map.mjs';
 import { settleUserSources } from './stage-answers.mjs';
 import { RERUN_FEEDBACK } from './answer-text.mjs';
@@ -1088,10 +1088,10 @@ async function settledDecisionErrors({ root, executionId, planSetId, requirement
   const committed = committedRequirements(root, planSetId);
   if (committed === null) return [];
   // A new document words every rule anew: what must hold is that each decision is still there, and the reviewer compares the meaning.
-  if (isFormerLayout(committed) && isReaderLayout(requirements)) return requirementsRewrite({ root, executionId, planSetId, requirements }).lost.map(({ id, why }) => ({
+  if (isFormerLayout(committed) && isReaderLayout(requirements)) return [...copiedErrors(committed, requirements), ...requirementsRewrite({ root, executionId, planSetId, requirements }).lost.map(({ id, why }) => ({
     code: 'REWRITE_RULE_LOST', id, owner_stage: WORKTREE_STAGE.REQUIREMENTS,
     message: `${id} ${why}. Name the entries that carry its content in rewrite-map.json of this execution ({"${id}": ["INV-01"]}), or write the content into one.`,
-  }));
+  }))];
   const { chainIds, revision } = await stageExecutionIds(root, executionId);
   if (revision) return [];
   const answers = await chainAnswers(root, chainIds);
@@ -1104,6 +1104,11 @@ async function settledDecisionErrors({ root, executionId, planSetId, requirement
   }));
 }
 
+function copiedErrors(committed, requirements) {
+  const copied = copiedRules(committed, requirements);
+  return copied.length ? [{ code: 'REWRITE_COPIED', owner_stage: WORKTREE_STAGE.REQUIREMENTS,
+    message: `requirements.md repeats ${copied.length} rules of the former document word for word (${copied.slice(0, 8).join(', ')}${copied.length > 8 ? ', …' : ''}). Do not convert the former document. Write the rules anew as GUIDE step 5 says: the discussion result first, then the user's earlier decisions, one entry per matter.` }] : [];
+}
 // A rule the user corrected stays theirs although an agent wrote part of it.
 export function decidedByUser(text) {
   const blocks = bizBlocks(outsideFences(text));

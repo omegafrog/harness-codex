@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { formerDecisions, formerRequest, isFormerLayout, overlaps, rewriteReport, wordy } from '../.harness/src/workflow/requirements-rewrite.mjs';
+import { copiedRules, formerDecisions, formerRequest, isFormerLayout, overlaps, rewriteReport, wordy } from '../.harness/src/workflow/requirements-rewrite.mjs';
 import { layoutProblems, withoutRuleLinks, withRuleLinks } from '../.harness/src/workflow/requirements-layout.mjs';
 import { checkRequirementsDocument } from '../.harness/src/workflow/requirements-document-gate.mjs';
 import { requirementsSkeleton } from '../.harness/src/workflow/strategic-map.mjs';
@@ -85,9 +85,8 @@ test('the worker gets the decisions and the request of the former document, not 
   const list = formerDecisions(text, (id) => id !== 'INV-02');
   assert.match(list, /## BIZ-01 정산 마감 \(SD-01\)\n\n- EX-01 원장을 읽지 못하면 마감하지 않고 담당자에게 3회까지 다시 알린다\n- EX-02 /);
   assert.match(list, /## 6\.1 범위·비목표\n\n\| NG-01 \| 제외 \| 환율 \|/);
-  const leaning = formerDecisions(text.replace('원장 읽기가 중단되면', '원장 읽기가 중단되면 INV-02에 따라'), (id) => id !== 'INV-02');
-  assert.match(leaning, /## 위 결정이 가리키는 규칙[^\n]*\n\n- INV-02 취소된 거래는 합계에 넣지 않는다\n$/);
-  assert.doesNotMatch(list, /INV-02|AC-0|E2E|BIZ-01[^\n]*\n\n\n/);
+  assert.match(list, /## 이전 문서에서 에이전트가 정한 규칙[^\n]*\n\n- INV-02 취소된 거래는 합계에 넣지 않는다\n$/);
+  assert.doesNotMatch(list, /AC-0|E2E|BIZ-01[^\n]*\n\n\n/);
 });
 
 test('entries that look alike are hinted at', () => {
@@ -121,4 +120,13 @@ test('a confirmed goal stands on top with its figure, and its rule names it as t
   assert.deepEqual(goals(cited), []);
   assert.deepEqual(goals(NOW), ['INT-01']);
   assert.deepEqual(goals(cited.replace('오류율 1% 미만', '오류율을 낮춤')), ['INT-01']);
+});
+
+test('a document converted from the former sentences is refused, one written anew is not', () => {
+  const long = (n) => `정산 담당자가 ${n}번 원장을 읽는 동안 취소 요청이 들어오면 그 거래는 이번 달 합계에서 빼고 다음 달 합계에도 넣지 않으며 담당자에게 뺀 이유를 화면에 알린다`;
+  const former = `## 2. 업무\n\n### BIZ-01 정산 (SD-01)\n\n- 업무 규칙:\n${[1, 2, 3].map((n) => `  - INV-0${n} [SC-01] ${long(n)}`).join('\n')}\n  - INV-04 [SC-01] 마감은 월 1회만 한다\n`;
+  const now = (...bodies) => `## 2. 업무\n\n### BIZ-01 정산 (SD-01)\n\n#### 핵심 규칙\n\n${bodies.map((body, i) => `##### INV-0${i + 1} 이름\n${body}\n`).join('\n')}`;
+  assert.deepEqual(copiedRules(former, now(long(1), long(2), long(3), '마감은 월 1회만 한다')), ['INV-01', 'INV-02', 'INV-03']);
+  assert.deepEqual(copiedRules(former, now(long(1), '원장 읽는 중 취소 → 합계 제외', '뺀 이유를 화면에 표시', '마감은 월 1회만 한다')), [], 'one kept sentence is no conversion');
+  assert.deepEqual(copiedRules(former, ''), []);
 });

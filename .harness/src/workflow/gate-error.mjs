@@ -23,6 +23,7 @@ export const GATE_ERROR_CODES = Object.freeze({
   DECISION_NOT_REFLECTED: Object.freeze({ document: REQ }),
   GOAL_NOT_REFLECTED: Object.freeze({ document: REQ }),
   REWRITE_RULE_LOST: Object.freeze({ document: REQ }),
+  REWRITE_COPIED: Object.freeze({ document: REQ }),
   DOCUMENT_MISSING: Object.freeze({ document: null }),
   // question-convergence
   QUESTION_ALREADY_ANSWERED: Object.freeze({ document: null }),

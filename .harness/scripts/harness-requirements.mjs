@@ -7,13 +7,13 @@
 // draft creates the execution's requirements draft from the previous draft or the canonical files (never overwrites).
 // verify renders that draft, writes the gap review rows and runs the requirements-fix and bounded-context checks in one call.
 // --final also runs the requirements gates that receive/finish run (without keeping their records) and says whether they pass.
-import { withoutRuleLinks } from '../src/workflow/requirements-layout.mjs';
+import { isReaderLayout, withoutRuleLinks } from '../src/workflow/requirements-layout.mjs';
 import { migrateRequirementsJson, renderRequirementsMarkdown, requirementsJsonPath } from '../src/workflow/requirements-json.mjs';
 
 import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { joinRequirements, REQUIREMENTS_REVIEW_DOCUMENT, requirementsReviewPath } from '../src/workflow/requirements-review.mjs';
-import { formerDecisions, formerDecisionsPath, formerRequest, isFormerLayout, overlaps, rewriteMapPath, wordy } from '../src/workflow/requirements-rewrite.mjs';
+import { committedRequirements, joinRequirements, REQUIREMENTS_REVIEW_DOCUMENT, requirementsReviewPath } from '../src/workflow/requirements-review.mjs';
+import { copiedRules, formerDecisions, formerDecisionsPath, formerRequest, isFormerLayout, overlaps, rewriteMapPath, wordy } from '../src/workflow/requirements-rewrite.mjs';
 import { requirementsSkeleton } from '../src/workflow/strategic-map.mjs';
 import * as documentGate from '../src/workflow/requirements-document-gate.mjs';
 import { evaluateStakeholderAnalysisGate } from '../src/workflow/stakeholder-analysis-gate.mjs';
@@ -59,14 +59,22 @@ function createDraft(root, input, executionId) {
   if (!planSetId) throw new Error(`Execution ${executionId} has no plan set id`);
   const draftRoot = input.context?.document_draft_root ?? documentDraftRoot(root, executionId);
   const markdown = `docs/specs/${planSetId}/requirements.md`, json = requirementsJsonPath(planSetId);
-  // A resumed execution continues from the prior draft, never from the older canonical file.
-  const sources = [input.context?.previous_document_draft_root, root].filter(Boolean);
+  const read = (base, path) => (base && existsSync(join(base, path)) ? readFileSync(join(base, path), 'utf8') : null);
   const created = [];
-  // A document of the former layout is no draft: the new one starts empty, with what the user decided beside it.
-  const latest = sources.map((base) => join(base, markdown)).find((file) => existsSync(file));
-  const former = latest && isFormerLayout(readFileSync(latest, 'utf8')) ? joinRequirements(readFileSync(latest, 'utf8'), existsSync(join(dirname(latest), REQUIREMENTS_REVIEW_DOCUMENT)) ? readFileSync(join(dirname(latest), REQUIREMENTS_REVIEW_DOCUMENT), 'utf8') : null) : null;
+  // The document to replace is the committed one: a run that waits leaves its draft in the workspace. While that one is of the former
+  // layout, every run gets what the user decided, and a prior draft that is empty or holds the former sentences is not continued.
+  const published = committedRequirements(root, planSetId) ?? read(root, markdown);
+  const former = isFormerLayout(published) ? published : null;
+  const prior = input.context?.previous_document_draft_root, priorText = read(prior, markdown);
+  const continued = former === null || isReaderLayout(priorText ?? '') && !copiedRules(former, priorText).length;
+  // A resumed execution continues from the prior draft, never from the older canonical file.
+  const sources = [continued ? prior : null, former === null ? root : null].filter(Boolean);
   if (former !== null) writeFileSync(formerDecisionsPath(root, executionId), formerDecisions(former, decidedByUser(former)));
-  for (const path of former === null ? [markdown, json, requirementsReviewPath(planSetId)] : []) {
+  if (former !== null && continued) {
+    const map = join(prior, '../../rewrite-map.json');
+    if (existsSync(map) && !existsSync(rewriteMapPath(root, executionId))) copyFileSync(map, rewriteMapPath(root, executionId));
+  }
+  for (const path of [markdown, json, requirementsReviewPath(planSetId)]) {
     const target = join(draftRoot, path);
     const source = sources.map((base) => join(base, path)).find((file) => existsSync(file));
     if (existsSync(target) || !source) continue;
@@ -84,7 +92,7 @@ function createDraft(root, input, executionId) {
     created.push(markdown);
   }
   if (migrateRequirementsJson(draftRoot, planSetId)) created.push(json);
-  return { planSetId, root: draftRoot, created, paths: { ...(former !== null ? { former_decisions: formerDecisionsPath(root, executionId), rewrite_map: rewriteMapPath(root, executionId) } : {}), requirements_md: join(draftRoot, markdown), requirements_json: existsSync(join(draftRoot, json)) ? join(draftRoot, json) : null } };
+  return { planSetId, root: draftRoot, created, paths: { ...(former !== null ? { start: continued ? 'continued' : 'new', former_decisions: formerDecisionsPath(root, executionId), rewrite_map: rewriteMapPath(root, executionId) } : {}), requirements_md: join(draftRoot, markdown), requirements_json: existsSync(join(draftRoot, json)) ? join(draftRoot, json) : null } };
 }
 
 // The gates record accepted gap reviews and format notes; a check before submission must leave both as they were.
