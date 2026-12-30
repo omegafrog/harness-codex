@@ -940,11 +940,12 @@ async function gapReviewEvidenceRun({ root, executionId, requirements, planSetId
   if (!Array.isArray(latestGaps)) return error(`The last ${GAP_REVIEWER} answer is not the JSON object {"rows":[...],"gaps":[...],"missing_inputs":[...]} its GUIDE defines, so its findings cannot be matched to the document. Run the review again.`);
   const missingOf = (item) => item?.missing_inputs ?? item?.missing_resources;
   if (!Array.isArray(review.rows) || !Array.isArray(missingOf(review))) return error(`The last ${GAP_REVIEWER} answer has no "rows" and "missing_inputs" (output of an older GUIDE), so the 6.5 rows were never judged. Run the review again.`);
-  const lostErrors = [];
+  const lostErrors = [], settledBefore = completedUnder({ root, planSetId });
   // What the user decided or confirmed in the discussion and the document says differently, or not at all.
   for (const item of Array.isArray(review.lost) ? review.lost : []) {
     const quote = plain(item?.quote);
     if (quote && /^(?:INV|EX)-\d+$/.test(clean(item?.id)) && plain(requirements).includes(quote)) lostErrors.push(...error(`The ${GAP_REVIEWER} found that the new document lost part of ${clean(item.id)} in "${quote}": ${plain(item?.what)}. Put it back into that entry; do not ask the user.`));
+    else if (quote && settledBefore?.includes(quote)) continue;
     else if (quote ? plain(requirements).includes(quote) : !requirements.includes(clean(item?.id))) lostErrors.push(...error(`The ${GAP_REVIEWER} found that ${clean(item?.id)} of stakeholder-analysis.md is ${quote ? `not what "${quote}" says` : 'missing'}: ${plain(item?.what)}. Rewrite the requirements to the user's decision and cite ${clean(item?.id)}; do not ask the user again.`));
   }
   const lines = outsideFences(requirements);
@@ -1126,6 +1127,22 @@ function copiedErrors(committed, requirements) {
 export function decidedByUser(text) {
   const blocks = bizBlocks(outsideFences(text));
   return (id) => blocks.some((block) => USER_SOURCE.test(sourceOf(block, id)));
+}
+// The text of the last completed run when it was completed under the very decisions of now: a sentence it holds was settled with them and
+// does not become a breach because a later run rewrites the lines around it.
+function completedUnder({ root, planSetId }) {
+  const committed = planSetId ? committedRequirements(root, planSetId) : null;
+  if (committed === null) return null;
+  const git = (...args) => spawnSync('git', args, { cwd: root, encoding: 'utf8', timeout: 15000 });
+  const at = git('log', '-1', '--format=%H', '--', `docs/specs/${planSetId}/requirements.md`).stdout?.trim(), analysis = `docs/specs/${planSetId}/stakeholder-analysis.md`;
+  return at && existsSync(join(root, analysis)) && git('cat-file', '-e', `${at}:${analysis}`).status === 0 && git('diff', '--quiet', at, '--', analysis).status === 0 ? plain(committed) : null;
+}
+// The rules of the last completed run that are still here, and those of the user that read differently now, for the reviewer to compare.
+export function standingRules({ root, planSetId, requirements }) {
+  const committed = committedRequirements(root, planSetId);
+  if (committed === null) return { ids: [], reworded: [] };
+  const now = ruleTexts(requirements), decided = decidedByUser(committed);
+  return { ids: [...ruleTexts(committed).keys()].filter((id) => now.has(id)), reworded: changedRules(committed, requirements).filter(({ id, after }) => after !== null && decided(id)).map(({ id, before }) => ({ id, before, now: [id] })) };
 }
 // The document the new one is written from: the committed one of the former layout, or the one before it while the committed new one is
 // itself not in the template's form and has to be written again.

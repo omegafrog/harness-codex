@@ -22,17 +22,19 @@ export function workerCancelErrors(value) {
 }
 
 // A requirements worker that read everything and returns failed without one activity in its draft gave up on the size of the work. It has
-// the whole context, so it goes on; a new run would read it all again. Refused twice at most: a broken tool must stay reportable.
+// the whole context, so it goes on; a new run would read it all again. The same holds for one that wrote the document and stops at a finding. Refused twice at most: a broken tool must stay reportable.
 const UNSTARTED_LIMIT = 2;
 export function unstartedErrors(value, { stageId, directory, draftRoot }) {
   const failed = [value, value?.result].some((item) => item && typeof item === 'object' && item.status === 'failed');
   if (!failed || stageId !== 'requirements' || !draftRoot) return null;
   const specs = join(draftRoot, 'docs/specs');
   const drafts = existsSync(specs) ? readdirSync(specs).map((name) => join(specs, name, 'requirements.md')).filter((file) => existsSync(file)) : [];
-  if (!drafts.length || drafts.some((file) => /^###[ \t]+BIZ-\d+/m.test(readFileSync(file, 'utf8')))) return null;
+  if (!drafts.length) return null;
+  const written = drafts.some((file) => /^###[ \t]+BIZ-\d+/m.test(readFileSync(file, 'utf8')));
   const counter = join(directory, 'unstarted-returns'), count = existsSync(counter) ? Number(readFileSync(counter, 'utf8')) || 0 : 0;
   if (count >= UNSTARTED_LIMIT) return null;
   writeFileSync(counter, String(count + 1));
+  if (written) return [{ path: '$.result.status', rule: 'finding_is_no_failure', expected: 'The document is written, and a finding of a check or of the reviewer is work, no failure. Correct each finding. One that two decisions of the user cannot both hold is one question: return action_required / USER_DECISION_REQUIRED with it. A rule that stood before this run is no addition. Then run `verify --final` and submit. Return failed only when a tool or file is broken, and name it.', value: 'failed' }];
   return [{ path: '$.result.status', rule: 'nothing_written', expected: `The draft holds no activity yet, and the size of the work is no failure. You have read the inputs: write the first \`### BIZ-nn\` section into ${drafts[0]} now, check it with the \`form\` command, then write one activity per edit until all are there. Return failed only when a tool or file is broken, and name it.`, value: 'failed' }];
 }
 

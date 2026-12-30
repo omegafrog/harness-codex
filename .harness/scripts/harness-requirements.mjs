@@ -27,7 +27,7 @@ import { documentDraftRoot } from '../src/workflow/stage-documents.mjs';
 import { cliContext } from '../src/workflow/cli-context.mjs';
 import { sectionErrors } from './harness-check.mjs';
 
-const { gapReviewScope, gapReviewDefaults, gapReviewRows, gapReviewCovered, requirementsRewrite, decidedByUser, formerReference, uncheckedAnswers } = documentGate;
+const { gapReviewScope, gapReviewDefaults, gapReviewRows, gapReviewCovered, requirementsRewrite, decidedByUser, formerReference, uncheckedAnswers, standingRules } = documentGate;
 
 const [command, ...rest] = process.argv.slice(2);
 const option = (name) => { const index = rest.indexOf(`--${name}`); return index >= 0 ? rest[index + 1] : undefined; };
@@ -64,9 +64,11 @@ async function writeGapRows({ draft, out, executionId, root }) {
   const answers = executionId && root ? await uncheckedAnswers({ root, executionId }) : [];
   const slice = scoped && changed.length ? writeSlice({ root, draft, review, out, text: readFileSync(draft, 'utf8'), biz: changed, ids: open.changed_ids, answers }) : null;
   // A reviewer given only rows_path still learns which two files hold the document.
+  // What the last completed run already held is no addition of this one.
+  const standing = root ? standingRules({ root, planSetId: basename(dirname(resolve(draft))), requirements: text }) : null;
   const paths = { requirements_draft_path: resolve(draft), ...(existsSync(review) ? { requirements_review_path: resolve(review) } : {}) };
   mkdirSync(dirname(out), { recursive: true });
-  writeFileSync(out, `${JSON.stringify({ scope: scoped ? 'changed' : 'all', ...(slice ? { slice_path: slice } : paths), ...(scoped ? { changed_biz: changed, ...(open.changed_ids ? { changed_ids: open.changed_ids } : {}) } : {}), rows, ...(defaults.length ? { defaults } : {}), ...(rewritten.length ? { rewritten } : {}) }, null, 2)}\n`);
+  writeFileSync(out, `${JSON.stringify({ scope: scoped ? 'changed' : 'all', ...(slice ? { slice_path: slice } : paths), ...(scoped ? { changed_biz: changed, ...(open.changed_ids ? { changed_ids: open.changed_ids } : {}) } : {}), rows, ...(defaults.length ? { defaults } : {}), ...(rewritten.length ? { rewritten } : {}), ...(!former && standing?.ids.length ? { standing: standing.ids, ...(standing.reworded.length ? { rewritten: standing.reworded.filter(({ id }) => !touched || touched.has(id)) } : {}) } : {}) }, null, 2)}\n`);
   return { scope: scoped ? 'changed' : 'all', count: rows.length, out, ...paths, reviewer_needed: !(scoped && !changed.length), ...(slice ? { reviewer_prompt: ['mode: review', `workspace_root: ${root}`, `rows_path: ${out}`, `slice_path: ${slice}`, ...(answers.length ? ['check_answers: true'] : [])].join('\n') } : {}), ...(former ? { rewrite: { map: rewriteMapPath(root, executionId), lost: former.lost, figures_missing: former.figures, left_out: former.left_out } } : {}), overlaps: overlaps(text), form: [...formProblems(text), ...longLines(text)], wordy: wordy(text) };
 }
 
@@ -206,9 +208,9 @@ if (command === 'gap-rows') {
 if (command === 'form') {
   // One activity as soon as it is written, before the next one repeats its mistakes.
   const executionId = option('execution-id'), biz = option('biz'), root = resolve(option('root') ?? process.cwd());
-  if (!executionId) { console.error('Usage: node .harness/scripts/harness-requirements.mjs form --execution-id <id> [--biz BIZ-01] [--root <dir>]'); process.exit(2); }
+  if (!executionId) { console.error('Usage: node .harness/scripts/harness-requirements.mjs form --execution-id <id> [--biz BIZ-01,BIZ-02] [--root <dir>]'); process.exit(2); }
   const { input } = await findExecutionInput(root, executionId);
-  const text = readFileSync(createDraft(root, input, executionId).paths.requirements_md, 'utf8'), form = [...formProblems(text, { biz }), ...longLines(text, { biz })];
+  const text = readFileSync(createDraft(root, input, executionId).paths.requirements_md, 'utf8'), form = (biz ? biz.split(',') : [undefined]).flatMap((id) => [...formProblems(text, { biz: id }), ...longLines(text, { biz: id })]);
   console.log(JSON.stringify({ command, biz, form, layout: layoutProblems(text), wordy: wordy(text), next: form.length ? 'Correct these before writing the next activity.' : 'The form holds. Write the next activity the same way.' }));
   process.exit(0);
 }

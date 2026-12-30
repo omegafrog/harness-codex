@@ -127,7 +127,7 @@ const RESUME_MESSAGE = 'Your run stopped on a usage limit that has now reset. Co
 
 function spawnOf(launched) {
   return { kind: 'spawn', execution_id: launched.execution_id, stage_id: launched.stage_id, subagent_type: launched.agent_profile, model: launched.binding?.model ?? null, effort: launched.binding?.reasoning_effort ?? null, prompt: `harness-execution: ${launched.execution_id}`,
-    ...(launched.binding?.provider === 'codex' ? { task_name: codexTaskName(launched.stage_id, launched.execution_id), instruction: 'Call spawn_agent with task_name=task_name, agent_type=subagent_type, fork_turns=none, model, reasoning_effort=effort and message=prompt. Immediately run node .harness/scripts/harness.mjs next --bind-worker <returned-worker-path>. Send its assignment_path and receive_command to that same worker with followup_task, then wait with wait_agent timeout_ms 600000. If that worker was already spawned, bind it instead of spawning another. Never send this execution to an agent with another name: it belongs to an earlier execution. A fresh-context hook denial started nothing; retry spawn with fork_turns=none.' } : {}) };
+    ...(launched.binding?.provider === 'codex' ? { task_name: codexTaskName(launched.stage_id, launched.execution_id), instruction: 'First call spawn_agent with task_name=task_name, agent_type=subagent_type, fork_turns=none, model, reasoning_effort=effort and message=prompt. When it has returned, and before waiting, run node .harness/scripts/harness.mjs next --bind-worker /root/' + codexTaskName(launched.stage_id, launched.execution_id) + ' (the path spawn_agent returned). Send its assignment_path and receive_command to that same worker with followup_task, then wait with wait_agent timeout_ms 600000. If that worker was already spawned, bind it instead of spawning another. Never send this execution to an agent with another name: it belongs to an earlier execution. A fresh-context hook denial started nothing; retry spawn with fork_turns=none.' } : {}) };
 }
 
 function workerReturn(fields = {}) {
@@ -600,6 +600,8 @@ async function retryFailedResult(stageId, entry, explicitResume = false) {
   // worker to give the same one, so the retry gets the stage's work instead.
   const artifacts = stored?.result?.artifacts ?? stored?.artifacts;
   const nothingDone = producedNothing({ status: entry.status, artifacts, attempt, commit: stored?.result?.commit_sha ?? stored?.commit_sha });
+  // Written requirements are not written again by themselves: a new worker reads everything once more and meets the same finding.
+  if (!explicitResume && stageId === 'requirements' && !nothingDone) return { kind: 'recover', code: 'WORKER_FAILED', stage_id: stageId, execution_id: entry.execution_id, reason: detail, next: 'The document is written but not final, and Harness does not start it again by itself. Report the reason in Korean and end the turn. When the user asks to continue, run `node .harness/scripts/harness.mjs next --take-over`.' };
   const feedback = nothingDone ? NOTHING_DONE_FEEDBACK : `The previous execution failed: ${detail}. Inspect its recorded result and repair the cause before returning.${retryHint(stageId)}`;
   const resumed = launch(stageId, ['--feedback', feedback]);
   // A launch that turned into a design revalidation spawned another stage: it is not a retry of this one.
