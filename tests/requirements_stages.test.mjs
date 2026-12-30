@@ -70,7 +70,7 @@ test('the requirements.md template, the stage guides and the orchestrator agree 
   assert.match(guide, /upstream, downstream, each context's responsibility, the communication contract[^`]*`전달 방식`[^\n]*`판단 소유자`/);
   assert.match(guide, /Write `미정` with the reason when the evidence does not say/);
   assert.match(guide, /has no `판단 소유자` column gets the column added/);
-  for (const former of ['subdomain-candidates', 'ubiquitous-language', 'event-storming', 'subdomain-classification', 'requirements-fix', 'bounded-context']) {
+  for (const former of ['subdomain-candidates', 'ubiquitous-language', 'subdomain-classification', 'requirements-fix', 'bounded-context']) {
     const pointer = await read(`.harness/internal-skills/${former}/GUIDE.md`);
     assert.match(pointer, /^---\nmodel_tier: (implementation|high_performance|low_performance)\n---/, former);
     assert.match(pointer, /\]\(\.\.\/requirements\/GUIDE\.md\)/, former);

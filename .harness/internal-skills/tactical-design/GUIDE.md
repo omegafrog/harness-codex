@@ -13,7 +13,7 @@ The tactical design flow (ADR-016 D3b), after the user approves the requirements
 
 ## How this stage runs
 
-Run the sections below in order in one execution: `domain-model`, `aggregate-design`, `application-service`, `context-boundary`. Each section names the old stage whose work it does; read "this stage" in a section as that section and "the next stage" as the next section. Documents already written (also by an earlier execution of this stage) are input: continue from them, never start over.
+Run the sections below in order in one execution: `domain-model`, `aggregate-design`, `application-service`, `context-boundary`. When the project's requirements have activities with rule headings, [event storming](../event-storming/GUIDE.md) comes first; the assignment then holds its guide instead of this one until the user confirms the result. Each section names the old stage whose work it does; read "this stage" in a section as that section and "the next stage" as the next section. Documents already written (also by an earlier execution of this stage) are input: continue from them, never start over.
 
 After each section, run `node .harness/scripts/harness-check.mjs --section <section-id> --execution-id <execution_id>` with the execution ID in your assignment, and fix every `{code, why, fix}` it prints before going on. A finding whose `owner_stage` names an earlier section of this stage is yours to fix now; one naming `requirements-fix` or `bounded-context` is returned as `owner_stage: requirements`. The finish runs every section's checks again on the whole document.
 
@@ -25,7 +25,7 @@ After each section, run `node .harness/scripts/harness-check.mjs --section <sect
 
 `bounded-context`가 확정한 요구사항을 BC별 도메인 모델로 옮긴다. [공통 절차](../domain-model/references/deepening.md)에 따라 입력의 준비 상태를 확인한 뒤 [전술 설계 템플릿](../domain-model/references/template.md)의 모델 표를 채운다.
 
-1. 요청 원문, 확정된 `requirements.md`의 BIZ·INV·EX·AC, 업무별 `흐름`, `CONTEXT-MAP.md`의 서브도메인·컨텍스트와 업무별 소유 컨텍스트, 적용된 사용자 답변, `CONTEXT.md`, 기존 프로젝트 모델·연결된 ADR을 읽는다. 앞 단계가 확정한 BC 경계와 용어를 사용한다.
+1. 요청 원문, 확정된 `requirements.md`의 BIZ·INV·EX·AC, 업무별 `흐름`, `event-storming.md`가 있으면 그 사건·명령·정책(명령을 받아 사건을 만드는 모델을 찾는 재료), `CONTEXT-MAP.md`의 서브도메인·컨텍스트와 업무별 소유 컨텍스트, 적용된 사용자 답변, `CONTEXT.md`, 기존 프로젝트 모델·연결된 ADR을 읽는다. 앞 단계가 확정한 BC 경계와 용어를 사용한다.
 2. `context.workspace.source`에 추적된 소스가 있으면 현행 소유 모델, 상태, 강제 메서드, Repository, 트랜잭션을 확인한다. 조사 여부는 assignment의 `Code research:` 줄을 따른다. 그 줄이 없으면(첫 설계) [code-research](../code-research/GUIDE.md)를 읽기 전용 `code_researcher`에게 맡기고, 결과를 받은 뒤 모델을 정한다. 이름 한두 개의 확인은 맡기지 않고 직접 검색한다. 기존 소유자 확장을 먼저 판단하고 실제 코드와 승인 target을 구분한다. 조사 내역은 전술 설계 본문에 옮기지 않는다. 현행 코드 분석과 기존 코드 교체·이전·재배선 방법은 설계 문서에 쓰지 않고 구현 단계(tactical-code)로 넘긴다. 설계 판단에 필요한 기존 제약만 한 줄로 쓴다.
 3. 확정된 BC마다 SD 분류와 규칙에 필요한 깊이로 Entity, Value Object, 외부 시스템을 정의한다. 정체성과 생애주기, 식별 필요성을 확인해 종류를 정한다. Entity를 식별하는 개념, 규칙에 필요한 속성의 개념 이름과 업무 의미, 메서드의 입력 개념·결과 종류·효과를 기록한다. 필드와 매개변수의 타입은 적지 않는다(구현이 정한다). Value Object의 구성 속성과 제약 및 포함 위치를 기록한다. 외부 소유 업무에는 실제 공개 계약을 쓴다. 판단 과정이나 요구사항 인용을 별도 문단으로 반복하지 않는다.
    - 기존 Entity·Value Object 행은 Application Service의 `기존 진입점` 표([템플릿](../domain-model/references/template.md))와 같은 기존 코드 이름을 쓴다.

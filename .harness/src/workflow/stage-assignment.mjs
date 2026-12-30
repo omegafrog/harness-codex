@@ -10,6 +10,7 @@ import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { cliContext } from './cli-context.mjs';
 import { LEDGER_VERSION, carriedDecisions, decisionText, intentConfirmed, intentLines, openRounds } from '../stakeholders/discussion.mjs';
+import { EVENT_STORMING_GUIDE, decidedGaps } from '../stakeholders/event-storming-phase.mjs';
 import { stripSkillDeclaration } from './skill-declaration.mjs';
 import { headingRanges, idLocations, locationsText } from './id-locations.mjs';
 import { answerBrief, revisionBrief } from './requirements-brief.mjs';
@@ -177,7 +178,7 @@ function userRevisionBlock(text, skill) {
 
 // The design documents these stages edit are large; without their headings a worker spends many calls searching for sections.
 const INDEXED_DOCUMENTS = {
-  'tactical-design': (id) => [`docs/specs/${id}/requirements.md`, `docs/specs/${id}/tactical-design.md`, `docs/specs/${id}/domain-model.md`],
+  'tactical-design': (id) => [`docs/specs/${id}/requirements.md`, `docs/specs/${id}/event-storming.md`, `docs/specs/${id}/tactical-design.md`, `docs/specs/${id}/domain-model.md`],
   interface: (id) => ['technology', 'ui', 'api', 'data'].map((name) => `docs/implementation/${id}/${name}.md`),
 };
 // A Codex assignment has to be read whole, so its index is shorter.
@@ -288,6 +289,9 @@ function narrowChange(root, launched) {
   if (launched.stage_id !== 'requirements' || !existsSync(join(root, NARROW_GUIDE))) return null;
   try {
     const input = JSON.parse(readFileSync(launched.input_path, 'utf8')), { context = {} } = input;
+    // What event storming handed back is decided by the user already: the entries it names are all this run has to read.
+    const decided = context.reopen?.reason === 'dependency_gap' && context.reopen.blocked_stage === 'tactical-design' ? decidedGaps(root, context.plan_set_id || workspacePlanSetId(root)) : null;
+    if (decided && !launched.answers_path) return revisionBrief({ root, planSetId: context.plan_set_id || workspacePlanSetId(root), request: decided, draftRoot: context.previous_document_draft_root ?? null, decided: true });
     if (context.reopen || context.revalidation_mark || (input.input_refs || []).some((item) => item?.kind === 'dependency_gap_result')) return null;
     const planSetId = context.plan_set_id || workspacePlanSetId(root), answered = launched.answers_path && existsSync(launched.answers_path);
     if (context.user_revision) return answered ? null : revisionBrief({ root, planSetId, request: userRevisionRequest(root, input, launched), draftRoot: context.previous_document_draft_root ?? null });
@@ -295,10 +299,20 @@ function narrowChange(root, launched) {
   } catch { return null; }
 }
 
+// The first part of tactical design runs on its own short guide; nothing of the design itself is handed out before it is confirmed.
+function eventStorming(root, launched) {
+  if (launched.stage_id !== 'tactical-design') return false;
+  try { return JSON.parse(readFileSync(launched.input_path, 'utf8')).context?.event_storming === true; } catch { return false; }
+}
+
 export function buildAssignment(root, launched, { provider = 'claude-code', helpers = [], deciderCount = 0, reviewLine = '', deciderLine = '', researchLine = '' } = {}) {
   const codex = provider === 'codex';
   const brief = narrowChange(root, launched);
   if (brief) launched = { ...launched, guide: join(root, NARROW_GUIDE) };
+  const storming = eventStorming(root, launched);
+  if (storming) launched = { ...launched, guide: join(root, EVENT_STORMING_GUIDE) };
+  // Before the first answer this run cannot reach the design, so nothing is said about its helpers.
+  if (storming && !launched.answers_path) { reviewLine = ''; deciderLine = ''; deciderCount = 0; researchLine = ''; }
   const guide = stripSkillDeclaration(readFileSync(launched.guide, 'utf8')).trim();
   const input = JSON.parse(readFileSync(launched.input_path, 'utf8'));
   if (TICKET_DRIVEN_STAGES.has(launched.stage_id)) delete input.scope;
@@ -306,8 +320,8 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
   // The runner's own record of which rules and files the stage depends on.
   if (input.context) delete input.context.requirement_input_scope;
   const schema = inlineSchema(JSON.parse(readFileSync(launched.schema_path, 'utf8')));
-  let references = referenceBlocks(root, launched.stage_id);
-  const checklist = brief ? [] : checklistBlock(root, launched.stage_id);
+  let references = storming ? [] : referenceBlocks(root, launched.stage_id);
+  const checklist = brief || storming ? [] : checklistBlock(root, launched.stage_id);
   // List only the helper types this stage's own guide, references or checklist name: an unrelated type invites a worker to start it,
   // and every started helper takes one of the limited agent threads.
   const named = [guide, JSON.stringify(references ?? ''), JSON.stringify(checklist ?? '')].join('\n');
@@ -321,12 +335,12 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
   const gapBlock = gapResultBlock(input, { workspace: root, session: sessionBase, control_session: controlBase });
   const gap = (input.input_refs || []).some((item) => item?.kind === 'dependency_gap_result') ? gapContent(input, { workspace: root, session: sessionBase, control_session: controlBase }) : null;
   const request = userRevisionRequest(root, input, launched);
-  const focus = brief ? null : focusBlock(root, input, launched, gap, request);
+  const focus = brief || storming ? null : focusBlock(root, input, launched, gap, request);
   if (focus || brief) references = [];
   const referenceIndex = focus ? referenceIndexBlocks(root, launched.stage_id, focus.ids) : [];
   const revisionBlock = userRevisionBlock(request, input.skill);
   const discussion = launched.stage_id === 'discover' ? discussionBlock(input, launched, sessionBase, request) : null;
-  const indexBlock = brief ? null : documentIndexBlock(root, input, launched, codex ? CODEX_INDEX_LINE_LIMIT : INDEX_LINE_LIMIT);
+  const indexBlock = brief || storming ? null : documentIndexBlock(root, input, launched, codex ? CODEX_INDEX_LINE_LIMIT : INDEX_LINE_LIMIT);
   const lines = [
     `Run the Harness stage \`${launched.stage_id}\`.`,
     `- workspace_root: ${root} (guide, input_path and schema_path below are relative to it)`,
@@ -343,6 +357,7 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
     ...(launched.document_draft_root ? [`- document_draft_root: ${launched.document_draft_root}`] : []),
     ...(launched.browser_environment_path ? [`- browser_environment_path: ${launched.browser_environment_path}`] : []),
     ...(codex && helpers.length ? ['Helper agents: pass exactly these values to spawn_agent, for every start of that agent_type (including reviewers started before completion). Call `spawn_agent` as a direct tool call, not from inside `exec`. These values are the explicit override that the tool description asks for, so set `model` and `reasoning_effort` exactly as listed even though the tool says to omit them by default. If `spawn_agent` fails with an agent thread limit, wait for a running helper to finish with `wait_agent` and start the next one afterwards; a thread limit is not an environment block. When a helper has returned its final result and you have read it, close it with `close_agent` if that tool is available to you, so finished helpers do not occupy threads; skip this when the tool is not offered. Do not return ENVIRONMENT_UNAVAILABLE unless a `spawn_agent` call itself failed for another reason; quote its error in the summary.', ...helpers.map((helper) => `- agent_type "${helper.agent_type}"${helper.task_name ? ` with task_name "${helper.task_name}"` : ''}, fork_turns "${helper.fork_turns}", model "${helper.model}", reasoning_effort "${helper.reasoning_effort}"`)] : []),
+    ...(storming && launched.answers_path && (reviewLine || deciderLine || deciderCount || researchLine) ? ['The next lines are for the design sections only, after the user has confirmed event storming:'] : []),
     ...(codex && reviewLine ? [`${reviewLine}.`] : []),
     ...(codex && deciderLine ? [deciderLine] : []),
     ...(codex && !deciderLine && deciderCount > 0 ? [`When you decide boundaries, start ${deciderCount} invariant_boundary_decider helper${deciderCount > 1 ? 's' : ''} in parallel, only after domain-model passes its section self-check; Harness hands each its share of the rule ids.`] : []),

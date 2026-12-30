@@ -75,11 +75,13 @@ function activitySections({ parts, review }, biz, heading) {
 const narrow = (parts, biz) => biz.length > 0 && biz.length <= Math.max(2, Object.keys(parts.biz).length / 2);
 
 // What a revision needs that names the entries it is about; null when it names none that exist, or most of the document.
-export function revisionBrief({ root, planSetId, request, draftRoot = null }) {
+// `decided`: the request is a list of decisions the user took on open points, however many activities it names.
+export function revisionBrief({ root, planSetId, request, draftRoot = null, decided = false }) {
   const written = planSetId && request ? writtenDocument(root, planSetId, draftRoot) : null;
   if (!written) return null;
   const named = unique(request.match(/(?<![A-Za-z0-9_-])(?:BIZ|INV|EX|AC)-\d+(?![A-Za-z0-9_-])/g) ?? []), { parts } = written;
   const biz = unique(named.map((id) => (id.startsWith('BIZ-') ? id : parts.entries[id]?.biz)).filter((id) => parts.biz[id]));
+  if (decided) return biz.length ? ['## Decisions of the user to write down', '', request, '', ...activitySections(written, biz, 'they concern')].join('\n') : null;
   return narrow(parts, biz) ? activitySections(written, biz, 'the request names').join('\n') : null;
 }
 

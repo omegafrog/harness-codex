@@ -1,6 +1,6 @@
 # requirements: 좁은 변경
 
-The requirements are written. This run only puts the user's answers into them, or the changes a request of the user names (`User revision` in this assignment). `<change_brief>` holds all you need of the documents: the answers, the activities concerned and their review rows. When the request reaches further than these activities, search the draft for just what is missing. Do not read `requirements.md`, `stakeholder-analysis.md`, the template, the coverage checklist, the previous result or the full GUIDE, except where a step here sends you.
+The requirements are written. This run only puts the user's answers into them, the decisions the user took in event storming (`Decisions of the user to write down`, each with its question id), or the changes a request of the user names (`User revision` in this assignment). `<change_brief>` holds all you need of the documents: the answers, the activities concerned and their review rows. When the request reaches further than these activities, search the draft for just what is missing. Do not read `requirements.md`, `stakeholder-analysis.md`, the template, the coverage checklist, the previous result or the full GUIDE, except where a step here sends you.
 
 1. Run `node .harness/scripts/harness-requirements.mjs draft --execution-id <execution_id>`. It prints the paths of the draft; edit only that.
 2. In one edit write every answer and every requested change down, in the draft and in `requirements-review.md`:

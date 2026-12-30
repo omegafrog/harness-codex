@@ -11,6 +11,8 @@ Speak as the one role on your card in a discussion about the user's request. You
 
 ## Inputs
 
+When the input file has `guide`, read that file and follow it instead of this GUIDE: it is another task of the same roles.
+
 The facilitator names one JSON input file. Read this GUIDE, that file and, in round 1, every file listed in its `read`: the terms, the boundaries, what the service does today (requirement documents) and the material the user attached. Read nothing else in the repository. `LENS-SECURITY` and `LENS-FINANCE` may look up official pages on the web when their tools allow it; never put project or user details in a search.
 
 ## Rules

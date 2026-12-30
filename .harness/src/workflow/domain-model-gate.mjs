@@ -586,6 +586,12 @@ export async function evaluateTacticalDesignGate({ root, input, envelope, draftE
   const stage = input?.skill;
   const planSetId = input?.context?.plan_set_id;
   if (!TACTICAL_DESIGN_STAGES.includes(stage) || envelope?.status !== 'completed' || envelope?.code !== 'OK' || !planSetId) return null;
+  if (input.context?.event_storming) {
+    const { eventStormingStep } = await import('../stakeholders/event-storming-phase.mjs');
+    const step = eventStormingStep(root, planSetId), written = (await planSetDocument(root, planSetId, 'event-storming.md', draftExecutionId)).text;
+    const message = step && step !== 'done' ? `event storming is not confirmed by the user yet (next step: ${step}); run harness-event-storming.mjs run and follow its next` : step && !written ? 'event-storming.md is not written; run harness-event-storming.mjs write --document <the draft path>' : null;
+    if (message) return { stage, ok: false, errors: [{ code: 'EVENT_STORMING_OPEN', path: `docs/specs/${planSetId}/event-storming.md`, message, owner_stage: stage }] };
+  }
   const verdict = await checkWorkspaceTacticalDesign({ root, planSetId, stage, draftExecutionId });
   // A caller that records only the status and code has no result to read the coverage from.
   if (!stageCovers(stage, WORKTREE_STAGE.DOMAIN_MODEL) || verdict.skipped || !envelope.result || !(await requiresRuleCoverage(root, input))) return { stage, ...verdict };

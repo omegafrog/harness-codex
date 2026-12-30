@@ -132,7 +132,7 @@ export function isStageDocumentTarget(skill, planSetId, path, { planIds = [] } =
     return path.startsWith(spec) || stageCovers(skill, 'bounded-context') && ['CONTEXT.md', 'CONTEXT-MAP.md'].includes(path);
   }
   if (TACTICAL_DESIGN_STAGES.includes(skill)) {
-    return [`${spec}${TACTICAL_DESIGN_DOCUMENT}`, `${spec}${LEGACY_TACTICAL_DESIGN_DOCUMENT}`, 'CONTEXT.md', 'docs/architecture/domain-model.md'].includes(path)
+    return [`${spec}${TACTICAL_DESIGN_DOCUMENT}`, `${spec}event-storming.md`, `${spec}${LEGACY_TACTICAL_DESIGN_DOCUMENT}`, 'CONTEXT.md', 'docs/architecture/domain-model.md'].includes(path)
       || stageCovers(skill, 'context-boundary') && path === 'CONTEXT-MAP.md'
       || path.startsWith(`${spec}diagrams/`)
       || /^docs\/adr\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9][A-Za-z0-9._-]*\.md$/.test(path);

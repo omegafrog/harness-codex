@@ -4,17 +4,20 @@ import { join } from 'node:path';
 import { loadRoleRunner } from '../providers/role-runner.mjs';
 
 const GUIDE = new URL('../../internal-skills/stakeholder-persona/GUIDE.md', import.meta.url);
+// Another task of the same roles brings its own rules.
+const ROLE_GUIDES = new Set(['.harness/internal-skills/event-storming/references/roles.md']);
 const INLINE_CHARS = 120_000; // the listed documents go into the prompt up to this size, so a role answers without opening files
 const ROLE_SECONDS = 240;
 
 export async function rolePrompt(inputPath, sentBack = null) {
   const text = await readFile(inputPath, 'utf8');
   const input = JSON.parse(text);
+  const guide = ROLE_GUIDES.has(input.guide) ? new URL(`../../../${input.guide}`, import.meta.url) : GUIDE;
   const documents = await Promise.all((Array.isArray(input.read) ? input.read : []).map(async ({ path, file }) => ({ path, file, body: await readFile(file, 'utf8').catch(() => null) })));
   const whole = documents.every((item) => item.body !== null) && documents.reduce((sum, item) => sum + item.body.length, 0) <= INLINE_CHARS;
   return ['You are the stakeholder_persona, a fresh read-only participant that speaks as one role card about the request, or checks the outcome against the user\'s intent. The GUIDE below is your only rule source. Your entire final message is exactly one JSON object as the GUIDE defines, with no markdown fence or prose.',
     `The input${documents.length && whole ? ' and every document its `read` lists are' : ' is'} included here in full: do not open them again.`,
-    `<guide>\n${(await readFile(GUIDE, 'utf8')).trim()}\n</guide>`,
+    `<guide>\n${(await readFile(guide, 'utf8')).trim()}\n</guide>`,
     `<input>\n${text.trim()}\n</input>`,
     ...(whole ? documents.map((item) => `<document path=${JSON.stringify(item.path)}>\n${item.body.trim()}\n</document>`) : []),
     ...(sentBack ? [`<sent_back>\nYour earlier message was sent back. Fix every problem and return the whole object again.\nProblems:\n${sentBack.problems.map((item) => `- ${item}`).join('\n')}\nYour earlier message:\n${sentBack.text ?? '(none)'}\n</sent_back>`] : []),

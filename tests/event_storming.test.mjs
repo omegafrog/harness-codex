@@ -1,0 +1,156 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import test from 'node:test';
+import { ROLE_IDS } from '../.harness/src/stakeholders/discussion.mjs';
+import { decidedGaps, eventStormingFirst } from '../.harness/src/stakeholders/event-storming-phase.mjs';
+import { activities, agreedOption, emptyStorm, joinSameGaps, recordStormAnswers, recordStormReply, requirementsGap, stormDocument, stormJobs, stormQuestions, stormStep } from '../.harness/src/stakeholders/event-storming.mjs';
+import { questionContextProblems } from '../.harness/src/workflow/questions.mjs';
+import { evaluateTacticalDesignGate } from '../.harness/src/workflow/domain-model-gate.mjs';
+import { revisionBrief } from '../.harness/src/workflow/requirements-brief.mjs';
+
+const biz = (n, extra = '') => `### BIZ-0${n} 업무 ${n} (SD-01)\n\n**목적**: 준비\n\n#### 핵심 규칙: 준비\n\n##### INV-0${n} 준비 시작\n- 등록하면 준비${extra}\n\n#### 완료 조건\n\n##### AC-0${n} 준비 완료\n- 결과: 완료\n\n`;
+const spec = (extra) => `# 요구사항 명세\n\n## 2. 업무\n\n${biz(1, extra)}${biz(2)}## 6. 공통\n\n### 6.1 범위\n\n없음\n`;
+const cards = Object.fromEntries(ROLE_IDS.map((id) => [id, `card ${id}`]));
+const option = (id, more = {}) => ({ id, label: `안 ${id}`, rule: `규칙 ${id}`, effect: `효과 ${id}`, example: `예 ${id}`, ...more });
+const picture = (n, more = {}) => ({
+  flows: [{ name: '성공', steps: ['C1', 'E1'] }], events: [{ key: 'E1', event: `준비${n}이 끝남`, commands: ['C1'], changes: '검색 가능', refs: [`INV-0${n}`] }],
+  commands: [{ key: 'C1', command: '등록한다', actors: ['플레이어'], rejected: ['권한 없음'], refs: [`INV-0${n}`] }], policies: [{ key: 'P1', when: 'E1', then: '알린다', refs: [`AC-0${n}`] }],
+  gaps: [{ case: `준비${n} 중에 삭제`, problem: '되살아날 수 있음', kind: 'missing', refs: [`INV-0${n}`], raised_by: ['LENS-TECH'], options: [option('O1'), option('O2')] }], no_event: [], ...more,
+});
+// What a reader answers to a job, whatever step it is of.
+const answer = ({ input }, pick = {}) => JSON.stringify(input.task === 'find' ? { job: input.job, found: Object.fromEntries(input.activities.map(({ id }) => [id, { events: [{ event: '끝남', command: '등록한다', actor: '플레이어', refs: [`INV-${id.slice(4)}`] }], policies: [], open: [] }])) }
+  : input.task === 'merge' ? { job: input.job, ...picture(Number(input.activity.id.slice(4)), pick.merge) }
+    : input.task === 'update' ? { job: input.job, ...picture(Number(input.activity.id.slice(4)), { events: input.present.events.map((item) => ({ ...item, key: item.id, event: `${item.event} 고침` })), commands: [...input.present.commands.map((item) => ({ ...item, key: item.id })), { key: 'new-1', command: '삭제한다', actors: ['플레이어'], rejected: [], refs: input.present.commands[0].refs }], policies: input.present.policies.map((item) => ({ ...item, key: item.id })), flows: input.present.flows, gaps: [] }) }
+      : { job: input.job, positions: input.gaps.map((gap) => ({ gap: gap.id, stance: 'agree', option: pick.option?.(input, gap) ?? 'O1', reason: '근거' })), same: pick.same ?? [] });
+const drive = (storm, parts, until, pick) => {
+  for (let step = stormStep(storm, parts), count = 0; !until.includes(step); step = stormStep(storm, parts)) {
+    assert.ok((count += 1) < 9, `stuck at ${step}`);
+    for (const job of stormJobs(storm, parts, step, cards)) assert.deepEqual(recordStormReply(storm, parts, job, answer(job, pick)), [], job.name);
+    if (step === 'discuss') joinSameGaps(storm);
+  }
+  return storm;
+};
+
+test('the roles look on their own, one reader per activity merges, and what the rules leave open is asked once', () => {
+  const parts = activities(spec()), storm = emptyStorm();
+  assert.deepEqual(parts.map(({ id, name, rules }) => [id, name, rules]), [['BIZ-01', '업무 1', ['INV-01', 'AC-01']], ['BIZ-02', '업무 2', ['INV-02', 'AC-02']]]);
+  assert.equal(stormStep(storm, parts), 'find');
+  const find = stormJobs(storm, parts, 'find', cards);
+  assert.equal(find.length, 4);
+  assert.ok(find.every((job) => !JSON.stringify(job.input).includes('found')), 'no role sees another role');
+  drive(storm, parts, ['ask'], { option: (input, gap) => (gap.id === 'Q-02' && /TECH|FINANCE/.test(input.job) ? 'O2' : 'O1') });
+  assert.equal(agreedOption(storm.gaps[0]).id, 'O1');
+  assert.equal(agreedOption(storm.gaps[1]), null);
+  const questions = stormQuestions(storm, parts, 'run-1', '/x/event-storming.md');
+  assert.deepEqual(questions.map((item) => item.question_id), ['run-1:1', 'run-1:2']);
+  for (const question of questions) assert.deepEqual(questionContextProblems(question), []);
+  assert.ok(!JSON.stringify(questions).includes('scope_effect'), 'the design stage takes no such field');
+  assert.match(questions[1].options[1].consequence, /리드 개발자 동의: 근거/);
+  const text = stormDocument(storm, parts);
+  assert.match(text, /## 정해야 할 빈틈[\s\S]*Q-01[\s\S]*의견 일치[\s\S]*Q-02[\s\S]*의견이 갈림/);
+  assert.match(text, /> 플레이어: 등록한다 {2}\n> → \*\*EV-01 준비1이 끝남\*\*/);
+  assert.match(text, /\| EV-02 \| 준비2이 끝남 \| CMD-02 \|/);
+});
+
+test('agreed open points are one question, and two roles calling two points the same join them', () => {
+  const parts = activities(spec());
+  const agreed = drive(emptyStorm(), parts, ['ask']);
+  assert.equal(stormQuestions(agreed, parts, 'r', 'd').length, 1);
+  assert.deepEqual(questionContextProblems(stormQuestions(agreed, parts, 'r', 'd')[0]), []);
+  recordStormAnswers(agreed, parts, { individually: true });
+  assert.equal(stormQuestions(agreed, parts, 'r', 'd').length, 2);
+  const joined = drive(emptyStorm(), parts, ['ask'], { same: [['Q-02', 'Q-01']] });
+  assert.equal(joined.gaps.length, 1);
+  recordStormAnswers(joined, parts, { decisions: [{ gap: 'Q-01', option: 'O1', source: 'r:1' }] });
+  assert.match(requirementsGap(joined), /BIZ-01, BIZ-02 \(INV-01, INV-02\): .* → 규칙 O1 \[사용자 답변 r:1\]/);
+});
+
+test('decisions go to requirements first; then only the changed activity is brought up to date, with its ids', () => {
+  const parts = activities(spec()), storm = drive(emptyStorm(), parts, ['ask']);
+  recordStormAnswers(storm, parts, { decisions: [{ gap: 'Q-01', rule: '삭제를 받는다', source: 'r:1' }] });
+  assert.equal(stormStep(storm, parts), 'ask');
+  assert.throws(() => recordStormAnswers(storm, parts, { confirm: 'r:1' }), /open points/);
+  storm.gaps[1].options[0].keeps = true;
+  recordStormAnswers(storm, parts, { decisions: [{ gap: 'Q-02', option: 'O1', source: 'r:2' }] });
+  assert.equal(stormStep(storm, parts), 'return');
+  assert.doesNotMatch(requirementsGap(storm), /BIZ-02/, 'what the rules already say is not written again');
+  const changed = activities(spec('\n- 준비 중 삭제 → 결과 버림'));
+  assert.deepEqual(stormJobs(storm, changed, stormStep(storm, changed), cards).map((job) => [job.name, job.input.task, job.input.decided]), [['merge-BIZ-01', 'update', [{ case: '준비1 중에 삭제', decision: '삭제를 받는다' }]]]);
+  drive(storm, changed, ['confirm']);
+  assert.deepEqual(storm.activities['BIZ-01'].storm.commands.map((item) => item.id), ['CMD-01', 'CMD-03']);
+  assert.equal(storm.activities['BIZ-01'].storm.events[0].id, 'EV-01');
+  assert.deepEqual(questionContextProblems(stormQuestions(storm, changed, 'r', 'd')[0]), []);
+  recordStormAnswers(storm, changed, { changes: [{ biz: 'BIZ-02', text: '이름을 바꾼다' }] });
+  assert.equal(stormStep(storm, changed), 'merge');
+  drive(storm, changed, ['confirm']);
+  recordStormAnswers(storm, changed, { confirm: 'r:3' });
+  assert.equal(stormStep(storm, changed), 'done');
+  assert.doesNotMatch(stormDocument(storm, changed), /정해야 할 빈틈/);
+});
+
+test('a reply is sent back for a rule nobody names, an unknown rule, a loose key or options that do not differ', () => {
+  const parts = activities(spec()), storm = drive(emptyStorm(), parts, ['merge']), [job] = stormJobs(storm, parts, 'merge', cards);
+  const problems = (more) => recordStormReply(storm, parts, job, answer(job, { merge: more })).join('\n');
+  assert.match(problems({ policies: [] }), /Nothing names AC-01/);
+  assert.match(problems({ policies: [{ key: 'P1', when: 'E9', then: 'x', refs: ['AC-01', 'INV-99'] }] }), /INV-99 is no rule[\s\S]*P1 needs then, and when/);
+  assert.match(problems({ gaps: [{ ...picture(1).gaps[0], options: [option('O1'), option('O2', { effect: '효과 O1' })] }] }), /share an effect/);
+  assert.match(recordStormReply(storm, parts, job, 'no json').join(), /"job": "merge-BIZ-01"/);
+  assert.equal(problems({ gaps: [], no_event: [] }), '');
+});
+
+const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' });
+function workspace() {
+  const primary = mkdtempSync(join(tmpdir(), 'storm-')), root = join(primary, 'linked');
+  git(primary, 'init', '-q'); git(primary, 'commit', '-qm', 'a', '--allow-empty'); git(primary, 'worktree', 'add', '-qb', 'feature/x', root);
+  const put = (path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };
+  put('.io/worktree.json', JSON.stringify({ plan_set_id: 'p1' })); put('docs/specs/p1/requirements.md', spec());
+  put('.harness/internal-skills/event-storming/GUIDE.md', 'x'); mkdirSync(join(root, '.io/runtime/executions/e1'), { recursive: true });
+  return { root, put };
+}
+const script = join(process.cwd(), '.harness/scripts/harness-event-storming.mjs');
+
+test('the command starts the roles through the worker when no runner exists, takes their answers and goes on to the questions', () => {
+  const { root, put } = workspace();
+  const run = (...args) => { const done = spawnSync(process.execPath, [script, ...args, '--execution-id', 'e1'], { cwd: root, encoding: 'utf8' }); assert.equal(done.status, 0, done.stderr); return JSON.parse(done.stdout); };
+  const lines = [];
+  let result = run('run');
+  for (let round = 0; result.start; round += 1) {
+    assert.ok(round < 4);
+    for (const { input } of result.start) lines.push(JSON.stringify({ event: 'SubagentStop', agent_type: 'stakeholder_persona', result: answer({ input: JSON.parse(readFileSync(input, 'utf8')) }) }));
+    put('.io/runtime/executions/e1/subagents.jsonl', `${lines.join('\n')}\n`);
+    result = run('run');
+    while (/^run again/.test(result.next)) result = run('run');
+  }
+  assert.equal(result.step, 'ask');
+  assert.equal(JSON.parse(readFileSync(join(root, '.io/runtime/executions/e1/issue-questions.json'), 'utf8')).length, 1);
+  assert.ok(existsSync(result.document));
+  put('answers.json', JSON.stringify({ decisions: [{ gap: 'Q-01', option: 'O1', source: 'e1:1' }, { gap: 'Q-02', option: 'O2', source: 'e1:1' }] }));
+  const back = run('answer', '--input', 'answers.json');
+  assert.equal(back.step, 'return');
+  assert.equal(back.gap, decidedGaps(root, 'p1'));
+  assert.ok(!existsSync(join(root, '.io/runtime/executions/e1/issue-questions.json')));
+  const brief = revisionBrief({ root, planSetId: 'p1', request: back.gap, decided: true });
+  assert.match(brief, /Decisions of the user to write down[\s\S]*규칙 O2[\s\S]*### BIZ-01[\s\S]*### BIZ-02/, 'every named activity, although they are more than half');
+  const early = spawnSync(process.execPath, [script, 'write', '--document', join(root, 'docs/specs/p1/event-storming.md'), '--execution-id', 'e1'], { cwd: root, encoding: 'utf8' });
+  assert.match(early.stderr, /has not confirmed/);
+});
+
+test('tactical design starts with event storming until it is confirmed, except to revise or repair an existing design', async () => {
+  const { root, put } = workspace();
+  const first = (context, stageId = 'tactical-design') => eventStormingFirst({ root, planSetId: 'p1', stageId, context });
+  assert.equal(first(), true);
+  assert.equal(first({}, 'interface'), false);
+  assert.equal(first({ user_revision: true }), true, 'nothing is designed yet');
+  const input = { skill: 'tactical-design', context: { plan_set_id: 'p1', event_storming: true } };
+  const verdict = await evaluateTacticalDesignGate({ root, input, envelope: { status: 'completed', code: 'OK', result: {} } });
+  assert.deepEqual([verdict.ok, verdict.errors[0].code], [false, 'EVENT_STORMING_OPEN']);
+  put('docs/specs/p1/tactical-design.md', '# 설계\n');
+  assert.equal(first({ user_revision: true }), false);
+  assert.equal(first({ reopen: { reason: 'dependency_gap' } }), false);
+  assert.equal(first({ reopen: { reason: 'upstream_changed' } }), true);
+  put('docs/specs/p1/requirements.md', '# 요구사항\n\n옛 형식\n');
+  assert.equal(first(), false);
+});

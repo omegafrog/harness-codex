@@ -24,6 +24,7 @@ import { planRuntimePaths } from '../eval/plan-journal.mjs';
 import { stageExecutionPaths } from './session-output.mjs';
 import { loadNamedWorkflow } from './loader.mjs';
 import { replayJsonlStream } from '../eval/journal.mjs';
+import { eventStormingFirst } from '../stakeholders/event-storming-phase.mjs';
 import { outsideTacticalDesign, requirementsOnlyInput } from './requirements-review.mjs';
 import { isSupersededRevision, legacyMergedStages, PRE_SPEC_STAGES, REQUIREMENTS_REVISION_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_REVISION_STAGES, currentTacticalDesignPath, isCurrentStage, preSpecOrderViolation, tacticalImplementationOrderViolation, DESIGN_APPROVAL_CHAIN, designApprovalSource, stageCovers, mergedStageId, canonicalStageId } from './worktree-stages.mjs';
 import { awaitsFrontendDesign, frontendDesignCompleted, frontendDesignHandoffNext } from './frontend-design-handoff.mjs';
@@ -1208,7 +1209,8 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     if (parts.length) input.context.design_rows = parts.join('\n\n');
   }
   // The persona binding the GUIDE would otherwise look up with one command; left out when it cannot be resolved.
-  if (PERSONA_STAGES.includes(input.skill)) {
+  if (input.skill === 'tactical-design' && eventStormingFirst({ root, planSetId: plan_set_id, stageId, context: input.context })) input.context.event_storming = true;
+  if (PERSONA_STAGES.includes(input.skill) || input.context.event_storming) {
     try {
       const { model, reasoning_effort } = await resolveSkillBinding({ root, skill: 'stakeholder-persona', executionProvider: provider, helper: true });
       input.context.workspace.persona_binding = { skill: 'stakeholder-persona', provider, model, reasoning_effort };

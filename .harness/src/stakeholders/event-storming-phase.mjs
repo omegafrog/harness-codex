@@ -1,0 +1,30 @@
+// Whether a tactical design run starts with event storming: the approved requirements have rules to work from and the user has not confirmed
+// the result for them. A run that only revises an existing design, or repairs a gap a later stage reported, goes straight to the design.
+import { readFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { mergedStageId } from '../workflow/worktree-stages.mjs';
+import { STORM_VERSION, activities, emptyStorm, requirementsGap, stormStep } from './event-storming.mjs';
+
+export const EVENT_STORMING_GUIDE = '.harness/internal-skills/event-storming/GUIDE.md';
+
+const readStorm = (root, planSetId) => {
+  try { const storm = JSON.parse(readFileSync(join(root, '.io/runtime/stakeholders', planSetId, 'event-storming/storm.json'), 'utf8')); return storm?.version === STORM_VERSION ? storm : null; } catch { return null; }
+};
+
+// The user's decisions on open points that requirements.md does not hold yet, as text; null when there are none.
+export const decidedGaps = (root, planSetId) => { const storm = planSetId && readStorm(root, planSetId); return storm ? requirementsGap(storm) : null; };
+
+export function eventStormingStep(root, planSetId) {
+  let parts;
+  try { parts = activities(readFileSync(join(root, 'docs/specs', planSetId, 'requirements.md'), 'utf8')); } catch { return null; }
+  if (!parts) return null;
+  return stormStep(readStorm(root, planSetId) ?? emptyStorm(), parts);
+}
+
+export function eventStormingFirst({ root, planSetId, stageId, context = {} }) {
+  if (mergedStageId(stageId) !== 'tactical-design' || !planSetId || !existsSync(join(root, EVENT_STORMING_GUIDE))) return false;
+  const designed = existsSync(join(root, 'docs/specs', planSetId, 'tactical-design.md'));
+  if (designed && (context.user_revision || context.reopen?.reason === 'dependency_gap')) return false;
+  const step = eventStormingStep(root, planSetId);
+  return step !== null && step !== 'done';
+}

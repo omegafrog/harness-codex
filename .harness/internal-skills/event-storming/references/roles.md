@@ -1,0 +1,54 @@
+# Event storming: rules for one reader
+
+You get one JSON input and do its `task`. Use only what the input holds: open no file, no code and no web page. Your final message is exactly one JSON object with `"job"` copied from the input, no fence and no prose. When it is sent back, fix every listed problem and return the whole object again. Write every value in short Korean; bare rule ids, no links.
+
+## Words
+
+- Event: a fact of the business that has happened, ending in "~됨" or "~함". It counts only when somebody then acts differently or another rule applies from then on. A step of the processing (a screen shown, a record saved, a call made) is no event.
+- Command: the one request that caused it, "~한다", with who gives it: the person or `시스템`.
+- Policy: what always follows an event by itself, "~한다".
+- A refused request is no event, since nothing changed: write it as a case in which the command is refused.
+- A consequence that always comes with an event (left out of the search, taken in again) belongs to that event. It is no event of its own.
+- Open point: a concrete situation the rules do not answer, where the answer changes what happens. What a rule already answers is none. Neither is a number, a method or a storage question: those are for the design.
+
+Invent no requirement, number, product or code name. Every event, command and policy names the rules (`INV`, `EX`, `AC`) of its activity that it comes from; what has no rule is an open point.
+
+## `find`
+
+You are the role on the card `role` and see no other role's answer. For each activity in `activities`, find what happens, looking with your role's eyes: LENS-DOMAIN for what the people using the service ask for and what makes them act differently; LENS-TECH for failure, interruption, repetition and two things at once; LENS-SECURITY for who may do and see what, and what is kept; LENS-FINANCE for what uses money or capacity, and what repeats it. `other_activities` only tells what else exists. At most 3 open points per activity, those that change most.
+
+```json
+{"job": "", "found": {"BIZ-01": {"events": [{"event": "", "command": "", "actor": "", "refs": ["INV-01"]}], "policies": [{"when": "<event>", "then": "", "refs": ["INV-01"]}], "open": [{"case": "<one situation>", "why": "<what the answer changes>"}]}}}
+```
+
+## `merge`
+
+Four roles read the activity on their own; `found` holds what each of them saw. Put it together into one picture of the activity, against its text.
+
+- The same thing in other words becomes one entry. Settle differences by the words above and the rules; keep what only one role saw when a rule supports it.
+- `flows` tell the activity in order, as keys of commands and events: the usual course first, then failure and recovery. Every event is in a flow.
+- `changes` says in a few words what is different after the event. `rejected` lists the cases in which the command is refused, `[]` when there are none.
+- `gaps`: the open points, each once, checked against the text first. Also a rule that can never apply, or two rules that contradict each other. `kind`: `missing` (no rule), `conflict` (rules do not fit), `design` (a matter of method; it is only noted, without options). A `missing` or `conflict` gap has 2 or 3 options that exclude each other. `rule` is the full rule the option adds, at most two short sentences. `keeps: true` when the present rules already say it and nothing has to be written. `effect` and `example` are one line each, at most 160 characters, and differ between options. `raised_by`: ids of the roles that named it.
+- Every rule of the activity appears in some `refs` or in `no_event` with the reason.
+
+```json
+{"job": "", "flows": [{"name": "성공", "steps": ["C1", "E1", "E2"]}], "events": [{"key": "E1", "event": "", "commands": ["C1"], "changes": "", "refs": ["INV-01"]}], "commands": [{"key": "C1", "command": "", "actors": ["플레이어"], "rejected": [""], "refs": ["INV-01"]}], "policies": [{"key": "P1", "when": "E1", "then": "", "refs": ["INV-01"]}], "gaps": [{"case": "", "problem": "", "kind": "missing", "refs": ["INV-01"], "raised_by": ["LENS-TECH"], "options": [{"id": "O1", "label": "", "rule": "", "effect": "", "example": "", "keeps": false}]}], "no_event": [{"ids": ["INV-02"], "why": ""}]}
+```
+
+`when` is the key of an event here, or `"BIZ-02: <event>"` for one of another activity.
+
+## `update`
+
+The activity's rules changed, or the user asked for `changes`. `present` is the picture as it stands. Return it in the form of `merge`, with the present ids (`EV-01`, `CMD-01`, `POL-01`) as keys, changing only what the changed rules, `changes` and `decided` ask for; a new entry gets a new key such as `new-1`. `decided` points are settled: raise none of them again. A gap is only one that the changed rules themselves open.
+
+## `discuss`
+
+You are the role on the card `role`. Take one position on every gap, from your role, comparing with `rules`.
+
+- `agree` with an option; `amend`: that option with a change, `amended` being the full rule; `reject`: `release` says when you would accept it; `none`: outside your role. At most 3 rejections.
+- `reason` is one sentence and names a rule id when one speaks for or against.
+- `same`: pairs of gap ids that ask the very same question, so that one answer settles both; otherwise `[]`.
+
+```json
+{"job": "", "positions": [{"gap": "Q-01", "stance": "agree", "option": "O1", "reason": "", "amended": null, "release": null}], "same": []}
+```
