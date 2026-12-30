@@ -23,7 +23,7 @@ const picture = (n, more = {}) => ({
 // What a reader answers to a job, whatever step it is of.
 const answer = ({ input }, pick = {}) => JSON.stringify(input.task === 'find' ? { job: input.job, found: Object.fromEntries(input.activities.map(({ id }) => [id, { events: [{ event: '끝남', command: '등록한다', actor: '플레이어', refs: [`INV-${id.slice(4)}`] }], policies: [], open: [] }])) }
   : input.task === 'merge' ? { job: input.job, ...picture(Number(input.activity.id.slice(4)), pick.merge) }
-    : input.task === 'update' ? { job: input.job, ...picture(Number(input.activity.id.slice(4)), { events: input.present.events.map((item) => ({ ...item, key: item.id, event: `${item.event} 고침` })), commands: [...input.present.commands.map((item) => ({ ...item, key: item.id })), { key: 'new-1', command: '삭제한다', actors: ['플레이어'], rejected: [], refs: input.present.commands[0].refs }], policies: input.present.policies.map((item) => ({ ...item, key: item.id })), flows: input.present.flows, gaps: [] }) }
+    : input.task === 'update' ? { job: input.job, ...picture(Number(input.activity.id.slice(4)), { events: input.present.events.map((item) => ({ ...item, key: item.id, event: `${item.event} 고침` })), commands: [...input.present.commands.map((item) => ({ ...item, key: item.id })), { key: 'new-1', command: '삭제한다', actors: ['플레이어'], rejected: [], refs: input.present.commands[0].refs }], policies: input.present.policies.map((item) => ({ ...item, key: item.id })), flows: input.present.flows, gaps: [] }), shown: input.new_lines.map((item) => ({ ...item, entry: input.present.events[0].id })) }
       : input.task === 'probe' ? { job: input.job, gaps: pick.probe?.(input) ?? [] }
       : input.task === 'check' ? { job: input.job, checked: input.gaps.map((gap) => pick.check?.(gap) ?? { gap: gap.id, verdict: 'open', nearest: { rule: `INV-${gap.biz.slice(4)}`, quote: '등록하면 준비' }, both: ['남음', '사라짐'], against: [] }) }
       : { job: input.job, positions: input.gaps.map((gap) => ({ gap: gap.id, stance: 'agree', option: pick.option?.(input, gap) ?? 'O1', reason: '근거' })), same: pick.same ?? [] });
@@ -130,6 +130,18 @@ test('a reply is sent back for a rule nobody names, an unknown rule, a loose key
   assert.match(problems({ gaps: [{ ...picture(1).gaps[0], options: [option('O1'), option('O2', { effect: '효과 O1' })] }] }), /share an effect/);
   assert.match(recordStormReply(storm, parts, job, 'no json').join(), /"job": "merge-BIZ-01"/);
   assert.equal(problems({ gaps: [], no_event: [] }), '');
+});
+
+test('a changed activity is told what changed, and every new line has to reach an entry', () => {
+  const storm = drive(emptyStorm(), activities(spec()), ['ask']), changed = activities(spec('\n- 룰북 변경 시 결과 초기화'));
+  const [job] = stormJobs(storm, changed, 'merge', cards), whole = JSON.parse(answer(job)), line = '- 룰북 변경 시 결과 초기화';
+  assert.deepEqual([job.input.new_lines, job.input.changed.map((item) => [item.rule, item.before.includes('초기화'), item.now.includes('초기화')])], [[{ rule: 'INV-01', line }], [['INV-01', false, true]]]);
+  const problems = (more) => recordStormReply(storm, changed, job, JSON.stringify({ ...whole, ...more })).join('\n');
+  assert.match(problems({ shown: [] }), /shown misses INV-01/, 'the id alone does not show that the new content went in');
+  assert.match(problems({ events: job.input.present.events.map((item) => ({ ...item, key: item.id })) }), /EV-01 reads as before the change/);
+  assert.match(problems({ shown: [{ rule: 'INV-01', line, entry: 'EV-99' }] }), /EV-99 is no key/);
+  assert.equal(problems({ shown: [{ rule: 'INV-01', line, why: '표시만 바뀜' }] }), '');
+  assert.match(stormReview(storm), /표에 넣지 않은 내용[\s\S]*INV-01[\s\S]*표시만 바뀜/);
 });
 
 test('the roles look once at rules that changed, and an answered point stays while its words do', () => {

@@ -55,6 +55,23 @@ export function changedSinceRead(storm, parts) {
     return [...new Set([...Object.keys(known.read), ...Object.keys(now)])].filter((rule) => known.read[rule] !== now[rule]).map((rule) => ({ biz: part.id, rule, before: known.read[rule] ?? null, now: now[rule] ?? null }));
   });
 }
+// The lines a change added to the rules of one activity. Naming the rule's id does not show that its new content went in.
+const addedLines = (changed) => changed.filter((item) => item.now && !item.rule.startsWith('AC-')).flatMap(({ rule, before, now }) => { const known = new Set(String(before ?? '').split('\n').map(quoteText)); return now.split('\n').slice(1).filter((line) => /^\s*[-*] /.test(line) && !known.has(quoteText(line))).map((line) => ({ rule, line: oneLine(line) })); });
+const changedOf = (storm, part) => changedSinceRead(storm, [part]);
+function shownProblems(storm, part, reply) {
+  const problems = [], present = storm.activities[part.id].storm;
+  const say = (item, kind) => JSON.stringify(kind === 'events' ? [item.event, item.changes] : kind === 'commands' ? [item.command, item.rejected] : [item.then]);
+  for (const { rule, line } of addedLines(changedOf(storm, part))) {
+    const entry = list(reply.shown).find((item) => item?.rule === rule && quoteText(item.line) === quoteText(line));
+    if (!entry) { problems.push(`shown misses ${rule} "${line}": name the entry that now says it`); continue; }
+    if (filled(entry.why) && !filled(entry.entry)) continue;
+    const kind = Object.keys(PREFIX).find((name) => list(reply[name]).some((item) => item?.key === entry.entry));
+    if (!kind) { problems.push(`shown ${rule} "${line}": ${entry.entry ?? 'nothing'} is no key of an event, command or policy`); continue; }
+    const now = say(list(reply[kind]).find((item) => item.key === entry.entry), kind), before = list(present[kind]).find((item) => item.id === entry.entry);
+    if (before && say(before, kind) === now) problems.push(`shown ${rule} "${line}": ${entry.entry} reads as before the change; put the new line into it or add an entry, or give why instead when nobody acts differently after it`);
+  }
+  return problems;
+}
 const probeOf = (changed) => digest(JSON.stringify(changed));
 
 // What the state still needs, first things first.
@@ -92,7 +109,7 @@ export function stormJobs(storm, parts, step, cards) {
       const before = storm.activities[part.id];
       const common = { guide, job: `merge-${part.id}`, activity: { id: part.id, text: part.text }, other_activities: others(parts, part.id) };
       return { name: common.job, input: before
-        ? { ...common, task: 'update', present: before.storm, changes: storm.notes.filter((note) => note.biz === part.id).map((note) => note.text), decided: storm.gaps.filter((gap) => gap.decision && [gap.biz, ...list(gap.also).map((item) => item.biz)].includes(part.id)).map((gap) => ({ case: gap.case, decision: gap.decision.text })) }
+        ? { ...common, task: 'update', present: before.storm, changed: changedOf(storm, part).map(({ rule, before: was, now }) => ({ rule, before: was, now })), new_lines: addedLines(changedOf(storm, part)), changes: storm.notes.filter((note) => note.biz === part.id).map((note) => note.text), decided: storm.gaps.filter((gap) => gap.decision && [gap.biz, ...list(gap.also).map((item) => item.biz)].includes(part.id)).map((gap) => ({ case: gap.case, decision: gap.decision.text })) }
         : { ...common, task: 'merge', found: Object.fromEntries(ROLE_IDS.map((role) => [role, storm.found[role][part.id].items])) } };
     });
   }
@@ -213,11 +230,12 @@ function withIds(storm, part, reply) {
 
 function readMerged(storm, parts, job, reply) {
   const part = parts.find((item) => item.id === job.slice('merge-'.length));
-  const problems = mergeProblems(part, reply);
-  if (problems.length) return problems;
   const first = !storm.activities[part.id];
+  const problems = [...mergeProblems(part, reply), ...(first ? [] : shownProblems(storm, part, reply))];
+  if (problems.length) return problems;
+  const silentLines = first ? [] : list(reply.shown).filter((item) => filled(item?.why) && !filled(item?.entry)).map((item) => ({ rule: item.rule, line: oneLine(item.line), why: oneLine(item.why) }));
   const read = first ? ruleBlocks(part) : storm.activities[part.id].read;
-  storm.activities[part.id] = { name: part.name, digest: part.digest, storm: withIds(storm, part, reply), ...(read ? { read } : {}) };
+  storm.activities[part.id] = { name: part.name, digest: part.digest, storm: withIds(storm, part, reply), ...(read ? { read } : {}), ...(silentLines.length ? { silent_lines: silentLines } : {}) };
   storm.notes = storm.notes.filter((note) => note.biz !== part.id);
   if (first) for (const role of ROLE_IDS) if (storm.found[role]) delete storm.found[role][part.id];
   for (const gap of storm.gaps) if (gap.biz === part.id && gap.decision?.rule && gap.decision.digest !== part.digest) gap.written = true;
@@ -468,6 +486,8 @@ export function stormReview(storm) {
   if (list(storm.answered).length) out.push('## 요구사항에 이미 답이 있어 묻지 않는 점', '', '지금 규칙대로 하면 화살표 뒤처럼 된다. 다르게 하고 싶은 것은 번호로 말하면 바꾼다.', '', ...storm.answered.map((gap) => `- ${gap.id} (${gap.biz}) ${gap.case} → ${gap.text} (${gap.by.map((item) => `${item.rule} "${item.quote}"`).join(', ')})`), '');
   const silent = Object.entries(storm.activities).flatMap(([id, entry]) => entry.storm.no_event.map((item) => `- ${id} ${item.ids.join(', ')}: ${item.why}`));
   if (silent.length) out.push('## 사건이 없는 규칙', '', ...silent, '');
+  const lines = Object.entries(storm.activities).flatMap(([id, entry]) => list(entry.silent_lines).map((item) => `- ${id} ${item.rule} "${item.line}": ${item.why}`));
+  if (lines.length) out.push('## 바뀌었지만 표에 넣지 않은 내용', '', ...lines, '');
   const later = storm.gaps.filter((gap) => gap.kind === 'design');
   if (later.length) out.push('## 뒤 설계에서 정할 것', '', ...later.map((gap) => `- ${gap.biz} (${gap.refs.join(', ')}): ${gap.case} — ${gap.problem}`), '');
   return `${out.join('\n').trimEnd()}\n`;

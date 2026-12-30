@@ -39,7 +39,13 @@ Four roles read the activity on their own; `found` holds what each of them saw. 
 
 ## `update`
 
-The activity's rules changed, or the user asked for `changes`. `present` is the picture as it stands. Return it in the form of `merge`, with the present ids (`EV-01`, `CMD-01`, `POL-01`) as keys, changing only what the changed rules, `changes` and `decided` ask for; a new entry gets a new key such as `new-1`. `decided` points are settled: raise none of them again. A gap is only one that the changed rules themselves open.
+The activity's rules changed (`changed`: each with its text `before` and `now`), or the user asked for `changes`. `present` is the picture as it stands and does not know the change yet. Return it in the form of `merge`, with the present ids (`EV-01`, `CMD-01`, `POL-01`) as keys, changing only what the changed rules, `changes` and `decided` ask for; a new entry gets a new key such as `new-1`. `decided` points are settled: raise none of them again. A gap is only one that the changed rules themselves open.
+
+Something that now happens, such as a reset or a new start, is an event with its command, or a policy, also when an entry already names the rule. Add `shown` to the object, one item for each of `new_lines`: `entry` is the key of the new or altered entry that says it. When nobody acts differently after it and it refuses no command, leave `entry` out and say so in `why`.
+
+```json
+{"shown": [{"rule": "INV-01", "line": "<the line, word for word>", "entry": "new-1"}, {"rule": "INV-02", "line": "", "why": ""}]}
+```
 
 ## `probe`
 
