@@ -1,4 +1,5 @@
 import { stageCovers } from './worktree-stages.mjs';
+import { stageDocumentPolicy } from './stage-documents.mjs';
 import { RERUN_FEEDBACK } from './answer-text.mjs';
 // The worker assignment both providers give a stage worker in one piece: its GUIDE, input, schema and the references the
 // stage always needs are fixed by the launch, so reading them one by one would cost a turn each and the file tool's line
@@ -10,6 +11,7 @@ import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { cliContext } from './cli-context.mjs';
 import { LEDGER_VERSION, carriedDecisions, decisionText, intentConfirmed, intentLines, openRounds } from '../stakeholders/discussion.mjs';
+import { DESIGN_PARTS_GUIDE, openDesignPart } from './design-parts.mjs';
 import { EVENT_STORMING_GUIDE, decidedGaps } from '../stakeholders/event-storming-phase.mjs';
 import { stripSkillDeclaration } from './skill-declaration.mjs';
 import { headingRanges, idLocations, locationsText } from './id-locations.mjs';
@@ -282,6 +284,8 @@ function referenceIndexBlocks(root, stage, ids) {
 }
 
 const GUIDE_NOTE = '{guide-note}';
+// Said here once for every stage that writes documents: in the templates of single documents it was missing from each new one.
+const RESULT_ONLY = 'Documents: a document holds this stage\'s result as it is now, for whoever builds on it. How it was reached is not part of it: no review or check records, points considered and settled, open questions, reasons for an edit, history or progress. Such things go into the submission (`questions`, `result.summary`) or the separate record file the guide names; only a section the guide\'s template asks for is an exception.';
 
 // A requirements run that only brings answers, or a request that names its entries, gets the activities they concern and a guide of its own.
 const NARROW_GUIDE = '.harness/internal-skills/requirements/references/narrow-change.md';
@@ -300,17 +304,19 @@ function narrowChange(root, launched) {
 }
 
 // The first part of tactical design runs on its own short guide; nothing of the design itself is handed out before it is confirmed.
-function eventStorming(root, launched) {
+function tacticalContext(launched, flag) {
   if (launched.stage_id !== 'tactical-design') return false;
-  try { return JSON.parse(readFileSync(launched.input_path, 'utf8')).context?.event_storming === true; } catch { return false; }
+  try { return JSON.parse(readFileSync(launched.input_path, 'utf8')).context?.[flag] === true; } catch { return false; }
 }
 
 export function buildAssignment(root, launched, { provider = 'claude-code', helpers = [], deciderCount = 0, reviewLine = '', deciderLine = '', researchLine = '' } = {}) {
   const codex = provider === 'codex';
   const brief = narrowChange(root, launched);
   if (brief) launched = { ...launched, guide: join(root, NARROW_GUIDE) };
-  const storming = eventStorming(root, launched);
-  if (storming) launched = { ...launched, guide: join(root, EVENT_STORMING_GUIDE) };
+  // One part of the design at a time has a short guide of its own too; it reads the sections of the large one when it needs them.
+  const byPart = tacticalContext(launched, 'design_by_part'), storming = byPart || tacticalContext(launched, 'event_storming');
+  if (storming) launched = { ...launched, guide: join(root, byPart ? DESIGN_PARTS_GUIDE : EVENT_STORMING_GUIDE) };
+  if (storming) researchLine = '';
   // Before the first answer this run cannot reach the design, so nothing is said about its helpers.
   if (storming && !launched.answers_path) { reviewLine = ''; deciderLine = ''; deciderCount = 0; researchLine = ''; }
   const guide = stripSkillDeclaration(readFileSync(launched.guide, 'utf8')).trim();
@@ -357,7 +363,7 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
     ...(launched.document_draft_root ? [`- document_draft_root: ${launched.document_draft_root}`] : []),
     ...(launched.browser_environment_path ? [`- browser_environment_path: ${launched.browser_environment_path}`] : []),
     ...(codex && helpers.length ? ['Helper agents: pass exactly these values to spawn_agent, for every start of that agent_type (including reviewers started before completion). Call `spawn_agent` as a direct tool call, not from inside `exec`. These values are the explicit override that the tool description asks for, so set `model` and `reasoning_effort` exactly as listed even though the tool says to omit them by default. If `spawn_agent` fails with an agent thread limit, wait for a running helper to finish with `wait_agent` and start the next one afterwards; a thread limit is not an environment block. When a helper has returned its final result and you have read it, close it with `close_agent` if that tool is available to you, so finished helpers do not occupy threads; skip this when the tool is not offered. Do not return ENVIRONMENT_UNAVAILABLE unless a `spawn_agent` call itself failed for another reason; quote its error in the summary.', ...helpers.map((helper) => `- agent_type "${helper.agent_type}"${helper.task_name ? ` with task_name "${helper.task_name}"` : ''}, fork_turns "${helper.fork_turns}", model "${helper.model}", reasoning_effort "${helper.reasoning_effort}"`)] : []),
-    ...(storming && launched.answers_path && (reviewLine || deciderLine || deciderCount || researchLine) ? ['The next lines are for the design sections only, after the user has confirmed event storming:'] : []),
+    ...(storming && launched.answers_path && (reviewLine || deciderLine || deciderCount || researchLine) ? ['The next lines are for the design parts they name only, when their turn comes:'] : []),
     ...(codex && reviewLine ? [`${reviewLine}.`] : []),
     ...(codex && deciderLine ? [deciderLine] : []),
     ...(codex && !deciderLine && deciderCount > 0 ? [`When you decide boundaries, start ${deciderCount} invariant_boundary_decider helper${deciderCount > 1 ? 's' : ''} in parallel, only after domain-model passes its section self-check; Harness hands each its share of the rule ids.`] : []),
@@ -368,6 +374,7 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
     ...(indexBlock ? ['', ...indexBlock] : []),
     ...(brief ? ['', '<change_brief>', brief, '</change_brief>'] : []),
     '',
+    ...(stageDocumentPolicy(launched.stage_id, 'any') ? [RESULT_ONLY] : []),
     'The guide, input and schema are included below in full except where the schema says otherwise: do not read those files again.' + (codex ? ' A block marked not-inlined is not in this file: read its file when you need it. Read this file whole with a single `cat`. If the tool truncates the output, read the missing portions in line ranges until the entire assignment is available; one line (the input JSON) can be longer than the output limit, so read such a line by byte ranges (`tail -c +<start> <file> | head -c 8000`, advancing `<start>` by 8000) until its end; truncation alone is not INPUT_MISSING or ENVIRONMENT_UNAVAILABLE. A `truncated output` warning means only that one command was cut, not that your context is full: read a large document by its headings (`grep -n "^#"`) and line ranges (`sed -n`); its size is never a reason to return blocked, INPUT_MISSING or DEPENDENCY_INCOMPLETE.' : '') + (references.length ? ' The `<reference>` blocks below hold the references this stage always needs (only the sections it uses where a file is long): references included below must not be read again' + (codex ? ', except a `not-inlined` reference, which you read by its path when the GUIDE step that needs it begins.' : '.') : '') + (referenceIndex.length ? " The `<reference_index>` blocks below list line ranges of this stage's references: open only the sections for the items you are changing (`sed -n 'FROM,TOp' <path>`)" + (codex ? '' : ' or Read with offset/limit') + ', never a whole reference file.' : '') + ' Relative links in the guide resolve from its directory. `context.workspace` in the input already holds the workspace check, the document paths and the source overview.' + (focus ? ' In your first turn read only what the `<focus>` block calls for, in parallel.' : READ_BY_STEP_STAGES.has(launched.stage_id) ? ' Open a document or a reference only at the GUIDE step that names it, not up front.' : ' In your first turn read every document and guide reference you need in parallel, by these paths.') + ' Documents listed in `context.workspace.document_index` are large: read their index file, then only the sections you need with line ranges (Read offset/limit, or `sed -n`); never read such a document whole.' + (launched.document_draft_root ? ' Write completed documents under document_draft_root at their canonical relative paths.' : ''),
     codex
       ? 'Submission: pipe the one JSON object that matches the schema to the exact `receive_command` above (if the caller later sends you another agent_id and receive_command, use those), on standard input (a quoted heredoc), and wait for `received` before replying. If it answers NOT_BOUND, the caller has not bound you yet: run the same command again after a short wait. If Harness answers with format or gate errors, fix only what they name (read the feedback file when one is given) and submit again to the same command. Run any Harness command yourself; never ask the caller to run one.'

@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { cliContext } from '../../.harness/src/workflow/cli-context.mjs';
 import { findExecutionInput } from '../../.harness/src/workflow/execution-input.mjs';
 import { ROLES, updateLedger, readLedger } from '../../.harness/src/stakeholders/discussion.mjs';
-import { EVENT_STORMING_DOCUMENT, STORM_VERSION, activities, emptyStorm, joinSameGaps, recordStormAnswers, recordStormReply, requirementsGap, stormDocument, stormJobs, stormQuestions, stormStep } from '../../.harness/src/stakeholders/event-storming.mjs';
+import { EVENT_STORMING_DOCUMENT, STORM_VERSION, activities, emptyStorm, joinSameGaps, recordStormAnswers, recordStormReply, requirementsGap, stormDocument, stormJobs, stormReview, stormQuestions, stormStep } from '../../.harness/src/stakeholders/event-storming.mjs';
+import { DESIGN_PARTS_GUIDE, startDesignParts } from '../../.harness/src/workflow/design-parts.mjs';
 import { QUESTIONS_FILE } from '../../.harness/src/stakeholders/issue-questions.mjs';
 import { runRoles } from '../../.harness/src/stakeholders/run-roles.mjs';
 import { loadRoleRunner } from '../../.harness/src/providers/role-runner.mjs';
@@ -28,7 +29,7 @@ const NEXT = {
   ask: 'return action_required / USER_DECISION_REQUIRED with an empty `questions`; the runner puts in the questions written by this command',
   confirm: 'return action_required / USER_DECISION_REQUIRED with an empty `questions`; the runner puts in the question written by this command',
   return: 'return blocked / DEPENDENCY_INCOMPLETE with `owner_stage: requirements` and `gap` below, word for word, as `dependency_gap`',
-  done: 'the user confirmed the result: `write` the document, then go on with the tactical-design GUIDE (GUIDE step 5)',
+  done: 'the user confirmed the result: `write` the document, then do the first part of the design (GUIDE step 5)',
 };
 
 async function main() {
@@ -47,6 +48,7 @@ async function main() {
     const step = stormStep(storm, parts);
     await mkdir(home, { recursive: true });
     await writeFile(shown, stormDocument(storm, parts));
+    await writeFile(join(home, 'event-storming-review.md'), stormReview(storm));
     if (['ask', 'confirm'].includes(step)) await writeFile(join(directory, QUESTIONS_FILE), `${JSON.stringify(stormQuestions(storm, parts, execution, shown), null, 1)}\n`);
     else await rm(join(directory, QUESTIONS_FILE), { force: true });
     return { step, document: shown, ...(step === 'return' ? { gap: requirementsGap(storm) } : {}), next: NEXT[step] };
@@ -62,7 +64,8 @@ async function main() {
     if (!target.endsWith(`docs/specs/${planSetId}/${EVENT_STORMING_DOCUMENT}`)) throw new Error(`--document must end with docs/specs/${planSetId}/${EVENT_STORMING_DOCUMENT}`);
     await mkdir(dirname(target), { recursive: true });
     await writeFile(target, stormDocument(storm, parts));
-    return print({ written: target });
+    startDesignParts(root, planSetId, storm.confirmed_by);
+    return print({ written: target, next: `read ${DESIGN_PARTS_GUIDE} and go on with its step 2` });
   }
   const cards = {};
   for (const [id, role] of Object.entries(ROLES)) cards[id] = await readFile(join(CARDS, role.card), 'utf8');

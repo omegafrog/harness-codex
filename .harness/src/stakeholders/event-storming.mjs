@@ -100,7 +100,7 @@ export function stormJobs(storm, parts, step, cards) {
     const changed = changedSinceRead(storm, parts), touched = new Set(changed.map((item) => item.biz));
     return ROLE_IDS.filter((role) => storm.probed?.[role] !== probeOf(changed)).map((role) => ({ name: `probe-${role}`, input: { guide, task: 'probe', job: `probe-${role}`, role: cards[role], changed, activities: parts.filter((part) => touched.has(part.id)).map(({ id, text }) => ({ id, text })),
       other_events: parts.filter((part) => !touched.has(part.id)).flatMap((part) => storm.activities[part.id].storm.events.map((item) => `${part.id} ${part.name}: ${item.event} → ${item.changes}`)),
-      decided: storm.gaps.filter((gap) => gap.decision).map((gap) => ({ case: gap.case, decision: gap.decision.text })), answered: list(storm.answered).map((gap) => ({ case: gap.case, answer: gap.text })) } }));
+      decided: storm.gaps.filter((gap) => gap.decision).map((gap) => ({ case: gap.case, decision: gap.decision.text })), answered: list(storm.answered).map((gap) => ({ id: gap.id, case: gap.case, answer: gap.text })) } }));
   }
   if (step === 'check') {
     return [{ name: 'check-gaps', input: { guide, task: 'check', job: 'check-gaps', gaps: unchecked(storm).map(({ id, biz, case: situation, problem, kind, options }) => ({ id, biz, case: situation, problem, kind, options: options.map((option) => ({ id: option.id, rule: option.rule })) })), requirements: parts.document } }];
@@ -243,14 +243,19 @@ function addGaps(storm, biz, gaps) {
 function readProbed(storm, parts, job, reply) {
   const role = job.slice('probe-'.length), changed = changedSinceRead(storm, parts), touched = parts.filter((part) => changed.some((item) => item.biz === part.id));
   if (!Array.isArray(reply.gaps)) return ['gaps must be a list, [] when the changed rules leave nothing open'];
+  // An answer given before the change may no longer be true; its quote alone does not show that.
+  const outdated = list(reply.outdated), unknown = outdated.filter((id) => !list(storm.answered).some((gap) => gap.id === id));
   const problems = gapProblems(reply.gaps, touched.flatMap((part) => part.rules));
+  if (unknown.length) problems.push(`outdated: ${unknown.join(', ')} is no id of answered`);
   if (reply.gaps.length > PROBE_LIMIT) problems.push(`at most ${PROBE_LIMIT} open points; keep those that change what happens most`);
   if (problems.length) return problems;
   for (const gap of reply.gaps) addGaps(storm, touched.find((part) => part.rules.includes(gap.refs[0])).id, [{ ...gap, raised_by: [role] }]);
+  storm.outdated = [...list(storm.outdated), ...outdated];
   storm.probed = { ...storm.probed, [role]: probeOf(changed) };
   if (ROLE_IDS.every((id) => storm.probed[id] === probeOf(changed))) {
     for (const part of parts) storm.activities[part.id].read = ruleBlocks(part);
-    delete storm.probed;
+    storm.answered = list(storm.answered).filter((gap) => !storm.outdated.includes(gap.id));
+    delete storm.probed; delete storm.outdated;
   }
   return [];
 }
@@ -433,17 +438,9 @@ function flowLine(storm, flow) {
 }
 const table = (header, rows) => (rows.length ? [`| ${header.join(' | ')} |`, `|${header.map(() => '---').join('|')}|`, ...rows.map((row) => `| ${row.map(cell).join(' | ')} |`), ''] : ['없음', '']);
 
+// The result as the later stages and the user read it: events, commands and policies, nothing about how they were found.
 export function stormDocument(storm, parts) {
   const out = ['# 이벤트 스토밍', '', '승인된 요구사항에서 일어나는 사건과 그 원인을 찾은 결과다. 규칙의 원문은 `requirements.md`에 있다.', ''];
-  const open = openGaps(storm);
-  if (open.length) {
-    out.push('## 정해야 할 빈틈', '');
-    for (const gap of open) {
-      const agreed = agreedOption(gap);
-      out.push(`### ${gap.id} ${gap.case} (${[gap.biz, ...list(gap.also).map((item) => item.biz)].join(', ')})`, '', `- 문제: ${gap.problem}`, ...(gap.nearest ? [`- 가장 가까운 규칙: ${gap.nearest.rule} "${gap.nearest.quote}" — 지금 규칙으로는 둘 다 가능: ${gap.nearest.both.join(' / ')}`] : []), `- ${opinions(gap).length ? agreed ? `의견 일치: ${agreed.rule}` : '의견이 갈림' : '토의 전'}`, ...gap.options.flatMap((option) => [`- ${option.id} ${option.label}: ${option.rule}`, ...againstLines(option).map((line) => `  - ${line}`)]), ...opinions(gap).map((item) => `  - ${opinionLine(item)} [${item[1].option}]`), '');
-    }
-  }
-  if (!storm.confirmed_by && list(storm.answered).length) out.push('## 요구사항에 이미 답이 있어 묻지 않는 점', '', '지금 규칙대로 하면 화살표 뒤처럼 된다. 다르게 하고 싶은 것은 번호로 말하면 바꾼다.', '', ...storm.answered.map((gap) => `- ${gap.id} (${gap.biz}) ${gap.case} → ${gap.text} (${gap.by.map((item) => `${item.rule} "${item.quote}"`).join(', ')})`), '');
   for (const part of parts) {
     const entry = storm.activities[part.id];
     if (!entry) continue;
@@ -452,9 +449,27 @@ export function stormDocument(storm, parts) {
       '### 사건', '', ...table(['ID', '사건', '일으킨 명령', '뒤에 달라지는 것', '근거'], own.events.map((item) => [item.id, item.event, item.commands.join(', '), item.changes, item.refs.join(', ')])),
       '### 명령', '', ...table(['ID', '명령', '주체', '거절되는 경우', '근거'], own.commands.map((item) => [item.id, item.command, item.actors.join(', '), item.rejected.join(' / '), item.refs.join(', ')])),
       '### 정책', '', ...table(['ID', '이 사건이 일어나면', '자동으로 따르는 일', '근거'], own.policies.map((item) => [item.id, event.has(item.when) ? `${item.when} ${event.get(item.when)}` : item.when, item.then, item.refs.join(', ')])));
-    if (own.no_event.length) out.push('### 사건이 없는 규칙', '', ...own.no_event.map((item) => `- ${item.ids.join(', ')}: ${item.why}`), '');
   }
+  return `${out.join('\n').trimEnd()}\n`;
+}
+
+// How the result was reached: what is still open, what was taken as answered, what no event shows. It stays in the runtime folder, for the
+// questions to the user and the next step, and is no part of the document.
+export function stormReview(storm) {
+  const out = ['# 이벤트 스토밍 검토 기록', ''];
+  const open = openGaps(storm);
+  if (open.length) {
+    out.push('## 정해야 할 빈틈', '');
+    for (const gap of open) {
+      const agreed = agreedOption(gap);
+      out.push(`### ${gap.id} ${gap.case} (${[gap.biz, ...list(gap.also).map((item) => item.biz)].join(', ')})`, '', `- 문제: ${gap.problem}`, ...(gap.nearest ? [`- 가장 가까운 규칙: ${gap.nearest.rule} "${gap.nearest.quote}" — 지금 규칙으로는 둘 다 가능: ${gap.nearest.both.join(' / ')}`] : []), `- ${opinions(gap).length ? agreed ? `의견 일치: ${agreed.rule}` : '의견이 갈림' : '토의 전'}`, ...gap.options.flatMap((option) => [`- ${option.id} ${option.label}: ${option.rule}`, ...againstLines(option).map((line) => `  - ${line}`)]), ...opinions(gap).map((item) => `  - ${opinionLine(item)} [${item[1].option}]`), '');
+    }
+  }
+  if (list(storm.answered).length) out.push('## 요구사항에 이미 답이 있어 묻지 않는 점', '', '지금 규칙대로 하면 화살표 뒤처럼 된다. 다르게 하고 싶은 것은 번호로 말하면 바꾼다.', '', ...storm.answered.map((gap) => `- ${gap.id} (${gap.biz}) ${gap.case} → ${gap.text} (${gap.by.map((item) => `${item.rule} "${item.quote}"`).join(', ')})`), '');
+  const silent = Object.entries(storm.activities).flatMap(([id, entry]) => entry.storm.no_event.map((item) => `- ${id} ${item.ids.join(', ')}: ${item.why}`));
+  if (silent.length) out.push('## 사건이 없는 규칙', '', ...silent, '');
   const later = storm.gaps.filter((gap) => gap.kind === 'design');
   if (later.length) out.push('## 뒤 설계에서 정할 것', '', ...later.map((gap) => `- ${gap.biz} (${gap.refs.join(', ')}): ${gap.case} — ${gap.problem}`), '');
   return `${out.join('\n').trimEnd()}\n`;
 }
+export const designPoints = (storm) => list(storm?.gaps).filter((gap) => gap.kind === 'design').map((gap) => `${gap.biz} (${gap.refs.join(', ')}): ${gap.case} — ${gap.problem}`);

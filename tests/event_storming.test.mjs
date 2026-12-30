@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { ROLE_IDS } from '../.harness/src/stakeholders/discussion.mjs';
 import { decidedGaps, eventStormingFirst } from '../.harness/src/stakeholders/event-storming-phase.mjs';
-import { activities, agreedOption, emptyStorm, joinSameGaps, recordStormAnswers, recordStormReply, requirementsGap, stormDocument, stormJobs, stormQuestions, stormStep } from '../.harness/src/stakeholders/event-storming.mjs';
+import { activities, agreedOption, emptyStorm, joinSameGaps, recordStormAnswers, recordStormReply, requirementsGap, stormDocument, stormJobs, stormQuestions, stormReview, stormStep } from '../.harness/src/stakeholders/event-storming.mjs';
 import { questionContextProblems } from '../.harness/src/workflow/questions.mjs';
 import { evaluateTacticalDesignGate } from '../.harness/src/workflow/domain-model-gate.mjs';
 import { revisionBrief } from '../.harness/src/workflow/requirements-brief.mjs';
@@ -52,8 +52,9 @@ test('the roles look on their own, one reader per activity merges, and what the 
   assert.ok(!JSON.stringify(questions).includes('scope_effect'), 'the design stage takes no such field');
   assert.match(questions[1].options[1].consequence, /리드 개발자 동의: 근거/);
   const text = stormDocument(storm, parts);
-  assert.match(text, /## 정해야 할 빈틈[\s\S]*Q-01[\s\S]*의견 일치[\s\S]*Q-02[\s\S]*의견이 갈림/);
+  assert.match(stormReview(storm), /## 정해야 할 빈틈[\s\S]*Q-01[\s\S]*의견 일치[\s\S]*Q-02[\s\S]*의견이 갈림/);
   assert.match(text, /> 플레이어: 등록한다 {2}\n> → \*\*EV-01 준비1이 끝남\*\*/);
+  assert.deepEqual([...new Set(text.match(/^#+ .*/gm).map((line) => line.replace(/BIZ-\d+ .*/, 'BIZ')))], ['# 이벤트 스토밍', '## BIZ', '### 사건', '### 명령', '### 정책'], 'the result only, also while points are open');
   assert.match(text, /\| EV-02 \| 준비2이 끝남 \| CMD-02 \|/);
 });
 
@@ -81,7 +82,7 @@ test('a point the requirements answer is not asked, and an option that changes a
   const check = (gap) => (gap.id === 'Q-01' ? { gap: 'Q-01', verdict: 'answered', answered_by: [{ rule: 'INV-01', quote: '- 등록하면 준비' }], answer: '준비한다' } : { gap: gap.id, verdict: 'open', nearest: { rule: 'INV-02', quote: '등록하면 준비' }, both: ['남음', '사라짐'], against: [{ option: 'O1', rules: [{ rule: 'INV-02', quote: '등록하면 준비' }] }] });
   drive(storm, parts, ['ask'], { check });
   assert.deepEqual(storm.gaps.map((gap) => gap.id), ['Q-02']);
-  assert.match(stormDocument(storm, parts), /이미 답이 있어 묻지 않는 점[\s\S]*Q-01 \(BIZ-01\)[\s\S]*INV-01 "등록하면 준비"/);
+  assert.match(stormReview(storm), /이미 답이 있어 묻지 않는 점[\s\S]*Q-01 \(BIZ-01\)[\s\S]*INV-01 "등록하면 준비"/);
   const other = structuredClone(storm);
   recordStormAnswers(other, parts, { decisions: [{ gap: 'Q-01', rule: '준비하지 않는다', source: 'r:1', refs: ['INV-01', 'AC-02'] }, { gap: 'Q-02', option: 'O1', source: 'r:1' }] });
   assert.match(requirementsGap(other), /BIZ-01, BIZ-02 \(INV-01, AC-02\): .* → 준비하지 않는다 \[사용자 답변 r:1\]/, 'a rule of another activity the answer names stays with it');
@@ -118,7 +119,7 @@ test('decisions go to requirements first; then only the changed activity is brou
   drive(storm, changed, ['confirm']);
   recordStormAnswers(storm, changed, { confirm: 'r:3' });
   assert.equal(stormStep(storm, changed), 'done');
-  assert.doesNotMatch(stormDocument(storm, changed), /정해야 할 빈틈/);
+
 });
 
 test('a reply is sent back for a rule nobody names, an unknown rule, a loose key or options that do not differ', () => {
@@ -148,7 +149,10 @@ test('the roles look once at rules that changed, and an answered point stays whi
   const gap = { case: '버린 뒤 다시 등록', problem: '정해지지 않음', kind: 'missing', refs: ['INV-01'], options: [option('O1'), option('O2')] };
   assert.match(recordStormReply(storm, changed, jobs[0], JSON.stringify({ job: jobs[0].name, gaps: [{ ...gap, refs: ['INV-02'] }] })).join(), /of the activities given/);
   assert.match(recordStormReply(storm, changed, jobs[0], JSON.stringify({ job: jobs[0].name, gaps: [gap, gap, gap] })).join(), /at most 2/);
+  assert.match(recordStormReply(storm, changed, jobs[0], JSON.stringify({ job: jobs[0].name, gaps: [], outdated: ['Q-99'] })).join(), /Q-99 is no id of answered/);
+  assert.deepEqual(recordStormReply(storm, changed, jobs[0], JSON.stringify({ job: jobs[0].name, gaps: [], outdated: ['Q-02'] })), []);
   drive(storm, changed, ['ask'], { probe: (input) => (/TECH/.test(input.job) ? [gap] : []) });
+  assert.deepEqual(storm.answered.map((item) => item.id), ['Q-01'], 'an answer the change made untrue is taken back');
   assert.deepEqual(storm.gaps.map((item) => [item.id, item.biz, item.raised_by]), [['Q-03', 'BIZ-01', ['LENS-TECH']]]);
   recordStormAnswers(storm, changed, { decisions: [{ gap: 'Q-03', option: 'O1', source: 'r:2' }] });
   storm.gaps[0].written = true;

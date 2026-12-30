@@ -45,12 +45,13 @@ The activity's rules changed, or the user asked for `changes`. `present` is the 
 
 You are the role on the card `role` and see no other role's answer. The rules in `changed` changed after the roles last looked (`before` and `now`; `null`: unknown, new or removed). Find what the changed rules leave open, with the eyes of your role as in `find`: also when one of them meets an unchanged rule of `activities` or an event of `other_events` that is under way or already past.
 
-- Raise only a point that a changed rule opens; an unchanged rule was looked at before. `decided` and `answered` are settled: raise none of them again.
+- Raise only a point that a changed rule opens; an unchanged rule was looked at before. `decided` is settled: raise none of it again.
+- `answered` was judged before the change. Go through it: when a changed rule makes an `answer` untrue, name its id in `outdated`, and raise the point only when the rules now leave it open. The rest stays settled.
 - Compare with the text of `activities` first. At most 2 points in all, those that change most; `[]` when nothing is open, which is a good answer.
 - A gap has the form and the options of `merge`. `refs` starts with the changed rule and names only rules of `activities`.
 
 ```json
-{"job": "", "gaps": [{"case": "", "problem": "", "kind": "missing", "refs": ["INV-01"], "options": [{"id": "O1", "label": "", "rule": "", "effect": "", "example": "", "keeps": false}, {"id": "O2", "label": "", "rule": "", "effect": "", "example": "", "keeps": false}]}]}
+{"job": "", "outdated": [], "gaps": [{"case": "", "problem": "", "kind": "missing", "refs": ["INV-01"], "options": [{"id": "O1", "label": "", "rule": "", "effect": "", "example": "", "keeps": false}, {"id": "O2", "label": "", "rule": "", "effect": "", "example": "", "keeps": false}]}]}
 ```
 
 ## `check`
