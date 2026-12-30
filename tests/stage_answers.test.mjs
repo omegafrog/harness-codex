@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { carriedRefs, dropSettledAnswers, settleUserSources } from '../.harness/src/workflow/stage-answers.mjs';
 import { RERUN_FEEDBACK } from '../.harness/src/workflow/answer-text.mjs';
-import { answersFingerprint, evaluateRequirementsDocumentGate, recordApprovedRequirementsDefaults, requirementsChanges, requirementsDefaults } from '../.harness/src/workflow/requirements-document-gate.mjs';
+import { answersFingerprint, changedLines, evaluateRequirementsDocumentGate, recordApprovedRequirementsDefaults, requirementsChanges, requirementsDefaults } from '../.harness/src/workflow/requirements-document-gate.mjs';
 import { compactFinished } from '../.harness/src/workflow/stage-cli.mjs';
 import { keepRewrite } from '../.harness/src/workflow/requirements-rewrite.mjs';
 import { doc, gapTable, inReaderLayout, reviewed } from './support/decision-fixtures.mjs';
@@ -144,6 +144,7 @@ test('the approval request shows what changed since the last approval beside its
   assert.equal(changes.length, 2);
   assert.ok(changes[0].startsWith('INV-02 변경') && changes[0].includes(PERMISSION) && changes[0].includes(OTHER), changes[0]);
   assert.ok(changes[1].startsWith('INV-04 삭제'), changes[1]);
+  assert.equal(changedLines('EX-01', 'EX-01 실패: 상황: 중단; 처리: 표시', 'EX-01 실패: 상황: 중단; 처리: 숨김'), 'EX-01 실패 변경 · 뺀 줄: 처리: 표시 · 넣은 줄: 처리: 숨김', 'an unchanged line is not repeated');
   // The finish result carries the same list, so the orchestrator neither diffs nor reads the document.
   const defaults = requirementsDefaults({ root, planSetId: PLAN });
   assert.deepEqual(defaults.changes, changes);

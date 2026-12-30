@@ -337,7 +337,7 @@ export const shownChanges = (changes) => changes.length > CHANGES_SHOWN ? [`규�
 export const changesStep = (changes) => changes.length > CHANGES_SHOWN
   ? `Show the changes_ko line verbatim with the link to requirements.md: ${changes.length} rules changed, too many to list. Do not run git diff or read the document for this.`
   : changes.length
-  ? `Show every changes_ko line verbatim under the heading "지난 승인 뒤 바뀐 규칙" (${changes.length} rule(s) changed, removed or added since the user last approved, old text beside new) and say that every other rule stays as approved. The runner compared the documents: do not run git diff or read requirements.md for this.`
+  ? `Show every changes_ko line verbatim under the heading "지난 승인 뒤 바뀐 규칙" (${changes.length} rule(s) changed, removed or added since the user last approved, for a changed rule the lines that went and came) and say that every other rule stays as approved. The runner compared the documents: do not run git diff or read requirements.md for this.`
   : 'The runner compared the documents: no rule changed since the user last approved. Say so in one sentence; do not run git diff for this.';
 export function finishNext({ hookDown = false, status, code, stageId, executionId, ownerStage = null, staleOrder = null, requirementsPresent = true, requirementsRecheck = null, requirementsDefaults = [], priorApprovalAt = null, requirementsApprovalCarried = null, designApprovalNeeded = true, designBlocker = null, provider = 'codex', staleResult = false, hasQuestions = false, quickFix = false }) {
   const call = (stage, extra = '') => stageCall(provider, stage, extra);

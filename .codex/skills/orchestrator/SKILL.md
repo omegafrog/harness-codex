@@ -14,7 +14,7 @@ main_session: true
 
 Harness 원본 자체의 수정 요청도 활성 workflow보다 우선하며 현재 checkout에서 직접 처리한다. 기존 대기 질문의 답으로 해석하거나 workflow를 임의로 진행하지 않는다.
 
-신규 요청이나 재개 시 현재 디렉터리에서 `node .harness/scripts/harness-context.mjs --entry`를 실행한다. 사용자가 기존 workflow의 worktree를 명시하거나 연결된 세션으로 지정하면 그 worktree에서 같은 명령을 실행한다. 주 대화의 실제 신원이 확인되면 대화를 처음 연 디렉터리가 달라도 해당 worktree에서 재개한다. 아래 옵션 요청을 먼저 구분하고, 그 외에는 맞는 `next`를 우선한다. 출력에 `pending_ask`가 있고 이번 사용자 턴이 실제 답일 때만 요청을 다시 묻지 말고 원문 그대로 `node .harness/scripts/harness.mjs next --request '<사용자 메시지>'`로 넘긴다. 필요한 세션이 `session_verified: false`이면 대화를 확인할 수 없다고 알리고 멈춘다.
+활성 workflow에 대한 답변·승인·수정·계속 요청이면 진입 명령 없이 바로 `node .harness/scripts/harness.mjs next`나 `reply`를 실행한다. 새 대화라 직전 질문을 모르면 `next`가 먼저다. 그 밖의 신규 요청이거나 `next`가 활성 workflow를 찾지 못하면 현재 디렉터리에서 `node .harness/scripts/harness-context.mjs --entry`를 실행한다. 사용자가 기존 workflow의 worktree를 명시하거나 연결된 세션으로 지정하면 그 worktree에서 같은 명령을 실행한다. 주 대화의 실제 신원이 확인되면 대화를 처음 연 디렉터리가 달라도 해당 worktree에서 재개한다. 아래 옵션 요청을 먼저 구분하고, 그 외에는 맞는 `next`를 우선한다. 출력에 `pending_ask`가 있고 이번 사용자 턴이 실제 답일 때만 요청을 다시 묻지 말고 원문 그대로 `node .harness/scripts/harness.mjs next --request '<사용자 메시지>'`로 넘긴다. 필요한 세션이 `session_verified: false`이면 대화를 확인할 수 없다고 알리고 멈춘다.
 
 사용자가 활성 workflow의 특정 단계를 다시 열거나 수정하라고 하면 [workflow-rewind](../workflow-rewind/SKILL.md)를 따른다(`references/coordination.md`).
 

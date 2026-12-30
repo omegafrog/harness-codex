@@ -1171,8 +1171,18 @@ export function requirementsRewrite({ root, executionId, planSetId, requirements
   return { ...rewriteReport({ before: committed, after: requirements, map, decided }), left_out: leftOut(committed, requirements, map, decided) };
 }
 
-// What the user approved last time, as { id: sentence }: the approval request shows each rule that has changed or gone since, old text
-// beside new. Before the first record, the commit that was current when the defaults were approved stands in for it.
+// Only the lines of a rule that went or came: a rule printed whole twice hides the change from the user and fills every later call of
+// the orchestrator.
+export function changedLines(id, old, now) {
+  const head = (text) => text.slice(0, Math.max(0, text.indexOf(': '))), lines = (text) => text.slice(head(text) ? head(text).length + 2 : 0).split('; ').map((line) => line.trim()).filter(Boolean);
+  const before = lines(old), after = lines(now), gone = before.filter((line) => !after.includes(line)), come = after.filter((line) => !before.includes(line));
+  const renamed = head(old) !== head(now) ? ` (이전 이름: ${head(old)})` : '', name = head(now) || id;
+  if (!gone.length && !come.length) return `${name}${renamed} 변경 · 줄 순서${renamed ? '나 이름' : ''}만 바뀜`;
+  return `${name}${renamed} 변경${gone.length ? ` · 뺀 줄: ${gone.join('; ')}` : ''}${come.length ? ` · 넣은 줄: ${come.join('; ')}` : ''}`;
+}
+
+// What the user approved last time, as { id: sentence }: the approval request shows each rule that has gone since and the lines that
+// changed in the others. Before the first record, the commit that was current when the defaults were approved stands in for it.
 const approvedRulesPath = (root, planSetId) => approvedDefaultsPath(root, planSetId).replace('approved-defaults', 'approved-rules');
 export function requirementsChanges({ root, planSetId }) {
   return rulesSinceApproval({ root, planSetId }) ?? [];
@@ -1192,7 +1202,7 @@ function rulesSinceApproval({ root, planSetId }) {
   if (before === null) return null;
   const known = before instanceof Map ? before : ruleTexts(before);
   return [
-    ...changedRules(before, now).map(({ id, before: old, after }) => after === null ? `${id} 삭제 · 이전: ${old}` : `${id} 변경 · 이전: ${old} → 지금: ${after}`),
+    ...changedRules(before, now).map(({ id, before: old, after }) => after === null ? `${id} 삭제 · 이전: ${old}` : changedLines(id, old, after)),
     ...[...ruleTexts(now)].filter(([id]) => !known.has(id)).map(([id, text]) => `${id} 추가 · ${text}`),
   ];
 }
