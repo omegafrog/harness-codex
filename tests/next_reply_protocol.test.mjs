@@ -364,6 +364,8 @@ test('after the discussion returns, next finishes it and asks before the next st
   assert.equal((await state(workspace)).stages.discover.status, 'completed', JSON.stringify(step));
   // The discussion ends with the user's decisions: the runner stops, also when next is repeated, until the user says to go on.
   assert.deepEqual([step.kind, step.stage_id, harness(workspace, ['next']).kind], ['ask', 'discover', 'ask'], JSON.stringify(step));
+  assert.deepEqual(step.documents_ko, [`- [stakeholder-analysis.md](<${join(workspace, analysisPath)}>)`]);
+  assert.match(step.instruction, /documents_ko line verbatim/);
   await codexUserPrompt(workspace, '진행해', { prefix: '' });
   const following = harness(workspace, ['reply', '--text', '진행해', '--intent', 'approve']);
   assert.deepEqual([following.kind, following.stage_id], ['spawn', 'requirements'], JSON.stringify(following));

@@ -1160,7 +1160,7 @@ try {
     }
     // Compat: an execution started before ADR-016 D2 may still hold a draft batch or draft root; the batch pipeline below applies
     // those drafts once. With direct writes there are no drafts and stageDocumentBatch returns null.
-    if (stageCovers(input.skill, 'stakeholder-analysis')) await (await import('../../.harness/src/workflow/stakeholder-analysis-gate.mjs')).refreshDiscussionSections({ root, input, planSetId, draftExecutionId: id });
+    if (stageCovers(input.skill, 'stakeholder-analysis')) await (await import('../../.harness/src/workflow/stakeholder-analysis-gate.mjs')).refreshDiscussionSections({ root, input, planSetId, draftExecutionId: id, completed: raw.status === 'completed' });
     const batch = await stageDocumentBatch({ root, input, envelope: raw, planSetId, binding, workerId: current.native_agent_id, allowInline: Boolean(schema.properties.result.properties.artifact_contents) })
       .catch((error) => { if (!error.submission) throw error; return rejectSubmission(error); });
     writtenBatch = batch;

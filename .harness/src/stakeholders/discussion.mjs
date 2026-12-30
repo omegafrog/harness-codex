@@ -564,6 +564,12 @@ export const decisionText = (issue) => {
   return [option ? `${option.option_id} ${option.statement}` : null, issue.decision.text ? `사용자 문구: "${issue.decision.text}"` : null, ...list(issue.decision.details).map((entry) => `이어서 정한 것: ${entry.text}`)].filter(Boolean).join(' — ');
 };
 
+// One line for each thing the user decided, for showing the result without opening the document.
+export const decisionLines = (ledger) => [...carriedDecisions(ledger), ...ledger.issues].filter((issue) => issue.decision).map((issue) => {
+  const option = issue.options.find((o) => o.option_id === issue.decision.option_id);
+  return `- ${issue.issue_id} ${issue.name}: ${squash(option?.statement ?? issue.decision.text).split(/(?<=[.다])\s/)[0]}`;
+});
+
 export const checkInput = (ledger) => ({
   mode: 'intent-check', request: ledger.request, ...(ledger.intent.answers ? { user_answers: ledger.intent.answers } : {}), intent: ledger.intent.items.map(({ id, kind, text, measure }) => ({ id, kind: INTENT_KINDS[kind], text, ...(measure ? { measure } : {}) })),
   decisions: [...carriedDecisions(ledger), ...ledger.issues].map((issue) => ({ issue_id: issue.issue_id, name: issue.name, ...(issue.changes && !issue.options.find((o) => o.option_id === issue.decision?.option_id)?.keeps ? { changes: issue.changes } : {}), decision: decisionText(issue) })),

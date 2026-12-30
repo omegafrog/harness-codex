@@ -9,12 +9,14 @@ import { spawnSync } from 'node:child_process';
 import { followingStage } from '../src/workflow/following-stage.mjs';
 import { FAILURE_CLASS, WORKER_REPAIRABLE, harnessDefectAsk, isProgrammingError, logFailureDetail, orchestratorFailure } from '../src/workflow/orchestrator-failure.mjs';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PRE_SPEC_STAGES, canonicalStageId, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_STAGES, designApprovalTarget, isCurrentStage, legacyMergedStages, mergedStageId } from '../src/workflow/worktree-stages.mjs';
 import { addendumActive, addendumDue, addendumResumable, addendumRetriesLeft, addendumFeedback, readAddendum, countAddendumRetry, reopenForAddendum } from '../src/workflow/e2e-addendum.mjs';
 import { publicationDone, publishAfterApproval } from '../src/workflow/runner-publication.mjs';
 import { resolveCommandContext } from '../src/workflow/cli-context.mjs';
+import { discussionLedger } from '../src/workflow/stakeholder-analysis-gate.mjs';
+import { decisionLines } from '../src/stakeholders/discussion.mjs';
 import { recheckRequirementsBeforeApproval, requirementsDefaults, requirementsRecheckFeedback } from '../src/workflow/requirements-document-gate.mjs';
 import { carriedRequirementsApproval, changesStep, codexTaskName, compactQuestions, continuesWithoutApproval, nativeReceiveCommand } from '../src/workflow/stage-cli.mjs';
 import { RERUN_FEEDBACK, resolveRevision, revisableStageIds, waitingQuestions } from '../src/workflow/answer-text.mjs';
@@ -461,7 +463,7 @@ function afterFinish(stageId, finished) {
   if (entry?.status === 'cancelled') return cancelledStageAsk(base);
   // A stage holding a revision code it may not return left its work unfinished: it continues itself, never its code's owner.
   if (!questions.length && entry?.status === 'waiting' && isRevisionCode(entry.code) && !revisionAllowed(stageId, entry.code)) return ask({ ...base, questions: [], unfinished: true, instruction: `${stageId} left its work unfinished; this does not send the workflow back to an earlier stage. Show the summary in Korean and ask whether to continue ${stageId}. When the user says to continue, run \`node .harness/scripts/harness.mjs reply --revise-text <the user's reply verbatim> --revise-stage ${stageId}\` (not --text): it relaunches ${stageId} with its previous result.` });
-  if (!questions.length) return ask(withRequirementsDefaults({ ...base, questions: [], instruction: base.code === 'REVIEW_REQUIRED' ? REVIEW_INSTRUCTION : APPROVAL_INSTRUCTION }, state));
+  if (!questions.length) return ask(withRequirementsDefaults({ ...base, questions: [], instruction: base.code === 'REVIEW_REQUIRED' ? REVIEW_INSTRUCTION : APPROVAL_INSTRUCTION, ...(base.status === 'completed' ? finalResult(stageId, base.artifacts) : {}) }, state));
   return ask({ ...base, ...questionBatch(stageId, state, questions) });
 }
 
@@ -606,7 +608,23 @@ async function retryFailedResult(stageId, entry, explicitResume = false) {
 }
 
 import { isRevisionCode, revisionAllowed } from '../src/workflow/revision-codes.mjs';
-const APPROVAL_INSTRUCTION = 'Show the summary in Korean, then run `node .harness/scripts/harness.mjs reply --text <verbatim> (--intent approve | --revise-text <verbatim> --revise-stage <stage-id>)`. Valid stage ids are listed in `revisable_stages` of this result. Add `--rerun true` when the user only wants the stage run again and names no change to its result.';
+// What the user gets to see of a finished stage: a link to each document, and after a discussion what they decided. Code writes the
+// lines, because a worker's summary says that it recorded the result, not what the result is.
+function finalResult(stageId, artifacts) {
+  let planSetId = null;
+  try { planSetId = resolveCommandContext({ root }).plan_set_id; } catch { /* not a linked worktree */ }
+  // The stage's own document is shown also when the worker left it out of its artifacts.
+  const own = { discover: 'stakeholder-analysis.md', requirements: 'requirements.md' }[mergedStageId(stageId)];
+  const paths = [...(own && planSetId ? [`docs/specs/${planSetId}/${own}`] : []), ...(Array.isArray(artifacts) ? artifacts : []).map((item) => item?.path)];
+  const documents = paths.filter((path) => path?.endsWith('.md')).map((path) => resolve(root, path)).filter((path) => existsSync(path));
+  let decisions = [];
+  if (stageId === 'discover') {
+    const ledger = discussionLedger(io, planSetId);
+    decisions = ledger ? decisionLines(ledger) : [];
+  }
+  return { ...(documents.length ? { documents_ko: [...new Set(documents)].map((path) => `- [${basename(path)}](<${path}>)`) } : {}), ...(decisions.length ? { decisions_ko: decisions } : {}) };
+}
+const APPROVAL_INSTRUCTION = 'Show the summary in Korean, with every documents_ko line verbatim under the heading "최종 결과물" and every decisions_ko line verbatim under "정한 것" when present, then run `node .harness/scripts/harness.mjs reply --text <verbatim> (--intent approve | --revise-text <verbatim> --revise-stage <stage-id>)`. Valid stage ids are listed in `revisable_stages` of this result. Add `--rerun true` when the user only wants the stage run again and names no change to its result.';
 // E2E 2026-12-09 finding 16: a completed requirements approval ask carries the decisions made without asking (defaults_ko),
 // computed from the canonical document each time the ask is returned, so a re-shown ask is never stale.
 function withRequirementsDefaults(pending, state) {

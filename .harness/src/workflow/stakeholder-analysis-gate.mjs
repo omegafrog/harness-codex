@@ -342,14 +342,18 @@ export function discussionLedger(session, planSetId) {
 }
 
 // The discussion sections are code's own text: when they differ from the record, code writes them again instead of returning the stage.
-export async function refreshDiscussionSections({ root, input, planSetId, draftExecutionId }) {
+// `completed`: nothing is asked any more, so the scenario that joined the recommended options of the questions goes too.
+export async function refreshDiscussionSections({ root, input, planSetId, draftExecutionId, completed = false }) {
   const ledger = discussionLedger(input?.session_directory, planSetId);
   if (!ledger) return false;
   const { resolveStageDocument } = await import('./stage-documents.mjs');
   const path = await resolveStageDocument(root, `docs/specs/${planSetId}/stakeholder-analysis.md`, draftExecutionId);
   const text = path && await readFile(path, 'utf8').catch((error) => { if (error.code === 'ENOENT') return null; throw error; });
-  if (!text || !hasSections(text) || text.includes(renderSections(ledger))) return false;
-  await writeFile(path, writeSections(text, ledger));
+  if (!text || !hasSections(text)) return false;
+  const current = text.includes(renderSections(ledger)) ? text : writeSections(text, ledger);
+  const next = completed ? `${current.replace(new RegExp(SCENARIO_LINE.source, 'gm'), '').trimEnd()}\n` : current;
+  if (next === text) return false;
+  await writeFile(path, next);
   return true;
 }
 

@@ -63,6 +63,10 @@ test('no role starts before the intent is confirmed, and differing sections are 
   assert.equal(await refresh(), true);
   assert.match(readFileSync(document, 'utf8'), /사용자 확인: run-1:1[\s\S]*작업자가 쓴 글/);
   assert.equal(await refresh(), false);
+  writeFileSync(document, `${readFileSync(document, 'utf8')}\n- 추천 조합 시나리오: 두 추천을 함께 쓴다.\n`);
+  assert.equal(await refresh(), false, 'the scenario stays while questions are asked');
+  assert.equal(await refreshDiscussionSections({ root, input: { session_directory: io }, planSetId: 'plan-a', draftExecutionId: 'run-2', completed: true }), true);
+  assert.doesNotMatch(readFileSync(document, 'utf8'), /추천 조합/);
 });
 
 test('a discussion started again keeps the decisions of the user and opens only what is new', () => {
