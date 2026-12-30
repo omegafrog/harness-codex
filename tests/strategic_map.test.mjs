@@ -170,7 +170,7 @@ test('discover writes only the discussion result, and requirements starts a new 
   for (const [name, allowed] of [['stakeholder-analysis.md', true], ['requirements.md', false], ['requirements-review.md', false], ['requirements.json', false]]) assert.equal(isStageDocumentTarget('discover', PLAN, `docs/specs/${PLAN}/${name}`), allowed, name);
   assert.equal(isStageDocumentTarget('requirements', PLAN, `docs/specs/${PLAN}/requirements.md`), true);
   const text = requirementsSkeleton(PLAN, '글을 쓰고\n지운다');
-  assert.match(text, /- 상태: draft\n- 경계, 용어: [\s\S]*  > 글을 쓰고\n  > 지운다\n[\s\S]*\n## 2\. 업무\n$/);
+  assert.match(text, /- 상태: draft\n- 경계, 용어: [\s\S]*\n## 목표\n[\s\S]*\n## 2\. 업무\n[\s\S]*\n> 글을 쓰고\n> 지운다\n$/);
   assert.equal(bareRequirements(text), text, 'already in the current shape');
 });
 

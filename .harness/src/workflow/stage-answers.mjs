@@ -57,7 +57,8 @@ const CITED = new RegExp(`(?:(?:answers\\.json|사용자 답변)[\\s\`]*)?${QUES
 const REPEATED = new RegExp(`${USER_DECISION}(?:[\\s,;·]+${USER_DECISION})+`, 'g');
 // A row that also holds a proposal of the agent keeps it; only the words of the user leave.
 const REQUESTED = /사용자 수정 지시(?:\s*[:：]?\s*(?:“[^”]*”|"[^"]*")|\s*[:：]\s*[^.;|]*[^.;|\s])/g;
-const named = (text) => [...new Set(text.match(/\b(?:OPEN|CAND)-\d+\b/g) ?? [])].join(', ');
+// These ids live in stakeholder-analysis.md, which stays: the finished document still names the decision it follows.
+const named = (text) => [...new Set(text.match(/\b(?:OPEN|CAND|ISS)-\d+\b/g) ?? [])].join(', ');
 export function settleUserSources(text) {
   if (typeof text !== 'string') return text;
   let records = false;

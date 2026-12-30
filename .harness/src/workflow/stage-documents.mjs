@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, posix } from 'node:path';
 import { sessionOutputPath } from './session-output.mjs';
@@ -332,10 +332,32 @@ export async function readDocumentWriterReceipt(root, batch) {
   return receipt;
 }
 
+// A finish that stopped after its own commit left the documents as the runner rewrote them. They are put back to the submitted text, so
+// finish can go on, only when nobody else touched them: unchanged since a HEAD that only this stage's runner commits moved.
+async function restoreOwnPublication({ root, batch, planSetId, skill }) {
+  if (!await readJson(batchFile(root, batch.execution_id, 'written.json', false))) return;
+  const { head } = await readJson(batchFile(root, batch.execution_id, 'rollback.json', false)) ?? {};
+  const changed = [];
+  for (const entry of batch.entries) if (entry.base === 'workspace' && checksum(await currentBuffer(root, entry.path)) !== entry.after_sha256) changed.push(entry);
+  if (!head || !changed.length || head === currentHead(root)) return;
+  const git = (...args) => spawnSync('git', args, { cwd: root, encoding: 'utf8' });
+  const paths = changed.map((entry) => entry.path);
+  if (git('diff', '--quiet', 'HEAD', '--', ...paths).status !== 0) return;
+  const log = git('log', '--format=%s', `${head}..HEAD`);
+  const subjects = log.status === 0 ? log.stdout.split('\n').filter(Boolean) : [];
+  if (!subjects.length || subjects.some((subject) => subject !== `${skill}: ${planSetId}`)) return;
+  for (const { path, content, after_sha256 } of changed) {
+    const text = content === null ? null : Buffer.from(content, 'base64');
+    if (checksum(text) !== after_sha256) throw new Error(`Corrupt stage document draft: ${path}`);
+    await applyFile(root, path, text, dirname(batchFile(root, batch.execution_id, 'lock')), ((await fileInfo(join(root, path)))?.mode ?? 0o644) & 0o777);
+  }
+}
+
 export async function writeStageDocumentBatch({ root, batch, planSetId, skill }) {
   const id = batch.execution_id;
   const assignment = batch.composition;
   const lock = batchFile(root, id, 'lock');
+  await restoreOwnPublication({ root, batch, planSetId, skill });
   const written = await readDocumentWriterReceipt(root, batch);
   if (written) return written;
   await rollbackStageDocumentWrite(root, id);

@@ -11,8 +11,9 @@ import { withoutRuleLinks } from '../src/workflow/requirements-layout.mjs';
 import { migrateRequirementsJson, renderRequirementsMarkdown, requirementsJsonPath } from '../src/workflow/requirements-json.mjs';
 
 import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { joinRequirements, REQUIREMENTS_REVIEW_DOCUMENT, requirementsReviewPath } from '../src/workflow/requirements-review.mjs';
+import { overlaps, rewriteMapPath, wordy } from '../src/workflow/requirements-rewrite.mjs';
 import { requirementsSkeleton } from '../src/workflow/strategic-map.mjs';
 import * as documentGate from '../src/workflow/requirements-document-gate.mjs';
 import { evaluateStakeholderAnalysisGate } from '../src/workflow/stakeholder-analysis-gate.mjs';
@@ -25,7 +26,7 @@ import { documentDraftRoot } from '../src/workflow/stage-documents.mjs';
 import { cliContext } from '../src/workflow/cli-context.mjs';
 import { sectionErrors } from './harness-check.mjs';
 
-const { gapReviewScope, gapReviewDefaults, gapReviewRows, gapReviewCovered } = documentGate;
+const { gapReviewScope, gapReviewDefaults, gapReviewRows, gapReviewCovered, requirementsRewrite } = documentGate;
 
 const [command, ...rest] = process.argv.slice(2);
 const option = (name) => { const index = rest.indexOf(`--${name}`); return index >= 0 ? rest[index + 1] : undefined; };
@@ -43,11 +44,14 @@ async function writeGapRows({ draft, out, executionId, root }) {
   const rows = scoped ? open.rows : all;
   // The rules the agent decided alone that no review has classified in their present text.
   const defaults = open && (scoped || changed.length) ? open.defaults : gapReviewDefaults(text);
+  // A document rewritten from the former layout: every former rule beside the entries that carry it, for the reviewer to compare.
+  const former = executionId && root ? requirementsRewrite({ root, executionId, planSetId: basename(dirname(resolve(draft))), requirements: text }) : null;
+  const rewritten = former?.rows ?? [];
   // A reviewer given only rows_path still learns which two files hold the document.
   const paths = { requirements_draft_path: resolve(draft), ...(existsSync(review) ? { requirements_review_path: resolve(review) } : {}) };
   mkdirSync(dirname(out), { recursive: true });
-  writeFileSync(out, `${JSON.stringify({ scope: scoped ? 'changed' : 'all', ...paths, ...(scoped ? { changed_biz: changed, ...(open.changed_ids ? { changed_ids: open.changed_ids } : {}) } : {}), rows, ...(defaults.length ? { defaults } : {}) }, null, 2)}\n`);
-  return { scope: scoped ? 'changed' : 'all', count: rows.length, out, ...paths, reviewer_needed: !(scoped && !changed.length) };
+  writeFileSync(out, `${JSON.stringify({ scope: scoped ? 'changed' : 'all', ...paths, ...(scoped ? { changed_biz: changed, ...(open.changed_ids ? { changed_ids: open.changed_ids } : {}) } : {}), rows, ...(defaults.length ? { defaults } : {}), ...(rewritten.length ? { rewritten } : {}) }, null, 2)}\n`);
+  return { scope: scoped ? 'changed' : 'all', count: rows.length, out, ...paths, reviewer_needed: !(scoped && !changed.length), ...(former ? { rewrite: { map: rewriteMapPath(root, executionId), lost: former.lost, figures_missing: former.figures } } : {}), overlaps: overlaps(text), wordy: wordy(text) };
 }
 
 function createDraft(root, input, executionId) {
@@ -151,7 +155,7 @@ async function verify({ root, input, executionId, draft, noDomainChange, final }
       : gapRows.reviewer_needed ? 'Checks pass. Run the gap review with rows_path = gap_rows.out unless a review already covers these rows.' : 'Checks pass. No gap review reviewer is needed: earlier reviews cover every BIZ (a verify-mode run after user answers is still owed).',
     ...(present ? [] : [`${proposal} is missing and bounded-context completion needs it: write it, or if no common definition changes run verify with --no-domain-change.`]),
   ].join(' ');
-  const report = { command: 'verify', draft: draft.paths, rendered_changed: renderedChanged, gap_rows: { scope: gapRows.scope, count: gapRows.count, out: gapRows.out, requirements_draft_path: gapRows.requirements_draft_path, requirements_review_path: gapRows.requirements_review_path, reviewer_needed: gapRows.reviewer_needed }, checks, domain_sync_proposal: { path: proposal, present }, next };
+  const report = { command: 'verify', draft: draft.paths, rendered_changed: renderedChanged, gap_rows: { scope: gapRows.scope, count: gapRows.count, out: gapRows.out, requirements_draft_path: gapRows.requirements_draft_path, requirements_review_path: gapRows.requirements_review_path, reviewer_needed: gapRows.reviewer_needed }, ...(gapRows.rewrite ? { rewrite: gapRows.rewrite } : {}), ...(gapRows.overlaps.length ? { overlaps: gapRows.overlaps } : {}), ...(gapRows.wordy.length ? { wordy: gapRows.wordy } : {}), checks, domain_sync_proposal: { path: proposal, present }, next };
   if (!final) {
     console.log(JSON.stringify(report));
     return failed.length ? 1 : 0;

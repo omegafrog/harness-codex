@@ -508,7 +508,7 @@ test('draft and verify run through the native wrapper in one call each and never
     const [draftText, published] = [await readFile(kept, 'utf8'), await readFile(canonical, 'utf8')];
     await rm(kept); await rm(canonical);
     assert.ok(JSON.parse(wrapped('draft').stdout).created.some((path) => path.endsWith('/requirements.md')));
-    assert.match(await readFile(kept, 'utf8'), /^# 요구사항 명세\n[\s\S]*- 상태: draft\n[\s\S]*\n  > \S[\s\S]*\n## 2\. 업무\n$/);
+    assert.match(await readFile(kept, 'utf8'), /^# 요구사항 명세\n[\s\S]*- 상태: draft\n[\s\S]*\n## 2\. 업무\n[\s\S]*\n> \S[\s\S]*$/);
     await writeFile(kept, draftText); await writeFile(canonical, published);
   }
   assert.match(await readFile(draft.requirements_md, 'utf8'), /<!-- edited -->/);
@@ -577,7 +577,7 @@ test('a changed requirements document loses the change history of older document
   writeContextMap(root, 'community');
   t.after(() => rm(root, { recursive: true, force: true }));
   const path = 'docs/specs/community/requirements.md', git = (...args) => assert.equal(spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: root }).status, 0);
-  const text = doc(NONE), heading = text.split('\n').find((line) => /^### BIZ-01/.test(line));
+  const text = inReaderLayout(doc(NONE)), heading = text.split('\n').find((line) => /^### BIZ-01/.test(line));
   const old = text.replace(heading, () => `${heading}\n\n- 출처·변경 이력:\n  - requirements-fix: 예전 규칙 INV-99를 고침`);
   assert.notEqual(old, text);
   await mkdir(join(root, path, '..'), { recursive: true });

@@ -59,6 +59,8 @@ Follow the flow past its last step: for each completion ask what must happen nex
 
 Also name each input a BIZ depends on that has no `입력·출처` or no `실패` row (`missing_inputs`). A row you cannot judge from the text is `answered: false`.
 
+When `rows_path` holds `rewritten` (`{id, before, now}`), the document was rewritten shorter. Compare each `before` with the entries named in `now`. When an actor, condition, "only when", negation, figure or result on failure is gone or means something else, return it in `lost` with the `id`, the exact present sentence as `quote` (never null) and what is missing. Shorter wording, another order and a cited rule that says it are no loss.
+
 When `analysis_path` is given, compare each decided `ISS-nn` and each confirmed `INT-nn` with the document by meaning. Return in `lost` each one that a sentence weakens, narrows, widens or contradicts (`quote` that sentence), or that nothing in the document carries (`quote` null). A decision outranks an older intent item it changes. An intent item about how to work, not about what the service does, needs no sentence. This is no gap: the author corrects it without asking the user. `[]` when all arrived.
 
 Then classify the rules only the author decided: every `INV`/`EX` whose section 7 row says `요청 해석(에이전트 제안)` and names no user answer or revision, exactly the `defaults` of `rows_path` when given. Return one `defaults` entry per id. This is no gap and does not count toward the cap of gaps.

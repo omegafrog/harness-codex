@@ -6,12 +6,14 @@ const COMMON = /^###[ \t]+공통 규칙[ \t]*$/;
 const SECTION = /^####[ \t]+(흐름|핵심 규칙|완료 조건|예외)[ \t]*$/;
 const LABELS = { 흐름: '정상 시나리오', '핵심 규칙': '업무 규칙', '완료 조건': '완료 조건', 예외: '예외 시나리오' };
 const RULE = /^#{4,6}[ \t]+((?:INV|EX|AC)-\d+)\b[ \t]*(.*?)[ \t]*$/;
-const LINK = /\[((?:INV|EX|AC)-\d+)\b[^\]]*\]\(#[^)]*\)/g;
+const LINK = /\[((?:BIZ|INV|EX|AC)-\d+)\b[^\]]*\]\(#[^)]*\)/g;
+// The runner writes this list; without its links the section is empty.
+const LIST = /^(##[ \t]+업무 목록[ \t]*\n)[\s\S]*?(?=^#{1,2}[ \t]|(?![\s\S]))/m;
 const LEAD = /^\*\*(목적|주체)\*\*[ \t]*[:：]?[ \t]*(.*)$/;
 const FENCE = /^[ \t]*(?:```|~~~)/;
 
 // A citation as the worker writes it: the bare id.
-export const withoutRuleLinks = (text) => (typeof text === 'string' ? text.replace(LINK, '$1') : text);
+export const withoutRuleLinks = (text) => (typeof text === 'string' ? text.replace(LIST, '$1\n').replace(LINK, '$1') : text);
 
 const bullet = (line) => line.trim().replace(/^[-*+][ \t]+/, '');
 // The text under a rule heading in one line; a table row repeats its column names.
@@ -90,22 +92,29 @@ export function withRuleLinks(text) {
   if (!isReaderLayout(text)) return text;
   const lines = withoutRuleLinks(text).split('\n'), found = parts(lines);
   const names = new Map(found.flatMap((part) => part.rules).filter((rule) => rule.name).map((rule) => [rule.id, rule.name]));
+  const targets = new Map([...names].map(([id, name]) => [id, `${id} ${name}`]));
+  for (const line of lines) {
+    const biz = /^###[ \t]+(BIZ-\d+)[ \t]+(.*?)[ \t]*$/.exec(line);
+    if (biz) { names.set(biz[1], biz[2].replace(/[ \t]*\(SD-\d+\)$/, '')); targets.set(biz[1], `${biz[1]} ${biz[2]}`); }
+  }
   if (!names.size) return lines.join('\n');
   // The name a writer put after the id is taken into the link.
   const cited = new RegExp([...names].map(([id, name]) => `\\b${id}\\b(?: ${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})?`).join('|'), 'g');
   const link = (value) => value.replace(cited, (found) => {
     const id = /^[A-Z]+-\d+/.exec(found)[0];
-    return `[${id} ${names.get(id)}](#${slug(`${id} ${names.get(id)}`)})`;
+    return `[${id} ${names.get(id)}](#${slug(targets.get(id))})`;
   });
-  for (const part of found) {
-    let fence = false;
-    for (let at = part.start + 1; at < part.end; at += 1) {
-      if (FENCE.test(lines[at])) fence = !fence;
-      if (fence || /^#{1,6}[ \t]/.test(lines[at])) continue;
-      lines[at] = lines[at].split(/(`[^`]*`)/).map((piece, index) => (index % 2 ? piece : link(piece))).join('');
-    }
+  // Every section a reader follows; the user's own words (`>`) and the review records (6.5, 6.6, 7) keep their bare ids.
+  let fence = false, open = false;
+  for (const [at, line] of lines.entries()) {
+    if (FENCE.test(line)) fence = !fence;
+    if (fence) continue;
+    if (/^#{1,3}[ \t]/.test(line)) open = !/^#[ \t]|^#{2,3}[ \t]+(?:6\.[56]|7\.)/.test(line);
+    if (!open || /^#{1,6}[ \t]|^[ \t]*>/.test(line)) continue;
+    lines[at] = line.split(/(`[^`]*`)/).map((piece, index) => (index % 2 ? piece : link(piece))).join('');
   }
-  return lines.join('\n');
+  const list = [...names.keys()].filter((id) => id.startsWith('BIZ-')).map((id) => `- ${link(id)}`);
+  return lines.join('\n').replace(LIST, (_, heading) => `${heading}\n${list.join('\n')}\n\n`);
 }
 
 // What the layout needs before a reader or a later stage can use it: [{ id, why }].

@@ -33,7 +33,7 @@ test('the requirements.md template, the stage guides and the orchestrator agree 
   const template = await read(TEMPLATE);
   const document = fenced(template, 'markdown').find((block) => block.startsWith('# 요구사항 명세'));
   assert.ok(document, 'the template carries the document shape');
-  assert.deepEqual([...document.matchAll(/^## (.+)$/gm)].map((match) => match[1]), ['2. 업무', '6. 공통']);
+  assert.deepEqual([...document.matchAll(/^## (.+)$/gm)].map((match) => match[1]), ['목표', '업무 목록', '2. 업무', '6. 공통', '요청 원문', '7. 출처 기록']);
   assert.match(document, /^- 상태: draft \| fixed$/m);
   // Subdomains, contexts and the event flow have their own documents; requirements.md only links them.
   assert.match(document, /\]\(\.\.\/\.\.\/\.\.\/CONTEXT-MAP\.md\)/);

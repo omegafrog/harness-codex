@@ -21,7 +21,7 @@ const FORMER_POINTERS = [
 ];
 const POINTER = '- 경계, 용어: [CONTEXT-MAP.md](../../../CONTEXT-MAP.md), [CONTEXT.md](../../../CONTEXT.md)';
 // The start of a new requirements.md, in the shape of the template's header.
-export const requirementsSkeleton = (planSetId, request) => ['# 요구사항 명세', '', `- plan set: ${planSetId}`, '- 상태: draft', POINTER, '- 요청 원문:', '', ...String(request ?? '').trim().split('\n').map((line) => `  > ${line}`.trimEnd()), '', '- 참여한 stakeholder: [stakeholder-analysis.md](stakeholder-analysis.md)', '', '## 2. 업무', ''].join('\n');
+export const requirementsSkeleton = (planSetId, request) => ['# 요구사항 명세', '', `- plan set: ${planSetId}`, '- 상태: draft', POINTER, '- 토의 결과와 참여자: [stakeholder-analysis.md](stakeholder-analysis.md)', '', '## 목표', '', '## 업무 목록', '', '## 2. 업무', '', '## 요청 원문', '', ...String(request ?? '').trim().split('\n').map((line) => `> ${line}`.trimEnd()), ''].join('\n');
 const specOf = (planSetId) => `docs/specs/${planSetId}/`;
 const has = (table, ...columns) => columns.every((column) => table.header.includes(column));
 const cell = (value) => String(value ?? '').replace(/\s*\n\s*/g, ' ').replaceAll('|', '\\|').trim() || '-';

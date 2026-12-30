@@ -13,6 +13,7 @@ import { REQUIREMENTS_STAGES, WORKTREE_STAGE, isCurrentStage, canonicalStageId, 
 import { specArtifactPath } from './worktrees.mjs';
 import { REQUIREMENTS_RENDER_COMMAND, bizHandEdits, bizMarkdownMismatch, renderRequirementsMarkdown } from './requirements-json.mjs';
 import { isReaderLayout, layoutProblems, withoutRuleLinks, withRuleLinks } from './requirements-layout.mjs';
+import { isFormerLayout, keepRewrite, readRewriteMap, rewriteReport, settleRewrite } from './requirements-rewrite.mjs';
 import { bareItems, bareRequirements, convertContextMap, CONTEXT_MAP, subdomainRows, workspaceStrategyErrors } from './strategic-map.mjs';
 import { settleUserSources } from './stage-answers.mjs';
 import { RERUN_FEEDBACK } from './answer-text.mjs';
@@ -424,6 +425,11 @@ export function checkRequirementsDocument({ requirements, stage, complete = fals
   for (const { id, name } of complete && analysis !== null && !stakeholderAnalysisSkipped(analysis) ? decidedIssues(analysis) : []) {
     if (!new RegExp(`\\b${id}\\b`).test(lines.join('\n'))) errors.push({ code: 'DECISION_NOT_REFLECTED', id, message: `The user decided ${id} (${name}) but the requirements never cite it. State the decision as an INV, EX, AC or 6.1 entry of the affected BIZ and cite ${id} in the section 7 row of that entry.`, owner_stage: WORKTREE_STAGE.REQUIREMENTS });
   }
+  // A confirmed goal stands at the top of the document with the figure the user set.
+  const goals = /^## 목표[ \t]*\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(requirements)?.[1] ?? '';
+  if (isReaderLayout(requirements)) for (const { id, text } of complete && analysis !== null && !stakeholderAnalysisSkipped(analysis) ? confirmedGoals(analysis) : []) {
+    if (!new RegExp(`\\b${id}\\b`).test(goals)) errors.push({ code: 'GOAL_NOT_REFLECTED', id, message: `The user confirmed the goal ${id} (${text}) but \`## 목표\` does not hold it. Add its row with the figure as confirmed, citing ${id} and the rule that measures it.`, owner_stage: WORKTREE_STAGE.REQUIREMENTS });
+  }
   if (complete && (stage === WORKTREE_STAGE.REQUIREMENTS || stage === WORKTREE_STAGE.BOUNDED_CONTEXT)) {
     for (const { context, cell } of readContextAllocation(requirements).errors) {
       note('BIZ_ALLOCATION_MALFORMED', `${context} allocates \`${cell}\`, which is not an ascending BIZ range with one prefix and the same zero-padding.`, context);
@@ -438,6 +444,10 @@ function decidedIssues(analysis) {
   const section = /^## 사용자 결정[ \t]*\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(analysis)?.[1] ?? '';
   return [...section.matchAll(/^### (ISS-\d+)[ \t]*(.*)$/gm)].map(([, id, name]) => ({ id, name: name.trim() }));
 }
+
+// The goals under `## 사용자 의도`; what the user wants kept, or how to work, is no goal.
+const confirmedGoals = (analysis) => parseTables(analysis).filter((table) => table.header.includes('INT') && table.header.includes('구분')).flatMap((table) => table.rows)
+  .filter((row) => /^목표/.test(clean(row['구분']))).map((row) => ({ id: clean(row.INT), text: clean(row['내용']) }));
 
 // ---- recheck before the requirements approval ------------------------------------------------------------------------
 // A workflow whose requirements were fixed under older rules waits for approval with a requirements.md that today's
@@ -921,7 +931,8 @@ async function gapReviewEvidenceRun({ root, executionId, requirements, planSetId
   // What the user decided or confirmed in the discussion and the document says differently, or not at all.
   for (const item of Array.isArray(review.lost) ? review.lost : []) {
     const quote = plain(item?.quote);
-    if (quote ? plain(requirements).includes(quote) : !requirements.includes(clean(item?.id))) lostErrors.push(...error(`The ${GAP_REVIEWER} found that ${clean(item?.id)} of stakeholder-analysis.md is ${quote ? `not what "${quote}" says` : 'missing'}: ${plain(item?.what)}. Rewrite the requirements to the user's decision and cite ${clean(item?.id)}; do not ask the user again.`));
+    if (quote && /^(?:INV|EX)-\d+$/.test(clean(item?.id)) && plain(requirements).includes(quote)) lostErrors.push(...error(`The ${GAP_REVIEWER} found that the rewrite lost part of ${clean(item.id)} in "${quote}": ${plain(item?.what)}. Put it back into that entry; do not ask the user.`));
+    else if (quote ? plain(requirements).includes(quote) : !requirements.includes(clean(item?.id))) lostErrors.push(...error(`The ${GAP_REVIEWER} found that ${clean(item?.id)} of stakeholder-analysis.md is ${quote ? `not what "${quote}" says` : 'missing'}: ${plain(item?.what)}. Rewrite the requirements to the user's decision and cite ${clean(item?.id)}; do not ask the user again.`));
   }
   const lines = outsideFences(requirements);
   const blocks = bizBlocks(lines);
@@ -1075,6 +1086,11 @@ function changedRules(before, after) {
 async function settledDecisionErrors({ root, executionId, planSetId, requirements }) {
   const committed = committedRequirements(root, planSetId);
   if (committed === null) return [];
+  // A rewrite words every rule anew: what must hold is that each one is still there, and the reviewer compares the meaning.
+  if (isFormerLayout(committed) && isReaderLayout(requirements)) return requirementsRewrite({ root, executionId, planSetId, requirements }).lost.map(({ id, why }) => ({
+    code: 'REWRITE_RULE_LOST', id, owner_stage: WORKTREE_STAGE.REQUIREMENTS,
+    message: `${id} ${why}. Name the entries that carry its content in rewrite-map.json of this execution ({"${id}": ["INV-01"]}), or write the content into one.`,
+  }));
   const { chainIds, revision } = await stageExecutionIds(root, executionId);
   if (revision) return [];
   const answers = await chainAnswers(root, chainIds);
@@ -1085,6 +1101,15 @@ async function settledDecisionErrors({ root, executionId, planSetId, requirement
     code: 'USER_DECISION_CHANGED', owner_stage: WORKTREE_STAGE.REQUIREMENTS,
     message: `${rule.id} is a decision of the user and ${rule.after === null ? 'was removed' : 'now says something else'}, but this run has no answer or request of the user about it. Restore the committed sentence "${rule.before}", or ask the user with both sentences and cite the question id of the answer as its source.`,
   }));
+}
+
+// How the draft carries each rule of a committed document of the former layout; null when there is nothing to rewrite.
+export function requirementsRewrite({ root, executionId, planSetId, requirements }) {
+  const committed = committedRequirements(root, planSetId);
+  if (!isFormerLayout(committed)) return null;
+  const blocks = bizBlocks(outsideFences(committed));
+  const decided = (id) => blocks.some((block) => { const source = sourceOf(block, id); return USER_SOURCE.test(source) && !source.includes(AGENT_SOURCE); });
+  return isReaderLayout(requirements) ? rewriteReport({ before: committed, after: requirements, map: readRewriteMap(root, executionId), decided }) : { rows: [], lost: [], figures: [] };
 }
 
 // What the user approved last time, as { id: sentence }: the approval request shows each rule that has changed or gone since, old text
@@ -1217,12 +1242,13 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
   const verdict = checkRequirementsDocument({ requirements: requirements.text, stage, complete, analysis: analysis.text });
   // Evidence of the independent gap review, for the documents whose 6.6 the gate requires.
   // A requirements.md identical to the committed one was already gap-reviewed when it was committed: a no-change run owes no new review.
-  let committed = null, formerLayout = false;
+  let committed = null, uncommitted = false, former = false;
   if (complete) {
     const text = committedText(root, markdown.path);
     committed = text === null ? null : JSON.stringify(splitRequirements(withoutRuleLinks(text), committedText(root, review.path)));
     // Without a commit there is no record that tells a new document from an earlier one.
-    formerLayout = text === null ? spawnSync('git', ['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd: root, timeout: 15000 }).status !== 0 : /^###[ \t]+BIZ-\d+/m.test(text) && !isReaderLayout(text);
+    uncommitted = text === null && spawnSync('git', ['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd: root, timeout: 15000 }).status !== 0;
+    former = isFormerLayout(text);
   }
   // Compared in the split layout, so that moving the records alone owes no new review.
   const unchanged = committed !== null && committed === JSON.stringify(splitRequirements(withoutRuleLinks(markdown.text), review.text));
@@ -1236,13 +1262,15 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
   // A changed requirements document drops the change history and the strategic design sections older documents hold; an unchanged one
   // stays byte for byte, so that its approval and its reviews still hold.
   const current = complete && !unchanged && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) && markdown.text !== null ? withRuleLinks(bareRequirements(markdown.text)) : markdown.text;
-  // A document an earlier Harness committed with one line per rule may keep that shape; every other one is written in the reader layout.
+  // A changed document is always in the reader layout. One line per rule was the former shape: it is rewritten whole, with one error for all.
   const readable = isReaderLayout(markdown.text);
-  const layout = complete && !unchanged && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) && (readable || !formerLayout) && /^## 2\. 업무\s*$/m.test(markdown.text)
-    ? layoutProblems(markdown.text).map(({ id, why }) => ({ code: 'REQUIREMENTS_LAYOUT', id, path: markdown.path, owner_stage: WORKTREE_STAGE.REQUIREMENTS, message: `${markdown.path}: ${id} ${why}.` })) : [];
+  const layout = complete && !unchanged && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) && (readable || !uncommitted) && /^## 2\. 업무\s*$/m.test(markdown.text)
+    ? !readable && former ? [{ code: 'REQUIREMENTS_LAYOUT', path: markdown.path, owner_stage: WORKTREE_STAGE.REQUIREMENTS, message: `${markdown.path} is still in the former layout (one list line per rule). Rewrite the whole document in the template's layout as GUIDE step 5 says.` }]
+    : layoutProblems(markdown.text).map(({ id, why }) => ({ code: 'REQUIREMENTS_LAYOUT', id, path: markdown.path, owner_stage: WORKTREE_STAGE.REQUIREMENTS, message: `${markdown.path}: ${id} ${why}.` })) : [];
   const strategy = complete && !unchanged && stageCovers(stage, WORKTREE_STAGE.BOUNDED_CONTEXT) && !(analysis.text !== null && stakeholderAnalysisSkipped(analysis.text))
     ? workspaceStrategyErrors({ root, planSetId, requirements: markdown.text, business: bizBlocks(outsideFences(markdown.text)).map((block) => block.id), draftExecutionId })
       .map((error) => ({ ...error, owner_stage: WORKTREE_STAGE.REQUIREMENTS })) : [];
+  if (former && readable && draftExecutionId && verdict.ok && !overturned.length) keepRewrite(root, input.execution_id, { before: ruleTexts(committedRequirements(root, planSetId)), map: readRewriteMap(root, input.execution_id) });
   if (detail.accepted && !unchanged) {
     const split = splitRequirements(current, review.text), final = settleUserSources(joinRequirements(split.requirements, split.review));
     Object.assign(detail.accepted, { fingerprints: requirementsFingerprints(final), requirements_fingerprint: requirementsFingerprint(final) });
@@ -1287,6 +1315,7 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
     }
     // The reader layout is the one place its BIZ are written: requirements.json follows it.
     if (complete && readable && !layout.length) renderRequirementsMarkdown(root, planSetId);
+    if (complete) try { settleRewrite(root, input.execution_id, { approvedPath: approvedRulesPath(root, planSetId), now: ruleTexts(readFullRequirements(root, planSetId)) }); } catch { /* the approval then lists the reworded rules too */ }
     if (complete && !unchanged && !judgedBefore && !evidence.length && !overturned.length) await writeFile(settledPath, await judgementMark(root, input.execution_id, readFullRequirements(root, planSetId))).catch(() => {});
   }
   try { await recordFormatNotes(root, draftExecutionId ?? input.execution_id, notes); } catch { /* notes are advisory */ }

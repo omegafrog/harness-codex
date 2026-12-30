@@ -8,7 +8,8 @@ import { carriedRefs, dropSettledAnswers, settleUserSources } from '../.harness/
 import { RERUN_FEEDBACK } from '../.harness/src/workflow/answer-text.mjs';
 import { answersFingerprint, evaluateRequirementsDocumentGate, recordApprovedRequirementsDefaults, requirementsChanges, requirementsDefaults } from '../.harness/src/workflow/requirements-document-gate.mjs';
 import { compactFinished } from '../.harness/src/workflow/stage-cli.mjs';
-import { doc, gapTable, reviewed } from './support/decision-fixtures.mjs';
+import { keepRewrite } from '../.harness/src/workflow/requirements-rewrite.mjs';
+import { doc, gapTable, inReaderLayout, reviewed } from './support/decision-fixtures.mjs';
 import { writeContextMap } from './support/context-map.mjs';
 
 const PLAN = 'community', DOC = `docs/specs/${PLAN}/requirements.md`, REVIEW = `docs/specs/${PLAN}/requirements-review.md`;
@@ -61,6 +62,7 @@ test('a finished document says that the user decided, not where the removed answ
     '| INV-01 | 사용자 결정 | - |', '| INV-02 | 사용자 결정 | - |', '| INV-03 | 요청 해석(에이전트 제안) | 문장을 고름 |', '| INV-04 | 사용자 결정 | CAND-02, OPEN-01 |',
     '## 항목별 출처', '- BIZ-02 :: INV-01 :: - :: — 출처: 사용자 결정'].join('\n'));
   assert.equal(settleUserSources(settled), settled);
+  assert.equal(settleUserSources('## 7. 출처 기록\n| INV-103 | 사용자 결정 | ISS-03, ISS-10 |').split('\n')[1], '| INV-103 | 사용자 결정 | ISS-03, ISS-10 |', 'the discussion decision a rule follows stays named');
   const mixed = (source, note) => settleUserSources(`## 7. 출처 기록\n| INV-05 | ${source} | ${note} |`).split('\n')[1];
   assert.equal(mixed('요청 해석(에이전트 제안)', '문장을 고름; 사용자 수정 지시 “재준비 미뤄”'), '| INV-05 | 요청 해석(에이전트 제안) | 문장을 고름; 사용자 결정 |');
   assert.equal(mixed('사용자 수정 지시; 요청 해석(에이전트 제안)', '사용자 수정 지시: 계약 쪽이 맞는데. 나머지는 에이전트 제안이다'), '| INV-05 | 사용자 결정; 요청 해석(에이전트 제안) | 사용자 결정. 나머지는 에이전트 제안이다 |');
@@ -68,11 +70,11 @@ test('a finished document says that the user decided, not where the removed answ
 
 // The accident this guards against: a rerun with no change asked, a worker that came across an instruction of weeks ago, and a rule the user
 // had since decided otherwise.
-async function committed(t) {
+async function committed(t, shape = (value) => value) {
   const context = await setup(t), { root, write } = context;
   writeContextMap(root, PLAN);
   const git = (...args) => { const run = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: root, encoding: 'utf8' }); assert.equal(run.status, 0, run.stderr); };
-  const text = settleUserSources(doc('settlement'));
+  const text = shape(settleUserSources(doc('settlement')));
   await write(DOC, text);
   await write('.gitignore', '.io\n');
   git('init', '-q'); git('add', '-A'); git('commit', '-qm', 'approved');
@@ -106,7 +108,7 @@ test('a rule the user decided is not changed or removed without a new word of th
 });
 
 test('a request of the user to change it allows it, and the finished document keeps no trace of the request', async (t) => {
-  const { text, gate, overturned, execution, read } = await committed(t);
+  const { text, gate, overturned, execution, read } = await committed(t, inReaderLayout);
   await execution(ASKED, 'feedback.json', { feedback: '모든 직원에게 보여 줘', inbound: '모든 직원에게 보여 줘' });
   const next = text.replace(`${PERMISSION} — 출처: 사용자 결정`, `${OTHER} — 출처: 사용자 수정 지시 "모든 직원에게 보여 줘"`);
   const verdict = await gate(next);
@@ -118,7 +120,7 @@ test('a request of the user to change it allows it, and the finished document ke
 });
 
 test('the check after the commit accepts the document it settled, and judges it anew when a later review arrives', async (t) => {
-  const { root, text, gate, execution, read } = await committed(t);
+  const { root, text, gate, execution, read } = await committed(t, inReaderLayout);
   await execution(ASKED, 'decision-answers.json', [{ question_id: `${ASKED}:1`, answer: '모든 직원' }]);
   const review = (extra) => ({ event: 'SubagentStop', agent_id: 'r', agent_type: 'requirements_gap_reviewer', result: JSON.stringify(extra) });
   const verified = { ...review({ unsupported: [], conflicts: [] }), answers_fingerprint: answersFingerprint(new Map([[`${ASKED}:1`, '모든 직원']])) };
@@ -151,4 +153,26 @@ test('the approval request shows what changed since the last approval beside its
   assert.doesNotMatch(out.next, /Run `git diff/);
   await write(DOC, `${text.replace('INV-04 ', 'INV-05 새 규칙이다 — 출처: 사용자 결정\n  - INV-04 ')}`);
   assert.deepEqual(requirementsChanges({ root, planSetId: PLAN }).map((line) => line.slice(0, 9)), ['INV-05 추가']);
+});
+
+test('a document of the former layout is rewritten whole, and the approval then lists only what was already open', async (t) => {
+  const { root, text, gate, execution, read } = await committed(t);
+  recordApprovedRequirementsDefaults({ root, planSetId: PLAN });
+  const unconverted = await gate(text.replace('환불된 거래는 합계에서 뺀다', '환불된 거래도 합계에 넣는다'));
+  assert.deepEqual(unconverted.errors.filter(({ code }) => code === 'REQUIREMENTS_LAYOUT').length, 1, 'one error for the document, not one per rule');
+  const rewritten = inReaderLayout(text).replace(PERMISSION, '정산서 열람: 재무 담당자만');
+  const without = rewritten.replace(/##### INV-04 [\s\S]*?(?=\n#)/, '');
+  assert.notEqual(without, rewritten);
+  assert.deepEqual((await gate(without)).errors.filter(({ code }) => code === 'REWRITE_RULE_LOST').map(({ id }) => id), ['INV-04']);
+  await execution('rf-1', 'rewrite-map.json', { 'INV-04': ['INV-02'] });
+  assert.deepEqual((await gate(without)).errors.filter(({ code }) => code === 'REWRITE_RULE_LOST'), []);
+  const pending = await read(`.io/runtime/executions/rf-1/rewrite-approved.json`).catch(() => null);
+  assert.equal(pending, null, 'only a checked draft is kept');
+  // The runner checks the draft first, commits, and then checks the committed document.
+  const approved = JSON.parse(await read(`.io/runtime/orchestrator/requirements-approved-rules-${PLAN}.json`));
+  keepRewrite(root, 'rf-1', { before: new Map(Object.entries(approved)), map: {} });
+  const added = rewritten.replace('##### INV-04 ', '##### INV-05 새 규칙\n정산서는 3년 보관\n\n##### INV-04 ');
+  const done = await gate(added);
+  assert.equal(done.ok, true, JSON.stringify(done.errors));
+  assert.deepEqual(requirementsChanges({ root, planSetId: PLAN }).map((line) => line.slice(0, 9)), ['INV-05 추가'], 'rewording is no change of the rules');
 });

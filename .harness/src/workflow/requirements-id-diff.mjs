@@ -6,7 +6,7 @@ import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { findExecutionInput } from './execution-input.mjs';
 import { mergedStageId } from './worktree-stages.mjs';
 import { joinRequirements } from './requirements-review.mjs';
-import { fieldForm } from './requirements-layout.mjs';
+import { fieldForm, withoutRuleLinks } from './requirements-layout.mjs';
 import { bareRequirements } from './strategic-map.mjs';
 
 // The runner, not the requirements model, records which requirement ids a requirements-fix completion removed, changed or added.
@@ -65,7 +65,7 @@ function requirementChunks(text) {
   // A repeated id adds to the same item, so later occurrences count too.
   const flush = () => { if (id) chunks.set(id, [...(chunks.get(id) || []), lines.join('\n')]); id = null; lines = []; };
   let fence = null;
-  for (const line of fieldForm(String(text ?? '')).split('\n')) {
+  for (const line of fieldForm(withoutRuleLinks(String(text ?? ''))).split('\n')) {
     const marker = /^\s{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
     if (fence) {
       if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
