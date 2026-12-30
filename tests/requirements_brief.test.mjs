@@ -1,0 +1,70 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { buildAssignment } from '../.harness/src/workflow/stage-assignment.mjs';
+import { writeOutputSchema } from '../.harness/src/workflow/output-schema.mjs';
+import { answerBrief, answeredQuestions, reviewSlice } from '../.harness/src/workflow/requirements-brief.mjs';
+import { shownChanges } from '../.harness/src/workflow/stage-cli.mjs';
+
+const biz = (n, body) => `### BIZ-0${n} 업무 ${n} (SD-01)\n\n**목적**: 목적 ${n}\n\n#### 핵심 규칙\n\n${body}\n`;
+const DOC = `# 요구사항 명세\n\n## 2. 업무\n\n${biz(1, '##### INV-01 마감 시점\n월말 마감, EX-09 적용\n')}${biz(2, '##### INV-02 통지 대상\n담당자에게만 통지\n')}${biz(3, '##### EX-09 통지 실패\n- 상황: 통지 실패\n- 처리: 실패 표시\n')}${biz(4, '##### INV-04 보관\n7일 보관\n')}`;
+const REVIEW = '# 검토\n\n### 6.5 업무 결정 점검\n\n| BIZ | 축 | 대상 | 판정 | 근거 |\n|---|---|---|---|---|\n| BIZ-01 | 결과 | 전체 | 확정 | INV-01 |\n| BIZ-04 | 결과 | 전체 | 확정 | INV-04 |\n\n## 7. 출처 기록\n\n| ID | 출처 | 참조 |\n|---|---|---|\n| INV-01 | 사용자 결정 | ISS-01 |\n| INV-04 | 사용자 결정 | ISS-02 |\n';
+const ANALYSIS = '### ISS-01 마감\n\n**결정**: 월말에 마감한다\n\n### ISS-02 보관\n\n**결정**: 7일 보관한다\n';
+const ANSWERS = [{ question_id: 'requirements-run-001-abc:1', answer: '말일 자정 (A): 말일 자정' }];
+
+async function workspace(t, question = { title: '마감 시각은 언제인가요?', gap_ref: { biz: 'BIZ-01', gap: 1 }, options: [{ id: 'A', label: '말일 자정', consequence: '자정에 마감', effect: '목록에 표시' }] }) {
+  const root = await mkdtemp(join(tmpdir(), 'brief-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const spec = join(root, 'docs/specs/p1'), asked = join(root, '.io/runtime/executions/requirements-run-001-abc');
+  await mkdir(spec, { recursive: true }); await mkdir(asked, { recursive: true });
+  await writeFile(join(spec, 'requirements.md'), DOC); await writeFile(join(spec, 'requirements-review.md'), REVIEW);
+  await writeFile(join(asked, 'result.json'), JSON.stringify({ questions: [question] }));
+  return root;
+}
+
+test('an answer comes with the activity it concerns, what that is tied to and its review rows, and nothing else', async (t) => {
+  const root = await workspace(t), brief = answerBrief({ root, planSetId: 'p1', answers: ANSWERS });
+  for (const part of ['마감 시각은 언제인가요?', '자정에 마감', '### BIZ-01', '##### EX-09 통지 실패', '| BIZ-01 | 결과', '| INV-01 | 사용자 결정']) assert.ok(brief.includes(part), part);
+  for (const part of ['BIZ-04', 'INV-04', '담당자에게만']) assert.ok(!brief.includes(part), part);
+});
+
+test('a question without an activity, an unknown one or a missing document takes the ordinary way', async (t) => {
+  assert.equal(answerBrief({ root: await workspace(t, { title: '범위는?', options: [] }), planSetId: 'p1', answers: ANSWERS }), null);
+  const root = await workspace(t);
+  assert.equal(answerBrief({ root, planSetId: 'p1', answers: [{ question_id: 'requirements-run-009-xyz:1', answer: 'A' }] }), null);
+  assert.equal(answerBrief({ root, planSetId: 'other', answers: ANSWERS }), null);
+});
+
+test('the reviewer of a few changed rules gets them with the decisions they cite; a wide change gets no slice', async (t) => {
+  const root = await workspace(t), slice = (list) => reviewSlice({ text: DOC, review: REVIEW, analysis: ANALYSIS, biz: list, ids: ['INV-01'], answered: answeredQuestions(root, ANSWERS) });
+  for (const part of ['Changed entries: INV-01', '##### EX-09', 'ISS-01: 월말에 마감한다', 'answer of the user: 말일 자정']) assert.ok(slice(['BIZ-01']).includes(part), part);
+  assert.doesNotMatch(slice(['BIZ-01']), /ISS-02|BIZ-04/);
+  assert.equal(slice(['BIZ-01', 'BIZ-02', 'BIZ-03']), null);
+});
+
+test('a run that only brings answers gets the short guide and the brief instead of the guide, references and checklist', async (t) => {
+  const root = await workspace(t), source = process.cwd(), directory = join(root, 'x');
+  await mkdir(directory); await mkdir(join(root, '.harness/internal-skills/requirements/references'), { recursive: true });
+  const { cp } = await import('node:fs/promises');
+  await cp(join(source, '.harness/internal-skills'), join(root, '.harness/internal-skills'), { recursive: true });
+  const build = async (context) => {
+    const input = { schema_version: 1, execution_id: 'requirements-run-002-abc', skill: 'requirements', scope: 's', input_refs: [], context: { stage_id: 'requirements', plan_set_id: 'p1', ...context } };
+    const input_path = join(directory, 'input.json'), schema_path = join(directory, 'schema.json'), answers_path = join(directory, 'answers.json');
+    await writeFile(input_path, JSON.stringify(input)); await writeFile(answers_path, JSON.stringify(ANSWERS)); await rm(schema_path, { force: true });
+    await writeOutputSchema({ root: source, input, prefix: 'runtime/executions/requirements-run-002-abc', path: schema_path, provider: 'codex' });
+    return buildAssignment(root, { stage_id: 'requirements', execution_id: input.execution_id, guide: join(root, '.harness/internal-skills/requirements/GUIDE.md'), input_path, schema_path, answers_path }, { provider: 'codex', helpers: [{ agent_type: 'requirements_gap_reviewer', model: 'm', effort: 'high' }] });
+  };
+  const text = await build({});
+  assert.match(text, /<guide>\n# requirements: 답 반영/);
+  assert.match(text, /<change_brief>\n## Answers[\s\S]*### BIZ-01/);
+  assert.match(text, /agent_type "requirements_gap_reviewer"/);
+  assert.doesNotMatch(text, /<reference |<checklist/);
+  assert.doesNotMatch(await build({ user_revision: true }), /<change_brief>/);
+});
+
+test('a rewritten document is announced by the number of its changed rules, a small change by its lines', () => {
+  assert.deepEqual(shownChanges(['a', 'b']), ['a', 'b']);
+  assert.match(shownChanges(Array(31).fill('x'))[0], /^규칙 31개/);
+});

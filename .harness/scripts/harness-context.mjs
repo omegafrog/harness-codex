@@ -8,7 +8,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 const { resolveCommandContext, orchestratorState, lastOrchestratorTurn } = await import(new URL('../../.harness/src/workflow/cli-context.mjs', import.meta.url).href);
 const { recheckRequirementsBeforeApproval, requirementsDefaults: requirementsDefaultsOf } = await import(new URL('../../.harness/src/workflow/requirements-document-gate.mjs', import.meta.url).href);
-const { compactContext, continuesWithoutApproval, extractVerbose, finishNext, foreignRunningStage, priorRequirementsApproval, carriedRequirementsApproval, launchCommand, takeoverStep, withDispatchHint } = await import(new URL('../../.harness/src/workflow/stage-cli.mjs', import.meta.url).href);
+const { compactContext, shownChanges, continuesWithoutApproval, extractVerbose, finishNext, foreignRunningStage, priorRequirementsApproval, carriedRequirementsApproval, launchCommand, takeoverStep, withDispatchHint } = await import(new URL('../../.harness/src/workflow/stage-cli.mjs', import.meta.url).href);
 const { designApprovalTarget, designTargetBlocker, isSupersededRevision } = await import(new URL('../../.harness/src/workflow/worktree-stages.mjs', import.meta.url).href);
 const { staleStages } = await import(new URL('../../.harness/src/workflow/stage-reopen.mjs', import.meta.url).href);
 const { orchestratorCapabilities } = await import(new URL('../../.harness/src/workflow/orchestrator-capabilities.mjs', import.meta.url).href);
@@ -169,7 +169,7 @@ try {
       stages,
       // Take a plan's ticket from here: Issue numbers do not follow the plan order.
       ...(requirementsDefaults.length ? { defaults_ko: requirementsDefaults } : {}),
-      ...(requirementsDefaults.changes?.length ? { changes_ko: requirementsDefaults.changes } : {}),
+      ...(requirementsDefaults.changes?.length ? { changes_ko: shownChanges(requirementsDefaults.changes) } : {}),
       ...(requirementsDefaults.unchanged_count ? { defaults_unchanged_count: requirementsDefaults.unchanged_count } : {}),
       plan_tickets: planTickets,
       ready_tickets: readyTickets,

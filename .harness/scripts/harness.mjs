@@ -18,7 +18,7 @@ import { resolveCommandContext } from '../src/workflow/cli-context.mjs';
 import { discussionLedger } from '../src/workflow/stakeholder-analysis-gate.mjs';
 import { decisionLines } from '../src/stakeholders/discussion.mjs';
 import { recheckRequirementsBeforeApproval, requirementsDefaults, requirementsRecheckFeedback } from '../src/workflow/requirements-document-gate.mjs';
-import { carriedRequirementsApproval, changesStep, codexTaskName, compactQuestions, continuesWithoutApproval, nativeReceiveCommand } from '../src/workflow/stage-cli.mjs';
+import { carriedRequirementsApproval, changesStep, shownChanges, codexTaskName, compactQuestions, continuesWithoutApproval, nativeReceiveCommand } from '../src/workflow/stage-cli.mjs';
 import { RERUN_FEEDBACK, resolveRevision, revisableStageIds, waitingQuestions } from '../src/workflow/answer-text.mjs';
 import { keptLateGapDecision, lateQuestionsWorkerFeedback, verifiedLateGapQuestions } from '../src/workflow/question-convergence.mjs';
 import { highGapRefs } from '../src/workflow/requirements-document-gate.mjs';
@@ -639,7 +639,7 @@ function withRequirementsDefaults(pending, state) {
   const unchanged = defaults.unchanged_count ?? 0;
   const altered = changes.length ? `${changesStep(changes)} ` : '';
   const omitted = altered + (unchanged ? `${unchanged} identical decision(s) made without asking were already approved and are omitted; tell the user that and that they may still change any of them. ` : '');
-  const counted = { ...(unchanged ? { defaults_unchanged_count: unchanged } : {}), ...(changes.length ? { changes_ko: changes } : {}) };
+  const counted = { ...(unchanged ? { defaults_unchanged_count: unchanged } : {}), ...(changes.length ? { changes_ko: shownChanges(changes) } : {}) };
   if (!defaults.length) return { ...rest, ...counted, instruction: `${omitted}${APPROVAL_INSTRUCTION}` };
   return { ...rest, ...counted, defaults_ko: defaults, instruction: `${omitted}Show the summary in Korean together with every defaults_ko line verbatim under the heading "묻지 않고 정한 것" (${defaults.length} decision(s) made without asking the user; say the user may change any of them), then ask for approval and run \`node .harness/scripts/harness.mjs reply --text <verbatim> (--intent approve | --revise-text <verbatim> --revise-stage <stage-id>)\`. Valid stage ids are listed in \`revisable_stages\` of this result.` };
 }

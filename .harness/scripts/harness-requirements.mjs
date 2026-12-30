@@ -14,6 +14,7 @@ import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync, mkdirSyn
 import { basename, dirname, join, resolve } from 'node:path';
 import { committedRequirements, joinRequirements, REQUIREMENTS_REVIEW_DOCUMENT, requirementsReviewPath } from '../src/workflow/requirements-review.mjs';
 import { copiedRules, formerDecisions, formerDecisionsPath, formerRequest, formProblems, isFormerLayout, longLines, misshapen, overlaps, rewriteMapPath, wordy } from '../src/workflow/requirements-rewrite.mjs';
+import { answeredQuestions, reviewSlice } from '../src/workflow/requirements-brief.mjs';
 import { requirementsSkeleton } from '../src/workflow/strategic-map.mjs';
 import * as documentGate from '../src/workflow/requirements-document-gate.mjs';
 import { evaluateStakeholderAnalysisGate } from '../src/workflow/stakeholder-analysis-gate.mjs';
@@ -26,11 +27,23 @@ import { documentDraftRoot } from '../src/workflow/stage-documents.mjs';
 import { cliContext } from '../src/workflow/cli-context.mjs';
 import { sectionErrors } from './harness-check.mjs';
 
-const { gapReviewScope, gapReviewDefaults, gapReviewRows, gapReviewCovered, requirementsRewrite, decidedByUser, formerReference } = documentGate;
+const { gapReviewScope, gapReviewDefaults, gapReviewRows, gapReviewCovered, requirementsRewrite, decidedByUser, formerReference, uncheckedAnswers } = documentGate;
 
 const [command, ...rest] = process.argv.slice(2);
 const option = (name) => { const index = rest.indexOf(`--${name}`); return index >= 0 ? rest[index + 1] : undefined; };
 const planSetId = option('plan-set-id');
+
+// The report travels through every later call of the worker, so a long list gives way to its first entries and the number.
+const FORM_SHOWN = 15;
+// A few changed rules are reviewed from a file that holds them and what is tied to them; the request names no other document.
+function writeSlice({ root, draft, review, out, text, biz, ids, answers }) {
+  const analysis = join(root, 'docs/specs', basename(dirname(resolve(draft))), 'stakeholder-analysis.md');
+  const slice = reviewSlice({ text, review: existsSync(review) ? readFileSync(review, 'utf8') : null, analysis: existsSync(analysis) ? readFileSync(analysis, 'utf8') : null, biz, ids, answered: answeredQuestions(root, answers) });
+  if (!slice) return null;
+  const path = join(dirname(out), 'gap-review-slice.md');
+  writeFileSync(path, slice);
+  return path;
+}
 
 async function writeGapRows({ draft, out, executionId, root }) {
   const review = join(dirname(draft), REQUIREMENTS_REVIEW_DOCUMENT);
@@ -46,12 +59,15 @@ async function writeGapRows({ draft, out, executionId, root }) {
   const defaults = open && (scoped || changed.length) ? open.defaults : gapReviewDefaults(text);
   // A document rewritten from the former layout: every former rule beside the entries that carry it, for the reviewer to compare.
   const former = executionId && root ? requirementsRewrite({ root, executionId, planSetId: basename(dirname(resolve(draft))), requirements: text }) : null;
-  const rewritten = former?.rows ?? [];
+  const touched = scoped ? new Set([...(open.changed_ids ?? []), ...changed]) : null;
+  const rewritten = (former?.rows ?? []).filter(({ now }) => !touched || now.some((id) => touched.has(id)));
+  const answers = executionId && root ? await uncheckedAnswers({ root, executionId }) : [];
+  const slice = scoped && changed.length ? writeSlice({ root, draft, review, out, text: readFileSync(draft, 'utf8'), biz: changed, ids: open.changed_ids, answers }) : null;
   // A reviewer given only rows_path still learns which two files hold the document.
   const paths = { requirements_draft_path: resolve(draft), ...(existsSync(review) ? { requirements_review_path: resolve(review) } : {}) };
   mkdirSync(dirname(out), { recursive: true });
-  writeFileSync(out, `${JSON.stringify({ scope: scoped ? 'changed' : 'all', ...paths, ...(scoped ? { changed_biz: changed, ...(open.changed_ids ? { changed_ids: open.changed_ids } : {}) } : {}), rows, ...(defaults.length ? { defaults } : {}), ...(rewritten.length ? { rewritten } : {}) }, null, 2)}\n`);
-  return { scope: scoped ? 'changed' : 'all', count: rows.length, out, ...paths, reviewer_needed: !(scoped && !changed.length), ...(former ? { rewrite: { map: rewriteMapPath(root, executionId), lost: former.lost, figures_missing: former.figures, left_out: former.left_out } } : {}), overlaps: overlaps(text), form: [...formProblems(text), ...longLines(text)], wordy: wordy(text) };
+  writeFileSync(out, `${JSON.stringify({ scope: scoped ? 'changed' : 'all', ...(slice ? { slice_path: slice } : paths), ...(scoped ? { changed_biz: changed, ...(open.changed_ids ? { changed_ids: open.changed_ids } : {}) } : {}), rows, ...(defaults.length ? { defaults } : {}), ...(rewritten.length ? { rewritten } : {}) }, null, 2)}\n`);
+  return { scope: scoped ? 'changed' : 'all', count: rows.length, out, ...paths, reviewer_needed: !(scoped && !changed.length), ...(slice ? { reviewer_prompt: ['mode: review', `workspace_root: ${root}`, `rows_path: ${out}`, `slice_path: ${slice}`, ...(answers.length ? ['check_answers: true'] : [])].join('\n') } : {}), ...(former ? { rewrite: { map: rewriteMapPath(root, executionId), lost: former.lost, figures_missing: former.figures, left_out: former.left_out } } : {}), overlaps: overlaps(text), form: [...formProblems(text), ...longLines(text)], wordy: wordy(text) };
 }
 
 function createDraft(root, input, executionId) {
@@ -168,7 +184,7 @@ async function verify({ root, input, executionId, draft, noDomainChange, final }
       : gapRows.reviewer_needed ? 'Checks pass. Run the gap review with rows_path = gap_rows.out unless a review already covers these rows.' : 'Checks pass. No gap review reviewer is needed: earlier reviews cover every BIZ (a verify-mode run after user answers is still owed).',
     ...(present ? [] : [`${proposal} is missing and bounded-context completion needs it: write it, or if no common definition changes run verify with --no-domain-change.`]),
   ].join(' ');
-  const report = { command: 'verify', draft: draft.paths, rendered_changed: renderedChanged, gap_rows: { scope: gapRows.scope, count: gapRows.count, out: gapRows.out, requirements_draft_path: gapRows.requirements_draft_path, requirements_review_path: gapRows.requirements_review_path, reviewer_needed: gapRows.reviewer_needed }, ...(gapRows.rewrite ? { rewrite: gapRows.rewrite } : {}), ...(gapRows.overlaps.length ? { overlaps: gapRows.overlaps } : {}), ...(gapRows.wordy.length ? { wordy: gapRows.wordy } : {}), checks, domain_sync_proposal: { path: proposal, present }, next };
+  const report = { command: 'verify', draft: draft.paths, rendered_changed: renderedChanged, gap_rows: { scope: gapRows.scope, count: gapRows.count, out: gapRows.out, requirements_draft_path: gapRows.requirements_draft_path, requirements_review_path: gapRows.requirements_review_path, reviewer_needed: gapRows.reviewer_needed, ...(gapRows.reviewer_prompt ? { reviewer_prompt: gapRows.reviewer_prompt } : {}) }, ...(gapRows.rewrite ? { rewrite: gapRows.rewrite } : {}), ...(gapRows.overlaps.length ? { overlaps: gapRows.overlaps } : {}), ...(gapRows.wordy.length ? { wordy: gapRows.wordy } : {}), ...(gapRows.form.length ? { form: gapRows.form.slice(0, FORM_SHOWN), ...(gapRows.form.length > FORM_SHOWN ? { form_total: gapRows.form.length, form_rest: 'run the form command for each BIZ' } : {}) } : {}), checks, domain_sync_proposal: { path: proposal, present }, next };
   if (!final) {
     console.log(JSON.stringify(report));
     return failed.length ? 1 : 0;

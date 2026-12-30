@@ -722,6 +722,8 @@ const userSourced = (block, id, { answers, revision }) => {
 const parseReview = (text) => { try { return JSON.parse(String(text).trim().replace(/^```(?:json)?\s*|\s*```$/g, '')); } catch { return null; } };
 // The two modes of the reviewer are told apart by their output shape: verify returns unsupported + conflicts and nothing else.
 const isVerifyOutput = (review) => review?.input_error?.mode === 'verify' || Array.isArray(review?.unsupported) && Array.isArray(review?.conflicts) && !('gaps' in review) && !('rows' in review);
+// A review of a changed text checks the answers in the same run and returns both.
+const checksAnswers = (review) => isVerifyOutput(review) || Array.isArray(review?.unsupported) && Array.isArray(review?.conflicts);
 const plain = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
 // Old reviewer records carry no impact: they count as high.
 // What a finding decides outranks the reviewer's own ranking of it.
@@ -881,6 +883,16 @@ export async function gapReviewScope({ root, executionId, requirements }) {
   } catch { return whole; }
 }
 
+// The recorded answers of this chain that no reviewer has checked yet: [{ question_id, answer }].
+export async function uncheckedAnswers({ root, executionId }) {
+  if (!validId(executionId)) return [];
+  const { chainIds } = await stageExecutionIds(root, executionId), answers = await chainAnswers(root, chainIds);
+  if (!answers.size) return [];
+  const wanted = answersFingerprint(answers), seen = [];
+  for (const id of chainIds) seen.push(...await readJsonLines(sessionOutputPath(root, `runtime/executions/${id}/subagents.jsonl`, { create: false })) ?? []);
+  return seen.some((item) => item.event === 'SubagentStop' && item.agent_type === GAP_REVIEWER && typeof item.result === 'string' && item.answers_fingerprint === wanted && checksAnswers(parseReview(item.result)))
+    ? [] : [...answers].map(([question_id, answer]) => ({ question_id, answer }));
+}
 export const gapReviewEvidenceErrors = async (args) => (await gapReviewEvidenceDetail(args)).errors;
 // {errors, accepted}: accepted (only without errors) is the gap-review-accepted.json content for the final document.
 export async function gapReviewEvidenceDetail(args) {
@@ -1048,7 +1060,7 @@ async function gapReviewEvidenceRun({ root, executionId, requirements, planSetId
   if (answers.size) {
     const wanted = answersFingerprint(answers);
     const verify = records.flatMap(({ id, items }) => chainIds.includes(id) ? items : []).filter((item) => item.event === 'SubagentStop' && item.agent_type === GAP_REVIEWER && typeof item.result === 'string' && item.answers_fingerprint === wanted)
-      .map((stop) => ({ stop, review: parseReview(stop.result) })).filter(({ review: other }) => isVerifyOutput(other)).at(-1);
+      .map((stop) => ({ stop, review: parseReview(stop.result) })).filter(({ review: other }) => checksAnswers(other)).at(-1);
     if (!verify) return [...errors, ...error(`The user answered questions of this requirements-fix, so the ${GAP_REVIEWER} must verify the result once in mode verify using the exact input_path, current requirements_draft_path, and answers_path with the current answers. None is recorded for them. Run it (GUIDE step 11).${await paths()}`)];
     if (verify.review.input_error) return [...errors, ...error(`The ${GAP_REVIEWER} verify run could not read its supplied input path ${verify.review.input_error.path || '(path missing)'} (${verify.review.input_error.reason || 'invalid input_error response'}). Correct the path and rerun verify.`)];
     const text = plain(requirements);

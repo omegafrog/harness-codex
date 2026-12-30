@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { answersFingerprint, carriedGapReview, checkRequirementsDocument, evaluateRequirementsDocumentGate, gapReviewEvidenceErrors } from '../.harness/src/workflow/requirements-document-gate.mjs';
+import { uncheckedAnswers, answersFingerprint, carriedGapReview, checkRequirementsDocument, evaluateRequirementsDocumentGate, gapReviewEvidenceErrors } from '../.harness/src/workflow/requirements-document-gate.mjs';
 import { findExecutionInput } from '../.harness/src/workflow/execution-input.mjs';
 import { resolveSkillSession } from '../.harness/src/workflow/stage-runtime.mjs';
 import { finishNext } from '../.harness/src/workflow/stage-cli.mjs';
@@ -209,6 +209,15 @@ test('an unreadable verify input remains a verify failure and a later corrected 
   assert.match(failed.errors[0].message, /verify run could not read its supplied input path \/missing\/answers\.json/);
   await record(stop(review), stop({ unsupported: [], conflicts: [] }, true));
   assert.equal((await gate()).ok, true, 'a later valid verify run supersedes the input error');
+  const settled = reviewed('lookup');
+  await record(stop({ ...settled, unsupported: [], conflicts: [] }, true));
+  assert.equal((await gate()).ok, true, 'one run that reviews and checks the answers counts as both');
+  assert.deepEqual(await uncheckedAnswers({ root, executionId: 'rf-verify' }), []);
+  await record(stop({ ...settled, unsupported: [{ id: 'INV-05', quote: '주문 시스템이 정한 기록', why: 'x' }], conflicts: [] }, true));
+  assert.match((await gate()).errors.map(({ message }) => message).join(), /the answer does not say/);
+  await record(stop(settled, true));
+  assert.equal((await gate()).ok, false, 'a review that did not check the answers leaves them open');
+  assert.deepEqual(await uncheckedAnswers({ root, executionId: 'rf-verify' }), [{ question_id: 'rf-verify:1', answer: '주문 시스템 기록 (A)' }]);
 });
 
 test('a review older than the latest reopen of requirements-fix does not count', async (t) => {

@@ -331,7 +331,12 @@ const revisionShowStep = (code, stageId) => `${stageId ? `${stageId} returned` :
 export const continuesWithoutApproval = (stageId) => TACTICAL_DESIGN_STAGES.includes(stageId) || ['interface', 'tactical-technology', 'tactical-ui', 'tactical-api', 'tactical-data'].includes(stageId) || (REQUIREMENTS_STAGES.includes(stageId) && !['discover', 'requirements'].includes(stageId));
 
 // What changed since the last approval, compared by the runner; the ask of `harness.mjs next` and the finish result say the same.
-export const changesStep = (changes) => changes.length
+// A document written anew changes nearly every rule: a list nobody reads gives way to the number and the document itself.
+export const CHANGES_SHOWN = 30;
+export const shownChanges = (changes) => changes.length > CHANGES_SHOWN ? [`규칙 ${changes.length}개가 바뀌거나 새로 쓰였습니다. 문서를 직접 읽고 확인해 주세요.`] : changes;
+export const changesStep = (changes) => changes.length > CHANGES_SHOWN
+  ? `Show the changes_ko line verbatim with the link to requirements.md: ${changes.length} rules changed, too many to list. Do not run git diff or read the document for this.`
+  : changes.length
   ? `Show every changes_ko line verbatim under the heading "지난 승인 뒤 바뀐 규칙" (${changes.length} rule(s) changed, removed or added since the user last approved, old text beside new) and say that every other rule stays as approved. The runner compared the documents: do not run git diff or read requirements.md for this.`
   : 'The runner compared the documents: no rule changed since the user last approved. Say so in one sentence; do not run git diff for this.';
 export function finishNext({ hookDown = false, status, code, stageId, executionId, ownerStage = null, staleOrder = null, requirementsPresent = true, requirementsRecheck = null, requirementsDefaults = [], priorApprovalAt = null, requirementsApprovalCarried = null, designApprovalNeeded = true, designBlocker = null, provider = 'codex', staleResult = false, hasQuestions = false, quickFix = false }) {
@@ -389,7 +394,7 @@ export function compactFinished({ envelope, hookDown = false, stageId, execution
     result: compactResult(envelope.result, { session }),
     next: finishNext({ hookDown, status: envelope.status, code: envelope.code, stageId, executionId, ownerStage: envelope.result?.owner_stage || null, staleOrder, requirementsPresent, requirementsRecheck, requirementsDefaults, priorApprovalAt, requirementsApprovalCarried, designApprovalNeeded, provider, quickFix, hasQuestions: Boolean(envelope.result?.questions?.length) }),
     ...(requirementsDefaults.length && !(requirementsRecheck?.applies && !requirementsRecheck.ok) ? { defaults_ko: requirementsDefaults } : {}),
-    ...(requirementsDefaults.changes?.length && !(requirementsRecheck?.applies && !requirementsRecheck.ok) ? { changes_ko: requirementsDefaults.changes } : {}),
+    ...(requirementsDefaults.changes?.length && !(requirementsRecheck?.applies && !requirementsRecheck.ok) ? { changes_ko: shownChanges(requirementsDefaults.changes) } : {}),
     ...(requirementsDefaults.unchanged_count && !(requirementsRecheck?.applies && !requirementsRecheck.ok) ? { defaults_unchanged_count: requirementsDefaults.unchanged_count } : {}),
   };
 }

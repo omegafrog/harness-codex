@@ -4,7 +4,7 @@ import { RERUN_FEEDBACK } from './answer-text.mjs';
 // stage always needs are fixed by the launch, so reading them one by one would cost a turn each and the file tool's line
 // numbers. Claude Code receives it as the Agent prompt (claude-stage-dispatch.mjs); Codex reads it from
 // runtime/executions/<id>/assignment.md, which `start` writes. The paths stay for links and for the parts left out.
-import { constants, readFileSync } from 'node:fs';
+import { constants, existsSync, readFileSync } from 'node:fs';
 import { mkdir, open } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
@@ -12,6 +12,7 @@ import { cliContext } from './cli-context.mjs';
 import { LEDGER_VERSION, carriedDecisions, decisionText, intentConfirmed, intentLines, openRounds } from '../stakeholders/discussion.mjs';
 import { stripSkillDeclaration } from './skill-declaration.mjs';
 import { headingRanges, idLocations, locationsText } from './id-locations.mjs';
+import { answerBrief } from './requirements-brief.mjs';
 import { STAGE_REFERENCES, checklistBlock, referenceBlocks } from './stage-references.mjs';
 
 // The result schema a worker needs while it asks nothing: the two large shapes it rarely uses are named and left in the file.
@@ -281,15 +282,28 @@ function referenceIndexBlocks(root, stage, ids) {
 
 const GUIDE_NOTE = '{guide-note}';
 
+// A requirements run that only brings answers gets the answers, the activities they concern and a guide of its own.
+const ANSWERS_GUIDE = '.harness/internal-skills/requirements/references/answers.md';
+function answersOnly(root, launched) {
+  if (launched.stage_id !== 'requirements' || !launched.answers_path || !existsSync(join(root, ANSWERS_GUIDE))) return null;
+  try {
+    const { context = {} } = JSON.parse(readFileSync(launched.input_path, 'utf8'));
+    if (context.user_revision || context.reopen || context.revalidation_mark) return null;
+    return answerBrief({ root, planSetId: context.plan_set_id || workspacePlanSetId(root), answers: JSON.parse(readFileSync(launched.answers_path, 'utf8')), draftRoot: context.previous_document_draft_root ?? null });
+  } catch { return null; }
+}
+
 export function buildAssignment(root, launched, { provider = 'claude-code', helpers = [], deciderCount = 0, reviewLine = '', deciderLine = '', researchLine = '' } = {}) {
   const codex = provider === 'codex';
+  const brief = answersOnly(root, launched);
+  if (brief) launched = { ...launched, guide: join(root, ANSWERS_GUIDE) };
   const guide = stripSkillDeclaration(readFileSync(launched.guide, 'utf8')).trim();
   const input = JSON.parse(readFileSync(launched.input_path, 'utf8'));
   if (TICKET_DRIVEN_STAGES.has(launched.stage_id)) delete input.scope;
   if (launched.stage_id === 'discover') discoverInput(input);
   const schema = inlineSchema(JSON.parse(readFileSync(launched.schema_path, 'utf8')));
   let references = referenceBlocks(root, launched.stage_id);
-  const checklist = checklistBlock(root, launched.stage_id);
+  const checklist = brief ? [] : checklistBlock(root, launched.stage_id);
   // List only the helper types this stage's own guide, references or checklist name: an unrelated type invites a worker to start it,
   // and every started helper takes one of the limited agent threads.
   const named = [guide, JSON.stringify(references ?? ''), JSON.stringify(checklist ?? '')].join('\n');
@@ -304,11 +318,11 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
   const gap = (input.input_refs || []).some((item) => item?.kind === 'dependency_gap_result') ? gapContent(input, { workspace: root, session: sessionBase, control_session: controlBase }) : null;
   const request = userRevisionRequest(root, input, launched);
   const focus = focusBlock(root, input, launched, gap, request);
-  if (focus) references = [];
+  if (focus || brief) references = [];
   const referenceIndex = focus ? referenceIndexBlocks(root, launched.stage_id, focus.ids) : [];
   const revisionBlock = userRevisionBlock(request, input.skill);
   const discussion = launched.stage_id === 'discover' ? discussionBlock(input, launched, sessionBase, request) : null;
-  const indexBlock = documentIndexBlock(root, input, launched, codex ? CODEX_INDEX_LINE_LIMIT : INDEX_LINE_LIMIT);
+  const indexBlock = brief ? null : documentIndexBlock(root, input, launched, codex ? CODEX_INDEX_LINE_LIMIT : INDEX_LINE_LIMIT);
   const lines = [
     `Run the Harness stage \`${launched.stage_id}\`.`,
     `- workspace_root: ${root} (guide, input_path and schema_path below are relative to it)`,
@@ -333,6 +347,7 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
     ...(focus ? ['', ...focus.lines] : []),
     ...(discussion ? ['', ...discussion] : []),
     ...(indexBlock ? ['', ...indexBlock] : []),
+    ...(brief ? ['', '<change_brief>', brief, '</change_brief>'] : []),
     '',
     'The guide, input and schema are included below in full except where the schema says otherwise: do not read those files again.' + (codex ? ' A block marked not-inlined is not in this file: read its file when you need it. Read this file whole with a single `cat`. If the tool truncates the output, read the missing portions in line ranges until the entire assignment is available; one line (the input JSON) can be longer than the output limit, so read such a line by byte ranges (`tail -c +<start> <file> | head -c 8000`, advancing `<start>` by 8000) until its end; truncation alone is not INPUT_MISSING or ENVIRONMENT_UNAVAILABLE. A `truncated output` warning means only that one command was cut, not that your context is full: read a large document by its headings (`grep -n "^#"`) and line ranges (`sed -n`); its size is never a reason to return blocked, INPUT_MISSING or DEPENDENCY_INCOMPLETE.' : '') + (references.length ? ' The `<reference>` blocks below hold the references this stage always needs (only the sections it uses where a file is long): references included below must not be read again' + (codex ? ', except a `not-inlined` reference, which you read by its path when the GUIDE step that needs it begins.' : '.') : '') + (referenceIndex.length ? " The `<reference_index>` blocks below list line ranges of this stage's references: open only the sections for the items you are changing (`sed -n 'FROM,TOp' <path>`)" + (codex ? '' : ' or Read with offset/limit') + ', never a whole reference file.' : '') + ' Relative links in the guide resolve from its directory. `context.workspace` in the input already holds the workspace check, the document paths and the source overview.' + (focus ? ' In your first turn read only what the `<focus>` block calls for, in parallel.' : READ_BY_STEP_STAGES.has(launched.stage_id) ? ' Open a document or a reference only at the GUIDE step that names it, not up front.' : ' In your first turn read every document and guide reference you need in parallel, by these paths.') + ' Documents listed in `context.workspace.document_index` are large: read their index file, then only the sections you need with line ranges (Read offset/limit, or `sed -n`); never read such a document whole.' + (launched.document_draft_root ? ' Write completed documents under document_draft_root at their canonical relative paths.' : ''),
     codex

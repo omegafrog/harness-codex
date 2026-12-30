@@ -1,0 +1,15 @@
+# requirements: 답 반영
+
+This run only writes the user's answers into requirements that are already written. `<change_brief>` of the assignment holds all you need of the documents: the answers, the activities they concern and their review rows. Do not read `requirements.md`, `stakeholder-analysis.md`, the template, the coverage checklist, the previous result or the full GUIDE, except where a step here sends you.
+
+1. Run `node .harness/scripts/harness-requirements.mjs draft --execution-id <execution_id>`. It prints the paths of the draft; edit only that.
+2. In one edit write every answer down:
+   - The answer goes into the rule or exception it settles. State it in exactly one entry. An answer about one failure holds for the same kind of failure in the other steps of these activities.
+   - Whatever else the user's words ask for is done too, and whatever the answer makes untrue is corrected.
+   - Keep the look: one fact per line, at most 35 characters, ending on a noun or an action; `상황`, `처리`, `재실패` lines in an exception; bare ids. Drop no condition, limit or result.
+   - In `requirements-review.md`: the 6.5 row and the 6.6 `GAP` row become `확정` with the id of the entry, and section 7 gets one row for that id: `사용자 답변` and the question id.
+   - An answer that is itself a question, a doubt or another proposal: read step 9 of the GUIDE first.
+3. Run `node .harness/scripts/harness-requirements.mjs verify --execution-id <execution_id> --final --no-domain-change`. When `gap_rows.reviewer_needed` is true or the answers are not checked yet, start one fresh `requirements_gap_reviewer` with exactly the text of `gap_rows.reviewer_prompt`. That one run checks the gaps and the answers. Correct what it returns, then run the command again. Start another reviewer only when the command still asks for one.
+4. A new question is asked only for a `high` gap that follows from an answer; steps 7 and 8 of the GUIDE say how. The number of attempts of internal work is no question.
+5. When the header is still `draft` or the command names contexts, terms or the common sections, do steps 10 and 12 to 17 of the GUIDE for them; read just those steps. Otherwise leave these documents alone.
+6. Submit when the command prints `ready: true`: `completed/OK` with `requirements.md`, `requirements-review.md` and `CONTEXT-MAP.md`. `result.summary` is for the user's approval, in Korean: at most 12 lines, one per activity with the number of rules, exceptions and completion conditions and its core, last the path of the document.
