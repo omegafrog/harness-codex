@@ -13,7 +13,7 @@ import { runRoles } from '../../.harness/src/stakeholders/run-roles.mjs';
 import { loadRoleRunner } from '../../.harness/src/providers/role-runner.mjs';
 
 const USAGE = `Usage: harness-event-storming.mjs <command> --execution-id <the execution id of your assignment>
-  run                         does the next step (find, merge, probe, check or discuss) and names what follows
+  run                         does the next step (find, timeline, order, merge, read, amend, probe, check or discuss) and names what follows
   answer --input <file.json>  records what the user answered: {"decisions":[{"gap","option"|"rule","source"}],"confirm":"<question id>","changes":[{"biz","text"}],"individually":true}
   write  --document <path>    writes the confirmed document
 `;
@@ -25,7 +25,7 @@ for (let i = 0; i < rest.length; i += 2) flags[rest[i].replace(/^--/, '')] = res
 const print = (value) => process.stdout.write(typeof value === 'string' ? value : `${JSON.stringify(value, null, 1)}\n`);
 
 const NEXT = {
-  find: 'run again: the roles still have to look for events', merge: 'run again: the findings still have to be put together', probe: 'run again: the roles still have to look at what the changed rules leave open', check: 'run again: the open points still have to be compared with the requirements', discuss: 'run again: the roles still have to discuss the open points',
+  find: 'run again: the roles still have to look for events', timeline: 'run again: the events still have to be put on one timeline', order: 'run again: the roles still have to correct the timeline', merge: 'run again: commands, actors and policies still have to be added', read: 'run again: the roles still have to read the whole and agree', amend: 'run again: what the roles object to still has to be put right', probe: 'run again: the roles still have to look at what the changed rules leave open', check: 'run again: the open points still have to be compared with the requirements', discuss: 'run again: the roles still have to discuss the open points',
   ask: 'return action_required / USER_DECISION_REQUIRED with an empty `questions`; the runner puts in the questions written by this command',
   confirm: 'return action_required / USER_DECISION_REQUIRED with an empty `questions`; the runner puts in the question written by this command',
   return: 'return blocked / DEPENDENCY_INCOMPLETE with `owner_stage: requirements` and `gap` below, word for word, as `dependency_gap`',

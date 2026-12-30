@@ -5,7 +5,7 @@ model_tier: high_performance
 
 # event-storming
 
-The first part of `tactical-design`: what happens in the business, what causes it and what follows by itself, found in the approved requirements before any model is designed. Four roles look for it on their own, one fresh reader per activity puts their findings together, a fresh reader drops the open points the requirements already answer, and the roles discuss the rest. The user then looks at the result.
+The first part of `tactical-design`: what happens in the business, what causes it and what follows by itself, found in the approved requirements before any model is designed. Four roles write down events on their own; one reader puts them on one timeline and the roles correct it; one fresh reader per activity adds commands, actors and policies; the roles read every path and agree, amend or reject, and what they object to is put right. A fresh reader drops the open points the requirements already answer, and the roles discuss the rest. The user then looks at the result.
 
 One command does this work and checks it. Do not read the requirements, the design, code or the files the command writes, and write no event yourself: you only run the command, hand its result to the user and record the answer.
 

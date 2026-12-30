@@ -1,5 +1,6 @@
-// Event storming over the approved requirements: the roles look for what happens in each activity, one fresh reader per activity puts
-// their findings together, and the roles discuss what the requirements leave open. The checks, ids, tables and questions are code, so the
+// Event storming over the approved requirements. The roles write down events on their own, one reader puts them on one timeline, the roles
+// correct it, one reader per activity adds commands, actors and policies, and the roles read the whole and agree, amend or reject. Then they
+// discuss what the requirements leave open. The checks, ids, tables and questions are code, so the
 // stage worker carries none of the findings. The state is kept per activity: a changed activity is brought up to date alone.
 import { createHash } from 'node:crypto';
 import { withoutRuleLinks, isReaderLayout } from '../workflow/requirements-layout.mjs';
@@ -11,7 +12,9 @@ export const EVENT_STORMING_DOCUMENT = 'event-storming.md';
 export const GAP_LIMIT = 3; // open points a role may raise per activity
 export const PROBE_LIMIT = 2; // open points a role may raise about changed rules, all activities together
 export const REJECTIONS = 3;
-export const STORM_METHOD = 2; // a picture made by an earlier method is made again from the start
+export const AMENDS = 2; // how often an activity is put right after the roles read it; what they still object to is shown to the user
+export const STORM_METHOD = 3; // a picture made by an earlier method is made again from the start
+const READ_BATCH = 2;
 const FIND_BATCH = 1; // a reader that writes everything down for one activity leaves a second one out
 const RULE = /(?<![\w-])(?:INV|EX|AC)-\d+(?!\d)/g;
 const KINDS = ['missing', 'conflict', 'design'];
@@ -50,6 +53,12 @@ export const outdatedMethod = (storm) => Object.values(storm?.activities ?? {}).
 // A rule named by its id alone says nothing of what it asks for, so a picture counts only when each line has the entry that keeps it.
 export const unplacedLines = (part, own) => { const placed = new Set(keepers(own).flatMap((item) => keptLines(part, item).map((line) => line.ref))); return ruleLines(part).filter((line) => !placed.has(line.ref)); };
 const current = (storm, activity) => known(storm, activity)?.digest === activity.digest && !unplacedLines(activity, storm.activities[activity.id].storm).length && !storm.notes.some((note) => note.biz === activity.id);
+const timed = (storm, part) => storm.timeline?.digests?.[part.id] === part.digest;
+const objects = (entry) => Object.values(entry?.positions ?? {}).some((item) => item.stance !== 'agree');
+const unread = (storm, parts, role) => parts.filter((part) => known(storm, part) && !storm.activities[part.id].positions?.[role]);
+const toAmend = (storm, parts) => parts.filter((part) => objects(known(storm, part)) && (storm.activities[part.id].amended ?? 0) < AMENDS);
+// [{ biz, role, problem, should, about }]: what the roles still object to, numbered per activity.
+const objections = (storm, id) => ROLE_IDS.flatMap((role) => list(storm.activities[id]?.positions?.[role]?.points).map((point) => ({ role, ...point }))).map((point, at) => ({ id: `P${at + 1}`, ...point }));
 const openGaps = (storm) => storm.gaps.filter((gap) => !gap.decision && gap.kind !== 'design');
 // Whoever raises a point looks for it, and often misses the rule that answers it. A reader who only compares checks every point first.
 const unchecked = (storm) => openGaps(storm).filter((gap) => !gap.nearest); // the evidence of an open verdict marks it as checked
@@ -95,7 +104,11 @@ export function stormStep(storm, parts) {
   // An activity that was put together once is brought up to date; only a new one is read by every role.
   const fresh = owed.filter((part) => !known(storm, part));
   if (fresh.some((part) => ROLE_IDS.some((role) => storm.found[role]?.[part.id]?.digest !== part.digest))) return 'find';
+  if (fresh.some((part) => !timed(storm, part))) return 'timeline';
+  if (fresh.length && ROLE_IDS.some((role) => !storm.timeline.corrections[role])) return 'order';
   if (owed.length) return 'merge';
+  if (ROLE_IDS.some((role) => unread(storm, parts, role).length)) return 'read';
+  if (toAmend(storm, parts).length) return 'amend';
   // Rules that changed after the roles looked can leave something open that nobody has looked for.
   if (changedSinceRead(storm, parts).length) return 'probe';
   if (unchecked(storm).length) return 'check';
@@ -105,7 +118,6 @@ export function stormStep(storm, parts) {
   return storm.confirmed_by ? 'done' : 'confirm';
 }
 
-const others = (parts, id) => parts.filter((part) => part.id !== id).map((part) => `${part.id} ${part.name}`);
 const ruleTexts = (parts, ids) => parts.flatMap((part) => part.text.split(/^(?=#{4,6} )/m).filter((block) => ids.some((id) => new RegExp(`^#{4,6} ${id}(?!\\d)`).test(block))).map((block) => block.trim()));
 
 // [{ name, input }]: every job of the step that has no accepted answer yet.
@@ -119,14 +131,27 @@ export function stormJobs(storm, parts, step, cards) {
       return batches.map((batch) => ({ name: `find-${role}-${batch[0].id}`, covers: batch.map((part) => part.id), input: { guide, task: 'find', job: `find-${role}-${batch[0].id}`, role: cards[role], activities: batch.map(({ id, text }) => ({ id, text })), other_activities: parts.filter((part) => !batch.includes(part)).map((part) => `${part.id} ${part.name}`) } }));
     });
   }
-  if (step === 'merge') {
-    return parts.filter((part) => !current(storm, part)).map((part) => {
+  const placed = list(storm.timeline?.events), told = (part) => (known(storm, part) ? storm.activities[part.id].storm.events.map((item) => ({ biz: part.id, event: item.event })) : placed.filter((item) => item.biz === part.id).map(({ biz, event }) => ({ biz, event })));
+  const fresh = parts.filter((part) => !known(storm, part));
+  if (step === 'timeline') return [{ name: 'timeline', input: { guide, task: 'timeline', job: 'timeline', activities: fresh.map((part) => ({ id: part.id, text: part.text, found: Object.fromEntries(ROLE_IDS.map((role) => [role, storm.found[role][part.id].items.events])) })), other_events: parts.filter((part) => known(storm, part)).flatMap(told) } }];
+  if (step === 'order') return ROLE_IDS.filter((role) => !storm.timeline.corrections[role]).map((role) => ({ name: `order-${role}`, input: { guide, task: 'order', job: `order-${role}`, role: cards[role], timeline: placed, activities: fresh.map(({ id, text }) => ({ id, text })), other_events: parts.filter((part) => known(storm, part)).flatMap(told) } }));
+  if (step === 'read') return ROLE_IDS.flatMap((role) => {
+    const owed = unread(storm, parts, role), batches = [];
+    for (let at = 0; at < owed.length; at += READ_BATCH) batches.push(owed.slice(at, at + READ_BATCH));
+    // Each round has a name of its own: an answer is found by it, and one from the round before must not count again.
+    const name = (batch) => `read-${role}-${batch[0].id}-${Math.max(...batch.map((part) => storm.activities[part.id].amended ?? 0)) + 1}`;
+    return batches.map((batch) => ({ name: name(batch), covers: batch.map((part) => part.id), input: { guide, task: 'read', job: name(batch), role: cards[role], rejections_left: REJECTIONS - (storm.rejected?.[role] ?? 0),
+      activities: batch.map((part) => ({ id: part.id, text: part.text, picture: storm.activities[part.id].storm, ...(storm.activities[part.id].before?.[role] ? { your_points: storm.activities[part.id].before[role] } : {}) })), other_events: parts.filter((part) => !batch.includes(part)).flatMap(told) } }));
+  });
+  if (step === 'merge' || step === 'amend') {
+    return (step === 'amend' ? toAmend(storm, parts) : parts.filter((part) => !current(storm, part))).map((part) => {
       const before = known(storm, part);
-      const common = { guide, job: `merge-${part.id}`, activity: { id: part.id, text: part.text }, lines: Object.fromEntries(ruleLines(part).map(({ ref, line }) => [ref, line])), other_activities: others(parts, part.id),
+      const common = { guide, job: step === 'amend' ? `amend-${part.id}-${(before.amended ?? 0) + 1}` : `merge-${part.id}`, activity: { id: part.id, text: part.text }, lines: Object.fromEntries(ruleLines(part).map(({ ref, line }) => [ref, line])), other_events: parts.filter((other) => other !== part).flatMap(told),
         changes: storm.notes.filter((note) => note.biz === part.id).map((note) => note.text), decided: storm.gaps.filter((gap) => gap.decision && [gap.biz, ...list(gap.also).map((item) => item.biz)].includes(part.id)).map((gap) => ({ case: gap.case, decision: gap.decision.text })) };
+      if (step === 'amend') return { name: common.job, input: { ...common, task: 'amend', present: before.storm, points: objections(storm, part.id).map(({ id, role, about, problem, should }) => ({ id, by: roleName(role), about, problem, should })) } };
       return { name: common.job, input: before
         ? { ...common, task: 'update', present: before.storm, changed: changedOf(storm, part).map(({ rule, before: was, now }) => ({ rule, before: was, now })), new_lines: addedLines(changedOf(storm, part)) }
-        : { ...common, task: 'merge', found: Object.fromEntries(ROLE_IDS.map((role) => [role, storm.found[role][part.id].items])) } };
+        : { ...common, task: 'merge', timeline: placed.filter((item) => item.biz === part.id).map(({ key, event, by, refs }) => ({ key, event, by, refs })), corrections: ROLE_IDS.flatMap((role) => storm.timeline.corrections[role].filter((item) => item.biz === part.id).map(({ about, text }) => ({ by: role, about, text }))), open: Object.fromEntries(ROLE_IDS.map((role) => [role, storm.found[role][part.id].items.open])) } };
     });
   }
   if (step === 'probe') {
@@ -158,15 +183,57 @@ function readFound(storm, parts, job, reply, covers) {
   // This is raw material for the reader who puts the picture together: only what nobody could use is sent back, activity by activity.
   for (const part of parts.filter((item) => covers.includes(item.id) && storm.found[role]?.[item.id]?.digest !== item.digest)) {
     const items = reply.found?.[part.id], own = [];
-    if (!items || !Array.isArray(items.events) || !Array.isArray(items.policies) || !Array.isArray(items.open)) { problems.push(`found.${part.id} needs events, policies and open`); continue; }
+    if (!items || !Array.isArray(items.events) || !Array.isArray(items.open)) { problems.push(`found.${part.id} needs events and open`); continue; }
     items.events.forEach((item, at) => { if (!filled(item?.event)) own.push(`${part.id} event ${at + 1} needs event`); });
-    items.policies.forEach((item, at) => { if (!filled(item?.when) || !filled(item?.then)) own.push(`${part.id} policy ${at + 1} needs when and then`); });
     items.open.forEach((item, at) => { if (!filled(item?.case) || !filled(item?.why)) own.push(`${part.id} open point ${at + 1} needs case and why`); });
     problems.push(...own);
     const known = (item) => ({ ...item, refs: list(item.refs).filter((ref) => part.rules.includes(ref)) });
-    if (!own.length) storm.found[role] = { ...storm.found[role], [part.id]: { digest: part.digest, items: { events: items.events.map(known), policies: items.policies.map(known), open: items.open.slice(0, GAP_LIMIT) } } };
+    if (!own.length) storm.found[role] = { ...storm.found[role], [part.id]: { digest: part.digest, items: { events: items.events.map(known), open: items.open.slice(0, GAP_LIMIT) } } };
   }
   return problems;
+}
+
+// The timeline is the order of the list, all activities together: this is where one happening told by two activities becomes one.
+function readTimeline(storm, parts, job, reply) {
+  const fresh = parts.filter((part) => !known(storm, part)), events = list(reply.events), keys = events.map((item) => item?.key), problems = [];
+  if (!events.length || keys.some((key) => !filled(key)) || new Set(keys).size !== keys.length) problems.push('events must be a list with a key of its own for each');
+  for (const item of events) {
+    const part = fresh.find((other) => other.id === item?.biz);
+    if (!part) problems.push(`${item?.key}: biz must be one of ${fresh.map((other) => other.id).join(', ')}`);
+    else if (!filled(item.event) || !filled(item.by)) problems.push(`${item.key} needs event and by`);
+    else problems.push(...refProblems(item.key, item.refs, part.rules));
+  }
+  for (const part of fresh) {
+    const named = new Set(events.filter((item) => item?.biz === part.id).flatMap((item) => list(item.refs))), unseen = part.rules.filter((rule) => rule.startsWith('EX-') && !named.has(rule));
+    if (!named.size) problems.push(`${part.id} has no event`);
+    else if (unseen.length) problems.push(`${part.id}: no event names ${unseen.join(', ')}`);
+  }
+  if (!problems.length) storm.timeline = { digests: Object.fromEntries(fresh.map((part) => [part.id, part.digest])), events: events.map(({ key, biz, event, by, refs }) => ({ key, biz, event: oneLine(event), by: oneLine(by), refs })), corrections: {} };
+  return problems;
+}
+
+function readOrder(storm, parts, job, reply) {
+  const fresh = parts.filter((part) => !known(storm, part)).map((part) => part.id), keys = new Set(storm.timeline.events.map((item) => item.key));
+  if (!Array.isArray(reply.corrections)) return ['corrections must be a list, [] when the timeline is right'];
+  const problems = reply.corrections.flatMap((item, at) => [...(fresh.includes(item?.biz) && filled(item?.text) ? [] : [`correction ${at + 1} needs text, and biz, one of ${fresh.join(', ')}`]), ...list(item?.about).filter((key) => !keys.has(key)).map((key) => `correction ${at + 1}: ${key} is no key of the timeline`)]);
+  if (!problems.length) storm.timeline.corrections[job.slice('order-'.length)] = reply.corrections.map((item) => ({ biz: item.biz, about: list(item.about), text: oneLine(item.text) }));
+  return problems;
+}
+
+function readRead(storm, parts, job, reply, covers) {
+  const role = ROLE_IDS.find((id) => job.startsWith(`read-${id}-`)), given = new Map(list(reply.positions).map((item) => [item?.biz, item])), problems = [], owed = covers.filter((id) => !storm.activities[id].positions?.[role]);
+  for (const id of owed) {
+    const item = given.get(id);
+    if (!['agree', 'amend', 'reject'].includes(item?.stance)) { problems.push(`${id} needs a position: agree, amend or reject`); continue; }
+    if (item.stance === 'agree' ? list(item.points).length : !list(item.points).length) problems.push(`${id}: amend and reject need points, agree has none`);
+    if (list(item.points).some((point) => !filled(point?.problem) || !filled(point?.should))) problems.push(`${id}: each point needs problem and should`);
+  }
+  const rejected = (storm.rejected?.[role] ?? 0) + owed.filter((id) => given.get(id)?.stance === 'reject').length;
+  if (rejected > REJECTIONS) problems.push(`at most ${REJECTIONS} rejections in all; amend instead`);
+  if (problems.length) return problems;
+  storm.rejected = { ...storm.rejected, [role]: rejected };
+  for (const id of owed) storm.activities[id].positions = { ...storm.activities[id].positions, [role]: { stance: given.get(id).stance, points: list(given.get(id).points).map((point) => ({ about: list(point.about).map(oneLine), problem: oneLine(point.problem), should: oneLine(point.should) })) } };
+  return [];
 }
 
 // `rules`: the ids an open point may be compared with.
@@ -190,7 +257,7 @@ function gapProblems(gaps, rules) {
 }
 
 const PREFIX = { events: 'EV', commands: 'CMD', policies: 'POL' };
-function mergeProblems(part, reply) {
+function mergeProblems(storm, parts, part, reply) {
   const problems = [], keys = new Map();
   for (const kind of Object.keys(PREFIX)) {
     if (!Array.isArray(reply[kind])) { problems.push(`${kind} is no list`); continue; }
@@ -214,14 +281,21 @@ function mergeProblems(part, reply) {
   for (const item of list(reply.commands)) {
     if (!list(reply.events).some((event) => list(event?.commands).includes(item?.key))) problems.push(`${item?.key} leads to no event`);
   }
+  // An entry of another activity is named in its own words, so a hand-over never points at something nobody tells.
+  const elsewhere = (kind, text) => parts.some((other) => other !== part && text.startsWith(`${other.id}: `) && (kind === 'events' && list(storm.timeline?.events).some((item) => item.biz === other.id && `${other.id}: ${item.event}` === text) || list(known(storm, other)?.storm?.[kind]).some((item) => `${other.id}: ${item.event ?? item.command}` === text)));
+  const flows = list(reply.flows);
+  for (const item of list(reply.policies)) for (const when of [item?.when].flat()) if (/^BIZ-\d+: /.test(when ?? '') && !elsewhere('events', oneLine(when))) problems.push(`${item.key}: "${when}" is no event of other_events; copy its words, or let the other activity do it`);
+  if (!known(storm, part)) {
+    const own = list(storm.timeline?.events).filter((item) => item.biz === part.id).map((item) => item.key), used = new Set([...list(reply.events).flatMap((item) => list(item?.at)), ...list(reply.dropped).filter((item) => filled(item?.why)).map((item) => item.key)]), lost = own.filter((key) => !used.has(key));
+    if (lost.length) problems.push(`The timeline has ${lost.join(', ')}: name each in \`at\` of the event that stands for it, or in \`dropped\` with why`);
+  }
   const outcomes = new Set([...list(reply.events), ...list(reply.policies)].flatMap((item) => list(item?.refs))), unseen = part.rules.filter((rule) => rule.startsWith('EX-') && !outcomes.has(rule));
   if (unseen.length) problems.push(`No event or policy shows what happens in ${unseen.join(', ')}: each exception ends in an event of its own or in one that names it in refs`);
-  const flows = list(reply.flows);
   if (!flows.length) problems.push('flows is empty');
   for (const flow of flows) {
-    if (!filled(flow?.name) || list(flow?.steps).length < 2) problems.push('each flow needs name and at least two steps');
-    for (const key of list(flow?.steps)) if (!keys.has(key)) problems.push(`flow ${flow?.name}: ${key} is no key of an event, command or policy`);
-    if (list(flow?.steps).length && !of(flow.steps.at(-1), 'events') && !of(flow.steps.at(-1), 'policies')) problems.push(`flow ${flow?.name} stops before its outcome: a path ends with an event, or with a policy that hands over to another activity`);
+    if (!filled(flow?.name) || !list(flow?.steps).length) problems.push('each flow needs name and steps');
+    for (const key of list(flow?.steps)) if (!keys.has(key) && !elsewhere('events', oneLine(key))) problems.push(`flow ${flow?.name}: ${key} is no key of an event, command or policy, and no "BIZ-nn: <event>" in the words of other_events`);
+    if (list(flow?.steps).length && !of(flow.steps.at(-1), 'events') && !of(flow.steps.at(-1), 'policies') && !elsewhere('events', oneLine(flow.steps.at(-1)))) problems.push(`flow ${flow?.name} stops before its outcome: a path ends with an event, or with a policy that hands over to another activity`);
   }
   const shown = flows.flatMap((flow) => list(flow?.steps));
   for (const key of keys.keys()) if (!shown.includes(key)) problems.push(`${key} is in no flow`);
@@ -259,10 +333,22 @@ function withIds(storm, part, reply) {
 }
 
 function readMerged(storm, parts, job, reply) {
-  const part = parts.find((item) => item.id === job.slice('merge-'.length));
-  const first = !known(storm, part);
-  const problems = [...mergeProblems(part, reply), ...(first ? [] : shownProblems(storm, part, reply))];
+  const part = parts.find((item) => item.id === job.match(/BIZ-\d+/)[0]);
+  const first = !known(storm, part), entry = storm.activities[part.id], amend = !first && current(storm, part) && objects(entry);
+  const points = amend ? objections(storm, part.id) : [], answers = new Map(list(reply.answers).map((item) => [item?.point, item]));
+  const problems = [...mergeProblems(storm, parts, part, reply), ...(first || amend ? [] : shownProblems(storm, part, reply)), ...points.filter((point) => !filled(answers.get(point.id)?.answer)).map((point) => `answers misses ${point.id}: say what was changed, or which rule speaks against it`)];
   if (problems.length) return problems;
+  if (amend) {
+    // Whoever agreed stays with it; whoever objected reads the answer and the new picture.
+    const objecting = ROLE_IDS.filter((role) => entry.positions[role] && entry.positions[role].stance !== 'agree');
+    entry.before = Object.fromEntries(objecting.map((role) => [role, points.filter((point) => point.role === role).map((point) => ({ problem: point.problem, should: point.should, answer: oneLine(answers.get(point.id).answer) }))]));
+    for (const role of objecting) delete entry.positions[role];
+    entry.storm = withIds(storm, part, reply);
+    entry.amended = (entry.amended ?? 0) + 1;
+    addGaps(storm, part.id, reply.gaps);
+    storm.confirmed_by = null;
+    return [];
+  }
   const silentLines = first ? [] : list(reply.shown).filter((item) => filled(item?.why) && !filled(item?.entry)).map((item) => ({ rule: item.rule, line: oneLine(item.line), why: oneLine(item.why) }));
   const read = first ? ruleBlocks(part) : storm.activities[part.id].read;
   storm.activities[part.id] = { name: part.name, method: STORM_METHOD, digest: part.digest, storm: withIds(storm, part, reply), ...(read ? { read } : {}), ...(silentLines.length ? { silent_lines: silentLines } : {}) };
@@ -391,7 +477,7 @@ export function joinSameGaps(storm) {
 export function recordStormReply(storm, parts, { name: job, covers = [] }, raw) {
   const reply = parseStormReply(raw);
   if (!reply || reply.job !== job) return [`the message was not one JSON object with "job": "${job}"`];
-  const read = job.startsWith('find-') ? readFound : job.startsWith('merge-') ? readMerged : job.startsWith('probe-') ? readProbed : job === 'check-gaps' ? readChecked : readPositions;
+  const read = job.startsWith('find-') ? readFound : job === 'timeline' ? readTimeline : job.startsWith('order-') ? readOrder : job.startsWith('read-') ? readRead : /^(?:merge|amend)-/.test(job) ? readMerged : job.startsWith('probe-') ? readProbed : job === 'check-gaps' ? readChecked : readPositions;
   try { return read(storm, parts, job, reply, covers); } catch (error) { return [`the message does not have the described form: ${error.message}`]; }
 }
 
@@ -418,11 +504,12 @@ export function stormQuestions(storm, parts, executionId, documentPath) {
   const settled = (gaps) => { const texts = ruleTexts(parts, [...new Set(gaps.flatMap((gap) => gap.refs))]).map((block) => short(block.replace(/^#+\s*/, '').replace(/\n\s*[-*]\s*/g, ' · '))); return texts.slice(0, 3); };
   const open = openGaps(storm);
   if (!open.length) {
+    const left = Object.keys(storm.activities).flatMap((biz) => objections(storm, biz).map((item) => ({ biz, ...item })));
     const totals = Object.values(storm.activities).reduce((sum, item) => ({ events: sum.events + item.storm.events.length, commands: sum.commands + item.storm.commands.length, policies: sum.policies + item.storm.policies.length }), { events: 0, commands: 0, policies: 0 });
-    return [{ question_id: id(), title: `이벤트 스토밍 결과로 다음 순서를 진행할까요? 문서: ${documentPath}`, context: { settled_rules: [`업무 ${Object.keys(storm.activities).length}개: 사건 ${totals.events}개, 명령 ${totals.commands}개, 정책 ${totals.policies}개`], why_now: '도메인 모델을 이 결과로 만들기 때문에 먼저 확인받습니다.' }, options: [
-      { id: 'go_on', label: '이 결과로 도메인 모델 진행', consequence: '사건, 명령, 정책을 확정하고 도메인 모델부터 설계합니다.', effect: '전술 설계의 다음 순서가 시작됩니다.', example: '명령마다 그것을 처리할 모델을 정합니다.', ...shared },
-      { id: 'change_first', label: '바꿀 업무를 지정하고 결과를 다시 보기', consequence: '지정한 업무만 고친 뒤 결과를 다시 보여줍니다.', effect: '지정한 업무의 사건만 바뀝니다.', example: '빠진 사건이나 이름을 업무와 함께 적습니다.', ...shared },
-    ], recommended_option_id: 'go_on', rationale: '요구사항의 모든 규칙이 사건, 명령, 정책 중 하나에 연결됐습니다.', decision_kind: null }];
+    return [{ question_id: id(), title: `이벤트 스토밍 결과로 다음 순서를 진행할까요? 문서: ${documentPath}`, context: { settled_rules: [`업무 ${Object.keys(storm.activities).length}개: 이벤트 ${totals.events}개, 커맨드 ${totals.commands}개, 정책 ${totals.policies}개`, ...left.slice(0, 3).map((item) => short(`합의 안 됨 (${item.biz}) ${roleName(item.role)}: ${item.problem}`)), ...(left.length > 3 ? [`합의 안 된 점이 ${left.length - 3}개 더 있습니다. 검토 기록에 모두 있습니다.`] : [])], why_now: '도메인 모델을 이 결과로 만들기 때문에 먼저 확인받습니다.' }, options: [
+      { id: 'go_on', label: '이 결과로 도메인 모델 진행', consequence: '이벤트, 커맨드, 정책을 확정하고 도메인 모델부터 설계합니다.', effect: '전술 설계의 다음 순서가 시작됩니다.', example: '커맨드마다 그것을 처리할 모델을 정합니다.', ...shared },
+      { id: 'change_first', label: '바꿀 업무를 지정하고 결과를 다시 보기', consequence: '지정한 업무만 고친 뒤 결과를 다시 보여줍니다.', effect: '지정한 업무의 이벤트만 바뀝니다.', example: '빠진 이벤트나 이름을 업무와 함께 적습니다.', ...shared },
+    ], recommended_option_id: 'go_on', rationale: '요구사항의 모든 규칙이 이벤트, 커맨드, 정책 중 하나에 연결됐습니다.', decision_kind: null }];
   }
   // What changes a rule the user already approved is never part of the common approval.
   const agreed = open.filter((gap) => agreedOption(gap) && !list(agreedOption(gap).against).length), together = agreed.length > 1 && !storm.individually ? agreed : [];
@@ -482,7 +569,7 @@ export function requirementsGap(storm) {
 
 function flowLine(storm, flow) {
   const event = new Map(storm.events.map((item) => [item.id, item])), command = new Map(storm.commands.map((item) => [item.id, item])), policy = new Map(storm.policies.map((item) => [item.id, item]));
-  return [`**${flow.name}**`, '', ...flow.steps.map((id) => (event.has(id) ? `> → **${id} ${event.get(id).event}**${event.get(id).cause ? ` (${event.get(id).cause})` : ''}  ` : policy.has(id) ? `> *정책 ${id}: ${policy.get(id).then}*  ` : `> ${command.get(id)?.actors.join(', ')}: ${command.get(id)?.command}  `)), ''];
+  return [`**${flow.name}**`, '', ...flow.steps.map((id) => (event.has(id) ? `> → **${id} ${event.get(id).event}**${event.get(id).cause ? ` (${event.get(id).cause})` : ''}  ` : policy.has(id) ? `> *정책 ${id}: ${policy.get(id).then}*  ` : command.has(id) ? `> ${command.get(id).actors.join(', ')}: ${command.get(id).command}  ` : `> → **${id}**  `)), ''];
 }
 const table = (header, rows) => (rows.length ? [`| ${header.join(' | ')} |`, `|${header.map(() => '---').join('|')}|`, ...rows.map((row) => `| ${row.map(cell).join(' | ')} |`), ''] : ['없음', '']);
 
@@ -494,15 +581,15 @@ function keptRules(part, item) {
 
 // The result as the later stages and the user read it: events, commands and policies, nothing about how they were found.
 export function stormDocument(storm, parts) {
-  const out = ['# 이벤트 스토밍', '', '승인된 요구사항에서 일어나는 사건과 그 원인을 찾은 결과다. 규칙의 원문은 `requirements.md`에 있다.', ''];
+  const out = ['# 이벤트 스토밍', '', '승인된 요구사항에서 일어나는 이벤트와 그 원인을 찾은 결과다. 규칙의 원문은 `requirements.md`에 있다.', ''];
   for (const part of parts) {
     const entry = storm.activities[part.id];
     if (!entry) continue;
     const { storm: own } = entry, event = new Map(own.events.map((item) => [item.id, item.event]));
     out.push(`## ${part.id} ${part.name}`, '', ...own.flows.flatMap((flow) => flowLine(own, flow)),
-      '### 사건', '', ...table(['ID', '사건', '일으킨 것', '뒤에 달라지는 것', '근거'], own.events.map((item) => [item.id, item.event, [...item.commands, ...(item.cause ? [item.cause] : [])].join(', '), item.changes, item.refs.join(', ')])),
-      '### 명령', '', ...table(['ID', '명령', '주체', '결정에 필요한 정보', '근거'], own.commands.map((item) => [item.id, item.command, item.actors.join(', '), item.reads.join(' / '), item.refs.join(', ')])),
-      '### 정책', '', ...table(['ID', '이 사건이 일어나면', '자동으로 따르는 일', '내리는 명령', '근거'], own.policies.map((item) => [item.id, [item.when].flat().map((when) => (event.has(when) ? `${when} ${event.get(when)}` : when)).join(' / '), item.then, item.command, item.refs.join(', ')])),
+      '### 이벤트', '', ...table(['ID', '이벤트', '일으킨 것', '뒤에 달라지는 것', '근거'], own.events.map((item) => [item.id, item.event, [...item.commands, ...(item.cause ? [item.cause] : [])].join(', '), item.changes, item.refs.join(', ')])),
+      '### 커맨드', '', ...table(['ID', '커맨드', '액터', '결정에 필요한 정보', '근거'], own.commands.map((item) => [item.id, item.command, item.actors.join(', '), item.reads.join(' / '), item.refs.join(', ')])),
+      '### 정책', '', ...table(['ID', '이 이벤트가 일어날 때마다', '하는 일', '내리는 커맨드', '근거'], own.policies.map((item) => [item.id, [item.when].flat().map((when) => (event.has(when) ? `${when} ${event.get(when)}` : when)).join(' / '), item.then, item.command, item.refs.join(', ')])),
       '### 지킬 규칙', '', ...keepers(own).flatMap((item) => keptRules(part, item)));
   }
   return `${out.join('\n').trimEnd()}\n`;
@@ -520,9 +607,11 @@ export function stormReview(storm) {
       out.push(`### ${gap.id} ${gap.case} (${[gap.biz, ...list(gap.also).map((item) => item.biz)].join(', ')})`, '', `- 문제: ${gap.problem}`, ...(gap.nearest ? [`- 가장 가까운 규칙: ${gap.nearest.rule} "${gap.nearest.quote}" — 지금 규칙으로는 둘 다 가능: ${gap.nearest.both.join(' / ')}`] : []), `- ${opinions(gap).length ? agreed ? `의견 일치: ${agreed.rule}` : '의견이 갈림' : '토의 전'}`, ...gap.options.flatMap((option) => [`- ${option.id} ${option.label}: ${option.rule}`, ...againstLines(option).map((line) => `  - ${line}`)]), ...opinions(gap).map((item) => `  - ${opinionLine(item)} [${item[1].option}]`), '');
     }
   }
+  const left = Object.keys(storm.activities).flatMap((biz) => objections(storm, biz).map((item) => `- ${biz} ${roleName(item.role)} (${item.about.join(', ')}): ${item.problem} → ${item.should}`));
+  if (left.length) out.push('## 역할들이 합의하지 못한 점', '', ...left, '');
   if (list(storm.answered).length) out.push('## 요구사항에 이미 답이 있어 묻지 않는 점', '', '지금 규칙대로 하면 화살표 뒤처럼 된다. 다르게 하고 싶은 것은 번호로 말하면 바꾼다.', '', ...storm.answered.map((gap) => `- ${gap.id} (${gap.biz}) ${gap.case} → ${gap.text} (${gap.by.map((item) => `${item.rule} "${item.quote}"`).join(', ')})`), '');
   const silent = Object.entries(storm.activities).flatMap(([id, entry]) => entry.storm.no_event.map((item) => `- ${id} ${item.ids.join(', ')}: ${item.why}`));
-  if (silent.length) out.push('## 사건이 없는 규칙', '', ...silent, '');
+  if (silent.length) out.push('## 이벤트가 없는 규칙', '', ...silent, '');
   const lines = Object.entries(storm.activities).flatMap(([id, entry]) => list(entry.silent_lines).map((item) => `- ${id} ${item.rule} "${item.line}": ${item.why}`));
   if (lines.length) out.push('## 바뀌었지만 표에 넣지 않은 내용', '', ...lines, '');
   const later = storm.gaps.filter((gap) => gap.kind === 'design');
