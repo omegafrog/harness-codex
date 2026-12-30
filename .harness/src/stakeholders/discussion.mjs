@@ -581,7 +581,7 @@ export const decisionText = (issue) => {
 // One line for each thing the user decided, for showing the result without opening the document.
 export const decisionLines = (ledger) => [...carriedDecisions(ledger), ...ledger.issues].filter((issue) => issue.decision).map((issue) => {
   const option = issue.options.find((o) => o.option_id === issue.decision.option_id);
-  return `- ${issue.issue_id} ${issue.name}: ${squash(option?.statement ?? issue.decision.text).split(/(?<=[.다])\s/)[0]}`;
+  return `- ${issue.issue_id} ${issue.name}: ${[squash(option?.statement ?? issue.decision.text).split(/(?<=[.다])\s/)[0], ...list(issue.decision.details).map((entry) => `이어서 정한 것: ${entry.text}`)].join(' — ')}`;
 });
 
 export const checkInput = (ledger) => ({
