@@ -1,6 +1,6 @@
 import { MERGED_STAGE_PARTS, mergedStageId, stageCovers } from './worktree-stages.mjs';
 import { lstat, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { loadProvider } from './providers/index.mjs';
@@ -19,6 +19,21 @@ export function workerCancelErrors(value) {
   const cancelled = (item) => item && typeof item === 'object' && (item.status === 'cancelled' || item.code === 'CANCELLED');
   if (!cancelled(value) && !cancelled(value?.result)) return null;
   return [{ path: cancelled(value) ? '$.status' : '$.result.status', rule: 'worker_cancelled', expected: WORKER_CANCEL_FEEDBACK, value: 'cancelled' }];
+}
+
+// A requirements worker that read everything and returns failed without one activity in its draft gave up on the size of the work. It has
+// the whole context, so it goes on; a new run would read it all again. Refused twice at most: a broken tool must stay reportable.
+const UNSTARTED_LIMIT = 2;
+export function unstartedErrors(value, { stageId, directory, draftRoot }) {
+  const failed = [value, value?.result].some((item) => item && typeof item === 'object' && item.status === 'failed');
+  if (!failed || stageId !== 'requirements' || !draftRoot) return null;
+  const specs = join(draftRoot, 'docs/specs');
+  const drafts = existsSync(specs) ? readdirSync(specs).map((name) => join(specs, name, 'requirements.md')).filter((file) => existsSync(file)) : [];
+  if (!drafts.length || drafts.some((file) => /^###[ \t]+BIZ-\d+/m.test(readFileSync(file, 'utf8')))) return null;
+  const counter = join(directory, 'unstarted-returns'), count = existsSync(counter) ? Number(readFileSync(counter, 'utf8')) || 0 : 0;
+  if (count >= UNSTARTED_LIMIT) return null;
+  writeFileSync(counter, String(count + 1));
+  return [{ path: '$.result.status', rule: 'nothing_written', expected: `The draft holds no activity yet, and the size of the work is no failure. You have read the inputs: write the first \`### BIZ-nn\` section into ${drafts[0]} now, check it with the \`form\` command, then write one activity per edit until all are there. Return failed only when a tool or file is broken, and name it.`, value: 'failed' }];
 }
 
 // INPUT_MISSING is evidence only when it names a file that does not exist. A worker whose tool cut a long file short has

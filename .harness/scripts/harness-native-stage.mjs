@@ -18,7 +18,7 @@ import { readExecutionInput, readSkillSessionJson, resolveAgentSandbox, resolveS
 import { sessionOutputPath, stageExecutionPaths } from '../../.harness/src/workflow/session-output.mjs';
 import { persistAuthoredBatch, rollbackStageDocumentWrite, stageDocumentBatch, stageDocumentDrafts, unownedDraftInstruction, unownedStageDrafts, writeStageDocumentBatch } from '../../.harness/src/workflow/stage-documents.mjs';
 import { snapshotStageDocuments, unownedStageChanges, quickFixWorkspaceSnapshot } from '../../.harness/src/workflow/stage-document-ownership.mjs';
-import { claimsModelBindingUnavailable, inputMissingErrors, modelBindingErrors, ownSectionErrors, validateOutputFormat, workerCancelErrors, writeOutputSchema } from '../../.harness/src/workflow/output-schema.mjs';
+import { claimsModelBindingUnavailable, inputMissingErrors, modelBindingErrors, ownSectionErrors, unstartedErrors, validateOutputFormat, workerCancelErrors, writeOutputSchema } from '../../.harness/src/workflow/output-schema.mjs';
 import { disallowedRevisionErrors } from '../../.harness/src/workflow/revision-codes.mjs';
 import { writeImplementationCheckpoint } from '../../.harness/src/workflow/stage-checkpoint.mjs';
 import { legacyMergedStages, mergedStageId, preSpecOrderViolation, tacticalImplementationOrderViolation, stageCovers } from '../../.harness/src/workflow/worktree-stages.mjs';
@@ -829,7 +829,7 @@ try {
       // `received` must mean the envelope is usable, not merely that bytes were saved.
       const schema = await readSkillSessionJson({ root, session_directory: session, path: paths.refs.schema });
       let format;
-      try { text = withIssueQuestions(wrapFlatSubmission(text, schema), paths.directory, id); const parsed = JSON.parse(text); const cancel = workerCancelErrors(parsed) || disallowedRevisionErrors(input.context?.stage_id || input.skill, parsed) || inputMissingErrors(parsed, root) || ownSectionErrors(input.context?.stage_id || input.skill, parsed) || await unverifiedBindingErrors({ root, state, current, binding, value: parsed }); format = cancel ? { valid: false, errors: cancel } : validateOutputFormat(parsed, schema); }
+      try { text = withIssueQuestions(wrapFlatSubmission(text, schema), paths.directory, id); const parsed = JSON.parse(text); const cancel = workerCancelErrors(parsed) || disallowedRevisionErrors(input.context?.stage_id || input.skill, parsed) || inputMissingErrors(parsed, root) || ownSectionErrors(input.context?.stage_id || input.skill, parsed) || unstartedErrors(parsed, { stageId: input.context?.stage_id || input.skill, directory: paths.directory, draftRoot: input.context?.document_draft_root || join(paths.directory, 'document-drafts', 'workspace') }) || await unverifiedBindingErrors({ root, state, current, binding, value: parsed }); format = cancel ? { valid: false, errors: cancel } : validateOutputFormat(parsed, schema); }
       catch (error) {
         if (!(error instanceof SyntaxError)) throw error;
         format = { valid: false, errors: [{ path: '$', rule: 'json', expected: 'valid JSON', value: null, message: error.message }] };
