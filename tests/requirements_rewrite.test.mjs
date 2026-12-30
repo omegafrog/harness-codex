@@ -85,6 +85,8 @@ test('the worker gets the decisions and the request of the former document, not 
   const list = formerDecisions(text, (id) => id !== 'INV-02');
   assert.match(list, /## BIZ-01 정산 마감 \(SD-01\)\n\n- EX-01 원장을 읽지 못하면 마감하지 않고 담당자에게 3회까지 다시 알린다\n- EX-02 /);
   assert.match(list, /## 6\.1 범위·비목표\n\n\| NG-01 \| 제외 \| 환율 \|/);
+  const leaning = formerDecisions(text.replace('원장 읽기가 중단되면', '원장 읽기가 중단되면 INV-02에 따라'), (id) => id !== 'INV-02');
+  assert.match(leaning, /## 위 결정이 가리키는 규칙[^\n]*\n\n- INV-02 취소된 거래는 합계에 넣지 않는다\n$/);
   assert.doesNotMatch(list, /INV-02|AC-0|E2E|BIZ-01[^\n]*\n\n\n/);
 });
 

@@ -1104,9 +1104,10 @@ async function settledDecisionErrors({ root, executionId, planSetId, requirement
   }));
 }
 
+// A rule the user corrected stays theirs although an agent wrote part of it.
 export function decidedByUser(text) {
   const blocks = bizBlocks(outsideFences(text));
-  return (id) => blocks.some((block) => { const source = sourceOf(block, id); return USER_SOURCE.test(source) && !source.includes(AGENT_SOURCE); });
+  return (id) => blocks.some((block) => USER_SOURCE.test(sourceOf(block, id)));
 }
 // How the draft carries each rule of a committed document of the former layout; null when there is nothing to rewrite.
 export function requirementsRewrite({ root, executionId, planSetId, requirements }) {

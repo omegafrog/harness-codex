@@ -51,7 +51,7 @@ export function formerRequest(text) {
   return out.join('\n').trim();
 }
 export function formerDecisions(text, decided) {
-  const items = requirementItems(text), out = ['# 사용자가 이미 정한 것', '', '새 문서에 뜻을 그대로 담는다. 문장과 묶음은 새로 쓴다. 토의 결과와 다르면 토의 결과를 따른다.'];
+  const items = requirementItems(text), listed = [], out = ['# 사용자가 이미 정한 것', '', '새 문서에 뜻을 그대로 담는다. 문장과 묶음은 새로 쓴다. 토의 결과와 다르면 토의 결과를 따른다.'];
   let title = null, common = null, activity = false;
   for (const line of String(text).split('\n')) {
     const heading = /^(#{1,6})[ \t]+(.*)$/.exec(line);
@@ -64,8 +64,16 @@ export function formerDecisions(text, decided) {
     const id = activity ? /^\s*-\s+((?:INV|EX)-\d+)\b/.exec(line)?.[1] : null;
     if (!(id ? decided(id) : common && line.trim())) continue;
     if (title) { out.push('', `## ${title}`, ''); title = null; }
+    if (id) listed.push(id);
     out.push(id ? `- ${id} ${sentence(items[id])}` : line);
   }
+  // A decision may lean on a rule only an agent settled: its text is needed to understand the decision, but it is no decision.
+  const cited = [], known = new Set(listed);
+  for (const queue = [...listed]; queue.length;) for (const id of items[queue.shift()]?.match(/\b(?:INV|EX)-\d+\b/g) ?? []) {
+    if (known.has(id) || !items[id]) continue;
+    known.add(id); cited.push(id); queue.push(id);
+  }
+  if (cited.length) out.push('', '## 위 결정이 가리키는 규칙 (사용자가 정하지 않음, 뜻을 이해하는 데만 쓴다)', '', ...cited.sort().map((id) => `- ${id} ${sentence(items[id])}`));
   return `${out.join('\n')}\n`;
 }
 
