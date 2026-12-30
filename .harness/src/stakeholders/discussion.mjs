@@ -148,19 +148,24 @@ export function confirmIntent(ledger, { source, changes = [], handled = [], idea
   const unmeasured = new Set(!inputs.length ? [] : list(changes).filter((change) => {
     const old = items.find((entry) => entry.id === change?.id);
     if ((old?.kind ?? change?.kind) !== 'goal' || old && !old.unknown && !optional(change.measure)) return false;
-    const quote = optional(change.measure_quote);
-    return !optional(change.measure) || !quote || !said.some((words) => words.includes(squash(quote)));
+    // A measure that is the user's words needs no separate quote.
+    if (optional(change.measure) && [change.measure_quote, change.measure].some((quote) => optional(quote) && said.some((words) => words.includes(squash(quote))))) return false;
+    // The user answered a question about this goal: the record is incomplete, not the answer, so it is corrected here and never asked again.
+    const answer = inputs.find(({ input }) => input !== 'feedback' && list(list(handled).find((item) => item?.input === input)?.items).includes(change.id));
+    if (answer) throw new Error(`${change.id}: the user answered this ("${answer.words}"). Give measure, and measure_quote copied from that answer; do not ask again`);
+    return true;
   }).map((change) => change.id));
   for (const change of list(changes)) {
     const text = optional(change?.text);
     if (!text) throw new Error(`${change?.id}: text is required`);
     const item = items.find((entry) => entry.id === change.id);
+    const asked = item?.missing === 'measure' && !optional(change.withdrawn); // only the measure was asked for: the goal itself stays as it was said
     if (!item && !change.kind) throw new Error(`${change.id} is not an intent item; give a kind to add it`);
     const measure = optional(change.measure);
-    if (item) { Object.assign(item, { text, ...(measure ? { measure } : {}), source: optional(change.source) ?? `${source} 사용자 답변` }); delete item.unknown; }
+    if (item) { Object.assign(item, { text: asked ? item.text : text, ...(measure ? { measure } : {}), source: optional(change.source) ?? `${source} 사용자 답변` }); delete item.unknown; delete item.missing; }
     else items.push({ id: change.id, kind: change.kind, text, ...(measure ? { measure } : {}), source: optional(change.source) ?? `${source} 사용자 답변` });
   }
-  for (const item of items) if (unmeasured.has(item.id)) { item.unknown = true; delete item.measure; }
+  for (const item of items) if (unmeasured.has(item.id)) { item.unknown = true; item.missing = 'measure'; delete item.measure; }
   const waiting = items.some((item) => item.unknown) && unmeasured.size > 0;
   const { confirmed_by: _, answers: earlierWords, ...rest } = ledger.intent;
   const kept = ledger.intent.confirmed_by ? [] : list(earlierWords).filter((entry) => !inputs.some(({ input, words }) => input === entry.input && words === entry.words));

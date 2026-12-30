@@ -90,6 +90,10 @@ test('a discussion started again keeps the decisions of the user and opens only 
   assert.deepEqual([intentConfirmed(guessed), toConfirm(guessed), guessed.carried.length], [false, ['INT-90'], 1]);
   assert.throws(() => roundInput(guessed, 'LENS-TECH', 1), /not recorded/);
   const answer = [{ input: 'run-3:1', words: '첫 장면이 시나리오와 맞아야 한다' }];
+  const reply = (change) => confirmIntent(guessed, { source: 'run-3:1', handled: [{ input: 'run-3:1', items: ['INT-90'] }], changes: [{ id: 'INT-90', text: '기준 문장', ...change }] }, { inputs: answer });
+  assert.throws(() => reply({ measure: '정답률' }), /do not ask again/, 'an answered goal is never asked again');
+  const plain = reply({ measure: '첫 장면이 시나리오와 맞아야 한다' });
+  assert.deepEqual([intentConfirmed(plain), plain.intent.items.find((item) => item.id === 'INT-90').text], [true, '새 목표'], 'the words themselves are enough and the goal stays');
   const settled = confirmIntent(guessed, { source: 'run-3:1', handled: [{ input: 'run-3:1', items: ['INT-90'] }], changes: [{ id: 'INT-90', text: '새 목표', measure: '첫 장면이 시나리오와 맞는다', measure_quote: '첫 장면이 시나리오와 맞아야' }] }, { inputs: answer });
   assert.deepEqual([intentConfirmed(settled), settled.carried.length, settled.intent.answers.length], [true, 1, 2]);
   assert.equal(checkInput(again).decisions[0].issue_id, 'ISS-01');
