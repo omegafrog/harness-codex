@@ -24,6 +24,7 @@ const picture = (n, more = {}) => ({
 const answer = ({ input }, pick = {}) => JSON.stringify(input.task === 'find' ? { job: input.job, found: Object.fromEntries(input.activities.map(({ id }) => [id, { events: [{ event: '끝남', command: '등록한다', actor: '플레이어', refs: [`INV-${id.slice(4)}`] }], policies: [], open: [] }])) }
   : input.task === 'merge' ? { job: input.job, ...picture(Number(input.activity.id.slice(4)), pick.merge) }
     : input.task === 'update' ? { job: input.job, ...picture(Number(input.activity.id.slice(4)), { events: input.present.events.map((item) => ({ ...item, key: item.id, event: `${item.event} 고침` })), commands: [...input.present.commands.map((item) => ({ ...item, key: item.id })), { key: 'new-1', command: '삭제한다', actors: ['플레이어'], rejected: [], refs: input.present.commands[0].refs }], policies: input.present.policies.map((item) => ({ ...item, key: item.id })), flows: input.present.flows, gaps: [] }) }
+      : input.task === 'probe' ? { job: input.job, gaps: pick.probe?.(input) ?? [] }
       : input.task === 'check' ? { job: input.job, checked: input.gaps.map((gap) => pick.check?.(gap) ?? { gap: gap.id, verdict: 'open', nearest: { rule: `INV-${gap.biz.slice(4)}`, quote: '등록하면 준비' }, both: ['남음', '사라짐'], against: [] }) }
       : { job: input.job, positions: input.gaps.map((gap) => ({ gap: gap.id, stance: 'agree', option: pick.option?.(input, gap) ?? 'O1', reason: '근거' })), same: pick.same ?? [] });
 const drive = (storm, parts, until, pick) => {
@@ -128,6 +129,33 @@ test('a reply is sent back for a rule nobody names, an unknown rule, a loose key
   assert.match(problems({ gaps: [{ ...picture(1).gaps[0], options: [option('O1'), option('O2', { effect: '효과 O1' })] }] }), /share an effect/);
   assert.match(recordStormReply(storm, parts, job, 'no json').join(), /"job": "merge-BIZ-01"/);
   assert.equal(problems({ gaps: [], no_event: [] }), '');
+});
+
+test('the roles look once at rules that changed, and an answered point stays while its words do', () => {
+  const parts = activities(spec()), check = (gap) => (/중에 삭제/.test(gap.case) ? { gap: gap.id, verdict: 'answered', answered_by: [{ rule: `INV-${gap.biz.slice(4)}`, quote: '등록하면 준비' }], answer: '준비한다' } : undefined);
+  const storm = drive(emptyStorm(), parts, ['confirm'], { check });
+  recordStormAnswers(storm, parts, { confirm: 'r:1' });
+  const changed = activities(spec('\n- 준비 중 삭제 → 결과 버림'));
+  drive(storm, changed, ['probe']);
+  assert.deepEqual(storm.answered.map((gap) => gap.id), ['Q-01', 'Q-02'], 'the quoted words are still there');
+  const jobs = stormJobs(storm, changed, 'probe', cards);
+  assert.equal(jobs.length, 4);
+  assert.deepEqual(jobs[0].input.changed.map(({ biz, rule }) => [biz, rule]), [['BIZ-01', 'INV-01']]);
+  assert.match(jobs[0].input.changed[0].now, /결과 버림/);
+  assert.doesNotMatch(jobs[0].input.changed[0].before, /결과 버림/);
+  assert.deepEqual(jobs[0].input.activities.map((item) => item.id), ['BIZ-01']);
+  assert.match(jobs[0].input.other_events[0], /^BIZ-02 업무 2: 준비2이 끝남/);
+  const gap = { case: '버린 뒤 다시 등록', problem: '정해지지 않음', kind: 'missing', refs: ['INV-01'], options: [option('O1'), option('O2')] };
+  assert.match(recordStormReply(storm, changed, jobs[0], JSON.stringify({ job: jobs[0].name, gaps: [{ ...gap, refs: ['INV-02'] }] })).join(), /of the activities given/);
+  assert.match(recordStormReply(storm, changed, jobs[0], JSON.stringify({ job: jobs[0].name, gaps: [gap, gap, gap] })).join(), /at most 2/);
+  drive(storm, changed, ['ask'], { probe: (input) => (/TECH/.test(input.job) ? [gap] : []) });
+  assert.deepEqual(storm.gaps.map((item) => [item.id, item.biz, item.raised_by]), [['Q-03', 'BIZ-01', ['LENS-TECH']]]);
+  recordStormAnswers(storm, changed, { decisions: [{ gap: 'Q-03', option: 'O1', source: 'r:2' }] });
+  storm.gaps[0].written = true;
+  assert.equal(stormStep(storm, changed), 'confirm', 'looked at once');
+  for (const item of Object.values(storm.activities)) delete item.read;
+  assert.equal(stormStep(storm, changed), 'probe', 'a state without the read text falls back to the rules of the decisions');
+  assert.deepEqual(stormJobs(storm, changed, 'probe', cards)[0].input.changed.map((item) => item.rule), ['INV-01']);
 });
 
 const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' });

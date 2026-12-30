@@ -41,6 +41,18 @@ Four roles read the activity on their own; `found` holds what each of them saw. 
 
 The activity's rules changed, or the user asked for `changes`. `present` is the picture as it stands. Return it in the form of `merge`, with the present ids (`EV-01`, `CMD-01`, `POL-01`) as keys, changing only what the changed rules, `changes` and `decided` ask for; a new entry gets a new key such as `new-1`. `decided` points are settled: raise none of them again. A gap is only one that the changed rules themselves open.
 
+## `probe`
+
+You are the role on the card `role` and see no other role's answer. The rules in `changed` changed after the roles last looked (`before` and `now`; `null`: unknown, new or removed). Find what the changed rules leave open, with the eyes of your role as in `find`: also when one of them meets an unchanged rule of `activities` or an event of `other_events` that is under way or already past.
+
+- Raise only a point that a changed rule opens; an unchanged rule was looked at before. `decided` and `answered` are settled: raise none of them again.
+- Compare with the text of `activities` first. At most 2 points in all, those that change most; `[]` when nothing is open, which is a good answer.
+- A gap has the form and the options of `merge`. `refs` starts with the changed rule and names only rules of `activities`.
+
+```json
+{"job": "", "gaps": [{"case": "", "problem": "", "kind": "missing", "refs": ["INV-01"], "options": [{"id": "O1", "label": "", "rule": "", "effect": "", "example": "", "keeps": false}, {"id": "O2", "label": "", "rule": "", "effect": "", "example": "", "keeps": false}]}]}
+```
+
 ## `check`
 
 `gaps` are points somebody took for open. Compare each with the whole of `requirements`, other activities and the common sections included. Judge every point by itself; raise no new one.
