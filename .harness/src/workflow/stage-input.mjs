@@ -24,7 +24,7 @@ import { planRuntimePaths } from '../eval/plan-journal.mjs';
 import { stageExecutionPaths } from './session-output.mjs';
 import { loadNamedWorkflow } from './loader.mjs';
 import { replayJsonlStream } from '../eval/journal.mjs';
-import { requirementsOnlyInput } from './requirements-review.mjs';
+import { outsideTacticalDesign, requirementsOnlyInput } from './requirements-review.mjs';
 import { isSupersededRevision, legacyMergedStages, PRE_SPEC_STAGES, REQUIREMENTS_REVISION_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_REVISION_STAGES, currentTacticalDesignPath, isCurrentStage, preSpecOrderViolation, tacticalImplementationOrderViolation, DESIGN_APPROVAL_CHAIN, designApprovalSource, stageCovers, mergedStageId, canonicalStageId } from './worktree-stages.mjs';
 import { awaitsFrontendDesign, frontendDesignCompleted, frontendDesignHandoffNext } from './frontend-design-handoff.mjs';
 import { captureRequirementInputScope, readStampedRequirementIdDiff } from './requirements-id-diff.mjs';
@@ -1191,10 +1191,10 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   input.input_refs = input.input_refs.filter((item, index, refs) => refs.findIndex((other) => item.base === other.base && item.path === other.path && item.kind === other.kind && item.sha256 === other.sha256) === index);
   if (plan_set_id) input.context.requirement_input_scope = await captureRequirementInputScope({ root, planSetId: plan_set_id, inputRefs: input.input_refs });
   // The scope above is the runner's own record of which rules this stage depends on; the worker gets no file only requirements answers for.
-  input.input_refs = input.input_refs.filter((item) => item.base !== 'workspace' || !requirementsOnlyInput(item.path, stageId));
+  input.input_refs = input.input_refs.filter((item) => item.base !== 'workspace' || (!requirementsOnlyInput(item.path, stageId) && !outsideTacticalDesign(item.path, stageId)));
   const { stageWorkspace } = await import('./stage-workspace.mjs');
   // tactical-code reads the ticket and the code it names; the GUIDE uses no document, decision record or source-area list.
-  input.context.workspace = await stageWorkspace(root, plan_set_id, { compact: input.skill === 'tactical-code' });
+  input.context.workspace = await stageWorkspace(root, plan_set_id, { compact: input.skill === 'tactical-code', stageId });
   // A ticket that names design rows in `## 설계 참조` gets them from the current design, not from copies in the ticket.
   if (input.skill === 'tactical-code' && plan_set_id) {
     const { designRowsForTicket } = await import('./design-refs.mjs');

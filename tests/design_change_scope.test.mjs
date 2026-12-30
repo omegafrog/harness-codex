@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { requirementsOnlyInput } from '../.harness/src/workflow/requirements-review.mjs';
+import { outsideTacticalDesign, requirementsOnlyInput } from '../.harness/src/workflow/requirements-review.mjs';
 import { designChangeNote, refreshChangeNote } from '../.harness/src/workflow/design-change-scope.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' }).trim();
@@ -132,15 +132,16 @@ test('more than 20 sections: capped in the note, complete in the delta file, mod
   assert.equal(statSync(path).mode & 0o777, 0o600);
 });
 
-test('delta file over budget keeps whole sections in order and lists the rest', async () => {
+test('the delta file holds every changed section, however large', async () => {
   const big = (v) => `## One\n${`${v} line\n`.repeat(30000)}## Two\n${v}\n`;
   const { dir, base } = repo(big('old'));
   writeFileSync(join(dir, spec), big('new'));
   git(dir, 'commit', '-qam', 'big');
   await designChangeNote({ root: dir, planSetId: 'ps', sinceSha: base, executionId: 'x-2' });
   const delta = readFileSync(join(dir, '.io/runtime/executions/x-2/upstream-delta.md'), 'utf8');
-  assert.ok(Buffer.byteLength(delta) <= 400 * 1024 + 1024);
-  assert.match(delta, /not shown: .*One.*; read them in the document/s);
+  assert.equal(delta.match(/^\+ new line$/gm).length, 30000);
+  assert.match(delta, /Section: ## Two\n- old\n\+ new/);
+  assert.doesNotMatch(delta, /not shown/);
 });
 
 test('a long table row with one changed cell is one ~ line with only that change', async () => {
@@ -195,4 +196,23 @@ test('a retried run gets one change note of its own instead of those of the canc
   const own = await at('run-3');
   assert.equal(await refreshChangeNote(own, { root: dir, planSetId: 'ps', executionId: 'run-3' }), own);
   assert.equal(await refreshChangeNote('no note', { root: dir, planSetId: 'ps', executionId: 'run-3' }), 'no note');
+});
+
+test('tactical design is told of no later-stage document, activity copy or drawing; interface still is', async () => {
+  const { dir, base } = repo();
+  const paths = ['docs/implementation/ps/api.md', 'docs/specs/ps/biz/BIZ-01.md', 'docs/specs/ps/diagrams/events/SD-01.events.svg'];
+  for (const path of [...paths, 'docs/specs/ps/requirements.md']) { mkdirSync(join(dir, path, '..'), { recursive: true }); writeFileSync(join(dir, path), '# A\n\n## B\n\nnew\n'); }
+  git(dir, 'add', '-A'); git(dir, 'commit', '-qm', 'b');
+  const design = await designChangeNote({ root: dir, planSetId: 'ps', sinceSha: base });
+  assert.match(design, /requirements\.md/);
+  const later = await designChangeNote({ root: dir, planSetId: 'ps', sinceSha: base, stageId: 'interface' });
+  for (const path of paths) {
+    assert.ok(!design.includes(path), path);
+    assert.ok(later.includes(path), path);
+    assert.deepEqual([outsideTacticalDesign(path, 'tactical-design'), outsideTacticalDesign(path, 'interface')], [true, false]);
+  }
+  const { stageWorkspace } = await import('../.harness/src/workflow/stage-workspace.mjs');
+  const listed = async (stageId) => JSON.stringify((await stageWorkspace(dir, 'ps', { stageId })).documents);
+  assert.doesNotMatch(await listed('tactical-design'), /docs\/implementation/);
+  assert.match(await listed('interface'), /docs\/implementation\/ps\/api\.md/);
 });

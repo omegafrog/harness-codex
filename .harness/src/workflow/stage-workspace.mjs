@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { workspaceDocumentIndex } from './document-index.mjs';
+import { outsideTacticalDesign } from './requirements-review.mjs';
 import { inspectWorkspace } from '../../scripts/workspace-preflight-core.mjs';
 
 const SPEC_DOCUMENTS = ['stakeholder-analysis.md', 'requirements.md', 'domain-links.json', 'tactical-design.md'];
@@ -13,13 +14,13 @@ const NOT_SOURCE = /^(\.|docs\/|CONTEXT(-MAP)?\.md$|AGENTS\.md$|CLAUDE\.md$|READ
 
 // `compact` leaves out the lists a stage that reads only its assigned ticket never uses: the existing document paths, the decision
 // records and the per-area file counts. The workspace check, `head`, the absent document paths and the tracked-file count stay.
-export async function stageWorkspace(root, planSetId, { compact = false } = {}) {
+export async function stageWorkspace(root, planSetId, { compact = false, stageId = null } = {}) {
   const git = (...args) => { try { return execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return ''; } };
   const { valid, reason } = await inspectWorkspace({ workspaceRoot: root, cwd: root });
   const paths = [
     ...(planSetId ? [...SPEC_DOCUMENTS.map((name) => `docs/specs/${planSetId}/${name}`), ...IMPLEMENTATION_DOCUMENTS.map((name) => `docs/implementation/${planSetId}/${name}`)] : []),
     ...PROJECT_DOCUMENTS,
-  ];
+  ].filter((path) => !outsideTacticalDesign(path, stageId));
   const adr = join(root, 'docs/adr');
   const adrs = existsSync(adr) ? readdirSync(adr).filter((name) => name.endsWith('.md')).sort().map((name) => `docs/adr/${name}`) : [];
   const source = git('ls-files', '-z').split('\0').filter((path) => path && !NOT_SOURCE.test(path));

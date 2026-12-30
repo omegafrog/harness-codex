@@ -155,6 +155,10 @@ export function joinRequirements(requirements, review) {
 // design stage gets them as input. `requirements.json` repeats the document for tools; ticket planning reads it.
 export const requirementsOnlyInput = (path, stageId) => typeof path === 'string' && /^docs\/specs\/[^/]+\/requirements(?:-review\.md|\.json)$/.test(path)
   && !stageCovers(stageId, 'requirements') && (path.endsWith('.md') || mergedStageId(stageId) === 'tactical-design');
+// What tactical design is not given: documents of the stages after it, the copy of the requirements per activity and drawings. It designs from
+// the requirements, the context map and the terms.
+export const outsideTacticalDesign = (path, stageId) => typeof path === 'string' && mergedStageId(stageId) === 'tactical-design'
+  && /^docs\/(?:implementation\/|specs\/[^/]+\/(?:biz|diagrams)\/)/.test(path);
 export const requirementsReviewPath = (planSetId) => `docs/specs/${planSetId}/${REQUIREMENTS_REVIEW_DOCUMENT}`;
 const readOrNull = (path) => existsSync(path) ? readFileSync(path, 'utf8') : null;
 

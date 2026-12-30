@@ -439,6 +439,7 @@ test('a design stage assignment indexes the headings of its documents and locate
   assert.doesNotMatch(focus, /template\.md/);
   assert.match(await launch('requirements', { user_revision: true }), /template\.md, coverage\.md\) apply to the changed items only/);
   assert.doesNotMatch(await launch('tactical-design', {}), /<focus>/);
+  assert.doesNotMatch(await launch('tactical-design', { requirement_input_scope: { ids: ['INV-01'], files: [{ path: 'docs/specs/p1/requirements-review.md' }] } }), /requirements-review|requirement_input_scope/);
   assert.doesNotMatch(await launch('tactical-code', {}), /<document_index>/);
   assert.doesNotMatch(await launch('interface', {}), /<document_index>/, 'no interface document exists yet');
   await rm(join(root, '.io/worktree.json'));

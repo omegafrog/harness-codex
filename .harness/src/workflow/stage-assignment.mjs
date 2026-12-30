@@ -303,6 +303,8 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
   const input = JSON.parse(readFileSync(launched.input_path, 'utf8'));
   if (TICKET_DRIVEN_STAGES.has(launched.stage_id)) delete input.scope;
   if (launched.stage_id === 'discover') discoverInput(input);
+  // The runner's own record of which rules and files the stage depends on.
+  if (input.context) delete input.context.requirement_input_scope;
   const schema = inlineSchema(JSON.parse(readFileSync(launched.schema_path, 'utf8')));
   let references = referenceBlocks(root, launched.stage_id);
   const checklist = brief ? [] : checklistBlock(root, launched.stage_id);

@@ -3,13 +3,12 @@ import { promisify } from 'node:util';
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { documentChangeMap } from './document-change-map.mjs';
-import { requirementsOnlyInput } from './requirements-review.mjs';
+import { outsideTacticalDesign, requirementsOnlyInput } from './requirements-review.mjs';
 import { sessionOutputPath } from './session-output.mjs';
 
 const run = promisify(execFile);
 const MAX_FILES = 12;
 const MAX_NOTE_BYTES = 4000;
-const MAX_DELTA_BYTES = 400 * 1024;
 const NOTE_FILE_CAP = 12;
 const SHA = /^[0-9a-f]{40}$/;
 const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
@@ -166,21 +165,11 @@ function sectionLines(removed, added) {
 
 function deltaMarkdown(maps, sinceSha) {
   const head = `# Upstream delta since ${sinceSha.slice(0, 7)}\n\nRemoved lines start with "- ", added lines with "+ ". A long line changed in place (e.g. one table row) is one "~ <row key>: " line that shows only the changed words as [-old-]{+new+} with a few words of context ("…" between distant changes); table rows are diffed per cell and name the cell as c<column number>. Grouped by file, then section path.\n`;
-  let size = Buffer.byteLength(head);
   const out = [head];
-  const omitted = [];
   for (const map of maps) {
-    const fileHead = `\n## ${map.path} (${map.status})\n`;
-    let opened = false;
-    for (const { section, removed, added } of map.sections) {
-      const block = `\nSection: ${section}\n${sectionLines(removed, added)}\n`;
-      const bytes = Buffer.byteLength(block) + (opened ? 0 : Buffer.byteLength(fileHead));
-      if (omitted.length || size + bytes > MAX_DELTA_BYTES) { omitted.push(`${map.path}: ${section}`); continue; }
-      if (!opened) { out.push(fileHead); opened = true; }
-      out.push(block); size += bytes;
-    }
+    if (map.sections.length) out.push(`\n## ${map.path} (${map.status})\n`);
+    for (const { section, removed, added } of map.sections) out.push(`\nSection: ${section}\n${sectionLines(removed, added)}\n`);
   }
-  if (omitted.length) out.push(`\nnot shown: ${omitted.join('; ')}; read them in the document.\n`);
   return out.join('');
 }
 
@@ -213,7 +202,7 @@ export async function designChangeNote({ root, planSetId, sinceSha, executionId 
       const oldPath = before === undefined ? (hunks.length ? undefined : same) : before;
       const newPath = after === undefined ? (hunks.length ? undefined : same) : after;
       const path = newPath ?? oldPath;
-      if (!path || requirementsOnlyInput(path, stageId)) continue;
+      if (!path || requirementsOnlyInput(path, stageId) || outsideTacticalDesign(path, stageId)) continue;
       const [oldContent, newContent] = await Promise.all([oldPath ? git(root, ['show', `${sinceSha}:${oldPath}`]) : null, newPath ? git(root, ['show', `${head}:${newPath}`]) : null]);
       maps.push(documentChangeMap({ path, before: oldContent, after: newContent, hunks }));
     }
