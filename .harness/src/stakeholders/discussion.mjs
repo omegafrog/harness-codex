@@ -78,8 +78,18 @@ export function validateIdeas(ideas) {
   return problems;
 }
 
+// What the user confirmed once stays confirmed when the discussion starts anew; only a new, changed or unknown item is asked.
+const confirmedBefore = (ledger) => ledger?.confirmed ?? (optional(ledger?.intent?.confirmed_by) ? { by: ledger.intent.confirmed_by, items: ledger.intent.items } : null);
+export function toConfirm(ledger) {
+  if (intentConfirmed(ledger)) return [];
+  const before = list(confirmedBefore(ledger)?.items);
+  return ledger.intent.items.filter((item) => item.unknown || !before.some((entry) => sameItems({ items: [entry] }, { items: [item] }))).map((item) => item.id);
+}
+
 // `request` and `ideas` are what every role reads. A changed intent after proposals exist restarts only on `restart`.
 export function startDiscussion(previous, { request, ideas, intent, topics_left_out = null, sources = null }, { restart = false } = {}) {
+  const confirmed = confirmedBefore(previous);
+  if (confirmed) intent = { ...intent, items: [...confirmed.items.filter((item) => !list(intent?.items).some((entry) => entry?.id === item.id)), ...list(intent?.items)] };
   const problems = validateIntent(intent);
   if (!optional(request)) problems.push('request is required, verbatim');
   problems.push(...validateIdeas(ideas));
@@ -88,9 +98,9 @@ export function startDiscussion(previous, { request, ideas, intent, topics_left_
   const begun = previous?.version === LEDGER_VERSION && Object.keys(previous.proposals).length > 0; // a record of an earlier format starts anew
   if (begun && !restart) {
     if (!sameItems(previous.intent, intent)) throw new Error('The intent differs from the one the roles discussed. Pass --restart true only when the user changed it; the discussion then starts again.');
-    return { ...previous, intent };
+    return previous;
   }
-  return { version: LEDGER_VERSION, request, ideas: ideas.map((item, index) => ({ ...item, id: `IDEA-${String(index + 1).padStart(2, '0')}` })), topics_left_out, ...(sources ? { sources } : {}), intent, ...EMPTY() };
+  return { version: LEDGER_VERSION, request, ideas: ideas.map((item, index) => ({ ...item, id: `IDEA-${String(index + 1).padStart(2, '0')}` })), topics_left_out, ...(sources ? { sources } : {}), ...(confirmed ? { confirmed } : {}), intent, ...EMPTY() };
 }
 const EMPTY = () => ({ proposals: {}, extras: [], issues: [], not_discussed: [], replies: [], absent: [], failures: {}, checks: [], opinions: {}, final_round: false, seen: [] });
 
@@ -99,10 +109,16 @@ const EMPTY = () => ({ proposals: {}, extras: [], issues: [], not_discussed: [],
 // `sources`: the answered questions and the instruction this execution received; the confirmation must point at one of them.
 export function confirmIntent(ledger, { source, changes = [], handled = [] } = {}, { restart = false, inputs = [], sources = null } = {}) {
   if (Object.keys(ledger.proposals).length && !restart && list(changes).length) throw new Error('The roles already discussed this intent; pass --restart true when the user corrected it, and the discussion starts again');
+  const earlier = source === 'earlier';
+  if (earlier) {
+    const open = toConfirm(ledger);
+    if (!confirmedBefore(ledger) || open.length || list(changes).length) throw new Error(`source "earlier" is only for an intent the user confirmed before, unchanged${open.length ? `; ask about ${open.join(', ')}` : ''}`);
+    source = confirmedBefore(ledger).by;
+  }
   const changed = new Set(list(changes).map((change) => change?.id));
   const open = inputs.filter(({ input }) => { const entry = list(handled).find((item) => item?.input === input); return !entry || !(list(entry.items).length ? entry.items.every((id) => changed.has(id)) : optional(entry.why)); });
   if (open.length) throw new Error(`These words of the user are not placed. Add to handled {"input", "items": [ids that are in changes]}, or {"input", "why"} when an item already says it or it is not about the intent:\n${open.map(({ input, words }) => `- ${input}: ${words}`).join('\n')}`);
-  if (!/^[A-Za-z][A-Za-z0-9_-]*:(?:\d+|feedback)$/.test(optional(source) ?? '') || sources && !sources.includes(source) && source !== ledger.intent.confirmed_by) throw new Error(`source must be what the user said to this execution: the answered intent question <execution-id>:<n>, or feedback when they only sent an instruction${sources ? `. Here: ${sources.join(', ') || 'nothing; ask the intent questions'}` : ''}`);
+  if (!earlier && (!/^[A-Za-z][A-Za-z0-9_-]*:(?:\d+|feedback)$/.test(optional(source) ?? '') || sources && !sources.includes(source) && source !== ledger.intent.confirmed_by)) throw new Error(`source must be what the user said to this execution: the answered intent question <execution-id>:<n>, or feedback when they only sent an instruction${sources ? `. Here: ${sources.join(', ') || 'nothing; ask the intent questions'}` : ''}`);
   const items = ledger.intent.items.map((item) => ({ ...item }));
   for (const change of list(changes)) {
     const text = optional(change?.text);
@@ -116,7 +132,7 @@ export function confirmIntent(ledger, { source, changes = [], handled = [] } = {
   const intent = { ...ledger.intent, items, confirmed_by: source, ...(inputs.length ? { answers: inputs } : {}) };
   const problems = [...validateIntent(intent), ...validateIdeas(ledger.ideas).map((item) => `${item} (run start --restart true with the ideas first)`)];
   if (problems.length) throw new Error(problems.join('; '));
-  return { ...ledger, ...(restart ? { ...EMPTY(), seen: list(ledger.seen) } : {}), intent };
+  return { ...ledger, ...(restart ? { ...EMPTY(), seen: list(ledger.seen) } : {}), intent, confirmed: { by: source, items } };
 }
 
 export const intentConfirmed = (ledger) => Boolean(optional(ledger?.intent?.confirmed_by));
@@ -132,9 +148,11 @@ export function validateProposals(ledger, persona, raw) {
   const known = new Set(ledger.intent.items.map((item) => item.id));
   const kept = [];
   const extras = [];
+  const sound = [];
   const ideas = new Set(ledger.ideas.map((item) => item.id));
   const decided = new Set([...ledger.ideas.flatMap((item) => list(item.settled).map((rule) => rule.rule)), ...ledger.intent.items.filter((item) => item.kind !== 'goal').map((item) => item.id), ...list(ledger.sources?.rules)]);
   reply.proposals.forEach((item, index) => {
+    const before = problems.length;
     const at = `proposal ${index + 1}`;
     const statement = optional(item?.statement);
     const reason = optional(item?.reason);
@@ -152,6 +170,7 @@ export function validateProposals(ledger, persona, raw) {
     if (strange.length) problems.push(`${at}: changes must name decided rules (settled rules, INT items except the goal, rules of the documents in read), not ${strange.join(', ')}`);
     if (changes.length && (!entry.cost || !entry.risk)) problems.push(`${at}: a change of a decided rule needs risk (what the goal loses when it stays) and cost (what is lost or redone by changing it)`);
     kept.push({ ...entry, ideas: about, ...(changes.length ? { changes } : {}) });
+    if (problems.length === before) sound.push(kept.at(-1));
   });
   // Every role speaks to every part of the idea, so no part goes undiscussed.
   const opinions = list(reply.opinions).map((item) => ({ idea: squash(item?.idea), stance: squash(item?.stance).toLowerCase(), opinion: optional(item?.opinion) }));
@@ -160,7 +179,8 @@ export function validateProposals(ledger, persona, raw) {
   if (silent.length) problems.push(`opinions: give exactly one for each of ${silent.join(', ')}; "none" with the reason when your role has nothing to say`);
   for (const item of opinions) if (item.stance === 'change' && !kept.some((entry) => entry.ideas.includes(item.idea))) problems.push(`${item.idea}: change needs a proposal that names it and says what it becomes; otherwise say concern`);
   if (kept.length > LIMITS.proposals) problems.push(`at most ${LIMITS.proposals} proposals; keep the ones that change the outcome most`);
-  return problems.length ? { ok: false, problems } : { ok: true, problems, kept, extras, opinions };
+  const readable = opinions.filter((item, index) => ideas.has(item.idea) && OPINIONS[item.stance] && item.opinion && opinions.findIndex((entry) => entry.idea === item.idea) === index);
+  return problems.length ? { ok: false, problems, ...(readable.length ? { partial: { kept: sound.slice(0, LIMITS.proposals), extras, opinions: readable } } : {}) } : { ok: true, problems, kept, extras, opinions };
 }
 
 // ---- issues ----------------------------------------------------------------------------------------------------------------
@@ -226,11 +246,11 @@ function buildIssues(issues, { seen, known, place, problems, ledger }) {
     const intents = list(issue?.intent_ids);
     if (!intents.length || intents.some((item) => !known.has(item))) problems.push(`${id}: intent_ids must name confirmed INT items`);
     for (const proposal of list(issue?.proposals)) place(proposal, id);
-    const ideas = list(issue?.ideas).map(squash);
+    // A role that supports a part has no concern to answer, and a concern brings its part of the idea with it.
+    const raised = concernsOf(ledger);
+    const concerns = list(issue?.concerns).map(squash).filter((item) => raised.some((concern) => concern.id === item));
+    const ideas = [...new Set([...list(issue?.ideas).map(squash), ...concerns.map((item) => item.split(':')[1])])];
     if (!ideas.length || ideas.some((item) => !ideaOf(ledger, item))) problems.push(`${id}: ideas must name the IDEA-nn it decides`);
-    const raised = concernsOf(ledger).map((item) => item.id);
-    const concerns = list(issue?.concerns).map(squash);
-    for (const item of concerns) if (!raised.includes(item) || !ideas.includes(item.split(':')[1])) problems.push(`${id}: concerns may name only ${raised.join(', ') || 'nothing: no role has a concern'}, with its idea in ideas`);
     const options = list(issue?.options);
     if (options.length < 2 || options.length > 3 || new Set(options.map((o) => o?.option_id)).size !== options.length) problems.push(`${id}: needs 2-3 options with distinct option_id`);
     for (const option of options) {
@@ -245,7 +265,7 @@ function buildIssues(issues, { seen, known, place, problems, ledger }) {
 
 // A role sees in round 2 why its own proposal was left out and may object; the proposal then becomes an issue for the final round.
 const leftOut = (ledger, persona) => ledger.not_discussed.filter((item) => list(ledger.proposals[persona]).some((entry) => entry.proposal_id === item.proposal_id));
-export const objected = (ledger) => ledger.issues.length >= LIMITS.issues ? [] : ledger.replies.filter((reply) => reply.round === 2).flatMap((reply) => list(reply.objections)).filter((item) => ledger.not_discussed.some((entry) => entry.proposal_id === item.proposal_id));
+export const objected = (ledger) => ledger.issues.length >= LIMITS.issues ? [] : ledger.replies.filter((reply) => reply.round === 2).flatMap((reply) => list(reply.objections)).filter((item) => !ledger.issues.some((issue) => issue.added && issue.proposals.includes(item.proposal_id)));
 export function addIssues(ledger, { issues }) {
   if (!round2Done(ledger) || ledger.final_round) throw new Error('Issues are added after round 2 and before round 3');
   const raised = new Set(objected(ledger).map((item) => item.proposal_id));
@@ -318,7 +338,7 @@ export function roundInput(ledger, persona, round, card = null) {
       // What the others said on this part of the idea: the role answers them, not an empty question.
       ...(round === 2 ? {
         said: list(ideas).flatMap((id) => opinionsOn(ledger, id).map((item) => ({ role: roleName(item.role), you: item.role === persona, about: ideaOf(ledger, id).name, stance: OPINIONS[item.stance], opinion: item.opinion }))),
-        proposed: proposals.map((id) => [id, proposalOf(ledger, id)]).filter(([, item]) => item).map(([id, item]) => ({ role: roleName(id.replace(/-\d+$/, '')), you: id.startsWith(`${persona}-`), statement: item.statement, reason: item.reason, ...(item.cost ? { cost: item.cost } : {}), ...(item.risk ? { risk: item.risk } : {}) })),
+        proposed: proposals.map((id) => [id, proposalOf(ledger, id)]).filter(([, item]) => item).map(([id, item]) => ({ ...(id.startsWith(`${persona}-`) ? { proposal_id: id } : {}), role: roleName(id.replace(/-\d+$/, '')), you: id.startsWith(`${persona}-`), statement: item.statement, reason: item.reason, ...(item.cost ? { cost: item.cost } : {}), ...(item.risk ? { risk: item.risk } : {}) })),
       } : {}),
       ...(round === 3 ? { round2: ROLE_IDS.map((id) => [id, positionIn(ledger, id, issue_id, 2)]).filter(([, p]) => p && p.stance !== 'none').map(([id, p]) => ({ role: roleName(id), you: id === persona, stance: p.stance, option_id: p.option_id, reason: p.reason, ...(p.release ? { release: p.release } : {}) })) } : {}) })),
   };
@@ -363,36 +383,47 @@ export function validatePositions(ledger, persona, round, raw) {
   const fresh = positions.filter((p) => p.stance === 'reject' && !p.mandatory && !used.has(p.issue_id));
   const left = LIMITS.rejections - used.size;
   if (fresh.length > left) problems.push(`${fresh.map((p) => p.issue_id).join(', ')}: ${fresh.length} new rejections but ${left} left; keep the most important and use amend or none for the rest`);
-  const mine = new Set(round === 2 ? leftOut(ledger, persona).map((item) => item.proposal_id) : []);
-  const objections = list(reply.objections).map((item) => ({ proposal_id: squash(item?.proposal_id), reason: squash(item?.reason) }));
-  for (const item of objections) if (!mine.has(item.proposal_id) || !item.reason) problems.push(`objection ${item.proposal_id}: name one of your own left_out proposals in round 2, with a reason`);
-  if (objections.length > LIMITS.objections) problems.push(`at most ${LIMITS.objections} objections`);
+  // An objection is an addition: one that cannot become an issue is kept as words of the summary.
+  const objections = [], words = [];
+  for (const item of list(reply.objections)) {
+    const reason = squash(item?.reason);
+    const number = squash(item?.proposal_id).match(new RegExp(`${persona}-0*(\\d+)$`))?.[1];
+    const own = round === 2 && list(ledger.proposals[persona]).find((entry) => entry.proposal_id === `${persona}-${number}`);
+    if (own && reason && objections.length < LIMITS.objections && !objections.some((entry) => entry.proposal_id === own.proposal_id)) objections.push({ proposal_id: own.proposal_id, reason });
+    else if (reason) words.push(reason);
+  }
   if (!optional(reply.summary)) problems.push('summary is required: your overall position in one or two sentences');
-  return problems.length ? { ok: false, problems } : { ok: true, problems, reply: { persona_id: persona, round, summary: squash(reply.summary), positions, ...(objections.length ? { objections } : {}) } };
+  const result = (kept) => ({ persona_id: persona, round, summary: [squash(reply.summary), ...words].filter(Boolean).join(' '), positions: kept, ...(objections.length ? { objections } : {}) });
+  const readable = positions.filter((p) => !problems.some((text) => text.split(':')[0].split(', ').includes(p.issue_id)));
+  return problems.length ? { ok: false, problems, ...(readable.length ? { partial: { reply: result(readable) } } : {}) } : { ok: true, problems, reply: result(positions) };
 }
 
-// First failure: every problem goes back to the same agent. Second failure: the role is absent for that round.
+// First failure: every problem goes back to the same agent. Second failure: what can be read is kept; only a role with nothing readable is absent.
 export function recordReply(ledger, persona, round, raw) {
   if (!ROLES[persona]) throw new Error(`${persona} is not a participant`);
-  const result = round === 1 ? validateProposals(ledger, persona, raw) : validatePositions(ledger, persona, round, raw);
+  let result = round === 1 ? validateProposals(ledger, persona, raw) : validatePositions(ledger, persona, round, raw);
   if (!result.ok) {
     const key = `${persona}:${round}`;
     ledger.failures[key] = (ledger.failures[key] || 0) + 1;
     if (ledger.failures[key] < 2) return { status: 'retry', problems: result.problems };
-    if (!isAbsent(ledger, persona, round)) ledger.absent.push({ persona_id: persona, round });
-    return { status: 'absent', problems: result.problems };
+    if (!result.partial) {
+      if (!isAbsent(ledger, persona, round)) ledger.absent.push({ persona_id: persona, round });
+      return { status: 'absent', problems: result.problems };
+    }
+    result = { ...result.partial, problems: result.problems };
   }
+  const unread = result.problems.length ? { not_read: result.problems } : {};
   ledger.absent = ledger.absent.filter((entry) => entry.persona_id !== persona || entry.round !== round);
   if (round === 1) {
     if (ledger.issues.length) throw new Error('The issue list is already made; round 1 is closed');
     ledger.proposals[persona] = result.kept.map((item, index) => ({ proposal_id: `${persona}-${index + 1}`, ...item }));
     ledger.opinions = { ...ledger.opinions, [persona]: result.opinions };
     ledger.extras = [...ledger.extras.filter((item) => item.persona_id !== persona), ...result.extras];
-    return { status: 'recorded', proposals: ledger.proposals[persona].map(({ proposal_id, statement }) => ({ proposal_id, statement })), extras: result.extras.length };
+    return { status: 'recorded', proposals: ledger.proposals[persona].map(({ proposal_id, statement }) => ({ proposal_id, statement })), extras: result.extras.length, ...unread };
   }
   if (round === 2 && ledger.final_round) throw new Error('Round 3 has started; round 2 is closed');
   ledger.replies = [...ledger.replies.filter((r) => r.persona_id !== persona || r.round !== round), result.reply];
-  return { status: 'recorded', rejections_used: rejectionsUsed(ledger, persona).length };
+  return { status: 'recorded', rejections_used: rejectionsUsed(ledger, persona).length, ...unread };
 }
 
 // How many roles still owe a message this round, and how many unread messages have arrived. Used to wait once for all of them.
@@ -604,7 +635,8 @@ export function checkDiscussion({ ledger = null, analysis = '', status, required
   const answered = (source) => !recorded || (String(source).match(QUESTION_REF) ?? []).map((ref) => recorded(ref)).filter(Boolean);
   if (!intentConfirmed(ledger)) {
     if (status === 'completed') error('INTENT_UNCONFIRMED', '사용자가 의도를 확인하지 않았습니다.');
-    if (status === 'action_required' && questions) {
+    if (status === 'action_required' && !toConfirm(ledger).length) error('INTENT_ASKED_AGAIN', '사용자가 이미 확인한 의도입니다. 다시 묻지 마세요.', 'Run `confirm --execution-id <id>` with source "earlier", empty changes and `handled` for the instruction, then go on with round 1');
+    else if (status === 'action_required' && questions) {
       if (!questions.some((question) => titleOf(question).includes(INTENT_QUESTION))) error('QUESTION_MISSING', `의도를 확인하는 질문이 없습니다(제목에 "${INTENT_QUESTION}").`);
       for (const item of ledger.intent.items.filter((entry) => entry.unknown)) if (!questions.some((question) => named(question, /INT-\d+/g).includes(item.id))) error('QUESTION_MISSING', `${item.id}: 모르는 의도를 묻는 질문이 없습니다(제목에 ${item.id}).`);
     }

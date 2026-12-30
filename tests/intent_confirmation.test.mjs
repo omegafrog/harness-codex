@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { addIssues, checkDiscussion, checkInput, collectReplies, confirmIntent, intentConfirmed, objected, openFinalRound, openRounds, recordReply, renderSections, roundInput, setIssues, startDiscussion, validateIntent, writeSections } from '../.harness/src/stakeholders/discussion.mjs';
+import { addIssues, checkDiscussion, checkInput, collectReplies, confirmIntent, intentConfirmed, objected, openFinalRound, openRounds, recordReply, renderSections, roundInput, setIssues, toConfirm, startDiscussion, validateIntent, writeSections } from '../.harness/src/stakeholders/discussion.mjs';
 import { issueQuestions, issueWordingProblems, withIssueQuestions } from '../.harness/src/stakeholders/issue-questions.mjs';
 import { assertQuestionContext } from '../.harness/src/workflow/questions.mjs';
 import { unconfirmedIntentDecision } from '../.harness/src/stakeholders/start-guard.mjs';
@@ -100,7 +100,9 @@ test('a proposal is left out only when it is decided, and its role can bring it 
   assert.equal(roundInput(made, 'LENS-SECURITY', 2).left_out[0].settled_by, 'INT-02');
   assert.equal(roundInput(made, 'LENS-TECH', 2).left_out, undefined);
   const agree = { summary: 's', positions: [{ issue_id: 'ISS-01', stance: 'agree', option_id: 'O1', reason: 'r', gain: 'g', concession: 'c' }] };
-  assert.equal(collectReplies(made, 2, [stop('LENS-TECH', { round: 2, ...agree, objections: [{ proposal_id: 'LENS-SECURITY-1', reason: 'x' }] })]).results['LENS-TECH'].status, 'retry', 'only its own proposal');
+  assert.equal(collectReplies(made, 2, [stop('LENS-TECH', { round: 2, ...agree, objections: [{ proposal_id: 'LENS-SECURITY-1', reason: '덧붙인 말' }] })]).results['LENS-TECH'].status, 'recorded');
+  assert.match(made.replies[0].summary, /덧붙인 말/, 'an objection to another role\'s proposal stays as words');
+  assert.deepEqual(objected(made), []);
   const second = collectReplies(made, 2, ROLES4.map((id) => stop(id, { round: 2, ...agree, ...(id === 'LENS-SECURITY' ? { objections: [{ proposal_id: 'LENS-SECURITY-1', reason: 'INT-02는 지시문을 정하지 않는다' }] } : {}) })));
   assert.match(second.missing.join(), /LENS-SECURITY-1/);
   assert.throws(() => openFinalRound(made), /지시문을 정하지 않는다/);
@@ -189,4 +191,48 @@ test('code writes the questions on the issues, and they take the place of what t
   const sent = JSON.parse(withIssueQuestions(text, directory, 'run-3')).result.questions;
   assert.deepEqual(sent.map((item) => item.question_id), ['run-3:1', 'run-3:2', 'run-3:3']);
   assert.deepEqual([sent[2].title, sent[2].options[0].excludes[0].question], ['OPEN-01 이용 조건', 3]);
+});
+
+test('a slip in an addition or in one position never costs a role its whole view', () => {
+  const ledger = started();
+  for (const role of ROLES4) recordReply(ledger, role, 1, { opinions: opinions(ledger), proposals: role === 'LENS-FINANCE' ? [proposal('월 한도에 닿으면 멈춘다')] : [] });
+  const made = setIssues(ledger, { issues: [issue('ISS-01', ['LENS-FINANCE-1']), issue('ISS-02', [])] });
+  assert.equal(roundInput(made, 'LENS-FINANCE', 2).issues[0].proposed[0].proposal_id, 'LENS-FINANCE-1');
+  const at = (issue_id, option_id = 'O1') => ({ issue_id, stance: 'agree', option_id, reason: 'r' });
+  // The role numbers its own proposal its own way, and the issue leaves a point of it open.
+  recordReply(made, 'LENS-FINANCE', 2, { summary: 's', positions: [at('ISS-01'), at('ISS-02')], objections: [{ proposal_id: 'P-LENS-FINANCE-01', reason: '닿은 뒤를 정하지 않았다' }] });
+  assert.deepEqual(objected(made), [{ proposal_id: 'LENS-FINANCE-1', reason: '닿은 뒤를 정하지 않았다' }]);
+  const slip = { summary: 's', positions: [at('ISS-01'), at('ISS-02', 'O9')] };
+  assert.equal(recordReply(made, 'LENS-TECH', 2, slip).status, 'retry');
+  const kept = recordReply(made, 'LENS-TECH', 2, slip);
+  assert.deepEqual([kept.status, kept.not_read.length, made.replies.at(-1).positions.map((p) => p.issue_id)], ['recorded', 2, ['ISS-01']]);
+  recordReply(made, 'LENS-DOMAIN', 2, '읽을 수 없음');
+  assert.equal(recordReply(made, 'LENS-DOMAIN', 2, '읽을 수 없음').status, 'absent');
+  recordReply(made, 'LENS-SECURITY', 2, { summary: 's', positions: [at('ISS-01'), at('ISS-02')] });
+  const added = addIssues(made, { issues: [issue('ISS-03', ['LENS-FINANCE-1'])] });
+  assert.deepEqual(objected(added), []);
+});
+
+test('what the user confirmed once is not asked again; a new or changed item is', () => {
+  const first = confirmIntent(started('환불 기능', null), { source: 'run-1:1' });
+  const again = (items, previous = first) => startDiscussion(previous, { request: '환불 기능', ideas: first.ideas, topics_left_out: [], intent: { items } }, { restart: true });
+  const same = again([]);
+  assert.equal(same.intent.items.length, first.intent.items.length, 'code carries the items');
+  assert.deepEqual([intentConfirmed(same), toConfirm(same)], [false, []]);
+  assert.match(checkDiscussion({ ledger: same, analysis: renderSections(same), status: 'action_required', questions: [] }).map((item) => item.code).join(), /INTENT_ASKED_AGAIN/);
+  const inputs = [{ input: 'feedback', words: '다시 토의해' }];
+  assert.throws(() => confirmIntent(same, { source: 'earlier' }, { inputs }), /다시 토의해/, 'an instruction is still placed');
+  const done = confirmIntent(same, { source: 'earlier', handled: [{ input: 'feedback', why: '의도는 그대로다' }] }, { inputs, sources: ['run-2:feedback'] });
+  assert.equal(done.intent.confirmed_by, 'run-1:1');
+  const changed = again([{ ...first.intent.items[1], text: '누구나 환불한다' }, { id: 'INT-09', kind: 'must', text: '기록을 남긴다', source: '요청' }], same);
+  assert.deepEqual(toConfirm(changed), ['INT-02', 'INT-09']);
+  assert.throws(() => confirmIntent(changed, { source: 'earlier' }), /ask about INT-02, INT-09/);
+  assert.deepEqual(toConfirm(started('환불 기능', null)).length, first.intent.items.length);
+});
+
+test('code sets right a concern that is none and an idea the issue forgot to name', () => {
+  const ledger = started();
+  for (const role of ROLES4) recordReply(ledger, role, 1, { opinions: opinions(ledger, role === 'LENS-FINANCE' ? 'concern' : 'support'), proposals: [] });
+  const [made] = setIssues(ledger, { issues: [{ ...issue('ISS-01', []), ideas: [], concerns: ['LENS-FINANCE:IDEA-01', 'LENS-TECH:IDEA-01'] }] }).issues;
+  assert.deepEqual([made.ideas, made.concerns], [['IDEA-01'], ['LENS-FINANCE:IDEA-01']]);
 });

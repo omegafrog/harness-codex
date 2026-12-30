@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listBaseline, uncoveredChapters, writeBaseline } from '../../.harness/src/stakeholders/baseline.mjs';
 import {
-  CONFIRM_FIRST, ROLES, acceptDifferences, addIssues, awaited, checkInput, collectReplies, concernsOf, confirmIntent, decisionText, intentConfirmed, openFinalRound, openRounds, questionPlan, readLedger, recordCheck, recordDecisions, recordReply, roundInput, setIssues, startDiscussion, updateLedger, writeSections,
+  CONFIRM_FIRST, ROLES, acceptDifferences, addIssues, awaited, checkInput, collectReplies, concernsOf, confirmIntent, decisionText, intentConfirmed, openFinalRound, openRounds, questionPlan, readLedger, recordCheck, recordDecisions, recordReply, roundInput, setIssues, startDiscussion, toConfirm, updateLedger, writeSections,
 } from '../../.harness/src/stakeholders/discussion.mjs';
 import { QUESTIONS_FILE, issueQuestions, issueWordingProblems } from '../../.harness/src/stakeholders/issue-questions.mjs';
 
@@ -66,7 +66,7 @@ async function main() {
     const strange = rules.filter((rule) => !sources.rules.includes(rule));
     if (strange.length) throw new Error(`settled names rules that are not in the chosen documents: ${strange.join(', ')}`);
     input.sources = sources;
-    return print(await change((before) => { const ledger = startDiscussion(before, input, { restart: flags.restart === 'true' }); return { ledger, output: { confirmed: Boolean(ledger.intent.confirmed_by), ...(before?.issues?.some((issue) => issue.decision) && !ledger.issues.length ? { decided_before: before.issues.filter((issue) => issue.decision).map((issue) => ({ issue_id: issue.issue_id, name: issue.name, decision: decisionText(issue) })), next: 'the restart cleared these user decisions: carry each into the intent as a decided item' } : {}), unknown: ledger.intent.items.filter((item) => item.unknown).map((item) => item.id) } }; }));
+    return print(await change((before) => { const ledger = startDiscussion(before, input, { restart: flags.restart === 'true' }); return { ledger, output: { confirmed: Boolean(ledger.intent.confirmed_by), ...(before?.issues?.some((issue) => issue.decision) && !ledger.issues.length ? { decided_before: before.issues.filter((issue) => issue.decision).map((issue) => ({ issue_id: issue.issue_id, name: issue.name, decision: decisionText(issue) })), next: 'the restart cleared these user decisions: carry each into the intent as a decided item' } : {}), ask: toConfirm(ledger), ...(!ledger.intent.confirmed_by && !toConfirm(ledger).length ? { ask_nothing: 'The user confirmed every item before. Run confirm with {"source": "earlier", "changes": [], "handled": [...]}, then round 1' } : {}) } }; }));
   }
   if (command === 'confirm') { const input = await json(flags.input); if (input.source === 'feedback') input.source = `${flags['execution-id']}:feedback`; const sources = await userSources(); return print(await change(async (before) => ({ ledger: confirmIntent(before, input, { restart: flags.restart === 'true', inputs: await userWords(), sources }), output: { confirmed: true, next: 'write --document, then input --round 1' } }))); }
   if (command === 'input') {
