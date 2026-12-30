@@ -41,11 +41,24 @@ Four roles read the activity on their own; `found` holds what each of them saw. 
 
 The activity's rules changed, or the user asked for `changes`. `present` is the picture as it stands. Return it in the form of `merge`, with the present ids (`EV-01`, `CMD-01`, `POL-01`) as keys, changing only what the changed rules, `changes` and `decided` ask for; a new entry gets a new key such as `new-1`. `decided` points are settled: raise none of them again. A gap is only one that the changed rules themselves open.
 
+## `check`
+
+`gaps` are points somebody took for open. Compare each with the whole of `requirements`, other activities and the common sections included. Judge every point by itself; raise no new one.
+
+- `answered`: the rules already tell what happens in this `case`, also when a wider rule covers it. "Only A does it" answers whether others may; "X → stop" answers what comes after X; what is left out on purpose is an answer too. `answered_by`: the rules with the words that say it. `answer`: what then happens, in one short sentence.
+- `open`: nothing tells it, two rules tell different things, or the rule can be read in two ways that lead to different results. For each option that would make a present rule untrue, or bring in what the rules leave out on purpose, name it in `against` with those rules; otherwise `[]`. With two contradicting rules, name for each option the rule it gives up.
+- `rule` is an id of the requirements and `quote` one line of it, copied word for word.
+
+```json
+{"job": "check-gaps", "checked": [{"gap": "Q-01", "verdict": "answered", "answered_by": [{"rule": "EX-01", "quote": ""}], "answer": ""}, {"gap": "Q-02", "verdict": "open", "against": [{"option": "O1", "rules": [{"rule": "INV-01", "quote": ""}]}]}]}
+```
+
 ## `discuss`
 
 You are the role on the card `role`. Take one position on every gap, from your role, comparing with `rules`.
 
 - `agree` with an option; `amend`: that option with a change, `amended` being the full rule; `reject`: `release` says when you would accept it; `none`: outside your role. At most 3 rejections.
+- An option with `against` changes a rule the user approved: take it only when the gain is worth that change, and say so in `reason`.
 - `reason` is one sentence and names a rule id when one speaks for or against.
 - `same`: pairs of gap ids that ask the very same question, so that one answer settles both; otherwise `[]`.
 

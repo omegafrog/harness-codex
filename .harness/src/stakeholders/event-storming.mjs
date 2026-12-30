@@ -28,12 +28,15 @@ export function activities(text) {
     const body = match[0].trim();
     return { id: match[1], name: match[2].replace(/\s*\([^)]*\)\s*$/, '').trim(), text: body, digest: digest(body), rules: [...body.matchAll(/^#{4,6} ((?:INV|EX|AC)-\d+)/gm)].map((rule) => rule[1]) };
   });
-  return found.some((item) => item.rules.length) ? found : null;
+  // The whole document, without the user's words it quotes: a rule outside the activity may hold the answer to an open point.
+  return found.some((item) => item.rules.length) ? Object.assign(found, { document: withoutRuleLinks(text).split(/^## 요청 원문/m)[0].trim() }) : null;
 }
 
 export const emptyStorm = () => ({ version: STORM_VERSION, found: {}, activities: {}, gaps: [], discussed: {}, notes: [], confirmed_by: null });
 const current = (storm, activity) => storm.activities[activity.id]?.digest === activity.digest && !storm.notes.some((note) => note.biz === activity.id);
 const openGaps = (storm) => storm.gaps.filter((gap) => !gap.decision && gap.kind !== 'design');
+// Whoever raises a point looks for it, and often misses the rule that answers it. A reader who only compares checks every point first.
+const unchecked = (storm) => openGaps(storm).filter((gap) => !gap.checked);
 const undiscussed = (storm) => openGaps(storm).filter((gap) => ROLE_IDS.some((role) => !gap.positions?.[role]));
 
 // What the state still needs, first things first.
@@ -43,6 +46,7 @@ export function stormStep(storm, parts) {
   const fresh = owed.filter((part) => !storm.activities[part.id]);
   if (fresh.some((part) => ROLE_IDS.some((role) => storm.found[role]?.[part.id]?.digest !== part.digest))) return 'find';
   if (owed.length) return 'merge';
+  if (unchecked(storm).length) return 'check';
   if (undiscussed(storm).length) return 'discuss';
   if (openGaps(storm).length) return 'ask';
   if (storm.gaps.some((gap) => gap.decision?.rule && !gap.written)) return 'return';
@@ -72,8 +76,11 @@ export function stormJobs(storm, parts, step, cards) {
         : { ...common, task: 'merge', found: Object.fromEntries(ROLE_IDS.map((role) => [role, storm.found[role][part.id].items])) } };
     });
   }
+  if (step === 'check') {
+    return [{ name: 'check-gaps', input: { guide, task: 'check', job: 'check-gaps', gaps: unchecked(storm).map(({ id, biz, case: situation, problem, kind, options }) => ({ id, biz, case: situation, problem, kind, options: options.map((option) => ({ id: option.id, rule: option.rule })) })), requirements: parts.document } }];
+  }
   if (step === 'discuss') {
-    const gaps = undiscussed(storm), refs = [...new Set(gaps.flatMap((gap) => gap.refs))];
+    const gaps = undiscussed(storm), refs = [...new Set(gaps.flatMap((gap) => [...gap.refs, ...gap.options.flatMap((option) => list(option.against).map((item) => item.rule))]))];
     return ROLE_IDS.map((role) => ({ name: `discuss-${role}`, input: { guide, task: 'discuss', job: `discuss-${role}`, role: cards[role], gaps: gaps.map(({ id, biz, case: situation, problem, options, raised_by }) => ({ id, biz, case: situation, problem, options, raised_by: raised_by.map((by) => (by === role ? 'you' : roleName(by))) })), rules: ruleTexts(parts, refs) } }))
       .filter((job) => gaps.some((gap) => !gap.positions?.[job.name.slice('discuss-'.length)]));
   }
@@ -181,12 +188,50 @@ function readMerged(storm, parts, job, reply) {
   if (first) for (const role of ROLE_IDS) if (storm.found[role]) delete storm.found[role][part.id];
   for (const gap of storm.gaps) if (gap.biz === part.id && gap.decision?.rule && gap.decision.digest !== part.digest) gap.written = true;
   storm.gaps = storm.gaps.filter((gap) => gap.biz !== part.id || gap.decision);
+  storm.answered = list(storm.answered).filter((gap) => gap.biz !== part.id);
   for (const gap of reply.gaps) {
     if (storm.gaps.some((other) => other.biz === part.id && oneLine(other.case) === oneLine(gap.case))) continue;
     storm.last.Q = (storm.last.Q ?? 0) + 1;
     storm.gaps.push({ id: `Q-${String(storm.last.Q).padStart(2, '0')}`, biz: part.id, case: oneLine(gap.case), problem: oneLine(gap.problem), kind: gap.kind, refs: gap.refs, raised_by: list(gap.raised_by), options: gap.kind === 'design' ? [] : gap.options.map(({ id, label, rule, effect, example, keeps }) => ({ id, label: oneLine(label), rule: oneLine(rule), effect: oneLine(effect), example: oneLine(example), keeps: keeps === true })), positions: {}, decision: null });
   }
   storm.confirmed_by = null;
+  return [];
+}
+
+// A verdict stands on words of the requirements: a quote that is not there is sent back.
+const quoteText = (value) => oneLine(String(value ?? '').replace(/^\s*(?:[-*]|\d+\.)\s+/gm, ' ').replace(/[*`>]/g, ''));
+function quoteProblems(at, items, document) {
+  if (!list(items).length) return [`${at} names no rule`];
+  return list(items).flatMap((item) => (!filled(item?.rule) || !document.includes(oneLine(item.rule)) ? [`${at}: ${item?.rule} is no id of the requirements`] : !filled(item.quote) || !document.includes(quoteText(item.quote)) ? [`${at}: the quote of ${item.rule} is not in the requirements word for word`] : []));
+}
+const quotes = (items) => list(items).map((item) => ({ rule: oneLine(item.rule), quote: quoteText(item.quote) }));
+
+function readChecked(storm, parts, job, reply) {
+  const owed = unchecked(storm), document = quoteText(parts.document), problems = [], given = new Map(list(reply.checked).map((item) => [item?.gap, item]));
+  for (const gap of owed) {
+    const item = given.get(gap.id);
+    if (!item) { problems.push(`no verdict on ${gap.id}`); continue; }
+    if (item.verdict === 'answered') {
+      problems.push(...quoteProblems(`${gap.id} answered_by`, item.answered_by, document));
+      if (!filled(item.answer)) problems.push(`${gap.id}: answer says what then happens`);
+    } else if (item.verdict !== 'open') problems.push(`${gap.id}: verdict must be answered or open`);
+    else for (const other of list(item.against)) {
+      if (!gap.options.some((option) => option.id === other?.option)) problems.push(`${gap.id} against: option must be one of ${gap.options.map((option) => option.id).join(', ')}`);
+      else problems.push(...quoteProblems(`${gap.id} against ${other.option}`, other.rules, document));
+    }
+  }
+  if (problems.length) return problems;
+  for (const gap of owed) {
+    const item = given.get(gap.id);
+    gap.checked = true;
+    if (item.verdict === 'answered') gap.answered = { text: oneLine(item.answer), by: quotes(item.answered_by) };
+    for (const other of item.verdict === 'open' ? list(item.against) : []) {
+      gap.options.find((option) => option.id === other.option).against = quotes(other.rules);
+      gap.positions = {}; // whoever spoke did not know that the option changes a rule
+    }
+  }
+  storm.answered = [...list(storm.answered), ...storm.gaps.filter((gap) => gap.answered).map(({ id, biz, case: situation, answered }) => ({ id, biz, case: situation, ...answered }))];
+  storm.gaps = storm.gaps.filter((gap) => !gap.answered);
   return [];
 }
 
@@ -230,7 +275,7 @@ export function joinSameGaps(storm) {
 export function recordStormReply(storm, parts, { name: job, covers = [] }, raw) {
   const reply = parseStormReply(raw);
   if (!reply || reply.job !== job) return [`the message was not one JSON object with "job": "${job}"`];
-  const read = job.startsWith('find-') ? readFound : job.startsWith('merge-') ? readMerged : readPositions;
+  const read = job.startsWith('find-') ? readFound : job.startsWith('merge-') ? readMerged : job === 'check-gaps' ? readChecked : readPositions;
   try { return read(storm, parts, job, reply, covers); } catch (error) { return [`the message does not have the described form: ${error.message}`]; }
 }
 
@@ -247,6 +292,8 @@ const leading = (gap) => {
 const opinions = (gap) => ROLE_IDS.map((role) => [role, gap.positions?.[role]]).filter(([, item]) => item && item.stance !== 'none');
 const opinionLine = ([role, item]) => `${roleName(role)} ${STANCES[item.stance]}: ${item.reason}${item.amended ? ` (고친 안: ${item.amended})` : ''}${item.release ? ` (받아들일 조건: ${item.release})` : ''}`;
 
+const againstLines = (option) => list(option.against).map((item) => `정해진 규칙이 바뀜: ${item.rule} "${item.quote}"`);
+
 // The questions of the stage: what the roles agree on in one, every other open point on its own; the confirmation when nothing is open.
 export function stormQuestions(storm, parts, executionId, documentPath) {
   let count = 0;
@@ -261,7 +308,8 @@ export function stormQuestions(storm, parts, executionId, documentPath) {
       { id: 'change_first', label: '바꿀 업무를 지정하고 결과를 다시 보기', consequence: '지정한 업무만 고친 뒤 결과를 다시 보여줍니다.', effect: '지정한 업무의 사건만 바뀝니다.', example: '빠진 사건이나 이름을 업무와 함께 적습니다.', ...shared },
     ], recommended_option_id: 'go_on', rationale: '요구사항의 모든 규칙이 사건, 명령, 정책 중 하나에 연결됐습니다.', decision_kind: null }];
   }
-  const agreed = open.filter((gap) => agreedOption(gap)), together = agreed.length > 1 && !storm.individually ? agreed : [];
+  // What changes a rule the user already approved is never part of the common approval.
+  const agreed = open.filter((gap) => agreedOption(gap) && !list(agreedOption(gap).against).length), together = agreed.length > 1 && !storm.individually ? agreed : [];
   const questions = [];
   if (together.length) questions.push({ question_id: id(), title: `역할들의 의견이 같은 빈틈 ${together.length}개를 추천대로 정할까요? ${together.map((gap) => gap.id).join(', ')}`, context: { settled_rules: settled(together), why_now: '요구사항에 답이 없어, 정하지 않으면 일어나는 일이 달라집니다.' }, options: [
     { id: 'approve_all', label: '모두 추천대로 정하기', consequence: together.map((gap) => { const option = agreedOption(gap); return `${gap.id} (${gap.biz}) ${gap.case} → ${option.rule}${opinions(gap).filter(([, item]) => item.amended).map(([role, item]) => ` (${roleName(role)}: ${item.amended})`).join('')}`; }).join('\n'), effect: `빈틈 ${together.length}개의 규칙이 요구사항에 들어갑니다.`, example: short(agreedOption(together[0]).example), ...shared },
@@ -269,7 +317,7 @@ export function stormQuestions(storm, parts, executionId, documentPath) {
   ], recommended_option_id: 'approve_all', rationale: '네 역할 중 의견을 낸 역할이 모두 같은 안을 골랐습니다.', decision_kind: null });
   for (const gap of open.filter((item) => !together.includes(item))) {
     const best = agreedOption(gap) ?? leading(gap);
-    questions.push({ question_id: id(), title: `${gap.id} (${gap.biz}) ${gap.case}`, context: { settled_rules: settled([gap]), why_now: short(gap.problem) }, options: gap.options.map((option) => ({ id: option.id, label: option.label, consequence: [option.rule, ...opinions(gap).filter(([, item]) => item.option === option.id).map(opinionLine)].join('\n'), effect: short(option.effect), example: short(option.example), ...shared })), recommended_option_id: best.id, rationale: short(opinions(gap).filter(([, item]) => item.option === best.id && item.stance !== 'reject').map(([role, item]) => `${roleName(role)}: ${item.reason}`).join(' / ') || best.effect), decision_kind: null });
+    questions.push({ question_id: id(), title: `${gap.id} (${gap.biz}) ${gap.case}`, context: { settled_rules: settled([gap]), why_now: short(gap.problem) }, options: gap.options.map((option) => ({ id: option.id, label: option.label, consequence: [option.rule, ...againstLines(option), ...opinions(gap).filter(([, item]) => item.option === option.id).map(opinionLine)].join('\n'), effect: short(option.effect), example: short(option.example), ...shared })), recommended_option_id: best.id, rationale: short(opinions(gap).filter(([, item]) => item.option === best.id && item.stance !== 'reject').map(([role, item]) => `${roleName(role)}: ${item.reason}`).join(' / ') || best.effect), decision_kind: null });
   }
   return questions;
 }
@@ -316,9 +364,10 @@ export function stormDocument(storm, parts) {
     out.push('## 정해야 할 빈틈', '');
     for (const gap of open) {
       const agreed = agreedOption(gap);
-      out.push(`### ${gap.id} ${gap.case} (${[gap.biz, ...list(gap.also).map((item) => item.biz)].join(', ')})`, '', `- 문제: ${gap.problem}`, `- ${opinions(gap).length ? agreed ? `의견 일치: ${agreed.rule}` : '의견이 갈림' : '토의 전'}`, ...gap.options.map((option) => `- ${option.id} ${option.label}: ${option.rule}`), ...opinions(gap).map((item) => `  - ${opinionLine(item)} [${item[1].option}]`), '');
+      out.push(`### ${gap.id} ${gap.case} (${[gap.biz, ...list(gap.also).map((item) => item.biz)].join(', ')})`, '', `- 문제: ${gap.problem}`, `- ${opinions(gap).length ? agreed ? `의견 일치: ${agreed.rule}` : '의견이 갈림' : '토의 전'}`, ...gap.options.flatMap((option) => [`- ${option.id} ${option.label}: ${option.rule}`, ...againstLines(option).map((line) => `  - ${line}`)]), ...opinions(gap).map((item) => `  - ${opinionLine(item)} [${item[1].option}]`), '');
     }
   }
+  if (!storm.confirmed_by && list(storm.answered).length) out.push('## 요구사항에 이미 답이 있어 묻지 않는 점', '', ...storm.answered.map((gap) => `- ${gap.id} (${gap.biz}) ${gap.case} → ${gap.text} (${gap.by.map((item) => `${item.rule} "${item.quote}"`).join(', ')})`), '');
   for (const part of parts) {
     const entry = storm.activities[part.id];
     if (!entry) continue;

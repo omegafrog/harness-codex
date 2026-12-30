@@ -5,7 +5,7 @@ model_tier: high_performance
 
 # event-storming
 
-The first part of `tactical-design`: what happens in the business, what causes it and what follows by itself, found in the approved requirements before any model is designed. Four roles look for it on their own, one fresh reader per activity puts their findings together, and the roles discuss what the requirements leave open. The user then looks at the result.
+The first part of `tactical-design`: what happens in the business, what causes it and what follows by itself, found in the approved requirements before any model is designed. Four roles look for it on their own, one fresh reader per activity puts their findings together, a fresh reader drops the open points the requirements already answer, and the roles discuss the rest. The user then looks at the result.
 
 One command does this work and checks it. Do not read the requirements, the design, code or the files the command writes, and write no event yourself: you only run the command, hand its result to the user and record the answer.
 
@@ -15,8 +15,9 @@ One command does this work and checks it. Do not read the requirements, the desi
    - "모두 추천대로 정하기" decides every gap the question names, each with the option its line shows. An answer in the user's own words goes in as `"rule"` instead of `option`: the full rule in one or two short sentences, keeping what they said.
    - `confirm` only when the user agreed to go on. Words that ask for something else are `changes`, for the activity they concern.
    - "하나씩 따로 고르기" decides nothing: add `"individually": true`, and the next questions take the gaps one by one.
+   - A user revision in the assignment is read the same way: a wish about an activity goes in as `changes`; a wish to check the open points again needs no record, `CMD run` does it.
 2. Run `CMD run` and wait for it in one call; a step takes some minutes. Repeat while `next` says to run again. When it lists `start`, do what `next` says.
-3. `step` is `ask` or `confirm`: return `action_required / USER_DECISION_REQUIRED` with an empty `questions` list. The runner puts the questions in. `result.summary` tells the user, in at most 6 short Korean lines, how many events, commands and policies there are, how many open points, and the path in `document`.
+3. `step` is `ask` or `confirm`: return `action_required / USER_DECISION_REQUIRED` with an empty `questions` list. The runner puts the questions in. `result.summary` tells the user, in at most 6 short Korean lines, how many events, commands and policies there are, how many open points, which of them change an approved rule, and the path in `document`.
 4. `step` is `return`: return `blocked / DEPENDENCY_INCOMPLETE` with `owner_stage: requirements` and the printed `gap` word for word as `dependency_gap`. The requirements take the decisions up; this stage then runs again and brings only the changed activities up to date.
 5. `step` is `done`: run `CMD write --document <document_draft_root>/docs/specs/<plan-set-id>/event-storming.md`. Then read `.harness/internal-skills/tactical-design/GUIDE.md` range by range and do its sections from `domain-model` on in this same execution. `event-storming.md` is one of the artifacts of the stage.
 6. The same job is not answered twice in a row: return `failed` with the printed reasons.
