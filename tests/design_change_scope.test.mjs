@@ -4,7 +4,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { designChangeNote } from '../.harness/src/workflow/design-change-scope.mjs';
+import { requirementsOnlyInput } from '../.harness/src/workflow/requirements-review.mjs';
+import { designChangeNote, refreshChangeNote } from '../.harness/src/workflow/design-change-scope.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' }).trim();
 const spec = 'docs/specs/ps/tactical-design.md';
@@ -161,4 +162,37 @@ test('a long table row with one changed cell is one ~ line with only that change
   assert.match(delta, /- gone line/);
   assert.match(delta, /\+ new line/);
   assert.match(delta, /"~ <row key>: "/);
+});
+
+test('the review record of requirements is no change for a later stage; the requirements themselves are', async () => {
+  const { dir, base } = repo(), spec = (name, text) => writeFileSync(join(dir, 'docs/specs/ps', name), text);
+  spec('requirements-review.md', '# 검토\n\n| INV-01 | 사용자 결정 |\n'); spec('requirements.json', '{"a":"INV-01"}\n');
+  git(dir, 'add', '-A'); git(dir, 'commit', '-qm', 'b');
+  assert.equal(await designChangeNote({ root: dir, planSetId: 'ps', sinceSha: base }), '');
+  assert.match(await designChangeNote({ root: dir, planSetId: 'ps', sinceSha: base, stageId: 'to-ticket' }), /requirements\.json/);
+  spec('requirements.md', '# 명세\n\n##### INV-01 마감\n');
+  git(dir, 'add', '-A'); git(dir, 'commit', '-qm', 'c');
+  const note = await designChangeNote({ root: dir, planSetId: 'ps', sinceSha: base });
+  assert.match(note, /requirements\.md/);
+  assert.doesNotMatch(note, /requirements-review|requirements\.json/);
+});
+test('only requirements gets its review record; tactical design reads no requirements.json either', () => {
+  const at = (name, stage) => requirementsOnlyInput(`docs/specs/ps/${name}`, stage);
+  assert.deepEqual(['requirements', 'tactical-design', 'interface', 'to-ticket'].map((stage) => at('requirements-review.md', stage)), [false, true, true, true]);
+  assert.deepEqual(['requirements', 'tactical-design', 'to-ticket'].map((stage) => at('requirements.json', stage)), [false, true, false]);
+  assert.equal(at('requirements.md', 'tactical-design'), false);
+});
+
+test('a retried run gets one change note of its own instead of those of the cancelled attempts', async () => {
+  const { dir, base } = repo();
+  writeFileSync(join(dir, spec), '# Title\n\n## Alpha\n\n| AS-1 | new |\n');
+  git(dir, 'commit', '-qam', 'b');
+  const at = (executionId) => designChangeNote({ root: dir, planSetId: 'ps', sinceSha: base, executionId });
+  const carried = ['Upstream changed.', await at('run-1'), 'Unresolved earlier feedback.', await at('run-2'), 'The user asked to retry.'].join('\n\n');
+  const fresh = await refreshChangeNote(carried, { root: dir, planSetId: 'ps', executionId: 'run-3', stageId: 'tactical-design' });
+  assert.deepEqual(fresh.match(/run-\d/g), ['run-3']);
+  for (const part of ['Upstream changed.', 'Unresolved earlier feedback.', 'The user asked to retry.']) assert.ok(fresh.includes(part), part);
+  const own = await at('run-3');
+  assert.equal(await refreshChangeNote(own, { root: dir, planSetId: 'ps', executionId: 'run-3' }), own);
+  assert.equal(await refreshChangeNote('no note', { root: dir, planSetId: 'ps', executionId: 'run-3' }), 'no note');
 });

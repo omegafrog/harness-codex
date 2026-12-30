@@ -5,6 +5,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { mergedStageId, stageCovers } from './worktree-stages.mjs';
 
 export const REQUIREMENTS_REVIEW_DOCUMENT = 'requirements-review.md';
 const TITLE = '# 요구사항 검토 기록';
@@ -150,6 +151,10 @@ export function joinRequirements(requirements, review) {
   return added ? `${lines.join('\n')}\n` : restored;
 }
 
+// Files of the requirements stage that only its own checks and reviewer use: whether every decision was taken is settled there, so no later
+// design stage gets them as input. `requirements.json` repeats the document for tools; ticket planning reads it.
+export const requirementsOnlyInput = (path, stageId) => typeof path === 'string' && /^docs\/specs\/[^/]+\/requirements(?:-review\.md|\.json)$/.test(path)
+  && !stageCovers(stageId, 'requirements') && (path.endsWith('.md') || mergedStageId(stageId) === 'tactical-design');
 export const requirementsReviewPath = (planSetId) => `docs/specs/${planSetId}/${REQUIREMENTS_REVIEW_DOCUMENT}`;
 const readOrNull = (path) => existsSync(path) ? readFileSync(path, 'utf8') : null;
 

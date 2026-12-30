@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { documentChangeMap } from './document-change-map.mjs';
+import { requirementsOnlyInput } from './requirements-review.mjs';
 import { sessionOutputPath } from './session-output.mjs';
 
 const run = promisify(execFile);
@@ -198,7 +199,7 @@ function renderNote(maps, sinceSha, deltaPath, secCap, idCap) {
 }
 
 // Never gives up on document shape; falls back only when Git itself fails. Writes the full delta when root and executionId are given.
-export async function designChangeNote({ root, planSetId, sinceSha, executionId = null }) {
+export async function designChangeNote({ root, planSetId, sinceSha, executionId = null, stageId = 'tactical-design' }) {
   if (!SHA.test(sinceSha ?? '') || !/^[\w.-]+$/.test(planSetId ?? '') || ['.', '..'].includes(planSetId)) return '';
   const fallback = (reason) => `Upstream document scope is incomplete (commit ${sinceSha.slice(0, 7)}): ${reason}. Re-read all relevant upstream documents and validate their dependencies; do not assume unlisted sections or ids are unchanged.`;
   try {
@@ -212,11 +213,11 @@ export async function designChangeNote({ root, planSetId, sinceSha, executionId 
       const oldPath = before === undefined ? (hunks.length ? undefined : same) : before;
       const newPath = after === undefined ? (hunks.length ? undefined : same) : after;
       const path = newPath ?? oldPath;
-      if (!path) continue;
+      if (!path || requirementsOnlyInput(path, stageId)) continue;
       const [oldContent, newContent] = await Promise.all([oldPath ? git(root, ['show', `${sinceSha}:${oldPath}`]) : null, newPath ? git(root, ['show', `${head}:${newPath}`]) : null]);
       maps.push(documentChangeMap({ path, before: oldContent, after: newContent, hunks }));
     }
-    if (!maps.length) return fallback('unknown patch format');
+    if (!maps.length) return parseDiff(out).length ? '' : fallback('unknown patch format');
     let deltaPath = null;
     if (executionId && /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(executionId)) {
       deltaPath = sessionOutputPath(root, `runtime/executions/${executionId}/upstream-delta.md`);
@@ -232,4 +233,17 @@ export async function designChangeNote({ root, planSetId, sinceSha, executionId 
   } catch {
     return fallback('the Git comparison could not be read');
   }
+}
+
+const NOTE_HEAD = /^Upstream documents changed since your previous completion \(commit ([0-9a-f]{7,40})\)/, NOTE_TAIL = /^The full removed\/added lines of every changed section are in (\S+)/;
+// A run that carries the feedback of cancelled attempts carries their change notes too, each pointing at the file of its own attempt. They
+// give way to one note made now, from the documents as they are.
+export async function refreshChangeNote(feedback, { root, planSetId, executionId, stageId }) {
+  if (typeof feedback !== 'string' || !planSetId) return feedback;
+  const parts = feedback.split('\n\n'), notes = parts.filter((part) => NOTE_HEAD.test(part));
+  if (!notes.length || (notes.length === 1 && parts.some((part) => NOTE_TAIL.exec(part)?.[1].includes(`/${executionId}/`)))) return feedback;
+  const since = await git(root, ['rev-parse', '--verify', `${NOTE_HEAD.exec(notes[0])[1]}^{commit}`]).then((sha) => sha.trim(), () => null);
+  if (!since) return feedback;
+  const note = await designChangeNote({ root, planSetId, sinceSha: since, executionId, stageId });
+  return [...parts.filter((part) => !NOTE_HEAD.test(part) && !NOTE_TAIL.test(part)), ...(note ? [note] : [])].join('\n\n');
 }

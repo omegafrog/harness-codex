@@ -24,12 +24,13 @@ import { planRuntimePaths } from '../eval/plan-journal.mjs';
 import { stageExecutionPaths } from './session-output.mjs';
 import { loadNamedWorkflow } from './loader.mjs';
 import { replayJsonlStream } from '../eval/journal.mjs';
+import { requirementsOnlyInput } from './requirements-review.mjs';
 import { isSupersededRevision, legacyMergedStages, PRE_SPEC_STAGES, REQUIREMENTS_REVISION_STAGES, TACTICAL_DESIGN_STAGES, TACTICAL_IMPLEMENTATION_REVISION_STAGES, currentTacticalDesignPath, isCurrentStage, preSpecOrderViolation, tacticalImplementationOrderViolation, DESIGN_APPROVAL_CHAIN, designApprovalSource, stageCovers, mergedStageId, canonicalStageId } from './worktree-stages.mjs';
 import { awaitsFrontendDesign, frontendDesignCompleted, frontendDesignHandoffNext } from './frontend-design-handoff.mjs';
 import { captureRequirementInputScope, readStampedRequirementIdDiff } from './requirements-id-diff.mjs';
 import { nextReadyTicketForRunner } from './tickets-json.mjs';
 import { changedIdsOf, reopenPairKey, markRequirementsRevision, resolveReopen, staleFeedback, takeOwnerGaps } from './stage-reopen.mjs';
-import { designChangeNote } from './design-change-scope.mjs';
+import { designChangeNote, refreshChangeNote } from './design-change-scope.mjs';
 import { QUICK_FIX_STAGE, isQuickFixRequest, quickFixNeedsFullFlow } from './quick-fix.mjs';
 import { migrateLegacyTacticalDesign } from './stage-commit.mjs';
 import { assertTicketStartable, isPrerequisiteGapResume, latestRequirementsRevision, ticketDocHash, ticketReadiness } from './tactical-tickets.mjs';
@@ -511,7 +512,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   const plannedExecutionId = newId({ root, stage: stageId });
   if (staleMark && feedback !== null && ['tactical-design', 'interface', 'to-ticket'].includes(stageId) && /^[0-9a-f]{40}$/.test(String(priorEntry?.document_commit_sha ?? ''))) {
     const planSetForNote = await readFile(join(session, 'worktree.json'), 'utf8').then((text) => parseWorktreeRecord(text).plan_set_id).catch(() => null);
-    const scopeNote = planSetForNote ? await designChangeNote({ root, planSetId: planSetForNote, sinceSha: priorEntry.document_commit_sha, executionId: plannedExecutionId }).catch(() => '') : '';
+    const scopeNote = planSetForNote ? await designChangeNote({ root, planSetId: planSetForNote, sinceSha: priorEntry.document_commit_sha, executionId: plannedExecutionId, stageId }).catch(() => '') : '';
     if (scopeNote) feedback = `${feedback}\n\n${scopeNote}`;
   }
   if (stageId === 'to-ticket' && feedback !== null && !restart) {
@@ -1165,6 +1166,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   if (feedback !== null && priorEntry) {
     const chained = await composeFeedbackChain({ root, entry: priorEntry, feedback, scope: chainScope, recorded: stageId === 'discover' });
     feedback = chained.feedback;
+    if (['tactical-design', 'interface', 'to-ticket'].includes(stageId)) feedback = await refreshChangeNote(feedback, { root, planSetId: plan_set_id, executionId: execution_id, stageId });
     chainScope = chained.scope;
   }
   // Reopen scope: the owner rerun carries it from the reopen plan, a downstream rerun from its stale mark (plus ids the owner changed).
@@ -1188,6 +1190,8 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   }
   input.input_refs = input.input_refs.filter((item, index, refs) => refs.findIndex((other) => item.base === other.base && item.path === other.path && item.kind === other.kind && item.sha256 === other.sha256) === index);
   if (plan_set_id) input.context.requirement_input_scope = await captureRequirementInputScope({ root, planSetId: plan_set_id, inputRefs: input.input_refs });
+  // The scope above is the runner's own record of which rules this stage depends on; the worker gets no file only requirements answers for.
+  input.input_refs = input.input_refs.filter((item) => item.base !== 'workspace' || !requirementsOnlyInput(item.path, stageId));
   const { stageWorkspace } = await import('./stage-workspace.mjs');
   // tactical-code reads the ticket and the code it names; the GUIDE uses no document, decision record or source-area list.
   input.context.workspace = await stageWorkspace(root, plan_set_id, { compact: input.skill === 'tactical-code' });
