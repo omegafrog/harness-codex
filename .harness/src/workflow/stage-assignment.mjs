@@ -72,7 +72,7 @@ function discoverInput(input) {
 }
 
 // Where the recorded discussion stands and what comes next, so a worker that takes it over neither guesses nor starts it again.
-function discussionBlock(input, launched, session) {
+function discussionBlock(input, launched, session, request) {
   const read = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
   // The input is kept at <plan set>/<stage>/<execution>/input.json.
   const ledger = session ? read(join(session, 'runtime/stakeholders', basename(resolve(launched.input_path, '../../..')), 'discussion.json')) : null;
@@ -88,7 +88,7 @@ function discussionBlock(input, launched, session) {
   return ['<discussion_record>', 'A discussion of this idea is recorded. Take it over: do not read the attachment or the documents again and do not run `start`.',
     ...ledger.issues.map((issue) => `- ${issue.issue_id} ${issue.name}: ${issue.decision ? 'decided' : 'open'}`),
     ...(answers.length ? ['Answers of the user not recorded yet:', ...answers.map((item) => `- ${item.question_id}${asked(item.question_id) ? ` (asked: ${asked(item.question_id)})` : ''}: ${item.answer}`)] : []),
-    `Next: ${input.context?.user_revision === true ? 'the user started this run with an instruction (feedback_path): carry it out. Without it, ' : ''}${next}.`, '</discussion_record>'];
+    `Next: ${input.context?.user_revision === true && request !== RERUN_FEEDBACK ? 'the user started this run with an instruction (feedback_path): carry it out. Without it, ' : ''}${next}.`, '</discussion_record>'];
 }
 
 export const ASSIGNMENT_FILE = 'assignment.md';
@@ -295,7 +295,7 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
   if (focus) references = [];
   const referenceIndex = focus ? referenceIndexBlocks(root, launched.stage_id, focus.ids) : [];
   const revisionBlock = userRevisionBlock(request, input.skill);
-  const discussion = launched.stage_id === 'discover' ? discussionBlock(input, launched, sessionBase) : null;
+  const discussion = launched.stage_id === 'discover' ? discussionBlock(input, launched, sessionBase, request) : null;
   const indexBlock = documentIndexBlock(root, input, launched, codex ? CODEX_INDEX_LINE_LIMIT : INDEX_LINE_LIMIT);
   const lines = [
     `Run the Harness stage \`${launched.stage_id}\`.`,

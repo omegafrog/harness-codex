@@ -65,7 +65,7 @@ One position for every listed issue, and `summary`: your overall position in one
 Only when the input says `mode: intent-check`. You took no part in the discussion and speak for nobody. Compare each intent item, and each of the user's own words in `user_answers`, with the decisions, and judge meaning, not wording. The user made the decisions after confirming the intent, knowing it: they are the newer word. A decision that adds a detail, a condition, a limit or a way of doing it is `reflected`, and so is an item no decision touches.
 
 - `conflict`: a decision makes the item impossible or says the opposite, and does not name the item in `changes`.
-- `missing`: the user's own words are in no intent item and in no decision.
+- `missing`: words of the user that say what the service must or must not do are in no intent item and in no decision. Words on how to hold, split, name, repeat or write down the discussion are instructions for the work, not content: leave them out. `placed` says where the facilitator put the words, or why they belong in no item.
 
 ```json
 {"checks": [{"intent_id": "INT-01", "result": "reflected|missing|conflict", "by": ["ISS-01"], "what": "<what differs, null when reflected>"}]}

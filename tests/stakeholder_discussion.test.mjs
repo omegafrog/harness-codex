@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { RERUN_FEEDBACK } from '../.harness/src/workflow/answer-text.mjs';
 import { writeExecutionInput } from '../.harness/src/workflow/execution-input.mjs';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -201,6 +202,10 @@ test('the command writes role inputs, keeps parallel replies and updates the doc
     await writeExecutionInput(root, { schema_version: 1, execution_id: id, skill: 'discover', scope: '환불', input_refs: [], context }, 'p');
   }
   await assert.rejects(cli(...restart, '--execution-id', 'retry'), /already decided/);
+  await mkdir(join(root, 'runtime/executions/again'), { recursive: true });
+  await writeFile(join(root, 'runtime/executions/again/feedback.json'), JSON.stringify({ inbound: RERUN_FEEDBACK }));
+  await assert.rejects(cli(...restart, '--execution-id', 'again'), /already decided/, 'a plain rerun discusses nothing again');
+  await writeFile(join(root, 'runtime/executions/again/feedback.json'), JSON.stringify({ inbound: '다시 토의해' }));
   assert.equal(JSON.parse(await readFile(ledger, 'utf8')).issues.length, 1, 'nothing was cleared');
   assert.equal((await cli(...restart, '--execution-id', 'again')).decided_before.length, 1);
   await writeFile(ledger, JSON.stringify(decided));

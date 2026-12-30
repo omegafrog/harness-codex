@@ -129,7 +129,7 @@ export function confirmIntent(ledger, { source, changes = [], handled = [] } = {
     if (item) { Object.assign(item, { text, ...(measure ? { measure } : {}), source: optional(change.source) ?? `${source} 사용자 답변` }); delete item.unknown; }
     else items.push({ id: change.id, kind: change.kind, text, ...(measure ? { measure } : {}), source: optional(change.source) ?? `${source} 사용자 답변` });
   }
-  const intent = { ...ledger.intent, items, confirmed_by: source, ...(inputs.length ? { answers: inputs } : {}) };
+  const intent = { ...ledger.intent, items, confirmed_by: source, ...(inputs.length ? { answers: inputs.map((entry) => { const put = list(handled).find((item) => item?.input === entry.input); return { ...entry, placed: list(put?.items).length ? put.items : optional(put?.why) }; }) } : {}) };
   const problems = [...validateIntent(intent), ...validateIdeas(ledger.ideas).map((item) => `${item} (run start --restart true with the ideas first)`)];
   if (problems.length) throw new Error(problems.join('; '));
   return { ...ledger, ...(restart ? { ...EMPTY(), seen: list(ledger.seen) } : {}), intent, confirmed: { by: source, items } };

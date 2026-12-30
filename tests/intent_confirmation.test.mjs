@@ -74,7 +74,7 @@ test('every word the user gave is placed in the intent or explained, and a corre
   assert.throws(() => confirm({ handled: [{ input: 'run-1:2', items: [budget] }] }), /feedback: 다시 실패하면 보류한다/);
   assert.throws(() => confirm({ handled: [{ input: 'run-1:2', items: [budget] }, { input: 'feedback', items: ['INT-02'] }] }), /feedback/, 'the named item must really be changed');
   const done = confirm({ changes: [...changes, { id: 'INT-02', text: '다시 실패하면 보류한다' }], handled: [{ input: 'run-1:2', items: [budget] }, { input: 'feedback', items: ['INT-02'] }] });
-  assert.deepEqual(checkInput(done).user_answers, inputs, 'the independent check sees the words too');
+  assert.deepEqual(checkInput(done).user_answers, inputs.map((entry, i) => ({ ...entry, placed: [[budget], ['INT-02']][i] })), 'the independent check sees the words and where they went');
   done.proposals['LENS-TECH'] = [];
   const again = { source: 'run-1:1', changes: [{ id: 'INT-02', text: '고침' }] };
   assert.throws(() => confirmIntent(done, again), /restart/);

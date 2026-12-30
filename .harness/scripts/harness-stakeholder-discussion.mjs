@@ -4,6 +4,7 @@ import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cliContext } from '../../.harness/src/workflow/cli-context.mjs';
+import { RERUN_FEEDBACK } from '../../.harness/src/workflow/answer-text.mjs';
 import { findExecutionInput } from '../../.harness/src/workflow/execution-input.mjs';
 import { listBaseline, uncoveredChapters, writeBaseline } from '../../.harness/src/stakeholders/baseline.mjs';
 import {
@@ -67,7 +68,8 @@ async function main() {
     if (Object.keys(earlier?.proposals ?? {}).length && flags.restart !== 'true') throw new Error('A discussion of this idea is recorded. Run plan and go on from the step it names; only a user who asks to discuss again restarts it (--restart true)');
     if (flags.restart === 'true' && earlier?.issues?.some((issue) => issue.decision)) {
       const root = resolve(flags.root ?? process.cwd());
-      const revision = flags['execution-id'] && JSON.parse(await readFile(join(root, (await findExecutionInput(root, flags['execution-id'])).path), 'utf8')).context?.user_revision === true;
+      const revision = flags['execution-id'] && JSON.parse(await readFile(join(root, (await findExecutionInput(root, flags['execution-id'])).path), 'utf8')).context?.user_revision === true
+        && (await read('feedback.json'))?.inbound !== RERUN_FEEDBACK; // running the stage again asks for no new discussion
       if (!revision) throw new Error('The user already decided the issues of this discussion, and a restart would clear those decisions. Run plan and go on from the step it names. Only an execution the user started with an instruction to discuss again restarts it: pass its --execution-id');
     }
     const input = await json(flags.input);
