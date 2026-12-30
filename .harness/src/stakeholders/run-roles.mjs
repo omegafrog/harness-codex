@@ -8,6 +8,7 @@ const GUIDE = new URL('../../internal-skills/stakeholder-persona/GUIDE.md', impo
 const ROLE_GUIDES = new Set(['.harness/internal-skills/event-storming/references/roles.md']);
 const INLINE_CHARS = 120_000; // the listed documents go into the prompt up to this size, so a role answers without opening files
 const ROLE_SECONDS = 240;
+const ROLES_AT_ONCE = 8; // each call is a process of its own
 
 export async function rolePrompt(inputPath, sentBack = null) {
   const text = await readFile(inputPath, 'utf8');
@@ -32,11 +33,14 @@ export async function runRoles({ jobs, binding, directory, load = loadRoleRunner
   await mkdir(cwd, { recursive: true });
   const record = join(directory, 'subagents.jsonl');
   const line = (value) => appendFile(record, `${JSON.stringify({ ...value, agent_type: 'stakeholder_persona', runner: true, recorded_at: new Date().toISOString() })}\n`);
-  return Promise.all(jobs.map(async (job, index) => {
+  const results = [], waiting = jobs.map((job, index) => [job, index]);
+  const one = async (job, index) => {
     const local = `role-${job.name}-${Date.now()}-${index}`;
     await line({ event: 'SubagentStart', agent_id: local });
     const result = await runner.runRole({ prompt: await rolePrompt(job.input, job.sent_back), model: binding.model, effort: binding.reasoning_effort, cwd, timeoutMs: seconds * 1000 });
     await line({ event: 'SubagentStop', agent_id: local, ...(result.agent_id ? { thread_id: result.agent_id } : {}), ...(result.usage ? { usage: result.usage } : {}), ...(result.error ? { error: result.error } : { result: result.text }) });
     return { ...job, agent_id: local, text: result.text, error: result.error, usage: result.usage };
-  }));
+  };
+  await Promise.all(Array.from({ length: Math.min(ROLES_AT_ONCE, jobs.length) }, async () => { while (waiting.length) { const [job, index] = waiting.shift(); results[index] = await one(job, index); } }));
+  return results;
 }

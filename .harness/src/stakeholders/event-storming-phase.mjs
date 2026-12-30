@@ -3,7 +3,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { mergedStageId } from '../workflow/worktree-stages.mjs';
-import { STORM_VERSION, activities, emptyStorm, requirementsGap, stormStep } from './event-storming.mjs';
+import { STORM_VERSION, activities, outdatedMethod, emptyStorm, requirementsGap, stormStep } from './event-storming.mjs';
 
 export const EVENT_STORMING_GUIDE = '.harness/internal-skills/event-storming/GUIDE.md';
 
@@ -25,7 +25,7 @@ export function eventStormingFirst({ root, planSetId, stageId, context = {} }) {
   if (mergedStageId(stageId) !== 'tactical-design' || !planSetId || !existsSync(join(root, EVENT_STORMING_GUIDE))) return false;
   const designed = existsSync(join(root, 'docs/specs', planSetId, 'tactical-design.md'));
   // What the user says while the result still waits for the confirmation is about that result, not about the old design.
-  const storm = readStorm(root, planSetId), waiting = storm && (!storm.confirmed_by || Object.values(storm.activities).some((entry) => !entry.storm.commands.some((item) => item.rules))) && Object.keys(storm.activities).length > 0;
+  const storm = readStorm(root, planSetId), waiting = storm && (!storm.confirmed_by || outdatedMethod(storm)) && Object.keys(storm.activities).length > 0;
   if (designed && !waiting && (context.user_revision || context.reopen?.reason === 'dependency_gap')) return false;
   const step = eventStormingStep(root, planSetId);
   return step !== null && step !== 'done';

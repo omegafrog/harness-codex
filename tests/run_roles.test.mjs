@@ -99,3 +99,12 @@ test('a role process does not inherit the conversation of the worker', async () 
   assert.deepEqual(roleEnvironment({ PATH: 'x', HOME: 'h', CODEX_HOME: 'c', CODEX_THREAD_ID: '1', HARNESS_SESSION_DIR: '2', CLAUDECODE: '3' }), { PATH: 'x', HOME: 'h', CODEX_HOME: 'c' });
   assert.equal(await loadRoleRunner('claude-code'), null);
 });
+
+test('many jobs run a few at a time and come back in their order', async () => {
+  const { runRoles } = await import('../.harness/src/stakeholders/run-roles.mjs'), directory = await mkdtemp(join(tmpdir(), 'roles-'));
+  let now = 0, most = 0;
+  const load = async () => ({ runRole: async ({ prompt }) => { most = Math.max(most, now += 1); await new Promise((done) => setTimeout(done, 5)); now -= 1; return { text: prompt.match(/"job":"(j\d+)"/)[1] }; } });
+  const jobs = await Promise.all(Array.from({ length: 20 }, async (_, index) => { const input = join(directory, `j${index}.json`); await writeFile(input, JSON.stringify({ job: `j${index}` })); return { name: `j${index}`, input }; }));
+  const done = await runRoles({ jobs, binding: { provider: 'x', model: 'm' }, directory, load });
+  assert.deepEqual([done.map((job) => job.text), most], [jobs.map((job) => job.name), 8]);
+});
