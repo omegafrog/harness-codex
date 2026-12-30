@@ -80,6 +80,9 @@ test('a discussion started again keeps the decisions of the user and opens only 
   const reach = confirmIntent(done, { ...goal, ideas: [] }, { restart: true });
   assert.deepEqual(openIdeas(reach).map((item) => [item.goal, item.name]), [['INT-90', '달성 방법: 새 목표']]);
   const at = openIdeas(reach)[0].id;
+  const reached = { ...reach, issues: [{ ...done.issues[0], issue_id: 'ISS-02', ideas: [at] }] };
+  const anew = confirmIntent(reached, { source: 'run-3:feedback' }, { restart: true });
+  assert.deepEqual([openIdeas(anew).map((item) => item.id), anew.carried.length], [[at], 2], 'discussing again asks what still lacks to reach the goal');
   const say = (stance, proposals) => validateProposals(reach, 'LENS-TECH', { opinions: [{ idea: at, stance, opinion: '의견' }], proposals });
   assert.match(say('support', []).problems.join(), /how to reach INT-90/);
   assert.equal(say('none', []).ok, true);

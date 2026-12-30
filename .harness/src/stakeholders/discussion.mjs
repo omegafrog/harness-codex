@@ -91,7 +91,10 @@ const opinionLine = (ledger, issue) => `${CLASSES[classifyIssue(ledger, issue)]}
 export function openIdeas(ledger) {
   const decided = new Set(carriedDecisions(ledger).map((issue) => issue.issue_id));
   const open = list(ledger.ideas).filter((idea) => !idea.discussed && !list(idea.settled).some((rule) => decided.has(rule.rule)));
-  return open.length ? open : list(ledger.ideas);
+  if (open.length) return open;
+  // Everything is decided and the user wants it discussed again: the question is what still lacks to reach the goals.
+  const goals = list(ledger.ideas).filter((idea) => idea.goal);
+  return goals.length ? goals : list(ledger.ideas);
 }
 const nextIntentId = (ledger) => `INT-${String(Math.max(0, ...ledger.intent.items.map((item) => Number(item.id.slice(4)) || 0)) + 1).padStart(2, '0')}`;
 export const intentLines = (ledger) => [...ledger.intent.items.map((item) => `- ${item.id} ${INTENT_KINDS[item.kind]}: ${item.text}`), `- next free id: ${nextIntentId(ledger)}`];
