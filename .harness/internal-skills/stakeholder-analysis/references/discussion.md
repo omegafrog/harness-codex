@@ -4,7 +4,7 @@ Four roles discuss the user's idea, each from its own point of view, and the use
 
 | Role | Speaks for | Leaves to others |
 |---|---|---|
-| `LENS-DOMAIN` 비즈니스 도메인 전문가 | purpose, rules, exceptions, the people who use it | technology, cost |
+| `LENS-DOMAIN` 비즈니스 도메인 전문가 | the client who uses the service: what they get, rules, exceptions | how it is done inside, technology, cost |
 | `LENS-TECH` 리드 개발자 | performance, reliability, operation, maintenance | business rules, choice of technology |
 | `LENS-SECURITY` 보안 전문가 | risks, which standard applies and how strictly | business value |
 | `LENS-FINANCE` 재무 담당 | affordable cost, the threshold for a trade-off | whether a feature is right |
