@@ -534,10 +534,13 @@ export function openRounds(ledger) {
 
 // ---- decisions and the intent check ----------------------------------------------------------------------------------------
 
+const USER_RULE = 'USER';
 export function recordDecisions(ledger, decisions) {
   const problems = [];
+  if (!list(decisions).length) throw new Error('decisions is empty: give {"decisions": [{"issue_id", …}]}');
   for (const item of list(decisions)) {
-    const issue = issueOf(ledger, item?.issue_id);
+    // A decision of an earlier discussion is decided already: the user may detail or change it, without a new discussion.
+    const issue = issueOf(ledger, item?.issue_id) ?? carriedDecisions(ledger).find((entry) => entry.issue_id === item?.issue_id);
     if (!issue) { problems.push(`unknown issue_id ${item?.issue_id}`); continue; }
     // A later answer that only details a decision is kept beside it: the choice and its source stay.
     if (item.adds === true) {
@@ -545,6 +548,17 @@ export function recordDecisions(ledger, decisions) {
       if (!optional(item.text)) problems.push(`${item.issue_id}: text (the chosen option's label and effect, or the user's own words) is required`);
       if (!optional(item.source)) problems.push(`${item.issue_id}: source (the answer's <execution-id>:<n>) is required`);
       if (issue.decision) issue.decision.details = [...list(issue.decision.details).filter((entry) => entry.source !== squash(item.source)), { text: optional(item.text), source: squash(item.source) }];
+      continue;
+    }
+    // The user changed the decided rule in their own words: the rule as it now reads takes the place of the old one, so no text says both.
+    if (item.rule !== undefined) {
+      if (!issue.decision) problems.push(`${item.issue_id}: rule needs a recorded decision`);
+      for (const field of ['rule', 'text']) if (!optional(item[field])) problems.push(`${item.issue_id}: ${field} is required (rule: the whole decided rule as it now reads; text: the user's own words)`);
+      if (!optional(item.source)) problems.push(`${item.issue_id}: source (the answer's <execution-id>:<n>, or <execution-id>:feedback for an instruction) is required`);
+      if (issue.decision && optional(item.rule)) {
+        issue.options = [...issue.options.filter((o) => o.option_id !== USER_RULE), { option_id: USER_RULE, label: '사용자가 바꾼 규칙', statement: squash(item.rule), example: '-', gain: '-', cost: '-', risk: '-' }];
+        issue.decision = { option_id: USER_RULE, text: optional(item.text), source: squash(item.source) };
+      }
       continue;
     }
     const option = issue.options.find((o) => o.option_id === item.option_id);

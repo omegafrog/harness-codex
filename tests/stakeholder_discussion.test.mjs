@@ -165,6 +165,13 @@ test('completion needs the user\'s decision, an unchanged document and an intent
     assert.deepEqual([detailed.issues[0].decision.option_id, detailed.issues[0].decision.source], ['O1', 'e2:1'], 'the decision stays');
     assert.match(renderSections(detailed), /이어서 정한 것: 회복 실험만 계속한다[\s\S]*- 출처: e2:1, e3:1/);
     assert.throws(() => recordDecisions(structuredClone(ledger), [{ issue_id: 'ISS-01', adds: true, text: '', source: 'e3:1' }]), /text/);
+    // The user changes a decided rule, also one carried from an earlier discussion: the new wording replaces the old one.
+    const carried = { ...structuredClone(ledger), carried: [{ ...structuredClone(ledger.issues[0]), issue_id: 'ISS-09' }] };
+    recordDecisions(carried, [{ issue_id: 'ISS-09', rule: '보류는 정답률에서 뺀다.', text: '따로만 보기', source: 'e4:feedback' }]);
+    assert.match(decisionLines(carried)[0], /ISS-09 .*: 보류는 정답률에서 뺀다/);
+    assert.match(renderSections(carried), /보류는 정답률에서 뺀다/);
+    assert.throws(() => recordDecisions(structuredClone(ledger), [{ issue_id: 'ISS-01', rule: '규칙', source: 'e4:feedback' }]), /text is required/);
+    assert.throws(() => recordDecisions(structuredClone(ledger), undefined), /decisions is empty/);
   }
   assert.equal(recordCheck(ledger, { checks: reflected(ledger).slice(1) }).status, 'retry');
   recordCheck(ledger, { checks: reflected(ledger).map((item, i) => (i ? item : { ...item, result: 'weakened', what: '하루가 이틀이 됐다' })) });
