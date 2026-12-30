@@ -53,7 +53,7 @@ async function main() {
   };
   if (command === 'answer') {
     const input = JSON.parse(await readFile(flags.input, 'utf8'));
-    return print(await change(async (storm) => { recordStormAnswers(storm, parts, input); return outcome(storm); }));
+    return print(await change(async (storm) => { const skipped = recordStormAnswers(storm, parts, input); return { ...await outcome(storm), ...(skipped.length ? { skipped_refs: skipped, skipped_why: 'no rule of the present requirements; correct an id you mistyped, otherwise go on' } : {}) }; }));
   }
   if (command === 'write') {
     const storm = await readLedger(path);

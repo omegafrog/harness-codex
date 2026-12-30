@@ -84,7 +84,12 @@ test('a point the requirements answer is not asked, and an option that changes a
   const other = structuredClone(storm);
   recordStormAnswers(other, parts, { decisions: [{ gap: 'Q-01', rule: '준비하지 않는다', source: 'r:1', refs: ['INV-01', 'AC-02'] }, { gap: 'Q-02', option: 'O1', source: 'r:1' }] });
   assert.match(requirementsGap(other), /BIZ-01, BIZ-02 \(INV-01, AC-02\): .* → 준비하지 않는다 \[사용자 답변 r:1\]/, 'a rule of another activity the answer names stays with it');
-  assert.throws(() => recordStormAnswers(structuredClone(storm), parts, { decisions: [{ gap: 'Q-02', rule: 'x', source: 'r:1', refs: ['INV-99'] }] }), /INV-99 is no rule/);
+  const later = structuredClone(storm), answered = { decisions: [{ gap: 'Q-02', rule: 'x', source: 'r:1', refs: ['INV-99', 'INV-01'] }] };
+  assert.deepEqual(recordStormAnswers(later, parts, answered), ['INV-99'], 'a rule the answer itself removed does not refuse the answer');
+  assert.deepEqual(later.gaps[0].decision.reaches.map((item) => item.ref), ['INV-01']);
+  later.gaps[0].decision.digest = 'before the requirements took it up';
+  recordStormAnswers(later, parts, answered);
+  assert.equal(later.gaps[0].decision.digest, 'before the requirements took it up', 'the same answer is not recorded a second time');
   storm.gaps.push({ ...structuredClone(storm.gaps[0]), id: 'Q-03', options: [option('O1'), option('O2')] }, { ...structuredClone(storm.gaps[0]), id: 'Q-04', options: [option('O1'), option('O2')] });
   const questions = stormQuestions(storm, parts, 'r', 'd');
   assert.equal(questions.length, 2);

@@ -32,7 +32,7 @@ export async function userSpokeSince({ root, since, text = 'x' }) {
   return { spoke, readable, check };
 }
 
-export async function inspectUserReply({ root, text, since = '1970-01-01T00:00:00Z', until = null, sessionId = null, provider = null, allowHistoricalOwner = false, allowPlainReply = false }) {
+export async function inspectUserReply({ root, text, since = '1970-01-01T00:00:00Z', until = null, sessionId = null, provider = null, allowHistoricalOwner = false, allowPlainReply = false, collect = null }) {
   // The reply is the user's words; the `$orchestrator ` / `/orchestrator ` invocation prefix is routing, not part of them.
   const given = String(text || '').trim();
   const wanted = orchestratorRequest(given) ?? given;
@@ -129,9 +129,42 @@ export async function inspectUserReply({ root, text, since = '1970-01-01T00:00:0
       }
       else if (Array.isArray(content) && content.some((item) => item.type === 'tool_result' && calls.has(item.tool_use_id) && !item.is_error)) texts = Object.values(row.toolUseResult?.answers || {}).filter((item) => typeof item === 'string');
     }
+    collect?.push(...texts.filter((value) => typeof value === 'string'));
     if (texts.some((value) => containsReply(value, wanted))) return { matched: true, search: { ...search, outcome: 'matched' } };
   }
   return refuse('no_matching_message', surveyTranscript({ rows, provider, sessionId, workspace, cwds, calls, wanted, since, until, allowPlainReply }));
+}
+
+// The orchestrator copies the user's words and now and then changes a letter, which refused a real approval. When a message of the
+// user in the window is all but the same, its own words are returned to be passed on: what is recorded is always what the user wrote.
+const COPY_ERRORS = 0.05, COPY_LIMIT = 1500;
+export async function userWording({ root, text, since }) {
+  const said = [], { matched, search } = await inspectUserReply({ root, text, since, allowPlainReply: true, collect: said });
+  if (matched || search.outcome !== 'no_matching_message') return null;
+  const given = String(text || '').trim(), wanted = normalizeSpace(orchestratorRequest(given) ?? given), allowed = Math.floor(wanted.length * COPY_ERRORS);
+  if (!allowed || wanted.length > COPY_LIMIT) return null;
+  const near = said.map((value) => nearestPart(normalizeSpace(value).slice(0, COPY_LIMIT * 2), wanted)).filter((part) => part.errors <= allowed).sort((a, b) => a.errors - b.errors);
+  return near[0]?.text ?? null;
+}
+// The part of `value` that differs least from `wanted` (edit distance, any start and end), widened to whole words.
+function nearestPart(value, wanted) {
+  let row = Array.from({ length: value.length + 1 }, (_, at) => ({ errors: 0, start: at }));
+  for (let i = 1; i <= wanted.length; i += 1) {
+    const next = [{ errors: i, start: 0 }];
+    for (let j = 1; j <= value.length; j += 1) {
+      const same = { errors: row[j - 1].errors + (wanted[i - 1] === value[j - 1] ? 0 : 1), start: row[j - 1].start };
+      const dropped = { errors: row[j].errors + 1, start: row[j].start }, added = { errors: next[j - 1].errors + 1, start: next[j - 1].start };
+      next.push(same.errors <= dropped.errors && same.errors <= added.errors ? same : dropped.errors <= added.errors ? dropped : added);
+    }
+    row = next;
+  }
+  let end = 0;
+  for (let j = 1; j < row.length; j += 1) if (row[j].errors < row[end].errors) end = j;
+  let { start } = row[end];
+  while (start > 0 && value[start - 1] !== ' ') start -= 1;
+  let stop = end;
+  while (stop < value.length && value[stop] !== ' ') stop += 1;
+  return { errors: row[end].errors, text: value.slice(start, stop).trim() };
 }
 
 // A reply is the user's own words: the whole message or the part that answers this ask. Whitespace runs do not count.

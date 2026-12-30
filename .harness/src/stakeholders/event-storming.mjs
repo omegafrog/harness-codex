@@ -329,8 +329,9 @@ export function stormQuestions(storm, parts, executionId, documentPath) {
 }
 
 // `input`: { decisions: [{ gap, option | rule, source, refs }], confirm: "<answer id>", changes: [{ biz, text }] }
+// Returns the named rule ids that the requirements no longer hold: an earlier answer often removed the very rule it names.
 export function recordStormAnswers(storm, parts, input) {
-  const problems = [];
+  const problems = [], skipped = [];
   for (const item of list(input?.decisions)) {
     // The user wants something else than what the present rules say: the point becomes a decision that the requirements take up.
     const told = list(storm.answered).find((other) => other.id === item?.gap);
@@ -342,9 +343,11 @@ export function recordStormAnswers(storm, parts, input) {
     if (!gap) { problems.push(`${item?.gap} is no open point`); continue; }
     if (!option && !filled(item?.rule)) { problems.push(`${gap.id}: name an option (${gap.options.map((other) => other.id).join(', ')}) or write the user's own answer as "rule"`); continue; }
     if (!filled(item?.source)) { problems.push(`${gap.id}: source is the question id of the answer`); continue; }
+    // A later execution gets the same answers again. Recorded anew, one the requirements already took up would be handed back once more.
+    if (gap.decision?.source === item.source && (gap.written || gap.decision.digest !== (parts.find((part) => part.id === gap.biz)?.digest ?? null))) continue;
     // An answer in the user's own words may reach rules of other activities than the point it answers.
-    const owners = list(item.refs).map((ref) => ({ ref, part: parts.find((part) => part.rules.includes(ref)) })), unknown = owners.filter((owner) => !owner.part);
-    if (unknown.length) { problems.push(`${gap.id}: ${unknown.map((owner) => owner.ref).join(', ')} is no rule of the requirements`); continue; }
+    const named = list(item.refs).map((ref) => ({ ref, part: parts.find((part) => part.rules.includes(ref)) })), owners = named.filter((owner) => owner.part);
+    skipped.push(...named.filter((owner) => !owner.part).map((owner) => owner.ref));
     gap.decision = { text: filled(item.rule) ? oneLine(item.rule) : option.rule, option: option?.id ?? null, source: item.source, rule: filled(item.rule) || !option?.keeps, ...(owners.length ? { reaches: owners.map(({ ref, part }) => ({ biz: part.id, ref })) } : {}), digest: parts.find((part) => part.id === gap.biz)?.digest ?? null };
   }
   for (const item of list(input?.changes)) {
@@ -357,6 +360,7 @@ export function recordStormAnswers(storm, parts, input) {
     if (openGaps(storm).length || storm.notes.length) throw new Error('Not confirmed: open points or changes are left');
     storm.confirmed_by = input.confirm;
   }
+  return [...new Set(skipped)];
 }
 
 // The decisions that the requirements still have to take up, as the stage hands them back.

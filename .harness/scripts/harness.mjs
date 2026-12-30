@@ -40,7 +40,7 @@ import { QUICK_FIX_STAGE, isQuickFixRequest, quickFixNeedsFullFlow, quickFixOutc
 import { continuationText, evaluateAttempt, mayContinueWorker, recordContinuation, producedNothing } from '../src/workflow/tactical-progress.mjs';
 import { TAKEOVER_NEEDS_USER_NEXT, clearCapped, readCapped, recordCapped, takeoverAllowed } from '../src/workflow/takeover-cap.mjs';
 import { completeLastTicket } from '../src/workflow/last-ticket-next.mjs';
-import { userSpokeSince } from '../src/workflow/user-inputs.mjs';
+import { userSpokeSince, userWording } from '../src/workflow/user-inputs.mjs';
 import { orchestratorCapabilities } from '../src/workflow/orchestrator-capabilities.mjs';
 import { restoreWorktreeGuidance } from '../src/installer/worktree-runtime.mjs';
 
@@ -107,7 +107,11 @@ function native(args) {
   try {
     const run = spawnSync(process.execPath, [NATIVE, ...args], { cwd: root, encoding: 'utf8', env: { ...process.env, HARNESS_RUNNER_FINISH: '1' } });
     try { out = JSON.parse(run.stdout.trim().split('\n').pop()); } catch { /* not JSON */ }
-    return { ok: run.status === 0 && out !== null, out, error: (run.stderr || run.stdout || '').trim().slice(-2000), stderr: run.stderr || '' };
+    // An explained refusal is one JSON object; cut from its end it lost the reason and kept half an instruction.
+    let explained = null;
+    if (run.status !== 0) for (const stream of [run.stderr, run.stdout]) try { explained ??= JSON.parse(stream); } catch { /* plain text */ }
+    const refusal = explained?.error || explained?.why ? [explained.code, explained.error ?? explained.why].filter(Boolean).join(': ') : null;
+    return { ok: run.status === 0 && out !== null, out, ...(refusal ? { refusal } : {}), error: (run.stderr || run.stdout || '').trim().slice(-2000), stderr: run.stderr || '' };
   } finally { end({ execution_id: out?.execution_id, stage: out?.stage_id }); }
 }
 
@@ -247,7 +251,7 @@ function reofferRejectedReply(result) {
   if (last?.handled_as?.status !== 'rejected' || last.handled_as.reoffered || typeof text !== 'string' || !text.trim()) return result;
   if (last.asked?.stage_id !== result.stage_id || last.asked?.asked_at !== result.asked_at) return result;
   writeLastReply({ ...last, handled_as: { ...last.handled_as, reoffered: true } });
-  return { ...result, user_message: text, reply_required: true, refused_reply: { reason: String(last.handled_as.reason || '').slice(0, 500), intent: last.reply.intent ?? null, choices: last.reply.choices ?? null },
+  return { ...result, user_message: text, reply_required: true, refused_reply: { reason: String(last.handled_as.reason || '').slice(0, 900), intent: last.reply.intent ?? null, choices: last.reply.choices ?? null },
     instruction: `user_message is the user's reply to this same ask; the runner refused how it was passed (refused_reply.reason). Do not ask the user and do not ask a question of your own. Map user_message to this ask's options again and run \`node .harness/scripts/harness.mjs reply --text <user_message verbatim> (--intent <option id|approve|recommended> | --choices '[{"question_id":"<id>","option_id":"<id>"}]')\`.` };
 }
 
@@ -675,7 +679,7 @@ function batchInstruction(stageId, index, total, batch, shown) {
   const undeclared = last?.handled_as?.reason === 'no_choices_declared' && same(last.asked)
     ? ' The previous reply was not recorded because it declared no choices; the runner did not judge the user\'s words. Declare one choice per question with --choices.'
     : '';
-  if (!shown) return `Show these questions in Korean (batch ${index} of ${total}; one AskUserQuestion call), then run ${REPLY_CMD} for this batch only.${undeclared}${REDO}`;
+  if (!shown) return `Show these questions in Korean (batch ${index} of ${total}; one AskUserQuestion call), then end the turn: the user has not seen them, so no earlier words answer them, a wish to stop here included, and no \`reply\` runs before the user answers. With the answer run ${REPLY_CMD} for this batch only.${undeclared}${REDO}`;
   return `These questions (batch ${index} of ${total}) were already shown. If this turn's user message answers them, pass it now verbatim: run ${REPLY_CMD} for this batch only, declaring the option id of each question. Show the questions in Korean (one AskUserQuestion call) only when the user has not answered them.${undeclared}${REDO}`;
 }
 
@@ -1517,6 +1521,9 @@ async function reviseFrontendDesign(rawArgs) {
 
 async function reply(rawArgs) {
   let asked = readJson(pendingPath);
+  const words = rawArgs.findIndex((arg) => arg === '--text' || arg === '--revise-text') + 1;
+  const own = asked && words && typeof rawArgs[words] === 'string' ? await userWording({ root, text: rawArgs[words], since: askedAt(asked) }).catch(() => null) : null;
+  if (own) rawArgs = rawArgs.with(words, own);
   // A revision of another stage is not an answer to a cancelled stage's retry question: it takes the path a revision with no ask takes.
   const cancelledAsk = asked?.code === 'STAGE_CANCELLED_RETRY' || (asked?.code === 'CANCELLED' && readState()?.stages?.[asked.stage_id]?.status === 'cancelled');
   const reviseElsewhere = cancelledAsk && rawArgs.includes('--revise-text') && rawArgs.includes('--revise-stage') && replyOf(rawArgs).revise_stage !== asked.stage_id;
@@ -1662,7 +1669,7 @@ async function reply(rawArgs) {
     }
   }
   const run = native(['answer', ...batchAnswerArgs(asked, args)]);
-  writeLastReply({ at: new Date().toISOString(), asked, reply: replyOf(args), handled_as: run.ok ? { status: run.out.status ?? null, stage_id: run.out.stage_id ?? asked?.stage_id ?? null } : { status: 'rejected', reason: String(run.out?.message || run.error).slice(0, 500) } });
+  writeLastReply({ at: new Date().toISOString(), asked, reply: replyOf(args), handled_as: run.ok ? { status: run.out.status ?? null, stage_id: run.out.stage_id ?? asked?.stage_id ?? null } : { status: 'rejected', reason: String(run.out?.message || run.refusal || run.error).slice(0, 900) } });
   if (!run.ok && asked?.stage_id === 'interface' && replyOf(args).intent === 'approve') {
     let failure;
     try { failure = JSON.parse(String(run.stderr || '').trim()); } catch { /* preserve the original refusal */ }
