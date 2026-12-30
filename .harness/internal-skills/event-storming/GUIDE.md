@@ -13,6 +13,7 @@ One command does this work and checks it. Do not read the requirements, the desi
 
 1. The assignment has `answers_path`: read it first and record it. Write `{"decisions": [{"gap": "Q-01", "option": "O1", "source": "<question_id>"}], "confirm": "<question_id>", "changes": [{"biz": "BIZ-01", "text": "<what to change>"}]}` to a file in the execution directory, with only the keys the answers need, and run `CMD answer --input <file>`.
    - "모두 추천대로 정하기" decides every gap the question names, each with the option its line shows. An answer in the user's own words goes in as `"rule"` instead of `option`: the full rule in one or two short sentences, keeping what they said.
+   - The document also lists points the requirements already answer. When the user wants one of them otherwise, record it the same way, by its id, with their words as `"rule"`.
    - `confirm` only when the user agreed to go on. Words that ask for something else are `changes`, for the activity they concern.
    - "하나씩 따로 고르기" decides nothing: add `"individually": true`, and the next questions take the gaps one by one.
    - A user revision in the assignment is read the same way: a wish about an activity goes in as `changes`; a wish to check the open points again needs no record, `CMD run` does it.

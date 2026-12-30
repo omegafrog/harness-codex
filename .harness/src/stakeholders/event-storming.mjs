@@ -36,7 +36,7 @@ export const emptyStorm = () => ({ version: STORM_VERSION, found: {}, activities
 const current = (storm, activity) => storm.activities[activity.id]?.digest === activity.digest && !storm.notes.some((note) => note.biz === activity.id);
 const openGaps = (storm) => storm.gaps.filter((gap) => !gap.decision && gap.kind !== 'design');
 // Whoever raises a point looks for it, and often misses the rule that answers it. A reader who only compares checks every point first.
-const unchecked = (storm) => openGaps(storm).filter((gap) => !gap.checked);
+const unchecked = (storm) => openGaps(storm).filter((gap) => !gap.nearest); // the evidence of an open verdict marks it as checked
 const undiscussed = (storm) => openGaps(storm).filter((gap) => ROLE_IDS.some((role) => !gap.positions?.[role]));
 
 // What the state still needs, first things first.
@@ -215,7 +215,12 @@ function readChecked(storm, parts, job, reply) {
       problems.push(...quoteProblems(`${gap.id} answered_by`, item.answered_by, document));
       if (!filled(item.answer)) problems.push(`${gap.id}: answer says what then happens`);
     } else if (item.verdict !== 'open') problems.push(`${gap.id}: verdict must be answered or open`);
-    else for (const other of list(item.against)) {
+    else {
+      // An open verdict needs its evidence too: a bare "open" let points through that a rule answers.
+      problems.push(...quoteProblems(`${gap.id} nearest`, item.nearest ? [item.nearest] : [], document));
+      if (list(item.both).length !== 2 || !item.both.every(filled) || oneLine(item.both[0]) === oneLine(item.both[1])) problems.push(`${gap.id}: both names two different results that fit the present rules; when there is only one, the verdict is answered`);
+    }
+    for (const other of item.verdict === 'open' ? list(item.against) : []) {
       if (!gap.options.some((option) => option.id === other?.option)) problems.push(`${gap.id} against: option must be one of ${gap.options.map((option) => option.id).join(', ')}`);
       else problems.push(...quoteProblems(`${gap.id} against ${other.option}`, other.rules, document));
     }
@@ -223,7 +228,8 @@ function readChecked(storm, parts, job, reply) {
   if (problems.length) return problems;
   for (const gap of owed) {
     const item = given.get(gap.id);
-    gap.checked = true;
+    for (const option of gap.options) delete option.against;
+    if (item.verdict === 'open') gap.nearest = { ...quotes([item.nearest])[0], both: item.both.map(oneLine) };
     if (item.verdict === 'answered') gap.answered = { text: oneLine(item.answer), by: quotes(item.answered_by) };
     for (const other of item.verdict === 'open' ? list(item.against) : []) {
       gap.options.find((option) => option.id === other.option).against = quotes(other.rules);
@@ -326,6 +332,12 @@ export function stormQuestions(storm, parts, executionId, documentPath) {
 export function recordStormAnswers(storm, parts, input) {
   const problems = [];
   for (const item of list(input?.decisions)) {
+    // The user wants something else than what the present rules say: the point becomes a decision that the requirements take up.
+    const told = list(storm.answered).find((other) => other.id === item?.gap);
+    if (told && filled(item?.rule) && filled(item?.source)) {
+      storm.gaps.push({ id: told.id, biz: told.biz, case: told.case, problem: told.text, kind: 'missing', refs: [...new Set(told.by.map((by) => by.rule))], raised_by: [], options: [], positions: {}, decision: null });
+      storm.answered = storm.answered.filter((other) => other !== told);
+    }
     const gap = storm.gaps.find((other) => other.id === item?.gap), option = gap?.options.find((other) => other.id === item?.option);
     if (!gap) { problems.push(`${item?.gap} is no open point`); continue; }
     if (!option && !filled(item?.rule)) { problems.push(`${gap.id}: name an option (${gap.options.map((other) => other.id).join(', ')}) or write the user's own answer as "rule"`); continue; }
@@ -364,10 +376,10 @@ export function stormDocument(storm, parts) {
     out.push('## 정해야 할 빈틈', '');
     for (const gap of open) {
       const agreed = agreedOption(gap);
-      out.push(`### ${gap.id} ${gap.case} (${[gap.biz, ...list(gap.also).map((item) => item.biz)].join(', ')})`, '', `- 문제: ${gap.problem}`, `- ${opinions(gap).length ? agreed ? `의견 일치: ${agreed.rule}` : '의견이 갈림' : '토의 전'}`, ...gap.options.flatMap((option) => [`- ${option.id} ${option.label}: ${option.rule}`, ...againstLines(option).map((line) => `  - ${line}`)]), ...opinions(gap).map((item) => `  - ${opinionLine(item)} [${item[1].option}]`), '');
+      out.push(`### ${gap.id} ${gap.case} (${[gap.biz, ...list(gap.also).map((item) => item.biz)].join(', ')})`, '', `- 문제: ${gap.problem}`, ...(gap.nearest ? [`- 가장 가까운 규칙: ${gap.nearest.rule} "${gap.nearest.quote}" — 지금 규칙으로는 둘 다 가능: ${gap.nearest.both.join(' / ')}`] : []), `- ${opinions(gap).length ? agreed ? `의견 일치: ${agreed.rule}` : '의견이 갈림' : '토의 전'}`, ...gap.options.flatMap((option) => [`- ${option.id} ${option.label}: ${option.rule}`, ...againstLines(option).map((line) => `  - ${line}`)]), ...opinions(gap).map((item) => `  - ${opinionLine(item)} [${item[1].option}]`), '');
     }
   }
-  if (!storm.confirmed_by && list(storm.answered).length) out.push('## 요구사항에 이미 답이 있어 묻지 않는 점', '', ...storm.answered.map((gap) => `- ${gap.id} (${gap.biz}) ${gap.case} → ${gap.text} (${gap.by.map((item) => `${item.rule} "${item.quote}"`).join(', ')})`), '');
+  if (!storm.confirmed_by && list(storm.answered).length) out.push('## 요구사항에 이미 답이 있어 묻지 않는 점', '', '지금 규칙대로 하면 화살표 뒤처럼 된다. 다르게 하고 싶은 것은 번호로 말하면 바꾼다.', '', ...storm.answered.map((gap) => `- ${gap.id} (${gap.biz}) ${gap.case} → ${gap.text} (${gap.by.map((item) => `${item.rule} "${item.quote}"`).join(', ')})`), '');
   for (const part of parts) {
     const entry = storm.activities[part.id];
     if (!entry) continue;

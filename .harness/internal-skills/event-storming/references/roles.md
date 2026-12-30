@@ -46,11 +46,13 @@ The activity's rules changed, or the user asked for `changes`. `present` is the 
 `gaps` are points somebody took for open. Compare each with the whole of `requirements`, other activities and the common sections included. Judge every point by itself; raise no new one.
 
 - `answered`: the rules already tell what happens in this `case`, also when a wider rule covers it. "Only A does it" answers whether others may; "X → stop" answers what comes after X; what is left out on purpose is an answer too. `answered_by`: the rules with the words that say it. `answer`: what then happens, in one short sentence.
-- `open`: nothing tells it, two rules tell different things, or the rule can be read in two ways that lead to different results. For each option that would make a present rule untrue, or bring in what the rules leave out on purpose, name it in `against` with those rules; otherwise `[]`. With two contradicting rules, name for each option the rule it gives up.
+- Work point by point: find the rules that come nearest to the `case` (failure cases, "who" lines and what is left out included) and apply them to it as they stand. `answered` when they lead to one result, even if another result would be better.
+- Rules that list conditions, steps or people list them all. A further condition, function, limit or exception they do not mention does not exist; to wish for one opens nothing.
+- `open`: the rules as they stand allow two different results, contradict each other, or can be read in two ways. `nearest` is the nearest rule, `both` the two results that each fit every present rule (with a contradiction: each fits one of the two). A result that needs a function or condition nobody wrote down does not fit. When you cannot name two, the point is `answered`. For each option that would make a present rule untrue, or bring in what the rules leave out on purpose (another way in where the rules name one, the effect of a function they exclude), name it in `against` with those rules; otherwise `[]`. With two contradicting rules, name for each option the rule it gives up.
 - `rule` is an id of the requirements and `quote` one line of it, copied word for word.
 
 ```json
-{"job": "check-gaps", "checked": [{"gap": "Q-01", "verdict": "answered", "answered_by": [{"rule": "EX-01", "quote": ""}], "answer": ""}, {"gap": "Q-02", "verdict": "open", "against": [{"option": "O1", "rules": [{"rule": "INV-01", "quote": ""}]}]}]}
+{"job": "check-gaps", "checked": [{"gap": "Q-01", "verdict": "answered", "answered_by": [{"rule": "EX-01", "quote": ""}], "answer": ""}, {"gap": "Q-02", "verdict": "open", "nearest": {"rule": "INV-01", "quote": ""}, "both": ["", ""], "against": [{"option": "O1", "rules": [{"rule": "INV-01", "quote": ""}]}]}]}
 ```
 
 ## `discuss`

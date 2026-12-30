@@ -24,7 +24,7 @@ const picture = (n, more = {}) => ({
 const answer = ({ input }, pick = {}) => JSON.stringify(input.task === 'find' ? { job: input.job, found: Object.fromEntries(input.activities.map(({ id }) => [id, { events: [{ event: '끝남', command: '등록한다', actor: '플레이어', refs: [`INV-${id.slice(4)}`] }], policies: [], open: [] }])) }
   : input.task === 'merge' ? { job: input.job, ...picture(Number(input.activity.id.slice(4)), pick.merge) }
     : input.task === 'update' ? { job: input.job, ...picture(Number(input.activity.id.slice(4)), { events: input.present.events.map((item) => ({ ...item, key: item.id, event: `${item.event} 고침` })), commands: [...input.present.commands.map((item) => ({ ...item, key: item.id })), { key: 'new-1', command: '삭제한다', actors: ['플레이어'], rejected: [], refs: input.present.commands[0].refs }], policies: input.present.policies.map((item) => ({ ...item, key: item.id })), flows: input.present.flows, gaps: [] }) }
-      : input.task === 'check' ? { job: input.job, checked: input.gaps.map((gap) => pick.check?.(gap) ?? { gap: gap.id, verdict: 'open', against: [] }) }
+      : input.task === 'check' ? { job: input.job, checked: input.gaps.map((gap) => pick.check?.(gap) ?? { gap: gap.id, verdict: 'open', nearest: { rule: `INV-${gap.biz.slice(4)}`, quote: '등록하면 준비' }, both: ['남음', '사라짐'], against: [] }) }
       : { job: input.job, positions: input.gaps.map((gap) => ({ gap: gap.id, stance: 'agree', option: pick.option?.(input, gap) ?? 'O1', reason: '근거' })), same: pick.same ?? [] });
 const drive = (storm, parts, until, pick) => {
   for (let step = stormStep(storm, parts), count = 0; !until.includes(step); step = stormStep(storm, parts)) {
@@ -75,11 +75,15 @@ test('a point the requirements answer is not asked, and an option that changes a
   assert.doesNotMatch(job.input.requirements, /비밀 문구/);
   const reply = (checked) => recordStormReply(storm, parts, job, JSON.stringify({ job: job.name, checked })).join('\n');
   assert.match(reply([{ gap: 'Q-01', verdict: 'answered', answered_by: [{ rule: 'INV-01', quote: '없는 말' }], answer: '준비' }]), /not in the requirements word for word[\s\S]*no verdict on Q-02/);
+  assert.match(reply(['Q-01', 'Q-02'].map((gap) => ({ gap, verdict: 'open', against: [] }))), /Q-01 nearest names no rule[\s\S]*Q-02: both names two/);
   assert.equal(stormStep(storm, parts), 'check');
-  const check = (gap) => (gap.id === 'Q-01' ? { gap: 'Q-01', verdict: 'answered', answered_by: [{ rule: 'INV-01', quote: '- 등록하면 준비' }], answer: '준비한다' } : { gap: gap.id, verdict: 'open', against: [{ option: 'O1', rules: [{ rule: 'INV-02', quote: '등록하면 준비' }] }] });
+  const check = (gap) => (gap.id === 'Q-01' ? { gap: 'Q-01', verdict: 'answered', answered_by: [{ rule: 'INV-01', quote: '- 등록하면 준비' }], answer: '준비한다' } : { gap: gap.id, verdict: 'open', nearest: { rule: 'INV-02', quote: '등록하면 준비' }, both: ['남음', '사라짐'], against: [{ option: 'O1', rules: [{ rule: 'INV-02', quote: '등록하면 준비' }] }] });
   drive(storm, parts, ['ask'], { check });
   assert.deepEqual(storm.gaps.map((gap) => gap.id), ['Q-02']);
   assert.match(stormDocument(storm, parts), /이미 답이 있어 묻지 않는 점[\s\S]*Q-01 \(BIZ-01\)[\s\S]*INV-01 "등록하면 준비"/);
+  const other = structuredClone(storm);
+  recordStormAnswers(other, parts, { decisions: [{ gap: 'Q-01', rule: '준비하지 않는다', source: 'r:1' }, { gap: 'Q-02', option: 'O1', source: 'r:1' }] });
+  assert.match(requirementsGap(other), /BIZ-01 \(INV-01\): .* → 준비하지 않는다 \[사용자 답변 r:1\]/);
   storm.gaps.push({ ...structuredClone(storm.gaps[0]), id: 'Q-03', options: [option('O1'), option('O2')] }, { ...structuredClone(storm.gaps[0]), id: 'Q-04', options: [option('O1'), option('O2')] });
   const questions = stormQuestions(storm, parts, 'r', 'd');
   assert.equal(questions.length, 2);
