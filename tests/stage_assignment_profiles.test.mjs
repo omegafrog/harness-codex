@@ -15,6 +15,7 @@ import { CODEX_ASSIGNMENT_BUDGET_CHARS, buildAssignment, inlineSchema, writeAssi
 import { writeOutputSchema } from '../.harness/src/workflow/output-schema.mjs';
 import { spawnInstruction } from '../.harness/src/workflow/stage-cli.mjs';
 import { consumerWorkflow, sourceRoot } from './support/consumer-workflow.mjs';
+import { quietDiscussion } from './support/discussion.mjs';
 
 const read = (path) => readFile(join(sourceRoot, path), 'utf8');
 const scratch = async (t) => { const dir = await mkdtemp(join(tmpdir(), 'harness-assign-')); t.after(() => rm(dir, { recursive: true, force: true })); return dir; };
@@ -190,6 +191,16 @@ test('a Codex start writes one 0600 assignment file with the Claude worker conte
   assert.equal(shared(claude), shared(text));
   const refPaths = (value) => [...value.matchAll(/<reference path="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(refPaths(claude), refPaths(text), 'both providers list the same references');
+  // A recorded discussion is handed over with where it stands and the answers it lacks; without one nothing is said.
+  assert.doesNotMatch(claude, /<discussion_record>/);
+  const planSetId = full.input_path.split('/').at(-4), records = join(workspace, '.io/runtime/stakeholders', planSetId), earlier = join(workspace, '.io/runtime/executions/discover-run-000-ggg');
+  await mkdir(records, { recursive: true }); await mkdir(earlier, { recursive: true });
+  await writeFile(join(records, 'discussion.json'), JSON.stringify({ ...quietDiscussion(), issues: [{ issue_id: 'ISS-01', name: '환불 기간', options: [], decision: { option_id: 'O1', source: 'e:1' } }] }));
+  await writeFile(join(earlier, 'result.json'), JSON.stringify({ questions: [{ question_id: 'discover-run-000-ggg:1', title: 'ISS-01 기간이 지나면?' }] }));
+  await writeFile(join(earlier, 'answers.json'), JSON.stringify([{ question_id: 'discover-run-000-ggg:1', answer: '거절한다' }]));
+  const taken = buildAssignment(workspace, { ...full, answers_path: join(earlier, 'answers.json') }, { provider: 'claude-code' });
+  assert.match(taken, /- ISS-01 환불 기간: decided/);
+  assert.match(taken, /discover-run-000-ggg:1 \(asked: ISS-01 기간이 지나면\?\): 거절한다/);
   // The launch repeats none of the assignment's paths.
   assert.equal(launched.guide, undefined);
   assert.doesNotMatch(spawnInstruction({ agent_profile: 'workflow_stage', binding: { provider: 'codex' } }), /assignment_path/);

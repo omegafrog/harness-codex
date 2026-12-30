@@ -6,9 +6,10 @@ import { RERUN_FEEDBACK } from './answer-text.mjs';
 // runtime/executions/<id>/assignment.md, which `start` writes. The paths stay for links and for the parts left out.
 import { constants, readFileSync } from 'node:fs';
 import { mkdir, open } from 'node:fs/promises';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { cliContext } from './cli-context.mjs';
+import { LEDGER_VERSION, intentConfirmed, openRounds } from '../stakeholders/discussion.mjs';
 import { stripSkillDeclaration } from './skill-declaration.mjs';
 import { headingRanges, idLocations, locationsText } from './id-locations.mjs';
 import { STAGE_REFERENCES, checklistBlock, referenceBlocks } from './stage-references.mjs';
@@ -68,6 +69,26 @@ function discoverInput(input) {
   delete workspace.source;
   if (workspace.document_index) workspace.document_index = Object.fromEntries(Object.entries(workspace.document_index).filter(([path]) => DISCOVER_DOCUMENT.test(path)));
   if (workspace.documents) workspace.documents = Object.fromEntries(['existing', 'absent'].map((key) => [key, (workspace.documents[key] ?? []).filter((path) => DISCOVER_DOCUMENT.test(path))]));
+}
+
+// Where the recorded discussion stands and what comes next, so a worker that takes it over neither guesses nor starts it again.
+function discussionBlock(input, launched, session) {
+  const read = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
+  // The input is kept at <plan set>/<stage>/<execution>/input.json.
+  const ledger = session ? read(join(session, 'runtime/stakeholders', basename(resolve(launched.input_path, '../../..')), 'discussion.json')) : null;
+  if (!ledger || ledger.version !== LEDGER_VERSION) return null;
+  const recorded = JSON.stringify([ledger.intent, ledger.confirmed ?? null, ledger.issues, ledger.checks]);
+  const answers = (launched.answers_path && read(launched.answers_path) || []).filter((item) => !recorded.includes(item.question_id));
+  const asked = (id) => { const result = read(join(session, 'runtime/executions', String(id).split(':')[0], 'result.json')); return (result?.questions ?? result?.result?.questions ?? []).find((question) => question.question_id === id)?.title; };
+  const confirmed = intentConfirmed(ledger), missing = openRounds(ledger), open = ledger.issues.filter((issue) => !issue.decision);
+  const next = !confirmed ? 'the user has not confirmed the intent: record an answer to it with `confirm`, or ask for the confirmation (section 0)'
+    : missing.length || !ledger.issues.length ? 'the rounds are not finished: run `plan` and go on from there (sections 1 to 3)'
+      : open.length ? `${open.map((issue) => issue.issue_id).join(', ')} wait for the user: record the answers with \`decide\`, or ask (section 4)`
+        : 'every issue is decided: record an answer listed below (one that details a decision has `"adds": true`), then the intent check (section 5) and `write`';
+  return ['<discussion_record>', 'A discussion of this idea is recorded. Take it over: do not read the attachment or the documents again and do not run `start`.',
+    ...ledger.issues.map((issue) => `- ${issue.issue_id} ${issue.name}: ${issue.decision ? 'decided' : 'open'}`),
+    ...(answers.length ? ['Answers of the user not recorded yet:', ...answers.map((item) => `- ${item.question_id}${asked(item.question_id) ? ` (asked: ${asked(item.question_id)})` : ''}: ${item.answer}`)] : []),
+    `Next: ${input.context?.user_revision === true ? 'the user started this run with an instruction (feedback_path): carry it out. Without it, ' : ''}${next}.`, '</discussion_record>'];
 }
 
 export const ASSIGNMENT_FILE = 'assignment.md';
@@ -274,6 +295,7 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
   if (focus) references = [];
   const referenceIndex = focus ? referenceIndexBlocks(root, launched.stage_id, focus.ids) : [];
   const revisionBlock = userRevisionBlock(request, input.skill);
+  const discussion = launched.stage_id === 'discover' ? discussionBlock(input, launched, sessionBase) : null;
   const indexBlock = documentIndexBlock(root, input, launched, codex ? CODEX_INDEX_LINE_LIMIT : INDEX_LINE_LIMIT);
   const lines = [
     `Run the Harness stage \`${launched.stage_id}\`.`,
@@ -297,6 +319,7 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
     ...(researchLine ? [researchLine] : []),
     ...(revisionBlock ? ['', revisionBlock] : []),
     ...(focus ? ['', ...focus.lines] : []),
+    ...(discussion ? ['', ...discussion] : []),
     ...(indexBlock ? ['', ...indexBlock] : []),
     '',
     'The guide, input and schema are included below in full except where the schema says otherwise: do not read those files again.' + (codex ? ' A block marked not-inlined is not in this file: read its file when you need it. Read this file whole with a single `cat`. If the tool truncates the output, read the missing portions in line ranges until the entire assignment is available; one line (the input JSON) can be longer than the output limit, so read such a line by byte ranges (`tail -c +<start> <file> | head -c 8000`, advancing `<start>` by 8000) until its end; truncation alone is not INPUT_MISSING or ENVIRONMENT_UNAVAILABLE. A `truncated output` warning means only that one command was cut, not that your context is full: read a large document by its headings (`grep -n "^#"`) and line ranges (`sed -n`); its size is never a reason to return blocked, INPUT_MISSING or DEPENDENCY_INCOMPLETE.' : '') + (references.length ? ' The `<reference>` blocks below hold the references this stage always needs (only the sections it uses where a file is long): references included below must not be read again' + (codex ? ', except a `not-inlined` reference, which you read by its path when the GUIDE step that needs it begins.' : '.') : '') + (referenceIndex.length ? " The `<reference_index>` blocks below list line ranges of this stage's references: open only the sections for the items you are changing (`sed -n 'FROM,TOp' <path>`)" + (codex ? '' : ' or Read with offset/limit') + ', never a whole reference file.' : '') + ' Relative links in the guide resolve from its directory. `context.workspace` in the input already holds the workspace check, the document paths and the source overview.' + (focus ? ' In your first turn read only what the `<focus>` block calls for, in parallel.' : READ_BY_STEP_STAGES.has(launched.stage_id) ? ' Open a document or a reference only at the GUIDE step that names it, not up front.' : ' In your first turn read every document and guide reference you need in parallel, by these paths.') + ' Documents listed in `context.workspace.document_index` are large: read their index file, then only the sections you need with line ranges (Read offset/limit, or `sed -n`); never read such a document whole.' + (launched.document_draft_root ? ' Write completed documents under document_draft_root at their canonical relative paths.' : ''),

@@ -62,6 +62,14 @@ async function main() {
   const messages = async () => (await helpers()).filter((line) => line.event === 'SubagentStop' && typeof line.result === 'string');
   if (command === 'sources') return print(await listBaseline(resolve(flags.root ?? process.cwd())));
   if (command === 'start') {
+    // Checked before the input: what the roles said and the user decided is continued, and only a run the user started with a new instruction clears decisions.
+    const earlier = await readLedger(path);
+    if (Object.keys(earlier?.proposals ?? {}).length && flags.restart !== 'true') throw new Error('A discussion of this idea is recorded. Run plan and go on from the step it names; only a user who asks to discuss again restarts it (--restart true)');
+    if (flags.restart === 'true' && earlier?.issues?.some((issue) => issue.decision)) {
+      const root = resolve(flags.root ?? process.cwd());
+      const revision = flags['execution-id'] && JSON.parse(await readFile(join(root, (await findExecutionInput(root, flags['execution-id'])).path), 'utf8')).context?.user_revision === true;
+      if (!revision) throw new Error('The user already decided the issues of this discussion, and a restart would clear those decisions. Run plan and go on from the step it names. Only an execution the user started with an instruction to discuss again restarts it: pass its --execution-id');
+    }
     const input = await json(flags.input);
     if (input.intent?.confirmed_by) throw new Error('start takes no confirmed_by; record the user\'s answers with confirm');
     const { sources, materials } = await writeBaseline({ root: resolve(flags.root ?? process.cwd()), directory: dirname(path), specs: input.specs, attachments: input.attachments });
@@ -73,12 +81,6 @@ async function main() {
     const strange = rules.filter((rule) => !sources.rules.includes(rule));
     if (strange.length) throw new Error(`settled names rules that are not in the chosen documents: ${strange.join(', ')}`);
     input.sources = sources;
-    // A restart clears the user's decisions, so only a run the user started with a new instruction may do it: a retry or an answer never does.
-    if (flags.restart === 'true' && (await readLedger(path))?.issues?.some((issue) => issue.decision)) {
-      const root = resolve(flags.root ?? process.cwd());
-      const revision = flags['execution-id'] && JSON.parse(await readFile(join(root, (await findExecutionInput(root, flags['execution-id'])).path), 'utf8')).context?.user_revision === true;
-      if (!revision) throw new Error('The user already decided the issues of this discussion, and a restart would clear those decisions. Run plan and go on from the step it names. Only an execution the user started with an instruction to discuss again restarts it: pass its --execution-id');
-    }
     return print(await change((before) => { const ledger = startDiscussion(before, input, { restart: flags.restart === 'true' }); return { ledger, output: { confirmed: Boolean(ledger.intent.confirmed_by), ...(before?.issues?.some((issue) => issue.decision) && !ledger.issues.length ? { decided_before: before.issues.filter((issue) => issue.decision).map((issue) => ({ issue_id: issue.issue_id, name: issue.name, decision: decisionText(issue) })), next: 'the restart cleared these user decisions: carry each into the intent as a decided item' } : {}), ask: toConfirm(ledger), ...(!ledger.intent.confirmed_by && !toConfirm(ledger).length ? { ask_nothing: 'The user confirmed every item before. Run confirm with {"source": "earlier", "changes": [], "handled": [...]}, then round 1' } : {}) } }; }));
   }
   if (command === 'confirm') { const input = await json(flags.input); if (input.source === 'feedback') input.source = `${flags['execution-id']}:feedback`; const sources = await userSources(); return print(await change(async (before) => ({ ledger: confirmIntent(before, input, { restart: flags.restart === 'true', inputs: await userWords(), sources }), output: { confirmed: true, next: 'write --document, then input --round 1' } }))); }
