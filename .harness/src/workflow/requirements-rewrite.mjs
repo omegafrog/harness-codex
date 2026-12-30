@@ -1,5 +1,6 @@
-// A document of the former layout is rewritten whole, and rules that say the same are merged. Nothing may get lost on the way: every id
-// that is gone names the entry that now carries it, and the reviewer gets each former rule beside the ids that hold it now.
+// A document of the former layout is not edited: a new one is written from the discussion result. What the user decided before is handed
+// over as a list, so that it is neither asked again nor lost: every decided id that is gone names the entry that now carries it, and the
+// reviewer gets each beside the ids that hold it now. What only an agent settled stays behind.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { sessionOutputPath } from './session-output.mjs';
 import { requirementItems } from './requirements-id-diff.mjs';
@@ -18,27 +19,54 @@ const rules = (text) => Object.fromEntries(Object.entries(requirementItems(text)
 // The sentence alone: no id, no list of cited ids in brackets, no source.
 const sentence = (text) => text.replace(LEADING, '').replace(/^\[[^\]]*\]\s*/, '').replace(/\s*[—–]\s*출처:.*$/gm, '').replace(/\s+/g, ' ').trim();
 const targets = (value) => (typeof value === 'string' ? [value] : Array.isArray(value) ? value : []);
-const reasonOf = (value) => (value && !Array.isArray(value) && typeof value === 'object' && typeof value.removed === 'string' ? value.removed.trim() : '');
 
 // What became of each former rule: { rows: [{ id, before, now }], lost: [{ id, why }], figures: [{ id, missing, now }] }.
-// `decided(id)` says whether the user decided the rule; such a rule is carried on, never dropped with a reason.
-export function rewriteReport({ before, after, map = {}, decided = () => false }) {
+// Only rules of the user are followed (`decided(id)`); completion conditions are written anew.
+export function rewriteReport({ before, after, map = {}, decided = () => true }) {
   const former = rules(before), current = rules(after), report = { rows: [], lost: [], figures: [] };
   for (const [id, text] of Object.entries(former)) {
+    if (id.startsWith('AC-') || !decided(id)) continue;
     const now = current[id] === undefined ? targets(map[id]).filter((target) => current[target] !== undefined) : [id, ...targets(map[id]).filter((target) => current[target] !== undefined && target !== id)];
     if (!now.length) {
-      const reason = reasonOf(map[id]);
-      if (!reason || decided(id)) report.lost.push({ id, why: reason ? 'was decided by the user and cannot be dropped with a reason' : map[id] === undefined ? 'is gone and the map does not say where its content is' : 'points at no entry of the new document' });
+      report.lost.push({ id, why: map[id] === undefined ? 'is gone and the map does not say where its content is' : 'points at no entry of the new document' });
       continue;
     }
-    // Completion conditions only check rules, so their wording is not compared.
-    if (id.startsWith('AC-')) continue;
     const carried = now.map((target) => current[target]).join(' ');
     const missing = [...new Set(sentence(text).match(FIGURE) ?? [])].filter((figure) => !carried.includes(figure));
     if (missing.length) report.figures.push({ id, missing, now });
     report.rows.push({ id, before: sentence(text), now });
   }
   return report;
+}
+
+// ---- what is handed over ----------------------------------------------------------------------------------------------------------
+export const formerDecisionsPath = (root, executionId) => sessionOutputPath(root, `runtime/executions/${executionId}/former-decisions.md`, { create: false });
+// The user's words of the former document: the request, the decided rules by activity, and the exclusions and additions they answered.
+export function formerRequest(text) {
+  const lines = String(text).split('\n'), at = lines.findIndex((line) => /요청 원문/.test(line)), out = [];
+  for (const line of at < 0 ? [] : lines.slice(at + 1)) {
+    const quote = /^[ \t]*>[ \t]?(.*)$/.exec(line);
+    if (quote) out.push(quote[1]); else if (out.length && line.trim()) break;
+  }
+  return out.join('\n').trim();
+}
+export function formerDecisions(text, decided) {
+  const items = requirementItems(text), out = ['# 사용자가 이미 정한 것', '', '새 문서에 뜻을 그대로 담는다. 문장과 묶음은 새로 쓴다. 토의 결과와 다르면 토의 결과를 따른다.'];
+  let title = null, common = null, activity = false;
+  for (const line of String(text).split('\n')) {
+    const heading = /^(#{1,6})[ \t]+(.*)$/.exec(line);
+    if (heading) {
+      activity = /^BIZ-\d+/.test(heading[2]) || activity && heading[1].length > 3;
+      common = /^6\.[127]\b/.test(heading[2]) ? heading[2] : null;
+      title = activity || common ? heading[2] : null;
+      continue;
+    }
+    const id = activity ? /^\s*-\s+((?:INV|EX)-\d+)\b/.exec(line)?.[1] : null;
+    if (!(id ? decided(id) : common && line.trim())) continue;
+    if (title) { out.push('', `## ${title}`, ''); title = null; }
+    out.push(id ? `- ${id} ${sentence(items[id])}` : line);
+  }
+  return `${out.join('\n')}\n`;
 }
 
 // ---- entries that may say the same ----------------------------------------------------------------------------------------------

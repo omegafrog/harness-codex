@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isFormerLayout, overlaps, rewriteReport, wordy } from '../.harness/src/workflow/requirements-rewrite.mjs';
+import { formerDecisions, formerRequest, isFormerLayout, overlaps, rewriteReport, wordy } from '../.harness/src/workflow/requirements-rewrite.mjs';
 import { layoutProblems, withoutRuleLinks, withRuleLinks } from '../.harness/src/workflow/requirements-layout.mjs';
+import { checkRequirementsDocument } from '../.harness/src/workflow/requirements-document-gate.mjs';
 import { requirementsSkeleton } from '../.harness/src/workflow/strategic-map.mjs';
 
 const FORMER = `# 요구사항 명세
@@ -24,9 +25,9 @@ const NOW = `# 요구사항 명세
 
 ## 목표
 
-| 목표 | 달성 기준 | 재는 규칙 | 근거 |
-|---|---|---|---|
-| 정산 오류 감소 | 오류율 1% 미만 | INV-01 | INT-01 |
+| 목표 | 달성 기준 | 계산 방법 |
+|---|---|---|
+| 정산 오류 감소 | 오류율 1% 미만 | INV-01 |
 
 ## 업무 목록
 
@@ -65,24 +66,26 @@ const NOW = `# 요구사항 명세
 > INV-01은 그대로
 `;
 
-test('a rewrite accounts for every former rule, and names figures that did not arrive', () => {
+test('a new document accounts for every decision of the user, and names figures that did not arrive', () => {
   assert.ok(isFormerLayout(FORMER));
   assert.ok(!isFormerLayout(NOW));
-  const open = rewriteReport({ before: FORMER, after: NOW });
-  assert.deepEqual(open.lost.map(({ id }) => id).sort(), ['AC-02', 'EX-02', 'INV-02']);
-  const map = { 'INV-02': ['INV-01'], 'AC-02': 'AC-01', 'EX-02': ['EX-01'] };
+  assert.deepEqual(rewriteReport({ before: FORMER, after: NOW }).lost.map(({ id }) => id).sort(), ['EX-02', 'INV-02'], 'completion conditions are written anew');
+  assert.deepEqual(rewriteReport({ before: FORMER, after: NOW, decided: (id) => id !== 'EX-02' }).lost.map(({ id }) => id), ['INV-02'], 'what an agent settled may stay behind');
+  const map = { 'INV-02': ['INV-01'], 'EX-02': 'EX-01' };
   const done = rewriteReport({ before: FORMER, after: NOW, map });
   assert.deepEqual(done.lost, []);
   assert.deepEqual(done.figures, [{ id: 'EX-01', missing: ['3'], now: ['EX-01'] }]);
   assert.deepEqual(done.rows.find(({ id }) => id === 'INV-02'), { id: 'INV-02', before: '취소된 거래는 합계에 넣지 않는다', now: ['INV-01'] });
-  assert.ok(!done.rows.some(({ id }) => id.startsWith('AC-')));
   assert.deepEqual(rewriteReport({ before: FORMER, after: NOW, map: { ...map, 'INV-02': ['INV-77'] } }).lost.map(({ id }) => id), ['INV-02'], 'a target that does not exist');
 });
 
-test('a rule may be dropped with a reason only when the user did not decide it', () => {
-  const map = { 'INV-02': { removed: '구현 방법이라 요구가 아님' }, 'AC-02': ['AC-01'], 'EX-02': ['EX-01'] };
-  assert.deepEqual(rewriteReport({ before: FORMER, after: NOW, map }).lost, []);
-  assert.deepEqual(rewriteReport({ before: FORMER, after: NOW, map, decided: (id) => id === 'INV-02' }).lost.map(({ id }) => id), ['INV-02']);
+test('the worker gets the decisions and the request of the former document, not the document', () => {
+  const text = FORMER.replace('## 2. 업무', '- 요청 원문:\n\n  > 정산을 고쳐줘\n  > 둘째 줄\n\n- 참여한 stakeholder: REQUESTER\n\n## 2. 업무') + '\n## 6. 공통\n\n### 6.1 범위·비목표\n\n| NG-01 | 제외 | 환율 |\n\n### 6.4 E2E 시나리오\n\nE2E-01\n';
+  assert.equal(formerRequest(text), '정산을 고쳐줘\n둘째 줄');
+  const list = formerDecisions(text, (id) => id !== 'INV-02');
+  assert.match(list, /## BIZ-01 정산 마감 \(SD-01\)\n\n- EX-01 원장을 읽지 못하면 마감하지 않고 담당자에게 3회까지 다시 알린다\n- EX-02 /);
+  assert.match(list, /## 6\.1 범위·비목표\n\n\| NG-01 \| 제외 \| 환율 \|/);
+  assert.doesNotMatch(list, /INV-02|AC-0|E2E|BIZ-01[^\n]*\n\n\n/);
 });
 
 test('entries that look alike are hinted at', () => {
@@ -95,7 +98,7 @@ test('entries that look alike are hinted at', () => {
 
 test('goals, the list of activities and the common sections lead to the rules by name', () => {
   const linked = withRuleLinks(NOW);
-  assert.match(linked, /\| 정산 오류 감소 \| 오류율 1% 미만 \| \[INV-01 취소 거래 제외\]\(#inv-01-취소-거래-제외\) \| INT-01 \|/);
+  assert.match(linked, /\| 정산 오류 감소 \| 오류율 1% 미만 \| \[INV-01 취소 거래 제외\]\(#inv-01-취소-거래-제외\) \|/);
   assert.match(linked, /## 업무 목록\n\n- \[BIZ-01 정산 마감\]\(#biz-01-정산-마감-sd-01\)\n\n## 2\. 업무/);
   assert.match(linked, /합계 확인 \(\[AC-01 합계 표시\]/);
   assert.match(linked, /> INV-01은 그대로/);
@@ -107,4 +110,13 @@ test('goals, the list of activities and the common sections lead to the rules by
 test('a new document starts with the goals and ends with the request', () => {
   const text = requirementsSkeleton('set', '정산을 고쳐줘\n둘째 줄');
   assert.ok(['## 목표', '## 업무 목록', '## 2. 업무', '## 요청 원문', '> 정산을 고쳐줘\n> 둘째 줄'].map((part) => text.indexOf(part)).every((at, index, all) => at > (all[index - 1] ?? 0)));
+});
+
+test('a confirmed goal stands on top with its figure, and its rule names it as the source', () => {
+  const analysis = '## 사용자 의도\n\n| INT | 구분 | 내용 | 근거 |\n|---|---|---|---|\n| INT-01 | 목표 | 정산 오류를 줄인다. (확인: 오류율 1%) | 사용자 답변 |\n| INT-02 | 꼭 지킬 것 | 취소 거래 제외 | 사용자 답변 |\n';
+  const goals = (text) => checkRequirementsDocument({ requirements: text, stage: 'requirements', complete: true, analysis }).errors.filter(({ code }) => code === 'GOAL_NOT_REFLECTED').map(({ id }) => id);
+  const cited = `${NOW}\n## 7. 출처 기록\n\n| ID | 출처 | 참조 |\n|---|---|---|\n| INV-01 | 사용자 결정 | INT-01 |\n`;
+  assert.deepEqual(goals(cited), []);
+  assert.deepEqual(goals(NOW), ['INT-01']);
+  assert.deepEqual(goals(cited.replace('오류율 1% 미만', '오류율을 낮춤')), ['INT-01']);
 });

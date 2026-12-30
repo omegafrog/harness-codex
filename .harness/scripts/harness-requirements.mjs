@@ -13,7 +13,7 @@ import { migrateRequirementsJson, renderRequirementsMarkdown, requirementsJsonPa
 import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { joinRequirements, REQUIREMENTS_REVIEW_DOCUMENT, requirementsReviewPath } from '../src/workflow/requirements-review.mjs';
-import { overlaps, rewriteMapPath, wordy } from '../src/workflow/requirements-rewrite.mjs';
+import { formerDecisions, formerDecisionsPath, formerRequest, isFormerLayout, overlaps, rewriteMapPath, wordy } from '../src/workflow/requirements-rewrite.mjs';
 import { requirementsSkeleton } from '../src/workflow/strategic-map.mjs';
 import * as documentGate from '../src/workflow/requirements-document-gate.mjs';
 import { evaluateStakeholderAnalysisGate } from '../src/workflow/stakeholder-analysis-gate.mjs';
@@ -26,7 +26,7 @@ import { documentDraftRoot } from '../src/workflow/stage-documents.mjs';
 import { cliContext } from '../src/workflow/cli-context.mjs';
 import { sectionErrors } from './harness-check.mjs';
 
-const { gapReviewScope, gapReviewDefaults, gapReviewRows, gapReviewCovered, requirementsRewrite } = documentGate;
+const { gapReviewScope, gapReviewDefaults, gapReviewRows, gapReviewCovered, requirementsRewrite, decidedByUser } = documentGate;
 
 const [command, ...rest] = process.argv.slice(2);
 const option = (name) => { const index = rest.indexOf(`--${name}`); return index >= 0 ? rest[index + 1] : undefined; };
@@ -62,7 +62,11 @@ function createDraft(root, input, executionId) {
   // A resumed execution continues from the prior draft, never from the older canonical file.
   const sources = [input.context?.previous_document_draft_root, root].filter(Boolean);
   const created = [];
-  for (const path of [markdown, json, requirementsReviewPath(planSetId)]) {
+  // A document of the former layout is no draft: the new one starts empty, with what the user decided beside it.
+  const latest = sources.map((base) => join(base, markdown)).find((file) => existsSync(file));
+  const former = latest && isFormerLayout(readFileSync(latest, 'utf8')) ? joinRequirements(readFileSync(latest, 'utf8'), existsSync(join(dirname(latest), REQUIREMENTS_REVIEW_DOCUMENT)) ? readFileSync(join(dirname(latest), REQUIREMENTS_REVIEW_DOCUMENT), 'utf8') : null) : null;
+  if (former !== null) writeFileSync(formerDecisionsPath(root, executionId), formerDecisions(former, decidedByUser(former)));
+  for (const path of former === null ? [markdown, json, requirementsReviewPath(planSetId)] : []) {
     const target = join(draftRoot, path);
     const source = sources.map((base) => join(base, path)).find((file) => existsSync(file));
     if (existsSync(target) || !source) continue;
@@ -76,11 +80,11 @@ function createDraft(root, input, executionId) {
   if (!existsSync(join(draftRoot, markdown))) {
     const target = join(draftRoot, markdown);
     mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, requirementsSkeleton(planSetId, input.scope));
+    writeFileSync(target, requirementsSkeleton(planSetId, (former !== null && formerRequest(former)) || input.scope));
     created.push(markdown);
   }
   if (migrateRequirementsJson(draftRoot, planSetId)) created.push(json);
-  return { planSetId, root: draftRoot, created, paths: { requirements_md: join(draftRoot, markdown), requirements_json: existsSync(join(draftRoot, json)) ? join(draftRoot, json) : null } };
+  return { planSetId, root: draftRoot, created, paths: { ...(former !== null ? { former_decisions: formerDecisionsPath(root, executionId), rewrite_map: rewriteMapPath(root, executionId) } : {}), requirements_md: join(draftRoot, markdown), requirements_json: existsSync(join(draftRoot, json)) ? join(draftRoot, json) : null } };
 }
 
 // The gates record accepted gap reviews and format notes; a check before submission must leave both as they were.

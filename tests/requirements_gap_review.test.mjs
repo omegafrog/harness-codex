@@ -493,7 +493,7 @@ test('draft and verify run through the native wrapper in one call each and never
   assert.equal(bind.status, 0, bind.stderr);
   const requirements = join(workspace, specPath('requirements.md'));
   await mkdir(join(requirements, '..'), { recursive: true });
-  await writeFile(requirements, doc(undefined, table65(rows('lookup'))));
+  await writeFile(requirements, inReaderLayout(doc(undefined, table65(rows('lookup')))));
   const wrapped = (...args) => run('harness-native-command.mjs', ['--root', workspace, '--execution-id', id, '--agent-id', agent, '--', process.execPath, '.harness/scripts/harness-requirements.mjs', ...args, '--execution-id', id]);
 
   const first = wrapped('draft');

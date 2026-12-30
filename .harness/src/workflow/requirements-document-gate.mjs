@@ -428,7 +428,8 @@ export function checkRequirementsDocument({ requirements, stage, complete = fals
   // A confirmed goal stands at the top of the document with the figure the user set.
   const goals = /^## 목표[ \t]*\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(requirements)?.[1] ?? '';
   if (isReaderLayout(requirements)) for (const { id, text } of complete && analysis !== null && !stakeholderAnalysisSkipped(analysis) ? confirmedGoals(analysis) : []) {
-    if (!new RegExp(`\\b${id}\\b`).test(goals)) errors.push({ code: 'GOAL_NOT_REFLECTED', id, message: `The user confirmed the goal ${id} (${text}) but \`## 목표\` does not hold it. Add its row with the figure as confirmed, citing ${id} and the rule that measures it.`, owner_stage: WORKTREE_STAGE.REQUIREMENTS });
+    const missing = [...new Set(text.match(/\d+(?:\.\d+)?%/g) ?? [])].filter((figure) => !goals.includes(figure));
+    if (!goals.trim() || missing.length || !new RegExp(`\\b${id}\\b`).test(requirements)) errors.push({ code: 'GOAL_NOT_REFLECTED', id, message: `The user confirmed the goal ${id} (${text}) but \`## 목표\` or the source of its rule does not hold it. Write its row with the figure as confirmed and the rule that measures it, and cite ${id} in the section 7 row of that rule.`, owner_stage: WORKTREE_STAGE.REQUIREMENTS });
   }
   if (complete && (stage === WORKTREE_STAGE.REQUIREMENTS || stage === WORKTREE_STAGE.BOUNDED_CONTEXT)) {
     for (const { context, cell } of readContextAllocation(requirements).errors) {
@@ -931,7 +932,7 @@ async function gapReviewEvidenceRun({ root, executionId, requirements, planSetId
   // What the user decided or confirmed in the discussion and the document says differently, or not at all.
   for (const item of Array.isArray(review.lost) ? review.lost : []) {
     const quote = plain(item?.quote);
-    if (quote && /^(?:INV|EX)-\d+$/.test(clean(item?.id)) && plain(requirements).includes(quote)) lostErrors.push(...error(`The ${GAP_REVIEWER} found that the rewrite lost part of ${clean(item.id)} in "${quote}": ${plain(item?.what)}. Put it back into that entry; do not ask the user.`));
+    if (quote && /^(?:INV|EX)-\d+$/.test(clean(item?.id)) && plain(requirements).includes(quote)) lostErrors.push(...error(`The ${GAP_REVIEWER} found that the new document lost part of ${clean(item.id)} in "${quote}": ${plain(item?.what)}. Put it back into that entry; do not ask the user.`));
     else if (quote ? plain(requirements).includes(quote) : !requirements.includes(clean(item?.id))) lostErrors.push(...error(`The ${GAP_REVIEWER} found that ${clean(item?.id)} of stakeholder-analysis.md is ${quote ? `not what "${quote}" says` : 'missing'}: ${plain(item?.what)}. Rewrite the requirements to the user's decision and cite ${clean(item?.id)}; do not ask the user again.`));
   }
   const lines = outsideFences(requirements);
@@ -1086,7 +1087,7 @@ function changedRules(before, after) {
 async function settledDecisionErrors({ root, executionId, planSetId, requirements }) {
   const committed = committedRequirements(root, planSetId);
   if (committed === null) return [];
-  // A rewrite words every rule anew: what must hold is that each one is still there, and the reviewer compares the meaning.
+  // A new document words every rule anew: what must hold is that each decision is still there, and the reviewer compares the meaning.
   if (isFormerLayout(committed) && isReaderLayout(requirements)) return requirementsRewrite({ root, executionId, planSetId, requirements }).lost.map(({ id, why }) => ({
     code: 'REWRITE_RULE_LOST', id, owner_stage: WORKTREE_STAGE.REQUIREMENTS,
     message: `${id} ${why}. Name the entries that carry its content in rewrite-map.json of this execution ({"${id}": ["INV-01"]}), or write the content into one.`,
@@ -1103,13 +1104,15 @@ async function settledDecisionErrors({ root, executionId, planSetId, requirement
   }));
 }
 
+export function decidedByUser(text) {
+  const blocks = bizBlocks(outsideFences(text));
+  return (id) => blocks.some((block) => { const source = sourceOf(block, id); return USER_SOURCE.test(source) && !source.includes(AGENT_SOURCE); });
+}
 // How the draft carries each rule of a committed document of the former layout; null when there is nothing to rewrite.
 export function requirementsRewrite({ root, executionId, planSetId, requirements }) {
   const committed = committedRequirements(root, planSetId);
   if (!isFormerLayout(committed)) return null;
-  const blocks = bizBlocks(outsideFences(committed));
-  const decided = (id) => blocks.some((block) => { const source = sourceOf(block, id); return USER_SOURCE.test(source) && !source.includes(AGENT_SOURCE); });
-  return isReaderLayout(requirements) ? rewriteReport({ before: committed, after: requirements, map: readRewriteMap(root, executionId), decided }) : { rows: [], lost: [], figures: [] };
+  return isReaderLayout(requirements) ? rewriteReport({ before: committed, after: requirements, map: readRewriteMap(root, executionId), decided: decidedByUser(committed) }) : { rows: [], lost: [], figures: [] };
 }
 
 // What the user approved last time, as { id: sentence }: the approval request shows each rule that has changed or gone since, old text
@@ -1265,7 +1268,7 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
   // A changed document is always in the reader layout. One line per rule was the former shape: it is rewritten whole, with one error for all.
   const readable = isReaderLayout(markdown.text);
   const layout = complete && !unchanged && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) && (readable || !uncommitted) && /^## 2\. 업무\s*$/m.test(markdown.text)
-    ? !readable && former ? [{ code: 'REQUIREMENTS_LAYOUT', path: markdown.path, owner_stage: WORKTREE_STAGE.REQUIREMENTS, message: `${markdown.path} is still in the former layout (one list line per rule). Rewrite the whole document in the template's layout as GUIDE step 5 says.` }]
+    ? !readable && former ? [{ code: 'REQUIREMENTS_LAYOUT', path: markdown.path, owner_stage: WORKTREE_STAGE.REQUIREMENTS, message: `${markdown.path} is still in the former layout (one list line per rule). Write a new document in the template's layout as GUIDE step 5 says.` }]
     : layoutProblems(markdown.text).map(({ id, why }) => ({ code: 'REQUIREMENTS_LAYOUT', id, path: markdown.path, owner_stage: WORKTREE_STAGE.REQUIREMENTS, message: `${markdown.path}: ${id} ${why}.` })) : [];
   const strategy = complete && !unchanged && stageCovers(stage, WORKTREE_STAGE.BOUNDED_CONTEXT) && !(analysis.text !== null && stakeholderAnalysisSkipped(analysis.text))
     ? workspaceStrategyErrors({ root, planSetId, requirements: markdown.text, business: bizBlocks(outsideFences(markdown.text)).map((block) => block.id), draftExecutionId })
