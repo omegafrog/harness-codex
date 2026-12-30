@@ -140,7 +140,7 @@ export const staleFeedback = (stage, stale) => `Upstream changed: ${stale.owner_
 
 // A blocked result that must name its owner: the stages whose DEPENDENCY_INCOMPLETE can mean "an earlier stage's output is
 // missing or insufficient". interface names frontend-design-brief for a gap in the screen design (tactical-ui is the retired old id).
-// subdomain-candidates is included: a requested feature without content to cut a BIZ from names stakeholder-analysis.
+// requirements is included: a decided part without content to cut a BIZ from names stakeholder-analysis.
 // bounded-context is included: a boundary that needs a requirement the document lacks names requirements-fix as its owner.
 // to-ticket may discover a post-freeze gap while splitting (for example, a user decision recorded after tactical-data passed).
 // It can name the earliest prior owner and use the same forward-reopen path; the design-freeze gate still prevents a known

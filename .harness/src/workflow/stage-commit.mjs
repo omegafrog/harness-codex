@@ -110,19 +110,17 @@ export async function commitCredit({ root, rawPath, message, body = '', extraPat
 // Specs and plans are the review basis of the implementation, so they are committed when the stage that owns them
 // completes; reviewers then read them in the history like the code, and no stage or orchestrator stages them by hand.
 // Other staged files are left as they are: the commit names only the stage's own paths.
-// The requirements stages write the plan set's documents; discover puts the subdomains in the map, bounded-context settles the map and glossary scope,
-// and ubiquitous-language settles the glossary. The tactical design stages also write the project's model rows
+// The requirements stages write the plan set's documents; requirements also settles
+// the context map and the glossary. The tactical design stages also write the project's model rows
 // (docs/architecture/domain-model.md) and may add terms to the glossary. These documents belong to the project.
 const TACTICAL_PROJECT_DOCUMENTS = ['docs/architecture/domain-model.md', 'CONTEXT.md'];
 const PROJECT_DOCUMENTS = {
-  discover: ['CONTEXT.md', 'CONTEXT-MAP.md'],
   requirements: ['CONTEXT-MAP.md', 'CONTEXT.md'],
   ...Object.fromEntries(TACTICAL_DESIGN_STAGES.map((skill) => [skill, [...TACTICAL_PROJECT_DOCUMENTS, ...(stageCovers(skill, 'context-boundary') ? ['CONTEXT-MAP.md'] : [])]])),
 };
 // Project documents a stage commits only when it names them as artifacts of its result. The project edits them for its
 // own reasons too, so a stage that did not report touching one never sweeps its changes into a commit.
 const LISTED_PROJECT_DOCUMENTS = {
-  discover: ['CONTEXT-MAP.md'],
   requirements: ['CONTEXT.md'],
   ...Object.fromEntries(TACTICAL_DESIGN_STAGES.map((skill) => [skill, [...TACTICAL_PROJECT_DOCUMENTS, ...(stageCovers(skill, 'context-boundary') ? ['CONTEXT-MAP.md'] : [])]])),
 };
@@ -297,7 +295,7 @@ export async function commitWorkflowDocuments({ root, input, rawPath, domainPath
     } catch (error) { process.stderr.write(`Harness: the business reading view was not regenerated: ${error.message}\n`); }
   }
   // Only the .puml is kept: a picture an earlier Harness committed beside it stays as it was drawn while its source moves on.
-  if (envelope.status === 'completed') paths.push(...(await dropRenders(root, planSetId, tactical, stageCovers(input.skill, 'requirements-fix') || stageCovers(input.skill, 'event-storming'), artifacts)).filter((path) => !paths.some((item) => path.startsWith(`${item}/`))));
+  if (envelope.status === 'completed') paths.push(...(await dropRenders(root, planSetId, tactical, stageCovers(input.skill, 'requirements-fix'), artifacts)).filter((path) => !paths.some((item) => path.startsWith(`${item}/`))));
   const changed = (await git(root, 'status', '--porcelain', '-z', '--untracked-files=all', '--', ...paths)).split('\0').filter(Boolean);
   if (!changed.length) return null;
   // `present` is staged as the working tree has it. A document that already left both the working tree and the index (the

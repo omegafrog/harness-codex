@@ -127,8 +127,7 @@ export function isStageDocumentTarget(skill, planSetId, path, { planIds = [] } =
   }
   const implementation = `docs/implementation/${planSetId}/`;
   if (REQUIREMENTS_STAGES.includes(skill)) {
-    return path.startsWith(spec) || stageCovers(skill, ['bounded-context', 'ubiquitous-language']) && path === 'CONTEXT.md'
-      || stageCovers(skill, ['subdomain-candidates', 'subdomain-classification', 'bounded-context']) && path === 'CONTEXT-MAP.md';
+    return path.startsWith(spec) || stageCovers(skill, 'bounded-context') && ['CONTEXT.md', 'CONTEXT-MAP.md'].includes(path);
   }
   if (TACTICAL_DESIGN_STAGES.includes(skill)) {
     return [`${spec}${TACTICAL_DESIGN_DOCUMENT}`, `${spec}${LEGACY_TACTICAL_DESIGN_DOCUMENT}`, 'CONTEXT.md', 'docs/architecture/domain-model.md'].includes(path)

@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { approvalText, bareItems, bareRequirements, convertContextMap, missingFromDiagrams, missingFromGlossary, strategyErrors, subdomainRows, workspaceStrategyErrors } from '../.harness/src/workflow/strategic-map.mjs';
+import { approvalText, bareItems, bareRequirements, convertContextMap, missingFromGlossary, strategyErrors, subdomainRows, workspaceStrategyErrors } from '../.harness/src/workflow/strategic-map.mjs';
 import { readContextAllocation } from '../.harness/src/workflow/domain-model-gate.mjs';
 import { requirementsFingerprint } from '../.harness/src/workflow/requirements-approval-carry.mjs';
 import { readRequirementIdDiff, recordRequirementIds } from '../.harness/src/workflow/requirements-id-diff.mjs';
@@ -84,7 +84,6 @@ const MAP = `# 컨텍스트 맵
 
 ## 3. 관계
 `;
-const DRAWN = { 'SD-01.events.puml': '@startuml\n|회원|\n:글을 제출한다;\n:EVT-01 글이 게시됐다;\n@enduml\n' };
 const business = ['BIZ-01', 'BIZ-02'];
 const codes = (errors) => errors.map(({ code }) => code);
 
@@ -97,7 +96,7 @@ test('an older requirements.md keeps only business requirements, and its boundar
   assert.match(bare, /\]\(\.\.\/\.\.\/\.\.\/CONTEXT-MAP\.md\)/);
   assert.equal(bareRequirements(bare), bare, 'a separated document is left alone');
   const link = bare.split('\n').find((line) => line.includes('(../../../CONTEXT.md)'));
-  assert.equal(bareRequirements(bare.replace(link, '- 경계와 업무 흐름: [CONTEXT-MAP.md](../../../CONTEXT-MAP.md), [이벤트 그림](diagrams/events/)')), bare, 'the earlier link line also names the glossary');
+  for (const former of ['- 경계와 업무 흐름: [CONTEXT-MAP.md](../../../CONTEXT-MAP.md), [이벤트 그림](diagrams/events/)', '- 경계, 업무 흐름, 용어: [CONTEXT-MAP.md](../../../CONTEXT-MAP.md), [이벤트 그림](diagrams/events/), [CONTEXT.md](../../../CONTEXT.md)']) assert.equal(bareRequirements(bare.replace(link, former)), bare, 'an earlier link line becomes the current one');
   assert.match(bareRequirements(old({ hotspot: '열림' })), /## 5\. hotspot/, 'an open question stays until it is answered');
 
   const map = convertContextMap(MAP, old(), PLAN);
@@ -106,6 +105,10 @@ test('an older requirements.md keeps only business requirements, and its boundar
   assert.match(map, /\| 판단이 다르다 \|/);
   assert.doesNotMatch(map, /포함 SD·BIZ|하나로 합치기/);
   assert.equal(convertContextMap(map, old(), PLAN), map);
+  assert.doesNotMatch(map, /\| 분류 \|/);
+  const classed = `${MAP}\n## 서브도메인\n\n| 요구사항 | SD | 이름 | 업무 범위 | 포함 업무 | 분류 | 근거 | 상태 |\n|---|---|---|---|---|---|---|---|\n| docs/specs/ps-2/requirements.md | SD-01 | 결제 | 결제 | pay(BIZ-01) | core | 이유 | fixed |\n`;
+  const added = convertContextMap(classed, old(), PLAN);
+  assert.deepEqual([PLAN, 'ps-2'].map((id) => subdomainRows(added, id).map((row) => [row['분류'], row['상태']])), [[['core', 'fixed']], [['core', 'fixed']]], 'a map with the former class column keeps its shape');
   const allocation = (requirements, text) => [...readContextAllocation(requirements, text, PLAN).contexts];
   assert.deepEqual(allocation(bare, map), allocation(old(), MAP), 'tactical-design reads the same owner of each BIZ from the map');
 
@@ -130,23 +133,18 @@ test('moving the sections marks only the requirement that was edited as changed'
   assert.deepEqual(await readRequirementIdDiff({ root, planSetId: PLAN }), { removed_ids: [], changed_ids: ['INV-01'], added_ids: [] });
 });
 
-test('completion is refused while a BIZ has no single context or an event sentence is only in the table', () => {
-  const check = (extra) => strategyErrors({ requirements: old(), contextMap: MAP, diagrams: DRAWN, glossary: '- **글**: 회원이 쓴 것', planSetId: PLAN, business, ...extra });
+test('completion is refused while a BIZ has no single context or a term has no entry', () => {
+  const check = (extra) => strategyErrors({ requirements: old(), contextMap: MAP, glossary: '- **글**: 회원이 쓴 것', planSetId: PLAN, business, ...extra });
   assert.deepEqual(codes(check({ glossary: '# 용어\n\n- **글쓴이**: 글을 쓴 회원' })), ['TERMS_NOT_IN_CONTEXT'], 'a term inside another word or sentence is no entry');
   assert.deepEqual(check(), []);
-  const lost = check({ diagrams: { 'SD-01.events.puml': "@startuml\n' 글이 게시됐다\n:글을 제출한다;\n@enduml\n" } });
-  assert.deepEqual(codes(lost), ['EVENTS_NOT_IN_DIAGRAM']);
-  assert.match(lost[0].message, /글이 게시됐다/, 'a comment is not drawn');
-  assert.doesNotMatch(lost[0].message, /글을 제출한다/, 'only the sentences that would be lost');
-  assert.deepEqual(missingFromDiagrams(old(), {}).length, 2);
 
-  const separated = { requirements: bareRequirements(old()), diagrams: {} };
+  const separated = { requirements: bareRequirements(old()) };
   const unplaced = check({ ...separated, contextMap: contextMap(PLAN, ['BIZ-01']) });
   assert.deepEqual(codes(unplaced), ['BIZ_CONTEXT_MISSING']);
   assert.equal(unplaced[0].id, 'BIZ-02');
   assert.deepEqual(codes(check({ ...separated, contextMap: contextMap('another-plan') })), ['BIZ_CONTEXT_MISSING'], 'ids are local to a plan set');
   assert.deepEqual(check({ ...separated, contextMap: contextMap(PLAN) }), []);
-  for (const code of ['BIZ_CONTEXT_MISSING', 'EVENTS_NOT_IN_DIAGRAM']) assert.ok(GATE_ERROR_CODES[code], code);
+  assert.ok(GATE_ERROR_CODES.BIZ_CONTEXT_MISSING);
 });
 
 test('a document equal to the committed one owes nothing; a changed one does', async (t) => {
@@ -159,12 +157,12 @@ test('a document equal to the committed one owes nothing; a changed one does', a
   git('init', '-q'); git('add', '.'); git('commit', '-qm', 'x');
   const check = (requirements) => codes(workspaceStrategyErrors({ root, planSetId: PLAN, requirements, business }));
   assert.deepEqual(check(old()), []);
-  assert.deepEqual(check(old().replace('제목이', '본문이')), ['EVENTS_NOT_IN_DIAGRAM', 'TERMS_NOT_IN_CONTEXT']);
+  assert.deepEqual(check(old().replace('제목이', '본문이')), ['TERMS_NOT_IN_CONTEXT']);
   const without = old().replace(/## 3\. 용어[\s\S]*?(?=## 4\.)/, '');
-  assert.deepEqual(check(without), ['EVENTS_NOT_IN_DIAGRAM', 'TERMS_NOT_IN_CONTEXT'], 'taking the table out by hand does not lose its terms');
+  assert.deepEqual(check(without), ['TERMS_NOT_IN_CONTEXT'], 'taking the table out by hand does not lose its terms');
   await writeFile(join(root, 'CONTEXT.md'), '- **글**: 회원이 쓴 것\n');
-  assert.deepEqual(check(without), ['EVENTS_NOT_IN_DIAGRAM']);
-  assert.deepEqual(check(old().replace('제목이', '본문이')), ['EVENTS_NOT_IN_DIAGRAM'], 'the entry in CONTEXT.md is read from the workspace');
+  assert.deepEqual(check(without), []);
+  assert.deepEqual(check(old().replace('제목이', '본문이')), [], 'the entry in CONTEXT.md is read from the workspace');
   assert.equal(await readFile(join(root, 'CONTEXT-MAP.md'), 'utf8'), MAP, 'the check writes nothing');
 });
 
@@ -181,5 +179,5 @@ test('the approval of a separated document covers its boundaries, and an older a
 });
 
 test('the stages that decide boundaries may write CONTEXT-MAP.md', () => {
-  for (const [stage, allowed] of [['discover', true], ['requirements', true], ['interface', false], ['to-ticket', false]]) assert.equal(isStageDocumentTarget(stage, PLAN, 'CONTEXT-MAP.md'), allowed, stage);
+  for (const [stage, allowed] of [['discover', false], ['requirements', true], ['interface', false], ['to-ticket', false]]) assert.equal(isStageDocumentTarget(stage, PLAN, 'CONTEXT-MAP.md'), allowed, stage);
 });

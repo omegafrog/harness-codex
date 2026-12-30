@@ -138,7 +138,7 @@ test('stale feedback names requirement ids the requirements result removed or na
 
 test('requirements-fix and gap-review guides carry the scope-cut rules', async () => {
   const { readFile } = await import('node:fs/promises');
-  const fix = await readFile(new URL('../.harness/internal-skills/requirements-fix/GUIDE.md', import.meta.url), 'utf8');
+  const fix = await readFile(new URL('../.harness/internal-skills/requirements/GUIDE.md', import.meta.url), 'utf8');
   const gap = await readFile(new URL('../.harness/internal-skills/requirements-gap-review/GUIDE.md', import.meta.url), 'utf8');
   assert.match(fix, /removed_ids/);
   assert.match(fix, /범위 축소 일괄 반영/);

@@ -123,7 +123,6 @@ async function inspectExecutionAssets(root, diagnostics, sourceCheckout) {
     ...['discover', 'requirements'].map((name) => `.harness/internal-skills/${name}/GUIDE.md`),
     '.harness/internal-skills/requirements-fix/references/template.md',
     '.harness/internal-skills/requirements-fix/references/coverage.md',
-    '.harness/internal-skills/event-storming/references/diagrams.md',
     ...['tactical-design', 'domain-model', 'aggregate-design', 'application-service', 'context-boundary'].map((name) => `.harness/internal-skills/${name}/GUIDE.md`),
     ...['interface', 'tactical-technology', 'tactical-api', 'tactical-data', 'tactical-code', 'to-ticket', 'plan-review'].map((name) => `.harness/internal-skills/${name}/GUIDE.md`),
     ...['split', 'revision', 'execution-evidence', 'github-issue-template'].map((name) => `.harness/internal-skills/to-ticket/references/${name}.md`),

@@ -1148,14 +1148,14 @@ function allRequirementsDefaults({ root, planSetId }) {
   for (const table of parseTables(requirements).filter((item) => item.header.includes('HS') && item.header.includes('결정'))) {
     for (const row of table.rows) if ((clean(row['출처']).includes(AGENT_SOURCE) || sourceOf(blocks.find((block) => block.id === clean(row['관련 BIZ'])), clean(row.HS)).includes(AGENT_SOURCE)) && !(clean(row['결정']).match(NO_ID) ?? []).some(userAnswered) && (!(clean(row['결정']).match(NO_ID) ?? []).length || fresh(clean(row['결정'])).length)) out.push({ line: `${clean(row['관련 BIZ'])} · ${clean(row['질문'])}: ${clean(row['결정'])}`, keys: clean(row['결정']).match(NO_ID) ?? [] });
   }
-  // Subdomain table rows whose boundary or class was not asked (source 요청 해석(에이전트 제안)).
+  // Subdomain table rows whose boundary was not asked (source 요청 해석(에이전트 제안)).
   let contextMap = null;
   try { contextMap = readFileSync(join(root, CONTEXT_MAP), 'utf8'); } catch { /* no map: an older document holds the table itself */ }
   const mapped = subdomainRows(contextMap, planSetId);
   for (const table of mapped.length ? [{ rows: mapped }] : parseTables(requirements).filter((item) => item.header.includes('SD') && item.header.includes('상태'))) {
     for (const row of table.rows) {
       const cells = `${Object.entries(row).filter(([name]) => /근거|출처/.test(name)).map(([, value]) => clean(value)).join(' ')} ${blocks.map((block) => sourceOf(block, clean(row.SD))).join(' ')}`;
-      if (cells.includes(AGENT_SOURCE)) out.push({ line: `${clean(row.SD)} ${clean(row['이름'] ?? '')}: 분류 ${clean(row['분류'] ?? '')} (경계·분류를 묻지 않고 정함)`.replace(/\s+/g, ' ') });
+      if (cells.includes(AGENT_SOURCE)) out.push({ line: `${clean(row.SD)} ${clean(row['이름'] ?? '')}: ${clean(row['포함 업무'] ?? '')} (업무 묶음을 묻지 않고 정함)`.replace(/\s+/g, ' ') });
     }
   }
   // Rules the agent added on its own (INV/EX recorded in section 7 as the agent's interpretation) and what 6.1 leaves out; a re-approval is not diffed here.

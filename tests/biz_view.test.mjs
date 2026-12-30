@@ -99,7 +99,7 @@ test('a stage drops the committed picture beside its own diagram source, and no 
   const left = async () => (await git('ls-files', 'docs/specs/set/diagrams')).trim().split('\n').map((path) => path.split('/').at(-1)).filter((name) => name.endsWith('.svg'));
   await commitWorkflowDocuments({ root, input: { skill: 'tactical-design', context: { plan_set_id: 'set' } }, rawPath: raw });
   assert.deepEqual(await left(), ['SD-01.events.svg', 'hand-drawn.svg']);
-  await commitWorkflowDocuments({ root, input: { skill: 'discover', context: { plan_set_id: 'set' } }, rawPath: raw });
+  await commitWorkflowDocuments({ root, input: { skill: 'requirements', context: { plan_set_id: 'set' } }, rawPath: raw });
   assert.deepEqual(await left(), ['hand-drawn.svg']);
 }));
 

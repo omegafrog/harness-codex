@@ -40,7 +40,7 @@ test('no solo stage GUIDE delegates to a helper agent', async () => {
 
 test('requirements-fix starts the independent gap reviewer, so it keeps the profile with the Agent tool on both providers', async () => {
   assert.ok(!SOLO_STAGE_SKILLS.includes('requirements-fix'));
-  assert.match(await read('.harness/internal-skills/requirements-fix/GUIDE.md'), /requirements_gap_reviewer/);
+  assert.match(await read('.harness/internal-skills/requirements/GUIDE.md'), /requirements_gap_reviewer/);
   assert.match(await read('.codex/agents/workflow_stage.toml'), /^name = "workflow_stage"$/m);
 });
 

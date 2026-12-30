@@ -33,21 +33,21 @@ test('the requirements.md template, the stage guides and the orchestrator agree 
   const template = await read(TEMPLATE);
   const document = fenced(template, 'markdown').find((block) => block.startsWith('# 요구사항 명세'));
   assert.ok(document, 'the template carries the document shape');
-  assert.deepEqual([...document.matchAll(/^## (.+)$/gm)].map((match) => match[1]), ['2. 업무', '5. hotspot', '6. 공통']);
+  assert.deepEqual([...document.matchAll(/^## (.+)$/gm)].map((match) => match[1]), ['2. 업무', '6. 공통']);
   assert.match(document, /^- 상태: draft \| fixed$/m);
   // Subdomains, contexts and the event flow have their own documents; requirements.md only links them.
-  assert.match(document, /\]\(\.\.\/\.\.\/\.\.\/CONTEXT-MAP\.md\)[^\n]*\]\(diagrams\/events\/\)/);
+  assert.match(document, /\]\(\.\.\/\.\.\/\.\.\/CONTEXT-MAP\.md\)/);
   assert.doesNotMatch(document, /서브도메인 후보|바운디드 컨텍스트|비교한 대안|도메인 이벤트 \|/);
   const map1 = fenced(template, 'markdown').find((block) => block.startsWith('## 2. 경계'));
   const setupMap = await read('.codex/skills/setup/assets/CONTEXT-MAP.md');
-  for (const header of ['| 요구사항 | SD | 이름 | 업무 범위 | 포함 업무 | 분류 | 근거 | 상태 |', '| Context ID | Bounded Context | 책임 | 주 입력 | 주 출력 | 경계 이유 | 상태·기존 기록 | 출처 |']) {
+  for (const header of ['| 요구사항 | SD | 이름 | 업무 범위 | 포함 업무 | 근거 | 상태 |', '| Context ID | Bounded Context | 책임 | 주 입력 | 주 출력 | 경계 이유 | 상태·기존 기록 | 출처 |']) {
     assert.ok(map1.includes(header), header);
     assert.ok(setupMap.includes(header), `a new project's map has the same columns: ${header}`);
   }
-  assert.match(map1, /\| community\(BIZ-01, BIZ-02\) \| core \|[^\n]*\| confirmed \|/, 'a confirmed subdomain carries its class and the context of its BIZ');
+  assert.match(map1, /\| community\(BIZ-01, BIZ-02\) \|[^\n]*\| fixed \|/, 'a row carries the context of its BIZ');
   assert.doesNotMatch(document, /\| 용어 \|/, 'terms live in CONTEXT.md only');
   assert.match(document, /\]\(\.\.\/\.\.\/\.\.\/CONTEXT\.md\)/);
-  const biz = document.slice(document.indexOf('### BIZ-01'), document.indexOf('## 5. hotspot'));
+  const biz = document.slice(document.indexOf('### BIZ-01'), document.indexOf('## 6. 공통'));
   for (const heading of ['흐름', '핵심 규칙', '완료 조건', '예외']) assert.match(biz, new RegExp(`^#### ${heading}$`, 'm'), heading);
   for (const field of ['상태', '통과', '컨텍스트', '참여한 stakeholder']) assert.doesNotMatch(biz, new RegExp(`^- ${field}:`, 'm'), field);
   assert.doesNotMatch(biz, /변경 이력/, 'a document holds only what is valid now');
@@ -63,68 +63,33 @@ test('the requirements.md template, the stage guides and the orchestrator agree 
   assert.match(analysis, /사용자 결정, 역할별 최종 입장, 사용자 의도, 의도 대조, 추가 제안/);
   assert.match((await read('.harness/internal-skills/discover/GUIDE.md')) + await read('.harness/internal-skills/stakeholder-analysis/references/ask-and-record.md'), /`### 요구사항 초안` of `requirements\.md`/);
 
-  // Each stage guide links the template, keeps its own boundary and returns through the common contract.
-  for (const stage of PART_STAGES.slice(1)) {
-    const guide = await read(`.harness/internal-skills/${stage}/GUIDE.md`);
-    assert.match(guide, /^---\nmodel_tier: (implementation|high_performance|low_performance)\n---/, stage);
-    assert.match(guide, /requirements-fix\/references\/template\.md|\(references\/template\.md\)/, `${stage} links the template`);
-    assert.match(guide, /`판정: 생략`/, `${stage} records a skip`);
-    assert.match(guide, /context\.workspace\.preflight/, `${stage} uses the runner's workspace check`);
-    assert.match(guide, /context\.workspace\.documents/, `${stage} uses the paths the runner gives`);
-    assert.doesNotMatch(guide, /harness-spec-path|harness-workspace-preflight/, `${stage} does not look them up again`);
-    assert.match(guide, /The runner commits `docs\/specs\/<plan-set-id>\/`/, `${stage} says what the runner commits`);
+  // One guide does the whole second stage; the former stage names only point at it.
+  const guide = await read('.harness/internal-skills/requirements/GUIDE.md');
+  for (const part of ['requirements-fix/references/template.md', '`판정: 생략`', 'context.workspace.preflight', 'context.workspace.documents', '[ddd-design](../ddd-design/GUIDE.md)', 'model-continuity.md', 'language-lifecycle.md', '`accepted-target`', '`result.owner_stage: stakeholder-analysis`', 'No event diagram is drawn', '`상태` to `fixed` automatically']) assert.ok(guide.includes(part), part);
+  assert.doesNotMatch(guide, /hotspot|\.puml|`core`|harness-spec-path|harness-workspace-preflight|stakeholder_persona/);
+  assert.match(guide, /upstream, downstream, each context's responsibility, the communication contract[^`]*`전달 방식`[^\n]*`판단 소유자`/);
+  assert.match(guide, /Write `미정` with the reason when the evidence does not say/);
+  assert.match(guide, /has no `판단 소유자` column gets the column added/);
+  for (const former of ['subdomain-candidates', 'ubiquitous-language', 'event-storming', 'subdomain-classification', 'requirements-fix', 'bounded-context']) {
+    const pointer = await read(`.harness/internal-skills/${former}/GUIDE.md`);
+    assert.match(pointer, /^---\nmodel_tier: (implementation|high_performance|low_performance)\n---/, former);
+    assert.match(pointer, /\]\(\.\.\/requirements\/GUIDE\.md\)/, former);
   }
-  assert.match(await read('.harness/internal-skills/ubiquitous-language/GUIDE.md'), /`docs\/specs\/<plan-set-id>\/` and `CONTEXT\.md`/);
-  assert.match(await read('.harness/internal-skills/ubiquitous-language/GUIDE.md'), /provisional BIZ scope/);
-  const classification = await read('.harness/internal-skills/subdomain-classification/GUIDE.md');
-  assert.match(classification, /`core`[\s\S]*`generic`[\s\S]*`supporting`/);
-  assert.match(classification, /\[서브도메인 경계\]/);
-  assert.match(classification, /A render failure blocks completion/);
-  const context = await read('.harness/internal-skills/bounded-context/GUIDE.md');
-  assert.match(context, /\[ddd-design\]\(\.\.\/ddd-design\/GUIDE\.md\)/, 'the boundary rule is linked, not copied');
-  assert.match(context, /\[model-continuity\]\(\.\.\/ddd-design\/references\/model-continuity\.md\)/);
-  assert.match(context, /`accepted-target`/);
-  assert.match(context, /`CONTEXT-MAP\.md` and `CONTEXT\.md` when this stage completes/);
-  assert.match(context, /Assign provisional BIZ-scoped glossary entries/);
-  assert.match(context, /material meaning conflict/);
   const dispatch = await read('.codex/skills/orchestrator/references/dispatch.md');
   assert.match(dispatch, /`prompt`를 바꾸지 않고 서브에이전트 하나를 띄운다/);
-  const languageGuide = await read('.harness/internal-skills/ubiquitous-language/GUIDE.md');
-  assert.match(languageGuide, /after `subdomain-candidates` and before `event-storming`/);
-  assert.match(languageGuide, /Do not rewrite every sentence/);
-  assert.match(languageGuide, /not bounded contexts/);
-  assert.match(await read('.harness/internal-skills/event-storming/GUIDE.md'), /Use settled terms in events and diagrams/);
-  assert.match(await read('.harness/internal-skills/event-storming/GUIDE.md'), /settled `## 3` term table/);
-  assert.match(context, /upstream, downstream, each context's responsibility, the communication contract[^`]*and the `판단 소유자`/);
-  assert.match(context, /write `미정` with the reason when the evidence does not say/);
-  assert.match(context, /has no `판단 소유자` column gets the column added/);
   // The map template every new project gets carries the decision owner next to the contract, and the guide's wording matches it.
   assert.match(await read('.codex/skills/setup/assets/CONTEXT-MAP.md'), /^\| Upstream \| Downstream \| Upstream 책임 \| Downstream 책임 \| 통신 계약 \| 판단 소유자 \| 상태·근거 \|\n\|---\|---\|---\|---\|---\|---\|---\|$/m);
-  assert.match(context, /mark unspecified details as undecided/);
-  assert.match(context, /pattern only when supported by evidence/);
   // The user sees which stakeholder each candidate question came from, by role and participant ID.
   const analysisGuide = (await read('.harness/internal-skills/discover/GUIDE.md')) + await read('.harness/internal-skills/stakeholder-analysis/references/ask-and-record.md');
   assert.match(analysisGuide, /Start each question title with the stakeholders it came from, each by the role and ID of the participant table/);
   assert.match(analysisGuide, /`\[제안: 요청 해석\(에이전트\)\] OPEN-01/);
-  const events = await read('.harness/internal-skills/event-storming/GUIDE.md');
-  assert.match(events, /`mode: events`/);
-  assert.match(events, /`stakeholder_persona`/);
-  assert.match(events, /A render failure blocks completion/);
-  assert.match(await read('.harness/internal-skills/stakeholder-persona/GUIDE.md'), /^## Events mode$/m);
-  // requirements-fix completes the requirements before the boundaries; bounded-context, the last stage, fixes the document.
-  const fix = await read('.harness/internal-skills/requirements-fix/GUIDE.md');
-  assert.match(fix, /after `subdomain-classification` and before `bounded-context`/);
-  assert.match(fix, /The document stays `draft`/);
-  assert.match(context, /^Last step of the requirements flow, after `requirements-fix`/m);
-  assert.match(context, /set its `상태` to `fixed` automatically/);
-  assert.match(context, /`result\.owner_stage: requirements-fix`/);
+  assert.doesNotMatch(await read('.harness/internal-skills/stakeholder-persona/GUIDE.md'), /Events mode|mode: events/);
   const coverage = await read('.harness/internal-skills/requirements-fix/references/coverage.md');
   assert.match(coverage, /확정 조건/);
-  assert.doesNotMatch(`${fix}\n${coverage}`, /product-spec\/GUIDE\.md|grill-with-docs|how-to-grill/);
+  assert.doesNotMatch(`${guide}\n${coverage}`, /product-spec\/GUIDE\.md|grill-with-docs|how-to-grill/);
 
   // The Product guide and the DDD guide treat requirements.md as a fixed input.
   assert.match(await read('.harness/internal-skills/product-spec/GUIDE.md'), /`상태: fixed`[\s\S]*requirements\.md BIZ-xx/);
-  assert.match(await read('.harness/internal-skills/ddd-design/GUIDE.md'), /diagrams\/events\/` when present/);
   assert.match(await read('.harness/internal-skills/ddd-design/GUIDE.md'), /do not compare the boundaries again/);
 });
 
@@ -134,17 +99,8 @@ test('a feedback or recovery run reuses the recorded persona output and the guid
   const input = await read('.harness/src/workflow/stage-input.mjs');
   assert.ok(input.includes('previous_result_ref') && input.includes("kind: 'previous_execution_result'"), 'the runner writes both resume markers');
   const analysis = await read('.harness/internal-skills/discover/GUIDE.md');
-  const events = await read('.harness/internal-skills/event-storming/GUIDE.md');
-  assert.match(events, /`context\.previous_result_ref`/);
-  assert.match(events, /`kind: previous_execution_result`/);
   assert.match(analysis, /the ledger holds everything else, so read no earlier input or result/);
   assert.match(analysis, /never rerun a role whose reply is recorded/);
-  assert.match(events, /`--feedback`·복구·인계로 재개한 실행\(입력에[^)]*\)은 `diagrams\/events\/`의 그림에 BIZ마다 흐름이나 `이벤트 없음 — 이유`가 있으면 그 그림과 `## 5`에 남은 열린 질문이 persona 결과다\./);
-  assert.match(events, /4·5단계를 건너뛰고 기록된 그림과 이전 결과의 refs를 재사용하며 persona를 시작하지 않는다\./);
-  assert.match(events, /흐름이 없는 BIZ가 남았을 때만 그 BIZ의 skeleton만 보내 4단계를 실행한다\./);
-  assert.match(events, /Rerunning the persona after the user answered or on a feedback\/recovery run that finds the event diagrams recorded/);
-  // Only these two guides start personas; the other requirements stages say that none runs.
-  for (const stage of ['subdomain-candidates', 'ubiquitous-language', 'subdomain-classification', 'bounded-context']) assert.match(await read(`.harness/internal-skills/${stage}/GUIDE.md`), /No persona runs/, stage);
 });
 
 test('the requester is a stakeholder: requested features are settled, and a persona candidate anchored in the request is never dropped as out of scope', async () => {
@@ -168,9 +124,8 @@ test('the requester is a stakeholder: requested features are settled, and a pers
   assert.deepEqual(codes(`# 분석\n\n${participants}\n${features()}\n| 제안자 | 관찰 | 근거 |\n|---|---|---|\n| LENS-DOMAIN | 관찰 | 근거 |\n`), ['OBSERVATION_ANCHOR_MISSING']);
   assert.ok(checkStakeholderAnalysis({ request, analysis: '# 분석\n\n- 판정: 생략\n' }).ok, 'a skipped analysis is not checked');
 
-  // The guides carry the same rules: subdomain-candidates never asks about a requested feature and rewinds instead.
-  const candidates = await read('.harness/internal-skills/subdomain-candidates/GUIDE.md');
-  assert.match(candidates, /다른 활동의 규칙·예외·정책·상태 전이에 묻힌 동작도 확인한다/);
+  const candidates = await read('.harness/internal-skills/requirements/GUIDE.md');
+  assert.match(candidates, /다른 활동의 규칙·예외·정책에 묻힌 독립 완료도 드러낸다/);
   assert.match(candidates, /`result\.owner_stage: stakeholder-analysis`/);
   const analysisGuide = (await read('.harness/internal-skills/discover/GUIDE.md')) + await read('.harness/internal-skills/stakeholder-analysis/references/ask-and-record.md');
   assert.match(analysisGuide, /Asking whether something the request itself names is in scope/);
@@ -229,17 +184,14 @@ test('a skipped stakeholder-analysis makes later stages record the skip, then ta
   assert.equal(next.input.context.stage_id, 'tactical-technology');
 });
 
-// The event diagrams are rendered by the installed local renderer. The examples in the reference are rendered here, so a
-// broken example or renderer fails the suite; the render itself needs Java, Graphviz and the cached pinned PlantUML jar.
+// Design diagrams are rendered by the installed local renderer; the render itself needs Java, Graphviz and the cached pinned PlantUML jar.
 const JAR = join(process.env.XDG_CACHE_HOME || join(process.env.HOME || '', '.cache'), 'harness-codex/plantuml/plantuml-1.2024.7.jar');
 const toolsAvailable = ['java', 'dot'].every((command) => spawnSync(command, command === 'java' ? ['-version'] : ['-V'], { stdio: 'ignore' }).status === 0) && existsSync(JAR);
 
-test('the event diagram examples render to SVG and a broken diagram fails the renderer', { skip: toolsAvailable ? false : 'Java, Graphviz or the cached PlantUML jar is unavailable' }, async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), 'event-diagrams-'));
+test('a diagram renders to SVG and a broken one fails the renderer', { skip: toolsAvailable ? false : 'Java, Graphviz or the cached PlantUML jar is unavailable' }, async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'diagrams-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const reference = await read('.harness/internal-skills/event-storming/references/diagrams.md');
-  const examples = fenced(reference, 'plantuml');
-  assert.equal(examples.length, 2, 'one per-subdomain and one cross-subdomain example');
+  const examples = ['@startuml\n|회원|\nstart\n:게시글을 올린다;\nstop\n@enduml', '@startuml\nrectangle "게시판" as A\nrectangle "신고" as B\nA --> B : 글이 삭제됨\n@enduml'];
   const renderer = join(sourceRoot, '.harness/tools/plantuml-render.mjs');
   const render = (file) => spawnSync(process.execPath, [renderer, '--workspace', directory, '--jar', JAR, file], { encoding: 'utf8' });
   for (const [index, source] of examples.entries()) {

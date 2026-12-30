@@ -145,7 +145,5 @@ test('the stage contract and GUIDEs state the new rules', async () => {
   assert.match(persona, /Never write a statement that only says something is to be decided/);
   const analysis = await read('.harness/internal-skills/discover/GUIDE.md') + await read('.harness/internal-skills/stakeholder-analysis/references/ask-and-record.md');
   for (const part of ['persona_binding', '보류(후속)', 'Merge questions about the same fact into one']) assert.ok(analysis.includes(part), part);
-  const storming = await read('.harness/internal-skills/event-storming/GUIDE.md');
-  for (const part of ['persona_binding', 'do not read that file yourself', '직접 입력']) assert.ok(storming.includes(part), part);
   assert.match(await read('docs/architecture/enforcement-rules.md'), /CANDIDATE_DEFERS_DECISION/);
 });

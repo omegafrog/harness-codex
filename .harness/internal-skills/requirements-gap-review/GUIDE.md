@@ -54,6 +54,8 @@ Walk every actor, normal step, rule, exception, data item and boundary of each `
 
 Check separately from unobtainable inputs, for each delivery or action of a `BIZ` (send, write, charge, publish): the delivery or action itself fails; is it retried or dropped? A sentence about an input that cannot be obtained does not answer this. When no sentence says, report it in `gaps`; it needs no 6.5 row of its own and is not a `missing_inputs` entry.
 
+Follow the flow past its last step: for each completion ask what must happen next, in this BIZ or in another one, and whether the text says so. A reaction it leaves open is a gap.
+
 Also name each input a BIZ depends on that has no `입력·출처` or no `실패` row (`missing_inputs`). A row you cannot judge from the text is `answered: false`.
 
 Then classify the rules only the author decided: every `INV`/`EX` whose section 7 row says `요청 해석(에이전트 제안)` and names no user answer or revision, exactly the `defaults` of `rows_path` when given. Return one `defaults` entry per id. This is no gap and does not count toward the cap of gaps.

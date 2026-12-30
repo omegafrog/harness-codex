@@ -3,7 +3,7 @@ model_tier: low_performance
 ---
 <!-- 내부 workflow 전용. 사용자 공개 스킬로 등록하지 않는다. -->
 
-내부 절차: [ddd-design](../ddd-design/GUIDE.md) · [event-storming](../event-storming/GUIDE.md).
+내부 절차: [ddd-design](../ddd-design/GUIDE.md).
 
 # codebase-design
 
@@ -47,7 +47,6 @@ Do not create a code module merely to mirror:
 - a domain service,
 - a feature,
 - a use case,
-- an event-storming cluster,
 - a technical operation or algorithm,
 - or an internal capability.
 
@@ -72,7 +71,7 @@ For modular-monolith systems designed for possible future MSA extraction, optimi
 
 Read [model-continuity.md](../ddd-design/references/model-continuity.md) for the affected model. Show the existing-owner extension before introducing types or modules. Record the actual caller usage, state and rule ownership, then derive the minimum implementation shape; do not create unused scaffolding from template rows. Adapt package conventions to the project's language; `ui / app / domain / infra` describes responsibilities, not mandatory new directories in every repository.
 
-1. Translate the `event-storming` policy output into unit-testable behavior.
+1. Translate the business rules and what must follow each result into unit-testable behavior.
 2. Keep `domain` behavior in domain methods or domain services.
 3. Model aggregate relationships through entity IDs, not through broad object graphs.
 4. Put orchestration-only application services in `app`.

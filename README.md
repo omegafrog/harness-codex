@@ -8,7 +8,7 @@
 
 - `$orchestrator` — 모델·effort를 지정한 subagent로 skill을 실행하고 상태 코드·결과 파일로 workflow 진행과 회귀를 결정
 - 최초 작업 요청은 `UserPromptSubmit` hook이 메인 orchestrator에 전달하며, `workflow-compose` subagent가 요청별 workflow를 생성한 뒤 작업 skill을 실행한다.
-- 요구사항 흐름 — 새 기능이면 `stakeholder-analysis` → `subdomain-candidates` → `ubiquitous-language` → `event-storming` → `subdomain-classification` → `requirements-fix` → `bounded-context`가 하나의 `requirements.md`를 단계별로 채워 확정
+- 요구사항 흐름 — 새 기능이면 `discover`(네 역할의 토의와 사용자 결정) → `requirements`(업무·용어·빈틈·컨텍스트)가 하나의 `requirements.md`를 채워 확정
 - 전술 설계 흐름 — 확정된 요구사항 뒤 `tactical-design` 한 stage가 `tactical-design.md`의 모델·Aggregate·Application Service·컨텍스트 경계를 차례로 채우고 완료 때 문서 전체를 검사
 - 구현 흐름 — 완료된 tactical design 뒤 `interface`(기술·UI·API·데이터 절) → `to-ticket` → (사용자 발행 승인 후 runner 발행) → `tactical-code` 순서로 결정·ticket 분할·발행·ticket별 구현과 테스트; 실제 UI는 별도 `frontend-design` workflow가 소유
 - `to-ticket` — 완료된 tactical design과 구현 결정을 바운디드 컨텍스트·업무별 vertical ticket(의존 순서, 소유 규칙과 검증 테스트, 컨텍스트 경계 포함)으로 분할하고 독립 리뷰
@@ -22,9 +22,7 @@
 ```text
 $setup
   ↓
-stakeholder-analysis → subdomain-candidates → ubiquitous-language
-  → event-storming → subdomain-classification → requirements-fix
-  → bounded-context → 확정된 requirements.md
+discover → requirements → 확정된 requirements.md
   ↓
 tactical-design → tactical-design.md
   ↓
@@ -108,14 +106,9 @@ node .harness/scripts/harness-stakeholder.mjs remove SH-01
 
 | stage | 하는 일 | 사용자 질문 | 추가로 쓰는 문서 |
 |---|---|---|---|
-| `subdomain-candidates` | 업무(BIZ)를 나누고 서브도메인 후보(SD)로 묶는다. 기존 영역에 먼저 넣고 새 후보는 정말 따로 둘 때만 만든다 | 범위가 크게 갈리는 해석일 때만 | |
-| `ubiquitous-language` | 후보 업무별로 혼동되는 말을 먼저 정해 용어 표(용어·뜻·쓰지 않을 말)를 만들고 문장을 통일한다. 최종 컨텍스트 소속은 `bounded-context`가 검증한다 | 결과를 바꾸는 뜻만 한 묶음 | `CONTEXT.md` |
-| `event-storming` | 도메인 전문가 persona를 다시 실행해 업무별 행위자·명령·도메인 이벤트(과거형 업무 사실)·정책·외부 시스템·hotspot을 낸다. 요청 밖 기능은 범위 밖 관찰로 접는다 | hotspot을 한 묶음으로 | `diagrams/events/`의 SD별·서브도메인 간 PlantUML(`.puml`)과 렌더(`.svg`) |
-| `subdomain-classification` | 업무와 이벤트를 근거로 유지·분리 대안을 비교하고 core·supporting·generic 분류를 정한다 | 경계 선택과 분류는 각각 확인 | |
-| `requirements-fix` | 남은 빈칸을 한 번의 인터뷰로 채우고 coverage gate(컨텍스트 소속 제외)를 통과시킨다. 경계를 정하기 전에 요구사항을 완성하려고 `bounded-context` 앞에서 실행하며, 문서는 `draft`로 둔다 | 빈칸만 한 묶음 | |
-| `bounded-context` | 완성된 요구사항으로 기존 컨텍스트에 먼저 넣고, 합친 안과 나눈 안을 `ddd-design` 경계 규칙으로 비교해 바운디드 컨텍스트를 정한다. 관계마다 통신 계약과 판단 소유자를 적고, coverage gate 전체를 통과하면 `상태: fixed`로 확정하며 공통 정의를 동기화한다. 승인 질문은 없고, 확정 뒤 변경은 사용자의 수정 지시로만 한다 | 결과가 갈리는 경계만 한 묶음 | `CONTEXT-MAP.md`(accepted-target) |
+| `requirements` | 사용자가 결정한 초안을 업무(BIZ)로 나누고 헷갈리는 용어를 정한다. 독립 검토자가 찾은 빈틈까지 한 번에 물어 채운 뒤, 기존 컨텍스트에 먼저 넣고 정말 따로 둘 때만 나눠 `상태: fixed`로 확정한다. 확정 뒤 변경은 사용자의 수정 지시로만 한다 | 남은 결정과 결과가 갈리는 경계 | `CONTEXT.md`, `CONTEXT-MAP.md` |
 
-`stakeholder-analysis`가 생략을 판정하면 뒤 stage와 전술 설계 stage는 문서를 쓰지 않고 생략을 기록한 채 지나간다. 확정된 `requirements.md`와 바운디드 컨텍스트는 이후 전술 설계 및 구현의 입력이다. 이벤트 다이어그램 렌더에는 Java와 Graphviz가 필요하고 렌더 실패는 stage 완료를 막는다.
+`stakeholder-analysis`가 생략을 판정하면 뒤 stage와 전술 설계 stage는 문서를 쓰지 않고 생략을 기록한 채 지나간다. 확정된 `requirements.md`와 바운디드 컨텍스트는 이후 전술 설계 및 구현의 입력이다.
 
 #### 전술 설계 흐름
 
@@ -276,7 +269,7 @@ node bin/harness-eval.mjs run --suite meta-harness-pilot
 | Agent | 책임 |
 | --- | --- |
 | `code_researcher` | 코드베이스 조사 |
-| `stakeholder_persona` | 카드 하나(stakeholder 또는 전문가 관점)로 요청의 후보 요구사항 제안, `event-storming`에서는 도메인 관점으로 업무별 이벤트 추출 |
+| `stakeholder_persona` | 카드 하나(stakeholder 또는 전문가 관점)로 요청의 후보 요구사항 제안 |
 | `tactical_designer` | 확정된 전술 설계에서 기술·UI handoff·API·data 결정 정리 |
 | `tactical_implementation_agent` | 확정된 전술 설계와 결정에서 code·test 구현 |
 | `diagram_creator` | PlantUML / SVG 생성 |

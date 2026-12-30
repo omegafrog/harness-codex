@@ -3,13 +3,12 @@ model_tier: low_performance
 ---
 <!-- 내부 workflow 전용. 사용자 공개 스킬로 등록하지 않는다. -->
 
-내부 절차: [event-storming](../event-storming/GUIDE.md).
 
 # ddd-design
 
 ## What it does
 
-`ddd-design` narrows `event-storming` output into aggregates, domain capabilities, bounded-context candidates, consistency, transaction, and integration decisions.
+`ddd-design` turns the business flow of the requirements into aggregates, domain capabilities, bounded-context candidates, consistency, transaction, and integration decisions.
 
 It does not choose packages, modules, persistence, or framework wiring; those choices belong to `codebase-design`.
 
@@ -18,7 +17,7 @@ It does not choose packages, modules, persistence, or framework wiring; those ch
 - Product Spec: 전달된 경로를 사용하며, 기본 경로는 `docs/specs/<plan-set-id>/product-spec.md`다
 - `CONTEXT.md`
 - related ADRs
-- event-storming output: the diagrams under `docs/specs/<plan-set-id>/diagrams/events/` when present (an older `requirements.md` holds event flow tables instead)
+- the business flow: `흐름` and the rules of each `BIZ` in `requirements.md`
 - Existing affected models, source references, and accepted changes from `CONTEXT-MAP.md` and `docs/architecture/domain-model.md` when present.
 
 Before proposing boundaries, read [model-continuity.md](references/model-continuity.md). It defines existing-model discovery, rule encapsulation, communication/deployment evidence, and the durable model lifecycle. Apply it to affected concepts only; an existing method or function may be the entire design delta.
@@ -27,7 +26,7 @@ Before proposing boundaries, read [model-continuity.md](references/model-continu
 
 When `docs/specs/<plan-set-id>/requirements.md` is `fixed`, the subdomains and contexts that `CONTEXT-MAP.md` records for it (an older `requirements.md` holds the bounded-context table itself) are settled input from the `bounded-context` stage: reuse them and do not compare the boundaries again.
 
-Aggregate boundaries, domain-service boundaries, feature boundaries, and event-storming clusters do not imply bounded-context boundaries.
+Aggregate boundaries, domain-service boundaries, and feature boundaries do not imply bounded-context boundaries.
 
 Compare existing and candidate bounded contexts using their language, model, business rules, data ownership and lifecycle, consistency, change independence, and translation needs. In a new project compare plausible combined and separate contexts fairly; in an existing project evaluate compatibility with established models. Record evidence and trade-offs for the selected boundary. Do not infer it from a feature name, framework, aggregate, code module, or deployment unit alone. Context and deployment decisions are distinct.
 
@@ -36,11 +35,11 @@ For each target domain, define at least one Aggregate and identify Entities and 
 ## Process
 
 1. Read the Product Spec and domain guidance.
-2. Review the event-storming result: actors, commands, events, policies, and external systems.
+2. Review the business flow: actors, what they do, what happens as a result, what must follow, and external systems.
 3. Identify domain Entities, Value Objects, behavior and rules, and group them into Aggregates with root Entities.
 4. Describe application services that coordinate Aggregate methods, repositories, external effects and transaction boundaries without owning domain decisions.
 5. Choose bounded contexts with the comparison criteria above and record the reasons for the chosen boundaries.
-6. Do not infer a bounded context from an aggregate, domain service, event-storming cluster, technical subsystem, algorithm, or named feature alone.
+6. Do not infer a bounded context from an aggregate, domain service, technical subsystem, algorithm, or named feature alone.
 7. Decide consistency, transaction, and integration boundaries only as far as the design needs them.
 8. Explain the advantages and trade-offs of the selected Context boundaries against plausible alternatives.
 9. Ask one question at a time if a stakeholder perspective or material boundary decision is still missing.
@@ -48,7 +47,7 @@ For each target domain, define at least one Aggregate and identify Entities and 
 
 ## Connection
 
-- `event-storming` exposes the business flow and domain shape.
+- `requirements` states the business flow and rules.
 - `ddd-design` identifies domain models and Aggregates, application coordination, and then compares bounded-context candidates.
 - `codebase-design` turns the settled DDD shape into package, module, and seam decisions using the weakest sufficient code boundary.
 

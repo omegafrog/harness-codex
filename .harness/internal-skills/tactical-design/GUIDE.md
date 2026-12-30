@@ -25,7 +25,7 @@ After each section, run `node .harness/scripts/harness-check.mjs --section <sect
 
 `bounded-context`가 확정한 요구사항을 BC별 도메인 모델로 옮긴다. [공통 절차](../domain-model/references/deepening.md)에 따라 입력의 준비 상태를 확인한 뒤 [전술 설계 템플릿](../domain-model/references/template.md)의 모델 표를 채운다.
 
-1. 요청 원문, 확정된 `requirements.md`의 BIZ·INV·EX·AC, 이벤트 흐름(`docs/specs/<plan-set-id>/diagrams/events/*.puml`), `CONTEXT-MAP.md`의 서브도메인·컨텍스트와 업무별 소유 컨텍스트, 적용된 사용자 답변, `CONTEXT.md`, 기존 프로젝트 모델·연결된 ADR을 읽는다. 앞 단계가 확정한 BC 경계와 용어를 사용한다.
+1. 요청 원문, 확정된 `requirements.md`의 BIZ·INV·EX·AC, 업무별 `흐름`, `CONTEXT-MAP.md`의 서브도메인·컨텍스트와 업무별 소유 컨텍스트, 적용된 사용자 답변, `CONTEXT.md`, 기존 프로젝트 모델·연결된 ADR을 읽는다. 앞 단계가 확정한 BC 경계와 용어를 사용한다.
 2. `context.workspace.source`에 추적된 소스가 있으면 현행 소유 모델, 상태, 강제 메서드, Repository, 트랜잭션을 확인한다. 조사 여부는 assignment의 `Code research:` 줄을 따른다. 그 줄이 없으면(첫 설계) [code-research](../code-research/GUIDE.md)를 읽기 전용 `code_researcher`에게 맡기고, 결과를 받은 뒤 모델을 정한다. 이름 한두 개의 확인은 맡기지 않고 직접 검색한다. 기존 소유자 확장을 먼저 판단하고 실제 코드와 승인 target을 구분한다. 조사 내역은 전술 설계 본문에 옮기지 않는다. 현행 코드 분석과 기존 코드 교체·이전·재배선 방법은 설계 문서에 쓰지 않고 구현 단계(tactical-code)로 넘긴다. 설계 판단에 필요한 기존 제약만 한 줄로 쓴다.
 3. 확정된 BC마다 SD 분류와 규칙에 필요한 깊이로 Entity, Value Object, 외부 시스템을 정의한다. 정체성과 생애주기, 식별 필요성을 확인해 종류를 정한다. Entity를 식별하는 개념, 규칙에 필요한 속성의 개념 이름과 업무 의미, 메서드의 입력 개념·결과 종류·효과를 기록한다. 필드와 매개변수의 타입은 적지 않는다(구현이 정한다). Value Object의 구성 속성과 제약 및 포함 위치를 기록한다. 외부 소유 업무에는 실제 공개 계약을 쓴다. 판단 과정이나 요구사항 인용을 별도 문단으로 반복하지 않는다.
    - 기존 Entity·Value Object 행은 Application Service의 `기존 진입점` 표([템플릿](../domain-model/references/template.md))와 같은 기존 코드 이름을 쓴다.
@@ -82,7 +82,7 @@ On a rerun, reuse decisions only when their relevant requirements, model declara
 
 확정된 업무의 Use Case를 실제 모델과 포트 호출로 조합한다. [공통 절차](../domain-model/references/deepening.md)에 따라 입력의 준비 상태를 확인한 뒤 [템플릿](../domain-model/references/template.md)의 BC별 Application Service·사용 인터페이스를 채운다.
 
-1. 요구사항의 업무별 시나리오·규칙·예외·결과, `diagrams/events/*.puml`의 이벤트 흐름, 적용된 사용자 답변, 모델의 메서드·책임·Aggregate, 관련 ADR과 Context Map의 방향·판단 소유자를 읽는다. 외부 시스템이 업무 전체를 소유하는 BIZ는 외부 시스템의 공개 메서드와 업무 연결로 표현한다.
+1. 요구사항의 업무별 시나리오·규칙·예외·결과, 적용된 사용자 답변, 모델의 메서드·책임·Aggregate, 관련 ADR과 Context Map의 방향·판단 소유자를 읽는다. 외부 시스템이 업무 전체를 소유하는 BIZ는 외부 시스템의 공개 메서드와 업무 연결로 표현한다.
 1-1. Use Case를 설계하기 전에 기존 동작에 붙는 요구사항 ID(`안에서`·`때`·`등록·게시 처리 중` 등)를 모은다. 기존 진입점(라우트·컨트롤러·작업·핸들러)은 코드 조사 결과로 확인하고, 결과에 없는 것만 직접 검색해 읽는다. 추측하지 않는다. [템플릿](../domain-model/references/template.md)의 `기존 진입점` 표를 채우고, 영향받는 각 AS의 호출 순서에 붙는 위치를 적는다(예: `AS-xx는 <진입점> 안에서 완료 전에 실행`). 기존 진입점이 요구 결과와 충돌하면(예: 요구는 준비 후 완료인데 코드는 먼저 게시) 임의로 고르지 않고 업무 결과 충돌로 소유 stage의 gap·질문으로 반환한다.
 2. 각 로컬 Use Case 메서드는 이름·입력 개념·결과 종류와 BIZ ID를 갖는다. 입력은 이름 붙은 개념, 결과는 이름 붙은 결과 종류로 적고 타입 있는 필드·매개변수는 쓰지 않는다. 번호가 있는 호출 순서로 도메인 메서드와 포트를 실제 이름의 업무 수준 호출로 부르되 저장소 호출과 매개변수를 하나씩 나열하지 않고, 규칙 거절, 예외, 외부·저장 실패 때의 반환·후속 행동을 명시한다. 해당 판단은 규칙 책임 표의 모델에게 유지한다. 필요한 모델이나 규칙이 없으면 가장 앞선 소유 stage로 돌아간다.
 3. 각 쓰기 트랜잭션은 변경 Aggregate, 호출 순서에 연결된 정확한 시작·커밋·롤백 조건과 시점을 기록한다. 트랜잭션이 없으면 이유를 기록한다. 여러 독립 트랜잭션이 있다면 순서와 부분 실패 시 업무 결과를 묶어서 기술한다.

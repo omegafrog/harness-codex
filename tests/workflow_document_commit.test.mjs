@@ -29,7 +29,7 @@ test('discover, to-ticket and sync-contracts commit only their own documents whe
     const result = async (skill, status) => { await writeFile(raw, JSON.stringify({ status })); return commitWorkflowDocuments({ root, input: { skill, context: { plan_set_id: 'set' } }, rawPath: raw }); };
     assert.equal(await result('discover', 'action_required'), null, 'only a completed stage commits');
     assert.match(await result('discover', 'completed'), /^[0-9a-f]{40}$/);
-    assert.deepEqual(git('show', '--name-only', '--format=', 'HEAD').split('\n').sort(), ['CONTEXT.md', 'docs/specs/set/product-spec.md']);
+    assert.deepEqual(git('show', '--name-only', '--format=', 'HEAD').split('\n').sort(), ['docs/specs/set/product-spec.md']);
     assert.match(await result('to-ticket', 'completed'), /^[0-9a-f]{40}$/);
     assert.deepEqual(git('show', '--name-only', '--format=', 'HEAD').split('\n'), ['docs/plans/set/auth.md']);
     assert.equal(await result('to-ticket', 'completed'), null, 'nothing to commit is not an error');
@@ -50,7 +50,7 @@ test('discover, to-ticket and sync-contracts commit only their own documents whe
 });
 
 // The analysis is a plan set document; the stakeholder cards it read belong to the project and are never committed by the runner.
-test('discover commits its plan set documents and the glossary and leaves project stakeholder cards visible', async () => {
+test('discover commits only its plan set documents and leaves the glossary and project stakeholder cards visible', async () => {
   const root = await mkdtemp(join(tmpdir(), 'stakeholder-docs-'));
   const git = (...args) => execFileSync('git', ['-C', root, '-c', 'user.name=T', '-c', 'user.email=t@example.test', ...args], { encoding: 'utf8' }).trim();
   try {
@@ -66,7 +66,7 @@ test('discover commits its plan set documents and the glossary and leaves projec
     assert.equal(await result('action_required'), null, 'a stage waiting for the user commits nothing');
     assert.equal(await result('completed', '../escape'), null, 'a plan set ID that is not a plain name is refused');
     assert.match(await result('completed'), /^[0-9a-f]{40}$/);
-    assert.deepEqual(git('show', '--name-only', '--format=', 'HEAD').split('\n'), ['CONTEXT.md', 'docs/specs/set/stakeholder-analysis.md']);
+    assert.deepEqual(git('show', '--name-only', '--format=', 'HEAD').split('\n'), ['docs/specs/set/stakeholder-analysis.md']);
     assert.equal(git('log', '-1', '--format=%s'), 'discover: set');
     // The project card stays untracked for its owner.
     const status = git('status', '--short', '--untracked-files=all');
@@ -76,9 +76,9 @@ test('discover commits its plan set documents and the glossary and leaves projec
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-// Both requirements stages commit the plan set's documents; discover also commits the glossary, requirements the context map
+// Both requirements stages commit the plan set's documents; requirements also commits the context map,
 // and the glossary only when it reports it, and project cards stay visible.
-test('each requirements stage commits docs/specs of its plan set, requirements also commits CONTEXT-MAP.md, discover CONTEXT.md, and project cards stay visible', async () => {
+test('each requirements stage commits docs/specs of its plan set, requirements also commits CONTEXT-MAP.md, and project cards stay visible', async () => {
   assert.deepEqual(REQUIREMENTS_STAGES, ['discover', 'requirements']);
   const root = await mkdtemp(join(tmpdir(), 'requirements-docs-'));
   const git = (...args) => execFileSync('git', ['-C', root, '-c', 'user.name=T', '-c', 'user.email=t@example.test', ...args], { encoding: 'utf8' }).trim();
@@ -95,7 +95,7 @@ test('each requirements stage commits docs/specs of its plan set, requirements a
     const lastFiles = () => git('show', '--name-only', '--format=', 'HEAD').split('\n').sort();
     const lastSubject = () => git('log', '-1', '--format=%s');
 
-    // discover writes the plan set's documents (diagrams included) and settles the glossary; it does not own the map.
+    // discover writes the plan set's documents only; the glossary and the map belong to requirements.
     await writeFile(join(root, 'docs/specs/set/requirements.md'), '# 요구사항 명세\n\n- 상태: draft\n');
     await writeFile(join(root, 'docs/specs/set/stakeholder-analysis.md'), '# Stakeholder 분석\n');
     await writeFile(join(root, 'docs/specs/set/diagrams/events/SD-01.events.puml'), '@startuml\n@enduml\n');
@@ -104,7 +104,7 @@ test('each requirements stage commits docs/specs of its plan set, requirements a
     await writeFile(join(root, 'app.txt'), 'app in progress\n');
     assert.equal(await run('discover', 'action_required'), null, 'a stage waiting for the user commits nothing');
     assert.match(await run('discover'), /^[0-9a-f]{40}$/);
-    assert.deepEqual(lastFiles(), ['CONTEXT.md', 'docs/specs/set/diagrams/events/SD-01.events.puml', 'docs/specs/set/requirements.md', 'docs/specs/set/stakeholder-analysis.md'], 'a stage that does not own the context map leaves it for requirements');
+    assert.deepEqual(lastFiles(), ['docs/specs/set/diagrams/events/SD-01.events.puml', 'docs/specs/set/requirements.md', 'docs/specs/set/stakeholder-analysis.md'], 'a stage that does not own the glossary and the map leaves them for requirements');
     assert.equal(lastSubject(), 'discover: set');
     assert.match(git('status', '--short'), /M CONTEXT-MAP\.md/);
 

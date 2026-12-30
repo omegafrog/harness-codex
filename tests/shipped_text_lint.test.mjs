@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 const ROOT = new URL('../.harness/internal-skills/', import.meta.url).pathname;
 // Only the skills that carry the question criteria; other skills legitimately use "방문자" or "지도" (verification map).
-const SKILLS = new Set(['grilling', 'stakeholder-analysis', 'stakeholder-persona', 'event-storming', 'ubiquitous-language', 'subdomain-classification', 'requirements-fix', 'requirements-gap-review', 'bounded-context']);
+const SKILLS = new Set(['grilling', 'stakeholder-analysis', 'stakeholder-persona', 'discover', 'requirements', 'requirements-fix', 'requirements-gap-review']);
 const BANNED = /(?<![가-힣])지도(?![가-힣]*(?:는지|인지|한지))(?:\s|를|가|에|$)|핀을|장소 목록|방문자|예약 달력/;
 
 async function* markdown(dir) {

@@ -12,7 +12,7 @@
 <a id="no-new-scope"></a>
 ## 규칙 근거 확인
 
-`requirements.md`의 해당 업무, 규칙, 예외, 완료 조건과 `diagrams/events/*.puml`의 이벤트 흐름을 읽고 연결된 승인·수정 답변 원문(`answers.json`, `question_id`)을 대조한다. 규칙의 발동 조건, 불변식이나 예외, 성공·실패 결과 중 빠진 정보가 있으면 문서의 소유 stage로 반환한다. 같은 판단을 모델 표·책임 표·Application Service에 여러 번 정의하지 않는다. 책임 표에서 정의하고 나머지 요소는 메서드와 요구 ID로 연결한다.
+`requirements.md`의 해당 업무, 규칙, 흐름, 예외, 완료 조건을 읽고 연결된 승인·수정 답변 원문(`answers.json`, `question_id`)을 대조한다. 규칙의 발동 조건, 불변식이나 예외, 성공·실패 결과 중 빠진 정보가 있으면 문서의 소유 stage로 반환한다. 같은 판단을 모델 표·책임 표·Application Service에 여러 번 정의하지 않는다. 책임 표에서 정의하고 나머지 요소는 메서드와 요구 ID로 연결한다.
 
 이미 확정된 동작의 사실이 불충분하거나 충돌하면 가장 앞선 소유 stage와 부족한 사실 및 근거를 기록한다. 요구사항 자체에 조건·예외·결과가 빠졌으면 `requirements-fix`, 관계와 결정 소유자가 불명확하면 `bounded-context`에 반환한다. Aggregate 일관성이나 호출 실패 시 사용자에게 보이는 결과처럼 설계를 바꾸는 업무 판단은 확정 근거를 먼저 찾는다. `aggregate-design`과 `application-service`는 이미 승인된 범위 안에서 실제 설계 선택이 남았을 때만 업무 결과의 차이, 권장안과 이유를 한 묶음의 한국어 질문으로 `action_required / USER_DECISION_REQUIRED`를 반환할 수 있다. 답변이 고정 요구사항을 바꾸거나 규칙·예외를 추가하면 답변 근거와 함께 `requirements-fix`로 반환한다. 변경된 요구사항은 다시 확정하고 사용자 승인을 받은 뒤 전술 설계에 반영한다.
 

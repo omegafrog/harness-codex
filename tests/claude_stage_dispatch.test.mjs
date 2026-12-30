@@ -394,7 +394,7 @@ test('domain sync is the stage worker\'s own step: the refusal is addressed to t
   assert.match(text, /HARNESS_STAGE_EXECUTION_ID=bounded-context-9 node \.harness\/scripts\/harness-domain\.mjs sync plan/);
   assert.doesNotMatch(text, /Send this to the same subagent/);
   assert.match(missing.why, /worker writes the proposal itself; the caller never runs it/);
-  const guide = await readFile(join(process.cwd(), '.harness/internal-skills/bounded-context/GUIDE.md'), 'utf8');
+  const guide = await readFile(join(process.cwd(), '.harness/internal-skills/requirements/GUIDE.md'), 'utf8');
   assert.match(guide, /domain-sync-proposal\.json`에 항상 직접 저장한다/);
   assert.match(guide, /이 stage가 직접 실행하며, 호출자에게 부탁하지 않는다/);
   assert.match(guide, /`result\.summary`는 사용자 승인 요약으로 쓴다\(12줄 이하/);

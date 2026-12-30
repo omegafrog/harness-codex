@@ -234,10 +234,10 @@ test('a review older than the latest reopen of requirements-fix does not count',
 });
 
 test('requirements-fix GUIDE: steps are numbered once and in order, cross references point at the right step, the reviewer is run once and merged into one batch', async () => {
-  const guide = await read('.harness/internal-skills/requirements-fix/GUIDE.md');
+  const guide = await read('.harness/internal-skills/requirements/GUIDE.md');
   const numbers = [...guide.matchAll(/^(\d+)\. /gm)].map((match) => Number(match[1]));
   assert.deepEqual(numbers, numbers.map((_, index) => index + 1), 'no number is used twice');
-  const step = (n) => guide.split('\n').find((line) => line.startsWith(`${n}. `));
+  const step = (n) => guide.slice(guide.indexOf(`\n${n}. `) + 1).split(/\n(?=\d+\. |## )/)[0];
   assert.match(step(7), /requirements_gap_reviewer/);
   assert.match(step(7), /once per execution attempt chain/);
   assert.match(step(7), /exact current `input_path`/);

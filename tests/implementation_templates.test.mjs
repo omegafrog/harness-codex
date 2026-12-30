@@ -31,7 +31,7 @@ test('scoped-reading reference exists, is linked from the eight stage GUIDEs, an
   const ref = readFileSync(`${SKILLS}/domain-model/references/scoped-reading.md`, 'utf8');
   assert.match(ref, /^## full read/m);
   assert.match(ref, /^## scoped read/m);
-  for (const name of ['domain-model', 'aggregate-design', 'application-service', 'context-boundary', 'tactical-technology', 'tactical-api', 'tactical-data', 'requirements-fix', 'to-ticket']) {
+  for (const name of ['domain-model', 'aggregate-design', 'application-service', 'context-boundary', 'tactical-technology', 'tactical-api', 'tactical-data', 'requirements', 'to-ticket']) {
     assert.match(readFileSync(`${SKILLS}/${name}/GUIDE.md`, 'utf8'), /scoped-reading\.md/, name);
   }
 });
@@ -47,7 +47,7 @@ test('the existing-entry-point table is in the template and referenced by the ap
 test('requirements-fix keeps unsaid derived behavior out of confirmed requirements and reviewers hand it back', () => {
   const read = (p) => readFileSync(`${SKILLS}/${p}`, 'utf8');
   assert.match(read('requirements-fix/references/template.md'), /### 6\.7 사용자가 말하지 않은 추가 동작[\s\S]*\| 권장 \|/);
-  assert.match(read('requirements-fix/GUIDE.md'), /글자 그대로 읽으면[\s\S]*6\.7[\s\S]*CONTEXT-MAP\.md/);
+  assert.match(read('requirements/GUIDE.md'), /글자 그대로 읽으면[\s\S]*6\.7[\s\S]*CONTEXT-MAP\.md/);
   assert.match(read('requirements-gap-review/GUIDE.md'), /owner_stage: requirements-fix/);
   assert.match(read('tactical-contract-review/GUIDE.md'), /`requirements`로 적고 두 문장을 그대로 인용/);
   for (const d of ['tactical-data', 'tactical-api', 'application-service', 'domain-model', 'context-boundary']) assert.match(read(`${d}/GUIDE.md`), /owner_stage: requirements-fix/, d);

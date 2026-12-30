@@ -58,7 +58,7 @@ function compactSchema(node, described) {
 const TICKET_DRIVEN_STAGES = new Set(['tactical-code']);
 
 // Stages whose GUIDE opens each document at the step that names it; reading everything in the first turn would only grow every later call.
-const READ_BY_STEP_STAGES = new Set(['discover']);
+const READ_BY_STEP_STAGES = new Set(['discover', 'requirements']);
 
 // discover works from the request, the discussion ledger and the two documents it writes: the list of code areas and of later documents is left out.
 const DISCOVER_DOCUMENT = /(?:^|\/)(?:stakeholder-analysis|requirements)\.md$|^CONTEXT(?:-MAP)?\.md$/;

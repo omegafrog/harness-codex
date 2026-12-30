@@ -11,7 +11,7 @@ model_tier: low_performance
 
 모델 이름은 영어 PascalCase로(한국어 용어는 설명에), 새 메서드 이름은 영어 camelCase로 쓴다. 이미 있는 이름은 바꾸지 않는다([작성 기준](references/template.md)).
 
-1. 요청 원문, 확정된 `requirements.md`의 BIZ·INV·EX·AC, 이벤트 흐름(`docs/specs/<plan-set-id>/diagrams/events/*.puml`), `CONTEXT-MAP.md`의 서브도메인·컨텍스트와 업무별 소유 컨텍스트, 적용된 사용자 답변, `CONTEXT.md`, 기존 프로젝트 모델·연결된 ADR을 읽는다. 앞 단계가 확정한 BC 경계와 용어를 사용한다.
+1. 요청 원문, 확정된 `requirements.md`의 BIZ·INV·EX·AC, 업무별 `흐름`, `CONTEXT-MAP.md`의 서브도메인·컨텍스트와 업무별 소유 컨텍스트, 적용된 사용자 답변, `CONTEXT.md`, 기존 프로젝트 모델·연결된 ADR을 읽는다. 앞 단계가 확정한 BC 경계와 용어를 사용한다.
 2. `context.workspace.source`에 추적된 소스가 있으면 직접 검색하지 않고 [code-research](../code-research/GUIDE.md)를 읽기 전용 `code_researcher`에게 맡겨 현행 소유 모델, 상태, 강제 메서드, Repository, 트랜잭션을 확인한다. 기존 소유자 확장을 먼저 판단하고 실제 코드와 승인 target을 구분한다. 조사 내역은 전술 설계 본문에 옮기지 않는다. 현행 코드 분석과 기존 코드 교체·이전 방법은 설계 문서에 쓰지 않고 구현 단계(tactical-code)로 넘긴다. 설계 판단에 필요한 기존 제약만 한 줄로 쓴다.
 3. 확정된 BC마다 SD 분류와 규칙에 필요한 깊이로 Entity, Value Object, 외부 시스템을 정의한다. 정체성과 생애주기, 식별 필요성을 확인해 종류를 정한다. Entity ID와 타입, 속성 이름·타입·업무 의미, 메서드 입력·결과·효과를 기록한다. Value Object의 구성 속성과 제약 및 포함 위치를 기록한다. 외부 소유 업무에는 실제 공개 계약을 쓴다. 판단 과정이나 요구사항 인용을 별도 문단으로 반복하지 않는다.
    - 기존 Entity·Value Object 행은 Application Service의 `기존 진입점` 표([템플릿](../domain-model/references/template.md))와 같은 기존 코드 이름을 쓴다.

@@ -138,7 +138,7 @@ export async function writeOutputSchema({ root, input, prefix, path, provider = 
   for (const key of ['effect', 'example', 'excludes']) if (option?.properties?.[key] && !option.required.includes(key)) option.required = [...option.required, key];
   // scope_effect is declared by the requirements stages that ask content questions (questions.mjs assertQuestionContext); other stages do not carry it.
   if (option?.properties?.scope_effect) {
-    if (stageCovers(flow, ['stakeholder-analysis', 'event-storming', 'subdomain-classification', 'requirements-fix'])) { if (!option.required.includes('scope_effect')) option.required = [...option.required, 'scope_effect']; }
+    if (stageCovers(flow, ['stakeholder-analysis', 'requirements-fix'])) { if (!option.required.includes('scope_effect')) option.required = [...option.required, 'scope_effect']; }
     else delete option.properties.scope_effect;
   }
   if (result.review_request) {

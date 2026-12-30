@@ -14,7 +14,7 @@ import { outsideFences } from '../.harness/src/workflow/structure-model.mjs';
 import { writeBizView } from '../.harness/src/workflow/biz-view.mjs';
 
 const template = await readFile(new URL('../.harness/internal-skills/requirements-fix/references/template.md', import.meta.url), 'utf8');
-const SAMPLE = template.slice(template.indexOf('# 요구사항 명세'), template.indexOf('## 5. hotspot')).replace(/### 요구사항 초안[\s\S]*?(?=### 공통 규칙)/, '');
+const SAMPLE = template.slice(template.indexOf('# 요구사항 명세'), template.indexOf('## 6. 공통')).replace(/### 요구사항 초안[\s\S]*?(?=### 공통 규칙)/, '');
 
 async function workspace(t, text) {
   const root = await mkdtemp(join(tmpdir(), 'requirements-layout-'));
