@@ -28,7 +28,7 @@ test('the template is written in the reader layout: purpose first, then rules, c
   assert.ok(isReaderLayout(SAMPLE));
   assert.deepEqual(layoutProblems(SAMPLE), []);
   const biz = SAMPLE.slice(SAMPLE.indexOf('### BIZ-01'));
-  const order = ['**목적**', '**주체**', '#### 흐름', '#### 핵심 규칙', '#### 완료 조건', '#### 예외'].map((part) => biz.indexOf(part));
+  const order = ['**목적**', '#### 주체', '#### 흐름', '#### 핵심 규칙', '#### 완료 조건', '#### 예외'].map((part) => biz.indexOf(part));
   assert.ok(order.every((at, index) => at > (order[index - 1] ?? -1)), order.join());
   assert.doesNotMatch(biz, /통과|상태:|컨텍스트|stakeholder|\[SC-|<a /);
 });
@@ -113,4 +113,15 @@ test('a document of an earlier Harness is read as before', () => {
   assert.equal(isReaderLayout(former), false);
   assert.equal(fieldForm(former), former);
   assert.equal(withRuleLinks(former), former);
+});
+
+test('rules under one heading per topic and actors under a heading read as one field each', () => {
+  const text = '## 2. 업무\n\n### BIZ-01 정산 (SD-01)\n\n**목적**: 월말 합계 확정\n\n#### 주체\n\n- 담당자: 마감 요청\n- 관리자: 조회\n\n#### 핵심 규칙: 합계\n\n##### INV-01 취소 제외\n취소 거래 제외\n\n#### 핵심 규칙: 마감\n\n##### INV-02 마감 시점\n월말\n';
+  const read = fieldForm(text);
+  assert.match(read, /- 업무 목적: 월말 합계 확정/);
+  assert.match(read, /- 업무 주체: 담당자: 마감 요청; 관리자: 조회/);
+  assert.equal(read.match(/- 업무 규칙:/g).length, 1);
+  assert.match(read, /- 업무 규칙:\n[\s\S]*- INV-01 취소 제외: 취소 거래 제외\n[\s\S]*- INV-02 마감 시점: 월말/);
+  assert.doesNotMatch(read, /^#{4,}/m);
+  assert.equal(read.split('\n').length, text.split('\n').length);
 });

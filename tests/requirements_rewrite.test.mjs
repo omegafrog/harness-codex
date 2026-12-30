@@ -150,12 +150,14 @@ test('a rule an agent settled that is gone is named, one that moved is not', () 
 });
 
 test('the form check names full sentences, running flow and actors without their work, and passes the template form', () => {
-  const good = NOW.replace('#### 핵심 규칙', '**주체**\n- 담당자: 정산 마감\n\n#### 흐름\n\n1. 담당자가 마감 요청\n2. 합계 확정\n\n#### 핵심 규칙');
+  const good = NOW.replace('#### 핵심 규칙', '#### 주체\n\n- 담당자: 정산 마감\n\n#### 흐름\n\n1. 담당자가 마감 요청\n2. 합계 확정\n\n#### 핵심 규칙');
   assert.deepEqual(formProblems(good), []);
   assert.equal(misshapen(good), false);
   const bad = good.replace('- 담당자: 정산 마감', '- 담당자와 관리자').replace('1. 담당자가 마감 요청\n2. 합계 확정', '담당자가 마감을 요청한다. 합계가 확정된다.').replace('취소된 거래 → 합계에서 제외', '취소된 거래는 합계에서 제외한다.');
   assert.deepEqual([...new Set(formProblems(bad).map(({ id }) => id))].sort(), ['BIZ-01 주체', 'BIZ-01 흐름', 'INV-01']);
   assert.deepEqual(formProblems(bad, { biz: 'BIZ-02' }), []);
+  const bold = good.replace('#### 주체', '**주체**').replace(/(#### 핵심 규칙[^\n]*\n)/, '$1\n**합계**\n');
+  assert.deepEqual(formProblems(bold).map(({ id }) => id), ['BIZ-01 주체', 'BIZ-01 합계'], 'a bold line is no heading');
 });
 
 test('a line over the limit is named by its entry and activity, without making the document one to write again', () => {

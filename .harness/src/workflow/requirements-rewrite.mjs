@@ -161,8 +161,8 @@ export function formProblems(text, { biz = null } = {}) {
       continue;
     }
     if (!business || biz && business !== biz) continue;
-    if (/^\*\*주체\*\*/.test(line)) { section = '주체'; continue; }
-    if (/^\*\*[^*]+\*\*$/.test(line)) { if (section === '주체') section = null; id = null; continue; }
+    if (/^\*\*주체\*\*/.test(line)) { section = '주체'; add(`${business} 주체`, 'is bold text, not a heading; write `#### 주체`'); continue; }
+    if (/^\*\*[^*]+\*\*$/.test(line)) { if (section === '주체') section = null; id = null; add(`${business} ${line.replaceAll('*', '')}`, 'is bold text, not a heading; write `#### 핵심 규칙: 주제` for a group of rules'); continue; }
     if (/다\.$/.test(line)) { const at = id ?? `${business} ${section ?? '목적'}`; sentences.set(at, line); }
     if (section === '흐름' && !/^\d+\.[ \t]/.test(line)) add(`${business} 흐름`, 'is running text; write one numbered step per line');
     if (section === '주체' && (!/^[-*][ \t]+[^:：]+[:：][ \t]*\S/.test(line) || /[;；]/.test(line))) add(`${business} 주체`, 'needs one bullet per actor as `이름: 하는 일`');

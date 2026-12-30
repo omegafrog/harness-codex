@@ -3,13 +3,14 @@
 // document through asFieldLines(). Older documents already have that shape and pass through unchanged.
 const BIZ = /^###[ \t]+BIZ-\d+\b/;
 const COMMON = /^###[ \t]+공통 규칙[ \t]*$/;
-const SECTION = /^####[ \t]+(흐름|핵심 규칙|완료 조건|예외)[ \t]*$/;
+// Rules of several topics take one heading per topic, `#### 핵심 규칙: 주제`; together they are one field.
+const SECTION = /^####[ \t]+(?:(흐름|핵심 규칙|완료 조건|예외)|(핵심 규칙)[ \t]*[:：][ \t]*\S.*?)[ \t]*$/;
 const LABELS = { 흐름: '정상 시나리오', '핵심 규칙': '업무 규칙', '완료 조건': '완료 조건', 예외: '예외 시나리오' };
 const RULE = /^#{4,6}[ \t]+((?:INV|EX|AC)-\d+)\b[ \t]*(.*?)[ \t]*$/;
 const LINK = /\[((?:BIZ|INV|EX|AC)-\d+)\b[^\]]*\]\(#[^)]*\)/g;
 // The runner writes this list; without its links the section is empty.
 const LIST = /^(##[ \t]+업무 목록[ \t]*\n)[\s\S]*?(?=^#{1,2}[ \t]|(?![\s\S]))/m;
-const LEAD = /^\*\*(목적|주체)\*\*[ \t]*[:：]?[ \t]*(.*)$/;
+const LEAD = /^(?:\*\*|####[ \t]+)(목적|주체)(?:\*\*)?[ \t]*(?:[:：][ \t]*(.*))?$/;
 const FENCE = /^[ \t]*(?:```|~~~)/;
 
 // A citation as the worker writes it: the bare id.
@@ -59,9 +60,14 @@ export function asFieldLines(lines) {
   const source = lines.map((line) => line.replace(LINK, '$1')), out = [...source];
   for (const part of parts(source)) {
     let inside = false;
+    const opened = new Set();
     for (let at = part.start + 1; at < part.end; at += 1) {
       const section = SECTION.exec(source[at]), lead = LEAD.exec(source[at]);
-      if (section) { out[at] = `- ${LABELS[section[1]]}:`; inside = true; }
+      if (section) {
+        const label = LABELS[section[1] ?? section[2]];
+        out[at] = section[2] && opened.has(label) ? '' : `- ${label}:`;
+        opened.add(label); inside = true;
+      }
       else if (lead) {
         let end = at + 1;
         while (end < part.end && (!source[end].trim() || /^[ \t]*[-*+][ \t]/.test(source[end]))) end += 1;

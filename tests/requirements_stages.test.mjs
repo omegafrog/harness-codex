@@ -48,7 +48,7 @@ test('the requirements.md template, the stage guides and the orchestrator agree 
   assert.doesNotMatch(document, /\| 용어 \|/, 'terms live in CONTEXT.md only');
   assert.match(document, /\]\(\.\.\/\.\.\/\.\.\/CONTEXT\.md\)/);
   const biz = document.slice(document.indexOf('### BIZ-01'), document.indexOf('## 6. 공통'));
-  for (const heading of ['흐름', '핵심 규칙', '완료 조건', '예외']) assert.match(biz, new RegExp(`^#### ${heading}$`, 'm'), heading);
+  for (const heading of ['흐름', '핵심 규칙', '완료 조건', '예외']) assert.match(biz, new RegExp(`^#### ${heading}(?:: \\S.*)?$`, 'm'), heading);
   for (const field of ['상태', '통과', '컨텍스트', '참여한 stakeholder']) assert.doesNotMatch(biz, new RegExp(`^- ${field}:`, 'm'), field);
   assert.doesNotMatch(biz, /변경 이력/, 'a document holds only what is valid now');
   assert.doesNotMatch(biz, /^- (?:시작 조건|응답|이벤트 흐름):/m, 'the purpose and the normal scenario already say these');
