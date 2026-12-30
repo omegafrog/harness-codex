@@ -116,7 +116,7 @@ const EMPTY = () => ({ proposals: {}, extras: [], issues: [], not_discussed: [],
 // The user's answer to the intent question: items they corrected or filled in, and the answered question that confirms the whole.
 // `inputs` are the user's words this execution received: [{input, words}]. Each must be written into an item or explained, so none is lost.
 // `sources`: the answered questions and the instruction this execution received; the confirmation must point at one of them.
-export function confirmIntent(ledger, { source, changes = [], handled = [], ideas = [] } = {}, { restart = false, inputs = [], sources = null } = {}) {
+export function confirmIntent(ledger, { source, changes = [], handled = [], ideas = [], no_new_part: noNewPart = null } = {}, { restart = false, inputs = [], sources = null } = {}) {
   if (Object.keys(ledger.proposals).length && !restart && list(changes).length) throw new Error('The roles already discussed this intent; pass --restart true when the user corrected it, and the discussion starts again');
   if (list(ideas).length && !restart) throw new Error('ideas adds parts to the discussion, which then starts again: pass --restart true');
   const earlier = source === 'earlier';
@@ -129,6 +129,11 @@ export function confirmIntent(ledger, { source, changes = [], handled = [], idea
   const open = inputs.filter(({ input }) => { const entry = list(handled).find((item) => item?.input === input); return !entry || !(list(entry.items).length ? entry.items.every((id) => changed.has(id)) : optional(entry.why)); });
   if (open.length) throw new Error(`These words of the user are not placed. Add to handled {"input", "items": [ids that are in changes]}, or {"input", "why"} when an item already says it or it is not about the intent:\n${open.map(({ input, words }) => `- ${input}: ${words}`).join('\n')}`);
   if (!earlier && (!/^[A-Za-z][A-Za-z0-9_-]*:(?:\d+|feedback)$/.test(optional(source) ?? '') || sources && !sources.includes(source) && source !== ledger.intent.confirmed_by)) throw new Error(`source must be what the user said to this execution: the answered intent question <execution-id>:<n>, or feedback when they only sent an instruction${sources ? `. Here: ${sources.join(', ') || 'nothing; ask the intent questions'}` : ''}`);
+  // What the user confirmed is not written over by something they said later: that is a new item, unless they took the old words back.
+  const before = list(confirmedBefore(ledger)?.items);
+  const over = list(changes).filter((change) => { const old = before.find((item) => item.id === change?.id && !item.unknown); return old && squash(old.text) !== squash(change.text) && !optional(change.withdrawn); });
+  if (over.length) throw new Error(`${over.map((change) => `${change.id} is confirmed: "${before.find((item) => item.id === change.id).text}"`).join('; ')}. Something new the user wants is a new item with the next free INT-nn and its kind (there may be several goals; say in the text which comes first). Change a confirmed item only when the user took it back, with "withdrawn": "<their words>"`);
+  if (restart && list(changes).length && (list(ledger.issues).some((issue) => issue.decision) || carriedDecisions(ledger).length) && !list(ideas).length && !optional(noNewPart)) throw new Error('The decisions already settle the parts of the idea, so the roles would have nothing to discuss about the change. Add the part it brings to ideas [{name, quote, source, excerpt, offered: false, settled}], or no_new_part with why there is none');
   const items = ledger.intent.items.map((item) => ({ ...item }));
   for (const change of list(changes)) {
     const text = optional(change?.text);

@@ -74,6 +74,9 @@ test('a discussion started again keeps the decisions of the user and opens only 
   const idea = { name: '모험 시작', quote: 'q', source: 'feedback', excerpt: 'x', offered: false, settled: [] };
   const goal = { source: 'run-2:feedback', changes: [{ id: 'INT-90', kind: 'goal', text: '새 목표', measure: '측정' }], ideas: [idea] };
   assert.throws(() => confirmIntent(done, goal), /restart/);
+  assert.throws(() => confirmIntent(done, { ...goal, changes: [{ id: 'INT-01', text: '새 목표' }] }, { restart: true }), /INT-01 is confirmed/);
+  assert.equal(confirmIntent(done, { ...goal, changes: [{ id: 'INT-01', text: '새 목표', withdrawn: '그 목표는 취소' }] }, { restart: true }).intent.items[0].text, '새 목표');
+  assert.throws(() => confirmIntent(done, { ...goal, ideas: [] }, { restart: true }), /nothing to discuss/);
   const again = confirmIntent(done, goal, { restart: true });
   assert.deepEqual([again.issues.length, again.carried.map((issue) => issue.issue_id)], [0, ['ISS-01']]);
   assert.equal(again.ideas.at(-1).name, '모험 시작');
@@ -81,7 +84,7 @@ test('a discussion started again keeps the decisions of the user and opens only 
   assert.equal(roundInput(again, 'LENS-TECH', 1).decided[0].rule, 'ISS-01');
   assert.match(renderSections(again), /### ISS-01 환불 기간/);
   assert.equal(checkInput(again).decisions[0].issue_id, 'ISS-01');
-  assert.deepEqual(confirmIntent(again, { ...goal, ideas: [] }, { restart: true }).carried.length, 1, 'a second restart keeps them too');
+  assert.deepEqual(confirmIntent(again, { ...goal, ideas: [], no_new_part: '이미 있다' }, { restart: true }).carried.length, 1, 'a second restart keeps them too');
   const change = (option_id) => ({ ...again, issues: [{ issue_id: 'ISS-02', name: 'n', question: 'q', intent_ids: ['INT-90'], ideas: [], concerns: [], proposals: [], changes: ['ISS-01'], options: [option('O1', { keeps: true }), option('O2')], decision: { option_id, source: 'run-2:1' } }] });
   assert.equal(carriedDecisions(change('O1')).length, 1);
   assert.equal(carriedDecisions(change('O2')).length, 0, 'the newer decision replaces it');
@@ -98,7 +101,7 @@ test('every word the user gave is placed in the intent or explained, and a corre
   const done = confirm({ changes: [...changes, { id: 'INT-02', text: '다시 실패하면 보류한다' }], handled: [{ input: 'run-1:2', items: [budget] }, { input: 'feedback', items: ['INT-02'] }] });
   assert.deepEqual(checkInput(done).user_answers, inputs.map((entry, i) => ({ ...entry, placed: [[budget], ['INT-02']][i] })), 'the independent check sees the words and where they went');
   done.proposals['LENS-TECH'] = [];
-  const again = { source: 'run-1:1', changes: [{ id: 'INT-02', text: '고침' }] };
+  const again = { source: 'run-1:1', changes: [{ id: 'INT-02', text: '고침', withdrawn: '보류는 취소' }] };
   assert.throws(() => confirmIntent(done, again), /restart/);
   assert.deepEqual(confirmIntent(done, again, { restart: true }).proposals, {});
 });

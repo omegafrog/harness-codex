@@ -89,7 +89,7 @@ function discussionBlock(input, launched, session, request) {
   return ['<discussion_record>', 'A discussion of this idea is recorded. Take it over: do not read the attachment or the documents again and do not run `start`.',
     ...[...carriedDecisions(ledger), ...ledger.issues].map((issue) => `- ${issue.issue_id} ${issue.name}: ${issue.decision ? 'decided' : 'open'}`),
     ...(answers.length ? ['Answers of the user not recorded yet:', ...answers.map((item) => `- ${item.question_id}${asked(item.question_id) ? ` (asked: ${asked(item.question_id)})` : ''}: ${item.answer}`)] : []),
-    `Next: ${instructed ? 'the user started this run with an instruction (feedback_path): carry it out. When it changes the intent or asks to discuss again, run `confirm --restart true` with source `feedback`, the new or changed items in `changes` and any new part of the idea in `ideas`: the decisions above stay, and only what the change opens is discussed. Otherwise, ' : ''}${next}.`, '</discussion_record>'];
+    `Next: ${instructed ? 'the user started this run with an instruction (feedback_path): carry it out. When it changes the intent or asks to discuss again, run `confirm --restart true --execution-id <id> --input <file>`; the file has `source` `feedback`, new items in `changes` (a confirmed item is not written over), the part of the idea they bring in `ideas`, and in `handled` one entry for `feedback` and one for each answer above: the decisions above stay, and only what the change opens is discussed. Otherwise, ' : ''}${next}.`, '</discussion_record>'];
 }
 
 export const ASSIGNMENT_FILE = 'assignment.md';
