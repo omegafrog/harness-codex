@@ -17,10 +17,11 @@ The caller gives you paths, not a pasted requirements document:
 - `workspace_root`, exact `input_path`, exact `requirements_draft_path` and, when it exists, exact `requirements_review_path` for the current execution. A `rows_path` file also names both (`requirements_draft_path`, `requirements_review_path`). Read the user's request verbatim from `input.scope`. The draft path must be under this execution's `document_draft_root`; never substitute the canonical `docs/specs/.../requirements.md`.
 - Optional `rows_path`: JSON `{"rows":[{biz, axis, target}],"defaults":[{biz, id, text}]}` generated from the draft's non-`미정` 6.5 rows and the rules only the author decided; it leaves out what an earlier review already settled. When given, review mode returns exactly one `rows` entry per listed key, copying `biz`, `axis` and `target` verbatim, and no other rows. When `rows_path` has `"scope":"changed"`, judge only the listed rows and report `gaps` and `missing_inputs` only for `changed_biz`, but still check each changed rule (`changed_ids` when listed) against the unchanged statements of the other BIZ and report such a contradiction under the changed BIZ.
 - Read the `BIZ` sections and common sections from `requirements_draft_path`. Read `### 6.5 업무 결정 점검` (provisional in review mode), `### 6.6 빈틈 검토` and the `## 7. 출처 기록` rows for cited IDs from `requirements-review.md` in the same folder as the draft (`requirements_review_path` when given). An older plan set may still hold them in `requirements.md`; only then read them there. Preserve every quotation exactly.
+- `analysis_path` when supplied: `stakeholder-analysis.md`. Read only its `사용자 결정` (the decision line of each `ISS-nn`) and `사용자 의도`.
 - `answers_path` when supplied. Read only that file; never search a session or `.io` directory.
 - In verify mode, use actual answers from `answers_path`. Match their question IDs to the corresponding questions and option effects in the exact referenced result. Do not infer an effect from the answer text or invent one. The caller may include question/effect metadata only if the supplied references do not contain it.
 
-Read this GUIDE, the exact input path, the supplied draft path, the review document (`requirements_review_path`, or `requirements-review.md` next to the draft), the `rows_path` file when given, and the named answer/result references only. Do not search directories, read source or test code, or run repository commands. The supplied requirements draft may be large: search its headings and use targeted/chunked reads until every requested section is covered. If a supplied path is missing or unreadable, return `{"input_error":{"mode":"review|verify","path":"<exact supplied path>","reason":"<brief read failure>"}}`; use the mode from the caller's first line. Do not return empty findings as if they had been reviewed, and do not ask the caller to paste the file inline. The caller must correct the path and rerun the reviewer; this is not an environment blocker. You do not see how the author reasoned and must not guess it.
+Read this GUIDE, the exact input path, the supplied draft path, the review document (`requirements_review_path`, or `requirements-review.md` next to the draft), the `rows_path` and `analysis_path` files when given, and the named answer/result references only. Do not search directories, read source or test code, or run repository commands. The supplied requirements draft may be large: search its headings and use targeted/chunked reads until every requested section is covered. If a supplied path is missing or unreadable, return `{"input_error":{"mode":"review|verify","path":"<exact supplied path>","reason":"<brief read failure>"}}`; use the mode from the caller's first line. Do not return empty findings as if they had been reviewed, and do not ask the caller to paste the file inline. The caller must correct the path and rerun the reviewer; this is not an environment blocker. You do not see how the author reasoned and must not guess it.
 
 ## Impact
 
@@ -58,6 +59,8 @@ Follow the flow past its last step: for each completion ask what must happen nex
 
 Also name each input a BIZ depends on that has no `입력·출처` or no `실패` row (`missing_inputs`). A row you cannot judge from the text is `answered: false`.
 
+When `analysis_path` is given, compare each decided `ISS-nn` and each confirmed `INT-nn` with the document by meaning. Return in `lost` each one that a sentence weakens, narrows, widens or contradicts (`quote` that sentence), or that nothing in the document carries (`quote` null). A decision outranks an older intent item it changes. An intent item about how to work, not about what the service does, needs no sentence. This is no gap: the author corrects it without asking the user. `[]` when all arrived.
+
 Then classify the rules only the author decided: every `INV`/`EX` whose section 7 row says `요청 해석(에이전트 제안)` and names no user answer or revision, exactly the `defaults` of `rows_path` when given. Return one `defaults` entry per id. This is no gap and does not count toward the cap of gaps.
 
 ## Verify mode
@@ -82,6 +85,7 @@ Review mode: exactly one JSON object, no markdown fence and no prose. If an inpu
   "gaps": [{ "biz": "BIZ-01", "impact": "high|low", "kind": "<kind>", "scope": "within|extends", "gap": "<decision left to guesswork>", "why_it_changes_the_result": "<different observable results>", "quote": "<exact phrase>" }],
   "missing_inputs": [{ "biz": "BIZ-01", "target": "<input without rows>", "impact": "high|low", "why": "<one sentence>" }],
   "defaults": [{ "id": "INV-03", "kind": "<kind>", "covered_by": "<only for duplicate: the rule that stays>" }],
+  "lost": [{ "id": "ISS-01", "quote": "<exact sentence that differs, or null>", "what": "<what the user decided and the document does not say>" }],
   "out_of_layer": [{ "id": "INV-01", "quote": "<exact phrase>" }],
   "restated": [{ "id": "EX-02", "quote": "<exact phrase>" }]
 }

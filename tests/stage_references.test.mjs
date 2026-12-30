@@ -27,8 +27,7 @@ test('a section pattern that matches nothing keeps the whole file; omit drops se
 
 test('discover and domain-model prompts carry their always-needed references within the cap', () => {
   const discover = referenceBlocks(repo, 'discover').join('\n');
-  assert.match(discover, /<reference path="\.harness\/internal-skills\/requirements-fix\/references\/template\.md">/);
-  assert.match(discover, /### 요구사항 초안/);
+  assert.doesNotMatch(discover, /요구사항 초안|# 요구사항 명세/, 'discover writes no requirements');
   assert.doesNotMatch(discover, /### BIZ-01|## 5\. hotspot|## 6\. 공통|\| 요구사항 \| SD \||diagrams\.md">|requirements_gap_reviewer/, 'only what the discussion writes');
   const fix = referenceBlocks(repo, 'requirements').join('\n');
   assert.match(fix, /### 6\.5 업무 결정 점검/, 'requirements carries the display coverage table without a read');

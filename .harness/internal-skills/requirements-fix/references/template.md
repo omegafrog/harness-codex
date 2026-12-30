@@ -1,13 +1,12 @@
 # requirements.md 템플릿
 
-`docs/specs/<plan-set-id>/requirements.md`는 새 기능 요청의 요구사항을 한 문서에 모아 가는 living spec이다. 여러 stage가 이어서 채우고 마지막 `requirements`가 확정한다. 이 문서가 최종 모양의 정본이며 다른 stage는 이 템플릿을 링크한다. 사람이 읽는 문서이므로 한국어로 쓰고 ID, JSON 키, 경로, CLI 명령은 원형을 유지한다. 해당 사항이 없는 절에는 `해당 없음 — 이유`를 적는다.
+`docs/specs/<plan-set-id>/requirements.md`는 새 기능 요청의 요구사항을 한 문서에 모아 가는 living spec이다. `requirements`가 만들고 확정한다. 이 문서가 최종 모양의 정본이며 다른 stage는 이 템플릿을 링크한다. 사람이 읽는 문서이므로 한국어로 쓰고 ID, JSON 키, 경로, CLI 명령은 원형을 유지한다. 해당 사항이 없는 절에는 `해당 없음 — 이유`를 적는다.
 
 ## 단계별 기입
 
 | stage | 이 문서에서 하는 일 |
 |---|---|
-| `discover` | 문서를 만들고 헤더와 `### 요구사항 초안`을 쓴다. 역할별 입장과 사용자 결정은 `stakeholder-analysis.md`에 둔다 |
-| `requirements` | 초안을 `### BIZ-xx` 절로 나눠 옮긴 뒤 지우고, 헷갈리는 용어를 `CONTEXT.md`에 정한다. 남은 빈칸을 한 번에 물어 채우고 완료 조건과 `## 6`을 쓴다. 업무 묶음과 소유 컨텍스트를 `CONTEXT-MAP.md`에 쓴 뒤 `상태`를 `fixed`로 바꾼다 |
+| `requirements` | 이 문서를 만들고 `stakeholder-analysis.md`의 사용자 결정을 `### BIZ-xx` 절로 나눠 쓴다. 헷갈리는 용어를 `CONTEXT.md`에 정한다. 남은 빈칸을 한 번에 물어 채우고 완료 조건과 `## 6`을 쓴다. 업무 묶음과 소유 컨텍스트를 `CONTEXT-MAP.md`에 쓴 뒤 `상태`를 `fixed`로 바꾼다 |
 | `domain-model`부터 `context-boundary`까지 | 이 문서를 확정 입력으로 읽고 [tactical-design.md 템플릿](../../domain-model/references/template.md)의 문서를 채운다. 업무 조건·예외·결과가 빠졌으면 해당 BIZ와 근거를 `requirements-fix`에 반환한다 |
 
 `stakeholder-analysis`가 `판정: 생략`이면 이 문서를 만들지 않는다. 뒤의 stage는 문서를 쓰지 않고 생략을 결과 요약에 기록한 뒤 `completed/OK`를 반환하며, 이후 필요한 구현 흐름은 별도로 판단한다.
@@ -60,15 +59,6 @@
 - 참여한 stakeholder: [stakeholder-analysis.md](stakeholder-analysis.md)
 
 ## 2. 업무
-
-### 요구사항 초안
-
-`discover`가 사용자가 결정한 내용을 적어 `requirements`에 넘기는 임시 절이다. `requirements`가 BIZ 절로 옮기면서 이 절을 지운다. 성능·안정성·보안·비용 결정은 `### 공통 규칙`에 쓴다.
-
-- 업무 목적: 요청이 말한 범위
-- 업무 주체: 행위자: 권한
-- 정상 시나리오 초안: 1. 행위자가 … 한다
-- 예외 시나리오 초안: 조건에서는 … 한다
 
 ### 공통 규칙
 

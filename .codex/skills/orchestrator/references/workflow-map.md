@@ -4,7 +4,7 @@
 
 ## 요구사항과 승인
 
-`discover` → `requirements` 순서로 채운다. `discover`는 네 역할이 요청을 토의하고 사용자가 결정하는 데서 끝나며, 결과는 `stakeholder-analysis.md`와 `requirements.md`의 요구사항 초안이다. `requirements`는 그 초안을 업무(BIZ)로 나누고 용어와 빈칸을 채운 뒤 업무마다 소유 컨텍스트를 정해(검사 순서 `requirements-fix` → `bounded-context`) `requirements.md`를 `fixed`로 만든다. `requirements.md`에는 업무 요구만 두고, 업무 묶음과 바운디드 컨텍스트는 `CONTEXT-MAP.md`, 용어는 `CONTEXT.md`에 둔다.
+`discover` → `requirements` 순서로 채운다. `discover`는 네 역할이 요청을 토의하고 사용자가 결정하는 데서 끝나며, 결과는 `stakeholder-analysis.md` 하나다. `requirements`는 그 결정을 업무(BIZ)로 나누고 용어와 빈칸을 채운 뒤 업무마다 소유 컨텍스트를 정해(검사 순서 `requirements-fix` → `bounded-context`) `requirements.md`를 `fixed`로 만든다. `requirements.md`에는 업무 요구만 두고, 업무 묶음과 바운디드 컨텍스트는 `CONTEXT-MAP.md`, 용어는 `CONTEXT.md`에 둔다.
 
 `stakeholder-analysis`가 기존 승인 업무 안의 자명한 변경으로 `판정: 생략`이면 나머지 요구사항·전술 설계 stage는 문서 없이 생략 결과를 기록한다. 이해관계자 등록 요청은 `node .harness/scripts/harness-stakeholder.mjs add`로 사용자 소유 카드를 작성하도록 안내한다. worktree에서 사용할 카드는 커밋되어 있어야 한다.
 

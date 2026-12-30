@@ -481,6 +481,14 @@ export function recordDecisions(ledger, decisions) {
   for (const item of list(decisions)) {
     const issue = issueOf(ledger, item?.issue_id);
     if (!issue) { problems.push(`unknown issue_id ${item?.issue_id}`); continue; }
+    // A later answer that only details a decision is kept beside it: the choice and its source stay.
+    if (item.adds === true) {
+      if (!issue.decision) problems.push(`${item.issue_id}: adds needs a recorded decision`);
+      if (!optional(item.text)) problems.push(`${item.issue_id}: text (the chosen option's label and effect, or the user's own words) is required`);
+      if (!optional(item.source)) problems.push(`${item.issue_id}: source (the answer's <execution-id>:<n>) is required`);
+      if (issue.decision) issue.decision.details = [...list(issue.decision.details).filter((entry) => entry.source !== squash(item.source)), { text: optional(item.text), source: squash(item.source) }];
+      continue;
+    }
     const option = issue.options.find((o) => o.option_id === item.option_id);
     if (item.option_id && !option) problems.push(`${item.issue_id}: unknown option_id ${item.option_id}`);
     if (!option && !optional(item.text)) problems.push(`${item.issue_id}: give option_id, or text with the user's own words`);
@@ -495,12 +503,12 @@ export function recordDecisions(ledger, decisions) {
 export const decisionText = (issue) => {
   if (!issue.decision) return '대기';
   const option = issue.options.find((o) => o.option_id === issue.decision.option_id);
-  return [option ? `${option.option_id} ${option.statement}` : null, issue.decision.text ? `사용자 문구: "${issue.decision.text}"` : null].filter(Boolean).join(' — ');
+  return [option ? `${option.option_id} ${option.statement}` : null, issue.decision.text ? `사용자 문구: "${issue.decision.text}"` : null, ...list(issue.decision.details).map((entry) => `이어서 정한 것: ${entry.text}`)].filter(Boolean).join(' — ');
 };
 
-export const checkInput = (ledger, requirements = null) => ({
+export const checkInput = (ledger) => ({
   mode: 'intent-check', request: ledger.request, ...(ledger.intent.answers ? { user_answers: ledger.intent.answers } : {}), intent: ledger.intent.items.map(({ id, kind, text, measure }) => ({ id, kind: INTENT_KINDS[kind], text, ...(measure ? { measure } : {}) })),
-  decisions: ledger.issues.map((issue) => ({ issue_id: issue.issue_id, name: issue.name, ...(issue.changes && !issue.options.find((o) => o.option_id === issue.decision?.option_id)?.keeps ? { changes: issue.changes } : {}), decision: decisionText(issue) })), requirements_path: requirements,
+  decisions: ledger.issues.map((issue) => ({ issue_id: issue.issue_id, name: issue.name, ...(issue.changes && !issue.options.find((o) => o.option_id === issue.decision?.option_id)?.keeps ? { changes: issue.changes } : {}), decision: decisionText(issue) })),
 });
 
 export function recordCheck(ledger, raw) {
@@ -540,7 +548,7 @@ function decisionSection(ledger) {
     const by = ROLE_IDS.map((id) => { const p = finalPosition(ledger, id, issue.issue_id); return `${roleName(id)} ${p ? stanceLine(p) : '불참'}`; }).join(', ');
     const rows = issue.options.map((o) => `| ${[o.option_id, `${o.keeps ? '지금 그대로: ' : ''}${o.statement}${o.amended_by ? ` (${roleName(o.amended_by)}의 수정안)` : ''}`, o.gain, o.cost, o.risk].map(cell).join(' | ')} |`);
     return [`### ${issue.issue_id} ${issue.name}`, '', `**결정**: ${decisionText(issue)}`, '', `- 물은 것: ${issue.question}`, `- 의견: ${CLASSES[classifyIssue(ledger, issue)]} (${by})`, `- 관련 의도: ${issue.intent_ids.join(', ')}`,
-      ...(issue.changes ? [`- 바꿀 수 있는 기존 결정: ${issue.changes.join(', ')}`] : []), ...(issue.decision ? [`- 출처: ${issue.decision.source}`] : []), '', '| 선택지 | 제안 | 얻는 것 | 비용 | 위험 |', '|---|---|---|---|---|', ...rows].join('\n');
+      ...(issue.changes ? [`- 바꿀 수 있는 기존 결정: ${issue.changes.join(', ')}`] : []), ...(issue.decision ? [`- 출처: ${[issue.decision.source, ...list(issue.decision.details).map((entry) => entry.source)].join(', ')}`] : []), '', '| 선택지 | 제안 | 얻는 것 | 비용 | 위험 |', '|---|---|---|---|---|', ...rows].join('\n');
   }).join('\n\n');
 }
 
@@ -657,9 +665,10 @@ export function checkDiscussion({ ledger = null, analysis = '', status, required
     if (!issue.decision) { error('ISSUE_UNDECIDED', `${issue.issue_id}: 사용자 결정이 없습니다.`); continue; }
     const found = answered(issue.decision.source);
     if (found !== true && !found.some((entry) => !entry.question || named(entry.question, /ISS-\d+/g).includes(issue.issue_id))) error('ISSUE_UNDECIDED', `${issue.issue_id}: 결정 출처가 이 쟁점을 물은 답변(<execution-id>:<n>)이 아닙니다.`);
+    for (const { source } of list(issue.decision.details)) if (answered(source) !== true && !answered(source).length) error('ISSUE_UNDECIDED', `${issue.issue_id}: 이어서 정한 내용의 출처 ${source}가 기록된 답변을 가리키지 않습니다.`);
   }
-  if (!ledger.checks.length) error('INTENT_CHECK_MISSING', '결정과 요구사항 초안을 사용자 의도와 대조하지 않았습니다.');
-  for (const item of ledger.checks.filter((entry) => entry.result !== 'reflected' && !entry.accepted_by)) error('INTENT_DRIFT', `${item.intent_id}: ${CHECK_RESULTS[item.result]} — ${item.what}. 초안을 고쳐 다시 대조하거나 사용자에게 물으세요.`);
+  if (!ledger.checks.length) error('INTENT_CHECK_MISSING', '결정을 사용자 의도와 대조하지 않았습니다.');
+  for (const item of ledger.checks.filter((entry) => entry.result !== 'reflected' && !entry.accepted_by)) error('INTENT_DRIFT', `${item.intent_id}: ${CHECK_RESULTS[item.result]} — ${item.what}. 차이를 받아들일지 결정을 바꿀지 사용자에게 물으세요.`);
   return errors;
 }
 

@@ -11,7 +11,7 @@ Speak as the one role on your card in a discussion about the user's request. You
 
 ## Inputs
 
-The facilitator names one JSON input file. Read this GUIDE, that file and, in round 1, every file listed in its `read`: the terms, the boundaries, what the service does today (requirement documents) and the material the user attached. Read nothing else in the repository. In an intent check also read the document at `requirements_path`. `LENS-SECURITY` and `LENS-FINANCE` may look up official pages on the web when their tools allow it; never put project or user details in a search.
+The facilitator names one JSON input file. Read this GUIDE, that file and, in round 1, every file listed in its `read`: the terms, the boundaries, what the service does today (requirement documents) and the material the user attached. Read nothing else in the repository. `LENS-SECURITY` and `LENS-FINANCE` may look up official pages on the web when their tools allow it; never put project or user details in a search.
 
 ## Rules
 
@@ -62,10 +62,10 @@ One position for every listed issue, and `summary`: your overall position in one
 
 ## Intent check
 
-Only when the input says `mode: intent-check`. You took no part in the discussion and speak for nobody. Compare each intent item, and each of the user's own words in `user_answers`, with the decisions and the requirements (words an intent item does not carry make that item `missing` or `weakened`), and judge meaning, not wording. A decision with `changes` is the user's newer word: an intent item it names is `reflected` when the requirements follow the decision. Report only a difference that changes what the user gets.
+Only when the input says `mode: intent-check`. You took no part in the discussion and speak for nobody. Compare each intent item, and each of the user's own words in `user_answers`, with the decisions, and judge meaning, not wording. An intent item that no decision touches stands as it is: `reflected`. Words of the user that neither an intent item nor a decision carries make the closest item `missing` or `weakened`. A decision with `changes` is the user's newer word: an intent item it names is `reflected`. Report only a difference that changes what the user gets.
 
 ```json
-{"checks": [{"intent_id": "INT-01", "result": "reflected|missing|weakened|widened|conflict", "by": ["ISS-01", "INV-02"], "what": "<what differs, null when reflected>"}]}
+{"checks": [{"intent_id": "INT-01", "result": "reflected|missing|weakened|widened|conflict", "by": ["ISS-01"], "what": "<what differs, null when reflected>"}]}
 ```
 
-One check per intent item. `widened` also covers a requirement that no intent item or request phrase asks for; report it on the closest item.
+One check per intent item. `widened` also covers a decision that adds what no intent item or request phrase asks for; report it on the closest item.

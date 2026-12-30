@@ -61,10 +61,10 @@ A rejection counts once per issue, three per role, and is not returned when with
 
 `plan` prints the open issues and what each role stands for. Say for each issue it lists under `individual` which option you recommend and why, from the confirmed intent, never from the number of roles that agree; for the agreed ones (`bundle`) give one reason. Then `ask --execution-id <execution_id> --input <file>` with `{"recommend": [{"issue_id","option_id","why"}], "bundle_why": "<one line>"}` writes the questions, and the runner puts them into your submission: do not write them yourself. Your `questions` holds only what you ask on open facts, or `[]`. When the user chose `항목별로 다시 묻기`, run `ask` with `"individually": true` and a recommendation for every issue. Run `write` before returning.
 
-On resume `decide --execution-id <execution_id> --input <file>` with `{"decisions": [{"issue_id","option_id","text","source"}]}`: `text` holds the user's own words when they typed an answer.
+On resume `decide --execution-id <execution_id> --input <file>` with `{"decisions": [{"issue_id","option_id","text","source"}]}`: `text` holds the user's own words when they typed an answer. An answer to a later question that only details a decided issue is added with `{"issue_id", "adds": true, "text": "<label and effect of the chosen option, or the user's words>", "source"}`; the decision stays. How a decision works in detail is not asked here: `requirements` finds and asks it.
 
 ## 5. Intent check
 
-Write the decisions into the `requirements.md` draft first. When it already exists, open it only now and change only what a decision changes, without a note about the old rule. Then `check-input --requirements <path of the draft>`, start one fresh `stakeholder_persona` that was not in the discussion, told only that input file path, and run `check --reply <file>`. When a result is not `reflected`, correct the draft and check once more. If a difference remains, ask the user; when they accept it, `check --accept <file>` with `{"INT-nn": "<execution-id>:<n>"}`.
+Run `check-input`, start one fresh `stakeholder_persona` that was not in the discussion, told only that input file path, and run `check --reply <file>`. A result that is not `reflected` means the user's decisions and the confirmed intent differ: ask the user whether to accept the difference or change the decision. Record acceptance with `check --accept <file>` and `{"INT-nn": "<execution-id>:<n>"}`; after a changed decision (`decide`) check once more.
 
 `write` last. Never edit the sections it writes by hand.

@@ -150,6 +150,12 @@ test('completion needs the user\'s decision, an unchanged document and an intent
   recordDecisions(ledger, [{ issue_id: 'ISS-01', option_id: 'O1', source: 'e2:2' }]);
   assert.ok(done().includes('ISSUE_UNDECIDED'), 'the cited answer must be about the issue');
   recordDecisions(ledger, [{ issue_id: 'ISS-01', option_id: 'O1', source: 'e2:1' }]);
+  {
+    const detailed = recordDecisions(structuredClone(ledger), [{ issue_id: 'ISS-01', adds: true, text: '회복 실험만 계속한다', source: 'e3:1' }]);
+    assert.deepEqual([detailed.issues[0].decision.option_id, detailed.issues[0].decision.source], ['O1', 'e2:1'], 'the decision stays');
+    assert.match(renderSections(detailed), /이어서 정한 것: 회복 실험만 계속한다[\s\S]*- 출처: e2:1, e3:1/);
+    assert.throws(() => recordDecisions(structuredClone(ledger), [{ issue_id: 'ISS-01', adds: true, text: '', source: 'e3:1' }]), /text/);
+  }
   assert.equal(recordCheck(ledger, { checks: reflected(ledger).slice(1) }).status, 'retry');
   recordCheck(ledger, { checks: reflected(ledger).map((item, i) => (i ? item : { ...item, result: 'weakened', what: '하루가 이틀이 됐다' })) });
   assert.deepEqual(done(), ['INTENT_DRIFT']);

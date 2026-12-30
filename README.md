@@ -8,7 +8,7 @@
 
 - `$orchestrator` — 모델·effort를 지정한 subagent로 skill을 실행하고 상태 코드·결과 파일로 workflow 진행과 회귀를 결정
 - 최초 작업 요청은 `UserPromptSubmit` hook이 메인 orchestrator에 전달하며, `workflow-compose` subagent가 요청별 workflow를 생성한 뒤 작업 skill을 실행한다.
-- 요구사항 흐름 — 새 기능이면 `discover`(네 역할의 토의와 사용자 결정) → `requirements`(업무·용어·빈틈·컨텍스트)가 하나의 `requirements.md`를 채워 확정
+- 요구사항 흐름 — 새 기능이면 `discover`(네 역할의 토의와 사용자 결정) → `requirements`(그 결정으로 업무·용어·빈틈·컨텍스트를 정해 `requirements.md` 확정)
 - 전술 설계 흐름 — 확정된 요구사항 뒤 `tactical-design` 한 stage가 `tactical-design.md`의 모델·Aggregate·Application Service·컨텍스트 경계를 차례로 채우고 완료 때 문서 전체를 검사
 - 구현 흐름 — 완료된 tactical design 뒤 `interface`(기술·UI·API·데이터 절) → `to-ticket` → (사용자 발행 승인 후 runner 발행) → `tactical-code` 순서로 결정·ticket 분할·발행·ticket별 구현과 테스트; 실제 UI는 별도 `frontend-design` workflow가 소유
 - `to-ticket` — 완료된 tactical design과 구현 결정을 바운디드 컨텍스트·업무별 vertical ticket(의존 순서, 소유 규칙과 검증 테스트, 컨텍스트 경계 포함)으로 분할하고 독립 리뷰
@@ -106,7 +106,7 @@ node .harness/scripts/harness-stakeholder.mjs remove SH-01
 
 | stage | 하는 일 | 사용자 질문 | 추가로 쓰는 문서 |
 |---|---|---|---|
-| `requirements` | 사용자가 결정한 초안을 업무(BIZ)로 나누고 헷갈리는 용어를 정한다. 독립 검토자가 찾은 빈틈까지 한 번에 물어 채운 뒤, 기존 컨텍스트에 먼저 넣고 정말 따로 둘 때만 나눠 `상태: fixed`로 확정한다. 확정 뒤 변경은 사용자의 수정 지시로만 한다 | 남은 결정과 결과가 갈리는 경계 | `CONTEXT.md`, `CONTEXT-MAP.md` |
+| `requirements` | 사용자의 결정을 업무(BIZ)로 나누고 헷갈리는 용어를 정한다. 독립 검토자가 찾은 빈틈까지 한 번에 물어 채운 뒤, 기존 컨텍스트에 먼저 넣고 정말 따로 둘 때만 나눠 `상태: fixed`로 확정한다. 확정 뒤 변경은 사용자의 수정 지시로만 한다 | 남은 결정과 결과가 갈리는 경계 | `CONTEXT.md`, `CONTEXT-MAP.md` |
 
 `stakeholder-analysis`가 생략을 판정하면 뒤 stage와 전술 설계 stage는 문서를 쓰지 않고 생략을 기록한 채 지나간다. 확정된 `requirements.md`와 바운디드 컨텍스트는 이후 전술 설계 및 구현의 입력이다.
 

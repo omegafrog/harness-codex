@@ -9,8 +9,6 @@
 // - the `미확정 사실` table (`ID | 구분 | 사실 | 바뀌는 동작 | 처리 | 근거`) holds each fact that changes behavior and is not settled:
 //   it always has an `이용 조건` row, a `확정` row cites its source, a `해당 없음` row gives its reason, no row is `미정` when the stage
 //   completes, and an unknown that changes behavior is not filed as an out-of-scope observation.
-// - when the stage completes, the (draft) requirements.md cites the id of each `확정` `이용 조건` row (OPEN_FACT_NOT_REFLECTED), the
-//   same citation requirements-fix demands later; a resume of an analysis completed without it is exempt (`legacyReflection`).
 // - a candidate (`CAND` table, 내용 column) is a rule or an open choice, never a statement that only defers the decision
 //   (CANDIDATE_DEFERS_DECISION); a candidate recorded as 보류(후속) or merged into another is not asked now and is exempt.
 // - a candidate or OPEN row recorded as 보류(후속) names the question or option it waits on (DEFERRED_TARGET_MISSING), and none is left
@@ -206,7 +204,7 @@ export const SCENARIO_LINE = /^\s*[-*]\s*추천 조합 시나리오\s*:[ \t]*(\S
 export const hasRecommendedScenario = (analysis) => SCENARIO_LINE.test(String(analysis ?? ''));
 
 // `legacyScenario` exempts a resumed analysis written before the `추천 조합 시나리오` line existed.
-export function checkStakeholderAnalysis({ request, analysis, status, questions = 0, legacy = false, legacyCandidates = false, legacyScenario = false, legacyReflection = false, legacyDeferred = false, requirements = null, root = null, discussion = null, sourceMaterials = [], requireDiscussion = false, discussionPublished = false, questionList = null, recorded = null }) {
+export function checkStakeholderAnalysis({ request, analysis, status, questions = 0, legacy = false, legacyCandidates = false, legacyScenario = false, legacyDeferred = false, root = null, discussion = null, sourceMaterials = [], requireDiscussion = false, discussionPublished = false, questionList = null, recorded = null }) {
   if (stakeholderAnalysisSkipped(analysis)) return { ok: true, skipped: true, errors: [] };
   const text = String(request ?? '');
   const tables = parseTables(analysis);
@@ -288,14 +286,6 @@ export function checkStakeholderAnalysis({ request, analysis, status, questions 
     return { ok: errors.length === 0, errors, notes };
   }
   if (!openRows.some((row) => clean(row['구분']) === ACCESS_KIND)) errors.push(error('OPEN_FACT_ACCESS_MISSING', 'The `미확정 사실` table has no 구분 `이용 조건` row. Record who may use or see the feature (처리 해당 없음 with a reason only when the feature has no user-facing surface).'));
-  if (status === 'completed' && !legacyReflection && requirements !== null) {
-    for (const row of openRows.filter(settledAccessRow)) {
-      const id = clean(row.ID);
-      if (String(requirements).includes(id)) continue;
-      if (contentReflected(`${clean(row['사실'])} ${clean(row['바뀌는 동작'])}`, requirements)) note('OPEN_FACT_NOT_REFLECTED', `${id} (${clean(row['사실'])}) is reflected in requirements.md but the id string ${id} is not cited.`);
-      else errors.push(error('OPEN_FACT_NOT_REFLECTED', `${id} (${clean(row['사실'])}) is 확정 but requirements.md does not state its outcome. Add the outcome to the requirements.md draft line it changes and cite ${id} in its source, for example \`출처: CAND-02 채택, ${id}, answers.json <question_id>\`, then return again.`));
-    }
-  }
   for (const row of openRows) {
     const id = clean(row.ID);
     const rawKind = clean(row['구분']);
@@ -373,8 +363,7 @@ export async function evaluateStakeholderAnalysisGate({ root, input, envelope, d
   // Discriminator: every resume (answer, feedback, reopen, revision) of an earlier execution carries `context.previous_result_ref`.
   // Such a resume is exempt only when the published (non-draft) analysis already exists without the table; a new analysis,
   // or a resume of one that was written with the table, must have it.
-  const requirements = await planSetDocument(root, planSetId, 'requirements.md', draftExecutionId);
-  let legacy = false, legacyCandidates = false, legacyScenario = false, legacyReflection = false, legacyDeferred = false;
+  let legacy = false, legacyCandidates = false, legacyScenario = false, legacyDeferred = false;
   let resolution = [];
   let requireDiscussion = true;
   const resolutionNotes = [];
@@ -389,8 +378,6 @@ export async function evaluateStakeholderAnalysisGate({ root, input, envelope, d
     legacyCandidates = earlier && deferringCandidates(published.text).length > 0;
     // So is an analysis written before the recommended-combination scenario line.
     legacyScenario = earlier && !hasRecommendedScenario(published.text);
-    // And one completed before requirements.md cited its settled 이용 조건 ids: the published draft settles one it does not cite.
-    const publishedRequirements = draftExecutionId ? await planSetDocument(root, planSetId, 'requirements.md') : requirements;
     // A published 보류(후속) row that names no waiting target predates the target rule.
     legacyDeferred = earlier && deferredRows(published.text).some((row) => !row.target);
     // The rows deferred in the published analysis need their question asked: compared only against a distinct draft.
@@ -399,12 +386,9 @@ export async function evaluateStakeholderAnalysisGate({ root, input, envelope, d
       const previousExecution = /executions\/([A-Za-z0-9][A-Za-z0-9_-]*)\//.exec(String(input.context.previous_result_ref))?.[1] ?? null;
       resolution = await deferredResolutionErrors({ published: published.text, analysis: analysis.text, status: envelope.status, session, previousExecution, notes: resolutionNotes });
     }
-    // A settled id may be cited only in the records or source suffixes kept in the review file.
-    const publishedText = joinRequirements(publishedRequirements.text, (await planSetDocument(root, planSetId, REQUIREMENTS_REVIEW_DOCUMENT, publishedRequirements === requirements ? draftExecutionId : undefined)).text);
-    legacyReflection = earlier && publishedText !== null && (openFactRows(published.text) ?? []).some((row) => settledAccessRow(row) && !publishedText.includes(clean(row.ID)));
   }
   const committed = committedText(root, `docs/specs/${planSetId}/stakeholder-analysis.md`);
-  const checked = checkStakeholderAnalysis({ request: input.scope, analysis: analysis.text, status: envelope.status, questions: envelope.result?.questions?.length ?? 0, legacy, legacyCandidates, legacyScenario, legacyReflection, legacyDeferred, requirements: requirements.text, root, discussion: discussionLedger(input.session_directory, planSetId), sourceMaterials, requireDiscussion, discussionPublished: hasSections(committed),
+  const checked = checkStakeholderAnalysis({ request: input.scope, analysis: analysis.text, status: envelope.status, questions: envelope.result?.questions?.length ?? 0, legacy, legacyCandidates, legacyScenario, legacyDeferred, root, discussion: discussionLedger(input.session_directory, planSetId), sourceMaterials, requireDiscussion, discussionPublished: hasSections(committed),
     questionList: envelope.result?.questions ?? [],
     recorded: await recordedAnswers(input.session_directory, analysis.text, committed) });
   const errors = [...checked.errors, ...resolution];

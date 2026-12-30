@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { approvalText, bareItems, bareRequirements, convertContextMap, missingFromGlossary, strategyErrors, subdomainRows, workspaceStrategyErrors } from '../.harness/src/workflow/strategic-map.mjs';
+import { approvalText, bareItems, bareRequirements, convertContextMap, missingFromGlossary, requirementsSkeleton, strategyErrors, subdomainRows, workspaceStrategyErrors } from '../.harness/src/workflow/strategic-map.mjs';
 import { readContextAllocation } from '../.harness/src/workflow/domain-model-gate.mjs';
 import { requirementsFingerprint } from '../.harness/src/workflow/requirements-approval-carry.mjs';
 import { readRequirementIdDiff, recordRequirementIds } from '../.harness/src/workflow/requirements-id-diff.mjs';
@@ -164,6 +164,14 @@ test('a document equal to the committed one owes nothing; a changed one does', a
   assert.deepEqual(check(without), []);
   assert.deepEqual(check(old().replace('제목이', '본문이')), [], 'the entry in CONTEXT.md is read from the workspace');
   assert.equal(await readFile(join(root, 'CONTEXT-MAP.md'), 'utf8'), MAP, 'the check writes nothing');
+});
+
+test('discover writes only the discussion result, and requirements starts a new document from the request', () => {
+  for (const [name, allowed] of [['stakeholder-analysis.md', true], ['requirements.md', false], ['requirements-review.md', false], ['requirements.json', false]]) assert.equal(isStageDocumentTarget('discover', PLAN, `docs/specs/${PLAN}/${name}`), allowed, name);
+  assert.equal(isStageDocumentTarget('requirements', PLAN, `docs/specs/${PLAN}/requirements.md`), true);
+  const text = requirementsSkeleton(PLAN, '글을 쓰고\n지운다');
+  assert.match(text, /- 상태: draft\n- 경계, 용어: [\s\S]*  > 글을 쓰고\n  > 지운다\n[\s\S]*\n## 2\. 업무\n$/);
+  assert.equal(bareRequirements(text), text, 'already in the current shape');
 });
 
 test('the approval of a separated document covers its boundaries, and an older approval keeps matching', () => {

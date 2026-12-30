@@ -110,7 +110,7 @@ export async function commitCredit({ root, rawPath, message, body = '', extraPat
 // Specs and plans are the review basis of the implementation, so they are committed when the stage that owns them
 // completes; reviewers then read them in the history like the code, and no stage or orchestrator stages them by hand.
 // Other staged files are left as they are: the commit names only the stage's own paths.
-// The requirements stages write the plan set's documents; requirements also settles
+// discover writes stakeholder-analysis.md; requirements writes the plan set's other documents and settles
 // the context map and the glossary. The tactical design stages also write the project's model rows
 // (docs/architecture/domain-model.md) and may add terms to the glossary. These documents belong to the project.
 const TACTICAL_PROJECT_DOCUMENTS = ['docs/architecture/domain-model.md', 'CONTEXT.md'];
@@ -133,7 +133,7 @@ const TACTICAL_IMPLEMENTATION_DOCUMENTS = {
   // ADR-016 D3c: interface owns the union of its parts' documents.
   interface: (id) => ['technology', 'api', 'data'].map((name) => `docs/implementation/${id}/${name}.md`).concat('.harness/agents/EXEC.md'),
 };
-const stageDocuments = (skill, id) => TACTICAL_IMPLEMENTATION_DOCUMENTS[skill]?.(id) || [`docs/specs/${id}`, ...(PROJECT_DOCUMENTS[skill] || [])];
+const stageDocuments = (skill, id) => TACTICAL_IMPLEMENTATION_DOCUMENTS[skill]?.(id) || [skill === 'discover' ? `docs/specs/${id}/stakeholder-analysis.md` : `docs/specs/${id}`, ...(PROJECT_DOCUMENTS[skill] || [])];
 const WORKFLOW_DOCUMENTS = {
   ...Object.fromEntries(PRE_SPEC_STAGES.map((skill) => [skill, (id) => stageDocuments(skill, id)])),
   ...TACTICAL_IMPLEMENTATION_DOCUMENTS,

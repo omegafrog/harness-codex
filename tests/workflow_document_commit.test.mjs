@@ -11,7 +11,7 @@ import { explainError } from '../.harness/src/workflow/stage-cli.mjs';
 import { LEGACY_TACTICAL_DESIGN_DOCUMENT, PRE_SPEC_STAGES, REQUIREMENTS_STAGES, TACTICAL_DESIGN_DOCUMENT, TACTICAL_DESIGN_STAGES, currentTacticalDesignPath } from '../.harness/src/workflow/worktree-stages.mjs';
 
 // Workflow-owned documents are committed by their stage; unrelated project files stay visible and uncommitted.
-test('discover, to-ticket and sync-contracts commit only their own documents when they complete', async () => {
+test('requirements, to-ticket and sync-contracts commit only their own documents when they complete', async () => {
   const root = await mkdtemp(join(tmpdir(), 'workflow-docs-'));
   const git = (...args) => execFileSync('git', ['-C', root, '-c', 'user.name=T', '-c', 'user.email=t@example.test', ...args], { encoding: 'utf8' }).trim();
   try {
@@ -27,8 +27,8 @@ test('discover, to-ticket and sync-contracts commit only their own documents whe
     await writeFile(join(root, '.harness/agents/EXEC.md'), 'run\n');
     const raw = join(root, '..', `${Date.now()}-raw.json`);
     const result = async (skill, status) => { await writeFile(raw, JSON.stringify({ status })); return commitWorkflowDocuments({ root, input: { skill, context: { plan_set_id: 'set' } }, rawPath: raw }); };
-    assert.equal(await result('discover', 'action_required'), null, 'only a completed stage commits');
-    assert.match(await result('discover', 'completed'), /^[0-9a-f]{40}$/);
+    assert.equal(await result('requirements', 'action_required'), null, 'only a completed stage commits');
+    assert.match(await result('requirements', 'completed'), /^[0-9a-f]{40}$/);
     assert.deepEqual(git('show', '--name-only', '--format=', 'HEAD').split('\n').sort(), ['docs/specs/set/product-spec.md']);
     assert.match(await result('to-ticket', 'completed'), /^[0-9a-f]{40}$/);
     assert.deepEqual(git('show', '--name-only', '--format=', 'HEAD').split('\n'), ['docs/plans/set/auth.md']);
@@ -42,7 +42,7 @@ test('discover, to-ticket and sync-contracts commit only their own documents whe
     await writeFile(join(root, 'docs/plans/set/auth.md'), '# auth\n\nrevised\n');
     git('add', 'docs/plans/set/auth.md');
     await writeFile(join(root, 'docs/specs/set/product-spec.md'), '# Product\n\nrevised\n');
-    assert.match(await result('discover', 'completed'), /^[0-9a-f]{40}$/);
+    assert.match(await result('requirements', 'completed'), /^[0-9a-f]{40}$/);
     assert.deepEqual(git('show', '--name-only', '--format=', 'HEAD').split('\n'), ['docs/specs/set/product-spec.md']);
     assert.deepEqual(git('diff', '--cached', '--name-only').split('\n').sort(), ['.harness/agents/EXEC.md', 'docs/plans/set/auth.md']);
     await rm(raw, { force: true });
@@ -76,9 +76,9 @@ test('discover commits only its plan set documents and leaves the glossary and p
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-// Both requirements stages commit the plan set's documents; requirements also commits the context map,
+// discover commits the discussion result, requirements the other documents of the plan set; requirements also commits the context map,
 // and the glossary only when it reports it, and project cards stay visible.
-test('each requirements stage commits docs/specs of its plan set, requirements also commits CONTEXT-MAP.md, and project cards stay visible', async () => {
+test('discover commits stakeholder-analysis.md, requirements docs/specs of its plan set and CONTEXT-MAP.md, and project cards stay visible', async () => {
   assert.deepEqual(REQUIREMENTS_STAGES, ['discover', 'requirements']);
   const root = await mkdtemp(join(tmpdir(), 'requirements-docs-'));
   const git = (...args) => execFileSync('git', ['-C', root, '-c', 'user.name=T', '-c', 'user.email=t@example.test', ...args], { encoding: 'utf8' }).trim();
@@ -95,7 +95,7 @@ test('each requirements stage commits docs/specs of its plan set, requirements a
     const lastFiles = () => git('show', '--name-only', '--format=', 'HEAD').split('\n').sort();
     const lastSubject = () => git('log', '-1', '--format=%s');
 
-    // discover writes the plan set's documents only; the glossary and the map belong to requirements.
+    // discover commits the discussion result only; requirements, glossary and map belong to requirements.
     await writeFile(join(root, 'docs/specs/set/requirements.md'), '# 요구사항 명세\n\n- 상태: draft\n');
     await writeFile(join(root, 'docs/specs/set/stakeholder-analysis.md'), '# Stakeholder 분석\n');
     await writeFile(join(root, 'docs/specs/set/diagrams/events/SD-01.events.puml'), '@startuml\n@enduml\n');
@@ -104,7 +104,7 @@ test('each requirements stage commits docs/specs of its plan set, requirements a
     await writeFile(join(root, 'app.txt'), 'app in progress\n');
     assert.equal(await run('discover', 'action_required'), null, 'a stage waiting for the user commits nothing');
     assert.match(await run('discover'), /^[0-9a-f]{40}$/);
-    assert.deepEqual(lastFiles(), ['docs/specs/set/diagrams/events/SD-01.events.puml', 'docs/specs/set/requirements.md', 'docs/specs/set/stakeholder-analysis.md'], 'a stage that does not own the glossary and the map leaves them for requirements');
+    assert.deepEqual(lastFiles(), ['docs/specs/set/stakeholder-analysis.md'], 'requirements, glossary and map are left for the stage that owns them');
     assert.equal(lastSubject(), 'discover: set');
     assert.match(git('status', '--short'), /M CONTEXT-MAP\.md/);
 
@@ -112,7 +112,7 @@ test('each requirements stage commits docs/specs of its plan set, requirements a
     await writeFile(join(root, 'docs/specs/set/requirements.md'), '# 요구사항 명세\n\n- 상태: draft\n\n### 1.1 바운디드 컨텍스트\n');
     await writeFile(join(root, 'CONTEXT.md'), '# Context\n\n- 게시글 (커뮤니티)\n');
     assert.match(await run('requirements'), /^[0-9a-f]{40}$/);
-    assert.deepEqual(lastFiles(), ['CONTEXT-MAP.md', 'docs/specs/set/requirements.md'], 'an unreferenced project glossary stays uncommitted');
+    assert.deepEqual(lastFiles(), ['CONTEXT-MAP.md', 'docs/specs/set/diagrams/events/SD-01.events.puml', 'docs/specs/set/requirements.md'], 'an unreferenced project glossary stays uncommitted');
     assert.match(git('status', '--short'), /M CONTEXT\.md/);
     await writeFile(join(root, 'docs/specs/set/requirements.md'), '# 요구사항 명세\n\n- 상태: fixed\n');
     await writeFile(join(root, 'CONTEXT-MAP.md'), '# Context map\n\n| 커뮤니티 확정 |\n');

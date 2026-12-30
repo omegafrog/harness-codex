@@ -19,9 +19,8 @@ const requirements = (...sections) => ({ path: REQUIREMENTS_TEMPLATE, sections: 
 const tactical = [{ path: DEEPENING }, { path: TACTICAL_TEMPLATE, omit: ['^## 구형 문서'] }];
 
 export const STAGE_REFERENCES = {
-  // discover: the discussion and the user's decisions. Of requirements.md it writes only the header and the draft block.
-  discover: [{ path: `${SKILLS}/stakeholder-analysis/references/output-template.md` },
-    { path: REQUIREMENTS_TEMPLATE, sections: [header, '^### 요구사항 초안'] }],
+  // discover: the discussion and the user's decisions.
+  discover: [{ path: `${SKILLS}/stakeholder-analysis/references/output-template.md` }],
   // requirements: fixes requirements.md and the bounded contexts in one run.
   requirements: [requirements('^## 2\\. 업무', '^## 6\\. 공통', ...MAP_SHAPE), { path: COVERAGE }],
   'domain-model': tactical,

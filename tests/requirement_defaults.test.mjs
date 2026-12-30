@@ -65,6 +65,16 @@ test('a rule about how to build leaves the document or keeps only its outcome, a
   assert.match(messages(await gate(text)), /INV-03 \(INV-01\) repeat[\s\S]*### 공통 규칙/);
 });
 
+test('a decision of the discussion that the reviewer finds lost is corrected in the document, not asked again', async (t) => {
+  const { review, gate } = await setup(t);
+  const text = kindDoc('settlement', { gaps: NONE });
+  await review(text, { defaults: [{ id: 'INV-03', kind: 'failure' }], lost: [{ id: 'ISS-02', quote: '환불된 거래는 합계에서 뺀다', what: '환불은 따로 보인다' }] });
+  assert.match(messages(await gate(text)), /ISS-02 of stakeholder-analysis\.md is not what "환불된 거래는 합계에서 뺀다" says[\s\S]*do not ask the user again/);
+  assert.equal((await gate(text.replace('환불된 거래는 합계에서 뺀다', '환불된 거래는 정산서에 따로 보인다'))).ok, true);
+  await review(text, { defaults: [{ id: 'INV-03', kind: 'failure' }], lost: [{ id: 'ISS-03', quote: null, what: '보관 기간' }] });
+  assert.match(messages(await gate(text)), /ISS-03 of stakeholder-analysis\.md is missing/);
+});
+
 test('a default may be one sentence without a rule, in 6.5 and 6.6', () => {
   const check = (gaps, edit = (text) => text) => checkRequirementsDocument({ requirements: edit(kindDoc('lookup', { gaps })), stage: 'requirements-fix', complete: true }).errors.map(({ message }) => message);
   const row = (basis) => gapTable(['GAP-01', 'BIZ-01', 'low', '목록 정렬이 어떤지', '기본값', basis]);

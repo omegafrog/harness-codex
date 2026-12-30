@@ -22,7 +22,7 @@ const USAGE = `Usage: harness-stakeholder-discussion.mjs <command> --ledger <dis
   ask    --execution-id <id> --input <{recommend:[{issue_id,option_id,why}],bundle_why,individually}.json>
                                        writes the questions on the issues; the runner puts them into your submission
   decide --execution-id <id> --input <{decisions}.json>
-  check-input [--requirements <path>]  writes the input file of the intent check
+  check-input                          writes the input file of the intent check
   check  --reply <file> | --accept <{INT-01: answer id}.json>
   write  --document <stakeholder-analysis.md>
 `;
@@ -105,7 +105,7 @@ async function main() {
   }
   const ledger = await readLedger(path);
   if (!ledger) throw new Error('No discussion yet; run start first');
-  if (command === 'check-input') return print({ input: await file('intent-check.json', checkInput(ledger, flags.requirements ? resolve(flags.requirements) : null)) });
+  if (command === 'check-input') return print({ input: await file('intent-check.json', checkInput(ledger)) });
   if (command === 'plan' && !intentConfirmed(ledger)) return print({ intent: 'not confirmed', unknown: ledger.intent.items.filter((item) => item.unknown).map((item) => item.id), next: CONFIRM_FIRST });
   if (command === 'plan') return print({ missing: openRounds(ledger), ...questionPlan(ledger) });
   if (command === 'ask') {

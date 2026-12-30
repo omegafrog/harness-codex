@@ -126,6 +126,8 @@ export function isStageDocumentTarget(skill, planSetId, path, { planIds = [] } =
     return ['tactical-code', 'e2e-test'].includes(skill) || isStageDocumentTarget(skill, planSetId, `${spec}requirements.md`);
   }
   const implementation = `docs/implementation/${planSetId}/`;
+  // discover ends with the user's decisions: it writes the discussion result and nothing else.
+  if (skill === 'discover') return path === `${spec}stakeholder-analysis.md`;
   if (REQUIREMENTS_STAGES.includes(skill)) {
     return path.startsWith(spec) || stageCovers(skill, 'bounded-context') && ['CONTEXT.md', 'CONTEXT-MAP.md'].includes(path);
   }

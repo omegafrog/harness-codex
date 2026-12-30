@@ -420,6 +420,10 @@ export function checkRequirementsDocument({ requirements, stage, complete = fals
       errors.push({ code: 'OPEN_FACT_NOT_REFLECTED', id, message: `${id} (${clean(row['사실'])}) is 확정 but requirements.md never cites ${id}. Reflect it as an INV, EX, AC or 업무 주체 entry of the affected BIZ that cites ${id}.`, owner_stage: WORKTREE_STAGE.REQUIREMENTS });
     }
   }
+  // Every issue the user decided in the discussion arrives in the requirements; the gap reviewer judges whether its meaning did.
+  for (const { id, name } of complete && analysis !== null && !stakeholderAnalysisSkipped(analysis) ? decidedIssues(analysis) : []) {
+    if (!new RegExp(`\\b${id}\\b`).test(lines.join('\n'))) errors.push({ code: 'DECISION_NOT_REFLECTED', id, message: `The user decided ${id} (${name}) but the requirements never cite it. State the decision as an INV, EX, AC or 6.1 entry of the affected BIZ and cite ${id} in the section 7 row of that entry.`, owner_stage: WORKTREE_STAGE.REQUIREMENTS });
+  }
   if (complete && (stage === WORKTREE_STAGE.REQUIREMENTS || stage === WORKTREE_STAGE.BOUNDED_CONTEXT)) {
     for (const { context, cell } of readContextAllocation(requirements).errors) {
       note('BIZ_ALLOCATION_MALFORMED', `${context} allocates \`${cell}\`, which is not an ascending BIZ range with one prefix and the same zero-padding.`, context);
@@ -427,6 +431,12 @@ export function checkRequirementsDocument({ requirements, stage, complete = fals
   }
   if (complete && (stage === WORKTREE_STAGE.REQUIREMENTS || stage === WORKTREE_STAGE.BOUNDED_CONTEXT)) for (const e of notFixedErrors({ lines, analysis })) note(e.code, e.message, e.id);
   return { ok: errors.length === 0, errors, notes };
+}
+
+// The issues under `## 사용자 결정` of a discussion result. An analysis of an earlier format has none.
+function decidedIssues(analysis) {
+  const section = /^## 사용자 결정[ \t]*\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(analysis)?.[1] ?? '';
+  return [...section.matchAll(/^### (ISS-\d+)[ \t]*(.*)$/gm)].map(([, id, name]) => ({ id, name: name.trim() }));
 }
 
 // ---- recheck before the requirements approval ------------------------------------------------------------------------
@@ -721,6 +731,8 @@ async function reviewerPaths({ root, executionId, ids, planSetId, draftExecution
       if (draft) parts.push(`requirements_draft_path ${draft}`);
       const review = await resolveStageDocument(root, requirementsReviewPath(planSetId), draftExecutionId);
       if (review && existsSync(review)) parts.push(`requirements_review_path ${review}`);
+      const analysis = join(root, specArtifactPath(planSetId, 'stakeholder-analysis.md'));
+      if (existsSync(analysis)) parts.push(`analysis_path ${analysis}`);
     } catch { /* an unsafe draft is refused by the finish checks */ }
   }
   const answers = ids.map((id) => stageExecutionPaths(root, id).files.answers).filter((path) => { try { return readFileSync(path) && true; } catch { return false; } });
@@ -905,13 +917,19 @@ async function gapReviewEvidenceRun({ root, executionId, requirements, planSetId
   if (!Array.isArray(latestGaps)) return error(`The last ${GAP_REVIEWER} answer is not the JSON object {"rows":[...],"gaps":[...],"missing_inputs":[...]} its GUIDE defines, so its findings cannot be matched to the document. Run the review again.`);
   const missingOf = (item) => item?.missing_inputs ?? item?.missing_resources;
   if (!Array.isArray(review.rows) || !Array.isArray(missingOf(review))) return error(`The last ${GAP_REVIEWER} answer has no "rows" and "missing_inputs" (output of an older GUIDE), so the 6.5 rows were never judged. Run the review again.`);
+  const lostErrors = [];
+  // What the user decided or confirmed in the discussion and the document says differently, or not at all.
+  for (const item of Array.isArray(review.lost) ? review.lost : []) {
+    const quote = plain(item?.quote);
+    if (quote ? plain(requirements).includes(quote) : !requirements.includes(clean(item?.id))) lostErrors.push(...error(`The ${GAP_REVIEWER} found that ${clean(item?.id)} of stakeholder-analysis.md is ${quote ? `not what "${quote}" says` : 'missing'}: ${plain(item?.what)}. Rewrite the requirements to the user's decision and cite ${clean(item?.id)}; do not ask the user again.`));
+  }
   const lines = outsideFences(requirements);
   const blocks = bizBlocks(lines);
   const start = lines.findIndex((line) => GAP_HEADING.test(line));
   const end = lines.findIndex((line, index) => index > start && SECTION_END.test(line));
   const gapRows = start < 0 ? [] : parseTables(lines.slice(start + 1, end < 0 ? lines.length : end).join('\n')).filter((table) => isGapTable(table) || isLegacyGapTable(table)).flatMap((table) => table.rows);
   const shown = decisionRows(requirements);
-  const errors = [];
+  const errors = [...lostErrors];
   const unclosed = gapReopen && reopenGapProblem(gapReopen, review);
   if (unclosed) errors.push(...error(`This requirements run was reopened by a dependency gap and the last ${GAP_REVIEWER} ${unclosed}. Make the rules the gap names (${gapReopen.ids.join(', ')}) agree for the case it describes, then start a fresh ${GAP_REVIEWER}. Gap: ${gapReopen.text}`));
   // Each BIZ is judged by the latest review of the chain unless an earlier review recorded the same content fingerprint for it.

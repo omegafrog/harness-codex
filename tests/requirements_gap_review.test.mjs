@@ -502,6 +502,15 @@ test('draft and verify run through the native wrapper in one call each and never
   assert.ok(draft.requirements_md.includes(join(id, 'document-drafts', 'workspace')));
   await writeFile(draft.requirements_md, `${await readFile(draft.requirements_md, 'utf8')}\n<!-- edited -->\n`);
   assert.deepEqual(JSON.parse(wrapped('draft').stdout).created, []);
+  // A new feature has no requirements.md: the command starts it with the header and the request.
+  {
+    const kept = JSON.parse(wrapped('draft').stdout).draft.requirements_md, canonical = join(workspace, 'docs/specs', kept.split('/docs/specs/')[1]);
+    const [draftText, published] = [await readFile(kept, 'utf8'), await readFile(canonical, 'utf8')];
+    await rm(kept); await rm(canonical);
+    assert.ok(JSON.parse(wrapped('draft').stdout).created.some((path) => path.endsWith('/requirements.md')));
+    assert.match(await readFile(kept, 'utf8'), /^# 요구사항 명세\n[\s\S]*- 상태: draft\n[\s\S]*\n  > \S[\s\S]*\n## 2\. 업무\n$/);
+    await writeFile(kept, draftText); await writeFile(canonical, published);
+  }
   assert.match(await readFile(draft.requirements_md, 'utf8'), /<!-- edited -->/);
 
   const report = JSON.parse(wrapped('verify').stdout);

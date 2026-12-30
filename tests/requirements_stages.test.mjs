@@ -61,7 +61,7 @@ test('the requirements.md template, the stage guides and the orchestrator agree 
   const analysis = await read('.harness/internal-skills/stakeholder-analysis/references/output-template.md');
   assert.doesNotMatch(analysis, /요구사항 초안\n|## 7\./);
   assert.match(analysis, /사용자 결정, 역할별 최종 입장, 사용자 의도, 의도 대조, 추가 제안/);
-  assert.match((await read('.harness/internal-skills/discover/GUIDE.md')) + await read('.harness/internal-skills/stakeholder-analysis/references/ask-and-record.md'), /`### 요구사항 초안` of `requirements\.md`/);
+  assert.match(await read('.harness/internal-skills/discover/GUIDE.md'), /Writing any document other than `stakeholder-analysis\.md`/);
 
   // One guide does the whole second stage; the former stage names only point at it.
   const guide = await read('.harness/internal-skills/requirements/GUIDE.md');

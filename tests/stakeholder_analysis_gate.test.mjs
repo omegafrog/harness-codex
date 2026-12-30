@@ -87,6 +87,9 @@ test('requirements-fix and bounded-context cannot complete while an open fact is
   assert.deepEqual(run(doc(access), requirements()).errors.map(({ code }) => code), ['OPEN_FACT_NOT_REFLECTED']);
   assert.equal(run(base).ok, true, 'no table, no check');
   assert.equal(checkRequirementsDocument({ requirements: requirements(), stage: 'requirements', complete: false, analysis: doc(access) }).ok, true, 'only completion checks');
+  const decided = `## 사용자 결정\n\n### ISS-01 글 보존\n\n**결정**: O1 지운다\n\n## 역할별 최종 입장\n\n### ISS-09 결정이 아님\n\n${doc(access)}`;
+  assert.deepEqual(run(decided).errors.map(({ code, id, owner_stage }) => [code, id, owner_stage]), [['DECISION_NOT_REFLECTED', 'ISS-01', 'requirements']]);
+  assert.equal(run(decided, requirements('OPEN-01, ISS-01')).ok, true);
 
   const root = await mkdtemp(join(tmpdir(), 'open-facts-req-'));
   t.after(() => rm(root, { recursive: true, force: true }));

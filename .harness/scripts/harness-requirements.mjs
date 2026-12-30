@@ -13,6 +13,7 @@ import { migrateRequirementsJson, renderRequirementsMarkdown, requirementsJsonPa
 import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { joinRequirements, REQUIREMENTS_REVIEW_DOCUMENT, requirementsReviewPath } from '../src/workflow/requirements-review.mjs';
+import { requirementsSkeleton } from '../src/workflow/strategic-map.mjs';
 import * as documentGate from '../src/workflow/requirements-document-gate.mjs';
 import { evaluateStakeholderAnalysisGate } from '../src/workflow/stakeholder-analysis-gate.mjs';
 import { FORMAT_NOTES_FILE } from '../src/workflow/format-notes.mjs';
@@ -67,7 +68,13 @@ function createDraft(root, input, executionId) {
     else copyFileSync(source, target);
     created.push(path);
   }
-  if (!existsSync(join(draftRoot, markdown))) throw new Error(`No ${markdown} to draft from`);
+  // A new feature has no document yet: the header and the user's request are written here, the rest is the worker's.
+  if (!existsSync(join(draftRoot, markdown))) {
+    const target = join(draftRoot, markdown);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, requirementsSkeleton(planSetId, input.scope));
+    created.push(markdown);
+  }
   if (migrateRequirementsJson(draftRoot, planSetId)) created.push(json);
   return { planSetId, root: draftRoot, created, paths: { requirements_md: join(draftRoot, markdown), requirements_json: existsSync(join(draftRoot, json)) ? join(draftRoot, json) : null } };
 }
