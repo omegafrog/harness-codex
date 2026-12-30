@@ -82,8 +82,9 @@ test('a point the requirements answer is not asked, and an option that changes a
   assert.deepEqual(storm.gaps.map((gap) => gap.id), ['Q-02']);
   assert.match(stormDocument(storm, parts), /이미 답이 있어 묻지 않는 점[\s\S]*Q-01 \(BIZ-01\)[\s\S]*INV-01 "등록하면 준비"/);
   const other = structuredClone(storm);
-  recordStormAnswers(other, parts, { decisions: [{ gap: 'Q-01', rule: '준비하지 않는다', source: 'r:1' }, { gap: 'Q-02', option: 'O1', source: 'r:1' }] });
-  assert.match(requirementsGap(other), /BIZ-01 \(INV-01\): .* → 준비하지 않는다 \[사용자 답변 r:1\]/);
+  recordStormAnswers(other, parts, { decisions: [{ gap: 'Q-01', rule: '준비하지 않는다', source: 'r:1', refs: ['INV-01', 'AC-02'] }, { gap: 'Q-02', option: 'O1', source: 'r:1' }] });
+  assert.match(requirementsGap(other), /BIZ-01, BIZ-02 \(INV-01, AC-02\): .* → 준비하지 않는다 \[사용자 답변 r:1\]/, 'a rule of another activity the answer names stays with it');
+  assert.throws(() => recordStormAnswers(structuredClone(storm), parts, { decisions: [{ gap: 'Q-02', rule: 'x', source: 'r:1', refs: ['INV-99'] }] }), /INV-99 is no rule/);
   storm.gaps.push({ ...structuredClone(storm.gaps[0]), id: 'Q-03', options: [option('O1'), option('O2')] }, { ...structuredClone(storm.gaps[0]), id: 'Q-04', options: [option('O1'), option('O2')] });
   const questions = stormQuestions(storm, parts, 'r', 'd');
   assert.equal(questions.length, 2);

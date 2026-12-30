@@ -72,6 +72,11 @@ function activitySections({ parts, review }, biz, heading) {
     ...(near.length ? ['', '## Entries of other activities they are tied to', '', ...near.map((id) => parts.entries[id].text.trim())] : []),
     ...(records ? ['', '## Their rows in requirements-review.md', '', records] : [])];
 }
+// Id and name of every rule outside these activities: the words of a user can end or change a rule of an activity they did not name.
+function otherRules({ parts }, biz) {
+  const names = Object.entries(parts.entries).filter(([, entry]) => !biz.includes(entry.biz)).map(([, entry]) => `- ${entry.biz} ${entry.text.split('\n')[0].replace(/^#+[ \t]+/, '')}`);
+  return names.length ? ['', '## Rules of the other activities (names only)', '', ...names] : [];
+}
 const narrow = (parts, biz) => biz.length > 0 && biz.length <= Math.max(2, Object.keys(parts.biz).length / 2);
 
 // What a revision needs that names the entries it is about; null when it names none that exist, or most of the document.
@@ -81,8 +86,8 @@ export function revisionBrief({ root, planSetId, request, draftRoot = null, deci
   if (!written) return null;
   const named = unique(request.match(/(?<![A-Za-z0-9_-])(?:BIZ|INV|EX|AC)-\d+(?![A-Za-z0-9_-])/g) ?? []), { parts } = written;
   const biz = unique(named.map((id) => (id.startsWith('BIZ-') ? id : parts.entries[id]?.biz)).filter((id) => parts.biz[id]));
-  if (decided) return biz.length ? ['## Decisions of the user to write down', '', request, '', ...activitySections(written, biz, 'they concern')].join('\n') : null;
-  return narrow(parts, biz) ? activitySections(written, biz, 'the request names').join('\n') : null;
+  if (decided) return biz.length ? ['## Decisions of the user to write down', '', request, '', ...activitySections(written, biz, 'they concern'), ...otherRules(written, biz)].join('\n') : null;
+  return narrow(parts, biz) ? [...activitySections(written, biz, 'the request names'), ...otherRules(written, biz)].join('\n') : null;
 }
 
 // Everything a run that only brings answers needs, or null when the ordinary way applies: no document yet, one that has to be written
@@ -98,7 +103,7 @@ export function answerBrief({ root, planSetId, answers, draftRoot = null }) {
   }));
   // A question of no activity, or of most of them, is no narrow change.
   if (answered.some(({ question }) => !question) || !narrow(parts, biz)) return null;
-  return ['## Answers', ...answerLines(answered), '', ...activitySections(written, biz, 'they concern')].join('\n');
+  return ['## Answers', ...answerLines(answered), '', ...activitySections(written, biz, 'they concern'), ...otherRules(written, biz)].join('\n');
 }
 
 // The same for the reviewer: the changed activities, what is tied to them, the discussion decisions they cite and the answers. null when

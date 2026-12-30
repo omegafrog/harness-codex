@@ -25,10 +25,13 @@ async function workspace(t, question = { title: '마감 시각은 언제인가�
   return root;
 }
 
-test('an answer comes with the activity it concerns, what that is tied to and its review rows, and nothing else', async (t) => {
+test('an answer comes with the activity it concerns, what that is tied to and its review rows, and only the names of the rest', async (t) => {
   const root = await workspace(t), brief = answerBrief({ root, planSetId: 'p1', answers: ANSWERS });
   for (const part of ['마감 시각은 언제인가요?', '자정에 마감', '### BIZ-01', '##### EX-09 통지 실패', '| BIZ-01 | 결과', '| INV-01 | 사용자 결정']) assert.ok(brief.includes(part), part);
-  for (const part of ['BIZ-04', 'INV-04', '담당자에게만']) assert.ok(!brief.includes(part), part);
+  const [own, names] = brief.split('## Rules of the other activities (names only)');
+  for (const part of ['BIZ-04', 'INV-04', '담당자에게만']) assert.ok(!own.includes(part), part);
+  assert.match(names, /- BIZ-04 INV-04 /);
+  assert.doesNotMatch(names, /담당자에게만/);
 });
 
 test('a question without an activity, an unknown one or a missing document takes the ordinary way', async (t) => {
@@ -79,6 +82,8 @@ test('a rewritten document is announced by the number of its changed rules, a sm
 test('a revision that names no entry, or most activities, takes the ordinary way; a file name is no entry', async (t) => {
   const root = await workspace(t), brief = (request) => revisionBrief({ root, planSetId: 'p1', request });
   assert.ok(brief('INV-01을 고쳐').includes('### BIZ-01'));
+  assert.match(brief('INV-01을 고쳐'), /## Rules of the other activities \(names only\)\n\n- BIZ-0[2-9] (?:INV|EX|AC)-\d+ /);
+  assert.doesNotMatch(brief('INV-01을 고쳐').split('## Rules of the other activities')[1], /BIZ-01 /);
   assert.equal(brief('예시: /i/requirements-BIZ-03-예시.md 처럼 전체를 바꿔'), null);
   assert.equal(brief('INV-01, INV-02, EX-09를 고쳐'), null);
   assert.equal(brief('INV-77을 고쳐'), null);

@@ -328,7 +328,7 @@ export function stormQuestions(storm, parts, executionId, documentPath) {
   return questions;
 }
 
-// `input`: { decisions: [{ gap, option | rule, source }], confirm: "<answer id>", changes: [{ biz, text }] }
+// `input`: { decisions: [{ gap, option | rule, source, refs }], confirm: "<answer id>", changes: [{ biz, text }] }
 export function recordStormAnswers(storm, parts, input) {
   const problems = [];
   for (const item of list(input?.decisions)) {
@@ -342,7 +342,10 @@ export function recordStormAnswers(storm, parts, input) {
     if (!gap) { problems.push(`${item?.gap} is no open point`); continue; }
     if (!option && !filled(item?.rule)) { problems.push(`${gap.id}: name an option (${gap.options.map((other) => other.id).join(', ')}) or write the user's own answer as "rule"`); continue; }
     if (!filled(item?.source)) { problems.push(`${gap.id}: source is the question id of the answer`); continue; }
-    gap.decision = { text: filled(item.rule) ? oneLine(item.rule) : option.rule, option: option?.id ?? null, source: item.source, rule: filled(item.rule) || !option?.keeps, digest: parts.find((part) => part.id === gap.biz)?.digest ?? null };
+    // An answer in the user's own words may reach rules of other activities than the point it answers.
+    const owners = list(item.refs).map((ref) => ({ ref, part: parts.find((part) => part.rules.includes(ref)) })), unknown = owners.filter((owner) => !owner.part);
+    if (unknown.length) { problems.push(`${gap.id}: ${unknown.map((owner) => owner.ref).join(', ')} is no rule of the requirements`); continue; }
+    gap.decision = { text: filled(item.rule) ? oneLine(item.rule) : option.rule, option: option?.id ?? null, source: item.source, rule: filled(item.rule) || !option?.keeps, ...(owners.length ? { reaches: owners.map(({ ref, part }) => ({ biz: part.id, ref })) } : {}), digest: parts.find((part) => part.id === gap.biz)?.digest ?? null };
   }
   for (const item of list(input?.changes)) {
     if (!parts.some((part) => part.id === item?.biz) || !filled(item?.text)) problems.push('each change needs biz and text');
@@ -360,7 +363,7 @@ export function recordStormAnswers(storm, parts, input) {
 export function requirementsGap(storm) {
   const owed = storm.gaps.filter((gap) => gap.decision?.rule && !gap.written);
   return owed.length ? ['Event storming found points the approved requirements do not settle. The user decided them; write each decision into the rule or exception it belongs to:',
-    ...owed.map((gap) => `- ${[gap.biz, ...list(gap.also).map((item) => item.biz)].join(', ')} (${[...new Set([...gap.refs, ...list(gap.also).flatMap((item) => item.refs)])].join(', ')}): ${gap.case} → ${gap.decision.text} [사용자 답변 ${gap.decision.source}]`)].join('\n') : null;
+    ...owed.map((gap) => `- ${[...new Set([gap.biz, ...list(gap.also).map((item) => item.biz), ...list(gap.decision.reaches).map((item) => item.biz)])].join(', ')} (${[...new Set([...gap.refs, ...list(gap.also).flatMap((item) => item.refs), ...list(gap.decision.reaches).map((item) => item.ref)])].join(', ')}): ${gap.case} → ${gap.decision.text} [사용자 답변 ${gap.decision.source}]`)].join('\n') : null;
 }
 
 function flowLine(storm, flow) {

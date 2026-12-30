@@ -12,7 +12,7 @@ One command does this work and checks it. Do not read the requirements, the desi
 `CMD` below is `node .harness/scripts/harness-event-storming.mjs`, always with `--execution-id <execution_id>`.
 
 1. The assignment has `answers_path`: read it first and record it. Write `{"decisions": [{"gap": "Q-01", "option": "O1", "source": "<question_id>"}], "confirm": "<question_id>", "changes": [{"biz": "BIZ-01", "text": "<what to change>"}]}` to a file in the execution directory, with only the keys the answers need, and run `CMD answer --input <file>`.
-   - "모두 추천대로 정하기" decides every gap the question names, each with the option its line shows. An answer in the user's own words goes in as `"rule"` instead of `option`: the full rule in one or two short sentences, keeping what they said.
+   - "모두 추천대로 정하기" decides every gap the question names, each with the option its line shows. An answer in the user's own words goes in as `"rule"` instead of `option`: the full rule in one or two short sentences, keeping what they said, and `"refs": ["INV-01"]` with every rule id the answer names.
    - The document also lists points the requirements already answer. When the user wants one of them otherwise, record it the same way, by its id, with their words as `"rule"`.
    - `confirm` only when the user agreed to go on. Words that ask for something else are `changes`, for the activity they concern.
    - "하나씩 따로 고르기" decides nothing: add `"individually": true`, and the next questions take the gaps one by one.
