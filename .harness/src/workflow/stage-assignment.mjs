@@ -12,7 +12,7 @@ import { cliContext } from './cli-context.mjs';
 import { LEDGER_VERSION, carriedDecisions, decisionText, intentConfirmed, intentLines, openRounds } from '../stakeholders/discussion.mjs';
 import { stripSkillDeclaration } from './skill-declaration.mjs';
 import { headingRanges, idLocations, locationsText } from './id-locations.mjs';
-import { answerBrief } from './requirements-brief.mjs';
+import { answerBrief, revisionBrief } from './requirements-brief.mjs';
 import { STAGE_REFERENCES, checklistBlock, referenceBlocks } from './stage-references.mjs';
 
 // The result schema a worker needs while it asks nothing: the two large shapes it rarely uses are named and left in the file.
@@ -282,21 +282,23 @@ function referenceIndexBlocks(root, stage, ids) {
 
 const GUIDE_NOTE = '{guide-note}';
 
-// A requirements run that only brings answers gets the answers, the activities they concern and a guide of its own.
-const ANSWERS_GUIDE = '.harness/internal-skills/requirements/references/answers.md';
-function answersOnly(root, launched) {
-  if (launched.stage_id !== 'requirements' || !launched.answers_path || !existsSync(join(root, ANSWERS_GUIDE))) return null;
+// A requirements run that only brings answers, or a request that names its entries, gets the activities they concern and a guide of its own.
+const NARROW_GUIDE = '.harness/internal-skills/requirements/references/narrow-change.md';
+function narrowChange(root, launched) {
+  if (launched.stage_id !== 'requirements' || !existsSync(join(root, NARROW_GUIDE))) return null;
   try {
-    const { context = {} } = JSON.parse(readFileSync(launched.input_path, 'utf8'));
-    if (context.user_revision || context.reopen || context.revalidation_mark) return null;
-    return answerBrief({ root, planSetId: context.plan_set_id || workspacePlanSetId(root), answers: JSON.parse(readFileSync(launched.answers_path, 'utf8')), draftRoot: context.previous_document_draft_root ?? null });
+    const input = JSON.parse(readFileSync(launched.input_path, 'utf8')), { context = {} } = input;
+    if (context.reopen || context.revalidation_mark || (input.input_refs || []).some((item) => item?.kind === 'dependency_gap_result')) return null;
+    const planSetId = context.plan_set_id || workspacePlanSetId(root), answered = launched.answers_path && existsSync(launched.answers_path);
+    if (context.user_revision) return answered ? null : revisionBrief({ root, planSetId, request: userRevisionRequest(root, input, launched), draftRoot: context.previous_document_draft_root ?? null });
+    return !answered ? null : answerBrief({ root, planSetId, answers: JSON.parse(readFileSync(launched.answers_path, 'utf8')), draftRoot: context.previous_document_draft_root ?? null });
   } catch { return null; }
 }
 
 export function buildAssignment(root, launched, { provider = 'claude-code', helpers = [], deciderCount = 0, reviewLine = '', deciderLine = '', researchLine = '' } = {}) {
   const codex = provider === 'codex';
-  const brief = answersOnly(root, launched);
-  if (brief) launched = { ...launched, guide: join(root, ANSWERS_GUIDE) };
+  const brief = narrowChange(root, launched);
+  if (brief) launched = { ...launched, guide: join(root, NARROW_GUIDE) };
   const guide = stripSkillDeclaration(readFileSync(launched.guide, 'utf8')).trim();
   const input = JSON.parse(readFileSync(launched.input_path, 'utf8'));
   if (TICKET_DRIVEN_STAGES.has(launched.stage_id)) delete input.scope;
@@ -317,7 +319,7 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
   const gapBlock = gapResultBlock(input, { workspace: root, session: sessionBase, control_session: controlBase });
   const gap = (input.input_refs || []).some((item) => item?.kind === 'dependency_gap_result') ? gapContent(input, { workspace: root, session: sessionBase, control_session: controlBase }) : null;
   const request = userRevisionRequest(root, input, launched);
-  const focus = focusBlock(root, input, launched, gap, request);
+  const focus = brief ? null : focusBlock(root, input, launched, gap, request);
   if (focus || brief) references = [];
   const referenceIndex = focus ? referenceIndexBlocks(root, launched.stage_id, focus.ids) : [];
   const revisionBlock = userRevisionBlock(request, input.skill);

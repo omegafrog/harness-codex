@@ -27,7 +27,7 @@ import { documentDraftRoot } from '../src/workflow/stage-documents.mjs';
 import { cliContext } from '../src/workflow/cli-context.mjs';
 import { sectionErrors } from './harness-check.mjs';
 
-const { gapReviewScope, gapReviewDefaults, gapReviewRows, gapReviewCovered, requirementsRewrite, decidedByUser, formerReference, uncheckedAnswers, standingRules } = documentGate;
+const { gapReviewScope, gapReviewDefaults, gapReviewRows, gapReviewCovered, requirementsRewrite, decidedByUser, formerReference, uncheckedAnswers, standingRules, rowsToRepair } = documentGate;
 
 const [command, ...rest] = process.argv.slice(2);
 const option = (name) => { const index = rest.indexOf(`--${name}`); return index >= 0 ? rest[index + 1] : undefined; };
@@ -69,7 +69,8 @@ async function writeGapRows({ draft, out, executionId, root }) {
   const paths = { requirements_draft_path: resolve(draft), ...(existsSync(review) ? { requirements_review_path: resolve(review) } : {}) };
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, `${JSON.stringify({ scope: scoped ? 'changed' : 'all', ...(slice ? { slice_path: slice } : paths), ...(scoped ? { changed_biz: changed, ...(open.changed_ids ? { changed_ids: open.changed_ids } : {}) } : {}), rows, ...(defaults.length ? { defaults } : {}), ...(rewritten.length ? { rewritten } : {}), ...(!former && standing?.ids.length ? { standing: standing.ids, ...(standing.reworded.length ? { rewritten: standing.reworded.filter(({ id }) => !touched || touched.has(id)) } : {}) } : {}) }, null, 2)}\n`);
-  return { scope: scoped ? 'changed' : 'all', count: rows.length, out, ...paths, reviewer_needed: !(scoped && !changed.length), ...(slice ? { reviewer_prompt: ['mode: review', `workspace_root: ${root}`, `rows_path: ${out}`, `slice_path: ${slice}`, ...(answers.length ? ['check_answers: true'] : [])].join('\n') } : {}), ...(former ? { rewrite: { map: rewriteMapPath(root, executionId), lost: former.lost, figures_missing: former.figures, left_out: former.left_out } } : {}), overlaps: overlaps(text), form: [...formProblems(text), ...longLines(text)], wordy: wordy(text) };
+  const form = [...formProblems(text), ...longLines(text)], repair = rowsToRepair(text), due = !(scoped && !changed.length), waits = due && Boolean(form.length || repair.length);
+  return { scope: scoped ? 'changed' : 'all', count: rows.length, out, ...paths, reviewer_needed: due && !waits, ...(waits ? { reviewer_waits_for: [...(repair.length ? repair : []), ...(form.length ? ['the entries named in form'] : [])] } : {}), ...(slice && !waits ? { reviewer_prompt: ['mode: review', `workspace_root: ${root}`, `rows_path: ${out}`, `slice_path: ${slice}`, ...(answers.length ? ['check_answers: true'] : [])].join('\n') } : {}), ...(former ? { rewrite: { map: rewriteMapPath(root, executionId), lost: former.lost, figures_missing: former.figures, left_out: former.left_out } } : {}), overlaps: overlaps(text), form, wordy: wordy(text) };
 }
 
 function createDraft(root, input, executionId) {
@@ -183,10 +184,11 @@ async function verify({ root, input, executionId, draft, noDomainChange, final }
   const failed = Object.keys(checks).filter((key) => checks[key].length);
   const next = [
     failed.length ? `Fix the errors of ${failed.join(', ')} in requirements.md of the draft (an older document without rule headings: its BIZ fields in requirements.json) and run verify again. bounded-context errors are expected until that section is written.`
+      : gapRows.reviewer_waits_for ? 'Repair what gap_rows.reviewer_waits_for names and run verify again; only then start the reviewer, so that it reads the final text once.'
       : gapRows.reviewer_needed ? 'Checks pass. Run the gap review with rows_path = gap_rows.out unless a review already covers these rows.' : 'Checks pass. No gap review reviewer is needed: earlier reviews cover every BIZ (a verify-mode run after user answers is still owed).',
     ...(present ? [] : [`${proposal} is missing and bounded-context completion needs it: write it, or if no common definition changes run verify with --no-domain-change.`]),
   ].join(' ');
-  const report = { command: 'verify', draft: draft.paths, rendered_changed: renderedChanged, gap_rows: { scope: gapRows.scope, count: gapRows.count, out: gapRows.out, requirements_draft_path: gapRows.requirements_draft_path, requirements_review_path: gapRows.requirements_review_path, reviewer_needed: gapRows.reviewer_needed, ...(gapRows.reviewer_prompt ? { reviewer_prompt: gapRows.reviewer_prompt } : {}) }, ...(gapRows.rewrite ? { rewrite: gapRows.rewrite } : {}), ...(gapRows.overlaps.length ? { overlaps: gapRows.overlaps } : {}), ...(gapRows.wordy.length ? { wordy: gapRows.wordy } : {}), ...(gapRows.form.length ? { form: gapRows.form.slice(0, FORM_SHOWN), ...(gapRows.form.length > FORM_SHOWN ? { form_total: gapRows.form.length, form_rest: 'run the form command for each BIZ' } : {}) } : {}), checks, domain_sync_proposal: { path: proposal, present }, next };
+  const report = { command: 'verify', draft: draft.paths, rendered_changed: renderedChanged, gap_rows: { scope: gapRows.scope, count: gapRows.count, out: gapRows.out, requirements_draft_path: gapRows.requirements_draft_path, requirements_review_path: gapRows.requirements_review_path, reviewer_needed: gapRows.reviewer_needed, ...(gapRows.reviewer_waits_for ? { reviewer_waits_for: gapRows.reviewer_waits_for } : {}), ...(gapRows.reviewer_prompt ? { reviewer_prompt: gapRows.reviewer_prompt } : {}) }, ...(gapRows.rewrite ? { rewrite: gapRows.rewrite } : {}), ...(gapRows.overlaps.length ? { overlaps: gapRows.overlaps } : {}), ...(gapRows.wordy.length ? { wordy: gapRows.wordy } : {}), ...(gapRows.form.length ? { form: gapRows.form.slice(0, FORM_SHOWN), ...(gapRows.form.length > FORM_SHOWN ? { form_total: gapRows.form.length, form_rest: 'run the form command for each BIZ' } : {}) } : {}), checks, domain_sync_proposal: { path: proposal, present }, next };
   if (!final) {
     console.log(JSON.stringify(report));
     return failed.length ? 1 : 0;

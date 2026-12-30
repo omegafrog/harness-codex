@@ -251,6 +251,14 @@ export function decisionCoverageErrors({ requirements, lines = outsideFences(req
   return errors;
 }
 
+// Rows the author can put right alone. A review of rows that still miss an input is held again once they are there; an open row
+// (`미정`) or one only the user can settle does not wait, because the review comes before the question.
+export function rowsToRepair(requirements) {
+  if (has65Shape(requirements) !== 'new') return [];
+  const open = new Set(parseTables(requirements).filter(isDecisionTable).flatMap((table) => table.rows).filter((row) => clean(row['판정']) === '미정').map((row) => clean(row.BIZ)));
+  return decisionCoverageErrors({ requirements }).filter(({ id, message }) => !open.has(id) && !/user decision|asking the user|미정/.test(message)).map(({ id, message }) => ({ id, message }));
+}
+
 // The 6.5 check by shape. A new table is checked as is. At requirements-fix completion a document without it is refused; allowLegacy (the
 // approval recheck) accepts a complete older table (자료 column) so a changed format never reopens a document by itself; bounded-context
 // checks a table that exists and exempts one that is missing or of the oldest shape.

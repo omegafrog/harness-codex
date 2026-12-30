@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildAssignment } from '../.harness/src/workflow/stage-assignment.mjs';
 import { writeOutputSchema } from '../.harness/src/workflow/output-schema.mjs';
-import { answerBrief, answeredQuestions, reviewSlice } from '../.harness/src/workflow/requirements-brief.mjs';
+import { answerBrief, answeredQuestions, reviewSlice, revisionBrief } from '../.harness/src/workflow/requirements-brief.mjs';
+import { rowsToRepair } from '../.harness/src/workflow/requirements-document-gate.mjs';
 import { shownChanges } from '../.harness/src/workflow/stage-cli.mjs';
 
 const biz = (n, body) => `### BIZ-0${n} 업무 ${n} (SD-01)\n\n**목적**: 목적 ${n}\n\n#### 핵심 규칙\n\n${body}\n`;
@@ -49,22 +50,45 @@ test('a run that only brings answers gets the short guide and the brief instead 
   await mkdir(directory); await mkdir(join(root, '.harness/internal-skills/requirements/references'), { recursive: true });
   const { cp } = await import('node:fs/promises');
   await cp(join(source, '.harness/internal-skills'), join(root, '.harness/internal-skills'), { recursive: true });
-  const build = async (context) => {
+  const feedback_path = join(directory, 'feedback.json');
+  const build = async (context, { feedback = null, answers = !feedback } = {}) => {
+    if (feedback) await writeFile(feedback_path, JSON.stringify({ feedback }));
     const input = { schema_version: 1, execution_id: 'requirements-run-002-abc', skill: 'requirements', scope: 's', input_refs: [], context: { stage_id: 'requirements', plan_set_id: 'p1', ...context } };
     const input_path = join(directory, 'input.json'), schema_path = join(directory, 'schema.json'), answers_path = join(directory, 'answers.json');
-    await writeFile(input_path, JSON.stringify(input)); await writeFile(answers_path, JSON.stringify(ANSWERS)); await rm(schema_path, { force: true });
+    await writeFile(input_path, JSON.stringify(input)); await rm(answers_path, { force: true }); if (answers) await writeFile(answers_path, JSON.stringify(ANSWERS)); await rm(schema_path, { force: true });
     await writeOutputSchema({ root: source, input, prefix: 'runtime/executions/requirements-run-002-abc', path: schema_path, provider: 'codex' });
-    return buildAssignment(root, { stage_id: 'requirements', execution_id: input.execution_id, guide: join(root, '.harness/internal-skills/requirements/GUIDE.md'), input_path, schema_path, answers_path }, { provider: 'codex', helpers: [{ agent_type: 'requirements_gap_reviewer', model: 'm', effort: 'high' }] });
+    return buildAssignment(root, { stage_id: 'requirements', execution_id: input.execution_id, guide: join(root, '.harness/internal-skills/requirements/GUIDE.md'), input_path, schema_path, answers_path, ...(feedback ? { feedback_path } : {}) }, { provider: 'codex', helpers: [{ agent_type: 'requirements_gap_reviewer', model: 'm', effort: 'high' }] });
   };
   const text = await build({});
-  assert.match(text, /<guide>\n# requirements: 답 반영/);
+  assert.match(text, /<guide>\n# requirements: 좁은 변경/);
   assert.match(text, /<change_brief>\n## Answers[\s\S]*### BIZ-01/);
   assert.match(text, /agent_type "requirements_gap_reviewer"/);
   assert.doesNotMatch(text, /<reference |<checklist/);
-  assert.doesNotMatch(await build({ user_revision: true }), /<change_brief>/);
+  const named = await build({ user_revision: true }, { feedback: 'INV-01은 말일 자정으로 바꿔' });
+  assert.match(named, /<change_brief>\n## Activities the request names[\s\S]*### BIZ-01/);
+  assert.match(named, /User revision — .*말일 자정/);
+  assert.doesNotMatch(named, /<reference |<checklist|<focus>/);
+  assert.doesNotMatch(await build({ user_revision: true }, { feedback: '문서 전체를 짧게 써' }), /<change_brief>/);
 });
 
 test('a rewritten document is announced by the number of its changed rules, a small change by its lines', () => {
   assert.deepEqual(shownChanges(['a', 'b']), ['a', 'b']);
   assert.match(shownChanges(Array(31).fill('x'))[0], /^규칙 31개/);
+});
+
+test('a revision that names no entry, or most activities, takes the ordinary way; a file name is no entry', async (t) => {
+  const root = await workspace(t), brief = (request) => revisionBrief({ root, planSetId: 'p1', request });
+  assert.ok(brief('INV-01을 고쳐').includes('### BIZ-01'));
+  assert.equal(brief('예시: /i/requirements-BIZ-03-예시.md 처럼 전체를 바꿔'), null);
+  assert.equal(brief('INV-01, INV-02, EX-09를 고쳐'), null);
+  assert.equal(brief('INV-77을 고쳐'), null);
+});
+
+test('the reviewer waits for rows the author can repair, not for an open one', () => {
+  const axes = ['입력·출처', '결과', '대상 판정', '대상 없음', '실패', '중복·재실행', '권한·공개', '보존·되돌림'];
+  const doc = (over = {}) => `### BIZ-01 정산 (SD-01)\n\n#### 핵심 규칙\n\n##### INV-01 마감\n- 월말 마감\n\n#### 예외\n\n##### EX-01 실패\n- 처리: 표시\n\n### 6.5 업무 결정 점검\n\n| BIZ | 축 | 대상 | 판정 | 근거 |\n|---|---|---|---|---|\n${axes.map((axis) => over[axis] ?? `| BIZ-01 | ${axis} | ${/입력|실패/.test(axis) ? '장부' : '전체'} | 확정 | ${axis === '실패' ? 'EX-01' : 'INV-01'} |`).join('\n')}\n`;
+  assert.deepEqual(rowsToRepair(doc()), []);
+  const missing = { '입력·출처': '| BIZ-01 | 입력·출처 | 장부 | 확정 | INV-01 |\n| BIZ-01 | 입력·출처 | 환율 | 확정 | INV-01 |' };
+  assert.match(rowsToRepair(doc(missing))[0].message, /must cover the same 대상/);
+  assert.deepEqual(rowsToRepair(doc({ ...missing, 결과: '| BIZ-01 | 결과 | 전체 | 미정 | - |' })), []);
 });
