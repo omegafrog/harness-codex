@@ -51,6 +51,14 @@ export function startedAgents(rows) {
   return found;
 }
 
+// A long command goes on in the background after the turn ended, and its result wakes the conversation. When the program was killed no
+// result ever comes, so an old command stops counting.
+const COMMAND_MS = 45 * 60_000;
+const waitsForCommand = (rows, now) => rows.some((row, index) => {
+  const task = row.source === 'MODEL' && row.type === 'GENERIC' && /^(?:Created At: .*\n)?(?:Completed At: .*\n)?Tool is running as a background task with task id: (\S+)/.exec(row.content ?? '')?.[1];
+  return task && now - Date.parse(row.created_at) < COMMAND_MS && !rows.slice(index + 1).some((later) => later.source === 'SYSTEM' && later.content?.includes(`sender=${task} `));
+});
+
 // How a conversation stands: its turn is over when its last response calls no tool and nothing came in after it.
 // A turn also ends while it waits for its own sub-agents, so those have to be over too.
 const SETTLED_MS = 5000;
@@ -60,6 +68,7 @@ export async function conversationState(id, { env = process.env, now = Date.now(
   const last = rows.at(-1);
   if (last.type === 'ERROR_MESSAGE' || last.status === 'ERROR') return { status: 'failed', rows, error: String(last.content ?? last.error ?? 'error').slice(0, 400) };
   if (last.type !== 'PLANNER_RESPONSE' || last.tool_calls?.length) return { status: 'running', rows };
+  if (waitsForCommand(rows, now)) return { status: 'running', rows };
   const path = await transcriptPath(id, env);
   if (now - (await stat(path)).mtimeMs < SETTLED_MS) return { status: 'running', rows };
   if (depth < 4) for (const child of startedAgents(rows)) if ((await conversationState(child.id, { env, now, depth: depth + 1 })).status === 'running') return { status: 'running', rows };

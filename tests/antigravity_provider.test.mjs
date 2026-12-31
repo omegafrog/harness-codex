@@ -71,6 +71,12 @@ test('a turn that waits for a helper is not over', async (t) => {
   assert.equal((await conversationState(WORKER)).status, 'running');
   await home(t, { [WORKER]: [text('done')] }, { fresh: true });
   assert.equal((await conversationState(WORKER)).status, 'running', 'written a moment ago');
+  const now = Date.parse(at) + 60000, task = `${WORKER}/task-9`;
+  const waiting = [calls({ name: 'run_command', args: {} }), { type: 'GENERIC', source: 'MODEL', created_at: at, content: `Created At: ${at}\nTool is running as a background task with task id: ${task}\nTask Description: x` }, text('waiting')];
+  const status = async (rows, when = now) => { const root = await home(t, { [WORKER]: rows }); await utimes(join(root, 'brain', WORKER, '.system_generated/logs/transcript_full.jsonl'), new Date(now - 30000), new Date(now - 30000)); return (await conversationState(WORKER, { now: when })).status; };
+  assert.equal(await status(waiting), 'running', 'a command goes on in the background');
+  assert.equal(await status(waiting, now + 3600_000), 'completed', 'a command whose program was killed');
+  assert.equal(await status([...waiting, { type: 'SYSTEM_MESSAGE', source: 'SYSTEM', created_at: at, content: `[Message] sender=${task} priority=HIGH content=finished` }, text('done')]), 'completed');
   assert.equal(finalText([calls({ name: 'send_message', args: { Message: JSON.stringify('{"verdict":"pass"}') } }), text('Sent.')]), '{"verdict":"pass"}');
 });
 
