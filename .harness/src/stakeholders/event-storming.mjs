@@ -337,7 +337,7 @@ function flowProblems(storm, parts, part, name, reply, names) {
     if (path !== paths[0] && !paths.some((other) => list(other?.steps).some((step) => step?.run === path?.name || list(step?.events).some((item) => item?.next === path?.name))) && !filled(steps[0]?.policy)) problems.push(`nothing leads to the path "${path?.name}": let a step lead to it, begin it with the policy that reacts when it is set off from outside, or leave it out when no rule of this flow asks for it`);
   }
   const round = roundTrip(storm, part, name, paths);
-  if (round) problems.push(`Never comes to an end: ${round.map((flow) => `"${flow}"`).join(' → ')}. One of them runs the other; the other ends and leaves the rest to it`);
+  if (round) problems.push(`Never comes to an end: ${round.map((flow) => `"${flow}"`).join(' → ')}. One of them runs the other; the other ends and leaves the rest to it. Who can change only one of them says in other what the other has to change`);
   for (const item of list(reply.left_out)) if (!filled(item?.line) || !filled(item?.why)) problems.push('each of left_out needs line and why'); else problems.push(...known('left_out', [item.line]));
   problems.push(...(Array.isArray(reply.gaps) ? gapProblems(reply.gaps, part.rules) : ['gaps must be a list, [] when nothing new is open']));
   return problems;
@@ -381,8 +381,10 @@ function readAmended(storm, parts, job, reply) {
   if (problems.length) return problems;
   const kept = keptFlow(parts, part, flow, whole), loose = missing(part, kept, flow.rules);
   if (loose.length) return loose;
-  const placed = stepsOf(kept).flatMap(linesIn), refused = [...list(flow.refused), ...points.filter((point) => !done(point)).map(({ id, by, problem, should }) => ({ by, problem, should, answer: oneLine(answers.get(id).answer) }))];
+  const placed = stepsOf(kept).flatMap(linesIn), apart = (point) => !done(point) && filled(answers.get(point.id).other), refused = [...list(flow.refused), ...points.filter((point) => !done(point) && !apart(point)).map(({ id, by, problem, should }) => ({ by, problem, should, answer: oneLine(answers.get(id).answer) }))];
   entry.flows[at] = { ...kept, left_out: kept.left_out.filter((item, index, all) => !placed.some((other) => same(other, item)) && all.findIndex((other) => same(other, item)) === index), amended: true, ...(refused.length ? { refused } : {}) };
+  // What takes a change of two flows goes to the reader who sees all flows of the activity (`update`).
+  for (const point of points.filter(apart)) storm.notes.push({ biz: part.id, text: oneLine(`${flow.name}: ${point.problem} → ${point.should} (${answers.get(point.id).other})`) });
   addGaps(storm, part.id, reply.gaps);
   storm.confirmed_by = null;
   return [];
@@ -390,9 +392,11 @@ function readAmended(storm, parts, job, reply) {
 
 function readUpdated(storm, parts, job, reply) {
   const part = partOf(parts, job), entry = storm.activities[part.id], flows = list(reply.flows), names = [...new Set([...entry.flows.map((flow) => flow.name), ...flows.map((flow) => flow?.name)])], problems = [];
+  // Flows that change together are walked together, as they will stand.
+  const together = { ...storm, activities: { ...storm.activities, [part.id]: { ...entry, flows: [...entry.flows.map((flow) => ({ ...flow, ...flows.find((item) => item?.name === flow.name) })), ...flows.filter((flow) => !entry.flows.some((item) => item.name === flow?.name))] } } };
   for (const flow of flows) {
     if (!['name', 'starts', 'ends'].every((field) => filled(flow?.[field]))) problems.push('each of flows needs name, starts and ends');
-    else problems.push(...flowProblems(storm, parts, part, flow.name, { ...flow, gaps: list(reply.gaps) }, names).map((text) => `${flow.name}: ${text}`));
+    else problems.push(...flowProblems(together, parts, part, flow.name, { ...flow, gaps: list(reply.gaps) }, names).map((text) => `${flow.name}: ${text}`));
   }
   if (!Array.isArray(reply.gaps)) problems.push('gaps must be a list, [] when nothing new is open');
   if (!flows.length && storm.notes.some((note) => note.biz === part.id) && !filled(reply.already)) problems.push('flows is empty: do what changes asks for, or say in already which flow and path does it');
@@ -560,7 +564,7 @@ export function stormQuestions(storm, parts, executionId, documentPath, boardPat
   if (!open.length) {
     const left = refusals(storm), flows = parts.flatMap((part) => known(storm, part)?.flows ?? []), steps = flows.flatMap(stepsOf);
     const totals = { events: new Set(eventsOf(flows)).size, commands: steps.filter((step) => step.command).length, policies: steps.filter((step) => step.policy).length };
-    return [{ question_id: id(), title: `이벤트 스토밍 결과로 다음 순서를 진행할까요? 문서: ${documentPath}${boardPath ? ` 포스트잇 보드: ${boardPath}` : ''}`, context: { settled_rules: [`업무 ${Object.keys(storm.activities).length}개, 흐름 ${flows.length}개: 이벤트 ${totals.events}개, 커맨드 ${totals.commands}개, 정책 ${totals.policies}개`, ...left.slice(0, 3).map((item) => short(`따르지 않은 지적 (${item.biz}) ${item.by}: ${item.problem} → ${item.answer}`)), ...(left.length > 3 ? [`따르지 않은 지적이 ${left.length - 3}개 더 있습니다. 검토 기록에 모두 있습니다.`] : [])], why_now: '도메인 모델을 이 결과로 만들기 때문에 먼저 확인받습니다.' }, options: [
+    return [{ question_id: id(), title: `이벤트 스토밍 결과로 다음 순서를 진행할까요? 문서: ${documentPath}${boardPath ? ` 포스트잇 보드: ${boardPath}` : ''}`, context: { settled_rules: [`업무 ${Object.keys(storm.activities).length}개, 흐름 ${flows.length}개: 이벤트 ${totals.events}개, 커맨드 ${totals.commands}개, 정책 ${totals.policies}개`, ...left.slice(0, left.length > 2 ? 1 : 2).map((item) => short(`따르지 않은 지적 (${item.biz}) ${item.by}: ${item.problem} → ${item.answer}`)), ...(left.length > 2 ? [`따르지 않은 지적이 ${left.length - 1}개 더 있습니다. 검토 기록에 모두 있습니다.`] : [])], why_now: '도메인 모델을 이 결과로 만들기 때문에 먼저 확인받습니다.' }, options: [
       { id: 'go_on', label: '이 결과로 도메인 모델 진행', consequence: '이벤트, 커맨드, 정책을 확정하고 도메인 모델부터 설계합니다.', effect: '전술 설계의 다음 순서가 시작됩니다.', example: '커맨드마다 그것을 처리할 모델을 정합니다.', ...shared },
       { id: 'change_first', label: '바꿀 업무를 지정하고 결과를 다시 보기', consequence: '지정한 업무만 고친 뒤 결과를 다시 보여줍니다.', effect: '지정한 업무의 이벤트만 바뀝니다.', example: '빠진 이벤트나 이름을 업무와 함께 적습니다.', ...shared },
     ], recommended_option_id: 'go_on', rationale: '요구사항의 모든 규칙이 흐름의 단계에 붙었거나, 붙지 않은 이유가 문서에 있습니다.', decision_kind: null }];

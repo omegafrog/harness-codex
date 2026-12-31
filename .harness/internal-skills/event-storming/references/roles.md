@@ -100,11 +100,11 @@ You are the role on the card `role`. `picture` is the event storming of `activit
 The roles read `present`, one flow; `points` is what they object to. Do each point unless a rule or a decision speaks against it. Return only the paths that change, each whole in the form of `build`, under their present names; a new path gets a new name. Every other path stays as it is and is not returned. Within a changed path, leave alone every step no point speaks of, in its present words.
 
 - `removed`: names of paths that go away. `dropped`: each event that is gone or has other words now, in its former words, with the point that asks for it.
-- `answers`, one per point: `done` with what you changed, or `done: false` with the rule that speaks against it.
+- `answers`, one per point: `done` with what you changed, or `done: false` with the rule that speaks against it. A point that no rule speaks against but that takes a change of another flow too: `done: false`, and in `other` which flow has to change and how; it is then done with both in view.
 - `left_out` holds new entries only.
 
 ```json
-{"job": "", "paths": [], "removed": [], "dropped": [{"event": "", "point": "P1"}], "left_out": [], "gaps": [], "answers": [{"point": "P1", "done": true, "answer": ""}]}
+{"job": "", "paths": [], "removed": [], "dropped": [{"event": "", "point": "P1"}], "left_out": [], "gaps": [], "answers": [{"point": "P1", "done": true, "answer": "", "other": ""}]}
 ```
 
 ## `update`

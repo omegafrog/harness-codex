@@ -218,6 +218,13 @@ test('the roles read the whole once, and each flow is put right once', () => {
   assert.equal(stormStep(storm, parts), 'confirm', 'no second round');
   assert.match(JSON.stringify(stormQuestions(storm, parts, 'r', 'd')), /따르지 않은 지적 \(BIZ-01\) 보안 전문가: 권한 확인이 없음 [^"]*→ INV-01이 막는다/);
   assert.match(stormReview(storm), /## 역할이 지적했지만 따르지 않은 점\n\n- BIZ-01 준비, 보안 전문가/);
+  const many = structuredClone(storm), [objected] = many.activities['BIZ-01'].flows;
+  for (const count of [2, 3, 16]) {
+    objected.refused = Array.from({ length: count }, () => ({ ...objected.refused[0], problem: '권한 확인이 없음 '.repeat(20) }));
+    const [asked] = stormQuestions(many, parts, 'r', 'd');
+    assert.deepEqual(questionContextProblems(asked), [], `${count} objections`);
+    assert.equal(/더 있습니다/.test(asked.context.settled_rules.at(-1)), count > 2);
+  }
 });
 
 test('a hotspot found while building is asked, and the flow goes on once it is settled', () => {
@@ -359,4 +366,13 @@ test('two flows that lead into each other never end, and are sent back', () => {
   const job = stormJobs(storm, parts, 'amend', cards).find((item) => item.name.startsWith('amend-BIZ-01')), [first] = job.input.present.paths;
   const problems = recordStormReply(storm, parts, job, JSON.stringify({ job: job.input.job, paths: [{ ...first, steps: [...first.steps, { run: '제한' }] }], left_out: [], gaps: [], answers: [{ point: 'P1', done: true, answer: '넣었다' }] }));
   assert.match(problems.join('\n'), /Never comes to an end: "준비" → "제한" → "준비"/);
+  assert.deepEqual(recordStormReply(storm, parts, job, JSON.stringify({ job: job.input.job, paths: [], left_out: [], gaps: [], answers: [{ point: 'P1', done: false, answer: '두 흐름을 함께 바꿔야 한다', other: '제한은 끝에서 돌아가지 않는다' }] })), []);
+  assert.equal(entry.flows[0].refused, undefined, 'nobody refused it');
+  assert.equal(stormStep(storm, parts), 'update');
+  const [both] = stormJobs(storm, parts, 'update', cards), present = Object.fromEntries(both.input.present.map((item) => [item.name, item]));
+  assert.match(both.input.changes[0], /준비: 제한 확인이 없음 → 확인한다 \(제한은 끝에서 돌아가지 않는다\)/);
+  const longer = { ...present['준비'], paths: [{ ...first, steps: [...first.steps, { run: '제한' }] }] }, say = (flows) => recordStormReply(storm, parts, both, JSON.stringify({ job: both.input.job, flows, untouched: [], gaps: [] })).join('\n');
+  assert.match(say([longer]), /Never comes to an end/);
+  assert.equal(say([longer, { ...present['제한'], paths: [{ name: '제한', each: '', steps: [command('확인한다', [['제한이 확인됨']])] }] }]), '');
+  assert.equal(storm.notes.length, 0);
 });
