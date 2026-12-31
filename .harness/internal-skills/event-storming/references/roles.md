@@ -55,6 +55,11 @@ You are the role on the card `role` and see no other role's answer. Walk through
 
 The form of an open point, wherever one is raised. `kind`: `missing` (no rule), `conflict` (rules do not fit), `design` (a matter of method; only noted, without options). A `missing` or `conflict` gap has 2 or 3 options that exclude each other. `case` is a plain question that somebody who did not read the rules understands. `rule` is the full rule the option adds, at most two short sentences. `keeps: true` when the present rules already say it and nothing has to be written. `effect` and `example` are one line each, at most 160 characters, and differ between options. `refs` names rules of the activity it was compared with. `raised_by`: ids of the roles that named it (`LENS-DOMAIN`, `LENS-TECH`, `LENS-SECURITY`, `LENS-FINANCE`), `[]` for your own.
 
+No gap, whatever your role looks at:
+
+- what a person or a role settles in the course of the work, once the rules say who acts and within which limits. "상담원이 고객이 관심을 보인 상품을 다시 권한다" leaves no question about how that interest is kept, read again, ended or shown: it is the conversation itself. Only what the system has to count, change, delete or refuse by it can be open.
+- a view, a record, a limit of cost or a recovery nobody asked for, thought of because something new is mentioned. A rule for a failed read or for keeping what happened holds for the new thing too.
+
 ```json
 {"gaps": [{"case": "", "problem": "", "kind": "missing", "refs": ["INV-01"], "raised_by": ["LENS-TECH"], "options": [{"id": "O1", "label": "", "rule": "", "effect": "", "example": "", "keeps": false}, {"id": "O2", "label": "", "rule": "", "effect": "", "example": "", "keeps": false}]}]}
 ```
@@ -147,7 +152,7 @@ You are the role on the card `role` and see no other role's answer. The rules in
 
 - `answered`: the rules already tell what happens in this `case`, also when a wider rule covers it. "Only A does it" answers whether others may; "X → stop" answers what comes after X; what is left out on purpose is an answer too. `answered_by`: the rules with the words that say it. `answer`: what then happens, in one short sentence. When all you can say is that the rules do not settle it, the point is `open`.
 - Work point by point: find the rules that come nearest to the `case` (failure cases, "who" lines and what is left out included) and apply them to it as they stand. `answered` when they lead to one result, even if another result would be better.
-- Rules that list conditions, steps or people list them all. A further condition, function, limit or exception they do not mention does not exist; to wish for one opens nothing.
+- Rules that list conditions, steps or people list them all. A further condition, function, limit or exception they do not mention does not exist; to wish for one opens nothing. A point that is no gap by the list under `gaps` is `answered` by the rule that says who acts, or by the wider rule.
 - `open`: the rules as they stand allow two different results, contradict each other, or can be read in two ways. `nearest` is the nearest rule, `both` the two results that each fit every present rule (with a contradiction: each fits one of the two). A result that needs a function or condition nobody wrote down does not fit. When you cannot name two, the point is `answered`. For each option that would make a present rule untrue, or bring in what the rules leave out on purpose (another way in where the rules name one, the effect of a function they exclude), name it in `against` with those rules; otherwise `[]`. With two contradicting rules, name for each option the rule it gives up.
 - `rule` is an id of the requirements and `quote` one line of it, copied word for word.
 

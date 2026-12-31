@@ -150,7 +150,7 @@ const walkText = (part, flow) => { const { name, starts, ends, paths, left_out }
   return [`## ${name}`, `${starts} ~ ${ends}`, ...paths.flatMap((path) => [`# ${path.name}${path.each ? ` (each: ${path.each})` : ''}`, ...path.steps.flatMap((step, at) => [`${at + 1}. ${told(step)}${about(step)}`, ...list(step.events).map((item) => `- ${item.event}${item.when ? ` (${item.when})` : ''}${list(item.rules).length ? ` [${item.rules.join(', ')}]` : ''}${item.next ? ` → ${item.next}` : ''}`)])]), ...left_out.map((item) => `left out: ${item.line}: ${item.why}`)].join('\n'); };
 
 // The sections of the guide a reader needs besides the one of its own task.
-const FORMS = { split: ['words'], find: ['words'], timeline: ['words', 'gaps'], build: ['words', 'gaps'], read: ['words'], amend: ['words', 'build', 'edits', 'gaps'], update: ['words', 'build', 'edits', 'gaps'], probe: ['words', 'gaps'] };
+const FORMS = { split: ['words'], find: ['words', 'gaps'], check: ['gaps'], timeline: ['words', 'gaps'], build: ['words', 'gaps'], read: ['words'], amend: ['words', 'build', 'edits', 'gaps'], update: ['words', 'build', 'edits', 'gaps'], probe: ['words', 'gaps'] };
 // [{ name, input }]: every job of the step that has no accepted answer yet. What other calls get too stands before `job` and
 // goes out as a message of its own; one role goes through all activities before the next, so that a call that has ended can be reused.
 export const stormJobs = (storm, parts, step, cards) => jobsOf(storm, parts, step, cards).map(({ name, input: { guide, task, ...input } }) => ({ name, input: { guide, task, sections: [task, ...list(FORMS[task])], ...input } }));
