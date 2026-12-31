@@ -18,7 +18,7 @@ import { QUESTIONS_FILE, issueQuestions, issueWordingProblems } from '../../.har
 const USAGE = `Usage: harness-stakeholder-discussion.mjs <command> [--ledger <discussion.json>]
   sources --root <workspace>           lists the base-branch documents the roles can read
   start  --root <workspace> --input <{request,specs,attachments,ideas,topics_left_out,intent}.json> [--restart true --execution-id <id>]
-  interview --execution-id <id> --input <{specs,attachments,moments:[{id,name,state,text,source,settled,goal}],order,items,handled:[{input,into|why}],questions,stopped}.json>
+  interview --execution-id <id> --input <{specs,attachments,moments:[{id,name,state,text,source,settled,goal}],remove:[id],order,items,handled:[{input,into|why}],questions,stopped}.json>
                                        records what the user said and writes the next questions, or the question that confirms the whole
   confirm --execution-id <id> --input <{source,changes:[{id,text,kind,measure,measure_quote,withdrawn}],handled:[{input,items|why}],ideas}.json> [--restart true]
                                        records the user's answers on the intent

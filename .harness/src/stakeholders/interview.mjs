@@ -52,7 +52,12 @@ export function takeInterview(before, input, { executionId, inputs = [], sources
   const talk = ledger.interview, first = !talk.moments.length;
   const fresh = inputs.map((item) => ({ input: full(executionId, item.input), words: item.words })).filter((item) => !talk.answers.some((known) => known.input === item.input && known.words === item.words));
   const handled = list(input?.handled).map((item) => ({ ...item, input: full(executionId, item?.input) }));
-  const touched = new Set([...list(input?.moments), ...list(input?.items)].map((item) => item?.id));
+  // What the interview wrote down wrongly goes when the user says so; what they confirmed before is changed with `withdrawn` only.
+  const removed = list(input?.remove);
+  for (const id of removed) if (!talk.items.some((item) => item.id === id) && !talk.moments.some((item) => item.id === id)) problems.push(`remove ${id}: only items and moments this interview wrote can be removed: ${[...talk.items, ...talk.moments].map((item) => item.id).join(', ')}`);
+  if (removed.length && !fresh.length) problems.push('remove needs an answer or instruction of the user in this execution');
+  talk.items = talk.items.filter((item) => !removed.includes(item.id)); talk.moments = talk.moments.filter((item) => !removed.includes(item.id));
+  const touched = new Set([...removed, ...[...list(input?.moments), ...list(input?.items)].map((item) => item?.id)]);
   for (const { input: id, words } of fresh) {
     const entry = handled.find((item) => item.input === id), into = list(entry?.into);
     if (!into.length && !squash(entry?.why)) problems.push(`handled needs {"input": "${id}", "into": [ids of the moments and items it went into]}, or "why" when it changes nothing. The user said: ${words}`);

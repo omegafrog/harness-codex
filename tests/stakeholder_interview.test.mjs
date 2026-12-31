@@ -63,6 +63,14 @@ test('the answers lead to the next questions, and the confirmed whole is what th
   assert.match(renderSections(done), /### 쓰는 사람이 겪는 일[\s\S]*\| 3 \| 행동을 말한다 \| 이번에 다루지 않음 \|/);
 });
 
+test('what was written down wrongly goes when the user says so, and only that', () => {
+  const { ledger } = asking(), words = { 'r1:1': '그건 내 뜻이 아니야' };
+  const wrong = run(ledger, { items: [{ id: 'INT-07', kind: 'must', text: '대비하지 않는다', source: 'r1:1' }], handled: [{ input: 'r1:1', into: ['INT-07'] }], questions: [ask('M-03', '무엇을 듣고 싶나요?')] }, 'r2', words).ledger;
+  const fixed = run(wrong, { remove: ['INT-07'], handled: [{ input: 'r2:1', into: ['INT-07'] }], questions: [ask('M-03', '그럼 무엇인가요?')] }, 'r3', { 'r2:1': '반대로 적었어' }).ledger;
+  assert.deepEqual(fixed.interview.items, []);
+  assert.throws(() => run(wrong, { remove: ['INT-01'], handled: [{ input: 'r2:1', into: ['INT-01'] }], questions: [ask('M-03', '네?')] }, 'r3', { 'r2:1': '빼' }), /only items and moments this interview wrote/);
+});
+
 test('the user ends the questions with their own words, and what is open stays visible', () => {
   const { ledger } = asking(), stop = (stopped) => run(ledger, { stopped, handled: [{ input: 'r1:1', why: '질문을 끝낸다' }] }, 'r2', { 'r1:1': '이제 그만' });
   assert.throws(() => stop('충분하다'), /copies the words/);
