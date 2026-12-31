@@ -23,6 +23,7 @@ import { disallowedRevisionErrors } from '../../.harness/src/workflow/revision-c
 import { writeImplementationCheckpoint } from '../../.harness/src/workflow/stage-checkpoint.mjs';
 import { legacyMergedStages, mergedStageId, preSpecOrderViolation, tacticalImplementationOrderViolation, stageCovers } from '../../.harness/src/workflow/worktree-stages.mjs';
 import { callerConversation, isOrchestratorConversation, orchestratorOf, workerEndedOutcome } from '../../.harness/src/workflow/worker-outcome.mjs';
+import { submitsItself } from '../../.harness/src/providers/worker-port.mjs';
 import { receiveAgentMatches, CODEX_RESEND, CODEX_WAIT, TAKEOVER_FEEDBACK, codexTaskName, contextCommand, launchCommand, compactFinished, workerHandBack, priorRequirementsApproval, carriedRequirementsApproval, compactStarted, extractVerbose, foreignRunningStage, formatErrorResult, gateErrorResult, launchAttemptDirectory, launchChildError, launchResult, compactPrepared, nativeCommand, nativeReceiveCommand, outputMissingResult, receiveRecoveryError, takeoverStep, writeError } from '../../.harness/src/workflow/stage-cli.mjs';
 // A submission with the result fields flattened beside the envelope is unambiguous when no `result` exists and every
 // other key is a property of the schema's `result` object: wrap it instead of refusing for format alone.
@@ -506,7 +507,7 @@ try {
     try { await recordExecutionState({ root, input, binding, status: 'running', nativeClaim: true }); }
     catch (error) { if (browserEnvironment) await releaseStageBrowserEnvironment(paths.directory); throw error; }
     // A Codex worker would read the GUIDE, input, schema and references one call at a time; one assignment file holds them.
-    if (binding.provider === 'codex') {
+    if (submitsItself(binding.provider)) {
       try {
         const { buildAssignment, writeAssignmentFile } = await import('../../.harness/src/workflow/stage-assignment.mjs');
         const { helperSpawnBindings } = await import('../../.harness/scripts/harness-fresh-agent.mjs');
@@ -553,7 +554,7 @@ try {
             ?? ['Order: make all edits and pass the self-check of all four sections first; Harness turns away a reviewer started while one of them fails. Then start every reviewer below in one round', await designRuleLine({ root, planSetId, executionId: id }).catch(() => ''), reviewLine.replace(/\.$/, '')].filter(Boolean).join('.\n');
         }
         const researchLine = planSetId && input.skill === 'tactical-design' ? await (await import('../../.harness/src/workflow/design-code-research.mjs')).designResearchLine({ root, session, planSetId, executionId: id }) : '';
-        const text = buildAssignment(root, { ...started, stage_id: stageId, agent_id: agentId, receive_command: nativeReceiveCommand(id, agentId) }, { provider: 'codex', helpers: helperSpawnBindings(root), deciderCount, reviewLine, deciderLine, researchLine });
+        const text = buildAssignment(root, { ...started, stage_id: stageId, agent_id: agentId, receive_command: nativeReceiveCommand(id, agentId) }, { provider: binding.provider, helpers: helperSpawnBindings(root), deciderCount, reviewLine, deciderLine, researchLine });
         started.assignment_path = await writeAssignmentFile({ session, executionId: id, directory: paths.directory, text });
         started.task_name = taskName;
       } catch { /* the worker reads the files by their paths */ }
@@ -685,7 +686,7 @@ try {
       // The caller may start the worker under a different name from the provisional assignment name.
       // Keep the instructions the worker reads aligned with the actual binding.
       const assignmentPath = join(paths.directory, 'assignment.md');
-      if (binding.provider === 'codex' && existsSync(assignmentPath)) {
+      if (submitsItself(binding.provider) && existsSync(assignmentPath)) {
         await assertWorkspaceTarget(session, `runtime/executions/${id}/assignment.md`);
         const file = await open(assignmentPath, constants.O_RDWR | constants.O_NOFOLLOW);
         try {
@@ -711,7 +712,7 @@ try {
       if (action === 'join') { process.stdout.write(`joined ${id}\n`); process.exit(0); }
       const receive = nativeReceiveCommand(id, agentId);
       // A Codex worker under any other id than the one `start` wrote into its assignment must be told its real command.
-      const unexpected = binding.provider === 'codex' && !(existsSync(join(paths.directory, 'assignment.md')) && agentId === `/root/${codexTaskName(input.context?.stage_id || input.skill, id)}`);
+      const unexpected = submitsItself(binding.provider) && !(existsSync(join(paths.directory, 'assignment.md')) && agentId === `/root/${codexTaskName(input.context?.stage_id || input.skill, id)}`);
       const next = unexpected ? [
         `The worker does not have this receive_command. Send it to agent ${agentId} now, with that agent_id: ${receive} ${CODEX_RESEND}`,
         `Then ${CODEX_WAIT}.`,

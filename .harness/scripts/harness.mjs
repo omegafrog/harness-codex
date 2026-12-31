@@ -30,6 +30,7 @@ import { nextReadyTicketForRunner } from '../src/workflow/tickets-json.mjs';
 import { FRONTEND_DESIGN_OWNER, awaitsFrontendDesign, frontendDesignCompleted } from '../src/workflow/frontend-design-handoff.mjs';
 import { frontendDesignAffectedScreens, frontendDesignChanges, frontendDesignScreenDiff, screenList, frontendDesignSnapshot } from '../src/workflow/frontend-design-freshness.mjs';
 import { DEAD_WORKER_FEEDBACK, MAX_WORKER_REPAIRS, nextLaunchPath, workerFailureFeedback, turnEndedFeedback, turnEndedNudgeRecord, turnEndedNudgeText } from '../src/workflow/stage-worker-policy.mjs';
+import { submitsItself, workerPort } from '../src/providers/worker-port.mjs';
 import { callerConversation, defaultRecoveryProvider, loadRecoveryPort } from '../src/providers/workflow-recovery.mjs';
 import { readExecutionInput } from '../src/workflow/stage-runtime.mjs';
 import { decideFrontendBlock, frontendTicketRoute, readyFrontendTickets } from '../src/workflow/frontend-ticket-route.mjs';
@@ -136,12 +137,12 @@ const recover = (code, why, next) => {
 const RESUME_MESSAGE = 'Your run stopped on a usage limit that has now reset. Continue your stage from where you stopped: your draft documents, helper results and reviews are intact. Do not start over. End with the complete stage result JSON as your final message.';
 
 function spawnOf(launched) {
-  const workerName = launched.binding?.provider === 'codex' ? codexTaskName(launched.stage_id, launched.execution_id) : null;
+  const workerName = submitsItself(launched.binding?.provider) ? codexTaskName(launched.stage_id, launched.execution_id) : null;
   const assignmentPath = join(io, 'runtime/executions', String(launched.execution_id), 'assignment.md');
   // The first message of the worker holds its whole task: it registers itself and reads the assignment with one command.
   const task = workerName && existsSync(assignmentPath) ? `\nYou are the worker of this execution. Run this first; it registers you and prints your assignment, which is your whole task (read what the output cuts off in line ranges):\nnode .harness/scripts/harness-native-stage.mjs join --execution-id ${launched.execution_id} --agent-id /root/${workerName} && cat ${JSON.stringify(assignmentPath)}` : '';
   return { kind: 'spawn', execution_id: launched.execution_id, stage_id: launched.stage_id, subagent_type: launched.agent_profile, model: launched.binding?.model ?? null, effort: launched.binding?.reasoning_effort ?? null, prompt: `harness-execution: ${launched.execution_id}${task}`,
-    ...(workerName ? { task_name: workerName, instruction: `The worker does not exist yet: your next call is spawn_agent, not another runner command. Call it once with task_name=task_name, agent_type=subagent_type, fork_turns=none, model, reasoning_effort=effort and message=prompt, every line of it unchanged. ${task ? 'That worker has everything: send it nothing and do not bind it. Wait with wait_agent timeout_ms 600000, then run node .harness/scripts/harness.mjs next.' : `Then run node .harness/scripts/harness.mjs next --bind-worker /root/${workerName}, send its assignment_path and receive_command to that worker with followup_task, and wait with wait_agent timeout_ms 600000.`} Only when your own spawn_agent call already returned this task_name, do not spawn another: run next. Never send this execution to an agent with another name: it belongs to an earlier execution. A fresh-context hook denial started nothing; retry spawn with fork_turns=none.` } : {}) };
+    ...(workerName ? { task_name: workerName, instruction: workerPort(launched.binding.provider).start(Boolean(task), `/root/${workerName}`) } : {}) };
 }
 
 function workerReturn(fields = {}) {
@@ -946,7 +947,7 @@ async function next() {
         const assignmentPath = join(io, 'runtime/executions', executionId, 'assignment.md');
         if (!existsSync(assignmentPath) || !bound.out.receive_command) return recover('WORKER_ASSIGNMENT_MISSING', 'The bound worker assignment or receive command is missing.');
         // Started under the name its first message gives, it has its assignment: go on as with any bound worker.
-        if (state.orchestrator_provider === 'codex' && agentId === `/root/${codexTaskName(stageId, executionId)}`) return next();
+        if (submitsItself(state.orchestrator_provider) && agentId === `/root/${codexTaskName(stageId, executionId)}`) return next();
         return workerReturn({ stage_id: stageId, execution_id: executionId, agent_id: agentId,
           assignment_path: assignmentPath, receive_command: bound.out.receive_command,
           instruction: 'Send the exact assignment_path and receive_command to this worker with followup_task, then wait and run next again.' });
@@ -1016,7 +1017,7 @@ async function next() {
     if (bound?.execution_id !== executionId || bound.status !== 'running') return next();
     if (bound.native_agent_id) {
       const nudgeWorker = async (why, lastMessage, firstTurn = false) => {
-        if (state.orchestrator_provider !== 'codex' || !bound.native_agent_id?.startsWith('/root/')) return null;
+        if (!submitsItself(state.orchestrator_provider) || !bound.native_agent_id?.startsWith('/root/')) return null;
         const nudgesPath = join(executionDir, 'turn-ended-nudges.json');
         const { documentSignature } = await import('../src/workflow/stage-document-ownership.mjs');
         const record = firstTurn ? { total: 'first' } : turnEndedNudgeRecord(readJson(nudgesPath), documentSignature(root));
@@ -1040,7 +1041,7 @@ async function next() {
         rmSync(retryPath, { force: true }); // a stale gate retry must not shadow this nudge
         return workerReturn({ stage_id: stageId, execution_id: executionId, agent_id: bound.native_agent_id, feedback_path: feedbackPath,
           receive_command: rebound.out.receive_command,
-          instruction: 'Resume this same worker with followup_task. Its turn ended without a result: it must read feedback_path, continue the stage, and submit to receive_command. Wait for that worker and run next again.' });
+          instruction: workerPort(state.orchestrator_provider).resume + ' Its turn ended without a result: it must read feedback_path, continue the stage, and submit to receive_command. Wait for that worker and run next again.' });
       };
       const failure = await port?.failedWorker({ root, state: current, entry: bound });
       if (failure) {
@@ -1075,7 +1076,7 @@ async function next() {
         }
         return recover('RECEIVE_FAILED', received.out?.message || received.error);
       }
-      return { kind: 'wait', execution_id: executionId, stage_id: stageId, instruction: 'The bound worker is still working. Do not end the turn and do not send a status or final message. Wait for the worker with the provider wait tool (for example wait_agent with timeout_ms 600000), then run `node .harness/scripts/harness.mjs next` again and follow the returned kind.' };
+      return { kind: 'wait', execution_id: executionId, stage_id: stageId, instruction: (workerPort(state.orchestrator_provider) ?? workerPort('codex')).wait };
     }
     const saved = readJson(nextLaunchPath(root, executionId));
     if (saved) return spawnOf(saved);

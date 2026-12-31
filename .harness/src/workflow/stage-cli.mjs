@@ -1,3 +1,4 @@
+import { submitsItself } from '../providers/worker-port.mjs';
 import { codexTaskName } from './harness-ids.mjs';
 import { SCREEN_MOCK, pagesInTitle } from './screen-mock.mjs';
 import { isCurrentRequirementsCarry } from './requirements-approval-carry.mjs';
@@ -222,7 +223,7 @@ export function launchResult({ prepared, started }) {
   const { execution_id, next, ...full } = started;
   // assignment.md holds the guide, input, schema, output and draft paths and the agent id, so a Codex launch repeats none of them.
   const { input_path, guide, schema_path, output_path, document_draft_root, task_name, ...slim } = full;
-  const rest = started.assignment_path && started.binding?.provider === 'codex' ? slim : full;
+  const rest = started.assignment_path && submitsItself(started.binding?.provider) ? slim : full;
   return {
     status: 'launched',
     execution_id: executionId,

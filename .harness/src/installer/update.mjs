@@ -100,6 +100,7 @@ async function discoverSourceDescriptors(sourceRoot) {
   for (const sourcePath of await listDirectoryFiles(sourceRoot, ".codex/agents", (entry) => (entry.isFile() || entry.isSymbolicLink()) && entry.name.endsWith(".toml"))) {
     descriptors.push(sourceDescriptor(sourcePath, sourcePath, SOURCE_TRANSFORM));
     descriptors.push(sourceDescriptor(sourcePath, sourcePath.replace(/^\.codex\/agents\//, '.claude/agents/').replace(/\.toml$/, '.md'), 'claude-agent-v1'));
+    descriptors.push(sourceDescriptor(sourcePath, sourcePath.replace(/^\.codex\/agents\//, '.agents/agents/').replace(/\.toml$/, '.md'), 'antigravity-agent-v1'));
   }
   for (const directory of [".harness/workflows", ".harness/schemas"]) {
     for (const sourcePath of await listDirectoryFiles(sourceRoot, directory, (entry) => (entry.isFile() || entry.isSymbolicLink()) && /\.ya?ml$/i.test(entry.name))) descriptors.push(sourceDescriptor(sourcePath, sourcePath));
@@ -280,7 +281,7 @@ export const INSTALL_PROVIDERS = Object.freeze(["codex", "claude-code", "all"]);
 
 // Native skills and provider runtime are installed only for the selected providers.
 // The workflow runner still uses the TOML profile inventory in .codex/agents for both providers.
-const targetProvider = (path) => path.startsWith(".claude/") ? "claude-code" : /^(?:\.agents\/|\.codex\/(?:skills|harness|scripts)\/)/.test(path) ? "codex" : null;
+const targetProvider = (path) => path.startsWith(".agents/agents/") ? "antigravity" : path.startsWith(".claude/") ? "claude-code" : /^(?:\.agents\/|\.codex\/(?:skills|harness|scripts)\/)/.test(path) ? "codex" : null;
 
 // An update keeps the providers already installed; a fresh install without a choice installs both.
 export function installedProviders(lock) {
@@ -527,6 +528,7 @@ async function removeEmptyTree(root, directory) {
 export async function syncInstalledClaudeHook(targetRoot, options = {}) {
   const module = await import("../../../.claude/harness/installer/claude-orchestrator-hook.mjs").catch((error) => error.code === "ERR_MODULE_NOT_FOUND" ? null : Promise.reject(error));
   if (module && await lstat(resolve(targetRoot, ".claude/harness/installer/claude-orchestrator-hook.mjs")).then(() => true, () => false)) await module.syncClaudeOrchestratorHook(targetRoot, options);
+  await (await import("./antigravity-hooks.mjs")).syncAntigravityHooks(targetRoot);
   await (await import("./codex-orchestrator-config.mjs")).syncCodexOrchestratorConfig(targetRoot);
 }
 

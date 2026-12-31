@@ -9,7 +9,7 @@ import { basename, dirname, join, resolve, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { bindSetupUi, publishSetupBatch, recordClaudeSetupReplies, recordResolvedSetupAnswer, recordSetupReplies, receiveSetupTranscript, setupAnswerStatus } from '../../.harness/src/workflow/setup-answers.mjs';
-import { runtimeAgentProvider } from '../../.harness/src/workflow/agent-config.mjs';
+import { runtimeAgentProvider, AGENT_PROVIDERS } from '../../.harness/src/workflow/agent-config.mjs';
 
 const scriptRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const args = process.argv.slice(2);
@@ -26,7 +26,7 @@ for (let i = 0; i < args.length; i += 2) {
 }
 const root = resolve(options['--root'] || process.cwd());
 const runtimeProviderId = runtimeAgentProvider();
-if (runtimeProviderId && !['codex', 'claude-code'].includes(runtimeProviderId)) throw new Error('Invalid runtime provider');
+if (runtimeProviderId && !AGENT_PROVIDERS.includes(runtimeProviderId)) throw new Error('Invalid runtime provider');
 const actions = ['--status', '--cancel', '--bind-ui', '--receive', '--receive-rollout', '--resolve-answer', '--reply', '--revise'].filter((key) => options[key]);
 if (actions.length > 1 || (actions.length && !options['--answers'])) throw new Error('Use one answer action with --answers');
 if (options['--start'] && (options['--answers'] || options['--check'] || actions.length)) throw new Error('--start cannot be combined with other setup actions');
@@ -291,7 +291,7 @@ async function prepareCodexSubagentHook(provider) {
   if (!trust.trusted) console.log('Codex에서 /hooks를 열어 "Recording Harness subagent" hook(SubagentStart·SubagentStop)을 신뢰로 승인하세요. 승인 전에는 workflow stage를 시작할 수 없습니다. 한 번 승인하면 모든 프로젝트와 worktree에 적용됩니다.');
 }
 
-const currentProviderOf = (config) => ['codex', 'claude-code'].includes(config.agents?.provider) ? config.agents.provider : 'codex';
+const currentProviderOf = (config) => AGENT_PROVIDERS.includes(config.agents?.provider) ? config.agents.provider : 'codex';
 
 async function main() {
   const parserUrl = new URL('../../.harness/src/eval/yaml.mjs', import.meta.url);

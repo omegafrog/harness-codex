@@ -300,7 +300,7 @@ try {
       } else {
         const start = (await readFile(path, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((line) => { try { return JSON.parse(line); } catch { return null; } })
           .find((e) => e?.event === 'SubagentStart' && e.agent_id === event.agent_id && e.rule_ids);
-        const verified = input.context?.provider === 'claude-code' || await verifyTacticalReviewerTranscript(event, root);
+        const verified = ['claude-code', 'antigravity'].includes(input.context?.provider) || await verifyTacticalReviewerTranscript(event, root);
         if (start && verified && !start.forked && !record.forked) record.rules_recorded = await recordDesignRuleReview({ root, planSetId, executionId, start, resultText: replyText, agentId: event.agent_id });
         // A reply that leaves assigned rules out goes back to the same reviewer (at most twice) instead of to a new one. Never breaks the hook.
         if (start && verified && !start.forked && !record.forked) {
@@ -356,7 +356,7 @@ try {
         } else record.result = judged.text;
       }
     }
-    if (event.hook_event_name === 'SubagentStop') record.provenance_verified = input.context?.provider === 'claude-code' || await verifyTacticalReviewerTranscript(event, root);
+    if (event.hook_event_name === 'SubagentStop') record.provenance_verified = ['claude-code', 'antigravity'].includes(input.context?.provider) || await verifyTacticalReviewerTranscript(event, root);
   }
   if (event.agent_type === 'code_researcher' && event.hook_event_name === 'SubagentStart') {
     // Never breaks the hook: without an answer the research runs.

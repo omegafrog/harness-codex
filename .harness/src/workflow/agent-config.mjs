@@ -1,11 +1,11 @@
 // Model settings are kept per provider under `agents.<provider>`. `agents.provider` is a legacy fallback when the
 // current execution has no provider identity; switching CLI does not change either provider's settings.
-export const AGENT_PROVIDERS = ['codex', 'claude-code'];
+export const AGENT_PROVIDERS = ['codex', 'claude-code', 'antigravity'];
 export const AGENT_TIERS = ['high_performance', 'implementation', 'execution', 'low_performance'];
 export const AGENT_KEYS = [...AGENT_TIERS.flatMap((tier) => [`${tier}_model`, `${tier}_reasoning_effort`]), 'default_model'];
 
 export const activeAgentProvider = (config) => config?.agents?.provider || 'codex';
-export const runtimeAgentProvider = (env = process.env) => env.HARNESS_PROVIDER_ID || (env.CLAUDECODE || env.CLAUDE_CODE_SESSION_ID || env.CLAUDE_SESSION_ID ? 'claude-code' : env.CODEX_THREAD_ID || env.CODEX_SESSION_ID ? 'codex' : null);
+export const runtimeAgentProvider = (env = process.env) => env.HARNESS_PROVIDER_ID || (env.ANTIGRAVITY_CONVERSATION_ID ? 'antigravity' : env.CLAUDECODE || env.CLAUDE_CODE_SESSION_ID || env.CLAUDE_SESSION_ID ? 'claude-code' : env.CODEX_THREAD_ID || env.CODEX_SESSION_ID ? 'codex' : null);
 
 // The only place a tier is turned into settings: agents.<provider>.<tier>_model and agents.<provider>.<tier>_reasoning_effort.
 export const tierSettingKeys = (tier) => {
@@ -13,10 +13,15 @@ export const tierSettingKeys = (tier) => {
   return { model: `${tier}_model`, reasoning_effort: `${tier}_reasoning_effort` };
 };
 
+// A provider that was added to a project later works without a setup run; the project's own settings win. A stage worker of Antigravity runs on
+// the model of the conversation that started it; these are for the roles the runner starts itself.
+const tiers = (model, effort) => Object.fromEntries(AGENT_TIERS.flatMap((tier) => [[`${tier}_model`, model], [`${tier}_reasoning_effort`, effort]]));
+const DEFAULTS = { antigravity: { ...tiers('gemini-4-hydrogen-high', 'high'), high_performance_model: 'gemini-helium-high' } };
+
 // The active (or named) provider's settings, e.g. { high_performance_model, low_performance_reasoning_effort, ... }.
 export function providerAgents(config, provider = activeAgentProvider(config)) {
   const section = config?.agents?.[provider];
-  return section && typeof section === 'object' && !Array.isArray(section) ? section : {};
+  return { ...DEFAULTS[provider], ...(section && typeof section === 'object' && !Array.isArray(section) ? section : {}) };
 }
 
 // Model keys written directly under `agents:` by older versions.

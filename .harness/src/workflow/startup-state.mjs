@@ -1,3 +1,4 @@
+import { AGENT_PROVIDERS } from './agent-config.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { lstat, readFile, readdir, realpath } from 'node:fs/promises';
@@ -38,7 +39,7 @@ function gitWorktrees(text) {
 
 // The active worktree owns its orchestration; the primary checkout only creates worktrees.
 export async function bindOrchestratorSession({ root, provider, sessionId }) {
-  if (!sessionId || !['codex', 'claude-code'].includes(provider)) return null;
+  if (!sessionId || !AGENT_PROVIDERS.includes(provider)) return null;
   const path = join(root, '.io/worktree.json');
   let record;
   try { record = parseWorktreeRecord(await readFile(path, 'utf8')); }

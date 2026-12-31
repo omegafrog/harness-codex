@@ -10,7 +10,7 @@ import { loadNamedWorkflow } from './loader.mjs';
 import { sessionDirectory, stageExecutionPaths } from './session-output.mjs';
 import { findExecutionInput } from './execution-input.mjs';
 import { assertSingleProvider, configuredProvider, parseWorkflowBinding } from './providers/index.mjs';
-import { providerAgents, tierSettingKeys } from './agent-config.mjs';
+import { providerAgents, tierSettingKeys, AGENT_PROVIDERS } from './agent-config.mjs';
 import { readSkillDeclaration } from './skill-declaration.mjs';
 import { parseWorktreeRecord, resolveExecutionWorkspace } from './worktrees.mjs';
 import { addRequestItems, addScopeExtensions } from './output-schema.mjs';
@@ -123,7 +123,7 @@ export async function resolveSkillBinding({ root, skill, workflow = null, stage 
   }
   const supplied = workflowBinding ? parseWorkflowBinding(workflowBinding) : null;
   const provider = executionProvider || supplied?.provider || (process.env.HARNESS_STAGE_EXECUTION_ID ? process.env.HARNESS_PROVIDER_ID : null) || orchestratorProvider || recordedBinding?.provider || configuredProvider(config);
-  requireValue(['codex', 'claude-code'].includes(provider), 'Invalid execution provider');
+  requireValue(AGENT_PROVIDERS.includes(provider), 'Invalid execution provider');
   // A skill may name another tier for Claude Code; a tier set by the workflow stage still wins.
   if (provider === 'claude-code' && !stageTier) tier = declaration.claude_code_model_tier || tier;
   // A tactical-code batch worker coordinates ticket sub-agents, integration and verification; the sub-agents keep the stage tier.

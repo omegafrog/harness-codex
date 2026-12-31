@@ -1,3 +1,4 @@
+import { AGENT_PROVIDERS } from './agent-config.mjs';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
@@ -34,7 +35,7 @@ export async function restartRequirements({ root, session, stageId }) {
     for (const [id, entry] of Object.entries(state.stages)) {
       if (!PRE_SPEC_STAGES.includes(id) && !['workflow-compose', 'spec-me'].includes(id)) throw new Error('Later workflow stages prevent requirements restart');
       if (entry.status === 'running') {
-        if (!['codex', 'claude-code'].includes(state.orchestrator_provider) || !entry.native_managed) throw new Error('Running stage cannot be verified stopped');
+        if (!AGENT_PROVIDERS.includes(state.orchestrator_provider) || !entry.native_managed) throw new Error('Running stage cannot be verified stopped');
         if (!await workerEndedOutcome({ root, provider: state.orchestrator_provider, parentSessionId: state.orchestrator_session_id, stageId: id, entry })) throw new Error('Running stage cannot be verified stopped');
       }
     }
@@ -168,7 +169,7 @@ export async function discardOutOfOrderStage({ root, session, stageId }) {
     if (!nextRequiredPreSpecStage(state.stages, stageId)) throw new Error(`${stageId} is not out of order: only a stage that started before the flow allowed it and recorded no result can be discarded; resume or restart it instead`);
     if (state.current_stage !== stageId || !['running', 'failed', 'cancelled'].includes(entry.status) || !entry.native_managed) throw new Error(`${stageId} must be the current native stage and be running, failed or cancelled`);
     if (Object.entries(state.stages).some(([id, item]) => id !== stageId && item?.status === 'running')) throw new Error('Another stage is running');
-    if (!['codex', 'claude-code'].includes(state.orchestrator_provider)) throw new Error('Only a stage run by a Codex or Claude Code orchestrator can be verified stopped');
+    if (!AGENT_PROVIDERS.includes(state.orchestrator_provider)) throw new Error('Only a stage run by a Codex or Claude Code orchestrator can be verified stopped');
     let verified;
     if (entry.status === 'running') {
       if (entry.native_agent_id || state.orchestrator_provider === 'claude-code') {

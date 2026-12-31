@@ -43,6 +43,27 @@ export function transformSourceContent(content, transform) {
     return text.replaceAll('.codex/skills/', '.claude/skills/')
       .replace(/^(---\r?\nname: orchestrator\r?\n)/, '$1disable-model-invocation: true\n');
   }
+  if (transform === 'antigravity-agent-v1') {
+    const field = (key) => JSON.parse(`"${new RegExp(`^${key} = "((?:\\\\.|[^"])*)"$`, 'm').exec(text)?.[1] ?? ''}"`);
+    const body = /^developer_instructions = """\r?\n([\s\S]*?)\r?\n"""/m.exec(text)?.[1];
+    if (!field('name') || !body) throw new Error('Antigravity agent conversion requires name and developer_instructions');
+    const readOnly = field('sandbox_mode') === 'read-only';
+    // A profile without a list has no shell at all, so every profile names its tools.
+    const tools = ['view_file', 'grep_search', 'list_dir', 'send_message', ...(readOnly ? [] : ['run_command', 'write_to_file', 'replace_file_content', 'invoke_subagent'])];
+    return `---
+name: ${field('name')}
+description: ${JSON.stringify(field('description'))}
+subagent: true
+mainAgent: false
+model: inherit
+tools:
+${tools.map((name) => `  - ${name}`).join('\n')}
+---
+${injectStageContract(body, { provider: 'antigravity', profile: field('name') }).replaceAll('.codex/skills/', '.agents/skills/')}
+
+Report your final message to the agent that started you with one send_message call that carries it whole, then end your turn.
+`;
+  }
   if (transform === 'claude-agent-v1') {
     const fields = Object.fromEntries(['name', 'description', 'sandbox_mode'].map((key) => {
       const match = new RegExp(`^${key} = "((?:\\\\.|[^"])*)"$`, 'm').exec(text);

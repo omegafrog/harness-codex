@@ -50,6 +50,22 @@ export async function inspectUserReply({ root, text, since = '1970-01-01T00:00:0
   if (!sessionId) return refuse('no_owner_session');
   if (!allowHistoricalOwner && (owner?.session_id !== sessionId || (owner?.provider || 'codex') !== provider)) return refuse('not_owner_session');
   if (!/^[0-9a-f-]{36}$/i.test(sessionId)) return refuse('invalid_session_id');
+  if (provider === 'antigravity') {
+    const { transcriptPath, transcriptRows, userTexts } = await import('../providers/antigravity-transcripts.mjs');
+    const conversation = await transcriptRows(sessionId);
+    if (!conversation) return refuse('no_transcript');
+    const from = Date.parse(since), to = until ? Date.parse(until) : Infinity, counts = { orchestrator_requests: 0, plain_user_messages: 0, form_replies: 0 };
+    search.transcript = await transcriptPath(sessionId);
+    for (const { at, text: said } of userTexts(conversation)) {
+      if (!Number.isFinite(at) || at < from || at > to) continue;
+      const request = orchestratorRequest(said), own = request ?? said;
+      if (isHarnessUpdateRequest(own)) continue;
+      counts[request ? 'orchestrator_requests' : 'plain_user_messages'] += 1;
+      collect?.push(own);
+      if (containsReply(own, wanted)) return { matched: true, search: { ...search, counts, outcome: 'matched' } };
+    }
+    return refuse('no_matching_message', { counts });
+  }
   const { realpath, open } = await import('node:fs/promises');
   const { constants } = await import('node:fs');
   let path;

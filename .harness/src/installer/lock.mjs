@@ -6,7 +6,7 @@ import { isWithin } from "../eval/util.mjs";
 import { transformSourceContent as transformSource } from './transforms.mjs';
 
 const HASH = /^[a-f0-9]{64}$/;
-const SOURCE_TRANSFORMS = new Set(["project-local-paths-v1", "codex-assets-v2", "claude-skills-v1", "claude-agent-v1", "standalone-contracts-v1"]);
+const SOURCE_TRANSFORMS = new Set(["project-local-paths-v1", "codex-assets-v2", "claude-skills-v1", "claude-agent-v1", "antigravity-agent-v1", "standalone-contracts-v1"]);
 
 export class HarnessLockError extends Error {
   constructor(message, details = {}) {
@@ -178,6 +178,7 @@ export async function discoverHarnessOwnedFiles(root) {
     [".codex/harness", (entry) => entry.name.endsWith(".mjs")],
     [".codex/scripts", (entry) => entry.name.endsWith(".mjs") && entry.name !== 'harness-orchestrator-hook.mjs'],
     [".claude/agents", (entry) => (entry.isFile() || entry.isSymbolicLink()) && entry.name.endsWith(".md")],
+    [".agents/agents", (entry) => (entry.isFile() || entry.isSymbolicLink()) && entry.name.endsWith(".md")],
     [".claude/skills", () => true],
     [".claude/harness", (entry) => (entry.isFile() || entry.isSymbolicLink()) && entry.name.endsWith(".mjs")],
     [".harness/workflows", (entry) => (entry.isFile() || entry.isSymbolicLink()) && /\.ya?ml$/i.test(entry.name)],

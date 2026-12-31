@@ -1,5 +1,5 @@
 import { isAbsolute, join } from 'node:path';
-import { AGENT_TIERS, activeAgentProvider, legacyAgentKeys, providerAgents } from './agent-config.mjs';
+import { AGENT_TIERS, activeAgentProvider, legacyAgentKeys, providerAgents, AGENT_PROVIDERS } from './agent-config.mjs';
 import { readFile, stat } from 'node:fs/promises';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { parseYaml } from '../eval/yaml.mjs';
@@ -22,7 +22,7 @@ export async function inspectSetupConfiguration({ workspace_root: root, provider
     if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('Invalid configuration');
   }
   catch (error) { if (error.code && error.code !== 'ENOENT') throw error; config = {}; violations.push('Missing or invalid .harness/harness.yaml'); }
-  if (config.agents?.provider !== undefined && !['codex', 'claude-code'].includes(config.agents.provider)) violations.push('Invalid agents.provider');
+  if (config.agents?.provider !== undefined && !AGENT_PROVIDERS.includes(config.agents.provider)) violations.push('Invalid agents.provider');
   const provider = requestedProvider || activeAgentProvider(config), agents = providerAgents(config, provider);
   for (const flat of legacyAgentKeys(config)) violations.push(`agents.${flat} must move under agents.${provider} (run harness-codex update)`);
   for (const tier of AGENT_TIERS) {

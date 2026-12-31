@@ -1,3 +1,4 @@
+import { AGENT_PROVIDERS } from './agent-config.mjs';
 import { isQuickFixRequest } from './quick-fix.mjs';
 import { mkdir, unlink, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -7,6 +8,7 @@ import { resolveSkillSession, readSkillSessionJson } from './stage-runtime.mjs';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { currentClaudeHost, refreshWorkflowProgress } from './startup-state.mjs';
 import { parseWorktreeRecord, recordWorkflowSession, recordWorktreeStage } from './worktrees.mjs';
+import { submitsItself } from '../providers/worker-port.mjs';
 import { defaultRecoveryProvider, loadRecoveryPort } from '../providers/workflow-recovery.mjs';
 import { writeProjectedState } from './state-projection.mjs';
 import { REQUIREMENTS_REVISION_STAGES, TACTICAL_DESIGN_STAGES, WORKTREE_STAGE, legacyMergedStages, mergedStageId, preSpecOrderViolation, tacticalImplementationOrderViolation } from './worktree-stages.mjs';
@@ -185,12 +187,12 @@ export async function restoreCancelledExecution({ root, input, executionId }) {
 async function recordTransition({ root, input, binding, status, code = null, result_ref = null, reason = null, nativeClaim = false, nativeAgentId = null, nativeAgentRebindVerified = false, nativeTerminalAgentId = null, instruction_delivery = null, recoverFromExecutionId = null, beforeTransition = null, documentCommit = null }) {
   if (nativeAgentId !== null && (typeof nativeAgentId !== 'string' || !/^(?:\/root\/)?[A-Za-z0-9][A-Za-z0-9._:\/-]{0,248}$/.test(nativeAgentId))) throw new Error('Invalid native subagent ID');
   const session = await resolveSkillSession(root, input.context?.control_session_directory || input.session_directory);
-  const codexSessionId = input.context?.codex_session_id || (input.context?.orchestrator_provider === 'claude-code' ? null : process.env.CODEX_THREAD_ID || null);
+  const codexSessionId = input.context?.codex_session_id || ((input.context?.orchestrator_provider ?? 'codex') !== 'codex' ? null : process.env.CODEX_THREAD_ID || null);
   const orchestratorSessionId = input.context?.orchestrator_session_id || codexSessionId;
   const orchestratorProvider = input.context?.orchestrator_provider || (codexSessionId ? 'codex' : null);
   let stage = input.context?.stage_id || input.skill;
   const claudeHost = nativeClaim && orchestratorProvider === 'claude-code' ? await currentClaudeHost(root) : null;
-  if ((orchestratorSessionId && !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(orchestratorSessionId)) || (orchestratorProvider && !['codex', 'claude-code'].includes(orchestratorProvider)) || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(stage)) throw new Error('Invalid orchestrator session or stage ID');
+  if ((orchestratorSessionId && !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(orchestratorSessionId)) || (orchestratorProvider && !AGENT_PROVIDERS.includes(orchestratorProvider)) || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(stage)) throw new Error('Invalid orchestrator session or stage ID');
   // Every path that records a stage as completed ends here, so the requirements and tactical design gates cannot be
   // accepted without the gate on the whole tactical-design.md. The earlier tactical stages are not gated.
   // The design-freeze gate likewise guards the last implementation-design stage (tactical-data) before to-ticket may split the design.
@@ -235,7 +237,7 @@ async function recordTransition({ root, input, binding, status, code = null, res
     if (nativeAgentRebindVerified && (nativeAgentId === null || status !== 'running' || !previous?.native_managed || previous.execution_id !== input.execution_id || previous.status !== 'running' || !previous.native_agent_id || previous.native_agent_id === nativeAgentId)) throw new Error('Invalid verified native subagent rebind');
     if (nativeAgentId !== null) {
       const parent = orchestratorSessionId || previousParent;
-      const identity = (id) => binding.provider === 'codex' ? id?.replace(/^\/root\//, '') : id;
+      const identity = (id) => submitsItself(binding.provider) ? id?.replace(/^\/root\//, '') : id;
       const reused = Object.values(state.stages).some((entry) => [entry, ...(entry.attempts || [])].some((attempt) =>
         attempt.execution_id !== input.execution_id && (attempt.native_agent_session_id ?? previousParent) === parent
         && identity(attempt.native_agent_id) === identity(nativeAgentId)));

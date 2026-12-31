@@ -7,6 +7,7 @@ const providers = {
     if (error.code === 'ERR_MODULE_NOT_FOUND') throw new Error('The claude-code provider is not installed; install Harness with --provider claude-code or all');
     throw error;
   }),
+  antigravity: () => import('../../providers/antigravity.mjs'),
 };
 
 export async function loadProvider(provider) {
@@ -20,12 +21,14 @@ export function configuredProvider(config) {
   return provider;
 }
 
-// Claude Code model aliases and IDs; every other model ID belongs to Codex.
+// Claude Code model aliases and IDs; Antigravity runs the gemini-* models; every other model ID belongs to Codex.
 const CLAUDE_MODEL = /^(opus|sonnet|haiku|claude-[A-Za-z0-9._-]+)(\[[A-Za-z0-9]+\])?$/i;
+const GEMINI_MODEL = /^gemini-/i;
 const MODEL_KEYS = AGENT_KEYS.filter((key) => key.endsWith('_model'));
 
 export function modelBelongsToProvider(provider, model) {
-  return provider === 'claude-code' ? CLAUDE_MODEL.test(model) : !CLAUDE_MODEL.test(model);
+  const owner = CLAUDE_MODEL.test(model) ? 'claude-code' : GEMINI_MODEL.test(model) ? 'antigravity' : 'codex';
+  return provider === owner;
 }
 
 export function assertSingleProvider(config, binding = null, executionProvider = null) {
