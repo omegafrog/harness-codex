@@ -142,7 +142,8 @@ export function discussAgain(ledger, again) {
     if (!list(ledger.ideas).some((idea) => idea.id === id)) problems.push(`again: unknown idea ${id}; the parts are ${list(ledger.ideas).map((idea) => `${idea.id} ${idea.name}`).join(', ')}`);
     if (!why) problems.push(`again: ${id} needs why, what the user wants discussed about it`);
   }
-  const waiting = list(ledger.issues).filter((issue) => !issue.decision).map((issue) => issue.issue_id);
+  // An open issue on nothing but these parts is what the user sends back; any other one would be lost.
+  const waiting = list(ledger.issues).filter((issue) => !issue.decision && !(list(issue.ideas).length && issue.ideas.every((id) => wanted.has(id)))).map((issue) => issue.issue_id);
   if (waiting.length) problems.push(`again starts a new discussion, and ${waiting.join(', ')} would be lost without the user's decision: ask for it first`);
   if (problems.length) throw new Error(problems.join('; '));
   const ideas = ledger.ideas.map((known) => { const { again: _, ...idea } = withDecided(ledger, known); return wanted.has(idea.id) ? { ...idea, discussed: false, again: wanted.get(idea.id) } : { ...idea, discussed: true }; });
@@ -315,6 +316,11 @@ const ideaOf = (ledger, id) => list(ledger.ideas).find((item) => item.id === id)
 const undecided = (idea) => idea.offered && !idea.settled.length;
 export const opinionsOn = (ledger, id) => ROLE_IDS.flatMap((role) => list(ledger.opinions?.[role]).filter((item) => item.idea === id && item.stance !== 'none').map((item) => ({ role, ...item })));
 // Every concern and every wish for a change is answered one by one, so none disappears inside an issue about something else.
+// What the roles said in round 1, from the record: a call that ran only one role again shows them all.
+export const roundOne = (ledger) => ({
+  results: Object.fromEntries(Object.entries(ledger.proposals).map(([id, items]) => [id, { status: 'recorded', proposals: list(items).map(({ proposal_id, statement, ideas, changes }) => ({ proposal_id, statement, ideas, ...(list(changes).length ? { changes } : {}) })) }])),
+  concerns: concernsOf(ledger).map(({ id, stance, opinion }) => ({ id, stance, opinion })),
+});
 export const concernsOf = (ledger) => list(ledger.ideas).flatMap((idea) => opinionsOn(ledger, idea.id)).filter((item) => item.stance !== 'support').map((item) => ({ id: `${item.role}:${item.idea}`, ...item }));
 
 function buildIssues(issues, { seen, known, place, problems, ledger }) {

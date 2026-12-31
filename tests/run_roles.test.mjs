@@ -81,6 +81,10 @@ test('a message that is no answer is sent back once, and only that role runs aga
   assert.deepEqual(first.missing.filter((item) => /라운드/.test(item)), [], JSON.stringify(first));
   const log = (await w.ran()).filter((x) => x.at === 'start');
   assert.deepEqual([log.length, log.at(-1).id, log.at(-1).sent_back], [5, 'LENS-TECH', true]);
+  assert.equal(Object.keys(first.results).length, 4, 'the answers of the others are shown too');
+  assert.ok(first.results['LENS-DOMAIN'].proposals[0].statement);
+  const plan = await w.cli(null, 'plan');
+  assert.deepEqual([plan.results, plan.concerns], [first.results, first.concerns], 'a worker that takes over sees the same');
 });
 
 test('without a runner, or when it fails, the worker gets the input files to start the roles itself', async (t) => {

@@ -177,7 +177,9 @@ test('completion needs the user\'s decision, an unchanged document and an intent
     assert.deepEqual([again.issues.length, again.carried.map((issue) => issue.issue_id), openIdeas(again).map((idea) => [idea.id, idea.again])], [0, ['ISS-01'], [[id, asked]]]);
     assert.deepEqual(roundInput(again, 'LENS-TECH', 1).ideas.map((idea) => idea.id), [id]);
     assert.throws(() => discussAgain(structuredClone(detailed), [{ idea: 'IDEA-99' }]), /unknown idea IDEA-99[\s\S]*needs why/);
-    assert.throws(() => discussAgain({ ...structuredClone(detailed), issues: [{ ...detailed.issues[0], decision: null }] }, [{ idea: id, why: asked }]), /ISS-01 would be lost/);
+    const waiting = (ideas) => ({ ...structuredClone(detailed), issues: [{ ...detailed.issues[0], ideas, decision: null }] });
+    assert.throws(() => discussAgain(waiting([id, 'IDEA-77']), [{ idea: id, why: asked }]), /ISS-01 would be lost/);
+    assert.deepEqual(discussAgain(waiting([id]), [{ idea: id, why: asked }]).carried, [], 'the user sent this issue back');
     assert.throws(() => recordDecisions({ ...structuredClone(ledger), interview: { answers: [] } }, [{ issue_id: 'ISS-01', adds: true, text: '새 요구', source: 'e3:1' }]), /the interview is open/);
     // The user changes a decided rule, also one carried from an earlier discussion: the new wording replaces the old one.
     const carried = { ...structuredClone(ledger), carried: [{ ...structuredClone(ledger.issues[0]), issue_id: 'ISS-09' }] };

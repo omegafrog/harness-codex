@@ -8,7 +8,7 @@ import { RERUN_FEEDBACK } from '../../.harness/src/workflow/answer-text.mjs';
 import { findExecutionInput } from '../../.harness/src/workflow/execution-input.mjs';
 import { listBaseline, uncoveredChapters, numberedLines, writeBaseline } from '../../.harness/src/stakeholders/baseline.mjs';
 import {
-  CONFIRM_FIRST, ROLES, acceptDifferences, addIssues, awaited, checkInput, collectReplies, concernsOf, decisionText, intentConfirmed, interviewOpen, openFinalRound, openRounds, owes, questionPlan, readLedger, recordCheck, recordDecisions, discussAgain, recordReply, roundInput, setIssues, startDiscussion, toConfirm, updateLedger, writeSections,
+  CONFIRM_FIRST, ROLES, acceptDifferences, addIssues, awaited, checkInput, collectReplies, concernsOf, decisionText, intentConfirmed, interviewOpen, openFinalRound, openRounds, owes, questionPlan, readLedger, recordCheck, recordDecisions, discussAgain, roundOne, recordReply, roundInput, setIssues, startDiscussion, toConfirm, updateLedger, writeSections,
 } from '../../.harness/src/stakeholders/discussion.mjs';
 import { INTERVIEW_FIRST, confirmInterview, interviewLines, interviewOwed, takeInterview } from '../../.harness/src/stakeholders/interview.mjs';
 import { loadRoleRunner } from '../../.harness/src/providers/role-runner.mjs';
@@ -85,7 +85,10 @@ async function main() {
   };
   const collected = (ledger, round, stops) => { const output = collectReplies(ledger, round, stops); return { ledger, output: { ...output, ...(round === 1 && !output.missing.length ? { concerns: concernsOf(ledger).map(({ id, stance, opinion }) => ({ id, stance, opinion })) } : {}) } }; };
   const START = 'start one stakeholder_persona agent per path in `inputs`, each told only its path, then `collect` this round';
+  const FORM = 'form the issues (section 1) and record them with `issues`';
+  const heard = (ledger) => Object.keys(ledger.proposals).length > 0 && !openRounds(ledger).some((item) => item.endsWith(': 1라운드'));
   const planOf = (ledger) => {
+    if (heard(ledger) && !ledger.issues.length && openRounds(ledger).length) return { missing: openRounds(ledger), ...roundOne(ledger), next: FORM };
     const missing = openRounds(ledger), plan = questionPlan(ledger), decided = ledger.issues.filter((issue) => issue.decision).map((issue) => ({ issue_id: issue.issue_id, name: issue.name, decision: decisionText(issue) }));
     const done = ledger.issues.length && !missing.length && !plan.bundle.length && !plan.individual.length;
     return { missing, ...plan, ...(decided.length ? { decided } : {}), ...(done ? { next: 'Every issue is decided. An answer not recorded yet goes in with decide, which also runs the intent check; do not discuss again' } : !missing.length && ledger.issues.length ? { next: 'ask the user (section 4)' } : {}) };
@@ -114,7 +117,7 @@ async function main() {
     ledgerNow = await readLedger(path);
     const missing = openRounds(ledgerNow);
     if (jobs.length && missing.some((item) => item.endsWith(`: ${round}라운드`))) return { ...output, missing, not_answered: jobs.map((job) => ({ persona_id: job.persona, ...(failed[job.persona] ? { error: failed[job.persona] } : {}) })), inputs: Object.fromEntries(jobs.map((job) => [job.persona, job.input])), next: START };
-    if (round === 1) return { ...output, missing, next: 'form the issues (section 1) and record them with `issues`' };
+    if (round === 1) return { ...output, ...(heard(ledgerNow) ? roundOne(ledgerNow) : {}), missing, next: FORM };
     if (missing.length && missing.every((item) => item.endsWith(': 3라운드'))) return runRound(3);
     if (missing.length) return { round, missing, next: 'make an issue of each objection with `issues --add true`' };
     return planOf(ledgerNow);
@@ -209,7 +212,7 @@ async function main() {
     if (input.again !== undefined) {
       const opened = await change((ledger) => { const next = discussAgain(input.decisions?.length ? recordDecisions(ledger, input.decisions) : ledger, input.again); return { ledger: next, output: { discussed_again: input.again.map((item) => item.idea) } }; });
       await rm(join(execution(), QUESTIONS_FILE), { force: true });
-      return print({ ...opened, next: 'read sections 1 to 3 of the discussion rules and start with `run --round 1`' });
+      return print({ ...opened, ...await runRound(1) });
     }
     await rm(join(execution(), QUESTIONS_FILE), { force: true }); const made = await change((ledger) => ({ ledger: recordDecisions(ledger, input.decisions), output: { undecided: ledger.issues.filter((issue) => !issue.decision).map((issue) => issue.issue_id) } })); return print({ ...made, ...(made.undecided.length || !flags['execution-id'] ? {} : await intentCheck()) }); }
   if (command === 'check') {
