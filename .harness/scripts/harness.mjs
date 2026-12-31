@@ -670,9 +670,10 @@ function questionBatch(stageId, state, questions) {
 // E2E 2026-12-08 finding 6: a fresh session that re-runs `next` with the user's answer as its turn text must pass that answer
 // via reply instead of asking again; whether the turn answers the questions is the orchestrator's call, never the runner's.
 const REPLY_CMD = `\`node .harness/scripts/harness.mjs reply --text <verbatim> (--intent recommended | --choices '[{"question_id":"<id>","option_id":"<id>"}]')\``;
+const WHICH_STAGE = 'where <stage-id> is the one of revisable_stages that the user names or that owns what changes, which is often not the stage that asks: discover interviews the user and holds the stakeholder discussion (스테이크홀더 단계), requirements holds the rules; only when no other stage is meant, the stage_id of this ask.';
 // A user who opens a turn with a request (go back to a stage, add something) while a question is still open is not answering it. Without
 // this way in, the relay passed the request as an answer, nothing was recorded and the old question was asked again.
-const REDO = ' When the user\'s message of this turn asks for something instead of answering (to run an earlier stage again, to add or change something, to have the questions checked again), show nothing and pass the whole message verbatim now: `node .harness/scripts/harness.mjs reply --revise-text <verbatim> --revise-stage <stage>`, where <stage> is the one of revisable_stages that the user names or that owns what changes (the stakeholder discussion is discover), else the stage_id of this ask.';
+const REDO = ` When the user's message of this turn asks for something instead of answering (to run an earlier stage again, to add or change something, to have the questions checked again), show nothing and pass the whole message verbatim now: \`node .harness/scripts/harness.mjs reply --revise-text <verbatim> --revise-stage <stage-id>\`, ${WHICH_STAGE}`;
 function batchInstruction(stageId, index, total, batch, shown) {
   const ids = batch.map((question) => question.question_id).join('\n');
   const same = (asked) => asked?.stage_id === stageId && asked?.batch?.index === index && (asked.questions || []).map((question) => question.question_id).join('\n') === ids;
@@ -1714,7 +1715,7 @@ async function pendingRequest(text) {
   const questions = asked.questions || [];
   const option = questions.length === 1 ? (questions[0].options || []).filter((item) => item?.id === said || String(item?.label ?? '').trim() === said) : [];
   if (option.length === 1) return reply(['--text', text, '--choices', JSON.stringify([{ question_id: questions[0].question_id, option_id: option[0].id }])]);
-  return { kind: 'ask', ...asked, user_message: text, reply_required: true, instruction: `This turn's text is the user's reply to this pending ask: do not ask it again. Map user_message to the options and run \`node .harness/scripts/harness.mjs reply --text <user_message verbatim> (--intent <option id|approve|recommended> | --choices '[{"question_id":"<id>","option_id":"<id>"}]')\`, or \`reply --revise-text <user_message verbatim> --revise-stage <stage-id>\` for free text that revises.` };
+  return { kind: 'ask', ...asked, user_message: text, reply_required: true, instruction: `This turn's text came while this ask is pending: do not ask it again. When it answers the ask, map user_message to the options and run \`node .harness/scripts/harness.mjs reply --text <user_message verbatim> (--intent <option id|approve|recommended> | --choices '[{"question_id":"<id>","option_id":"<id>"}]')\`. When it asks for something else or changes something, run \`reply --revise-text <user_message verbatim> --revise-stage <stage-id>\`, ${WHICH_STAGE}` };
 }
 
 // A recover never asks the orchestrator for a tool its lock forbids (ADR-016 D9): its next is harness.mjs next|reply only.
