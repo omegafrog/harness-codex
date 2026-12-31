@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { cliContext } from '../../.harness/src/workflow/cli-context.mjs';
 import { MODEL_METHOD, acceptDesignPart, designPartStep, modelQuestion, openDesignPart, partDocument, partQuestion, staleIds } from '../../.harness/src/workflow/design-parts.mjs';
 import { recordSectionCheck } from '../../.harness/src/workflow/section-check-record.mjs';
-import { contextModels, designWithModels, inputText, keptModel, modelDocument, modelInput, modelProblems, modelTask } from '../../.harness/src/workflow/design-model.mjs';
+import { MODEL_STEPS, contextModels, designWithModels, groupInput, groupProblems, inputText, linesDigest, numberedGroups, keptModel, modelDocument, modelInput, modelProblems, modelTask } from '../../.harness/src/workflow/design-model.mjs';
 import { readContextAllocation } from '../../.harness/src/workflow/domain-model-gate.mjs';
 import { readLedger, updateLedger } from '../../.harness/src/stakeholders/discussion.mjs';
 import { activities, designPoints, toldFlows } from '../../.harness/src/stakeholders/event-storming.mjs';
@@ -14,6 +14,7 @@ import { sectionErrors } from './harness-check.mjs';
 
 const USAGE = `Usage: harness-design-part.mjs <command> --execution-id <the execution id of your assignment>
   next   [--biz <BIZ-nn>]         names the part to do now and what to read for it; --biz: the activity to make the model of
+  group  --biz <BIZ-nn> --input <file.json>  checks how the rules of an activity are grouped, and hands out its flows
   model  --biz <BIZ-nn> --input <file.json>  checks the model of an activity and keeps it
   pause  --part <part> [--partly] checks the part and writes the question that shows it to the user; --partly: activities are left
   accept --part <part> [--whole]  records that the user goes on; --whole: to the end without another stop
@@ -25,7 +26,7 @@ const print = (value) => process.stdout.write(typeof value === 'string' ? value 
 
 async function main() {
   const root = process.cwd(), planSetId = command ? cliContext(root).plan_set_id : null, execution = flag('execution-id'), part = flag('part');
-  if (!['next', 'model', 'pause', 'accept'].includes(command) || !planSetId) return print(USAGE);
+  if (!['next', 'group', 'model', 'pause', 'accept'].includes(command) || !planSetId) return print(USAGE);
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(execution ?? '')) throw new Error('--execution-id <the execution id of your assignment> is required');
   const questions = join(root, '.io/runtime/executions', execution, QUESTIONS_FILE);
   if (command === 'accept') {
@@ -35,8 +36,9 @@ async function main() {
   const document = (name) => readFile(join(root, 'docs/specs', planSetId, name), 'utf8').catch(() => ''), home = join(root, '.io/runtime/stakeholders', planSetId);
   const storm = await readLedger(join(home, 'event-storming/storm.json')), points = designPoints(storm), due = openDesignPart(root, planSetId);
   const modelling = due === 'domain-model' && (command !== 'pause' || part === due) ? await models({ root, planSetId, home, storm, document }) : null;
-  if (command === 'model' && !modelling) throw new Error('the models are accepted already; `next` names what is due');
+  if (['group', 'model'].includes(command) && !modelling) throw new Error('the models are accepted already; `next` names what is due');
   if (command === 'model') return print(await modelling.keep(flag('biz'), flag('input')));
+  if (command === 'group') return print(await modelling.group(flag('biz'), flag('input'), points));
   if (command !== 'pause') return print(modelling ? await modelling.next(flag('biz'), points) : { ...designPartStep(root, planSetId), ...(points.length ? { left_to_the_design: points } : {}) });
   if (due !== part) throw new Error(`${part} is not the part to stop after; run next`);
   if (modelling) {
@@ -76,25 +78,39 @@ async function models({ root, planSetId, home, storm, document }) {
   if (!parts || !toldFlows(storm, parts).length) throw new Error('there is no event storming result to make the models from');
   const { contexts } = readContextAllocation(await document('requirements.md'), await readFile(join(root, 'CONTEXT-MAP.md'), 'utf8').catch(() => ''), planSetId);
   const order = toldFlows(storm, parts).map(({ part }) => part.id), contextOf = (biz) => { const id = [...contexts].find(([, items]) => items.includes(biz))?.[0]; if (!id) throw new Error(`CONTEXT-MAP.md gives ${biz} to no context`); return id; };
-  const task = (biz) => modelTask(storm, parts, biz), kept = async () => { const all = (await readLedger(path))?.activities ?? {}; return order.flatMap((biz) => (all[biz]?.digest === task(biz).digest && all[biz].context === contextOf(biz) ? [all[biz]] : [])); };
+  const task = (biz) => modelTask(storm, parts, biz), kept = async () => { const all = (await readLedger(path))?.activities ?? {}; return order.flatMap((biz) => (all[biz]?.digest === task(biz).digest && all[biz].steps === MODEL_STEPS && all[biz].context === contextOf(biz) ? [all[biz]] : [])); };
   const state = async () => { const seen = await kept(); return { seen, left: order.filter((biz) => !seen.some((entry) => entry.biz === biz)) }; };
   const others = async (biz) => contextModels((await kept()).filter((entry) => entry.biz !== biz && entry.context === contextOf(biz)));
   const next = async (wanted, points) => {
     const { left } = await state(), biz = wanted ?? left[0];
     if (!biz) return { parts: ['domain-model'], next: 'every activity has its model: `pause --part domain-model`' };
-    const file = join(home, `domain-model-${biz}.json`);
+    const wantedTask = task(biz), before = await readLedger(path), grouped = before?.groups?.[biz], groups = grouped?.digest === linesDigest(wantedTask) ? grouped.groups : null;
+    const file = join(home, `domain-model-${biz}${groups ? '' : '-rules'}.json`);
     await mkdir(home, { recursive: true });
-    await writeFile(file, inputText(modelInput(task(biz), { context: contextOf(biz), others: await others(biz), present: (await readLedger(path))?.activities?.[biz]?.reply ?? null, open: points.filter((point) => point.startsWith(`${biz} `)) })));
-    return { parts: ['domain-model'], activity: biz, read: [MODEL_METHOD, file], left, next: `write the reply as the first file says, then \`model --biz ${biz} --input <file>\`` };
+    if (!groups) {
+      const input = groupInput(wantedTask);
+      await writeFile(file, `{\n"activity": ${JSON.stringify(input.activity)},\n"rule_lines": {\n${Object.entries(input.rule_lines).map(([ref, line]) => `${JSON.stringify(ref)}: ${JSON.stringify(line)}`).join(',\n')}\n}\n}\n`);
+      return { parts: ['domain-model'], activity: biz, read: [MODEL_METHOD, file], left, next: `group the rules as step 1 of the first file says, then \`group --biz ${biz} --input <file>\`` };
+    }
+    await writeFile(file, inputText(modelInput(wantedTask, { context: contextOf(biz), groups, others: await others(biz), present: before?.activities?.[biz]?.steps === MODEL_STEPS ? before.activities[biz].reply : null, open: points.filter((point) => point.startsWith(`${biz} `)) })));
+    return { parts: ['domain-model'], activity: biz, read: [MODEL_METHOD, file], left, next: `make the models as step 2 of the first file says, then \`model --biz ${biz} --input <file>\`` };
+  };
+  const group = async (biz, input, points) => {
+    const wanted = task(biz), reply = JSON.parse(await readFile(input ?? '', 'utf8')), problems = groupProblems(wanted, reply);
+    if (problems.length) { process.exitCode = 1; return { problems, next: 'correct these in the same file and run `group` again' }; }
+    await updateLedger(path, (before) => ({ ledger: { ...before, groups: { ...(before?.groups ?? {}), [biz]: { digest: linesDigest(wanted), groups: numberedGroups(reply) } } } }));
+    return next(biz, points);
   };
   const keep = async (biz, input) => {
-    const wanted = task(biz), reply = JSON.parse(await readFile(input ?? '', 'utf8')), problems = modelProblems(wanted, reply, await others(biz));
+    const wanted = task(biz), grouped = (await readLedger(path))?.groups?.[biz];
+    if (grouped?.digest !== linesDigest(wanted)) throw new Error(`the rules of ${biz} are not grouped yet: \`next --biz ${biz}\``);
+    const reply = JSON.parse(await readFile(input ?? '', 'utf8')), problems = modelProblems(wanted, reply, await others(biz), grouped.groups);
     if (problems.length) { process.exitCode = 1; return { problems, next: 'correct these in the same file and run `model` again' }; }
-    await updateLedger(path, (before) => ({ ledger: { activities: { ...(before?.activities ?? {}), [biz]: keptModel(wanted, reply, contextOf(biz)) } } }));
+    await updateLedger(path, (before) => ({ ledger: { ...before, activities: { ...(before?.activities ?? {}), [biz]: keptModel(wanted, reply, contextOf(biz), grouped.groups) } } }));
     const { left } = await state();
     return { kept: biz, left, next: left.length ? 'the user asked to see this activity first → `pause --part domain-model --partly`; otherwise `next`' : '`pause --part domain-model`' };
   };
-  return { state, next, keep };
+  return { state, next, group, keep };
 }
 
 main().catch((error) => { process.stderr.write(`${error.message}\n`); process.exitCode = 1; });

@@ -32,9 +32,37 @@ export function modelTask(storm, parts, biz) {
   return { biz, name: told.part.name, lines, commands, events, policies, flows, elsewhere: Object.fromEntries(elsewhere), digest: createHash('sha256').update(JSON.stringify([lines, flows])).digest('hex') };
 }
 
-// What the worker reads: nothing it does not have to place or to know.
-export const modelInput = (task, { context, others = [], present = null, open = [] } = {}) => ({
-  activity: `${task.biz} ${task.name}`, context,
+export const MODEL_STEPS = 2; // a model made before the rules were grouped on their own is made again
+const FACTS = 5;
+// First the rules alone: whoever sees the commands copies them, and finds one model that does everything.
+export const groupInput = (task) => ({ activity: `${task.biz} ${task.name}`, rule_lines: Object.fromEntries(task.lines.map((line) => [line.ref, `${line.title}: ${line.line}`])) });
+export const linesDigest = (task) => createHash('sha256').update(JSON.stringify(task.lines)).digest('hex');
+
+export function groupProblems(task, reply) {
+  const problems = [], groups = list(reply?.groups), lines = new Set(task.lines.map((line) => line.ref));
+  if (!groups.length) return ['`groups` is empty'];
+  const labels = groups.map((group) => group?.about);
+  for (const label of unique(labels.filter((label, at) => labels.indexOf(label) !== at))) problems.push(`two groups are about "${label}"`);
+  for (const group of groups) {
+    const at = group?.about ?? '(no `about`)';
+    if (!filled(group?.about)) problems.push('each group needs `about`: what its rules protect');
+    if (!['fact', 'judged'].includes(group?.kept_by)) problems.push(`${at}: \`kept_by\` is fact or judged`);
+    if (!list(group?.facts).length) problems.push(`${at}: \`facts\` is empty: what has to be known to decide these rules`);
+    if (list(group?.facts).length > FACTS) problems.push(`${at}: ${group.facts.length} facts for one group: rules that need different facts are different groups`);
+    if (!filled(group?.breaks)) problems.push(`${at}: \`breaks\` is missing: what goes wrong in the business when one of its rules holds and another does not`);
+    for (const ref of list(group?.rules)) if (!lines.has(ref)) problems.push(`${at}: there is no rule line ${ref}`);
+  }
+  for (const line of task.lines) {
+    const holders = groups.filter((group) => list(group?.rules).includes(line.ref)).length;
+    if (holders !== 1) problems.push(`${line.ref} (${line.title}: ${line.line}) stands in ${holders} groups; it belongs to one`);
+  }
+  return problems;
+}
+export const numberedGroups = (reply) => reply.groups.map(({ about, rules, facts, kept_by, breaks }, at) => ({ id: `G${at + 1}`, about, rules, facts, kept_by, breaks }));
+
+// What the worker reads next: nothing it does not have to place or to know.
+export const modelInput = (task, { context, groups = [], others = [], present = null, open = [] } = {}) => ({
+  activity: `${task.biz} ${task.name}`, context, groups,
   rule_lines: Object.fromEntries(task.lines.map((line) => [line.ref, `${line.title}: ${line.line}`])),
   rules_kept_elsewhere: task.elsewhere, flows: task.flows,
   models_of_other_activities: others.map((model) => ({ name: model.name, korean: model.korean, kind: model.kind, purpose: model.purpose, states: list(model.states), holds: list(model.holds).map((item) => item.name), operations: list(model.operations).map((item) => item.name) })),
@@ -53,7 +81,7 @@ const every = (models, pick) => models.flatMap((model) => list(model.operations)
 const allRefs = (operation) => [...list(operation.rules), ...list(operation.judged).flatMap((item) => list(item?.rules))];
 
 // Every reason the model cannot be taken, all at once. `others`: models of other activities in the same context, by the same names.
-export function modelProblems(task, reply, others = []) {
+export function modelProblems(task, reply, others = [], groups = null) {
   const problems = [], say = (text) => problems.push(text), models = list(reply?.models), actors = unique(task.commands.map((item) => item.actor));
   if (!models.length) return ['`models` is empty'];
   const known = new Map(others.map((model) => [model.name, model])), names = models.map((model) => model?.name), declared = new Set([...names, ...known.keys()]);
@@ -88,6 +116,7 @@ export function modelProblems(task, reply, others = []) {
       for (const item of list(operation?.judged)) if (!list(item?.rules).length || !filled(item?.by) || !filled(item?.how)) say(`${at}.${operation?.name}: each of \`judged\` needs \`rules\`, \`by\` and \`how\`: what the model hands over before, or checks after, so that the rule is kept`);
     }
   }
+  if (groups) problems.push(...groupedProblems(groups, models), ...copiedProblems(task, models));
   const lines = new Set(task.lines.map((line) => line.ref)), placed = every(models, allRefs);
   for (const { item, at } of placed) if (!lines.has(item)) say(`${at}: there is no rule line ${item}`);
   for (const line of task.lines) {
@@ -111,16 +140,43 @@ export function modelProblems(task, reply, others = []) {
   return problems;
 }
 
+// Each group goes to one model as a whole. A model that takes a second one says what makes them one: apart is the rule, together the exception.
+function groupedProblems(groups, models) {
+  const problems = [], taken = models.flatMap((model) => list(model.groups).map((item) => ({ model, id: item?.id, why: item?.why })));
+  for (const { model, id } of taken) if (!groups.some((group) => group.id === id)) problems.push(`${model.name}: there is no group ${id}`);
+  for (const group of groups) {
+    const owners = taken.filter((item) => item.id === group.id).map((item) => item.model);
+    if (owners.length !== 1) { problems.push(`${group.id} (${group.about}) is taken by ${owners.length} models; it goes to one, in its \`groups\``); continue; }
+    for (const { item, at, model } of every(models, allRefs)) if (group.rules.includes(item) && model !== owners[0].name) problems.push(`${at} keeps ${item}, which belongs to ${group.id} of ${owners[0].name}`);
+  }
+  for (const model of models) if (list(model.groups).length > 1 && model.kind !== 'service') for (const item of model.groups.slice(1)) if (!filled(item?.why)) problems.push(`${model.name}: \`why\` is missing for ${item?.id}: which two things happening at once would break a rule if this group had a model of its own. Without such a case it is a model of its own`);
+  return problems;
+}
+
+// The picture of the flows written once more is no model.
+function copiedProblems(task, models) {
+  const problems = [], commands = new Set(task.commands.map((item) => oneLine(item.command))), hows = new Map();
+  for (const model of models) {
+    const operations = list(model.operations), steps = operations.flatMap((operation) => list(operation.steps));
+    const copied = operations.filter((operation) => commands.has(oneLine(operation?.does)));
+    if (copied.length) problems.push(`${model.name}: ${copied.map((item) => item.name).join(', ')} only repeat${copied.length > 1 ? '' : 's'} the words of a command in \`does\`: say what the model decides or changes`);
+    if (steps.length > 4 && operations.length >= steps.length) problems.push(`${model.name}: one operation for each command. An operation is one thing the model decides or changes: commands that need the same decision take the same operation, and what only speaks or prepares goes to \`actor_steps\``);
+    for (const operation of operations) for (const item of list(operation.judged)) hows.set(oneLine(item?.how), [...(hows.get(oneLine(item?.how)) ?? []), `${model.name}.${operation.name}`]);
+  }
+  for (const [how, at] of hows) if (how && at.length > 1) problems.push(`${at.join(', ')}: the same \`how\` ("${how}") for different operations tells nothing: say for each what is handed over or checked`);
+  return problems;
+}
+
 const madeBy = (task, models, model, operation) => list(operation.steps).flatMap((id) => {
   const command = task.commands.find((item) => item.id === id), shared = every(models, (item) => list(item.steps)).filter((entry) => entry.item === id).length > 1;
   return command.events.filter((event) => !shared || list(operation.events).includes(event));
 }).map((id) => task.events.find((item) => item.id === id).event);
 
 // What is kept: the words instead of the ids, so that the result reads the same after the picture is made again.
-export function keptModel(task, reply, context) {
+export function keptModel(task, reply, context, groups = []) {
   const line = (ref) => { const { rule, title, line: text } = task.lines.find((item) => item.ref === ref); return { ref, rule, title, line: text }; }, models = list(reply.models);
-  return { biz: task.biz, name: task.name, context, digest: task.digest, reply,
-    models: models.map((model) => ({ ...model, operations: list(model.operations).map((operation) => ({ ...operation, rules: list(operation.rules).map(line), judged: list(operation.judged).map((item) => ({ ...item, rules: item.rules.map(line) })),
+  return { biz: task.biz, name: task.name, context, digest: task.digest, steps: MODEL_STEPS, reply,
+    models: models.map((model) => ({ ...model, groups: list(model.groups).map((item) => ({ about: groups.find((group) => group.id === item.id)?.about ?? item.id, ...(item.why ? { why: item.why } : {}) })), operations: list(model.operations).map((operation) => ({ ...operation, rules: list(operation.rules).map(line), judged: list(operation.judged).map((item) => ({ ...item, rules: item.rules.map(line) })),
       steps: list(operation.steps).map((id) => { const { actor, command } = task.commands.find((item) => item.id === id); return { actor, command }; }), events: madeBy(task, models, model, operation) })) })),
     reactions: list(reply.reactions).map((item) => ({ policy: task.policies.find((policy) => policy.id === item.policy).policy, calls: item.calls })),
     actor_steps: list(reply.actor_steps).map((item) => { const { actor, command } = task.commands.find((step) => step.id === item.step); return { actor, command, why: item.why }; }),
@@ -154,6 +210,7 @@ export function modelDocument(entries) {
       if (model.together) out.push(`- 함께 지키는 이유: ${oneLine(model.together)}`);
       if (model.instead) out.push(`- 다르게 묶지 않은 이유: ${oneLine(model.instead)}`);
       if (model.why) out.push(`- 따로 둔 이유: ${oneLine(model.why)}`);
+      if (list(model.groups).length) out.push('- 맡은 규칙 묶음', ...model.groups.map((item) => `  - ${oneLine(item.about)}${item.why ? `: ${oneLine(item.why)}` : ''}`));
       if (list(model.states).length) out.push('- 상태 변화', ...model.states.map((item) => `  - ${oneLine(item)}`));
       if (list(model.holds).length) out.push('- 가진 정보', ...model.holds.map((item) => `  - ${oneLine(item.what)}: ${oneLine(item.meaning)}`));
       if (list(model.refers).length) out.push('- 다른 모델 참조', ...model.refers.map((item) => `  - ${item.model}: ${oneLine(item.why)}`));

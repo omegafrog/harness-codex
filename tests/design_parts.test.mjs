@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { DESIGN_PARTS_GUIDE, acceptDesignPart, designByPart, designPartStep, openDesignPart, partDocument, partQuestion, staleIds, startDesignParts } from '../.harness/src/workflow/design-parts.mjs';
-import { contextModels, designWithModels, keptModel, modelDocument, modelProblems, modelTask } from '../.harness/src/workflow/design-model.mjs';
+import { contextModels, designWithModels, groupProblems, keptModel, modelDocument, modelProblems, modelTask, numberedGroups } from '../.harness/src/workflow/design-model.mjs';
 import { activities } from '../.harness/src/stakeholders/event-storming.mjs';
 import { evaluateTacticalDesignGate, readContextDesign } from '../.harness/src/workflow/domain-model-gate.mjs';
 import { questionContextProblems } from '../.harness/src/workflow/questions.mjs';
@@ -111,6 +111,20 @@ test('a model is taken only when every rule line, command, event and policy has 
   assert.deepEqual(keptModel(task, split, 'lending').models[0].operations.map((item) => item.events), [['연장됨'], ['거절됨']]);
 });
 
+test('the rules are grouped on their own, and a copy of the flows is no model', () => {
+  const task = modelTask(STORM, parts(), 'BIZ-01'), group = (about, rules, extra) => ({ about, rules, facts: ['연체'], kept_by: 'fact', breaks: '어긋난다', ...extra });
+  assert.deepEqual(groupProblems(task, { groups: [group('연장', ['INV-01.1', 'INV-01.2'])] }), []);
+  assert.match(groupProblems(task, { groups: [group('연장', ['INV-01.1'], { facts: ['1', '2', '3', '4', '5', '6'], breaks: '' })] }).join('\n'), /6 facts[\s\S]*`breaks`[\s\S]*INV-01\.2 .* stands in 0 groups/);
+  const groups = numberedGroups({ groups: [group('연체', ['INV-01.1']), group('횟수', ['INV-01.2'], { kept_by: 'judged' })] });
+  const make = (taken, operations = [EXTEND]) => modelProblems(task, { models: [{ ...LOAN, groups: taken, operations }], reactions: [{ policy: 'P1', calls: 'Loan.extend' }] }, [], groups).join('\n');
+  assert.equal(make([{ id: 'G1' }, { id: 'G2', why: '동시에 두 번 연장된다' }]), '');
+  assert.match(make([{ id: 'G1' }, { id: 'G2' }]), /`why` is missing for G2/);
+  assert.match(make([{ id: 'G1' }]), /G2 \(횟수\) is taken by 0 models/);
+  assert.match(make([{ id: 'G1' }, { id: 'G2', why: '동시' }], [{ ...EXTEND, does: '연장을 요청한다' }]), /only repeats the words of a command/);
+  const many = { ...task, commands: ['1', '2', '3', '4', '5'].map((n) => ({ id: `C${n}`, actor: '사서', command: `일 ${n}`, events: [] })), events: [], policies: [] };
+  assert.match(modelProblems(many, { models: [{ ...LOAN, groups: [{ id: 'G1' }, { id: 'G2', why: '동시' }], operations: many.commands.map((item, at) => operation(`op${at}`, { steps: [item.id], rules: ['INV-01.1'], judged: [{ rules: ['INV-01.2'], by: '사서', how: '넘겨준다' }] })) }] }, [], groups).join('\n'), /one operation for each command[\s\S]*the same `how`/);
+});
+
 test('activities that share a model make it one, and the tables hold what the checks of the design ask for', () => {
   const first = modelTask(STORM, parts(), 'BIZ-01'), second = modelTask(STORM, parts(), 'BIZ-02');
   const one = keptModel(first, { models: [{ ...LOAN, operations: [EXTEND] }], reactions: [{ policy: 'P1', calls: 'Loan.extend' }] }, 'lending');
@@ -134,11 +148,15 @@ test('the command makes the models of one activity after the other, and stops ea
   assert.match(run('next').error, /no event storming result/);
   put('.io/runtime/stakeholders/p1/event-storming/storm.json', JSON.stringify(STORM)); put('docs/specs/p1/requirements.md', REQUIREMENTS);
   put('CONTEXT-MAP.md', '| 요구사항 | SD | 포함 업무 |\n|---|---|---|\n| docs/specs/p1/requirements.md | SD-01 | lending(BIZ-01, BIZ-02) |\n');
-  const next = run('next'), input = JSON.parse(readFileSync(next.read[1], 'utf8'));
+  const groupsOf = (biz, ...rules) => { put(`${biz}-groups.json`, JSON.stringify({ groups: [{ about: '연장', rules, facts: ['연체'], kept_by: 'fact', breaks: '어긋난다' }] })); return run('group', '--biz', biz, '--input', `${biz}-groups.json`); };
+  const rules = run('next');
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(rules.read[1], 'utf8'))), ['activity', 'rule_lines'], 'the flows are not shown before the rules are grouped');
+  assert.equal(groupsOf('BIZ-01', 'INV-01.1').status, 1);
+  const next = groupsOf('BIZ-01', 'INV-01.1', 'INV-01.2'), input = JSON.parse(readFileSync(next.read[1], 'utf8'));
   assert.deepEqual([next.activity, next.left, input.context, input.left_to_the_design], ['BIZ-01', ['BIZ-01', 'BIZ-02'], 'lending', ['BIZ-01 (INV-01): 재시도 — 횟수']]);
   assert.equal(run('next', '--biz', 'BIZ-02').activity, 'BIZ-02');
   assert.equal(run('pause', '--part', 'domain-model', '--partly').status, 1, 'there is nothing to look at yet');
-  put('bad.json', JSON.stringify({ models: [{ ...LOAN, operations: [] }] })); put('one.json', JSON.stringify({ models: [{ ...LOAN, operations: [EXTEND] }], reactions: [{ policy: 'P1', calls: 'Loan.extend' }] }));
+  put('bad.json', JSON.stringify({ models: [{ ...LOAN, operations: [] }] })); put('one.json', JSON.stringify({ models: [{ ...LOAN, groups: [{ id: 'G1' }], operations: [EXTEND] }], reactions: [{ policy: 'P1', calls: 'Loan.extend' }] }));
   assert.equal(run('model', '--biz', 'BIZ-01', '--input', 'bad.json').status, 1);
   assert.deepEqual(run('model', '--biz', 'BIZ-01', '--input', 'one.json').left, ['BIZ-02']);
   assert.equal(run('pause', '--part', 'domain-model').errors[0].code, 'MODEL_MISSING');
@@ -148,7 +166,9 @@ test('the command makes the models of one activity after the other, and stops ea
   assert.match(readFileSync(paused.document, 'utf8'), /BIZ-01 대출/);
   assert.deepEqual(questionContextProblems(JSON.parse(readFileSync(asked, 'utf8'))[0]), []);
   assert.ok(!existsSync(join(root, 'docs/specs/p1/tactical-design.md')), 'the design is written when every activity has its model');
-  put('two.json', JSON.stringify({ models: [{ name: 'Loan', kind: 'aggregate', operations: [operation('close', { steps: ['C1'], rules: ['INV-02.1'] })] }] }));
+  assert.match(run('model', '--biz', 'BIZ-02', '--input', 'one.json').error, /not grouped yet/);
+  groupsOf('BIZ-02', 'INV-02.1');
+  put('two.json', JSON.stringify({ models: [{ name: 'Loan', kind: 'aggregate', groups: [{ id: 'G1' }], operations: [operation('close', { steps: ['C1'], rules: ['INV-02.1'] })] }] }));
   assert.deepEqual(run('model', '--biz', 'BIZ-02', '--input', 'two.json').left, []);
   const whole = run('pause', '--part', 'domain-model');
   assert.deepEqual([whole.status, whole.errors], [0, undefined]);
