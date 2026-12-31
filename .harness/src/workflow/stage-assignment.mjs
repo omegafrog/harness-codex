@@ -1,6 +1,6 @@
 import { stageCovers } from './worktree-stages.mjs';
 import { stageDocumentPolicy } from './stage-documents.mjs';
-import { RERUN_FEEDBACK } from './answer-text.mjs';
+import { RERUN_FEEDBACK, userWordsIn } from './answer-text.mjs';
 // The worker assignment both providers give a stage worker in one piece: its GUIDE, input, schema and the references the
 // stage always needs are fixed by the launch, so reading them one by one would cost a turn each and the file tool's line
 // numbers. Claude Code receives it as the Agent prompt (claude-stage-dispatch.mjs); Codex reads it from
@@ -185,6 +185,17 @@ function userRevisionBlock(text, skill) {
   return `User revision — the user reopened this stage with this request; doing it is this execution's work: ${clipped}\nApply it to every place it covers in the documents before starting any reviewer, even when that touches many rows; a submission without it is not complete. Gate errors and reviewer findings come in addition to it, never instead.${skill === 'tactical-design' ? `\n${REQUEST_ITEMS_LINE}` : ''}`;
 }
 
+// What the user said when they let the stage run again. The feedback file alone is only a path, which a worker skipped.
+function userWordsBlock(root, launched, shown = null) {
+  if (!launched.feedback_path) return null;
+  let feedback;
+  try { feedback = JSON.parse(readFileSync(resolve(root, launched.feedback_path), 'utf8'))?.feedback; } catch { return null; }
+  const words = userWordsIn(feedback).filter((text) => !shown?.includes(text));
+  if (!words.length) return null;
+  const all = words.map((text) => `- ${text.length > USER_REVISION_LIMIT ? `${text.slice(0, USER_REVISION_LIMIT)} ... (clipped; the full words are in feedback_path)` : text}`).join('\n');
+  return `The user let this stage run again with these words, newest first. Every decision or correction in them is part of this execution's work, in addition to the gap or feedback, and wins over what that says. Look for each one in the document itself; do not call the document unchanged or complete while one is missing:\n${all}`;
+}
+
 // The design documents these stages edit are large; without their headings a worker spends many calls searching for sections.
 const INDEXED_DOCUMENTS = {
   'tactical-design': (id) => [`docs/specs/${id}/requirements.md`, `docs/specs/${id}/event-storming.md`, `docs/specs/${id}/tactical-design.md`, `docs/specs/${id}/domain-model.md`],
@@ -354,7 +365,7 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
   const focus = brief || storming ? null : focusBlock(root, input, launched, gap, request);
   if (focus || brief) references = [];
   const referenceIndex = focus ? referenceIndexBlocks(root, launched.stage_id, focus.ids) : [];
-  const revisionBlock = userRevisionBlock(request, input.skill);
+  const revisionBlock = userRevisionBlock(request, input.skill), wordsBlock = userWordsBlock(root, launched, revisionBlock);
   const discussion = launched.stage_id === 'discover' ? discussionBlock(input, launched, sessionBase, request) : null;
   const indexBlock = brief || storming ? null : documentIndexBlock(root, input, launched, codex ? CODEX_INDEX_LINE_LIMIT : INDEX_LINE_LIMIT);
   const lines = [
@@ -379,6 +390,7 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
     ...(codex && !deciderLine && deciderCount > 0 ? [`When you decide boundaries, start ${deciderCount} invariant_boundary_decider helper${deciderCount > 1 ? 's' : ''} in parallel, only after domain-model passes its section self-check; Harness hands each its share of the rule ids.`] : []),
     ...(researchLine ? [researchLine] : []),
     ...(revisionBlock ? ['', revisionBlock] : []),
+    ...(wordsBlock ? ['', wordsBlock] : []),
     ...(focus ? ['', ...focus.lines] : []),
     ...(discussion ? ['', ...discussion] : []),
     ...(indexBlock ? ['', ...indexBlock] : []),

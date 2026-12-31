@@ -218,3 +218,9 @@ export function resolveRevisionDirectives(root, request) {
   const directives = Object.fromEntries(entries.map(({ stage, feedback }) => [stage, feedback]));
   return { stageId: owner.stage, args: ['--stage-id', owner.stage, '--user-revision', 'true', '--feedback', owner.feedback, '--revision-directives', JSON.stringify(directives)], revision: true, stages: [owner.stage, ...rest.map((entry) => entry.stage)] };
 }
+
+// What the user says when they let a stage run again is marked in its feedback, so that every later step can find it without reading meaning
+// into the text around it: the assignment shows it whole, and a trimmed older feedback keeps it.
+const USER_WORDS = /<user_words>\n([\s\S]*?)\n<\/user_words>/g;
+export const saidByUser = (words) => { const text = String(words ?? '').replace(/<\/?user_words>/g, '').trim(); return text ? `<user_words>\n${text}\n</user_words>` : ''; };
+export const userWordsIn = (text) => [...new Set([...String(text ?? '').matchAll(USER_WORDS)].map(([, words]) => words.trim()).filter(Boolean))];

@@ -403,6 +403,9 @@ test('a user revision puts the request text in the assignment as this execution 
     assert.match(text, /result\.request_items/);
   }
   for (const text of await build(make({}), { feedback_path: feedbackPath })) assert.doesNotMatch(text, /User revision —/);
+  await writeFile(feedbackPath, JSON.stringify({ feedback: 'Upstream rewind: a gap\n<user_words>\n비밀번호는 뺀다\n</user_words>' }));
+  for (const text of await build(make({}), { feedback_path: feedbackPath })) assert.match(text, /let this stage run again with these words[^]*- 비밀번호는 뺀다/, 'a path alone is skipped');
+  for (const text of await build(make({ user_revision: true }), { feedback_path: feedbackPath })) assert.equal(text.split('비밀번호는 뺀다').length, 2, 'not said twice');
   await writeFile(feedbackPath, JSON.stringify({ feedback: RERUN_FEEDBACK }));
   for (const text of await build(make({ user_revision: true }), { feedback_path: feedbackPath })) {
     assert.match(text, /Do not edit a document up front/);

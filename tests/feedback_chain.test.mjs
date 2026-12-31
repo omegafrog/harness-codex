@@ -45,6 +45,18 @@ test('a completed attempt resets the chain; duplicates are dropped; older text i
   assert.equal(out.scope, null);
 });
 
+test('what the user said is kept whole when the text around it is trimmed or its gap has ended', async () => {
+  const gap = `${reopenFeedback({ ownerStage: 'requirements', blockedStage: 'tactical-design', blockedExecutionId: 't-1', gap: 'G'.repeat(4000), rerunOrder: ['requirements'] })}\n<user_words>\n비밀번호는 뺀다\n</user_words>`;
+  store('u-gap', { feedback: gap, inbound: gap });
+  const entry = { execution_id: 'u-gap', status: 'blocked', code: 'ENVIRONMENT_UNAVAILABLE' };
+  const cut = (await composeFeedbackChain({ root, entry, feedback: 'x', scope: null })).feedback;
+  assert.match(cut, /trimmed; full text in/);
+  assert.match(cut, /<user_words>\n비밀번호는 뺀다\n<\/user_words>/);
+  const ended = (await composeFeedbackChain({ root, entry, feedback: RERUN_FEEDBACK, scope: null })).feedback;
+  assert.match(ended, /비밀번호는 뺀다/);
+  assert.doesNotMatch(ended, /GGGG/);
+});
+
 test('a plain rerun drops the gap Harness reopened the stage for but keeps what the user wrote', async () => {
   const gap = reopenFeedback({ ownerStage: 'tactical-design', blockedStage: 'interface', blockedExecutionId: 'i-1', gap: 'AS-15 lacks a field', rerunOrder: ['tactical-design', 'interface'] });
   store('s-gap', { feedback: gap, inbound: gap, reopen_scope: { ids: ['AS-15'], reason: 'r' } });

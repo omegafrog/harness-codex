@@ -1,6 +1,6 @@
 import { newId } from './harness-ids.mjs';
 import { composeFeedbackChain } from './feedback-chain.mjs';
-import { RERUN_FEEDBACK } from './answer-text.mjs';
+import { RERUN_FEEDBACK, saidByUser } from './answer-text.mjs';
 import { carriedRefs, isCompleted } from './stage-answers.mjs';
 import { carriedRevisionFeedback } from './revision-carry.mjs';
 import { createHash, randomUUID } from 'node:crypto';
@@ -484,7 +484,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       if (batch.length < 2) batch = [];
       reopenPlan = null; reopenFor = null;
     } else {
-    feedback = userWords?.trim() ? `${reopenPlan.feedback}\n\nThe user allowed this with the words below. What they decide or correct there is part of the gap and wins over its text:\n${userWords.trim()}` : reopenPlan.feedback;
+    feedback = userWords?.trim() ? `${reopenPlan.feedback}\n\nThe user allowed this with the words below. What they decide or correct there is part of the gap and wins over its text:\n${saidByUser(userWords)}` : reopenPlan.feedback;
     if (reopenPlan.owner_ticket) { planId = reopenPlan.owner_ticket; batch = []; }
     }
   }

@@ -19,7 +19,7 @@ import { discussionLedger } from '../src/workflow/stakeholder-analysis-gate.mjs'
 import { decisionLines } from '../src/stakeholders/discussion.mjs';
 import { recheckRequirementsBeforeApproval, requirementsDefaults, requirementsRecheckFeedback } from '../src/workflow/requirements-document-gate.mjs';
 import { carriedRequirementsApproval, changesStep, shownChanges, codexTaskName, compactQuestions, continuesWithoutApproval, nativeReceiveCommand } from '../src/workflow/stage-cli.mjs';
-import { RERUN_FEEDBACK, resolveRevision, revisableStageIds, waitingQuestions } from '../src/workflow/answer-text.mjs';
+import { RERUN_FEEDBACK, resolveRevision, saidByUser, revisableStageIds, waitingQuestions } from '../src/workflow/answer-text.mjs';
 import { keptLateGapDecision, lateQuestionsWorkerFeedback, verifiedLateGapQuestions } from '../src/workflow/question-convergence.mjs';
 import { highGapRefs } from '../src/workflow/requirements-document-gate.mjs';
 import { incompleteRetryDecision, normalizeIncompleteRecord } from '../src/workflow/incomplete-retry.mjs';
@@ -1546,7 +1546,7 @@ async function replyCancelledStage(asked, args) {
     } else refusal = finishRefusalText(restored);
   }
   const original = entry?.execution_id ? readJson(join(io, 'runtime/executions', entry.execution_id, 'feedback.json'))?.feedback : null;
-  const feedback = `${typeof original === 'string' && original ? `${original}\n\n` : ''}${refusal ? `The previous execution's submitted result could not be recorded: ${refusal}\n\n` : ''}The previous execution was cancelled. The user asked to retry: ${declared.text ?? ''}`;
+  const feedback = `${typeof original === 'string' && original ? `${original}\n\n` : ''}${refusal ? `The previous execution's submitted result could not be recorded: ${refusal}\n\n` : ''}The previous execution was cancelled. The user asked to retry: ${saidByUser(declared.text)}`;
   return launch(asked.stage_id, ['--feedback', feedback]);
 }
 
@@ -1679,7 +1679,7 @@ async function reply(rawArgs) {
       if (['spawn', 'recover'].includes(reopened?.kind)) return reopened;
       if (reopened?.reopen) return ask(describeReopenAsk({ ...asked, questions: [], unblock: true, reopen: reopened.reopen, execution_id: blockedEntry.execution_id, instruction: UNBLOCK_INSTRUCTION }, storedResultOf(blockedEntry)));
     }
-    return launch(asked.stage_id, ['--feedback', declared.rerun ? RERUN_FEEDBACK : `The user resolved the block (${asked.code}): ${declared.text ?? ''}`]);
+    return launch(asked.stage_id, ['--feedback', declared.rerun ? RERUN_FEEDBACK : `The user resolved the block (${asked.code}): ${saidByUser(declared.text)}`]);
   }
   const declared = replyOf(args);
   if (asked?.batch && (asked.questions || []).length > 1 && declared.choices === null && !declared.revise_stage && declared.intent !== 'recommended') {

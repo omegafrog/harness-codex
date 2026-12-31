@@ -128,5 +128,5 @@ export function reviewSlice({ text, review, analysis, biz, ids, answered = [] })
     ...(near.length ? ['', '## Unchanged entries of other activities they are tied to', '', ...near.map((id) => parts.entries[id].text.trim())] : []),
     ...(records ? ['', '## requirements-review.md', '', records] : []),
     ...(decisions.length ? ['', '## Decisions of the discussion they cite', '', ...decisions] : []),
-    ...(answered.length ? ['', '## Answers of the user', '', ...answerLines(answered)] : []), ''].join('\n');
+    ...(answered.length ? ['', '## Answers of the user', '', 'Compare them with the entries above and return `unsupported` and `conflicts` in the same object as `rows` and `gaps`, `[]` for each when there is none. Without these two fields another reviewer has to be started.', '', ...answerLines(answered)] : []), ''].join('\n');
 }

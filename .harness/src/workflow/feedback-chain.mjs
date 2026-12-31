@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { stageExecutionPaths } from './session-output.mjs';
 import { mergeScope, scopeFeedback } from './reopen-scope.mjs';
-import { RERUN_FEEDBACK } from './answer-text.mjs';
+import { RERUN_FEEDBACK, saidByUser, userWordsIn } from './answer-text.mjs';
 import { REWIND_NOTE } from './stage-reopen.mjs';
 
 export const CHAIN_NEWEST_CAP = 3000;
@@ -33,14 +33,17 @@ export async function composeFeedbackChain({ root, entry, feedback, scope, recor
     if (!stored) continue;
     const inbound = String(stored.inbound ?? stored.feedback ?? '');
     if (inbound === RERUN_FEEDBACK) { rerun = true; continue; }
-    if (rerun && inbound.startsWith(REWIND_NOTE)) continue;
-    if (stored.reopen_scope?.ids?.length) scopeOut = scopeOut ? mergeScope(scopeOut, stored.reopen_scope.ids) : { ...stored.reopen_scope, ids: [...new Set(stored.reopen_scope.ids)] };
-    const text = String(stored.inbound ?? stored.feedback ?? '').trim();
+    const ended = rerun && inbound.startsWith(REWIND_NOTE), said = ended ? userWordsIn(inbound) : [];
+    if (ended && !said.length) continue;
+    if (!ended && stored.reopen_scope?.ids?.length) scopeOut = scopeOut ? mergeScope(scopeOut, stored.reopen_scope.ids) : { ...stored.reopen_scope, ids: [...new Set(stored.reopen_scope.ids)] };
+    const text = ended ? said.map(saidByUser).join('\n') : inbound.trim();
     if (!text || seen.has(text)) continue;
     seen.add(text);
     const cap = lines.length === 0 ? CHAIN_NEWEST_CAP : CHAIN_OLDER_CAP;
     const room = Math.max(0, Math.min(cap, CHAIN_TOTAL_CAP - used));
-    const shown = text.length <= room ? text : `${text.slice(0, room)}... (trimmed; full text in ${file})`;
+    const cut = text.length <= room ? text : `${text.slice(0, room)}... (trimmed; full text in ${file})`, kept = userWordsIn(cut);
+    // What the user said is never trimmed away with the runner's own text around it.
+    const shown = [cut, ...userWordsIn(text).filter((words) => !kept.includes(words)).map(saidByUser)].join('\n');
     used += Math.min(text.length, room);
     lines.push(`- Attempt ${attempt.execution_id} (${attempt.status}${attempt.code ? ` / ${attempt.code}` : ''}) was given:\n${shown}`);
   }

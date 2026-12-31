@@ -46,7 +46,7 @@ test('the reviewer of a few changed rules gets them with the decisions they cite
   for (const part of ['Changed entries: INV-01', '##### EX-09', 'ISS-01: 월말에 마감한다', 'answer of the user: 말일 자정']) assert.ok(slice(['BIZ-01']).includes(part), part);
   assert.doesNotMatch(slice(['BIZ-01']), /ISS-02|BIZ-04/);
   const wide = slice(['BIZ-01', 'BIZ-02', 'BIZ-03']);
-  for (const part of ['Changed activities: BIZ-01, BIZ-02, BIZ-03', 'answer of the user: 말일 자정']) assert.ok(wide.includes(part), part);
+  for (const part of ['Changed activities: BIZ-01, BIZ-02, BIZ-03', 'answer of the user: 말일 자정', 'return `unsupported` and `conflicts`']) assert.ok(wide.includes(part), part);
 });
 
 test('a run that only brings answers gets the short guide and the brief instead of the guide, references and checklist', async (t) => {

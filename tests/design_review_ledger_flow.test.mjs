@@ -1,4 +1,5 @@
 // The tactical-design review loop through the real subagent hook and the submission gate: one parallel round, one fix, one recheck.
+import './support/trusted-codex-home.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
