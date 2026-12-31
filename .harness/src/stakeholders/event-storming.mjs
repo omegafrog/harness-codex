@@ -664,8 +664,7 @@ export const toldFlows = (storm, parts) => parts.map((part) => {
 
 // The result as the later stages and the user read it: flows in the order things happen, nothing about how they were found.
 export function stormDocument(storm, parts) {
-  const out = ['# 이벤트 스토밍', '', '승인된 요구사항에서 일어나는 일을 일어나는 순서대로 적은 결과다. 규칙의 원문은 `requirements.md`에 있다.', '',
-    '- 위에서 아래로 읽는다. **커맨드**가 **이벤트**를 일으키고, **정책**은 이벤트에 이어 다음 커맨드를 부른다.', '- 이벤트 아래로 들어간 번호는 그 이벤트가 일어났을 때만 이어진다.', '- 바로 아래의 "규칙"은 그 커맨드, 이벤트, 정책에 필요한 규칙이다. 누르면 원문으로 간다.', '- "이 부분 끝"이면 바깥의 다음 번호로 간다.', '- "모두 중단"이면 이 흐름을 거치던 곳도 함께 멈춘다.', ''];
+  const out = ['# 이벤트 스토밍', ''];
   const told = toldFlows(storm, parts);
   const slug = (name) => name.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').trim().replace(/\s/g, '-'), seen = new Map(), anchors = new Map();
   for (const { part, flows } of told) for (const flow of flows) { const base = slug(flow.name), count = seen.get(base) ?? 0; seen.set(base, count + 1); anchors.set(`${part.id}: ${flow.name}`, count ? `${base}-${count}` : base); }
