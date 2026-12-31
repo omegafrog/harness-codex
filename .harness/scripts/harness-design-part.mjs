@@ -3,46 +3,98 @@
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { cliContext } from '../../.harness/src/workflow/cli-context.mjs';
-import { acceptDesignPart, designPartStep, openDesignPart, partDocument, partQuestion, staleIds } from '../../.harness/src/workflow/design-parts.mjs';
+import { MODEL_METHOD, acceptDesignPart, designPartStep, modelQuestion, openDesignPart, partDocument, partQuestion, staleIds } from '../../.harness/src/workflow/design-parts.mjs';
 import { recordSectionCheck } from '../../.harness/src/workflow/section-check-record.mjs';
-import { designPoints } from '../../.harness/src/stakeholders/event-storming.mjs';
+import { contextModels, designWithModels, inputText, keptModel, modelDocument, modelInput, modelProblems, modelTask } from '../../.harness/src/workflow/design-model.mjs';
+import { readContextAllocation } from '../../.harness/src/workflow/domain-model-gate.mjs';
+import { readLedger, updateLedger } from '../../.harness/src/stakeholders/discussion.mjs';
+import { activities, designPoints, toldFlows } from '../../.harness/src/stakeholders/event-storming.mjs';
 import { QUESTIONS_FILE } from '../../.harness/src/stakeholders/issue-questions.mjs';
 import { sectionErrors } from './harness-check.mjs';
 
 const USAGE = `Usage: harness-design-part.mjs <command> --execution-id <the execution id of your assignment>
-  next                            names the part to do now and the guide lines to read for it
-  pause  --part <part>            checks the part and writes the question that shows it to the user
+  next   [--biz <BIZ-nn>]         names the part to do now and what to read for it; --biz: the activity to make the model of
+  model  --biz <BIZ-nn> --input <file.json>  checks the model of an activity and keeps it
+  pause  --part <part> [--partly] checks the part and writes the question that shows it to the user; --partly: activities are left
   accept --part <part> [--whole]  records that the user goes on; --whole: to the end without another stop
 `;
+const ASK = 'return action_required / USER_DECISION_REQUIRED with an empty `questions`; the runner puts in the question written by this command';
 const [command, ...rest] = process.argv.slice(2);
 const flag = (name) => { const at = rest.indexOf(`--${name}`); return at < 0 ? null : rest[at + 1] ?? ''; };
 const print = (value) => process.stdout.write(typeof value === 'string' ? value : `${JSON.stringify(value, null, 1)}\n`);
 
 async function main() {
   const root = process.cwd(), planSetId = command ? cliContext(root).plan_set_id : null, execution = flag('execution-id'), part = flag('part');
-  if (!['next', 'pause', 'accept'].includes(command) || !planSetId) return print(USAGE);
+  if (!['next', 'model', 'pause', 'accept'].includes(command) || !planSetId) return print(USAGE);
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(execution ?? '')) throw new Error('--execution-id <the execution id of your assignment> is required');
   const questions = join(root, '.io/runtime/executions', execution, QUESTIONS_FILE);
   if (command === 'accept') {
     acceptDesignPart(root, planSetId, part, { whole: rest.includes('--whole') });
     await rm(questions, { force: true });
   }
-  if (command !== 'pause') {
-    const storm = await readFile(join(root, '.io/runtime/stakeholders', planSetId, 'event-storming/storm.json'), 'utf8').then(JSON.parse, () => null), points = designPoints(storm);
-    return print({ ...designPartStep(root, planSetId), ...(points.length ? { left_to_the_design: points } : {}) });
+  const document = (name) => readFile(join(root, 'docs/specs', planSetId, name), 'utf8').catch(() => ''), home = join(root, '.io/runtime/stakeholders', planSetId);
+  const storm = await readLedger(join(home, 'event-storming/storm.json')), points = designPoints(storm), due = openDesignPart(root, planSetId);
+  const modelling = due === 'domain-model' && (command !== 'pause' || part === due) ? await models({ root, planSetId, home, storm, document }) : null;
+  if (command === 'model' && !modelling) throw new Error('the models are accepted already; `next` names what is due');
+  if (command === 'model') return print(await modelling.keep(flag('biz'), flag('input')));
+  if (command !== 'pause') return print(modelling ? await modelling.next(flag('biz'), points) : { ...designPartStep(root, planSetId), ...(points.length ? { left_to_the_design: points } : {}) });
+  if (due !== part) throw new Error(`${part} is not the part to stop after; run next`);
+  if (modelling) {
+    const { seen, left } = await modelling.state();
+    if (left.length && !(rest.includes('--partly') && seen.length)) { process.exitCode = 1; return print({ errors: [{ code: 'MODEL_MISSING', why: `no model yet for ${left.join(', ')}`, fix: 'make them (`next`), or --partly when the user asked to see some activities first' }] }); }
+    const view = join(home, 'domain-model.md');
+    await writeFile(view, modelDocument(seen));
+    if (left.length) {
+      await writeFile(questions, `${JSON.stringify(modelQuestion(execution, seen.map((entry) => `${entry.biz} ${entry.name}`), left, view), null, 1)}\n`);
+      return print({ part, document: view, next: ASK });
+    }
+    const target = join(root, 'docs/specs', planSetId, 'tactical-design.md');
+    await writeFile(target, designWithModels(await document('tactical-design.md'), seen, planSetId));
+    // The diagrams are drawn with the next part: the picture follows models the user has seen.
+    const errors = [...await sectionErrors({ root, section: part, planSetId }), ...await sectionErrors({ root, section: 'aggregate-design', planSetId })].filter((error, at, all) => !/^CLASS_DIAGRAM/.test(error.code) && all.findIndex((other) => other.why === error.why) === at);
+    if (errors.length) { process.exitCode = 1; return print({ errors, next: 'correct the model of the activity (`model`), then run pause again; the tables are written from it' }); }
+    await recordSectionCheck(root, execution, part).catch(() => {});
+    await writeFile(questions, `${JSON.stringify(partQuestion(execution, part, view), null, 1)}\n`);
+    return print({ part, document: view, written: target, next: ASK });
   }
-  if (openDesignPart(root, planSetId) !== part) throw new Error(`${part} is not the part to stop after; run next`);
-  const document = (name) => readFile(join(root, 'docs/specs', planSetId, name), 'utf8').catch(() => ''), text = partDocument(await document('tactical-design.md'), part);
+  const text = partDocument(await document('tactical-design.md'), part);
   const errors = await sectionErrors({ root, section: part, planSetId }), stale = staleIds(text ?? '', await document('requirements.md'));
   if (stale.length) errors.push({ code: 'RULE_ID_STALE', why: `the tables of this part cite ${stale.join(', ')}, which requirements.md does not hold`, fix: 'correct each row to the present rules, or remove it' });
   if (errors.length) { process.exitCode = 1; return print({ errors, next: 'fix these in the design, then run pause again; return one whose owner_stage is an earlier stage to that stage' }); }
   await recordSectionCheck(root, execution, part).catch(() => {});
-  const shown = join(root, '.io/runtime/stakeholders', planSetId, `design-${part}.md`);
+  const shown = join(home, `design-${part}.md`);
   if (!text) throw new Error(`tactical-design.md holds no table of ${part}`);
   await mkdir(dirname(shown), { recursive: true });
   await writeFile(shown, text);
   await writeFile(questions, `${JSON.stringify(partQuestion(execution, part, shown), null, 1)}\n`);
-  return print({ part, document: shown, next: 'return action_required / USER_DECISION_REQUIRED with an empty `questions`; the runner puts in the question written by this command' });
+  return print({ part, document: shown, next: ASK });
+}
+
+// The models of the activities, kept beside the storming result they come from: a changed activity has to be modelled again.
+async function models({ root, planSetId, home, storm, document }) {
+  const parts = storm && activities(await document('requirements.md'), await document('stakeholder-analysis.md')), path = join(home, 'domain-model.json');
+  if (!parts || !toldFlows(storm, parts).length) throw new Error('there is no event storming result to make the models from');
+  const { contexts } = readContextAllocation(await document('requirements.md'), await readFile(join(root, 'CONTEXT-MAP.md'), 'utf8').catch(() => ''), planSetId);
+  const order = toldFlows(storm, parts).map(({ part }) => part.id), contextOf = (biz) => { const id = [...contexts].find(([, items]) => items.includes(biz))?.[0]; if (!id) throw new Error(`CONTEXT-MAP.md gives ${biz} to no context`); return id; };
+  const task = (biz) => modelTask(storm, parts, biz), kept = async () => { const all = (await readLedger(path))?.activities ?? {}; return order.flatMap((biz) => (all[biz]?.digest === task(biz).digest && all[biz].context === contextOf(biz) ? [all[biz]] : [])); };
+  const state = async () => { const seen = await kept(); return { seen, left: order.filter((biz) => !seen.some((entry) => entry.biz === biz)) }; };
+  const others = async (biz) => contextModels((await kept()).filter((entry) => entry.biz !== biz && entry.context === contextOf(biz)));
+  const next = async (wanted, points) => {
+    const { left } = await state(), biz = wanted ?? left[0];
+    if (!biz) return { parts: ['domain-model'], next: 'every activity has its model: `pause --part domain-model`' };
+    const file = join(home, `domain-model-${biz}.json`);
+    await mkdir(home, { recursive: true });
+    await writeFile(file, inputText(modelInput(task(biz), { context: contextOf(biz), others: await others(biz), present: (await readLedger(path))?.activities?.[biz]?.reply ?? null, open: points.filter((point) => point.startsWith(`${biz} `)) })));
+    return { parts: ['domain-model'], activity: biz, read: [MODEL_METHOD, file], left, next: `write the reply as the first file says, then \`model --biz ${biz} --input <file>\`` };
+  };
+  const keep = async (biz, input) => {
+    const wanted = task(biz), reply = JSON.parse(await readFile(input ?? '', 'utf8')), problems = modelProblems(wanted, reply, await others(biz));
+    if (problems.length) { process.exitCode = 1; return { problems, next: 'correct these in the same file and run `model` again' }; }
+    await updateLedger(path, (before) => ({ ledger: { activities: { ...(before?.activities ?? {}), [biz]: keptModel(wanted, reply, contextOf(biz)) } } }));
+    const { left } = await state();
+    return { kept: biz, left, next: left.length ? 'the user asked to see this activity first → `pause --part domain-model --partly`; otherwise `next`' : '`pause --part domain-model`' };
+  };
+  return { state, next, keep };
 }
 
 main().catch((error) => { process.stderr.write(`${error.message}\n`); process.exitCode = 1; });

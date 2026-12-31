@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { DESIGN_PARTS_GUIDE, acceptDesignPart, designByPart, designPartStep, openDesignPart, partDocument, partQuestion, staleIds, startDesignParts } from '../.harness/src/workflow/design-parts.mjs';
-import { evaluateTacticalDesignGate } from '../.harness/src/workflow/domain-model-gate.mjs';
+import { contextModels, designWithModels, keptModel, modelDocument, modelProblems, modelTask } from '../.harness/src/workflow/design-model.mjs';
+import { activities } from '../.harness/src/stakeholders/event-storming.mjs';
+import { evaluateTacticalDesignGate, readContextDesign } from '../.harness/src/workflow/domain-model-gate.mjs';
 import { questionContextProblems } from '../.harness/src/workflow/questions.mjs';
 
 const GUIDE = '.harness/internal-skills/tactical-design/GUIDE.md';
@@ -25,16 +27,16 @@ test('the design stops after each part until the user goes on, and only when it 
   startDesignParts(root, 'p1', 'r:1');
   assert.equal(openDesignPart(root, 'p1'), 'domain-model');
   assert.equal((await gate()).errors[0].code, 'DESIGN_PART_OPEN');
-  const step = designPartStep(root, 'p1'), [from, to] = step.read_lines[0].split('-').map(Number), lines = readFileSync(join(root, GUIDE), 'utf8').split('\n').slice(from - 1, to);
-  assert.deepEqual([step.parts, step.read_lines.length, lines[0], lines.filter((line) => /^## /.test(line)).length], [['domain-model'], 1, '## Section `domain-model`', 1]);
-  assert.throws(() => acceptDesignPart(root, 'p1', 'aggregate-design'), /domain-model is/);
+  assert.throws(() => acceptDesignPart(root, 'p1', 'application-service'), /domain-model is/);
   acceptDesignPart(root, 'p1', 'domain-model');
-  assert.equal(openDesignPart(root, 'p1'), 'aggregate-design');
+  assert.equal(openDesignPart(root, 'p1'), 'application-service', 'the aggregates and rule owners are part of the domain model');
+  const step = designPartStep(root, 'p1'), [from, to] = step.read_lines[0].split('-').map(Number), lines = readFileSync(join(root, GUIDE), 'utf8').split('\n').slice(from - 1, to);
+  assert.deepEqual([step.parts, step.read_lines.length, lines[0], lines.filter((line) => /^## /.test(line)).length], [['application-service'], 1, '## Section `application-service`', 1]);
   startDesignParts(root, 'p1', 'r:1');
-  assert.equal(openDesignPart(root, 'p1'), 'aggregate-design', 'the same confirmation keeps what was accepted');
-  acceptDesignPart(root, 'p1', 'aggregate-design', { whole: true });
+  assert.equal(openDesignPart(root, 'p1'), 'application-service', 'the same confirmation keeps what was accepted');
+  acceptDesignPart(root, 'p1', 'application-service', { whole: true });
   assert.equal(designByPart(root, 'p1'), false);
-  assert.deepEqual(designPartStep(root, 'p1').parts, ['application-service', 'context-boundary']);
+  assert.deepEqual(designPartStep(root, 'p1').parts, ['context-boundary']);
   assert.notEqual((await gate()).errors[0].code, 'DESIGN_PART_OPEN');
   startDesignParts(root, 'p1', 'r:2');
   assert.equal(openDesignPart(root, 'p1'), 'domain-model', 'a new result starts the parts anew');
@@ -43,7 +45,7 @@ test('the design stops after each part until the user goes on, and only when it 
 test('the last part has no stop of its own, and each question explains itself', () => {
   const { root } = workspace();
   startDesignParts(root, 'p1', 'r:1');
-  for (const part of ['domain-model', 'aggregate-design', 'application-service']) {
+  for (const part of ['domain-model', 'application-service']) {
     assert.deepEqual(questionContextProblems(partQuestion('r-1', part, '/x/design.md')[0]), []);
     acceptDesignPart(root, 'p1', part);
   }
@@ -52,21 +54,106 @@ test('the last part has no stop of its own, and each question explains itself', 
 });
 
 test('the user sees the tables of the part alone', () => {
-  const design = '# 전술 설계\n\n머리말\n\n## BC a\n\n### 도메인 모델\n\n| A |\n\n### Aggregate\n\n| B |\n\n## BC b\n\n### 도메인 모델\n\n| C |\n\n## 구현 의존 방향\n\n끝\n';
+  const design = '# 전술 설계\n\n머리말\n\n## BC a\n\n### 도메인 모델\n\n| A |\n\n### Application Service\n\n| B |\n\n## BC b\n\n### 도메인 모델\n\n| C |\n\n## 구현 의존 방향\n\n끝\n';
   assert.equal(partDocument(design, 'domain-model'), '# 도메인 모델\n\n## BC a\n\n### 도메인 모델\n\n| A |\n\n## BC b\n\n### 도메인 모델\n\n| C |\n');
   assert.equal(partDocument('# 전술 설계\n', 'domain-model'), null);
   assert.deepEqual(staleIds('INV-01, INV-02, INV-02', '##### INV-01 규칙\n##### INV-020 규칙'), ['INV-02']);
 });
 
-test('the command names the part, refuses to stop on errors, and records the answer', () => {
+const REQUIREMENTS = `# 요구사항 명세
+
+### BIZ-01 대출 (SD-01)
+
+#### 핵심 규칙: 대출
+
+##### INV-01 연장
+- 연체가 없으면 연장
+- 연장은 한 번만
+
+#### 완료 조건
+
+##### AC-01 연장
+- 연장된다
+
+### BIZ-02 반납 (SD-01)
+
+#### 핵심 규칙: 반납
+
+##### INV-02 반납
+- 반납하면 대출 종료
+`;
+const line = (rule, title, text) => ({ rule, title, line: text });
+const flowOf = (name, steps) => ({ name, starts: '시작', ends: '끝남', decisions: [], meets: [], rules: [], left_out: [], paths: [{ name, each: '', steps }] });
+const STORM = { version: 1, work: {}, notes: [], confirmed_by: 'r:1', gaps: [{ kind: 'design', biz: 'BIZ-01', refs: ['INV-01'], case: '재시도', problem: '횟수' }], activities: {
+  'BIZ-01': { name: '대출', method: 4, flows: [flowOf('연장', [
+    { actor: '이용자', command: '연장을 요청한다', information: ['기한'], rules: [line('INV-01', '연장', '연체가 없으면 연장'), line('INV-02', '반납', '반납하면 대출 종료')], events: [{ event: '연장됨', when: '연체 없음', next: '', rules: [line('INV-01', '연장', '연장은 한 번만')] }, { event: '거절됨', when: '연체 있음', next: '끝', rules: [] }] },
+    { policy: '연장되면 알린다', rules: [] }])] },
+  'BIZ-02': { name: '반납', method: 4, flows: [flowOf('반납', [{ actor: '이용자', command: '책을 돌려준다', information: [], rules: [line('INV-02', '반납', '반납하면 대출 종료')], events: [{ event: '반납됨', rules: [] }] }])] } } };
+const operation = (name, extra) => ({ name, takes: '요청', gives: '결과', does: '한다', ...extra });
+const LOAN = { name: 'Loan', korean: '대출', kind: 'aggregate', purpose: '대출 약속을 지킨다', identity: { name: 'loanId', meaning: '대출 한 건' }, together: '연체와 연장', instead: '책이 맡으면 연체를 모른다', states: ['빌림 → 연장됨: 연장될 때'], holds: [{ name: 'dueDate', what: '기한', meaning: '연체를 가린다' }] };
+const EXTEND = operation('extend', { steps: ['C1'], rules: ['INV-01.1'], judged: [{ rules: ['INV-01.2'], by: '사서', how: '연장 횟수를 넘겨준다' }] });
+const parts = () => activities(REQUIREMENTS);
+
+test('a model is taken only when every rule line, command, event and policy has its one place', () => {
+  const task = modelTask(STORM, parts(), 'BIZ-01');
+  assert.deepEqual([task.lines.map((item) => item.ref), task.commands.map((item) => item.id), task.events.map((item) => item.id), task.policies.map((item) => item.id)], [['INV-01.1', 'INV-01.2'], ['C1'], ['E1', 'E2'], ['P1']]);
+  assert.deepEqual(task.elsewhere, { 'INV-02 반납': ['반납하면 대출 종료'] }, 'a rule of another activity is shown, not asked for');
+  const good = { models: [{ ...LOAN, operations: [EXTEND] }], reactions: [{ policy: 'P1', calls: 'Loan.extend' }] };
+  assert.deepEqual(modelProblems(task, good), []);
+  const found = (reply) => modelProblems(task, reply).join('\n');
+  assert.match(found({ ...good, models: [{ ...LOAN, operations: [operation('extend', { rules: ['INV-01.1', 'INV-09.1'] })] }], reactions: [] }), /no rule line INV-09\.1[\s\S]*No model keeps INV-01\.2[\s\S]*No operation takes C1[\s\S]*misses P1/);
+  assert.match(found({ ...good, models: [...good.models, { ...LOAN, name: 'Reader', korean: '이용자', operations: [operation('check', { rules: ['INV-01.1'] })] }] }), /is an actor[\s\S]*kept by Loan and Reader/);
+  assert.match(found({ ...good, models: [{ ...LOAN, together: '', operations: [EXTEND] }] }), /`together` is missing/);
+  const shared = [EXTEND, operation('refuse', { steps: ['C1'], events: ['E2'] })];
+  assert.match(found({ ...good, models: [{ ...LOAN, operations: shared }] }), /which makes E1/);
+  const split = { ...good, models: [{ ...LOAN, operations: [{ ...EXTEND, events: ['E1'] }, shared[1]] }] };
+  assert.deepEqual(modelProblems(task, split), []);
+  assert.deepEqual(keptModel(task, split, 'lending').models[0].operations.map((item) => item.events), [['연장됨'], ['거절됨']]);
+});
+
+test('activities that share a model make it one, and the tables hold what the checks of the design ask for', () => {
+  const first = modelTask(STORM, parts(), 'BIZ-01'), second = modelTask(STORM, parts(), 'BIZ-02');
+  const one = keptModel(first, { models: [{ ...LOAN, operations: [EXTEND] }], reactions: [{ policy: 'P1', calls: 'Loan.extend' }] }, 'lending');
+  const reply = { models: [{ name: 'Loan', kind: 'aggregate', operations: [operation('close', { steps: ['C1'], rules: ['INV-02.1'] })] }] };
+  assert.notDeepEqual(modelProblems(second, reply), []);
+  assert.deepEqual(modelProblems(second, reply, contextModels([one])), [], 'only what is added has to be said');
+  const old = `# 전술 설계\n\n<!-- tactical-design: context-components-v1 -->\n\n## BC lending\n\n### 도메인 모델\n\n| 옛 표 |\n\n### Application Service\n\n그대로\n\n## 구현 의존 방향\n\n끝\n`;
+  const design = designWithModels(old, [one, keptModel(second, reply, 'lending')], 'p1');
+  assert.ok(!design.includes('옛 표') && design.includes('그대로') && design.endsWith('## 구현 의존 방향\n\n끝\n'));
+  assert.equal(designWithModels(design, [one, keptModel(second, reply, 'lending')], 'p1'), design);
+  const [context] = readContextDesign(design);
+  assert.deepEqual([context.models.length, context.models[0]['업무'], context.aggregates[0].Root], [1, 'BIZ-01, BIZ-02', 'Loan']);
+  assert.deepEqual(context.rules.map((row) => [row['소유 모델'], row['담당 메서드']]), [['Loan', 'Loan.extend'], ['Loan', 'Loan.close']]);
+  assert.match(modelDocument([one]), /\| INV-01 연장 \| Loan\.extend \|/);
+});
+
+test('the command makes the models of one activity after the other, and stops early only when asked', () => {
   const { root, put } = workspace(), script = join(process.cwd(), '.harness/scripts/harness-design-part.mjs');
-  const run = (...args) => spawnSync(process.execPath, [script, ...args, '--execution-id', 'e1'], { cwd: root, encoding: 'utf8' });
+  const run = (...args) => { const done = spawnSync(process.execPath, [script, ...args, '--execution-id', 'e1'], { cwd: root, encoding: 'utf8' }); try { return { status: done.status, ...JSON.parse(done.stdout) }; } catch { return { status: done.status, error: done.stderr }; } };
   startDesignParts(root, 'p1', 'r:1');
-  put('.io/runtime/stakeholders/p1/event-storming/storm.json', JSON.stringify({ gaps: [{ kind: 'design', biz: 'BIZ-01', refs: ['INV-01'], case: '재시도', problem: '횟수' }] }));
-  assert.deepEqual(JSON.parse(run('next').stdout).left_to_the_design, ['BIZ-01 (INV-01): 재시도 — 횟수']);
-  const refused = run('pause', '--part', 'domain-model');
-  assert.equal(refused.status, 1);
-  assert.equal(JSON.parse(refused.stdout).errors[0].code, 'DOCUMENT_MISSING');
-  assert.ok(!existsSync(join(root, '.io/runtime/executions/e1/issue-questions.json')));
-  assert.deepEqual(JSON.parse(run('accept', '--part', 'domain-model').stdout).parts, ['aggregate-design']);
+  assert.match(run('next').error, /no event storming result/);
+  put('.io/runtime/stakeholders/p1/event-storming/storm.json', JSON.stringify(STORM)); put('docs/specs/p1/requirements.md', REQUIREMENTS);
+  put('CONTEXT-MAP.md', '| 요구사항 | SD | 포함 업무 |\n|---|---|---|\n| docs/specs/p1/requirements.md | SD-01 | lending(BIZ-01, BIZ-02) |\n');
+  const next = run('next'), input = JSON.parse(readFileSync(next.read[1], 'utf8'));
+  assert.deepEqual([next.activity, next.left, input.context, input.left_to_the_design], ['BIZ-01', ['BIZ-01', 'BIZ-02'], 'lending', ['BIZ-01 (INV-01): 재시도 — 횟수']]);
+  assert.equal(run('next', '--biz', 'BIZ-02').activity, 'BIZ-02');
+  assert.equal(run('pause', '--part', 'domain-model', '--partly').status, 1, 'there is nothing to look at yet');
+  put('bad.json', JSON.stringify({ models: [{ ...LOAN, operations: [] }] })); put('one.json', JSON.stringify({ models: [{ ...LOAN, operations: [EXTEND] }], reactions: [{ policy: 'P1', calls: 'Loan.extend' }] }));
+  assert.equal(run('model', '--biz', 'BIZ-01', '--input', 'bad.json').status, 1);
+  assert.deepEqual(run('model', '--biz', 'BIZ-01', '--input', 'one.json').left, ['BIZ-02']);
+  assert.equal(run('pause', '--part', 'domain-model').errors[0].code, 'MODEL_MISSING');
+  const asked = join(root, '.io/runtime/executions/e1/issue-questions.json');
+  assert.ok(!existsSync(asked));
+  const paused = run('pause', '--part', 'domain-model', '--partly');
+  assert.match(readFileSync(paused.document, 'utf8'), /BIZ-01 대출/);
+  assert.deepEqual(questionContextProblems(JSON.parse(readFileSync(asked, 'utf8'))[0]), []);
+  assert.ok(!existsSync(join(root, 'docs/specs/p1/tactical-design.md')), 'the design is written when every activity has its model');
+  put('two.json', JSON.stringify({ models: [{ name: 'Loan', kind: 'aggregate', operations: [operation('close', { steps: ['C1'], rules: ['INV-02.1'] })] }] }));
+  assert.deepEqual(run('model', '--biz', 'BIZ-02', '--input', 'two.json').left, []);
+  const whole = run('pause', '--part', 'domain-model');
+  assert.deepEqual([whole.status, whole.errors], [0, undefined]);
+  assert.match(readFileSync(join(root, 'docs/specs/p1/tactical-design.md'), 'utf8'), /## BC lending/);
+  put('.io/runtime/stakeholders/p1/event-storming/storm.json', JSON.stringify({ ...STORM, activities: { ...STORM.activities, 'BIZ-02': { ...STORM.activities['BIZ-02'], flows: [flowOf('반납', [{ actor: '사서', command: '책을 받는다', rules: [], events: [{ event: '반납됨', rules: [] }] }])] } } }));
+  assert.deepEqual(run('next').left, ['BIZ-02'], 'a flow that changed has its activity modelled again');
+  assert.deepEqual(run('accept', '--part', 'domain-model').parts, ['application-service']);
 });

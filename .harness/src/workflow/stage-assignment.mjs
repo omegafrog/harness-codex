@@ -337,9 +337,9 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
   // One part of the design at a time has a short guide of its own too; it reads the sections of the large one when it needs them.
   const byPart = tacticalContext(launched, 'design_by_part'), storming = byPart || tacticalContext(launched, 'event_storming');
   if (storming) launched = { ...launched, guide: join(root, byPart ? DESIGN_PARTS_GUIDE : EVENT_STORMING_GUIDE) };
-  if (storming) researchLine = '';
-  // Before the first answer this run cannot reach the design, so nothing is said about its helpers.
-  if (storming && !launched.answers_path) { reviewLine = ''; deciderLine = ''; deciderCount = 0; researchLine = ''; }
+  if (storming) { researchLine = ''; deciderLine = ''; deciderCount = 0; }
+  // Only the end of the design is reviewed: a run that stops for the user before it is told nothing about reviewers.
+  if (storming && !(launched.answers_path && openDesignPart(root, workspacePlanSetId(root)) === 'application-service')) reviewLine = '';
   const guide = stripSkillDeclaration(readFileSync(launched.guide, 'utf8')).trim();
   const input = JSON.parse(readFileSync(launched.input_path, 'utf8'));
   if (TICKET_DRIVEN_STAGES.has(launched.stage_id)) delete input.scope;

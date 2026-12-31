@@ -8,12 +8,13 @@ export const DESIGN_PARTS_GUIDE = '.harness/internal-skills/tactical-design/refe
 const STAGE_GUIDE = '.harness/internal-skills/tactical-design/GUIDE.md';
 // What each part is called for the user, the tables it fills under every context, and the guide sections that say how.
 const PARTS = {
-  'domain-model': { label: '도메인 모델', tables: ['도메인 모델'], sections: ['Section `domain-model`'], next: '함께 지켜야 할 규칙으로 모델을 묶습니다.' },
-  'aggregate-design': { label: '모델 묶음과 규칙 책임', tables: ['Aggregate', '규칙 책임'], sections: ['Invariant and consistency boundary decision', 'Section `aggregate-design`'], next: '업무마다 어떤 순서로 처리할지 정합니다.' },
+  // Which rules hold together is what the models are found by, so the aggregates and the rule owners are part of this one.
+  'domain-model': { label: '도메인 모델', tables: ['도메인 모델', 'Aggregate', '규칙 책임'], sections: [], next: '업무마다 어떤 순서로 처리할지 정합니다.' },
   'application-service': { label: '업무 처리 순서', tables: ['Application Service', '사용 인터페이스'], sections: ['Section `application-service`'], next: '업무 경계를 맞추고 설계 전체를 검토합니다.' },
   'context-boundary': { label: '업무 경계와 전체 검토', tables: [], sections: ['Section `context-boundary`', 'Review and submission'], next: '' },
 };
-const LAST = TACTICAL_DESIGN_PARTS.at(-1);
+const ORDER = TACTICAL_DESIGN_PARTS.filter((id) => PARTS[id]), LAST = ORDER.at(-1);
+export const MODEL_METHOD = '.harness/internal-skills/tactical-design/references/model-from-storm.md';
 const recordPath = (root, planSetId) => join(root, '.io/runtime/stakeholders', planSetId, 'design-parts.json');
 export function readDesignParts(root, planSetId) {
   try { const record = JSON.parse(readFileSync(recordPath(root, planSetId), 'utf8')); return Array.isArray(record?.done) ? record : null; } catch { return null; }
@@ -29,7 +30,7 @@ export function startDesignParts(root, planSetId, storm) {
 export function openDesignPart(root, planSetId) {
   const record = planSetId ? readDesignParts(root, planSetId) : null;
   if (!record || record.whole) return null;
-  const part = TACTICAL_DESIGN_PARTS.find((id) => !record.done.includes(id));
+  const part = ORDER.find((id) => !record.done.includes(id));
   return part && part !== LAST ? part : null;
 }
 export const designByPart = (root, planSetId) => existsSync(join(root, DESIGN_PARTS_GUIDE)) && openDesignPart(root, planSetId) !== null;
@@ -48,7 +49,7 @@ function sectionRanges(root, titles) {
 // What the worker does now: one part and a stop, or everything that is left.
 export function designPartStep(root, planSetId) {
   const part = openDesignPart(root, planSetId), record = readDesignParts(root, planSetId);
-  const todo = part ? [part] : TACTICAL_DESIGN_PARTS.filter((id) => !record?.done.includes(id));
+  const todo = part ? [part] : ORDER.filter((id) => !record?.done.includes(id));
   return { parts: todo, guide: STAGE_GUIDE, read_lines: sectionRanges(root, todo.flatMap((id) => PARTS[id].sections)),
     next: part ? `do this part only, then \`pause --part ${part}\`` : 'do these parts to the end and submit the design as the guide says' };
 }
@@ -62,8 +63,18 @@ export function partDocument(design, part) {
 // Rule ids in the tables of the part that the requirements do not hold any more.
 export const staleIds = (text, requirements) => [...new Set(String(text).match(/\b(?:BIZ|INV|EX|AC)-\d+\b/g) ?? [])].filter((id) => !new RegExp(`\\b${id}\\b`).test(requirements));
 
+// Some activities have their model and the user wants to see it before the rest is made.
+export function modelQuestion(executionId, seen, left, documentPath) {
+  const shared = { evidence: [], excludes: [] };
+  return [{ question_id: `${executionId}:1`, title: `${seen.join(', ')} 도메인 모델대로 나머지 업무의 모델도 만들까요? 문서: ${documentPath}`,
+    context: { settled_rules: [`아직 모델이 없는 업무: ${left.join(', ')}`], why_now: '같은 방식으로 나머지 업무를 만들기 때문에 먼저 확인받습니다.' }, options: [
+      { id: 'go_on', label: '나머지 업무의 모델도 만들기', consequence: '남은 업무의 모델을 같은 방식으로 만들고 다시 멈춥니다.', effect: '전체 도메인 모델을 보여주고 멈춥니다.', example: `다음 업무는 ${left[0]}입니다.`, ...shared },
+      { id: 'change_first', label: '바꿀 곳을 지정하고 결과를 다시 보기', consequence: '지정한 곳만 고친 뒤 결과를 다시 보여줍니다.', effect: '지정한 곳만 바뀝니다.', example: '모델 이름과 바꿀 내용을 적습니다.', ...shared },
+    ], recommended_option_id: 'go_on', rationale: '이 업무의 규칙과 커맨드가 모두 모델에 들어갔습니다.', decision_kind: null }];
+}
+
 export function partQuestion(executionId, part, documentPath) {
-  const following = PARTS[TACTICAL_DESIGN_PARTS[TACTICAL_DESIGN_PARTS.indexOf(part) + 1]], shared = { evidence: [], excludes: [] };
+  const following = PARTS[ORDER[ORDER.indexOf(part) + 1]], shared = { evidence: [], excludes: [] };
   return [{ question_id: `${executionId}:1`, title: `${PARTS[part].label} 결과로 다음 순서를 진행할까요? 문서: ${documentPath}`,
     context: { settled_rules: [`다음 순서: ${following.label}`], why_now: '다음 순서가 이 결과 위에서 만들어지기 때문에 먼저 확인받습니다.' }, options: [
       { id: 'go_on', label: '다음 순서만 진행', consequence: `${following.label}까지만 설계하고 다시 멈춥니다.`, effect: '다음 결과를 보여주고 멈춥니다.', example: PARTS[part].next, ...shared },
