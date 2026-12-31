@@ -8,7 +8,7 @@ import { RERUN_FEEDBACK } from '../../.harness/src/workflow/answer-text.mjs';
 import { findExecutionInput } from '../../.harness/src/workflow/execution-input.mjs';
 import { listBaseline, uncoveredChapters, numberedLines, writeBaseline } from '../../.harness/src/stakeholders/baseline.mjs';
 import {
-  CONFIRM_FIRST, ROLES, acceptDifferences, addIssues, awaited, checkInput, collectReplies, concernsOf, decisionText, intentConfirmed, interviewOpen, openFinalRound, openRounds, owes, questionPlan, readLedger, recordCheck, recordDecisions, recordReply, roundInput, setIssues, startDiscussion, toConfirm, updateLedger, writeSections,
+  CONFIRM_FIRST, ROLES, acceptDifferences, addIssues, awaited, checkInput, collectReplies, concernsOf, decisionText, intentConfirmed, interviewOpen, openFinalRound, openRounds, owes, questionPlan, readLedger, recordCheck, recordDecisions, discussAgain, recordReply, roundInput, setIssues, startDiscussion, toConfirm, updateLedger, writeSections,
 } from '../../.harness/src/stakeholders/discussion.mjs';
 import { INTERVIEW_FIRST, confirmInterview, interviewLines, interviewOwed, takeInterview } from '../../.harness/src/stakeholders/interview.mjs';
 import { loadRoleRunner } from '../../.harness/src/providers/role-runner.mjs';
@@ -205,7 +205,13 @@ async function main() {
     return print(await change((ledger) => { const output = recordReply(ledger, flags.persona, Number(flags.round), raw); return { ledger, output }; }));
   }
   if (command === 'issues') { const input = await json(flags.input); const made = await change((before) => { const ledger = flags.add === 'true' ? addIssues(before, input) : setIssues(before, input); const wording = issueWordingProblems(ledger); if (wording.length) throw new Error(wording.join('; ')); return { ledger, output: { issues: ledger.issues.length } }; }); const open = openRounds(await readLedger(path)); const round = [2, 3].find((n) => open.some((item) => item.endsWith(`: ${n}라운드`))); return print({ ...made, ...(round ? await runRound(round) : planOf(await readLedger(path))) }); }
-  if (command === 'decide') { const input = await json(flags.input); await rm(join(execution(), QUESTIONS_FILE), { force: true }); const made = await change((ledger) => ({ ledger: recordDecisions(ledger, input.decisions), output: { undecided: ledger.issues.filter((issue) => !issue.decision).map((issue) => issue.issue_id) } })); return print({ ...made, ...(made.undecided.length || !flags['execution-id'] ? {} : await intentCheck()) }); }
+  if (command === 'decide') { const input = await json(flags.input);
+    if (input.again !== undefined) {
+      const opened = await change((ledger) => { const next = discussAgain(input.decisions?.length ? recordDecisions(ledger, input.decisions) : ledger, input.again); return { ledger: next, output: { discussed_again: input.again.map((item) => item.idea) } }; });
+      await rm(join(execution(), QUESTIONS_FILE), { force: true });
+      return print({ ...opened, next: 'read sections 1 to 3 of the discussion rules and start with `run --round 1`' });
+    }
+    await rm(join(execution(), QUESTIONS_FILE), { force: true }); const made = await change((ledger) => ({ ledger: recordDecisions(ledger, input.decisions), output: { undecided: ledger.issues.filter((issue) => !issue.decision).map((issue) => issue.issue_id) } })); return print({ ...made, ...(made.undecided.length || !flags['execution-id'] ? {} : await intentCheck()) }); }
   if (command === 'check') {
     if (flags.accept) { const accepted = await json(flags.accept); return print(await change((ledger) => ({ ledger: acceptDifferences(ledger, accepted), output: { accepted: Object.keys(accepted) } }))); }
     // The checker's own final message as the hook recorded it, given after the current input was written: nobody copies or writes it.

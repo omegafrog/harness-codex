@@ -8,6 +8,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import {
+  openIdeas,
+  discussAgain,
   ROLE_IDS, acceptDifferences, decisionLines, checkDiscussion, classifyIssue, openFinalRound, openRounds, questionPlan, recordCheck, recordDecisions, recordReply, rejectionsUsed, renderSections, roundInput, setIssues, startDiscussion, validateIntent, writeSections,
 } from '../.harness/src/stakeholders/discussion.mjs';
 import { evaluateStakeholderAnalysisGate } from '../.harness/src/workflow/stakeholder-analysis-gate.mjs';
@@ -166,6 +168,17 @@ test('completion needs the user\'s decision, an unchanged document and an intent
     assert.match(decisionLines(detailed)[0], / — 이어서 정한 것: 회복 실험만 계속한다$/);
     assert.match(renderSections(detailed), /이어서 정한 것: 회복 실험만 계속한다[\s\S]*- 출처: e2:1, e3:1/);
     assert.throws(() => recordDecisions(structuredClone(ledger), [{ issue_id: 'ISS-01', adds: true, text: '', source: 'e3:1' }]), /text/);
+    // Words put with the wrong decision are taken out, and the part they were about is discussed after all.
+    const id = detailed.ideas[0].id, asked = '어떻게 할지 토의해';
+    assert.throws(() => recordDecisions(structuredClone(detailed), [{ issue_id: 'ISS-01', drops: 'e9:1' }]), /they are from e3:1/);
+    recordDecisions(detailed, [{ issue_id: 'ISS-01', drops: 'e3:1' }]);
+    assert.deepEqual(detailed.issues[0].decision.details, []);
+    const again = discussAgain(structuredClone(detailed), [{ idea: id, why: asked }]);
+    assert.deepEqual([again.issues.length, again.carried.map((issue) => issue.issue_id), openIdeas(again).map((idea) => [idea.id, idea.again])], [0, ['ISS-01'], [[id, asked]]]);
+    assert.deepEqual(roundInput(again, 'LENS-TECH', 1).ideas.map((idea) => idea.id), [id]);
+    assert.throws(() => discussAgain(structuredClone(detailed), [{ idea: 'IDEA-99' }]), /unknown idea IDEA-99[\s\S]*needs why/);
+    assert.throws(() => discussAgain({ ...structuredClone(detailed), issues: [{ ...detailed.issues[0], decision: null }] }, [{ idea: id, why: asked }]), /ISS-01 would be lost/);
+    assert.throws(() => recordDecisions({ ...structuredClone(ledger), interview: { answers: [] } }, [{ issue_id: 'ISS-01', adds: true, text: '새 요구', source: 'e3:1' }]), /the interview is open/);
     // The user changes a decided rule, also one carried from an earlier discussion: the new wording replaces the old one.
     const carried = { ...structuredClone(ledger), carried: [{ ...structuredClone(ledger.issues[0]), issue_id: 'ISS-09' }] };
     recordDecisions(carried, [{ issue_id: 'ISS-09', rule: '보류는 정답률에서 뺀다.', text: '따로만 보기', source: 'e4:feedback' }]);

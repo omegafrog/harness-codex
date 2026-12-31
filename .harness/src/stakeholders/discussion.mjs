@@ -93,7 +93,7 @@ const opinionLine = (ledger, issue) => `${CLASSES[classifyIssue(ledger, issue)]}
 // After a restart the roles discuss only the parts no carried decision settles; the decided ones they read under `decided`.
 export function openIdeas(ledger) {
   const decided = new Set(carriedDecisions(ledger).map((issue) => issue.issue_id));
-  const open = list(ledger.ideas).filter((idea) => !idea.discussed && (idea.moment || !list(idea.settled).some((rule) => decided.has(rule.rule))));
+  const open = list(ledger.ideas).filter((idea) => !idea.discussed && (idea.moment || idea.again || !list(idea.settled).some((rule) => decided.has(rule.rule))));
   if (open.length) return open;
   // Everything is decided and the user wants it discussed again: the question is what still lacks to reach the goals.
   const goals = list(ledger.ideas).filter((idea) => idea.goal);
@@ -128,6 +128,26 @@ export function startDiscussion(previous, { request, ideas, intent, topics_left_
 // Intent items an earlier check found kept by the decisions it saw, with their wording then.
 const checkedIntent = (ledger) => ({ ...(ledger?.checked ?? {}), ...Object.fromEntries(list(ledger?.checks).filter((check) => !differs(check)).map((check) => [check.intent_id, list(ledger.intent?.items).find((item) => item.id === check.intent_id)?.text])) });
 const EMPTY = () => ({ proposals: {}, extras: [], issues: [], not_discussed: [], replies: [], absent: [], failures: {}, checks: [], opinions: {}, final_round: false, seen: [] });
+
+// The decisions of this discussion on a part are rules it is discussed with from then on.
+const withDecided = (ledger, idea) => {
+  const rules = list(ledger.issues).filter((issue) => issue.decision && list(issue.ideas).includes(idea.id)).map((issue) => ({ rule: issue.issue_id, text: `사용자 결정: ${issue.name}` }));
+  return rules.length ? { ...idea, settled: [...list(idea.settled), ...rules] } : idea;
+};
+
+// The user wants parts discussed that the roles passed over: the decisions stay, and only these parts are open again.
+export function discussAgain(ledger, again) {
+  const problems = [], wanted = new Map(list(again).map((item) => [item?.idea, optional(item?.why)]));
+  for (const [id, why] of wanted) {
+    if (!list(ledger.ideas).some((idea) => idea.id === id)) problems.push(`again: unknown idea ${id}; the parts are ${list(ledger.ideas).map((idea) => `${idea.id} ${idea.name}`).join(', ')}`);
+    if (!why) problems.push(`again: ${id} needs why, what the user wants discussed about it`);
+  }
+  const waiting = list(ledger.issues).filter((issue) => !issue.decision).map((issue) => issue.issue_id);
+  if (waiting.length) problems.push(`again starts a new discussion, and ${waiting.join(', ')} would be lost without the user's decision: ask for it first`);
+  if (problems.length) throw new Error(problems.join('; '));
+  const ideas = ledger.ideas.map((known) => { const { again: _, ...idea } = withDecided(ledger, known); return wanted.has(idea.id) ? { ...idea, discussed: false, again: wanted.get(idea.id) } : { ...idea, discussed: true }; });
+  return { ...ledger, ...EMPTY(), seen: list(ledger.seen), carried: carry(ledger), checked: checkedIntent(ledger), ideas };
+}
 
 // The user's answer to the intent question: items they corrected or filled in, and the answered question that confirms the whole.
 // `inputs` are the user's words this execution received: [{input, words}]. Each must be written into an item or explained, so none is lost.
@@ -183,7 +203,7 @@ export function confirmIntent(ledger, { source, changes = [], handled = [], idea
   // The parts a carried decision settles are no open question any more; new parts are discussed in full.
   const finished = list(ledger.issues).length > 0 && ledger.issues.every((issue) => issue.decision);
   const parts = !restart ? ledger.ideas : [
-    ...ledger.ideas.map((known) => { const idea = finished ? { ...known, discussed: true } : known; const rules = list(ledger.issues).filter((issue) => issue.decision && list(issue.ideas).includes(idea.id)).map((issue) => ({ rule: issue.issue_id, text: `사용자 결정: ${issue.name}` })); return rules.length ? { ...idea, settled: [...list(idea.settled), ...rules] } : idea; }),
+    ...ledger.ideas.map((known) => withDecided(ledger, finished ? { ...known, discussed: true } : known)),
     ...[...goals.map((goal) => ({ name: `달성 방법: ${squash(goal.text)}`, quote: squash(goal.text), source, excerpt: squash(goal.text), offered: false, settled: [], goal: goal.id })), ...list(ideas)].map((idea, index) => ({ ...idea, id: `IDEA-${String(ledger.ideas.length + index + 1).padStart(2, '0')}` })),
   ];
   const problems = [...validateIntent(intent), ...validateIdeas(parts).map((item) => `${item} (run start --restart true with the ideas first)`)];
@@ -551,10 +571,19 @@ export function recordDecisions(ledger, decisions) {
     if (!issue) { problems.push(`unknown issue_id ${item?.issue_id}`); continue; }
     // A later answer that only details a decision is kept beside it: the choice and its source stay.
     if (item.adds === true) {
+      // Put beside an old decision, a new wish would look decided, and no role would discuss how to meet it.
+      if (interviewOpen(ledger)) { problems.push(`${item.issue_id}: the interview is open, so what the user says goes into its moments and items with \`interview\`, not into a decision`); continue; }
       if (!issue.decision) problems.push(`${item.issue_id}: adds needs a recorded decision`);
       if (!optional(item.text)) problems.push(`${item.issue_id}: text (the chosen option's label and effect, or the user's own words) is required`);
       if (!optional(item.source)) problems.push(`${item.issue_id}: source (the answer's <execution-id>:<n>) is required`);
       if (issue.decision) issue.decision.details = [...list(issue.decision.details).filter((entry) => entry.source !== squash(item.source)), { text: optional(item.text), source: squash(item.source) }];
+      continue;
+    }
+    // Words that were put beside a decision they do not belong to are taken out by the source they were recorded with.
+    if (item.drops !== undefined) {
+      const kept = list(issue.decision?.details).filter((entry) => entry.source !== squash(item.drops));
+      if (kept.length === list(issue.decision?.details).length) problems.push(`${item.issue_id}: drops names no added words of this decision; they are from ${list(issue.decision?.details).map((entry) => entry.source).join(', ') || 'nowhere'}`);
+      else issue.decision.details = kept;
       continue;
     }
     // The user changed the decided rule in their own words: the rule as it now reads takes the place of the old one, so no text says both.
