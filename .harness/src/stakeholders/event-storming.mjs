@@ -150,8 +150,9 @@ const walkText = (part, flow) => { const { name, starts, ends, paths, left_out }
   return [`## ${name}`, `${starts} ~ ${ends}`, ...paths.flatMap((path) => [`# ${path.name}${path.each ? ` (each: ${path.each})` : ''}`, ...path.steps.flatMap((step, at) => [`${at + 1}. ${told(step)}${about(step)}`, ...list(step.events).map((item) => `- ${item.event}${item.when ? ` (${item.when})` : ''}${list(item.rules).length ? ` [${item.rules.join(', ')}]` : ''}${item.next ? ` → ${item.next}` : ''}`)])]), ...left_out.map((item) => `left out: ${item.line}: ${item.why}`)].join('\n'); };
 
 // The sections of the guide a reader needs besides the one of its own task.
-const FORMS = { split: ['words'], find: ['words'], timeline: ['words', 'gaps'], build: ['words', 'gaps'], read: ['words'], amend: ['words', 'build', 'gaps'], update: ['words', 'build', 'gaps'], probe: ['words', 'gaps'] };
-// [{ name, input }]: every job of the step that has no accepted answer yet.
+const FORMS = { split: ['words'], find: ['words'], timeline: ['words', 'gaps'], build: ['words', 'gaps'], read: ['words'], amend: ['words', 'build', 'edits', 'gaps'], update: ['words', 'build', 'edits', 'gaps'], probe: ['words', 'gaps'] };
+// [{ name, input }]: every job of the step that has no accepted answer yet. What other calls get too stands before `job` and
+// goes out as a message of its own; one role goes through all activities before the next, so that a call that has ended can be reused.
 export const stormJobs = (storm, parts, step, cards) => jobsOf(storm, parts, step, cards).map(({ name, input: { guide, task, ...input } }) => ({ name, input: { guide, task, sections: [task, ...list(FORMS[task])], ...input } }));
 function jobsOf(storm, parts, step, cards) {
   const guide = '.harness/internal-skills/event-storming/references/roles.md';
@@ -163,29 +164,33 @@ function jobsOf(storm, parts, step, cards) {
     const owed = fresh.filter((part) => !work(storm, part) || flowless(storm, part).length);
     return [{ name: 'split', input: { guide, task: 'split', job: 'split', decisions: parts.decisions, activities: owed.map((part) => ({ id: part.id, text: part.text, ...(work(storm, part) ? { present: work(storm, part).flows, without_flow: flowless(storm, part) } : {}) })), ...(others.length ? { other_activities: others } : {}) } }];
   }
-  if (step === 'find') return fresh.filter((part) => untimed(storm, part).length).flatMap((part) => ROLE_IDS.filter((role) => !work(storm, part).found[role]).map((role) => ({ name: `find-${role}-${part.id}`, input: { guide, task: 'find', job: `find-${role}-${part.id}`, role: cards[role], look: LOOK[role], activity: { id: part.id, text: part.text }, flows: untimed(storm, part).map(outline), decisions: said(untimed(storm, part)), other_flows: elsewhere(storm, parts, part) } })));
+  if (step === 'find') return ROLE_IDS.flatMap((role) => fresh.filter((part) => untimed(storm, part).length && !work(storm, part).found[role]).map((part) => ({ name: `find-${role}-${part.id}`, input: { guide, task: 'find', activity: { id: part.id, text: part.text }, flows: untimed(storm, part).map(outline), decisions: said(untimed(storm, part)), other_flows: elsewhere(storm, parts, part), job: `find-${role}-${part.id}`, role: cards[role], look: LOOK[role] } })));
   if (step === 'timeline') return fresh.filter((part) => untimed(storm, part).length).map((part) => ({ name: `timeline-${part.id}`, input: { guide, task: 'timeline', job: `timeline-${part.id}`, activity: { id: part.id, text: part.text }, flows: untimed(storm, part).map(outline), decisions: said(untimed(storm, part)), found: work(storm, part).found, decided: decided(storm, part), changes: notes(part), other_flows: elsewhere(storm, parts, part) } }));
   const common = (part, flow, task, at, more = '') => ({ guide, task, job: `${task}-${part.id}-${at + 1}`, activity: { id: part.id, text: ownText(part, [...flow.rules, ...(more.match(/(?:INV|EX|AC)-\d+/g) ?? [])]) }, meets: meets(parts, [flow]), flow: outline(flow), flows: flowsOf(storm, part).filter((other) => other.name !== flow.name).map((other) => ({ ...outline(other), ...(runs(flow, other.name) ? { does: stepsOf(other).filter((step) => step.command).map((step) => step.command) } : {}) })), other_flows: elsewhere(storm, parts, part), decisions: said([flow]), decided: decided(storm, part, flow), own_rules: flow.rules.filter((rule) => !rule.startsWith('AC-')) });
   if (step === 'build') return fresh.flatMap((part) => unbuilt(storm, part).map((flow) => { const at = work(storm, part).flows.indexOf(flow); return { name: `build-${part.id}-${at + 1}`, input: { ...common(part, flow, 'build', at), events: work(storm, part).events[flow.name] } }; }));
-  if (step === 'amend') return toAmend(storm, parts).map(({ part, flow, at, points }) => ({ name: `amend-${part.id}-${at + 1}`, input: { ...common(part, flow, 'amend', at, JSON.stringify(points)), present: shownFlow(part, flow), points } }));
-  if (step === 'read') return ROLE_IDS.flatMap((role) => unread(storm, parts, role).map((part) => ({ name: `read-${role}-${part.id}`, input: { guide, task: 'read', job: `read-${role}-${part.id}`, role: cards[role], rejections_left: REJECTIONS - (storm.rejected?.[role] ?? 0), activity: { id: part.id, text: keyed(part) }, picture: storm.activities[part.id].flows.map((flow) => walkText(part, flow)).join('\n\n'), decisions: said(storm.activities[part.id].flows), meets: meets(parts, storm.activities[part.id].flows), decided: decided(storm, part), other_flows: elsewhere(storm, parts, part) } })));
-  if (step === 'update') return parts.filter((part) => known(storm, part) && !current(storm, part)).map((part) => ({ name: `update-${part.id}`, input: { guide, task: 'update', job: `update-${part.id}`, activity: { id: part.id, text: keyed(part) }, present: storm.activities[part.id].flows.map((flow) => shownFlow(part, flow)), changed: changedOf(storm, part).map(({ rule, before, now }) => ({ rule, before, now })), without_step: unplacedLines(part, storm.activities[part.id].flows).map((line) => line.ref), changes: notes(part), decided: decided(storm, part), other_flows: elsewhere(storm, parts, part) } }));
+  if (step === 'amend') return toAmend(storm, parts).map(({ part, flow, at, points }) => ({ name: `amend-${part.id}-${at + 1}`, input: { ...common(part, flow, 'amend', at, JSON.stringify(points)), present: numbered(shownFlow(part, flow)), points } }));
+  if (step === 'read') return ROLE_IDS.flatMap((role) => unread(storm, parts, role).map((part) => ({ name: `read-${role}-${part.id}`, input: { guide, task: 'read', activity: { id: part.id, text: keyed(part) }, picture: storm.activities[part.id].flows.map((flow) => walkText(part, flow)).join('\n\n'), decisions: said(storm.activities[part.id].flows), meets: meets(parts, storm.activities[part.id].flows), decided: decided(storm, part), other_flows: elsewhere(storm, parts, part), job: `read-${role}-${part.id}`, role: cards[role], rejections_left: REJECTIONS - (storm.rejected?.[role] ?? 0) } })));
+  if (step === 'update') return parts.filter((part) => known(storm, part) && !current(storm, part)).map((part) => ({ name: `update-${part.id}`, input: { guide, task: 'update', job: `update-${part.id}`, activity: { id: part.id, text: keyed(part) }, present: storm.activities[part.id].flows.map((flow) => numbered(shownFlow(part, flow))), changed: changedOf(storm, part).map(({ rule, before, now }) => ({ rule, before, now })), without_step: unplacedLines(part, storm.activities[part.id].flows).map((line) => line.ref), changes: notes(part), decided: decided(storm, part), other_flows: elsewhere(storm, parts, part) } }));
   if (step === 'probe') {
     const changed = changedSinceRead(storm, parts), touched = new Set(changed.map((item) => item.biz));
-    return ROLE_IDS.filter((role) => storm.probed?.[role] !== probeOf(changed)).map((role) => ({ name: `probe-${role}`, input: { guide, task: 'probe', job: `probe-${role}`, role: cards[role], look: LOOK[role], changed, activities: parts.filter((part) => touched.has(part.id)).map(({ id, text }) => ({ id, text })),
+    return ROLE_IDS.filter((role) => storm.probed?.[role] !== probeOf(changed)).map((role) => ({ name: `probe-${role}`, input: { guide, task: 'probe', changed, activities: parts.filter((part) => touched.has(part.id)).map(({ id, text }) => ({ id, text })),
       other_events: parts.filter((part) => !touched.has(part.id)).flatMap((part) => eventsOf(storm.activities[part.id].flows).map((event) => `${part.id} ${part.name}: ${event}`)),
-      decided: storm.gaps.filter((gap) => gap.decision).map((gap) => ({ case: gap.case, decision: gap.decision.text })), answered: list(storm.answered).map((gap) => ({ id: gap.id, case: gap.case, answer: gap.text })) } }));
+      decided: storm.gaps.filter((gap) => gap.decision).map((gap) => ({ case: gap.case, decision: gap.decision.text })), answered: list(storm.answered).map((gap) => ({ id: gap.id, case: gap.case, answer: gap.text })), job: `probe-${role}`, role: cards[role], look: LOOK[role] } }));
   }
   if (step === 'check') {
     return [{ name: 'check-gaps', input: { guide, task: 'check', job: 'check-gaps', gaps: unchecked(storm).map(({ id, biz, case: situation, problem, kind, options }) => ({ id, biz, case: situation, problem, kind, options: options.map((option) => ({ id: option.id, rule: option.rule })) })), requirements: parts.document } }];
   }
   if (step === 'discuss') {
     const gaps = undiscussed(storm), refs = [...new Set(gaps.flatMap((gap) => [...gap.refs, ...gap.options.flatMap((option) => list(option.against).map((item) => item.rule))]))];
-    return ROLE_IDS.map((role) => ({ name: `discuss-${role}`, input: { guide, task: 'discuss', job: `discuss-${role}`, role: cards[role], gaps: gaps.map(({ id, biz, case: situation, problem, options, raised_by }) => ({ id, biz, case: situation, problem, options, raised_by: raised_by.map((by) => (by === role ? 'you' : roleName(by))) })), rules: ruleTexts(parts, refs) } }))
+    return ROLE_IDS.map((role) => ({ name: `discuss-${role}`, input: { guide, task: 'discuss', gaps: gaps.map(({ id, biz, case: situation, problem, options, raised_by }) => ({ id, biz, case: situation, problem, options, raised_by: raised_by.map(roleName) })), rules: ruleTexts(parts, refs), job: `discuss-${role}`, role: cards[role] } }))
       .filter((job) => gaps.some((gap) => !gap.positions?.[job.name.slice('discuss-'.length)]));
   }
   return [];
 }
+
+// Sent back for nothing but the kinds of reason it was sent back for before: the names a reply made up ("...") may differ.
+const kindOf = (problem) => String(problem).replace(/"[^"]*"/g, '""').trim();
+export const sameRefusal = (before, now) => { const kinds = new Set(list(before).map(kindOf)); return kinds.size > 0 && list(now).every((problem) => kinds.has(kindOf(problem))); };
 
 export function parseStormReply(raw) {
   if (typeof raw !== 'string') return raw;
@@ -320,7 +325,7 @@ function flowProblems(storm, parts, part, name, reply, names) {
         if (!list(step.rules).length) problems.push(`${here}: a policy is a reaction the business decided. Name the lines that say so, or leave it out`);
         if (!steps[at + 1]?.command && !steps[at + 1]?.run) problems.push(`${here}: the command the policy gives has to follow it, or a run of the path that begins with it`);
       }
-      if (step.hotspot && ![...list(reply.gaps), ...openGaps(storm)].some((gap) => oneLine(gap?.case) === oneLine(step.hotspot))) problems.push(`${here}: a hotspot is the case of a gap in gaps, in the same words; what is settled is told as steps`);
+      if (step.hotspot && ![...list(reply.gaps), ...storm.gaps.filter((gap) => !gap.decision)].some((gap) => oneLine(gap?.case) === oneLine(step.hotspot))) problems.push(`${here}: a hotspot is the case of a gap in gaps, in the same words; what is settled is told as steps`);
       if (!step.command) return;
       const key = `${oneLine(step.actor)}: ${oneLine(step.command)}`;
       if (given.has(key)) problems.push(`${here} gives the same command as ${given.get(key)}: give it once with all its events, and use next or run to come to it`); else given.set(key, here);
@@ -367,22 +372,49 @@ function readBuilt(storm, parts, job, reply) {
   return [];
 }
 
-// Only the paths that change come back; the rest of the flow stays as it is, and nothing goes away without the point that asks for it.
+// `present` with the steps numbered, so that a reader can say which of them change.
+const numbered = (flow) => ({ ...flow, paths: flow.paths.map((path) => ({ ...path, steps: path.steps.map((step, at) => ({ no: at + 1, ...step })) })) });
+// A reader returns what changes: new paths whole, steps of a present path as `edits`, and `removed`. Gives the whole flow, and what is wrong with the edits.
+function changedFlow(present, reply) {
+  const given = list(reply.paths), gone = new Set(list(reply.removed)), edits = list(reply.edits), problems = [], names = new Set([...given.map((path) => path?.name), ...edits.map((edit) => edit?.path)]);
+  const edited = (path) => {
+    const own = edits.filter((edit) => edit?.path === path.name).sort((one, other) => one.from - other.from), steps = [];
+    let next = 1;
+    for (const { from, remove, steps: put } of own) {
+      if (!Number.isInteger(from) || !Number.isInteger(remove) || remove < 0 || from < next || from + remove > path.steps.length + 1 || !Array.isArray(put)) { problems.push(`edits of "${path.name}": from ${from}, remove ${remove} does not fit its ${path.steps.length} steps. Number them as in present, from + remove at most one past the last, no two edits over each other, and steps a list`); return path; }
+      steps.push(...path.steps.slice(next - 1, from - 1), ...put);
+      next = from + remove;
+    }
+    return { ...path, steps: [...steps, ...path.steps.slice(next - 1)] };
+  };
+  for (const edit of edits) {
+    if (!present.paths.some((path) => path.name === edit?.path) || gone.has(edit.path)) problems.push(`edits: "${edit?.path}" is no present path that stays`);
+    else if (given.some((path) => path?.name === edit.path)) problems.push(`"${edit.path}" stands in paths and in edits: name it in one of them`);
+  }
+  const kept = present.paths.filter((path) => !gone.has(path.name)).map((path) => given.find((item) => item?.name === path.name) ?? edited(path));
+  return { problems, touched: (path) => gone.has(path.name) || names.has(path.name), changes: given.length + gone.size + edits.length > 0,
+    paths: [...kept, ...given.filter((path) => !present.paths.some((item) => item.name === path?.name))], left_out: [...present.left_out, ...list(reply.left_out)] };
+}
+// A line that a step shows is not left out as well, and stands there once.
+const tidyLeftOut = (flow) => { const placed = stepsOf(flow).flatMap(linesIn); return flow.left_out.filter((item, index, all) => !placed.some((other) => same(other, item)) && all.findIndex((other) => same(other, item)) === index); };
+
+// Only what changes comes back; the rest of the flow stays as it is, and nothing goes away without the point that asks for it.
 function readAmended(storm, parts, job, reply) {
   const part = partOf(parts, job), entry = storm.activities[part.id], at = Number(job.split('-').at(-1)) - 1, flow = entry.flows[at], points = pointsOf(storm, part.id, flow), answers = new Map(list(reply.answers).map((item) => [item?.point, item])), done = (point) => answers.get(point?.id)?.done === true;
-  const present = shownFlow(part, flow), given = list(reply.paths), gone = new Set(list(reply.removed)), named = new Set(given.map((path) => path?.name));
-  const whole = { ...reply, paths: [...present.paths.filter((path) => !gone.has(path.name)).map((path) => given.find((item) => item?.name === path.name) ?? path), ...given.filter((path) => !present.paths.some((item) => item.name === path?.name))], left_out: [...present.left_out, ...list(reply.left_out)] };
+  const present = shownFlow(part, flow), next = changedFlow(present, reply);
+  const whole = { ...reply, paths: next.paths, left_out: next.left_out };
+  if (next.problems.length) return next.problems;
   const problems = flowProblems(storm, parts, part, flow.name, whole, entry.flows.map((item) => item.name));
   problems.push(...points.filter((point) => !filled(answers.get(point.id)?.answer) || typeof answers.get(point.id)?.done !== 'boolean').map((point) => `answers misses ${point.id}: done true with what was changed, or false with the rule that speaks against it`));
   const now = new Set(whole.paths.flatMap((path) => list(path?.steps)).flatMap((step) => list(step?.events).map((item) => oneLine(item?.event)))), dropped = new Map(list(reply.dropped).map((item) => [oneLine(item?.event), item?.point]));
-  const lost = present.paths.filter((path) => gone.has(path.name) || named.has(path.name)).flatMap((path) => path.steps).flatMap((step) => list(step.events).map((item) => item.event)).filter((event) => !now.has(event) && !points.some((point) => point.id === dropped.get(event) && done(point)));
+  const lost = present.paths.filter(next.touched).flatMap((path) => path.steps).flatMap((step) => list(step.events).map((item) => item.event)).filter((event) => !now.has(event) && !points.some((point) => point.id === dropped.get(event) && done(point)));
   if (lost.length) problems.push(`These events are gone: ${lost.map((event) => `"${event}"`).join(', ')}. Keep each where it stood, or name it in dropped with the point that asks for it`);
-  if (points.some(done) && !given.length && !gone.size) problems.push('paths is empty: return the paths the done points change');
+  if (points.some(done) && !next.changes) problems.push('edits, paths and removed are empty: return what the done points change');
   if (problems.length) return problems;
   const kept = keptFlow(parts, part, flow, whole), loose = missing(part, kept, flow.rules);
   if (loose.length) return loose;
-  const placed = stepsOf(kept).flatMap(linesIn), apart = (point) => !done(point) && filled(answers.get(point.id).other), refused = [...list(flow.refused), ...points.filter((point) => !done(point) && !apart(point)).map(({ id, by, problem, should }) => ({ by, problem, should, answer: oneLine(answers.get(id).answer) }))];
-  entry.flows[at] = { ...kept, left_out: kept.left_out.filter((item, index, all) => !placed.some((other) => same(other, item)) && all.findIndex((other) => same(other, item)) === index), amended: true, ...(refused.length ? { refused } : {}) };
+  const apart = (point) => !done(point) && filled(answers.get(point.id).other), refused = [...list(flow.refused), ...points.filter((point) => !done(point) && !apart(point)).map(({ id, by, problem, should }) => ({ by, problem, should, answer: oneLine(answers.get(id).answer) }))];
+  entry.flows[at] = { ...kept, left_out: tidyLeftOut(kept), amended: true, ...(refused.length ? { refused } : {}) };
   // What takes a change of two flows goes to the reader who sees all flows of the activity (`update`).
   for (const point of points.filter(apart)) storm.notes.push({ biz: part.id, text: oneLine(`${flow.name}: ${point.problem} → ${point.should} (${answers.get(point.id).other})`) });
   addGaps(storm, part.id, reply.gaps);
@@ -390,8 +422,16 @@ function readAmended(storm, parts, job, reply) {
   return [];
 }
 
+// A flow of an `update` reply as it will stand: a present one with its changes, a new one as it came.
+function shownWhole(part, entry, flow) {
+  const before = entry.flows.find((item) => item.name === flow?.name);
+  if (!before) return { flow, problems: [] };
+  const present = shownFlow(part, before), next = changedFlow(present, flow);
+  return { flow: { ...outline(present), ...flow, paths: next.paths, left_out: next.left_out }, problems: next.problems };
+}
+
 function readUpdated(storm, parts, job, reply) {
-  const part = partOf(parts, job), entry = storm.activities[part.id], flows = list(reply.flows), names = [...new Set([...entry.flows.map((flow) => flow.name), ...flows.map((flow) => flow?.name)])], problems = [];
+  const part = partOf(parts, job), entry = storm.activities[part.id], made = list(reply.flows).map((flow) => shownWhole(part, entry, flow)), flows = made.map((item) => item.flow), names = [...new Set([...entry.flows.map((flow) => flow.name), ...flows.map((flow) => flow?.name)])], problems = made.flatMap((item) => item.problems.map((text) => `${item.flow.name}: ${text}`));
   // Flows that change together are walked together, as they will stand.
   const together = { ...storm, activities: { ...storm.activities, [part.id]: { ...entry, flows: [...entry.flows.map((flow) => ({ ...flow, ...flows.find((item) => item?.name === flow.name) })), ...flows.filter((flow) => !entry.flows.some((item) => item.name === flow?.name))] } } };
   for (const flow of flows) {
@@ -401,7 +441,7 @@ function readUpdated(storm, parts, job, reply) {
   if (!Array.isArray(reply.gaps)) problems.push('gaps must be a list, [] when nothing new is open');
   if (!flows.length && storm.notes.some((note) => note.biz === part.id) && !filled(reply.already)) problems.push('flows is empty: do what changes asks for, or say in already which flow and path does it');
   if (problems.length) return problems;
-  const kept = flows.map((flow) => { const before = entry.flows.find((item) => item.name === flow.name); return keptFlow(parts, part, { ...(before ?? { decisions: [] }), name: flow.name, starts: oneLine(flow.starts), ends: oneLine(flow.ends) }, flow); });
+  const kept = flows.map((flow) => { const before = entry.flows.find((item) => item.name === flow.name); return keptFlow(parts, part, { ...(before ?? { decisions: [] }), name: flow.name, starts: oneLine(flow.starts), ends: oneLine(flow.ends) }, flow); }).map((flow) => ({ ...flow, left_out: tidyLeftOut(flow) }));
   const still = (items) => items.filter((item) => !part.rules.includes(item.rule) || ruleLines(part).some((line) => same(line, item)));
   const next = [...entry.flows.map((flow) => kept.find((item) => item.name === flow.name) ?? { ...flow, paths: flow.paths.map((path) => ({ ...path, steps: path.steps.map((step) => ({ ...step, ...(step.rules ? { rules: still(step.rules) } : {}), ...(step.events ? { events: step.events.map((item) => ({ ...item, ...(item.rules ? { rules: still(item.rules) } : {}) })) } : {}) })) })), left_out: flow.left_out.filter((item) => ruleLines(part).some((line) => same(line, item))) }), ...kept.filter((flow) => !entry.flows.some((item) => item.name === flow.name))];
   const untouched = list(reply.untouched).filter((item) => filled(item?.rule) && filled(item?.why)), loose = unplacedLines(part, next).filter((line) => !untouched.some((item) => [line.ref, line.rule].includes(item.rule)));

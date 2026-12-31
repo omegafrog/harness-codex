@@ -95,26 +95,37 @@ You are the role on the card `role`. `picture` is the event storming of `activit
 {"job": "", "stance": "amend", "points": [{"flow": "", "where": "", "problem": "", "should": ""}]}
 ```
 
-## `amend`
+## `edits`
 
-The roles read `present`, one flow; `points` is what they object to. Do each point unless a rule or a decision speaks against it. Return only the paths that change, each whole in the form of `build`, under their present names; a new path gets a new name. Every other path stays as it is and is not returned. Within a changed path, leave alone every step no point speaks of, in its present words.
+A present flow is changed by what changes in it; everything you do not name stays as it is.
 
-- `removed`: names of paths that go away. `dropped`: each event that is gone or has other words now, in its former words, with the point that asks for it.
-- `answers`, one per point: `done` with what you changed, or `done: false` with the rule that speaks against it. A point that no rule speaks against but that takes a change of another flow too: `done: false`, and in `other` which flow has to change and how; it is then done with both in view.
-- `left_out` holds new entries only.
+- `edits`: steps of a present path. `from` is the `no` of the first step it speaks of, `remove` how many go from there on, `steps` what stands there instead, each whole in the form of `build`, without `no`. `remove` 0 puts them before that step; `from` one past the last adds at the end. Several edits all count by the numbers in `present`.
+- `paths`: a new path, whole, under a new name; or a present one, whole, when most of its steps change.
+- `removed`: names of paths that go away. `left_out`: new entries only.
 
 ```json
-{"job": "", "paths": [], "removed": [], "dropped": [{"event": "", "point": "P1"}], "left_out": [], "gaps": [], "answers": [{"point": "P1", "done": true, "answer": "", "other": ""}]}
+{"edits": [{"path": "", "from": 2, "remove": 1, "steps": []}], "paths": [], "removed": [], "left_out": []}
+```
+
+## `amend`
+
+The roles read `present`, one flow; `points` is what they object to. Do each point unless a rule or a decision speaks against it. Return only what changes, as `edits` says. A step no point speaks of stays as it is.
+
+- `dropped`: each event that is gone or has other words now, in its former words, with the point that asks for it.
+- `answers`, one per point: `done` with what you changed, or `done: false` with the rule that speaks against it. A point that no rule speaks against but that takes a change of another flow too: `done: false`, and in `other` which flow has to change and how; it is then done with both in view.
+
+```json
+{"job": "", "edits": [], "paths": [], "removed": [], "dropped": [{"event": "", "point": "P1"}], "left_out": [], "gaps": [], "answers": [{"point": "P1", "done": true, "answer": "", "other": ""}]}
 ```
 
 ## `update`
 
-The activity's rules changed (`changed`: each with its text `before` and `now`), or the user asked for `changes`. `present` holds its flows as they stand. Return in `flows` only those that change, each whole in the form of `build` with its `name`, `starts` and `ends`; a new flow is possible. What now happens differently has to show in the steps. `without_step` are lines no step has yet: give each its step, or name it in `untouched`. When the flows do already what `changes` asks for, return no flow and say in `already` which flow and path does it.
+The activity's rules changed (`changed`: each with its text `before` and `now`), or the user asked for `changes`. `present` holds its flows as they stand. Return in `flows` only those that change, by `name`, each with only what changes in it, as `edits` says, and `starts` or `ends` when they change. A new flow comes whole in the form of `build`, with `starts` and `ends`. What now happens differently has to show in the steps. `without_step` are lines no step has yet: give each its step, or name it in `untouched`. When the flows do already what `changes` asks for, return no flow and say in `already` which flow and path does it.
 
 `untouched`: changed rules after which nobody acts differently, with why. `gaps`: only what the changed rules themselves open.
 
 ```json
-{"job": "", "flows": [{"name": "", "starts": "", "ends": "", "paths": [], "left_out": []}], "untouched": [{"rule": "INV-01", "why": ""}], "already": "", "gaps": []}
+{"job": "", "flows": [{"name": "", "edits": [], "paths": [], "removed": [], "left_out": []}], "untouched": [{"rule": "INV-01", "why": ""}], "already": "", "gaps": []}
 ```
 
 ## `probe`

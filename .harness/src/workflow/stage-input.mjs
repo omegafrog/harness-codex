@@ -1,5 +1,5 @@
 import { newId } from './harness-ids.mjs';
-import { composeFeedbackChain } from './feedback-chain.mjs';
+import { briefFeedback, composeFeedbackChain } from './feedback-chain.mjs';
 import { RERUN_FEEDBACK, saidByUser } from './answer-text.mjs';
 import { carriedRefs, isCompleted } from './stage-answers.mjs';
 import { carriedRevisionFeedback } from './revision-carry.mjs';
@@ -1165,7 +1165,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     if (findings.length) input.context.handback_findings = { [requiredCommit]: findings };
   }
   // Unresolved reasons accumulate: earlier attempts' feedback and scope since the stage's last completed attempt reach this attempt too.
-  let inboundFeedback = feedback;
+  let inboundFeedback = feedback, earlierFeedback = null;
   let chainScope = reopenPlan?.reopen_scope || staleMark?.reopen_scope || null;
   if (feedback !== null && priorEntry) {
     const chained = await composeFeedbackChain({ root, entry: priorEntry, feedback, scope: chainScope, recorded: stageId === 'discover' });
@@ -1212,7 +1212,13 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     if (parts.length) input.context.design_rows = parts.join('\n\n');
   }
   // The persona binding the GUIDE would otherwise look up with one command; left out when it cannot be resolved.
-  if (input.skill === 'tactical-design' && eventStormingFirst({ root, planSetId: plan_set_id, stageId, context: input.context })) input.context.event_storming = true;
+  if (input.skill === 'tactical-design' && eventStormingFirst({ root, planSetId: plan_set_id, stageId, context: input.context })) {
+    input.context.event_storming = true;
+    if (feedback !== null && priorEntry) {
+      earlierFeedback = { path: join(stageExecutionPaths(root, execution_id).directory, 'feedback-earlier.md'), text: feedback };
+      feedback = await briefFeedback({ root, entry: priorEntry, inbound: inboundFeedback, full: feedback, path: earlierFeedback.path });
+    }
+  }
   else if (input.skill === 'tactical-design' && designByPart(root, plan_set_id)) input.context.design_by_part = true;
   if (PERSONA_STAGES.includes(input.skill) || input.context.event_storming) {
     try {
@@ -1341,6 +1347,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   await mkdir(paths.directory, { recursive: true });
   if (Array.isArray(answer)) await writeFile(paths.files.answers, JSON.stringify(answer, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
   if (interruptedAnswers) await copyFile(interruptedAnswers, paths.files.answers).catch((error) => { if (error.code !== 'ENOENT') throw error; });
+  if (earlierFeedback) await writeFile(earlierFeedback.path, earlierFeedback.text);
   if (feedback !== null) await writeFile(paths.files.feedback, JSON.stringify({ feedback, inbound: inboundFeedback, ...(input.context.reopen_scope ? { reopen_scope: input.context.reopen_scope } : {}) }, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
   const storedInput = storedStageInput(input);
   return { input: storedInput, path, session_directory: taskSession, execution_directory: paths.directory, ...(answer !== null ? { answer } : {}) };

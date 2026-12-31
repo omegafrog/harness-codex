@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { ROLE_IDS } from '../.harness/src/stakeholders/discussion.mjs';
 import { decidedGaps, eventStormingFirst } from '../.harness/src/stakeholders/event-storming-phase.mjs';
-import { activities, agreedOption, emptyStorm, joinSameGaps, recordStormAnswers, recordStormReply, requirementsGap, stormDocument, stormJobs, stormQuestions, stormReview, stormStep } from '../.harness/src/stakeholders/event-storming.mjs';
+import { activities, agreedOption, emptyStorm, joinSameGaps, recordStormAnswers, recordStormReply, requirementsGap, sameRefusal, stormDocument, stormJobs, stormQuestions, stormReview, stormStep } from '../.harness/src/stakeholders/event-storming.mjs';
 import { stormBoard } from '../.harness/src/stakeholders/storm-board.mjs';
+import { writeExecutionInput } from '../.harness/src/workflow/execution-input.mjs';
 import { questionContextProblems } from '../.harness/src/workflow/questions.mjs';
 import { evaluateTacticalDesignGate } from '../.harness/src/workflow/domain-model-gate.mjs';
 import { revisionBrief } from '../.harness/src/workflow/requirements-brief.mjs';
@@ -213,7 +214,7 @@ test('the roles read the whole once, and each flow is put right once', () => {
   const [first, ...rest] = job.input.present.paths[0].steps, other = { ...first, events: [first.events[0], { ...first.events[1], event: '자격이 없어 거절됨' }] }, both = [{ point: 'P1', done: true, answer: '넣었다' }, { point: 'P2', done: false, answer: 'INV-01이 막는다' }];
   assert.match(say({ paths: [{ name: '준비', each: '', steps: [other, ...rest] }], answers: both }), /These events are gone: "준비1이 거절됨"/, 'nothing goes away unnoticed');
   assert.match(say({ paths: [{ name: '준비', each: '', steps: [other, ...rest] }], dropped: [{ event: '준비1이 거절됨', point: 'P2' }], answers: both }), /These events are gone/, 'a point that was not done asks for nothing');
-  assert.match(say({ paths: [], answers: both }), /paths is empty/);
+  assert.match(say({ paths: [], answers: both }), /edits, paths and removed are empty/);
   assert.equal(say({ answers: [{ point: 'P1', done: true, answer: '넣었다' }, { point: 'P2', done: false, answer: 'INV-01이 막는다' }] }), '');
   assert.equal(stormStep(storm, parts), 'confirm', 'no second round');
   assert.match(JSON.stringify(stormQuestions(storm, parts, 'r', 'd')), /따르지 않은 지적 \(BIZ-01\) 보안 전문가: 권한 확인이 없음 [^"]*→ INV-01이 막는다/);
@@ -225,6 +226,35 @@ test('the roles read the whole once, and each flow is put right once', () => {
     assert.deepEqual(questionContextProblems(asked), [], `${count} objections`);
     assert.equal(/더 있습니다/.test(asked.context.settled_rules.at(-1)), count > 2);
   }
+});
+
+test('a flow is put right by the steps that change, and everything else stays', () => {
+  const parts = activities(spec()), storm = drive(emptyStorm(), parts, ['read'], NO_GAPS), point = { flow: '준비', where: '등록', problem: '권한 확인이 없음', should: '권한을 먼저 확인한다' };
+  drive(storm, parts, ['amend'], { read: (input) => (/BIZ-01/.test(input.job) && /TECH/.test(input.job) ? { stance: 'amend', points: [point] } : {}) });
+  const { job, say } = reader(storm, parts, 'amend'), [path] = job.input.present.paths, before = structuredClone(storm.activities['BIZ-01'].flows[0].paths[0].steps), answers = [{ point: 'P1', done: true, answer: '넣었다' }], check = command('권한을 확인한다', [['권한이 확인됨']]);
+  assert.deepEqual(path.steps.map((step) => step.no), path.steps.map((step, at) => at + 1));
+  const edit = (more) => ({ paths: [], answers, edits: [{ path: '준비', from: 1, remove: 0, steps: [check], ...more }] });
+  assert.match(say(edit({ path: '없음' })), /"없음" is no present path/);
+  assert.match(say(edit({ from: 9 })), /does not fit its \d steps/);
+  assert.match(say({ ...edit({ remove: 2 }), edits: [...edit({ remove: 2 }).edits, ...edit({ from: 2 }).edits] }), /does not fit/, 'edits over each other');
+  assert.match(say({ ...edit(), paths: [path] }), /stands in paths and in edits/);
+  assert.match(say(edit({ remove: 1 })), /These events are gone: "준비1이 끝남"/);
+  storm.gaps.push({ ...gapOf(1), id: 'Q-77', biz: 'BIZ-01', kind: 'design' });
+  storm.activities['BIZ-01'].flows[0].paths[0].steps.push({ hotspot: gapOf(1).case }); before.push({ hotspot: gapOf(1).case });
+  assert.equal(say(edit()), '', 'what stays for the design may stand in a step that nobody touches');
+  const after = storm.activities['BIZ-01'].flows[0].paths[0].steps;
+  assert.equal(after[0].command, '권한을 확인한다');
+  assert.deepEqual(after.slice(1), before, 'word for word');
+  assert.doesNotMatch(JSON.stringify(after), /"no":/);
+});
+
+test('what several roles read alike stands before what only one gets', () => {
+  const parts = activities(spec()), storm = drive(emptyStorm(), parts, ['find'], NO_GAPS), alike = (step, own) => {
+    const jobs = stormJobs(storm, parts, step, cards), [one, other] = jobs.filter((job) => /BIZ-01/.test(job.name)).map((job) => JSON.stringify(job.input));
+    assert.equal(one.split(own)[0], other.split(own)[0], step);
+    assert.deepEqual(jobs.slice(0, 2).map((job) => job.input.role), [jobs[0].input.role, jobs[0].input.role], 'one role goes first');
+  };
+  alike('find', '"job"'); drive(storm, parts, ['read'], NO_GAPS); alike('read', '"job"');
 });
 
 test('a hotspot found while building is asked, and the flow goes on once it is settled', () => {
@@ -375,4 +405,22 @@ test('two flows that lead into each other never end, and are sent back', () => {
   assert.match(say([longer]), /Never comes to an end/);
   assert.equal(say([longer, { ...present['제한'], paths: [{ name: '제한', each: '', steps: [command('확인한다', [['제한이 확인됨']])] }] }]), '');
   assert.equal(storm.notes.length, 0);
+});
+
+test('a job sent back twice for the same reason is not run a third time, in this execution', async () => {
+  assert.equal(sameRefusal(['nothing leads to the path "가"'], ['nothing leads to the path "나"']), true, 'the names a reply made up may differ');
+  assert.equal(sameRefusal(['a'], ['a', 'b']), false);
+  assert.equal(sameRefusal(undefined, ['a']), false);
+  const { root, put } = workspace(), bin = join(root, 'bin'), log = join(root, 'calls.log');
+  put('bin/package.json', '{"type":"module"}');
+  put('bin/codex', `#!${process.execPath}\nimport { appendFileSync } from 'node:fs';\nfor await (const chunk of process.stdin);\nappendFileSync(${JSON.stringify(log)}, 'x');\nfor (const event of [{ type: 'thread.started', thread_id: 't' }, { type: 'item.completed', item: { type: 'agent_message', text: '{"flows":[],"without_flow":[]}' } }]) console.log(JSON.stringify(event));\n`);
+  chmodSync(join(bin, 'codex'), 0o755);
+  await writeExecutionInput(root, { schema_version: 1, execution_id: 'e1', skill: 'tactical-design', scope: '준비', input_refs: [], context: { workspace: { persona_binding: { provider: 'codex', model: 'm', reasoning_effort: 'low' } } } }, 'p1');
+  const run = () => { const done = spawnSync(process.execPath, [script, 'run', '--execution-id', 'e1'], { cwd: root, encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } }); assert.equal(done.status, 0, done.stderr); return JSON.parse(done.stdout); };
+  for (let count = 0; count < 2; count += 1) {
+    const result = run();
+    assert.match(result.next, /do not run again, return failed/);
+    assert.equal(Object.keys(result.not_answered).length, 1);
+    assert.equal(readFileSync(log, 'utf8'), 'xx');
+  }
 });

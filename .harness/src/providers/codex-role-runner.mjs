@@ -29,10 +29,13 @@ export function readEvents(output) {
 }
 
 // `opens`: the prompt names documents that the role has to open itself.
-export async function runRole({ opens = false, ...job }) {
-  const found = opens ? null : await start(job, BARE);
+// `shared`: what other calls get too. It goes in as the instructions of the developer, a message of its own; one argument holds about 128 KB.
+const SHARED_BYTES = 100_000;
+export async function runRole({ opens = false, shared = null, ...rest }) {
+  const apart = shared && !opens && Buffer.byteLength(JSON.stringify(shared)) <= SHARED_BYTES, whole = { ...rest, prompt: shared ? `${shared}\n\n${rest.prompt}` : rest.prompt };
+  const found = opens ? null : apart ? await start(rest, [...BARE, '-c', `developer_instructions=${JSON.stringify(shared)}`]) : await start(whole, BARE);
   // Another version of Codex may not know one of the switches: it then stops before it starts a conversation.
-  return found && (found.agent_id || found.text !== null) ? found : start(job, []);
+  return found && (found.agent_id || found.text !== null) ? found : start(whole, []);
 }
 
 function start({ prompt, model, effort, cwd, timeoutMs, env = process.env }, bare) {

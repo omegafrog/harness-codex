@@ -294,11 +294,14 @@ function shortWhileWorking(kind, talk) {
     ...('last_reply' in talk ? { last_reply: said && shortReply(said), handled_as: handled && Object.fromEntries(['status', 'stage_id', 'reason'].filter((key) => handled[key] != null).map((key) => [key, clipped(handled[key])])) } : {}) };
 }
 
+// The reason an attempt was started for, without what the runner added from earlier attempts: it adds that again to the next one.
+const givenFeedback = (executionId) => { const stored = executionId ? readJson(join(io, 'runtime/executions', String(executionId), 'feedback.json')) : null; return stored?.inbound ?? stored?.feedback ?? null; };
+
 // A worker that only ended its turn hit no API error: the next worker reads its last message and why receive refused it,
 // not a usage-limit story that tells it nothing about the stage (to-ticket was relaunched 21 times with that text).
 function workerEndFeedback(entry, failure) {
   const executionDir = join(io, 'runtime/executions', String(entry?.execution_id || ''));
-  const original = readJson(join(executionDir, 'feedback.json'))?.feedback;
+  const original = givenFeedback(entry?.execution_id);
   if (!failure?.turn_ended) return workerFailureFeedback({ failure, original });
   const refused = readJson(join(executionDir, 'transcript-result-rejected.json'))?.why;
   return `${turnEndedFeedback(failure.last_message)}${refused ? ` receive refused its last submission: ${String(refused).replace(/\s+/g, ' ').slice(0, 600)}` : ''}`;
@@ -1545,7 +1548,7 @@ async function replyCancelledStage(asked, args) {
       }
     } else refusal = finishRefusalText(restored);
   }
-  const original = entry?.execution_id ? readJson(join(io, 'runtime/executions', entry.execution_id, 'feedback.json'))?.feedback : null;
+  const original = givenFeedback(entry?.execution_id);
   const feedback = `${typeof original === 'string' && original ? `${original}\n\n` : ''}${refusal ? `The previous execution's submitted result could not be recorded: ${refusal}\n\n` : ''}The previous execution was cancelled. The user asked to retry: ${saidByUser(declared.text)}`;
   return launch(asked.stage_id, ['--feedback', feedback]);
 }

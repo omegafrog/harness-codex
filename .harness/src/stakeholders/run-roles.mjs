@@ -15,6 +15,23 @@ const INLINE_CHARS = 120_000; // the listed documents go into the prompt up to t
 const ROLE_SECONDS = 240;
 const ROLES_AT_ONCE = 8; // each call is a process of its own
 
+const FINAL = 'Your final message is exactly one JSON object as the guide defines it, no fence and no prose.';
+const sentBackText = (sentBack) => (sentBack ? [`<sent_back>\nYour earlier message was sent back. Fix every problem and return the whole object again.\nProblems:\n${sentBack.problems.map((item) => `- ${item}`).join('\n')}\nYour earlier message:\n${sentBack.text ?? '(none)'}\n</sent_back>`] : []);
+
+// A task with a guide of its own names first, up to `job`, what other calls get as well. That part goes out as a message of its own: a provider
+// reuses whole messages it has seen, not the common beginning of two that differ.
+export async function roleMessages(inputPath, sentBack = null) {
+  const input = JSON.parse(await readFile(inputPath, 'utf8'));
+  const own = Object.keys(input).indexOf('job');
+  if (!ROLE_GUIDES.has(input.guide) || input.read?.length || own < 0) return { shared: null, prompt: await rolePrompt(inputPath, sentBack) };
+  const { guide, sections, ...task } = input, entries = Object.entries(task), at = entries.findIndex(([key]) => key === 'job'), part = (items) => JSON.stringify(Object.fromEntries(items));
+  return {
+    shared: [`You are one reader of a team. The guide is your only rule source. Everything you need is included here and in the next message: open nothing. ${FINAL}`,
+      `<guide>\n${ownSections(await readFile(new URL(`../../../${guide}`, import.meta.url), 'utf8'), sections ?? [])}\n</guide>`, `<input>\n${part(entries.slice(0, at))}\n</input>`].join('\n\n'),
+    prompt: [`The rest of your input:`, `<input>\n${part(entries.slice(at))}\n</input>`, ...sentBackText(sentBack)].join('\n\n'),
+  };
+}
+
 export async function rolePrompt(inputPath, sentBack = null) {
   const text = await readFile(inputPath, 'utf8');
   const input = JSON.parse(text);
@@ -22,12 +39,12 @@ export async function rolePrompt(inputPath, sentBack = null) {
   const documents = await Promise.all((Array.isArray(input.read) ? input.read : []).map(async ({ path, file, part }) => ({ path, file, part, body: await readFile(file, 'utf8').catch(() => null) })));
   const whole = documents.every((item) => item.body !== null) && documents.reduce((sum, item) => sum + item.body.length, 0) <= INLINE_CHARS;
   const { guide: own, sections, ...task } = input;
-  return [`You are one reader of a team. The guide is your only rule source.${documents.length && !whole ? '' : ' Everything you need is included here: open nothing.'} Your final message is exactly one JSON object as the guide defines it, no fence and no prose.`,
+  return [`You are one reader of a team. The guide is your only rule source.${documents.length && !whole ? '' : ' Everything you need is included here: open nothing.'} ${FINAL}`,
     `<guide>\n${ownSections(await readFile(guide, 'utf8'), [...(sections ?? personaSections(input)), ...(documents.length && !whole ? ['files'] : [])])}\n</guide>`,
     // What every role gets comes before what only this one gets, so that a provider can reuse the common beginning.
     ...(whole ? documents.map((item) => `<document path=${JSON.stringify(item.path)}${item.part ? ` part=${JSON.stringify(item.part)}` : ''}>\n${item.body.trim()}\n</document>`) : []),
     `<input>\n${JSON.stringify(whole ? { ...task, read: undefined } : task)}\n</input>`,
-    ...(sentBack ? [`<sent_back>\nYour earlier message was sent back. Fix every problem and return the whole object again.\nProblems:\n${sentBack.problems.map((item) => `- ${item}`).join('\n')}\nYour earlier message:\n${sentBack.text ?? '(none)'}\n</sent_back>`] : []),
+    ...sentBackText(sentBack),
   ].join('\n\n');
 }
 
@@ -43,9 +60,9 @@ export async function runRoles({ jobs, binding, directory, load = loadRoleRunner
   const one = async (job, index) => {
     const local = `role-${job.name}-${Date.now()}-${index}`;
     await line({ event: 'SubagentStart', agent_id: local });
-    const input = JSON.parse(await readFile(job.input, 'utf8')), prompt = await rolePrompt(job.input, job.sent_back);
+    const input = JSON.parse(await readFile(job.input, 'utf8')), { shared, prompt } = await roleMessages(job.input, job.sent_back);
     const opens = (input.read?.length > 0 && !prompt.includes('\n<document path=')) || (!input.guide && SEARCHING.includes(input.persona_id));
-    const result = await runner.runRole({ prompt, opens, model: binding.model, effort: binding.reasoning_effort, cwd, timeoutMs: seconds * 1000 });
+    const result = await runner.runRole({ prompt, shared, opens, model: binding.model, effort: binding.reasoning_effort, cwd, timeoutMs: seconds * 1000 });
     await line({ event: 'SubagentStop', agent_id: local, ...(result.agent_id ? { thread_id: result.agent_id } : {}), ...(result.usage ? { usage: result.usage } : {}), ...(result.error ? { error: result.error } : { result: result.text }) });
     return { ...job, agent_id: local, text: result.text, error: result.error, usage: result.usage };
   };

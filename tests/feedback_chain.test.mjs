@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { composeFeedbackChain } from '../.harness/src/workflow/feedback-chain.mjs';
+import { briefFeedback, composeFeedbackChain } from '../.harness/src/workflow/feedback-chain.mjs';
 import { reopenFeedback } from '../.harness/src/workflow/stage-reopen.mjs';
 import { RERUN_FEEDBACK } from '../.harness/src/workflow/answer-text.mjs';
 import { stageExecutionPaths } from '../.harness/src/workflow/session-output.mjs';
@@ -74,4 +74,14 @@ test('a plain rerun drops the gap Harness reopened the stage for but keeps what 
   const revision = await composeFeedbackChain({ root, entry, feedback: 'rename the screen', scope: null });
   assert.match(revision.feedback, /AS-15 lacks a field/);
   assert.deepEqual(revision.scope.ids, ['AS-15']);
+});
+
+test('event storming is told why it runs and what the user said, and only where the rest is', async () => {
+  store('t-1', { feedback: 'old', inbound: 'Upstream changed long ago' });
+  store('t-2', { feedback: 'old', inbound: 'The previous attempt failed. <user_words>\n룰북은 그대로 둔다\n</user_words>' });
+  const entry = { execution_id: 't-2', status: 'failed', attempts: [{ execution_id: 't-1', status: 'waiting', code: 'USER_DECISION_REQUIRED' }] };
+  const out = await briefFeedback({ root, entry, inbound: 'Go on.', full: 'Go on. and much more', path: '/x/feedback-earlier.md' });
+  assert.match(out, /^Go on\.\n\nThe user said before:[\s\S]*룰북은 그대로 둔다[\s\S]*\/x\/feedback-earlier\.md/);
+  assert.doesNotMatch(out, /Upstream changed|previous attempt failed/);
+  assert.equal(await briefFeedback({ root, entry: null, inbound: 'Go on.', full: 'Go on.', path: '/x' }), 'Go on.');
 });

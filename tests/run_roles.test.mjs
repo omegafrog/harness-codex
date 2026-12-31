@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
-import { roleEnvironment } from '../.harness/src/providers/codex-role-runner.mjs';
+import { roleEnvironment, runRole } from '../.harness/src/providers/codex-role-runner.mjs';
 import { loadRoleRunner } from '../.harness/src/providers/role-runner.mjs';
+import { roleMessages } from '../.harness/src/stakeholders/run-roles.mjs';
 import { writeExecutionInput } from '../.harness/src/workflow/execution-input.mjs';
 
 const run = promisify(execFile);
@@ -112,4 +113,25 @@ test('many jobs run a few at a time and come back in their order', async () => {
   const jobs = await Promise.all(Array.from({ length: 20 }, async (_, index) => { const input = join(directory, `j${index}.json`); await writeFile(input, JSON.stringify({ job: `j${index}` })); return { name: `j${index}`, input }; }));
   const done = await runRoles({ jobs, binding: { provider: 'x', model: 'm' }, directory, load });
   assert.deepEqual([done.map((job) => job.text), most], [jobs.map((job) => job.name), 8]);
+});
+
+test('what other calls get too goes out as a message of its own, and in the prompt when it is too long for that', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'role-messages-')), file = join(root, 'job.json'), bin = join(root, 'bin'), log = join(root, 'seen.json');
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const input = { guide: '.harness/internal-skills/event-storming/references/roles.md', task: 'read', sections: ['read', 'words'], picture: '그림', job: 'read-LENS-TECH-BIZ-01', role: '카드' };
+  await writeFile(file, JSON.stringify(input));
+  const first = await roleMessages(file), again = await roleMessages(file, { problems: ['빠짐'], text: '{}' });
+  assert.match(first.shared, /<guide>[\s\S]*"picture":"그림"/);
+  assert.doesNotMatch(first.shared, /LENS-TECH|카드/);
+  assert.match(first.prompt, /"job":"read-LENS-TECH-BIZ-01","role":"카드"/);
+  assert.equal(again.shared, first.shared);
+  assert.match(again.prompt, /<sent_back>[\s\S]*- 빠짐/);
+  await mkdir(bin);
+  await writeFile(join(bin, 'package.json'), '{"type":"module"}');
+  await writeFile(join(bin, 'codex'), `#!${process.execPath}\nimport { writeFileSync } from 'node:fs';\nlet text = ''; for await (const chunk of process.stdin) text += chunk;\nwriteFileSync(${JSON.stringify(log)}, JSON.stringify({ text, apart: process.argv.filter((arg) => arg.startsWith('developer_instructions=')) }));\nfor (const event of [{ type: 'thread.started', thread_id: 't' }, { type: 'item.completed', item: { type: 'agent_message', text: 'ok' } }]) console.log(JSON.stringify(event));\n`);
+  await chmod(join(bin, 'codex'), 0o755);
+  const sent = async (shared) => { assert.equal((await runRole({ shared, prompt: '내 것', model: 'm', effort: 'low', cwd: root, timeoutMs: 20000, env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` } })).text, 'ok'); return JSON.parse(await readFile(log, 'utf8')); };
+  assert.deepEqual(await sent('같이 "읽는" 것'), { text: '내 것', apart: [`developer_instructions=${JSON.stringify('같이 "읽는" 것')}`] });
+  const long = await sent('가'.repeat(40_000));
+  assert.deepEqual([long.apart.length, long.text.endsWith('가\n\n내 것')], [0, true]);
 });

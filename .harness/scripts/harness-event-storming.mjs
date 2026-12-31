@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { cliContext } from '../../.harness/src/workflow/cli-context.mjs';
 import { findExecutionInput } from '../../.harness/src/workflow/execution-input.mjs';
 import { ROLES, updateLedger, readLedger } from '../../.harness/src/stakeholders/discussion.mjs';
-import { EVENT_STORMING_DOCUMENT, STORM_VERSION, activities, emptyStorm, joinSameGaps, recordStormAnswers, recordStormReply, requirementsGap, stormDocument, stormJobs, stormReview, stormQuestions, stormStep } from '../../.harness/src/stakeholders/event-storming.mjs';
+import { EVENT_STORMING_DOCUMENT, STORM_VERSION, activities, emptyStorm, joinSameGaps, recordStormAnswers, recordStormReply, requirementsGap, sameRefusal, stormDocument, stormJobs, stormReview, stormQuestions, stormStep } from '../../.harness/src/stakeholders/event-storming.mjs';
 import { EVENT_STORMING_BOARD, stormBoard } from '../../.harness/src/stakeholders/storm-board.mjs';
 import { DESIGN_PARTS_GUIDE, startDesignParts } from '../../.harness/src/workflow/design-parts.mjs';
 import { QUESTIONS_FILE } from '../../.harness/src/stakeholders/issue-questions.mjs';
@@ -96,8 +96,17 @@ async function main() {
   if (!planned.jobs.length) return print(await outcome(await readLedger(path) ?? emptyStorm()));
   const binding = await findExecutionInput(root, execution).then(async (found) => JSON.parse(await readFile(join(root, found.path), 'utf8')).context.workspace.persona_binding ?? null).catch(() => null);
   const runner = binding && await loadRoleRunner(binding.provider);
+  // The same job sent back twice for the same reason is not helped by a third time.
+  const seenPath = join(directory, 'sent-back.json'), seen = JSON.parse(await readFile(seenPath, 'utf8').catch(() => '{}'));
+  const STUCK = 'the same jobs were sent back twice for the same reason: do not run again, return failed with these reasons';
+  const judge = (name, found) => {
+    if (found.length) seen[name] = { problems: found, stuck: sameRefusal(seen[name]?.problems, found) }; else delete seen[name];
+    return Boolean(seen[name]?.stuck);
+  };
   const problems = {};
   const record = (job, reply) => change(async (storm) => recordStormReply(storm, parts, job, reply));
+  const held = planned.jobs.filter((job) => seen[job.name]?.stuck);
+  if (held.length) return print({ step: planned.step, not_answered: Object.fromEntries(held.map((job) => [job.name, seen[job.name].problems])), next: STUCK });
   let owed = planned.jobs;
   if (runner) {
     for (let attempt = 1; owed.length && attempt <= 2; attempt += 1) {
@@ -106,10 +115,13 @@ async function main() {
       for (const job of done) {
         const found = job.error ? [job.error] : await record(job, job.text);
         delete problems[job.name];
-        if (found.length) { problems[job.name] = found; again.push({ name: job.name, input: job.input, ...(job.error ? {} : { sent_back: { problems: found, text: job.text } }) }); }
+        if (!found.length) judge(job.name, found);
+        if (found.length) { problems[job.name] = found; if (job.error || !judge(job.name, found)) again.push({ name: job.name, input: job.input, ...(job.error ? {} : { sent_back: { problems: found, text: job.text } }) }); }
       }
       owed = again;
     }
+    await writeFile(seenPath, JSON.stringify(seen));
+    if (Object.keys(problems).some((name) => seen[name]?.stuck)) return print({ step: planned.step, not_answered: problems, next: STUCK });
   } else {
     // The worker starts the roles with its own agent tool; what they answered is recorded when it runs this again.
     const lines = (await readFile(join(directory, 'subagents.jsonl'), 'utf8').catch(() => '')).split('\n').flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } });
