@@ -151,6 +151,7 @@ test('an operation that takes, gives and changes nothing is sent back', () => {
   assert.match(found([{ ...EXTEND, returns: 'void' }], [], [{ from: 'NEW', to: 'LENT', by: 'extend', when: '빌릴 때' }]), /Loan\.extend: a command it takes can end in 2 ways/);
   assert.equal(found([{ ...EXTEND, returns: 'void', rejects: [{ when: '연체', error: 'Overdue', by: ['days'] }] }]), '');
   assert.match(found([{ ...EXTEND, rejects: [{ when: '근거 부족', error: 'Held' }, { when: '근거 부족', error: 'Short', by: ['evidence'] }] }]), /rejects Held: `by` names[\s\S]*rejects Short: .*evidence is neither/);
+  assert.match(found([{ ...EXTEND, params: [{ name: 'overdue', type: 'Boolean' }], rejects: [{ when: '연체', error: 'Overdue', by: ['overdue'] }] }]), /rejects Overdue by overdue, which is only the word of the caller/);
   assert.match(found([EXTEND], [service('Overdue', {}), { ...service('Late', {}), why: 'Overdue만 두 모델의 사실을 안다' }]), /Overdue, Late: the same words for different ones/);
   const wide = { ...task, lines: [...task.lines, ...['3', '4'].map((n) => ({ ...task.lines[0], ref: `INV-01.${n}` }))] }, all = ['INV-01.1', 'INV-01.3', 'INV-01.4'];
   assert.match(modelProblems(wide, { models: LOANS({ ...LOAN, operations: [{ ...EXTEND, rules: all }, operation('a', { rules: all }), operation('b', { rules: all })] }), reactions: [] }).join('\n'), /Loan: extend, a, b all list INV-01\.1, INV-01\.3, INV-01\.4/);

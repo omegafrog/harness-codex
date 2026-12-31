@@ -189,6 +189,8 @@ function hollowProblems(task, models, others) {
       for (const item of list(operation?.rejects)) {
         const by = list(item?.by), strange = by.filter((name) => !held.has(name) && !params.some((param) => param?.name === name));
         if (!by.length || strange.length) problems.push(`${at} rejects ${item?.error}: \`by\` names the fields and params it is decided by${strange.length ? `; ${strange.join(', ')} is neither` : ''}. What nothing holds and nobody hands over cannot be checked`);
+        const told = by.filter((name) => params.some((param) => param?.name === name && param.type === 'Boolean') && !held.has(name));
+        if (told.length) problems.push(`${at} rejects ${item?.error} by ${told.join(', ')}, which is only the word of the caller: hold it as a field or state that an earlier operation sets, or take the object it can be read from`);
       }
     }
     const sets = new Map();

@@ -54,7 +54,8 @@ The input has your groups with their ids, and the flows with commands (`C`), eve
 
 - `kind`: `aggregate`; `entity`, `value` or `enum` (with `part_of`; a value or enum that belongs to no aggregate has `used_by`), `service` (with `why`), `outside` (a model of another context this activity asks; only what it asks).
 - A line stands in `rules` or in `judged`, never in both. A choice of an actor that a later step depends on is taken by an operation, since a model has to remember it.
-- `by` of `rejects` names the fields and params that decide it.
+- `by` of `rejects` names the fields and params that decide it; a Boolean handed over is only the word of the caller.
+- What a later step depends on (the matter is settled, something was shown first, a fact is confirmed) is held by an aggregate and set by its operation, not returned and handed over again. What must not change later is told apart by type from what may.
 - Every group goes to one model, and each of its lines to the operations of that model that need it. Every command is taken by an operation or listed in `actor_steps`. The events of a command belong to the operation that takes it; only when two operations share a command, `events` of each says which it makes.
 - A model in `models_of_other_activities` is the same model here: use its `name` and `kind` and give only what this activity adds.
 - `present_model` is what was kept before: change what the user asks for, and leave the rest. When the change is about what belongs together, correct `groups` first and send them again as in step 1.
