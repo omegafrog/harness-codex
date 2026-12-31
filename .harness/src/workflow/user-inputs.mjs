@@ -146,6 +146,13 @@ export async function userWording({ root, text, since }) {
   const near = said.map((value) => nearestPart(normalizeSpace(value).slice(0, COPY_LIMIT * 2), wanted)).filter((part) => part.errors <= allowed).sort((a, b) => a.errors - b.errors);
   return near[0]?.text ?? null;
 }
+// Everything the user wrote since the question, as they wrote it, whatever the orchestrator passed on; null when the conversation cannot be
+// read. A signature that another agent's tool puts below a message is not part of it.
+export async function userMessages({ root, since }) {
+  const said = [], { search } = await inspectUserReply({ root, text: '\u0000', since, allowPlainReply: true, collect: said });
+  if (search.outcome !== 'no_matching_message') return null;
+  return said.map((value) => value.replace(/\n+Message from another agent\nAgent: [\s\S]*$/, '').trim()).filter(Boolean).join('\n') || null;
+}
 // The part of `value` that differs least from `wanted` (edit distance, any start and end), widened to whole words.
 function nearestPart(value, wanted) {
   let row = Array.from({ length: value.length + 1 }, (_, at) => ({ errors: 0, start: at }));

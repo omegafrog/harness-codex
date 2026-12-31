@@ -425,6 +425,13 @@ test('the worker gets the whole message of the user, not the relay\'s shorter ve
   assert.equal(out.kind, 'spawn', JSON.stringify(out).slice(0, 600));
   assert.equal(JSON.parse(await readFile(join(workspace, '.io/runtime/executions', out.execution_id, 'answers.json'), 'utf8'))[0].answer, words);
 });
+test('a summary passed as the user\'s message is replaced by what the user wrote', async (t) => {
+  const { workspace, asked } = await oneQuestion(t, ['되돌리기는 언제까지 되나요?']), words = '지우는 방법을 찾아봐. 되돌리기는 하루';
+  await codexUserPrompt(workspace, `${words}\n\n\nMessage from another agent\nAgent: Claude\nSession: x`, { prefix: '' });
+  const texts = ['지우지 않는다', '되돌리기는 하루'], out = harness(workspace, ['reply', '--text', texts.join('. '), '--choices', JSON.stringify(asked.questions.map((question, index) => ({ question_id: question.question_id, text: texts[index] })))]);
+  assert.equal(out.kind, 'spawn', JSON.stringify(out).slice(0, 600));
+  assert.deepEqual(JSON.parse(await readFile(join(workspace, '.io/runtime/executions', out.execution_id, 'answers.json'), 'utf8')).map((item) => item.answer), [words, '되돌리기는 하루']);
+});
 test('words that belong to no question reach the worker with the answers', async (t) => {
   const { workspace, asked } = await oneQuestion(t, ['되돌리기는 언제까지 되나요?']), words = '일부만 지운다. 하루 안에 되돌린다. 그리고 앞의 기록은 틀렸으니 빼';
   await codexUserPrompt(workspace, words, { prefix: '' });

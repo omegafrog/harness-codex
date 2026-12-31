@@ -40,7 +40,7 @@ import { QUICK_FIX_STAGE, isQuickFixRequest, quickFixNeedsFullFlow, quickFixOutc
 import { continuationText, evaluateAttempt, mayContinueWorker, recordContinuation, producedNothing } from '../src/workflow/tactical-progress.mjs';
 import { TAKEOVER_NEEDS_USER_NEXT, clearCapped, readCapped, recordCapped, takeoverAllowed } from '../src/workflow/takeover-cap.mjs';
 import { completeLastTicket } from '../src/workflow/last-ticket-next.mjs';
-import { userSpokeSince, userWording } from '../src/workflow/user-inputs.mjs';
+import { userMessages, userSpokeSince, userWording } from '../src/workflow/user-inputs.mjs';
 import { orchestratorCapabilities } from '../src/workflow/orchestrator-capabilities.mjs';
 import { restoreWorktreeGuidance } from '../src/installer/worktree-runtime.mjs';
 
@@ -1539,7 +1539,9 @@ async function reviseFrontendDesign(rawArgs) {
 async function reply(rawArgs) {
   let asked = readJson(pendingPath);
   const words = rawArgs.findIndex((arg) => arg === '--text' || arg === '--revise-text') + 1;
-  const own = asked && words && typeof rawArgs[words] === 'string' ? await userWording({ root, text: rawArgs[words], since: askedAt(asked) }).catch(() => null) : null;
+  // An answer in the user's own words is taken from the conversation: a relay that wrote a summary into --text changed what was meant.
+  const free = asked?.questions?.length && rawArgs.includes('--text') && /"text"\s*:/.test(rawArgs[rawArgs.indexOf('--choices') + 1] ?? '');
+  const own = free ? await userMessages({ root, since: askedAt(asked) }).catch(() => null) : asked && words && typeof rawArgs[words] === 'string' ? await userWording({ root, text: rawArgs[words], since: askedAt(asked) }).catch(() => null) : null;
   if (own) rawArgs = rawArgs.with(words, own);
   // A revision of another stage is not an answer to a cancelled stage's retry question: it takes the path a revision with no ask takes.
   const cancelledAsk = asked?.code === 'STAGE_CANCELLED_RETRY' || (asked?.code === 'CANCELLED' && readState()?.stages?.[asked.stage_id]?.status === 'cancelled');
