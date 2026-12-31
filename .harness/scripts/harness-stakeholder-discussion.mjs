@@ -163,8 +163,14 @@ async function main() {
     const input = await json(flags.input), root = resolve(flags.root ?? process.cwd()), known = await readLedger(path);
     // Documents of other features the walk passes through: what they settle is not asked, and the roles read them too.
     const have = (known?.sources?.documents ?? []).map((item) => item.path).filter((item) => item.startsWith('docs/specs/')), more = (input.specs ?? []).filter((item) => !have.includes(item));
+    // The first questions of a run asked about things a document settles, because nobody had looked which documents there are.
+    if (!Array.isArray(input.specs) && !known?.interview_specs) {
+      const others = (await listBaseline(root)).specs.filter((item) => !have.includes(item.path));
+      if (others.length) throw new Error(`specs is required before the interview goes on: the documents that say how the moments of the walk work today, or [] when none does. Not read yet:\n${others.map((item) => `${item.path}: ${item.title}. ${item.about}`).join('\n')}`);
+    }
+    if (input.specs) await change((ledger) => ({ ledger: { ...ledger, interview_specs: input.specs }, output: null }));
     if (more.length) { const { sources } = await writeBaseline({ root, directory: dirname(path), specs: [...have, ...more], attachments: (known?.sources?.attachments ?? []).map((item) => item.path) }); await change((ledger) => ({ ledger: { ...ledger, sources }, output: null })); }
-    if (!input.moments && !input.items && !input.questions && !input.handled) { const now = await readLedger(path); return print({ read: now.sources?.documents ?? [], ...(now.interview ? { recorded: interviewLines(now) } : {}), next: 'read what the walk needs from these files, then `interview` with moments and questions' }); }
+    if (more.length || !input.moments && !input.items && !input.questions && !input.handled && !input.stopped) { const now = await readLedger(path); return print({ read: now.sources?.documents ?? [], ...(now.interview ? { recorded: interviewLines(now) } : {}), next: 'nothing else of this input was recorded. Read what the open moments need from these files, then run `interview` with moments and questions; a moment that a document settles is keep with that rule' }); }
     const inputs = await userWords(), sources = await userSources();
     const { questions, output } = await change((ledger) => { const { ledger: next, ...rest } = takeInterview(ledger, input, { executionId: flags['execution-id'], inputs, sources }); return { ledger: next, output: rest }; });
     await writeFile(join(execution(), QUESTIONS_FILE), `${JSON.stringify(questions, null, 1)}\n`);

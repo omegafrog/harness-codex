@@ -856,7 +856,7 @@ async function bindWorker(agentId) {
   const caller = await callerConversation(root);
   const port = await loadRecoveryPort(state?.orchestrator_provider);
   const retry = 'Run `node .harness/scripts/harness.mjs next` to inspect the active execution.';
-  let reason = null;
+  let reason = null, unborn = false;
   // The start hook may have bound this worker first, under its thread id. It still needs its assignment.
   const boundAs = entry?.native_agent_id && entry.native_agent_id !== agentId ? entry.native_agent_id : null;
   if (entry?.status !== 'running') reason = `The current stage is ${entry?.status || 'missing'}, not running.`;
@@ -864,8 +864,9 @@ async function bindWorker(agentId) {
   else if (!caller.sessionId) reason = 'The calling conversation could not be identified.';
   else if (caller.sessionId !== state.orchestrator_session_id) reason = 'The calling conversation does not own this execution.';
   else if (caller.provider !== state.orchestrator_provider) reason = `The calling provider ${caller.provider || 'unknown'} does not match the execution provider ${state.orchestrator_provider || 'unknown'}.`;
-  else if (!await port?.verifyClaimedWorker?.({ root, state, entry, agentId })) reason = `The worker ${agentId} is not verified as a direct child of this execution's conversation.`;
-  if (reason) return { kind: 'recover', code: 'WORKER_BIND_REFUSED', reason, next: retry };
+  else if (!await port?.verifyClaimedWorker?.({ root, state, entry, agentId })) { unborn = true; reason = `The worker ${agentId} is not verified as a direct child of this execution's conversation.`; }
+  // A relay that bound the name before it started the worker stopped here and told the user that nothing could go on.
+  if (reason) return { kind: 'recover', code: 'WORKER_BIND_REFUSED', reason, next: unborn ? 'When you did not start this worker yet, nothing is wrong: run `node .harness/scripts/harness.mjs next` now, start the worker it describes and bind the name you get back. Do not stop for the user.' : retry };
   const run = boundAs ? { ok: true, out: { receive_command: nativeReceiveCommand(entry.execution_id, boundAs) } } : native(['bind', '--execution-id', entry.execution_id, '--agent-id', agentId]);
   if (!run.ok) return { kind: 'recover', code: 'WORKER_BIND_FAILED', reason: run.error, next: retry };
   const assignmentPath = join(io, 'runtime/executions', entry.execution_id, 'assignment.md');

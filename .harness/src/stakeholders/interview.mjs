@@ -119,5 +119,5 @@ export function confirmInterview(ledger, input, { inputs = [], sources = null, r
   const base = { ...ledger, intent: { ...ledger.intent, answers: [...list(ledger.intent.answers), ...words] } };
   const done = confirmIntent(base, { ...input, changes, ideas: [...parts, ...list(input?.ideas)], ...(parts.length ? {} : { no_new_part: input?.no_new_part ?? 'the user changes no part' }) }, { inputs, sources, restart: true });
   const kept = list(done.intent.answers);
-  return { ...done, intent: { ...done.intent, answers: [...words.filter((item) => !kept.some((entry) => entry.input === item.input)), ...kept] }, ...(intentConfirmed(done) ? { interview: { ...talk, confirmed_by: input.source } } : {}) };
+  return { ...done, interview_specs: undefined, intent: { ...done.intent, answers: [...words.filter((item) => !kept.some((entry) => entry.input === item.input)), ...kept] }, ...(intentConfirmed(done) ? { interview: { ...talk, confirmed_by: input.source } } : {}) };
 }

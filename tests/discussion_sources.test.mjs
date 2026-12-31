@@ -19,7 +19,7 @@ function project(t) {
   const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: root, stdio: 'pipe' });
   git('init', '-q', '-b', 'main');
   put('CONTEXT.md', '# 용어\n'); put(SPEC, '# 검색\n\n지금은 추가 검색을 두 번 한다.\n\n- BR-HR-007: 추가 검색은 최대 2회다.\n');
-  put('docs/specs/search/architecture-spec.md', '# 설계\n'); put('docs/adr/1.md', '# 결정\n');
+  put('docs/specs/search/architecture-spec.md', '# 설계\n'); put('docs/adr/1.md', '# 결정\n'); put('docs/specs/play/product-spec.md', '# 진행\n\n장면을 말한다.\n');
   git('add', '.'); git('commit', '-qm', 'base'); git('checkout', '-qb', 'work');
   put(SPEC, '# 작업 중인 문서\n'); put('docs/specs/plan-a/requirements.md', '# 이번 작업의 요구사항\n'); put('material.md', MATERIAL);
   return { root, put, material: join(root, 'material.md') };
@@ -28,8 +28,8 @@ function project(t) {
 test('the roles get terms, boundaries and requirement documents of the base branch only', async (t) => {
   const { root, material } = project(t);
   const found = await listBaseline(root);
-  assert.deepEqual([found.branch, found.always, found.specs.map((item) => item.path)], ['main', ['CONTEXT.md'], [SPEC]]);
-  assert.match(found.specs[0].about, /두 번/);
+  assert.deepEqual([found.branch, found.always, found.specs.map((item) => item.path)], ['main', ['CONTEXT.md'], ['docs/specs/play/product-spec.md', SPEC]]);
+  assert.match(found.specs[1].about, /두 번/);
   const write = (specs) => writeBaseline({ root, directory: join(root, '.io'), specs, attachments: [material] });
   await assert.rejects(write(['docs/specs/search/architecture-spec.md']), /not a requirement document/);
   await assert.rejects(write(['docs/specs/plan-a/requirements.md']), /not a requirement document/);
@@ -57,6 +57,10 @@ test('an instruction instead of an answer can confirm the intent, an invented qu
   assert.throws(() => begin(`${material}:13`, []), /settled is empty for every idea/);
   assert.throws(() => begin(`${material}:13`, [{ rule: 'BR-HR-999', text: 'x' }]), /not in the chosen documents: BR-HR-999/);
   begin(`${material}:13`);
+  // Before the first question the documents of the other features are looked at, and what is chosen is read before anything is recorded.
+  const talk = (input) => run('interview', { moments: [], ...input }, '--execution-id', id);
+  assert.throws(() => talk({}), /specs is required before the interview goes on[\s\S]*docs\/specs\/play\//);
+  assert.throws(() => talk({ specs: [] }), /at least 3/);
   put(ledger, JSON.stringify({ ...JSON.parse(readFileSync(join(root, ledger), 'utf8')), interview: { moments: [], items: [], answers: [], asked: [], confirmed_by: 'run-8:1' } })); // the user was interviewed before
   const confirm = (source, extra = {}) => run('confirm', { source, changes: [], handled: [{ input: 'feedback', why: '목표에 있다' }], ...extra }, '--execution-id', id);
   assert.throws(() => confirm(`${id}:1`), /Here: run-9:feedback/);
