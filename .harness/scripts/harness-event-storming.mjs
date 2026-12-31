@@ -13,7 +13,7 @@ import { runRoles } from '../../.harness/src/stakeholders/run-roles.mjs';
 import { loadRoleRunner } from '../../.harness/src/providers/role-runner.mjs';
 
 const USAGE = `Usage: harness-event-storming.mjs <command> --execution-id <the execution id of your assignment>
-  run                         does the next step (find, timeline, order, merge, read, amend, probe, check or discuss) and names what follows
+  run                         does the next step (split, find, timeline, check, discuss, build, read, amend, update or probe) and names what follows
   answer --input <file.json>  records what the user answered: {"decisions":[{"gap","option"|"rule","source"}],"confirm":"<question id>","changes":[{"biz","text"}],"individually":true}
   write  --document <path>    writes the confirmed document
 `;
@@ -25,7 +25,7 @@ for (let i = 0; i < rest.length; i += 2) flags[rest[i].replace(/^--/, '')] = res
 const print = (value) => process.stdout.write(typeof value === 'string' ? value : `${JSON.stringify(value, null, 1)}\n`);
 
 const NEXT = {
-  find: 'run again: the roles still have to look for events', timeline: 'run again: the events still have to be put on one timeline', order: 'run again: the roles still have to correct the timeline', merge: 'run again: commands, actors and policies still have to be added', read: 'run again: the roles still have to read the whole and agree', amend: 'run again: what the roles object to still has to be put right', probe: 'run again: the roles still have to look at what the changed rules leave open', check: 'run again: the open points still have to be compared with the requirements', discuss: 'run again: the roles still have to discuss the open points',
+...Object.fromEntries(Object.entries({ split: 'the activities still have to be split into flows', find: 'the roles still have to look for events', timeline: 'the events still have to be put on the timeline', check: 'the open points still have to be compared with the requirements', discuss: 'the roles still have to discuss the open points', build: 'commands, actors and policies still have to be added', read: 'the roles still have to read the whole', amend: 'what the roles object to still has to be put right', update: 'changed activities still have to be brought up to date', probe: 'the roles still have to look at what the changed rules leave open' }).map(([step, why]) => [step, `run again: ${why}`])),
   ask: 'return action_required / USER_DECISION_REQUIRED with an empty `questions`; the runner puts in the questions written by this command',
   confirm: 'return action_required / USER_DECISION_REQUIRED with an empty `questions`; the runner puts in the question written by this command',
   return: 'return blocked / DEPENDENCY_INCOMPLETE with `owner_stage: requirements` and `gap` below, word for word, as `dependency_gap`',
@@ -40,7 +40,8 @@ async function main() {
   const directory = join(root, '.io/runtime/executions', execution), home = join(root, '.io/runtime/stakeholders', planSetId, 'event-storming');
   const path = join(home, 'storm.json'), shown = join(home, EVENT_STORMING_DOCUMENT);
   const text = await readFile(join(root, 'docs/specs', planSetId, 'requirements.md'), 'utf8');
-  const parts = activities(text);
+  const analysis = await readFile(join(root, 'docs/specs', planSetId, 'stakeholder-analysis.md'), 'utf8').catch(() => '');
+  const parts = activities(text, analysis);
   if (!parts) throw new Error('requirements.md has no activities with rule headings; event storming does not apply');
   const change = (work) => updateLedger(path, async (before) => { const storm = before?.version === STORM_VERSION ? before : emptyStorm(); return { ledger: storm, output: await work(storm) }; });
   // What follows from the state: the document to look at, and the questions the runner puts into the submission.
@@ -77,7 +78,7 @@ async function main() {
       const file = join(home, `${job.name}.json`);
       await mkdir(home, { recursive: true });
       await writeFile(file, `${JSON.stringify(job.input, null, 1)}\n`);
-      jobs.push({ name: job.name, covers: job.covers, input: file });
+      jobs.push({ name: job.name, input: file });
     }
     return { step, jobs };
   });
@@ -94,7 +95,7 @@ async function main() {
       for (const job of done) {
         const found = job.error ? [job.error] : await record(job, job.text);
         delete problems[job.name];
-        if (found.length) { problems[job.name] = found; again.push({ name: job.name, covers: job.covers, input: job.input, ...(job.error ? {} : { sent_back: { problems: found, text: job.text } }) }); }
+        if (found.length) { problems[job.name] = found; again.push({ name: job.name, input: job.input, ...(job.error ? {} : { sent_back: { problems: found, text: job.text } }) }); }
       }
       owed = again;
     }

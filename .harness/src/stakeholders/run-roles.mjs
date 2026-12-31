@@ -6,6 +6,11 @@ import { loadRoleRunner } from '../providers/role-runner.mjs';
 const GUIDE = new URL('../../internal-skills/stakeholder-persona/GUIDE.md', import.meta.url);
 // Another task of the same roles brings its own rules.
 const ROLE_GUIDES = new Set(['.harness/internal-skills/event-storming/references/roles.md']);
+// A guide has one section per task (## `task`); a role gets those of its own task. The rest of a call is paid for by every role.
+const ownSections = (guide, sections) => guide.replace(/^---\n[\s\S]*?\n---\n/, '').replace(/<!--[\s\S]*?-->\n*/g, '').split(/^(?=## )/m).filter((block) => { const name = block.match(/^## `([^`]+)`/)?.[1]; return !name || sections.includes(name); }).join('').trim();
+const personaSections = (input) => (input.mode === 'intent-check' ? ['intent-check'] : ['rules', input.round === 1 ? 'round-1' : 'positions']);
+// These two may look up an official page while they discuss, so their call keeps its tools.
+const SEARCHING = ['LENS-SECURITY', 'LENS-FINANCE'];
 const INLINE_CHARS = 120_000; // the listed documents go into the prompt up to this size, so a role answers without opening files
 const ROLE_SECONDS = 240;
 const ROLES_AT_ONCE = 8; // each call is a process of its own
@@ -16,10 +21,10 @@ export async function rolePrompt(inputPath, sentBack = null) {
   const guide = ROLE_GUIDES.has(input.guide) ? new URL(`../../../${input.guide}`, import.meta.url) : GUIDE;
   const documents = await Promise.all((Array.isArray(input.read) ? input.read : []).map(async ({ path, file }) => ({ path, file, body: await readFile(file, 'utf8').catch(() => null) })));
   const whole = documents.every((item) => item.body !== null) && documents.reduce((sum, item) => sum + item.body.length, 0) <= INLINE_CHARS;
-  return ['You are the stakeholder_persona, a fresh read-only participant that speaks as one role card about the request, or checks the outcome against the user\'s intent. The GUIDE below is your only rule source. Your entire final message is exactly one JSON object as the GUIDE defines, with no markdown fence or prose.',
-    `The input${documents.length && whole ? ' and every document its `read` lists are' : ' is'} included here in full: do not open them again.`,
-    `<guide>\n${(await readFile(guide, 'utf8')).trim()}\n</guide>`,
-    `<input>\n${text.trim()}\n</input>`,
+  const { guide: own, sections, ...task } = input;
+  return [`You are one reader of a team. The guide is your only rule source.${documents.length && !whole ? '' : ' Everything you need is included here: open nothing.'} Your final message is exactly one JSON object as the guide defines it, no fence and no prose.`,
+    `<guide>\n${ownSections(await readFile(guide, 'utf8'), [...(sections ?? personaSections(input)), ...(documents.length && !whole ? ['files'] : [])])}\n</guide>`,
+    `<input>\n${JSON.stringify(whole ? { ...task, read: undefined } : task)}\n</input>`,
     ...(whole ? documents.map((item) => `<document path=${JSON.stringify(item.path)}>\n${item.body.trim()}\n</document>`) : []),
     ...(sentBack ? [`<sent_back>\nYour earlier message was sent back. Fix every problem and return the whole object again.\nProblems:\n${sentBack.problems.map((item) => `- ${item}`).join('\n')}\nYour earlier message:\n${sentBack.text ?? '(none)'}\n</sent_back>`] : []),
   ].join('\n\n');
@@ -37,7 +42,9 @@ export async function runRoles({ jobs, binding, directory, load = loadRoleRunner
   const one = async (job, index) => {
     const local = `role-${job.name}-${Date.now()}-${index}`;
     await line({ event: 'SubagentStart', agent_id: local });
-    const result = await runner.runRole({ prompt: await rolePrompt(job.input, job.sent_back), model: binding.model, effort: binding.reasoning_effort, cwd, timeoutMs: seconds * 1000 });
+    const input = JSON.parse(await readFile(job.input, 'utf8')), prompt = await rolePrompt(job.input, job.sent_back);
+    const opens = (input.read?.length > 0 && !prompt.includes('\n<document path=')) || (!input.guide && SEARCHING.includes(input.persona_id));
+    const result = await runner.runRole({ prompt, opens, model: binding.model, effort: binding.reasoning_effort, cwd, timeoutMs: seconds * 1000 });
     await line({ event: 'SubagentStop', agent_id: local, ...(result.agent_id ? { thread_id: result.agent_id } : {}), ...(result.usage ? { usage: result.usage } : {}), ...(result.error ? { error: result.error } : { result: result.text }) });
     return { ...job, agent_id: local, text: result.text, error: result.error, usage: result.usage };
   };

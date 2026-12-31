@@ -16,7 +16,10 @@ export const decidedGaps = (root, planSetId) => { const storm = planSetId && rea
 
 export function eventStormingStep(root, planSetId) {
   let parts;
-  try { parts = activities(readFileSync(join(root, 'docs/specs', planSetId, 'requirements.md'), 'utf8')); } catch { return null; }
+  const read = (name) => readFileSync(join(root, 'docs/specs', planSetId, name), 'utf8');
+  let analysis = '';
+  try { analysis = read('stakeholder-analysis.md'); } catch { /* the requirements may come without one */ }
+  try { parts = activities(read('requirements.md'), analysis); } catch { return null; }
   if (!parts) return null;
   return stormStep(readStorm(root, planSetId) ?? emptyStorm(), parts);
 }
@@ -25,7 +28,7 @@ export function eventStormingFirst({ root, planSetId, stageId, context = {} }) {
   if (mergedStageId(stageId) !== 'tactical-design' || !planSetId || !existsSync(join(root, EVENT_STORMING_GUIDE))) return false;
   const designed = existsSync(join(root, 'docs/specs', planSetId, 'tactical-design.md'));
   // What the user says while the result still waits for the confirmation is about that result, not about the old design.
-  const storm = readStorm(root, planSetId), waiting = storm && (!storm.confirmed_by || outdatedMethod(storm)) && Object.keys(storm.activities).length > 0;
+  const storm = readStorm(root, planSetId), waiting = storm && (!storm.confirmed_by || outdatedMethod(storm)) && Object.keys({ ...storm.activities, ...storm.work }).length > 0;
   if (designed && !waiting && (context.user_revision || context.reopen?.reason === 'dependency_gap')) return false;
   const step = eventStormingStep(root, planSetId);
   return step !== null && step !== 'done';
