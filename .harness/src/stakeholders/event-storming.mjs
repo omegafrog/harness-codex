@@ -51,9 +51,11 @@ const known = (storm, activity) => (storm.activities[activity.id]?.method === ST
 export const outdatedMethod = (storm) => Object.values(storm?.activities ?? {}).some((entry) => entry.method !== STORM_METHOD);
 const same = (a, b) => a.rule === b.rule && a.line === b.line;
 const stepsOf = (flow) => flow.paths.flatMap((path) => path.steps);
+// A line stands at the event it decides, or at the command or policy itself.
+const linesIn = (step) => [...list(step.rules), ...list(step.events).flatMap((item) => list(item.rules))];
 const eventsOf = (flows) => flows.flatMap(stepsOf).flatMap((step) => list(step.events).map((item) => item.event));
 // The lines of `part` that neither a step nor the list of lines without a step holds.
-export const unplacedLines = (part, flows) => { const placed = flows.flatMap((flow) => [...stepsOf(flow).flatMap((step) => list(step.rules)), ...flow.left_out]); return ruleLines(part).filter((line) => !placed.some((item) => same(item, line))); };
+export const unplacedLines = (part, flows) => { const placed = flows.flatMap((flow) => [...stepsOf(flow).flatMap(linesIn), ...flow.left_out]); return ruleLines(part).filter((line) => !placed.some((item) => same(item, line))); };
 const current = (storm, part) => known(storm, part)?.digest === part.digest && !storm.notes.some((note) => note.biz === part.id);
 const work = (storm, part) => storm.work?.[part.id] ?? null;
 const flowless = (storm, part) => ruled(part).filter((rule) => !list(work(storm, part)?.flows).some((flow) => flow.rules.includes(rule)));
@@ -138,12 +140,12 @@ const ownText = (part, rules) => keyed(part).split(/^(?=#{4,6} )/m).filter((bloc
 // What each role looks at that the others miss.
 const LOOK = { 'LENS-DOMAIN': 'what the people using the service ask for, and what makes them act differently', 'LENS-TECH': 'failure, interruption, repetition, and two things at once', 'LENS-SECURITY': 'who may do and see what, and what is kept', 'LENS-FINANCE': 'what uses money or capacity, and what repeats it' };
 // Rules stand in the state in their words, and go to a reader by the key they have now.
-const shownFlow = (part, flow) => { const refs = (items) => [...new Set(list(items).flatMap((item) => (item.rule && !part.rules.includes(item.rule) ? [item.rule] : ruleLines(part).filter((line) => same(line, item)).map((line) => line.ref))))]; return { ...outline(flow), paths: flow.paths.map((path) => ({ ...path, steps: path.steps.map((step) => (step.rules ? { ...step, rules: refs(step.rules) } : step)) })), left_out: flow.left_out.flatMap((item) => refs([item]).map((line) => ({ line, why: item.why }))) }; };
+const shownFlow = (part, flow) => { const refs = (items) => [...new Set(list(items).flatMap((item) => (item.rule && !part.rules.includes(item.rule) ? [item.rule] : ruleLines(part).filter((line) => same(line, item)).map((line) => line.ref))))]; return { ...outline(flow), paths: flow.paths.map((path) => ({ ...path, steps: path.steps.map((step) => ({ ...step, ...(step.rules ? { rules: refs(step.rules) } : {}), ...(step.events ? { events: step.events.map((item) => ({ ...item, ...(item.rules ? { rules: refs(item.rules) } : {}) })) } : {}) })) })), left_out: flow.left_out.flatMap((item) => refs([item]).map((line) => ({ line, why: item.why }))) }; };
 
 // The same flow for someone who only reads it: every word of it, without the marks of a form to fill in.
 const walkText = (part, flow) => { const { name, starts, ends, paths, left_out } = shownFlow(part, flow), about = (step) => `${list(step.information).length ? ` {${step.information.join('; ')}}` : ''}${list(step.rules).length ? ` [${step.rules.join(', ')}]` : ''}`;
   const told = (step) => (step.run ? `run: ${step.run}` : step.hotspot ? `hotspot: ${step.hotspot}` : step.policy ? `policy: ${step.policy}` : `${step.actor}: ${step.command}`);
-  return [`## ${name}`, `${starts} ~ ${ends}`, ...paths.flatMap((path) => [`# ${path.name}${path.each ? ` (each: ${path.each})` : ''}`, ...path.steps.flatMap((step, at) => [`${at + 1}. ${told(step)}${about(step)}`, ...list(step.events).map((item) => `- ${item.event}${item.when ? ` (${item.when})` : ''}${item.next ? ` → ${item.next}` : ''}`)])]), ...left_out.map((item) => `left out: ${item.line}: ${item.why}`)].join('\n'); };
+  return [`## ${name}`, `${starts} ~ ${ends}`, ...paths.flatMap((path) => [`# ${path.name}${path.each ? ` (each: ${path.each})` : ''}`, ...path.steps.flatMap((step, at) => [`${at + 1}. ${told(step)}${about(step)}`, ...list(step.events).map((item) => `- ${item.event}${item.when ? ` (${item.when})` : ''}${list(item.rules).length ? ` [${item.rules.join(', ')}]` : ''}${item.next ? ` → ${item.next}` : ''}`)])]), ...left_out.map((item) => `left out: ${item.line}: ${item.why}`)].join('\n'); };
 
 // The sections of the guide a reader needs besides the one of its own task.
 const FORMS = { split: ['words'], find: ['words'], timeline: ['words', 'gaps'], build: ['words', 'gaps'], read: ['words'], amend: ['words', 'build', 'gaps'], update: ['words', 'build', 'gaps'], probe: ['words', 'gaps'] };
@@ -310,7 +312,7 @@ function flowProblems(storm, parts, part, name, reply, names) {
       if (kinds.length !== 1) { problems.push(`${here} must be one of command, policy, run or hotspot`); return; }
       const before = steps[at - 1];
       if (before?.command && list(before.events).length && list(before.events).every((item) => filled(item?.next))) problems.push(`${here} is never reached: every event of the step before leads elsewhere`);
-      problems.push(...known(here, step.rules));
+      problems.push(...known(here, linesIn(step)));
       if (step.run) { led.add(step.run); if (!reaches(step.run)) problems.push(`${here}: "${step.run}" is no path here, no flow of flows and none of other_flows`); }
       if (step.policy) {
         if (!list(step.rules).length) problems.push(`${here}: a policy is a reaction the business decided. Name the lines that say so, or leave it out`);
@@ -343,7 +345,7 @@ function flowProblems(storm, parts, part, name, reply, names) {
 function keptFlow(parts, part, flow, reply) {
   const words = (items) => { const refs = new Set(list(items)); return nameable(parts, part, flow).filter((line) => refs.has(line.ref) || refs.has(line.rule)).map(({ rule, title, line }) => ({ rule, title, line })); };
   const step = (item) => (item.run ? { run: item.run, ...(list(item.rules).length ? { rules: words(item.rules) } : {}) } : item.hotspot ? { hotspot: oneLine(item.hotspot) } : item.policy ? { policy: oneLine(item.policy), rules: words(item.rules) }
-    : { actor: oneLine(item.actor), command: oneLine(item.command), information: list(item.information).filter(filled).map(oneLine), rules: words(item.rules), events: item.events.map((event) => ({ event: oneLine(event.event), when: oneLine(event.when), next: oneLine(event.next) })) });
+    : { actor: oneLine(item.actor), command: oneLine(item.command), information: list(item.information).filter(filled).map(oneLine), rules: words(item.rules), events: item.events.map((event) => ({ event: oneLine(event.event), when: oneLine(event.when), next: oneLine(event.next), rules: words(event.rules) })) });
   return { ...flow, paths: reply.paths.map((path) => ({ name: path.name, each: oneLine(path.each), steps: path.steps.map(step) })), left_out: list(reply.left_out).flatMap((item) => words([item.line]).map((line) => ({ ...line, why: oneLine(item.why) }))) };
 }
 const missing = (part, flow, rules) => { const loose = unplacedLines(part, [flow]).filter((line) => !rules || rules.includes(line.rule)); return loose.length ? [`No step has ${loose.map((line) => `${line.ref} "${line.line}"`).join('; ')}: put each in the rules of the step it decides, or in left_out with why no step of this flow shows it`] : []; };
@@ -377,7 +379,7 @@ function readAmended(storm, parts, job, reply) {
   if (problems.length) return problems;
   const kept = keptFlow(parts, part, flow, whole), loose = missing(part, kept, flow.rules);
   if (loose.length) return loose;
-  const placed = stepsOf(kept).flatMap((step) => list(step.rules)), refused = [...list(flow.refused), ...points.filter((point) => !done(point)).map(({ id, by, problem, should }) => ({ by, problem, should, answer: oneLine(answers.get(id).answer) }))];
+  const placed = stepsOf(kept).flatMap(linesIn), refused = [...list(flow.refused), ...points.filter((point) => !done(point)).map(({ id, by, problem, should }) => ({ by, problem, should, answer: oneLine(answers.get(id).answer) }))];
   entry.flows[at] = { ...kept, left_out: kept.left_out.filter((item, index, all) => !placed.some((other) => same(other, item)) && all.findIndex((other) => same(other, item)) === index), amended: true, ...(refused.length ? { refused } : {}) };
   addGaps(storm, part.id, reply.gaps);
   storm.confirmed_by = null;
@@ -394,12 +396,13 @@ function readUpdated(storm, parts, job, reply) {
   if (!flows.length && storm.notes.some((note) => note.biz === part.id)) problems.push('flows is empty: do what changes asks for');
   if (problems.length) return problems;
   const kept = flows.map((flow) => { const before = entry.flows.find((item) => item.name === flow.name); return keptFlow(parts, part, { ...(before ?? { decisions: [] }), name: flow.name, starts: oneLine(flow.starts), ends: oneLine(flow.ends) }, flow); });
-  const next = [...entry.flows.map((flow) => kept.find((item) => item.name === flow.name) ?? { ...flow, paths: flow.paths.map((path) => ({ ...path, steps: path.steps.map((step) => (step.rules ? { ...step, rules: step.rules.filter((item) => !part.rules.includes(item.rule) || ruleLines(part).some((line) => same(line, item))) } : step)) })), left_out: flow.left_out.filter((item) => ruleLines(part).some((line) => same(line, item))) }), ...kept.filter((flow) => !entry.flows.some((item) => item.name === flow.name))];
+  const still = (items) => items.filter((item) => !part.rules.includes(item.rule) || ruleLines(part).some((line) => same(line, item)));
+  const next = [...entry.flows.map((flow) => kept.find((item) => item.name === flow.name) ?? { ...flow, paths: flow.paths.map((path) => ({ ...path, steps: path.steps.map((step) => ({ ...step, ...(step.rules ? { rules: still(step.rules) } : {}), ...(step.events ? { events: step.events.map((item) => ({ ...item, ...(item.rules ? { rules: still(item.rules) } : {}) })) } : {}) })) })), left_out: flow.left_out.filter((item) => ruleLines(part).some((line) => same(line, item))) }), ...kept.filter((flow) => !entry.flows.some((item) => item.name === flow.name))];
   const untouched = list(reply.untouched).filter((item) => filled(item?.rule) && filled(item?.why)), loose = unplacedLines(part, next).filter((line) => !untouched.some((item) => [line.ref, line.rule].includes(item.rule)));
-  const silent = changedOf(storm, part).filter((item) => item.now && !item.rule.startsWith('AC-') && !untouched.some((other) => other.rule.split('.')[0] === item.rule) && !kept.some((flow) => [...stepsOf(flow).flatMap((step) => list(step.rules)), ...flow.left_out].some((line) => line.rule === item.rule)));
+  const silent = changedOf(storm, part).filter((item) => item.now && !item.rule.startsWith('AC-') && !untouched.some((other) => other.rule.split('.')[0] === item.rule) && !kept.some((flow) => [...stepsOf(flow).flatMap(linesIn), ...flow.left_out].some((line) => line.rule === item.rule)));
   if (silent.length) return [`${silent.map((item) => item.rule).join(', ')} changed: return the flow it changes, or name it in untouched with why nobody acts differently`];
   if (loose.length) return [`No step has ${loose.map((line) => `${line.ref} "${line.line}"`).join('; ')}: return the flow it belongs to with it, or name it in untouched with why`];
-  const rulesOf = (flow) => ruled(part).filter((rule) => [...stepsOf(flow).flatMap((step) => list(step.rules)), ...flow.left_out].some((line) => line.rule === rule));
+  const rulesOf = (flow) => ruled(part).filter((rule) => [...stepsOf(flow).flatMap(linesIn), ...flow.left_out].some((line) => line.rule === rule));
   storm.activities[part.id] = { ...entry, name: part.name, digest: part.digest, flows: next.map((flow) => ({ ...flow, rules: rulesOf(flow) })), untouched: [...list(entry.untouched).filter((item) => !untouched.some((other) => other.rule === item.rule)), ...untouched.map((item) => ({ rule: item.rule.split('.')[0], why: oneLine(item.why) }))],
     ...(entry.positions ? {} : { read: ruleBlocks(part) }) }; // the roles still read the whole, so nothing has to be looked at apart
   storm.notes = storm.notes.filter((note) => note.biz !== part.id);
@@ -614,7 +617,7 @@ export function requirementsGap(storm) {
 
 // One flow from its start to its end, one line each: command, event, policy, next command. What happens after an event stands under it, so
 // that nobody has to look for the rest elsewhere; only a path several events lead to has a place of its own.
-function toldInOrder(flow, linkTo) {
+function toldInOrder(flow, linkTo, needs) {
   const named = new Map(flow.paths.map((path) => [path.name, path])), uses = new Map();
   for (const step of stepsOf(flow)) for (const next of [step.run, ...list(step.events).map((item) => item.next)]) if (named.has(next)) uses.set(next, (uses.get(next) ?? 0) + 1);
   const apart = flow.paths.filter((path, index) => index && uses.get(path.name) !== 1), inside = (name) => named.has(name) && !apart.includes(named.get(name));
@@ -622,14 +625,14 @@ function toldInOrder(flow, linkTo) {
   const tell = (path, end, trail) => {
     const items = [], under = (name, close) => (trail.includes(name) ? [] : tell(named.get(name), close, [...trail, name]).map((line) => `   ${line}`));
     for (const step of path.steps) {
-      if (step.policy) items.push([`**정책** ${step.policy}`]);
+      if (step.policy) items.push([`**정책** ${step.policy}`, ...needs(step)]);
       else if (step.hotspot) items.push([`**핫스팟** ${step.hotspot}`]);
-      else if (step.run) items.push(inside(step.run) ? [`**${step.run}**${each(named.get(step.run))}`, ...under(step.run, '이 부분 끝')] : [`→ ${place(step.run)} 거친 뒤 다음 번호`]);
+      else if (step.run) items.push(inside(step.run) ? [`**${step.run}**${each(named.get(step.run))}`, ...needs(step), ...under(step.run, '이 부분 끝')] : [`→ ${place(step.run)} 거친 뒤 다음 번호`, ...needs(step)]);
       else {
-        items.push([`**커맨드** ${step.actor}: ${step.command}`]);
+        items.push([`**커맨드** ${step.actor}: ${step.command}`, ...needs(step)]);
         const several = step.events.length > 1, last = step === path.steps.at(-1);
         const event = (item) => { const goes = !item.next ? (several && !last ? ' → 다음 번호' : last && several ? ` → ${end}` : '') : item.next === STOP ? ' → **모두 중단**' : ENDS.includes(item.next) ? ` → ${end}` : inside(item.next) ? '' : ` → ${place(item.next)}`;
-          return [`**이벤트** ${item.event}${item.when && several ? ` — ${item.when}` : ''}${goes}`, ...(inside(item.next) ? under(item.next, end) : [])]; };
+          return [`**이벤트** ${item.event}${item.when && several ? ` — ${item.when}` : ''}${goes}`, ...needs(item), ...(inside(item.next) ? under(item.next, end) : [])]; };
         items.push(several ? ['이 중 하나가 일어난다', ...step.events.flatMap((item) => { const [head, ...rest] = event(item); return [`   - ${head}`, ...rest.map((line) => `  ${line}`)]; })] : event(step.events[0]));
       }
     }
@@ -649,24 +652,23 @@ function inOrder(flows) {
 // The result as the later stages and the user read it: flows in the order things happen, nothing about how they were found.
 export function stormDocument(storm, parts) {
   const out = ['# 이벤트 스토밍', '', '승인된 요구사항에서 일어나는 일을 일어나는 순서대로 적은 결과다. 규칙의 원문은 `requirements.md`에 있다.', '',
-    '- 위에서 아래로 읽는다. **커맨드**가 **이벤트**를 일으키고, **정책**은 이벤트에 이어 다음 커맨드를 부른다.', '- 이벤트 아래로 들어간 번호는 그 이벤트가 일어났을 때만 이어진다.', '- "이 부분 끝"이면 바깥의 다음 번호로 간다.', '- "모두 중단"이면 이 흐름을 거치던 곳도 함께 멈춘다.', ''];
+    '- 위에서 아래로 읽는다. **커맨드**가 **이벤트**를 일으키고, **정책**은 이벤트에 이어 다음 커맨드를 부른다.', '- 이벤트 아래로 들어간 번호는 그 이벤트가 일어났을 때만 이어진다.', '- 바로 아래의 "규칙"은 그 커맨드, 이벤트, 정책에 필요한 규칙이다. 누르면 원문으로 간다.', '- "이 부분 끝"이면 바깥의 다음 번호로 간다.', '- "모두 중단"이면 이 흐름을 거치던 곳도 함께 멈춘다.', ''];
   const told = parts.map((part) => ({ part, flows: inOrder(known(storm, part)?.flows ?? Object.values(work(storm, part)?.built ?? {})) })).filter(({ flows }) => flows.length);
   const slug = (name) => name.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').trim().replace(/\s/g, '-'), seen = new Map(), anchors = new Map();
   for (const { part, flows } of told) for (const flow of flows) { const base = slug(flow.name), count = seen.get(base) ?? 0; seen.set(base, count + 1); anchors.set(`${part.id}: ${flow.name}`, count ? `${base}-${count}` : base); }
-  const about = (step) => [...(list(step.information).length ? [`  - 볼 정보: ${step.information.join(', ')}`] : []), ...[...new Set(list(step.rules).map((item) => item.rule))].map((rule) => { const own = step.rules.filter((item) => item.rule === rule); return `  - 규칙 ${rule} ${own[0].title}: ${own.map((item) => item.line).join(' / ')}`; })];
+  // Right under the command, event or policy that needs them, each with the way to its full text.
+  const needs = (item) => [...(list(item.information).length ? [`   - 볼 정보: ${item.information.join(', ')}`] : []), ...[...new Set(list(item.rules).map((line) => line.rule))].map((rule) => { const own = item.rules.filter((line) => line.rule === rule); return `   - 규칙 [${rule} ${own[0].title}](requirements.md#${slug(`${rule} ${own[0].title}`)}): ${own.map((line) => line.line).join(' / ')}`; })];
   for (const { part, flows } of told) {
     out.push(`## ${part.id} ${part.name}`, '');
     const linkTo = (name) => { const anchor = anchors.get(name) ?? anchors.get(`${part.id}: ${name}`); return anchor ? `[${name}](#${anchor})` : `"${name}"`; };
     for (const flow of flows) {
-      const noted = stepsOf(flow).filter((step) => about(step).length);
-      out.push(`### ${flow.name}`, '', `- 시작: ${flow.starts}`, `- 끝: ${flow.ends}`, '', ...toldInOrder(flow, linkTo));
-      if (noted.length) out.push('#### 단계별 볼 정보와 규칙', '', ...noted.flatMap((step) => [`- ${step.command ?? step.policy ?? `"${step.run}" 거치는 단계`}`, ...about(step)]), '');
+      out.push(`### ${flow.name}`, '', `- 시작: ${flow.starts}`, `- 끝: ${flow.ends}`, '', ...toldInOrder(flow, linkTo, needs), '');
     }
     // A rule may stand in one flow and be of no use to another: only what no step of the activity shows is listed.
-    const placed = flows.flatMap(stepsOf).flatMap((step) => list(step.rules)), loose = flows.flatMap((flow) => flow.left_out).filter((item, at, all) => !placed.some((other) => same(other, item)) && all.findIndex((other) => same(other, item)) === at);
+    const placed = flows.flatMap(stepsOf).flatMap(linesIn), loose = flows.flatMap((flow) => flow.left_out).filter((item, at, all) => !placed.some((other) => same(other, item)) && all.findIndex((other) => same(other, item)) === at);
     if (loose.length) out.push('### 단계에 붙지 않은 규칙', '', ...loose.map((item) => `- ${item.rule} ${item.title}: ${item.line} (${item.why})`), '');
   }
-  return `${out.join('\n').trimEnd()}\n`;
+  return `${out.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd()}\n`;
 }
 
 // How the result was reached: what is still open, what was taken as answered, what was not followed.

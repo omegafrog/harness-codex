@@ -74,11 +74,11 @@ Tell `flow` in steps: add to its `events` the commands, actors, policies, inform
 - A flow ends when its question is settled and never leads back to its own start. No step or outcome that only says "when it applies" or "not needed here": tell what this flow does, and leave the rest to the flow it belongs to.
 - No command for what follows by itself. What has to succeed together is one command. Results are complete before they are compared, and compared before anything is done with them.
 - A policy stands before the command it gives, only where the business decided the reaction, and names the lines that say so. A reaction that runs by itself whenever a condition is met is one; do not hide it in a command.
-- `rules`: the keys in brackets of `activity`, which holds the rules of this flow only, at the step whose outcome or duty the line decides. Every line of the rules named in `own_rules` gets its place. A line no step shows goes to `left_out` with why. Do not make an event, a command or a step for a line.
+- `rules`: the keys in brackets of `activity`, which holds the rules of this flow only, at what the line decides: `rules` of an event when it says when that event happens, what it means or what comes with it; `rules` of the step when it says who gives the command, what it needs or how it is done. Every line of the rules named in `own_rules` gets its place. A line no step shows goes to `left_out` with why. Do not make an event, a command or a step for a line.
 - `gaps`: only what you find open now and `decided` does not settle.
 
 ```json
-{"job": "", "paths": [{"name": "<name of the flow>", "each": "", "steps": [{"actor": "", "command": "", "information": [""], "rules": ["INV-01.1"], "events": [{"event": "", "when": "", "next": ""}, {"event": "", "when": "", "next": "중단"}]}, {"run": "<path or flow>", "rules": []}, {"policy": "~할 때마다 ~한다", "rules": ["INV-02.1"]}, {"actor": "", "command": "", "information": [], "rules": [], "events": [{"event": "", "when": "", "next": "끝"}]}]}], "left_out": [{"line": "INV-01.2", "why": ""}], "gaps": []}
+{"job": "", "paths": [{"name": "<name of the flow>", "each": "", "steps": [{"actor": "", "command": "", "information": [""], "rules": ["INV-01.1"], "events": [{"event": "", "when": "", "next": "", "rules": ["INV-01.3"]}, {"event": "", "when": "", "next": "중단", "rules": ["EX-01.1"]}]}, {"run": "<path or flow>", "rules": []}, {"policy": "~할 때마다 ~한다", "rules": ["INV-02.1"]}, {"actor": "", "command": "", "information": [], "rules": [], "events": [{"event": "", "when": "", "next": "끝"}]}]}], "left_out": [{"line": "INV-01.2", "why": ""}], "gaps": []}
 ```
 
 ## `read`

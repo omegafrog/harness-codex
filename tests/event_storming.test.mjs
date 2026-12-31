@@ -164,11 +164,12 @@ test('a flow is sent back when nobody could walk it or a line of a rule is lost'
   assert.doesNotMatch(say({ gaps: [{ ...gapOf(1), refs: ['INV-01.2'] }], paths: [] }), /refs must name/, 'the key of a line names its rule');
   assert.match(say({ gaps: [{ ...gapOf(1), options: [option('O1'), option('O2', { effect: '효과 O1' })] }] }), /share an effect/);
   assert.match(recordStormReply(storm, parts, job, 'no json').join(), /"job": "build-BIZ-01-1"/);
-  assert.equal(say({ paths: [{ ...path, steps: [{ ...first, rules: ['INV-01.1'] }, { run: '알림', rules: ['INV-01.1'] }] }, { name: '알림', each: '받는 사람마다', steps: [to(last, 'BIZ-02: 준비')] }], left_out: [{ line: 'INV-01.2', why: '모든 단계에 걸리는 금지' }] }), '');
+  assert.equal(say({ paths: [{ ...path, steps: [{ ...first, rules: ['INV-01.1'], events: [first.events[0], { ...first.events[1], rules: ['INV-01.1'] }] }, { run: '알림', rules: ['INV-01.1'] }] }, { name: '알림', each: '받는 사람마다', steps: [to(last, 'BIZ-02: 준비')] }], left_out: [{ line: 'INV-01.2', why: '모든 단계에 걸리는 금지' }] }), '');
   drive(storm, parts, ['read'], NO_GAPS);
   const text = stormDocument(storm, parts);
-  assert.match(text, /1\. \*\*커맨드\*\* 플레이어: 등록한다\n2\. 이 중 하나가 일어난다\n {3}- \*\*이벤트\*\* 준비1이 끝남 — 자격이 있음 → 다음 번호\n {3}- \*\*이벤트\*\* 준비1이 거절됨 — 자격이 없음 → \*\*모두 중단\*\*\n3\. \*\*알림\*\* \(반복: 받는 사람마다\)\n {3}1\. \*\*커맨드\*\* 알림 발송기: 알린다\n {3}2\. \*\*이벤트\*\* 알림이 전달됨 → \[BIZ-02: 준비\]\(#준비-1\)/, 'told in the order things happen');
-  assert.match(text, /#### 단계별 볼 정보와 규칙\n\n- 등록한다\n {2}- 볼 정보: 등록 자격\n {2}- 규칙 INV-01 준비 시작: 등록하면 준비\n- "알림" 거치는 단계\n {2}- 규칙 INV-01 준비 시작: 등록하면 준비/, 'going through another path may have rules of its own');
+  assert.match(text, /1\. \*\*커맨드\*\* 플레이어: 등록한다\n {3}- 볼 정보: 등록 자격\n {3}- 규칙 \[INV-01 준비 시작\]\(requirements\.md#inv-01-준비-시작\): 등록하면 준비\n2\. 이 중 하나가 일어난다\n {3}- \*\*이벤트\*\* 준비1이 끝남 — 자격이 있음 → 다음 번호\n {3}- \*\*이벤트\*\* 준비1이 거절됨 — 자격이 없음 → \*\*모두 중단\*\*\n {5}- 규칙 \[INV-01 준비 시작\]\(requirements\.md#inv-01-준비-시작\): 등록하면 준비\n3\. \*\*알림\*\* \(반복: 받는 사람마다\)\n/, 'in the order things happen, each with the rules it needs right below');
+  assert.match(text, /1\. \*\*커맨드\*\* 알림 발송기: 알린다\n[\s\S]*2\. \*\*이벤트\*\* 알림이 전달됨 → \[BIZ-02: 준비\]\(#준비-1\)/);
+  assert.match(text, /3\. \*\*알림\*\* \(반복: 받는 사람마다\)\n {3}- 규칙 \[INV-01 준비 시작\]/, 'going through another path may have rules of its own');
   assert.match(text, /### 단계에 붙지 않은 규칙\n\n- INV-01 준비 시작: 미공개 정보 공개 금지 \(모든 단계에 걸리는 금지\)/);
 });
 
