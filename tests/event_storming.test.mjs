@@ -27,7 +27,7 @@ const answer = ({ input }, pick = {}) => {
   if (input.task === 'timeline') return say({ events: input.flows.map((flow, at) => ({ key: `T${at + 1}`, flow: flow.name, event: `준비${n}이 끝남`, by: '플레이어', after: [], when: '', refs: [`INV-0${n}`] })), gaps: [gapOf(n)] });
   if (input.task === 'build') return say({ paths: paths(n, input.own_rules), left_out: [], gaps: [] });
   if (input.task === 'read') return say({ stance: 'agree', points: [] });
-  if (input.task === 'amend') return say({ ...input.present, gaps: [], answers: input.points.map((item) => ({ point: item.id, done: true, answer: '고쳤다' })) });
+  if (input.task === 'amend') return say({ paths: input.present.paths, gaps: [], answers: input.points.map((item) => ({ point: item.id, done: true, answer: '고쳤다' })) });
   if (input.task === 'update') { const [first] = input.present, [path] = structuredClone(first.paths); path.steps[0].rules.push(...input.without_step); return say({ flows: [{ ...first, paths: [path] }], untouched: [], gaps: [] }); }
   if (input.task === 'probe') return say({ gaps: [] });
   if (input.task === 'check') return JSON.stringify({ job: input.job, checked: input.gaps.map((gap) => pick.checked?.(gap) ?? { gap: gap.id, verdict: 'open', nearest: { rule: `INV-${gap.biz.slice(4)}`, quote: '등록하면 준비' }, both: ['남음', '사라짐'], against: [] }) });
@@ -48,12 +48,13 @@ test('activities are split as the stakeholders decided them, and what the rules 
   const analysis = '# 토의\n\n### ISS-07 실패 진단\n\n**결정**: O3 먼저 직접 전달한다.\n\n- 물은 것: 어떻게 진단할까요?\n- 의견: 합의\n';
   const parts = activities(spec(), analysis), storm = emptyStorm();
   assert.deepEqual(parts.map(({ id, name, rules }) => [id, name, rules]), [['BIZ-01', '업무 1', ['INV-01', 'AC-01']], ['BIZ-02', '업무 2', ['INV-02', 'AC-02']]]);
-  const split = reader(storm, parts, stormStep(storm, parts)), flow = { biz: 'BIZ-01', name: '진단', starts: '실패함', ends: '원인이 정해짐', decisions: ['ISS-07'], rules: ['INV-01'] };
+  const split = reader(storm, parts, stormStep(storm, parts)), flow = { biz: 'BIZ-01', name: '진단', starts: '실패함', ends: '원인이 정해짐', decisions: ['ISS-07'], rules: ['INV-01'], meets: ['INV-02', 'INV-01', 'INV-99'] };
   assert.deepEqual(split.job.input.decisions, [{ id: 'ISS-07', title: '실패 진단', decision: 'O3 먼저 직접 전달한다.', asked: '어떻게 진단할까요?' }]);
   assert.match(split.say({ flows: [{ ...flow, rules: [] }], without_flow: [] }), /BIZ-01: no flow has INV-01[\s\S]*BIZ-02 needs flows/);
   assert.match(split.say({ without_flow: [] }), /ISS-07: name the decision/);
   drive(storm, parts, ['find'], { split: () => ({ flows: [flow, { ...flow, biz: 'BIZ-02', name: '준비', decisions: [], rules: ['INV-02'] }], without_flow: [] }) });
   const find = stormJobs(storm, parts, 'find', cards);
+  assert.deepEqual(storm.work['BIZ-01'].flows[0].meets, ['INV-02'], 'only rules of other activities');
   assert.equal(find.length, 8);
   assert.deepEqual([find[0].input.flows[0].name, find[0].input.decisions[0].id, find[0].input.other_flows], ['진단', 'ISS-07', ['BIZ-02: 준비']]);
   assert.ok(find.every((job) => !JSON.stringify(job.input).includes('found')), 'no role sees another role');
@@ -141,12 +142,15 @@ test('decisions go to requirements first; then the work goes on, and a finished 
 
 test('a flow is sent back when nobody could walk it or a line of a rule is lost', () => {
   const parts = activities(spec('\n1. 미공개 정보 공개 금지')), storm = drive(emptyStorm(), parts, ['build'], NO_GAPS), { job, say } = reader(storm, parts, 'build'), [path] = paths(1, ['INV-01']), [first, policy, last] = path.steps;
-  assert.match(job.input.activity.text, /- \[INV-01\.1\] 등록하면 준비\n1\. \[INV-01\.2\] 미공개 정보 공개 금지[\s\S]*- 결과: 완료/);
+  assert.match(job.input.activity.text, /- \[INV-01\.1\] 등록하면 준비\n1\. \[INV-01\.2\] 미공개 정보 공개 금지/);
   const steps = (...items) => say({ paths: [{ ...path, steps: items }] }), to = (step, next) => ({ ...step, events: step.events.map((item) => ({ ...item, next })) });
   assert.match(steps({ ...first, rules: ['INV-01.1'] }, last), /No step has INV-01\.2 "미공개 정보 공개 금지"/);
   assert.match(steps({ ...first, rules: ['INV-09'] }), /INV-09 is no key of a rule line/);
+  storm.work['BIZ-01'].flows[0].meets = ['INV-02'];
+  assert.doesNotMatch(steps({ ...first, rules: ['INV-01.1', 'INV-02.1'] }, last), /INV-02/, 'a rule of another activity the flow meets may be named');
   assert.match(steps(to(first, '끝'), last), /준비 2 is never reached/);
   assert.match(steps(to(first, '없는 흐름')), /"없는 흐름" is no path here/);
+  assert.match(steps(to(first, '준비')), /leads back to the start of its own flow/);
   assert.match(steps(first, last, first), /gives the same command as 준비 1/);
   assert.match(steps({ ...first, events: first.events.map((item) => ({ ...item, when: '' })) }), /say in when/);
   assert.match(steps(first, { ...policy, rules: [] }, last), /a policy is a reaction the business decided/);
@@ -154,6 +158,7 @@ test('a flow is sent back when nobody could walk it or a line of a rule is lost'
   assert.match(steps(first, { hotspot: '모르는 점' }), /a hotspot is the case of a gap/);
   assert.match(say({ paths: [path, { name: '외딴 경로', steps: [last] }] }), /nothing leads to the path "외딴 경로"/);
   assert.match(say({ paths: [{ ...path, name: '다른 이름' }] }), /must be named "준비"/);
+  assert.doesNotMatch(say({ gaps: [{ ...gapOf(1), refs: ['INV-01.2'] }], paths: [] }), /refs must name/, 'the key of a line names its rule');
   assert.match(say({ gaps: [{ ...gapOf(1), options: [option('O1'), option('O2', { effect: '효과 O1' })] }] }), /share an effect/);
   assert.match(recordStormReply(storm, parts, job, 'no json').join(), /"job": "build-BIZ-01-1"/);
   assert.equal(say({ paths: [{ ...path, steps: [{ ...first, rules: ['INV-01.1'] }, { run: '알림' }] }, { name: '알림', each: '받는 사람마다', steps: [to(last, 'BIZ-02: 준비')] }], left_out: [{ line: 'INV-01.2', why: '모든 단계에 걸리는 금지' }] }), '');
@@ -173,6 +178,10 @@ test('the roles read the whole once, and each flow is put right once', () => {
   const jobs = stormJobs(storm, parts, 'amend', cards), { job, say } = reader(storm, parts, 'amend');
   assert.deepEqual([jobs.map((item) => item.name), job.input.points.map((item) => [item.id, item.by])], [['amend-BIZ-01-1'], [['P1', '리드 개발자'], ['P2', '보안 전문가']]]);
   assert.match(say({ answers: [] }), /answers misses P1/);
+  const [first, ...rest] = job.input.present.paths[0].steps, other = { ...first, events: [first.events[0], { ...first.events[1], event: '자격이 없어 거절됨' }] }, both = [{ point: 'P1', done: true, answer: '넣었다' }, { point: 'P2', done: false, answer: 'INV-01이 막는다' }];
+  assert.match(say({ paths: [{ name: '준비', each: '', steps: [other, ...rest] }], answers: both }), /These events are gone: "준비1이 거절됨"/, 'nothing goes away unnoticed');
+  assert.match(say({ paths: [{ name: '준비', each: '', steps: [other, ...rest] }], dropped: [{ event: '준비1이 거절됨', point: 'P2' }], answers: both }), /These events are gone/, 'a point that was not done asks for nothing');
+  assert.match(say({ paths: [], answers: both }), /paths is empty/);
   assert.equal(say({ answers: [{ point: 'P1', done: true, answer: '넣었다' }, { point: 'P2', done: false, answer: 'INV-01이 막는다' }] }), '');
   assert.equal(stormStep(storm, parts), 'confirm', 'no second round');
   assert.match(JSON.stringify(stormQuestions(storm, parts, 'r', 'd')), /따르지 않은 지적 \(BIZ-01\) 보안 전문가: 권한 확인이 없음 [^"]*→ INV-01이 막는다/);

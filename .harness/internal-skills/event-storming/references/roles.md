@@ -12,21 +12,22 @@ You get one JSON input and do its `task`. Use only what the input holds: open no
 - Hotspot: a point the rules leave open. It is asked, never bridged with something that sounds plausible.
 - Flow: a stretch of the business with one start and one end that somebody in the business would tell in one go.
 
-`decisions` is what the stakeholders decided and the user confirmed: it gives the story and its order. The rules (`INV`, `EX`, `AC`) of `activity` say what holds; they decide when the two differ. `decided` is settled by the user: raise none of it again. Invent no requirement, number, product or code name.
+`decisions` is what the stakeholders decided and the user confirmed: it gives the story and its order. `meets` are rules of other activities that something here sets off. The rules (`INV`, `EX`, `AC`) of `activity` say what holds; they decide when the two differ. `decided` is settled by the user: raise none of it again. Invent no requirement, number, product or code name.
 
 ## `split`
 
 Split each activity of `activities` into flows. Nothing of the events yet: only where each flow starts, where it ends and what belongs to it.
 
-- Follow `decisions` first: each that tells of something done step by step (a diagnosis, a kind of trial, a watch over a limit) is a flow, with its own start and end. One that only says how something is judged belongs to the flow that judges.
+- Follow `decisions` first: each that tells of something done step by step (a diagnosis, a kind of trial, a watch over a limit) is a flow, with its own start and end. Two kinds of trial are two flows. What they all go through alike (request, run, compare, keep) is one flow of its own, and only that flow lists its rules: a kind lists the rules that hold for it alone, says what is tried and compared, and runs the common flow. One that only says how something is judged belongs to the flow that judges.
 - A stretch several flows need (run and compare a trial, judge one answer) is a flow of its own, told once.
-- `starts` and `ends` are happenings, not rules. The end of a flow is where its question is settled, not where its first step is done. As few flows as tell the business: usually 2 to 6 per activity; do not cut one flow by outcome or refusal.
+- `starts` and `ends` are happenings, not rules. The end of a flow is where its question is settled, not where its first step is done. Usually 3 to 8 per activity; do not cut one flow by outcome or refusal.
 - Every rule of the activity goes to the flow whose outcome it decides, to more than one only when it decides something different in each.
+- `meets`: rules of other activities (`activities`, `other_activities`) that something in this flow sets off or that forbid a step of it, such as a change that takes back an approval the flow needs. `[]` when there is none.
 - `without_flow`: decisions no activity here speaks of, with why.
 - An activity with `present` has its flows already: keep them by their names, and give the rules of `without_flow` in the input a place in them, or in a new flow.
 
 ```json
-{"job": "split", "flows": [{"biz": "BIZ-01", "name": "", "starts": "", "ends": "", "decisions": ["ISS-01"], "rules": ["INV-01", "EX-01"]}], "without_flow": [{"id": "ISS-02", "why": ""}]}
+{"job": "split", "flows": [{"biz": "BIZ-01", "name": "", "starts": "", "ends": "", "decisions": ["ISS-01"], "rules": ["INV-01", "EX-01"], "meets": ["INV-20"]}], "without_flow": [{"id": "ISS-02", "why": ""}]}
 ```
 
 ## `find`
@@ -63,12 +64,15 @@ The form of an open point, wherever one is raised. `kind`: `missing` (no rule), 
 Tell `flow` in steps: add to its `events` the commands, actors, policies, information and rules. Correct their order where it is not possible.
 
 - `paths`: the first has the name of the flow and runs from its start to its end. A branch that takes steps of its own, and a stretch that is repeated (`each`: "질문마다"), is a further path. Tell each stretch once.
+- What one of `flows` tells by its start and end is not told again here: `run` it, and tell only what is special to this flow.
 - A step is one of four: a command, a policy, `run` (another path or flow is gone through here, then the next step), or `hotspot` (the `case` of a gap that is still open).
 - A command is given once, by one named actor, with EVERY event it can lead to in `events`: `when` says under which condition this one happens, `next` where it leads: empty for the next step, `끝` when the path ends there, else the name of a path, of one of `flows`, or of one of `other_flows` in its full words. Never give the command again to tell another outcome of it.
 - A path that ends in what another flow starts with hands over with `next`; it does not do the first step of that flow itself. Something found out (a diagnosis, a comparison) leads on to what is done with it.
+- Something that happens from outside while the flow runs is no outcome of its commands: it starts a further path with the policy that reacts to it, told once. The path goes on through what `meets` asks for, in the order it is possible: what the change took back (an approval) is won again before anything that needs it is done again. A line of `meets` may be named in `rules` like one of the activity.
+- A flow ends when its question is settled and never leads back to its own start. No step or outcome that only says "when it applies" or "not needed here": tell what this flow does, and leave the rest to the flow it belongs to.
 - No command for what follows by itself. What has to succeed together is one command. Results are complete before they are compared, and compared before anything is done with them.
 - A policy stands before the command it gives, only where the business decided the reaction, and names the lines that say so. A reaction that runs by itself whenever a condition is met is one; do not hide it in a command.
-- `rules`: the keys in brackets of `activity`, at the step whose outcome or duty the line decides. Every line of the rules named in `own_rules` gets its place. A line no step shows goes to `left_out` with why. Do not make an event, a command or a step for a line.
+- `rules`: the keys in brackets of `activity`, which holds the rules of this flow only, at the step whose outcome or duty the line decides. Every line of the rules named in `own_rules` gets its place. A line no step shows goes to `left_out` with why. Do not make an event, a command or a step for a line.
 - `gaps`: only what you find open now and `decided` does not settle.
 
 ```json
@@ -77,7 +81,7 @@ Tell `flow` in steps: add to its `events` the commands, actors, policies, inform
 
 ## `read`
 
-You are the role on the card `role`. `picture` is the event storming of `activity`, flow by flow; `next` and `run` lead from one to another. Walk one concrete case along every path, opening each `run` in its place, from the first step to the last. You read it once, so name everything now:
+You are the role on the card `role`. `picture` is the event storming of `activity`, flow by flow (`##`), path by path (`#`). A step reads `actor: command`, `policy:`, `run:` or `hotspot:`, with what the actor sees in `{}` and its rule lines in `[]`; under it each event, `(when)` it happens and `→` where it leads. `run` and `→` lead from one path or flow to another; a path that begins with a policy is set off whenever what the policy names happens, so nothing has to lead to it. Walk one concrete case along every path, opening each `run` in its place, from the first step to the last. You read it once, so name everything now:
 
 - a step that cannot come there, or something left out that has to happen before; a case whose end is missing or leads nowhere; something done twice;
 - a command its actor cannot give; an event that is a rule or a screen; a policy that is none, or a decided reaction that is missing;
@@ -91,10 +95,14 @@ You are the role on the card `role`. `picture` is the event storming of `activit
 
 ## `amend`
 
-The roles read `present`, one flow; `points` is what they object to. Return the whole flow in the form of `build` with each point done, also when it takes a new step or another order, unless a rule or a decision speaks against it. Leave the rest as it is. `answers`, one per point: `done` with what you changed, or `done: false` with the rule that speaks against it.
+The roles read `present`, one flow; `points` is what they object to. Do each point unless a rule or a decision speaks against it. Return only the paths that change, each whole in the form of `build`, under their present names; a new path gets a new name. Every other path stays as it is and is not returned. Within a changed path, leave alone every step no point speaks of, in its present words.
+
+- `removed`: names of paths that go away. `dropped`: each event that is gone or has other words now, in its former words, with the point that asks for it.
+- `answers`, one per point: `done` with what you changed, or `done: false` with the rule that speaks against it.
+- `left_out` holds new entries only.
 
 ```json
-{"answers": [{"point": "P1", "done": true, "answer": ""}]}
+{"job": "", "paths": [], "removed": [], "dropped": [{"event": "", "point": "P1"}], "left_out": [], "gaps": [], "answers": [{"point": "P1", "done": true, "answer": ""}]}
 ```
 
 ## `update`
