@@ -98,4 +98,5 @@ test('installed profiles name their tools, and the hook file keeps the hooks of 
   assert.equal((await syncAntigravityHooks(root)).changed, true);
   assert.equal((await syncAntigravityHooks(root)).changed, false);
   assert.deepEqual(Object.keys(JSON.parse(await readFile(join(root, '.agents/hooks.json'), 'utf8'))), ['mine', 'harness-workflow']);
+  assert.deepEqual(JSON.parse(await readFile(join(root, '.agents/skills.json'), 'utf8')).entries, [{ path: '.codex/skills' }]);
 });

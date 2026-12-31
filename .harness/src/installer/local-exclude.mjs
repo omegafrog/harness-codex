@@ -18,6 +18,7 @@ const LOCAL_GENERATED_EXCLUDES = [
   "/docs/observability/victorialogs/",
   "/.codex/hooks.json",
   "/.agents/hooks.json",
+  "/.agents/skills.json",
   "/.harness/installer-backups/",
   "/.claude/settings.local.json",
   "/.claude/installer-backups/",
