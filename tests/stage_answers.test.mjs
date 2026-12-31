@@ -73,13 +73,14 @@ test('a finished document says that the user decided, not where the removed answ
 
 // The accident this guards against: a rerun with no change asked, a worker that came across an instruction of weeks ago, and a rule the user
 // had since decided otherwise.
-async function committed(t, shape = (value) => value) {
+async function committed(t, shape = (value) => value, files = {}) {
   const context = await setup(t), { root, write } = context;
   writeContextMap(root, PLAN);
   const git = (...args) => { const run = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: root, encoding: 'utf8' }); assert.equal(run.status, 0, run.stderr); };
   const text = shape(settleUserSources(doc('settlement')));
   await write(DOC, text);
   await write('.gitignore', '.io\n');
+  for (const [path, value] of Object.entries(files)) await write(path, value);
   git('init', '-q'); git('add', '-A'); git('commit', '-qm', 'approved');
   await write('.io/runtime/orchestrator/state.json', { stages: { requirements: { execution_id: 'rf-1', status: 'running', attempts: [{ execution_id: ASKED, status: 'waiting', code: 'USER_DECISION_REQUIRED' }] } } });
   await context.input(ASKED, { user_revision: true });
@@ -108,6 +109,18 @@ test('a rule the user decided is not changed or removed without a new word of th
   await execution(ASKED, 'decision-answers.json', [{ question_id: `${ASKED}:1`, answer: '모든 직원' }]);
   assert.equal(overturned(await gate(text.replace(PERMISSION, OTHER))).length, 1, 'an answer to another question does not');
   assert.deepEqual(overturned(await gate(text.replace(`${PERMISSION} — 출처: 사용자 결정`, `${OTHER} — 출처: 사용자 답변 ${ASKED}:1`))), []);
+});
+
+test('a decision of a discussion held after the document was written settles the rules that cite it', async (t) => {
+  const ANALYSIS = DOC.replace('requirements.md', 'stakeholder-analysis.md'), issue = (id, text) => `### ${id} 이름\n\n**결정**: ${text}\n\n- 관련 의도: INT-01\n\n`;
+  const before = `# 분석\n\n## 사용자 결정\n\n${issue('ISS-01', '재무만 본다')}${issue('ISS-02', '그대로')}## 끝\n`;
+  const { git, write, text, gate, overturned } = await committed(t, undefined, { [ANALYSIS]: before });
+  const cites = (id) => text.replace(`${PERMISSION} — 출처: 사용자 결정`, `${OTHER} — 출처: 사용자 결정 ${id}`);
+  assert.equal(overturned(await gate(cites('ISS-01'))).length, 1, 'a decision the document was written with is no newer word');
+  await write(ANALYSIS, before.replace('재무만 본다', '모두 본다').replace('## 끝', `${issue('ISS-03', '모두 본다')}## 끝`));
+  git('commit', '-qm', 'discussion', '--', ANALYSIS);
+  assert.deepEqual([overturned(await gate(cites('ISS-01'))), overturned(await gate(cites('ISS-03')))], [[], []]);
+  assert.match(overturned(await gate(cites('ISS-02')))[0], /cite that ISS id/, 'an unchanged decision does not');
 });
 
 test('an answer the user gave the stage that handed the point back settles the rule it is about', async (t) => {

@@ -8,7 +8,7 @@ import { executionInputAbsolutePath, findExecutionInput, planSetIdOf } from './e
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { clean, outsideFences, parseTables, rowCells } from './structure-model.mjs';
-import { decisionsNotCarried, decisionsToCarry } from './discussion-result.mjs';
+import { decisionsNotCarried, decisionsToCarry, redecidedIssues } from './discussion-result.mjs';
 import { planSetDocument, readContextAllocation, stakeholderAnalysisSkipped } from './domain-model-gate.mjs';
 import { ACCESS_KIND, openFactRows } from './stakeholder-analysis-gate.mjs';
 import { REQUIREMENTS_STAGES, WORKTREE_STAGE, isCurrentStage, canonicalStageId, mergedStageId, stageCovers, migrateMergedRequirementsStages } from './worktree-stages.mjs';
@@ -1190,10 +1190,15 @@ async function settledDecisionErrors({ root, executionId, planSetId, requirement
   const answers = await chainAnswers(root, chainIds);
   const before = bizBlocks(outsideFences(committed)), after = bizBlocks(outsideFences(requirements));
   const decided = (id) => before.some((block) => { const source = sourceOf(block, id); return USER_SOURCE.test(source) && !source.includes(AGENT_SOURCE); });
-  const answered = (rule) => rule.after === null ? answers.size > 0 : after.some((block) => userSourced(block, rule.id, { answers, revision: false }));
+  // What the user decided in the discussion since that text was committed is their newer word: a rule that follows it is not asked again.
+  const git = (...args) => spawnSync('git', args, { cwd: root, encoding: 'utf8', timeout: 15000, maxBuffer: 64 * 1024 * 1024 }).stdout ?? '';
+  const analysis = `docs/specs/${planSetId}/stakeholder-analysis.md`, at = git('log', '-1', '--format=%H', '--', `docs/specs/${planSetId}/requirements.md`).trim();
+  const redecided = at && existsSync(join(root, analysis)) ? redecidedIssues(git('show', `${at}:${analysis}`), readFileSync(join(root, analysis), 'utf8')) : new Set();
+  const discussed = (block, id) => (sourceOf(block, id).match(/\bISS-\d+\b/g) ?? []).some((issue) => redecided.has(issue));
+  const answered = (rule) => rule.after === null ? answers.size > 0 : after.some((block) => userSourced(block, rule.id, { answers, revision: false }) || discussed(block, rule.id));
   return changedRules(committed, requirements).filter((rule) => decided(rule.id) && !answered(rule)).map((rule) => ({
     code: 'USER_DECISION_CHANGED', owner_stage: WORKTREE_STAGE.REQUIREMENTS,
-    message: `${rule.id} is a decision of the user and ${rule.after === null ? 'was removed' : 'now says something else'}, but this run has no answer or request of the user about it. Restore the committed sentence "${rule.before}", or ask the user with both sentences and cite the question id of the answer as its source.`,
+    message: `${rule.id} is a decision of the user and ${rule.after === null ? 'was removed' : 'now says something else'}, but neither an answer or request of the user in this run nor a newer decision of the discussion that it cites is about it. When a decision of the user in stakeholder-analysis.md says it, cite that ISS id as its source. Otherwise restore the committed sentence "${rule.before}", or ask the user with both sentences and cite the question id of the answer as its source.`,
   }));
 }
 

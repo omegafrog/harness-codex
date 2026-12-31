@@ -12,6 +12,13 @@ export function decisionsToCarry(analysis) {
   return [...issues, ...moments];
 }
 
+// The issues whose decision is new or reads differently in `now`: the user decided them after `before` was written.
+export function redecidedIssues(before, now) {
+  const decisions = (text) => new Map([...section(text, '사용자 결정').matchAll(/^### (ISS-\d+)[^\n]*\n([\s\S]*?)(?=^### |(?![\s\S]))/gm)].map(([, id, body]) => [id, flat(/^\*\*결정\*\*:[^\n]*/m.exec(body)?.[0]).trim()]));
+  const old = decisions(before);
+  return new Set([...decisions(now)].filter(([id, text]) => text && old.get(id) !== text).map(([id]) => id));
+}
+
 const flat = (text) => String(text ?? '').replace(/\s+/g, ' ');
 const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // Those that the requirements and their review record do not name.
