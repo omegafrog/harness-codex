@@ -1,4 +1,5 @@
 import { injectStageContract } from './stage-contract.mjs';
+import { ANTIGRAVITY_SHELL } from '../providers/worker-port.mjs';
 import { AUTO_COMPACT_WINDOW } from '../workflow/compaction-boundary.mjs';
 
 // A document stage needs these tools and nothing else. Without an allowlist every worker starts with the skill listing and the
@@ -61,6 +62,7 @@ ${tools.map((name) => `  - ${name}`).join('\n')}
 ---
 ${injectStageContract(body, { provider: 'antigravity', profile: field('name') }).replaceAll('.codex/skills/', '.agents/skills/')}
 
+${ANTIGRAVITY_SHELL}
 Report your final message to the agent that started you with one send_message call that carries it whole, then end your turn.
 `;
   }

@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ANTIGRAVITY_SHELL } from '../src/providers/worker-port.mjs';
 import { finalText, startedAgents, transcriptPath, transcriptRows } from '../src/providers/antigravity-transcripts.mjs';
 
 const answer = (value = {}) => { process.stdout.write(`${JSON.stringify(value)}\n`); process.exit(0); };
@@ -25,12 +26,14 @@ async function starter(root, child, depth = 0) {
 }
 
 try {
+  const workspace = realpathSync(join(dirname(fileURLToPath(import.meta.url)), '../..'));
   let text = '';
   for await (const chunk of process.stdin) text += chunk;
   const event = JSON.parse(text), child = event.conversationId, root = event.rootConversationId;
+  const isWorktree = () => existsSync(join(workspace, '.io/worktree.json'));
+  if (child && child === root && event.hookEventName === 'SessionStart' && isWorktree()) answer({ injectSteps: [{ systemMessage: { systemMessage: ANTIGRAVITY_SHELL } }] });
   if (!child || !root || child === root || (event.hookEventName === 'Stop' && event.fullyIdle !== true)) answer();
-  const workspace = realpathSync(join(dirname(fileURLToPath(import.meta.url)), '../..'));
-  if (!existsSync(join(workspace, '.io/worktree.json'))) answer();
+  if (!isWorktree()) answer();
   // The answer of the start call is written while the sub-agent already starts.
   let found = null;
   for (let attempt = 0; !found && attempt < 10; attempt += 1) { if (attempt) await wait(300); found = await starter(root, child); }

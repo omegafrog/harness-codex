@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
@@ -87,7 +88,9 @@ test('the role result, the settings and the wording follow the provider', () => 
 test('installed profiles name their tools, and the hook file keeps the hooks of the project', async (t) => {
   const source = await readFile(new URL('../.codex/agents/requirements_gap_reviewer.toml', import.meta.url));
   const profile = transformSourceContent(source, 'antigravity-agent-v1');
-  assert.match(profile, /^---\nname: requirements_gap_reviewer\n[\s\S]*tools:\n  - view_file\n[\s\S]*  - run_command\n/);
+  assert.match(profile, /^---\nname: requirements_gap_reviewer\n[\s\S]*tools:\n  - view_file\n[\s\S]*  - run_command\n[\s\S]*BypassSandbox: true/);
+  const hook = (event) => JSON.parse(spawnSync(process.execPath, [new URL('../.harness/scripts/harness-antigravity-hook.mjs', import.meta.url).pathname], { input: JSON.stringify(event), encoding: 'utf8' }).stdout);
+  assert.deepEqual(hook({ hookEventName: 'Stop', conversationId: WORKER, rootConversationId: MAIN, fullyIdle: false }), {});
   assert.doesNotMatch(transformSourceContent(await readFile(new URL('../.codex/agents/spec_reviewer.toml', import.meta.url)), 'antigravity-agent-v1'), /  - (?:run_command|write_to_file)/);
   const root = await mkdtemp(join(tmpdir(), 'agy-hooks-'));
   t.after(() => rm(root, { recursive: true, force: true }));
