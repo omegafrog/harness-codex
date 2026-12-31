@@ -6,7 +6,7 @@ import { CONTEXT_DESIGN_MARKER } from './domain-model-gate.mjs';
 
 export const MODEL_KINDS = { aggregate: 'Aggregate', entity: 'Entity', value: 'Value Object', service: 'Domain Service', enum: '상태·종류 값', outside: '외부 시스템' };
 const KINDS = { aggregate: 'Entity', entity: 'Entity', value: 'Value Object', service: 'Domain Service', enum: 'Value Object', outside: '외부 시스템' };
-const list = (value) => (Array.isArray(value) ? value : []);
+export const list = (value) => (Array.isArray(value) ? value : []);
 const filled = (value) => typeof value === 'string' && value.trim() !== '';
 const oneLine = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
 const unique = (items) => [...new Set(items)];
@@ -298,6 +298,7 @@ export function modelDocument(entries) {
     }
     if (loose.length) out.push('### 여러 곳에서 쓰는 값', '', '```text', loose.map(classText).join('\n\n'), '```', '', ...loose.flatMap(operationNotes));
     if (entry.reactions.length) out.push('### 이벤트 뒤에 저절로 이어지는 일', '', ...entry.reactions.map((item) => `- ${item.policy} → \`${item.calls}\``), '');
+    if (list(entry.open).length) out.push('### 검토에서 남은 점', '', ...entry.open.map((item) => `- ${unique(item.rules.map((ref) => ref.split('.')[0])).join(', ')}${item.at ? ` (\`${item.at}\`)` : ''}: ${oneLine(item.case)} → ${oneLine(item.needs)}`), '');
     if (entry.actor_steps.length) out.push('### 모델이 알 필요 없는 커맨드', '', ...entry.actor_steps.map((item) => `- ${item.actor} — ${item.command}: ${oneLine(item.why)}`), '');
     const where = every(entry.models, (operation) => [...operation.rules, ...operation.judged.flatMap((item) => item.rules)]), rules = unique(where.map(({ item }) => `${item.rule} ${item.title}`));
     out.push('### 규칙이 들어간 곳', '', '| 규칙 | 지키는 동작 |', '|---|---|', ...rules.map((rule) => `| ${rule} | ${unique(where.filter(({ item }) => `${item.rule} ${item.title}` === rule).map(({ at }) => at)).join(', ')} |`), '');

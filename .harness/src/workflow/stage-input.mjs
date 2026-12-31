@@ -1225,7 +1225,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
     // What the user said with the approval that led here ("only this activity, then show me") is about this run.
     feedback = await briefFeedback({ root, entry: priorEntry, inbound: [inboundFeedback, ...(staleMark && comparesItself && input.context.requirements_approval ? [saidByUser(input.context.requirements_approval.answer)] : [])].join('\n\n'), full: feedback, path: earlierFeedback.path });
   }
-  if (PERSONA_STAGES.includes(input.skill) || input.context.event_storming) {
+  if (PERSONA_STAGES.includes(input.skill) || input.context.event_storming || input.context.design_by_part) {
     try {
       const { model, reasoning_effort } = await resolveSkillBinding({ root, skill: 'stakeholder-persona', executionProvider: provider, helper: true });
       input.context.workspace.persona_binding = { skill: 'stakeholder-persona', provider, model, reasoning_effort };

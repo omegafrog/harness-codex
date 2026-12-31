@@ -6,6 +6,10 @@ import { cliContext } from '../../.harness/src/workflow/cli-context.mjs';
 import { MODEL_METHOD, acceptDesignPart, designPartStep, modelQuestion, openDesignPart, partDocument, partQuestion, staleIds } from '../../.harness/src/workflow/design-parts.mjs';
 import { recordSectionCheck } from '../../.harness/src/workflow/section-check-record.mjs';
 import { MODEL_STEPS, contextModels, designWithModels, groupInput, groupProblems, inputText, linesDigest, numberedGroups, keptModel, modelDocument, modelInput, modelProblems, modelTask } from '../../.harness/src/workflow/design-model.mjs';
+import { openFindings, reviewInput, reviewProblems } from '../../.harness/src/workflow/model-review.mjs';
+import { findExecutionInput } from '../../.harness/src/workflow/execution-input.mjs';
+import { runRoles } from '../../.harness/src/stakeholders/run-roles.mjs';
+import { loadRoleRunner } from '../../.harness/src/providers/role-runner.mjs';
 import { readContextAllocation } from '../../.harness/src/workflow/domain-model-gate.mjs';
 import { readLedger, updateLedger } from '../../.harness/src/stakeholders/discussion.mjs';
 import { activities, designPoints, toldFlows } from '../../.harness/src/stakeholders/event-storming.mjs';
@@ -15,10 +19,11 @@ import { sectionErrors } from './harness-check.mjs';
 const USAGE = `Usage: harness-design-part.mjs <command> --execution-id <the execution id of your assignment>
   next   [--biz <BIZ-nn>]         names the part to do now and what to read for it; --biz: the activity to make the model of
   group  --biz <BIZ-nn> --input <file.json>  checks how the rules of an activity are grouped, and hands out its flows
-  model  --biz <BIZ-nn> --input <file.json>  checks the model of an activity and keeps it
+  model  --biz <BIZ-nn> --input <file.json>  checks the model of an activity, has a fresh reader compare it with the rules, and keeps it
   pause  --part <part> [--partly] checks the part and writes the question that shows it to the user; --partly: activities are left
   accept --part <part> [--whole]  records that the user goes on; --whole: to the end without another stop
 `;
+const REVIEW_SECONDS = 540;
 const ASK = 'return action_required / USER_DECISION_REQUIRED with an empty `questions`; the runner puts in the question written by this command';
 const [command, ...rest] = process.argv.slice(2);
 const flag = (name) => { const at = rest.indexOf(`--${name}`); return at < 0 ? null : rest[at + 1] ?? ''; };
@@ -35,7 +40,7 @@ async function main() {
   }
   const document = (name) => readFile(join(root, 'docs/specs', planSetId, name), 'utf8').catch(() => ''), home = join(root, '.io/runtime/stakeholders', planSetId);
   const storm = await readLedger(join(home, 'event-storming/storm.json')), points = designPoints(storm), due = openDesignPart(root, planSetId);
-  const modelling = due === 'domain-model' && (command !== 'pause' || part === due) ? await models({ root, planSetId, home, storm, document }) : null;
+  const modelling = due === 'domain-model' && (command !== 'pause' || part === due) ? await models({ root, planSetId, home, storm, document, execution }) : null;
   if (['group', 'model'].includes(command) && !modelling) throw new Error('the models are accepted already; `next` names what is due');
   if (command === 'model') return print(await modelling.keep(flag('biz'), flag('input')));
   if (command === 'group') return print(await modelling.group(flag('biz'), flag('input'), points));
@@ -73,7 +78,7 @@ async function main() {
 }
 
 // The models of the activities, kept beside the storming result they come from: a changed activity has to be modelled again.
-async function models({ root, planSetId, home, storm, document }) {
+async function models({ root, planSetId, home, storm, document, execution }) {
   const parts = storm && activities(await document('requirements.md'), await document('stakeholder-analysis.md')), path = join(home, 'domain-model.json');
   if (!parts || !toldFlows(storm, parts).length) throw new Error('there is no event storming result to make the models from');
   const { contexts } = readContextAllocation(await document('requirements.md'), await readFile(join(root, 'CONTEXT-MAP.md'), 'utf8').catch(() => ''), planSetId);
@@ -106,11 +111,42 @@ async function models({ root, planSetId, home, storm, document }) {
     if (grouped?.digest !== linesDigest(wanted)) throw new Error(`the rules of ${biz} are not grouped yet: \`next --biz ${biz}\``);
     const reply = JSON.parse(await readFile(input ?? '', 'utf8')), problems = modelProblems(wanted, reply, await others(biz), grouped.groups);
     if (problems.length) { process.exitCode = 1; return { problems, next: 'correct these in the same file and run `model` again' }; }
-    await updateLedger(path, (before) => ({ ledger: { ...before, activities: { ...(before?.activities ?? {}), [biz]: keptModel(wanted, reply, contextOf(biz), grouped.groups) } } }));
+    const entry = keptModel(wanted, reply, contextOf(biz), grouped.groups), earlier = (await readLedger(path))?.reviews?.[biz], mine = earlier?.execution === execution && earlier.digest === wanted.digest ? earlier : null;
+    let open = mine?.findings ?? [];
+    if (!mine || (mine.looks === 1 && open.length)) {
+      const before = mine, models = contextModels([...(await kept()).filter((item) => item.biz !== biz && item.context === contextOf(biz)), entry]).filter((model) => entry.models.some((item) => item.name === model.name));
+      const looked = await review({ root, execution, home, task: wanted, models, input: reviewInput(wanted, models, reply, { context: contextOf(biz), before }), before });
+      if (!looked.answer) { process.exitCode = 1; return looked; }
+      open = openFindings(looked.answer, before);
+      await updateLedger(path, (now) => ({ ledger: { ...now, reviews: { ...(now?.reviews ?? {}), [biz]: { execution, digest: wanted.digest, looks: (before?.looks ?? 0) + 1, findings: open } } } }));
+      if (!before && open.length) { process.exitCode = 1; return { findings: open, next: 'the model lets these rules be broken: correct all of them at once in the same file, add `answers`, and run `model` once more' }; }
+    }
+    await updateLedger(path, (before) => ({ ledger: { ...before, activities: { ...(before?.activities ?? {}), [biz]: { ...entry, open } } } }));
     const { left } = await state();
-    return { kept: biz, left, next: left.length ? 'the user asked to see this activity first → `pause --part domain-model --partly`; otherwise `next`' : '`pause --part domain-model`' };
+    return { kept: biz, ...(open.length ? { still_open: open.map((item) => item.id) } : {}), left, next: left.length ? 'the user asked to see this activity first → `pause --part domain-model --partly`; otherwise `next`' : '`pause --part domain-model`' };
   };
   return { state, next, group, keep };
+}
+
+// One fresh reader, through the runner of the provider, or started by the worker where there is none.
+async function review({ root, execution, home, task, models, input, before }) {
+  const directory = join(root, '.io/runtime/executions', execution), name = `review-${task.biz}${before ? '-again' : ''}`, file = join(home, `${name}.json`);
+  await writeFile(file, `${JSON.stringify({ ...input, job: name }, null, 1)}\n`);
+  const judge = (text) => { let answer = null; try { answer = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)); } catch { return { problems: ['the message is no JSON object'] }; } const problems = reviewProblems(task, models, answer, before); return problems.length ? { problems } : { answer }; };
+  const binding = await findExecutionInput(root, execution).then(async (found) => JSON.parse(await readFile(join(root, found.path), 'utf8')).context.workspace.persona_binding ?? null).catch(() => null);
+  if (binding && await loadRoleRunner(binding.provider)) {
+    let job = { name, input: file }, problems = [];
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      const [done] = await runRoles({ jobs: [job], binding, directory, seconds: REVIEW_SECONDS }), judged = done.error ? { problems: [done.error] } : judge(done.text);
+      if (judged.answer) return judged;
+      problems = judged.problems;
+      job = { name, input: file, ...(done.error ? {} : { sent_back: { problems, text: done.text } }) };
+    }
+    return { not_reviewed: problems, next: 'run `model` once more with the same file; when this fails again, return failed with these reasons' };
+  }
+  const lines = (await readFile(join(directory, 'subagents.jsonl'), 'utf8').catch(() => '')).split('\n').flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } });
+  const reply = lines.findLast((line) => line.event === 'SubagentStop' && /stakeholder_persona/.test(line.agent_type ?? '') && typeof line.result === 'string' && line.result.includes(`"${name}"`)), judged = reply ? judge(reply.result) : {};
+  return judged.answer ? judged : { start: { input: file, ...(judged.problems ? { problems: judged.problems } : {}) }, next: 'start one fresh stakeholder_persona agent told only this path (and the problems), wait for it, then run `model` again with the same file' };
 }
 
 main().catch((error) => { process.stderr.write(`${error.message}\n`); process.exitCode = 1; });
