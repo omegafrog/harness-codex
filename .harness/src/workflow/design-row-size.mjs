@@ -12,9 +12,11 @@ const OWNERS = { '도메인 모델': WORKTREE_STAGE.DOMAIN_MODEL, 'Application S
 
 export function designRows(text) {
   let context = '', section = '';
+  // Model rows written from the kept models hold their signatures as a whole; nobody spells them out by hand.
+  const generated = new Set(String(text).split(/^(?=## )/m).filter((block) => /^클래스 다이어그램: 없음 — \S/m.test(block)).map((block) => block.split('\n')[0].slice(3).trim()));
   return String(text).split('\n').flatMap((line, i) => {
     if (/^## /.test(line)) { context = line.slice(3).trim(); section = ''; } else if (/^### /.test(line)) section = line.slice(4).trim();
-    if (!line.startsWith('|') || !OWNERS[section]) return [];
+    if (!line.startsWith('|') || !OWNERS[section] || section === '도메인 모델' && generated.has(context)) return [];
     const name = line.split('|')[1].trim();
     return [{ key: `${context}\n${section}\n${name}`, name, section, line: i + 1, text: line, bytes: Buffer.byteLength(line) }];
   });

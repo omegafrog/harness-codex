@@ -4,13 +4,19 @@ import { createHash } from 'node:crypto';
 import { ruleLines, toldFlows } from '../stakeholders/event-storming.mjs';
 import { CONTEXT_DESIGN_MARKER } from './domain-model-gate.mjs';
 
-export const MODEL_KINDS = { aggregate: 'Aggregate', entity: 'Entity', value: 'Value Object', service: 'Domain Service', outside: '외부 시스템' };
-const KINDS = { aggregate: 'Entity', entity: 'Entity', value: 'Value Object', service: 'Domain Service', outside: '외부 시스템' };
+export const MODEL_KINDS = { aggregate: 'Aggregate', entity: 'Entity', value: 'Value Object', service: 'Domain Service', enum: '상태·종류 값', outside: '외부 시스템' };
+const KINDS = { aggregate: 'Entity', entity: 'Entity', value: 'Value Object', service: 'Domain Service', enum: 'Value Object', outside: '외부 시스템' };
 const list = (value) => (Array.isArray(value) ? value : []);
 const filled = (value) => typeof value === 'string' && value.trim() !== '';
 const oneLine = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
 const unique = (items) => [...new Set(items)];
-const PASCAL = /^[A-Z][A-Za-z0-9]*$/, CAMEL = /^[a-z][A-Za-z0-9]*$/;
+const PASCAL = /^[A-Z][A-Za-z0-9]*$/, CAMEL = /^[a-z][A-Za-z0-9]*$/, UPPER = /^[A-Z][A-Z0-9_]*$/;
+// What a signature may be made of besides the models: values the language has, ways to hold several, and the id of a model.
+const BASIC = ['String', 'Integer', 'Decimal', 'Boolean', 'Instant', 'Duration'], HOLDERS = ['List', 'Set', 'Map', 'Optional'];
+const namesIn = (type) => String(type ?? '').match(/[A-Za-z][A-Za-z0-9]*/g) ?? [];
+const wellFormed = (type) => { let rest = String(type ?? '').replace(/\s+/g, ''), before; do { before = rest; rest = rest.replace(/(?:(?:List|Set|Optional)<[A-Za-z0-9]+>|Map<[A-Za-z0-9]+,[A-Za-z0-9]+>)/g, 'X'); } while (rest !== before); return /^[A-Za-z][A-Za-z0-9]*(?:\|[A-Za-z][A-Za-z0-9]*)*$/.test(rest) && !HOLDERS.includes(rest); };
+const upperFirst = (text) => `${text[0].toUpperCase()}${text.slice(1)}`;
+export const signature = (operation) => `${operation.name}(${list(operation.params).map((item) => `${item.name}: ${item.type}`).join(', ')}) → ${operation.returns}`;
 
 // Everything one activity asks of its models: rule lines, commands, events and policies, each with an id to place it by.
 export function modelTask(storm, parts, biz) {
@@ -32,7 +38,7 @@ export function modelTask(storm, parts, biz) {
   return { biz, name: told.part.name, lines, commands, events, policies, flows, elsewhere: Object.fromEntries(elsewhere), digest: createHash('sha256').update(JSON.stringify([lines, flows])).digest('hex') };
 }
 
-export const MODEL_STEPS = 2; // a model made before the rules were grouped on their own is made again
+export const MODEL_STEPS = 3; // a model made before the rules were grouped on their own is made again
 const FACTS = 5, GROUPS = 3;
 // First the rules alone: whoever sees the commands copies them, and finds one model that does everything.
 export const groupInput = (task) => ({ activity: `${task.biz} ${task.name}`, rule_lines: Object.fromEntries(task.lines.map((line) => [line.ref, `${line.title}: ${line.line}`])) });
@@ -65,7 +71,7 @@ export const modelInput = (task, { context, groups = [], others = [], present = 
   activity: `${task.biz} ${task.name}`, context, groups,
   rule_lines: Object.fromEntries(task.lines.map((line) => [line.ref, `${line.title}: ${line.line}`])),
   rules_kept_elsewhere: task.elsewhere, flows: task.flows,
-  models_of_other_activities: others.map((model) => ({ name: model.name, korean: model.korean, kind: model.kind, purpose: model.purpose, states: list(model.states), holds: list(model.holds).map((item) => item.name), operations: list(model.operations).map((item) => item.name) })),
+  models_of_other_activities: others.map((model) => ({ name: model.name, korean: model.korean, kind: model.kind, purpose: model.purpose, fields: list(model.fields).map((item) => `${item.name}: ${item.type}`), ...(model.kind === 'enum' ? { values: list(model.values).map((item) => item.name) } : {}), operations: list(model.operations).map(signature) })),
   ...(open.length ? { left_to_the_design: open } : {}), ...(present ? { present_model: present } : {}),
 });
 
@@ -86,6 +92,8 @@ export function modelProblems(task, reply, others = [], groups = null) {
   if (!models.length) return ['`models` is empty'];
   const known = new Map(others.map((model) => [model.name, model])), names = models.map((model) => model?.name), declared = new Set([...names, ...known.keys()]);
   for (const name of unique(names.filter((name, at) => names.indexOf(name) !== at))) say(`${name} is declared twice`);
+  const typed = new Set([...declared, ...BASIC, ...HOLDERS, 'void']);
+  const typeProblems = (type) => (wellFormed(type) ? unique(namesIn(type)).filter((name) => !typed.has(name) && !/^[A-Z]\w*Id$/.test(name)).map((name) => `the type ${name} is declared nowhere: declare it as a value, an entity or an enum, or use ${BASIC.join(', ')} or an id (${names[0]}Id)`) : [`"${type}" is no type: one name, List<A>, Set<A>, Map<A, B>, Optional<A>, or A | B`]);
   for (const model of models) {
     const at = model?.name ?? '(no name)', earlier = known.get(model?.name), need = (field, why) => { if (!earlier && !filled(model?.[field])) say(`${at}: \`${field}\` is missing: ${why}`); };
     if (!PASCAL.test(model?.name ?? '')) say(`${at}: a model name is one English PascalCase word`);
@@ -99,24 +107,29 @@ export function modelProblems(task, reply, others = [], groups = null) {
       need('instead', 'the other grouping you looked at, and why it keeps the rules worse');
     }
     if (model.kind === 'service') need('why', 'why no aggregate or value knows enough to keep the rule');
-    if (['entity', 'value'].includes(model.kind) && !earlier) {
+    if (['entity', 'value', 'enum'].includes(model.kind) && !earlier) {
       const owner = [...models, ...others].find((item) => item?.name === model.part_of);
-      if (owner?.kind !== 'aggregate' && !(model.kind === 'value' && filled(model.used_by))) say(`${at}: \`part_of\` names the aggregate it belongs to${model.kind === 'value' ? ', or `used_by` says which operation makes or reads it' : ''}`);
+      if (owner?.kind !== 'aggregate' && !(model.kind !== 'entity' && filled(model.used_by))) say(`${at}: \`part_of\` names the aggregate it belongs to${model.kind !== 'entity' ? ', or `used_by` says which operation makes or reads it' : ''}`);
       if (model.kind === 'entity' && !filled(model.identity?.name)) say(`${at}: \`identity\` needs \`name\` and \`meaning\``);
     }
-    if (['aggregate', 'entity', 'value'].includes(model.kind) && !earlier && !list(model.holds).length) say(`${at}: \`holds\` is empty: name what it has to know to keep its rules`);
-    for (const item of list(model.holds)) if (!CAMEL.test(item?.name ?? '') || !filled(item?.what) || !filled(item?.meaning)) say(`${at}: each of \`holds\` needs \`name\` (camelCase), \`what\` and \`meaning\``);
+    if (['aggregate', 'entity', 'value'].includes(model.kind) && !earlier && !list(model.fields).length) say(`${at}: \`fields\` is empty: name what it has to know to keep its rules`);
+    if (model.kind === 'enum' && (list(model.values).length + (earlier ? 1 : 0) < 2 || list(model.values).some((item) => !UPPER.test(item?.name ?? '') || !filled(item?.means)))) say(`${at}: \`values\` needs two or more values with \`name\` (UPPER_CASE) and \`means\``);
+    for (const item of list(model.fields)) if (!CAMEL.test(item?.name ?? '') || !filled(item?.type) || !filled(item?.means)) say(`${at}: each of \`fields\` needs \`name\` (camelCase), \`type\` and \`means\``);
+    for (const item of [...list(model.fields).map((field) => [field?.name, field?.type]), ...list(model.operations).flatMap((operation) => [...list(operation?.params).map((param) => [`${operation?.name}(${param?.name})`, param?.type]), [`${operation?.name} returns`, operation?.returns]])]) if (filled(item[1])) for (const problem of typeProblems(item[1])) say(`${at}.${item[0]}: ${problem}`);
     for (const item of list(model.refers)) if (!declared.has(item?.model) || !filled(item?.why)) say(`${at}: \`refers\` names a model that is declared here or by another activity (a model of another context is declared with kind outside), and why: ${item?.model ?? ''}`);
-    if (!list(model.operations).length && model.kind !== 'value' && !earlier) say(`${at}: \`operations\` is empty: a model that does nothing keeps no rule`);
+    if (!list(model.operations).length && !['value', 'enum'].includes(model.kind) && !earlier) say(`${at}: \`operations\` is empty: a model that does nothing keeps no rule`);
     const ops = list(model.operations).map((item) => item?.name);
     for (const name of unique(ops.filter((name, index) => ops.indexOf(name) !== index))) say(`${at}.${name} is declared twice`);
     for (const operation of list(model.operations)) {
       if (!CAMEL.test(operation?.name ?? '')) say(`${at}: an operation name is one English camelCase word: ${operation?.name ?? ''}`);
-      for (const field of ['takes', 'gives', 'does']) if (!filled(operation?.[field])) say(`${at}.${operation?.name}: \`${field}\` is missing`);
+      for (const field of ['returns', 'does']) if (!filled(operation?.[field])) say(`${at}.${operation?.name}: \`${field}\` is missing${field === 'returns' ? ' (void when it only changes the model)' : ''}`);
+      for (const item of list(operation?.params)) if (!CAMEL.test(item?.name ?? '') || !filled(item?.type)) say(`${at}.${operation?.name}: each of \`params\` needs \`name\` (camelCase) and \`type\``);
+      for (const item of list(operation?.rejects)) if (!filled(item?.when) || !PASCAL.test(item?.error ?? '')) say(`${at}.${operation?.name}: each of \`rejects\` needs \`when\` and \`error\` (PascalCase)`);
       for (const item of list(operation?.judged)) if (!list(item?.rules).length || !filled(item?.by) || !filled(item?.how)) say(`${at}.${operation?.name}: each of \`judged\` needs \`rules\`, \`by\` and \`how\`: what the model hands over before, or checks after, so that the rule is kept`);
     }
   }
   if (groups) problems.push(...groupedProblems(groups, models), ...copiedProblems(task, models));
+  problems.push(...classProblems(models, others));
   const lines = new Set(task.lines.map((line) => line.ref)), placed = every(models, allRefs);
   for (const { item, at } of placed) if (!lines.has(item)) say(`${at}: there is no rule line ${item}`);
   for (const line of task.lines) {
@@ -137,6 +150,24 @@ export function modelProblems(task, reply, others = [], groups = null) {
   const operations = new Set([...models, ...others].flatMap((model) => list(model?.operations).map((operation) => `${model.name}.${operation?.name}`)));
   for (const policy of task.policies) if (!list(reply?.reactions).some((item) => item?.policy === policy.id)) say(`\`reactions\` misses ${policy.id} (${policy.policy})`);
   for (const item of list(reply?.reactions)) if (!task.policies.some((policy) => policy.id === item?.policy) || !operations.has(item?.calls)) say(`reactions: \`policy\` is a policy id and \`calls\` a declared Model.operation: ${item?.policy ?? ''} → ${item?.calls ?? ''}`);
+  return problems;
+}
+
+// Objects, not sentences: what an aggregate holds is made of declared parts, every part is used, and its states move by its operations.
+function classProblems(models, others) {
+  const problems = [], all = [...models, ...others], kindOf = (name) => all.find((model) => model?.name === name)?.kind;
+  const used = new Set(models.flatMap((model) => [...list(model?.fields).map((item) => item?.type), ...list(model?.operations).flatMap((operation) => [...list(operation?.params).map((item) => item?.type), operation?.returns])].flatMap(namesIn)));
+  for (const model of models) {
+    const fresh = !others.some((other) => other.name === model?.name), types = list(model?.fields).flatMap((item) => namesIn(item?.type));
+    if (model?.kind === 'aggregate' && fresh && !types.some((name) => ['entity', 'value'].includes(kindOf(name)))) problems.push(`${model.name}: no field is an entity or a value of its own. What belongs together (a thing with its evidence, an answer with who gave it) is an object, not a String`);
+    if (['entity', 'value', 'enum'].includes(model?.kind) && fresh && !used.has(model.name)) problems.push(`${model.name}: no field, parameter or result has this type`);
+    for (const name of types) if (kindOf(name) === 'aggregate') problems.push(`${model.name}: a field holds the aggregate ${name} itself; hold ${name}Id`);
+    const status = list(model?.states);
+    if (!status.length) continue;
+    const values = new Set(types.filter((name) => kindOf(name) === 'enum').flatMap((name) => all.filter((item) => item.name === name).flatMap((item) => list(item.values).map((value) => value.name)))), operations = new Set([...list(model.operations), ...all.filter((item) => item.name === model.name).flatMap((item) => list(item.operations))].map((item) => item?.name));
+    if (!values.size) { if (fresh) problems.push(`${model.name}: it has \`states\` and no field whose type is an enum with them`); continue; }
+    for (const item of status) if (!values.has(item?.from) && item?.from !== 'NEW' || !values.has(item?.to) || !operations.has(item?.by) || !filled(item?.when)) problems.push(`${model.name}: each of \`states\` needs \`from\` (NEW for the first) and \`to\` out of its enum, \`by\` (one of its operations) and \`when\`: ${item?.from ?? ''} → ${item?.to ?? ''} by ${item?.by ?? ''}`);
+  }
   return problems;
 }
 
@@ -193,40 +224,49 @@ export function contextModels(entries) {
   const merged = new Map();
   for (const entry of entries) for (const model of entry.models) {
     const before = merged.get(model.name);
-    const joined = (field) => { const all = [...list(before?.[field]), ...list(model[field])]; return all.filter((item, at) => all.findIndex((other) => (other.name ?? other.model ?? other) === (item.name ?? item.model ?? item)) === at); };
+    const joined = (field) => { const all = [...list(before?.[field]), ...list(model[field])]; return all.filter((item, at) => all.findIndex((other) => (other.name ?? other.model ?? JSON.stringify(other)) === (item.name ?? item.model ?? JSON.stringify(item))) === at); };
     const operations = [...list(before?.operations)];
     for (const operation of model.operations) { const at = operations.findIndex((item) => item.name === operation.name); if (at < 0) operations.push(operation); else operations[at] = { ...operations[at], rules: [...operations[at].rules, ...operation.rules], judged: [...operations[at].judged, ...operation.judged], steps: [...operations[at].steps, ...operation.steps], events: unique([...operations[at].events, ...operation.events]) }; }
-    merged.set(model.name, { ...model, ...before, biz: unique([...(before?.biz ?? []), entry.biz]), holds: joined('holds'), states: joined('states'), refers: joined('refers'), operations });
+    merged.set(model.name, { ...model, ...before, biz: unique([...(before?.biz ?? []), entry.biz]), fields: joined('fields'), values: joined('values'), states: joined('states'), refers: joined('refers'), operations });
   }
   return [...merged.values()];
 }
+
+const STEREOTYPE = { aggregate: 'Aggregate Root', entity: 'Entity', value: 'Value Object', service: 'Domain Service', enum: 'Enum', outside: '외부 시스템' };
+const allFields = (model) => [...(model.identity?.name && !list(model.fields).some((item) => item.name === model.identity.name) ? [{ name: model.identity.name, type: upperFirst(model.identity.name), means: model.identity.meaning }] : []), ...list(model.fields)];
+const width = (rows) => Math.max(0, ...rows.map((text) => text.length));
+// A model as a class: fields with types, signatures, and how its state moves.
+export function classText(model) {
+  const fields = allFields(model), left = width(fields.map((item) => item.name)), right = width(fields.map((item) => item.type)), values = list(model.values), wide = width(values.map((item) => item.name));
+  return [`${model.name} «${STEREOTYPE[model.kind]}» ${oneLine(model.korean ?? '')}`.trimEnd(), ...(model.purpose ? [`  // ${oneLine(model.purpose)}`] : []),
+    ...values.map((item) => `  ${item.name.padEnd(wide)}  // ${oneLine(item.means)}`),
+    ...(fields.length ? ['  필드', ...fields.map((item) => `    ${item.name.padEnd(left)} : ${item.type.padEnd(right)}  // ${oneLine(item.means)}`)] : []),
+    ...(list(model.operations).length ? ['  메서드', ...model.operations.flatMap((item) => [`    ${signature(item)}`, `        // ${oneLine(item.does)}`, ...list(item.rejects).map((no) => `        거절 ${no.error}: ${oneLine(no.when)}`)])] : []),
+    ...(list(model.states).length ? ['  상태 변화', ...model.states.map((item) => `    ${item.from} → ${item.to} : ${item.by}()  // ${oneLine(item.when)}`)] : [])].join('\n');
+}
+// What each operation answers for: its commands, events and rules.
+const operationNotes = (model) => list(model.operations).filter((item) => item.steps.length || item.rules.length || item.judged.length).flatMap((operation) => [`#### ${model.name}.${operation.name}`, '', ...operation.steps.map((step) => `- 커맨드: ${step.actor} — ${step.command}`), ...(operation.events.length ? [`- 이벤트: ${unique(operation.events).join(' / ')}`] : []),
+  ...(operation.rules.length ? ['- 모델이 지키는 규칙', ...byRule(operation.rules).map((item) => `  - ${item}`)] : []),
+  ...operation.judged.flatMap((item) => [`- ${oneLine(item.by)}의 판단에 맡기는 규칙`, ...byRule(item.rules).map((rule) => `  - ${rule}`), `  - 지켜지게 하는 방법: ${oneLine(item.how)}`]), '']);
 
 const byRule = (items) => unique(items.map((item) => item.rule)).map((rule) => { const own = items.filter((item) => item.rule === rule); return `${rule} ${own[0].title}: ${own.map((item) => item.line).join(' / ')}`; });
 // One activity as the user looks at it: what each model keeps, why it is one model, and where every rule went.
 export function modelDocument(entries) {
   const out = ['# 도메인 모델', ''];
   for (const entry of entries) {
-    out.push(`## ${entry.biz} ${entry.name}`, '', '| 모델 | 종류 | 맡은 일 |', '|---|---|---|', ...entry.models.map((model) => `| ${oneLine(model.korean ?? model.name)} (\`${model.name}\`) | ${MODEL_KINDS[model.kind]} | ${oneLine(model.purpose ?? '다른 업무에서 정한 모델에 동작을 더한다')} |`), '');
-    for (const model of entry.models) {
-      out.push(`### ${oneLine(model.korean ?? model.name)} (${model.name})`, '');
-      if (model.identity) out.push(`- 하나를 구별하는 것: ${oneLine(model.identity.meaning)}`);
-      if (model.part_of) out.push(`- 속한 곳: ${model.part_of}`);
-      if (model.used_by) out.push(`- 쓰는 곳: ${oneLine(model.used_by)}`);
+    out.push(`## ${entry.biz} ${entry.name}`, '', '| 모델 | 종류 | 맡은 일 |', '|---|---|---|', ...entry.models.filter((model) => !['entity', 'value', 'enum'].includes(model.kind)).map((model) => `| ${oneLine(model.korean ?? model.name)} (\`${model.name}\`) | ${MODEL_KINDS[model.kind]} | ${oneLine(model.purpose ?? '다른 업무에서 정한 모델에 동작을 더한다')} |`), '');
+    const parts = entry.models.filter((model) => ['entity', 'value', 'enum'].includes(model.kind)), owned = (owner) => parts.filter((model) => model.part_of === owner), mains = entry.models.filter((model) => !parts.includes(model)), loose = parts.filter((model) => !mains.some((main) => main.name === model.part_of));
+    for (const model of mains) {
+      out.push(`### ${oneLine(model.korean ?? model.name)} (${model.name})`, '', '```text', [model, ...owned(model.name)].map(classText).join('\n\n'), '```', '');
       if (model.together) out.push(`- 함께 지키는 이유: ${oneLine(model.together)}`);
       if (model.instead) out.push(`- 다르게 묶지 않은 이유: ${oneLine(model.instead)}`);
       if (model.why) out.push(`- 따로 둔 이유: ${oneLine(model.why)}`);
-      if (list(model.groups).length) out.push('- 맡은 규칙 묶음', ...model.groups.map((item) => `  - ${oneLine(item.about)}${item.why ? `: ${oneLine(item.why)}` : ''}`));
-      if (list(model.states).length) out.push('- 상태 변화', ...model.states.map((item) => `  - ${oneLine(item)}`));
-      if (list(model.holds).length) out.push('- 가진 정보', ...model.holds.map((item) => `  - ${oneLine(item.what)}: ${oneLine(item.meaning)}`));
-      if (list(model.refers).length) out.push('- 다른 모델 참조', ...model.refers.map((item) => `  - ${item.model}: ${oneLine(item.why)}`));
+      for (const item of model.groups.slice(1)) if (item.why) out.push(`- "${oneLine(item.about)}"도 맡은 이유: ${oneLine(item.why)}`);
+      for (const item of list(model.refers)) out.push(`- ${item.model} 참조: ${oneLine(item.why)}`);
       out.push('');
-      for (const operation of model.operations) {
-        out.push(`#### ${oneLine(operation.does)} (${operation.name})`, '', ...operation.steps.map((step) => `- 커맨드: ${step.actor} — ${step.command}`), ...(operation.events.length ? [`- 이벤트: ${unique(operation.events).join(' / ')}`] : []), `- 받는 것: ${oneLine(operation.takes)}`, `- 돌려주는 것: ${oneLine(operation.gives)}`);
-        if (operation.rules.length) out.push('- 모델이 지키는 규칙', ...byRule(operation.rules).map((item) => `  - ${item}`));
-        for (const item of operation.judged) out.push(`- ${oneLine(item.by)}의 판단에 맡기는 규칙`, ...byRule(item.rules).map((rule) => `  - ${rule}`), `  - 지켜지게 하는 방법: ${oneLine(item.how)}`);
-        out.push('');
-      }
+      for (const part of [model, ...owned(model.name)]) out.push(...operationNotes(part));
     }
+    if (loose.length) out.push('### 여러 곳에서 쓰는 값', '', '```text', loose.map(classText).join('\n\n'), '```', '', ...loose.flatMap(operationNotes));
     if (entry.reactions.length) out.push('### 이벤트 뒤에 저절로 이어지는 일', '', ...entry.reactions.map((item) => `- ${item.policy} → \`${item.calls}\``), '');
     if (entry.actor_steps.length) out.push('### 모델이 알 필요 없는 커맨드', '', ...entry.actor_steps.map((item) => `- ${item.actor} — ${item.command}: ${oneLine(item.why)}`), '');
     const where = every(entry.models, (operation) => [...operation.rules, ...operation.judged.flatMap((item) => item.rules)]), rules = unique(where.map(({ item }) => `${item.rule} ${item.title}`));
@@ -240,19 +280,19 @@ const cell = (value) => oneLine(value).replace(/(?<!\\)\|/g, '\\|').replace(/</g
 const row = (cells) => `| ${cells.join(' | ')} |`, table = (head, rows) => [row(head), row(head.map(() => '---')), ...rows];
 function contextTables(id, models) {
   const aggregates = models.filter((model) => model.kind === 'aggregate');
-  const model = (item) => row([item.name, KINDS[item.kind], item.biz.join(', '), item.identity ? item.identity.name : `해당 없음 — ${{ value: '값으로 비교', service: '상태 없음', outside: '다른 업무 경계가 소유' }[item.kind]}`,
-    bullets([`한국어 용어: ${cell(item.korean)} — ${cell(item.purpose)}`, ...(item.identity && !list(item.holds).some((held) => held.name === item.identity.name) ? [{ name: item.identity.name, what: '식별', meaning: item.identity.meaning }] : []).concat(list(item.holds)).map((held) => `<code>${held.name}: ${cell(held.what)}</code> — ${cell(held.meaning)}`)]),
-    bullets(item.operations.map((operation) => `<code>${operation.name}(${cell(operation.takes).replace(/[()]/g, ' ')}) → ${cell(operation.gives)}</code> — ${cell(operation.does)}`)) || '없음 — 다른 모델이 만들고 읽는다']);
+  const model = (item) => row([item.name, KINDS[item.kind], item.biz.join(', '), item.identity ? item.identity.name : `해당 없음 — ${{ value: '값으로 비교', enum: '값으로 비교', service: '상태 없음', outside: '다른 업무 경계가 소유' }[item.kind]}`,
+    bullets([`한국어 용어: ${cell(item.korean)} — ${cell(item.purpose)}`, ...list(item.values).map((value) => `<code>${value.name}: 값</code> — ${cell(value.means)}`), ...allFields(item).map((field) => `<code>${field.name}: ${cell(field.type)}</code> — ${cell(field.means)}`)]),
+    bullets(list(item.operations).map((operation) => `<code>${cell(signature(operation))}</code> — ${cell(operation.does)}${list(operation.rejects).map((no) => `; ${no.error}: ${cell(no.when)}`).join('')}`)) || '없음 — 다른 모델이 만들고 읽는다']);
   const kept = every(models, (operation) => [...operation.rules, ...operation.judged.flatMap((item) => item.rules)]);
   const rules = unique(kept.map(({ item }) => item.rule)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).map((rule) => {
     // One row for a rule: the operation that keeps the most of its lines answers for it.
     const own = kept.filter(({ item }) => item.rule === rule), places = unique(own.map(({ at }) => at)).sort((a, b) => own.filter((entry) => entry.at === b).length - own.filter((entry) => entry.at === a).length), first = own.find(({ at }) => at === places[0]);
     return row([first.model, `${rule} ${cell(first.item.title)}${places.length > 1 ? ` (함께 지킴: ${places.slice(1).join(', ')})` : ''}`, `[요구사항](requirements.md)`, places[0]]);
   });
-  const parts = (item) => models.filter((other) => ['entity', 'value'].includes(other.kind) && other.part_of === item.name).map((other) => other.name);
+  const parts = (item) => models.filter((other) => ['entity', 'value', 'enum'].includes(other.kind) && other.part_of === item.name).map((other) => other.name);
   return { '도메인 모델': table(['모델', '종류', '업무', '식별자', '필드·구성 값', '메서드'], models.map(model)),
     Aggregate: [...(aggregates.length ? table(['Aggregate', 'Root', '구성원', '다른 Aggregate 참조'], aggregates.map((item) => row([item.name, item.name, [item.name, ...parts(item)].join(', '), list(item.refers).map((other) => `${other.model} — ${cell(other.why)}`).join('<br>') || '없음 — 혼자 규칙을 지킨다']))) : ['해당 없음 — 상태와 생애주기를 가진 모델이 없다']),
-      ...(models.some((item) => ['aggregate', 'entity', 'value'].includes(item.kind)) ? ['', `클래스 다이어그램 [PlantUML](diagrams/${id}.class.puml) · [SVG](diagrams/${id}.class.svg)`] : [])],
+      ...(models.some((item) => ['aggregate', 'entity', 'value'].includes(item.kind)) ? ['', '클래스 다이어그램: 없음 — 모델 표의 필드와 메서드가 클래스를 정한다'] : [])],
     '규칙 책임': table(['소유 모델', '규칙', '근거', '담당 메서드'], rules) };
 }
 

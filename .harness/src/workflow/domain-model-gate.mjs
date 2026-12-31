@@ -147,7 +147,8 @@ const methodSignature = /\S+\([^)]*\)\s*(?:→|->)\s*\S/;
 const kindOf = (row) => clean(row['종류']);
 const externalModel = (row) => kindOf(row) === EXTERNAL;
 const domainModel = (row) => /^(?:Entity|VO|Value Object|Domain Service)$/.test(kindOf(row));
-const needsClassDiagram = (context) => context.models.some((row) => /^(?:Entity|VO|Value Object)$/.test(kindOf(row)));
+// A design whose tables hold the signatures says that it draws no diagram.
+const needsClassDiagram = (context) => !/^클래스 다이어그램: 없음 — \S/m.test(context.section) && context.models.some((row) => /^(?:Entity|VO|Value Object)$/.test(kindOf(row)));
 const classDiagramPath = (id, extension) => `diagrams/${id}.class.${extension}`;
 
 function checkContextDesign(requirements, contexts, items = null, notes = [], approvedContexts = readContextAllocation(requirements).contexts) {

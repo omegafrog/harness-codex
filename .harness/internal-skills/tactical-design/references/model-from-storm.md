@@ -13,7 +13,7 @@ The input has the rule lines and nothing else. Commands and events come after th
 - Put lines together that are decided by the same facts and protect the same thing. The lines of one rule id often belong to different groups: one says what is remembered, another how something sounds.
 - `facts`: what has to be known to decide them, at most five. Rules that need other facts are another group.
 - `breaks`: what goes wrong in the business when one of them holds and another does not. If nothing does, they are not one group.
-- `kept_by`: `fact` when it can be checked by something known (confirmed, public, supported by evidence, already done, whose turn it is); `judged` when only a person or a language model can tell while speaking or acting (how it sounds, what is fair). Do not mix the two in one group: what may be told to whom is a fact even where the telling is judged.
+- `kept_by`: `fact` when it can be checked by something known (confirmed, public, supported by evidence, already done, whose turn it is, what has to come before what); `judged` when only a person or a language model can tell while speaking or acting (how it sounds, what is fair). Do not mix the two in one group: what may be told to whom is a fact even where the telling is judged.
 
 ```json
 {"groups": [{"about": "대출 기한과 연장", "rules": ["INV-04.1", "INV-04.2"], "facts": ["반납 기한", "연장한 횟수"], "kept_by": "fact", "breaks": "이미 연장한 책이 또 연장된다"}]}
@@ -25,11 +25,12 @@ The input has your groups with their ids, and the flows with commands (`C`), eve
 
 1. **Start with one model for each group of facts.** Join two only when two things happening at once, or one saved without the other, would break a rule; `why` names that case. When somebody, or the system a little later, can put it right, they stay two and an event carries the change over. Belonging to the same conversation, screen or session is no reason. A model takes three groups at most.
 2. **Give a group to the one that knows its facts.** Try the other owner too: the one that would have to be told more is the wrong one. `instead` says what you tried.
-3. **Keep it small.** An aggregate holds what its rules need and nothing it only shows. What is replaced as a whole and not followed over time is a value. What an actor looks at (`information`) becomes part of a model only when a rule is decided by it.
-4. **What fits none.** A rule that needs facts of several models and belongs to none is a service without state. Look twice: a service that decides everything leaves the models empty. A `judged` group goes to the model that hands over what the judgement needs or checks its outcome.
-5. **Operations.** One operation is one thing the model decides or changes, in its own words. Commands in several flows that need the same decision take the same operation. A command that only speaks, looks or prepares goes into `actor_steps`. A policy is an event and the operation it calls; it holds no rule of its own.
-6. **Name last**, after what is kept, with the word the business uses. A name with Manager, Processor, Data, Session or the name of an actor says the group was not understood.
-7. **Go through every flow with the models**, also where it is held up or fails and where the same request comes twice. Whatever a step needs and no model knows is missing.
+3. **Write classes.** Each model has fields and operations with types, as somebody would code them. What an aggregate holds is made of objects: a path with its evidence is a `Path` with an `Evidence`, not a String that tells of both. Things that are told apart and change inside the aggregate are entities, the rest values. A state is an enum, and `states` says which operation moves it from where to where; an order the rules ask for is kept by those moves and by `rejects`. A result that can turn out in several ways is a union (`OfferedPaths | Held`) of declared types.
+4. **Keep it small.** An aggregate holds what its rules need and nothing it only shows. What is replaced as a whole and not followed over time is a value. What an actor looks at (`information`) becomes part of a model only when a rule is decided by it.
+5. **What fits none.** A rule that needs facts of several models and belongs to none is a service without state. Look twice: a service that decides everything leaves the models empty. A `judged` group goes to the model that hands over what the judgement needs or checks its outcome.
+6. **Operations.** One operation is one thing the model decides or changes, in its own words. Commands in several flows that need the same decision take the same operation. A command that only speaks, looks or prepares goes into `actor_steps`. A policy is an event and the operation it calls; it holds no rule of its own.
+7. **Name last**, after what is kept, with the word the business uses. A name with Manager, Processor, Data, Session or the name of an actor says the group was not understood.
+8. **Go through every flow with the models**, also where it is held up or fails and where the same request comes twice. Whatever a step needs and no model knows is missing.
 
 ```json
 {"models": [
@@ -37,20 +38,24 @@ The input has your groups with their ids, and the flows with commands (`C`), eve
    "groups": [{"id": "G1"}, {"id": "G3", "why": "반납과 연장이 동시에 오면 돌려준 책이 연장된다"}],
    "identity": {"name": "loanId", "meaning": "대출 한 건"},
    "together": "연장 횟수와 반납 여부가 어긋나면 돌려준 책이 연장된다", "instead": "책이 맡으면 이용자의 연체를 알려 줘야 해서 규칙이 갈라진다",
-   "states": ["빌림 → 연장됨: 연장이 받아들여질 때", "빌림 → 반납됨: 책을 돌려줄 때"],
-   "holds": [{"name": "dueDate", "what": "반납 기한", "meaning": "연장과 연체를 판단한다"}],
+   "fields": [{"name": "bookId", "type": "BookId", "means": "빌린 책"}, {"name": "period", "type": "LoanPeriod", "means": "시작일과 기한"}, {"name": "extensions", "type": "List<Extension>", "means": "받아들인 연장"}, {"name": "status", "type": "LoanStatus", "means": "대출의 현재 상태"}],
+   "states": [{"from": "NEW", "to": "LENT", "by": "lend", "when": "책을 내줄 때"}, {"from": "LENT", "to": "RETURNED", "by": "giveBack", "when": "책을 돌려줄 때"}],
    "refers": [{"model": "Reader", "why": "연체가 있으면 연장을 거절한다"}],
-   "operations": [{"name": "extend", "takes": "연장 요청일", "gives": "늦춰진 기한 또는 거절 이유", "does": "연체와 횟수를 보고 기한을 늦춘다",
+   "operations": [{"name": "extend", "params": [{"name": "days", "type": "Integer"}, {"name": "askedAt", "type": "Instant"}], "returns": "LoanPeriod", "does": "연체와 횟수를 보고 기한을 늦춘다",
+     "rejects": [{"when": "이미 한 번 연장했다", "error": "AlreadyExtended"}, {"when": "RETURNED 상태다", "error": "LoanClosed"}],
      "steps": ["C2", "C7"], "rules": ["INV-04.1", "INV-04.2"], "judged": [{"rules": ["INV-09.1"], "by": "사서", "how": "지난 연장 이유를 넘겨주고 판단 결과를 받는다"}]}]},
-  {"name": "LoanPeriod", "korean": "대출 기간", "kind": "value", "purpose": "시작일과 기한의 짝", "part_of": "Loan", "holds": [{"name": "days", "what": "일수", "meaning": "기한을 정한다"}], "operations": []}
+  {"name": "LoanPeriod", "korean": "대출 기간", "kind": "value", "purpose": "시작일과 기한의 짝", "part_of": "Loan", "fields": [{"name": "start", "type": "Instant", "means": "빌린 때"}, {"name": "due", "type": "Instant", "means": "반납 기한"}], "operations": []},
+  {"name": "Extension", "korean": "연장", "kind": "value", "purpose": "받아들인 연장 하나", "part_of": "Loan", "fields": [{"name": "days", "type": "Integer", "means": "늦춘 날수"}, {"name": "reason", "type": "String", "means": "연장한 이유"}], "operations": []},
+  {"name": "LoanStatus", "korean": "대출 상태", "kind": "enum", "purpose": "대출이 어디까지 왔는지", "part_of": "Loan", "values": [{"name": "LENT", "means": "빌려 간 상태"}, {"name": "RETURNED", "means": "돌려준 상태"}]}
  ],
  "reactions": [{"policy": "P1", "calls": "Loan.extend"}],
  "actor_steps": [{"step": "C5", "why": "이용자가 책을 둘러볼 뿐 지킬 규칙이 없다"}]}
 ```
 
-- `kind`: `aggregate`, `entity` or `value` (with `part_of`; a value that belongs to no aggregate has `used_by`), `service` (with `why`), `outside` (a model of another context this activity asks; only what it asks).
+- `kind`: `aggregate`; `entity`, `value` or `enum` (with `part_of`; a value or enum that belongs to no aggregate has `used_by`), `service` (with `why`), `outside` (a model of another context this activity asks; only what it asks).
 - A line stands in `rules` or in `judged`, never in both. A choice of an actor that a later step depends on is taken by an operation, since a model has to remember it.
 - Every group goes to one model, and each of its lines to the operations of that model that need it. Every command is taken by an operation or listed in `actor_steps`. The events of a command belong to the operation that takes it; only when two operations share a command, `events` of each says which it makes.
 - A model in `models_of_other_activities` is the same model here: use its `name` and `kind` and give only what this activity adds.
 - `present_model` is what was kept before: change what the user asks for, and leave the rest. When the change is about what belongs together, correct `groups` first and send them again as in step 1.
-- Values are Korean and short, one fact each; names are English. No field types, storage, calls between services or technology.
+- Values are Korean and short, one fact each; names are English.
+- A type is a declared model that is no aggregate, the id of a model, also of one elsewhere (`LoanId`, `BookId`), `String`, `Integer`, `Decimal`, `Boolean`, `Instant`, `Duration`, or `List<A>`, `Set<A>`, `Map<A, B>`, `Optional<A>`, `A | B` of these; `void` when nothing is returned. The id of the model itself is a field already. No table columns, storage, calls between services or technology.

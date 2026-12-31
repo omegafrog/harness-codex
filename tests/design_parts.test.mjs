@@ -89,24 +89,27 @@ const STORM = { version: 1, work: {}, notes: [], confirmed_by: 'r:1', gaps: [{ k
     { actor: '이용자', command: '연장을 요청한다', information: ['기한'], rules: [line('INV-01', '연장', '연체가 없으면 연장'), line('INV-02', '반납', '반납하면 대출 종료')], events: [{ event: '연장됨', when: '연체 없음', next: '', rules: [line('INV-01', '연장', '연장은 한 번만')] }, { event: '거절됨', when: '연체 있음', next: '끝', rules: [] }] },
     { policy: '연장되면 알린다', rules: [] }])] },
   'BIZ-02': { name: '반납', method: 4, flows: [flowOf('반납', [{ actor: '이용자', command: '책을 돌려준다', information: [], rules: [line('INV-02', '반납', '반납하면 대출 종료')], events: [{ event: '반납됨', rules: [] }] }])] } } };
-const operation = (name, extra) => ({ name, takes: '요청', gives: '결과', does: '한다', ...extra });
-const LOAN = { name: 'Loan', korean: '대출', kind: 'aggregate', purpose: '대출 약속을 지킨다', identity: { name: 'loanId', meaning: '대출 한 건' }, together: '연체와 연장', instead: '책이 맡으면 연체를 모른다', states: ['빌림 → 연장됨: 연장될 때'], holds: [{ name: 'dueDate', what: '기한', meaning: '연체를 가린다' }] };
+const operation = (name, extra) => ({ name, params: [{ name: 'days', type: 'Integer' }], returns: 'LoanPeriod', does: '한다', ...extra });
+const PERIOD = { name: 'LoanPeriod', korean: '대출 기간', kind: 'value', purpose: '기한', part_of: 'Loan', fields: [{ name: 'due', type: 'Instant', means: '반납 기한' }], operations: [] };
+const STATUS = { name: 'LoanStatus', korean: '대출 상태', kind: 'enum', purpose: '상태', part_of: 'Loan', values: [{ name: 'LENT', means: '빌림' }, { name: 'RETURNED', means: '반납됨' }] };
+const LOAN = { name: 'Loan', korean: '대출', kind: 'aggregate', purpose: '대출 약속을 지킨다', identity: { name: 'loanId', meaning: '대출 한 건' }, together: '연체와 연장', instead: '책이 맡으면 연체를 모른다', states: [{ from: 'NEW', to: 'LENT', by: 'extend', when: '빌릴 때' }], fields: [{ name: 'period', type: 'LoanPeriod', means: '연체를 가린다' }, { name: 'status', type: 'LoanStatus', means: '상태' }] };
 const EXTEND = operation('extend', { steps: ['C1'], rules: ['INV-01.1'], judged: [{ rules: ['INV-01.2'], by: '사서', how: '연장 횟수를 넘겨준다' }] });
+const LOANS = (loan, ...more) => [loan, ...more, PERIOD, STATUS];
 const parts = () => activities(REQUIREMENTS);
 
 test('a model is taken only when every rule line, command, event and policy has its one place', () => {
   const task = modelTask(STORM, parts(), 'BIZ-01');
   assert.deepEqual([task.lines.map((item) => item.ref), task.commands.map((item) => item.id), task.events.map((item) => item.id), task.policies.map((item) => item.id)], [['INV-01.1', 'INV-01.2'], ['C1'], ['E1', 'E2'], ['P1']]);
   assert.deepEqual(task.elsewhere, { 'INV-02 반납': ['반납하면 대출 종료'] }, 'a rule of another activity is shown, not asked for');
-  const good = { models: [{ ...LOAN, operations: [EXTEND] }], reactions: [{ policy: 'P1', calls: 'Loan.extend' }] };
+  const good = { models: LOANS({ ...LOAN, operations: [EXTEND] }), reactions: [{ policy: 'P1', calls: 'Loan.extend' }] };
   assert.deepEqual(modelProblems(task, good), []);
   const found = (reply) => modelProblems(task, reply).join('\n');
-  assert.match(found({ ...good, models: [{ ...LOAN, operations: [operation('extend', { rules: ['INV-01.1', 'INV-09.1'] })] }], reactions: [] }), /no rule line INV-09\.1[\s\S]*No model keeps INV-01\.2[\s\S]*No operation takes C1[\s\S]*misses P1/);
-  assert.match(found({ ...good, models: [...good.models, { ...LOAN, name: 'Reader', korean: '이용자', operations: [operation('check', { rules: ['INV-01.1'] })] }] }), /is an actor[\s\S]*kept by Loan and Reader/);
-  assert.match(found({ ...good, models: [{ ...LOAN, together: '', operations: [EXTEND] }] }), /`together` is missing/);
+  assert.match(found({ ...good, models: LOANS({ ...LOAN, operations: [operation('extend', { rules: ['INV-01.1', 'INV-09.1'] })] }), reactions: [] }), /no rule line INV-09\.1[\s\S]*No model keeps INV-01\.2[\s\S]*No operation takes C1[\s\S]*misses P1/);
+  assert.match(found({ ...good, models: [...good.models.slice(0, 1), PERIOD, STATUS, { ...LOAN, name: 'Reader', korean: '이용자', operations: [operation('check', { rules: ['INV-01.1'] })] }] }), /is an actor[\s\S]*kept by Loan and Reader/);
+  assert.match(found({ ...good, models: LOANS({ ...LOAN, together: '', operations: [EXTEND] }) }), /`together` is missing/);
   const shared = [EXTEND, operation('refuse', { steps: ['C1'], events: ['E2'] })];
-  assert.match(found({ ...good, models: [{ ...LOAN, operations: shared }] }), /which makes E1/);
-  const split = { ...good, models: [{ ...LOAN, operations: [{ ...EXTEND, events: ['E1'] }, shared[1]] }] };
+  assert.match(found({ ...good, models: LOANS({ ...LOAN, operations: shared }) }), /which makes E1/);
+  const split = { ...good, models: LOANS({ ...LOAN, operations: [{ ...EXTEND, events: ['E1'] }, shared[1]] }) };
   assert.deepEqual(modelProblems(task, split), []);
   assert.deepEqual(keptModel(task, split, 'lending').models[0].operations.map((item) => item.events), [['연장됨'], ['거절됨']]);
 });
@@ -116,20 +119,32 @@ test('the rules are grouped on their own, and a copy of the flows is no model', 
   assert.deepEqual(groupProblems(task, { groups: [group('연장', ['INV-01.1', 'INV-01.2'])] }), []);
   assert.match(groupProblems(task, { groups: [group('연장', ['INV-01.1'], { facts: ['1', '2', '3', '4', '5', '6'], breaks: '' })] }).join('\n'), /6 facts[\s\S]*`breaks`[\s\S]*INV-01\.2 .* stands in 0 groups/);
   const groups = numberedGroups({ groups: [group('연체', ['INV-01.1']), group('횟수', ['INV-01.2'], { kept_by: 'judged' })] });
-  const make = (taken, operations = [EXTEND]) => modelProblems(task, { models: [{ ...LOAN, groups: taken, operations }], reactions: [{ policy: 'P1', calls: 'Loan.extend' }] }, [], groups).join('\n');
+  const make = (taken, operations = [EXTEND]) => modelProblems(task, { models: LOANS({ ...LOAN, groups: taken, operations }), reactions: [{ policy: 'P1', calls: 'Loan.extend' }] }, [], groups).join('\n');
   assert.equal(make([{ id: 'G1' }, { id: 'G2', why: '동시에 두 번 연장된다' }]), '');
   assert.match(make([{ id: 'G1' }, { id: 'G2' }]), /`why` is missing for G2/);
   assert.match(make([{ id: 'G1' }]), /G2 \(횟수\) is taken by 0 models/);
   assert.match(make([{ id: 'G1' }, { id: 'G2', why: '동시' }], [{ ...EXTEND, does: '연장을 요청한다' }]), /only repeats the words of a command/);
   assert.match(make([{ id: 'G1' }, { id: 'G2', why: '동시' }], [EXTEND, operation('ask', { judged: [{ rules: ['INV-01.1'], by: '사서', how: '보여준다' }] })]), /INV-01\.1 stand in `rules` and in `judged`/);
-  assert.match(modelProblems(task, { models: [{ ...LOAN, groups: ['G1', 'G2', 'G3', 'G4'].map((id) => ({ id, why: '동시' })), operations: [EXTEND] }] }, [], [...groups, { id: 'G3', about: '셋', rules: [] }, { id: 'G4', about: '넷', rules: [] }]).join('\n'), /takes 4 groups \(연체 \/ 횟수 \/ 셋 \/ 넷\)/);
+  assert.match(modelProblems(task, { models: LOANS({ ...LOAN, groups: ['G1', 'G2', 'G3', 'G4'].map((id) => ({ id, why: '동시' })), operations: [EXTEND] }) }, [], [...groups, { id: 'G3', about: '셋', rules: [] }, { id: 'G4', about: '넷', rules: [] }]).join('\n'), /takes 4 groups \(연체 \/ 횟수 \/ 셋 \/ 넷\)/);
   const many = { ...task, commands: ['1', '2', '3', '4', '5'].map((n) => ({ id: `C${n}`, actor: '사서', command: `일 ${n}`, events: [] })), events: [], policies: [] };
-  assert.match(modelProblems(many, { models: [{ ...LOAN, groups: [{ id: 'G1' }, { id: 'G2', why: '동시' }], operations: many.commands.map((item, at) => operation(`op${at}`, { steps: [item.id], rules: ['INV-01.1'], judged: [{ rules: ['INV-01.2'], by: '사서', how: '넘겨준다' }] })) }] }, [], groups).join('\n'), /one operation for each command[\s\S]*the same `how`/);
+  assert.match(modelProblems(many, { models: LOANS({ ...LOAN, groups: [{ id: 'G1' }, { id: 'G2', why: '동시' }], operations: many.commands.map((item, at) => operation(`op${at}`, { steps: [item.id], rules: ['INV-01.1'], judged: [{ rules: ['INV-01.2'], by: '사서', how: '넘겨준다' }] })) }) }, [], groups).join('\n'), /one operation for each command[\s\S]*the same `how`/);
+});
+
+test('a model is a class: typed fields, signatures and states out of declared parts', () => {
+  const task = modelTask(STORM, parts(), 'BIZ-01'), found = (models) => modelProblems(task, { models, reactions: [{ policy: 'P1', calls: 'Loan.extend' }] }).join('\n'), loan = { ...LOAN, operations: [EXTEND] };
+  assert.equal(found(LOANS(loan)), '');
+  assert.match(found([{ ...loan, fields: [{ name: 'due', type: 'String', means: '기한' }], states: [] }, PERIOD]), /no field is an entity or a value/);
+  assert.match(found(LOANS({ ...loan, fields: [...LOAN.fields, { name: 'reader', type: 'Reader', means: '이용자' }, { name: 'note', type: '연장 기록', means: '글' }] })), /type Reader is declared nowhere[\s\S]*"연장 기록" is no type/);
+  assert.equal(found(LOANS({ ...loan, fields: [...LOAN.fields, { name: 'reader', type: 'Optional<ReaderId>', means: '이용자' }], operations: [{ ...EXTEND, returns: 'LoanPeriod | LoanStatus' }] })), '');
+  assert.match(found(LOANS({ ...loan, states: [{ from: 'LENT', to: 'LOST', by: 'lose', when: '잃을 때' }] })), /LENT → LOST by lose/);
+  assert.match(found([...LOANS(loan), { ...PERIOD, name: 'Unused' }]), /Unused: no field, parameter or result has this type/);
+  const view = modelDocument([keptModel(task, { models: LOANS({ ...loan, operations: [{ ...EXTEND, rejects: [{ when: '이미 연장했다', error: 'AlreadyExtended' }] }] }), reactions: [{ policy: 'P1', calls: 'Loan.extend' }] }, 'lending')]);
+  for (const text of ['Loan «Aggregate Root» 대출', 'loanId : LoanId', 'extend(days: Integer) → LoanPeriod', '거절 AlreadyExtended: 이미 연장했다', 'NEW → LENT : extend()', 'LoanStatus «Enum»']) assert.ok(view.includes(text), text);
 });
 
 test('activities that share a model make it one, and the tables hold what the checks of the design ask for', () => {
   const first = modelTask(STORM, parts(), 'BIZ-01'), second = modelTask(STORM, parts(), 'BIZ-02');
-  const one = keptModel(first, { models: [{ ...LOAN, operations: [EXTEND] }], reactions: [{ policy: 'P1', calls: 'Loan.extend' }] }, 'lending');
+  const one = keptModel(first, { models: LOANS({ ...LOAN, operations: [EXTEND] }), reactions: [{ policy: 'P1', calls: 'Loan.extend' }] }, 'lending');
   const reply = { models: [{ name: 'Loan', kind: 'aggregate', operations: [operation('close', { steps: ['C1'], rules: ['INV-02.1'] })] }] };
   assert.notDeepEqual(modelProblems(second, reply), []);
   assert.deepEqual(modelProblems(second, reply, contextModels([one])), [], 'only what is added has to be said');
@@ -138,7 +153,9 @@ test('activities that share a model make it one, and the tables hold what the ch
   assert.ok(!design.includes('옛 표') && design.includes('그대로') && design.endsWith('## 구현 의존 방향\n\n끝\n'));
   assert.equal(designWithModels(design, [one, keptModel(second, reply, 'lending')], 'p1'), design);
   const [context] = readContextDesign(design);
-  assert.deepEqual([context.models.length, context.models[0]['업무'], context.aggregates[0].Root], [1, 'BIZ-01, BIZ-02', 'Loan']);
+  assert.match(context.models[0]['필드·구성 값'], /period: LoanPeriod/);
+  assert.match(design, /클래스 다이어그램: 없음/);
+  assert.deepEqual([context.models.length, context.models[0]['업무'], context.aggregates[0].Root], [3, 'BIZ-01, BIZ-02', 'Loan']);
   assert.deepEqual(context.rules.map((row) => [row['소유 모델'], row['담당 메서드']]), [['Loan', 'Loan.extend'], ['Loan', 'Loan.close']]);
   assert.match(modelDocument([one]), /\| INV-01 연장 \| Loan\.extend \|/);
 });
@@ -158,7 +175,7 @@ test('the command makes the models of one activity after the other, and stops ea
   assert.deepEqual([next.activity, next.left, input.context, input.left_to_the_design], ['BIZ-01', ['BIZ-01', 'BIZ-02'], 'lending', ['BIZ-01 (INV-01): 재시도 — 횟수']]);
   assert.equal(run('next', '--biz', 'BIZ-02').activity, 'BIZ-02');
   assert.equal(run('pause', '--part', 'domain-model', '--partly').status, 1, 'there is nothing to look at yet');
-  put('bad.json', JSON.stringify({ models: [{ ...LOAN, operations: [] }] })); put('one.json', JSON.stringify({ models: [{ ...LOAN, groups: [{ id: 'G1' }], operations: [EXTEND] }], reactions: [{ policy: 'P1', calls: 'Loan.extend' }] }));
+  put('bad.json', JSON.stringify({ models: LOANS({ ...LOAN, operations: [] }) })); put('one.json', JSON.stringify({ models: LOANS({ ...LOAN, groups: [{ id: 'G1' }], operations: [EXTEND] }), reactions: [{ policy: 'P1', calls: 'Loan.extend' }] }));
   assert.equal(run('model', '--biz', 'BIZ-01', '--input', 'bad.json').status, 1);
   assert.deepEqual(run('model', '--biz', 'BIZ-01', '--input', 'one.json').left, ['BIZ-02']);
   assert.equal(run('pause', '--part', 'domain-model').errors[0].code, 'MODEL_MISSING');
