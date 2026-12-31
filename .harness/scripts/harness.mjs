@@ -670,8 +670,9 @@ function questionBatch(stageId, state, questions) {
 // E2E 2026-12-08 finding 6: a fresh session that re-runs `next` with the user's answer as its turn text must pass that answer
 // via reply instead of asking again; whether the turn answers the questions is the orchestrator's call, never the runner's.
 const REPLY_CMD = `\`node .harness/scripts/harness.mjs reply --text <verbatim> (--intent recommended | --choices '[{"question_id":"<id>","option_id":"<id>"}]')\``;
-// Without this a wish to have the questions checked again had no visible way in: the relay answered with another stage, or not at all.
-const REDO = ' When the user does not answer but wants the questions checked again or the result behind them changed, pass the words with --revise-text and --revise-stage <stage_id of this ask> instead.';
+// A user who opens a turn with a request (go back to a stage, add something) while a question is still open is not answering it. Without
+// this way in, the relay passed the request as an answer, nothing was recorded and the old question was asked again.
+const REDO = ' When the user\'s message of this turn asks for something instead of answering (to run an earlier stage again, to add or change something, to have the questions checked again), show nothing and pass the whole message verbatim now: `node .harness/scripts/harness.mjs reply --revise-text <verbatim> --revise-stage <stage>`, where <stage> is the one of revisable_stages that the user names or that owns what changes (the stakeholder discussion is discover), else the stage_id of this ask.';
 function batchInstruction(stageId, index, total, batch, shown) {
   const ids = batch.map((question) => question.question_id).join('\n');
   const same = (asked) => asked?.stage_id === stageId && asked?.batch?.index === index && (asked.questions || []).map((question) => question.question_id).join('\n') === ids;
@@ -679,7 +680,7 @@ function batchInstruction(stageId, index, total, batch, shown) {
   const undeclared = last?.handled_as?.reason === 'no_choices_declared' && same(last.asked)
     ? ' The previous reply was not recorded because it declared no choices; the runner did not judge the user\'s words. Declare one choice per question with --choices.'
     : '';
-  if (!shown) return `Show these questions in Korean (batch ${index} of ${total}; one AskUserQuestion call), then end the turn: the user has not seen them, so no earlier words answer them, a wish to stop here included, and no \`reply\` runs before the user answers. With the answer run ${REPLY_CMD} for this batch only.${undeclared}${REDO}`;
+  if (!shown) return `Show these questions in Korean (batch ${index} of ${total}; one AskUserQuestion call), then end the turn: the user has not seen them, so no earlier words answer them, a wish to stop here included, and no \`reply --text\` runs before the user answers. With the answer run ${REPLY_CMD} for this batch only.${undeclared}${REDO}`;
   return `These questions (batch ${index} of ${total}) were already shown. If this turn's user message answers them, pass it now verbatim: run ${REPLY_CMD} for this batch only, declaring the option id of each question. Show the questions in Korean (one AskUserQuestion call) only when the user has not answered them.${undeclared}${REDO}`;
 }
 
