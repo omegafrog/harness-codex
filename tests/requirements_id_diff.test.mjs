@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { requirementIdDigests, diffRequirementIds, recordRequirementIds, readRequirementIdDiff, readStampedRequirementIdDiff, captureRequirementInputScope } from '../.harness/src/workflow/requirements-id-diff.mjs';
 import { sessionOutputPath } from '../.harness/src/workflow/session-output.mjs';
 import { unreadRequirementIdDiff } from '../.harness/src/workflow/stage-input.mjs';
-import { staleFeedback } from '../.harness/src/workflow/stage-reopen.mjs';
+import { COMPARES_ITSELF, staleFeedback } from '../.harness/src/workflow/stage-reopen.mjs';
 
 const doc = (extra = '') => `# Req\n\n## Rules\n- BIZ-1: Users pay.\n  continued line\n- INV-2: Total >= 0.\n### EX-3 Refund\nBody.\n- AC-4: ok\n${extra}`;
 const workspace = async () => { const root = await mkdtemp(join(tmpdir(), 'rid-')); await mkdir(join(root, '.io'), { recursive: true }); return root; };
@@ -63,6 +63,7 @@ test('feedback lists, caps and unlisted-id sentence', () => {
   const many = Array.from({ length: 45 }, (_, i) => `BIZ-${i + 1}`);
   const text = staleFeedback('domain-model', { owner_stage: 'requirements-fix', removed_ids: ['INV-2'], changed_ids: many, added_ids: ['BIZ-99'] });
   assert.match(text, /IDs removed from requirements: INV-2/);
+  assert.doesNotMatch(COMPARES_ITSELF, /IDs|delta|only the listed/, 'a design built on event storming gets no list: its commands compare');
   assert.match(text, /IDs changed in requirements: BIZ-1, .*BIZ-40 \+5 more\./);
   assert.match(text, /IDs added: BIZ-99/);
   assert.match(text, /update only the listed ids/);

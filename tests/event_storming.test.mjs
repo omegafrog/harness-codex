@@ -381,6 +381,13 @@ test('tactical design starts with event storming until it is confirmed, except t
   put('.io/runtime/stakeholders/p1/event-storming/storm.json', JSON.stringify({ ...storm, confirmed_by: 'r:1' }));
   assert.equal(first({ user_revision: true }), false);
   assert.equal(first({ reopen: { reason: 'dependency_gap' } }), false);
+  const kept = { ...drive(emptyStorm(), activities(spec()), ['confirm'], NO_GAPS), confirmed_by: 'r:1' }, before = readFileSync(join(root, 'docs/specs/p1/requirements.md'), 'utf8');
+  put('.io/runtime/stakeholders/p1/event-storming/storm.json', JSON.stringify(kept));
+  assert.equal(first({ user_revision: true }), false, 'nothing changed under it');
+  put('docs/specs/p1/requirements.md', spec('\n- 룰북 변경 시 결과 초기화'));
+  assert.equal(first({ user_revision: true }), true, 'the rules changed under the confirmed result');
+  put('docs/specs/p1/requirements.md', before);
+  put('.io/runtime/stakeholders/p1/event-storming/storm.json', JSON.stringify({ ...storm, confirmed_by: 'r:1' }));
   assert.equal(first({ reopen: { reason: 'upstream_changed' } }), true);
   put('docs/specs/p1/requirements.md', '# 요구사항\n\n옛 형식\n');
   assert.equal(first(), false);

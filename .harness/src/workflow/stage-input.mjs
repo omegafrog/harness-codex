@@ -31,7 +31,7 @@ import { isSupersededRevision, legacyMergedStages, PRE_SPEC_STAGES, REQUIREMENTS
 import { awaitsFrontendDesign, frontendDesignCompleted, frontendDesignHandoffNext } from './frontend-design-handoff.mjs';
 import { captureRequirementInputScope, readStampedRequirementIdDiff } from './requirements-id-diff.mjs';
 import { nextReadyTicketForRunner } from './tickets-json.mjs';
-import { changedIdsOf, reopenPairKey, markRequirementsRevision, resolveReopen, staleFeedback, takeOwnerGaps } from './stage-reopen.mjs';
+import { COMPARES_ITSELF, changedIdsOf, reopenPairKey, markRequirementsRevision, resolveReopen, staleFeedback, takeOwnerGaps } from './stage-reopen.mjs';
 import { designChangeNote, refreshChangeNote } from './design-change-scope.mjs';
 import { QUICK_FIX_STAGE, isQuickFixRequest, quickFixNeedsFullFlow } from './quick-fix.mjs';
 import { migrateLegacyTacticalDesign } from './stage-commit.mjs';
@@ -514,7 +514,11 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   }
   if (staleMark?.reopen_scope && feedback !== null && !feedback.includes('Reopen scope:')) feedback += `\n\n${(await import('./reopen-scope.mjs')).scopeFeedback(staleMark.reopen_scope)}`;
   const plannedExecutionId = newId({ root, stage: stageId });
-  if (staleMark && feedback !== null && ['tactical-design', 'interface', 'to-ticket'].includes(stageId) && /^[0-9a-f]{40}$/.test(String(priorEntry?.document_commit_sha ?? ''))) {
+  // Event storming and the models built on it keep the rules they were made from and compare them with the present ones themselves. A list
+  // of everything that differs since the last completed design (long ago, when it goes part by part) only costs the worker the reading.
+  const comparesItself = stageId === 'tactical-design' && designByPart(root, await readFile(join(session, 'worktree.json'), 'utf8').then((text) => parseWorktreeRecord(text).plan_set_id).catch(() => null));
+  if (staleMark && comparesItself && feedback !== null && feedback.startsWith('Upstream changed:')) feedback = COMPARES_ITSELF;
+  if (staleMark && !comparesItself && feedback !== null && ['tactical-design', 'interface', 'to-ticket'].includes(stageId) && /^[0-9a-f]{40}$/.test(String(priorEntry?.document_commit_sha ?? ''))) {
     const planSetForNote = await readFile(join(session, 'worktree.json'), 'utf8').then((text) => parseWorktreeRecord(text).plan_set_id).catch(() => null);
     const scopeNote = planSetForNote ? await designChangeNote({ root, planSetId: planSetForNote, sinceSha: priorEntry.document_commit_sha, executionId: plannedExecutionId, stageId }).catch(() => '') : '';
     if (scopeNote) feedback = `${feedback}\n\n${scopeNote}`;
@@ -1170,7 +1174,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   if (feedback !== null && priorEntry) {
     const chained = await composeFeedbackChain({ root, entry: priorEntry, feedback, scope: chainScope, recorded: stageId === 'discover' });
     feedback = chained.feedback;
-    if (['tactical-design', 'interface', 'to-ticket'].includes(stageId)) feedback = await refreshChangeNote(feedback, { root, planSetId: plan_set_id, executionId: execution_id, stageId });
+    if (!comparesItself && ['tactical-design', 'interface', 'to-ticket'].includes(stageId)) feedback = await refreshChangeNote(feedback, { root, planSetId: plan_set_id, executionId: execution_id, stageId });
     chainScope = chained.scope;
   }
   // Reopen scope: the owner rerun carries it from the reopen plan, a downstream rerun from its stale mark (plus ids the owner changed).
@@ -1214,12 +1218,13 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   // The persona binding the GUIDE would otherwise look up with one command; left out when it cannot be resolved.
   if (input.skill === 'tactical-design' && eventStormingFirst({ root, planSetId: plan_set_id, stageId, context: input.context })) {
     input.context.event_storming = true;
-    if (feedback !== null && priorEntry) {
-      earlierFeedback = { path: join(stageExecutionPaths(root, execution_id).directory, 'feedback-earlier.md'), text: feedback };
-      feedback = await briefFeedback({ root, entry: priorEntry, inbound: inboundFeedback, full: feedback, path: earlierFeedback.path });
-    }
   }
   else if (input.skill === 'tactical-design' && designByPart(root, plan_set_id)) input.context.design_by_part = true;
+  if ((input.context.event_storming || input.context.design_by_part) && feedback !== null && priorEntry) {
+    earlierFeedback = { path: join(stageExecutionPaths(root, execution_id).directory, 'feedback-earlier.md'), text: feedback };
+    // What the user said with the approval that led here ("only this activity, then show me") is about this run.
+    feedback = await briefFeedback({ root, entry: priorEntry, inbound: [inboundFeedback, ...(staleMark && comparesItself && input.context.requirements_approval ? [saidByUser(input.context.requirements_approval.answer)] : [])].join('\n\n'), full: feedback, path: earlierFeedback.path });
+  }
   if (PERSONA_STAGES.includes(input.skill) || input.context.event_storming) {
     try {
       const { model, reasoning_effort } = await resolveSkillBinding({ root, skill: 'stakeholder-persona', executionProvider: provider, helper: true });

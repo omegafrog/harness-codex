@@ -10,13 +10,13 @@ export const CHAIN_TOTAL_CAP = 8000;
 
 const isCompleted = (attempt) => attempt?.status === 'completed' && (attempt.code ?? 'OK') === 'OK';
 
-// Event storming reads its state from its own record, so what the runner wrote about earlier attempts tells its worker nothing.
+// Event storming and the design that goes part by part read their state from their own records, so what the runner wrote about earlier attempts tells its worker nothing.
 // It gets the reason of this attempt, what the user said since it last asked, and the path of the rest.
 export async function briefFeedback({ root, entry, inbound, full, path }) {
   const { feedback } = await composeFeedbackChain({ root, entry, feedback: inbound, scope: null, recorded: true });
   const own = inbound.length > CHAIN_NEWEST_CAP ? `${inbound.slice(0, CHAIN_NEWEST_CAP)}... (trimmed)` : inbound;
   const words = [...new Set(userWordsIn(feedback))].filter((text) => !own.includes(text)).map(saidByUser);
-  return [own, ...(words.length ? [`The user said before:\n${words.join('\n')}`] : []), ...(full.trim() === own.trim() ? [] : [`Runner text about earlier attempts and changed documents is in ${path}. Event storming does not need it; read it only when you go on with the design.`])].join('\n\n');
+  return [own, ...(words.length ? [`The user said before:\n${words.join('\n')}`] : []), ...(full.trim() === own.trim() ? [] : [`Runner text about earlier attempts and changed documents is in ${path}. The commands of this stage tell what is left to do; you do not need it.`])].join('\n\n');
 }
 
 // Unresolved reasons of a stage: the inbound feedback and reopen scope of every earlier attempt since its last completed attempt.

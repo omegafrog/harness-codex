@@ -1,5 +1,6 @@
 // Whether a tactical design run starts with event storming: the approved requirements have rules to work from and the user has not confirmed
-// the result for them. A run that only revises an existing design, or repairs a gap a later stage reported, goes straight to the design.
+// the result for them. A run that only revises an existing design, or repairs a gap a later stage reported, goes straight to the design,
+// unless the rules changed under the confirmed result.
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { mergedStageId } from '../workflow/worktree-stages.mjs';
@@ -29,7 +30,7 @@ export function eventStormingFirst({ root, planSetId, stageId, context = {} }) {
   const designed = existsSync(join(root, 'docs/specs', planSetId, 'tactical-design.md'));
   // What the user says while the result still waits for the confirmation is about that result, not about the old design.
   const storm = readStorm(root, planSetId), waiting = storm && (!storm.confirmed_by || outdatedMethod(storm)) && Object.keys({ ...storm.activities, ...storm.work }).length > 0;
-  if (designed && !waiting && (context.user_revision || context.reopen?.reason === 'dependency_gap')) return false;
   const step = eventStormingStep(root, planSetId);
+  if (designed && !waiting && !(storm && ['update', 'probe'].includes(step)) && (context.user_revision || context.reopen?.reason === 'dependency_gap')) return false;
   return step !== null && step !== 'done';
 }
