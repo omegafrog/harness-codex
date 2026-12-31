@@ -13,7 +13,7 @@ The input has the rule lines and nothing else. Commands and events come after th
 - Put lines together that are decided by the same facts and protect the same thing. The lines of one rule id often belong to different groups: one says what is remembered, another how something sounds.
 - `facts`: what has to be known to decide them, at most five. Rules that need other facts are another group.
 - `breaks`: what goes wrong in the business when one of them holds and another does not. If nothing does, they are not one group.
-- `kept_by`: `fact` when it can be checked by something known (confirmed, public, supported by evidence, already done, whose turn it is); `judged` when only a person or a language model can tell while speaking or acting (how it sounds, what is fair). Do not mix the two in one group.
+- `kept_by`: `fact` when it can be checked by something known (confirmed, public, supported by evidence, already done, whose turn it is); `judged` when only a person or a language model can tell while speaking or acting (how it sounds, what is fair). Do not mix the two in one group: what may be told to whom is a fact even where the telling is judged.
 
 ```json
 {"groups": [{"about": "대출 기한과 연장", "rules": ["INV-04.1", "INV-04.2"], "facts": ["반납 기한", "연장한 횟수"], "kept_by": "fact", "breaks": "이미 연장한 책이 또 연장된다"}]}
@@ -23,7 +23,7 @@ The input has the rule lines and nothing else. Commands and events come after th
 
 The input has your groups with their ids, and the flows with commands (`C`), events (`E`) and policies (`P`).
 
-1. **Start with one model for each group of facts.** Join two only when two things happening at once, or one saved without the other, would break a rule; `why` names that case. When somebody, or the system a little later, can put it right, they stay two and an event carries the change over. Belonging to the same conversation, screen or session is no reason.
+1. **Start with one model for each group of facts.** Join two only when two things happening at once, or one saved without the other, would break a rule; `why` names that case. When somebody, or the system a little later, can put it right, they stay two and an event carries the change over. Belonging to the same conversation, screen or session is no reason. A model takes three groups at most.
 2. **Give a group to the one that knows its facts.** Try the other owner too: the one that would have to be told more is the wrong one. `instead` says what you tried.
 3. **Keep it small.** An aggregate holds what its rules need and nothing it only shows. What is replaced as a whole and not followed over time is a value. What an actor looks at (`information`) becomes part of a model only when a rule is decided by it.
 4. **What fits none.** A rule that needs facts of several models and belongs to none is a service without state. Look twice: a service that decides everything leaves the models empty. A `judged` group goes to the model that hands over what the judgement needs or checks its outcome.
@@ -49,7 +49,8 @@ The input has your groups with their ids, and the flows with commands (`C`), eve
 ```
 
 - `kind`: `aggregate`, `entity` or `value` (with `part_of`; a value that belongs to no aggregate has `used_by`), `service` (with `why`), `outside` (a model of another context this activity asks; only what it asks).
+- A line stands in `rules` or in `judged`, never in both. A choice of an actor that a later step depends on is taken by an operation, since a model has to remember it.
 - Every group goes to one model, and each of its lines to the operations of that model that need it. Every command is taken by an operation or listed in `actor_steps`. The events of a command belong to the operation that takes it; only when two operations share a command, `events` of each says which it makes.
 - A model in `models_of_other_activities` is the same model here: use its `name` and `kind` and give only what this activity adds.
-- `present_model` is what was kept before: change what the user asks for, and leave the rest.
+- `present_model` is what was kept before: change what the user asks for, and leave the rest. When the change is about what belongs together, correct `groups` first and send them again as in step 1.
 - Values are Korean and short, one fact each; names are English. No field types, storage, calls between services or technology.

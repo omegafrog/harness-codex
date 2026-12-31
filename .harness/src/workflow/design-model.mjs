@@ -33,7 +33,7 @@ export function modelTask(storm, parts, biz) {
 }
 
 export const MODEL_STEPS = 2; // a model made before the rules were grouped on their own is made again
-const FACTS = 5;
+const FACTS = 5, GROUPS = 3;
 // First the rules alone: whoever sees the commands copies them, and finds one model that does everything.
 export const groupInput = (task) => ({ activity: `${task.biz} ${task.name}`, rule_lines: Object.fromEntries(task.lines.map((line) => [line.ref, `${line.title}: ${line.line}`])) });
 export const linesDigest = (task) => createHash('sha256').update(JSON.stringify(task.lines)).digest('hex');
@@ -148,6 +148,11 @@ function groupedProblems(groups, models) {
     const owners = taken.filter((item) => item.id === group.id).map((item) => item.model);
     if (owners.length !== 1) { problems.push(`${group.id} (${group.about}) is taken by ${owners.length} models; it goes to one, in its \`groups\``); continue; }
     for (const { item, at, model } of every(models, allRefs)) if (group.rules.includes(item) && model !== owners[0].name) problems.push(`${at} keeps ${item}, which belongs to ${group.id} of ${owners[0].name}`);
+  }
+  for (const model of models) {
+    if (list(model.groups).length > GROUPS) problems.push(`${model.name} takes ${model.groups.length} groups (${model.groups.map((item) => groups.find((group) => group.id === item?.id)?.about ?? item?.id).join(' / ')}): a model that keeps that much is several. Divide it by what each group has to know`);
+    const both = unique(list(model.operations).flatMap((operation) => list(operation.rules)).filter((ref) => list(model.operations).some((operation) => list(operation.judged).some((item) => list(item?.rules).includes(ref)))));
+    if (both.length) problems.push(`${model.name}: ${both.join(', ')} stand in \`rules\` and in \`judged\`: either the model can tell by what it holds, or somebody judges it`);
   }
   for (const model of models) if (list(model.groups).length > 1 && model.kind !== 'service') for (const item of model.groups.slice(1)) if (!filled(item?.why)) problems.push(`${model.name}: \`why\` is missing for ${item?.id}: which two things happening at once would break a rule if this group had a model of its own. Without such a case it is a model of its own`);
   return problems;

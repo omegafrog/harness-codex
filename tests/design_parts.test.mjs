@@ -121,6 +121,8 @@ test('the rules are grouped on their own, and a copy of the flows is no model', 
   assert.match(make([{ id: 'G1' }, { id: 'G2' }]), /`why` is missing for G2/);
   assert.match(make([{ id: 'G1' }]), /G2 \(횟수\) is taken by 0 models/);
   assert.match(make([{ id: 'G1' }, { id: 'G2', why: '동시' }], [{ ...EXTEND, does: '연장을 요청한다' }]), /only repeats the words of a command/);
+  assert.match(make([{ id: 'G1' }, { id: 'G2', why: '동시' }], [EXTEND, operation('ask', { judged: [{ rules: ['INV-01.1'], by: '사서', how: '보여준다' }] })]), /INV-01\.1 stand in `rules` and in `judged`/);
+  assert.match(modelProblems(task, { models: [{ ...LOAN, groups: ['G1', 'G2', 'G3', 'G4'].map((id) => ({ id, why: '동시' })), operations: [EXTEND] }] }, [], [...groups, { id: 'G3', about: '셋', rules: [] }, { id: 'G4', about: '넷', rules: [] }]).join('\n'), /takes 4 groups \(연체 \/ 횟수 \/ 셋 \/ 넷\)/);
   const many = { ...task, commands: ['1', '2', '3', '4', '5'].map((n) => ({ id: `C${n}`, actor: '사서', command: `일 ${n}`, events: [] })), events: [], policies: [] };
   assert.match(modelProblems(many, { models: [{ ...LOAN, groups: [{ id: 'G1' }, { id: 'G2', why: '동시' }], operations: many.commands.map((item, at) => operation(`op${at}`, { steps: [item.id], rules: ['INV-01.1'], judged: [{ rules: ['INV-01.2'], by: '사서', how: '넘겨준다' }] })) }] }, [], groups).join('\n'), /one operation for each command[\s\S]*the same `how`/);
 });
