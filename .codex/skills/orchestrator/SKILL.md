@@ -20,7 +20,7 @@ Harness 원본 자체의 수정 요청도 활성 workflow보다 우선하며 현
 
 Harness 설치·업데이트·진단은 현재 checkout의 [Harness Maintenance](../../../.harness/internal-skills/harness-maintenance/GUIDE.md)를 따르며 workflow를 만들지 않는다. 새 workflow는 진입 명령이 안내한 `setup` 또는 [workflow-compose](../../../.harness/internal-skills/workflow-compose/GUIDE.md)로 시작한다. 제품 경로 검증·독립 E2E·legacy 구현 직접 요청일 때만 `references/capability-routing.md`를 연다.
 
-workflow가 없는 primary checkout에서는 사용자 요청 원문을 그대로 `node .harness/scripts/harness.mjs next --request '<verbatim>'`로 넘긴다. 같은 요청의 linked worktree가 있으면 runner가 `ask`로 선택지를 주고, 답은 `reply --text <verbatim> --intent <option id>`로 넘긴다. compose와 선택 해석은 runner가 한다. linked worktree 안의 계속 요청은 그 위치에서 잇고, 새·별개 workflow는 `primary_workspace_root`에서 `next --request`로 시작한다. 절차는 `references/coordination.md`의 “linked worktree 선택”을 따른다.
+workflow가 없는 primary checkout에서는 사용자 요청 원문을 그대로 `node .harness/scripts/harness.mjs next --request '<verbatim>'`로 넘긴다. 같은 요청의 linked worktree가 있으면 runner가 `ask`로 선택지를 주고, 답은 `reply --text <verbatim> --intent <option id>`로 넘긴다. compose와 선택 해석은 runner가 한다. linked worktree 안에서 받은 요청은 호출어로 시작해도 그 worktree의 workflow에 대한 것이므로 그 위치에서 `next --request`로 넘긴다. 사용자가 별개의 workflow를 새로 만들라고 말했을 때만 `primary_workspace_root`에서 시작한다. 절차는 `references/coordination.md`의 “linked worktree 선택”을 따른다.
 
 ## 시작·재개 옵션
 
