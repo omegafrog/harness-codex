@@ -127,10 +127,12 @@ The roles read `present`, one flow; `points` is what they object to. Do each poi
 
 The activity's rules changed (`changed`: each with its text `before` and `now`), or the user asked for `changes`. `present` holds its flows as they stand. Return in `flows` only those that change, by `name`, each with only what changes in it, as `edits` says, and `starts` or `ends` when they change. A new flow comes whole in the form of `build`, with `starts` and `ends`. What now happens differently has to show in the steps. `without_step` are lines no step has yet: give each its step, or name it in `untouched`. When the flows do already what `changes` asks for, return no flow and say in `already` which flow and path does it.
 
-`untouched`: changed rules after which nobody acts differently, with why. `gaps`: only what the changed rules themselves open.
+`untouched`: changed rules after which nobody acts differently, with why. `gaps`: only what the changed rules themselves open. A change that only writes down an answer of `decided` opens nothing new; raise it only when it contradicts another rule, and name both.
+
+`beyond`: the rules of `changed` whose change says something that no `decision` of `decided` says; the roles look at those. `[]` when the changes only write down what was decided.
 
 ```json
-{"job": "", "flows": [{"name": "", "edits": [], "paths": [], "removed": [], "left_out": []}], "untouched": [{"rule": "INV-01", "why": ""}], "already": "", "gaps": []}
+{"job": "", "flows": [{"name": "", "edits": [], "paths": [], "removed": [], "left_out": []}], "untouched": [{"rule": "INV-01", "why": ""}], "beyond": [], "already": "", "gaps": []}
 ```
 
 ## `probe`

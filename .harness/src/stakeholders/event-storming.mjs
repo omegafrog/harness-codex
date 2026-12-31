@@ -447,10 +447,20 @@ function readUpdated(storm, parts, job, reply) {
   const untouched = list(reply.untouched).filter((item) => filled(item?.rule) && filled(item?.why)), loose = unplacedLines(part, next).filter((line) => !untouched.some((item) => [line.ref, line.rule].includes(item.rule)));
   const silent = changedOf(storm, part).filter((item) => item.now && !item.rule.startsWith('AC-') && !untouched.some((other) => other.rule.split('.')[0] === item.rule) && !kept.some((flow) => [...stepsOf(flow).flatMap(linesIn), ...flow.left_out].some((line) => line.rule === item.rule)));
   if (silent.length) return [`${silent.map((item) => item.rule).join(', ')} changed: return the flow it changes, or name it in untouched with why nobody acts differently`];
+  // The roles look at a change again only for what it brings beyond the user's answers. Asked about the answers too, they would find
+  // something new in each, and the questions would never come to an end.
+  const changed = changedOf(storm, part), beyond = list(reply.beyond).map(ruleOf);
+  if (changed.length && decided(storm, part).length) {
+    if (!Array.isArray(reply.beyond)) return ['beyond must be a list: the rules of changed that say more than decided does, [] when there are none'];
+    const unknown = beyond.filter((rule) => !changed.some((item) => item.rule === rule));
+    if (unknown.length) return [`beyond: ${unknown.join(', ')} is no rule of changed`];
+  }
+  const looked = { ...entry.read };
+  if (Array.isArray(reply.beyond) && decided(storm, part).length) for (const { rule, now } of changed) if (!beyond.includes(rule)) { if (now) looked[rule] = now; else delete looked[rule]; }
   if (loose.length) return [`No step has ${loose.map((line) => `${line.ref} "${line.line}"`).join('; ')}: return the flow it belongs to with it, or name it in untouched with why`];
   const rulesOf = (flow) => ruled(part).filter((rule) => [...stepsOf(flow).flatMap(linesIn), ...flow.left_out].some((line) => line.rule === rule));
   storm.activities[part.id] = { ...entry, name: part.name, digest: part.digest, flows: next.map((flow) => ({ ...flow, rules: rulesOf(flow) })), untouched: [...list(entry.untouched).filter((item) => !untouched.some((other) => other.rule === item.rule)), ...untouched.map((item) => ({ rule: item.rule.split('.')[0], why: oneLine(item.why) }))],
-    ...(entry.positions ? {} : { read: ruleBlocks(part) }) }; // the roles still read the whole, so nothing has to be looked at apart
+    ...(!entry.positions ? { read: ruleBlocks(part) } : entry.read ? { read: looked } : {}) }; // the roles still read the whole, so nothing has to be looked at apart
   storm.notes = storm.notes.filter((note) => note.biz !== part.id);
   addGaps(storm, part.id, reply.gaps);
   storm.confirmed_by = null;

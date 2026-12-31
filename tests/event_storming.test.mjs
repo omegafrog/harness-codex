@@ -30,7 +30,7 @@ const answer = ({ input }, pick = {}) => {
   if (input.task === 'build') return say({ paths: paths(n, input.own_rules), left_out: [], gaps: [] });
   if (input.task === 'read') return say({ stance: 'agree', points: [] });
   if (input.task === 'amend') return say({ paths: input.present.paths, gaps: [], answers: input.points.map((item) => ({ point: item.id, done: true, answer: '고쳤다' })) });
-  if (input.task === 'update') { const [first] = input.present, [path] = structuredClone(first.paths); path.steps[0].rules.push(...input.without_step); return say({ flows: [{ ...first, paths: [path] }], untouched: [], gaps: [] }); }
+  if (input.task === 'update') { const [first] = input.present, [path] = structuredClone(first.paths); path.steps[0].rules.push(...input.without_step); return say({ flows: [{ ...first, paths: [path] }], untouched: [], beyond: input.changed.map((item) => item.rule), gaps: [] }); }
   if (input.task === 'probe') return say({ gaps: [] });
   if (input.task === 'check') return JSON.stringify({ job: input.job, checked: input.gaps.map((gap) => pick.checked?.(gap) ?? { gap: gap.id, verdict: 'open', nearest: { rule: `INV-${gap.biz.slice(4)}`, quote: '등록하면 준비' }, both: ['남음', '사라짐'], against: [] }) });
   return JSON.stringify({ job: input.job, positions: input.gaps.map((gap) => ({ gap: gap.id, stance: 'agree', option: pick.option?.(input, gap) ?? 'O1', reason: '근거' })), same: pick.same ?? [] });
@@ -288,6 +288,25 @@ test('a changed activity is told what changed, and every new line has to reach a
   assert.match(say({ flows: job.input.present }), /No step has INV-01\.2 "룰북 변경 시 결과 초기화"/);
   assert.equal(say({ flows: [], untouched: [{ rule: 'INV-01', why: '표시만 바뀜' }] }), '');
   assert.match(stormReview(storm), /바뀌었지만 흐름에 넣지 않은 규칙[\s\S]*INV-01: 표시만 바뀜/);
+});
+
+test('a change that only writes down the answers of the user is not looked at by the roles again', () => {
+  const start = () => { const parts = activities(spec()), storm = drive(emptyStorm(), parts, ['ask']); recordStormAnswers(storm, parts, { decisions: ['Q-01', 'Q-02'].map((gap) => ({ gap, rule: '결과를 버린다', source: 'r:1' })) }); return storm; };
+  const first = activities(spec('\n- 준비 중 삭제 → 결과 버림').replace('등록하면 준비\n\n#### 완료 조건\n\n##### AC-02', '등록하면 준비\n- 삭제 → 결과 버림\n\n#### 완료 조건\n\n##### AC-02'));
+  const storm = drive(start(), first, ['confirm']);
+  const gap = { case: '버린 뒤 다시 등록', problem: '정해지지 않음', kind: 'missing', refs: ['INV-01'], raised_by: ['LENS-TECH'], options: [option('O1'), option('O2')] };
+  storm.gaps.push({ ...gap, id: 'Q-09', biz: 'BIZ-01', positions: {}, decision: null });
+  recordStormAnswers(storm, first, { decisions: [{ gap: 'Q-09', rule: '다시 준비한다', source: 'r:2' }] });
+  const next = activities(spec('\n- 준비 중 삭제 → 결과 버림\n- 다시 등록 → 다시 준비').replace('등록하면 준비\n\n#### 완료 조건\n\n##### AC-02', '등록하면 준비\n- 삭제 → 결과 버림\n\n#### 완료 조건\n\n##### AC-02'));
+  assert.equal(stormStep(storm, next), 'update');
+  const written = structuredClone(storm), more = structuredClone(storm);
+  assert.match(reader(written, next, 'update').say({ beyond: undefined }), /beyond must be a list/);
+  assert.match(reader(written, next, 'update').say({ beyond: ['INV-02'] }), /INV-02 is no rule of changed/);
+  assert.equal(reader(written, next, 'update').say({ beyond: [] }), '');
+  assert.equal(stormStep(written, next), 'confirm');
+  assert.equal(reader(more, next, 'update').say({ beyond: ['INV-01'] }), '');
+  drive(more, next, ['probe', 'confirm']);
+  assert.equal(stormStep(more, next), 'probe', 'what the user did not decide is looked at');
 });
 
 test('the roles look once at rules that changed, and an answered point stays while its words do', () => {
