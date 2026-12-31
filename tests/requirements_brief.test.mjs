@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildAssignment } from '../.harness/src/workflow/stage-assignment.mjs';
 import { writeOutputSchema } from '../.harness/src/workflow/output-schema.mjs';
-import { answerBrief, answeredQuestions, reviewSlice, revisionBrief } from '../.harness/src/workflow/requirements-brief.mjs';
+import { answerBrief, answeredQuestions, reviewSlice, revisionBrief, shownEntries } from '../.harness/src/workflow/requirements-brief.mjs';
 import { rowsToRepair } from '../.harness/src/workflow/requirements-document-gate.mjs';
+import { RERUN_FEEDBACK } from '../.harness/src/workflow/answer-text.mjs';
 import { shownChanges } from '../.harness/src/workflow/stage-cli.mjs';
 
 const biz = (n, body) => `### BIZ-0${n} 업무 ${n} (SD-01)\n\n**목적**: 목적 ${n}\n\n#### 핵심 규칙\n\n${body}\n`;
@@ -72,7 +73,8 @@ test('a run that only brings answers gets the short guide and the brief instead 
   assert.match(named, /<change_brief>\n## Activities the request names[\s\S]*### BIZ-01/);
   assert.match(named, /User revision — .*말일 자정/);
   assert.doesNotMatch(named, /<reference |<checklist|<focus>/);
-  assert.doesNotMatch(await build({ user_revision: true }, { feedback: '문서 전체를 짧게 써' }), /<change_brief>/);
+  assert.match(await build({ user_revision: true }, { feedback: '보관하는 날을 늘려' }), /<change_brief>\n## The request names no rule/);
+  assert.doesNotMatch(await build({ user_revision: true }, { feedback: RERUN_FEEDBACK }), /<change_brief>/, 'a plain rerun does the whole stage');
   await writeFile(join(root, 'docs/specs/p1/stakeholder-analysis.md'), '## 사용자 결정\n\n### ISS-77 새 결정\n\n**결정**: O1\n');
   assert.doesNotMatch(await build({ user_revision: true }, { feedback: 'INV-01은 말일 자정으로 바꿔' }), /<change_brief>/, 'a discussion result that is not written down has to be read');
 });
@@ -82,14 +84,24 @@ test('a rewritten document is announced by the number of its changed rules, a sm
   assert.match(shownChanges(Array(31).fill('x'))[0], /^규칙 31개/);
 });
 
-test('a revision that names no entry, or most activities, takes the ordinary way; a file name is no entry', async (t) => {
+test('a revision that names an unknown entry, or most activities, takes the ordinary way; a file name is no entry', async (t) => {
   const root = await workspace(t), brief = (request) => revisionBrief({ root, planSetId: 'p1', request });
   assert.ok(brief('INV-01을 고쳐').includes('### BIZ-01'));
   assert.match(brief('INV-01을 고쳐'), /## Rules of the other activities \(names only\)\n\n- BIZ-0[2-9] (?:INV|EX|AC)-\d+ /);
   assert.doesNotMatch(brief('INV-01을 고쳐').split('## Rules of the other activities')[1], /BIZ-01 /);
-  assert.equal(brief('예시: /i/requirements-BIZ-03-예시.md 처럼 전체를 바꿔'), null);
+  assert.match(brief('예시: /i/requirements-BIZ-03-예시.md 처럼 바꿔'), /^## The request names no rule/);
   assert.equal(brief('INV-01, INV-02, EX-09를 고쳐'), null);
   assert.equal(brief('INV-77을 고쳐'), null);
+});
+
+test('a request that quotes a line finds its rule, and one that names nothing gets the names to pick from', async (t) => {
+  const root = await workspace(t), brief = (request) => revisionBrief({ root, planSetId: 'p1', request });
+  assert.match(brief('"담당자에게만 통지"를 "모두에게 통지"로 바꿔'), /## Activities the request names[\s\S]*##### INV-02/);
+  const names = brief('통지를 모두에게 보내게 해');
+  for (const part of ['names no rule', '- BIZ-02 INV-02', '- BIZ-04 INV-04']) assert.ok(names.includes(part), part);
+  assert.ok(!names.includes('담당자에게만'));
+  assert.match(shownEntries({ root, planSetId: 'p1', draftRoot: null, ids: ['INV-02'] }), /담당자에게만 통지/);
+  assert.equal(shownEntries({ root, planSetId: 'p1', draftRoot: null, ids: ['INV-77'] }), null);
 });
 
 test('the reviewer waits for rows the author can repair, not for an open one', () => {

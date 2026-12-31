@@ -3,9 +3,13 @@
 // Usage: node .harness/scripts/harness-requirements.mjs render --plan-set-id <id> [--root <dir>]
 //        node .harness/scripts/harness-requirements.mjs gap-rows --draft <requirements.md> --out <json path> [--execution-id <id> --root <dir>]
 //        node .harness/scripts/harness-requirements.mjs draft --execution-id <id> [--root <dir>]
+//        node .harness/scripts/harness-requirements.mjs show --execution-id <id> --ids INV-01,BIZ-02 [--root <dir>]
+//        node .harness/scripts/harness-requirements.mjs revise --execution-id <id> --input <edits.json> [--root <dir>]
 //        node .harness/scripts/harness-requirements.mjs verify --execution-id <id> [--no-domain-change] [--final] [--root <dir>]
 // draft creates the execution's requirements draft from the previous draft or the canonical files (never overwrites).
 // verify renders that draft, writes the gap review rows and runs the requirements-fix and bounded-context checks in one call.
+// show prints the activities of some rules with their review rows. revise makes the draft, puts exact replacements into it and runs
+// verify --final --no-domain-change: a small change in one call.
 // --final also runs the requirements gates that receive/finish run (without keeping their records) and says whether they pass.
 import { isReaderLayout, layoutProblems, withoutRuleLinks } from '../src/workflow/requirements-layout.mjs';
 import { migrateRequirementsJson, renderRequirementsMarkdown, requirementsJsonPath } from '../src/workflow/requirements-json.mjs';
@@ -14,7 +18,8 @@ import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync, mkdirSyn
 import { basename, dirname, join, resolve } from 'node:path';
 import { committedRequirements, joinRequirements, REQUIREMENTS_REVIEW_DOCUMENT, requirementsReviewPath } from '../src/workflow/requirements-review.mjs';
 import { copiedRules, formerDecisions, formerDecisionsPath, formerRequest, formProblems, isFormerLayout, longLines, misshapen, overlaps, rewriteMapPath, wordy } from '../src/workflow/requirements-rewrite.mjs';
-import { answeredQuestions, reviewSlice } from '../src/workflow/requirements-brief.mjs';
+import { applyEdits, recordUserEdits } from '../src/workflow/requirements-edits.mjs';
+import { answeredQuestions, reviewSlice, shownEntries } from '../src/workflow/requirements-brief.mjs';
 import { requirementsSkeleton } from '../src/workflow/strategic-map.mjs';
 import * as documentGate from '../src/workflow/requirements-document-gate.mjs';
 import { evaluateStakeholderAnalysisGate } from '../src/workflow/stakeholder-analysis-gate.mjs';
@@ -216,7 +221,7 @@ if (command === 'form') {
   console.log(JSON.stringify({ command, biz, form, layout: layoutProblems(text), wordy: wordy(text), next: form.length ? 'Correct these before writing the next activity.' : 'The form holds. Write the next activity the same way.' }));
   process.exit(0);
 }
-if (command === 'draft' || command === 'verify') {
+if (['draft', 'verify', 'show', 'revise'].includes(command)) {
   const executionId = option('execution-id');
   if (!executionId) { console.error(`Usage: node .harness/scripts/harness-requirements.mjs ${command} --execution-id <id> [--root <dir>]`); process.exit(2); }
   try {
@@ -224,6 +229,18 @@ if (command === 'draft' || command === 'verify') {
     const { input } = await findExecutionInput(root, executionId);
     const draft = createDraft(root, input, executionId);
     if (command === 'draft') { console.log(JSON.stringify({ command, draft: draft.paths, created: draft.created })); process.exit(0); }
+    if (command === 'show') {
+      const text = shownEntries({ root, planSetId: draft.planSetId, draftRoot: draft.root, ids: (option('ids') ?? '').split(',').map((id) => id.trim()).filter(Boolean) });
+      console.log(text ?? 'None of these ids stands in the requirements.');
+      process.exit(text ? 0 : 1);
+    }
+    if (command === 'revise') {
+      const { edits } = JSON.parse(readFileSync(resolve(option('input') ?? ''), 'utf8')), files = { requirements: draft.paths.requirements_md, review: join(draft.root, requirementsReviewPath(draft.planSetId)) };
+      const problems = applyEdits({ files, edits });
+      if (problems.length) { console.log(JSON.stringify({ command, edited: false, problems, next: 'Nothing was written. Correct these and run revise again with all edits.' })); process.exit(1); }
+      recordUserEdits({ root, executionId, edits });
+      process.exit(await verify({ root, input, executionId, draft, noDomainChange: true, final: true }));
+    }
     process.exit(await verify({ root, input, executionId, draft, noDomainChange: rest.includes('--no-domain-change'), final: rest.includes('--final') }));
   } catch (error) { console.error(JSON.stringify({ command, error: error.message })); process.exit(2); }
 }

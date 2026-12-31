@@ -1,3 +1,4 @@
+import { applyEdits, lineText, recordUserEdits } from '../.harness/src/workflow/requirements-edits.mjs';
 import './support/trusted-codex-home.mjs';
 import { settleUserSources } from '../.harness/src/workflow/stage-answers.mjs';
 import test from 'node:test';
@@ -6,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { uncheckedAnswers, answersFingerprint, carriedGapReview, checkRequirementsDocument, evaluateRequirementsDocumentGate, gapReviewEvidenceErrors } from '../.harness/src/workflow/requirements-document-gate.mjs';
+import { uncheckedAnswers, answersFingerprint, carriedGapReview, checkRequirementsDocument, evaluateRequirementsDocumentGate, gapReviewEvidenceErrors, gapReviewScope } from '../.harness/src/workflow/requirements-document-gate.mjs';
 import { findExecutionInput } from '../.harness/src/workflow/execution-input.mjs';
 import { resolveSkillSession } from '../.harness/src/workflow/stage-runtime.mjs';
 import { finishNext } from '../.harness/src/workflow/stage-cli.mjs';
@@ -579,6 +580,50 @@ test('an accepted gap review carries to a later run whose content fingerprint is
   await record(stale);
   await write('.io/runtime/executions/rf-2/answers.json', JSON.stringify([{ question_id: 'rf-2:1', answer: '예' }]));
   assert.equal(await carry(), null, 'user answers need the verify run');
+});
+
+test('a line the user dictated, old and new, needs no reviewer; any other change beside it does', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'user-worded-'));
+  writeContextMap(root, 'community');
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const write = async (path, text) => { await mkdir(join(root, path, '..'), { recursive: true }); await writeFile(join(root, path), text); };
+  const gate = (id) => evaluateRequirementsDocumentGate({ root, input: { skill: 'requirements', execution_id: id, context: { plan_set_id: 'community' } }, envelope: { status: 'completed', code: 'OK' } });
+  await write('.io/runtime/orchestrator/state.json', JSON.stringify({ orchestrator_provider: 'codex', stages: { requirements: { execution_id: 'rf-2', attempts: [{ execution_id: 'rf-1' }] } } }));
+  for (const [id, context] of [['rf-1', {}], ['rf-2', { user_revision: true }]]) await write(`.io/community/requirements/${id}/input.json`, JSON.stringify({ schema_version: 1, execution_id: id, skill: 'requirements', context: { stage_id: 'requirements', plan_set_id: 'community', ...context } }));
+  await write('docs/specs/community/requirements.md', doc(NONE));
+  await write('.io/runtime/executions/rf-1/subagents.jsonl', `${JSON.stringify({ event: 'SubagentStop', agent_id: 'r', agent_type: 'requirements_gap_reviewer', result: JSON.stringify(output()) })}\n`);
+  assert.equal((await gate('rf-1')).ok, true);
+  const text = settleUserSources(doc(NONE)), old = text.split('\n').find((line) => /^\s*- INV-01 /.test(line)), before = lineText(old), after = `${before.split(' — ')[0]} 바로`;
+  const edits = [{ before: old, after: old.replace(before, after) }], changed = text.replace(old, edits[0].after);
+  const carry = (requirements) => carriedGapReview({ root, executionId: 'rf-2', requirements });
+  await write('.io/runtime/executions/rf-2/feedback.json', JSON.stringify({ feedback: `"${before}"를 "${after}"로 바꿔` }));
+  assert.equal(await carry(changed), null, 'nothing says yet that the user dictated it');
+  assert.equal(recordUserEdits({ root, executionId: 'rf-2', edits }), 1);
+  assert.equal((await carry(changed))?.basis, 'user_worded');
+  assert.deepEqual((await gapReviewScope({ root, executionId: 'rf-2', requirements: changed })).biz, []);
+  const other = text.split('\n').find((line) => /^\s*- INV-02 /.test(line));
+  assert.ok(other);
+  assert.equal(await carry(changed.replace(other, other.replace(/ — /, ' 언제나 — '))), null, 'another rule changed too');
+  await write('.io/runtime/executions/rf-2/feedback.json', JSON.stringify({ feedback: '더 빠르게 해' }));
+  assert.equal(await carry(changed), null, 'the words are not in the request');
+  await rm(join(root, '.io/runtime/executions/rf-2/feedback.json'));
+  assert.equal(await carry(changed), null, 'no request and no passed gate');
+  await write('.io/runtime/executions/rf-2/gap-review-accepted.json', '{}');
+  assert.equal((await carry(changed))?.basis, 'user_worded', 'the runner drops the request of a finished stage');
+  await rm(join(root, '.io/runtime/executions/rf-2/gap-review-accepted.json'));
+  await rm(join(root, '.io/runtime/executions/rf-2/user-edits.json'));
+  assert.equal(recordUserEdits({ root, executionId: 'rf-2', edits }), 0);
+});
+
+test('edits go in together or not at all', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'edits-')), files = { requirements: join(root, 'a.md'), review: join(root, 'b.md') };
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(files.requirements, '- 하나\n- 둘\n- 둘\n'); await writeFile(files.review, '| 가 |\n');
+  assert.match(applyEdits({ files, edits: [{ before: '- 하나', after: '- 셋' }, { before: '- 둘', after: '' }] }).join(), /edits\[1\]: `before` stands 2 times/);
+  assert.match(await readFile(files.requirements, 'utf8'), /^- 하나/);
+  assert.deepEqual(applyEdits({ files, edits: [{ before: '- 하나', after: '- 값은 $& 그대로' }, { document: 'review', before: '| 가 |', after: '| 가 |\n| 나 |' }] }), []);
+  assert.match(await readFile(files.requirements, 'utf8'), /^- 값은 \$& 그대로/);
+  assert.equal(await readFile(files.review, 'utf8'), '| 가 |\n| 나 |\n');
 });
 
 test('a changed requirements document loses the change history of older documents at its finish; an unchanged one stays as approved', async (t) => {

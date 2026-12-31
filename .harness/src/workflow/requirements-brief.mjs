@@ -3,6 +3,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isReaderLayout, withoutRuleLinks } from './requirements-layout.mjs';
+import { lineText } from './requirements-edits.mjs';
 import { misshapen } from './requirements-rewrite.mjs';
 
 const ID = /\b(?:INV|EX|AC)-\d+\b/g;
@@ -79,7 +80,17 @@ function otherRules({ parts }, biz) {
 }
 const narrow = (parts, biz) => biz.length > 0 && biz.length <= Math.max(2, Object.keys(parts.biz).length / 2);
 
-// What a revision needs that names the entries it is about; null when it names none that exist, or most of the document.
+// The entries a request quotes a line of. A short line stands in many sentences by chance.
+const QUOTED = 8;
+const quotedEntries = ({ entries }, request) => { const said = request.replace(/\s+/g, ' '); return Object.keys(entries).filter((id) => entries[id].text.split('\n').slice(1).map(lineText).some((line) => line.length >= QUOTED && said.includes(line))); };
+// The activities of these ids with what is tied to them, for a worker who had only the names; null when none of them exists.
+export function shownEntries({ root, planSetId, draftRoot, ids }) {
+  const written = writtenDocument(root, planSetId, draftRoot), biz = written ? unique(ids.map((id) => (id.startsWith('BIZ-') ? id : written.parts.entries[id]?.biz)).filter((id) => written.parts.biz[id])) : [];
+  return biz.length ? activitySections(written, biz, 'you asked for').join('\n') : null;
+}
+
+// What a revision needs: the entries it names or quotes, or, when it does neither, the names of all, to pick from. null when it names
+// some that do not exist, or most of the document.
 // `decided`: the request is a list of decisions the user took on open points, however many activities it names.
 export function revisionBrief({ root, planSetId, request, draftRoot = null, decided = false }) {
   const written = planSetId && request ? writtenDocument(root, planSetId, draftRoot) : null;
@@ -87,6 +98,8 @@ export function revisionBrief({ root, planSetId, request, draftRoot = null, deci
   const named = unique(request.match(/(?<![A-Za-z0-9_-])(?:BIZ|INV|EX|AC)-\d+(?![A-Za-z0-9_-])/g) ?? []), { parts } = written;
   const biz = unique(named.map((id) => (id.startsWith('BIZ-') ? id : parts.entries[id]?.biz)).filter((id) => parts.biz[id]));
   if (decided) return biz.length ? ['## Decisions of the user to write down', '', request, '', ...activitySections(written, biz, 'they concern'), ...otherRules(written, biz)].join('\n') : null;
+  if (!named.length) biz.push(...unique(quotedEntries(parts, request).map((id) => parts.entries[id].biz)));
+  if (!named.length && !biz.length) return ['## The request names no rule', '', 'Pick from the names below those it is about, then read their activities with step 1 of the guide.', ...otherRules(written, [])].join('\n');
   return narrow(parts, biz) ? [...activitySections(written, biz, 'the request names'), ...otherRules(written, biz)].join('\n') : null;
 }
 

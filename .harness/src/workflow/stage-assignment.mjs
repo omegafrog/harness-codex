@@ -319,7 +319,8 @@ function narrowChange(root, launched) {
     // A discussion result that is not written down yet is no narrow change, whichever rules the request names: its worker has to read it.
     const said = (name) => { const path = [context.previous_document_draft_root, root].filter(Boolean).map((base) => join(base, 'docs/specs', planSetId, name)).find((file) => existsSync(file)); return path ? readFileSync(path, 'utf8') : ''; };
     if (decisionsNotCarried(said('stakeholder-analysis.md'), `${said('requirements.md')}\n${said('requirements-review.md')}`).length) return null;
-    if (context.user_revision) return answered ? null : revisionBrief({ root, planSetId, request: userRevisionRequest(root, input, launched), draftRoot: context.previous_document_draft_root ?? null });
+    const asked = context.user_revision && !answered ? userRevisionRequest(root, input, launched) : null;
+    if (context.user_revision) return !asked || asked === RERUN_FEEDBACK ? null : revisionBrief({ root, planSetId, request: asked, draftRoot: context.previous_document_draft_root ?? null });
     return !answered ? null : answerBrief({ root, planSetId, answers: JSON.parse(readFileSync(launched.answers_path, 'utf8')), draftRoot: context.previous_document_draft_root ?? null });
   } catch { return null; }
 }

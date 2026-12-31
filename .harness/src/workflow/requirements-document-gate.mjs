@@ -1,4 +1,5 @@
 // Check BIZ field uniqueness before result acceptance and require defined INV, EX and AC entries at coverage completion.
+import { withoutUserEdits } from './requirements-edits.mjs';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -839,6 +840,13 @@ function carryBasis({ accepted, requirements, gapReopen, answered }) {
   if (!answered && sameFingerprint(accepted.requirements_fingerprint, requirementsFingerprint(requirements)) && (!gapReopen || !reopenGapProblem(gapReopen, accepted))) return 'content_unchanged';
   return !gapReopen && Object.keys(fingerprints.biz).every((biz) => unchangedSinceAccepted(accepted, fingerprints, biz, requirements)) ? 'biz_unchanged' : null;
 }
+// The same for a document that differs only by lines the user dictated word for word in the request of this run.
+function carriedBy({ root, executionId, accepted, requirements, gapReopen, answered }) {
+  const basis = carryBasis({ accepted, requirements, gapReopen, answered });
+  if (basis || !accepted) return basis;
+  const before = withoutUserEdits({ root, executionId, text: requirements });
+  return before !== null && carryBasis({ accepted, requirements: before, gapReopen, answered }) ? 'user_worded' : null;
+}
 async function recordCarry(root, executionId, carried) {
   try { await writeFile(sessionOutputPath(root, `runtime/executions/${executionId}/gap-review-carried.json`), JSON.stringify(carried)); } catch { /* a note for the reader; the gate decides again from the accepted record */ }
 }
@@ -856,7 +864,7 @@ export async function carriedGapReview({ root, executionId, requirements = null 
     if (mainReviews(records, chainIds).some(({ review }) => !isVerifyOutput(review))) return null;
     if ((await chainAnswers(root, chainIds)).size) return null;
     const accepted = await newestAccepted(root, ids.filter((id) => id !== executionId));
-    const basis = carryBasis({ accepted, requirements: text, gapReopen: await reopenGap({ root, executionId }), answered: false });
+    const basis = carriedBy({ root, executionId, accepted, requirements: text, gapReopen: await reopenGap({ root, executionId }), answered: false });
     if (!basis) return null;
     const carried = carriedFrom(accepted, basis);
     await recordCarry(root, executionId, carried);
@@ -933,6 +941,7 @@ export async function gapReviewScope({ root, executionId, requirements }) {
   const whole = { biz: all, rows: shown.map(key), defaults: gapReviewDefaults(requirements), changed_ids: null };
   if (!validId(executionId)) return whole;
   try {
+    if ((await carriedGapReview({ root, executionId, requirements }))?.basis === 'user_worded') return { biz: [], rows: [], defaults: [], changed_ids: [] };
     const { ids, chainIds } = await stageExecutionIds(root, executionId);
     const records = [];
     for (const id of ids) records.push({ id, items: await readJsonLines(sessionOutputPath(root, `runtime/executions/${id}/subagents.jsonl`, { create: false })) ?? [] });
@@ -995,7 +1004,7 @@ async function gapReviewEvidenceRun({ root, executionId, requirements, planSetId
   const acceptedRecord = await newestAccepted(root, ids.filter((id) => id !== executionId));
   const allBiz = Object.keys(finalFingerprints.biz);
   const gapReopen = await reopenGap({ root, executionId });
-  const basis = chainMains.length ? null : carryBasis({ accepted: acceptedRecord, requirements, gapReopen, answered: (await chainAnswers(root, chainIds)).size > 0 });
+  const basis = chainMains.length ? null : carriedBy({ root, executionId, accepted: acceptedRecord, requirements, gapReopen, answered: (await chainAnswers(root, chainIds)).size > 0 });
   if (basis) {
     // Nothing changed since the last accepted document: no new review is owed in this chain.
     sink.accepted = { fingerprints: finalFingerprints, biz: Object.fromEntries(allBiz.map((biz) => [biz, acceptedRecord.biz[biz]])), requirements_fingerprint: requirementsFingerprint(requirements), ...(acceptedRecord.reopen_gap ? { reopen_gap: acceptedRecord.reopen_gap } : {}) };
