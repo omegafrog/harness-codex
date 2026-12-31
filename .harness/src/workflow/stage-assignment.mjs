@@ -10,7 +10,8 @@ import { mkdir, open } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { assertWorkspaceTarget } from '../eval/case-workspace.mjs';
 import { cliContext } from './cli-context.mjs';
-import { LEDGER_VERSION, carriedDecisions, decisionText, intentConfirmed, intentLines, openRounds } from '../stakeholders/discussion.mjs';
+import { interviewLines } from '../stakeholders/interview.mjs';
+import { LEDGER_VERSION, carriedDecisions, decisionText, intentConfirmed, intentLines, interviewOpen, openRounds } from '../stakeholders/discussion.mjs';
 import { DESIGN_PARTS_GUIDE, openDesignPart } from './design-parts.mjs';
 import { EVENT_STORMING_GUIDE, decidedGaps } from '../stakeholders/event-storming-phase.mjs';
 import { stripSkillDeclaration } from './skill-declaration.mjs';
@@ -90,21 +91,25 @@ function discussionBlock(input, launched, session, request) {
   // The input is kept at <plan set>/<stage>/<execution>/input.json.
   const ledger = session ? read(join(session, 'runtime/stakeholders', basename(resolve(launched.input_path, '../../..')), 'discussion.json')) : null;
   if (!ledger || ledger.version !== LEDGER_VERSION) return null;
-  const recorded = JSON.stringify([ledger.intent, ledger.confirmed ?? null, ledger.issues, ledger.checks]);
+  const recorded = JSON.stringify([ledger.intent, ledger.confirmed ?? null, ledger.issues, ledger.checks, ledger.interview?.answers ?? null]);
   const answers = (launched.answers_path && read(launched.answers_path) || []).filter((item) => !recorded.includes(item.question_id));
   const asked = (id) => { const result = read(join(session, 'runtime/executions', String(id).split(':')[0], 'result.json')); return (result?.questions ?? result?.result?.questions ?? []).find((question) => question.question_id === id)?.title; };
   const confirmed = intentConfirmed(ledger), missing = openRounds(ledger), open = ledger.issues.filter((issue) => !issue.decision);
-  const next = !confirmed ? 'the user has not confirmed the intent: record an answer to it with `confirm`, or ask for the confirmation (section 0)'
+  const talking = interviewOpen(ledger), summed = talking && answers.some((item) => item.question_id === ledger.interview.summary);
+  const next = summed ? 'the user answered the question that confirms the interview: record it with `confirm`; when the answer says that more is missing, go on with `interview` instead (section 0b)'
+    : talking ? 'the interview goes on: record the answers with `interview` and ask what follows from them (section 0b)'
+    : !confirmed ? 'the user has not confirmed the intent: record an answer to it with `confirm`, or ask for the confirmation (section 0)'
     : missing.length || !ledger.issues.length ? 'the rounds are not finished: run `plan` and go on from there (sections 1 to 3)'
       : open.length ? `${open.map((issue) => issue.issue_id).join(', ')} wait for the user: record the answers with \`decide\`, or ask (section 4)`
         : 'every issue is decided: record an answer listed above with `decide`, which also runs the intent check (section 5), and submit';
   const instructed = input.context?.user_revision === true && request !== RERUN_FEEDBACK;
   return ['<discussion_record>', 'A discussion of this idea is recorded. Take it over: do not read the attachment or the documents again and do not run `start`. The commands below are those of `node .harness/scripts/harness-stakeholder-discussion.mjs`.',
     ...(instructed ? intentLines(ledger) : []),
+    ...(ledger.interview && (talking || instructed) ? ['The interview so far:', ...interviewLines(ledger).map((item) => `- ${item}`)] : []),
     // A named issue comes with its rule, so nobody searches the document for it.
     ...[...carriedDecisions(ledger), ...ledger.issues].map((issue) => `- ${issue.issue_id} ${issue.name}: ${issue.decision ? instructed && String(request).includes(issue.issue_id) ? decisionText(issue) : 'decided' : 'open'}`),
     ...(answers.length ? ['Answers of the user not recorded yet:', ...answers.map((item) => `- ${item.question_id}${asked(item.question_id) ? ` (asked: ${asked(item.question_id)})` : ''}: ${item.answer}`)] : []),
-    `Next: ${instructed ? 'the user started this run with an instruction (feedback_path): carry it out. When it only changes or details a decided issue, record it with `decide` (section 4: `rule` when a sentence of the decided rule is no longer true, `adds` when all of it stays true) and discuss nothing. When it changes the intent or asks to discuss again, run `node .harness/scripts/harness-stakeholder-discussion.mjs confirm --restart true --execution-id <id> --input <file>`; the file has `source` `feedback`, new items in `changes` (a confirmed item is not written over), the part of the idea they bring in `ideas`, and in `handled` one entry for `feedback` and one for each answer above: the decisions above stay, and only what the change opens is discussed; read the rest of the discussion rules for it. Otherwise, ' : ''}${next}.`, '</discussion_record>', ...discussionRules(!confirmed ? null : missing.length || !ledger.issues.length ? ['1', '2 and 3', '4', '5'] : ['4', '5'])];
+    `Next: ${instructed ? 'the user started this run with an instruction (feedback_path): carry it out. When it only changes or details a decided issue, record it with `decide` (section 4: `rule` when a sentence of the decided rule is no longer true, `adds` when all of it stays true) and discuss nothing. When it brings a new goal, or something the person using the service goes through that nobody discussed, start with `interview` (section 0b), never with `confirm`. When it only adds a condition or asks to discuss again, run `node .harness/scripts/harness-stakeholder-discussion.mjs confirm --restart true --execution-id <id> --input <file>`; the file has `source` `feedback`, new items in `changes` (a confirmed item is not written over), the part of the idea they bring in `ideas`, and in `handled` one entry for `feedback` and one for each answer above: the decisions above stay, and only what the change opens is discussed; read the rest of the discussion rules for it. Otherwise, ' : ''}${next}.`, '</discussion_record>', ...discussionRules(talking ? ['0b', ...(summed ? ['1'] : [])] : !confirmed ? null : missing.length || !ledger.issues.length ? ['1', '2 and 3', '4', '5'] : [...(instructed ? ['0b'] : []), '4', '5'])];
 }
 
 export const ASSIGNMENT_FILE = 'assignment.md';

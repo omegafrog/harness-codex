@@ -21,7 +21,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { lstat, readFile, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, normalize, resolve } from 'node:path';
 import { clean, parseTables } from './structure-model.mjs';
-import { LEDGER_VERSION, checkDiscussion, hasSections, intentConfirmed, renderSections, writeSections } from '../stakeholders/discussion.mjs';
+import { LEDGER_VERSION, checkDiscussion, hasSections, intentConfirmed, interviewOpen, renderSections, writeSections } from '../stakeholders/discussion.mjs';
 import { planSetDocument, stakeholderAnalysisSkipped } from './domain-model-gate.mjs';
 import { stageCovers, WORKTREE_STAGE } from './worktree-stages.mjs';
 import { recordFormatNotes } from './format-notes.mjs';
@@ -236,7 +236,7 @@ export function checkStakeholderAnalysis({ request, analysis, status, questions 
     if (structuredSource && !materialAnchors.length) errors.push(error('REQUESTED_FEATURES_NOT_EXTRACTED', 'The request names attached source material with multiple sections or items, but no requested feature is anchored in it. Extract concrete capabilities from that source before asking about unresolved content.'));
   }
   // The stage asks the user to confirm the intent before the rest of the document exists.
-  if (discussion && !intentConfirmed(discussion) && status === 'action_required') return { ok: errors.length === 0, errors, notes };
+  if (discussion && (!intentConfirmed(discussion) || interviewOpen(discussion)) && status === 'action_required') return { ok: errors.length === 0, errors, notes };
   if (!legacyCandidates) {
     const candidateRows = tables.filter(isCandidateTable).flatMap((table) => table.rows);
     for (const row of candidateRows) {

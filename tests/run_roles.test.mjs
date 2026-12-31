@@ -48,6 +48,7 @@ async function workspace(t, provider = 'codex') {
   const file = async (name, value) => { await writeFile(join(root, name), JSON.stringify(value)); return join(root, name); };
   const cli = async (fake, command, ...args) => JSON.parse((await run(process.execPath, [script, command, '--ledger', ledger, '--execution-id', 'e', ...args], { cwd: root, env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, FAKE_LOG: log, FAKE: fake ?? '' } })).stdout);
   await cli(null, 'start', '--root', root, '--input', await file('start.json', { request: '환불', specs: [], ideas: IDEAS, topics_left_out: [], intent: { items: INTENT } }));
+  await writeFile(ledger, JSON.stringify({ ...JSON.parse(await readFile(ledger, 'utf8')), interview: { moments: [], items: [], answers: [], asked: [], confirmed_by: 'd:1' } })); // the user was interviewed before
   const confirm = async (fake) => cli(fake, 'confirm', '--input', await file('confirm.json', { source: 'e:1' }));
   const ran = async () => (await readFile(log, 'utf8').catch(() => '')).split('\n').filter(Boolean).map((line) => JSON.parse(line));
   return { root, cli, file, confirm, ran, executions, ledger: async () => JSON.parse(await readFile(ledger, 'utf8')) };

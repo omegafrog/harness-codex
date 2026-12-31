@@ -57,6 +57,7 @@ test('an instruction instead of an answer can confirm the intent, an invented qu
   assert.throws(() => begin(`${material}:13`, []), /settled is empty for every idea/);
   assert.throws(() => begin(`${material}:13`, [{ rule: 'BR-HR-999', text: 'x' }]), /not in the chosen documents: BR-HR-999/);
   begin(`${material}:13`);
+  put(ledger, JSON.stringify({ ...JSON.parse(readFileSync(join(root, ledger), 'utf8')), interview: { moments: [], items: [], answers: [], asked: [], confirmed_by: 'run-8:1' } })); // the user was interviewed before
   const confirm = (source, extra = {}) => run('confirm', { source, changes: [], handled: [{ input: 'feedback', why: '목표에 있다' }], ...extra }, '--execution-id', id);
   assert.throws(() => confirm(`${id}:1`), /Here: run-9:feedback/);
   assert.match(confirm('feedback'), /"confirmed": true/);

@@ -8,8 +8,9 @@ import { RERUN_FEEDBACK } from '../../.harness/src/workflow/answer-text.mjs';
 import { findExecutionInput } from '../../.harness/src/workflow/execution-input.mjs';
 import { listBaseline, uncoveredChapters, writeBaseline } from '../../.harness/src/stakeholders/baseline.mjs';
 import {
-  CONFIRM_FIRST, ROLES, acceptDifferences, addIssues, awaited, checkInput, collectReplies, concernsOf, confirmIntent, decisionText, intentConfirmed, openFinalRound, openRounds, owes, questionPlan, readLedger, recordCheck, recordDecisions, recordReply, roundInput, setIssues, startDiscussion, toConfirm, updateLedger, writeSections,
+  CONFIRM_FIRST, ROLES, acceptDifferences, addIssues, awaited, checkInput, collectReplies, concernsOf, decisionText, intentConfirmed, interviewOpen, openFinalRound, openRounds, owes, questionPlan, readLedger, recordCheck, recordDecisions, recordReply, roundInput, setIssues, startDiscussion, toConfirm, updateLedger, writeSections,
 } from '../../.harness/src/stakeholders/discussion.mjs';
+import { INTERVIEW_FIRST, confirmInterview, interviewLines, interviewOwed, takeInterview } from '../../.harness/src/stakeholders/interview.mjs';
 import { loadRoleRunner } from '../../.harness/src/providers/role-runner.mjs';
 import { runRoles } from '../../.harness/src/stakeholders/run-roles.mjs';
 import { QUESTIONS_FILE, issueQuestions, issueWordingProblems } from '../../.harness/src/stakeholders/issue-questions.mjs';
@@ -17,6 +18,8 @@ import { QUESTIONS_FILE, issueQuestions, issueWordingProblems } from '../../.har
 const USAGE = `Usage: harness-stakeholder-discussion.mjs <command> [--ledger <discussion.json>]
   sources --root <workspace>           lists the base-branch documents the roles can read
   start  --root <workspace> --input <{request,specs,attachments,ideas,topics_left_out,intent}.json> [--restart true --execution-id <id>]
+  interview --execution-id <id> --input <{specs,moments:[{id,name,state,text,source,settled,goal}],order,items,handled:[{input,into|why}],questions,stopped}.json>
+                                       records what the user said and writes the next questions, or the question that confirms the whole
   confirm --execution-id <id> --input <{source,changes:[{id,text,kind,measure,measure_quote,withdrawn}],handled:[{input,items|why}],ideas}.json> [--restart true]
                                        records the user's answers on the intent
   run    --round 1|2|3 --execution-id <id>   runs what is still owed of a round and goes on as far as no decision is needed
@@ -156,14 +159,27 @@ async function main() {
     input.sources = sources;
     return print(await change((before) => { const ledger = startDiscussion(before, input, { restart: flags.restart === 'true' }); return { ledger, output: { confirmed: Boolean(ledger.intent.confirmed_by), ...(ledger.carried?.length ? { decided_before: ledger.carried.map((issue) => ({ issue_id: issue.issue_id, name: issue.name, decision: decisionText(issue) })), next: 'these decisions stay recorded and every role reads them: do not ask about them again. New issues get the next free ISS-nn' } : {}), ask: toConfirm(ledger), ...(!ledger.intent.confirmed_by && !toConfirm(ledger).length ? { ask_nothing: 'The user confirmed every item before. Run confirm with {"source": "earlier", "changes": [], "handled": [...]}, then round 1' } : {}) } }; }));
   }
+  if (command === 'interview') {
+    const input = await json(flags.input), root = resolve(flags.root ?? process.cwd()), known = await readLedger(path);
+    // Documents of other features the walk passes through: what they settle is not asked, and the roles read them too.
+    const have = (known?.sources?.documents ?? []).map((item) => item.path).filter((item) => item.startsWith('docs/specs/')), more = (input.specs ?? []).filter((item) => !have.includes(item));
+    if (more.length) { const { sources } = await writeBaseline({ root, directory: dirname(path), specs: [...have, ...more], attachments: (known?.sources?.attachments ?? []).map((item) => item.path) }); await change((ledger) => ({ ledger: { ...ledger, sources }, output: null })); }
+    if (!input.moments && !input.items && !input.questions && !input.handled) { const now = await readLedger(path); return print({ read: now.sources?.documents ?? [], ...(now.interview ? { recorded: interviewLines(now) } : {}), next: 'read what the walk needs from these files, then `interview` with moments and questions' }); }
+    const inputs = await userWords(), sources = await userSources();
+    const { questions, output } = await change((ledger) => { const { ledger: next, ...rest } = takeInterview(ledger, input, { executionId: flags['execution-id'], inputs, sources }); return { ledger: next, output: rest }; });
+    await writeFile(join(execution(), QUESTIONS_FILE), `${JSON.stringify(questions, null, 1)}\n`);
+    return print(output);
+  }
   if (command === 'confirm') { const input = await json(flags.input); if (input.source === 'feedback') input.source = `${flags['execution-id']}:feedback`; const sources = await userSources(); const confirmed = await change(async (before) => {
-    const ledger = confirmIntent(before, input, { restart: flags.restart === 'true', inputs: await userWords(), sources });
+    if (interviewOwed(before, input.changes)) throw new Error(INTERVIEW_FIRST);
+    if (interviewOpen(before)) await rm(join(execution(), QUESTIONS_FILE), { force: true });
+    const ledger = confirmInterview(before, input, { restart: flags.restart === 'true', inputs: await userWords(), sources });
     if (!intentConfirmed(ledger)) return { ledger, output: { confirmed: false, ask: toConfirm(ledger), next: 'The user has not said how they would see that this goal is reached (measure_quote is missing or not their words). Do not guess it and start no role: write --document and return action_required with one question per item, its INT-nn in the title, that asks what must get better and how they see it, with concrete options from the documents the roles read' } };
     return { ledger, output: { confirmed: true } };
   });
   const now = await readLedger(path);
   // Nothing was said yet about these parts: the roles start at once.
-  return print({ ...confirmed, ...(confirmed.confirmed ? Object.keys(now.proposals).length ? planOf(now) : await runRound(1) : {}) }); }
+  return print({ ...confirmed, ...(confirmed.confirmed && !interviewOpen(now) ? Object.keys(now.proposals).length ? planOf(now) : await runRound(1) : {}) }); }
   if (command === 'run') return print(await runRound(Number(flags.round)));
   if (command === 'input') return print({ inputs: await roundFiles(Number(flags.round)) });
   if (command === 'collect') {
@@ -200,6 +216,7 @@ async function main() {
   if (!ledger) throw new Error('No discussion yet; run start first');
   if (command === 'check-input') return print({ input: await file('intent-check.json', checkInput(ledger)) });
   if (command === 'plan' && !intentConfirmed(ledger)) return print({ intent: 'not confirmed', unknown: ledger.intent.items.filter((item) => item.unknown).map((item) => item.id), next: CONFIRM_FIRST });
+  if (command === 'plan' && interviewOpen(ledger)) return print({ interview: 'open', recorded: interviewLines(ledger), next: ledger.interview.summary ? 'record the answer to the confirming question with `confirm`' : 'go on with `interview` (section 0b)' });
   if (command === 'plan') return print(planOf(ledger));
   if (command === 'ask') {
     const questions = issueQuestions(ledger, await json(flags.input), flags['execution-id']);

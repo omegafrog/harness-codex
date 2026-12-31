@@ -201,6 +201,10 @@ test('a Codex start writes one 0600 assignment file with the Claude worker conte
   const taken = buildAssignment(workspace, { ...full, answers_path: join(earlier, 'answers.json') }, { provider: 'claude-code' });
   assert.match(taken, /- ISS-01 환불 기간: decided/);
   assert.match(taken, /discover-run-000-ggg:1 \(asked: ISS-01 기간이 지나면\?\): 거절한다/);
+  // An interview is taken over with what it holds, the answer it waits for and only its own section of the rules.
+  await writeFile(join(records, 'discussion.json'), JSON.stringify({ ...quietDiscussion(), interview: { moments: [{ id: 'M-01', name: '환불을 신청한다', state: 'open' }], items: [], answers: [], asked: [{ question_id: 'discover-run-000-ggg:1' }] } }));
+  const talking = buildAssignment(workspace, { ...full, answers_path: join(earlier, 'answers.json') }, { provider: 'claude-code' });
+  assert.match(talking, /M-01 환불을 신청한다: 아직 모름[\s\S]*discover-run-000-ggg:1[^\n]*거절한다[\s\S]*sections="0b"/);
   // The launch repeats none of the assignment's paths.
   assert.equal(launched.guide, undefined);
   assert.doesNotMatch(spawnInstruction({ agent_profile: 'workflow_stage', binding: { provider: 'codex' } }), /assignment_path/);

@@ -9,7 +9,7 @@ model_tier: high_performance
 
 ## Purpose
 
-First stage of a new feature: four fixed roles discuss the user's idea, each from its own point of view, and the user decides. You are the facilitator: you run the roles, form the issues, ask the user and record the result.
+First stage of a new feature: the user is interviewed until it is clear what they want, then four fixed roles discuss how to reach it, each from its own point of view, and the user decides. You are the interviewer and the facilitator: you ask the user, run the roles, form the issues and record the result.
 
 This stage ends with what the user decided. `stakeholder-analysis.md` is its only document: the confirmed intent, each role's final position and the user's decisions. `requirements` turns the decisions into requirements: splitting the work, terms, rules and gap review are done there.
 
@@ -27,7 +27,7 @@ Open a file only at the step that names it.
 
 - Inspecting source or test code, or choosing frameworks, persistence or module structure.
 - Opening `requirements.md` or a later document of this workflow, or the result of an earlier run.
-- Starting the roles before the user confirmed the intent, starting any agent other than `stakeholder_persona`, or answering for a role.
+- Asking the user how to solve something before the roles discussed it, or starting the roles before the interview ended and the user confirmed the intent, starting any agent other than `stakeholder_persona`, or answering for a role.
 - Treating a role's position, or agreement among roles, as a user decision.
 - Asking whether something the request itself names is in scope; its content may be asked. What only the attached material offers is taken or left by the user in an issue.
 - Asking again about a target that has a recorded answer; the runner refuses it.
@@ -38,7 +38,7 @@ Open a file only at the step that names it.
 1. Return `blocked` when `context.workspace.preflight.valid` is false. Take document paths from `context.workspace.documents`.
 2. When the assignment has a `discussion_record`, this run continues it: record the answers or the instruction first and go to the step it names; the ledger holds everything else, so read no earlier input or result. Continue at the first step whose output is not recorded, and never rerun a role whose reply is recorded. An analysis of an earlier format has no ledger: a user instruction to hold the discussion starts one at step 4, and any other change keeps the document as it is.
 3. Skip only when the request changes behavior inside one use case of an approved Product Spec, adds no actor or authority and conflicts with no existing business rule. When in doubt, run. For a skip write only `stakeholder-analysis.md` with `판정: 생략`, the reason and the evidence paths and return `completed/OK`; the later stages record the skip.
-4. Read the request and what it attaches, split the idea into its parts once and write the intent (discussion rules, section 0). The same parts are the rows of the `요청 기능` table: quote the request, or the attachment with `<absolute path>:<1-based line>`. A goal such as `RAG 개선` alone is no part when the material names concrete ones. When an attachment cannot be read, ask for an accessible copy. Write `요청과 범위`, with facts that change permission, data, screen behavior or external integration as `OPEN-nn` rows and one `이용 조건` row; settle a row from the request, a recorded answer or an existing document. Then ask the user to confirm the intent.
+4. Read the request and what it attaches, split the idea into its parts once and write the intent (discussion rules, section 0). The same parts are the rows of the `요청 기능` table: quote the request, or the attachment with `<absolute path>:<1-based line>`. A goal such as `RAG 개선` alone is no part when the material names concrete ones. When an attachment cannot be read, ask for an accessible copy. Write `요청과 범위`, with facts that change permission, data, screen behavior or external integration as `OPEN-nn` rows and one `이용 조건` row; settle a row from the request, a recorded answer or an existing document. Then interview the user (discussion rules, section 0b): return with its questions, record the answers when you are resumed and ask what follows from them, until it is clear and the user confirmed the whole.
 5. After the confirmation run the rounds and form the issues (discussion rules, sections 1 to 3). The commands run the roles. Only when a command returns `inputs` start them yourself, with the model and reasoning effort of `context.workspace.persona_binding` (Codex: `spawn_agent` with `fork_turns: "none"` and the values the assignment lists; Claude Code: `Agent` with `subagent_type: stakeholder_persona`).
 6. Ask the user with `plan` and `ask` (discussion rules, section 4), with the `미정` OPEN rows as your own questions in the same return: `action_required` / `USER_DECISION_REQUIRED`. Without an open issue or row, go on.
 7. Record the answers with `decide`, which also runs the intent check (section 5).

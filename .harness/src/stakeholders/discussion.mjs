@@ -24,6 +24,9 @@ export const CLASSES = Object.freeze({
 export const CHECK_RESULTS = Object.freeze({ reflected: '반영', missing: '빠짐', weakened: '약화', widened: '범위 확대', conflict: '충돌' });
 export const SECTIONS = Object.freeze(['사용자 결정', '역할별 최종 입장', '사용자 의도', '의도 대조', '추가 제안']);
 export const INTENT_QUESTION = '의도 확인';
+// Where the interview stands on one moment of what the person using the service goes through (interview.mjs).
+export const MOMENT_STATES = Object.freeze({ open: '아직 모름', change: '바꾼다', keep: '지금대로', out: '이번에 다루지 않음' });
+export const interviewOpen = (ledger) => Boolean(ledger?.interview && !ledger.interview.confirmed_by);
 
 const squash = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
 const optional = (value) => { const text = squash(value); return text && text !== '-' && text !== 'null' ? text : null; };
@@ -90,7 +93,7 @@ const opinionLine = (ledger, issue) => `${CLASSES[classifyIssue(ledger, issue)]}
 // After a restart the roles discuss only the parts no carried decision settles; the decided ones they read under `decided`.
 export function openIdeas(ledger) {
   const decided = new Set(carriedDecisions(ledger).map((issue) => issue.issue_id));
-  const open = list(ledger.ideas).filter((idea) => !idea.discussed && !list(idea.settled).some((rule) => decided.has(rule.rule)));
+  const open = list(ledger.ideas).filter((idea) => !idea.discussed && (idea.moment || !list(idea.settled).some((rule) => decided.has(rule.rule))));
   if (open.length) return open;
   // Everything is decided and the user wants it discussed again: the question is what still lacks to reach the goals.
   const goals = list(ledger.ideas).filter((idea) => idea.goal);
@@ -147,7 +150,7 @@ export function confirmIntent(ledger, { source, changes = [], handled = [], idea
   const over = list(changes).filter((change) => { const old = before.find((item) => item.id === change?.id && !item.unknown); return old && squash(old.text) !== squash(change.text) && !optional(change.withdrawn); });
   if (over.length) throw new Error(`${over.map((change) => `${change.id} is confirmed: "${before.find((item) => item.id === change.id).text}"`).join('; ')}. Something new the user wants is a new item, ${nextIntentId(ledger)}, with its kind (there may be several goals; say in the text which comes first). Change a confirmed item only when the user took it back, with "withdrawn": "<their words>"`);
   // A new goal is discussed as the question how to reach it: what it covers and how it is measured is the user's word, and leaves the roles nothing to propose.
-  const goals = !restart ? [] : list(changes).filter((change) => change?.kind === 'goal' && optional(change.text) && !ledger.intent.items.some((item) => item.id === change.id));
+  const goals = !restart ? [] : list(changes).filter((change) => change?.kind === 'goal' && optional(change.text) && !ledger.intent.items.some((item) => item.id === change.id) && !list(ideas).some((idea) => idea?.goal === change.id));
   if (restart && !goals.length && list(changes).length && (list(ledger.issues).some((issue) => issue.decision) || carriedDecisions(ledger).length) && !list(ideas).length && !optional(noNewPart)) throw new Error('The decisions already settle the parts of the idea, so the roles would have nothing to discuss about the change. Add the part it brings to ideas [{name, quote, source, excerpt, offered: false, settled}], or no_new_part with why there is none');
   const items = ledger.intent.items.map((item) => ({ ...item }));
   // How a goal is seen to be reached is the user's to say: a measure without their words is a guess, and the roles would discuss past the goal.
@@ -385,8 +388,9 @@ export function roundInput(ledger, persona, round, card = null) {
   if (!ROLES[persona]) throw new Error(`${persona} is not a participant: ${ROLE_IDS.join(', ')}`);
   if (![1, 2, 3].includes(round)) throw new Error('Rounds are 1, 2 and 3');
   if (!intentConfirmed(ledger)) throw new Error(CONFIRM_FIRST);
-  const base = { round, persona_id: persona, ...(card ? { persona_card: card } : {}), intent: ledger.intent.items.map(({ id, kind, text, measure }) => ({ id, kind: INTENT_KINDS[kind], text, ...(measure ? { measure } : {}) })), ...(carriedDecisions(ledger).length ? { decided: carriedRules(ledger) } : {}) };
-  if (round === 1) return { ...base, request: ledger.request, ...(ledger.sources ? { read: [...ledger.sources.documents, ...ledger.sources.attachments].map(({ path, file }) => ({ path, file })) } : {}), ideas: openIdeas(ledger), limits: { proposals: LIMITS.proposals } };
+  if (interviewOpen(ledger)) throw new Error('The interview with the user is not finished: go on with `interview`, or record the answer to its confirming question with `confirm`');
+  const base = { round, persona_id: persona, ...(card ? { persona_card: card } : {}), intent: ledger.intent.items.map(({ id, kind, text, measure }) => ({ id, kind: INTENT_KINDS[kind], text, ...(measure ? { measure } : {}) })), ...(list(ledger.interview?.moments).length ? { experience: ledger.interview.moments.map(({ name, state, text }) => ({ moment: name, now: MOMENT_STATES[state], ...(text ? { text } : {}) })) } : {}), ...(carriedDecisions(ledger).length ? { decided: carriedRules(ledger) } : {}) };
+  if (round === 1) return { ...base, request: ledger.request, ...(list(ledger.interview?.answers).length ? { user_said: ledger.interview.answers.map(({ asked, words }) => ({ ...(asked ? { asked } : {}), words })) } : {}), ...(ledger.sources ? { read: [...ledger.sources.documents, ...ledger.sources.attachments].map(({ path, file }) => ({ path, file })) } : {}), ideas: openIdeas(ledger), limits: { proposals: LIMITS.proposals } };
   const out = round === 2 ? leftOut(ledger, persona).map((item) => ({ proposal_id: item.proposal_id, statement: ledger.proposals[persona].find((entry) => entry.proposal_id === item.proposal_id).statement, why: item.why, settled_by: item.settled_by })) : [];
   if (!ledger.issues.length) return { ...base, issues: [], ...(out.length ? { left_out: out } : {}) };
   const issues = round === 2 ? ledger.issues : finalIssues(ledger, persona);
@@ -677,7 +681,13 @@ function positionSection(ledger) {
 
 function intentSection(ledger) {
   return ['| INT | 구분 | 내용 | 근거 |', '|---|---|---|---|', ...ledger.intent.items.map((item) => `| ${[item.id, INTENT_KINDS[item.kind], item.measure ? `${item.text} (확인: ${item.measure})` : item.text, item.unknown ? '사용자에게 확인' : item.source].map(cell).join(' | ')} |`), '',
-    `- 사용자 확인: ${ledger.intent.confirmed_by ?? '대기'}`].join('\n') + ideaTable(ledger);
+    `- 사용자 확인: ${ledger.intent.confirmed_by ?? '대기'}`].join('\n') + momentTable(ledger) + ideaTable(ledger);
+}
+
+// The walk of the interview, so that a moment left out of this work is seen as left out.
+function momentTable(ledger) {
+  const moments = list(ledger.interview?.moments);
+  return moments.length ? ['', '', '### 쓰는 사람이 겪는 일', '', '| 순서 | 자리 | 이번 작업 | 내용 | 근거 |', '|---|---|---|---|---|', ...moments.map((item, index) => `| ${[index + 1, item.name, MOMENT_STATES[item.state], item.text, item.source ?? list(item.settled).map((rule) => rule.rule).join(', ')].map(cell).join(' | ')} |`)].join('\n') : '';
 }
 
 function checkSection(ledger) {
@@ -764,6 +774,10 @@ export function checkDiscussion({ ledger = null, analysis = '', status, required
     return errors;
   }
   if (!String(analysis).includes(renderSections(ledger))) error('DISCUSSION_STALE', '문서의 토의 절이 토의 기록과 다릅니다. 손으로 고치지 말고 `harness-stakeholder-discussion.mjs write`로 다시 쓰세요.');
+  if (interviewOpen(ledger)) {
+    if (status === 'completed') error('INTERVIEW_OPEN', '사용자 인터뷰가 끝나지 않았습니다.', 'Go on with `interview`, or record the answer to its last question with `confirm`');
+    return errors;
+  }
   const answered = (source) => !recorded || (String(source).match(QUESTION_REF) ?? []).map((ref) => recorded(ref)).filter(Boolean);
   if (!intentConfirmed(ledger)) {
     if (status === 'completed') error('INTENT_UNCONFIRMED', '사용자가 의도를 확인하지 않았습니다.');

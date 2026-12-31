@@ -196,6 +196,11 @@ test('the command writes role inputs, keeps parallel replies and updates the doc
   const file = async (name, value) => { await writeFile(join(root, name), JSON.stringify(value)); return join(root, name); };
   const cli = async (...args) => JSON.parse((await run(process.execPath, [script, args[0], '--ledger', ledger, ...args.slice(1)])).stdout);
   await cli('start', '--root', root, '--input', await file('start.json', { request: '환불', specs: [], ideas: IDEAS, topics_left_out: [], intent: { items: INTENT } }));
+  await assert.rejects(cli('confirm', '--execution-id', 'e', '--input', await file('confirm.json', { source: 'e:1' })), /asked first/, 'no role speaks before the user was asked');
+  const settled = [{ rule: 'INV-01', text: '승인자만 환불한다' }];
+  await cli('interview', '--execution-id', 'e', '--input', await file('talk.json', { moments: ['신청한다', '기다린다', '돈을 받는다'].map((name, index) => ({ id: `M-0${index + 1}`, name, state: 'keep', text: '지금처럼', settled })) }));
+  const [asked] = JSON.parse(await readFile(join(root, 'runtime/executions/e/issue-questions.json'), 'utf8'));
+  assert.match(asked.title, /의도 확인/);
   await cli('confirm', '--execution-id', 'e', '--input', await file('confirm.json', { source: 'e:1' }));
   const { inputs } = await cli('input', '--round', '1');
   assert.deepEqual(Object.keys(inputs), ROLE_IDS);
