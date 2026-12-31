@@ -230,6 +230,7 @@ test('next spawns the first stage with the execution token prompt', async (t) =>
   assert.match(step.instruction, /task_name=task_name/);
   assert.equal(step.task_name, step.execution_id.replaceAll('-', '_'), 'one name per execution, so no earlier worker answers to it');
   assert.match(step.instruction, /send it nothing and do not bind it/);
+  assert.match(step.instruction, /your next call is spawn_agent/);
   assert.equal((await state(workspace)).stages.discover.status, 'running');
   // Asking again before a worker started repeats the same spawn instead of launching twice.
   assert.equal(harness(workspace, ['next']).execution_id, step.execution_id);
@@ -468,7 +469,10 @@ test('next --request with an exact option label of a single-question ask records
   assert.equal(bindAs(workspace, first.execution_id).status, 0);
   const question = withScopeEffect(withDecisionContext({ question_id: 'q1', title: '삭제 범위는 어디까지인가요?', options: [{ id: 'a', label: '전체', consequence: '전체 결과', evidence: [] }, { id: 'b', label: '일부', consequence: '일부 결과', evidence: [] }], recommended_option_id: 'a', rationale: '요구가 그렇게 말한다', decision_kind: null }));
   await submitStage({ stage: first.stage_id, started: first }, { status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '질문 1건', files: { [specPath('stakeholder-analysis.md')]: stakeholderAnalysisDocument(REQUEST) }, questions: [question] });
-  assert.equal(harness(workspace, ['next']).kind, 'ask');
+  // Words that came before the ask was ever shown reach the orchestrator with it; the request of the finished run is not shown as new.
+  const early = harness(workspace, ['next', '--request', '일부만 지우면 돼']);
+  assert.deepEqual([early.kind, early.user_message], ['ask', '일부만 지우면 돼']);
+  assert.match(early.instruction, /do not ask again: pass it now/);
   await codexUserPrompt(workspace, '일부', { prefix: '' });
   const again = harness(workspace, ['next', '--request', '일부']);
   assert.equal(again.kind, 'spawn', JSON.stringify(again));

@@ -141,7 +141,7 @@ function spawnOf(launched) {
   // The first message of the worker holds its whole task: it registers itself and reads the assignment with one command.
   const task = workerName && existsSync(assignmentPath) ? `\nYou are the worker of this execution. Run this first; it registers you and prints your assignment, which is your whole task (read what the output cuts off in line ranges):\nnode .harness/scripts/harness-native-stage.mjs join --execution-id ${launched.execution_id} --agent-id /root/${workerName} && cat ${JSON.stringify(assignmentPath)}` : '';
   return { kind: 'spawn', execution_id: launched.execution_id, stage_id: launched.stage_id, subagent_type: launched.agent_profile, model: launched.binding?.model ?? null, effort: launched.binding?.reasoning_effort ?? null, prompt: `harness-execution: ${launched.execution_id}${task}`,
-    ...(workerName ? { task_name: workerName, instruction: `Call spawn_agent once with task_name=task_name, agent_type=subagent_type, fork_turns=none, model, reasoning_effort=effort and message=prompt, every line of it unchanged. ${task ? 'That worker has everything: send it nothing and do not bind it. Wait with wait_agent timeout_ms 600000, then run node .harness/scripts/harness.mjs next.' : `Then run node .harness/scripts/harness.mjs next --bind-worker /root/${workerName}, send its assignment_path and receive_command to that worker with followup_task, and wait with wait_agent timeout_ms 600000.`} If that worker was already spawned, do not spawn another: run next. Never send this execution to an agent with another name: it belongs to an earlier execution. A fresh-context hook denial started nothing; retry spawn with fork_turns=none.` } : {}) };
+    ...(workerName ? { task_name: workerName, instruction: `The worker does not exist yet: your next call is spawn_agent, not another runner command. Call it once with task_name=task_name, agent_type=subagent_type, fork_turns=none, model, reasoning_effort=effort and message=prompt, every line of it unchanged. ${task ? 'That worker has everything: send it nothing and do not bind it. Wait with wait_agent timeout_ms 600000, then run node .harness/scripts/harness.mjs next.' : `Then run node .harness/scripts/harness.mjs next --bind-worker /root/${workerName}, send its assignment_path and receive_command to that worker with followup_task, and wait with wait_agent timeout_ms 600000.`} Only when your own spawn_agent call already returned this task_name, do not spawn another: run next. Never send this execution to an agent with another name: it belongs to an earlier execution. A fresh-context hook denial started nothing; retry spawn with fork_turns=none.` } : {}) };
 }
 
 function workerReturn(fields = {}) {
@@ -277,6 +277,8 @@ function conversation({ forNext = false } = {}) {
   if (forNext && pending && ['clarification_needed', 'not_recorded'].includes(last?.handled_as?.status)) return { last_ask };
   // A rejected reply was already returned by the reply call; repeating it on next is stale noise.
   if (forNext && last?.handled_as?.status === 'rejected') return { last_ask };
+  // The answer to an earlier ask was already carried out. In full it read as a request of this turn, and an approval was missed for it.
+  if (pending?.asked_at && last?.reply && Date.parse(last.at) < Date.parse(pending.asked_at)) return { last_ask, last_reply: { ...shortReply(last.reply), already_applied: true }, handled_as: last.handled_as || null };
   return { last_ask, last_reply: last?.reply || null, handled_as: last?.handled_as || null };
 }
 
@@ -284,11 +286,12 @@ function conversation({ forNext = false } = {}) {
 // they were read again with every later call of the orchestrator.
 const WORKING = new Set(['spawn', 'wait', 'worker_return', 'resume']);
 const clipped = (text) => (typeof text === 'string' && text.length > 200 ? `${text.slice(0, 200)}…` : text);
+const shortReply = (said) => ({ text: clipped(said.text), intent: said.intent ?? null, ...(Array.isArray(said.choices) ? { choices: said.choices.map(({ question_id, option_id }) => ({ question_id, option_id })) } : {}) });
 function shortWhileWorking(kind, talk) {
   if (!WORKING.has(kind)) return talk;
   const { last_ask: ask, last_reply: said, handled_as: handled } = talk;
   return { last_ask: ask && { stage_id: ask.stage_id, ...(ask.code ? { code: ask.code } : {}), ...(ask.request ? { request: ask.request } : {}), ...(ask.summary ? { summary: clipped(ask.summary) } : {}) },
-    ...('last_reply' in talk ? { last_reply: said && { text: clipped(said.text), intent: said.intent ?? null, ...(Array.isArray(said.choices) ? { choices: said.choices.map(({ question_id, option_id }) => ({ question_id, option_id })) } : {}) }, handled_as: handled && Object.fromEntries(['status', 'stage_id', 'reason'].filter((key) => handled[key] != null).map((key) => [key, clipped(handled[key])])) } : {}) };
+    ...('last_reply' in talk ? { last_reply: said && shortReply(said), handled_as: handled && Object.fromEntries(['status', 'stage_id', 'reason'].filter((key) => handled[key] != null).map((key) => [key, clipped(handled[key])])) } : {}) };
 }
 
 // A worker that only ended its turn hit no API error: the next worker reads its last message and why receive refused it,
@@ -1763,6 +1766,12 @@ async function pendingRequest(text) {
   return { kind: 'ask', ...asked, user_message: text, reply_required: true, instruction: `This turn's text came while this ask is pending: do not ask it again. When it answers the ask, map user_message to the options and run \`node .harness/scripts/harness.mjs reply --text <user_message verbatim> (--intent <option id|approve|recommended> | --choices '[{"question_id":"<id>","option_id":"<id>"}]')\`.` };
 }
 
+// The user may answer before the ask was shown, for example approve a finished stage they already read. Their words come with the ask.
+function withRequest(result, text) {
+  if (result?.kind !== 'ask' || result.user_message !== undefined || !String(text).trim()) return result;
+  return { ...result, user_message: text, instruction: `${result.instruction ?? ''} user_message is what the user wrote this turn, before this ask was shown. When it already answers the ask (for example it approves the finished stage), do not ask again: pass it now with the reply command.`.trim() };
+}
+
 // A recover never asks the orchestrator for a tool its lock forbids (ADR-016 D9): its next is harness.mjs next|reply only.
 function guardRecover(result) {
   if (result?.kind !== 'recover') return result;
@@ -1823,7 +1832,7 @@ try {
   }
   else if (command === 'next' && args.length === 1 && args[0] === '--take-over') result = await takeOver(null, false, caller);
   else if (command === 'next' && args.length === 0) { await rebindOrchestrator(caller); result = reofferRejectedReply(await next()); }
-  else if (command === 'next' && flag('--request')) { await rebindOrchestrator(caller); result = (timing.mode === null ? await pendingRequest(flag('--request')) : null) ?? (readState() ? await next() : await startRequest(flag('--request'), flag('--plan-set-id'), timing.mode)); }
+  else if (command === 'next' && flag('--request')) { await rebindOrchestrator(caller); result = (timing.mode === null ? await pendingRequest(flag('--request')) : null) ?? (readState() ? withRequest(await next(), flag('--request')) : await startRequest(flag('--request'), flag('--plan-set-id'), timing.mode)); }
   else if (command === 'reply' && (args.includes('--text') || args.includes('--revise-text'))) { await rebindOrchestrator(caller); result = await reply(args); }
   else { process.stderr.write(`${USAGE}\n`); process.exit(2); }
   if (result?.kind === 'ask') { const revisable_stages = revisableStageIds(root); if (revisable_stages.length) result = { ...result, ...(result.instruction ? { instruction: `${result.instruction}${reviseInstruction(revisable_stages)}` } : {}), revisable_stages }; }
