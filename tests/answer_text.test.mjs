@@ -29,6 +29,14 @@ test('recommended is a declared intent that answers every open question with its
   assert.match(declaredAnswers([{ ...questions[0], recommended_option_id: 'zzz' }], { recommended: true }).clarification, /recommended option/);
 });
 
+test('what the user says beside the option of the only question reaches the worker', () => {
+  const one = [questions[0]], answer = (options) => declaredAnswers(one, options).answers[0].answer, label = answer({ recommended: true });
+  assert.equal(answer({ recommended: true, words: '$orchestrator 그대로 해. 대신 첫 업무만 먼저 보여줘' }), `${label}: 그대로 해. 대신 첫 업무만 먼저 보여줘`);
+  assert.equal(answer({ choices: [{ question_id: 'q:1', option_id: 'a' }], words: label.replace(/ \(a\)$/, '') }), label, 'the label alone adds nothing');
+  assert.equal(answer({ choices: [{ question_id: 'q:1', option_id: 'a', text: '이유' }], words: '다른 말' }), `${label}: 이유`);
+  assert.ok(!JSON.stringify(declaredAnswers(questions, { recommended: true, words: '덧붙인 말' }).answers).includes('덧붙인 말'), 'with several questions nobody knows which one it is about');
+});
+
 test('declared choices are checked against the open questions and option ids, never against wording', () => {
   assert.deepEqual(declaredAnswers(questions, { choices: JSON.stringify([pick('q:1', 'b'), { question_id: 'q:2', option_id: 'a', text: '관리자만' }, { question_id: 'q:3', text: '아직 모르겠어' }]) }).answers, [
     { question_id: 'q:1', answer: '소유자 묶음 (b)' }, { question_id: 'q:2', answer: '핀 하나씩 (a): 관리자만' }, { question_id: 'q:3', answer: '아직 모르겠어' },

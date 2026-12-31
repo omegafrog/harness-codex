@@ -32,7 +32,7 @@ const filled = (value) => typeof value === 'string' && value.trim() !== '';
 
 // `choices` is the orchestrator's declaration: [{question_id, option_id?, text?}], with an option id, free text, or both.
 // `recommended` declares the recommended option for every open question. -> { answers } | { clarification }
-export function declaredAnswers(questions, { choices = null, recommended = false, answered = [], stored = [] } = {}) {
+export function declaredAnswers(questions, { choices = null, recommended = false, answered = [], stored = [], words = '' } = {}) {
   const open = questions.filter((question) => !answered.includes(question.question_id));
   if (!open.length) return { clarification: 'Every question already has an answer.' };
   const refused = (why) => ({ clarification: `${why} Open questions: ${listOpen(open)}.` });
@@ -61,6 +61,9 @@ export function declaredAnswers(questions, { choices = null, recommended = false
       answers.push({ question_id: question.question_id, answer: option ? optionAnswer(option, hasText ? choice.text.trim() : '') : choice.text.trim() });
     }
   }
+  // The reply to one question is all about that question: what the user said beside the option reaches the worker too.
+  const said = String(words ?? '').replace(/^\s*[$/]orchestrator\b/, '').trim(), picked = questions.length === 1 && answers.length === 1 && optionsOf(open[0]).find((option) => answers[0].answer === optionAnswer(option));
+  if (picked && said && ![picked.label, picked.id, optionAnswer(picked)].includes(said)) answers = [{ ...answers[0], answer: optionAnswer(picked, said) }];
   const conflict = answerConflictMessage(questions, [...stored.filter((item) => !answers.some((next) => next.question_id === item.question_id)), ...answers]);
   return conflict ? { clarification: conflict } : { answers };
 }
@@ -89,7 +92,7 @@ export function resolveReplyTarget(root, text, { intent = null, choices = null }
   if (!waiting && (intent === 'recommended' || choices !== null)) return { error: 'No stage is waiting for an answer to a question. Run harness-context.mjs for the current state.' };
   if (intent === 'approve' && waiting) return { error: `${waiting.stageId} is waiting for answers to its questions, not for an approval. Declare choices or recommended, or ask the user.` };
   if (waiting) {
-    const mapped = declaredAnswers(waiting.questions, { choices, recommended: intent === 'recommended', answered: waiting.answered, stored: waiting.storedAnswers });
+    const mapped = declaredAnswers(waiting.questions, { choices, recommended: intent === 'recommended', answered: waiting.answered, stored: waiting.storedAnswers, words: text });
     if (mapped.clarification) return { stageId: waiting.stageId, clarification: mapped.clarification };
     return { stageId: waiting.stageId, since: waiting.entry.finished_at || waiting.entry.started_at, executionId: waiting.entry.execution_id, args: ['--stage-id', waiting.stageId, '--answer', JSON.stringify(mapped.answers)] };
   }
