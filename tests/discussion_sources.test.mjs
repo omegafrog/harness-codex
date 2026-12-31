@@ -67,6 +67,9 @@ test('an instruction instead of an answer can confirm the intent, an invented qu
   assert.throws(() => talk({ moments }), /M-01 연다: settled needs the goals or rules/);
   assert.throws(() => talk({ moments: moments.map((item) => ({ ...item, settled: [{ rule: 'G-9', text: '없는 규칙' }] })) }), /G-9, which is in none/);
   assert.throws(() => talk({ moments: moments.map((item) => ({ ...item, settled: [{ rule: 'G-4', text: '강제하지 않는다' }] })) }), (error) => !/settled/.test(error.message) && /still open/.test(error.message));
+  const none = { moments: moments.map((item) => ({ ...item, no_rule: '찾지 못함' })) }, other = (input) => run('interview', input, '--execution-id', 'run-10');
+  assert.ok(JSON.parse(other(none)).documents.length, 'a worker that has not seen the rules gets them instead of writing that there is none');
+  assert.throws(() => other(none), (error) => !/settled/.test(error.message) && /still open/.test(error.message));
   put(ledger, before);
   put(ledger, JSON.stringify({ ...JSON.parse(readFileSync(join(root, ledger), 'utf8')), interview: { moments: [], items: [], answers: [], asked: [], confirmed_by: 'run-8:1' } })); // the user was interviewed before
   const confirm = (source, extra = {}) => run('confirm', { source, changes: [], handled: [{ input: 'feedback', why: '목표에 있다' }], ...extra }, '--execution-id', id);
