@@ -612,25 +612,55 @@ export function requirementsGap(storm) {
     ...owed.map((gap) => `- ${[...new Set([gap.biz, ...list(gap.also).map((item) => item.biz), ...list(gap.decision.reaches).map((item) => item.biz)])].join(', ')} (${[...new Set([...gap.refs, ...list(gap.also).flatMap((item) => item.refs), ...list(gap.decision.reaches).map((item) => item.ref)])].join(', ')}): ${gap.case} → ${gap.decision.text} [사용자 답변 ${gap.decision.source}]`)].join('\n') : null;
 }
 
-// The result as the later stages and the user read it: flows step by step, nothing about how they were found.
+// One flow from its start to its end, one line each: command, event, policy, next command. What happens after an event stands under it, so
+// that nobody has to look for the rest elsewhere; only a path several events lead to has a place of its own.
+function toldInOrder(flow, linkTo) {
+  const named = new Map(flow.paths.map((path) => [path.name, path])), uses = new Map();
+  for (const step of stepsOf(flow)) for (const next of [step.run, ...list(step.events).map((item) => item.next)]) if (named.has(next)) uses.set(next, (uses.get(next) ?? 0) + 1);
+  const apart = flow.paths.filter((path, index) => index && uses.get(path.name) !== 1), inside = (name) => named.has(name) && !apart.includes(named.get(name));
+  const place = (name) => (named.has(name) ? `아래 "${name}"` : linkTo(name)), each = (path) => (path.each ? ` (반복: ${path.each})` : '');
+  const tell = (path, end, trail) => {
+    const items = [], under = (name, close) => (trail.includes(name) ? [] : tell(named.get(name), close, [...trail, name]).map((line) => `   ${line}`));
+    for (const step of path.steps) {
+      if (step.policy) items.push([`**정책** ${step.policy}`]);
+      else if (step.hotspot) items.push([`**핫스팟** ${step.hotspot}`]);
+      else if (step.run) items.push(inside(step.run) ? [`**${step.run}**${each(named.get(step.run))}`, ...under(step.run, '이 부분 끝')] : [`→ ${place(step.run)} 거친 뒤 다음 번호`]);
+      else {
+        items.push([`**커맨드** ${step.actor}: ${step.command}`]);
+        const several = step.events.length > 1, last = step === path.steps.at(-1);
+        const event = (item) => { const goes = !item.next ? (several && !last ? ' → 다음 번호' : last && several ? ` → ${end}` : '') : item.next === STOP ? ' → **모두 중단**' : ENDS.includes(item.next) ? ` → ${end}` : inside(item.next) ? '' : ` → ${place(item.next)}`;
+          return [`**이벤트** ${item.event}${item.when && several ? ` — ${item.when}` : ''}${goes}`, ...(inside(item.next) ? under(item.next, end) : [])]; };
+        items.push(several ? ['이 중 하나가 일어난다', ...step.events.flatMap((item) => { const [head, ...rest] = event(item); return [`   - ${head}`, ...rest.map((line) => `  ${line}`)]; })] : event(step.events[0]));
+      }
+    }
+    return items.flatMap(([head, ...rest], at) => [`${at + 1}. ${head}`, ...rest.map((line) => (at >= 9 ? ` ${line}` : line))]);
+  };
+  return [...tell(flow.paths[0], '끝', [flow.name]), '', ...apart.flatMap((path) => [`#### ${path.name}${each(path)}`, '', ...tell(path, uses.get(path.name) ? '이 부분 끝' : '끝', [path.name]), ''])];
+}
+
+// A flow stands before those it leads to or runs.
+function inOrder(flows) {
+  const after = [], seen = new Set();
+  const visit = (flow) => { if (seen.has(flow.name)) return; seen.add(flow.name); const next = new Set(stepsOf(flow).flatMap((step) => [step.run, ...list(step.events).map((item) => item.next)])); [...flows].reverse().filter((other) => next.has(other.name)).forEach(visit); after.unshift(flow); };
+  [...flows].reverse().forEach(visit);
+  return after;
+}
+
+// The result as the later stages and the user read it: flows in the order things happen, nothing about how they were found.
 export function stormDocument(storm, parts) {
-  const out = ['# 이벤트 스토밍', '', '승인된 요구사항에서 일어나는 이벤트와 그 원인을 흐름별로 적은 결과다. 규칙의 원문은 `requirements.md`에 있다.', '',
-    '- 번호 하나가 한 단계다. 액터가 커맨드를 내리고, 그 아래의 이벤트 중 하나가 일어난다.', '- 화살표가 없으면 다음 번호로 간다.', '- "여기서 끝"이면 이 경로가 끝난다. 다른 경로가 불렀다면 그곳의 다음 번호로 돌아간다.', '- "모두 중단"이면 이 경로를 부른 곳도 함께 멈춘다.', '- ↻는 다른 경로나 흐름을 거친다는 뜻이다.', ''];
-  const rules = (items) => [...new Set(list(items).map((item) => item.rule))].map((rule) => { const own = items.filter((item) => item.rule === rule); return `   - 규칙 ${rule} ${own[0].title}: ${own.map((item) => item.line).join(' / ')}`; });
-  const leads = (item) => (!item.next ? '' : item.next === STOP ? ' (모두 중단)' : [END, BACK].includes(item.next) ? ' (여기서 끝)' : ` → "${item.next}"`);
-  for (const part of parts) {
-    const flows = known(storm, part)?.flows ?? Object.values(work(storm, part)?.built ?? {});
-    if (!flows.length) continue;
+  const out = ['# 이벤트 스토밍', '', '승인된 요구사항에서 일어나는 일을 일어나는 순서대로 적은 결과다. 규칙의 원문은 `requirements.md`에 있다.', '',
+    '- 위에서 아래로 읽는다. **커맨드**가 **이벤트**를 일으키고, **정책**은 이벤트에 이어 다음 커맨드를 부른다.', '- 이벤트 아래로 들어간 번호는 그 이벤트가 일어났을 때만 이어진다.', '- "이 부분 끝"이면 바깥의 다음 번호로 간다.', '- "모두 중단"이면 이 흐름을 거치던 곳도 함께 멈춘다.', ''];
+  const told = parts.map((part) => ({ part, flows: inOrder(known(storm, part)?.flows ?? Object.values(work(storm, part)?.built ?? {})) })).filter(({ flows }) => flows.length);
+  const slug = (name) => name.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').trim().replace(/\s/g, '-'), seen = new Map(), anchors = new Map();
+  for (const { part, flows } of told) for (const flow of flows) { const base = slug(flow.name), count = seen.get(base) ?? 0; seen.set(base, count + 1); anchors.set(`${part.id}: ${flow.name}`, count ? `${base}-${count}` : base); }
+  const about = (step) => [...(list(step.information).length ? [`  - 볼 정보: ${step.information.join(', ')}`] : []), ...[...new Set(list(step.rules).map((item) => item.rule))].map((rule) => { const own = step.rules.filter((item) => item.rule === rule); return `  - 규칙 ${rule} ${own[0].title}: ${own.map((item) => item.line).join(' / ')}`; })];
+  for (const { part, flows } of told) {
     out.push(`## ${part.id} ${part.name}`, '');
+    const linkTo = (name) => { const anchor = anchors.get(name) ?? anchors.get(`${part.id}: ${name}`); return anchor ? `[${name}](#${anchor})` : `"${name}"`; };
     for (const flow of flows) {
-      out.push(`### ${flow.name}`, '', `- 시작: ${flow.starts}`, `- 끝: ${flow.ends}`, '');
-      flow.paths.forEach((path, index) => {
-        if (index) out.push(`#### ${path.name}`, '');
-        if (path.each) out.push(`반복: ${path.each}`, '');
-        path.steps.forEach((step, at) => out.push(...(step.run ? [`${at + 1}. ↻ "${step.run}"`, ...rules(step.rules)] : step.hotspot ? [`${at + 1}. **핫스팟**: ${step.hotspot}`] : step.policy ? [`${at + 1}. **정책**: ${step.policy}`, ...rules(step.rules)]
-          : [`${at + 1}. ${step.actor}: ${step.command}`, ...step.events.map((item) => `   - 이벤트: **${item.event}**${item.when ? ` (${item.when})` : ''}${leads(item)}`), ...(step.information.length ? [`   - 볼 정보: ${step.information.join(', ')}`] : []), ...rules(step.rules)])));
-        out.push('');
-      });
+      const noted = stepsOf(flow).filter((step) => about(step).length);
+      out.push(`### ${flow.name}`, '', `- 시작: ${flow.starts}`, `- 끝: ${flow.ends}`, '', ...toldInOrder(flow, linkTo));
+      if (noted.length) out.push('#### 단계별 볼 정보와 규칙', '', ...noted.flatMap((step) => [`- ${step.command ?? step.policy ?? `"${step.run}" 거치는 단계`}`, ...about(step)]), '');
     }
     // A rule may stand in one flow and be of no use to another: only what no step of the activity shows is listed.
     const placed = flows.flatMap(stepsOf).flatMap((step) => list(step.rules)), loose = flows.flatMap((flow) => flow.left_out).filter((item, at, all) => !placed.some((other) => same(other, item)) && all.findIndex((other) => same(other, item)) === at);
