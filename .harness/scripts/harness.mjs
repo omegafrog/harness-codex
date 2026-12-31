@@ -701,10 +701,10 @@ const REPLY_CMD = `\`node .harness/scripts/harness.mjs reply --text <verbatim> (
 // What each stage decides, so that a request reaches the stage it is about and not the one whose question happens to be open. A user who opens
 // a turn by asking for an earlier stage is not answering the open question. Every ask carries this, whichever way it was made.
 const STAGE_DECIDES = {
-  discover: 'interview of the user and stakeholder discussion (스테이크홀더 단계): what is wanted, new goals and topics', requirements: 'requirements document: rules, exceptions, terms',
-  'tactical-design': 'event storming and domain model', interface: 'technology, API, data and screen contracts', 'to-ticket': 'split into tickets', 'frontend-design-brief': 'look of the screens', 'tactical-code': 'code of the last ticket',
+  discover: 'interview of the user and stakeholder discussion (스테이크홀더 단계): what is wanted. A capability or goal that the product does not have yet starts here, whatever stage asks', requirements: 'requirements document: rules, exceptions and terms of what was already discussed',
+  'tactical-design': 'event storming and domain model of the approved requirements, as they are', interface: 'technology, API, data and screen contracts', 'to-ticket': 'split into tickets', 'frontend-design-brief': 'look of the screens', 'tactical-code': 'code of the last ticket',
 };
-const reviseInstruction = (stages) => ` When the user's message of this turn asks for something else instead of answering (an earlier stage again, something new or changed, the questions checked again), show nothing and run \`node .harness/scripts/harness.mjs reply --revise-text <the whole message verbatim> --revise-stage <stage-id>\` now. <stage-id> is the stage the user names, else the one that decides what changes; often not the stage that asks: ${stages.map((id) => `${id} = ${STAGE_DECIDES[id] ?? id}`).join('; ')}.`;
+const reviseInstruction = (stages) => ` When the user's message of this turn asks for something else instead of answering (an earlier stage again, something new or changed, the questions checked again), show nothing and run \`node .harness/scripts/harness.mjs reply --revise-text <the whole message verbatim> --revise-stage <stage-id>\` now. <stage-id> is the stage the user names, else the earliest one that decides what changes; often not the stage that asks: ${stages.map((id) => `${id} = ${STAGE_DECIDES[id] ?? id}`).join('; ')}.`;
 function batchInstruction(stageId, index, total, batch, shown) {
   const ids = batch.map((question) => question.question_id).join('\n');
   const same = (asked) => asked?.stage_id === stageId && asked?.batch?.index === index && (asked.questions || []).map((question) => question.question_id).join('\n') === ids;
