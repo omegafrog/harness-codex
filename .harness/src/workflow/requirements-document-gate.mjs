@@ -7,7 +7,7 @@ import { executionInputAbsolutePath, findExecutionInput, planSetIdOf } from './e
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { clean, outsideFences, parseTables, rowCells } from './structure-model.mjs';
-import { decisionsNotCarried } from './discussion-result.mjs';
+import { decisionsNotCarried, decisionsToCarry } from './discussion-result.mjs';
 import { planSetDocument, readContextAllocation, stakeholderAnalysisSkipped } from './domain-model-gate.mjs';
 import { ACCESS_KIND, openFactRows } from './stakeholder-analysis-gate.mjs';
 import { REQUIREMENTS_STAGES, WORKTREE_STAGE, isCurrentStage, canonicalStageId, mergedStageId, stageCovers, migrateMergedRequirementsStages } from './worktree-stages.mjs';
@@ -1328,6 +1328,9 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
   // Finish runs this check again after the commit. The text it settled itself no longer cites the answers it was judged by.
   const settledPath = sessionOutputPath(root, `runtime/executions/${input.execution_id}/settled-requirements.sha256`, { create: false });
   const judgedBefore = complete && !draftExecutionId && read(settledPath) === await judgementMark(root, input.execution_id, requirements.text);
+  // A run settled before the names of those moments were kept: its text was accepted with them.
+  if (judgedBefore) { verdict.errors = verdict.errors.filter(({ code }) => code !== 'DECISION_NOT_REFLECTED'); verdict.ok = !verdict.errors.length; }
+  const moments = decisionsToCarry(analysis.text).filter(({ moment }) => moment).map(({ cite }) => cite);
   const reviewed = !judgedBefore && complete && stageCovers(stage, WORKTREE_STAGE.REQUIREMENTS_FIX) && verdict.ok && (!unchanged || await reopenGap({ root, executionId: input.execution_id }) || await unclassifiedForUser({ root, executionId: input.execution_id, requirements: requirements.text })) && !gapReviewExempt(requirements.text, analysis.text);
   const detail = reviewed ? await gapReviewEvidenceDetail({ root, executionId: input.execution_id, requirements: requirements.text, planSetId, draftExecutionId }) : { errors: [], accepted: null };
   const evidence = detail.errors;
@@ -1345,7 +1348,7 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
       .map((error) => ({ ...error, owner_stage: WORKTREE_STAGE.REQUIREMENTS })) : [];
   if (former && readable && draftExecutionId && verdict.ok && !overturned.length) keepRewrite(root, input.execution_id, { before: ruleTexts(committedRequirements(root, planSetId)), map: readRewriteMap(root, input.execution_id) });
   if (detail.accepted && !unchanged) {
-    const split = splitRequirements(current, review.text), final = settleUserSources(joinRequirements(split.requirements, split.review));
+    const split = splitRequirements(current, review.text), final = settleUserSources(joinRequirements(split.requirements, split.review), moments);
     Object.assign(detail.accepted, { fingerprints: requirementsFingerprints(final), requirements_fingerprint: requirementsFingerprint(final) });
   }
   // The gate passes: remember the final document's fingerprints and the review items of each BIZ for later reuse.
@@ -1383,7 +1386,7 @@ export async function evaluateRequirementsDocumentGate({ root, input, envelope, 
     try { writeSplitRequirements(root, planSetId, separated ? withRuleLinks(bareRequirements(readFileSync(join(root, requirements.path), 'utf8'))) : null); } catch { /* readers accept either layout */ }
     // The answers this run cites are removed with it, so the finished documents only say that the user decided.
     if (complete && !unchanged && !evidence.length && !overturned.length) for (const path of [requirements.path, requirementsReviewPath(planSetId)]) {
-      const text = read(join(root, path)), settled = settleUserSources(text);
+      const text = read(join(root, path)), settled = settleUserSources(text, moments);
       if (settled !== text) await writeFile(join(root, path), settled);
     }
     // The reader layout is the one place its BIZ are written: requirements.json follows it.

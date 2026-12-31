@@ -107,6 +107,12 @@ test('a rule the user decided is not changed or removed without a new word of th
   assert.deepEqual(overturned(await gate(text.replace(`${PERMISSION} — 출처: 사용자 결정`, `${OTHER} — 출처: 사용자 답변 ${ASKED}:1`))), []);
 });
 
+test('the settled document still names the moment of use it follows, which has no id', () => {
+  const row = (source) => `## 7. 출처 기록\n\n| ID | 출처 | 참조 |\n|---|---|---|\n| INV-01 | ${source} |`;
+  assert.equal(settleUserSources(row('사용자 결정 | 글을 쓴다, INT-02'), ['글을 쓴다', '글을 읽는다']), row('사용자 결정 | INT-02, 글을 쓴다'));
+  assert.equal(settleUserSources(row('사용자 결정 | INT-02, 글을 쓴다'), ['글을 쓴다']), row('사용자 결정 | INT-02, 글을 쓴다'), 'settled twice stays the same');
+});
+
 test('a request of the user to change it allows it, and the finished document keeps no trace of the request', async (t) => {
   const { text, gate, overturned, execution, read } = await committed(t, inReaderLayout);
   await execution(ASKED, 'feedback.json', { feedback: '모든 직원에게 보여 줘', inbound: '모든 직원에게 보여 줘' });

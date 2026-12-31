@@ -59,13 +59,14 @@ const REPEATED = new RegExp(`${USER_DECISION}(?:[\\s,;·]+${USER_DECISION})+`, '
 const REQUESTED = /사용자 수정 지시(?:\s*[:：]?\s*(?:“[^”]*”|"[^"]*")|\s*[:：]\s*[^.;|]*[^.;|\s])/g;
 // These ids live in stakeholder-analysis.md, which stays: the finished document still names the decision it follows.
 const named = (text) => [...new Set(text.match(/\b(?:OPEN|CAND|ISS|INT)-\d+\b/g) ?? [])].join(', ');
-export function settleUserSources(text) {
+// `keep`: moments of use of the discussion result, which have no id and are cited by their name.
+export function settleUserSources(text, keep = []) {
   if (typeof text !== 'string') return text;
   let records = false;
   return text.split('\n').map((line) => {
     if (/^#{1,2}[ \t]/.test(line)) records = /^##[ \t]+7\.[ \t]*출처 기록\s*$/.test(line);
     const row = records ? /^\|([^|]*)\|(.*)\|[ \t]*$/.exec(line) : null;
-    if (row && /^[ \t]*[A-Z]+[-:]/.test(row[1]) && !row[2].includes(AGENT_SOURCE) && (USER_SOURCE.test(row[2]) || row[2].match(CITED))) return `|${row[1]}| ${USER_DECISION} | ${named(row[2]) || '-'} |`;
+    if (row && /^[ \t]*[A-Z]+[-:]/.test(row[1]) && !row[2].includes(AGENT_SOURCE) && (USER_SOURCE.test(row[2]) || row[2].match(CITED))) return `|${row[1]}| ${USER_DECISION} | ${[named(row[2]), ...keep.filter((name) => row[2].includes(name))].filter(Boolean).join(', ') || '-'} |`;
     const asked = line.replace(REQUESTED, USER_DECISION);
     const settled = (row ? asked.replaceAll('사용자 수정 지시', USER_DECISION) : asked).replace(CITED, USER_DECISION).replace(/`?answers\.json`?(?:\s*(?:`[^`]*`|<question_id>))?/g, USER_DECISION);
     return (/출처[ \t]*[:：]/.test(settled) && !/^\|/.test(settled) ? settled.replace(/사용자 수정 지시.*$/, USER_DECISION) : settled).replace(REPEATED, USER_DECISION);
