@@ -72,6 +72,8 @@ test('a run that only brings answers gets the short guide and the brief instead 
   assert.match(named, /User revision — .*말일 자정/);
   assert.doesNotMatch(named, /<reference |<checklist|<focus>/);
   assert.doesNotMatch(await build({ user_revision: true }, { feedback: '문서 전체를 짧게 써' }), /<change_brief>/);
+  await writeFile(join(root, 'docs/specs/p1/stakeholder-analysis.md'), '## 사용자 결정\n\n### ISS-77 새 결정\n\n**결정**: O1\n');
+  assert.doesNotMatch(await build({ user_revision: true }, { feedback: 'INV-01은 말일 자정으로 바꿔' }), /<change_brief>/, 'a discussion result that is not written down has to be read');
 });
 
 test('a rewritten document is announced by the number of its changed rules, a small change by its lines', () => {

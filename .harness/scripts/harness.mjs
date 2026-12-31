@@ -1542,7 +1542,7 @@ async function reply(rawArgs) {
   let asked = readJson(pendingPath);
   const words = rawArgs.findIndex((arg) => arg === '--text' || arg === '--revise-text') + 1;
   // An answer in the user's own words is taken from the conversation: a relay that wrote a summary into --text changed what was meant.
-  const free = asked?.questions?.length && (rawArgs.includes('--revise-text') || rawArgs.includes('--text') && rawArgs.includes('--choices'));
+  const free = rawArgs.includes('--revise-text') ? asked : asked?.questions?.length && rawArgs.includes('--text') && rawArgs.includes('--choices');
   const own = (free ? await userMessages({ root, since: askedAt(asked) }).catch(() => null) : null) || (asked && words && typeof rawArgs[words] === 'string' ? await userWording({ root, text: rawArgs[words], since: askedAt(asked) }).catch(() => null) : null);
   if (own) rawArgs = rawArgs.with(words, own);
   // A revision of another stage is not an answer to a cancelled stage's retry question: it takes the path a revision with no ask takes.

@@ -17,6 +17,7 @@ import { EVENT_STORMING_GUIDE, decidedGaps } from '../stakeholders/event-stormin
 import { stripSkillDeclaration } from './skill-declaration.mjs';
 import { headingRanges, idLocations, locationsText } from './id-locations.mjs';
 import { answerBrief, revisionBrief } from './requirements-brief.mjs';
+import { decisionsNotCarried } from './discussion-result.mjs';
 import { STAGE_REFERENCES, checklistBlock, referenceBlocks } from './stage-references.mjs';
 
 // The result schema a worker needs while it asks nothing: the two large shapes it rarely uses are named and left in the file.
@@ -304,6 +305,9 @@ function narrowChange(root, launched) {
     if (decided && !launched.answers_path) return revisionBrief({ root, planSetId: context.plan_set_id || workspacePlanSetId(root), request: decided, draftRoot: context.previous_document_draft_root ?? null, decided: true });
     if (context.reopen || context.revalidation_mark || (input.input_refs || []).some((item) => item?.kind === 'dependency_gap_result')) return null;
     const planSetId = context.plan_set_id || workspacePlanSetId(root), answered = launched.answers_path && existsSync(launched.answers_path);
+    // A discussion result that is not written down yet is no narrow change, whichever rules the request names: its worker has to read it.
+    const said = (name) => { const path = [context.previous_document_draft_root, root].filter(Boolean).map((base) => join(base, 'docs/specs', planSetId, name)).find((file) => existsSync(file)); return path ? readFileSync(path, 'utf8') : ''; };
+    if (decisionsNotCarried(said('stakeholder-analysis.md'), `${said('requirements.md')}\n${said('requirements-review.md')}`).length) return null;
     if (context.user_revision) return answered ? null : revisionBrief({ root, planSetId, request: userRevisionRequest(root, input, launched), draftRoot: context.previous_document_draft_root ?? null });
     return !answered ? null : answerBrief({ root, planSetId, answers: JSON.parse(readFileSync(launched.answers_path, 'utf8')), draftRoot: context.previous_document_draft_root ?? null });
   } catch { return null; }

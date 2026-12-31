@@ -7,6 +7,7 @@ import { executionInputAbsolutePath, findExecutionInput, planSetIdOf } from './e
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { clean, outsideFences, parseTables, rowCells } from './structure-model.mjs';
+import { decisionsNotCarried } from './discussion-result.mjs';
 import { planSetDocument, readContextAllocation, stakeholderAnalysisSkipped } from './domain-model-gate.mjs';
 import { ACCESS_KIND, openFactRows } from './stakeholder-analysis-gate.mjs';
 import { REQUIREMENTS_STAGES, WORKTREE_STAGE, isCurrentStage, canonicalStageId, mergedStageId, stageCovers, migrateMergedRequirementsStages } from './worktree-stages.mjs';
@@ -430,8 +431,9 @@ export function checkRequirementsDocument({ requirements, stage, complete = fals
     }
   }
   // Every issue the user decided in the discussion arrives in the requirements; the gap reviewer judges whether its meaning did.
-  for (const { id, name } of complete && analysis !== null && !stakeholderAnalysisSkipped(analysis) ? decidedIssues(analysis) : []) {
-    if (!new RegExp(`\\b${id}\\b`).test(lines.join('\n'))) errors.push({ code: 'DECISION_NOT_REFLECTED', id, message: `The user decided ${id} (${name}) but the requirements never cite it. State the decision as an INV, EX, AC or 6.1 entry of the affected BIZ and cite ${id} in the section 7 row of that entry.`, owner_stage: WORKTREE_STAGE.REQUIREMENTS });
+  // A moment of use the user wants changed is no issue, so it was lost here: it is named by its place in the table.
+  for (const { id, name, moment } of complete && analysis !== null && !stakeholderAnalysisSkipped(analysis) ? decisionsNotCarried(analysis, lines.join('\n')) : []) {
+    errors.push({ code: 'DECISION_NOT_REFLECTED', id, message: `The user ${moment ? 'wants this changed: ' : 'decided '}${id} (${name}) but the requirements never cite it. State ${moment ? 'every sentence of it' : 'the decision'} as an INV, EX, AC or 6.1 entry of the activity whose purpose it serves (a new BIZ when none does) and cite ${moment ? `\`${id}\`` : id} in the section 7 row of that entry.`, owner_stage: WORKTREE_STAGE.REQUIREMENTS });
   }
   // A confirmed goal stands at the top of the document with the figure the user set.
   const goals = /^## 목표[ \t]*\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(requirements)?.[1] ?? '';
@@ -446,12 +448,6 @@ export function checkRequirementsDocument({ requirements, stage, complete = fals
   }
   if (complete && (stage === WORKTREE_STAGE.REQUIREMENTS || stage === WORKTREE_STAGE.BOUNDED_CONTEXT)) for (const e of notFixedErrors({ lines, analysis })) note(e.code, e.message, e.id);
   return { ok: errors.length === 0, errors, notes };
-}
-
-// The issues under `## 사용자 결정` of a discussion result. An analysis of an earlier format has none.
-function decidedIssues(analysis) {
-  const section = /^## 사용자 결정[ \t]*\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(analysis)?.[1] ?? '';
-  return [...section.matchAll(/^### (ISS-\d+)[ \t]*(.*)$/gm)].map(([, id, name]) => ({ id, name: name.trim() }));
 }
 
 // The goals under `## 사용자 의도`; what the user wants kept, or how to work, is no goal.

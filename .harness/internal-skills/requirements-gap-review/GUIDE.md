@@ -65,7 +65,7 @@ When `rows_path` holds `rewritten` (`{id, before, now}`), the document was writt
 
 `standing` lists the rules that already stood in the last completed document. They are no addition of this run: a decision that nothing of a kind is *added* does not speak against them, and is broken only by a rule that is not in the list.
 
-When `analysis_path` is given, compare each decided `ISS-nn` and each confirmed `INT-nn` with the document by meaning. Return in `lost` each one that a sentence weakens, narrows, widens or contradicts (`quote` that sentence), or that nothing in the document carries (`quote` null). A decision outranks an older intent item it changes. An intent item about how to work, not about what the service does, needs no sentence. This is no gap: the author corrects it without asking the user. `[]` when all arrived.
+When `analysis_path` is given, compare each decided `ISS-nn`, each confirmed `INT-nn` and every sentence of each row `바꾼다` of `쓰는 사람이 겪는 일` (`id` is its `자리`) with the document by meaning. Return in `lost` each one that a sentence weakens, narrows, widens or contradicts (`quote` that sentence), or that nothing in the document carries (`quote` null). A decision outranks an older intent item it changes. An intent item about how to work, not about what the service does, needs no sentence. This is no gap: the author corrects it without asking the user. `[]` when all arrived.
 
 Then classify the rules only the author decided: every `INV`/`EX` whose section 7 row says `요청 해석(에이전트 제안)` and names no user answer or revision, exactly the `defaults` of `rows_path` when given. Return one `defaults` entry per id. This is no gap and does not count toward the cap of gaps.
 
