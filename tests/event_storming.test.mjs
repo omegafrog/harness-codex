@@ -7,6 +7,7 @@ import test from 'node:test';
 import { ROLE_IDS } from '../.harness/src/stakeholders/discussion.mjs';
 import { decidedGaps, eventStormingFirst } from '../.harness/src/stakeholders/event-storming-phase.mjs';
 import { activities, agreedOption, emptyStorm, joinSameGaps, recordStormAnswers, recordStormReply, requirementsGap, stormDocument, stormJobs, stormQuestions, stormReview, stormStep } from '../.harness/src/stakeholders/event-storming.mjs';
+import { stormBoard } from '../.harness/src/stakeholders/storm-board.mjs';
 import { questionContextProblems } from '../.harness/src/workflow/questions.mjs';
 import { evaluateTacticalDesignGate } from '../.harness/src/workflow/domain-model-gate.mjs';
 import { revisionBrief } from '../.harness/src/workflow/requirements-brief.mjs';
@@ -171,6 +172,14 @@ test('a flow is sent back when nobody could walk it or a line of a rule is lost'
   assert.match(text, /1\. \*\*커맨드\*\* 알림 발송기: 알린다\n[\s\S]*2\. \*\*이벤트\*\* 알림이 전달됨 → \[BIZ-02: 준비\]\(#준비-1\)/);
   assert.match(text, /3\. \*\*알림\*\* \(반복: 받는 사람마다\)\n {3}- 규칙 \[INV-01 준비 시작\]/, 'going through another path may have rules of its own');
   assert.match(text, /### 단계에 붙지 않은 규칙\n\n- INV-01 준비 시작: 미공개 정보 공개 금지 \(모든 단계에 걸리는 금지\)/);
+  // The board shows the same: every note once, the rule under the event it decides, the way to the flow that follows.
+  storm.activities['BIZ-01'].flows[0].starts = '<img src=x>';
+  const board = stormBoard(storm, parts), notes = (kind) => board.split(`class="note ${kind}"`).length - 1, steps_ = parts.flatMap((part) => storm.activities[part.id].flows).flatMap((flow) => flow.paths).flatMap((item) => item.steps);
+  assert.deepEqual([notes('event'), notes('command'), notes('policy')], [steps_.flatMap((step) => step.events ?? []).length, steps_.filter((step) => step.command).length, steps_.filter((step) => step.policy).length]);
+  assert.match(board, /준비1이 거절됨<small>자격이 없음<\/small><\/div><div class="rules"><button class="rule" data-rule="INV-01"/);
+  const [, next] = board.match(/href="#(f\d+)"><small>이어지는 곳<\/small>BIZ-02: 준비/);
+  assert.match(board, new RegExp(`<h2>BIZ-02[^]*id="${next}"><h3>준비`));
+  assert.ok(!board.includes('<img') && /단계에 붙지 않은 규칙/.test(board));
 });
 
 test('the roles read the whole once, and each flow is put right once', () => {
@@ -197,6 +206,7 @@ test('a hotspot found while building is asked, and the flow goes on once it is s
   assert.equal(reader(storm, parts, 'build').say({ paths: [{ ...path, steps: [path.steps[0], { hotspot: gapOf(1).case }] }], gaps: [gapOf(1)] }), '');
   drive(storm, parts, ['ask'], NO_GAPS);
   assert.match(stormDocument(storm, parts), /\*\*핫스팟\*\* 준비1 중에 삭제/);
+  assert.match(stormBoard(storm, parts), /<div class="note hot">준비1 중에 삭제/);
   const kept = structuredClone(storm), decide = { decisions: [{ gap: 'Q-01', option: 'O1', source: 'r:1' }] };
   recordStormAnswers(storm, parts, decide);
   assert.equal(stormStep(storm, parts), 'return');
@@ -279,7 +289,8 @@ test('the command starts the roles through the worker when no runner exists, tak
   }
   assert.equal(result.step, 'ask');
   assert.equal(JSON.parse(readFileSync(join(root, '.io/runtime/executions/e1/issue-questions.json'), 'utf8')).length, 1);
-  assert.ok(existsSync(result.document));
+  assert.ok(existsSync(result.document) && existsSync(result.board));
+  assert.ok(existsSync(JSON.parse(execFileSync(process.execPath, [script, 'board', '--out', join(root, 'out/wall.html')], { cwd: root, encoding: 'utf8' })).board));
   put('answers.json', JSON.stringify({ decisions: [{ gap: 'Q-01', option: 'O1', source: 'e1:1' }, { gap: 'Q-02', option: 'O2', source: 'e1:1' }] }));
   const state = join(root, '.io/runtime/stakeholders/p1/event-storming/storm.json'), before = readFileSync(state, 'utf8'), known = JSON.parse(before);
   known.answered = [{ id: 'Q-02', biz: 'BIZ-02', case: '삭제', text: '남는다', by: [{ rule: 'INV-02', quote: '등록하면 준비' }] }]; known.gaps = known.gaps.filter((gap) => gap.id !== 'Q-02');

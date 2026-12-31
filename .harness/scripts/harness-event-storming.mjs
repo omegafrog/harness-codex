@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // Runs event storming over the approved requirements step by step and keeps its state; see .harness/internal-skills/event-storming/GUIDE.md.
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cliContext } from '../../.harness/src/workflow/cli-context.mjs';
 import { findExecutionInput } from '../../.harness/src/workflow/execution-input.mjs';
 import { ROLES, updateLedger, readLedger } from '../../.harness/src/stakeholders/discussion.mjs';
 import { EVENT_STORMING_DOCUMENT, STORM_VERSION, activities, emptyStorm, joinSameGaps, recordStormAnswers, recordStormReply, requirementsGap, stormDocument, stormJobs, stormReview, stormQuestions, stormStep } from '../../.harness/src/stakeholders/event-storming.mjs';
+import { EVENT_STORMING_BOARD, stormBoard } from '../../.harness/src/stakeholders/storm-board.mjs';
 import { DESIGN_PARTS_GUIDE, startDesignParts } from '../../.harness/src/workflow/design-parts.mjs';
 import { QUESTIONS_FILE } from '../../.harness/src/stakeholders/issue-questions.mjs';
 import { runRoles } from '../../.harness/src/stakeholders/run-roles.mjs';
@@ -16,6 +17,7 @@ const USAGE = `Usage: harness-event-storming.mjs <command> --execution-id <the e
   run                         does the next step (split, find, timeline, check, discuss, build, read, amend, update or probe) and names what follows
   answer --input <file.json>  records what the user answered: {"decisions":[{"gap","option"|"rule","source"}],"confirm":"<question id>","changes":[{"biz","text"}],"individually":true}
   write  --document <path>    writes the confirmed document
+  board  --out <file.html>    draws the present result as a wall of sticky notes (needs no --execution-id); \`run\` does it by itself
 `;
 const CARDS = join(dirname(fileURLToPath(import.meta.url)), '../internal-skills/stakeholder-analysis/references/lenses');
 const ROLE_SECONDS = 540;
@@ -34,15 +36,23 @@ const NEXT = {
 
 async function main() {
   const root = process.cwd(), planSetId = command ? cliContext(root).plan_set_id : null;
-  if (!['run', 'answer', 'write'].includes(command) || !planSetId) return print(USAGE);
+  if (!['run', 'answer', 'write', 'board'].includes(command) || !planSetId) return print(USAGE);
   const execution = flags['execution-id'];
-  if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(execution ?? '')) throw new Error('--execution-id <the execution id of your assignment> is required');
-  const directory = join(root, '.io/runtime/executions', execution), home = join(root, '.io/runtime/stakeholders', planSetId, 'event-storming');
-  const path = join(home, 'storm.json'), shown = join(home, EVENT_STORMING_DOCUMENT);
+  if (command !== 'board' && !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(execution ?? '')) throw new Error('--execution-id <the execution id of your assignment> is required');
+  const directory = join(root, '.io/runtime/executions', execution ?? 'none'), home = join(root, '.io/runtime/stakeholders', planSetId, 'event-storming');
+  const path = join(home, 'storm.json'), shown = join(home, EVENT_STORMING_DOCUMENT), board = join(home, EVENT_STORMING_BOARD);
   const text = await readFile(join(root, 'docs/specs', planSetId, 'requirements.md'), 'utf8');
   const analysis = await readFile(join(root, 'docs/specs', planSetId, 'stakeholder-analysis.md'), 'utf8').catch(() => '');
   const parts = activities(text, analysis);
   if (!parts) throw new Error('requirements.md has no activities with rule headings; event storming does not apply');
+  const draw = async (storm, file) => { await mkdir(dirname(file), { recursive: true }); await writeFile(file, stormBoard(storm, parts, { requirements: relative(dirname(file), join(root, 'docs/specs', planSetId, 'requirements.md')) })); };
+  if (command === 'board') {
+    const storm = await readLedger(path), file = resolve(flags.out ?? board);
+    if (!storm) throw new Error('There is no event storming result yet');
+    if (!file.endsWith('.html')) throw new Error('--out must be an .html file');
+    await draw(storm, file);
+    return print({ board: file });
+  }
   const change = (work) => updateLedger(path, async (before) => { const storm = before?.version === STORM_VERSION ? before : emptyStorm(); return { ledger: storm, output: await work(storm) }; });
   // What follows from the state: the document to look at, and the questions the runner puts into the submission.
   const outcome = async (storm) => {
@@ -50,9 +60,10 @@ async function main() {
     await mkdir(home, { recursive: true });
     await writeFile(shown, stormDocument(storm, parts));
     await writeFile(join(home, 'event-storming-review.md'), stormReview(storm));
-    if (['ask', 'confirm'].includes(step)) await writeFile(join(directory, QUESTIONS_FILE), `${JSON.stringify(stormQuestions(storm, parts, execution, shown), null, 1)}\n`);
+    await draw(storm, board);
+    if (['ask', 'confirm'].includes(step)) await writeFile(join(directory, QUESTIONS_FILE), `${JSON.stringify(stormQuestions(storm, parts, execution, shown, board), null, 1)}\n`);
     else await rm(join(directory, QUESTIONS_FILE), { force: true });
-    return { step, document: shown, ...(step === 'return' ? { gap: requirementsGap(storm) } : {}), next: NEXT[step] };
+    return { step, document: shown, board, ...(step === 'return' ? { gap: requirementsGap(storm) } : {}), next: NEXT[step] };
   };
   if (command === 'answer') {
     const input = JSON.parse(await readFile(flags.input, 'utf8'));
