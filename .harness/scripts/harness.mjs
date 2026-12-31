@@ -1839,8 +1839,11 @@ try {
   else if (command === 'next' && flag('--request')) { await rebindOrchestrator(caller); result = (timing.mode === null ? await pendingRequest(flag('--request')) : null) ?? (readState() ? withRequest(await next(), flag('--request')) : await startRequest(flag('--request'), flag('--plan-set-id'), timing.mode)); }
   else if (command === 'reply' && (args.includes('--text') || args.includes('--revise-text'))) { await rebindOrchestrator(caller); result = await reply(args); }
   else { process.stderr.write(`${USAGE}\n`); process.exit(2); }
-  if (result?.kind === 'ask') { const revisable_stages = revisableStageIds(root); if (revisable_stages.length) result = { ...result, ...(result.instruction ? { instruction: (result.user_message === undefined ? `${result.instruction}${reviseInstruction(revisable_stages)}` : `user_message is not taken up yet.${reviseInstruction(revisable_stages)} Otherwise: ${result.instruction}`) } : {}), revisable_stages }; }
+  if (result?.kind === 'ask') { const revisable_stages = revisableStageIds(root); if (revisable_stages.length) result = { ...result, ...(result.instruction ? { instruction: (result.user_message === undefined ? `${result.instruction}${reviseInstruction(revisable_stages)}` : `user_message is not taken up yet; only one more command does that, so run it in this turn and report nothing before.${reviseInstruction(revisable_stages)} Otherwise: ${result.instruction}`) } : {}), revisable_stages }; }
+  const unread = result?.kind === 'ask' && result.user_message !== undefined;
   result = { ...guardRecover(result), conversation: shortWhileWorking(result.kind, conversation({ forNext: command === 'next' })), capabilities: result.kind === 'done' && result.workspace ? orchestratorCapabilities(result.workspace) : orchestratorCapabilities(root, readState()) };
+  // What became of an earlier message reads like the fate of this one.
+  if (unread) { const { last_reply, handled_as, ...asked } = result.conversation ?? {}; result = { ...result, conversation: asked }; }
   // What to do stands before the long parts: a caller that limits the output loses its middle.
   if (result.instruction) result = { kind: result.kind, instruction: result.instruction, ...result };
   if (result.kind === 'spawn') endDispatch?.({ execution_id: result.execution_id, stage: result.stage_id });
