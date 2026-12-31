@@ -965,7 +965,8 @@ try {
             const { unfinishedItems, userRequest } = await import('../../.harness/src/workflow/request-items.mjs');
             const request = await userRequest({ session, executionId: id, input });
             const honest = request !== null && unfinishedItems(failedRaw).length > 0;
-            const own = !honest && verdict && !verdict.ok ? verdict.errors.filter((error) => !error.owner_stage || mergedStageId(error.owner_stage) === mergedStageId(input.skill)) : [];
+            // A storming step whose roles kept failing is nothing the worker can repair: its command told it to return failed.
+            const own = !honest && verdict && !verdict.ok ? verdict.errors.filter((error) => error.code !== 'EVENT_STORMING_OPEN' && (!error.owner_stage || mergedStageId(error.owner_stage) === mergedStageId(input.skill))) : [];
             const counter = join(paths.directory, 'own-error-failed-refusals.json');
             const refused = own.length ? await readFile(counter, 'utf8').then((value) => Number(JSON.parse(value).count) || 0, () => 0) : 0;
             if (own.length && refused < OWN_ERROR_FAILED_LIMIT) {

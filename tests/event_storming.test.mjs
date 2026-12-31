@@ -140,11 +140,24 @@ test('decisions go to requirements first; then the work goes on, and a finished 
   recordStormAnswers(storm, changed, { changes: [{ biz: 'BIZ-02', text: '이름을 바꾼다' }] });
   assert.equal(stormStep(storm, changed), 'update');
   assert.deepEqual(stormJobs(storm, changed, 'update', cards).map((job) => [job.name, job.input.changes]), [['update-BIZ-02', ['이름을 바꾼다']]]);
+  assert.match(reader(storm, changed, 'update').say({ flows: [], untouched: [] }), /say in already which flow and path does it/);
+  assert.equal(reader(structuredClone(storm), changed, 'update').say({ flows: [], untouched: [], already: '준비 흐름의 첫 단계' }), '');
   drive(storm, changed, ['confirm']);
   recordStormAnswers(storm, changed, { confirm: 'r:3' });
   assert.equal(stormStep(storm, changed), 'done');
   storm.activities['BIZ-01'].method = 3;
   assert.equal(stormStep(storm, changed), 'split', 'a picture of an earlier method is made again');
+});
+
+test('a decision goes only to the flow whose rules it rests on, and what the user asked of the activity is done once when it is built', () => {
+  const parts = activities(spec('').replace('#### 완료 조건', '##### EX-01 중복 등록\n- 처리: 거절\n\n#### 완료 조건')), storm = emptyStorm();
+  const flow = { biz: 'BIZ-01', name: '준비', starts: '등록이 필요해짐', ends: '알림이 전달됨', decisions: [], rules: ['INV-01'] };
+  drive(storm, parts, ['ask'], { split: () => ({ flows: [flow, { ...flow, name: '거절', rules: ['EX-01'] }, { ...flow, biz: 'BIZ-02', rules: ['INV-02'] }], without_flow: [] }) });
+  recordStormAnswers(storm, parts, { decisions: storm.gaps.map((gap) => ({ gap: gap.id, option: 'O1', source: 'r:1' })), changes: [{ biz: 'BIZ-01', text: '이름을 바꾼다' }] });
+  for (const gap of storm.gaps) gap.written = true;
+  const jobs = stormJobs(storm, parts, 'build', cards).filter((job) => job.input.activity.id === 'BIZ-01');
+  assert.deepEqual(jobs.map(({ input }) => [input.flow.name, input.decided.length, 'changes' in input]), [['준비', 1, false], ['거절', 0, false]]);
+  assert.equal(storm.notes.length, 1);
 });
 
 test('a flow is sent back when nobody could walk it or a line of a rule is lost', () => {

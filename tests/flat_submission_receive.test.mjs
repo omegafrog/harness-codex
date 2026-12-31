@@ -9,7 +9,7 @@ import { updateProject } from '../.harness/src/installer/update.mjs';
 import { protectLocalInstallArtifacts } from '../.harness/src/installer/local-exclude.mjs';
 import { withDecisionContext } from './support/decision-question.mjs';
 
-async function withStage(fn, stageSkill = 'grilling', { provider = 'claude-code', agentId = 'claude-agent', request = null } = {}) {
+async function withStage(fn, stageSkill = 'grilling', { provider = 'claude-code', agentId = 'claude-agent', request = null, storming = false } = {}) {
   const parent = await mkdtemp(join(tmpdir(), 'spec-author-runner-'));
   const primary = join(parent, 'project'), root = join(parent, 'worktree'), bin = join(parent, 'bin');
   const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
@@ -28,7 +28,7 @@ async function withStage(fn, stageSkill = 'grilling', { provider = 'claude-code'
     await mkdir(join(session, 'runtime/executions', id), { recursive: true });
     await writeFile(ref, JSON.stringify({ schema_version: 1, worktree_id: 'a77aaa03-329c-4d59-b4c5-269746a893f2', workspace: root, common: await realpath(join(primary, '.git')), git_dir: await realpath(git(root, 'rev-parse', '--absolute-git-dir')), return_root: primary, session_directory: session, branch: 'spec-test', state: 'active', plan_set_id: 'example' }));
     const { writeExecutionInput } = await import(`file://${join(root, '.harness/src/workflow/execution-input.mjs')}`);
-    await writeExecutionInput(root, { schema_version: 1, execution_id: id, skill: stageSkill, scope: '계산기', input_refs: [], context: { worktree_ref: ref, stage_id: stageSkill, provider, ...(request ? { user_revision: true } : {}) } }, 'example');
+    await writeExecutionInput(root, { schema_version: 1, execution_id: id, skill: stageSkill, scope: '계산기', input_refs: [], context: { worktree_ref: ref, stage_id: stageSkill, provider, ...(request ? { user_revision: true } : {}), ...(storming ? { event_storming: true } : {}) } }, 'example');
     if (request) await writeFile(join(session, 'runtime/executions', id, 'feedback.json'), JSON.stringify({ schema_version: 1, feedback: request }));
     if (stageSkill === 'tactical-design') {
       await mkdir(join(session, 'runtime/orchestrator'), { recursive: true });
@@ -45,6 +45,10 @@ async function withStage(fn, stageSkill = 'grilling', { provider = 'claude-code'
     const q = withDecisionContext({ question_id: 'question', title: '계속할까요?', decision_kind: null, options: [{ id: 'yes', label: '예', consequence: '계속', evidence: [] }, { id: 'no', label: '아니요', consequence: '대기', evidence: [] }], recommended_option_id: 'yes', rationale: '결정 필요' });
     const flat = { schema_version: 1, skill: 'grilling', status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '진행 중', artifacts: [], questions: [q], review_request: null, owner_stage: null, dependency_gap: null };
     const receive = (value) => spawnSync(process.execPath, [native, 'receive', ...base, '--agent-id', agentId], { cwd: root, encoding: 'utf8', input: JSON.stringify(value) });
+    if (storming) {
+      await mkdir(join(root, 'docs/specs/example'), { recursive: true });
+      await writeFile(join(root, 'docs/specs/example/requirements.md'), '# 요구사항 명세\n\n## 2. 업무\n\n### BIZ-01 등록 (SD-01)\n\n#### 핵심 규칙: 등록\n\n##### INV-01 등록\n- 등록하면 준비\n');
+    }
     await fn({ flat, receive, native, base, root });
   } finally { await rm(parent, { recursive: true, force: true }); }
 }
@@ -92,6 +96,13 @@ test('receive refuses a blocked result naming its own stage as owner and accepts
 });
 
 const failedExecution = { schema_version: 1, skill: 'tactical-design', status: 'failed', code: 'EXECUTION_ERROR', summary: 's', artifacts: [], questions: [], review_request: null, owner_stage: null, dependency_gap: null, rule_coverage: null };
+
+test('receive takes a failed event storming at once: its worker cannot repair what the roles did not answer', async () => {
+  await withStage(async ({ receive }) => {
+    const taken = receive(failedExecution);
+    assert.equal(taken.status, 0, taken.stdout + taken.stderr);
+  }, 'tactical-design', { storming: true });
+});
 
 test('receive refuses failed / EXECUTION_ERROR while the completion check reports errors the stage owns, then accepts after 3 refusals', async () => {
   await withStage(async ({ receive }) => {

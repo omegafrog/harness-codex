@@ -109,12 +109,12 @@ The roles read `present`, one flow; `points` is what they object to. Do each poi
 
 ## `update`
 
-The activity's rules changed (`changed`: each with its text `before` and `now`), or the user asked for `changes`. `present` holds its flows as they stand. Return in `flows` only those that change, each whole in the form of `build` with its `name`, `starts` and `ends`; a new flow is possible. What now happens differently has to show in the steps. `without_step` are lines no step has yet: give each its step, or name it in `untouched`.
+The activity's rules changed (`changed`: each with its text `before` and `now`), or the user asked for `changes`. `present` holds its flows as they stand. Return in `flows` only those that change, each whole in the form of `build` with its `name`, `starts` and `ends`; a new flow is possible. What now happens differently has to show in the steps. `without_step` are lines no step has yet: give each its step, or name it in `untouched`. When the flows do already what `changes` asks for, return no flow and say in `already` which flow and path does it.
 
 `untouched`: changed rules after which nobody acts differently, with why. `gaps`: only what the changed rules themselves open.
 
 ```json
-{"job": "", "flows": [{"name": "", "starts": "", "ends": "", "paths": [], "left_out": []}], "untouched": [{"rule": "INV-01", "why": ""}], "gaps": []}
+{"job": "", "flows": [{"name": "", "starts": "", "ends": "", "paths": [], "left_out": []}], "untouched": [{"rule": "INV-01", "why": ""}], "already": "", "gaps": []}
 ```
 
 ## `probe`
