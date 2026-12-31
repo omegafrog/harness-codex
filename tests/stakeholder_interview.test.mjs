@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { withIssueQuestions } from '../.harness/src/stakeholders/issue-questions.mjs';
 import { checkDiscussion, openIdeas, renderSections, roundInput } from '../.harness/src/stakeholders/discussion.mjs';
 import { confirmInterview, interviewOwed, takeInterview } from '../.harness/src/stakeholders/interview.mjs';
 import { assertQuestionContext } from '../.harness/src/workflow/questions.mjs';
@@ -82,4 +86,15 @@ test('the user ends the questions with their own words, and what is open stays v
   const { ledger } = asking(), stop = (stopped) => run(ledger, { stopped, handled: [{ input: 'r1:1', why: '질문을 끝낸다' }] }, 'r2', { 'r1:1': '이제 그만' });
   assert.throws(() => stop('충분하다'), /copies the words/);
   assert.match(stop('그만').questions[0].options[0].consequence, /행동을 말한다: 아직 모름/);
+});
+
+test('a run that wrote questions is an ask even when it calls itself completed', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'interview-questions-'));
+  try {
+    const done = { schema_version: 1, skill: 'discover', status: 'completed', code: 'OK', result: { status: 'completed', code: 'OK', questions: [] } };
+    assert.deepEqual(JSON.parse(withIssueQuestions(JSON.stringify(done), directory, 'r9')), done);
+    writeFileSync(join(directory, 'issue-questions.json'), JSON.stringify([{ question_id: 'r9:1', title: '의도 확인' }]));
+    const asked = JSON.parse(withIssueQuestions(JSON.stringify(done), directory, 'r9'));
+    assert.deepEqual([asked.status, asked.code, asked.result.status, asked.result.code, asked.result.questions.length], ['action_required', 'USER_DECISION_REQUIRED', 'action_required', 'USER_DECISION_REQUIRED', 1]);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
 });

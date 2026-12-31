@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Continue only a verified, unbound native execution created in this turn after a direct worker returned.
+// Continue only a verified, unbound native execution created in this turn: after a direct worker returned, or by this turn's own next|reply call.
 // Missing or unrecognised evidence never prevents the user's turn from ending.
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -8,15 +8,15 @@ const read = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')); } 
 
 const MAX_BLOCKS = 30;
 const PAUSE_HINT = ' If the user asked to stop, run node .harness/scripts/harness.mjs next --pause instead.';
+const isRunnerCall = (row) => ['function_call', 'custom_tool_call'].includes(row.payload?.type)
+  && /harness\.mjs\s+(?:next|reply)\b/.test(String(row.payload.arguments ?? row.payload.input ?? ''));
 // True only when this turn's transcript shows a `harness.mjs next|reply` tool call after `since`; an unreadable transcript counts as not run, so the hook does not block again.
 function ranNextSince(event, since) {
   try {
     const after = Date.parse(since);
     const rows = readFileSync(event.transcript_path, 'utf8').split('\n').filter(Boolean).map((line) => { try { return JSON.parse(line); } catch { return null; } }).filter(Boolean);
     return rows.some((row) => row.payload?.internal_chat_message_metadata_passthrough?.turn_id === event.turn_id
-      && ['function_call', 'custom_tool_call'].includes(row.payload?.type)
-      && Date.parse(row.timestamp) > after
-      && /harness\.mjs\s+(?:next|reply)\b/.test(String(row.payload.arguments ?? row.payload.input ?? '')));
+      && isRunnerCall(row) && Date.parse(row.timestamp) > after);
   } catch { return false; }
 }
 
@@ -72,11 +72,14 @@ export function continuation(event) {
   try { rows = readFileSync(event.transcript_path, 'utf8').split('\n').filter(Boolean).map(parse).filter(Boolean); } catch { return null; }
   const turn = rows.filter((row) => row.payload?.internal_chat_message_metadata_passthrough?.turn_id === event.turn_id);
   const worker = turn.findLastIndex((row) => ['event_msg', 'response_item'].includes(row.type) && row.payload?.type === 'agent_message' && /^\/root\/[^/]+$/.test(row.payload.author || '') && (row.payload.content || []).some((item) => item.type === 'input_text' && item.text?.includes('Message Type: FINAL_ANSWER')));
-  if (worker < 0 || turn.slice(worker + 1).some(fromUser)) return null;
-  const started = Date.parse(stage.started_at), returned = Date.parse(turn[worker].timestamp);
-  if (!Number.isFinite(started) || !Number.isFinite(returned) || started < returned) return null;
+  const started = Date.parse(stage.started_at);
+  // An answer of the user opens a new turn, so no worker returned in it: the call that started the stage is the evidence then.
+  const call = turn.findLastIndex((row) => isRunnerCall(row) && Date.parse(row.timestamp) <= started);
+  const from = Math.max(worker, call);
+  if (from < 0 || turn.slice(from + 1).some(fromUser)) return null;
+  if (!Number.isFinite(started) || !(started >= Date.parse(turn[from].timestamp))) return null;
   if (!countBlock(event, base)) return null;
-  return { decision: 'block', reason: 'Harness started a new stage after a worker returned, but no worker is bound. Run node .harness/scripts/harness.mjs next and follow the returned kind. Continue until ask, done, or an actual blocker.' + PAUSE_HINT };
+  return { decision: 'block', reason: 'Harness started a new stage, but no worker is bound to it, so nothing is running. Do not send a status message. Run node .harness/scripts/harness.mjs next and follow the returned kind. Continue until ask, done, or an actual blocker.' + PAUSE_HINT };
 }
 
 if (process.argv[1]?.endsWith('harness-orchestrator-stop.mjs')) {

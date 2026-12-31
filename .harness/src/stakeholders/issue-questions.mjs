@@ -82,6 +82,11 @@ export function withIssueQuestions(text, directory, executionId) {
   let value, own;
   try { own = JSON.parse(readFileSync(join(directory, QUESTIONS_FILE), 'utf8')); } catch (error) { if (error.code === 'ENOENT') return text; throw error; }
   try { value = JSON.parse(text); } catch { return text; }
+  // A run that wrote questions waits for the user, whatever it calls itself: refused as unfinished, a new worker would only ask the same again.
+  if (value?.skill === 'discover' && value.code === 'OK' && own.length && value.result && typeof value.result === 'object') {
+    const waiting = { status: 'action_required', code: 'USER_DECISION_REQUIRED' };
+    value = { ...value, ...waiting, result: { ...value.result, ...waiting } };
+  }
   if (value?.code !== 'USER_DECISION_REQUIRED' || !value.result || typeof value.result !== 'object' || !own.length) return text;
   const rest = list(value.result.questions).filter((item) => !/ISS-\d+/.test(String(item?.title ?? '')));
   const moved = rest.map((item, index) => ({ ...item, question_id: `${executionId}:${own.length + index + 1}`, ...(Array.isArray(item?.options) ? { options: item.options.map((option) => ({ ...option, ...(Array.isArray(option?.excludes) ? { excludes: option.excludes.map((entry) => ({ ...entry, question: entry.question + own.length })) } : {}) })) } : {}) }));

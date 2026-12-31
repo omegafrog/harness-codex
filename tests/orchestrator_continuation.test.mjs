@@ -57,6 +57,22 @@ test('continues only an unbound stage launched after a direct worker returned in
   assert.equal(continuation(event), null);
 });
 
+test('continues a stage that an answer of the user started in this turn', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'harness-continuation-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = join(root, '.io/runtime/orchestrator'); mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'state.json'), JSON.stringify({ status: 'running', orchestrator_provider: 'codex', orchestrator_session_id: 'session', current_stage: 'discover', stages: { discover: { status: 'running', native_managed: true, execution_id: 'discover-2', started_at: '2026-12-12T03:00:35Z' } } }));
+  const transcript = join(root, 'transcript'), event = { hook_event_name: 'Stop', cwd: root, session_id: 'session', turn_id: 'turn', transcript_path: transcript };
+  const row = (second, payload) => JSON.stringify({ timestamp: `2026-12-12T03:00:${second}Z`, type: 'response_item', payload: { ...payload, internal_chat_message_metadata_passthrough: { turn_id: 'turn' } } });
+  const user = (second) => row(second, { type: 'message', role: 'user', content: [{ type: 'input_text', text: '맞음' }] });
+  const call = (second, command) => row(second, { type: 'custom_tool_call', input: `node .harness/scripts/${command}` });
+  const stop = (...rows) => { rmSync(join(dir, 'stop-hook-blocks.json'), { force: true }); writeFileSync(transcript, rows.join('\n')); return continuation(event)?.decision ?? null; };
+  assert.equal(stop(user('20'), call('30', 'harness.mjs reply --text 맞음 --intent recommended')), 'block');
+  assert.equal(stop(user('20'), call('30', 'harness.mjs reply --text 맞음'), user('40')), null, 'the user spoke after the start');
+  assert.equal(stop(user('20'), call('50', 'harness.mjs next')), null, 'the stage was not started by this turn');
+  assert.equal(stop(user('20'), call('30', 'harness-progress.mjs')), null);
+});
+
 test('installer registers continuation hook and reports missing trust', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'harness-continuation-home-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
