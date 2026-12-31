@@ -793,11 +793,12 @@ async function pauseStage(caller = null) {
     const finished = finishSubmitted(stageId, entry.execution_id);
     if (finished.ok) return resultRecorded(stageId, entry.execution_id, finished.out);
     refusal = finishRefusalText(finished);
+    logFailureDetail(root, { code: 'FINISH_FAILED', why: finished.error || refusal });
   }
   // A refused finish may already have closed the execution as failed; only a running one can be cancelled.
   if (readState()?.stages?.[stageId]?.status === 'running') {
     const run = native(['cancel', '--execution-id', entry.execution_id, '--reason', 'Paused by the user']);
-    if (!run.ok) return { kind: 'recover', code: 'PAUSE_REFUSED', stage_id: stageId, execution_id: entry.execution_id, reason: run.error || 'The running stage could not be cancelled.', next: 'Run `node .harness/scripts/harness.mjs next` to inspect the current run.' };
+    if (!run.ok) return { kind: 'recover', code: 'PAUSE_REFUSED', stage_id: stageId, execution_id: entry.execution_id, reason: [refusal && `Recording the submitted result was refused: ${refusal}`, run.error || 'The running stage could not be cancelled.'].filter(Boolean).join('\n'), next: 'Run `node .harness/scripts/harness.mjs next` to inspect the current run.' };
   }
   // Save the retry/stop ask so the next `next` shows it instead of relaunching the cancelled stage.
   cancelledStageAsk({ stage_id: stageId, status: 'cancelled', code: 'CANCELLED', summary: `사용자가 단계를 일시중지했습니다.${refusal ? ` 제출된 결과는 기록이 거부되었습니다: ${refusal}` : ''}`, artifacts: [] });
