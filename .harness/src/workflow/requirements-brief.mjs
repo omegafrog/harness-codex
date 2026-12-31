@@ -111,7 +111,8 @@ export function answerBrief({ root, planSetId, answers, draftRoot = null }) {
 export function reviewSlice({ text, review, analysis, biz, ids, answered = [] }) {
   if (!isReaderLayout(text) || !biz?.length) return null;
   const parts = sections(text);
-  if (biz.some((id) => !parts.biz[id]) || !narrow(parts, biz)) return null;
+  // However many activities changed: the slice is never longer than the documents, and it carries the answers the reviewer has to check.
+  if (biz.some((id) => !parts.biz[id])) return null;
   const own = Object.keys(parts.entries).filter((id) => biz.includes(parts.entries[id].biz)), near = neighbours(parts, ids?.length ? ids : own, biz);
   const records = recordRows(review, [...biz, ...own]);
   const decided = unique(records.match(/\b(?:ISS|INT)-\d+\b/g) ?? []);

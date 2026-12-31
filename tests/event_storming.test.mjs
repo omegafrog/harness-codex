@@ -74,6 +74,12 @@ test('agreed open points are one question, and two roles calling two points the 
   const agreed = drive(emptyStorm(), parts, ['ask']);
   assert.equal(stormQuestions(agreed, parts, 'r', 'd').length, 1);
   assert.deepEqual(questionContextProblems(stormQuestions(agreed, parts, 'r', 'd')[0]), []);
+  for (const given of [{ option: 'O1' }, { rule: '규칙 O1' }]) {
+    const amended = structuredClone(agreed);
+    amended.gaps[0].positions['LENS-SECURITY'] = { stance: 'amend', option: 'O1', reason: '노출', amended: '규칙 O1, 비밀번호는 뺀다' };
+    recordStormAnswers(amended, parts, { decisions: [{ gap: amended.gaps[0].id, source: 'r:1', ...given }] });
+    assert.match(amended.gaps[0].decision.text, /^규칙 O1 \(보안 전문가: 규칙 O1, 비밀번호는 뺀다\)$/, 'what a role added and the user approved stays');
+  }
   recordStormAnswers(agreed, parts, { individually: true });
   assert.equal(stormQuestions(agreed, parts, 'r', 'd').length, 2);
   const joined = drive(emptyStorm(), parts, ['ask'], { same: [['Q-02', 'Q-01']] });

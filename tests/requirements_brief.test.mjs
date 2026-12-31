@@ -41,11 +41,12 @@ test('a question without an activity, an unknown one or a missing document takes
   assert.equal(answerBrief({ root, planSetId: 'other', answers: ANSWERS }), null);
 });
 
-test('the reviewer of a few changed rules gets them with the decisions they cite; a wide change gets no slice', async (t) => {
+test('the reviewer of a few changed rules gets them with the decisions they cite, however many activities changed', async (t) => {
   const root = await workspace(t), slice = (list) => reviewSlice({ text: DOC, review: REVIEW, analysis: ANALYSIS, biz: list, ids: ['INV-01'], answered: answeredQuestions(root, ANSWERS) });
   for (const part of ['Changed entries: INV-01', '##### EX-09', 'ISS-01: 월말에 마감한다', 'answer of the user: 말일 자정']) assert.ok(slice(['BIZ-01']).includes(part), part);
   assert.doesNotMatch(slice(['BIZ-01']), /ISS-02|BIZ-04/);
-  assert.equal(slice(['BIZ-01', 'BIZ-02', 'BIZ-03']), null);
+  const wide = slice(['BIZ-01', 'BIZ-02', 'BIZ-03']);
+  for (const part of ['Changed activities: BIZ-01, BIZ-02, BIZ-03', 'answer of the user: 말일 자정']) assert.ok(wide.includes(part), part);
 });
 
 test('a run that only brings answers gets the short guide and the brief instead of the guide, references and checklist', async (t) => {

@@ -541,6 +541,10 @@ const leading = (gap) => {
 const opinions = (gap) => ROLE_IDS.map((role) => [role, gap.positions?.[role]]).filter(([, item]) => item && item.stance !== 'none');
 const opinionLine = ([role, item]) => `${roleName(role)} ${STANCES[item.stance]}: ${item.reason}${item.amended ? ` (고친 안: ${item.amended})` : ''}${item.release ? ` (받아들일 조건: ${item.release})` : ''}`;
 
+// The rule the user approves with the common answer: what the roles agree on, with what each of them added to it. The question shows it and the answer records it.
+const agreedRule = (gap, option = agreedOption(gap)) => `${option.rule}${opinions(gap).filter(([, item]) => item.amended).map(([role, item]) => ` (${roleName(role)}: ${item.amended})`).join('')}`;
+const inCommon = (gap) => { const option = agreedOption(gap); return option && !list(option.against).length ? option : null; };
+
 const refusals = (storm) => Object.entries(storm.activities).flatMap(([biz, entry]) => list(entry.flows).flatMap((flow) => list(flow.refused).map((item) => ({ biz, flow: flow.name, ...item }))));
 const againstLines = (option) => list(option.against).map((item) => `정해진 규칙이 바뀜: ${item.rule} "${item.quote}"`);
 
@@ -560,10 +564,10 @@ export function stormQuestions(storm, parts, executionId, documentPath, boardPat
     ], recommended_option_id: 'go_on', rationale: '요구사항의 모든 규칙이 흐름의 단계에 붙었거나, 붙지 않은 이유가 문서에 있습니다.', decision_kind: null }];
   }
   // What changes a rule the user already approved is never part of the common approval.
-  const agreed = open.filter((gap) => agreedOption(gap) && !list(agreedOption(gap).against).length), together = agreed.length > 1 && !storm.individually ? agreed : [];
+  const agreed = open.filter(inCommon), together = agreed.length > 1 && !storm.individually ? agreed : [];
   const questions = [];
   if (together.length) questions.push({ question_id: id(), title: `역할들의 의견이 같은 빈틈 ${together.length}개를 추천대로 정할까요? ${together.map((gap) => gap.id).join(', ')}`, context: { settled_rules: settled(together), why_now: '요구사항에 답이 없어, 정하지 않으면 일어나는 일이 달라집니다.' }, options: [
-    { id: 'approve_all', label: '모두 추천대로 정하기', consequence: together.map((gap) => { const option = agreedOption(gap); return `${gap.id} (${gap.biz}) ${gap.case} → ${option.rule}${opinions(gap).filter(([, item]) => item.amended).map(([role, item]) => ` (${roleName(role)}: ${item.amended})`).join('')}`; }).join('\n'), effect: `빈틈 ${together.length}개의 규칙이 요구사항에 들어갑니다.`, example: short(agreedOption(together[0]).example), ...shared },
+    { id: 'approve_all', label: '모두 추천대로 정하기', consequence: together.map((gap) => `${gap.id} (${gap.biz}) ${gap.case} → ${agreedRule(gap)}`).join('\n'), effect: `빈틈 ${together.length}개의 규칙이 요구사항에 들어갑니다.`, example: short(agreedOption(together[0]).example), ...shared },
     { id: 'ask_individually', label: '하나씩 따로 고르기', consequence: '지금 정하지 않고 빈틈마다 선택지를 따로 고릅니다.', effect: '빈틈마다 다른 선택지를 고를 수 있습니다.', example: `${together[0].id}만 다른 안으로 고릅니다.`, ...shared },
   ], recommended_option_id: 'approve_all', rationale: '네 역할 중 의견을 낸 역할이 모두 같은 안을 골랐습니다.', decision_kind: null });
   for (const gap of open.filter((item) => !together.includes(item))) {
@@ -593,7 +597,9 @@ export function recordStormAnswers(storm, parts, input) {
     // An answer in the user's own words may reach rules of other activities than the point it answers.
     const named = list(item.refs).map((ref) => ({ ref, part: parts.find((part) => part.rules.includes(ref)) })), owners = named.filter((owner) => owner.part);
     skipped.push(...named.filter((owner) => !owner.part).map((owner) => owner.ref));
-    gap.decision = { text: filled(item.rule) ? oneLine(item.rule) : option.rule, option: option?.id ?? null, source: item.source, rule: filled(item.rule) || !option?.keeps, ...(owners.length ? { reaches: owners.map(({ ref, part }) => ({ biz: part.id, ref })) } : {}), digest: parts.find((part) => part.id === gap.biz)?.digest ?? null };
+    // A worker that names the agreed option, or copies its rule, would drop what the roles added and the user approved with it.
+    const common = !storm.individually && inCommon(gap), taken = common && (option === common || (filled(item.rule) && oneLine(item.rule) === oneLine(common.rule)));
+    gap.decision = { text: taken ? agreedRule(gap, common) : filled(item.rule) ? oneLine(item.rule) : option.rule, option: option?.id ?? null, source: item.source, rule: filled(item.rule) || !option?.keeps, ...(owners.length ? { reaches: owners.map(({ ref, part }) => ({ biz: part.id, ref })) } : {}), digest: parts.find((part) => part.id === gap.biz)?.digest ?? null };
   }
   for (const item of list(input?.changes)) {
     if (!parts.some((part) => part.id === item?.biz) || !filled(item?.text)) problems.push('each change needs biz and text');

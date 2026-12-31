@@ -471,7 +471,9 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
   }
   if (allowRepeatedReopen && reopenFor === null) throw new Error('Reopen refused: --allow-repeated-reopen requires --reopen-for');
   if (reopenFor !== null) {
-    if (feedback !== null || answer !== null || restart || userRevision || planId !== null || reviewAdmissionRef || publicationApproved || requirementsApproved || designApproved) throw Object.assign(new Error('Reopen refused: --reopen-for must be requested with --stage-id only'), { explained: { error: 'Reopen refused: --reopen-for must be requested with --stage-id only', code: 'REOPEN_REFUSED', why: 'The gap text comes from the blocked result, so no feedback, answer, restart or user revision can be combined with it.', next: [`node .harness/scripts/harness-native-stage.mjs launch --stage-id ${stageId} --reopen-for ${reopenFor}`] } });
+    // The user's own words come only with the reply that allows a repeated reopen; they may add to what the gap says.
+    const userWords = allowRepeatedReopen ? feedback : null;
+    if ((feedback !== null && userWords === null) || answer !== null || restart || userRevision || planId !== null || reviewAdmissionRef || publicationApproved || requirementsApproved || designApproved) throw Object.assign(new Error('Reopen refused: --reopen-for must be requested with --stage-id only'), { explained: { error: 'Reopen refused: --reopen-for must be requested with --stage-id only', code: 'REOPEN_REFUSED', why: 'The gap text comes from the blocked result, so no feedback, answer, restart or user revision can be combined with it.', next: [`node .harness/scripts/harness-native-stage.mjs launch --stage-id ${stageId} --reopen-for ${reopenFor}`] } });
     reopenPlan = await resolveReopen({ root, session, state, ownerStage: stageId, blockedExecutionId: reopenFor, allowRepeated: allowRepeatedReopen });
     // The owner is a stale or planned prerequisite: dispatch the ready ticket through readiness, as a plain launch.
     if (reopenPlan.readiness_dispatch) {
@@ -482,7 +484,7 @@ export async function prepareStageInput({ root, session, worktreeRef = null, wor
       if (batch.length < 2) batch = [];
       reopenPlan = null; reopenFor = null;
     } else {
-    feedback = reopenPlan.feedback;
+    feedback = userWords?.trim() ? `${reopenPlan.feedback}\n\nThe user allowed this with the words below. What they decide or correct there is part of the gap and wins over its text:\n${userWords.trim()}` : reopenPlan.feedback;
     if (reopenPlan.owner_ticket) { planId = reopenPlan.owner_ticket; batch = []; }
     }
   }

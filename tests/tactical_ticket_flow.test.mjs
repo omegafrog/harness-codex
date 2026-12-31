@@ -235,7 +235,9 @@ test('a blocked ticket hands a code gap back to a completed dependency ticket, w
   }
   const third = await blockPostWrite();
   await assert.rejects(async () => reopen(third), /handed back to tactical-code:auth-visitor-check 2 times/);
-  const allowed = await reopen(third, '--allow-repeated-reopen', 'true');
+  await assert.rejects(async () => reopen(third, '--feedback', '덧붙인 말'), /--stage-id only/);
+  const allowed = await reopen(third, '--allow-repeated-reopen', 'true', '--feedback', '비밀번호는 표시하지 않는다');
+  assert.match(JSON.parse(await readFile(join(workspace, `.io/runtime/executions/${allowed.prepared.input.execution_id}/feedback.json`), 'utf8')).feedback, /Gap: [^]*비밀번호는 표시하지 않는다/);
   await commitOwner(allowed, 4);
   const last = await beginStage('tactical-code', { extraArgs: ['--plan', 'post-write'] });
   await submitStage(last, { files: { 'src/post.mjs': 'export const write = () => true;\n' }, commit_request: { message: 'post', paths: ['src/post.mjs'] } });

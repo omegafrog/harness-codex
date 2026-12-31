@@ -46,7 +46,8 @@ function decisionSources(lines) {
   const start = lines.findIndex((line) => /^##[ \t]+7\. 출처 기록\s*$/.test(line));
   if (start < 0) return new Map();
   const end = lines.findIndex((line, index) => index > start && /^##[ \t]+/.test(line));
-  const section = lines.slice(start + 1, end < 0 ? lines.length : end).join('\n');
+  // Rows appended after a blank line still belong to the table.
+  const section = lines.slice(start + 1, end < 0 ? lines.length : end).filter((line, at, all) => line.trim() || !(/^\|/.test(all.slice(0, at).findLast((other) => other.trim()) ?? '') && /^\|/.test(all.slice(at).find((other) => other.trim()) ?? ''))).join('\n');
   const records = parseTables(section).filter((table) => ['ID', '출처', '참조'].every((column) => table.header.includes(column))).flatMap((table) => table.rows);
   return new Map(records.map((row) => [clean(row.ID), `${clean(row['출처'])} ${clean(row['참조'])}`.trim()]).filter(([id]) => id));
 }
@@ -722,6 +723,26 @@ async function chainAnswers(root, ids) {
       for (const item of Array.isArray(list) ? list : []) {
         if (typeof item?.question_id === 'string' && typeof item.answer === 'string' && item.answer.trim() && ids.includes(item.question_id.slice(0, item.question_id.lastIndexOf(':')))) found.set(item.question_id, item.answer.trim());
       }
+    }
+    for (const [question, answer] of await handedAnswers(root, id)) if (!found.has(question)) found.set(question, answer);
+  }
+  return found;
+}
+// Answers the user gave a later stage, which hands them back as decisions to write down: its gap names the question ids, and the answer
+// itself must stand in the records of the stage that asked or of the one that handed them back.
+async function handedAnswers(root, id) {
+  const found = new Map();
+  let from, gap;
+  try { from = (await findExecutionInput(root, id)).input.context?.reopen?.blocked_execution_id; } catch { return found; }
+  if (!validId(from)) return found;
+  const load = async (execution, name) => { try { return JSON.parse(await readFile(sessionOutputPath(root, `runtime/executions/${execution}/${name}`, { create: false }), 'utf8')); } catch { return null; } };
+  const result = await load(from, 'result.json');
+  gap = String(result?.dependency_gap ?? result?.result?.dependency_gap ?? '');
+  for (const question of new Set(gap.match(QUESTION_ID) ?? [])) {
+    const asker = question.slice(0, question.lastIndexOf(':'));
+    for (const list of [await load(from, 'answers.json'), await load(asker, 'decision-answers.json')]) {
+      const item = (Array.isArray(list) ? list : []).find((entry) => entry?.question_id === question && typeof entry.answer === 'string' && entry.answer.trim());
+      if (item) { found.set(question, item.answer.trim()); break; }
     }
   }
   return found;

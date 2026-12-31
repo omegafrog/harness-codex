@@ -1670,7 +1670,7 @@ async function reply(rawArgs) {
     const current = readState();
     const blockedEntry = current?.stages?.[asked.stage_id];
     if (asked.reopen?.owner_stage && blockedEntry?.execution_id) {
-      const run = native(['launch', '--stage-id', asked.reopen.owner_stage, '--reopen-for', blockedEntry.execution_id, '--allow-repeated-reopen', 'true']);
+      const run = native(['launch', '--stage-id', asked.reopen.owner_stage, '--reopen-for', blockedEntry.execution_id, '--allow-repeated-reopen', 'true', ...(declared.text?.trim() ? ['--feedback', declared.text] : [])]);
       if (run.ok && run.out.status === 'launched') return launched(run.out);
       return recover('LAUNCH_FAILED', run.out?.why || run.out?.message || run.out?.error || run.error || `${asked.reopen.owner_stage} could not be reopened.`);
     }

@@ -62,6 +62,9 @@ test('a finished document says that the user decided, not where the removed answ
     '| INV-01 | 사용자 결정 | - |', '| INV-02 | 사용자 결정 | - |', '| INV-03 | 요청 해석(에이전트 제안) | 문장을 고름 |', '| INV-04 | 사용자 결정 | CAND-02, OPEN-01 |',
     '## 항목별 출처', '- BIZ-02 :: INV-01 :: - :: — 출처: 사용자 결정'].join('\n'));
   assert.equal(settleUserSources(settled), settled);
+  const table = '## 7. 출처 기록\n\n| ID | 출처 | 참조 |\n|---|---|---|';
+  assert.equal(settleUserSources(`${table}\n| INV-01 | 사용자 결정 | ISS-01 |\n| INV-02 | 사용자 결정 | - |\n\n| INV-01 | 사용자 답변 | tactical-design-run-001-abc:1 |\n| EX-01 | 사용자 결정 | - |\n\n## 항목별 출처`),
+    `${table}\n| INV-01 | 사용자 결정 | ISS-01 |\n| INV-02 | 사용자 결정 | - |\n| EX-01 | 사용자 결정 | - |\n\n## 항목별 출처`, 'a row appended after a blank line joins the one that stood there');
   assert.equal(settleUserSources('## 7. 출처 기록\n| INV-103 | 사용자 결정 | ISS-03, ISS-10 |').split('\n')[1], '| INV-103 | 사용자 결정 | ISS-03, ISS-10 |', 'the discussion decision a rule follows stays named');
   const mixed = (source, note) => settleUserSources(`## 7. 출처 기록\n| INV-05 | ${source} | ${note} |`).split('\n')[1];
   assert.equal(mixed('요청 해석(에이전트 제안)', '문장을 고름; 사용자 수정 지시 “재준비 미뤄”'), '| INV-05 | 요청 해석(에이전트 제안) | 문장을 고름; 사용자 결정 |');
@@ -105,6 +108,17 @@ test('a rule the user decided is not changed or removed without a new word of th
   await execution(ASKED, 'decision-answers.json', [{ question_id: `${ASKED}:1`, answer: '모든 직원' }]);
   assert.equal(overturned(await gate(text.replace(PERMISSION, OTHER))).length, 1, 'an answer to another question does not');
   assert.deepEqual(overturned(await gate(text.replace(`${PERMISSION} — 출처: 사용자 결정`, `${OTHER} — 출처: 사용자 답변 ${ASKED}:1`))), []);
+});
+
+test('an answer the user gave the stage that handed the point back settles the rule it is about', async (t) => {
+  const { text, gate, overturned, execution, input } = await committed(t);
+  const asker = 'tactical-design-run-001-abc', back = 'tactical-design-run-002-abc', changed = text.replace(`${PERMISSION} — 출처: 사용자 결정`, `${OTHER} — 출처: 사용자 답변 ${asker}:1`);
+  await input('rf-1', { reopen: { blocked_execution_id: back } });
+  await execution(back, 'answers.json', [{ question_id: `${asker}:1`, answer: '모든 직원' }]);
+  await execution(back, 'result.json', { dependency_gap: '- BIZ-01 (INV-02): 누가 보나요? → 모든 직원' });
+  assert.equal(overturned(await gate(changed)).length, 1, 'an answer the gap does not name is no reason');
+  await execution(back, 'result.json', { dependency_gap: `- BIZ-01 (INV-02): 누가 보나요? → 모든 직원 [사용자 답변 ${asker}:1]` });
+  assert.deepEqual(overturned(await gate(changed)), []);
 });
 
 test('the settled document still names the moment of use it follows, which has no id', () => {

@@ -63,12 +63,29 @@ const named = (text) => [...new Set(text.match(/\b(?:OPEN|CAND|ISS|INT)-\d+\b/g)
 export function settleUserSources(text, keep = []) {
   if (typeof text !== 'string') return text;
   let records = false;
-  return text.split('\n').map((line) => {
+  return oneRowEach(text.split('\n').map((line) => {
     if (/^#{1,2}[ \t]/.test(line)) records = /^##[ \t]+7\.[ \t]*출처 기록\s*$/.test(line);
     const row = records ? /^\|([^|]*)\|(.*)\|[ \t]*$/.exec(line) : null;
     if (row && /^[ \t]*[A-Z]+[-:]/.test(row[1]) && !row[2].includes(AGENT_SOURCE) && (USER_SOURCE.test(row[2]) || row[2].match(CITED))) return `|${row[1]}| ${USER_DECISION} | ${[named(row[2]), ...keep.filter((name) => row[2].includes(name))].filter(Boolean).join(', ') || '-'} |`;
     const asked = line.replace(REQUESTED, USER_DECISION);
     const settled = (row ? asked.replaceAll('사용자 수정 지시', USER_DECISION) : asked).replace(CITED, USER_DECISION).replace(/`?answers\.json`?(?:\s*(?:`[^`]*`|<question_id>))?/g, USER_DECISION);
     return (/출처[ \t]*[:：]/.test(settled) && !/^\|/.test(settled) ? settled.replace(/사용자 수정 지시.*$/, USER_DECISION) : settled).replace(REPEATED, USER_DECISION);
-  }).join('\n');
+  })).join('\n');
+}
+// The source table of a finished document holds one row for each id the user decided: a run that appended a row left the older one standing.
+function oneRowEach(lines) {
+  const from = lines.findIndex((line) => /^##[ \t]+7\.[ \t]*출처 기록\s*$/.test(line));
+  if (from < 0) return lines;
+  const next = lines.findIndex((line, at) => at > from && /^#{1,2}[ \t]/.test(line)), end = next < 0 ? lines.length : next;
+  const rows = new Map(), out = [];
+  for (const line of lines.slice(from, end)) {
+    const row = /^\|[ \t]*([A-Z]+-\d+)[ \t]*\|([^|]*)\|([^|]*)\|[ \t]*$/.exec(line);
+    if (!line.trim() && /^\|/.test(out.at(-1) ?? '')) { out.push(line); continue; }
+    if (/^\|/.test(line)) while (out.length && !out.at(-1).trim() && /^\|/.test(out.findLast((other) => other.trim()) ?? '')) out.pop();
+    if (!row || row[2].trim() !== USER_DECISION) { out.push(line); continue; }
+    const refs = row[3].split(',').map((ref) => ref.trim()).filter((ref) => ref && ref !== '-'), at = rows.get(row[1]);
+    if (!at) { rows.set(row[1], { index: out.length, refs, line }); out.push(line); continue; }
+    if (refs.some((ref) => !at.refs.includes(ref))) { at.refs = [...new Set([...at.refs, ...refs])]; out[at.index] = `| ${row[1]} | ${USER_DECISION} | ${at.refs.join(', ')} |`; }
+  }
+  return [...lines.slice(0, from), ...out, ...lines.slice(end)];
 }
