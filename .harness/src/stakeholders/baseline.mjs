@@ -59,6 +59,11 @@ export async function writeBaseline({ root, directory, specs, attachments = [] }
   return { sources: { branch: found.branch, documents, attachments: materials.map(({ path, file }) => ({ path, file })), rules: [...rules] }, materials };
 }
 
+// The numbered sentences of the documents (goals, rules, exceptions), each with its id: what an interview compares the user's words with.
+export async function numberedLines(documents) {
+  return Promise.all(documents.map(async ({ path, file }) => ({ path, file, lines: (await readFile(file, 'utf8')).split(/\r?\n/).map((line) => line.trim()).filter((line) => /(?:^|[^A-Za-z])[A-Z]+(?:-[A-Z]+)*-\d+/.test(line)) })));
+}
+
 // The chapters of an attached text: its shallowest heading level that occurs more than once.
 export function chaptersOf(text) {
   let fenced = false;

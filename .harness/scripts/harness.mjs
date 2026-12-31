@@ -1437,8 +1437,12 @@ function checkedChoices(asked, args) {
     if (!q) return fail(`names unknown question_id ${JSON.stringify(c.question_id)}`);
     if (c.option_id !== undefined && !q.option_ids.includes(c.option_id)) return fail(`names unknown option_id ${JSON.stringify(c.option_id)} for question_id ${JSON.stringify(c.question_id)}`);
   }
+  // The relay shortened what the user wrote and the worker never saw the rest. With one question the whole message is the answer; with
+  // several, a text that is not in the message is kept together with the message.
+  const flat = (value) => String(value ?? '').replace(/\s+/g, ' ').trim(), message = flat(args[args.indexOf('--text') + 1]);
+  const own = (text) => !args.includes('--text') || !message || (asked.questions.length > 1 && message.includes(flat(text))) ? text.trim() : asked.questions.length > 1 ? `${text.trim()} (사용자 원문: ${message})` : args[args.indexOf('--text') + 1].trim();
   const out = [...args];
-  out[at + 1] = JSON.stringify(list.map(({ question_id, option_id, text }) => ({ question_id, ...(option_id !== undefined ? { option_id } : {}), ...(hasText({ text }) ? { text: text.trim() } : {}) })));
+  out[at + 1] = JSON.stringify(list.map(({ question_id, option_id, text }) => ({ question_id, ...(option_id !== undefined ? { option_id } : {}), ...(hasText({ text }) ? { text: own(text) } : {}) })));
   return { args: out };
 }
 
@@ -1532,7 +1536,9 @@ async function reply(rawArgs) {
   if (own) rawArgs = rawArgs.with(words, own);
   // A revision of another stage is not an answer to a cancelled stage's retry question: it takes the path a revision with no ask takes.
   const cancelledAsk = asked?.code === 'STAGE_CANCELLED_RETRY' || (asked?.code === 'CANCELLED' && readState()?.stages?.[asked.stage_id]?.status === 'cancelled');
-  const reviseElsewhere = cancelledAsk && rawArgs.includes('--revise-text') && rawArgs.includes('--revise-stage') && replyOf(rawArgs).revise_stage !== asked.stage_id;
+  // Nor is it an answer to the open questions of the stage that asks: refused here, a request for an earlier stage had nowhere to go.
+  const elsewhere = asked && rawArgs.includes('--revise-text') && rawArgs.includes('--revise-stage') ? replyOf(rawArgs).revise_stage : null;
+  const reviseElsewhere = Boolean(elsewhere) && elsewhere !== asked.stage_id && (cancelledAsk || (asked.code === 'USER_DECISION_REQUIRED' && elsewhere !== FRONTEND_DESIGN_OWNER && revisableStageIds(root).includes(elsewhere)));
   if (reviseElsewhere) asked = null;
   if (asked?.code === 'REVIEW_REQUIRED' && !asked.questions?.length && rawArgs.includes('--intent') && rawArgs[rawArgs.indexOf('--intent') + 1] === 'approve') return { kind: 'recover', code: 'REVIEW_UNRESOLVED', reason: 'An unresolved internal review cannot be approved as a completed design.', next: 'Run `node .harness/scripts/harness.mjs next --review` to inspect the review.' };
   if (!asked && !rawArgs.includes('--revise-text')) return { kind: 'recover', code: 'ANSWER_FAILED', reason: 'There is no pending question for this reply. The user\'s text was not recorded as an answer.', next: 'Run `node .harness/scripts/harness.mjs next` to inspect the current execution. For a user-requested change to a finished stage use the existing `reply --revise-text` path.' };

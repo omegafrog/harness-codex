@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { cliContext } from '../../.harness/src/workflow/cli-context.mjs';
 import { RERUN_FEEDBACK } from '../../.harness/src/workflow/answer-text.mjs';
 import { findExecutionInput } from '../../.harness/src/workflow/execution-input.mjs';
-import { listBaseline, uncoveredChapters, writeBaseline } from '../../.harness/src/stakeholders/baseline.mjs';
+import { listBaseline, uncoveredChapters, numberedLines, writeBaseline } from '../../.harness/src/stakeholders/baseline.mjs';
 import {
   CONFIRM_FIRST, ROLES, acceptDifferences, addIssues, awaited, checkInput, collectReplies, concernsOf, decisionText, intentConfirmed, interviewOpen, openFinalRound, openRounds, owes, questionPlan, readLedger, recordCheck, recordDecisions, recordReply, roundInput, setIssues, startDiscussion, toConfirm, updateLedger, writeSections,
 } from '../../.harness/src/stakeholders/discussion.mjs';
@@ -168,11 +168,11 @@ async function main() {
       const others = (await listBaseline(root)).specs.filter((item) => !have.includes(item.path));
       if (others.length) throw new Error(`specs is required before the interview goes on: the documents that say how the moments of the walk work today, or [] when none does. Not read yet:\n${others.map((item) => `${item.path}: ${item.title}. ${item.about}`).join('\n')}`);
     }
-    if (input.specs) await change((ledger) => ({ ledger: { ...ledger, interview_specs: input.specs }, output: null }));
+    if (input.specs) await change((ledger) => ({ ledger: { ...ledger, interview_specs: [...new Set([...(ledger.interview_specs ?? []), ...input.specs])] }, output: null }));
     if (more.length) { const { sources } = await writeBaseline({ root, directory: dirname(path), specs: [...have, ...more], attachments: (known?.sources?.attachments ?? []).map((item) => item.path) }); await change((ledger) => ({ ledger: { ...ledger, sources }, output: null })); }
-    if (more.length || !input.moments && !input.items && !input.questions && !input.handled && !input.stopped) { const now = await readLedger(path); return print({ read: now.sources?.documents ?? [], ...(now.interview ? { recorded: interviewLines(now) } : {}), next: 'nothing else of this input was recorded. Read what the open moments need from these files, then run `interview` with moments and questions; a moment that a document settles is keep with that rule' }); }
-    const inputs = await userWords(), sources = await userSources();
-    const { questions, output } = await change((ledger) => { const { ledger: next, ...rest } = takeInterview(ledger, input, { executionId: flags['execution-id'], inputs, sources }); return { ledger: next, output: rest }; });
+    if (more.length || !input.moments && !input.items && !input.questions && !input.handled && !input.stopped) { const now = await readLedger(path); return print({ documents: await numberedLines((now.sources?.documents ?? []).filter((item) => have.includes(item.path) || more.includes(item.path))), ...(now.interview ? { recorded: interviewLines(now) } : {}), next: 'nothing else of this input was recorded. These are the goals and rules that hold today. For every moment take the ones that say how it works into settled (or no_rule), compare them with what the user said, then run `interview`; open a file only when a sentence here is not enough' }); }
+    const inputs = await userWords(), sources = await userSources(), rules = known?.interview_specs?.length ? (await numberedLines((known.sources?.documents ?? []).filter((item) => have.includes(item.path)))).flatMap((item) => item.lines) : null;
+    const { questions, output } = await change((ledger) => { const { ledger: next, ...rest } = takeInterview(ledger, input, { executionId: flags['execution-id'], inputs, sources, rules }); return { ledger: next, output: rest }; });
     await writeFile(join(execution(), QUESTIONS_FILE), `${JSON.stringify(questions, null, 1)}\n`);
     return print(output);
   }

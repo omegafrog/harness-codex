@@ -407,6 +407,35 @@ test('a refused reply comes back once with the user\'s words to map again, not a
   assert.equal(harness(workspace, ['reply', '--text', '추천대로', '--intent', 'recommended']).kind, 'spawn');
 });
 
+// RAG run 2026-12-31: the relay shortened the user's answer, and a request for an earlier stage was refused while a later stage asked.
+const oneQuestion = async (t) => {
+  const flow = await consumerWorkflow(t, REQUEST), { workspace, submitStage, specPath } = flow;
+  const first = harness(workspace, ['next']);
+  assert.equal(bindAs(workspace, first.execution_id).status, 0);
+  const question = withScopeEffect(withDecisionContext({ question_id: 'q1', title: '삭제 범위는 어디까지인가요?', options: [{ id: 'a', label: '전체', consequence: '전체 결과', evidence: [] }, { id: 'b', label: '일부', consequence: '일부 결과', evidence: [] }], recommended_option_id: 'a', rationale: '요구가 그렇게 말한다', decision_kind: null }));
+  await submitStage({ stage: first.stage_id, started: first }, { status: 'action_required', code: 'USER_DECISION_REQUIRED', summary: '질문 1건', files: { [specPath('stakeholder-analysis.md')]: stakeholderAnalysisDocument(REQUEST) }, questions: [question] });
+  const asked = harness(workspace, ['next']);
+  assert.equal(asked.kind, 'ask');
+  return { workspace, asked };
+};
+test('the worker gets the whole message of the user, not the relay\'s shorter version', async (t) => {
+  const { workspace, asked } = await oneQuestion(t), words = '항상 전부 지워 버려서 불편함. 그리고 되돌릴 수도 없음';
+  await codexUserPrompt(workspace, words, { prefix: '' });
+  const out = harness(workspace, ['reply', '--text', words, '--choices', JSON.stringify([{ question_id: asked.questions[0].question_id, text: '전부 지우는 것이 불편하다' }])]);
+  assert.equal(out.kind, 'spawn', JSON.stringify(out).slice(0, 600));
+  assert.equal(JSON.parse(await readFile(join(workspace, '.io/runtime/executions', out.execution_id, 'answers.json'), 'utf8'))[0].answer, words);
+});
+test('a request for an earlier stage reaches it while a later stage waits for answers', async (t) => {
+  const { workspace } = await oneQuestion(t), words = '이해관계자 토의를 다시 해줘';
+  const at = (name) => join(workspace, '.io/runtime/orchestrator', name), read = async (name) => JSON.parse(await readFile(at(name), 'utf8'));
+  const state = await read('state.json'), pending = await read('next-pending.json');
+  await writeFile(at('state.json'), JSON.stringify({ ...state, current_stage: 'requirements', stages: { ...state.stages, requirements: { ...state.stages.discover } } }));
+  await writeFile(at('next-pending.json'), JSON.stringify({ ...pending, stage_id: 'requirements' }));
+  await codexUserPrompt(workspace, words, { prefix: '' });
+  const out = harness(workspace, ['reply', '--revise-text', words, '--revise-stage', 'discover']);
+  assert.deepEqual([out.kind, out.stage_id], ['spawn', 'discover'], JSON.stringify(out).slice(0, 900));
+});
+
 // E2E 2026-12-08 finding 2: a fresh session hands the user's answer to `next --request`; an exact option label is the reply.
 test('next --request with an exact option label of a single-question ask records that reply', async (t) => {
   const { workspace, submitStage, specPath } = await consumerWorkflow(t, REQUEST);

@@ -19,7 +19,7 @@ function project(t) {
   const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: root, stdio: 'pipe' });
   git('init', '-q', '-b', 'main');
   put('CONTEXT.md', '# 용어\n'); put(SPEC, '# 검색\n\n지금은 추가 검색을 두 번 한다.\n\n- BR-HR-007: 추가 검색은 최대 2회다.\n');
-  put('docs/specs/search/architecture-spec.md', '# 설계\n'); put('docs/adr/1.md', '# 결정\n'); put('docs/specs/play/product-spec.md', '# 진행\n\n장면을 말한다.\n');
+  put('docs/specs/search/architecture-spec.md', '# 설계\n'); put('docs/adr/1.md', '# 결정\n'); put('docs/specs/play/product-spec.md', '# 진행\n\n장면을 말한다.\n\n- **G-4** 선택은 강제하지 않는다.\n');
   git('add', '.'); git('commit', '-qm', 'base'); git('checkout', '-qb', 'work');
   put(SPEC, '# 작업 중인 문서\n'); put('docs/specs/plan-a/requirements.md', '# 이번 작업의 요구사항\n'); put('material.md', MATERIAL);
   return { root, put, material: join(root, 'material.md') };
@@ -57,10 +57,17 @@ test('an instruction instead of an answer can confirm the intent, an invented qu
   assert.throws(() => begin(`${material}:13`, []), /settled is empty for every idea/);
   assert.throws(() => begin(`${material}:13`, [{ rule: 'BR-HR-999', text: 'x' }]), /not in the chosen documents: BR-HR-999/);
   begin(`${material}:13`);
+  const before = readFileSync(join(root, ledger), 'utf8');
   // Before the first question the documents of the other features are looked at, and what is chosen is read before anything is recorded.
   const talk = (input) => run('interview', { moments: [], ...input }, '--execution-id', id);
   assert.throws(() => talk({}), /specs is required before the interview goes on[\s\S]*docs\/specs\/play\//);
-  assert.throws(() => talk({ specs: [] }), /at least 3/);
+  const chosen = JSON.parse(talk({ specs: ['docs/specs/play/product-spec.md'] }));
+  assert.ok(chosen.documents.some((item) => item.lines.includes('- **G-4** 선택은 강제하지 않는다.')), 'the rules come with the choice, so they are seen without another read');
+  const moments = ['연다', '듣는다', '말한다'].map((name, index) => ({ id: `M-0${index + 1}`, name, state: 'open' }));
+  assert.throws(() => talk({ moments }), /M-01 연다: settled needs the goals or rules/);
+  assert.throws(() => talk({ moments: moments.map((item) => ({ ...item, settled: [{ rule: 'G-9', text: '없는 규칙' }] })) }), /G-9, which is in none/);
+  assert.throws(() => talk({ moments: moments.map((item) => ({ ...item, settled: [{ rule: 'G-4', text: '강제하지 않는다' }] })) }), (error) => !/settled/.test(error.message) && /still open/.test(error.message));
+  put(ledger, before);
   put(ledger, JSON.stringify({ ...JSON.parse(readFileSync(join(root, ledger), 'utf8')), interview: { moments: [], items: [], answers: [], asked: [], confirmed_by: 'run-8:1' } })); // the user was interviewed before
   const confirm = (source, extra = {}) => run('confirm', { source, changes: [], handled: [{ input: 'feedback', why: '목표에 있다' }], ...extra }, '--execution-id', id);
   assert.throws(() => confirm(`${id}:1`), /Here: run-9:feedback/);

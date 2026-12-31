@@ -45,7 +45,7 @@ function summary(ledger, id) {
 
 // `input`: {moments, items, handled, questions, stopped}. `inputs`: the user's words this execution received, [{input, words}].
 // Everything wrong is said at once. Returns the changed ledger and the questions for the user.
-export function takeInterview(before, input, { executionId, inputs = [], sources = [] }) {
+export function takeInterview(before, input, { executionId, inputs = [], sources = [], rules = null }) {
   const ledger = structuredClone(before), problems = [];
   // A finished interview stays as it was; what the user brings later starts the next one from the moments already known.
   if (!interviewOpen(ledger)) ledger.interview = { moments: list(ledger.interview?.moments), items: [], answers: [], asked: [], rounds: 0 };
@@ -69,6 +69,12 @@ export function takeInterview(before, input, { executionId, inputs = [], sources
     if (['change', 'out'].includes(next.state) && !known.has(next.source)) problems.push(`${next.id}: only the user says that something changes or is left out. source must be where they said it: ${[...known].join(', ')}; otherwise the state is open and you ask`);
     if (next.state === 'keep' && !rule && !known.has(next.source)) problems.push(`${next.id}: keep needs a rule in settled that says how it works, or source: where the user said it stays`);
     if (old) Object.assign(old, next); else talk.moments.push(next);
+  }
+  // What the documents say about a moment is part of asking about it: the user hears where their wish and the present rule differ.
+  if (rules) for (const item of talk.moments.filter((entry) => ['open', 'change'].includes(entry.state))) {
+    const lost = list(item.settled).filter((entry) => !rules.some((text) => text.includes(squash(entry?.rule)) && squash(entry?.rule)));
+    if (lost.length) problems.push(`${item.id}: settled names ${lost.map((entry) => entry?.rule).join(', ')}, which is in none of the chosen documents`);
+    if (!list(item.settled).length && !squash(item.no_rule)) problems.push(`${item.id} ${item.name}: settled needs the goals or rules of the chosen documents that say how it works today, or no_rule: what you looked for and did not find (\`interview\` with only {"specs": []} prints them)`);
   }
   const order = list(input?.order);
   if (order.length && talk.moments.some((item) => !order.includes(item.id))) problems.push(`order names every moment: ${talk.moments.map((item) => item.id).join(', ')}`);
