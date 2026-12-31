@@ -17,7 +17,7 @@ import { DESIGN_PARTS_GUIDE, openDesignPart } from './design-parts.mjs';
 import { EVENT_STORMING_GUIDE, decidedGaps } from '../stakeholders/event-storming-phase.mjs';
 import { stripSkillDeclaration } from './skill-declaration.mjs';
 import { headingRanges, idLocations, locationsText } from './id-locations.mjs';
-import { answerBrief, revisionBrief } from './requirements-brief.mjs';
+import { answerBrief, discussionBrief, revisionBrief } from './requirements-brief.mjs';
 import { decisionsNotCarried } from './discussion-result.mjs';
 import { STAGE_REFERENCES, checklistBlock, referenceBlocks } from './stage-references.mjs';
 
@@ -326,6 +326,11 @@ function narrowChange(root, launched) {
   } catch { return null; }
 }
 
+const DISCUSSION_NOTE = 'This is what stakeholder-analysis.md settled since requirements.md was written, and the present text and review rows of the activities it changes. It takes the place of reading those two documents and the results of earlier executions: open a document only for lines that are not here, all of them in one call, then write the changes.';
+function newerDiscussion(root, launched) {
+  try { const { context = {} } = JSON.parse(readFileSync(launched.input_path, 'utf8')); return discussionBrief({ root, planSetId: context.plan_set_id || workspacePlanSetId(root), draftRoot: context.previous_document_draft_root ?? null }); } catch { return null; }
+}
+
 // The first part of tactical design runs on its own short guide; nothing of the design itself is handed out before it is confirmed.
 function tacticalContext(launched, flag) {
   if (launched.stage_id !== 'tactical-design') return false;
@@ -336,6 +341,7 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
   // `codex`: the worker submits by itself (worker-port.mjs); the name is older than the port.
   const port = workerPort(provider), codex = Boolean(port);
   const brief = narrowChange(root, launched);
+  const discussed = brief || launched.stage_id !== 'requirements' ? null : newerDiscussion(root, launched);
   if (brief) launched = { ...launched, guide: join(root, NARROW_GUIDE) };
   // One part of the design at a time has a short guide of its own too; it reads the sections of the large one when it needs them.
   const byPart = tacticalContext(launched, 'design_by_part'), storming = byPart || tacticalContext(launched, 'event_storming');
@@ -398,6 +404,7 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
     ...(discussion ? ['', ...discussion] : []),
     ...(indexBlock ? ['', ...indexBlock] : []),
     ...(brief ? ['', '<change_brief>', brief, '</change_brief>'] : []),
+    ...(discussed ? ['', '<discussion_brief>', DISCUSSION_NOTE, '', discussed, '</discussion_brief>'] : []),
     '',
     ...(stageDocumentPolicy(launched.stage_id, 'any') ? [RESULT_ONLY] : []),
     'The guide, input and schema are included below in full except where the schema says otherwise: do not read those files again.' + (codex ? ' A block marked not-inlined is not in this file: read its file when you need it. Read this file whole with a single `cat`. If the tool truncates the output, read the missing portions in line ranges until the entire assignment is available; one line (the input JSON) can be longer than the output limit, so read such a line by byte ranges (`tail -c +<start> <file> | head -c 8000`, advancing `<start>` by 8000) until its end; truncation alone is not INPUT_MISSING or ENVIRONMENT_UNAVAILABLE. A `truncated output` warning means only that one command was cut, not that your context is full: read a large document by its headings (`grep -n "^#"`) and line ranges (`sed -n`); its size is never a reason to return blocked, INPUT_MISSING or DEPENDENCY_INCOMPLETE.' : '') + (references.length ? ' The `<reference>` blocks below hold the references this stage always needs (only the sections it uses where a file is long): references included below must not be read again' + (codex ? ', except a `not-inlined` reference, which you read by its path when the GUIDE step that needs it begins.' : '.') : '') + (referenceIndex.length ? " The `<reference_index>` blocks below list line ranges of this stage's references: open only the sections for the items you are changing (`sed -n 'FROM,TOp' <path>`)" + (codex ? '' : ' or Read with offset/limit') + ', never a whole reference file.' : '') + ' Relative links in the guide resolve from its directory. `context.workspace` in the input already holds the workspace check, the document paths and the source overview.' + (focus ? ' In your first turn read only what the `<focus>` block calls for, in parallel.' : READ_BY_STEP_STAGES.has(launched.stage_id) ? ' Open a document or a reference only at the GUIDE step that names it, not up front.' : ' In your first turn read every document and guide reference you need in parallel, by these paths.') + ' Documents listed in `context.workspace.document_index` are large: read their index file, then only the sections you need with line ranges (Read offset/limit, or `sed -n`); never read such a document whole.' + (launched.document_draft_root ? ' Write completed documents under document_draft_root at their canonical relative paths.' : ''),

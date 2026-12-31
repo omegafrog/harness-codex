@@ -53,7 +53,7 @@ Then `interview --execution-id <execution_id> --input <file>` with `{"moments": 
 
 Questions, at most 3 at once, and only those whose answers do not change each other:
 
-- Begin where it matters most to the user: what bothered them, on a concrete occasion. Then what they want instead, shown on one example. Then the limits: when it must not be so, and what must never happen. Last how they will see that it got better, in their words: that is `measure`.
+- Begin where it matters most to the user: what bothered them, on a concrete occasion. Then what they want instead, shown on one example. Then the limits: when it must not be so, and what must never happen. How they will see that it got better, in their words, is `measure`: write a new goal down at once as an item with `"unknown": true` and ask for its measure in the first batch, since it depends on no other answer.
 - One answer often holds several complaints: give each its own moment, and ask about each of them at once when they do not depend on each other. A complaint says what to avoid, not what they want: the moment stays `open` until the user said, or picked as an example, how it should go instead. The weightiest complaint is never the one left out.
 - Build on the last answer: take up its words and ask what it leaves open or where it goes against a rule or an earlier answer. A vague answer (`더 자연스럽게`) gets an example question, not a new subject. Never ask again what is answered.
 - `title` is one short Korean question about one thing, in the words of someone who uses the service. The options are examples of an answer, each a different one, with the same situation as `example`; the user may answer in other words.

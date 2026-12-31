@@ -1,12 +1,15 @@
 // The part of the requirements a narrow step needs, cut out by the runner: a worker that writes an answer down, or a reviewer of a few
 // changed rules, would otherwise read every document and carry all of it through each of its calls.
+import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { newerDecisions } from './discussion-result.mjs';
 import { isReaderLayout, withoutRuleLinks } from './requirements-layout.mjs';
 import { lineText } from './requirements-edits.mjs';
 import { misshapen } from './requirements-rewrite.mjs';
 
 const ID = /\b(?:INV|EX|AC)-\d+\b/g;
+const ID_AT = /(?:INV|EX|AC)-\d+/;
 const read = (path) => { try { return readFileSync(path, 'utf8'); } catch { return null; } };
 const json = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 const unique = (list) => [...new Set(list)];
@@ -103,6 +106,23 @@ export function revisionBrief({ root, planSetId, request, draftRoot = null, deci
   return narrow(parts, biz) ? [...activitySections(written, biz, 'the request names'), ...otherRules(written, biz)].join('\n') : null;
 }
 
+// What a discussion settled after the document was written, with the activities it touches: a worker otherwise searches both documents
+// for it piece by piece. null when nothing is newer or the document has to be written anew.
+export function discussionBrief({ root, planSetId, draftRoot = null }) {
+  const written = planSetId ? writtenDocument(root, planSetId, draftRoot) : null, base = `docs/specs/${planSetId}`, now = read(join(root, base, 'stakeholder-analysis.md'));
+  if (!written || !now) return null;
+  const git = (...args) => spawnSync('git', args, { cwd: root, encoding: 'utf8', timeout: 15000, maxBuffer: 64 * 1024 * 1024 }).stdout ?? '';
+  const at = git('log', '-1', '--format=%H', '--', `${base}/requirements.md`).trim(), before = at ? git('show', `${at}:${base}/stakeholder-analysis.md`) : '';
+  const { text, rows, gone, cites } = before ? newerDecisions(before, now) : { text: [], rows: [] };
+  if (!text.length && !rows.length) return null;
+  const { parts, review } = written, rowsOf = (review ?? '').split('\n').filter((line) => /^\|\s*(?:INV|EX|AC)-\d+/.test(line) && cites.some((cite) => new RegExp(`(?<![\\w-])${cite.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!\\d)`).test(line)));
+  const biz = unique(rowsOf.map((line) => parts.entries[ID_AT.exec(line)[0]]?.biz)).filter((id) => parts.biz[id]);
+  return ['## Decided in the discussion after requirements.md was written', '', ...text.flatMap((block) => [block, '']),
+    ...(rows.length ? ['New or changed rows of `사용자 의도`:', '', ...rows, ''] : []),
+    ...(gone.length ? [`Replaced and no longer valid: ${gone.join(', ')}. A rule whose row cites only these follows the decisions above now.`, ''] : []),
+    ...(biz.length ? activitySections(written, biz, 'whose rules cite what changed') : []), ...otherRules(written, biz)].join('\n');
+}
+
 // Everything a run that only brings answers needs, or null when the ordinary way applies: no document yet, one that has to be written
 // again, or a question that names no activity.
 export function answerBrief({ root, planSetId, answers, draftRoot = null }) {
@@ -111,7 +131,9 @@ export function answerBrief({ root, planSetId, answers, draftRoot = null }) {
   if (!written) return null;
   const { parts } = written, answered = answeredQuestions(root, answers);
   const biz = unique(answered.flatMap(({ question }) => {
-    const named = question?.gap_ref?.biz ? [question.gap_ref.biz] : JSON.stringify(question ?? '').match(/\b(?:BIZ|INV|EX|AC)-\d+\b/g) ?? [];
+    const cited = question?.gap_ref?.biz ? [question.gap_ref.biz] : JSON.stringify(question ?? '').match(/\b(?:BIZ|INV|EX|AC)-\d+\b/g) ?? [];
+    // A question in plain words names none: it is about the points the review record still holds open.
+    const named = cited.length ? cited : [...(written.review ?? '').matchAll(/^\|\s*(BIZ-\d+)\s*\|[^\n]*\|\s*미정\s*\|/gm)].map((found) => found[1]);
     return named.map((id) => (id.startsWith('BIZ-') ? id : parts.entries[id]?.biz)).filter((id) => parts.biz[id]);
   }));
   // A question of no activity, or of most of them, is no narrow change.

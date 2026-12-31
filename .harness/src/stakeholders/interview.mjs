@@ -103,6 +103,11 @@ export function takeInterview(before, input, { executionId, inputs = [], sources
   if (stopped) talk.stopped = stopped;
   const questions = list(input?.questions), gaps = interviewGaps(ledger), goal = gaps.filter(({ about }) => itemsNow(ledger).some((item) => item.id === about));
   const asked = new Set();
+  // How the user sees that it worked depends on no other answer: kept for last, it costs them a round of its own.
+  const unasked = goal.filter(({ about }) => itemsNow(ledger).find((item) => item.id === about)?.kind === 'goal' && !questions.some((question) => question?.about === about));
+  if (questions.length && unasked.length && questions.some((question) => !goal.some(({ about }) => about === question?.about))) problems.push(`ask in this batch how the user would see that the goal is reached (about ${unasked.map(({ about }) => about).join(', ')}): it depends on no other answer. When that makes more than ${INTERVIEW_LIMIT}, the least weighty moment waits`);
+  const goals = itemsNow(ledger).filter((item) => item.kind === 'goal').map((item) => item.id), aimless = talk.asked.length ? [] : talk.moments.filter((item) => questions.some((question) => question?.about === item.id) && !goals.includes(item.goal));
+  if (aimless.length) problems.push(`${aimless.map((item) => item.id).join(', ')}: goal names the goal it serves${goals.length ? ` (${goals.join(', ')})` : ''}. When the request brings a new one, write it as an item now, "unknown": true until the user said how they see it is reached`);
   if (questions.length > INTERVIEW_LIMIT) problems.push(`at most ${INTERVIEW_LIMIT} questions at once: those whose answers do not change each other`);
   for (const question of questions) {
     if (!gaps.some((gap) => gap.about === question?.about) || asked.has(question.about)) problems.push(`question "${question?.title}": about names one open moment or unknown item, each once: ${gaps.map((gap) => gap.about).join(', ') || 'none is open'}`);

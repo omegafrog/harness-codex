@@ -12,6 +12,17 @@ export function decisionsToCarry(analysis) {
   return [...issues, ...moments];
 }
 
+// What the discussion settled after `before` was written, for the writer of the requirements: the decided issues, the rows of the user's
+// intent that are new, and by what names the present document cites what they change.
+export function newerDecisions(before, now) {
+  const issues = redecidedIssues(before, now), ids = (text) => [...section(text, '사용자 결정').matchAll(/^### (ISS-\d+)/gm)].map((found) => found[1]);
+  const left = ids(now), gone = ids(before).filter((id) => !left.includes(id)), said = (line) => flat(line.split('|').slice(2, -2).join('|')).trim(), known = new Set(section(before, '사용자 의도').split('\n').map(said));
+  const rows = section(now, '사용자 의도').split('\n').filter((line) => /^\|\s*(?:INT-)?\d/.test(line) && !known.has(said(line))); // its number and where it was said are no change
+  const text = [...section(now, '사용자 결정').matchAll(/^### (ISS-\d+)[^\n]*\n[\s\S]*?(?=^### |(?![\s\S]))/gm)].filter(([, id]) => issues.has(id))
+    .map(([block]) => block.split('\n').filter((line) => /^###|^\*\*결정|^- (?:관련 의도|바꿀 수 있는)/.test(line)).join('\n'));
+  return { text, rows, gone, cites: [...issues, ...gone, ...rows.flatMap((line) => clean(line.split('|')[2] ?? '')).filter(Boolean)] };
+}
+
 // The issues whose decision is new or reads differently in `now`: the user decided them after `before` was written.
 export function redecidedIssues(before, now) {
   const decisions = (text) => new Map([...section(text, '사용자 결정').matchAll(/^### (ISS-\d+)[^\n]*\n([\s\S]*?)(?=^### |(?![\s\S]))/gm)].map(([, id, body]) => [id, flat(/^\*\*결정\*\*:[^\n]*/m.exec(body)?.[0]).trim()]));

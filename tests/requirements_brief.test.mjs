@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildAssignment } from '../.harness/src/workflow/stage-assignment.mjs';
 import { writeOutputSchema } from '../.harness/src/workflow/output-schema.mjs';
-import { answerBrief, answeredQuestions, reviewSlice, revisionBrief, shownEntries } from '../.harness/src/workflow/requirements-brief.mjs';
+import { answerBrief, answeredQuestions, discussionBrief, reviewSlice, revisionBrief, shownEntries } from '../.harness/src/workflow/requirements-brief.mjs';
 import { rowsToRepair } from '../.harness/src/workflow/requirements-document-gate.mjs';
 import { RERUN_FEEDBACK } from '../.harness/src/workflow/answer-text.mjs';
 import { shownChanges } from '../.harness/src/workflow/stage-cli.mjs';
@@ -40,6 +41,25 @@ test('a question without an activity, an unknown one or a missing document takes
   const root = await workspace(t);
   assert.equal(answerBrief({ root, planSetId: 'p1', answers: [{ question_id: 'requirements-run-009-xyz:1', answer: 'A' }] }), null);
   assert.equal(answerBrief({ root, planSetId: 'other', answers: ANSWERS }), null);
+});
+
+test('a question in plain words is about the activity whose point is still open', async (t) => {
+  const root = await workspace(t, { title: '한도는 누가 주나요?', options: [] });
+  await writeFile(join(root, 'docs/specs/p1/requirements-review.md'), REVIEW.replace('| BIZ-04 | 결과 | 전체 | 확정 |', '| BIZ-04 | 결과 | 전체 | 미정 |'));
+  assert.match(answerBrief({ root, planSetId: 'p1', answers: ANSWERS }).split('## Rules of the other')[0], /### BIZ-04/);
+});
+
+test('what a discussion settled after the document was written comes with the rules it changes, and nothing when it settled nothing', async (t) => {
+  const root = await workspace(t), path = join(root, 'docs/specs/p1/stakeholder-analysis.md'), git = (...args) => assert.equal(spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: root }).status, 0);
+  const said = (issues, rows) => `## 사용자 결정\n\n${issues.map(([id, text]) => `### ${id} 이름\n\n**결정**: ${text}\n\n- 물은 것: 질문\n\n`).join('')}## 사용자 의도\n\n${rows.map((row, at) => `| ${at + 1} | ${row} | 바꾼다 | 말 | e:${at} |`).join('\n')}\n\n## 끝\n`;
+  await writeFile(path, said([['ISS-01', '월말 마감'], ['ISS-02', '7일 보관']], ['마감한다']));
+  git('init', '-q'); git('add', '-A'); git('commit', '-qm', 'done');
+  assert.equal(discussionBrief({ root, planSetId: 'p1' }), null);
+  await writeFile(path, said([['ISS-01', '월말 마감'], ['ISS-03', '30일 보관']], ['새로 이어 간다', '마감한다']));
+  const [own, names] = discussionBrief({ root, planSetId: 'p1' }).split('## Rules of the other activities');
+  for (const part of ['30일 보관', '| 1 | 새로 이어 간다', 'no longer valid: ISS-02', '### BIZ-04', '7일 보관']) assert.ok(own.includes(part), part);
+  for (const part of ['월말 마감', '| 2 | 마감한다', '물은 것']) assert.ok(!own.includes(part), part);
+  assert.match(names, /BIZ-01 INV-01/);
 });
 
 test('the reviewer of a few changed rules gets them with the decisions they cite, however many activities changed', async (t) => {

@@ -14,7 +14,7 @@ const ask = (about, title, extra = {}) => ({ about, title, why: '답에 따라 �
 const rule = [{ rule: 'BR-01', text: '파티를 고르면 세션이 열린다' }];
 const MOMENTS = [
   { id: 'M-01', name: '세션을 만든다', state: 'keep', text: '파티를 고르면 열린다', settled: rule },
-  { id: 'M-02', name: '첫 장면을 듣는다', state: 'open' },
+  { id: 'M-02', name: '첫 장면을 듣는다', state: 'open', goal: 'INT-01' },
   { id: 'M-03', name: '행동을 말한다', state: 'open' },
 ];
 const run = (ledger, input, executionId, words = null) => takeInterview(ledger, input, { executionId, inputs: words ? Object.entries(words).map(([id, text]) => ({ input: id, words: text })) : [], sources: Object.keys(words ?? {}) });
@@ -37,6 +37,14 @@ test('the walk names every step, only the user changes one, and nothing open is 
   assert.match(no({ moments: MOMENTS, questions: [ask('M-02', '왜요?')] }, { feedback: '대화가 어색하다' }), /The user said: 대화가 어색하다/);
 });
 
+test('the first questions say which goal they serve, and ask at once how the user sees that a new one is reached', () => {
+  const goal = { id: 'INT-06', kind: 'goal', text: '대화가 이어진다', unknown: true }, moments = [MOMENTS[0], { ...MOMENTS[1], goal: 'INT-06' }, MOMENTS[2]];
+  const first = (input) => run(started(), { moments, handled: [], ...input }, 'r1');
+  assert.throws(() => first({ questions: [ask('M-02', '왜요?')] }), /M-02: goal names the goal it serves/);
+  assert.throws(() => first({ items: [goal], questions: [ask('M-02', '왜요?')] }), /how the user would see[\s\S]*INT-06/);
+  assert.deepEqual(first({ items: [goal], questions: [ask('M-02', '왜요?'), ask('INT-06', '무엇을 보면 좋아졌다고 느끼나요?')] }).ledger.interview.asked.map((item) => item.about), ['M-02', 'INT-06']);
+});
+
 test('the answers lead to the next questions, and the confirmed whole is what the roles discuss', () => {
   const { ledger, questions } = asking();
   assert.doesNotThrow(() => assertQuestionContext(questions, { skill: 'discover' }));
@@ -47,7 +55,7 @@ test('the answers lead to the next questions, and the confirmed whole is what th
   assert.deepEqual([codes('action_required'), codes('completed')], [[], ['INTERVIEW_OPEN']]);
 
   const words = { 'r1:1': '무엇을 할 수 있는지 안 알려 준다' };
-  const opening = { id: 'M-02', state: 'change', text: '첫 장면 끝에 할 수 있는 일을 알려 준다', source: 'r1:1' };
+  const opening = { id: 'M-02', goal: 'INT-06', state: 'change', text: '첫 장면 끝에 할 수 있는 일을 알려 준다', source: 'r1:1' };
   assert.throws(() => run(ledger, { moments: [opening], handled: [{ input: 'r1:1', into: ['M-02'] }], questions: [ask('M-03', '첫 장면에서 무엇이 아쉬웠나요?')] }, 'r2', words), /asked before/);
   const second = run(ledger, { moments: [opening], handled: [{ input: 'r1:1', into: ['M-02'] }], questions: [ask('M-03', '행동 뒤에는 무엇을 듣고 싶나요?')] }, 'r2', words).ledger;
   const goal = { id: 'INT-06', kind: 'goal', text: '플레이어가 다음에 할 일을 안다', source: 'r2:1', measure: '되묻지 않고 다음 행동을 말한다', measure_quote: '되묻지 않으면' };

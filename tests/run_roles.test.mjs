@@ -74,6 +74,13 @@ test('confirm, issues and decide run the roles of every round at once and the in
   assert.equal((await w.ledger()).checks.length, INTENT.length);
   const record = (await readFile(join(w.executions, 'subagents.jsonl'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
   assert.ok(record.filter((line) => line.event === 'SubagentStop').every((line) => line.usage.total_input === 10));
+  // A decision recorded while the interview waits for its confirmation leaves the question to the user in place, and checks nothing yet.
+  const questions = join(w.executions, 'issue-questions.json'), path = join(w.root, '.io/runtime/stakeholders/p/discussion.json');
+  await writeFile(path, JSON.stringify({ ...await w.ledger(), interview: { moments: [], items: [], answers: [], asked: [], rounds: 1, summary: 'e:3' } }));
+  await writeFile(questions, '[{"question_id":"e:3"}]');
+  const again = await w.cli(null, 'decide', '--input', await w.file('decide.json', { decisions: [{ issue_id: 'ISS-01', option_id: 'O2', source: 'e:2' }] }));
+  assert.deepEqual(again, { undecided: [] });
+  assert.equal(await readFile(questions, 'utf8'), '[{"question_id":"e:3"}]');
 });
 
 test('a message that is no answer is sent back once, and only that role runs again', async (t) => {

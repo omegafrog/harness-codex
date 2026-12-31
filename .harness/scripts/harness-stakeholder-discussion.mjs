@@ -209,13 +209,14 @@ async function main() {
     return print(await change((ledger) => { const output = recordReply(ledger, flags.persona, Number(flags.round), raw); return { ledger, output }; }));
   }
   if (command === 'issues') { const input = await json(flags.input); const made = await change((before) => { const ledger = flags.add === 'true' ? addIssues(before, input) : setIssues(before, input); const wording = issueWordingProblems(ledger); if (wording.length) throw new Error(wording.join('; ')); return { ledger, output: { issues: ledger.issues.length } }; }); const open = openRounds(await readLedger(path)); const round = [2, 3].find((n) => open.some((item) => item.endsWith(`: ${n}라운드`))); return print({ ...made, ...(round ? await runRound(round) : planOf(await readLedger(path))) }); }
-  if (command === 'decide') { const input = await json(flags.input);
+  // The questions of an open interview are not about an issue: a decision leaves them where they are.
+  if (command === 'decide') { const input = await json(flags.input), dropQuestions = async () => { if (!interviewOpen(await readLedger(path))) await rm(join(execution(), QUESTIONS_FILE), { force: true }); };
     if (input.again !== undefined) {
       const opened = await change((ledger) => { const next = discussAgain(input.decisions?.length ? recordDecisions(ledger, input.decisions) : ledger, input.again); return { ledger: next, output: { discussed_again: input.again.map((item) => item.idea) } }; });
-      await rm(join(execution(), QUESTIONS_FILE), { force: true });
+      await dropQuestions();
       return print({ ...opened, ...await runRound(1) });
     }
-    await rm(join(execution(), QUESTIONS_FILE), { force: true }); const made = await change((ledger) => ({ ledger: recordDecisions(ledger, input.decisions), output: { undecided: ledger.issues.filter((issue) => !issue.decision).map((issue) => issue.issue_id) } })); return print({ ...made, ...(made.undecided.length || !flags['execution-id'] ? {} : await intentCheck()) }); }
+    await dropQuestions(); const made = await change((ledger) => ({ ledger: recordDecisions(ledger, input.decisions), output: { undecided: ledger.issues.filter((issue) => !issue.decision).map((issue) => issue.issue_id) } })); return print({ ...made, ...(made.undecided.length || !flags['execution-id'] || interviewOpen(await readLedger(path)) ? {} : await intentCheck()) }); }
   if (command === 'check') {
     if (flags.accept) { const accepted = await json(flags.accept); return print(await change((ledger) => ({ ledger: acceptDifferences(ledger, accepted), output: { accepted: Object.keys(accepted) } }))); }
     // The checker's own final message as the hook recorded it, given after the current input was written: nobody copies or writes it.
