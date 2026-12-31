@@ -65,6 +65,14 @@ test('the answers lead to the next questions, and the confirmed whole is what th
   assert.equal(role.intent.at(-1).text, goal.text);
   assert.deepEqual([role.experience.map((item) => item.now), role.user_said.map((item) => item.words)], [['지금대로', '바꾼다', '이번에 다루지 않음'], ['대화 개선부터', words['r1:1'], '되묻지 않으면 돼. 나머지는 그대로']]);
   assert.match(renderSections(done), /### 쓰는 사람이 겪는 일[\s\S]*\| 3 \| 행동을 말한다 \| 이번에 다루지 않음 \|/);
+
+  // A later interview changes a part the roles already discussed: that part is open again, under its own name and id.
+  const before = { ...done, ideas: done.ideas.map((idea) => ({ ...idea, discussed: true })) }, id = before.ideas.find((idea) => idea.moment === 'M-02').id;
+  const later = run(before, { moments: [{ ...opening, text: '첫 장면 끝에 갈 수 있는 길을 보여 준다', source: 'feedback' }], handled: [{ input: 'feedback', into: ['M-02'] }] }, 'r4', { feedback: '갈 수 있는 길을 보여 줘' });
+  const renewed = confirmInterview(later.ledger, { source: 'r4:1' }, { sources: ['r4:1'] });
+  assert.equal(renewed.ideas.length, before.ideas.length);
+  assert.deepEqual(openIdeas(renewed).map((idea) => [idea.id, idea.quote]), [[id, '첫 장면 끝에 갈 수 있는 길을 보여 준다']]);
+  assert.match(openIdeas(renewed)[0].again, /바꿨다/);
 });
 
 test('what was written down wrongly goes when the user says so, and only that', () => {

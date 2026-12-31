@@ -137,6 +137,7 @@ const checkedIntent = (ledger) => ({ ...(ledger?.checked ?? {}), ...Object.fromE
 const EMPTY = () => ({ proposals: {}, extras: [], issues: [], not_discussed: [], replies: [], absent: [], failures: {}, checks: [], opinions: {}, final_round: false, seen: [] });
 
 // The decisions of this discussion on a part are rules it is discussed with from then on.
+const PART_CHANGED = '사용자가 이 부분에서 원하는 것을 바꿨다. 앞서 정한 규칙 가운데 바뀐 말과 어긋나는 것은 새 말에 맞게 바꾸도록 제안한다.';
 const withDecided = (ledger, idea) => {
   const rules = list(ledger.issues).filter((issue) => issue.decision && list(issue.ideas).includes(idea.id)).map((issue) => ({ rule: issue.issue_id, text: `사용자 결정: ${issue.name}` }));
   return rules.length ? { ...idea, settled: [...list(idea.settled), ...rules] } : idea;
@@ -210,9 +211,12 @@ export function confirmIntent(ledger, { source, changes = [], handled = [], idea
   const intent = { ...rest, items, ...(waiting ? {} : { confirmed_by: source }), ...(!inputs.length && earlierWords ? { answers: earlierWords } : {}), ...(inputs.length ? { answers: [...kept, ...inputs.map((entry) => { const put = list(handled).find((item) => item?.input === entry.input); return { ...entry, placed: list(put?.items).length ? put.items : optional(put?.why) }; })] } : {}) };
   // The parts a carried decision settles are no open question any more; new parts are discussed in full.
   const finished = list(ledger.issues).length > 0 && ledger.issues.every((issue) => issue.decision);
+  // What the user changed about a part the roles already know opens that part again; it is no second one of the same name.
+  const changedPart = (known) => list(ideas).find((idea) => idea?.moment && idea.moment === known.moment);
+  const fresh = list(ideas).filter((idea) => !ledger.ideas.some((known) => changedPart(known) === idea));
   const parts = !restart ? ledger.ideas : [
-    ...ledger.ideas.map((known) => withDecided(ledger, finished ? { ...known, discussed: true } : known)),
-    ...[...goals.map((goal) => ({ name: `달성 방법: ${squash(goal.text)}`, quote: squash(goal.text), source, excerpt: squash(goal.text), offered: false, settled: [], goal: goal.id })), ...list(ideas)].map((idea, index) => ({ ...idea, id: `IDEA-${String(ledger.ideas.length + index + 1).padStart(2, '0')}` })),
+    ...ledger.ideas.map((known) => { const now = changedPart(known); return withDecided(ledger, now ? { ...known, ...now, id: known.id, discussed: false, again: PART_CHANGED } : finished ? { ...known, discussed: true } : known); }),
+    ...[...goals.map((goal) => ({ name: `달성 방법: ${squash(goal.text)}`, quote: squash(goal.text), source, excerpt: squash(goal.text), offered: false, settled: [], goal: goal.id })), ...fresh].map((idea, index) => ({ ...idea, id: `IDEA-${String(ledger.ideas.length + index + 1).padStart(2, '0')}` })),
   ];
   const problems = [...validateIntent(intent), ...validateIdeas(parts).map((item) => `${item} (run start --restart true with the ideas first)`)];
   if (problems.length) throw new Error(problems.join('; '));
