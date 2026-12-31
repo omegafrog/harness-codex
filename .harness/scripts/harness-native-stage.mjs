@@ -426,7 +426,7 @@ try {
     if (!args[i]?.startsWith('--') || !['root', 'worktree-ref', 'execution-id', 'reason', 'agent-id', 'repair-binding', 'allow-late-questions', 'late-questions-as-defaults'].includes(key) || !args[i + 1] || Object.hasOwn(opts, key)) throw new Error('Invalid native stage arguments');
     opts[key] = args[i + 1];
   }
-  if (!['start', 'spawn-record', 'inspect', 'reconcile', 'recover-interrupted', 'bind', 'receive', 'draft-ready', 'bind-writer', 'write-documents', 'finish', 'fail', 'cancel', 'restore-submitted'].includes(action) || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(opts['execution-id'] || '')) throw new Error('Usage: harness-native-stage.mjs launch --stage-id STAGE [prepare options] | start|spawn-record|inspect|reconcile|recover-interrupted|bind|receive|draft-ready|bind-writer|write-documents|finish|fail|cancel --execution-id ID [--agent-id ID] [--reason TEXT] (run inside the workflow worktree; --root and --worktree-ref are found automatically)');
+  if (!['start', 'spawn-record', 'inspect', 'reconcile', 'recover-interrupted', 'bind', 'join', 'receive', 'draft-ready', 'bind-writer', 'write-documents', 'finish', 'fail', 'cancel', 'restore-submitted'].includes(action) || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(opts['execution-id'] || '')) throw new Error('Usage: harness-native-stage.mjs launch --stage-id STAGE [prepare options] | start|spawn-record|inspect|reconcile|recover-interrupted|bind|receive|draft-ready|bind-writer|write-documents|finish|fail|cancel --execution-id ID [--agent-id ID] [--reason TEXT] (run inside the workflow worktree; --root and --worktree-ref are found automatically)');
   errorContext.executionId = opts['execution-id'];
   // ADR-016 D2: stage workers write their owned documents directly; the document writer and its actions are gone.
   if (['draft-ready', 'bind-writer', 'write-documents'].includes(action)) throw new Error(`${action} was removed: stage workers write their own documents directly and no document writer exists. Run node .harness/scripts/harness.mjs next for the next step.`);
@@ -440,7 +440,7 @@ try {
   errorContext.root = root;
   if (['fail', 'cancel'].includes(action) && !opts.reason?.trim()) throw new Error('A native subagent failure reason is required');
   if (!['fail', 'cancel'].includes(action) && opts.reason) throw new Error('Failure reason applies only to fail');
-  if (['bind', 'receive'].includes(action) !== Boolean(opts['agent-id'])) throw new Error('Native agent ID is required only for bind and receive');
+  if (['bind', 'join', 'receive'].includes(action) !== Boolean(opts['agent-id'])) throw new Error('Native agent ID is required only for bind, join and receive');
   if (opts['repair-binding'] && (action !== 'bind' || opts['repair-binding'] !== 'true')) throw new Error('--repair-binding true is only valid with bind');
   const session = await cliSession(root, opts['worktree-ref']);
   const input = await readExecutionInput({ root, execution_id: id });
@@ -655,7 +655,19 @@ try {
       process.stdout.write(`${JSON.stringify({ status: current.status, execution_id: id, agent_id: current.native_agent_id || null, thread_id: threadId, observation, ...(nativeOutcome ? { native_outcome: nativeOutcome } : {}), ...(input.context?.requested_stage_binding ? { requested_binding: input.context.requested_stage_binding, model_attestation: modelAttestation, ...(modelAttestation?.status === 'captured' ? { observed_bindings: modelAttestation.turns.map(({ model, reasoning_effort, turn_id }) => ({ model, reasoning_effort, turn_id })) } : {}) } : {}), ...(here && workflowState.orchestrator_session_id ? { session: workflowState.orchestrator_session_id === here && workflowState.orchestrator_provider === provider ? 'this' : 'other' } : {}), output_path: paths.files.raw, schema_path: paths.files.schema, ...(current.native_agent_id ? { receive_command: nativeReceiveCommand(id, current.native_agent_id) } : {}), ...(next ? { next } : {}) })}\n`);
       process.exit(0);
     }
-    if (action === 'bind') {
+    // The worker registers itself with its first command, so nobody has to bind it and send it the assignment afterwards.
+    if (action === 'join') {
+      const agentId = opts['agent-id'], owner = (state.state || state), bound = current.native_agent_id;
+      const { loadRecoveryPort } = await import('../../.harness/src/providers/workflow-recovery.mjs');
+      const port = await loadRecoveryPort(binding.provider);
+      const claimed = () => port?.verifyClaimedWorker?.({ root, state: owner, entry: { ...current, execution_id: id }, agentId, ...(bound && bound !== agentId ? { boundAs: bound } : {}) });
+      let own = bound === agentId;
+      // The conversation file of a worker that has just started may not be written yet.
+      for (let attempt = 0; !own && attempt < 5; attempt += 1) { if (attempt) await new Promise((resolve) => setTimeout(resolve, 400)); own = Boolean(await claimed()); }
+      if (!own) throw new Error(`The worker ${agentId} is not verified as the direct child of this execution's conversation. Do not start the stage: end your turn with this error, and the orchestrator's next command hands you the assignment.`);
+      if (bound) { process.stdout.write(`joined ${id}\n`); process.exit(0); }
+    }
+    if (action === 'bind' || action === 'join') {
       const agentId = opts['agent-id'];
       let verifiedRebind = null;
       if (opts['repair-binding'] === 'true') {
@@ -696,6 +708,7 @@ try {
           await file.writeFile(`${JSON.stringify({ schema_version: 1, execution_id: id, stage_id: input.context?.stage_id || input.skill, parent_session_id: input.context.orchestrator_session_id, previous_agent_id: current.native_agent_id, repaired_agent_id: verifiedRebind.agent_id, child_thread_id: verifiedRebind.thread_id, verified_turns: verifiedRebind.turns.map(({ turn_id, model, reasoning_effort, status }) => ({ turn_id, model, reasoning_effort, status })), verified_at: new Date().toISOString() })}\n`);
         } finally { await file.close(); }
       }
+      if (action === 'join') { process.stdout.write(`joined ${id}\n`); process.exit(0); }
       const receive = nativeReceiveCommand(id, agentId);
       // A Codex worker under any other id than the one `start` wrote into its assignment must be told its real command.
       const unexpected = binding.provider === 'codex' && !(existsSync(join(paths.directory, 'assignment.md')) && agentId === `/root/${codexTaskName(input.context?.stage_id || input.skill, id)}`);

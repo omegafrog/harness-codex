@@ -867,6 +867,34 @@ async function unclassifiedForUser({ root, executionId, requirements }) {
 // The BIZ ids of a draft that no earlier review of the execution's stage settles with unchanged content (all of them without a usable
 // record). A review that left a row of the BIZ unanswered does not settle it; the accepted record, which passed finish, does.
 export const changedBizIds = async (args) => (await gapReviewScope(args)).biz;
+// The BIZ whose newest review of this run left nothing but low findings, and where nothing else changed since: only the entries that
+// settle them and those about the same input. Finish checks that each finding is settled, so another reviewer would only read the correction of a minor point.
+function lowFindingsClosed({ mains, requirements, rules, shown, fingerprints }) {
+  const closed = new Set(), last = mains.filter(({ inChain, review }) => inChain && !isVerifyOutput(review)).at(-1);
+  const { stop, review } = last ?? {};
+  if (!stop?.rules || !Array.isArray(review?.rows) || !Array.isArray(review.gaps) || stop.fingerprints?.common !== fingerprints.common) return closed;
+  const some = (list) => Array.isArray(review[list]) && review[list].length > 0;
+  if (['lost', 'unsupported', 'conflicts', 'out_of_layer', 'restated', 'missing_inputs', 'missing_resources'].some(some)) return closed;
+  const open = review.rows.filter((row) => row?.answered === false);
+  if ([...open, ...review.gaps].some((item) => impactOf(item) === 'high' || (item?.scope && scopeOf(item) !== 'within'))) return closed;
+  const lines = outsideFences(requirements), from = lines.findIndex((line) => GAP_HEADING.test(line)), to = lines.findIndex((line, index) => index > from && SECTION_END.test(line));
+  const gapRows = from < 0 ? [] : parseTables(lines.slice(from + 1, to < 0 ? lines.length : to).join('\n')).filter(isGapTable).flatMap((table) => table.rows);
+  for (const id of new Set([...open, ...review.gaps].map((item) => clean(item?.biz)))) {
+    const found = new Set(open.filter((row) => clean(row.biz) === id).map((row) => rowKey(row.biz, row.axis ?? row.item, row.target ?? row.resource)));
+    const targets = new Set(open.filter((row) => clean(row.biz) === id).map((row) => normalizeResource(row.target ?? row.resource)));
+    const settling = new Set([
+      ...shown.filter((row) => row.biz === id && (found.has(rowKey(row.biz, row.axis, row.target)) || AXIS_PER_TARGET.has(row.axis) && targets.has(normalizeResource(row.target)))).flatMap((row) => citedIds(row)),
+      ...(review.gaps.some((gap) => clean(gap?.biz) === id) ? gapRows.filter((row) => clean(row.BIZ) === id).flatMap((row) => clean(row['근거']).match(NO_ID) ?? []) : []),
+    ]);
+    const block = bizBlocks(lines).find((item) => item.id === id), own = new Set([id, ...(block?.definitions.keys() ?? [])]);
+    const rows = new Set(shown.filter((row) => row.biz === id).map((row) => rowKey(row.biz, row.axis, row.target)));
+    const changed = Object.keys(rules).filter((key) => (own.has(key) || rows.has(key)) && stop.rules[key] !== rules[key]);
+    // A rule the agent now decides by itself still needs its kind from a reviewer: the user may have to decide it.
+    const unread = gapReviewDefaults(requirements).some((item) => item.biz === id && changed.includes(item.id) && !stop.defaults?.[item.id]);
+    if (block && !unread && changed.every((key) => settling.has(key) || found.has(key))) closed.add(id);
+  }
+  return closed;
+}
 // What the next review has to judge: the BIZ no earlier review settles, their rows without a standing judgement, the agent-decided rules
 // without a kind, and (when recorded) the ids no review has read in their present text.
 export async function gapReviewScope({ root, executionId, requirements }) {
@@ -886,7 +914,8 @@ export async function gapReviewScope({ root, executionId, requirements }) {
     const judgement = (row) => [...mains].reverse().filter((main) => same(main, row.biz)).flatMap((main) => judgedRowsOf(main, shown)).find((item) => rowKey(item?.biz, item?.axis ?? item?.item, item?.target ?? item?.resource) === rowKey(row.biz, row.axis, row.target)) ?? standingRow(row, mains, shown, rules);
     const settled = (row) => { const found = judgement(row); return Boolean(found && found.answered !== false); };
     const answered = (biz) => { const review = reusableReview(biz, fingerprints, mains)?.review; return Boolean(review && classified(review, requirements, biz, kinds) && shown.every((row) => row.biz !== biz || settled(row))); };
-    const biz = all.filter((id) => !unchangedSinceAccepted(accepted, fingerprints, id, requirements) && !answered(id));
+    const minor = lowFindingsClosed({ mains, requirements, rules, shown, fingerprints });
+    const biz = all.filter((id) => !unchangedSinceAccepted(accepted, fingerprints, id, requirements) && !answered(id) && !minor.has(id));
     const read = mains.filter(({ stop }) => stop.rules);
     return {
       biz, rows: shown.filter((row) => biz.includes(row.biz) && !settled(row)).map(key), defaults: whole.defaults.filter((item) => biz.includes(item.biz) && !kinds.has(item.id)),

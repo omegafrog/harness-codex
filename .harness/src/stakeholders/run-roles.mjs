@@ -19,13 +19,14 @@ export async function rolePrompt(inputPath, sentBack = null) {
   const text = await readFile(inputPath, 'utf8');
   const input = JSON.parse(text);
   const guide = ROLE_GUIDES.has(input.guide) ? new URL(`../../../${input.guide}`, import.meta.url) : GUIDE;
-  const documents = await Promise.all((Array.isArray(input.read) ? input.read : []).map(async ({ path, file }) => ({ path, file, body: await readFile(file, 'utf8').catch(() => null) })));
+  const documents = await Promise.all((Array.isArray(input.read) ? input.read : []).map(async ({ path, file, part }) => ({ path, file, part, body: await readFile(file, 'utf8').catch(() => null) })));
   const whole = documents.every((item) => item.body !== null) && documents.reduce((sum, item) => sum + item.body.length, 0) <= INLINE_CHARS;
   const { guide: own, sections, ...task } = input;
   return [`You are one reader of a team. The guide is your only rule source.${documents.length && !whole ? '' : ' Everything you need is included here: open nothing.'} Your final message is exactly one JSON object as the guide defines it, no fence and no prose.`,
     `<guide>\n${ownSections(await readFile(guide, 'utf8'), [...(sections ?? personaSections(input)), ...(documents.length && !whole ? ['files'] : [])])}\n</guide>`,
+    // What every role gets comes before what only this one gets, so that a provider can reuse the common beginning.
+    ...(whole ? documents.map((item) => `<document path=${JSON.stringify(item.path)}${item.part ? ` part=${JSON.stringify(item.part)}` : ''}>\n${item.body.trim()}\n</document>`) : []),
     `<input>\n${JSON.stringify(whole ? { ...task, read: undefined } : task)}\n</input>`,
-    ...(whole ? documents.map((item) => `<document path=${JSON.stringify(item.path)}>\n${item.body.trim()}\n</document>`) : []),
     ...(sentBack ? [`<sent_back>\nYour earlier message was sent back. Fix every problem and return the whole object again.\nProblems:\n${sentBack.problems.map((item) => `- ${item}`).join('\n')}\nYour earlier message:\n${sentBack.text ?? '(none)'}\n</sent_back>`] : []),
   ].join('\n\n');
 }

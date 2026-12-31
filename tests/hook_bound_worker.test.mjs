@@ -32,3 +32,33 @@ test('a worker the start hook bound first still gets its assignment, and another
   assert.match(step.receive_command, new RegExp(childId));
   assert.equal(next('--bind-worker', '/root/other_worker').code, 'WORKER_BIND_REFUSED');
 });
+
+test('a worker registers itself with its first command, and another conversation cannot', async (t) => {
+  const { workspace } = await consumerWorkflow(t, '게시글 삭제 기능을 추가해줘');
+  const state = () => JSON.parse(readFileSync(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8'));
+  const parentId = state().orchestrator_session_id;
+  const env = (id) => ({ ...process.env, CODEX_THREAD_ID: id });
+  const next = () => JSON.parse(spawnSync(process.execPath, [join(workspace, '.harness/scripts/harness.mjs'), 'next'], { cwd: workspace, encoding: 'utf8', env: env(parentId) }).stdout);
+  const launched = next(), stage = () => state().stages[launched.stage_id];
+  const [token, , command] = launched.prompt.split('\n');
+  assert.equal(token, `harness-execution: ${launched.execution_id}`);
+  assert.match(launched.instruction, /send it nothing/);
+  const childId = '019e0000-0000-7000-8000-00000000c0f2', agentPath = `/root/${launched.task_name}`;
+  const run = () => spawnSync('sh', ['-c', command], { cwd: workspace, encoding: 'utf8', env: env(childId) });
+  const early = run();
+  assert.notEqual(early.status, 0, 'no conversation of that name exists');
+  assert.match(early.stdout + early.stderr, /not verified as the direct child/);
+  assert.equal(stage().native_agent_id ?? null, null);
+  const sessions = join(process.env.CODEX_HOME, 'sessions');
+  await writeRollout(rolloutPath(sessions, parentId), parentRollout({ parentId, childId, cwd: workspace, agentPath }));
+  await writeRollout(rolloutPath(sessions, childId), childRollout({ parentId, childId, cwd: workspace, agentPath }).stoppedRows);
+  const joined = run();
+  assert.equal(joined.status, 0, joined.stderr);
+  assert.match(joined.stdout, /^joined /);
+  assert.match(joined.stdout, new RegExp(`receive_command: .*--agent-id '${agentPath}'`));
+  assert.equal(stage().native_agent_id, agentPath);
+  assert.equal(run().status, 0, 'running it again changes nothing');
+  const waiting = next();
+  assert.equal(waiting.kind, 'wait', JSON.stringify(waiting));
+  assert.equal(waiting.conversation.last_reply?.choices, undefined);
+});

@@ -2,6 +2,7 @@
 // material. Design, plans, reports and code stay out: they belong to later stages. The copies come from the base branch, never from the
 // workspace, where a document of this workflow may already hold what the discussion is about to decide.
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -56,12 +57,20 @@ export async function writeBaseline({ root, directory, specs, attachments = [] }
     if (specs.includes(path)) for (const id of text.match(RULE_ID) ?? []) rules.add(id);
     documents.push({ path, file });
   }
-  return { sources: { branch: found.branch, documents, attachments: materials.map(({ path, file }) => ({ path, file })), rules: [...rules] }, materials };
+  return { sources: { branch: found.branch, documents, attachments: materials.map(({ path, file, text }) => ({ path, file, sha: createHash('sha256').update(text).digest('hex').slice(0, 16) })), rules: [...rules] }, materials };
 }
 
 // The numbered sentences of the documents (goals, rules, exceptions), each with its id: what an interview compares the user's words with.
 export async function numberedLines(documents) {
   return Promise.all(documents.map(async ({ path, file }) => ({ path, file, lines: (await readFile(file, 'utf8')).split(/\r?\n/).map((line) => line.trim()).filter((line) => /(?:^|[^A-Za-z])[A-Z]+(?:-[A-Z]+)*-\d+/.test(line)) })));
+}
+
+// A document marked `part: rules` is given as a file of its numbered sentences; one without any is left out.
+export async function rulesOfRead(read) {
+  const parts = await numberedLines(read.filter((item) => item.part === 'rules'));
+  const found = new Map();
+  for (const { path, file, lines } of parts) if (lines.length) { await writeFile(`${file}.rules.md`, `${lines.join('\n')}\n`); found.set(path, `${file}.rules.md`); }
+  return read.filter((item) => item.part !== 'rules' || found.has(item.path)).map((item) => (item.part === 'rules' ? { ...item, file: found.get(item.path) } : item));
 }
 
 // The chapters of an attached text: its shallowest heading level that occurs more than once.

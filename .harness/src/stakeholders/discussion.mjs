@@ -109,6 +109,13 @@ export function carriedDecisions(ledger) {
 const carry = (ledger) => [...carriedDecisions(ledger), ...list(ledger?.issues).filter((issue) => issue.decision).map((issue) => ({ ...issue, by: opinionLine(ledger, issue) }))];
 const carriedRules = (ledger) => carriedDecisions(ledger).map((issue) => ({ rule: issue.issue_id, name: issue.name, text: decisionText(issue) }));
 
+// What an earlier discussion already read whole: the base documents, and the attached material with that text (the parts hold its excerpts).
+// A ledger without the list, but with decisions, had read all of its own base documents.
+const readKey = ({ path, sha }) => (sha ? `${path}@${sha}` : path);
+const discussedOnce = (ledger) => Object.keys(ledger?.proposals ?? {}).length > 0 || !ledger?.read_before && carriedDecisions(ledger).length > 0;
+const readBefore = (ledger) => [...new Set([...list(ledger?.read_before), ...(discussedOnce(ledger) ? [...list(ledger?.sources?.documents), ...list(ledger?.sources?.attachments).filter((item) => item.sha)].map(readKey) : [])])];
+const rulesOnly = (ledger) => new Set(ledger.read_before ?? readBefore({ ...ledger, proposals: {} }));
+
 // `request` and `ideas` are what every role reads. A changed intent after proposals exist restarts only on `restart`.
 export function startDiscussion(previous, { request, ideas, intent, topics_left_out = null, sources = null }, { restart = false } = {}) {
   const confirmed = confirmedBefore(previous);
@@ -123,7 +130,7 @@ export function startDiscussion(previous, { request, ideas, intent, topics_left_
     if (!sameItems(previous.intent, intent)) throw new Error('The intent differs from the one the roles discussed. Pass --restart true only when the user changed it; the discussion then starts again.');
     return previous;
   }
-  return { version: LEDGER_VERSION, request, ideas: ideas.map((item, index) => ({ ...item, id: `IDEA-${String(index + 1).padStart(2, '0')}` })), topics_left_out, ...(sources ? { sources } : {}), ...(confirmed ? { confirmed } : {}), intent, ...EMPTY(), carried: carry(previous), checked: checkedIntent(previous) };
+  return { version: LEDGER_VERSION, request, ideas: ideas.map((item, index) => ({ ...item, id: `IDEA-${String(index + 1).padStart(2, '0')}` })), topics_left_out, ...(sources ? { sources } : {}), ...(readBefore(previous).length ? { read_before: readBefore(previous) } : {}), ...(confirmed ? { confirmed } : {}), intent, ...EMPTY(), carried: carry(previous), checked: checkedIntent(previous) };
 }
 // Intent items an earlier check found kept by the decisions it saw, with their wording then.
 const checkedIntent = (ledger) => ({ ...(ledger?.checked ?? {}), ...Object.fromEntries(list(ledger?.checks).filter((check) => !differs(check)).map((check) => [check.intent_id, list(ledger.intent?.items).find((item) => item.id === check.intent_id)?.text])) });
@@ -147,7 +154,7 @@ export function discussAgain(ledger, again) {
   if (waiting.length) problems.push(`again starts a new discussion, and ${waiting.join(', ')} would be lost without the user's decision: ask for it first`);
   if (problems.length) throw new Error(problems.join('; '));
   const ideas = ledger.ideas.map((known) => { const { again: _, ...idea } = withDecided(ledger, known); return wanted.has(idea.id) ? { ...idea, discussed: false, again: wanted.get(idea.id) } : { ...idea, discussed: true }; });
-  return { ...ledger, ...EMPTY(), seen: list(ledger.seen), carried: carry(ledger), checked: checkedIntent(ledger), ideas };
+  return { ...ledger, ...EMPTY(), read_before: readBefore(ledger), seen: list(ledger.seen), carried: carry(ledger), checked: checkedIntent(ledger), ideas };
 }
 
 // The user's answer to the intent question: items they corrected or filled in, and the answered question that confirms the whole.
@@ -416,7 +423,7 @@ export function roundInput(ledger, persona, round, card = null) {
   if (!intentConfirmed(ledger)) throw new Error(CONFIRM_FIRST);
   if (interviewOpen(ledger)) throw new Error('The interview with the user is not finished: go on with `interview`, or record the answer to its confirming question with `confirm`');
   const base = { round, persona_id: persona, ...(card ? { persona_card: card } : {}), intent: ledger.intent.items.map(({ id, kind, text, measure }) => ({ id, kind: INTENT_KINDS[kind], text, ...(measure ? { measure } : {}) })), ...(list(ledger.interview?.moments).length ? { experience: ledger.interview.moments.map(({ name, state, text }) => ({ moment: name, now: MOMENT_STATES[state], ...(text ? { text } : {}) })) } : {}), ...(carriedDecisions(ledger).length ? { decided: carriedRules(ledger) } : {}) };
-  if (round === 1) return { ...base, request: ledger.request, ...(list(ledger.interview?.answers).length ? { user_said: ledger.interview.answers.map(({ asked, words }) => ({ ...(asked ? { asked } : {}), words })) } : {}), ...(ledger.sources ? { read: [...ledger.sources.documents, ...ledger.sources.attachments].map(({ path, file }) => ({ path, file })) } : {}), ideas: openIdeas(ledger), limits: { proposals: LIMITS.proposals } };
+  if (round === 1) return { ...base, request: ledger.request, ...(list(ledger.interview?.answers).length ? { user_said: ledger.interview.answers.map(({ asked, words }) => ({ ...(asked ? { asked } : {}), words })) } : {}), ...(ledger.sources ? { read: [...ledger.sources.documents, ...ledger.sources.attachments].map(({ path, file, sha }) => ({ path, file, ...(rulesOnly(ledger).has(readKey({ path, sha })) ? { part: 'rules' } : {}) })) } : {}), ideas: openIdeas(ledger), limits: { proposals: LIMITS.proposals } };
   const out = round === 2 ? leftOut(ledger, persona).map((item) => ({ proposal_id: item.proposal_id, statement: ledger.proposals[persona].find((entry) => entry.proposal_id === item.proposal_id).statement, why: item.why, settled_by: item.settled_by })) : [];
   if (!ledger.issues.length) return { ...base, issues: [], ...(out.length ? { left_out: out } : {}) };
   const issues = round === 2 ? ledger.issues : finalIssues(ledger, persona);

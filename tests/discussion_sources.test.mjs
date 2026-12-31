@@ -4,8 +4,9 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { chaptersOf, listBaseline, uncoveredChapters, writeBaseline } from '../.harness/src/stakeholders/baseline.mjs';
+import { chaptersOf, listBaseline, rulesOfRead, uncoveredChapters, writeBaseline } from '../.harness/src/stakeholders/baseline.mjs';
 import { awaited, checkDiscussion, checkInput, confirmIntent, recordDecisions, recordReply, renderSections, roundInput, setIssues } from '../.harness/src/stakeholders/discussion.mjs';
+import { rolePrompt } from '../.harness/src/stakeholders/run-roles.mjs';
 import { unconfirmedIntentDecision } from '../.harness/src/stakeholders/start-guard.mjs';
 import { INTENT, opinions, started } from './support/discussion.mjs';
 
@@ -116,4 +117,24 @@ test('collecting waits for every role that still owes a message, and a review wa
   recordReply(ledger, 'LENS-FINANCE', 1, reply('LENS-FINANCE'));
   assert.equal(review(), null);
   assert.deepEqual(confirmIntent(ledger, { source: 'run-9:feedback' }).proposals, ledger.proposals, 'confirming again without a change keeps the discussion');
+});
+
+test('a repeated discussion gets the numbered rules of what was read before, and new material whole', async (t) => {
+  const { root, put, material } = project(t);
+  const write = (attachments) => writeBaseline({ root, directory: join(root, '.io'), specs: [SPEC], attachments });
+  const first = { ...started(), sources: (await write([material])).sources };
+  const read = (ledger) => roundInput(ledger, 'LENS-DOMAIN', 1).read;
+  assert.equal(read(first).some((item) => item.part), false, 'the first discussion reads everything whole');
+  put('new.md', '# 새 자료\n');
+  const later = { ...first, read_before: [...first.sources.documents.map((item) => item.path), `${material}@${first.sources.attachments[0].sha}`], sources: (await write([material, join(root, 'new.md')])).sources };
+  const input = { ...roundInput(later, 'LENS-DOMAIN', 1), read: await rulesOfRead(read(later)) };
+  assert.deepEqual(input.read.map(({ path, part }) => [path, part]), [[SPEC, 'rules'], [join(root, 'new.md'), undefined]]);
+  put('input.json', JSON.stringify(input));
+  const prompt = await rolePrompt(join(root, 'input.json'));
+  assert.match(prompt, /part="rules">\n- BR-HR-007: 추가 검색은 최대 2회다\.\n<\/document>/);
+  assert.doesNotMatch(prompt, /지금은 추가 검색을 두 번 한다/);
+  assert.ok(prompt.indexOf('<document') < prompt.indexOf('<input>'), 'the common part comes first');
+  put('material.md', `${MATERIAL}\n## 3. 추가\n`);
+  const edited = { ...later, sources: (await write([material])).sources };
+  assert.equal(read(edited).at(-1).part, undefined, 'edited material is new');
 });

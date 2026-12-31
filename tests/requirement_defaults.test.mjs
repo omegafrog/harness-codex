@@ -223,3 +223,27 @@ test('a row that names no rule, or shares a pasted reason with rows other rules 
   assert.equal((await run({ '실패': { by: ['EX-77'] } })).ok, false, 'an id of nowhere');
   assert.equal((await run({ '결과': { ...pasted, by: ['AC-01', 'INV-02'] }, '권한·공개': pasted })).ok, true, 'rows the same rule answers may share a reason');
 });
+
+test('when only low findings are left, their correction needs no other reviewer', async (t) => {
+  const { root, write, gate } = await setup(t);
+  const gap = (impact) => ({ biz: 'BIZ-01', impact, kind: 'failure', gap: '원장의 일부만 읽힌 경우', why_it_changes_the_result: '마감이 달라진다', quote: '원장' });
+  const row = (impact) => gapTable(['GAP-01', 'BIZ-01', impact, '원장의 일부만 읽힌 경우', '확정', 'EX-01']);
+  const before = kindDoc('settlement', { gaps: NONE });
+  const scope = async (text) => (await gapReviewScope({ root, executionId: 'rf-1', requirements: text })).biz;
+  const fix = (text) => text.replace('원장을 읽지 못하면 그 달을', '원장을 일부라도 읽지 못하면 그 달을');
+  const review = (impact, more = {}) => log(write, stop(before, { rows: named('settlement'), defaults: [{ id: 'INV-03', kind: 'display' }], gaps: [gap(impact)], ...more }));
+  await review('low');
+  const fixed = fix(kindDoc('settlement', { gaps: row('low') }));
+  assert.deepEqual(await scope(fixed), []);
+  const verdict = await gate(fixed);
+  assert.equal(verdict.ok, true, messages(verdict));
+  await rm(join(root, '.io/runtime/executions/rf-1/gap-review-accepted.json'));
+  assert.deepEqual(await scope(fixed.replace('같은 달을 다시', '같은 달을 두 번')), ['BIZ-01'], 'another rule changed too');
+  assert.deepEqual(await scope(fixed.replace('- 예외 시나리오:', '  - INV-05 정산서는 한 달 뒤 지운다 — 출처: 요청 해석(에이전트 제안)\n- 예외 시나리오:').replace('| 확정 | EX-01 |\n\n', '| 확정 | EX-01 |\n')), ['BIZ-01'], 'a new rule of the agent has no kind yet');
+  await review('low', { gaps: [], rows: named('settlement', { '실패': { answered: false, by: [] } }) });
+  assert.deepEqual(await scope(fix(before).replace('금액은 원장에 기록된 거래에서', '금액은 원장에 확정된 거래에서')), [], 'the rule about the same input belongs to the correction');
+  await review('high');
+  assert.deepEqual(await scope(fix(kindDoc('settlement', { gaps: row('high') }))), ['BIZ-01'], 'a high finding is read again');
+  await review('low', { lost: [{ id: 'INV-01', quote: '원장', what: '빠짐' }] });
+  assert.deepEqual(await scope(fixed), ['BIZ-01'], 'so is a lost decision');
+});

@@ -136,8 +136,12 @@ const recover = (code, why, next) => {
 const RESUME_MESSAGE = 'Your run stopped on a usage limit that has now reset. Continue your stage from where you stopped: your draft documents, helper results and reviews are intact. Do not start over. End with the complete stage result JSON as your final message.';
 
 function spawnOf(launched) {
-  return { kind: 'spawn', execution_id: launched.execution_id, stage_id: launched.stage_id, subagent_type: launched.agent_profile, model: launched.binding?.model ?? null, effort: launched.binding?.reasoning_effort ?? null, prompt: `harness-execution: ${launched.execution_id}`,
-    ...(launched.binding?.provider === 'codex' ? { task_name: codexTaskName(launched.stage_id, launched.execution_id), instruction: 'First call spawn_agent with task_name=task_name, agent_type=subagent_type, fork_turns=none, model, reasoning_effort=effort and message=prompt. When it has returned, and before waiting, run node .harness/scripts/harness.mjs next --bind-worker /root/' + codexTaskName(launched.stage_id, launched.execution_id) + ' (the path spawn_agent returned). Send its assignment_path and receive_command to that same worker with followup_task, then wait with wait_agent timeout_ms 600000. If that worker was already spawned, bind it instead of spawning another. Never send this execution to an agent with another name: it belongs to an earlier execution. A fresh-context hook denial started nothing; retry spawn with fork_turns=none.' } : {}) };
+  const workerName = launched.binding?.provider === 'codex' ? codexTaskName(launched.stage_id, launched.execution_id) : null;
+  const assignmentPath = join(io, 'runtime/executions', String(launched.execution_id), 'assignment.md');
+  // The first message of the worker holds its whole task: it registers itself and reads the assignment with one command.
+  const task = workerName && existsSync(assignmentPath) ? `\nYou are the worker of this execution. Run this first; it registers you and prints your assignment, which is your whole task (read what the output cuts off in line ranges):\nnode .harness/scripts/harness-native-stage.mjs join --execution-id ${launched.execution_id} --agent-id /root/${workerName} && cat ${JSON.stringify(assignmentPath)}` : '';
+  return { kind: 'spawn', execution_id: launched.execution_id, stage_id: launched.stage_id, subagent_type: launched.agent_profile, model: launched.binding?.model ?? null, effort: launched.binding?.reasoning_effort ?? null, prompt: `harness-execution: ${launched.execution_id}${task}`,
+    ...(workerName ? { task_name: workerName, instruction: `Call spawn_agent once with task_name=task_name, agent_type=subagent_type, fork_turns=none, model, reasoning_effort=effort and message=prompt, every line of it unchanged. ${task ? 'That worker has everything: send it nothing and do not bind it. Wait with wait_agent timeout_ms 600000, then run node .harness/scripts/harness.mjs next.' : `Then run node .harness/scripts/harness.mjs next --bind-worker /root/${workerName}, send its assignment_path and receive_command to that worker with followup_task, and wait with wait_agent timeout_ms 600000.`} If that worker was already spawned, do not spawn another: run next. Never send this execution to an agent with another name: it belongs to an earlier execution. A fresh-context hook denial started nothing; retry spawn with fork_turns=none.` } : {}) };
 }
 
 function workerReturn(fields = {}) {
@@ -274,6 +278,17 @@ function conversation({ forNext = false } = {}) {
   // A rejected reply was already returned by the reply call; repeating it on next is stale noise.
   if (forNext && last?.handled_as?.status === 'rejected') return { last_ask };
   return { last_ask, last_reply: last?.reply || null, handled_as: last?.handled_as || null };
+}
+
+// While a worker is started or waited for, nobody is asked anything: the last question and answer only say where the run stands. In full
+// they were read again with every later call of the orchestrator.
+const WORKING = new Set(['spawn', 'wait', 'worker_return', 'resume']);
+const clipped = (text) => (typeof text === 'string' && text.length > 200 ? `${text.slice(0, 200)}…` : text);
+function shortWhileWorking(kind, talk) {
+  if (!WORKING.has(kind)) return talk;
+  const { last_ask: ask, last_reply: said, handled_as: handled } = talk;
+  return { last_ask: ask && { stage_id: ask.stage_id, ...(ask.code ? { code: ask.code } : {}), ...(ask.request ? { request: ask.request } : {}), ...(ask.summary ? { summary: clipped(ask.summary) } : {}) },
+    ...('last_reply' in talk ? { last_reply: said && { text: clipped(said.text), intent: said.intent ?? null, ...(Array.isArray(said.choices) ? { choices: said.choices.map(({ question_id, option_id }) => ({ question_id, option_id })) } : {}) }, handled_as: handled && Object.fromEntries(['status', 'stage_id', 'reason'].filter((key) => handled[key] != null).map((key) => [key, clipped(handled[key])])) } : {}) };
 }
 
 // A worker that only ended its turn hit no API error: the next worker reads its last message and why receive refused it,
@@ -881,7 +896,7 @@ async function bindWorker(agentId) {
   return workerReturn({ stage_id: stageId, execution_id: entry.execution_id, agent_id: agentId,
     receive_command: run.out.receive_command,
     ...(existsSync(assignmentPath) ? { assignment_path: assignmentPath } : {}),
-    instruction: 'Send the exact assignment_path and receive_command to this worker. It must read the assignment file, submit one JSON result, then run node .harness/scripts/harness.mjs next.' });
+    instruction: 'A worker started with the whole `prompt` already has its assignment: send it nothing and wait. Otherwise send the exact assignment_path and receive_command to this worker. It must read the assignment file, submit one JSON result, then run node .harness/scripts/harness.mjs next.' });
 }
 
 async function next() {
@@ -924,6 +939,8 @@ async function next() {
         if (!bound.ok) return recover('BIND_FAILED', bound.out?.message || bound.error);
         const assignmentPath = join(io, 'runtime/executions', executionId, 'assignment.md');
         if (!existsSync(assignmentPath) || !bound.out.receive_command) return recover('WORKER_ASSIGNMENT_MISSING', 'The bound worker assignment or receive command is missing.');
+        // Started under the name its first message gives, it has its assignment: go on as with any bound worker.
+        if (state.orchestrator_provider === 'codex' && agentId === `/root/${codexTaskName(stageId, executionId)}`) return next();
         return workerReturn({ stage_id: stageId, execution_id: executionId, agent_id: agentId,
           assignment_path: assignmentPath, receive_command: bound.out.receive_command,
           instruction: 'Send the exact assignment_path and receive_command to this worker with followup_task, then wait and run next again.' });
@@ -1810,7 +1827,7 @@ try {
   else if (command === 'reply' && (args.includes('--text') || args.includes('--revise-text'))) { await rebindOrchestrator(caller); result = await reply(args); }
   else { process.stderr.write(`${USAGE}\n`); process.exit(2); }
   if (result?.kind === 'ask') { const revisable_stages = revisableStageIds(root); if (revisable_stages.length) result = { ...result, ...(result.instruction ? { instruction: `${result.instruction}${reviseInstruction(revisable_stages)}` } : {}), revisable_stages }; }
-  result = { ...guardRecover(result), conversation: conversation({ forNext: command === 'next' }), capabilities: result.kind === 'done' && result.workspace ? orchestratorCapabilities(result.workspace) : orchestratorCapabilities(root, readState()) };
+  result = { ...guardRecover(result), conversation: shortWhileWorking(result.kind, conversation({ forNext: command === 'next' })), capabilities: result.kind === 'done' && result.workspace ? orchestratorCapabilities(result.workspace) : orchestratorCapabilities(root, readState()) };
   if (result.kind === 'spawn') endDispatch?.({ execution_id: result.execution_id, stage: result.stage_id });
   process.stdout.write(`${JSON.stringify(result)}\n`);
 } catch (error) {

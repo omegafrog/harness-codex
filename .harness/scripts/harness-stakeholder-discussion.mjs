@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { cliContext } from '../../.harness/src/workflow/cli-context.mjs';
 import { RERUN_FEEDBACK } from '../../.harness/src/workflow/answer-text.mjs';
 import { findExecutionInput } from '../../.harness/src/workflow/execution-input.mjs';
-import { listBaseline, uncoveredChapters, numberedLines, writeBaseline } from '../../.harness/src/stakeholders/baseline.mjs';
+import { listBaseline, uncoveredChapters, numberedLines, rulesOfRead, writeBaseline } from '../../.harness/src/stakeholders/baseline.mjs';
 import {
   CONFIRM_FIRST, ROLES, acceptDifferences, addIssues, awaited, checkInput, collectReplies, concernsOf, decisionText, intentConfirmed, interviewOpen, openFinalRound, openRounds, owes, questionPlan, readLedger, recordCheck, recordDecisions, discussAgain, roundOne, recordReply, roundInput, setIssues, startDiscussion, toConfirm, updateLedger, writeSections,
 } from '../../.harness/src/stakeholders/discussion.mjs';
@@ -72,6 +72,7 @@ async function main() {
     const inputs = {};
     for (const [id, role] of Object.entries(ROLES)) {
       const input = roundInput(ledger, id, round, await readFile(join(CARDS, role.card), 'utf8'));
+      if (input.read) input.read = await rulesOfRead(input.read);
       if (round > 1 && !input.issues.length && !input.left_out) continue; // nothing to answer: this role is not run
       inputs[id] = await file(`round-${round}-${id}.json`, input);
     }

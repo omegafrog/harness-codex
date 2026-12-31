@@ -223,13 +223,13 @@ test('next spawns the first stage with the execution token prompt', async (t) =>
   const step = harness(workspace, ['next']);
   assert.equal(step.kind, 'spawn', JSON.stringify(step));
   assert.equal(step.stage_id, 'discover');
-  assert.equal(step.prompt, `harness-execution: ${step.execution_id}`);
+  assert.equal(step.prompt.split('\n')[0], `harness-execution: ${step.execution_id}`);
+  assert.match(step.prompt, /harness-native-stage\.mjs join --execution-id \S+ --agent-id \/root\/\S+ && cat "[^"]+assignment\.md"$/, 'the first message is the whole task');
   assert.ok(step.subagent_type && step.model);
   assert.match(step.instruction, /fork_turns=none/);
   assert.match(step.instruction, /task_name=task_name/);
   assert.equal(step.task_name, step.execution_id.replaceAll('-', '_'), 'one name per execution, so no earlier worker answers to it');
-  assert.match(step.instruction, /next --bind-worker/);
-  assert.match(step.instruction, /assignment_path and receive_command/);
+  assert.match(step.instruction, /send it nothing and do not bind it/);
   assert.equal((await state(workspace)).stages.discover.status, 'running');
   // Asking again before a worker started repeats the same spawn instead of launching twice.
   assert.equal(harness(workspace, ['next']).execution_id, step.execution_id);
@@ -578,7 +578,7 @@ for (const [name, rows] of [['ended on an API error', [NORMAL_ROW, API_ERROR_ROW
     assert.equal(step.kind, 'spawn', JSON.stringify(step));
     assert.equal(step.stage_id, first.stage_id);
     assert.notEqual(step.execution_id, first.execution_id);
-    assert.equal(step.prompt, `harness-execution: ${step.execution_id}`);
+    assert.equal(step.prompt.split('\n')[0], `harness-execution: ${step.execution_id}`);
   });
 }
 
