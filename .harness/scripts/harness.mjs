@@ -1442,7 +1442,14 @@ function checkedChoices(asked, args) {
   const flat = (value) => String(value ?? '').replace(/\s+/g, ' ').trim(), message = flat(args[args.indexOf('--text') + 1]);
   const own = (text) => !args.includes('--text') || !message || (asked.questions.length > 1 && message.includes(flat(text))) ? text.trim() : args[args.indexOf('--text') + 1].trim();
   const out = [...args];
-  out[at + 1] = JSON.stringify(list.map(({ question_id, option_id, text }) => ({ question_id, ...(option_id !== undefined ? { option_id } : {}), ...(hasText({ text }) ? { text: own(text) } : {}) })));
+  const entries = list.map(({ question_id, option_id, text }) => ({ question_id, ...(option_id !== undefined ? { option_id } : {}), ...(hasText({ text }) ? { text: own(text) } : {}) }));
+  // What the user said besides the answers (a correction, something new) belongs to no question and was lost; it goes with the last answer.
+  const last = entries.findLast((entry) => entry.text);
+  if (last && message && !entries.some((entry) => flat(entry.text) === message)) {
+    const rest = flat(entries.reduce((left, entry) => (entry.text ? left.replace(flat(entry.text), ' ') : left), message));
+    if (rest) last.text = `${last.text}\n(같은 메시지의 나머지: ${rest})`;
+  }
+  out[at + 1] = JSON.stringify(entries);
   return { args: out };
 }
 
