@@ -164,10 +164,10 @@ test('a flow is sent back when nobody could walk it or a line of a rule is lost'
   assert.doesNotMatch(say({ gaps: [{ ...gapOf(1), refs: ['INV-01.2'] }], paths: [] }), /refs must name/, 'the key of a line names its rule');
   assert.match(say({ gaps: [{ ...gapOf(1), options: [option('O1'), option('O2', { effect: '효과 O1' })] }] }), /share an effect/);
   assert.match(recordStormReply(storm, parts, job, 'no json').join(), /"job": "build-BIZ-01-1"/);
-  assert.equal(say({ paths: [{ ...path, steps: [{ ...first, rules: ['INV-01.1'] }, { run: '알림' }] }, { name: '알림', each: '받는 사람마다', steps: [to(last, 'BIZ-02: 준비')] }], left_out: [{ line: 'INV-01.2', why: '모든 단계에 걸리는 금지' }] }), '');
+  assert.equal(say({ paths: [{ ...path, steps: [{ ...first, rules: ['INV-01.1'] }, { run: '알림', rules: ['INV-01.1'] }] }, { name: '알림', each: '받는 사람마다', steps: [to(last, 'BIZ-02: 준비')] }], left_out: [{ line: 'INV-01.2', why: '모든 단계에 걸리는 금지' }] }), '');
   drive(storm, parts, ['read'], NO_GAPS);
   const text = stormDocument(storm, parts);
-  assert.match(text, /1\. 플레이어: 등록한다\n {3}- 이벤트: \*\*준비1이 끝남\*\* \(자격이 있음\)\n {3}- 이벤트: \*\*준비1이 거절됨\*\* \(자격이 없음\) \(모두 중단\)\n {3}- 볼 정보: 등록 자격\n {3}- 규칙 INV-01 준비 시작: 등록하면 준비\n2\. ↻ "알림"/);
+  assert.match(text, /1\. 플레이어: 등록한다\n {3}- 이벤트: \*\*준비1이 끝남\*\* \(자격이 있음\)\n {3}- 이벤트: \*\*준비1이 거절됨\*\* \(자격이 없음\) \(모두 중단\)\n {3}- 볼 정보: 등록 자격\n {3}- 규칙 INV-01 준비 시작: 등록하면 준비\n2\. ↻ "알림"\n {3}- 규칙 INV-01 준비 시작: 등록하면 준비/, 'going through another path may have rules of its own');
   assert.match(text, /#### 알림\n\n반복: 받는 사람마다\n\n1\. 알림 발송기: 알린다\n {3}- 이벤트: \*\*알림이 전달됨\*\* → "BIZ-02: 준비"/);
   assert.match(text, /### 단계에 붙지 않은 규칙\n\n- INV-01 준비 시작: 미공개 정보 공개 금지 \(모든 단계에 걸리는 금지\)/);
 });
@@ -322,6 +322,9 @@ test('two flows that lead into each other never end, and are sent back', () => {
   const parts = activities(spec()), storm = drive(emptyStorm(), parts, ['read'], NO_GAPS), entry = storm.activities['BIZ-01'], [flow] = entry.flows;
   entry.flows.push({ ...flow, name: '제한', paths: [{ name: '제한', each: '', steps: [{ run: '준비' }] }], left_out: [] });
   for (const role of Object.keys(cards)) entry.positions = { ...entry.positions, [role]: { stance: role === 'LENS-TECH' ? 'amend' : 'agree', points: role === 'LENS-TECH' ? [{ flow: '준비', where: '등록', problem: '제한 확인이 없음', should: '확인한다' }] : [] } };
+  flow.paths[0].steps.push({ run: '제한' });
+  assert.deepEqual(stormJobs(storm, parts, 'amend', cards).find((item) => item.name.startsWith('amend-BIZ-01')).input.flows.find((item) => item.name === '제한').does, [], 'the commands of a flow it runs');
+  flow.paths[0].steps.pop();
   const job = stormJobs(storm, parts, 'amend', cards).find((item) => item.name.startsWith('amend-BIZ-01')), [first] = job.input.present.paths;
   const problems = recordStormReply(storm, parts, job, JSON.stringify({ job: job.input.job, paths: [{ ...first, steps: [...first.steps, { run: '제한' }] }], left_out: [], gaps: [], answers: [{ point: 'P1', done: true, answer: '넣었다' }] }));
   assert.match(problems.join('\n'), /Never comes to an end: "준비" → "제한" → "준비"/);

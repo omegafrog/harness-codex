@@ -126,6 +126,8 @@ const meets = (parts, flows) => { const ids = [...new Set(flows.flatMap((flow) =
 // The rule lines a flow may name: those of its activity, and those of other activities it meets.
 const nameable = (parts, part, flow) => [...ruleLines(part), ...parts.filter((other) => other !== part).flatMap((other) => ruleLines(other).filter((line) => list(flow.meets).includes(line.rule)))];
 const outline = ({ name, starts, ends }) => ({ name, starts, ends });
+// Whoever puts a flow right sees what the flows it runs do already.
+const runs = (flow, name) => list(flow.paths).some((path) => path.steps.some((step) => step.run === name));
 const flowsOf = (storm, part) => known(storm, part)?.flows ?? list(work(storm, part)?.flows);
 const elsewhere = (storm, parts, part) => parts.filter((other) => other !== part).flatMap((other) => (flowsOf(storm, other).length ? flowsOf(storm, other).map((flow) => `${other.id}: ${flow.name}`) : [`${other.id}: ${other.name}`]));
 const decided = (storm, part) => storm.gaps.filter((gap) => gap.decision && [gap.biz, ...list(gap.also).map((item) => item.biz), ...list(gap.decision.reaches).map((item) => item.biz)].includes(part.id)).map((gap) => ({ case: gap.case, decision: gap.decision.text }));
@@ -159,7 +161,7 @@ function jobsOf(storm, parts, step, cards) {
   }
   if (step === 'find') return fresh.filter((part) => untimed(storm, part).length).flatMap((part) => ROLE_IDS.filter((role) => !work(storm, part).found[role]).map((role) => ({ name: `find-${role}-${part.id}`, input: { guide, task: 'find', job: `find-${role}-${part.id}`, role: cards[role], look: LOOK[role], activity: { id: part.id, text: part.text }, flows: untimed(storm, part).map(outline), decisions: said(untimed(storm, part)), other_flows: elsewhere(storm, parts, part) } })));
   if (step === 'timeline') return fresh.filter((part) => untimed(storm, part).length).map((part) => ({ name: `timeline-${part.id}`, input: { guide, task: 'timeline', job: `timeline-${part.id}`, activity: { id: part.id, text: part.text }, flows: untimed(storm, part).map(outline), decisions: said(untimed(storm, part)), found: work(storm, part).found, decided: decided(storm, part), changes: notes(part), other_flows: elsewhere(storm, parts, part) } }));
-  const common = (part, flow, task, at, more = '') => ({ guide, task, job: `${task}-${part.id}-${at + 1}`, activity: { id: part.id, text: ownText(part, [...flow.rules, ...(more.match(/(?:INV|EX|AC)-\d+/g) ?? [])]) }, meets: meets(parts, [flow]), flow: outline(flow), flows: flowsOf(storm, part).filter((other) => other.name !== flow.name).map(outline), other_flows: elsewhere(storm, parts, part), decisions: said([flow]), decided: decided(storm, part), own_rules: flow.rules.filter((rule) => !rule.startsWith('AC-')), changes: notes(part) });
+  const common = (part, flow, task, at, more = '') => ({ guide, task, job: `${task}-${part.id}-${at + 1}`, activity: { id: part.id, text: ownText(part, [...flow.rules, ...(more.match(/(?:INV|EX|AC)-\d+/g) ?? [])]) }, meets: meets(parts, [flow]), flow: outline(flow), flows: flowsOf(storm, part).filter((other) => other.name !== flow.name).map((other) => ({ ...outline(other), ...(runs(flow, other.name) ? { does: stepsOf(other).filter((step) => step.command).map((step) => step.command) } : {}) })), other_flows: elsewhere(storm, parts, part), decisions: said([flow]), decided: decided(storm, part), own_rules: flow.rules.filter((rule) => !rule.startsWith('AC-')), changes: notes(part) });
   if (step === 'build') return fresh.flatMap((part) => unbuilt(storm, part).map((flow) => { const at = work(storm, part).flows.indexOf(flow); return { name: `build-${part.id}-${at + 1}`, input: { ...common(part, flow, 'build', at), events: work(storm, part).events[flow.name] } }; }));
   if (step === 'amend') return toAmend(storm, parts).map(({ part, flow, at, points }) => ({ name: `amend-${part.id}-${at + 1}`, input: { ...common(part, flow, 'amend', at, JSON.stringify(points)), present: shownFlow(part, flow), points } }));
   if (step === 'read') return ROLE_IDS.flatMap((role) => unread(storm, parts, role).map((part) => ({ name: `read-${role}-${part.id}`, input: { guide, task: 'read', job: `read-${role}-${part.id}`, role: cards[role], rejections_left: REJECTIONS - (storm.rejected?.[role] ?? 0), activity: { id: part.id, text: keyed(part) }, picture: storm.activities[part.id].flows.map((flow) => walkText(part, flow)).join('\n\n'), decisions: said(storm.activities[part.id].flows), meets: meets(parts, storm.activities[part.id].flows), decided: decided(storm, part), other_flows: elsewhere(storm, parts, part) } })));
@@ -340,7 +342,7 @@ function flowProblems(storm, parts, part, name, reply, names) {
 // What the state keeps of one flow. Rules are kept in their words: their keys move when the requirements change.
 function keptFlow(parts, part, flow, reply) {
   const words = (items) => { const refs = new Set(list(items)); return nameable(parts, part, flow).filter((line) => refs.has(line.ref) || refs.has(line.rule)).map(({ rule, title, line }) => ({ rule, title, line })); };
-  const step = (item) => (item.run ? { run: item.run } : item.hotspot ? { hotspot: oneLine(item.hotspot) } : item.policy ? { policy: oneLine(item.policy), rules: words(item.rules) }
+  const step = (item) => (item.run ? { run: item.run, ...(list(item.rules).length ? { rules: words(item.rules) } : {}) } : item.hotspot ? { hotspot: oneLine(item.hotspot) } : item.policy ? { policy: oneLine(item.policy), rules: words(item.rules) }
     : { actor: oneLine(item.actor), command: oneLine(item.command), information: list(item.information).filter(filled).map(oneLine), rules: words(item.rules), events: item.events.map((event) => ({ event: oneLine(event.event), when: oneLine(event.when), next: oneLine(event.next) })) });
   return { ...flow, paths: reply.paths.map((path) => ({ name: path.name, each: oneLine(path.each), steps: path.steps.map(step) })), left_out: list(reply.left_out).flatMap((item) => words([item.line]).map((line) => ({ ...line, why: oneLine(item.why) }))) };
 }
@@ -625,7 +627,7 @@ export function stormDocument(storm, parts) {
       flow.paths.forEach((path, index) => {
         if (index) out.push(`#### ${path.name}`, '');
         if (path.each) out.push(`반복: ${path.each}`, '');
-        path.steps.forEach((step, at) => out.push(...(step.run ? [`${at + 1}. ↻ "${step.run}"`] : step.hotspot ? [`${at + 1}. **핫스팟**: ${step.hotspot}`] : step.policy ? [`${at + 1}. **정책**: ${step.policy}`, ...rules(step.rules)]
+        path.steps.forEach((step, at) => out.push(...(step.run ? [`${at + 1}. ↻ "${step.run}"`, ...rules(step.rules)] : step.hotspot ? [`${at + 1}. **핫스팟**: ${step.hotspot}`] : step.policy ? [`${at + 1}. **정책**: ${step.policy}`, ...rules(step.rules)]
           : [`${at + 1}. ${step.actor}: ${step.command}`, ...step.events.map((item) => `   - 이벤트: **${item.event}**${item.when ? ` (${item.when})` : ''}${leads(item)}`), ...(step.information.length ? [`   - 볼 정보: ${step.information.join(', ')}`] : []), ...rules(step.rules)])));
         out.push('');
       });

@@ -65,9 +65,9 @@ Tell `flow` in steps: add to its `events` the commands, actors, policies, inform
 
 - `paths`: the first has the name of the flow and runs from its start to its end. A branch that takes steps of its own, and a stretch that is repeated (`each`: "질문마다"), is a further path. Tell each stretch once.
 - What one of `flows` tells by its start and end is not told again here: `run` it, and tell only what is special to this flow.
-- A step is one of four: a command, a policy, `run` (another path or flow is gone through here, then the next step), or `hotspot` (the `case` of a gap that is still open).
+- A step is one of four: a command, a policy, `run` (another path or flow is gone through here, then the next step; `rules`: the lines of this flow that say what is special about going through it here), or `hotspot` (the `case` of a gap that is still open).
 - A command is given once, by one named actor, with EVERY event it can lead to in `events`: `when` says under which condition this one happens, `next` where it leads: empty for the next step, `끝` when the path ends at its last step, `중단` when it ends earlier and whoever ran it stops too (refused, not allowed), `돌아감` when it ends earlier and they go on, else the name of a path, of one of `flows`, or of one of `other_flows` in its full words. Never give the command again to tell another outcome of it.
-- When this flow runs another, that one does not lead back here. What a run flow does already (choose, request, compare, keep) is not decided again before or after it.
+- When this flow runs another, that one does not lead back here. What a run flow does already (choose, request, compare, keep) is not decided again before or after it; `does` lists its commands.
 - An amount left is no amount used: tell a limit in the words of its line.
 - A path that ends in what another flow starts with hands over with `next`; it does not do the first step of that flow itself. Something found out (a diagnosis, a comparison) leads on to what is done with it.
 - Something that happens from outside while the flow runs is no outcome of its commands: it starts a further path with the policy that reacts to it, told once. The path goes on through what `meets` asks for, in the order it is possible: what the change took back (an approval) is won again before anything that needs it is done again. A line of `meets` may be named in `rules` like one of the activity.
@@ -78,7 +78,7 @@ Tell `flow` in steps: add to its `events` the commands, actors, policies, inform
 - `gaps`: only what you find open now and `decided` does not settle.
 
 ```json
-{"job": "", "paths": [{"name": "<name of the flow>", "each": "", "steps": [{"actor": "", "command": "", "information": [""], "rules": ["INV-01.1"], "events": [{"event": "", "when": "", "next": ""}, {"event": "", "when": "", "next": "중단"}]}, {"run": "<path or flow>"}, {"policy": "~할 때마다 ~한다", "rules": ["INV-02.1"]}, {"actor": "", "command": "", "information": [], "rules": [], "events": [{"event": "", "when": "", "next": "끝"}]}]}], "left_out": [{"line": "INV-01.2", "why": ""}], "gaps": []}
+{"job": "", "paths": [{"name": "<name of the flow>", "each": "", "steps": [{"actor": "", "command": "", "information": [""], "rules": ["INV-01.1"], "events": [{"event": "", "when": "", "next": ""}, {"event": "", "when": "", "next": "중단"}]}, {"run": "<path or flow>", "rules": []}, {"policy": "~할 때마다 ~한다", "rules": ["INV-02.1"]}, {"actor": "", "command": "", "information": [], "rules": [], "events": [{"event": "", "when": "", "next": "끝"}]}]}], "left_out": [{"line": "INV-01.2", "why": ""}], "gaps": []}
 ```
 
 ## `read`
