@@ -65,6 +65,19 @@ test('a worker is the conversation that was started with its name; no other outp
   assert.match((await recovery.verifyPreviousRunEnded({ state, entry })).reason, /completed/);
 });
 
+test('a worker that ran into a usage limit has ended, although only its parent was told', async (t) => {
+  const notice = (created_at) => ({ type: 'SYSTEM_MESSAGE', source: 'SYSTEM', created_at, content: `<SYSTEM_MESSAGE>\n[Message] timestamp=${created_at} sender=system priority=MESSAGE_PRIORITY_HIGH content=The subagent requirements_run_1 (workflow_stage) with id "${WORKER}" encountered an error and has either stopped or failed to start execution: RESOURCE_EXHAUSTED (code 429): Individual quota reached.\n</SYSTEM_MESSAGE>` });
+  const entry = { execution_id: 'run-1', native_agent_id: '/root/requirements_run_1' }, state = { orchestrator_session_id: MAIN };
+  const main = [calls(start(PROMPT)), started(WORKER), text('waiting')], working = [calls({ name: 'run_command', args: {} })];
+  await home(t, { [MAIN]: main, [WORKER]: working });
+  await assert.rejects(recovery.verifyPreviousRunEnded({ state, entry }), /still running/);
+  await home(t, { [MAIN]: [...main, notice('2026-12-31T08:53:13Z')], [WORKER]: working });
+  assert.match((await recovery.verifyPreviousRunEnded({ state, entry })).reason, /failed/);
+  assert.match((await recovery.failedWorker({ state, entry })).reason, /quota/);
+  await home(t, { [MAIN]: [...main, notice('2026-12-31T08:50:00Z')], [WORKER]: working });
+  assert.equal(await recovery.failedWorker({ state, entry }), null, 'it went on after the error');
+});
+
 test('a turn that waits for a helper is not over', async (t) => {
   const helper = '5ffd3d62-f45d-4090-ac02-14d385f33ced';
   await home(t, { [WORKER]: [calls(start('read it', 'requirements_gap_reviewer')), started(helper), text('waiting for the reviewer')], [helper]: [calls({ name: 'view_file', args: {} })] });
