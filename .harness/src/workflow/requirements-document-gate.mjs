@@ -347,6 +347,14 @@ export function markFixed(text) {
   return out;
 }
 
+// The same marker in the draft of a completed run, before its documents are written: domain sync refuses a document without it.
+export function markDraftFixed({ root, executionId, planSetId }) {
+  const path = sessionOutputPath(root, `runtime/executions/${executionId}/document-drafts/workspace/docs/specs/${planSetId}/requirements.md`);
+  if (!existsSync(path)) return;
+  const text = readFileSync(path, 'utf8'), fixed = markFixed(text);
+  if (fixed !== text) writeFileSync(path, fixed);
+}
+
 function notFixedErrors({ lines, analysis }) {
   if (stakeholderAnalysisSkipped(lines.join('\n')) || (analysis !== null && stakeholderAnalysisSkipped(analysis))) return [];
   const end = lines.findIndex((line) => /^##[ \t]/.test(line));

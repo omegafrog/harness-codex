@@ -2,13 +2,14 @@
 import './support/trusted-codex-home.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { consumerWorkflow } from './support/consumer-workflow.mjs';
 import { writeGuardDecision } from '../.harness/scripts/harness-write-guard.mjs';
 import { continuation } from '../.harness/scripts/harness-orchestrator-stop.mjs';
+import { lastFailure, logFailureDetail } from '../.harness/src/workflow/orchestrator-failure.mjs';
 
 function harness(workspace, args) {
   const session = JSON.parse(readFileSync(join(workspace, '.io/runtime/orchestrator/state.json'), 'utf8')).orchestrator_session_id;
@@ -76,4 +77,28 @@ test('the Stop hook blocks once and does not block again until next or reply ran
   assert.equal(continuation(event), null, 'an unrelated command is not a follow-up');
   writeFileSync(transcript, `${call('node .harness/scripts/harness.mjs next', new Date(Date.now() + 1000).toISOString())}\n`);
   assert.equal(continuation(event)?.decision, 'block');
+});
+
+test('a submitted result that next does not record is sent back once, not again and again', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'pause-submitted-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = join(root, '.io/runtime/orchestrator'), run = join(root, '.io/runtime/executions/requirements-1'); mkdirSync(dir, { recursive: true }); mkdirSync(run, { recursive: true });
+  writeFileSync(join(dir, 'state.json'), JSON.stringify({ status: 'running', orchestrator_provider: 'codex', orchestrator_session_id: 'session', current_stage: 'requirements', stages: { requirements: { status: 'running', native_managed: true, execution_id: 'requirements-1', native_agent_id: '/root/w' } } }));
+  writeFileSync(join(run, 'output.json'), '{}');
+  const transcript = join(root, 'transcript'), event = { hook_event_name: 'Stop', cwd: root, session_id: 'session', turn_id: 'turn', transcript_path: transcript };
+  writeFileSync(transcript, '');
+  assert.match(continuation(event)?.reason, /records the result/);
+  const next = () => writeFileSync(transcript, `${JSON.stringify({ timestamp: new Date(Date.now() + 1000).toISOString(), type: 'response_item', payload: { type: 'function_call', arguments: 'node .harness/scripts/harness.mjs next', internal_chat_message_metadata_passthrough: { turn_id: 'turn' } } })}\n`);
+  next();
+  assert.equal(continuation(event), null, 'the same submission was refused again');
+  utimesSync(join(run, 'output.json'), new Date(), new Date(Date.now() + 5000));
+  assert.equal(continuation(event)?.decision, 'block', 'a new submission');
+});
+
+test('the reason of the last failure can be compared with the next one', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'last-failure-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.equal(lastFailure(root), null);
+  logFailureDetail(root, { code: 'A', why: 'x' }); logFailureDetail(root, { code: 'FINISH_FAILED', why: 'y' });
+  assert.deepEqual([lastFailure(root).code, lastFailure(root).why], ['FINISH_FAILED', 'y']);
 });

@@ -220,7 +220,13 @@ test('the requirements stage completes only with 상태: fixed in the header and
     assert.deepEqual(result.errors.filter(({ code }) => code === 'REQUIREMENTS_NOT_FIXED'), [], 'a missing marker is not a refusal');
     assert.deepEqual(noted(result), ids);
   }
-  const { markFixed } = await import('../.harness/src/workflow/requirements-document-gate.mjs');
+  const { markDraftFixed, markFixed } = await import('../.harness/src/workflow/requirements-document-gate.mjs');
+  const marked = await mkdtemp(join(tmpdir(), 'draft-marker-')), at = join(marked, '.io/runtime/executions/r1/document-drafts/workspace/docs/specs/p');
+  markDraftFixed({ root: marked, executionId: 'r1', planSetId: 'p' }); // no draft, nothing to do
+  await mkdir(at, { recursive: true }); await writeFile(join(at, 'requirements.md'), doc('draft', 'draft'));
+  markDraftFixed({ root: marked, executionId: 'r1', planSetId: 'p' });
+  assert.equal(await readFile(join(at, 'requirements.md'), 'utf8'), doc('fixed', 'fixed'), 'domain sync reads the draft before the gate marks the document');
+  await rm(marked, { recursive: true, force: true });
   assert.equal(markFixed(doc('draft', 'draft')), doc('fixed', 'fixed'));
   assert.match(markFixed('# 요구사항 명세\n\n## 3. 업무\n'), /^# 요구사항 명세\n\n- 상태: fixed\n/);
   assert.deepEqual(noted(notFixed(doc('draft', 'draft'), { stage: 'requirements-fix' })), []);

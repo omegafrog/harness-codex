@@ -7,7 +7,7 @@
 import { resolveReplyTarget } from '../src/workflow/answer-text.mjs';
 import { spawnSync } from 'node:child_process';
 import { followingStage } from '../src/workflow/following-stage.mjs';
-import { FAILURE_CLASS, WORKER_REPAIRABLE, harnessDefectAsk, isProgrammingError, logFailureDetail, orchestratorFailure } from '../src/workflow/orchestrator-failure.mjs';
+import { FAILURE_CLASS, WORKER_REPAIRABLE, harnessDefectAsk, isProgrammingError, lastFailure, logFailureDetail, orchestratorFailure } from '../src/workflow/orchestrator-failure.mjs';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -120,7 +120,13 @@ const USER_DECISION_CODES = new Set(['NO_WORKFLOW', 'STOPPED_BY_USER', 'REPLY_IN
 const followingMain = (stageId) => followingStage(SEQUENCE, stageId);
 const REPLY_CALL_CODES = new Set(['REPLY_FLAGS_CONFLICT', 'CHOICES_REQUIRED', 'REPLY_REVISE_WITH_OPEN_QUESTIONS', 'REPLY_INTENT_REQUIRED']);
 const recover = (code, why, next) => {
+  const last = code === 'FINISH_FAILED' ? lastFailure(root) : null;
   logFailureDetail(root, { code, why, next });
+  // Refused the same way twice in a row: another `next` only spends tokens, so the reason goes to the user.
+  if (last?.code === code && last.why === why) {
+    let reason = why; try { reason = JSON.parse(why).error ?? why; } catch { /* plain text */ }
+    return { kind: 'recover', failure_class: FAILURE_CLASS.USER_DECISION, code, reason, next: 'Recording the submitted result was refused the same way twice. Tell the user this reason in Korean and end your turn; do not run next again until the user writes.' };
+  }
   const cls = USER_DECISION_CODES.has(code) || (code === 'WORKER_FAILED' && next) ? FAILURE_CLASS.USER_DECISION : FAILURE_CLASS.RUNNER_RECOVER;
   // A malformed reply call is the orchestrator's own mistake: "run next again" would only repeat the ask, so it gets the fix.
   if (REPLY_CALL_CODES.has(code)) return { kind: 'recover', ...orchestratorFailure(cls), reason: why, next };

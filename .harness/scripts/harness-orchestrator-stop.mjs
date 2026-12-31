@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Continue only a verified, unbound native execution created in this turn: after a direct worker returned, or by this turn's own next|reply call.
 // Missing or unrecognised evidence never prevents the user's turn from ending.
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 const read = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
@@ -21,15 +21,16 @@ function ranNextSince(event, since) {
 }
 
 // Counts blocks per (session, turn); only the current turn's entry is kept. Any file problem fails open (never blocks past the cap logic).
-function countBlock(event, base) {
+// `submission`: the submitted result this block is about. Sent back once for each: when `next` did not record it, another call is refused the same way.
+function countBlock(event, base, submission = null) {
   try {
     const file = join(base, 'stop-hook-blocks.json');
     const prev = read(file);
     if (prev?.session_id === event.session_id && prev?.turn_id === event.turn_id && prev.last_block_at && !ranNextSince(event, prev.last_block_at)) return false;
     const count = prev?.session_id === event.session_id && prev?.turn_id === event.turn_id ? (Number(prev.count) || 0) : 0;
-    if (count >= MAX_BLOCKS) return false;
+    if (count >= MAX_BLOCKS || (submission && count && prev.submission === submission)) return false;
     mkdirSync(base, { recursive: true });
-    writeFileSync(file, JSON.stringify({ session_id: event.session_id, turn_id: event.turn_id, count: count + 1, last_block_at: new Date().toISOString() }));
+    writeFileSync(file, JSON.stringify({ session_id: event.session_id, turn_id: event.turn_id, count: count + 1, last_block_at: new Date().toISOString(), ...(submission ? { submission } : {}) }));
     return true;
   } catch { return false; }
 }
@@ -45,7 +46,7 @@ function stopBound(event, base) {
   const dir = join(event.cwd, '.io/runtime/executions', stage.execution_id);
   if (read(join(dir, 'result.json'))) return null;
   const submitted = Boolean(read(join(dir, 'output.json')));
-  if (!countBlock(event, base)) return null;
+  if (!countBlock(event, base, submitted ? `${stage.execution_id}:${statSync(join(dir, 'output.json')).mtimeMs}` : null)) return null;
   return { decision: 'block', reason: (submitted
     ? 'The worker submitted output.json but the stage result is not recorded yet. Do not send a status message. Run node .harness/scripts/harness.mjs next, which records the result, and follow the returned kind. If the user asked to stop after this stage, run node .harness/scripts/harness.mjs next --pause instead: it records the submitted result and starts nothing.'
     : 'The stage has no submitted result yet. Do not send a status message. Run node .harness/scripts/harness.mjs next and follow the returned kind: it says wait while the worker is still running, and relaunches the stage when the worker ended without a result.') + (submitted ? '' : PAUSE_HINT) };

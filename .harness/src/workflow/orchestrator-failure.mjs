@@ -1,6 +1,6 @@
 // ADR-016 D4: an orchestrator-facing failure carries only a class and a short next step. Gate codes and messages
 // stay in the worker feedback file and in the failure-detail log.
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 // Finish refusals the stage worker repairs itself (it writes the missing evidence and resubmits).
@@ -30,6 +30,11 @@ export function logFailureDetail(root, detail) {
     mkdirSync(dir, { recursive: true });
     appendFileSync(join(dir, 'failure-detail.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), ...detail })}\n`);
   } catch { /* logging never fails the caller */ }
+}
+
+// The reason of the failure logged last; the same one again means that repeating the command does not help.
+export function lastFailure(root) {
+  try { return JSON.parse(readFileSync(join(root, '.io/runtime/orchestrator/failure-detail.jsonl'), 'utf8').trimEnd().split('\n').pop()); } catch { return null; }
 }
 
 export const orchestratorFailure = (failureClass, fields = {}) => ({ ...fields, failure_class: failureClass, next: FAILURE_NEXT[failureClass] });
