@@ -138,8 +138,22 @@ test('a model is a class: typed fields, signatures and states out of declared pa
   assert.equal(found(LOANS({ ...loan, fields: [...LOAN.fields, { name: 'reader', type: 'Optional<ReaderId>', means: '이용자' }], operations: [{ ...EXTEND, returns: 'LoanPeriod | LoanStatus' }] })), '');
   assert.match(found(LOANS({ ...loan, states: [{ from: 'LENT', to: 'LOST', by: 'lose', when: '잃을 때' }] })), /LENT → LOST by lose/);
   assert.match(found([...LOANS(loan), { ...PERIOD, name: 'Unused' }]), /Unused: no field, parameter or result has this type/);
-  const view = modelDocument([keptModel(task, { models: LOANS({ ...loan, operations: [{ ...EXTEND, rejects: [{ when: '이미 연장했다', error: 'AlreadyExtended' }] }] }), reactions: [{ policy: 'P1', calls: 'Loan.extend' }] }, 'lending')]);
+  const view = modelDocument([keptModel(task, { models: LOANS({ ...loan, operations: [{ ...EXTEND, rejects: [{ when: '이미 연장했다', error: 'AlreadyExtended', by: ['period'] }] }] }), reactions: [{ policy: 'P1', calls: 'Loan.extend' }] }, 'lending')]);
   for (const text of ['Loan «Aggregate Root» 대출', 'loanId : LoanId', 'extend(days: Integer) → LoanPeriod', '거절 AlreadyExtended: 이미 연장했다', 'NEW → LENT : extend()', 'LoanStatus «Enum»']) assert.ok(view.includes(text), text);
+});
+
+test('an operation that takes, gives and changes nothing is sent back', () => {
+  const task = modelTask(STORM, parts(), 'BIZ-01'), found = (operations, more = [], states = LOAN.states) => modelProblems(task, { models: LOANS({ ...LOAN, states, operations }, ...more), reactions: [{ policy: 'P1', calls: 'Loan.extend' }] }).join('\n');
+  const service = (name, extra) => ({ name, korean: '연체 확인', kind: 'service', purpose: '연체를 본다', why: `${name}만 두 모델의 사실을 안다`, operations: [operation('look', extra)] });
+  assert.match(found([EXTEND], [service('Overdue', { params: [], returns: 'void' })]), /Overdue\.look returns void: a service holds no state[\s\S]*Overdue\.look\(\) takes nothing/);
+  assert.equal(found([EXTEND], [service('Overdue')]), '');
+  assert.match(found([EXTEND, operation('touch', { params: [], returns: 'void' })]), /Loan\.touch\(\) takes nothing, returns void and moves no state/);
+  assert.match(found([{ ...EXTEND, returns: 'void' }], [], [{ from: 'NEW', to: 'LENT', by: 'extend', when: '빌릴 때' }]), /Loan\.extend: a command it takes can end in 2 ways/);
+  assert.equal(found([{ ...EXTEND, returns: 'void', rejects: [{ when: '연체', error: 'Overdue', by: ['days'] }] }]), '');
+  assert.match(found([{ ...EXTEND, rejects: [{ when: '근거 부족', error: 'Held' }, { when: '근거 부족', error: 'Short', by: ['evidence'] }] }]), /rejects Held: `by` names[\s\S]*rejects Short: .*evidence is neither/);
+  assert.match(found([EXTEND], [service('Overdue', {}), { ...service('Late', {}), why: 'Overdue만 두 모델의 사실을 안다' }]), /Overdue, Late: the same words for different ones/);
+  const wide = { ...task, lines: [...task.lines, ...['3', '4'].map((n) => ({ ...task.lines[0], ref: `INV-01.${n}` }))] }, all = ['INV-01.1', 'INV-01.3', 'INV-01.4'];
+  assert.match(modelProblems(wide, { models: LOANS({ ...LOAN, operations: [{ ...EXTEND, rules: all }, operation('a', { rules: all }), operation('b', { rules: all })] }), reactions: [] }).join('\n'), /Loan: extend, a, b all list INV-01\.1, INV-01\.3, INV-01\.4/);
 });
 
 test('activities that share a model make it one, and the tables hold what the checks of the design ask for', () => {

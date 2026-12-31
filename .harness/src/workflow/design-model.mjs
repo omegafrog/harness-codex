@@ -38,7 +38,7 @@ export function modelTask(storm, parts, biz) {
   return { biz, name: told.part.name, lines, commands, events, policies, flows, elsewhere: Object.fromEntries(elsewhere), digest: createHash('sha256').update(JSON.stringify([lines, flows])).digest('hex') };
 }
 
-export const MODEL_STEPS = 3; // a model made before the rules were grouped on their own is made again
+export const MODEL_STEPS = 4; // a model made by an earlier method (rules not grouped on their own, operations that take and give nothing) is made again
 const FACTS = 5, GROUPS = 3;
 // First the rules alone: whoever sees the commands copies them, and finds one model that does everything.
 export const groupInput = (task) => ({ activity: `${task.biz} ${task.name}`, rule_lines: Object.fromEntries(task.lines.map((line) => [line.ref, `${line.title}: ${line.line}`])) });
@@ -129,7 +129,7 @@ export function modelProblems(task, reply, others = [], groups = null) {
     }
   }
   if (groups) problems.push(...groupedProblems(groups, models), ...copiedProblems(task, models));
-  problems.push(...classProblems(models, others));
+  problems.push(...classProblems(models, others), ...hollowProblems(task, models, others));
   const lines = new Set(task.lines.map((line) => line.ref)), placed = every(models, allRefs);
   for (const { item, at } of placed) if (!lines.has(item)) say(`${at}: there is no rule line ${item}`);
   for (const line of task.lines) {
@@ -168,6 +168,34 @@ function classProblems(models, others) {
     if (!values.size) { if (fresh) problems.push(`${model.name}: it has \`states\` and no field whose type is an enum with them`); continue; }
     for (const item of status) if (!values.has(item?.from) && item?.from !== 'NEW' || !values.has(item?.to) || !operations.has(item?.by) || !filled(item?.when)) problems.push(`${model.name}: each of \`states\` needs \`from\` (NEW for the first) and \`to\` out of its enum, \`by\` (one of its operations) and \`when\`: ${item?.from ?? ''} → ${item?.to ?? ''} by ${item?.by ?? ''}`);
   }
+  return problems;
+}
+
+// An operation that takes nothing, gives nothing and changes nothing only names what somebody has to design later.
+function hollowProblems(task, models, others) {
+  const problems = [], said = new Map(), say = (field, text, at) => { if (filled(text)) said.set(`${field}: ${oneLine(text)}`, [...(said.get(`${field}: ${oneLine(text)}`) ?? []), at]); };
+  for (const model of models) {
+    const earlier = others.find((item) => item.name === model?.name), operations = list(model?.operations), stateless = model?.kind === 'service';
+    const moves = [...list(model?.states), ...list(earlier?.states)], held = new Set([model, earlier].flatMap((item) => [item?.identity?.name, ...list(item?.fields).map((field) => (typeof field === 'string' ? field.split(':')[0] : field?.name))]).filter(Boolean));
+    for (const field of ['instead', 'together', 'why']) say(field, model?.[field], model?.name);
+    for (const item of list(model?.groups)) say('why', item?.why, `${model.name} ${item.id}`);
+    for (const operation of operations) {
+      const at = `${model.name}.${operation?.name}`, silent = operation?.returns === 'void', params = list(operation?.params);
+      if (stateless && silent) problems.push(`${at} returns void: a service holds no state, so all it does is what it returns. Give the result as a declared type, one for each way it can turn out (\`OfferedPaths | Held\`)`);
+      if (stateless && !params.length) problems.push(`${at}() takes nothing: a service knows only what it is given. Name in \`params\` the facts it decides by`);
+      if (['aggregate', 'entity'].includes(model?.kind) && silent && !params.length && !moves.some((item) => item?.by === operation?.name)) problems.push(`${at}() takes nothing, returns void and moves no state: say what it is given, what it gives back, or which of \`states\` it moves`);
+      const ends = Math.max(0, ...list(operation?.steps).map((id) => list(task.commands.find((item) => item.id === id)?.events).filter((event) => !list(operation.events).length || operation.events.includes(event)).length)), told = moves.filter((item) => item?.by === operation?.name).length + list(operation?.rejects).length;
+      if (!stateless && silent && ends > 1 && told < ends) problems.push(`${at}: a command it takes can end in ${ends} ways, and neither its result nor \`states\` and \`rejects\` tell them apart`);
+      for (const item of list(operation?.rejects)) {
+        const by = list(item?.by), strange = by.filter((name) => !held.has(name) && !params.some((param) => param?.name === name));
+        if (!by.length || strange.length) problems.push(`${at} rejects ${item?.error}: \`by\` names the fields and params it is decided by${strange.length ? `; ${strange.join(', ')} is neither` : ''}. What nothing holds and nobody hands over cannot be checked`);
+      }
+    }
+    const sets = new Map();
+    for (const operation of operations) { const lines = unique(list(operation?.rules)).sort(); if (lines.length > 2) sets.set(lines.join(', '), [...(sets.get(lines.join(', ')) ?? []), operation.name]); }
+    for (const [lines, names] of sets) if (names.length > 2) problems.push(`${model.name}: ${names.join(', ')} all list ${lines}. Give each line to the operation that keeps it`);
+  }
+  for (const [text, at] of said) if (at.length > 1) problems.push(`${at.join(', ')}: the same words for different ones (${text}) tell nothing: say for each what would go wrong`);
   return problems;
 }
 
