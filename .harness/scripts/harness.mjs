@@ -1437,10 +1437,10 @@ function checkedChoices(asked, args) {
     if (!q) return fail(`names unknown question_id ${JSON.stringify(c.question_id)}`);
     if (c.option_id !== undefined && !q.option_ids.includes(c.option_id)) return fail(`names unknown option_id ${JSON.stringify(c.option_id)} for question_id ${JSON.stringify(c.question_id)}`);
   }
-  // The relay shortened what the user wrote and the worker never saw the rest. With one question the whole message is the answer; with
-  // several, a text that is not in the message is kept together with the message.
+  // The relay shortened what the user wrote, and once turned it into its opposite, which then became a requirement. Only the user's own words
+  // are an answer: with several questions the part copied from the message, otherwise the whole message.
   const flat = (value) => String(value ?? '').replace(/\s+/g, ' ').trim(), message = flat(args[args.indexOf('--text') + 1]);
-  const own = (text) => !args.includes('--text') || !message || (asked.questions.length > 1 && message.includes(flat(text))) ? text.trim() : asked.questions.length > 1 ? `${text.trim()} (사용자 원문: ${message})` : args[args.indexOf('--text') + 1].trim();
+  const own = (text) => !args.includes('--text') || !message || (asked.questions.length > 1 && message.includes(flat(text))) ? text.trim() : args[args.indexOf('--text') + 1].trim();
   const out = [...args];
   out[at + 1] = JSON.stringify(list.map(({ question_id, option_id, text }) => ({ question_id, ...(option_id !== undefined ? { option_id } : {}), ...(hasText({ text }) ? { text: own(text) } : {}) })));
   return { args: out };

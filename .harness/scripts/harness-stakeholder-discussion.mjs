@@ -18,7 +18,7 @@ import { QUESTIONS_FILE, issueQuestions, issueWordingProblems } from '../../.har
 const USAGE = `Usage: harness-stakeholder-discussion.mjs <command> [--ledger <discussion.json>]
   sources --root <workspace>           lists the base-branch documents the roles can read
   start  --root <workspace> --input <{request,specs,attachments,ideas,topics_left_out,intent}.json> [--restart true --execution-id <id>]
-  interview --execution-id <id> --input <{specs,moments:[{id,name,state,text,source,settled,goal}],order,items,handled:[{input,into|why}],questions,stopped}.json>
+  interview --execution-id <id> --input <{specs,attachments,moments:[{id,name,state,text,source,settled,goal}],order,items,handled:[{input,into|why}],questions,stopped}.json>
                                        records what the user said and writes the next questions, or the question that confirms the whole
   confirm --execution-id <id> --input <{source,changes:[{id,text,kind,measure,measure_quote,withdrawn}],handled:[{input,items|why}],ideas}.json> [--restart true]
                                        records the user's answers on the intent
@@ -163,13 +163,15 @@ async function main() {
     const input = await json(flags.input), root = resolve(flags.root ?? process.cwd()), known = await readLedger(path);
     // Documents of other features the walk passes through: what they settle is not asked, and the roles read them too.
     const have = (known?.sources?.documents ?? []).map((item) => item.path).filter((item) => item.startsWith('docs/specs/')), more = (input.specs ?? []).filter((item) => !have.includes(item));
+    // Material the user gives during the interview; the roles read it like what came with the request.
+    const held = (known?.sources?.attachments ?? []).map((item) => item.path), added = (input.attachments ?? []).filter((item) => !held.includes(item));
     // The first questions of a run asked about things a document settles, because nobody had looked which documents there are.
     if (!Array.isArray(input.specs) && !known?.interview_specs) {
       const others = (await listBaseline(root)).specs.filter((item) => !have.includes(item.path));
       if (others.length) throw new Error(`specs is required before the interview goes on: the documents that say how the moments of the walk work today, or [] when none does. Not read yet:\n${others.map((item) => `${item.path}: ${item.title}. ${item.about}`).join('\n')}`);
     }
     if (input.specs) await change((ledger) => ({ ledger: { ...ledger, interview_specs: [...new Set([...(ledger.interview_specs ?? []), ...input.specs])] }, output: null }));
-    if (more.length) { const { sources } = await writeBaseline({ root, directory: dirname(path), specs: [...have, ...more], attachments: (known?.sources?.attachments ?? []).map((item) => item.path) }); await change((ledger) => ({ ledger: { ...ledger, sources }, output: null })); }
+    if (more.length || added.length) { const { sources } = await writeBaseline({ root, directory: dirname(path), specs: [...have, ...more], attachments: [...held, ...added] }); await change((ledger) => ({ ledger: { ...ledger, sources }, output: null })); }
     // "No rule" was written by a worker that had not looked: it counts only from an execution the rules were printed to.
     const id = flags['execution-id'], seen = known?.interview_rules_shown?.includes(id), blind = Boolean(known?.interview_specs?.length) && !seen && [...(input.moments ?? []), ...(known.interview_rules_shown ? [] : known.interview?.moments ?? [])].some((item) => item?.no_rule);
     if (more.length || blind || !input.moments && !input.items && !input.questions && !input.handled && !input.stopped) { const now = await change((ledger) => { const next = { ...ledger, interview_rules_shown: [...(ledger.interview_rules_shown ?? []), id], ...(ledger.interview && !ledger.interview_rules_shown ? { interview: { ...ledger.interview, moments: ledger.interview.moments.map(({ no_rule, ...item }) => item) } } : {}) }; return { ledger: next, output: next }; }); return print({ documents: await numberedLines((now.sources?.documents ?? []).filter((item) => have.includes(item.path) || more.includes(item.path))), ...(now.interview ? { recorded: interviewLines(now) } : {}), next: 'nothing else of this input was recorded. These are the goals and rules that hold today. For every moment take the ones that say how it works into settled (or no_rule), compare them with what the user said, then run `interview`; open a file only when a sentence here is not enough' }); }
