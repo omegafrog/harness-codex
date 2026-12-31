@@ -58,7 +58,11 @@ export function takeInterview(before, input, { executionId, inputs = [], sources
   if (removed.length && !fresh.length) problems.push('remove needs an answer or instruction of the user in this execution');
   talk.items = talk.items.filter((item) => !removed.includes(item.id)); talk.moments = talk.moments.filter((item) => !removed.includes(item.id));
   const touched = new Set([...removed, ...[...list(input?.moments), ...list(input?.items)].map((item) => item?.id)]);
-  for (const { input: id, words } of fresh) {
+  // An answer the user says they never gave is not kept: the roles would read it as the user's words.
+  const wrong = handled.filter((item) => item.wrong === true).map((item) => item.input);
+  if (wrong.length && !fresh.some((item) => !wrong.includes(item.input))) problems.push('wrong marks an answer that the user took back, so another answer or instruction of this execution must say so');
+  talk.answers = talk.answers.filter((item) => !wrong.includes(item.input));
+  for (const { input: id, words } of fresh.filter((item) => !wrong.includes(item.input))) {
     const entry = handled.find((item) => item.input === id), into = list(entry?.into);
     if (!into.length && !squash(entry?.why)) problems.push(`handled needs {"input": "${id}", "into": [ids of the moments and items it went into]}, or "why" when it changes nothing. The user said: ${words}`);
     else if (into.some((item) => !touched.has(item))) problems.push(`handled ${id}: ${into.filter((item) => !touched.has(item)).join(', ')} is not among the moments and items of this input`);

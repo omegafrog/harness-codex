@@ -71,6 +71,13 @@ test('what was written down wrongly goes when the user says so, and only that', 
   assert.throws(() => run(wrong, { remove: ['INT-01'], handled: [{ input: 'r2:1', into: ['INT-01'] }], questions: [ask('M-03', '네?')] }, 'r3', { 'r2:1': '빼' }), /only items and moments this interview wrote/);
 });
 
+test('an answer the user never gave is not kept as their words', () => {
+  const { ledger } = asking(), next = (handled, words) => run(ledger, { handled, questions: [ask('M-03', '무엇을 듣고 싶나요?')] }, 'r2', words);
+  const kept = next([{ input: 'r1:1', wrong: true }, { input: 'feedback', why: '정정' }], { 'r1:1': '첫 번째 보기', feedback: '그건 내가 고른 게 아니야' }).ledger.interview.answers.map((item) => item.input);
+  assert.ok(!kept.includes('r1:1') && kept.includes('r2:feedback'));
+  assert.throws(() => next([{ input: 'r1:1', wrong: true }], { 'r1:1': '첫 번째 보기' }), /must say so/);
+});
+
 test('the user ends the questions with their own words, and what is open stays visible', () => {
   const { ledger } = asking(), stop = (stopped) => run(ledger, { stopped, handled: [{ input: 'r1:1', why: '질문을 끝낸다' }] }, 'r2', { 'r1:1': '이제 그만' });
   assert.throws(() => stop('충분하다'), /copies the words/);

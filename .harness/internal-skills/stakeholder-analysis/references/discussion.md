@@ -57,7 +57,7 @@ Questions, at most 3 at once, and only those whose answers do not change each ot
 - One answer often holds several complaints: give each its own moment, and ask about each of them at once when they do not depend on each other. A complaint says what to avoid, not what they want: the moment stays `open` until the user said, or picked as an example, how it should go instead. The weightiest complaint is never the one left out.
 - Build on the last answer: take up its words and ask what it leaves open or where it goes against a rule or an earlier answer. A vague answer (`더 자연스럽게`) gets an example question, not a new subject. Never ask again what is answered.
 - `title` is one short Korean question about one thing, in the words of someone who uses the service. The options are examples of an answer, each a different one, with the same situation as `example`; the user may answer in other words.
-- An answer may name an option and then quote what the user wrote (`사용자가 쓴 말`): the words decide, and an option they do not support was not chosen.
+- An answer may name an option and then quote what the user wrote (`사용자가 쓴 말`): the words decide, and an option they do not support was not chosen. When feedback_path and an answer speak about the same question, the feedback is the later word. An answer, of now or before, that the user says is not theirs gets `{"input": "<its id>", "wrong": true}` in `handled` and is not kept.
 - Write down what the user said, never its reverse or more than it: a remark that something exists or a request to look something up is no rule. When you cannot tell what a sentence asks for, ask.
 - An answer that names something nobody thought of becomes a new moment.
 
