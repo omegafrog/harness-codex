@@ -432,6 +432,13 @@ test('a summary passed as the user\'s message is replaced by what the user wrote
   assert.equal(out.kind, 'spawn', JSON.stringify(out).slice(0, 600));
   assert.deepEqual(JSON.parse(await readFile(join(workspace, '.io/runtime/executions', out.execution_id, 'answers.json'), 'utf8')).map((item) => item.answer), [words, '되돌리기는 하루']);
 });
+test('an option the user did not pick never stands without their words', async (t) => {
+  const { workspace, asked } = await oneQuestion(t), words = '따로 휴지통 화면을 만들어야 함';
+  await codexUserPrompt(workspace, words, { prefix: '' });
+  const out = harness(workspace, ['reply', '--text', '일부', '--choices', JSON.stringify([{ question_id: asked.questions[0].question_id, option_id: 'b' }])]);
+  assert.equal(out.kind, 'spawn', JSON.stringify(out).slice(0, 600));
+  assert.equal(JSON.parse(await readFile(join(workspace, '.io/runtime/executions', out.execution_id, 'answers.json'), 'utf8'))[0].answer, `일부 (b): 사용자가 쓴 말 "${words}"`);
+});
 test('words that belong to no question reach the worker with the answers', async (t) => {
   const { workspace, asked } = await oneQuestion(t, ['되돌리기는 언제까지 되나요?']), words = '일부만 지운다. 하루 안에 되돌린다. 그리고 앞의 기록은 틀렸으니 빼';
   await codexUserPrompt(workspace, words, { prefix: '' });
@@ -449,8 +456,9 @@ test('a request for an earlier stage reaches it while a later stage waits for an
   await writeFile(at('state.json'), JSON.stringify({ ...state, current_stage: 'requirements', stages: { ...state.stages, requirements: { ...state.stages.discover } } }));
   await writeFile(at('next-pending.json'), JSON.stringify({ ...pending, stage_id: 'requirements' }));
   await codexUserPrompt(workspace, words, { prefix: '' });
-  const out = harness(workspace, ['reply', '--revise-text', words, '--revise-stage', 'discover']);
+  const out = harness(workspace, ['reply', '--revise-text', '토의 재실행', '--revise-stage', 'discover']);
   assert.deepEqual([out.kind, out.stage_id], ['spawn', 'discover'], JSON.stringify(out).slice(0, 900));
+  assert.equal(JSON.parse(await readFile(join(workspace, '.io/runtime/executions', out.execution_id, 'feedback.json'), 'utf8')).inbound, words, 'the request arrives as the user wrote it');
 });
 
 // E2E 2026-12-08 finding 2: a fresh session hands the user's answer to `next --request`; an exact option label is the reply.

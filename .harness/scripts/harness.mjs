@@ -669,7 +669,7 @@ function questionBatch(stageId, state, questions) {
 
 // E2E 2026-12-08 finding 6: a fresh session that re-runs `next` with the user's answer as its turn text must pass that answer
 // via reply instead of asking again; whether the turn answers the questions is the orchestrator's call, never the runner's.
-const REPLY_CMD = `\`node .harness/scripts/harness.mjs reply --text <verbatim> (--intent recommended | --choices '[{"question_id":"<id>","option_id":"<id>"}]')\``;
+const REPLY_CMD = `\`node .harness/scripts/harness.mjs reply --text <verbatim> (--intent recommended | --choices '[{"question_id":"<id>","text":"<the user's words for this question>"} or {"question_id":"<id>","option_id":"<id>"}]')\` (option_id only for an option the user picked; anything else they wrote is text, copied and not rephrased, and never replaced by the nearest option)`;
 // What each stage decides, so that a request reaches the stage it is about and not the one whose question happens to be open. A user who opens
 // a turn by asking for an earlier stage is not answering the open question. Every ask carries this, whichever way it was made.
 const STAGE_DECIDES = {
@@ -1442,10 +1442,12 @@ function checkedChoices(asked, args) {
   const flat = (value) => String(value ?? '').replace(/\s+/g, ' ').trim(), message = flat(args[args.indexOf('--text') + 1]);
   const own = (text) => !args.includes('--text') || !message || (asked.questions.length > 1 && message.includes(flat(text))) ? text.trim() : args[args.indexOf('--text') + 1].trim();
   const out = [...args];
-  const entries = list.map(({ question_id, option_id, text }) => ({ question_id, ...(option_id !== undefined ? { option_id } : {}), ...(hasText({ text }) ? { text: own(text) } : {}) }));
+  // An option the relay named is its reading; the user's words go with it unless they are that option, because one was named that nobody picked.
+  const picked = (question_id, option_id) => { const option = (asked.questions.find((q) => q.question_id === question_id)?.options || []).find((o) => o?.id === option_id); return [option?.id, option?.label].some((name) => flat(name) === message); };
+  const entries = list.map(({ question_id, option_id, text }) => ({ question_id, ...(option_id !== undefined ? { option_id } : {}), ...(hasText({ text }) ? { text: own(text) } : option_id !== undefined && args.includes('--text') && message && !picked(question_id, option_id) ? { text: `사용자가 쓴 말 "${message}"` } : {}) }));
   // What the user said besides the answers (a correction, something new) belongs to no question and was lost; it goes with the last answer.
   const last = entries.findLast((entry) => entry.text);
-  if (last && message && !entries.some((entry) => flat(entry.text) === message)) {
+  if (last && message && !entries.some((entry) => flat(entry.text).includes(message))) {
     const rest = flat(entries.reduce((left, entry) => (entry.text ? left.replace(flat(entry.text), ' ') : left), message));
     if (rest) last.text = `${last.text}\n(같은 메시지의 나머지: ${rest})`;
   }
@@ -1540,8 +1542,8 @@ async function reply(rawArgs) {
   let asked = readJson(pendingPath);
   const words = rawArgs.findIndex((arg) => arg === '--text' || arg === '--revise-text') + 1;
   // An answer in the user's own words is taken from the conversation: a relay that wrote a summary into --text changed what was meant.
-  const free = asked?.questions?.length && rawArgs.includes('--text') && /"text"\s*:/.test(rawArgs[rawArgs.indexOf('--choices') + 1] ?? '');
-  const own = free ? await userMessages({ root, since: askedAt(asked) }).catch(() => null) : asked && words && typeof rawArgs[words] === 'string' ? await userWording({ root, text: rawArgs[words], since: askedAt(asked) }).catch(() => null) : null;
+  const free = asked?.questions?.length && (rawArgs.includes('--revise-text') || rawArgs.includes('--text') && rawArgs.includes('--choices'));
+  const own = (free ? await userMessages({ root, since: askedAt(asked) }).catch(() => null) : null) || (asked && words && typeof rawArgs[words] === 'string' ? await userWording({ root, text: rawArgs[words], since: askedAt(asked) }).catch(() => null) : null);
   if (own) rawArgs = rawArgs.with(words, own);
   // A revision of another stage is not an answer to a cancelled stage's retry question: it takes the path a revision with no ask takes.
   const cancelledAsk = asked?.code === 'STAGE_CANCELLED_RETRY' || (asked?.code === 'CANCELLED' && readState()?.stages?.[asked.stage_id]?.status === 'cancelled');
