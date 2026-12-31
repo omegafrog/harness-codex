@@ -21,8 +21,9 @@ const OPEN_ENDED_LABEL = /^(?:직접\s*입력(?:한다|하기|\s*\(.*\))?|기타
 // "수정이 필요함" and an effect that makes the user's answer text the outcome are direct input under another name.
 const EDIT_REQUEST_LABEL = /^(?:수정|변경|고쳐|고치|다르게|다른\s*(?:안|답|의견)|그\s*외|기타)(?:\s*(?:이\s*필요함|이\s*필요합니다|필요|한다|하기|(?:해?서)?\s*확정(?:\s*한다)?|\(?직접\s*입력\)?))*$/;
 const ANSWER_TEXT_OUTCOME = /답변\s*(?:문구|내용|대로)|적어\s*주신\s*대로|입력한?\s*대로|사용자가\s*(?:적은|입력한)/;
-// Questions on discussion issues are written by code from what the roles said; wording rules for a worker's own questions do not apply.
-const fromDiscussion = (question) => /\bISS-\d+/.test(String(question?.title ?? ''));
+// Questions on discussion issues (ISS-nn) and on the open points of event storming (Q-nn) are written by code from what the roles said;
+// wording rules for a worker's own questions do not apply: "답변 내용" there is a term of the business.
+const fromDiscussion = (question) => /\b(?:ISS|Q)-\d+/.test(String(question?.title ?? ''));
 const sameText = (value) => value.trim().replace(/\s+/g, ' ').toLowerCase();
 
 // What a user needs to decide without having followed the agent's work: the business rules already settled that bear on the

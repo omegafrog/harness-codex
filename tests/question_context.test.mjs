@@ -55,6 +55,8 @@ test('an option is not an edit request or an answer-text outcome, and ordinary r
   const change = (patch) => withOptions(owned, (option, index) => (index ? patch : {}));
   assert.match(questionContextProblems(change({ label: '수정이 필요함', effect: '답변 문구로 초안을 바꿉니다' })).join(), /edit the draft[\s\S]*direct input/);
   assert.deepEqual(questionContextProblems(change({ label: '수정 권한은 본인만 갖는다', effect: '변경 이력을 보여 준다' })), []);
+  const open = { ...change({ effect: '답변 내용을 뺀 실패 유형만 기록한다' }), title: 'Q-85 (BIZ-05) 실패 기록을 얼마나 남기나요?' };
+  assert.deepEqual(questionContextProblems(open), [], 'an open point of event storming is written by code, and names the answer as a term of the business');
   assert.doesNotThrow(() => assertQuestionContext([legacy(owned)], { schema: { properties: { result: { properties: { questions: { items: { properties: {} } } } } } } }));
 });
 
