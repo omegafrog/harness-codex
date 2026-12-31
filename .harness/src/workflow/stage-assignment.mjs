@@ -424,10 +424,11 @@ export function buildAssignment(root, launched, { provider = 'claude-code', help
     }
     return text;
   };
-  // The guide is the largest block; a worker reads it from its file, section by section, guided by this outline of its headings.
+  // The guide is the largest block; a worker reads it from its file, guided by this outline of its headings. Every further call sends the whole
+  // conversation again, so the ranges are read together; each has its own output, which keeps it under the size at which output is cut.
   const ranges = guideReadRanges(readFileSync(launched.guide, 'utf8'));
   const outline = ranges.map((r, i) => `  ${i + 1}. lines ${r.from}-${r.to}${r.headings.length ? `: ${r.headings.join('; ')}` : ''}`);
-  const guidePointer = `<guide path="${launched.guide}" not-inlined="read the guide from its file: ${focus ? 'read the first range, then only the ranges for the steps you perform, in order' : 'these ranges in order'}, one range per call with sed -n, never together with another file or command; then do ${focus ? 'those' : 'its'} steps in the order it gives.${GUIDE_NOTE}">\n${outline.join('\n')}\n</guide>`;
+  const guidePointer = `<guide path="${launched.guide}" not-inlined="read the guide from its file: ${focus ? 'read the first range, then only the ranges for the steps you perform, in order' : 'these ranges in order'}, all of them at once: one sed -n command per range, started together in a single tool call, with no other file or command; then do ${focus ? 'those' : 'its'} steps in the order it gives.${GUIDE_NOTE}">\n${outline.join('\n')}\n</guide>`;
   // Said only for the blocks that stayed in this file.
   const finish = (value) => {
     const kept = ['input', 'schema'].filter((tag) => value.includes(`\n<${tag}>\n`));

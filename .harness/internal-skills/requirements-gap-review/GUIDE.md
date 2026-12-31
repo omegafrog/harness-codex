@@ -76,6 +76,7 @@ Only when the caller names `mode: verify`. Compare each chosen answer with the d
 ## Rules
 
 - Report a decision only when two reasonable builders would produce different user-observable behaviour and neither the request nor the text settles it.
+- What a person or a role settles in the course of the work is no gap: when the text says who acts and within which limits, do not ask by what measure they judge. "상담원이 고객이 관심을 보인 상품을 다시 권한다" needs no rule for when an interest has ended; the conversation shows it. It is a gap only when the system itself has to count, change, delete or refuse something by that judgement.
 - Never report a feature beyond the request, a technology choice, internal design, a field format or wording of a message.
 - An item the text already settles with an id (`INV`, `EX`, `AC`, `SC`) or the request states is not a gap.
 - At most 8 gaps, ranked by impact and then by how much the decision changes the outcome; never drop a `high` gap for the cap, drop `low` ones first. In the first review of a chain report every open decision you can find in this one pass, not the most important few: the user is asked once per pass and a decision left unreported is asked only in a later round. An empty list is a good answer; do not pad it.

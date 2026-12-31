@@ -888,6 +888,12 @@ async function unclassifiedForUser({ root, executionId, requirements }) {
 // The BIZ ids of a draft that no earlier review of the execution's stage settles with unchanged content (all of them without a usable
 // record). A review that left a row of the BIZ unanswered does not settle it; the accepted record, which passed finish, does.
 export const changedBizIds = async (args) => (await gapReviewScope(args)).biz;
+const missingInputsOf = (review) => { const named = review?.missing_inputs ?? review?.missing_resources; return Array.isArray(named) ? named : []; };
+// A 6.5 row the author added for an input the reviewer named as missing with low impact: finish checks that the row is there.
+const fillsMissing = (row, review) => AXIS_PER_TARGET.has(row.axis) && missingInputsOf(review).some((item) => {
+  const name = normalizeResource(item?.target ?? item?.resource), own = normalizeResource(row.target);
+  return name && impactOf(item) === 'low' && clean(item?.biz) === row.biz && (own === name || own.includes(name) || name.includes(own));
+});
 // The BIZ whose newest review of this run left nothing but low findings, and where nothing else changed since: only the entries that
 // settle them and those about the same input. Finish checks that each finding is settled, so another reviewer would only read the correction of a minor point.
 function lowFindingsClosed({ mains, requirements, rules, shown, fingerprints }) {
@@ -895,20 +901,22 @@ function lowFindingsClosed({ mains, requirements, rules, shown, fingerprints }) 
   const { stop, review } = last ?? {};
   if (!stop?.rules || !Array.isArray(review?.rows) || !Array.isArray(review.gaps) || stop.fingerprints?.common !== fingerprints.common) return closed;
   const some = (list) => Array.isArray(review[list]) && review[list].length > 0;
-  if (['lost', 'unsupported', 'conflicts', 'out_of_layer', 'restated', 'missing_inputs', 'missing_resources'].some(some)) return closed;
+  if (['lost', 'unsupported', 'conflicts', 'out_of_layer', 'restated'].some(some)) return closed;
+  const missing = missingInputsOf(review);
   const open = review.rows.filter((row) => row?.answered === false);
-  if ([...open, ...review.gaps].some((item) => impactOf(item) === 'high' || (item?.scope && scopeOf(item) !== 'within'))) return closed;
+  if ([...open, ...review.gaps, ...missing].some((item) => impactOf(item) === 'high' || (item?.scope && scopeOf(item) !== 'within'))) return closed;
   const lines = outsideFences(requirements), from = lines.findIndex((line) => GAP_HEADING.test(line)), to = lines.findIndex((line, index) => index > from && SECTION_END.test(line));
   const gapRows = from < 0 ? [] : parseTables(lines.slice(from + 1, to < 0 ? lines.length : to).join('\n')).filter(isGapTable).flatMap((table) => table.rows);
-  for (const id of new Set([...open, ...review.gaps].map((item) => clean(item?.biz)))) {
+  for (const id of new Set([...open, ...review.gaps, ...missing].map((item) => clean(item?.biz)))) {
     const found = new Set(open.filter((row) => clean(row.biz) === id).map((row) => rowKey(row.biz, row.axis ?? row.item, row.target ?? row.resource)));
     const targets = new Set(open.filter((row) => clean(row.biz) === id).map((row) => normalizeResource(row.target ?? row.resource)));
     const settling = new Set([
-      ...shown.filter((row) => row.biz === id && (found.has(rowKey(row.biz, row.axis, row.target)) || AXIS_PER_TARGET.has(row.axis) && targets.has(normalizeResource(row.target)))).flatMap((row) => citedIds(row)),
+      ...shown.filter((row) => row.biz === id && (found.has(rowKey(row.biz, row.axis, row.target)) || AXIS_PER_TARGET.has(row.axis) && targets.has(normalizeResource(row.target)) || fillsMissing(row, review))).flatMap((row) => citedIds(row)),
       ...(review.gaps.some((gap) => clean(gap?.biz) === id) ? gapRows.filter((row) => clean(row.BIZ) === id).flatMap((row) => clean(row['근거']).match(NO_ID) ?? []) : []),
     ]);
     const block = bizBlocks(lines).find((item) => item.id === id), own = new Set([id, ...(block?.definitions.keys() ?? [])]);
     const rows = new Set(shown.filter((row) => row.biz === id).map((row) => rowKey(row.biz, row.axis, row.target)));
+    for (const row of shown) if (row.biz === id && fillsMissing(row, review)) found.add(rowKey(row.biz, row.axis, row.target));
     const changed = Object.keys(rules).filter((key) => (own.has(key) || rows.has(key)) && stop.rules[key] !== rules[key]);
     // A rule the agent now decides by itself still needs its kind from a reviewer: the user may have to decide it.
     const unread = gapReviewDefaults(requirements).some((item) => item.biz === id && changed.includes(item.id) && !stop.defaults?.[item.id]);
@@ -1076,7 +1084,7 @@ async function gapReviewEvidenceRun({ root, executionId, requirements, planSetId
   // Every final 6.5 row must have been judged by the reviewer. Duplicate or extra review rows change no verdict (duplicates are all
   // checked below, extras match no final row), so they are not rejected: only an unjudged final row is.
   const active = shown.filter((row) => !skip.has(row.biz));
-  const absent = active.filter((row) => !(reviewCounts.get(reviewKey(row)) > 0));
+  const absent = active.filter((row) => !(reviewCounts.get(reviewKey(row)) > 0) && !fillsMissing(row, judged(row.biz)));
   for (const biz of new Set(absent.map((row) => row.biz))) {
     const own = absent.filter((row) => row.biz === biz), stamped = own.filter((row) => unjudged.has(reviewKey(row)));
     errors.push(...error(`6.5 ${biz} ${own.map((row) => `"${row.axis}" (대상 ${row.target})`).join(', ')} has no matching row in the latest ${GAP_REVIEWER} result${stamped.length ? `; ${stamped.length} of them came back unjudged (no rule id in \`by\`, or one \`why\` pasted over rows that different rules answer)` : ''}. Review the final 6.5 row(s); matching requires the same BIZ, axis and target. \`verify\` writes exactly the keys still open to the rows file.`));

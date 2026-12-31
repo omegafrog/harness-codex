@@ -224,6 +224,24 @@ test('a row that names no rule, or shares a pasted reason with rows other rules 
   assert.equal((await run({ '결과': { ...pasted, by: ['AC-01', 'INV-02'] }, '권한·공개': pasted })).ok, true, 'rows the same rule answers may share a reason');
 });
 
+test('an input named as missing with low impact is filled in without another reviewer', async (t) => {
+  const { root, write, gate } = await setup(t);
+  const before = kindDoc('settlement', { gaps: NONE });
+  const scope = async (text) => (await gapReviewScope({ root, executionId: 'rf-1', requirements: text })).biz;
+  const review = (impact) => log(write, stop(before, { rows: named('settlement'), defaults: [{ id: 'INV-03', kind: 'display' }], missing_inputs: [{ biz: 'BIZ-01', target: '환율표', impact, why: '출처가 없다' }] }));
+  const last = before.split('\n').findLast((line) => line.startsWith('| BIZ-01 | 보존·되돌림'));
+  const filled = before.replace(last, `${last}\n| BIZ-01 | 입력·출처 | 환율표 | 확정 | INV-01 |\n| BIZ-01 | 실패 | 환율표 | 확정 | EX-01 |`);
+  await review('low');
+  assert.match(messages(await gate(before)), /named the input "환율표"/, 'the rows are still owed');
+  assert.deepEqual(await scope(filled), []);
+  const verdict = await gate(filled);
+  assert.equal(verdict.ok, true, messages(verdict));
+  await rm(join(root, '.io/runtime/executions/rf-1/gap-review-accepted.json'));
+  assert.deepEqual(await scope(filled.replace('같은 달을 다시', '같은 달을 두 번')), ['BIZ-01'], 'another rule changed too');
+  await review('high');
+  assert.deepEqual(await scope(filled), ['BIZ-01']);
+});
+
 test('when only low findings are left, their correction needs no other reviewer', async (t) => {
   const { root, write, gate } = await setup(t);
   const gap = (impact) => ({ biz: 'BIZ-01', impact, kind: 'failure', gap: '원장의 일부만 읽힌 경우', why_it_changes_the_result: '마감이 달라진다', quote: '원장' });
