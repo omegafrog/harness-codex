@@ -472,6 +472,8 @@ test('next --request with an exact option label of a single-question ask records
   // Words that came before the ask was ever shown reach the orchestrator with it; the request of the finished run is not shown as new.
   const early = harness(workspace, ['next', '--request', '일부만 지우면 돼']);
   assert.deepEqual([early.kind, early.user_message], ['ask', '일부만 지우면 돼']);
+  assert.deepEqual(Object.keys(early).slice(0, 2), ['kind', 'instruction'], 'a caller that shortens the output still reads what to do');
+  if (early.revisable_stages) assert.match(early.instruction, /^user_message is not taken up yet\. .*--revise-text/);
   assert.match(early.instruction, /do not ask again: pass it now/);
   await codexUserPrompt(workspace, '일부', { prefix: '' });
   const again = harness(workspace, ['next', '--request', '일부']);
